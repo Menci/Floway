@@ -7,7 +7,6 @@ export {
   upstreamErrorMessage,
 } from './helpers.ts';
 export {
-  buildCreateUpstreamBodySchema,
   createUpstreamControlPlaneRegistry,
   defineUpstreamControlPlaneRegistration,
   validateCreateUpstreamBody,

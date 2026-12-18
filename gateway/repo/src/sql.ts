@@ -6,7 +6,7 @@ import { querySqlPerformanceSlices } from './monitoring/performance-slices-sql.t
 import { querySqlUsageOverview } from './monitoring/usage-overview-sql.ts';
 import { SqlOpenAIResponsesItemsRepo, SqlOpenAIResponsesSnapshotsRepo } from './openai-responses/state-sql.ts';
 import { SqlUpstreamResponsesStateRepo } from './openai-responses/upstream-state-sql.ts';
-import { SqlPluginsRepo } from './plugins.ts';
+import { SqlPluginsRepo } from './plugins-sql.ts';
 import { SqlScheduledMaintenanceRepo } from './scheduled-maintenance-sql.ts';
 import { parseServerSecret } from './server-secret.ts';
 import { generateSessionToken } from './session-tokens.ts';

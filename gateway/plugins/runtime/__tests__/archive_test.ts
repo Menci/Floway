@@ -72,6 +72,7 @@ describe('unpackAndAuditPluginArchive', () => {
 
     expect(result.archive.sha256).toBe(await sha256Hex(bytes));
     expect(result.archive.manifest.id).toBe('acme-plugin');
+    expect(result.archive.serverSource).toBe(VALID_SERVER_SOURCE);
     expect(result.archive.entries.has('server/index.mjs')).toBe(true);
     expect(result.archive.entries.has('web/styles.css')).toBe(true);
     expect(result.archive.entries.has('server/')).toBe(false);

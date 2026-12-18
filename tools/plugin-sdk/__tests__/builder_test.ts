@@ -43,14 +43,11 @@ describe('buildPluginArchive (--builtin) & checkPluginArchive', () => {
       expect(serverCode).toContain('return { setup };');
       expect(webCode).toContain('export default (__flowayImport) => {');
       expect(webCode).toContain('return { setup };');
-      // Scoped UnoCSS must never emit preflight resets or blocked font-mono utilities.
       expect(css).not.toContain('*,::before,::after');
       expect(css).not.toContain('.font-mono{');
-      // Locale JSONs are unwrapped vendor dictionaries matching upstreamVendors.<kind>.
       expect(localeEn).toHaveProperty('kind');
       expect(localeZh).toHaveProperty('kind');
 
-      // Every non-custom vendor ships an SVG icon that must be inlined as a base64 data URI.
       if (vendor !== 'custom') {
         expect(webCode).toContain('data:image/svg+xml;base64,');
       }
@@ -64,7 +61,7 @@ describe('buildPluginArchive (--builtin) & checkPluginArchive', () => {
     expect(Buffer.from(first.archiveBytes).equals(Buffer.from(second.archiveBytes))).toBe(true);
   });
 
-  test('checkPluginArchive reports corrupted zips, missing files, residual imports, signature drift, and missing symbols', async () => {
+  test('checkPluginArchive reports corrupted zips, missing files, residual imports, syntax/factory errors, signature drift, and missing symbols', async () => {
     const invalidZip = checkPluginArchive(new Uint8Array([1, 2, 3, 4]));
     expect(invalidZip.ok).toBe(false);
     expect(invalidZip.errors[0]).toContain('Invalid .flwplg ZIP archive');
@@ -72,22 +69,57 @@ describe('buildPluginArchive (--builtin) & checkPluginArchive', () => {
     const built = await buildPluginArchive({ builtin: 'azure', writeArchive: false });
     const entries = unzipSync(built.archiveBytes);
 
-    // 1. Missing declared file
     const { 'web/style.css': _removedCss, ...missingCssEntries } = entries;
     const missingCssCheck = checkPluginArchive(zipSync(missingCssEntries));
     expect(missingCssCheck.ok).toBe(false);
     expect(missingCssCheck.errors.some(e => e.includes('web/style.css'))).toBe(true);
 
-    // 2. Residual import injected into server bundle
     const tamperedServer = {
       ...entries,
       'server/index.mjs': strToU8('import fs from "node:fs"; export default () => fs;\n'),
     };
     const tamperedCheck = checkPluginArchive(zipSync(tamperedServer));
     expect(tamperedCheck.ok).toBe(false);
-    expect(tamperedCheck.diagnostics.some(d => d.code === 'DISALLOWED_IMPORT' && d.side === 'server')).toBe(true);
+    expect(tamperedCheck.diagnostics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: 'DISALLOWED_IMPORT',
+          side: 'server',
+          packageName: 'node:fs',
+        }),
+      ]),
+    );
 
-    // 3. Host symbol signature drift -> warning only (ok remains true)
+    const brokenSyntaxServer = {
+      ...entries,
+      'server/index.mjs': strToU8('export default ( => {\n'),
+    };
+    const brokenSyntaxCheck = checkPluginArchive(zipSync(brokenSyntaxServer));
+    expect(brokenSyntaxCheck.ok).toBe(false);
+    expect(brokenSyntaxCheck.diagnostics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: 'LOAD_THROW',
+          side: 'server',
+        }),
+      ]),
+    );
+
+    const nonFactoryServer = {
+      ...entries,
+      'server/index.mjs': strToU8('export default 42;\n'),
+    };
+    const nonFactoryCheck = checkPluginArchive(zipSync(nonFactoryServer));
+    expect(nonFactoryCheck.ok).toBe(false);
+    expect(nonFactoryCheck.diagnostics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: 'LOAD_THROW',
+          side: 'server',
+        }),
+      ]),
+    );
+
     const driftedTable: HostCompatTable = {
       hostContractEpoch: HOST_COMPAT_TABLE.hostContractEpoch,
       packages: {
@@ -110,7 +142,6 @@ describe('buildPluginArchive (--builtin) & checkPluginArchive', () => {
       }),
     ]);
 
-    // 4. Missing host symbol -> error (ok becomes false)
     const { z: _removedZ, ...zodWithoutZ } = HOST_COMPAT_TABLE.packages.zod!;
     const missingSymbolTable: HostCompatTable = {
       hostContractEpoch: HOST_COMPAT_TABLE.hostContractEpoch,
@@ -131,7 +162,6 @@ describe('buildPluginArchive (--builtin) & checkPluginArchive', () => {
       }),
     ]);
 
-    // 5. Host contract epoch mismatch -> error
     const nextEpochTable: HostCompatTable = {
       hostContractEpoch: HOST_COMPAT_TABLE.hostContractEpoch + 1,
       packages: HOST_COMPAT_TABLE.packages,

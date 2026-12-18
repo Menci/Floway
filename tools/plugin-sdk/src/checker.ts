@@ -1,7 +1,6 @@
 import { strFromU8, unzipSync } from 'fflate';
-import { parseSync } from 'oxc-parser';
 
-import { auditPluginBundleJs } from './audit.ts';
+import { scanPluginEntryModule } from '@floway-dev/gateway-plugins/archive';
 import {
   evaluateHostCompatSide,
   HOST_COMPAT_TABLE,
@@ -24,18 +23,6 @@ export interface PluginArchiveCheckResult {
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const hasDefaultFactoryFunction = (source: string, filename: string): boolean => {
-  const parsed = parseSync(filename, source, { sourceType: 'module' });
-  if (parsed.errors.length > 0) return false;
-  return parsed.program.body.some(statement =>
-    statement.type === 'ExportDefaultDeclaration'
-    && (
-      statement.declaration.type === 'ArrowFunctionExpression'
-      || statement.declaration.type === 'FunctionExpression'
-      || statement.declaration.type === 'FunctionDeclaration'
-    ));
-};
-
 const auditAndEvaluateSide = (
   side: PluginSide,
   entryPath: string,
@@ -51,19 +38,34 @@ const auditAndEvaluateSide = (
   }
 
   const source = strFromU8(entries[entryPath]!);
-  const auditIssues = auditPluginBundleJs(source, entryPath);
-  for (const issue of auditIssues) {
-    errors.push(issue);
+  const scan = scanPluginEntryModule(entryPath, source);
+
+  for (const syntaxError of scan.syntaxErrors) {
+    const message = `Syntax error in ${entryPath}: ${syntaxError}`;
+    errors.push(message);
+    diagnostics.push({
+      side,
+      severity: 'error',
+      code: 'LOAD_THROW',
+      message,
+      detail: syntaxError,
+    });
+  }
+
+  for (const item of scan.disallowedImports) {
+    errors.push(item.message);
     diagnostics.push({
       side,
       severity: 'error',
       code: 'DISALLOWED_IMPORT',
-      message: issue,
+      message: item.message,
+      ...(item.specifier !== undefined ? { packageName: item.specifier } : {}),
+      detail: entryPath,
     });
   }
 
-  if (auditIssues.length === 0 && !hasDefaultFactoryFunction(source, entryPath)) {
-    const message = `${side} bundle "${entryPath}" does not export a default B2 factory function.`;
+  if (scan.syntaxErrors.length === 0 && scan.disallowedImports.length === 0 && !scan.hasDefaultFactory) {
+    const message = `${side} bundle "${entryPath}" does not export a default factory function.`;
     errors.push(message);
     diagnostics.push({
       side,

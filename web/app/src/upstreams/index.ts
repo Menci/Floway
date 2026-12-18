@@ -1,3 +1,5 @@
+import { useSyncExternalStore } from 'react';
+
 import { authFetch } from '../api/auth-fetch';
 import { useUserPreferences } from '../stores/use-preferences';
 import { azureWebRegistration } from '@floway-dev/upstream-azure-web';
@@ -12,6 +14,7 @@ import {
   initUpstreamWebRuntime,
   registerUpstreamWebRegistrations,
   upstreamWebRegistry,
+  type AnyUpstreamWebRegistration,
 } from '@floway-dev/upstream-web';
 
 // Single frontend registration manifest for all built-in upstreams. Order here
@@ -33,5 +36,26 @@ initUpstreamWebRuntime({
 });
 
 registerUpstreamWebRegistrations(BUILTIN_UPSTREAM_WEB_REGISTRATIONS);
+
+const subscribeRegistry = (listener: () => void): (() => void) => upstreamWebRegistry.subscribe(listener);
+const getRegistryVersion = (): number => upstreamWebRegistry.getVersion();
+
+let cachedVersion = -1;
+let cachedRegistrations: readonly AnyUpstreamWebRegistration[] = [];
+
+const getRegistrationsSnapshot = (): readonly AnyUpstreamWebRegistration[] => {
+  const version = upstreamWebRegistry.getVersion();
+  if (version !== cachedVersion) {
+    cachedVersion = version;
+    cachedRegistrations = upstreamWebRegistry.list();
+  }
+  return cachedRegistrations;
+};
+
+export const useUpstreamWebRegistryVersion = (): number =>
+  useSyncExternalStore(subscribeRegistry, getRegistryVersion, getRegistryVersion);
+
+export const useUpstreamWebRegistrations = (): readonly AnyUpstreamWebRegistration[] =>
+  useSyncExternalStore(subscribeRegistry, getRegistrationsSnapshot, getRegistrationsSnapshot);
 
 export { upstreamWebRegistry };

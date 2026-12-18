@@ -15,22 +15,22 @@ import * as webUi from '@floway-dev/web-ui';
 import * as webUiMarkdown from '@floway-dev/web-ui/markdown';
 import * as webWinui from '@floway-dev/web-winui';
 
-const freezeNamespace = (namespace: Record<string, unknown>): Readonly<Record<string, unknown>> =>
-  Object.freeze({ ...namespace });
+const freezeModule = (mod: Record<string, unknown>): Readonly<Record<string, unknown>> =>
+  Object.freeze({ ...mod });
 
 export const HOST_WEB_MODULES: Readonly<Record<HostWebModuleSpecifier, Readonly<Record<string, unknown>>>> = Object.freeze({
-  '@floway-dev/pricing': freezeNamespace(pricing),
-  '@floway-dev/upstream-shared': freezeNamespace(upstreamShared),
-  '@floway-dev/upstream-web': freezeNamespace(upstreamWeb),
-  '@floway-dev/web-i18n': freezeNamespace(webI18n),
-  '@floway-dev/web-lib': freezeNamespace(webLib),
-  '@floway-dev/web-ui': freezeNamespace(webUi),
-  '@floway-dev/web-ui/markdown': freezeNamespace(webUiMarkdown),
-  '@floway-dev/web-winui': freezeNamespace(webWinui),
-  'hono/client': freezeNamespace(honoClient),
-  'react': freezeNamespace(react),
-  'react/jsx-runtime': freezeNamespace(reactJsxRuntime),
-  'react-dom': freezeNamespace(reactDom),
-  'react-hook-form': freezeNamespace(reactHookForm),
-  'zod': freezeNamespace(zod),
+  '@floway-dev/pricing': freezeModule(pricing),
+  '@floway-dev/upstream-shared': freezeModule(upstreamShared),
+  '@floway-dev/upstream-web': freezeModule(upstreamWeb),
+  '@floway-dev/web-i18n': freezeModule(webI18n),
+  '@floway-dev/web-lib': freezeModule(webLib),
+  '@floway-dev/web-ui': freezeModule(webUi),
+  '@floway-dev/web-ui/markdown': freezeModule(webUiMarkdown),
+  '@floway-dev/web-winui': freezeModule(webWinui),
+  'hono/client': freezeModule(honoClient),
+  'react': freezeModule(react),
+  'react/jsx-runtime': freezeModule(reactJsxRuntime),
+  'react-dom': freezeModule(reactDom),
+  'react-hook-form': freezeModule(reactHookForm),
+  'zod': freezeModule(zod),
 });

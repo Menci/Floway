@@ -8,9 +8,7 @@ import {
 import { initEnv, initRuntimeKind } from '@floway-dev/platform';
 import { assertEquals, assertThrows } from '@floway-dev/test-utils';
 
-// vitest.setup primes the global env getter to return `''` for every key
-// and the runtime kind to `'node'`; restore those defaults after each test so
-// the cloudflare-runtime cases don't leak to neighbours.
+// Restore global env, runtime kind, and plugins-supported resolver after each test.
 afterEach(() => {
   initEnv(() => '');
   initRuntimeKind('node');

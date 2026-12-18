@@ -83,9 +83,7 @@ describe('transformChunkToB2Factory', () => {
 
     const evaluated = await evalB2Factory(result.code, {
       zod: { z: 'Z_OBJ', string: 'STR_FN' },
-      // Simulate CJS-like namespace without explicit default (fallback to module object)
       react: { useState: 'USE_STATE_FN' },
-      // Simulate explicit default export
       'react-dom': { default: 'REACT_DOM_DEFAULT' },
       'hono/client': { hc: 'HC_FN' },
       '@floway-dev/pricing': {},
@@ -111,7 +109,7 @@ describe('transformChunkToB2Factory', () => {
     expect(() => transformChunkToB2Factory(
       'export default () => import("zod");',
       { filename: 'server/index.mjs', side: 'server' },
-    )).toThrow(/Disallowed dynamic import\(\)/);
+    )).toThrow(/Disallowed dynamic import\("zod"\)/);
   });
 });
 

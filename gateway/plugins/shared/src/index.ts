@@ -1,7 +1,4 @@
-export {
-  isValidPluginArchivePath,
-  pluginArchivePathSchema,
-} from './archive-path.ts';
+export { isValidPluginArchivePath } from './archive-path.ts';
 export {
   computePluginOverallStatus,
   evaluateHostCompatSide,
@@ -26,23 +23,25 @@ export {
   HOST_SERVER_MODULE_SPECIFIERS,
   HOST_WEB_MODULE_SPECIFIER_SET,
   HOST_WEB_MODULE_SPECIFIERS,
+  instantiatePluginFactory,
   type HostImportFn,
   type HostServerModuleSpecifier,
   type HostWebModuleSpecifier,
+  type PluginContext,
   type PluginFactory,
+  type PluginModule,
 } from './host-import.ts';
 export {
+  collectDeclaredWebAssetPaths,
   HOST_CONTRACT_EPOCH,
   parsePluginManifest,
   PLUGIN_ARCHIVE_EXTENSION,
   PLUGIN_ID_PATTERN,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
   pluginContributionsSchema,
-  pluginHostCompatSchema,
   pluginManifestSchema,
-  pluginServerEntrySchema,
   pluginUpstreamContributionSchema,
-  pluginWebEntrySchema,
+  readUnsupportedManifestSchemaVersion,
   type PluginContributions,
   type PluginHostCompat,
   type PluginManifest,

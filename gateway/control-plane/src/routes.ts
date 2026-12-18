@@ -1,4 +1,4 @@
-import { Hono, type ExecutionContext, type Next } from 'hono';
+import { Hono, type Context, type ExecutionContext, type Next } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { validator } from 'hono/validator';
 import type { z } from 'zod';
@@ -36,13 +36,123 @@ import {
   type AnyUpstreamControlPlaneRegistration,
   type CreateUpstreamBodySchema,
   type MergeUpstreamControlPlaneRoutesSchema,
+  type UpstreamControlPlaneRegistry,
+  type UpstreamControlPlaneRouteDeps,
 } from '@floway-dev/upstream-control-plane';
+
+export const controlPlaneOnError = (error: Error, c: Context) =>
+  error instanceof HTTPException
+    ? c.json({ error: error.message }, error.status)
+    : internalErrorResponse(error, c);
 
 const adminOnlyMiddleware = async (c: AuthedContext, next: Next) => {
   if (!userFromContext(c).isAdmin) {
     return c.json({ error: 'Admin privileges required' }, 403);
   }
   await next();
+};
+
+// Dispatches `/api/upstreams/:kind/*` dynamically from a cache invalidated on
+// `registry.getVersion()` changes so plugin-provided and plugin-overridden
+// action routes take effect immediately while retaining static RPC route types.
+const createDynamicUpstreamActionRoutes = <Registrations extends readonly AnyUpstreamControlPlaneRegistration[]>(
+  registry: UpstreamControlPlaneRegistry<Registrations>,
+  routeDeps: UpstreamControlPlaneRouteDeps,
+) => {
+  const actionRouteCache = new Map<string, Hono<{ Variables: AuthVars }>>();
+  let actionRouteCacheVersion = -1;
+  const forwardedAuthVars = new WeakMap<Request, AuthVars>();
+  const unmatchedActionRequests = new WeakSet<Request>();
+
+  const getOrCreateUpstreamActionApp = (kind: string): Hono<{ Variables: AuthVars }> | null => {
+    if (!registry.has(kind)) return null;
+    const registration = registry.get(kind);
+    if (registration.createRoutes === undefined) return null;
+
+    const version = registry.getVersion();
+    if (version !== actionRouteCacheVersion) {
+      actionRouteCache.clear();
+      actionRouteCacheVersion = version;
+    }
+
+    const cached = actionRouteCache.get(kind);
+    if (cached !== undefined) return cached;
+
+    const subApp = new Hono<{ Variables: AuthVars }>()
+      .onError(controlPlaneOnError)
+      .notFound(subC => {
+        unmatchedActionRequests.add(subC.req.raw);
+        return subC.body(null, 404);
+      })
+      .use('*', async (subC, next) => {
+        const vars = forwardedAuthVars.get(subC.req.raw);
+        if (vars === undefined) {
+          throw new Error('Missing forwarded AuthVars for dynamic upstream action request');
+        }
+        subC.set('apiKey', vars.apiKey);
+        subC.set('user', vars.user);
+        subC.set('sessionId', vars.sessionId);
+        subC.set('authMethod', vars.authMethod);
+        subC.set('clientSettings', vars.clientSettings);
+        await next();
+      })
+      .route(`/api/upstreams/${kind}`, registration.createRoutes(routeDeps));
+
+    actionRouteCache.set(kind, subApp);
+    return subApp;
+  };
+
+  const upstreamActionRoutes = new Hono<{ Variables: AuthVars }>()
+    .use('/:kind/*', async (c, next) => {
+      const kind = c.req.param('kind');
+      if (c.req.path === `/api/upstreams/${kind}`) {
+        await next();
+        return;
+      }
+
+      const subApp = getOrCreateUpstreamActionApp(kind);
+      if (subApp === null) {
+        await next();
+        return;
+      }
+
+      let executionCtx: ExecutionContext | undefined;
+      try {
+        executionCtx = c.executionCtx;
+      } catch {
+        executionCtx = undefined;
+      }
+
+      forwardedAuthVars.set(c.req.raw, {
+        apiKey: c.get('apiKey'),
+        user: c.get('user'),
+        sessionId: c.get('sessionId'),
+        authMethod: c.get('authMethod'),
+        clientSettings: c.get('clientSettings'),
+      });
+
+      let response: Response;
+      let unmatched = false;
+      try {
+        response = await subApp.fetch(c.req.raw, c.env, executionCtx);
+        unmatched = unmatchedActionRequests.delete(c.req.raw);
+      } finally {
+        forwardedAuthVars.delete(c.req.raw);
+        unmatchedActionRequests.delete(c.req.raw);
+      }
+
+      if (unmatched) {
+        await next();
+        return;
+      }
+      return response;
+    });
+
+  return upstreamActionRoutes as unknown as Hono<
+    { Variables: AuthVars },
+    MergeUpstreamControlPlaneRoutesSchema<Registrations>,
+    '/'
+  >;
 };
 
 // Builds the control-plane route tree for an arbitrary tuple of upstream
@@ -76,109 +186,10 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
     deleteUpstream,
   } = createUpstreamRouteHandlers(registry);
   const { exportData, importData } = createDataTransferRoutes(registry);
-
-  const routeDeps = { saveUpstream, fullUpstreamActionError };
-  const actionRouteCache = new Map<string, Hono<{ Variables: AuthVars }>>();
-  let actionRouteCacheVersion = -1;
-  const forwardedAuthVars = new WeakMap<Request, AuthVars>();
-  const unmatchedActionRequests = new WeakSet<Request>();
-
-  const getOrCreateUpstreamActionApp = (kind: string): Hono<{ Variables: AuthVars }> | null => {
-    if (!registry.has(kind)) return null;
-    const registration = registry.get(kind);
-    if (registration.createRoutes === undefined) return null;
-
-    const version = registry.getVersion();
-    if (version !== actionRouteCacheVersion) {
-      actionRouteCache.clear();
-      actionRouteCacheVersion = version;
-    }
-
-    const cached = actionRouteCache.get(kind);
-    if (cached !== undefined) return cached;
-
-    const subApp = new Hono<{ Variables: AuthVars }>()
-      .onError((error, subC) => error instanceof HTTPException
-        ? subC.json({ error: error.message }, error.status)
-        : internalErrorResponse(error, subC))
-      .notFound(subC => {
-        unmatchedActionRequests.add(subC.req.raw);
-        return subC.body(null, 404);
-      })
-      .use('*', async (subC, next) => {
-        const vars = forwardedAuthVars.get(subC.req.raw);
-        if (vars !== undefined) {
-          subC.set('apiKey', vars.apiKey);
-          subC.set('user', vars.user);
-          subC.set('sessionId', vars.sessionId);
-          subC.set('authMethod', vars.authMethod);
-          subC.set('clientSettings', vars.clientSettings);
-        }
-        await next();
-      })
-      .route(`/api/upstreams/${kind}`, registration.createRoutes(routeDeps));
-
-    actionRouteCache.set(kind, subApp);
-    return subApp;
-  };
-
-  // Dynamic per-kind action dispatcher keyed by `(kind, registry.getVersion())`
-  // so plugin-provided and plugin-overridden upstream routes take effect
-  // immediately on install/upgrade/toggle while preserving the static built-in
-  // Hono RPC schema for frontend type inference.
-  const upstreamActionRoutes = new Hono<{ Variables: AuthVars }>()
-    .use('/:kind/*', async (c, next) => {
-      const kind = c.req.param('kind');
-      if (c.req.path === `/api/upstreams/${kind}`) {
-        await next();
-        return;
-      }
-
-      let subApp: Hono<{ Variables: AuthVars }> | null;
-      try {
-        subApp = getOrCreateUpstreamActionApp(kind);
-      } catch (error) {
-        return internalErrorResponse(error instanceof Error ? error : new Error(String(error)), c);
-      }
-      if (subApp === null) {
-        await next();
-        return;
-      }
-
-      let executionCtx: ExecutionContext | undefined;
-      try {
-        executionCtx = c.executionCtx;
-      } catch {
-        executionCtx = undefined;
-      }
-
-      forwardedAuthVars.set(c.req.raw, {
-        apiKey: c.get('apiKey'),
-        user: c.get('user'),
-        sessionId: c.get('sessionId'),
-        authMethod: c.get('authMethod'),
-        clientSettings: c.get('clientSettings'),
-      });
-      try {
-        const response = await subApp.fetch(c.req.raw, c.env, executionCtx);
-        if (unmatchedActionRequests.delete(c.req.raw)) {
-          await next();
-          return;
-        }
-        return response;
-      } catch (error) {
-        return internalErrorResponse(error instanceof Error ? error : new Error(String(error)), c);
-      } finally {
-        forwardedAuthVars.delete(c.req.raw);
-        unmatchedActionRequests.delete(c.req.raw);
-      }
-    });
-
-  const typedUpstreamActionRoutes = upstreamActionRoutes as unknown as Hono<
-    { Variables: AuthVars },
-    MergeUpstreamControlPlaneRoutesSchema<Registrations>,
-    '/'
-  >;
+  const typedUpstreamActionRoutes = createDynamicUpstreamActionRoutes(registry, {
+    saveUpstream,
+    fullUpstreamActionError,
+  });
 
   return new Hono<{ Variables: AuthVars }>()
     .get('/api/health', c => c.json({ status: 'ok', service: 'floway' }))
@@ -210,8 +221,8 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
     .get('/api/upstreams', listUpstreams)
     .get('/api/upstreams/blueprint', adminOnlyMiddleware, getUpstreamBlueprint)
     .post('/api/upstreams/reorder', zValidator('json', reorderUpstreamsBody), reorderUpstreams)
-    // Mount literal per-upstream action sub-apps ahead of `/:id` so static
-    // vendor paths always win over parameterized routes.
+    // Mount dynamic per-kind upstream action dispatch ahead of `/:id` so
+    // vendor actions win over parameterized routes while unmatched paths fall through.
     .route('/api/upstreams', typedUpstreamActionRoutes)
     .get('/api/upstreams/:id', getUpstream)
     .patch('/api/upstreams/:id', zValidator('json', updateUpstreamBody), updateUpstream)

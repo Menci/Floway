@@ -1,10 +1,6 @@
-// Core Floway plugin architecture contract:
-// Plugins ALWAYS adapt to the host; the host may freely break plugin
-// compatibility at any time without backwards-compatibility shims.
-//
-// `HOST_CONTRACT_EPOCH` is bumped whenever an intentional breaking host
-// contract shift occurs, and per-symbol compatibility hashes let the host
-// surface precise diagnostics when a plugin lags behind the running build.
+// Plugins always adapt to the host; the host may freely break plugin
+// compatibility without backwards-compatibility shims. `HOST_CONTRACT_EPOCH`
+// marks intentional contract breaks, and per-symbol hashes surface drift.
 
 import { z } from 'zod';
 
@@ -104,4 +100,21 @@ export type PluginManifest = {
 };
 
 export const parsePluginManifest = (raw: unknown): PluginManifest =>
-  pluginManifestSchema.parse(raw) as PluginManifest;
+  pluginManifestSchema.parse(raw);
+
+export const readUnsupportedManifestSchemaVersion = (raw: unknown): string | null => {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw) || !('schemaVersion' in raw)) {
+    return null;
+  }
+  const version = (raw as { schemaVersion?: unknown }).schemaVersion;
+  if (version === PLUGIN_MANIFEST_SCHEMA_VERSION) return null;
+  return JSON.stringify(version);
+};
+
+export const collectDeclaredWebAssetPaths = (manifest: PluginManifest): readonly string[] => {
+  if (manifest.web === undefined) return [];
+  const paths = new Set<string>([manifest.web.entry]);
+  for (const stylePath of manifest.web.styles ?? []) paths.add(stylePath);
+  for (const localePath of Object.values(manifest.web.locales ?? {})) paths.add(localePath);
+  return [...paths];
+};

@@ -88,6 +88,7 @@ describe('computePluginOverallStatus', () => {
     expect(computePluginOverallStatus(true, 'active', 'warning')).toBe('active');
     expect(computePluginOverallStatus(true, 'active', 'not-provided')).toBe('active');
     expect(computePluginOverallStatus(true, 'not-provided', 'compatible')).toBe('active');
+    expect(computePluginOverallStatus(true, 'active', 'compatible', true)).toBe('partial');
     expect(computePluginOverallStatus(true, 'active', 'incompatible')).toBe('partial');
     expect(computePluginOverallStatus(true, 'failed', 'compatible')).toBe('partial');
     expect(computePluginOverallStatus(true, 'incompatible', 'incompatible')).toBe('incompatible');

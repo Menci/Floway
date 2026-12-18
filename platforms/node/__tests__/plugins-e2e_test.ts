@@ -165,7 +165,6 @@ describe('Node plugin system end-to-end', () => {
     expect(copilotReport.status).toBe('active');
     expect(upstreamRegistry.getPluginOwner('copilot')).toBe('floway.builtin.copilot');
 
-    // Create a custom upstream backed by the plugin-overridden `custom` kind.
     const createUpstreamRes = await harness.requestApp('/api/upstreams', {
       method: 'POST',
       headers: {
@@ -195,14 +194,12 @@ describe('Node plugin system end-to-end', () => {
     });
     expect(createUpstreamRes.status).toBe(201);
 
-    // Built-in override stays uninstallable (`inUse: false`) even with active rows.
     const listRes = await harness.requestApp('/api/plugins', {
       headers: { 'x-floway-admin-key': adminKey },
     });
     const listBody = await listRes.json() as { plugins: PluginRuntimeReport[] };
     expect(listBody.plugins.find(p => p.id === 'floway.builtin.custom')?.inUse).toEqual([]);
 
-    // Exercise real data-plane streaming through the plugin-overridden custom pipeline.
     let upstreamRequests = 0;
     await withMockedFetch(async input => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
@@ -259,7 +256,6 @@ describe('Node plugin system end-to-end', () => {
       expect(sseBody).toContain('hello from plugin');
       expect(upstreamRequests).toBe(1);
 
-      // Exercise plugin-overridden copilot control-plane route via dynamic `/api/upstreams/:kind/*` dispatch.
       const deviceStartRes = await harness.requestApp('/api/upstreams/copilot/oauth/device-login/start', {
         method: 'POST',
         headers: {
@@ -282,7 +278,6 @@ describe('Node plugin system end-to-end', () => {
       const devicePayload = await deviceStartRes.json() as { user_code: string };
       expect(devicePayload.user_code).toBe('ABCD-1234');
 
-      // Uninstall custom.flwplg and confirm seamless fallback to built-in custom.
       const uninstallRes = await harness.requestApp('/api/plugins/floway.builtin.custom', {
         method: 'DELETE',
         headers: { 'x-floway-admin-key': adminKey },
@@ -336,7 +331,6 @@ describe('Node plugin system end-to-end', () => {
     expect(installReport.overridesBuiltins).toEqual([]);
     expect(installReport.inUse).toEqual([]);
 
-    // Create an upstream of the third-party kind and exercise streaming traffic.
     const createRes = await harness.requestApp('/api/upstreams', {
       method: 'POST',
       headers: {
@@ -397,7 +391,6 @@ describe('Node plugin system end-to-end', () => {
       expect(streamBody).toContain('hello from third-party');
     });
 
-    // Plugin is now occupied -> uninstall blocked with 409.
     const blockedDeleteRes = await harness.requestApp('/api/plugins/acme.e2e-upstream', {
       method: 'DELETE',
       headers: { 'x-floway-admin-key': adminKey },
@@ -408,7 +401,6 @@ describe('Node plugin system end-to-end', () => {
       expect.objectContaining({ kind: 'upstream', upstreamId: createdUpstream.id, upstreamKind: 'acme-e2e' }),
     ]);
 
-    // In-place upgrade to 0.2.0 retaining `acme-e2e` succeeds.
     const configPath = join(pluginDir, 'floway.plugin.ts');
     const configSrc = await readFile(configPath, 'utf8');
     await writeFile(configPath, configSrc.replace("version: '0.1.0'", "version: '0.2.0'"), 'utf8');
@@ -427,7 +419,6 @@ describe('Node plugin system end-to-end', () => {
       expect.objectContaining({ kind: 'upstream', upstreamId: createdUpstream.id, upstreamKind: 'acme-e2e' }),
     ]);
 
-    // Disabling the plugin leaves existing upstreams readable as degraded without crashing GET /api/upstreams.
     const disableRes = await harness.requestApp('/api/plugins/acme.e2e-upstream', {
       method: 'PATCH',
       headers: {
@@ -447,7 +438,6 @@ describe('Node plugin system end-to-end', () => {
       expect.objectContaining({ id: createdUpstream.id, kind: 'acme-e2e', pluginUnavailable: true }),
     );
 
-    // Deleting the occupying upstream unblocks uninstall.
     const deleteUpstreamRes = await harness.requestApp(`/api/upstreams/${createdUpstream.id}`, {
       method: 'DELETE',
       headers: { 'x-floway-admin-key': adminKey },

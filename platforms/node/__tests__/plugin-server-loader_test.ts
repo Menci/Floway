@@ -23,7 +23,7 @@ afterEach(async () => {
 });
 
 describe('createNodePluginServerLoader', () => {
-  test('materializes and imports a B2-factory ESM module, injects hostImport, and bypasses ESM cache on sha256 upgrade', async () => {
+  test('materializes and imports a factory ESM module, injects hostImport, and bypasses ESM cache on sha256 upgrade', async () => {
     const cacheDir = await makeTempDir();
     const loader = createNodePluginServerLoader(cacheDir);
     const hostImport = createHostImport({
@@ -45,7 +45,6 @@ export default (__flowayImport) => {
     const modV1 = await loader.loadServerModule({
       pluginId: 'acme-node',
       sha256: shaV1,
-      entryPath: 'server/index.mjs',
       source: sourceV1,
       hostImport,
     });
@@ -60,18 +59,15 @@ export default (__flowayImport) => {
     const cachedFile = join(cacheDir, 'acme-node', shaV1, 'index.mjs');
     const statBefore = await stat(cachedFile);
 
-    // Reloading identical (pluginId, sha256, source) skips rewriting the file.
     await loader.loadServerModule({
       pluginId: 'acme-node',
       sha256: shaV1,
-      entryPath: 'server/index.mjs',
       source: sourceV1,
       hostImport,
     });
     const statAfter = await stat(cachedFile);
     expect(statAfter.mtimeMs).toBe(statBefore.mtimeMs);
 
-    // Upgrading to a new sha256 imports a fresh ESM module cleanly.
     const shaV2 = 'b'.repeat(64);
     const sourceV2 = `
 export default (__flowayImport) => {
@@ -87,7 +83,6 @@ export default (__flowayImport) => {
     const modV2 = await loader.loadServerModule({
       pluginId: 'acme-node',
       sha256: shaV2,
-      entryPath: 'server/index.mjs',
       source: sourceV2,
       hostImport,
     });
@@ -108,7 +103,6 @@ export default (__flowayImport) => {
     await expect(loader.loadServerModule({
       pluginId: '../escape',
       sha256: 'c'.repeat(64),
-      entryPath: 'server/index.mjs',
       source: 'export default () => ({ setup() {} });',
       hostImport,
     })).rejects.toThrow('Invalid plugin id');
@@ -116,7 +110,6 @@ export default (__flowayImport) => {
     await expect(loader.loadServerModule({
       pluginId: 'acme-node',
       sha256: 'not-a-sha',
-      entryPath: 'server/index.mjs',
       source: 'export default () => ({ setup() {} });',
       hostImport,
     })).rejects.toThrow('Invalid plugin sha256');
@@ -124,15 +117,13 @@ export default (__flowayImport) => {
     await expect(loader.loadServerModule({
       pluginId: 'acme-node',
       sha256: 'd'.repeat(64),
-      entryPath: 'server/index.mjs',
       source: 'export const notDefault = 42;',
       hostImport,
-    })).rejects.toThrow('default factory function');
+    })).rejects.toThrow('default-export a factory function');
 
     await expect(loader.loadServerModule({
       pluginId: 'acme-node',
       sha256: 'e'.repeat(64),
-      entryPath: 'server/index.mjs',
       source: 'export default () => ({ noSetup: true });',
       hostImport,
     })).rejects.toThrow('setup(ctx) function');

@@ -1,7 +1,3 @@
-// Core Floway plugin architecture invariant:
-// Plugins ALWAYS adapt to the host; the host may freely break plugin
-// compatibility at any time without backwards-compatibility shims.
-
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -51,7 +47,6 @@ const toPascalIdentifier = (slug: string): string => {
     .filter(Boolean)
     .map(part => `${part[0]!.toUpperCase()}${part.slice(1)}`)
     .join('');
-  if (pascal.length === 0) return 'CustomUpstream';
   return /^[0-9]/.test(pascal) ? `Upstream${pascal}` : pascal;
 };
 
@@ -92,12 +87,12 @@ export const initPluginProject = (
   const pluginName = options.name ?? `${displayName} Upstream Plugin`;
   const version = options.version ?? '0.1.0';
   const packageName = toSlug(pluginId);
-  const pascalKind = toPascalIdentifier(upstreamKind);
 
   if (!PLUGIN_ID_PATTERN.test(pluginId)) {
     throw new Error(`Invalid plugin id "${pluginId}". Must match ${PLUGIN_ID_PATTERN}.`);
   }
   pluginUpstreamContributionSchema.parse({ kind: upstreamKind, displayName });
+  const pascalKind = toPascalIdentifier(upstreamKind);
 
   const vars: Record<string, string> = {
     displayName,

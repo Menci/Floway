@@ -1,8 +1,30 @@
+import type { ReactNode } from 'react';
+
 import type { UpstreamRecord } from '../../api/types';
 import { PluginErrorBoundary } from '../../plugins/error-boundary';
-import { useUpstreamWebRegistryVersion } from '../../plugins/use-upstream-web-registry';
-import { upstreamWebRegistry } from '../../upstreams';
+import { upstreamWebRegistry, useUpstreamWebRegistryVersion } from '../../upstreams';
 import { isPersisted, previewRecord } from './data';
+
+const wrapPluginSection = (
+  record: UpstreamRecord,
+  sectionKey: string,
+  content: ReactNode,
+  configPreview?: unknown,
+): ReactNode => {
+  const pluginOwner = upstreamWebRegistry.getPluginOwner(record.kind);
+  if (pluginOwner === null) return content;
+
+  return (
+    <PluginErrorBoundary
+      configPreview={configPreview}
+      key={`${pluginOwner}:${record.kind}:${record.id}:${sectionKey}`}
+      kind={record.kind}
+      pluginId={pluginOwner}
+    >
+      {content}
+    </PluginErrorBoundary>
+  );
+};
 
 export function UpstreamKindConfigSection({
   readOnly = false,
@@ -15,29 +37,17 @@ export function UpstreamKindConfigSection({
 }) {
   useUpstreamWebRegistryVersion();
   const ConfigSection = upstreamWebRegistry.get(record.kind).ConfigSection;
-  const pluginOwner = upstreamWebRegistry.getPluginOwner(record.kind);
-  const content = (
+  return wrapPluginSection(
+    record,
+    'config',
     <ConfigSection
       buildPreviewRecord={values => previewRecord(record, values)}
       isPersisted={isPersisted(record)}
       onPatch={onPatch}
       readOnly={readOnly}
       record={record}
-    />
-  );
-
-  if (pluginOwner === null) return content;
-
-  return (
-    <PluginErrorBoundary
-      config={record.config}
-      key={`${pluginOwner}:${record.kind}:${record.id}`}
-      kind={record.kind}
-      pluginId={pluginOwner}
-      section="config"
-    >
-      {content}
-    </PluginErrorBoundary>
+    />,
+    record.config,
   );
 }
 
@@ -45,20 +55,5 @@ export function ApiPathsSection({ readOnly, record }: { readOnly: boolean; recor
   useUpstreamWebRegistryVersion();
   const Section = upstreamWebRegistry.get(record.kind).ApiPathsSection;
   if (Section === undefined) return null;
-  const pluginOwner = upstreamWebRegistry.getPluginOwner(record.kind);
-  const content = <Section readOnly={readOnly} />;
-
-  if (pluginOwner === null) return content;
-
-  return (
-    <PluginErrorBoundary
-      config={record.config}
-      key={`${pluginOwner}:${record.kind}:${record.id}:api-paths`}
-      kind={record.kind}
-      pluginId={pluginOwner}
-      section="apiPaths"
-    >
-      {content}
-    </PluginErrorBoundary>
-  );
+  return wrapPluginSection(record, 'api-paths', <Section readOnly={readOnly} />);
 }

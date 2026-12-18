@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { beforeEach, describe, expect, test } from 'vitest';
 import { z } from 'zod';
 
-import { UpstreamExtensionPointDriver } from '../src/upstream-driver.ts';
+import { UpstreamPluginDriver } from '../src/upstream-driver.ts';
 import { resetCompiledDataPlaneForTesting } from '@floway-dev/gateway-data-plane/testing';
 import {
   HOST_CONTRACT_EPOCH,
@@ -77,7 +77,6 @@ const makeBrokenPipeline = () =>
 const makePluginRegistration = (options: {
   readonly kind: string;
   readonly pipelines?: UpstreamPipelineMap;
-  readonly throwOnBlueprint?: boolean;
   readonly throwOnCreateRoutes?: boolean;
   readonly withRoute?: boolean;
 }): AnyUpstreamControlPlaneRegistration => {
@@ -107,15 +106,12 @@ const makePluginRegistration = (options: {
       config: { baseUrl: String((record.config as { baseUrl?: unknown })?.baseUrl ?? '') },
       state: null,
     }),
-    serializeBlueprint: (base: BlueprintUpstreamRecordBase) => {
-      if (options.throwOnBlueprint) throw new Error('blueprint exploded');
-      return {
-        ...base,
-        kind: options.kind,
-        config: { baseUrl: 'https://acme.example.com' },
-        state: null,
-      };
-    },
+    serializeBlueprint: (base: BlueprintUpstreamRecordBase) => ({
+      ...base,
+      kind: options.kind,
+      config: { baseUrl: 'https://acme.example.com' },
+      state: null,
+    }),
     ...(options.throwOnCreateRoutes
       ? {
           createRoutes: () => {
@@ -130,27 +126,29 @@ const makePluginRegistration = (options: {
   });
 };
 
-describe('UpstreamExtensionPointDriver', () => {
+describe('UpstreamPluginDriver', () => {
   let cpRegistry: UpstreamControlPlaneRegistry;
-  let driver: UpstreamExtensionPointDriver;
+  let driver: UpstreamPluginDriver;
 
   beforeEach(() => {
     const builtins = createMockControlPlaneRegistrations();
     installMockUpstreamRegistrations(builtins.map(r => r.runtime));
     cpRegistry = createUpstreamControlPlaneRegistry(builtins);
     resetCompiledDataPlaneForTesting();
-    driver = new UpstreamExtensionPointDriver(cpRegistry);
+    driver = new UpstreamPluginDriver(cpRegistry);
   });
 
-  test('activates a new plugin upstream kind, rebuilds data-plane, and cleans up on deactivate', () => {
+  test('preflights without mutating registries, activates a new plugin upstream kind, and cleans up on deactivate', () => {
     const reg = makePluginRegistration({ kind: 'acme', withRoute: true });
     const manifest = makeManifest([{ kind: 'acme', displayName: 'Acme' }]);
 
-    const result = driver.activatePlugin({
-      pluginId: 'acme-plugin',
-      manifest,
-      contributions: { upstreams: [reg] },
-    });
+    const preflight = driver.preflightPlugin('acme-plugin', manifest, [reg]);
+    expect(preflight.activeCount).toBe(1);
+    expect(preflight.diagnostics).toEqual([]);
+    expect(upstreamRegistry.has('acme')).toBe(false);
+    expect(cpRegistry.has('acme')).toBe(false);
+
+    const result = driver.activatePlugin('acme-plugin', manifest, [reg]);
 
     expect(result.activeCount).toBe(1);
     expect(result.overridesBuiltins).toEqual([]);
@@ -190,11 +188,7 @@ describe('UpstreamExtensionPointDriver', () => {
     const overrideReg = makePluginRegistration({ kind: 'custom' });
     const manifest = makeManifest([{ kind: 'custom', displayName: 'Custom Override' }]);
 
-    const result = driver.activatePlugin({
-      pluginId: 'custom-override-plugin',
-      manifest,
-      contributions: { upstreams: [overrideReg] },
-    });
+    const result = driver.activatePlugin('custom-override-plugin', manifest, [overrideReg]);
 
     expect(result.activeCount).toBe(1);
     expect(result.overridesBuiltins).toEqual(['custom']);
@@ -220,11 +214,7 @@ describe('UpstreamExtensionPointDriver', () => {
     });
     const partialManifest = makeManifest([{ kind: 'acme-partial', displayName: 'Acme Partial' }]);
 
-    const partialResult = driver.activatePlugin({
-      pluginId: 'acme-partial-plugin',
-      manifest: partialManifest,
-      contributions: { upstreams: [partialReg] },
-    });
+    const partialResult = driver.activatePlugin('acme-partial-plugin', partialManifest, [partialReg]);
 
     expect(partialResult.activeCount).toBe(1);
     expect(partialResult.diagnostics.some(d => d.code === 'PIPELINE_COMPILE_FAILED')).toBe(true);
@@ -242,11 +232,7 @@ describe('UpstreamExtensionPointDriver', () => {
     });
     const brokenManifest = makeManifest([{ kind: 'acme-broken', displayName: 'Acme Broken' }]);
 
-    const brokenResult = driver.activatePlugin({
-      pluginId: 'acme-broken-plugin',
-      manifest: brokenManifest,
-      contributions: { upstreams: [totalBrokenReg] },
-    });
+    const brokenResult = driver.activatePlugin('acme-broken-plugin', brokenManifest, [totalBrokenReg]);
 
     expect(brokenResult.activeCount).toBe(0);
     expect(brokenResult.diagnostics.some(d => d.code === 'PIPELINE_COMPILE_FAILED')).toBe(true);
@@ -259,11 +245,7 @@ describe('UpstreamExtensionPointDriver', () => {
     const reg = makePluginRegistration({ kind: 'acme-routes', throwOnCreateRoutes: true });
     const manifest = makeManifest([{ kind: 'acme-routes', displayName: 'Acme Routes' }]);
 
-    const result = driver.activatePlugin({
-      pluginId: 'acme-routes-plugin',
-      manifest,
-      contributions: { upstreams: [reg] },
-    });
+    const result = driver.activatePlugin('acme-routes-plugin', manifest, [reg]);
 
     expect(result.activeCount).toBe(1);
     expect(result.diagnostics.some(d => d.code === 'CONTROL_PLANE_ROUTES_FAILED')).toBe(true);
@@ -275,19 +257,11 @@ describe('UpstreamExtensionPointDriver', () => {
   test('rejects cross-plugin kind conflicts and reports inUse / validateUpgrade accurately', async () => {
     const manifestA = makeManifest([{ kind: 'acme', displayName: 'Acme A' }]);
     const regA = makePluginRegistration({ kind: 'acme' });
-    const first = driver.activatePlugin({
-      pluginId: 'plugin-a',
-      manifest: manifestA,
-      contributions: { upstreams: [regA] },
-    });
+    const first = driver.activatePlugin('plugin-a', manifestA, [regA]);
     expect(first.activeCount).toBe(1);
 
     const regB = makePluginRegistration({ kind: 'acme' });
-    const conflict = driver.activatePlugin({
-      pluginId: 'plugin-b',
-      manifest: manifestA,
-      contributions: { upstreams: [regB] },
-    });
+    const conflict = driver.activatePlugin('plugin-b', manifestA, [regB]);
     expect(conflict.activeCount).toBe(0);
     expect(conflict.diagnostics.some(d => d.code === 'SETUP_THROW' && d.message.includes('plugin-a'))).toBe(true);
 
@@ -318,14 +292,13 @@ describe('UpstreamExtensionPointDriver', () => {
       upstreamKind: 'acme',
     }]);
 
-    const dropCheck = driver.validateUpgrade(manifestA, makeManifest([{ kind: 'other', displayName: 'Other' }]), usage);
+    const dropCheck = driver.validateUpgrade(makeManifest([{ kind: 'other', displayName: 'Other' }]), usage);
     expect(dropCheck.ok).toBe(false);
     if (!dropCheck.ok) {
       expect(dropCheck.inUse).toEqual(usage);
     }
 
     const keepCheck = driver.validateUpgrade(
-      manifestA,
       makeManifest([{ kind: 'acme', displayName: 'Acme' }, { kind: 'other', displayName: 'Other' }]),
       usage,
     );

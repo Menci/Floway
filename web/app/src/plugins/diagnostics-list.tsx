@@ -5,15 +5,6 @@ import { fluentComponents } from '@floway-dev/web-winui';
 
 const { Text } = fluentComponents;
 
-export const formatJsonPreview = (value: unknown): string => {
-  if (value === undefined) return 'null';
-  try {
-    return JSON.stringify(value, null, 2);
-  } catch {
-    return String(value);
-  }
-};
-
 export function PluginDiagnosticsList({
   diagnostics,
 }: {
@@ -26,11 +17,11 @@ export function PluginDiagnosticsList({
   return (
     <ul className="m-0 p-0 list-none grid gap-2">
       {diagnostics.map((item, index) => {
-        const symbolRef = item.packageName !== undefined
-          ? item.symbolName !== undefined
-            ? `${item.packageName}#${item.symbolName}`
-            : item.packageName
-          : item.symbolName;
+        const symbolRef = item.packageName === undefined
+          ? undefined
+          : item.symbolName === undefined
+            ? item.packageName
+            : `${item.packageName}#${item.symbolName}`;
 
         return (
           <li

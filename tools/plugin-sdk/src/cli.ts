@@ -1,14 +1,11 @@
 #!/usr/bin/env node
-// Core Floway plugin architecture invariant:
-// Plugins ALWAYS adapt to the host; the host may freely break plugin
-// compatibility at any time without backwards-compatibility shims.
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { BUILTIN_UPSTREAM_VENDORS, buildPluginArchive } from './builder.ts';
+import { BUILTIN_UPSTREAM_VENDORS, buildPluginArchive, type BuildPluginResult } from './builder.ts';
 import { checkPluginArchive } from './checker.ts';
 import { syncHostCompatFile } from './host-compat-gen.ts';
 import { initPluginProject } from './init.ts';
@@ -16,7 +13,7 @@ import { initPluginProject } from './init.ts';
 const USAGE = `Floway Plugin SDK CLI
 
 Usage:
-  floway-plugin init <dir> [--id <id>] [--name <name>] [--kind <kind>] [--display-name <name>] [--force]
+  floway-plugin init <dir> [--id <id>] [--name <name>] [--version <version>] [--kind <kind>] [--display-name <name>] [--force]
   floway-plugin build [--builtin <vendor|all>] [--config <path>] [--out <dir>]
   floway-plugin check <file.flwplg>
   floway-plugin generate-host-compat [--check] [--out <path>]
@@ -24,6 +21,10 @@ Usage:
 Built-in upstream vendors:
   ${BUILTIN_UPSTREAM_VENDORS.join(', ')}
 `;
+
+const formatBuildSummary = (built: BuildPluginResult): string =>
+  `Built ${built.manifest.id}@${built.manifest.version} -> ${built.archivePath} `
+  + `(${built.archiveBytes.length} bytes, ${built.files.length} files, ${built.durationMs}ms)`;
 
 export interface CliStreams {
   readonly stdout: (line: string) => void;
@@ -96,10 +97,7 @@ export const runCli = async (
             builtin: vendor,
             ...(parsed.values.out !== undefined ? { outDir: parsed.values.out } : {}),
           });
-          streams.stdout(
-            `Built ${built.manifest.id}@${built.manifest.version} -> ${built.archivePath} `
-            + `(${built.archiveBytes.length} bytes, ${built.files.length} files, ${built.durationMs}ms)`,
-          );
+          streams.stdout(formatBuildSummary(built));
         }
         return 0;
       }
@@ -108,10 +106,7 @@ export const runCli = async (
         ...(parsed.values.config !== undefined ? { configPath: parsed.values.config } : {}),
         ...(parsed.values.out !== undefined ? { outDir: parsed.values.out } : {}),
       });
-      streams.stdout(
-        `Built ${built.manifest.id}@${built.manifest.version} -> ${built.archivePath} `
-        + `(${built.archiveBytes.length} bytes, ${built.files.length} files, ${built.durationMs}ms)`,
-      );
+      streams.stdout(formatBuildSummary(built));
       return 0;
     }
 

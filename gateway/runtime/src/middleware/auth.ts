@@ -173,10 +173,8 @@ export const controlPlaneAuthMiddleware = async (c: AuthedContext, next: Next) =
   await next();
 };
 
-// Gates high-privilege host operations (such as installing or toggling
-// executable plugins) to directly authenticated administrators — accepting
-// `x-floway-session` or `x-floway-admin-key`, and rejecting both non-admins
-// and API keys (even API keys owned by an admin user).
+// Rejects admin-owned API keys in addition to non-admins so plugin management
+// requires an interactive session or the host admin key.
 export const adminDirectAuthMiddleware = async (c: AuthedContext, next: Next) => {
   if (!userFromContext(c).isAdmin) {
     return c.json({ error: 'Admin privileges required' }, 403);

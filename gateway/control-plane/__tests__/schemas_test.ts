@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'vitest';
 
 import { createAliasBody, updateUpstreamBody } from '../src/schemas.ts';
-import { createUpstreamBody } from './test-utils/app.ts';
+import { testUpstreamRegistry } from './test-utils/app.ts';
+import { validateCreateUpstreamBody } from '@floway-dev/upstream-control-plane';
 
 const baseLocalManual = {
   kind: 'azure' as const,
@@ -25,7 +26,7 @@ describe('upstreamModelSchema chat', () => {
     model.kind = 'embedding';
     model.endpoints = { openaiEmbeddings: {} };
     model.chat = { modalities: { input: ['text'], output: ['text'] } };
-    expect(createUpstreamBody.safeParse(body).success).toBe(false);
+    expect(validateCreateUpstreamBody(testUpstreamRegistry, body).ok).toBe(false);
   });
 
   test('accepts output modalities without text', () => {
@@ -33,14 +34,14 @@ describe('upstreamModelSchema chat', () => {
     (body.manual_models[0] as Record<string, unknown>).chat = {
       modalities: { input: ['text'], output: ['image'] },
     };
-    expect(createUpstreamBody.safeParse(body).success).toBe(true);
+    expect(validateCreateUpstreamBody(testUpstreamRegistry, body).ok).toBe(true);
   });
 
   test.each([[['audio'], true], [[], false]] as const)('validates %j inputs identically for manual models and alias announcements', (input, expected) => {
     const chat = { modalities: { input, output: ['text'] } };
     const body = structuredClone(baseLocalManual);
     Object.assign(body.manual_models[0], { chat });
-    expect(createUpstreamBody.safeParse(body).success).toBe(expected);
+    expect(validateCreateUpstreamBody(testUpstreamRegistry, body).ok).toBe(expected);
     expect(createAliasBody.safeParse({
       name: 'a',
       kind: 'chat',
@@ -54,7 +55,10 @@ describe('upstreamModelSchema chat', () => {
 });
 
 test('upstream creation leaves omitted upstream and model flag overrides absent', () => {
-  expect(createUpstreamBody.parse(baseLocalManual)).toStrictEqual(baseLocalManual);
+  expect(validateCreateUpstreamBody(testUpstreamRegistry, baseLocalManual)).toStrictEqual({
+    ok: true,
+    data: baseLocalManual,
+  });
 });
 
 describe('upstreamModelSchema rerank', () => {
@@ -78,11 +82,11 @@ describe('upstreamModelSchema rerank', () => {
   test('derives rerank from its sole endpoint before validating the target', () => {
     const body = hybridRerank();
     delete (body.manual_models[0] as Partial<typeof body.manual_models[0]>).kind;
-    expect(createUpstreamBody.safeParse(body).success).toBe(true);
+    expect(validateCreateUpstreamBody(testUpstreamRegistry, body).ok).toBe(true);
   });
 });
 
-test('createUpstreamBody rejects unregistered kinds and missing required registration config fields', () => {
+test('validateCreateUpstreamBody rejects unregistered kinds and missing required registration config fields', () => {
   const valid = {
     kind: 'custom' as const,
     name: 'Anonymous',
@@ -93,9 +97,9 @@ test('createUpstreamBody rejects unregistered kinds and missing required registr
       endpoints: {},
     },
   };
-  expect(createUpstreamBody.safeParse(valid).success).toBe(true);
-  expect(createUpstreamBody.safeParse({ ...valid, config: { apiKey: '' } }).success).toBe(false);
-  expect(createUpstreamBody.safeParse({ ...valid, kind: 'unregistered' }).success).toBe(false);
+  expect(validateCreateUpstreamBody(testUpstreamRegistry, valid).ok).toBe(true);
+  expect(validateCreateUpstreamBody(testUpstreamRegistry, { ...valid, config: { apiKey: '' } }).ok).toBe(false);
+  expect(validateCreateUpstreamBody(testUpstreamRegistry, { ...valid, kind: 'unregistered' }).ok).toBe(false);
 });
 
 test('updateUpstreamBody validates open upstream kind slugs', () => {

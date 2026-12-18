@@ -1,11 +1,10 @@
 // Because `gateway/data-plane` stays statically decoupled from concrete
 // `@floway-dev/upstream-*` packages, `dispatch-upstream` reads
 // `upstreamRegistry` lazily at `compile()` time rather than during module
-// evaluation. To preserve the compile-once invariant without threading
-// compiled sub-request or turn handles through stage and route factories,
-// every production data-plane pipeline MUST be compiled strictly once in this
-// file and read through `getCompiledDataPlane()`. Never add ad-hoc
-// `compile(...)` calls in route modules, stages, or `mountDataPlane()`.
+// evaluation. Keep static compilation centralized in this file
+// (`getCompiledDataPlane()` for reads, `rebuildCompiledDataPlane()` when
+// plugins update `upstreamRegistry`) instead of adding ad-hoc `compile(...)`
+// calls in route modules, stages, or `mountDataPlane()`.
 
 import { openaiAudioTranscriptionsRoute } from './audio/openai-audio-transcriptions/index.ts';
 import {
@@ -89,8 +88,8 @@ let cached: CompiledDataPlane | null = null;
 export const getCompiledDataPlane = (): CompiledDataPlane => (cached ??= compileAllDataPlanePipelines());
 
 // Compiles a fresh snapshot against the current `upstreamRegistry` and swaps
-// the active singleton only if every pipeline compiles cleanly. If any plugin
-// pipeline fails static compilation, the previously active snapshot stays live.
+// the active singleton only if every pipeline compiles cleanly; if compilation
+// throws, the previous snapshot stays live.
 export const rebuildCompiledDataPlane = (): CompiledDataPlane => {
   const next = compileAllDataPlanePipelines();
   cached = next;

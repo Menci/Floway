@@ -9,10 +9,7 @@ import { getPluginManager } from '@floway-dev/gateway-plugins';
 import { createAppTestHarness } from '@floway-dev/gateway-runtime/testing';
 import type { UpstreamKind, UpstreamModelConfig, UpstreamRecord } from '@floway-dev/upstream';
 import { installMockUpstreamRegistrations } from '@floway-dev/upstream/testing';
-import {
-  buildCreateUpstreamBodySchema,
-  createUpstreamControlPlaneRegistry,
-} from '@floway-dev/upstream-control-plane';
+import { createUpstreamControlPlaneRegistry } from '@floway-dev/upstream-control-plane';
 import { createMockControlPlaneRegistrations } from '@floway-dev/upstream-control-plane/testing';
 
 export * from '@floway-dev/gateway-runtime/testing';
@@ -20,7 +17,6 @@ export * from '@floway-dev/gateway-runtime/testing';
 const TEST_UPSTREAM_REGISTRATIONS = createMockControlPlaneRegistrations();
 
 export const testUpstreamRegistry = createUpstreamControlPlaneRegistry(TEST_UPSTREAM_REGISTRATIONS);
-export const createUpstreamBody = buildCreateUpstreamBodySchema(TEST_UPSTREAM_REGISTRATIONS);
 
 export const installTestUpstreamRegistrations = () =>
   installMockUpstreamRegistrations(TEST_UPSTREAM_REGISTRATIONS.map(registration => registration.runtime));
@@ -42,8 +38,8 @@ const harness = createAppTestHarness({
   app: createControlPlaneApp(TEST_UPSTREAM_REGISTRATIONS),
   installDefaultMocks: false,
   onReset: () => {
-    getPluginManager().resetForTesting();
     installTestUpstreamRegistrations();
+    getPluginManager().resetForTesting();
   },
   refreshUpstreamModels: refreshModels,
 });

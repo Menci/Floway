@@ -1,7 +1,8 @@
 import { crc32 } from 'node:zlib';
 
 import { Hono } from 'hono';
-import { afterEach, describe, expect, test } from 'vitest';
+import { HTTPException } from 'hono/http-exception';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { z } from 'zod';
 
 import { MOCKED_FETCH_EGRESS, requestApp, setupAppTest } from '../test-utils/app.ts';
@@ -172,7 +173,6 @@ const packPlugin = (manifest: PluginManifest, versionTag = 'v1'): Uint8Array =>
 
 const installTestLoader = (): void => {
   const loader: PluginServerLoader = {
-    runtimeKind: 'node',
     loadServerModule({ source }) {
       const versionTag = source.includes('v2') ? 'v2' : 'v1';
       return Promise.resolve({
@@ -194,9 +194,7 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     const { repo, adminSession, adminKey } = await setupAppTest({ upstream: null });
     installTestLoader();
 
-    // Create a session for non-admin user 2 (`tester`).
     const nonAdminSession = (await repo.sessions.create(2)).id;
-    // Create an API key owned by seed admin user 1.
     const adminApiKey = 'raw_admin_api_key_secret';
     await repo.apiKeys.save({
       id: 'key_admin_1',
@@ -211,11 +209,9 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
       dumpRetentionSeconds: null,
     });
 
-    // Unauthenticated rejected 401 on every endpoint.
     expect((await requestApp('/api/plugins', {})).status).toBe(401);
     expect((await requestApp('/api/plugins/web-runtime', {})).status).toBe(401);
 
-    // Non-admin user can read /web-runtime but cannot manage plugins.
     expect((await requestApp('/api/plugins/web-runtime', {
       headers: { 'x-floway-session': nonAdminSession },
     })).status).toBe(200);
@@ -228,7 +224,6 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
       body: new Uint8Array([1, 2, 3]),
     })).status).toBe(403);
 
-    // Admin API key can read /web-runtime but is rejected 403 on direct admin endpoints!
     expect((await requestApp('/api/plugins/web-runtime', {
       headers: { 'x-api-key': adminApiKey },
     })).status).toBe(200);
@@ -238,7 +233,6 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     expect(apiKeyAdminList.status).toBe(403);
     expect(((await apiKeyAdminList.json()) as { error: string }).error).toContain('Direct admin authentication');
 
-    // Admin session & x-floway-admin-key are both allowed.
     const sessionList = await requestApp('/api/plugins', {
       headers: { 'x-floway-session': adminSession },
     });
@@ -273,12 +267,11 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
   });
 
   test('supports full plugin install, web asset serving, dynamic upstream CRUD/actions, degraded state, upgrade, and uninstall', async () => {
-    const { adminSession } = await setupAppTest({ upstream: null });
+    const { repo, adminSession } = await setupAppTest({ upstream: null });
     installTestLoader();
 
     const archiveV1 = packPlugin(makeManifest({ version: '1.0.0' }), 'v1');
 
-    // 1. Validate via multipart/form-data (dry-run).
     const validateForm = new FormData();
     validateForm.append('file', new File([new Uint8Array(archiveV1)], 'acme.flwplg', { type: 'application/octet-stream' }));
     const validateRes = await requestApp('/api/plugins/validate', {
@@ -291,7 +284,6 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     expect(validated.id).toBe('acme-plugin');
     expect(validated.status).toBe('active');
 
-    // 2. Install via raw application/octet-stream.
     const installRes = await requestApp('/api/plugins', {
       method: 'POST',
       headers: {
@@ -305,7 +297,6 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     expect(installed.id).toBe('acme-plugin');
     expect(installed.status).toBe('active');
 
-    // Duplicate install -> 409.
     const dupRes = await requestApp('/api/plugins', {
       method: 'POST',
       headers: {
@@ -316,7 +307,6 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     });
     expect(dupRes.status).toBe(409);
 
-    // 3. Web runtime & immutable web asset serving (blocks server/* & manifest.json).
     const webRuntimeRes = await requestApp('/api/plugins/web-runtime', {
       headers: { 'x-floway-session': adminSession },
     });
@@ -341,7 +331,6 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     });
     expect(manifestLeakRes.status).toBe(404);
 
-    // 4. Dynamic POST /api/upstreams + dynamic /api/upstreams/acme/* action route + crash isolation.
     const createUpstreamRes = await requestApp('/api/upstreams', {
       method: 'POST',
       headers: {
@@ -381,7 +370,22 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     expect(crashBody.error.type).toBe('internal_error');
     expect(crashBody.error.message).toBe('plugin action boom');
 
-    // 5. Upgrade plugin to v2 -> live action route cache invalidates immediately.
+    // Unmatched `/api/upstreams/:kind/*` falls through to downstream routes and
+    // must preserve downstream HTTPExceptions instead of turning them into 500.
+    const conflictSpy = vi.spyOn(repo.upstreams, 'getById').mockRejectedValueOnce(
+      new HTTPException(409, { message: 'Upstream acme changed concurrently' }),
+    );
+    try {
+      const fallthroughRes = await requestApp('/api/upstreams/acme/list-models', {
+        method: 'POST',
+        headers: { 'x-floway-session': adminSession },
+      });
+      expect(fallthroughRes.status).toBe(409);
+      expect(await fallthroughRes.json()).toEqual({ error: 'Upstream acme changed concurrently' });
+    } finally {
+      conflictSpy.mockRestore();
+    }
+
     const archiveV2 = packPlugin(makeManifest({ version: '2.0.0' }), 'v2');
     const upgradeRes = await requestApp('/api/plugins/acme-plugin', {
       method: 'PUT',
@@ -405,7 +409,6 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     expect(echoV2Res.status).toBe(200);
     expect(await echoV2Res.json()).toEqual({ ok: true, version: 'v2', username: 'admin', msg: 'after-upgrade' });
 
-    // 6. Disable plugin -> existing upstream degrades gracefully without crashing list/get/export/patch/delete!
     const disableRes = await requestApp('/api/plugins/acme-plugin', {
       method: 'PATCH',
       headers: {
@@ -446,8 +449,6 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     };
     expect(degradedSingle.pluginUnavailable).toBe(true);
     expect(degradedSingle.cachedModels).toEqual([]);
-    // Admin full-edit GET uses serializeUpstreamFull (raw clone of stored config),
-    // while list/redacted views return `{}` so secrets are never leaked.
     expect(degradedSingle.config).toEqual({ baseUrl: 'https://acme.example.com', secret: 'top-secret' });
 
     const exportRes = await requestApp('/api/export', {
@@ -458,7 +459,6 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     expect(exported.data.upstreams[0]!.pluginUnavailable).toBe(true);
     expect(exported.data.upstreams[0]!.config.secret).toBe('top-secret');
 
-    // PATCH allows toggling enabled/name on degraded upstream, rejects config edits with 409.
     const patchMetaRes = await requestApp(`/api/upstreams/${createdUpstream.id}`, {
       method: 'PATCH',
       headers: {
@@ -486,7 +486,6 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     });
     expect(listModelsRes.status).toBe(409);
 
-    // 7. DELETE /api/plugins/:id blocked with 409 + inUse until orphaned upstream is deleted.
     const blockedUninstall = await requestApp('/api/plugins/acme-plugin', {
       method: 'DELETE',
       headers: { 'x-floway-session': adminSession },

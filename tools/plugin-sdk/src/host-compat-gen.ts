@@ -1,16 +1,10 @@
-// Core Floway plugin architecture invariant:
-// Plugins ALWAYS adapt to the host; the host may freely break plugin
-// compatibility at any time without backwards-compatibility shims.
-//
-// This generator hashes every exported symbol's normalized TypeScript signature
-// across all whitelisted server and web host modules so compiled `.flwplg`
-// manifests record exact per-symbol ABI fingerprints.
-
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import type { SourceFile } from 'typescript/unstable/ast';
+import { isImportDeclaration, isNamespaceImport } from 'typescript/unstable/ast/is';
 import type { FileSystem } from 'typescript/unstable/fs';
 import {
   API,
@@ -59,6 +53,10 @@ const DECLARATION_KIND_FLAGS: readonly (readonly [string, SymbolFlags])[] = [
 const VALID_IDENTIFIER_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 const IMPORT_TYPE_PATH_PATTERN = /import\("([^"]+)"\)/g;
 const NODE_MODULES_PNPM_SEGMENT = /.*\/node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?/;
+// TypeScript encodes `unique symbol` property keys as `__@<name>@<symbolId>`,
+// where `<symbolId>` is a program-wide counter that shifts whenever unrelated
+// files change. Strip the ephemeral numeric ID so hashes stay deterministic.
+const TS_UNIQUE_SYMBOL_KEY_PATTERN = /__@([^@\s:;,\])}>]+)@\d+/g;
 
 const compareCodeUnits = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -67,27 +65,22 @@ const shortSha256 = (input: string): string =>
 
 const toPosixPath = (value: string): string => value.replaceAll('\\', '/');
 
-interface PathNormalizer {
-  readonly repoRoots: readonly string[];
-}
-
-const createPathNormalizer = (repoRoot: string): PathNormalizer => {
+const createRepoRootPrefixes = (repoRoot: string): readonly string[] => {
   const candidates = new Set<string>([toPosixPath(resolve(repoRoot)).replace(/\/+$/, '')]);
   if (existsSync(repoRoot)) {
     candidates.add(toPosixPath(realpathSync(repoRoot)).replace(/\/+$/, ''));
   }
-  // Longest prefix first so worktree paths strip cleanly before any ancestor match.
-  const repoRoots = [...candidates].sort((a, b) => b.length - a.length || compareCodeUnits(a, b));
-  return { repoRoots };
+  // Longest prefix first so a longer symlink or realpath root matches before any shorter prefix.
+  return [...candidates].sort((a, b) => b.length - a.length || compareCodeUnits(a, b));
 };
 
-const normalizeImportPath = (rawPath: string, normalizer: PathNormalizer): string => {
+const normalizeImportPath = (rawPath: string, repoRoots: readonly string[]): string => {
   let normalized = toPosixPath(rawPath);
 
   if (NODE_MODULES_PNPM_SEGMENT.test(normalized)) {
     normalized = normalized.replace(NODE_MODULES_PNPM_SEGMENT, 'node_modules/');
   } else {
-    for (const root of normalizer.repoRoots) {
+    for (const root of repoRoots) {
       if (normalized === root) {
         normalized = '<repo>';
         break;
@@ -102,64 +95,78 @@ const normalizeImportPath = (rawPath: string, normalizer: PathNormalizer): strin
   return normalized;
 };
 
-export const normalizeTypeSignature = (rawType: string, repoRoot: string = DEFAULT_REPO_ROOT): string => {
-  const normalizer = createPathNormalizer(repoRoot);
-  return normalizeTypeWithNormalizer(rawType, normalizer);
-};
+const normalizeSymbolKey = (name: string): string =>
+  name.replace(TS_UNIQUE_SYMBOL_KEY_PATTERN, '__@$1');
 
-const normalizeTypeWithNormalizer = (rawType: string, normalizer: PathNormalizer): string =>
+const normalizeTypeWithRoots = (rawType: string, repoRoots: readonly string[]): string =>
   rawType
     .replace(IMPORT_TYPE_PATH_PATTERN, (_match, importPath: string) =>
-      `import("${normalizeImportPath(importPath, normalizer)}")`)
+      `import("${normalizeImportPath(importPath, repoRoots)}")`)
+    .replace(TS_UNIQUE_SYMBOL_KEY_PATTERN, '__@$1')
     .replace(/\s+/g, ' ')
     .trim();
 
-const declarationKindSummary = (flags: SymbolFlags): string => {
+export const normalizeTypeSignatureForTesting = (
+  rawType: string,
+  repoRoot: string = DEFAULT_REPO_ROOT,
+): string => normalizeTypeWithRoots(rawType, createRepoRootPrefixes(repoRoot));
+
+const declarationKindSummary = (flags: SymbolFlags, symbolName: string): string => {
   const names: string[] = [];
   for (const [label, mask] of DECLARATION_KIND_FLAGS) {
     if ((flags & mask) !== 0) names.push(label);
   }
-  return names.length > 0 ? names.join('+') : 'Unknown';
+  if (names.length === 0) {
+    throw new Error(`Unrecognized TypeScript symbol flags (${flags}) for host export "${symbolName}"`);
+  }
+  return names.join('+');
 };
 
 const hashSymbolSignature = (
   checker: Checker,
   exportSymbol: TsSymbol,
-  normalizer: PathNormalizer,
+  repoRoots: readonly string[],
 ): string => {
-  const aliased = (exportSymbol.flags & SymbolFlags.Alias) !== 0
+  const effective = (exportSymbol.flags & SymbolFlags.Alias) !== 0
     ? checker.getAliasedSymbol(exportSymbol)
     : exportSymbol;
-  const effective = checker.isUnknownSymbol(aliased) ? exportSymbol : aliased;
+  if (checker.isUnknownSymbol(effective)) {
+    throw new Error(`Could not resolve aliased host export "${exportSymbol.name}"`);
+  }
 
-  const parts: string[] = [`kind=${declarationKindSummary(effective.flags)}`];
+  const parts: string[] = [`kind=${declarationKindSummary(effective.flags, exportSymbol.name)}`];
 
   if ((effective.flags & SymbolFlags.Value) !== 0) {
     const valueType = checker.getTypeOfSymbol(exportSymbol);
-    if (valueType) {
-      const valueStr = checker.typeToString(valueType, undefined, VALUE_TYPE_FLAGS);
-      parts.push(`value=${normalizeTypeWithNormalizer(valueStr, normalizer)}`);
+    if (!valueType) {
+      throw new Error(`Could not resolve value type for host export "${exportSymbol.name}"`);
     }
+    const valueStr = checker.typeToString(valueType, undefined, VALUE_TYPE_FLAGS);
+    parts.push(`value=${normalizeTypeWithRoots(valueStr, repoRoots)}`);
   }
 
   if ((effective.flags & SymbolFlags.Type) !== 0) {
     const declaredType = checker.getDeclaredTypeOfSymbol(effective);
     const declaredStr = checker.typeToString(declaredType, undefined, TYPE_ALIAS_FLAGS);
-    parts.push(`type=${normalizeTypeWithNormalizer(declaredStr, normalizer)}`);
+    parts.push(`type=${normalizeTypeWithRoots(declaredStr, repoRoots)}`);
 
     if ((effective.flags & (SymbolFlags.Interface | SymbolFlags.Class)) !== 0) {
-      const props = [...checker.getPropertiesOfType(declaredType)]
-        .sort((a, b) => compareCodeUnits(a.name, b.name));
+      const props = checker.getPropertiesOfType(declaredType);
       if (props.length > 0) {
         const memberEntries: string[] = [];
         for (const prop of props) {
           const propType = checker.getTypeOfSymbol(prop);
-          const propTypeStr = propType
-            ? normalizeTypeWithNormalizer(checker.typeToString(propType, undefined, VALUE_TYPE_FLAGS), normalizer)
-            : 'unknown';
+          if (!propType) {
+            throw new Error(`Could not resolve property type for "${exportSymbol.name}.${prop.name}"`);
+          }
+          const propTypeStr = normalizeTypeWithRoots(
+            checker.typeToString(propType, undefined, VALUE_TYPE_FLAGS),
+            repoRoots,
+          );
           const optionalMarker = (prop.flags & SymbolFlags.Optional) !== 0 ? '?' : '';
-          memberEntries.push(`${prop.name}${optionalMarker}:${propTypeStr}`);
+          memberEntries.push(`${normalizeSymbolKey(prop.name)}${optionalMarker}:${propTypeStr}`);
         }
+        memberEntries.sort(compareCodeUnits);
         parts.push(`members={${memberEntries.join(';')}}`);
       }
     }
@@ -188,26 +195,27 @@ const buildDefaultProbeSource = (specifiers: readonly string[]): string => {
   return `${imports.join('\n')}\nexport { ${exportsList} };\n`;
 };
 
-const extractStatementDefaultStatus = (
+const supportsDefaultImport = (
   checker: Checker,
-  sourceFile: { readonly statements: readonly unknown[] },
+  sourceFile: SourceFile,
   diagnosticPositions: ReadonlySet<number>,
   index: number,
+  specifier: string,
 ): boolean => {
-  const stmt = sourceFile.statements[index] as {
-    readonly pos?: number;
-    readonly end?: number;
-    readonly importClause?: { readonly name?: unknown };
-  } | undefined;
-  const defIdent = stmt?.importClause?.name;
-  if (!stmt || !defIdent) return false;
+  const stmt = sourceFile.statements[index];
+  if (!stmt || !isImportDeclaration(stmt) || !stmt.importClause?.name) {
+    throw new Error(`Unexpected AST structure for default import of "${specifier}"`);
+  }
   for (const pos of diagnosticPositions) {
-    if (stmt.pos !== undefined && stmt.end !== undefined && pos >= stmt.pos && pos <= stmt.end) {
+    if (pos >= stmt.pos && pos <= stmt.end) {
       return false;
     }
   }
-  const type = checker.getTypeAtLocation(defIdent as never);
-  return type !== undefined && !type.isErrorType();
+  const type = checker.getTypeAtLocation(stmt.importClause.name);
+  if (!type) {
+    throw new Error(`Could not resolve default import type for "${specifier}"`);
+  }
+  return !type.isErrorType();
 };
 
 export interface GenerateHostCompatOptions {
@@ -218,7 +226,7 @@ export const generateHostCompatTable = (
   options: GenerateHostCompatOptions = {},
 ): HostCompatTable => {
   const repoRoot = resolve(options.repoRoot ?? DEFAULT_REPO_ROOT);
-  const normalizer = createPathNormalizer(repoRoot);
+  const repoRoots = createRepoRootPrefixes(repoRoot);
 
   const serverSpecifierSet = new Set<string>(HOST_SERVER_MODULE_SPECIFIERS);
   const webOnlySpecifiers = HOST_WEB_MODULE_SPECIFIERS.filter(spec => !serverSpecifierSet.has(spec));
@@ -245,7 +253,6 @@ export const generateHostCompatTable = (
   }> = [];
 
   for (const probe of probes) {
-    if (probe.specifiers.length === 0) continue;
     const nsProbeName = `__floway_compat_${probe.label}_ns__.ts`;
     const defProbeName = `__floway_compat_${probe.label}_def__.ts`;
     const tsconfigName = `__floway_compat_${probe.label}__.tsconfig.json`;
@@ -302,21 +309,20 @@ export const generateHostCompatTable = (
         }
 
         const checker = project.checker;
-        const nsStatements = nsFile.statements as readonly unknown[];
 
         for (let i = 0; i < probe.specifiers.length; i++) {
           const specifier = probe.specifiers[i]!;
-          const stmt = nsStatements[i] as {
-            readonly importClause?: {
-              readonly namedBindings?: { readonly name?: unknown };
-            };
-          } | undefined;
-          const nsIdent = stmt?.importClause?.namedBindings?.name;
-          if (!nsIdent) {
+          const stmt = nsFile.statements[i];
+          if (
+            !stmt
+            || !isImportDeclaration(stmt)
+            || !stmt.importClause?.namedBindings
+            || !isNamespaceImport(stmt.importClause.namedBindings)
+          ) {
             throw new Error(`Unexpected AST structure for namespace import of "${specifier}"`);
           }
 
-          const aliasSym = checker.getSymbolAtLocation(nsIdent as never);
+          const aliasSym = checker.getSymbolAtLocation(stmt.importClause.namedBindings.name);
           if (!aliasSym) {
             throw new Error(`Could not resolve symbol for whitelisted host specifier "${specifier}"`);
           }
@@ -330,7 +336,7 @@ export const generateHostCompatTable = (
 
           for (const exp of exportedSymbols) {
             if (exp.name === 'export=') continue;
-            symbolHashes.set(exp.name, hashSymbolSignature(checker, exp, normalizer));
+            symbolHashes.set(exp.name, hashSymbolSignature(checker, exp, repoRoots));
           }
 
           const sortedBaseEntries = [...symbolHashes.entries()].sort(([a], [b]) => compareCodeUnits(a, b));
@@ -340,8 +346,7 @@ export const generateHostCompatTable = (
           symbolHashes.set('*', namespaceHash);
 
           if (!symbolHashes.has('default')) {
-            const supportsDefault = extractStatementDefaultStatus(checker, defFile, defDiagPositions, i);
-            if (supportsDefault) {
+            if (supportsDefaultImport(checker, defFile, defDiagPositions, i, specifier)) {
               symbolHashes.set('default', shortSha256(`synthetic-default|${namespaceHash}`));
             }
           }

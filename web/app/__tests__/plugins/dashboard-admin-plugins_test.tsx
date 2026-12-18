@@ -3,7 +3,7 @@ import { createMemoryRouter, Outlet, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { i18n } from '../../src/i18n';
-import { recordPluginClientDiagnostic } from '../../src/plugins/client-state';
+import { recordWebPluginClientDiagnostic } from '../../src/plugins/client-state';
 import { resetWebPluginsForTesting } from '../../src/plugins/loader';
 import DashboardAdminPlugins from '../../src/routes/dashboard-admin-plugins';
 import { primeDefaultSession } from '../test-session';
@@ -114,7 +114,7 @@ describe('DashboardAdminPlugins', () => {
       }],
     });
 
-    recordPluginClientDiagnostic('acme-active', {
+    recordWebPluginClientDiagnostic('acme-active', {
       side: 'web',
       severity: 'error',
       code: 'WEB_RENDER_CRASH',

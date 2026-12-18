@@ -46,7 +46,6 @@ const runSharedContract = (label: string, createRepo: () => Promise<Repo>) => {
       expect((await repo.plugins.list()).map(p => p.id)).toEqual(['alpha.plugin', 'zeta.plugin']);
       expect(await repo.plugins.getById('alpha.plugin')).toEqual(first);
 
-      // Re-uploading the same id replaces metadata/archive while preserving original createdAt.
       await repo.plugins.upsert({
         ...first,
         name: 'Alpha v2',

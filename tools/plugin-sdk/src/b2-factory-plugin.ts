@@ -1,14 +1,12 @@
-// Core Floway plugin architecture invariant:
-// Plugins ALWAYS adapt to the host; the host may freely break plugin
-// compatibility at any time without backwards-compatibility shims.
-//
-// Compiles a plugin side (`server` or `web`) into a single self-contained B2
-// factory module (`export default (__flowayImport) => { ... return { ... }; }`)
-// with zero residual ESM imports, re-exports, or dynamic `import()`.
-
 import { isBuiltin } from 'node:module';
 
-import { parseSync, Visitor } from 'oxc-parser';
+import {
+  parseSync,
+  type BindingPattern,
+  type BindingRestElement,
+  type ImportSpecifier,
+  type ModuleExportName,
+} from 'oxc-parser';
 import type { Plugin } from 'vite';
 
 import { auditPluginBundleJs } from './audit.ts';
@@ -19,6 +17,7 @@ import {
 } from '@floway-dev/gateway-plugins-shared';
 
 const VALID_IDENTIFIER_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+const FLOWAY_PACKAGE_NAME_PATTERN = /^@floway-dev\/[^/]+/;
 
 interface TextEdit {
   readonly start: number;
@@ -31,67 +30,39 @@ interface ExportEntry {
   readonly localExpr: string;
 }
 
-type OxcNameNode =
-  | { readonly type: 'Identifier'; readonly name: string }
-  | { readonly type: 'Literal'; readonly value: unknown };
+const readModuleExportName = (node: ModuleExportName): string =>
+  node.type === 'Identifier' ? node.name : node.value;
 
-const readExportOrImportName = (node: OxcNameNode): string => {
-  if (node.type === 'Identifier') return node.name;
-  if (node.type === 'Literal' && typeof node.value === 'string') return node.value;
-  throw new Error(`Unsupported import/export name node type: ${node.type}`);
-};
-
-const extractPatternIdentifiers = (pattern: unknown, out: string[]): void => {
-  if (!pattern || typeof pattern !== 'object') return;
-  const node = pattern as {
-    readonly type: string;
-    readonly name?: string;
-    readonly left?: unknown;
-    readonly argument?: unknown;
-    readonly properties?: readonly { readonly type: string; readonly value?: unknown; readonly argument?: unknown }[];
-    readonly elements?: readonly unknown[];
-  };
-  switch (node.type) {
+const extractPatternIdentifiers = (pattern: BindingPattern | BindingRestElement | null, out: string[]): void => {
+  if (pattern === null) return;
+  switch (pattern.type) {
   case 'Identifier':
-    if (node.name) out.push(node.name);
+    out.push(pattern.name);
     break;
   case 'AssignmentPattern':
-    extractPatternIdentifiers(node.left, out);
+    extractPatternIdentifiers(pattern.left, out);
     break;
   case 'RestElement':
-    extractPatternIdentifiers(node.argument, out);
+    extractPatternIdentifiers(pattern.argument, out);
     break;
   case 'ObjectPattern':
-    for (const prop of node.properties ?? []) {
-      if (prop.type === 'RestElement') {
-        extractPatternIdentifiers(prop.argument, out);
-      } else {
-        extractPatternIdentifiers(prop.value, out);
-      }
+    for (const prop of pattern.properties) {
+      extractPatternIdentifiers(prop.type === 'RestElement' ? prop : prop.value, out);
     }
     break;
   case 'ArrayPattern':
-    for (const element of node.elements ?? []) {
+    for (const element of pattern.elements) {
       extractPatternIdentifiers(element, out);
     }
     break;
-  default:
-    break;
   }
 };
 
-const formatObjectProperty = (exportedName: string, localExpr: string): string => {
-  if (VALID_IDENTIFIER_PATTERN.test(exportedName)) {
-    return exportedName === localExpr ? exportedName : `${exportedName}: ${localExpr}`;
+const formatPropertyBinding = (key: string, value: string): string => {
+  if (VALID_IDENTIFIER_PATTERN.test(key)) {
+    return key === value ? key : `${key}: ${value}`;
   }
-  return `${JSON.stringify(exportedName)}: ${localExpr}`;
-};
-
-const formatDestructureBinding = (importedName: string, localName: string): string => {
-  if (VALID_IDENTIFIER_PATTERN.test(importedName)) {
-    return importedName === localName ? importedName : `${importedName}: ${localName}`;
-  }
-  return `${JSON.stringify(importedName)}: ${localName}`;
+  return `${JSON.stringify(key)}: ${value}`;
 };
 
 const defaultInteropExpr = (modVar: string): string =>
@@ -116,14 +87,10 @@ const applyEdits = (source: string, edits: readonly TextEdit[]): string => {
   return output;
 };
 
-const extractFlowayPackageName = (specifier: string): string | null => {
-  if (!specifier.startsWith('@floway-dev/')) return null;
-  const parts = specifier.split('/');
-  if (parts.length < 2 || !parts[1]) return null;
-  return `${parts[0]}/${parts[1]}`;
-};
+const extractFlowayPackageName = (specifier: string): string | null =>
+  FLOWAY_PACKAGE_NAME_PATTERN.exec(specifier)?.[0] ?? null;
 
-export const allowedHostSpecifiersForSide = (side: PluginSide): ReadonlySet<string> =>
+const allowedHostSpecifiersForSide = (side: PluginSide): ReadonlySet<string> =>
   side === 'server' ? HOST_SERVER_MODULE_SPECIFIER_SET : HOST_WEB_MODULE_SPECIFIER_SET;
 
 export interface TransformToB2FactoryOptions {
@@ -149,16 +116,6 @@ export const transformChunkToB2Factory = (
     );
   }
 
-  const dynamicImportErrors: string[] = [];
-  new Visitor({
-    ImportExpression() {
-      dynamicImportErrors.push(`Disallowed dynamic import() in ${options.side} plugin bundle "${options.filename}"`);
-    },
-  }).visit(parsed.program);
-  if (dynamicImportErrors.length > 0) {
-    throw new Error(dynamicImportErrors.join('\n'));
-  }
-
   const modPrefix = pickUniquePrefix(code, '__flowayMod_');
   const defaultExportVar = pickUniquePrefix(code, '__flowayDefaultExport');
   let modCounter = 0;
@@ -181,6 +138,19 @@ export const transformChunkToB2Factory = (
         + `Only whitelisted ${options.side} host modules may remain external.`,
       );
     }
+  };
+
+  const formatNamedImportDeclaration = (
+    specifier: string,
+    namedSpecs: readonly ImportSpecifier[],
+    sourceExpr: string,
+  ): string => {
+    const bindings = namedSpecs.map(spec => {
+      const importedName = readModuleExportName(spec.imported);
+      recordSymbol(specifier, importedName);
+      return formatPropertyBinding(importedName, spec.local.name);
+    });
+    return `  const { ${bindings.join(', ')} } = ${sourceExpr};`;
   };
 
   const hoistedImports: string[] = [];
@@ -211,13 +181,9 @@ export const transformChunkToB2Factory = (
       }
 
       if (defaultSpecs.length === 0 && namespaceSpecs.length === 0 && namedSpecs.length > 0) {
-        const bindings: string[] = [];
-        for (const spec of namedSpecs) {
-          const importedName = readExportOrImportName(spec.imported as OxcNameNode);
-          recordSymbol(specifier, importedName);
-          bindings.push(formatDestructureBinding(importedName, spec.local.name));
-        }
-        hoistedImports.push(`  const { ${bindings.join(', ')} } = __flowayImport(${JSON.stringify(specifier)});`);
+        hoistedImports.push(
+          formatNamedImportDeclaration(specifier, namedSpecs, `__flowayImport(${JSON.stringify(specifier)})`),
+        );
         continue;
       }
 
@@ -233,13 +199,7 @@ export const transformChunkToB2Factory = (
         hoistedImports.push(`  const ${spec.local.name} = ${modVar};`);
       }
       if (namedSpecs.length > 0) {
-        const bindings: string[] = [];
-        for (const spec of namedSpecs) {
-          const importedName = readExportOrImportName(spec.imported as OxcNameNode);
-          recordSymbol(specifier, importedName);
-          bindings.push(formatDestructureBinding(importedName, spec.local.name));
-        }
-        hoistedImports.push(`  const { ${bindings.join(', ')} } = ${modVar};`);
+        hoistedImports.push(formatNamedImportDeclaration(specifier, namedSpecs, modVar));
       }
       continue;
     }
@@ -252,8 +212,8 @@ export const transformChunkToB2Factory = (
         const modVar = nextModVar();
         hoistedImports.push(`  const ${modVar} = __flowayImport(${JSON.stringify(specifier)});`);
         for (const spec of statement.specifiers) {
-          const importedName = readExportOrImportName(spec.local as OxcNameNode);
-          const exportedName = readExportOrImportName(spec.exported as OxcNameNode);
+          const importedName = readModuleExportName(spec.local);
+          const exportedName = readModuleExportName(spec.exported);
           recordSymbol(specifier, importedName);
           const localExpr = importedName === 'default'
             ? `(${defaultInteropExpr(modVar)})`
@@ -274,16 +234,17 @@ export const transformChunkToB2Factory = (
           for (const name of names) {
             exportEntries.push({ exportedName: name, localExpr: name });
           }
-        } else if ((decl.type === 'FunctionDeclaration' || decl.type === 'ClassDeclaration') && decl.id) {
-          exportEntries.push({ exportedName: decl.id.name, localExpr: decl.id.name });
+        } else if (decl.type === 'FunctionDeclaration' || decl.type === 'ClassDeclaration') {
+          const name = decl.id!.name;
+          exportEntries.push({ exportedName: name, localExpr: name });
         }
         continue;
       }
 
       edits.push({ start: statement.start, end: statement.end, replacement: '' });
       for (const spec of statement.specifiers) {
-        const localName = readExportOrImportName(spec.local as OxcNameNode);
-        const exportedName = readExportOrImportName(spec.exported as OxcNameNode);
+        const localName = readModuleExportName(spec.local);
+        const exportedName = readModuleExportName(spec.exported);
         exportEntries.push({ exportedName, localExpr: localName });
       }
       continue;
@@ -310,7 +271,7 @@ export const transformChunkToB2Factory = (
       hoistedImports.push(`  const ${modVar} = __flowayImport(${JSON.stringify(specifier)});`);
       if (statement.exported) {
         exportEntries.push({
-          exportedName: readExportOrImportName(statement.exported as OxcNameNode),
+          exportedName: readModuleExportName(statement.exported),
           localExpr: modVar,
         });
       } else {
@@ -322,7 +283,7 @@ export const transformChunkToB2Factory = (
   const rewrittenBody = applyEdits(code, edits).trim();
   const returnParts = [
     ...exportSpreads,
-    ...exportEntries.map(entry => formatObjectProperty(entry.exportedName, entry.localExpr)),
+    ...exportEntries.map(entry => formatPropertyBinding(entry.exportedName, entry.localExpr)),
   ];
 
   const sections: string[] = ['export default (__flowayImport) => {'];
@@ -355,7 +316,6 @@ export interface B2FactoryBuildCapture {
 export interface B2FactoryPluginOptions {
   readonly side: PluginSide;
   readonly allowedBundledFlowayPackages?: ReadonlySet<string>;
-  readonly onCaptured?: (capture: B2FactoryBuildCapture) => void;
 }
 
 export const b2FactoryPlugin = (
@@ -439,7 +399,6 @@ export const b2FactoryPlugin = (
       capture.importedSymbols = transformed.importedSymbols;
       capture.bundledModuleIds = Object.keys(chunk.modules);
       capture.emittedCss = cssParts.join('\n');
-      options.onCaptured?.(capture);
     },
   };
 

@@ -1,11 +1,12 @@
 import { unzipSync } from 'fflate';
 import { parseSync, Visitor } from 'oxc-parser';
-import { ZodError } from 'zod';
 
 import {
+  collectDeclaredWebAssetPaths,
   isValidPluginArchivePath,
-  parsePluginManifest,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
+  pluginManifestSchema,
+  readUnsupportedManifestSchemaVersion,
   type PluginDiagnosticItem,
   type PluginManifest,
   type PluginSide,
@@ -14,10 +15,23 @@ import { sha256Hex } from '@floway-dev/platform';
 
 const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
 
+export interface PluginDisallowedImport {
+  readonly kind: 'static-import' | 'export-all' | 'export-named' | 'dynamic-import';
+  readonly specifier?: string;
+  readonly message: string;
+}
+
+export interface PluginEntryScanResult {
+  readonly syntaxErrors: readonly string[];
+  readonly disallowedImports: readonly PluginDisallowedImport[];
+  readonly hasDefaultFactory: boolean;
+}
+
 export interface UnpackedPluginArchive {
   readonly sha256: string;
   readonly manifest: PluginManifest;
   readonly entries: ReadonlyMap<string, Uint8Array>;
+  readonly serverSource?: string;
 }
 
 export type UnpackAndAuditPluginArchiveResult =
@@ -25,7 +39,7 @@ export type UnpackAndAuditPluginArchiveResult =
   | {
     readonly ok: false;
     readonly error: string;
-    readonly sha256?: string;
+    readonly sha256: string;
     readonly manifest?: PluginManifest | null;
     readonly rawIdentity?: {
       readonly id: string;
@@ -38,7 +52,10 @@ export type UnpackAndAuditPluginArchiveResult =
 const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
-const decodeUtf8 = (bytes: Uint8Array, label: string): { readonly ok: true; readonly text: string } | { readonly ok: false; readonly error: string } => {
+const decodeUtf8 = (
+  bytes: Uint8Array,
+  label: string,
+): { readonly ok: true; readonly text: string } | { readonly ok: false; readonly error: string } => {
   try {
     return { ok: true, text: utf8Decoder.decode(bytes) };
   } catch (error) {
@@ -52,79 +69,102 @@ const extractRawIdentity = (raw: Record<string, unknown>) => ({
   version: typeof raw.version === 'string' ? raw.version : '',
 });
 
+const readStaticSpecifier = (
+  node: {
+    readonly type: string;
+    readonly value?: unknown;
+    readonly expressions?: readonly unknown[];
+    readonly quasis?: readonly { readonly value: { readonly cooked: string | null } }[];
+  },
+): string | undefined => {
+  if (node.type === 'Literal' && typeof node.value === 'string') return node.value;
+  if (node.type === 'TemplateLiteral' && node.expressions?.length === 0 && node.quasis?.length === 1) {
+    return node.quasis[0]?.value.cooked ?? undefined;
+  }
+  return undefined;
+};
+
+export const scanPluginEntryModule = (entryPath: string, source: string): PluginEntryScanResult => {
+  const parsed = parseSync(entryPath, source, { lang: 'js', sourceType: 'module' });
+  const syntaxErrors = parsed.errors.map(error => error.message);
+  const disallowedImports: PluginDisallowedImport[] = [];
+
+  if (syntaxErrors.length === 0) {
+    new Visitor({
+      ImportDeclaration(node) {
+        const specifier = node.source.value;
+        disallowedImports.push({
+          kind: 'static-import',
+          specifier,
+          message: `Disallowed static import from "${specifier}" in "${entryPath}". Plugins must resolve host dependencies via the injected host import function.`,
+        });
+      },
+      ExportAllDeclaration(node) {
+        const specifier = node.source.value;
+        disallowedImports.push({
+          kind: 'export-all',
+          specifier,
+          message: `Disallowed re-export from "${specifier}" in "${entryPath}". Plugins must resolve host dependencies via the injected host import function.`,
+        });
+      },
+      ExportNamedDeclaration(node) {
+        if (!node.source) return;
+        const specifier = node.source.value;
+        disallowedImports.push({
+          kind: 'export-named',
+          specifier,
+          message: `Disallowed re-export from "${specifier}" in "${entryPath}". Plugins must resolve host dependencies via the injected host import function.`,
+        });
+      },
+      ImportExpression(node) {
+        const specifier = readStaticSpecifier(node.source);
+        disallowedImports.push({
+          kind: 'dynamic-import',
+          ...(specifier !== undefined ? { specifier } : {}),
+          message: specifier !== undefined
+            ? `Disallowed dynamic import("${specifier}") in "${entryPath}". Plugins must not use dynamic import().`
+            : `Disallowed dynamic import() expression in "${entryPath}". Plugins must not use dynamic import().`,
+        });
+      },
+    }).visit(parsed.program);
+  }
+
+  const hasDefaultFactory = syntaxErrors.length === 0 && parsed.program.body.some(statement =>
+    statement.type === 'ExportDefaultDeclaration'
+    && (
+      statement.declaration.type === 'ArrowFunctionExpression'
+      || statement.declaration.type === 'FunctionExpression'
+      || statement.declaration.type === 'FunctionDeclaration'
+    ));
+
+  return { syntaxErrors, disallowedImports, hasDefaultFactory };
+};
+
 const auditEntryModuleSource = (
   side: PluginSide,
   entryPath: string,
   source: string,
 ): readonly PluginDiagnosticItem[] => {
-  const diagnostics: PluginDiagnosticItem[] = [];
-  const parsed = parseSync(entryPath, source, { lang: 'js', sourceType: 'module' });
-
-  if (parsed.errors.length > 0) {
-    const first = parsed.errors[0]!;
-    diagnostics.push({
+  const scan = scanPluginEntryModule(entryPath, source);
+  if (scan.syntaxErrors.length > 0) {
+    const first = scan.syntaxErrors[0]!;
+    return [{
       side,
       severity: 'error',
       code: 'LOAD_THROW',
-      message: `Syntax error in ${side} entry "${entryPath}": ${first.message}`,
-      detail: first.message,
-    });
-    return diagnostics;
+      message: `Syntax error in ${side} entry "${entryPath}": ${first}`,
+      detail: first,
+    }];
   }
 
-  new Visitor({
-    ImportDeclaration(node) {
-      const specifier = node.source.value;
-      diagnostics.push({
-        side,
-        severity: 'error',
-        code: 'DISALLOWED_IMPORT',
-        message: `Disallowed static import from "${specifier}" in "${entryPath}". Plugins must resolve host dependencies via the injected host import function.`,
-        packageName: specifier,
-        detail: entryPath,
-      });
-    },
-    ExportAllDeclaration(node) {
-      const specifier = node.source.value;
-      diagnostics.push({
-        side,
-        severity: 'error',
-        code: 'DISALLOWED_IMPORT',
-        message: `Disallowed re-export from "${specifier}" in "${entryPath}". Plugins must resolve host dependencies via the injected host import function.`,
-        packageName: specifier,
-        detail: entryPath,
-      });
-    },
-    ExportNamedDeclaration(node) {
-      if (!node.source) return;
-      const specifier = node.source.value;
-      diagnostics.push({
-        side,
-        severity: 'error',
-        code: 'DISALLOWED_IMPORT',
-        message: `Disallowed re-export from "${specifier}" in "${entryPath}". Plugins must resolve host dependencies via the injected host import function.`,
-        packageName: specifier,
-        detail: entryPath,
-      });
-    },
-    ImportExpression(node) {
-      const specifier = node.source.type === 'Literal' && typeof node.source.value === 'string'
-        ? node.source.value
-        : undefined;
-      diagnostics.push({
-        side,
-        severity: 'error',
-        code: 'DISALLOWED_IMPORT',
-        message: specifier !== undefined
-          ? `Disallowed dynamic import("${specifier}") in "${entryPath}". Plugins must not use dynamic import().`
-          : `Disallowed dynamic import() expression in "${entryPath}". Plugins must not use dynamic import().`,
-        ...(specifier !== undefined ? { packageName: specifier } : {}),
-        detail: entryPath,
-      });
-    },
-  }).visit(parsed.program);
-
-  return diagnostics;
+  return scan.disallowedImports.map(item => ({
+    side,
+    severity: 'error',
+    code: 'DISALLOWED_IMPORT',
+    message: item.message,
+    ...(item.specifier !== undefined ? { packageName: item.specifier } : {}),
+    detail: entryPath,
+  }));
 };
 
 export const unpackPluginArchiveEntries = (
@@ -139,9 +179,8 @@ export const unpackPluginArchiveEntries = (
 
   const entries = new Map<string, Uint8Array>();
   for (const [rawPath, content] of Object.entries(rawEntries)) {
-    // ZIP tools often emit empty directory records ending with `/`. Validate
-    // the parent directory path so traversal entries like `../` are still
-    // rejected, and skip empty directory placeholders.
+    // ZIP writers often emit empty directory records ending with `/`. Validate
+    // the stripped path so traversal entries are still rejected, then skip them.
     if (rawPath.endsWith('/')) {
       const dirPath = rawPath.slice(0, -1);
       if (!isValidPluginArchivePath(dirPath) || content.byteLength > 0) {
@@ -191,55 +230,36 @@ export const unpackAndAuditPluginArchive = async (
     };
   }
 
-  if (
-    typeof rawManifest === 'object'
-    && rawManifest !== null
-    && !Array.isArray(rawManifest)
-    && 'schemaVersion' in rawManifest
-    && (rawManifest as { schemaVersion?: unknown }).schemaVersion !== PLUGIN_MANIFEST_SCHEMA_VERSION
-  ) {
-    const rawRecord = rawManifest as Record<string, unknown>;
-    const versionLabel = JSON.stringify(rawRecord.schemaVersion);
-    const message = `Unsupported plugin manifest schemaVersion ${versionLabel}; host requires schemaVersion ${PLUGIN_MANIFEST_SCHEMA_VERSION}.`;
+  const unsupportedSchemaVersion = readUnsupportedManifestSchemaVersion(rawManifest);
+  if (unsupportedSchemaVersion !== null) {
+    const message = `Unsupported plugin manifest schemaVersion ${unsupportedSchemaVersion}; host requires schemaVersion ${PLUGIN_MANIFEST_SCHEMA_VERSION}.`;
     return {
       ok: false,
       error: message,
       sha256,
       manifest: null,
-      rawIdentity: extractRawIdentity(rawRecord),
+      rawIdentity: extractRawIdentity(rawManifest as Record<string, unknown>),
       diagnostics: [{
         side: 'server',
         severity: 'error',
         code: 'UNSUPPORTED_MANIFEST_SCHEMA',
         message,
-        detail: `schemaVersion=${versionLabel}`,
+        detail: `schemaVersion=${unsupportedSchemaVersion}`,
       }],
     };
   }
 
-  let manifest: PluginManifest;
-  try {
-    manifest = parsePluginManifest(rawManifest);
-  } catch (error) {
-    const message = error instanceof ZodError
-      ? `Invalid plugin manifest.json: ${error.issues[0]?.message ?? error.message}`
-      : `Invalid plugin manifest.json: ${errorMessage(error)}`;
+  const parsedManifest = pluginManifestSchema.safeParse(rawManifest);
+  if (!parsedManifest.success) {
+    const message = `Invalid plugin manifest.json: ${parsedManifest.error.issues[0]?.message ?? parsedManifest.error.message}`;
     return { ok: false, error: message, sha256, diagnostics: [] };
   }
+  const manifest: PluginManifest = parsedManifest.data;
 
-  const declaredPaths: string[] = [];
-  if (manifest.server !== undefined) {
-    declaredPaths.push(manifest.server.entry);
-  }
-  if (manifest.web !== undefined) {
-    declaredPaths.push(manifest.web.entry);
-    for (const stylePath of manifest.web.styles ?? []) {
-      declaredPaths.push(stylePath);
-    }
-    for (const localePath of Object.values(manifest.web.locales ?? {})) {
-      declaredPaths.push(localePath);
-    }
-  }
+  const declaredPaths: string[] = [
+    ...(manifest.server !== undefined ? [manifest.server.entry] : []),
+    ...collectDeclaredWebAssetPaths(manifest),
+  ];
 
   for (const path of declaredPaths) {
     if (!entries.has(path)) {
@@ -253,22 +273,21 @@ export const unpackAndAuditPluginArchive = async (
     }
   }
 
+  const entryTargets: readonly { readonly side: PluginSide; readonly entryPath: string }[] = [
+    ...(manifest.server !== undefined ? [{ side: 'server' as const, entryPath: manifest.server.entry }] : []),
+    ...(manifest.web !== undefined ? [{ side: 'web' as const, entryPath: manifest.web.entry }] : []),
+  ];
+
   const auditDiagnostics: PluginDiagnosticItem[] = [];
+  let serverSource: string | undefined;
 
-  if (manifest.server !== undefined) {
-    const decoded = decodeUtf8(entries.get(manifest.server.entry)!, manifest.server.entry);
+  for (const { side, entryPath } of entryTargets) {
+    const decoded = decodeUtf8(entries.get(entryPath)!, entryPath);
     if (!decoded.ok) {
       return { ok: false, error: decoded.error, sha256, manifest, diagnostics: [] };
     }
-    auditDiagnostics.push(...auditEntryModuleSource('server', manifest.server.entry, decoded.text));
-  }
-
-  if (manifest.web !== undefined) {
-    const decoded = decodeUtf8(entries.get(manifest.web.entry)!, manifest.web.entry);
-    if (!decoded.ok) {
-      return { ok: false, error: decoded.error, sha256, manifest, diagnostics: [] };
-    }
-    auditDiagnostics.push(...auditEntryModuleSource('web', manifest.web.entry, decoded.text));
+    if (side === 'server') serverSource = decoded.text;
+    auditDiagnostics.push(...auditEntryModuleSource(side, entryPath, decoded.text));
   }
 
   if (auditDiagnostics.length > 0) {
@@ -287,6 +306,7 @@ export const unpackAndAuditPluginArchive = async (
       sha256,
       manifest,
       entries,
+      ...(serverSource !== undefined ? { serverSource } : {}),
     },
   };
 };

@@ -2,8 +2,7 @@ import { describe, expect, test } from 'vitest';
 
 import {
   createHostImport,
-  HOST_SERVER_MODULE_SPECIFIERS,
-  HOST_WEB_MODULE_SPECIFIERS,
+  instantiatePluginFactory,
 } from '../src/index.ts';
 
 describe('createHostImport', () => {
@@ -18,20 +17,29 @@ describe('createHostImport', () => {
     expect(() => hostImport('toString')).toThrow(/Disallowed host module import: "toString"/);
     expect(() => hostImport('constructor')).toThrow(/Disallowed host module import: "constructor"/);
   });
+});
 
-  test('allowlists contain unique, sorted canonical module specifiers without server/web leaks', () => {
-    expect(new Set(HOST_SERVER_MODULE_SPECIFIERS).size).toBe(HOST_SERVER_MODULE_SPECIFIERS.length);
-    expect(new Set(HOST_WEB_MODULE_SPECIFIERS).size).toBe(HOST_WEB_MODULE_SPECIFIERS.length);
+describe('instantiatePluginFactory', () => {
+  test('invokes the default factory with hostImport and rejects malformed module exports', () => {
+    const hostImport = createHostImport({
+      '@floway-dev/upstream': Object.freeze({ marker: 'ok' }),
+    });
+    const received: unknown[] = [];
 
-    expect(HOST_SERVER_MODULE_SPECIFIERS).toContain('@floway-dev/upstream');
-    expect(HOST_SERVER_MODULE_SPECIFIERS).toContain('@floway-dev/upstream-control-plane');
-    expect(HOST_SERVER_MODULE_SPECIFIERS).toContain('@floway-dev/protocols/openai-responses');
-    expect(HOST_SERVER_MODULE_SPECIFIERS).toContain('@floway-dev/translate/lowering');
-    expect(HOST_SERVER_MODULE_SPECIFIERS).not.toContain('@floway-dev/protocols');
+    const plugin = instantiatePluginFactory<string>('server', 'acme', {
+      default: (imp: typeof hostImport) => ({
+        setup(ctx: { registerUpstream: (reg: string) => void }) {
+          ctx.registerUpstream(String(imp('@floway-dev/upstream').marker));
+        },
+      }),
+    }, hostImport);
 
-    expect(HOST_WEB_MODULE_SPECIFIERS).toContain('react');
-    expect(HOST_WEB_MODULE_SPECIFIERS).toContain('react/jsx-runtime');
-    expect(HOST_WEB_MODULE_SPECIFIERS).toContain('@floway-dev/upstream-web');
-    expect(HOST_WEB_MODULE_SPECIFIERS).toContain('@floway-dev/web-winui');
+    void plugin.setup({ pluginId: 'acme', registerUpstream: reg => received.push(reg) });
+    expect(received).toEqual(['ok']);
+
+    expect(() => instantiatePluginFactory('server', 'acme', {}, hostImport))
+      .toThrow(/default-export a factory function/);
+    expect(() => instantiatePluginFactory('web', 'acme', { default: () => ({}) }, hostImport))
+      .toThrow(/setup\(ctx\) function/);
   });
 });

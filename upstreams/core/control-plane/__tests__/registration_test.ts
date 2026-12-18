@@ -65,14 +65,14 @@ describe('UpstreamControlPlaneRegistry', () => {
     const pluginAcme = makeControlPlaneRegistration('acme-ai', z.object({ apiKey: z.string().min(1) }));
 
     const registry = createUpstreamControlPlaneRegistry([builtinCopilot, builtinCustom]);
-    expect(registry.getVersion()).toBe(0);
+    const v0 = registry.getVersion();
     expect(registry.isBuiltin('copilot')).toBe(true);
     expect(registry.isBuiltin('acme-ai')).toBe(false);
     expect(registry.getPluginOwner('copilot')).toBeNull();
     expect(registry.kinds()).toEqual(['copilot', 'custom']);
 
     registry.setPluginOverlay('plugin-a', [pluginCopilot, pluginAcme]);
-    expect(registry.getVersion()).toBe(1);
+    expect(registry.getVersion()).toBe(v0 + 1);
     expect(registry.get('copilot')).toBe(pluginCopilot);
     expect(registry.get('acme-ai')).toBe(pluginAcme);
     expect(registry.has('acme-ai')).toBe(true);
@@ -85,10 +85,10 @@ describe('UpstreamControlPlaneRegistry', () => {
 
     expect(() => registry.setPluginOverlay('plugin-b', [makeControlPlaneRegistration('acme-ai', z.object({}))]))
       .toThrow(/conflicts with plugin "plugin-a"/i);
-    expect(registry.getVersion()).toBe(1);
+    expect(registry.getVersion()).toBe(v0 + 1);
 
     registry.clearPluginOverlay('plugin-a');
-    expect(registry.getVersion()).toBe(2);
+    expect(registry.getVersion()).toBe(v0 + 2);
     expect(registry.get('copilot')).toBe(builtinCopilot);
     expect(registry.has('acme-ai')).toBe(false);
     expect(registry.kinds()).toEqual(['copilot', 'custom']);
@@ -127,7 +127,6 @@ describe('UpstreamControlPlaneRegistry', () => {
       expect(validAcme.data.name).toBe('Acme');
     }
 
-    // Plugin override changes accepted config schema for `copilot`.
     const oldCopilot = validateCreateUpstreamBody(registry, {
       kind: 'copilot',
       name: 'Copilot',

@@ -414,9 +414,6 @@ importers:
       '@floway-dev/gateway-plugins':
         specifier: workspace:*
         version: link:../plugins/runtime
-      '@floway-dev/gateway-plugins-shared':
-        specifier: workspace:*
-        version: link:../plugins/shared
       '@floway-dev/gateway-repo':
         specifier: workspace:*
         version: link:../repo
@@ -463,6 +460,9 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
+      '@floway-dev/gateway-plugins-shared':
+        specifier: workspace:*
+        version: link:../plugins/shared
       '@floway-dev/test-utils':
         specifier: workspace:*
         version: link:../../libs/test-utils

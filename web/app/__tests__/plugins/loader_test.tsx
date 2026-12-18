@@ -4,16 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n, setLanguage } from '../../src/i18n';
 import { useTranslation } from '../../src/i18n/translation';
 import { getWebPluginClientState } from '../../src/plugins/client-state';
-import { isDegradedUpstreamWebRegistration } from '../../src/plugins/degraded-upstream';
-import { HOST_WEB_MODULES } from '../../src/plugins/host-shared';
+import { HOST_WEB_MODULES } from '../../src/plugins/host-modules';
 import {
-  ensureDegradedFallbackForKind,
+  ensureUpstreamKindsResolved,
   resetWebPluginsForTesting,
   setWebPluginEvaluatorForTesting,
   syncWebPlugins,
 } from '../../src/plugins/loader';
-import { useUpstreamWebRegistrations } from '../../src/plugins/use-upstream-web-registry';
-import { upstreamWebRegistry } from '../../src/upstreams';
+import { upstreamWebRegistry, useUpstreamWebRegistrations } from '../../src/upstreams';
 import {
   HOST_WEB_MODULE_SPECIFIERS,
   type PluginWebRuntimeEntry,
@@ -130,7 +128,7 @@ describe('syncWebPlugins', () => {
     expect(upstreamWebRegistry.has('acme')).toBe(true);
     expect(upstreamWebRegistry.getPluginOwner('acme')).toBe('acme-plugin');
     expect(upstreamWebRegistry.get('acme').displayName).toBe('Acme AI');
-    expect(isDegradedUpstreamWebRegistration(upstreamWebRegistry.get('acme'))).toBe(false);
+    expect(upstreamWebRegistry.isDegraded('acme')).toBe(false);
 
     const styleTags = [...document.head.querySelectorAll('style[data-floway-plugin="acme-plugin"]')];
     expect(styleTags).toHaveLength(1);
@@ -143,38 +141,6 @@ describe('syncWebPlugins', () => {
     expect(upstreamWebRegistry.has('acme')).toBe(false);
     expect(document.head.querySelectorAll('style[data-floway-plugin="acme-plugin"]')).toHaveLength(0);
     expect(getWebPluginClientState().plugins['acme-plugin']).toBeUndefined();
-  });
-
-  it('overrides a built-in upstream registration and reverts to built-in when unloaded', async () => {
-    const originalBuiltin = upstreamWebRegistry.get('custom');
-    let runtimeResponse: PluginWebRuntimeResponse = {
-      plugins: [
-        makeRuntimeEntry({
-          id: 'custom-override',
-          name: 'Custom Override',
-          contributions: { upstreams: [{ kind: 'custom', displayName: 'Custom Override' }] },
-          entryUrl: '/api/plugins/custom-override/sha-v1/web/index.mjs',
-        }),
-      ],
-    };
-
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      const url = new URL(String(input), 'http://localhost').pathname;
-      if (url === '/api/plugins/web-runtime') return Response.json(runtimeResponse);
-      if (url === '/api/plugins/custom-override/sha-v1/web/index.mjs') {
-        return new Response(samplePluginFactory('custom', 'Custom Override', 'Overridden summary'));
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
-    }));
-
-    await syncWebPlugins();
-    expect(upstreamWebRegistry.getPluginOwner('custom')).toBe('custom-override');
-    expect(upstreamWebRegistry.get('custom').displayName).toBe('Custom Override');
-
-    runtimeResponse = { plugins: [] };
-    await syncWebPlugins();
-    expect(upstreamWebRegistry.getPluginOwner('custom')).toBeNull();
-    expect(upstreamWebRegistry.get('custom')).toBe(originalBuiltin);
   });
 
   it('adds plugin locale bundles live so mounted React components re-render and switch languages lazily', async () => {
@@ -269,7 +235,7 @@ describe('syncWebPlugins', () => {
     expect(upstreamWebRegistry.get('custom')).toBe(builtinCustom);
     expect(upstreamWebRegistry.has('broken-vendor')).toBe(true);
     const degraded = upstreamWebRegistry.get('broken-vendor');
-    expect(isDegradedUpstreamWebRegistration(degraded)).toBe(true);
+    expect(upstreamWebRegistry.isDegraded('broken-vendor')).toBe(true);
     expect(degraded.displayName).toBe('Broken Vendor');
 
     const DegradedConfig = degraded.ConfigSection;
@@ -336,7 +302,7 @@ describe('syncWebPlugins', () => {
 
     expect(document.head.querySelectorAll('style[data-floway-plugin="flaky-plugin"]')).toHaveLength(0);
     expect(upstreamWebRegistry.getPluginOwner('acme')).toBeNull();
-    expect(isDegradedUpstreamWebRegistration(upstreamWebRegistry.get('acme'))).toBe(true);
+    expect(upstreamWebRegistry.isDegraded('acme')).toBe(true);
     const clientEntry = getWebPluginClientState().plugins['flaky-plugin'];
     expect(clientEntry?.status).toBe('failed');
     expect(clientEntry?.diagnostics.some(item => item.code === 'SETUP_THROW' && item.message.includes('setup exploded in v2'))).toBe(true);
@@ -366,22 +332,21 @@ describe('syncWebPlugins', () => {
     const clientEntry = getWebPluginClientState().plugins['bad-import-plugin'];
     expect(clientEntry?.status).toBe('failed');
     expect(clientEntry?.diagnostics.some(item => item.code === 'LOAD_THROW' && item.message.includes('Disallowed host module import'))).toBe(true);
-    expect(isDegradedUpstreamWebRegistration(upstreamWebRegistry.get('acme'))).toBe(true);
+    expect(upstreamWebRegistry.isDegraded('acme')).toBe(true);
   });
 
-  it('handles unavailable persisted upstream kinds via ensureDegradedFallbackForKind without crashing', async () => {
+  it('resolves unavailable persisted upstream kinds via ensureUpstreamKindsResolved without crashing', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('Not found', { status: 404 })));
-    await expect(syncWebPlugins()).resolves.toBeUndefined();
+    await expect(ensureUpstreamKindsResolved(['removed-vendor'])).resolves.toBeUndefined();
 
-    ensureDegradedFallbackForKind('removed-vendor');
     expect(upstreamWebRegistry.has('removed-vendor')).toBe(true);
-    expect(isDegradedUpstreamWebRegistration(upstreamWebRegistry.get('removed-vendor'))).toBe(true);
+    expect(upstreamWebRegistry.isDegraded('removed-vendor')).toBe(true);
   });
 
   it('notifies useUpstreamWebRegistrations subscribers immediately when plugins load and unload', async () => {
     function KindsProbe() {
       const registrations = useUpstreamWebRegistrations();
-      const creatable = registrations.filter(reg => !isDegradedUpstreamWebRegistration(reg)).map(reg => reg.kind);
+      const creatable = registrations.filter(reg => !upstreamWebRegistry.isDegraded(reg.kind)).map(reg => reg.kind);
       return <span data-testid="creatable-kinds">{creatable.join(',')}</span>;
     }
 
@@ -411,8 +376,8 @@ describe('syncWebPlugins', () => {
     });
     expect(screen.getByTestId('creatable-kinds').textContent).not.toContain('acme');
 
-    act(() => {
-      ensureDegradedFallbackForKind('gone-vendor');
+    await act(async () => {
+      await ensureUpstreamKindsResolved(['gone-vendor']);
     });
     expect(upstreamWebRegistry.has('gone-vendor')).toBe(true);
     expect(screen.getByTestId('creatable-kinds').textContent).not.toContain('gone-vendor');

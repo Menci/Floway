@@ -1,21 +1,24 @@
-import type { ServerPluginModule } from './types.ts';
-import type { HostImportFn } from '@floway-dev/gateway-plugins-shared';
+import type {
+  HostImportFn,
+  PluginContext,
+  PluginModule,
+} from '@floway-dev/gateway-plugins-shared';
 import { initPluginsSupportedResolver } from '@floway-dev/gateway-runtime';
+import type { AnyUpstreamControlPlaneRegistration } from '@floway-dev/upstream-control-plane';
+
+export type ServerPluginContext = PluginContext<AnyUpstreamControlPlaneRegistration>;
+export type ServerPluginModule = PluginModule<AnyUpstreamControlPlaneRegistration>;
 
 export interface PluginServerLoadInput {
   readonly pluginId: string;
   readonly sha256: string;
-  readonly entryPath: string;
   readonly source: string;
   readonly hostImport: HostImportFn;
 }
 
-// Deployment-portable server module loader contract. Platform entrypoints
-// inject their runtime-specific implementation (Node native ESM file loader,
-// future Cloudflare `sval` loader) so `gateway/plugins/runtime` stays free of
-// deployment-specific imports.
+// Runtime-injected server module loader keeping `gateway/plugins/runtime`
+// free of deployment-specific imports.
 export interface PluginServerLoader {
-  readonly runtimeKind: 'node' | 'cloudflare-sval';
   loadServerModule(input: PluginServerLoadInput): Promise<ServerPluginModule>;
 }
 

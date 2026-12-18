@@ -57,6 +57,25 @@ const attachLanguageListener = (): void => {
 // and carries the bundle loaded here. Every key outside the shell resolves
 // through that fallback, which puts whatever renders between hydration and
 // LanguageSync in the visitor's language rather than briefly in English.
+type I18nExtensionOptions = Pick<InitI18nOptions, 'postProcessor' | 'postProcessNames' | 'bindI18nStore'>;
+
+const buildInitExtensions = (options?: I18nExtensionOptions) => ({
+  ...(options?.postProcessNames && options.postProcessNames.length > 0
+    ? {
+        postProcess: options.postProcessNames,
+        postProcessPassResolved: true,
+      }
+    : {}),
+  ...(options?.bindI18nStore
+    ? {
+        react: {
+          bindI18n: 'languageChanged',
+          bindI18nStore: options.bindI18nStore,
+        },
+      }
+    : {}),
+});
+
 export const initI18n = async (options: InitI18nOptions): Promise<typeof i18n> => {
   activeLocaleLoader = options.loadLocale;
   const language = browserLanguage();
@@ -82,20 +101,7 @@ export const initI18n = async (options: InitI18nOptions): Promise<typeof i18n> =
       escapeValue: false,
       alwaysFormat: true,
     },
-    ...(options.postProcessNames && options.postProcessNames.length > 0
-      ? {
-          postProcess: options.postProcessNames,
-          postProcessPassResolved: true,
-        }
-      : {}),
-    ...((options.postProcessNames && options.postProcessNames.length > 0) || options.bindI18nStore
-      ? {
-          react: {
-            bindI18n: 'languageChanged',
-            ...(options.bindI18nStore ? { bindI18nStore: options.bindI18nStore } : {}),
-          },
-        }
-      : {}),
+    ...buildInitExtensions(options),
   });
 
   attachLanguageListener();
@@ -104,7 +110,7 @@ export const initI18n = async (options: InitI18nOptions): Promise<typeof i18n> =
 
 export const initTestI18n = (
   resources: Record<SupportedLanguage, Resource[string]>,
-  options?: { postProcessor?: PostProcessorModule; postProcessNames?: string[]; bindI18nStore?: string },
+  options?: I18nExtensionOptions,
 ): typeof i18n => {
   activeLocaleLoader = language => Promise.resolve(resources[language]);
   loaded.clear();
@@ -126,20 +132,7 @@ export const initTestI18n = (
       escapeValue: false,
       alwaysFormat: true,
     },
-    ...(options?.postProcessNames && options.postProcessNames.length > 0
-      ? {
-          postProcess: options.postProcessNames,
-          postProcessPassResolved: true,
-        }
-      : {}),
-    ...((options?.postProcessNames && options.postProcessNames.length > 0) || options?.bindI18nStore
-      ? {
-          react: {
-            bindI18n: 'languageChanged',
-            ...(options?.bindI18nStore ? { bindI18nStore: options.bindI18nStore } : {}),
-          },
-        }
-      : {}),
+    ...buildInitExtensions(options),
   });
 
   attachLanguageListener();

@@ -33,6 +33,24 @@ const crashingPluginRegistration = (): AnyUpstreamWebRegistration => ({
   },
 });
 
+const crashUpstreamRecord = (id: string, config: Record<string, unknown>): UpstreamRecord => ({
+  ...upstreamRecord(id, {
+    kind: 'custom',
+    config: {
+      baseUrl: 'https://crash.example',
+      apiKey: '',
+      endpoints: { openaiChatCompletions: {} },
+      ingressHeadersRules: [],
+      modelsFetch: { enabled: false, authStyle: 'bearer' },
+      openaiResponsesRetentionSeconds: 0,
+    },
+    manual_models: [],
+    state: null,
+  }),
+  kind: 'crash-vendor',
+  config,
+}) as unknown as UpstreamRecord;
+
 beforeEach(() => {
   resetWebPluginsForTesting();
   vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -47,23 +65,7 @@ afterEach(() => {
 describe('PluginErrorBoundary', () => {
   it('catches a crashing plugin ConfigSection, renders diagnostic fallback + JSON preview, and records WEB_RENDER_CRASH', () => {
     upstreamWebRegistry.setPluginOverlay('crash-plugin', [crashingPluginRegistration()]);
-    const record = {
-      ...upstreamRecord('up_crash', {
-        kind: 'custom',
-        config: {
-          baseUrl: 'https://crash.example',
-          apiKey: 'secret-token',
-          endpoints: { openaiChatCompletions: {} },
-          ingressHeadersRules: [],
-          modelsFetch: { enabled: false, authStyle: 'bearer' },
-          openaiResponsesRetentionSeconds: 0,
-        },
-        manual_models: [],
-        state: null,
-      }),
-      kind: 'crash-vendor',
-      config: { baseUrl: 'https://crash.example', apiKey: 'secret-token' },
-    } as unknown as UpstreamRecord;
+    const record = crashUpstreamRecord('up_crash', { baseUrl: 'https://crash.example', apiKey: 'secret-token' });
 
     renderInApp(
       <div>
@@ -85,23 +87,7 @@ describe('PluginErrorBoundary', () => {
 
   it('catches a crashing plugin ApiPathsSection without crashing sibling UI', () => {
     upstreamWebRegistry.setPluginOverlay('crash-plugin', [crashingPluginRegistration()]);
-    const record = {
-      ...upstreamRecord('up_crash_paths', {
-        kind: 'custom',
-        config: {
-          baseUrl: 'https://crash.example',
-          apiKey: '',
-          endpoints: { openaiChatCompletions: {} },
-          ingressHeadersRules: [],
-          modelsFetch: { enabled: false, authStyle: 'bearer' },
-          openaiResponsesRetentionSeconds: 0,
-        },
-        manual_models: [],
-        state: null,
-      }),
-      kind: 'crash-vendor',
-      config: { baseUrl: 'https://crash.example' },
-    } as unknown as UpstreamRecord;
+    const record = crashUpstreamRecord('up_crash_paths', { baseUrl: 'https://crash.example' });
 
     renderInApp(
       <div>
@@ -113,11 +99,12 @@ describe('PluginErrorBoundary', () => {
     expect(screen.getByTestId('host-sibling').textContent).toBe('Still healthy');
     expect(screen.getByText('Plugin UI failed to render')).toBeTruthy();
     expect(screen.getByText(/ApiPathsSection render boom/)).toBeTruthy();
+    expect(screen.queryByText('Stored configuration (read-only)')).toBeNull();
   });
 
   it('renders children normally when no render error is thrown', () => {
     renderInApp(
-      <PluginErrorBoundary config={{}} kind="healthy" pluginId="healthy-plugin" section="config">
+      <PluginErrorBoundary configPreview={{}} kind="healthy" pluginId="healthy-plugin">
         <div data-testid="healthy-child">Healthy plugin form</div>
       </PluginErrorBoundary>,
     );

@@ -1,10 +1,7 @@
-// Core Floway plugin architecture invariant:
-// Plugins ALWAYS adapt to the host; the host may freely break plugin
-// compatibility at any time without backwards-compatibility shims.
-
 import { z } from 'zod';
 
 import { compose } from '@floway-dev/pipeline';
+import type { PluginContext } from '@floway-dev/plugin-sdk';
 import {
   createBuildHttpRequestStage,
   createDecodeProtocolResponseStage,
@@ -31,6 +28,7 @@ import {
   hasSecret,
   statelessUpstream,
   upstreamModelSchema,
+  type AnyUpstreamControlPlaneRegistration,
   type DashboardUpstreamRecordBase,
 } from '@floway-dev/upstream-control-plane';
 import { kindForEndpoints } from '@floway-dev/upstream-shared';
@@ -184,6 +182,6 @@ export const controlPlaneRegistration = defineUpstreamControlPlaneRegistration<{
   }),
 });
 
-export const setup = (ctx: { registerUpstream: (reg: unknown) => void }) => {
+export const setup = (ctx: PluginContext<AnyUpstreamControlPlaneRegistration>): void => {
   ctx.registerUpstream(controlPlaneRegistration);
 };

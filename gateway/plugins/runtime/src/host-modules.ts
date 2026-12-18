@@ -1,20 +1,10 @@
-// Exhaustive server-side host module registry injected into compiled plugins
-// via the B2-factory contract (`export default (__flowayImport) => ...`).
-//
-// Architectural principle: plugins ALWAYS adapt to the host; the host may
-// freely break plugin compatibility at any time without backwards-compatibility
-// shims. Every module namespace is shallow-frozen so a plugin cannot mutate
-// host module exports across plugin or gateway boundaries.
+// Shallow-frozen server host module namespaces so plugins cannot mutate host exports.
 
 import * as hono from 'hono';
 import * as honoClient from 'hono/client';
 import * as zod from 'zod';
 
-import {
-  createHostImport,
-  type HostImportFn,
-  type HostServerModuleSpecifier,
-} from '@floway-dev/gateway-plugins-shared';
+import type { HostServerModuleSpecifier } from '@floway-dev/gateway-plugins-shared';
 import * as gatewayRepo from '@floway-dev/gateway-repo';
 import * as gatewayRuntime from '@floway-dev/gateway-runtime';
 import * as http from '@floway-dev/http';
@@ -80,5 +70,3 @@ export const HOST_SERVER_MODULES: Readonly<
   'hono/client': freezeModule(honoClient),
   zod: freezeModule(zod),
 });
-
-export const createServerHostImport = (): HostImportFn => createHostImport(HOST_SERVER_MODULES);

@@ -1,17 +1,16 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 
 import { useTranslation } from '../i18n/translation';
-import { recordPluginClientDiagnostic } from './client-state';
-import { formatJsonPreview } from './diagnostics-list';
+import { recordWebPluginClientDiagnostic } from './client-state';
+import { PluginConfigPreview } from './config-preview';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const { MessageBar, MessageBarBody, MessageBarTitle, Text } = fluentComponents;
 
-export interface PluginErrorBoundaryProps {
-  readonly pluginId: string | null;
+interface PluginErrorBoundaryProps {
+  readonly pluginId: string;
   readonly kind: string;
-  readonly config: unknown;
-  readonly section: 'config' | 'apiPaths';
+  readonly configPreview?: unknown;
   readonly children: ReactNode;
 }
 
@@ -20,17 +19,15 @@ interface PluginErrorBoundaryState {
 }
 
 function PluginRenderCrashFallback({
-  config,
+  configPreview,
   error,
   kind,
   pluginId,
-  section,
 }: {
-  config: unknown;
+  configPreview?: unknown;
   error: Error;
   kind: string;
-  pluginId: string | null;
-  section: 'config' | 'apiPaths';
+  pluginId: string;
 }) {
   const { t } = useTranslation();
 
@@ -39,7 +36,7 @@ function PluginRenderCrashFallback({
       <MessageBar intent="error" layout="multiline">
         <MessageBarBody>
           <MessageBarTitle>{t('plugins.errorBoundary.title')}</MessageBarTitle>
-          {t('plugins.errorBoundary.description', { kind, pluginId: pluginId ?? kind })}
+          {t('plugins.errorBoundary.description', { kind, pluginId })}
         </MessageBarBody>
       </MessageBar>
       <div className="grid gap-1">
@@ -52,17 +49,8 @@ function PluginRenderCrashFallback({
           </pre>
         </div>
       </div>
-      {section === 'config' && (
-        <div className="grid gap-1">
-          <Text size={200} weight="semibold" className="text-fui-fg2">
-            {t('plugins.errorBoundary.configPreview')}
-          </Text>
-          <div className="text-[12px]">
-            <pre className="m-0 overflow-auto max-h-[280px] rounded-[var(--winui-control-corner-radius)] border border-solid border-fui-divider bg-fui-bg2 p-3 text-fui-fg2 whitespace-pre-wrap break-all">
-              {formatJsonPreview(config)}
-            </pre>
-          </div>
-        </div>
+      {configPreview !== undefined && (
+        <PluginConfigPreview label={t('plugins.errorBoundary.configPreview')} value={configPreview} />
       )}
     </div>
   );
@@ -78,12 +66,10 @@ export class PluginErrorBoundary extends Component<PluginErrorBoundaryProps, Plu
   }
 
   override componentDidCatch(error: Error, info: ErrorInfo): void {
-    const owner = this.props.pluginId;
-    if (owner === null) return;
     const details = [error.stack, info.componentStack].filter(
       (part): part is string => typeof part === 'string' && part.trim().length > 0,
     );
-    recordPluginClientDiagnostic(owner, {
+    recordWebPluginClientDiagnostic(this.props.pluginId, {
       side: 'web',
       severity: 'error',
       code: 'WEB_RENDER_CRASH',
@@ -96,11 +82,10 @@ export class PluginErrorBoundary extends Component<PluginErrorBoundaryProps, Plu
     if (this.state.error !== null) {
       return (
         <PluginRenderCrashFallback
-          config={this.props.config}
+          configPreview={this.props.configPreview}
           error={this.state.error}
           kind={this.props.kind}
           pluginId={this.props.pluginId}
-          section={this.props.section}
         />
       );
     }

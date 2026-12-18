@@ -5,9 +5,8 @@ import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 
 import {
-  formatHostCompatModule,
   generateHostCompatTable,
-  normalizeTypeSignature,
+  normalizeTypeSignatureForTesting,
   syncHostCompatFile,
 } from '../src/host-compat-gen.ts';
 import {
@@ -22,7 +21,6 @@ describe('host-compat-gen', () => {
     const second = generateHostCompatTable();
 
     expect(first).toEqual(second);
-    expect(formatHostCompatModule(first)).toBe(formatHostCompatModule(second));
 
     const allSpecifiers = new Set<string>([
       ...HOST_SERVER_MODULE_SPECIFIERS,
@@ -65,12 +63,13 @@ describe('host-compat-gen', () => {
     }
   }, 30_000);
 
-  test('normalizeTypeSignature strips machine-specific repo roots, pnpm store segments, and extra whitespace', () => {
+  test('normalizeTypeSignatureForTesting strips machine-specific roots, pnpm store segments, unique-symbol IDs, and extra whitespace', () => {
     const raw = '(\n  a: import("/Users/dev/repo/gateway/repo/src/types").Repo,\n'
-      + '  b: import("/Users/dev/repo/node_modules/.pnpm/zod@4.6.7/node_modules/zod/index").ZodType\n) => void';
-    const normalized = normalizeTypeSignature(raw, '/Users/dev/repo');
+      + '  b: import("/Users/dev/repo/node_modules/.pnpm/zod@4.6.7/node_modules/zod/index").ZodType,\n'
+      + '  c: { __@browserUsable@32: never }\n) => void';
+    const normalized = normalizeTypeSignatureForTesting(raw, '/Users/dev/repo');
     expect(normalized).toBe(
-      '( a: import("<repo>/gateway/repo/src/types").Repo, b: import("node_modules/zod/index").ZodType ) => void',
+      '( a: import("<repo>/gateway/repo/src/types").Repo, b: import("node_modules/zod/index").ZodType, c: { __@browserUsable: never } ) => void',
     );
   });
 });

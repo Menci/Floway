@@ -92,10 +92,10 @@ describe('upstreamRegistry', () => {
     expect(upstreamRegistry.getPluginOwner('copilot')).toBe('plugin-a');
     expect(upstreamRegistry.getPluginOwner('acme-ai')).toBe('plugin-a');
     expect(upstreamRegistry.list()).toEqual([pluginCopilot, builtinCustom, pluginAcme]);
+    expect(upstreamRegistry.kinds()).toEqual(['copilot', 'custom', 'acme-ai']);
 
-    // Another plugin cannot claim a kind already owned by plugin-a.
     expect(() => upstreamRegistry.setPluginOverlay('plugin-b', [stubRegistration('acme-ai')])).toThrow(/conflicts with plugin "plugin-a"/i);
-    // Same plugin can atomically replace its own overlay.
+
     const pluginAcmeV2 = stubRegistration('acme-ai');
     upstreamRegistry.setPluginOverlay('plugin-a', [pluginAcmeV2]);
     expect(upstreamRegistry.get('copilot')).toBe(builtinCopilot);
@@ -106,7 +106,6 @@ describe('upstreamRegistry', () => {
     expect(upstreamRegistry.has('acme-ai')).toBe(false);
     expect(upstreamRegistry.list()).toEqual([builtinCopilot, builtinCustom]);
 
-    // replaceAllForTesting clears plugin overlays too.
     upstreamRegistry.setPluginOverlay('plugin-a', [pluginAcme]);
     upstreamRegistry.replaceAllForTesting([builtinCustom]);
     expect(upstreamRegistry.has('acme-ai')).toBe(false);

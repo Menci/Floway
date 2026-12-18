@@ -197,7 +197,6 @@ describe('Built-in .flwplg web bundles end-to-end', () => {
       ).toBeGreaterThan(0);
     }
 
-    // Unloading all plugins cleanly restores every built-in registration.
     serveBuiltArchives([]);
     await syncWebPlugins();
 
@@ -254,7 +253,6 @@ describe('Built-in .flwplg web bundles end-to-end', () => {
     expect(getWebPluginClientState().plugins['floway.builtin.copilot']?.diagnostics).toEqual([]);
     expect(getWebPluginClientState().plugins['floway.builtin.custom']?.diagnostics).toEqual([]);
 
-    // Switching language lazily fetches `web/locales/zh-Hans.json` from the real archives.
     await setLanguage('zh-Hans');
     expect(await screen.findByText('连接 GitHub')).toBeTruthy();
 

@@ -117,20 +117,20 @@ export const DEFINE_SPACE_ALLOWLIST: Readonly<Record<string, DefineSpaceAllowlis
  * STOP! READ THIS BEFORE ADDING AN ENTRY TO `COMPILE_ALLOWLIST`.
  * ============================================================================
  *
- * Production pipelines follow a strict single-point static compilation model:
- * every production data-plane pipeline is compiled strictly once in
- * `gateway/data-plane/src/pipelines/compiled.ts` and retrieved via
- * `getCompiledDataPlane()`.
+ * Production pipelines follow a single-point static compilation model:
+ * production data-plane pipelines are compiled in
+ * `gateway/data-plane/src/pipelines/compiled.ts` (and retrieved via
+ * `getCompiledDataPlane()`), with `gateway/plugins/runtime/src/upstream-driver.ts`
+ * allowlisted strictly for per-op preflight validation of uploaded plugins.
  *
  * Never add ad-hoc `compile(...)` calls in route modules, stages, upstream
  * packages, or HTTP handlers: lazy per-request or scattered compilation hides
- * broken graphs until runtime and breaks compile-once validation guarantees.
+ * broken graphs until runtime and breaks static validation guarantees.
  * ============================================================================
  */
 export const COMPILE_ALLOWLIST: ReadonlySet<string> = new Set([
   'gateway/data-plane/src/pipelines/compiled.ts',
-  // Static per-op preflight validation of uploaded plugin pipelines before
-  // committing healthy ops to `upstreamRegistry` for `compiled.ts`.
+  // Per-op preflight validation of uploaded plugin pipelines before updating `upstreamRegistry`.
   'gateway/plugins/runtime/src/upstream-driver.ts',
 ]);
 

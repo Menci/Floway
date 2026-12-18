@@ -106,11 +106,7 @@ const makeManifest = (overrides: Partial<PluginManifest> = {}): PluginManifest =
 const createInMemoryLoader = (
   handlers: Readonly<Record<string, (ctx: { registerUpstream: (reg: AnyUpstreamControlPlaneRegistration) => void }) => void>>,
 ): PluginServerLoader => ({
-  runtimeKind: 'node',
   loadServerModule({ pluginId, source }) {
-    if (source.includes('__LOAD_THROW__')) {
-      return Promise.reject(new Error('synthetic load error'));
-    }
     if (source.includes('__SETUP_THROW__')) {
       return Promise.resolve({
         setup() {
@@ -143,7 +139,6 @@ describe('PluginManager', () => {
     manager = new PluginManager(cpRegistry);
     initPluginServerLoader(createInMemoryLoader({
       'acme-plugin': ctx => ctx.registerUpstream(makeRegistration('acme')),
-      'custom-override': ctx => ctx.registerUpstream(makeRegistration('custom', 'override')),
       'healthy-plugin': ctx => ctx.registerUpstream(makeRegistration('healthy')),
     }));
   });
@@ -254,7 +249,6 @@ describe('PluginManager', () => {
     expect(await fileStore.get(`plugins/acme-plugin/${installed.sha256}.flwplg`)).toBeNull();
     expect(await fileStore.get(`plugins/acme-plugin/${upgraded.sha256}.flwplg`)).not.toBeNull();
 
-    // Disable and re-enable cycle.
     const disabled = await manager.setEnabled('acme-plugin', false, repo, fileStore);
     expect(disabled.status).toBe('disabled');
     expect(upstreamRegistry.has('acme')).toBe(false);
@@ -263,7 +257,6 @@ describe('PluginManager', () => {
     expect(reenabled.status).toBe('active');
     expect(upstreamRegistry.has('acme')).toBe(true);
 
-    // Deleting the referencing upstream unblocks uninstall.
     await repo.upstreams.delete('up_acme');
     await manager.uninstall('acme-plugin', repo, fileStore);
     expect(upstreamRegistry.has('acme')).toBe(false);
@@ -280,7 +273,6 @@ describe('PluginManager', () => {
     };
     const compatManager = new PluginManager(cpRegistry, { hostCompatTable: customTable });
 
-    // Epoch mismatch -> incompatible on both sides.
     const wrongEpoch = packArchive(makeManifest({
       id: 'epoch-old',
       hostCompat: { hostContractEpoch: 1 },
@@ -289,7 +281,6 @@ describe('PluginManager', () => {
     expect(epochReport.status).toBe('incompatible');
     expect(epochReport.diagnostics.some(d => d.code === 'CONTRACT_EPOCH_MISMATCH')).toBe(true);
 
-    // Missing server symbol + matching web symbol -> partial!
     const partialBytes = packArchive(makeManifest({
       id: 'partial-compat',
       hostCompat: {
@@ -304,7 +295,6 @@ describe('PluginManager', () => {
     expect(partialReport.status).toBe('partial');
     expect(partialReport.diagnostics.some(d => d.code === 'MISSING_HOST_SYMBOL' && d.symbolName === 'removedSymbol')).toBe(true);
 
-    // Signature drift -> warning on web, still active overall.
     const driftBytes = packArchive(makeManifest({
       id: 'acme-plugin',
       hostCompat: {

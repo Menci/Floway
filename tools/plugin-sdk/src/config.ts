@@ -1,7 +1,3 @@
-// Core Floway plugin architecture invariant:
-// Plugins ALWAYS adapt to the host; the host may freely break plugin
-// compatibility at any time without backwards-compatibility shims.
-
 import { z } from 'zod';
 
 import {
@@ -40,7 +36,7 @@ const flowayPluginWebConfigSchema = z.object({
   locales: z.record(z.string().min(1), z.string().min(1)).exactOptional(),
 }).strict();
 
-export const flowayPluginConfigSchema = z.object({
+const flowayPluginConfigSchema = z.object({
   id: z.string().regex(PLUGIN_ID_PATTERN, 'Plugin id must match /^[a-z0-9][a-z0-9._-]{0,63}$/'),
   name: z.string().min(1),
   version: z.string().min(1),

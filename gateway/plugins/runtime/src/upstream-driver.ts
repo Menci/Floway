@@ -1,12 +1,7 @@
-import type {
-  ExtensionPointActivationInput,
-  ExtensionPointActivationResult,
-  ExtensionPointDriver,
-  ExtensionPointUpgradeValidationResult,
-} from './types.ts';
 import { rebuildCompiledDataPlane } from '@floway-dev/gateway-data-plane';
 import type {
   PluginBrokenContribution,
+  PluginDiagnosticCode,
   PluginDiagnosticItem,
   PluginManifest,
   PluginUsageRef,
@@ -26,6 +21,29 @@ import type {
   UpstreamControlPlaneRegistry,
   UpstreamControlPlaneRouteDeps,
 } from '@floway-dev/upstream-control-plane';
+
+export interface UpstreamActivationResult {
+  readonly declaredCount: number;
+  readonly activeCount: number;
+  readonly overridesBuiltins: readonly string[];
+  readonly brokenContributions: readonly PluginBrokenContribution[];
+  readonly diagnostics: readonly PluginDiagnosticItem[];
+}
+
+export type UpstreamUpgradeValidationResult =
+  | { readonly ok: true }
+  | {
+    readonly ok: false;
+    readonly error: string;
+    readonly inUse: readonly PluginUsageRef[];
+  };
+
+export const computeOverridesBuiltins = (manifest: PluginManifest | null): readonly string[] => {
+  if (manifest === null) return [];
+  return (manifest.contributions.upstreams ?? [])
+    .map(entry => entry.kind)
+    .filter(kind => upstreamRegistry.isBuiltin(kind));
+};
 
 const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
@@ -67,14 +85,17 @@ const isValidRegistrationShape = (value: unknown): value is AnyUpstreamControlPl
   return true;
 };
 
-const safeRebuildDataPlane = (): void => {
-  if (upstreamRegistry.list().length === 0) return;
-  rebuildCompiledDataPlane();
-};
+interface StagedPluginUpstreams {
+  readonly declaredCount: number;
+  readonly declaredByKind: ReadonlyMap<string, { readonly kind: string; readonly displayName: string }>;
+  readonly overridesBuiltins: readonly string[];
+  readonly brokenContributions: PluginBrokenContribution[];
+  readonly diagnostics: PluginDiagnosticItem[];
+  readonly healthyRuntimeRegs: readonly UpstreamRegistration[];
+  readonly healthyCpRegs: readonly AnyUpstreamControlPlaneRegistration[];
+}
 
-export class UpstreamExtensionPointDriver implements ExtensionPointDriver {
-  readonly type = 'upstreams';
-
+export class UpstreamPluginDriver {
   constructor(private readonly controlPlaneRegistry: UpstreamControlPlaneRegistry) {}
 
   async inspectUsage(
@@ -82,9 +103,8 @@ export class UpstreamExtensionPointDriver implements ExtensionPointDriver {
     repo: Pick<Repo, 'upstreams'>,
   ): Promise<readonly PluginUsageRef[]> {
     const declared = manifest.contributions.upstreams ?? [];
-    // Built-in kinds fall back cleanly to the host's built-in registration
-    // when an overriding plugin is disabled or uninstalled, so they never
-    // block uninstall or upgrade.
+    // Built-in kinds fall back to the host registration when an overriding
+    // plugin is disabled or uninstalled, so they never block uninstall/upgrade.
     const nonBuiltinKinds = new Set(
       declared
         .map(entry => entry.kind)
@@ -104,10 +124,9 @@ export class UpstreamExtensionPointDriver implements ExtensionPointDriver {
   }
 
   validateUpgrade(
-    _oldManifest: PluginManifest,
     newManifest: PluginManifest,
     usage: readonly PluginUsageRef[],
-  ): ExtensionPointUpgradeValidationResult {
+  ): UpstreamUpgradeValidationResult {
     const nextKinds = new Set((newManifest.contributions.upstreams ?? []).map(entry => entry.kind));
     const orphanedUsage = usage.filter(ref => !nextKinds.has(ref.upstreamKind));
     if (orphanedUsage.length === 0) return { ok: true };
@@ -120,13 +139,84 @@ export class UpstreamExtensionPointDriver implements ExtensionPointDriver {
     };
   }
 
-  activatePlugin(input: ExtensionPointActivationInput): ExtensionPointActivationResult {
-    const { pluginId, manifest, contributions, dryRun = false } = input;
+  preflightPlugin(
+    pluginId: string,
+    manifest: PluginManifest,
+    registrations: readonly AnyUpstreamControlPlaneRegistration[],
+  ): UpstreamActivationResult {
+    const staged = this.stageContributions(pluginId, manifest, registrations);
+    return {
+      declaredCount: staged.declaredCount,
+      activeCount: staged.healthyCpRegs.length,
+      overridesBuiltins: staged.overridesBuiltins,
+      brokenContributions: staged.brokenContributions,
+      diagnostics: staged.diagnostics,
+    };
+  }
+
+  activatePlugin(
+    pluginId: string,
+    manifest: PluginManifest,
+    registrations: readonly AnyUpstreamControlPlaneRegistration[],
+  ): UpstreamActivationResult {
+    const staged = this.stageContributions(pluginId, manifest, registrations);
+    try {
+      upstreamRegistry.setPluginOverlay(pluginId, staged.healthyRuntimeRegs);
+      this.controlPlaneRegistry.setPluginOverlay(pluginId, staged.healthyCpRegs);
+      rebuildCompiledDataPlane();
+    } catch (error) {
+      upstreamRegistry.clearPluginOverlay(pluginId);
+      this.controlPlaneRegistry.clearPluginOverlay(pluginId);
+      rebuildCompiledDataPlane();
+
+      const detail = errorMessage(error);
+      staged.diagnostics.push({
+        side: 'server',
+        severity: 'error',
+        code: 'PIPELINE_COMPILE_FAILED',
+        message: `Failed to compile gateway data-plane with plugin "${pluginId}": ${detail}`,
+        detail,
+      });
+      for (const reg of staged.healthyCpRegs) {
+        staged.brokenContributions.push({
+          kind: 'upstream',
+          upstreamKind: reg.kind,
+          displayName: staged.declaredByKind.get(reg.kind)!.displayName,
+          reason: `Gateway data-plane compilation failed: ${detail}`,
+        });
+      }
+      return {
+        declaredCount: staged.declaredCount,
+        activeCount: 0,
+        overridesBuiltins: staged.overridesBuiltins,
+        brokenContributions: staged.brokenContributions,
+        diagnostics: staged.diagnostics,
+      };
+    }
+
+    return {
+      declaredCount: staged.declaredCount,
+      activeCount: staged.healthyCpRegs.length,
+      overridesBuiltins: staged.overridesBuiltins,
+      brokenContributions: staged.brokenContributions,
+      diagnostics: staged.diagnostics,
+    };
+  }
+
+  deactivatePlugin(pluginId: string): void {
+    upstreamRegistry.clearPluginOverlay(pluginId);
+    this.controlPlaneRegistry.clearPluginOverlay(pluginId);
+    rebuildCompiledDataPlane();
+  }
+
+  private stageContributions(
+    pluginId: string,
+    manifest: PluginManifest,
+    registrations: readonly AnyUpstreamControlPlaneRegistration[],
+  ): StagedPluginUpstreams {
     const declaredUpstreams = manifest.contributions.upstreams ?? [];
     const declaredByKind = new Map(declaredUpstreams.map(entry => [entry.kind, entry]));
-    const overridesBuiltins = declaredUpstreams
-      .map(entry => entry.kind)
-      .filter(kind => upstreamRegistry.isBuiltin(kind));
+    const overridesBuiltins = computeOverridesBuiltins(manifest);
 
     const diagnostics: PluginDiagnosticItem[] = [];
     const brokenContributions: PluginBrokenContribution[] = [];
@@ -134,112 +224,90 @@ export class UpstreamExtensionPointDriver implements ExtensionPointDriver {
     const healthyCpRegs: AnyUpstreamControlPlaneRegistration[] = [];
     const seenKinds = new Set<string>();
 
-    for (const rawReg of contributions.upstreams) {
+    const recordBroken = (
+      upstreamKind: string,
+      displayName: string,
+      code: PluginDiagnosticCode,
+      message: string,
+      detail: string,
+      brokenReason = message,
+    ): void => {
+      diagnostics.push({ side: 'server', severity: 'error', code, message, detail });
+      brokenContributions.push({ kind: 'upstream', upstreamKind, displayName, reason: brokenReason });
+    };
+
+    for (const rawReg of registrations) {
       if (!isValidRegistrationShape(rawReg)) {
         const candidateKind = typeof (rawReg as { kind?: unknown } | null)?.kind === 'string'
           ? (rawReg as { kind: string }).kind
           : '<unknown>';
-        const reason = `Upstream registration "${candidateKind}" does not implement the required control-plane/runtime contract.`;
-        diagnostics.push({
-          side: 'server',
-          severity: 'error',
-          code: 'SETUP_THROW',
-          message: reason,
-          detail: candidateKind,
-        });
-        brokenContributions.push({
-          kind: 'upstream',
-          upstreamKind: candidateKind,
-          displayName: declaredByKind.get(candidateKind)?.displayName ?? candidateKind,
-          reason,
-        });
+        recordBroken(
+          candidateKind,
+          declaredByKind.get(candidateKind)?.displayName ?? candidateKind,
+          'SETUP_THROW',
+          `Upstream registration "${candidateKind}" does not implement the required control-plane/runtime contract.`,
+          candidateKind,
+        );
         continue;
       }
 
-      const kind = rawReg.kind;
+      const { kind } = rawReg;
       const declared = declaredByKind.get(kind);
-      const displayName = declared?.displayName ?? kind;
-
       if (declared === undefined) {
-        const reason = `Plugin "${pluginId}" registered upstream kind "${kind}" which is not declared in manifest.json contributions.upstreams.`;
-        diagnostics.push({
-          side: 'server',
-          severity: 'error',
-          code: 'SETUP_THROW',
-          message: reason,
-          detail: kind,
-        });
-        brokenContributions.push({
-          kind: 'upstream',
-          upstreamKind: kind,
-          displayName,
-          reason,
-        });
+        recordBroken(
+          kind,
+          kind,
+          'SETUP_THROW',
+          `Plugin "${pluginId}" registered upstream kind "${kind}" which is not declared in manifest.json contributions.upstreams.`,
+          kind,
+        );
         continue;
       }
+      const { displayName } = declared;
 
       if (seenKinds.has(kind)) {
-        const reason = `Plugin "${pluginId}" registered duplicate upstream kind "${kind}".`;
         diagnostics.push({
           side: 'server',
           severity: 'error',
           code: 'SETUP_THROW',
-          message: reason,
+          message: `Plugin "${pluginId}" registered duplicate upstream kind "${kind}".`,
           detail: kind,
         });
         continue;
       }
       seenKinds.add(kind);
 
-      const runtimeOwner = upstreamRegistry.getPluginOwner(kind);
-      const cpOwner = this.controlPlaneRegistry.getPluginOwner(kind);
-      const conflictingOwner = (runtimeOwner !== null && runtimeOwner !== pluginId)
-        ? runtimeOwner
-        : (cpOwner !== null && cpOwner !== pluginId ? cpOwner : null);
-      if (conflictingOwner !== null) {
-        const reason = `Upstream kind "${kind}" is already registered by active plugin "${conflictingOwner}".`;
-        diagnostics.push({
-          side: 'server',
-          severity: 'error',
-          code: 'SETUP_THROW',
-          message: reason,
-          detail: conflictingOwner,
-        });
-        brokenContributions.push({
-          kind: 'upstream',
-          upstreamKind: kind,
+      const activeOwner = upstreamRegistry.getPluginOwner(kind);
+      if (activeOwner !== null && activeOwner !== pluginId) {
+        recordBroken(
+          kind,
           displayName,
-          reason,
-        });
+          'SETUP_THROW',
+          `Upstream kind "${kind}" is already registered by active plugin "${activeOwner}".`,
+          activeOwner,
+        );
         continue;
       }
 
-      // Smoke-test blueprint serialization before admitting the registration.
       try {
         const blueprint = rawReg.serializeBlueprint(buildSmokeBlueprintBase(rawReg.runtime)) as { kind?: unknown } | null;
         if (typeof blueprint !== 'object' || blueprint === null || blueprint.kind !== kind) {
           throw new Error(`serializeBlueprint() must return an object with kind="${kind}"`);
         }
       } catch (error) {
-        const reason = `Upstream "${kind}" serializeBlueprint() failed: ${errorMessage(error)}`;
-        diagnostics.push({
-          side: 'server',
-          severity: 'error',
-          code: 'SETUP_THROW',
-          message: reason,
-          detail: errorMessage(error),
-        });
-        brokenContributions.push({
-          kind: 'upstream',
-          upstreamKind: kind,
+        const detail = errorMessage(error);
+        recordBroken(
+          kind,
           displayName,
-          reason,
-        });
+          'SETUP_THROW',
+          `Upstream "${kind}" serializeBlueprint() failed: ${detail}`,
+          detail,
+        );
         continue;
       }
 
-      // Per-ProtocolOp isolated compile() preflight: keep healthy ops active
-      // while omitting broken ops with precise diagnostics.
+      // Isolate per-ProtocolOp compile failures so broken ops are omitted
+      // while healthy ops stay active.
       const healthyPipelines: Record<string, unknown> = {};
       const failedOps: string[] = [];
       let declaredOpCount = 0;
@@ -250,12 +318,11 @@ export class UpstreamExtensionPointDriver implements ExtensionPointDriver {
         declaredOpCount += 1;
 
         if (!Object.hasOwn(PROTOCOL_OPS, op)) {
-          const message = `Upstream "${kind}" declared unknown protocol op "${op}".`;
           diagnostics.push({
             side: 'server',
             severity: 'error',
             code: 'PIPELINE_COMPILE_FAILED',
-            message,
+            message: `Upstream "${kind}" declared unknown protocol op "${op}".`,
             detail: op,
           });
           failedOps.push(op);
@@ -303,8 +370,7 @@ export class UpstreamExtensionPointDriver implements ExtensionPointDriver {
         pipelines: healthyPipelines as UpstreamPipelineMap,
       };
 
-      // Smoke-test custom control-plane routes; if they fail, omit routes
-      // while keeping data-plane pipelines and CRUD serialization healthy.
+      // Omit failing custom routes rather than rejecting data-plane pipelines and CRUD.
       let includeRoutes = rawReg.createRoutes !== undefined;
       if (rawReg.createRoutes !== undefined) {
         try {
@@ -315,19 +381,14 @@ export class UpstreamExtensionPointDriver implements ExtensionPointDriver {
         } catch (error) {
           includeRoutes = false;
           const detail = errorMessage(error);
-          diagnostics.push({
-            side: 'server',
-            severity: 'error',
-            code: 'CONTROL_PLANE_ROUTES_FAILED',
-            message: `Upstream "${kind}" control-plane routes failed initialization: ${detail}`,
-            detail,
-          });
-          brokenContributions.push({
-            kind: 'upstream',
-            upstreamKind: kind,
+          recordBroken(
+            kind,
             displayName,
-            reason: `Control-plane routes failed and were omitted: ${detail}`,
-          });
+            'CONTROL_PLANE_ROUTES_FAILED',
+            `Upstream "${kind}" control-plane routes failed initialization: ${detail}`,
+            detail,
+            `Control-plane routes failed and were omitted: ${detail}`,
+          );
         }
       }
 
@@ -342,74 +403,23 @@ export class UpstreamExtensionPointDriver implements ExtensionPointDriver {
 
     for (const declared of declaredUpstreams) {
       if (seenKinds.has(declared.kind)) continue;
-      const reason = `Plugin "${pluginId}" declared upstream "${declared.kind}" in manifest.json but did not register it during setup().`;
-      diagnostics.push({
-        side: 'server',
-        severity: 'error',
-        code: 'SETUP_THROW',
-        message: reason,
-        detail: declared.kind,
-      });
-      brokenContributions.push({
-        kind: 'upstream',
-        upstreamKind: declared.kind,
-        displayName: declared.displayName,
-        reason,
-      });
-    }
-
-    if (!dryRun) {
-      try {
-        upstreamRegistry.setPluginOverlay(pluginId, healthyRuntimeRegs);
-        this.controlPlaneRegistry.setPluginOverlay(pluginId, healthyCpRegs);
-        safeRebuildDataPlane();
-      } catch (error) {
-        upstreamRegistry.clearPluginOverlay(pluginId);
-        this.controlPlaneRegistry.clearPluginOverlay(pluginId);
-        try {
-          safeRebuildDataPlane();
-        } catch {
-          // Previously active CompiledDataPlane snapshot remains live if
-          // rebuild cannot complete.
-        }
-        const detail = errorMessage(error);
-        diagnostics.push({
-          side: 'server',
-          severity: 'error',
-          code: 'PIPELINE_COMPILE_FAILED',
-          message: `Failed to compile gateway data-plane with plugin "${pluginId}": ${detail}`,
-          detail,
-        });
-        for (const reg of healthyCpRegs) {
-          brokenContributions.push({
-            kind: 'upstream',
-            upstreamKind: reg.kind,
-            displayName: declaredByKind.get(reg.kind)?.displayName ?? reg.kind,
-            reason: `Gateway data-plane compilation failed: ${detail}`,
-          });
-        }
-        return {
-          declaredCount: declaredUpstreams.length,
-          activeCount: 0,
-          overridesBuiltins,
-          brokenContributions,
-          diagnostics,
-        };
-      }
+      recordBroken(
+        declared.kind,
+        declared.displayName,
+        'SETUP_THROW',
+        `Plugin "${pluginId}" declared upstream "${declared.kind}" in manifest.json but did not register it during setup().`,
+        declared.kind,
+      );
     }
 
     return {
       declaredCount: declaredUpstreams.length,
-      activeCount: healthyCpRegs.length,
+      declaredByKind,
       overridesBuiltins,
       brokenContributions,
       diagnostics,
+      healthyRuntimeRegs,
+      healthyCpRegs,
     };
-  }
-
-  deactivatePlugin(pluginId: string): void {
-    upstreamRegistry.clearPluginOverlay(pluginId);
-    this.controlPlaneRegistry.clearPluginOverlay(pluginId);
-    safeRebuildDataPlane();
   }
 }

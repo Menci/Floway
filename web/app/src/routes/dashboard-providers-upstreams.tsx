@@ -20,10 +20,8 @@ import { UpstreamSignals } from '../components/upstreams/signals';
 import { UpstreamBadge } from '../components/upstreams/upstream-kind-badge';
 import { createUsageOverviewLoader } from '../components/usage/data';
 import { type TFunction, useTranslation } from '../i18n/translation';
-import { isDegradedUpstreamWebRegistration } from '../plugins/degraded-upstream';
-import { ensureDegradedFallbackForKind, ensureWebPluginsSynced } from '../plugins/loader';
-import { useUpstreamWebRegistrations } from '../plugins/use-upstream-web-registry';
-import { upstreamWebRegistry } from '../upstreams';
+import { ensureUpstreamKindsResolved } from '../plugins/loader';
+import { upstreamWebRegistry, useUpstreamWebRegistrations } from '../upstreams';
 import type { Route } from './+types/dashboard-providers-upstreams';
 import { useDashboardOutletContext } from './dashboard';
 import { requireDashboardUser } from './guards';
@@ -166,16 +164,7 @@ const loadPageData = async (signal?: AbortSignal): Promise<LoaderData> => {
   const upstreamsResult = await callApi(() => api.api.upstreams.$get(undefined, abortOptions(signal)));
   const upstreams = upstreamsResult.data?.sort(compareUpstreams) ?? null;
   if (upstreams !== null) {
-    const hasUnregisteredKind = upstreams.some(record =>
-      typeof record.kind === 'string' && record.kind.length > 0 && !upstreamWebRegistry.has(record.kind));
-    if (hasUnregisteredKind) {
-      await ensureWebPluginsSynced();
-      for (const record of upstreams) {
-        if (typeof record.kind === 'string' && record.kind.length > 0) {
-          ensureDegradedFallbackForKind(record.kind);
-        }
-      }
-    }
+    await ensureUpstreamKindsResolved(upstreams.map(record => record.kind));
   }
   return {
     upstreams,
@@ -197,7 +186,7 @@ export default function DashboardProvidersUpstreams({ loaderData }: Route.Compon
   const { user } = useDashboardOutletContext();
   const registrations = useUpstreamWebRegistrations();
   const creatableProviders = useMemo(
-    () => registrations.filter(registration => !isDegradedUpstreamWebRegistration(registration)),
+    () => registrations.filter(registration => !upstreamWebRegistry.isDegraded(registration.kind)),
     [registrations],
   );
   const [initialQuery] = useState<UpstreamMetricsQuery>({ upstreamId: null, range: 'today', groupBy: 'model', filters: { model: [], upstream: [], userId: [], keyId: [] } });

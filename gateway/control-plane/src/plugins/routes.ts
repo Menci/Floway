@@ -2,6 +2,7 @@ import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 
 import {
+  parsePluginWebAssetPath,
   PluginOperationError,
   type PluginManager,
 } from '@floway-dev/gateway-plugins';
@@ -18,16 +19,11 @@ const updatePluginBody = z.object({
 }).strict();
 
 type UploadedArchiveResult =
-  | { readonly ok: true; readonly bytes: Uint8Array; readonly existingPluginId?: string }
+  | { readonly ok: true; readonly bytes: Uint8Array; readonly formData?: FormData }
   | { readonly ok: false; readonly error: string };
 
 const readUploadedPluginBytes = async (c: Context): Promise<UploadedArchiveResult> => {
   const contentType = c.req.header('content-type')?.toLowerCase() ?? '';
-  const queryExistingRaw = c.req.query('existingPluginId')?.trim();
-  const queryExistingId = queryExistingRaw !== undefined && queryExistingRaw.length > 0
-    ? queryExistingRaw
-    : undefined;
-
   if (contentType.includes('multipart/form-data')) {
     let formData: FormData;
     try {
@@ -36,21 +32,14 @@ const readUploadedPluginBytes = async (c: Context): Promise<UploadedArchiveResul
       return { ok: false, error: 'Invalid multipart/form-data payload' };
     }
     const file = formData.get('file');
-    if (file === null || typeof file === 'string' || typeof file.arrayBuffer !== 'function') {
+    if (file === null || typeof file === 'string') {
       return { ok: false, error: 'Missing plugin archive file field "file"' };
     }
     const bytes = new Uint8Array(await file.arrayBuffer());
     if (bytes.byteLength === 0) {
       return { ok: false, error: 'Plugin archive file is empty' };
     }
-    const formExistingIdRaw = formData.get('existingPluginId');
-    const formExistingId = typeof formExistingIdRaw === 'string' && formExistingIdRaw.trim().length > 0
-      ? formExistingIdRaw.trim()
-      : undefined;
-    const existingPluginId = formExistingId ?? queryExistingId;
-    return existingPluginId !== undefined
-      ? { ok: true, bytes, existingPluginId }
-      : { ok: true, bytes };
+    return { ok: true, bytes, formData };
   }
 
   let bytes: Uint8Array;
@@ -62,46 +51,39 @@ const readUploadedPluginBytes = async (c: Context): Promise<UploadedArchiveResul
   if (bytes.byteLength === 0) {
     return { ok: false, error: 'Plugin archive body is empty' };
   }
-  return queryExistingId !== undefined
-    ? { ok: true, bytes, existingPluginId: queryExistingId }
-    : { ok: true, bytes };
+  return { ok: true, bytes };
 };
 
-const pluginOperationErrorResponse = (c: Context, error: PluginOperationError) => {
-  const payload = {
-    error: error.message,
-    ...(error.inUse !== undefined ? { inUse: error.inUse } : {}),
-    ...(error.diagnostics !== undefined ? { diagnostics: error.diagnostics } : {}),
-  };
-  switch (error.status) {
-  case 400:
-    return c.json(payload, 400);
-  case 404:
-    return c.json(payload, 404);
-  case 409:
-    return c.json(payload, 409);
-  case 501:
-    return c.json(payload, 501);
-  }
+const readExistingPluginId = (c: Context, formData?: FormData): string | undefined => {
+  const formRaw = formData?.get('existingPluginId');
+  const trimmedForm = typeof formRaw === 'string' ? formRaw.trim() : '';
+  if (trimmedForm.length > 0) return trimmedForm;
+
+  const trimmedQuery = c.req.query('existingPluginId')?.trim() ?? '';
+  return trimmedQuery.length > 0 ? trimmedQuery : undefined;
 };
 
-const extractWebAssetPath = (fullPath: string, id: string, sha256: string): string | null => {
-  const marker = `/${id}/${sha256}/assets/`;
-  const markerIndex = fullPath.indexOf(marker);
-  if (markerIndex < 0) return null;
-  const raw = fullPath.slice(markerIndex + marker.length);
-  if (raw.length === 0) return null;
+const handlePluginOp = async <T extends Response>(
+  c: Context,
+  fn: () => Promise<T>,
+) => {
   try {
-    return decodeURIComponent(raw);
-  } catch {
-    return null;
+    return await fn();
+  } catch (error) {
+    if (error instanceof PluginOperationError) {
+      return c.json({
+        error: error.message,
+        ...(error.inUse !== undefined ? { inUse: error.inUse } : {}),
+        ...(error.diagnostics !== undefined ? { diagnostics: error.diagnostics } : {}),
+      }, error.status);
+    }
+    throw error;
   }
 };
 
 // Mounted at `/api/plugins` behind `controlPlaneAuthMiddleware`.
-// Web runtime discovery & asset reads are open to every authenticated dashboard
-// user, while plugin inventory, validation, install, upgrade, toggle, and
-// uninstall require direct admin authentication (`adminDirectAuthMiddleware`).
+// Web runtime discovery and asset reads are open to every authenticated user;
+// plugin management operations require direct admin authentication.
 export const createPluginRoutes = (pluginManager: PluginManager) =>
   new Hono<{ Variables: AuthVars }>()
     .get('/web-runtime', async c => {
@@ -111,7 +93,7 @@ export const createPluginRoutes = (pluginManager: PluginManager) =>
     .get('/:id/:sha256/assets/*', async c => {
       const id = c.req.param('id');
       const sha256 = c.req.param('sha256');
-      const assetPath = extractWebAssetPath(c.req.path, id, sha256);
+      const assetPath = parsePluginWebAssetPath(c.req.path, id, sha256);
       if (assetPath === null) {
         return c.json({ error: 'Plugin asset not found' }, 404);
       }
@@ -139,22 +121,16 @@ export const createPluginRoutes = (pluginManager: PluginManager) =>
     .post('/validate', adminDirectAuthMiddleware, async c => {
       const uploaded = await readUploadedPluginBytes(c);
       if (!uploaded.ok) return c.json({ error: uploaded.error }, 400);
+      const existingPluginId = readExistingPluginId(c, uploaded.formData);
       const { repo } = gatewayRuntimeBindingsFromContext(c);
-      try {
+      return await handlePluginOp(c, async () => {
         const report = await pluginManager.validateArchive(
           uploaded.bytes,
           repo,
-          uploaded.existingPluginId !== undefined
-            ? { existingPluginId: uploaded.existingPluginId }
-            : undefined,
+          existingPluginId !== undefined ? { existingPluginId } : undefined,
         );
         return c.json(report, 200);
-      } catch (error) {
-        if (error instanceof PluginOperationError) {
-          return pluginOperationErrorResponse(c, error);
-        }
-        throw error;
-      }
+      });
     })
     .post('/', adminDirectAuthMiddleware, async c => {
       if (!isPluginsSupported()) {
@@ -163,15 +139,8 @@ export const createPluginRoutes = (pluginManager: PluginManager) =>
       const uploaded = await readUploadedPluginBytes(c);
       if (!uploaded.ok) return c.json({ error: uploaded.error }, 400);
       const { repo, fileStore } = gatewayRuntimeBindingsFromContext(c);
-      try {
-        const report = await pluginManager.install(uploaded.bytes, repo, fileStore);
-        return c.json(report, 201);
-      } catch (error) {
-        if (error instanceof PluginOperationError) {
-          return pluginOperationErrorResponse(c, error);
-        }
-        throw error;
-      }
+      return await handlePluginOp(c, async () =>
+        c.json(await pluginManager.install(uploaded.bytes, repo, fileStore), 201));
     })
     .put('/:id', adminDirectAuthMiddleware, async c => {
       if (!isPluginsSupported()) {
@@ -181,40 +150,21 @@ export const createPluginRoutes = (pluginManager: PluginManager) =>
       const uploaded = await readUploadedPluginBytes(c);
       if (!uploaded.ok) return c.json({ error: uploaded.error }, 400);
       const { repo, fileStore } = gatewayRuntimeBindingsFromContext(c);
-      try {
-        const report = await pluginManager.upgrade(id, uploaded.bytes, repo, fileStore);
-        return c.json(report, 200);
-      } catch (error) {
-        if (error instanceof PluginOperationError) {
-          return pluginOperationErrorResponse(c, error);
-        }
-        throw error;
-      }
+      return await handlePluginOp(c, async () =>
+        c.json(await pluginManager.upgrade(id, uploaded.bytes, repo, fileStore), 200));
     })
     .patch('/:id', adminDirectAuthMiddleware, zValidator('json', updatePluginBody), async c => {
       const id = c.req.param('id');
       const { enabled } = c.req.valid('json');
       const { repo, fileStore } = gatewayRuntimeBindingsFromContext(c);
-      try {
-        const report = await pluginManager.setEnabled(id, enabled, repo, fileStore);
-        return c.json(report, 200);
-      } catch (error) {
-        if (error instanceof PluginOperationError) {
-          return pluginOperationErrorResponse(c, error);
-        }
-        throw error;
-      }
+      return await handlePluginOp(c, async () =>
+        c.json(await pluginManager.setEnabled(id, enabled, repo, fileStore), 200));
     })
     .delete('/:id', adminDirectAuthMiddleware, async c => {
       const id = c.req.param('id');
       const { repo, fileStore } = gatewayRuntimeBindingsFromContext(c);
-      try {
+      return await handlePluginOp(c, async () => {
         await pluginManager.uninstall(id, repo, fileStore);
         return c.json({ ok: true }, 200);
-      } catch (error) {
-        if (error instanceof PluginOperationError) {
-          return pluginOperationErrorResponse(c, error);
-        }
-        throw error;
-      }
+      });
     });

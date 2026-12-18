@@ -1,14 +1,25 @@
-// B2-factory host module injection contract shared across Node, future Workers
-// `sval`, and the browser: every compiled plugin entry exports
+// Host module injection contract shared between server and browser plugin
+// loaders: every compiled plugin entry exports
 // `export default (__flowayImport) => pluginModule` and resolves every host
 // dependency exclusively through `__flowayImport(specifier)`.
 //
 // Plugins ALWAYS adapt to the host; only the specifiers explicitly listed here
 // are exposed to plugins, and the host may change or remove symbols freely.
 
+import type { PluginSide } from './compat.ts';
+
 export type HostImportFn = (specifier: string) => Readonly<Record<string, unknown>>;
 
 export type PluginFactory<TModule = unknown> = (hostImport: HostImportFn) => TModule;
+
+export interface PluginContext<TUpstream> {
+  readonly pluginId: string;
+  readonly registerUpstream: (registration: TUpstream) => void;
+}
+
+export interface PluginModule<TUpstream> {
+  readonly setup: (ctx: PluginContext<TUpstream>) => void | Promise<void>;
+}
 
 export const createHostImport = (
   modules: Readonly<Record<string, Readonly<Record<string, unknown>>>>,
@@ -17,6 +28,27 @@ export const createHostImport = (
     throw new Error(`Disallowed host module import: "${specifier}"`);
   }
   return modules[specifier]!;
+};
+
+export const instantiatePluginFactory = <TUpstream>(
+  side: PluginSide,
+  pluginId: string,
+  mod: unknown,
+  hostImport: HostImportFn,
+): PluginModule<TUpstream> => {
+  const factory = (mod as { default?: unknown } | null)?.default;
+  if (typeof factory !== 'function') {
+    throw new Error(`Plugin "${pluginId}" ${side} entry must default-export a factory function`);
+  }
+  const pluginModule = (factory as PluginFactory<unknown>)(hostImport);
+  if (
+    typeof pluginModule !== 'object'
+    || pluginModule === null
+    || typeof (pluginModule as { setup?: unknown }).setup !== 'function'
+  ) {
+    throw new Error(`Plugin "${pluginId}" ${side} factory must return an object with a setup(ctx) function`);
+  }
+  return pluginModule as PluginModule<TUpstream>;
 };
 
 export const HOST_SERVER_MODULE_SPECIFIERS = [

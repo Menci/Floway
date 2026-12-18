@@ -1,16 +1,14 @@
-// Core Floway plugin architecture invariant:
-// Plugins ALWAYS adapt to the host; the host may freely break plugin
-// compatibility at any time without backwards-compatibility shims.
-
 import { Controller, useFormContext } from 'react-hook-form';
 
 import type { {{pascalKind}}DashboardRecord } from '../server/index.ts';
 import type { localeEn } from './locales/en.ts';
+import type { PluginContext } from '@floway-dev/plugin-sdk';
 import {
   ApiKeySecretField,
   defineUpstreamWebRegistration,
   trimApiKeyConfig,
   withApiKeyField,
+  type AnyUpstreamWebRegistration,
   type UpstreamConfigSectionProps,
   type UpstreamEditorValues,
 } from '@floway-dev/upstream-web';
@@ -86,6 +84,6 @@ export const webRegistration = defineUpstreamWebRegistration<{{pascalKind}}Dashb
   ConfigSection: {{pascalKind}}Config,
 });
 
-export const setup = (ctx: { registerUpstream: (reg: unknown) => void }) => {
+export const setup = (ctx: PluginContext<AnyUpstreamWebRegistration>): void => {
   ctx.registerUpstream(webRegistration);
 };

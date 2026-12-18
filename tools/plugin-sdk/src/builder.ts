@@ -1,13 +1,9 @@
-// Core Floway plugin architecture invariant:
-// Plugins ALWAYS adapt to the host; the host may freely break plugin
-// compatibility at any time without backwards-compatibility shims.
-
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { strToU8, zipSync, type Zippable } from 'fflate';
-import { parseSync, Visitor } from 'oxc-parser';
+import { parseSync, type Expression } from 'oxc-parser';
 import { createGenerator, presetWind3 } from 'unocss';
 import { build as viteBuild, runnerImport, type Plugin } from 'vite';
 
@@ -18,12 +14,11 @@ import {
   parsePluginManifest,
   PLUGIN_ARCHIVE_EXTENSION,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
-  type HostCompatTable,
   type PluginContributions,
   type PluginManifest,
   type PluginSide,
 } from '@floway-dev/gateway-plugins-shared';
-import { flowayUnoConfigBase } from '@floway-dev/web-winui/unocss-preset';
+import { flowayUnoConfigBase } from '@floway-dev/web-winui/unocss-config';
 
 export const BUILTIN_UPSTREAM_VENDORS = [
   'azure',
@@ -39,7 +34,8 @@ export const BUILTIN_UPSTREAM_VENDORS = [
 export type BuiltinUpstreamVendor = (typeof BUILTIN_UPSTREAM_VENDORS)[number];
 
 const BUILTIN_VENDOR_SET: ReadonlySet<string> = new Set(BUILTIN_UPSTREAM_VENDORS);
-const DEFAULT_REPO_ROOT = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
+const EMPTY_PACKAGE_SET: ReadonlySet<string> = new Set();
+const REPO_ROOT = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
 const DETERMINISTIC_ZIP_MTIME = new Date('2020-01-01T00:00:00.000Z');
 const IGNORED_SCAN_DIRS = new Set(['node_modules', 'dist', '__tests__', 'locales', '.git']);
 
@@ -51,23 +47,77 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
 const isBuiltinUpstreamVendor = (value: string): value is BuiltinUpstreamVendor =>
   BUILTIN_VENDOR_SET.has(value);
 
-const extractExportNameWithSuffix = (filePath: string, suffix: string): string => {
+interface RegistrationExport {
+  readonly name: string;
+  readonly init: Expression | null;
+}
+
+const unwrapExpression = (expr: Expression): Expression => {
+  let current = expr;
+  while (
+    current.type === 'ParenthesizedExpression'
+    || current.type === 'TSAsExpression'
+    || current.type === 'TSSatisfiesExpression'
+  ) {
+    current = current.expression;
+  }
+  return current;
+};
+
+const readDisplayNameFromRegistrationInit = (init: Expression | null): string | null => {
+  if (init === null) return null;
+  let target = unwrapExpression(init);
+  if (target.type === 'CallExpression' && target.arguments.length === 1) {
+    const arg = target.arguments[0]!;
+    if (arg.type === 'SpreadElement') return null;
+    target = unwrapExpression(arg);
+  }
+  if (target.type !== 'ObjectExpression') return null;
+
+  for (const prop of target.properties) {
+    if (prop.type !== 'Property' || prop.computed) continue;
+    const keyName = prop.key.type === 'Identifier'
+      ? prop.key.name
+      : prop.key.type === 'Literal' && typeof prop.key.value === 'string'
+        ? prop.key.value
+        : null;
+    if (keyName === 'displayName' && prop.value.type === 'Literal' && typeof prop.value.value === 'string') {
+      return prop.value.value;
+    }
+  }
+  return null;
+};
+
+const extractExportWithSuffix = (filePath: string, suffix: string): RegistrationExport => {
   const source = readFileSync(filePath, 'utf8');
   const parsed = parseSync(filePath, source, { sourceType: 'module' });
-  const matches: string[] = [];
+  const localInits = new Map<string, Expression | null>();
+  const matches: RegistrationExport[] = [];
 
   for (const stmt of parsed.program.body) {
+    if (stmt.type === 'VariableDeclaration') {
+      for (const declarator of stmt.declarations) {
+        if (declarator.id.type === 'Identifier') {
+          localInits.set(declarator.id.name, declarator.init);
+        }
+      }
+      continue;
+    }
     if (stmt.type !== 'ExportNamedDeclaration') continue;
     if (stmt.declaration?.type === 'VariableDeclaration') {
       for (const declarator of stmt.declaration.declarations) {
         if (declarator.id.type === 'Identifier' && declarator.id.name.endsWith(suffix)) {
-          matches.push(declarator.id.name);
+          matches.push({ name: declarator.id.name, init: declarator.init });
         }
       }
     } else if (stmt.specifiers.length > 0 && !stmt.source) {
       for (const spec of stmt.specifiers) {
         if (spec.exported.type === 'Identifier' && spec.exported.name.endsWith(suffix)) {
-          matches.push(spec.exported.name);
+          const localName = spec.local.type === 'Identifier' ? spec.local.name : null;
+          matches.push({
+            name: spec.exported.name,
+            init: localName !== null ? (localInits.get(localName) ?? null) : null,
+          });
         }
       }
     }
@@ -75,36 +125,19 @@ const extractExportNameWithSuffix = (filePath: string, suffix: string): string =
 
   if (matches.length !== 1) {
     throw new Error(
-      `Expected exactly one export ending with "${suffix}" in ${filePath}, found ${matches.length}: ${matches.join(', ')}`,
+      `Expected exactly one export ending with "${suffix}" in ${filePath}, found ${matches.length}: ${matches.map(m => m.name).join(', ')}`,
     );
   }
   return matches[0]!;
 };
 
-const extractDisplayNameFromWebEntry = (filePath: string): string => {
-  const source = readFileSync(filePath, 'utf8');
-  const parsed = parseSync(filePath, source, { sourceType: 'module' });
-  let displayName: string | null = null;
-
-  new Visitor({
-    Property(node) {
-      if (displayName !== null) return;
-      const keyName = node.key.type === 'Identifier'
-        ? node.key.name
-        : node.key.type === 'Literal' && typeof node.key.value === 'string'
-          ? node.key.value
-          : null;
-      if (keyName === 'displayName' && node.value.type === 'Literal' && typeof node.value.value === 'string') {
-        displayName = node.value.value;
-      }
-    },
-  }).visit(parsed.program);
-
-  if (displayName === null) {
-    throw new Error(`Could not locate string literal "displayName" in ${filePath}`);
-  }
-  return displayName;
-};
+const buildRegisterUpstreamVirtualEntry = (exportName: string, entryPath: string): string => [
+  `import { ${exportName} as registration } from ${JSON.stringify(entryPath)};`,
+  'export const setup = (ctx) => {',
+  '  ctx.registerUpstream(registration);',
+  '};',
+  '',
+].join('\n');
 
 const virtualEntryPlugin = (virtualId: string, sourceCode: string): Plugin => {
   const resolvedVirtualId = `\0${virtualId}`;
@@ -124,7 +157,7 @@ const virtualEntryPlugin = (virtualId: string, sourceCode: string): Plugin => {
 // Inlines `.svg?no-inline` and plain `.svg` imports directly into the web
 // plugin bundle as base64 data URIs so plugin icons never issue unauthenticated
 // static asset fetches from the dashboard.
-const inlineSvgPlugin = (): Plugin => ({
+const INLINE_SVG_PLUGIN: Plugin = {
   name: 'floway-plugin-inline-svg',
   enforce: 'pre',
   async resolveId(source, importer, options) {
@@ -145,7 +178,12 @@ const inlineSvgPlugin = (): Plugin => ({
     const dataUri = `data:image/svg+xml;base64,${svgBytes.toString('base64')}`;
     return `export default ${JSON.stringify(dataUri)};`;
   },
-});
+};
+
+const isWebScanSourceFile = (filePath: string): boolean => {
+  const ext = extname(filePath);
+  return (ext === '.ts' || ext === '.tsx') && !filePath.endsWith('.css.ts') && !filePath.endsWith('.d.ts');
+};
 
 const collectWebScanFiles = (
   webSourceDir: string,
@@ -154,16 +192,12 @@ const collectWebScanFiles = (
   const files = new Set<string>();
 
   const walk = (dir: string): void => {
-    if (!existsSync(dir)) return;
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (entry.isDirectory()) {
         if (IGNORED_SCAN_DIRS.has(entry.name)) continue;
         walk(join(dir, entry.name));
-      } else if (entry.isFile()) {
-        const ext = extname(entry.name);
-        if ((ext === '.ts' || ext === '.tsx') && !entry.name.endsWith('.css.ts') && !entry.name.endsWith('.d.ts')) {
-          files.add(resolve(dir, entry.name));
-        }
+      } else if (entry.isFile() && isWebScanSourceFile(entry.name)) {
+        files.add(resolve(dir, entry.name));
       }
     }
   };
@@ -175,9 +209,8 @@ const collectWebScanFiles = (
     const filePath = rawId.split('?', 1)[0]!;
     const normalized = filePath.replaceAll('\\', '/');
     if (normalized.includes('/node_modules/')) continue;
-    const ext = extname(filePath);
-    if ((ext === '.ts' || ext === '.tsx') && !filePath.endsWith('.css.ts') && !filePath.endsWith('.d.ts')) {
-      if (existsSync(filePath)) files.add(resolve(filePath));
+    if (isWebScanSourceFile(filePath) && existsSync(filePath)) {
+      files.add(resolve(filePath));
     }
   }
 
@@ -198,9 +231,7 @@ const generatePluginWebCss = async (
   });
   const { css: unoCss } = await generator.generate(combinedSource, { preflights: false });
 
-  const parts: string[] = [];
-  if (unoCss.trim().length > 0) parts.push(unoCss.trim());
-  if (emittedCss.trim().length > 0) parts.push(emittedCss.trim());
+  const parts = [unoCss.trim(), emittedCss.trim()].filter(part => part.length > 0);
   return parts.length > 0 ? `${parts.join('\n')}\n` : '';
 };
 
@@ -223,10 +254,9 @@ const evaluateLocaleFile = async (absPath: string): Promise<Record<string, unkno
     return module.default;
   }
 
-  const objectExports = Object.entries(module)
-    .filter(([key, value]) => key !== 'default' && key !== '__esModule' && isPlainObject(value));
+  const objectExports = Object.values(module).filter(isPlainObject);
   if (objectExports.length === 1) {
-    return objectExports[0]![1] as Record<string, unknown>;
+    return objectExports[0]!;
   }
 
   throw new Error(
@@ -256,7 +286,7 @@ const buildPluginSide = async (params: {
     plugins.push(virtualEntryPlugin(params.entryId, params.virtualEntryCode));
   }
   if (params.side === 'web') {
-    plugins.push(inlineSvgPlugin());
+    plugins.push(INLINE_SVG_PLUGIN);
   }
   plugins.push(b2Plugin);
 
@@ -313,17 +343,16 @@ const buildPluginSide = async (params: {
 const buildSideHostCompat = (
   side: PluginSide,
   importedSymbols: Readonly<Record<string, ReadonlySet<string>>>,
-  hostTable: HostCompatTable,
 ): Readonly<Record<string, Readonly<Record<string, string>>>> => {
   const result: Record<string, Record<string, string>> = {};
   for (const specifier of Object.keys(importedSymbols).sort(compareCodeUnits)) {
-    if (!Object.hasOwn(hostTable.packages, specifier)) {
+    if (!Object.hasOwn(HOST_COMPAT_TABLE.packages, specifier)) {
       throw new Error(
         `Host compat table has no entry for ${side} package "${specifier}". `
         + 'Run `generate-host-compat` to refresh host-compat.generated.ts.',
       );
     }
-    const hostSymbols = hostTable.packages[specifier]!;
+    const hostSymbols = HOST_COMPAT_TABLE.packages[specifier]!;
     const symbolMap: Record<string, string> = {};
     for (const symbolName of [...importedSymbols[specifier]!].sort(compareCodeUnits)) {
       if (!Object.hasOwn(hostSymbols, symbolName)) {
@@ -364,10 +393,9 @@ interface ResolvedBuildSpec {
 
 const resolveBuiltinSpec = (
   vendor: BuiltinUpstreamVendor,
-  repoRoot: string,
   outDirOverride?: string,
 ): ResolvedBuildSpec => {
-  const vendorRoot = resolve(repoRoot, 'upstreams', vendor);
+  const vendorRoot = resolve(REPO_ROOT, 'upstreams', vendor);
   const controlPlaneDir = resolve(vendorRoot, 'control-plane');
   const controlPlaneEntry = resolve(controlPlaneDir, 'src/index.ts');
   const webDir = resolve(vendorRoot, 'web');
@@ -375,57 +403,34 @@ const resolveBuiltinSpec = (
   const webEntry = resolve(webSourceDir, 'index.ts');
   const localesDir = resolve(webSourceDir, 'locales');
 
-  if (!existsSync(controlPlaneEntry)) {
-    throw new Error(`Built-in upstream "${vendor}" control-plane entry not found: ${controlPlaneEntry}`);
+  const controlPlaneExport = extractExportWithSuffix(controlPlaneEntry, 'ControlPlaneRegistration').name;
+  const webRegistration = extractExportWithSuffix(webEntry, 'WebRegistration');
+  const displayName = readDisplayNameFromRegistrationInit(webRegistration.init);
+  if (displayName === null) {
+    throw new Error(`Could not locate string literal "displayName" in ${webEntry} (${webRegistration.name})`);
   }
-  if (!existsSync(webEntry)) {
-    throw new Error(`Built-in upstream "${vendor}" web entry not found: ${webEntry}`);
-  }
-
-  const controlPlaneExport = extractExportNameWithSuffix(controlPlaneEntry, 'ControlPlaneRegistration');
-  const webExport = extractExportNameWithSuffix(webEntry, 'WebRegistration');
-  const displayName = extractDisplayNameFromWebEntry(webEntry);
 
   const pkgJsonPath = resolve(controlPlaneDir, 'package.json');
-  const pkgJson = JSON.parse(readFileSync(pkgJsonPath, 'utf8')) as { version?: string };
-  const version = pkgJson.version && pkgJson.version.length > 0 ? pkgJson.version : '0.0.0';
+  const pkgJson = JSON.parse(readFileSync(pkgJsonPath, 'utf8')) as { version: string };
 
   const locales: Record<string, string> = {};
-  if (existsSync(localesDir)) {
-    const localeFiles = readdirSync(localesDir)
-      .filter(name => name.endsWith('.ts') && !name.endsWith('.d.ts'))
-      .sort(compareCodeUnits);
-    for (const fileName of localeFiles) {
-      const lang = fileName.slice(0, -'.ts'.length);
-      locales[lang] = resolve(localesDir, fileName);
-    }
+  const localeFiles = readdirSync(localesDir)
+    .filter(name => name.endsWith('.ts') && !name.endsWith('.d.ts'))
+    .sort(compareCodeUnits);
+  for (const fileName of localeFiles) {
+    const lang = fileName.slice(0, -'.ts'.length);
+    locales[lang] = resolve(localesDir, fileName);
   }
-
-  const serverVirtualCode = [
-    `import { ${controlPlaneExport} as registration } from ${JSON.stringify(controlPlaneEntry)};`,
-    'export const setup = (ctx) => {',
-    '  ctx.registerUpstream(registration);',
-    '};',
-    '',
-  ].join('\n');
-
-  const webVirtualCode = [
-    `import { ${webExport} as registration } from ${JSON.stringify(webEntry)};`,
-    'export const setup = (ctx) => {',
-    '  ctx.registerUpstream(registration);',
-    '};',
-    '',
-  ].join('\n');
 
   return {
     id: `floway.builtin.${vendor}`,
     name: `Floway ${displayName} Upstream`,
-    version,
+    version: pkgJson.version,
     description: `Built-in ${displayName} upstream packaged as a Floway plugin.`,
     contributions: {
       upstreams: [{ kind: vendor, displayName }],
     },
-    outDir: resolve(outDirOverride ?? resolve(repoRoot, 'dist/plugins')),
+    outDir: resolve(outDirOverride ?? resolve(REPO_ROOT, 'dist/plugins')),
     allowedBundledFlowayPackages: new Set([
       `@floway-dev/upstream-${vendor}`,
       `@floway-dev/upstream-${vendor}-shared`,
@@ -435,13 +440,13 @@ const resolveBuiltinSpec = (
     server: {
       rootDir: controlPlaneDir,
       entryId: `virtual:floway-builtin-${vendor}-server.ts`,
-      virtualEntryCode: serverVirtualCode,
+      virtualEntryCode: buildRegisterUpstreamVirtualEntry(controlPlaneExport, controlPlaneEntry),
     },
     web: {
       rootDir: webDir,
       sourceDir: webSourceDir,
       entryId: `virtual:floway-builtin-${vendor}-web.ts`,
-      virtualEntryCode: webVirtualCode,
+      virtualEntryCode: buildRegisterUpstreamVirtualEntry(webRegistration.name, webEntry),
       locales,
     },
   };
@@ -450,7 +455,6 @@ const resolveBuiltinSpec = (
 const resolveConfigSpec = async (
   configPath: string,
   outDirOverride?: string,
-  extraAllowedBundledFlowayPackages?: ReadonlySet<string>,
 ): Promise<ResolvedBuildSpec> => {
   const absConfigPath = resolve(configPath);
   if (!existsSync(absConfigPath)) {
@@ -469,11 +473,7 @@ const resolveConfigSpec = async (
     },
   });
 
-  const config: FlowayPluginConfig = parseFlowayPluginConfig(module.default ?? module);
-  const locales: Record<string, string> = {};
-  for (const [lang, relPath] of Object.entries(config.web?.locales ?? {}).sort(([a], [b]) => compareCodeUnits(a, b))) {
-    locales[lang] = resolve(projectRoot, relPath);
-  }
+  const config: FlowayPluginConfig = parseFlowayPluginConfig(module.default);
 
   const serverSpec = config.server !== undefined
     ? {
@@ -481,14 +481,21 @@ const resolveConfigSpec = async (
         entryId: resolve(projectRoot, config.server.entry),
       }
     : undefined;
-  const webSpec = config.web !== undefined
-    ? {
-        rootDir: projectRoot,
-        sourceDir: dirname(resolve(projectRoot, config.web.entry)),
-        entryId: resolve(projectRoot, config.web.entry),
-        locales,
-      }
-    : undefined;
+
+  let webSpec: ResolvedBuildSpec['web'];
+  if (config.web !== undefined) {
+    const locales: Record<string, string> = {};
+    for (const [lang, relPath] of Object.entries(config.web.locales ?? {}).sort(([a], [b]) => compareCodeUnits(a, b))) {
+      locales[lang] = resolve(projectRoot, relPath);
+    }
+    const webEntry = resolve(projectRoot, config.web.entry);
+    webSpec = {
+      rootDir: projectRoot,
+      sourceDir: dirname(webEntry),
+      entryId: webEntry,
+      locales,
+    };
+  }
 
   return {
     id: config.id,
@@ -499,7 +506,7 @@ const resolveConfigSpec = async (
     ...(config.homepage !== undefined ? { homepage: config.homepage } : {}),
     contributions: config.contributions,
     outDir: resolve(outDirOverride ?? resolve(projectRoot, 'dist')),
-    allowedBundledFlowayPackages: extraAllowedBundledFlowayPackages ?? new Set<string>(),
+    allowedBundledFlowayPackages: EMPTY_PACKAGE_SET,
     ...(serverSpec !== undefined ? { server: serverSpec } : {}),
     ...(webSpec !== undefined ? { web: webSpec } : {}),
   };
@@ -509,9 +516,6 @@ export interface BuildPluginOptions {
   readonly builtin?: string;
   readonly configPath?: string;
   readonly outDir?: string;
-  readonly repoRoot?: string;
-  readonly hostCompatTable?: HostCompatTable;
-  readonly allowedBundledFlowayPackages?: ReadonlySet<string>;
   readonly writeArchive?: boolean;
 }
 
@@ -527,7 +531,6 @@ export const buildPluginArchive = async (
   options: BuildPluginOptions = {},
 ): Promise<BuildPluginResult> => {
   const startedAt = performance.now();
-  const hostTable = options.hostCompatTable ?? HOST_COMPAT_TABLE;
 
   let spec: ResolvedBuildSpec;
   if (options.builtin !== undefined) {
@@ -537,13 +540,11 @@ export const buildPluginArchive = async (
         + `Expected one of: ${BUILTIN_UPSTREAM_VENDORS.join(', ')}`,
       );
     }
-    const repoRoot = resolve(options.repoRoot ?? DEFAULT_REPO_ROOT);
-    spec = resolveBuiltinSpec(options.builtin, repoRoot, options.outDir);
+    spec = resolveBuiltinSpec(options.builtin, options.outDir);
   } else {
     spec = await resolveConfigSpec(
       options.configPath ?? resolve('floway.plugin.ts'),
       options.outDir,
-      options.allowedBundledFlowayPackages,
     );
   }
 
@@ -562,7 +563,7 @@ export const buildPluginArchive = async (
       allowedBundledFlowayPackages: spec.allowedBundledFlowayPackages,
     });
     archiveEntries.set('server/index.mjs', strToU8(serverOut.code));
-    serverCompat = buildSideHostCompat('server', serverOut.capture.importedSymbols, hostTable);
+    serverCompat = buildSideHostCompat('server', serverOut.capture.importedSymbols);
   }
 
   if (spec.web) {
@@ -574,7 +575,7 @@ export const buildPluginArchive = async (
       allowedBundledFlowayPackages: spec.allowedBundledFlowayPackages,
     });
     archiveEntries.set('web/index.mjs', strToU8(webOut.code));
-    webCompat = buildSideHostCompat('web', webOut.capture.importedSymbols, hostTable);
+    webCompat = buildSideHostCompat('web', webOut.capture.importedSymbols);
 
     const styleCss = await generatePluginWebCss(
       spec.web.sourceDir,
@@ -612,7 +613,7 @@ export const buildPluginArchive = async (
     ...(spec.author !== undefined ? { author: spec.author } : {}),
     ...(spec.homepage !== undefined ? { homepage: spec.homepage } : {}),
     hostCompat: {
-      hostContractEpoch: hostTable.hostContractEpoch,
+      hostContractEpoch: HOST_COMPAT_TABLE.hostContractEpoch,
       ...(serverCompat !== undefined ? { server: serverCompat } : {}),
       ...(webCompat !== undefined ? { web: webCompat } : {}),
     },

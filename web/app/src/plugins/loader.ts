@@ -7,34 +7,30 @@ import {
   removeWebPluginClientEntry,
   resetWebPluginClientStateForTesting,
   setWebPluginClientEntry,
-  useWebPluginClientState,
+  type WebPluginClientStatus,
 } from './client-state';
 import { createDegradedUpstreamWebRegistration } from './degraded-upstream';
 import {
   createHostImport,
+  instantiatePluginFactory,
   type HostImportFn,
+  type PluginContext,
   type PluginDiagnosticItem,
+  type PluginModule,
   type PluginWebRuntimeEntry,
   type PluginWebRuntimeResponse,
 } from '@floway-dev/gateway-plugins-shared';
 import type { AnyUpstreamWebRegistration } from '@floway-dev/upstream-web';
 
-export { getWebPluginClientState, useWebPluginClientState };
+export type WebPluginContext = PluginContext<AnyUpstreamWebRegistration>;
+export type WebPluginModule = PluginModule<AnyUpstreamWebRegistration>;
+export type WebPluginEvaluator = (source: string) => Promise<Record<string, unknown>>;
 
-export interface WebPluginContext {
-  readonly pluginId: string;
-  readonly registerUpstream: (registration: AnyUpstreamWebRegistration) => void;
-}
-
-export interface WebPluginModule {
-  readonly setup: (ctx: WebPluginContext) => void | Promise<void>;
-}
-
-export type WebPluginEvaluator = (source: string, url: string) => Promise<Record<string, unknown>>;
+type LoadableWebRuntimeEntry = PluginWebRuntimeEntry & { readonly entryUrl: string };
 
 interface TrackedPluginRecord {
   readonly sha256: string;
-  readonly status: 'loaded' | 'incompatible' | 'failed';
+  readonly status: WebPluginClientStatus;
   readonly entryUrl: string | null;
   readonly styleUrls: readonly string[];
   readonly localeUrls: Readonly<Record<string, string>>;
@@ -55,13 +51,18 @@ const defaultEvaluateWebPluginModule: WebPluginEvaluator = async source => {
 };
 
 let activeEvaluator: WebPluginEvaluator = defaultEvaluateWebPluginModule;
+let hostImportPromise: Promise<HostImportFn> | null = null;
 const trackedPlugins = new Map<string, TrackedPluginRecord>();
 let languageListenerAttached = false;
 let syncQueue: Promise<void> = Promise.resolve();
 
+const getHostImport = (): Promise<HostImportFn> => {
+  hostImportPromise ??= import('./host-modules').then(({ HOST_WEB_MODULES }) => createHostImport(HOST_WEB_MODULES));
+  return hostImportPromise;
+};
+
 const removePluginStyles = (pluginId: string): void => {
-  if (typeof document === 'undefined') return;
-  for (const element of [...document.head.querySelectorAll(`style[${PLUGIN_STYLE_ATTR}]`)]) {
+  for (const element of document.head.querySelectorAll(`style[${PLUGIN_STYLE_ATTR}]`)) {
     if (element.getAttribute(PLUGIN_STYLE_ATTR) === pluginId) {
       element.remove();
     }
@@ -69,7 +70,6 @@ const removePluginStyles = (pluginId: string): void => {
 };
 
 const mountPluginStyles = (pluginId: string, stylesheets: readonly string[]): void => {
-  if (typeof document === 'undefined') return;
   removePluginStyles(pluginId);
   for (const css of stylesheets) {
     const style = document.createElement('style');
@@ -83,6 +83,13 @@ const clearDegradedKinds = (kinds: readonly string[]): void => {
   for (const kind of kinds) {
     upstreamWebRegistry.clearDegradedFallback(kind);
   }
+};
+
+const clearPluginRuntime = (pluginId: string): void => {
+  removePluginStyles(pluginId);
+  upstreamWebRegistry.clearPluginOverlay(pluginId);
+  const previous = trackedPlugins.get(pluginId);
+  if (previous !== undefined) clearDegradedKinds(previous.degradedKinds);
 };
 
 const registerDegradedKinds = (
@@ -99,6 +106,35 @@ const registerDegradedKinds = (
     }
   }
   return degradedKinds;
+};
+
+const recordTrackedPlugin = (
+  entry: PluginWebRuntimeEntry,
+  state: {
+    readonly status: WebPluginClientStatus;
+    readonly entryUrl: string | null;
+    readonly styleUrls: readonly string[];
+    readonly localeUrls: Readonly<Record<string, string>>;
+    readonly degradedKinds: readonly string[];
+    readonly loadedLocales: Set<string>;
+    readonly diagnostics: readonly PluginDiagnosticItem[];
+  },
+): void => {
+  trackedPlugins.set(entry.id, {
+    sha256: entry.sha256,
+    status: state.status,
+    entryUrl: state.entryUrl,
+    styleUrls: state.styleUrls,
+    localeUrls: state.localeUrls,
+    kinds: (entry.contributions.upstreams ?? []).map(upstream => upstream.kind),
+    degradedKinds: state.degradedKinds,
+    loadedLocales: state.loadedLocales,
+  });
+  setWebPluginClientEntry({
+    pluginId: entry.id,
+    status: state.status,
+    diagnostics: state.diagnostics,
+  });
 };
 
 const fetchLocaleData = async (url: string, language: string): Promise<Record<string, unknown>> => {
@@ -178,28 +214,21 @@ const sameStringRecord = (
   return leftKeys.length === rightKeys.length && leftKeys.every(key => left[key] === right[key]);
 };
 
-const needsRuntimeLoad = (entry: PluginWebRuntimeEntry): boolean => {
-  if (entry.status === 'incompatible' || entry.status === 'disabled' || entry.status === 'not-provided') {
-    return false;
-  }
-  if (entry.entryUrl === null) return false;
+const isLoadableWebEntry = (entry: PluginWebRuntimeEntry): entry is LoadableWebRuntimeEntry =>
+  (entry.status === 'compatible' || entry.status === 'warning') && entry.entryUrl !== null;
+
+const needsRuntimeLoad = (entry: LoadableWebRuntimeEntry): boolean => {
   const previous = trackedPlugins.get(entry.id);
-  if (
+  return !(
     previous?.status === 'loaded'
     && previous.sha256 === entry.sha256
     && previous.entryUrl === entry.entryUrl
     && sameStringArray(previous.styleUrls, entry.styleUrls)
     && sameStringRecord(previous.localeUrls, entry.localeUrls)
-  ) {
-    return false;
-  }
-  return true;
+  );
 };
 
-const loadSingleWebPlugin = async (
-  entry: PluginWebRuntimeEntry,
-  hostImport: HostImportFn,
-): Promise<void> => {
+const loadSingleWebPlugin = async (entry: LoadableWebRuntimeEntry): Promise<void> => {
   const previous = trackedPlugins.get(entry.id);
   const kinds = (entry.contributions.upstreams ?? []).map(upstream => upstream.kind);
   let stage: 'load' | 'setup' = 'load';
@@ -215,24 +244,20 @@ const loadSingleWebPlugin = async (
     }
 
     const loadedLocales = new Set<string>();
-    const currentLanguage = i18n.language || 'en';
-    await loadLocalesForEntry(entry.localeUrls, kinds, loadedLocales, currentLanguage);
+    await loadLocalesForEntry(entry.localeUrls, kinds, loadedLocales, i18n.language);
 
-    const entryResponse = await authFetch(entry.entryUrl!);
+    const entryResponse = await authFetch(entry.entryUrl);
     if (!entryResponse.ok) {
       throw new Error(`Failed to fetch plugin entry "${entry.entryUrl}" (HTTP ${entryResponse.status})`);
     }
     const source = await entryResponse.text();
-    const evaluated = await activeEvaluator(source, entry.entryUrl!);
-    const factory = evaluated.default;
-    if (typeof factory !== 'function') {
-      throw new Error(`Plugin "${entry.id}" web entry must default-export a factory function`);
-    }
-
-    const pluginModule = (factory as (host: HostImportFn) => unknown)(hostImport) as Partial<WebPluginModule> | null | undefined;
-    if (pluginModule === null || pluginModule === undefined || typeof pluginModule !== 'object' || typeof pluginModule.setup !== 'function') {
-      throw new Error(`Plugin "${entry.id}" web factory must return an object with a setup(ctx) method`);
-    }
+    const evaluated = await activeEvaluator(source);
+    const pluginModule: WebPluginModule = instantiatePluginFactory<AnyUpstreamWebRegistration>(
+      'web',
+      entry.id,
+      evaluated,
+      await getHostImport(),
+    );
 
     stage = 'setup';
     const staged: AnyUpstreamWebRegistration[] = [];
@@ -252,26 +277,17 @@ const loadSingleWebPlugin = async (
     mountPluginStyles(entry.id, stylesheets);
     upstreamWebRegistry.setPluginOverlay(entry.id, staged);
 
-    trackedPlugins.set(entry.id, {
-      sha256: entry.sha256,
+    recordTrackedPlugin(entry, {
       status: 'loaded',
       entryUrl: entry.entryUrl,
       styleUrls: [...entry.styleUrls],
       localeUrls: { ...entry.localeUrls },
-      kinds,
       degradedKinds: [],
       loadedLocales,
-    });
-    setWebPluginClientEntry({
-      pluginId: entry.id,
-      sha256: entry.sha256,
-      status: 'loaded',
       diagnostics: entry.diagnostics,
     });
   } catch (error) {
-    removePluginStyles(entry.id);
-    upstreamWebRegistry.clearPluginOverlay(entry.id);
-    if (previous !== undefined) clearDegradedKinds(previous.degradedKinds);
+    clearPluginRuntime(entry.id);
 
     const normalized = error instanceof Error ? error : new Error(String(error));
     const clientDiagnostic: PluginDiagnosticItem = {
@@ -284,20 +300,13 @@ const loadSingleWebPlugin = async (
     const combinedDiagnostics = [...entry.diagnostics, clientDiagnostic];
     const degradedKinds = registerDegradedKinds(entry, combinedDiagnostics);
 
-    trackedPlugins.set(entry.id, {
-      sha256: entry.sha256,
+    recordTrackedPlugin(entry, {
       status: 'failed',
       entryUrl: entry.entryUrl,
       styleUrls: [...entry.styleUrls],
       localeUrls: { ...entry.localeUrls },
-      kinds,
       degradedKinds,
       loadedLocales: new Set(),
-    });
-    setWebPluginClientEntry({
-      pluginId: entry.id,
-      sha256: entry.sha256,
-      status: 'failed',
       diagnostics: combinedDiagnostics,
     });
   }
@@ -315,69 +324,39 @@ const runSyncWebPlugins = async (): Promise<void> => {
 
   if (!response.ok) return;
 
-  let payload: PluginWebRuntimeResponse;
-  try {
-    const parsed: unknown = await response.json();
-    if (parsed === null || typeof parsed !== 'object' || !Array.isArray((parsed as { plugins?: unknown }).plugins)) {
-      return;
-    }
-    payload = parsed as PluginWebRuntimeResponse;
-  } catch {
-    return;
-  }
+  const payload = (await response.json()) as PluginWebRuntimeResponse;
 
   const nextIds = new Set(payload.plugins.map(entry => entry.id));
-  for (const [pluginId, previous] of [...trackedPlugins.entries()]) {
+  for (const pluginId of [...trackedPlugins.keys()]) {
     if (nextIds.has(pluginId)) continue;
-    removePluginStyles(pluginId);
-    upstreamWebRegistry.clearPluginOverlay(pluginId);
-    clearDegradedKinds(previous.degradedKinds);
+    clearPluginRuntime(pluginId);
     trackedPlugins.delete(pluginId);
     removeWebPluginClientEntry(pluginId);
   }
 
-  let hostImport: HostImportFn | null = null;
-  if (payload.plugins.some(needsRuntimeLoad)) {
-    const { HOST_WEB_MODULES } = await import('./host-shared');
-    hostImport = createHostImport(HOST_WEB_MODULES);
-  }
-
   for (const entry of payload.plugins) {
-    if (entry.status === 'incompatible' || entry.status === 'disabled' || entry.status === 'not-provided' || entry.entryUrl === null) {
-      const previous = trackedPlugins.get(entry.id);
-      removePluginStyles(entry.id);
-      upstreamWebRegistry.clearPluginOverlay(entry.id);
-      if (previous !== undefined) clearDegradedKinds(previous.degradedKinds);
+    if (!isLoadableWebEntry(entry)) {
+      clearPluginRuntime(entry.id);
       const degradedKinds = registerDegradedKinds(entry, entry.diagnostics);
-      trackedPlugins.set(entry.id, {
-        sha256: entry.sha256,
+      recordTrackedPlugin(entry, {
         status: 'incompatible',
         entryUrl: null,
         styleUrls: [],
         localeUrls: {},
-        kinds: (entry.contributions.upstreams ?? []).map(upstream => upstream.kind),
         degradedKinds,
         loadedLocales: new Set(),
-      });
-      setWebPluginClientEntry({
-        pluginId: entry.id,
-        sha256: entry.sha256,
-        status: 'incompatible',
         diagnostics: entry.diagnostics,
       });
       continue;
     }
 
     if (!needsRuntimeLoad(entry)) {
-      const existing = trackedPlugins.get(entry.id);
-      if (existing !== undefined) {
-        const currentLanguage = i18n.language || 'en';
-        await loadLocalesForEntry(existing.localeUrls, existing.kinds, existing.loadedLocales, currentLanguage).catch(() => {});
-      }
+      const existing = trackedPlugins.get(entry.id)!;
+      await loadLocalesForEntry(existing.localeUrls, existing.kinds, existing.loadedLocales, i18n.language).catch(() => {});
       continue;
     }
 
-    await loadSingleWebPlugin(entry, hostImport!);
+    await loadSingleWebPlugin(entry);
   }
 
   markWebPluginsSynced();
@@ -394,19 +373,23 @@ export const ensureWebPluginsSynced = (): Promise<void> => {
   return syncWebPlugins();
 };
 
-export const ensureDegradedFallbackForKind = (kind: string, displayName?: string): void => {
-  if (kind.length === 0 || upstreamWebRegistry.has(kind)) return;
-  upstreamWebRegistry.setDegradedFallback(
-    createDegradedUpstreamWebRegistration(kind, displayName ?? kind, []),
-  );
+export const ensureUpstreamKindsResolved = async (kinds: readonly string[]): Promise<void> => {
+  const missing = kinds.filter(kind => !upstreamWebRegistry.has(kind));
+  if (missing.length === 0) return;
+  await ensureWebPluginsSynced();
+  for (const kind of missing) {
+    if (!upstreamWebRegistry.has(kind)) {
+      upstreamWebRegistry.setDegradedFallback(createDegradedUpstreamWebRegistration(kind, kind, []));
+    }
+  }
 };
 
-export const setWebPluginEvaluatorForTesting = (evaluator: WebPluginEvaluator | null): void => {
-  activeEvaluator = evaluator ?? defaultEvaluateWebPluginModule;
+export const setWebPluginEvaluatorForTesting = (evaluator: WebPluginEvaluator): void => {
+  activeEvaluator = evaluator;
 };
 
 export const resetWebPluginsForTesting = (): void => {
-  for (const pluginId of [...trackedPlugins.keys()]) {
+  for (const pluginId of trackedPlugins.keys()) {
     removePluginStyles(pluginId);
   }
   trackedPlugins.clear();

@@ -164,6 +164,7 @@ export const computePluginOverallStatus = (
   enabled: boolean,
   serverStatus: PluginServerStatus,
   webStatus: PluginWebStatus,
+  hasBrokenContributions = false,
 ): PluginOverallStatus => {
   if (!enabled) return 'disabled';
   const serverProvided = serverStatus !== 'not-provided';
@@ -174,7 +175,7 @@ export const computePluginOverallStatus = (
   const healthyCount = (serverProvided && serverHealthy ? 1 : 0) + (webProvided && webHealthy ? 1 : 0);
   const brokenCount = (serverProvided && !serverHealthy ? 1 : 0) + (webProvided && !webHealthy ? 1 : 0);
 
-  if (healthyCount > 0 && brokenCount === 0) return 'active';
+  if (healthyCount > 0 && brokenCount === 0) return hasBrokenContributions ? 'partial' : 'active';
   if (healthyCount > 0 && brokenCount > 0) return 'partial';
   return 'incompatible';
 };

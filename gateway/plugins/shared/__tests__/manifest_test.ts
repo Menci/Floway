@@ -4,7 +4,6 @@ import {
   HOST_CONTRACT_EPOCH,
   isValidPluginArchivePath,
   parsePluginManifest,
-  PLUGIN_ARCHIVE_EXTENSION,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
 } from '../src/index.ts';
 
@@ -63,8 +62,6 @@ describe('isValidPluginArchivePath', () => {
 
 describe('parsePluginManifest', () => {
   test('parses valid dual-side, server-only, and web-only manifests', () => {
-    expect(PLUGIN_ARCHIVE_EXTENSION).toBe('.flwplg');
-
     const full = parsePluginManifest(validManifest());
     expect(full.id).toBe('acme.custom-upstream');
     expect(full.contributions.upstreams).toEqual([{ kind: 'acme-ai', displayName: 'Acme AI' }]);

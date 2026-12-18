@@ -7,7 +7,6 @@ import type { StoredUpstreamRecord, User } from '@floway-dev/gateway-repo';
 import type { AuthVars } from '@floway-dev/gateway-runtime';
 import type { BackgroundScheduler } from '@floway-dev/platform';
 import {
-  assertUpstreamKind,
   type ProxyFallbackEntry,
   type UpstreamKind,
   type UpstreamModelConfig,
@@ -16,7 +15,11 @@ import {
   type UpstreamRecord,
   type UpstreamRegistration,
 } from '@floway-dev/upstream';
-import type { ModelEndpoints, ModelPrefixConfig } from '@floway-dev/upstream-shared';
+import {
+  createLayeredUpstreamStore,
+  type ModelEndpoints,
+  type ModelPrefixConfig,
+} from '@floway-dev/upstream-shared';
 
 export interface SaveRefreshContext {
   readonly runtimeLocation: string | null;
@@ -56,11 +59,12 @@ export interface SerializedUpstreamRecordBase {
   proxy_fallback_list: ProxyFallbackEntry[];
   model_prefix: ModelPrefixConfig | null;
   hue: number;
+  pluginUnavailable?: boolean;
 }
 
 // A blueprint is an unsaved upstream, so it carries no hue: the dashboard
 // picks one distinct from the hues already in use and sends it on create.
-export type BlueprintUpstreamRecordBase = Omit<SerializedUpstreamRecordBase, 'hue'>;
+export type BlueprintUpstreamRecordBase = Omit<SerializedUpstreamRecordBase, 'hue' | 'pluginUnavailable'>;
 
 export interface ModelsCacheStatus {
   fetchedAt: number | null;
@@ -281,98 +285,29 @@ export const createUpstreamControlPlaneRegistry = <
 >(
   registrations: Registrations,
 ): UpstreamControlPlaneRegistry<Registrations> => {
-  const builtins = new Map<UpstreamKind, AnyUpstreamControlPlaneRegistration>();
+  const store = createLayeredUpstreamStore<AnyUpstreamControlPlaneRegistration>({
+    entryLabel: 'Upstream control-plane registration',
+    storeLabel: 'control-plane registry',
+  });
   for (const registration of registrations) {
-    assertUpstreamKind(registration.kind);
-    if (builtins.has(registration.kind)) {
-      throw new Error(`Upstream control-plane registration "${registration.kind}" is already registered`);
-    }
-    builtins.set(registration.kind, registration);
+    store.registerBuiltin(registration);
   }
-  const pluginOverlays = new Map<string, Map<UpstreamKind, AnyUpstreamControlPlaneRegistration>>();
-  let version = 0;
-
-  const findPluginOverlay = (
-    kind: string,
-  ): { readonly pluginId: string; readonly registration: AnyUpstreamControlPlaneRegistration } | null => {
-    for (const [pluginId, overlay] of pluginOverlays) {
-      const registration = overlay.get(kind);
-      if (registration !== undefined) return { pluginId, registration };
-    }
-    return null;
-  };
-
-  const listResolved = (): AnyUpstreamControlPlaneRegistration[] => {
-    const resolved: AnyUpstreamControlPlaneRegistration[] = [];
-    for (const [kind, builtin] of builtins) {
-      resolved.push(findPluginOverlay(kind)?.registration ?? builtin);
-    }
-    for (const overlay of pluginOverlays.values()) {
-      for (const [kind, registration] of overlay) {
-        if (!builtins.has(kind)) resolved.push(registration);
-      }
-    }
-    return resolved;
-  };
 
   return {
     registrations,
-    get(kind) {
-      const pluginMatch = findPluginOverlay(kind);
-      if (pluginMatch !== null) return pluginMatch.registration;
-      const registration = builtins.get(kind);
-      if (registration === undefined) {
-        throw new Error(`Upstream control-plane registration "${kind}" is not registered`);
-      }
-      return registration;
+    get: kind => store.require(kind),
+    has: kind => store.has(kind),
+    isBuiltin: kind => store.isBuiltin(kind),
+    list: () => store.list(),
+    kinds: () => store.kinds(),
+    setPluginOverlay: (pluginId, pluginRegistrations) => {
+      store.setPluginOverlay(pluginId, pluginRegistrations);
     },
-    has(kind) {
-      return findPluginOverlay(kind) !== null || builtins.has(kind);
+    clearPluginOverlay: pluginId => {
+      store.clearPluginOverlay(pluginId);
     },
-    isBuiltin(kind) {
-      return builtins.has(kind);
-    },
-    list() {
-      return listResolved();
-    },
-    kinds() {
-      return listResolved().map(registration => registration.kind);
-    },
-    setPluginOverlay(pluginId, pluginRegistrations) {
-      if (pluginId.length === 0) {
-        throw new Error('Plugin id must be non-empty when setting control-plane overlay');
-      }
-      const staged = new Map<UpstreamKind, AnyUpstreamControlPlaneRegistration>();
-      for (const registration of pluginRegistrations) {
-        assertUpstreamKind(registration.kind);
-        if (staged.has(registration.kind)) {
-          throw new Error(`Plugin "${pluginId}" registers duplicate control-plane upstream kind "${registration.kind}"`);
-        }
-        for (const [otherPluginId, otherOverlay] of pluginOverlays) {
-          if (otherPluginId !== pluginId && otherOverlay.has(registration.kind)) {
-            throw new Error(
-              `Upstream control-plane kind "${registration.kind}" from plugin "${pluginId}" conflicts with plugin "${otherPluginId}"`,
-            );
-          }
-        }
-        staged.set(registration.kind, registration);
-      }
-      if (staged.size === 0) {
-        if (pluginOverlays.delete(pluginId)) version += 1;
-        return;
-      }
-      pluginOverlays.set(pluginId, staged);
-      version += 1;
-    },
-    clearPluginOverlay(pluginId) {
-      if (pluginOverlays.delete(pluginId)) version += 1;
-    },
-    getPluginOwner(kind) {
-      return findPluginOverlay(kind)?.pluginId ?? null;
-    },
-    getVersion() {
-      return version;
-    },
+    getPluginOwner: kind => store.getPluginOwner(kind),
+    getVersion: () => store.getVersion(),
   };
 };
 
@@ -403,23 +338,4 @@ export const validateCreateUpstreamBody = (
     return { ok: false, error: issue?.message ?? 'Invalid input' };
   }
   return { ok: true, data: parsed.data as Record<string, unknown> & { readonly kind: UpstreamKind } };
-};
-
-export const buildCreateUpstreamBodySchema = <
-  const Registrations extends readonly AnyUpstreamControlPlaneRegistration[],
->(
-  registrations: Registrations,
-): CreateUpstreamBodySchema<Registrations> => {
-  const branches = registrations.map(registration => z.object({
-    kind: z.literal(registration.kind),
-    ...upstreamBaseFields,
-    ...registration.createBodyFields,
-  }));
-  if (branches.length === 0) {
-    throw new Error('At least one upstream control-plane registration is required');
-  }
-  return z.discriminatedUnion(
-    'kind',
-    branches as [z.ZodObject<any>, ...z.ZodObject<any>[]],
-  ) as unknown as CreateUpstreamBodySchema<Registrations>;
 };

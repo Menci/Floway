@@ -4,14 +4,13 @@ import type { PluginDiagnosticItem } from '@floway-dev/gateway-plugins-shared';
 
 export type WebPluginClientStatus = 'loaded' | 'incompatible' | 'failed';
 
-export interface WebPluginClientEntryState {
+interface WebPluginClientEntryState {
   readonly pluginId: string;
-  readonly sha256: string;
   readonly status: WebPluginClientStatus;
   readonly diagnostics: readonly PluginDiagnosticItem[];
 }
 
-export interface WebPluginClientState {
+interface WebPluginClientState {
   readonly synced: boolean;
   readonly plugins: Readonly<Record<string, WebPluginClientEntryState>>;
 }
@@ -29,7 +28,7 @@ const emit = (): void => {
   }
 };
 
-export const subscribeWebPluginClientState = (listener: () => void): (() => void) => {
+const subscribe = (listener: () => void): (() => void) => {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
@@ -39,7 +38,7 @@ export const subscribeWebPluginClientState = (listener: () => void): (() => void
 export const getWebPluginClientState = (): WebPluginClientState => currentState;
 
 export const useWebPluginClientState = (): WebPluginClientState =>
-  useSyncExternalStore(subscribeWebPluginClientState, getWebPluginClientState, getWebPluginClientState);
+  useSyncExternalStore(subscribe, getWebPluginClientState, getWebPluginClientState);
 
 export const markWebPluginsSynced = (): void => {
   if (currentState.synced) return;
@@ -62,7 +61,6 @@ export const setWebPluginClientEntry = (entry: WebPluginClientEntryState): void 
 };
 
 export const removeWebPluginClientEntry = (pluginId: string): void => {
-  if (!Object.hasOwn(currentState.plugins, pluginId)) return;
   const next = { ...currentState.plugins };
   delete next[pluginId];
   currentState = {
@@ -81,19 +79,32 @@ const isSameDiagnostic = (left: PluginDiagnosticItem, right: PluginDiagnosticIte
   && left.symbolName === right.symbolName
   && left.detail === right.detail;
 
-export const recordPluginClientDiagnostic = (
+export const mergePluginDiagnostics = (
+  base: readonly PluginDiagnosticItem[],
+  additions: readonly PluginDiagnosticItem[],
+): readonly PluginDiagnosticItem[] => {
+  if (additions.length === 0) return base;
+  const merged = [...base];
+  for (const item of additions) {
+    if (!merged.some(existing => isSameDiagnostic(existing, item))) {
+      merged.push(item);
+    }
+  }
+  return merged;
+};
+
+export const recordWebPluginClientDiagnostic = (
   pluginId: string,
   diagnostic: PluginDiagnosticItem,
 ): void => {
   const existing = currentState.plugins[pluginId];
   const existingDiagnostics = existing?.diagnostics ?? [];
-  if (existingDiagnostics.some(item => isSameDiagnostic(item, diagnostic))) return;
-  const nextDiagnostics = [...existingDiagnostics, diagnostic];
+  const nextDiagnostics = mergePluginDiagnostics(existingDiagnostics, [diagnostic]);
+  if (nextDiagnostics.length === existingDiagnostics.length) return;
   const nextStatus: WebPluginClientStatus =
     diagnostic.severity === 'error' ? 'failed' : (existing?.status ?? 'loaded');
   setWebPluginClientEntry({
     pluginId,
-    sha256: existing?.sha256 ?? '',
     status: nextStatus,
     diagnostics: nextDiagnostics,
   });

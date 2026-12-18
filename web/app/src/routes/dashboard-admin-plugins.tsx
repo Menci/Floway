@@ -5,17 +5,15 @@ import {
 } from '@fluentui/react-icons';
 import { useCallback, useId, useRef, useState, type ChangeEvent } from 'react';
 
-import {
-  installPluginArchive,
-  listPlugins,
-  setPluginEnabled,
-  uninstallPlugin,
-  upgradePluginArchive,
-  validatePluginArchive,
-} from '../api/plugins';
+import { abortOptions, api, callApi, type ApiResult } from '../api/client';
 import { useTranslation } from '../i18n/translation';
+import {
+  mergePluginDiagnostics,
+  useWebPluginClientState,
+  type WebPluginClientStatus,
+} from '../plugins/client-state';
 import { PluginDiagnosticsList } from '../plugins/diagnostics-list';
-import { syncWebPlugins, useWebPluginClientState } from '../plugins/loader';
+import { syncWebPlugins } from '../plugins/loader';
 import type { Route } from './+types/dashboard-admin-plugins';
 import { requireDashboardAdmin } from './guards';
 import { revalidateOnPathnameChange } from './revalidation';
@@ -27,6 +25,7 @@ import {
   type PluginServerStatus,
   type PluginWebStatus,
 } from '@floway-dev/gateway-plugins-shared';
+import { errorMessage } from '@floway-dev/web-lib';
 import {
   ConfirmDialog,
   EmptyStateLine,
@@ -60,23 +59,36 @@ const {
 
 type DisplayedWebStatus = PluginWebStatus | 'failed';
 
+type PluginMutation =
+  | { readonly kind: 'install' }
+  | { readonly kind: 'toggle' }
+  | { readonly kind: 'upgrade'; readonly id: string }
+  | { readonly kind: 'uninstall' };
+
 interface LoaderData {
   readonly supported: boolean | null;
   readonly plugins: readonly PluginRuntimeReport[] | null;
   readonly error: string | null;
 }
 
-interface StagedUpload {
-  readonly fileName: string;
-  readonly fileSize: number;
-  readonly bytes: ArrayBuffer;
-  readonly validating: boolean;
-  readonly report: PluginRuntimeReport | null;
-  readonly error: string | null;
-}
+type StagedUpload =
+  | { readonly phase: 'validating'; readonly fileName: string; readonly fileSize: number }
+  | { readonly phase: 'error'; readonly fileName: string; readonly fileSize: number; readonly error: string }
+  | {
+    readonly phase: 'ready';
+    readonly fileName: string;
+    readonly fileSize: number;
+    readonly bytes: ArrayBuffer;
+    readonly report: PluginRuntimeReport;
+  };
+
+const archiveUploadOptions = (bytes: ArrayBuffer) => ({
+  headers: { 'Content-Type': 'application/octet-stream' },
+  init: { body: bytes },
+});
 
 const loadPageData = async (signal?: AbortSignal): Promise<LoaderData> => {
-  const result = await listPlugins(signal);
+  const result = await callApi(() => api.api.plugins.$get(undefined, abortOptions(signal)));
   if (result.error) {
     return {
       supported: null,
@@ -97,18 +109,6 @@ export async function clientLoader(): Promise<LoaderData> {
 }
 
 export const shouldRevalidate = revalidateOnPathnameChange;
-
-const readFileBytes = async (file: File): Promise<ArrayBuffer> => {
-  if (typeof file.arrayBuffer === 'function') {
-    return await file.arrayBuffer();
-  }
-  return await new Promise<ArrayBuffer>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as ArrayBuffer);
-    reader.onerror = () => reject(reader.error ?? new Error('Failed to read plugin archive'));
-    reader.readAsArrayBuffer(file);
-  });
-};
 
 const overallStatusTone = (status: PluginOverallStatus): BadgeTone => {
   switch (status) {
@@ -151,29 +151,9 @@ const webStatusTone = (status: DisplayedWebStatus): BadgeTone => {
   }
 };
 
-const mergeDiagnostics = (
-  serverDiagnostics: readonly PluginDiagnosticItem[],
-  clientDiagnostics: readonly PluginDiagnosticItem[],
-): readonly PluginDiagnosticItem[] => {
-  if (clientDiagnostics.length === 0) return serverDiagnostics;
-  const merged = [...serverDiagnostics];
-  for (const item of clientDiagnostics) {
-    const duplicate = merged.some(existing =>
-      existing.side === item.side
-      && existing.severity === item.severity
-      && existing.code === item.code
-      && existing.message === item.message
-      && existing.packageName === item.packageName
-      && existing.symbolName === item.symbolName
-      && existing.detail === item.detail);
-    if (!duplicate) merged.push(item);
-  }
-  return merged;
-};
-
 const effectiveWebStatusFor = (
   plugin: PluginRuntimeReport,
-  clientStatus: 'loaded' | 'incompatible' | 'failed' | undefined,
+  clientStatus: WebPluginClientStatus | undefined,
 ): DisplayedWebStatus => {
   if (clientStatus === 'failed' && (plugin.webStatus === 'compatible' || plugin.webStatus === 'warning')) {
     return 'failed';
@@ -198,10 +178,7 @@ export default function DashboardAdminPlugins({ loaderData }: Route.ComponentPro
   const [data, setData] = useState<LoaderData>(loaderData);
   const [actionError, setActionError] = useState<string | null>(null);
   const [stagedUpload, setStagedUpload] = useState<StagedUpload | null>(null);
-  const [installing, setInstalling] = useState(false);
-  const [togglingId, setTogglingId] = useState<string | null>(null);
-  const [upgradingId, setUpgradingId] = useState<string | null>(null);
-  const [uninstalling, setUninstalling] = useState(false);
+  const [mutation, setMutation] = useState<PluginMutation | null>(null);
   const [uninstallError, setUninstallError] = useState<string | null>(null);
   const uninstallDialog = useDialogInvocation<PluginRuntimeReport>();
   const installInputRef = useRef<HTMLInputElement>(null);
@@ -218,123 +195,109 @@ export default function DashboardAdminPlugins({ loaderData }: Route.ComponentPro
   const { refresh, refreshing } = useRefresh(reload);
 
   const supported = data.supported === true;
-  const mutating = installing || togglingId !== null || upgradingId !== null || uninstalling;
-  const busy = refreshing || mutating || (stagedUpload?.validating ?? false);
+  const installing = mutation?.kind === 'install';
+  const uninstalling = mutation?.kind === 'uninstall';
+  const mutating = mutation !== null;
+  const busy = refreshing || mutating || stagedUpload?.phase === 'validating';
+
+  const syncAndRefresh = async () => {
+    await syncWebPlugins();
+    await refresh();
+  };
+
+  const runPluginMutation = async <T,>(options: {
+    nextMutation: PluginMutation;
+    pendingToast: string;
+    execute: () => Promise<ApiResult<T>>;
+    onError: (message: string) => void;
+    onBeforeSync?: () => void;
+    successToast: (data: T) => string;
+  }) => {
+    setMutation(options.nextMutation);
+    const handle = toasts.start(options.pendingToast);
+    const result = await options.execute();
+    if (result.error) {
+      handle.settle();
+      setMutation(null);
+      options.onError(result.error.message);
+      return;
+    }
+    options.onBeforeSync?.();
+    await syncAndRefresh();
+    setMutation(null);
+    handle.succeed(options.successToast(result.data));
+  };
 
   const handleRefresh = async () => {
     setActionError(null);
-    await syncWebPlugins();
-    await refresh();
+    await syncAndRefresh();
   };
 
   const handleInstallFileSelect = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
-    if (!file || !supported) return;
+    if (!file) return;
 
     setActionError(null);
     let bytes: ArrayBuffer;
     try {
-      bytes = await readFileBytes(file);
+      bytes = await file.arrayBuffer();
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : String(error));
+      setActionError(errorMessage(error));
       return;
     }
 
-    setStagedUpload({
-      fileName: file.name,
-      fileSize: file.size,
-      bytes,
-      validating: true,
-      report: null,
-      error: null,
-    });
+    setStagedUpload({ phase: 'validating', fileName: file.name, fileSize: file.size });
 
-    const result = await validatePluginArchive(bytes);
+    const result = await callApi(() => api.api.plugins.validate.$post(undefined, archiveUploadOptions(bytes)));
     if (result.error) {
-      setStagedUpload({
-        fileName: file.name,
-        fileSize: file.size,
-        bytes,
-        validating: false,
-        report: null,
-        error: result.error.message,
-      });
+      setStagedUpload({ phase: 'error', fileName: file.name, fileSize: file.size, error: result.error.message });
       return;
     }
 
-    setStagedUpload({
-      fileName: file.name,
-      fileSize: file.size,
-      bytes,
-      validating: false,
-      report: result.data,
-      error: null,
-    });
+    setStagedUpload({ phase: 'ready', fileName: file.name, fileSize: file.size, bytes, report: result.data });
   };
 
   const handleInstallCommit = async () => {
-    if (!stagedUpload || stagedUpload.report === null || installing) return;
-    setInstalling(true);
+    if (stagedUpload?.phase !== 'ready') return;
     setActionError(null);
-    const pluginName = stagedUpload.report.name;
-    const handle = toasts.start(t('plugins.install.toast.pending', { name: pluginName }));
-    const result = await installPluginArchive(stagedUpload.bytes);
-    if (result.error) {
-      handle.settle();
-      setInstalling(false);
-      setActionError(result.error.message);
-      return;
-    }
-    setStagedUpload(null);
-    await syncWebPlugins();
-    await refresh();
-    setInstalling(false);
-    handle.succeed(t('plugins.install.toast.success', { name: result.data.name }));
+    await runPluginMutation({
+      nextMutation: { kind: 'install' },
+      pendingToast: t('plugins.install.toast.pending', { name: stagedUpload.report.name }),
+      execute: () => callApi(() => api.api.plugins.$post(undefined, archiveUploadOptions(stagedUpload.bytes))),
+      onError: setActionError,
+      onBeforeSync: () => setStagedUpload(null),
+      successToast: installed => t('plugins.install.toast.success', { name: installed.name }),
+    });
   };
 
   const handleToggle = async (plugin: PluginRuntimeReport, enabled: boolean) => {
-    if (!supported || mutating) return;
-    setTogglingId(plugin.id);
     setActionError(null);
-    const handle = toasts.start(t('plugins.toast.toggle.pending', { name: plugin.name }));
-    const result = await setPluginEnabled(plugin.id, enabled);
-    if (result.error) {
-      handle.settle();
-      setTogglingId(null);
-      setActionError(result.error.message);
-      return;
-    }
-    await syncWebPlugins();
-    await refresh();
-    setTogglingId(null);
-    handle.succeed(t(enabled ? 'plugins.toast.toggle.enabled' : 'plugins.toast.toggle.disabled', { name: plugin.name }));
+    await runPluginMutation({
+      nextMutation: { kind: 'toggle' },
+      pendingToast: t('plugins.toast.toggle.pending', { name: plugin.name }),
+      execute: () => callApi(() => api.api.plugins[':id'].$patch({ param: { id: plugin.id }, json: { enabled } })),
+      onError: setActionError,
+      successToast: () => t(enabled ? 'plugins.toast.toggle.enabled' : 'plugins.toast.toggle.disabled', { name: plugin.name }),
+    });
   };
 
   const handleUpgrade = async (plugin: PluginRuntimeReport, file: File) => {
-    if (!supported || mutating) return;
-    setUpgradingId(plugin.id);
     setActionError(null);
     let bytes: ArrayBuffer;
     try {
-      bytes = await readFileBytes(file);
+      bytes = await file.arrayBuffer();
     } catch (error) {
-      setUpgradingId(null);
-      setActionError(error instanceof Error ? error.message : String(error));
+      setActionError(errorMessage(error));
       return;
     }
-    const handle = toasts.start(t('plugins.toast.upgrade.pending', { name: plugin.name }));
-    const result = await upgradePluginArchive(plugin.id, bytes);
-    if (result.error) {
-      handle.settle();
-      setUpgradingId(null);
-      setActionError(result.error.message);
-      return;
-    }
-    await syncWebPlugins();
-    await refresh();
-    setUpgradingId(null);
-    handle.succeed(t('plugins.toast.upgrade.success', { name: result.data.name }));
+    await runPluginMutation({
+      nextMutation: { kind: 'upgrade', id: plugin.id },
+      pendingToast: t('plugins.toast.upgrade.pending', { name: plugin.name }),
+      execute: () => callApi(() => api.api.plugins[':id'].$put({ param: { id: plugin.id } }, archiveUploadOptions(bytes))),
+      onError: setActionError,
+      successToast: upgraded => t('plugins.toast.upgrade.success', { name: upgraded.name }),
+    });
   };
 
   const openUninstallDialog = (plugin: PluginRuntimeReport) => {
@@ -343,21 +306,15 @@ export default function DashboardAdminPlugins({ loaderData }: Route.ComponentPro
   };
 
   const handleUninstallConfirm = async (plugin: PluginRuntimeReport) => {
-    setUninstalling(true);
     setUninstallError(null);
-    const handle = toasts.start(t('plugins.toast.uninstall.pending', { name: plugin.name }));
-    const result = await uninstallPlugin(plugin.id);
-    if (result.error) {
-      handle.settle();
-      setUninstalling(false);
-      setUninstallError(result.error.message);
-      return;
-    }
-    uninstallDialog.close();
-    await syncWebPlugins();
-    await refresh();
-    setUninstalling(false);
-    handle.succeed(t('plugins.toast.uninstall.success', { name: plugin.name }));
+    await runPluginMutation({
+      nextMutation: { kind: 'uninstall' },
+      pendingToast: t('plugins.toast.uninstall.pending', { name: plugin.name }),
+      execute: () => callApi(() => api.api.plugins[':id'].$delete({ param: { id: plugin.id } })),
+      onError: setUninstallError,
+      onBeforeSync: () => uninstallDialog.close(),
+      successToast: () => t('plugins.toast.uninstall.success', { name: plugin.name }),
+    });
   };
 
   return (
@@ -433,7 +390,7 @@ export default function DashboardAdminPlugins({ loaderData }: Route.ComponentPro
                 </Button>
               </div>
 
-              {stagedUpload.validating && (
+              {stagedUpload.phase === 'validating' && (
                 <div className="inline-flex items-center gap-2">
                   <Spinner size="tiny" />
                   <Text size={200} className="text-fui-fg2">
@@ -442,13 +399,13 @@ export default function DashboardAdminPlugins({ loaderData }: Route.ComponentPro
                 </div>
               )}
 
-              {stagedUpload.error && (
+              {stagedUpload.phase === 'error' && (
                 <OutcomeMessageBar onDismiss={() => setStagedUpload(null)}>
                   {stagedUpload.error}
                 </OutcomeMessageBar>
               )}
 
-              {stagedUpload.report && (
+              {stagedUpload.phase === 'ready' && (
                 <div className="grid gap-3">
                   <div className="flex flex-wrap items-center gap-2">
                     <Text size={200} weight="semibold" className="text-fui-fg2">
@@ -463,9 +420,7 @@ export default function DashboardAdminPlugins({ loaderData }: Route.ComponentPro
                     overallStatus={stagedUpload.report.status}
                     plugin={stagedUpload.report}
                   />
-                  {stagedUpload.report.diagnostics.length > 0 && (
-                    <PluginDiagnosticsList diagnostics={stagedUpload.report.diagnostics} />
-                  )}
+                  <PluginDiagnosticsList diagnostics={stagedUpload.report.diagnostics} />
                   <div className="flex justify-end gap-2">
                     <Button
                       disabled={installing}
@@ -475,7 +430,7 @@ export default function DashboardAdminPlugins({ loaderData }: Route.ComponentPro
                     </Button>
                     <Button
                       appearance="primary"
-                      disabled={!supported}
+                      disabled={!supported || (busy && !installing)}
                       disabledFocusable={installing}
                       icon={installing ? <Spinner size="tiny" /> : <ArrowUploadRegular />}
                       onClick={() => void handleInstallCommit()}
@@ -512,7 +467,7 @@ export default function DashboardAdminPlugins({ loaderData }: Route.ComponentPro
               const clientEntry = clientState.plugins[plugin.id];
               const displayedWebStatus = effectiveWebStatusFor(plugin, clientEntry?.status);
               const overallStatus = effectiveOverallStatusFor(plugin, displayedWebStatus);
-              const diagnostics = mergeDiagnostics(plugin.diagnostics, clientEntry?.diagnostics ?? []);
+              const diagnostics = mergePluginDiagnostics(plugin.diagnostics, clientEntry?.diagnostics ?? []);
               return (
                 <PluginCard
                   busy={busy}
@@ -525,8 +480,7 @@ export default function DashboardAdminPlugins({ loaderData }: Route.ComponentPro
                   overallStatus={overallStatus}
                   plugin={plugin}
                   supported={supported}
-                  toggling={togglingId === plugin.id}
-                  upgrading={upgradingId === plugin.id}
+                  upgrading={mutation?.kind === 'upgrade' && mutation.id === plugin.id}
                 />
               );
             })}
@@ -610,7 +564,6 @@ function PluginCard({
   overallStatus,
   plugin,
   supported,
-  toggling,
   upgrading,
 }: {
   busy: boolean;
@@ -622,7 +575,6 @@ function PluginCard({
   overallStatus: PluginOverallStatus;
   plugin: PluginRuntimeReport;
   supported: boolean;
-  toggling: boolean;
   upgrading: boolean;
 }) {
   const { t } = useTranslation();
@@ -675,7 +627,7 @@ function PluginCard({
           <Switch
             aria-label={t('plugins.actions.toggleNamed', { name: plugin.name })}
             checked={plugin.enabled}
-            disabled={!supported || (busy && !toggling)}
+            disabled={!supported || busy}
             onChange={(_, detail) => onToggle(detail.checked)}
           />
           <Button
