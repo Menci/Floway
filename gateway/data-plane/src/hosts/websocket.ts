@@ -10,7 +10,7 @@ import {
   type WebSocketMessage,
 } from '../pipelines/common/index.ts';
 import { stripFlowayAuthHeaders, webHeaderPairs } from './http.ts';
-import { createOnDemandFetcherFactory } from '@floway-dev/gateway-dial';
+import { createOnDemandDialFactory } from '@floway-dev/gateway-dial';
 import { DumpAccumulator } from '@floway-dev/gateway-dump';
 import {
   apiKeyFromContext,
@@ -77,10 +77,10 @@ export const servePipelineWebSocket = async (
     resolveSocketReady = resolve;
   });
 
-  // Cache stateless/memoized connection-scoped helpers across turns on the
-  // same WebSocket connection so proxy catalog, outbound WebSocket slot, and
-  // web-search backend lookups are shared rather than repeated on every turn.
-  const connectionDialFactory = createOnDemandFetcherFactory({
+  // Cache connection-scoped helpers across turns on the same WebSocket
+  // connection so proxy catalog, outbound WebSocket slot, and web-search
+  // backend lookups are shared across turns.
+  const connectionDialFactory = createOnDemandDialFactory({
     repo: bindings.repo,
     runtimeLocation,
   });

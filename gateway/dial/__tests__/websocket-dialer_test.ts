@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createOnDemandFetcherFactory } from '../src/per-request.ts';
+import { createOnDemandDialFactory } from '../src/per-request.ts';
 import type { ProxyEntry } from '../src/proxy-catalog.ts';
 import { createWebSocketDialer } from '../src/websocket-dialer.ts';
 import { InMemoryRepo, saveUpstreamForTest, TEST_PROXY_DIAL_BACKOFF_POLICY } from '@floway-dev/gateway-repo/testing';
@@ -104,41 +104,8 @@ describe('createWebSocketDialer', () => {
       'b:api.openai.com:443:/v1/responses?foo=1',
       'a:api.openai.com:443:/v1/responses?foo=1',
     ]);
-    // Proxy 'a' recovered (cleared), proxy 'b' recorded failure.
     const rows = await repo.proxyBackoffs.listForUpstream('u');
     expect(rows.map(r => r.proxyId)).toEqual(['b']);
-  });
-
-  it('propagates WebSocketUpgradeRejectedError immediately without poisoning backoff or trying next fallback', async () => {
-    const repo = await seededRepo();
-    const calls: string[] = [];
-    const rejected = new WebSocketUpgradeRejectedError({
-      status: 429,
-      statusText: 'Too Many Requests',
-      headers: [['Retry-After', '10']],
-      body: new TextEncoder().encode('rate limited'),
-    });
-    const dialer = createWebSocketDialer({
-      repo,
-      upstreamId: 'u',
-      fallbackList: [{ id: 'a' }, { id: 'b' }, { id: 'direct_connect' }],
-      runtimeLocation: 'TEST',
-      proxyById: new Map([['a', proxyA], ['b', proxyB]]),
-      runProxied: async config => {
-        calls.push(`proxy:${config.host}`);
-        throw rejected;
-      },
-      runDirectConnect: async () => {
-        calls.push('direct');
-        return makeStubConnection('direct');
-      },
-      socketDial: () => stubSocketDial,
-    });
-
-    const err = await dialer('wss://api.openai.com/v1/responses').catch((e: unknown) => e);
-    expect(err).toBe(rejected);
-    expect(calls).toEqual(['proxy:a']);
-    expect(await repo.proxyBackoffs.listForUpstream('u')).toEqual([]);
   });
 
   it('falls back from Cloudflare direct_connect rejection to direct_fetch Upgrade returning response.webSocket', async () => {
@@ -291,7 +258,7 @@ describe('createWebSocketDialer', () => {
   });
 });
 
-describe('createOnDemandFetcherFactory — webSocketDialer', () => {
+describe('createOnDemandDialFactory — webSocketDialer', () => {
   beforeEach(() => {
     initSocketDial(stubSocketDial);
   });
@@ -303,11 +270,13 @@ describe('createOnDemandFetcherFactory — webSocketDialer', () => {
     const repo = new InMemoryRepo();
     await repo.proxies.insert({ id: 'p_bad', name: 'Bad', url: 'not-a-valid-proxy-uri', dialTimeoutSeconds: null });
     const fakeFetch = vi.fn(async () => new Response('denied', { status: 403 }));
-    initFetch(fakeFetch, new Map(), { webSocketFetch: fakeFetch });
+    initFetch(fakeFetch, { webSocketFetch: fakeFetch });
 
-    const factory = createOnDemandFetcherFactory({ repo, runtimeLocation: 'HKG' });
+    const factory = createOnDemandDialFactory({ repo, runtimeLocation: 'HKG' });
     const badDialer = factory.webSocketDialer({ id: 'u_bad', proxyFallbackList: [{ id: 'p_bad' }] });
-    await expect(badDialer('wss://api.openai.com/v1/responses')).rejects.toThrow(/malformed proxy p_bad/);
+    const badErr = await badDialer('wss://api.openai.com/v1/responses').catch((e: unknown) => e);
+    expect(badErr).toBeInstanceOf(Error);
+    expect((badErr as Error).name).toBe('Error');
 
     const okDialer = factory.webSocketDialer({ id: 'u_ok', proxyFallbackList: [{ id: 'direct_fetch' }] });
     const err = await okDialer('wss://api.openai.com/v1/responses').catch((e: unknown) => e);

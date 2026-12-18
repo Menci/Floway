@@ -1,7 +1,7 @@
 import type { OutboundWebSocketDispatchControl } from './lib/outbound-websocket.ts';
 import type { ResolvedClientSettings } from '@floway-dev/gateway-contracts';
 import {
-  createOnDemandFetcherFactory,
+  createOnDemandDialFactory,
   type SharedProxyCatalog,
 } from '@floway-dev/gateway-dial';
 import type { DumpAccumulator } from '@floway-dev/gateway-dump';
@@ -117,7 +117,7 @@ export const createGatewayServices = (options: {
   const runtimeRepo = createUpstreamRuntimeRepo(bindings.repo);
   const capture = options.httpCapture ?? dump?.httpCapture;
 
-  const fetcherFactory = createOnDemandFetcherFactory({
+  const dialFactory = createOnDemandDialFactory({
     repo: bindings.repo,
     runtimeLocation,
     ...(options.sharedProxyCatalog !== undefined ? { sharedProxyCatalog: options.sharedProxyCatalog } : {}),
@@ -126,7 +126,7 @@ export const createGatewayServices = (options: {
   const externalResourceFetcher = options.externalResourceFetcher ?? bindings.externalResourceFetcher;
   const localWebSearch = options.localWebSearch ?? createLocalWebSearchService({ repo: bindings.repo });
 
-  const fetcher = (upstream: UpstreamSnapshot): Fetcher => fetcherFactory.fetcher(upstream);
+  const fetcher = (upstream: UpstreamSnapshot): Fetcher => dialFactory.fetcher(upstream);
   const http: UpstreamHttpService = capture === undefined
     ? { fetcher }
     : { fetcher, capture };
@@ -142,7 +142,7 @@ export const createGatewayServices = (options: {
       // outbound HTTP exchanges into the parent dump archive.
       dump: null,
       ...(capture !== undefined ? { httpCapture: capture } : {}),
-      sharedProxyCatalog: fetcherFactory.sharedProxyCatalog,
+      sharedProxyCatalog: dialFactory.sharedProxyCatalog,
       externalResourceFetcher,
       localWebSearch,
     });

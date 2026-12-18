@@ -8,7 +8,7 @@ import { dialShadowsocks } from './protocols/shadowsocks.ts';
 import { dialSocks5 } from './protocols/socks5.ts';
 import { dialTrojan } from './protocols/trojan.ts';
 import { dialVlessTcpTls, dialVlessWsTls } from './protocols/vless.ts';
-import type { DialedSocket, DialOptions, DialResult, DialTarget, ProxyRequestTarget } from './types.ts';
+import type { DialedSocket, DialOptions, DialResult, DialTarget, HttpDialOptions, ProxyRequestTarget } from './types.ts';
 import {
   fetchOnStream,
   signalAbortReason,
@@ -110,16 +110,10 @@ const dispatchDial = async (config: ProxyConfig, target: DialTarget, options: Di
   }
 };
 
-export type RunProxiedRequestOptions = DialOptions;
-export type RunDirectConnectRequestOptions = DialOptions;
-export type RunProxiedWebSocketOptions = DialOptions;
-export type RunDirectConnectWebSocketOptions = DialOptions;
-
 export interface WebSocketConnectRequest {
   readonly path: string;
   readonly headers: HttpHeaderLines;
   readonly subprotocols?: readonly string[];
-  readonly maxFragmentBytes?: number;
 }
 
 /**
@@ -135,7 +129,7 @@ export const runProxiedRequest = async (
   config: ProxyConfig,
   target: ProxyRequestTarget,
   request: HttpRequest,
-  options: RunProxiedRequestOptions,
+  options: HttpDialOptions,
 ): Promise<Response> => {
   const dialed = await dial(config, target, options);
   return await runRequestOnStream(dialed, target, request, options);
@@ -149,7 +143,7 @@ export const runProxiedRequest = async (
 export const runDirectConnectRequest = async (
   target: ProxyRequestTarget,
   request: HttpRequest,
-  options: RunDirectConnectRequestOptions,
+  options: HttpDialOptions,
 ): Promise<Response> => {
   const socket = await dialDirectConnectSocket(target, options);
 
@@ -163,15 +157,16 @@ export const runDirectConnectRequest = async (
 };
 
 /**
- * Compose `dial` → optional TLS upgrade (ALPN `http/1.1`) → RFC 6455
- * `wsConnectOnStream`, returning a message-level WebSocket client whose
- * handshake signal is detached once 101 Switching Protocols completes.
+ * Compose `dial` → optional TLS upgrade (ALPN defaults to `http/1.1` unless
+ * `target.alpn` is specified) → RFC 6455 `wsConnectOnStream`, returning a
+ * message-level WebSocket client whose handshake signal is detached once 101
+ * Switching Protocols completes.
  */
 export const runProxiedWebSocket = async (
   config: ProxyConfig,
   target: ProxyRequestTarget,
   request: WebSocketConnectRequest,
-  options: RunProxiedWebSocketOptions,
+  options: DialOptions,
 ): Promise<WebSocketClientConnection> => {
   const dialed = await dial(config, target, options);
   return await runWebSocketOnStream(dialed, target, request, options);
@@ -184,7 +179,7 @@ export const runProxiedWebSocket = async (
 export const runDirectConnectWebSocket = async (
   target: ProxyRequestTarget,
   request: WebSocketConnectRequest,
-  options: RunDirectConnectWebSocketOptions,
+  options: DialOptions,
 ): Promise<WebSocketClientConnection> => {
   const socket = await dialDirectConnectSocket(target, options);
 
@@ -262,7 +257,7 @@ const runRequestOnStream = async (
   dialed: DialResult,
   target: ProxyRequestTarget,
   request: HttpRequest,
-  options: RunProxiedRequestOptions,
+  options: HttpDialOptions,
 ): Promise<Response> => {
   let activeStream: DuplexStream = { readable: dialed.readable, writable: dialed.writable };
   try {
@@ -313,7 +308,7 @@ const runWebSocketOnStream = async (
   try {
     const opened = await openUpstreamStream(dialed, target, {
       socketDial: options.socketDial,
-      // RFC 6455 HTTP/1.1 Upgrade requires HTTP/1.1 on the TLS leg.
+      // Default ALPN to HTTP/1.1 for RFC 6455 Upgrade unless `target.alpn` overrides it.
       alpn: target.alpn ?? ['http/1.1'],
       signal: handshakeAbort.signal,
     });
@@ -334,7 +329,6 @@ const runWebSocketOnStream = async (
       path: request.path,
       headers: filteredHeaders,
       ...(request.subprotocols !== undefined ? { subprotocols: request.subprotocols } : {}),
-      ...(request.maxFragmentBytes !== undefined ? { maxFragmentBytes: request.maxFragmentBytes } : {}),
       prefix: opened.prefix,
       signal: handshakeAbort.signal,
     });

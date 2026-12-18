@@ -1,46 +1,39 @@
 import { resolveFallbackPlan, runTwoPassDial, type FallbackDialConfig } from './fallback.ts';
 import { runUpstreamTransport } from './transport-error.ts';
 import {
-  HttpProtocolError,
-  readBoundedBytes,
-  WebSocketUpgradeRejectedError,
-  wrapNativeWebSocket,
+  wsConnectViaFetch,
   type HttpHeaderLines,
   type WebSocketClientConnection,
   type WebSocketConnectInit,
   type WebSocketDialer,
   type WebSocketUpgradeFetcher,
-  type WebSocketUpgradeResponse,
 } from '@floway-dev/http';
 import { normalizeDialHost } from '@floway-dev/platform';
 import type {
+  DialOptions,
   ProxyConfig,
   ProxyRequestTarget,
-  RunDirectConnectWebSocketOptions,
-  RunProxiedWebSocketOptions,
   WebSocketConnectRequest,
 } from '@floway-dev/proxy';
 
-const MAX_NATIVE_REJECT_BODY_BYTES = 64 * 1024;
-
-export interface CreateWebSocketDialerInput extends FallbackDialConfig {
+interface CreateWebSocketDialerInput extends FallbackDialConfig {
   readonly runProxied: (
     config: ProxyConfig,
     target: ProxyRequestTarget,
     request: WebSocketConnectRequest,
-    options: RunProxiedWebSocketOptions,
+    options: DialOptions,
   ) => Promise<WebSocketClientConnection>;
   readonly runDirectConnect: (
     target: ProxyRequestTarget,
     request: WebSocketConnectRequest,
-    options: RunDirectConnectWebSocketOptions,
+    options: DialOptions,
   ) => Promise<WebSocketClientConnection>;
   /**
    * Optional runtime fetch supporting `Upgrade: websocket` returning `response.webSocket`
    * (Cloudflare Workers). When omitted (Node.js), `DIRECT_FETCH_ID` delegates to
-   * `runDirectConnect`, which speaks native TCP/TLS + RFC 6455 directly.
+   * `runDirectConnect`, which dials raw TCP + `socketDial.startTls` + RFC 6455 directly.
    */
-  readonly runDirectFetch?: WebSocketUpgradeFetcher;
+  readonly runDirectFetch?: WebSocketUpgradeFetcher | undefined;
 }
 
 const parseWebSocketUrl = (rawUrl: string): {
@@ -73,58 +66,6 @@ const parseWebSocketUrl = (rawUrl: string): {
   };
 };
 
-const readBoundedResponseBody = async (response: WebSocketUpgradeResponse): Promise<Uint8Array> =>
-  response.body === null
-    ? new Uint8Array(0)
-    : await readBoundedBytes(response.body.getReader(), MAX_NATIVE_REJECT_BODY_BYTES, { cancelOnDone: true });
-
-const connectViaDirectFetch = async (
-  runDirectFetch: WebSocketUpgradeFetcher,
-  httpUrl: string,
-  headers: HttpHeaderLines,
-  subprotocols: readonly string[] | undefined,
-  signal: AbortSignal | undefined,
-): Promise<WebSocketClientConnection> => {
-  const upgradeHeaders: [string, string][] = [];
-  for (const [name, value] of headers) {
-    const lower = name.toLowerCase();
-    if (lower === 'upgrade' || lower === 'connection' || lower === 'sec-websocket-protocol') continue;
-    upgradeHeaders.push([name, value]);
-  }
-  upgradeHeaders.push(['Upgrade', 'websocket']);
-  if (subprotocols !== undefined && subprotocols.length > 0) {
-    upgradeHeaders.push(['Sec-WebSocket-Protocol', subprotocols.join(', ')]);
-  }
-
-  const response = await runDirectFetch(httpUrl, {
-    method: 'GET',
-    headers: upgradeHeaders,
-    signal,
-  });
-
-  const responseHeaders: [string, string][] = [...response.headers.entries()];
-  if (response.status !== 101) {
-    const body = await readBoundedResponseBody(response);
-    throw new WebSocketUpgradeRejectedError({
-      status: response.status,
-      statusText: response.statusText,
-      headers: responseHeaders,
-      body,
-    });
-  }
-
-  const ws = response.webSocket;
-  if (ws === undefined || ws === null) {
-    throw new HttpProtocolError(
-      'Runtime fetch returned HTTP 101 without a WebSocket handle',
-      'BAD_HEADERS',
-      { rfc: 'RFC 6455 §4.1' },
-    );
-  }
-  ws.accept();
-  return wrapNativeWebSocket(ws, responseHeaders);
-};
-
 export const createWebSocketDialer = (input: CreateWebSocketDialerInput): WebSocketDialer => {
   const plan = resolveFallbackPlan(input.fallbackList, input.runtimeLocation);
 
@@ -140,7 +81,7 @@ export const createWebSocketDialer = (input: CreateWebSocketDialerInput): WebSoc
     };
 
     const runDirectSocket = async (socketDial: ReturnType<typeof input.socketDial>): Promise<WebSocketClientConnection> => {
-      const options: RunDirectConnectWebSocketOptions = { socketDial, signal };
+      const options: DialOptions = { socketDial, signal };
       return await runUpstreamTransport(
         () => input.runDirectConnect(target, request, options),
         signal,
@@ -154,13 +95,17 @@ export const createWebSocketDialer = (input: CreateWebSocketDialerInput): WebSoc
         }
         const directFetch = input.runDirectFetch;
         return await runUpstreamTransport(
-          () => connectViaDirectFetch(directFetch, httpUrl, headers, subprotocols, signal),
+          () => wsConnectViaFetch(directFetch, httpUrl, {
+            headers,
+            ...(subprotocols !== undefined ? { subprotocols } : {}),
+            signal,
+          }),
           signal,
         );
       },
       runDirectConnect: runDirectSocket,
       runProxied: async (entry, socketDial) => {
-        const options: RunProxiedWebSocketOptions = { socketDial, signal };
+        const options: DialOptions = { socketDial, signal };
         if (entry.dialTimeoutMs !== null) options.dialTimeoutMs = entry.dialTimeoutMs;
         return await runUpstreamTransport(
           () => input.runProxied(entry.config, target, request, options),

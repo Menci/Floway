@@ -104,9 +104,14 @@ export interface WebSocketSendOptions {
 }
 
 export interface WebSocketClientConnection {
-  /** Handshake 101 response header lines in wire order. */
+  /** Handshake 101 response headers (wire order on stream-backed transports; Fetch Headers entries on native runtime upgrades). */
   readonly responseHeaders: HttpHeaderLines;
-  /** Incoming reassembled WebSocket messages. Closes cleanly on normal or peer close; errors on protocol/transport faults. */
+  /**
+   * Incoming reassembled WebSocket messages. Closes cleanly on peer/local close,
+   * frame-boundary EOF, or unclean native `close` events (check `closeInfo`/`closed`
+   * for `wasClean`/`code`); errors on protocol/framing errors, mid-frame EOF,
+   * transport read errors, native `error` events, or `abort()`.
+   */
   readonly readable: ReadableStream<WebSocketMessage>;
   /**
    * Send one text message. Strings and streaming UTF-8 byte sources are sent
@@ -117,17 +122,14 @@ export interface WebSocketClientConnection {
     payload: string | ReplayableBody | ReadableStream<Uint8Array>,
     options?: WebSocketSendOptions,
   ): Promise<void>;
-  /** Send one binary message. */
   sendBinary(payload: Uint8Array, options?: WebSocketSendOptions): Promise<void>;
-  /** True while the connection has not entered closing/closed state. */
   readonly isOpen: boolean;
-  /** Close metadata once closed; null while still open. */
   readonly closeInfo: WebSocketCloseInfo | null;
   /** Resolves once the connection closes (never rejects). */
   readonly closed: Promise<WebSocketCloseInfo>;
-  /** Send a close frame and tear down the underlying transport. Idempotent. */
+  /** Send a close frame and tear down the underlying transport (never rejects). */
   close(code?: number, reason?: string): Promise<void>;
-  /** Immediately abort the connection without waiting for a graceful close. Idempotent. */
+  /** Immediately abort the connection without waiting for a graceful close (never rejects). */
   abort(reason?: unknown): Promise<void>;
 }
 
@@ -137,15 +139,17 @@ export interface WebSocketConnectInit {
   readonly signal?: AbortSignal | undefined;
 }
 
+// Structural subset of Web / Cloudflare Workers WebSocket so `libs/http`
+// stays runtime-independent without importing workerd or DOM types.
 export interface NativeWebSocketLike {
   readonly readyState: number;
   send(data: string | ArrayBuffer | ArrayBufferView<ArrayBuffer>): void;
   close(code?: number, reason?: string): void;
   addEventListener(type: 'message', listener: (event: { readonly data: unknown }) => void): void;
-  addEventListener(type: 'close', listener: (event: { readonly code?: number; readonly reason?: string; readonly wasClean?: boolean }) => void): void;
+  addEventListener(type: 'close', listener: (event: { readonly code: number; readonly reason: string; readonly wasClean: boolean }) => void): void;
   addEventListener(type: 'error', listener: (event: unknown) => void): void;
   removeEventListener(type: 'message', listener: (event: { readonly data: unknown }) => void): void;
-  removeEventListener(type: 'close', listener: (event: { readonly code?: number; readonly reason?: string; readonly wasClean?: boolean }) => void): void;
+  removeEventListener(type: 'close', listener: (event: { readonly code: number; readonly reason: string; readonly wasClean: boolean }) => void): void;
   removeEventListener(type: 'error', listener: (event: unknown) => void): void;
 }
 

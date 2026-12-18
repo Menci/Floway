@@ -11,7 +11,7 @@
 import { sha1 } from '@noble/hashes/legacy.js';
 
 import { signalAbortReason } from './abort.ts';
-import { base64EncodeBytes, concat, concatBoundedChunks, copy, readBoundedBytes, utf8Bytes } from './bytes.ts';
+import { base64EncodeBytes, concat, concatChunks, copy, truncateUtf8Bytes, utf8Bytes } from './bytes.ts';
 import { decodeChunked } from './chunked.ts';
 import {
   HttpProtocolError,
@@ -23,7 +23,6 @@ import { isReplayableBody } from './request-body.ts';
 import type {
   DuplexStream,
   HttpHeaderLines,
-  NativeWebSocketLike,
   WebSocketClientConnection,
   WebSocketCloseInfo,
   WebSocketMessage,
@@ -42,10 +41,10 @@ export interface WsUpgradeOptions {
    *  layer owns `Host`, `Upgrade`, `Connection`, `Sec-WebSocket-Version`,
    *  `Sec-WebSocket-Key`, and `Sec-WebSocket-Protocol` (use the
    *  `subprotocols` option instead) — supplying any of those throws. */
-  additionalHeaders?: Record<string, string>;
+  readonly headers?: HttpHeaderLines;
   /** Optional `Sec-WebSocket-Protocol` value. The server's reply protocol,
    *  if any, is validated to be one of the offered protocols. */
-  subprotocols?: string[];
+  readonly subprotocols?: readonly string[];
   /** Cancellation. Aborting before or during the handshake rejects the
    *  promise, cancels the read pump, and releases the writer lock so the
    *  caller can close the underlying transport. After the handshake, the
@@ -62,12 +61,8 @@ export interface WsConnectOptions {
   readonly prefix?: Uint8Array | undefined;
   /** Cancels the handshake only; detached once 101 Switching Protocols completes. */
   readonly signal?: AbortSignal | undefined;
-  /** Maximum payload bytes per outbound fragmented text frame (defaults to 256 KiB). */
-  readonly maxFragmentBytes?: number;
 }
 
-// Structural subset of Web / Cloudflare Workers WebSocket so `libs/http`
-// stays runtime-independent without importing workerd or DOM types.
 // RFC 6455 §1.3 GUID concatenated with the client key to derive the
 // Sec-WebSocket-Accept value.
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
@@ -107,16 +102,16 @@ const WS_OUTBOUND_FRAGMENT_BYTES = 256 * 1024;
 // cap; we mirror the response parser's 64 KiB ceiling.
 const WS_HEAD_BUFFER_CAP = 64 * 1024;
 
-// Cap on non-101 upgrade rejection body capture.
-const WS_REJECT_BODY_CAP = 64 * 1024;
+export const WS_REJECT_BODY_CAP = 64 * 1024;
 
-// Close-frame status codes per RFC 6455 §7.4.
-const WS_CLOSE_NORMAL = 1000;
+// WebSocket close status codes per RFC 6455 §7.4.1 (1005 and 1006 are
+// local-only; MUST NOT be sent in Close frames).
+export const WS_CLOSE_NORMAL = 1000;
 const WS_CLOSE_PROTOCOL_ERROR = 1002;
 const WS_CLOSE_NO_STATUS = 1005;
-const WS_CLOSE_ABNORMAL = 1006;
+export const WS_CLOSE_ABNORMAL = 1006;
 const WS_CLOSE_INVALID_PAYLOAD = 1007;
-const WS_CLOSE_INTERNAL_ERROR = 1011;
+export const WS_CLOSE_INTERNAL_ERROR = 1011;
 
 const EMPTY_BYTES = new Uint8Array(0);
 const textEncoder = new TextEncoder();
@@ -145,14 +140,19 @@ export const wsUpgradeAndFrame = async (
   transport: DuplexStream,
   opts: WsUpgradeOptions,
 ): Promise<DuplexStream> => {
-  const headers: [string, string][] = Object.entries(opts.additionalHeaders ?? {});
   const { reader, remainder } = await performUpgradeHandshake(transport, {
     host: opts.host,
     path: opts.path,
-    headers,
-    ...(opts.subprotocols !== undefined ? { subprotocols: opts.subprotocols } : {}),
+    headers: opts.headers ?? [],
+    subprotocols: opts.subprotocols,
     signal: opts.signal,
-    rejectAsHttpResponse: false,
+    onNon101: head => {
+      throw new HttpProtocolError(
+        `WS upgrade replied ${head.status} ${JSON.stringify(head.statusText)}`,
+        'BAD_STATUS_LINE',
+        { rfc: 'RFC 6455 §4.1' },
+      );
+    },
   });
 
   return frameDuplexOnTransport(
@@ -173,19 +173,23 @@ export const wsConnectOnStream = async (
   transport: DuplexStream,
   opts: WsConnectOptions,
 ): Promise<WebSocketClientConnection> => {
-  const maxFragmentBytes = opts.maxFragmentBytes ?? WS_OUTBOUND_FRAGMENT_BYTES;
-  if (!Number.isInteger(maxFragmentBytes) || maxFragmentBytes < 4) {
-    throw new RangeError(`maxFragmentBytes must be an integer >= 4, got ${maxFragmentBytes}`);
-  }
-
   const { responseHeaders, reader, remainder } = await performUpgradeHandshake(transport, {
     host: opts.host,
     path: opts.path,
     headers: opts.headers ?? [],
-    ...(opts.subprotocols !== undefined ? { subprotocols: opts.subprotocols } : {}),
+    subprotocols: opts.subprotocols,
     prefix: opts.prefix,
     signal: opts.signal,
-    rejectAsHttpResponse: true,
+    onNon101: async (head, reader) => {
+      const { headers, headerLines } = parseUpgradeHeaders(head.lines);
+      const body = await readBoundedRejectBody(reader, headers, head.remainder);
+      throw new WebSocketUpgradeRejectedError({
+        status: head.status,
+        statusText: head.statusText,
+        headers: headerLines,
+        body,
+      });
+    },
   });
 
   return createMessageClientOnTransport(
@@ -193,7 +197,6 @@ export const wsConnectOnStream = async (
     responseHeaders,
     reader,
     remainder,
-    maxFragmentBytes,
   );
 };
 
@@ -203,10 +206,13 @@ const performUpgradeHandshake = async (
     readonly host: string;
     readonly path: string;
     readonly headers: HttpHeaderLines;
-    readonly subprotocols?: readonly string[];
+    readonly subprotocols?: readonly string[] | undefined;
     readonly prefix?: Uint8Array | undefined;
     readonly signal?: AbortSignal | undefined;
-    readonly rejectAsHttpResponse: boolean;
+    readonly onNon101: (
+      head: UpgradeResponseHead,
+      reader: ReadableStreamDefaultReader<Uint8Array>,
+    ) => Promise<never> | never;
   },
 ): Promise<UpgradeHandshakeResult> => {
   if (opts.signal?.aborted) {
@@ -244,14 +250,18 @@ const performUpgradeHandshake = async (
   try {
     await sendUpgradeRequest(writer, opts, clientKey);
 
-    const { headers, headerLines, remainder } = await readUpgradeResponse(reader, opts.rejectAsHttpResponse);
+    const head = await readUpgradeHead(reader);
+    if (head.status !== 101) {
+      await opts.onNon101(head, reader);
+    }
+    const { headers, headerLines } = parseUpgradeHeaders(head.lines);
     validateUpgradeResponse(headers, expectedAccept, opts.subprotocols);
 
     abortDetach?.();
     abortDetach = null;
     writer.releaseLock();
 
-    return { responseHeaders: headerLines, reader, remainder };
+    return { responseHeaders: headerLines, reader, remainder: head.remainder };
   } catch (err) {
     abortDetach?.();
     releaseLocksAndCancel(err);
@@ -265,7 +275,7 @@ const sendUpgradeRequest = async (
     readonly host: string;
     readonly path: string;
     readonly headers: HttpHeaderLines;
-    readonly subprotocols?: readonly string[];
+    readonly subprotocols?: readonly string[] | undefined;
     readonly prefix?: Uint8Array | undefined;
   },
   clientKey: string,
@@ -331,22 +341,47 @@ const sendUpgradeRequest = async (
 };
 
 interface UpgradeResponseHead {
-  readonly headers: Map<string, string>;
-  readonly headerLines: HttpHeaderLines;
+  readonly status: number;
+  readonly statusText: string;
+  readonly lines: readonly string[];
   readonly remainder: Uint8Array;
 }
 
-/**
- * Convert a Web / Workers / Node WebSocket `message` event payload into a
- * portable {@link WebSocketMessage}.
- */
-export const toWebSocketMessage = (data: unknown): WebSocketMessage => {
-  if (typeof data === 'string') return { kind: 'text', text: data };
-  if (data instanceof ArrayBuffer) return { kind: 'binary', bytes: new Uint8Array(data) };
-  if (ArrayBuffer.isView(data)) {
-    return { kind: 'binary', bytes: new Uint8Array(data.buffer, data.byteOffset, data.byteLength) };
+export const readBoundedRejectionBytes = async (
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  maxBytes: number,
+  options?: {
+    readonly initialBytes?: Uint8Array;
+    readonly cancelOnDone?: boolean;
+  },
+): Promise<Uint8Array> => {
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  const initial = options?.initialBytes;
+  if (initial !== undefined && initial.byteLength > 0) {
+    const slice = initial.byteLength > maxBytes ? initial.subarray(0, maxBytes) : initial;
+    chunks.push(slice);
+    total += slice.byteLength;
   }
-  throw new TypeError(`Unsupported WebSocket message data: ${typeof data}`);
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value.byteLength === 0) continue;
+      const remaining = maxBytes - total;
+      const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
+      chunks.push(slice);
+      total += slice.byteLength;
+    }
+  } catch {
+    // Best-effort capture: preserve already-buffered bytes on mid-read error.
+  } finally {
+    if (options?.cancelOnDone) {
+      try { await reader.cancel(); } catch { /* stream errored or cancel failed */ }
+      reader.releaseLock();
+    }
+  }
+  return concatChunks(chunks, total);
 };
 
 const readBoundedRejectBody = async (
@@ -359,14 +394,14 @@ const readBoundedRejectBody = async (
 
   if (isChunked) {
     const bodyStream = decodeChunked(reader, remainder);
-    return await readBoundedBytes(bodyStream.getReader(), WS_REJECT_BODY_CAP, { cancelOnDone: true });
+    return await readBoundedRejectionBytes(bodyStream.getReader(), WS_REJECT_BODY_CAP, { cancelOnDone: true });
   }
 
   const rawCl = headers.get('content-length');
   if (rawCl !== undefined) {
     const expected = Number.parseInt(rawCl, 10);
     if (Number.isFinite(expected) && expected > 0 && String(expected) === rawCl) {
-      return await readBoundedBytes(reader, Math.min(expected, WS_REJECT_BODY_CAP), {
+      return await readBoundedRejectionBytes(reader, Math.min(expected, WS_REJECT_BODY_CAP), {
         initialBytes: remainder,
       });
     }
@@ -380,9 +415,8 @@ const readBoundedRejectBody = async (
     : remainder.subarray(0, WS_REJECT_BODY_CAP);
 };
 
-const readUpgradeResponse = async (
+const readUpgradeHead = async (
   reader: ReadableStreamDefaultReader<Uint8Array>,
-  rejectAsHttpResponse: boolean,
 ): Promise<UpgradeResponseHead> => {
   const { statusLine, lines, remainder } = await readHeadSection(reader, EMPTY_BYTES, {
     maxBytes: WS_HEAD_BUFFER_CAP,
@@ -406,15 +440,12 @@ const readUpgradeResponse = async (
       { rfc: 'RFC 9112 §4' },
     );
   }
-  const status = parseInt(m[1]!, 10);
-  const statusText = m[2]!;
-  if (status !== 101 && !rejectAsHttpResponse) {
-    throw new HttpProtocolError(
-      `WS upgrade replied ${status} ${JSON.stringify(statusText)}`,
-      'BAD_STATUS_LINE',
-      { rfc: 'RFC 6455 §4.1' },
-    );
-  }
+  return { status: parseInt(m[1]!, 10), statusText: m[2]!, lines, remainder };
+};
+
+const parseUpgradeHeaders = (
+  lines: readonly string[],
+): { readonly headers: Map<string, string>; readonly headerLines: HttpHeaderLines } => {
   const headers = new Map<string, string>();
   const headerLines: [string, string][] = [];
   for (const line of lines) {
@@ -433,16 +464,7 @@ const readUpgradeResponse = async (
     const existing = headers.get(name);
     headers.set(name, existing === undefined ? value : `${existing}, ${value}`);
   }
-  if (status !== 101) {
-    const body = await readBoundedRejectBody(reader, headers, remainder);
-    throw new WebSocketUpgradeRejectedError({
-      status,
-      statusText,
-      headers: headerLines,
-      body,
-    });
-  }
-  return { headers, headerLines, remainder };
+  return { headers, headerLines };
 };
 
 const validateUpgradeResponse = (
@@ -495,20 +517,10 @@ const validateUpgradeResponse = (
   }
 };
 
-const truncateUtf8ReasonBytes = (reason: string): Uint8Array => {
-  // RFC 6455 §5.5: control-frame payload MUST be ≤ 125 bytes. The 2-byte
-  // status code leaves 123 bytes for the reason. Encode first, then byte-
-  // truncate at a UTF-8 boundary — slicing the JS string is char-level and
-  // a single multi-byte code point at the cap would split mid-sequence.
-  const fullReason = utf8Bytes(reason);
-  if (fullReason.byteLength <= 123) return fullReason;
-  let cut = 123;
-  while (cut > 0 && (fullReason[cut]! & 0xc0) === 0x80) cut--;
-  return fullReason.subarray(0, cut);
-};
-
+// RFC 6455 §5.5: control-frame payload MUST be ≤ 125 bytes. The 2-byte status
+// code leaves 123 bytes for the UTF-8 close reason.
 const encodeClosePayload = (code: number, reason: string): Uint8Array => {
-  const reasonBytes = truncateUtf8ReasonBytes(reason);
+  const reasonBytes = truncateUtf8Bytes(reason, 123);
   const payload = new Uint8Array(2 + reasonBytes.byteLength);
   payload[0] = (code >> 8) & 0xff;
   payload[1] = code & 0xff;
@@ -536,9 +548,6 @@ interface InboundFramePumpHooks {
   readonly onError: (error: unknown) => void;
 }
 
-// Shared RFC 6455 inbound frame reader, continuation reassembler, and control
-// frame dispatcher used by both `frameDuplexOnTransport` and
-// `createMessageClientOnTransport`.
 const runInboundFramePump = (
   reader: ReadableStreamDefaultReader<Uint8Array>,
   initialBytes: Uint8Array,
@@ -593,9 +602,10 @@ const runInboundFramePump = (
           }
           buffer = concat(buffer, value);
         }
-        // `buffer` is `concat`'s fresh allocation (or owned `initialBytes`), so
-        // copying only the trailing remainder breaks backing-buffer aliasing
-        // between `payload` and the next read without duplicating the frame.
+        // `buffer` is already an owned allocation (`concat`, `copy`, or
+        // `initialBytes`), so copying only the trailing remainder breaks
+        // backing-buffer aliasing between `payload` and the next iteration's
+        // `buffer` without duplicating the frame.
         const payload = buffer.subarray(header.headerLen, total);
         buffer = copy(buffer.subarray(total));
 
@@ -640,7 +650,7 @@ const runInboundFramePump = (
         if (!header.fin) continue;
 
         const completedOpcode = messageOpcode;
-        const message = concatBoundedChunks(messageParts, messageSize);
+        const message = concatChunks(messageParts, messageSize);
         messageOpcode = null;
         messageParts.length = 0;
         messageSize = 0;
@@ -771,7 +781,6 @@ const createMessageClientOnTransport = (
   responseHeaders: HttpHeaderLines,
   reader: ReadableStreamDefaultReader<Uint8Array>,
   initialBytes: Uint8Array,
-  maxFragmentBytes: number,
 ): WebSocketClientConnection => {
   const frameWriter = transport.writable.getWriter();
   const strictUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
@@ -798,7 +807,7 @@ const createMessageClientOnTransport = (
   // Low-level frame write mutex so RFC 6455 §5.4 pong/close control frames can
   // interleave cleanly between fragmented data frames without corrupting wire bytes.
   let frameWriteTail: Promise<void> = Promise.resolve();
-  const writeFrameExclusive = (opcode: number, payload: Uint8Array, fin = true): Promise<void> => {
+  const writeFrameExclusive = (opcode: number, payload: Uint8Array, fin: boolean): Promise<void> => {
     const next = frameWriteTail.then(() => writeFrame(frameWriter, opcode, payload, fin));
     frameWriteTail = next.catch(() => {});
     return next;
@@ -828,9 +837,9 @@ const createMessageClientOnTransport = (
     resolveClosed(info);
     wakePull();
     if (cause !== undefined) {
-      try { controller.error(cause); } catch { /* already closed */ }
+      controller.error(cause);
     } else {
-      try { controller.close(); } catch { /* already closed */ }
+      controller.close();
     }
     void reader.cancel(cause).catch(() => {});
     if (cause !== undefined) void frameWriter.abort(cause).catch(() => {});
@@ -895,11 +904,7 @@ const createMessageClientOnTransport = (
       } else {
         message = { kind: 'binary', bytes };
       }
-      try {
-        controller.enqueue(message);
-      } catch (err) {
-        finish({ code: WS_CLOSE_ABNORMAL, reason: err instanceof Error ? err.message : String(err), wasClean: false }, err);
-      }
+      controller.enqueue(message);
     },
     onEof: () => {
       finish({ code: WS_CLOSE_ABNORMAL, reason: 'unexpected EOF', wasClean: false });
@@ -935,7 +940,7 @@ const createMessageClientOnTransport = (
 
     // Encode in bounded slices via TextEncoder.encodeInto so multi-megabyte
     // strings stream as RFC 6455 fragments without one contiguous UTF-8 copy.
-    const scratch = new Uint8Array(maxFragmentBytes);
+    const scratch = new Uint8Array(WS_OUTBOUND_FRAGMENT_BYTES);
     let offset = 0;
     let first = true;
     while (offset < text.length) {
@@ -945,7 +950,7 @@ const createMessageClientOnTransport = (
         throw abortErr;
       }
       if (closed) throw new Error('WebSocket connection is closed');
-      let sliceEnd = Math.min(text.length, offset + maxFragmentBytes);
+      let sliceEnd = Math.min(text.length, offset + WS_OUTBOUND_FRAGMENT_BYTES);
       if (sliceEnd < text.length) {
         const lastUnit = text.charCodeAt(sliceEnd - 1);
         if (lastUnit >= 0xd800 && lastUnit <= 0xdbff) sliceEnd -= 1;
@@ -1018,19 +1023,17 @@ const createMessageClientOnTransport = (
         pendingBytes += value.byteLength;
         // Keep at least 1 byte buffered until EOF so we always know whether a
         // fragment is final without emitting an unnecessary trailing 0-byte frame.
-        while (pendingBytes > maxFragmentBytes) {
+        while (pendingBytes > WS_OUTBOUND_FRAGMENT_BYTES) {
           if (signal?.aborted) throw signalAbortReason(signal);
-          await flushExactly(maxFragmentBytes, false);
+          await flushExactly(WS_OUTBOUND_FRAGMENT_BYTES, false);
         }
       }
-      if (signal?.aborted) throw signalAbortReason(signal);
       if (closed) throw new Error('WebSocket connection is closed');
       if (pendingBytes > 0) {
         await flushExactly(pendingBytes, true);
       } else {
-        const opcode = first ? 0x1 : 0x0;
         first = false;
-        await writeFrameExclusive(opcode, EMPTY_BYTES, true);
+        await writeFrameExclusive(0x1, EMPTY_BYTES, true);
       }
     } catch (err) {
       void streamReader.cancel(err).catch(() => {});
@@ -1042,7 +1045,7 @@ const createMessageClientOnTransport = (
       throw err;
     } finally {
       if (signal) signal.removeEventListener('abort', onAbort);
-      try { streamReader.releaseLock(); } catch { /* already released */ }
+      streamReader.releaseLock();
     }
   };
 
@@ -1079,165 +1082,6 @@ const createMessageClientOnTransport = (
     closed: closedPromise,
     close: closeConnection,
     abort: abortConnection,
-  };
-};
-
-const readStreamToUtf8 = async (
-  stream: ReadableStream<Uint8Array>,
-  signal?: AbortSignal,
-): Promise<string> => {
-  const reader = stream.getReader();
-  const decoder = new TextDecoder('utf-8', { fatal: false });
-  const onAbort = (): void => {
-    void reader.cancel(signalAbortReason(signal!)).catch(() => {});
-  };
-  if (signal) {
-    signal.addEventListener('abort', onAbort, { once: true });
-  }
-  let text = '';
-  try {
-    while (true) {
-      if (signal?.aborted) throw signalAbortReason(signal);
-      const { done, value } = await reader.read();
-      if (signal?.aborted) throw signalAbortReason(signal);
-      if (done) break;
-      if (value.byteLength > 0) text += decoder.decode(value, { stream: true });
-    }
-    text += decoder.decode();
-    return text;
-  } catch (err) {
-    void reader.cancel(err).catch(() => {});
-    throw err;
-  } finally {
-    if (signal) signal.removeEventListener('abort', onAbort);
-    try { reader.releaseLock(); } catch { /* already released */ }
-  }
-};
-
-/**
- * Wrap an already-accepted runtime WebSocket (such as Cloudflare Workers'
- * `response.webSocket` from `fetch(..., { headers: { Upgrade: 'websocket' } })`)
- * behind the portable {@link WebSocketClientConnection} contract.
- */
-export const wrapNativeWebSocket = (
-  ws: NativeWebSocketLike,
-  responseHeaders: HttpHeaderLines,
-): WebSocketClientConnection => {
-  let controller!: ReadableStreamDefaultController<WebSocketMessage>;
-  let closed = false;
-  let closeInfo: WebSocketCloseInfo | null = null;
-  let resolveClosed!: (info: WebSocketCloseInfo) => void;
-  const closedPromise = new Promise<WebSocketCloseInfo>(resolve => {
-    resolveClosed = resolve;
-  });
-
-  const detach = (): void => {
-    ws.removeEventListener('message', onMessage);
-    ws.removeEventListener('close', onClose);
-    ws.removeEventListener('error', onError);
-  };
-
-  const finish = (info: WebSocketCloseInfo, cause?: unknown): void => {
-    if (closed) return;
-    closed = true;
-    closeInfo = info;
-    detach();
-    resolveClosed(info);
-    if (cause !== undefined) {
-      try { controller.error(cause); } catch { /* already closed */ }
-    } else {
-      try { controller.close(); } catch { /* already closed */ }
-    }
-  };
-
-  const onMessage = (event: { readonly data: unknown }): void => {
-    if (closed) return;
-    let message: WebSocketMessage;
-    try {
-      message = toWebSocketMessage(event.data);
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
-      finish({ code: WS_CLOSE_INTERNAL_ERROR, reason, wasClean: false }, err);
-      try { ws.close(WS_CLOSE_INTERNAL_ERROR, reason); } catch { /* already closed */ }
-      return;
-    }
-    try {
-      controller.enqueue(message);
-    } catch (err) {
-      finish({ code: WS_CLOSE_ABNORMAL, reason: err instanceof Error ? err.message : String(err), wasClean: false }, err);
-    }
-  };
-
-  const onClose = (event: { readonly code?: number; readonly reason?: string; readonly wasClean?: boolean }): void => {
-    finish({
-      code: event.code ?? WS_CLOSE_NO_STATUS,
-      reason: event.reason ?? '',
-      wasClean: event.wasClean ?? true,
-    });
-  };
-
-  const onError = (event: unknown): void => {
-    const err = event instanceof Error ? event : new Error('WebSocket error');
-    finish({ code: WS_CLOSE_ABNORMAL, reason: err.message, wasClean: false }, err);
-  };
-
-  const readable = new ReadableStream<WebSocketMessage>({
-    start(c) {
-      controller = c;
-      ws.addEventListener('message', onMessage);
-      ws.addEventListener('close', onClose);
-      ws.addEventListener('error', onError);
-    },
-    cancel(reason) {
-      const code = reason instanceof Error ? WS_CLOSE_INTERNAL_ERROR : WS_CLOSE_NORMAL;
-      const text = reason instanceof Error ? reason.message : '';
-      finish({ code, reason: text, wasClean: !(reason instanceof Error) });
-      try { ws.close(code, text); } catch { /* already closed */ }
-    },
-  });
-
-  const assertOpenForSend = (signal?: AbortSignal): void => {
-    if (signal?.aborted) throw signalAbortReason(signal);
-    if (closed || ws.readyState !== 1) throw new Error('WebSocket connection is closed');
-  };
-
-  return {
-    responseHeaders,
-    readable,
-    async sendText(payload, options?: WebSocketSendOptions): Promise<void> {
-      assertOpenForSend(options?.signal);
-      const text = typeof payload === 'string'
-        ? payload
-        : await readStreamToUtf8(isReplayableBody(payload) ? payload.open() : payload, options?.signal);
-      assertOpenForSend(options?.signal);
-      ws.send(text);
-    },
-    async sendBinary(payload, options?: WebSocketSendOptions): Promise<void> {
-      assertOpenForSend(options?.signal);
-      ws.send(
-        payload.buffer instanceof ArrayBuffer
-          ? new Uint8Array(payload.buffer, payload.byteOffset, payload.byteLength)
-          : copy(payload),
-      );
-    },
-    get isOpen() {
-      return !closed && ws.readyState === 1;
-    },
-    get closeInfo() {
-      return closeInfo;
-    },
-    closed: closedPromise,
-    async close(code = WS_CLOSE_NORMAL, reason = ''): Promise<void> {
-      if (closed) return;
-      finish({ code, reason, wasClean: true });
-      try { ws.close(code, reason); } catch { /* already closed */ }
-    },
-    async abort(reason?: unknown): Promise<void> {
-      const err = reason instanceof Error ? reason : new Error(String(reason ?? 'WebSocket aborted'));
-      finish({ code: WS_CLOSE_INTERNAL_ERROR, reason: err.message, wasClean: false }, err);
-      const closeReason = new TextDecoder('utf-8', { fatal: true }).decode(truncateUtf8ReasonBytes(err.message));
-      try { ws.close(WS_CLOSE_INTERNAL_ERROR, closeReason); } catch { /* already closed */ }
-    },
   };
 };
 
