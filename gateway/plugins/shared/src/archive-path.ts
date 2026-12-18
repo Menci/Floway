@@ -2,9 +2,6 @@ import { z } from 'zod';
 
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
 
-// Relative POSIX path inside a `.flwplg` ZIP archive. Rejects path traversal,
-// absolute paths, Windows separators, empty segments, and control characters so
-// archive entry lookups stay restricted to canonical relative entry keys.
 export const isValidPluginArchivePath = (value: string): boolean => {
   if (value.length === 0) return false;
   if (value.startsWith('/') || value.endsWith('/')) return false;

@@ -6,7 +6,7 @@ import { initCloudflareStaticPlatform } from '../../src/bootstrap.ts';
 import { createSvalPluginServerLoader } from '../../src/plugin-sval-loader.ts';
 import { createApp } from '@floway-dev/gateway';
 import { initDumpBroker } from '@floway-dev/gateway-dump';
-import { getPluginManager, initPluginServerLoader } from '@floway-dev/gateway-plugins';
+import { initPluginServerLoader } from '@floway-dev/gateway-plugins';
 import type { PluginRuntimeReport, PluginWebRuntimeResponse } from '@floway-dev/gateway-plugins-shared';
 import { initRepo } from '@floway-dev/gateway-repo';
 import { InMemoryRepo } from '@floway-dev/gateway-repo/testing/memory';
@@ -221,7 +221,7 @@ const createBindings = (): GatewayRuntimeBindings => ({
 let bindings: GatewayRuntimeBindings = createBindings();
 initGatewayRuntimeBindingsResolver(() => bindings);
 
-const app = createApp({
+const { app, pluginManager } = createApp({
   pluginManagerOptions: {
     activationMode: 'lazy',
     maxActiveServerPlugins: 2,
@@ -235,7 +235,7 @@ initFetch(async (input, init) => {
 });
 
 const resetAllState = (): void => {
-  getPluginManager().resetForTesting();
+  pluginManager.resetForTesting();
   repo = new InMemoryRepo();
   pluginListCalls = 0;
   failPluginList = false;
@@ -258,7 +258,7 @@ export const subjectWorker = {
       return Response.json({ ok: true });
     }
     if (url.pathname === '/__test/simulate-cold-start') {
-      getPluginManager().resetForTesting();
+      pluginManager.resetForTesting();
       return Response.json({ ok: true });
     }
     if (url.pathname === '/__test/flush-background') {
@@ -291,7 +291,7 @@ export const subjectWorker = {
     if (url.pathname === '/__test/state') {
       const kind = url.searchParams.get('kind');
       return Response.json({
-        activePlugins: getPluginManager().getActiveServerPluginIdsForTesting(),
+        activePlugins: pluginManager.getActiveServerPluginIdsForTesting(),
         pluginListCalls,
         ...(kind ? { hasKind: upstreamRegistry.has(kind), owner: upstreamRegistry.getPluginOwner(kind) } : {}),
       });

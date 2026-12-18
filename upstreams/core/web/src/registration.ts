@@ -14,7 +14,8 @@ import type {
 } from './types';
 import {
   assertUpstreamKind,
-  createLayeredUpstreamStore,
+  createLayeredUpstreamRegistry,
+  type LayeredUpstreamRegistry,
   type ModelKind,
   type UpstreamCatalogMode,
   type UpstreamKind,
@@ -97,28 +98,25 @@ export const defineUpstreamWebRegistration = <
   registration: Registration,
 ): Registration => registration;
 
-export interface UpstreamWebRegistry {
+export interface UpstreamWebRegistry extends LayeredUpstreamRegistry<AnyUpstreamWebRegistration> {
   register(registration: AnyUpstreamWebRegistration): void;
-  find(kind: UpstreamKind): AnyUpstreamWebRegistration | undefined;
-  get(kind: UpstreamKind): AnyUpstreamWebRegistration;
-  has(kind: string): boolean;
-  isBuiltin(kind: string): boolean;
-  isDegraded(kind: string): boolean;
-  list(): readonly AnyUpstreamWebRegistration[];
-  kinds(): readonly UpstreamKind[];
-  setPluginOverlay(pluginId: string, registrations: readonly AnyUpstreamWebRegistration[]): boolean;
-  clearPluginOverlay(pluginId: string): boolean;
+  isDegraded(kind: UpstreamKind): boolean;
   setDegradedFallback(registration: AnyUpstreamWebRegistration): boolean;
   clearDegradedFallback(kind: UpstreamKind): boolean;
   clearAllPluginStateForTesting(): boolean;
-  getPluginOwner(kind: string): string | null;
   subscribe(listener: () => void): () => void;
   getVersion(): number;
 }
 
-const store = createLayeredUpstreamStore<AnyUpstreamWebRegistration>({
+const {
+  registry: store,
+  registerBuiltin,
+  getVersion: getStoreVersion,
+  clearPluginOverlaysForTesting,
+  replaceAllBuiltinsForTesting,
+} = createLayeredUpstreamRegistry<AnyUpstreamWebRegistration>({
   entryLabel: 'Upstream web registration',
-  storeLabel: 'upstreamWebRegistry',
+  registryLabel: 'upstreamWebRegistry',
 });
 const degradedFallbacks = new Map<UpstreamKind, AnyUpstreamWebRegistration>();
 const listeners = new Set<() => void>();
@@ -130,10 +128,8 @@ const notifyListeners = (): void => {
   }
 };
 
-store.subscribe(notifyListeners);
-
 const find = (kind: UpstreamKind): AnyUpstreamWebRegistration | undefined =>
-  store.get(kind) ?? degradedFallbacks.get(kind);
+  store.find(kind) ?? degradedFallbacks.get(kind);
 
 const listResolved = (): AnyUpstreamWebRegistration[] => {
   const resolved = [...store.list()];
@@ -145,7 +141,9 @@ const listResolved = (): AnyUpstreamWebRegistration[] => {
 
 export const upstreamWebRegistry: UpstreamWebRegistry = {
   register(registration) {
-    store.registerBuiltin(registration);
+    const previousVersion = getStoreVersion();
+    registerBuiltin(registration);
+    if (getStoreVersion() !== previousVersion) notifyListeners();
   },
   find,
   get(kind) {
@@ -169,10 +167,14 @@ export const upstreamWebRegistry: UpstreamWebRegistry = {
     return listResolved().map(registration => registration.kind);
   },
   setPluginOverlay(pluginId, registrations) {
-    return store.setPluginOverlay(pluginId, registrations);
+    const changed = store.setPluginOverlay(pluginId, registrations);
+    if (changed) notifyListeners();
+    return changed;
   },
   clearPluginOverlay(pluginId) {
-    return store.clearPluginOverlay(pluginId);
+    const changed = store.clearPluginOverlay(pluginId);
+    if (changed) notifyListeners();
+    return changed;
   },
   setDegradedFallback(registration) {
     assertUpstreamKind(registration.kind);
@@ -194,8 +196,8 @@ export const upstreamWebRegistry: UpstreamWebRegistry = {
       degradedFallbacks.clear();
       degradedVersion += 1;
     }
-    const overlaysCleared = store.clearOverlays();
-    if (!overlaysCleared && fallbacksCleared) notifyListeners();
+    const overlaysCleared = clearPluginOverlaysForTesting();
+    if (overlaysCleared || fallbacksCleared) notifyListeners();
     return overlaysCleared || fallbacksCleared;
   },
   getPluginOwner(kind) {
@@ -208,7 +210,7 @@ export const upstreamWebRegistry: UpstreamWebRegistry = {
     };
   },
   getVersion() {
-    return store.getVersion() + degradedVersion;
+    return getStoreVersion() + degradedVersion;
   },
 };
 
@@ -216,26 +218,11 @@ export const registerUpstreamWebRegistrations = (registrations: readonly AnyUpst
   for (const registration of registrations) upstreamWebRegistry.register(registration);
 };
 
-export const snapshotUpstreamWebRegistryForTesting = (): readonly AnyUpstreamWebRegistration[] =>
-  store.snapshotBuiltinsForTesting();
-
 export const replaceUpstreamWebRegistrationsForTesting = (
   registrations: readonly AnyUpstreamWebRegistration[],
-): void => {
-  const previousFallbacks = degradedFallbacks.size > 0 ? [...degradedFallbacks.entries()] : null;
-  if (previousFallbacks !== null) {
-    degradedFallbacks.clear();
-    degradedVersion += 1;
-  }
-  try {
-    store.replaceAllBuiltinsForTesting(registrations);
-  } catch (error) {
-    if (previousFallbacks !== null) {
-      for (const [kind, fallback] of previousFallbacks) {
-        degradedFallbacks.set(kind, fallback);
-      }
-      degradedVersion -= 1;
-    }
-    throw error;
-  }
+): readonly AnyUpstreamWebRegistration[] => {
+  const previous = replaceAllBuiltinsForTesting(registrations);
+  degradedFallbacks.clear();
+  notifyListeners();
+  return previous;
 };

@@ -305,8 +305,17 @@ const WEB_SUPPORT_RESTRICTED_IMPORT_PATTERNS = [
   WEB_SUPPORT_DOMAIN_PATTERN,
 ];
 
+const WEB_PLUGIN_SDK_PATTERN = {
+  group: [
+    '@floway-dev/plugin-sdk',
+    '@floway-dev/plugin-sdk/**',
+  ],
+  message: 'Web packages cannot import tooling packages under tools/*.',
+};
+
 const WEB_TEST_RESTRICTED_IMPORT_PATTERNS = [
   ...BASE_RESTRICTED_IMPORT_PATTERNS,
+  WEB_PLUGIN_SDK_PATTERN,
   WEB_SERVER_RUNTIME_PATTERN,
   WEB_GATEWAY_PATTERN,
   WEB_UPSTREAM_RUNTIME_PATTERN,
@@ -527,8 +536,9 @@ export default defineConfig({
         { target: './gateway/!(app)/**', from: './upstreams', except: ['./core'], message: 'Only gateway/app may import concrete vendor upstream packages; other gateway/* packages must reach upstreams through upstreams/core.' },
         { target: ['./gateway/repo/src/**', './gateway/dial/src/**'], from: './upstreams/core', except: ['./shared'], message: 'gateway/repo and gateway/dial may only import upstreams/core/shared from upstreams/core.' },
         { target: './gateway', from: './upstreams/*/web/**', message: 'gateway/* packages cannot import upstreams/*/web.' },
-        { target: PRODUCTION_CODE_TARGETS, from: ['./tools/repo', './tools/plugin-sdk'], message: 'Production packages cannot import tooling packages under tools/*.' },
-        { target: ['./web', './upstreams/*/web/**'], from: ['./platforms', './libs/test-utils', './tools/plugin-sdk', ...SERVER_RUNTIME_DIRS], message: 'Web packages cannot import server runtime packages.' },
+        { target: PRODUCTION_CODE_TARGETS, from: './tools', message: 'Production packages cannot import tooling packages under tools/*.' },
+        { target: ['./web', './upstreams/*/web/**'], from: './tools/plugin-sdk', message: 'Web packages cannot import tooling packages under tools/*.' },
+        { target: ['./web', './upstreams/*/web/**'], from: ['./platforms', './libs/test-utils', ...SERVER_RUNTIME_DIRS], message: 'Web packages cannot import server runtime packages.' },
         { target: './upstreams/*/web/**', from: './web/app', message: 'upstreams/*/web packages cannot import web/app.' },
         { target: './web', from: ['./libs/*/runtime/**', './upstreams/*/runtime/**', './upstreams/*/control-plane/**', './gateway/*/runtime/**'], message: 'Web packages cannot import runtime or upstream control-plane packages.' },
         { target: './upstreams/*/web/**', from: ['./libs/*/runtime/**', './upstreams/*/runtime/**', './gateway/*/runtime/**'], message: 'upstreams/*/web packages cannot import runtime packages.' },
@@ -1013,6 +1023,18 @@ export default defineConfig({
             message: 'The typed translation boundary owns only Trans and useTranslation.',
           }],
           patterns: WEB_SUPPORT_RESTRICTED_IMPORT_PATTERNS,
+        }],
+      },
+    },
+    {
+      files: ['tools/**/*.ts', 'scripts/**/*.ts'],
+      excludeFiles: ['**/__tests__/**'],
+      rules: {
+        'no-restricted-imports': ['error', {
+          patterns: [
+            ...BASE_RESTRICTED_IMPORT_PATTERNS,
+            TEST_ONLY_IMPORT_RESTRICTION,
+          ],
         }],
       },
     },

@@ -23,6 +23,7 @@ import { createUsageOverviewLoader } from '../components/usage/data';
 import { useTranslation } from '../i18n/translation';
 import {
   ensureUpstreamKindsResolved,
+  localizedUpstreamKindLabel,
   upstreamWebRegistry,
   useCreatableUpstreamRegistrations,
   useUpstreamWebRegistration,
@@ -437,7 +438,7 @@ export default function DashboardProvidersUpstreams({ loaderData }: Route.Compon
                         subText={description || undefined}
                         to={`/dashboard/providers/upstreams/new/${registration.kind}`}
                       >
-                        {t(`upstreamVendors.${registration.kind}.kind.label`, registration.displayName)}
+                        {localizedUpstreamKindLabel(registration.kind, t, registration)}
                       </RouteMenuItem>
                     );
                   })}
@@ -735,58 +736,51 @@ function ModelStatus({
 }) {
   const { t } = useTranslation();
   const locale = useLocale();
-  if (record.pluginUnavailable === true) {
-    const unavailableDetail = t('plugins.degraded.upstreamTooltip');
-    const detail = record.enabled
-      ? unavailableDetail
-      : t('upstreams.cache.disabledDetail', { detail: unavailableDetail });
-    return (
-      <Tooltip content={detail} relationship="description">
-        <span className="winui-focus-rect inline-flex items-center gap-1.5 min-w-0 w-fit max-w-full" tabIndex={0}>
-          {record.enabled
-            ? <DismissCircleRegular className="block flex-none text-[var(--winui-system-fill-critical)]" fontSize={18} aria-label={t('plugins.degraded.upstreamSummary')} />
-            : <ProhibitedRegular className="block flex-none text-fui-fg2" fontSize={18} aria-label={t('upstreams.cache.disabled')} />}
-          <Text
-            size={300}
-            className={record.enabled ? 'text-[var(--winui-system-fill-critical)]' : 'text-fui-fg2'}
-            wrap={false}
-          >
-            {t('plugins.degraded.modelsUnavailable')}
-          </Text>
-        </span>
-      </Tooltip>
-    );
-  }
-  const healthy = count !== null && count > 0 && !record.modelsCache.lastError;
+  const pluginUnavailable = record.pluginUnavailable === true;
+  const healthy = !pluginUnavailable && count !== null && count > 0 && !record.modelsCache.lastError;
   const warningLabel = record.modelsCache.lastError
     ? t('upstreams.cache.failed')
     : record.modelsCache.fetchedAt === null
       ? t('upstreams.cache.empty')
       : t('upstreams.models.unavailable');
-  const cacheDetail = record.modelsCache.lastError
-    ? t('upstreams.cache.failedDetail', {
-        message: modelErrorExcerpt(record.modelsCache.lastError.message, MODEL_ERROR_TOOLTIP_LENGTH),
-        time: dateTime(record.modelsCache.lastError.at, locale),
-      })
-    : record.modelsCache.fetchedAt !== null
-      ? t('upstreams.cache.readyDetail', { time: dateTime(record.modelsCache.fetchedAt, locale) })
-      : t('upstreams.cache.emptyDetail');
+  const statusDetail = pluginUnavailable
+    ? t('plugins.degraded.upstreamTooltip')
+    : record.modelsCache.lastError
+      ? t('upstreams.cache.failedDetail', {
+          message: modelErrorExcerpt(record.modelsCache.lastError.message, MODEL_ERROR_TOOLTIP_LENGTH),
+          time: dateTime(record.modelsCache.lastError.at, locale),
+        })
+      : record.modelsCache.fetchedAt !== null
+        ? t('upstreams.cache.readyDetail', { time: dateTime(record.modelsCache.fetchedAt, locale) })
+        : t('upstreams.cache.emptyDetail');
   // A disabled upstream's cache freshness is a statement about the past, so the
   // tooltip says the upstream is off before it says when it last refreshed.
-  const detail = record.enabled ? cacheDetail : t('upstreams.cache.disabledDetail', { detail: cacheDetail });
+  const detail = record.enabled ? statusDetail : t('upstreams.cache.disabledDetail', { detail: statusDetail });
+
+  const icon = !record.enabled
+    ? <ProhibitedRegular className="block flex-none text-fui-fg2" fontSize={18} aria-label={t('upstreams.cache.disabled')} />
+    : pluginUnavailable
+      ? <DismissCircleRegular className="block flex-none text-[var(--winui-system-fill-critical)]" fontSize={18} aria-label={t('plugins.degraded.upstreamSummary')} />
+      : healthy
+        ? <CheckmarkCircleRegular className="block flex-none text-[var(--winui-system-fill-success)]" fontSize={18} aria-label={t('upstreams.cache.ready')} />
+        : <WarningRegular className="block flex-none text-[var(--winui-system-fill-caution)]" fontSize={18} aria-label={warningLabel} />;
+
+  const label = pluginUnavailable
+    ? t('plugins.degraded.modelsUnavailable')
+    : count === null
+      ? t('upstreams.models.unavailable')
+      : t('upstreams.models.count', { count });
+
+  const labelClassName = pluginUnavailable
+    ? record.enabled ? 'text-[var(--winui-system-fill-critical)]' : 'text-fui-fg2'
+    : 'tabular-nums';
 
   return (
     <Tooltip content={detail} relationship="description">
       <span className="winui-focus-rect inline-flex items-center gap-1.5 min-w-0 w-fit max-w-full" tabIndex={0}>
-        {!record.enabled
-          ? <ProhibitedRegular className="block flex-none text-fui-fg2" fontSize={18} aria-label={t('upstreams.cache.disabled')} />
-          : healthy
-            ? <CheckmarkCircleRegular className="block flex-none text-[var(--winui-system-fill-success)]" fontSize={18} aria-label={t('upstreams.cache.ready')} />
-            : <WarningRegular className="block flex-none text-[var(--winui-system-fill-caution)]" fontSize={18} aria-label={warningLabel} />}
-        <Text size={300} className="tabular-nums" wrap={false}>
-          {count === null
-            ? t('upstreams.models.unavailable')
-            : t('upstreams.models.count', { count })}
+        {icon}
+        <Text size={300} className={labelClassName} wrap={false}>
+          {label}
         </Text>
       </span>
     </Tooltip>

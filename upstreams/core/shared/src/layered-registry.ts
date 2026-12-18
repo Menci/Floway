@@ -1,26 +1,29 @@
 import { assertUpstreamKind, type UpstreamKind } from './record.ts';
 
-export interface LayeredUpstreamStoreLabels {
+export interface LayeredUpstreamRegistryLabels {
   readonly entryLabel: string;
-  readonly storeLabel: string;
+  readonly registryLabel: string;
 }
 
-export interface LayeredUpstreamStore<T extends { readonly kind: UpstreamKind }> {
-  registerBuiltin(registration: T): boolean;
-  get(kind: UpstreamKind): T | undefined;
-  require(kind: UpstreamKind): T;
-  has(kind: string): boolean;
-  isBuiltin(kind: string): boolean;
+export interface LayeredUpstreamRegistry<T extends { readonly kind: UpstreamKind }> {
+  find(kind: UpstreamKind): T | undefined;
+  get(kind: UpstreamKind): T;
+  has(kind: UpstreamKind): boolean;
+  isBuiltin(kind: UpstreamKind): boolean;
   list(): readonly T[];
   kinds(): readonly UpstreamKind[];
   setPluginOverlay(pluginId: string, registrations: readonly T[]): boolean;
   clearPluginOverlay(pluginId: string): boolean;
-  clearOverlays(): boolean;
-  getPluginOwner(kind: string): string | null;
+  getPluginOwner(kind: UpstreamKind): string | null;
+}
+
+export interface LayeredUpstreamRegistryHandle<T extends { readonly kind: UpstreamKind }> {
+  readonly registry: LayeredUpstreamRegistry<T>;
+  registerBuiltin(registration: T): void;
   subscribe(listener: () => void): () => void;
   getVersion(): number;
-  snapshotBuiltinsForTesting(): readonly T[];
-  replaceAllBuiltinsForTesting(next: readonly T[]): readonly T[];
+  clearPluginOverlaysForTesting(): boolean;
+  replaceAllBuiltinsForTesting(registrations: readonly T[]): readonly T[];
 }
 
 interface OverlayEntry<T> {
@@ -41,9 +44,9 @@ const sameOverlay = <T extends { readonly kind: UpstreamKind }>(
   return true;
 };
 
-export const createLayeredUpstreamStore = <T extends { readonly kind: UpstreamKind }>(
-  labels: LayeredUpstreamStoreLabels,
-): LayeredUpstreamStore<T> => {
+export const createLayeredUpstreamRegistry = <T extends { readonly kind: UpstreamKind }>(
+  labels: LayeredUpstreamRegistryLabels,
+): LayeredUpstreamRegistryHandle<T> => {
   const builtins = new Map<UpstreamKind, T>();
   const pluginOverlays = new Map<string, Map<UpstreamKind, T>>();
   const overlayByKind = new Map<UpstreamKind, OverlayEntry<T>>();
@@ -62,7 +65,7 @@ export const createLayeredUpstreamStore = <T extends { readonly kind: UpstreamKi
     const existing = target.get(registration.kind);
     if (existing === registration) return false;
     if (existing !== undefined) {
-      throw new Error(`${labels.entryLabel} "${registration.kind}" is already registered in ${labels.storeLabel}`);
+      throw new Error(`${labels.entryLabel} "${registration.kind}" is already registered in ${labels.registryLabel}`);
     }
     target.set(registration.kind, registration);
     return true;
@@ -81,20 +84,26 @@ export const createLayeredUpstreamStore = <T extends { readonly kind: UpstreamKi
     return resolved;
   };
 
-  const get = (kind: UpstreamKind): T | undefined =>
+  const find = (kind: UpstreamKind): T | undefined =>
     overlayByKind.get(kind)?.registration ?? builtins.get(kind);
 
-  return {
-    registerBuiltin(registration) {
-      if (!insertInto(builtins, registration)) return false;
-      bumpVersion();
-      return true;
-    },
-    get,
-    require(kind) {
-      const registration = get(kind);
+  const clearPluginOverlay = (pluginId: string): boolean => {
+    const previous = pluginOverlays.get(pluginId);
+    if (previous === undefined) return false;
+    for (const kind of previous.keys()) {
+      overlayByKind.delete(kind);
+    }
+    pluginOverlays.delete(pluginId);
+    bumpVersion();
+    return true;
+  };
+
+  const registry: LayeredUpstreamRegistry<T> = {
+    find,
+    get(kind) {
+      const registration = find(kind);
       if (registration === undefined) {
-        throw new Error(`${labels.entryLabel} "${kind}" is not registered in ${labels.storeLabel}`);
+        throw new Error(`${labels.entryLabel} "${kind}" is not registered in ${labels.registryLabel}`);
       }
       return registration;
     },
@@ -111,9 +120,6 @@ export const createLayeredUpstreamStore = <T extends { readonly kind: UpstreamKi
       return listResolved().map(registration => registration.kind);
     },
     setPluginOverlay(pluginId, registrations) {
-      if (pluginId.length === 0) {
-        throw new Error(`Plugin id must be non-empty when setting ${labels.storeLabel} overlay`);
-      }
       const staged = new Map<UpstreamKind, T>();
       for (const registration of registrations) {
         assertUpstreamKind(registration.kind);
@@ -128,16 +134,8 @@ export const createLayeredUpstreamStore = <T extends { readonly kind: UpstreamKi
         }
         staged.set(registration.kind, registration);
       }
+      if (staged.size === 0) return clearPluginOverlay(pluginId);
       const previous = pluginOverlays.get(pluginId);
-      if (staged.size === 0) {
-        if (previous === undefined) return false;
-        for (const kind of previous.keys()) {
-          overlayByKind.delete(kind);
-        }
-        pluginOverlays.delete(pluginId);
-        bumpVersion();
-        return true;
-      }
       if (sameOverlay(previous, staged)) return false;
       if (previous !== undefined) {
         for (const kind of previous.keys()) {
@@ -151,25 +149,17 @@ export const createLayeredUpstreamStore = <T extends { readonly kind: UpstreamKi
       bumpVersion();
       return true;
     },
-    clearPluginOverlay(pluginId) {
-      const previous = pluginOverlays.get(pluginId);
-      if (previous === undefined) return false;
-      for (const kind of previous.keys()) {
-        overlayByKind.delete(kind);
-      }
-      pluginOverlays.delete(pluginId);
-      bumpVersion();
-      return true;
-    },
-    clearOverlays() {
-      if (pluginOverlays.size === 0) return false;
-      pluginOverlays.clear();
-      overlayByKind.clear();
-      bumpVersion();
-      return true;
-    },
+    clearPluginOverlay,
     getPluginOwner(kind) {
       return overlayByKind.get(kind)?.pluginId ?? null;
+    },
+  };
+
+  return {
+    registry,
+    registerBuiltin(registration) {
+      if (!insertInto(builtins, registration)) return;
+      bumpVersion();
     },
     subscribe(listener) {
       listeners.add(listener);
@@ -180,12 +170,16 @@ export const createLayeredUpstreamStore = <T extends { readonly kind: UpstreamKi
     getVersion() {
       return version;
     },
-    snapshotBuiltinsForTesting() {
-      return [...builtins.values()];
+    clearPluginOverlaysForTesting() {
+      if (pluginOverlays.size === 0) return false;
+      pluginOverlays.clear();
+      overlayByKind.clear();
+      bumpVersion();
+      return true;
     },
-    replaceAllBuiltinsForTesting(next) {
+    replaceAllBuiltinsForTesting(registrations) {
       const staged = new Map<UpstreamKind, T>();
-      for (const registration of next) {
+      for (const registration of registrations) {
         insertInto(staged, registration);
       }
       const previous = [...builtins.values()];

@@ -3,8 +3,12 @@ import { access, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import type { PluginServerLoader, ServerPluginModule } from '@floway-dev/gateway-plugins';
-import { instantiatePluginFactory, PLUGIN_ID_PATTERN } from '@floway-dev/gateway-plugins-shared';
+import type { PluginServerLoader } from '@floway-dev/gateway-plugins';
+import {
+  instantiatePluginFactory,
+  PLUGIN_ID_PATTERN,
+  type PluginModule,
+} from '@floway-dev/gateway-plugins-shared';
 
 const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/;
 
@@ -27,14 +31,13 @@ const assertLoaderIdentifiers = (pluginId: string, sha256: string): void => {
   }
 };
 
-// Materializes each plugin version at `<cacheRootDir>/<pluginId>/<sha256>/index.mjs`
-// so upgrading a plugin writes a new content-addressed path and bypasses Node's
-// ESM module cache without query-string workarounds.
+// Content-address each materialized plugin version by sha256 so upgrades
+// resolve to a fresh file URL and bypass Node's ESM module cache.
 export const createNodePluginServerLoader = (cacheRootDir: string): PluginServerLoader => {
   const rootDir = resolve(cacheRootDir);
 
   return {
-    async loadServerModule({ pluginId, sha256, source, hostImport }): Promise<ServerPluginModule> {
+    async loadServerModule({ pluginId, sha256, source, hostImport }): Promise<PluginModule> {
       assertLoaderIdentifiers(pluginId, sha256);
 
       const filePath = resolve(join(rootDir, pluginId, sha256, 'index.mjs'));

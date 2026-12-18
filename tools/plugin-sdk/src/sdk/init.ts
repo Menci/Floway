@@ -7,20 +7,19 @@ import {
   pluginUpstreamContributionSchema,
 } from '@floway-dev/gateway-plugins-shared';
 
-const SDK_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
-const TEMPLATE_DIR = resolve(SDK_ROOT, 'templates/upstream-basic');
+const TEMPLATE_DIR = resolve(fileURLToPath(new URL('../../templates/upstream-basic', import.meta.url)));
 
 const SAFE_VERSION_PATTERN = /^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$/;
 
-const TEMPLATE_MAPPINGS: readonly (readonly [templateRel: string, outputRel: string])[] = [
-  ['.gitignore.tmpl', '.gitignore'],
-  ['package.json.tmpl', 'package.json'],
-  ['tsconfig.json.tmpl', 'tsconfig.json'],
-  ['floway.plugin.ts.tmpl', 'floway.plugin.ts'],
-  ['src/server/index.ts.tmpl', 'src/server/index.ts'],
-  ['src/web/index.tsx.tmpl', 'src/web/index.tsx'],
-  ['src/web/locales/en.ts.tmpl', 'src/web/locales/en.ts'],
-  ['src/web/locales/zh-Hans.ts.tmpl', 'src/web/locales/zh-Hans.ts'],
+const TEMPLATE_FILES: readonly string[] = [
+  '.gitignore',
+  'package.json',
+  'tsconfig.json',
+  'floway.plugin.ts',
+  'src/server/index.ts',
+  'src/web/index.tsx',
+  'src/web/locales/en.ts',
+  'src/web/locales/zh-Hans.ts',
 ];
 
 const compareCodeUnits = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -122,7 +121,6 @@ export const initPluginProject = (
     packageNameJson: JSON.stringify(packageName),
     pascalKind,
     pluginIdTs: toTsStringLiteral(pluginId),
-    pluginName,
     pluginNameTs: toTsStringLiteral(pluginName),
     upstreamKind,
     upstreamKindTs: toTsStringLiteral(upstreamKind),
@@ -132,9 +130,9 @@ export const initPluginProject = (
   };
 
   const outputs: Array<{ readonly relPath: string; readonly content: string }> = [];
-  for (const [templateRel, outputRel] of TEMPLATE_MAPPINGS) {
-    const raw = readFileSync(join(TEMPLATE_DIR, templateRel), 'utf8');
-    outputs.push({ relPath: outputRel, content: renderTemplate(raw, vars) });
+  for (const relPath of TEMPLATE_FILES) {
+    const raw = readFileSync(join(TEMPLATE_DIR, `${relPath}.tmpl`), 'utf8');
+    outputs.push({ relPath, content: renderTemplate(raw, vars) });
   }
 
   if (!options.force) {

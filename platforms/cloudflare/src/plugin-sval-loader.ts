@@ -3,9 +3,11 @@ import Sval from 'sval';
 import type {
   PluginServerLoader,
   PluginServerLoadInput,
-  ServerPluginModule,
 } from '@floway-dev/gateway-plugins';
-import { instantiatePluginFactory } from '@floway-dev/gateway-plugins-shared';
+import {
+  instantiatePluginFactory,
+  type PluginModule,
+} from '@floway-dev/gateway-plugins-shared';
 
 export const evaluateServerModuleExportWithSval = (
   pluginId: string,
@@ -30,7 +32,7 @@ export const evaluateServerModuleExportWithSval = (
 
 export const evaluateServerPluginWithSval = (
   input: Omit<PluginServerLoadInput, 'sha256'>,
-): ServerPluginModule => {
+): PluginModule => {
   const exported = evaluateServerModuleExportWithSval(input.pluginId, input.source);
   return instantiatePluginFactory(
     'server',
@@ -41,7 +43,8 @@ export const evaluateServerPluginWithSval = (
 };
 
 export const createSvalPluginServerLoader = (): PluginServerLoader => ({
-  async loadServerModule({ pluginId, source, hostImport }): Promise<ServerPluginModule> {
+  async loadServerModule({ pluginId, source, hostImport }): Promise<PluginModule> {
     return evaluateServerPluginWithSval({ pluginId, source, hostImport });
   },
+  evictServerModule() {},
 });

@@ -33,7 +33,6 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@floway-dev/test-utils": "workspace:*",
     "@types/node": "^26"
   }
 }

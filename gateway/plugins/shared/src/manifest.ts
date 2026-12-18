@@ -7,10 +7,14 @@ import { z } from 'zod';
 import { pluginArchivePathSchema } from './archive-path.ts';
 
 export const PLUGIN_ARCHIVE_EXTENSION = '.flwplg' as const;
+export const formatPluginArchiveFilename = (pluginId: string, version: string): string => {
+  const safeVersion = version.replace(/[^a-zA-Z0-9._-]+/g, '_');
+  return `${pluginId}-${safeVersion}${PLUGIN_ARCHIVE_EXTENSION}`;
+};
 export const PLUGIN_MANIFEST_SCHEMA_VERSION = 1 as const;
 export const HOST_CONTRACT_EPOCH = 1 as const;
 export const PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
-export const PLUGIN_CONTRIBUTION_ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
+const PLUGIN_CONTRIBUTION_ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
 
 const hasUniqueKeys = <T>(items: readonly T[], keyOf: (item: T) => string): boolean => {
   const seen = new Set<string>();
@@ -27,7 +31,7 @@ export const pluginUpstreamContributionSchema = z.object({
   displayName: z.string().min(1),
 }).strict();
 
-export const pluginContributionsSchema = z.object({
+const pluginContributionsSchema = z.object({
   upstreams: z.array(pluginUpstreamContributionSchema).exactOptional(),
 }).strict().refine(
   contributions => contributions.upstreams === undefined || hasUniqueKeys(contributions.upstreams, upstream => upstream.kind),

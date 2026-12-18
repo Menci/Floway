@@ -12,7 +12,8 @@ SDK, host ABI fingerprint generator, offline archive verifier, scaffolder, and V
 
 - **`src/sdk/`** — plugin SDK core (independent of monorepo layout):
   - `config.ts`: `defineFlowayPlugin` and `floway.plugin.ts` validation composed from `pluginMetadataFields`.
-  - `factory-bundle-plugin.ts`: Vite 8 / Rolldown plugin (`pluginFactoryBundler`) that bundles a plugin side (`server` or `web`) into a self-contained ES2022 factory module (`export default (__flowayImport) => ({ setup });`), externalizes only whitelisted host specifiers, rejects platform builtins (`node:*`, `cloudflare:*`, `bun:*`, `deno:*`, `workerd:*`) and non-whitelisted host packages/subpaths, and audits emitted JS with `scanPluginEntryModule`.
+  - `context.ts`: `UpstreamPluginContext` type extending `PluginBaseContext`.
+  - `factory-bundle-plugin.ts`: Vite 8 / Rolldown plugin (`pluginFactoryBundler`) that bundles a plugin side (`server` or `web`) into a self-contained ES2022 factory module (`export default (__flowayImport) => ({ setup });`), externalizes only whitelisted host specifiers, rejects platform builtins (`node:*`, `cloudflare:*`, `bun:*`, `deno:*`, `workerd:*`) and non-whitelisted host packages/subpaths, and audits emitted JS with `auditEntryModuleSource`.
   - `builder.ts`: `buildPluginArchive` (`floway.plugin.ts` config builder), UnoCSS scoped styling (omitting empty `web/style.css`), base64 SVG inlining, locale JSON compilation, stale `.flwplg` cleanup, and timezone-deterministic `fflate` ZIP packaging.
   - `checker.ts`: `checkPluginArchive` delegating archive unpacking and structural audit to `unpackAndAuditPluginArchive`, evaluating host ABI compatibility, optional server runtime smoke checks, and `./dist/*.flwplg` auto-discovery.
   - `init.ts`: `initPluginProject` scaffolder generating `floway.plugin.ts`, `package.json`, `tsconfig.json`, `.gitignore`, `src/server/index.ts`, `src/web/index.tsx`, and `src/web/locales/{en,zh-Hans}.ts` with safe TypeScript literal escaping.
@@ -54,7 +55,7 @@ import {
   generateHostCompatTable,
   initPluginProject,
   pluginFactoryBundler,
-  runCli,
+  runRepoCli,
   writeHostCompatFile,
   type PluginBaseContext,
   type PluginModule,

@@ -527,7 +527,7 @@ const compileAllowlistRule = {
   meta: {
     type: 'problem' as const,
     docs: {
-      description: 'Restrict compile() to the allowlisted compilation modules and require a non-empty name on every compose() call.',
+      description: 'Restrict compile() to the single-point static compilation module and require a non-empty name on every compose() call.',
     },
     schema: [],
     messages: {

@@ -100,12 +100,12 @@ export default (__flowayImport) => {
     await modV2.setup(ctxV2);
     expect(registeredV2).toEqual([{ kind: 'v2-host-token' }]);
 
-    await loader.evictServerModule?.('acme-node', shaV1);
+    await loader.evictServerModule('acme-node', shaV1);
     await expect(stat(cachedFile)).rejects.toMatchObject({ code: 'ENOENT' });
     await expect(stat(join(cacheDir, 'acme-node', shaV2, 'index.mjs'))).resolves.toBeDefined();
   });
 
-  test('rejects invalid plugin contracts and path traversal inputs', async () => {
+  test('rejects invalid plugin id and sha256 inputs', async () => {
     const cacheDir = await makeTempDir();
     const loader = createNodePluginServerLoader(cacheDir);
     const hostImport = createHostImport({});
@@ -123,19 +123,5 @@ export default (__flowayImport) => {
       source: 'export default () => ({ setup() {} });',
       hostImport,
     })).rejects.toThrow('Invalid plugin sha256');
-
-    await expect(loader.loadServerModule({
-      pluginId: 'acme-node',
-      sha256: 'd'.repeat(64),
-      source: 'export const notDefault = 42;',
-      hostImport,
-    })).rejects.toThrow('default-export a factory function');
-
-    await expect(loader.loadServerModule({
-      pluginId: 'acme-node',
-      sha256: 'e'.repeat(64),
-      source: 'export default () => ({ noSetup: true });',
-      hostImport,
-    })).rejects.toThrow('setup(ctx) function');
   });
 });

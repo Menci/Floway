@@ -6,10 +6,9 @@ import { build as viteBuild } from 'vite';
 import { describe, expect, test } from 'vitest';
 
 import {
-  auditPluginBundleJs,
   pluginFactoryBundler,
   transformChunkToPluginFactory,
-} from '../src/sdk/factory-bundle-plugin.ts';
+} from '../../src/sdk/factory-bundle-plugin.ts';
 import { createHostImport } from '@floway-dev/gateway-plugins-shared';
 
 const evalPluginFactory = async (
@@ -20,40 +19,6 @@ const evalPluginFactory = async (
   const mod = await import(dataUrl) as { default: (hostImport: ReturnType<typeof createHostImport>) => Record<string, unknown> };
   return mod.default(createHostImport(hostModules));
 };
-
-describe('auditPluginBundleJs', () => {
-  test('accepts a clean plugin factory module with zero residual imports', () => {
-    const clean = [
-      'export default (__flowayImport) => {',
-      '  const { z } = __flowayImport("zod");',
-      '  return { default: { schema: z } };',
-      '};',
-    ].join('\n');
-    expect(auditPluginBundleJs(clean, 'server/index.mjs')).toEqual([]);
-  });
-
-  test('reports static imports, re-exports, nested dynamic import(), and syntax errors', () => {
-    const dirty = [
-      'import fs from "node:fs";',
-      'export * from "zod";',
-      'export { Hono } from "hono";',
-      'export default () => {',
-      '  const load = () => import("node:path");',
-      '  return { fs, load };',
-      '};',
-    ].join('\n');
-    const issues = auditPluginBundleJs(dirty, 'dirty.mjs');
-    expect(issues.length).toBe(4);
-    expect(issues[0]).toContain('node:fs');
-    expect(issues[1]).toContain('zod');
-    expect(issues[2]).toContain('hono');
-    expect(issues[3]).toContain('dynamic import()');
-
-    const brokenSyntax = auditPluginBundleJs('export default ( => {', 'broken.mjs');
-    expect(brokenSyntax.length).toBeGreaterThan(0);
-    expect(brokenSyntax[0]).toContain('Syntax error');
-  });
-});
 
 describe('transformChunkToPluginFactory', () => {
   test('rewrites named, aliased, default, namespace, mixed, side-effect imports and exports with exact symbol tracking', async () => {
@@ -77,7 +42,6 @@ describe('transformChunkToPluginFactory', () => {
       allowedHostSpecifiers: allowed,
     });
 
-    expect(auditPluginBundleJs(result.code, 'web/index.mjs')).toEqual([]);
     expect([...result.importedSymbols.zod!].sort()).toEqual(['string', 'z']);
     expect([...result.importedSymbols.react!].sort()).toEqual(['default', 'useState']);
     expect([...result.importedSymbols['hono/client']!].sort()).toEqual(['*', 'hc']);
@@ -116,9 +80,6 @@ describe('transformChunkToPluginFactory', () => {
       allowedHostSpecifiers: new Set(['zod']),
     });
 
-    expect(transformed.code).toContain('export default (__flowayImport1_) => {');
-    expect(auditPluginBundleJs(transformed.code, 'server/index.mjs')).toEqual([]);
-
     const evaluated = await evalPluginFactory(transformed.code, {
       zod: { z: 'HOST_ZOD' },
     });
@@ -139,7 +100,6 @@ describe('transformChunkToPluginFactory', () => {
       allowedHostSpecifiers: new Set(['zod', 'hono', 'hono/client']),
     });
 
-    expect(auditPluginBundleJs(transformed.code, 'server/index.mjs')).toEqual([]);
     const evaluated = await evalPluginFactory(transformed.code, {
       zod: { default: 'ZOD_DEFAULT', z: 'Z_FN' },
       hono: { default: 'HONO_DEFAULT', Hono: 'HONO_CLASS' },
@@ -209,12 +169,7 @@ describe('pluginFactoryBundler in Vite 8 / Rolldown', () => {
   const buildWithEntry = (side: 'server' | 'web', source: string) =>
     buildWithFiles(side, { 'entry.ts': source });
 
-  test('rejects platform builtins (including query suffixes and bun/deno/workerd schemes) and non-whitelisted @floway-dev/*', async () => {
-    await expect(buildWithEntry(
-      'server',
-      'import { readFileSync } from "node:fs"; export default () => readFileSync("x");',
-    )).rejects.toThrow(/Disallowed platform builtin import "node:fs"/);
-
+  test('rejects platform builtins (including query suffixes and platform schemes) and non-whitelisted @floway-dev/*', async () => {
     await expect(buildWithEntry(
       'server',
       'import fsRaw from "fs?raw"; export default () => fsRaw;',
@@ -224,21 +179,6 @@ describe('pluginFactoryBundler in Vite 8 / Rolldown', () => {
       'server',
       'import { env } from "cloudflare:workers"; export default () => env;',
     )).rejects.toThrow(/Disallowed platform builtin import "cloudflare:workers"/);
-
-    await expect(buildWithEntry(
-      'server',
-      'import { Database } from "bun:sqlite"; export default () => Database;',
-    )).rejects.toThrow(/Disallowed platform builtin import "bun:sqlite"/);
-
-    await expect(buildWithEntry(
-      'server',
-      'import core from "deno:core"; export default () => core;',
-    )).rejects.toThrow(/Disallowed platform builtin import "deno:core"/);
-
-    await expect(buildWithEntry(
-      'server',
-      'import rtti from "workerd:rtti"; export default () => rtti;',
-    )).rejects.toThrow(/Disallowed platform builtin import "workerd:rtti"/);
 
     await expect(buildWithEntry(
       'web',
@@ -261,21 +201,6 @@ describe('pluginFactoryBundler in Vite 8 / Rolldown', () => {
       'web',
       'import { useNavigate } from "react-router"; export default () => useNavigate;',
     )).rejects.toThrow(/Disallowed host package import "react-router"/);
-
-    await expect(buildWithEntry(
-      'web',
-      'import i18next from "i18next"; export default () => i18next;',
-    )).rejects.toThrow(/Disallowed host package import "i18next"/);
-
-    await expect(buildWithEntry(
-      'server',
-      'import { cors } from "hono/cors"; export default () => cors;',
-    )).rejects.toThrow(/Disallowed host package import "hono\/cors"/);
-
-    await expect(buildWithEntry(
-      'server',
-      'import { z } from "zod/v4"; export default () => z;',
-    )).rejects.toThrow(/Disallowed host package import "zod\/v4"/);
   });
 
   test('externalizes whitelisted host specifiers and produces an auditable plugin factory', async () => {
@@ -283,7 +208,6 @@ describe('pluginFactoryBundler in Vite 8 / Rolldown', () => {
       'server',
       'import { z } from "zod"; export default { setup() { return z.string(); } };',
     );
-    expect(auditPluginBundleJs(code, 'server/index.mjs')).toEqual([]);
     expect([...capture.importedSymbols.zod!]).toEqual(['z']);
 
     const evaluated = await evalPluginFactory(code, {

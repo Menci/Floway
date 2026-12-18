@@ -15,6 +15,7 @@ import {
   type Checker,
   type IndexInfo,
   type Signature,
+  type Snapshot,
   type Symbol as TsSymbol,
   type Type,
   type TypePredicate,
@@ -25,6 +26,7 @@ import {
   HOST_SERVER_MODULE_SPECIFIERS,
   HOST_WEB_MODULE_SPECIFIERS,
   type HostCompatTable,
+  type PluginSide,
 } from '@floway-dev/gateway-plugins-shared';
 
 const DEFAULT_REPO_ROOT = resolve(fileURLToPath(new URL('../../../..', import.meta.url)));
@@ -76,7 +78,6 @@ const createRepoRootPrefixes = (repoRoot: string): readonly string[] => {
   if (existsSync(repoRoot)) {
     candidates.add(toPosixPath(realpathSync(repoRoot)).replace(/\/+$/, ''));
   }
-  // Longest prefix first so a longer symlink or realpath root matches before any shorter prefix.
   return [...candidates].sort((a, b) => b.length - a.length || compareCodeUnits(a, b));
 };
 
@@ -167,8 +168,7 @@ const formatSignature = (
 ): string => {
   const typeParams = signature.getTypeParameters();
   const formattedTypeParams = typeParams.map(tp => {
-    const name = tp.getSymbol()?.name
-      ?? normalizeTypeWithRoots(checker.typeToString(tp, undefined, VALUE_TYPE_FLAGS), repoRoots);
+    const name = normalizeTypeWithRoots(checker.typeToString(tp, undefined, VALUE_TYPE_FLAGS), repoRoots);
     const constraint = checker.getConstraintOfTypeParameter(tp);
     if (!constraint) return name;
     const constraintStr = normalizeTypeWithRoots(
@@ -195,7 +195,7 @@ const formatSignature = (
     const param = params[i]!;
     const isRest = signature.hasRestParameter && i === params.length - 1;
     const isOptional = !isRest && (param.flags & SymbolFlags.Optional) !== 0;
-    const paramType = checker.getParameterType(signature, i) ?? checker.getTypeOfSymbol(param);
+    const paramType = checker.getParameterType(signature, i);
     const paramTypeStr = paramType
       ? normalizeTypeWithRoots(checker.typeToString(paramType, undefined, VALUE_TYPE_FLAGS), repoRoots)
       : 'unknown';
@@ -304,9 +304,9 @@ const hashSymbolSignature = (
       if (ctorSigs.length > 0) {
         parts.push(`ctor=[${ctorSigs.map(sig => formatSignature(checker, sig, repoRoots)).join(';')}]`);
       }
-      // Inspect only own static exports declared on the class so ambient base
-      // constructor augmentations (e.g. `@types/node`'s `ErrorConstructor`) do
-      // not cause server vs web hash divergence for shared `Error` subclasses.
+      // Inspect only own static exports declared on the class so inherited or
+      // ambient base constructor augmentations do not leak into a class's
+      // static fingerprint or cause server vs web hash divergence.
       const ownStatics = [...effective.getExports().values()].filter(prop => prop.name !== 'prototype');
       if (ownStatics.length > 0) {
         parts.push(`statics=${formatTypeProperties(checker, exportSymbol.name, ownStatics, repoRoots)}`);
@@ -328,7 +328,7 @@ const hashSymbolSignature = (
 };
 
 interface SideProbeSpec {
-  readonly label: string;
+  readonly side: PluginSide;
   readonly baseDir: string;
   readonly specifiers: readonly string[];
 }
@@ -402,9 +402,10 @@ const fingerprintModuleExports = (params: {
     }
   }
 
-  // Namespace (`*`) fingerprint always covers runtime value exports only so
-  // editing a pure TypeScript type never invalidates compiled plugin bundles
-  // and stays consistent between runtime-only and full TS ABI tables.
+  // Namespace (`*`) fingerprint hashes runtime value exports only so
+  // standalone type-only export edits never trigger signature-drift warnings on
+  // compiled plugin bundles and `*` stays identical between runtime-only and
+  // full TS ABI tables.
   const sortedRuntimeEntries = [...runtimeSymbolHashes.entries()].sort(([a], [b]) => compareCodeUnits(a, b));
   const namespaceHash = shortSha256(
     sortedRuntimeEntries.map(([name, hash]) => `${name}=${hash}`).join('\n'),
@@ -412,7 +413,7 @@ const fingerprintModuleExports = (params: {
   symbolHashes.set('*', namespaceHash);
   runtimeSymbolHashes.set('*', namespaceHash);
 
-  if (!hasExplicitDefaultExport && !symbolHashes.has('default') && syntheticDefaultCheck?.()) {
+  if (!hasExplicitDefaultExport && syntheticDefaultCheck?.()) {
     const syntheticDefaultHash = shortSha256(`synthetic-default|${namespaceHash}`);
     symbolHashes.set('default', syntheticDefaultHash);
     runtimeSymbolHashes.set('default', syntheticDefaultHash);
@@ -432,7 +433,7 @@ const mergeSharedSpecifierRecords = (
   specifier: string,
   serverResult: FingerprintedModule,
   webResult: FingerprintedModule,
-): FingerprintedModule => {
+): Readonly<Record<string, string>> => {
   const allKeys = new Set([
     ...Object.keys(serverResult.record),
     ...Object.keys(webResult.record),
@@ -460,10 +461,10 @@ const mergeSharedSpecifierRecords = (
       continue;
     }
 
-    // Pure type-only exports can expand ambient globals differently under
-    // `@types/node` vs `lib.dom.d.ts` (e.g. `hono/client#ClientRequestOptions`
-    // referencing `typeof WebSocket`). Combine both hashes deterministically so
-    // drift on either side still changes the ABI fingerprint.
+    // Pure type-only exports can expand ambient globals differently across
+    // server and web tsconfig environments (for example, differing `lib`/`types`
+    // declarations). Combine both hashes deterministically so drift on either
+    // side still changes the ABI fingerprint.
     merged[key] = shortSha256(`server=${serverHash}|web=${webHash}`);
   }
 
@@ -473,10 +474,57 @@ const mergeSharedSpecifierRecords = (
     );
   }
 
-  return {
-    record: merged,
-    runtimeKeys: serverResult.runtimeKeys,
+  return merged;
+};
+
+const withVirtualTsSnapshot = <T>(
+  cwd: string,
+  virtualFiles: Readonly<Record<string, string>>,
+  openProjects: readonly string[],
+  fn: (snapshot: Snapshot) => T,
+): T => {
+  const overlayFs: FileSystem = {
+    fileExists: fileName => (Object.hasOwn(virtualFiles, fileName) ? true : undefined),
+    readFile: fileName => (Object.hasOwn(virtualFiles, fileName) ? virtualFiles[fileName] : undefined),
   };
+  const api = new API({ cwd, fs: overlayFs });
+  try {
+    const snapshot = api.updateSnapshot({ openProjects: [...openProjects] });
+    try {
+      return fn(snapshot);
+    } finally {
+      snapshot.dispose();
+    }
+  } finally {
+    api.close();
+  }
+};
+
+const resolveNamespaceImportModuleSymbol = (
+  checker: Checker,
+  sourceFile: SourceFile,
+  index: number,
+  specifier: string,
+): TsSymbol => {
+  const stmt = sourceFile.statements[index];
+  if (
+    !stmt
+    || !isImportDeclaration(stmt)
+    || !stmt.importClause?.namedBindings
+    || !isNamespaceImport(stmt.importClause.namedBindings)
+  ) {
+    throw new Error(`Unexpected AST structure for namespace import of "${specifier}"`);
+  }
+
+  const aliasSym = checker.getSymbolAtLocation(stmt.importClause.namedBindings.name);
+  if (!aliasSym) {
+    throw new Error(`Could not resolve symbol for specifier "${specifier}"`);
+  }
+  const moduleSym = checker.getAliasedSymbol(aliasSym);
+  if (checker.isUnknownSymbol(moduleSym)) {
+    throw new Error(`Resolved unknown module symbol for specifier "${specifier}"`);
+  }
+  return moduleSym;
 };
 
 export interface GenerateHostCompatOptions {
@@ -491,17 +539,16 @@ export const generateHostCompatTable = (
   const repoRoots = createRepoRootPrefixes(repoRoot);
   const includeTypeOnly = options.includeTypeOnly ?? false;
 
-  // Probe the full server list under `gateway/app` and the full web list
-  // (including shared specifiers) under `web/app` so web-side resolution
-  // errors or server/web ABI drift are caught immediately.
+  // Probe shared specifiers on both sides so web-side resolution errors and
+  // server/web ABI drift are caught.
   const probes: readonly SideProbeSpec[] = [
     {
-      label: 'server',
+      side: 'server',
       baseDir: resolve(repoRoot, 'gateway/app'),
       specifiers: HOST_SERVER_MODULE_SPECIFIERS,
     },
     {
-      label: 'web',
+      side: 'web',
       baseDir: resolve(repoRoot, 'web/app'),
       specifiers: HOST_WEB_MODULE_SPECIFIERS,
     },
@@ -516,9 +563,9 @@ export const generateHostCompatTable = (
   }> = [];
 
   for (const probe of probes) {
-    const nsProbeName = `__floway_compat_${probe.label}_ns__.ts`;
-    const defProbeName = `__floway_compat_${probe.label}_def__.ts`;
-    const tsconfigName = `__floway_compat_${probe.label}__.tsconfig.json`;
+    const nsProbeName = `__floway_compat_${probe.side}_ns__.ts`;
+    const defProbeName = `__floway_compat_${probe.side}_def__.ts`;
+    const tsconfigName = `__floway_compat_${probe.side}__.tsconfig.json`;
     const nsProbePath = resolve(probe.baseDir, nsProbeName);
     const defProbePath = resolve(probe.baseDir, defProbeName);
     const tsconfigPath = resolve(probe.baseDir, tsconfigName);
@@ -534,36 +581,32 @@ export const generateHostCompatTable = (
     projectConfigs.push({ probe, tsconfigPath, nsProbePath, defProbePath });
   }
 
-  const overlayFs: FileSystem = {
-    fileExists: fileName => (Object.hasOwn(virtualFiles, fileName) ? true : undefined),
-    readFile: fileName => (Object.hasOwn(virtualFiles, fileName) ? virtualFiles[fileName] : undefined),
+  const resultsBySide: Record<PluginSide, Map<string, FingerprintedModule>> = {
+    server: new Map(),
+    web: new Map(),
   };
 
-  const unsortedPackages = new Map<string, FingerprintedModule>();
-  const api = new API({ cwd: repoRoot, fs: overlayFs });
-
-  try {
-    const snapshot = api.updateSnapshot({
-      openProjects: projectConfigs.map(cfg => cfg.tsconfigPath),
-    });
-
-    try {
+  withVirtualTsSnapshot(
+    repoRoot,
+    virtualFiles,
+    projectConfigs.map(cfg => cfg.tsconfigPath),
+    snapshot => {
       for (const { probe, tsconfigPath, nsProbePath, defProbePath } of projectConfigs) {
         const project = snapshot.getProject(tsconfigPath);
         if (!project) {
-          throw new Error(`Failed to open TypeScript project for ${probe.label} host compat probe (${tsconfigPath})`);
+          throw new Error(`Failed to open TypeScript project for ${probe.side} host compat probe (${tsconfigPath})`);
         }
 
         const nsFile = project.program.getSourceFile(nsProbePath);
         const defFile = project.program.getSourceFile(defProbePath);
         if (!nsFile || !defFile) {
-          throw new Error(`Failed to load virtual probe source files for ${probe.label}`);
+          throw new Error(`Failed to load virtual probe source files for ${probe.side}`);
         }
 
         const nsDiagnostics = project.program.getSemanticDiagnostics(nsProbePath);
         if (nsDiagnostics.length > 0) {
           const messages = nsDiagnostics.map(d => d.text).join('\n  - ');
-          throw new Error(`Host compat probe (${probe.label}) failed to resolve whitelisted modules:\n  - ${messages}`);
+          throw new Error(`Host compat probe (${probe.side}) failed to resolve whitelisted modules:\n  - ${messages}`);
         }
 
         const defDiagPositions = new Set<number>();
@@ -575,24 +618,7 @@ export const generateHostCompatTable = (
 
         for (let i = 0; i < probe.specifiers.length; i++) {
           const specifier = probe.specifiers[i]!;
-          const stmt = nsFile.statements[i];
-          if (
-            !stmt
-            || !isImportDeclaration(stmt)
-            || !stmt.importClause?.namedBindings
-            || !isNamespaceImport(stmt.importClause.namedBindings)
-          ) {
-            throw new Error(`Unexpected AST structure for namespace import of "${specifier}"`);
-          }
-
-          const aliasSym = checker.getSymbolAtLocation(stmt.importClause.namedBindings.name);
-          if (!aliasSym) {
-            throw new Error(`Could not resolve symbol for whitelisted host specifier "${specifier}"`);
-          }
-          const moduleSym = checker.getAliasedSymbol(aliasSym);
-          if (checker.isUnknownSymbol(moduleSym)) {
-            throw new Error(`Resolved unknown module symbol for whitelisted host specifier "${specifier}"`);
-          }
+          const moduleSym = resolveNamespaceImportModuleSymbol(checker, nsFile, i, specifier);
 
           const result = fingerprintModuleExports({
             checker,
@@ -602,24 +628,25 @@ export const generateHostCompatTable = (
             syntheticDefaultCheck: () => supportsDefaultImport(checker, defFile, defDiagPositions, i, specifier),
           });
 
-          const existing = unsortedPackages.get(specifier);
-          if (existing !== undefined) {
-            unsortedPackages.set(specifier, mergeSharedSpecifierRecords(specifier, existing, result));
-          } else {
-            unsortedPackages.set(specifier, result);
-          }
+          resultsBySide[probe.side].set(specifier, result);
         }
       }
-    } finally {
-      snapshot.dispose();
-    }
-  } finally {
-    api.close();
-  }
+    },
+  );
 
+  const allSpecifiers = new Set<string>([
+    ...resultsBySide.server.keys(),
+    ...resultsBySide.web.keys(),
+  ]);
   const packages: Record<string, Readonly<Record<string, string>>> = {};
-  for (const specifier of [...unsortedPackages.keys()].sort(compareCodeUnits)) {
-    packages[specifier] = unsortedPackages.get(specifier)!.record;
+  for (const specifier of [...allSpecifiers].sort(compareCodeUnits)) {
+    const serverResult = resultsBySide.server.get(specifier);
+    const webResult = resultsBySide.web.get(specifier);
+    if (serverResult !== undefined && webResult !== undefined) {
+      packages[specifier] = mergeSharedSpecifierRecords(specifier, serverResult, webResult);
+    } else {
+      packages[specifier] = (serverResult ?? webResult)!.record;
+    }
   }
 
   return {
@@ -634,13 +661,14 @@ export const fingerprintModuleSourceForTesting = (
 ): Readonly<Record<string, string>> => {
   const baseDir = resolve(DEFAULT_REPO_ROOT, 'tools/plugin-sdk');
   const repoRoots = createRepoRootPrefixes(DEFAULT_REPO_ROOT);
+  const modSpecifier = './__floway_compat_fixture_mod__.ts';
   const modPath = resolve(baseDir, '__floway_compat_fixture_mod__.ts');
   const probePath = resolve(baseDir, '__floway_compat_fixture_probe__.ts');
   const tsconfigPath = resolve(baseDir, '__floway_compat_fixture__.tsconfig.json');
 
   const virtualFiles: Record<string, string> = {
     [modPath]: moduleSource,
-    [probePath]: 'import * as __ns from "./__floway_compat_fixture_mod__.ts";\nexport { __ns };\n',
+    [probePath]: buildNamespaceProbeSource([modSpecifier]),
     [tsconfigPath]: JSON.stringify({
       compilerOptions: {
         target: 'ESNext',
@@ -655,41 +683,23 @@ export const fingerprintModuleSourceForTesting = (
     }),
   };
 
-  const overlayFs: FileSystem = {
-    fileExists: fileName => (Object.hasOwn(virtualFiles, fileName) ? true : undefined),
-    readFile: fileName => (Object.hasOwn(virtualFiles, fileName) ? virtualFiles[fileName] : undefined),
-  };
-
-  const api = new API({ cwd: baseDir, fs: overlayFs });
-  try {
-    const snapshot = api.updateSnapshot({ openProjects: [tsconfigPath] });
-    try {
-      const project = snapshot.getProject(tsconfigPath);
-      if (!project) throw new Error('Failed to open fixture TypeScript project');
-      const diagnostics = project.program.getSemanticDiagnostics(probePath);
-      if (diagnostics.length > 0) {
-        throw new Error(`Fixture probe diagnostics: ${diagnostics.map(d => d.text).join('; ')}`);
-      }
-      const probeFile = project.program.getSourceFile(probePath);
-      const stmt = probeFile?.statements[0];
-      if (!stmt || !isImportDeclaration(stmt) || !stmt.importClause?.namedBindings || !isNamespaceImport(stmt.importClause.namedBindings)) {
-        throw new Error('Unexpected AST structure in fixture probe');
-      }
-      const aliasSym = project.checker.getSymbolAtLocation(stmt.importClause.namedBindings.name);
-      if (!aliasSym) throw new Error('Could not resolve fixture module symbol');
-      const moduleSym = project.checker.getAliasedSymbol(aliasSym);
-      return fingerprintModuleExports({
-        checker: project.checker,
-        moduleSym,
-        repoRoots,
-        includeTypeOnly: options.includeTypeOnly ?? false,
-      }).record;
-    } finally {
-      snapshot.dispose();
+  return withVirtualTsSnapshot(baseDir, virtualFiles, [tsconfigPath], snapshot => {
+    const project = snapshot.getProject(tsconfigPath);
+    if (!project) throw new Error('Failed to open fixture TypeScript project');
+    const diagnostics = project.program.getSemanticDiagnostics(probePath);
+    if (diagnostics.length > 0) {
+      throw new Error(`Fixture probe diagnostics: ${diagnostics.map(d => d.text).join('; ')}`);
     }
-  } finally {
-    api.close();
-  }
+    const probeFile = project.program.getSourceFile(probePath);
+    if (!probeFile) throw new Error('Failed to load fixture probe source file');
+    const moduleSym = resolveNamespaceImportModuleSymbol(project.checker, probeFile, 0, modSpecifier);
+    return fingerprintModuleExports({
+      checker: project.checker,
+      moduleSym,
+      repoRoots,
+      includeTypeOnly: options.includeTypeOnly ?? false,
+    }).record;
+  });
 };
 
 const formatObjectKey = (key: string): string =>
@@ -776,7 +786,7 @@ export interface WriteHostCompatFileResult {
   readonly symbolCount: number;
 }
 
-const prepareHostCompatOutput = (options: HostCompatFileOptions) => {
+const compareHostCompatFile = (options: HostCompatFileOptions) => {
   const repoRoot = resolve(options.repoRoot ?? DEFAULT_REPO_ROOT);
   const outputPath = resolve(repoRoot, options.outputPath ?? DEFAULT_OUTPUT_REL_PATH);
   const table = generateHostCompatTable({ repoRoot, includeTypeOnly: false });
@@ -790,7 +800,7 @@ const prepareHostCompatOutput = (options: HostCompatFileOptions) => {
 export const checkHostCompatFile = (
   options: HostCompatFileOptions = {},
 ): CheckHostCompatFileResult => {
-  const state = prepareHostCompatOutput(options);
+  const state = compareHostCompatFile(options);
   return {
     outputPath: state.outputPath,
     table: state.table,
@@ -804,7 +814,7 @@ export const checkHostCompatFile = (
 export const writeHostCompatFile = (
   options: HostCompatFileOptions = {},
 ): WriteHostCompatFileResult => {
-  const state = prepareHostCompatOutput(options);
+  const state = compareHostCompatFile(options);
   if (!state.upToDate) {
     writeFileSync(state.outputPath, state.expectedContent, 'utf8');
   }

@@ -10,12 +10,11 @@ export interface PluginActionContext {
   readonly isBusy: (pluginId: string) => boolean;
   readonly setBusy: (pluginId: string, busy: boolean) => void;
   readonly onError: (message: string | null) => void;
-  readonly onStoreError?: (message: string | null) => void;
   readonly t: TFunction;
   readonly toasts: ReturnType<typeof useOutcomeToasts>;
 }
 
-export type UninstallPluginOutcome =
+type UninstallPluginOutcome =
   | { readonly status: 'ok' }
   | { readonly status: 'busy' }
   | { readonly status: 'error'; readonly error: string };
@@ -76,7 +75,7 @@ export const uninstallPlugin = async (
   const refreshed = await reloadPlugins();
   if (refreshed.error !== null) {
     usePluginsDataStore.getState().removePluginLocal(plugin.id);
-    (ctx.onStoreError ?? ctx.onError)(refreshed.error);
+    usePluginsDataStore.getState().setError(refreshed.error);
   }
   ctx.setBusy(plugin.id, false);
   handle.succeed(ctx.t('plugins.toast.uninstall.success', { name: plugin.name }));

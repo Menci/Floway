@@ -653,9 +653,6 @@ importers:
       fflate:
         specifier: ^0.8.4
         version: 0.8.4
-      zod:
-        specifier: ^4.6.7
-        version: 4.6.7
     devDependencies:
       '@floway-dev/test-utils':
         specifier: workspace:*
@@ -1129,9 +1126,6 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
-      '@floway-dev/test-utils':
-        specifier: workspace:*
-        version: link:../../libs/test-utils
       '@types/node':
         specifier: ^26
         version: 26.6.12

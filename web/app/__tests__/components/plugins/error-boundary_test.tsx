@@ -1,14 +1,13 @@
 import { act, cleanup, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { UpstreamRecord } from '../../src/api/types';
-import { PluginErrorBoundary } from '../../src/components/plugins/error-boundary';
-import { ApiPathsSection, UpstreamKindConfigSection } from '../../src/components/upstream-editor/upstream-kind-config';
-import { commitWebPluginClientState, getWebPluginClientState } from '../../src/plugins/client-state';
-import { resetWebPluginsForTesting } from '../../src/plugins/loader';
-import { upstreamContributionDriver } from '../../src/plugins/upstream-driver';
-import '../../src/upstreams';
-import { upstreamRecord } from '../api/upstream-fixture';
+import type { UpstreamRecord } from '../../../src/api/types';
+import { ApiPathsSection, UpstreamKindConfigSection } from '../../../src/components/upstream-editor/upstream-kind-config';
+import { i18n } from '../../../src/i18n';
+import { commitWebPluginClientState, getWebPluginClientState } from '../../../src/plugins/client-state';
+import { resetWebPluginsForTesting } from '../../../src/plugins/loader';
+import { upstreamContributionDriverForTesting } from '../../../src/upstreams';
+import { upstreamRecord } from '../../api/upstream-fixture';
 import type { PluginWebRuntimeEntry } from '@floway-dev/gateway-plugins-shared';
 import type { AnyUpstreamWebRegistration } from '@floway-dev/upstream-web';
 import { renderInApp } from '@floway-dev/web-winui/testing';
@@ -27,12 +26,11 @@ const commitCrashPlugin = (shouldCrash = true, sha256 = 'sha-v1'): void => {
     localeUrls: {},
     diagnostics: [],
   };
-  upstreamContributionDriver.commitPlugin(
-    'crash-plugin',
-    entry,
-    [crashingPluginRegistration(shouldCrash)],
-    { entries: [], englishBundle: null },
+  const session = upstreamContributionDriverForTesting.createSetupSession('crash-plugin', entry);
+  (session.contextMethods.registerUpstream as (registration: AnyUpstreamWebRegistration) => void)(
+    crashingPluginRegistration(shouldCrash),
   );
+  session.commit([]);
 };
 
 const crashingPluginRegistration = (shouldCrash = true): AnyUpstreamWebRegistration => ({
@@ -105,7 +103,7 @@ describe('PluginErrorBoundary', () => {
     );
 
     expect(screen.getByTestId('host-sibling').textContent).toBe('Host dashboard alive');
-    expect(screen.getByText('Plugin UI failed to render')).toBeTruthy();
+    expect(screen.getByText(i18n.t('plugins.errorBoundary.title'))).toBeTruthy();
     expect(screen.getByText('ConfigSection render boom')).toBeTruthy();
     expect(screen.getByText('WEB_RENDER_CRASH')).toBeTruthy();
     expect(screen.getByText(/"baseUrl": "https:\/\/crash\.example"/)).toBeTruthy();
@@ -128,9 +126,9 @@ describe('PluginErrorBoundary', () => {
     );
 
     expect(screen.getByTestId('host-sibling').textContent).toBe('Still healthy');
-    expect(screen.getByText('Plugin UI failed to render')).toBeTruthy();
+    expect(screen.getByText(i18n.t('plugins.errorBoundary.title'))).toBeTruthy();
     expect(screen.getByText('ApiPathsSection render boom')).toBeTruthy();
-    expect(screen.queryByText('Saved configuration')).toBeNull();
+    expect(screen.queryByText(i18n.t('plugins.degraded.configPreview'))).toBeNull();
   });
 
   it('resets a tripped PluginErrorBoundary when the owning plugin sha256 changes on upgrade', () => {
@@ -151,7 +149,7 @@ describe('PluginErrorBoundary', () => {
     const record = crashUpstreamRecord('up_upgrade', { baseUrl: 'https://crash.example' });
 
     renderInApp(<UpstreamKindConfigSection onPatch={() => {}} record={record} />);
-    expect(screen.getByText('Plugin UI failed to render')).toBeTruthy();
+    expect(screen.getByText(i18n.t('plugins.errorBoundary.title'))).toBeTruthy();
 
     act(() => {
       commitCrashPlugin(false, 'sha-v2');
@@ -182,18 +180,7 @@ describe('PluginErrorBoundary', () => {
     renderInApp(<UpstreamKindConfigSection onPatch={() => {}} record={record} />);
 
     expect(screen.queryByTestId('recovered-plugin')).toBeNull();
-    expect(screen.getByText('Plugin for Crash Vendor is unavailable')).toBeTruthy();
+    expect(screen.getByText(i18n.t('plugins.degraded.bannerTitle', { name: 'Crash Vendor' }))).toBeTruthy();
     expect(screen.getByText(/"baseUrl": "https:\/\/unavailable\.example"/)).toBeTruthy();
-  });
-
-  it('renders children normally when no render error is thrown', () => {
-    renderInApp(
-      <PluginErrorBoundary configPreview={{}} pluginId="healthy-plugin">
-        <div data-testid="healthy-child">Healthy plugin form</div>
-      </PluginErrorBoundary>,
-    );
-
-    expect(screen.getByTestId('healthy-child').textContent).toBe('Healthy plugin form');
-    expect(getWebPluginClientState().plugins['healthy-plugin']).toBeUndefined();
   });
 });

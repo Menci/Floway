@@ -4,7 +4,7 @@ import type {
   StoredPluginServerEvaluation,
   StoredPluginServerStatus,
 } from './types.ts';
-import type { SqlDatabase } from '@floway-dev/platform';
+import type { SqlDatabase, SqlResult } from '@floway-dev/platform';
 
 interface PluginRow {
   id: string;
@@ -39,20 +39,12 @@ const toStoredPlugin = (row: PluginRow): StoredPluginRecord => ({
   updatedAt: row.updated_at,
 });
 
-const bindPluginValues = (record: StoredPluginRecord) => [
-  record.id,
-  record.name,
-  record.version,
-  record.sha256,
-  record.archiveKey,
-  record.manifestJson,
-  record.enabled ? 1 : 0,
-  record.serverStatus,
-  record.serverDiagnosticsJson,
-  record.serverCompatFingerprint,
-  record.createdAt,
-  record.updatedAt,
-] as const;
+const requireChanges = (result: SqlResult, label: string): number => {
+  if (result.meta.changes === undefined) {
+    throw new Error(`SQLite driver omitted meta.changes for ${label}`);
+  }
+  return result.meta.changes;
+};
 
 export class SqlPluginsRepo implements PluginsRepo {
   constructor(private readonly db: SqlDatabase) {}
@@ -78,9 +70,22 @@ export class SqlPluginsRepo implements PluginsRepo {
         `INSERT INTO plugins (${PLUGIN_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO NOTHING`,
       )
-      .bind(...bindPluginValues(record))
+      .bind(
+        record.id,
+        record.name,
+        record.version,
+        record.sha256,
+        record.archiveKey,
+        record.manifestJson,
+        record.enabled ? 1 : 0,
+        record.serverStatus,
+        record.serverDiagnosticsJson,
+        record.serverCompatFingerprint,
+        record.createdAt,
+        record.updatedAt,
+      )
       .run();
-    return (result.meta.changes ?? 0) > 0;
+    return requireChanges(result, `plugins.insert(${record.id})`) > 0;
   }
 
   async update(record: StoredPluginRecord): Promise<boolean> {
@@ -113,27 +118,7 @@ export class SqlPluginsRepo implements PluginsRepo {
         record.id,
       )
       .run();
-    return (result.meta.changes ?? 0) > 0;
-  }
-
-  async upsert(record: StoredPluginRecord): Promise<void> {
-    await this.db
-      .prepare(
-        `INSERT INTO plugins (${PLUGIN_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (id) DO UPDATE SET
-           name = excluded.name,
-           version = excluded.version,
-           sha256 = excluded.sha256,
-           archive_key = excluded.archive_key,
-           manifest_json = excluded.manifest_json,
-           enabled = excluded.enabled,
-           server_status = excluded.server_status,
-           server_diagnostics_json = excluded.server_diagnostics_json,
-           server_compat_fingerprint = excluded.server_compat_fingerprint,
-           updated_at = excluded.updated_at`,
-      )
-      .bind(...bindPluginValues(record))
-      .run();
+    return requireChanges(result, `plugins.update(${record.id})`) > 0;
   }
 
   async updateServerEvaluation(
@@ -155,7 +140,7 @@ export class SqlPluginsRepo implements PluginsRepo {
         sha256,
       )
       .run();
-    return (result.meta.changes ?? 0) > 0;
+    return requireChanges(result, `plugins.updateServerEvaluation(${id})`) > 0;
   }
 
   async setEnabled(id: string, enabled: boolean, updatedAt: string): Promise<boolean> {
@@ -163,7 +148,7 @@ export class SqlPluginsRepo implements PluginsRepo {
       .prepare('UPDATE plugins SET enabled = ?, updated_at = ? WHERE id = ?')
       .bind(enabled ? 1 : 0, updatedAt, id)
       .run();
-    return (result.meta.changes ?? 0) > 0;
+    return requireChanges(result, `plugins.setEnabled(${id})`) > 0;
   }
 
   async deleteById(id: string): Promise<boolean> {
@@ -171,6 +156,6 @@ export class SqlPluginsRepo implements PluginsRepo {
       .prepare('DELETE FROM plugins WHERE id = ?')
       .bind(id)
       .run();
-    return (result.meta.changes ?? 0) > 0;
+    return requireChanges(result, `plugins.deleteById(${id})`) > 0;
   }
 }

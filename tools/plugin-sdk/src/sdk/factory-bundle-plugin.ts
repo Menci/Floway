@@ -9,18 +9,17 @@ import {
 } from 'oxc-parser';
 import type { Plugin } from 'vite';
 
-import { scanPluginEntryModule } from '@floway-dev/gateway-plugins/archive';
+import { auditEntryModuleSource } from '@floway-dev/gateway-plugins/archive';
 import {
-  HOST_SERVER_MODULE_SPECIFIER_SET,
   HOST_SERVER_MODULE_SPECIFIERS,
-  HOST_WEB_MODULE_SPECIFIER_SET,
   HOST_WEB_MODULE_SPECIFIERS,
   type PluginSide,
 } from '@floway-dev/gateway-plugins-shared';
 
 const VALID_IDENTIFIER_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
-const FLOWAY_PACKAGE_NAME_PATTERN = /^@floway-dev\/[^/]+/;
 const DISALLOWED_PLATFORM_SCHEMES = ['node:', 'cloudflare:', 'bun:', 'deno:', 'workerd:'] as const;
+const HOST_SERVER_MODULE_SPECIFIER_SET: ReadonlySet<string> = new Set(HOST_SERVER_MODULE_SPECIFIERS);
+const HOST_WEB_MODULE_SPECIFIER_SET: ReadonlySet<string> = new Set(HOST_WEB_MODULE_SPECIFIERS);
 
 // UI singletons shared by the Floway dashboard host: bundling a private copy
 // into a `.flwplg` breaks React context, Fluent theme/portal state, router
@@ -67,15 +66,15 @@ const extractPackageName = (specifier: string): string | null => {
   return slashIndex === -1 ? specifier : specifier.slice(0, slashIndex);
 };
 
-const extractFlowayPackageName = (specifier: string): string | null =>
-  FLOWAY_PACKAGE_NAME_PATTERN.exec(specifier)?.[0] ?? null;
-
 const HOST_SHARED_PACKAGE_NAMES: ReadonlySet<string> = (() => {
   const names = new Set<string>(HOST_SHARED_UI_SINGLETON_PACKAGES);
   for (const specifier of [...HOST_SERVER_MODULE_SPECIFIERS, ...HOST_WEB_MODULE_SPECIFIERS]) {
     if (specifier.startsWith('@floway-dev/')) continue;
     const pkgName = extractPackageName(specifier);
-    if (pkgName !== null) names.add(pkgName);
+    if (pkgName === null) {
+      throw new Error(`Invalid host module specifier "${specifier}"`);
+    }
+    names.add(pkgName);
   }
   return names;
 })();
@@ -139,14 +138,6 @@ const applyEdits = (source: string, edits: readonly TextEdit[]): string => {
 
 const allowedHostSpecifiersForSide = (side: PluginSide): ReadonlySet<string> =>
   side === 'server' ? HOST_SERVER_MODULE_SPECIFIER_SET : HOST_WEB_MODULE_SPECIFIER_SET;
-
-export const auditPluginBundleJs = (source: string, filename: string): readonly string[] => {
-  const scan = scanPluginEntryModule(filename, source);
-  return [
-    ...scan.syntaxErrors.map(msg => `Syntax error in ${filename}: ${msg}`),
-    ...scan.disallowedImports.map(item => item.message),
-  ];
-};
 
 export interface TransformToPluginFactoryOptions {
   readonly filename: string;
@@ -360,10 +351,10 @@ export const transformChunkToPluginFactory = (
   sections.push('};');
 
   const finalCode = `${sections.join('\n')}\n`;
-  const auditErrors = auditPluginBundleJs(finalCode, options.filename);
-  if (auditErrors.length > 0) {
+  const auditDiagnostics = auditEntryModuleSource(options.side, options.filename, finalCode);
+  if (auditDiagnostics.length > 0) {
     throw new Error(
-      `Compiled ${options.side} plugin bundle failed residual-import audit:\n${auditErrors.join('\n')}`,
+      `Compiled ${options.side} plugin bundle failed residual-import audit:\n${auditDiagnostics.map(d => d.message).join('\n')}`,
     );
   }
 
@@ -380,7 +371,7 @@ export interface PluginFactoryBundlerOptions {
   readonly side: PluginSide;
 }
 
-export interface InternalPluginFactoryBundlerOptions extends PluginFactoryBundlerOptions {
+interface InternalPluginFactoryBundlerOptions extends PluginFactoryBundlerOptions {
   readonly allowedBundledFlowayPackages?: ReadonlySet<string>;
 }
 
@@ -427,9 +418,11 @@ export const createPluginFactoryBundler = (
         return { id: source, external: true };
       }
 
-      const flowayPkg = extractFlowayPackageName(bareSource);
-      if (flowayPkg !== null) {
-        if (allowedBundledFlowayPackages.has(bareSource) || allowedBundledFlowayPackages.has(flowayPkg)) {
+      const pkgName = extractPackageName(bareSource);
+      if (pkgName === null) return null;
+
+      if (pkgName.startsWith('@floway-dev/')) {
+        if (allowedBundledFlowayPackages.has(pkgName)) {
           return null;
         }
         throw new Error(
@@ -438,8 +431,7 @@ export const createPluginFactoryBundler = (
         );
       }
 
-      const pkgName = extractPackageName(bareSource);
-      if (pkgName !== null && HOST_SHARED_PACKAGE_NAMES.has(pkgName)) {
+      if (HOST_SHARED_PACKAGE_NAMES.has(pkgName)) {
         throw new Error(
           `Disallowed host package import "${source}" from "${importer ?? '<entry>'}" in ${options.side} plugin bundle. `
           + `"${pkgName}" is provided by the Floway host; import only whitelisted ${options.side} host specifiers `

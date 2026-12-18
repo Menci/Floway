@@ -6,7 +6,6 @@ import { upstreamWebZhHans } from '../src/locales/zh-Hans';
 import {
   registerUpstreamWebRegistrations,
   replaceUpstreamWebRegistrationsForTesting,
-  snapshotUpstreamWebRegistryForTesting,
   type AnyUpstreamWebRegistration,
   type UpstreamWebRegistration,
 } from '../src/registration';
@@ -195,8 +194,7 @@ export const withMockUpstreamWebRegistrations = <T,>(
   registrations: readonly AnyUpstreamWebRegistration[],
   run: () => T,
 ): T => {
-  const previous = snapshotUpstreamWebRegistryForTesting();
-  replaceUpstreamWebRegistrationsForTesting(registrations);
+  const previous = replaceUpstreamWebRegistrationsForTesting(registrations);
   let restored = false;
   const restore = () => {
     if (restored) return;

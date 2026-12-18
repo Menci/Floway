@@ -1,11 +1,22 @@
 import { Code24Regular } from '@fluentui/react-icons';
 
 import { useTranslation } from '../../i18n/translation';
-import { usePluginSharedStyles } from './styles';
 import { SettingsExpander } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 
-const { Text } = fluentComponents;
+const { Text, makeStyles } = fluentComponents;
+
+const useStyles = makeStyles({
+  preScrollbox: {
+    margin: 0,
+    maxHeight: '280px',
+    overflow: 'auto',
+    padding: '12px 16px',
+    whiteSpace: 'pre-wrap',
+    wordBreak: 'break-word',
+    color: 'var(--winui-text-fill-secondary)',
+  },
+});
 
 const formatJsonPreview = (value: unknown): string => {
   try {
@@ -21,7 +32,7 @@ export function PluginConfigPreview({
   value: unknown;
 }) {
   const { t } = useTranslation();
-  const styles = usePluginSharedStyles();
+  const styles = useStyles();
 
   return (
     <SettingsExpander contentFlush header={t('plugins.degraded.configPreview')} icon={<Code24Regular />}>

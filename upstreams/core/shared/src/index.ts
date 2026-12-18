@@ -80,9 +80,10 @@ export {
   type ProxyFallbackEntry,
 } from './proxy-fallback-list.ts';
 export {
-  createLayeredUpstreamStore,
-  type LayeredUpstreamStore,
-  type LayeredUpstreamStoreLabels,
+  createLayeredUpstreamRegistry,
+  type LayeredUpstreamRegistry,
+  type LayeredUpstreamRegistryHandle,
+  type LayeredUpstreamRegistryLabels,
 } from './layered-registry.ts';
 export {
   assertUpstreamKind,

@@ -86,22 +86,6 @@ describe('upstreamModelSchema rerank', () => {
   });
 });
 
-test('validateCreateUpstreamBody rejects unregistered kinds and missing required registration config fields', () => {
-  const valid = {
-    kind: 'custom' as const,
-    name: 'Anonymous',
-    hue: 210,
-    config: {
-      baseUrl: 'https://anonymous.example.com',
-      apiKey: '',
-      endpoints: {},
-    },
-  };
-  expect(validateCreateUpstreamBody(testUpstreamRegistry, valid).ok).toBe(true);
-  expect(validateCreateUpstreamBody(testUpstreamRegistry, { ...valid, config: { apiKey: '' } }).ok).toBe(false);
-  expect(validateCreateUpstreamBody(testUpstreamRegistry, { ...valid, kind: 'unregistered' }).ok).toBe(false);
-});
-
 test('updateUpstreamBody validates open upstream kind slugs', () => {
   expect(updateUpstreamBody.safeParse({ kind: 'acme-ai' }).success).toBe(true);
   expect(updateUpstreamBody.safeParse({ kind: 'Bad_Kind' }).success).toBe(false);

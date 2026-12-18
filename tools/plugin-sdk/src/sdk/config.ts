@@ -2,13 +2,8 @@ import { z } from 'zod';
 
 import {
   pluginMetadataFields,
-  type PluginBaseContext,
   type PluginContributions,
 } from '@floway-dev/gateway-plugins-shared';
-
-export interface UpstreamPluginContext<TRegistration> extends PluginBaseContext {
-  readonly registerUpstream: (registration: TRegistration) => void;
-}
 
 export interface FlowayPluginServerConfig {
   readonly entry: string;

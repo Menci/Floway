@@ -1,6 +1,6 @@
 import { useTranslation } from '../../i18n/translation';
+import { describePluginIssue } from './format';
 import { PluginIssuesExpander } from './issues-expander';
-import { describePluginIssue } from './status';
 import type { PluginRuntimeReport } from '@floway-dev/gateway-plugins-shared';
 import { DialogShell, OutcomeMessageBar } from '@floway-dev/web-ui';
 import { InlineMarkdown } from '@floway-dev/web-ui/markdown';
@@ -19,10 +19,9 @@ const {
 
 export type StagedPluginUpload =
   | { readonly phase: 'validating'; readonly fileName: string }
-  | { readonly phase: 'error'; readonly fileName: string; readonly error: string }
+  | { readonly phase: 'error'; readonly error: string }
   | {
     readonly phase: 'ready';
-    readonly fileName: string;
     readonly bytes: ArrayBuffer;
     readonly report: PluginRuntimeReport;
   };
@@ -42,7 +41,7 @@ export function PluginInstallDialog({
   existingPlugin: PluginRuntimeReport | null;
   onChooseAnother: () => void;
   onClose: () => void;
-  onCommit: () => void;
+  onCommit: (upload: Extract<StagedPluginUpload, { phase: 'ready' }>) => void;
   onDismissCommitError: () => void;
   staged: StagedPluginUpload | null;
 }) {
@@ -80,7 +79,7 @@ export function PluginInstallDialog({
         if (!data.open && !committing) onClose();
       }}
       onSubmit={() => {
-        if (staged?.phase === 'ready' && !committing) onCommit();
+        if (staged?.phase === 'ready' && !committing) onCommit(staged);
       }}
       open={staged !== null}
       title={

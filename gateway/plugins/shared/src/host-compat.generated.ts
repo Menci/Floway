@@ -34,8 +34,7 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       serializeStoredState: 'fd1928e35d',
     },
     '@floway-dev/gateway-runtime': {
-      '*': 'efa48ab28f',
-      adminDirectAuthMiddleware: '636134ea85',
+      '*': '5de5afa3d0',
       apiKeyFromContext: 'f5afa42e5c',
       authMethodFromContext: '0cbe3b5193',
       authenticateDataPlaneRequest: '4dcfff1088',
@@ -527,7 +526,7 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       validateCreateUpstreamBody: 'f904768f27',
     },
     '@floway-dev/upstream-shared': {
-      '*': '8ee633dc98',
+      '*': 'e7f0350978',
       CHAT_ENDPOINT_KEYS: '9d5e12fa76',
       DIRECT_CONNECT_ID: '7e2f9a07fa',
       DIRECT_FALLBACK_IDS: '27e61ca622',
@@ -545,7 +544,7 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       UpstreamGoneError: '46d7dca8b7',
       assertUpstreamKind: '3478e13109',
       chatField: '289667d920',
-      createLayeredUpstreamStore: '027b0fd824',
+      createLayeredUpstreamRegistry: '858ff19255',
       createSnapshotConfigReader: 'e38d80eeea',
       describeOptionValueError: '9f8ab873cb',
       endpointsField: '437342f1aa',

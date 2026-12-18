@@ -13,10 +13,10 @@ import {
   upstreamRegistry,
   upstreamRequiresNetworkForModels,
   UpstreamModelsUnavailableError,
+  type UpstreamCatalogMode,
   type UpstreamKind,
   type UpstreamModel,
   type UpstreamModelConfig,
-  type UpstreamRecord,
 } from '@floway-dev/upstream';
 
 export { upstreamRequiresNetworkForModels };
@@ -193,11 +193,10 @@ export const isModelsRefreshConfigurationError = (error: unknown): error is Inva
   error instanceof InvalidProxyConfigurationError;
 
 const tagModelEntries = (
-  kind: UpstreamRecord['kind'],
+  catalogMode: UpstreamCatalogMode,
   manualModels: readonly UpstreamModelConfig[],
   models: readonly UpstreamModel[],
 ): UpstreamModelEntry[] => {
-  const { catalogMode } = upstreamRegistry.get(kind);
   if (catalogMode === 'local-manual') return models.map(model => ({ source: 'manual', model }));
   if (catalogMode === 'remote') return models.map(model => ({ source: 'auto', model }));
   const manualUpstreamIds = new Set(manualModels.map(model => model.upstreamModelId));
@@ -219,12 +218,10 @@ const runSavedRefresh = async (input: {
   const repo = getRepo();
   const record = await repo.upstreams.getById(input.upstreamId);
   if (record === null || record.version !== input.version) return { kind: 'superseded' };
-  const registration = upstreamRegistry.find(record.kind);
-  if (registration === undefined) {
-    if (input.mode === 'automatic') return { kind: 'not-due' };
-    upstreamRegistry.get(record.kind);
-    return { kind: 'not-due' };
-  }
+  const registration = input.mode === 'automatic'
+    ? upstreamRegistry.find(record.kind)
+    : upstreamRegistry.get(record.kind);
+  if (registration === undefined) return { kind: 'not-due' };
 
   const requiresNetwork = upstreamRequiresNetworkForModels(record);
   const now = Date.now();
@@ -268,7 +265,7 @@ const runSavedRefresh = async (input: {
     throw error;
   }
 
-  const entries = tagModelEntries(record.kind, manualModels, models);
+  const entries = tagModelEntries(registration.catalogMode, manualModels, models);
   const publishedVersion = await repo.upstreams.publishModelsRefresh({
     id: record.id,
     version: input.version,

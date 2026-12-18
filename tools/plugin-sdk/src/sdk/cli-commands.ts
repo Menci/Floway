@@ -1,23 +1,32 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
+import { parseArgs } from 'node:util';
 
 import type { BuildPluginResult } from './builder.ts';
 
 const SDK_PACKAGE_JSON_URL = new URL('../../package.json', import.meta.url);
+const CLI_TITLE = 'Floway Plugin SDK CLI';
+const CLI_BIN_NAME = 'floway-plugin';
 
 export interface CliStreams {
   readonly stdout: (line: string) => void;
   readonly stderr: (line: string) => void;
 }
 
-export interface CliOptionSpec {
-  readonly type: 'string' | 'boolean';
-  readonly short?: string;
-  readonly default?: string | boolean;
-  readonly argLabel?: string;
-  readonly description: string;
-}
+export type CliOptionSpec =
+  | {
+    readonly type: 'string';
+    readonly short?: string;
+    readonly default?: string;
+    readonly argLabel: string;
+    readonly description: string;
+  }
+  | {
+    readonly type: 'boolean';
+    readonly short?: string;
+    readonly default?: boolean;
+    readonly description: string;
+  };
 
 export interface CliCommandContext {
   readonly values: Readonly<Record<string, string | boolean | undefined>>;
@@ -38,11 +47,6 @@ export interface CliCommandSpec {
   readonly run: (ctx: CliCommandContext) => Promise<number> | number;
 }
 
-export interface CliRunnerMeta {
-  readonly title: string;
-  readonly binName: string;
-}
-
 const DEFAULT_STREAMS: CliStreams = {
   stdout: line => process.stdout.write(`${line}\n`),
   stderr: line => process.stderr.write(`${line}\n`),
@@ -55,21 +59,18 @@ const readSdkVersion = (): string => {
 
 const formatOptionFlag = (name: string, spec: CliOptionSpec): string => {
   const shortPrefix = spec.short !== undefined ? `-${spec.short}, ` : '';
-  const argSuffix = spec.type === 'string' ? ` <${spec.argLabel ?? 'value'}>` : '';
+  const argSuffix = spec.type === 'string' ? ` <${spec.argLabel}>` : '';
   return `${shortPrefix}--${name}${argSuffix}`;
 };
 
-const formatTopLevelUsage = (
-  commands: readonly CliCommandSpec[],
-  meta: CliRunnerMeta,
-): string => {
+const formatTopLevelUsage = (commands: readonly CliCommandSpec[]): string => {
   const lines: string[] = [
-    meta.title,
+    CLI_TITLE,
     '',
     'Usage:',
-    `  ${meta.binName} <command> [options]`,
-    `  ${meta.binName} help [command]`,
-    `  ${meta.binName} --version`,
+    `  ${CLI_BIN_NAME} <command> [options]`,
+    `  ${CLI_BIN_NAME} help [command]`,
+    `  ${CLI_BIN_NAME} --version`,
     '',
     'Commands:',
   ];
@@ -79,16 +80,16 @@ const formatTopLevelUsage = (
     lines.push(`  ${cmd.name.padEnd(padWidth)}${cmd.summary}`);
   }
   lines.push('');
-  lines.push(`Run "${meta.binName} <command> --help" for command-specific options.`);
+  lines.push(`Run "${CLI_BIN_NAME} <command> --help" for command-specific options.`);
   return lines.join('\n');
 };
 
-const formatCommandHelp = (command: CliCommandSpec, meta: CliRunnerMeta): string => {
+const formatCommandHelp = (command: CliCommandSpec): string => {
   const lines: string[] = [
     command.summary,
     '',
     'Usage:',
-    `  ${meta.binName} ${command.usage}`,
+    `  ${CLI_BIN_NAME} ${command.usage}`,
     '',
     'Options:',
   ];
@@ -121,13 +122,21 @@ const hasHelpFlagBeforeSeparator = (args: readonly string[]): boolean => {
   return false;
 };
 
+interface ScalarParseArgsOptionDescriptor {
+  readonly type: 'string' | 'boolean';
+  readonly multiple: false;
+  readonly short?: string;
+  readonly default?: string | boolean;
+}
+
 const toParseArgsOptions = (
   options: Readonly<Record<string, CliOptionSpec>>,
-): ParseArgsOptionsConfig => {
-  const config: ParseArgsOptionsConfig = {};
+): Record<string, ScalarParseArgsOptionDescriptor> => {
+  const config: Record<string, ScalarParseArgsOptionDescriptor> = {};
   for (const [name, spec] of Object.entries(options)) {
     config[name] = {
       type: spec.type,
+      multiple: false,
       ...(spec.short !== undefined ? { short: spec.short } : {}),
       ...(spec.default !== undefined ? { default: spec.default } : {}),
     };
@@ -137,24 +146,8 @@ const toParseArgsOptions = (
 
 const isOptionProvided = (
   value: string | boolean | undefined,
-  spec: CliOptionSpec | undefined,
-): boolean => {
-  if (spec === undefined) return false;
-  if (spec.type === 'boolean') return value === true;
-  return value !== undefined;
-};
-
-const extractScalarOptionValues = (
-  rawValues: Readonly<Record<string, string | boolean | readonly (string | boolean)[] | undefined>>,
-): Record<string, string | boolean | undefined> => {
-  const result: Record<string, string | boolean | undefined> = {};
-  for (const [key, value] of Object.entries(rawValues)) {
-    if (typeof value === 'string' || typeof value === 'boolean' || value === undefined) {
-      result[key] = value;
-    }
-  }
-  return result;
-};
+  spec: CliOptionSpec,
+): boolean => (spec.type === 'boolean' ? value === true : value !== undefined);
 
 export const formatBuildSummary = (built: BuildPluginResult): string =>
   `Built ${built.manifest.id}@${built.manifest.version} -> ${built.archivePath} `
@@ -240,9 +233,7 @@ export const checkCommand: CliCommandSpec = {
   name: 'check',
   summary: 'Validate a compiled .flwplg archive against the host ABI table',
   usage: 'check [file.flwplg]',
-  minPositionals: 0,
   maxPositionals: 1,
-  positionalLabel: '[file.flwplg]',
   options: {},
   notes: [
     'When [file.flwplg] is omitted, auto-discovers a single .flwplg archive in ./dist.',
@@ -282,14 +273,13 @@ export const SDK_CLI_COMMANDS: readonly CliCommandSpec[] = [
 export const runCliWithCommands = async (
   argv: readonly string[],
   commands: readonly CliCommandSpec[],
-  meta: CliRunnerMeta,
   streams: CliStreams = DEFAULT_STREAMS,
 ): Promise<number> => {
   const commandByName = new Map(commands.map(cmd => [cmd.name, cmd]));
   const [commandName, ...rest] = argv;
 
   if (!commandName || commandName === '--help' || commandName === '-h') {
-    streams.stdout(formatTopLevelUsage(commands, meta));
+    streams.stdout(formatTopLevelUsage(commands));
     return 0;
   }
 
@@ -298,13 +288,13 @@ export const runCliWithCommands = async (
       streams.stderr(`Unexpected extra argument(s): ${rest.join(', ')}`);
       return 1;
     }
-    streams.stdout(`${meta.binName} ${readSdkVersion()}`);
+    streams.stdout(`${CLI_BIN_NAME} ${readSdkVersion()}`);
     return 0;
   }
 
   if (commandName === 'help') {
     if (rest.length === 0) {
-      streams.stdout(formatTopLevelUsage(commands, meta));
+      streams.stdout(formatTopLevelUsage(commands));
       return 0;
     }
     if (rest.length > 1) {
@@ -313,21 +303,21 @@ export const runCliWithCommands = async (
     }
     const target = commandByName.get(rest[0]!);
     if (!target) {
-      streams.stderr(`Unknown command "${rest[0]!}".\n\n${formatTopLevelUsage(commands, meta)}`);
+      streams.stderr(`Unknown command "${rest[0]!}".\n\n${formatTopLevelUsage(commands)}`);
       return 1;
     }
-    streams.stdout(formatCommandHelp(target, meta));
+    streams.stdout(formatCommandHelp(target));
     return 0;
   }
 
   const command = commandByName.get(commandName);
   if (!command) {
-    streams.stderr(`Unknown command "${commandName}".\n\n${formatTopLevelUsage(commands, meta)}`);
+    streams.stderr(`Unknown command "${commandName}".\n\n${formatTopLevelUsage(commands)}`);
     return 1;
   }
 
   if (hasHelpFlagBeforeSeparator(rest)) {
-    streams.stdout(formatCommandHelp(command, meta));
+    streams.stdout(formatCommandHelp(command));
     return 0;
   }
 
@@ -344,32 +334,30 @@ export const runCliWithCommands = async (
 
     if (parsed.positionals.length < minPositionals) {
       const label = command.positionalLabel !== undefined ? ` ${command.positionalLabel}` : '';
-      streams.stderr(`Missing required argument${label}: ${meta.binName} ${command.usage}`);
+      streams.stderr(`Missing required argument${label}: ${CLI_BIN_NAME} ${command.usage}`);
       return 1;
     }
 
     if (parsed.positionals.length > maxPositionals) {
       const extras = parsed.positionals.slice(maxPositionals);
-      streams.stderr(`Unexpected extra argument(s): ${extras.join(', ')}\nUsage: ${meta.binName} ${command.usage}`);
+      streams.stderr(`Unexpected extra argument(s): ${extras.join(', ')}\nUsage: ${CLI_BIN_NAME} ${command.usage}`);
       return 1;
     }
 
-    const values = extractScalarOptionValues(parsed.values);
-
     for (const [flagA, flagB] of command.mutuallyExclusive ?? []) {
       if (
-        isOptionProvided(values[flagA], command.options[flagA])
-        && isOptionProvided(values[flagB], command.options[flagB])
+        isOptionProvided(parsed.values[flagA], command.options[flagA]!)
+        && isOptionProvided(parsed.values[flagB], command.options[flagB]!)
       ) {
         streams.stderr(
-          `Options --${flagA} and --${flagB} cannot be used together.\nUsage: ${meta.binName} ${command.usage}`,
+          `Options --${flagA} and --${flagB} cannot be used together.\nUsage: ${CLI_BIN_NAME} ${command.usage}`,
         );
         return 1;
       }
     }
 
     return await command.run({
-      values,
+      values: parsed.values,
       positionals: parsed.positionals,
       streams,
     });
@@ -383,9 +371,4 @@ export const runSdkCli = async (
   argv: readonly string[],
   streams: CliStreams = DEFAULT_STREAMS,
 ): Promise<number> =>
-  await runCliWithCommands(
-    argv,
-    SDK_CLI_COMMANDS,
-    { title: 'Floway Plugin SDK CLI', binName: 'floway-plugin' },
-    streams,
-  );
+  await runCliWithCommands(argv, SDK_CLI_COMMANDS, streams);

@@ -1,10 +1,8 @@
-import { authFetch } from '../api/auth-fetch';
+import { api, authFetch, callApi } from '../api/client';
 import { i18n } from '../i18n';
 import {
-  areDiagnosticsEqual,
   commitWebPluginClientState,
   getWebPluginClientState,
-  mergePluginDiagnostics,
   recordWebPluginClientDiagnostic,
   resetWebPluginClientStateForTesting,
   type WebPluginClientEntryState,
@@ -12,45 +10,49 @@ import {
 } from './client-state';
 import type {
   StagedPluginLocaleEntry,
-  StagedPluginLocales,
   WebPluginContributionDriver,
+  WebPluginContributionSetupSession,
 } from './contribution-driver';
 import {
-  createHostImport,
+  arePluginDiagnosticsEqual,
   instantiatePluginFactory,
+  mergePluginDiagnostics,
   type HostImportFn,
   type PluginBaseContext,
   type PluginDiagnosticItem,
   type PluginServerStatus,
   type PluginWebRuntimeEntry,
-  type PluginWebRuntimeResponse,
 } from '@floway-dev/gateway-plugins-shared';
-import { errorMessage, errorMessageFromPayload, isAbortError } from '@floway-dev/web-lib';
 
 type WebPluginEvaluator = (source: string) => Promise<Record<string, unknown>>;
 type LoadableWebRuntimeEntry = PluginWebRuntimeEntry & { readonly entryUrl: string };
 
-interface TrackedPluginRecord {
-  readonly generation: number;
-  readonly abortController: AbortController;
-  readonly sha256: string;
-  readonly status: WebPluginClientStatus;
-  readonly serverStatus: PluginServerStatus;
-  readonly entryUrl: string | null;
-  readonly styleUrls: readonly string[];
-  readonly localeUrls: Readonly<Record<string, string>>;
-  readonly englishLocaleData: Readonly<Record<string, unknown>> | null;
-  readonly loadedLocales: Set<string>;
-  readonly pendingLocales: Map<string, Promise<void>>;
-  readonly diagnostics: readonly PluginDiagnosticItem[];
-}
+type TrackedPluginRecord =
+  | {
+    readonly status: 'loaded';
+    readonly abortController: AbortController;
+    readonly sha256: string;
+    readonly entryUrl: string;
+    readonly styleUrls: readonly string[];
+    readonly localeUrls: Readonly<Record<string, string>>;
+    readonly englishLocaleData: Readonly<Record<string, unknown>> | null;
+    readonly loadedLocales: Set<string>;
+    readonly pendingLocales: Map<string, Promise<void>>;
+  }
+  | {
+    readonly status: 'incompatible';
+    readonly sha256: string;
+    readonly serverStatus: PluginServerStatus;
+    readonly diagnostics: readonly PluginDiagnosticItem[];
+  }
+  | { readonly status: 'failed' };
 
 const PLUGIN_STYLE_ATTR = 'data-floway-plugin';
 
-const contributionDrivers: WebPluginContributionDriver<any>[] = [];
+const contributionDrivers: WebPluginContributionDriver[] = [];
 
 export const registerWebPluginContributionDriver = (
-  driver: WebPluginContributionDriver<any>,
+  driver: WebPluginContributionDriver,
 ): void => {
   if (contributionDrivers.some(existing => existing.type === driver.type)) return;
   contributionDrivers.push(driver);
@@ -68,14 +70,13 @@ const defaultEvaluateWebPluginModule: WebPluginEvaluator = async source => {
 let activeEvaluator: WebPluginEvaluator = defaultEvaluateWebPluginModule;
 let hostImportPromise: Promise<HostImportFn> | null = null;
 const trackedPlugins = new Map<string, TrackedPluginRecord>();
-let generationCounter = 0;
 let languageListenerAttached = false;
 let inFlightSync: Promise<void> | null = null;
 let queuedSync: Promise<void> | null = null;
 
 const getHostImport = (): Promise<HostImportFn> => {
   hostImportPromise ??= import('./host-modules')
-    .then(({ HOST_WEB_MODULES }) => createHostImport(HOST_WEB_MODULES))
+    .then(({ HOST_WEB_IMPORT }) => HOST_WEB_IMPORT)
     .catch((error: unknown) => {
       hostImportPromise = null;
       throw error;
@@ -102,7 +103,8 @@ const mountPluginStyles = (pluginId: string, stylesheets: readonly string[]): vo
 };
 
 const clearPluginRuntime = (pluginId: string): void => {
-  trackedPlugins.get(pluginId)?.abortController.abort();
+  const tracked = trackedPlugins.get(pluginId);
+  if (tracked?.status === 'loaded') tracked.abortController.abort();
   removePluginStyles(pluginId);
   for (const driver of contributionDrivers) {
     driver.clearPlugin(pluginId);
@@ -130,7 +132,8 @@ const fetchStagedLocales = async (
   activeLanguage: string,
   signal: AbortSignal,
 ): Promise<{
-  readonly staged: StagedPluginLocales;
+  readonly entries: readonly StagedPluginLocaleEntry[];
+  readonly englishBundle: Readonly<Record<string, unknown>> | null;
   readonly loadedLanguages: Set<string>;
 }> => {
   const englishUrl = localeUrls.en;
@@ -160,7 +163,8 @@ const fetchStagedLocales = async (
   }
 
   return {
-    staged: { entries, englishBundle },
+    entries,
+    englishBundle,
     loadedLanguages,
   };
 };
@@ -173,7 +177,7 @@ const ensureTrackedPluginLocale = (pluginId: string, language: string): Promise<
   const existingPending = tracked.pendingLocales.get(language);
   if (existingPending !== undefined) return existingPending;
 
-  const { generation, abortController } = tracked;
+  const { abortController } = tracked;
   const url = tracked.localeUrls[language];
 
   if (url === undefined) {
@@ -189,7 +193,7 @@ const ensureTrackedPluginLocale = (pluginId: string, language: string): Promise<
   const task = (async () => {
     try {
       const data = await fetchLocaleData(url, language, abortController.signal);
-      if (abortController.signal.aborted || trackedPlugins.get(pluginId)?.generation !== generation) {
+      if (abortController.signal.aborted) {
         return;
       }
       for (const driver of contributionDrivers) {
@@ -197,11 +201,7 @@ const ensureTrackedPluginLocale = (pluginId: string, language: string): Promise<
       }
       tracked.loadedLocales.add(language);
     } catch (error) {
-      if (
-        isAbortError(error)
-        || abortController.signal.aborted
-        || trackedPlugins.get(pluginId)?.generation !== generation
-      ) {
+      if (abortController.signal.aborted) {
         return;
       }
       const normalized = error instanceof Error ? error : new Error(String(error));
@@ -282,22 +282,16 @@ const fetchEntrySource = async (entryUrl: string, signal: AbortSignal): Promise<
 const loadSingleWebPlugin = async (
   entry: LoadableWebRuntimeEntry,
 ): Promise<WebPluginClientEntryState> => {
-  trackedPlugins.get(entry.id)?.abortController.abort();
+  const previous = trackedPlugins.get(entry.id);
+  if (previous?.status === 'loaded') previous.abortController.abort();
 
-  const generation = ++generationCounter;
   const abortController = new AbortController();
-  const hasLocaleUrls = Object.keys(entry.localeUrls).length > 0;
   let stage: 'load' | 'setup' = 'load';
 
   try {
     const [stylesheets, localeResult, source, hostImport] = await Promise.all([
       fetchStylesheets(entry.styleUrls, abortController.signal),
-      hasLocaleUrls
-        ? fetchStagedLocales(entry.localeUrls, i18n.language, abortController.signal)
-        : Promise.resolve({
-            staged: { entries: [], englishBundle: null } satisfies StagedPluginLocales,
-            loadedLanguages: new Set<string>(),
-          }),
+      fetchStagedLocales(entry.localeUrls, i18n.language, abortController.signal),
       fetchEntrySource(entry.entryUrl, abortController.signal),
       getHostImport(),
     ]);
@@ -311,35 +305,30 @@ const loadSingleWebPlugin = async (
     );
 
     stage = 'setup';
-    const stagedByDriver = new Map<WebPluginContributionDriver<any>, unknown>();
-    const ctx: Record<string, unknown> = { pluginId: entry.id };
+    const sessions: WebPluginContributionSetupSession[] = [];
+    const ctx: PluginBaseContext & Record<string, unknown> = { pluginId: entry.id };
     for (const driver of contributionDrivers) {
-      const { contextMethods, staged } = driver.createSetupContext(entry.id, entry);
-      Object.assign(ctx, contextMethods);
-      stagedByDriver.set(driver, staged);
+      const session = driver.createSetupSession(entry.id, entry);
+      Object.assign(ctx, session.contextMethods);
+      sessions.push(session);
     }
-    await pluginModule.setup(ctx as unknown as PluginBaseContext);
+    await pluginModule.setup(ctx);
 
-    // Commit contribution overlays before mounting stylesheets so a rejected
-    // registration never leaves orphan <style> elements in document.head.
-    for (const driver of contributionDrivers) {
-      driver.commitPlugin(entry.id, entry, stagedByDriver.get(driver), localeResult.staged);
+    for (const session of sessions) {
+      session.commit(localeResult.entries);
     }
     mountPluginStyles(entry.id, stylesheets);
 
     trackedPlugins.set(entry.id, {
-      generation,
+      status: 'loaded',
       abortController,
       sha256: entry.sha256,
-      status: 'loaded',
-      serverStatus: entry.serverStatus,
       entryUrl: entry.entryUrl,
       styleUrls: [...entry.styleUrls],
       localeUrls: { ...entry.localeUrls },
-      englishLocaleData: localeResult.staged.englishBundle,
+      englishLocaleData: localeResult.englishBundle,
       loadedLocales: localeResult.loadedLanguages,
       pendingLocales: new Map(),
-      diagnostics: entry.diagnostics,
     });
 
     return {
@@ -366,20 +355,7 @@ const loadSingleWebPlugin = async (
       driver.markDegraded(entry.id, entry, combinedDiagnostics);
     }
 
-    trackedPlugins.set(entry.id, {
-      generation: ++generationCounter,
-      abortController: new AbortController(),
-      sha256: entry.sha256,
-      status: 'failed',
-      serverStatus: entry.serverStatus,
-      entryUrl: entry.entryUrl,
-      styleUrls: [...entry.styleUrls],
-      localeUrls: { ...entry.localeUrls },
-      englishLocaleData: null,
-      loadedLocales: new Set(),
-      pendingLocales: new Map(),
-      diagnostics: combinedDiagnostics,
-    });
+    trackedPlugins.set(entry.id, { status: 'failed' });
 
     return {
       pluginId: entry.id,
@@ -400,49 +376,22 @@ const isSameClientEntry = (
   && left.sha256 === right.sha256
   && left.status === right.status
   && left.serverStatus === right.serverStatus
-  && areDiagnosticsEqual(left.diagnostics, right.diagnostics);
-
-const readHttpErrorMessage = async (response: Response): Promise<string> => {
-  let message = `HTTP ${response.status}`;
-  try {
-    const extracted = errorMessageFromPayload(await response.json());
-    if (extracted !== null && extracted.length > 0) message = extracted;
-  } catch {
-    // Non-JSON error body; keep HTTP status summary.
-  }
-  return message;
-};
+  && arePluginDiagnosticsEqual(left.diagnostics, right.diagnostics);
 
 const runSyncWebPlugins = async (): Promise<void> => {
   ensureLanguageListener();
 
-  let response: Response;
-  try {
-    response = await authFetch('/api/plugins/web-runtime');
-  } catch (error) {
-    commitWebPluginClientState({ syncError: errorMessage(error) });
+  const result = await callApi(() => api.api.plugins['web-runtime'].$get());
+  if (result.error) {
+    commitWebPluginClientState({
+      syncError: result.error.message || (result.error.status > 0 ? `HTTP ${result.error.status}` : ''),
+    });
     return;
   }
 
-  if (!response.ok) {
-    commitWebPluginClientState({ syncError: await readHttpErrorMessage(response) });
-    return;
-  }
-
-  let payload: PluginWebRuntimeResponse;
-  try {
-    const parsed: unknown = await response.json();
-    if (
-      parsed === null
-      || typeof parsed !== 'object'
-      || !Array.isArray((parsed as { plugins?: unknown }).plugins)
-    ) {
-      commitWebPluginClientState({ syncError: 'Invalid /api/plugins/web-runtime response payload' });
-      return;
-    }
-    payload = parsed as PluginWebRuntimeResponse;
-  } catch (error) {
-    commitWebPluginClientState({ syncError: errorMessage(error) });
+  const payload = result.data;
+  if (!Array.isArray(payload?.plugins)) {
+    commitWebPluginClientState({ syncError: 'Invalid /api/plugins/web-runtime response payload' });
     return;
   }
 
@@ -454,13 +403,13 @@ const runSyncWebPlugins = async (): Promise<void> => {
     if (nextIds.has(pluginId)) continue;
     clearPluginRuntime(pluginId);
     trackedPlugins.delete(pluginId);
-    if (Object.hasOwn(previousClientPlugins, pluginId)) pluginsChanged = true;
   }
 
   // Also clear any orphaned client-state entries (e.g. recorded before sync).
   for (const pluginId of Object.keys(previousClientPlugins)) {
     if (!nextIds.has(pluginId)) {
       pluginsChanged = true;
+      break;
     }
   }
 
@@ -473,7 +422,7 @@ const runSyncWebPlugins = async (): Promise<void> => {
         previous?.status === 'incompatible'
         && previous.sha256 === entry.sha256
         && previous.serverStatus === entry.serverStatus
-        && areDiagnosticsEqual(previous.diagnostics, entry.diagnostics);
+        && arePluginDiagnosticsEqual(previous.diagnostics, entry.diagnostics);
 
       if (!unchangedIncompatible) {
         clearPluginRuntime(entry.id);
@@ -481,23 +430,11 @@ const runSyncWebPlugins = async (): Promise<void> => {
           driver.markDegraded(entry.id, entry, entry.diagnostics);
         }
         trackedPlugins.set(entry.id, {
-          generation: ++generationCounter,
-          abortController: new AbortController(),
-          sha256: entry.sha256,
           status: 'incompatible',
+          sha256: entry.sha256,
           serverStatus: entry.serverStatus,
-          entryUrl: null,
-          styleUrls: [],
-          localeUrls: {},
-          englishLocaleData: null,
-          loadedLocales: new Set(),
-          pendingLocales: new Map(),
           diagnostics: entry.diagnostics,
         });
-      } else {
-        for (const driver of contributionDrivers) {
-          driver.syncMetadata(entry.id, entry);
-        }
       }
 
       const clientEntry: WebPluginClientEntryState = {
@@ -515,25 +452,15 @@ const runSyncWebPlugins = async (): Promise<void> => {
     }
 
     if (!needsRuntimeLoad(entry)) {
-      const existingTracked = trackedPlugins.get(entry.id)!;
-      for (const driver of contributionDrivers) {
-        driver.syncMetadata(entry.id, entry);
-      }
       await ensureTrackedPluginLocale(entry.id, i18n.language);
 
       const latestClientEntry = getWebPluginClientState().plugins[entry.id];
       const mergedDiagnostics = mergePluginDiagnostics(
         entry.diagnostics,
-        latestClientEntry?.diagnostics ?? [],
+        latestClientEntry.diagnostics,
       );
       const preservedStatus: WebPluginClientStatus =
-        latestClientEntry?.status === 'failed' ? 'failed' : existingTracked.status;
-
-      trackedPlugins.set(entry.id, {
-        ...existingTracked,
-        serverStatus: entry.serverStatus,
-        diagnostics: mergedDiagnostics,
-      });
+        latestClientEntry.status === 'failed' ? 'failed' : 'loaded';
 
       const clientEntry: WebPluginClientEntryState = {
         pluginId: entry.id,
@@ -603,7 +530,9 @@ export const ensureContributionsResolved = async (
   ids: readonly string[],
 ): Promise<void> => {
   const driver = contributionDrivers.find(candidate => candidate.type === driverType);
-  if (driver === undefined) return;
+  if (driver === undefined) {
+    throw new Error(`Web plugin contribution driver "${driverType}" is not registered.`);
+  }
 
   const missing = driver.findMissingIds(ids);
   if (missing.length === 0) return;
@@ -621,7 +550,7 @@ export const setWebPluginEvaluatorForTesting = (evaluator: WebPluginEvaluator): 
 
 export const resetWebPluginsForTesting = (): void => {
   for (const [pluginId, tracked] of trackedPlugins) {
-    tracked.abortController.abort();
+    if (tracked.status === 'loaded') tracked.abortController.abort();
     removePluginStyles(pluginId);
   }
   trackedPlugins.clear();

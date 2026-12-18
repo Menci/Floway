@@ -8,7 +8,6 @@ export {
   initGatewayRuntimeBindingsResolver,
 } from './bindings.ts';
 export {
-  adminDirectAuthMiddleware,
   apiKeyFromContext,
   authenticateDataPlaneRequest,
   type AuthedContext,

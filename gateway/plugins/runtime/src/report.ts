@@ -2,19 +2,19 @@ import {
   computePluginOverallStatus,
   computeServerCompatFingerprint,
   evaluateHostCompatSide,
+  mergePluginDiagnostics,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
   pluginManifestSchema,
   readUnsupportedManifestSchemaVersion,
   type HostCompatTable,
   type PluginDiagnosticItem,
   type PluginManifest,
-  type PluginOverallStatus,
   type PluginRuntimeReport,
   type PluginServerStatus,
   type PluginUsageRef,
   type PluginWebStatus,
 } from '@floway-dev/gateway-plugins-shared';
-import type { StoredPluginRecord, StoredPluginServerEvaluation } from '@floway-dev/gateway-repo';
+import type { StoredPluginRecord } from '@floway-dev/gateway-repo';
 
 export interface ReportMetadata {
   readonly id: string;
@@ -86,7 +86,7 @@ const isDiagnosticItem = (value: unknown): value is PluginDiagnosticItem => {
     && typeof item.message === 'string';
 };
 
-export const parsePersistedServerDiagnostics = (json: string | null): readonly PluginDiagnosticItem[] => {
+const parsePersistedDiagnostics = (json: string | null): readonly PluginDiagnosticItem[] => {
   if (json === null) return [];
   try {
     const parsed: unknown = JSON.parse(json);
@@ -97,45 +97,21 @@ export const parsePersistedServerDiagnostics = (json: string | null): readonly P
   }
 };
 
-// Tier 2 archive-level static audit failures (e.g. DISALLOWED_IMPORT, syntax
-// error, top-level await, invalid locale JSON) persist `serverStatus = 'incompatible'`
-// with a `null` host-compat fingerprint so they stay incompatible across restarts
-// regardless of host contract changes.
+// Archive-level unpack/audit failures persist `serverStatus = 'incompatible'`
+// with a `null` host-compat fingerprint so they stay incompatible across
+// restarts regardless of host contract changes.
 export const isArchiveLevelIncompatible = (record: StoredPluginRecord): boolean =>
   record.serverStatus === 'incompatible' && record.serverCompatFingerprint === null;
-
-const diagnosticKey = (item: PluginDiagnosticItem): string =>
-  `${item.side}\0${item.severity}\0${item.code}\0${item.packageName ?? ''}\0${item.symbolName ?? ''}\0${item.message}\0${item.detail ?? ''}`;
-
-const mergeDiagnostics = (
-  primary: readonly PluginDiagnosticItem[],
-  secondary: readonly PluginDiagnosticItem[],
-): readonly PluginDiagnosticItem[] => {
-  if (secondary.length === 0) return primary;
-  if (primary.length === 0) return secondary;
-  const seen = new Set(primary.map(diagnosticKey));
-  const merged = [...primary];
-  for (const item of secondary) {
-    const key = diagnosticKey(item);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    merged.push(item);
-  }
-  return merged;
-};
 
 export const evaluateWebStatus = (
   enabled: boolean,
   manifest: PluginManifest,
   hostCompatTable: HostCompatTable,
-  persistedArchiveDiagnostics: readonly PluginDiagnosticItem[] = [],
 ): { readonly status: PluginWebStatus; readonly diagnostics: readonly PluginDiagnosticItem[] } => {
   if (manifest.web === undefined) {
     return { status: 'not-provided', diagnostics: [] };
   }
-  const compatDiagnostics = evaluateHostCompatSide('web', manifest.hostCompat, hostCompatTable);
-  const webArchiveDiagnostics = persistedArchiveDiagnostics.filter(item => item.side === 'web');
-  const diagnostics = mergeDiagnostics(compatDiagnostics, webArchiveDiagnostics);
+  const diagnostics = evaluateHostCompatSide('web', manifest.hostCompat, hostCompatTable);
   if (!enabled) {
     return { status: 'disabled', diagnostics };
   }
@@ -148,47 +124,36 @@ export const evaluateWebStatus = (
   return { status: 'compatible', diagnostics };
 };
 
-export const reconcileStoredServerStatus = (
+const reconcileStoredServerStatus = (
   record: StoredPluginRecord,
   manifest: PluginManifest,
   hostCompatTable: HostCompatTable,
-): { readonly serverStatus: PluginServerStatus; readonly diagnostics: readonly PluginDiagnosticItem[] } => {
+): { readonly status: PluginServerStatus; readonly diagnostics: readonly PluginDiagnosticItem[] } => {
   if (manifest.server === undefined) {
-    return { serverStatus: 'not-provided', diagnostics: [] };
+    return { status: 'not-provided', diagnostics: [] };
   }
 
   const liveStaticDiags = evaluateHostCompatSide('server', manifest.hostCompat, hostCompatTable);
-  const archiveIncompatible = isArchiveLevelIncompatible(record);
-  const persistedServerDiags = parsePersistedServerDiagnostics(record.serverDiagnosticsJson)
-    .filter(item => item.side === 'server');
 
   if (!record.enabled) {
-    return {
-      serverStatus: 'disabled',
-      diagnostics: archiveIncompatible ? mergeDiagnostics(liveStaticDiags, persistedServerDiags) : liveStaticDiags,
-    };
+    return { status: 'disabled', diagnostics: liveStaticDiags };
   }
 
   if (liveStaticDiags.some(item => item.severity === 'error')) {
-    return { serverStatus: 'incompatible', diagnostics: liveStaticDiags };
-  }
-
-  if (archiveIncompatible) {
-    return {
-      serverStatus: 'incompatible',
-      diagnostics: mergeDiagnostics(liveStaticDiags, persistedServerDiags),
-    };
+    return { status: 'incompatible', diagnostics: liveStaticDiags };
   }
 
   const currentFingerprint = computeServerCompatFingerprint(manifest.hostCompat, hostCompatTable);
   if (record.serverStatus !== null && record.serverCompatFingerprint === currentFingerprint) {
+    const persistedServerDiags = parsePersistedDiagnostics(record.serverDiagnosticsJson)
+      .filter(item => item.side === 'server');
     return {
-      serverStatus: record.serverStatus,
-      diagnostics: mergeDiagnostics(liveStaticDiags, persistedServerDiags),
+      status: record.serverStatus,
+      diagnostics: mergePluginDiagnostics(liveStaticDiags, persistedServerDiags),
     };
   }
 
-  return { serverStatus: 'standby', diagnostics: liveStaticDiags };
+  return { status: 'standby', diagnostics: liveStaticDiags };
 };
 
 export const buildReport = (
@@ -197,16 +162,14 @@ export const buildReport = (
     readonly manifest: PluginManifest | null;
     readonly serverStatus: PluginServerStatus;
     readonly webStatus: PluginWebStatus;
-    readonly status?: PluginOverallStatus;
     readonly hasPartialErrors?: boolean;
-    readonly inUse?: readonly PluginUsageRef[];
-    readonly diagnostics?: readonly PluginDiagnosticItem[];
+    readonly inUse: readonly PluginUsageRef[];
+    readonly diagnostics: readonly PluginDiagnosticItem[];
   },
 ): PluginRuntimeReport => {
-  const diagnostics = fields.diagnostics ?? [];
   const hasPartialErrors = fields.hasPartialErrors
     ?? ((fields.serverStatus === 'active' || fields.serverStatus === 'standby')
-      && diagnostics.some(item => item.side === 'server' && item.severity === 'error'));
+      && fields.diagnostics.some(item => item.side === 'server' && item.severity === 'error'));
   return {
     id: meta.id,
     name: meta.name,
@@ -218,15 +181,57 @@ export const buildReport = (
     manifest: fields.manifest,
     serverStatus: fields.serverStatus,
     webStatus: fields.webStatus,
-    status: fields.status ?? computePluginOverallStatus(
+    status: computePluginOverallStatus(
       meta.enabled,
       fields.serverStatus,
       fields.webStatus,
       hasPartialErrors,
     ),
-    inUse: fields.inUse ?? [],
-    diagnostics,
+    inUse: fields.inUse,
+    diagnostics: fields.diagnostics,
   };
+};
+
+export const buildArchiveIncompatibleReport = (
+  meta: ReportMetadata,
+  manifest: PluginManifest | null,
+  diagnostics: readonly PluginDiagnosticItem[],
+  inUse: readonly PluginUsageRef[],
+): PluginRuntimeReport => {
+  const serverStatus: PluginServerStatus = manifest !== null && manifest.server === undefined
+    ? 'not-provided'
+    : (meta.enabled ? 'incompatible' : 'disabled');
+  const webStatus: PluginWebStatus = manifest?.web !== undefined
+    ? (meta.enabled ? 'incompatible' : 'disabled')
+    : 'not-provided';
+  return buildReport(meta, {
+    manifest,
+    serverStatus,
+    webStatus,
+    inUse,
+    diagnostics,
+  });
+};
+
+export const buildLoadFailureReport = (
+  meta: ReportMetadata,
+  manifest: PluginManifest | null,
+  diagnostics: readonly PluginDiagnosticItem[],
+  inUse: readonly PluginUsageRef[],
+): PluginRuntimeReport => {
+  const serverStatus: PluginServerStatus = manifest !== null && manifest.server === undefined
+    ? 'not-provided'
+    : 'failed';
+  const webStatus: PluginWebStatus = manifest?.web === undefined
+    ? 'not-provided'
+    : 'incompatible';
+  return buildReport(meta, {
+    manifest,
+    serverStatus,
+    webStatus,
+    inUse,
+    diagnostics,
+  });
 };
 
 export const buildStoredReport = (
@@ -237,44 +242,21 @@ export const buildStoredReport = (
   const parsed = parseStoredManifest(record.manifestJson);
   const { manifest } = parsed;
   if (manifest === null) {
-    const persisted = parsePersistedServerDiagnostics(record.serverDiagnosticsJson);
+    const persisted = parsePersistedDiagnostics(record.serverDiagnosticsJson);
     const diagnostics = persisted.length > 0 ? persisted : parsed.diagnostics;
-    return buildReport(record, {
-      manifest: null,
-      serverStatus: record.enabled ? 'incompatible' : 'disabled',
-      webStatus: 'not-provided',
-      inUse,
-      diagnostics,
-    });
+    return buildArchiveIncompatibleReport(record, null, diagnostics, inUse);
   }
 
   if (isArchiveLevelIncompatible(record)) {
-    const persisted = parsePersistedServerDiagnostics(record.serverDiagnosticsJson);
+    const persisted = parsePersistedDiagnostics(record.serverDiagnosticsJson);
     const liveWebDiags = manifest.web !== undefined
       ? evaluateHostCompatSide('web', manifest.hostCompat, hostCompatTable)
       : [];
     const liveServerDiags = manifest.server !== undefined
       ? evaluateHostCompatSide('server', manifest.hostCompat, hostCompatTable)
       : [];
-    const diagnostics = mergeDiagnostics([...liveWebDiags, ...liveServerDiags], persisted);
-    if (!record.enabled) {
-      return buildReport(record, {
-        manifest,
-        serverStatus: manifest.server !== undefined ? 'disabled' : 'not-provided',
-        webStatus: manifest.web !== undefined ? 'disabled' : 'not-provided',
-        status: 'disabled',
-        inUse,
-        diagnostics,
-      });
-    }
-    return buildReport(record, {
-      manifest,
-      serverStatus: manifest.server !== undefined ? 'incompatible' : 'not-provided',
-      webStatus: manifest.web !== undefined ? 'incompatible' : 'not-provided',
-      status: 'incompatible',
-      inUse,
-      diagnostics,
-    });
+    const diagnostics = mergePluginDiagnostics([...liveWebDiags, ...liveServerDiags], persisted);
+    return buildArchiveIncompatibleReport(record, manifest, diagnostics, inUse);
   }
 
   const webEval = evaluateWebStatus(record.enabled, manifest, hostCompatTable);
@@ -282,17 +264,9 @@ export const buildStoredReport = (
 
   return buildReport(record, {
     manifest,
-    serverStatus: serverEval.serverStatus,
+    serverStatus: serverEval.status,
     webStatus: webEval.status,
     inUse,
     diagnostics: [...webEval.diagnostics, ...serverEval.diagnostics],
   });
 };
-
-export const sameStoredServerEvaluation = (
-  left: StoredPluginServerEvaluation,
-  right: StoredPluginServerEvaluation,
-): boolean =>
-  left.serverStatus === right.serverStatus
-  && left.serverDiagnosticsJson === right.serverDiagnosticsJson
-  && left.serverCompatFingerprint === right.serverCompatFingerprint;
