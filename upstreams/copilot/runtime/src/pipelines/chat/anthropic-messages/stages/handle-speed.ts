@@ -2,10 +2,9 @@ import { copilotModelSupportsFastVariant } from '../../../../model-selection.ts'
 import { rawModelsForEndpoint } from '../../../../models.ts';
 import type { TextValue } from '@floway-dev/json-shared';
 import {
-  createStream,
   defineStep,
-  ok,
   required,
+  transformStream,
   type Err,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
@@ -66,31 +65,19 @@ export const copilotAnthropicMessagesHandleSpeedStage = defineStep({
     if (!stampFast || !res.response.ok) return res;
 
     const { head, body } = res.response.value;
-    const stamped = createStream(scope, producer => (async function* () {
-      const reader = producer.open(body);
-      try {
-        for await (const item of reader) {
-          if (!item.ok) {
-            yield item;
-            return;
-          }
-          const event = item.value;
-          if (event.type === 'message_start') {
-            yield ok({
+    const stamped = transformStream(scope, body, (event, ctrl) => {
+      ctrl.emit(
+        event.type === 'message_start'
+          ? {
               ...event,
               message: {
                 ...event.message,
                 usage: { ...event.message.usage, speed: 'fast' as const },
               },
-            });
-          } else {
-            yield item;
-          }
-        }
-      } finally {
-        reader.discard();
-      }
-    })(), { moveResources: [body] });
+            }
+          : event,
+      );
+    });
 
     return {
       ...res,

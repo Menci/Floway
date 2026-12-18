@@ -4,6 +4,7 @@ export {
   resolveEffectiveOptions,
 } from '@floway-dev/upstream-shared';
 export type {
+  PresetOrStringOptionValue,
   UpstreamOptionDefaults,
   UpstreamOptionOverrides,
   UpstreamOptionValues,

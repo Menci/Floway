@@ -23,6 +23,7 @@ const EMPTY_OPTION_DEFAULTS: UpstreamOptionDefaults = {
   openaiResponsesImageGeneration: 'native',
   openaiResponsesNullUnresolvedFunctionCallNamespace: false,
   openaiResponsesStandaloneToolOutput: 'native',
+  openaiResponsesPersistentEffort: { preset: 'off' },
   openaiResponsesStore: 'preserve',
   openaiResponsesWebSearch: 'native',
   streamItemSerialization: 'auto',

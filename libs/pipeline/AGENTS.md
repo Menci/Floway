@@ -39,7 +39,8 @@ strictly on top of `src/core/`:
 - `secret.ts` — opaque `Secret<T>` wrapper and explicit `unwrapSecret`.
 - `headers.ts` — immutable `HttpHeaders` entry-list helpers integrated with `Secret<string>`.
 - `stream.ts` — lazy single-channel `Stream<T, E>` (`createStream`,
-  `CreateStreamOptions`, `isStream`) built purely on `core/resource.ts`,
+  `CreateStreamOptions`, `isStream`, `transformStream`,
+  `StreamTransformController`) built purely on `core/resource.ts`,
   internal `createScopedResource` (`core/runtime/host.ts`), `core/scope.ts`,
   and `result.ts`.
 - `log.ts` — `Secret`-redacting `redactLogSink` and `defaultLogSink` layered
@@ -58,7 +59,7 @@ strictly on top of `src/core/`:
   `scope.detach(...)`.
 - **Package-private resource creation**: `createScopedResource` is an internal
   Layer 1 -> Layer 2 SPI; external callers construct `Resource<T>` handles
-  solely through `createStream(scope, factory, options?)`, keeping custody
+  solely through `createStream` and `transformStream`, keeping custody
   uniform.
 - **Creation-time custody transfer (`moveResources` / `moveCalls`)**: Moving
   unopened `Resource<T>` handles or active child calls (`scope.next`,
@@ -91,7 +92,8 @@ strictly on top of `src/core/`:
   `waitUntil` and `onBackgroundError`.
 - **Stream-closure memory hygiene**: The kernel clears `req` before `await`ing
   stage execution; streaming stages complete this contract by extracting only
-  the scalar values needed during streaming before invoking `createStream`.
+  the scalar values needed during streaming before invoking `createStream` or
+  `transformStream`.
 
 ## Rules
 

@@ -50,6 +50,7 @@ export const STUB_UPSTREAM_OPTIONS: UpstreamOptionValues = {
   openaiResponsesImageGeneration: 'native',
   openaiResponsesNullUnresolvedFunctionCallNamespace: false,
   openaiResponsesStandaloneToolOutput: 'native',
+  openaiResponsesPersistentEffort: { preset: 'off' },
   openaiResponsesStore: 'preserve',
   openaiResponsesWebSearch: 'native',
   streamItemSerialization: 'auto',

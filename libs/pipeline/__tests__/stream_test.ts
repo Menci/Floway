@@ -15,6 +15,7 @@ import {
   isStream,
   ok,
   required,
+  transformStream,
 } from '../src/index.ts';
 import type { Result, Stream, StreamReader } from '../src/index.ts';
 
@@ -1055,5 +1056,298 @@ describe('Floway Stream and StreamReader semantics', () => {
     r4.discard();
     host4.close();
     await Promise.all(bg4);
+  });
+});
+
+describe('transformStream', () => {
+  it('transforms, drops, multi-emits, and preserves passthrough Ok item identity', async () => {
+    const space = defineSpace<Record<never, never>, { readonly stream: Stream<string, never> }>();
+    const unchangedItem = ok('keep');
+
+    const pipeline = compile(compose({
+      name: 'transform-basic',
+      spaces: [space],
+      request: {},
+      response: { stream: required },
+      stages: [
+        defineStep({
+          name: 'transform',
+          response: {
+            needs: { stream: required<Stream<string, never>>() },
+            provides: { stream: required<Stream<string, never>>() },
+          },
+          execute: async (req, scope) => {
+            const res = await scope.next(req);
+            const transformed = transformStream(scope, res.stream, (value, ctrl) => {
+              if (value === 'drop') return;
+              if (value === 'split') {
+                ctrl.emit('part-1');
+                ctrl.emit('part-2');
+                return;
+              }
+              ctrl.emit(value === 'keep' ? value : value.toUpperCase());
+            });
+            return { ...res, stream: transformed };
+          },
+        }),
+        defineTerminal({
+          name: 'source',
+          response: { stream: required<Stream<string, never>>() },
+          execute: async (_req, scope) => ({
+            stream: createStream(scope, async function* () {
+              yield unchangedItem;
+              yield ok('drop');
+              yield ok('split');
+              yield ok('loud');
+            }),
+          }),
+        }),
+      ],
+    }));
+
+    const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
+    const call = host.run(pipeline, {}, {});
+    const res = await call;
+    const observed: Array<Result<string, never>> = [];
+    for await (const item of host.open(res.stream)) {
+      observed.push(item);
+    }
+    host.cancel(call);
+    host.close();
+
+    expect(observed[0]).toBe(unchangedItem);
+    expect(observed).toEqual([ok('keep'), ok('part-1'), ok('part-2'), ok('LOUD')]);
+
+    // Contextual typing supports changing TIn -> TOut and widening EIn -> EIn | EOut.
+    const hostTyped = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
+    const numbers = createStream(hostTyped, async function* () {
+      yield ok('hi');
+      yield ok('world');
+    });
+    const lengths: Stream<number, 'too-long'> = transformStream(hostTyped, numbers, (value, ctrl) => {
+      if (value.length > 4) {
+        ctrl.fail('too-long');
+        return;
+      }
+      ctrl.emit(value.length);
+    });
+    const typedObserved: Array<Result<number, 'too-long'>> = [];
+    for await (const item of hostTyped.open(lengths)) {
+      typedObserved.push(item);
+    }
+    hostTyped.close();
+    expect(typedObserved).toEqual([ok(2), err('too-long')]);
+  });
+
+  it('aborts with terminal Err via fail(), delivers preceding emits, stops upstream reads, and discards source reader', async () => {
+    const space = defineSpace<Record<never, never>, { readonly stream: Stream<string, string> }>();
+    const trace: string[] = [];
+
+    const pipeline = compile(compose({
+      name: 'transform-fail',
+      spaces: [space],
+      request: {},
+      response: { stream: required },
+      stages: [
+        defineStep({
+          name: 'downstream-stops-on-err',
+          response: {
+            needs: { stream: required<Stream<string, string>>() },
+            provides: { stream: required<Stream<string, string>>() },
+          },
+          execute: async (req, scope) => {
+            const res = await scope.next(req);
+            const wrapped = createStream(scope, async function* (producer) {
+              const reader = producer.open(res.stream);
+              for await (const item of reader) {
+                if (!item.ok) {
+                  yield ok(`ERR:${item.error}`);
+                  return;
+                }
+                yield item;
+              }
+            }, { moveResources: [res.stream] });
+            return { ...res, stream: wrapped };
+          },
+        }),
+        defineStep({
+          name: 'guard',
+          response: {
+            needs: { stream: required<Stream<string, string>>() },
+            provides: { stream: required<Stream<string, string>>() },
+          },
+          execute: async (req, scope) => {
+            const res = await scope.next(req);
+            const guarded = transformStream(scope, res.stream, (value, ctrl) => {
+              if (value === 'bad') {
+                ctrl.emit('before-fail');
+                ctrl.fail('overflow');
+                return;
+              }
+              ctrl.emit(value);
+            });
+            return { ...res, stream: guarded };
+          },
+        }),
+        defineTerminal({
+          name: 'source',
+          response: { stream: required<Stream<string, string>>() },
+          execute: async (_req, scope) => ({
+            stream: createStream(scope, async function* () {
+              try {
+                yield ok('good');
+                yield ok('bad');
+                trace.push('source-yielded-tail');
+                yield ok('after-bad');
+              } finally {
+                trace.push('source-finally');
+              }
+            }),
+          }),
+        }),
+      ],
+    }));
+
+    const bg: Promise<unknown>[] = [];
+    const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); } });
+    const call = host.run(pipeline, {}, {});
+    const res = await call;
+    const output: string[] = [];
+    for await (const item of host.open(res.stream)) {
+      if (item.ok) output.push(item.value);
+    }
+    host.cancel(call);
+    host.close();
+    const settled = await Promise.allSettled(bg);
+
+    expect(output).toEqual(['good', 'before-fail', 'ERR:overflow']);
+    expect(settled.every(r => r.status === 'fulfilled')).toBe(true);
+    expect(trace).toEqual(['source-yielded-tail', 'source-finally']);
+  });
+
+  it('ends cleanly via end(), delivers preceding emits, stops upstream reads, and discards source reader', async () => {
+    const trace: string[] = [];
+    const bg: Promise<unknown>[] = [];
+    const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); } });
+
+    const source = createStream(host, async function* () {
+      try {
+        yield ok('a');
+        yield ok('stop');
+        trace.push('source-yielded-tail');
+        yield ok('never-seen');
+      } finally {
+        trace.push('source-finally');
+      }
+    });
+    const stopped = transformStream(host, source, (value, ctrl) => {
+      if (value === 'stop') {
+        ctrl.emit('error-event');
+        ctrl.end();
+        return;
+      }
+      ctrl.emit(value);
+    });
+
+    const observed: Array<Result<string, never>> = [];
+    for await (const item of host.open(stopped)) {
+      observed.push(item);
+    }
+    host.close();
+    const settled = await Promise.allSettled(bg);
+
+    expect(observed).toEqual([ok('a'), ok('error-event')]);
+    expect(settled.every(r => r.status === 'fulfilled')).toBe(true);
+    expect(trace).toEqual(['source-yielded-tail', 'source-finally']);
+  });
+
+  it('forwards upstream Err verbatim, propagates transform panics, and rejects controller writes after end or fail', async () => {
+    const hostErr = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
+    const upstreamErr = err('upstream-failure');
+    let transformCallsOnErr = 0;
+    const errSource = createStream<Result<string, string>>(hostErr, async function* () {
+      yield ok('first');
+      yield upstreamErr;
+    });
+    const passthrough = transformStream(hostErr, errSource, (value, ctrl) => {
+      transformCallsOnErr += 1;
+      ctrl.emit(value);
+    });
+    const errObserved: Array<Result<string, string>> = [];
+    for await (const item of hostErr.open(passthrough)) {
+      errObserved.push(item);
+    }
+    hostErr.close();
+    expect(transformCallsOnErr).toBe(1);
+    expect(errObserved[0]).toEqual(ok('first'));
+    expect(errObserved[1]).toBe(upstreamErr);
+
+    let panicSourceFinally = false;
+    const panicError = new TypeError('invalid-sequence');
+    const bgPanic: Promise<unknown>[] = [];
+    const hostPanic = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bgPanic.push(p); } });
+    const panicSource = createStream(hostPanic, async function* () {
+      try {
+        yield ok('ok-item');
+        yield ok('boom');
+      } finally {
+        panicSourceFinally = true;
+      }
+    });
+    const panicking = transformStream(hostPanic, panicSource, (value, ctrl) => {
+      if (value === 'boom') throw panicError;
+      ctrl.emit(value);
+    });
+    const panicReader = hostPanic.open(panicking);
+    expect(await panicReader.next()).toEqual({ done: false, value: ok('ok-item') });
+    await expect(panicReader.next()).rejects.toBe(panicError);
+    hostPanic.close();
+    await Promise.allSettled(bgPanic);
+    expect(panicSourceFinally).toBe(true);
+
+    for (const misuse of ['emit-after-fail', 'fail-after-end', 'end-after-end'] as const) {
+      const hostMisuse = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
+      const src = createStream<Result<string, string>>(hostMisuse, async function* () {
+        yield ok('x');
+      });
+      const bad = transformStream(hostMisuse, src, (_value, ctrl) => {
+        if (misuse === 'emit-after-fail') {
+          ctrl.fail('e');
+          ctrl.emit('stray');
+        } else if (misuse === 'fail-after-end') {
+          ctrl.end();
+          ctrl.fail('e');
+        } else {
+          ctrl.end();
+          ctrl.end();
+        }
+      });
+      const reader = hostMisuse.open(bad);
+      await expect(reader.next()).rejects.toThrow();
+      hostMisuse.close();
+    }
+  });
+
+  it('moves source custody immediately and disposes unopened without invoking source factory', () => {
+    let sourceFactoryCalls = 0;
+    const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
+
+    const source = createStream(host, () => {
+      sourceFactoryCalls += 1;
+      return (async function* () {
+        yield ok('never');
+      })();
+    });
+    const transformed = transformStream(host, source, (value, ctrl) => {
+      ctrl.emit(value);
+    });
+
+    expect(() => host.open(source)).toThrow();
+    expect(() => host.discard(source)).toThrow();
+
+    host.discard(transformed);
+    host.close();
+
+    expect(sourceFactoryCalls).toBe(0);
   });
 });

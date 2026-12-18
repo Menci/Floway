@@ -24,6 +24,7 @@ export const OLLAMA_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   // So a subsequent turn would look like a fresh context with no history to models.
   // There is no point to request stateful mode from Ollama.
   openaiResponsesStore: 'force-false',
+  openaiResponsesPersistentEffort: { preset: 'off' },
   anthropicMessagesWebSearch: 'shim',
   anthropicMessagesStripBillingAttribution: true,
   geminiGenerateContentWebSearch: 'shim',

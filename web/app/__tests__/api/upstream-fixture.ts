@@ -3,15 +3,18 @@ import {
   UPSTREAM_OPTION_IDS,
   UPSTREAM_OPTION_SPECS,
   type UpstreamOptionDefaults,
+  type UpstreamOptionSpec,
 } from '@floway-dev/upstream-shared';
 
 // `UpstreamOptionDefaults` is exhaustive over the option catalog, so it is built
 // from that catalog rather than written out: a new option needs no edit here.
 const optionDefaults = Object.fromEntries(UPSTREAM_OPTION_IDS.map(id => {
-  const spec = UPSTREAM_OPTION_SPECS[id];
+  const spec = UPSTREAM_OPTION_SPECS[id] as UpstreamOptionSpec;
   if (spec.kind === 'boolean') return [id, false];
   if (spec.kind === 'enum') return [id, spec.values[0]];
-  return [id, ''];
+  if (spec.kind === 'presetOrString') return [id, { preset: spec.presets[0] }];
+  if (spec.kind === 'string') return [id, ''];
+  return [id, 0];
 })) as UpstreamOptionDefaults;
 
 // Everything a record carries that no suite is about. The kind, its config and
