@@ -27,6 +27,7 @@ export {
   UPSTREAM_OPTION_GROUPS,
   UPSTREAM_OPTION_IDS,
   UPSTREAM_OPTION_SPECS,
+  type PresetOrStringOptionValue,
   type ResolvedUpstreamOptionValue,
   type UpstreamOptionDefaults,
   type UpstreamOptionGroupId,

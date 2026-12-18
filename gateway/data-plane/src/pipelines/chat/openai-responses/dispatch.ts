@@ -25,6 +25,7 @@ import {
   openaiResponsesUnsupportedModelError,
 } from './lib/errors.ts';
 import { openaiResponsesTargetPicker } from './lib/shape.ts';
+import { remapOpenAIResponsesPersistentEffortStage } from './stages/remap-persistent-effort.ts';
 import { routeOpenAIResponsesTargetStage } from './stages/route-target.ts';
 import { runOpenAIResponsesHostedToolsStage } from './stages/run-hosted-tools/index.ts';
 import { shimOpenAIResponsesCompactStage } from './stages/shim-compact.ts';
@@ -65,6 +66,7 @@ export const openaiResponsesDispatchTail = compose({
   stages: [
     shimOpenAIResponsesCompactStage,
     runOpenAIResponsesHostedToolsStage,
+    remapOpenAIResponsesPersistentEffortStage,
     routeOpenAIResponsesTargetStage.to({
       self: openaiResponsesTarget,
       anthropicMessages: anthropicMessagesTarget,

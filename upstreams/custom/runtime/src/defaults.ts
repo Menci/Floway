@@ -23,6 +23,7 @@ export const CUSTOM_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   openaiResponsesStandaloneToolOutput: 'native',
   openaiResponsesNullUnresolvedFunctionCallNamespace: true,
   openaiResponsesStore: 'preserve',
+  openaiResponsesPersistentEffort: { preset: 'off' },
   anthropicMessagesWebSearch: 'shim',
   // `x-anthropic-billing-header:` from Claude Code clients is meaningful
   // only to the Anthropic subscription endpoint; strip it here so it

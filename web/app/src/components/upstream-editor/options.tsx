@@ -17,9 +17,10 @@ import {
   PersonSwap24Regular,
   PlugConnectedSettings24Regular,
   Receipt24Regular,
+  Timer24Regular,
   WrenchScrewdriver24Regular,
 } from '@fluentui/react-icons';
-import { type ComponentType, Fragment, useId, useMemo, useState } from 'react';
+import { type ComponentType, type CSSProperties, Fragment, useId, useMemo, useState } from 'react';
 
 import { type TFunction, useTranslation } from '../../i18n/translation';
 import {
@@ -28,6 +29,7 @@ import {
   UPSTREAM_OPTION_GROUPS,
   UPSTREAM_OPTION_IDS,
   UPSTREAM_OPTION_SPECS,
+  type PresetOrStringOptionValue,
   type ResolvedUpstreamOptionValue,
   type UpstreamOptionDefaults,
   type UpstreamOptionGroupId,
@@ -38,6 +40,7 @@ import {
   type UpstreamOptionValues,
 } from '@floway-dev/upstream-shared';
 import {
+  Combobox,
   Dropdown,
   Input,
   LISTBOX_POSITIONING,
@@ -50,10 +53,16 @@ import {
 import { InlineMarkdown } from '@floway-dev/web-ui/markdown';
 import { fluentComponents } from '@floway-dev/web-winui';
 
-const { InfoButton, Option, Text } = fluentComponents;
+const { InfoButton, mergeClasses, Option, Text } = fluentComponents;
 
 const DROPDOWN_POSITIONING = { ...LISTBOX_POSITIONING, align: 'end' } as const;
 const INHERIT_OPTION_VALUE = '__inherit__';
+const PRESET_OPTION_PREFIX = '__preset__:';
+const SUGGESTION_OPTION_PREFIX = '__suggestion__:';
+const ROW_MEASURE_CLASS = '!w-[var(--floway-select-min-width,var(--winui-combo-box-min-width))]';
+const PRESET_LABEL_STYLE = {
+  '--floway-select-placeholder': 'var(--winui-text-fill-primary)',
+} as CSSProperties;
 
 type InheritedOptionSource = Exclude<UpstreamOptionScope, 'model'>;
 
@@ -177,6 +186,163 @@ function OverridableEnumControl({
   );
 }
 
+const presetOrStringEquals = (
+  a: PresetOrStringOptionValue | undefined,
+  b: PresetOrStringOptionValue | undefined,
+): boolean => {
+  if (a === b) return true;
+  if (a === undefined || b === undefined) return false;
+  if ('preset' in a && 'preset' in b) return a.preset === b.preset;
+  if ('value' in a && 'value' in b) return a.value === b.value;
+  return false;
+};
+
+function OverridablePresetComboboxControl({
+  ariaLabel,
+  inheritLabel,
+  onChange,
+  presets,
+  readOnly,
+  spec,
+  suggestions = [],
+  value,
+}: {
+  ariaLabel: string;
+  inheritLabel: string;
+  onChange: (next: PresetOrStringOptionValue | undefined) => void;
+  presets: readonly { readonly value: string; readonly label: string }[];
+  readOnly: boolean;
+  spec: Extract<UpstreamOptionSpec, { readonly kind: 'presetOrString' }>;
+  suggestions?: readonly string[] | undefined;
+  value: PresetOrStringOptionValue | undefined;
+}) {
+  const { t } = useTranslation();
+  const dangerText = useDangerTextClass();
+  const errorId = useId();
+  const uniqueSuggestions = useMemo(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const item of suggestions) {
+      if (item.trim() === '' || seen.has(item)) continue;
+      seen.add(item);
+      out.push(item);
+    }
+    return out;
+  }, [suggestions]);
+
+  const isPreset = value !== undefined && 'preset' in value;
+  const customFromProp = value !== undefined && 'value' in value ? value.value : '';
+  const [syncedValue, setSyncedValue] = useState(value);
+  const [draft, setDraft] = useState(customFromProp);
+  if (!presetOrStringEquals(value, syncedValue)) {
+    setSyncedValue(value);
+    setDraft(customFromProp);
+  }
+
+  const showingCustomText = draft !== '';
+  const invalid = showingCustomText && describeOptionValueError(spec, { value: draft }) !== null;
+  const presetLabel = isPreset
+    ? presets.find(preset => preset.value === value.preset)?.label ?? value.preset
+    : undefined;
+  const placeholder = showingCustomText ? undefined : (presetLabel ?? inheritLabel);
+  const selectedOptions = showingCustomText
+    ? uniqueSuggestions.includes(draft) ? [`${SUGGESTION_OPTION_PREFIX}${draft}`] : []
+    : value === undefined
+      ? [INHERIT_OPTION_VALUE]
+      : isPreset
+        ? [`${PRESET_OPTION_PREFIX}${value.preset}`]
+        : [];
+
+  const handleTextChange = (raw: string) => {
+    if (readOnly) return;
+    setDraft(raw);
+    if (raw === '') {
+      setSyncedValue(undefined);
+      onChange(undefined);
+      return;
+    }
+    if (describeOptionValueError(spec, { value: raw }) !== null) return;
+    const next: PresetOrStringOptionValue = { value: raw.trim() };
+    setSyncedValue(next);
+    onChange(next);
+  };
+
+  return (
+    <div className="grid gap-1 justify-items-end">
+      <Combobox
+        aria-describedby={invalid ? errorId : undefined}
+        aria-invalid={invalid || undefined}
+        aria-label={ariaLabel}
+        autoComplete="off"
+        className={mergeClasses(ROW_MEASURE_CLASS, showingCustomText && 'font-mono')}
+        freeform
+        listWidth="content"
+        onBlur={() => {
+          if (draft === '' || describeOptionValueError(spec, { value: draft }) !== null) return;
+          const trimmed = draft.trim();
+          if (trimmed !== draft) setDraft(trimmed);
+        }}
+        onChange={event => handleTextChange(event.target.value)}
+        onOptionSelect={(_, data) => {
+          if (readOnly || data.optionValue === undefined) return;
+          if (data.optionValue === INHERIT_OPTION_VALUE) {
+            setDraft('');
+            setSyncedValue(undefined);
+            onChange(undefined);
+            return;
+          }
+          if (data.optionValue.startsWith(PRESET_OPTION_PREFIX)) {
+            const next: PresetOrStringOptionValue = { preset: data.optionValue.slice(PRESET_OPTION_PREFIX.length) };
+            setDraft('');
+            setSyncedValue(next);
+            onChange(next);
+            return;
+          }
+          if (data.optionValue.startsWith(SUGGESTION_OPTION_PREFIX)) {
+            const suggestion = data.optionValue.slice(SUGGESTION_OPTION_PREFIX.length);
+            const next: PresetOrStringOptionValue = { value: suggestion };
+            setDraft(suggestion);
+            setSyncedValue(next);
+            onChange(next);
+          }
+        }}
+        {...(placeholder === undefined ? {} : { placeholder })}
+        positioning={DROPDOWN_POSITIONING}
+        readOnly={readOnly}
+        selectedOptions={selectedOptions}
+        spellCheck={false}
+        {...(showingCustomText ? {} : { style: PRESET_LABEL_STYLE })}
+        value={draft}
+      >
+        <Option text={inheritLabel} value={INHERIT_OPTION_VALUE}>{inheritLabel}</Option>
+        {presets.map(preset => (
+          <Option
+            key={preset.value}
+            text={preset.label}
+            value={`${PRESET_OPTION_PREFIX}${preset.value}`}
+          >
+            {preset.label}
+          </Option>
+        ))}
+        {uniqueSuggestions.map(suggestion => (
+          <Option
+            key={suggestion}
+            text={suggestion}
+            value={`${SUGGESTION_OPTION_PREFIX}${suggestion}`}
+          >
+            <span className="font-mono">{suggestion}</span>
+          </Option>
+        ))}
+      </Combobox>
+      {invalid && (
+        <Text className={dangerText} id={errorId} role="alert" size={200}>
+          {t('upstreams.editor.options.invalidInput')}
+        </Text>
+      )}
+    </div>
+  );
+}
+
 function OverridableInputControl({
   ariaLabel,
   inheritLabel,
@@ -245,6 +411,8 @@ function OverridableInputControl({
   );
 }
 
+type UpstreamOptionValue = boolean | number | string | PresetOrStringOptionValue;
+
 export function UpstreamOptionControl({
   ariaLabel,
   enumLabels,
@@ -252,15 +420,17 @@ export function UpstreamOptionControl({
   parent,
   readOnly = false,
   spec,
+  suggestions,
   value,
 }: {
   ariaLabel: string;
   enumLabels?: Readonly<Record<string, string>> | undefined;
-  onChange: (next: boolean | number | string | undefined) => void;
-  parent: ResolvedUpstreamOptionValue<boolean | number | string>;
+  onChange: (next: UpstreamOptionValue | undefined) => void;
+  parent: ResolvedUpstreamOptionValue<UpstreamOptionValue>;
   readOnly?: boolean | undefined;
   spec: UpstreamOptionSpec;
-  value: boolean | number | string | undefined;
+  suggestions?: readonly string[] | undefined;
+  value: UpstreamOptionValue | undefined;
 }) {
   const { t } = useTranslation();
   const source = parent.source as InheritedOptionSource;
@@ -301,6 +471,30 @@ export function UpstreamOptionControl({
     );
   }
 
+  if (spec.kind === 'presetOrString') {
+    const presets = spec.presets.map(choice => ({
+      value: choice,
+      label: enumLabels?.[choice] ?? choice,
+    }));
+    const parentValue = parent.value as PresetOrStringOptionValue;
+    const parentLabel = 'preset' in parentValue
+      ? (enumLabels?.[parentValue.preset] ?? parentValue.preset)
+      : parentValue.value;
+    const inheritLabel = formatInheritedOptionLabel(parentLabel, source, t);
+    return (
+      <OverridablePresetComboboxControl
+        ariaLabel={ariaLabel}
+        inheritLabel={inheritLabel}
+        onChange={onChange}
+        presets={presets}
+        readOnly={readOnly}
+        spec={spec}
+        suggestions={suggestions}
+        value={value as PresetOrStringOptionValue | undefined}
+      />
+    );
+  }
+
   const inheritLabel = formatInheritedOptionLabel(String(parent.value), source, t);
   return (
     <OverridableInputControl
@@ -333,6 +527,7 @@ const OPTION_ICONS: Record<UpstreamOptionId, ComponentType> = {
   openaiResponsesStandaloneToolOutput: BoxArrowUp24Regular,
   openaiResponsesNullUnresolvedFunctionCallNamespace: BracesVariable24Regular,
   openaiResponsesStore: Database24Regular,
+  openaiResponsesPersistentEffort: Timer24Regular,
   anthropicMessagesWebSearch: GlobeSearch24Regular,
   anthropicMessagesStripBillingAttribution: Receipt24Regular,
   geminiGenerateContentWebSearch: GlobeSearch24Regular,
@@ -351,12 +546,14 @@ const OPTIONS_BY_GROUP: Record<UpstreamOptionGroupId, readonly UpstreamOptionId[
 export function UpstreamOptionsEditor({
   defaults,
   inherited,
+  modelEfforts,
   onChange,
   readOnly = false,
   value,
 }: {
   defaults: UpstreamOptionDefaults;
   inherited?: UpstreamOptionOverrides | undefined;
+  modelEfforts?: readonly string[] | undefined;
   onChange: (value: UpstreamOptionOverrides) => void;
   readOnly?: boolean | undefined;
   value: UpstreamOptionOverrides;
@@ -399,8 +596,13 @@ export function UpstreamOptionsEditor({
                 group: groupLabel,
                 option: label,
               });
-              const enumLabels = spec.kind === 'enum'
-                ? Object.fromEntries(spec.values.map(choice => [
+              const presetValues = spec.kind === 'enum'
+                ? spec.values
+                : spec.kind === 'presetOrString'
+                  ? spec.presets
+                  : undefined;
+              const enumLabels = presetValues !== undefined
+                ? Object.fromEntries(presetValues.map(choice => [
                     choice,
                     t(`upstreams.editor.options.entries.${optionId}.values.${choice}` as Parameters<TFunction>[0]),
                   ]))
@@ -417,6 +619,7 @@ export function UpstreamOptionsEditor({
                       parent={parentOptions[optionId]}
                       readOnly={readOnly}
                       spec={spec}
+                      suggestions={optionId === 'openaiResponsesPersistentEffort' ? modelEfforts : undefined}
                       value={value[optionId]}
                     />
                   }
