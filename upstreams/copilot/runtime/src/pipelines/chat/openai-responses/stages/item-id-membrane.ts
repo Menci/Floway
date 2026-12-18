@@ -6,10 +6,9 @@ import {
 } from '../lib/item-id-membrane.ts';
 import type { TextValue } from '@floway-dev/json-shared';
 import {
-  createStream,
   defineStep,
-  ok,
   required,
+  transformStream,
 } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import {
@@ -47,21 +46,10 @@ export const copilotOpenAIResponsesItemIdMembraneStage = defineStep({
     if (!res.response.ok) return res;
 
     const { head, body } = res.response.value;
-    const normalized = createStream(scope, producer => (async function* () {
-      const reader = producer.open(body);
-      const itemIdState = createStreamItemIdState();
-      try {
-        for await (const item of reader) {
-          if (!item.ok) {
-            yield item;
-            return;
-          }
-          yield ok(normalize(item.value, itemIdState));
-        }
-      } finally {
-        reader.discard();
-      }
-    })(), { moveResources: [body] });
+    const itemIdState = createStreamItemIdState();
+    const normalized = transformStream(scope, body, (event, ctrl) => {
+      ctrl.emit(normalize(event, itemIdState));
+    });
 
     return {
       ...res,
