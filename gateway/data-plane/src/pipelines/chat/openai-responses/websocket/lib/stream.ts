@@ -18,6 +18,8 @@ import {
 import {
   buildWsErrorFrame,
   createDownstreamSequence,
+  INTERRUPT_GRACEFUL_ACK_TIMEOUT_MS,
+  INTERRUPT_GRACEFUL_DRAIN_TIMEOUT_MS,
   INTERRUPT_UPSTREAM_ABORT_WARNING_MS,
   KEEP_ALIVE_EVENT_TYPE,
   serializeWsJson,
@@ -34,7 +36,7 @@ import {
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import type { OperationStreamError } from '@floway-dev/upstream';
+import type { GracefulInterruptController, OperationStreamError } from '@floway-dev/upstream';
 
 export interface ActiveOpenAIResponsesTurnState {
   readonly responseId: string;
@@ -84,6 +86,7 @@ export const deliverWebSocketTurnStream = async (options: {
   readonly requestedModelId: string;
   readonly eventId: string | undefined;
   readonly dump: DumpAccumulator | null;
+  readonly gracefulInterrupt: GracefulInterruptController;
   readonly cancelTurnCall: () => void;
   readonly teardownTurnCall: () => void;
   readonly failTurn: (status: number, error: Record<string, unknown>, retryAfter?: string) => void;
@@ -98,6 +101,7 @@ export const deliverWebSocketTurnStream = async (options: {
     requestedModelId,
     eventId,
     dump,
+    gracefulInterrupt,
     cancelTurnCall,
     teardownTurnCall,
     failTurn,
@@ -118,6 +122,17 @@ export const deliverWebSocketTurnStream = async (options: {
   let completedNormally = false;
   let stoppedByDownstream = false;
   let streamFailed = false;
+  let interruptEventId: string | undefined;
+  let interruptAcceptedEmitted = false;
+  let hardAborted = false;
+  let gracefulTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const clearGracefulTimer = (): void => {
+    if (gracefulTimer !== undefined) {
+      clearTimeout(gracefulTimer);
+      gracefulTimer = undefined;
+    }
+  };
 
   const clearInterruptWarning = (): void => {
     if (turn.interruptWaitWarning !== undefined) {
@@ -126,14 +141,21 @@ export const deliverWebSocketTurnStream = async (options: {
     }
   };
 
-  turn.requestInterrupt = (interruptEventId): void => {
-    if (turn.interrupted || turn.terminal || !turn.created) return;
-    turn.interrupted = true;
+  const emitInterruptAccepted = (): void => {
+    if (interruptAcceptedEmitted || connectionSignal.aborted) return;
+    interruptAcceptedEmitted = true;
     emitWsJson(ctx, {
       type: 'response.interrupt.accepted',
       response_id: turn.responseId,
       sequence_number: sequence.take(),
     }, interruptEventId, dump);
+  };
+
+  const escalateHardInterrupt = (): void => {
+    if (hardAborted || turn.terminal || connectionSignal.aborted) return;
+    clearGracefulTimer();
+    hardAborted = true;
+    emitInterruptAccepted();
     const interruptRequestedAt = Date.now();
     turn.interruptWaitWarning = setTimeout(() => {
       console.warn('Floway: Responses WebSocket interrupt is still waiting for the upstream stream to stop after abort', {
@@ -143,6 +165,37 @@ export const deliverWebSocketTurnStream = async (options: {
       });
     }, INTERRUPT_UPSTREAM_ABORT_WARNING_MS);
     cancelTurnCall();
+  };
+
+  turn.requestInterrupt = (reqEventId): void => {
+    if (turn.interrupted || turn.terminal || !turn.created) return;
+    turn.interrupted = true;
+    interruptEventId = reqEventId;
+
+    const claimed = gracefulInterrupt.trigger({
+      onAccepted: () => {
+        if (hardAborted || turn.terminal || connectionSignal.aborted) return;
+        clearGracefulTimer();
+        emitInterruptAccepted();
+        gracefulTimer = setTimeout(() => {
+          escalateHardInterrupt();
+        }, INTERRUPT_GRACEFUL_DRAIN_TIMEOUT_MS);
+      },
+      onRejected: () => {
+        escalateHardInterrupt();
+      },
+    });
+
+    if (!claimed) {
+      escalateHardInterrupt();
+      return;
+    }
+
+    if (!hardAborted && !interruptAcceptedEmitted && !turn.terminal && !connectionSignal.aborted) {
+      gracefulTimer = setTimeout(() => {
+        escalateHardInterrupt();
+      }, INTERRUPT_GRACEFUL_ACK_TIMEOUT_MS);
+    }
   };
 
   try {
@@ -194,7 +247,7 @@ export const deliverWebSocketTurnStream = async (options: {
         throw operationStreamErrorToError(item.error);
       }
 
-      if (turn.interrupted) break;
+      if (hardAborted) break;
       if (terminalEvent !== undefined) continue;
 
       const sessionEvent = isOpenAIResponsesSessionLifecycleEvent(item.value.type)
@@ -223,8 +276,12 @@ export const deliverWebSocketTurnStream = async (options: {
         pendingItems.delete(event.output_index);
         completedItems.set(event.output_index, event.item);
       }
+      if (event.type === 'response.output_item.interrupted') {
+        pendingItems.delete(event.output_index);
+      }
 
       if (isOpenAIResponsesTerminalEvent(event)) {
+        clearGracefulTimer();
         turn.terminal = true;
         terminalEvent = event;
         continue;
@@ -237,9 +294,11 @@ export const deliverWebSocketTurnStream = async (options: {
       streamed = true;
     }
 
+    clearGracefulTimer();
     clearInterruptWarning();
 
     if (turn.interrupted && !turn.terminal) {
+      emitInterruptAccepted();
       teardownTurnCall();
       // https://github.com/openai/codex/blob/12de0e395d3313bc564190d983cb4f5acf0be713/codex-rs/core/tests/suite/pending_input.rs#L1140-L1168
       for (const [outputIndex, itemId] of [...pendingItems].sort(([left], [right]) => left - right)) {
@@ -299,6 +358,9 @@ export const deliverWebSocketTurnStream = async (options: {
     }
 
     if (terminalEvent !== undefined) {
+      if (turn.interrupted) {
+        emitInterruptAccepted();
+      }
       if (!emitWsJson(ctx, sequence.renumber(terminalEvent), eventId, dump)) {
         stoppedByDownstream = true;
         return;
@@ -316,6 +378,7 @@ export const deliverWebSocketTurnStream = async (options: {
     dump?.failed(error);
   } finally {
     keepAlive.dispose();
+    clearGracefulTimer();
     clearInterruptWarning();
     turn.requestInterrupt = undefined;
     turn.cancelUpstream = undefined;

@@ -1,3 +1,7 @@
+import type {
+  GracefulInterruptCallbacks,
+  GracefulInterruptControl,
+} from '../../graceful-interrupt.ts';
 import { parseBufferedHttpBody, serializeHttpRequestBody } from '../../http/body.ts';
 import { teeReplayableBody, type ReplayableBodyTee } from '../../http/send.ts';
 import {
@@ -142,11 +146,25 @@ export interface SendOpenAIResponsesWebSocketStageOptions<
     input: OpenAIResponsesWebSocketControlInput<ExtraNeeds>,
     scope: StageScope<UpstreamServices>,
   ) => WebSocketControlEventHandler | null;
+  /**
+   * Whether this upstream honors OpenAI Responses WebSocket `response.interrupt`
+   * (`mode: 'discard_partial_items'`) to stop an in-flight turn without tearing
+   * down the socket. Defaults to `false` so upstreams without support fall back
+   * to hard cancellation immediately instead of waiting out an ACK timeout.
+   */
+  readonly supportsGracefulInterrupt?: boolean;
 }
 
 const isTerminalFrameEvent = (event: Record<string, unknown>): boolean =>
   event.type === 'error'
   || (typeof event.type === 'string' && isOpenAIResponsesTerminalEvent(event as unknown as OpenAIResponsesStreamEventEx));
+
+const extractUpstreamResponseId = (event: Record<string, unknown>): string | null => {
+  if (!isJsonObject(event.response)) return null;
+  return typeof event.response.id === 'string' && event.response.id.length > 0
+    ? event.response.id
+    : null;
+};
 
 const extractJsonRecordHeaders = (value: unknown): [string, string][] => {
   if (!isJsonObject(value)) return [];
@@ -283,6 +301,7 @@ const createOpenAIResponsesWebSocketEventStream = (
   firstFrame: ParsedOpenAIResponsesEventFrame,
   firstIsTerminal: boolean,
   controlEventHandler: WebSocketControlEventHandler | null,
+  gracefulInterrupt: GracefulInterruptControl | null,
   recorder: HttpCaptureRecorder | undefined,
 ): Stream<OpenAIResponsesStreamEventEx, OperationStreamError> => {
   let readerReleased = false;
@@ -311,9 +330,73 @@ const createOpenAIResponsesWebSocketEventStream = (
 
       let reachedTerminal = false;
       let discardedByAbort = false;
+      let upstreamResponseId = extractUpstreamResponseId(firstFrame.event as unknown as Record<string, unknown>);
+      let unregisterGracefulInterrupt: (() => void) | null = null;
+      const interruptState: {
+        callbacks: GracefulInterruptCallbacks | null;
+        sent: boolean;
+        awaitingAck: boolean;
+        unmatchedFrame: boolean;
+      } = {
+        callbacks: null,
+        sent: false,
+        awaitingAck: false,
+        unmatchedFrame: false,
+      };
+
+      const clearGracefulRegistration = (): void => {
+        const unregister = unregisterGracefulInterrupt;
+        unregisterGracefulInterrupt = null;
+        unregister?.();
+      };
+
+      const registerGracefulInterruptIfReady = (): void => {
+        if (
+          gracefulInterrupt === null
+          || unregisterGracefulInterrupt !== null
+          || upstreamResponseId === null
+          || firstIsTerminal
+          || reachedTerminal
+          || interruptState.sent
+          || discardedByAbort
+          || producer.signal.aborted
+        ) {
+          return;
+        }
+        unregisterGracefulInterrupt = gracefulInterrupt.register(callbacks => {
+          if (
+            interruptState.sent
+            || reachedTerminal
+            || discardedByAbort
+            || producer.signal.aborted
+            || upstreamResponseId === null
+          ) {
+            callbacks.onRejected();
+            return;
+          }
+          interruptState.sent = true;
+          interruptState.awaitingAck = true;
+          interruptState.callbacks = callbacks;
+          // https://github.com/openai/codex/blob/12de0e395d3313bc564190d983cb4f5acf0be713/codex-rs/codex-api/src/endpoint/responses_websocket.rs#L697-L709
+          const interruptFrame = JSON.stringify({
+            type: 'response.interrupt',
+            response_id: upstreamResponseId,
+            mode: 'discard_partial_items',
+          });
+          void handle.connection.sendText(interruptFrame, { signal: producer.signal }).catch(() => {
+            if (!reachedTerminal && !discardedByAbort && !producer.signal.aborted) {
+              interruptState.awaitingAck = false;
+              const cb = interruptState.callbacks;
+              interruptState.callbacks = null;
+              cb?.onRejected();
+            }
+          });
+        });
+      };
 
       const onAbort = (): void => {
         discardedByAbort = true;
+        clearGracefulRegistration();
         // Aborting mid-turn leaves unread upstream events in flight on the
         // socket; tear it down so the next turn never reads stale frames.
         void handle.discard(producer.signal.reason).catch(() => {});
@@ -341,6 +424,7 @@ const createOpenAIResponsesWebSocketEventStream = (
           yield ok(firstFrame);
           return;
         }
+        registerGracefulInterruptIfReady();
         yield ok(firstFrame);
 
         while (true) {
@@ -417,6 +501,46 @@ const createOpenAIResponsesWebSocketEventStream = (
 
           const parsed = parsedResult.value;
           if (parsed.type === 'ping') continue;
+
+          if (parsed.type === 'response.interrupt.accepted' || parsed.type === 'response.interrupt.failed') {
+            if (recorder !== undefined) {
+              recorder.recordChunk(utf8Encoder.encode(`${message.text}\n`));
+            }
+            const ackResponseId = typeof parsed.response_id === 'string' ? parsed.response_id : null;
+            const cb = interruptState.callbacks;
+            interruptState.callbacks = null;
+            if (!interruptState.awaitingAck || ackResponseId !== upstreamResponseId) {
+              interruptState.unmatchedFrame = true;
+              cb?.onRejected();
+              if (discardedByAbort || producer.signal.aborted) {
+                terminateRecorderCancel(producer.signal.reason);
+                yield err(abortedHttpTransportFailure(producer.signal));
+                return;
+              }
+              continue;
+            }
+            interruptState.awaitingAck = false;
+            if (parsed.type === 'response.interrupt.failed') {
+              cb?.onRejected();
+              if (discardedByAbort || producer.signal.aborted) {
+                terminateRecorderCancel(producer.signal.reason);
+                yield err(abortedHttpTransportFailure(producer.signal));
+                return;
+              }
+              continue;
+            }
+            cb?.onAccepted();
+            continue;
+          }
+
+          if (upstreamResponseId === null) {
+            const seenId = extractUpstreamResponseId(parsed);
+            if (seenId !== null) {
+              upstreamResponseId = seenId;
+              registerGracefulInterruptIfReady();
+            }
+          }
+
           if (controlEventHandler?.(parsed, message.text) === true) continue;
 
           if (recorder !== undefined) {
@@ -425,6 +549,8 @@ const createOpenAIResponsesWebSocketEventStream = (
           const isTerminal = isTerminalFrameEvent(parsed);
           if (isTerminal) {
             reachedTerminal = true;
+            clearGracefulRegistration();
+            interruptState.callbacks = null;
             recorderTerminated = true;
             recorder?.finish();
           }
@@ -436,12 +562,21 @@ const createOpenAIResponsesWebSocketEventStream = (
         }
       } finally {
         producer.signal.removeEventListener('abort', onAbort);
+        clearGracefulRegistration();
+        interruptState.callbacks = null;
         if (!recorderTerminated) {
           terminateRecorderCancel(discardedByAbort ? producer.signal.reason : undefined);
         }
         releaseReader();
-        if (!reachedTerminal) {
-          await handle.discard(discardedByAbort ? producer.signal.reason : 'stream terminated before terminal event').catch(() => {});
+        if (!reachedTerminal || interruptState.awaitingAck || interruptState.unmatchedFrame) {
+          const discardReason = discardedByAbort
+            ? producer.signal.reason
+            : interruptState.awaitingAck
+              ? 'terminal event arrived with unacknowledged response.interrupt in flight'
+              : interruptState.unmatchedFrame
+                ? 'upstream emitted unexpected response.interrupt acknowledgement'
+                : 'stream terminated before terminal event';
+          await handle.discard(discardReason).catch(() => {});
         }
       }
     })();
@@ -871,6 +1006,7 @@ export const createSendOpenAIResponsesWebSocketStage = <
             },
             firstIsTerminal,
             controlEventHandler,
+            options.supportsGracefulInterrupt === true ? (scope.services.gracefulInterrupt ?? null) : null,
             recorder,
           );
           return {

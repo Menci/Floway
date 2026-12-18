@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { createGracefulInterruptController } from '../../../src/graceful-interrupt.ts';
 import type { HttpCaptureRequest } from '../../../src/http/types.ts';
 import {
   WebSocketHandshakeRejectedError,
@@ -479,5 +480,231 @@ describe('createSendOpenAIResponsesWebSocketStage', () => {
     expect(streamErrors).toHaveLength(1);
     expect(midDiscards).toBe(1);
     expect(midFake.connection.isOpen).toBe(false);
+  });
+
+  it('forwards response.interrupt when supportsGracefulInterrupt is true, consumes ack, and keeps socket open after response.incomplete', async () => {
+    // Default (supportsGracefulInterrupt omitted/false) must not register so callers fall back in 0ms.
+    const disabledFake = createFakeWsConnection();
+    const disabledController = createGracefulInterruptController();
+    disabledFake.pushText(JSON.stringify({ type: 'response.created', response: { id: 'resp_no_int', object: 'response', model: 'gpt-5', status: 'in_progress', output: [], error: null, incomplete_details: null } }));
+    disabledFake.pushText(JSON.stringify({ type: 'response.completed', response: { id: 'resp_no_int', object: 'response', model: 'gpt-5', status: 'completed', output: [], error: null, incomplete_details: null } }));
+    let disabledClaimed: boolean | null = null;
+    await runPipeline(
+      buildPipeline({ supportsGracefulInterrupt: false }),
+      baseReq,
+      stubUpstreamServices({
+        ws: createStubWsService(async () => makeHandle(disabledFake)),
+        gracefulInterrupt: disabledController.control,
+      }),
+      {
+        onResponse: async (res, host) => {
+          if (!res.response.ok) return;
+          for await (const item of host.open(res.response.value.body)) {
+            if (item.ok && item.value.type === 'response.created') {
+              disabledClaimed = disabledController.trigger({ onAccepted: () => {}, onRejected: () => {} });
+            }
+          }
+        },
+      },
+    );
+    expect(disabledClaimed).toBe(false);
+    expect(disabledFake.sentTexts).toHaveLength(1);
+
+    // Enabled: sends response.interrupt, consumes response.interrupt.accepted, forwards interrupted + incomplete, and preserves socket.
+    let discarded = 0;
+    const fake = createFakeWsConnection([], {
+      onSend: text => {
+        const msg = JSON.parse(text) as { type: string; response_id?: string };
+        if (msg.type === 'response.create') {
+          fake.pushText(JSON.stringify({
+            type: 'response.created',
+            response: { id: 'resp_up_int_1', object: 'response', model: 'gpt-5', status: 'in_progress', output: [], error: null, incomplete_details: null },
+          }));
+          fake.pushText(JSON.stringify({
+            type: 'response.output_item.added',
+            output_index: 0,
+            item: { type: 'message', id: 'msg_partial', role: 'assistant', status: 'in_progress', content: [] },
+          }));
+        } else if (msg.type === 'response.interrupt') {
+          fake.pushText(JSON.stringify({
+            type: 'response.interrupt.accepted',
+            response_id: msg.response_id,
+          }));
+          fake.pushText(JSON.stringify({
+            type: 'response.output_item.interrupted',
+            response_id: msg.response_id,
+            item_id: 'msg_partial',
+            output_index: 0,
+          }));
+          fake.pushText(JSON.stringify({
+            type: 'response.incomplete',
+            response: {
+              id: msg.response_id,
+              object: 'response',
+              model: 'gpt-5',
+              status: 'incomplete',
+              output: [],
+              error: null,
+              incomplete_details: { reason: 'interrupted' },
+              usage: { input_tokens: 15, output_tokens: 6, total_tokens: 21 },
+            },
+          }));
+        }
+      },
+    });
+    const controller = createGracefulInterruptController();
+    let accepted = 0;
+    let rejected = 0;
+    const events: OpenAIResponsesStreamEventEx[] = [];
+
+    await runPipeline(
+      buildPipeline({ supportsGracefulInterrupt: true }),
+      baseReq,
+      stubUpstreamServices({
+        ws: createStubWsService(async () => makeHandle(fake, { onDiscard: () => { discarded++; } })),
+        gracefulInterrupt: controller.control,
+      }),
+      {
+        onResponse: async (res, host) => {
+          if (!res.response.ok) return;
+          for await (const item of host.open(res.response.value.body)) {
+            if (!item.ok) continue;
+            events.push(item.value);
+            if (item.value.type === 'response.output_item.added') {
+              const claimed = controller.trigger({
+                onAccepted: () => { accepted++; },
+                onRejected: () => { rejected++; },
+              });
+              expect(claimed).toBe(true);
+            }
+          }
+        },
+      },
+    );
+
+    expect(accepted).toBe(1);
+    expect(rejected).toBe(0);
+    expect(fake.sentTexts).toHaveLength(2);
+    expect(JSON.parse(fake.sentTexts[1]!)).toEqual({
+      type: 'response.interrupt',
+      response_id: 'resp_up_int_1',
+      mode: 'discard_partial_items',
+    });
+    expect(events.map(e => e.type)).toEqual([
+      'response.created',
+      'response.output_item.added',
+      'response.output_item.interrupted',
+      'response.incomplete',
+    ]);
+    expect(discarded).toBe(0);
+    expect(fake.connection.isOpen).toBe(true);
+  });
+
+  it('rejects on response.interrupt.failed and discards the socket when a terminal event races ahead of interrupt acknowledgement', async () => {
+    // 1. response.interrupt.failed -> calls onRejected immediately.
+    let failDiscards = 0;
+    const failFake = createFakeWsConnection([], {
+      onSend: text => {
+        const msg = JSON.parse(text) as { type: string; response_id?: string };
+        if (msg.type === 'response.create') {
+          failFake.pushText(JSON.stringify({
+            type: 'response.created',
+            response: { id: 'resp_fail_ack', object: 'response', model: 'gpt-5', status: 'in_progress', output: [], error: null, incomplete_details: null },
+          }));
+          failFake.pushText(JSON.stringify({
+            type: 'response.output_item.added',
+            output_index: 0,
+            item: { type: 'message', id: 'msg_1', role: 'assistant', status: 'in_progress', content: [] },
+          }));
+        } else if (msg.type === 'response.interrupt') {
+          failFake.pushText(JSON.stringify({
+            type: 'response.interrupt.failed',
+            response_id: msg.response_id,
+          }));
+        }
+      },
+    });
+    const failController = createGracefulInterruptController();
+    let rejected = 0;
+    const failAbort = new AbortController();
+
+    await runPipeline(
+      buildPipeline({ supportsGracefulInterrupt: true }),
+      baseReq,
+      stubUpstreamServices({
+        ws: createStubWsService(async () => makeHandle(failFake, { onDiscard: () => { failDiscards++; } })),
+        gracefulInterrupt: failController.control,
+      }),
+      {
+        signal: failAbort.signal,
+        onResponse: async (res, host) => {
+          if (!res.response.ok) return;
+          for await (const item of host.open(res.response.value.body)) {
+            if (!item.ok) break;
+            if (item.value.type === 'response.output_item.added') {
+              failController.trigger({
+                onAccepted: () => {},
+                onRejected: () => {
+                  rejected++;
+                  failAbort.abort('escalated');
+                },
+              });
+            }
+          }
+        },
+      },
+    );
+    expect(rejected).toBe(1);
+    expect(failDiscards).toBeGreaterThanOrEqual(1);
+    expect(failFake.connection.isOpen).toBe(false);
+
+    // 2. Terminal response.completed arrives while interrupt ACK is still in flight -> delivers completed and discards socket.
+    let raceDiscards = 0;
+    const raceFake = createFakeWsConnection([], {
+      onSend: text => {
+        const msg = JSON.parse(text) as { type: string; response_id?: string };
+        if (msg.type === 'response.create') {
+          raceFake.pushText(JSON.stringify({
+            type: 'response.created',
+            response: { id: 'resp_race', object: 'response', model: 'gpt-5', status: 'in_progress', output: [], error: null, incomplete_details: null },
+          }));
+          raceFake.pushText(JSON.stringify({
+            type: 'response.output_item.added',
+            output_index: 0,
+            item: { type: 'message', id: 'msg_race', role: 'assistant', status: 'in_progress', content: [] },
+          }));
+        } else if (msg.type === 'response.interrupt') {
+          raceFake.pushText(JSON.stringify({
+            type: 'response.completed',
+            response: { id: 'resp_race', object: 'response', model: 'gpt-5', status: 'completed', output: [], error: null, incomplete_details: null },
+          }));
+        }
+      },
+    });
+    const raceController = createGracefulInterruptController();
+    const raceEvents: OpenAIResponsesStreamEventEx[] = [];
+    await runPipeline(
+      buildPipeline({ supportsGracefulInterrupt: true }),
+      baseReq,
+      stubUpstreamServices({
+        ws: createStubWsService(async () => makeHandle(raceFake, { onDiscard: () => { raceDiscards++; } })),
+        gracefulInterrupt: raceController.control,
+      }),
+      {
+        onResponse: async (res, host) => {
+          if (!res.response.ok) return;
+          for await (const item of host.open(res.response.value.body)) {
+            if (!item.ok) continue;
+            raceEvents.push(item.value);
+            if (item.value.type === 'response.output_item.added') {
+              raceController.trigger({ onAccepted: () => {}, onRejected: () => {} });
+            }
+          }
+        },
+      },
+    );
+    expect(raceEvents.map(e => e.type)).toContain('response.completed');
+    expect(raceDiscards).toBe(1);
+    expect(raceFake.connection.isOpen).toBe(false);
   });
 });

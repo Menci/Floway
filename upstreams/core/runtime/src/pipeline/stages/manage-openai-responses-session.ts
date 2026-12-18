@@ -100,6 +100,7 @@ interface UpstreamSessionPrefixWriteContext {
   readonly upstreamModelId: string;
   readonly seed: IncrementalHashCheckpoint;
   readonly afterInputState: UpstreamResponsesPrefixState;
+  readonly inputLength: number;
   readonly parentPrefixHash: string | null;
   readonly inputHasCompactionTrigger: boolean;
   readonly retentionSeconds: number;
@@ -114,6 +115,7 @@ interface OpenAIResponsesWebSocketLocalRecord {
   readonly upstreamModelId: string;
   readonly requestPropsHash: string;
   readonly prefixHash: string;
+  readonly prefixLength: number;
   readonly responseId: string;
   readonly durable: boolean;
 }
@@ -127,11 +129,13 @@ const isOpenAIResponsesWebSocketLocalRecord = (
   && typeof (value as OpenAIResponsesWebSocketLocalRecord).upstreamModelId === 'string'
   && typeof (value as OpenAIResponsesWebSocketLocalRecord).requestPropsHash === 'string'
   && typeof (value as OpenAIResponsesWebSocketLocalRecord).prefixHash === 'string'
+  && typeof (value as OpenAIResponsesWebSocketLocalRecord).prefixLength === 'number'
   && typeof (value as OpenAIResponsesWebSocketLocalRecord).responseId === 'string'
   && typeof (value as OpenAIResponsesWebSocketLocalRecord).durable === 'boolean';
 
 interface UpstreamSessionLocalWriteTarget {
   readonly ws: UpstreamWebSocketService;
+  readonly connectionKey: string;
   readonly generation: number;
   readonly requestPropsHash: string;
   readonly allowDurableFlag: boolean;
@@ -143,6 +147,7 @@ interface UpstreamSessionDurableWriteTarget {
 
 interface CompletedPrefixChain {
   readonly prefixHash: string;
+  readonly prefixLength: number;
   readonly parentPrefixHash: string | null;
   readonly responseId: string;
 }
@@ -178,6 +183,7 @@ const buildCompletedPrefixChain = (
 
   const lastCompactionIndex = findLastCompactionIndex(outputItems);
   let prefixHash: string;
+  let prefixLength: number;
   let parentPrefixHash: string | null;
   if (lastCompactionIndex >= 0) {
     // Persist a compaction root only when preceding items are retained
@@ -193,6 +199,7 @@ const buildCompletedPrefixChain = (
         outputItems,
       ),
     );
+    prefixLength = outputItems.length;
     parentPrefixHash = null;
   } else {
     // `compaction_trigger` is ephemeral and never replayed by clients, so
@@ -202,10 +209,37 @@ const buildCompletedPrefixChain = (
       prefixHasher,
       advanceUpstreamResponsesPrefixStateMany(prefixHasher, write.afterInputState, outputItems),
     );
+    prefixLength = write.inputLength + outputItems.length;
     parentPrefixHash = write.parentPrefixHash;
   }
 
-  return { prefixHash, parentPrefixHash, responseId: response.id };
+  return { prefixHash, prefixLength, parentPrefixHash, responseId: response.id };
+};
+
+// Gracefully interrupted turns (`response.incomplete` with `reason: 'interrupted'`)
+// remain cached in the live WebSocket connection's L1 slot even when zero items
+// or only reasoning items finished before the interrupt.
+const buildInterruptedLocalPrefixChain = (
+  prefixHasher: IncrementalByteHasher,
+  write: UpstreamSessionPrefixWriteContext,
+  response: OpenAIResponsesResultEx,
+): CompletedPrefixChain | null => {
+  if (typeof response.id !== 'string' || response.id.length === 0) return null;
+  if (write.inputHasCompactionTrigger) return null;
+  const outputItems = outputItemsToReplayableInputItems(response.output);
+  if (outputItems === null) return null;
+  if (findLastCompactionIndex(outputItems) >= 0) return null;
+
+  const prefixHash = finalizeUpstreamResponsesPrefixHash(
+    prefixHasher,
+    advanceUpstreamResponsesPrefixStateMany(prefixHasher, write.afterInputState, outputItems),
+  );
+  return {
+    prefixHash,
+    prefixLength: write.inputLength + outputItems.length,
+    parentPrefixHash: write.parentPrefixHash,
+    responseId: response.id,
+  };
 };
 
 const buildDurableRecord = (
@@ -257,6 +291,7 @@ const wrapUpstreamSessionStream = (
                   upstreamModelId: writeContext.upstreamModelId,
                   requestPropsHash: localTarget.requestPropsHash,
                   prefixHash: chain.prefixHash,
+                  prefixLength: chain.prefixLength,
                   responseId: chain.responseId,
                   durable: localTarget.allowDurableFlag && outcome.response.store !== false,
                 };
@@ -268,8 +303,37 @@ const wrapUpstreamSessionStream = (
                   await durableTarget.session.upsert(record);
                 }
               }
+            } else if (localTarget !== null) {
+              localTarget.ws.clearState(localTarget.connectionKey);
             }
           }
+        } else if (!persisted && item.value.type === 'response.incomplete') {
+          persisted = true;
+          if (localTarget !== null) {
+            const outcome = accumulator.outcome();
+            const interruptedChain = outcome.kind === 'response'
+              && outcome.event.type === 'response.incomplete'
+              && outcome.response.incomplete_details?.reason === 'interrupted'
+              ? buildInterruptedLocalPrefixChain(prefixHasher, writeContext, outcome.response)
+              : null;
+            if (interruptedChain !== null) {
+              const localRecord: OpenAIResponsesWebSocketLocalRecord = {
+                scopeKey: writeContext.scopeKey,
+                upstreamModelId: writeContext.upstreamModelId,
+                requestPropsHash: localTarget.requestPropsHash,
+                prefixHash: interruptedChain.prefixHash,
+                prefixLength: interruptedChain.prefixLength,
+                responseId: interruptedChain.responseId,
+                durable: false,
+              };
+              localTarget.ws.setState(localTarget.generation, localRecord);
+            } else {
+              localTarget.ws.clearState(localTarget.connectionKey);
+            }
+          }
+        } else if (!persisted && (item.value.type === 'response.failed' || item.value.type === 'error')) {
+          persisted = true;
+          localTarget?.ws.clearState(localTarget.connectionKey);
         }
         yield item;
       }
@@ -484,6 +548,7 @@ export const createManageOpenAIResponsesSessionStage = (
         upstreamModelId: req.model.upstreamModelId,
         seed,
         afterInputState,
+        inputLength: req.payload.input.length,
         parentPrefixHash: matchedHit?.prefixHash ?? null,
         inputHasCompactionTrigger: req.payload.input.some(item => item.type === 'compaction_trigger'),
         retentionSeconds,
@@ -673,13 +738,55 @@ export const createManageOpenAIResponsesSessionBranch = <
         const scanned = ensureScan();
         if (scanned === null) return null;
         const hit = scanned.candidatesDesc.find(candidate => candidate.prefixHash === record.prefixHash);
-        if (hit === undefined) return null;
-        return {
-          hit,
-          responseId: record.responseId,
-          prefixHash: record.prefixHash,
-          durable: record.durable,
-        };
+        if (hit !== undefined) {
+          return {
+            hit,
+            responseId: record.responseId,
+            prefixHash: record.prefixHash,
+            durable: record.durable,
+          };
+        }
+        // Gracefully interrupted turns may end with zero items or only
+        // reasoning items, which do not appear in durable boundary scans.
+        // Hash the exact L1 prefix length directly so post-interrupt steers
+        // reuse the live connection's `previous_response_id`.
+        if (
+          prefixHasher !== undefined
+          && record.prefixLength > 0
+          && record.prefixLength < payload.input.length
+        ) {
+          const seed = state.seed ?? (state.seed = computeUpstreamResponsesPrefixSeed(
+            prefixHasher,
+            scopeKey,
+            model.upstreamModelId,
+          ));
+          const candidateHash = record.prefixLength >= scanned.hashedThroughIndex
+            ? finalizeUpstreamResponsesPrefixHash(
+                prefixHasher,
+                advanceUpstreamResponsesPrefixStateMany(
+                  prefixHasher,
+                  scanned.stateAtHashedThrough,
+                  payload.input.slice(scanned.hashedThroughIndex, record.prefixLength),
+                ),
+              )
+            : finalizeUpstreamResponsesPrefixHash(
+                prefixHasher,
+                advanceUpstreamResponsesPrefixStateMany(
+                  prefixHasher,
+                  createUpstreamResponsesPrefixState(seed),
+                  payload.input.slice(0, record.prefixLength),
+                ),
+              );
+          if (candidateHash === record.prefixHash) {
+            return {
+              hit: { splitIndex: record.prefixLength, prefixHash: record.prefixHash },
+              responseId: record.responseId,
+              prefixHash: record.prefixHash,
+              durable: record.durable,
+            };
+          }
+        }
+        return null;
       };
 
       const invalidatedResponseIds = new Set<string>();
@@ -937,6 +1044,7 @@ export const createManageOpenAIResponsesSessionBranch = <
         upstreamModelId: model.upstreamModelId,
         seed: state.seed,
         afterInputState,
+        inputLength: payload.input.length,
         parentPrefixHash: matchedHit?.prefixHash ?? null,
         inputHasCompactionTrigger: payload.input.some(item => item.type === 'compaction_trigger'),
         retentionSeconds,
@@ -945,6 +1053,7 @@ export const createManageOpenAIResponsesSessionBranch = <
       const localTarget: UpstreamSessionLocalWriteTarget | null = shouldWriteLocal
         ? {
             ws: wsService!,
+            connectionKey,
             generation: wsGeneration,
             requestPropsHash: ensureRequestPropsHash()!,
             allowDurableFlag: options.resolveWebSocketDurable !== undefined

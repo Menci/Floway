@@ -9,6 +9,14 @@ export type {
   UpstreamOptionValues,
 } from '@floway-dev/upstream-shared';
 
+export { createGracefulInterruptController } from './graceful-interrupt.ts';
+export type {
+  GracefulInterruptCallbacks,
+  GracefulInterruptControl,
+  GracefulInterruptController,
+  GracefulInterruptHandler,
+} from './graceful-interrupt.ts';
+
 export {
   toWebSocketUrl,
   WebSocketHandshakeRejectedError,

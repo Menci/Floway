@@ -205,6 +205,7 @@ export const isOpenAIResponsesSessionLifecycleEvent = (
   || type === 'response.in_progress'
   || type === 'response.output_item.added'
   || type === 'response.output_item.done'
+  || type === 'response.output_item.interrupted'
   || type === 'response.completed'
   || type === 'response.incomplete'
   || type === 'response.failed';
@@ -247,6 +248,13 @@ export const applyOpenAIResponsesSessionEvent = async (
   if (rawEvent.type === 'response.output_item.done') {
     await committer.persistOutputItemDone(rawEvent.item, rawEvent.output_index);
     return { event: rawEvent, terminal: false };
+  }
+
+  if (rawEvent.type === 'response.output_item.interrupted') {
+    return {
+      event: { ...rawEvent, response_id: responseId },
+      terminal: false,
+    };
   }
 
   if (rawEvent.type === 'response.completed' || rawEvent.type === 'response.incomplete') {

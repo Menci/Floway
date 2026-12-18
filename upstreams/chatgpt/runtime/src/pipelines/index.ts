@@ -244,6 +244,7 @@ export const chatgptPipelines = {
                 },
               }),
               resolveMaxMessageBytes: parseChatGPTWebSocketMaxMessageBytes,
+              supportsGracefulInterrupt: true,
               createControlEventHandler: ({ upstream }, scope) =>
                 createChatGPTWebSocketControlEventHandler(
                   upstream.id,

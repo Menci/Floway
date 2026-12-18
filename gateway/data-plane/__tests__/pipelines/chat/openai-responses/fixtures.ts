@@ -105,17 +105,23 @@ export const seedUpstreamModel = async (
 
 export interface StubResponsesHandlers {
   readonly kind?: UpstreamKind;
-  readonly onGenerate?: (args: {
-    readonly upstreamId: string;
-    readonly model: UpstreamModel;
-    readonly payload: CanonicalOpenAIResponsesPayload<TextValue>;
-    readonly headers: HttpHeaders;
-  }) => Promise<
+  readonly onGenerate?: (
+    args: {
+      readonly upstreamId: string;
+      readonly model: UpstreamModel;
+      readonly payload: CanonicalOpenAIResponsesPayload<TextValue>;
+      readonly headers: HttpHeaders;
+    },
+    scope: StageScope<GatewayServices>,
+  ) => Promise<
     | {
       readonly head?: HttpResponseHead;
       readonly response:
         | { readonly kind: 'events'; readonly events: readonly Result<OpenAIResponsesStreamEventEx, OperationStreamError>[] }
-        | { readonly kind: 'generator'; readonly create: () => AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> };
+        | {
+          readonly kind: 'generator';
+          readonly create: (producer: { readonly signal: AbortSignal }) => AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>>;
+        };
     }
     | {
       readonly head?: never;
@@ -315,7 +321,7 @@ export const createStubResponsesHandlers = (handlers: StubResponsesHandlers = {}
           model: req.model,
           payload: req.payload,
           headers: req['inbound.http.headers'],
-        });
+        }, scope);
         if (handled.response.kind === 'error') {
           return {
             'outbound.dialStartedAt': dialStartedAt,
@@ -328,7 +334,7 @@ export const createStubResponsesHandlers = (handlers: StubResponsesHandlers = {}
         };
         if (handled.response.kind === 'generator') {
           const create = handled.response.create;
-          const stream = createStream(scope, () => create());
+          const stream = createStream(scope, producer => create(producer));
           return {
             'outbound.dialStartedAt': dialStartedAt,
             response: operationOk(head, stream),

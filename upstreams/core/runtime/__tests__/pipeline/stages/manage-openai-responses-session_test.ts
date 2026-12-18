@@ -1700,4 +1700,130 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
     await harness.invoke({ input: [{ type: 'message', role: 'user', content: 'HS2' }] }, store);
     expect(harness.calls.slice(countBeforeCooldownTurn).map(c => c.transport)).toEqual(['http']);
   });
+
+  it('tracks interrupted response.incomplete turns in WS L1 for post-interrupt steer continuation and clears stale L1 on other non-completed terminals', async () => {
+    const store = createMemorySessionStore(TEST_HASHER_A);
+    let turn = 0;
+    const completedReasoning: OpenAIResponsesOutputItemEx = {
+      type: 'reasoning',
+      id: 'rs_int_1',
+      summary: [{ type: 'summary_text', text: 'partial thought' }],
+      encrypted_content: 'enc_reasoning_blob',
+    };
+
+    const harness = makeBranchHarness({
+      retentionSeconds: 0,
+      wsDurable: false,
+      onWs: () => {
+        turn++;
+        if (turn === 1) {
+          // Turn 1 interrupted with zero completed output items.
+          return {
+            kind: 'events',
+            events: [
+              {
+                type: 'response.incomplete',
+                response: {
+                  id: 'resp_int_empty',
+                  object: 'response',
+                  model: 'gpt-5',
+                  status: 'incomplete',
+                  output: [],
+                  error: null,
+                  incomplete_details: { reason: 'interrupted' },
+                },
+              },
+            ],
+          };
+        }
+        if (turn === 2) {
+          // Turn 2 interrupted after completing one reasoning item.
+          return {
+            kind: 'events',
+            events: [
+              {
+                type: 'response.incomplete',
+                response: {
+                  id: 'resp_int_reasoning',
+                  object: 'response',
+                  model: 'gpt-5',
+                  status: 'incomplete',
+                  output: [completedReasoning],
+                  error: null,
+                  incomplete_details: { reason: 'interrupted' },
+                },
+              },
+            ],
+          };
+        }
+        if (turn === 3) {
+          // Turn 3 ends with non-interrupted incomplete (max_output_tokens) -> must clear stale L1.
+          return {
+            kind: 'events',
+            events: [
+              {
+                type: 'response.incomplete',
+                response: {
+                  id: 'resp_max_tokens',
+                  object: 'response',
+                  model: 'gpt-5',
+                  status: 'incomplete',
+                  output: [],
+                  error: null,
+                  incomplete_details: { reason: 'max_output_tokens' },
+                },
+              },
+            ],
+          };
+        }
+        return {
+          kind: 'events',
+          events: makeEvents({ responseId: `resp_done_${turn}`, output: [assistantText(`m_${turn}`, 'Done')] }),
+        };
+      },
+      onHttp: () => { throw new Error('unexpected HTTP fallback'); },
+    });
+
+    // Turn 1: interrupted before any item finished.
+    await harness.invoke({ input: [{ type: 'message', role: 'user', content: 'First prompt' }] }, store);
+    expect(harness.egress.currentLocal()?.responseId).toBe('resp_int_empty');
+
+    // Turn 2: steer reuses resp_int_empty and sends only the new user prompt.
+    await harness.invoke({
+      input: [
+        { type: 'message', role: 'user', content: 'First prompt' },
+        { type: 'message', role: 'user', content: 'Steer 1' },
+      ],
+    }, store);
+    expect(harness.calls[1]!.payload.previous_response_id).toBe('resp_int_empty');
+    expect(harness.calls[1]!.payload.input).toEqual([{ type: 'message', role: 'user', content: 'Steer 1' }]);
+    expect(harness.egress.currentLocal()?.responseId).toBe('resp_int_reasoning');
+
+    // Turn 3: steer after reasoning-only interrupt reuses resp_int_reasoning.
+    await harness.invoke({
+      input: [
+        { type: 'message', role: 'user', content: 'First prompt' },
+        { type: 'message', role: 'user', content: 'Steer 1' },
+        completedReasoning,
+        { type: 'message', role: 'user', content: 'Steer 2' },
+      ],
+    }, store);
+    expect(harness.calls[2]!.payload.previous_response_id).toBe('resp_int_reasoning');
+    expect(harness.calls[2]!.payload.input).toEqual([{ type: 'message', role: 'user', content: 'Steer 2' }]);
+    // max_output_tokens cleared L1 so Turn 4 does not reuse evicted resp_int_reasoning.
+    expect(harness.egress.currentLocal()).toBeNull();
+
+    // Turn 4: sends full stateless input because L1 was cleared.
+    await harness.invoke({
+      input: [
+        { type: 'message', role: 'user', content: 'First prompt' },
+        { type: 'message', role: 'user', content: 'Steer 1' },
+        completedReasoning,
+        { type: 'message', role: 'user', content: 'Steer 2' },
+        { type: 'message', role: 'user', content: 'Fresh retry' },
+      ],
+    }, store);
+    expect(harness.calls[3]!.payload.previous_response_id).toBeUndefined();
+    expect(harness.calls[3]!.payload.input).toHaveLength(5);
+  });
 });

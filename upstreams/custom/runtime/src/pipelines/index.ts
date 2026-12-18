@@ -144,6 +144,7 @@ export const customPipelines = {
           stages: [
             createSendOpenAIResponsesWebSocketStage({
               name: `custom:${PROTOCOL_OPS.openaiResponses.slug}:send-ws`,
+              supportsGracefulInterrupt: true,
               resolveScopeKey: ({ upstream }) => customResponsesScopeKey(upstream),
               build: ({ upstream, model, payload, headers }) => {
                 const config = parseCustomConfigFromSnapshot(upstream);

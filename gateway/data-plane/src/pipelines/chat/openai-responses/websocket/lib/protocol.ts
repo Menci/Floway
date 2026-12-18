@@ -12,6 +12,8 @@ import type { OperationError } from '@floway-dev/upstream';
 // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L758-L765
 // https://github.com/openai/openai-node/blob/d77cf24d9f3885739c6cba76bc009abf0ab97428/src/resources/responses/ws-base.ts#L346-L371
 export const KEEP_ALIVE_EVENT_TYPE = 'floway:keep_alive';
+export const INTERRUPT_GRACEFUL_ACK_TIMEOUT_MS = 1_500;
+export const INTERRUPT_GRACEFUL_DRAIN_TIMEOUT_MS = 5_000;
 export const INTERRUPT_UPSTREAM_ABORT_WARNING_MS = 5_000;
 const FORGIVING_UTF8_DECODER = new TextDecoder();
 

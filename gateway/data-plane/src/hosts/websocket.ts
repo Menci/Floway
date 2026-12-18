@@ -159,7 +159,7 @@ export const servePipelineWebSocket = async (
         },
       };
     },
-    createTurnServices: ({ auth, requestBytes, startedAt }) => {
+    createTurnServices: ({ auth, requestBytes, startedAt, gracefulInterrupt }) => {
       const dump = auth.apiKey.dumpRetentionSeconds === null
         ? null
         : new DumpAccumulator(
@@ -189,6 +189,7 @@ export const servePipelineWebSocket = async (
         dump,
         sharedProxyCatalog: connectionProxyCatalog,
         ws: turnOutboundWs.service,
+        ...(gracefulInterrupt !== undefined ? { gracefulInterrupt } : {}),
         localWebSearch: connectionLocalWebSearch,
       });
     },

@@ -139,6 +139,10 @@ export const azurePipelines = {
           stages: [
             createSendOpenAIResponsesWebSocketStage({
               name: `azure:${PROTOCOL_OPS.openaiResponses.slug}:send-ws`,
+              // Azure OpenAI's Responses WebSocket endpoint silently drops
+              // `response.interrupt` frames after deployment binding, so fall
+              // back to immediate hard cancellation instead of waiting for an ACK.
+              supportsGracefulInterrupt: false,
               resolveScopeKey: ({ upstream }) => azureResponsesScopeKey(upstream),
               build: ({ upstream, model, payload }) => {
                 const config = parseAzureConfigFromSnapshot(upstream);

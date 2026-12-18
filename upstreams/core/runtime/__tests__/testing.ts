@@ -100,11 +100,12 @@ export const stubUpstreamResponsesSession = (secret = 'test-secret'): UpstreamRe
 });
 
 export const stubUpstreamServices = (
-  overrides: Partial<Pick<UpstreamServices, 'http' | 'ws' | 'repo' | 'responsesSession' | 'fileStore'>> = {},
+  overrides: Partial<Pick<UpstreamServices, 'http' | 'ws' | 'gracefulInterrupt' | 'repo' | 'responsesSession' | 'fileStore'>> = {},
 ) => ({
   http: overrides.http ?? { fetcher: () => directFetcher },
   repo: overrides.repo ?? stubUpstreamRuntimeRepo(),
   ...(overrides.ws !== undefined ? { ws: overrides.ws } : {}),
+  ...(overrides.gracefulInterrupt !== undefined ? { gracefulInterrupt: overrides.gracefulInterrupt } : {}),
   ...(overrides.responsesSession !== undefined ? { responsesSession: overrides.responsesSession } : {}),
   ...(overrides.fileStore !== undefined ? { fileStore: overrides.fileStore } : {}),
 });

@@ -1,3 +1,4 @@
+import type { GracefulInterruptControl } from '../graceful-interrupt.ts';
 import type {
   HttpCapture,
   HttpTransportFailure,
@@ -39,6 +40,7 @@ export interface UpstreamHttpService {
 export interface UpstreamServices {
   readonly http: UpstreamHttpService;
   readonly ws?: UpstreamWebSocketService;
+  readonly gracefulInterrupt?: GracefulInterruptControl;
   readonly repo: UpstreamRuntimeRepo;
   readonly responsesSession?: UpstreamResponsesSessionStore;
   readonly fileStore?: LazyTextBlobStore;

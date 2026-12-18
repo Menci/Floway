@@ -43,6 +43,7 @@ import {
 } from '@floway-dev/pipeline';
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 import {
+  createGracefulInterruptController,
   protocolOpSpaces,
   type OperationStreamError,
 } from '@floway-dev/upstream';
@@ -125,10 +126,12 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
     previousResponseId = payload.previous_response_id ?? undefined;
     const startedAt = Date.now();
     const createdAt = Math.floor(startedAt / 1000);
+    const gracefulInterrupt = createGracefulInterruptController();
     const turnServices = ctx.scope.services.createTurnServices({
       auth: authed.auth,
       requestBytes,
       startedAt,
+      gracefulInterrupt: gracefulInterrupt.control,
     });
     dump = turnServices.dump;
 
@@ -207,6 +210,7 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
       requestedModelId,
       eventId,
       dump,
+      gracefulInterrupt,
       cancelTurnCall,
       teardownTurnCall,
       failTurn,

@@ -19,6 +19,7 @@ import type { ExternalResourceFetcher, FileStore, ImageProcessor } from '@floway
 import type { IncrementalByteHasher } from '@floway-dev/protocols/openai-responses';
 import {
   createUpstreamRuntimeRepo,
+  type GracefulInterruptControl,
   type HttpCapture,
   type UpstreamHttpService,
   type UpstreamResponsesSessionStore,
@@ -87,6 +88,7 @@ export interface GatewayWebSocketServices {
     readonly auth: GatewayAuth;
     readonly requestBytes: Uint8Array;
     readonly startedAt: number;
+    readonly gracefulInterrupt?: GracefulInterruptControl;
   }) => GatewayServices;
   readonly finishTurn?: (options: { readonly dispatchedUpstream: boolean }) => Promise<void>;
   readonly persistTurnDump: (
@@ -105,6 +107,7 @@ export const createGatewayServices = (options: {
   readonly httpCapture?: HttpCapture;
   readonly sharedProxyCatalog?: SharedProxyCatalog;
   readonly ws?: UpstreamWebSocketService;
+  readonly gracefulInterrupt?: GracefulInterruptControl;
   readonly externalResourceFetcher?: ExternalResourceFetcher;
   readonly localWebSearch?: LocalWebSearchService;
 }): GatewayServices => {
@@ -154,6 +157,7 @@ export const createGatewayServices = (options: {
       () => responsesContentHasherFor(auth).incrementalHasher,
     ),
     ...(options.ws !== undefined ? { ws: options.ws } : {}),
+    ...(options.gracefulInterrupt !== undefined ? { gracefulInterrupt: options.gracefulInterrupt } : {}),
     gatewayRepo: bindings.repo,
     fileStore: bindings.fileStore,
     imageProcessor: bindings.imageProcessor,
