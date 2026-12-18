@@ -30,6 +30,7 @@ import {
 } from '../upstreams';
 import type { Route } from './+types/dashboard-providers-upstreams';
 import { useDashboardOutletContext } from './dashboard';
+import { dashboardSubpageHandle } from './dashboard-route-handle';
 import { requireDashboardUser } from './guards';
 import { revalidateOnPathnameChange } from './revalidation';
 import { usageUpstreamDimensionValue } from '@floway-dev/gateway-contracts';
@@ -177,6 +178,8 @@ const loadPageData = async (signal?: AbortSignal): Promise<LoaderData> => {
     loadError: upstreamsResult.error?.message ?? null,
   };
 };
+
+export const handle = dashboardSubpageHandle('/dashboard/providers/upstreams');
 
 export async function clientLoader(): Promise<LoaderData> {
   await requireDashboardUser();

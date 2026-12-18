@@ -67,6 +67,7 @@ const en = {
     },
     upstreams: {
       title: 'Upstreams',
+      breadcrumbLabel: 'Upstreams navigation',
       empty: 'No upstreams configured. Add an upstream to serve models.',
       actions: {
         create: 'New upstream',
@@ -145,7 +146,6 @@ const en = {
         prefixInvalid: 'The prefix must end in /, use only letters, numbers, dots, underscores, hyphens, or slashes, and contain at most {{max, number}} characters.',
         prefixDescription: 'Matched as a literal prefix on incoming model IDs. Must end with /.',
         actions: {
-          back: 'Back to upstreams',
           save: 'Save changes',
           reorder: 'Reorder',
           remove: 'Remove',

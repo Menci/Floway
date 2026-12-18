@@ -1,20 +1,22 @@
-interface DashboardWorkspaceHandle {
-  contentLayout: 'workspace';
-}
-
-interface DashboardSubpageHandle {
-  subpageRoot: string;
+interface DashboardRouteHandle {
+  contentLayout?: 'workspace';
+  subpageRoot?: string;
 }
 
 export const dashboardWorkspaceHandle = {
   contentLayout: 'workspace',
-} as const satisfies DashboardWorkspaceHandle;
+} as const satisfies DashboardRouteHandle;
 
-export const dashboardSubpageHandle = (subpageRoot: string): DashboardSubpageHandle => ({
+export const dashboardSubpageHandle = (subpageRoot: string): DashboardRouteHandle => ({
   subpageRoot,
 });
 
-export const isDashboardWorkspaceHandle = (value: unknown): value is DashboardWorkspaceHandle =>
+export const dashboardWorkspaceSubpageHandle = (subpageRoot: string): DashboardRouteHandle => ({
+  contentLayout: 'workspace',
+  subpageRoot,
+});
+
+export const isDashboardWorkspaceHandle = (value: unknown): boolean =>
   !!value && typeof value === 'object' && (value as { contentLayout?: unknown }).contentLayout === 'workspace';
 
 export const readDashboardSubpageRoot = (value: unknown): string | null => {

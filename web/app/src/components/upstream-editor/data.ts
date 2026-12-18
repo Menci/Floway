@@ -39,7 +39,7 @@ interface UpstreamEditorLoaderDataBase extends EditorAuxData {
 }
 
 export type UpstreamEditorLoaderData = UpstreamEditorLoaderDataBase & (
-  | { mode: 'create' }
+  | { mode: 'create'; origin: 'new' | 'copy' }
   | { mode: 'edit' }
 );
 

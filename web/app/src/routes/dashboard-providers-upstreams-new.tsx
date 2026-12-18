@@ -8,12 +8,12 @@ import {
 import { UpstreamEditorPage } from '../components/upstream-editor/page';
 import { ensureUpstreamKindCreatable } from '../upstreams';
 import type { Route } from './+types/dashboard-providers-upstreams-new';
-import { dashboardWorkspaceHandle } from './dashboard-route-handle';
+import { dashboardWorkspaceSubpageHandle } from './dashboard-route-handle';
 import { requireDashboardAdmin } from './guards';
 import { revalidateOnPathnameChange } from './revalidation';
 import { pickDistinctHue } from '@floway-dev/web-lib';
 
-export const handle = dashboardWorkspaceHandle;
+export const handle = dashboardWorkspaceSubpageHandle('/dashboard/providers/upstreams');
 
 export async function clientLoader({ params }: Route.ClientLoaderArgs) {
   await requireDashboardAdmin();
@@ -39,7 +39,7 @@ export async function clientLoader({ params }: Route.ClientLoaderArgs) {
     // server does not.
     hue: pickDistinctHue(upstreamsResult.data.map(upstream => upstream.hue)),
   };
-  return { ...aux, editLevel: 'full' as const, mode: 'create' as const, record, discovered: null };
+  return { ...aux, editLevel: 'full' as const, mode: 'create' as const, origin: 'new' as const, record, discovered: null };
 }
 
 export const shouldRevalidate = revalidateOnPathnameChange;

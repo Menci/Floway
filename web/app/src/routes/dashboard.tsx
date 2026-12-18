@@ -98,6 +98,8 @@ function DashboardShell({ user }: { user: AuthUser }) {
   // ../winui/page-transition.css.ts says why. React state and a deliberate
   // one-turn wait both put frames between the page appearing and it moving.
   const firstFrameRef = useRef<HTMLDivElement>(null);
+  const leavingFrameRef = useRef<HTMLDivElement>(null);
+  const lastHeaderHeightRef = useRef<number | null>(null);
   const entranceStarted = useRef(false);
   useLayoutEffect(() => {
     // StrictMode double-invokes layout effects in development; a second
@@ -131,6 +133,38 @@ function DashboardShell({ user }: { user: AuthUser }) {
   // own scroll position while it leaves.
   const page = <DashboardPageScroller workspace={workspace}>{outlet}</DashboardPageScroller>;
   const frames = usePageFrames(page, { resolveTransition: resolveDashboardTransition, subpageRoot });
+  const leavingFrame = frames.find(frame => frame.leaving);
+  const currentFrame = frames.find(frame => !frame.leaving)!;
+
+  useLayoutEffect(() => {
+    if (!headerHost) return;
+    lastHeaderHeightRef.current = headerHost.getBoundingClientRect().height;
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      lastHeaderHeightRef.current = headerHost.getBoundingClientRect().height;
+    });
+    observer.observe(headerHost);
+    return () => observer.disconnect();
+  }, [headerHost]);
+
+  // WinUI's NavigationView snaps HeaderContent between HeaderVisible and
+  // HeaderCollapsed without a transition
+  // (https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/NavigationView/NavigationView.cpp#L4565-L4570),
+  // which jumps the outgoing content frame whenever a route changes header
+  // height (e.g. narrow viewports stacking actions on one page and not the
+  // next, or a route without PageHeader). Compensate on the leaving frame's
+  // margin-top before paint so it exits from its pre-navigation y-coordinate
+  // and height while keeping `translate` free for the leave animation.
+  useLayoutEffect(() => {
+    if (!headerHost) return;
+    const nextHeight = headerHost.getBoundingClientRect().height;
+    const previousHeight = lastHeaderHeightRef.current;
+    lastHeaderHeightRef.current = nextHeight;
+    const leavingEl = leavingFrameRef.current;
+    if (!leavingEl || previousHeight === null) return;
+    const delta = previousHeight - nextHeight;
+    leavingEl.style.marginTop = Math.abs(delta) < 0.01 ? '' : `${delta}px`;
+  }, [currentFrame.id, leavingFrame?.id, headerHost]);
 
   return (
     <OutcomeToastProvider>
@@ -168,7 +202,7 @@ function DashboardShell({ user }: { user: AuthUser }) {
                 inert={frame.leaving}
                 key={frame.id}
                 onAnimationEnd={frame.onAnimationEnd}
-                ref={frame.id === 0 && !frame.leaving ? firstFrameRef : undefined}
+                ref={frame.leaving ? leavingFrameRef : frame.id === 0 ? firstFrameRef : undefined}
                 tabIndex={frame.leaving ? undefined : -1}
               >
                 <PageLeavingFrameContext.Provider value={frame.leaving}>
