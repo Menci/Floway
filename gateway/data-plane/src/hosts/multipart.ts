@@ -4,9 +4,10 @@
 // https://www.rfc-editor.org/rfc/rfc7578
 // https://fetch.spec.whatwg.org/#body-mixin
 
-import type { HttpMultipartPart } from '@floway-dev/protocols/common';
+import { isTextualMediaType, type HttpMultipartPart } from '@floway-dev/protocols/common';
 
 const textEncoder = new TextEncoder();
+const fatalUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
 const forgivingUtf8Decoder = new TextDecoder();
 
 type BufferIndexOfView = {
@@ -241,20 +242,51 @@ export const parseMultipartZeroCopy = (
     if (next === null) return { kind: 'invalid' };
 
     const bodySlice = bytes.subarray(bodyStart, next.bodyEnd);
+    const contentTypeMeta = partContentType === undefined ? {} : { contentType: partContentType };
     if (disposition.filename !== undefined) {
       parts.push({
         name: disposition.name,
+        ...contentTypeMeta,
         value: {
           name: disposition.filename,
           mediaType: partContentType ?? 'text/plain',
           bytes: bodySlice,
         },
       });
-    } else {
+    } else if (partContentType !== undefined && !isTextualMediaType(partContentType)) {
       parts.push({
         name: disposition.name,
-        value: forgivingUtf8Decoder.decode(bodySlice),
+        ...contentTypeMeta,
+        value: {
+          name: '',
+          mediaType: partContentType,
+          bytes: bodySlice,
+        },
       });
+    } else {
+      let decoded: string | undefined;
+      try {
+        decoded = fatalUtf8Decoder.decode(bodySlice);
+      } catch {
+        decoded = undefined;
+      }
+      if (decoded !== undefined) {
+        parts.push({
+          name: disposition.name,
+          ...contentTypeMeta,
+          value: decoded,
+        });
+      } else {
+        parts.push({
+          name: disposition.name,
+          ...contentTypeMeta,
+          value: {
+            name: '',
+            mediaType: partContentType ?? 'application/octet-stream',
+            bytes: bodySlice,
+          },
+        });
+      }
     }
 
     pos = next.afterDelimiter;

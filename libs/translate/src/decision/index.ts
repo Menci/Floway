@@ -1,4 +1,10 @@
-import { parseJsonNumber, readFiniteJsonNumber, type JsonNumber } from '@floway-dev/json-shared';
+import { encodeBase64, parseJSONWithRawNumbers, parseJsonNumber, readFiniteJsonNumber, type JsonNumber } from '@floway-dev/json-shared';
+import {
+  isJsonMediaType,
+  isLazyUploadedFile,
+  mediaTypeEssence,
+  type HttpMultipartPart,
+} from '@floway-dev/protocols/common';
 import type { DecisionProtocol } from '@floway-dev/protocols/decision';
 
 // A decision request carries evidence and typed questions. OpenAI Decisions
@@ -121,10 +127,9 @@ export interface CanonicalDecisionRequest {
   state: DecisionState;
   questions: readonly DecisionQuestion[];
   // System One lets an image be referenced from anywhere text can go, and only
-  // its `state` and a whole-string `instructions` reference can be lifted into
-  // the canonical form. A reference inside a question's criteria or
-  // structured instructions stays here, where no other dialect can receive
-  // it.
+  // its `state` and string `instructions` references can be lifted into the
+  // canonical form. A reference inside a question's criteria or structured
+  // instructions stays here, where no other dialect can receive it.
   // https://docs.typesafe.ai/images
   uncarriedAssetReferences?: readonly { question: string; reference: string }[];
 }
@@ -232,34 +237,127 @@ const GEMINI_QUESTION_MAX = 1000;
 
 // --- System One assets ----------------------------------------------------
 
-// A System One image is an entry in a top-level `assets` map, referenced by a
-// string written where the image belongs. This gateway reads the base64 PNG or
-// JPEG form.
-// https://docs.typesafe.ai/images
-const typesafeSystemOneAssetImage = (reference: string, assets: unknown): DecisionMediaPart | undefined => {
-  if (!isRecord(assets) || !Object.hasOwn(assets, reference)) return undefined;
-  const asset = assets[reference];
-  if (!isRecord(asset) || (asset.type !== undefined && asset.type !== 'image')) return undefined;
-  const format = typeof asset.format === 'string' ? asset.format : 'png';
-  const data = typeof asset.data_base64 === 'string' ? asset.data_base64 : '';
-  return { type: 'image', source: { data, mimeType: `image/${format === 'jpg' ? 'jpeg' : format}` } };
+const systemOneTextEncoder = new TextEncoder();
+const systemOneFatalUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
+
+// Permitted explicit part Content-Type values on a System One multipart upload;
+// an omitted part Content-Type header is also allowed.
+// https://docs.typesafe.ai/images#over-http
+const SYSTEMONE_MULTIPART_IMAGE_CONTENT_TYPES: ReadonlySet<string> = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'application/octet-stream',
+]);
+
+const PNG_SIGNATURE = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A] as const;
+
+// TypeSafe detects image formats from the uploaded bytes rather than trusting
+// headers or filenames.
+// https://api.typesafe.ai/openapi.json
+const detectSystemOneImageFormat = (bytes: Uint8Array): 'png' | 'jpeg' | undefined => {
+  if (bytes.byteLength >= PNG_SIGNATURE.length && PNG_SIGNATURE.every((byte, index) => bytes[index] === byte)) {
+    return 'png';
+  }
+  if (bytes.byteLength >= 3 && bytes[0] === 0xFF && bytes[1] === 0xD8 && bytes[2] === 0xFF) {
+    return 'jpeg';
+  }
+  return undefined;
 };
 
-const walkAssetImages = (value: unknown, assets: unknown, visit: (reference: string, image: DecisionMediaPart) => void): void => {
+// A System One image is an entry in a top-level `assets` map, referenced by a
+// string written anywhere text can go (as a whole string value or embedded in
+// a longer string).
+// https://docs.typesafe.ai/images
+interface SystemOneAssetIndex {
+  readonly byRef: ReadonlyMap<string, DecisionMediaPart>;
+  readonly keysLongestFirst: readonly string[];
+}
+
+const buildSystemOneAssetIndex = (assets: unknown): SystemOneAssetIndex => {
+  const byRef = new Map<string, DecisionMediaPart>();
+  if (isRecord(assets)) {
+    for (const [reference, asset] of Object.entries(assets)) {
+      if (reference.length === 0 || !isRecord(asset) || (asset.type !== undefined && asset.type !== 'image')) continue;
+      const format = typeof asset.format === 'string' ? asset.format : 'png';
+      const data = typeof asset.data_base64 === 'string' ? asset.data_base64 : '';
+      byRef.set(reference, { type: 'image', source: { data, mimeType: `image/${format === 'jpg' ? 'jpeg' : format}` } });
+    }
+  }
+  return {
+    byRef,
+    keysLongestFirst: [...byRef.keys()].sort((a, b) => b.length - a.length),
+  };
+};
+
+// Whole values match first; in longer strings, references are replaced left to
+// right without overlap (longest key wins ties at the same position).
+// https://docs.typesafe.ai/images#references
+const scanSystemOneString = (
+  text: string,
+  index: SystemOneAssetIndex,
+  onRef: (reference: string, image: DecisionMediaPart) => void,
+  onText?: (segment: string) => void,
+): boolean => {
+  if (index.byRef.size === 0) return false;
+  const whole = index.byRef.get(text);
+  if (whole !== undefined) {
+    onRef(text, whole);
+    return true;
+  }
+  let matched = false;
+  let cursor = 0;
+  while (cursor < text.length) {
+    let bestIndex = -1;
+    let bestKey: string | undefined;
+    for (const key of index.keysLongestFirst) {
+      const hit = text.indexOf(key, cursor);
+      if (hit === -1) continue;
+      if (bestIndex === -1 || hit < bestIndex || (hit === bestIndex && key.length > bestKey!.length)) {
+        bestIndex = hit;
+        bestKey = key;
+      }
+    }
+    if (bestIndex === -1 || bestKey === undefined) break;
+    if (bestIndex > cursor) onText?.(text.slice(cursor, bestIndex));
+    onRef(bestKey, index.byRef.get(bestKey)!);
+    matched = true;
+    cursor = bestIndex + bestKey.length;
+  }
+  if (matched && cursor < text.length) onText?.(text.slice(cursor));
+  return matched;
+};
+
+const splitSystemOneTextWithAssets = (text: string, index: SystemOneAssetIndex): readonly DecisionContentPart[] | null => {
+  const parts: DecisionContentPart[] = [];
+  const matched = scanSystemOneString(
+    text,
+    index,
+    (_reference, image) => { parts.push(image); },
+    segment => { parts.push({ type: 'text', text: segment }); },
+  );
+  return matched ? parts : null;
+};
+
+const walkAssetImages = (
+  value: unknown,
+  index: SystemOneAssetIndex,
+  visit: (reference: string, image: DecisionMediaPart) => void,
+): void => {
+  if (index.byRef.size === 0) return;
   if (typeof value === 'string') {
-    const image = typesafeSystemOneAssetImage(value, assets);
-    if (image !== undefined) visit(value, image);
+    scanSystemOneString(value, index, visit);
     return;
   }
-  if (Array.isArray(value)) { for (const item of value) walkAssetImages(item, assets, visit); return; }
-  if (isRecord(value)) { for (const item of Object.values(value)) walkAssetImages(item, assets, visit); }
+  if (Array.isArray(value)) { for (const item of value) walkAssetImages(item, index, visit); return; }
+  if (isRecord(value)) { for (const item of Object.values(value)) walkAssetImages(item, index, visit); }
 };
 
 // One image per distinct reference.
-const collectAssetImages = (value: unknown, assets: unknown): DecisionMediaPart[] => {
+const collectAssetImages = (value: unknown, index: SystemOneAssetIndex): DecisionMediaPart[] => {
   const found: DecisionMediaPart[] = [];
   const seen = new Set<string>();
-  walkAssetImages(value, assets, (reference, image) => {
+  walkAssetImages(value, index, (reference, image) => {
     if (seen.has(reference)) return;
     seen.add(reference);
     found.push(image);
@@ -268,14 +366,17 @@ const collectAssetImages = (value: unknown, assets: unknown): DecisionMediaPart[
 };
 
 type SystemOneImageAssetResult =
-  | { readonly ok: true; readonly format: 'png' | 'jpg'; readonly dataBase64: string }
+  | { readonly ok: true; readonly format: 'png' | 'jpeg'; readonly dataBase64: string }
   | { readonly ok: false; readonly reason: string };
 
-// System One names the two image formats it reads `png` and `jpg`.
-const systemOneImageFormat = (mimeType: string): 'png' | 'jpg' | undefined => {
+// System One accepts `png`, `jpg`, and `jpeg`; emit `jpeg` so both TypeSafe
+// and Microsoft Foundry (`Microsoft-Decision-1.1`) accept JPEG assets.
+// https://api.typesafe.ai/openapi.json
+// https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/introducing-microsoft-decision-1-1-build-faster-more-efficient-ai-applications-w/4573877
+const systemOneImageFormat = (mimeType: string): 'png' | 'jpeg' | undefined => {
   if (!/^image\//i.test(mimeType)) return undefined;
   const subtype = mimeType.slice('image/'.length).toLowerCase();
-  return subtype === 'png' ? 'png' : subtype === 'jpeg' || subtype === 'jpg' ? 'jpg' : undefined;
+  return subtype === 'png' ? 'png' : subtype === 'jpeg' || subtype === 'jpg' ? 'jpeg' : undefined;
 };
 
 // System One holds images by value only: inline PNG or JPEG bytes become an
@@ -360,36 +461,37 @@ const openAIInputState = (input: unknown): DecisionState => {
 const SYSTEMONE_TOP_LEVEL_FIELDS = new Set(['model', 'state', 'questions', 'assets']);
 
 // System One reads a structured instruction as given, so the structure is kept
-// rather than stringified into text the model would parse. A whole-string
-// asset reference becomes that image. Omitted and null both mean "no
-// instructions": both SDKs type it as optional and nullable, so a question may
-// carry its whole meaning in `criteria`.
-const typesafeSystemOneInstructions = (value: unknown, field: string, assets: unknown): { instructions?: DecisionInstructions } => {
+// rather than stringified into text the model would parse. Asset references in
+// a string instruction (whole-value or embedded) become ordered content parts.
+// Omitted and null both mean "no instructions": both SDKs type it as optional
+// and nullable, so a question may carry its whole meaning in `criteria`.
+const typesafeSystemOneInstructions = (value: unknown, field: string, assetIndex: SystemOneAssetIndex): { instructions?: DecisionInstructions } => {
   if (value === undefined || value === null) return {};
   if (typeof value === 'string') {
-    const image = typesafeSystemOneAssetImage(value, assets);
-    return { instructions: image === undefined ? { kind: 'text', value } : { kind: 'parts', parts: [image] } };
+    const parts = splitSystemOneTextWithAssets(value, assetIndex);
+    return { instructions: parts === null ? { kind: 'text', value } : { kind: 'parts', parts } };
   }
   if (isRecord(value) || Array.isArray(value)) return { instructions: { kind: 'json', value } };
   throw new Error(`${field} must be a string, an object, an array, or null`);
 };
 
-// A whole-string asset reference becomes an image part; a structured state keeps
-// its shape and carries the images its references resolved to.
-const typesafeSystemOneState = (state: unknown, assets: unknown): DecisionState => {
+// Asset references in a string state (whole-value or embedded) become ordered
+// parts; a structured state keeps its shape and carries the images its
+// references resolved to.
+const typesafeSystemOneState = (state: unknown, assetIndex: SystemOneAssetIndex): DecisionState => {
   if (typeof state === 'string') {
-    const image = typesafeSystemOneAssetImage(state, assets);
-    return image === undefined ? { kind: 'text', value: state } : { kind: 'parts', parts: [image] };
+    const parts = splitSystemOneTextWithAssets(state, assetIndex);
+    return parts === null ? { kind: 'text', value: state } : { kind: 'parts', parts };
   }
   if (isRecord(state) || Array.isArray(state)) {
-    const images = collectAssetImages(state, assets);
+    const images = collectAssetImages(state, assetIndex);
     return { kind: 'json', value: state as Record<string, unknown> | readonly unknown[], ...(images.length === 0 ? {} : { images }) };
   }
   throw new Error('state must be a string, an object, or an array');
 };
 
-const typesafeSystemOneNoul = (name: string, value: Record<string, unknown>, assets: unknown): DecisionNoulQuestion => {
-  const instructions = typesafeSystemOneInstructions(value.instructions, `questions.${name}.instructions`, assets);
+const typesafeSystemOneNoul = (name: string, value: Record<string, unknown>, assetIndex: SystemOneAssetIndex): DecisionNoulQuestion => {
+  const instructions = typesafeSystemOneInstructions(value.instructions, `questions.${name}.instructions`, assetIndex);
   // `null` is the SDK's explicit "no criteria", equivalent to omitting it.
   if (value.criteria === undefined || value.criteria === null) return { type: 'noul', name, ...instructions };
   if (!isRecord(value.criteria)) throw new Error(`questions.${name}.criteria must be an object`);
@@ -412,8 +514,8 @@ const typesafeSystemOneNoul = (name: string, value: Record<string, unknown>, ass
   };
 };
 
-const typesafeSystemOneChoice = (name: string, value: Record<string, unknown>, assets: unknown): DecisionChoiceQuestion => {
-  const instructions = typesafeSystemOneInstructions(value.instructions, `questions.${name}.instructions`, assets);
+const typesafeSystemOneChoice = (name: string, value: Record<string, unknown>, assetIndex: SystemOneAssetIndex): DecisionChoiceQuestion => {
+  const instructions = typesafeSystemOneInstructions(value.instructions, `questions.${name}.instructions`, assetIndex);
   if (!isRecord(value.criteria)) throw new Error(`questions.${name}.criteria must be an object`);
   const options: DecisionChoiceOption[] = Object.entries(value.criteria).map(([option, description]) => {
     if (description === null) return { value: option };
@@ -428,8 +530,8 @@ const typesafeSystemOneChoice = (name: string, value: Record<string, unknown>, a
   return { type: 'choice', name, ...instructions, options };
 };
 
-const typesafeSystemOneScore = (name: string, value: Record<string, unknown>, assets: unknown): DecisionScoreQuestion => {
-  const instructions = typesafeSystemOneInstructions(value.instructions, `questions.${name}.instructions`, assets);
+const typesafeSystemOneScore = (name: string, value: Record<string, unknown>, assetIndex: SystemOneAssetIndex): DecisionScoreQuestion => {
+  const instructions = typesafeSystemOneInstructions(value.instructions, `questions.${name}.instructions`, assetIndex);
   if (!Array.isArray(value.criteria)) throw new Error(`questions.${name}.criteria must be an array of level descriptions`);
   if (value.criteria.length < SCORE_LEVEL_MIN || value.criteria.length > SCORE_LEVEL_MAX) {
     throw new Error(`questions.${name}.criteria must have ${SCORE_LEVEL_MIN}-${SCORE_LEVEL_MAX} levels`);
@@ -443,19 +545,19 @@ const typesafeSystemOneScore = (name: string, value: Record<string, unknown>, as
   return { type: 'score', name, ...instructions, levels };
 };
 
-const parseSystemOneQuestion = (name: string, value: unknown, assets: unknown): DecisionQuestion => {
+const parseSystemOneQuestion = (name: string, value: unknown, assetIndex: SystemOneAssetIndex): DecisionQuestion => {
   if (!isRecord(value)) throw new Error(`questions.${name} must be an object`);
-  if (value.type === 'noul') return typesafeSystemOneNoul(name, value, assets);
-  if (value.type === 'choice') return typesafeSystemOneChoice(name, value, assets);
-  if (value.type === 'score') return typesafeSystemOneScore(name, value, assets);
+  if (value.type === 'noul') return typesafeSystemOneNoul(name, value, assetIndex);
+  if (value.type === 'choice') return typesafeSystemOneChoice(name, value, assetIndex);
+  if (value.type === 'score') return typesafeSystemOneScore(name, value, assetIndex);
   throw new Error(`questions.${name}.type must be one of noul, choice, score`);
 };
 
 // The assets a question references where the canonical form has no place for
 // an image: its criteria and its structured instructions.
-const questionAssetReferences = (question: DecisionQuestion, assets: unknown): Set<string> => {
+const questionAssetReferences = (question: DecisionQuestion, assetIndex: SystemOneAssetIndex): Set<string> => {
   const found = new Set<string>();
-  const walk = (value: unknown): void => walkAssetImages(value, assets, reference => { found.add(reference); });
+  const walk = (value: unknown): void => walkAssetImages(value, assetIndex, reference => { found.add(reference); });
   if (question.instructions?.kind === 'json') walk(question.instructions.value);
   if (question.type === 'noul') {
     walk(question.criteria?.true);
@@ -471,15 +573,32 @@ const questionAssetReferences = (question: DecisionQuestion, assets: unknown): S
   return found;
 };
 
+const validateSystemOneJsonAssets = (assets: unknown): void => {
+  if (assets === undefined) return;
+  if (!isRecord(assets)) throw new Error('assets must be an object keyed by reference');
+  for (const [reference, entry] of Object.entries(assets)) {
+    if (reference.trim().length === 0) throw new Error('assets reference key must be a non-empty string');
+    if (!isRecord(entry)) throw new Error(`assets.${reference} must be an object`);
+    if (entry.type !== undefined && entry.type !== 'image') {
+      throw new Error(`assets.${reference}.type must be "image"`);
+    }
+    if (entry.part !== undefined) {
+      throw new Error(`assets.${reference}.part requires a multipart/form-data request`);
+    }
+  }
+};
+
 const parseSystemOneRequest = (value: Record<string, unknown>): CanonicalDecisionRequest => {
   const unknownFields = Object.keys(value).filter(key => !SYSTEMONE_TOP_LEVEL_FIELDS.has(key));
   if (unknownFields.length > 0) throw new Error(`System One does not support ${unknownFields.join(', ')}`);
+  validateSystemOneJsonAssets(value.assets);
   if (value.state === undefined) throw new Error('state is required');
-  const state = typesafeSystemOneState(value.state, value.assets);
+  const assetIndex = buildSystemOneAssetIndex(value.assets);
+  const state = typesafeSystemOneState(value.state, assetIndex);
   if (!isRecord(value.questions)) throw new Error('questions must be an object keyed by question name');
-  const questions = Object.entries(value.questions).map(([name, entry]) => parseSystemOneQuestion(name, entry, value.assets));
+  const questions = Object.entries(value.questions).map(([name, entry]) => parseSystemOneQuestion(name, entry, assetIndex));
   if (questions.length === 0) throw new Error('questions must contain at least one question');
-  const uncarried = questions.flatMap(question => [...questionAssetReferences(question, value.assets)].map(reference => ({ question: question.name, reference })));
+  const uncarried = questions.flatMap(question => [...questionAssetReferences(question, assetIndex)].map(reference => ({ question: question.name, reference })));
   return {
     sourceProtocol: 'typesafe-systemone',
     raw: value,
@@ -487,6 +606,138 @@ const parseSystemOneRequest = (value: Record<string, unknown>): CanonicalDecisio
     questions,
     uncarriedAssetReferences: uncarried,
   };
+};
+
+const readMultipartRequestJson = (part: HttpMultipartPart): Record<string, unknown> => {
+  if (part.contentType !== undefined && !isJsonMediaType(part.contentType)) {
+    throw new Error('System One multipart "request" part must have content type application/json');
+  }
+  let text: string;
+  if (typeof part.value === 'string') {
+    text = part.value;
+  } else {
+    if (isLazyUploadedFile(part.value)) {
+      throw new Error('System One multipart "request" part must carry eager bytes');
+    }
+    try {
+      text = systemOneFatalUtf8Decoder.decode(part.value.bytes);
+    } catch {
+      throw new Error('System One multipart "request" part must be valid UTF-8 JSON');
+    }
+  }
+  let parsed: unknown;
+  try {
+    parsed = parseJSONWithRawNumbers(text);
+  } catch {
+    throw new Error('System One multipart "request" part must be valid JSON');
+  }
+  if (!isRecord(parsed)) throw new Error('Decision request body must be an object');
+  return parsed;
+};
+
+const readMultipartImageBytes = (part: HttpMultipartPart): Uint8Array => {
+  if (part.contentType !== undefined) {
+    const essence = mediaTypeEssence(part.contentType);
+    if (essence === null || !SYSTEMONE_MULTIPART_IMAGE_CONTENT_TYPES.has(essence)) {
+      throw new Error(`System One multipart part ${JSON.stringify(part.name)} has unsupported content type ${JSON.stringify(part.contentType)}`);
+    }
+  }
+  if (typeof part.value === 'string') return systemOneTextEncoder.encode(part.value);
+  if (isLazyUploadedFile(part.value)) {
+    throw new Error(`System One multipart part ${JSON.stringify(part.name)} must carry eager bytes`);
+  }
+  return part.value.bytes;
+};
+
+// Parses a TypeSafe System One `multipart/form-data` request (first part named
+// `request` holding JSON, followed by unique image parts bound 1-to-1 to
+// `assets[ref].part`) and materializes `part` assets into `data_base64` so both
+// JSON-only System One upstreams and cross-dialect targets receive the images.
+// https://docs.typesafe.ai/images#over-http
+// https://api.typesafe.ai/openapi.json
+export const parseSystemOneMultipartRequest = (parts: readonly HttpMultipartPart[]): ParsedDecisionRequest => {
+  const first = parts[0];
+  if (first === undefined) {
+    throw new Error('System One multipart request must include a first part named "request"');
+  }
+  if (first.name !== 'request') {
+    throw new Error('System One multipart request first part must be named "request"');
+  }
+
+  const body = readMultipartRequestJson(first);
+  const imageParts = new Map<string, Uint8Array>();
+  for (let index = 1; index < parts.length; index += 1) {
+    const part = parts[index]!;
+    if (part.name.length === 0) {
+      throw new Error(`System One multipart image part ${index} must have a non-empty name`);
+    }
+    if (part.name === 'request') {
+      throw new Error('System One multipart part name "request" is reserved for the first part');
+    }
+    if (imageParts.has(part.name)) {
+      throw new Error(`System One multipart part name ${JSON.stringify(part.name)} is duplicated`);
+    }
+    imageParts.set(part.name, readMultipartImageBytes(part));
+  }
+
+  if (body.assets === undefined) {
+    const unused = imageParts.keys().next();
+    if (!unused.done) {
+      throw new Error(`System One multipart part ${JSON.stringify(unused.value)} is not referenced by any asset`);
+    }
+    return parseDecisionRequest('typesafe-systemone', body);
+  }
+  if (!isRecord(body.assets)) throw new Error('assets must be an object keyed by reference');
+
+  const claimedParts = new Set<string>();
+  const normalizedAssetEntries: [string, unknown][] = [];
+  for (const [reference, entry] of Object.entries(body.assets)) {
+    if (reference.trim().length === 0) throw new Error('assets reference key must be a non-empty string');
+    if (!isRecord(entry)) throw new Error(`assets.${reference} must be an object`);
+    if (entry.type !== undefined && entry.type !== 'image') {
+      throw new Error(`assets.${reference}.type must be "image"`);
+    }
+    if (entry.part === undefined) {
+      normalizedAssetEntries.push([reference, entry]);
+      continue;
+    }
+    if (typeof entry.part !== 'string' || entry.part.length === 0) {
+      throw new Error(`assets.${reference}.part must be a non-empty string`);
+    }
+    if (entry.format !== undefined && entry.format !== 'png' && entry.format !== 'jpg' && entry.format !== 'jpeg') {
+      throw new Error(`assets.${reference}.format must be one of png, jpg, jpeg`);
+    }
+    const bytes = imageParts.get(entry.part);
+    if (bytes === undefined) {
+      throw new Error(`assets.${reference} references missing multipart part ${JSON.stringify(entry.part)}`);
+    }
+    if (claimedParts.has(entry.part)) {
+      throw new Error(`System One multipart part ${JSON.stringify(entry.part)} is referenced by more than one asset`);
+    }
+    claimedParts.add(entry.part);
+
+    const detectedFormat = detectSystemOneImageFormat(bytes);
+    if (detectedFormat === undefined) {
+      throw new Error(`System One multipart part ${JSON.stringify(entry.part)} must be a PNG or JPEG image`);
+    }
+    // Per TypeSafe's contract, `part` takes precedence over `data_base64`.
+    normalizedAssetEntries.push([reference, {
+      type: 'image',
+      format: detectedFormat,
+      data_base64: encodeBase64(bytes),
+    }]);
+  }
+
+  for (const partName of imageParts.keys()) {
+    if (!claimedParts.has(partName)) {
+      throw new Error(`System One multipart part ${JSON.stringify(partName)} is not referenced by any asset`);
+    }
+  }
+
+  return parseDecisionRequest('typesafe-systemone', {
+    ...body,
+    assets: Object.fromEntries(normalizedAssetEntries),
+  });
 };
 
 // --- OpenAI request -> canonical ------------------------------------------
@@ -716,10 +967,8 @@ export const parseDecisionRequest = (protocol: DecisionProtocol, value: unknown)
 
 // --- serialization --------------------------------------------------------
 
-// System One gates images behind a vendor request header this gateway does not
-// send, so an image cannot be lowered into that target at all: emitting an asset
-// the upstream ignores would trade the image for a confident answer about its
-// absence.
+// Collects inline PNG/JPEG media parts into System One's top-level `assets` map
+// and returns the generated reference string written into `state` or `instructions`.
 interface SystemOneCarrier {
   assets: Record<string, unknown>;
   reference: (part: DecisionContentPart, index: number) => unknown;

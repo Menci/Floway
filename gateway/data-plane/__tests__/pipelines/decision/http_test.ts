@@ -5,6 +5,7 @@ import { initDumpBroker, initDumpStore } from '@floway-dev/gateway-dump';
 import { installDumpStubs } from '@floway-dev/gateway-dump/testing';
 import type { Repo } from '@floway-dev/gateway-repo';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
+import { encodeBase64 } from '@floway-dev/json-shared';
 import { modelPricing, type ModelPricing, tokenPricingEntry } from '@floway-dev/pricing';
 import { assertEquals, assertExists, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
 import type { DecisionTarget } from '@floway-dev/upstream-shared';
@@ -546,4 +547,166 @@ test('every decision route wraps a non-JSON upstream error in its own envelope',
       assertEquals(await gemini.json(), { error: { code: 502, message: '<html>bad gateway</html>', status: 'UNAVAILABLE' } });
     },
   );
+});
+
+const buildMultipartBody = (boundary: string, parts: readonly {
+  name: string;
+  filename?: string;
+  contentType?: string;
+  body: string | Uint8Array;
+}[]): Uint8Array<ArrayBuffer> => {
+  const encoder = new TextEncoder();
+  const chunks: Uint8Array[] = [];
+  for (const part of parts) {
+    const disposition = part.filename === undefined
+      ? `name="${part.name}"`
+      : `name="${part.name}"; filename="${part.filename}"`;
+    const contentTypeHeader = part.contentType === undefined ? '' : `Content-Type: ${part.contentType}\r\n`;
+    const headers = `--${boundary}\r\nContent-Disposition: form-data; ${disposition}\r\n${contentTypeHeader}\r\n`;
+    chunks.push(encoder.encode(headers));
+    chunks.push(typeof part.body === 'string' ? encoder.encode(part.body) : part.body);
+    chunks.push(encoder.encode('\r\n'));
+  }
+  chunks.push(encoder.encode(`--${boundary}--\r\n`));
+  const total = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+};
+
+test('/v1/systemone accepts multipart/form-data requests for same-dialect and cross-dialect targets and rejects invalid multipart', async () => {
+  const { apiKey, repo } = await setupAppTest();
+  const pngBytes = new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00]);
+  const pngB64 = encodeBase64(pngBytes);
+  const boundary = 's1boundary';
+  const multipartBody = buildMultipartBody(boundary, [
+    {
+      name: 'request',
+      contentType: 'application/json',
+      body: JSON.stringify({
+        model: 'public-decision',
+        state: 'Inspect photo: <image:door>',
+        assets: { '<image:door>': { type: 'image', part: 'asset-0' } },
+        questions: { damaged: { type: 'noul', instructions: 'Is it damaged?' } },
+      }),
+    },
+    {
+      name: 'asset-0',
+      filename: 'asset-0',
+      contentType: 'image/png',
+      body: pngBytes,
+    },
+  ]);
+
+  // 1. Same-dialect System One target receives normalized JSON with base64 asset bytes.
+  await saveDecisionUpstream(repo, { protocol: 'typesafe-systemone' }, { entries: [{ rates: { input_tokens: '0.000042' } }] });
+  let seenSystemOneBody: Record<string, unknown> | undefined;
+  await withMockedFetch(
+    async request => {
+      seenSystemOneBody = (await request.json()) as Record<string, unknown>;
+      return jsonResponse({
+        model: 'microsoft-decision-1.1',
+        answers: { damaged: { type: 'noul', noul: 0.9 } },
+        usage: { input_tokens: 320, output_tokens: 1 },
+      });
+    },
+    async () => {
+      const response = await requestAppWithWarmModels('/v1/systemone', {
+        method: 'POST',
+        headers: {
+          'content-type': `multipart/form-data; boundary=${boundary}`,
+          'x-api-key': apiKey.key,
+        },
+        body: multipartBody,
+      });
+      assertEquals(response.status, 200);
+      assertEquals(await response.json(), {
+        model: 'microsoft-decision-1.1',
+        answers: { damaged: { type: 'noul', noul: 0.9 } },
+        usage: { input_tokens: 320, output_tokens: 1 },
+      });
+    },
+  );
+  assertEquals(seenSystemOneBody, {
+    model: 'raw-decision',
+    state: 'Inspect photo: <image:door>',
+    assets: { '<image:door>': { type: 'image', format: 'png', data_base64: pngB64 } },
+    questions: { damaged: { type: 'noul', instructions: 'Is it damaged?' } },
+  });
+
+  // 2. Cross-dialect OpenAI Decisions target receives the image as an inline data URL.
+  await saveDecisionUpstream(repo, { protocol: 'openai-decisions' });
+  let seenOpenAIBody: Record<string, unknown> | undefined;
+  await withMockedFetch(
+    async request => {
+      seenOpenAIBody = (await request.json()) as Record<string, unknown>;
+      return jsonResponse({
+        model: 'gpt-6-luna',
+        answers: [{ type: 'predicate', name: 'damaged', probability: 0.85 }],
+        usage: { input_tokens: 280, output_tokens: 0 },
+      });
+    },
+    async () => {
+      const response = await requestAppWithWarmModels('/v1/systemone', {
+        method: 'POST',
+        headers: {
+          'content-type': `multipart/form-data; boundary=${boundary}`,
+          'x-api-key': apiKey.key,
+        },
+        body: multipartBody,
+      });
+      assertEquals(response.status, 200);
+      assertEquals(await response.json(), {
+        model: 'gpt-6-luna',
+        answers: { damaged: { type: 'noul', noul: 0.85 } },
+        usage: { input_tokens: 280, output_tokens: 0 },
+      });
+    },
+  );
+  assertEquals(seenOpenAIBody, {
+    model: 'raw-decision',
+    input: [{
+      role: 'user',
+      content: [
+        { type: 'input_text', text: 'Inspect photo: ' },
+        { type: 'input_image', image_url: `data:image/png;base64,${pngB64}` },
+      ],
+    }],
+    questions: [{ type: 'predicate', name: 'damaged', instructions: 'Is it damaged?' }],
+  });
+
+  // 3. Invalid multipart on /v1/systemone and multipart on JSON-only /v1/decisions both reject with 400 without dispatching.
+  let dispatched = false;
+  await withMockedFetch(
+    () => {
+      dispatched = true;
+      throw new Error('must not dispatch');
+    },
+    async () => {
+      const badMultipart = await requestAppWithWarmModels('/v1/systemone', {
+        method: 'POST',
+        headers: {
+          'content-type': 'multipart/form-data; boundary=missing',
+          'x-api-key': apiKey.key,
+        },
+        body: 'not-multipart',
+      });
+      assertEquals(badMultipart.status, 400);
+
+      const nonSystemOneMultipart = await requestAppWithWarmModels('/v1/decisions', {
+        method: 'POST',
+        headers: {
+          'content-type': `multipart/form-data; boundary=${boundary}`,
+          'x-api-key': apiKey.key,
+        },
+        body: multipartBody,
+      });
+      assertEquals(nonSystemOneMultipart.status, 400);
+    },
+  );
+  assertEquals(dispatched, false);
 });
