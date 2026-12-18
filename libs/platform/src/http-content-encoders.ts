@@ -27,10 +27,21 @@ const PORTABLE_HTTP_CONTENT_ENCODERS: HttpContentEncoders = new Map([
   ['deflate', deflateBytes],
 ]);
 
-let contentEncoders: HttpContentEncoders = PORTABLE_HTTP_CONTENT_ENCODERS;
+type EncodedResponseFactory = (bytes: Uint8Array<ArrayBuffer>, init: ResponseInit) => Response;
+const defaultEncodedResponse: EncodedResponseFactory = (bytes, init) => new Response(bytes, init);
 
-export const initHttpContentEncoders = (encoders: HttpContentEncoders): void => {
+let contentEncoders: HttpContentEncoders = PORTABLE_HTTP_CONTENT_ENCODERS;
+let encodedResponseFactory = defaultEncodedResponse;
+
+export const initHttpContentEncoders = (
+  encoders: HttpContentEncoders,
+  createResponse: EncodedResponseFactory = defaultEncodedResponse,
+): void => {
   contentEncoders = new Map([...PORTABLE_HTTP_CONTENT_ENCODERS, ...encoders]);
+  encodedResponseFactory = createResponse;
 };
 
 export const getHttpContentEncoders = (): HttpContentEncoders => contentEncoders;
+
+/** Send already encoded bytes without applying the declared content coding again. */
+export const createEncodedResponse: EncodedResponseFactory = (bytes, init) => encodedResponseFactory(bytes, init);
