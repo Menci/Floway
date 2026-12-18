@@ -9,7 +9,7 @@ import {
   ProhibitedRegular,
   WarningRegular,
 } from '@fluentui/react-icons';
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router';
 
@@ -24,12 +24,12 @@ import { useTranslation } from '../i18n/translation';
 import {
   ensureUpstreamKindsResolved,
   localizedUpstreamKindLabel,
-  upstreamWebRegistry,
   useCreatableUpstreamRegistrations,
   useUpstreamWebRegistration,
 } from '../upstreams';
 import type { Route } from './+types/dashboard-providers-upstreams';
 import { useDashboardOutletContext } from './dashboard-context';
+import { dashboardSubpageHandle } from './dashboard-route-handle';
 import { requireDashboardUser } from './guards';
 import { revalidateOnPathnameChange } from './revalidation';
 import { usageUpstreamDimensionValue } from '@floway-dev/gateway-contracts';
@@ -175,6 +175,8 @@ const loadPageData = async (signal?: AbortSignal): Promise<LoaderData> => {
     loadError: upstreamsResult.error?.message ?? null,
   };
 };
+
+export const handle = dashboardSubpageHandle('/dashboard/providers/upstreams');
 
 export async function clientLoader(): Promise<LoaderData> {
   await requireDashboardUser();
@@ -663,6 +665,11 @@ function UpstreamSegment({
   metrics: UpstreamMetricsData | null;
 }) {
   const { t } = useTranslation();
+  const creatableRegistrations = useCreatableUpstreamRegistrations();
+  const creatableKinds = useMemo(
+    () => new Set(creatableRegistrations.map(registration => registration.kind)),
+    [creatableRegistrations],
+  );
   const reorder = useReorderList({
     busy: reorderBusy, disabled: !segment.movable, grabOnly: segment.records.length === 1, length: segment.records.length,
     onDragStart,
@@ -712,7 +719,7 @@ function UpstreamSegment({
           <TableActions leading={<TooltipIconButton aria-controls={canView ? `upstream-metrics-${encodeURIComponent(record.id)}` : undefined} aria-expanded={canView ? expandedId === record.id : undefined}
             disabled={reorderBusy || !canView} icon={<DataTrendingRegular />} label={t('upstreams.actions.metricsNamed', { name: record.name })} onClick={() => onMetrics(record)} />}>
             <TooltipIconButton disabled={busy} icon={<EditRegular />} label={t('upstreams.actions.editNamed', { name: record.name })} to={upstreamEditorPath(record)} />
-            {administrator && <TooltipIconButton disabled={busy || record.pluginUnavailable === true || upstreamWebRegistry.isDegraded(record.kind)} icon={<CopyRegular />} label={t('upstreams.actions.copyNamed', { name: record.name })} to={upstreamCopyPath(record)} />}
+            {administrator && <TooltipIconButton disabled={busy || record.pluginUnavailable === true || !creatableKinds.has(record.kind)} icon={<CopyRegular />} label={t('upstreams.actions.copyNamed', { name: record.name })} to={upstreamCopyPath(record)} />}
             {administrator && <TooltipIconButton danger disabled={busy && !deleting} disabledFocusable={deleting} icon={deleting ? <Spinner size="tiny" /> : <DeleteRegular />}
               label={t('upstreams.actions.deleteNamed', { name: record.name })} onClick={() => onDelete(record)} />}
           </TableActions>

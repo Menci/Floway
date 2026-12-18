@@ -107,7 +107,7 @@ describe('initPluginProject & CLI', () => {
       ]);
 
       const checked = await checkPluginArchive(built.archiveBytes);
-      expect(checked.errors).toEqual([]);
+      expect(checked.archiveError).toBeNull();
       expect(checked.diagnostics).toEqual([]);
       expect(checked.ok).toBe(true);
 

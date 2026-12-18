@@ -314,6 +314,22 @@ const loadSingleWebPlugin = async (
     }
     await pluginModule.setup(ctx);
 
+    const loadedEntry: WebPluginClientEntryState = {
+      pluginId: entry.id,
+      sha256: entry.sha256,
+      status: 'loaded',
+      serverStatus: entry.serverStatus,
+      diagnostics: entry.diagnostics,
+    };
+    // Publish client entry state before committing contribution overlays so
+    // synchronous registry subscribers observe authoritative serverStatus.
+    commitWebPluginClientState({
+      plugins: {
+        ...getWebPluginClientState().plugins,
+        [entry.id]: loadedEntry,
+      },
+    });
+
     for (const session of sessions) {
       session.commit(localeResult.entries);
     }
@@ -331,13 +347,8 @@ const loadSingleWebPlugin = async (
       pendingLocales: new Map(),
     });
 
-    return {
-      pluginId: entry.id,
-      sha256: entry.sha256,
-      status: 'loaded',
-      serverStatus: entry.serverStatus,
-      diagnostics: entry.diagnostics,
-    };
+    const latest = getWebPluginClientState().plugins[entry.id];
+    return latest !== undefined && latest.sha256 === entry.sha256 ? latest : loadedEntry;
   } catch (error) {
     abortController.abort();
     clearPluginRuntime(entry.id);
@@ -351,19 +362,26 @@ const loadSingleWebPlugin = async (
       ...(normalized.stack !== undefined ? { detail: normalized.stack } : {}),
     };
     const combinedDiagnostics = [...entry.diagnostics, clientDiagnostic];
-    for (const driver of contributionDrivers) {
-      driver.markDegraded(entry.id, entry, combinedDiagnostics);
-    }
-
-    trackedPlugins.set(entry.id, { status: 'failed' });
-
-    return {
+    const failedEntry: WebPluginClientEntryState = {
       pluginId: entry.id,
       sha256: entry.sha256,
       status: 'failed',
       serverStatus: entry.serverStatus,
       diagnostics: combinedDiagnostics,
     };
+    commitWebPluginClientState({
+      plugins: {
+        ...getWebPluginClientState().plugins,
+        [entry.id]: failedEntry,
+      },
+    });
+    for (const driver of contributionDrivers) {
+      driver.markDegraded(entry.id, entry, combinedDiagnostics);
+    }
+
+    trackedPlugins.set(entry.id, { status: 'failed' });
+
+    return failedEntry;
   }
 };
 
@@ -383,15 +401,17 @@ const runSyncWebPlugins = async (): Promise<void> => {
 
   const result = await callApi(() => api.api.plugins['web-runtime'].$get());
   if (result.error) {
-    commitWebPluginClientState({
-      syncError: result.error.message || (result.error.status > 0 ? `HTTP ${result.error.status}` : ''),
-    });
+    const syncError = result.error.message || (result.error.status > 0 ? `HTTP ${result.error.status}` : 'Unknown error');
+    console.error('[plugins] failed to sync web plugins:', result.error.cause ?? result.error);
+    commitWebPluginClientState({ syncError });
     return;
   }
 
   const payload = result.data;
   if (!Array.isArray(payload?.plugins)) {
-    commitWebPluginClientState({ syncError: 'Invalid /api/plugins/web-runtime response payload' });
+    const syncError = 'Invalid /api/plugins/web-runtime response payload';
+    console.error('[plugins] failed to sync web plugins:', syncError);
+    commitWebPluginClientState({ syncError });
     return;
   }
 
@@ -423,8 +443,21 @@ const runSyncWebPlugins = async (): Promise<void> => {
           && previous.serverStatus === entry.serverStatus
           && arePluginDiagnosticsEqual(previous.diagnostics, entry.diagnostics);
 
+        const clientEntry: WebPluginClientEntryState = {
+          pluginId: entry.id,
+          sha256: entry.sha256,
+          status: 'incompatible',
+          serverStatus: entry.serverStatus,
+          diagnostics: entry.diagnostics,
+        };
         if (!unchangedIncompatible) {
           clearPluginRuntime(entry.id);
+          commitWebPluginClientState({
+            plugins: {
+              ...getWebPluginClientState().plugins,
+              [entry.id]: clientEntry,
+            },
+          });
           for (const driver of contributionDrivers) {
             driver.markDegraded(entry.id, entry, entry.diagnostics);
           }
@@ -436,13 +469,7 @@ const runSyncWebPlugins = async (): Promise<void> => {
           });
         }
 
-        return {
-          pluginId: entry.id,
-          sha256: entry.sha256,
-          status: 'incompatible',
-          serverStatus: entry.serverStatus,
-          diagnostics: entry.diagnostics,
-        };
+        return clientEntry;
       }
 
       if (!needsRuntimeLoad(entry)) {

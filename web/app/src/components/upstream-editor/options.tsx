@@ -411,6 +411,30 @@ function OverridableInputControl({
 
 type UpstreamOptionValue = boolean | number | string | PresetOrStringOptionValue;
 
+const formatParentOptionLabel = (
+  parent: ResolvedUpstreamOptionValue<UpstreamOptionValue> | null,
+  spec: UpstreamOptionSpec,
+  enumLabels: Readonly<Record<string, string>> | undefined,
+  t: TFunction,
+): string => {
+  if (parent === null) return t('upstreams.editor.options.defaultUnavailable');
+  const source = parent.source as InheritedOptionSource;
+  if (spec.kind === 'boolean') {
+    return formatInheritedOptionLabel(t(parent.value ? 'ui.on' : 'ui.off'), source, t);
+  }
+  if (spec.kind === 'enum') {
+    return formatInheritedOptionLabel(enumLabels?.[String(parent.value)] ?? String(parent.value), source, t);
+  }
+  if (spec.kind === 'presetOrString') {
+    const parentValue = parent.value as PresetOrStringOptionValue;
+    const parentLabel = 'preset' in parentValue
+      ? (enumLabels?.[parentValue.preset] ?? parentValue.preset)
+      : parentValue.value;
+    return formatInheritedOptionLabel(parentLabel, source, t);
+  }
+  return formatInheritedOptionLabel(String(parent.value), source, t);
+};
+
 export function UpstreamOptionControl({
   ariaLabel,
   enumLabels,
@@ -424,21 +448,16 @@ export function UpstreamOptionControl({
   ariaLabel: string;
   enumLabels?: Readonly<Record<string, string>> | undefined;
   onChange: (next: UpstreamOptionValue | undefined) => void;
-  parent: ResolvedUpstreamOptionValue<UpstreamOptionValue>;
+  parent: ResolvedUpstreamOptionValue<UpstreamOptionValue> | null;
   readOnly?: boolean | undefined;
   spec: UpstreamOptionSpec;
   suggestions?: readonly string[] | undefined;
   value: UpstreamOptionValue | undefined;
 }) {
   const { t } = useTranslation();
-  const source = parent.source as InheritedOptionSource;
+  const inheritLabel = formatParentOptionLabel(parent, spec, enumLabels, t);
 
   if (spec.kind === 'boolean') {
-    const inheritLabel = formatInheritedOptionLabel(
-      t(parent.value ? 'ui.on' : 'ui.off'),
-      source,
-      t,
-    );
     return (
       <OverridableBooleanControl
         ariaLabel={ariaLabel}
@@ -455,8 +474,6 @@ export function UpstreamOptionControl({
       value: choice,
       label: enumLabels?.[choice] ?? choice,
     }));
-    const parentLabel = enumLabels?.[String(parent.value)] ?? String(parent.value);
-    const inheritLabel = formatInheritedOptionLabel(parentLabel, source, t);
     return (
       <OverridableEnumControl
         ariaLabel={ariaLabel}
@@ -474,11 +491,6 @@ export function UpstreamOptionControl({
       value: choice,
       label: enumLabels?.[choice] ?? choice,
     }));
-    const parentValue = parent.value as PresetOrStringOptionValue;
-    const parentLabel = 'preset' in parentValue
-      ? (enumLabels?.[parentValue.preset] ?? parentValue.preset)
-      : parentValue.value;
-    const inheritLabel = formatInheritedOptionLabel(parentLabel, source, t);
     return (
       <OverridablePresetComboboxControl
         ariaLabel={ariaLabel}
@@ -493,7 +505,6 @@ export function UpstreamOptionControl({
     );
   }
 
-  const inheritLabel = formatInheritedOptionLabel(String(parent.value), source, t);
   return (
     <OverridableInputControl
       ariaLabel={ariaLabel}
@@ -549,7 +560,7 @@ export function UpstreamOptionsEditor({
   readOnly = false,
   value,
 }: {
-  defaults: UpstreamOptionDefaults;
+  defaults: UpstreamOptionDefaults | null;
   inherited?: UpstreamOptionOverrides | undefined;
   modelEfforts?: readonly string[] | undefined;
   onChange: (value: UpstreamOptionOverrides) => void;
@@ -557,13 +568,20 @@ export function UpstreamOptionsEditor({
   value: UpstreamOptionOverrides;
 }) {
   const { t } = useTranslation();
-  const parentOptions = useMemo(
-    () => resolveUpstreamOptionsWithSource(
-      defaults,
-      inherited === undefined ? [] : [{ scope: 'upstream', overrides: inherited }],
-    ),
-    [defaults, inherited],
-  );
+  const parentOptions = useMemo<Record<UpstreamOptionId, ResolvedUpstreamOptionValue<UpstreamOptionValue> | null>>(() => {
+    if (defaults !== null) {
+      return resolveUpstreamOptionsWithSource(
+        defaults,
+        inherited === undefined ? [] : [{ scope: 'upstream', overrides: inherited }],
+      );
+    }
+    const resolved = {} as Record<UpstreamOptionId, ResolvedUpstreamOptionValue<UpstreamOptionValue> | null>;
+    for (const id of UPSTREAM_OPTION_IDS) {
+      const inheritedValue = inherited?.[id];
+      resolved[id] = inheritedValue === undefined ? null : { value: inheritedValue, source: 'upstream' };
+    }
+    return resolved;
+  }, [defaults, inherited]);
 
   const setOption = <K extends UpstreamOptionId>(
     id: K,

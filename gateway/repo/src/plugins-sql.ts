@@ -1,7 +1,7 @@
 import type {
   PluginsRepo,
+  StoredPluginEvaluation,
   StoredPluginRecord,
-  StoredPluginServerEvaluation,
   StoredPluginServerStatus,
 } from './types.ts';
 import type { SqlDatabase, SqlResult } from '@floway-dev/platform';
@@ -14,6 +14,8 @@ interface PluginRow {
   archive_key: string;
   manifest_json: string;
   enabled: number;
+  archive_incompatible: number;
+  archive_diagnostics_json: string | null;
   server_status: StoredPluginServerStatus | null;
   server_diagnostics_json: string | null;
   server_compat_fingerprint: string | null;
@@ -22,7 +24,7 @@ interface PluginRow {
 }
 
 const PLUGIN_COLUMNS =
-  'id, name, version, sha256, archive_key, manifest_json, enabled, server_status, server_diagnostics_json, server_compat_fingerprint, created_at, updated_at';
+  'id, name, version, sha256, archive_key, manifest_json, enabled, archive_incompatible, archive_diagnostics_json, server_status, server_diagnostics_json, server_compat_fingerprint, created_at, updated_at';
 
 const toStoredPlugin = (row: PluginRow): StoredPluginRecord => ({
   id: row.id,
@@ -32,6 +34,8 @@ const toStoredPlugin = (row: PluginRow): StoredPluginRecord => ({
   archiveKey: row.archive_key,
   manifestJson: row.manifest_json,
   enabled: row.enabled === 1,
+  archiveIncompatible: row.archive_incompatible === 1,
+  archiveDiagnosticsJson: row.archive_diagnostics_json,
   serverStatus: row.server_status,
   serverDiagnosticsJson: row.server_diagnostics_json,
   serverCompatFingerprint: row.server_compat_fingerprint,
@@ -67,7 +71,7 @@ export class SqlPluginsRepo implements PluginsRepo {
   async insert(record: StoredPluginRecord): Promise<boolean> {
     const result = await this.db
       .prepare(
-        `INSERT INTO plugins (${PLUGIN_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO plugins (${PLUGIN_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO NOTHING`,
       )
       .bind(
@@ -78,6 +82,8 @@ export class SqlPluginsRepo implements PluginsRepo {
         record.archiveKey,
         record.manifestJson,
         record.enabled ? 1 : 0,
+        record.archiveIncompatible ? 1 : 0,
+        record.archiveDiagnosticsJson,
         record.serverStatus,
         record.serverDiagnosticsJson,
         record.serverCompatFingerprint,
@@ -98,6 +104,8 @@ export class SqlPluginsRepo implements PluginsRepo {
            archive_key = ?,
            manifest_json = ?,
            enabled = ?,
+           archive_incompatible = ?,
+           archive_diagnostics_json = ?,
            server_status = ?,
            server_diagnostics_json = ?,
            server_compat_fingerprint = ?,
@@ -111,6 +119,8 @@ export class SqlPluginsRepo implements PluginsRepo {
         record.archiveKey,
         record.manifestJson,
         record.enabled ? 1 : 0,
+        record.archiveIncompatible ? 1 : 0,
+        record.archiveDiagnosticsJson,
         record.serverStatus,
         record.serverDiagnosticsJson,
         record.serverCompatFingerprint,
@@ -121,18 +131,24 @@ export class SqlPluginsRepo implements PluginsRepo {
     return requireChanges(result, `plugins.update(${record.id})`) > 0;
   }
 
-  async updateServerEvaluation(
+  async updateEvaluation(
     id: string,
     sha256: string,
-    evaluation: StoredPluginServerEvaluation,
+    evaluation: StoredPluginEvaluation,
   ): Promise<boolean> {
     const result = await this.db
       .prepare(
         `UPDATE plugins
-         SET server_status = ?, server_diagnostics_json = ?, server_compat_fingerprint = ?
+         SET archive_incompatible = ?,
+             archive_diagnostics_json = ?,
+             server_status = ?,
+             server_diagnostics_json = ?,
+             server_compat_fingerprint = ?
          WHERE id = ? AND sha256 = ?`,
       )
       .bind(
+        evaluation.archiveIncompatible ? 1 : 0,
+        evaluation.archiveDiagnosticsJson,
         evaluation.serverStatus,
         evaluation.serverDiagnosticsJson,
         evaluation.serverCompatFingerprint,
@@ -140,7 +156,7 @@ export class SqlPluginsRepo implements PluginsRepo {
         sha256,
       )
       .run();
-    return requireChanges(result, `plugins.updateServerEvaluation(${id})`) > 0;
+    return requireChanges(result, `plugins.updateEvaluation(${id})`) > 0;
   }
 
   async setEnabled(id: string, enabled: boolean, updatedAt: string): Promise<boolean> {

@@ -55,7 +55,7 @@ export interface SerializedUpstreamRecordBase {
   created_at: string;
   updated_at: string;
   option_overrides: UpstreamOptionOverrides;
-  option_defaults: UpstreamOptionDefaults;
+  option_defaults: UpstreamOptionDefaults | null;
   disabled_public_model_ids: string[];
   proxy_fallback_list: ProxyFallbackEntry[];
   model_prefix: ModelPrefixConfig | null;
@@ -64,7 +64,9 @@ export interface SerializedUpstreamRecordBase {
 
 // A blueprint is an unsaved upstream, so it carries no hue: the dashboard
 // picks one distinct from the hues already in use and sends it on create.
-export type BlueprintUpstreamRecordBase = Omit<SerializedUpstreamRecordBase, 'hue'>;
+export type BlueprintUpstreamRecordBase = Omit<SerializedUpstreamRecordBase, 'hue' | 'option_defaults'> & {
+  option_defaults: UpstreamOptionDefaults;
+};
 
 export interface ModelsCacheStatus {
   fetchedAt: number | null;

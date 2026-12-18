@@ -634,4 +634,39 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     expect((await requestApp('/api/plugins/sdk/tarballs/evil.tgz', {})).status).toBe(400);
     expect((await requestApp('/api/plugins/sdk/tarballs/floway-plugin-sdk-ffffffff-00000000.tgz', {})).status).toBe(404);
   });
+
+  test('returns 400 on empty plugin upload body and propagates body-read failures to error handler', async () => {
+    const { adminSession } = await setupAppTest({ upstream: null });
+
+    const emptyRes = await requestApp('/api/plugins', {
+      method: 'POST',
+      headers: {
+        'x-floway-session': adminSession,
+        'content-type': 'application/octet-stream',
+      },
+      body: new Uint8Array(0),
+    });
+    expect(emptyRes.status).toBe(400);
+    expect(await emptyRes.json()).toEqual({ error: 'Plugin archive body is empty' });
+
+    const readSpy = vi.spyOn(Request.prototype, 'arrayBuffer').mockRejectedValueOnce(
+      new Error('upload stream aborted'),
+    );
+    try {
+      const readErrorRes = await requestApp('/api/plugins/validate', {
+        method: 'POST',
+        headers: {
+          'x-floway-session': adminSession,
+          'content-type': 'application/octet-stream',
+        },
+        body: new Uint8Array([1, 2, 3]),
+      });
+      expect(readErrorRes.status).toBe(500);
+      const body = (await readErrorRes.json()) as { error: { type: string; message: string } };
+      expect(body.error.type).toBe('internal_error');
+      expect(body.error.message).toBe('upload stream aborted');
+    } finally {
+      readSpy.mockRestore();
+    }
+  });
 });

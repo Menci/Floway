@@ -5,11 +5,11 @@ import { loadEditorAux } from '../components/upstream-editor/data';
 import { UpstreamEditorPage } from '../components/upstream-editor/page';
 import { ensureUpstreamKindsResolved } from '../upstreams';
 import type { Route } from './+types/dashboard-providers-upstreams-edit';
-import { dashboardWorkspaceHandle } from './dashboard-route-handle';
+import { dashboardWorkspaceSubpageHandle } from './dashboard-route-handle';
 import { requireDashboardUser } from './guards';
 import { revalidateOnPathnameChange } from './revalidation';
 
-export const handle = dashboardWorkspaceHandle;
+export const handle = dashboardWorkspaceSubpageHandle('/dashboard/providers/upstreams');
 
 export async function clientLoader({ params }: Route.ClientLoaderArgs) {
   await requireDashboardUser();

@@ -469,14 +469,7 @@ export const unpackAndAuditPluginArchive = async (
     for (const [locale, localePath] of Object.entries(manifest.web.locales)) {
       const decodedLocale = decodeUtf8(entries.get(localePath)!, localePath);
       if (!decodedLocale.ok) {
-        auditDiagnostics.push({
-          side: 'web',
-          severity: 'error',
-          code: 'LOAD_THROW',
-          message: decodedLocale.error,
-          detail: localePath,
-        });
-        continue;
+        return { ok: false, kind: 'rejected', error: decodedLocale.error, sha256, manifest, diagnostics: [] };
       }
       let parsedLocale: unknown;
       try {

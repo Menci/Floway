@@ -1,119 +1,29 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-import type { UpstreamPluginContext } from './context.ts';
 import { getDefaultHostCompatTable } from './host-compat-default.ts';
 import { unpackAndAuditPluginArchive } from '@floway-dev/gateway-plugins/archive';
 import {
   evaluateHostCompatSide,
-  instantiatePluginFactory,
   PLUGIN_ARCHIVE_EXTENSION,
   type HostCompatTable,
-  type HostImportFn,
   type PluginDiagnosticItem,
   type PluginManifest,
 } from '@floway-dev/gateway-plugins-shared';
 
 const compareCodeUnits = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
-const errorMessage = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
-
-const errorMessagesFromDiagnostics = (diagnostics: readonly PluginDiagnosticItem[]): string[] =>
-  diagnostics.filter(diag => diag.severity === 'error').map(diag => diag.message);
-
 export interface CheckPluginArchiveOptions {
   readonly hostCompatTable?: HostCompatTable;
-  readonly serverHostImport?: HostImportFn;
 }
 
 export interface PluginArchiveCheckResult {
   readonly ok: boolean;
   readonly manifest: PluginManifest | null;
+  readonly archiveError: string | null;
   readonly diagnostics: readonly PluginDiagnosticItem[];
-  readonly errors: readonly string[];
   readonly files: readonly string[];
 }
-
-const runServerRuntimeSmokeCheck = async (
-  manifest: PluginManifest,
-  serverSource: string,
-  serverHostImport: HostImportFn,
-): Promise<readonly PluginDiagnosticItem[]> => {
-  const dataUrl = `data:text/javascript;base64,${Buffer.from(serverSource, 'utf8').toString('base64')}`;
-  let pluginModule;
-  try {
-    const imported: unknown = await import(dataUrl);
-    pluginModule = instantiatePluginFactory<UpstreamPluginContext<unknown>>(
-      'server',
-      manifest.id,
-      imported,
-      serverHostImport,
-    );
-  } catch (error) {
-    const detail = errorMessage(error);
-    return [{
-      side: 'server',
-      severity: 'error',
-      code: 'LOAD_THROW',
-      message: `Server plugin "${manifest.id}" failed to load: ${detail}`,
-      detail,
-    }];
-  }
-
-  const registeredKinds: string[] = [];
-  const ctx: UpstreamPluginContext<unknown> = {
-    pluginId: manifest.id,
-    registerUpstream(registration) {
-      const candidate = registration as { readonly kind?: unknown } | null;
-      if (typeof candidate?.kind === 'string') {
-        registeredKinds.push(candidate.kind);
-      }
-    },
-  };
-
-  try {
-    await pluginModule.setup(ctx);
-  } catch (error) {
-    const detail = errorMessage(error);
-    return [{
-      side: 'server',
-      severity: 'error',
-      code: 'SETUP_THROW',
-      message: `Server plugin "${manifest.id}" setup() threw: ${detail}`,
-      detail,
-    }];
-  }
-
-  const declaredKinds = new Set((manifest.contributions.upstreams ?? []).map(u => u.kind));
-  const seenKinds = new Set(registeredKinds);
-  const diagnostics: PluginDiagnosticItem[] = [];
-
-  for (const kind of declaredKinds) {
-    if (!seenKinds.has(kind)) {
-      diagnostics.push({
-        side: 'server',
-        severity: 'error',
-        code: 'SETUP_THROW',
-        message: `Server plugin "${manifest.id}" declared upstream "${kind}" in manifest.json but did not register it during setup().`,
-        detail: kind,
-      });
-    }
-  }
-  for (const kind of seenKinds) {
-    if (!declaredKinds.has(kind)) {
-      diagnostics.push({
-        side: 'server',
-        severity: 'error',
-        code: 'SETUP_THROW',
-        message: `Server plugin "${manifest.id}" registered undeclared upstream "${kind}" during setup().`,
-        detail: kind,
-      });
-    }
-  }
-
-  return diagnostics;
-};
 
 export const checkPluginArchive = async (
   archiveBytes: Uint8Array,
@@ -121,16 +31,12 @@ export const checkPluginArchive = async (
 ): Promise<PluginArchiveCheckResult> => {
   const unpacked = await unpackAndAuditPluginArchive(archiveBytes);
   if (!unpacked.ok) {
-    const diagnostics = [...unpacked.diagnostics];
-    const errorMessages = errorMessagesFromDiagnostics(diagnostics);
-    if (errorMessages.length === 0) {
-      errorMessages.push(unpacked.error);
-    }
+    const hasDiagnosticError = unpacked.diagnostics.some(diag => diag.severity === 'error');
     return {
       ok: false,
       manifest: unpacked.manifest,
-      diagnostics,
-      errors: errorMessages,
+      archiveError: hasDiagnosticError ? null : unpacked.error,
+      diagnostics: [...unpacked.diagnostics],
       files: [],
     };
   }
@@ -149,26 +55,13 @@ export const checkPluginArchive = async (
     diagnostics.push(...evaluateHostCompatSide('web', manifest.hostCompat, hostTable));
   }
 
-  const hasServerCompatError = diagnostics.some(diag => diag.side === 'server' && diag.severity === 'error');
-  if (
-    options.serverHostImport !== undefined
-    && archive.serverSource !== undefined
-    && !hasServerCompatError
-  ) {
-    diagnostics.push(...await runServerRuntimeSmokeCheck(
-      manifest,
-      archive.serverSource,
-      options.serverHostImport,
-    ));
-  }
-
-  const errors = errorMessagesFromDiagnostics(diagnostics);
+  const hasError = diagnostics.some(diag => diag.severity === 'error');
 
   return {
-    ok: errors.length === 0,
+    ok: !hasError,
     manifest,
+    archiveError: null,
     diagnostics,
-    errors,
     files,
   };
 };

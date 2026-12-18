@@ -6,7 +6,7 @@ import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { MOCKED_FETCH_EGRESS, setupAppTest } from '@floway-dev/gateway-runtime/testing';
 import { assertEquals, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
 import type { UpstreamRecord } from '@floway-dev/upstream';
-import type { BlueprintUpstreamRecordBase, SerializedUpstreamRecordBase } from '@floway-dev/upstream-control-plane';
+import type { BlueprintUpstreamRecordBase } from '@floway-dev/upstream-control-plane';
 import { createVendorControlPlaneRouteTestApp } from '@floway-dev/upstream-control-plane/testing';
 
 const timestamp = '2026-04-29T00:00:00.000Z';
@@ -30,7 +30,7 @@ const buildClaudeCodeRecord = (overrides: Partial<UpstreamRecord> = {}): Upstrea
   ...overrides,
 });
 
-const serializeBase = (record: UpstreamRecord): SerializedUpstreamRecordBase => ({
+const serializeBase = (record: UpstreamRecord): BlueprintUpstreamRecordBase & { hue: number } => ({
   id: record.id,
   name: record.name,
   enabled: record.enabled,

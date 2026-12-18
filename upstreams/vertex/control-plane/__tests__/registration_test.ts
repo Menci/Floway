@@ -7,7 +7,6 @@ import {
   createUpstreamControlPlaneRegistry,
   validateCreateUpstreamBody,
   type BlueprintUpstreamRecordBase,
-  type SerializedUpstreamRecordBase,
 } from '@floway-dev/upstream-control-plane';
 import { vertexUpstreamRegistration } from '@floway-dev/upstream-vertex';
 
@@ -55,7 +54,7 @@ const buildVertexRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRec
   ...overrides,
 });
 
-const serializeBase = (record: UpstreamRecord): SerializedUpstreamRecordBase => ({
+const serializeBase = (record: UpstreamRecord): BlueprintUpstreamRecordBase & { hue: number } => ({
   id: record.id,
   name: record.name,
   enabled: record.enabled,

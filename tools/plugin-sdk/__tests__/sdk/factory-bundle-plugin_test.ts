@@ -6,7 +6,7 @@ import { build as viteBuild } from 'vite';
 import { describe, expect, test } from 'vitest';
 
 import {
-  pluginFactoryBundler,
+  createPluginFactoryBundler,
   transformChunkToPluginFactory,
 } from '../../src/sdk/factory-bundle-plugin.ts';
 import { createHostImport } from '@floway-dev/gateway-plugins-shared';
@@ -35,11 +35,9 @@ describe('transformChunkToPluginFactory', () => {
       '}',
     ].join('\n');
 
-    const allowed = new Set(['zod', 'react', 'hono/client', 'react-dom', '@floway-dev/pricing']);
     const result = transformChunkToPluginFactory(chunk, {
       filename: 'web/index.mjs',
       side: 'web',
-      allowedHostSpecifiers: allowed,
     });
 
     expect([...result.importedSymbols.zod!].sort()).toEqual(['string', 'z']);
@@ -77,7 +75,6 @@ describe('transformChunkToPluginFactory', () => {
     const transformed = transformChunkToPluginFactory(chunk, {
       filename: 'server/index.mjs',
       side: 'server',
-      allowedHostSpecifiers: new Set(['zod']),
     });
 
     const evaluated = await evalPluginFactory(transformed.code, {
@@ -97,7 +94,6 @@ describe('transformChunkToPluginFactory', () => {
     const transformed = transformChunkToPluginFactory(chunk, {
       filename: 'server/index.mjs',
       side: 'server',
-      allowedHostSpecifiers: new Set(['zod', 'hono', 'hono/client']),
     });
 
     const evaluated = await evalPluginFactory(transformed.code, {
@@ -126,7 +122,7 @@ describe('transformChunkToPluginFactory', () => {
   });
 });
 
-describe('pluginFactoryBundler in Vite 8 / Rolldown', () => {
+describe('createPluginFactoryBundler in Vite 8 / Rolldown', () => {
   const buildWithFiles = async (
     side: 'server' | 'web',
     files: Readonly<Record<string, string>>,
@@ -138,7 +134,7 @@ describe('pluginFactoryBundler in Vite 8 / Rolldown', () => {
         writeFileSync(join(dir, relPath), content, 'utf8');
       }
       const entry = join(dir, entryFile);
-      const { plugin, capture } = pluginFactoryBundler({ side });
+      const { plugin, capture } = createPluginFactoryBundler({ side });
       const output = await viteBuild({
         configFile: false,
         logLevel: 'silent',
@@ -217,7 +213,7 @@ describe('pluginFactoryBundler in Vite 8 / Rolldown', () => {
   });
 
   test('sorts emitted CSS bundle assets deterministically by fileName', () => {
-    const { plugin, capture } = pluginFactoryBundler({ side: 'web' });
+    const { plugin, capture } = createPluginFactoryBundler({ side: 'web' });
     const hook = plugin.generateBundle;
     const handler = typeof hook === 'function' ? hook : hook?.handler;
     expect(handler).toBeDefined();

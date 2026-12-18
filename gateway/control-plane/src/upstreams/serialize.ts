@@ -14,36 +14,10 @@ import {
   type SerializedUpstreamRecordBase,
   type UpstreamControlPlaneRegistry,
 } from '@floway-dev/upstream-control-plane';
-import { UPSTREAM_OPTION_SPECS, type UpstreamOptionSpec } from '@floway-dev/upstream-shared';
-
-const defaultValueForSpec = (spec: UpstreamOptionSpec): unknown => {
-  switch (spec.kind) {
-  case 'boolean':
-    return false;
-  case 'enum':
-    return spec.values[0];
-  case 'number':
-    return spec.min ?? 0;
-  case 'string':
-    return '';
-  case 'presetOrString':
-    return { preset: spec.presets[0] };
-  }
-};
-
-const buildDegradedOptionDefaults = (): UpstreamOptionDefaults => {
-  const defaults: Record<string, unknown> = {};
-  for (const [id, spec] of Object.entries(UPSTREAM_OPTION_SPECS)) {
-    defaults[id] = defaultValueForSpec(spec);
-  }
-  return Object.freeze(defaults) as UpstreamOptionDefaults;
-};
-
-const DEGRADED_OPTION_DEFAULTS = buildDegradedOptionDefaults();
 
 const serializeBase = (
   upstream: UpstreamRecord,
-  optionDefaults: UpstreamOptionDefaults,
+  optionDefaults: UpstreamOptionDefaults | null,
 ): SerializedUpstreamRecordBase => ({
   id: upstream.id,
   name: upstream.name,
@@ -63,7 +37,7 @@ const serializeBase = (
 });
 
 const serializeDegraded = (upstream: UpstreamRecord, config: unknown) => ({
-  ...serializeBase(upstream, DEGRADED_OPTION_DEFAULTS),
+  ...serializeBase(upstream, null),
   kind: upstream.kind,
   config,
   state: null,
@@ -128,7 +102,7 @@ export const serializeUpstreamForExport = <Registrations extends readonly AnyUps
   const registration = registry.find(upstream.kind);
   if (registration === undefined) {
     return {
-      ...serializeBase(upstream, DEGRADED_OPTION_DEFAULTS),
+      ...serializeBase(upstream, null),
       kind: upstream.kind,
       config: cloneValue(upstream.config),
       state: cloneValue(upstream.state),

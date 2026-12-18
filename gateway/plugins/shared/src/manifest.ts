@@ -131,9 +131,5 @@ export const readUnsupportedManifestSchemaVersion = (raw: unknown): string | nul
   }
   const version = (raw as { schemaVersion?: unknown }).schemaVersion;
   if (version === PLUGIN_MANIFEST_SCHEMA_VERSION) return null;
-  if (version === undefined) return 'undefined';
-  if (typeof version === 'symbol' || typeof version === 'function' || typeof version === 'bigint') {
-    return String(version);
-  }
   return JSON.stringify(version);
 };

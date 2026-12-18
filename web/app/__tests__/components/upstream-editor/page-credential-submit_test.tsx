@@ -56,12 +56,13 @@ vi.mock('../../../src/components/upstream-editor/workspace', () => ({ UpstreamWo
 const blueprint = upstreamRecord('', { kind: 'chatgpt', config: { accounts: [] }, state: { accounts: [] } });
 
 const renderPage = (record: UpstreamRecord, mode: 'create' | 'edit') => {
+  const data = mode === 'create'
+    ? { mode: 'create' as const, origin: 'new' as const, editLevel: 'full' as const, record, discovered: null, proxies: [], runtime: { kind: 'node' as const, runtimeLocation: 'TEST' } }
+    : { mode: 'edit' as const, editLevel: 'full' as const, record, discovered: null, proxies: [], runtime: { kind: 'node' as const, runtimeLocation: 'TEST' } };
   const router = createMemoryRouter([
     {
       path: '/editor',
-      element: <OutcomeToastProvider><UpstreamEditorPage data={{
-        mode, editLevel: 'full', record, discovered: null, proxies: [], runtime: { kind: 'node', runtimeLocation: 'TEST' },
-      }} /></OutcomeToastProvider>,
+      element: <OutcomeToastProvider><UpstreamEditorPage data={data} /></OutcomeToastProvider>,
     },
     { path: '/dashboard/providers/upstreams/:id', element: <div>Saved upstream</div> },
   ], { initialEntries: ['/editor'] });

@@ -6,18 +6,17 @@ import { loadEditorAux } from '../components/upstream-editor/data';
 import { UpstreamEditorPage } from '../components/upstream-editor/page';
 import { i18n } from '../i18n';
 import {
-  ensureUpstreamKindsResolved,
-  isUpstreamKindCreatable,
+  ensureUpstreamKindCreatable,
   upstreamWebRegistry,
 } from '../upstreams';
 import type { Route } from './+types/dashboard-providers-upstreams-copy';
-import { dashboardWorkspaceHandle } from './dashboard-route-handle';
+import { dashboardWorkspaceSubpageHandle } from './dashboard-route-handle';
 import { requireDashboardAdmin } from './guards';
 import { revalidateOnPathnameChange } from './revalidation';
 import { pickDistinctHue } from '@floway-dev/web-lib';
 import { withoutUiTextEditorMarkers } from '@floway-dev/web-ui-text-editor';
 
-export const handle = dashboardWorkspaceHandle;
+export const handle = dashboardWorkspaceSubpageHandle('/dashboard/providers/upstreams');
 
 // API-key credentials copy with the rest of the config and stay editable on
 // the copy; OAuth credentials are deliberately reset to the provider's
@@ -33,7 +32,7 @@ const copyableRecord = (source: UpstreamRecord, name: string, hue: number): Upst
     created_at: '',
     updated_at: '',
     option_overrides: structuredClone(source.option_overrides),
-    option_defaults: structuredClone(source.option_defaults),
+    option_defaults: source.option_defaults === null ? null : structuredClone(source.option_defaults),
     disabled_public_model_ids: [...source.disabled_public_model_ids],
     proxy_fallback_list: structuredClone(source.proxy_fallback_list),
     model_prefix: source.model_prefix === null ? null : structuredClone(source.model_prefix),
@@ -56,8 +55,7 @@ export async function clientLoader({ params }: Route.ClientLoaderArgs) {
   if (sourceResult.error) throw new Error(sourceResult.error.message);
   if (upstreamsResult.error) throw new Error(upstreamsResult.error.message);
   const source = sourceResult.data;
-  await ensureUpstreamKindsResolved([source.kind]);
-  if (source.pluginUnavailable === true || !isUpstreamKindCreatable(source.kind)) {
+  if (source.pluginUnavailable === true || !(await ensureUpstreamKindCreatable(source.kind))) {
     throw redirect('/dashboard/providers/upstreams');
   }
   const record = copyableRecord(
@@ -69,6 +67,7 @@ export async function clientLoader({ params }: Route.ClientLoaderArgs) {
     ...aux,
     editLevel: 'full' as const,
     mode: 'create' as const,
+    origin: 'copy' as const,
     record,
     discovered: null,
   };

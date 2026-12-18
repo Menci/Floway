@@ -10,11 +10,13 @@ import { parse } from 'jsonc-parser';
 import { describe, expect, test } from 'vitest';
 
 import {
-  buildBuiltinPluginArchive,
   buildPluginArchive,
-  discoverBuiltinUpstreamVendors,
   initPluginProject,
 } from '@floway-dev/plugin-sdk';
+import {
+  buildBuiltinPluginArchive,
+  discoverBuiltinUpstreamVendors,
+} from '@floway-dev/plugin-sdk/repo';
 
 const execute = promisify(execFile);
 const require = createRequire(import.meta.url);

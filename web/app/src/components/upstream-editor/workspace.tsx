@@ -18,7 +18,7 @@ import { useTranslation } from '../../i18n/translation';
 import { useRequiredUpstreamWebRegistration } from '../../upstreams';
 import { MODEL_ERROR_EDITOR_LENGTH, modelErrorExcerpt } from '../upstreams/model-error';
 import type { ModelListingFailure, ModelRow, UpstreamEditLevel, UpstreamEditorValues } from './data';
-import { canFetchModelCatalog, hasLocalManualCatalog, manualModelsSupported, modelsEditable, publicModelId } from './data';
+import { canFetchModelCatalog, hasLocalManualCatalog, isPluginConfigReadOnly, manualModelsSupported, modelsEditable, publicModelId } from './data';
 import { shapeForKind } from './endpoints';
 import { ModelDetail } from './model-detail';
 import { modelValidationIssues } from './model-validation';
@@ -339,7 +339,7 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
   const narrowItem = useNarrowListItemClass();
   const registration = useRequiredUpstreamWebRegistration(record.kind);
   const autoFetchCheck = registration.autoFetchEnabled;
-  const autoFetchEnabled = autoFetchCheck === undefined ? true : autoFetchCheck(config);
+  const autoFetchEnabled = isPluginConfigReadOnly(record) || autoFetchCheck === undefined ? true : autoFetchCheck(config);
   const canFetch = canFetchModelCatalog(record, config);
   const rows = useMemo<ModelRow[]>(() => {
     const visibleDiscovered = autoFetchEnabled ? discovered : [];

@@ -66,6 +66,7 @@ const zhHansCN = {
     },
     upstreams: {
       title: '上游',
+      breadcrumbLabel: '上游导航',
       empty: '尚未配置上游。添加上游后即可提供模型服务。',
       actions: {
         create: '新建上游',
@@ -142,7 +143,6 @@ const zhHansCN = {
         prefixInvalid: '前缀必须以 / 结尾，只能包含字母、数字、点、下划线、连字符或斜杠，且不超过 {{max, number}} 个字符。',
         prefixDescription: '作为字面前缀匹配传入的模型 ID，必须以 / 结尾。',
         actions: {
-          back: '返回上游列表',
           save: '保存更改',
           reorder: '拖动排序',
           remove: '移除',
@@ -190,6 +190,7 @@ const zhHansCN = {
         },
         options: {
           inheritedValue: '{{value}}（{{source}}）',
+          defaultUnavailable: '默认值不可用（插件未加载）',
           sources: {
             default: '默认',
             upstream: '上游',
@@ -1899,6 +1900,10 @@ const zhHansCN = {
       errorBoundary: {
         title: '插件界面渲染失败',
         description: '该插件在渲染配置界面时出现异常。已保存的配置在下方以只读方式展示。',
+      },
+      syncError: {
+        title: '插件界面同步失败',
+        detail: '无法从服务端同步插件界面资源：{{message}}',
       },
       development: {
         title: '开发',

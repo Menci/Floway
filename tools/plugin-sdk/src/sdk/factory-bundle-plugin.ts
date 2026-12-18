@@ -142,7 +142,6 @@ const allowedHostSpecifiersForSide = (side: PluginSide): ReadonlySet<string> =>
 export interface TransformToPluginFactoryOptions {
   readonly filename: string;
   readonly side: PluginSide;
-  readonly allowedHostSpecifiers?: ReadonlySet<string>;
 }
 
 export interface TransformToPluginFactoryResult {
@@ -154,7 +153,7 @@ export const transformChunkToPluginFactory = (
   code: string,
   options: TransformToPluginFactoryOptions,
 ): TransformToPluginFactoryResult => {
-  const allowedHostSpecifiers = options.allowedHostSpecifiers ?? allowedHostSpecifiersForSide(options.side);
+  const allowedHostSpecifiers = allowedHostSpecifiersForSide(options.side);
   const parsed = parseSync(options.filename, code, { sourceType: 'module' });
   if (parsed.errors.length > 0) {
     throw new Error(
@@ -369,14 +368,11 @@ export interface PluginFactoryBundleCapture {
 
 export interface PluginFactoryBundlerOptions {
   readonly side: PluginSide;
-}
-
-interface InternalPluginFactoryBundlerOptions extends PluginFactoryBundlerOptions {
   readonly allowedBundledFlowayPackages?: ReadonlySet<string>;
 }
 
 export const createPluginFactoryBundler = (
-  options: InternalPluginFactoryBundlerOptions,
+  options: PluginFactoryBundlerOptions,
 ): { readonly plugin: Plugin; readonly capture: PluginFactoryBundleCapture } => {
   const allowedHostSpecifiers = allowedHostSpecifiersForSide(options.side);
   const allowedBundledFlowayPackages = options.allowedBundledFlowayPackages ?? new Set<string>();
@@ -466,7 +462,6 @@ export const createPluginFactoryBundler = (
       const transformed = transformChunkToPluginFactory(chunk.code, {
         filename: chunk.fileName,
         side: options.side,
-        allowedHostSpecifiers,
       });
       chunk.code = transformed.code;
 
@@ -478,8 +473,3 @@ export const createPluginFactoryBundler = (
 
   return { plugin, capture };
 };
-
-export const pluginFactoryBundler = (
-  options: PluginFactoryBundlerOptions,
-): { readonly plugin: Plugin; readonly capture: PluginFactoryBundleCapture } =>
-  createPluginFactoryBundler({ side: options.side });

@@ -54,7 +54,7 @@ describe('buildBuiltinPluginArchive', () => {
       ]);
 
       const check = await checkPluginArchive(built.archiveBytes);
-      expect(check.errors).toEqual([]);
+      expect(check.archiveError).toBeNull();
       expect(check.diagnostics).toEqual([]);
       expect(check.ok).toBe(true);
       expect(check.manifest).toEqual(built.manifest);
