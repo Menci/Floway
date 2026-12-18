@@ -13,6 +13,22 @@ description: Build, validate, update SDK versions, and deploy Floway `.flwplg` u
 - When Floway bumps `HOST_CONTRACT_EPOCH` or changes exported symbol signatures in `HOST_COMPAT_TABLE`, plugin authors run `floway-plugin update-sdk`, adapt to any TypeScript/ABI diagnostics, rebuild, and upload the updated `.flwplg` archive.
 - Every `.flwplg` manifest records exact per-symbol TypeScript ABI fingerprints (`hostCompat.server` and `hostCompat.web`) for every host symbol the plugin actually imports so both the CLI checker and the running Floway host diagnose drift or missing symbols precisely.
 
+## Agent Workflow
+
+When a user asks you to build a Floway plugin for a target Floway instance (`<FLOWAY_URL>`):
+
+1. **Prepare the SDK first (no credentials required):**
+   - If the current directory is empty, immediately fetch `<FLOWAY_URL>/api/plugins/sdk/meta.json`, download the tarball into `.floway/<filename>`, verify its SHA-256, and install `@floway-dev/plugin-sdk` + `typescript` in the current directory before asking the user any questions.
+   - If the current directory already contains `floway.plugin.ts`, run `pnpm exec floway-plugin update-sdk --url <FLOWAY_URL>` first to sync with the target server.
+   - Only ask which subdirectory name to create when the current directory contains unrelated files.
+2. **Clarify what plugin to build:**
+   - Once the SDK is installed (or if a subdirectory name is needed), ask concise questions about the plugin to build (target upstream/service, protocols, auth/config fields, model catalog mode, and plugin metadata) if the user has not already specified them. Do **not** ask for `FLOWAY_ADMIN_KEY` or deployment confirmation at this stage.
+3. **Scaffold, implement, and verify locally:**
+   - Run `pnpm exec floway-plugin init . --sdk-tarball "file:./.floway/<filename>" --force` and `pnpm install --ignore-scripts`, implement the server/web/locale files, write `FLOWAY_URL=<FLOWAY_URL>` to `.env` (leaving `FLOWAY_ADMIN_KEY=` empty), and verify `pnpm run typecheck`, `pnpm run build`, and `pnpm run check` all succeed with 0 errors.
+4. **Offer deployment & handle credentials safely:**
+   - Only after `floway-plugin check` passes, ask whether the user wants to install the built `.flwplg` archive onto `<FLOWAY_URL>`.
+   - If they want to deploy via CLI, **prefer asking the user to write `FLOWAY_ADMIN_KEY` into `.env` themselves** (and tell you when ready to run `pnpm run upload:dry-run` / `pnpm run upload`) or upload the `.flwplg` file directly on the Floway Plugins page, rather than pasting the admin key into chat. Never echo, log, or commit `FLOWAY_ADMIN_KEY` or `.env`.
+
 ## Self-Hosted SDK Bootstrap
 
 Floway does not publish `@floway-dev/plugin-sdk` to npm. Every Floway server hosts its own matching SDK bundle (types, CLI, templates, `SKILL.md`, and `host-compat.json`) publicly without authentication:
@@ -21,28 +37,30 @@ Floway does not publish `@floway-dev/plugin-sdk` to npm. Every Floway server hos
 - `GET /api/plugins/sdk/skill.md` — this skill guide for the running Floway version
 - `GET /api/plugins/sdk/tarballs/<filename>` — self-contained `@floway-dev/plugin-sdk` `.tgz` tarball
 
-Bootstrap a brand-new plugin workspace against a running Floway instance:
+Bootstrap a plugin workspace in the current directory against a running Floway instance:
 
 ```bash
-mkdir -p my-upstream-plugin/.floway && cd my-upstream-plugin
 export FLOWAY_URL="http://127.0.0.1:8788"
+mkdir -p .floway
 
 # 1. Fetch metadata and download the matching SDK tarball (public, no credentials needed)
 TARBALL="$(curl -fsSL "$FLOWAY_URL/api/plugins/sdk/meta.json" | node -e "const m=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(m.filename)")"
 curl -fsSL "$FLOWAY_URL/api/plugins/sdk/tarballs/$TARBALL" -o ".floway/$TARBALL"
 
-# 2. Install the SDK tarball and scaffold the workspace
+# 2. Install the SDK tarball
 pnpm init
 pnpm add -D "file:./.floway/$TARBALL" typescript --ignore-scripts
+
+# 3. Once plugin metadata is known, scaffold the workspace
 pnpm exec floway-plugin init . --sdk-tarball "file:./.floway/$TARBALL" --force
 pnpm install --ignore-scripts
 ```
 
-Configure `.env` (never commit `.env`; keep `.env.example` committed). `FLOWAY_URL` is used by `update-sdk` and `upload`; `FLOWAY_ADMIN_KEY` is only required when uploading/managing plugins via `/api/plugins`:
+Configure `.env` (never commit `.env`; keep `.env.example` committed). `FLOWAY_URL` is used by `update-sdk` and `upload`; `FLOWAY_ADMIN_KEY` is only required when uploading/managing plugins via `/api/plugins` (have the user fill it into `.env` locally):
 
 ```dotenv
 FLOWAY_URL=http://127.0.0.1:8788
-FLOWAY_ADMIN_KEY=your-admin-key
+FLOWAY_ADMIN_KEY=
 ```
 
 ## Factory Module Runtime Contract
