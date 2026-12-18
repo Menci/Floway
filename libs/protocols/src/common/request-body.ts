@@ -21,6 +21,10 @@ export const isLazyUploadedFile = (file: UploadedFile): file is LazyUploadedFile
 export interface HttpMultipartPart {
   readonly name: string;
   readonly value: string | UploadedFile;
+  // Declared Content-Type header on the part when present on the wire; absent
+  // when the part omitted Content-Type (distinct from `UploadedFile.mediaType`,
+  // which falls back to `'text/plain'` per WHATWG FormData).
+  readonly contentType?: string;
 }
 
 export type HttpRequestBody =

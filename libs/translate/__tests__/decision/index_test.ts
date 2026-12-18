@@ -4,10 +4,12 @@ import {
   decisionRequestIncompatibility,
   parseDecisionRequest,
   parseDecisionResponse,
+  parseSystemOneMultipartRequest,
   renderDecisionResponse,
   serializeDecisionRequest,
 } from '../../src/decision/index.ts';
-import { parseJSONWithRawNumbers } from '@floway-dev/json-shared';
+import { encodeBase64, parseJSONWithRawNumbers } from '@floway-dev/json-shared';
+import type { HttpMultipartPart } from '@floway-dev/protocols/common';
 
 const choiceRequest = {
   model: 'microsoft-decision-1',
@@ -209,6 +211,159 @@ describe('image evidence', () => {
     };
     expect(wire.assets).toEqual({ 'image-0': { type: 'image', format: 'png', data_base64: 'AAAA' } });
     expect(wire.state).toEqual(['Inspect this.', 'image-0']);
+
+    const jpegParsed = parseDecisionRequest('openai-decisions', {
+      ...imageRequest,
+      input: [{ role: 'user', content: [{ type: 'input_image', image_url: 'data:image/jpeg;base64,BBBB' }] }],
+    });
+    const jpegWire = serializeDecisionRequest('typesafe-systemone', 'raw', jpegParsed.request) as {
+      assets: Record<string, { type: string; format: string; data_base64: string }>;
+    };
+    expect(jpegWire.assets).toEqual({ 'image-0': { type: 'image', format: 'jpeg', data_base64: 'BBBB' } });
+  });
+});
+
+describe('System One multipart ingress and embedded asset references', () => {
+  const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00]);
+  const JPEG_BYTES = new Uint8Array([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10]);
+  const PNG_B64 = encodeBase64(PNG_BYTES);
+  const JPEG_B64 = encodeBase64(JPEG_BYTES);
+
+  const requestPart = (body: Record<string, unknown>, contentType?: string): HttpMultipartPart => ({
+    name: 'request',
+    ...(contentType === undefined ? {} : { contentType }),
+    value: JSON.stringify(body),
+  });
+
+  test('materializes multipart image parts into base64 assets and lifts embedded references across dialects', () => {
+    const parsed = parseSystemOneMultipartRequest([
+      requestPart({
+        model: 'microsoft-decision-1-1',
+        state: 'Compare <image:door> with <image:badge>.',
+        assets: {
+          '<image:door>': { type: 'image', part: 'asset-0', data_base64: 'ignored-when-part-present' },
+          '<image:badge>': { type: 'image', part: 'asset-1' },
+          '<image:inline>': { type: 'image', format: 'png', data_base64: 'AAAA' },
+        },
+        questions: {
+          match: { type: 'noul', instructions: 'Does it match <image:inline>?' },
+        },
+      }, 'application/json; charset=utf-8'),
+      {
+        name: 'asset-0',
+        contentType: 'image/png',
+        value: { name: 'asset-0', mediaType: 'image/png', bytes: PNG_BYTES },
+      },
+      // Omitted Content-Type and omitted filename on a raw JPEG upload.
+      {
+        name: 'asset-1',
+        value: { name: '', mediaType: 'application/octet-stream', bytes: JPEG_BYTES },
+      },
+    ]);
+
+    expect(parsed.model).toBe('microsoft-decision-1-1');
+    expect(serializeDecisionRequest('typesafe-systemone', 'raw-ms', parsed.request)).toEqual({
+      model: 'raw-ms',
+      state: 'Compare <image:door> with <image:badge>.',
+      assets: {
+        '<image:door>': { type: 'image', format: 'png', data_base64: PNG_B64 },
+        '<image:badge>': { type: 'image', format: 'jpeg', data_base64: JPEG_B64 },
+        '<image:inline>': { type: 'image', format: 'png', data_base64: 'AAAA' },
+      },
+      questions: {
+        match: { type: 'noul', instructions: 'Does it match <image:inline>?' },
+      },
+    });
+    expect(serializeDecisionRequest('openai-decisions', 'gpt-6-luna', parsed.request)).toEqual({
+      model: 'gpt-6-luna',
+      input: [{
+        role: 'user',
+        content: [
+          { type: 'input_text', text: 'Compare ' },
+          { type: 'input_image', image_url: `data:image/png;base64,${PNG_B64}` },
+          { type: 'input_text', text: ' with ' },
+          { type: 'input_image', image_url: `data:image/jpeg;base64,${JPEG_B64}` },
+          { type: 'input_text', text: '.' },
+        ],
+      }],
+      questions: [{
+        type: 'predicate',
+        name: 'match',
+        instructions: [
+          { type: 'input_text', text: 'Does it match ' },
+          { type: 'input_image', image_url: 'data:image/png;base64,AAAA' },
+          { type: 'input_text', text: '?' },
+        ],
+      }],
+    });
+  });
+
+  test('detects embedded asset references in criteria as uncarried across dialects', () => {
+    const parsed = parseDecisionRequest('typesafe-systemone', {
+      model: 'm',
+      state: 'target',
+      assets: { '[ref]': { type: 'image', format: 'png', data_base64: PNG_B64 } },
+      questions: {
+        q: {
+          type: 'choice',
+          instructions: 'Match?',
+          criteria: { yes: 'Matches [ref] closely.', no: 'Does not match.' },
+        },
+      },
+    });
+    expect(parsed.request.uncarriedAssetReferences).toEqual([{ question: 'q', reference: '[ref]' }]);
+    expect(decisionRequestIncompatibility('openai-decisions', parsed.request)).toContain('references the image asset "[ref]"');
+  });
+
+  test('enforces System One multipart rules and rejects part references on plain JSON requests', () => {
+    // Plain JSON request cannot reference a multipart part.
+    expect(() => parseDecisionRequest('typesafe-systemone', {
+      ...choiceRequest,
+      assets: { photo: { type: 'image', part: 'asset-0' } },
+    })).toThrow('requires a multipart/form-data request');
+
+    // Request-only multipart without assets is valid.
+    expect(parseSystemOneMultipartRequest([requestPart(choiceRequest, 'application/json')]).model).toBe('microsoft-decision-1');
+
+    // Empty or wrong first part name, or non-JSON request part content type.
+    expect(() => parseSystemOneMultipartRequest([])).toThrow('first part named "request"');
+    expect(() => parseSystemOneMultipartRequest([
+      { name: 'asset-0', contentType: 'image/png', value: { name: 'a.png', mediaType: 'image/png', bytes: PNG_BYTES } },
+      requestPart(choiceRequest, 'application/json'),
+    ])).toThrow('first part must be named "request"');
+    expect(() => parseSystemOneMultipartRequest([requestPart(choiceRequest, 'text/plain')])).toThrow('application/json');
+
+    // Duplicate part name, reserved name, disallowed explicit content type, and non-image bytes.
+    expect(() => parseSystemOneMultipartRequest([
+      requestPart({ ...choiceRequest, assets: { a: { part: 'p1' } } }),
+      { name: 'p1', contentType: 'image/png', value: { name: 'a.png', mediaType: 'image/png', bytes: PNG_BYTES } },
+      { name: 'p1', contentType: 'image/png', value: { name: 'b.png', mediaType: 'image/png', bytes: PNG_BYTES } },
+    ])).toThrow('duplicated');
+    expect(() => parseSystemOneMultipartRequest([
+      requestPart(choiceRequest),
+      { name: 'request', contentType: 'image/png', value: { name: 'a.png', mediaType: 'image/png', bytes: PNG_BYTES } },
+    ])).toThrow('reserved');
+    expect(() => parseSystemOneMultipartRequest([
+      requestPart({ ...choiceRequest, assets: { a: { part: 'p1' } } }),
+      { name: 'p1', contentType: 'text/plain', value: { name: 'a.png', mediaType: 'text/plain', bytes: PNG_BYTES } },
+    ])).toThrow('unsupported content type');
+    expect(() => parseSystemOneMultipartRequest([
+      requestPart({ ...choiceRequest, assets: { a: { part: 'p1' } } }),
+      { name: 'p1', contentType: 'image/png', value: { name: 'a.png', mediaType: 'image/png', bytes: new Uint8Array([1, 2, 3, 4]) } },
+    ])).toThrow('PNG or JPEG');
+
+    // Missing, unused, and doubly-claimed parts.
+    expect(() => parseSystemOneMultipartRequest([
+      requestPart({ ...choiceRequest, assets: { a: { part: 'missing' } } }),
+    ])).toThrow('missing multipart part');
+    expect(() => parseSystemOneMultipartRequest([
+      requestPart(choiceRequest),
+      { name: 'orphan', contentType: 'image/png', value: { name: 'a.png', mediaType: 'image/png', bytes: PNG_BYTES } },
+    ])).toThrow('not referenced by any asset');
+    expect(() => parseSystemOneMultipartRequest([
+      requestPart({ ...choiceRequest, assets: { a: { part: 'p1' }, b: { part: 'p1' } } }),
+      { name: 'p1', contentType: 'image/png', value: { name: 'a.png', mediaType: 'image/png', bytes: PNG_BYTES } },
+    ])).toThrow('more than one asset');
   });
 });
 

@@ -4,11 +4,12 @@ import {
   type InboundHttpResponseValue,
 } from '../../common/index.ts';
 import { decisionErrorBody } from '../lib/errors.ts';
-import { defineStep, required, service } from '@floway-dev/pipeline';
-import type { HttpRequestBody } from '@floway-dev/protocols/common';
+import { defineStep, getHeader, required, service, type HttpHeaders } from '@floway-dev/pipeline';
+import { isMultipartFormDataMediaType, type HttpRequestBody } from '@floway-dev/protocols/common';
 import type { DecisionProtocol } from '@floway-dev/protocols/decision';
 import {
   parseDecisionRequest,
+  parseSystemOneMultipartRequest,
   type CanonicalDecisionRequest,
   type ParsedDecisionRequest,
 } from '@floway-dev/translate/decision';
@@ -21,6 +22,7 @@ export const createParseDecisionHttpStage = (sourceProtocol: DecisionProtocol) =
       needs: {
         'inbound.http.url': required<string>(),
         'inbound.http.method': required<string>(),
+        'inbound.http.headers': required<HttpHeaders>(),
         'inbound.http.body': required<HttpRequestBody>(),
       },
       consumes: ['inbound.http.url', 'inbound.http.method', 'inbound.http.body'],
@@ -36,10 +38,18 @@ export const createParseDecisionHttpStage = (sourceProtocol: DecisionProtocol) =
       const { 'inbound.http.url': _url, 'inbound.http.method': _method, 'inbound.http.body': body, ...rest } = req;
       let parsedRequest: ParsedDecisionRequest;
       try {
-        if (body.kind !== 'json') {
-          throw new Error('Decision request body must be valid JSON');
+        const contentType = getHeader(rest['inbound.http.headers'], 'content-type');
+        if (sourceProtocol === 'typesafe-systemone' && isMultipartFormDataMediaType(contentType)) {
+          if (body.kind !== 'multipart') {
+            throw new Error('System One multipart/form-data request body is malformed');
+          }
+          parsedRequest = parseSystemOneMultipartRequest(body.parts);
+        } else {
+          if (body.kind !== 'json') {
+            throw new Error('Decision request body must be valid JSON');
+          }
+          parsedRequest = parseDecisionRequest(sourceProtocol, body.value);
         }
-        parsedRequest = parseDecisionRequest(sourceProtocol, body.value);
       } catch (error) {
         scope.services.dump?.error('gateway');
         const message = error instanceof Error ? error.message : String(error);
