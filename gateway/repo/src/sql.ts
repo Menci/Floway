@@ -78,7 +78,7 @@ import {
   type AgentSetupRenewal,
   type AgentSetupRepository,
   AgentSetupTokenCollisionError,
-} from '@floway-dev/gateway-agent-setup';
+} from '@floway-dev/gateway-agent-setup-shared';
 import {
   type AliasSelection,
   type AnnouncedMetadata,

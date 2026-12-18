@@ -1,6 +1,6 @@
 import type { OverviewBucket, OverviewBucketId } from './monitoring/bucket-sql.ts';
 import type { AccessPrincipal, AccessRecord, AccessRecordInput } from '@floway-dev/gateway-access-control';
-import type { AgentSetupRepository } from '@floway-dev/gateway-agent-setup';
+import type { AgentSetupRepository } from '@floway-dev/gateway-agent-setup-shared';
 import type {
   AliasSelection,
   AliasTarget,

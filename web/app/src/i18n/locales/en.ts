@@ -1926,6 +1926,18 @@ const en = {
         title: 'Plugin UI failed to render',
         description: 'This plugin failed to render its configuration view. Saved configuration is shown read-only below.',
       },
+      development: {
+        title: 'Development',
+        agentPromptTitle: 'Agent prompt',
+        agentPromptDescription: 'Give a coding agent instructions to build plugins for this instance',
+        sdkTitle: 'Download Plugin SDK',
+        sdkSize: '{{size, bytes}}',
+        unavailable: 'Run `pnpm run build:plugin-sdk` to package `@floway-dev/plugin-sdk` for this build',
+        toast: {
+          downloadPending: 'Downloading {{filename}}',
+          downloadSuccess: 'Downloaded {{filename}}',
+        },
+      },
     },
     settings: {
       account: {

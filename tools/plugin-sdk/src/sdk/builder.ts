@@ -10,9 +10,10 @@ import {
   createPluginFactoryBundler,
   type PluginFactoryBundleCapture,
 } from './factory-bundle-plugin.ts';
+import { getDefaultHostCompatTable } from './host-compat-default.ts';
+import { resolveSdkPackageRoot } from './sdk-root.ts';
 import {
   formatPluginArchiveFilename,
-  HOST_COMPAT_TABLE,
   parsePluginManifest,
   PLUGIN_ARCHIVE_EXTENSION,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
@@ -24,6 +25,7 @@ import {
 import { flowayUnoConfigBase } from '@floway-dev/web-winui/unocss-config';
 
 const EMPTY_PACKAGE_SET: ReadonlySet<string> = new Set();
+
 // Local midnight 2020-01-01 so fflate's DOS timestamp encoder (which reads
 // local getFullYear/getMonth/getDate/getHours) produces identical bytes across
 // all host timezones.
@@ -40,6 +42,21 @@ const compareCodeUnits = (a: string, b: string): number => (a < b ? -1 : a > b ?
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
+// A freshly scaffolded workspace extends `@floway-dev/plugin-sdk/tsconfig.json`,
+// which only resolves once the SDK is installed in that directory's node_modules.
+// Walk ancestor directories directly so pnpm's inherited NODE_PATH cannot
+// redirect resolution to a repo-side symlink whose relative extends target fails.
+const resolveFallbackTsconfig = (projectRoot: string): string | undefined => {
+  let dir = resolve(projectRoot);
+  while (true) {
+    if (existsSync(join(dir, 'node_modules', '@floway-dev', 'plugin-sdk', 'tsconfig.json'))) {
+      return undefined;
+    }
+    const parent = dirname(dir);
+    if (parent === dir) return resolve(resolveSdkPackageRoot(), 'tsconfig.json');
+    dir = parent;
+  }
+};
 const PLUGIN_SDK_CONFIG_STUB_PLUGIN: Plugin = {
   name: 'floway-plugin-sdk-config-stub',
   enforce: 'pre',
@@ -153,7 +170,7 @@ const generatePluginWebCss = async (
   return parts.length > 0 ? `${parts.join('\n')}\n` : '';
 };
 
-const evaluateLocaleFile = async (absPath: string): Promise<Record<string, unknown>> => {
+const evaluateLocaleFile = async (absPath: string, fallbackTsconfig?: string): Promise<Record<string, unknown>> => {
   if (absPath.endsWith('.json')) {
     const parsed: unknown = JSON.parse(readFileSync(absPath, 'utf8'));
     if (!isPlainObject(parsed)) {
@@ -166,6 +183,7 @@ const evaluateLocaleFile = async (absPath: string): Promise<Record<string, unkno
     configFile: false,
     logLevel: 'silent',
     root: dirname(absPath),
+    ...(fallbackTsconfig !== undefined ? { tsconfig: fallbackTsconfig } : {}),
   });
 
   if (isPlainObject(module.default)) {
@@ -192,6 +210,7 @@ const buildPluginSide = async (params: {
   readonly rootDir: string;
   readonly entryId: string;
   readonly virtualEntryCode?: string;
+  readonly fallbackTsconfig?: string;
   readonly allowedBundledFlowayPackages: ReadonlySet<string>;
 }): Promise<BuiltSideOutput> => {
   const { plugin: factoryPlugin, capture } = createPluginFactoryBundler({
@@ -213,6 +232,7 @@ const buildPluginSide = async (params: {
     logLevel: 'silent',
     mode: 'production',
     root: params.rootDir,
+    ...(params.fallbackTsconfig !== undefined ? { tsconfig: params.fallbackTsconfig } : {}),
     define: {
       'process.env.NODE_ENV': '"production"',
     },
@@ -313,6 +333,7 @@ export interface PluginBuildSpec {
   readonly homepage?: string;
   readonly contributions: PluginContributions;
   readonly outDir: string;
+  readonly fallbackTsconfig?: string;
   readonly allowedBundledFlowayPackages: ReadonlySet<string>;
   readonly writeArchive?: boolean;
   readonly hostCompatTable?: HostCompatTable;
@@ -347,7 +368,7 @@ export interface BuildPluginResult {
 
 export const compilePluginSpec = async (spec: PluginBuildSpec): Promise<BuildPluginResult> => {
   const startedAt = performance.now();
-  const hostCompatTable = spec.hostCompatTable ?? HOST_COMPAT_TABLE;
+  const hostCompatTable = spec.hostCompatTable ?? await getDefaultHostCompatTable();
   const archiveEntries = new Map<string, Uint8Array>();
 
   let serverCompat: Readonly<Record<string, Readonly<Record<string, string>>>> | undefined;
@@ -361,6 +382,7 @@ export const compilePluginSpec = async (spec: PluginBuildSpec): Promise<BuildPlu
       rootDir: spec.server.rootDir,
       entryId: spec.server.entryId,
       ...(spec.server.virtualEntryCode !== undefined ? { virtualEntryCode: spec.server.virtualEntryCode } : {}),
+      ...(spec.fallbackTsconfig !== undefined ? { fallbackTsconfig: spec.fallbackTsconfig } : {}),
       allowedBundledFlowayPackages: spec.allowedBundledFlowayPackages,
     });
     archiveEntries.set('server/index.mjs', strToU8(serverOut.code));
@@ -373,6 +395,7 @@ export const compilePluginSpec = async (spec: PluginBuildSpec): Promise<BuildPlu
       rootDir: spec.web.rootDir,
       entryId: spec.web.entryId,
       ...(spec.web.virtualEntryCode !== undefined ? { virtualEntryCode: spec.web.virtualEntryCode } : {}),
+      ...(spec.fallbackTsconfig !== undefined ? { fallbackTsconfig: spec.fallbackTsconfig } : {}),
       allowedBundledFlowayPackages: spec.allowedBundledFlowayPackages,
     });
     archiveEntries.set('web/index.mjs', strToU8(webOut.code));
@@ -392,7 +415,7 @@ export const compilePluginSpec = async (spec: PluginBuildSpec): Promise<BuildPlu
     if (localeEntries.length > 0) {
       webLocalesManifest = {};
       for (const [lang, localeFilePath] of localeEntries) {
-        const localeObj = await evaluateLocaleFile(localeFilePath);
+        const localeObj = await evaluateLocaleFile(localeFilePath, spec.fallbackTsconfig);
         const archivePath = `web/locales/${lang}.json`;
         archiveEntries.set(archivePath, strToU8(`${JSON.stringify(localeObj, null, 2)}\n`));
         webLocalesManifest[lang] = archivePath;
@@ -462,10 +485,12 @@ const resolveConfigSpec = async (
     throw new Error(`Plugin config file not found: ${absConfigPath}`);
   }
   const projectRoot = dirname(absConfigPath);
+  const fallbackTsconfig = resolveFallbackTsconfig(projectRoot);
   const { module } = await runnerImport<{ default?: unknown }>(absConfigPath, {
     configFile: false,
     logLevel: 'silent',
     root: projectRoot,
+    ...(fallbackTsconfig !== undefined ? { tsconfig: fallbackTsconfig } : {}),
     plugins: [PLUGIN_SDK_CONFIG_STUB_PLUGIN],
   });
 
@@ -502,6 +527,7 @@ const resolveConfigSpec = async (
     ...(config.homepage !== undefined ? { homepage: config.homepage } : {}),
     contributions: config.contributions,
     outDir: resolve(options.outDir ?? resolve(projectRoot, 'dist')),
+    ...(fallbackTsconfig !== undefined ? { fallbackTsconfig } : {}),
     allowedBundledFlowayPackages: EMPTY_PACKAGE_SET,
     ...(options.writeArchive !== undefined ? { writeArchive: options.writeArchive } : {}),
     ...(options.hostCompatTable !== undefined ? { hostCompatTable: options.hostCompatTable } : {}),

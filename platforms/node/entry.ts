@@ -7,6 +7,7 @@ import { WebSocketServer } from 'ws';
 
 import { bootstrapNodePlatform } from './src/bootstrap.ts';
 import { applyMigrations } from './src/migrate.ts';
+import { createNodePluginSdkAssetStore, nodePluginSdkDistDir } from './src/plugin-sdk-assets.ts';
 import { createNodePluginServerLoader } from './src/plugin-server-loader.ts';
 import { startScheduledMaintenance } from './src/scheduled-maintenance.ts';
 import { createNodeFetchHandler, nodeWebDistDir } from './src/static-web.ts';
@@ -64,6 +65,7 @@ const runtimeBindings: GatewayRuntimeBindings = {
   externalResourceFetcher: platform.externalResourceFetcher,
   dumpStore: platform.dumpStore,
   dumpBroker: platform.dumpBroker,
+  pluginSdkAssets: createNodePluginSdkAssetStore(nodePluginSdkDistDir()),
 };
 initGatewayRuntimeBindingsResolver(() => runtimeBindings);
 

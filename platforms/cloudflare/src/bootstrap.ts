@@ -5,6 +5,7 @@ import { cloudflareHttpContentDecoders } from './http-content-decoders.ts';
 import { cloudflareHttpContentEncoders } from './http-content-encoders.ts';
 import { createCloudflareImageProcessor, type ImagesBinding } from './image-processor.ts';
 import { KvImageCacheStore, type KvNamespace } from './kv-image-cache-store.ts';
+import type { AssetsFetcher } from './plugin-sdk-assets.ts';
 import { R2FileStore, type R2BucketLike } from './r2-file-store.ts';
 import { cloudflareSocketDial } from './socket-dial.ts';
 import { timingSafeEqual } from './timing-safe-equal.ts';
@@ -30,15 +31,16 @@ export interface CloudflareEnv {
   IMAGES: ImagesBinding;
   KV: KvNamespace;
   EXECUTION_DO: ExecutionDurableObjectNamespace;
+  ASSETS?: AssetsFetcher;
   [key: string]: unknown;
 }
 
-// Every binding declared on `CloudflareEnv` is load-bearing — D1 holds all
-// config and metrics, R2 stores file-backed response payloads and dump bodies,
-// Images re-encodes images, KV memoises the results, and EXECUTION_DO hosts
-// WebSocket fan-out for live dump streams. A missing binding means
-// wrangler.jsonc drifted from the code, so we refuse to initialise rather
-// than 503 on first use of the absent binding.
+// All five required bindings are load-bearing: D1 holds config and metrics, R2
+// stores file-backed response payloads and dump bodies, Images re-encodes images,
+// KV memoises the results, and EXECUTION_DO hosts WebSocket fan-out for live dump
+// streams. Any missing required binding means wrangler.jsonc drifted from the code,
+// so initialization fails fast before an absent binding triggers a mid-request 503.
+// `ASSETS` remains optional because it only serves bundled plugin SDK files.
 const REQUIRED_BINDINGS = ['DB', 'FILES', 'IMAGES', 'KV', 'EXECUTION_DO'] as const;
 
 const cloudflareExternalResourceFetcher = createCloudflareExternalResourceFetcher();

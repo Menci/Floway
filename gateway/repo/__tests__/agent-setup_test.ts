@@ -4,7 +4,7 @@ import { SqlRepo } from '../src/sql.ts';
 import type { Repo } from '../src/types.ts';
 import { InMemoryRepo } from './memory.ts';
 import { createSqliteTestDb } from './test-sqlite.ts';
-import { AgentSetupTokenCollisionError } from '@floway-dev/gateway-agent-setup';
+import { AgentSetupTokenCollisionError } from '@floway-dev/gateway-agent-setup-shared';
 
 type RepoFactory = () => Promise<Repo>;
 

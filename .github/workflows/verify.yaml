@@ -31,6 +31,8 @@ jobs:
       # validates the emitted browser graph.
       - name: Build web
         run: pnpm run build:web
+      - name: Build plugin SDK bundle
+        run: pnpm run build:plugin-sdk
 
   # Type checking resolves each package's dependencies from their `src` through
   # the workspace export maps — no tsconfig `references`, no build step — so a
@@ -123,7 +125,7 @@ jobs:
   #
   # Keeping total Verify jobs at 19 (1 build + 2 typecheck + 1 lint +
   # 2 test-installers + 13 test <= 19 so even a `main` push running alongside
-  # `build.yaml`'s single job stays within the 20-runner concurrency cap) avoids
+  # `build.yaml`'s single active job stays within the 20-runner concurrency cap) avoids
   # the 25–35 s runner-queue stall that 21 jobs hit on every run, while bringing
   # the slowest test shard in line with `test-installers` and `typecheck`.
   test:

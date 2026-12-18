@@ -26,7 +26,7 @@
   },
   "dependencies": {
     "@floway-dev/gateway-access-control": "workspace:*",
-    "@floway-dev/gateway-agent-setup": "workspace:*",
+    "@floway-dev/gateway-agent-setup-shared": "workspace:*",
     "@floway-dev/gateway-contracts": "workspace:*",
     "@floway-dev/json-shared": "workspace:*",
     "@floway-dev/platform": "workspace:*",

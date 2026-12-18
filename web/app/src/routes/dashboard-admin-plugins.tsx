@@ -12,6 +12,7 @@ import {
   reloadPlugins,
   usePluginsDataStore,
 } from '../components/plugins/data-store';
+import { PluginDevelopmentSection } from '../components/plugins/development-section';
 import { PluginInstallDialog, type StagedPluginUpload } from '../components/plugins/install-dialog';
 import { PluginsList } from '../components/plugins/list';
 import { useTranslation } from '../i18n/translation';
@@ -27,6 +28,7 @@ import {
   OutcomeMessageBar,
   PageHeader,
   Panel,
+  SETTINGS_PAGE_CLASS,
   useOutcomeToasts,
 } from '@floway-dev/web-ui';
 
@@ -39,8 +41,11 @@ export default function DashboardAdminPlugins() {
   const { t } = useTranslation();
   const toasts = useOutcomeToasts();
   const plugins = usePluginsDataStore(state => state.plugins);
+  const sdkMeta = usePluginsDataStore(state => state.sdkMeta);
+  const sdkError = usePluginsDataStore(state => state.sdkError);
   const pageError = usePluginsDataStore(state => state.error);
   const setPageError = usePluginsDataStore(state => state.setError);
+  const setSdkError = usePluginsDataStore(state => state.setSdkError);
   const upsertPluginLocal = usePluginsDataStore(state => state.upsertPluginLocal);
 
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -182,21 +187,25 @@ export default function DashboardAdminPlugins() {
         <OutcomeMessageBar onDismiss={() => setPageError(null)}>{pageError}</OutcomeMessageBar>
       )}
 
-      {plugins === null ? (
-        <Panel>
-          <EmptyStateLine>{t('common.errors.viewUnavailable')}</EmptyStateLine>
-        </Panel>
-      ) : (
-        <PluginsList
-          busyIds={busyIds}
-          installBusy={committing || stagedUpload?.phase === 'validating'}
-          onDownload={handleDownload}
-          onInstallClick={openInstallPicker}
-          onToggleEnabled={handleToggleEnabled}
-          onUninstall={handleUninstall}
-          plugins={plugins}
-        />
-      )}
+      <div aria-label={t('plugins.list.ariaLabel')} className={SETTINGS_PAGE_CLASS} role="region">
+        {plugins === null ? (
+          <Panel>
+            <EmptyStateLine>{t('common.errors.viewUnavailable')}</EmptyStateLine>
+          </Panel>
+        ) : (
+          <PluginsList
+            busyIds={busyIds}
+            installBusy={committing || stagedUpload?.phase === 'validating'}
+            onDownload={handleDownload}
+            onInstallClick={openInstallPicker}
+            onToggleEnabled={handleToggleEnabled}
+            onUninstall={handleUninstall}
+            plugins={plugins}
+          />
+        )}
+
+        <PluginDevelopmentSection onError={setSdkError} sdkError={sdkError} sdkMeta={sdkMeta} />
+      </div>
 
       <input
         accept={PLUGIN_ARCHIVE_EXTENSION}

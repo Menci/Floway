@@ -5,6 +5,7 @@ import {
   initCloudflareStaticPlatform,
   type CloudflareEnv,
 } from './src/bootstrap.ts';
+import { createCloudflarePluginSdkAssetStore } from './src/plugin-sdk-assets.ts';
 import { createSvalPluginServerLoader } from './src/plugin-sval-loader.ts';
 import { resolveScheduledRuntimeLocation } from './src/runtime-location.ts';
 import { upgradeCloudflareWebSocket } from './src/websocket.ts';
@@ -58,6 +59,7 @@ export default {
       externalResourceFetcher: platform.externalResourceFetcher,
       dumpStore: platform.dumpStore,
       dumpBroker: platform.dumpBroker,
+      ...(env.ASSETS !== undefined ? { pluginSdkAssets: createCloudflarePluginSdkAssetStore(env.ASSETS) } : {}),
     });
     return await app.fetch(req, env, ctx);
   },

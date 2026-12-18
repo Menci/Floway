@@ -7,6 +7,10 @@ on:
   schedule:
     - cron: '0 6 * * *'
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     permissions:
@@ -24,12 +28,13 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
       - name: Login to DockerHub
-        if: env.PUSH_DOCKERHUB == 'true'
+        if: env.PUSH_DOCKERHUB == 'true' && github.ref == 'refs/heads/main'
         uses: docker/login-action@v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
       - name: Login to ghcr.io
+        if: github.ref == 'refs/heads/main'
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -65,7 +70,82 @@ jobs:
           file: docker/Dockerfile
           target: server
           platforms: linux/amd64,linux/arm64
-          push: true
+          build-args: |
+            FLOWAY_COMMIT=${{ github.sha }}
+          push: ${{ github.ref == 'refs/heads/main' }}
           tags: ${{ env.TAGS }}
           cache-from: type=gha,scope=server
           cache-to: type=gha,scope=server,mode=max
+
+  # Runs after `build` so SDK publishing waits for a passing server image build
+  # and `build.yaml` uses at most 1 concurrent runner alongside `verify.yaml`'s
+  # 19 jobs within GitHub's 20-runner concurrency cap.
+  plugin-sdk:
+    needs: [build]
+    if: >-
+      always()
+      && (needs.build.result == 'success' || needs.build.result == 'skipped')
+      && github.event_name != 'schedule'
+      && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    name: plugin-sdk
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up workspace
+        uses: ./.github/actions/setup-workspace
+      - name: Build plugin SDK bundle
+        run: FLOWAY_COMMIT="${{ github.sha }}" pnpm run build:plugin-sdk
+      - name: Publish plugin SDK release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          SDK_DIR="web/app/dist/client/api/plugins/sdk"
+          TARBALL_NAME="$(node -p "JSON.parse(require('fs').readFileSync('${SDK_DIR}/meta.json','utf8')).filename")"
+          VERSION="$(node -p "JSON.parse(require('fs').readFileSync('${SDK_DIR}/meta.json','utf8')).version")"
+          SHA256="$(node -p "JSON.parse(require('fs').readFileSync('${SDK_DIR}/meta.json','utf8')).sha256")"
+          cp "${SDK_DIR}/tarballs/${TARBALL_NAME}" "${SDK_DIR}/floway-plugin-sdk-latest.tgz"
+          TITLE="Floway Plugin SDK (${VERSION})"
+          NOTES="$(printf 'Self-hosted `@floway-dev/plugin-sdk` bundle for commit `%s`.\n\n- Version: `%s`\n- Tarball: `%s`\n- SHA-256: `%s`' "${GITHUB_SHA}" "${VERSION}" "${TARBALL_NAME}" "${SHA256}")"
+          if gh release view sdk-latest >/dev/null 2>&1; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/sdk-latest" \
+              -f sha="${GITHUB_SHA}" \
+              -F force=true
+            gh release upload sdk-latest \
+              "${SDK_DIR}/tarballs/${TARBALL_NAME}" \
+              "${SDK_DIR}/floway-plugin-sdk-latest.tgz" \
+              "${SDK_DIR}/meta.json" \
+              "${SDK_DIR}/skill.md" \
+              --clobber
+            STALE_ASSETS="$(gh release view sdk-latest --json assets -q ".assets[].name" | while IFS= read -r name; do
+              case "$name" in
+                floway-plugin-sdk-*.tgz)
+                  if [ "$name" != "${TARBALL_NAME}" ] && [ "$name" != "floway-plugin-sdk-latest.tgz" ]; then
+                    printf '%s\n' "$name"
+                  fi
+                  ;;
+              esac
+            done)"
+            if [ -n "${STALE_ASSETS}" ]; then
+              while IFS= read -r asset; do
+                [ -n "$asset" ] && gh release delete-asset sdk-latest "$asset" --yes
+              done <<< "${STALE_ASSETS}"
+            fi
+            gh release edit sdk-latest \
+              --prerelease \
+              --title "${TITLE}" \
+              --notes "${NOTES}"
+          else
+            gh release create sdk-latest \
+              "${SDK_DIR}/tarballs/${TARBALL_NAME}" \
+              "${SDK_DIR}/floway-plugin-sdk-latest.tgz" \
+              "${SDK_DIR}/meta.json" \
+              "${SDK_DIR}/skill.md" \
+              --target "${GITHUB_SHA}" \
+              --prerelease \
+              --title "${TITLE}" \
+              --notes "${NOTES}"
+          fi

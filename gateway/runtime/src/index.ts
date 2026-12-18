@@ -6,6 +6,7 @@ export {
   type GatewayRuntimeBindings,
   gatewayRuntimeBindingsFromContext,
   initGatewayRuntimeBindingsResolver,
+  type PluginSdkAssetStore,
 } from './bindings.ts';
 export {
   apiKeyFromContext,

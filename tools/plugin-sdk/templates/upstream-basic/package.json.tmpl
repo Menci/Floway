@@ -6,10 +6,13 @@
   "scripts": {
     "build": "floway-plugin build --config ./floway.plugin.ts --out ./dist",
     "check": "floway-plugin check",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "update-sdk": "floway-plugin update-sdk",
+    "upload": "floway-plugin upload",
+    "upload:dry-run": "floway-plugin upload --dry-run"
   },
   "devDependencies": {
-    "@floway-dev/plugin-sdk": "latest",
+    "@floway-dev/plugin-sdk": {{sdkSpecJson}},
     "typescript": "^7.0.2"
   }
 }

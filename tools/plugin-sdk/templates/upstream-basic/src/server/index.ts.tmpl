@@ -6,6 +6,7 @@ import {
   createBuildHttpRequestStage,
   createDecodeProtocolResponseStage,
   joinBaseAndPath,
+  modelsField,
   OPERATION_RESPONSE,
   PROTOCOL_OPS,
   protocolOpSpaces,
@@ -152,7 +153,13 @@ export const controlPlaneRegistration = defineUpstreamControlPlaneRegistration<{
     manual_models: manualModelsSchema,
   },
   normalizeConfig: record => parseConfig(record.config),
-  validateManualModels: raw => manualModelsSchema.parse(raw) as UpstreamModelConfig[],
+  validateManualModels: raw => {
+    const models = modelsField(raw, '{{upstreamKind}}');
+    if (models.length === 0) {
+      throw new Error('manual_models must be a non-empty array');
+    }
+    return models;
+  },
   serializeRedacted: (base, upstream, manualModels) => {
     const config = parseConfig(upstream.config);
     return {

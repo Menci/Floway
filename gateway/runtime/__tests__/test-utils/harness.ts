@@ -1,5 +1,5 @@
 import { initBackgroundSchedulerResolver } from '../../src/background.ts';
-import { initGatewayRuntimeBindingsResolver } from '../../src/bindings.ts';
+import { initGatewayRuntimeBindingsResolver, type PluginSdkAssetStore } from '../../src/bindings.ts';
 import { flushBackground, trackBackground } from './background-tracker.ts';
 import type { ClientSettingsOverrides, UserPreferences, WebSearchConfig } from '@floway-dev/gateway-contracts';
 import { getDumpBroker, getDumpStore, initDumpBroker, initDumpStore } from '@floway-dev/gateway-dump';
@@ -45,6 +45,7 @@ export interface SetupOptions {
   upstream?: UpstreamRecord | null;
   webSearchConfig?: WebSearchConfig;
   userPreferences?: UserPreferences;
+  pluginSdkAssets?: PluginSdkAssetStore;
 }
 
 export interface AppTestContext {
@@ -269,6 +270,7 @@ export const createAppTestHarness = <App extends RequestableApp>(config: {
       externalResourceFetcher: getExternalResourceFetcher(),
       dumpStore: getDumpStore(),
       dumpBroker: getDumpBroker(),
+      ...(options.pluginSdkAssets !== undefined ? { pluginSdkAssets: options.pluginSdkAssets } : {}),
     }));
     initSocketDial({
       connect: (host, port) => Promise.reject(new Error(`refused by the app-test SocketDial: ${host}:${port}`)),

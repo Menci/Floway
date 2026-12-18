@@ -7,7 +7,6 @@
 import { Hono } from 'hono';
 import { expect, test, vi } from 'vitest';
 
-import { type AgentSetupMutation, type AgentSetupRecord, type AgentSetupRenewal, type AgentSetupRepository, AgentSetupTokenCollisionError } from '../src/repository.ts';
 import {
   type AgentSetupControlDeps,
   type AgentSetupPublicDeps,
@@ -15,7 +14,14 @@ import {
   createAgentSetupPublicRoutes,
 } from '../src/routes.ts';
 import { SETUP_NODE_PI_EXTENSION } from '../src/script-assets.generated.ts';
-import type { AgentSetupConfiguration } from '@floway-dev/gateway-agent-setup-shared';
+import {
+  type AgentSetupConfiguration,
+  type AgentSetupMutation,
+  type AgentSetupRecord,
+  type AgentSetupRenewal,
+  type AgentSetupRepository,
+  AgentSetupTokenCollisionError,
+} from '@floway-dev/gateway-agent-setup-shared';
 import { assertEquals } from '@floway-dev/test-utils';
 
 const RAW_KEY = 'raw-key';

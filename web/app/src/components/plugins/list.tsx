@@ -19,7 +19,6 @@ import { slideForwardNavigation } from '@floway-dev/web-lib';
 import {
   ConfirmFlyoutPopover,
   SETTINGS_CARD_TRIGGER_PROPS,
-  SETTINGS_PAGE_CLASS,
   SettingsCard,
   Switch,
   useDangerActionClasses,
@@ -109,7 +108,7 @@ export function PluginsList({
   const clientState = useWebPluginClientState();
 
   return (
-    <div aria-label={t('plugins.list.ariaLabel')} className={SETTINGS_PAGE_CLASS} role="region">
+    <>
       <SettingsCard
         description={<InlineMarkdown>{t('plugins.install.description')}</InlineMarkdown>}
         header={t('plugins.install.title')}
@@ -134,7 +133,7 @@ export function PluginsList({
           />
         ))
       )}
-    </div>
+    </>
   );
 }
 

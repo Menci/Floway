@@ -2,11 +2,13 @@ import { create } from 'zustand';
 
 import { api, callApi } from '../../api/client';
 import { syncWebPlugins } from '../../plugins/loader';
-import type { PluginRuntimeReport } from '@floway-dev/gateway-plugins-shared';
+import type { PluginRuntimeReport, PluginSdkMeta } from '@floway-dev/gateway-plugins-shared';
 
 export interface PluginsSectionData {
   plugins: PluginRuntimeReport[] | null;
+  sdkMeta: PluginSdkMeta | null;
   error: string | null;
+  sdkError: string | null;
 }
 
 interface PluginPickerState {
@@ -20,7 +22,9 @@ const sortPluginsByName = (plugins: readonly PluginRuntimeReport[]): PluginRunti
 
 const emptySectionData: PluginsSectionData = {
   plugins: null,
+  sdkMeta: null,
   error: null,
+  sdkError: null,
 };
 
 const emptyPickerState: PluginPickerState = {
@@ -32,6 +36,7 @@ const emptyPickerState: PluginPickerState = {
 interface PluginsDataStore extends PluginsSectionData, PluginPickerState {
   setSnapshot: (snapshot: PluginsSectionData) => void;
   setError: (error: string | null) => void;
+  setSdkError: (sdkError: string | null) => void;
   upsertPluginLocal: (plugin: PluginRuntimeReport) => void;
   patchPluginLocal: (id: string, patch: Partial<PluginRuntimeReport>) => void;
   removePluginLocal: (id: string) => void;
@@ -51,6 +56,7 @@ export const usePluginsDataStore = create<PluginsDataStore>(set => ({
     plugins: snapshot.plugins ? sortPluginsByName(snapshot.plugins) : null,
   }),
   setError: error => set({ error }),
+  setSdkError: sdkError => set({ sdkError }),
   upsertPluginLocal: plugin => set(state => {
     if (state.plugins === null) return state;
     const exists = state.plugins.some(item => item.id === plugin.id);
@@ -78,13 +84,20 @@ export const loadPluginsSection = async (): Promise<PluginsSectionData> => {
   // Reconcile the browser runtime with server state whenever an operator enters
   // the Plugins section so out-of-band API or multi-tab changes are reflected.
   void syncWebPlugins();
-  const result = await callApi(() => api.api.plugins.$get());
-  const snapshot: PluginsSectionData = result.error
-    ? { plugins: null, error: result.error.message }
-    : { plugins: result.data.plugins, error: null };
+  const [pluginsResult, sdkResult] = await Promise.all([
+    callApi(() => api.api.plugins.$get()),
+    callApi(() => api.api.plugins.sdk['meta.json'].$get()),
+  ]);
+  const sdkMeta = sdkResult.error ? null : sdkResult.data;
+  const sdkError = sdkResult.error !== undefined && sdkResult.error.status !== 404
+    ? sdkResult.error.message
+    : null;
+  const snapshot: PluginsSectionData = pluginsResult.error
+    ? { plugins: null, sdkMeta, error: pluginsResult.error.message, sdkError }
+    : { plugins: pluginsResult.data.plugins, sdkMeta, error: null, sdkError };
   usePluginsDataStore.getState().setSnapshot(snapshot);
-  const { plugins, error } = usePluginsDataStore.getState();
-  return { plugins, error };
+  const { plugins, sdkMeta: storedSdkMeta, error, sdkError: storedSdkError } = usePluginsDataStore.getState();
+  return { plugins, sdkMeta: storedSdkMeta, error, sdkError: storedSdkError };
 };
 
 export const reloadPlugins = async (): Promise<
@@ -95,9 +108,12 @@ export const reloadPlugins = async (): Promise<
   if (result.error) {
     return { data: null, error: result.error.message };
   }
+  const { sdkMeta, sdkError } = usePluginsDataStore.getState();
   usePluginsDataStore.getState().setSnapshot({
     plugins: result.data.plugins,
+    sdkMeta,
     error: null,
+    sdkError,
   });
   return {
     data: usePluginsDataStore.getState().plugins!,

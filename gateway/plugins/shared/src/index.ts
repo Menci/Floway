@@ -52,3 +52,9 @@ export {
   type PluginWebRuntimeResponse,
   type PluginWebStatus,
 } from './report.ts';
+export {
+  isValidPluginSdkAssetPath,
+  isValidPluginSdkTarballFilename,
+  parsePluginSdkMeta,
+  type PluginSdkMeta,
+} from './sdk-meta.ts';

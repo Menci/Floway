@@ -4,9 +4,13 @@ import type { DumpBroker, DumpStore } from '@floway-dev/gateway-dump';
 import type { Repo } from '@floway-dev/gateway-repo';
 import type { ExternalResourceFetcher, FileStore, ImageProcessor } from '@floway-dev/platform';
 
-// Platform-provided runtime singletons resolved per host/request and read by
-// gateway data-plane hosts. Placed under `runtime/` so host entrypoints and
-// `app.ts` depend solely on the gateway runtime boundary.
+export interface PluginSdkAssetStore {
+  readonly readAsset: (relPath: string) => Promise<Uint8Array | null>;
+}
+
+// Platform-provided runtime services resolved per host or request and read by
+// gateway control-plane and data-plane handlers. Owned by `gateway/runtime` so
+// platform entrypoints and gateway packages share a single runtime boundary.
 export interface GatewayRuntimeBindings {
   readonly repo: Repo;
   readonly fileStore: FileStore;
@@ -14,17 +18,18 @@ export interface GatewayRuntimeBindings {
   readonly externalResourceFetcher: ExternalResourceFetcher;
   readonly dumpStore: DumpStore;
   readonly dumpBroker: DumpBroker;
+  readonly pluginSdkAssets?: PluginSdkAssetStore;
 }
 
-let _resolver: ((c: Context) => GatewayRuntimeBindings) | null = null;
+export type GatewayRuntimeBindingsResolver = (c: Context) => GatewayRuntimeBindings;
 
-export const initGatewayRuntimeBindingsResolver = (
-  resolver: (c: Context) => GatewayRuntimeBindings,
-): void => {
-  _resolver = resolver;
+let resolver: GatewayRuntimeBindingsResolver | null = null;
+
+export const initGatewayRuntimeBindingsResolver = (fn: GatewayRuntimeBindingsResolver): void => {
+  resolver = fn;
 };
 
 export const gatewayRuntimeBindingsFromContext = (c: Context): GatewayRuntimeBindings => {
-  if (!_resolver) throw new Error('Gateway runtime bindings resolver not initialized — call initGatewayRuntimeBindingsResolver() first');
-  return _resolver(c);
+  if (!resolver) throw new Error('GatewayRuntimeBindings resolver not initialized — call initGatewayRuntimeBindingsResolver() at platform startup');
+  return resolver(c);
 };

@@ -10,7 +10,8 @@
     ".": {
       "import": "./src/index.ts",
       "types": "./src/index.ts"
-    }
+    },
+    "./tsconfig.json": "./tsconfig.json"
   },
   "scripts": {
     "build-plugin": "tsx src/repo/cli.ts build",
@@ -18,7 +19,10 @@
     "check-plugin": "tsx src/repo/cli.ts check",
     "generate-host-compat": "tsx src/repo/cli.ts generate-host-compat",
     "init-plugin": "tsx src/repo/cli.ts init",
-    "typecheck": "tsc --noEmit"
+    "pack-sdk": "tsx src/repo/cli.ts pack-sdk",
+    "typecheck": "tsc --noEmit",
+    "update-sdk": "tsx src/repo/cli.ts update-sdk",
+    "upload-plugin": "tsx src/repo/cli.ts upload"
   },
   "dependencies": {
     "@floway-dev/gateway-plugins": "workspace:*",

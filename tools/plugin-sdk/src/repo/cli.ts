@@ -1,3 +1,5 @@
+import './register-host-compat.ts';
+
 import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,6 +12,8 @@ import {
   initCommand,
   runCliWithCommands,
   stringOption,
+  updateSdkCommand,
+  uploadCommand,
   type CliCommandSpec,
   type CliStreams,
 } from '../sdk/cli-commands.ts';
@@ -97,11 +101,47 @@ const generateHostCompatCommand: CliCommandSpec = {
   },
 };
 
+const packSdkCommand: CliCommandSpec = {
+  name: 'pack-sdk',
+  summary: 'Package the self-hosted @floway-dev/plugin-sdk distribution bundle',
+  usage: 'pack-sdk [--out <dir>] [--commit <sha>]',
+  maxPositionals: 0,
+  options: {
+    out: {
+      type: 'string',
+      argLabel: 'dir',
+      description: 'Output directory (default: web/app/dist/client/api/plugins/sdk)',
+    },
+    commit: {
+      type: 'string',
+      argLabel: 'sha',
+      description: 'Override commit SHA stamped into meta.json and tarball filename',
+    },
+  },
+  async run({ values, streams }) {
+    const { packSdkDistribution } = await import('./pack-sdk.ts');
+    const outDir = stringOption(values, 'out');
+    const commit = stringOption(values, 'commit');
+    const result = await packSdkDistribution({
+      ...(outDir !== undefined ? { outDir } : {}),
+      ...(commit !== undefined ? { commit } : {}),
+    });
+    streams.stdout(
+      `Packed @floway-dev/plugin-sdk@${result.meta.version} -> ${result.tarballPath} `
+      + `(${result.meta.sizeBytes} bytes, ${result.entryCount} files, sha256=${result.meta.sha256.slice(0, 12)}, ${result.durationMs}ms)`,
+    );
+    return 0;
+  },
+};
+
 const REPO_CLI_COMMANDS: readonly CliCommandSpec[] = [
   initCommand,
   repoBuildCommand,
   checkCommand,
+  updateSdkCommand,
+  uploadCommand,
   generateHostCompatCommand,
+  packSdkCommand,
 ];
 
 export const runRepoCli = async (

@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { strToU8, unzipSync, zipSync } from 'fflate';
 import { describe, expect, test } from 'vitest';
 
+import '../../src/repo/register-host-compat.ts';
+
 import { buildPluginArchive } from '../../src/sdk/builder.ts';
 import { checkPluginArchive } from '../../src/sdk/checker.ts';
 import {

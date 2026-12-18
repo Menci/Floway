@@ -17,7 +17,6 @@ import { zValidator } from '@hono/zod-validator';
 import { type Context, type Env, Hono } from 'hono';
 
 import { renderPowerShellPrefix, renderShellPrefix } from './render.ts';
-import { type AgentSetupRecord, type AgentSetupRepository, AgentSetupTokenCollisionError } from './repository.ts';
 import { SETUP_NODE_OMP_EXTENSION, SETUP_NODE_PI_EXTENSION } from './script-assets.generated.ts';
 import { type ScriptAgent, type ScriptLanguage, SETUP_SCRIPT_BODIES } from './script-assets.ts';
 import { AGENT_SETUP_TOKEN_PREFIX_PATTERN, generateAgentSetupToken } from './token.ts';
@@ -25,6 +24,9 @@ import { agentSetupCreateBody, agentSetupHeartbeatBody, agentSetupUpdateBody } f
 import {
   type AgentSetupConfiguration,
   agentSetupConfigurationSchema,
+  type AgentSetupRecord,
+  type AgentSetupRepository,
+  AgentSetupTokenCollisionError,
   defaultAgentSetupConfiguration,
 } from '@floway-dev/gateway-agent-setup-shared';
 

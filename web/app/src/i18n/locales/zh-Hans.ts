@@ -1900,6 +1900,18 @@ const zhHansCN = {
         title: '插件界面渲染失败',
         description: '该插件在渲染配置界面时出现异常。已保存的配置在下方以只读方式展示。',
       },
+      development: {
+        title: '开发',
+        agentPromptTitle: 'Agent 提示词',
+        agentPromptDescription: '为编码 Agent 提供针对当前实例的插件开发提示词',
+        sdkTitle: '下载插件 SDK',
+        sdkSize: '{{size, bytes}}',
+        unavailable: '当前构建未打包 `@floway-dev/plugin-sdk`，请运行 `pnpm run build:plugin-sdk` 后重试',
+        toast: {
+          downloadPending: '正在下载 {{filename}}',
+          downloadSuccess: '已下载 {{filename}}',
+        },
+      },
     },
     settings: {
       account: {

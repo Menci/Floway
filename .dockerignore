@@ -10,7 +10,7 @@
 docs
 docker
 scripts
-tools
+tools/repo
 libs/test-utils
 platforms/cloudflare
 **/__tests__

@@ -3,8 +3,9 @@ import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import type { BuildPluginResult } from './builder.ts';
+import { resolveSdkPackageRoot } from './sdk-root.ts';
 
-const SDK_PACKAGE_JSON_URL = new URL('../../package.json', import.meta.url);
+const SDK_PACKAGE_JSON_PATH = resolve(resolveSdkPackageRoot(), 'package.json');
 const CLI_TITLE = 'Floway Plugin SDK CLI';
 const CLI_BIN_NAME = 'floway-plugin';
 
@@ -53,7 +54,7 @@ const DEFAULT_STREAMS: CliStreams = {
 };
 
 const readSdkVersion = (): string => {
-  const pkg = JSON.parse(readFileSync(SDK_PACKAGE_JSON_URL, 'utf8')) as { readonly version?: unknown };
+  const pkg = JSON.parse(readFileSync(SDK_PACKAGE_JSON_PATH, 'utf8')) as { readonly version?: unknown };
   return typeof pkg.version === 'string' && pkg.version.length > 0 ? pkg.version : '0.0.0';
 };
 
@@ -179,7 +180,9 @@ export const initCommand: CliCommandSpec = {
     version: { type: 'string', argLabel: 'version', description: 'Initial plugin version (default: 0.1.0)' },
     kind: { type: 'string', argLabel: 'kind', description: 'Contributed upstream kind slug' },
     'display-name': { type: 'string', argLabel: 'name', description: 'Contributed upstream display name' },
-    force: { type: 'boolean', default: false, description: 'Overwrite existing template files' },
+    url: { type: 'string', argLabel: 'url', description: 'Seed FLOWAY_URL in newly created .env' },
+    'sdk-tarball': { type: 'string', argLabel: 'path|spec', description: 'Path or dependency specifier for @floway-dev/plugin-sdk' },
+    force: { type: 'boolean', default: false, description: 'Overwrite existing template files (preserves .env)' },
   },
   async run({ values, positionals, streams }) {
     const { initPluginProject } = await import('./init.ts');
@@ -189,6 +192,8 @@ export const initCommand: CliCommandSpec = {
     const version = stringOption(values, 'version');
     const kind = stringOption(values, 'kind');
     const displayName = stringOption(values, 'display-name');
+    const url = stringOption(values, 'url');
+    const sdkTarball = stringOption(values, 'sdk-tarball');
 
     const result = initPluginProject(dir, {
       ...(id !== undefined ? { id } : {}),
@@ -196,6 +201,8 @@ export const initCommand: CliCommandSpec = {
       ...(version !== undefined ? { version } : {}),
       ...(kind !== undefined ? { kind } : {}),
       ...(displayName !== undefined ? { displayName } : {}),
+      ...(url !== undefined ? { url } : {}),
+      ...(sdkTarball !== undefined ? { sdkTarball } : {}),
       force: booleanOption(values, 'force'),
     });
 
@@ -264,10 +271,115 @@ export const checkCommand: CliCommandSpec = {
   },
 };
 
+export const updateSdkCommand: CliCommandSpec = {
+  name: 'update-sdk',
+  summary: 'Sync @floway-dev/plugin-sdk from a running Floway server',
+  usage: 'update-sdk [--url <url>] [--force] [--skip-typecheck]',
+  maxPositionals: 0,
+  options: {
+    url: { type: 'string', argLabel: 'url', description: 'Override FLOWAY_URL from environment or .env' },
+    force: { type: 'boolean', default: false, description: 'Re-download and reinstall even when already up to date' },
+    'skip-typecheck': { type: 'boolean', default: false, description: 'Skip running `pnpm exec tsc --noEmit` after update' },
+  },
+  async run({ values, streams }) {
+    const [{ updatePluginSdk }, { formatHostCompatDiff }] = await Promise.all([
+      import('./update-sdk.ts'),
+      import('./compat-diff.ts'),
+    ]);
+    const url = stringOption(values, 'url');
+    const result = await updatePluginSdk({
+      ...(url !== undefined ? { url } : {}),
+      force: booleanOption(values, 'force'),
+      skipTypecheck: booleanOption(values, 'skip-typecheck'),
+    });
+
+    if (result.upToDate) {
+      streams.stdout(
+        `@floway-dev/plugin-sdk is already up to date (${result.meta.version}, ${result.meta.filename}).`,
+      );
+      return 0;
+    }
+
+    streams.stdout(
+      `Updated @floway-dev/plugin-sdk -> ${result.meta.version} (${result.packageSpec}, epoch ${result.meta.hostContractEpoch})`,
+    );
+    if (result.compatDiff !== null) {
+      streams.stdout(formatHostCompatDiff(result.compatDiff));
+    }
+    if (result.skillUpdated) {
+      streams.stdout('Refreshed .agents/skills/floway-plugin/SKILL.md');
+    }
+    if (result.typecheckRan) {
+      if (result.typecheckOk) {
+        streams.stdout('Typecheck passed (tsc --noEmit).');
+      } else {
+        streams.stderr('Typecheck failed after SDK update (tsc --noEmit):');
+        if (result.typecheckOutput.length > 0) {
+          streams.stderr(result.typecheckOutput);
+        }
+      }
+    }
+    return result.ok ? 0 : 1;
+  },
+};
+
+export const uploadCommand: CliCommandSpec = {
+  name: 'upload',
+  summary: 'Validate, install, or update a compiled .flwplg archive on Floway',
+  usage: 'upload [file.flwplg] [--dry-run] [--url <url>] [--admin-key <key>]',
+  maxPositionals: 1,
+  options: {
+    'dry-run': { type: 'boolean', default: false, description: 'Validate archive on server without installing or updating' },
+    url: { type: 'string', argLabel: 'url', description: 'Override FLOWAY_URL from environment or .env' },
+    'admin-key': { type: 'string', argLabel: 'key', description: 'Override FLOWAY_ADMIN_KEY from environment or .env' },
+  },
+  notes: [
+    'When [file.flwplg] is omitted, auto-discovers a single .flwplg archive in ./dist.',
+  ],
+  async run({ values, positionals, streams }) {
+    const { uploadPluginArchive } = await import('./upload.ts');
+    const archivePath = positionals[0];
+    const dryRun = booleanOption(values, 'dry-run');
+    const url = stringOption(values, 'url');
+    const adminKey = stringOption(values, 'admin-key');
+
+    const result = await uploadPluginArchive({
+      ...(archivePath !== undefined ? { archivePath } : {}),
+      dryRun,
+      ...(url !== undefined ? { url } : {}),
+      ...(adminKey !== undefined ? { adminKey } : {}),
+    });
+
+    if (result.report !== null) {
+      const action = dryRun ? 'Validated' : (result.statusCode === 201 ? 'Installed' : 'Updated');
+      streams.stdout(
+        `${action} ${result.report.id}@${result.report.version} `
+        + `(status=${result.report.status}, server=${result.report.serverStatus}, web=${result.report.webStatus})`,
+      );
+    } else if (result.error !== null) {
+      streams.stderr(`Upload failed (HTTP ${result.statusCode}): ${result.error}`);
+    }
+
+    for (const diag of result.diagnostics) {
+      streams.stderr(`  [${diag.severity.toUpperCase()}][${diag.side}][${diag.code}] ${diag.message}`);
+    }
+    if (result.inUse.length > 0) {
+      const formatted = result.inUse
+        .map(ref => `${ref.resourceName} (${ref.contributionType}:${ref.contributionId})`)
+        .join(', ');
+      streams.stderr(`  In use by: ${formatted}`);
+    }
+
+    return result.ok ? 0 : 1;
+  },
+};
+
 export const SDK_CLI_COMMANDS: readonly CliCommandSpec[] = [
   initCommand,
   buildCommand,
   checkCommand,
+  updateSdkCommand,
+  uploadCommand,
 ];
 
 export const runCliWithCommands = async (

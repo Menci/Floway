@@ -1,3 +1,5 @@
+import './repo/register-host-compat.ts';
+
 export {
   buildBuiltinPluginArchive,
   discoverBuiltinUpstreamVendors,
@@ -13,6 +15,11 @@ export {
   type HostCompatFileOptions,
   type WriteHostCompatFileResult,
 } from './repo/host-compat-gen.ts';
+export {
+  packSdkDistribution,
+  type PackSdkOptions,
+  type PackSdkResult,
+} from './repo/pack-sdk.ts';
 export {
   buildPluginArchive,
   type BuildPluginOptions,
@@ -33,12 +40,29 @@ export {
   type CliStreams,
 } from './sdk/cli-commands.ts';
 export {
+  diffHostCompatTables,
+  formatHostCompatDiff,
+  parseHostCompatTable,
+  type HostCompatDiff,
+  type HostCompatSymbolChange,
+  type HostCompatSymbolRef,
+} from './sdk/compat-diff.ts';
+export {
   defineFlowayPlugin,
   type FlowayPluginConfig,
   type FlowayPluginServerConfig,
   type FlowayPluginWebConfig,
 } from './sdk/config.ts';
 export type { UpstreamPluginContext } from './sdk/context.ts';
+export {
+  buildAdminAuthHeaders,
+  loadFlowayAdminConfig,
+  loadFlowayUrl,
+  readHttpErrorMessage,
+  type FlowayAdminConfig,
+  type LoadFlowayAdminOptions,
+  type LoadFlowayUrlOptions,
+} from './sdk/env.ts';
 export {
   pluginFactoryBundler,
   transformChunkToPluginFactory,
@@ -52,4 +76,21 @@ export {
   type InitPluginOptions,
   type InitPluginResult,
 } from './sdk/init.ts';
-export type { PluginBaseContext, PluginModule } from '@floway-dev/gateway-plugins-shared';
+export {
+  updatePluginSdk,
+  type CommandRunner,
+  type CommandRunResult,
+  type UpdatePluginSdkOptions,
+  type UpdatePluginSdkResult,
+} from './sdk/update-sdk.ts';
+export {
+  uploadPluginArchive,
+  type UploadPluginOptions,
+  type UploadPluginResult,
+} from './sdk/upload.ts';
+export type {
+  HostCompatTable,
+  PluginBaseContext,
+  PluginModule,
+  PluginSdkMeta,
+} from '@floway-dev/gateway-plugins-shared';

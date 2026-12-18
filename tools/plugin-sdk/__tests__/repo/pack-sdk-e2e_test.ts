@@ -1,0 +1,311 @@
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+import { afterEach, describe, expect, test } from 'vitest';
+
+import { checkPluginArchive, packSdkDistribution } from '../../src/index.ts';
+import {
+  HOST_COMPAT_TABLE,
+  HOST_SERVER_MODULE_SPECIFIERS,
+  HOST_WEB_MODULE_SPECIFIERS,
+  isValidPluginSdkTarballFilename,
+  type HostCompatTable,
+} from '@floway-dev/gateway-plugins-shared';
+
+const execFileAsync = promisify(execFile);
+const REPO_ROOT = resolve(fileURLToPath(new URL('../../../..', import.meta.url)));
+const INSTALLED_TS_VERSION = (JSON.parse(
+  readFileSync(resolve(REPO_ROOT, 'node_modules/typescript/package.json'), 'utf8'),
+) as { version: string }).version;
+
+const tempDirs: string[] = [];
+
+const makeTempDir = (prefix: string): string => {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+};
+
+const readBody = (req: IncomingMessage): Promise<Uint8Array> =>
+  new Promise((resolveBody, reject) => {
+    const chunks: Buffer[] = [];
+    req.on('data', chunk => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+    req.on('end', () => resolveBody(new Uint8Array(Buffer.concat(chunks))));
+    req.on('error', reject);
+  });
+
+const sendJson = (res: ServerResponse, status: number, body: unknown): void => {
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(body));
+};
+
+const listTarEntries = async (tarballPath: string): Promise<string[]> => {
+  const { stdout } = await execFileAsync('tar', ['-tzf', tarballPath], { encoding: 'utf8' });
+  return stdout.split('\n').map(line => line.trim()).filter(Boolean);
+};
+
+const readTarEntryText = async (tarballPath: string, entryPath: string): Promise<string> => {
+  const { stdout } = await execFileAsync('tar', ['-xzf', tarballPath, '-O', entryPath], {
+    encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  return stdout;
+};
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    rmSync(tempDirs.pop()!, { recursive: true, force: true });
+  }
+});
+
+describe('packSdkDistribution end-to-end workflow', () => {
+  test('produces deterministic, minimal tarballs and runs init -> typecheck (exactOptionalPropertyTypes + fluentComponents) -> build -> check -> unified upload -> update-sdk outside the repo', async () => {
+    const sdkOut1 = makeTempDir('floway-sdk-out-1-');
+    const sdkOut2 = makeTempDir('floway-sdk-out-2-');
+    const fixedTimestamp = '2026-12-18T12:00:00.000Z';
+
+    const packed1 = await packSdkDistribution({
+      outDir: sdkOut1,
+      commit: '1111aaaa2222bbbb',
+      generatedAt: fixedTimestamp,
+    });
+    const packed2 = await packSdkDistribution({
+      outDir: sdkOut2,
+      commit: '1111aaaa2222bbbb',
+      generatedAt: fixedTimestamp,
+    });
+
+    expect(packed1.meta.sha256).toBe(packed2.meta.sha256);
+    expect(packed1.meta.filename).toBe(packed2.meta.filename);
+    expect(existsSync(packed1.metaPath)).toBe(true);
+    expect(existsSync(packed1.skillPath)).toBe(true);
+    expect(existsSync(packed1.tarballPath)).toBe(true);
+
+    // Tarball hygiene assertions: no script-assets leak, no sval, tiny cli.mjs, single host-compat.json, whitelist-only tsconfig paths.
+    const entries = await listTarEntries(packed1.tarballPath);
+    expect(entries.some(entry => entry.includes('script-assets.generated'))).toBe(false);
+    expect(entries.some(entry => entry.includes('gateway/agent-setup/runtime/'))).toBe(false);
+    expect(entries).toContain('package/types/vendor/@fluentui/react-utilities/index.d.ts');
+
+    const packagedPkgJson = JSON.parse(await readTarEntryText(packed1.tarballPath, 'package/package.json')) as {
+      readonly dependencies: Record<string, string>;
+    };
+    expect(packagedPkgJson.dependencies.sval).toBeUndefined();
+
+    const cliJs = await readTarEntryText(packed1.tarballPath, 'package/dist/cli.mjs');
+    const indexJs = await readTarEntryText(packed1.tarballPath, 'package/dist/index.mjs');
+    expect(Buffer.byteLength(cliJs, 'utf8')).toBeLessThan(10_240);
+    expect(cliJs).toContain('./index.mjs');
+    expect(cliJs).not.toContain('sval');
+    expect(indexJs).not.toContain('sval');
+    // HOST_COMPAT_TABLE must live only in host-compat.json, not duplicated in dist/index.mjs.
+    expect(indexJs).not.toContain('HOST_COMPAT_TABLE');
+    expect(indexJs).not.toContain(HOST_COMPAT_TABLE.packages.zod!.z!);
+
+    const hostCompatJson = JSON.parse(
+      await readTarEntryText(packed1.tarballPath, 'package/host-compat.json'),
+    ) as HostCompatTable;
+    expect(hostCompatJson.packages['@floway-dev/upstream']?.UpstreamModel).toMatch(/^[0-9a-f]{10}$/);
+    expect(hostCompatJson.packages.zod?.z).toBe(HOST_COMPAT_TABLE.packages.zod!.z);
+
+    const packagedTsconfig = JSON.parse(
+      await readTarEntryText(packed1.tarballPath, 'package/tsconfig.json'),
+    ) as {
+      readonly compilerOptions: {
+        readonly exactOptionalPropertyTypes: boolean;
+        readonly paths: Record<string, string[]>;
+      };
+    };
+    expect(packagedTsconfig.compilerOptions.exactOptionalPropertyTypes).toBe(true);
+
+    const allowedFlowayPaths = new Set<string>([
+      ...HOST_SERVER_MODULE_SPECIFIERS.filter(spec => spec.startsWith('@floway-dev/')),
+      ...HOST_WEB_MODULE_SPECIFIERS.filter(spec => spec.startsWith('@floway-dev/')),
+      '@floway-dev/plugin-sdk',
+    ]);
+    const actualFlowayPaths = Object.keys(packagedTsconfig.compilerOptions.paths)
+      .filter(spec => spec.startsWith('@floway-dev/'));
+    expect(actualFlowayPaths.sort()).toEqual([...allowedFlowayPaths].sort());
+
+    let activeSdkDir = sdkOut1;
+    const adminKey = 'e2e-admin-secret';
+    const installedPlugins = new Map<string, { version: string; sha256: string }>();
+    const serverRequests: string[] = [];
+
+    const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+      serverRequests.push(`${req.method} ${url.pathname}`);
+
+      if (req.method === 'GET' && url.pathname === '/api/plugins/sdk/meta.json') {
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(readFileSync(join(activeSdkDir, 'meta.json')));
+        return;
+      }
+
+      if (req.method === 'GET' && url.pathname.startsWith('/api/plugins/sdk/tarballs/')) {
+        const filename = decodeURIComponent(url.pathname.slice('/api/plugins/sdk/tarballs/'.length));
+        const filePath = join(activeSdkDir, 'tarballs', filename);
+        if (!isValidPluginSdkTarballFilename(filename) || !existsSync(filePath)) {
+          sendJson(res, 404, { error: 'Not Found' });
+          return;
+        }
+        res.writeHead(200, { 'content-type': 'application/gzip' });
+        res.end(readFileSync(filePath));
+        return;
+      }
+
+      if (req.headers['x-floway-admin-key'] !== adminKey) {
+        sendJson(res, 401, { error: 'Unauthorized' });
+        return;
+      }
+
+      if (req.method === 'POST' && (url.pathname === '/api/plugins/validate' || url.pathname === '/api/plugins')) {
+        const bytes = await readBody(req);
+        const checked = await checkPluginArchive(bytes);
+        if (!checked.ok || checked.manifest === null) {
+          sendJson(res, 400, {
+            error: checked.errors.join('; ') || 'Invalid plugin archive',
+            diagnostics: checked.diagnostics,
+          });
+          return;
+        }
+        const sha256 = createHash('sha256').update(bytes).digest('hex');
+        const manifest = checked.manifest;
+        let statusCode = 200;
+        if (url.pathname === '/api/plugins') {
+          const existed = installedPlugins.has(manifest.id);
+          installedPlugins.set(manifest.id, { version: manifest.version, sha256 });
+          statusCode = existed ? 200 : 201;
+        }
+        sendJson(res, statusCode, {
+          id: manifest.id,
+          name: manifest.name,
+          version: manifest.version,
+          sha256,
+          enabled: true,
+          createdAt: fixedTimestamp,
+          updatedAt: fixedTimestamp,
+          manifest,
+          serverStatus: 'active',
+          webStatus: 'compatible',
+          status: 'active',
+          inUse: [],
+          diagnostics: [],
+        });
+        return;
+      }
+
+      sendJson(res, 404, { error: `Unhandled ${req.method} ${url.pathname}` });
+    };
+
+    const server = createServer((req, res) => {
+      void handleRequest(req, res).catch(error => {
+        sendJson(res, 500, { error: error instanceof Error ? error.message : String(error) });
+      });
+    });
+
+    await new Promise<void>(resolveListen => server.listen(0, '127.0.0.1', resolveListen));
+    const port = (server.address() as AddressInfo).port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      const pluginDir = join(makeTempDir('floway-standalone-plugin-'), 'acme-e2e');
+      mkdirSync(join(pluginDir, '.floway'), { recursive: true });
+
+      const localTarballRel = `./.floway/${packed1.meta.filename}`;
+      copyFileSync(packed1.tarballPath, join(pluginDir, localTarballRel));
+      writeFileSync(join(pluginDir, 'package.json'), JSON.stringify({ name: 'bootstrap', private: true, type: 'module' }));
+
+      const run = async (cmd: string, args: readonly string[]): Promise<{ stdout: string; stderr: string }> =>
+        await execFileAsync(cmd, [...args], {
+          cwd: pluginDir,
+          encoding: 'utf8',
+        });
+
+      await run('pnpm', ['add', '-D', `file:${localTarballRel}`, `typescript@${INSTALLED_TS_VERSION}`, '--prefer-offline', '--ignore-scripts']);
+
+      // Running standalone CLI produces zero localStorage ExperimentalWarning.
+      const helpRun = await run('pnpm', ['exec', 'floway-plugin', '--help']);
+      expect(helpRun.stdout).toContain('Floway Plugin SDK CLI');
+      expect(helpRun.stderr).not.toContain('localStorage');
+      expect(helpRun.stderr).not.toContain('ExperimentalWarning');
+
+      await run('pnpm', [
+        'exec',
+        'floway-plugin',
+        'init',
+        '.',
+        '--id',
+        'acme.e2e',
+        '--kind',
+        'acme-e2e',
+        '--display-name',
+        'Acme E2E',
+        '--url',
+        baseUrl,
+        '--sdk-tarball',
+        `file:${localTarballRel}`,
+        '--force',
+      ]);
+      writeFileSync(join(pluginDir, '.env'), `FLOWAY_URL=${baseUrl}\nFLOWAY_ADMIN_KEY=${adminKey}\n`, 'utf8');
+
+      // Verify `exactOptionalPropertyTypes: true` passes with Fluent `Input` ref + optional undefined slot prop.
+      writeFileSync(
+        join(pluginDir, 'src/web/fluent-ref-check.tsx'),
+        [
+          "import { useRef } from 'react';",
+          "import { fluentComponents } from '@floway-dev/web-winui';",
+          '',
+          'const { Input } = fluentComponents;',
+          '',
+          'export function FluentRefProbe({ suffix }: { suffix?: string }) {',
+          '  const inputRef = useRef<HTMLInputElement>(null);',
+          '  return <Input contentAfter={suffix} ref={inputRef} />;',
+          '}',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+
+      await run('pnpm', ['exec', 'tsc', '--noEmit']);
+      await run('pnpm', ['exec', 'floway-plugin', 'build']);
+      await run('pnpm', ['exec', 'floway-plugin', 'check']);
+      await run('pnpm', ['exec', 'floway-plugin', 'upload', '--dry-run']);
+
+      // Unified idempotent upload: first call installs (201), second call updates (200) via the exact same command.
+      const firstUpload = await run('pnpm', ['exec', 'floway-plugin', 'upload']);
+      expect(firstUpload.stdout).toContain('Installed acme.e2e@0.1.0');
+      expect(installedPlugins.get('acme.e2e')?.version).toBe('0.1.0');
+
+      const secondUpload = await run('pnpm', ['exec', 'floway-plugin', 'upload']);
+      expect(secondUpload.stdout).toContain('Updated acme.e2e@0.1.0');
+
+      const sdkOut3 = makeTempDir('floway-sdk-out-3-');
+      const packed3 = await packSdkDistribution({
+        outDir: sdkOut3,
+        commit: '9999888877776666',
+        generatedAt: fixedTimestamp,
+      });
+      activeSdkDir = sdkOut3;
+
+      await run('pnpm', ['exec', 'floway-plugin', 'update-sdk']);
+      expect(existsSync(join(pluginDir, '.floway', packed1.meta.filename))).toBe(false);
+      expect(existsSync(join(pluginDir, '.floway', packed3.meta.filename))).toBe(true);
+      expect(JSON.parse(readFileSync(join(pluginDir, 'package.json'), 'utf8')).devDependencies['@floway-dev/plugin-sdk']).toBe(
+        `file:./.floway/${packed3.meta.filename}`,
+      );
+
+      expect(serverRequests).toContain('POST /api/plugins/validate');
+      expect(serverRequests.filter(req => req === 'POST /api/plugins')).toHaveLength(2);
+    } finally {
+      await new Promise<void>(resolveClose => server.close(() => resolveClose()));
+    }
+  }, 90_000);
+});

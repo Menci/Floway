@@ -2,10 +2,10 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 import type { UpstreamPluginContext } from './context.ts';
+import { getDefaultHostCompatTable } from './host-compat-default.ts';
 import { unpackAndAuditPluginArchive } from '@floway-dev/gateway-plugins/archive';
 import {
   evaluateHostCompatSide,
-  HOST_COMPAT_TABLE,
   instantiatePluginFactory,
   PLUGIN_ARCHIVE_EXTENSION,
   type HostCompatTable,
@@ -138,7 +138,7 @@ export const checkPluginArchive = async (
   const { archive } = unpacked;
   const { manifest, entries } = archive;
   const files = [...entries.keys()].sort(compareCodeUnits);
-  const hostTable = options.hostCompatTable ?? HOST_COMPAT_TABLE;
+  const hostTable = options.hostCompatTable ?? await getDefaultHostCompatTable();
   const diagnostics: PluginDiagnosticItem[] = [];
 
   if (manifest.server !== undefined) {

@@ -1,5 +1,9 @@
 import { api } from '../../api/client';
-import { formatPluginArchiveFilename, type PluginRuntimeReport } from '@floway-dev/gateway-plugins-shared';
+import {
+  formatPluginArchiveFilename,
+  type PluginRuntimeReport,
+  type PluginSdkMeta,
+} from '@floway-dev/gateway-plugins-shared';
 import { errorMessage, errorMessageFromPayload } from '@floway-dev/web-lib';
 
 const filenameFromContentDisposition = (header: string | null, fallback: string): string => {
@@ -13,10 +17,13 @@ export const archiveUploadOptions = (bytes: ArrayBuffer, signal?: AbortSignal) =
   init: { body: bytes, ...(signal !== undefined ? { signal } : {}) },
 });
 
-export const downloadPluginArchive = async (plugin: PluginRuntimeReport): Promise<string | null> => {
+const downloadBlobResponse = async (
+  request: () => Promise<Response>,
+  fallbackFilename: string,
+): Promise<string | null> => {
   let response: Response;
   try {
-    response = await api.api.plugins[':id'].archive.$get({ param: { id: plugin.id } });
+    response = await request();
   } catch (error) {
     return errorMessage(error);
   }
@@ -39,10 +46,7 @@ export const downloadPluginArchive = async (plugin: PluginRuntimeReport): Promis
     return errorMessage(error);
   }
 
-  const filename = filenameFromContentDisposition(
-    response.headers.get('content-disposition'),
-    formatPluginArchiveFilename(plugin.id, plugin.version),
-  );
+  const filename = filenameFromContentDisposition(response.headers.get('content-disposition'), fallbackFilename);
   const url = URL.createObjectURL(blob);
   try {
     const link = document.createElement('a');
@@ -54,3 +58,15 @@ export const downloadPluginArchive = async (plugin: PluginRuntimeReport): Promis
   }
   return null;
 };
+
+export const downloadPluginArchive = (plugin: PluginRuntimeReport): Promise<string | null> =>
+  downloadBlobResponse(
+    () => api.api.plugins[':id'].archive.$get({ param: { id: plugin.id } }),
+    formatPluginArchiveFilename(plugin.id, plugin.version),
+  );
+
+export const downloadPluginSdkTarball = (sdkMeta: PluginSdkMeta): Promise<string | null> =>
+  downloadBlobResponse(
+    () => api.api.plugins.sdk.tarballs[':filename'].$get({ param: { filename: sdkMeta.filename } }),
+    sdkMeta.filename,
+  );

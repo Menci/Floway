@@ -9,7 +9,7 @@ import { resetWebPluginsForTesting } from '../../src/plugins/loader';
 import DashboardAdminPlugins from '../../src/routes/dashboard-admin-plugins';
 import DashboardAdminPluginsDetail from '../../src/routes/dashboard-admin-plugins-detail';
 import { primeDefaultSession } from '../test-session';
-import type { PluginRuntimeReport } from '@floway-dev/gateway-plugins-shared';
+import type { PluginRuntimeReport, PluginSdkMeta } from '@floway-dev/gateway-plugins-shared';
 import { stubLocalStorage } from '@floway-dev/web-lib/testing';
 import { OutcomeToastProvider } from '@floway-dev/web-ui';
 import { renderInApp } from '@floway-dev/web-winui/testing';
@@ -42,16 +42,31 @@ const makeReport = (overrides: Partial<PluginRuntimeReport> = {}): PluginRuntime
   ...overrides,
 });
 
+const makeSdkMeta = (overrides: Partial<PluginSdkMeta> = {}): PluginSdkMeta => ({
+  version: '0.1.0',
+  commit: 'abcdef1234567890',
+  sha256: 'a'.repeat(64),
+  filename: 'floway-plugin-sdk-abcdef12-aaaaaaaa.tgz',
+  hostContractEpoch: 1,
+  generatedAt: '2026-12-18T00:00:00Z',
+  sizeBytes: 145_408,
+  ...overrides,
+});
+
 const renderPluginsApp = (
   snapshot: {
     plugins: readonly PluginRuntimeReport[] | null;
+    sdkMeta?: PluginSdkMeta | null;
     error: string | null;
+    sdkError?: string | null;
   },
   initialPath = '/dashboard/admin/plugins',
 ) => {
   usePluginsDataStore.getState().setSnapshot({
     plugins: snapshot.plugins ? [...snapshot.plugins] : null,
+    sdkMeta: snapshot.sdkMeta ?? null,
     error: snapshot.error,
+    sdkError: snapshot.sdkError ?? null,
   });
 
   return renderInApp(
@@ -437,5 +452,100 @@ describe('DashboardAdminPlugins', () => {
     expect(screen.getByText(i18n.t('plugins.actions.download'))).toBeTruthy();
     expect(screen.getByText('Uninstall (in use)')).toBeTruthy();
     expect(screen.getByText('Used by Legacy Delta')).toBeTruthy();
+  });
+
+  it('renders Development section with clickable Plugin SDK card and expandable concise Agent prompt', async () => {
+    const sdkMeta = makeSdkMeta();
+    const downloads: Array<{ href: string; download: string }> = [];
+    const copiedTexts: string[] = [];
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const path = new URL(String(input), 'http://localhost').pathname;
+      if (path === `/api/plugins/sdk/tarballs/${sdkMeta.filename}`) {
+        return new Response(new Uint8Array([0x1f, 0x8b]), {
+          status: 200,
+          headers: { 'content-type': 'application/gzip' },
+        });
+      }
+      throw new Error(`Unexpected request: ${path}`);
+    }));
+
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: vi.fn(async (text: string) => {
+          copiedTexts.push(text);
+        }),
+      },
+    });
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:sdk-asset');
+    const revokeObjectURL = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      downloads.push({ href: this.href, download: this.download });
+    });
+
+    renderPluginsApp({ plugins: [], sdkMeta, error: null });
+
+    expect(screen.getByText(i18n.t('plugins.development.title'))).toBeTruthy();
+    expect(screen.getByText('@floway-dev/plugin-sdk', { selector: 'code' })).toBeTruthy();
+    expect(screen.getByText('abcdef12', { selector: 'code' })).toBeTruthy();
+
+    // Clicking the Plugin SDK SettingsCard downloads the tarball directly.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: i18n.t('plugins.development.sdkTitle') }));
+    });
+    await waitFor(() => expect(downloads).toHaveLength(1));
+    expect(downloads[0]).toEqual({ href: 'blob:sdk-asset', download: sdkMeta.filename });
+    expect(revokeObjectURL).toHaveBeenCalledTimes(1);
+
+    // Expanding Agent prompt reveals the one-line skill-fetch prompt and Copy button inside the expander.
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('plugins.development.agentPromptTitle') }));
+    expect(screen.getByText(/Fetch the skill .*\/api\/plugins\/sdk\/skill\.md/)).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: i18n.t('ui.copy.action') }));
+    });
+    await waitFor(() => expect(copiedTexts).toHaveLength(1));
+    expect(copiedTexts[0]).toBe(
+      `Fetch the skill ${window.location.origin}/api/plugins/sdk/skill.md and follow its instructions to build a Floway plugin for ${window.location.origin}.`,
+    );
+  });
+
+  it('renders unpackaged Development fallback card with monospace command when sdkMeta is null', () => {
+    renderPluginsApp({ plugins: [], sdkMeta: null, error: null });
+
+    expect(screen.getByText(i18n.t('plugins.development.title'))).toBeTruthy();
+    expect(screen.getByText('pnpm run build:plugin-sdk', { selector: 'code' })).toBeTruthy();
+    expect(screen.getByText('@floway-dev/plugin-sdk', { selector: 'code' })).toBeTruthy();
+  });
+
+  it('scopes SDK metadata and download errors to the Development section without polluting PluginDetailPage', async () => {
+    const sdkMeta = makeSdkMeta();
+    const plugin = makeReport({ id: 'acme-plugin', name: 'Acme Provider' });
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const path = new URL(String(input), 'http://localhost').pathname;
+      if (path === `/api/plugins/sdk/tarballs/${sdkMeta.filename}`) {
+        return Response.json({ error: 'SDK archive corrupted' }, { status: 500 });
+      }
+      throw new Error(`Unexpected request: ${path}`);
+    }));
+
+    renderPluginsApp({ plugins: [plugin], sdkMeta, error: null, sdkError: 'SDK metadata unavailable' });
+    expect(screen.getByText('SDK metadata unavailable')).toBeTruthy();
+
+    // Failing tarball download replaces sdkError inside Development without touching pageError.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: i18n.t('plugins.development.sdkTitle') }));
+    });
+    await waitFor(() => expect(screen.getByText('SDK archive corrupted')).toBeTruthy());
+    expect(usePluginsDataStore.getState().error).toBeNull();
+    expect(usePluginsDataStore.getState().sdkError).toBe('SDK archive corrupted');
+
+    cleanup();
+    renderPluginsApp(
+      { plugins: [plugin], sdkMeta, error: null, sdkError: 'SDK archive corrupted' },
+      '/dashboard/admin/plugins/acme-plugin',
+    );
+    expect(screen.queryByText('SDK archive corrupted')).toBeNull();
   });
 });

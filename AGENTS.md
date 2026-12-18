@@ -52,7 +52,7 @@
 | Category | Entry | Overview |
 |---|---|---|
 | CI | `.github/actions/setup-workspace` | Installs the server image's Node.js release and locked dependencies. |
-| CI | `.github/workflows/build.yaml` | Builds and publishes deployment images. |
+| CI | `.github/workflows/build.yaml` | Builds and publishes deployment images and the self-hosted Plugin SDK release. |
 | CI | `.github/workflows/verify.yaml` | Validates every repository change. |
 | Skill | `$backfill-usage-pricing` | Reprices recorded model usage. |
 | Skill | `$deploy-to-cloudflare` | Deploys Floway to Cloudflare. |
