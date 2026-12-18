@@ -111,6 +111,7 @@ const WS_CLOSE_PROTOCOL_ERROR = 1002;
 const WS_CLOSE_NO_STATUS = 1005;
 export const WS_CLOSE_ABNORMAL = 1006;
 const WS_CLOSE_INVALID_PAYLOAD = 1007;
+const WS_CLOSE_MESSAGE_TOO_LARGE = 1009;
 export const WS_CLOSE_INTERNAL_ERROR = 1011;
 
 const EMPTY_BYTES = new Uint8Array(0);
@@ -528,20 +529,61 @@ const encodeClosePayload = (code: number, reason: string): Uint8Array => {
   return payload;
 };
 
-const parseClosePayload = (payload: Uint8Array): { readonly code: number; readonly reason: string } => {
-  if (payload.byteLength === 0) return { code: WS_CLOSE_NO_STATUS, reason: '' };
+// RFC 6455 §7.4.1 + IANA WebSocket Close Code Number Registry:
+// 1000-1003, 1007-1014 (excluding local-only 1004/1005/1006/1015), and 3000-4999.
+// https://www.rfc-editor.org/rfc/rfc6455#section-7.4.1
+const isValidWireCloseCode = (code: number): boolean =>
+  (code >= 1000 && code <= 1003)
+  || (code >= 1007 && code <= 1014)
+  || (code >= 3000 && code <= 4999);
+
+type ParsedClosePayload =
+  | { readonly ok: true; readonly code: number; readonly reason: string }
+  | { readonly ok: false; readonly wireCloseCode: number; readonly error: HttpProtocolError };
+
+const parseClosePayload = (
+  payload: Uint8Array,
+  strictUtf8Decoder: TextDecoder,
+): ParsedClosePayload => {
+  if (payload.byteLength === 0) return { ok: true, code: WS_CLOSE_NO_STATUS, reason: '' };
   if (payload.byteLength === 1) {
-    throw new HttpProtocolError(
-      'WS close frame payload MUST be 0 or ≥ 2 bytes (RFC 6455 §5.5.1)',
-      'BAD_HEADERS',
-      { rfc: 'RFC 6455 §5.5.1' },
-    );
+    return {
+      ok: false,
+      wireCloseCode: WS_CLOSE_PROTOCOL_ERROR,
+      error: new HttpProtocolError(
+        'WS close frame payload MUST be 0 or ≥ 2 bytes (RFC 6455 §5.5.1)',
+        'BAD_HEADERS',
+        { rfc: 'RFC 6455 §5.5.1' },
+      ),
+    };
   }
   const code = (payload[0]! << 8) | payload[1]!;
-  const reason = payload.byteLength === 2
-    ? ''
-    : new TextDecoder('utf-8', { fatal: false }).decode(payload.subarray(2));
-  return { code, reason };
+  if (!isValidWireCloseCode(code)) {
+    return {
+      ok: false,
+      wireCloseCode: WS_CLOSE_PROTOCOL_ERROR,
+      error: new HttpProtocolError(
+        `WS close frame has invalid status code ${code}`,
+        'BAD_HEADERS',
+        { rfc: 'RFC 6455 §7.4.1' },
+      ),
+    };
+  }
+  if (payload.byteLength === 2) return { ok: true, code, reason: '' };
+  try {
+    const reason = strictUtf8Decoder.decode(payload.subarray(2));
+    return { ok: true, code, reason };
+  } catch (cause) {
+    return {
+      ok: false,
+      wireCloseCode: WS_CLOSE_INVALID_PAYLOAD,
+      error: new HttpProtocolError(
+        'WS close frame reason contains invalid UTF-8',
+        'BAD_HEADERS',
+        { cause, rfc: 'RFC 6455 §5.5.1' },
+      ),
+    };
+  }
 };
 
 interface InboundFramePumpHooks {
@@ -549,9 +591,14 @@ interface InboundFramePumpHooks {
   readonly waitForBackpressure?: () => Promise<void>;
   readonly onPing: (payload: Uint8Array) => Promise<void>;
   readonly onCloseFrame: (payload: Uint8Array) => Promise<void>;
+  /**
+   * Optional incremental text-payload sink for strict RFC 6455 §8.1 fail-fast
+   * UTF-8 validation and zero-concat decoding on text messages (`opcode 0x1`).
+   */
+  readonly onTextChunk?: (chunk: Uint8Array, final: boolean) => Promise<void>;
   readonly onMessage: (opcode: 0x1 | 0x2, bytes: Uint8Array) => Promise<void>;
   readonly onEof: () => void;
-  readonly onError: (error: unknown) => void;
+  readonly onError: (error: unknown) => void | Promise<void>;
 }
 
 const runInboundFramePump = (
@@ -578,7 +625,7 @@ const runInboundFramePump = (
             hooks.onEof();
             return;
           }
-          buffer = concat(buffer, value);
+          buffer = buffer.byteLength === 0 ? value : concat(buffer, value);
           continue;
         }
         if (header.masked) {
@@ -588,15 +635,80 @@ const runInboundFramePump = (
             { rfc: 'RFC 6455 §5.1' },
           );
         }
-        // Reject an oversized data frame on its header alone before accumulating
-        // `header.payloadLen` bytes in `buffer`. Control frames (opcode ≥ 0x8)
-        // are already capped at 125 bytes by `tryParseFrameHeader`.
-        if (header.opcode < 0x8 && messageSize + header.payloadLen > WS_MAX_MESSAGE_SIZE) {
-          throw new HttpProtocolError(
-            `WS message exceeded ${WS_MAX_MESSAGE_SIZE} bytes across continuation frames`,
-            'WS_MESSAGE_TOO_LARGE',
-          );
+
+        const isControl = header.opcode === 0x8 || header.opcode === 0x9 || header.opcode === 0xa;
+        if (!isControl) {
+          if (header.opcode === 0x0) {
+            if (messageOpcode === null) {
+              throw new HttpProtocolError(
+                'WS frame: continuation frame with no message in progress',
+                'BAD_HEADERS',
+                { rfc: 'RFC 6455 §5.4' },
+              );
+            }
+          } else if (header.opcode === 0x1 || header.opcode === 0x2) {
+            if (messageOpcode !== null) {
+              throw new HttpProtocolError(
+                `WS frame: new message (opcode ${header.opcode}) started while a previous message was in progress`,
+                'BAD_HEADERS',
+                { rfc: 'RFC 6455 §5.4' },
+              );
+            }
+            messageOpcode = header.opcode;
+          } else {
+            throw new HttpProtocolError(
+              `WS frame: reserved opcode 0x${header.opcode.toString(16)}`,
+              'BAD_HEADERS',
+              { rfc: 'RFC 6455 §5.2' },
+            );
+          }
+          // Reject an oversized data frame on its header alone before accumulating
+          // `header.payloadLen` bytes in `buffer`. Control frames (opcode ≥ 0x8)
+          // are already capped at 125 bytes by `tryParseFrameHeader`.
+          if (messageSize + header.payloadLen > WS_MAX_MESSAGE_SIZE) {
+            throw new HttpProtocolError(
+              `WS message exceeded ${WS_MAX_MESSAGE_SIZE} bytes across continuation frames`,
+              'WS_MESSAGE_TOO_LARGE',
+            );
+          }
+          messageSize += header.payloadLen;
+
+          if (messageOpcode === 0x1 && hooks.onTextChunk !== undefined) {
+            let remaining = header.payloadLen;
+            buffer = buffer.byteLength > header.headerLen
+              ? buffer.subarray(header.headerLen)
+              : EMPTY_BYTES;
+            while (remaining > 0) {
+              if (buffer.byteLength === 0) {
+                const { value, done } = await reader.read();
+                if (done) {
+                  throw new HttpProtocolError(
+                    `WS frame: unexpected EOF with ${remaining} payload bytes remaining`,
+                    'EOF',
+                  );
+                }
+                buffer = value;
+                continue;
+              }
+              const take = Math.min(buffer.byteLength, remaining);
+              const chunk = buffer.subarray(0, take);
+              buffer = take < buffer.byteLength ? buffer.subarray(take) : EMPTY_BYTES;
+              remaining -= take;
+              await hooks.onTextChunk(chunk, remaining === 0 && header.fin);
+              if (hooks.isClosed()) return;
+            }
+            if (header.payloadLen === 0 && header.fin) {
+              await hooks.onTextChunk(EMPTY_BYTES, true);
+              if (hooks.isClosed()) return;
+            }
+            if (header.fin) {
+              messageOpcode = null;
+              messageSize = 0;
+            }
+            continue;
+          }
         }
+
         const total = header.headerLen + header.payloadLen;
         while (buffer.byteLength < total) {
           const { value, done } = await reader.read();
@@ -613,7 +725,7 @@ const runInboundFramePump = (
         // backing-buffer aliasing between `payload` and the next iteration's
         // `buffer` without duplicating the frame.
         const payload = buffer.subarray(header.headerLen, total);
-        buffer = copy(buffer.subarray(total));
+        buffer = total < buffer.byteLength ? copy(buffer.subarray(total)) : EMPTY_BYTES;
 
         if (header.opcode === 0x8) {
           await hooks.onCloseFrame(payload);
@@ -626,36 +738,11 @@ const runInboundFramePump = (
         if (header.opcode === 0xa) {
           continue;
         }
-        if (header.opcode === 0x0) {
-          if (messageOpcode === null) {
-            throw new HttpProtocolError(
-              'WS frame: continuation frame with no message in progress',
-              'BAD_HEADERS',
-              { rfc: 'RFC 6455 §5.4' },
-            );
-          }
-        } else if (header.opcode === 0x1 || header.opcode === 0x2) {
-          if (messageOpcode !== null) {
-            throw new HttpProtocolError(
-              `WS frame: new message (opcode ${header.opcode}) started while a previous message was in progress`,
-              'BAD_HEADERS',
-              { rfc: 'RFC 6455 §5.4' },
-            );
-          }
-          messageOpcode = header.opcode;
-        } else {
-          throw new HttpProtocolError(
-            `WS frame: reserved opcode 0x${header.opcode.toString(16)}`,
-            'BAD_HEADERS',
-            { rfc: 'RFC 6455 §5.2' },
-          );
-        }
 
-        messageSize += payload.byteLength;
         messageParts.push(payload);
         if (!header.fin) continue;
 
-        const completedOpcode = messageOpcode;
+        const completedOpcode = messageOpcode!;
         const message = concatChunks(messageParts, messageSize);
         messageOpcode = null;
         messageParts.length = 0;
@@ -663,7 +750,7 @@ const runInboundFramePump = (
         await hooks.onMessage(completedOpcode, message);
       }
     } catch (err) {
-      hooks.onError(err);
+      await hooks.onError(err);
     } finally {
       try { reader.releaseLock(); } catch { /* lock already released */ }
     }
@@ -789,10 +876,13 @@ const createMessageClientOnTransport = (
   initialBytes: Uint8Array,
 ): WebSocketClientConnection => {
   const frameWriter = transport.writable.getWriter();
-  const strictUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
+  const textStreamDecoder = new TextDecoder('utf-8', { fatal: true });
+  const closeReasonDecoder = new TextDecoder('utf-8', { fatal: true });
+  let textParts: string[] = [];
 
   let controller!: ReadableStreamDefaultController<WebSocketMessage>;
   let closed = false;
+  let closing = false;
   let closeInfo: WebSocketCloseInfo | null = null;
   let resolveClosed!: (info: WebSocketCloseInfo) => void;
   const closedPromise = new Promise<WebSocketCloseInfo>(resolve => {
@@ -839,6 +929,7 @@ const createMessageClientOnTransport = (
   const finish = (info: WebSocketCloseInfo, cause?: unknown): void => {
     if (closed) return;
     closed = true;
+    closing = true;
     closeInfo = info;
     resolveClosed(info);
     wakePull();
@@ -888,40 +979,56 @@ const createMessageClientOnTransport = (
       try { await writeFrameExclusive(0xa, payload, true); } catch { /* peer already gone */ }
     },
     onCloseFrame: async payload => {
-      if (payload.byteLength === 1) {
-        await sendCloseFrame(WS_CLOSE_PROTOCOL_ERROR, 'invalid close payload');
+      closing = true;
+      const parsed = parseClosePayload(payload, closeReasonDecoder);
+      if (!parsed.ok) {
+        await sendCloseFrame(parsed.wireCloseCode, parsed.error.message);
+        finish({ code: parsed.wireCloseCode, reason: parsed.error.message, wasClean: false }, parsed.error);
+        return;
       }
-      const parsed = parseClosePayload(payload);
       await sendCloseFrame(WS_CLOSE_NORMAL, '');
       finish({ code: parsed.code, reason: parsed.reason, wasClean: true });
     },
-    onMessage: async (opcode, bytes) => {
-      let message: WebSocketMessage;
-      if (opcode === 0x1) {
-        let text: string;
-        try {
-          text = strictUtf8Decoder.decode(bytes);
-        } catch (cause) {
-          await sendCloseFrame(WS_CLOSE_INVALID_PAYLOAD, 'invalid UTF-8');
-          const utf8Err = new HttpProtocolError(
-            'WS frame: text message contains invalid UTF-8',
-            'BAD_HEADERS',
-            { cause, rfc: 'RFC 6455 §8.1' },
-          );
-          finish({ code: WS_CLOSE_INVALID_PAYLOAD, reason: utf8Err.message, wasClean: false }, utf8Err);
-          return;
-        }
-        message = { kind: 'text', text };
-      } else {
-        message = { kind: 'binary', bytes };
+    onTextChunk: async (chunk, final) => {
+      try {
+        const piece = textStreamDecoder.decode(chunk, { stream: !final });
+        if (piece.length > 0) textParts.push(piece);
+      } catch (cause) {
+        closing = true;
+        await sendCloseFrame(WS_CLOSE_INVALID_PAYLOAD, 'invalid UTF-8');
+        const utf8Err = new HttpProtocolError(
+          'WS frame: text message contains invalid UTF-8',
+          'BAD_HEADERS',
+          { cause, rfc: 'RFC 6455 §8.1' },
+        );
+        finish({ code: WS_CLOSE_INVALID_PAYLOAD, reason: utf8Err.message, wasClean: false }, utf8Err);
+        return;
       }
-      controller.enqueue(message);
+      if (final) {
+        const text = textParts.length === 0
+          ? ''
+          : textParts.length === 1
+            ? textParts[0]!
+            : textParts.join('');
+        textParts = [];
+        controller.enqueue({ kind: 'text', text });
+      }
+    },
+    onMessage: async (_opcode, bytes) => {
+      controller.enqueue({ kind: 'binary', bytes });
     },
     onEof: () => {
       finish({ code: WS_CLOSE_ABNORMAL, reason: 'unexpected EOF', wasClean: false });
     },
-    onError: err => {
-      const code = err instanceof HttpProtocolError ? WS_CLOSE_PROTOCOL_ERROR : WS_CLOSE_ABNORMAL;
+    onError: async err => {
+      if (closed) return;
+      closing = true;
+      const code = err instanceof HttpProtocolError
+        ? (err.code === 'WS_MESSAGE_TOO_LARGE' ? WS_CLOSE_MESSAGE_TOO_LARGE : WS_CLOSE_PROTOCOL_ERROR)
+        : WS_CLOSE_ABNORMAL;
+      if (err instanceof HttpProtocolError && err.code !== 'EOF') {
+        await sendCloseFrame(code, err.message);
+      }
       finish({ code, reason: err instanceof Error ? err.message : String(err), wasClean: false }, err);
     },
   });
@@ -935,6 +1042,7 @@ const createMessageClientOnTransport = (
   const closeConnection = (code = WS_CLOSE_NORMAL, reason = ''): Promise<void> => {
     if (closed) return Promise.resolve();
     if (closePromise !== null) return closePromise;
+    closing = true;
     closePromise = (async () => {
       await sendCloseFrame(code, reason);
       finish({ code, reason, wasClean: true });
@@ -944,7 +1052,7 @@ const createMessageClientOnTransport = (
 
   const assertOpenForSend = (signal?: AbortSignal): void => {
     if (signal?.aborted) throw signalAbortReason(signal);
-    if (closed) throw new Error('WebSocket connection is closed');
+    if (closed || closing) throw new Error('WebSocket connection is closed');
   };
 
   const sendStringText = async (text: string, signal?: AbortSignal): Promise<void> => {
