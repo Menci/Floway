@@ -70,7 +70,7 @@ const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 // Reserved request-side header names this module owns. Caller-supplied
 // duplicates are rejected so a hostile or buggy caller can't smuggle a
 // second `Connection: keep-alive` or override our generated key.
-const RESERVED_HEADER_NAMES = new Set([
+export const WS_RESERVED_HEADER_NAMES = new Set([
   'host',
   'upgrade',
   'connection',
@@ -313,7 +313,7 @@ const sendUpgradeRequest = async (
     lines.push(`Sec-WebSocket-Protocol: ${opts.subprotocols.join(', ')}`);
   }
   for (const [name, value] of opts.headers) {
-    if (RESERVED_HEADER_NAMES.has(name.toLowerCase())) {
+    if (WS_RESERVED_HEADER_NAMES.has(name.toLowerCase())) {
       throw new HttpProtocolError(
         `caller cannot override reserved WebSocket upgrade header ${JSON.stringify(name)}`,
         'BAD_HEADERS',
@@ -530,7 +530,13 @@ const encodeClosePayload = (code: number, reason: string): Uint8Array => {
 
 const parseClosePayload = (payload: Uint8Array): { readonly code: number; readonly reason: string } => {
   if (payload.byteLength === 0) return { code: WS_CLOSE_NO_STATUS, reason: '' };
-  if (payload.byteLength === 1) return { code: WS_CLOSE_PROTOCOL_ERROR, reason: '' };
+  if (payload.byteLength === 1) {
+    throw new HttpProtocolError(
+      'WS close frame payload MUST be 0 or ≥ 2 bytes (RFC 6455 §5.5.1)',
+      'BAD_HEADERS',
+      { rfc: 'RFC 6455 §5.5.1' },
+    );
+  }
   const code = (payload[0]! << 8) | payload[1]!;
   const reason = payload.byteLength === 2
     ? ''
@@ -882,6 +888,9 @@ const createMessageClientOnTransport = (
       try { await writeFrameExclusive(0xa, payload, true); } catch { /* peer already gone */ }
     },
     onCloseFrame: async payload => {
+      if (payload.byteLength === 1) {
+        await sendCloseFrame(WS_CLOSE_PROTOCOL_ERROR, 'invalid close payload');
+      }
       const parsed = parseClosePayload(payload);
       await sendCloseFrame(WS_CLOSE_NORMAL, '');
       finish({ code: parsed.code, reason: parsed.reason, wasClean: true });
@@ -894,11 +903,13 @@ const createMessageClientOnTransport = (
           text = strictUtf8Decoder.decode(bytes);
         } catch (cause) {
           await sendCloseFrame(WS_CLOSE_INVALID_PAYLOAD, 'invalid UTF-8');
-          throw new HttpProtocolError(
+          const utf8Err = new HttpProtocolError(
             'WS frame: text message contains invalid UTF-8',
             'BAD_HEADERS',
             { cause, rfc: 'RFC 6455 §8.1' },
           );
+          finish({ code: WS_CLOSE_INVALID_PAYLOAD, reason: utf8Err.message, wasClean: false }, utf8Err);
+          return;
         }
         message = { kind: 'text', text };
       } else {
@@ -920,10 +931,15 @@ const createMessageClientOnTransport = (
     finish({ code: WS_CLOSE_INTERNAL_ERROR, reason: err.message, wasClean: false }, err);
   };
 
-  const closeConnection = async (code = WS_CLOSE_NORMAL, reason = ''): Promise<void> => {
-    if (closed) return;
-    await sendCloseFrame(code, reason);
-    finish({ code, reason, wasClean: true });
+  let closePromise: Promise<void> | null = null;
+  const closeConnection = (code = WS_CLOSE_NORMAL, reason = ''): Promise<void> => {
+    if (closed) return Promise.resolve();
+    if (closePromise !== null) return closePromise;
+    closePromise = (async () => {
+      await sendCloseFrame(code, reason);
+      finish({ code, reason, wasClean: true });
+    })();
+    return closePromise;
   };
 
   const assertOpenForSend = (signal?: AbortSignal): void => {
@@ -934,7 +950,12 @@ const createMessageClientOnTransport = (
   const sendStringText = async (text: string, signal?: AbortSignal): Promise<void> => {
     assertOpenForSend(signal);
     if (text.length === 0) {
-      await writeFrameExclusive(0x1, EMPTY_BYTES, true);
+      try {
+        await writeFrameExclusive(0x1, EMPTY_BYTES, true);
+      } catch (err) {
+        await abortConnection(err);
+        throw err;
+      }
       return;
     }
 
