@@ -7,7 +7,7 @@
 import type { UpstreamRecord } from '../../api/types';
 import { type TFunction, useTranslation } from '../../i18n/translation';
 import { useUserPreferences } from '../../stores/use-preferences';
-import { upstreamWebRegistry, useUpstreamWebRegistryVersion } from '../../upstreams';
+import { upstreamWebRegistry, useUpstreamWebRegistration } from '../../upstreams';
 import type { QuotaDisplay } from '@floway-dev/upstream-shared';
 import {
   quotaRingTone,
@@ -71,9 +71,7 @@ export const upstreamReadout = (
   now: number,
   quotaDisplay: QuotaDisplay,
 ): UpstreamReadout => {
-  const registration = upstreamWebRegistry.has(record.kind)
-    ? upstreamWebRegistry.get(record.kind)
-    : null;
+  const registration = upstreamWebRegistry.find(record.kind) ?? null;
   const translator = t as unknown as UpstreamTranslator;
   return {
     plan: registration?.formatPlanLabel?.(record) ?? t(`upstreamVendors.${record.kind}.kind.label`, upstreamKindLabel(record.kind)),
@@ -82,7 +80,7 @@ export const upstreamReadout = (
 };
 
 export function UpstreamSignals({ record }: { record: UpstreamRecord }) {
-  useUpstreamWebRegistryVersion();
+  useUpstreamWebRegistration(record.kind);
   const { t } = useTranslation();
   const locale = useLocale();
   const styles = useStyles();

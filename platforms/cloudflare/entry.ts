@@ -6,12 +6,11 @@ import {
   type CloudflareEnv,
 } from './src/bootstrap.ts';
 import { createCloudflarePluginSdkAssetStore } from './src/plugin-sdk-assets.ts';
-import { syncCloudflarePluginsForRequest } from './src/plugin-sync.ts';
+import { createSvalPluginServerLoader } from './src/plugin-sval-loader.ts';
 import { resolveScheduledRuntimeLocation } from './src/runtime-location.ts';
 import { upgradeCloudflareWebSocket } from './src/websocket.ts';
 import { createApp } from '@floway-dev/gateway';
 import { getPluginManager, initPluginServerLoader } from '@floway-dev/gateway-plugins';
-import { createSvalPluginServerLoader } from '@floway-dev/gateway-plugins/sval';
 import { initRepo, SqlRepo } from '@floway-dev/gateway-repo';
 import {
   initBackgroundSchedulerResolver,
@@ -37,7 +36,16 @@ initGatewayRuntimeBindingsResolver(c => {
   return bindings;
 });
 
-const app = createApp();
+// Lazy post-auth kind-scoped activation with bounded LRU caches keeps Workers
+// isolates well within the 128 MB per-isolate memory limit.
+// https://developers.cloudflare.com/workers/platform/limits/#memory
+const app = createApp({
+  pluginManagerOptions: {
+    activationMode: 'lazy',
+    maxActiveServerPlugins: 3,
+    maxCachedWebAssetPlugins: 16,
+  },
+});
 
 export default {
   async fetch(req: Request, env: CloudflareEnv, ctx: ExecutionContext) {
@@ -53,18 +61,17 @@ export default {
       dumpBroker: platform.dumpBroker,
       ...(env.ASSETS !== undefined ? { pluginSdkAssets: createCloudflarePluginSdkAssetStore(env.ASSETS) } : {}),
     });
-    await syncCloudflarePluginsForRequest(req, repo, platform.fileStore);
     return await app.fetch(req, env, ctx);
   },
   scheduled(_controller: unknown, env: CloudflareEnv, ctx: ExecutionContext) {
     const { db, fileStore } = createCloudflareRequestRuntime(env);
     const repo = new SqlRepo(db, fileStore);
     initRepo(repo);
-    ctx.waitUntil(
-      getPluginManager().syncActivePlugins(repo, fileStore)
-        .then(() => resolveScheduledRuntimeLocation())
-        .then(runtimeLocation =>
-          runScheduledMaintenance(runtimeLocation, promise => ctx.waitUntil(promise))),
-    );
+    const withUpstreamKind = <T>(kind: string, fn: () => Promise<T>): Promise<T> =>
+      getPluginManager().withPluginLease({ upstreams: [kind] }, () => ({ repo, fileStore }), fn);
+    ctx.waitUntil((async () => {
+      const runtimeLocation = await resolveScheduledRuntimeLocation();
+      await runScheduledMaintenance(runtimeLocation, promise => ctx.waitUntil(promise), withUpstreamKind);
+    })());
   },
 };

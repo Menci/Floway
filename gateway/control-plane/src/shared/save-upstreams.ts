@@ -1,6 +1,12 @@
 import { HTTPException } from 'hono/http-exception';
 
-import { isModelsCacheDue, MODEL_CATALOG_REVISION, scheduleUpstreamModelsRefresh, upstreamRequiresNetworkForModels } from '@floway-dev/gateway-catalog';
+import {
+  isModelsCacheDue,
+  MODEL_CATALOG_REVISION,
+  scheduleUpstreamModelsRefresh,
+  upstreamRequiresNetworkForModels,
+  type WithUpstreamKind,
+} from '@floway-dev/gateway-catalog';
 import type { StoredUpstreamRecord, UpstreamModelEntry, UpstreamModelsWritePayload } from '@floway-dev/gateway-repo';
 import { getRepo, serializeStoredConfig, serializeStoredState } from '@floway-dev/gateway-repo';
 import { resolveEffectiveOptions, upstreamRegistry, type UpstreamKind, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
@@ -8,16 +14,16 @@ import type { SaveRefreshContext, UpstreamChange } from '@floway-dev/upstream-co
 
 export type { SaveRefreshContext, UpstreamChange };
 
-const getUpstreamRegistration = (kind: UpstreamKind) => upstreamRegistry.get(kind);
-const optionDefaultsForKind = (kind: UpstreamKind) => upstreamRegistry.get(kind).defaultOptions;
-const supportsManualModelsForKind = (kind: UpstreamKind) =>
-  upstreamRegistry.has(kind) && getUpstreamRegistration(kind).catalogMode !== 'remote';
+const supportsManualModelsForKind = (kind: UpstreamKind) => {
+  const registration = upstreamRegistry.find(kind);
+  return registration !== undefined && registration.catalogMode !== 'remote';
+};
 
 const projectManualEntries = (
   record: UpstreamRecord,
   manualModels: readonly UpstreamModelConfig[],
 ): UpstreamModelEntry[] =>
-  (getUpstreamRegistration(record.kind).projectManualModels?.(record, manualModels) ?? [])
+  (upstreamRegistry.get(record.kind).projectManualModels?.(record, manualModels) ?? [])
     .map(model => ({ source: 'manual', model }));
 
 const planInsertModelsWrite = (
@@ -27,6 +33,9 @@ const planInsertModelsWrite = (
   readonly modelsWrite?: UpstreamModelsWritePayload;
   readonly needsBackgroundRefresh: boolean;
 } => {
+  if (upstreamRegistry.find(next.kind) === undefined) {
+    return { needsBackgroundRefresh: false };
+  }
   const effectiveManual = manualModels ?? [];
   if (!upstreamRequiresNetworkForModels(next)) {
     return {
@@ -57,7 +66,8 @@ const planReplaceModelsWrite = async (
   readonly modelsWrite?: UpstreamModelsWritePayload;
   readonly needsBackgroundRefresh: boolean;
 }> => {
-  if (!upstreamRegistry.has(next.kind)) {
+  const nextRegistration = upstreamRegistry.find(next.kind);
+  if (nextRegistration === undefined) {
     return { needsBackgroundRefresh: false };
   }
   const repo = getRepo();
@@ -122,12 +132,11 @@ const planReplaceModelsWrite = async (
   // manual edits onto the kept auto rows synchronously; removing a manual
   // override marks stale and triggers a background refresh to restore any
   // shadowed auto model.
-  const nextRegistration = getUpstreamRegistration(next.kind);
   if (nextRegistration.catalogMode === 'hybrid') {
     if (previous.kind === next.kind && (nextRegistration.sameRemoteConnection?.(previous, next) ?? false)) {
       const existingAuto = await repo.upstreamModels.listByUpstream(next.id, { source: 'auto' });
       const overriddenIds = new Set(effectiveManual.map(model => model.upstreamModelId));
-      const upstreamOptions = resolveEffectiveOptions(optionDefaultsForKind(next.kind), [next.optionOverrides]);
+      const upstreamOptions = resolveEffectiveOptions(nextRegistration.defaultOptions, [next.optionOverrides]);
       const keptAuto: UpstreamModelEntry[] = existingAuto
         .filter(({ model }) => !overriddenIds.has(model.upstreamModelId))
         .map(({ model }) => ({
@@ -177,6 +186,7 @@ const insertUpstream = async (
   next: UpstreamRecord,
   manualModels: readonly UpstreamModelConfig[] | undefined,
   refreshContext: SaveRefreshContext,
+  withUpstreamKind?: WithUpstreamKind,
 ): Promise<StoredUpstreamRecord> => {
   const upstreams = getRepo().upstreams;
   const plan = planInsertModelsWrite(next, manualModels);
@@ -188,14 +198,17 @@ const insertUpstream = async (
   const saved = mode === 'end' ? await upstreams.insertAtEnd(input) : await upstreams.insert(input);
   if (saved === null) throw new HTTPException(409, { message: `Upstream ${next.id} changed concurrently` });
   if (plan.needsBackgroundRefresh) {
-    scheduleUpstreamModelsRefresh(saved, refreshContext.runtimeLocation, refreshContext.scheduler);
+    scheduleUpstreamModelsRefresh(saved, refreshContext.runtimeLocation, refreshContext.scheduler, withUpstreamKind);
   }
   return saved;
 };
 
-export const saveUpstream = async ({ previous, next, manualModels, refreshContext }: UpstreamChange): Promise<StoredUpstreamRecord> => {
+export const saveUpstream = async (
+  { previous, next, manualModels, refreshContext }: UpstreamChange,
+  withUpstreamKind?: WithUpstreamKind,
+): Promise<StoredUpstreamRecord> => {
   if (previous === null) {
-    return await insertUpstream('explicit', next, manualModels, refreshContext);
+    return await insertUpstream('explicit', next, manualModels, refreshContext, withUpstreamKind);
   }
 
   const plan = await planReplaceModelsWrite(previous, next, manualModels);
@@ -211,17 +224,24 @@ export const saveUpstream = async ({ previous, next, manualModels, refreshContex
   });
   if (saved === null) throw new HTTPException(409, { message: `Upstream ${next.id} changed concurrently` });
   if (plan.needsBackgroundRefresh) {
-    scheduleUpstreamModelsRefresh(saved, refreshContext.runtimeLocation, refreshContext.scheduler);
+    scheduleUpstreamModelsRefresh(saved, refreshContext.runtimeLocation, refreshContext.scheduler, withUpstreamKind);
   }
   return saved;
 };
 
 export const appendUpstream = async (
   next: UpstreamRecord,
-  options: { readonly manualModels?: readonly UpstreamModelConfig[]; readonly refreshContext: SaveRefreshContext },
+  options: {
+    readonly manualModels?: readonly UpstreamModelConfig[];
+    readonly refreshContext: SaveRefreshContext;
+    readonly withUpstreamKind?: WithUpstreamKind;
+  },
 ): Promise<StoredUpstreamRecord> =>
-  await insertUpstream('end', next, options.manualModels, options.refreshContext);
+  await insertUpstream('end', next, options.manualModels, options.refreshContext, options.withUpstreamKind);
 
-export const saveUpstreams = async (changes: readonly UpstreamChange[]): Promise<void> => {
-  for (const change of changes) await saveUpstream(change);
+export const saveUpstreams = async (
+  changes: readonly UpstreamChange[],
+  withUpstreamKind?: WithUpstreamKind,
+): Promise<void> => {
+  for (const change of changes) await saveUpstream(change, withUpstreamKind);
 };

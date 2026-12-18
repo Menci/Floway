@@ -1,6 +1,6 @@
 import { defineConfig } from 'vitest/config';
 
-import { requireNamedTestFiles } from '../src/verification-scope.ts';
+import { requireNamedTestFiles } from '../repo/src/verification-scope.ts';
 
 requireNamedTestFiles();
 

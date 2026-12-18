@@ -15,3 +15,10 @@ export {
   type PiThinkingLevelMap,
   piThinkingLevels,
 } from './pi-thinking.ts';
+export {
+  type AgentSetupMutation,
+  type AgentSetupRecord,
+  type AgentSetupRenewal,
+  type AgentSetupRepository,
+  AgentSetupTokenCollisionError,
+} from './repository.ts';

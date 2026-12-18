@@ -5,8 +5,14 @@ import { HTTPException } from 'hono/http-exception';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { z } from 'zod';
 
+import { buildPluginWebAssetUrl, parsePluginWebAssetPath } from '../../src/plugins/routes.ts';
 import { MOCKED_FETCH_EGRESS, requestApp, setupAppTest } from '../test-utils/app.ts';
-import { initPluginServerLoader, type PluginServerLoader } from '@floway-dev/gateway-plugins';
+import {
+  initPluginServerLoader,
+  resetPluginServerLoaderForTesting,
+  type PluginServerLoader,
+  type UpstreamServerPluginContext,
+} from '@floway-dev/gateway-plugins';
 import {
   HOST_CONTRACT_EPOCH,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
@@ -95,7 +101,7 @@ const makePluginRegistration = (kind: string, versionTag: string): AnyUpstreamCo
   type Shape = DashboardUpstreamRecordBase & {
     kind: string;
     config: { baseUrl: string; secretSet?: boolean; secret?: string };
-    state: null;
+    state: { token?: string } | null;
   };
   return defineUpstreamControlPlaneRegistration<Shape>()({
     kind,
@@ -122,7 +128,7 @@ const makePluginRegistration = (kind: string, versionTag: string): AnyUpstreamCo
         ...base,
         kind,
         config: { baseUrl: cfg.baseUrl ?? '', secret: cfg.secret ?? '' },
-        state: null,
+        state: (record.state as { token?: string } | null) ?? null,
       };
     },
     serializeBlueprint: (base: BlueprintUpstreamRecordBase) => ({
@@ -138,6 +144,7 @@ const makePluginRegistration = (kind: string, versionTag: string): AnyUpstreamCo
           const body = await c.req.json() as { msg?: string };
           return c.json({ ok: true, version: versionTag, username: user.username, msg: body.msg ?? null });
         })
+        .post('/explicit-not-found', c => c.json({ error: 'plugin domain not found' }, 404))
         .post('/crash', () => {
           throw new Error('plugin action boom');
         }),
@@ -177,7 +184,7 @@ const installTestLoader = (): void => {
       const versionTag = source.includes('v2') ? 'v2' : 'v1';
       return Promise.resolve({
         setup(ctx) {
-          ctx.registerUpstream(makePluginRegistration('acme', versionTag));
+          (ctx as UpstreamServerPluginContext).registerUpstream(makePluginRegistration('acme', versionTag));
         },
       });
     },
@@ -186,10 +193,19 @@ const installTestLoader = (): void => {
 };
 
 afterEach(() => {
-  initPluginServerLoader(null);
+  resetPluginServerLoaderForTesting();
 });
 
 describe('/api/plugins control-plane routes & degraded upstream lifecycle', () => {
+  test('buildPluginWebAssetUrl and parsePluginWebAssetPath encode segments safely and reject encoded slashes', () => {
+    const sha = 'a'.repeat(64);
+    const url = buildPluginWebAssetUrl('acme-plugin', sha, 'web/my file.mjs');
+    expect(url).toBe(`/api/plugins/acme-plugin/${sha}/assets/web/my%20file.mjs`);
+    expect(parsePluginWebAssetPath(url, 'acme-plugin', sha)).toBe('web/my file.mjs');
+    expect(parsePluginWebAssetPath(`/api/plugins/acme-plugin/${sha}/assets/web%2Findex.mjs`, 'acme-plugin', sha)).toBeNull();
+    expect(parsePluginWebAssetPath(`/api/plugins/acme-plugin/${sha}/assets/web//index.mjs`, 'acme-plugin', sha)).toBeNull();
+  });
+
   test('enforces direct admin auth (session / x-floway-admin-key allowed; admin API key & non-admin rejected 403)', async () => {
     const { repo, adminSession, adminKey } = await setupAppTest({ upstream: null });
     installTestLoader();
@@ -245,18 +261,19 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     expect(adminKeyList.status).toBe(200);
   });
 
-  test('supports full plugin install, web asset serving, dynamic upstream CRUD/actions, degraded state, upgrade, and uninstall', async () => {
+  test('supports unified idempotent install/update, web asset serving, dynamic upstream CRUD/actions, degraded state, models-only 409 precedence, lossless export, and uninstall', async () => {
     const { repo, adminSession } = await setupAppTest({ upstream: null });
     installTestLoader();
 
     const archiveV1 = packPlugin(makeManifest({ version: '1.0.0' }), 'v1');
 
-    const validateForm = new FormData();
-    validateForm.append('file', new File([new Uint8Array(archiveV1)], 'acme.flwplg', { type: 'application/octet-stream' }));
     const validateRes = await requestApp('/api/plugins/validate', {
       method: 'POST',
-      headers: { 'x-floway-session': adminSession },
-      body: validateForm,
+      headers: {
+        'x-floway-session': adminSession,
+        'content-type': 'application/octet-stream',
+      },
+      body: new Uint8Array(archiveV1),
     });
     expect(validateRes.status).toBe(200);
     const validated = (await validateRes.json()) as PluginRuntimeReport;
@@ -289,7 +306,8 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     });
     expect(missingArchiveRes.status).toBe(404);
 
-    const dupRes = await requestApp('/api/plugins', {
+    // Re-uploading via POST /api/plugins is idempotent and returns 200.
+    const idempotentRes = await requestApp('/api/plugins', {
       method: 'POST',
       headers: {
         'x-floway-session': adminSession,
@@ -297,7 +315,7 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
       },
       body: new Uint8Array(archiveV1),
     });
-    expect(dupRes.status).toBe(409);
+    expect(idempotentRes.status).toBe(200);
 
     const webRuntimeRes = await requestApp('/api/plugins/web-runtime', {
       headers: { 'x-floway-session': adminSession },
@@ -305,6 +323,7 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     expect(webRuntimeRes.status).toBe(200);
     const webRuntime = (await webRuntimeRes.json()) as PluginWebRuntimeResponse;
     expect(webRuntime.plugins).toHaveLength(1);
+    expect(webRuntime.plugins[0]!.serverStatus).toBe('active');
     const entryUrl = webRuntime.plugins[0]!.entryUrl!;
     const assetRes = await requestApp(entryUrl, {
       headers: { 'x-floway-session': adminSession },
@@ -313,6 +332,11 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     expect(assetRes.headers.get('content-type')).toContain('text/javascript');
     expect(assetRes.headers.get('cache-control')).toBe('private, max-age=31536000, immutable');
     expect(await assetRes.text()).toContain('"v1"');
+
+    const encodedSlashRes = await requestApp(`/api/plugins/acme-plugin/${installed.sha256}/assets/web%2Findex.mjs`, {
+      headers: { 'x-floway-session': adminSession },
+    });
+    expect(encodedSlashRes.status).toBe(404);
 
     const serverLeakRes = await requestApp(`/api/plugins/acme-plugin/${installed.sha256}/assets/server/index.mjs`, {
       headers: { 'x-floway-session': adminSession },
@@ -342,6 +366,14 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     expect(createdUpstream.kind).toBe('acme');
     expect(createdUpstream.config.secretSet).toBe(true);
 
+    // Seed runtime state on the upstream so export round-trip verifies state preservation.
+    const storedBeforeDisable = (await repo.upstreams.getById(createdUpstream.id))!;
+    await repo.upstreams.replace({
+      previous: storedBeforeDisable,
+      upstream: { ...storedBeforeDisable, state: { token: 'persisted-oauth-token' } },
+      replaceState: true,
+    });
+
     const echoRes = await requestApp('/api/upstreams/acme/echo', {
       method: 'POST',
       headers: {
@@ -352,6 +384,14 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     });
     expect(echoRes.status).toBe(200);
     expect(await echoRes.json()).toEqual({ ok: true, version: 'v1', username: 'admin', msg: 'hello' });
+
+    // Legitimate 404 returned by a matched plugin action handler must be preserved.
+    const plugin404Res = await requestApp('/api/upstreams/acme/explicit-not-found', {
+      method: 'POST',
+      headers: { 'x-floway-session': adminSession },
+    });
+    expect(plugin404Res.status).toBe(404);
+    expect(await plugin404Res.json()).toEqual({ error: 'plugin domain not found' });
 
     const crashRes = await requestApp('/api/upstreams/acme/crash', {
       method: 'POST',
@@ -379,8 +419,8 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     }
 
     const archiveV2 = packPlugin(makeManifest({ version: '2.0.0' }), 'v2');
-    const upgradeRes = await requestApp('/api/plugins/acme-plugin', {
-      method: 'PUT',
+    const upgradeRes = await requestApp('/api/plugins', {
+      method: 'POST',
       headers: {
         'x-floway-session': adminSession,
         'content-type': 'application/octet-stream',
@@ -411,6 +451,12 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     });
     expect(disableRes.status).toBe(200);
     expect(((await disableRes.json()) as PluginRuntimeReport).status).toBe('disabled');
+
+    // Disabled plugin web assets must not be served.
+    const disabledAssetRes = await requestApp(entryUrl, {
+      headers: { 'x-floway-session': adminSession },
+    });
+    expect(disabledAssetRes.status).toBe(404);
 
     const degradedListRes = await requestApp('/api/upstreams', {
       headers: { 'x-floway-session': adminSession },
@@ -443,13 +489,41 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     expect(degradedSingle.cachedModels).toEqual([]);
     expect(degradedSingle.config).toEqual({ baseUrl: 'https://acme.example.com', secret: 'top-secret' });
 
+    // Backup export preserves raw config & state without injecting pluginUnavailable.
     const exportRes = await requestApp('/api/export', {
       headers: { 'x-floway-session': adminSession },
     });
     expect(exportRes.status).toBe(200);
-    const exported = (await exportRes.json()) as { data: { upstreams: Array<{ pluginUnavailable?: boolean; config: { secret?: string } }> } };
-    expect(exported.data.upstreams[0]!.pluginUnavailable).toBe(true);
+    const exported = (await exportRes.json()) as {
+      data: {
+        upstreams: Array<{
+          pluginUnavailable?: boolean;
+          config: { secret?: string };
+          state: { token?: string } | null;
+        }>;
+      };
+    };
+    expect(exported.data.upstreams[0]!.pluginUnavailable).toBeUndefined();
     expect(exported.data.upstreams[0]!.config.secret).toBe('top-secret');
+    expect(exported.data.upstreams[0]!.state).toEqual({ token: 'persisted-oauth-token' });
+
+    // Models-only user editing manual_models while plugin is unavailable receives 409 (not 403).
+    const modelsOnlySession = (await repo.sessions.create(2)).id;
+    await repo.accessRecords.save({
+      principal: { kind: 'user', id: 2 },
+      scope: { kind: 'upstream', upstreamId: createdUpstream.id },
+      sortOrder: 0,
+      values: { 'Upstream.Edit': 'models' },
+    });
+    const modelsOnlyPatchRes = await requestApp(`/api/upstreams/${createdUpstream.id}`, {
+      method: 'PATCH',
+      headers: {
+        'content-type': 'application/json',
+        'x-floway-session': modelsOnlySession,
+      },
+      body: JSON.stringify({ manual_models: [] }),
+    });
+    expect(modelsOnlyPatchRes.status).toBe(409);
 
     const patchMetaRes = await requestApp(`/api/upstreams/${createdUpstream.id}`, {
       method: 'PATCH',
@@ -483,9 +557,16 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
       headers: { 'x-floway-session': adminSession },
     });
     expect(blockedUninstall.status).toBe(409);
-    const blockedBody = (await blockedUninstall.json()) as { error: string; inUse: Array<{ upstreamId: string }> };
+    const blockedBody = (await blockedUninstall.json()) as {
+      error: string;
+      inUse: Array<{ contributionType: string; contributionId: string; resourceId: string }>;
+    };
     expect(blockedBody.inUse).toHaveLength(1);
-    expect(blockedBody.inUse[0]!.upstreamId).toBe(createdUpstream.id);
+    expect(blockedBody.inUse[0]).toMatchObject({
+      contributionType: 'upstream',
+      contributionId: 'acme',
+      resourceId: createdUpstream.id,
+    });
 
     const deleteUpstreamRes = await requestApp(`/api/upstreams/${createdUpstream.id}`, {
       method: 'DELETE',

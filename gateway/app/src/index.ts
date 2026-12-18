@@ -1,1 +1,1 @@
-export { createApp } from './app.ts';
+export { createApp, type CreateAppOptions } from './app.ts';

@@ -6,30 +6,23 @@
   "engines": {
     "node": ">=26.13"
   },
-  "bin": {
-    "floway-plugin": "./src/cli.ts"
-  },
   "exports": {
     ".": {
       "import": "./src/index.ts",
       "types": "./src/index.ts"
     },
-    "./cli": {
-      "import": "./src/cli.ts",
-      "types": "./src/cli.ts"
-    },
     "./tsconfig.json": "./tsconfig.json"
   },
   "scripts": {
-    "build-plugin": "tsx src/cli.ts build",
-    "check-host-compat": "tsx src/cli.ts generate-host-compat --check",
-    "check-plugin": "tsx src/cli.ts check",
-    "generate-host-compat": "tsx src/cli.ts generate-host-compat",
-    "init-plugin": "tsx src/cli.ts init",
-    "pack-sdk": "tsx src/cli.ts pack-sdk",
+    "build-plugin": "tsx src/repo/cli.ts build",
+    "check-host-compat": "tsx src/repo/cli.ts generate-host-compat --check",
+    "check-plugin": "tsx src/repo/cli.ts check",
+    "generate-host-compat": "tsx src/repo/cli.ts generate-host-compat",
+    "init-plugin": "tsx src/repo/cli.ts init",
+    "pack-sdk": "tsx src/repo/cli.ts pack-sdk",
     "typecheck": "tsc --noEmit",
-    "update-sdk": "tsx src/cli.ts update-sdk",
-    "upload-plugin": "tsx src/cli.ts upload"
+    "update-sdk": "tsx src/repo/cli.ts update-sdk",
+    "upload-plugin": "tsx src/repo/cli.ts upload"
   },
   "dependencies": {
     "@floway-dev/gateway-plugins": "workspace:*",

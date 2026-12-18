@@ -3,7 +3,7 @@ import { useEffect, useId, useRef } from 'react';
 
 import type { UpstreamRecord } from '../../api/types';
 import { type TFunction, useTranslation } from '../../i18n/translation';
-import { upstreamWebRegistry } from '../../upstreams';
+import { useUpstreamWebRegistration } from '../../upstreams';
 import { pruneLimitsForKind } from '../models/limits';
 import { ModelLimitsFields } from '../models/limits-editor';
 import { ModelModalitiesFields } from '../models/modalities-editor';
@@ -69,6 +69,7 @@ export function ModelDetail({
   upstreamOptions: UpstreamRecord['option_overrides'];
 }) {
   const { t } = useTranslation();
+  const registration = useUpstreamWebRegistration(record.kind);
   const reasoningLabelId = useId();
   const upstreamIdRef = useRef<HTMLInputElement>(null);
   const fieldsReadOnly = readOnly || row.source !== 'manual';
@@ -163,7 +164,7 @@ export function ModelDetail({
               </Dropdown>
             </Field>
             {(() => {
-              const idField = upstreamWebRegistry.get(record.kind).upstreamIdField;
+              const idField = registration?.upstreamIdField;
               if (idField?.visible === false) return null;
               return <Field className="min-w-0" label={t(idField?.labelKey ?? 'models.editor.upstreamId')} validationMessage={upstreamIdError} validationState={upstreamIdError ? 'error' : 'none'}>
                 <Input className="!w-full font-mono" placeholder={idField?.placeholderKey !== undefined ? t(idField.placeholderKey) : undefined} readOnly={fieldsReadOnly || row.hasAuto} ref={upstreamIdRef} value={row.config.upstreamModelId} onBlur={() => onUpstreamModelIdCommit(row.config.upstreamModelId)} onChange={(_, data) => patch({ upstreamModelId: data.value })} />
@@ -223,7 +224,7 @@ export function ModelDetail({
           <RerankTargetEditor readOnly={fieldsReadOnly} value={row.config.rerankTarget} onChange={rerankTarget => patch({ rerankTarget })} />
         </EditorSection>}
 
-        {row.config.kind === 'decision' && upstreamWebRegistry.get(record.kind).supportsDecisionTarget === true && <EditorSection error={validationMessage('decisionTarget')} level={3} title={t('models.editor.decisionTarget')}>
+        {row.config.kind === 'decision' && registration?.supportsDecisionTarget === true && <EditorSection error={validationMessage('decisionTarget')} level={3} title={t('models.editor.decisionTarget')}>
           <DecisionTargetEditor readOnly={fieldsReadOnly} value={row.config.decisionTarget ?? { protocol: 'typesafe-systemone' }} onChange={decisionTarget => patch({ decisionTarget })} />
         </EditorSection>}
 

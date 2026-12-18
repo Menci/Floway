@@ -217,11 +217,15 @@ export const createBody = (record: UpstreamRecord, values: UpstreamEditorValues)
   } as CreateUpstreamBody;
 };
 
+const isPluginConfigReadOnly = (record: UpstreamRecord): boolean =>
+  record.pluginUnavailable === true || upstreamWebRegistry.isDegraded(record.kind);
+
 export const updateBody = (record: UpstreamRecord, values: UpstreamEditorValues, editLevel: 'models' | 'full'): UpdateUpstreamBody => {
+  const configReadOnly = isPluginConfigReadOnly(record);
   if (editLevel === 'models') {
     return {
       disabled_public_model_ids: values.disabledPublicModelIds,
-      ...(manualModelsSupported(record) ? { manual_models: structuredClone(values.manualModels) } : {}),
+      ...(!configReadOnly && manualModelsSupported(record) ? { manual_models: structuredClone(values.manualModels) } : {}),
     } as unknown as UpdateUpstreamBody;
   }
   return {
@@ -233,8 +237,8 @@ export const updateBody = (record: UpstreamRecord, values: UpstreamEditorValues,
     disabled_public_model_ids: values.disabledPublicModelIds,
     proxy_fallback_list: values.proxyFallbackList,
     model_prefix: values.modelPrefix,
-    ...(!isOAuthUpstream(record) ? { config: configFromValues(record, values) } : {}),
-    ...(manualModelsSupported(record) ? { manual_models: structuredClone(values.manualModels) } : {}),
+    ...(!configReadOnly && !isOAuthUpstream(record) ? { config: configFromValues(record, values) } : {}),
+    ...(!configReadOnly && manualModelsSupported(record) ? { manual_models: structuredClone(values.manualModels) } : {}),
   } as unknown as UpdateUpstreamBody;
 };
 

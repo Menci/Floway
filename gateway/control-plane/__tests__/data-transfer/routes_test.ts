@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest';
 
 import { createDataTransferRoutes } from '../../src/data-transfer/routes.ts';
 import { exportQuery, importBody } from '../../src/schemas.ts';
-import { testUpstreamRegistry, installTestUpstreamRegistrations, upstreamRecordToFullJson } from '../test-utils/app.ts';
+import { testPluginManager, testUpstreamRegistry, installTestUpstreamRegistrations, upstreamRecordToFullJson } from '../test-utils/app.ts';
 import type { PerformanceMetricsRecord, WebSearchUsageRecord, UsageRecord } from '@floway-dev/gateway-contracts';
 import { initDumpBroker, initDumpStore } from '@floway-dev/gateway-dump';
 import { installDumpStubs } from '@floway-dev/gateway-dump/testing';
@@ -27,7 +27,7 @@ import { zValidator } from '@floway-dev/gateway-runtime';
 import { DEFAULT_WEB_SEARCH_CONFIG } from '@floway-dev/gateway-web-search/testing';
 import { assertEquals } from '@floway-dev/test-utils';
 
-const { exportData, importData } = createDataTransferRoutes(testUpstreamRegistry);
+const { exportData, importData } = createDataTransferRoutes(testUpstreamRegistry, testPluginManager);
 
 const KEY_A: ApiKey = {
   id: 'key-a',
@@ -571,11 +571,11 @@ test('import rejects invalid records before clearing existing data', async () =>
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
     siteSettings: { siteName: null },
   });
-  const unregisteredKind = await doImport(app, 'replace', {
+  const invalidKind = await doImport(app, 'replace', {
     ...EMPTY_ACCESS_TRANSFER,
     users: [SEED_ADMIN],
     apiKeys: [],
-    upstreams: [{ ...upstreamRecordToFullJson(CUSTOM_UPSTREAM), kind: 'vertex' }],
+    upstreams: [{ ...upstreamRecordToFullJson(CUSTOM_UPSTREAM), kind: 'Invalid_Kind!' }],
     usage: [],
     searchUsage: [],
     upstreamMetrics: [],
@@ -626,7 +626,7 @@ test('import rejects invalid records before clearing existing data', async () =>
   expect(badUsage.body.error).toContain('usage');
   assertEquals(badUpstream.status, 400);
   expect(badUpstream.body.error).toContain('upstreams');
-  assertEquals(unregisteredKind.status, 400);
+  assertEquals(invalidKind.status, 400);
   assertEquals(badOptions.status, 400);
   expect(badOptions.body.error).toContain('option_overrides');
   assertEquals(legacyFlags.status, 400);
@@ -906,4 +906,50 @@ test('backup restores historical upstream gauges and replaces existing metrics',
   const [restoredRecord] = await repo.upstreamMetrics.listAll();
   assertEquals(restoredRecord, record);
   assertEquals(Object.hasOwn(restoredRecord!.labels, '__proto__'), true);
+});
+
+test('export and import round-trip unregistered plugin upstreams losslessly with raw config, state, and manual_models', async () => {
+  const { app, repo } = setup();
+  await repo.users.save(SEED_ADMIN);
+  const pluginManualModels = [
+    { upstreamModelId: 'acme-chat', kind: 'chat' as const, endpoints: { openaiChatCompletions: {} } },
+  ];
+  await repo.upstreams.insert({
+    upstream: {
+      id: 'up_plugin_offline',
+      kind: 'acme-offline',
+      name: 'Acme Offline',
+      enabled: true,
+      usageRefreshIntervalMinutes: 0,
+      sortOrder: 0,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      optionOverrides: {},
+      disabledPublicModelIds: ['hidden-1'],
+      proxyFallbackList: [],
+      modelPrefix: null,
+      hue: 120,
+      config: { baseUrl: 'https://acme.example.com', apiKey: 'sk-acme-raw' },
+      state: { refreshToken: 'rt-raw-secret', expiresAt: 1_900_000_000 },
+    },
+    manualModels: pluginManualModels,
+  });
+
+  const backup = await doExport(app);
+  const exportedUpstream = backup.data.upstreams[0] as Record<string, unknown>;
+  assertEquals(exportedUpstream.kind, 'acme-offline');
+  assertEquals('pluginUnavailable' in exportedUpstream, false);
+  assertEquals(exportedUpstream.config, { baseUrl: 'https://acme.example.com', apiKey: 'sk-acme-raw' });
+  assertEquals(exportedUpstream.state, { refreshToken: 'rt-raw-secret', expiresAt: 1_900_000_000 });
+  assertEquals(exportedUpstream.manual_models, pluginManualModels);
+
+  const restored = await doImport(app, 'replace', backup.data, backup.version);
+  assertEquals(restored.status, 200);
+  assertEquals(restored.body.imported.upstreams, 1);
+
+  const stored = await repo.upstreams.getById('up_plugin_offline');
+  assertEquals(stored?.kind, 'acme-offline');
+  assertEquals(stored?.config, { baseUrl: 'https://acme.example.com', apiKey: 'sk-acme-raw' });
+  assertEquals(stored?.state, { refreshToken: 'rt-raw-secret', expiresAt: 1_900_000_000 });
+  assertEquals(await repo.upstreamModels.listManualModels('up_plugin_offline'), pluginManualModels);
 });

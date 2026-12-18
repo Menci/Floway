@@ -36,6 +36,13 @@ const TRIGGER_MARKER = 'data-settings-card-trigger';
 const ACTION_MARKER = 'data-settings-card-action';
 const ICON_COLUMN_VAR = 'var(--floway-settings-icon-column, 0px)';
 
+// Spread onto an inline trigger inside a clickable `SettingsCard`'s description
+// slot (such as a metadata link) so pressing it drives the card's pressed state
+// without coupling callers to the internal marker attribute name.
+export const SETTINGS_CARD_TRIGGER_PROPS: Readonly<{ readonly [TRIGGER_MARKER]: '' }> = Object.freeze({
+  [TRIGGER_MARKER]: '',
+});
+
 // SettingsCardWrapThreshold 476 and SettingsCardWrapNoIconThreshold 286. The
 // toolkit's ControlSizeTrigger activates on `MinWidth <= ActualWidth <
 // MaxWidth`, so range syntax keeps the two states the disjoint pair the
@@ -491,7 +498,7 @@ function CardRouteTrigger({ ariaLabel, className, navigationOptions, onClick, to
   const address = useRouteAddress(to, onClick, navigationOptions);
   return <a
     {...address}
-    {...{ [TRIGGER_MARKER]: '' }}
+    {...SETTINGS_CARD_TRIGGER_PROPS}
     aria-label={ariaLabel}
     className={className}
   />;
@@ -546,7 +553,7 @@ export function SettingsCard({
       {to !== undefined
         ? <CardRouteTrigger ariaLabel={resolvedLabel} className={styles.expanderDisclosure} navigationOptions={navigationOptions} onClick={onClick} to={to} />
         : onClick !== undefined && <button
-          {...{ [TRIGGER_MARKER]: '' }}
+          {...SETTINGS_CARD_TRIGGER_PROPS}
           aria-label={resolvedLabel}
           className={styles.expanderDisclosure}
           onClick={onClick}
@@ -785,7 +792,7 @@ export function SettingsExpander({
       isOpen && styles.expanderHeaderOpen,
     )}>
       {expandable && <button
-        {...{ [TRIGGER_MARKER]: '' }}
+        {...SETTINGS_CARD_TRIGGER_PROPS}
         aria-controls={contentId}
         aria-expanded={isOpen}
         aria-labelledby={headerId}

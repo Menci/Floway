@@ -65,6 +65,7 @@ export { bridgeTranslatedStream } from './lib/translate-stream.ts';
 export {
   createGatewayServices,
   responsesContentHasherFor,
+  type DataPlaneWithUpstreamKind,
   type ReauthenticateResult,
 } from './services.ts';
 export {
@@ -100,7 +101,15 @@ export {
   createCollectStreamStage,
   type StreamCollector,
 } from './stages/collect-stream.ts';
-export { createDispatchUpstreamStage } from './stages/dispatch-upstream.ts';
+export {
+  createDispatchUpstreamStage,
+  createUpstreamBranchDispatchStage,
+  setDynamicUpstreamBranchResolver,
+  withPreflightUpstreamPipeline,
+  type CompiledUpstreamBranch,
+  type DynamicUpstreamBranchResolver,
+  type UpstreamBranchRequest,
+} from './stages/dispatch-upstream.ts';
 export {
   createEarlyStreamStage,
   createInboundEarlyStreamStage,

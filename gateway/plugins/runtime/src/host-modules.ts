@@ -40,7 +40,7 @@ import * as upstreamShared from '@floway-dev/upstream-shared';
 const freezeModule = (mod: Record<string, unknown>): Readonly<Record<string, unknown>> =>
   Object.freeze({ ...mod });
 
-export const HOST_SERVER_MODULES: Readonly<
+const HOST_SERVER_MODULES: Readonly<
   Record<HostServerModuleSpecifier, Readonly<Record<string, unknown>>>
 > = Object.freeze({
   '@floway-dev/gateway-repo': freezeModule(gatewayRepo),

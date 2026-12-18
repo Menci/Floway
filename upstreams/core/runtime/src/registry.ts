@@ -35,14 +35,18 @@ export interface UpstreamRegistration {
 
 export interface UpstreamRegistry {
   register(registration: UpstreamRegistration): void;
+  find(kind: UpstreamKind): UpstreamRegistration | undefined;
   get(kind: UpstreamKind): UpstreamRegistration;
   has(kind: string): boolean;
   isBuiltin(kind: string): boolean;
   list(): readonly UpstreamRegistration[];
   kinds(): readonly UpstreamKind[];
-  setPluginOverlay(pluginId: string, registrations: readonly UpstreamRegistration[]): void;
-  clearPluginOverlay(pluginId: string): void;
+  setPluginOverlay(pluginId: string, registrations: readonly UpstreamRegistration[]): boolean;
+  clearPluginOverlay(pluginId: string): boolean;
+  clearPluginOverlaysForTesting(): boolean;
   getPluginOwner(kind: string): string | null;
+  subscribe(listener: () => void): () => void;
+  getVersion(): number;
   replaceAllForTesting(next: readonly UpstreamRegistration[]): readonly UpstreamRegistration[];
 }
 
@@ -54,6 +58,9 @@ const store = createLayeredUpstreamStore<UpstreamRegistration>({
 export const upstreamRegistry: UpstreamRegistry = {
   register(registration) {
     store.registerBuiltin(registration);
+  },
+  find(kind) {
+    return store.get(kind);
   },
   get(kind) {
     return store.require(kind);
@@ -71,13 +78,22 @@ export const upstreamRegistry: UpstreamRegistry = {
     return store.kinds();
   },
   setPluginOverlay(pluginId, registrations) {
-    store.setPluginOverlay(pluginId, registrations);
+    return store.setPluginOverlay(pluginId, registrations);
   },
   clearPluginOverlay(pluginId) {
-    store.clearPluginOverlay(pluginId);
+    return store.clearPluginOverlay(pluginId);
+  },
+  clearPluginOverlaysForTesting() {
+    return store.clearOverlays();
   },
   getPluginOwner(kind) {
     return store.getPluginOwner(kind);
+  },
+  subscribe(listener) {
+    return store.subscribe(listener);
+  },
+  getVersion() {
+    return store.getVersion();
   },
   replaceAllForTesting(next) {
     return store.replaceAllBuiltinsForTesting(next);

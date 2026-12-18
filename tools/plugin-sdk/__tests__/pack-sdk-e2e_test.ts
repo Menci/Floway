@@ -10,9 +10,14 @@ import { promisify } from 'node:util';
 
 import { afterEach, describe, expect, test } from 'vitest';
 
-import { checkPluginArchive } from '../src/checker.ts';
-import { packSdkDistribution } from '../src/pack-sdk.ts';
-import { isValidPluginSdkTarballFilename } from '@floway-dev/gateway-plugins-shared';
+import { checkPluginArchive, packSdkDistribution } from '../src/index.ts';
+import {
+  HOST_COMPAT_TABLE,
+  HOST_SERVER_MODULE_SPECIFIERS,
+  HOST_WEB_MODULE_SPECIFIERS,
+  isValidPluginSdkTarballFilename,
+  type HostCompatTable,
+} from '@floway-dev/gateway-plugins-shared';
 
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
@@ -41,6 +46,19 @@ const sendJson = (res: ServerResponse, status: number, body: unknown): void => {
   res.end(JSON.stringify(body));
 };
 
+const listTarEntries = async (tarballPath: string): Promise<string[]> => {
+  const { stdout } = await execFileAsync('tar', ['-tzf', tarballPath], { encoding: 'utf8' });
+  return stdout.split('\n').map(line => line.trim()).filter(Boolean);
+};
+
+const readTarEntryText = async (tarballPath: string, entryPath: string): Promise<string> => {
+  const { stdout } = await execFileAsync('tar', ['-xzf', tarballPath, '-O', entryPath], {
+    encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  return stdout;
+};
+
 afterEach(() => {
   while (tempDirs.length > 0) {
     rmSync(tempDirs.pop()!, { recursive: true, force: true });
@@ -48,7 +66,7 @@ afterEach(() => {
 });
 
 describe('packSdkDistribution end-to-end workflow', () => {
-  test('produces deterministic tarballs and runs init -> typecheck -> build -> check -> upload -> update-sdk outside the repo', async () => {
+  test('produces deterministic, minimal tarballs and runs init -> typecheck (exactOptionalPropertyTypes + fluentComponents) -> build -> check -> unified upload -> update-sdk outside the repo', async () => {
     const sdkOut1 = makeTempDir('floway-sdk-out-1-');
     const sdkOut2 = makeTempDir('floway-sdk-out-2-');
     const fixedTimestamp = '2026-12-18T12:00:00.000Z';
@@ -69,6 +87,52 @@ describe('packSdkDistribution end-to-end workflow', () => {
     expect(existsSync(packed1.metaPath)).toBe(true);
     expect(existsSync(packed1.skillPath)).toBe(true);
     expect(existsSync(packed1.tarballPath)).toBe(true);
+
+    // Tarball hygiene assertions: no script-assets leak, no sval, tiny cli.mjs, single host-compat.json, whitelist-only tsconfig paths.
+    const entries = await listTarEntries(packed1.tarballPath);
+    expect(entries.some(entry => entry.includes('script-assets.generated'))).toBe(false);
+    expect(entries.some(entry => entry.includes('gateway/agent-setup/runtime/'))).toBe(false);
+    expect(entries).toContain('package/types/vendor/@fluentui/react-utilities/index.d.ts');
+
+    const packagedPkgJson = JSON.parse(await readTarEntryText(packed1.tarballPath, 'package/package.json')) as {
+      readonly dependencies: Record<string, string>;
+    };
+    expect(packagedPkgJson.dependencies.sval).toBeUndefined();
+
+    const cliJs = await readTarEntryText(packed1.tarballPath, 'package/dist/cli.mjs');
+    const indexJs = await readTarEntryText(packed1.tarballPath, 'package/dist/index.mjs');
+    expect(Buffer.byteLength(cliJs, 'utf8')).toBeLessThan(10_240);
+    expect(cliJs).toContain('./index.mjs');
+    expect(cliJs).not.toContain('sval');
+    expect(indexJs).not.toContain('sval');
+    // HOST_COMPAT_TABLE must live only in host-compat.json, not duplicated in dist/index.mjs.
+    expect(indexJs).not.toContain('HOST_COMPAT_TABLE');
+    expect(indexJs).not.toContain(HOST_COMPAT_TABLE.packages.zod!.z!);
+
+    const hostCompatJson = JSON.parse(
+      await readTarEntryText(packed1.tarballPath, 'package/host-compat.json'),
+    ) as HostCompatTable;
+    expect(hostCompatJson.packages['@floway-dev/upstream']?.UpstreamModel).toMatch(/^[0-9a-f]{10}$/);
+    expect(hostCompatJson.packages.zod?.z).toBe(HOST_COMPAT_TABLE.packages.zod!.z);
+
+    const packagedTsconfig = JSON.parse(
+      await readTarEntryText(packed1.tarballPath, 'package/tsconfig.json'),
+    ) as {
+      readonly compilerOptions: {
+        readonly exactOptionalPropertyTypes: boolean;
+        readonly paths: Record<string, string[]>;
+      };
+    };
+    expect(packagedTsconfig.compilerOptions.exactOptionalPropertyTypes).toBe(true);
+
+    const allowedFlowayPaths = new Set<string>([
+      ...HOST_SERVER_MODULE_SPECIFIERS.filter(spec => spec.startsWith('@floway-dev/')),
+      ...HOST_WEB_MODULE_SPECIFIERS.filter(spec => spec.startsWith('@floway-dev/')),
+      '@floway-dev/plugin-sdk',
+    ]);
+    const actualFlowayPaths = Object.keys(packagedTsconfig.compilerOptions.paths)
+      .filter(spec => spec.startsWith('@floway-dev/'));
+    expect(actualFlowayPaths.sort()).toEqual([...allowedFlowayPaths].sort());
 
     let activeSdkDir = sdkOut1;
     const adminKey = 'e2e-admin-secret';
@@ -102,12 +166,9 @@ describe('packSdkDistribution end-to-end workflow', () => {
         return;
       }
 
-      if (
-        (req.method === 'POST' && (url.pathname === '/api/plugins/validate' || url.pathname === '/api/plugins'))
-        || (req.method === 'PUT' && url.pathname.startsWith('/api/plugins/'))
-      ) {
+      if (req.method === 'POST' && (url.pathname === '/api/plugins/validate' || url.pathname === '/api/plugins')) {
         const bytes = await readBody(req);
-        const checked = checkPluginArchive(bytes);
+        const checked = await checkPluginArchive(bytes);
         if (!checked.ok || checked.manifest === null) {
           sendJson(res, 400, {
             error: checked.errors.join('; ') || 'Invalid plugin archive',
@@ -117,17 +178,13 @@ describe('packSdkDistribution end-to-end workflow', () => {
         }
         const sha256 = createHash('sha256').update(bytes).digest('hex');
         const manifest = checked.manifest;
-        if (req.method === 'POST' && url.pathname === '/api/plugins') {
+        let statusCode = 200;
+        if (url.pathname === '/api/plugins') {
+          const existed = installedPlugins.has(manifest.id);
           installedPlugins.set(manifest.id, { version: manifest.version, sha256 });
-        } else if (req.method === 'PUT') {
-          const targetId = decodeURIComponent(url.pathname.slice('/api/plugins/'.length));
-          if (targetId !== manifest.id) {
-            sendJson(res, 400, { error: `Manifest id "${manifest.id}" does not match "${targetId}".` });
-            return;
-          }
-          installedPlugins.set(manifest.id, { version: manifest.version, sha256 });
+          statusCode = existed ? 200 : 201;
         }
-        sendJson(res, req.method === 'POST' && url.pathname === '/api/plugins' ? 201 : 200, {
+        sendJson(res, statusCode, {
           id: manifest.id,
           name: manifest.name,
           version: manifest.version,
@@ -139,9 +196,7 @@ describe('packSdkDistribution end-to-end workflow', () => {
           serverStatus: 'active',
           webStatus: 'compatible',
           status: 'active',
-          overridesBuiltins: [],
           inUse: [],
-          brokenContributions: [],
           diagnostics: [],
         });
         return;
@@ -168,15 +223,19 @@ describe('packSdkDistribution end-to-end workflow', () => {
       copyFileSync(packed1.tarballPath, join(pluginDir, localTarballRel));
       writeFileSync(join(pluginDir, 'package.json'), JSON.stringify({ name: 'bootstrap', private: true, type: 'module' }));
 
-      const run = async (cmd: string, args: readonly string[]): Promise<string> => {
-        const { stdout } = await execFileAsync(cmd, [...args], {
+      const run = async (cmd: string, args: readonly string[]): Promise<{ stdout: string; stderr: string }> =>
+        await execFileAsync(cmd, [...args], {
           cwd: pluginDir,
           encoding: 'utf8',
         });
-        return stdout;
-      };
 
       await run('pnpm', ['add', '-D', `file:${localTarballRel}`, `typescript@${INSTALLED_TS_VERSION}`, '--prefer-offline', '--ignore-scripts']);
+
+      // Running standalone CLI produces zero localStorage ExperimentalWarning.
+      const helpRun = await run('pnpm', ['exec', 'floway-plugin', '--help']);
+      expect(helpRun.stdout).toContain('Floway Plugin SDK CLI');
+      expect(helpRun.stderr).not.toContain('localStorage');
+      expect(helpRun.stderr).not.toContain('ExperimentalWarning');
 
       await run('pnpm', [
         'exec',
@@ -189,19 +248,44 @@ describe('packSdkDistribution end-to-end workflow', () => {
         'acme-e2e',
         '--display-name',
         'Acme E2E',
+        '--url',
+        baseUrl,
         '--sdk-tarball',
         `file:${localTarballRel}`,
         '--force',
       ]);
       writeFileSync(join(pluginDir, '.env'), `FLOWAY_URL=${baseUrl}\nFLOWAY_ADMIN_KEY=${adminKey}\n`, 'utf8');
 
+      // Verify `exactOptionalPropertyTypes: true` passes with Fluent `Input` ref + optional undefined slot prop.
+      writeFileSync(
+        join(pluginDir, 'src/web/fluent-ref-check.tsx'),
+        [
+          "import { useRef } from 'react';",
+          "import { fluentComponents } from '@floway-dev/web-winui';",
+          '',
+          'const { Input } = fluentComponents;',
+          '',
+          'export function FluentRefProbe({ suffix }: { suffix?: string }) {',
+          '  const inputRef = useRef<HTMLInputElement>(null);',
+          '  return <Input contentAfter={suffix} ref={inputRef} />;',
+          '}',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+
       await run('pnpm', ['exec', 'tsc', '--noEmit']);
       await run('pnpm', ['exec', 'floway-plugin', 'build']);
-      await run('pnpm', ['exec', 'floway-plugin', 'check', './dist/acme.e2e-0.1.0.flwplg']);
+      await run('pnpm', ['exec', 'floway-plugin', 'check']);
       await run('pnpm', ['exec', 'floway-plugin', 'upload', '--dry-run']);
-      await run('pnpm', ['exec', 'floway-plugin', 'upload']);
+
+      // Unified idempotent upload: first call installs (201), second call updates (200) via the exact same command.
+      const firstUpload = await run('pnpm', ['exec', 'floway-plugin', 'upload']);
+      expect(firstUpload.stdout).toContain('Installed acme.e2e@0.1.0');
       expect(installedPlugins.get('acme.e2e')?.version).toBe('0.1.0');
-      await run('pnpm', ['exec', 'floway-plugin', 'upload', '--upgrade']);
+
+      const secondUpload = await run('pnpm', ['exec', 'floway-plugin', 'upload']);
+      expect(secondUpload.stdout).toContain('Updated acme.e2e@0.1.0');
 
       const sdkOut3 = makeTempDir('floway-sdk-out-3-');
       const packed3 = await packSdkDistribution({
@@ -219,10 +303,9 @@ describe('packSdkDistribution end-to-end workflow', () => {
       );
 
       expect(serverRequests).toContain('POST /api/plugins/validate');
-      expect(serverRequests).toContain('POST /api/plugins');
-      expect(serverRequests).toContain('PUT /api/plugins/acme.e2e');
+      expect(serverRequests.filter(req => req === 'POST /api/plugins')).toHaveLength(2);
     } finally {
       await new Promise<void>(resolveClose => server.close(() => resolveClose()));
     }
-  }, 60_000);
+  }, 90_000);
 });

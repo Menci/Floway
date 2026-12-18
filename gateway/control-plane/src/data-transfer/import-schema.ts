@@ -6,6 +6,7 @@ import { PASSWORD_HASH_SCHEME } from '../shared/passwords.ts';
 import { parseUpstreamIdsValue } from '../shared/upstream-ids.ts';
 import { accessRecordInputSchema } from '@floway-dev/gateway-access-control';
 import type { AccessRecordInput } from '@floway-dev/gateway-access-control';
+import type { WithUpstreamKind } from '@floway-dev/gateway-catalog';
 import {
   CLIENT_SETTINGS_OVERRIDE_SCOPES,
   isWebSearchBackendName,
@@ -44,7 +45,7 @@ import {
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 import type { UpstreamControlPlaneRegistry } from '@floway-dev/upstream-control-plane';
-import { normalizeModelPrefix } from '@floway-dev/upstream-shared';
+import { isValidUpstreamKind, modelsField, normalizeModelPrefix } from '@floway-dev/upstream-shared';
 
 export interface SerializedProxy {
   id: string;
@@ -144,6 +145,22 @@ export interface ImportedUpstream {
   readonly manualModels?: UpstreamModelConfig[];
 }
 
+const isJsonValue = (value: unknown): boolean => {
+  if (value === null) return true;
+  switch (typeof value) {
+  case 'boolean':
+  case 'string':
+    return true;
+  case 'number':
+    return Number.isFinite(value);
+  case 'object':
+    if (Array.isArray(value)) return value.every(isJsonValue);
+    return Object.values(value).every(isJsonValue);
+  default:
+    return false;
+  }
+};
+
 const createUpstreamWireSchema = (registry: UpstreamControlPlaneRegistry) => parsedBy((value): ImportedUpstream => {
   const wire = parseRecord(value, 'record must be an object');
   if (hasOwn(wire, 'enabled_fixes')) {
@@ -152,11 +169,11 @@ const createUpstreamWireSchema = (registry: UpstreamControlPlaneRegistry) => par
   if (hasOwn(wire, 'flag_overrides')) {
     throw new Error("legacy 'flag_overrides' field is no longer supported; re-export from the current deployment");
   }
-  if (typeof wire.kind !== 'string' || !registry.has(wire.kind)) {
-    throw new Error(`kind must be one of ${registry.kinds().join(', ')}`);
+  if (typeof wire.kind !== 'string' || !isValidUpstreamKind(wire.kind)) {
+    throw new Error('kind must be a valid upstream kind slug');
   }
   const kind = wire.kind;
-  const registration = registry.get(kind);
+  const registration = registry.find(kind);
   const enabled = parseValue(z.boolean({ error: 'enabled must be a boolean' }), wire.enabled);
   const sortOrder = Math.floor(parseValue(finiteSortOrderSchema, wire.sort_order));
   const id = parseValue(nonEmptyStringSchema('id'), wire.id);
@@ -164,11 +181,7 @@ const createUpstreamWireSchema = (registry: UpstreamControlPlaneRegistry) => par
     throw new Error('id must use a raw upstream id, not a legacy provider-prefixed identity');
   }
 
-  const manualModels = registration.validateManualModels !== undefined
-    ? registration.validateManualModels(wire.manual_models)
-    : undefined;
-
-  const record: UpstreamRecord = {
+  const baseRecord = {
     id,
     kind,
     name: parseValue(nonEmptyStringSchema('name'), wire.name),
@@ -182,6 +195,37 @@ const createUpstreamWireSchema = (registry: UpstreamControlPlaneRegistry) => par
     proxyFallbackList: parseValue(proxyFallbackListSchema, wire.proxy_fallback_list),
     modelPrefix: parseValue(parsedBy(normalizeModelPrefix).optional().default(null), wire.model_prefix),
     hue: parseValue(parsedBy(normalizeUpstreamHue), wire.hue),
+  };
+
+  // Preserve unregistered plugin upstreams losslessly so backups round-trip
+  // cleanly even when the owning plugin is not installed or enabled.
+  if (registration === undefined) {
+    if (!hasOwn(wire, 'config') || !isJsonValue(wire.config)) {
+      throw new Error('config must be a valid JSON value');
+    }
+    const rawState = wire.state === undefined ? null : wire.state;
+    if (!isJsonValue(rawState)) {
+      throw new Error('state must be a valid JSON value');
+    }
+    const manualModels = wire.manual_models !== undefined
+      ? modelsField(wire.manual_models, kind)
+      : undefined;
+    return {
+      record: {
+        ...baseRecord,
+        config: structuredClone(wire.config),
+        state: structuredClone(rawState),
+      },
+      ...(manualModels !== undefined ? { manualModels } : {}),
+    };
+  }
+
+  const manualModels = registration.validateManualModels !== undefined
+    ? registration.validateManualModels(wire.manual_models)
+    : undefined;
+
+  const record: UpstreamRecord = {
+    ...baseRecord,
     config: wire.config,
     state: registration.normalizeImportState !== undefined ? registration.normalizeImportState(wire.state) : null,
   };
@@ -514,10 +558,68 @@ const siteSettingsSchema = z.object({
   siteName: z.string().max(64).nullable().transform(value => value == null || value.trim() === '' ? null : value.trim()),
 }).strict();
 
-export const parseImportData = (
+const parseUpstreamsCollection = async (
   value: unknown,
   registry: UpstreamControlPlaneRegistry,
-): ImportDataParseResult => {
+  withUpstreamKind?: WithUpstreamKind,
+): Promise<{ type: 'ok'; records: ImportedUpstream[] } | { type: 'invalid'; error: string }> => {
+  const schema = createUpstreamWireSchema(registry);
+  if (withUpstreamKind === undefined) {
+    return parseCollection('upstreams', schema, value, { arrayError: 'upstreams must be an array' });
+  }
+
+  const array = z.array(z.unknown(), { error: 'upstreams must be an array' }).safeParse(value);
+  if (!array.success) return { type: 'invalid', error: `invalid upstreams: ${array.error.issues[0].message}` };
+
+  const groups = new Map<string | null, Array<{ readonly index: number; readonly item: unknown }>>();
+  for (let index = 0; index < array.data.length; index++) {
+    const item = array.data[index];
+    const kind = isRecord(item) && typeof item.kind === 'string' && isValidUpstreamKind(item.kind)
+      ? item.kind
+      : null;
+    let bucket = groups.get(kind);
+    if (bucket === undefined) {
+      bucket = [];
+      groups.set(kind, bucket);
+    }
+    bucket.push({ index, item });
+  }
+
+  type SlotResult = { readonly ok: true; readonly data: ImportedUpstream } | { readonly ok: false; readonly error: string };
+  const slots = new Array<SlotResult>(array.data.length);
+
+  for (const [kind, entries] of groups) {
+    const parseGroup = (): void => {
+      for (const { index, item } of entries) {
+        const result = schema.safeParse(item);
+        slots[index] = result.success
+          ? { ok: true, data: result.data }
+          : { ok: false, error: result.error.issues[0].message };
+      }
+    };
+    if (kind === null) {
+      parseGroup();
+    } else {
+      await withUpstreamKind(kind, async () => {
+        parseGroup();
+      });
+    }
+  }
+
+  const records: ImportedUpstream[] = [];
+  for (let index = 0; index < slots.length; index++) {
+    const slot = slots[index]!;
+    if (!slot.ok) return { type: 'invalid', error: `invalid upstreams at index ${index}: ${slot.error}` };
+    records.push(slot.data);
+  }
+  return { type: 'ok', records };
+};
+
+export const parseImportData = async (
+  value: unknown,
+  registry: UpstreamControlPlaneRegistry,
+  withUpstreamKind?: WithUpstreamKind,
+): Promise<ImportDataParseResult> => {
   if (!isRecord(value)) return { type: 'invalid', error: 'data is required' };
 
   const apiKeys = parseCollection('apiKeys', apiKeySchema, value.apiKeys, { arrayError: 'apiKeys must be an array' });
@@ -611,7 +713,7 @@ export const parseImportData = (
 
   const usage = parseCollection('usage', usageSchema, value.usage, { arrayError: 'usage must be an array' });
   if (usage.type === 'invalid') return usage;
-  const upstreams = parseCollection('upstreams', createUpstreamWireSchema(registry), value.upstreams, { arrayError: 'upstreams must be an array' });
+  const upstreams = await parseUpstreamsCollection(value.upstreams, registry, withUpstreamKind);
   if (upstreams.type === 'invalid') return upstreams;
   const upstreamIds = new Map<string, number>();
   for (let index = 0; index < upstreams.records.length; index++) {

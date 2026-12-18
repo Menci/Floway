@@ -30,7 +30,7 @@ import { renderInApp } from '@floway-dev/web-winui/testing';
 
 const REPO_ROOT = resolve(import.meta.dirname, '../../../..');
 const TSX_BIN = join(REPO_ROOT, 'tools/plugin-sdk/node_modules/.bin/tsx');
-const PLUGIN_SDK_CLI = join(REPO_ROOT, 'tools/plugin-sdk/src/cli.ts');
+const PLUGIN_SDK_CLI = join(REPO_ROOT, 'tools/plugin-sdk/src/repo/cli.ts');
 
 interface LoadedBuiltArchive {
   readonly vendor: string;
@@ -86,6 +86,7 @@ const serveBuiltArchives = (builtArchives: readonly LoadedBuiltArchive[]): void 
       version: built.manifest.version,
       sha256,
       status: 'compatible',
+      serverStatus: 'active',
       contributions: built.manifest.contributions,
       entryUrl,
       styleUrls,

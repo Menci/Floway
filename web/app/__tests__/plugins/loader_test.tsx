@@ -7,10 +7,12 @@ import { getWebPluginClientState } from '../../src/plugins/client-state';
 import { HOST_WEB_MODULES } from '../../src/plugins/host-modules';
 import {
   ensureUpstreamKindsResolved,
+  ensureWebPluginsSynced,
   resetWebPluginsForTesting,
   setWebPluginEvaluatorForTesting,
   syncWebPlugins,
 } from '../../src/plugins/loader';
+import { isPluginKindServerAvailable } from '../../src/plugins/upstream-driver';
 import { upstreamWebRegistry, useUpstreamWebRegistrations } from '../../src/upstreams';
 import {
   HOST_WEB_MODULE_SPECIFIERS,
@@ -63,6 +65,7 @@ const makeRuntimeEntry = (overrides: Partial<PluginWebRuntimeEntry> = {}): Plugi
   version: '1.0.0',
   sha256: 'sha-v1',
   status: 'compatible',
+  serverStatus: 'active',
   contributions: {
     upstreams: [{ kind: 'acme', displayName: 'Acme AI' }],
   },
@@ -129,46 +132,70 @@ describe('syncWebPlugins', () => {
     expect(upstreamWebRegistry.getPluginOwner('acme')).toBe('acme-plugin');
     expect(upstreamWebRegistry.get('acme').displayName).toBe('Acme AI');
     expect(upstreamWebRegistry.isDegraded('acme')).toBe(false);
+    expect(isPluginKindServerAvailable('acme')).toBe(true);
 
     const styleTags = [...document.head.querySelectorAll('style[data-floway-plugin="acme-plugin"]')];
     expect(styleTags).toHaveLength(1);
     expect(styleTags[0]!.textContent).toContain('.acme-plugin-marker');
-    expect(getWebPluginClientState().plugins['acme-plugin']?.status).toBe('loaded');
+    expect(getWebPluginClientState().plugins['acme-plugin']).toMatchObject({
+      status: 'loaded',
+      serverStatus: 'active',
+      sha256: 'sha-v1',
+    });
 
     runtimeResponse = { plugins: [] };
     await syncWebPlugins();
 
     expect(upstreamWebRegistry.has('acme')).toBe(false);
+    expect(isPluginKindServerAvailable('acme')).toBe(false);
     expect(document.head.querySelectorAll('style[data-floway-plugin="acme-plugin"]')).toHaveLength(0);
     expect(getWebPluginClientState().plugins['acme-plugin']).toBeUndefined();
   });
 
-  it('adds plugin locale bundles live so mounted React components re-render and switch languages lazily', async () => {
+  it('stages plugin locales reversibly, caches en fallback across language switches, and restores baselines on unload', async () => {
+    const builtinCustomLabel = i18n.t('upstreamVendors.custom.kind.label');
+
     function LabelProbe() {
       const { t } = useTranslation();
-      const dynamicKind: string = 'acme';
-      return <span data-testid="plugin-label">{t(`upstreamVendors.${dynamicKind}.kind.label`, 'fallback')}</span>;
+      const acmeKind: string = 'acme';
+      const customKind: string = 'custom';
+      return (
+        <div>
+          <span data-testid="plugin-label">{t(`upstreamVendors.${acmeKind}.kind.label`, 'fallback')}</span>
+          <span data-testid="custom-label">{t(`upstreamVendors.${customKind}.kind.label`, 'fallback')}</span>
+        </div>
+      );
     }
 
     render(<LabelProbe />);
     expect(screen.getByTestId('plugin-label').textContent).toBe('fallback');
+    expect(screen.getByTestId('custom-label').textContent).toBe(builtinCustomLabel);
+
+    let runtimeResponse: PluginWebRuntimeResponse = {
+      plugins: [
+        makeRuntimeEntry({
+          localeUrls: {
+            en: '/api/plugins/acme-plugin/sha-v1/web/locales/en.json',
+            'zh-Hans': '/api/plugins/acme-plugin/sha-v1/web/locales/zh-Hans.json',
+          },
+        }),
+        makeRuntimeEntry({
+          id: 'custom-override',
+          name: 'Custom Override',
+          contributions: { upstreams: [{ kind: 'custom', displayName: 'Custom Plus' }] },
+          entryUrl: '/api/plugins/custom-override/sha-v1/web/index.mjs',
+          localeUrls: {
+            en: '/api/plugins/custom-override/sha-v1/web/locales/en.json',
+          },
+        }),
+      ],
+    };
 
     const requestedUrls: string[] = [];
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), 'http://localhost').pathname;
       requestedUrls.push(url);
-      if (url === '/api/plugins/web-runtime') {
-        return Response.json({
-          plugins: [
-            makeRuntimeEntry({
-              localeUrls: {
-                en: '/api/plugins/acme-plugin/sha-v1/web/locales/en.json',
-                'zh-Hans': '/api/plugins/acme-plugin/sha-v1/web/locales/zh-Hans.json',
-              },
-            }),
-          ],
-        } satisfies PluginWebRuntimeResponse);
-      }
+      if (url === '/api/plugins/web-runtime') return Response.json(runtimeResponse);
       if (url === '/api/plugins/acme-plugin/sha-v1/web/locales/en.json') {
         return Response.json({ kind: { label: 'Acme Cloud', description: 'Acme provider' } });
       }
@@ -178,6 +205,12 @@ describe('syncWebPlugins', () => {
       if (url === '/api/plugins/acme-plugin/sha-v1/web/index.mjs') {
         return new Response(samplePluginFactory('acme', 'Acme AI', 'Acme summary'));
       }
+      if (url === '/api/plugins/custom-override/sha-v1/web/locales/en.json') {
+        return Response.json({ kind: { label: 'Custom Plus' }, extraPluginOnlyKey: 'extra' });
+      }
+      if (url === '/api/plugins/custom-override/sha-v1/web/index.mjs') {
+        return new Response(samplePluginFactory('custom', 'Custom Plus', 'Custom Plus summary'));
+      }
       throw new Error(`Unexpected fetch: ${url}`);
     }));
 
@@ -186,6 +219,7 @@ describe('syncWebPlugins', () => {
     });
 
     await waitFor(() => expect(screen.getByTestId('plugin-label').textContent).toBe('Acme Cloud'));
+    expect(screen.getByTestId('custom-label').textContent).toBe('Custom Plus');
     expect(requestedUrls).not.toContain('/api/plugins/acme-plugin/sha-v1/web/locales/zh-Hans.json');
 
     await act(async () => {
@@ -194,9 +228,70 @@ describe('syncWebPlugins', () => {
 
     await waitFor(() => expect(screen.getByTestId('plugin-label').textContent).toBe('Acme 云端'));
     expect(requestedUrls).toContain('/api/plugins/acme-plugin/sha-v1/web/locales/zh-Hans.json');
+    // `custom-override` only declared `en.json`; switching to zh-Hans reuses cached en JSON without re-fetching.
+    expect(requestedUrls.filter(url => url === '/api/plugins/custom-override/sha-v1/web/locales/en.json')).toHaveLength(1);
+
+    await act(async () => {
+      await setLanguage('en');
+    });
+
+    // Removing both plugins deletes plugin-only namespaces and restores built-in baseline cleanly.
+    runtimeResponse = { plugins: [] };
+    await act(async () => {
+      await syncWebPlugins();
+    });
+
+    await waitFor(() => expect(screen.getByTestId('plugin-label').textContent).toBe('fallback'));
+    expect(screen.getByTestId('custom-label').textContent).toBe(builtinCustomLabel);
+    expect(i18n.exists('upstreamVendors.custom.extraPluginOnlyKey')).toBe(false);
   });
 
-  it('registers degraded fallbacks for incompatible non-builtin kinds while leaving built-in overrides intact', async () => {
+  it('records lazy languageChanged locale fetch failures as web diagnostics and aborts stale fetches on uninstall', async () => {
+    let runtimeResponse: PluginWebRuntimeResponse = {
+      plugins: [
+        makeRuntimeEntry({
+          localeUrls: {
+            en: '/api/plugins/acme-plugin/sha-v1/web/locales/en.json',
+            'zh-Hans': '/api/plugins/acme-plugin/sha-v1/web/locales/zh-Hans.json',
+          },
+        }),
+      ],
+    };
+
+    let failZhFetch = true;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost').pathname;
+      if (url === '/api/plugins/web-runtime') return Response.json(runtimeResponse);
+      if (url === '/api/plugins/acme-plugin/sha-v1/web/locales/en.json') {
+        return Response.json({ kind: { label: 'Acme Cloud' } });
+      }
+      if (url === '/api/plugins/acme-plugin/sha-v1/web/locales/zh-Hans.json') {
+        if (failZhFetch) return new Response('Boom', { status: 500 });
+        return Response.json({ kind: { label: 'Acme 云端' } });
+      }
+      if (url === '/api/plugins/acme-plugin/sha-v1/web/index.mjs') {
+        return new Response(samplePluginFactory('acme', 'Acme AI', 'Acme summary'));
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }));
+
+    await syncWebPlugins();
+    await act(async () => {
+      await setLanguage('zh-Hans');
+    });
+
+    await waitFor(() => {
+      const diag = getWebPluginClientState().plugins['acme-plugin']?.diagnostics ?? [];
+      expect(diag.some(item => item.code === 'LOAD_THROW' && item.message.includes('HTTP 500'))).toBe(true);
+    });
+
+    failZhFetch = false;
+    runtimeResponse = { plugins: [] };
+    await syncWebPlugins();
+    expect(getWebPluginClientState().plugins['acme-plugin']).toBeUndefined();
+  });
+
+  it('registers degraded fallbacks with accurate Mode-A vs Mode-B banners and throwing cloneForCopy', async () => {
     const builtinCustom = upstreamWebRegistry.get('custom');
     const diagnostic = {
       side: 'web' as const,
@@ -215,6 +310,7 @@ describe('syncWebPlugins', () => {
             makeRuntimeEntry({
               id: 'broken-plugin',
               status: 'incompatible',
+              serverStatus: 'active',
               entryUrl: null,
               contributions: {
                 upstreams: [
@@ -237,9 +333,12 @@ describe('syncWebPlugins', () => {
     const degraded = upstreamWebRegistry.get('broken-vendor');
     expect(upstreamWebRegistry.isDegraded('broken-vendor')).toBe(true);
     expect(degraded.displayName).toBe('Broken Vendor');
+    expect(() => degraded.cloneForCopy({ kind: 'broken-vendor', config: {}, state: {} } as never, {} as never))
+      .toThrow(/Cannot copy upstream/);
 
     const DegradedConfig = degraded.ConfigSection;
-    renderInApp(
+    // Mode B (server running, web UI unavailable)
+    const { rerender } = renderInApp(
       <DegradedConfig
         buildPreviewRecord={() => ({})}
         isPersisted
@@ -249,18 +348,31 @@ describe('syncWebPlugins', () => {
       />,
     );
 
-    expect(screen.getByText(/Broken Vendor/)).toBeTruthy();
+    expect(screen.getByText('Settings UI for Broken Vendor is unavailable')).toBeTruthy();
     expect(screen.getByText('@floway-dev/web-ui#RemovedWidget')).toBeTruthy();
     expect(screen.getByText(/"endpoint": "https:\/\/broken\.example"/)).toBeTruthy();
+
+    // Mode A (server unavailable)
+    rerender(
+      <DegradedConfig
+        buildPreviewRecord={() => ({})}
+        isPersisted
+        onPatch={() => {}}
+        readOnly={false}
+        record={{ kind: 'broken-vendor', pluginUnavailable: true, config: { endpoint: 'https://broken.example' } } as never}
+      />,
+    );
+    expect(screen.getByText('Plugin for Broken Vendor is unavailable')).toBeTruthy();
   });
 
-  it('catches throwing plugin setup, cleans styles, records SETUP_THROW, and degrades non-builtin kinds', async () => {
+  it('catches throwing plugin setup without leaking locales or styles, records SETUP_THROW, and degrades non-builtin kinds', async () => {
     let runtimeResponse: PluginWebRuntimeResponse = {
       plugins: [
         makeRuntimeEntry({
           id: 'flaky-plugin',
           sha256: 'sha-v1',
           styleUrls: ['/api/plugins/flaky-plugin/sha-v1/web/styles.css'],
+          localeUrls: { en: '/api/plugins/flaky-plugin/sha-v1/web/locales/en.json' },
           entryUrl: '/api/plugins/flaky-plugin/sha-v1/web/index.mjs',
         }),
       ],
@@ -270,6 +382,12 @@ describe('syncWebPlugins', () => {
       const url = new URL(String(input), 'http://localhost').pathname;
       if (url === '/api/plugins/web-runtime') return Response.json(runtimeResponse);
       if (url.endsWith('/styles.css')) return new Response('.flaky { opacity: 1; }');
+      if (url === '/api/plugins/flaky-plugin/sha-v1/web/locales/en.json') {
+        return Response.json({ kind: { label: 'Flaky v1' } });
+      }
+      if (url === '/api/plugins/flaky-plugin/sha-v2/web/locales/en.json') {
+        return Response.json({ kind: { label: 'Leaked v2 Label' } });
+      }
       if (url === '/api/plugins/flaky-plugin/sha-v1/web/index.mjs') {
         return new Response(samplePluginFactory('acme', 'Acme AI', 'Healthy v1'));
       }
@@ -287,6 +405,7 @@ describe('syncWebPlugins', () => {
 
     await syncWebPlugins();
     expect(document.head.querySelectorAll('style[data-floway-plugin="flaky-plugin"]')).toHaveLength(1);
+    expect(i18n.t('upstreamVendors.acme.kind.label' as never)).toBe('Flaky v1');
 
     runtimeResponse = {
       plugins: [
@@ -294,6 +413,7 @@ describe('syncWebPlugins', () => {
           id: 'flaky-plugin',
           sha256: 'sha-v2',
           styleUrls: ['/api/plugins/flaky-plugin/sha-v2/web/styles.css'],
+          localeUrls: { en: '/api/plugins/flaky-plugin/sha-v2/web/locales/en.json' },
           entryUrl: '/api/plugins/flaky-plugin/sha-v2/web/index.mjs',
         }),
       ],
@@ -303,6 +423,7 @@ describe('syncWebPlugins', () => {
     expect(document.head.querySelectorAll('style[data-floway-plugin="flaky-plugin"]')).toHaveLength(0);
     expect(upstreamWebRegistry.getPluginOwner('acme')).toBeNull();
     expect(upstreamWebRegistry.isDegraded('acme')).toBe(true);
+    expect(i18n.exists('upstreamVendors.acme.kind.label')).toBe(false);
     const clientEntry = getWebPluginClientState().plugins['flaky-plugin'];
     expect(clientEntry?.status).toBe('failed');
     expect(clientEntry?.diagnostics.some(item => item.code === 'SETUP_THROW' && item.message.includes('setup exploded in v2'))).toBe(true);
@@ -335,10 +456,90 @@ describe('syncWebPlugins', () => {
     expect(upstreamWebRegistry.isDegraded('acme')).toBe(true);
   });
 
-  it('resolves unavailable persisted upstream kinds via ensureUpstreamKindsResolved without crashing', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response('Not found', { status: 404 })));
-    await expect(ensureUpstreamKindsResolved(['removed-vendor'])).resolves.toBeUndefined();
+  it('coalesces concurrent ensureWebPluginsSynced calls and tracks serverStatus availability per kind', async () => {
+    let runtimeFetches = 0;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost').pathname;
+      if (url === '/api/plugins/web-runtime') {
+        runtimeFetches += 1;
+        return Response.json({
+          plugins: [
+            makeRuntimeEntry({
+              id: 'standby-plugin',
+              serverStatus: 'standby',
+              contributions: { upstreams: [{ kind: 'standby-kind', displayName: 'Standby Kind' }] },
+              entryUrl: '/api/plugins/standby-plugin/sha-v1/web/index.mjs',
+            }),
+            makeRuntimeEntry({
+              id: 'broken-server-plugin',
+              serverStatus: 'failed',
+              contributions: { upstreams: [{ kind: 'broken-server-kind', displayName: 'Broken Server Kind' }] },
+              entryUrl: '/api/plugins/broken-server-plugin/sha-v1/web/index.mjs',
+            }),
+          ],
+        } satisfies PluginWebRuntimeResponse);
+      }
+      if (url === '/api/plugins/standby-plugin/sha-v1/web/index.mjs') {
+        return new Response(samplePluginFactory('standby-kind', 'Standby Kind', 'Standby'));
+      }
+      if (url === '/api/plugins/broken-server-plugin/sha-v1/web/index.mjs') {
+        return new Response(samplePluginFactory('broken-server-kind', 'Broken Server Kind', 'Broken'));
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }));
 
+    await Promise.all([
+      ensureWebPluginsSynced(),
+      ensureWebPluginsSynced(),
+      ensureWebPluginsSynced(),
+    ]);
+
+    expect(runtimeFetches).toBe(1);
+    expect(isPluginKindServerAvailable('standby-kind')).toBe(true);
+    expect(isPluginKindServerAvailable('broken-server-kind')).toBe(false);
+    expect(upstreamWebRegistry.isDegraded('broken-server-kind')).toBe(false);
+  });
+
+  it('re-syncs via ensureUpstreamKindsResolved even after synced=true so out-of-band plugins resolve, and surfaces syncError on failure', async () => {
+    let runtimeResponse: PluginWebRuntimeResponse = { plugins: [] };
+    let failRuntime = false;
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost').pathname;
+      if (url === '/api/plugins/web-runtime') {
+        if (failRuntime) return new Response('Not found', { status: 404 });
+        return Response.json(runtimeResponse);
+      }
+      if (url === '/api/plugins/cli-plugin/sha-v1/web/index.mjs') {
+        return new Response(samplePluginFactory('cli-vendor', 'CLI Vendor', 'Installed via CLI'));
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }));
+
+    await syncWebPlugins();
+    expect(getWebPluginClientState().synced).toBe(true);
+    expect(getWebPluginClientState().syncError).toBeNull();
+
+    // Plugin is installed out-of-band (e.g. CLI or another tab) after initial sync.
+    runtimeResponse = {
+      plugins: [
+        makeRuntimeEntry({
+          id: 'cli-plugin',
+          contributions: { upstreams: [{ kind: 'cli-vendor', displayName: 'CLI Vendor' }] },
+          entryUrl: '/api/plugins/cli-plugin/sha-v1/web/index.mjs',
+        }),
+      ],
+    };
+
+    await ensureUpstreamKindsResolved(['cli-vendor']);
+    expect(upstreamWebRegistry.has('cli-vendor')).toBe(true);
+    expect(upstreamWebRegistry.isDegraded('cli-vendor')).toBe(false);
+    expect(upstreamWebRegistry.getPluginOwner('cli-vendor')).toBe('cli-plugin');
+
+    // Network/HTTP failure surfaces into syncError while still providing degraded fallback.
+    failRuntime = true;
+    await expect(ensureUpstreamKindsResolved(['removed-vendor'])).resolves.toBeUndefined();
+    expect(getWebPluginClientState().syncError).toBe('HTTP 404');
     expect(upstreamWebRegistry.has('removed-vendor')).toBe(true);
     expect(upstreamWebRegistry.isDegraded('removed-vendor')).toBe(true);
   });
@@ -346,7 +547,9 @@ describe('syncWebPlugins', () => {
   it('notifies useUpstreamWebRegistrations subscribers immediately when plugins load and unload', async () => {
     function KindsProbe() {
       const registrations = useUpstreamWebRegistrations();
-      const creatable = registrations.filter(reg => !upstreamWebRegistry.isDegraded(reg.kind)).map(reg => reg.kind);
+      const creatable = registrations
+        .filter(reg => !upstreamWebRegistry.isDegraded(reg.kind) && isPluginKindServerAvailable(reg.kind))
+        .map(reg => reg.kind);
       return <span data-testid="creatable-kinds">{creatable.join(',')}</span>;
     }
 

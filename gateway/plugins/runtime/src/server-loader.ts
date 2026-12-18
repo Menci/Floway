@@ -1,12 +1,10 @@
 import type {
   HostImportFn,
-  PluginContext,
+  PluginBaseContext,
   PluginModule,
 } from '@floway-dev/gateway-plugins-shared';
-import type { AnyUpstreamControlPlaneRegistration } from '@floway-dev/upstream-control-plane';
 
-export type ServerPluginContext = PluginContext<AnyUpstreamControlPlaneRegistration>;
-export type ServerPluginModule = PluginModule<AnyUpstreamControlPlaneRegistration>;
+export type ServerPluginModule<TContext extends PluginBaseContext = PluginBaseContext> = PluginModule<TContext>;
 
 export interface PluginServerLoadInput {
   readonly pluginId: string;
@@ -16,25 +14,25 @@ export interface PluginServerLoadInput {
 }
 
 // Runtime-injected server module loader keeping `gateway/plugins/runtime`
-// free of deployment-specific imports. Setting `maxActivePlugins` enables lazy
-// on-demand activation and bounded LRU eviction on memory-constrained runtimes
-// such as Cloudflare Workers.
+// free of deployment-specific imports.
 export interface PluginServerLoader {
-  readonly maxActivePlugins?: number;
   loadServerModule(input: PluginServerLoadInput): Promise<ServerPluginModule>;
+  evictServerModule?(pluginId: string, sha256: string): Promise<void> | void;
 }
 
 let currentLoader: PluginServerLoader | null = null;
 
-export const initPluginServerLoader = (loader: PluginServerLoader | null): void => {
+export const initPluginServerLoader = (loader: PluginServerLoader): void => {
   currentLoader = loader;
 };
 
-export const getPluginServerLoader = (): PluginServerLoader | null => currentLoader;
-
 export const requirePluginServerLoader = (): PluginServerLoader => {
-  if (!currentLoader) {
-    throw new Error('PluginServerLoader not initialized - call initPluginServerLoader() first');
+  if (currentLoader === null) {
+    throw new Error('PluginServerLoader not initialized — call initPluginServerLoader() first');
   }
   return currentLoader;
+};
+
+export const resetPluginServerLoaderForTesting = (): void => {
+  currentLoader = null;
 };

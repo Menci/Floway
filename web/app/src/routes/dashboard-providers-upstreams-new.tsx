@@ -6,7 +6,8 @@ import {
   upstreamDefaultNameFor,
 } from '../components/upstream-editor/data';
 import { UpstreamEditorPage } from '../components/upstream-editor/page';
-import { ensureWebPluginsSynced } from '../plugins/loader';
+import { syncWebPlugins } from '../plugins/loader';
+import { isPluginKindServerAvailable } from '../plugins/upstream-driver';
 import { upstreamWebRegistry } from '../upstreams';
 import type { Route } from './+types/dashboard-providers-upstreams-new';
 import { dashboardWorkspaceHandle } from './dashboard-route-handle';
@@ -19,10 +20,14 @@ export const handle = dashboardWorkspaceHandle;
 export async function clientLoader({ params }: Route.ClientLoaderArgs) {
   await requireDashboardAdmin();
   const candidate = params.kind;
-  if (!upstreamWebRegistry.has(candidate)) {
-    await ensureWebPluginsSynced();
-  }
   if (!upstreamWebRegistry.has(candidate) || upstreamWebRegistry.isDegraded(candidate)) {
+    await syncWebPlugins();
+  }
+  if (
+    !upstreamWebRegistry.has(candidate)
+    || upstreamWebRegistry.isDegraded(candidate)
+    || !isPluginKindServerAvailable(candidate)
+  ) {
     throw redirect('/dashboard/providers/upstreams');
   }
   const kind = candidate;

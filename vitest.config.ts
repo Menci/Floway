@@ -1,7 +1,7 @@
 import { defineConfig } from 'vitest/config';
 
-import { requireNamedTestFiles } from './tools/src/verification-scope.ts';
-import { discoverWorkspaceVitestConfigs } from './tools/src/workspace.ts';
+import { requireNamedTestFiles } from './tools/repo/src/verification-scope.ts';
+import { discoverWorkspaceVitestConfigs } from './tools/repo/src/workspace.ts';
 
 requireNamedTestFiles();
 

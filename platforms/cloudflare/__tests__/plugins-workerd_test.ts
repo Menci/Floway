@@ -10,8 +10,9 @@ import { parse } from 'jsonc-parser';
 import { describe, expect, test } from 'vitest';
 
 import {
-  BUILTIN_UPSTREAM_VENDORS,
+  buildBuiltinPluginArchive,
   buildPluginArchive,
+  discoverBuiltinUpstreamVendors,
   initPluginProject,
 } from '@floway-dev/plugin-sdk';
 
@@ -53,25 +54,60 @@ describe('Cloudflare Workers sval plugin runtime (real workerd)', () => {
     const directory = await mkdtemp(join(tmpdir(), 'floway-plugins-workerd-'));
     try {
       const archivesBase64: Record<string, string> = {};
-      for (const vendor of BUILTIN_UPSTREAM_VENDORS) {
-        const built = await buildPluginArchive({
-          builtin: vendor,
-          writeArchive: false,
-        });
-        archivesBase64[vendor] = Buffer.from(built.archiveBytes).toString('base64');
+      const builtinBuilt = await Promise.all(
+        discoverBuiltinUpstreamVendors().map(async vendor => {
+          const built = await buildBuiltinPluginArchive(vendor, {
+            writeArchive: false,
+          });
+          return [vendor, Buffer.from(built.archiveBytes).toString('base64')] as const;
+        }),
+      );
+      for (const [vendor, b64] of builtinBuilt) {
+        archivesBase64[vendor] = b64;
       }
 
-      const acmeDir = join(directory, 'acme-plugin');
-      initPluginProject(acmeDir, {
-        id: 'example.acme',
-        kind: 'acme',
-        displayName: 'Acme AI',
-      });
-      const acmeBuilt = await buildPluginArchive({
-        configPath: join(acmeDir, 'floway.plugin.ts'),
-        writeArchive: false,
-      });
-      archivesBase64.acme = Buffer.from(acmeBuilt.archiveBytes).toString('base64');
+      const thirdPartySpecs = [
+        { key: 'acme', id: 'example.acme', kind: 'acme', displayName: 'Acme AI' },
+        { key: 'beta', id: 'example.beta', kind: 'beta', displayName: 'Beta AI' },
+        { key: 'gamma', id: 'example.gamma', kind: 'gamma', displayName: 'Gamma AI' },
+        { key: 'delta', id: 'example.delta', kind: 'delta', displayName: 'Delta AI' },
+      ] as const;
+
+      const thirdPartyBuilt = await Promise.all([
+        ...thirdPartySpecs.map(async spec => {
+          const pluginDir = join(directory, `${spec.key}-plugin`);
+          initPluginProject(pluginDir, {
+            id: spec.id,
+            kind: spec.kind,
+            displayName: spec.displayName,
+          });
+          const built = await buildPluginArchive({
+            configPath: join(pluginDir, 'floway.plugin.ts'),
+            writeArchive: false,
+          });
+          return [spec.key, Buffer.from(built.archiveBytes).toString('base64')] as const;
+        }),
+        (async () => {
+          const crasherDir = join(directory, 'crasher-plugin');
+          initPluginProject(crasherDir, {
+            id: 'example.crasher',
+            kind: 'crasher',
+            displayName: 'Crasher AI',
+          });
+          await writeFile(
+            join(crasherDir, 'src/server/index.ts'),
+            `export const setup = (): void => {\n  throw new Error('boom from workerd sval setup');\n};\n`,
+          );
+          const built = await buildPluginArchive({
+            configPath: join(crasherDir, 'floway.plugin.ts'),
+            writeArchive: false,
+          });
+          return ['crasher', Buffer.from(built.archiveBytes).toString('base64')] as const;
+        })(),
+      ]);
+      for (const [key, b64] of thirdPartyBuilt) {
+        archivesBase64[key] = b64;
+      }
 
       const config = parse(await readFile(new URL('../../../wrangler.example.jsonc', import.meta.url), 'utf8')) as {
         compatibility_date: string;
@@ -100,7 +136,8 @@ describe('Cloudflare Workers sval plugin runtime (real workerd)', () => {
         `export {
           allBuiltinsLoadAndRollbackInWorkerd,
           customAndCopilotStreamingAndDynamicRouteInWorkerd,
-          thirdPartyPluginLazyColdStartAndLruInWorkerd,
+          lazyPostAuthFourPluginsNoStarvationInWorkerd,
+          coldIsolatePluginReportsNeverFabricateActiveInWorkerd,
         } from "./worker.js";\n`,
       );
 
@@ -148,7 +185,7 @@ const config :Workerd.Config = (
       );
       const output = stdout + stderr;
       expect(output, output).not.toContain('[ FAIL ]');
-      expect(output.match(/\[ PASS \]/g), output).toHaveLength(3);
+      expect(output.match(/\[ PASS \]/g), output).toHaveLength(4);
     } finally {
       await rm(directory, { recursive: true, force: true });
     }

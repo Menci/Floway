@@ -2,7 +2,7 @@ import { Controller, useFormContext } from 'react-hook-form';
 
 import type { {{pascalKind}}DashboardRecord } from '../server/index.ts';
 import type { localeEn } from './locales/en.ts';
-import type { PluginContext } from '@floway-dev/plugin-sdk';
+import type { UpstreamPluginContext } from '@floway-dev/plugin-sdk';
 import {
   ApiKeySecretField,
   defineUpstreamWebRegistration,
@@ -19,7 +19,7 @@ import { fluentComponents } from '@floway-dev/web-winui';
 const { Field } = fluentComponents;
 
 type Texts = FlattenCatalog<{
-  upstreamVendors: { '{{upstreamKind}}': typeof localeEn };
+  upstreamVendors: { {{upstreamKindTs}}: typeof localeEn };
 }>;
 
 const { useTranslation } = createTypedTranslation<Texts>();
@@ -66,15 +66,15 @@ const {{pascalKind}}Config = ({ readOnly }: UpstreamConfigSectionProps<{{pascalK
 };
 
 export const webRegistration = defineUpstreamWebRegistration<{{pascalKind}}DashboardRecord>()({
-  kind: '{{upstreamKind}}',
+  kind: {{upstreamKindTs}},
   catalogMode: 'local-manual',
-  defaultName: '{{displayName}}',
-  displayName: '{{displayName}}',
+  defaultName: {{displayNameTs}},
+  displayName: {{displayNameTs}},
   icon: { kind: 'component', Component: {{pascalKind}}Icon },
   formatSummary: record => record.config.baseUrl,
   cloneForCopy: (source, base) => ({
     ...base,
-    kind: '{{upstreamKind}}',
+    kind: {{upstreamKindTs}},
     config: structuredClone(source.config),
     manual_models: structuredClone(source.manual_models),
     state: null,
@@ -84,6 +84,6 @@ export const webRegistration = defineUpstreamWebRegistration<{{pascalKind}}Dashb
   ConfigSection: {{pascalKind}}Config,
 });
 
-export const setup = (ctx: PluginContext<AnyUpstreamWebRegistration>): void => {
+export const setup = (ctx: UpstreamPluginContext<AnyUpstreamWebRegistration>): void => {
   ctx.registerUpstream(webRegistration);
 };

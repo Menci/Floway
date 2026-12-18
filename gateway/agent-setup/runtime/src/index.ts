@@ -12,4 +12,4 @@ export {
   type AgentSetupRenewal,
   type AgentSetupRepository,
   AgentSetupTokenCollisionError,
-} from './repository.ts';
+} from '@floway-dev/gateway-agent-setup-shared';

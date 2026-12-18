@@ -5,30 +5,32 @@
 import { z } from 'zod';
 
 import { pluginArchivePathSchema } from './archive-path.ts';
-import { UPSTREAM_KIND_PATTERN } from '@floway-dev/upstream-shared';
 
 export const PLUGIN_ARCHIVE_EXTENSION = '.flwplg' as const;
 export const PLUGIN_MANIFEST_SCHEMA_VERSION = 1 as const;
 export const HOST_CONTRACT_EPOCH = 1 as const;
 export const PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+export const PLUGIN_CONTRIBUTION_ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
+
+const hasUniqueKeys = <T>(items: readonly T[], keyOf: (item: T) => string): boolean => {
+  const seen = new Set<string>();
+  for (const item of items) {
+    const key = keyOf(item);
+    if (seen.has(key)) return false;
+    seen.add(key);
+  }
+  return true;
+};
 
 export const pluginUpstreamContributionSchema = z.object({
-  kind: z.string().regex(UPSTREAM_KIND_PATTERN, 'Upstream kind must be a lowercase slug'),
+  kind: z.string().regex(PLUGIN_CONTRIBUTION_ID_PATTERN, 'Upstream kind must be a lowercase slug'),
   displayName: z.string().min(1),
 }).strict();
 
 export const pluginContributionsSchema = z.object({
   upstreams: z.array(pluginUpstreamContributionSchema).exactOptional(),
 }).strict().refine(
-  contributions => {
-    if (contributions.upstreams === undefined) return true;
-    const seen = new Set<string>();
-    for (const upstream of contributions.upstreams) {
-      if (seen.has(upstream.kind)) return false;
-      seen.add(upstream.kind);
-    }
-    return true;
-  },
+  contributions => contributions.upstreams === undefined || hasUniqueKeys(contributions.upstreams, upstream => upstream.kind),
   { message: 'contributions.upstreams contains duplicate upstream kinds' },
 );
 
@@ -37,43 +39,36 @@ const packageSymbolHashesSchema = z.record(
   z.record(z.string().min(1), z.string().min(1)),
 );
 
-export const pluginHostCompatSchema = z.object({
+const pluginHostCompatSchema = z.object({
   hostContractEpoch: z.number().int().positive(),
   server: packageSymbolHashesSchema.exactOptional(),
   web: packageSymbolHashesSchema.exactOptional(),
 }).strict();
 
-export const pluginServerEntrySchema = z.object({
+const pluginServerEntrySchema = z.object({
   entry: pluginArchivePathSchema,
 }).strict();
 
-export const pluginWebEntrySchema = z.object({
+const pluginWebEntrySchema = z.object({
   entry: pluginArchivePathSchema,
   styles: z.array(pluginArchivePathSchema).exactOptional(),
   locales: z.record(z.string().min(1), pluginArchivePathSchema).exactOptional(),
 }).strict();
 
-export const pluginManifestSchema = z.object({
-  schemaVersion: z.literal(PLUGIN_MANIFEST_SCHEMA_VERSION),
+export const pluginMetadataFields = {
   id: z.string().regex(PLUGIN_ID_PATTERN, 'Plugin id must match /^[a-z0-9][a-z0-9._-]{0,63}$/'),
   name: z.string().min(1),
   version: z.string().min(1),
   description: z.string().exactOptional(),
   author: z.string().exactOptional(),
   homepage: z.url({ protocol: /^https?$/ }).exactOptional(),
-  hostCompat: pluginHostCompatSchema,
   contributions: pluginContributionsSchema,
-  server: pluginServerEntrySchema.exactOptional(),
-  web: pluginWebEntrySchema.exactOptional(),
-}).strict().refine(
-  manifest => manifest.server !== undefined || manifest.web !== undefined,
-  { message: 'Plugin manifest must declare at least one of server or web entry' },
-);
+};
 
 export type PluginUpstreamContribution = Readonly<z.output<typeof pluginUpstreamContributionSchema>>;
-export type PluginContributions = {
+export interface PluginContributions {
   readonly upstreams?: readonly PluginUpstreamContribution[];
-};
+}
 export type PluginHostCompat = {
   readonly hostContractEpoch: number;
   readonly server?: Readonly<Record<string, Readonly<Record<string, string>>>>;
@@ -99,6 +94,30 @@ export type PluginManifest = {
   readonly web?: PluginWebEntry;
 };
 
+export const collectDeclaredWebAssetPaths = (manifest: PluginManifest): readonly string[] => {
+  if (manifest.web === undefined) return [];
+  const paths = new Set<string>([manifest.web.entry]);
+  for (const stylePath of manifest.web.styles ?? []) paths.add(stylePath);
+  for (const localePath of Object.values(manifest.web.locales ?? {})) paths.add(localePath);
+  return [...paths];
+};
+
+export const pluginManifestSchema = z.object({
+  schemaVersion: z.literal(PLUGIN_MANIFEST_SCHEMA_VERSION),
+  ...pluginMetadataFields,
+  hostCompat: pluginHostCompatSchema,
+  server: pluginServerEntrySchema.exactOptional(),
+  web: pluginWebEntrySchema.exactOptional(),
+}).strict()
+  .refine(
+    manifest => manifest.server !== undefined || manifest.web !== undefined,
+    { message: 'Plugin manifest must declare at least one of server or web entry' },
+  )
+  .refine(
+    manifest => manifest.server === undefined || !collectDeclaredWebAssetPaths(manifest).includes(manifest.server.entry),
+    { message: 'Server entry path must not overlap with declared web assets' },
+  );
+
 export const parsePluginManifest = (raw: unknown): PluginManifest =>
   pluginManifestSchema.parse(raw);
 
@@ -108,13 +127,9 @@ export const readUnsupportedManifestSchemaVersion = (raw: unknown): string | nul
   }
   const version = (raw as { schemaVersion?: unknown }).schemaVersion;
   if (version === PLUGIN_MANIFEST_SCHEMA_VERSION) return null;
+  if (version === undefined) return 'undefined';
+  if (typeof version === 'symbol' || typeof version === 'function' || typeof version === 'bigint') {
+    return String(version);
+  }
   return JSON.stringify(version);
-};
-
-export const collectDeclaredWebAssetPaths = (manifest: PluginManifest): readonly string[] => {
-  if (manifest.web === undefined) return [];
-  const paths = new Set<string>([manifest.web.entry]);
-  for (const stylePath of manifest.web.styles ?? []) paths.add(stylePath);
-  for (const localePath of Object.values(manifest.web.locales ?? {})) paths.add(localePath);
-  return [...paths];
 };

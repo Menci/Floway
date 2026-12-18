@@ -63,7 +63,7 @@ export default function DashboardAdminPluginsDetail({ params }: Route.ComponentP
     );
   }
 
-  const activePlugin = livePlugin ?? (leaving ? entry.snapshot : null);
+  const activePlugin = livePlugin ?? entry.snapshot;
   if (activePlugin === null) {
     return leaving ? null : <Navigate replace to="/dashboard/admin/plugins" />;
   }

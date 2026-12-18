@@ -7,7 +7,7 @@ description: Start, inspect, and stop a local Floway demo from the current workt
 
 Keep one local instance per worktree. The instance comprises a Node gateway and
 the web dashboard served by Vite. Its state lives in `.tmp/run-local-demo/`
-inside that worktree; the lifecycle implementation lives in `tools`.
+inside that worktree; the lifecycle implementation lives in `tools/repo`.
 
 ## Start
 

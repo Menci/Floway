@@ -1,19 +1,18 @@
 {
-  "name": "{{packageName}}",
+  "name": {{packageNameJson}},
   "private": true,
-  "version": "{{version}}",
+  "version": {{versionJson}},
   "type": "module",
   "scripts": {
     "build": "floway-plugin build --config ./floway.plugin.ts --out ./dist",
-    "check": "floway-plugin check ./dist/{{pluginId}}-{{version}}.flwplg",
+    "check": "floway-plugin check",
     "typecheck": "tsc --noEmit",
     "update-sdk": "floway-plugin update-sdk",
-    "upload": "floway-plugin upload ./dist/{{pluginId}}-{{version}}.flwplg",
-    "upload:dry-run": "floway-plugin upload ./dist/{{pluginId}}-{{version}}.flwplg --dry-run",
-    "upload:upgrade": "floway-plugin upload ./dist/{{pluginId}}-{{version}}.flwplg --upgrade"
+    "upload": "floway-plugin upload",
+    "upload:dry-run": "floway-plugin upload --dry-run"
   },
   "devDependencies": {
-    "@floway-dev/plugin-sdk": "{{sdkDependency}}",
+    "@floway-dev/plugin-sdk": {{sdkSpecJson}},
     "typescript": "^7.0.2"
   }
 }

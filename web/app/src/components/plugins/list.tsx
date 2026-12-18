@@ -5,19 +5,20 @@ import {
   MoreHorizontalRegular,
   PuzzlePiece24Regular,
 } from '@fluentui/react-icons';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 
 import { useTranslation } from '../../i18n/translation';
 import { useWebPluginClientState, type WebPluginClientStatus } from '../../plugins/client-state';
 import {
   describePluginIssue,
   pluginProvidesText,
-  sortPluginsByName,
 } from './status';
+import { usePluginSharedStyles } from './styles';
 import type { PluginRuntimeReport } from '@floway-dev/gateway-plugins-shared';
 import { slideForwardNavigation } from '@floway-dev/web-lib';
 import {
   ConfirmFlyoutPopover,
+  SETTINGS_CARD_TRIGGER_PROPS,
   SettingsCard,
   Switch,
   useDangerActionClasses,
@@ -39,21 +40,6 @@ const {
 } = fluentComponents;
 
 const useStyles = makeStyles({
-  disabledIcon: {
-    color: 'var(--winui-text-fill-secondary)',
-  },
-  criticalIcon: {
-    color: 'var(--winui-system-fill-critical)',
-  },
-  cautionIcon: {
-    color: 'var(--winui-system-fill-caution)',
-  },
-  criticalText: {
-    color: 'var(--winui-system-fill-critical)',
-  },
-  cautionText: {
-    color: 'var(--winui-system-fill-caution)',
-  },
   metaLink: {
     color: 'inherit',
     display: 'inline-flex',
@@ -62,12 +48,6 @@ const useStyles = makeStyles({
     position: 'relative',
     textDecorationLine: 'none',
     zIndex: 1,
-  },
-  metaPipe: {
-    color: 'var(--winui-text-fill-tertiary)',
-    flexShrink: 0,
-    marginInline: '8px',
-    userSelect: 'none',
   },
   metaPart: {
     minWidth: 0,
@@ -126,7 +106,6 @@ export function PluginsList({
   const { t } = useTranslation();
   const styles = useStyles();
   const clientState = useWebPluginClientState();
-  const sortedPlugins = useMemo(() => sortPluginsByName(plugins), [plugins]);
 
   return (
     <>
@@ -137,12 +116,12 @@ export function PluginsList({
         onClick={installBusy ? undefined : onInstallClick}
       />
 
-      {sortedPlugins.length === 0 ? (
+      {plugins.length === 0 ? (
         <div className={styles.emptyInline}>
           <Text block className="text-fui-fg2">{t('plugins.empty')}</Text>
         </div>
       ) : (
-        sortedPlugins.map(plugin => (
+        plugins.map(plugin => (
           <PluginCardRow
             busy={busyIds.has(plugin.id)}
             clientStatus={clientState.plugins[plugin.id]?.status}
@@ -175,6 +154,7 @@ function PluginCardRow({
 }) {
   const { t } = useTranslation();
   const styles = useStyles();
+  const sharedStyles = usePluginSharedStyles();
   const dangerClasses = useDangerActionClasses();
   const [moreButton, setMoreButton] = useState<HTMLElement | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -187,11 +167,11 @@ function PluginCardRow({
   const description = plugin.manifest?.description?.trim() ?? '';
 
   const iconClassName = !plugin.enabled
-    ? styles.disabledIcon
+    ? sharedStyles.disabledIcon
     : issue?.tone === 'critical'
-      ? styles.criticalIcon
+      ? sharedStyles.criticalIcon
       : issue?.tone === 'caution'
-        ? styles.cautionIcon
+        ? sharedStyles.cautionIcon
         : undefined;
 
   const parts: Array<{ key: string; node: ReactNode; fixed?: boolean }> = [];
@@ -200,7 +180,7 @@ function PluginCardRow({
       key: 'issue',
       fixed: true,
       node: (
-        <span className={issue.tone === 'critical' ? styles.criticalText : styles.cautionText}>
+        <span className={issue.tone === 'critical' ? sharedStyles.criticalText : sharedStyles.cautionText}>
           {issue.shortLabel}
         </span>
       ),
@@ -281,13 +261,13 @@ function PluginCardRow({
           >
             <a
               {...metaAddress}
+              {...SETTINGS_CARD_TRIGGER_PROPS}
               className={styles.metaLink}
-              data-settings-card-trigger=""
               tabIndex={-1}
             >
               {parts.map((part, index) => (
                 <span className={part.fixed ? styles.metaFixed : styles.metaPart} key={part.key}>
-                  {index > 0 && <span aria-hidden className={styles.metaPipe}>|</span>}
+                  {index > 0 && <span aria-hidden className={sharedStyles.metaPipe}>|</span>}
                   {part.node}
                 </span>
               ))}
@@ -327,33 +307,33 @@ function PluginMetaTooltip({
         </div>
       )}
       <div className={styles.tooltipSection}>
-        <Text size={200} weight="semibold">{t('plugins.list.tooltipId')}</Text>
+        <Text size={200} weight="semibold">{t('plugins.detail.pluginId')}</Text>
         <Text font="monospace" size={200}>{plugin.id}</Text>
       </div>
       {author.length > 0 && (
         <div className={styles.tooltipSection}>
-          <Text size={200} weight="semibold">{t('plugins.list.tooltipAuthor')}</Text>
+          <Text size={200} weight="semibold">{t('plugins.detail.author')}</Text>
           <Text size={200}>{author}</Text>
         </div>
       )}
       {description.length > 0 && (
         <div className={styles.tooltipSection}>
-          <Text size={200} weight="semibold">{t('plugins.list.tooltipDescription')}</Text>
+          <Text size={200} weight="semibold">{t('plugins.detail.description')}</Text>
           <Text size={200}>{description}</Text>
         </div>
       )}
       {provides.length > 0 && (
         <div className={styles.tooltipSection}>
-          <Text size={200} weight="semibold">{t('plugins.list.tooltipProvides')}</Text>
+          <Text size={200} weight="semibold">{t('plugins.detail.provides')}</Text>
           <Text size={200}>{provides}</Text>
         </div>
       )}
       {plugin.inUse.length > 0 && (
         <div className={styles.tooltipSection}>
-          <Text size={200} weight="semibold">{t('plugins.list.tooltipUsedBy')}</Text>
+          <Text size={200} weight="semibold">{t('plugins.detail.usedBy')}</Text>
           <div className={styles.tooltipList}>
             {plugin.inUse.map(ref => (
-              <Text key={ref.upstreamId} size={200}>{ref.upstreamName}</Text>
+              <Text key={`${ref.contributionType}:${ref.resourceId}`} size={200}>{ref.resourceName}</Text>
             ))}
           </div>
         </div>

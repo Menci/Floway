@@ -1,67 +1,141 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { describe, expect, test } from 'vitest';
 
 import {
+  checkHostCompatFile,
+  fingerprintModuleSourceForTesting,
   generateHostCompatTable,
   normalizeTypeSignatureForTesting,
-  syncHostCompatFile,
-} from '../src/host-compat-gen.ts';
+  writeHostCompatFile,
+} from '../src/repo/host-compat-gen.ts';
 import {
-  HOST_COMPAT_TABLE,
   HOST_SERVER_MODULE_SPECIFIERS,
   HOST_WEB_MODULE_SPECIFIERS,
 } from '@floway-dev/gateway-plugins-shared';
 
 describe('host-compat-gen', () => {
-  test('generates deterministic 10-char hex ABI fingerprints for every whitelisted server and web specifier', () => {
-    const first = generateHostCompatTable();
-    const second = generateHostCompatTable();
+  test('generates deterministic runtime-only and full TS ABI fingerprints with identical namespace (*) hashes', () => {
+    const runtimeFirst = generateHostCompatTable();
+    const runtimeSecond = generateHostCompatTable({ includeTypeOnly: false });
+    const fullTable = generateHostCompatTable({ includeTypeOnly: true });
 
-    expect(first).toEqual(second);
+    expect(runtimeFirst).toEqual(runtimeSecond);
 
     const allSpecifiers = new Set<string>([
       ...HOST_SERVER_MODULE_SPECIFIERS,
       ...HOST_WEB_MODULE_SPECIFIERS,
     ]);
-    expect(Object.keys(first.packages).length).toBe(allSpecifiers.size);
+    expect(Object.keys(runtimeFirst.packages).length).toBe(allSpecifiers.size);
+    expect(Object.keys(fullTable.packages).length).toBe(allSpecifiers.size);
 
     for (const specifier of allSpecifiers) {
-      const symbols = first.packages[specifier];
-      expect(symbols, `missing package ${specifier}`).toBeDefined();
-      expect(symbols!['*']).toMatch(/^[0-9a-f]{10}$/);
-      for (const [symbolName, hash] of Object.entries(symbols!)) {
+      const runtimeSymbols = runtimeFirst.packages[specifier];
+      const fullSymbols = fullTable.packages[specifier];
+      expect(runtimeSymbols, `missing runtime package ${specifier}`).toBeDefined();
+      expect(fullSymbols, `missing full package ${specifier}`).toBeDefined();
+      expect(runtimeSymbols!['*']).toMatch(/^[0-9a-f]{10}$/);
+      expect(fullSymbols!['*']).toBe(runtimeSymbols!['*']);
+
+      for (const [symbolName, hash] of Object.entries(runtimeSymbols!)) {
         expect(hash, `invalid hash for ${specifier}#${symbolName}`).toMatch(/^[0-9a-f]{10}$/);
+        expect(fullSymbols![symbolName]).toBe(hash);
       }
     }
 
-    expect(first.packages.react?.default).toMatch(/^[0-9a-f]{10}$/);
-    expect(first.packages['react/jsx-runtime']?.jsx).toMatch(/^[0-9a-f]{10}$/);
-    expect(first.packages.zod?.z).toMatch(/^[0-9a-f]{10}$/);
+    // Pure TypeScript type/interface exports exist only in includeTypeOnly: true.
+    expect(runtimeFirst.packages['@floway-dev/upstream']?.UpstreamModel).toBeUndefined();
+    expect(fullTable.packages['@floway-dev/upstream']?.UpstreamModel).toMatch(/^[0-9a-f]{10}$/);
+
+    expect(runtimeFirst.packages.react?.default).toMatch(/^[0-9a-f]{10}$/);
+    expect(runtimeFirst.packages['react/jsx-runtime']?.jsx).toMatch(/^[0-9a-f]{10}$/);
+    expect(runtimeFirst.packages.zod?.z).toMatch(/^[0-9a-f]{10}$/);
+  }, 45_000);
+
+  test('hashes call, construct, index, and class constructor signatures and excludes type-only exports by default', () => {
+    const baseSource = [
+      'export const answer = 42;',
+      'export interface Callable { (x: string): number; }',
+      'export interface Constructable { new (seed: string): { id: string }; }',
+      'export interface Indexed { [key: string]: number; }',
+      'export class Service { constructor(name: string) {} run(): void {} }',
+    ].join('\n');
+
+    const runtimeOnly = fingerprintModuleSourceForTesting(baseSource);
+    const full = fingerprintModuleSourceForTesting(baseSource, { includeTypeOnly: true });
+
+    expect(Object.keys(runtimeOnly).sort()).toEqual(['*', 'Service', 'answer']);
+    expect(Object.keys(full).sort()).toEqual(['*', 'Callable', 'Constructable', 'Indexed', 'Service', 'answer']);
+    expect(full['*']).toBe(runtimeOnly['*']);
+
+    // Mutating call signature changes Callable hash without touching runtime `*`.
+    const changedCall = fingerprintModuleSourceForTesting(
+      baseSource.replace('(x: string): number', '(x: number): number'),
+      { includeTypeOnly: true },
+    );
+    expect(changedCall.Callable).not.toBe(full.Callable);
+    expect(changedCall['*']).toBe(full['*']);
+
+    // Mutating construct signature changes Constructable hash.
+    const changedConstruct = fingerprintModuleSourceForTesting(
+      baseSource.replace('new (seed: string)', 'new (seed: number)'),
+      { includeTypeOnly: true },
+    );
+    expect(changedConstruct.Constructable).not.toBe(full.Constructable);
+
+    // Mutating index signature value type or readonly modifier changes Indexed hash.
+    const changedIndexType = fingerprintModuleSourceForTesting(
+      baseSource.replace('[key: string]: number', '[key: string]: string'),
+      { includeTypeOnly: true },
+    );
+    expect(changedIndexType.Indexed).not.toBe(full.Indexed);
+
+    const changedIndexReadonly = fingerprintModuleSourceForTesting(
+      baseSource.replace('[key: string]: number', 'readonly [key: string]: number'),
+      { includeTypeOnly: true },
+    );
+    expect(changedIndexReadonly.Indexed).not.toBe(full.Indexed);
+
+    // Mutating class constructor signature changes both Service and runtime `*`.
+    const changedCtor = fingerprintModuleSourceForTesting(
+      baseSource.replace('constructor(name: string)', 'constructor(name: number)'),
+    );
+    expect(changedCtor.Service).not.toBe(runtimeOnly.Service);
+    expect(changedCtor['*']).not.toBe(runtimeOnly['*']);
   }, 30_000);
 
-  test('--check passes against the checked-in host-compat.generated.ts and detects drift cleanly', () => {
-    const checkResult = syncHostCompatFile({ check: true });
-    expect(checkResult.upToDate).toBe(true);
-    expect(checkResult.wrote).toBe(false);
-    expect(checkResult.diffSummary).toBe('');
-    expect(checkResult.table).toEqual(HOST_COMPAT_TABLE);
-
-    const tempDir = mkdtempSync(join(tmpdir(), 'floway-host-compat-check-'));
+  test('writeHostCompatFile and checkHostCompatFile separate write and drift verification cleanly', () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'floway-host-compat-sync-'));
     try {
-      const driftedPath = join(tempDir, 'host-compat.generated.ts');
-      writeFileSync(driftedPath, 'export const HOST_COMPAT_TABLE = { hostContractEpoch: 1, packages: {} };\n', 'utf8');
-      const driftResult = syncHostCompatFile({ check: true, outputPath: driftedPath });
-      expect(driftResult.upToDate).toBe(false);
-      expect(driftResult.wrote).toBe(false);
-      expect(driftResult.diffSummary).toContain('actual:');
-      expect(driftResult.diffSummary).toContain('expected:');
+      const targetPath = join(tempDir, 'host-compat.generated.ts');
+
+      const initialWrite = writeHostCompatFile({ outputPath: targetPath });
+      expect(initialWrite.wrote).toBe(true);
+      expect(initialWrite.packageCount).toBeGreaterThan(0);
+      expect(initialWrite.symbolCount).toBeGreaterThan(0);
+
+      const content = readFileSync(targetPath, 'utf8');
+      expect(content).toContain('export const HOST_COMPAT_TABLE: HostCompatTable = {');
+
+      const upToDateCheck = checkHostCompatFile({ outputPath: targetPath });
+      expect(upToDateCheck.upToDate).toBe(true);
+      expect(upToDateCheck.diffSummary).toBe('');
+      expect(upToDateCheck.table).toEqual(initialWrite.table);
+
+      const secondWrite = writeHostCompatFile({ outputPath: targetPath });
+      expect(secondWrite.wrote).toBe(false);
+
+      writeFileSync(targetPath, 'export const HOST_COMPAT_TABLE = { hostContractEpoch: 1, packages: {} };\n', 'utf8');
+      const driftCheck = checkHostCompatFile({ outputPath: targetPath });
+      expect(driftCheck.upToDate).toBe(false);
+      expect(driftCheck.diffSummary).toContain('actual:');
+      expect(driftCheck.diffSummary).toContain('expected:');
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
-  }, 30_000);
+  }, 45_000);
 
   test('normalizeTypeSignatureForTesting strips machine-specific roots, pnpm store segments, unique-symbol IDs, and extra whitespace', () => {
     const raw = '(\n  a: import("/Users/dev/repo/gateway/repo/src/types").Repo,\n'

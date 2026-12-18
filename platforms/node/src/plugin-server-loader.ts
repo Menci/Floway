@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -8,12 +8,22 @@ import { instantiatePluginFactory, PLUGIN_ID_PATTERN } from '@floway-dev/gateway
 
 const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/;
 
-const readFileIfExists = async (filePath: string): Promise<string | null> => {
+const fileExists = async (filePath: string): Promise<boolean> => {
   try {
-    return await readFile(filePath, 'utf8');
+    await access(filePath);
+    return true;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
     throw error;
+  }
+};
+
+const assertLoaderIdentifiers = (pluginId: string, sha256: string): void => {
+  if (!PLUGIN_ID_PATTERN.test(pluginId)) {
+    throw new Error(`Invalid plugin id "${pluginId}" for Node plugin server loader`);
+  }
+  if (!SHA256_HEX_PATTERN.test(sha256)) {
+    throw new Error(`Invalid plugin sha256 "${sha256}" for Node plugin server loader`);
   }
 };
 
@@ -25,16 +35,10 @@ export const createNodePluginServerLoader = (cacheRootDir: string): PluginServer
 
   return {
     async loadServerModule({ pluginId, sha256, source, hostImport }): Promise<ServerPluginModule> {
-      if (!PLUGIN_ID_PATTERN.test(pluginId)) {
-        throw new Error(`Invalid plugin id "${pluginId}" for Node plugin server loader`);
-      }
-      if (!SHA256_HEX_PATTERN.test(sha256)) {
-        throw new Error(`Invalid plugin sha256 "${sha256}" for Node plugin server loader`);
-      }
+      assertLoaderIdentifiers(pluginId, sha256);
 
       const filePath = resolve(join(rootDir, pluginId, sha256, 'index.mjs'));
-      const existing = await readFileIfExists(filePath);
-      if (existing !== source) {
+      if (!(await fileExists(filePath))) {
         const parentDir = dirname(filePath);
         await mkdir(parentDir, { recursive: true });
         const tmpPath = join(parentDir, `.index.${randomBytes(6).toString('hex')}.tmp.mjs`);
@@ -49,6 +53,12 @@ export const createNodePluginServerLoader = (cacheRootDir: string): PluginServer
 
       const mod: unknown = await import(pathToFileURL(filePath).href);
       return instantiatePluginFactory('server', pluginId, mod, hostImport);
+    },
+
+    async evictServerModule(pluginId: string, sha256: string): Promise<void> {
+      assertLoaderIdentifiers(pluginId, sha256);
+      const versionDir = resolve(join(rootDir, pluginId, sha256));
+      await rm(versionDir, { recursive: true, force: true });
     },
   };
 };

@@ -20,9 +20,15 @@ import { MODEL_ERROR_TOOLTIP_LENGTH, modelErrorExcerpt } from '../components/ups
 import { UpstreamSignals } from '../components/upstreams/signals';
 import { UpstreamBadge } from '../components/upstreams/upstream-kind-badge';
 import { createUsageOverviewLoader } from '../components/usage/data';
-import { type TFunction, useTranslation } from '../i18n/translation';
+import { useTranslation } from '../i18n/translation';
+import { useWebPluginClientState } from '../plugins/client-state';
 import { ensureUpstreamKindsResolved } from '../plugins/loader';
-import { upstreamWebRegistry, useUpstreamWebRegistrations } from '../upstreams';
+import { isPluginKindServerAvailable } from '../plugins/upstream-driver';
+import {
+  upstreamWebRegistry,
+  useUpstreamWebRegistration,
+  useUpstreamWebRegistrations,
+} from '../upstreams';
 import type { Route } from './+types/dashboard-providers-upstreams';
 import { useDashboardOutletContext } from './dashboard';
 import { requireDashboardUser } from './guards';
@@ -186,9 +192,12 @@ export default function DashboardProvidersUpstreams({ loaderData }: Route.Compon
   const { t } = useTranslation();
   const { user } = useDashboardOutletContext();
   const registrations = useUpstreamWebRegistrations();
+  const pluginClientState = useWebPluginClientState();
   const creatableProviders = useMemo(
-    () => registrations.filter(registration => !upstreamWebRegistry.isDegraded(registration.kind)),
-    [registrations],
+    () => registrations.filter(registration =>
+      !upstreamWebRegistry.isDegraded(registration.kind)
+      && isPluginKindServerAvailable(registration.kind, pluginClientState)),
+    [pluginClientState, registrations],
   );
   const [initialQuery] = useState<UpstreamMetricsQuery>({ upstreamId: null, range: 'today', groupBy: 'model', filters: { model: [], upstream: [], userId: [], keyId: [] } });
   const queryRef = useRef(initialQuery);
@@ -513,7 +522,10 @@ export default function DashboardProvidersUpstreams({ loaderData }: Route.Compon
 // them -- it names the badge, which is also what opens the record.
 function UpstreamDetailsCell({ record }: { record: ListedUpstreamRecord }) {
   const { t } = useTranslation();
-  const summary = upstreamSummary(record, t);
+  const registration = useUpstreamWebRegistration(record.kind);
+  const summary = record.pluginUnavailable === true
+    ? t('plugins.degraded.upstreamSummary')
+    : registration?.formatSummary(record, t as unknown as UpstreamTranslator) ?? '';
 
   // No width of its own: the column is what states it, and a cap here would
   // ellipsise a line the column had room for.
@@ -710,7 +722,7 @@ function UpstreamSegment({
           <TableActions leading={<TooltipIconButton aria-controls={canView ? `upstream-metrics-${encodeURIComponent(record.id)}` : undefined} aria-expanded={canView ? expandedId === record.id : undefined}
             disabled={reorderBusy || !canView} icon={<DataTrendingRegular />} label={t('upstreams.actions.metricsNamed', { name: record.name })} onClick={() => onMetrics(record)} />}>
             <TooltipIconButton disabled={busy} icon={<EditRegular />} label={t('upstreams.actions.editNamed', { name: record.name })} to={upstreamEditorPath(record)} />
-            {administrator && <TooltipIconButton disabled={busy || record.pluginUnavailable === true} icon={<CopyRegular />} label={t('upstreams.actions.copyNamed', { name: record.name })} to={upstreamCopyPath(record)} />}
+            {administrator && <TooltipIconButton disabled={busy || record.pluginUnavailable === true || upstreamWebRegistry.isDegraded(record.kind)} icon={<CopyRegular />} label={t('upstreams.actions.copyNamed', { name: record.name })} to={upstreamCopyPath(record)} />}
             {administrator && <TooltipIconButton danger disabled={busy && !deleting} disabledFocusable={deleting} icon={deleting ? <Spinner size="tiny" /> : <DeleteRegular />}
               label={t('upstreams.actions.deleteNamed', { name: record.name })} onClick={() => onDelete(record)} />}
           </TableActions>
@@ -822,13 +834,4 @@ export const planReorder = (snapshot: readonly ListedUpstreamRecord[], from: num
     ids: reordered.map(record => record.id),
     next,
   };
-};
-
-// Who the upstream connects as. A subscription names an account; an endpoint
-// the operator configured names itself.
-const upstreamSummary = (record: ListedUpstreamRecord, t: TFunction): string => {
-  if (record.pluginUnavailable === true) return t('plugins.degraded.upstreamSummary');
-  return upstreamWebRegistry.has(record.kind)
-    ? upstreamWebRegistry.get(record.kind).formatSummary(record, t as unknown as UpstreamTranslator)
-    : '';
 };

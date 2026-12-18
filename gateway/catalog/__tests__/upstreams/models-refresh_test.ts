@@ -88,4 +88,29 @@ describe('models refresh scheduling', () => {
     const due = await listDueModelsRefresh(repo, 1_800_000_000_000);
     expect(due.map(item => item.id)).toEqual(['up_known']);
   });
+
+  test('listDueModelsRefresh leases kinds sequentially when withUpstreamKind is provided', async () => {
+    const repo = new InMemoryRepo();
+    await saveUpstreamForTest(repo.upstreams, { ...record, id: 'up_lazy_a', kind: 'lazy-a', sortOrder: 0 });
+    await saveUpstreamForTest(repo.upstreams, { ...record, id: 'up_lazy_b', kind: 'lazy-b', sortOrder: 1 });
+
+    const active = new Set<string>();
+    const leasedOrder: string[] = [];
+    let maxConcurrent = 0;
+
+    const due = await listDueModelsRefresh(repo, 1_800_000_000_000, async (kind, fn) => {
+      leasedOrder.push(kind);
+      active.add(kind);
+      maxConcurrent = Math.max(maxConcurrent, active.size);
+      try {
+        return await fn();
+      } finally {
+        active.delete(kind);
+      }
+    });
+
+    expect(leasedOrder).toEqual(['lazy-a', 'lazy-b']);
+    expect(maxConcurrent).toBe(1);
+    expect(due).toEqual([]);
+  });
 });

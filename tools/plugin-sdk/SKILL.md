@@ -15,7 +15,7 @@ description: Build, validate, update SDK versions, and deploy Floway `.flwplg` u
    - Unrelated files present: ask which subdirectory to create.
 2. **Clarify requirements:** Ask what upstream/plugin to build (API/protocols, auth/config fields, model catalog mode, metadata). Do not ask for `FLOWAY_ADMIN_KEY` or deployment confirmation yet.
 3. **Scaffold, implement, and verify locally:** Run `floway-plugin init`, write `FLOWAY_URL=<FLOWAY_URL>` to `.env` (leave `FLOWAY_ADMIN_KEY=` blank), implement the plugin, and pass `pnpm run typecheck`, `pnpm run build`, and `pnpm run check` with 0 errors.
-4. **Offer deployment safely:** Only after `check` passes, ask whether to install the `.flwplg` onto `<FLOWAY_URL>`. Prefer asking the user to fill `FLOWAY_ADMIN_KEY` into `.env` themselves (then run `pnpm run upload:dry-run` and `pnpm run upload`) or upload `.flwplg` in the Floway Plugins page, rather than pasting keys in chat. Never log, echo, or commit `.env`.
+4. **Offer deployment safely:** Only after `check` passes, ask whether to install/update the `.flwplg` onto `<FLOWAY_URL>`. Prefer asking the user to fill `FLOWAY_ADMIN_KEY` into `.env` themselves (then run `pnpm run upload:dry-run` and `pnpm run upload`) or upload `.flwplg` in the Floway Plugins page, rather than pasting keys in chat. Never log, echo, or commit `.env`.
 
 ## Bootstrap
 
@@ -24,31 +24,34 @@ description: Build, validate, update SDK versions, and deploy Floway `.flwplg` u
 ```bash
 export FLOWAY_URL="http://127.0.0.1:8788"
 mkdir -p .floway
-TARBALL="$(curl -fsSL "$FLOWAY_URL/api/plugins/sdk/meta.json" | node -e "console.log(JSON.parse(require('fs').readFileSync(0,'utf8')).filename)")"
+META_JSON="$(curl -fsSL "$FLOWAY_URL/api/plugins/sdk/meta.json")"
+TARBALL="$(printf '%s' "$META_JSON" | node -e "console.log(JSON.parse(require('fs').readFileSync(0,'utf8')).filename)")"
+EXPECTED_SHA="$(printf '%s' "$META_JSON" | node -e "console.log(JSON.parse(require('fs').readFileSync(0,'utf8')).sha256)")"
 curl -fsSL "$FLOWAY_URL/api/plugins/sdk/tarballs/$TARBALL" -o ".floway/$TARBALL"
+node -e "const fs=require('fs'),c=require('crypto');const actual=c.createHash('sha256').update(fs.readFileSync(process.argv[1])).digest('hex');if(actual!==process.argv[2]){console.error('SHA-256 mismatch:',actual,'!==',process.argv[2]);process.exit(1);}" ".floway/$TARBALL" "$EXPECTED_SHA"
 pnpm init && pnpm add -D "file:./.floway/$TARBALL" typescript --ignore-scripts
 ```
 
 Once plugin details are known:
 
 ```bash
-pnpm exec floway-plugin init . --sdk-tarball "file:./.floway/$TARBALL" --force
+pnpm exec floway-plugin init . --url "$FLOWAY_URL" --sdk-tarball "file:./.floway/$TARBALL" --force
 pnpm install --ignore-scripts
 ```
 
 ## Rules
 
 - **Web Standard APIs only**: never import `node:*` or `cloudflare:*` builtins; private npm packages are bundled automatically.
-- **Host modules & types**: inspect `node_modules/@floway-dev/plugin-sdk/tsconfig.json` and `host-compat.json` for the authoritative whitelisted host packages and `.d.ts` APIs; non-whitelisted `@floway-dev/*` imports fail at build time.
+- **Host modules & types**: inspect `node_modules/@floway-dev/plugin-sdk/tsconfig.json` and `host-compat.json` for the exact whitelisted host packages and `.d.ts` APIs; non-whitelisted `@floway-dev/*` imports fail at build time.
 - **Web UI**: use `@floway-dev/web-winui` (`fluentComponents`) and `@floway-dev/web-ui`. UnoCSS generates `web/style.css` automatically, `.svg` imports inline automatically, and `src/web/locales/{en,zh-Hans}.ts` must stay structurally aligned.
 - **Short description**: keep `description` in `floway.plugin.ts` very short (half a line to one line) because Floway renders `version | author | description` inline on each plugin card.
 
 ## CLI
 
 ```bash
-floway-plugin init <dir> [--id ...] [--name ...] [--kind ...] [--display-name ...] [--sdk-tarball <spec>] [--force]
-floway-plugin update-sdk [--url <url>] [--force] [--skip-typecheck]   # syncs SDK + SKILL.md, prints ABI diff, runs tsc
+floway-plugin init <dir> [--id ...] [--name ...] [--version ...] [--kind ...] [--display-name ...] [--url <url>] [--sdk-tarball <spec>] [--force]
+floway-plugin update-sdk [--url <url>] [--force] [--skip-typecheck]  # syncs SDK + SKILL.md, prints ABI diff, runs tsc
 floway-plugin build [--config ./floway.plugin.ts] [--out ./dist]
-floway-plugin check <archive.flwplg>                                   # offline audit, ABI check, and Workers sval check
-floway-plugin upload [archive.flwplg] [--dry-run] [--upgrade] [--id <id>]
+floway-plugin check [archive.flwplg]                                 # offline static audit & host ABI check
+floway-plugin upload [archive.flwplg] [--dry-run] [--url <url>] [--admin-key <key>]  # server-side validate or idempotent install/update
 ```

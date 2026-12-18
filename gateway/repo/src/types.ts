@@ -1,6 +1,6 @@
 import type { OverviewBucket, OverviewBucketId } from './monitoring/bucket-sql.ts';
 import type { AccessPrincipal, AccessRecord, AccessRecordInput } from '@floway-dev/gateway-access-control';
-import type { AgentSetupRepository } from '@floway-dev/gateway-agent-setup';
+import type { AgentSetupRepository } from '@floway-dev/gateway-agent-setup-shared';
 import type {
   AliasSelection,
   AliasTarget,
@@ -675,7 +675,15 @@ export interface UpstreamMetricsRepo {
   query(upstreamId: string, start: number, end: number, step: number): Promise<UpstreamMetricRecord[]>;
 }
 
-export interface StoredPluginRecord {
+export type StoredPluginServerStatus = 'active' | 'incompatible' | 'failed' | 'not-provided';
+
+export interface StoredPluginServerEvaluation {
+  readonly serverStatus: StoredPluginServerStatus | null;
+  readonly serverDiagnosticsJson: string | null;
+  readonly serverCompatFingerprint: string | null;
+}
+
+export interface StoredPluginRecord extends StoredPluginServerEvaluation {
   readonly id: string;
   readonly name: string;
   readonly version: string;
@@ -690,7 +698,10 @@ export interface StoredPluginRecord {
 export interface PluginsRepo {
   list(): Promise<StoredPluginRecord[]>;
   getById(id: string): Promise<StoredPluginRecord | null>;
+  insert(record: StoredPluginRecord): Promise<boolean>;
+  update(record: StoredPluginRecord): Promise<boolean>;
   upsert(record: StoredPluginRecord): Promise<void>;
+  updateServerEvaluation(id: string, sha256: string, evaluation: StoredPluginServerEvaluation): Promise<boolean>;
   setEnabled(id: string, enabled: boolean, updatedAt: string): Promise<boolean>;
   deleteById(id: string): Promise<boolean>;
 }

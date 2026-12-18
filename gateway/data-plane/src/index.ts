@@ -1,2 +1,11 @@
-export { rebuildCompiledDataPlane } from './pipelines/compiled.ts';
-export { mountDataPlane } from './routes.ts';
+export {
+  getCompiledUpstreamBranch,
+  rebuildCompiledDataPlane,
+  validateUpstreamPipelineForDataPlane,
+  type CompiledUpstreamBranch,
+} from './pipelines/compiled.ts';
+export {
+  mountDataPlane,
+  type DataPlaneWithUpstreamKind,
+  type MountDataPlaneOptions,
+} from './routes.ts';

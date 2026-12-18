@@ -92,10 +92,10 @@ export const serializeUpstreamRedacted = <Registrations extends readonly AnyUpst
   upstream: UpstreamRecord,
   manualModels: readonly UpstreamModelConfig[] = [],
 ): RedactedSerializedForUpstreams<Registrations> => {
-  if (!registry.has(upstream.kind)) {
+  const registration = registry.find(upstream.kind);
+  if (registration === undefined) {
     return serializeDegraded(upstream, {}) as unknown as RedactedSerializedForUpstreams<Registrations>;
   }
-  const registration = registry.get(upstream.kind);
   return registration.serializeRedacted(
     serializeBase(upstream, registration.runtime.defaultOptions),
     upstream,
@@ -108,10 +108,35 @@ export const serializeUpstreamFull = <Registrations extends readonly AnyUpstream
   upstream: UpstreamRecord,
   manualModels: readonly UpstreamModelConfig[] = [],
 ): FullSerializedForUpstreams<Registrations> => {
-  if (!registry.has(upstream.kind)) {
+  const registration = registry.find(upstream.kind);
+  if (registration === undefined) {
     return serializeDegraded(upstream, cloneValue(upstream.config)) as unknown as FullSerializedForUpstreams<Registrations>;
   }
-  const registration = registry.get(upstream.kind);
+  return registration.serializeFull(
+    serializeBase(upstream, registration.runtime.defaultOptions),
+    upstream,
+    manualModels,
+  );
+};
+
+// Backup export serialization preserves raw DB `config`, raw DB `state`, and
+// `manual_models` losslessly even when the owning plugin is unavailable,
+// without injecting transient runtime flags like `pluginUnavailable`.
+export const serializeUpstreamForExport = <Registrations extends readonly AnyUpstreamControlPlaneRegistration[]>(
+  registry: UpstreamControlPlaneRegistry<Registrations>,
+  upstream: UpstreamRecord,
+  manualModels: readonly UpstreamModelConfig[] = [],
+): FullSerializedForUpstreams<Registrations> => {
+  const registration = registry.find(upstream.kind);
+  if (registration === undefined) {
+    return {
+      ...serializeBase(upstream, DEGRADED_OPTION_DEFAULTS),
+      kind: upstream.kind,
+      config: cloneValue(upstream.config),
+      state: cloneValue(upstream.state),
+      ...(manualModels.length > 0 ? { manual_models: cloneValue(manualModels) } : {}),
+    } as unknown as FullSerializedForUpstreams<Registrations>;
+  }
   return registration.serializeFull(
     serializeBase(upstream, registration.runtime.defaultOptions),
     upstream,
