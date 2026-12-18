@@ -15,7 +15,7 @@ import { parseMultipartZeroCopy } from './multipart.ts';
 import { DumpAccumulator } from '@floway-dev/gateway-dump';
 import {
   apiKeyFromContext,
-  authenticateRequest,
+  authenticateDataPlaneRequest,
   backgroundSchedulerFromContext,
   clientSettingsFromContext,
   effectiveUpstreamIdsFromContext,
@@ -120,6 +120,7 @@ const FLOWAY_AUTH_HEADERS = [
   'authorization',
   'x-api-key',
   'x-goog-api-key',
+  'x-floway-admin-key',
   'x-floway-session',
 ] as const;
 
@@ -157,7 +158,7 @@ export const createDataPlaneAuthMiddleware = (
 ) => async (c: AuthedContext, next: Next): Promise<Response | undefined> => {
   let failure: AuthFailure | null;
   try {
-    failure = await authenticateRequest(c, { allowSession: false });
+    failure = await authenticateDataPlaneRequest(c);
   } catch (error) {
     return renderBufferedInboundHttpResponse(resolveRenderHostError(c)({ kind: 'panic', error }));
   }

@@ -10,10 +10,8 @@ import { upstreamWebRegistry } from '../../upstreams';
 import type { UpstreamEditLevel } from '@floway-dev/gateway-access-control';
 import type { RuntimeInfo } from '@floway-dev/gateway-contracts';
 import {
-  hasLocalManualCatalog as isLocalManualCatalogKind,
   MODEL_PREFIX_MAX_LENGTH,
   MODEL_PREFIX_REGEX,
-  supportsManualModels,
   type UpstreamKind,
   type UpstreamModelConfig,
 } from '@floway-dev/upstream-shared';
@@ -95,7 +93,7 @@ export const loadEditorAux = async (upstreamId?: string): Promise<EditorAuxData>
 // Kinds whose catalog is exactly the operator's manual models, so there is no
 // upstream listing to fetch or a cache to report on.
 export const hasLocalManualCatalog = (record: UpstreamRecord): boolean =>
-  isLocalManualCatalogKind(record.kind);
+  upstreamWebRegistry.get(record.kind).catalogMode === 'local-manual';
 
 // Whether a saved upstream has what it takes to fetch its model catalog.
 // Reads the edited config so typing a base URL or toggling fetch on a saved
@@ -118,7 +116,7 @@ export const modelsEditable = (editLevel: UpstreamEditLevel): boolean => editLev
 // For other kinds the catalog is the provider's, and the editor can only
 // enable and disable what it lists.
 export const manualModelsSupported = (record: UpstreamRecord): record is Extract<UpstreamRecord, { manual_models: UpstreamModelConfig[] }> =>
-  supportsManualModels(record.kind);
+  upstreamWebRegistry.get(record.kind).catalogMode !== 'remote';
 
 export interface ModelCatalogFetch {
   /** Null when the request produced no new catalog. */

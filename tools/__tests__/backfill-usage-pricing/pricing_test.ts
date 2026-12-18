@@ -1,4 +1,4 @@
-import { test } from 'vitest';
+import { expect, test } from 'vitest';
 
 import { resolveUsagePricing, type StoredUpstream } from '../../src/backfill-usage-pricing/pricing.ts';
 import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-catalog';
@@ -94,4 +94,8 @@ test('claude-code resolves dated model pricing by public model id', () => {
     Date.UTC(2026, 0, 1, 1),
   );
   assertEquals(resolved.status, 'priced');
+});
+
+test('resolveUsagePricing rejects unhandled upstream kinds', () => {
+  expect(() => resolveUsagePricing(upstream('acme-ai', {}), 'gpt-5', Date.UTC(2026, 0, 1, 1))).toThrow();
 });

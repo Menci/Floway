@@ -30,7 +30,7 @@ test('ADMIN_KEY presented as x-api-key is rejected with login hint in route prot
   const controlRes = await requestApp('/api/keys', { headers: { 'x-api-key': adminKey } });
   assertEquals(controlRes.status, 401);
   expect(await controlRes.json()).toEqual({
-    error: 'ADMIN_KEY is only valid via POST /auth/login (leave username blank).',
+    error: 'ADMIN_KEY is only valid via the x-floway-admin-key header on control-plane routes or POST /auth/login (leave username blank).',
   });
 
   const dataRes = await requestApp('/v1/chat/completions', {
@@ -40,7 +40,7 @@ test('ADMIN_KEY presented as x-api-key is rejected with login hint in route prot
   assertEquals(dataRes.status, 401);
   expect(await dataRes.json()).toEqual({
     error: {
-      message: 'ADMIN_KEY is only valid via POST /auth/login (leave username blank).',
+      message: 'ADMIN_KEY is only valid via the x-floway-admin-key header on control-plane routes or POST /auth/login (leave username blank).',
       type: 'authentication_error',
       code: 'admin_key_login_only',
     },

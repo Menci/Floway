@@ -23,6 +23,7 @@ export const CHATGPT_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   openaiResponsesNullUnresolvedFunctionCallNamespace: true,
   // ChatGPT's `/codex/responses` rejects requests that omit `store: false`.
   openaiResponsesStore: 'force-false',
+  openaiResponsesPersistentEffort: { preset: 'off' },
   anthropicMessagesWebSearch: 'native',
   anthropicMessagesStripBillingAttribution: true,
   geminiGenerateContentWebSearch: 'native',

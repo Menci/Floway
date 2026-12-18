@@ -3,8 +3,8 @@ import type { Resource } from './core/resource.ts';
 import { createScopedResource } from './core/runtime/host.ts';
 import type { ResourceChildScopeOf } from './core/runtime/host.ts';
 import type { Scope } from './core/scope.ts';
-import { isResult } from './result.ts';
-import type { Result } from './result.ts';
+import { err, isResult, ok } from './result.ts';
+import type { Err, Ok, Result } from './result.ts';
 
 declare const STREAM_BRAND: unique symbol;
 
@@ -232,3 +232,65 @@ export const createStream = <
   streamHandles.add(resource);
   return resource as Stream<T, E>;
 };
+
+export interface StreamTransformController<in TOut, in EOut = never> {
+  readonly emit: (value: TOut) => void;
+  readonly fail: (error: EOut) => void;
+  readonly end: () => void;
+}
+
+// Moves custody of `source` and forwards upstream `Err` items verbatim.
+// `transform` stays alive for the stream lifetime; extract only the values
+// needed during streaming beforehand so request payloads stay eligible for GC
+// on stage return.
+export const transformStream = <TIn, EIn, TOut = TIn, EOut = EIn>(
+  scope: Scope,
+  source: Stream<TIn, EIn>,
+  transform: (value: TIn, controller: StreamTransformController<TOut, EOut>) => void,
+): Stream<TOut, EIn | EOut> =>
+  createStream<Ok<TOut> | Err<EIn | EOut>>(scope, producer => (async function* () {
+    const reader = producer.open(source);
+    const pending: TOut[] = [];
+    let ended = false;
+    let terminalErr: Err<EOut> | null = null;
+
+    const controller: StreamTransformController<TOut, EOut> = {
+      emit: value => {
+        if (ended) throw new Error('Cannot emit after stream transform has ended');
+        pending.push(value);
+      },
+      fail: error => {
+        if (ended) throw new Error('Cannot fail after stream transform has ended');
+        ended = true;
+        terminalErr = err(error);
+      },
+      end: () => {
+        if (ended) throw new Error('Cannot end after stream transform has ended');
+        ended = true;
+      },
+    };
+
+    try {
+      for await (const item of reader) {
+        if (!item.ok) {
+          yield item;
+          return;
+        }
+
+        transform(item.value, controller);
+
+        for (const value of pending) {
+          yield Object.is(value, item.value) ? (item as unknown as Ok<TOut>) : ok(value);
+        }
+        pending.length = 0;
+
+        if (terminalErr !== null) {
+          yield terminalErr;
+          return;
+        }
+        if (ended) return;
+      }
+    } finally {
+      reader.discard();
+    }
+  })(), { moveResources: [source] });

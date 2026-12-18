@@ -81,4 +81,42 @@ describe('resolveCodexCatalog', () => {
       ultraReasoningLevel: { effort: 'ultra', description: 'Maximum reasoning with automatic task delegation' },
     });
   });
+
+  it('derives Persistent profile from the exact client catalog when present', async () => {
+    const fake = {
+      models: [
+        {
+          slug: 'gpt-6.3-astra',
+          supported_reasoning_levels: [
+            { effort: 'high', description: 'High' },
+            { effort: 'persistent', description: 'Keep working on long-running tasks' },
+          ],
+          model_messages: {
+            persistent_instructions: 'Official persistent instructions',
+            persistent_turn_budget: { budget_seconds: 86400, refresh_interval_seconds: 43200 },
+          },
+        },
+      ],
+    };
+    globalThis.fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify(fake), { status: 200 })) as unknown as typeof fetch;
+
+    const { resolveCodexCatalog: resolve } = await import('../../src/codex/catalog.ts');
+    const resolution = await resolve('codex-tui/0.177.3 (Linux; x86_64)');
+    expect(resolution.capabilities).toEqual({
+      audioInput: true,
+      persistentProfile: {
+        reasoningLevel: { effort: 'persistent', description: 'Keep working on long-running tasks' },
+        instructions: 'Official persistent instructions',
+        turnBudget: { budget_seconds: 86400, refresh_interval_seconds: 43200 },
+      },
+    });
+  });
+
+  it('gates bundled Persistent fallback to >= 0.177.0 and 0.0.0 dev builds', async () => {
+    const { supportsBundledPersistent } = await import('../../src/codex/catalog.ts');
+    expect(supportsBundledPersistent('0.160.0')).toBe(false);
+    expect(supportsBundledPersistent('0.177.0')).toBe(true);
+    expect(supportsBundledPersistent('0.178.0')).toBe(true);
+    expect(supportsBundledPersistent('0.0.0')).toBe(true);
+  });
 });

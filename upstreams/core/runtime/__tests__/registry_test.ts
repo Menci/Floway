@@ -23,6 +23,7 @@ const EMPTY_OPTION_DEFAULTS: UpstreamOptionDefaults = {
   openaiResponsesImageGeneration: 'native',
   openaiResponsesNullUnresolvedFunctionCallNamespace: false,
   openaiResponsesStandaloneToolOutput: 'native',
+  openaiResponsesPersistentEffort: { preset: 'off' },
   openaiResponsesStore: 'preserve',
   openaiResponsesWebSearch: 'native',
   streamItemSerialization: 'auto',
@@ -46,18 +47,19 @@ describe('upstreamRegistry', () => {
     upstreamRegistry.replaceAllForTesting(snapshot);
   });
 
-  test('registers, looks up, lists, and rejects duplicate kinds', () => {
+  test('registers, looks up, lists, and rejects duplicate or malformed kinds', () => {
     const custom = stubRegistration('custom');
-    const azure = stubRegistration('azure');
+    const plugin = stubRegistration('acme-ai');
 
     upstreamRegistry.replaceAllForTesting([]);
     upstreamRegistry.register(custom);
-    upstreamRegistry.register(azure);
+    upstreamRegistry.register(plugin);
 
     expect(upstreamRegistry.get('custom')).toBe(custom);
-    expect(upstreamRegistry.get('azure')).toBe(azure);
-    expect(upstreamRegistry.list()).toEqual([custom, azure]);
+    expect(upstreamRegistry.get('acme-ai')).toBe(plugin);
+    expect(upstreamRegistry.list()).toEqual([custom, plugin]);
     expect(() => upstreamRegistry.register(stubRegistration('custom'))).toThrow(/already registered/i);
+    expect(() => upstreamRegistry.register(stubRegistration('Bad_Kind'))).toThrow(TypeError);
     expect(() => upstreamRegistry.get('vertex')).toThrow(/not registered/i);
   });
 

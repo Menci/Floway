@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-ARG NODE_VERSION=26.15.0
+ARG NODE_VERSION=26.15.1
 
 # The web bundle is platform-independent, so this stage starts from a native
 # Node image for BUILDPLATFORM rather than emulating the target architecture.
@@ -59,6 +59,15 @@ ENV PORT=8788
 ENV HOST=0.0.0.0
 ENV FLOWAY_DB_PATH=/data/floway.db
 ENV FLOWAY_FILES_DIR=/data/files
+# `pnpm run` installs first when node_modules looks out of date, and the
+# `--prod` install above leaves devDependency-only workspace packages (such as
+# `@floway-dev/json-shared`) without the modules directory that check expects,
+# so every container start would install again. The image never installs at
+# runtime.
+# https://github.com/pnpm/pnpm.io/blob/c5a55df1900e40db69d377efa85826c23915f2a7/docs/settings/build.md#L413-L424
+# https://github.com/pnpm/pnpm.io/blob/c5a55df1900e40db69d377efa85826c23915f2a7/docs/configuring.md#L62-L64
+# https://github.com/pnpm/pnpm/blob/cff245c75d3edaa1f49a7bf036d6289e9848f7c9/pnpm/crates/package-manager/src/optimistic_repeat_install/freshness.rs#L280-L290
+ENV pnpm_config_verify_deps_before_run=false
 
 RUN mkdir -p /data/files
 

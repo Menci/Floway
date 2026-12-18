@@ -2,8 +2,12 @@ import type { Context, Next } from 'hono';
 
 import { gatewayRuntimeBindingsFromContext } from '../bindings.ts';
 import { resolveClientSettings, type ResolvedClientSettings } from '@floway-dev/gateway-contracts';
-import type { ApiKey, Repo, User } from '@floway-dev/gateway-repo';
-import { getEnvOptional, timingSafeEqual } from '@floway-dev/platform';
+import { SEED_ADMIN_USER_ID, type ApiKey, type Repo, type User } from '@floway-dev/gateway-repo';
+import { getEnvOptional, getRuntimeKind, timingSafeEqual } from '@floway-dev/platform';
+
+const utf8 = new TextEncoder();
+
+export type AuthMethod = 'session' | 'admin-key' | 'api-key';
 
 // The slots auth middleware stamps on every authenticated request. All
 // optional because public / login routes carry none; handlers that require
@@ -14,6 +18,7 @@ export interface AuthVars {
   apiKey: ApiKey | undefined;
   user: User | undefined;
   sessionId: string | undefined;
+  authMethod: AuthMethod | undefined;
   clientSettings: ResolvedClientSettings | undefined;
 }
 
@@ -26,8 +31,8 @@ export type ApiKeyAuthFailureReason = 'invalid_api_key' | 'api_key_disabled';
 
 export type AuthFailureReason =
   | 'missing_credentials'
-  | 'invalid_session'
   | 'session_not_allowed'
+  | 'admin_key_not_allowed'
   | 'admin_key_login_only'
   | ApiKeyAuthFailureReason;
 
@@ -41,65 +46,70 @@ export type ResolvedApiKeyAuth =
   | { readonly ok: true; readonly apiKey: ApiKey; readonly user: User; readonly clientSettings: ResolvedClientSettings }
   | { readonly ok: false; readonly failure: AuthFailure & { readonly reason: ApiKeyAuthFailureReason } };
 
-const extractSessionToken = (c: AuthedContext, allowDumpQuerySession: boolean): string | undefined => {
+// True when this request is being served by a real deployment, false
+// under `wrangler dev` locally or a Node process without
+// NODE_ENV=production. The signal is split per runtime because neither
+// side has a portable answer:
+//
+// - Node: `NODE_ENV === 'production'` via the platform env binding — the
+//   operator's explicit declaration.
+//
+// - Cloudflare: presence of the `CF-Ray` request header. The edge always
+//   attaches CF-Ray on inbound Worker requests; workerd's local inbound
+//   (used by `wrangler dev`) never writes it, and miniflare does not
+//   synthesize it either.
+//   https://github.com/cloudflare/workerd/blob/7fa4a4bceedd2f83215a6fe584d478afbbefb0c0/src/workerd/io/io-thread-context.c%2B%2B#L28
+const isProductionRequest = (c: Context): boolean => {
+  if (getRuntimeKind() === 'node') return getEnvOptional('NODE_ENV', '') === 'production';
+  return c.req.header('cf-ray') !== undefined;
+};
+
+export const resolveAuthenticatedAdminKey = async (
+  c: Context,
+  repo: Pick<Repo, 'users'>,
+  presentedKey: string,
+): Promise<User | null> => {
+  const adminKey = getEnvOptional('ADMIN_KEY', '');
+  if (adminKey) {
+    if (!timingSafeEqual(utf8.encode(presentedKey), utf8.encode(adminKey))) return null;
+  } else if (isProductionRequest(c)) {
+    // Empty ADMIN_KEY grants zero-config passwordless admin auth on dev
+    // instances (no .dev.vars needed) but would leave a production deployment
+    // world-open.
+    return null;
+  }
+  const user = await repo.users.getById(SEED_ADMIN_USER_ID);
+  if (!user) throw new Error('ADMIN_KEY auth: seed admin (user 1) is missing');
+  return user;
+};
+
+const extractSessionToken = (c: AuthedContext): string | undefined => {
   // Browsers cannot attach custom headers to EventSource, so the dump SSE
   // stream — the only browser-driven SSE endpoint — accepts the session
   // token as a query string instead. Path/method are pinned to the single
   // endpoint that needs it to keep the URL-leak surface narrow.
-  const isDumpStreamGet = allowDumpQuerySession
-    && c.req.method === 'GET'
+  const isDumpStreamGet = c.req.method === 'GET'
     && /^\/api\/dump\/keys\/[^/]+\/stream$/.test(c.req.path);
   return c.req.header('x-floway-session')
     ?? (isDumpStreamGet ? c.req.query('session') : undefined);
 };
 
-export const authenticateRequest = async (
+const authenticateApiKey = async (
   c: AuthedContext,
-  options: { readonly allowSession: boolean },
+  missingMessage: string,
 ): Promise<AuthFailure | null> => {
-  const sessionToken = extractSessionToken(c, options.allowSession);
-  if (sessionToken) {
-    if (!options.allowSession) {
-      return {
-        status: 401,
-        reason: 'session_not_allowed',
-        message: 'Session tokens are only valid on dashboard routes; data-plane requests must use an API key.',
-      };
-    }
-    const { repo } = gatewayRuntimeBindingsFromContext(c);
-    const session = await repo.sessions.getByIdAndTouch(sessionToken);
-    if (!session) {
-      return { status: 401, reason: 'invalid_session', message: 'Invalid session' };
-    }
-    const user = await repo.users.getById(session.userId);
-    if (!user) {
-      await repo.sessions.deleteById(sessionToken);
-      return { status: 401, reason: 'invalid_session', message: 'Invalid session' };
-    }
-    c.set('user', user);
-    c.set('sessionId', sessionToken);
-    return null;
-  }
-
   const rawKey = extractApiKey(c);
   if (!rawKey) {
-    return {
-      status: 401,
-      reason: 'missing_credentials',
-      message: options.allowSession ? 'Unauthorized' : 'Missing API key.',
-    };
+    return { status: 401, reason: 'missing_credentials', message: missingMessage };
   }
 
   const adminKey = getEnvOptional('ADMIN_KEY', '');
-  if (adminKey) {
-    const utf8 = new TextEncoder();
-    if (timingSafeEqual(utf8.encode(rawKey), utf8.encode(adminKey))) {
-      return {
-        status: 401,
-        reason: 'admin_key_login_only',
-        message: 'ADMIN_KEY is only valid via POST /auth/login (leave username blank).',
-      };
-    }
+  if (adminKey && timingSafeEqual(utf8.encode(rawKey), utf8.encode(adminKey))) {
+    return {
+      status: 401,
+      reason: 'admin_key_login_only',
+      message: 'ADMIN_KEY is only valid via the x-floway-admin-key header on control-plane routes or POST /auth/login (leave username blank).',
+    };
   }
 
   const resolved = await resolveAuthenticatedApiKey(gatewayRuntimeBindingsFromContext(c).repo, rawKey);
@@ -107,11 +117,58 @@ export const authenticateRequest = async (
   c.set('apiKey', resolved.apiKey);
   c.set('user', resolved.user);
   c.set('clientSettings', resolved.clientSettings);
+  c.set('authMethod', 'api-key');
   return null;
 };
 
+export const authenticateDataPlaneRequest = async (c: AuthedContext): Promise<AuthFailure | null> => {
+  if (c.req.header('x-floway-session')) {
+    return {
+      status: 401,
+      reason: 'session_not_allowed',
+      message: 'Session tokens are only valid on dashboard routes; data-plane requests must use an API key.',
+    };
+  }
+  if (c.req.header('x-floway-admin-key') !== undefined) {
+    return {
+      status: 401,
+      reason: 'admin_key_not_allowed',
+      message: 'x-floway-admin-key is only valid on control-plane routes; data-plane requests must use an API key.',
+    };
+  }
+  return await authenticateApiKey(c, 'Missing API key.');
+};
+
 export const controlPlaneAuthMiddleware = async (c: AuthedContext, next: Next) => {
-  const failure = await authenticateRequest(c, { allowSession: true });
+  const sessionToken = extractSessionToken(c);
+  if (sessionToken) {
+    const { repo } = gatewayRuntimeBindingsFromContext(c);
+    const session = await repo.sessions.getByIdAndTouch(sessionToken);
+    if (!session) return c.json({ error: 'Invalid session' }, 401);
+    const user = await repo.users.getById(session.userId);
+    if (!user) {
+      await repo.sessions.deleteById(sessionToken);
+      return c.json({ error: 'Invalid session' }, 401);
+    }
+    c.set('user', user);
+    c.set('sessionId', sessionToken);
+    c.set('authMethod', 'session');
+    await next();
+    return;
+  }
+
+  const adminKeyHeader = c.req.header('x-floway-admin-key');
+  if (adminKeyHeader !== undefined) {
+    const { repo } = gatewayRuntimeBindingsFromContext(c);
+    const user = await resolveAuthenticatedAdminKey(c, repo, adminKeyHeader);
+    if (!user) return c.json({ error: 'Invalid admin key' }, 401);
+    c.set('user', user);
+    c.set('authMethod', 'admin-key');
+    await next();
+    return;
+  }
+
+  const failure = await authenticateApiKey(c, 'Unauthorized');
   if (failure !== null) return c.json({ error: failure.message }, failure.status);
   await next();
 };
@@ -189,14 +246,20 @@ export const userFromContext = (c: AuthedContext): User => {
 
 export const sessionIdFromContext = (c: AuthedContext): string | undefined => c.get('sessionId');
 
+export const authMethodFromContext = (c: AuthedContext): AuthMethod => {
+  const authMethod = c.get('authMethod');
+  if (!authMethod) throw new Error('authMethodFromContext: no authentication method on this request');
+  return authMethod;
+};
+
 export const clientSettingsFromContext = (c: AuthedContext): ResolvedClientSettings => {
   const clientSettings = c.get('clientSettings');
   if (!clientSettings) throw new Error('clientSettingsFromContext: no client settings on this request; this route must be reached via API-key auth');
   return clientSettings;
 };
 
-// A key can only narrow the subject's Model.Use grants. Sessions carry no key
-// restriction, so null means the access-control resolver may consider every
-// upstream before applying the user's grants.
+// A key can only narrow the subject's Model.Use grants. Session and admin-key
+// requests carry no key restriction, so null means the access-control resolver
+// may consider every upstream before applying the user's grants.
 export const effectiveUpstreamIdsFromContext = (c: AuthedContext): readonly string[] | null =>
   c.get('apiKey')?.upstreamIds ?? null;

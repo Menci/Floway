@@ -357,6 +357,16 @@ const zhHansCN = {
                 'force-false': '强制无状态',
               },
             },
+            openaiResponsesPersistentEffort: {
+              label: 'Codex Persistent 模式映射',
+              description: '为非原生模型暴露 Codex 的 `persistent` 档位，并指定映射后的思考强度',
+              details: 'Codex 在 Persistent 模式下会通过 OpenAI Responses 发送 `reasoning.effort: "disabled"`。原生支持 Persistent 的模型始终直接透传，不受本选项影响。\n对于非原生模型，选择 **关闭** 时不会在 Codex 目录中暴露 Persistent 且不改写请求；选择 **原生** 时会暴露 Persistent，并将 `"disabled"` 映射为模型的默认思考强度（未声明默认强度时则省略该字段）；选择 **最高思考强度** 时会映射为模型声明的最高真实思考强度；选择或输入具体 effort 时会将 `"disabled"` 改写为对应强度后转发（支持 Responses、Chat Completions、Anthropic Messages 和 Gemini）。',
+              values: {
+                off: '关闭',
+                default: '原生',
+                highest: '最高思考强度',
+              },
+            },
             anthropicMessagesWebSearch: {
               label: '网页搜索',
               description: '由上游原生执行网页搜索工具，或交由 Floway 搜索后端执行',

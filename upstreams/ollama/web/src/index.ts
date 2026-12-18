@@ -37,6 +37,7 @@ const OLLAMA_METRIC_LABEL_KEYS = [
 
 export const ollamaWebRegistration = defineUpstreamWebRegistration<OllamaRecord>()({
   kind: 'ollama',
+  catalogMode: 'hybrid',
   defaultName: 'Ollama',
   displayName: 'Ollama',
   icon: { kind: 'svg', url: ollamaIconUrl, maskSize: '86% 86%' },

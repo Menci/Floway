@@ -1,4 +1,3 @@
-import { ok, type Result } from '@floway-dev/pipeline';
 import type { OpenAIResponsesOutputItemEx, OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 
 // Codex can close messages and native compaction items but omit them from its
@@ -9,18 +8,14 @@ import type { OpenAIResponsesOutputItemEx, OpenAIResponsesStreamEventEx } from '
 // precedence when they disagree.
 // https://github.com/openai/codex/blob/0a2eb4696c/codex-rs/codex-api/src/sse/responses.rs#L357-L362
 // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/public/openapi/openapi.json#L2864-L2889
-export const restoreChatGPTResponsesOutput = async function* <E>(
-  items: AsyncIterable<Result<OpenAIResponsesStreamEventEx, E>>,
-): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, E>> {
+export const createChatGPTResponsesOutputRestorer = (): ((
+  event: OpenAIResponsesStreamEventEx,
+) => OpenAIResponsesStreamEventEx) => {
   const closedItems = new Map<number, OpenAIResponsesOutputItemEx>();
   const itemIndices = new Map<string, number>();
   const indexedIds = new Map<number, string>();
-  for await (const item of items) {
-    if (!item.ok) {
-      yield item;
-      return;
-    }
-    const event = item.value;
+
+  return event => {
     if (event.type === 'response.output_item.added' || event.type === 'response.output_item.done') {
       if (event.item.id != null) {
         const previousIndex = itemIndices.get(event.item.id);
@@ -59,10 +54,9 @@ export const restoreChatGPTResponsesOutput = async function* <E>(
           if (outputIndex !== index) throw new TypeError(`ChatGPT terminal output is missing output_index ${index}`);
           return restored;
         });
-        yield ok({ ...event, response: { ...event.response, output } });
-        continue;
+        return { ...event, response: { ...event.response, output } };
       }
     }
-    yield item;
-  }
+    return event;
+  };
 };

@@ -33,7 +33,6 @@ import {
   type MetricsBucketGranularity,
   tokenUsageUnattributedUserId,
 } from '@floway-dev/gateway-contracts';
-import { ALL_UPSTREAM_KINDS } from '@floway-dev/upstream';
 import {
   chatSchema,
   disabledPublicModelIdsSchema,
@@ -44,7 +43,7 @@ import {
   upstreamHueSchema,
   upstreamModelSchema,
 } from '@floway-dev/upstream-control-plane';
-import { MODEL_KINDS, QUOTA_DISPLAYS } from '@floway-dev/upstream-shared';
+import { MODEL_KINDS, QUOTA_DISPLAYS, UPSTREAM_KIND_PATTERN } from '@floway-dev/upstream-shared';
 
 // --- auth ---
 
@@ -224,7 +223,7 @@ export const updateKeyBody = z.object({
 // without this field the schema would silently strip it and the API would
 // look like it had accepted the change.
 export const updateUpstreamBody = z.object({
-  kind: z.enum(ALL_UPSTREAM_KINDS).exactOptional(),
+  kind: z.string().regex(UPSTREAM_KIND_PATTERN, 'Invalid upstream kind').exactOptional(),
   name: z.string().min(1).exactOptional(),
   enabled: z.boolean().exactOptional(),
   usage_refresh_interval_minutes: z.number().int().nonnegative().exactOptional(),

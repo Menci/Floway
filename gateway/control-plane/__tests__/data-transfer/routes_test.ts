@@ -571,6 +571,18 @@ test('import rejects invalid records before clearing existing data', async () =>
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
     siteSettings: { siteName: null },
   });
+  const unregisteredKind = await doImport(app, 'replace', {
+    ...EMPTY_ACCESS_TRANSFER,
+    users: [SEED_ADMIN],
+    apiKeys: [],
+    upstreams: [{ ...upstreamRecordToFullJson(CUSTOM_UPSTREAM), kind: 'vertex' }],
+    usage: [],
+    searchUsage: [],
+    upstreamMetrics: [],
+    performanceIncluded: false,
+    searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
+    siteSettings: { siteName: null },
+  });
   const badOptions = await doImport(app, 'replace', {
     ...EMPTY_ACCESS_TRANSFER,
     users: [SEED_ADMIN],
@@ -614,6 +626,7 @@ test('import rejects invalid records before clearing existing data', async () =>
   expect(badUsage.body.error).toContain('usage');
   assertEquals(badUpstream.status, 400);
   expect(badUpstream.body.error).toContain('upstreams');
+  assertEquals(unregisteredKind.status, 400);
   assertEquals(badOptions.status, 400);
   expect(badOptions.body.error).toContain('option_overrides');
   assertEquals(legacyFlags.status, 400);

@@ -232,4 +232,148 @@ describe('synthesizeCatalogEntry', () => {
       expect(entry.multi_agent_reasoning_effort).toBe('xhigh');
     });
   });
+
+  describe('persistent mode mapping', () => {
+    const persistentCapabilities: CodexCatalogCapabilities = {
+      ...ultraCapabilities,
+      clientVersion: '0.177.3',
+      persistentProfile: {
+        reasoningLevel: { effort: 'persistent', description: 'Keep working on long-running tasks' },
+        instructions: 'Official persistent instructions',
+        turnBudget: { budget_seconds: 86400, refresh_interval_seconds: 43200 },
+      },
+    };
+
+    test('withholds persistent for non-native models when option is off and exposes profile when mapped', () => {
+      const model: InternalModel = {
+        ...base,
+        chat: { reasoning: { effort: { supported: ['low', 'high', 'max'], default: 'high' } } },
+      };
+      const off = synthesizeCatalogEntry(model, undefined, persistentCapabilities, undefined, [
+        { endpoints: { openaiChatCompletions: {} }, chat: model.chat, persistentEffort: { preset: 'off' } },
+      ]);
+      expect(off.supported_reasoning_levels?.some(level => level.effort === 'persistent')).toBe(false);
+      expect(off.model_messages?.persistent_instructions).toBeUndefined();
+
+      const mapped = synthesizeCatalogEntry(model, undefined, persistentCapabilities, undefined, [
+        { endpoints: { openaiChatCompletions: {} }, chat: model.chat, persistentEffort: { preset: 'highest' } },
+      ]);
+      expect(mapped.supported_reasoning_levels).toEqual([
+        { effort: 'low', description: '' },
+        { effort: 'high', description: '' },
+        { effort: 'max', description: '' },
+        ultraCapabilities.ultraReasoningLevel,
+        persistentCapabilities.persistentProfile!.reasoningLevel,
+      ]);
+      expect(mapped.multi_agent_reasoning_effort).toBe('max');
+      expect(mapped.model_messages?.persistent_instructions).toBe('Official persistent instructions');
+      expect(mapped.model_messages?.persistent_turn_budget).toEqual({ budget_seconds: 86400, refresh_interval_seconds: 43200 });
+      expect(mapped.experimental_supported_tools).toEqual([
+        'clock',
+        'send_message_to_user_async',
+        'request_user_input_async',
+      ]);
+    });
+
+    test('replaces stale persistent fields on matched entries that do not natively advertise persistent', () => {
+      const matchedWithNull = synthesizeCatalogEntry(
+        { ...base, chat: { reasoning: { effort: { supported: ['high'], default: 'high' } } } },
+        {
+          ...bundledBase,
+          model_messages: { instructions_template: 'MATCHED', persistent_instructions: null },
+          experimental_supported_tools: ['clock'],
+        },
+        persistentCapabilities,
+        undefined,
+        [{ endpoints: { openaiResponses: {} }, persistentEffort: { preset: 'default' } }],
+      );
+      expect(matchedWithNull.model_messages?.persistent_instructions).toBe('Official persistent instructions');
+      expect(matchedWithNull.model_messages?.persistent_turn_budget).toEqual({ budget_seconds: 86400, refresh_interval_seconds: 43200 });
+      expect(matchedWithNull.experimental_supported_tools).toEqual([
+        'clock',
+        'send_message_to_user_async',
+        'request_user_input_async',
+      ]);
+
+      const matchedWithStaleLegacy = synthesizeCatalogEntry(
+        { ...base, chat: { reasoning: { effort: { supported: ['high'], default: 'high' } } } },
+        {
+          ...bundledBase,
+          model_messages: { instructions_template: 'MATCHED', persistent_instructions: 'LEGACY 2027 DEADLINE' },
+          experimental_supported_tools: ['send_user_message_async', 'clock'],
+        },
+        persistentCapabilities,
+        undefined,
+        [{ endpoints: { openaiResponses: {} }, persistentEffort: { value: 'high' } }],
+      );
+      expect(matchedWithStaleLegacy.model_messages?.persistent_instructions).toBe('Official persistent instructions');
+      expect(matchedWithStaleLegacy.model_messages?.persistent_turn_budget).toEqual({ budget_seconds: 86400, refresh_interval_seconds: 43200 });
+      expect(matchedWithStaleLegacy.experimental_supported_tools).toEqual([
+        'send_user_message_async',
+        'clock',
+        'send_message_to_user_async',
+        'request_user_input_async',
+      ]);
+    });
+
+    test('keeps native ChatGPT persistent models unaffected by option value and requires every route to support persistent', () => {
+      const nativeModel: InternalModel = {
+        ...base,
+        endpoints: { openaiResponses: {} },
+        chat: { reasoning: { effort: { supported: ['low', 'max'], default: 'low' } } },
+      };
+      const nativeBase: CatalogModel = {
+        ...bundledBase,
+        supported_reasoning_levels: [
+          { effort: 'low', description: 'Low' },
+          { effort: 'persistent', description: 'Native persistent' },
+        ],
+        model_messages: { instructions_template: 'NATIVE', persistent_instructions: 'NATIVE PERSISTENT' },
+        experimental_supported_tools: ['clock'],
+      };
+
+      const nativeWithOff = synthesizeCatalogEntry(nativeModel, nativeBase, persistentCapabilities, undefined, [
+        { endpoints: { openaiResponses: {} }, chat: nativeModel.chat, supportsDisabledReasoning: true, persistentEffort: { preset: 'off' } },
+      ]);
+      expect(nativeWithOff.supported_reasoning_levels?.some(level => level.effort === 'persistent')).toBe(true);
+      expect(nativeWithOff.model_messages?.persistent_instructions).toBe('NATIVE PERSISTENT');
+
+      const mixedNativeAndOff = synthesizeCatalogEntry(nativeModel, nativeBase, persistentCapabilities, undefined, [
+        { endpoints: { openaiResponses: {} }, chat: nativeModel.chat, supportsDisabledReasoning: true, persistentEffort: { preset: 'off' } },
+        { endpoints: { openaiChatCompletions: {} }, chat: nativeModel.chat, persistentEffort: { preset: 'off' } },
+      ]);
+      expect(mixedNativeAndOff.supported_reasoning_levels?.some(level => level.effort === 'persistent')).toBe(false);
+
+      const mixedNativeAndShimmed = synthesizeCatalogEntry(nativeModel, nativeBase, persistentCapabilities, undefined, [
+        { endpoints: { openaiResponses: {} }, chat: nativeModel.chat, supportsDisabledReasoning: true, persistentEffort: { preset: 'off' } },
+        { endpoints: { openaiChatCompletions: {} }, chat: nativeModel.chat, persistentEffort: { value: 'high' } },
+      ]);
+      expect(mixedNativeAndShimmed.supported_reasoning_levels?.some(level => level.effort === 'persistent')).toBe(true);
+
+      const literalOffEffort = synthesizeCatalogEntry(nativeModel, undefined, persistentCapabilities, undefined, [
+        { endpoints: { openaiChatCompletions: {} }, chat: nativeModel.chat, persistentEffort: { value: 'off' } },
+      ]);
+      expect(literalOffEffort.supported_reasoning_levels?.some(level => level.effort === 'persistent')).toBe(true);
+
+      const devBuild = synthesizeCatalogEntry(nativeModel, undefined, { clientVersion: '0.0.0' }, undefined, [
+        { endpoints: { openaiChatCompletions: {} }, chat: nativeModel.chat, persistentEffort: { preset: 'highest' } },
+      ]);
+      expect(devBuild.supported_reasoning_levels?.some(level => level.effort === 'persistent')).toBe(true);
+      expect(devBuild.model_messages?.persistent_instructions).toBeTruthy();
+
+      const incompatibleNative = synthesizeCatalogEntry(
+        nativeModel,
+        { ...nativeBase, minimal_client_version: '0.178.0' },
+        persistentCapabilities,
+        undefined,
+        [{ endpoints: { openaiResponses: {} }, chat: nativeModel.chat, supportsDisabledReasoning: true, persistentEffort: { preset: 'off' } }],
+      );
+      expect(incompatibleNative.supported_reasoning_levels?.some(level => level.effort === 'persistent')).toBe(false);
+
+      const prePersistentClient = synthesizeCatalogEntry(nativeModel, undefined, { clientVersion: '0.160.0' }, undefined, [
+        { endpoints: { openaiChatCompletions: {} }, chat: nativeModel.chat, persistentEffort: { preset: 'highest' } },
+      ]);
+      expect(prePersistentClient.supported_reasoning_levels?.some(level => level.effort === 'persistent')).toBe(false);
+    });
+  });
 });

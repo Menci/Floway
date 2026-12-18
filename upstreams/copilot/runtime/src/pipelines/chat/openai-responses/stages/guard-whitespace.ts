@@ -1,9 +1,8 @@
 import { checkWhitespaceOverflow } from '../../common/lib/whitespace-overflow.ts';
 import {
-  createStream,
   defineStep,
-  ok,
   required,
+  transformStream,
 } from '@floway-dev/pipeline';
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 import {
@@ -40,33 +39,22 @@ export const copilotOpenAIResponsesGuardWhitespaceStage = defineStep({
     if (req.action !== 'generate' || !res.response.ok) return res;
 
     const { head, body } = res.response.value;
-    const guarded = createStream(scope, producer => (async function* () {
-      const reader = producer.open(body);
-      const whitespaceByOutputIndex = new Map<number, number>();
-      try {
-        for await (const item of reader) {
-          if (!item.ok) {
-            yield item;
-            return;
-          }
-          const event = item.value;
-          if (event.type === 'response.function_call_arguments.delta') {
-            const current = whitespaceByOutputIndex.get(event.output_index) ?? 0;
-            const { count, exceeded } = checkWhitespaceOverflow(event.delta, current);
-            whitespaceByOutputIndex.set(event.output_index, count);
-            if (exceeded) {
-              producer.log.warn('Copilot: infinite whitespace detected in OpenAI Responses function call arguments, aborting stream');
-              yield ok(whitespaceAbortErrorEvent());
-              reader.discard();
-              return;
-            }
-          }
-          yield item;
+    const log = scope.log;
+    const whitespaceByOutputIndex = new Map<number, number>();
+    const guarded = transformStream(scope, body, (event, ctrl) => {
+      if (event.type === 'response.function_call_arguments.delta') {
+        const current = whitespaceByOutputIndex.get(event.output_index) ?? 0;
+        const { count, exceeded } = checkWhitespaceOverflow(event.delta, current);
+        whitespaceByOutputIndex.set(event.output_index, count);
+        if (exceeded) {
+          log.warn('Copilot: infinite whitespace detected in OpenAI Responses function call arguments, aborting stream');
+          ctrl.emit(whitespaceAbortErrorEvent());
+          ctrl.end();
+          return;
         }
-      } finally {
-        reader.discard();
       }
-    })(), { moveResources: [body] });
+      ctrl.emit(event);
+    });
 
     return {
       ...res,

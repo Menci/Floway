@@ -143,6 +143,7 @@ export function ModelDetail({
       {section === 'options' ? <UpstreamOptionsEditor
         defaults={record.option_defaults}
         inherited={upstreamOptions}
+        modelEfforts={row.config.chat?.reasoning?.effort?.supported}
         readOnly={fieldsReadOnly}
         value={row.config.optionOverrides ?? {}}
         onChange={optionOverrides => patch({ optionOverrides: Object.keys(optionOverrides).length === 0 ? undefined : optionOverrides })}

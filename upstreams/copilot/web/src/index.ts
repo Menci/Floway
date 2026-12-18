@@ -23,6 +23,7 @@ const COPILOT_METRIC_LABEL_KEYS = [
 
 export const copilotWebRegistration = defineUpstreamWebRegistration<CopilotRecord>()({
   kind: 'copilot',
+  catalogMode: 'remote',
   defaultName: 'GitHub Copilot',
   displayName: 'Copilot',
   icon: { kind: 'svg', url: githubCopilotIconUrl, maskSize: '100% 100%' },
