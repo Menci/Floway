@@ -65,6 +65,36 @@ export const workerdConfig = (root: string): unknown => ({
   main: join(root, 'platforms', 'cloudflare', 'entry.ts'),
   compatibility_date: '2025-01-01',
   compatibility_flags: ['nodejs_compat', 'enable_ctx_exports'],
+  // Match `wrangler.example.jsonc` so local workerd demos expose `env.ASSETS`
+  // (including `/api/plugins/sdk/*`) with the same Worker-first routing as production.
+  assets: {
+    directory: join(root, 'web', 'app', 'dist', 'client'),
+    binding: 'ASSETS',
+    html_handling: 'auto-trailing-slash',
+    not_found_handling: 'single-page-application',
+    run_worker_first: [
+      '/api/*',
+      '/auth',
+      '/auth/*',
+      '/favicon.ico',
+      '/v1/*',
+      '/v2/*',
+      '/v1beta/*',
+      '/jina/*',
+      '/voyage/*',
+      '/alpha/search',
+      '/completions',
+      '/chat/*',
+      '/responses',
+      '/responses/*',
+      '/messages',
+      '/messages/*',
+      '/embeddings',
+      '/images/*',
+      '/models',
+      '/azure-api.codex/*',
+    ],
+  },
   d1_databases: [{ binding: 'DB', database_name: 'floway-local-demo', database_id: 'floway-local-demo', migrations_dir: join(root, 'gateway', 'repo', 'migrations') }],
   r2_buckets: [{ binding: 'FILES', bucket_name: 'floway-local-demo' }],
   images: { binding: 'IMAGES' },
@@ -133,6 +163,7 @@ const start = async (command: Extract<Command, { name: 'up' }>): Promise<string>
     WRANGLER_LOG_PATH: join(STATE_DIR, 'wrangler.log'),
   };
   if (command.runtime === 'workerd') {
+    await mkdir(join(ROOT, 'web', 'app', 'dist', 'client'), { recursive: true });
     await writeFile(WORKERD_CONFIG, `${JSON.stringify(workerdConfig(ROOT), null, 2)}\n`, { mode: 0o600 });
     await writeFile(WORKERD_VARS, `ADMIN_KEY=${adminKeyForRuntime('workerd')}\n`, { mode: 0o600 });
     const migrationLog = openSync(join(STATE_DIR, 'migrations.log'), 'w', 0o600);

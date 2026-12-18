@@ -6,13 +6,11 @@ import {
 import { useMemo, useState } from 'react';
 
 import { useTranslation } from '../../i18n/translation';
-import {
-  buildPluginSdkAgentPrompt,
-  downloadPluginSdkTarball,
-} from './sdk';
+import { downloadPluginSdkTarball } from './archive-io';
 import type { PluginSdkMeta } from '@floway-dev/gateway-plugins-shared';
 import {
   copyOutcomeIcon,
+  OutcomeMessageBar,
   SETTINGS_SECTION_HEADER_CLASS,
   SectionHeader,
   SettingsCard,
@@ -53,11 +51,19 @@ const useStyles = makeStyles({
 
 const PROMPT_COPY_KEY = 'plugin-sdk-agent-prompt';
 
+const buildPluginSdkAgentPrompt = (origin: string): string => {
+  const baseUrl = origin.replace(/\/+$/, '');
+  const skillUrl = `${baseUrl}/api/plugins/sdk/skill.md`;
+  return `Fetch the skill ${skillUrl} and follow its instructions to build a Floway plugin for ${baseUrl}.`;
+};
+
 export function PluginDevelopmentSection({
   onError,
+  sdkError,
   sdkMeta,
 }: {
   onError: (message: string | null) => void;
+  sdkError: string | null;
   sdkMeta: PluginSdkMeta | null;
 }) {
   const { t } = useTranslation();
@@ -101,6 +107,10 @@ export function PluginDevelopmentSection({
       <div className={SETTINGS_SECTION_HEADER_CLASS}>
         <SectionHeader level={4} title={t('plugins.development.title')} />
       </div>
+
+      {sdkError && (
+        <OutcomeMessageBar onDismiss={() => onError(null)}>{sdkError}</OutcomeMessageBar>
+      )}
 
       {sdkMeta === null ? (
         <SettingsCard

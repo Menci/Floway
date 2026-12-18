@@ -1,5 +1,9 @@
 import { api } from '../../api/client';
-import { PLUGIN_ARCHIVE_EXTENSION, type PluginRuntimeReport } from '@floway-dev/gateway-plugins-shared';
+import {
+  PLUGIN_ARCHIVE_EXTENSION,
+  type PluginRuntimeReport,
+  type PluginSdkMeta,
+} from '@floway-dev/gateway-plugins-shared';
 import { errorMessage, errorMessageFromPayload } from '@floway-dev/web-lib';
 
 const filenameFromContentDisposition = (header: string | null, fallback: string): string => {
@@ -59,4 +63,10 @@ export const downloadPluginArchive = (plugin: PluginRuntimeReport): Promise<stri
   downloadBlobResponse(
     () => api.api.plugins[':id'].archive.$get({ param: { id: plugin.id } }),
     `${plugin.id}-${plugin.version}${PLUGIN_ARCHIVE_EXTENSION}`,
+  );
+
+export const downloadPluginSdkTarball = (sdkMeta: PluginSdkMeta): Promise<string | null> =>
+  downloadBlobResponse(
+    () => api.api.plugins.sdk.tarballs[':filename'].$get({ param: { filename: sdkMeta.filename } }),
+    sdkMeta.filename,
   );

@@ -58,6 +58,7 @@ const renderPluginsApp = (
     plugins: readonly PluginRuntimeReport[] | null;
     sdkMeta?: PluginSdkMeta | null;
     error: string | null;
+    sdkError?: string | null;
   },
   initialPath = '/dashboard/admin/plugins',
 ) => {
@@ -65,7 +66,7 @@ const renderPluginsApp = (
     plugins: snapshot.plugins ? [...snapshot.plugins] : null,
     sdkMeta: snapshot.sdkMeta ?? null,
     error: snapshot.error,
-    sdkError: null,
+    sdkError: snapshot.sdkError ?? null,
   });
 
   return renderInApp(
@@ -523,5 +524,36 @@ describe('DashboardAdminPlugins', () => {
     expect(screen.getByText(i18n.t('plugins.development.title'))).toBeTruthy();
     expect(screen.getByText('pnpm run build:plugin-sdk', { selector: 'code' })).toBeTruthy();
     expect(screen.getByText('@floway-dev/plugin-sdk', { selector: 'code' })).toBeTruthy();
+  });
+
+  it('scopes SDK metadata and download errors to the Development section without polluting PluginDetailPage', async () => {
+    const sdkMeta = makeSdkMeta();
+    const plugin = makeReport({ id: 'acme-plugin', name: 'Acme Provider' });
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const path = new URL(String(input), 'http://localhost').pathname;
+      if (path === `/api/plugins/sdk/tarballs/${sdkMeta.filename}`) {
+        return Response.json({ error: 'SDK archive corrupted' }, { status: 500 });
+      }
+      throw new Error(`Unexpected request: ${path}`);
+    }));
+
+    renderPluginsApp({ plugins: [plugin], sdkMeta, error: null, sdkError: 'SDK metadata unavailable' });
+    expect(screen.getByText('SDK metadata unavailable')).toBeTruthy();
+
+    // Failing tarball download replaces sdkError inside Development without touching pageError.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: i18n.t('plugins.development.sdkTitle') }));
+    });
+    await waitFor(() => expect(screen.getByText('SDK archive corrupted')).toBeTruthy());
+    expect(usePluginsDataStore.getState().error).toBeNull();
+    expect(usePluginsDataStore.getState().sdkError).toBe('SDK archive corrupted');
+
+    cleanup();
+    renderPluginsApp(
+      { plugins: [plugin], sdkMeta, error: null, sdkError: 'SDK archive corrupted' },
+      '/dashboard/admin/plugins/acme-plugin',
+    );
+    expect(screen.queryByText('SDK archive corrupted')).toBeNull();
   });
 });

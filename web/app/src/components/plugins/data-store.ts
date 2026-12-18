@@ -36,6 +36,7 @@ const emptyPickerState: PluginPickerState = {
 interface PluginsDataStore extends PluginsSectionData, PluginPickerState {
   setSnapshot: (snapshot: PluginsSectionData) => void;
   setError: (error: string | null) => void;
+  setSdkError: (sdkError: string | null) => void;
   upsertPluginLocal: (plugin: PluginRuntimeReport) => void;
   patchPluginLocal: (id: string, patch: Partial<PluginRuntimeReport>) => void;
   removePluginLocal: (id: string) => void;
@@ -56,6 +57,7 @@ export const usePluginsDataStore = create<PluginsDataStore>(set => ({
     plugins: snapshot.plugins ? sortPluginsByName(snapshot.plugins) : null,
   }),
   setError: error => set({ error }),
+  setSdkError: sdkError => set({ sdkError }),
   upsertPluginLocal: plugin => set(state => {
     if (state.plugins === null) return state;
     const exists = state.plugins.some(item => item.id === plugin.id);

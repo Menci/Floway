@@ -8,7 +8,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "start": "pnpm --filter @floway-dev/web run build && pnpm run start:built",
+    "start": "pnpm --filter @floway-dev/web run build && pnpm --filter @floway-dev/plugin-sdk run pack-sdk && pnpm run start:built",
     "start:built": "tsx entry.ts"
   },
   "dependencies": {

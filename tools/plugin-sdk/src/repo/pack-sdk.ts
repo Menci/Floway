@@ -2,12 +2,14 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   existsSync,
+  globSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { createRequire, isBuiltin } from 'node:module';
@@ -18,7 +20,6 @@ import { fileURLToPath } from 'node:url';
 import { parseSync } from 'oxc-parser';
 import { build as viteBuild, type Plugin } from 'vite';
 
-import { discoverWorkspacePackageDirs } from '../../../repo/src/workspace.ts';
 import { generateHostCompatTable } from './host-compat-gen.ts';
 import { createDeterministicTgz, type TarEntry } from './tar.ts';
 import {
@@ -50,9 +51,51 @@ interface WorkspacePackageInfo {
   readonly exports: Readonly<Record<string, unknown>>;
 }
 
+// Read `packages:` directly from `pnpm-workspace.yaml` so `pack-sdk` stays
+// self-contained inside `tools/plugin-sdk` (no cross-tool dependency on
+// `tools/repo` or `yaml`) and tolerates pruned Docker stages where `platforms/*`
+// is intentionally omitted.
+const readWorkspacePatterns = (repoRoot: string): readonly string[] => {
+  const raw = readFileSync(join(repoRoot, 'pnpm-workspace.yaml'), 'utf8');
+  const patterns: string[] = [];
+  let inPackages = false;
+  for (const rawLine of raw.split(/\r?\n/)) {
+    const line = rawLine.replace(/#.*$/, '');
+    if (line.trim().length === 0) continue;
+    if (!inPackages) {
+      if (/^packages\s*:\s*$/.test(line)) inPackages = true;
+      continue;
+    }
+    if (!/^\s/.test(line)) break;
+    const match = /^\s*-\s*(['"]?)([^'"]+)\1\s*$/.exec(line);
+    if (!match) {
+      throw new Error(`Unsupported packages entry in pnpm-workspace.yaml: ${rawLine}`);
+    }
+    const normalized = match[2]!.trim().replace(/\/+$/, '');
+    if (normalized.length === 0 || normalized.startsWith('!')) {
+      throw new Error(`Unsupported workspace package pattern in pnpm-workspace.yaml: ${normalized}`);
+    }
+    patterns.push(normalized);
+  }
+  if (patterns.length === 0) {
+    throw new Error('pnpm-workspace.yaml declares no workspace package patterns.');
+  }
+  return patterns;
+};
+
 const scanWorkspacePackages = (repoRoot: string): readonly WorkspacePackageInfo[] => {
+  const foundDirs = new Set<string>();
+  for (const pattern of readWorkspacePatterns(repoRoot)) {
+    for (const match of globSync(pattern, { cwd: repoRoot })) {
+      const rel = toPosix(match).replace(/\/+$/, '');
+      const abs = join(repoRoot, rel);
+      if (existsSync(join(abs, 'package.json')) && statSync(abs).isDirectory()) {
+        foundDirs.add(rel);
+      }
+    }
+  }
   const results: WorkspacePackageInfo[] = [];
-  for (const relDir of discoverWorkspacePackageDirs(repoRoot)) {
+  for (const relDir of [...foundDirs].sort(compareCodeUnits)) {
     const dir = join(repoRoot, relDir);
     const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as {
       readonly name?: string;

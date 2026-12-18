@@ -582,7 +582,7 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     expect(await finalUninstall.json()).toEqual({ ok: true });
   });
 
-  test('serves /api/plugins/sdk/* publicly without credentials and validates filenames', async () => {
+  test('serves /api/plugins/sdk/* publicly without credentials, supports ETag 304 revalidation, and validates filenames', async () => {
     const sampleFilename = 'floway-plugin-sdk-1234abcd-deadbeef.tgz';
     const sampleMeta = {
       version: '0.0.0-1234abcd',
@@ -594,7 +594,9 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
       sizeBytes: 4,
     };
     const sampleSkill = '# Floway Plugin Skill\n';
-    const sampleTarball = new Uint8Array([0x1f, 0x8b, 0x08, 0x00]);
+    // Exercise non-zero byteOffset subarray views (matching Node's pooled Buffer slabs).
+    const pooled = new Uint8Array([0xff, 0xee, 0x1f, 0x8b, 0x08, 0x00, 0xdd]);
+    const sampleTarball = pooled.subarray(2, 6);
 
     await setupAppTest({ upstream: null });
     expect((await requestApp('/api/plugins/sdk/meta.json', {})).status).toBe(404);
@@ -617,19 +619,53 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     expect(metaRes.status).toBe(200);
     expect(metaRes.headers.get('cache-control')).toBe('no-cache');
     expect(metaRes.headers.get('x-content-type-options')).toBe('nosniff');
+    const metaEtag = metaRes.headers.get('etag');
+    expect(metaEtag).toMatch(/^"[0-9a-f]{64}"$/);
     expect(await metaRes.json()).toEqual(sampleMeta);
+
+    const meta304 = await requestApp('/api/plugins/sdk/meta.json', {
+      headers: { 'if-none-match': metaEtag! },
+    });
+    expect(meta304.status).toBe(304);
+    expect(meta304.headers.get('etag')).toBe(metaEtag);
+    expect(meta304.headers.get('cache-control')).toBe('no-cache');
+    expect(await meta304.text()).toBe('');
+
+    const metaWeak304 = await requestApp('/api/plugins/sdk/meta.json', {
+      headers: { 'if-none-match': `"other", W/${metaEtag!}` },
+    });
+    expect(metaWeak304.status).toBe(304);
+
+    const metaMiss = await requestApp('/api/plugins/sdk/meta.json', {
+      headers: { 'if-none-match': '"stale-etag"' },
+    });
+    expect(metaMiss.status).toBe(200);
 
     const skillRes = await requestApp('/api/plugins/sdk/skill.md', {});
     expect(skillRes.status).toBe(200);
     expect(skillRes.headers.get('content-type')).toContain('text/markdown');
+    const skillEtag = skillRes.headers.get('etag');
+    expect(skillEtag).toMatch(/^"[0-9a-f]{64}"$/);
     expect(await skillRes.text()).toBe(sampleSkill);
+
+    const skill304 = await requestApp('/api/plugins/sdk/skill.md', {
+      headers: { 'if-none-match': skillEtag! },
+    });
+    expect(skill304.status).toBe(304);
+    expect(skill304.headers.get('etag')).toBe(skillEtag);
+    expect(await skill304.text()).toBe('');
+
+    const skillStar304 = await requestApp('/api/plugins/sdk/skill.md', {
+      headers: { 'if-none-match': '*' },
+    });
+    expect(skillStar304.status).toBe(304);
 
     const tarballRes = await requestApp(`/api/plugins/sdk/tarballs/${sampleFilename}`, {});
     expect(tarballRes.status).toBe(200);
     expect(tarballRes.headers.get('content-type')).toBe('application/gzip');
     expect(tarballRes.headers.get('content-disposition')).toBe(`attachment; filename="${sampleFilename}"`);
     expect(tarballRes.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
-    expect(new Uint8Array(await tarballRes.arrayBuffer())).toEqual(sampleTarball);
+    expect(new Uint8Array(await tarballRes.arrayBuffer())).toEqual(new Uint8Array([0x1f, 0x8b, 0x08, 0x00]));
 
     expect((await requestApp('/api/plugins/sdk/tarballs/evil.tgz', {})).status).toBe(400);
     expect((await requestApp('/api/plugins/sdk/tarballs/floway-plugin-sdk-ffffffff-00000000.tgz', {})).status).toBe(404);

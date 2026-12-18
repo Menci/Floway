@@ -51,6 +51,7 @@ export {
   type PluginWebEntry,
 } from './manifest.ts';
 export {
+  isValidPluginSdkAssetPath,
   isValidPluginSdkTarballFilename,
   parsePluginSdkMeta,
   type PluginSdkMeta,

@@ -42,8 +42,10 @@ export default function DashboardAdminPlugins() {
   const toasts = useOutcomeToasts();
   const plugins = usePluginsDataStore(state => state.plugins);
   const sdkMeta = usePluginsDataStore(state => state.sdkMeta);
+  const sdkError = usePluginsDataStore(state => state.sdkError);
   const pageError = usePluginsDataStore(state => state.error);
   const setPageError = usePluginsDataStore(state => state.setError);
+  const setSdkError = usePluginsDataStore(state => state.setSdkError);
   const upsertPluginLocal = usePluginsDataStore(state => state.upsertPluginLocal);
 
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -204,7 +206,7 @@ export default function DashboardAdminPlugins() {
           />
         )}
 
-        <PluginDevelopmentSection onError={setPageError} sdkMeta={sdkMeta} />
+        <PluginDevelopmentSection onError={setSdkError} sdkError={sdkError} sdkMeta={sdkMeta} />
       </div>
 
       <input

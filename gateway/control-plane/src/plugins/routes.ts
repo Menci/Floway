@@ -15,6 +15,7 @@ import {
   zValidator,
   type AuthVars,
 } from '@floway-dev/gateway-runtime';
+import { sha256Hex } from '@floway-dev/platform';
 
 const PLUGINS_API_BASE_PATH = '/api/plugins';
 
@@ -91,6 +92,24 @@ const handlePluginOp = async <T extends Response>(
   }
 };
 
+const toResponseBody = (bytes: Uint8Array): Uint8Array<ArrayBuffer> => {
+  if (bytes.buffer instanceof ArrayBuffer) {
+    return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  }
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy;
+};
+
+const etagMatches = (ifNoneMatch: string | undefined, etag: string): boolean => {
+  if (ifNoneMatch === undefined) return false;
+  const bareTarget = etag.replace(/^W\//, '');
+  return ifNoneMatch.split(',').some(candidate => {
+    const normalized = candidate.trim();
+    return normalized === '*' || normalized.replace(/^W\//, '') === bareTarget;
+  });
+};
+
 // Mounted publicly at `/api/plugins/sdk` ahead of `controlPlaneAuthMiddleware`.
 // These assets contain only open-source host declarations, CLI bundle, templates,
 // and `SKILL.md` so coding agents and developers can fetch the skill and SDK
@@ -104,10 +123,16 @@ export const createPluginSdkRoutes = () =>
         return c.json({ error: 'Plugin SDK is not available in this deployment.' }, 404);
       }
       const meta = parsePluginSdkMeta(JSON.parse(new TextDecoder().decode(bytes)));
-      return c.json(meta, 200, {
+      const etag = `"${await sha256Hex(bytes)}"`;
+      const headers = {
+        etag,
         'cache-control': 'no-cache',
         'x-content-type-options': 'nosniff',
-      });
+      };
+      if (etagMatches(c.req.header('if-none-match'), etag)) {
+        return c.body(null, 304, headers);
+      }
+      return c.json(meta, 200, headers);
     })
     .get('/skill.md', async c => {
       const { pluginSdkAssets } = gatewayRuntimeBindingsFromContext(c);
@@ -115,12 +140,20 @@ export const createPluginSdkRoutes = () =>
       if (bytes === null || bytes === undefined) {
         return c.json({ error: 'Plugin SDK skill guide is not available in this deployment.' }, 404);
       }
-      return new Response(new Uint8Array(bytes), {
+      const etag = `"${await sha256Hex(bytes)}"`;
+      const headers = {
+        etag,
+        'cache-control': 'no-cache',
+        'x-content-type-options': 'nosniff',
+      };
+      if (etagMatches(c.req.header('if-none-match'), etag)) {
+        return c.body(null, 304, headers);
+      }
+      return new Response(toResponseBody(bytes), {
         status: 200,
         headers: {
+          ...headers,
           'content-type': 'text/markdown; charset=utf-8',
-          'cache-control': 'no-cache',
-          'x-content-type-options': 'nosniff',
         },
       });
     })
@@ -134,7 +167,7 @@ export const createPluginSdkRoutes = () =>
       if (bytes === null || bytes === undefined) {
         return c.json({ error: 'Plugin SDK tarball not found.' }, 404);
       }
-      return new Response(new Uint8Array(bytes), {
+      return new Response(toResponseBody(bytes), {
         status: 200,
         headers: {
           'content-type': 'application/gzip',
@@ -166,7 +199,7 @@ export const createPluginRoutes = (pluginManager: PluginManager) =>
       if (asset === null) {
         return c.json({ error: 'Plugin asset not found' }, 404);
       }
-      return new Response(new Uint8Array(asset.bytes), {
+      return new Response(toResponseBody(asset.bytes), {
         status: 200,
         headers: {
           'content-type': asset.contentType,
@@ -188,7 +221,7 @@ export const createPluginRoutes = (pluginManager: PluginManager) =>
       if (archive === null) {
         return c.json({ error: `Plugin "${id}" archive not found.` }, 404);
       }
-      return new Response(new Uint8Array(archive.bytes), {
+      return new Response(toResponseBody(archive.bytes), {
         status: 200,
         headers: {
           'content-type': 'application/octet-stream',

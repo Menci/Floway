@@ -4,6 +4,7 @@ import { z } from 'zod';
 import {
   HOST_CONTRACT_EPOCH,
   isValidPluginArchivePath,
+  isValidPluginSdkAssetPath,
   parsePluginManifest,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
   pluginMetadataFields,
@@ -60,6 +61,26 @@ describe('isValidPluginArchivePath', () => {
     expect(isValidPluginArchivePath('server//index.mjs')).toBe(false);
     expect(isValidPluginArchivePath('server\\index.mjs')).toBe(false);
     expect(isValidPluginArchivePath('server/index.mjs\0.txt')).toBe(false);
+  });
+});
+
+describe('isValidPluginSdkAssetPath', () => {
+  test('accepts canonical SDK asset paths (including in-segment dots) and rejects leading slash, traversal, and URL delimiters', () => {
+    expect(isValidPluginSdkAssetPath('meta.json')).toBe(true);
+    expect(isValidPluginSdkAssetPath('skill.md')).toBe(true);
+    expect(isValidPluginSdkAssetPath('tarballs/floway-plugin-sdk-abcd1234-deadbeef.tgz')).toBe(true);
+    expect(isValidPluginSdkAssetPath('tarballs/foo..bar.tgz')).toBe(true);
+
+    expect(isValidPluginSdkAssetPath('')).toBe(false);
+    expect(isValidPluginSdkAssetPath('/meta.json')).toBe(false);
+    expect(isValidPluginSdkAssetPath('tarballs/')).toBe(false);
+    expect(isValidPluginSdkAssetPath('../outside.txt')).toBe(false);
+    expect(isValidPluginSdkAssetPath('tarballs/../outside.txt')).toBe(false);
+    expect(isValidPluginSdkAssetPath('tarballs\\bad.tgz')).toBe(false);
+    expect(isValidPluginSdkAssetPath('%2e%2e/outside.txt')).toBe(false);
+    expect(isValidPluginSdkAssetPath('meta.json?v=1')).toBe(false);
+    expect(isValidPluginSdkAssetPath('meta.json#frag')).toBe(false);
+    expect(isValidPluginSdkAssetPath('meta.json\0')).toBe(false);
   });
 });
 

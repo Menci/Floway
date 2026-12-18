@@ -1,9 +1,20 @@
 import { z } from 'zod';
 
+import { isValidPluginArchivePath } from './archive-path.ts';
+
 const PLUGIN_SDK_TARBALL_FILENAME_PATTERN = /^floway-plugin-sdk-[a-z0-9-]+-[0-9a-f]{8}\.tgz$/;
+const UNSAFE_SDK_ASSET_PATH_CHAR_PATTERN = /[%?#]/;
 
 export const isValidPluginSdkTarballFilename = (filename: string): boolean =>
   PLUGIN_SDK_TARBALL_FILENAME_PATTERN.test(filename);
+
+// Canonical relative path under `/api/plugins/sdk/` shared by Node and
+// Cloudflare SDK asset stores. Builds on `isValidPluginArchivePath` and
+// additionally rejects URL-significant characters (`%`, `?`, `#`) so
+// percent-encoded traversal or query/fragment injection cannot diverge
+// between filesystem and Workers Static Assets lookups.
+export const isValidPluginSdkAssetPath = (relPath: string): boolean =>
+  isValidPluginArchivePath(relPath) && !UNSAFE_SDK_ASSET_PATH_CHAR_PATTERN.test(relPath);
 
 const pluginSdkMetaSchema = z.object({
   version: z.string().min(1),
