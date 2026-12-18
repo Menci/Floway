@@ -66,6 +66,7 @@ const zhHansCN = {
     },
     upstreams: {
       title: '上游',
+      breadcrumbLabel: '上游导航',
       empty: '尚未配置上游。添加上游后即可提供模型服务。',
       actions: {
         create: '新建上游',
@@ -142,7 +143,6 @@ const zhHansCN = {
         prefixInvalid: '前缀必须以 / 结尾，只能包含字母、数字、点、下划线、连字符或斜杠，且不超过 {{max, number}} 个字符。',
         prefixDescription: '作为字面前缀匹配传入的模型 ID，必须以 / 结尾。',
         actions: {
-          back: '返回上游列表',
           save: '保存更改',
           reorder: '拖动排序',
           remove: '移除',

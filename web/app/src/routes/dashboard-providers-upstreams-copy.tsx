@@ -10,13 +10,13 @@ import {
   upstreamWebRegistry,
 } from '../upstreams';
 import type { Route } from './+types/dashboard-providers-upstreams-copy';
-import { dashboardWorkspaceHandle } from './dashboard-route-handle';
+import { dashboardWorkspaceSubpageHandle } from './dashboard-route-handle';
 import { requireDashboardAdmin } from './guards';
 import { revalidateOnPathnameChange } from './revalidation';
 import { pickDistinctHue } from '@floway-dev/web-lib';
 import { withoutUiTextEditorMarkers } from '@floway-dev/web-ui-text-editor';
 
-export const handle = dashboardWorkspaceHandle;
+export const handle = dashboardWorkspaceSubpageHandle('/dashboard/providers/upstreams');
 
 // API-key credentials copy with the rest of the config and stay editable on
 // the copy; OAuth credentials are deliberately reset to the provider's
@@ -67,6 +67,7 @@ export async function clientLoader({ params }: Route.ClientLoaderArgs) {
     ...aux,
     editLevel: 'full' as const,
     mode: 'create' as const,
+    origin: 'copy' as const,
     record,
     discovered: null,
   };
