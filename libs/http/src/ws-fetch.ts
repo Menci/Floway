@@ -18,7 +18,10 @@ import {
   WS_CLOSE_INTERNAL_ERROR,
   WS_CLOSE_NORMAL,
   WS_REJECT_BODY_CAP,
+  WS_RESERVED_HEADER_NAMES,
 } from './ws-upgrade.ts';
+
+const fatalUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
 
 /**
  * Convert a string, `ArrayBuffer`, or `ArrayBufferView` WebSocket `message`
@@ -101,6 +104,22 @@ export const wrapNativeWebSocket = (
     }
   };
 
+  const closeNative = (code: number, reason: string): void => {
+    // WHATWG WebSocket.close() (and Cloudflare workerd) only accepts code 1000
+    // or 3000-4999 and a UTF-8 reason of at most 123 bytes; passing 1011 or an
+    // untruncated reason throws synchronously and leaves the socket open.
+    // https://websockets.spec.whatwg.org/#dom-websocket-close
+    const wireCode = code === WS_CLOSE_NORMAL || (code >= 3000 && code <= 4999)
+      ? code
+      : WS_CLOSE_NORMAL;
+    const wireReason = fatalUtf8Decoder.decode(truncateUtf8Bytes(reason, 123));
+    try {
+      ws.close(wireCode, wireReason);
+    } catch {
+      /* runtime may reject close on an already-closing or errored socket */
+    }
+  };
+
   const onMessage = (event: { readonly data: unknown }): void => {
     if (closed) return;
     let message: WebSocketMessage;
@@ -109,7 +128,7 @@ export const wrapNativeWebSocket = (
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
       finish({ code: WS_CLOSE_INTERNAL_ERROR, reason, wasClean: false }, err);
-      try { ws.close(WS_CLOSE_INTERNAL_ERROR, reason); } catch { /* runtime may reject close code/reason or errored socket */ }
+      closeNative(WS_CLOSE_INTERNAL_ERROR, reason);
       return;
     }
     controller.enqueue(message);
@@ -139,7 +158,7 @@ export const wrapNativeWebSocket = (
       const code = reason instanceof Error ? WS_CLOSE_INTERNAL_ERROR : WS_CLOSE_NORMAL;
       const text = reason instanceof Error ? reason.message : '';
       finish({ code, reason: text, wasClean: !(reason instanceof Error) });
-      try { ws.close(code, text); } catch { /* runtime may reject close code/reason or errored socket */ }
+      closeNative(code, text);
     },
   });
 
@@ -177,13 +196,13 @@ export const wrapNativeWebSocket = (
     async close(code = WS_CLOSE_NORMAL, reason = ''): Promise<void> {
       if (closed) return;
       finish({ code, reason, wasClean: true });
-      try { ws.close(code, reason); } catch { /* runtime may reject close code/reason or errored socket */ }
+      closeNative(code, reason);
     },
     async abort(reason?: unknown): Promise<void> {
+      if (closed) return;
       const err = reason instanceof Error ? reason : new Error(String(reason ?? 'WebSocket aborted'));
       finish({ code: WS_CLOSE_INTERNAL_ERROR, reason: err.message, wasClean: false }, err);
-      const closeReason = new TextDecoder('utf-8', { fatal: true }).decode(truncateUtf8Bytes(err.message, 123));
-      try { ws.close(WS_CLOSE_INTERNAL_ERROR, closeReason); } catch { /* runtime may reject close code/reason or errored socket */ }
+      closeNative(WS_CLOSE_INTERNAL_ERROR, err.message);
     },
   };
 };
@@ -200,8 +219,12 @@ export const wsConnectViaFetch = async (
 ): Promise<WebSocketClientConnection> => {
   const upgradeHeaders: [string, string][] = [];
   for (const [name, value] of init.headers ?? []) {
-    const lower = name.toLowerCase();
-    if (lower === 'upgrade' || lower === 'connection' || lower === 'sec-websocket-protocol') continue;
+    if (WS_RESERVED_HEADER_NAMES.has(name.toLowerCase())) {
+      throw new HttpProtocolError(
+        `caller cannot override reserved WebSocket upgrade header ${JSON.stringify(name)}`,
+        'BAD_HEADERS',
+      );
+    }
     upgradeHeaders.push([name, value]);
   }
   upgradeHeaders.push(['Upgrade', 'websocket']);

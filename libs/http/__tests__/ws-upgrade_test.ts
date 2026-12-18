@@ -14,7 +14,7 @@ import {
   type ReplayableBody,
   type WebSocketMessage,
 } from '../src/index.ts';
-import { wrapNativeWebSocket } from '../src/ws-fetch.ts';
+import { wrapNativeWebSocket, wsConnectViaFetch } from '../src/ws-fetch.ts';
 import { wsConnectOnStream, wsUpgradeAndFrame } from '../src/ws-upgrade.ts';
 import { makeFakeDuplex } from './test-utils.ts';
 
@@ -618,7 +618,103 @@ describe('wsConnectOnStream', () => {
     const { frames } = await readClientFrames(fake, handshakeEnd, 1);
     expect(frames[0]!.opcode).toBe(0x8);
     expect((frames[0]!.payload[0]! << 8) | frames[0]!.payload[1]!).toBe(1007);
+    expect(conn.closeInfo?.code).toBe(1007);
     expect(conn.isOpen).toBe(false);
+  });
+
+  it('treats a 1-byte malformed Close payload as protocol error 1002 per RFC 6455 §5.5.1', async () => {
+    const fake = makeFakeDuplex();
+    const connecting = wsConnectOnStream(fake, { host: 'h', path: '/ws' });
+    await completeConnectHandshake(fake);
+    const conn = await connecting;
+    const handshakeEnd = fake.written().byteLength;
+
+    fake.respond(buildServerFrame(0x8, new Uint8Array([0x03]), true));
+    await expect(conn.readable.getReader().read()).rejects.toMatchObject({
+      name: 'HttpProtocolError',
+      code: 'BAD_HEADERS',
+    });
+    const { frames } = await readClientFrames(fake, handshakeEnd, 1);
+    expect(frames[0]!.opcode).toBe(0x8);
+    expect((frames[0]!.payload[0]! << 8) | frames[0]!.payload[1]!).toBe(1002);
+    expect(await conn.closed).toMatchObject({ code: 1002, wasClean: false });
+  });
+
+  it('aborts the connection when sendText("") fails on the transport and coalesces concurrent close() calls', async () => {
+    const createControllableTransport = () => {
+      let failWrites = false;
+      let blockNextWrite: Promise<void> | null = null;
+      let ctrl!: ReadableStreamDefaultController<Uint8Array>;
+      const wChunks: Uint8Array[] = [];
+      const written = () => {
+        const total = wChunks.reduce((n, c) => n + c.byteLength, 0);
+        const out = new Uint8Array(total);
+        let off = 0;
+        for (const c of wChunks) { out.set(c, off); off += c.byteLength; }
+        return out;
+      };
+      const duplex = {
+        readable: new ReadableStream<Uint8Array>({ start(c) { ctrl = c; } }),
+        writable: new WritableStream<Uint8Array>({
+          async write(chunk) {
+            if (failWrites) throw new Error('write failed');
+            wChunks.push(chunk);
+            if (blockNextWrite !== null) {
+              const gate = blockNextWrite;
+              blockNextWrite = null;
+              await gate;
+            }
+          },
+        }),
+      };
+      const connect = async () => {
+        const connecting = wsConnectOnStream(duplex, { host: 'h', path: '/ws' });
+        while (wChunks.length === 0) await new Promise(r => setTimeout(r, 1));
+        const key = parseUpgradeRequest(written()).headers.get('sec-websocket-key')!;
+        ctrl.enqueue(enc([
+          'HTTP/1.1 101 Switching Protocols',
+          'Upgrade: websocket',
+          'Connection: Upgrade',
+          `Sec-WebSocket-Accept: ${buildAcceptHeader(key)}`,
+          '',
+          '',
+        ].join('\r\n')));
+        return await connecting;
+      };
+      return {
+        connect,
+        written,
+        setFail: () => { failWrites = true; },
+        blockNextWriteWith: (gate: Promise<void>) => { blockNextWrite = gate; },
+      };
+    };
+
+    const coalescing = createControllableTransport();
+    const conn = await coalescing.connect();
+    const handshakeEnd = coalescing.written().byteLength;
+    let releaseClose!: () => void;
+    coalescing.blockNextWriteWith(new Promise<void>(resolve => { releaseClose = resolve; }));
+    const c1 = conn.close(1000, 'bye');
+    const c2 = conn.close(1000, 'second');
+    await Promise.resolve();
+    releaseClose();
+    await Promise.all([c1, c2]);
+    const closeFrames: NonNullable<ReturnType<typeof parseClientFrame>>[] = [];
+    let offset = handshakeEnd;
+    const tail = coalescing.written();
+    while (offset < tail.byteLength) {
+      const f = parseClientFrame(tail.subarray(offset));
+      if (!f) break;
+      closeFrames.push(f);
+      offset += f.consumed;
+    }
+    expect(closeFrames.filter(f => f.opcode === 0x8)).toHaveLength(1);
+
+    const failing = createControllableTransport();
+    const failingConn = await failing.connect();
+    failing.setFail();
+    await expect(failingConn.sendText('')).rejects.toThrow('write failed');
+    expect(failingConn.isOpen).toBe(false);
   });
 
   it('surfaces peer close code/reason and abnormal EOF (1006)', async () => {
@@ -732,10 +828,29 @@ describe('wrapNativeWebSocket', () => {
     expect(fake.sent).toEqual(['{"a":true}', new Uint8Array([7])]);
 
     await conn.abort(new Error('\u{1F4A9}'.repeat(50)));
+    await conn.abort(new Error('second abort'));
     expect(conn.isOpen).toBe(false);
+    expect(conn.closeInfo?.code).toBe(1011);
     expect(fake.closedCalls).toHaveLength(1);
-    expect(fake.closedCalls[0]!.code).toBe(1011);
+    expect(fake.closedCalls[0]!.code).toBe(1000);
     expect(enc(fake.closedCalls[0]!.reason!).byteLength).toBeLessThanOrEqual(123);
+  });
+
+  it('normalizes close() wire code/reason for WHATWG sockets and wsConnectViaFetch rejects reserved headers', async () => {
+    const fake = createFakeNativeSocket();
+    const conn = wrapNativeWebSocket(fake.ws, []);
+    await conn.close(1011, '\u{1F4A9}'.repeat(50));
+    expect(fake.closedCalls).toEqual([{
+      code: 1000,
+      reason: expect.any(String),
+    }]);
+    expect(enc(fake.closedCalls[0]!.reason!).byteLength).toBeLessThanOrEqual(123);
+
+    await expect(wsConnectViaFetch(
+      async () => { throw new Error('must not fetch'); },
+      'https://api.example.com/ws',
+      { headers: [['Upgrade', 'websocket']] },
+    )).rejects.toMatchObject({ name: 'HttpProtocolError', code: 'BAD_HEADERS' });
   });
 
   it('propagates native close events to closed promise and readable EOF', async () => {
