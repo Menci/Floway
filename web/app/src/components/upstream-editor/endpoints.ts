@@ -57,7 +57,7 @@ export const shapeForKind = (
   if (kind === 'embedding') return { endpoints: { openaiEmbeddings: {} } };
   if (kind === 'transcription') return { endpoints: { openaiAudioTranscriptions: {} } };
   if (kind === 'rerank') return { endpoints: { rerank: {} }, rerankTarget: current.rerankTarget ?? INITIAL_RERANK_TARGET };
-  if (kind === 'decision') return upstreamWebRegistry.get(upstreamKind).supportsDecisionTarget === true
+  if (kind === 'decision') return upstreamWebRegistry.get(upstreamKind).decisionTarget?.mode === 'configurable'
     ? { endpoints: { decision: {} }, decisionTarget: current.decisionTarget ?? INITIAL_DECISION_TARGET }
     : { endpoints: { decision: {} } };
   const family = kind === 'image' ? IMAGE_ENDPOINT_KEYS : chatEndpointKeysFor(upstreamKind);

@@ -619,10 +619,12 @@ const zhHansCN = {
         },
         decisionPath: '路径覆盖',
         decisionPathHint: '留空则使用该协议的默认路径。',
+        decisionPathReadOnly: 'API 路径',
         decisionProtocol: 'Decision 协议',
         decisionTarget: 'Decision 目标',
         rerankPath: '路径覆盖',
         rerankPathHint: '留空则使用该协议的默认路径。',
+        rerankPathReadOnly: 'API 路径',
         rerankProtocol: 'Rerank 协议',
         rerankProtocols: {
           'cohere-v1': 'Cohere v1',

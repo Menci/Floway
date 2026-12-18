@@ -116,6 +116,14 @@ export function ModelDetail({
   const controlledReasoning = effort !== undefined || budget !== undefined || row.config.chat?.reasoning?.adaptive === true;
   const opaqueBlobCompatibilityScope = row.config.opaqueBlobCompatibilityScope;
   const bindOpaqueBlobsToUpstream = opaqueBlobCompatibilityScope?.bindToUpstream ?? true;
+  const decisionTargetSpec = registration.decisionTarget;
+  const editableDecisionTarget = decisionTargetSpec?.mode === 'configurable';
+  const displayedDecisionTarget = editableDecisionTarget
+    ? (row.config.decisionTarget ?? { protocol: 'typesafe-systemone' })
+    : row.config.decisionTarget ?? (decisionTargetSpec?.mode === 'fixed' ? decisionTargetSpec.target : undefined);
+  const showDecisionPath = editableDecisionTarget
+    || decisionTargetSpec?.mode !== 'fixed'
+    || decisionTargetSpec.showPath !== false;
 
   const updateOpaqueBlobCompatibilityScope = (
     update: FieldPatch<NonNullable<UpstreamModelConfig['opaqueBlobCompatibilityScope']>>,
@@ -224,8 +232,15 @@ export function ModelDetail({
           <RerankTargetEditor readOnly={fieldsReadOnly} value={row.config.rerankTarget} onChange={rerankTarget => patch({ rerankTarget })} />
         </EditorSection>}
 
-        {row.config.kind === 'decision' && registration.supportsDecisionTarget === true && <EditorSection error={validationMessage('decisionTarget')} level={3} title={t('models.editor.decisionTarget')}>
-          <DecisionTargetEditor readOnly={fieldsReadOnly} value={row.config.decisionTarget ?? { protocol: 'typesafe-systemone' }} onChange={decisionTarget => patch({ decisionTarget })} />
+        {row.config.kind === 'decision' && displayedDecisionTarget !== undefined && <EditorSection error={validationMessage('decisionTarget')} level={3} title={t('models.editor.decisionTarget')}>
+          <DecisionTargetEditor
+            readOnly={fieldsReadOnly || !editableDecisionTarget}
+            showPath={showDecisionPath}
+            value={displayedDecisionTarget}
+            onChange={decisionTarget => {
+              if (editableDecisionTarget) patch({ decisionTarget });
+            }}
+          />
         </EditorSection>}
 
         {row.config.kind !== 'image' && <EditorSection level={3} title={t('models.editor.capabilities')}>

@@ -382,6 +382,11 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
     if (source === 'manual' && row.source === 'auto') {
       setPendingManualUpstreamModelId(row.config.upstreamModelId);
       const manualConfig = structuredClone(row.config);
+      // Provider-derived decision targets are displayed read-only; only
+      // configurable upstreams accept an operator-authored decisionTarget.
+      if (registration.decisionTarget?.mode !== 'configurable') {
+        delete manualConfig.decisionTarget;
+      }
       setPendingManualConfig(manualConfig);
       onModelSelectionChange({ locator: row.config.upstreamModelId, manualIndex: manual.length, rowKey: null });
       append(manualConfig);
