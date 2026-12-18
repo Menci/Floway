@@ -341,7 +341,10 @@ describe('PluginManager', () => {
     expect(loadSpy).not.toHaveBeenCalled();
 
     const stored = await repo.plugins.getById('bad-import-plugin');
-    expect(stored?.serverStatus).toBe('incompatible');
+    expect(stored?.archiveIncompatible).toBe(true);
+    expect(stored?.archiveDiagnosticsJson).toContain('DISALLOWED_IMPORT');
+    expect(stored?.serverStatus).toBeNull();
+    expect(stored?.serverDiagnosticsJson).toBeNull();
     expect(stored?.serverCompatFingerprint).toBeNull();
     expect(await manager.readWebAsset('bad-import-plugin', incompatibleResult.report.sha256, 'web/index.mjs', repo, fileStore)).toBeNull();
 
@@ -484,6 +487,8 @@ describe('PluginManager', () => {
       archiveKey: `plugins/standby-plugin/${'a'.repeat(64)}.flwplg`,
       manifestJson: JSON.stringify(manifest),
       enabled: true,
+      archiveIncompatible: false,
+      archiveDiagnosticsJson: null,
       serverStatus: 'active',
       serverDiagnosticsJson: null,
       serverCompatFingerprint: computeServerCompatFingerprint(manifest.hostCompat, HOST_COMPAT_TABLE),
@@ -494,7 +499,9 @@ describe('PluginManager', () => {
     const freshMatching = new PluginManager([new FakeContributionDriver()], { hostImport: EMPTY_HOST_IMPORT });
     expect((await freshMatching.listReports(repo))[0]?.serverStatus).toBe('active');
 
-    await repo.plugins.updateServerEvaluation('standby-plugin', 'a'.repeat(64), {
+    await repo.plugins.updateEvaluation('standby-plugin', 'a'.repeat(64), {
+      archiveIncompatible: false,
+      archiveDiagnosticsJson: null,
       serverStatus: 'active',
       serverDiagnosticsJson: null,
       serverCompatFingerprint: 'stale-fingerprint',
@@ -517,6 +524,8 @@ describe('PluginManager', () => {
       archiveKey: 'plugins/healthy-plugin/sha-healthy.flwplg',
       manifestJson: JSON.stringify(healthyManifest),
       enabled: true,
+      archiveIncompatible: false,
+      archiveDiagnosticsJson: null,
       serverStatus: null,
       serverDiagnosticsJson: null,
       serverCompatFingerprint: null,
@@ -538,6 +547,8 @@ describe('PluginManager', () => {
       archiveKey: 'plugins/acme-plugin/sha-acme.flwplg',
       manifestJson: JSON.stringify(acmeManifest),
       enabled: true,
+      archiveIncompatible: false,
+      archiveDiagnosticsJson: null,
       serverStatus: null,
       serverDiagnosticsJson: null,
       serverCompatFingerprint: null,
@@ -562,6 +573,8 @@ describe('PluginManager', () => {
       archiveKey: 'plugins/crashing-plugin/sha-crash.flwplg',
       manifestJson: JSON.stringify(crashingManifest),
       enabled: true,
+      archiveIncompatible: false,
+      archiveDiagnosticsJson: null,
       serverStatus: null,
       serverDiagnosticsJson: null,
       serverCompatFingerprint: null,
@@ -581,6 +594,8 @@ describe('PluginManager', () => {
       archiveKey: 'plugins/disabled-plugin/sha-disabled.flwplg',
       manifestJson: JSON.stringify(disabledManifest),
       enabled: false,
+      archiveIncompatible: false,
+      archiveDiagnosticsJson: null,
       serverStatus: null,
       serverDiagnosticsJson: null,
       serverCompatFingerprint: null,
@@ -769,5 +784,144 @@ describe('PluginManager', () => {
     });
     const droppedKindBytes = packArchive(droppedKindManifest);
     await expect(manager.validateArchive(droppedKindBytes, repo)).rejects.toMatchObject({ code: 'conflict' });
+  });
+
+  test('loadAllEnabled and withPluginLease propagate host-level fatal errors directly', async () => {
+    const manifest = makeManifest();
+    const bytes = packArchive(manifest);
+    const { report } = await manager.installOrUpdate(bytes, repo, fileStore);
+
+    // 1. Uninitialized PluginServerLoader propagates out of loadAllEnabled.
+    resetPluginServerLoaderForTesting();
+    const freshEager = new PluginManager([new FakeContributionDriver()], { hostImport: EMPTY_HOST_IMPORT });
+    await expect(freshEager.loadAllEnabled(repo, fileStore)).rejects.toThrow(/PluginServerLoader not initialized/);
+
+    // 2. Host fileStore I/O error propagates out of withPluginLease.
+    initPluginServerLoader(createInMemoryLoader({
+      'acme-plugin': ctx => ctx.registerItem('acme'),
+    }, evictSpy));
+    const freshLazy = new PluginManager([new FakeContributionDriver()], {
+      hostImport: EMPTY_HOST_IMPORT,
+      activationMode: 'lazy',
+    });
+    const getSpy = vi.spyOn(fileStore, 'get').mockRejectedValueOnce(new Error('EIO reading plugin archive'));
+    try {
+      await expect(
+        freshLazy.withPluginLease({ upstreams: ['acme'] }, () => ({ repo, fileStore }), async () => 'unreachable'),
+      ).rejects.toThrow('EIO reading plugin archive');
+    } finally {
+      getSpy.mockRestore();
+    }
+
+    // Stored record keeps its original evaluation (was not overwritten with a crash fallback).
+    expect((await repo.plugins.getById(report.id))?.serverStatus).toBe('active');
+  });
+
+  test('readWebAsset throws loudly when stored archive bytes are corrupt', async () => {
+    const manifest = makeManifest();
+    const bytes = packArchive(manifest);
+    const { report } = await manager.installOrUpdate(bytes, repo, fileStore);
+    const archiveKey = `plugins/${report.id}/${report.sha256}.flwplg`;
+
+    await fileStore.put(archiveKey, strToU8('corrupt-zip-bytes'));
+    const coldManager = new PluginManager([new FakeContributionDriver()], { hostImport: EMPTY_HOST_IMPORT });
+    await expect(
+      coldManager.readWebAsset(report.id, report.sha256, 'web/index.mjs', repo, fileStore),
+    ).rejects.toThrow(`Stored plugin "${report.id}" archive "${archiveKey}" is corrupt`);
+  });
+
+  test('commitBatchedDrivers persists rolled-back failed evaluation to DB and propagates deactivation-only commit errors without retrying', async () => {
+    const manifest = makeManifest();
+    const bytes = packArchive(manifest);
+    const { report } = await manager.installOrUpdate(bytes, repo, fileStore);
+
+    // 1. Rollback syncs failed evaluation + diagnostic to DB so cold restarts stay consistent.
+    const rollbackDriver = new FakeContributionDriver();
+    rollbackDriver.commitChanges.mockImplementationOnce(() => {
+      throw new Error('route table conflict');
+    });
+    const bootManager = new PluginManager([rollbackDriver], { hostImport: EMPTY_HOST_IMPORT });
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const bootReports = await bootManager.loadAllEnabled(repo, fileStore);
+      expect(bootReports).toHaveLength(1);
+      expect(bootReports[0]?.serverStatus).toBe('failed');
+      expect(bootReports[0]?.diagnostics).toContainEqual(expect.objectContaining({
+        code: 'CONTRIBUTION_ACTIVATION_FAILED',
+        detail: 'route table conflict',
+      }));
+      expect(rollbackDriver.commitChanges).toHaveBeenCalledTimes(2);
+      expect(rollbackDriver.activeByKind.has('acme')).toBe(false);
+
+      const storedAfterRollback = await repo.plugins.getById(report.id);
+      expect(storedAfterRollback?.serverStatus).toBe('failed');
+      expect(storedAfterRollback?.serverDiagnosticsJson).toContain('CONTRIBUTION_ACTIVATION_FAILED');
+
+      const coldManager = new PluginManager([new FakeContributionDriver()], { hostImport: EMPTY_HOST_IMPORT });
+      const coldReports = await coldManager.listReports(repo);
+      expect(coldReports[0]?.serverStatus).toBe('failed');
+      expect(coldReports[0]?.diagnostics).toContainEqual(expect.objectContaining({
+        code: 'CONTRIBUTION_ACTIVATION_FAILED',
+      }));
+    } finally {
+      consoleSpy.mockRestore();
+    }
+
+    // 2. Deactivation-only commit failure propagates original error without calling commitChanges a second time.
+    const deactDriver = new FakeContributionDriver();
+    const deactManager = new PluginManager([deactDriver], { hostImport: EMPTY_HOST_IMPORT });
+    await deactManager.loadAllEnabled(repo, fileStore);
+    expect(deactDriver.activeByKind.get('acme')).toBe('acme-plugin');
+
+    await repo.plugins.setEnabled(report.id, false, new Date().toISOString());
+    deactDriver.commitChanges.mockClear();
+    deactDriver.commitChanges.mockImplementation(() => {
+      throw new Error('deactivation commit boom');
+    });
+
+    await expect(deactManager.loadAllEnabled(repo, fileStore)).rejects.toThrow('deactivation commit boom');
+    expect(deactDriver.commitChanges).toHaveBeenCalledTimes(1);
+  });
+
+  test('persistArchiveAndRecord preserves live archive on losing same-archive concurrent insert and logs cleanup failures', async () => {
+    const manifest = makeManifest();
+    const bytes = packArchive(manifest);
+    const { report } = await manager.installOrUpdate(bytes, repo, fileStore);
+    const archiveKey = `plugins/${report.id}/${report.sha256}.flwplg`;
+
+    // 1. Losing concurrent writer sees getById() -> null initially, writes same archiveKey,
+    //    then fails insert() because winner already committed the exact same archiveKey.
+    const getByIdSpy = vi.spyOn(repo.plugins, 'getById')
+      .mockResolvedValueOnce(null);
+    const deleteKeysSpy = vi.spyOn(fileStore, 'deleteKeys');
+    try {
+      await expect(manager.installOrUpdate(bytes, repo, fileStore)).rejects.toMatchObject({
+        name: 'PluginOperationError',
+        code: 'conflict',
+      });
+      expect(deleteKeysSpy).not.toHaveBeenCalled();
+      expect(await fileStore.get(archiveKey)).toEqual(bytes);
+    } finally {
+      getByIdSpy.mockRestore();
+      deleteKeysSpy.mockRestore();
+    }
+
+    // 2. Different archiveKey failing insert cleans up orphan archive and logs cleanup errors without masking original error.
+    const otherBytes = packArchive(makeManifest({ id: 'beta-plugin', version: '1.0.0' }));
+    const insertSpy = vi.spyOn(repo.plugins, 'insert').mockRejectedValueOnce(new Error('DB write failed'));
+    const deleteFailSpy = vi.spyOn(fileStore, 'deleteKeys').mockRejectedValueOnce(new Error('R2 delete failed'));
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await expect(manager.installOrUpdate(otherBytes, repo, fileStore)).rejects.toThrow('DB write failed');
+      expect(deleteFailSpy).toHaveBeenCalledTimes(1);
+      expect(consoleSpy).toHaveBeenCalledWith(
+        expect.stringContaining('failed to clean up uncommitted archive'),
+        expect.objectContaining({ message: 'R2 delete failed' }),
+      );
+    } finally {
+      insertSpy.mockRestore();
+      deleteFailSpy.mockRestore();
+      consoleSpy.mockRestore();
+    }
   });
 });

@@ -11,9 +11,8 @@ import {
   type BuildPluginResult,
   type PluginBuildSpec,
 } from '../sdk/builder.ts';
-import type { HostCompatTable } from '@floway-dev/gateway-plugins-shared';
 
-const DEFAULT_REPO_ROOT = resolve(fileURLToPath(new URL('../../../..', import.meta.url)));
+const REPO_ROOT = resolve(fileURLToPath(new URL('../../../..', import.meta.url)));
 
 const compareCodeUnits = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -109,8 +108,8 @@ const buildRegisterUpstreamVirtualEntry = (exportName: string, entryPath: string
   '',
 ].join('\n');
 
-export const discoverBuiltinUpstreamVendors = (repoRoot: string = DEFAULT_REPO_ROOT): readonly string[] => {
-  const upstreamsDir = join(resolve(repoRoot), 'upstreams');
+export const discoverBuiltinUpstreamVendors = (): readonly string[] => {
+  const upstreamsDir = join(REPO_ROOT, 'upstreams');
   return readdirSync(upstreamsDir, { withFileTypes: true })
     .filter(entry => entry.isDirectory() && entry.name !== 'core' && !entry.name.startsWith('.'))
     .map(entry => entry.name)
@@ -120,16 +119,13 @@ export const discoverBuiltinUpstreamVendors = (repoRoot: string = DEFAULT_REPO_R
 export interface BuildBuiltinPluginOptions {
   readonly outDir?: string;
   readonly writeArchive?: boolean;
-  readonly repoRoot?: string;
-  readonly hostCompatTable?: HostCompatTable;
 }
 
 const resolveBuiltinSpec = (
   vendor: string,
   options: BuildBuiltinPluginOptions,
 ): PluginBuildSpec => {
-  const repoRoot = resolve(options.repoRoot ?? DEFAULT_REPO_ROOT);
-  const discovered = discoverBuiltinUpstreamVendors(repoRoot);
+  const discovered = discoverBuiltinUpstreamVendors();
   if (!discovered.includes(vendor)) {
     throw new Error(
       `Unknown built-in upstream vendor "${vendor}". `
@@ -137,7 +133,7 @@ const resolveBuiltinSpec = (
     );
   }
 
-  const vendorRoot = resolve(repoRoot, 'upstreams', vendor);
+  const vendorRoot = resolve(REPO_ROOT, 'upstreams', vendor);
   const controlPlaneDir = resolve(vendorRoot, 'control-plane');
   const controlPlaneEntry = resolve(controlPlaneDir, 'src/index.ts');
   const webDir = resolve(vendorRoot, 'web');
@@ -173,7 +169,7 @@ const resolveBuiltinSpec = (
     contributions: {
       upstreams: [{ kind: vendor, displayName }],
     },
-    outDir: resolve(options.outDir ?? resolve(repoRoot, 'dist/plugins')),
+    outDir: resolve(options.outDir ?? resolve(REPO_ROOT, 'dist/plugins')),
     allowedBundledFlowayPackages: new Set([
       `@floway-dev/upstream-${vendor}`,
       `@floway-dev/upstream-${vendor}-shared`,
@@ -181,7 +177,6 @@ const resolveBuiltinSpec = (
       `@floway-dev/upstream-${vendor}-web`,
     ]),
     ...(options.writeArchive !== undefined ? { writeArchive: options.writeArchive } : {}),
-    ...(options.hostCompatTable !== undefined ? { hostCompatTable: options.hostCompatTable } : {}),
     server: {
       rootDir: controlPlaneDir,
       entryId: `virtual:floway-builtin-${vendor}-server.ts`,

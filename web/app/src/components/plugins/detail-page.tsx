@@ -6,7 +6,7 @@ import {
   PuzzlePieceRegular,
 } from '@fluentui/react-icons';
 import { useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { useNavigate } from 'react-router';
 
 import { type TFunction, useTranslation } from '../../i18n/translation';
 import { useWebPluginClientState } from '../../plugins/client-state';
@@ -33,6 +33,7 @@ import {
   ConfirmFlyoutPopover,
   OutcomeMessageBar,
   PageHeader,
+  RouteLink,
   SETTINGS_PAGE_CLASS,
   SETTINGS_SECTION_HEADER_CLASS,
   SearchableMenuFlyout,
@@ -51,18 +52,7 @@ const {
   MessageBarBody,
   MessageBarTitle,
   Text,
-  makeStyles,
 } = fluentComponents;
-
-const useStyles = makeStyles({
-  inlineLink: {
-    color: 'var(--winui-accent-text-fill-primary)',
-    textDecorationLine: 'none',
-    ':hover': {
-      textDecorationLine: 'underline',
-    },
-  },
-});
 
 const pluginUsedBySummary = (plugin: PluginRuntimeReport, t: TFunction): string | null => {
   if (plugin.inUse.length === 0) return null;
@@ -83,7 +73,6 @@ export function PluginDetailPage({
   plugins: readonly PluginRuntimeReport[];
 }) {
   const { t } = useTranslation();
-  const styles = useStyles();
   const sharedStyles = usePluginSharedStyles();
   const navigate = useNavigate();
   const toasts = useOutcomeToasts();
@@ -254,13 +243,12 @@ export function PluginDetailPage({
                   {plugin.inUse.map(ref => (
                     ref.contributionType === 'upstream'
                       ? (
-                          <Link
-                            className={styles.inlineLink}
+                          <RouteLink
                             key={`${ref.contributionType}:${ref.resourceId}`}
                             to={`/dashboard/providers/upstreams/${encodeURIComponent(ref.resourceId)}`}
                           >
                             {ref.resourceName}
-                          </Link>
+                          </RouteLink>
                         )
                       : (
                           <Text className="text-fui-fg2" key={`${ref.contributionType}:${ref.resourceId}`} size={300}>

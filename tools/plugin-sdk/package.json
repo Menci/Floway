@@ -11,11 +11,14 @@
       "import": "./src/index.ts",
       "types": "./src/index.ts"
     },
+    "./repo": {
+      "import": "./src/repo/index.ts",
+      "types": "./src/repo/index.ts"
+    },
     "./tsconfig.json": "./tsconfig.json"
   },
   "scripts": {
     "build-plugin": "tsx src/repo/cli.ts build",
-    "check-host-compat": "tsx src/repo/cli.ts generate-host-compat --check",
     "check-plugin": "tsx src/repo/cli.ts check",
     "generate-host-compat": "tsx src/repo/cli.ts generate-host-compat",
     "init-plugin": "tsx src/repo/cli.ts init",

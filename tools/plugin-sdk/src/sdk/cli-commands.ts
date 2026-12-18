@@ -254,18 +254,18 @@ export const checkCommand: CliCommandSpec = {
     const result = await checkPluginArchive(bytes);
 
     if (result.manifest) {
+      const errorCount = result.diagnostics.filter(diag => diag.severity === 'error').length
+        + (result.archiveError !== null ? 1 : 0);
       streams.stdout(
         `Checked ${result.manifest.id}@${result.manifest.version} (${result.files.length} files, `
-        + `${result.diagnostics.length} diagnostics, ${result.errors.length} errors)`,
+        + `${result.diagnostics.length} diagnostics, ${errorCount} errors)`,
       );
+    }
+    if (result.archiveError !== null) {
+      streams.stderr(`  [ERROR] ${result.archiveError}`);
     }
     for (const diag of result.diagnostics) {
       streams.stderr(`  [${diag.severity.toUpperCase()}][${diag.side}][${diag.code}] ${diag.message}`);
-    }
-    for (const err of result.errors) {
-      if (!result.diagnostics.some(d => d.message === err)) {
-        streams.stderr(`  [ERROR] ${err}`);
-      }
     }
     return result.ok ? 0 : 1;
   },
@@ -374,7 +374,7 @@ export const uploadCommand: CliCommandSpec = {
   },
 };
 
-export const SDK_CLI_COMMANDS: readonly CliCommandSpec[] = [
+const SDK_CLI_COMMANDS: readonly CliCommandSpec[] = [
   initCommand,
   buildCommand,
   checkCommand,

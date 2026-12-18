@@ -170,12 +170,11 @@ describe('parsePluginManifest', () => {
 });
 
 describe('readUnsupportedManifestSchemaVersion', () => {
-  test('returns null for current version or non-manifest inputs and stringifies unsupported versions including undefined', () => {
+  test('returns null for current version or non-manifest inputs and stringifies unsupported JSON versions', () => {
     expect(readUnsupportedManifestSchemaVersion(null)).toBeNull();
     expect(readUnsupportedManifestSchemaVersion([])).toBeNull();
     expect(readUnsupportedManifestSchemaVersion({})).toBeNull();
     expect(readUnsupportedManifestSchemaVersion({ schemaVersion: PLUGIN_MANIFEST_SCHEMA_VERSION })).toBeNull();
-    expect(readUnsupportedManifestSchemaVersion({ schemaVersion: undefined })).toBe('undefined');
     expect(readUnsupportedManifestSchemaVersion({ schemaVersion: null })).toBe('null');
     expect(readUnsupportedManifestSchemaVersion({ schemaVersion: 2 })).toBe('2');
     expect(readUnsupportedManifestSchemaVersion({ schemaVersion: '1' })).toBe('"1"');

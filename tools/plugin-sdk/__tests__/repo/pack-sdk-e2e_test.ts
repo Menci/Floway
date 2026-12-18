@@ -10,7 +10,8 @@ import { promisify } from 'node:util';
 
 import { afterEach, describe, expect, test } from 'vitest';
 
-import { checkPluginArchive, packSdkDistribution } from '../../src/index.ts';
+import { checkPluginArchive } from '../../src/index.ts';
+import { packSdkDistribution } from '../../src/repo/index.ts';
 import {
   HOST_COMPAT_TABLE,
   HOST_SERVER_MODULE_SPECIFIERS,
@@ -170,8 +171,12 @@ describe('packSdkDistribution end-to-end workflow', () => {
         const bytes = await readBody(req);
         const checked = await checkPluginArchive(bytes);
         if (!checked.ok || checked.manifest === null) {
+          const diagnosticErrors = checked.diagnostics
+            .filter(diag => diag.severity === 'error')
+            .map(diag => diag.message)
+            .join('; ');
           sendJson(res, 400, {
-            error: checked.errors.join('; ') || 'Invalid plugin archive',
+            error: checked.archiveError ?? (diagnosticErrors.length > 0 ? diagnosticErrors : 'Invalid plugin archive'),
             diagnostics: checked.diagnostics,
           });
           return;

@@ -18,11 +18,13 @@ import {
   MOCKED_FETCH_EGRESS,
 } from '@floway-dev/gateway-runtime/testing';
 import {
-  buildBuiltinPluginArchive,
   buildPluginArchive,
-  discoverBuiltinUpstreamVendors,
   initPluginProject,
 } from '@floway-dev/plugin-sdk';
+import {
+  buildBuiltinPluginArchive,
+  discoverBuiltinUpstreamVendors,
+} from '@floway-dev/plugin-sdk/repo';
 import { withMockedFetch } from '@floway-dev/test-utils';
 import { upstreamRegistry } from '@floway-dev/upstream';
 

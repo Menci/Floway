@@ -13,21 +13,22 @@ SDK, host ABI fingerprint generator, offline archive verifier, scaffolder, self-
 - **`src/sdk/`** — plugin SDK core (independent of monorepo layout):
   - `config.ts`: `defineFlowayPlugin` and `floway.plugin.ts` validation composed from `pluginMetadataFields`.
   - `context.ts`: `UpstreamPluginContext` type extending `PluginBaseContext`.
-  - `factory-bundle-plugin.ts`: Vite 8 / Rolldown plugin (`pluginFactoryBundler`) that bundles a plugin side (`server` or `web`) into a self-contained ES2022 factory module (`export default (__flowayImport) => ({ setup });`), externalizes only whitelisted host specifiers, rejects platform builtins (`node:*`, `cloudflare:*`, `bun:*`, `deno:*`, `workerd:*`) and non-whitelisted host packages/subpaths, and audits emitted JS with `auditEntryModuleSource`.
-  - `builder.ts`: `buildPluginArchive` (`floway.plugin.ts` config builder), UnoCSS scoped styling (omitting empty `web/style.css`), base64 SVG inlining, locale JSON compilation, stale `.flwplg` cleanup, and timezone-deterministic `fflate` ZIP packaging.
-  - `checker.ts`: `checkPluginArchive` delegating archive unpacking and structural audit to `unpackAndAuditPluginArchive`, evaluating host ABI compatibility, optional server runtime smoke checks, and `./dist/*.flwplg` auto-discovery.
+  - `factory-bundle-plugin.ts`: internal Vite 8 / Rolldown plugin (`createPluginFactoryBundler`) that bundles a plugin side (`server` or `web`) into a self-contained ES2022 factory module (`export default (__flowayImport) => ({ setup });`), externalizes only whitelisted host specifiers, rejects platform builtins (`node:*`, `cloudflare:*`, `bun:*`, `deno:*`, `workerd:*`) and non-whitelisted host packages/subpaths, and audits emitted JS with `auditEntryModuleSource`.
+  - `builder.ts`: `buildPluginArchive` (`floway.plugin.ts` config builder), UnoCSS scoped styling (omitting empty `web/style.css`), base64 SVG inlining, locale JSON compilation, manifest-ID-based stale `.flwplg` cleanup, and timezone-deterministic `fflate` ZIP packaging.
+  - `checker.ts`: `checkPluginArchive` delegating archive unpacking and structural audit to `unpackAndAuditPluginArchive`, evaluating host ABI compatibility with disjoint `archiveError` and `diagnostics`, and `./dist/*.flwplg` auto-discovery.
   - `compat-diff.ts`: `parseHostCompatTable`, `diffHostCompatTables`, and `formatHostCompatDiff` for reporting ABI changes across SDK updates.
   - `env.ts`: `loadFlowayUrl`, `loadFlowayAdminConfig`, `buildAdminAuthHeaders`, and `readHttpErrorMessage`.
   - `init.ts`: `initPluginProject` scaffolder preserving existing `.env`, seeding `FLOWAY_URL`, auto-detecting `.floway/floway-plugin-sdk-*.tgz`, and safely escaping interpolated values.
   - `update-sdk.ts`: atomic self-hosted SDK sync (`meta.json` -> tarball SHA-256 verification -> `pnpm install --ignore-scripts --no-frozen-lockfile` with rollback -> `SKILL.md` refresh -> ABI diff -> `tsc --noEmit`).
   - `upload.ts`: unified idempotent `POST /api/plugins` install/update and `POST /api/plugins/validate` (`--dry-run`) archive uploader.
   - `cli-commands.ts`: declarative subcommand registry with lazy command loading, `--help` / `help [command]`, and `--version`.
-  - `standalone-index.ts` & `standalone-bin.ts`: minimal published library surface and thin CLI shim bundled into `dist/index.mjs` and `dist/cli.mjs`.
-- **`src/repo/`** — monorepo-only tooling:
+  - `exports.ts`, `standalone-index.ts` & `standalone-bin.ts`: shared public SDK export surface, standalone library entry (`dist/index.mjs`), and thin CLI shim (`dist/cli.mjs`).
+- **`src/repo/`** — monorepo-only tooling (`@floway-dev/plugin-sdk/repo`):
+  - `index.ts`: library barrel re-exporting monorepo tooling without importing direct-execution CLI entrypoints.
   - `builtin-builder.ts`: dynamically discovers built-in upstreams under `upstreams/*` (excluding `core`) and packages them with `buildBuiltinPluginArchive`.
   - `host-compat-gen.ts`: TypeScript 7 Compiler API (`typescript/unstable/sync`) fingerprint generator (`generateHostCompatTable`, `checkHostCompatFile`, `writeHostCompatFile`) probing both `gateway/app` and `web/app`.
   - `pack-sdk.ts` & `tar.ts`: packages the deterministic self-hosted `@floway-dev/plugin-sdk` tarball, `meta.json`, and `skill.md` into `web/app/dist/client/api/plugins/sdk/`, rewriting internal `.d.ts` references so `tsconfig.json` exposes only whitelisted host modules.
-  - `cli.ts`: monorepo CLI entry composing SDK commands with `--builtin` builds, `generate-host-compat`, and `pack-sdk`.
+  - `cli.ts`: direct-execution monorepo CLI entry composing SDK commands with `--builtin` builds, `generate-host-compat`, and `pack-sdk`.
 
 ## CLI Usage
 
@@ -70,14 +71,21 @@ import {
   loadFlowayAdminConfig,
   loadFlowayUrl,
   parseHostCompatTable,
-  pluginFactoryBundler,
-  runRepoCli,
   runSdkCli,
   updatePluginSdk,
   uploadPluginArchive,
-  writeHostCompatFile,
+  type PluginArchiveCheckResult,
   type PluginBaseContext,
   type PluginModule,
   type UpstreamPluginContext,
 } from '@floway-dev/plugin-sdk';
+
+import {
+  buildBuiltinPluginArchive,
+  checkHostCompatFile,
+  discoverBuiltinUpstreamVendors,
+  generateHostCompatTable,
+  packSdkDistribution,
+  writeHostCompatFile,
+} from '@floway-dev/plugin-sdk/repo';
 ```

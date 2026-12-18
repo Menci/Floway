@@ -6,7 +6,7 @@ import type { UpstreamRecord } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
 import { useRequiredUpstreamWebRegistration } from '../../upstreams';
 import { HuePicker } from '../upstreams/hue-picker';
-import { isOAuthUpstream, modelPrefixIsValid, modelsEditable, publicModelId, type EditorAuxData, type RuntimeInfo, type UpstreamEditLevel, type UpstreamEditorValues } from './data';
+import { isOAuthUpstream, isPluginConfigReadOnly, modelPrefixIsValid, modelsEditable, publicModelId, type EditorAuxData, type RuntimeInfo, type UpstreamEditLevel, type UpstreamEditorValues } from './data';
 import { ApiPathsSection, UpstreamKindConfigSection } from './upstream-kind-config';
 import { MODEL_PREFIX_MAX_LENGTH, type UpstreamModelConfig } from '@floway-dev/upstream-shared';
 import { EditorSection } from '@floway-dev/upstream-web';
@@ -58,8 +58,11 @@ export function UpstreamConfigSidebar({
   // Models-level and view-only editors both read them; the difference between
   // the two lives in the model workspace, not in this sidebar.
   const immutable = editLevel !== 'full';
+  const pluginConfigReadOnly = isPluginConfigReadOnly(record);
   const [config, state] = useWatch({ control, name: ['config', 'state'] });
-  const usageRefreshRequirement = registration.usageRefreshRequirement?.(config, state);
+  const usageRefreshRequirement = pluginConfigReadOnly
+    ? undefined
+    : registration.usageRefreshRequirement?.(config, state);
   const usageRefreshDisabled = usageRefreshRequirement?.disabled ?? false;
   const usageRefreshInfo = [
     t('upstreams.editor.usageRefresh.description'),
@@ -136,7 +139,7 @@ export function UpstreamConfigSidebar({
               </Field>
             )} />
           </EditorSection>}
-          {registration.ApiPathsSection !== undefined && (
+          {!pluginConfigReadOnly && registration.ApiPathsSection !== undefined && (
             <EditorSection title={t('upstreams.editor.sections.apiPaths')}>
               <ApiPathsSection readOnly={immutable} record={record} />
             </EditorSection>

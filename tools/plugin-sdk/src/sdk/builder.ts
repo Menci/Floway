@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join, resolve } from 'node:path';
 
-import { strToU8, zipSync, type Zippable } from 'fflate';
+import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate';
 import { createGenerator, presetWind3 } from 'unocss';
 import { build as viteBuild, runnerImport, type Plugin } from 'vite';
 
@@ -17,7 +17,6 @@ import {
   parsePluginManifest,
   PLUGIN_ARCHIVE_EXTENSION,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
-  type HostCompatTable,
   type PluginContributions,
   type PluginManifest,
   type PluginSide,
@@ -278,11 +277,11 @@ const buildPluginSide = async (params: {
   };
 };
 
-const buildSideHostCompat = (
+const buildSideHostCompat = async (
   side: PluginSide,
   importedSymbols: Readonly<Record<string, ReadonlySet<string>>>,
-  hostCompatTable: HostCompatTable,
-): Readonly<Record<string, Readonly<Record<string, string>>>> => {
+): Promise<Readonly<Record<string, Readonly<Record<string, string>>>>> => {
+  const hostCompatTable = await getDefaultHostCompatTable();
   const result: Record<string, Record<string, string>> = {};
   for (const specifier of Object.keys(importedSymbols).sort(compareCodeUnits)) {
     if (!Object.hasOwn(hostCompatTable.packages, specifier)) {
@@ -306,20 +305,31 @@ const buildSideHostCompat = (
   return result;
 };
 
+const readArchiveManifestId = (archivePath: string): string | null => {
+  try {
+    const bytes = new Uint8Array(readFileSync(archivePath));
+    const entries = unzipSync(bytes, { filter: file => file.name === 'manifest.json' });
+    const manifestBytes = entries['manifest.json'];
+    if (manifestBytes === undefined) return null;
+    const raw: unknown = JSON.parse(strFromU8(manifestBytes));
+    return isPlainObject(raw) && typeof raw.id === 'string' ? raw.id : null;
+  } catch {
+    return null;
+  }
+};
+
 const removeStalePluginArchives = (
   outDir: string,
   pluginId: string,
   currentFilename: string,
 ): void => {
-  const stalePrefix = `${pluginId}-`;
   for (const entry of readdirSync(outDir, { withFileTypes: true })) {
-    if (
-      entry.isFile()
-      && entry.name.startsWith(stalePrefix)
-      && entry.name.endsWith(PLUGIN_ARCHIVE_EXTENSION)
-      && entry.name !== currentFilename
-    ) {
-      rmSync(join(outDir, entry.name));
+    if (!entry.isFile() || !entry.name.endsWith(PLUGIN_ARCHIVE_EXTENSION) || entry.name === currentFilename) {
+      continue;
+    }
+    const candidatePath = join(outDir, entry.name);
+    if (readArchiveManifestId(candidatePath) === pluginId) {
+      rmSync(candidatePath);
     }
   }
 };
@@ -336,7 +346,6 @@ export interface PluginBuildSpec {
   readonly fallbackTsconfig?: string;
   readonly allowedBundledFlowayPackages: ReadonlySet<string>;
   readonly writeArchive?: boolean;
-  readonly hostCompatTable?: HostCompatTable;
   readonly server?: {
     readonly rootDir: string;
     readonly entryId: string;
@@ -355,7 +364,6 @@ export interface BuildPluginOptions {
   readonly configPath?: string;
   readonly outDir?: string;
   readonly writeArchive?: boolean;
-  readonly hostCompatTable?: HostCompatTable;
 }
 
 export interface BuildPluginResult {
@@ -368,7 +376,7 @@ export interface BuildPluginResult {
 
 export const compilePluginSpec = async (spec: PluginBuildSpec): Promise<BuildPluginResult> => {
   const startedAt = performance.now();
-  const hostCompatTable = spec.hostCompatTable ?? await getDefaultHostCompatTable();
+  const hostCompatTable = await getDefaultHostCompatTable();
   const archiveEntries = new Map<string, Uint8Array>();
 
   let serverCompat: Readonly<Record<string, Readonly<Record<string, string>>>> | undefined;
@@ -386,7 +394,7 @@ export const compilePluginSpec = async (spec: PluginBuildSpec): Promise<BuildPlu
       allowedBundledFlowayPackages: spec.allowedBundledFlowayPackages,
     });
     archiveEntries.set('server/index.mjs', strToU8(serverOut.code));
-    serverCompat = buildSideHostCompat('server', serverOut.capture.importedSymbols, hostCompatTable);
+    serverCompat = await buildSideHostCompat('server', serverOut.capture.importedSymbols);
   }
 
   if (spec.web) {
@@ -399,7 +407,7 @@ export const compilePluginSpec = async (spec: PluginBuildSpec): Promise<BuildPlu
       allowedBundledFlowayPackages: spec.allowedBundledFlowayPackages,
     });
     archiveEntries.set('web/index.mjs', strToU8(webOut.code));
-    webCompat = buildSideHostCompat('web', webOut.capture.importedSymbols, hostCompatTable);
+    webCompat = await buildSideHostCompat('web', webOut.capture.importedSymbols);
 
     const styleCss = await generatePluginWebCss(
       spec.web.sourceDir,
@@ -530,7 +538,6 @@ const resolveConfigSpec = async (
     ...(fallbackTsconfig !== undefined ? { fallbackTsconfig } : {}),
     allowedBundledFlowayPackages: EMPTY_PACKAGE_SET,
     ...(options.writeArchive !== undefined ? { writeArchive: options.writeArchive } : {}),
-    ...(options.hostCompatTable !== undefined ? { hostCompatTable: options.hostCompatTable } : {}),
     ...(serverSpec !== undefined ? { server: serverSpec } : {}),
     ...(webSpec !== undefined ? { web: webSpec } : {}),
   };

@@ -1,5 +1,6 @@
-import { expect, test, vi } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 
+import { resetWebPluginsForTesting } from '../../src/plugins/loader';
 import { clientLoader } from '../../src/routes/dashboard-providers-upstreams-copy';
 import { upstreamRecord } from '../api/upstream-fixture';
 import {
@@ -7,16 +8,26 @@ import {
   withMockUpstreamWebRegistrations,
 } from '@floway-dev/upstream-web/testing';
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), list: vi.fn(), loadAux: vi.fn() }));
+const mocks = vi.hoisted(() => ({ get: vi.fn(), list: vi.fn(), loadAux: vi.fn(), webRuntime: vi.fn() }));
 vi.mock('../../src/routes/guards', () => ({ requireDashboardAdmin: vi.fn() }));
 vi.mock('../../src/api/client', () => ({
-  api: { api: { upstreams: { ':id': { $get: mocks.get }, $get: mocks.list } } },
+  api: {
+    api: {
+      plugins: { 'web-runtime': { $get: mocks.webRuntime } },
+      upstreams: { ':id': { $get: mocks.get }, $get: mocks.list },
+    },
+  },
   callApi: (operation: () => unknown) => operation(),
 }));
 vi.mock('../../src/components/upstream-editor/data', async importOriginal => ({
   ...await importOriginal<typeof import('../../src/components/upstream-editor/data')>(),
   loadEditorAux: mocks.loadAux,
 }));
+
+afterEach(() => {
+  resetWebPluginsForTesting();
+  vi.clearAllMocks();
+});
 
 test('delegates copy cloning to the owning registration and resets identity, hue, and refresh interval', async () => {
   const source = upstreamRecord('up_copy', {
@@ -89,6 +100,43 @@ test('redirects to upstreams list when copying an upstream whose plugin is unava
     thrown = error;
   }
 
+  expect(thrown).toBeInstanceOf(Response);
+  expect((thrown as Response).status).toBe(302);
+  expect((thrown as Response).headers.get('location')).toBe('/dashboard/providers/upstreams');
+});
+
+test('redirects to upstreams list when source kind is not creatable after syncing web plugins', async () => {
+  const source = {
+    ...upstreamRecord('up_uncreatable', {
+      name: 'Uncreatable Source',
+      kind: 'custom',
+      config: {
+        baseUrl: 'https://api.example.com',
+        apiKey: 'sk-test',
+        endpoints: { openaiChatCompletions: {} },
+        ingressHeadersRules: [],
+        modelsFetch: { enabled: false, authStyle: 'bearer' },
+        openaiResponsesRetentionSeconds: 0,
+        openaiResponsesWebSocket: false,
+      },
+      manual_models: [],
+      state: null,
+    }),
+    kind: 'offline-plugin-kind',
+  };
+  mocks.get.mockResolvedValue({ data: source, error: null });
+  mocks.list.mockResolvedValue({ data: [source], error: null });
+  mocks.loadAux.mockResolvedValue({ proxies: [], runtime: { kind: 'node', runtimeLocation: 'TEST' } });
+  mocks.webRuntime.mockResolvedValue({ data: { plugins: [] }, error: null });
+
+  let thrown: unknown = null;
+  try {
+    await clientLoader({ params: { id: source.id } } as Parameters<typeof clientLoader>[0]);
+  } catch (error) {
+    thrown = error;
+  }
+
+  expect(mocks.webRuntime).toHaveBeenCalledTimes(1);
   expect(thrown).toBeInstanceOf(Response);
   expect((thrown as Response).status).toBe(302);
   expect((thrown as Response).headers.get('location')).toBe('/dashboard/providers/upstreams');
