@@ -21,12 +21,12 @@ Each compiled plugin side (`server/index.mjs`, `web/index.mjs`) is a single self
 export default (__flowayImport) => {
   const { defineUpstreamControlPlaneRegistration } = __flowayImport('@floway-dev/upstream-control-plane');
   // ... bundled plugin code and private third-party dependencies ...
-  return { default: { setup(ctx) { ctx.registerUpstream(registration); } } };
+  return { setup(ctx) { ctx.registerUpstream(registration); } };
 };
 ```
 
-- **Server entry (`src/server/index.ts`)**: `export default { setup(ctx) { ctx.registerUpstream(controlPlaneRegistration); } }`.
-- **Web entry (`src/web/index.tsx`)**: `export default { setup(ctx) { ctx.registerUpstream(webRegistration); } }`.
+- **Server entry (`src/server/index.ts`)**: `export const setup = (ctx) => { ctx.registerUpstream(controlPlaneRegistration); };`.
+- **Web entry (`src/web/index.tsx`)**: `export const setup = (ctx) => { ctx.registerUpstream(webRegistration); };`.
 - **Web Standard APIs only**: plugins must never import `node:*` or `cloudflare:*` builtins. Use `fetch`, `crypto`, `URL`, `TextEncoder`, `ReadableStream`, and whitelisted host modules.
 - **Private third-party dependencies** (such as `uuid`, `oauth4webapi`, `@noble/hashes`, or `@fluentui/react-icons`) are bundled directly into the plugin side chunk using runtime-agnostic ESM conditions (`worker`, `browser`, `module`, `import`, `default`).
 - **Non-whitelisted `@floway-dev/*` imports** are rejected at build time.

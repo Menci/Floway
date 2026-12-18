@@ -332,11 +332,11 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     expect(assetRes.headers.get('cache-control')).toBe('private, max-age=31536000, immutable');
     expect(await assetRes.text()).toContain('"v1"');
 
-    const serverLeakRes = await requestApp(`/api/plugins/acme-plugin/${installed.sha256}/web/server/index.mjs`, {
+    const serverLeakRes = await requestApp(`/api/plugins/acme-plugin/${installed.sha256}/assets/server/index.mjs`, {
       headers: { 'x-floway-session': adminSession },
     });
     expect(serverLeakRes.status).toBe(404);
-    const manifestLeakRes = await requestApp(`/api/plugins/acme-plugin/${installed.sha256}/web/manifest.json`, {
+    const manifestLeakRes = await requestApp(`/api/plugins/acme-plugin/${installed.sha256}/assets/manifest.json`, {
       headers: { 'x-floway-session': adminSession },
     });
     expect(manifestLeakRes.status).toBe(404);

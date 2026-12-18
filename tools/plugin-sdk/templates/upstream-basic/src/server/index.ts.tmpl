@@ -81,12 +81,14 @@ const configSchema = z.object({
   apiKey: z.string().exactOptional(),
 });
 
+const manualModelsSchema = z.array(upstreamModelSchema).min(1, 'manual_models must be a non-empty array');
+
 const parseConfig = (raw: unknown): {{pascalKind}}StoredConfig => configSchema.parse(raw);
 
-const buildHeaders = (config: {{pascalKind}}StoredConfig): Record<string, string> => ({
-  'content-type': 'application/json',
-  ...(config.apiKey ? { authorization: `Bearer ${config.apiKey}` } : {}),
-});
+const buildHeaders = (config: {{pascalKind}}StoredConfig): [string, string][] => [
+  ['content-type', 'application/json'],
+  ...(config.apiKey ? [['authorization', `Bearer ${config.apiKey}`] as [string, string]] : []),
+];
 
 const projectModels = (
   record: UpstreamRecord,
@@ -149,9 +151,10 @@ export const controlPlaneRegistration = defineUpstreamControlPlaneRegistration<{
   runtime: runtimeRegistration,
   createBodyFields: {
     config: configSchema,
-    manual_models: z.array(upstreamModelSchema).min(1, 'manual_models must be a non-empty array'),
+    manual_models: manualModelsSchema,
   },
   normalizeConfig: record => parseConfig(record.config),
+  validateManualModels: raw => manualModelsSchema.parse(raw) as UpstreamModelConfig[],
   serializeRedacted: (base, upstream, manualModels) => {
     const config = parseConfig(upstream.config);
     return {
@@ -181,8 +184,6 @@ export const controlPlaneRegistration = defineUpstreamControlPlaneRegistration<{
   }),
 });
 
-export default {
-  setup(ctx: { registerUpstream: (reg: unknown) => void }) {
-    ctx.registerUpstream(controlPlaneRegistration);
-  },
+export const setup = (ctx: { registerUpstream: (reg: unknown) => void }) => {
+  ctx.registerUpstream(controlPlaneRegistration);
 };

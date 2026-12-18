@@ -403,20 +403,16 @@ const resolveBuiltinSpec = (
 
   const serverVirtualCode = [
     `import { ${controlPlaneExport} as registration } from ${JSON.stringify(controlPlaneEntry)};`,
-    'export default {',
-    '  setup(ctx) {',
-    '    ctx.registerUpstream(registration);',
-    '  },',
+    'export const setup = (ctx) => {',
+    '  ctx.registerUpstream(registration);',
     '};',
     '',
   ].join('\n');
 
   const webVirtualCode = [
     `import { ${webExport} as registration } from ${JSON.stringify(webEntry)};`,
-    'export default {',
-    '  setup(ctx) {',
-    '    ctx.registerUpstream(registration);',
-    '  },',
+    'export const setup = (ctx) => {',
+    '  ctx.registerUpstream(registration);',
     '};',
     '',
   ].join('\n');

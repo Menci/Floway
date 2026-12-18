@@ -23,12 +23,4 @@ await initI18n({
     : {}),
 });
 
-// `@floway-dev/web-i18n` forwards `bindI18nStore` only when a post-processor is
-// active, so set `react.bindI18nStore` directly as well to make `useTranslation`
-// re-render whenever plugin locale bundles are added at runtime.
-i18n.options.react = {
-  ...i18n.options.react,
-  bindI18nStore: 'added',
-};
-
 export { i18n, setLanguage };

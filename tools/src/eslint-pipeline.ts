@@ -129,6 +129,9 @@ export const DEFINE_SPACE_ALLOWLIST: Readonly<Record<string, DefineSpaceAllowlis
  */
 export const COMPILE_ALLOWLIST: ReadonlySet<string> = new Set([
   'gateway/data-plane/src/pipelines/compiled.ts',
+  // Static per-op preflight validation of uploaded plugin pipelines before
+  // committing healthy ops to `upstreamRegistry` for `compiled.ts`.
+  'gateway/plugins/runtime/src/upstream-driver.ts',
 ]);
 
 /*

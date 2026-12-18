@@ -86,7 +86,7 @@ const pluginOperationErrorResponse = (c: Context, error: PluginOperationError) =
 };
 
 const extractWebAssetPath = (fullPath: string, id: string, sha256: string): string | null => {
-  const marker = `/${id}/${sha256}/web/`;
+  const marker = `/${id}/${sha256}/assets/`;
   const markerIndex = fullPath.indexOf(marker);
   if (markerIndex < 0) return null;
   const raw = fullPath.slice(markerIndex + marker.length);
@@ -108,7 +108,7 @@ export const createPluginRoutes = (pluginManager: PluginManager) =>
       const { repo } = gatewayRuntimeBindingsFromContext(c);
       return c.json(await pluginManager.getWebRuntimeResponse(repo), 200);
     })
-    .get('/:id/:sha256/web/*', async c => {
+    .get('/:id/:sha256/assets/*', async c => {
       const id = c.req.param('id');
       const sha256 = c.req.param('sha256');
       const assetPath = extractWebAssetPath(c.req.path, id, sha256);

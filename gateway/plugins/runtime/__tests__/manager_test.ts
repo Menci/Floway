@@ -191,10 +191,10 @@ describe('PluginManager', () => {
 
     const webRuntime = await manager.getWebRuntimeResponse(repo);
     expect(webRuntime.plugins).toHaveLength(1);
-    expect(webRuntime.plugins[0]!.entryUrl).toBe(`/api/plugins/acme-plugin/${installed.sha256}/web/web/index.mjs`);
-    expect(webRuntime.plugins[0]!.styleUrls).toEqual([`/api/plugins/acme-plugin/${installed.sha256}/web/web/styles.css`]);
+    expect(webRuntime.plugins[0]!.entryUrl).toBe(`/api/plugins/acme-plugin/${installed.sha256}/assets/web/index.mjs`);
+    expect(webRuntime.plugins[0]!.styleUrls).toEqual([`/api/plugins/acme-plugin/${installed.sha256}/assets/web/styles.css`]);
     expect(webRuntime.plugins[0]!.localeUrls).toEqual({
-      en: `/api/plugins/acme-plugin/${installed.sha256}/web/web/locales/en.json`,
+      en: `/api/plugins/acme-plugin/${installed.sha256}/assets/web/locales/en.json`,
     });
 
     const webEntry = await manager.readWebAsset('acme-plugin', installed.sha256, 'web/index.mjs', repo, fileStore);

@@ -1064,6 +1064,9 @@ importers:
         specifier: ^8.23.2
         version: 8.23.2
     devDependencies:
+      '@floway-dev/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../tools/plugin-sdk
       '@floway-dev/test-utils':
         specifier: workspace:*
         version: link:../../libs/test-utils
@@ -2331,6 +2334,9 @@ importers:
       '@unocss/postcss':
         specifier: ^66.14.0
         version: 66.14.0(postcss@8.5.35)
+      fflate:
+        specifier: ^0.8.4
+        version: 0.8.4
       happy-dom:
         specifier: ~21.0.4
         version: 21.0.4(patch_hash=133c4fab7543acd0892ba38e6adfdda44af0c85a750219360eb4fe27f3dc1a95)

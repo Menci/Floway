@@ -95,7 +95,7 @@ const archiveKeyFor = (pluginId: string, sha256: string): string =>
   `plugins/${pluginId}/${sha256}${PLUGIN_ARCHIVE_EXTENSION}`;
 
 const webAssetUrl = (pluginId: string, sha256: string, assetPath: string): string =>
-  `/api/plugins/${pluginId}/${sha256}/web/${assetPath}`;
+  `/api/plugins/${pluginId}/${sha256}/assets/${assetPath}`;
 
 const declaredWebAssetPaths = (manifest: PluginManifest): ReadonlySet<string> => {
   if (manifest.web === undefined) return new Set();

@@ -17,7 +17,7 @@ const USAGE = `Floway Plugin SDK CLI
 
 Usage:
   floway-plugin init <dir> [--id <id>] [--name <name>] [--kind <kind>] [--display-name <name>] [--force]
-  floway-plugin build [--builtin <vendor>] [--config <path>] [--out <dir>]
+  floway-plugin build [--builtin <vendor|all>] [--config <path>] [--out <dir>]
   floway-plugin check <file.flwplg>
   floway-plugin generate-host-compat [--check] [--out <path>]
 
@@ -90,6 +90,19 @@ export const runCli = async (
           out: { type: 'string' },
         },
       });
+      if (parsed.values.builtin === 'all') {
+        for (const vendor of BUILTIN_UPSTREAM_VENDORS) {
+          const built = await buildPluginArchive({
+            builtin: vendor,
+            ...(parsed.values.out !== undefined ? { outDir: parsed.values.out } : {}),
+          });
+          streams.stdout(
+            `Built ${built.manifest.id}@${built.manifest.version} -> ${built.archivePath} `
+            + `(${built.archiveBytes.length} bytes, ${built.files.length} files, ${built.durationMs}ms)`,
+          );
+        }
+        return 0;
+      }
       const built = await buildPluginArchive({
         ...(parsed.values.builtin !== undefined ? { builtin: parsed.values.builtin } : {}),
         ...(parsed.values.config !== undefined ? { configPath: parsed.values.config } : {}),

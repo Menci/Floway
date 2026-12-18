@@ -86,8 +86,6 @@ export const webRegistration = defineUpstreamWebRegistration<{{pascalKind}}Dashb
   ConfigSection: {{pascalKind}}Config,
 });
 
-export default {
-  setup(ctx: { registerUpstream: (reg: unknown) => void }) {
-    ctx.registerUpstream(webRegistration);
-  },
+export const setup = (ctx: { registerUpstream: (reg: unknown) => void }) => {
+  ctx.registerUpstream(webRegistration);
 };

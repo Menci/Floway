@@ -86,6 +86,10 @@ export const initI18n = async (options: InitI18nOptions): Promise<typeof i18n> =
       ? {
           postProcess: options.postProcessNames,
           postProcessPassResolved: true,
+        }
+      : {}),
+    ...((options.postProcessNames && options.postProcessNames.length > 0) || options.bindI18nStore
+      ? {
           react: {
             bindI18n: 'languageChanged',
             ...(options.bindI18nStore ? { bindI18nStore: options.bindI18nStore } : {}),
@@ -126,9 +130,13 @@ export const initTestI18n = (
       ? {
           postProcess: options.postProcessNames,
           postProcessPassResolved: true,
+        }
+      : {}),
+    ...((options?.postProcessNames && options.postProcessNames.length > 0) || options?.bindI18nStore
+      ? {
           react: {
             bindI18n: 'languageChanged',
-            ...(options.bindI18nStore ? { bindI18nStore: options.bindI18nStore } : {}),
+            ...(options?.bindI18nStore ? { bindI18nStore: options.bindI18nStore } : {}),
           },
         }
       : {}),

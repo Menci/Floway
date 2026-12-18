@@ -263,7 +263,6 @@ export class UpstreamExtensionPointDriver implements ExtensionPointDriver {
         }
 
         try {
-          // eslint-disable-next-line pipeline/compile-allowlist -- Static preflight of untrusted plugin pipelines before committing them to upstreamRegistry for single-point compilation in compiled.ts.
           compile(pipeline as Pipeline<any, any, any>);
           healthyPipelines[op as ProtocolOp] = pipeline;
           healthyOpCount += 1;

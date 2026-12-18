@@ -40,9 +40,9 @@ describe('buildPluginArchive (--builtin) & checkPluginArchive', () => {
       const localeZh = JSON.parse(strFromU8(unzipped['web/locales/zh-Hans.json']!)) as Record<string, unknown>;
 
       expect(serverCode).toContain('export default (__flowayImport) => {');
-      expect(serverCode).toContain('return { default:');
+      expect(serverCode).toContain('return { setup };');
       expect(webCode).toContain('export default (__flowayImport) => {');
-      expect(webCode).toContain('return { default:');
+      expect(webCode).toContain('return { setup };');
       // Scoped UnoCSS must never emit preflight resets or blocked font-mono utilities.
       expect(css).not.toContain('*,::before,::after');
       expect(css).not.toContain('.font-mono{');
