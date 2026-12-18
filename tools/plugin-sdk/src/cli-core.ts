@@ -44,7 +44,7 @@ const buildUsageText = (options: RunCliOptions): string => {
     '  floway-plugin init <dir> [--id <id>] [--name <name>] [--version <version>] [--kind <kind>] [--display-name <name>] [--sdk-tarball <path>] [--force]',
     `  ${extraCommands.build?.usageLine ?? 'floway-plugin build [--config <path>] [--out <dir>]'}`,
     '  floway-plugin check <file.flwplg>',
-    '  floway-plugin update-sdk [--url <url>] [--admin-key <key>] [--force] [--skip-typecheck]',
+    '  floway-plugin update-sdk [--url <url>] [--force] [--skip-typecheck]',
     '  floway-plugin upload [file.flwplg] [--dry-run] [--upgrade] [--id <pluginId>] [--url <url>] [--admin-key <key>]',
   ];
 
@@ -167,14 +167,12 @@ export const runCliCore = async (
         allowPositionals: false,
         options: {
           url: { type: 'string' },
-          'admin-key': { type: 'string' },
           force: { type: 'boolean', default: false },
           'skip-typecheck': { type: 'boolean', default: false },
         },
       });
       const result = await updatePluginSdk({
         ...(parsed.values.url !== undefined ? { url: parsed.values.url } : {}),
-        ...(parsed.values['admin-key'] !== undefined ? { adminKey: parsed.values['admin-key'] } : {}),
         force: parsed.values.force,
         skipTypecheck: parsed.values['skip-typecheck'],
       });

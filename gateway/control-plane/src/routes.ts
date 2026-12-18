@@ -15,7 +15,7 @@ import { createGroup, deleteGroup, listGroups, setGroupMember, updateGroup } fro
 import { createAlias, deleteAlias, listAliases, updateAlias } from './model-aliases/routes.ts';
 import { controlPlaneModels } from './models/routes.ts';
 import { performanceOverview } from './performance/routes.ts';
-import { createPluginRoutes } from './plugins/routes.ts';
+import { createPluginRoutes, createPluginSdkRoutes } from './plugins/routes.ts';
 import { createProxy, deleteProxy, listAllBackoffs, listProxies, listProxyBackoffs, listProxyOptions, resetProxyBackoffs, testProxy, updateProxy } from './proxies/routes.ts';
 import { accessRecordBody, upstreamMetricsQuery, upstreamOptionsQuery, authLoginBody, changeOwnPasswordBody, clientSettingsOverridesBody, updateOwnPreferencesBody, createAliasBody, createGroupBody, createKeyBody, createProxyBody, createUserBody, exportQuery, importBody, modelsQuery, performanceQuery, proxyOptionsQuery, resetBackoffBody, reorderAccessRecordsBody, reorderUpstreamsBody, resolveAccessBody, rotateKeyBody, siteSettingsBody, testProxyBody, tokenUsageOverviewQuery, tokenUsageQuery, updateAliasBody, updateGroupBody, updateKeyBody, updateProxyBody, updateUpstreamBody, updateUserBody, webSearchConfigSchema, webSearchUsageQuery } from './schemas.ts';
 import { getWebSearchConfigRoute, putWebSearchConfigRoute, testWebSearchConfigRoute } from './search-config/routes.ts';
@@ -201,6 +201,10 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
     .post('/auth/login', zValidator('json', authLoginBody), authLogin)
     // Public read: the sign-in page renders the site name before authentication.
     .get('/api/site-settings', getSiteSettings)
+    // Public read: self-hosted Plugin SDK bundle, skill guide, and metadata
+    // carry only open-source host declarations so coding agents and developers
+    // can fetch `skill.md` and download `@floway-dev/plugin-sdk` without credentials.
+    .route('/api/plugins/sdk', createPluginSdkRoutes())
     // Mount control-plane auth structurally after the public endpoints above so
     // every remaining /api/* and /auth/* route requires a session, admin key, or
     // API key without leaking into the data plane.

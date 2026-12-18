@@ -1933,11 +1933,9 @@ const en = {
       development: {
         title: 'Development',
         agentPromptTitle: 'Agent prompt',
-        agentPromptDescription: 'Setup, build, and upload instructions for coding agents targeting this instance',
-        sdkTitle: 'Plugin SDK',
+        agentPromptDescription: 'Give a coding agent instructions to build plugins for this instance',
+        sdkTitle: 'Download Plugin SDK',
         sdkSize: '{{size, bytes}}',
-        skillTitle: 'Skill guide',
-        skillDescription: 'Download `SKILL.md` for developing, checking, and uploading `.flwplg` plugins',
         unavailable: 'Run `pnpm run build:plugin-sdk` to package `@floway-dev/plugin-sdk` for this build',
         toast: {
           downloadPending: 'Downloading {{filename}}',

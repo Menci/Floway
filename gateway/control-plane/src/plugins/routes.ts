@@ -84,16 +84,13 @@ const handlePluginOp = async <T extends Response>(
   }
 };
 
-// Mounted at `/api/plugins` behind `controlPlaneAuthMiddleware`.
-// Web runtime discovery and plugin web asset reads are open to every authenticated
-// user; SDK distribution and plugin management routes require direct admin authentication.
-export const createPluginRoutes = (pluginManager: PluginManager) =>
-  new Hono<{ Variables: AuthVars }>()
-    .get('/web-runtime', async c => {
-      const { repo } = gatewayRuntimeBindingsFromContext(c);
-      return c.json(await pluginManager.getWebRuntimeResponse(repo), 200);
-    })
-    .get('/sdk/meta.json', adminDirectAuthMiddleware, async c => {
+// Mounted publicly at `/api/plugins/sdk` ahead of `controlPlaneAuthMiddleware`.
+// These assets contain only open-source host declarations, CLI bundle, templates,
+// and `SKILL.md` so coding agents and developers can fetch the skill and SDK
+// tarball without pre-configuring credentials.
+export const createPluginSdkRoutes = () =>
+  new Hono()
+    .get('/meta.json', async c => {
       const { pluginSdkAssets } = gatewayRuntimeBindingsFromContext(c);
       const bytes = await pluginSdkAssets?.readAsset('meta.json');
       if (bytes === null || bytes === undefined) {
@@ -105,7 +102,7 @@ export const createPluginRoutes = (pluginManager: PluginManager) =>
         'x-content-type-options': 'nosniff',
       });
     })
-    .get('/sdk/skill.md', adminDirectAuthMiddleware, async c => {
+    .get('/skill.md', async c => {
       const { pluginSdkAssets } = gatewayRuntimeBindingsFromContext(c);
       const bytes = await pluginSdkAssets?.readAsset('skill.md');
       if (bytes === null || bytes === undefined) {
@@ -120,7 +117,7 @@ export const createPluginRoutes = (pluginManager: PluginManager) =>
         },
       });
     })
-    .get('/sdk/tarballs/:filename', adminDirectAuthMiddleware, async c => {
+    .get('/tarballs/:filename', async c => {
       const filename = c.req.param('filename');
       if (!isValidPluginSdkTarballFilename(filename)) {
         return c.json({ error: 'Invalid plugin SDK tarball filename.' }, 400);
@@ -135,10 +132,20 @@ export const createPluginRoutes = (pluginManager: PluginManager) =>
         headers: {
           'content-type': 'application/gzip',
           'content-disposition': `attachment; filename="${filename}"`,
-          'cache-control': 'private, max-age=31536000, immutable',
+          'cache-control': 'public, max-age=31536000, immutable',
           'x-content-type-options': 'nosniff',
         },
       });
+    });
+
+// Mounted at `/api/plugins` behind `controlPlaneAuthMiddleware`.
+// Web runtime discovery and plugin web asset reads are open to every authenticated
+// user; plugin management operations require direct admin authentication.
+export const createPluginRoutes = (pluginManager: PluginManager) =>
+  new Hono<{ Variables: AuthVars }>()
+    .get('/web-runtime', async c => {
+      const { repo } = gatewayRuntimeBindingsFromContext(c);
+      return c.json(await pluginManager.getWebRuntimeResponse(repo), 200);
     })
     .get('/:id/:sha256/assets/*', async c => {
       const id = c.req.param('id');

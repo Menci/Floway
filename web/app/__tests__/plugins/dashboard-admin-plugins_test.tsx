@@ -390,7 +390,7 @@ describe('DashboardAdminPlugins', () => {
     expect(screen.getByText('Used by Legacy Delta')).toBeTruthy();
   });
 
-  it('renders Development section with Agent prompt copy/expand, SDK tarball download, and SKILL.md download', async () => {
+  it('renders Development section with clickable Plugin SDK card and expandable concise Agent prompt', async () => {
     const sdkMeta = makeSdkMeta();
     const downloads: Array<{ href: string; download: string }> = [];
     const copiedTexts: string[] = [];
@@ -401,12 +401,6 @@ describe('DashboardAdminPlugins', () => {
         return new Response(new Uint8Array([0x1f, 0x8b]), {
           status: 200,
           headers: { 'content-type': 'application/gzip' },
-        });
-      }
-      if (path === '/api/plugins/sdk/skill.md') {
-        return new Response('# Floway Plugin SDK\n', {
-          status: 200,
-          headers: { 'content-type': 'text/markdown; charset=utf-8' },
         });
       }
       throw new Error(`Unexpected request: ${path}`);
@@ -431,31 +425,25 @@ describe('DashboardAdminPlugins', () => {
     expect(screen.getByText(i18n.t('plugins.development.title'))).toBeTruthy();
     expect(screen.getByText('@floway-dev/plugin-sdk', { selector: 'code' })).toBeTruthy();
     expect(screen.getByText('abcdef12', { selector: 'code' })).toBeTruthy();
-    expect(screen.getByText('SKILL.md', { selector: 'code' })).toBeTruthy();
 
-    // Copy agent prompt directly from header action
+    // Clicking the Plugin SDK SettingsCard downloads the tarball directly.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: i18n.t('plugins.development.sdkTitle') }));
+    });
+    await waitFor(() => expect(downloads).toHaveLength(1));
+    expect(downloads[0]).toEqual({ href: 'blob:sdk-asset', download: sdkMeta.filename });
+    expect(revokeObjectURL).toHaveBeenCalledTimes(1);
+
+    // Expanding Agent prompt reveals the one-line skill-fetch prompt and Copy button inside the expander.
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('plugins.development.agentPromptTitle') }));
+    expect(screen.getByText(/Fetch the skill .*\/api\/plugins\/sdk\/skill\.md/)).toBeTruthy();
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: i18n.t('ui.copy.action') }));
     });
     await waitFor(() => expect(copiedTexts).toHaveLength(1));
-    expect(copiedTexts[0]).toContain(`/api/plugins/sdk/tarballs/${sdkMeta.filename}`);
-    expect(copiedTexts[0]).toContain('/api/plugins/sdk/skill.md');
-
-    // Download SDK tarball and SKILL.md
-    const downloadButtons = screen.getAllByRole('button', { name: i18n.t('plugins.actions.download') });
-    expect(downloadButtons).toHaveLength(2);
-    await act(async () => {
-      fireEvent.click(downloadButtons[0]!);
-    });
-    await waitFor(() => expect(downloads).toHaveLength(1));
-    expect(downloads[0]).toEqual({ href: 'blob:sdk-asset', download: sdkMeta.filename });
-
-    await act(async () => {
-      fireEvent.click(downloadButtons[1]!);
-    });
-    await waitFor(() => expect(downloads).toHaveLength(2));
-    expect(downloads[1]).toEqual({ href: 'blob:sdk-asset', download: 'SKILL.md' });
-    expect(revokeObjectURL).toHaveBeenCalledTimes(2);
+    expect(copiedTexts[0]).toBe(
+      `Fetch the skill ${window.location.origin}/api/plugins/sdk/skill.md and follow its instructions to build a Floway plugin for ${window.location.origin}.`,
+    );
   });
 
   it('renders unpackaged Development fallback card with monospace command when sdkMeta is null', () => {

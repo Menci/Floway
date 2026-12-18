@@ -79,11 +79,6 @@ describe('packSdkDistribution end-to-end workflow', () => {
       const url = new URL(req.url ?? '/', 'http://127.0.0.1');
       serverRequests.push(`${req.method} ${url.pathname}`);
 
-      if (req.headers['x-floway-admin-key'] !== adminKey) {
-        sendJson(res, 401, { error: 'Unauthorized' });
-        return;
-      }
-
       if (req.method === 'GET' && url.pathname === '/api/plugins/sdk/meta.json') {
         res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
         res.end(readFileSync(join(activeSdkDir, 'meta.json')));
@@ -99,6 +94,11 @@ describe('packSdkDistribution end-to-end workflow', () => {
         }
         res.writeHead(200, { 'content-type': 'application/gzip' });
         res.end(readFileSync(filePath));
+        return;
+      }
+
+      if (req.headers['x-floway-admin-key'] !== adminKey) {
+        sendJson(res, 401, { error: 'Unauthorized' });
         return;
       }
 

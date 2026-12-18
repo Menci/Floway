@@ -4,7 +4,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync,
 import { join, resolve } from 'node:path';
 
 import { diffHostCompatTables, type HostCompatDiff } from './compat-diff.ts';
-import { buildAdminAuthHeaders, loadFlowayEnv, type LoadFlowayEnvOptions } from './env.ts';
+import { loadFlowayEnv, type LoadFlowayEnvOptions } from './env.ts';
 import {
   isValidPluginSdkTarballFilename,
   parsePluginSdkMeta,
@@ -24,7 +24,7 @@ export type CommandRunner = (
   cwd: string,
 ) => CommandRunResult;
 
-export interface UpdatePluginSdkOptions extends LoadFlowayEnvOptions {
+export interface UpdatePluginSdkOptions extends Omit<LoadFlowayEnvOptions, 'adminKey'> {
   readonly force?: boolean;
   readonly skipTypecheck?: boolean;
   readonly fetchImpl?: typeof fetch;
@@ -134,10 +134,9 @@ export const updatePluginSdk = async (
   const previousCompat = readInstalledHostCompat(projectDir);
 
   const fetchImpl = options.fetchImpl ?? fetch;
-  const authHeaders = buildAdminAuthHeaders(connection.adminKey);
 
   const metaUrl = `${connection.url}/api/plugins/sdk/meta.json`;
-  const metaResponse = await fetchImpl(metaUrl, { headers: authHeaders });
+  const metaResponse = await fetchImpl(metaUrl);
   if (!metaResponse.ok) {
     throw new Error(await readHttpError(metaResponse, `Failed to fetch ${metaUrl}`));
   }
@@ -167,7 +166,7 @@ export const updatePluginSdk = async (
   }
 
   const tarballUrl = `${connection.url}/api/plugins/sdk/tarballs/${encodeURIComponent(meta.filename)}`;
-  const tarballResponse = await fetchImpl(tarballUrl, { headers: authHeaders });
+  const tarballResponse = await fetchImpl(tarballUrl);
   if (!tarballResponse.ok) {
     throw new Error(await readHttpError(tarballResponse, `Failed to download ${tarballUrl}`));
   }

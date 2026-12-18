@@ -1,15 +1,13 @@
 import {
-  ArrowDownloadRegular,
+  ArrowDownload24Regular,
   Bot24Regular,
   Code24Regular,
-  DocumentText24Regular,
 } from '@fluentui/react-icons';
 import { useMemo, useState } from 'react';
 
 import { useTranslation } from '../../i18n/translation';
 import {
   buildPluginSdkAgentPrompt,
-  downloadPluginSdkSkill,
   downloadPluginSdkTarball,
 } from './sdk';
 import type { PluginSdkMeta } from '@floway-dev/gateway-plugins-shared';
@@ -24,10 +22,9 @@ import {
   useOutcomeToasts,
 } from '@floway-dev/web-ui';
 import { InlineMarkdown } from '@floway-dev/web-ui/markdown';
-import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
 import { fluentComponents } from '@floway-dev/web-winui';
 
-const { Button, Spinner, Text, makeStyles } = fluentComponents;
+const { Button, Text, makeStyles } = fluentComponents;
 
 const useStyles = makeStyles({
   mutedIcon: {
@@ -43,22 +40,12 @@ const useStyles = makeStyles({
     marginInline: '8px',
     userSelect: 'none',
   },
-  // Same WinUI Expander solid-fill frame used by `CodeBlock`, keeping the
-  // preview legible over the expander body without duplicating the header copy bar.
-  // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/Expander/Expander_themeresources.xaml#L5
-  // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/Common_themeresources_any.xaml#L46
-  promptFrame: {
-    backgroundColor: 'var(--winui-solid-background-fill-tertiary)',
-    border: '1px solid var(--winui-control-stroke-default)',
-    borderRadius: 'var(--winui-control-corner-radius)',
-    overflow: 'hidden',
+  promptBody: {
+    display: 'grid',
+    gap: '12px',
+    justifyItems: 'start',
   },
-  promptScroll: {
-    maxHeight: '340px',
-  },
-  promptPre: {
-    margin: 0,
-    padding: '12px',
+  promptText: {
     whiteSpace: 'pre-wrap',
     wordBreak: 'break-word',
   },
@@ -79,16 +66,14 @@ export function PluginDevelopmentSection({
   const clipboard = useCopyToClipboard();
   const copyLabel = useCopyLabel();
   const [downloadingSdk, setDownloadingSdk] = useState(false);
-  const [downloadingSkill, setDownloadingSkill] = useState(false);
 
   const agentPrompt = useMemo(
-    () => (sdkMeta === null ? null : buildPluginSdkAgentPrompt(window.location.origin, sdkMeta)),
-    [sdkMeta],
+    () => buildPluginSdkAgentPrompt(window.location.origin),
+    [],
   );
   const promptCopyOutcome = clipboard.outcomeFor(PROMPT_COPY_KEY);
 
   const handleCopyPrompt = () => {
-    if (agentPrompt === null) return;
     onError(null);
     clipboard.copy(agentPrompt, PROMPT_COPY_KEY);
   };
@@ -106,21 +91,6 @@ export function PluginDevelopmentSection({
       return;
     }
     handle.succeed(t('plugins.development.toast.downloadSuccess', { filename: sdkMeta.filename }));
-  };
-
-  const handleDownloadSkill = async () => {
-    if (downloadingSkill) return;
-    setDownloadingSkill(true);
-    onError(null);
-    const handle = toasts.start(t('plugins.development.toast.downloadPending', { filename: 'SKILL.md' }));
-    const error = await downloadPluginSdkSkill();
-    setDownloadingSkill(false);
-    if (error !== null) {
-      handle.settle();
-      onError(error);
-      return;
-    }
-    handle.succeed(t('plugins.development.toast.downloadSuccess', { filename: 'SKILL.md' }));
   };
 
   const shortCommit = sdkMeta?.commit.slice(0, 8) ?? '';
@@ -141,40 +111,7 @@ export function PluginDevelopmentSection({
         />
       ) : (
         <>
-          <SettingsExpander
-            action={
-              <Button
-                appearance="secondary"
-                icon={copyOutcomeIcon(promptCopyOutcome)}
-                onClick={handleCopyPrompt}
-              >
-                {copyLabel(promptCopyOutcome, t('ui.copy.action'))}
-              </Button>
-            }
-            description={<InlineMarkdown>{t('plugins.development.agentPromptDescription')}</InlineMarkdown>}
-            header={t('plugins.development.agentPromptTitle')}
-            icon={<Bot24Regular />}
-          >
-            <div className={styles.promptFrame}>
-              <ScrollArea axes="vertical" className={styles.promptScroll}>
-                <Text as="pre" block className={styles.promptPre} font="monospace" size={200}>
-                  {agentPrompt}
-                </Text>
-              </ScrollArea>
-            </div>
-          </SettingsExpander>
-
           <SettingsCard
-            action={
-              <Button
-                appearance="secondary"
-                disabledFocusable={downloadingSdk}
-                icon={downloadingSdk ? <Spinner size="tiny" /> : <ArrowDownloadRegular />}
-                onClick={() => void handleDownloadSdk()}
-              >
-                {t('plugins.actions.download')}
-              </Button>
-            }
             description={
               <span className={styles.metaRow}>
                 <code>@floway-dev/plugin-sdk</code>
@@ -191,24 +128,28 @@ export function PluginDevelopmentSection({
               </span>
             }
             header={t('plugins.development.sdkTitle')}
-            icon={<Code24Regular />}
+            icon={<ArrowDownload24Regular />}
+            onClick={downloadingSdk ? undefined : () => void handleDownloadSdk()}
           />
 
-          <SettingsCard
-            action={
+          <SettingsExpander
+            description={t('plugins.development.agentPromptDescription')}
+            header={t('plugins.development.agentPromptTitle')}
+            icon={<Bot24Regular />}
+          >
+            <div className={styles.promptBody}>
+              <Text block className={styles.promptText} font="monospace" size={200}>
+                {agentPrompt}
+              </Text>
               <Button
                 appearance="secondary"
-                disabledFocusable={downloadingSkill}
-                icon={downloadingSkill ? <Spinner size="tiny" /> : <ArrowDownloadRegular />}
-                onClick={() => void handleDownloadSkill()}
+                icon={copyOutcomeIcon(promptCopyOutcome)}
+                onClick={handleCopyPrompt}
               >
-                {t('plugins.actions.download')}
+                {copyLabel(promptCopyOutcome, t('ui.copy.action'))}
               </Button>
-            }
-            description={<InlineMarkdown>{t('plugins.development.skillDescription')}</InlineMarkdown>}
-            header={t('plugins.development.skillTitle')}
-            icon={<DocumentText24Regular />}
-          />
+            </div>
+          </SettingsExpander>
         </>
       )}
     </>

@@ -1907,11 +1907,9 @@ const zhHansCN = {
       development: {
         title: '开发',
         agentPromptTitle: 'Agent 提示词',
-        agentPromptDescription: '面向编码 Agent 的插件初始化、构建与上传指引',
-        sdkTitle: '插件 SDK',
+        agentPromptDescription: '为编码 Agent 提供针对当前实例的插件开发提示词',
+        sdkTitle: '下载插件 SDK',
         sdkSize: '{{size, bytes}}',
-        skillTitle: 'Skill 指南',
-        skillDescription: '下载 `SKILL.md`，用于开发、校验与上传 `.flwplg` 插件',
         unavailable: '当前构建未打包 `@floway-dev/plugin-sdk`，请运行 `pnpm run build:plugin-sdk` 后重试',
         toast: {
           downloadPending: '正在下载 {{filename}}',

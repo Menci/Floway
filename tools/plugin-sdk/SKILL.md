@@ -15,7 +15,7 @@ description: Build, validate, update SDK versions, and deploy Floway `.flwplg` u
 
 ## Self-Hosted SDK Bootstrap
 
-Floway does not publish `@floway-dev/plugin-sdk` to npm. Every Floway server hosts its own matching SDK bundle (types, CLI, templates, `SKILL.md`, and `host-compat.json`) behind admin authentication:
+Floway does not publish `@floway-dev/plugin-sdk` to npm. Every Floway server hosts its own matching SDK bundle (types, CLI, templates, `SKILL.md`, and `host-compat.json`) publicly without authentication:
 
 - `GET /api/plugins/sdk/meta.json` — version, commit, SHA-256, tarball filename, `hostContractEpoch`
 - `GET /api/plugins/sdk/skill.md` — this skill guide for the running Floway version
@@ -26,13 +26,10 @@ Bootstrap a brand-new plugin workspace against a running Floway instance:
 ```bash
 mkdir -p my-upstream-plugin/.floway && cd my-upstream-plugin
 export FLOWAY_URL="http://127.0.0.1:8788"
-export FLOWAY_ADMIN_KEY="your-admin-key"
 
-# 1. Fetch metadata and download the matching SDK tarball
-TARBALL="$(curl -fsS -H "x-floway-admin-key: $FLOWAY_ADMIN_KEY" "$FLOWAY_URL/api/plugins/sdk/meta.json" | node -e "const m=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(m.filename)")"
-curl -fsS -H "x-floway-admin-key: $FLOWAY_ADMIN_KEY" \
-  "$FLOWAY_URL/api/plugins/sdk/tarballs/$TARBALL" \
-  -o ".floway/$TARBALL"
+# 1. Fetch metadata and download the matching SDK tarball (public, no credentials needed)
+TARBALL="$(curl -fsSL "$FLOWAY_URL/api/plugins/sdk/meta.json" | node -e "const m=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(m.filename)")"
+curl -fsSL "$FLOWAY_URL/api/plugins/sdk/tarballs/$TARBALL" -o ".floway/$TARBALL"
 
 # 2. Install the SDK tarball and scaffold the workspace
 pnpm init
@@ -41,7 +38,7 @@ pnpm exec floway-plugin init . --sdk-tarball "file:./.floway/$TARBALL" --force
 pnpm install --ignore-scripts
 ```
 
-Configure `.env` (never commit `.env`; keep `.env.example` committed):
+Configure `.env` (never commit `.env`; keep `.env.example` committed). `FLOWAY_URL` is used by `update-sdk` and `upload`; `FLOWAY_ADMIN_KEY` is only required when uploading/managing plugins via `/api/plugins`:
 
 ```dotenv
 FLOWAY_URL=http://127.0.0.1:8788
@@ -159,10 +156,10 @@ export default defineFlowayPlugin({
 # Scaffold a new plugin workspace
 floway-plugin init ./my-upstream-plugin [--id acme.my-upstream] [--name "Acme Upstream"] [--version 0.1.0] [--kind acme-ai] [--display-name "Acme AI"] [--sdk-tarball <spec>] [--force]
 
-# Update @floway-dev/plugin-sdk from your running Floway server (.env: FLOWAY_URL + FLOWAY_ADMIN_KEY)
+# Update @floway-dev/plugin-sdk from your running Floway server (.env: FLOWAY_URL, no auth required)
 # Downloads + verifies SHA-256, updates package.json, runs pnpm install, syncs SKILL.md,
 # prints breaking host ABI diff, and runs tsc --noEmit.
-floway-plugin update-sdk [--url <url>] [--admin-key <key>] [--force] [--skip-typecheck]
+floway-plugin update-sdk [--url <url>] [--force] [--skip-typecheck]
 
 # Build .flwplg archive from floway.plugin.ts
 floway-plugin build [--config ./floway.plugin.ts] [--out ./dist]

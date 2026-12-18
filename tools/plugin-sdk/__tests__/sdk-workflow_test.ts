@@ -66,7 +66,7 @@ describe('updatePluginSdk', () => {
     mkdirSync(join(dir, '.agents/skills/floway-plugin'), { recursive: true });
     mkdirSync(join(dir, 'node_modules/@floway-dev/plugin-sdk'), { recursive: true });
 
-    writeFileSync(join(dir, '.env'), 'FLOWAY_URL=https://floway.example.com\nFLOWAY_ADMIN_KEY=admin-123\n');
+    writeFileSync(join(dir, '.env'), 'FLOWAY_URL=https://floway.example.com\n');
     writeFileSync(join(dir, '.floway/floway-plugin-sdk-00000000-11111111.tgz'), 'old-tarball');
     writeFileSync(join(dir, '.agents/skills/floway-plugin/SKILL.md'), '# Old Skill\n');
     writeFileSync(
@@ -141,8 +141,8 @@ describe('updatePluginSdk', () => {
     );
     expect(commands).toEqual(['pnpm install --ignore-scripts', 'pnpm exec tsc --noEmit']);
     expect(requests).toEqual([
-      { url: 'https://floway.example.com/api/plugins/sdk/meta.json', adminKey: 'admin-123' },
-      { url: `https://floway.example.com/api/plugins/sdk/tarballs/${newFilename}`, adminKey: 'admin-123' },
+      { url: 'https://floway.example.com/api/plugins/sdk/meta.json', adminKey: null },
+      { url: `https://floway.example.com/api/plugins/sdk/tarballs/${newFilename}`, adminKey: null },
     ]);
 
     const second = await updatePluginSdk({
@@ -164,7 +164,6 @@ describe('updatePluginSdk', () => {
     await expect(updatePluginSdk({
       cwd: dir,
       url: 'https://floway.example.com',
-      adminKey: 'admin-123',
       env: {},
       fetchImpl: async input => {
         if (String(input).endsWith('/meta.json')) {
