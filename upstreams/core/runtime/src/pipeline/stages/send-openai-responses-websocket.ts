@@ -12,6 +12,7 @@ import {
   type HttpTransportFailure,
 } from '../../http/types.ts';
 import {
+  WebSocketMessageTooLargeError,
   WebSocketStaleConnectionError,
   type OutboundWebSocketHandle,
 } from '../../outbound-websocket.ts';
@@ -23,7 +24,6 @@ import {
 import {
   extractUpstreamResponseId,
   handshakeHeadersForFirstTurn,
-  isTerminalFrameEvent,
   parseJsonObjectFrame,
   parsePreStreamErrorFrame,
 } from '../lib/openai-responses-websocket.ts';
@@ -61,6 +61,7 @@ import {
 } from '@floway-dev/pipeline';
 import {
   isOpenAIResponsesStreamEvent,
+  isOpenAIResponsesTerminalEvent,
   normalizeOpenAIResponsesStreamEvents,
   type CanonicalOpenAIResponsesPayload,
   type OpenAIResponsesStreamEventEx,
@@ -76,7 +77,10 @@ interface OpenAIResponsesWebSocketRequest {
   readonly message: Record<string, unknown>;
 }
 
-export type WebSocketControlEventHandler = (event: Record<string, unknown>) => boolean;
+export type WebSocketControlEventHandler = (
+  event: Record<string, unknown>,
+  detach: StageScope<UpstreamServices>['detach'],
+) => boolean;
 
 type OpenAIResponsesWebSocketBuildInput<
   ExtraNeeds extends TypedKeySpec = Record<never, never>,
@@ -102,7 +106,6 @@ interface SendOpenAIResponsesWebSocketStageOptions<
    */
   readonly createControlEventHandler?: (
     input: { readonly upstream: UpstreamSnapshot },
-    scope: StageScope<UpstreamServices>,
   ) => WebSocketControlEventHandler | null;
   /**
    * Whether this upstream honors OpenAI Responses WebSocket `response.interrupt`
@@ -125,7 +128,7 @@ const createOpenAIResponsesWebSocketEventStream = (
   gracefulInterrupt: GracefulInterruptControl | null,
   recorder: HttpCaptureRecorder | undefined,
 ): Stream<OpenAIResponsesStreamEventEx, OperationStreamError> =>
-  createStream<Result<OpenAIResponsesStreamEventEx, OperationStreamError>>(scope, producer => {
+  createStream(scope, producer => {
     const rawFrames = (async function* (): AsyncGenerator<
       Result<ParsedOpenAIResponsesEventFrame, OperationStreamError>,
       void,
@@ -139,6 +142,7 @@ const createOpenAIResponsesWebSocketEventStream = (
       };
 
       let reachedTerminal = false;
+      let sawErrorFrame = false;
       let upstreamResponseId = extractUpstreamResponseId(firstFrame.event);
       let unregisterGracefulInterrupt: (() => void) | null = null;
       const interruptState: {
@@ -330,7 +334,7 @@ const createOpenAIResponsesWebSocketEventStream = (
             }
           }
 
-          if (controlEventHandler?.(parsed) === true) continue;
+          if (controlEventHandler?.(parsed, producer.detach) === true) continue;
 
           if (!isOpenAIResponsesStreamEvent(parsed)) {
             const missingTypeMessage = 'Malformed upstream OpenAI Responses WebSocket event: missing string "type"';
@@ -347,9 +351,11 @@ const createOpenAIResponsesWebSocketEventStream = (
           if (recorder !== undefined) {
             recorder.recordChunk(utf8Encoder.encode(`${message.text}\n`));
           }
-          const isTerminal = isTerminalFrameEvent(parsed);
-          if (isTerminal) {
-            reachedTerminal = true;
+          const isErrorFrame = parsed.type === 'error';
+          const isTerminal = isOpenAIResponsesTerminalEvent(parsed);
+          if (isTerminal || isErrorFrame) {
+            if (isTerminal) reachedTerminal = true;
+            else sawErrorFrame = true;
             clearGracefulRegistration();
             interruptState.callbacks = null;
             recorderTerminated = true;
@@ -359,7 +365,7 @@ const createOpenAIResponsesWebSocketEventStream = (
             event: parsed,
             raw: message.text,
           });
-          if (isTerminal) return;
+          if (isTerminal || isErrorFrame) return;
         }
       } finally {
         producer.signal.removeEventListener('abort', onAbort);
@@ -372,11 +378,13 @@ const createOpenAIResponsesWebSocketEventStream = (
         if (!reachedTerminal || interruptState.awaitingAck || interruptState.unmatchedFrame) {
           const discardReason = producer.signal.aborted
             ? producer.signal.reason
-            : interruptState.awaitingAck
-              ? 'terminal event arrived with unacknowledged response.interrupt in flight'
-              : interruptState.unmatchedFrame
-                ? 'upstream emitted unexpected response.interrupt acknowledgement'
-                : 'stream terminated before terminal event';
+            : sawErrorFrame
+              ? 'upstream emitted mid-stream error event'
+              : interruptState.awaitingAck
+                ? 'terminal event arrived with unacknowledged response.interrupt in flight'
+                : interruptState.unmatchedFrame
+                  ? 'upstream emitted unexpected response.interrupt acknowledgement'
+                  : 'stream terminated before terminal event';
           await handle.discard(discardReason);
         }
       }
@@ -475,7 +483,7 @@ export const createSendOpenAIResponsesWebSocketStage = <
       } as OpenAIResponsesWebSocketBuildInput<ExtraNeeds>);
       const { url, headers, message: messageBody } = built;
 
-      const controlEventHandler = options.createControlEventHandler?.({ upstream }, scope) ?? null;
+      const controlEventHandler = options.createControlEventHandler?.({ upstream }) ?? null;
 
       const serializedBody = jsonReplayableBody(messageBody, scope.services.fileStore);
       const bodyByteLength = serializedBody.contentLength;
@@ -544,22 +552,10 @@ export const createSendOpenAIResponsesWebSocketStage = <
       // so oversized payloads fall back to HTTP without tearing down the live WS.
       const maxMessageBytes = options.resolveMaxMessageBytes?.(handle.connection.responseHeaders) ?? null;
       if (maxMessageBytes !== null && bodyByteLength > maxMessageBytes) {
-        const errorPayload = {
-          type: 'error',
-          status: 400,
-          error: {
-            type: 'invalid_request_error',
-            code: 'websocket_message_too_large',
-            message: `WebSocket request payload (${bodyByteLength} bytes) exceeds server limit (${maxMessageBytes} bytes).`,
-          },
-        };
-        const errorHead: HttpResponseHead = {
-          status: 400,
-          headers: [['content-type', 'application/json']],
-        };
-        captured.completeWithoutUpload(errorHead, utf8Encoder.encode(JSON.stringify(errorPayload)));
+        const tooLargeErr = new WebSocketMessageTooLargeError(bodyByteLength, maxMessageBytes);
+        captured.fail(tooLargeErr);
         return {
-          response: decodeProtocolErrorBody('openaiResponses', errorHead, { kind: 'json', value: errorPayload }),
+          response: transportError(tooLargeErr),
           'outbound.dialStartedAt': dialStartedAt,
         };
       }
@@ -709,7 +705,7 @@ export const createSendOpenAIResponsesWebSocketStage = <
             };
           }
 
-          if (controlEventHandler?.(parsed) === true) {
+          if (controlEventHandler?.(parsed, scope.detach) === true) {
             continue;
           }
 
@@ -734,7 +730,7 @@ export const createSendOpenAIResponsesWebSocketStage = <
               : handshakeHeadersForFirstTurn(handle.connection.responseHeaders),
           };
           recorder?.recordResponse(head);
-          const firstIsTerminal = isTerminalFrameEvent(parsed);
+          const firstIsTerminal = isOpenAIResponsesTerminalEvent(parsed);
           released = true; // Ownership transferred to stream wrapper.
           const stream = createOpenAIResponsesWebSocketEventStream(
             scope,

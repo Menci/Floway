@@ -928,7 +928,14 @@ describe('ChatGPT composed pipelines — alphaSearch & images', () => {
           },
         }));
         // Simulate Codex omitting closed output items from response.completed so
-        // restore-responses-output must run BELOW manage-session.
+        // restore-responses-output must run BELOW manage-session, and emitting
+        // a mid-stream `codex.rate_limits` after stage return (via producer.detach).
+        socket.pushText(JSON.stringify({
+          type: 'codex.rate_limits',
+          plan_type: 'plus',
+          metered_limit_name: 'codex',
+          rate_limits: { primary: { used_percent: 10 * turn + 5, window_minutes: 300, reset_at: 1_780_621_200 } },
+        }));
         socket.pushText(JSON.stringify({
           type: 'response.completed',
           response: {
@@ -976,7 +983,7 @@ describe('ChatGPT composed pipelines — alphaSearch & images', () => {
     expect('stream' in ws.sentBodies[0]!).toBe(false);
     expect((ws.sentBodies[0]!.client_metadata as Record<string, unknown>)[CHATGPT_RESPONSES_LITE_CLIENT_METADATA_KEY]).toBe('true');
     expect((ws.sentBodies[0]!.input as { type: string }[]).map(i => i.type)).toEqual(['additional_tools', 'message', 'message']);
-    expect(readQuotaEntry()?.codex.data.primary_used_percent).toBe(10);
+    expect(readQuotaEntry()?.codex.data.primary_used_percent).toBe(15);
 
     const t2 = await runOp('openaiResponses', {
       model: liteModel,
@@ -996,7 +1003,7 @@ describe('ChatGPT composed pipelines — alphaSearch & images', () => {
     expect(ws.dials).toHaveLength(1);
     expect(ws.sentBodies[1]!.previous_response_id).toBe('resp_lite_1');
     expect(ws.sentBodies[1]!.input).toEqual([{ type: 'message', role: 'user', content: 'second' }]);
-    expect(readQuotaEntry()?.codex.data.primary_used_percent).toBe(20);
+    expect(readQuotaEntry()?.codex.data.primary_used_percent).toBe(25);
   });
 
   test('openaiResponses WebSocket refreshes OAuth token on 401 handshake rejection and falls back to HTTP when exceeding max message bytes', async () => {

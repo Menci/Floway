@@ -10,6 +10,7 @@ import {
   type ProtocolOperationResult,
 } from '../../../src/index.ts';
 import {
+  WebSocketMessageTooLargeError,
   WebSocketStaleConnectionError,
   type UpstreamWebSocketService,
 } from '../../../src/outbound-websocket.ts';
@@ -1649,9 +1650,10 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
         if (wsFault === 'too_large') {
           return {
             kind: 'error',
-            error: protocolError(400, {
-              error: { code: 'websocket_message_too_large', message: 'payload too large' },
-            }).error,
+            error: {
+              kind: 'transport',
+              error: new WebSocketMessageTooLargeError(1024, 512),
+            },
           };
         }
         if (wsFault === 'handshake_404') {
@@ -1851,5 +1853,50 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
     }, store);
     expect(harness.calls[3]!.payload.previous_response_id).toBeUndefined();
     expect(harness.calls[3]!.payload.input).toHaveLength(5);
+  });
+
+  it('suppresses L1 writes when WS rejects previous_response_id as unsupported', async () => {
+    const store = createMemorySessionStore();
+    let turn = 0;
+    const harness = makeBranchHarness({
+      retentionSeconds: 0,
+      onWs: payload => {
+        if (payload.previous_response_id !== undefined) {
+          return {
+            kind: 'error',
+            error: protocolError(400, {
+              error: {
+                code: 'unsupported_parameter',
+                param: 'previous_response_id',
+                message: "Unsupported parameter: 'previous_response_id'",
+              },
+            }).error,
+          };
+        }
+        turn++;
+        return {
+          kind: 'events',
+          events: makeEvents({ responseId: `resp_u_${turn}`, output: [assistantText(`m_${turn}`, `U${turn}`)] }),
+        };
+      },
+      onHttp: () => { throw new Error('HTTP must not be called'); },
+    });
+
+    await harness.invoke({ input: [{ type: 'message', role: 'user', content: 'A' }] }, store);
+    expect(harness.egress.currentLocal()?.responseId).toBe('resp_u_1');
+
+    await harness.invoke({
+      input: [
+        { type: 'message', role: 'user', content: 'A' },
+        { type: 'message', role: 'assistant', content: 'U1' },
+        { type: 'message', role: 'user', content: 'B' },
+      ],
+    }, store);
+    expect(harness.egress.currentLocal()).toBeNull();
+    expect(harness.calls.map(c => c.payload.previous_response_id ?? null)).toEqual([
+      null,
+      'resp_u_1',
+      null,
+    ]);
   });
 });

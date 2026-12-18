@@ -78,14 +78,19 @@ export const servePipelineWebSocket = async (
 
   // Connection-scoped services shared across turns on this WebSocket: memoized
   // proxy catalog and web-search backend lookups, plus the stateful outbound
-  // WebSocket slot.
-  const connectionDialFactory = createOnDemandDialFactory({
+  // WebSocket slot. Rebuilding the on-demand dial factory on fresh dials keeps
+  // `proxyFallbackList` aligned with reloaded upstream snapshots while reusing
+  // the connection's proxy catalog.
+  const connectionProxyCatalog = createOnDemandDialFactory({
     repo: bindings.repo,
     runtimeLocation,
-  });
-  const connectionProxyCatalog = connectionDialFactory.sharedProxyCatalog;
+  }).sharedProxyCatalog;
   const connectionOutboundWebSocket = createOutboundWebSocketSlot({
-    webSocketDialer: upstream => connectionDialFactory.webSocketDialer(upstream),
+    webSocketDialer: upstream => createOnDemandDialFactory({
+      repo: bindings.repo,
+      runtimeLocation,
+      sharedProxyCatalog: connectionProxyCatalog,
+    }).webSocketDialer(upstream),
   });
   const connectionLocalWebSearch = createLocalWebSearchService({ repo: bindings.repo });
 

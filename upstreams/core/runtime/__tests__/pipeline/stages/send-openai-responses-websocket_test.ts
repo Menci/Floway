@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { createGracefulInterruptController } from '../../../src/graceful-interrupt.ts';
 import type { HttpCaptureRequest } from '../../../src/http/types.ts';
 import {
+  WebSocketMessageTooLargeError,
   WebSocketStaleConnectionError,
   type OutboundWebSocketHandle,
   type UpstreamWebSocketService,
@@ -411,10 +412,48 @@ describe('createSendOpenAIResponsesWebSocketStage', () => {
     expect(discarded).toBe(0);
     const opRes = res.response.response;
     expect(opRes.ok).toBe(false);
-    if (!opRes.ok && opRes.error.kind === 'protocol') {
-      expect(opRes.error.head.status).toBe(400);
-      expect((opRes.error.error as { error: { code: string } }).error.code).toBe('websocket_message_too_large');
+    if (!opRes.ok) {
+      expect(opRes.error.kind).toBe('transport');
+      if (opRes.error.kind === 'transport') {
+        expect(opRes.error.error).toBeInstanceOf(WebSocketMessageTooLargeError);
+      }
     }
+  });
+
+  it('emits mid-stream error frames, ends the turn immediately, and discards the socket', async () => {
+    const fake = createFakeWsConnection([], {
+      onSend: () => {
+        fake.pushText(JSON.stringify({
+          type: 'response.created',
+          response: { id: 'resp_err', object: 'response', model: 'gpt-5', status: 'in_progress', output: [], error: null, incomplete_details: null },
+        }));
+        fake.pushText(JSON.stringify({
+          type: 'error',
+          code: 'server_error',
+          message: 'mid-stream failure',
+        }));
+      },
+    });
+    let discarded = 0;
+    const events: OpenAIResponsesStreamEventEx[] = [];
+    await runPipeline(
+      buildPipeline(),
+      baseReq,
+      stubUpstreamServices({
+        ws: createStubWsService(async () => makeHandle(fake, { onDiscard: () => { discarded++; } })),
+      }),
+      {
+        onResponse: async (res, host) => {
+          if (!res.response.ok) return;
+          for await (const item of host.open(res.response.value.body)) {
+            if (item.ok) events.push(item.value);
+          }
+        },
+      },
+    );
+    expect(events.map(e => e.type)).toEqual(['response.created', 'error']);
+    expect(discarded).toBe(1);
+    expect(fake.connection.isOpen).toBe(false);
   });
 
   it('classifies pre-first-event EOF on a reused socket as WebSocketStaleConnectionError and discards mid-stream incomplete turns', async () => {

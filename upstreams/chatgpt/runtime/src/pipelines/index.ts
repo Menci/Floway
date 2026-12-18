@@ -41,7 +41,6 @@ import {
   defineSpace,
   required,
   type HttpHeaders,
-  type StageScope,
 } from '@floway-dev/pipeline';
 import { serializeOpenAIImagesEditsJsonPayload } from '@floway-dev/protocols/openai-images';
 import {
@@ -62,7 +61,6 @@ import {
   upstreamSpace,
   type BuildHttpRequestInput,
   type UpstreamPipelineMap,
-  type UpstreamServices,
   type UpstreamSnapshot,
   type WebSocketControlEventHandler,
 } from '@floway-dev/upstream';
@@ -86,8 +84,7 @@ const parseChatGPTWebSocketMaxMessageBytes = (responseHeaders: HttpHeaderLines):
 const createChatGPTWebSocketControlEventHandler = (
   upstreamId: string,
   accountId: string | null,
-  detach: StageScope<UpstreamServices>['detach'],
-): WebSocketControlEventHandler => (event: Record<string, unknown>) => {
+): WebSocketControlEventHandler => (event, detach) => {
   const type = event.type;
   if (type === 'codex.rate_limits') {
     const snapshot = parseChatGPTQuotaEvent(event, new Date());
@@ -230,11 +227,10 @@ export const chatgptPipelines = {
               }),
               resolveMaxMessageBytes: parseChatGPTWebSocketMaxMessageBytes,
               supportsGracefulInterrupt: true,
-              createControlEventHandler: ({ upstream }, scope) =>
+              createControlEventHandler: ({ upstream }) =>
                 createChatGPTWebSocketControlEventHandler(
                   upstream.id,
                   chatgptAccountId(upstream),
-                  scope.detach,
                 ),
             }),
           ],

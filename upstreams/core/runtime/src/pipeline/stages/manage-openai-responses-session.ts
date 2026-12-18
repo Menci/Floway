@@ -1,4 +1,5 @@
 import {
+  WebSocketMessageTooLargeError,
   WebSocketStaleConnectionError,
   type UpstreamWebSocketService,
 } from '../../outbound-websocket.ts';
@@ -330,6 +331,9 @@ const classifyWsAttemptError = (
     if (error.error instanceof WebSocketStaleConnectionError) {
       return { kind: 'stale_connection' };
     }
+    if (error.error instanceof WebSocketMessageTooLargeError) {
+      return { kind: 'message_too_large' };
+    }
     return { kind: 'ws_transport_fallback' };
   }
 
@@ -605,7 +609,7 @@ export const createManageOpenAIResponsesSessionBranch = <
       };
 
       const invalidatedResponseIds = new Set<string>();
-      let suppressDurableWrite = false;
+      let suppressSessionWrite = false;
 
       type BranchOutput = Awaited<ReturnType<typeof scope.to.http>>;
       interface AttemptResult {
@@ -631,7 +635,7 @@ export const createManageOpenAIResponsesSessionBranch = <
       ): Promise<void> => {
         invalidatedResponseIds.add(continuation.responseId);
         wsService?.clearState(connectionKey);
-        if (mismatch === 'unsupported') suppressDurableWrite = true;
+        if (mismatch === 'unsupported') suppressSessionWrite = true;
         if (continuation.durable) {
           if (session === undefined) {
             throw new Error('Durable continuation requires UpstreamServices.responsesSession');
@@ -762,9 +766,9 @@ export const createManageOpenAIResponsesSessionBranch = <
 
       const prefixHasher = session.prefixHasher;
       const wsGeneration = chosenWs !== null ? chosenWs.activeGeneration(connectionKey) : null;
-      const shouldWriteLocal = chosenWs !== null && wsGeneration !== null;
+      const shouldWriteLocal = chosenWs !== null && wsGeneration !== null && !suppressSessionWrite;
       const shouldWriteDurable = retentionSeconds > 0
-        && !suppressDurableWrite
+        && !suppressSessionWrite
         && payload.store !== false;
 
       if (!shouldWriteLocal && !shouldWriteDurable) {

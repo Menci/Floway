@@ -12,9 +12,6 @@ import {
   type Result,
 } from '@floway-dev/pipeline';
 import type { BufferedHttpBody } from '@floway-dev/protocols/common';
-import {
-  isOpenAIResponsesTerminalEvent,
-} from '@floway-dev/protocols/openai-responses';
 
 // RFC 6455 handshake, HTTP hop-by-hop, and representation/framing headers from
 // the 101 upgrade response that must not leak onto the turn response head.
@@ -30,9 +27,6 @@ const UPGRADE_HANDSHAKE_STRIPPED_RESPONSE_HEADERS = new Set([
   'transfer-encoding',
   'upgrade',
 ]);
-
-export const isTerminalFrameEvent = (event: { readonly type?: unknown }): boolean =>
-  event.type === 'error' || isOpenAIResponsesTerminalEvent(event);
 
 export const extractUpstreamResponseId = (event: unknown): string | null => {
   if (!isJsonObject(event) || !isJsonObject(event.response)) return null;

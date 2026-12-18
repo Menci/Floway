@@ -45,6 +45,21 @@ export class WebSocketStaleConnectionError extends Error {
   }
 }
 
+// Signals that a serialized WebSocket frame exceeds the server-advertised
+// message size cap before transmission, letting session stages fall back to
+// HTTP without closing the healthy outbound socket.
+export class WebSocketMessageTooLargeError extends Error {
+  readonly bodyByteLength: number;
+  readonly maxMessageBytes: number;
+
+  constructor(bodyByteLength: number, maxMessageBytes: number) {
+    super(`WebSocket request payload (${bodyByteLength} bytes) exceeds server limit (${maxMessageBytes} bytes).`);
+    this.name = 'WebSocketMessageTooLargeError';
+    this.bodyByteLength = bodyByteLength;
+    this.maxMessageBytes = maxMessageBytes;
+  }
+}
+
 export const toWebSocketUrl = (httpOrWsUrl: string): string => {
   const parsed = new URL(httpOrWsUrl);
   if (parsed.protocol === 'https:') {
