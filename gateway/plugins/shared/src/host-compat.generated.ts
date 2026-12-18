@@ -405,10 +405,11 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       routeOpenAIResponsesViaOpenAIChatCompletions: 'db8036b65f',
     },
     '@floway-dev/translate/decision': {
-      '*': '056f30579b',
+      '*': '07870386e9',
       decisionRequestIncompatibility: 'cc49811f64',
       parseDecisionRequest: '33c1692d1f',
       parseDecisionResponse: 'c2e1c703e4',
+      parseSystemOneMultipartRequest: '0f908c4f9e',
       renderDecisionResponse: '8c2a93fa0c',
       serializeDecisionRequest: '006f27958e',
     },
