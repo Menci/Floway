@@ -11,10 +11,10 @@ import {
   type TextValue,
 } from '@floway-dev/json-shared';
 import {
-  createStream,
   defineStep,
   required,
   service,
+  transformStream,
 } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import {
@@ -84,17 +84,9 @@ export const chatgptOpenAIResponsesLiteMembraneStage = defineStep({
 
     const { head, body } = res.response.value;
     const movedFields = encoded.movedFields;
-    const projected = createStream(scope, producer => (async function* () {
-      const reader = producer.open(body);
-      try {
-        for await (const item of projectMovedChatGPTResponsesFields(reader, movedFields)) {
-          yield item;
-          if (!item.ok) return;
-        }
-      } finally {
-        reader.discard();
-      }
-    })(), { moveResources: [body] });
+    const projected = transformStream(scope, body, (event, ctrl) => {
+      ctrl.emit(projectMovedChatGPTResponsesFields(event, movedFields));
+    });
 
     return {
       ...res,
