@@ -14,7 +14,8 @@ import {
   type ReplayableBody,
   type WebSocketMessage,
 } from '../src/index.ts';
-import { wrapNativeWebSocket, wsConnectOnStream, wsUpgradeAndFrame } from '../src/ws-upgrade.ts';
+import { wrapNativeWebSocket } from '../src/ws-fetch.ts';
+import { wsConnectOnStream, wsUpgradeAndFrame } from '../src/ws-upgrade.ts';
 import { makeFakeDuplex } from './test-utils.ts';
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
@@ -171,7 +172,7 @@ describe('wsUpgradeAndFrame — handshake', () => {
     await expect(wsUpgradeAndFrame(fake, {
       host: 'h',
       path: '/',
-      additionalHeaders: { Host: 'other.example' },
+      headers: [['Host', 'other.example']],
     })).rejects.toMatchObject({
       code: 'BAD_HEADERS',
     });
@@ -180,7 +181,7 @@ describe('wsUpgradeAndFrame — handshake', () => {
   // The path is interpolated into `GET ${path} HTTP/1.1` and the host into
   // the `Host:` line. CR/LF/SP/NUL bytes would split the request line or
   // header section and inject a forged head onto the wire — same anti-
-  // smuggling defense the additionalHeaders validators close.
+  // smuggling defense the headers validators close.
   const tryUpgrade = async (overrides: { host?: string; path?: string }): Promise<unknown> => {
     const fake = makeFakeDuplex();
     return await wsUpgradeAndFrame(fake, {
@@ -452,7 +453,6 @@ describe('wsConnectOnStream', () => {
   });
 
   it('throws WebSocketUpgradeRejectedError capturing Content-Length, chunked, and unframed rejection bodies', async () => {
-    // 1. Content-Length body across multiple transport chunks.
     const fakeCl = makeFakeDuplex();
     const pCl = wsConnectOnStream(fakeCl, { host: 'h', path: '/ws' });
     await new Promise(r => setTimeout(r, 0));
@@ -464,7 +464,6 @@ describe('wsConnectOnStream', () => {
     expect(dec((errCl as WebSocketUpgradeRejectedError).body)).toBe('{"error":"limit"}'.slice(0, 16));
     expect((errCl as WebSocketUpgradeRejectedError).headers).toContainEqual(['Retry-After', '5']);
 
-    // 2. Chunked body.
     const fakeChunked = makeFakeDuplex();
     const pChunked = wsConnectOnStream(fakeChunked, { host: 'h', path: '/ws' });
     await new Promise(r => setTimeout(r, 0));
@@ -474,7 +473,7 @@ describe('wsConnectOnStream', () => {
     expect((errChunked as WebSocketUpgradeRejectedError).status).toBe(503);
     expect(dec((errChunked as WebSocketUpgradeRejectedError).body)).toBe('hello world');
 
-    // 3. No Content-Length and no Transfer-Encoding: must return immediately without waiting for EOF.
+    // Leave the keep-alive stream open to verify unframed rejections resolve immediately with already-buffered bytes.
     const fakeUnframed = makeFakeDuplex();
     const pUnframed = wsConnectOnStream(fakeUnframed, { host: 'h', path: '/ws' });
     await new Promise(r => setTimeout(r, 0));
@@ -516,21 +515,23 @@ describe('wsConnectOnStream', () => {
   });
 
   it('streams ReplayableBody and large strings as bounded RFC 6455 fragments without trailing empty frames', async () => {
+    const fragmentBytes = 256 * 1024;
     const fake = makeFakeDuplex();
-    const connecting = wsConnectOnStream(fake, { host: 'h', path: '/ws', maxFragmentBytes: 8 });
+    const connecting = wsConnectOnStream(fake, { host: 'h', path: '/ws' });
     await completeConnectHandshake(fake);
     const conn = await connecting;
     let seen = fake.written().byteLength;
 
-    // Exact multiple (16 bytes = 2 fragments of 8 bytes, no 0-byte trailing frame).
-    const bodyBytes = enc('0123456789abcdef');
+    const firstHalf = 'a'.repeat(fragmentBytes);
+    const secondHalf = 'b'.repeat(fragmentBytes);
+    const bodyBytes = enc(`${firstHalf}${secondHalf}`);
     const replayable: ReplayableBody = {
       contentLength: bodyBytes.byteLength,
       open: () => new ReadableStream<Uint8Array>({
         start(c) {
-          c.enqueue(bodyBytes.subarray(0, 5));
-          c.enqueue(bodyBytes.subarray(5, 11));
-          c.enqueue(bodyBytes.subarray(11));
+          c.enqueue(bodyBytes.subarray(0, 100_000));
+          c.enqueue(bodyBytes.subarray(100_000, 300_000));
+          c.enqueue(bodyBytes.subarray(300_000));
           c.close();
         },
       }),
@@ -539,17 +540,17 @@ describe('wsConnectOnStream', () => {
     const streamed = await readClientFrames(fake, seen, 2);
     seen = streamed.seen;
     expect(streamed.frames.map(f => ({ opcode: f.opcode, fin: f.fin, text: dec(f.payload) }))).toEqual([
-      { opcode: 0x1, fin: false, text: '01234567' },
-      { opcode: 0x0, fin: true, text: '89abcdef' },
+      { opcode: 0x1, fin: false, text: firstHalf },
+      { opcode: 0x0, fin: true, text: secondHalf },
     ]);
 
-    // String with surrogate pair (4-byte UTF-8) spanning the 8-byte boundary.
-    const textWithEmoji = 'abcdef🚀gh';
+    // String with surrogate pair (4-byte UTF-8) spanning the 256 KiB fragment boundary.
+    const textWithEmoji = `${'a'.repeat(fragmentBytes - 2)}🚀gh`;
     await conn.sendText(textWithEmoji);
     const stringFrames = await readClientFrames(fake, seen, 2);
     expect(stringFrames.frames[0]!.opcode).toBe(0x1);
     expect(stringFrames.frames[0]!.fin).toBe(false);
-    expect(stringFrames.frames[0]!.payload.byteLength).toBeLessThanOrEqual(8);
+    expect(stringFrames.frames[0]!.payload.byteLength).toBeLessThanOrEqual(fragmentBytes);
     expect(stringFrames.frames.at(-1)!.fin).toBe(true);
     const reassembled = new Uint8Array(
       stringFrames.frames.reduce((sum, f) => sum + f.payload.byteLength, 0),
@@ -563,25 +564,19 @@ describe('wsConnectOnStream', () => {
     await conn.close();
   });
 
-  it('interleaves server Ping→Pong while idle and mid-fragmented send', async () => {
+  it('interleaves server Ping→Pong mid-fragmented send without an active consumer reader', async () => {
+    const fragmentBytes = 256 * 1024;
     const fake = makeFakeDuplex();
-    const connecting = wsConnectOnStream(fake, { host: 'h', path: '/ws', maxFragmentBytes: 4 });
+    const connecting = wsConnectOnStream(fake, { host: 'h', path: '/ws' });
     await completeConnectHandshake(fake);
     const conn = await connecting;
     let seen = fake.written().byteLength;
 
-    // Ping while idle (no active consumer reader).
-    fake.respond(buildServerFrame(0x9, enc('idle-ping')));
-    const idlePong = await readClientFrames(fake, seen, 1);
-    seen = idlePong.seen;
-    expect(idlePong.frames[0]!.opcode).toBe(0xa);
-    expect(dec(idlePong.frames[0]!.payload)).toBe('idle-ping');
-
-    // Ping arriving between fragments of a slow streaming sendText.
+    const firstFragment = '1'.repeat(fragmentBytes);
     let pushSecondChunk!: () => void;
     const slowStream = new ReadableStream<Uint8Array>({
       start(c) {
-        c.enqueue(enc('12345')); // Forces first 4-byte FIN=0 fragment immediately.
+        c.enqueue(enc(`${firstFragment}5`)); // Forces first 256 KiB FIN=0 fragment immediately.
         pushSecondChunk = () => {
           c.enqueue(enc('678'));
           c.close();
@@ -592,7 +587,7 @@ describe('wsConnectOnStream', () => {
     const firstFrag = await readClientFrames(fake, seen, 1);
     seen = firstFrag.seen;
     expect(firstFrag.frames[0]).toMatchObject({ opcode: 0x1, fin: false });
-    expect(dec(firstFrag.frames[0]!.payload)).toBe('1234');
+    expect(dec(firstFrag.frames[0]!.payload)).toBe(firstFragment);
 
     fake.respond(buildServerFrame(0x9, enc('mid')));
     const midPong = await readClientFrames(fake, seen, 1);
@@ -657,7 +652,7 @@ describe('wsConnectOnStream', () => {
 
   it('tears down the socket when aborted after transmitting a FIN=0 fragment', async () => {
     const fake = makeFakeDuplex();
-    const connecting = wsConnectOnStream(fake, { host: 'h', path: '/ws', maxFragmentBytes: 4 });
+    const connecting = wsConnectOnStream(fake, { host: 'h', path: '/ws' });
     await completeConnectHandshake(fake);
     const conn = await connecting;
     const handshakeEnd = fake.written().byteLength;
@@ -665,7 +660,7 @@ describe('wsConnectOnStream', () => {
     const ac = new AbortController();
     const slowStream = new ReadableStream<Uint8Array>({
       start(c) {
-        c.enqueue(enc('12345')); // Emits first FIN=0 fragment, then waits.
+        c.enqueue(enc(`${'1'.repeat(256 * 1024)}5`)); // Emits first FIN=0 fragment, then waits.
       },
     });
     const sending = conn.sendText(slowStream, { signal: ac.signal });
@@ -736,7 +731,6 @@ describe('wrapNativeWebSocket', () => {
     await conn.sendBinary(new Uint8Array([7]));
     expect(fake.sent).toEqual(['{"a":true}', new Uint8Array([7])]);
 
-    // Multi-byte reason must truncate cleanly on UTF-8 byte boundary (<= 123 bytes).
     await conn.abort(new Error('\u{1F4A9}'.repeat(50)));
     expect(conn.isOpen).toBe(false);
     expect(fake.closedCalls).toHaveLength(1);

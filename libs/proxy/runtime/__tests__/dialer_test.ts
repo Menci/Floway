@@ -293,8 +293,6 @@ describe('runDirectConnectWebSocket & runProxiedWebSocket', () => {
     return btoa(bin);
   };
 
-  // Interactive duplex that completes RFC 6455 handshake on the first write
-  // (or sends a custom HTTP response such as a 429 rejection).
   const makeWsDuplex = (onUpgrade?: (requestText: string, send: (chunk: Uint8Array) => void) => void) => {
     let writeBuf = new Uint8Array(0);
     let handshakeHandled = false;
@@ -374,7 +372,6 @@ describe('runDirectConnectWebSocket & runProxiedWebSocket', () => {
     expect(duplex.writtenText()).toContain('Host: override.example.com\r\n');
     expect(duplex.writtenText()).toContain('Authorization: Bearer sk-1\r\n');
 
-    // Aborting the handshake signal after 101 MUST NOT close the reused connection.
     handshakeAc.abort(new DOMException('turn 1 ended', 'AbortError'));
     await new Promise(r => setTimeout(r, 0));
     expect(conn.isOpen).toBe(true);

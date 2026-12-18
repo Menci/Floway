@@ -3,11 +3,11 @@ import { createReplayableRequest } from './replayable-request.ts';
 import { runUpstreamTransport } from './transport-error.ts';
 import type { Fetcher, FetchInit, HttpContentDecoders, HttpRequest } from '@floway-dev/http';
 import type {
+  HttpDialOptions,
   ProxyConfig,
   ProxyRequestTarget,
-  RunDirectConnectRequestOptions,
-  RunProxiedRequestOptions,
 } from '@floway-dev/proxy';
+import { DIRECT_FETCH_ID } from '@floway-dev/upstream-shared';
 
 interface CreateFetcherInput extends FallbackDialConfig {
   // Injected so the fetcher stays runtime-agnostic — the composition root
@@ -16,7 +16,7 @@ interface CreateFetcherInput extends FallbackDialConfig {
     config: ProxyConfig,
     target: ProxyRequestTarget,
     request: HttpRequest,
-    options: RunProxiedRequestOptions,
+    options: HttpDialOptions,
   ) => Promise<Response>;
   // Per-request indirection for the runtime-native fetch sentinel.
   runDirectFetch: Fetcher;
@@ -24,7 +24,7 @@ interface CreateFetcherInput extends FallbackDialConfig {
   runDirectConnect: (
     target: ProxyRequestTarget,
     request: HttpRequest,
-    options: RunDirectConnectRequestOptions,
+    options: HttpDialOptions,
   ) => Promise<Response>;
   contentDecoders?: () => HttpContentDecoders;
 }
@@ -37,25 +37,29 @@ interface CreateFetcherInput extends FallbackDialConfig {
 //   https://github.com/nodejs/undici/blob/7392d6f9f565e550e9047458c275ae77aeaefbb9/docs/docs/api/Client.md?plain=1#L20
 export const createFetcher = (input: CreateFetcherInput): Fetcher => {
   const plan = resolveFallbackPlan(input.fallbackList, input.runtimeLocation);
+  const hasDialTransport = plan.list.some(id => id !== DIRECT_FETCH_ID);
+  const directFetchBeforeDialTransport = hasDialTransport
+    && plan.hasDirectFetch
+    && plan.list.indexOf(DIRECT_FETCH_ID) < plan.list.length - 1;
 
   return async (url, init: FetchInit) => {
     // Reject streaming bodies upfront whenever any dial transport is in play:
     // the two-pass dial can replay a request and a bare ReadableStream is single-shot.
-    if (plan.hasDialTransport && init.body instanceof ReadableStream) {
+    if (hasDialTransport && init.body instanceof ReadableStream) {
       throw new Error('streaming request bodies are not replayable through direct-connect or proxy transports');
     }
 
     const request = createReplayableRequest(url, init);
     // If direct-fetch precedes any dial transport, materialize native bodies
     // up front so runtime fetch cannot consume them before a proxy fallback.
-    if (plan.directFetchBeforeDialTransport) await request.prepared();
+    if (directFetchBeforeDialTransport) await request.prepared();
 
     return await runTwoPassDial(input, plan, request.signal, {
       runDirectFetch: async () =>
         await runUpstreamTransport(() => input.runDirectFetch(url, request.fetchInit()), request.signal),
       runDirectConnect: async socketDial => {
         const prepared = await request.prepared();
-        const options: RunDirectConnectRequestOptions = {
+        const options: HttpDialOptions = {
           socketDial,
           signal: request.signal,
           contentDecoders: input.contentDecoders?.(),
@@ -67,7 +71,7 @@ export const createFetcher = (input: CreateFetcherInput): Fetcher => {
       },
       runProxied: async (entry, socketDial) => {
         const prepared = await request.prepared();
-        const options: RunProxiedRequestOptions = {
+        const options: HttpDialOptions = {
           socketDial,
           contentDecoders: input.contentDecoders?.(),
           signal: request.signal,

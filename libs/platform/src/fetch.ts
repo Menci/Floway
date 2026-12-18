@@ -2,7 +2,8 @@ import type { Fetcher, HttpContentDecoders, WebSocketUpgradeFetcher } from '@flo
 
 export type { HttpContentDecoders } from '@floway-dev/http';
 
-export interface InitFetchOptions {
+interface InitFetchOptions {
+  readonly decoders?: HttpContentDecoders | undefined;
   /** Runtime fetch supporting `Upgrade: websocket` returning `response.webSocket` (e.g. Cloudflare Workers). */
   readonly webSocketFetch?: WebSocketUpgradeFetcher | undefined;
 }
@@ -15,11 +16,10 @@ let webSocketFetcher: WebSocketUpgradeFetcher | undefined;
 // additional codecs explicitly because Web DecompressionStream is less capable.
 export const initFetch = (
   fetcher: Fetcher,
-  decoders: HttpContentDecoders = new Map(),
   options?: InitFetchOptions,
 ): void => {
   implementation = fetcher;
-  contentDecoders = decoders;
+  contentDecoders = options?.decoders ?? new Map();
   webSocketFetcher = options?.webSocketFetch;
 };
 

@@ -10,10 +10,10 @@
 // plain bytes, and for protocols that need full control over TLS record
 // framing.
 //
-// `wsUpgradeAndFrame` extends the same model to RFC 6455: take a duplex,
-// negotiate the WebSocket Upgrade, return a frame-level duplex of
-// unmasked binary payloads. Lets WebSocket-tunnelled protocols stay
-// runtime-agnostic in the same way TCP+TLS protocols already are.
+// `wsUpgradeAndFrame`, `wsConnectOnStream`, and `wsConnectViaFetch` extend the
+// same model to RFC 6455: take a duplex (or runtime upgrade fetch), negotiate
+// the WebSocket Upgrade, and return either a binary-tunnel duplex for proxy
+// transports or a message-level `WebSocketClientConnection`.
 //
 // Wire-level HTTP transport package with zero workspace dependencies: handles
 // sockets, TLS, framing, and transport errors while higher-level redaction and
@@ -33,11 +33,8 @@ export type {
   WebSocketConnectInit,
   WebSocketDialer,
   WebSocketMessage,
-  WebSocketSendOptions,
   WebSocketUpgradeFetcher,
-  WebSocketUpgradeResponse,
 } from './types.ts';
-export { readBoundedBytes } from './bytes.ts';
 export { isReplayableBody, readReplayableBody, toRequestInit } from './request-body.ts';
 export { directFetcher } from './direct-fetcher.ts';
 
@@ -46,13 +43,8 @@ export { fetchOnStream } from './fetch-on-stream.ts';
 export { userspaceTls } from './tls.ts';
 export type { TlsStream } from './tls.ts';
 
-export {
-  toWebSocketMessage,
-  wrapNativeWebSocket,
-  wsConnectOnStream,
-  wsUpgradeAndFrame,
-} from './ws-upgrade.ts';
-export type { WsConnectOptions, WsUpgradeOptions } from './ws-upgrade.ts';
+export { wsConnectOnStream, wsUpgradeAndFrame } from './ws-upgrade.ts';
+export { toWebSocketMessage, wsConnectViaFetch } from './ws-fetch.ts';
 
 export { signalAbortReason } from './abort.ts';
 
@@ -60,7 +52,6 @@ export {
   findHttpBodySourceError,
   HTTP_TRANSPORT_FAILURE,
   HttpBodySourceError,
-  HttpProtocolError,
   HttpTransportError,
   isFailoverTransportError,
   WebSocketUpgradeRejectedError,

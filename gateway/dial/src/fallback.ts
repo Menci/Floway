@@ -26,9 +26,7 @@ export interface FallbackDialConfig {
 
 export interface ResolvedFallbackPlan {
   readonly list: readonly string[];
-  readonly hasDialTransport: boolean;
   readonly hasDirectFetch: boolean;
-  readonly directFetchBeforeDialTransport: boolean;
 }
 
 export interface TwoPassDialHandlers<TResult> {
@@ -46,12 +44,8 @@ export const resolveFallbackPlan = (
 ): ResolvedFallbackPlan => {
   const matched = fallbackList.filter(entry => entryMatchesColo(entry, runtimeLocation));
   const list = matched.length > 0 ? matched.map(entry => entry.id) : [DIRECT_CONNECT_ID];
-  const hasDialTransport = list.some(id => id !== DIRECT_FETCH_ID);
   const hasDirectFetch = list.includes(DIRECT_FETCH_ID);
-  const directFetchBeforeDialTransport = hasDialTransport
-    && hasDirectFetch
-    && list.indexOf(DIRECT_FETCH_ID) < list.length - 1;
-  return { list, hasDialTransport, hasDirectFetch, directFetchBeforeDialTransport };
+  return { list, hasDirectFetch };
 };
 
 // Two-pass dial strategy shared by HTTP and WebSocket egress:
@@ -150,9 +144,10 @@ const tryEntry = async <TResult>(
     }
     if (id === DIRECT_CONNECT_ID) {
       if (err instanceof ProxyDialError) {
-        // On Cloudflare, a rejected raw socket.opened (e.g. Cloudflare-proxied
-        // destination IP) falls back to runtime fetch when direct_fetch is not
-        // already in the list.
+        // On Cloudflare, a workerd CONNECT-proxy rejection during raw
+        // socket.opened (e.g. Cloudflare-proxied destination IP, tagged by
+        // shouldConnectErrorFallbackToFetch) falls back to runtime fetch when
+        // direct_fetch is not in the colo-filtered list.
         if (!hasDirectFetch && err.stage === 'tcp-connect' && directSocketDial?.shouldConnectErrorFallbackToFetch?.(err.cause)) {
           return { ok: true, value: await handlers.runDirectFetch() };
         }

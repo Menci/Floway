@@ -8,7 +8,6 @@ export {
   getWebSocketFetch,
   initFetch,
   type HttpContentDecoders,
-  type InitFetchOptions,
 } from './fetch.ts';
 export { getHttpContentEncoders, initHttpContentEncoders, type HttpContentEncoder, type HttpContentEncoders } from './http-content-encoders.ts';
 export { getFileStore, initFileStore, type FileStore } from './file-store.ts';
