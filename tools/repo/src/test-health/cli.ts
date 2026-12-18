@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util';
 import { analyze, type CurrentTest, type Outcome, type TestHealth, type TreeOf } from './analyze.ts';
 import { collect } from './collect.ts';
 
-const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
+const ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
 const STATE_DIR = join(ROOT, '.tmp', 'test-health');
 
 const usage = `Usage:

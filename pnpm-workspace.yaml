@@ -6,7 +6,6 @@ packages:
   - gateway/*/*
   - web/*
   - platforms/*
-  - tools
   - tools/*
 
 # pnpm blocks lifecycle scripts by default. These packages ship prebuilt

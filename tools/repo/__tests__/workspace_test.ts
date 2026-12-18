@@ -33,7 +33,7 @@ describe('workspace discovery', () => {
       '- gateway/*',
       '- gateway/*/*',
       '- upstreams/*/*',
-      '- tools',
+      '- tools/*',
       '',
     ].join('\n'));
     mkdirSync(join(root, 'libs/a'), { recursive: true });
@@ -62,8 +62,10 @@ describe('workspace discovery', () => {
     mkdirSync(join(root, 'upstreams/v/runtime'), { recursive: true });
     writeFileSync(join(root, 'upstreams/v/runtime/package.json'), '{}');
     writeFileSync(join(root, 'upstreams/v/runtime/tsconfig.json'), '{}');
-    mkdirSync(join(root, 'tools'), { recursive: true });
-    writeFileSync(join(root, 'tools/package.json'), '{}');
+    mkdirSync(join(root, 'tools/repo'), { recursive: true });
+    writeFileSync(join(root, 'tools/repo/package.json'), '{}');
+    mkdirSync(join(root, 'tools/plugin-sdk'), { recursive: true });
+    writeFileSync(join(root, 'tools/plugin-sdk/package.json'), '{}');
     writeFileSync(join(root, 'tsconfig.scripts.json'), '{}');
 
     expect(discoverWorkspacePackageDirs(root)).toEqual([
@@ -73,7 +75,8 @@ describe('workspace discovery', () => {
       'libs/a',
       'libs/proxy/runtime',
       'libs/proxy/shared',
-      'tools',
+      'tools/plugin-sdk',
+      'tools/repo',
       'upstreams/v/runtime',
     ]);
     expect(discoverWorkspaceTsconfigs(root)).toEqual([
@@ -112,19 +115,30 @@ describe('workspace discovery', () => {
       'web/app',
       'platforms/cloudflare',
       'platforms/node',
-      'tools',
+      'tools/plugin-sdk',
+      'tools/repo',
     ]));
     expect(dirs).not.toContain('libs/proxy');
     expect(dirs).not.toContain('gateway/agent-setup');
     expect(dirs).not.toContain('upstreams/core');
+    expect(dirs).not.toContain('tools');
+    for (const parent of dirs) {
+      for (const child of dirs) {
+        if (parent !== child) expect(child.startsWith(`${parent}/`)).toBe(false);
+      }
+    }
 
     const tsconfigs = discoverWorkspaceTsconfigs();
     expect(tsconfigs).toContain('./libs/proxy/shared/tsconfig.json');
     expect(tsconfigs).toContain('./gateway/agent-setup/runtime/tsconfig.scripts.json');
+    expect(tsconfigs).toContain('./tools/repo/tsconfig.json');
+    expect(tsconfigs).toContain('./tools/plugin-sdk/tsconfig.json');
 
     const vitests = discoverWorkspaceVitestConfigs();
     expect(vitests).toContain('libs/proxy/runtime/vitest.config.ts');
     expect(vitests).toContain('gateway/agent-setup/runtime/vitest.installers.config.ts');
+    expect(vitests).toContain('tools/repo/vitest.config.ts');
+    expect(vitests).toContain('tools/plugin-sdk/vitest.config.ts');
   });
 
   it('throws when a pattern matches zero workspace packages', () => {

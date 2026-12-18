@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 import { parse as parseYaml } from 'yaml';
 
-const DEFAULT_REPO_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
+const DEFAULT_REPO_ROOT = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
 
 const readWorkspacePatterns = (repoRoot: string): string[] => {
   const raw = readFileSync(join(repoRoot, 'pnpm-workspace.yaml'), 'utf8');

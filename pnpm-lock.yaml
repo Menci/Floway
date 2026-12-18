@@ -1089,64 +1089,6 @@ importers:
         specifier: ^0.2.2
         version: 0.2.2
 
-  tools:
-    dependencies:
-      '@floway-dev/gateway-catalog':
-        specifier: workspace:*
-        version: link:../gateway/catalog
-      '@floway-dev/pricing':
-        specifier: workspace:*
-        version: link:../libs/pricing
-      '@floway-dev/upstream':
-        specifier: workspace:*
-        version: link:../upstreams/core/runtime
-      '@floway-dev/upstream-chatgpt':
-        specifier: workspace:*
-        version: link:../upstreams/chatgpt/runtime
-      '@floway-dev/upstream-claude-code':
-        specifier: workspace:*
-        version: link:../upstreams/claude-code/runtime
-      '@floway-dev/upstream-copilot':
-        specifier: workspace:*
-        version: link:../upstreams/copilot/runtime
-      '@floway-dev/upstream-kimi-code':
-        specifier: workspace:*
-        version: link:../upstreams/kimi-code/runtime
-      '@floway-dev/upstream-ollama':
-        specifier: workspace:*
-        version: link:../upstreams/ollama/runtime
-      fflate:
-        specifier: ^0.8.4
-        version: 0.8.4
-      jsonc-parser:
-        specifier: ^3.3.1
-        version: 3.3.1
-      tsx:
-        specifier: ^4.23.16
-        version: 4.23.16
-      yaml:
-        specifier: ^2.9.1
-        version: 2.9.1
-    devDependencies:
-      '@floway-dev/test-utils':
-        specifier: workspace:*
-        version: link:../libs/test-utils
-      '@types/node':
-        specifier: ^26
-        version: 26.6.12
-      oxc-parser:
-        specifier: ^0.163.0
-        version: 0.163.0
-      typescript:
-        specifier: ^7.0.2
-        version: 7.0.2
-      vitest:
-        specifier: 5.1.2
-        version: 5.1.2(@types/node@26.6.12)(happy-dom@21.0.4(patch_hash=133c4fab7543acd0892ba38e6adfdda44af0c85a750219360eb4fe27f3dc1a95))(vite@8.4.3(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1))
-      wrangler:
-        specifier: ^4.173.1
-        version: 4.173.1(@types/node@26.6.12)(vitest@5.1.2(@types/node@26.6.12)(happy-dom@21.0.4(patch_hash=133c4fab7543acd0892ba38e6adfdda44af0c85a750219360eb4fe27f3dc1a95))(vite@8.4.3(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1)))
-
   tools/plugin-sdk:
     dependencies:
       '@floway-dev/gateway-plugins':
@@ -1186,6 +1128,64 @@ importers:
       '@types/node':
         specifier: ^26
         version: 26.6.12
+
+  tools/repo:
+    dependencies:
+      '@floway-dev/gateway-catalog':
+        specifier: workspace:*
+        version: link:../../gateway/catalog
+      '@floway-dev/pricing':
+        specifier: workspace:*
+        version: link:../../libs/pricing
+      '@floway-dev/upstream':
+        specifier: workspace:*
+        version: link:../../upstreams/core/runtime
+      '@floway-dev/upstream-chatgpt':
+        specifier: workspace:*
+        version: link:../../upstreams/chatgpt/runtime
+      '@floway-dev/upstream-claude-code':
+        specifier: workspace:*
+        version: link:../../upstreams/claude-code/runtime
+      '@floway-dev/upstream-copilot':
+        specifier: workspace:*
+        version: link:../../upstreams/copilot/runtime
+      '@floway-dev/upstream-kimi-code':
+        specifier: workspace:*
+        version: link:../../upstreams/kimi-code/runtime
+      '@floway-dev/upstream-ollama':
+        specifier: workspace:*
+        version: link:../../upstreams/ollama/runtime
+      fflate:
+        specifier: ^0.8.4
+        version: 0.8.4
+      jsonc-parser:
+        specifier: ^3.3.1
+        version: 3.3.1
+      tsx:
+        specifier: ^4.23.16
+        version: 4.23.16
+      yaml:
+        specifier: ^2.9.1
+        version: 2.9.1
+    devDependencies:
+      '@floway-dev/test-utils':
+        specifier: workspace:*
+        version: link:../../libs/test-utils
+      '@types/node':
+        specifier: ^26
+        version: 26.6.12
+      oxc-parser:
+        specifier: ^0.163.0
+        version: 0.163.0
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@26.6.12)(happy-dom@21.0.4(patch_hash=133c4fab7543acd0892ba38e6adfdda44af0c85a750219360eb4fe27f3dc1a95))(vite@8.4.3(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1))
+      wrangler:
+        specifier: ^4.173.1
+        version: 4.173.1(@types/node@26.6.12)(vitest@5.1.2(@types/node@26.6.12)(happy-dom@21.0.4(patch_hash=133c4fab7543acd0892ba38e6adfdda44af0c85a750219360eb4fe27f3dc1a95))(vite@8.4.3(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1)))
 
   upstreams/azure/control-plane:
     dependencies:

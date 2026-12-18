@@ -209,7 +209,7 @@ export const openD1Database = async (options: {
     throw inputError('d1-local-persist-to', 'Local D1 requires an explicit existing --persist-to directory');
   }
   const runner = options.runner ?? defaultRunner;
-  const workspaceRoot = fileURLToPath(new URL('../../../', import.meta.url));
+  const workspaceRoot = fileURLToPath(new URL('../../../../', import.meta.url));
   const snapshotsRoot = join(workspaceRoot, '.tmp');
   await mkdir(snapshotsRoot, { recursive: true });
   const snapshotDirectory = await mkdtemp(join(snapshotsRoot, 'wrangler-d1-'));

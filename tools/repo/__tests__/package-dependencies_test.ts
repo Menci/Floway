@@ -228,11 +228,19 @@ describe('workspace package dependency audit', () => {
       'libs/test-utils': {
         manifest: { name: '@floway-dev/test-utils', dependencies: { vitest: '4.1.10' } },
       },
+      'tools/repo': {
+        manifest: { name: '@floway-dev/tools' },
+      },
+      'tools/plugin-sdk': {
+        manifest: { name: '@floway-dev/plugin-sdk' },
+      },
       'libs/shared': {
         manifest: {
           name: '@floway-dev/shared',
           dependencies: {
             '@floway-dev/test-utils': 'workspace:*',
+            '@floway-dev/tools': 'workspace:*',
+            '@floway-dev/plugin-sdk': 'workspace:*',
             '@floway-dev/nonexistent': 'workspace:*',
           },
         },
@@ -259,7 +267,19 @@ describe('workspace package dependency audit', () => {
         kind: 'disallowed-prod-closure-package',
         packageDir: 'platforms/app',
         packageName: '@floway-dev/platform-app',
+        dependency: '@floway-dev/plugin-sdk',
+      },
+      {
+        kind: 'disallowed-prod-closure-package',
+        packageDir: 'platforms/app',
+        packageName: '@floway-dev/platform-app',
         dependency: '@floway-dev/test-utils',
+      },
+      {
+        kind: 'disallowed-prod-closure-package',
+        packageDir: 'platforms/app',
+        packageName: '@floway-dev/platform-app',
+        dependency: '@floway-dev/tools',
       },
     ]);
   });
@@ -287,6 +307,11 @@ describe('workspace package dependency audit', () => {
     expect(cfClosure?.has('@floway-dev/gateway-contracts')).toBe(true);
     expect(webClosure?.has('@floway-dev/web-ui')).toBe(true);
     expect(webClosure?.has('@floway-dev/gateway')).toBe(false);
+    for (const closure of [nodeClosure, cfClosure, webClosure]) {
+      expect(closure?.has('@floway-dev/plugin-sdk')).toBe(false);
+      expect(closure?.has('@floway-dev/tools')).toBe(false);
+      expect(closure?.has('@floway-dev/test-utils')).toBe(false);
+    }
     // Parsing every TypeScript file across all workspace packages exceeds
     // Vitest's 5s default under CI shard contention.
   }, 30_000);

@@ -22,7 +22,7 @@ test('volume mounts, networks, and image units resolve by their suffix', () => {
 });
 
 test('the shipped Quadlet files reference only units that exist', () => {
-  const units = readQuadletUnits(fileURLToPath(new URL('../../docker/systemd/', import.meta.url)));
+  const units = readQuadletUnits(fileURLToPath(new URL('../../../docker/systemd/', import.meta.url)));
   expect(units.map(entry => entry.filename)).toEqual(['floway-data.volume', 'floway.container']);
   expect(findMissingQuadletUnits(units)).toEqual([]);
 });

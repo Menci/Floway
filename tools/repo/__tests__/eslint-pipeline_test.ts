@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 
 import { pipelineEslintPlugin } from '../src/eslint-pipeline.ts';
 
-const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const oxlintBin = resolve(repoRoot, 'node_modules/.bin/oxlint');
 
 interface LintCase {
@@ -75,7 +75,7 @@ const lintPipelineWithRepoConfig = (cases: readonly LintCase[]): LintCaseResult[
   }
 
   const repoConfigUrl = pathToFileURL(resolve(repoRoot, 'oxlint.config.ts')).href;
-  const pipelinePluginPath = resolve(repoRoot, 'tools/src/eslint-pipeline.ts');
+  const pipelinePluginPath = resolve(repoRoot, 'tools/repo/src/eslint-pipeline.ts');
 
   for (const batch of batches) {
     const tempRoot = realpathSync(mkdtempSync(join(tmpdir(), 'floway-oxlint-pipeline-')));
@@ -165,7 +165,7 @@ describe('pipeline/* ESLint architecture guardrails', () => {
         `,
         ruleId: 'pipeline/define-space-allowlist',
         messageId: 'notAllowlisted',
-        messageContains: 'tools/src/eslint-pipeline.ts',
+        messageContains: 'tools/repo/src/eslint-pipeline.ts',
       },
       {
         filePath: stageFixture,
@@ -225,6 +225,16 @@ describe('pipeline/* ESLint architecture guardrails', () => {
         ruleId: 'pipeline/compile-allowlist',
         messageId: 'compileNotAllowlisted',
         messageContains: 'compiled.ts',
+      },
+      {
+        filePath: 'gateway/plugins/runtime/src/manager.ts',
+        code: `
+          import { compile } from '@floway-dev/pipeline';
+          export const run = (p: any) => compile(p);
+        `,
+        ruleId: 'pipeline/compile-allowlist',
+        messageId: 'compileNotAllowlisted',
+        messageContains: 'gateway/plugins/runtime/src/upstream-driver.ts',
       },
       {
         filePath: stageFixture,
@@ -325,7 +335,7 @@ describe('pipeline/* ESLint architecture guardrails', () => {
         `,
         ruleId: 'pipeline/dial-started-at-allowlist',
         messageId: 'dialStartedAtNotAllowlisted',
-        messageContains: 'tools/src/eslint-pipeline.ts',
+        messageContains: 'tools/repo/src/eslint-pipeline.ts',
       },
       {
         filePath: stageFixture,
@@ -592,6 +602,20 @@ describe('pipeline/* ESLint architecture guardrails', () => {
           import { compile, compose } from '@floway-dev/pipeline';
           export const compiled = compile(compose({
             name: 'gateway:test',
+            spaces: [],
+            request: {},
+            response: {},
+            stages: [],
+          }));
+        `,
+      },
+      // Allowlisted plugin preflight compilation in upstream-driver.ts
+      {
+        filePath: 'gateway/plugins/runtime/src/upstream-driver.ts',
+        code: `
+          import { compile, compose } from '@floway-dev/pipeline';
+          export const compiled = compile(compose({
+            name: 'plugin:preflight',
             spaces: [],
             request: {},
             response: {},

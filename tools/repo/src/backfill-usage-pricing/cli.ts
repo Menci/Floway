@@ -8,7 +8,7 @@ import type { DatabaseIdentity, ToolDatabase } from './database.ts';
 import { inputError, ToolError } from './errors.ts';
 import { applyPlan, buildPlan, inspectDatabase, normalizeIntent, parsePlan, type BackfillIntent } from './plan.ts';
 
-const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
+const ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
 const DEFAULT_WRANGLER_CONFIG = resolve(ROOT, 'wrangler.jsonc');
 const INVOCATION_CWD = process.env.INIT_CWD ?? process.cwd();
 const invocationPath = (path: string): string => resolve(INVOCATION_CWD, path);

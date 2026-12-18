@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
-const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
+const ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
 const STATE_DIR = join(ROOT, '.tmp', 'run-local-demo');
 const STATE_PATH = join(STATE_DIR, 'state.json');
 const LOG_PATH = join(STATE_DIR, 'services.log');

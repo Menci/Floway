@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 
 import { monospaceEslintPlugin } from '../src/eslint-monospace.ts';
 
-const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const oxlintBin = resolve(repoRoot, 'node_modules/.bin/oxlint');
 
 interface LintCase {
@@ -59,7 +59,7 @@ const lintWithRepoConfig = (cases: readonly LintCase[]): LintCaseResult[] => {
   }
 
   const repoConfigUrl = pathToFileURL(resolve(repoRoot, 'oxlint.config.ts')).href;
-  const monospacePluginPath = resolve(repoRoot, 'tools/src/eslint-monospace.ts');
+  const monospacePluginPath = resolve(repoRoot, 'tools/repo/src/eslint-monospace.ts');
 
   for (const batch of batches) {
     const tempRoot = realpathSync(mkdtempSync(join(tmpdir(), 'floway-oxlint-mono-')));

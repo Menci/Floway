@@ -28,7 +28,7 @@ interface DefineSpaceAllowlistEntry {
   readonly category: 'domain-infrastructure' | 'vendor-private' | 'route-local';
 }
 
-const REPO_ROOT = resolve(import.meta.dirname, '../..');
+const REPO_ROOT = resolve(import.meta.dirname, '../../..');
 const PIPELINE_PACKAGE = '@floway-dev/pipeline';
 const DIAL_STARTED_AT_KEY = 'outbound.http.dialStartedAt';
 
@@ -403,9 +403,9 @@ const defineSpaceAllowlistRule = {
     },
     schema: [],
     messages: {
-      notAllowlisted: 'defineSpace() is forbidden in "{{file}}". Host new keys in an existing Space instead of adding a Space: (1) protocol op cross-boundary key -> ProtocolOpMap[Op] / protocolOpSpaces[op], (2) gateway infrastructure key -> gatewaySpace, (3) vendor-private key -> existing vendor Space, (4) item metadata -> private [Symbol] carrier helper, (5) model metadata -> UpstreamModel, (6) session runtime state -> closure or GatewayServices. See the STOP! allowlist in tools/src/eslint-pipeline.ts before adding a new top-level domain or vendor Space.',
-      insideFunction: 'defineSpace() must be declared as a module top-level singleton, never inside a function, method, or generic Space factory. See tools/src/eslint-pipeline.ts.',
-      exportForbidden: 'Route-local Spaces in "{{file}}" must remain file-private and must not be exported. Shared keys belong in gatewaySpace, protocolOpSpaces, or an allowlisted domain Space (see tools/src/eslint-pipeline.ts).',
+      notAllowlisted: 'defineSpace() is forbidden in "{{file}}". Host new keys in an existing Space instead of adding a Space: (1) protocol op cross-boundary key -> ProtocolOpMap[Op] / protocolOpSpaces[op], (2) gateway infrastructure key -> gatewaySpace, (3) vendor-private key -> existing vendor Space, (4) item metadata -> private [Symbol] carrier helper, (5) model metadata -> UpstreamModel, (6) session runtime state -> closure or GatewayServices. See the STOP! allowlist in tools/repo/src/eslint-pipeline.ts before adding a new top-level domain or vendor Space.',
+      insideFunction: 'defineSpace() must be declared as a module top-level singleton, never inside a function, method, or generic Space factory. See tools/repo/src/eslint-pipeline.ts.',
+      exportForbidden: 'Route-local Spaces in "{{file}}" must remain file-private and must not be exported. Shared keys belong in gatewaySpace, protocolOpSpaces, or an allowlisted domain Space (see tools/repo/src/eslint-pipeline.ts).',
     },
   },
   create(context: RuleContext) {
@@ -530,11 +530,11 @@ const compileAllowlistRule = {
   meta: {
     type: 'problem' as const,
     docs: {
-      description: 'Restrict compile() to the single-point static compilation module and require a non-empty name on every compose() call.',
+      description: 'Restrict compile() to the allowlisted compilation modules and require a non-empty name on every compose() call.',
     },
     schema: [],
     messages: {
-      compileNotAllowlisted: 'compile() from @floway-dev/pipeline is only permitted in gateway/data-plane/src/pipelines/compiled.ts (found in "{{file}}"). Register the pipeline there and read it through getCompiledDataPlane(); see the STOP! allowlist in tools/src/eslint-pipeline.ts.',
+      compileNotAllowlisted: 'compile() from @floway-dev/pipeline is only permitted in gateway/data-plane/src/pipelines/compiled.ts or gateway/plugins/runtime/src/upstream-driver.ts (found in "{{file}}"). Register production pipelines in compiled.ts and read them through getCompiledDataPlane(); see the STOP! allowlist in tools/repo/src/eslint-pipeline.ts.',
       missingComposeName: 'compose() must pass an options object with a non-empty static `name` property (string literal or template literal with non-empty text).',
     },
   },
@@ -736,7 +736,7 @@ const dialStartedAtAllowlistRule = {
     },
     schema: [],
     messages: {
-      dialStartedAtNotAllowlisted: '\'outbound.http.dialStartedAt\' is strictly for TTFT/dial latency metering and is forbidden in "{{file}}". Never inspect it for error origin, retry eligibility, or control-flow branching; see the STOP! allowlist in tools/src/eslint-pipeline.ts.',
+      dialStartedAtNotAllowlisted: '\'outbound.http.dialStartedAt\' is strictly for TTFT/dial latency metering and is forbidden in "{{file}}". Never inspect it for error origin, retry eligibility, or control-flow branching; see the STOP! allowlist in tools/repo/src/eslint-pipeline.ts.',
     },
   },
   create(context: RuleContext) {
