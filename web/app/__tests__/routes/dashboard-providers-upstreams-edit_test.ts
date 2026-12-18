@@ -6,7 +6,12 @@ const mocks = vi.hoisted(() => ({ get: vi.fn(), listModels: vi.fn(), loadAux: vi
 
 vi.mock('../../src/routes/guards', () => ({ requireDashboardUser: vi.fn() }));
 vi.mock('../../src/api/client', () => ({
-  api: { api: { upstreams: { ':id': { $get: mocks.get, 'list-models': { $post: mocks.listModels } } } } },
+  api: {
+    api: {
+      plugins: { 'web-runtime': { $get: () => ({ data: { plugins: [] }, error: null }) } },
+      upstreams: { ':id': { $get: mocks.get, 'list-models': { $post: mocks.listModels } } },
+    },
+  },
   callApi: (operation: () => unknown) => operation(),
 }));
 vi.mock('../../src/components/upstream-editor/data', async importOriginal => ({

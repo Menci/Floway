@@ -175,6 +175,7 @@ export { upstreamRegistry, upstreamRequiresNetworkForModels } from './registry.t
 export type {
   UpstreamGetModelsOptions,
   UpstreamRegistration,
+  UpstreamRegistry,
 } from './registry.ts';
 
 export {

@@ -15,7 +15,11 @@ import {
   type UpstreamKind,
   type UpstreamModelConfig,
 } from '@floway-dev/upstream-shared';
-import { withRegisteredKey, type UpstreamEditorValues as CoreUpstreamEditorValues } from '@floway-dev/upstream-web';
+import {
+  withRegisteredKey,
+  type AnyUpstreamWebRegistration,
+  type UpstreamEditorValues as CoreUpstreamEditorValues,
+} from '@floway-dev/upstream-web';
 
 type CreateUpstreamBody = InferRequestType<typeof api.api.upstreams.$post>['json'];
 type UpdateUpstreamBody = InferRequestType<typeof api.api.upstreams[':id']['$patch']>['json'];
@@ -115,8 +119,11 @@ export const modelsEditable = (editLevel: UpstreamEditLevel): boolean => editLev
 
 // For other kinds the catalog is the provider's, and the editor can only
 // enable and disable what it lists.
-export const manualModelsSupported = (record: UpstreamRecord): record is Extract<UpstreamRecord, { manual_models: UpstreamModelConfig[] }> =>
-  upstreamWebRegistry.get(record.kind).catalogMode !== 'remote';
+export const manualModelsSupported = (
+  record: UpstreamRecord,
+  registration: AnyUpstreamWebRegistration = upstreamWebRegistry.get(record.kind),
+): record is Extract<UpstreamRecord, { manual_models: UpstreamModelConfig[] }> =>
+  registration.catalogMode !== 'remote';
 
 export interface ModelCatalogFetch {
   /** Null when the request produced no new catalog. */
@@ -217,11 +224,15 @@ export const createBody = (record: UpstreamRecord, values: UpstreamEditorValues)
   } as CreateUpstreamBody;
 };
 
+const isPluginConfigReadOnly = (record: UpstreamRecord): boolean =>
+  record.pluginUnavailable === true || upstreamWebRegistry.isDegraded(record.kind);
+
 export const updateBody = (record: UpstreamRecord, values: UpstreamEditorValues, editLevel: 'models' | 'full'): UpdateUpstreamBody => {
+  const configReadOnly = isPluginConfigReadOnly(record);
   if (editLevel === 'models') {
     return {
       disabled_public_model_ids: values.disabledPublicModelIds,
-      ...(manualModelsSupported(record) ? { manual_models: structuredClone(values.manualModels) } : {}),
+      ...(!configReadOnly && manualModelsSupported(record) ? { manual_models: structuredClone(values.manualModels) } : {}),
     } as unknown as UpdateUpstreamBody;
   }
   return {
@@ -233,8 +244,8 @@ export const updateBody = (record: UpstreamRecord, values: UpstreamEditorValues,
     disabled_public_model_ids: values.disabledPublicModelIds,
     proxy_fallback_list: values.proxyFallbackList,
     model_prefix: values.modelPrefix,
-    ...(!isOAuthUpstream(record) ? { config: configFromValues(record, values) } : {}),
-    ...(manualModelsSupported(record) ? { manual_models: structuredClone(values.manualModels) } : {}),
+    ...(!configReadOnly && !isOAuthUpstream(record) ? { config: configFromValues(record, values) } : {}),
+    ...(!configReadOnly && manualModelsSupported(record) ? { manual_models: structuredClone(values.manualModels) } : {}),
   } as unknown as UpdateUpstreamBody;
 };
 

@@ -54,12 +54,19 @@ ${severityCss({ card: '.fui-MessageBar', icon: '.fui-MessageBar__icon' })}
    https://drafts.csswg.org/css-text-4/#overflow-wrap-property */
 .fui-MessageBarBody.fui-MessageBarBody {
   padding-inline-end: 16px;
-  /* A 20px line plus 12px on each side fits the 48px minimum (including its
-     border). Taller content keeps the same spacing even when one React child
-     grows without triggering Fluent's reflow. This unifies WinUI's separate
-     horizontal and vertical content padding for the web layout.
-     https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/InfoBar/InfoBar_themeresources.xaml#L66-L86 */
-  padding-block: 12px;
+  /* Matches WinUI's 14px top inset from InfoBarTitleHorizontalOrientationMargin
+     and InfoBarTitleVerticalOrientationMargin: a 20px body line padded by 14px
+     places its vertical center at 24px, aligning with both InfoBarIconMargin
+     (16 + 16/2 = 24px) and the close button sized by InfoBarCloseButtonSize and
+     InfoBarCloseButtonStyle (5 + 38/2 = 24px) across singleline
+     (align-items: center) and multiline (align-items: start) layouts. Keeping a
+     symmetric 14px bottom padding when text wraps is an intentional departure
+     from WinUI's 18px InfoBarPanelVerticalOrientationPadding bottom value.
+     https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/InfoBar/InfoBar_themeresources.xaml#L67
+     https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/InfoBar/InfoBar_themeresources.xaml#L76-L77
+     https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/InfoBar/InfoBar_themeresources.xaml#L80-L81
+     https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/InfoBar/InfoBar_themeresources.xaml#L88-L95 */
+  padding-block: 14px;
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -101,11 +108,14 @@ ${severityCss({ card: '.fui-MessageBar', icon: '.fui-MessageBar__icon' })}
   width: 16px;
 }
 
-/* Fluent's multiline grid moves actions into another row. Its root padding
-   is removed so the body's 12px stays the only leading term. That body padding
-   also supplies the gap before an action row; the row supplies the 18px
-   trailing room. With no actions, the spacer adds the remaining 6px after the
-   body's own 12px. The body never needs a second padding rule.
+/* Fluent's multiline grid moves actions into a second row and injects an empty
+   bottomReflowSpacer to stand in for bottom padding because Fluent's own
+   MessageBarBody carries no vertical padding. Zeroing root top padding follows
+   InfoBarContentRootPadding (16,0,0,0), and our body already supplies the 14px
+   block padding, so the empty spacer margin is also zeroed. Keeping symmetric
+   14px bottom margin on the action row and 14px body-to-action spacing is an
+   intentional departure from WinUI's 18px InfoBarPanelVerticalOrientationPadding
+   bottom value (#L80) and 12px action top margin (#L86).
    https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/InfoBar/InfoBar_themeresources.xaml#L75
    https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/InfoBar/InfoBar_themeresources.xaml#L80
    https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/InfoBar/InfoBar_themeresources.xaml#L86 */
@@ -114,11 +124,11 @@ ${severityCss({ card: '.fui-MessageBar', icon: '.fui-MessageBar__icon' })}
 }
 
 .fui-MessageBar:has(> .fui-MessageBar__bottomReflowSpacer) .fui-MessageBarActions.fui-MessageBarActions {
-  margin-block: 0 18px;
+  margin-block: 0 14px;
 }
 
 .fui-MessageBar__bottomReflowSpacer.fui-MessageBar__bottomReflowSpacer {
-  margin-block-end: 6px;
+  margin-block-end: 0;
 }
 
 /* Separate messages have the 4px gap of InfoBarMessageVerticalOrientationMargin.

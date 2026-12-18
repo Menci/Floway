@@ -1,0 +1,30 @@
+{
+  "name": "@floway-dev/gateway-plugins",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "import": "./src/index.ts",
+      "types": "./src/index.ts"
+    },
+    "./archive": {
+      "import": "./src/archive.ts",
+      "types": "./src/archive.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@floway-dev/gateway-plugins-shared": "workspace:*",
+    "@floway-dev/gateway-repo": "workspace:*",
+    "@floway-dev/platform": "workspace:*",
+    "fflate": "^0.8.4",
+    "oxc-parser": "^0.163.0"
+  },
+  "devDependencies": {
+    "@floway-dev/test-utils": "workspace:*",
+    "@types/node": "^26"
+  }
+}

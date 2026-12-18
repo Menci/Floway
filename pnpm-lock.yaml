@@ -292,9 +292,39 @@ importers:
       '@floway-dev/gateway-data-plane':
         specifier: workspace:*
         version: link:../data-plane
+      '@floway-dev/gateway-plugins':
+        specifier: workspace:*
+        version: link:../plugins/runtime
+      '@floway-dev/gateway-plugins-shared':
+        specifier: workspace:*
+        version: link:../plugins/shared
+      '@floway-dev/gateway-repo':
+        specifier: workspace:*
+        version: link:../repo
       '@floway-dev/gateway-runtime':
         specifier: workspace:*
         version: link:../runtime
+      '@floway-dev/http':
+        specifier: workspace:*
+        version: link:../../libs/http
+      '@floway-dev/json-shared':
+        specifier: workspace:*
+        version: link:../../libs/json/shared
+      '@floway-dev/pipeline':
+        specifier: workspace:*
+        version: link:../../libs/pipeline
+      '@floway-dev/platform':
+        specifier: workspace:*
+        version: link:../../libs/platform
+      '@floway-dev/pricing':
+        specifier: workspace:*
+        version: link:../../libs/pricing
+      '@floway-dev/protocols':
+        specifier: workspace:*
+        version: link:../../libs/protocols
+      '@floway-dev/translate':
+        specifier: workspace:*
+        version: link:../../libs/translate
       '@floway-dev/upstream':
         specifier: workspace:*
         version: link:../../upstreams/core/runtime
@@ -322,19 +352,22 @@ importers:
       '@floway-dev/upstream-ollama-control-plane':
         specifier: workspace:*
         version: link:../../upstreams/ollama/control-plane
+      '@floway-dev/upstream-shared':
+        specifier: workspace:*
+        version: link:../../upstreams/core/shared
       '@floway-dev/upstream-vertex-control-plane':
         specifier: workspace:*
         version: link:../../upstreams/vertex/control-plane
+      hono:
+        specifier: ^5.0.3
+        version: 5.0.3
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
     devDependencies:
       '@floway-dev/gateway-catalog':
         specifier: workspace:*
         version: link:../catalog
-      '@floway-dev/gateway-repo':
-        specifier: workspace:*
-        version: link:../repo
-      '@floway-dev/platform':
-        specifier: workspace:*
-        version: link:../../libs/platform
       '@floway-dev/test-utils':
         specifier: workspace:*
         version: link:../../libs/test-utils
@@ -411,6 +444,9 @@ importers:
       '@floway-dev/gateway-dump':
         specifier: workspace:*
         version: link:../dump
+      '@floway-dev/gateway-plugins':
+        specifier: workspace:*
+        version: link:../plugins/runtime
       '@floway-dev/gateway-repo':
         specifier: workspace:*
         version: link:../repo
@@ -457,6 +493,9 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
+      '@floway-dev/gateway-plugins-shared':
+        specifier: workspace:*
+        version: link:../plugins/shared
       '@floway-dev/test-utils':
         specifier: workspace:*
         version: link:../../libs/test-utils
@@ -595,6 +634,37 @@ importers:
       '@floway-dev/test-utils':
         specifier: workspace:*
         version: link:../../libs/test-utils
+
+  gateway/plugins/runtime:
+    dependencies:
+      '@floway-dev/gateway-plugins-shared':
+        specifier: workspace:*
+        version: link:../shared
+      '@floway-dev/gateway-repo':
+        specifier: workspace:*
+        version: link:../../repo
+      '@floway-dev/platform':
+        specifier: workspace:*
+        version: link:../../../libs/platform
+      fflate:
+        specifier: ^0.8.4
+        version: 0.8.4
+      oxc-parser:
+        specifier: ^0.163.0
+        version: 0.163.0
+    devDependencies:
+      '@floway-dev/test-utils':
+        specifier: workspace:*
+        version: link:../../../libs/test-utils
+      '@types/node':
+        specifier: ^26
+        version: 26.6.12
+
+  gateway/plugins/shared:
+    dependencies:
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
 
   gateway/repo:
     dependencies:
@@ -945,6 +1015,12 @@ importers:
       '@floway-dev/gateway-dump':
         specifier: workspace:*
         version: link:../../gateway/dump
+      '@floway-dev/gateway-plugins':
+        specifier: workspace:*
+        version: link:../../gateway/plugins/runtime
+      '@floway-dev/gateway-plugins-shared':
+        specifier: workspace:*
+        version: link:../../gateway/plugins/shared
       '@floway-dev/gateway-repo':
         specifier: workspace:*
         version: link:../../gateway/repo
@@ -979,6 +1055,9 @@ importers:
         specifier: ^8.23.2
         version: 8.23.2
     devDependencies:
+      '@floway-dev/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../tools/plugin-sdk
       '@floway-dev/test-utils':
         specifier: workspace:*
         version: link:../../libs/test-utils
@@ -1001,32 +1080,69 @@ importers:
         specifier: ^0.2.2
         version: 0.2.2
 
-  tools:
+  tools/plugin-sdk:
+    dependencies:
+      '@floway-dev/gateway-plugins':
+        specifier: workspace:*
+        version: link:../../gateway/plugins/runtime
+      '@floway-dev/gateway-plugins-shared':
+        specifier: workspace:*
+        version: link:../../gateway/plugins/shared
+      '@floway-dev/web-winui':
+        specifier: workspace:*
+        version: link:../../web/winui
+      fflate:
+        specifier: ^0.8.4
+        version: 0.8.4
+      oxc-parser:
+        specifier: ^0.163.0
+        version: 0.163.0
+      tsx:
+        specifier: ^4.23.16
+        version: 4.23.16
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+      unocss:
+        specifier: ^66.14.0
+        version: 66.14.0(@oxc-project/types@0.163.0)(@unocss/postcss@66.14.0(postcss@8.5.35))(cac@7.1.1)(rolldown@1.4.0)(srvx@1.0.10)(vite@8.4.3(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1))
+      vite:
+        specifier: ^8.4.3
+        version: 8.4.3(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1)
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@types/node':
+        specifier: ^26
+        version: 26.6.12
+
+  tools/repo:
     dependencies:
       '@floway-dev/gateway-catalog':
         specifier: workspace:*
-        version: link:../gateway/catalog
+        version: link:../../gateway/catalog
       '@floway-dev/pricing':
         specifier: workspace:*
-        version: link:../libs/pricing
+        version: link:../../libs/pricing
       '@floway-dev/upstream':
         specifier: workspace:*
-        version: link:../upstreams/core/runtime
+        version: link:../../upstreams/core/runtime
       '@floway-dev/upstream-chatgpt':
         specifier: workspace:*
-        version: link:../upstreams/chatgpt/runtime
+        version: link:../../upstreams/chatgpt/runtime
       '@floway-dev/upstream-claude-code':
         specifier: workspace:*
-        version: link:../upstreams/claude-code/runtime
+        version: link:../../upstreams/claude-code/runtime
       '@floway-dev/upstream-copilot':
         specifier: workspace:*
-        version: link:../upstreams/copilot/runtime
+        version: link:../../upstreams/copilot/runtime
       '@floway-dev/upstream-kimi-code':
         specifier: workspace:*
-        version: link:../upstreams/kimi-code/runtime
+        version: link:../../upstreams/kimi-code/runtime
       '@floway-dev/upstream-ollama':
         specifier: workspace:*
-        version: link:../upstreams/ollama/runtime
+        version: link:../../upstreams/ollama/runtime
       fflate:
         specifier: ^0.8.4
         version: 0.8.4
@@ -1042,7 +1158,7 @@ importers:
     devDependencies:
       '@floway-dev/test-utils':
         specifier: workspace:*
-        version: link:../libs/test-utils
+        version: link:../../libs/test-utils
       '@types/node':
         specifier: ^26
         version: 26.6.12
@@ -2061,6 +2177,9 @@ importers:
       '@floway-dev/gateway-contracts':
         specifier: workspace:*
         version: link:../../gateway/contracts
+      '@floway-dev/gateway-plugins-shared':
+        specifier: workspace:*
+        version: link:../../gateway/plugins/shared
       '@floway-dev/pricing':
         specifier: workspace:*
         version: link:../../libs/pricing
@@ -2203,6 +2322,9 @@ importers:
       '@unocss/postcss':
         specifier: ^66.14.0
         version: 66.14.0(postcss@8.5.35)
+      fflate:
+        specifier: ^0.8.4
+        version: 0.8.4
       happy-dom:
         specifier: ~21.0.4
         version: 21.0.4(patch_hash=133c4fab7543acd0892ba38e6adfdda44af0c85a750219360eb4fe27f3dc1a95)

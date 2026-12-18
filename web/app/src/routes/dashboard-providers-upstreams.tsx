@@ -4,6 +4,7 @@ import {
   CopyRegular,
   DeleteRegular,
   DataTrendingRegular,
+  DismissCircleRegular,
   EditRegular,
   ProhibitedRegular,
   WarningRegular,
@@ -19,8 +20,14 @@ import { MODEL_ERROR_TOOLTIP_LENGTH, modelErrorExcerpt } from '../components/ups
 import { UpstreamSignals } from '../components/upstreams/signals';
 import { UpstreamBadge } from '../components/upstreams/upstream-kind-badge';
 import { createUsageOverviewLoader } from '../components/usage/data';
-import { type TFunction, useTranslation } from '../i18n/translation';
-import { upstreamWebRegistry } from '../upstreams';
+import { useTranslation } from '../i18n/translation';
+import {
+  ensureUpstreamKindsResolved,
+  localizedUpstreamKindLabel,
+  upstreamWebRegistry,
+  useCreatableUpstreamRegistrations,
+  useUpstreamWebRegistration,
+} from '../upstreams';
 import type { Route } from './+types/dashboard-providers-upstreams';
 import { useDashboardOutletContext } from './dashboard';
 import { requireDashboardUser } from './guards';
@@ -154,8 +161,6 @@ interface ReorderPlan {
   next: ListedUpstreamRecord[];
 }
 
-const providers = upstreamWebRegistry.kinds();
-
 // Both affordances that open a record — the row's name and its edit button —
 // address it from here, so the two cannot come apart.
 const upstreamEditorPath = (record: ListedUpstreamRecord) => `/dashboard/providers/upstreams/${encodeURIComponent(record.id)}`;
@@ -163,8 +168,12 @@ const upstreamCopyPath = (record: ListedUpstreamRecord) => `/dashboard/providers
 
 const loadPageData = async (signal?: AbortSignal): Promise<LoaderData> => {
   const upstreamsResult = await callApi(() => api.api.upstreams.$get(undefined, abortOptions(signal)));
+  const upstreams = upstreamsResult.data?.sort(compareUpstreams) ?? null;
+  if (upstreams !== null) {
+    await ensureUpstreamKindsResolved(upstreams.map(record => record.kind));
+  }
   return {
-    upstreams: upstreamsResult.data?.sort(compareUpstreams) ?? null,
+    upstreams,
     loadError: upstreamsResult.error?.message ?? null,
   };
 };
@@ -181,6 +190,7 @@ export const shouldRevalidate = revalidateOnPathnameChange;
 export default function DashboardProvidersUpstreams({ loaderData }: Route.ComponentProps) {
   const { t } = useTranslation();
   const { user } = useDashboardOutletContext();
+  const creatableProviders = useCreatableUpstreamRegistrations();
   const [initialQuery] = useState<UpstreamMetricsQuery>({ upstreamId: null, range: 'today', groupBy: 'model', filters: { model: [], upstream: [], userId: [], keyId: [] } });
   const queryRef = useRef(initialQuery);
   const loadedQueryRef = useRef(initialQuery);
@@ -416,19 +426,22 @@ export default function DashboardProvidersUpstreams({ loaderData }: Route.Compon
               <MenuTrigger disableButtonEnhancement>{button}</MenuTrigger>
               <MenuPopover>
                 <MenuList>
-                  {providers.map(kind => (
-                    <RouteMenuItem
-                      icon={{
-                        children: <UpstreamKindIcon kind={kind} className="h-5 w-5" />,
-                        className: 'self-center',
-                      }}
-                      key={kind}
-                      subText={t(`upstreamVendors.${kind}.kind.description`)}
-                      to={`/dashboard/providers/upstreams/new/${kind}`}
-                    >
-                      {t(`upstreamVendors.${kind}.kind.label`)}
-                    </RouteMenuItem>
-                  ))}
+                  {creatableProviders.map(registration => {
+                    const description = t(`upstreamVendors.${registration.kind}.kind.description`, '');
+                    return (
+                      <RouteMenuItem
+                        icon={{
+                          children: <UpstreamKindIcon kind={registration.kind} className="h-5 w-5" />,
+                          className: 'self-center',
+                        }}
+                        key={registration.kind}
+                        subText={description || undefined}
+                        to={`/dashboard/providers/upstreams/new/${registration.kind}`}
+                      >
+                        {localizedUpstreamKindLabel(registration.kind, t, registration)}
+                      </RouteMenuItem>
+                    );
+                  })}
                 </MenuList>
               </MenuPopover>
             </Menu>
@@ -501,7 +514,10 @@ export default function DashboardProvidersUpstreams({ loaderData }: Route.Compon
 // them -- it names the badge, which is also what opens the record.
 function UpstreamDetailsCell({ record }: { record: ListedUpstreamRecord }) {
   const { t } = useTranslation();
-  const summary = upstreamSummary(record, t);
+  const registration = useUpstreamWebRegistration(record.kind);
+  const summary = record.pluginUnavailable === true
+    ? t('plugins.degraded.upstreamSummary')
+    : registration?.formatSummary(record, t as unknown as UpstreamTranslator) ?? '';
 
   // No width of its own: the column is what states it, and a cap here would
   // ellipsise a line the column had room for.
@@ -698,7 +714,7 @@ function UpstreamSegment({
           <TableActions leading={<TooltipIconButton aria-controls={canView ? `upstream-metrics-${encodeURIComponent(record.id)}` : undefined} aria-expanded={canView ? expandedId === record.id : undefined}
             disabled={reorderBusy || !canView} icon={<DataTrendingRegular />} label={t('upstreams.actions.metricsNamed', { name: record.name })} onClick={() => onMetrics(record)} />}>
             <TooltipIconButton disabled={busy} icon={<EditRegular />} label={t('upstreams.actions.editNamed', { name: record.name })} to={upstreamEditorPath(record)} />
-            {administrator && <TooltipIconButton disabled={busy} icon={<CopyRegular />} label={t('upstreams.actions.copyNamed', { name: record.name })} to={upstreamCopyPath(record)} />}
+            {administrator && <TooltipIconButton disabled={busy || record.pluginUnavailable === true || upstreamWebRegistry.isDegraded(record.kind)} icon={<CopyRegular />} label={t('upstreams.actions.copyNamed', { name: record.name })} to={upstreamCopyPath(record)} />}
             {administrator && <TooltipIconButton danger disabled={busy && !deleting} disabledFocusable={deleting} icon={deleting ? <Spinner size="tiny" /> : <DeleteRegular />}
               label={t('upstreams.actions.deleteNamed', { name: record.name })} onClick={() => onDelete(record)} />}
           </TableActions>
@@ -720,36 +736,51 @@ function ModelStatus({
 }) {
   const { t } = useTranslation();
   const locale = useLocale();
-  const healthy = count !== null && count > 0 && !record.modelsCache.lastError;
+  const pluginUnavailable = record.pluginUnavailable === true;
+  const healthy = !pluginUnavailable && count !== null && count > 0 && !record.modelsCache.lastError;
   const warningLabel = record.modelsCache.lastError
     ? t('upstreams.cache.failed')
     : record.modelsCache.fetchedAt === null
       ? t('upstreams.cache.empty')
       : t('upstreams.models.unavailable');
-  const cacheDetail = record.modelsCache.lastError
-    ? t('upstreams.cache.failedDetail', {
-        message: modelErrorExcerpt(record.modelsCache.lastError.message, MODEL_ERROR_TOOLTIP_LENGTH),
-        time: dateTime(record.modelsCache.lastError.at, locale),
-      })
-    : record.modelsCache.fetchedAt !== null
-      ? t('upstreams.cache.readyDetail', { time: dateTime(record.modelsCache.fetchedAt, locale) })
-      : t('upstreams.cache.emptyDetail');
+  const statusDetail = pluginUnavailable
+    ? t('plugins.degraded.upstreamTooltip')
+    : record.modelsCache.lastError
+      ? t('upstreams.cache.failedDetail', {
+          message: modelErrorExcerpt(record.modelsCache.lastError.message, MODEL_ERROR_TOOLTIP_LENGTH),
+          time: dateTime(record.modelsCache.lastError.at, locale),
+        })
+      : record.modelsCache.fetchedAt !== null
+        ? t('upstreams.cache.readyDetail', { time: dateTime(record.modelsCache.fetchedAt, locale) })
+        : t('upstreams.cache.emptyDetail');
   // A disabled upstream's cache freshness is a statement about the past, so the
   // tooltip says the upstream is off before it says when it last refreshed.
-  const detail = record.enabled ? cacheDetail : t('upstreams.cache.disabledDetail', { detail: cacheDetail });
+  const detail = record.enabled ? statusDetail : t('upstreams.cache.disabledDetail', { detail: statusDetail });
+
+  const icon = !record.enabled
+    ? <ProhibitedRegular className="block flex-none text-fui-fg2" fontSize={18} aria-label={t('upstreams.cache.disabled')} />
+    : pluginUnavailable
+      ? <DismissCircleRegular className="block flex-none text-[var(--winui-system-fill-critical)]" fontSize={18} aria-label={t('plugins.degraded.upstreamSummary')} />
+      : healthy
+        ? <CheckmarkCircleRegular className="block flex-none text-[var(--winui-system-fill-success)]" fontSize={18} aria-label={t('upstreams.cache.ready')} />
+        : <WarningRegular className="block flex-none text-[var(--winui-system-fill-caution)]" fontSize={18} aria-label={warningLabel} />;
+
+  const label = pluginUnavailable
+    ? t('plugins.degraded.modelsUnavailable')
+    : count === null
+      ? t('upstreams.models.unavailable')
+      : t('upstreams.models.count', { count });
+
+  const labelClassName = pluginUnavailable
+    ? record.enabled ? 'text-[var(--winui-system-fill-critical)]' : 'text-fui-fg2'
+    : 'tabular-nums';
 
   return (
     <Tooltip content={detail} relationship="description">
       <span className="winui-focus-rect inline-flex items-center gap-1.5 min-w-0 w-fit max-w-full" tabIndex={0}>
-        {!record.enabled
-          ? <ProhibitedRegular className="block flex-none text-fui-fg2" fontSize={18} aria-label={t('upstreams.cache.disabled')} />
-          : healthy
-            ? <CheckmarkCircleRegular className="block flex-none text-[var(--winui-system-fill-success)]" fontSize={18} aria-label={t('upstreams.cache.ready')} />
-            : <WarningRegular className="block flex-none text-[var(--winui-system-fill-caution)]" fontSize={18} aria-label={warningLabel} />}
-        <Text size={300} className="tabular-nums" wrap={false}>
-          {count === null
-            ? t('upstreams.models.unavailable')
-            : t('upstreams.models.count', { count })}
+        {icon}
+        <Text size={300} className={labelClassName} wrap={false}>
+          {label}
         </Text>
       </span>
     </Tooltip>
@@ -789,8 +820,3 @@ export const planReorder = (snapshot: readonly ListedUpstreamRecord[], from: num
     next,
   };
 };
-
-// Who the upstream connects as. A subscription names an account; an endpoint
-// the operator configured names itself.
-const upstreamSummary = (record: ListedUpstreamRecord, t: TFunction): string =>
-  upstreamWebRegistry.get(record.kind).formatSummary(record, t as unknown as UpstreamTranslator);

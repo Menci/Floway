@@ -1,4 +1,5 @@
-import { ServerRegular } from '@fluentui/react-icons';
+import { PuzzlePieceRegular, ServerRegular } from '@fluentui/react-icons';
+import { useCallback, useSyncExternalStore } from 'react';
 
 import { upstreamWebRegistry } from '../registration';
 import type { UpstreamKind } from '@floway-dev/upstream-shared';
@@ -19,7 +20,7 @@ const useStyles = makeStyles({
 });
 
 export const upstreamKindLabel = (kind: UpstreamKind): string =>
-  upstreamWebRegistry.get(kind).displayName;
+  upstreamWebRegistry.find(kind)?.displayName ?? kind;
 
 export function UpstreamKindIcon({
   kind,
@@ -28,11 +29,19 @@ export function UpstreamKindIcon({
   kind: UpstreamKind | null;
   className: string;
 }) {
+  const getRegistration = useCallback(
+    () => (kind === null ? undefined : upstreamWebRegistry.find(kind)),
+    [kind],
+  );
+  const registration = useSyncExternalStore(upstreamWebRegistry.subscribe, getRegistration, getRegistration);
   const styles = useStyles();
   if (kind === null) {
     return <ServerRegular className={`block flex-none ${className}`} />;
   }
-  const { icon } = upstreamWebRegistry.get(kind);
+  if (registration === undefined) {
+    return <PuzzlePieceRegular className={`block flex-none ${className}`} />;
+  }
+  const { icon } = registration;
   if (icon.kind === 'component') {
     const IconComponent = icon.Component;
     return <IconComponent className={`block flex-none ${className}`} />;

@@ -1,8 +1,6 @@
 import { createPerRequestFetcher } from '@floway-dev/gateway-dial';
 import { getRepo } from '@floway-dev/gateway-repo';
-import { createUpstreamRuntimeRepo, upstreamRegistry, type UpstreamRecord } from '@floway-dev/upstream';
-
-const getUpstreamRegistration = (kind: UpstreamRecord['kind']) => upstreamRegistry.get(kind);
+import { createUpstreamRuntimeRepo, upstreamRegistry } from '@floway-dev/upstream';
 
 export const runUpstreamScheduledTasks = async (runtimeLocation: string | null): Promise<void> => {
   const repo = getRepo();
@@ -10,7 +8,7 @@ export const runUpstreamScheduledTasks = async (runtimeLocation: string | null):
   const upstreams = await repo.upstreams.list();
   const failures: Error[] = [];
   await Promise.all(upstreams.map(async record => {
-    const runScheduledTask = getUpstreamRegistration(record.kind).runScheduledTask;
+    const runScheduledTask = upstreamRegistry.find(record.kind)?.runScheduledTask;
     if (runScheduledTask === undefined || !record.enabled || !record.usageRefreshIntervalMinutes) return;
     try {
       await runScheduledTask(record, {

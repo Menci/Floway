@@ -6,7 +6,7 @@ packages:
   - gateway/*/*
   - web/*
   - platforms/*
-  - tools
+  - tools/*
 
 # pnpm blocks lifecycle scripts by default. These packages ship prebuilt
 # binaries or native bindings and need theirs to run: esbuild and sharp for the

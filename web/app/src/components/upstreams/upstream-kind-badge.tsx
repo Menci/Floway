@@ -2,9 +2,9 @@ import type { RefCallback } from 'react';
 import { Link } from 'react-router';
 
 import { useTranslation } from '../../i18n/translation';
-import '../../upstreams';
+import { localizedUpstreamKindLabel, useUpstreamWebRegistration } from '../../upstreams';
 import type { UpstreamKind } from '@floway-dev/upstream-shared';
-import { UpstreamKindIcon, upstreamKindLabel } from '@floway-dev/upstream-web';
+import { UpstreamKindIcon } from '@floway-dev/upstream-web';
 import { hueBadgeTone, pageNavigation } from '@floway-dev/web-lib';
 import { Chip, TruncationTooltip, useBadgeHue } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
@@ -41,8 +41,9 @@ export function UpstreamBadge({ label, title, to, upstream }: {
 }) {
   const { t } = useTranslation();
   const styles = useStyles();
+  const registration = useUpstreamWebRegistration(upstream.kind);
   const hue = useBadgeHue(hueBadgeTone(upstream.hue));
-  const visibleLabel = label ?? (upstream.kind === null ? '' : t(`upstreamVendors.${upstream.kind}.kind.label`, upstreamKindLabel(upstream.kind)));
+  const visibleLabel = label ?? (upstream.kind === null ? '' : localizedUpstreamKindLabel(upstream.kind, t, registration));
 
   const chip = (measureRef?: RefCallback<HTMLElement>) => (
     <Chip

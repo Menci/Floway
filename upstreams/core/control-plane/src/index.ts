@@ -7,14 +7,15 @@ export {
   upstreamErrorMessage,
 } from './helpers.ts';
 export {
-  buildCreateUpstreamBodySchema,
   createUpstreamControlPlaneRegistry,
   defineUpstreamControlPlaneRegistration,
+  validateCreateUpstreamBody,
   type AnyUpstreamControlPlaneRegistration,
   type BlueprintResponseForUpstreams,
   type BlueprintSerializedForUpstreams,
   type BlueprintUpstreamRecordBase,
   type CreateUpstreamBodySchema,
+  type CreateUpstreamBodyValidationResult,
   type DashboardUpstreamRecordBase,
   type DashboardUpstreamRecordForUpstreams,
   type FullResponseForUpstreams,

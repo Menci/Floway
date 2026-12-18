@@ -10,7 +10,7 @@
 
 import { EXPORT_VERSION, type exportQuery, type importBody } from '../schemas.ts';
 import { saveUpstreams } from '../shared/save-upstreams.ts';
-import { serializeUpstreamFull } from '../upstreams/serialize.ts';
+import { serializeUpstreamForExport } from '../upstreams/serialize.ts';
 import { parseImportData, type ImportedUpstream, type SerializedProxy } from './import-schema.ts';
 import type { AccessRecordInput } from '@floway-dev/gateway-access-control';
 import type {
@@ -141,7 +141,7 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
     ]);
 
     const manualModelsByUpstream = await repo.upstreamModels.listManualModelsByUpstreams(
-      upstreams.filter(u => registry.get(u.kind).validateManualModels !== undefined).map(u => u.id),
+      upstreams.map(u => u.id),
     );
 
     const payload: ExportPayload<FullSerializedForUpstreams<Registrations>> = {
@@ -153,7 +153,7 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
         groups: groups.map(group => ({ ...group, memberIds: memberships.get(group.id) ?? [] })),
         accessRecords: accessRecords.map(({ principal, scope, sortOrder, values }) => ({ principal, scope, sortOrder, values })),
         apiKeys,
-        upstreams: upstreams.map(upstream => serializeUpstreamFull(registry, upstream, manualModelsByUpstream.get(upstream.id) ?? [])),
+        upstreams: upstreams.map(upstream => serializeUpstreamForExport(registry, upstream, manualModelsByUpstream.get(upstream.id)!)),
         proxies: proxies.map(proxy => ({ id: proxy.id, name: proxy.name, url: proxy.url, dial_timeout_seconds: proxy.dialTimeoutSeconds })),
         usage,
         searchUsage: webSearchUsage,

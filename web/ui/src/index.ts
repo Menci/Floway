@@ -97,7 +97,13 @@ export { RowTitleButton } from './row-title';
 export { SearchableMenuFlyout } from './searchable-menu-flyout';
 export { SecretInput } from './secret-input';
 export { SectionHeader } from './section-header';
-export { SettingsCard, SettingsExpander, SettingsExpanderItem, SettingsSwitch } from './settings-card';
+export {
+  SETTINGS_CARD_TRIGGER_PROPS,
+  SettingsCard,
+  SettingsExpander,
+  SettingsExpanderItem,
+  SettingsSwitch,
+} from './settings-card';
 export { StatusBadge, useStatusHue, type BadgeTone } from './status-badge';
 export { SwitchSetting } from './switch-setting';
 export {

@@ -7,11 +7,10 @@
 import type { UpstreamRecord } from '../../api/types';
 import { type TFunction, useTranslation } from '../../i18n/translation';
 import { useUserPreferences } from '../../stores/use-preferences';
-import { upstreamWebRegistry } from '../../upstreams';
+import { localizedUpstreamKindLabel, upstreamWebRegistry, useUpstreamWebRegistration } from '../../upstreams';
 import type { QuotaDisplay } from '@floway-dev/upstream-shared';
 import {
   quotaRingTone,
-  upstreamKindLabel,
   type UpstreamSignal,
   type UpstreamTranslator,
   WALL_CLOCK_REFRESH_MS,
@@ -71,15 +70,16 @@ export const upstreamReadout = (
   now: number,
   quotaDisplay: QuotaDisplay,
 ): UpstreamReadout => {
-  const registration = upstreamWebRegistry.get(record.kind);
+  const registration = upstreamWebRegistry.find(record.kind);
   const translator = t as unknown as UpstreamTranslator;
   return {
-    plan: registration.formatPlanLabel?.(record) ?? t(`upstreamVendors.${record.kind}.kind.label`, upstreamKindLabel(record.kind)),
-    signals: registration.buildSignals?.(record, { t: translator, locale, now, quotaDisplay }) ?? [],
+    plan: registration?.formatPlanLabel?.(record) ?? localizedUpstreamKindLabel(record.kind, t, registration),
+    signals: registration?.buildSignals?.(record, { t: translator, locale, now, quotaDisplay }) ?? [],
   };
 };
 
 export function UpstreamSignals({ record }: { record: UpstreamRecord }) {
+  useUpstreamWebRegistration(record.kind);
   const { t } = useTranslation();
   const locale = useLocale();
   const styles = useStyles();

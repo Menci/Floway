@@ -4,6 +4,7 @@ import type { ApiResult } from '../../api/client';
 import type { UpstreamRecord } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
 import { useUserPreferences } from '../../stores/use-preferences';
+import { useUpstreamWebRegistration } from '../../upstreams';
 import { MonitoringFilterFields } from '../monitoring/dimension-controls';
 import { changeMonitoringFilter, changeMonitoringGroupBy } from '../monitoring/filter-state';
 import { MonitoringTimeRange } from '../monitoring/time-range';
@@ -69,6 +70,7 @@ function UpstreamMetricsPanel({ data, record, busy, currentUserId, onQueryChange
   onRangeEditingChange: (editing: boolean) => void;
 }) {
   const { t } = useTranslation();
+  const registration = useUpstreamWebRegistration(record.kind);
   const { query, loadedAt } = data;
   const identityContext = { currentUserId, fallbackGroup: 'model' as const, userDimensionAvailable: true };
   const preferences = useUserPreferences();
@@ -82,11 +84,11 @@ function UpstreamMetricsPanel({ data, record, busy, currentUserId, onQueryChange
   const chart = useMemo(() => {
     return {
       ...buildUpstreamMetricsChart(
-        resolveUpstreamMetricDisplays(record, data.metrics.records, t, { quotaDisplay: preferences.quotaDisplay }),
+        resolveUpstreamMetricDisplays(record, data.metrics.records, t, { quotaDisplay: preferences.quotaDisplay }, registration),
         record,
       ), title: t('monitoring.upstreams.tabs.metrics'),
     };
-  }, [data.metrics, preferences.quotaDisplay, record, t]);
+  }, [data.metrics, preferences.quotaDisplay, record, registration, t]);
   return <LinkedChartHoverProvider><div className={`${PANEL_INSET_CLASS} ${PANEL_STACK_CLASS} min-w-0`} id={`upstream-metrics-${encodeURIComponent(record.id)}`}>
     <div className="flex items-end gap-3 min-w-0 flex-wrap">
       <UsageGrouping disabled={busy} dimensions={dimensions} groupBy={query.groupBy} onChange={groupBy => onQueryChange({ ...query, ...changeMonitoringGroupBy(query, groupBy, identityContext) })} />

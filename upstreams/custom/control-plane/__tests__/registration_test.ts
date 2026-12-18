@@ -3,7 +3,8 @@ import { expect, test } from 'vitest';
 import { customControlPlaneRegistration } from '../src/index.ts';
 import type { UpstreamRecord } from '@floway-dev/upstream';
 import {
-  buildCreateUpstreamBodySchema,
+  createUpstreamControlPlaneRegistry,
+  validateCreateUpstreamBody,
   type BlueprintUpstreamRecordBase,
   type SerializedUpstreamRecordBase,
 } from '@floway-dev/upstream-control-plane';
@@ -66,11 +67,13 @@ const blueprintBase = (): BlueprintUpstreamRecordBase => {
 };
 
 test('Custom registration validates, serializes, and blueprints openaiResponsesRetentionSeconds', () => {
-  const schema = buildCreateUpstreamBodySchema([customControlPlaneRegistration]);
-  expect(() => schema.parse(createBody({ openaiResponsesRetentionSeconds: -5 }))).toThrow();
+  const registry = createUpstreamControlPlaneRegistry([customControlPlaneRegistration]);
+  expect(validateCreateUpstreamBody(registry, createBody({ openaiResponsesRetentionSeconds: -5 })).ok).toBe(false);
 
-  const parsed = schema.parse(createBody({ openaiResponsesRetentionSeconds: 86400 }));
-  const normalized = customControlPlaneRegistration.normalizeConfig(buildCustomRecord(parsed.config as Record<string, unknown>));
+  const parsed = validateCreateUpstreamBody(registry, createBody({ openaiResponsesRetentionSeconds: 86400 }));
+  expect(parsed.ok).toBe(true);
+  if (!parsed.ok) return;
+  const normalized = customControlPlaneRegistration.normalizeConfig(buildCustomRecord(parsed.data.config as Record<string, unknown>));
   const stored = buildCustomRecord(normalized as Record<string, unknown>);
 
   const redacted = customControlPlaneRegistration.serializeRedacted(serializeBase(stored), stored, []);
@@ -82,11 +85,13 @@ test('Custom registration validates, serializes, and blueprints openaiResponsesR
 });
 
 test('Custom registration validates, serializes, and defaults openaiResponsesWebSocket', () => {
-  const schema = buildCreateUpstreamBodySchema([customControlPlaneRegistration]);
-  expect(() => schema.parse(createBody({ openaiResponsesWebSocket: 'yes' }))).toThrow();
+  const registry = createUpstreamControlPlaneRegistry([customControlPlaneRegistration]);
+  expect(validateCreateUpstreamBody(registry, createBody({ openaiResponsesWebSocket: 'yes' })).ok).toBe(false);
 
-  const parsed = schema.parse(createBody({ openaiResponsesWebSocket: true }));
-  const normalized = customControlPlaneRegistration.normalizeConfig(buildCustomRecord(parsed.config as Record<string, unknown>));
+  const parsed = validateCreateUpstreamBody(registry, createBody({ openaiResponsesWebSocket: true }));
+  expect(parsed.ok).toBe(true);
+  if (!parsed.ok) return;
+  const normalized = customControlPlaneRegistration.normalizeConfig(buildCustomRecord(parsed.data.config as Record<string, unknown>));
   const stored = buildCustomRecord(normalized as Record<string, unknown>);
   const redacted = customControlPlaneRegistration.serializeRedacted(serializeBase(stored), stored, []);
   expect(redacted.config.openaiResponsesWebSocket).toBe(true);

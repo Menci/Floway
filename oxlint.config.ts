@@ -1,7 +1,7 @@
 import { defineConfig } from 'oxlint';
 
-import { isOxlintCliRun, requireNamedLintFiles } from './tools/src/verification-scope.ts';
-import { discoverWorkspaceTsconfigs } from './tools/src/workspace.ts';
+import { isOxlintCliRun, requireNamedLintFiles } from './tools/repo/src/verification-scope.ts';
+import { discoverWorkspaceTsconfigs } from './tools/repo/src/workspace.ts';
 
 // Local work lints the files it touched; a repository-wide walk belongs to CI.
 if (isOxlintCliRun()) requireNamedLintFiles();
@@ -16,6 +16,16 @@ const TEST_ONLY_IMPORT_RESTRICTION = {
     '**/__tests__/**',
   ],
   message: 'Production code cannot import test-only packages or __tests__ helpers.',
+};
+
+const TOOLS_ONLY_IMPORT_RESTRICTION = {
+  group: [
+    '@floway-dev/tools',
+    '@floway-dev/tools/**',
+    '@floway-dev/plugin-sdk',
+    '@floway-dev/plugin-sdk/**',
+  ],
+  message: 'Production code cannot import tooling packages under tools/*.',
 };
 
 const BASE_RESTRICTED_IMPORT_PATTERNS = [
@@ -37,6 +47,7 @@ const BASE_RESTRICTED_IMPORT_PATTERNS = [
 const RESTRICTED_IMPORT_PATTERNS = [
   ...BASE_RESTRICTED_IMPORT_PATTERNS,
   TEST_ONLY_IMPORT_RESTRICTION,
+  TOOLS_ONLY_IMPORT_RESTRICTION,
 ];
 
 const packageAndSubpaths = (packages: readonly string[]) =>
@@ -171,6 +182,7 @@ const SERVER_RUNTIME_PACKAGES = [
   '@floway-dev/gateway-data-plane',
   '@floway-dev/gateway-dial',
   '@floway-dev/gateway-dump',
+  '@floway-dev/gateway-plugins',
   '@floway-dev/gateway-repo',
   '@floway-dev/gateway-runtime',
   '@floway-dev/gateway-scheduled',
@@ -293,8 +305,17 @@ const WEB_SUPPORT_RESTRICTED_IMPORT_PATTERNS = [
   WEB_SUPPORT_DOMAIN_PATTERN,
 ];
 
+const WEB_PLUGIN_SDK_PATTERN = {
+  group: [
+    '@floway-dev/plugin-sdk',
+    '@floway-dev/plugin-sdk/**',
+  ],
+  message: 'Web packages cannot import tooling packages under tools/*.',
+};
+
 const WEB_TEST_RESTRICTED_IMPORT_PATTERNS = [
   ...BASE_RESTRICTED_IMPORT_PATTERNS,
+  WEB_PLUGIN_SDK_PATTERN,
   WEB_SERVER_RUNTIME_PATTERN,
   WEB_GATEWAY_PATTERN,
   WEB_UPSTREAM_RUNTIME_PATTERN,
@@ -371,6 +392,18 @@ const WEB_COMMON_SYNTAX_RULES = [
   },
 ];
 
+const PRODUCTION_CODE_TARGETS = [
+  './libs/*/src/**',
+  './libs/*/*/src/**',
+  './upstreams/*/*/src/**',
+  './gateway/*/src/**',
+  './gateway/*/*/src/**',
+  './web/*/src/**',
+  './platforms/*/src/**',
+  './platforms/*/entry.ts',
+  './platforms/*/dev-proxy-loader.ts',
+];
+
 const SERVER_RUNTIME_DIRS = [
   './libs/http',
   './libs/json/runtime',
@@ -384,6 +417,7 @@ const SERVER_RUNTIME_DIRS = [
   './gateway/data-plane',
   './gateway/dial',
   './gateway/dump',
+  './gateway/plugins/runtime',
   './gateway/repo',
   './gateway/runtime',
   './gateway/scheduled',
@@ -502,6 +536,8 @@ export default defineConfig({
         { target: './gateway/!(app)/**', from: './upstreams', except: ['./core'], message: 'Only gateway/app may import concrete vendor upstream packages; other gateway/* packages must reach upstreams through upstreams/core.' },
         { target: ['./gateway/repo/src/**', './gateway/dial/src/**'], from: './upstreams/core', except: ['./shared'], message: 'gateway/repo and gateway/dial may only import upstreams/core/shared from upstreams/core.' },
         { target: './gateway', from: './upstreams/*/web/**', message: 'gateway/* packages cannot import upstreams/*/web.' },
+        { target: PRODUCTION_CODE_TARGETS, from: './tools', message: 'Production packages cannot import tooling packages under tools/*.' },
+        { target: ['./web', './upstreams/*/web/**'], from: './tools/plugin-sdk', message: 'Web packages cannot import tooling packages under tools/*.' },
         { target: ['./web', './upstreams/*/web/**'], from: ['./platforms', './libs/test-utils', ...SERVER_RUNTIME_DIRS], message: 'Web packages cannot import server runtime packages.' },
         { target: './upstreams/*/web/**', from: './web/app', message: 'upstreams/*/web packages cannot import web/app.' },
         { target: './web', from: ['./libs/*/runtime/**', './upstreams/*/runtime/**', './upstreams/*/control-plane/**', './gateway/*/runtime/**'], message: 'Web packages cannot import runtime or upstream control-plane packages.' },
@@ -620,7 +656,7 @@ export default defineConfig({
         'tools/**',
       ],
       jsPlugins: [
-        { name: 'pipeline', specifier: './tools/src/eslint-pipeline.ts' },
+        { name: 'pipeline', specifier: './tools/repo/src/eslint-pipeline.ts' },
       ],
       rules: {
         'pipeline/define-space-allowlist': 'error',
@@ -642,7 +678,7 @@ export default defineConfig({
         ...WEB_FILES,
       ],
       jsPlugins: [
-        { name: 'pipeline', specifier: './tools/src/eslint-pipeline.ts' },
+        { name: 'pipeline', specifier: './tools/repo/src/eslint-pipeline.ts' },
       ],
       rules: {
         'pipeline/no-is-abort-error': 'error',
@@ -655,7 +691,7 @@ export default defineConfig({
       ],
       excludeFiles: ['**/__tests__/**'],
       jsPlugins: [
-        { name: 'pipeline', specifier: './tools/src/eslint-pipeline.ts' },
+        { name: 'pipeline', specifier: './tools/repo/src/eslint-pipeline.ts' },
       ],
       rules: {
         'pipeline/no-common-protocol-hardcoding': 'error',
@@ -834,7 +870,7 @@ export default defineConfig({
       files: WEB_FILES,
       plugins: ['eslint', 'typescript', 'import', 'react'],
       jsPlugins: [
-        { name: 'floway', specifier: './tools/src/eslint-monospace.ts' },
+        { name: 'floway', specifier: './tools/repo/src/eslint-monospace.ts' },
       ],
       rules: {
         'react/rules-of-hooks': 'error',
@@ -987,6 +1023,18 @@ export default defineConfig({
             message: 'The typed translation boundary owns only Trans and useTranslation.',
           }],
           patterns: WEB_SUPPORT_RESTRICTED_IMPORT_PATTERNS,
+        }],
+      },
+    },
+    {
+      files: ['tools/**/*.ts', 'scripts/**/*.ts'],
+      excludeFiles: ['**/__tests__/**'],
+      rules: {
+        'no-restricted-imports': ['error', {
+          patterns: [
+            ...BASE_RESTRICTED_IMPORT_PATTERNS,
+            TEST_ONLY_IMPORT_RESTRICTION,
+          ],
         }],
       },
     },

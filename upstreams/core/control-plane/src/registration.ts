@@ -7,7 +7,6 @@ import type { StoredUpstreamRecord, User } from '@floway-dev/gateway-repo';
 import type { AuthVars } from '@floway-dev/gateway-runtime';
 import type { BackgroundScheduler } from '@floway-dev/platform';
 import {
-  assertUpstreamKind,
   type ProxyFallbackEntry,
   type UpstreamKind,
   type UpstreamModelConfig,
@@ -16,7 +15,12 @@ import {
   type UpstreamRecord,
   type UpstreamRegistration,
 } from '@floway-dev/upstream';
-import type { ModelEndpoints, ModelPrefixConfig } from '@floway-dev/upstream-shared';
+import {
+  createLayeredUpstreamRegistry,
+  type LayeredUpstreamRegistry,
+  type ModelEndpoints,
+  type ModelPrefixConfig,
+} from '@floway-dev/upstream-shared';
 
 export interface SaveRefreshContext {
   readonly runtimeLocation: string | null;
@@ -72,6 +76,7 @@ export interface ModelsCacheStatus {
 
 export interface DashboardUpstreamRecordBase extends SerializedUpstreamRecordBase {
   modelsCache: ModelsCacheStatus;
+  pluginUnavailable?: boolean;
 }
 
 export interface ListedUpstreamModel extends UpstreamModelConfig {
@@ -220,14 +225,14 @@ export type BlueprintSerializedForUpstreams<Registrations extends readonly AnyUp
 export type RedactedResponseForUpstreams<Registrations extends readonly AnyUpstreamControlPlaneRegistration[]> =
   Registrations[number] extends infer R
     ? R extends UpstreamControlPlaneRegistration<any, any, infer Redacted, any, any, infer Projection, any, any>
-      ? Redacted & { modelsCache: ModelsCacheStatus } & Projection
+      ? Redacted & { modelsCache: ModelsCacheStatus; pluginUnavailable?: boolean } & Projection
       : never
     : never;
 
 export type FullResponseForUpstreams<Registrations extends readonly AnyUpstreamControlPlaneRegistration[]> =
   Registrations[number] extends infer R
     ? R extends UpstreamControlPlaneRegistration<any, any, any, infer Full, any, infer Projection, any, any>
-      ? Full & { modelsCache: ModelsCacheStatus } & Projection
+      ? Full & { modelsCache: ModelsCacheStatus; pluginUnavailable?: boolean } & Projection
       : never
     : never;
 
@@ -263,12 +268,10 @@ export type MergeUpstreamControlPlaneRoutesSchema<Registrations extends readonly
 
 export interface UpstreamControlPlaneRegistry<
   Registrations extends readonly AnyUpstreamControlPlaneRegistration[] = readonly AnyUpstreamControlPlaneRegistration[],
-> {
-  readonly registrations: Registrations;
-  get(kind: UpstreamKind): AnyUpstreamControlPlaneRegistration;
-  has(kind: string): boolean;
-  list(): readonly AnyUpstreamControlPlaneRegistration[];
-  kinds(): readonly UpstreamKind[];
+> extends LayeredUpstreamRegistry<AnyUpstreamControlPlaneRegistration> {
+  // Type-only carrier so generic route and serializer helpers infer `Registrations`.
+  readonly __registrations?: Registrations;
+  subscribe(listener: () => void): () => void;
 }
 
 export const createUpstreamControlPlaneRegistry = <
@@ -276,51 +279,44 @@ export const createUpstreamControlPlaneRegistry = <
 >(
   registrations: Registrations,
 ): UpstreamControlPlaneRegistry<Registrations> => {
-  const byKind = new Map<UpstreamKind, AnyUpstreamControlPlaneRegistration>();
+  const { registry, registerBuiltin, subscribe } = createLayeredUpstreamRegistry<AnyUpstreamControlPlaneRegistration>({
+    entryLabel: 'Upstream control-plane registration',
+    registryLabel: 'UpstreamControlPlaneRegistry',
+  });
   for (const registration of registrations) {
-    assertUpstreamKind(registration.kind);
-    if (byKind.has(registration.kind)) {
-      throw new Error(`Upstream control-plane registration "${registration.kind}" is already registered`);
-    }
-    byKind.set(registration.kind, registration);
+    registerBuiltin(registration);
   }
-  const orderedKinds = [...byKind.keys()];
+
   return {
-    registrations,
-    get(kind) {
-      const registration = byKind.get(kind);
-      if (registration === undefined) {
-        throw new Error(`Upstream control-plane registration "${kind}" is not registered`);
-      }
-      return registration;
-    },
-    has(kind) {
-      return byKind.has(kind);
-    },
-    list() {
-      return registrations;
-    },
-    kinds() {
-      return orderedKinds;
-    },
+    ...registry,
+    subscribe,
   };
 };
 
-export const buildCreateUpstreamBodySchema = <
-  const Registrations extends readonly AnyUpstreamControlPlaneRegistration[],
->(
-  registrations: Registrations,
-): CreateUpstreamBodySchema<Registrations> => {
-  const branches = registrations.map(registration => z.object({
+export type CreateUpstreamBodyValidationResult =
+  | { readonly ok: true; readonly data: Record<string, unknown> & { readonly kind: UpstreamKind } }
+  | { readonly ok: false; readonly error: string };
+
+export const validateCreateUpstreamBody = (
+  registry: UpstreamControlPlaneRegistry,
+  rawBody: unknown,
+): CreateUpstreamBodyValidationResult => {
+  if (typeof rawBody !== 'object' || rawBody === null || Array.isArray(rawBody)) {
+    return { ok: false, error: 'Request body must be a JSON object' };
+  }
+  const rawKind = (rawBody as { kind?: unknown }).kind;
+  const registration = typeof rawKind === 'string' ? registry.find(rawKind) : undefined;
+  if (registration === undefined) {
+    return { ok: false, error: `kind must be one of: ${registry.kinds().join(', ')}` };
+  }
+  const schema = z.object({
     kind: z.literal(registration.kind),
     ...upstreamBaseFields,
     ...registration.createBodyFields,
-  }));
-  if (branches.length === 0) {
-    throw new Error('At least one upstream control-plane registration is required');
+  });
+  const parsed = schema.safeParse(rawBody);
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0].message };
   }
-  return z.discriminatedUnion(
-    'kind',
-    branches as [z.ZodObject<any>, ...z.ZodObject<any>[]],
-  ) as unknown as CreateUpstreamBodySchema<Registrations>;
+  return { ok: true, data: parsed.data as Record<string, unknown> & { readonly kind: UpstreamKind } };
 };

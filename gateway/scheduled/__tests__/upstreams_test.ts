@@ -157,3 +157,26 @@ test('isolates per-upstream failures and aggregates errors while letting healthy
 
   expect((await repo.upstreams.getById('up_ok'))?.state).toEqual({ healthy: true });
 });
+
+test('skips upstreams whose kind is not registered in upstreamRegistry', async () => {
+  await repo.upstreams.insert({
+    upstream: buildMockUpstreamRecord({ id: 'up_missing_plugin', kind: 'unloaded-plugin', usageRefreshIntervalMinutes: 5 }),
+  });
+  await repo.upstreams.insert({
+    upstream: buildMockUpstreamRecord({ id: 'up_present', kind: 'copilot', usageRefreshIntervalMinutes: 5 }),
+  });
+
+  const seen: string[] = [];
+  await withMockUpstreamRegistrations([
+    createMockUpstreamRegistration({
+      kind: 'copilot',
+      runScheduledTask: async record => {
+        seen.push(record.id);
+      },
+    }),
+  ], async () => {
+    await runUpstreamScheduledTasks('TEST');
+  });
+
+  expect(seen).toEqual(['up_present']);
+});

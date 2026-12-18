@@ -22,6 +22,9 @@ export {
   defineUpstreamWebRegistration,
   registerUpstreamWebRegistrations,
   upstreamWebRegistry,
+  type AnyUpstreamWebRegistration,
+  type UpstreamWebRegistration,
+  type UpstreamWebRegistry,
 } from './registration';
 export {
   createUpstreamApiClient,

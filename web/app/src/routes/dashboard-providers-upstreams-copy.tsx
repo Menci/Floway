@@ -5,7 +5,11 @@ import type { UpstreamRecord } from '../api/types';
 import { loadEditorAux } from '../components/upstream-editor/data';
 import { UpstreamEditorPage } from '../components/upstream-editor/page';
 import { i18n } from '../i18n';
-import { upstreamWebRegistry } from '../upstreams';
+import {
+  ensureUpstreamKindsResolved,
+  isUpstreamKindCreatable,
+  upstreamWebRegistry,
+} from '../upstreams';
 import type { Route } from './+types/dashboard-providers-upstreams-copy';
 import { dashboardWorkspaceHandle } from './dashboard-route-handle';
 import { requireDashboardAdmin } from './guards';
@@ -52,6 +56,10 @@ export async function clientLoader({ params }: Route.ClientLoaderArgs) {
   if (sourceResult.error) throw new Error(sourceResult.error.message);
   if (upstreamsResult.error) throw new Error(upstreamsResult.error.message);
   const source = sourceResult.data;
+  await ensureUpstreamKindsResolved([source.kind]);
+  if (source.pluginUnavailable === true || !isUpstreamKindCreatable(source.kind)) {
+    throw redirect('/dashboard/providers/upstreams');
+  }
   const record = copyableRecord(
     source,
     withoutUiTextEditorMarkers(() => i18n.t('upstreams.copy.nameSuffix', { name: source.name })),

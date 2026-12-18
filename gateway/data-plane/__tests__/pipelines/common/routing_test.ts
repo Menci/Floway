@@ -23,7 +23,9 @@ import { createResolveCandidatesStage } from '../../../src/pipelines/common/stag
 import { runFailoverStage } from '../../../src/pipelines/common/stages/run-failover.ts';
 import {
   getCompiledDataPlane,
+  rebuildCompiledDataPlane,
   resetCompiledDataPlaneForTesting,
+  validateUpstreamPipelineForDataPlane,
 } from '../../../src/pipelines/compiled.ts';
 import {
   createTestPipelineEnv,
@@ -966,5 +968,69 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     } finally {
       listSpy.mockRestore();
     }
+  });
+
+  it('rebuildCompiledDataPlane swaps the compiled snapshot atomically and preserves the previous snapshot on compile failure', () => {
+    createTestPipelineEnv();
+    const first = getCompiledDataPlane();
+    const rebuilt = rebuildCompiledDataPlane();
+    expect(rebuilt).not.toBe(first);
+    expect(getCompiledDataPlane()).toBe(rebuilt);
+
+    const listSpy = vi.spyOn(upstreamRegistry, 'list').mockImplementation(() => {
+      throw new Error('simulated broken plugin pipeline');
+    });
+    try {
+      expect(() => rebuildCompiledDataPlane()).toThrow(/simulated broken plugin pipeline/);
+      expect(getCompiledDataPlane()).toBe(rebuilt);
+    } finally {
+      listSpy.mockRestore();
+    }
+  });
+
+  it('validateUpstreamPipelineForDataPlane validates candidate pipelines against the real dispatch-upstream edge contract without mutating upstreamRegistry', () => {
+    const validPipeline = compose({
+      name: 'test:valid-embeddings',
+      spaces: [upstreamSpace, protocolOpSpaces.openaiEmbeddings],
+      request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
+      response: OPERATION_RESPONSE,
+      stages: [defineTerminal({
+        name: 'test:valid-embeddings-terminal',
+        response: {
+          response: required<OperationResponse<'openaiEmbeddings'>['response']>(),
+          'outbound.dialStartedAt': optional<number>(),
+        },
+        execute: () => Promise.resolve({
+          response: operationOk({ status: 200, headers: [] }, { object: 'list', data: [], model: 'm' }),
+        }),
+      })],
+    });
+
+    withUpstreamRegistrations([], () => {
+      expect(() => validateUpstreamPipelineForDataPlane('openaiEmbeddings', validPipeline)).not.toThrow();
+      expect(upstreamRegistry.list()).toEqual([]);
+    });
+
+    const extraSlotSpace = defineSpace<{ readonly nonexistentGatewaySlot: string }, Record<never, never>>();
+    const incompatiblePipeline = compose({
+      name: 'test:edge-mismatch-embeddings',
+      spaces: [upstreamSpace, protocolOpSpaces.openaiEmbeddings, extraSlotSpace],
+      request: { ...UPSTREAM_REQUEST, nonexistentGatewaySlot: required },
+      response: OPERATION_RESPONSE,
+      stages: [defineTerminal({
+        name: 'test:edge-mismatch-terminal',
+        request: { nonexistentGatewaySlot: required<string>() },
+        response: {
+          response: required<OperationResponse<'openaiEmbeddings'>['response']>(),
+          'outbound.dialStartedAt': optional<number>(),
+        },
+        execute: () => Promise.resolve({
+          response: operationOk({ status: 200, headers: [] }, { object: 'list', data: [], model: 'm' }),
+        }),
+      })],
+    });
+    expect(() => compile(incompatiblePipeline)).not.toThrow();
+    expect(() => validateUpstreamPipelineForDataPlane('openaiEmbeddings', incompatiblePipeline))
+      .toThrow(/nonexistentGatewaySlot/);
   });
 });

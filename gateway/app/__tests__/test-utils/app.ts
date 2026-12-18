@@ -30,10 +30,13 @@ export const buildCustomUpstreamRecord = (overrides: Partial<UpstreamRecord> = {
     ...overrides,
   });
 
+const { app, pluginManager } = createApp();
+
 const harness = createAppTestHarness({
-  app: createApp(),
+  app,
   installDefaultMocks: false,
   onReset: () => {
+    pluginManager.resetForTesting();
     upstreamRegistry.replaceAllForTesting(BUILTIN_UPSTREAM_REGISTRATIONS.map(registration => registration.runtime));
     resetCompiledDataPlaneForTesting();
   },

@@ -4,7 +4,8 @@ import { vertexControlPlaneRegistration } from '../src/index.ts';
 import type { UpstreamModelConfig, UpstreamRecord } from '@floway-dev/upstream';
 import { stubUpstreamRuntimeRepo } from '@floway-dev/upstream/testing';
 import {
-  buildCreateUpstreamBodySchema,
+  createUpstreamControlPlaneRegistry,
+  validateCreateUpstreamBody,
   type BlueprintUpstreamRecordBase,
   type SerializedUpstreamRecordBase,
 } from '@floway-dev/upstream-control-plane';
@@ -76,14 +77,16 @@ const blueprintBase = (): BlueprintUpstreamRecordBase => {
 };
 
 test('Vertex registration validates create payloads, resolves projectId from ADC, redacts credentials, and projects manual models', async () => {
-  const schema = buildCreateUpstreamBodySchema([vertexControlPlaneRegistration]);
-  const parsed = schema.parse(createBody());
+  const registry = createUpstreamControlPlaneRegistry([vertexControlPlaneRegistration]);
+  const parsed = validateCreateUpstreamBody(registry, createBody());
+  expect(parsed.ok).toBe(true);
+  if (!parsed.ok) return;
 
-  const rawRecord = buildVertexRecord({ config: parsed.config });
+  const rawRecord = buildVertexRecord({ config: parsed.data.config });
   const normalizedConfig = vertexControlPlaneRegistration.normalizeConfig(rawRecord);
   expect(normalizedConfig).toEqual({ projectId: 'quota-project', location: 'global', credentials });
 
-  const validatedModels = vertexControlPlaneRegistration.validateManualModels!(parsed.manual_models);
+  const validatedModels = vertexControlPlaneRegistration.validateManualModels!(parsed.data.manual_models);
   expect(validatedModels.map(model => model.upstreamModelId)).toEqual(['gemini-2.5-pro', 'claude-sonnet-4-5@20250929']);
 
   const stored = buildVertexRecord({ config: normalizedConfig });

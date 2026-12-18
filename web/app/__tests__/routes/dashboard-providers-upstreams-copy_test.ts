@@ -56,3 +56,40 @@ test('delegates copy cloning to the owning registration and resets identity, hue
   expect(loaded.record.hue).not.toBe(source.hue);
   expect(loaded.record.usage_refresh_interval_minutes).toBe(0);
 });
+
+test('redirects to upstreams list when copying an upstream whose plugin is unavailable', async () => {
+  const source = {
+    ...upstreamRecord('up_broken_copy', {
+      name: 'Unavailable Source',
+      kind: 'custom',
+      config: {
+        baseUrl: 'https://api.example.com',
+        apiKey: 'sk-test',
+        endpoints: { openaiChatCompletions: {} },
+        ingressHeadersRules: [],
+        modelsFetch: { enabled: false, authStyle: 'bearer' },
+        openaiResponsesRetentionSeconds: 0,
+        openaiResponsesWebSocket: false,
+      },
+      manual_models: [],
+      state: null,
+    }),
+    pluginUnavailable: true,
+  };
+  const registration = createMockUpstreamWebRegistration('custom');
+  mocks.get.mockResolvedValue({ data: source, error: null });
+  mocks.list.mockResolvedValue({ data: [source], error: null });
+  mocks.loadAux.mockResolvedValue({ proxies: [], runtime: { kind: 'node', runtimeLocation: 'TEST' } });
+
+  let thrown: unknown = null;
+  try {
+    await withMockUpstreamWebRegistrations([registration], () =>
+      clientLoader({ params: { id: source.id } } as Parameters<typeof clientLoader>[0]));
+  } catch (error) {
+    thrown = error;
+  }
+
+  expect(thrown).toBeInstanceOf(Response);
+  expect((thrown as Response).status).toBe(302);
+  expect((thrown as Response).headers.get('location')).toBe('/dashboard/providers/upstreams');
+});

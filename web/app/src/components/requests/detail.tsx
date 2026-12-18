@@ -2,6 +2,7 @@ import { ArrowDownloadRegular, EyeOffRegular, EyeRegular, FlashRegular, InfoRegu
 import { lazy, Suspense, useMemo, useState } from 'react';
 
 import { useTranslation } from '../../i18n/translation';
+import { localizedUpstreamKindLabel, useUpstreamWebRegistration } from '../../upstreams';
 import { contentTypeOf, renderBody } from './body-render';
 import { EventList } from './events';
 import { downloadRecords } from './export';
@@ -67,6 +68,7 @@ export function RequestDetailPanel({ collected, upstreamCollected, error, record
 function RecordDetail({ record, collected, upstreamCollected }: { record: DumpRecord; collected: CollectedStream | null; upstreamCollected: CollectedStream | null }) {
   const { t } = useTranslation();
   const locale = useLocale();
+  const upstreamRegistration = useUpstreamWebRegistration(record.meta.upstream?.kind ?? null);
   const [source, setSource] = useState<Source>('response');
   const [view, setView] = useState('collected');
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -165,7 +167,9 @@ function RecordDetail({ record, collected, upstreamCollected }: { record: DumpRe
           <div className={`${TIGHT_STACK_CLASS} content-start min-w-0`}>
             <dt><Text size={200} className="text-fui-fg3">{t('requests.upstreamKind')}</Text></dt>
             <dd className="m-0 min-h-6 flex items-center">
-              <Text size={300}>{t(`upstreamVendors.${record.meta.upstream.kind}.kind.label`)}</Text>
+              <Text size={300}>
+                {localizedUpstreamKindLabel(record.meta.upstream.kind, t, upstreamRegistration)}
+              </Text>
             </dd>
           </div>
           <div className={`${TIGHT_STACK_CLASS} content-start min-w-0`}>

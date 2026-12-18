@@ -15,6 +15,8 @@ import { FlowayLogo } from '../components/logo';
 import { pageFrameTransitionClass, usePageFrames } from '../components/page-frames';
 import { Sidebar } from '../components/sidebar/nav';
 import { useTranslation } from '../i18n/translation';
+import { ensureWebPluginsSynced } from '../plugins/loader';
+import '../upstreams';
 import { useAuthStore } from '../stores/auth-store';
 import type { Route } from './+types/dashboard';
 import { isDashboardWorkspaceHandle, readDashboardSubpageRoot } from './dashboard-route-handle';
@@ -68,7 +70,10 @@ export interface DashboardOutletContext {
 export async function clientLoader() {
   requireDashboardSession();
   const user = await useAuthStore.getState().refresh();
-  if (user) return null;
+  if (user) {
+    await ensureWebPluginsSynced();
+    return null;
+  }
   const error = useAuthStore.getState().error;
   if (error) throw new Error(error.message, { cause: error });
   throw redirect('/');

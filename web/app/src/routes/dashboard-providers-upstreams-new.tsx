@@ -6,7 +6,7 @@ import {
   upstreamDefaultNameFor,
 } from '../components/upstream-editor/data';
 import { UpstreamEditorPage } from '../components/upstream-editor/page';
-import { upstreamWebRegistry } from '../upstreams';
+import { ensureUpstreamKindCreatable } from '../upstreams';
 import type { Route } from './+types/dashboard-providers-upstreams-new';
 import { dashboardWorkspaceHandle } from './dashboard-route-handle';
 import { requireDashboardAdmin } from './guards';
@@ -18,7 +18,7 @@ export const handle = dashboardWorkspaceHandle;
 export async function clientLoader({ params }: Route.ClientLoaderArgs) {
   await requireDashboardAdmin();
   const candidate = params.kind;
-  if (!upstreamWebRegistry.has(candidate)) {
+  if (!(await ensureUpstreamKindCreatable(candidate))) {
     throw redirect('/dashboard/providers/upstreams');
   }
   const kind = candidate;

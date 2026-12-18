@@ -8,15 +8,16 @@ import type { SaveRefreshContext, UpstreamChange } from '@floway-dev/upstream-co
 
 export type { SaveRefreshContext, UpstreamChange };
 
-const getUpstreamRegistration = (kind: UpstreamKind) => upstreamRegistry.get(kind);
-const optionDefaultsForKind = (kind: UpstreamKind) => upstreamRegistry.get(kind).defaultOptions;
-const supportsManualModelsForKind = (kind: UpstreamKind) => getUpstreamRegistration(kind).catalogMode !== 'remote';
+const supportsManualModelsForKind = (kind: UpstreamKind) => {
+  const registration = upstreamRegistry.find(kind);
+  return registration !== undefined && registration.catalogMode !== 'remote';
+};
 
 const projectManualEntries = (
   record: UpstreamRecord,
   manualModels: readonly UpstreamModelConfig[],
 ): UpstreamModelEntry[] =>
-  (getUpstreamRegistration(record.kind).projectManualModels?.(record, manualModels) ?? [])
+  (upstreamRegistry.get(record.kind).projectManualModels?.(record, manualModels) ?? [])
     .map(model => ({ source: 'manual', model }));
 
 const planInsertModelsWrite = (
@@ -26,6 +27,9 @@ const planInsertModelsWrite = (
   readonly modelsWrite?: UpstreamModelsWritePayload;
   readonly needsBackgroundRefresh: boolean;
 } => {
+  if (upstreamRegistry.find(next.kind) === undefined) {
+    return { needsBackgroundRefresh: false };
+  }
   const effectiveManual = manualModels ?? [];
   if (!upstreamRequiresNetworkForModels(next)) {
     return {
@@ -56,6 +60,10 @@ const planReplaceModelsWrite = async (
   readonly modelsWrite?: UpstreamModelsWritePayload;
   readonly needsBackgroundRefresh: boolean;
 }> => {
+  const nextRegistration = upstreamRegistry.find(next.kind);
+  if (nextRegistration === undefined) {
+    return { needsBackgroundRefresh: false };
+  }
   const repo = getRepo();
   const kindChanged = previous.kind !== next.kind;
   const configChanged = serializeStoredConfig(previous.config) !== serializeStoredConfig(next.config);
@@ -118,12 +126,11 @@ const planReplaceModelsWrite = async (
   // manual edits onto the kept auto rows synchronously; removing a manual
   // override marks stale and triggers a background refresh to restore any
   // shadowed auto model.
-  const nextRegistration = getUpstreamRegistration(next.kind);
   if (nextRegistration.catalogMode === 'hybrid') {
     if (previous.kind === next.kind && (nextRegistration.sameRemoteConnection?.(previous, next) ?? false)) {
       const existingAuto = await repo.upstreamModels.listByUpstream(next.id, { source: 'auto' });
       const overriddenIds = new Set(effectiveManual.map(model => model.upstreamModelId));
-      const upstreamOptions = resolveEffectiveOptions(optionDefaultsForKind(next.kind), [next.optionOverrides]);
+      const upstreamOptions = resolveEffectiveOptions(nextRegistration.defaultOptions, [next.optionOverrides]);
       const keptAuto: UpstreamModelEntry[] = existingAuto
         .filter(({ model }) => !overriddenIds.has(model.upstreamModelId))
         .map(({ model }) => ({

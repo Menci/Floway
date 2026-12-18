@@ -1,11 +1,17 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { serve, upgradeWebSocket } from '@hono/node-server';
 import { WebSocketServer } from 'ws';
 
 import { bootstrapNodePlatform } from './src/bootstrap.ts';
 import { applyMigrations } from './src/migrate.ts';
+import { createNodePluginServerLoader } from './src/plugin-server-loader.ts';
 import { startScheduledMaintenance } from './src/scheduled-maintenance.ts';
 import { createNodeFetchHandler, nodeWebDistDir } from './src/static-web.ts';
 import { createApp } from '@floway-dev/gateway';
+import { initPluginServerLoader } from '@floway-dev/gateway-plugins';
 import { initRepo, SqlRepo } from '@floway-dev/gateway-repo';
 import {
   initBackgroundSchedulerResolver,
@@ -61,7 +67,21 @@ const runtimeBindings: GatewayRuntimeBindings = {
 };
 initGatewayRuntimeBindingsResolver(() => runtimeBindings);
 
-const app = createApp();
+const pluginCacheDir = mkdtempSync(join(tmpdir(), 'floway-plugins-'));
+const cleanupPluginCache = (): void => {
+  rmSync(pluginCacheDir, { recursive: true, force: true });
+};
+process.once('exit', cleanupPluginCache);
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.once(signal, () => {
+    cleanupPluginCache();
+    process.kill(process.pid, signal);
+  });
+}
+initPluginServerLoader(createNodePluginServerLoader(pluginCacheDir));
+
+const { app, pluginManager } = createApp();
+await pluginManager.loadAllEnabled(repo, platform.fileStore);
 
 const fetch = createNodeFetchHandler(app.fetch, { distDir: nodeWebDistDir() });
 

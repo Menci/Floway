@@ -1,5 +1,5 @@
 import type { UpstreamRecord } from '../../api/types';
-import { upstreamWebRegistry } from '../../upstreams';
+import { useRequiredUpstreamWebRegistration } from '../../upstreams';
 import { isPersisted, previewRecord } from './data';
 
 export function UpstreamKindConfigSection({
@@ -11,7 +11,8 @@ export function UpstreamKindConfigSection({
   record: UpstreamRecord;
   onPatch: (patch: { config?: unknown; state?: unknown }, persisted?: boolean) => void;
 }) {
-  const ConfigSection = upstreamWebRegistry.get(record.kind).ConfigSection;
+  const registration = useRequiredUpstreamWebRegistration(record.kind);
+  const ConfigSection = registration.ConfigSection;
   return (
     <ConfigSection
       buildPreviewRecord={values => previewRecord(record, values)}
@@ -24,6 +25,7 @@ export function UpstreamKindConfigSection({
 }
 
 export function ApiPathsSection({ readOnly, record }: { readOnly: boolean; record: UpstreamRecord }) {
-  const Section = upstreamWebRegistry.get(record.kind).ApiPathsSection;
+  const registration = useRequiredUpstreamWebRegistration(record.kind);
+  const Section = registration.ApiPathsSection;
   return Section === undefined ? null : <Section readOnly={readOnly} />;
 }

@@ -4,7 +4,7 @@ import { Controller, useFieldArray, useFormContext, useWatch } from 'react-hook-
 
 import type { UpstreamRecord } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
-import { upstreamWebRegistry } from '../../upstreams';
+import { useRequiredUpstreamWebRegistration } from '../../upstreams';
 import { HuePicker } from '../upstreams/hue-picker';
 import { isOAuthUpstream, modelPrefixIsValid, modelsEditable, publicModelId, type EditorAuxData, type RuntimeInfo, type UpstreamEditLevel, type UpstreamEditorValues } from './data';
 import { ApiPathsSection, UpstreamKindConfigSection } from './upstream-kind-config';
@@ -52,13 +52,13 @@ export function UpstreamConfigSidebar({
   runtime: RuntimeInfo;
 }) {
   const { t } = useTranslation();
+  const registration = useRequiredUpstreamWebRegistration(record.kind);
   const { control, formState: { errors } } = useFormContext<UpstreamEditorValues>();
   // Only a Full editor may change connection, metadata, proxies and options.
   // Models-level and view-only editors both read them; the difference between
   // the two lives in the model workspace, not in this sidebar.
   const immutable = editLevel !== 'full';
   const [config, state] = useWatch({ control, name: ['config', 'state'] });
-  const registration = upstreamWebRegistry.get(record.kind);
   const usageRefreshRequirement = registration.usageRefreshRequirement?.(config, state);
   const usageRefreshDisabled = usageRefreshRequirement?.disabled ?? false;
   const usageRefreshInfo = [

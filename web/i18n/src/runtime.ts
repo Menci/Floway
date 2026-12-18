@@ -20,6 +20,8 @@ export interface InitI18nOptions {
   bindI18nStore?: string;
 }
 
+type I18nExtensionOptions = Pick<InitI18nOptions, 'postProcessor' | 'postProcessNames' | 'bindI18nStore'>;
+
 let activeLocaleLoader: LocaleLoader | null = null;
 const loaded = new Set<SupportedLanguage>();
 let languageListenerAttached = false;
@@ -40,6 +42,23 @@ const attachLanguageListener = (): void => {
     }
   });
 };
+
+const buildInitExtensions = (options?: I18nExtensionOptions) => ({
+  ...(options?.postProcessNames && options.postProcessNames.length > 0
+    ? {
+        postProcess: options.postProcessNames,
+        postProcessPassResolved: true,
+      }
+    : {}),
+  ...(options?.bindI18nStore
+    ? {
+        react: {
+          bindI18n: 'languageChanged',
+          bindI18nStore: options.bindI18nStore,
+        },
+      }
+    : {}),
+});
 
 // Translation data is the larger part of what the dashboard has to load before
 // it can paint, and half of that again is a language the visitor is not
@@ -82,16 +101,7 @@ export const initI18n = async (options: InitI18nOptions): Promise<typeof i18n> =
       escapeValue: false,
       alwaysFormat: true,
     },
-    ...(options.postProcessNames && options.postProcessNames.length > 0
-      ? {
-          postProcess: options.postProcessNames,
-          postProcessPassResolved: true,
-          react: {
-            bindI18n: 'languageChanged',
-            ...(options.bindI18nStore ? { bindI18nStore: options.bindI18nStore } : {}),
-          },
-        }
-      : {}),
+    ...buildInitExtensions(options),
   });
 
   attachLanguageListener();
@@ -100,7 +110,7 @@ export const initI18n = async (options: InitI18nOptions): Promise<typeof i18n> =
 
 export const initTestI18n = (
   resources: Record<SupportedLanguage, Resource[string]>,
-  options?: { postProcessor?: PostProcessorModule; postProcessNames?: string[]; bindI18nStore?: string },
+  options?: I18nExtensionOptions,
 ): typeof i18n => {
   activeLocaleLoader = language => Promise.resolve(resources[language]);
   loaded.clear();
@@ -122,16 +132,7 @@ export const initTestI18n = (
       escapeValue: false,
       alwaysFormat: true,
     },
-    ...(options?.postProcessNames && options.postProcessNames.length > 0
-      ? {
-          postProcess: options.postProcessNames,
-          postProcessPassResolved: true,
-          react: {
-            bindI18n: 'languageChanged',
-            ...(options.bindI18nStore ? { bindI18nStore: options.bindI18nStore } : {}),
-          },
-        }
-      : {}),
+    ...buildInitExtensions(options),
   });
 
   attachLanguageListener();

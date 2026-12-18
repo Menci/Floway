@@ -24,6 +24,8 @@ jobs:
         uses: ./.github/actions/setup-workspace
       - name: Check generated assets
         run: pnpm --filter @floway-dev/gateway-agent-setup run generate-assets --check
+      - name: Check plugin host compat table
+        run: pnpm --filter @floway-dev/plugin-sdk run check-host-compat
       # `build.yaml` does not run on pull requests.
       # The Vite build owns its output assertions, so every build path
       # validates the emitted browser graph.
