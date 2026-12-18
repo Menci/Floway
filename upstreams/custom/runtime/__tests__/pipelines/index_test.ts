@@ -7,8 +7,10 @@ import { jsonResponse, runPipeline, sseResponse } from '@floway-dev/test-utils';
 import { parseDecisionRequest } from '@floway-dev/translate/decision';
 import type { HttpCaptureRequest } from '@floway-dev/upstream';
 import {
+  createTestWebSocketService,
   stubIncrementalByteHasher,
   stubUpstreamModel,
+  stubUpstreamResponsesSession,
   stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/upstream/testing';
@@ -393,5 +395,119 @@ describe('customPipelines', () => {
       ],
     });
     expect(wireBodies[6]!.previous_response_id).toBeUndefined();
+  });
+
+  test('openaiResponses routes over wss:// only when openaiResponsesWebSocket is enabled, keeping ingress rules and Bearer auth', async () => {
+    const ws = createTestWebSocketService({
+      onSend: (_body, socket) => {
+        socket.pushText(JSON.stringify({
+          type: 'response.completed',
+          sequence_number: 0,
+          response: {
+            id: 'resp_ws_custom',
+            object: 'response',
+            model: 'gpt-5',
+            status: 'completed',
+            output: [{
+              type: 'message',
+              id: 'm1',
+              role: 'assistant',
+              status: 'completed',
+              content: [{ type: 'output_text', text: 'WS reply', annotations: [] }],
+            }],
+            error: null,
+            incomplete_details: null,
+          },
+        }));
+      },
+    });
+    const httpUrls: string[] = [];
+
+    const makeSnap = (wsEnabled: boolean) => stubUpstreamSnapshot({
+      kind: 'custom',
+      config: {
+        baseUrl: 'https://custom.example.com',
+        apiKey: 'sk-custom',
+        endpoints: { openaiResponses: {} },
+        pathOverrides: { '/responses': '/v2/responses' },
+        ingressHeadersRules: [{ key: 'x-tenant', value: null }],
+        modelsFetch: { enabled: false, authStyle: 'bearer' },
+        openaiResponsesRetentionSeconds: 0,
+        openaiResponsesWebSocket: wsEnabled,
+      },
+    });
+
+    const services = stubUpstreamServices({
+      ws: ws.service,
+      responsesSession: stubUpstreamResponsesSession('custom-ws-secret'),
+      http: {
+        fetcher: () => async url => {
+          httpUrls.push(url);
+          return sseResponse(
+            `data: ${JSON.stringify({
+              type: 'response.completed',
+              sequence_number: 0,
+              response: {
+                id: 'resp_http_custom',
+                object: 'response',
+                model: 'gpt-5',
+                status: 'completed',
+                output: [],
+                error: null,
+                incomplete_details: null,
+              },
+            })}\n\n`,
+          );
+        },
+      },
+    });
+
+    await runPipeline(
+      customPipelines.openaiResponses,
+      {
+        'inbound.http.headers': [['x-tenant', 't1']],
+        upstream: makeSnap(false),
+        model: stubUpstreamModel({ upstreamModelId: 'gpt-5' }),
+        action: 'generate',
+        payload: { input: [{ type: 'message', role: 'user', content: 'hi' }] },
+      },
+      services,
+      {
+        onResponse: async (res, host) => {
+          if (res.response.ok) {
+            for await (const _item of host.open(res.response.value.body)) { /* drain */ }
+          }
+        },
+      },
+    );
+    expect(httpUrls).toEqual(['https://custom.example.com/v2/responses']);
+    expect(ws.dials).toHaveLength(0);
+
+    await runPipeline(
+      customPipelines.openaiResponses,
+      {
+        'inbound.http.headers': [['x-tenant', 't1'], ['x-ignored', 'drop']],
+        upstream: makeSnap(true),
+        model: stubUpstreamModel({ upstreamModelId: 'gpt-5' }),
+        action: 'generate',
+        payload: { input: [{ type: 'message', role: 'user', content: 'hi' }], stream: true },
+      },
+      services,
+      {
+        onResponse: async (res, host) => {
+          if (res.response.ok) {
+            for await (const _item of host.open(res.response.value.body)) { /* drain */ }
+          }
+        },
+      },
+    );
+    expect(ws.dials).toHaveLength(1);
+    expect(ws.dials[0]!.url).toBe('wss://custom.example.com/v2/responses');
+    expect(ws.dials[0]!.headers.find(([k]) => k.toLowerCase() === 'authorization')?.[1]).toBe('Bearer sk-custom');
+    expect(ws.dials[0]!.headers.find(([k]) => k.toLowerCase() === 'x-tenant')?.[1]).toBe('t1');
+    expect(ws.dials[0]!.headers.find(([k]) => k.toLowerCase() === 'x-ignored')).toBeUndefined();
+    expect(ws.dials[0]!.headers.find(([k]) => k.toLowerCase() === 'content-type')).toBeUndefined();
+    expect(ws.sentBodies[0]).toMatchObject({ type: 'response.create', model: 'gpt-5' });
+    expect('stream' in ws.sentBodies[0]!).toBe(false);
   });
 });

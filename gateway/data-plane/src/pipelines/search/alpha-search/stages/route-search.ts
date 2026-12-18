@@ -21,9 +21,9 @@ export const routeAlphaSearchStage = defineBranch({
       response: {
         needs: {
           response: required<ProtocolOperationResult<'alphaSearch'>>(),
-          'outbound.http.dialStartedAt': optional<number>(),
+          'outbound.dialStartedAt': optional<number>(),
         },
-        consumes: ['outbound.http.dialStartedAt'],
+        consumes: ['outbound.dialStartedAt'],
       },
     },
     local: {
@@ -38,7 +38,7 @@ export const routeAlphaSearchStage = defineBranch({
   execute: async (req, scope) => {
     const webSearchConfig = await scope.services.localWebSearch.loadConfig();
     if (webSearchConfig.passthroughOpenAiSearch.enabled) {
-      const { 'outbound.http.dialStartedAt': _dialStartedAt, ...res } = await scope.to.passthrough(req);
+      const { 'outbound.dialStartedAt': _dialStartedAt, ...res } = await scope.to.passthrough(req);
       return res;
     }
     const { 'inbound.http.headers': _headers, ...localReq } = req;

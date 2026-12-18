@@ -39,7 +39,7 @@ const makeContext = (responsesLite: boolean): ChatGPTResponsesRequestContext => 
     windowId: 'thread-1:0',
   },
   clientMetadata: {},
-  clientTurnMetadata: null,
+  turnMetadata: { body: '{}', header: '{}' },
   responsesLite,
 });
 

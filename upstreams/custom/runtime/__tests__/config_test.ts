@@ -126,3 +126,21 @@ test('openaiResponsesRetentionSeconds defaults to 0 and validates bounds', () =>
     );
   }
 });
+
+test('openaiResponsesWebSocket defaults to false and validates boolean type', () => {
+  expect(assertCustomUpstreamRecord(baseRecord).config.openaiResponsesWebSocket).toBe(false);
+  expect(
+    assertCustomUpstreamRecord({
+      ...baseRecord,
+      config: { ...(baseRecord.config as Record<string, unknown>), openaiResponsesWebSocket: true },
+    }).config.openaiResponsesWebSocket,
+  ).toBe(true);
+
+  assertThrows(
+    () => assertCustomUpstreamRecord({
+      ...baseRecord,
+      config: { ...(baseRecord.config as Record<string, unknown>), openaiResponsesWebSocket: null },
+    }),
+    Error,
+  );
+});

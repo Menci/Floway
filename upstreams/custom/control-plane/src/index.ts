@@ -21,7 +21,7 @@ import {
 
 type CustomConfigFields = Pick<
   StoredCustomUpstreamConfig,
-  'baseUrl' | 'endpoints' | 'ingressHeadersRules' | 'modelsFetch' | 'openaiResponsesRetentionSeconds' | 'pathOverrides'
+  'baseUrl' | 'endpoints' | 'ingressHeadersRules' | 'modelsFetch' | 'openaiResponsesRetentionSeconds' | 'openaiResponsesWebSocket' | 'pathOverrides'
 >;
 
 type CustomUpstreamConfig = CustomConfigFields & {
@@ -59,8 +59,12 @@ const customConfigSchema = z.object({
     endpoint: z.string().exactOptional(),
   }).exactOptional(),
   // Seconds this upstream promises to retain stored Responses API items for
-  // `previous_response_id` chaining (0 disables stateful Responses egress).
+  // durable `previous_response_id` chaining (0 disables durable/HTTP chaining;
+  // live WebSocket turns still chain connection-locally when
+  // `openaiResponsesWebSocket` is enabled).
   openaiResponsesRetentionSeconds: z.number().int().min(0).max(CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS).exactOptional(),
+  // Enables outbound WebSocket mode for OpenAI Responses WebSocket turns.
+  openaiResponsesWebSocket: z.boolean().exactOptional(),
 });
 
 const customManualModelsSchema = z.array(upstreamModelSchema);
@@ -94,6 +98,7 @@ export const customControlPlaneRegistration = defineUpstreamControlPlaneRegistra
         ingressHeadersRules: cloneValue(config.ingressHeadersRules),
         modelsFetch: cloneValue(config.modelsFetch),
         openaiResponsesRetentionSeconds: config.openaiResponsesRetentionSeconds,
+        openaiResponsesWebSocket: config.openaiResponsesWebSocket,
         apiKeySet: hasSecret(config.apiKey),
       },
       manual_models: cloneValue([...manualModels]),
@@ -124,6 +129,7 @@ export const customControlPlaneRegistration = defineUpstreamControlPlaneRegistra
       ingressHeadersRules: [],
       modelsFetch: { enabled: true, authStyle: 'bearer' },
       openaiResponsesRetentionSeconds: 0,
+      openaiResponsesWebSocket: false,
     } satisfies StoredCustomUpstreamConfig,
     manual_models: [] as UpstreamModelConfig[],
     state: null,

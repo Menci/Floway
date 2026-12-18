@@ -1050,7 +1050,12 @@ type OpenAIResponsesStreamEventVariant =
 // is identical aside from the type tag's role.
 export type OpenAIResponsesReasoningItem = OpenAIResponsesInputReasoning | OpenAIResponsesOutputReasoning;
 
-export { isOpenAIResponsesTerminalEvent, isOpenAIResponsesErrorEvent, openaiResponsesResultFromStreamEvent } from './terminal-event.ts';
+export {
+  isOpenAIResponsesErrorEvent,
+  isOpenAIResponsesStreamEvent,
+  isOpenAIResponsesTerminalEvent,
+  openaiResponsesResultFromStreamEvent,
+} from './terminal-event.ts';
 export { isOpenAIResponsesAssistantInputItem, isOpenAIResponsesOutputBoundaryItem } from './assistant-items.ts';
 export {
   WEB_SEARCH_HOSTED_TYPE_NAMES,
@@ -1061,12 +1066,15 @@ export {
 } from './tools.ts';
 
 export { type CanonicalOpenAIResponsesCompactPayload, type OpenAIResponsesCompactionResultEx, type OpenAIResponsesStoredItem, type OpenAIResponsesCompactPayloadEx, toCompactPayloadShape, isOpenAIResponsesCompactionItem } from './compact.ts';
+export { buildOpenAIResponsesWebSocketBody } from './websocket.ts';
 export { openaiResponsesCompactionToEvents, openaiResponsesResultToEvents } from './from-result.ts';
 export { imageGenerationCallLifecycleEvents } from './image-generation-lifecycle.ts';
 export { webSearchCallLifecycleEvents } from './web-search-lifecycle.ts';
 export {
   decodeOpenAIResponsesStream,
+  normalizeOpenAIResponsesStreamEvents,
   type DecodeOpenAIResponsesStreamOptions,
+  type ParsedOpenAIResponsesEventFrame,
 } from './stream.ts';
 
 export type {

@@ -130,7 +130,7 @@ describe('pipelines/rerank', () => {
         rerank: async ({ model }) => {
           const target = requireRerankTarget(model);
           return {
-            'outbound.http.dialStartedAt': performance.now(),
+            'outbound.dialStartedAt': performance.now(),
             response: operationOk(
               { status: 200, headers: [['content-type', 'application/json']] },
               parseRerankResponse(target.protocol, payload),
@@ -172,7 +172,7 @@ describe('pipelines/rerank', () => {
               ] as const,
             };
             return {
-              'outbound.http.dialStartedAt': performance.now(),
+              'outbound.dialStartedAt': performance.now(),
               response: transportError(
                 new UpstreamContractError('Rerank response body must be valid JSON', {
                   status: 200,
@@ -186,7 +186,7 @@ describe('pipelines/rerank', () => {
           }
           const target = requireRerankTarget(model);
           return {
-            'outbound.http.dialStartedAt': performance.now(),
+            'outbound.dialStartedAt': performance.now(),
             response: operationOk(
               { status: 200, headers: [['content-type', 'application/json']] },
               parseRerankResponse(target.protocol, {
@@ -253,7 +253,7 @@ describe('pipelines/rerank', () => {
           dispatchCount += 1;
           seenTarget = target;
           return {
-            'outbound.http.dialStartedAt': performance.now(),
+            'outbound.dialStartedAt': performance.now(),
             response: operationOk(
               {
                 status: 200,
@@ -330,7 +330,7 @@ describe('pipelines/rerank', () => {
           triedUpstreams.push(upstream.id);
           if (upstream.id === 'up_bad') {
             return {
-              'outbound.http.dialStartedAt': performance.now(),
+              'outbound.dialStartedAt': performance.now(),
               response: operationOk(
                 {
                   status: 200,
@@ -351,7 +351,7 @@ describe('pipelines/rerank', () => {
             };
           }
           return {
-            'outbound.http.dialStartedAt': performance.now(),
+            'outbound.dialStartedAt': performance.now(),
             response: operationOk(
               { status: 200, headers: [['content-type', 'application/json']] },
               parseRerankResponse(target.protocol, {
@@ -454,7 +454,7 @@ describe('pipelines/rerank', () => {
     await withUpstreamHandlers({
       custom: {
         rerank: async () => ({
-          'outbound.http.dialStartedAt': performance.now(),
+          'outbound.dialStartedAt': performance.now(),
           response: rawError(
             { status: 503, headers: [['content-type', 'text/plain']] },
             { kind: 'text', text: 'upstream plain error' },

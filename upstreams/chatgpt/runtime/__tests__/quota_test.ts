@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import {
   getChatGPTQuota,
+  parseChatGPTQuotaEvent,
   parseChatGPTQuotaHeaders,
   putChatGPTQuota,
 } from '../src/quota.ts';
@@ -214,4 +215,36 @@ test('publishes self-contained usage observations with capture timestamps and re
   await putChatGPTQuota(failingRuntimeRepo, upstreamId, accountId, snapshot);
   expect(recordUpstreamMetric).toHaveBeenCalledTimes(2);
   expect(recordUpstreamMetric).toHaveBeenLastCalledWith(upstreamId, 'quota.window.used_percent', { limit: 'codex', window_seconds: 18_000 }, 42, Date.parse(snapshot.observed_at));
+});
+
+describe('parseChatGPTQuotaEvent', () => {
+  test('maps codex.rate_limits WebSocket event payloads to ChatGPTQuotaSnapshot', () => {
+    const now = new Date('2026-06-05T00:00:00.000Z');
+    const parsed = parseChatGPTQuotaEvent({
+      type: 'codex.rate_limits',
+      plan_type: 'plus',
+      metered_limit_name: 'Codex-Bengalfox',
+      rate_limits: {
+        primary: { used_percent: 25.5, window_minutes: 300, reset_at: 1_780_621_200 },
+        secondary: { used_percent: 12, window_minutes: 10_080, reset_at: 1_781_222_400 },
+      },
+      credits: { has_credits: true, unlimited: false, balance: '14.5' },
+    }, now);
+
+    expect(parsed).toEqual({
+      observed_at: '2026-06-05T00:00:00.000Z',
+      active_limit: 'codex_bengalfox',
+      plan_type: 'plus',
+      primary_used_percent: 25.5,
+      primary_window_minutes: 300,
+      primary_reset_after_at: new Date(1_780_621_200 * 1000).toISOString(),
+      secondary_used_percent: 12,
+      secondary_window_minutes: 10_080,
+      secondary_reset_after_at: new Date(1_781_222_400 * 1000).toISOString(),
+      credits_has_credits: true,
+      credits_balance: 14.5,
+    });
+
+    expect(parseChatGPTQuotaEvent({ type: 'response.completed' }, now)).toBeNull();
+  });
 });

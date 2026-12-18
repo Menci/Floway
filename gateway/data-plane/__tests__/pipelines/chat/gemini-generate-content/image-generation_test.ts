@@ -478,7 +478,7 @@ describe('chat/gemini-generate-content image generation routing', () => {
             });
           })());
           return {
-            'outbound.http.dialStartedAt': performance.now(),
+            'outbound.dialStartedAt': performance.now(),
             response: operationOk({ status: 200, headers: [] }, stream),
           };
         },
@@ -644,7 +644,7 @@ describe('chat/gemini-generate-content image generation routing', () => {
             });
           })());
           return {
-            'outbound.http.dialStartedAt': performance.now(),
+            'outbound.dialStartedAt': performance.now(),
             response: operationOk({ status: 200, headers: [] }, stream),
           };
         },

@@ -1,7 +1,9 @@
+import type { GracefulInterruptControl } from '../graceful-interrupt.ts';
 import type {
   HttpCapture,
   HttpTransportFailure,
 } from '../http/types.ts';
+import type { UpstreamWebSocketService } from '../outbound-websocket.ts';
 import type { UpstreamRuntimeRepo } from '../repo.ts';
 import type { UpstreamResponsesSessionStore } from '../responses-session.ts';
 import type { OperationOk } from './error.ts';
@@ -37,6 +39,8 @@ export interface UpstreamHttpService {
 
 export interface UpstreamServices {
   readonly http: UpstreamHttpService;
+  readonly ws?: UpstreamWebSocketService;
+  readonly gracefulInterrupt?: GracefulInterruptControl;
   readonly repo: UpstreamRuntimeRepo;
   readonly responsesSession?: UpstreamResponsesSessionStore;
   readonly fileStore?: LazyTextBlobStore;
@@ -48,6 +52,7 @@ interface UpstreamRequest {
   'outbound.http.method': string;
   'outbound.http.headers': HttpHeaders;
   'outbound.http.body': HttpRequestBody;
+  'outbound.ws.connectionKey': string;
   upstream: UpstreamSnapshot;
   model: UpstreamModel;
 }
@@ -55,10 +60,11 @@ interface UpstreamRequest {
 interface UpstreamResponse {
   'outbound.http.raw': Result<OutboundHttpRawResponse, HttpTransportFailure>;
   'outbound.http.framed': Result<OutboundHttpFramedResponse, HttpTransportFailure>;
-  // Monotonic `performance.now()` timestamp emitted by `send-http` whenever an
-  // outbound HTTP dial is initiated (both on response arrival and on post-dial
-  // transport/abort failures; omitted on pre-dial abort).
-  'outbound.http.dialStartedAt': number;
+  // Monotonic `performance.now()` timestamp emitted by `send-http` and
+  // protocol WebSocket terminals whenever an outbound dial is initiated (both
+  // on response arrival and on post-dial transport/abort failures; omitted on
+  // pre-dial abort).
+  'outbound.dialStartedAt': number;
 }
 
 export type ProtocolOperationResult<Op extends ProtocolOp> =
@@ -121,7 +127,7 @@ export const UPSTREAM_OPENAI_RESPONSES_REQUEST = {
 
 export const OPERATION_RESPONSE = {
   response: required,
-  'outbound.http.dialStartedAt': optional,
+  'outbound.dialStartedAt': optional,
 } as const;
 
 export type UpstreamPipelineRequest<Op extends ProtocolOp> =

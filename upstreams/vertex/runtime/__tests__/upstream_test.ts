@@ -150,7 +150,7 @@ describe('vertexUpstreamRegistration', () => {
       },
     );
 
-    expect(typeof response['outbound.http.dialStartedAt']).toBe('number');
+    expect(typeof response['outbound.dialStartedAt']).toBe('number');
     expect(texts).toEqual(['hello']);
     expect(token).toHaveLength(1);
     expect(api[0]!.url).toBe('https://aiplatform.googleapis.com/v1/projects/my-project/locations/global/publishers/google/models/gemini-2.5-pro:streamGenerateContent?alt=sse');
@@ -565,21 +565,21 @@ describe('vertexUpstreamRegistration', () => {
           },
           response: {
             response: required<ProtocolOperationResult<'geminiGenerateContentCountTokens'>>(),
-            'outbound.http.dialStartedAt': optional<number>(),
+            'outbound.dialStartedAt': optional<number>(),
           },
           execute: async (_childReq, childScope) => {
             childSignals.push(childScope.signal);
             if (childSignals.length === 1) {
               return {
                 response: rawError({ status: 401, headers: [] }, { kind: 'text', text: 'unauthorized' }),
-                'outbound.http.dialStartedAt': 10,
+                'outbound.dialStartedAt': 10,
               };
             }
             // Attempt 1's child scope must already be cancelled via scope.cancel(firstCall).
             expect(childSignals[0]!.aborted).toBe(true);
             return {
               response: operationOk({ status: 200, headers: [] }, { totalTokens: 7 }),
-              'outbound.http.dialStartedAt': 20,
+              'outbound.dialStartedAt': 20,
             };
           },
         }),
@@ -598,7 +598,7 @@ describe('vertexUpstreamRegistration', () => {
     expect(childSignals).toHaveLength(2);
     expect(token).toHaveLength(1);
     expect(response.response).toEqual(operationOk({ status: 200, headers: [] }, { totalTokens: 7 }));
-    expect(response['outbound.http.dialStartedAt']).toBe(20);
+    expect(response['outbound.dialStartedAt']).toBe(20);
   });
 
   test('401 on a freshly minted token invalidates without retrying, and a 2nd 401 on retry does not retry again', async () => {
@@ -690,7 +690,7 @@ describe('vertexUpstreamRegistration', () => {
     expect(token).toHaveLength(1);
     expect(api).toHaveLength(0);
     expect(captured).toHaveLength(0);
-    expect(response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(response['outbound.dialStartedAt']).toBeUndefined();
     expect(response.response.ok).toBe(false);
     if (!response.response.ok) {
       expect(response.response.error.kind).toBe('raw');
@@ -710,7 +710,7 @@ describe('vertexUpstreamRegistration', () => {
       { upstream: transportSetup.snapshot(), model: transportSetup.model('gemini-2.5-pro'), payload: GEMINI_BODY },
       transportSetup.services(async () => { throw transportErr; }),
     );
-    expect(transportRes.response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(transportRes.response['outbound.dialStartedAt']).toBeUndefined();
     expect(transportRes.response.response).toEqual(err({ kind: 'transport', error: transportErr }));
 
     const configSetup = setup();
@@ -731,7 +731,7 @@ describe('vertexUpstreamRegistration', () => {
       abortSetup.services(async () => jsonResponse({ totalTokens: 1 })),
       { signal: controller.signal },
     );
-    expect(abortRes.response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(abortRes.response['outbound.dialStartedAt']).toBeUndefined();
     expect(abortRes.response.response).toEqual(err({ kind: 'aborted', reason: abortReason }));
 
     const badJsonSetup = setup();
@@ -826,7 +826,7 @@ describe('vertexUpstreamRegistration', () => {
     releaseOAuth();
 
     const resultA = await callA;
-    expect(resultA.response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(resultA.response['outbound.dialStartedAt']).toBeUndefined();
     expect(resultA.response.response).toEqual(err({ kind: 'aborted', reason: abortReason }));
     const resultB = await callB;
     expect(resultB.response.response.ok).toBe(true);
@@ -866,7 +866,7 @@ describe('vertexUpstreamRegistration', () => {
 
     expect(api).toHaveLength(1);
     expect(token).toHaveLength(0);
-    expect(response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(response['outbound.dialStartedAt']).toBeUndefined();
     expect(response.response).toEqual(err({ kind: 'aborted', reason: abortReason }));
   });
 
@@ -893,7 +893,7 @@ describe('vertexUpstreamRegistration', () => {
     expect(api).toHaveLength(1);
     expect(token).toHaveLength(1);
     expect((runtimeRepo.getState() as VertexUpstreamState).accessToken).toBeNull();
-    expect(response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(response['outbound.dialStartedAt']).toBeUndefined();
     expect(response.response.ok).toBe(false);
     if (!response.response.ok) {
       expect(response.response.error.kind).toBe('raw');

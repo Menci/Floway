@@ -21,6 +21,7 @@ import { isFailoverTransportError } from '@floway-dev/http';
 import {
   defineStep,
   ok,
+  optional,
   required,
   secret,
   service,
@@ -66,7 +67,7 @@ export const chatgptAuthenticateRequestStage = defineStep({
   request: {
     needs: {
       upstream: required<UpstreamSnapshot>(),
-      'outbound.http.headers': required<HttpHeaders>(),
+      'outbound.http.headers': optional<HttpHeaders>(),
       'chatgpt.account': required<ChatGPTActiveAccount>(),
     },
     consumes: ['chatgpt.account'],
@@ -94,7 +95,7 @@ export const chatgptAuthenticateRequestStage = defineStep({
     const accountId = identity.chatgptAccountId;
     const fallbackPlanType = identity.planType ?? undefined;
     const upstreamsRepo = scope.services.repo.upstreams;
-    const baseHeaders = nextReq['outbound.http.headers'];
+    const baseHeaders = nextReq['outbound.http.headers'] ?? [];
 
     // Call the raw proxy-routed fetcher directly so `/oauth/token` stays
     // isolated from HTTP capture dumps and inference TTFT.

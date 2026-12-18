@@ -297,7 +297,7 @@ describe('chat/anthropic-messages pipeline', () => {
             })) yield ok(event);
           })());
           return {
-            'outbound.http.dialStartedAt': dialStartedAt,
+            'outbound.dialStartedAt': dialStartedAt,
             response: operationOk({ status: 200, headers: [['x-request-id', 'req_1']] }, stream),
           };
         },

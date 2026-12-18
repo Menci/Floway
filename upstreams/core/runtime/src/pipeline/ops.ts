@@ -7,7 +7,7 @@ import {
   type HttpResponseHead,
   type HttpTransportFailure,
 } from '../http/types.ts';
-import { transportError, type OperationError } from './error.ts';
+import { protocolError, rawError, transportError, type OperationError } from './error.ts';
 import { isJsonObject, type TextValue } from '@floway-dev/json-shared';
 import {
   getHeader,
@@ -394,3 +394,14 @@ export const PROTOCOL_OPS: ProtocolOpSpecs = Object.freeze<ProtocolOpSpecs>({
     decodeError: decodeOpenAIError,
   },
 });
+
+export const decodeProtocolErrorBody = <Op extends ProtocolOp>(
+  op: Op,
+  head: HttpResponseHead,
+  body: BufferedHttpBody,
+): Result<never, ProtocolOperationError<Op>> => {
+  const decoded = PROTOCOL_OPS[op].decodeError?.(body) ?? null;
+  return decoded === null
+    ? rawError(head, body)
+    : protocolError(head.status, decoded.error, head.headers);
+};

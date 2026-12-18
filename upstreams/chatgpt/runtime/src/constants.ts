@@ -82,6 +82,14 @@ export const CHATGPT_RESPONSES_LITE_HEADER =
 export const CHATGPT_RESPONSES_LITE_CLIENT_METADATA_KEY =
   'ws_request_header_x_openai_internal_codex_responses_lite';
 
+// Codex WebSocket v2 upgrade beta value and server-advertised message size cap header.
+// https://github.com/openai/codex/blob/bdf9511ddee7a8c9eeaa70f4510b1773ad9f33bd/codex-rs/core/src/client.rs#L189
+// https://github.com/openai/codex/blob/bdf9511ddee7a8c9eeaa70f4510b1773ad9f33bd/codex-rs/codex-api/src/endpoint/responses_websocket.rs#L437
+export const CHATGPT_OPENAI_RESPONSES_WEBSOCKET_BETA =
+  'responses_websockets=2026-02-06';
+export const CHATGPT_WEBSOCKET_MAX_MESSAGE_BYTES_HEADER =
+  'x-codex-websocket-max-message-bytes';
+
 // Shared official Codex data-plane identity for /codex/models and
 // /codex/responses. The User-Agent intentionally includes Codex's normal
 // OS/arch/terminal segment; do not append Floway/operator/MCP attribution.
