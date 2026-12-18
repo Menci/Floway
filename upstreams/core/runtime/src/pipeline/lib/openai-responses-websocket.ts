@@ -1,14 +1,6 @@
 import {
   type HttpResponseHead,
 } from '../../http/types.ts';
-import {
-  protocolError,
-  rawError,
-} from '../error.ts';
-import {
-  PROTOCOL_OPS,
-  type ProtocolOperationError,
-} from '../ops.ts';
 import type { HttpHeaderLines } from '@floway-dev/http';
 import { isJsonObject } from '@floway-dev/json-shared';
 import {
@@ -24,8 +16,8 @@ import {
   isOpenAIResponsesTerminalEvent,
 } from '@floway-dev/protocols/openai-responses';
 
-// RFC 6455 / HTTP hop-by-hop response headers from the 101 upgrade handshake
-// that must not leak onto the turn response head.
+// RFC 6455 handshake, HTTP hop-by-hop, and representation/framing headers from
+// the 101 upgrade response that must not leak onto the turn response head.
 const UPGRADE_HANDSHAKE_STRIPPED_RESPONSE_HEADERS = new Set([
   'connection',
   'content-encoding',
@@ -132,16 +124,6 @@ export const parsePreStreamErrorFrame = (
     body: { kind: 'json', value: normalizedObject },
     captureText,
   };
-};
-
-export const decodeOpenAIResponsesErrorBody = (
-  head: HttpResponseHead,
-  body: BufferedHttpBody,
-): Result<never, ProtocolOperationError<'openaiResponses'>> => {
-  const decoded = PROTOCOL_OPS.openaiResponses.decodeError?.(body) ?? null;
-  return decoded === null
-    ? rawError(head, body)
-    : protocolError(head.status, decoded.error, head.headers);
 };
 
 export const handshakeHeadersForFirstTurn = (responseHeaders: HttpHeaderLines): HttpHeaders => {

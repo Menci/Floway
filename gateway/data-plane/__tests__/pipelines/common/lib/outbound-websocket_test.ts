@@ -68,80 +68,75 @@ describe('createOutboundWebSocketSlot', () => {
     const upHttp = stubUpstreamSnapshot({ id: 'up_http', version: 1 });
     const signal = new AbortController().signal;
 
-    // Dispatch 1: opens socket for up_a v1 openaiResponses, writes opaque state.
-    await slot.dispatch.prepareForDispatch({ upstreamId: upA.id, upstreamVersion: upA.version, op: 'openaiResponses' });
+    await slot.evictMismatched({ upstreamId: upA.id, upstreamVersion: upA.version, op: 'openaiResponses' });
     const h1 = await slot.service.acquire({
       upstream: upA,
+      op: 'openaiResponses',
       connectionKey: 'key_a',
       url: 'wss://a.example/v1/responses',
       headers: [],
       signal,
     });
     expect(h1.reused).toBe(false);
-    slot.service.setState(h1.generation, { responseId: 'resp_1' });
+    const gen1 = slot.service.activeGeneration('key_a')!;
+    slot.service.setState(gen1, { responseId: 'resp_1' });
     expect(created).toHaveLength(1);
     expect(created[0]!.connection.isOpen).toBe(true);
 
-    // Dispatch 2: same target reuses up_a socket and sees opaque state.
-    await slot.dispatch.prepareForDispatch({ upstreamId: upA.id, upstreamVersion: upA.version, op: 'openaiResponses' });
-    expect(slot.service.peekState('key_a')?.state).toEqual({ responseId: 'resp_1' });
+    await slot.evictMismatched({ upstreamId: upA.id, upstreamVersion: upA.version, op: 'openaiResponses' });
+    expect(slot.service.peekState('key_a')).toEqual({ responseId: 'resp_1' });
     const h2 = await slot.service.acquire({
       upstream: upA,
+      op: 'openaiResponses',
       connectionKey: 'key_a',
       url: 'wss://a.example/v1/responses',
       headers: [],
       signal,
     });
     expect(h2.reused).toBe(true);
-    expect(h2.generation).toBe(h1.generation);
+    expect(slot.service.activeGeneration('key_a')).toBe(gen1);
     expect(created).toHaveLength(1);
 
-    // Dispatch 3: same target falling back to HTTP (e.g. oversized message) keeps the live socket open.
-    await slot.dispatch.prepareForDispatch({ upstreamId: upA.id, upstreamVersion: upA.version, op: 'openaiResponses' });
-    expect(created[0]!.connection.isOpen).toBe(true);
-
-    // Dispatch 4: switching to a different protocol op on the same upstream closes the held socket.
-    await slot.dispatch.prepareForDispatch({ upstreamId: upA.id, upstreamVersion: upA.version, op: 'openaiChatCompletions' });
+    await slot.evictMismatched({ upstreamId: upA.id, upstreamVersion: upA.version, op: 'openaiChatCompletions' });
     expect(created[0]!.connection.isOpen).toBe(false);
     expect(created[0]!.closeCalls()).toBe(1);
 
-    // Dispatch 5: open again on up_a v1, then reload up_a to v2 -> closes v1 socket before entering v2.
-    await slot.dispatch.prepareForDispatch({ upstreamId: upA.id, upstreamVersion: upA.version, op: 'openaiResponses' });
+    await slot.evictMismatched({ upstreamId: upA.id, upstreamVersion: upA.version, op: 'openaiResponses' });
     await slot.service.acquire({
       upstream: upA,
+      op: 'openaiResponses',
       connectionKey: 'key_a',
       url: 'wss://a.example/v1/responses',
       headers: [],
       signal,
     });
     expect(created[1]!.connection.isOpen).toBe(true);
-    await slot.dispatch.prepareForDispatch({ upstreamId: upAv2.id, upstreamVersion: upAv2.version, op: 'openaiResponses' });
+    await slot.evictMismatched({ upstreamId: upAv2.id, upstreamVersion: upAv2.version, op: 'openaiResponses' });
     expect(created[1]!.connection.isOpen).toBe(false);
     expect(created[1]!.closeCalls()).toBe(1);
 
-    // Dispatch 6: switching from WS upstream up_b to a black-box non-WS upstream closes up_b's socket before calling it.
-    await slot.dispatch.prepareForDispatch({ upstreamId: upB.id, upstreamVersion: upB.version, op: 'openaiResponses' });
+    await slot.evictMismatched({ upstreamId: upB.id, upstreamVersion: upB.version, op: 'openaiResponses' });
     await slot.service.acquire({
       upstream: upB,
+      op: 'openaiResponses',
       connectionKey: 'key_b',
       url: 'wss://b.example/v1/responses',
       headers: [],
       signal,
     });
     expect(created[2]!.connection.isOpen).toBe(true);
-    await slot.dispatch.prepareForDispatch({ upstreamId: upHttp.id, upstreamVersion: upHttp.version, op: 'openaiResponses' });
+    await slot.evictMismatched({ upstreamId: upHttp.id, upstreamVersion: upHttp.version, op: 'openaiResponses' });
     expect(created[2]!.connection.isOpen).toBe(false);
     expect(created[2]!.closeCalls()).toBe(1);
 
-    // Cooldown expires cleanly based on clock.
     slot.service.markHttpFallbackCooldown('key_b', 60_000);
     expect(slot.service.isHttpFallbackCoolingDown('key_b')).toBe(true);
     nowMs += 60_000;
     expect(slot.service.isHttpFallbackCoolingDown('key_b')).toBe(false);
 
-    // closeAll tears down active socket and rejects further acquires.
     await slot.service.acquire({
       upstream: upA,
+      op: 'openaiResponses',
       connectionKey: 'key_a',
       url: 'wss://a.example/v1/responses',
       headers: [],
@@ -152,6 +147,7 @@ describe('createOutboundWebSocketSlot', () => {
     expect(created[3]!.connection.isOpen).toBe(false);
     await expect(slot.service.acquire({
       upstream: upA,
+      op: 'openaiResponses',
       connectionKey: 'key_a',
       url: 'wss://a.example/v1/responses',
       headers: [],
@@ -159,7 +155,7 @@ describe('createOutboundWebSocketSlot', () => {
     })).rejects.toThrow(/closed/i);
   });
 
-  it('omits ws and wsDispatch from subRequestServices() so sub-requests never touch parent WS state', () => {
+  it('omits ws and evictMismatchedOutboundWebSocket from subRequestServices() so sub-requests never touch parent WS state', () => {
     const slot = createOutboundWebSocketSlot({
       webSocketDialer: () => async () => makeMockConnection('unused').connection,
     });
@@ -175,13 +171,12 @@ describe('createOutboundWebSocketSlot', () => {
       runtimeLocation: 'TEST',
       bindings: env.bindings,
       dump: null,
-      ws: slot.service,
-      wsDispatch: slot.dispatch,
+      outboundWebSocket: slot,
     });
 
     expect(parent.ws).toBe(slot.service);
-    expect(parent.wsDispatch).toBe(slot.dispatch);
+    expect(parent.evictMismatchedOutboundWebSocket).toBe(slot.evictMismatched);
     expect(parent.subRequestServices().ws).toBeUndefined();
-    expect(parent.subRequestServices().wsDispatch).toBeUndefined();
+    expect(parent.subRequestServices().evictMismatchedOutboundWebSocket).toBeUndefined();
   });
 });

@@ -10,7 +10,6 @@ import {
   type ProtocolOperationResult,
 } from '../../../src/index.ts';
 import {
-  WebSocketHandshakeRejectedError,
   WebSocketStaleConnectionError,
   type UpstreamWebSocketService,
 } from '../../../src/outbound-websocket.ts';
@@ -26,10 +25,7 @@ import {
   UPSTREAM_RESPONSES_PREFIX_HASH_DOMAIN,
 } from '../../../src/pipeline/lib/openai-responses-session.ts';
 import { protocolOpSpaces, upstreamSpace } from '../../../src/pipeline/space.ts';
-import {
-  createManageOpenAIResponsesSessionBranch,
-  createManageOpenAIResponsesSessionStage,
-} from '../../../src/pipeline/stages/manage-openai-responses-session.ts';
+import { createManageOpenAIResponsesSessionBranch } from '../../../src/pipeline/stages/manage-openai-responses-session.ts';
 import type {
   UpstreamResponsesSessionRecord,
   UpstreamResponsesSessionStore,
@@ -41,6 +37,7 @@ import {
   stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '../helpers.ts';
+import { WebSocketUpgradeRejectedError } from '@floway-dev/http';
 import {
   createLazyText,
   encodeBase64,
@@ -550,7 +547,7 @@ describe('OpenAI Responses upstream-session helpers', () => {
   });
 });
 
-describe('createManageOpenAIResponsesSessionStage', () => {
+describe('createManageOpenAIResponsesSessionBranch (HTTP session mode)', () => {
   type Handler = (payload: CanonicalOpenAIResponsesPayload<TextValue>) =>
     | { readonly kind: 'events'; readonly events: readonly OpenAIResponsesStreamEventEx[] }
     | { readonly kind: 'error'; readonly error: ProtocolOperationError<'openaiResponses'> };
@@ -584,6 +581,39 @@ describe('createManageOpenAIResponsesSessionStage', () => {
       },
     });
 
+    const unreachableWsSub = compose({
+      name: 'test:openai-responses:ws-unreachable',
+      spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
+      request: {
+        upstream: required,
+        model: required,
+        payload: required,
+        action: required,
+        'outbound.ws.connectionKey': required,
+      },
+      response: { response: required },
+      stages: [
+        defineTerminal({
+          name: 'test:openai-responses:ws-unreachable:terminal',
+          request: {},
+          response: { response: required<ProtocolOperationResult<'openaiResponses'>>() },
+          execute: async () => { throw new Error('WebSocket branch disabled'); },
+        }),
+      ],
+    });
+    const httpSub = compose({
+      name: 'test:openai-responses:http',
+      spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
+      request: {
+        upstream: required,
+        model: required,
+        payload: required,
+        action: required,
+      },
+      response: { response: required },
+      stages: [terminal],
+    });
+
     const pipeline = compose({
       name: 'test:openai-responses:session',
       spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
@@ -597,12 +627,15 @@ describe('createManageOpenAIResponsesSessionStage', () => {
         response: required,
       },
       stages: [
-        createManageOpenAIResponsesSessionStage({
+        createManageOpenAIResponsesSessionBranch({
           name: 'test:openai-responses:manage-session',
           resolveRetentionSeconds: () => options.retentionSeconds ?? 3600,
-          resolveScopeKey: options.resolveScopeKey ?? (snapshot => String((snapshot.config as { scope?: string }).scope ?? 'scope-default')),
-        }),
-        terminal,
+          resolveScopeKey: ({ upstream: snapshot }) =>
+            options.resolveScopeKey
+              ? options.resolveScopeKey(snapshot)
+              : String((snapshot.config as { scope?: string }).scope ?? 'scope-default'),
+          resolveWebSocketEnabled: () => false,
+        }).to({ ws: unreachableWsSub, http: httpSub }),
       ],
     });
 
@@ -1148,17 +1181,13 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
   const createInMemoryWsService = () => {
     let generation = 1;
     let activeKey: string | null = null;
-    let localState: unknown = null;
+    let localState: object | null = null;
     const cooldowns = new Map<string, number>();
-    const discards: { readonly key?: string; readonly reason?: unknown }[] = [];
+    const discards: { readonly key: string; readonly reason?: unknown }[] = [];
     const clearedLocal: string[] = [];
 
     const service: UpstreamWebSocketService = {
-      peekState: key => (
-        activeKey === key && localState !== null && localState !== undefined
-          ? { generation, state: localState }
-          : null
-      ),
+      peekState: key => (activeKey === key ? localState : null),
       activeGeneration: key => (activeKey === key ? generation : null),
       isHttpFallbackCoolingDown: key => (cooldowns.get(key) ?? 0) > Date.now(),
       markHttpFallbackCooldown: (key, ms) => { cooldowns.set(key, Date.now() + ms); },
@@ -1171,8 +1200,8 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
         if (activeKey === key) localState = null;
       },
       discardActive: async (key, reason) => {
-        discards.push({ ...(key !== undefined ? { key } : {}), ...(reason !== undefined ? { reason } : {}) });
-        if (key === undefined || activeKey === key) {
+        discards.push({ key, ...(reason !== undefined ? { reason } : {}) });
+        if (activeKey === key) {
           activeKey = null;
           localState = null;
           generation++;
@@ -1199,7 +1228,6 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
   const makeBranchHarness = (options: {
     readonly retentionSeconds?: number;
     readonly wsEnabled?: boolean;
-    readonly wsDurable?: boolean;
     readonly onWs: (payload: CanonicalOpenAIResponsesPayload<TextValue>, callIndex: number) => ArmOutcome;
     readonly onHttp: (payload: CanonicalOpenAIResponsesPayload<TextValue>, callIndex: number) => ArmOutcome;
   }) => {
@@ -1288,7 +1316,6 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
           resolveRetentionSeconds: () => options.retentionSeconds ?? 3600,
           resolveScopeKey: () => scopeKey,
           resolveWebSocketEnabled: () => options.wsEnabled ?? true,
-          ...(options.wsDurable !== undefined ? { resolveWebSocketDurable: () => options.wsDurable! } : {}),
         }).to({ ws: wsSub, http: httpSub }),
       ],
     });
@@ -1336,7 +1363,6 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
     let turn = 0;
     const harness = makeBranchHarness({
       retentionSeconds: 0,
-      wsDurable: false,
       onWs: () => {
         turn++;
         return {
@@ -1351,7 +1377,6 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
       onHttp: () => { throw new Error('HTTP must not be called'); },
     });
 
-    // Turn 1: full input on WS, writes L1 (not L2).
     await harness.invoke({
       store: false,
       instructions: 'Be concise.',
@@ -1364,7 +1389,6 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
     expect(harness.egress.currentLocal()?.responseId).toBe('resp_ws_1');
     expect(harness.egress.currentLocal()?.durable).toBe(false);
 
-    // Turn 2: hits L1 with zero DB lookups and sends delta.
     await harness.invoke({
       store: false,
       instructions: 'Be concise.',
@@ -1378,7 +1402,6 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
     expect(harness.calls[1]!.payload.previous_response_id).toBe('resp_ws_1');
     expect(harness.calls[1]!.payload.input).toEqual([{ type: 'message', role: 'user', content: 'Next' }]);
 
-    // Turn 3: instructions changed -> requestPropsHash mismatch -> sends full input on WS.
     await harness.invoke({
       store: false,
       instructions: 'Be verbose.',
@@ -1430,11 +1453,9 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
       },
     });
 
-    // Turn 1 via HTTP ingress (no services.ws) -> persists durable L2 resp_1.
     await harness.invoke({ input: [{ type: 'message', role: 'user', content: 'U1' }] }, store, { withWsService: false });
     expect(harness.calls[0]!.transport).toBe('http');
 
-    // Turn 2 via WS ingress -> continues durable resp_1 on WS and persists resp_2 in both L1 and L2.
     await harness.invoke({
       input: [
         { type: 'message', role: 'user', content: 'U1' },
@@ -1445,7 +1466,6 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
     expect(harness.calls[1]!.transport).toBe('ws');
     expect(harness.calls[1]!.payload.previous_response_id).toBe('resp_1');
 
-    // Turn 3 hits websocket_connection_limit_reached -> discards socket -> Path 2 fresh WS using durable L2 resp_2!
     triggerConnectionLimit = true;
     await harness.invoke({
       input: [
@@ -1516,7 +1536,6 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
 
     await harness.invoke({ input: [{ type: 'message', role: 'user', content: 'A' }] }, store);
 
-    // Case 1: healthy WS previous_response_not_found -> retries WS stateless (no HTTP, no socket discard).
     wsMode = 'not_found_then_ok';
     await harness.invoke({
       input: [
@@ -1532,7 +1551,6 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
     ]);
     expect(harness.egress.discards).toHaveLength(0);
 
-    // Case 2: previous_response_not_found then WS 502 -> falls back directly to stateless HTTP (skipping invalidated resp_2).
     wsMode = 'not_found_then_500';
     await harness.invoke({
       input: [
@@ -1587,7 +1605,6 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
       ],
     };
 
-    // WS 429 -> evicts L1 and returns 429 immediately without touching HTTP.
     mode = 'ws_429';
     const r429 = await harness.invoke(turn2Input, store);
     expect(r429.outcome.ok).toBe(false);
@@ -1598,7 +1615,6 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
     expect(harness.calls[1]!.transport).toBe('ws');
     expect(harness.egress.currentLocal()).toBeNull();
 
-    // WS 500 -> Stateful HTTP 429 -> returns 429 immediately without trying Stateless HTTP.
     mode = 'ws_500_http_429';
     const rHttp429 = await harness.invoke(turn2Input, store);
     expect(rHttp429.outcome.ok).toBe(false);
@@ -1610,7 +1626,6 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
       ['http', 'resp_seed'],
     ]);
 
-    // WS non-mismatch client 400 -> returns immediately without HTTP fallback.
     mode = 'ws_client_400';
     const r400 = await harness.invoke(turn2Input, store);
     expect(r400.outcome.ok).toBe(false);
@@ -1644,7 +1659,7 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
             kind: 'error',
             error: {
               kind: 'transport',
-              error: new WebSocketHandshakeRejectedError({ status: 404, statusText: 'Not Found', headers: [], body: new Uint8Array() }),
+              error: new WebSocketUpgradeRejectedError({ status: 404, statusText: 'Not Found', headers: [], body: new Uint8Array() }),
             },
           };
         }
@@ -1665,7 +1680,6 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
 
     await harness.invoke({ input: [{ type: 'message', role: 'user', content: 'S1' }] }, store);
 
-    // 1. Stale reused WS -> discards and retries Path 2 Fresh WS.
     wsFault = 'stale_once';
     await harness.invoke({
       input: [
@@ -1676,7 +1690,6 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
     }, store);
     expect(harness.calls.slice(1).map(c => c.transport)).toEqual(['ws', 'ws']);
 
-    // 2. websocket_message_too_large -> falls back to Stateful HTTP without discarding WS or setting cooldown.
     wsFault = 'too_large';
     const discardsBeforeTooLarge = harness.egress.discards.length;
     await harness.invoke({
@@ -1695,7 +1708,6 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
     expect(harness.egress.discards).toHaveLength(discardsBeforeTooLarge);
     expect(harness.egress.service.isHttpFallbackCoolingDown(harness.connectionKey)).toBe(false);
 
-    // 3. WS 503 -> Stateful HTTP 502 -> Stateless HTTP 200.
     wsFault = 'ws_503';
     http5xxOnStateful = true;
     await harness.invoke({
@@ -1715,7 +1727,6 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
       ['http', null],
     ]);
 
-    // 4. Handshake 404 -> sets cooldown so subsequent turn goes directly to HTTP without probing WS.
     wsFault = 'handshake_404';
     http5xxOnStateful = false;
     await harness.invoke({ input: [{ type: 'message', role: 'user', content: 'HS1' }] }, store);
@@ -1737,11 +1748,9 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
 
     const harness = makeBranchHarness({
       retentionSeconds: 0,
-      wsDurable: false,
       onWs: () => {
         turn++;
         if (turn === 1) {
-          // Turn 1 interrupted with zero completed output items.
           return {
             kind: 'events',
             events: [
@@ -1761,7 +1770,6 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
           };
         }
         if (turn === 2) {
-          // Turn 2 interrupted after completing one reasoning item.
           return {
             kind: 'events',
             events: [
@@ -1781,7 +1789,6 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
           };
         }
         if (turn === 3) {
-          // Turn 3 ends with non-interrupted incomplete (max_output_tokens) -> must clear stale L1.
           return {
             kind: 'events',
             events: [
@@ -1808,11 +1815,9 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
       onHttp: () => { throw new Error('unexpected HTTP fallback'); },
     });
 
-    // Turn 1: interrupted before any item finished.
     await harness.invoke({ input: [{ type: 'message', role: 'user', content: 'First prompt' }] }, store);
     expect(harness.egress.currentLocal()?.responseId).toBe('resp_int_empty');
 
-    // Turn 2: steer reuses resp_int_empty and sends only the new user prompt.
     await harness.invoke({
       input: [
         { type: 'message', role: 'user', content: 'First prompt' },
@@ -1823,7 +1828,6 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
     expect(harness.calls[1]!.payload.input).toEqual([{ type: 'message', role: 'user', content: 'Steer 1' }]);
     expect(harness.egress.currentLocal()?.responseId).toBe('resp_int_reasoning');
 
-    // Turn 3: steer after reasoning-only interrupt reuses resp_int_reasoning.
     await harness.invoke({
       input: [
         { type: 'message', role: 'user', content: 'First prompt' },
@@ -1834,10 +1838,8 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
     }, store);
     expect(harness.calls[2]!.payload.previous_response_id).toBe('resp_int_reasoning');
     expect(harness.calls[2]!.payload.input).toEqual([{ type: 'message', role: 'user', content: 'Steer 2' }]);
-    // max_output_tokens cleared L1 so Turn 4 does not reuse evicted resp_int_reasoning.
     expect(harness.egress.currentLocal()).toBeNull();
 
-    // Turn 4: sends full stateless input because L1 was cleared.
     await harness.invoke({
       input: [
         { type: 'message', role: 'user', content: 'First prompt' },

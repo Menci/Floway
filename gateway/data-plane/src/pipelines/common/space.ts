@@ -82,8 +82,6 @@ export interface InboundHttpResponse {
   'inbound.http.response': InboundHttpResponseValue;
 }
 
-export type { WebSocketMessage };
-
 // Full-duplex WebSocket connection boundary: one upgrade maps to one pipeline
 // run whose request carries the HTTP upgrade handshake metadata plus inbound
 // `inbound.ws.messages` stream, and whose single-key response carries the 101

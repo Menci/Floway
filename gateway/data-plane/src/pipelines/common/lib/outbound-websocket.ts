@@ -3,11 +3,12 @@ import { unwrapSecret, type HttpHeaders } from '@floway-dev/pipeline';
 import type {
   OutboundWebSocketAcquireInput,
   OutboundWebSocketHandle,
+  ProtocolOp,
   UpstreamSnapshot,
   UpstreamWebSocketService,
 } from '@floway-dev/upstream';
 
-export interface OutboundWebSocketSlotOptions {
+interface OutboundWebSocketSlotOptions {
   readonly webSocketDialer: (upstream: UpstreamSnapshot) => WebSocketDialer;
   readonly now?: () => number;
 }
@@ -15,51 +16,30 @@ export interface OutboundWebSocketSlotOptions {
 export interface OutboundWebSocketDispatchTarget {
   readonly upstreamId: string;
   readonly upstreamVersion: number;
-  readonly op: string;
-}
-
-export interface OutboundWebSocketDispatchControl {
-  /**
-   * Close any held outbound WebSocket whose target differs from the upstream
-   * dispatch about to run (different upstream, reloaded upstream version, or
-   * different protocol operation).
-   */
-  readonly prepareForDispatch: (target: OutboundWebSocketDispatchTarget) => Promise<void>;
-}
-
-export interface OutboundWebSocketSlot {
-  readonly service: UpstreamWebSocketService;
-  readonly dispatch: OutboundWebSocketDispatchControl;
-  readonly closeAll: () => Promise<void>;
+  readonly op: ProtocolOp;
 }
 
 interface ActiveSlotEntry {
   readonly upstreamId: string;
   readonly upstreamVersion: number;
-  readonly op: string | null;
+  readonly op: ProtocolOp;
   readonly connectionKey: string;
   readonly generation: number;
   readonly connection: WebSocketClientConnection;
-  state: unknown;
+  state: object | null;
 }
 
 const headersToWireLines = (headers: HttpHeaders): [string, string][] =>
   headers.map(([name, value]): [string, string] => [name, unwrapSecret(value)]);
 
-const closeQuietly = async (
+const closeConnection = async (
   connection: WebSocketClientConnection,
   reason?: unknown,
 ): Promise<void> => {
-  try {
-    if (reason instanceof Error) {
-      await connection.abort(reason);
-    } else if (typeof reason === 'string' && reason.length > 0) {
-      await connection.close(1000, reason);
-    } else {
-      await connection.close(1000, '');
-    }
-  } catch {
-    // Socket already closed or errored.
+  if (reason instanceof Error) {
+    await connection.abort(reason);
+  } else {
+    await connection.close(1000, typeof reason === 'string' ? reason : '');
   }
 };
 
@@ -69,14 +49,11 @@ const closeQuietly = async (
 // closes any previous socket at `dispatch-upstream` before entering the next
 // black-box upstream, and closing the inbound socket tears everything down
 // (`closeAll`).
-export const createOutboundWebSocketSlot = (
-  options: OutboundWebSocketSlotOptions,
-): OutboundWebSocketSlot => {
+export const createOutboundWebSocketSlot = (options: OutboundWebSocketSlotOptions) => {
   const now = options.now ?? Date.now;
   const cooldownUntilByKey = new Map<string, number>();
 
   let active: ActiveSlotEntry | null = null;
-  let currentDispatchOp: string | null = null;
   let nextGeneration = 1;
   let closed = false;
 
@@ -84,20 +61,18 @@ export const createOutboundWebSocketSlot = (
     const current = active;
     if (current === null) return;
     active = null;
-    await closeQuietly(current.connection, reason);
+    await closeConnection(current.connection, reason);
   };
 
   const dropIfGeneration = async (generation: number, reason?: unknown): Promise<void> => {
     const current = active;
     if (current === null || current.generation !== generation) return;
     active = null;
-    await closeQuietly(current.connection, reason);
+    await closeConnection(current.connection, reason);
   };
 
   const makeHandle = (entry: ActiveSlotEntry, reused: boolean): OutboundWebSocketHandle => ({
     connection: entry.connection,
-    connectionKey: entry.connectionKey,
-    generation: entry.generation,
     reused,
     discard: async (reason?: unknown) => {
       await dropIfGeneration(entry.generation, reason);
@@ -110,12 +85,11 @@ export const createOutboundWebSocketSlot = (
         active === null
         || active.connectionKey !== connectionKey
         || !active.connection.isOpen
-        || active.state === undefined
         || active.state === null
       ) {
         return null;
       }
-      return { generation: active.generation, state: active.state };
+      return active.state;
     },
 
     activeGeneration: connectionKey => {
@@ -136,7 +110,7 @@ export const createOutboundWebSocketSlot = (
     },
 
     markHttpFallbackCooldown: (connectionKey, durationMs) => {
-      if (closed || durationMs <= 0) return;
+      if (closed) return;
       cooldownUntilByKey.set(connectionKey, now() + durationMs);
     },
 
@@ -148,8 +122,6 @@ export const createOutboundWebSocketSlot = (
         return makeHandle(active, true);
       }
 
-      // Single-slot invariant: close any previous outbound socket before
-      // dialing a replacement or switching scope keys.
       await dropActive('switching outbound websocket');
       if (closed) {
         throw new Error('Inbound WebSocket connection is closed');
@@ -158,12 +130,11 @@ export const createOutboundWebSocketSlot = (
       const dialer = options.webSocketDialer(input.upstream);
       const connection = await dialer(input.url, {
         headers: headersToWireLines(input.headers),
-        ...(input.subprotocols !== undefined ? { subprotocols: input.subprotocols } : {}),
         signal: input.signal,
       });
 
       if (closed) {
-        await closeQuietly(connection, 'inbound websocket closed during dial');
+        await closeConnection(connection, 'inbound websocket closed during dial');
         throw new Error('Inbound WebSocket connection is closed');
       }
 
@@ -173,7 +144,7 @@ export const createOutboundWebSocketSlot = (
       const entry: ActiveSlotEntry = {
         upstreamId: input.upstream.id,
         upstreamVersion: input.upstream.version,
-        op: currentDispatchOp,
+        op: input.op,
         connectionKey: input.connectionKey,
         generation,
         connection,
@@ -181,7 +152,6 @@ export const createOutboundWebSocketSlot = (
       };
       active = entry;
 
-      // Release the slot automatically if the server closes the socket while idle.
       void connection.closed.then(() => {
         if (active?.generation === generation) {
           active = null;
@@ -201,27 +171,23 @@ export const createOutboundWebSocketSlot = (
       active.state = null;
     },
 
-    discardActive: async (connectionKey?: string, reason?: unknown) => {
-      if (active === null) return;
-      if (connectionKey !== undefined && active.connectionKey !== connectionKey) return;
+    discardActive: async (connectionKey: string, reason?: unknown) => {
+      if (active === null || active.connectionKey !== connectionKey) return;
       await dropActive(reason);
     },
   };
 
-  const dispatch: OutboundWebSocketDispatchControl = {
-    prepareForDispatch: async target => {
-      currentDispatchOp = target.op;
-      if (
-        active !== null
-        && (
-          active.upstreamId !== target.upstreamId
-          || active.upstreamVersion !== target.upstreamVersion
-          || (active.op !== null && active.op !== target.op)
-        )
-      ) {
-        await dropActive('switching upstream');
-      }
-    },
+  const evictMismatched = async (target: OutboundWebSocketDispatchTarget): Promise<void> => {
+    if (
+      active !== null
+      && (
+        active.upstreamId !== target.upstreamId
+        || active.upstreamVersion !== target.upstreamVersion
+        || active.op !== target.op
+      )
+    ) {
+      await dropActive('switching upstream');
+    }
   };
 
   const closeAll = async (): Promise<void> => {
@@ -230,5 +196,5 @@ export const createOutboundWebSocketSlot = (
     await dropActive('inbound websocket closed');
   };
 
-  return { service, dispatch, closeAll };
+  return { service, evictMismatched, closeAll };
 };

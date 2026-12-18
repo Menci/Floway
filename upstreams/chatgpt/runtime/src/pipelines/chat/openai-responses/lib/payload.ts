@@ -6,6 +6,7 @@ import {
 } from '../../../common/lib/codex-request.ts';
 import { isTextValueNonEmpty, type TextValue } from '@floway-dev/json-shared';
 import {
+  buildOpenAIResponsesWebSocketBody,
   toCompactPayloadShape,
   type CanonicalOpenAIResponsesPayload,
 } from '@floway-dev/protocols/openai-responses';
@@ -56,9 +57,7 @@ export const stripChatGPTUnsupportedFields = <TText extends TextValue = string>(
   return rest;
 };
 
-export const buildChatGPTOpenAIResponsesBody = (
-  wire: CanonicalOpenAIResponsesPayload<TextValue>,
-  upstreamModelId: string,
+const mergeChatGPTClientMetadata = (
   identity: ChatGPTRequestIdentity,
   turnMetadataJson: string,
   callerClientMetadata: Record<string, unknown>,
@@ -67,15 +66,25 @@ export const buildChatGPTOpenAIResponsesBody = (
   for (const [k, v] of Object.entries(callerClientMetadata)) {
     if (!IDENTITY_MIRRORED_CLIENT_METADATA_KEYS.has(k)) callerExtras[k] = v;
   }
+  return {
+    ...buildChatGPTClientMetadata(identity, turnMetadataJson),
+    ...callerExtras,
+  };
+};
+
+export const buildChatGPTOpenAIResponsesBody = (
+  wire: CanonicalOpenAIResponsesPayload<TextValue>,
+  upstreamModelId: string,
+  identity: ChatGPTRequestIdentity,
+  turnMetadataJson: string,
+  callerClientMetadata: Record<string, unknown>,
+): Record<string, unknown> => {
   const body: Record<string, unknown> = {
     ...wire,
     model: upstreamModelId,
     store: false,
     stream: true,
-    client_metadata: {
-      ...buildChatGPTClientMetadata(identity, turnMetadataJson),
-      ...callerExtras,
-    },
+    client_metadata: mergeChatGPTClientMetadata(identity, turnMetadataJson, callerClientMetadata),
   };
   if (body.prompt_cache_key === undefined) body.prompt_cache_key = identity.threadId;
   return body;
@@ -83,10 +92,10 @@ export const buildChatGPTOpenAIResponsesBody = (
 
 // WebSocket `response.create` payload for `/codex/responses`: omits HTTP-only
 // `stream` / `stream_options` / `background`, pins `store: false`, and carries
-// `ws_request_header_x_openai_internal_codex_responses_lite` inside per-turn
-// `client_metadata` when targeting a Responses Lite model.
+// `CHATGPT_RESPONSES_LITE_CLIENT_METADATA_KEY` inside per-turn `client_metadata`
+// when targeting a Responses Lite model.
 // https://github.com/openai/codex/blob/bdf9511ddee7a8c9eeaa70f4510b1773ad9f33bd/codex-rs/core/src/client.rs#L1286-L1291
-// https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L101-L180
+// https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L99-L115
 export const buildChatGPTOpenAIResponsesWebSocketBody = (
   wire: CanonicalOpenAIResponsesPayload<TextValue>,
   upstreamModelId: string,
@@ -95,27 +104,12 @@ export const buildChatGPTOpenAIResponsesWebSocketBody = (
   callerClientMetadata: Record<string, unknown>,
   responsesLite: boolean,
 ): Record<string, unknown> => {
-  const {
-    stream: _stream,
-    stream_options: _streamOptions,
-    background: _background,
-    ...rest
-  } = wire;
-  const callerExtras: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(callerClientMetadata)) {
-    if (!IDENTITY_MIRRORED_CLIENT_METADATA_KEYS.has(k)) callerExtras[k] = v;
-  }
-  const clientMetadata: Record<string, unknown> = {
-    ...buildChatGPTClientMetadata(identity, turnMetadataJson),
-    ...callerExtras,
-  };
+  const clientMetadata = mergeChatGPTClientMetadata(identity, turnMetadataJson, callerClientMetadata);
   if (responsesLite) {
     clientMetadata[CHATGPT_RESPONSES_LITE_CLIENT_METADATA_KEY] = 'true';
   }
   const body: Record<string, unknown> = {
-    type: 'response.create',
-    ...rest,
-    model: upstreamModelId,
+    ...buildOpenAIResponsesWebSocketBody(wire, upstreamModelId),
     store: false,
     client_metadata: clientMetadata,
   };

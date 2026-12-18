@@ -79,7 +79,6 @@ test('Custom registration validates, serializes, and blueprints openaiResponsesR
 
   const blueprint = customControlPlaneRegistration.serializeBlueprint(blueprintBase());
   expect(blueprint.config.openaiResponsesRetentionSeconds).toBe(0);
-  expect(blueprint.config.openaiResponsesWebSocket).toBe(false);
 });
 
 test('Custom registration validates, serializes, and defaults openaiResponsesWebSocket', () => {

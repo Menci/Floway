@@ -4,12 +4,14 @@ import {
   parseChatGPTQuotaHeaders,
   putChatGPTQuota,
 } from '../../../quota.ts';
+import type { ChatGPTQuotaSnapshot } from '../../../state.ts';
 import {
   defineStep,
   headersToPlainEntries,
   required,
   service,
   type Result,
+  type StageScope,
 } from '@floway-dev/pipeline';
 import type {
   HttpResponseHead,
@@ -18,6 +20,26 @@ import type {
   UpstreamServices,
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
+
+export const detachChatGPTQuotaPersistence = (
+  detach: StageScope<UpstreamServices>['detach'],
+  upstreamId: string,
+  accountId: string | null,
+  snapshot: ChatGPTQuotaSnapshot,
+  failureMessage: string,
+): void => {
+  detach(async (services, log) => {
+    try {
+      await putChatGPTQuota(services.repo, upstreamId, accountId, snapshot);
+    } catch (error) {
+      log.warn(failureMessage, {
+        upstreamId,
+        accountId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  });
+};
 
 // Passively parses `x-codex-*` quota headers on 2xx and 429 operation
 // responses (HTTP and WebSocket alike) and persists snapshots via detached
@@ -61,17 +83,13 @@ export const chatgptCaptureQuotaStage = defineStep({
     if (!hasChatGPTQuotaReading(snapshot)) return res;
 
     const accountId = readChatGPTUpstreamSnapshotConfig(req.upstream).accounts[0].chatgptAccountId;
-    scope.detach(async (services, log) => {
-      try {
-        await putChatGPTQuota(services.repo, req.upstream.id, accountId, snapshot);
-      } catch (error) {
-        log.warn('ChatGPT quota snapshot persistence failed', {
-          upstreamId: req.upstream.id,
-          accountId,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-    });
+    detachChatGPTQuotaPersistence(
+      scope.detach,
+      req.upstream.id,
+      accountId,
+      snapshot,
+      'ChatGPT quota snapshot persistence failed',
+    );
 
     return res;
   },

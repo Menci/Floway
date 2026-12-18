@@ -1,4 +1,4 @@
-import type { OutboundWebSocketDispatchControl } from './lib/outbound-websocket.ts';
+import type { OutboundWebSocketDispatchTarget } from './lib/outbound-websocket.ts';
 import type { ResolvedClientSettings } from '@floway-dev/gateway-contracts';
 import {
   createOnDemandDialFactory,
@@ -74,7 +74,7 @@ export interface GatewayServices extends UpstreamServices {
   readonly fileStore: FileStore;
   readonly imageProcessor: ImageProcessor;
   readonly dump: DumpAccumulator | null;
-  readonly wsDispatch?: OutboundWebSocketDispatchControl;
+  readonly evictMismatchedOutboundWebSocket?: (target: OutboundWebSocketDispatchTarget) => Promise<void>;
   readonly externalResourceFetcher: ExternalResourceFetcher;
   readonly localWebSearch: LocalWebSearchService;
   readonly subRequestServices: () => GatewayServices;
@@ -90,7 +90,7 @@ export interface GatewayWebSocketServices {
     readonly auth: GatewayAuth;
     readonly requestBytes: Uint8Array;
     readonly startedAt: number;
-    readonly gracefulInterrupt?: GracefulInterruptControl;
+    readonly gracefulInterrupt: GracefulInterruptControl;
   }) => GatewayServices;
   readonly persistTurnDump: (
     dump: DumpAccumulator,
@@ -107,8 +107,10 @@ export const createGatewayServices = (options: {
   readonly dump: DumpAccumulator | null;
   readonly httpCapture?: HttpCapture;
   readonly sharedProxyCatalog?: SharedProxyCatalog;
-  readonly ws?: UpstreamWebSocketService;
-  readonly wsDispatch?: OutboundWebSocketDispatchControl;
+  readonly outboundWebSocket?: {
+    readonly service: UpstreamWebSocketService;
+    readonly evictMismatched: (target: OutboundWebSocketDispatchTarget) => Promise<void>;
+  };
   readonly gracefulInterrupt?: GracefulInterruptControl;
   readonly externalResourceFetcher?: ExternalResourceFetcher;
   readonly localWebSearch?: LocalWebSearchService;
@@ -158,8 +160,12 @@ export const createGatewayServices = (options: {
       auth.apiKey.id,
       () => responsesContentHasherFor(auth).incrementalHasher,
     ),
-    ...(options.ws !== undefined ? { ws: options.ws } : {}),
-    ...(options.wsDispatch !== undefined ? { wsDispatch: options.wsDispatch } : {}),
+    ...(options.outboundWebSocket !== undefined
+      ? {
+          ws: options.outboundWebSocket.service,
+          evictMismatchedOutboundWebSocket: options.outboundWebSocket.evictMismatched,
+        }
+      : {}),
     ...(options.gracefulInterrupt !== undefined ? { gracefulInterrupt: options.gracefulInterrupt } : {}),
     gatewayRepo: bindings.repo,
     fileStore: bindings.fileStore,

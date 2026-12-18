@@ -13,6 +13,7 @@ import {
   PROTOCOL_OPS,
   upstreamRegistry,
   type OperationError,
+  type OperationResponse,
   type ProtocolError,
   type ProtocolOp,
   type ProtocolOperationResult,
@@ -108,32 +109,29 @@ export const createDispatchUpstreamStage = <Op extends ProtocolOp>(
       },
     }),
     execute: async (req, scope) => {
-      let res: UpstreamDispatchTestResponse<Op>;
+      let invoke: (() => Promise<Readonly<OperationResponse<Op>>>) | undefined;
       if (testOverrides !== null) {
         const handler = testOverrides.get(req.upstream.kind)?.[op] as
           | UpstreamDispatchTestHandler<Op>
           | undefined;
-        if (handler === undefined) {
-          return { response: options.unsupportedUpstreamError(req.upstream.kind) };
+        if (handler !== undefined) {
+          invoke = () => handler(req as UpstreamDispatchTestRequest<Op>, scope);
         }
-        await scope.services.wsDispatch?.prepareForDispatch({
-          upstreamId: req.upstream.id,
-          upstreamVersion: req.upstream.version,
-          op,
-        });
-        res = await handler(req as UpstreamDispatchTestRequest<Op>, scope);
       } else {
         const target = scope.to[req.upstream.kind];
-        if (target === undefined) {
-          return { response: options.unsupportedUpstreamError(req.upstream.kind) };
+        if (target !== undefined) {
+          invoke = () => target(req);
         }
-        await scope.services.wsDispatch?.prepareForDispatch({
-          upstreamId: req.upstream.id,
-          upstreamVersion: req.upstream.version,
-          op,
-        });
-        res = await target(req);
       }
+      if (invoke === undefined) {
+        return { response: options.unsupportedUpstreamError(req.upstream.kind) };
+      }
+      await scope.services.evictMismatchedOutboundWebSocket?.({
+        upstreamId: req.upstream.id,
+        upstreamVersion: req.upstream.version,
+        op,
+      });
+      const res = await invoke();
       if (!res.response.ok) {
         scope.services.dump?.markUpstreamAttemptError(req.upstream.id);
       }

@@ -8,7 +8,6 @@ import type { HttpCaptureRequest } from '@floway-dev/upstream';
 import {
   createTestWebSocketService,
   stubUpstreamModel,
-  stubUpstreamResponsesSession,
   stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/upstream/testing';
@@ -127,25 +126,23 @@ describe('azurePipelines', () => {
     expect(fetched).toBe(false);
   });
 
-  test('openaiResponses uses wss://<resource>/openai/v1/responses on WS ingress with L1 continuation and keeps compact on HTTP', async () => {
-    let seq = 0;
+  test('openaiResponses uses wss://<resource>/openai/v1/responses on WS ingress and keeps compact on HTTP', async () => {
     const ws = createTestWebSocketService({
       onSend: (_body, socket) => {
-        seq++;
         socket.pushText(JSON.stringify({
           type: 'response.completed',
           sequence_number: 0,
           response: {
-            id: `resp_az_${seq}`,
+            id: 'resp_az_1',
             object: 'response',
             model: 'gpt-5',
             status: 'completed',
             output: [{
               type: 'message',
-              id: `msg_${seq}`,
+              id: 'msg_1',
               role: 'assistant',
               status: 'completed',
-              content: [{ type: 'output_text', text: `Az ${seq}`, annotations: [] }],
+              content: [{ type: 'output_text', text: 'Az 1', annotations: [] }],
             }],
             error: null,
             incomplete_details: null,
@@ -156,7 +153,6 @@ describe('azurePipelines', () => {
     const httpCalls: string[] = [];
     const services = stubUpstreamServices({
       ws: ws.service,
-      responsesSession: stubUpstreamResponsesSession('az-ws-secret'),
       http: {
         fetcher: () => async url => {
           httpCalls.push(url);
@@ -185,7 +181,6 @@ describe('azurePipelines', () => {
       );
     };
 
-    // Turn 1: dials wss:// with sealed api-key, omits content-type & stream, sends type: "response.create".
     await runTurn([{ type: 'message', role: 'user', content: 'hello' }]);
     expect(ws.dials).toHaveLength(1);
     expect(ws.dials[0]!.url).toBe('wss://myres.openai.azure.com/openai/v1/responses');
@@ -194,17 +189,6 @@ describe('azurePipelines', () => {
     expect(ws.sentBodies[0]).toMatchObject({ type: 'response.create', model: 'gpt-5-deploy' });
     expect('stream' in ws.sentBodies[0]!).toBe(false);
 
-    // Turn 2: reuses the open WS socket and sends delta via L1 previous_response_id.
-    await runTurn([
-      { type: 'message', role: 'user', content: 'hello' },
-      { type: 'message', role: 'assistant', content: 'Az 1' },
-      { type: 'message', role: 'user', content: 'follow-up' },
-    ]);
-    expect(ws.dials).toHaveLength(1);
-    expect(ws.sentBodies[1]!.previous_response_id).toBe('resp_az_1');
-    expect(ws.sentBodies[1]!.input).toEqual([{ type: 'message', role: 'user', content: 'follow-up' }]);
-
-    // Compact action stays on HTTP even when services.ws is present.
     await runTurn([{ type: 'message', role: 'user', content: 'compact me' }], 'compact');
     expect(httpCalls).toEqual(['https://myres.openai.azure.com/openai/v1/responses/compact']);
   });

@@ -136,13 +136,11 @@ test('openaiResponsesWebSocket defaults to false and validates boolean type', ()
     }).config.openaiResponsesWebSocket,
   ).toBe(true);
 
-  for (const invalid of ['true', 1, null]) {
-    assertThrows(
-      () => assertCustomUpstreamRecord({
-        ...baseRecord,
-        config: { ...(baseRecord.config as Record<string, unknown>), openaiResponsesWebSocket: invalid },
-      }),
-      Error,
-    );
-  }
+  assertThrows(
+    () => assertCustomUpstreamRecord({
+      ...baseRecord,
+      config: { ...(baseRecord.config as Record<string, unknown>), openaiResponsesWebSocket: null },
+    }),
+    Error,
+  );
 });

@@ -11,13 +11,13 @@ import { DEFAULT_DECISION_PATHS } from '@floway-dev/protocols/decision';
 import { serializeModelPathOpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
 import { serializeOpenAIImagesEditsRequest } from '@floway-dev/protocols/openai-images';
 import {
+  buildOpenAIResponsesWebSocketBody,
   fillEmptyNamespaceDescriptions,
   toCompactPayloadShape,
 } from '@floway-dev/protocols/openai-responses';
 import { serializeDecisionRequest } from '@floway-dev/translate/decision';
 import {
   attachAnthropicBetaHeaderStage,
-  buildOpenAIResponsesWebSocketBody,
   createBuildHttpRequestStage,
   createDecodeOpenAIResponsesStage,
   createDecodeProtocolResponseStage,
@@ -40,25 +40,19 @@ import {
   type ProtocolOp,
   type ProtocolOpMap,
   type UpstreamPipelineMap,
-  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 // Azure OpenAI retains stored Responses API data for 30 days by default.
 // https://learn.microsoft.com/en-us/azure/ai-foundry/openai/how-to/responses
 const AZURE_OPENAI_RESPONSES_RETENTION_SECONDS = 30 * 24 * 60 * 60;
 
-const azureResponsesScopeKey = (upstream: UpstreamSnapshot): string =>
-  azureOpenAiV1Url(parseAzureConfigFromSnapshot(upstream).endpoint, '/responses');
-
-type OpenAIResponsesPayload = ProtocolOpMap['openaiResponses']['request']['payload'];
-
 // Azure OpenAI still enforces the former namespace-description minLength.
 // https://github.com/openai/codex/issues/37380
 const azureNormalizeOpenAIResponsesPayloadStage = defineStep({
   name: `azure:${PROTOCOL_OPS.openaiResponses.slug}:normalize-payload`,
   request: {
-    needs: { payload: required<OpenAIResponsesPayload>() },
-    provides: { payload: required<OpenAIResponsesPayload>() },
+    needs: { payload: required<ProtocolOpMap['openaiResponses']['request']['payload']>() },
+    provides: { payload: required<ProtocolOpMap['openaiResponses']['request']['payload']>() },
   },
   execute: (req, scope) =>
     scope.next({ ...req, payload: fillEmptyNamespaceDescriptions(req.payload) }),
@@ -116,7 +110,7 @@ export const azurePipelines = {
   }),
 
   // Azure OpenAI supports WebSocket mode on `wss://<resource>.openai.azure.com/openai/v1/responses`.
-  // https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/responses#websocket-mode
+  // https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/websockets
   openaiResponses: compose({
     name: `azure:${PROTOCOL_OPS.openaiResponses.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
@@ -126,9 +120,10 @@ export const azurePipelines = {
       azureNormalizeOpenAIResponsesPayloadStage,
       createManageOpenAIResponsesSessionBranch({
         name: `azure:${PROTOCOL_OPS.openaiResponses.slug}:manage-session`,
-        resolveRetentionSeconds: (_upstream, model) =>
+        resolveRetentionSeconds: ({ model }) =>
           model.options.openaiResponsesStore === 'force-false' ? 0 : AZURE_OPENAI_RESPONSES_RETENTION_SECONDS,
-        resolveScopeKey: ({ upstream }) => azureResponsesScopeKey(upstream),
+        resolveScopeKey: ({ upstream }) =>
+          azureOpenAiV1Url(parseAzureConfigFromSnapshot(upstream).endpoint, '/responses'),
         resolveWebSocketEnabled: () => true,
       }).to({
         ws: compose({
@@ -148,10 +143,7 @@ export const azurePipelines = {
                 return {
                   url: toWebSocketUrl(azureOpenAiV1Url(config.endpoint, '/responses')),
                   headers: openAIHeaders(config, 'none'),
-                  message: {
-                    kind: 'json',
-                    value: buildOpenAIResponsesWebSocketBody(payload, model.upstreamModelId),
-                  },
+                  message: buildOpenAIResponsesWebSocketBody(payload, model.upstreamModelId),
                 };
               },
             }),

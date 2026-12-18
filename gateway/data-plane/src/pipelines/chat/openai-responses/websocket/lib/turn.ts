@@ -6,7 +6,6 @@ import {
   webSocketMessageBytes,
   webSocketMessageText,
   type GatewayCoreOutput,
-  type WebSocketMessage,
   type WebSocketSessionContext,
 } from '../../../../common/index.ts';
 import { getCompiledDataPlane } from '../../../../compiled.ts';
@@ -35,6 +34,7 @@ import {
   type ActiveOpenAIResponsesTurnState,
 } from './stream.ts';
 import type { DumpAccumulator } from '@floway-dev/gateway-dump';
+import type { WebSocketMessage } from '@floway-dev/http';
 import {
   compose,
   getHeader,

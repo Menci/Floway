@@ -33,7 +33,6 @@ export interface GracefulInterruptController {
 
 export const createGracefulInterruptController = (): GracefulInterruptController => {
   let activeHandler: GracefulInterruptHandler | null = null;
-  let triggered = false;
 
   const register = (handler: GracefulInterruptHandler): (() => void) => {
     activeHandler = handler;
@@ -45,8 +44,7 @@ export const createGracefulInterruptController = (): GracefulInterruptController
   };
 
   const trigger = (callbacks: GracefulInterruptCallbacks): boolean => {
-    if (triggered || activeHandler === null) return false;
-    triggered = true;
+    if (activeHandler === null) return false;
     const handler = activeHandler;
     activeHandler = null;
     handler(callbacks);

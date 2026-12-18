@@ -7,7 +7,6 @@ import {
   type InboundWebSocketRequest,
   type InboundWebSocketResponse,
   type ReauthenticateResult,
-  type WebSocketMessage,
 } from '../pipelines/common/index.ts';
 import { stripFlowayAuthHeaders, webHeaderPairs } from './http.ts';
 import { createOnDemandDialFactory } from '@floway-dev/gateway-dial';
@@ -24,7 +23,7 @@ import {
   type WebSocketSocket,
 } from '@floway-dev/gateway-runtime';
 import { createLocalWebSearchService } from '@floway-dev/gateway-web-search';
-import { toWebSocketMessage } from '@floway-dev/http';
+import { toWebSocketMessage, type WebSocketMessage } from '@floway-dev/http';
 import {
   createHostScope,
   createStream,
@@ -77,9 +76,9 @@ export const servePipelineWebSocket = async (
     resolveSocketReady = resolve;
   });
 
-  // Cache connection-scoped helpers across turns on the same WebSocket
-  // connection so proxy catalog, outbound WebSocket slot, and web-search
-  // backend lookups are shared across turns.
+  // Connection-scoped services shared across turns on this WebSocket: memoized
+  // proxy catalog and web-search backend lookups, plus the stateful outbound
+  // WebSocket slot.
   const connectionDialFactory = createOnDemandDialFactory({
     repo: bindings.repo,
     runtimeLocation,
@@ -174,9 +173,8 @@ export const servePipelineWebSocket = async (
         bindings,
         dump,
         sharedProxyCatalog: connectionProxyCatalog,
-        ws: connectionOutboundWebSocket.service,
-        wsDispatch: connectionOutboundWebSocket.dispatch,
-        ...(gracefulInterrupt !== undefined ? { gracefulInterrupt } : {}),
+        outboundWebSocket: connectionOutboundWebSocket,
+        gracefulInterrupt,
         localWebSearch: connectionLocalWebSearch,
       });
     },

@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import { createGracefulInterruptController } from '../../../src/graceful-interrupt.ts';
 import type { HttpCaptureRequest } from '../../../src/http/types.ts';
 import {
-  WebSocketHandshakeRejectedError,
   WebSocketStaleConnectionError,
   type OutboundWebSocketHandle,
   type UpstreamWebSocketService,
@@ -14,10 +13,7 @@ import {
   UPSTREAM_OPENAI_RESPONSES_REQUEST,
   upstreamSpace,
 } from '../../../src/pipeline/space.ts';
-import {
-  createSendOpenAIResponsesWebSocketStage,
-  type SendOpenAIResponsesWebSocketStageOptions,
-} from '../../../src/pipeline/stages/send-openai-responses-websocket.ts';
+import { createSendOpenAIResponsesWebSocketStage } from '../../../src/pipeline/stages/send-openai-responses-websocket.ts';
 import { runPipeline, stubUpstreamModel, stubUpstreamServices, stubUpstreamSnapshot } from '../helpers.ts';
 import {
   isReplayableBody,
@@ -141,8 +137,6 @@ const makeHandle = (
   overrides: { readonly reused?: boolean; readonly onDiscard?: () => void } = {},
 ): OutboundWebSocketHandle => ({
   connection: fake.connection,
-  connectionKey: JSON.stringify(['up_1', 1, 'scope-1']),
-  generation: 1,
   reused: overrides.reused ?? false,
   discard: async reason => {
     overrides.onDiscard?.();
@@ -151,7 +145,7 @@ const makeHandle = (
 });
 
 const buildPipeline = (
-  overrides: Partial<SendOpenAIResponsesWebSocketStageOptions> = {},
+  overrides: Partial<Parameters<typeof createSendOpenAIResponsesWebSocketStage<Record<never, never>>>[0]> = {},
 ) =>
   compose({
     name: 'test:send-openai-responses-websocket',
@@ -167,7 +161,7 @@ const buildPipeline = (
         build: ({ headers, model, payload }) => ({
           url: 'wss://api.example.com/v1/responses',
           headers,
-          message: { kind: 'json', value: { type: 'response.create', model: model.upstreamModelId, ...payload } },
+          message: { type: 'response.create', model: model.upstreamModelId, ...payload },
         }),
         ...overrides,
       }),
@@ -247,7 +241,6 @@ describe('createSendOpenAIResponsesWebSocketStage', () => {
       return { result, events };
     };
 
-    // Turn 1 (fresh handshake): control event before response.created + ping + completed.
     fake.pushText(JSON.stringify({ type: 'codex.rate_limits', rate_limits: {} }));
     fake.pushText(JSON.stringify({ type: 'ping' }));
     fake.pushText(JSON.stringify({ type: 'response.created', response: { id: 'resp_1', object: 'response', model: 'gpt-5', status: 'in_progress', output: [], error: null, incomplete_details: null } }));
@@ -270,7 +263,6 @@ describe('createSendOpenAIResponsesWebSocketStage', () => {
     expect(captured[0]!.method).toBe('WS');
     expect(finishedCapture).toBe(1);
 
-    // Turn 2 (reused socket): must NOT replay stale 101 handshake headers.
     reused = true;
     fake.pushText(JSON.stringify({ type: 'response.completed', response: { id: 'resp_2', object: 'response', model: 'gpt-5', status: 'completed', output: [], error: null, incomplete_details: null } }));
     const turn2 = await runTurn();
@@ -317,7 +309,6 @@ describe('createSendOpenAIResponsesWebSocketStage', () => {
     expect(fake.connection.isOpen).toBe(true);
     expect(discarded).toBe(0);
 
-    // Pre-stream 401 on an open socket must discard it so outer auth retries reconnect.
     fake.pushText(JSON.stringify({
       type: 'error',
       status: 401,
@@ -342,7 +333,7 @@ describe('createSendOpenAIResponsesWebSocketStage', () => {
     expect(fake.connection.isOpen).toBe(false);
   });
 
-  it('surfaces 401/429 upgrade rejections as protocol/raw errors and other non-101 as WebSocketHandshakeRejectedError', async () => {
+  it('surfaces 401/429 upgrade rejections as protocol/raw errors and other non-101 as WebSocketUpgradeRejectedError', async () => {
     const pipeline = buildPipeline();
 
     for (const status of [401, 429] as const) {
@@ -389,8 +380,8 @@ describe('createSendOpenAIResponsesWebSocketStage', () => {
     if (!opRes404.ok) {
       expect(opRes404.error.kind).toBe('transport');
       if (opRes404.error.kind === 'transport') {
-        expect(opRes404.error.error).toBeInstanceOf(WebSocketHandshakeRejectedError);
-        expect((opRes404.error.error as WebSocketHandshakeRejectedError).status).toBe(404);
+        expect(opRes404.error.error).toBeInstanceOf(WebSocketUpgradeRejectedError);
+        expect((opRes404.error.error as WebSocketUpgradeRejectedError).status).toBe(404);
       }
     }
   });
@@ -449,7 +440,6 @@ describe('createSendOpenAIResponsesWebSocketStage', () => {
       expect(staleOpRes.error.error).toBeInstanceOf(WebSocketStaleConnectionError);
     }
 
-    // Mid-stream premature EOF after `response.created` must yield a stream error and discard the socket.
     const midFake = createFakeWsConnection([], {
       onSend: () => {
         midFake.pushText(JSON.stringify({ type: 'response.created', response: { id: 'resp_mid', object: 'response', model: 'gpt-5', status: 'in_progress', output: [], error: null, incomplete_details: null } }));
@@ -483,7 +473,6 @@ describe('createSendOpenAIResponsesWebSocketStage', () => {
   });
 
   it('forwards response.interrupt when supportsGracefulInterrupt is true, consumes ack, and keeps socket open after response.incomplete', async () => {
-    // Default (supportsGracefulInterrupt omitted/false) must not register so callers fall back in 0ms.
     const disabledFake = createFakeWsConnection();
     const disabledController = createGracefulInterruptController();
     disabledFake.pushText(JSON.stringify({ type: 'response.created', response: { id: 'resp_no_int', object: 'response', model: 'gpt-5', status: 'in_progress', output: [], error: null, incomplete_details: null } }));
@@ -510,7 +499,6 @@ describe('createSendOpenAIResponsesWebSocketStage', () => {
     expect(disabledClaimed).toBe(false);
     expect(disabledFake.sentTexts).toHaveLength(1);
 
-    // Enabled: sends response.interrupt, consumes response.interrupt.accepted, forwards interrupted + incomplete, and preserves socket.
     let discarded = 0;
     const fake = createFakeWsConnection([], {
       onSend: text => {
@@ -601,7 +589,6 @@ describe('createSendOpenAIResponsesWebSocketStage', () => {
   });
 
   it('rejects on response.interrupt.failed and discards the socket when a terminal event races ahead of interrupt acknowledgement', async () => {
-    // 1. response.interrupt.failed -> calls onRejected immediately.
     let failDiscards = 0;
     const failFake = createFakeWsConnection([], {
       onSend: text => {
@@ -658,7 +645,6 @@ describe('createSendOpenAIResponsesWebSocketStage', () => {
     expect(failDiscards).toBeGreaterThanOrEqual(1);
     expect(failFake.connection.isOpen).toBe(false);
 
-    // 2. Terminal response.completed arrives while interrupt ACK is still in flight -> delivers completed and discards socket.
     let raceDiscards = 0;
     const raceFake = createFakeWsConnection([], {
       onSend: text => {

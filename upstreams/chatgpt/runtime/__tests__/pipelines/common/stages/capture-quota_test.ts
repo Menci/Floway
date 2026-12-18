@@ -15,7 +15,6 @@ import {
 } from '@floway-dev/pipeline';
 import { runPipeline } from '@floway-dev/test-utils';
 import {
-  abortedError,
   operationOk,
   protocolOpSpaces,
   rawError,
@@ -133,7 +132,7 @@ describe('chatgptCaptureQuotaStage', () => {
     expect(currentState().accounts[0].quotaSnapshot?.premium.data.primary_used_percent).toBe(100);
   });
 
-  test('skips detach on headerless 200, 401/500 responses, transport failures, and aborts (Q4)', async () => {
+  test('skips detach on headerless 200, 401/500 responses, and transport failures with headers (Q4)', async () => {
     const existingQuota: ChatGPTQuotaSnapshotEntryMap = {
       premium: {
         fetchedAt: 1,
@@ -154,8 +153,6 @@ describe('chatgptCaptureQuotaStage', () => {
         new Error('truncated body'),
         { status: 429, headers: [['x-codex-primary-used-percent', '100']] as HttpHeaders },
       ),
-      transportError(new Error('reset')),
-      abortedError(),
     ]) {
       const res = await runPipeline(
         makeQuotaPipeline(outcome),

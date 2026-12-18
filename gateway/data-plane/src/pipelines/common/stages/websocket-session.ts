@@ -2,8 +2,8 @@ import { createAsyncMessageQueue } from '../lib/async-queue.ts';
 import type {
   GatewayWebSocketServices,
   InboundWebSocketResponseValue,
-  WebSocketMessage,
 } from '../space.ts';
+import type { WebSocketMessage } from '@floway-dev/http';
 import {
   carryResources,
   createStream,
@@ -21,8 +21,6 @@ const UTF8_ENCODER = new TextEncoder();
 const UTF8_DECODER = new TextDecoder();
 
 export const wsTextMessage = (text: string): WebSocketMessage => ({ kind: 'text', text });
-
-export const wsBinaryMessage = (bytes: Uint8Array): WebSocketMessage => ({ kind: 'binary', bytes });
 
 export const webSocketMessageBytes = (message: WebSocketMessage): Uint8Array =>
   message.kind === 'text' ? UTF8_ENCODER.encode(message.text) : message.bytes;

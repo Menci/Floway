@@ -1,6 +1,6 @@
 import { findChatGPTAccountIndex, readChatGPTUpstreamState, replaceChatGPTAccount, type ChatGPTQuotaSnapshot, type ChatGPTQuotaSnapshotMap } from './state.ts';
 import { recordUpstreamMetrics, type UpstreamRuntimeRepo, type UpstreamStateRepo } from '@floway-dev/upstream';
-import { isUnsafeObjectKey, chatgptMetrics } from '@floway-dev/upstream-chatgpt-shared';
+import { chatgptMetrics, isObject, isUnsafeObjectKey } from '@floway-dev/upstream-chatgpt-shared';
 
 export const CHATGPT_QUOTA_UNKNOWN_ACTIVE_LIMIT = 'unknown';
 
@@ -122,9 +122,6 @@ export const parseChatGPTQuotaHeaders = (headers: Headers, options: ParseChatGPT
   return snapshot;
 };
 
-const isJsonRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
 const resetAtFromUnixSeconds = (value: unknown): string | undefined => {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return undefined;
   return new Date(value * 1000).toISOString();
@@ -152,28 +149,22 @@ export const parseChatGPTQuotaEvent = (
     snapshot.plan_type = event.plan_type.trim();
   }
 
-  if (isJsonRecord(event.rate_limits)) {
-    const primary = event.rate_limits.primary;
-    if (isJsonRecord(primary) && typeof primary.used_percent === 'number' && Number.isFinite(primary.used_percent)) {
-      snapshot.primary_used_percent = primary.used_percent;
-      if (typeof primary.window_minutes === 'number' && Number.isFinite(primary.window_minutes)) {
-        snapshot.primary_window_minutes = primary.window_minutes;
+  if (isObject(event.rate_limits)) {
+    for (const key of ['primary', 'secondary'] as const) {
+      const window = event.rate_limits[key];
+      if (!isObject(window) || typeof window.used_percent !== 'number' || !Number.isFinite(window.used_percent)) {
+        continue;
       }
-      const resetAt = resetAtFromUnixSeconds(primary.reset_at);
-      if (resetAt !== undefined) snapshot.primary_reset_after_at = resetAt;
-    }
-    const secondary = event.rate_limits.secondary;
-    if (isJsonRecord(secondary) && typeof secondary.used_percent === 'number' && Number.isFinite(secondary.used_percent)) {
-      snapshot.secondary_used_percent = secondary.used_percent;
-      if (typeof secondary.window_minutes === 'number' && Number.isFinite(secondary.window_minutes)) {
-        snapshot.secondary_window_minutes = secondary.window_minutes;
+      snapshot[`${key}_used_percent`] = window.used_percent;
+      if (typeof window.window_minutes === 'number' && Number.isFinite(window.window_minutes)) {
+        snapshot[`${key}_window_minutes`] = window.window_minutes;
       }
-      const resetAt = resetAtFromUnixSeconds(secondary.reset_at);
-      if (resetAt !== undefined) snapshot.secondary_reset_after_at = resetAt;
+      const resetAt = resetAtFromUnixSeconds(window.reset_at);
+      if (resetAt !== undefined) snapshot[`${key}_reset_after_at`] = resetAt;
     }
   }
 
-  if (isJsonRecord(event.credits)) {
+  if (isObject(event.credits)) {
     if (typeof event.credits.has_credits === 'boolean') {
       snapshot.credits_has_credits = event.credits.has_credits;
     }

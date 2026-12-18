@@ -203,16 +203,14 @@ export const createTestWebSocketService = (options: {
     readonly connectionKey: string;
     readonly generation: number;
     readonly connection: WebSocketClientConnection;
-    state: unknown;
+    state: object | null;
   } | null = null;
   let nextGen = 1;
   const cooldowns = new Map<string, number>();
 
   const service: UpstreamWebSocketService = {
     peekState: key => (
-      active?.connectionKey === key && active.connection.isOpen && active.state !== undefined && active.state !== null
-        ? { generation: active.generation, state: active.state }
-        : null
+      active?.connectionKey === key && active.connection.isOpen ? active.state : null
     ),
     activeGeneration: key => (
       active?.connectionKey === key && active.connection.isOpen ? active.generation : null
@@ -224,8 +222,6 @@ export const createTestWebSocketService = (options: {
         const entry = active;
         return {
           connection: entry.connection,
-          connectionKey: entry.connectionKey,
-          generation: entry.generation,
           reused: true,
           discard: async () => {
             if (active?.generation === entry.generation) active = null;
@@ -293,8 +289,6 @@ export const createTestWebSocketService = (options: {
       active = entry;
       return {
         connection,
-        connectionKey: input.connectionKey,
-        generation,
         reused: false,
         discard: async () => {
           if (active?.generation === generation) active = null;
@@ -309,8 +303,7 @@ export const createTestWebSocketService = (options: {
       if (active?.connectionKey === key) active.state = null;
     },
     discardActive: async key => {
-      if (active === null) return;
-      if (key !== undefined && active.connectionKey !== key) return;
+      if (active === null || active.connectionKey !== key) return;
       const prev = active;
       active = null;
       await prev.connection.close();

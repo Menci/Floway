@@ -628,7 +628,6 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
       });
       expect(producerSignalAborted).toBe(false);
 
-      // Steer turn referencing the gracefully interrupted response works cleanly.
       ws.sendClient({
         type: 'response.create',
         model: 'gpt-test',
@@ -764,7 +763,6 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
     }, async () => {
       const ws = await openFakeWebSocket({ env });
 
-      // Turn 1: onRejected -> immediate hard cancel + synthetic interrupted/incomplete.
       ws.sendClient({ type: 'response.create', model: 'gpt-test', store: false, input: 'Reject me' });
       await ws.waitFor(() => ws.sent.some(m =>
         m.type === 'response.output_item.added'
@@ -775,7 +773,6 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
       expect(ws.sent.some(m => m.type === 'response.interrupt.accepted' && m.response_id === id1)).toBe(true);
       expect(ws.sent.some(m => m.type === 'response.output_item.interrupted' && m.item_id === 'msg_esc_1')).toBe(true);
 
-      // Turn 2: silent ignore -> ACK timeout escalates to hard cancel.
       const beforeTurn2 = ws.sent.length;
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
       try {
@@ -793,7 +790,6 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
         vi.useRealTimers();
       }
 
-      // Turn 3: racing response.completed without onAccepted -> still emits interrupt.accepted before response.completed.
       const beforeTurn3 = ws.sent.length;
       ws.sendClient({ type: 'response.create', model: 'gpt-test', store: false, input: 'Race me' });
       await ws.waitFor(() => ws.sent.slice(beforeTurn3).some(m =>

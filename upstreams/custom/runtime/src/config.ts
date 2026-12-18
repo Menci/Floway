@@ -92,7 +92,9 @@ export interface CustomUpstreamConfig {
   ingressHeadersRules: CustomIngressHeaderRule[];
   modelsFetch: CustomModelsFetch;
   // Seconds this upstream promises to retain stored Responses API items for
-  // `previous_response_id` chaining. Zero disables stateful Responses egress.
+  // durable `previous_response_id` chaining. Zero disables durable/HTTP
+  // chaining (live WebSocket turns still chain connection-locally when
+  // `openaiResponsesWebSocket` is enabled).
   openaiResponsesRetentionSeconds: number;
   // Whether outbound OpenAI Responses WebSocket egress is enabled for
   // inbound WebSocket turns routed to this upstream.

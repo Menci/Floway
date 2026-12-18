@@ -1,7 +1,7 @@
 import { readChatGPTUpstreamSnapshotConfig, type ChatGPTAccountIdentity } from '../../../config.ts';
 import {
   CHATGPT_CLI_VERSION,
-  CHATGPT_OPENAI_RESPONSES_WS_BETA_HEADER,
+  CHATGPT_OPENAI_RESPONSES_WEBSOCKET_BETA,
   CHATGPT_ORIGINATOR,
   CHATGPT_RESPONSES_LITE_HEADER,
   CHATGPT_USER_AGENT,
@@ -70,15 +70,13 @@ export interface ChatGPTRequestIdentity {
   readonly windowId: string;
 }
 
-export interface ChatGPTTurnMetadataSerialized {
-  readonly body: string;
-  readonly header: string;
-}
-
 export interface ChatGPTResponsesRequestContext {
   readonly identity: ChatGPTRequestIdentity;
   readonly clientMetadata: Record<string, unknown>;
-  readonly turnMetadata: ChatGPTTurnMetadataSerialized;
+  readonly turnMetadata: {
+    readonly body: string;
+    readonly header: string;
+  };
   readonly responsesLite: boolean;
 }
 
@@ -292,18 +290,19 @@ export const buildChatGPTClientMetadata = (
   'x-codex-turn-metadata': turnMetadataJson,
 });
 
-export const buildCodexWireHeaders = (args: {
-  readonly accept: string;
-  readonly identity: ChatGPTRequestIdentity;
-  readonly turnMetadataJson: string | null;
-  readonly responsesLite: boolean;
-}): HttpHeaders => {
+const buildCodexTransportWireHeaders = (
+  transportHeaders: HttpHeaders,
+  args: {
+    readonly identity: ChatGPTRequestIdentity;
+    readonly turnMetadataJson: string | null;
+    readonly responsesLite: boolean;
+  },
+): HttpHeaders => {
   const headers: HttpHeaderEntry[] = [
     ['originator', CHATGPT_ORIGINATOR],
     ['user-agent', CHATGPT_USER_AGENT],
     ['version', CHATGPT_CLI_VERSION],
-    ['accept', args.accept],
-    ['content-type', 'application/json'],
+    ...transportHeaders,
     ['session-id', args.identity.sessionId],
     ['thread-id', args.identity.threadId],
     ['x-client-request-id', args.identity.clientRequestId],
@@ -318,33 +317,33 @@ export const buildCodexWireHeaders = (args: {
   return headers;
 };
 
-// WebSocket 101 upgrade handshake headers for `/codex/responses`.
-// Omits `accept` and `content-type` (RFC 6455 GET upgrade) and sets
-// `OpenAI-Beta: responses_websockets=2026-02-06`.
-// https://github.com/openai/codex/blob/bdf9511ddee7a8c9eeaa70f4510b1773ad9f33bd/codex-rs/core/src/client.rs#L1857-L1892
-export const buildCodexWebSocketWireHeaders = (args: {
+export const buildCodexWireHeaders = (args: {
+  readonly accept: string;
   readonly identity: ChatGPTRequestIdentity;
   readonly turnMetadataJson: string | null;
   readonly responsesLite: boolean;
-}): HttpHeaders => {
-  const headers: HttpHeaderEntry[] = [
-    ['originator', CHATGPT_ORIGINATOR],
-    ['user-agent', CHATGPT_USER_AGENT],
-    ['version', CHATGPT_CLI_VERSION],
-    ['openai-beta', CHATGPT_OPENAI_RESPONSES_WS_BETA_HEADER],
-    ['session-id', args.identity.sessionId],
-    ['thread-id', args.identity.threadId],
-    ['x-client-request-id', args.identity.clientRequestId],
-    ['x-codex-window-id', args.identity.windowId],
-  ];
-  if (args.turnMetadataJson !== null) {
-    headers.push(['x-codex-turn-metadata', args.turnMetadataJson]);
-  }
-  if (args.responsesLite) {
-    headers.push([CHATGPT_RESPONSES_LITE_HEADER, 'true']);
-  }
-  return headers;
-};
+}): HttpHeaders =>
+  buildCodexTransportWireHeaders(
+    [
+      ['accept', args.accept],
+      ['content-type', 'application/json'],
+    ],
+    args,
+  );
+
+// WebSocket upgrade handshake headers for `/codex/responses`; omits `accept`
+// and `content-type` (RFC 6455 GET upgrade) and negotiates `openai-beta` via
+// `CHATGPT_OPENAI_RESPONSES_WEBSOCKET_BETA`.
+// https://github.com/openai/codex/blob/bdf9511ddee7a8c9eeaa70f4510b1773ad9f33bd/codex-rs/core/src/client.rs#L1857-L1892
+export const buildCodexWebSocketWireHeaders = (args: {
+  readonly identity: ChatGPTRequestIdentity;
+  readonly turnMetadataJson: string;
+  readonly responsesLite: boolean;
+}): HttpHeaders =>
+  buildCodexTransportWireHeaders(
+    [['openai-beta', CHATGPT_OPENAI_RESPONSES_WEBSOCKET_BETA]],
+    args,
+  );
 
 const extractChatGPTErrorFromJson = (
   value: unknown,

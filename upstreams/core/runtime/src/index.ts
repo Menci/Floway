@@ -17,11 +17,7 @@ export type {
   GracefulInterruptHandler,
 } from './graceful-interrupt.ts';
 
-export {
-  toWebSocketUrl,
-  WebSocketHandshakeRejectedError,
-  WebSocketStaleConnectionError,
-} from './outbound-websocket.ts';
+export { toWebSocketUrl } from './outbound-websocket.ts';
 export type {
   OutboundWebSocketAcquireInput,
   OutboundWebSocketHandle,
@@ -120,12 +116,7 @@ export type { BuildHttpRequestInput } from './pipeline/stages/build-http-request
 export { sendHttpStage } from './pipeline/stages/send-http.ts';
 
 export { createSendOpenAIResponsesWebSocketStage } from './pipeline/stages/send-openai-responses-websocket.ts';
-export type {
-  OpenAIResponsesWebSocketBuildInput,
-  OpenAIResponsesWebSocketRequest,
-  SendOpenAIResponsesWebSocketStageOptions,
-  WebSocketControlEventHandler,
-} from './pipeline/stages/send-openai-responses-websocket.ts';
+export type { WebSocketControlEventHandler } from './pipeline/stages/send-openai-responses-websocket.ts';
 
 export { readHttpResponseStage } from './pipeline/stages/read-http-response.ts';
 
@@ -135,19 +126,10 @@ export {
 } from './pipeline/stages/decode-protocol-response.ts';
 export type { DecodeOpenAIResponsesCompactFn } from './pipeline/stages/decode-protocol-response.ts';
 
-export {
-  buildOpenAIResponsesWebSocketBody,
-  openAIResponsesWebSocketConnectionKey,
-} from './pipeline/lib/openai-responses-session.ts';
-
-export {
-  createManageOpenAIResponsesSessionBranch,
-  createManageOpenAIResponsesSessionStage,
-} from './pipeline/stages/manage-openai-responses-session.ts';
+export { createManageOpenAIResponsesSessionBranch } from './pipeline/stages/manage-openai-responses-session.ts';
 export type {
   ManageOpenAIResponsesSessionBranchInput,
   ManageOpenAIResponsesSessionBranchOptions,
-  ManageOpenAIResponsesSessionOptions,
 } from './pipeline/stages/manage-openai-responses-session.ts';
 
 export { PROTOCOL_OPS } from './pipeline/ops.ts';

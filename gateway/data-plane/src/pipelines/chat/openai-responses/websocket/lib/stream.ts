@@ -191,7 +191,7 @@ export const deliverWebSocketTurnStream = async (options: {
       return;
     }
 
-    if (!hardAborted && !interruptAcceptedEmitted && !turn.terminal && !connectionSignal.aborted) {
+    if (!hardAborted && !interruptAcceptedEmitted && !connectionSignal.aborted) {
       gracefulTimer = setTimeout(() => {
         escalateHardInterrupt();
       }, INTERRUPT_GRACEFUL_ACK_TIMEOUT_MS);

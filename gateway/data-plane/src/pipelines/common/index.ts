@@ -1,11 +1,5 @@
 export { createAsyncMessageQueue } from './lib/async-queue.ts';
-export {
-  createOutboundWebSocketSlot,
-  type OutboundWebSocketDispatchControl,
-  type OutboundWebSocketDispatchTarget,
-  type OutboundWebSocketSlot,
-  type OutboundWebSocketSlotOptions,
-} from './lib/outbound-websocket.ts';
+export { createOutboundWebSocketSlot } from './lib/outbound-websocket.ts';
 export {
   defineHttpRoute,
   type CompiledGatewayHttpRoute,
@@ -99,7 +93,6 @@ export {
   type InboundWebSocketResponseValue,
   type UpstreamTranslationMeta,
   type UsageEntry,
-  type WebSocketMessage,
 } from './space.ts';
 export { applyTranslationDumpStage } from './stages/apply-translation-dump.ts';
 export {
@@ -130,7 +123,6 @@ export {
   createWebSocketSessionStage,
   webSocketMessageBytes,
   webSocketMessageText,
-  wsBinaryMessage,
   wsTextMessage,
   type WebSocketSessionContext,
 } from './stages/websocket-session.ts';

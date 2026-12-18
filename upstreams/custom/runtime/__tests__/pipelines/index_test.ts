@@ -462,7 +462,6 @@ describe('customPipelines', () => {
       },
     });
 
-    // Disabled (default): stays on HTTP even with services.ws present.
     await runPipeline(
       customPipelines.openaiResponses,
       {
@@ -484,7 +483,6 @@ describe('customPipelines', () => {
     expect(httpUrls).toEqual(['https://custom.example.com/v2/responses']);
     expect(ws.dials).toHaveLength(0);
 
-    // Enabled: dials wss:// with Bearer auth + filtered ingress header, no content-type, type: "response.create".
     await runPipeline(
       customPipelines.openaiResponses,
       {

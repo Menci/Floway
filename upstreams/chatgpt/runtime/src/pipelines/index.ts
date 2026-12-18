@@ -12,16 +12,13 @@ import {
   CHATGPT_WEBSOCKET_MAX_MESSAGE_BYTES_HEADER,
 } from '../constants.ts';
 import { uuidV7 } from '../ids.ts';
-import { parseChatGPTQuotaEvent, putChatGPTQuota } from '../quota.ts';
+import { parseChatGPTQuotaEvent } from '../quota.ts';
 import {
   buildChatGPTOpenAIResponsesBody,
   buildChatGPTOpenAIResponsesCompactBody,
   buildChatGPTOpenAIResponsesWebSocketBody,
 } from './chat/openai-responses/lib/payload.ts';
-import {
-  CHATGPT_RESPONSES_ALLOWED_INBOUND_HEADERS,
-  chatgptOpenAIResponsesDeriveContextStage,
-} from './chat/openai-responses/stages/derive-context.ts';
+import { chatgptOpenAIResponsesDeriveContextStage } from './chat/openai-responses/stages/derive-context.ts';
 import { chatgptOpenAIResponsesEnsureSseContentTypeStage } from './chat/openai-responses/stages/ensure-sse-content-type.ts';
 import { chatgptOpenAIResponsesLiteMembraneStage } from './chat/openai-responses/stages/responses-lite.ts';
 import { chatgptOpenAIResponsesRestoreResponsesOutputStage } from './chat/openai-responses/stages/restore-responses-output.ts';
@@ -35,7 +32,7 @@ import {
   type ChatGPTResponsesRequestContext,
 } from './common/lib/codex-request.ts';
 import { chatgptAuthenticateRequestStage } from './common/stages/authenticate-request.ts';
-import { chatgptCaptureQuotaStage } from './common/stages/capture-quota.ts';
+import { chatgptCaptureQuotaStage, detachChatGPTQuotaPersistence } from './common/stages/capture-quota.ts';
 import { chatgptCheckImagePlanStage } from './common/stages/check-image-plan.ts';
 import { chatgptLoadAccountStage } from './common/stages/load-account.ts';
 import type { HttpHeaderLines } from '@floway-dev/http';
@@ -70,11 +67,8 @@ import {
   type WebSocketControlEventHandler,
 } from '@floway-dev/upstream';
 
-const chatgptResponsesAccountId = (upstream: UpstreamSnapshot): string | null =>
+const chatgptAccountId = (upstream: UpstreamSnapshot): string | null =>
   readChatGPTUpstreamSnapshotConfig(upstream).accounts[0].chatgptAccountId;
-
-const chatgptResponsesScopeKey = (accountId: string | null, responsesLite: boolean): string =>
-  JSON.stringify([accountId, responsesLite]);
 
 const parseChatGPTWebSocketMaxMessageBytes = (responseHeaders: HttpHeaderLines): number | null => {
   for (const [name, value] of responseHeaders) {
@@ -98,17 +92,13 @@ const createChatGPTWebSocketControlEventHandler = (
   if (type === 'codex.rate_limits') {
     const snapshot = parseChatGPTQuotaEvent(event, new Date());
     if (snapshot !== null) {
-      detach(async (services, log) => {
-        try {
-          await putChatGPTQuota(services.repo, upstreamId, accountId, snapshot);
-        } catch (error) {
-          log.warn('ChatGPT WebSocket quota snapshot persistence failed', {
-            upstreamId,
-            accountId,
-            error: error instanceof Error ? error.message : String(error),
-          });
-        }
-      });
+      detachChatGPTQuotaPersistence(
+        detach,
+        upstreamId,
+        accountId,
+        snapshot,
+        'ChatGPT WebSocket quota snapshot persistence failed',
+      );
     }
     return true;
   }
@@ -191,10 +181,6 @@ export const chatgptPipelines = {
     request: { ...UPSTREAM_OPENAI_RESPONSES_REQUEST, 'inbound.http.headers': required },
     response: OPERATION_RESPONSE,
     stages: [
-      createFilterInboundHeadersStage({
-        name: `chatgpt:${PROTOCOL_OPS.openaiResponses.slug}:filter-inbound-headers`,
-        allow: CHATGPT_RESPONSES_ALLOWED_INBOUND_HEADERS,
-      }),
       chatgptLoadAccountStage,
       chatgptOpenAIResponsesDeriveContextStage,
       chatgptOpenAIResponsesShapePayloadStage,
@@ -208,9 +194,8 @@ export const chatgptPipelines = {
         },
         resolveRetentionSeconds: () => 0,
         resolveWebSocketEnabled: () => true,
-        resolveWebSocketDurable: () => false,
         resolveScopeKey: ({ upstream, 'chatgpt.responsesContext': context }) =>
-          chatgptResponsesScopeKey(chatgptResponsesAccountId(upstream), context.responsesLite),
+          JSON.stringify([chatgptAccountId(upstream), context.responsesLite]),
       }).to({
         ws: compose({
           name: `chatgpt:${PROTOCOL_OPS.openaiResponses.slug}:ws`,
@@ -234,25 +219,22 @@ export const chatgptPipelines = {
                     responsesLite: context.responsesLite,
                   }),
                 ],
-                message: {
-                  kind: 'json',
-                  value: buildChatGPTOpenAIResponsesWebSocketBody(
-                    payload,
-                    model.id,
-                    context.identity,
-                    context.turnMetadata.body,
-                    context.clientMetadata,
-                    context.responsesLite,
-                  ),
-                },
+                message: buildChatGPTOpenAIResponsesWebSocketBody(
+                  payload,
+                  model.id,
+                  context.identity,
+                  context.turnMetadata.body,
+                  context.clientMetadata,
+                  context.responsesLite,
+                ),
               }),
               resolveMaxMessageBytes: parseChatGPTWebSocketMaxMessageBytes,
               supportsGracefulInterrupt: true,
               createControlEventHandler: ({ upstream }, scope) =>
                 createChatGPTWebSocketControlEventHandler(
                   upstream.id,
-                  chatgptResponsesAccountId(upstream),
-                  worker => scope.detach(worker),
+                  chatgptAccountId(upstream),
+                  scope.detach,
                 ),
             }),
           ],

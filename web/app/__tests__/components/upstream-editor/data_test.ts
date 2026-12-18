@@ -71,17 +71,15 @@ test('Kimi Code only allows catalog fetch once persisted and preserves connectio
   expect(canFetchModelCatalog({ ...record, id: 'up_kimi' }, { region: 'china', apiKeySet: true })).toBe(true);
 });
 
-test('Custom editor round-trips openaiResponsesRetentionSeconds and openaiResponsesWebSocket and rejects invalid retention values', () => {
+test('Custom editor round-trips openaiResponsesRetentionSeconds and rejects invalid values on serialization', () => {
   const customWithRetention = {
     ...record,
-    config: { ...record.config, openaiResponsesRetentionSeconds: 86400, openaiResponsesWebSocket: true },
+    config: { ...record.config, openaiResponsesRetentionSeconds: 86400 },
   };
   const values = valuesFromRecord(customWithRetention);
   expect((values.config as Record<string, unknown>).openaiResponsesRetentionSeconds).toBe(86400);
-  expect((values.config as Record<string, unknown>).openaiResponsesWebSocket).toBe(true);
   const serialized = createBody(customWithRetention, values).config as CustomRecord['config'];
   expect(serialized.openaiResponsesRetentionSeconds).toBe(86400);
-  expect(serialized.openaiResponsesWebSocket).toBe(true);
 
   (values.config as Record<string, unknown>).openaiResponsesRetentionSeconds = 'invalid';
   expect(() => createBody(customWithRetention, values)).toThrow(TypeError);

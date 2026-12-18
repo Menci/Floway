@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import {
   CHATGPT_CLI_VERSION,
-  CHATGPT_OPENAI_RESPONSES_WS_BETA_HEADER,
+  CHATGPT_OPENAI_RESPONSES_WEBSOCKET_BETA,
   CHATGPT_ORIGINATOR,
   CHATGPT_RESPONSES_LITE_CLIENT_METADATA_KEY,
   CHATGPT_RESPONSES_LITE_HEADER,
@@ -909,7 +909,6 @@ describe('ChatGPT composed pipelines — alphaSearch & images', () => {
     const ws = createTestWebSocketService({
       onSend: (_body, socket) => {
         turn++;
-        // Emit Codex control events (must be consumed, never forwarded to downstream).
         socket.pushText(JSON.stringify({
           type: 'codex.rate_limits',
           plan_type: 'plus',
@@ -948,7 +947,6 @@ describe('ChatGPT composed pipelines — alphaSearch & images', () => {
 
     const tools = [{ type: 'function' as const, name: 'ping', parameters: { type: 'object', properties: {} } }];
 
-    // Turn 1: Lite model on WS.
     const t1 = await runOp('openaiResponses', {
       model: liteModel,
       action: 'generate',
@@ -965,7 +963,7 @@ describe('ChatGPT composed pipelines — alphaSearch & images', () => {
     expect(ws.dials).toHaveLength(1);
     expect(ws.dials[0]!.url).toBe('wss://chatgpt.com/backend-api/codex/responses');
     const hdrs = new Map(ws.dials[0]!.headers.map(([k, v]) => [k.toLowerCase(), v]));
-    expect(hdrs.get('openai-beta')).toBe(CHATGPT_OPENAI_RESPONSES_WS_BETA_HEADER);
+    expect(hdrs.get('openai-beta')).toBe(CHATGPT_OPENAI_RESPONSES_WEBSOCKET_BETA);
     expect(hdrs.get(CHATGPT_RESPONSES_LITE_HEADER)).toBe('true');
     expect(hdrs.get('authorization')).toBe('Bearer at_kv');
     expect(hdrs.get('chatgpt-account-id')).toBe('acc');
@@ -980,7 +978,6 @@ describe('ChatGPT composed pipelines — alphaSearch & images', () => {
     expect((ws.sentBodies[0]!.input as { type: string }[]).map(i => i.type)).toEqual(['additional_tools', 'message', 'message']);
     expect(readQuotaEntry()?.codex.data.primary_used_percent).toBe(10);
 
-    // Turn 2: reuses open WS via L1, sending ONLY the new user message without re-inserting Lite prefix items.
     const t2 = await runOp('openaiResponses', {
       model: liteModel,
       action: 'generate',
@@ -1007,7 +1004,6 @@ describe('ChatGPT composed pipelines — alphaSearch & images', () => {
       accessToken: { token: 'at_stale', expiresAt: farFutureMs, refreshedAt: 'old' },
     });
 
-    // 1. 401 on WS handshake triggers chatgptAuthenticateRequestStage token refresh and retries WS.
     let dialAttempt = 0;
     const ws401 = createTestWebSocketService({
       onDial: () => {
@@ -1056,7 +1052,6 @@ describe('ChatGPT composed pipelines — alphaSearch & images', () => {
     expect(ws401.dials[1]!.headers.find(([k]) => k.toLowerCase() === 'authorization')?.[1]).toBe('Bearer at_fresh');
     expect(fetchSpy).toHaveBeenCalledTimes(1);
 
-    // 2. Server-advertised x-codex-websocket-max-message-bytes cap falls back cleanly to HTTP.
     const wsCap = createTestWebSocketService({
       responseHeaders: [['x-codex-websocket-max-message-bytes', '32']],
       onSend: () => { throw new Error('oversized payload must not be sent on WS'); },

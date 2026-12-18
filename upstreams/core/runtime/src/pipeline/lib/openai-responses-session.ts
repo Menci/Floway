@@ -23,18 +23,11 @@ const UPSTREAM_RESPONSES_MAX_LOOKUP_CANDIDATES = 4;
 export const UPSTREAM_RESPONSES_PREFIX_HASH_DOMAIN = 'floway:egress-prefix:v3';
 const UPSTREAM_RESPONSES_REQUEST_PROPS_HASH_DOMAIN = 'floway:egress-request-props:v1';
 
-// Canonical outbound WebSocket slot key shared by session orchestration and
-// OpenAI Responses WebSocket transport so both resolve the same connection.
-export const openAIResponsesWebSocketConnectionKey = (
-  upstream: { readonly id: string; readonly version: number },
-  scopeKey: string,
-): string => JSON.stringify([upstream.id, upstream.version, scopeKey]);
-
-// Non-input request properties excluded when checking whether a WebSocket
+// Request properties excluded when checking whether a WebSocket
 // connection-local continuation (`previous_response_id`) can reuse the last
 // response's request configuration. Mirrors Codex's property-mismatch check
 // while skipping delivery-only and per-turn metadata fields.
-// https://github.com/openai/codex/blob/bdf9511ddee7a8c9eeaa70f4510b1773ad9f33bd/codex-rs/core/src/client.rs#L530-L600
+// https://github.com/openai/codex/blob/bdf9511ddee7a8c9eeaa70f4510b1773ad9f33bd/codex-rs/core/src/client.rs#L525-L603
 const REQUEST_PROPS_IGNORED_KEYS = new Set([
   'input',
   'previous_response_id',
@@ -47,16 +40,17 @@ const REQUEST_PROPS_IGNORED_KEYS = new Set([
   'request_country',
 ]);
 
-// Hashes all non-input request properties (supporting `LazyText` in O(1) via
-// precomputed blob digests) so connection-local L1 continuation resets cleanly
-// when instructions, tools, reasoning, text format, or sampling knobs change.
+// Hashes all request properties outside `REQUEST_PROPS_IGNORED_KEYS`
+// (supporting `LazyText` in O(1) via precomputed blob digests) so
+// connection-local L1 continuation resets cleanly when instructions, tools,
+// reasoning, text format, or sampling knobs change.
 export const computeOpenAIResponsesRequestPropsHash = (
   hasher: IncrementalByteHasher,
   payload: CanonicalOpenAIResponsesPayload<TextValue>,
 ): string => {
   const filtered: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(payload)) {
-    if (!REQUEST_PROPS_IGNORED_KEYS.has(key) && value !== undefined) {
+    if (!REQUEST_PROPS_IGNORED_KEYS.has(key)) {
       filtered[key] = value;
     }
   }
@@ -64,27 +58,6 @@ export const computeOpenAIResponsesRequestPropsHash = (
   writeValueToHashStream(UPSTREAM_RESPONSES_REQUEST_PROPS_HASH_DOMAIN, stream);
   writeValueToHashStream(filtered, stream);
   return stream.finalize();
-};
-
-// Projects a canonical OpenAI Responses payload into a WebSocket `response.create`
-// client event, omitting HTTP-only delivery fields (`stream`, `stream_options`,
-// `background`) per the OpenResponses 2026-04-24 WebSocket specification.
-// https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L101-L180
-export const buildOpenAIResponsesWebSocketBody = (
-  payload: CanonicalOpenAIResponsesPayload<TextValue>,
-  model: string,
-): Record<string, unknown> => {
-  const {
-    stream: _stream,
-    stream_options: _streamOptions,
-    background: _background,
-    ...rest
-  } = payload;
-  return {
-    type: 'response.create',
-    ...rest,
-    model,
-  };
 };
 
 export type UpstreamResponsesPrefixState = OpenAIResponsesCanonicalHistoryState;
@@ -283,20 +256,7 @@ export const classifyOpenAIResponsesPreviousResponseMismatch = (
 export const extractOpenAIResponsesErrorCode = (
   error: ProtocolOperationError<'openaiResponses'>,
 ): string | null => {
-  if (error.kind === 'protocol') {
-    const code = isOpenAIErrorBody(error.error) ? error.error.error.code : error.error.code;
-    return typeof code === 'string' && code.length > 0 ? code : null;
-  }
-  if (error.kind === 'raw' && error.body.kind === 'json') {
-    const value = error.body.value;
-    if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
-      const record = value as Record<string, unknown>;
-      if (typeof record.error === 'object' && record.error !== null && !Array.isArray(record.error)) {
-        const nestedCode = (record.error as Record<string, unknown>).code;
-        if (typeof nestedCode === 'string' && nestedCode.length > 0) return nestedCode;
-      }
-      if (typeof record.code === 'string' && record.code.length > 0) return record.code;
-    }
-  }
-  return null;
+  if (error.kind !== 'protocol') return null;
+  const code = isOpenAIErrorBody(error.error) ? error.error.error.code : error.error.code;
+  return typeof code === 'string' && code.length > 0 ? code : null;
 };

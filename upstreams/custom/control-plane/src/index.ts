@@ -59,7 +59,9 @@ const customConfigSchema = z.object({
     endpoint: z.string().exactOptional(),
   }).exactOptional(),
   // Seconds this upstream promises to retain stored Responses API items for
-  // `previous_response_id` chaining (0 disables stateful Responses egress).
+  // durable `previous_response_id` chaining (0 disables durable/HTTP chaining;
+  // live WebSocket turns still chain connection-locally when
+  // `openaiResponsesWebSocket` is enabled).
   openaiResponsesRetentionSeconds: z.number().int().min(0).max(CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS).exactOptional(),
   // Enables outbound WebSocket mode for OpenAI Responses WebSocket turns.
   openaiResponsesWebSocket: z.boolean().exactOptional(),

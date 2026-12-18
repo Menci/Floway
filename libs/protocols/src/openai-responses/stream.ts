@@ -54,11 +54,13 @@ export interface ParsedOpenAIResponsesEventFrame {
   readonly raw: string;
 }
 
-// Normalizes already-parsed OpenAI Responses stream events onto one canonical
-// sequenced stream (expanding fast-path terminal-only responses via
-// `openaiResponsesResultToEvents` and dropping keep-alive `ping` frames).
 // Shared by HTTP SSE (`decodeOpenAIResponsesStream`) and WebSocket transport
-// so WebSocket frames are parsed strictly once.
+// so WebSocket frames are parsed strictly once. Some upstreams (notably
+// Copilot for short prompts) take a fast path that emits only lifecycle
+// wrappers and a terminal response without content deltas; expanding the
+// terminal in place via `openaiResponsesResultToEvents` gives downstream one
+// canonical event sequence. Error notifications pass through before the
+// terminal response without suppressing its expansion.
 export const normalizeOpenAIResponsesStreamEvents = async function* <TTransport = unknown>(
   frames: AsyncIterable<StreamResult<ParsedOpenAIResponsesEventFrame, ProtocolStreamError<TTransport>>>,
   options: DecodeOpenAIResponsesStreamOptions = {},
@@ -136,7 +138,6 @@ const parseSseOpenAIResponsesFrames = async function* <TTransport = unknown>(
     if (frame.value.type === 'done') return;
 
     const frameEvent = frame.value.frame.type === 'sse' ? frame.value.frame.event : undefined;
-    if (((frame.value.data as { type?: string }).type ?? frameEvent) === 'ping') continue;
 
     yield streamOk({
       event: projectSseJsonEvent(frame.value.data, frameEvent),
@@ -145,16 +146,8 @@ const parseSseOpenAIResponsesFrames = async function* <TTransport = unknown>(
   }
 };
 
-// Some OpenAI Responses upstreams (notably Copilot for short prompts) take a
-// "fast-path": they only emit `response.created` / `response.in_progress` and
-// a terminal `response.completed` / `response.incomplete` / `response.failed`,
-// skipping every content-bearing structured event. This decoder expands the
-// terminal in place via `openaiResponsesResultToEvents` so downstream consumers
-// always observe one canonical full event sequence. Error notifications pass
-// through before the terminal response and do not suppress its expansion.
-export const decodeOpenAIResponsesStream = async function* <TTransport = unknown>(
+export const decodeOpenAIResponsesStream = <TTransport = unknown>(
   frames: AsyncIterable<StreamResult<SseReadableFrame, TTransport>>,
   options: DecodeOpenAIResponsesStreamOptions = {},
-): AsyncGenerator<StreamResult<OpenAIResponsesStreamEventEx, ProtocolStreamError<TTransport>>, void, void> {
-  yield* normalizeOpenAIResponsesStreamEvents(parseSseOpenAIResponsesFrames(frames, options), options);
-};
+): AsyncGenerator<StreamResult<OpenAIResponsesStreamEventEx, ProtocolStreamError<TTransport>>, void, void> =>
+  normalizeOpenAIResponsesStreamEvents(parseSseOpenAIResponsesFrames(frames, options), options);
