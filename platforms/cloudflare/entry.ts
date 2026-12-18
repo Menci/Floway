@@ -6,7 +6,6 @@ import {
   type CloudflareEnv,
 } from './src/bootstrap.ts';
 import { createSvalPluginServerLoader } from './src/plugin-sval-loader.ts';
-import { syncCloudflarePluginsForRequest } from './src/plugin-sync.ts';
 import { resolveScheduledRuntimeLocation } from './src/runtime-location.ts';
 import { upgradeCloudflareWebSocket } from './src/websocket.ts';
 import { createApp } from '@floway-dev/gateway';
@@ -36,7 +35,16 @@ initGatewayRuntimeBindingsResolver(c => {
   return bindings;
 });
 
-const app = createApp();
+// Lazy post-auth kind-scoped activation with bounded LRU caches keeps Workers
+// isolates well within the 128 MB per-isolate memory limit.
+// https://developers.cloudflare.com/workers/platform/limits/#memory
+const app = createApp({
+  pluginManagerOptions: {
+    activationMode: 'lazy',
+    maxActiveServerPlugins: 3,
+    maxCachedWebAssetPlugins: 16,
+  },
+});
 
 export default {
   async fetch(req: Request, env: CloudflareEnv, ctx: ExecutionContext) {
@@ -51,22 +59,17 @@ export default {
       dumpStore: platform.dumpStore,
       dumpBroker: platform.dumpBroker,
     });
-    return await syncCloudflarePluginsForRequest(req, repo, platform.fileStore, () =>
-      app.fetch(req, env, ctx));
+    return await app.fetch(req, env, ctx);
   },
   scheduled(_controller: unknown, env: CloudflareEnv, ctx: ExecutionContext) {
     const { db, fileStore } = createCloudflareRequestRuntime(env);
     const repo = new SqlRepo(db, fileStore);
     initRepo(repo);
-    ctx.waitUntil(
-      getPluginManager().withPluginLease(
-        undefined,
-        () => ({ repo, fileStore }),
-        async () => {
-          const runtimeLocation = await resolveScheduledRuntimeLocation();
-          await runScheduledMaintenance(runtimeLocation, promise => ctx.waitUntil(promise));
-        },
-      ),
-    );
+    const withUpstreamKind = <T>(kind: string, fn: () => Promise<T>): Promise<T> =>
+      getPluginManager().withPluginLease({ upstreams: [kind] }, () => ({ repo, fileStore }), fn);
+    ctx.waitUntil((async () => {
+      const runtimeLocation = await resolveScheduledRuntimeLocation();
+      await runScheduledMaintenance(runtimeLocation, promise => ctx.waitUntil(promise), withUpstreamKind);
+    })());
   },
 };

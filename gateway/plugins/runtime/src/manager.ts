@@ -106,6 +106,8 @@ interface ServerEvaluationOutcome {
   readonly dirtyDrivers: ReadonlySet<PluginContributionDriver>;
 }
 
+const EMPTY_PLUGIN_ID_SET: ReadonlySet<string> = new Set();
+
 const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
@@ -435,8 +437,20 @@ export class PluginManager {
       const inUse = parsed.manifest !== null
         ? await this.inspectUsageSingle(parsed.manifest, repo)
         : [];
+      if (this.activationMode === 'lazy') {
+        const dirtyDrivers = new Set<PluginContributionDriver>();
+        this.deactivatePluginAcrossDrivers(pluginId, dirtyDrivers);
+        this.commitDrivers(dirtyDrivers);
+        const evaluated = await this.activateStoredRecordUnlocked(updated, inUse, repo, fileStore, {
+          deferCommit: false,
+          mode: 'preflight',
+        });
+        this.reports.set(pluginId, evaluated.report);
+        return evaluated.report;
+      }
       const activated = await this.activateStoredRecordUnlocked(updated, inUse, repo, fileStore, {
         deferCommit: false,
+        mode: 'activate',
       });
       const evictedDrivers = this.evictUnleasedServerPluginsIfNeeded(new Set([pluginId]));
       this.commitDrivers(evictedDrivers);
@@ -651,15 +665,18 @@ export class PluginManager {
     }
   }
 
-  releaseActiveLease(pluginIds: readonly string[]): void {
+  releaseActiveLease(pluginIds: readonly string[]): boolean {
+    let droppedToZero = false;
     for (const pluginId of pluginIds) {
       const count = (this.activeLeases.get(pluginId) ?? 0) - 1;
       if (count <= 0) {
         this.activeLeases.delete(pluginId);
+        droppedToZero = true;
       } else {
         this.activeLeases.set(pluginId, count);
       }
     }
+    return droppedToZero;
   }
 
   async withPluginLease<T>(
@@ -667,6 +684,10 @@ export class PluginManager {
     resolveBindings: () => { readonly repo: Repo; readonly fileStore: FileStore },
     fn: () => Promise<T>,
   ): Promise<T> {
+    if (this.activationMode === 'eager') {
+      return await fn();
+    }
+
     const leasedIds = await this.enqueueSync(async () => {
       const { repo, fileStore } = resolveBindings();
       const records = await repo.plugins.list();
@@ -711,18 +732,29 @@ export class PluginManager {
         }
       }
 
-      for (const evictedDriver of this.evictUnleasedServerPluginsIfNeeded(matchedIdSet)) {
+      const activeMatchedIds = matchedIds.filter(id => this.activeServerPlugins.has(id));
+      for (const evictedDriver of this.evictUnleasedServerPluginsIfNeeded(new Set(activeMatchedIds))) {
         dirtyDrivers.add(evictedDriver);
       }
-      this.commitDrivers(dirtyDrivers);
-      this.acquireActiveLease(matchedIds);
-      return matchedIds;
+      if (dirtyDrivers.size > 0) {
+        this.commitDrivers(dirtyDrivers);
+      }
+      this.acquireActiveLease(activeMatchedIds);
+      return activeMatchedIds;
     });
 
     try {
       return await fn();
     } finally {
-      this.releaseActiveLease(leasedIds);
+      const droppedToZero = this.releaseActiveLease(leasedIds);
+      if (droppedToZero && this.activeServerPlugins.size > this.maxActiveServerPlugins) {
+        await this.enqueueSync(async () => {
+          const dirtyDrivers = this.evictUnleasedServerPluginsIfNeeded(EMPTY_PLUGIN_ID_SET);
+          if (dirtyDrivers.size > 0) {
+            this.commitDrivers(dirtyDrivers);
+          }
+        });
+      }
     }
   }
 
@@ -1075,7 +1107,7 @@ export class PluginManager {
     inUse: readonly PluginUsageRef[],
     repo: Repo,
     fileStore: FileStore,
-    options: { readonly deferCommit: boolean },
+    options: { readonly deferCommit: boolean; readonly mode?: 'preflight' | 'activate' },
   ): Promise<{
     readonly report: PluginRuntimeReport;
     readonly dirtyDrivers: ReadonlySet<PluginContributionDriver>;
@@ -1157,13 +1189,24 @@ export class PluginManager {
       this.webAssetCache.populate(record.id, record.sha256, unpacked.archive.manifest, unpacked.archive.entries);
     }
 
-    const evaluated = await this.evaluateArchive(record, unpacked.archive, inUse, 'activate', {
+    const mode = options.mode ?? 'activate';
+    const evaluated = await this.evaluateArchive(record, unpacked.archive, inUse, mode, {
       deferCommit: options.deferCommit,
     });
     if (!sameStoredServerEvaluation(record, evaluated.evaluation)) {
       await repo.plugins.updateServerEvaluation(record.id, record.sha256, evaluated.evaluation);
     }
-    return { report: evaluated.report, dirtyDrivers: evaluated.dirtyDrivers };
+    const report = mode === 'preflight' && evaluated.report.serverStatus === 'active'
+      ? buildReport(record, {
+          manifest: unpacked.archive.manifest,
+          serverStatus: 'standby',
+          webStatus: evaluated.report.webStatus,
+          hasPartialErrors: evaluated.hasPartialErrors,
+          inUse,
+          diagnostics: evaluated.report.diagnostics,
+        })
+      : evaluated.report;
+    return { report, dirtyDrivers: evaluated.dirtyDrivers };
   }
 
   private async evaluateServerSide(

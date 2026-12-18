@@ -4,10 +4,10 @@ import type { ExecutionContext } from 'hono';
 
 import { initCloudflareStaticPlatform } from '../../src/bootstrap.ts';
 import { createSvalPluginServerLoader } from '../../src/plugin-sval-loader.ts';
-import { syncCloudflarePluginsForRequest } from '../../src/plugin-sync.ts';
 import { createApp } from '@floway-dev/gateway';
+import { initDumpBroker } from '@floway-dev/gateway-dump';
 import { getPluginManager, initPluginServerLoader } from '@floway-dev/gateway-plugins';
-import type { PluginRuntimeReport } from '@floway-dev/gateway-plugins-shared';
+import type { PluginRuntimeReport, PluginWebRuntimeResponse } from '@floway-dev/gateway-plugins-shared';
 import { initRepo } from '@floway-dev/gateway-repo';
 import { InMemoryRepo } from '@floway-dev/gateway-repo/testing/memory';
 import {
@@ -178,8 +178,28 @@ initBackgroundSchedulerResolver(c => promise => {
 
 let repo = new InMemoryRepo();
 let fileStore: FileStore = new MemoryFileStore();
+let pluginListCalls = 0;
+let failPluginList = false;
+
+const instrumentPluginsRepo = (targetRepo: InMemoryRepo): void => {
+  const originalList = targetRepo.plugins.list.bind(targetRepo.plugins);
+  targetRepo.plugins.list = async () => {
+    pluginListCalls += 1;
+    if (failPluginList) {
+      throw new Error('plugins.list must not be called on this route');
+    }
+    return await originalList();
+  };
+};
+instrumentPluginsRepo(repo);
+
 initRepo(repo);
 initFileStore(fileStore);
+initDumpBroker({
+  publish: async () => {},
+  async *subscribe() {},
+  closeChannel: async () => {},
+});
 initEnv(name => (name === 'ADMIN_KEY' ? ADMIN_KEY : undefined));
 initExternalResourceFetcher(() => Promise.reject(new Error('External fetches disabled in test')));
 
@@ -201,7 +221,13 @@ const createBindings = (): GatewayRuntimeBindings => ({
 let bindings: GatewayRuntimeBindings = createBindings();
 initGatewayRuntimeBindingsResolver(() => bindings);
 
-const app = createApp();
+const app = createApp({
+  pluginManagerOptions: {
+    activationMode: 'lazy',
+    maxActiveServerPlugins: 2,
+    maxCachedWebAssetPlugins: 8,
+  },
+});
 let activeUpstreamBinding: MockUpstreamBinding | null = null;
 initFetch(async (input, init) => {
   if (activeUpstreamBinding === null) throw new Error('Missing mock UPSTREAM binding');
@@ -211,6 +237,9 @@ initFetch(async (input, init) => {
 const resetAllState = (): void => {
   getPluginManager().resetForTesting();
   repo = new InMemoryRepo();
+  pluginListCalls = 0;
+  failPluginList = false;
+  instrumentPluginsRepo(repo);
   fileStore = new MemoryFileStore();
   initRepo(repo);
   initFileStore(fileStore);
@@ -238,10 +267,32 @@ export const subjectWorker = {
       }
       return Response.json({ ok: true });
     }
+    if (url.pathname === '/__test/plugin-queries') {
+      if (url.searchParams.get('reset') === '1') {
+        pluginListCalls = 0;
+      }
+      const failParam = url.searchParams.get('fail');
+      if (failParam === '1') failPluginList = true;
+      if (failParam === '0') failPluginList = false;
+      return Response.json({ pluginListCalls, failPluginList });
+    }
+    if (url.pathname === '/__test/stale-fingerprint') {
+      const id = url.searchParams.get('id');
+      assert.ok(id);
+      const stored = await repo.plugins.getById(id);
+      assert.ok(stored);
+      await repo.plugins.updateServerEvaluation(stored.id, stored.sha256, {
+        serverStatus: stored.serverStatus ?? 'active',
+        serverDiagnosticsJson: stored.serverDiagnosticsJson,
+        serverCompatFingerprint: 'stale-host-compat-fingerprint',
+      });
+      return Response.json({ ok: true });
+    }
     if (url.pathname === '/__test/state') {
       const kind = url.searchParams.get('kind');
       return Response.json({
         activePlugins: getPluginManager().getActiveServerPluginIdsForTesting(),
+        pluginListCalls,
         ...(kind ? { hasKind: upstreamRegistry.has(kind), owner: upstreamRegistry.getPluginOwner(kind) } : {}),
       });
     }
@@ -249,8 +300,7 @@ export const subjectWorker = {
     if ((req as { cf?: unknown }).cf === undefined) {
       Object.defineProperty(req, 'cf', { value: { colo: 'SJC' }, configurable: true });
     }
-    return await syncCloudflarePluginsForRequest(req, repo, fileStore, () =>
-      app.fetch(req, env, ctx));
+    return await app.fetch(req, env, ctx);
   },
 };
 
@@ -302,11 +352,34 @@ const createApiKey = async (env: RunnerEnv, name: string): Promise<string> => {
   return body.key;
 };
 
+const THIRD_PARTY_ARCHIVE_KEYS = new Set(['acme', 'beta', 'gamma', 'delta', 'crasher']);
+
+const fetchSubject = async (
+  env: RunnerEnv,
+  path: string,
+  init?: RequestInit,
+): Promise<{ readonly status: number; readonly text: string }> => {
+  const res = await env.SUBJECT.fetch(`https://subject.internal${path}`, init);
+  const text = await res.text();
+  return { status: res.status, text };
+};
+
+const fetchSubjectJson = async <T>(
+  env: RunnerEnv,
+  path: string,
+  init?: RequestInit,
+): Promise<{ readonly status: number; readonly data: T; readonly text: string }> => {
+  const { status, text } = await fetchSubject(env, path, init);
+  return { status, data: JSON.parse(text) as T, text };
+};
+
 export const allBuiltinsLoadAndRollbackInWorkerd = {
   async test(_ctrl: unknown, env: RunnerEnv): Promise<void> {
-    await env.SUBJECT.fetch('https://subject.internal/__test/reset-all');
+    await fetchSubject(env, '/__test/reset-all');
     const archives = loadArchiveMap(env);
-    const builtinVendors = Object.keys(archives).filter(name => name !== 'acme').sort();
+    const builtinVendors = Object.keys(archives)
+      .filter(name => !THIRD_PARTY_ARCHIVE_KEYS.has(name))
+      .sort();
     assert.ok(builtinVendors.length > 0, 'expected prebuilt built-in archives');
 
     for (const vendor of builtinVendors) {
@@ -314,29 +387,39 @@ export const allBuiltinsLoadAndRollbackInWorkerd = {
       assert.ok(archive, `missing prebuilt archive for ${vendor}`);
       const report = await uploadPlugin(env, archive);
       assert.equal(report.status, 'active', `${vendor} status: ${JSON.stringify(report)}`);
-      assert.equal(report.serverStatus, 'active', `${vendor} serverStatus: ${JSON.stringify(report)}`);
+      assert.equal(report.serverStatus, 'standby', `${vendor} serverStatus: ${JSON.stringify(report)}`);
 
-      const stateRes = await env.SUBJECT.fetch(`https://subject.internal/__test/state?kind=${vendor}`);
-      const state = await stateRes.json() as { owner: string | null };
+      const blueprint = await fetchSubject(env, `/api/upstreams/blueprint?kind=${vendor}`, {
+        headers: adminHeaders(),
+      });
+      assert.equal(blueprint.status, 200, `${vendor} blueprint failed: ${blueprint.text}`);
+
+      const { data: state } = await fetchSubjectJson<{ owner: string | null }>(
+        env,
+        `/__test/state?kind=${vendor}`,
+      );
       assert.equal(state.owner, report.id);
 
       const webEntry = report.manifest?.web?.entry;
       assert.ok(webEntry);
-      const assetRes = await env.SUBJECT.fetch(
-        `https://subject.internal/api/plugins/${report.id}/${report.sha256}/assets/${webEntry}`,
+      const asset = await fetchSubject(
+        env,
+        `/api/plugins/${report.id}/${report.sha256}/assets/${webEntry}`,
         { headers: adminHeaders() },
       );
-      assert.equal(assetRes.status, 200);
-      assert.ok((await assetRes.text()).includes('__flowayImport'));
+      assert.equal(asset.status, 200);
+      assert.ok(asset.text.includes('__flowayImport'));
 
-      const delRes = await env.SUBJECT.fetch(`https://subject.internal/api/plugins/${report.id}`, {
+      const del = await fetchSubject(env, `/api/plugins/${report.id}`, {
         method: 'DELETE',
         headers: adminHeaders(),
       });
-      assert.equal(delRes.status, 200);
+      assert.equal(del.status, 200);
 
-      const afterRes = await env.SUBJECT.fetch(`https://subject.internal/__test/state?kind=${vendor}`);
-      const after = await afterRes.json() as { owner: string | null; hasKind: boolean };
+      const { data: after } = await fetchSubjectJson<{ owner: string | null; hasKind: boolean }>(
+        env,
+        `/__test/state?kind=${vendor}`,
+      );
       assert.equal(after.owner, null);
       assert.equal(after.hasKind, true);
     }
@@ -345,7 +428,7 @@ export const allBuiltinsLoadAndRollbackInWorkerd = {
 
 export const customAndCopilotStreamingAndDynamicRouteInWorkerd = {
   async test(_ctrl: unknown, env: RunnerEnv): Promise<void> {
-    await env.SUBJECT.fetch('https://subject.internal/__test/reset-all');
+    await fetchSubject(env, '/__test/reset-all');
     const archives = loadArchiveMap(env);
 
     // 1. Custom built-in plugin: upload + streaming SSE through sval async generator.
@@ -353,7 +436,7 @@ export const customAndCopilotStreamingAndDynamicRouteInWorkerd = {
     assert.equal(customReport.status, 'active');
 
     const apiKey = await createApiKey(env, 'workerd-stream-key');
-    const createCustomRes = await env.SUBJECT.fetch('https://subject.internal/api/upstreams', {
+    const createCustom = await fetchSubject(env, '/api/upstreams', {
       method: 'POST',
       headers: adminHeaders({ 'content-type': 'application/json' }),
       body: JSON.stringify({
@@ -377,9 +460,9 @@ export const customAndCopilotStreamingAndDynamicRouteInWorkerd = {
         ],
       }),
     });
-    assert.equal(createCustomRes.status, 201, await createCustomRes.text());
+    assert.equal(createCustom.status, 201, createCustom.text);
 
-    const customChatRes = await env.SUBJECT.fetch('https://subject.internal/v1/chat/completions', {
+    const customChat = await fetchSubject(env, '/v1/chat/completions', {
       method: 'POST',
       headers: {
         authorization: `Bearer ${apiKey}`,
@@ -391,17 +474,16 @@ export const customAndCopilotStreamingAndDynamicRouteInWorkerd = {
         messages: [{ role: 'user', content: 'hi' }],
       }),
     });
-    assert.equal(customChatRes.status, 200);
-    const customSse = await customChatRes.text();
-    assert.ok(customSse.includes('hello '), `unexpected custom SSE: ${customSse}`);
-    assert.ok(customSse.includes('from workerd sval'), `unexpected custom SSE: ${customSse}`);
-    assert.ok(customSse.includes('[DONE]'));
+    assert.equal(customChat.status, 200);
+    assert.ok(customChat.text.includes('hello '), `unexpected custom SSE: ${customChat.text}`);
+    assert.ok(customChat.text.includes('from workerd sval'), `unexpected custom SSE: ${customChat.text}`);
+    assert.ok(customChat.text.includes('[DONE]'));
 
     // 2. Copilot built-in plugin: dynamic OAuth route + tool-call streaming (checkWhitespaceOverflow in sval).
     const copilotReport = await uploadPlugin(env, archives.copilot!);
     assert.equal(copilotReport.status, 'active');
 
-    const deviceStartRes = await env.SUBJECT.fetch('https://subject.internal/api/upstreams/copilot/oauth/device-login/start', {
+    const deviceStart = await fetchSubject(env, '/api/upstreams/copilot/oauth/device-login/start', {
       method: 'POST',
       headers: adminHeaders({ 'content-type': 'application/json' }),
       body: JSON.stringify({
@@ -416,12 +498,11 @@ export const customAndCopilotStreamingAndDynamicRouteInWorkerd = {
         },
       }),
     });
-    const deviceStartText = await deviceStartRes.text();
-    assert.equal(deviceStartRes.status, 200, deviceStartText);
-    const deviceStart = JSON.parse(deviceStartText) as { user_code?: string };
-    assert.equal(deviceStart.user_code, 'WRKD-2026');
+    assert.equal(deviceStart.status, 200, deviceStart.text);
+    const deviceStartBody = JSON.parse(deviceStart.text) as { user_code?: string };
+    assert.equal(deviceStartBody.user_code, 'WRKD-2026');
 
-    const createCopilotRes = await env.SUBJECT.fetch('https://subject.internal/api/upstreams', {
+    const createCopilot = await fetchSubject(env, '/api/upstreams', {
       method: 'POST',
       headers: adminHeaders({ 'content-type': 'application/json' }),
       body: JSON.stringify({
@@ -438,19 +519,17 @@ export const customAndCopilotStreamingAndDynamicRouteInWorkerd = {
         state: null,
       }),
     });
-    const createCopilotText = await createCopilotRes.text();
-    assert.equal(createCopilotRes.status, 201, createCopilotText);
-    const createdCopilot = JSON.parse(createCopilotText) as { id: string };
-    await env.SUBJECT.fetch('https://subject.internal/__test/flush-background');
+    assert.equal(createCopilot.status, 201, createCopilot.text);
+    const createdCopilot = JSON.parse(createCopilot.text) as { id: string };
+    await fetchSubject(env, '/__test/flush-background');
 
-    const listModelsRes = await env.SUBJECT.fetch(
-      `https://subject.internal/api/upstreams/${createdCopilot.id}/list-models`,
-      { method: 'POST', headers: adminHeaders() },
-    );
-    const listModelsText = await listModelsRes.text();
-    assert.equal(listModelsRes.status, 200, listModelsText);
+    const listModels = await fetchSubject(env, `/api/upstreams/${createdCopilot.id}/list-models`, {
+      method: 'POST',
+      headers: adminHeaders(),
+    });
+    assert.equal(listModels.status, 200, listModels.text);
 
-    const copilotChatRes = await env.SUBJECT.fetch('https://subject.internal/v1/chat/completions', {
+    const copilotChat = await fetchSubject(env, '/v1/chat/completions', {
       method: 'POST',
       headers: {
         authorization: `Bearer ${apiKey}`,
@@ -462,96 +541,205 @@ export const customAndCopilotStreamingAndDynamicRouteInWorkerd = {
         messages: [{ role: 'user', content: 'run tool' }],
       }),
     });
-    assert.equal(copilotChatRes.status, 200);
-    const copilotSse = await copilotChatRes.text();
-    assert.ok(copilotSse.includes('from-workerd-copilot'), `unexpected copilot SSE: ${copilotSse}`);
-    assert.ok(copilotSse.includes('[DONE]'));
+    assert.equal(copilotChat.status, 200);
+    assert.ok(copilotChat.text.includes('from-workerd-copilot'), `unexpected copilot SSE: ${copilotChat.text}`);
+    assert.ok(copilotChat.text.includes('[DONE]'));
   },
 };
 
-export const thirdPartyPluginLazyColdStartAndLruInWorkerd = {
+export const lazyPostAuthFourPluginsNoStarvationInWorkerd = {
   async test(_ctrl: unknown, env: RunnerEnv): Promise<void> {
-    await env.SUBJECT.fetch('https://subject.internal/__test/reset-all');
+    await fetchSubject(env, '/__test/reset-all');
     const archives = loadArchiveMap(env);
 
-    const acmeReport = await uploadPlugin(env, archives.acme!);
-    assert.equal(acmeReport.status, 'active');
-    const customReport = await uploadPlugin(env, archives.custom!);
-    assert.equal(customReport.status, 'active');
-    const ollamaReport = await uploadPlugin(env, archives.ollama!);
-    assert.equal(ollamaReport.status, 'active');
+    // 1. `/api/health` and unauthenticated routes must do ZERO D1 plugin queries and load ZERO plugins.
+    await fetchSubject(env, '/__test/plugin-queries?reset=1&fail=1');
 
-    let state = await (await env.SUBJECT.fetch('https://subject.internal/__test/state?kind=acme')).json() as {
-      activePlugins: string[];
-      hasKind: boolean;
+    const health = await fetchSubject(env, '/api/health');
+    assert.equal(health.status, 200);
+    const unauthUpstreams = await fetchSubject(env, '/api/upstreams');
+    assert.equal(unauthUpstreams.status, 401);
+    const unauthChat = await fetchSubject(env, '/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'acme-chat', messages: [{ role: 'user', content: 'hi' }] }),
+    });
+    assert.equal(unauthChat.status, 401);
+
+    const { data: queryStats } = await fetchSubjectJson<{ pluginListCalls: number }>(
+      env,
+      '/__test/plugin-queries',
+    );
+    assert.equal(queryStats.pluginListCalls, 0);
+    let { data: state } = await fetchSubjectJson<{ activePlugins: string[] }>(env, '/__test/state');
+    assert.deepEqual(state.activePlugins, []);
+
+    await fetchSubject(env, '/__test/plugin-queries?fail=0');
+
+    // 2. Install & configure 4 third-party plugins while `maxActiveServerPlugins: 2`.
+    const fourKinds = ['acme', 'beta', 'gamma', 'delta'] as const;
+    for (const kind of fourKinds) {
+      const report = await uploadPlugin(env, archives[kind]!);
+      assert.equal(report.status, 'active');
+      assert.equal(report.serverStatus, 'standby');
+    }
+
+    // Installing in lazy mode must not activate plugins into the isolate.
+    ({ data: state } = await fetchSubjectJson<{ activePlugins: string[] }>(env, '/__test/state'));
+    assert.deepEqual(state.activePlugins, []);
+
+    const apiKey = await createApiKey(env, 'workerd-four-plugins-key');
+
+    for (let i = 0; i < fourKinds.length; i += 1) {
+      const kind = fourKinds[i]!;
+      const created = await fetchSubject(env, '/api/upstreams', {
+        method: 'POST',
+        headers: adminHeaders({ 'content-type': 'application/json' }),
+        body: JSON.stringify({
+          kind,
+          name: `Workerd ${kind}`,
+          hue: 45 + i * 60,
+          enabled: true,
+          proxy_fallback_list: [{ id: 'direct_fetch', enabled: true }],
+          config: { baseUrl: `https://${kind}.workerd.test/v1`, apiKey: `sk-${kind}` },
+          manual_models: [
+            {
+              upstreamModelId: `${kind}-chat`,
+              endpoints: { openaiChatCompletions: {} },
+            },
+          ],
+        }),
+      });
+      assert.equal(created.status, 201, `${kind} create failed: ${created.text}`);
+      ({ data: state } = await fetchSubjectJson<{ activePlugins: string[] }>(env, '/__test/state'));
+      assert.ok(state.activePlugins.length <= 2, `active plugins exceeded cap: ${JSON.stringify(state.activePlugins)}`);
+    }
+
+    // 3. Cold isolate: `GET /api/upstreams` serializes all 4 cleanly without marking any unavailable.
+    await fetchSubject(env, '/__test/simulate-cold-start');
+    ({ data: state } = await fetchSubjectJson<{ activePlugins: string[] }>(env, '/__test/state'));
+    assert.deepEqual(state.activePlugins, []);
+
+    const listedRes = await fetchSubjectJson<Array<{ kind: string; pluginUnavailable?: boolean; config: { apiKeySet?: boolean } }>>(
+      env,
+      '/api/upstreams',
+      { headers: adminHeaders() },
+    );
+    assert.equal(listedRes.status, 200);
+    assert.equal(listedRes.data.length, 4);
+    for (const item of listedRes.data) {
+      assert.equal(item.pluginUnavailable, undefined, `${item.kind} unexpectedly marked pluginUnavailable`);
+      assert.equal(item.config.apiKeySet, true, `${item.kind} did not use plugin redaction serializer`);
+    }
+    ({ data: state } = await fetchSubjectJson<{ activePlugins: string[] }>(env, '/__test/state'));
+    assert.ok(state.activePlugins.length <= 2);
+
+    // 4. Data-plane streaming across ALL 4 plugins (plus cycling back to `acme`) with zero starvation.
+    const assertStreamWorks = async (kind: string): Promise<void> => {
+      const chat = await fetchSubject(env, '/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${apiKey}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: `${kind}-chat`,
+          stream: true,
+          messages: [{ role: 'user', content: `hello ${kind}` }],
+        }),
+      });
+      assert.equal(chat.status, 200, `${kind} chat failed: ${chat.status} ${chat.text}`);
+      assert.ok(chat.text.includes('from workerd sval'), `${kind} unexpected SSE: ${chat.text}`);
+      assert.ok(chat.text.includes('[DONE]'), `${kind} missing [DONE]`);
+      const { data: s } = await fetchSubjectJson<{ activePlugins: string[] }>(env, '/__test/state');
+      assert.ok(s.activePlugins.length <= 2, `${kind} exceeded cap: ${JSON.stringify(s.activePlugins)}`);
     };
-    assert.deepEqual(state.activePlugins, [customReport.id, ollamaReport.id]);
-    assert.equal(state.hasKind, false);
 
-    await env.SUBJECT.fetch('https://subject.internal/__test/simulate-cold-start');
+    for (const kind of [...fourKinds, 'acme']) {
+      await assertStreamWorks(kind);
+    }
 
-    const healthRes = await env.SUBJECT.fetch('https://subject.internal/api/health');
-    assert.equal(healthRes.status, 200);
-    state = await (await env.SUBJECT.fetch('https://subject.internal/__test/state?kind=acme')).json() as typeof state;
-    assert.deepEqual(state.activePlugins, []);
+    // 5. `GET /api/export` + `POST /api/import` round-trip spanning all 4 plugins with zero self-eviction.
+    await fetchSubject(env, '/__test/simulate-cold-start');
+    const exportRes = await fetchSubjectJson<{
+      version: number;
+      data: {
+        upstreams: Array<{ kind: string; pluginUnavailable?: boolean; config: { apiKey?: string }; manual_models?: unknown[] }>;
+      };
+    }>(env, '/api/export', { headers: adminHeaders() });
+    assert.equal(exportRes.status, 200);
+    const exported = exportRes.data;
+    assert.equal(exported.data.upstreams.length, 4);
+    for (const item of exported.data.upstreams) {
+      assert.equal(item.pluginUnavailable, undefined);
+      assert.equal(item.config.apiKey, `sk-${item.kind}`);
+      assert.equal(item.manual_models?.length, 1);
+    }
 
-    const apiKey = await createApiKey(env, 'workerd-acme-key');
-    state = await (await env.SUBJECT.fetch('https://subject.internal/__test/state?kind=acme')).json() as typeof state;
-    assert.deepEqual(state.activePlugins, []);
-
-    const createAcmeRes = await env.SUBJECT.fetch('https://subject.internal/api/upstreams', {
+    await fetchSubject(env, '/__test/simulate-cold-start');
+    const importRes = await fetchSubject(env, '/api/import', {
       method: 'POST',
       headers: adminHeaders({ 'content-type': 'application/json' }),
-      body: JSON.stringify({
-        kind: 'acme',
-        name: 'Workerd Acme',
-        hue: 45,
-        enabled: true,
-        proxy_fallback_list: [{ id: 'direct_fetch', enabled: true }],
-        config: { baseUrl: 'https://acme.workerd.test/v1', apiKey: 'sk-acme' },
-        manual_models: [
-          {
-            upstreamModelId: 'acme-chat',
-            endpoints: { openaiChatCompletions: {} },
-          },
-        ],
-      }),
+      body: JSON.stringify({ version: exported.version, mode: 'replace', data: exported.data }),
     });
-    assert.equal(createAcmeRes.status, 201, await createAcmeRes.text());
-    state = await (await env.SUBJECT.fetch('https://subject.internal/__test/state?kind=acme')).json() as typeof state;
-    assert.deepEqual(state.activePlugins, [acmeReport.id]);
-    assert.equal(state.hasKind, true);
+    assert.equal(importRes.status, 200, `import failed: ${importRes.text}`);
+    const imported = JSON.parse(importRes.text) as { ok: boolean; imported: { upstreams: number } };
+    assert.equal(imported.ok, true);
+    assert.equal(imported.imported.upstreams, 4);
 
-    assert.equal(
-      (await env.SUBJECT.fetch('https://subject.internal/api/upstreams/blueprint?kind=custom', { headers: adminHeaders() })).status,
-      200,
-    );
-    assert.equal(
-      (await env.SUBJECT.fetch('https://subject.internal/api/upstreams/blueprint?kind=ollama', { headers: adminHeaders() })).status,
-      200,
-    );
-    state = await (await env.SUBJECT.fetch('https://subject.internal/__test/state?kind=acme')).json() as typeof state;
-    assert.deepEqual(state.activePlugins, [customReport.id, ollamaReport.id]);
-    assert.equal(state.hasKind, false);
+    // Every imported plugin upstream's manual model must be materialized and streamable immediately.
+    for (const kind of fourKinds) {
+      await assertStreamWorks(kind);
+    }
+  },
+};
 
-    const chatRes = await env.SUBJECT.fetch('https://subject.internal/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        authorization: `Bearer ${apiKey}`,
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: 'acme-chat',
-        stream: true,
-        messages: [{ role: 'user', content: 'hello acme' }],
-      }),
+export const coldIsolatePluginReportsNeverFabricateActiveInWorkerd = {
+  async test(_ctrl: unknown, env: RunnerEnv): Promise<void> {
+    await fetchSubject(env, '/__test/reset-all');
+    const archives = loadArchiveMap(env);
+
+    const healthyInstall = await uploadPlugin(env, archives.acme!);
+    assert.equal(healthyInstall.status, 'active');
+    assert.equal(healthyInstall.serverStatus, 'standby');
+
+    const crashInstall = await uploadPlugin(env, archives.crasher!);
+    assert.equal(crashInstall.serverStatus, 'failed', `expected failed crasher: ${JSON.stringify(crashInstall)}`);
+    assert.ok(
+      crashInstall.diagnostics.some(d => d.code === 'SETUP_THROW' && d.message.includes('boom from workerd sval setup')),
+      `missing SETUP_THROW diagnostic: ${JSON.stringify(crashInstall.diagnostics)}`,
+    );
+
+    // Cold isolate must report real persisted 'failed' + diagnostics and 'active' (never fabricating 'active').
+    await fetchSubject(env, '/__test/simulate-cold-start');
+    const coldList = await fetchSubjectJson<{ plugins: PluginRuntimeReport[] }>(env, '/api/plugins', {
+      headers: adminHeaders(),
     });
-    assert.equal(chatRes.status, 200, `acme chat failed: ${chatRes.status}`);
-    const acmeSse = await chatRes.text();
-    assert.ok(acmeSse.includes('from workerd sval'), `unexpected acme SSE: ${acmeSse}`);
+    assert.equal(coldList.status, 200);
+    const byId = new Map(coldList.data.plugins.map(p => [p.id, p]));
+    assert.equal(byId.get(healthyInstall.id)?.serverStatus, 'active');
+    assert.equal(byId.get(crashInstall.id)?.serverStatus, 'failed');
+    assert.ok(
+      byId.get(crashInstall.id)?.diagnostics.some(d => d.code === 'SETUP_THROW' && d.message.includes('boom from workerd sval setup')),
+    );
 
-    state = await (await env.SUBJECT.fetch('https://subject.internal/__test/state?kind=acme')).json() as typeof state;
-    assert.deepEqual(state.activePlugins, [ollamaReport.id, acmeReport.id]);
-    assert.equal(state.hasKind, true);
+    const coldWebRuntime = await fetchSubjectJson<PluginWebRuntimeResponse>(env, '/api/plugins/web-runtime', {
+      headers: adminHeaders(),
+    });
+    assert.equal(coldWebRuntime.status, 200);
+    const webById = new Map(coldWebRuntime.data.plugins.map(p => [p.id, p]));
+    assert.equal(webById.get(healthyInstall.id)?.serverStatus, 'active');
+    assert.equal(webById.get(crashInstall.id)?.serverStatus, 'failed');
+
+    // Host compat fingerprint change must surface 'standby' on cold isolate while keeping matching 'failed'.
+    await fetchSubject(env, `/__test/stale-fingerprint?id=${encodeURIComponent(healthyInstall.id)}`);
+    await fetchSubject(env, '/__test/simulate-cold-start');
+    const afterUpgrade = await fetchSubjectJson<{ plugins: PluginRuntimeReport[] }>(env, '/api/plugins', {
+      headers: adminHeaders(),
+    });
+    assert.equal(afterUpgrade.status, 200);
+    const upgradedById = new Map(afterUpgrade.data.plugins.map(p => [p.id, p]));
+    assert.equal(upgradedById.get(healthyInstall.id)?.serverStatus, 'standby');
+    assert.equal(upgradedById.get(crashInstall.id)?.serverStatus, 'failed');
   },
 };

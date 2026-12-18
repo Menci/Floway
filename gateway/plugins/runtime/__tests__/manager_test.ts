@@ -157,6 +157,8 @@ describe('PluginManager', () => {
     initPluginServerLoader(createInMemoryLoader({
       'acme-plugin': ctx => ctx.registerUpstream(makeRegistration('acme')),
       'beta-plugin': ctx => ctx.registerUpstream(makeRegistration('beta')),
+      'gamma-plugin': ctx => ctx.registerUpstream(makeRegistration('gamma')),
+      'delta-plugin': ctx => ctx.registerUpstream(makeRegistration('delta')),
       'healthy-plugin': ctx => ctx.registerUpstream(makeRegistration('healthy')),
       'dl-plugin': ctx => ctx.registerUpstream(makeRegistration('acme')),
     }, evictSpy));
@@ -512,42 +514,125 @@ describe('PluginManager', () => {
     expect(upstreamRegistry.has('dormant')).toBe(false);
   });
 
-  test('withPluginLease protects leased plugins from maxActiveServerPlugins LRU eviction', async () => {
+  test('withPluginLease fast-paths eager mode, protects concurrent in-flight leases across 4 plugins with maxActiveServerPlugins: 2, and evicts idle excess on release', async () => {
+    // 1. Eager mode fast-path performs zero DB queries and never calls resolveBindings.
+    const listPluginsSpy = vi.spyOn(repo.plugins, 'list');
+    const resolveBindingsSpy = vi.fn(() => ({ repo, fileStore }));
+    const eagerResult = await manager.withPluginLease({ upstreams: ['acme'] }, resolveBindingsSpy, async () => 'eager-ok');
+    expect(eagerResult).toBe('eager-ok');
+    expect(listPluginsSpy).not.toHaveBeenCalled();
+    expect(resolveBindingsSpy).not.toHaveBeenCalled();
+    listPluginsSpy.mockRestore();
+
+    // 2. Lazy mode with maxActiveServerPlugins: 2.
+    const lazyOnUpstreamsChanged = vi.fn<() => void>();
     const cappedManager = new PluginManager(
-      [new UpstreamPluginDriver(cpRegistry)],
-      { activationMode: 'lazy', maxActiveServerPlugins: 1 },
+      [new UpstreamPluginDriver(cpRegistry, { onUpstreamsChanged: lazyOnUpstreamsChanged })],
+      { activationMode: 'lazy', maxActiveServerPlugins: 2 },
     );
 
-    const acmeBytes = packArchive(makeManifest({
-      id: 'acme-plugin',
-      contributions: { upstreams: [{ kind: 'acme', displayName: 'Acme' }] },
-    }));
-    const betaBytes = packArchive(makeManifest({
-      id: 'beta-plugin',
-      contributions: { upstreams: [{ kind: 'beta', displayName: 'Beta' }] },
-    }));
+    const pluginKinds = [
+      { id: 'acme-plugin', kind: 'acme', displayName: 'Acme' },
+      { id: 'beta-plugin', kind: 'beta', displayName: 'Beta' },
+      { id: 'gamma-plugin', kind: 'gamma', displayName: 'Gamma' },
+      { id: 'delta-plugin', kind: 'delta', displayName: 'Delta' },
+    ] as const;
 
-    const { report: acmeInstall } = await cappedManager.installOrUpdate(acmeBytes, repo, fileStore);
-    const { report: betaInstall } = await cappedManager.installOrUpdate(betaBytes, repo, fileStore);
-    expect(acmeInstall.serverStatus).toBe('standby');
-    expect(betaInstall.serverStatus).toBe('standby');
+    for (const item of pluginKinds) {
+      const bytes = packArchive(makeManifest({
+        id: item.id,
+        contributions: { upstreams: [{ kind: item.kind, displayName: item.displayName }] },
+      }));
+      const { report } = await cappedManager.installOrUpdate(bytes, repo, fileStore);
+      expect(report.serverStatus).toBe('standby');
+      expect(upstreamRegistry.has(item.kind)).toBe(false);
+    }
+
+    // Re-enabling in lazy mode persists server evaluation without activating overlay.
+    await cappedManager.setEnabled('acme-plugin', false, repo, fileStore);
+    const reenabled = await cappedManager.setEnabled('acme-plugin', true, repo, fileStore);
+    expect(reenabled.serverStatus).toBe('standby');
     expect(upstreamRegistry.has('acme')).toBe(false);
-    expect(upstreamRegistry.has('beta')).toBe(false);
+    expect((await repo.plugins.getById('acme-plugin'))?.serverStatus).toBe('active');
 
-    // While acme holds an active lease, leasing beta must NOT evict acme.
-    await cappedManager.withPluginLease({ upstreams: ['acme'] }, () => ({ repo, fileStore }), async () => {
+    // Hold concurrent leases on acme while requesting beta, gamma, delta:
+    // acme must NEVER be evicted while its lease is active, and once leases
+    // release, idle excess plugins are evicted immediately down to maxActiveServerPlugins (2).
+    let releaseAcme!: () => void;
+    const acmeBarrier = new Promise<void>(resolve => { releaseAcme = resolve; });
+    let acmeAcquired!: () => void;
+    const acmeReady = new Promise<void>(resolve => { acmeAcquired = resolve; });
+
+    const acmeTask = cappedManager.withPluginLease({ upstreams: ['acme'] }, () => ({ repo, fileStore }), async () => {
       expect(upstreamRegistry.has('acme')).toBe(true);
-      await cappedManager.withPluginLease({ upstreams: ['beta'] }, () => ({ repo, fileStore }), async () => {
-        expect(upstreamRegistry.has('acme')).toBe(true);
-        expect(upstreamRegistry.has('beta')).toBe(true);
-      });
+      acmeAcquired();
+      await acmeBarrier;
+      expect(upstreamRegistry.has('acme')).toBe(true);
+      return 'acme-done';
     });
 
-    // After acme lease is released, activating beta again evicts unleased acme.
-    await cappedManager.withPluginLease({ upstreams: ['beta'] }, () => ({ repo, fileStore }), async () => {
+    await acmeReady;
+
+    // Sequentially lease beta, gamma, delta while acme remains leased.
+    for (const kind of ['beta', 'gamma', 'delta'] as const) {
+      await cappedManager.withPluginLease({ upstreams: [kind] }, () => ({ repo, fileStore }), async () => {
+        expect(upstreamRegistry.has('acme')).toBe(true);
+        expect(upstreamRegistry.has(kind)).toBe(true);
+      });
+      // After each non-acme lease releases, active plugins never exceed maxActiveServerPlugins (2)
+      // and acme stays protected.
+      expect(cappedManager.getActiveServerPluginIdsForTesting().length).toBeLessThanOrEqual(2);
+      expect(upstreamRegistry.has('acme')).toBe(true);
+    }
+
+    // Now hold BOTH acme and beta while activating gamma (temporarily 3 active > max 2).
+    let releaseBeta!: () => void;
+    const betaBarrier = new Promise<void>(resolve => { releaseBeta = resolve; });
+    let betaAcquired!: () => void;
+    const betaReady = new Promise<void>(resolve => { betaAcquired = resolve; });
+
+    const betaTask = cappedManager.withPluginLease({ upstreams: ['beta'] }, () => ({ repo, fileStore }), async () => {
+      betaAcquired();
+      await betaBarrier;
       expect(upstreamRegistry.has('beta')).toBe(true);
-      expect(upstreamRegistry.has('acme')).toBe(false);
+      return 'beta-done';
     });
+    await betaReady;
+
+    let releaseGamma!: () => void;
+    const gammaBarrier = new Promise<void>(resolve => { releaseGamma = resolve; });
+    let gammaAcquired!: () => void;
+    const gammaReady = new Promise<void>(resolve => { gammaAcquired = resolve; });
+
+    const gammaTask = cappedManager.withPluginLease({ upstreams: ['gamma'] }, () => ({ repo, fileStore }), async () => {
+      gammaAcquired();
+      await gammaBarrier;
+      expect(upstreamRegistry.has('gamma')).toBe(true);
+      return 'gamma-done';
+    });
+    await gammaReady;
+
+    expect(cappedManager.getActiveServerPluginIdsForTesting().toSorted()).toEqual([
+      'acme-plugin',
+      'beta-plugin',
+      'gamma-plugin',
+    ]);
+
+    const commitsBeforeRelease = lazyOnUpstreamsChanged.mock.calls.length;
+    releaseAcme();
+    await expect(acmeTask).resolves.toBe('acme-done');
+    // Releasing acme drops its lease to 0 while size (3) > max (2), evicting acme immediately.
+    expect(cappedManager.getActiveServerPluginIdsForTesting().toSorted()).toEqual([
+      'beta-plugin',
+      'gamma-plugin',
+    ]);
+    expect(upstreamRegistry.has('acme')).toBe(false);
+    expect(lazyOnUpstreamsChanged.mock.calls.length).toBeGreaterThan(commitsBeforeRelease);
+
+    releaseBeta();
+    releaseGamma();
+    await expect(betaTask).resolves.toBe('beta-done');
+    await expect(gammaTask).resolves.toBe('gamma-done');
 
     cappedManager.resetForTesting();
   });

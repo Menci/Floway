@@ -4,11 +4,13 @@ import {
   mountDataPlane,
   rebuildCompiledDataPlane,
   validateUpstreamPipelineForDataPlane,
+  type DataPlaneWithUpstreamKind,
 } from '@floway-dev/gateway-data-plane';
 import {
   initPluginManager,
   PluginManager,
   UpstreamPluginDriver,
+  type PluginManagerOptions,
 } from '@floway-dev/gateway-plugins';
 import { controlPlaneAuthMiddleware } from '@floway-dev/gateway-runtime';
 import {
@@ -27,10 +29,14 @@ const createBuiltinControlPlaneApp = (
 
 export type ControlPlaneAppType = ReturnType<typeof createBuiltinControlPlaneApp>;
 
+export interface CreateAppOptions {
+  readonly pluginManagerOptions?: PluginManagerOptions;
+}
+
 // The data plane is mounted imperatively after the control-plane chain because
 // the dashboard reaches /v1/chat/completions etc. by plain fetch rather than
 // through the Hono RPC client.
-export const createApp = () => {
+export const createApp = (options?: CreateAppOptions) => {
   const registry = createUpstreamControlPlaneRegistry(BUILTIN_UPSTREAM_REGISTRATIONS);
   const pluginManager = new PluginManager([
     new UpstreamPluginDriver(registry, {
@@ -39,10 +45,14 @@ export const createApp = () => {
       },
       validateGatewayPipeline: validateUpstreamPipelineForDataPlane,
     }),
-  ]);
+  ], options?.pluginManagerOptions);
   initPluginManager(pluginManager);
   const honoApp = createBuiltinControlPlaneApp(registry, pluginManager);
-  mountDataPlane(honoApp);
+  const withUpstreamKind: DataPlaneWithUpstreamKind | undefined =
+    options?.pluginManagerOptions?.activationMode === 'lazy'
+      ? (kind, bindings, fn) => pluginManager.withPluginLease({ upstreams: [kind] }, () => bindings, fn)
+      : undefined;
+  mountDataPlane(honoApp, withUpstreamKind === undefined ? undefined : { withUpstreamKind });
   // Require credentials before reporting 404 on unmatched paths so
   // unauthenticated probes cannot enumerate routes.
   honoApp.all('*', controlPlaneAuthMiddleware, c => c.notFound());

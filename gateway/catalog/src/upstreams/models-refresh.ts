@@ -13,6 +13,7 @@ import {
   upstreamRegistry,
   upstreamRequiresNetworkForModels,
   UpstreamModelsUnavailableError,
+  type UpstreamKind,
   type UpstreamModel,
   type UpstreamModelConfig,
   type UpstreamRecord,
@@ -20,27 +21,65 @@ import {
 
 export { upstreamRequiresNetworkForModels };
 
+export type WithUpstreamKind = <T>(kind: string, fn: () => Promise<T>) => Promise<T>;
+
 const MODELS_REFRESH_BACKOFF_DELAYS_MS = [60_000, 5 * 60_000, 30 * 60_000, 2 * 60 * 60_000] as const;
 
 const modelsRefreshRetryAt = (error: { at: number; failureCount: number }): number =>
   error.at + MODELS_REFRESH_BACKOFF_DELAYS_MS[Math.min(error.failureCount - 1, MODELS_REFRESH_BACKOFF_DELAYS_MS.length - 1)];
 
-interface DueModelsRefreshCandidate {
+export interface DueModelsRefreshCandidate {
   readonly id: string;
+  readonly kind: UpstreamKind;
   readonly version: number;
 }
+
+const isRowDueForModelsRefresh = (
+  row: Awaited<ReturnType<Repo['upstreams']['listEnabledModelsCacheRows']>>[number],
+  nowMs: number,
+): boolean => {
+  if (upstreamRegistry.find(row.kind) === undefined) return false;
+  if (row.modelsCache.lastError !== null && modelsRefreshRetryAt(row.modelsCache.lastError) > nowMs) return false;
+  return isModelsCacheDue(row.modelsCache, nowMs, upstreamRequiresNetworkForModels(row));
+};
+
+const groupRowsByKind = <T extends { readonly kind: UpstreamKind }>(
+  rows: readonly T[],
+): Map<UpstreamKind, T[]> => {
+  const byKind = new Map<UpstreamKind, T[]>();
+  for (const row of rows) {
+    let bucket = byKind.get(row.kind);
+    if (bucket === undefined) {
+      bucket = [];
+      byKind.set(row.kind, bucket);
+    }
+    bucket.push(row);
+  }
+  return byKind;
+};
 
 export const listDueModelsRefresh = async (
   repo: Pick<Repo, 'upstreams'>,
   nowMs = Date.now(),
+  withUpstreamKind?: WithUpstreamKind,
 ): Promise<DueModelsRefreshCandidate[]> => {
   const rows = await repo.upstreams.listEnabledModelsCacheRows();
   const due: DueModelsRefreshCandidate[] = [];
-  for (const row of rows) {
-    if (upstreamRegistry.find(row.kind) === undefined) continue;
-    if (row.modelsCache.lastError !== null && modelsRefreshRetryAt(row.modelsCache.lastError) > nowMs) continue;
-    if (!isModelsCacheDue(row.modelsCache, nowMs, upstreamRequiresNetworkForModels(row))) continue;
-    due.push({ id: row.id, version: row.version });
+  if (withUpstreamKind === undefined) {
+    for (const row of rows) {
+      if (!isRowDueForModelsRefresh(row, nowMs)) continue;
+      due.push({ id: row.id, kind: row.kind, version: row.version });
+    }
+    return due;
+  }
+
+  for (const [kind, kindRows] of groupRowsByKind(rows)) {
+    await withUpstreamKind(kind, async () => {
+      for (const row of kindRows) {
+        if (!isRowDueForModelsRefresh(row, nowMs)) continue;
+        due.push({ id: row.id, kind: row.kind, version: row.version });
+      }
+    });
   }
   return due;
 };
@@ -254,14 +293,45 @@ export const refreshModelsExplicit = (
 ): Promise<ModelsRefreshResult> =>
   runSavedRefresh({ ...target, mode: 'explicit', runtimeLocation });
 
+export const refreshAllUpstreamModels = async (
+  runtimeLocation: string | null,
+  withUpstreamKind?: WithUpstreamKind,
+  nowMs = Date.now(),
+): Promise<void> => {
+  const repo = getRepo();
+  const runOne = async (upstreamId: string, version: number): Promise<void> => {
+    try {
+      await refreshModels({ upstreamId, version }, runtimeLocation);
+    } catch (error) {
+      console.error(`[models-refresh] scheduled refresh failed for ${upstreamId}`, error);
+    }
+  };
+
+  if (withUpstreamKind === undefined) {
+    const candidates = await listDueModelsRefresh(repo, nowMs);
+    await Promise.all(candidates.map(candidate => runOne(candidate.id, candidate.version)));
+    return;
+  }
+
+  const rows = await repo.upstreams.listEnabledModelsCacheRows();
+  for (const [kind, kindRows] of groupRowsByKind(rows)) {
+    await withUpstreamKind(kind, async () => {
+      const due = kindRows.filter(row => isRowDueForModelsRefresh(row, nowMs));
+      await Promise.all(due.map(row => runOne(row.id, row.version)));
+    });
+  }
+};
+
 export const scheduleUpstreamModelsRefresh = (
   record: Pick<StoredUpstreamRecord, 'id' | 'kind' | 'enabled' | 'version' | 'config'>,
   runtimeLocation: string | null,
   scheduler: BackgroundScheduler,
+  withUpstreamKind?: WithUpstreamKind,
 ): void => {
   if (!record.enabled || upstreamRegistry.find(record.kind) === undefined || !upstreamRequiresNetworkForModels(record)) return;
+  const run = () => refreshModels({ upstreamId: record.id, version: record.version }, runtimeLocation);
   scheduler(
-    refreshModels({ upstreamId: record.id, version: record.version }, runtimeLocation)
+    (withUpstreamKind === undefined ? run() : withUpstreamKind(record.kind, run))
       .catch(error => console.error(`[models-refresh] background refresh failed for ${record.id}`, error)),
   );
 };

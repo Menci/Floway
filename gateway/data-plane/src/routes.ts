@@ -4,7 +4,7 @@ import { createDataPlaneAuthMiddleware, servePipelineHttp } from './hosts/http.t
 import { servePipelineWebSocket } from './hosts/websocket.ts';
 import { serveGeminiModelInfo } from './models/gemini.ts';
 import { isGeminiClient, serveModels } from './models/http.ts';
-import type { HostErrorRenderer } from './pipelines/common/index.ts';
+import type { DataPlaneWithUpstreamKind, HostErrorRenderer } from './pipelines/common/index.ts';
 import { renderGeminiHostError } from './pipelines/common/lib/gemini-errors.ts';
 import { renderOpenAIHostError } from './pipelines/common/lib/openai-errors.ts';
 import { getCompiledDataPlane, type CompiledDataPlane } from './pipelines/compiled.ts';
@@ -15,7 +15,17 @@ const geminiGenerateContentHostError = renderGeminiHostError(() => 500);
 
 type CompiledHttpRouteKey = keyof CompiledDataPlane['httpRoutes'];
 
-export const mountDataPlane = (app: Hono<{ Variables: AuthVars }>) => {
+export type { DataPlaneWithUpstreamKind };
+
+export interface MountDataPlaneOptions {
+  readonly withUpstreamKind?: DataPlaneWithUpstreamKind;
+}
+
+export const mountDataPlane = (
+  app: Hono<{ Variables: AuthVars }>,
+  options?: MountDataPlaneOptions,
+) => {
+  const withUpstreamKind = options?.withUpstreamKind;
   // Eagerly compile at mount time so invalid pipeline graphs surface on startup,
   // while handlers read `getCompiledDataPlane()` dynamically so atomic
   // `rebuildCompiledDataPlane()` swaps take effect on mounted routes.
@@ -35,7 +45,13 @@ export const mountDataPlane = (app: Hono<{ Variables: AuthVars }>) => {
     routeKey: CompiledHttpRouteKey,
   ) => {
     const resolveRenderHostError = () => getCompiledDataPlane().httpRoutes[routeKey].renderHostError;
-    mountRoute(route, resolveRenderHostError, c => servePipelineHttp(c, getCompiledDataPlane().httpRoutes[routeKey]));
+    mountRoute(route, resolveRenderHostError, c => {
+      const compiledRoute = getCompiledDataPlane().httpRoutes[routeKey];
+      return servePipelineHttp(
+        c,
+        withUpstreamKind === undefined ? compiledRoute : { ...compiledRoute, withUpstreamKind },
+      );
+    });
   };
 
   const openaiHostError = () => renderOpenAIHostError;
@@ -44,6 +60,7 @@ export const mountDataPlane = (app: Hono<{ Variables: AuthVars }>) => {
 
   const openaiResponsesWebSocketHandler = (c: AuthedContext) => servePipelineWebSocket(c, {
     entry: getCompiledDataPlane().openaiResponsesWebSocket,
+    ...(withUpstreamKind !== undefined ? { withUpstreamKind } : {}),
   });
 
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.alphaSearch, 'alphaSearch');

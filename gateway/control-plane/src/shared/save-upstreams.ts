@@ -1,6 +1,12 @@
 import { HTTPException } from 'hono/http-exception';
 
-import { isModelsCacheDue, MODEL_CATALOG_REVISION, scheduleUpstreamModelsRefresh, upstreamRequiresNetworkForModels } from '@floway-dev/gateway-catalog';
+import {
+  isModelsCacheDue,
+  MODEL_CATALOG_REVISION,
+  scheduleUpstreamModelsRefresh,
+  upstreamRequiresNetworkForModels,
+  type WithUpstreamKind,
+} from '@floway-dev/gateway-catalog';
 import type { StoredUpstreamRecord, UpstreamModelEntry, UpstreamModelsWritePayload } from '@floway-dev/gateway-repo';
 import { getRepo, serializeStoredConfig, serializeStoredState } from '@floway-dev/gateway-repo';
 import { resolveEffectiveOptions, upstreamRegistry, type UpstreamKind, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
@@ -180,6 +186,7 @@ const insertUpstream = async (
   next: UpstreamRecord,
   manualModels: readonly UpstreamModelConfig[] | undefined,
   refreshContext: SaveRefreshContext,
+  withUpstreamKind?: WithUpstreamKind,
 ): Promise<StoredUpstreamRecord> => {
   const upstreams = getRepo().upstreams;
   const plan = planInsertModelsWrite(next, manualModels);
@@ -191,14 +198,17 @@ const insertUpstream = async (
   const saved = mode === 'end' ? await upstreams.insertAtEnd(input) : await upstreams.insert(input);
   if (saved === null) throw new HTTPException(409, { message: `Upstream ${next.id} changed concurrently` });
   if (plan.needsBackgroundRefresh) {
-    scheduleUpstreamModelsRefresh(saved, refreshContext.runtimeLocation, refreshContext.scheduler);
+    scheduleUpstreamModelsRefresh(saved, refreshContext.runtimeLocation, refreshContext.scheduler, withUpstreamKind);
   }
   return saved;
 };
 
-export const saveUpstream = async ({ previous, next, manualModels, refreshContext }: UpstreamChange): Promise<StoredUpstreamRecord> => {
+export const saveUpstream = async (
+  { previous, next, manualModels, refreshContext }: UpstreamChange,
+  withUpstreamKind?: WithUpstreamKind,
+): Promise<StoredUpstreamRecord> => {
   if (previous === null) {
-    return await insertUpstream('explicit', next, manualModels, refreshContext);
+    return await insertUpstream('explicit', next, manualModels, refreshContext, withUpstreamKind);
   }
 
   const plan = await planReplaceModelsWrite(previous, next, manualModels);
@@ -214,17 +224,24 @@ export const saveUpstream = async ({ previous, next, manualModels, refreshContex
   });
   if (saved === null) throw new HTTPException(409, { message: `Upstream ${next.id} changed concurrently` });
   if (plan.needsBackgroundRefresh) {
-    scheduleUpstreamModelsRefresh(saved, refreshContext.runtimeLocation, refreshContext.scheduler);
+    scheduleUpstreamModelsRefresh(saved, refreshContext.runtimeLocation, refreshContext.scheduler, withUpstreamKind);
   }
   return saved;
 };
 
 export const appendUpstream = async (
   next: UpstreamRecord,
-  options: { readonly manualModels?: readonly UpstreamModelConfig[]; readonly refreshContext: SaveRefreshContext },
+  options: {
+    readonly manualModels?: readonly UpstreamModelConfig[];
+    readonly refreshContext: SaveRefreshContext;
+    readonly withUpstreamKind?: WithUpstreamKind;
+  },
 ): Promise<StoredUpstreamRecord> =>
-  await insertUpstream('end', next, options.manualModels, options.refreshContext);
+  await insertUpstream('end', next, options.manualModels, options.refreshContext, options.withUpstreamKind);
 
-export const saveUpstreams = async (changes: readonly UpstreamChange[]): Promise<void> => {
-  for (const change of changes) await saveUpstream(change);
+export const saveUpstreams = async (
+  changes: readonly UpstreamChange[],
+  withUpstreamKind?: WithUpstreamKind,
+): Promise<void> => {
+  for (const change of changes) await saveUpstream(change, withUpstreamKind);
 };

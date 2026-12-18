@@ -205,7 +205,8 @@ export const buildReport = (
 ): PluginRuntimeReport => {
   const diagnostics = fields.diagnostics ?? [];
   const hasPartialErrors = fields.hasPartialErrors
-    ?? (fields.serverStatus === 'active' && diagnostics.some(item => item.side === 'server' && item.severity === 'error'));
+    ?? ((fields.serverStatus === 'active' || fields.serverStatus === 'standby')
+      && diagnostics.some(item => item.side === 'server' && item.severity === 'error'));
   return {
     id: meta.id,
     name: meta.name,

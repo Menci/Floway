@@ -63,6 +63,12 @@ export interface GatewayAuth {
   readonly clientSettings: ResolvedClientSettings;
 }
 
+export type DataPlaneWithUpstreamKind = <T>(
+  kind: string,
+  bindings: Pick<GatewayRuntimeBindings, 'repo' | 'fileStore'>,
+  fn: () => Promise<T>,
+) => Promise<T>;
+
 export interface GatewayServices extends UpstreamServices {
   readonly auth: GatewayAuth;
   readonly startedAt: number;
@@ -73,6 +79,7 @@ export interface GatewayServices extends UpstreamServices {
   readonly dump: DumpAccumulator | null;
   readonly externalResourceFetcher: ExternalResourceFetcher;
   readonly localWebSearch: LocalWebSearchService;
+  readonly withUpstreamKind?: <T>(kind: string, fn: () => Promise<T>) => Promise<T>;
   readonly subRequestServices: () => GatewayServices;
 }
 
@@ -104,6 +111,7 @@ export const createGatewayServices = (options: {
   readonly sharedProxyCatalog?: SharedProxyCatalog;
   readonly externalResourceFetcher?: ExternalResourceFetcher;
   readonly localWebSearch?: LocalWebSearchService;
+  readonly withUpstreamKind?: <T>(kind: string, fn: () => Promise<T>) => Promise<T>;
 }): GatewayServices => {
   const { auth, startedAt, runtimeLocation, bindings, dump } = options;
   const runtimeRepo = createUpstreamRuntimeRepo(bindings.repo);
@@ -137,6 +145,7 @@ export const createGatewayServices = (options: {
       sharedProxyCatalog: fetcherFactory.sharedProxyCatalog,
       externalResourceFetcher,
       localWebSearch,
+      ...(options.withUpstreamKind !== undefined ? { withUpstreamKind: options.withUpstreamKind } : {}),
     });
 
   return {
@@ -156,6 +165,7 @@ export const createGatewayServices = (options: {
     dump,
     externalResourceFetcher,
     localWebSearch,
+    ...(options.withUpstreamKind !== undefined ? { withUpstreamKind: options.withUpstreamKind } : {}),
     subRequestServices,
   };
 };

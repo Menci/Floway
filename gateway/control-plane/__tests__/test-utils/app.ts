@@ -22,7 +22,7 @@ export * from '@floway-dev/gateway-runtime/testing';
 const TEST_UPSTREAM_REGISTRATIONS = createMockControlPlaneRegistrations();
 
 export const testUpstreamRegistry = createUpstreamControlPlaneRegistry(TEST_UPSTREAM_REGISTRATIONS);
-const testPluginManager = new PluginManager([new UpstreamPluginDriver(testUpstreamRegistry)]);
+export const testPluginManager = new PluginManager([new UpstreamPluginDriver(testUpstreamRegistry)]);
 initPluginManager(testPluginManager);
 
 export const installTestUpstreamRegistrations = () =>

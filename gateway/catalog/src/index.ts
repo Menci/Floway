@@ -22,10 +22,13 @@ export {
   isModelsRefreshConfigurationError,
   listDueModelsRefresh,
   modelsRefreshErrorMessage,
+  refreshAllUpstreamModels,
   refreshModels,
   refreshModelsExplicit,
   scheduleUpstreamModelsRefresh,
   upstreamRequiresNetworkForModels,
+  type DueModelsRefreshCandidate,
+  type WithUpstreamKind,
 } from './upstreams/models-refresh.ts';
 export {
   enumerateModelCandidates,
