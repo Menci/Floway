@@ -25,11 +25,11 @@ export default (__flowayImport) => {
 };
 ```
 
-- **Server entry (`src/server/index.ts`)**: `export const setup = (ctx: PluginContext<AnyUpstreamControlPlaneRegistration>): void => { ctx.registerUpstream(controlPlaneRegistration); };`.
-- **Web entry (`src/web/index.tsx`)**: `export const setup = (ctx: PluginContext<AnyUpstreamWebRegistration>): void => { ctx.registerUpstream(webRegistration); };`.
-- **Web Standard APIs only**: plugins must never import `node:*` or `cloudflare:*` builtins. Use `fetch`, `crypto`, `URL`, `TextEncoder`, `ReadableStream`, and whitelisted host modules.
-- **Private third-party dependencies** (such as `uuid`, `oauth4webapi`, `@noble/hashes`, or `@fluentui/react-icons`) are bundled directly into the plugin side chunk using runtime-agnostic ESM conditions (`worker`, `browser`, `module`, `import`, `default`).
-- **Non-whitelisted `@floway-dev/*` imports** are rejected at build time.
+- **Server entry (`src/server/index.ts`)**: `export const setup = (ctx: UpstreamPluginContext<AnyUpstreamControlPlaneRegistration>): void => { ctx.registerUpstream(controlPlaneRegistration); };`.
+- **Web entry (`src/web/index.tsx`)**: `export const setup = (ctx: UpstreamPluginContext<AnyUpstreamWebRegistration>): void => { ctx.registerUpstream(webRegistration); };`.
+- **Web Standard APIs only**: plugins must never import `node:*`, `cloudflare:*`, `bun:*`, `deno:*`, or `workerd:*` builtins. Use `fetch`, `crypto`, `URL`, `TextEncoder`, `ReadableStream`, and whitelisted host modules.
+- **Private third-party dependencies** (such as `uuid`, `oauth4webapi`, `@noble/hashes`, or `@fluentui/react-icons`) are bundled directly into the plugin side chunk using runtime-agnostic ESM conditions (`workerd`/`worker`/`browser` on server; `browser` on web).
+- **Non-whitelisted host packages and subpaths** (`@floway-dev/*`, `react/*`, `react-dom/*`, `hono/*`, `zod/*`, `react-hook-form/*`, `@fluentui/react-components`, `react-router`, `i18next`) are rejected at build time.
 
 ## Whitelisted Host Modules
 
@@ -83,7 +83,7 @@ export default (__flowayImport) => {
 
 ## Web Styling, Icons, and Locales
 
-- **CSS (`web/style.css`)**: generated automatically by UnoCSS (`presetWind3` + Floway's `@floway-dev/web-winui/unocss-config`) scanning only the plugin's own `.ts`/`.tsx` sources with `preflights: false` so host styles are never reset.
+- **CSS (`web/style.css`)**: generated automatically by UnoCSS (`presetWind3` + Floway's `@floway-dev/web-winui/unocss-config`) scanning only the plugin's own `.ts`/`.tsx`/`.js`/`.jsx` sources with `preflights: false` so host styles are never reset. Omitted from the archive when empty.
   - Use Floway's Fluent components through `@floway-dev/web-winui` (`fluentComponents`) and `@floway-dev/web-ui`.
   - The `font-mono` class is provided by `@floway-dev/web-winui`'s monospace stylesheet; UnoCSS skips emitting `.font-mono` rules so host typography stays consistent.
 - **SVG icons**: `.svg` and `.svg?no-inline` imports in plugin web code are automatically inlined as `data:image/svg+xml;base64,...` data URIs, or you may provide `{ kind: 'component', Component }`.
@@ -121,7 +121,7 @@ export default defineFlowayPlugin({
 
 ```bash
 # Scaffold a new plugin workspace
-floway-plugin init ./my-upstream-plugin [--id acme.my-upstream] [--name "Acme Upstream"] [--version 0.1.0] [--kind acme-ai] [--display-name "Acme AI"] [--force]
+floway-plugin init ./my-upstream-plugin [--id acme.my-upstream] [--name "Acme Upstream"] [--version 0.1.0] [--kind acme-ai] [--display-name "Acme AI"] [--url http://127.0.0.1:8788] [--sdk-tarball <path|spec>] [--force]
 
 # Build .flwplg archive from floway.plugin.ts
 floway-plugin build [--config ./floway.plugin.ts] [--out ./dist]
@@ -129,8 +129,8 @@ floway-plugin build [--config ./floway.plugin.ts] [--out ./dist]
 # Build one or all Floway built-in upstreams as .flwplg archives (inside the Floway repo)
 floway-plugin build --builtin <vendor|all> [--out ./dist/plugins]
 
-# Validate a .flwplg archive offline against the host ABI table
-floway-plugin check ./dist/acme.my-upstream-0.1.0.flwplg
+# Validate a .flwplg archive offline against the host ABI table (auto-discovers ./dist/*.flwplg when omitted)
+floway-plugin check [./dist/acme.my-upstream-0.1.0.flwplg]
 
 # Regenerate or verify gateway/plugins/shared/src/host-compat.generated.ts
 floway-plugin generate-host-compat [--check] [--out <path>]

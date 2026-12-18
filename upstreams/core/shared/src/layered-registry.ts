@@ -17,17 +17,45 @@ export interface LayeredUpstreamStore<T extends { readonly kind: UpstreamKind }>
   clearPluginOverlay(pluginId: string): boolean;
   clearOverlays(): boolean;
   getPluginOwner(kind: string): string | null;
+  subscribe(listener: () => void): () => void;
   getVersion(): number;
-  snapshotBuiltins(): readonly T[];
+  snapshotBuiltinsForTesting(): readonly T[];
   replaceAllBuiltinsForTesting(next: readonly T[]): readonly T[];
 }
+
+interface OverlayEntry<T> {
+  readonly pluginId: string;
+  readonly registration: T;
+}
+
+const sameOverlay = <T extends { readonly kind: UpstreamKind }>(
+  previous: Map<UpstreamKind, T> | undefined,
+  next: Map<UpstreamKind, T>,
+): boolean => {
+  if (previous === undefined || previous.size !== next.size) return false;
+  const previousEntries = previous.entries();
+  for (const [kind, registration] of next) {
+    const entry = previousEntries.next();
+    if (entry.done || entry.value[0] !== kind || entry.value[1] !== registration) return false;
+  }
+  return true;
+};
 
 export const createLayeredUpstreamStore = <T extends { readonly kind: UpstreamKind }>(
   labels: LayeredUpstreamStoreLabels,
 ): LayeredUpstreamStore<T> => {
   const builtins = new Map<UpstreamKind, T>();
   const pluginOverlays = new Map<string, Map<UpstreamKind, T>>();
+  const overlayByKind = new Map<UpstreamKind, OverlayEntry<T>>();
+  const listeners = new Set<() => void>();
   let version = 0;
+
+  const bumpVersion = (): void => {
+    version += 1;
+    for (const listener of [...listeners]) {
+      listener();
+    }
+  };
 
   const insertInto = (target: Map<UpstreamKind, T>, registration: T): boolean => {
     assertUpstreamKind(registration.kind);
@@ -40,18 +68,10 @@ export const createLayeredUpstreamStore = <T extends { readonly kind: UpstreamKi
     return true;
   };
 
-  const findPluginOverlay = (kind: string): { readonly pluginId: string; readonly registration: T } | null => {
-    for (const [pluginId, overlay] of pluginOverlays) {
-      const registration = overlay.get(kind);
-      if (registration !== undefined) return { pluginId, registration };
-    }
-    return null;
-  };
-
   const listResolved = (): T[] => {
     const resolved: T[] = [];
     for (const [kind, builtin] of builtins) {
-      resolved.push(findPluginOverlay(kind)?.registration ?? builtin);
+      resolved.push(overlayByKind.get(kind)?.registration ?? builtin);
     }
     for (const overlay of pluginOverlays.values()) {
       for (const [kind, registration] of overlay) {
@@ -62,12 +82,12 @@ export const createLayeredUpstreamStore = <T extends { readonly kind: UpstreamKi
   };
 
   const get = (kind: UpstreamKind): T | undefined =>
-    findPluginOverlay(kind)?.registration ?? builtins.get(kind);
+    overlayByKind.get(kind)?.registration ?? builtins.get(kind);
 
   return {
     registerBuiltin(registration) {
       if (!insertInto(builtins, registration)) return false;
-      version += 1;
+      bumpVersion();
       return true;
     },
     get,
@@ -79,7 +99,7 @@ export const createLayeredUpstreamStore = <T extends { readonly kind: UpstreamKi
       return registration;
     },
     has(kind) {
-      return findPluginOverlay(kind) !== null || builtins.has(kind);
+      return overlayByKind.has(kind) || builtins.has(kind);
     },
     isBuiltin(kind) {
       return builtins.has(kind);
@@ -100,42 +120,67 @@ export const createLayeredUpstreamStore = <T extends { readonly kind: UpstreamKi
         if (staged.has(registration.kind)) {
           throw new Error(`Plugin "${pluginId}" registers duplicate ${labels.entryLabel} "${registration.kind}"`);
         }
-        for (const [otherPluginId, otherOverlay] of pluginOverlays) {
-          if (otherPluginId !== pluginId && otherOverlay.has(registration.kind)) {
-            throw new Error(
-              `${labels.entryLabel} "${registration.kind}" from plugin "${pluginId}" conflicts with plugin "${otherPluginId}"`,
-            );
-          }
+        const existingOwner = overlayByKind.get(registration.kind);
+        if (existingOwner !== undefined && existingOwner.pluginId !== pluginId) {
+          throw new Error(
+            `${labels.entryLabel} "${registration.kind}" from plugin "${pluginId}" conflicts with plugin "${existingOwner.pluginId}"`,
+          );
         }
         staged.set(registration.kind, registration);
       }
+      const previous = pluginOverlays.get(pluginId);
       if (staged.size === 0) {
-        if (!pluginOverlays.delete(pluginId)) return false;
-        version += 1;
+        if (previous === undefined) return false;
+        for (const kind of previous.keys()) {
+          overlayByKind.delete(kind);
+        }
+        pluginOverlays.delete(pluginId);
+        bumpVersion();
         return true;
       }
+      if (sameOverlay(previous, staged)) return false;
+      if (previous !== undefined) {
+        for (const kind of previous.keys()) {
+          overlayByKind.delete(kind);
+        }
+      }
       pluginOverlays.set(pluginId, staged);
-      version += 1;
+      for (const [kind, registration] of staged) {
+        overlayByKind.set(kind, { pluginId, registration });
+      }
+      bumpVersion();
       return true;
     },
     clearPluginOverlay(pluginId) {
-      if (!pluginOverlays.delete(pluginId)) return false;
-      version += 1;
+      const previous = pluginOverlays.get(pluginId);
+      if (previous === undefined) return false;
+      for (const kind of previous.keys()) {
+        overlayByKind.delete(kind);
+      }
+      pluginOverlays.delete(pluginId);
+      bumpVersion();
       return true;
     },
     clearOverlays() {
       if (pluginOverlays.size === 0) return false;
       pluginOverlays.clear();
-      version += 1;
+      overlayByKind.clear();
+      bumpVersion();
       return true;
     },
     getPluginOwner(kind) {
-      return findPluginOverlay(kind)?.pluginId ?? null;
+      return overlayByKind.get(kind)?.pluginId ?? null;
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
     },
     getVersion() {
       return version;
     },
-    snapshotBuiltins() {
+    snapshotBuiltinsForTesting() {
       return [...builtins.values()];
     },
     replaceAllBuiltinsForTesting(next) {
@@ -146,10 +191,11 @@ export const createLayeredUpstreamStore = <T extends { readonly kind: UpstreamKi
       const previous = [...builtins.values()];
       builtins.clear();
       pluginOverlays.clear();
+      overlayByKind.clear();
       for (const [kind, registration] of staged) {
         builtins.set(kind, registration);
       }
-      version += 1;
+      bumpVersion();
       return previous;
     },
   };

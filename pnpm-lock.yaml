@@ -292,6 +292,9 @@ importers:
       '@floway-dev/gateway-data-plane':
         specifier: workspace:*
         version: link:../data-plane
+      '@floway-dev/gateway-plugins':
+        specifier: workspace:*
+        version: link:../plugins/runtime
       '@floway-dev/gateway-runtime':
         specifier: workspace:*
         version: link:../runtime
@@ -604,9 +607,6 @@ importers:
 
   gateway/plugins/runtime:
     dependencies:
-      '@floway-dev/gateway-data-plane':
-        specifier: workspace:*
-        version: link:../../data-plane
       '@floway-dev/gateway-plugins-shared':
         specifier: workspace:*
         version: link:../shared
@@ -668,9 +668,6 @@ importers:
 
   gateway/plugins/shared:
     dependencies:
-      '@floway-dev/upstream-shared':
-        specifier: workspace:*
-        version: link:../../../upstreams/core/shared
       zod:
         specifier: ^4.6.7
         version: 4.6.7

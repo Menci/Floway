@@ -37,9 +37,7 @@ const makeReport = (overrides: Partial<PluginRuntimeReport> = {}): PluginRuntime
   serverStatus: 'active',
   webStatus: 'compatible',
   status: 'active',
-  overridesBuiltins: [],
   inUse: [],
-  brokenContributions: [],
   diagnostics: [],
   ...overrides,
 });
@@ -86,24 +84,23 @@ const renderPluginsApp = (
 beforeEach(() => {
   primeDefaultSession();
   resetWebPluginsForTesting();
-  usePluginsDataStore.getState().reset();
+  usePluginsDataStore.getState().resetForTesting();
 });
 
 afterEach(() => {
   cleanup();
   resetWebPluginsForTesting();
-  usePluginsDataStore.getState().reset();
+  usePluginsDataStore.getState().resetForTesting();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
 describe('DashboardAdminPlugins', () => {
-  it('renders one SettingsCard per plugin with plain metadata (no status pills), surfaces issues cleanly, and disables uninstall when in use', async () => {
+  it('renders one SettingsCard per plugin with plain metadata, surfaces issues accurately (including web-only incompatible and standby), and disables uninstall when in use', async () => {
     const activeInUse = makeReport({
       id: 'acme-active',
       name: 'Acme Active',
-      overridesBuiltins: ['custom'],
-      inUse: [{ kind: 'upstream', upstreamId: 'up_1', upstreamName: 'Prod Acme', upstreamKind: 'acme' }],
+      inUse: [{ contributionType: 'upstreams', contributionId: 'acme', resourceId: 'up_1', resourceName: 'Prod Acme' }],
     });
     const partialPlugin = makeReport({
       id: 'beta-partial',
@@ -120,6 +117,28 @@ describe('DashboardAdminPlugins', () => {
         symbolName: 'LegacyModal',
         message: 'Host package "@floway-dev/web-ui" does not export required symbol "LegacyModal".',
       }],
+    });
+    const webOnlyIncompatible = makeReport({
+      id: 'web-only-bad',
+      name: 'Web Only Bad',
+      version: '0.8.0',
+      status: 'incompatible',
+      serverStatus: 'not-provided',
+      webStatus: 'incompatible',
+      diagnostics: [{
+        side: 'web',
+        severity: 'error',
+        code: 'CONTRACT_EPOCH_MISMATCH',
+        message: 'Web bundle epoch mismatch.',
+      }],
+    });
+    const standbyPlugin = makeReport({
+      id: 'standby-healthy',
+      name: 'Standby Healthy',
+      version: '1.0.0',
+      status: 'active',
+      serverStatus: 'standby',
+      webStatus: 'compatible',
     });
     const incompatiblePlugin = makeReport({
       id: 'gamma-bad',
@@ -154,7 +173,7 @@ describe('DashboardAdminPlugins', () => {
 
     const { container } = renderPluginsApp({
       supported: true,
-      plugins: [activeInUse, partialPlugin, incompatiblePlugin, disabledPlugin],
+      plugins: [activeInUse, partialPlugin, webOnlyIncompatible, standbyPlugin, incompatiblePlugin, disabledPlugin],
       error: null,
     });
 
@@ -174,6 +193,15 @@ describe('DashboardAdminPlugins', () => {
     expect(within(partialCard).getByText(i18n.t('plugins.issues.uiUnavailable.short'))).toBeTruthy();
     expect(within(partialCard).getByText('1.1.0')).toBeTruthy();
 
+    const webOnlyCard = container.querySelector<HTMLElement>('[data-plugin-id="web-only-bad"]')!;
+    expect(within(webOnlyCard).getByText(i18n.t('plugins.issues.incompatible.short'))).toBeTruthy();
+    expect(within(webOnlyCard).queryByText(i18n.t('plugins.issues.uiUnavailable.short'))).toBeNull();
+
+    const standbyCard = container.querySelector<HTMLElement>('[data-plugin-id="standby-healthy"]')!;
+    expect(within(standbyCard).queryByText(i18n.t('plugins.issues.incompatible.short'))).toBeNull();
+    expect(within(standbyCard).queryByText(i18n.t('plugins.issues.uiUnavailable.short'))).toBeNull();
+    expect(within(standbyCard).queryByText(i18n.t('plugins.issues.failedToStart.short'))).toBeNull();
+
     const incompatibleCard = container.querySelector<HTMLElement>('[data-plugin-id="gamma-bad"]')!;
     expect(within(incompatibleCard).getByText(i18n.t('plugins.issues.incompatible.short'))).toBeTruthy();
     expect(within(incompatibleCard).getByText('0.9.0')).toBeTruthy();
@@ -185,12 +213,13 @@ describe('DashboardAdminPlugins', () => {
     expect(disabledSwitch.checked).toBe(false);
   });
 
-  it('installs a new plugin and updates an existing plugin through the same unified install flow', async () => {
+  it('installs a new plugin and updates an existing plugin through the unified POST /api/plugins endpoint', async () => {
     const v1Report = makeReport({ id: 'new-plugin', name: 'New Plugin', version: '1.0.0' });
     const v2Report = makeReport({ id: 'new-plugin', name: 'New Plugin', version: '2.0.0' });
     const requests: Array<{ method: string; path: string }> = [];
     let installedList: PluginRuntimeReport[] = [];
     let nextValidated = v1Report;
+    let postCount = 0;
 
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = new URL(String(input), 'http://localhost').pathname;
@@ -200,10 +229,11 @@ describe('DashboardAdminPlugins', () => {
         return Response.json(nextValidated);
       }
       if (path === '/api/plugins' && method === 'POST') {
-        installedList = [v1Report];
-        return Response.json(v1Report, { status: 201 });
-      }
-      if (path === '/api/plugins/new-plugin' && method === 'PUT') {
+        postCount += 1;
+        if (postCount === 1) {
+          installedList = [v1Report];
+          return Response.json(v1Report, { status: 201 });
+        }
         installedList = [v2Report];
         return Response.json(v2Report, { status: 200 });
       }
@@ -233,7 +263,7 @@ describe('DashboardAdminPlugins', () => {
 
     await waitFor(() => expect(container.querySelector('[data-plugin-id="new-plugin"]')).toBeTruthy());
 
-    // Selecting a newer archive with the same plugin ID switches the unified dialog to Update -> PUT /api/plugins/:id.
+    // Selecting a newer archive with the same plugin ID switches the unified dialog to Update -> POST /api/plugins.
     nextValidated = v2Report;
     const v2Archive = new File([new Uint8Array([0x50, 0x4b, 0x03, 0x04])], 'new-plugin-2.0.0.flwplg', {
       type: 'application/octet-stream',
@@ -257,10 +287,50 @@ describe('DashboardAdminPlugins', () => {
       'GET /api/plugins/web-runtime',
       'GET /api/plugins',
       'POST /api/plugins/validate',
-      'PUT /api/plugins/new-plugin',
+      'POST /api/plugins',
       'GET /api/plugins/web-runtime',
       'GET /api/plugins',
     ]);
+  });
+
+  it('cancels stale validation responses when the install dialog is closed mid-validation', async () => {
+    let resolveValidate!: (response: Response) => void;
+    let validateAborted = false;
+
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), 'http://localhost').pathname;
+      if (path === '/api/plugins/validate') {
+        init?.signal?.addEventListener('abort', () => {
+          validateAborted = true;
+        });
+        return new Promise<Response>(resolve => {
+          resolveValidate = resolve;
+        });
+      }
+      throw new Error(`Unexpected request: ${path}`);
+    }));
+
+    const { container } = renderPluginsApp({ supported: true, plugins: [], error: null });
+    const installInput = container.querySelector<HTMLInputElement>('input[data-plugin-install-input]')!;
+    const archive = new File([new Uint8Array([0x50, 0x4b, 0x03, 0x04])], 'slow.flwplg', {
+      type: 'application/octet-stream',
+    });
+
+    await act(async () => {
+      fireEvent.change(installInput, { target: { files: [archive] } });
+    });
+    await waitFor(() => expect(screen.getByText(i18n.t('plugins.install.validating', { name: 'slow.flwplg' }))).toBeTruthy());
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: i18n.t('ui.cancel') }));
+    });
+    expect(validateAborted).toBe(true);
+
+    // Late resolution from the canceled validation must not reopen the dialog.
+    await act(async () => {
+      resolveValidate(Response.json(makeReport({ id: 'slow-plugin', name: 'Slow Plugin' })));
+    });
+    expect(screen.queryByRole('button', { name: i18n.t('plugins.actions.install') })).toBeNull();
   });
 
   it('toggles enabled, downloads .flwplg archive, and uninstalls via the overflow menu confirmation flyout', async () => {
@@ -345,7 +415,7 @@ describe('DashboardAdminPlugins', () => {
     expect(requests.filter(r => r.path === '/api/plugins/web-runtime')).toHaveLength(2);
   });
 
-  it('renders plugin detail subpage with issue banner, About metadata, and collapsed Technical details', () => {
+  it('renders plugin detail subpage with issue banner, About metadata, and Issues expander', () => {
     const broken = makeReport({
       id: 'gamma-bad',
       name: 'Gamma Incompatible',
@@ -353,7 +423,7 @@ describe('DashboardAdminPlugins', () => {
       status: 'incompatible',
       serverStatus: 'incompatible',
       webStatus: 'incompatible',
-      inUse: [{ kind: 'upstream', upstreamId: 'up_legacy', upstreamName: 'Legacy Delta', upstreamKind: 'acme' }],
+      inUse: [{ contributionType: 'upstreams', contributionId: 'acme', resourceId: 'up_legacy', resourceName: 'Legacy Delta' }],
       diagnostics: [{
         side: 'server',
         severity: 'error',

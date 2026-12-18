@@ -1,36 +1,55 @@
-export { auditPluginBundleJs } from './audit.ts';
 export {
-  b2FactoryPlugin,
-  type B2FactoryBuildCapture,
-  type B2FactoryPluginOptions,
-} from './b2-factory-plugin.ts';
+  buildBuiltinPluginArchive,
+  discoverBuiltinUpstreamVendors,
+  type BuildBuiltinPluginOptions,
+} from './repo/builtin-builder.ts';
+export { runCli } from './repo/cli.ts';
 export {
-  BUILTIN_UPSTREAM_VENDORS,
+  checkHostCompatFile,
+  generateHostCompatTable,
+  writeHostCompatFile,
+  type CheckHostCompatFileResult,
+  type GenerateHostCompatOptions,
+  type HostCompatFileOptions,
+  type WriteHostCompatFileResult,
+} from './repo/host-compat-gen.ts';
+export {
   buildPluginArchive,
-  type BuiltinUpstreamVendor,
   type BuildPluginOptions,
   type BuildPluginResult,
-} from './builder.ts';
+} from './sdk/builder.ts';
 export {
   checkPluginArchive,
+  discoverSinglePluginArchive,
+  type CheckPluginArchiveOptions,
   type PluginArchiveCheckResult,
-} from './checker.ts';
+} from './sdk/checker.ts';
+export {
+  runSdkCli,
+  SDK_CLI_COMMANDS,
+  type CliCommandContext,
+  type CliCommandSpec,
+  type CliOptionSpec,
+  type CliStreams,
+} from './sdk/cli-commands.ts';
 export {
   defineFlowayPlugin,
   type FlowayPluginConfig,
   type FlowayPluginServerConfig,
   type FlowayPluginWebConfig,
-} from './config.ts';
+  type UpstreamPluginContext,
+} from './sdk/config.ts';
 export {
-  generateHostCompatTable,
-  syncHostCompatFile,
-  type GenerateHostCompatOptions,
-  type SyncHostCompatOptions,
-  type SyncHostCompatResult,
-} from './host-compat-gen.ts';
+  pluginFactoryBundler,
+  transformChunkToPluginFactory,
+  type PluginFactoryBundleCapture,
+  type PluginFactoryBundlerOptions,
+  type TransformToPluginFactoryOptions,
+  type TransformToPluginFactoryResult,
+} from './sdk/factory-bundle-plugin.ts';
 export {
   initPluginProject,
   type InitPluginOptions,
   type InitPluginResult,
-} from './init.ts';
-export type { PluginContext, PluginModule } from '@floway-dev/gateway-plugins-shared';
+} from './sdk/init.ts';
+export type { PluginBaseContext, PluginModule } from '@floway-dev/gateway-plugins-shared';

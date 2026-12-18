@@ -17,7 +17,6 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@floway-dev/gateway-data-plane": "workspace:*",
     "@floway-dev/gateway-plugins-shared": "workspace:*",
     "@floway-dev/gateway-repo": "workspace:*",
     "@floway-dev/gateway-runtime": "workspace:*",

@@ -99,17 +99,18 @@ export const defineUpstreamWebRegistration = <
 
 export interface UpstreamWebRegistry {
   register(registration: AnyUpstreamWebRegistration): void;
+  find(kind: UpstreamKind): AnyUpstreamWebRegistration | undefined;
   get(kind: UpstreamKind): AnyUpstreamWebRegistration;
   has(kind: string): boolean;
   isBuiltin(kind: string): boolean;
   isDegraded(kind: string): boolean;
   list(): readonly AnyUpstreamWebRegistration[];
   kinds(): readonly UpstreamKind[];
-  setPluginOverlay(pluginId: string, registrations: readonly AnyUpstreamWebRegistration[]): void;
-  clearPluginOverlay(pluginId: string): void;
-  setDegradedFallback(registration: AnyUpstreamWebRegistration): void;
-  clearDegradedFallback(kind: UpstreamKind): void;
-  clearAllPluginStateForTesting(): void;
+  setPluginOverlay(pluginId: string, registrations: readonly AnyUpstreamWebRegistration[]): boolean;
+  clearPluginOverlay(pluginId: string): boolean;
+  setDegradedFallback(registration: AnyUpstreamWebRegistration): boolean;
+  clearDegradedFallback(kind: UpstreamKind): boolean;
+  clearAllPluginStateForTesting(): boolean;
   getPluginOwner(kind: string): string | null;
   subscribe(listener: () => void): () => void;
   getVersion(): number;
@@ -121,32 +122,34 @@ const store = createLayeredUpstreamStore<AnyUpstreamWebRegistration>({
 });
 const degradedFallbacks = new Map<UpstreamKind, AnyUpstreamWebRegistration>();
 const listeners = new Set<() => void>();
-let version = 0;
+let degradedVersion = 0;
 
 const notifyListeners = (): void => {
-  version += 1;
   for (const listener of [...listeners]) {
     listener();
   }
 };
 
+store.subscribe(notifyListeners);
+
+const find = (kind: UpstreamKind): AnyUpstreamWebRegistration | undefined =>
+  store.get(kind) ?? degradedFallbacks.get(kind);
+
 const listResolved = (): AnyUpstreamWebRegistration[] => {
   const resolved = [...store.list()];
-  const seen = new Set(resolved.map(registration => registration.kind));
   for (const [kind, fallback] of degradedFallbacks) {
-    if (seen.has(kind)) continue;
-    resolved.push(fallback);
-    seen.add(kind);
+    if (!store.has(kind)) resolved.push(fallback);
   }
   return resolved;
 };
 
 export const upstreamWebRegistry: UpstreamWebRegistry = {
   register(registration) {
-    if (store.registerBuiltin(registration)) notifyListeners();
+    store.registerBuiltin(registration);
   },
+  find,
   get(kind) {
-    const registration = store.get(kind) ?? degradedFallbacks.get(kind);
+    const registration = find(kind);
     if (registration !== undefined) return registration;
     throw new Error(`Upstream web registration "${kind}" is not registered`);
   },
@@ -166,24 +169,34 @@ export const upstreamWebRegistry: UpstreamWebRegistry = {
     return listResolved().map(registration => registration.kind);
   },
   setPluginOverlay(pluginId, registrations) {
-    if (store.setPluginOverlay(pluginId, registrations)) notifyListeners();
+    return store.setPluginOverlay(pluginId, registrations);
   },
   clearPluginOverlay(pluginId) {
-    if (store.clearPluginOverlay(pluginId)) notifyListeners();
+    return store.clearPluginOverlay(pluginId);
   },
   setDegradedFallback(registration) {
     assertUpstreamKind(registration.kind);
+    if (degradedFallbacks.get(registration.kind) === registration) return false;
     degradedFallbacks.set(registration.kind, registration);
+    degradedVersion += 1;
     notifyListeners();
+    return true;
   },
   clearDegradedFallback(kind) {
-    if (degradedFallbacks.delete(kind)) notifyListeners();
+    if (!degradedFallbacks.delete(kind)) return false;
+    degradedVersion += 1;
+    notifyListeners();
+    return true;
   },
   clearAllPluginStateForTesting() {
-    const overlaysCleared = store.clearOverlays();
     const fallbacksCleared = degradedFallbacks.size > 0;
-    degradedFallbacks.clear();
-    if (overlaysCleared || fallbacksCleared) notifyListeners();
+    if (fallbacksCleared) {
+      degradedFallbacks.clear();
+      degradedVersion += 1;
+    }
+    const overlaysCleared = store.clearOverlays();
+    if (!overlaysCleared && fallbacksCleared) notifyListeners();
+    return overlaysCleared || fallbacksCleared;
   },
   getPluginOwner(kind) {
     return store.getPluginOwner(kind);
@@ -195,7 +208,7 @@ export const upstreamWebRegistry: UpstreamWebRegistry = {
     };
   },
   getVersion() {
-    return version;
+    return store.getVersion() + degradedVersion;
   },
 };
 
@@ -203,12 +216,26 @@ export const registerUpstreamWebRegistrations = (registrations: readonly AnyUpst
   for (const registration of registrations) upstreamWebRegistry.register(registration);
 };
 
-export const snapshotUpstreamWebRegistryForTesting = (): readonly AnyUpstreamWebRegistration[] => store.snapshotBuiltins();
+export const snapshotUpstreamWebRegistryForTesting = (): readonly AnyUpstreamWebRegistration[] =>
+  store.snapshotBuiltinsForTesting();
 
 export const replaceUpstreamWebRegistrationsForTesting = (
   registrations: readonly AnyUpstreamWebRegistration[],
 ): void => {
-  degradedFallbacks.clear();
-  store.replaceAllBuiltinsForTesting(registrations);
-  notifyListeners();
+  const previousFallbacks = degradedFallbacks.size > 0 ? [...degradedFallbacks.entries()] : null;
+  if (previousFallbacks !== null) {
+    degradedFallbacks.clear();
+    degradedVersion += 1;
+  }
+  try {
+    store.replaceAllBuiltinsForTesting(registrations);
+  } catch (error) {
+    if (previousFallbacks !== null) {
+      for (const [kind, fallback] of previousFallbacks) {
+        degradedFallbacks.set(kind, fallback);
+      }
+      degradedVersion -= 1;
+    }
+    throw error;
+  }
 };

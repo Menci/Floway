@@ -4,7 +4,11 @@ import * as hono from 'hono';
 import * as honoClient from 'hono/client';
 import * as zod from 'zod';
 
-import type { HostServerModuleSpecifier } from '@floway-dev/gateway-plugins-shared';
+import {
+  createHostImport,
+  type HostImportFn,
+  type HostServerModuleSpecifier,
+} from '@floway-dev/gateway-plugins-shared';
 import * as gatewayRepo from '@floway-dev/gateway-repo';
 import * as gatewayRuntime from '@floway-dev/gateway-runtime';
 import * as http from '@floway-dev/http';
@@ -36,7 +40,7 @@ import * as upstreamShared from '@floway-dev/upstream-shared';
 const freezeModule = (mod: Record<string, unknown>): Readonly<Record<string, unknown>> =>
   Object.freeze({ ...mod });
 
-export const HOST_SERVER_MODULES: Readonly<
+const HOST_SERVER_MODULES: Readonly<
   Record<HostServerModuleSpecifier, Readonly<Record<string, unknown>>>
 > = Object.freeze({
   '@floway-dev/gateway-repo': freezeModule(gatewayRepo),
@@ -70,3 +74,5 @@ export const HOST_SERVER_MODULES: Readonly<
   'hono/client': freezeModule(honoClient),
   zod: freezeModule(zod),
 });
+
+export const HOST_SERVER_IMPORT: HostImportFn = createHostImport(HOST_SERVER_MODULES);

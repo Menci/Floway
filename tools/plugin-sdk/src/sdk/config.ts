@@ -1,10 +1,14 @@
 import { z } from 'zod';
 
 import {
-  PLUGIN_ID_PATTERN,
-  pluginContributionsSchema,
+  pluginMetadataFields,
+  type PluginBaseContext,
   type PluginContributions,
 } from '@floway-dev/gateway-plugins-shared';
+
+export interface UpstreamPluginContext<TRegistration> extends PluginBaseContext {
+  readonly registerUpstream: (registration: TRegistration) => void;
+}
 
 export interface FlowayPluginServerConfig {
   readonly entry: string;
@@ -38,13 +42,7 @@ const flowayPluginWebConfigSchema = z.object({
 }).strict();
 
 const flowayPluginConfigSchema = z.object({
-  id: z.string().regex(PLUGIN_ID_PATTERN, 'Plugin id must match /^[a-z0-9][a-z0-9._-]{0,63}$/'),
-  name: z.string().min(1),
-  version: z.string().min(1),
-  description: z.string().exactOptional(),
-  author: z.string().exactOptional(),
-  homepage: z.url({ protocol: /^https?$/ }).exactOptional(),
-  contributions: pluginContributionsSchema,
+  ...pluginMetadataFields,
   server: flowayPluginServerConfigSchema.exactOptional(),
   web: flowayPluginWebConfigSchema.exactOptional(),
 }).strict().refine(
@@ -55,4 +53,4 @@ const flowayPluginConfigSchema = z.object({
 export const defineFlowayPlugin = <const T extends FlowayPluginConfig>(config: T): T => config;
 
 export const parseFlowayPluginConfig = (raw: unknown): FlowayPluginConfig =>
-  flowayPluginConfigSchema.parse(raw) as FlowayPluginConfig;
+  flowayPluginConfigSchema.parse(raw);

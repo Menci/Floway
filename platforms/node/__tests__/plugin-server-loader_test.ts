@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 
 import { createNodePluginServerLoader } from '../src/plugin-server-loader.ts';
+import type { UpstreamServerPluginContext } from '@floway-dev/gateway-plugins';
 import { createHostImport } from '@floway-dev/gateway-plugins-shared';
 
 const tempDirs: string[] = [];
@@ -23,7 +24,7 @@ afterEach(async () => {
 });
 
 describe('createNodePluginServerLoader', () => {
-  test('materializes and imports a factory ESM module, injects hostImport, and bypasses ESM cache on sha256 upgrade', async () => {
+  test('materializes and imports a factory ESM module, bypasses ESM cache on sha256 upgrade, and evicts old materialized directories', async () => {
     const cacheDir = await makeTempDir();
     const loader = createNodePluginServerLoader(cacheDir);
     const hostImport = createHostImport({
@@ -50,10 +51,11 @@ export default (__flowayImport) => {
     });
 
     const registeredV1: unknown[] = [];
-    await modV1.setup({
+    const ctxV1: UpstreamServerPluginContext = {
       pluginId: 'acme-node',
       registerUpstream: reg => { registeredV1.push(reg); },
-    });
+    };
+    await modV1.setup(ctxV1);
     expect(registeredV1).toEqual([{ kind: 'v1-host-token' }]);
 
     const cachedFile = join(cacheDir, 'acme-node', shaV1, 'index.mjs');
@@ -88,11 +90,16 @@ export default (__flowayImport) => {
     });
 
     const registeredV2: unknown[] = [];
-    await modV2.setup({
+    const ctxV2: UpstreamServerPluginContext = {
       pluginId: 'acme-node',
       registerUpstream: reg => { registeredV2.push(reg); },
-    });
+    };
+    await modV2.setup(ctxV2);
     expect(registeredV2).toEqual([{ kind: 'v2-host-token' }]);
+
+    await loader.evictServerModule?.('acme-node', shaV1);
+    await expect(stat(cachedFile)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(stat(join(cacheDir, 'acme-node', shaV2, 'index.mjs'))).resolves.toBeDefined();
   });
 
   test('rejects invalid plugin contracts and path traversal inputs', async () => {

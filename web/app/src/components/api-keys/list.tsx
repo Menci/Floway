@@ -9,6 +9,7 @@ import { useLocale } from '@floway-dev/web-i18n';
 import { dateTime, relativeTime, shortDate, slideForwardNavigation, useNow } from '@floway-dev/web-lib';
 import {
   ConfirmFlyoutPopover,
+  SETTINGS_CARD_TRIGGER_PROPS,
   SETTINGS_PAGE_CLASS,
   SettingsCard,
   Switch,
@@ -246,8 +247,8 @@ function ApiKeyCardRow({
     >
       <a
         {...metaAddress}
+        {...SETTINGS_CARD_TRIGGER_PROPS}
         className={styles.metaLink}
-        data-settings-card-trigger=""
         tabIndex={-1}
       >
         <span className={styles.metaPart}>{upstreamsSummary}</span>

@@ -113,3 +113,17 @@ test('catalog capabilities derive from the owning web registration catalogMode',
     expect(canFetchModelCatalog(hybrid, hybrid.config)).toBe(true);
   });
 });
+
+test('updateBody omits config and manual_models when pluginUnavailable is true or the kind is degraded', () => {
+  const unavailableRecord = { ...record, pluginUnavailable: true } as unknown as UpstreamRecord;
+  const values = valuesFromRecord(record);
+
+  const fullBody = updateBody(unavailableRecord, values, 'full') as Record<string, unknown>;
+  expect(fullBody).not.toHaveProperty('config');
+  expect(fullBody).not.toHaveProperty('manual_models');
+  expect(fullBody.name).toBe(values.name);
+
+  const modelsBody = updateBody(unavailableRecord, values, 'models') as Record<string, unknown>;
+  expect(modelsBody).not.toHaveProperty('manual_models');
+  expect(modelsBody.disabled_public_model_ids).toEqual(values.disabledPublicModelIds);
+});

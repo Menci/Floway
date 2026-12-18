@@ -25,6 +25,7 @@ import {
   getCompiledDataPlane,
   rebuildCompiledDataPlane,
   resetCompiledDataPlaneForTesting,
+  validateUpstreamPipelineForDataPlane,
 } from '../../../src/pipelines/compiled.ts';
 import {
   createTestPipelineEnv,
@@ -985,5 +986,53 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     } finally {
       listSpy.mockRestore();
     }
+  });
+
+  it('validateUpstreamPipelineForDataPlane validates candidate pipelines against the real dispatch-upstream edge contract without mutating upstreamRegistry', () => {
+    const validPipeline = compose({
+      name: 'test:valid-embeddings',
+      spaces: [upstreamSpace, protocolOpSpaces.openaiEmbeddings],
+      request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
+      response: OPERATION_RESPONSE,
+      stages: [defineTerminal({
+        name: 'test:valid-embeddings-terminal',
+        response: {
+          response: required<OperationResponse<'openaiEmbeddings'>['response']>(),
+          'outbound.http.dialStartedAt': optional<number>(),
+        },
+        execute: () => Promise.resolve({
+          response: operationOk({ status: 200, headers: [] }, { object: 'list', data: [], model: 'm' }),
+        }),
+      })],
+    });
+
+    // Works even when upstreamRegistry is empty and never mutates it.
+    withUpstreamRegistrations([], () => {
+      expect(() => validateUpstreamPipelineForDataPlane('openaiEmbeddings', validPipeline)).not.toThrow();
+    });
+
+    // A pipeline that compiles in isolation but requires a slot not provided by
+    // the gateway's dispatch-upstream edge must fail data-plane preflight.
+    const extraSlotSpace = defineSpace<{ readonly nonexistentGatewaySlot: string }, Record<never, never>>();
+    const incompatiblePipeline = compose({
+      name: 'test:edge-mismatch-embeddings',
+      spaces: [upstreamSpace, protocolOpSpaces.openaiEmbeddings, extraSlotSpace],
+      request: { ...UPSTREAM_REQUEST, nonexistentGatewaySlot: required },
+      response: OPERATION_RESPONSE,
+      stages: [defineTerminal({
+        name: 'test:edge-mismatch-terminal',
+        request: { nonexistentGatewaySlot: required<string>() },
+        response: {
+          response: required<OperationResponse<'openaiEmbeddings'>['response']>(),
+          'outbound.http.dialStartedAt': optional<number>(),
+        },
+        execute: () => Promise.resolve({
+          response: operationOk({ status: 200, headers: [] }, { object: 'list', data: [], model: 'm' }),
+        }),
+      })],
+    });
+    expect(() => compile(incompatiblePipeline)).not.toThrow();
+    expect(() => validateUpstreamPipelineForDataPlane('openaiEmbeddings', incompatiblePipeline))
+      .toThrow(/nonexistentGatewaySlot/);
   });
 });

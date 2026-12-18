@@ -18,6 +18,7 @@
   "dependencies": {
     "@floway-dev/gateway-control-plane": "workspace:*",
     "@floway-dev/gateway-data-plane": "workspace:*",
+    "@floway-dev/gateway-plugins": "workspace:*",
     "@floway-dev/gateway-runtime": "workspace:*",
     "@floway-dev/upstream": "workspace:*",
     "@floway-dev/upstream-azure-control-plane": "workspace:*",

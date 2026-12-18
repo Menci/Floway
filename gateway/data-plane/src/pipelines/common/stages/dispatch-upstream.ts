@@ -59,9 +59,36 @@ export const setDispatchUpstreamOverridesForTesting = (
   return previous;
 };
 
+let preflightTargetOverride: {
+  readonly op: ProtocolOp;
+  readonly pipeline: UpstreamPipeline<ProtocolOp, UpstreamServices>;
+} | null = null;
+
+// Scopes a synchronous `compile()` call in `compiled.ts` to validate a single
+// candidate upstream pipeline against the real gateway `dispatch-upstream`
+// branch contract without mutating `upstreamRegistry`.
+export const withPreflightUpstreamPipeline = <T>(
+  op: ProtocolOp,
+  pipeline: UpstreamPipeline<ProtocolOp, UpstreamServices>,
+  fn: () => T,
+): T => {
+  const previous = preflightTargetOverride;
+  preflightTargetOverride = { op, pipeline };
+  try {
+    return fn();
+  } finally {
+    preflightTargetOverride = previous;
+  }
+};
+
 const buildUpstreamTargetsForOp = <Op extends ProtocolOp>(
   op: Op,
 ): Readonly<Record<string, UpstreamPipeline<Op, UpstreamServices>>> => {
+  if (preflightTargetOverride?.op === op) {
+    return {
+      __preflight__: preflightTargetOverride.pipeline as UpstreamPipeline<Op, UpstreamServices>,
+    };
+  }
   const registrations = upstreamRegistry.list();
   if (registrations.length === 0) {
     throw new Error(`upstreamRegistry is empty when composing dispatch-upstream for "${op}"`);

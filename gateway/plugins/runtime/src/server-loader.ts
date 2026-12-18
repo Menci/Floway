@@ -1,13 +1,11 @@
 import type {
   HostImportFn,
-  PluginContext,
+  PluginBaseContext,
   PluginModule,
 } from '@floway-dev/gateway-plugins-shared';
 import { initPluginsSupportedResolver } from '@floway-dev/gateway-runtime';
-import type { AnyUpstreamControlPlaneRegistration } from '@floway-dev/upstream-control-plane';
 
-export type ServerPluginContext = PluginContext<AnyUpstreamControlPlaneRegistration>;
-export type ServerPluginModule = PluginModule<AnyUpstreamControlPlaneRegistration>;
+export type ServerPluginModule<TContext extends PluginBaseContext = PluginBaseContext> = PluginModule<TContext>;
 
 export interface PluginServerLoadInput {
   readonly pluginId: string;
@@ -20,6 +18,7 @@ export interface PluginServerLoadInput {
 // free of deployment-specific imports.
 export interface PluginServerLoader {
   loadServerModule(input: PluginServerLoadInput): Promise<ServerPluginModule>;
+  evictServerModule?(pluginId: string, sha256: string): Promise<void> | void;
 }
 
 let currentLoader: PluginServerLoader | null = null;
@@ -30,3 +29,10 @@ export const initPluginServerLoader = (loader: PluginServerLoader | null): void 
 };
 
 export const getPluginServerLoader = (): PluginServerLoader | null => currentLoader;
+
+export const requirePluginServerLoader = (): PluginServerLoader => {
+  if (currentLoader === null) {
+    throw new Error('PluginServerLoader not initialized — call initPluginServerLoader() first');
+  }
+  return currentLoader;
+};

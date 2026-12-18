@@ -1,17 +1,17 @@
-import { cleanup, screen } from '@testing-library/react';
+import { act, cleanup, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { UpstreamRecord } from '../../src/api/types';
+import { PluginErrorBoundary } from '../../src/components/plugins/error-boundary';
 import { ApiPathsSection, UpstreamKindConfigSection } from '../../src/components/upstream-editor/upstream-kind-config';
-import { getWebPluginClientState } from '../../src/plugins/client-state';
-import { PluginErrorBoundary } from '../../src/plugins/error-boundary';
+import { commitWebPluginClientState, getWebPluginClientState } from '../../src/plugins/client-state';
 import { resetWebPluginsForTesting } from '../../src/plugins/loader';
 import { upstreamWebRegistry } from '../../src/upstreams';
 import { upstreamRecord } from '../api/upstream-fixture';
 import type { AnyUpstreamWebRegistration } from '@floway-dev/upstream-web';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
-const crashingPluginRegistration = (): AnyUpstreamWebRegistration => ({
+const crashingPluginRegistration = (shouldCrash = true): AnyUpstreamWebRegistration => ({
   kind: 'crash-vendor',
   catalogMode: 'remote',
   defaultName: 'Crash Vendor',
@@ -26,14 +26,19 @@ const crashingPluginRegistration = (): AnyUpstreamWebRegistration => ({
   }),
   prepareFormConfig: record => structuredClone(record.config),
   ConfigSection: () => {
-    throw new Error('ConfigSection render boom');
+    if (shouldCrash) throw new Error('ConfigSection render boom');
+    return <div data-testid="recovered-plugin">Recovered v2</div>;
   },
   ApiPathsSection: () => {
     throw new Error('ApiPathsSection render boom');
   },
 });
 
-const crashUpstreamRecord = (id: string, config: Record<string, unknown>): UpstreamRecord => ({
+const crashUpstreamRecord = (
+  id: string,
+  config: Record<string, unknown>,
+  extra: Record<string, unknown> = {},
+): UpstreamRecord => ({
   ...upstreamRecord(id, {
     kind: 'custom',
     config: {
@@ -49,6 +54,7 @@ const crashUpstreamRecord = (id: string, config: Record<string, unknown>): Upstr
   }),
   kind: 'crash-vendor',
   config,
+  ...extra,
 }) as unknown as UpstreamRecord;
 
 beforeEach(() => {
@@ -63,7 +69,7 @@ afterEach(() => {
 });
 
 describe('PluginErrorBoundary', () => {
-  it('catches a crashing plugin ConfigSection, renders diagnostic fallback + JSON preview, and records WEB_RENDER_CRASH', () => {
+  it('catches a crashing plugin ConfigSection, renders shared issues expander + JSON preview, and records WEB_RENDER_CRASH', () => {
     upstreamWebRegistry.setPluginOverlay('crash-plugin', [crashingPluginRegistration()]);
     const record = crashUpstreamRecord('up_crash', { baseUrl: 'https://crash.example', apiKey: 'secret-token' });
 
@@ -76,7 +82,8 @@ describe('PluginErrorBoundary', () => {
 
     expect(screen.getByTestId('host-sibling').textContent).toBe('Host dashboard alive');
     expect(screen.getByText('Plugin UI failed to render')).toBeTruthy();
-    expect(screen.getByText(/ConfigSection render boom/)).toBeTruthy();
+    expect(screen.getByText('ConfigSection render boom')).toBeTruthy();
+    expect(screen.getByText('WEB_RENDER_CRASH')).toBeTruthy();
     expect(screen.getByText(/"baseUrl": "https:\/\/crash\.example"/)).toBeTruthy();
 
     const entry = getWebPluginClientState().plugins['crash-plugin'];
@@ -98,13 +105,66 @@ describe('PluginErrorBoundary', () => {
 
     expect(screen.getByTestId('host-sibling').textContent).toBe('Still healthy');
     expect(screen.getByText('Plugin UI failed to render')).toBeTruthy();
-    expect(screen.getByText(/ApiPathsSection render boom/)).toBeTruthy();
+    expect(screen.getByText('ApiPathsSection render boom')).toBeTruthy();
     expect(screen.queryByText('Saved configuration')).toBeNull();
+  });
+
+  it('resets a tripped PluginErrorBoundary when the owning plugin sha256 changes on upgrade', () => {
+    commitWebPluginClientState({
+      synced: true,
+      syncError: null,
+      plugins: {
+        'crash-plugin': {
+          pluginId: 'crash-plugin',
+          sha256: 'sha-v1',
+          status: 'loaded',
+          serverStatus: 'active',
+          diagnostics: [],
+        },
+      },
+    });
+    upstreamWebRegistry.setPluginOverlay('crash-plugin', [crashingPluginRegistration(true)]);
+    const record = crashUpstreamRecord('up_upgrade', { baseUrl: 'https://crash.example' });
+
+    renderInApp(<UpstreamKindConfigSection onPatch={() => {}} record={record} />);
+    expect(screen.getByText('Plugin UI failed to render')).toBeTruthy();
+
+    act(() => {
+      upstreamWebRegistry.setPluginOverlay('crash-plugin', [crashingPluginRegistration(false)]);
+      commitWebPluginClientState({
+        plugins: {
+          'crash-plugin': {
+            pluginId: 'crash-plugin',
+            sha256: 'sha-v2',
+            status: 'loaded',
+            serverStatus: 'active',
+            diagnostics: [],
+          },
+        },
+      });
+    });
+
+    expect(screen.getByTestId('recovered-plugin').textContent).toBe('Recovered v2');
+  });
+
+  it('renders DegradedConfigView when record.pluginUnavailable is true even if the web bundle loaded', () => {
+    upstreamWebRegistry.setPluginOverlay('crash-plugin', [crashingPluginRegistration(false)]);
+    const record = crashUpstreamRecord(
+      'up_server_down',
+      { baseUrl: 'https://unavailable.example' },
+      { pluginUnavailable: true },
+    );
+
+    renderInApp(<UpstreamKindConfigSection onPatch={() => {}} record={record} />);
+
+    expect(screen.queryByTestId('recovered-plugin')).toBeNull();
+    expect(screen.getByText('Plugin for Crash Vendor is unavailable')).toBeTruthy();
+    expect(screen.getByText(/"baseUrl": "https:\/\/unavailable\.example"/)).toBeTruthy();
   });
 
   it('renders children normally when no render error is thrown', () => {
     renderInApp(
-      <PluginErrorBoundary configPreview={{}} kind="healthy" pluginId="healthy-plugin">
+      <PluginErrorBoundary configPreview={{}} pluginId="healthy-plugin">
         <div data-testid="healthy-child">Healthy plugin form</div>
       </PluginErrorBoundary>,
     );

@@ -5,7 +5,12 @@ import {
   serializeUpstreamRedacted,
 } from '../../src/upstreams/serialize.ts';
 import { refreshModels } from '@floway-dev/gateway-catalog';
-import { getPluginManager } from '@floway-dev/gateway-plugins';
+import {
+  getPluginManager,
+  initPluginManager,
+  PluginManager,
+  UpstreamPluginDriver,
+} from '@floway-dev/gateway-plugins';
 import { createAppTestHarness } from '@floway-dev/gateway-runtime/testing';
 import type { UpstreamKind, UpstreamModelConfig, UpstreamRecord } from '@floway-dev/upstream';
 import { installMockUpstreamRegistrations } from '@floway-dev/upstream/testing';
@@ -17,6 +22,8 @@ export * from '@floway-dev/gateway-runtime/testing';
 const TEST_UPSTREAM_REGISTRATIONS = createMockControlPlaneRegistrations();
 
 export const testUpstreamRegistry = createUpstreamControlPlaneRegistry(TEST_UPSTREAM_REGISTRATIONS);
+const testPluginManager = new PluginManager([new UpstreamPluginDriver(testUpstreamRegistry)]);
+initPluginManager(testPluginManager);
 
 export const installTestUpstreamRegistrations = () =>
   installMockUpstreamRegistrations(TEST_UPSTREAM_REGISTRATIONS.map(registration => registration.runtime));
@@ -35,7 +42,7 @@ export const blueprintUpstreamRecord = (kind: UpstreamKind) =>
   serializeUpstreamBlueprint(testUpstreamRegistry, kind);
 
 const harness = createAppTestHarness({
-  app: createControlPlaneApp(TEST_UPSTREAM_REGISTRATIONS),
+  app: createControlPlaneApp(testUpstreamRegistry, testPluginManager),
   installDefaultMocks: false,
   onReset: () => {
     installTestUpstreamRegistrations();

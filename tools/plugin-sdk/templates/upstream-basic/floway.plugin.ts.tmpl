@@ -1,14 +1,14 @@
 import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';
 
 export default defineFlowayPlugin({
-  id: '{{pluginId}}',
-  name: '{{pluginName}}',
-  version: '{{version}}',
+  id: {{pluginIdTs}},
+  name: {{pluginNameTs}},
+  version: {{versionTs}},
   // Keep very short (half a line to one line); rendered inline on the plugin card.
-  description: '{{displayName}} upstream provider',
+  description: {{descriptionTs}},
   contributions: {
     upstreams: [
-      { kind: '{{upstreamKind}}', displayName: '{{displayName}}' },
+      { kind: {{upstreamKindTs}}, displayName: {{displayNameTs}} },
     ],
   },
   server: {

@@ -1,10 +1,8 @@
-import { DismissCircle24Regular, ErrorCircle24Regular } from '@fluentui/react-icons';
-
 import { useTranslation } from '../../i18n/translation';
-import { formatDiagnosticsSummary, PluginDiagnosticsList } from '../../plugins/diagnostics-list';
+import { PluginIssuesExpander } from './issues-expander';
 import { describePluginIssue } from './status';
 import type { PluginRuntimeReport } from '@floway-dev/gateway-plugins-shared';
-import { DialogShell, OutcomeMessageBar, SettingsExpander } from '@floway-dev/web-ui';
+import { DialogShell, OutcomeMessageBar } from '@floway-dev/web-ui';
 import { InlineMarkdown } from '@floway-dev/web-ui/markdown';
 import { fluentComponents } from '@floway-dev/web-winui';
 
@@ -135,19 +133,7 @@ export function PluginInstallDialog({
             </MessageBar>
           )}
 
-          {staged.report.diagnostics.length > 0 && (
-            <SettingsExpander
-              contentFlush
-              defaultOpen
-              description={formatDiagnosticsSummary(staged.report.diagnostics, t)}
-              header={t('plugins.detail.issues')}
-              icon={staged.report.diagnostics.some(item => item.severity === 'error')
-                ? <DismissCircle24Regular />
-                : <ErrorCircle24Regular />}
-            >
-              <PluginDiagnosticsList diagnostics={staged.report.diagnostics} />
-            </SettingsExpander>
-          )}
+          <PluginIssuesExpander diagnostics={staged.report.diagnostics} />
 
           {commitError && (
             <OutcomeMessageBar onDismiss={onDismissCommitError}>{commitError}</OutcomeMessageBar>

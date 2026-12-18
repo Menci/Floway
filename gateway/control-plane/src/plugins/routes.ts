@@ -2,7 +2,6 @@ import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 
 import {
-  parsePluginWebAssetPath,
   PluginOperationError,
   type PluginManager,
 } from '@floway-dev/gateway-plugins';
@@ -14,34 +13,51 @@ import {
   type AuthVars,
 } from '@floway-dev/gateway-runtime';
 
+const PLUGINS_API_BASE_PATH = '/api/plugins';
+
 const updatePluginBody = z.object({
   enabled: z.boolean(),
 }).strict();
 
 type UploadedArchiveResult =
-  | { readonly ok: true; readonly bytes: Uint8Array; readonly formData?: FormData }
+  | { readonly ok: true; readonly bytes: Uint8Array }
   | { readonly ok: false; readonly error: string };
 
-const readUploadedPluginBytes = async (c: Context): Promise<UploadedArchiveResult> => {
-  const contentType = c.req.header('content-type')?.toLowerCase() ?? '';
-  if (contentType.includes('multipart/form-data')) {
-    let formData: FormData;
-    try {
-      formData = await c.req.formData();
-    } catch {
-      return { ok: false, error: 'Invalid multipart/form-data payload' };
-    }
-    const file = formData.get('file');
-    if (file === null || typeof file === 'string') {
-      return { ok: false, error: 'Missing plugin archive file field "file"' };
-    }
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    if (bytes.byteLength === 0) {
-      return { ok: false, error: 'Plugin archive file is empty' };
-    }
-    return { ok: true, bytes, formData };
-  }
+export const buildPluginWebAssetUrl = (
+  pluginId: string,
+  sha256: string,
+  assetPath: string,
+): string => {
+  const encodedPath = assetPath.split('/').map(encodeURIComponent).join('/');
+  return `${PLUGINS_API_BASE_PATH}/${encodeURIComponent(pluginId)}/${encodeURIComponent(sha256)}/assets/${encodedPath}`;
+};
 
+export const parsePluginWebAssetPath = (
+  fullPath: string,
+  pluginId: string,
+  sha256: string,
+): string | null => {
+  const prefix = `${PLUGINS_API_BASE_PATH}/${encodeURIComponent(pluginId)}/${encodeURIComponent(sha256)}/assets/`;
+  if (!fullPath.startsWith(prefix)) return null;
+  const raw = fullPath.slice(prefix.length);
+  if (raw.length === 0) return null;
+
+  const decodedSegments: string[] = [];
+  for (const segment of raw.split('/')) {
+    if (segment.length === 0) return null;
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(segment);
+    } catch {
+      return null;
+    }
+    if (decoded.includes('/')) return null;
+    decodedSegments.push(decoded);
+  }
+  return decodedSegments.join('/');
+};
+
+const readUploadedPluginBytes = async (c: Context): Promise<UploadedArchiveResult> => {
   let bytes: Uint8Array;
   try {
     bytes = new Uint8Array(await c.req.arrayBuffer());
@@ -52,15 +68,6 @@ const readUploadedPluginBytes = async (c: Context): Promise<UploadedArchiveResul
     return { ok: false, error: 'Plugin archive body is empty' };
   }
   return { ok: true, bytes };
-};
-
-const readExistingPluginId = (c: Context, formData?: FormData): string | undefined => {
-  const formRaw = formData?.get('existingPluginId');
-  const trimmedForm = typeof formRaw === 'string' ? formRaw.trim() : '';
-  if (trimmedForm.length > 0) return trimmedForm;
-
-  const trimmedQuery = c.req.query('existingPluginId')?.trim() ?? '';
-  return trimmedQuery.length > 0 ? trimmedQuery : undefined;
 };
 
 const handlePluginOp = async <T extends Response>(
@@ -88,12 +95,12 @@ export const createPluginRoutes = (pluginManager: PluginManager) =>
   new Hono<{ Variables: AuthVars }>()
     .get('/web-runtime', async c => {
       const { repo } = gatewayRuntimeBindingsFromContext(c);
-      return c.json(await pluginManager.getWebRuntimeResponse(repo), 200);
+      return c.json(await pluginManager.getWebRuntimeResponse(repo, buildPluginWebAssetUrl), 200);
     })
     .get('/:id/:sha256/assets/*', async c => {
       const id = c.req.param('id');
       const sha256 = c.req.param('sha256');
-      const assetPath = parsePluginWebAssetPath(c.req.path, id, sha256);
+      const assetPath = parsePluginWebAssetPath(new URL(c.req.url).pathname, id, sha256);
       if (assetPath === null) {
         return c.json({ error: 'Plugin asset not found' }, 404);
       }
@@ -138,16 +145,9 @@ export const createPluginRoutes = (pluginManager: PluginManager) =>
     .post('/validate', adminDirectAuthMiddleware, async c => {
       const uploaded = await readUploadedPluginBytes(c);
       if (!uploaded.ok) return c.json({ error: uploaded.error }, 400);
-      const existingPluginId = readExistingPluginId(c, uploaded.formData);
       const { repo } = gatewayRuntimeBindingsFromContext(c);
-      return await handlePluginOp(c, async () => {
-        const report = await pluginManager.validateArchive(
-          uploaded.bytes,
-          repo,
-          existingPluginId !== undefined ? { existingPluginId } : undefined,
-        );
-        return c.json(report, 200);
-      });
+      return await handlePluginOp(c, async () =>
+        c.json(await pluginManager.validateArchive(uploaded.bytes, repo), 200));
     })
     .post('/', adminDirectAuthMiddleware, async c => {
       if (!isPluginsSupported()) {
@@ -156,19 +156,10 @@ export const createPluginRoutes = (pluginManager: PluginManager) =>
       const uploaded = await readUploadedPluginBytes(c);
       if (!uploaded.ok) return c.json({ error: uploaded.error }, 400);
       const { repo, fileStore } = gatewayRuntimeBindingsFromContext(c);
-      return await handlePluginOp(c, async () =>
-        c.json(await pluginManager.install(uploaded.bytes, repo, fileStore), 201));
-    })
-    .put('/:id', adminDirectAuthMiddleware, async c => {
-      if (!isPluginsSupported()) {
-        return c.json({ error: 'Plugins are not supported on this runtime.' }, 501);
-      }
-      const id = c.req.param('id');
-      const uploaded = await readUploadedPluginBytes(c);
-      if (!uploaded.ok) return c.json({ error: uploaded.error }, 400);
-      const { repo, fileStore } = gatewayRuntimeBindingsFromContext(c);
-      return await handlePluginOp(c, async () =>
-        c.json(await pluginManager.upgrade(id, uploaded.bytes, repo, fileStore), 200));
+      return await handlePluginOp(c, async () => {
+        const result = await pluginManager.installOrUpdate(uploaded.bytes, repo, fileStore);
+        return c.json(result.report, result.created ? 201 : 200);
+      });
     })
     .patch('/:id', adminDirectAuthMiddleware, zValidator('json', updatePluginBody), async c => {
       const id = c.req.param('id');

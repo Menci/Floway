@@ -1,85 +1,70 @@
 import type { TFunction } from '../../i18n/translation';
 import type { WebPluginClientStatus } from '../../plugins/client-state';
-import type { PluginRuntimeReport, PluginWebStatus } from '@floway-dev/gateway-plugins-shared';
+import type { PluginRuntimeReport } from '@floway-dev/gateway-plugins-shared';
 
-export type DisplayedWebStatus = PluginWebStatus | 'failed';
+type PluginIssueKind =
+  | 'incompatible'
+  | 'failedToStart'
+  | 'uiUnavailable'
+  | 'updateRecommended'
+  | 'partial';
 
-export interface PluginIssueSummary {
-  readonly tone: 'critical' | 'caution';
-  readonly shortLabel: string;
-  readonly title: string;
-  readonly detail: string;
-}
+type PluginIssueTone = 'critical' | 'caution';
 
-export const effectiveWebStatusFor = (
+const classifyPluginIssue = (
   plugin: PluginRuntimeReport,
   clientStatus: WebPluginClientStatus | undefined,
-): DisplayedWebStatus => {
-  if (clientStatus === 'failed' && (plugin.webStatus === 'compatible' || plugin.webStatus === 'warning')) {
-    return 'failed';
+): PluginIssueKind | null => {
+  if (!plugin.enabled) return null;
+
+  if (plugin.serverStatus === 'incompatible') return 'incompatible';
+  if (plugin.serverStatus === 'failed') return 'failedToStart';
+
+  const displayedWebStatus =
+    clientStatus === 'failed' && (plugin.webStatus === 'compatible' || plugin.webStatus === 'warning')
+      ? 'failed'
+      : plugin.webStatus;
+
+  // Check overall incompatibility (including web-only incompatible plugins
+  // where serverStatus is 'not-provided') before uiUnavailable, which assumes
+  // a running server side ('active' or 'standby').
+  if (plugin.status === 'incompatible') return 'incompatible';
+  if (plugin.serverStatus === 'not-provided' && displayedWebStatus === 'failed') {
+    return 'failedToStart';
   }
-  return plugin.webStatus;
+
+  if (displayedWebStatus === 'incompatible' || displayedWebStatus === 'failed') {
+    return 'uiUnavailable';
+  }
+  if (displayedWebStatus === 'warning') return 'updateRecommended';
+  if (plugin.status === 'partial') return 'partial';
+  return null;
+};
+
+const toneForIssueKind = (kind: PluginIssueKind): PluginIssueTone =>
+  kind === 'incompatible' || kind === 'failedToStart' ? 'critical' : 'caution';
+
+export const pluginIssueTone = (
+  plugin: PluginRuntimeReport,
+  clientStatus: WebPluginClientStatus | undefined,
+): PluginIssueTone | null => {
+  const kind = classifyPluginIssue(plugin, clientStatus);
+  return kind === null ? null : toneForIssueKind(kind);
 };
 
 export const describePluginIssue = (
   plugin: PluginRuntimeReport,
   clientStatus: WebPluginClientStatus | undefined,
   t: TFunction,
-): PluginIssueSummary | null => {
-  if (!plugin.enabled) return null;
-
-  if (plugin.serverStatus === 'incompatible') {
-    return {
-      tone: 'critical',
-      shortLabel: t('plugins.issues.incompatible.short'),
-      title: t('plugins.issues.incompatible.title'),
-      detail: t('plugins.issues.incompatible.detail'),
-    };
-  }
-  if (plugin.serverStatus === 'failed') {
-    return {
-      tone: 'critical',
-      shortLabel: t('plugins.issues.failedToStart.short'),
-      title: t('plugins.issues.failedToStart.title'),
-      detail: t('plugins.issues.failedToStart.detail'),
-    };
-  }
-
-  const displayedWebStatus = effectiveWebStatusFor(plugin, clientStatus);
-  if (displayedWebStatus === 'incompatible' || displayedWebStatus === 'failed') {
-    return {
-      tone: 'caution',
-      shortLabel: t('plugins.issues.uiUnavailable.short'),
-      title: t('plugins.issues.uiUnavailable.title'),
-      detail: t('plugins.issues.uiUnavailable.detail'),
-    };
-  }
-  if (displayedWebStatus === 'warning') {
-    return {
-      tone: 'caution',
-      shortLabel: t('plugins.issues.updateRecommended.short'),
-      title: t('plugins.issues.updateRecommended.title'),
-      detail: t('plugins.issues.updateRecommended.detail'),
-    };
-  }
-
-  if (plugin.status === 'incompatible') {
-    return {
-      tone: 'critical',
-      shortLabel: t('plugins.issues.incompatible.short'),
-      title: t('plugins.issues.incompatible.title'),
-      detail: t('plugins.issues.incompatible.detail'),
-    };
-  }
-  if (plugin.status === 'partial') {
-    return {
-      tone: 'caution',
-      shortLabel: t('plugins.issues.partial.short'),
-      title: t('plugins.issues.partial.title'),
-      detail: t('plugins.issues.partial.detail'),
-    };
-  }
-  return null;
+) => {
+  const kind = classifyPluginIssue(plugin, clientStatus);
+  if (kind === null) return null;
+  return {
+    tone: toneForIssueKind(kind),
+    shortLabel: t(`plugins.issues.${kind}.short`),
+    title: t(`plugins.issues.${kind}.title`),
+    detail: t(`plugins.issues.${kind}.detail`),
+  };
 };
 
 export const pluginProvidesText = (plugin: PluginRuntimeReport): string =>
@@ -87,7 +72,7 @@ export const pluginProvidesText = (plugin: PluginRuntimeReport): string =>
 
 export const pluginUsedBySummary = (plugin: PluginRuntimeReport, t: TFunction): string | null => {
   if (plugin.inUse.length === 0) return null;
-  const names = plugin.inUse.map(ref => ref.upstreamName);
+  const names = plugin.inUse.map(ref => ref.resourceName);
   return names.length <= 2
     ? names.join(', ')
     : t('plugins.list.usedBySummary', {
@@ -95,11 +80,3 @@ export const pluginUsedBySummary = (plugin: PluginRuntimeReport, t: TFunction): 
         count: names.length - 2,
       });
 };
-
-export const sortPluginsByName = (plugins: readonly PluginRuntimeReport[]): PluginRuntimeReport[] =>
-  [...plugins].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-
-export const archiveUploadOptions = (bytes: ArrayBuffer) => ({
-  headers: { 'Content-Type': 'application/octet-stream' },
-  init: { body: bytes },
-});

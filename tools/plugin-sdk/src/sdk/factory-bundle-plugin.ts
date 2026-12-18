@@ -9,15 +9,30 @@ import {
 } from 'oxc-parser';
 import type { Plugin } from 'vite';
 
-import { auditPluginBundleJs } from './audit.ts';
+import { scanPluginEntryModule } from '@floway-dev/gateway-plugins/archive';
 import {
   HOST_SERVER_MODULE_SPECIFIER_SET,
+  HOST_SERVER_MODULE_SPECIFIERS,
   HOST_WEB_MODULE_SPECIFIER_SET,
+  HOST_WEB_MODULE_SPECIFIERS,
   type PluginSide,
 } from '@floway-dev/gateway-plugins-shared';
 
 const VALID_IDENTIFIER_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 const FLOWAY_PACKAGE_NAME_PATTERN = /^@floway-dev\/[^/]+/;
+const DISALLOWED_PLATFORM_SCHEMES = ['node:', 'cloudflare:', 'bun:', 'deno:', 'workerd:'] as const;
+
+// UI singletons shared by the Floway dashboard host: bundling a private copy
+// into a `.flwplg` breaks React context, Fluent theme/portal state, router
+// navigation, or i18n instances. Plugins must reach them through whitelisted
+// host facades (`@floway-dev/web-winui`, `@floway-dev/web-ui`, `@floway-dev/web-i18n`).
+const HOST_SHARED_UI_SINGLETON_PACKAGES = [
+  '@fluentui/react-components',
+  'i18next',
+  'react-i18next',
+  'react-router',
+  'react-router-dom',
+] as const;
 
 interface TextEdit {
   readonly start: number;
@@ -29,6 +44,41 @@ interface ExportEntry {
   readonly exportedName: string;
   readonly localExpr: string;
 }
+
+const compareCodeUnits = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+const stripQueryAndHash = (specifier: string): string => {
+  const queryIndex = specifier.indexOf('?');
+  const hashIndex = specifier.indexOf('#');
+  const cut = queryIndex === -1
+    ? hashIndex
+    : hashIndex === -1
+      ? queryIndex
+      : Math.min(queryIndex, hashIndex);
+  return cut === -1 ? specifier : specifier.slice(0, cut);
+};
+
+const extractPackageName = (specifier: string): string | null => {
+  if (specifier.startsWith('@')) {
+    const match = /^@[^/]+\/[^/]+/.exec(specifier);
+    return match?.[0] ?? null;
+  }
+  const slashIndex = specifier.indexOf('/');
+  return slashIndex === -1 ? specifier : specifier.slice(0, slashIndex);
+};
+
+const extractFlowayPackageName = (specifier: string): string | null =>
+  FLOWAY_PACKAGE_NAME_PATTERN.exec(specifier)?.[0] ?? null;
+
+const HOST_SHARED_PACKAGE_NAMES: ReadonlySet<string> = (() => {
+  const names = new Set<string>(HOST_SHARED_UI_SINGLETON_PACKAGES);
+  for (const specifier of [...HOST_SERVER_MODULE_SPECIFIERS, ...HOST_WEB_MODULE_SPECIFIERS]) {
+    if (specifier.startsWith('@floway-dev/')) continue;
+    const pkgName = extractPackageName(specifier);
+    if (pkgName !== null) names.add(pkgName);
+  }
+  return names;
+})();
 
 const readModuleExportName = (node: ModuleExportName): string =>
   node.type === 'Identifier' ? node.name : node.value;
@@ -87,27 +137,32 @@ const applyEdits = (source: string, edits: readonly TextEdit[]): string => {
   return output;
 };
 
-const extractFlowayPackageName = (specifier: string): string | null =>
-  FLOWAY_PACKAGE_NAME_PATTERN.exec(specifier)?.[0] ?? null;
-
 const allowedHostSpecifiersForSide = (side: PluginSide): ReadonlySet<string> =>
   side === 'server' ? HOST_SERVER_MODULE_SPECIFIER_SET : HOST_WEB_MODULE_SPECIFIER_SET;
 
-export interface TransformToB2FactoryOptions {
+export const auditPluginBundleJs = (source: string, filename: string): readonly string[] => {
+  const scan = scanPluginEntryModule(filename, source);
+  return [
+    ...scan.syntaxErrors.map(msg => `Syntax error in ${filename}: ${msg}`),
+    ...scan.disallowedImports.map(item => item.message),
+  ];
+};
+
+export interface TransformToPluginFactoryOptions {
   readonly filename: string;
   readonly side: PluginSide;
   readonly allowedHostSpecifiers?: ReadonlySet<string>;
 }
 
-export interface TransformToB2FactoryResult {
+export interface TransformToPluginFactoryResult {
   readonly code: string;
   readonly importedSymbols: Record<string, Set<string>>;
 }
 
-export const transformChunkToB2Factory = (
+export const transformChunkToPluginFactory = (
   code: string,
-  options: TransformToB2FactoryOptions,
-): TransformToB2FactoryResult => {
+  options: TransformToPluginFactoryOptions,
+): TransformToPluginFactoryResult => {
   const allowedHostSpecifiers = options.allowedHostSpecifiers ?? allowedHostSpecifiersForSide(options.side);
   const parsed = parseSync(options.filename, code, { sourceType: 'module' });
   if (parsed.errors.length > 0) {
@@ -116,10 +171,14 @@ export const transformChunkToB2Factory = (
     );
   }
 
+  const importParam = pickUniquePrefix(code, '__flowayImport');
   const modPrefix = pickUniquePrefix(code, '__flowayMod_');
+  const omitPrefix = pickUniquePrefix(code, '__flowayOmit_');
   const defaultExportVar = pickUniquePrefix(code, '__flowayDefaultExport');
   let modCounter = 0;
+  let omitCounter = 0;
   const nextModVar = (): string => `${modPrefix}${modCounter++}`;
+  const nextOmitVar = (): string => `${omitPrefix}${omitCounter++}`;
 
   const importedSymbols: Record<string, Set<string>> = {};
   const recordSymbol = (specifier: string, symbolName: string): void => {
@@ -166,7 +225,7 @@ export const transformChunkToB2Factory = (
 
       if (statement.specifiers.length === 0) {
         recordSymbol(specifier, '*');
-        hoistedImports.push(`  __flowayImport(${JSON.stringify(specifier)});`);
+        hoistedImports.push(`  ${importParam}(${JSON.stringify(specifier)});`);
         continue;
       }
 
@@ -176,19 +235,19 @@ export const transformChunkToB2Factory = (
 
       if (defaultSpecs.length === 0 && namespaceSpecs.length === 1 && namedSpecs.length === 0) {
         recordSymbol(specifier, '*');
-        hoistedImports.push(`  const ${namespaceSpecs[0]!.local.name} = __flowayImport(${JSON.stringify(specifier)});`);
+        hoistedImports.push(`  const ${namespaceSpecs[0]!.local.name} = ${importParam}(${JSON.stringify(specifier)});`);
         continue;
       }
 
       if (defaultSpecs.length === 0 && namespaceSpecs.length === 0 && namedSpecs.length > 0) {
         hoistedImports.push(
-          formatNamedImportDeclaration(specifier, namedSpecs, `__flowayImport(${JSON.stringify(specifier)})`),
+          formatNamedImportDeclaration(specifier, namedSpecs, `${importParam}(${JSON.stringify(specifier)})`),
         );
         continue;
       }
 
       const modVar = nextModVar();
-      hoistedImports.push(`  const ${modVar} = __flowayImport(${JSON.stringify(specifier)});`);
+      hoistedImports.push(`  const ${modVar} = ${importParam}(${JSON.stringify(specifier)});`);
 
       for (const spec of defaultSpecs) {
         recordSymbol(specifier, 'default');
@@ -210,7 +269,7 @@ export const transformChunkToB2Factory = (
         ensureAllowedHost(specifier);
         edits.push({ start: statement.start, end: statement.end, replacement: '' });
         const modVar = nextModVar();
-        hoistedImports.push(`  const ${modVar} = __flowayImport(${JSON.stringify(specifier)});`);
+        hoistedImports.push(`  const ${modVar} = ${importParam}(${JSON.stringify(specifier)});`);
         for (const spec of statement.specifiers) {
           const importedName = readModuleExportName(spec.local);
           const exportedName = readModuleExportName(spec.exported);
@@ -268,14 +327,18 @@ export const transformChunkToB2Factory = (
       edits.push({ start: statement.start, end: statement.end, replacement: '' });
       recordSymbol(specifier, '*');
       const modVar = nextModVar();
-      hoistedImports.push(`  const ${modVar} = __flowayImport(${JSON.stringify(specifier)});`);
+      hoistedImports.push(`  const ${modVar} = ${importParam}(${JSON.stringify(specifier)});`);
       if (statement.exported) {
         exportEntries.push({
           exportedName: readModuleExportName(statement.exported),
           localExpr: modVar,
         });
       } else {
-        exportSpreads.push(`...${modVar}`);
+        // Per ESM semantics, `export * from 'mod'` re-exports all bindings except `default`.
+        const omitVar = nextOmitVar();
+        const restVar = nextModVar();
+        hoistedImports.push(`  const { default: ${omitVar}, ...${restVar} } = ${modVar};`);
+        exportSpreads.push(`...${restVar}`);
       }
     }
   }
@@ -286,7 +349,7 @@ export const transformChunkToB2Factory = (
     ...exportEntries.map(entry => formatPropertyBinding(entry.exportedName, entry.localExpr)),
   ];
 
-  const sections: string[] = ['export default (__flowayImport) => {'];
+  const sections: string[] = [`export default (${importParam}) => {`];
   if (hoistedImports.length > 0) {
     sections.push(hoistedImports.join('\n'));
   }
@@ -307,31 +370,34 @@ export const transformChunkToB2Factory = (
   return { code: finalCode, importedSymbols };
 };
 
-export interface B2FactoryBuildCapture {
+export interface PluginFactoryBundleCapture {
   importedSymbols: Record<string, Set<string>>;
   bundledModuleIds: readonly string[];
   emittedCss: string;
 }
 
-export interface B2FactoryPluginOptions {
+export interface PluginFactoryBundlerOptions {
   readonly side: PluginSide;
+}
+
+export interface InternalPluginFactoryBundlerOptions extends PluginFactoryBundlerOptions {
   readonly allowedBundledFlowayPackages?: ReadonlySet<string>;
 }
 
-export const b2FactoryPlugin = (
-  options: B2FactoryPluginOptions,
-): { readonly plugin: Plugin; readonly capture: B2FactoryBuildCapture } => {
+export const createPluginFactoryBundler = (
+  options: InternalPluginFactoryBundlerOptions,
+): { readonly plugin: Plugin; readonly capture: PluginFactoryBundleCapture } => {
   const allowedHostSpecifiers = allowedHostSpecifiersForSide(options.side);
   const allowedBundledFlowayPackages = options.allowedBundledFlowayPackages ?? new Set<string>();
 
-  const capture: B2FactoryBuildCapture = {
+  const capture: PluginFactoryBundleCapture = {
     importedSymbols: {},
     bundledModuleIds: [],
     emittedCss: '',
   };
 
   const plugin: Plugin = {
-    name: `floway-b2-factory-${options.side}`,
+    name: `floway-plugin-factory-${options.side}`,
     enforce: 'pre',
     resolveId(source, importer) {
       if (
@@ -345,7 +411,12 @@ export const b2FactoryPlugin = (
         return null;
       }
 
-      if (source.startsWith('node:') || source.startsWith('cloudflare:') || isBuiltin(source)) {
+      const bareSource = stripQueryAndHash(source);
+
+      if (
+        DISALLOWED_PLATFORM_SCHEMES.some(scheme => bareSource.startsWith(scheme))
+        || isBuiltin(bareSource)
+      ) {
         throw new Error(
           `Disallowed platform builtin import "${source}" from "${importer ?? '<entry>'}" in ${options.side} plugin bundle. `
           + 'Floway plugins must use Web Standard APIs and whitelisted host modules only.',
@@ -356,14 +427,23 @@ export const b2FactoryPlugin = (
         return { id: source, external: true };
       }
 
-      const flowayPkg = extractFlowayPackageName(source);
+      const flowayPkg = extractFlowayPackageName(bareSource);
       if (flowayPkg !== null) {
-        if (allowedBundledFlowayPackages.has(source) || allowedBundledFlowayPackages.has(flowayPkg)) {
+        if (allowedBundledFlowayPackages.has(bareSource) || allowedBundledFlowayPackages.has(flowayPkg)) {
           return null;
         }
         throw new Error(
           `Disallowed host package import "${source}" from "${importer ?? '<entry>'}" in ${options.side} plugin bundle. `
           + `Only whitelisted ${options.side} host modules may be imported from @floway-dev/*.`,
+        );
+      }
+
+      const pkgName = extractPackageName(bareSource);
+      if (pkgName !== null && HOST_SHARED_PACKAGE_NAMES.has(pkgName)) {
+        throw new Error(
+          `Disallowed host package import "${source}" from "${importer ?? '<entry>'}" in ${options.side} plugin bundle. `
+          + `"${pkgName}" is provided by the Floway host; import only whitelisted ${options.side} host specifiers `
+          + 'so a second copy is never bundled into the plugin.',
         );
       }
 
@@ -378,18 +458,20 @@ export const b2FactoryPlugin = (
         );
       }
 
+      const cssAssets = Object.values(bundle)
+        .filter((item): item is Extract<typeof item, { type: 'asset' }> =>
+          item.type === 'asset' && item.fileName.endsWith('.css'))
+        .sort((a, b) => compareCodeUnits(a.fileName, b.fileName));
       const cssParts: string[] = [];
-      for (const item of Object.values(bundle)) {
-        if (item.type === 'asset' && item.fileName.endsWith('.css')) {
-          const text = typeof item.source === 'string'
-            ? item.source
-            : new TextDecoder().decode(item.source);
-          if (text.trim().length > 0) cssParts.push(text.trim());
-        }
+      for (const item of cssAssets) {
+        const text = typeof item.source === 'string'
+          ? item.source
+          : new TextDecoder().decode(item.source);
+        if (text.trim().length > 0) cssParts.push(text.trim());
       }
 
       const chunk = chunks[0]!;
-      const transformed = transformChunkToB2Factory(chunk.code, {
+      const transformed = transformChunkToPluginFactory(chunk.code, {
         filename: chunk.fileName,
         side: options.side,
         allowedHostSpecifiers,
@@ -404,3 +486,8 @@ export const b2FactoryPlugin = (
 
   return { plugin, capture };
 };
+
+export const pluginFactoryBundler = (
+  options: PluginFactoryBundlerOptions,
+): { readonly plugin: Plugin; readonly capture: PluginFactoryBundleCapture } =>
+  createPluginFactoryBundler({ side: options.side });

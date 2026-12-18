@@ -1,8 +1,8 @@
 import { create } from 'zustand';
 
 import { api, callApi } from '../../api/client';
-import { sortPluginsByName } from './status';
-import { PLUGIN_ARCHIVE_EXTENSION, type PluginRuntimeReport } from '@floway-dev/gateway-plugins-shared';
+import { syncWebPlugins } from '../../plugins/loader';
+import type { PluginRuntimeReport } from '@floway-dev/gateway-plugins-shared';
 
 export interface PluginsSectionData {
   supported: boolean | null;
@@ -10,11 +10,14 @@ export interface PluginsSectionData {
   error: string | null;
 }
 
-export interface PluginPickerState {
+interface PluginPickerState {
   pickerQuery: string;
   pickerScrollTop: number;
   pickerHasScroll: boolean;
 }
+
+const sortPluginsByName = (plugins: readonly PluginRuntimeReport[]): PluginRuntimeReport[] =>
+  [...plugins].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 
 const emptySectionData: PluginsSectionData = {
   supported: null,
@@ -37,12 +40,12 @@ interface PluginsDataStore extends PluginsSectionData, PluginPickerState {
   setPickerQuery: (query: string) => void;
   setPickerScrollTop: (scrollTop: number) => void;
   resetPicker: () => void;
-  reset: () => void;
+  resetForTesting: () => void;
 }
 
-// Holds loaded plugin reports and breadcrumb switcher filter/scroll state
-// across the list and detail subpages so drilling into a plugin or switching
-// between plugins avoids redundant refetches.
+// Holds loaded plugin reports (kept sorted by name) and breadcrumb switcher
+// filter/scroll state across the list and detail subpages so drilling into a
+// plugin or switching between plugins avoids redundant refetches.
 export const usePluginsDataStore = create<PluginsDataStore>(set => ({
   ...emptySectionData,
   ...emptyPickerState,
@@ -70,17 +73,21 @@ export const usePluginsDataStore = create<PluginsDataStore>(set => ({
   setPickerQuery: pickerQuery => set({ pickerQuery, pickerScrollTop: 0, pickerHasScroll: false }),
   setPickerScrollTop: pickerScrollTop => set({ pickerScrollTop, pickerHasScroll: true }),
   resetPicker: () => set(emptyPickerState),
-  reset: () => set({ ...emptySectionData, ...emptyPickerState }),
+  resetForTesting: () => set({ ...emptySectionData, ...emptyPickerState }),
 }));
 
 export const loadPluginsSection = async (): Promise<PluginsSectionData> => {
   usePluginsDataStore.getState().resetPicker();
+  // Reconcile the browser runtime with server state whenever an operator enters
+  // the Plugins section so out-of-band CLI or multi-tab changes are reflected.
+  void syncWebPlugins();
   const result = await callApi(() => api.api.plugins.$get());
   const snapshot: PluginsSectionData = result.error
     ? { supported: null, plugins: null, error: result.error.message }
-    : { supported: result.data.supported, plugins: sortPluginsByName(result.data.plugins), error: null };
+    : { supported: result.data.supported, plugins: result.data.plugins, error: null };
   usePluginsDataStore.getState().setSnapshot(snapshot);
-  return snapshot;
+  const { supported, plugins, error } = usePluginsDataStore.getState();
+  return { supported, plugins, error };
 };
 
 export const reloadPlugins = async (): Promise<
@@ -91,41 +98,14 @@ export const reloadPlugins = async (): Promise<
   if (result.error) {
     return { data: null, supported: null, error: result.error.message };
   }
-  const plugins = sortPluginsByName(result.data.plugins);
-  usePluginsDataStore.setState({ supported: result.data.supported, plugins, error: null });
-  return { data: plugins, supported: result.data.supported, error: null };
-};
-
-const filenameFromContentDisposition = (header: string | null, fallback: string): string => {
-  if (!header) return fallback;
-  const match = /filename="([^"]+)"/.exec(header);
-  return match?.[1] ?? fallback;
-};
-
-export const downloadPluginArchive = async (plugin: PluginRuntimeReport): Promise<string | null> => {
-  const response = await api.api.plugins[':id'].archive.$get({ param: { id: plugin.id } });
-  if (!response.ok) {
-    let message = `HTTP ${response.status}`;
-    try {
-      const parsed = (await response.json()) as { error?: unknown };
-      if (typeof parsed.error === 'string' && parsed.error.length > 0) message = parsed.error;
-    } catch {
-      // Non-JSON error body; keep status summary.
-    }
-    return message;
-  }
-
-  const blob = await response.blob();
-  const fallback = `${plugin.id}-${plugin.version}${PLUGIN_ARCHIVE_EXTENSION}`;
-  const filename = filenameFromContentDisposition(response.headers.get('content-disposition'), fallback);
-  const url = URL.createObjectURL(blob);
-  try {
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    link.click();
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-  return null;
+  usePluginsDataStore.getState().setSnapshot({
+    supported: result.data.supported,
+    plugins: result.data.plugins,
+    error: null,
+  });
+  return {
+    data: usePluginsDataStore.getState().plugins!,
+    supported: result.data.supported,
+    error: null,
+  };
 };

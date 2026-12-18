@@ -63,6 +63,8 @@ export type {
   StoredOpenAIResponsesItem,
   StoredOpenAIResponsesSnapshot,
   StoredPluginRecord,
+  StoredPluginServerEvaluation,
+  StoredPluginServerStatus,
   StoredUpstreamMeta,
   StoredUpstreamRecord,
   StoredUpstreamResponsesState,

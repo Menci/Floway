@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { compose } from '@floway-dev/pipeline';
-import type { PluginContext } from '@floway-dev/plugin-sdk';
+import type { UpstreamPluginContext } from '@floway-dev/plugin-sdk';
 import {
   createBuildHttpRequestStage,
   createDecodeProtocolResponseStage,
@@ -39,7 +39,7 @@ export interface {{pascalKind}}StoredConfig {
 }
 
 export type {{pascalKind}}DashboardRecord = DashboardUpstreamRecordBase & {
-  kind: '{{upstreamKind}}';
+  kind: {{upstreamKindTs}};
   config: Omit<{{pascalKind}}StoredConfig, 'apiKey'> & {
     apiKey?: string;
     apiKeySet?: boolean;
@@ -136,7 +136,7 @@ const pipelines = {
 } satisfies UpstreamPipelineMap;
 
 const runtimeRegistration: UpstreamRegistration = {
-  kind: '{{upstreamKind}}',
+  kind: {{upstreamKindTs}},
   defaultOptions: DEFAULT_OPTIONS,
   catalogMode: 'local-manual',
   pipelines,
@@ -145,7 +145,7 @@ const runtimeRegistration: UpstreamRegistration = {
 };
 
 export const controlPlaneRegistration = defineUpstreamControlPlaneRegistration<{{pascalKind}}DashboardRecord>()({
-  kind: '{{upstreamKind}}',
+  kind: {{upstreamKindTs}},
   runtime: runtimeRegistration,
   createBodyFields: {
     config: configSchema,
@@ -157,7 +157,7 @@ export const controlPlaneRegistration = defineUpstreamControlPlaneRegistration<{
     const config = parseConfig(upstream.config);
     return {
       ...base,
-      kind: '{{upstreamKind}}' as const,
+      kind: {{upstreamKindTs}} as const,
       config: { baseUrl: config.baseUrl, apiKeySet: hasSecret(config.apiKey) },
       manual_models: cloneValue([...manualModels]),
       state: statelessUpstream(upstream),
@@ -167,7 +167,7 @@ export const controlPlaneRegistration = defineUpstreamControlPlaneRegistration<{
     const config = parseConfig(upstream.config);
     return {
       ...base,
-      kind: '{{upstreamKind}}' as const,
+      kind: {{upstreamKindTs}} as const,
       config: cloneValue(config),
       manual_models: cloneValue([...manualModels]),
       state: statelessUpstream(upstream),
@@ -175,13 +175,13 @@ export const controlPlaneRegistration = defineUpstreamControlPlaneRegistration<{
   },
   serializeBlueprint: base => ({
     ...base,
-    kind: '{{upstreamKind}}' as const,
+    kind: {{upstreamKindTs}} as const,
     config: { baseUrl: '', apiKey: '' },
     manual_models: [] as UpstreamModelConfig[],
     state: null,
   }),
 });
 
-export const setup = (ctx: PluginContext<AnyUpstreamControlPlaneRegistration>): void => {
+export const setup = (ctx: UpstreamPluginContext<AnyUpstreamControlPlaneRegistration>): void => {
   ctx.registerUpstream(controlPlaneRegistration);
 };

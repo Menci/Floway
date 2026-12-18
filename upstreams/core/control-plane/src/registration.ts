@@ -268,15 +268,19 @@ export type MergeUpstreamControlPlaneRoutesSchema<Registrations extends readonly
 export interface UpstreamControlPlaneRegistry<
   Registrations extends readonly AnyUpstreamControlPlaneRegistration[] = readonly AnyUpstreamControlPlaneRegistration[],
 > {
-  readonly registrations: Registrations;
+  // Type-only carrier so generic route and serializer helpers infer `Registrations`.
+  readonly __registrations?: Registrations;
+  find(kind: UpstreamKind): AnyUpstreamControlPlaneRegistration | undefined;
   get(kind: UpstreamKind): AnyUpstreamControlPlaneRegistration;
   has(kind: string): boolean;
   isBuiltin(kind: string): boolean;
   list(): readonly AnyUpstreamControlPlaneRegistration[];
   kinds(): readonly UpstreamKind[];
-  setPluginOverlay(pluginId: string, registrations: readonly AnyUpstreamControlPlaneRegistration[]): void;
-  clearPluginOverlay(pluginId: string): void;
+  setPluginOverlay(pluginId: string, registrations: readonly AnyUpstreamControlPlaneRegistration[]): boolean;
+  clearPluginOverlay(pluginId: string): boolean;
+  clearPluginOverlaysForTesting(): boolean;
   getPluginOwner(kind: string): string | null;
+  subscribe(listener: () => void): () => void;
   getVersion(): number;
 }
 
@@ -294,19 +298,17 @@ export const createUpstreamControlPlaneRegistry = <
   }
 
   return {
-    registrations,
+    find: kind => store.get(kind),
     get: kind => store.require(kind),
     has: kind => store.has(kind),
     isBuiltin: kind => store.isBuiltin(kind),
     list: () => store.list(),
     kinds: () => store.kinds(),
-    setPluginOverlay: (pluginId, pluginRegistrations) => {
-      store.setPluginOverlay(pluginId, pluginRegistrations);
-    },
-    clearPluginOverlay: pluginId => {
-      store.clearPluginOverlay(pluginId);
-    },
+    setPluginOverlay: (pluginId, pluginRegistrations) => store.setPluginOverlay(pluginId, pluginRegistrations),
+    clearPluginOverlay: pluginId => store.clearPluginOverlay(pluginId),
+    clearPluginOverlaysForTesting: () => store.clearOverlays(),
     getPluginOwner: kind => store.getPluginOwner(kind),
+    subscribe: listener => store.subscribe(listener),
     getVersion: () => store.getVersion(),
   };
 };
@@ -322,13 +324,13 @@ export const validateCreateUpstreamBody = (
   if (typeof rawBody !== 'object' || rawBody === null || Array.isArray(rawBody)) {
     return { ok: false, error: 'Request body must be a JSON object' };
   }
-  const kind = (rawBody as { kind?: unknown }).kind;
-  if (typeof kind !== 'string' || !registry.has(kind)) {
+  const rawKind = (rawBody as { kind?: unknown }).kind;
+  const registration = typeof rawKind === 'string' ? registry.find(rawKind) : undefined;
+  if (registration === undefined) {
     return { ok: false, error: `kind must be one of: ${registry.kinds().join(', ')}` };
   }
-  const registration = registry.get(kind);
   const schema = z.object({
-    kind: z.literal(kind),
+    kind: z.literal(registration.kind),
     ...upstreamBaseFields,
     ...registration.createBodyFields,
   });

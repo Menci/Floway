@@ -1788,11 +1788,6 @@ const zhHansCN = {
       list: {
         ariaLabel: '插件列表',
         usedBySummary: '{{first}} 及另外 {{count, number}} 个',
-        tooltipId: '插件 ID',
-        tooltipAuthor: '作者',
-        tooltipDescription: '简介',
-        tooltipProvides: '提供上游',
-        tooltipUsedBy: '引用上游',
       },
       switcher: {
         placeholder: '切换插件',
@@ -1901,12 +1896,13 @@ const zhHansCN = {
         upstreamTooltip: '该上游对应的插件已禁用或不兼容。',
         bannerTitle: '{{name}} 对应的插件不可用',
         bannerDescription: '该上游对应的插件已禁用或不兼容。已保存的配置在下方以只读方式展示。',
+        uiUnavailableBannerTitle: '{{name}} 的设置界面不可用',
+        uiUnavailableBannerDescription: '请求流量仍正常运行，但连接配置在更新该插件前仅支持只读查看。',
         configPreview: '已保存配置',
       },
       errorBoundary: {
         title: '插件界面渲染失败',
         description: '该插件在渲染配置界面时出现异常。已保存的配置在下方以只读方式展示。',
-        configPreview: '已保存配置',
       },
     },
     settings: {

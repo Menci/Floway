@@ -8,6 +8,7 @@ import {
   type UpstreamMetricDisplaySeries,
   type UpstreamMetricSample,
 } from '@floway-dev/upstream-shared';
+import type { AnyUpstreamWebRegistration } from '@floway-dev/upstream-web';
 
 export type ResolvedUpstreamMetricDisplay = UpstreamMetricDisplay;
 
@@ -30,10 +31,9 @@ const decodeUpstreamMetrics = (
   kind: UpstreamMetricsMetadata['kind'],
   samples: readonly UpstreamMetricSample[],
   options: UpstreamMetricDisplayOptions,
+  registration?: AnyUpstreamWebRegistration,
 ): UpstreamMetricDisplaySeries[] => {
-  const resolver = upstreamWebRegistry.has(kind)
-    ? upstreamWebRegistry.get(kind).resolveMetricDisplays
-    : undefined;
+  const resolver = (registration ?? upstreamWebRegistry.find(kind))?.resolveMetricDisplays;
   return resolver !== undefined
     ? resolver(samples, options)
     : resolveUpstreamMetricDisplaySeries(samples, options, () => null);
@@ -63,7 +63,8 @@ export const resolveUpstreamMetricDisplays = (
   samples: readonly UpstreamMetricSample[],
   t: TFunction,
   options: UpstreamMetricDisplayOptions,
-): ResolvedUpstreamMetricDisplaySeries[] => decodeUpstreamMetrics(upstream.kind, samples, options).map(series => ({
+  registration?: AnyUpstreamWebRegistration,
+): ResolvedUpstreamMetricDisplaySeries[] => decodeUpstreamMetrics(upstream.kind, samples, options, registration).map(series => ({
   ...series,
   display: localizeDisplay(series.display, t),
 }));

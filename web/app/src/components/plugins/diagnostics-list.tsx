@@ -1,5 +1,6 @@
-import type { TFunction } from '../i18n/translation';
-import { useTranslation } from '../i18n/translation';
+import type { TFunction } from '../../i18n/translation';
+import { useTranslation } from '../../i18n/translation';
+import { usePluginSharedStyles } from './styles';
 import type { PluginDiagnosticItem } from '@floway-dev/gateway-plugins-shared';
 import { SettingsExpanderItem } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
@@ -18,22 +19,8 @@ const useStyles = makeStyles({
     alignItems: 'baseline',
     rowGap: '2px',
   },
-  pipe: {
-    color: 'var(--winui-text-fill-tertiary)',
-    flexShrink: 0,
-    marginInline: '8px',
-    userSelect: 'none',
-  },
   code: {
     wordBreak: 'break-word',
-  },
-  stack: {
-    margin: 0,
-    maxHeight: '160px',
-    overflow: 'auto',
-    whiteSpace: 'pre-wrap',
-    wordBreak: 'break-word',
-    color: 'var(--winui-text-fill-secondary)',
   },
 });
 
@@ -60,6 +47,7 @@ export function PluginDiagnosticsList({
 }) {
   const { t } = useTranslation();
   const styles = useStyles();
+  const sharedStyles = usePluginSharedStyles();
 
   if (diagnostics.length === 0) return null;
 
@@ -81,13 +69,13 @@ export function PluginDiagnosticsList({
               <div className={styles.metaBlock}>
                 <div className={styles.metaRow}>
                   <Text size={200}>{t(`plugins.diagnostics.side.${item.side}`)}</Text>
-                  <span aria-hidden className={styles.pipe}>|</span>
+                  <span aria-hidden className={sharedStyles.metaPipe}>|</span>
                   <Text className={styles.code} font="monospace" size={200}>
                     {symbolRef ?? item.code}
                   </Text>
                   {inlineDetail !== null && (
                     <>
-                      <span aria-hidden className={styles.pipe}>|</span>
+                      <span aria-hidden className={sharedStyles.metaPipe}>|</span>
                       <Text className={styles.code} font="monospace" size={200}>
                         {inlineDetail}
                       </Text>
@@ -95,7 +83,7 @@ export function PluginDiagnosticsList({
                   )}
                 </div>
                 {hasMultilineDetail && (
-                  <Text as="pre" block className={styles.stack} font="monospace" size={200}>
+                  <Text as="pre" block className={sharedStyles.preCompact} font="monospace" size={200}>
                     {trimmedDetail}
                   </Text>
                 )}

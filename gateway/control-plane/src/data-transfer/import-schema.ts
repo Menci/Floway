@@ -44,7 +44,7 @@ import {
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 import type { UpstreamControlPlaneRegistry } from '@floway-dev/upstream-control-plane';
-import { normalizeModelPrefix } from '@floway-dev/upstream-shared';
+import { isValidUpstreamKind, modelsField, normalizeModelPrefix } from '@floway-dev/upstream-shared';
 
 export interface SerializedProxy {
   id: string;
@@ -144,6 +144,22 @@ export interface ImportedUpstream {
   readonly manualModels?: UpstreamModelConfig[];
 }
 
+const isJsonValue = (value: unknown): boolean => {
+  if (value === null) return true;
+  switch (typeof value) {
+  case 'boolean':
+  case 'string':
+    return true;
+  case 'number':
+    return Number.isFinite(value);
+  case 'object':
+    if (Array.isArray(value)) return value.every(isJsonValue);
+    return Object.values(value).every(isJsonValue);
+  default:
+    return false;
+  }
+};
+
 const createUpstreamWireSchema = (registry: UpstreamControlPlaneRegistry) => parsedBy((value): ImportedUpstream => {
   const wire = parseRecord(value, 'record must be an object');
   if (hasOwn(wire, 'enabled_fixes')) {
@@ -152,11 +168,11 @@ const createUpstreamWireSchema = (registry: UpstreamControlPlaneRegistry) => par
   if (hasOwn(wire, 'flag_overrides')) {
     throw new Error("legacy 'flag_overrides' field is no longer supported; re-export from the current deployment");
   }
-  if (typeof wire.kind !== 'string' || !registry.has(wire.kind)) {
-    throw new Error(`kind must be one of ${registry.kinds().join(', ')}`);
+  if (typeof wire.kind !== 'string' || !isValidUpstreamKind(wire.kind)) {
+    throw new Error('kind must be a valid upstream kind slug');
   }
   const kind = wire.kind;
-  const registration = registry.get(kind);
+  const registration = registry.find(kind);
   const enabled = parseValue(z.boolean({ error: 'enabled must be a boolean' }), wire.enabled);
   const sortOrder = Math.floor(parseValue(finiteSortOrderSchema, wire.sort_order));
   const id = parseValue(nonEmptyStringSchema('id'), wire.id);
@@ -164,11 +180,7 @@ const createUpstreamWireSchema = (registry: UpstreamControlPlaneRegistry) => par
     throw new Error('id must use a raw upstream id, not a legacy provider-prefixed identity');
   }
 
-  const manualModels = registration.validateManualModels !== undefined
-    ? registration.validateManualModels(wire.manual_models)
-    : undefined;
-
-  const record: UpstreamRecord = {
+  const baseRecord = {
     id,
     kind,
     name: parseValue(nonEmptyStringSchema('name'), wire.name),
@@ -182,6 +194,37 @@ const createUpstreamWireSchema = (registry: UpstreamControlPlaneRegistry) => par
     proxyFallbackList: parseValue(proxyFallbackListSchema, wire.proxy_fallback_list),
     modelPrefix: parseValue(parsedBy(normalizeModelPrefix).optional().default(null), wire.model_prefix),
     hue: parseValue(parsedBy(normalizeUpstreamHue), wire.hue),
+  };
+
+  // Preserve unregistered plugin upstreams losslessly so backups round-trip
+  // cleanly even when the owning plugin is not installed or enabled.
+  if (registration === undefined) {
+    if (!hasOwn(wire, 'config') || !isJsonValue(wire.config)) {
+      throw new Error('config must be a valid JSON value');
+    }
+    const rawState = wire.state === undefined ? null : wire.state;
+    if (!isJsonValue(rawState)) {
+      throw new Error('state must be a valid JSON value');
+    }
+    const manualModels = wire.manual_models !== undefined
+      ? modelsField(wire.manual_models, kind)
+      : undefined;
+    return {
+      record: {
+        ...baseRecord,
+        config: structuredClone(wire.config),
+        state: structuredClone(rawState),
+      },
+      ...(manualModels !== undefined ? { manualModels } : {}),
+    };
+  }
+
+  const manualModels = registration.validateManualModels !== undefined
+    ? registration.validateManualModels(wire.manual_models)
+    : undefined;
+
+  const record: UpstreamRecord = {
+    ...baseRecord,
     config: wire.config,
     state: registration.normalizeImportState !== undefined ? registration.normalizeImportState(wire.state) : null,
   };

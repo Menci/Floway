@@ -23,7 +23,7 @@ const useStyles = makeStyles({
 });
 
 export const upstreamKindLabel = (kind: UpstreamKind): string =>
-  upstreamWebRegistry.has(kind) ? upstreamWebRegistry.get(kind).displayName : kind;
+  upstreamWebRegistry.find(kind)?.displayName ?? kind;
 
 export function UpstreamKindIcon({
   kind,
@@ -37,10 +37,11 @@ export function UpstreamKindIcon({
   if (kind === null) {
     return <ServerRegular className={`block flex-none ${className}`} />;
   }
-  if (!upstreamWebRegistry.has(kind)) {
+  const registration = upstreamWebRegistry.find(kind);
+  if (registration === undefined) {
     return <PuzzlePieceRegular className={`block flex-none ${className}`} />;
   }
-  const { icon } = upstreamWebRegistry.get(kind);
+  const { icon } = registration;
   if (icon.kind === 'component') {
     const IconComponent = icon.Component;
     return <IconComponent className={`block flex-none ${className}`} />;

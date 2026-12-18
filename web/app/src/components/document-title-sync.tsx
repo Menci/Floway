@@ -24,6 +24,9 @@ const titleKeyForPathname = (pathname: string) => {
   if (/^\/dashboard\/services\/api-keys\/[^/]+$/.test(pathname)) {
     return 'apiKeys.detail.documentTitleEdit';
   }
+  if (/^\/dashboard\/admin\/plugins\/[^/]+$/.test(pathname)) {
+    return 'plugins.detail.documentTitle';
+  }
 
   return pageLabelKeys.get(pathname) ?? 'app.title';
 };
