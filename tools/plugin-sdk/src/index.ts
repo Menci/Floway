@@ -13,6 +13,7 @@ export {
 } from './builder.ts';
 export {
   checkPluginArchive,
+  type PluginArchiveCheckOptions,
   type PluginArchiveCheckResult,
 } from './checker.ts';
 export {

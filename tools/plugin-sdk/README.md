@@ -16,7 +16,7 @@ SDK, host ABI fingerprint generator, offline archive verifier, scaffolder, and V
   - Rejects `node:*`, `cloudflare:*`, and non-whitelisted `@floway-dev/*` imports.
   - Bundles plugin-private third-party packages with Web Standard / ESM resolution conditions.
   - Rewrites every static import/re-export to `__flowayImport(...)` and records exact imported symbol sets.
-- **Residual-Import Auditor (`src/audit.ts`)**: Delegates to `scanPluginEntryModule` (`@floway-dev/gateway-plugins/archive`) using `oxc-parser` to guarantee zero residual `ImportDeclaration`, `ExportAllDeclaration`, `ExportNamedDeclaration` with `source`, or dynamic `ImportExpression`.
+- **Residual-Import Auditor (`src/audit.ts`)**: Delegates to `scanPluginEntryModule` (`@floway-dev/gateway-plugins/archive`) using `acorn` to guarantee zero residual `ImportDeclaration`, `ExportAllDeclaration`, `ExportNamedDeclaration` with `source`, or dynamic `ImportExpression`.
 - **`.flwplg` Builder (`src/builder.ts`)**:
   - Builds both standalone `floway.plugin.ts` projects and Floway's 8 built-in upstreams (`--builtin <vendor|all>`).
   - Generates scoped UnoCSS utilities (`web/style.css`) with `@floway-dev/web-winui/unocss-config` and `preflights: false`.

@@ -11,6 +11,7 @@ import {
   type HostCompatTable,
   type PluginManifest,
 } from '@floway-dev/gateway-plugins-shared';
+import type { Repo } from '@floway-dev/gateway-repo';
 import { InMemoryRepo, saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { sha256Hex } from '@floway-dev/platform';
 import { MemoryFileStore } from '@floway-dev/test-utils';
@@ -382,8 +383,8 @@ describe('PluginManager', () => {
     expect(upstreamRegistry.has('dormant')).toBe(false);
   });
 
-  test('bounds active server plugins via LRU eviction and syncs lazily across external store mutations', async () => {
-    const evictedIds: string[] = [];
+  test('bounds active server plugins via LRU eviction, prevents self-eviction, and reconciles external store mutations', async () => {
+    const loadCounts = new Map<string, number>();
     const baseLoader = createInMemoryLoader({
       p1: ctx => ctx.registerUpstream(makeRegistration('kind-one', 'p1')),
       p2: ctx => ctx.registerUpstream(makeRegistration('kind-two', 'p2')),
@@ -391,15 +392,16 @@ describe('PluginManager', () => {
     });
     initPluginServerLoader({
       maxActivePlugins: 2,
-      loadServerModule: input => baseLoader.loadServerModule(input),
-      evict: pluginId => {
-        evictedIds.push(pluginId);
+      loadServerModule: input => {
+        loadCounts.set(input.pluginId, (loadCounts.get(input.pluginId) ?? 0) + 1);
+        return baseLoader.loadServerModule(input);
       },
     });
 
-    const storePlugin = async (id: string, kind: string) => {
+    const storePlugin = async (id: string, kind: string, version = '1.0.0') => {
       const manifest = makeManifest({
         id,
+        version,
         contributions: { upstreams: [{ kind, displayName: kind.toUpperCase() }] },
       });
       const bytes = packArchive(manifest);
@@ -409,7 +411,7 @@ describe('PluginManager', () => {
       await repo.plugins.upsert({
         id,
         name: id,
-        version: '1.0.0',
+        version,
         sha256,
         archiveKey,
         manifestJson: JSON.stringify(manifest),
@@ -423,31 +425,58 @@ describe('PluginManager', () => {
     await storePlugin('p2', 'kind-two');
     await storePlugin('p3', 'kind-three');
 
-    // Baseline report on a lazy-loaded runtime marks compatible unactivated plugins active.
     const coldReports = await manager.listReports(repo);
     expect(coldReports.every(r => r.serverStatus === 'active')).toBe(true);
     expect(manager.getActiveServerPluginIdsForTesting()).toEqual([]);
 
-    // With no configured upstreams, default sync loads nothing.
     await manager.syncActivePlugins(repo, fileStore);
     expect(manager.getActiveServerPluginIdsForTesting()).toEqual([]);
 
-    // On-demand activation fills the budget [p1, p2], touches p1 -> [p2, p1], then p3 evicts p2.
-    await manager.ensureKindActive('kind-one', repo, fileStore);
-    await manager.ensureKindActive('kind-two', repo, fileStore);
+    const bindings = () => ({ repo, fileStore });
+    await manager.ensureKindsActive(['kind-one'], bindings);
+    await manager.ensureKindsActive(['kind-two'], bindings);
     expect(manager.getActiveServerPluginIdsForTesting()).toEqual(['p1', 'p2']);
 
-    await manager.ensureKindActive('kind-one', repo, fileStore);
-    await manager.ensureKindActive('kind-three', repo, fileStore);
+    await manager.ensureKindsActive(['kind-one'], bindings);
+    expect(loadCounts.get('p1')).toBe(1);
+
+    await manager.ensureKindsActive(['kind-three'], bindings);
     expect(manager.getActiveServerPluginIdsForTesting()).toEqual(['p1', 'p3']);
-    expect(evictedIds).toEqual(['p2']);
     expect(upstreamRegistry.has('kind-two')).toBe(false);
     expect(upstreamRegistry.has('kind-three')).toBe(true);
 
-    // Simulate external disable in another isolate: reconcileOnly drops p1 without loading p2.
+    // Requesting both an inactive plugin (p2) and the LRU active plugin (p1)
+    // must promote p1 before loading p2 so p3 is evicted instead of p1.
+    await manager.syncActivePlugins(repo, fileStore, { requiredKinds: ['kind-two', 'kind-one'] });
+    expect(manager.getActiveServerPluginIdsForTesting()).toEqual(['p1', 'p2']);
+    expect(loadCounts.get('p1')).toBe(1);
+    expect(loadCounts.get('p2')).toBe(2);
+
+    // External sha256 upgrade in another isolate deactivates the stale version and reloads on demand.
+    await storePlugin('p2', 'kind-two', '2.0.0');
+    await manager.reconcileActivePlugins(repo);
+    expect(manager.getActiveServerPluginIdsForTesting()).toEqual(['p1']);
+    await manager.ensureKindsActive(['kind-two'], bindings);
+    expect(loadCounts.get('p2')).toBe(3);
+
+    // External disable and external delete both deactivate and drop stale state.
     await repo.plugins.setEnabled('p1', false, '2026-01-02T00:00:00.000Z');
-    await manager.syncActivePlugins(repo, fileStore, { reconcileOnly: true });
-    expect(manager.getActiveServerPluginIdsForTesting()).toEqual(['p3']);
+    await repo.plugins.deleteById('p2');
+    await manager.reconcileActivePlugins(repo);
+    expect(manager.getActiveServerPluginIdsForTesting()).toEqual([]);
     expect(upstreamRegistry.has('kind-one')).toBe(false);
+    expect(upstreamRegistry.has('kind-two')).toBe(false);
+
+    // A transient repo failure must not poison subsequent serialized sync calls.
+    const flakyRepo: Pick<Repo, 'plugins' | 'upstreams'> = {
+      upstreams: repo.upstreams,
+      plugins: {
+        ...repo.plugins,
+        list: () => Promise.reject(new Error('transient-d1-error')),
+      },
+    };
+    await expect(manager.reconcileActivePlugins(flakyRepo)).rejects.toThrow('transient-d1-error');
+    await manager.ensureKindsActive(['kind-three'], bindings);
+    expect(manager.getActiveServerPluginIdsForTesting()).toEqual(['p3']);
   });
 });

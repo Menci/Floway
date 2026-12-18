@@ -80,15 +80,12 @@ const isEstreeNode = (value: unknown): value is EstreeNodeLike =>
 const readStaticSpecifier = (node: unknown): string | undefined => {
   if (!isEstreeNode(node)) return undefined;
   if (node.type === 'Literal' && typeof node.value === 'string') return node.value;
-  if (
-    node.type === 'TemplateLiteral'
-    && Array.isArray(node.expressions)
-    && node.expressions.length === 0
-    && Array.isArray(node.quasis)
-    && node.quasis.length === 1
-  ) {
-    const quasi = node.quasis[0] as { value?: { cooked?: string | null } } | undefined;
-    return quasi?.value?.cooked ?? undefined;
+  if (node.type === 'TemplateLiteral') {
+    const expressions = node.expressions as readonly unknown[];
+    const quasis = node.quasis as readonly { readonly value: { readonly cooked: string | null } }[];
+    if (expressions.length === 0 && quasis.length === 1) {
+      return quasis[0]!.value.cooked ?? undefined;
+    }
   }
   return undefined;
 };
@@ -99,6 +96,14 @@ const readStringSourceValue = (node: EstreeNodeLike): string | undefined => {
     return source.value;
   }
   return undefined;
+};
+
+const requireStringSourceValue = (node: EstreeNodeLike): string => {
+  const value = readStringSourceValue(node);
+  if (value === undefined) {
+    throw new Error(`Expected string literal source on ${node.type}`);
+  }
+  return value;
 };
 
 export const scanPluginEntryModule = (entryPath: string, source: string): PluginEntryScanResult => {
@@ -125,14 +130,14 @@ export const scanPluginEntryModule = (entryPath: string, source: string): Plugin
     if (!isEstreeNode(current)) continue;
 
     if (current.type === 'ImportDeclaration') {
-      const specifier = readStringSourceValue(current) ?? '';
+      const specifier = requireStringSourceValue(current);
       disallowedImports.push({
         kind: 'static-import',
         specifier,
         message: `Disallowed static import from "${specifier}" in "${entryPath}". Plugins must resolve host dependencies via the injected host import function.`,
       });
     } else if (current.type === 'ExportAllDeclaration') {
-      const specifier = readStringSourceValue(current) ?? '';
+      const specifier = requireStringSourceValue(current);
       disallowedImports.push({
         kind: 'export-all',
         specifier,
@@ -160,9 +165,7 @@ export const scanPluginEntryModule = (entryPath: string, source: string): Plugin
 
     const keys = Object.keys(current);
     for (let i = keys.length - 1; i >= 0; i -= 1) {
-      const key = keys[i]!;
-      if (key === 'type' || key === 'start' || key === 'end' || key === 'loc') continue;
-      const child = current[key];
+      const child = current[keys[i]!];
       if (child !== null && typeof child === 'object') stack.push(child);
     }
   }

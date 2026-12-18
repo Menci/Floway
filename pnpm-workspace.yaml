@@ -104,24 +104,37 @@ allowBuilds:
 # observe `onfinish`/`oncancel` without awaiting `finished` (such as
 # `@fluentui/react-motion`) do not raise unhandled AbortError rejections.
 # https://www.w3.org/TR/web-animations-1/#canceling-an-animation-section
-# sval@0.6.12 carries five defects that break ES6+ streaming plugins on Workers:
-#   - `async function*` attaches `Symbol.iterator` instead of `Symbol.asyncIterator`,
-#     causing native `for await` loops to spin on Promise results until V8 OOMs,
-#     and poisons its internal promise queue permanently on rejection.
+# The sval@0.6.12 patch fixes ES6+ module/streaming runtime defects and trims
+# retained AST memory for Cloudflare Workers:
+#   - `async function*` attaches `Symbol.iterator` rather than `Symbol.asyncIterator`
+#     (so `for await` reads `done: undefined` on each Promise and loops indefinitely
+#     yielding `undefined`), and its `hasCatch` queue causes the call after a
+#     rejection to resolve to `undefined` and swallows later rejections.
 #   - `runAsync` checks `awaitValue.then === "function"` (missing `typeof`),
-#     bypasses `finally { await ... }` on `.return()`, and leaves `yield*` unable
-#     to delegate to async iterables.
-#   - `ObjectPattern` and `AssignmentPattern` default `kind` to `"var"`, so
-#     destructuring assignments to existing `let` bindings (`({ a } = obj)`)
-#     throw `Identifier has already been declared` instead of assigning.
-#   - `run()` discards the Promise returned by `runAsync` in ES2022+ module mode
-#     even when a module has no top-level `await`, turning synchronous top-level
-#     errors into unhandled rejections.
-#   - Acorn AST nodes retain `start`/`end`/`loc` and duplicate `Literal.raw`
-#     strings unnecessarily across the interpreter's heap lifetime.
+#     does not unwrap yielded thenables in `async function*`, and resolves
+#     `iterator.return()` immediately without driving `finally { await ... }`
+#     (paired with `TryStatement`, `YieldExpression`, and the async-generator
+#     wrapper unwinding via an internal return sentinel without leaking to
+#     synchronous `function*`).
+#   - `YieldExpression` delegates `yield*` synchronously and ignores
+#     `Symbol.asyncIterator` (and `.return()`/`.throw()` forwarding) inside
+#     `async function*`.
+#   - `ObjectPattern` and `AssignmentPattern` default `kind` to `"var"` (throwing
+#     `Identifier has already been declared` on destructuring assignments to `let`
+#     bindings), omit `MemberExpression` assignment targets and non-computed
+#     `Literal` keys, and `TryStatement` catch-clause destructuring binds in the
+#     catch scope with `let`.
+#   - `run()` discards `runAsync`'s Promise in ES2022+ module mode even without
+#     top-level `await`, turning synchronous top-level throws into unhandled
+#     rejections; modules without top-level `await` now execute synchronously.
+#   - Parsed Acorn AST nodes are stripped of `start`/`end`/`loc` and duplicate
+#     `Literal.raw` strings to cut isolate heap usage, with `MemberExpression`
+#     error formatting switched to `formatLiteralKey`.
 # https://github.com/Siubaak/sval/blob/6f7af361562edc7e8c2dd386093cb18821c63c6e/src/share/async.ts
+# https://github.com/Siubaak/sval/blob/6f7af361562edc7e8c2dd386093cb18821c63c6e/src/evaluate/expression.ts
 # https://github.com/Siubaak/sval/blob/6f7af361562edc7e8c2dd386093cb18821c63c6e/src/evaluate/helper.ts
 # https://github.com/Siubaak/sval/blob/6f7af361562edc7e8c2dd386093cb18821c63c6e/src/evaluate/pattern.ts
+# https://github.com/Siubaak/sval/blob/6f7af361562edc7e8c2dd386093cb18821c63c6e/src/evaluate/statement.ts
 # https://github.com/Siubaak/sval/blob/6f7af361562edc7e8c2dd386093cb18821c63c6e/src/index.ts
 patchedDependencies:
   'cbor-x@1.6.9': patches/cbor-x@1.6.9.patch

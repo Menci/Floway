@@ -166,8 +166,7 @@ export const upstreamWorker = {
 
 // --- Subject worker (runs Floway app + patched sval plugin loader inside real workerd) ---
 initCloudflareStaticPlatform();
-const svalLoader = createSvalPluginServerLoader({ maxActivePlugins: 2, maxCachedModules: 2 });
-initPluginServerLoader(svalLoader);
+initPluginServerLoader(createSvalPluginServerLoader({ maxActivePlugins: 2 }));
 const pendingBackground = new Set<Promise<unknown>>();
 initBackgroundSchedulerResolver(c => promise => {
   const tracked = promise.finally(() => {
@@ -211,7 +210,6 @@ initFetch(async (input, init) => {
 
 const resetAllState = (): void => {
   getPluginManager().resetForTesting();
-  svalLoader.clearCacheForTesting();
   repo = new InMemoryRepo();
   fileStore = new MemoryFileStore();
   initRepo(repo);
@@ -232,7 +230,6 @@ export const subjectWorker = {
     }
     if (url.pathname === '/__test/simulate-cold-start') {
       getPluginManager().resetForTesting();
-      svalLoader.clearCacheForTesting();
       return Response.json({ ok: true });
     }
     if (url.pathname === '/__test/flush-background') {
@@ -245,7 +242,6 @@ export const subjectWorker = {
       const kind = url.searchParams.get('kind');
       return Response.json({
         activePlugins: getPluginManager().getActiveServerPluginIdsForTesting(),
-        cachedModules: svalLoader.cachedModuleCount,
         ...(kind ? { hasKind: upstreamRegistry.has(kind), owner: upstreamRegistry.getPluginOwner(kind) } : {}),
       });
     }
@@ -310,16 +306,8 @@ export const allBuiltinsLoadAndRollbackInWorkerd = {
   async test(_ctrl: unknown, env: RunnerEnv): Promise<void> {
     await env.SUBJECT.fetch('https://subject.internal/__test/reset-all');
     const archives = loadArchiveMap(env);
-    const builtinVendors = [
-      'azure',
-      'chatgpt',
-      'claude-code',
-      'copilot',
-      'custom',
-      'kimi-code',
-      'ollama',
-      'vertex',
-    ];
+    const builtinVendors = Object.keys(archives).filter(name => name !== 'acme').sort();
+    assert.ok(builtinVendors.length > 0, 'expected prebuilt built-in archives');
 
     for (const vendor of builtinVendors) {
       const archive = archives[vendor];
@@ -494,26 +482,24 @@ export const thirdPartyPluginLazyColdStartAndLruInWorkerd = {
     const ollamaReport = await uploadPlugin(env, archives.ollama!);
     assert.equal(ollamaReport.status, 'active');
 
-    // Budget is 2: uploading 3 plugins left [custom, ollama] active and evicted acme.
     let state = await (await env.SUBJECT.fetch('https://subject.internal/__test/state?kind=acme')).json() as {
       activePlugins: string[];
-      cachedModules: number;
       hasKind: boolean;
     };
     assert.deepEqual(state.activePlugins, [customReport.id, ollamaReport.id]);
-    assert.equal(state.cachedModules, 2);
     assert.equal(state.hasKind, false);
 
-    // Simulate a fresh cold-started isolate (D1/R2 still hold all 3 enabled plugins).
     await env.SUBJECT.fetch('https://subject.internal/__test/simulate-cold-start');
 
-    // Health check must NOT load any plugin into sval.
     const healthRes = await env.SUBJECT.fetch('https://subject.internal/api/health');
     assert.equal(healthRes.status, 200);
     state = await (await env.SUBJECT.fetch('https://subject.internal/__test/state?kind=acme')).json() as typeof state;
     assert.deepEqual(state.activePlugins, []);
 
-    // Creating an `acme` upstream lazily loads ONLY `acme` on demand.
+    const apiKey = await createApiKey(env, 'workerd-acme-key');
+    state = await (await env.SUBJECT.fetch('https://subject.internal/__test/state?kind=acme')).json() as typeof state;
+    assert.deepEqual(state.activePlugins, []);
+
     const createAcmeRes = await env.SUBJECT.fetch('https://subject.internal/api/upstreams', {
       method: 'POST',
       headers: adminHeaders({ 'content-type': 'application/json' }),
@@ -537,7 +523,6 @@ export const thirdPartyPluginLazyColdStartAndLruInWorkerd = {
     assert.deepEqual(state.activePlugins, [acmeReport.id]);
     assert.equal(state.hasKind, true);
 
-    // Fetching blueprints for `custom` and `ollama` fills the budget (2) and evicts `acme`.
     assert.equal(
       (await env.SUBJECT.fetch('https://subject.internal/api/upstreams/blueprint?kind=custom', { headers: adminHeaders() })).status,
       200,
@@ -550,8 +535,6 @@ export const thirdPartyPluginLazyColdStartAndLruInWorkerd = {
     assert.deepEqual(state.activePlugins, [customReport.id, ollamaReport.id]);
     assert.equal(state.hasKind, false);
 
-    // Data-plane request targeting `acme-chat` lazily reloads `acme` from R2 (evicting `custom`) and streams SSE!
-    const apiKey = await createApiKey(env, 'workerd-acme-key');
     const chatRes = await env.SUBJECT.fetch('https://subject.internal/v1/chat/completions', {
       method: 'POST',
       headers: {

@@ -19,38 +19,44 @@ const execute = promisify(execFile);
 const require = createRequire(import.meta.url);
 const wranglerRequire = createRequire(require.resolve('wrangler/package.json'));
 
+const bundleForWorkerd = async (entryUrl: URL, outFile: string): Promise<void> => {
+  await execute(wranglerRequire.resolve('esbuild/bin/esbuild'), [
+    fileURLToPath(entryUrl),
+    '--bundle',
+    '--format=esm',
+    '--platform=node',
+    '--conditions=workerd,worker,import',
+    '--external:cloudflare:*',
+    '--external:node:*',
+    '--external:crypto',
+    `--outfile=${outFile}`,
+  ]);
+};
+
 describe('Cloudflare Workers sval plugin runtime (real workerd)', () => {
   test('bundles platforms/cloudflare/entry.ts cleanly for workerd without native bindings', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'floway-cf-entry-bundle-'));
     try {
       const outFile = join(directory, 'entry.mjs');
-      await execute(wranglerRequire.resolve('esbuild/bin/esbuild'), [
-        fileURLToPath(new URL('../entry.ts', import.meta.url)),
-        '--bundle',
-        '--format=esm',
-        '--platform=node',
-        '--conditions=workerd,worker,import',
-        '--external:cloudflare:*',
-        '--external:node:*',
-        '--external:crypto',
-        `--outfile=${outFile}`,
-      ]);
+      await bundleForWorkerd(new URL('../entry.ts', import.meta.url), outFile);
       const bundled = await readFile(outFile, 'utf8');
-      expect(bundled.length).toBeGreaterThan(100_000);
+      expect(bundled).toContain('ExecutionDO');
+      expect(bundled).toContain('export');
       expect(bundled).not.toContain('@oxc-parser/binding');
+      expect(bundled).not.toContain('.node"');
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
   }, 30_000);
 
-  test('executes all 8 built-in and scaffolded third-party .flwplg plugins with streaming and LRU inside workerd', async () => {
+  test('executes all built-in and scaffolded third-party .flwplg plugins with streaming and LRU inside workerd', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'floway-plugins-workerd-'));
     try {
       const archivesBase64: Record<string, string> = {};
       for (const vendor of BUILTIN_UPSTREAM_VENDORS) {
         const built = await buildPluginArchive({
           builtin: vendor,
-          outDir: join(directory, 'builtins'),
+          writeArchive: false,
         });
         archivesBase64[vendor] = Buffer.from(built.archiveBytes).toString('base64');
       }
@@ -63,7 +69,7 @@ describe('Cloudflare Workers sval plugin runtime (real workerd)', () => {
       });
       const acmeBuilt = await buildPluginArchive({
         configPath: join(acmeDir, 'floway.plugin.ts'),
-        outDir: join(acmeDir, 'dist'),
+        writeArchive: false,
       });
       archivesBase64.acme = Buffer.from(acmeBuilt.archiveBytes).toString('base64');
 
@@ -72,17 +78,10 @@ describe('Cloudflare Workers sval plugin runtime (real workerd)', () => {
         compatibility_flags: string[];
       };
 
-      await execute(wranglerRequire.resolve('esbuild/bin/esbuild'), [
-        fileURLToPath(new URL('./test-utils/plugins-workerd-worker.ts', import.meta.url)),
-        '--bundle',
-        '--format=esm',
-        '--platform=node',
-        '--conditions=workerd,worker,import',
-        '--external:cloudflare:*',
-        '--external:node:*',
-        '--external:crypto',
-        `--outfile=${join(directory, 'worker.js')}`,
-      ]);
+      await bundleForWorkerd(
+        new URL('./test-utils/plugins-workerd-worker.ts', import.meta.url),
+        join(directory, 'worker.js'),
+      );
 
       await writeFile(
         join(directory, 'archives.json'),

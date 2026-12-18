@@ -196,7 +196,7 @@ patchedDependencies:
   eventsource-parser@4.1.3: 20d528e0a7370c6cc9f54471983b54d6a6ceb029681c4cb455118df876f32d29
   happy-dom@21.0.4: 133c4fab7543acd0892ba38e6adfdda44af0c85a750219360eb4fe27f3dc1a95
   monaco-worker-manager@2.0.1: b4f78a7a6e3c56ddf39e1f9424356f6bbfd1bef7ca409f2899b95a0cc3fc87d1
-  sval@0.6.12: 34054fbd5a23dca0ec32c30d542d41a3f3476bd909dee69cb7b6d36517d20526
+  sval@0.6.12: 9df46cdf85db87ea537c3968002e5b9d23228bd10e079fd039d63bf95360bd01
 
 importers:
 
@@ -658,7 +658,7 @@ importers:
         version: 5.0.3
       sval:
         specifier: 0.6.12
-        version: 0.6.12(patch_hash=34054fbd5a23dca0ec32c30d542d41a3f3476bd909dee69cb7b6d36517d20526)
+        version: 0.6.12(patch_hash=9df46cdf85db87ea537c3968002e5b9d23228bd10e079fd039d63bf95360bd01)
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -1019,9 +1019,6 @@ importers:
       '@floway-dev/upstream':
         specifier: workspace:*
         version: link:../../upstreams/core/runtime
-      '@floway-dev/upstream-control-plane':
-        specifier: workspace:*
-        version: link:../../upstreams/core/control-plane
       jsonc-parser:
         specifier: ^3.3.1
         version: 3.3.1
@@ -11990,7 +11987,7 @@ snapshots:
 
   supports-color@11.0.0: {}
 
-  sval@0.6.12(patch_hash=34054fbd5a23dca0ec32c30d542d41a3f3476bd909dee69cb7b6d36517d20526):
+  sval@0.6.12(patch_hash=9df46cdf85db87ea537c3968002e5b9d23228bd10e079fd039d63bf95360bd01):
     dependencies:
       acorn: 8.19.2
 

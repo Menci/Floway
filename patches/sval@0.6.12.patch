@@ -1,8 +1,8 @@
 diff --git a/dist/sval.js b/dist/sval.js
-index 49df5a49abe1cf7643359fb720fdcfeb18581627..5917a4eb0453cb2815d770fae3cfcff59c2598ac 100644
+index 49df5a49abe1cf7643359fb720fdcfeb18581627..e74fcd695f8723d5ee3de7314da7dfe6449bbd7f 100644
 --- a/dist/sval.js
 +++ b/dist/sval.js
-@@ -3631,10 +3631,57 @@ N.acorn = {
+@@ -3631,10 +3631,60 @@ N.acorn = {
    lineBreakG: jr,
    nonASCIIwhitespace: si
  };
@@ -53,16 +53,19 @@ index 49df5a49abe1cf7643359fb720fdcfeb18581627..5917a4eb0453cb2815d770fae3cfcff5
 +  }
 +  return !1;
 +}
++function formatLiteralKey(v) {
++  return typeof v === "string" ? JSON.stringify(v) : typeof v === "bigint" ? `${v}n` : String(v);
++}
  function bs(e, t) {
 -  return N.parse(e, t);
 +  return stripAstLocations(N.parse(e, t));
  }
 -const ve = { RES: void 0 }, k = { RES: void 0 }, C = { LABEL: void 0 }, _ = { LABEL: void 0 }, ut = B("super"), ye = B("supercall"), lt = B("noctor"), Ie = B("clsctor"), ct = B("newtarget"), R = B("private"), F = B("noinit"), $ = B("deadzone"), P = B("optchain"), Ee = B("import"), G = B("exports"), H = B("strict"), ft = B("strict-fn");
-+const ve = { RES: void 0 }, k = { RES: void 0 }, genRet = {}, C = { LABEL: void 0 }, _ = { LABEL: void 0 }, ut = B("super"), ye = B("supercall"), lt = B("noctor"), Ie = B("clsctor"), ct = B("newtarget"), R = B("private"), F = B("noinit"), $ = B("deadzone"), P = B("optchain"), Ee = B("import"), G = B("exports"), H = B("strict"), ft = B("strict-fn");
++const ve = { RES: void 0 }, k = { RES: void 0 }, genRet = {}, inAsyncGen = B("asyncgen"), C = { LABEL: void 0 }, _ = { LABEL: void 0 }, ut = B("super"), ye = B("supercall"), lt = B("noctor"), Ie = B("clsctor"), ct = B("newtarget"), R = B("private"), F = B("noinit"), $ = B("deadzone"), P = B("optchain"), Ee = B("import"), G = B("exports"), H = B("strict"), ft = B("strict-fn");
  class Ke {
    constructor(t, r) {
      this.kind = t, this.value = r;
-@@ -3767,8 +3814,15 @@ const vs = "0.6.12", Ss = {
+@@ -3767,8 +3817,15 @@ const vs = "0.6.12", Ss = {
  function St(e, t = {}) {
    const { res: r, err: i, ret: s, fullRet: a } = t;
    return new Promise((n, u) => {
@@ -80,7 +83,7 @@ index 49df5a49abe1cf7643359fb720fdcfeb18581627..5917a4eb0453cb2815d770fae3cfcff5
      "err" in t ? c(i) : l(r);
      function l(g) {
        let I;
-@@ -3789,10 +3843,18 @@ function St(e, t = {}) {
+@@ -3789,10 +3846,18 @@ function St(e, t = {}) {
        f(I);
      }
      function f(g) {
@@ -102,39 +105,73 @@ index 49df5a49abe1cf7643359fb720fdcfeb18581627..5917a4eb0453cb2815d770fae3cfcff5
      }
    });
  }
-@@ -4077,7 +4139,7 @@ function wt(e) {
+@@ -4077,7 +4142,7 @@ function wt(e) {
      if (!t.computed)
        return t.property.type === "PrivateIdentifier" ? `${r}.#${t.property.name}` : `${r}.${t.property.name}`;
      const i = t.property;
 -    return i.type === "Literal" ? `${r}[${i.raw}]` : i.type === "Identifier" ? `${r}[${i.name}]` : r;
-+    return i.type === "Literal" ? `${r}[${JSON.stringify(i.value)}]` : i.type === "Identifier" ? `${r}[${i.name}]` : r;
++    return i.type === "Literal" ? `${r}[${formatLiteralKey(i.value)}]` : i.type === "Identifier" ? `${r}[${i.name}]` : r;
    } else if (e.type === "Super")
      return "super";
    return "(intermediate value)";
-@@ -4237,7 +4299,21 @@ function* qs(e, t) {
+@@ -4237,7 +4302,55 @@ function* qs(e, t) {
  }
  function* Ws(e, t) {
    const r = yield* p(e.argument, t);
 -  return e.delegate ? yield* r : yield r;
 +  if (!e.delegate)
 +    return yield r;
-+  if (r != null && typeof Symbol == "function" && typeof r[Symbol.asyncIterator] == "function") {
++  if (t.find(inAsyncGen) && r != null && typeof Symbol == "function" && typeof r[Symbol.asyncIterator] == "function") {
 +    const iter = r[Symbol.asyncIterator]();
-+    let sent, hasSent = !1;
-+    for (;;) {
-+      ve.RES = hasSent ? iter.next(sent) : iter.next();
-+      const step = yield ve;
-+      if (step.done)
-+        return step.value;
-+      sent = yield step.value;
-+      hasSent = !0;
++    let sent, hasSent = !1, done = !1, threw = !1;
++    try {
++      for (;;) {
++        ve.RES = hasSent ? iter.next(sent) : iter.next();
++        const step = yield ve;
++        if (step.done) {
++          done = !0;
++          return step.value;
++        }
++        try {
++          sent = yield step.value;
++          hasSent = !0;
++        } catch (err) {
++          if (typeof iter.throw == "function") {
++            ve.RES = iter.throw(err);
++            const tStep = yield ve;
++            if (tStep.done) {
++              done = !0;
++              return tStep.value;
++            }
++            sent = yield tStep.value;
++            hasSent = !0;
++          } else {
++            if (typeof iter.return == "function") {
++              ve.RES = iter.return();
++              yield ve;
++            }
++            throw err;
++          }
++        }
++      }
++    } catch (err) {
++      threw = !0;
++      throw err;
++    } finally {
++      if (!done && !threw) {
++        if (typeof iter.return == "function") {
++          ve.RES = iter.return();
++          yield ve;
++        }
++        throw genRet;
++      }
 +    }
 +  }
 +  return yield* r;
  }
  function* zs(e, t) {
    return ve.RES = yield* p(e.argument, t), yield ve;
-@@ -4272,7 +4348,7 @@ const Gs = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+@@ -4272,7 +4385,7 @@ const Gs = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
    YieldExpression: Ws
  }, Symbol.toStringTag, { value: "Module" }));
  function* Mi(e, t, r = {}) {
@@ -143,7 +180,7 @@ index 49df5a49abe1cf7643359fb720fdcfeb18581627..5917a4eb0453cb2815d770fae3cfcff5
    for (let l = 0; l < e.properties.length; l++) {
      const c = e.properties[l];
      if (s) {
-@@ -4284,9 +4360,14 @@ function* Mi(e, t, r = {}) {
+@@ -4284,9 +4397,14 @@ function* Mi(e, t, r = {}) {
            yield* Ae(c, t, { kind: i, hoist: s, onlyBlock: a });
      } else if (c.type === "Property") {
        let f;
@@ -160,7 +197,7 @@ index 49df5a49abe1cf7643359fb720fdcfeb18581627..5917a4eb0453cb2815d770fae3cfcff5
      } else {
        const f = z({}, n);
        for (let g = 0; g < u.length; g++) delete f[u[g]];
-@@ -4318,8 +4399,15 @@ function* Ae(e, t, r = {}) {
+@@ -4318,8 +4436,15 @@ function* Ae(e, t, r = {}) {
    s ? (a || i === "var") && (u.type === "Identifier" ? t[i](u.name, a ? $ : i === "var" ? F : void 0) : yield* W(u, t, { kind: i, hoist: s, onlyBlock: a })) : u.type === "Identifier" ? i ? t[i](u.name, n) : (yield* Re(u, t, { getVar: !0 })).set(n) : yield* W(u, t, { kind: i, feed: n });
  }
  function* Ui(e, t, r = {}) {
@@ -178,38 +215,43 @@ index 49df5a49abe1cf7643359fb720fdcfeb18581627..5917a4eb0453cb2815d770fae3cfcff5
  }
  const Hs = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
    __proto__: null,
-@@ -4377,7 +4465,7 @@ function* ce(e, t, r = {}) {
-         break;
-       return u;
-     }
--    if (u === C || u === k)
-+    if (u === C || u === k || u === genRet)
-       return u;
-   }
- }
-@@ -4477,8 +4565,11 @@ function* ra(e, t) {
+@@ -4477,22 +4602,47 @@ function* ra(e, t) {
  }
  function* zi(e, t, r = {}) {
    let i;
 +  let exitedNormally = !1;
 +  let threw = !1;
++  let threwGenRet = !1;
    try {
      i = yield* ce(e.block, t);
 +    exitedNormally = !0;
    } catch (s) {
++    if (s === genRet) {
++      threwGenRet = !0;
++      throw s;
++    }
      if (e.handler) {
        const a = new V(t), n = e.handler.param;
-@@ -4488,15 +4579,30 @@ function* zi(e, t, r = {}) {
-           a.var(u, s);
-         } else
-           yield* W(n, t, { feed: s });
+-      if (n)
+-        if (n.type === "Identifier") {
+-          const u = n.name;
+-          a.var(u, s);
+-        } else
+-          yield* W(n, t, { feed: s });
 -      i = yield* Gi(e.handler, a);
 -    } else
 +      try {
++        if (n)
++          if (n.type === "Identifier") {
++            const u = n.name;
++            a.var(u, s);
++          } else
++            yield* W(n, a, { kind: "let", feed: s });
 +        i = yield* Gi(e.handler, a);
 +        exitedNormally = !0;
 +      } catch (cErr) {
-+        threw = !0;
++        if (cErr === genRet) threwGenRet = !0;
++        else threw = !0;
 +        throw cErr;
 +      }
 +    } else {
@@ -223,27 +265,23 @@ index 49df5a49abe1cf7643359fb720fdcfeb18581627..5917a4eb0453cb2815d770fae3cfcff5
 +      fin = yield* ce(e.finalizer, t);
 +      if (fin === _ || fin === C || fin === k) i = fin;
 +    }
-+    if (!exitedNormally && !threw) {
-+      return fin === _ || fin === C || fin === k ? fin : genRet;
++    if ((threwGenRet || (!exitedNormally && !threw)) && t.find(inAsyncGen)) {
++      if (fin === _ || fin === C || fin === k) return fin;
++      throw genRet;
 +    }
    }
    if (i === _)
      return i.LABEL && i.LABEL === r.label ? void 0 : i;
--  if (i === C || i === k)
-+  if (i === C || i === k || i === genRet)
-     return i;
- }
- function* Gi(e, t) {
-@@ -5062,7 +5168,7 @@ function Et(e) {
+@@ -5062,7 +5212,7 @@ function Et(e) {
      if (!t.computed)
        return t.property.type === "PrivateIdentifier" ? `${r}.#${t.property.name}` : `${r}.${t.property.name}`;
      const i = t.property;
 -    return i.type === "Literal" ? `${r}[${i.raw}]` : i.type === "Identifier" ? `${r}[${i.name}]` : r;
-+    return i.type === "Literal" ? `${r}[${JSON.stringify(i.value)}]` : i.type === "Identifier" ? `${r}[${i.name}]` : r;
++    return i.type === "Literal" ? `${r}[${formatLiteralKey(i.value)}]` : i.type === "Identifier" ? `${r}[${i.name}]` : r;
    } else if (e.type === "Super")
      return "super";
    return "(intermediate value)";
-@@ -5248,7 +5354,7 @@ const Va = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+@@ -5248,7 +5398,7 @@ const Va = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
    UpdateExpression: ga
  }, Symbol.toStringTag, { value: "Module" }));
  function ar(e, t, r = {}) {
@@ -252,7 +290,7 @@ index 49df5a49abe1cf7643359fb720fdcfeb18581627..5917a4eb0453cb2815d770fae3cfcff5
    for (let l = 0; l < e.properties.length; l++) {
      const c = e.properties[l];
      if (s) {
-@@ -5260,9 +5366,14 @@ function ar(e, t, r = {}) {
+@@ -5260,9 +5410,14 @@ function ar(e, t, r = {}) {
            Pe(c, t, { kind: i, hoist: s, onlyBlock: a });
      } else if (c.type === "Property") {
        let f;
@@ -269,7 +307,7 @@ index 49df5a49abe1cf7643359fb720fdcfeb18581627..5917a4eb0453cb2815d770fae3cfcff5
      } else {
        const f = z({}, n);
        for (let g = 0; g < u.length; g++) delete f[u[g]];
-@@ -5294,8 +5405,15 @@ function Pe(e, t, r = {}) {
+@@ -5294,8 +5449,15 @@ function Pe(e, t, r = {}) {
    s ? (a || i === "var") && (u.type === "Identifier" ? t[i](u.name, a ? $ : i === "var" ? F : void 0) : q(u, t, { kind: i, hoist: s, onlyBlock: a })) : u.type === "Identifier" ? i ? t[i](u.name, n) : xe(u, t, { getVar: !0 }).set(n) : q(u, t, { kind: i, feed: n });
  }
  function or(e, t, r = {}) {
@@ -287,21 +325,51 @@ index 49df5a49abe1cf7643359fb720fdcfeb18581627..5917a4eb0453cb2815d770fae3cfcff5
  }
  const Na = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
    __proto__: null,
-@@ -5353,7 +5471,7 @@ function fe(e, t, r = {}) {
-         break;
-       return u;
-     }
--    if (u === C || u === k)
-+    if (u === C || u === k || u === genRet)
-       return u;
+@@ -5463,12 +5625,15 @@ function fr(e, t, r = {}) {
+           const u = n.name;
+           a.var(u, s);
+         } else
+-          q(n, t, { feed: s });
++          q(n, a, { kind: "let", feed: s });
+       i = hr(e.handler, a);
+     } else
+       throw s;
+   } finally {
+-    e.finalizer && (i = fe(e.finalizer, t));
++    if (e.finalizer) {
++      const fin = fe(e.finalizer, t);
++      if (fin === _ || fin === C || fin === k) i = fin;
++    }
    }
- }
-@@ -5959,22 +6077,24 @@ function ie(e, t, r = {}) {
-       hoisted: !0
-     })) : (T = yield* p(e.body, v), e.type === "ArrowFunctionExpression" && (k.RES = T, T = k)), T === k)
-       return T.RES;
-+    if (T === genRet)
-+      return genRet;
+   if (i === _)
+     return i.LABEL && i.LABEL === r.label ? void 0 : i;
+@@ -5948,33 +6113,39 @@ function ie(e, t, r = {}) {
+     return te(e, t, r);
+   const { superClass: i, construct: s } = r, a = e.params, n = e.body.type === "BlockStatement" && e.body.body.length > 0 && e.body.body[0].directive === "use strict", u = !!((I = t.find(H)) != null && I.get()), l = n || u, c = function* (...D) {
+     const v = new V(t, !0);
+-    n && !u && v.const(H, !0), e.type !== "ArrowFunctionExpression" && (v.let("this", this), v.let("arguments", arguments), v.const(ct, new.target), i ? (v.const(ut, i), s && v.let(ye, s)) : s && (yield* s(this)));
++    e.async && e.generator && v.const(inAsyncGen, !0), n && !u && v.const(H, !0), e.type !== "ArrowFunctionExpression" && (v.let("this", this), v.let("arguments", arguments), v.const(ct, new.target), i ? (v.const(ut, i), s && v.let(ye, s)) : s && (yield* s(this)));
+     for (let A = 0; A < a.length; A++) {
+       const j = a[A];
+       j.type === "Identifier" ? v.var(j.name, D[A]) : j.type === "RestElement" ? yield* Ae(j, v, { kind: "var", feed: D.slice(A) }) : yield* W(j, v, { kind: "var", feed: D[A] });
+     }
+     let T;
+-    if (e.body.type === "BlockStatement" ? (yield* Mt(e.body, v), T = yield* ce(e.body, v, {
+-      invasived: !0,
+-      hoisted: !0
+-    })) : (T = yield* p(e.body, v), e.type === "ArrowFunctionExpression" && (k.RES = T, T = k)), T === k)
+-      return T.RES;
++    try {
++      if (e.body.type === "BlockStatement" ? (yield* Mt(e.body, v), T = yield* ce(e.body, v, {
++        invasived: !0,
++        hoisted: !0
++      })) : (T = yield* p(e.body, v), e.type === "ArrowFunctionExpression" && (k.RES = T, T = k)), T === k)
++        return T.RES;
++    } catch (err) {
++      if (e.async && e.generator && err === genRet)
++        return genRet;
++      throw err;
++    }
      if (new.target)
        return v.find("this").get();
    };
@@ -327,7 +395,7 @@ index 49df5a49abe1cf7643359fb720fdcfeb18581627..5917a4eb0453cb2815d770fae3cfcff5
        return this;
      }), j;
    } : e.async ? f = function() {
-@@ -6073,9 +6193,11 @@ const jt = class jt {
+@@ -6073,9 +6244,11 @@ const jt = class jt {
    }
    run(t) {
      const r = typeof t == "string" ? this.parse(t) : t, i = this.scope;

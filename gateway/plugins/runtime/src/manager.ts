@@ -3,13 +3,12 @@ import {
   unpackPluginArchiveEntries,
   type UnpackedPluginArchive,
 } from './archive.ts';
-import { HOST_SERVER_MODULES } from './host-modules.ts';
+import { HOST_SERVER_IMPORT } from './host-modules.ts';
 import { getPluginServerLoader, type ServerPluginContext } from './server-loader.ts';
 import { computeOverridesBuiltins, UpstreamPluginDriver } from './upstream-driver.ts';
 import {
   collectDeclaredWebAssetPaths,
   computePluginOverallStatus,
-  createHostImport,
   evaluateHostCompatSide,
   HOST_COMPAT_TABLE,
   isValidPluginArchivePath,
@@ -18,7 +17,6 @@ import {
   pluginManifestSchema,
   readUnsupportedManifestSchemaVersion,
   type HostCompatTable,
-  type HostImportFn,
   type PluginBrokenContribution,
   type PluginDiagnosticItem,
   type PluginManifest,
@@ -62,11 +60,6 @@ export class PluginOperationError extends Error {
 
 export interface PluginManagerOptions {
   readonly hostCompatTable?: HostCompatTable;
-}
-
-export interface SyncActivePluginsOptions {
-  readonly reconcileOnly?: boolean;
-  readonly requiredKinds?: readonly string[];
 }
 
 export interface PluginWebAsset {
@@ -242,7 +235,6 @@ const buildReport = (
 export class PluginManager {
   private readonly upstreamDriver: UpstreamPluginDriver;
   private readonly hostCompatTable: HostCompatTable;
-  private readonly hostImport: HostImportFn = createHostImport(HOST_SERVER_MODULES);
   private readonly reports = new Map<string, PluginRuntimeReport>();
   private readonly webAssetCache = new Map<string, ReadonlyMap<string, Uint8Array>>();
   // Insertion order tracks LRU -> MRU for bounded active server plugins on
@@ -258,50 +250,38 @@ export class PluginManager {
     this.hostCompatTable = options.hostCompatTable ?? HOST_COMPAT_TABLE;
   }
 
-  async loadAllEnabled(
+  loadAllEnabled(
     repo: Pick<Repo, 'plugins' | 'upstreams'>,
     fileStore: FileStore,
   ): Promise<readonly PluginRuntimeReport[]> {
-    const records = await repo.plugins.list();
-    const results: PluginRuntimeReport[] = [];
+    return this.enqueueSync(() => this.runLoadAllEnabled(repo, fileStore));
+  }
 
-    for (const record of records) {
-      try {
-        const report = record.enabled
-          ? await this.activateStoredRecord(record, repo, fileStore)
-          : await this.buildDisabledReport(record, repo);
-        this.reports.set(record.id, report);
-        results.push(report);
-      } catch (error) {
-        // Boot isolation: one throwing plugin must not block startup or siblings.
-        this.deactivateServerPlugin(record.id);
-        const fallback = this.buildCrashFallbackReport(record, error);
-        this.reports.set(record.id, fallback);
-        results.push(fallback);
-      }
-    }
-
-    return results;
+  reconcileActivePlugins(repo: Pick<Repo, 'plugins'>): Promise<void> {
+    return this.enqueueSync(async () => {
+      const records = await repo.plugins.list();
+      this.reconcileAgainstRecords(records);
+    });
   }
 
   syncActivePlugins(
     repo: Pick<Repo, 'plugins' | 'upstreams'>,
     fileStore: FileStore,
-    options: SyncActivePluginsOptions = {},
+    options: { readonly requiredKinds?: readonly string[] } = {},
   ): Promise<void> {
-    const run = (): Promise<void> => this.runSyncActivePlugins(repo, fileStore, options);
-    const next = this.syncChain.then(run, run);
-    this.syncChain = next.catch(() => {});
-    return next;
+    return this.enqueueSync(() => this.runSyncActivePlugins(repo, fileStore, options));
   }
 
-  async ensureKindActive(
-    kind: string,
-    repo: Pick<Repo, 'plugins' | 'upstreams'>,
-    fileStore: FileStore,
+  async ensureKindsActive(
+    kinds: readonly string[],
+    resolveBindings: () => {
+      readonly repo: Pick<Repo, 'plugins' | 'upstreams'>;
+      readonly fileStore: FileStore;
+    },
   ): Promise<void> {
-    if (getPluginServerLoader()?.maxActivePlugins === undefined) return;
-    await this.syncActivePlugins(repo, fileStore, { requiredKinds: [kind] });
+    if (kinds.length === 0 || getPluginServerLoader()?.maxActivePlugins === undefined) return;
+    const { repo, fileStore } = resolveBindings();
+    await this.syncActivePlugins(repo, fileStore, { requiredKinds: kinds });
   }
 
   getActiveServerPluginIdsForTesting(): readonly string[] {
@@ -383,7 +363,73 @@ export class PluginManager {
     );
   }
 
-  async install(
+  install(
+    bytes: Uint8Array,
+    repo: Pick<Repo, 'plugins' | 'upstreams'>,
+    fileStore: FileStore,
+  ): Promise<PluginRuntimeReport> {
+    return this.enqueueSync(() => this.runInstall(bytes, repo, fileStore));
+  }
+
+  upgrade(
+    pluginId: string,
+    bytes: Uint8Array,
+    repo: Pick<Repo, 'plugins' | 'upstreams'>,
+    fileStore: FileStore,
+  ): Promise<PluginRuntimeReport> {
+    return this.enqueueSync(() => this.runUpgrade(pluginId, bytes, repo, fileStore));
+  }
+
+  setEnabled(
+    pluginId: string,
+    enabled: boolean,
+    repo: Pick<Repo, 'plugins' | 'upstreams'>,
+    fileStore: FileStore,
+  ): Promise<PluginRuntimeReport> {
+    return this.enqueueSync(() => this.runSetEnabled(pluginId, enabled, repo, fileStore));
+  }
+
+  uninstall(
+    pluginId: string,
+    repo: Pick<Repo, 'plugins' | 'upstreams'>,
+    fileStore: FileStore,
+  ): Promise<void> {
+    return this.enqueueSync(() => this.runUninstall(pluginId, repo, fileStore));
+  }
+
+  private enqueueSync<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.syncChain.then(fn);
+    this.syncChain = next.then(() => {}, () => {});
+    return next;
+  }
+
+  private async runLoadAllEnabled(
+    repo: Pick<Repo, 'plugins' | 'upstreams'>,
+    fileStore: FileStore,
+  ): Promise<readonly PluginRuntimeReport[]> {
+    const records = await repo.plugins.list();
+    const results: PluginRuntimeReport[] = [];
+
+    for (const record of records) {
+      try {
+        const report = record.enabled
+          ? await this.activateStoredRecord(record, repo, fileStore)
+          : await this.buildDisabledReport(record, repo);
+        this.reports.set(record.id, report);
+        results.push(report);
+      } catch (error) {
+        // Boot isolation: one throwing plugin must not block startup or siblings.
+        this.deactivateServerPlugin(record.id);
+        const fallback = this.buildCrashFallbackReport(record, error);
+        this.reports.set(record.id, fallback);
+        results.push(fallback);
+      }
+    }
+
+    return results;
+  }
+
+  private async runInstall(
     bytes: Uint8Array,
     repo: Pick<Repo, 'plugins' | 'upstreams'>,
     fileStore: FileStore,
@@ -429,7 +475,7 @@ export class PluginManager {
     return report;
   }
 
-  async upgrade(
+  private async runUpgrade(
     pluginId: string,
     bytes: Uint8Array,
     repo: Pick<Repo, 'plugins' | 'upstreams'>,
@@ -496,7 +542,7 @@ export class PluginManager {
     return report;
   }
 
-  async setEnabled(
+  private async runSetEnabled(
     pluginId: string,
     enabled: boolean,
     repo: Pick<Repo, 'plugins' | 'upstreams'>,
@@ -526,7 +572,7 @@ export class PluginManager {
     return report;
   }
 
-  async uninstall(
+  private async runUninstall(
     pluginId: string,
     repo: Pick<Repo, 'plugins' | 'upstreams'>,
     fileStore: FileStore,
@@ -691,7 +737,6 @@ export class PluginManager {
   private deactivateServerPlugin(pluginId: string): void {
     this.upstreamDriver.deactivatePlugin(pluginId);
     this.activeServerSha.delete(pluginId);
-    getPluginServerLoader()?.evict?.(pluginId);
   }
 
   private recordActiveServerPlugin(pluginId: string, sha256: string): void {
@@ -706,13 +751,9 @@ export class PluginManager {
     }
   }
 
-  private async runSyncActivePlugins(
-    repo: Pick<Repo, 'plugins' | 'upstreams'>,
-    fileStore: FileStore,
-    options: SyncActivePluginsOptions,
-  ): Promise<void> {
-    const records = await repo.plugins.list();
+  private reconcileAgainstRecords(records: readonly StoredPluginRecord[]): void {
     const byId = new Map(records.map(record => [record.id, record]));
+    const currentCacheKeys = new Set(records.map(record => this.cacheKey(record.id, record.sha256)));
 
     for (const [activeId, activeSha] of [...this.activeServerSha.entries()]) {
       const record = byId.get(activeId);
@@ -722,7 +763,18 @@ export class PluginManager {
       }
     }
 
-    if (options.reconcileOnly) return;
+    for (const key of [...this.webAssetCache.keys()]) {
+      if (!currentCacheKeys.has(key)) this.webAssetCache.delete(key);
+    }
+  }
+
+  private async runSyncActivePlugins(
+    repo: Pick<Repo, 'plugins' | 'upstreams'>,
+    fileStore: FileStore,
+    options: { readonly requiredKinds?: readonly string[] },
+  ): Promise<void> {
+    const records = await repo.plugins.list();
+    this.reconcileAgainstRecords(records);
 
     const enabledServerRecords: Array<{ readonly record: StoredPluginRecord; readonly manifest: PluginManifest }> = [];
     for (const record of records) {
@@ -736,23 +788,43 @@ export class PluginManager {
 
     const neededKinds = options.requiredKinds !== undefined
       ? new Set(options.requiredKinds)
-      : new Set((await repo.upstreams.list()).map(upstream => upstream.kind));
+      : new Set((await repo.upstreams.listMeta()).map(upstream => upstream.kind));
     if (neededKinds.size === 0) return;
 
+    const alreadyActive: StoredPluginRecord[] = [];
+    const missing: StoredPluginRecord[] = [];
     for (const { record, manifest } of enabledServerRecords) {
       const matchesNeededKind = (manifest.contributions.upstreams ?? [])
         .some(contribution => neededKinds.has(contribution.kind));
       if (!matchesNeededKind) continue;
 
       if (this.activeServerSha.get(record.id) === record.sha256) {
-        this.activeServerSha.delete(record.id);
-        this.activeServerSha.set(record.id, record.sha256);
-        continue;
+        alreadyActive.push(record);
+      } else {
+        missing.push(record);
       }
+    }
 
+    // Promote every already-active matching plugin to MRU before activating
+    // missing ones so LRU eviction only targets non-matching plugins.
+    for (const record of alreadyActive) {
+      this.activeServerSha.delete(record.id);
+      this.activeServerSha.set(record.id, record.sha256);
+    }
+
+    const maxActive = getPluginServerLoader()?.maxActivePlugins;
+    let activeMatched = alreadyActive.length;
+
+    for (const record of missing) {
+      if (options.requiredKinds === undefined && maxActive !== undefined && activeMatched >= maxActive) {
+        break;
+      }
       try {
         const report = await this.activateStoredRecord(record, repo, fileStore);
         this.reports.set(record.id, report);
+        if (this.activeServerSha.get(record.id) === record.sha256) {
+          activeMatched += 1;
+        }
       } catch (error) {
         this.deactivateServerPlugin(record.id);
         this.reports.set(record.id, this.buildCrashFallbackReport(record, error));
@@ -927,7 +999,7 @@ export class PluginManager {
         pluginId,
         sha256: archive.sha256,
         source: archive.serverSource,
-        hostImport: this.hostImport,
+        hostImport: HOST_SERVER_IMPORT,
       });
     } catch (error) {
       deactivateIfLive();

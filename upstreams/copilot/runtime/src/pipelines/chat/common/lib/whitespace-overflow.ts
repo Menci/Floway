@@ -6,9 +6,9 @@
  * Two stages (OpenAI Chat Completions and OpenAI Responses) share this counter
  * and threshold so the defense fires the same way on both upstream shapes.
  *
- * Implemented with native linear-time RegExp scans rather than a JS character
- * loop so the hot SSE guard stays fast even when executed inside an ES6+
- * interpreter (such as `sval` on Cloudflare Workers).
+ * Uses native linear-time RegExp scans so the hot SSE guard avoids
+ * per-character JS iteration overhead inside an interpreter (such as `sval`
+ * on Cloudflare Workers).
  *
  * References:
  * - https://github.com/caozhiyuan/copilot-api/commit/4c0d775e1dc6b8648c7ad5f21fb783fc3246facf
@@ -26,7 +26,7 @@ const NON_WHITESPACE_TEST = /[^ \r\n\t]/;
 const SPACE_GLOBAL = / /g;
 // Anchored to start-of-string or immediately after a non-whitespace character
 // so long runs of plain spaces never cause quadratic backtracking.
-const COUNTED_WHITESPACE_SPAN_SOURCE = '(?:^|(?<=[^ \\r\\n\\t]))[ \\r\\n\\t]*[\\r\\n\\t][ \\r\\n\\t]*';
+const COUNTED_WHITESPACE_SPAN = /(?:^|(?<=[^ \r\n\t])) *[\r\n\t][ \r\n\t]*/g;
 
 export const checkWhitespaceOverflow = (text: string, currentCount: number): WhitespaceOverflowResult => {
   if (!COUNTED_WHITESPACE_TEST.test(text)) {
@@ -36,9 +36,9 @@ export const checkWhitespaceOverflow = (text: string, currentCount: number): Whi
     };
   }
 
-  const spanPattern = new RegExp(COUNTED_WHITESPACE_SPAN_SOURCE, 'g');
+  COUNTED_WHITESPACE_SPAN.lastIndex = 0;
   let match: RegExpExecArray | null;
-  while ((match = spanPattern.exec(text)) !== null) {
+  while ((match = COUNTED_WHITESPACE_SPAN.exec(text)) !== null) {
     const base = match.index === 0 ? currentCount : 0;
     const counted = match[0].replace(SPACE_GLOBAL, '').length;
     if (base + counted > MAX_CONSECUTIVE_WHITESPACE) {

@@ -24,7 +24,6 @@
     "@floway-dev/plugin-sdk": "workspace:*",
     "@floway-dev/test-utils": "workspace:*",
     "@floway-dev/upstream": "workspace:*",
-    "@floway-dev/upstream-control-plane": "workspace:*",
     "jsonc-parser": "^3.3.1",
     "wrangler": "^4.173.1"
   }

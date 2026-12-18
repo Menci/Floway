@@ -2,9 +2,9 @@ import { strFromU8, unzipSync } from 'fflate';
 
 import { scanPluginEntryModule } from '@floway-dev/gateway-plugins/archive';
 import {
-  createDefaultSvalHostImport,
   evaluateServerModuleExportWithSval,
   evaluateServerPluginWithSval,
+  HOST_SERVER_IMPORT,
 } from '@floway-dev/gateway-plugins/sval';
 import {
   evaluateHostCompatSide,
@@ -20,10 +20,10 @@ import {
 
 export interface PluginArchiveCheckOptions {
   /**
-   * Host import resolver used when validating the server entry inside the
-   * patched `sval` interpreter. Defaults to the live in-tree host server
-   * modules; pass `null` to validate `sval` module parsing/evaluation without
-   * invoking the factory against host runtime modules.
+   * Host import resolver used when validating the server entry in `sval`.
+   * Defaults to the live in-tree host server modules; pass `null` (or when
+   * host compatibility checks fail) to validate module evaluation without
+   * invoking the default factory.
    */
   readonly serverHostImport?: HostImportFn | null;
 }
@@ -39,19 +39,25 @@ export interface PluginArchiveCheckResult {
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
+interface AuditedSideSummary {
+  readonly source: string;
+  readonly hasStaticErrors: boolean;
+  readonly hasDefaultFactory: boolean;
+  readonly hasCompatError: boolean;
+}
+
 const auditAndEvaluateSide = (
   side: PluginSide,
   entryPath: string,
   entries: Readonly<Record<string, Uint8Array>>,
   manifest: PluginManifest,
   hostTable: HostCompatTable,
-  serverHostImport: HostImportFn | null,
   diagnostics: PluginDiagnosticItem[],
   errors: string[],
-): void => {
+): AuditedSideSummary | null => {
   if (!Object.hasOwn(entries, entryPath)) {
     errors.push(`Declared ${side} entry "${entryPath}" is missing from archive.`);
-    return;
+    return null;
   }
 
   const source = strFromU8(entries[entryPath]!);
@@ -103,30 +109,12 @@ const auditAndEvaluateSide = (
     }
   }
 
-  if (side === 'server' && !hasStaticErrors && scan.hasDefaultFactory) {
-    try {
-      if (!hasCompatError && serverHostImport !== null) {
-        evaluateServerPluginWithSval({
-          pluginId: manifest.id,
-          source,
-          hostImport: serverHostImport,
-        });
-      } else {
-        evaluateServerModuleExportWithSval(manifest.id, source);
-      }
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      const message = `Workers sval runtime check failed for "${entryPath}": ${detail}`;
-      errors.push(message);
-      diagnostics.push({
-        side: 'server',
-        severity: 'error',
-        code: 'LOAD_THROW',
-        message,
-        detail,
-      });
-    }
-  }
+  return {
+    source,
+    hasStaticErrors,
+    hasDefaultFactory: scan.hasDefaultFactory,
+    hasCompatError,
+  };
 };
 
 export const checkPluginArchive = (
@@ -179,20 +167,43 @@ export const checkPluginArchive = (
   }
 
   const serverHostImport = options.serverHostImport === undefined
-    ? createDefaultSvalHostImport()
+    ? HOST_SERVER_IMPORT
     : options.serverHostImport;
 
   if (manifest.server) {
-    auditAndEvaluateSide(
+    const serverAudit = auditAndEvaluateSide(
       'server',
       manifest.server.entry,
       entries,
       manifest,
       hostTable,
-      serverHostImport,
       diagnostics,
       errors,
     );
+    if (serverAudit !== null && !serverAudit.hasStaticErrors && serverAudit.hasDefaultFactory) {
+      try {
+        if (!serverAudit.hasCompatError && serverHostImport !== null) {
+          evaluateServerPluginWithSval({
+            pluginId: manifest.id,
+            source: serverAudit.source,
+            hostImport: serverHostImport,
+          });
+        } else {
+          evaluateServerModuleExportWithSval(manifest.id, serverAudit.source);
+        }
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        const message = `Workers sval runtime check failed for "${manifest.server.entry}": ${detail}`;
+        errors.push(message);
+        diagnostics.push({
+          side: 'server',
+          severity: 'error',
+          code: 'LOAD_THROW',
+          message,
+          detail,
+        });
+      }
+    }
   }
 
   if (manifest.web) {
@@ -202,7 +213,6 @@ export const checkPluginArchive = (
       entries,
       manifest,
       hostTable,
-      serverHostImport,
       diagnostics,
       errors,
     );

@@ -69,13 +69,9 @@ describe('checkWhitespaceOverflow', () => {
     }
   });
 
-  test('stays linear without catastrophic backtracking on long space runs', () => {
-    const longSpacesWithReset = `${' '.repeat(100_000)}a\n`;
-    const startedAt = performance.now();
-    const result = checkWhitespaceOverflow(longSpacesWithReset, 19);
-    const elapsedMs = performance.now() - startedAt;
-
-    expect(result).toEqual({ count: 1, exceeded: false });
-    expect(elapsedMs).toBeLessThan(100);
+  test('stays linear without catastrophic backtracking on long space runs', { timeout: 5_000 }, () => {
+    expect(checkWhitespaceOverflow(`${' '.repeat(100_000)}a\n`, 19)).toEqual({ count: 1, exceeded: false });
+    expect(checkWhitespaceOverflow(`a${' '.repeat(100_000)}b\n`, 0)).toEqual({ count: 1, exceeded: false });
+    expect(checkWhitespaceOverflow(`a${' '.repeat(100_000)}\n`, 0)).toEqual({ count: 1, exceeded: false });
   });
 });

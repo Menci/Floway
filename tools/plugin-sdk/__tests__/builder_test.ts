@@ -186,7 +186,31 @@ describe('buildPluginArchive (--builtin) & checkPluginArchive', () => {
       ]),
     );
 
-    const offlineSvalCheck = checkPluginArchive(built.archiveBytes, HOST_COMPAT_TABLE, { serverHostImport: null });
-    expect(offlineSvalCheck.ok).toBe(true);
+    const offlineFactorySkip = checkPluginArchive(
+      zipSync(crashingFactoryServer),
+      HOST_COMPAT_TABLE,
+      { serverHostImport: null },
+    );
+    expect(offlineFactorySkip.ok).toBe(true);
+
+    const topLevelThrowServer = {
+      ...entries,
+      'server/index.mjs': strToU8('throw new Error("sval-top-boom"); export default () => ({});\n'),
+    };
+    const offlineTopThrow = checkPluginArchive(
+      zipSync(topLevelThrowServer),
+      HOST_COMPAT_TABLE,
+      { serverHostImport: null },
+    );
+    expect(offlineTopThrow.ok).toBe(false);
+    expect(offlineTopThrow.diagnostics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: 'LOAD_THROW',
+          side: 'server',
+          detail: 'sval-top-boom',
+        }),
+      ]),
+    );
   });
 });

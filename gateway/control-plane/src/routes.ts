@@ -20,6 +20,7 @@ import { createProxy, deleteProxy, listAllBackoffs, listProxies, listProxyBackof
 import { accessRecordBody, upstreamMetricsQuery, upstreamOptionsQuery, authLoginBody, changeOwnPasswordBody, clientSettingsOverridesBody, updateOwnPreferencesBody, createAliasBody, createGroupBody, createKeyBody, createProxyBody, createUserBody, exportQuery, importBody, modelsQuery, performanceQuery, proxyOptionsQuery, resetBackoffBody, reorderAccessRecordsBody, reorderUpstreamsBody, resolveAccessBody, rotateKeyBody, siteSettingsBody, testProxyBody, tokenUsageOverviewQuery, tokenUsageQuery, updateAliasBody, updateGroupBody, updateKeyBody, updateProxyBody, updateUpstreamBody, updateUserBody, webSearchConfigSchema, webSearchUsageQuery } from './schemas.ts';
 import { getWebSearchConfigRoute, putWebSearchConfigRoute, testWebSearchConfigRoute } from './search-config/routes.ts';
 import { webSearchUsage } from './search-usage/routes.ts';
+import { isRecord } from './shared/field-validators.ts';
 import { saveUpstream } from './shared/save-upstreams.ts';
 import { getSiteSettings, putSiteSettings } from './site-settings/routes.ts';
 import { tokenUsageOverview } from './token-usage/overview.ts';
@@ -28,7 +29,7 @@ import { upstreamMetrics } from './upstream-metrics/routes.ts';
 import { fetchSavedModels } from './upstreams/models.ts';
 import { createUpstreamRouteHandlers } from './upstreams/routes.ts';
 import { changeOwnPassword, createUser, deleteUser, getUserDirectory, listUsers, updateOwnPreferences, updateUser } from './users/routes.ts';
-import { getPluginServerLoader, initPluginManager, PluginManager } from '@floway-dev/gateway-plugins';
+import { initPluginManager, PluginManager } from '@floway-dev/gateway-plugins';
 import { type AuthedContext, type AuthVars, controlPlaneAuthMiddleware, gatewayRuntimeBindingsFromContext, getRuntimeInfo, internalErrorResponse, userFromContext, zValidator } from '@floway-dev/gateway-runtime';
 import {
   createUpstreamControlPlaneRegistry,
@@ -170,17 +171,8 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
   const dynamicCreateUpstreamBodyValidator = validator(
     'json',
     async (rawBody: z.input<CreateUpstreamBodySchema<Registrations>>, c) => {
-      if (
-        getPluginServerLoader()?.maxActivePlugins !== undefined
-        && typeof rawBody === 'object'
-        && rawBody !== null
-        && !Array.isArray(rawBody)
-      ) {
-        const rawKind = (rawBody as { kind?: unknown }).kind;
-        if (typeof rawKind === 'string') {
-          const { repo, fileStore } = gatewayRuntimeBindingsFromContext(c);
-          await pluginManager.ensureKindActive(rawKind, repo, fileStore);
-        }
+      if (isRecord(rawBody) && typeof rawBody.kind === 'string') {
+        await pluginManager.ensureKindsActive([rawBody.kind], () => gatewayRuntimeBindingsFromContext(c));
       }
       const result = validateCreateUpstreamBody(registry, rawBody);
       if (!result.ok) return c.json({ error: result.error }, 400);
@@ -197,7 +189,7 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
     updateUpstream,
     deleteUpstream,
   } = createUpstreamRouteHandlers(registry);
-  const { exportData, importData } = createDataTransferRoutes(registry);
+  const { exportData, importData } = createDataTransferRoutes(registry, pluginManager);
   const typedUpstreamActionRoutes = createDynamicUpstreamActionRoutes(registry, {
     saveUpstream,
     fullUpstreamActionError,

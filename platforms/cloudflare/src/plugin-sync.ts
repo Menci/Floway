@@ -8,13 +8,16 @@ const RECONCILE_ONLY_EXACT_PATHS = new Set([
   '/api/site-settings',
   '/api/runtime-info',
   '/api/plugins',
+  '/api/keys',
 ]);
 
 const UPSTREAM_ACTION_PATH_PATTERN = /^\/api\/upstreams\/([^/]+)\/.+$/;
 
-// Reconciles active plugins against D1 and lazily activates only the plugins
-// needed by the current Workers request so cold starts stay within the 128 MiB
-// isolate memory budget.
+// Reconciles active plugins against D1 and narrows activation by request path
+// (reconcile-only on non-upstream routes, single-kind on blueprint/action
+// routes, and configured upstream kinds otherwise) to stay within the 128 MB
+// Workers per-isolate memory limit.
+// https://developers.cloudflare.com/workers/platform/limits/#memory
 export const syncCloudflarePluginsForRequest = async (
   req: Request,
   repo: Pick<Repo, 'plugins' | 'upstreams'>,
@@ -27,18 +30,20 @@ export const syncCloudflarePluginsForRequest = async (
     RECONCILE_ONLY_EXACT_PATHS.has(pathname)
     || pathname.startsWith('/auth/')
     || pathname.startsWith('/api/plugins/')
+    || pathname.startsWith('/api/keys/')
+    || (req.method === 'POST' && (pathname === '/api/upstreams' || pathname === '/api/import'))
   ) {
-    await getPluginManager().syncActivePlugins(repo, fileStore, { reconcileOnly: true });
+    await getPluginManager().reconcileActivePlugins(repo);
     return;
   }
 
   if (pathname === '/api/upstreams/blueprint') {
     const kind = url.searchParams.get('kind');
-    await getPluginManager().syncActivePlugins(
-      repo,
-      fileStore,
-      kind ? { requiredKinds: [kind] } : { reconcileOnly: true },
-    );
+    if (kind) {
+      await getPluginManager().syncActivePlugins(repo, fileStore, { requiredKinds: [kind] });
+    } else {
+      await getPluginManager().reconcileActivePlugins(repo);
+    }
     return;
   }
 
@@ -48,7 +53,7 @@ export const syncCloudflarePluginsForRequest = async (
     try {
       kind = decodeURIComponent(actionMatch[1]!);
     } catch {
-      await getPluginManager().syncActivePlugins(repo, fileStore, { reconcileOnly: true });
+      await getPluginManager().reconcileActivePlugins(repo);
       return;
     }
     await getPluginManager().syncActivePlugins(repo, fileStore, { requiredKinds: [kind] });
