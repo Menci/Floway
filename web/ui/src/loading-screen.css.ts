@@ -26,10 +26,12 @@ export const loadingCss = `
   .floway-loading-app {
     min-height: 100dvh;
   }
-  /* Wrapped in :where() (zero specificity) so WinUI's linked progress.css.ts
-     rules always take precedence once the unified stylesheet loads, regardless
-     of stylesheet tag order in <head>. */
-  :where(.floway-loading .fui-Spinner) {
+  /* Keep (0, 2, 0) specificity so Griffel's (0, 1, 0) atomic Spinner rules
+     injected during hydration cannot override animation-name and reset the
+     boot spinner mid-rotation. Links follows criticalCss in root.tsx, so
+     WinUI's (0, 2, 0) progress.css.ts rules still win by source order once
+     the unified stylesheet loads. */
+  .floway-loading .fui-Spinner {
     align-items: center;
     display: flex;
     gap: 8px;
@@ -47,7 +49,7 @@ export const loadingCss = `
      https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/ProgressRing/ProgressRing.xaml#L12-L13
      https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/Common_themeresources_any.xaml#L219-L225
      https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/Common_themeresources_any.xaml#L125-L127 */
-  :where(.floway-loading .fui-Spinner__spinner) {
+  .floway-loading .fui-Spinner__spinner {
     --fui-Spinner--strokeWidth: 25%;
     animation: floway-loading-spin 1.5s linear infinite;
     background-color: rgba(255, 255, 255, 0);
@@ -59,7 +61,7 @@ export const loadingCss = `
     width: 32px;
     -webkit-mask-image: radial-gradient(closest-side, transparent calc(100% - var(--fui-Spinner--strokeWidth) - 1px), white calc(100% - var(--fui-Spinner--strokeWidth)) calc(100% - 1px), transparent 100%);
   }
-  :where(.floway-loading .fui-Spinner__spinnerTail) {
+  .floway-loading .fui-Spinner__spinnerTail {
     animation: floway-loading-tail 1.5s cubic-bezier(0.33, 0, 0.67, 1) infinite;
     display: block;
     height: 100%;
@@ -68,8 +70,8 @@ export const loadingCss = `
     width: 100%;
     -webkit-mask-image: conic-gradient(transparent 105deg, white 105deg);
   }
-  :where(.floway-loading .fui-Spinner__spinnerTail)::before,
-  :where(.floway-loading .fui-Spinner__spinnerTail)::after {
+  .floway-loading .fui-Spinner__spinnerTail::before,
+  .floway-loading .fui-Spinner__spinnerTail::after {
     animation-duration: 1.5s;
     animation-iteration-count: infinite;
     animation-timing-function: cubic-bezier(0.33, 0, 0.67, 1);
@@ -80,10 +82,10 @@ export const loadingCss = `
     position: absolute;
     width: 100%;
   }
-  :where(.floway-loading .fui-Spinner__spinnerTail)::before {
+  .floway-loading .fui-Spinner__spinnerTail::before {
     animation-name: floway-loading-tail-before;
   }
-  :where(.floway-loading .fui-Spinner__spinnerTail)::after {
+  .floway-loading .fui-Spinner__spinnerTail::after {
     animation-name: floway-loading-tail-after;
   }
   /* WinUI's ProgressRing has no label slot, so the label takes
@@ -91,7 +93,7 @@ export const loadingCss = `
      which would read as a heading of the screen or region it is waiting in.
      https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/TextBlock_themeresources.xaml#L4
      https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/TextBlock_themeresources.xaml#L23-L25 */
-  :where(.floway-loading .fui-Spinner__label) {
+  .floway-loading .fui-Spinner__label {
     color: var(--colorNeutralForeground1, rgba(0, 0, 0, 0.894118));
     font-family: var(--fontFamilyBase, sans-serif);
     font-size: var(--fontSizeBase300, 14px);
@@ -102,10 +104,10 @@ export const loadingCss = `
      https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/Common_themeresources_any.xaml#L329-L331
      https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/Common_themeresources_any.xaml#L5-L9 */
   @media (prefers-color-scheme: dark) {
-    :where(.floway-loading .fui-Spinner__spinner) {
+    .floway-loading .fui-Spinner__spinner {
       color: var(--colorBrandStroke1, #4cc2ff);
     }
-    :where(.floway-loading .fui-Spinner__label) {
+    .floway-loading .fui-Spinner__label {
       color: var(--colorNeutralForeground1, #ffffff);
     }
   }
@@ -129,7 +131,7 @@ export const loadingCss = `
   /* Highlight is the accent WinUI's HighContrast dictionary names for the arc.
      https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/ProgressRing/ProgressRing_themeresources.xaml#L12-L15 */
   @media screen and (forced-colors: active) {
-    :where(.floway-loading .fui-Spinner__spinner) {
+    .floway-loading .fui-Spinner__spinner {
       background-color: HighlightText;
       color: Highlight;
       forced-color-adjust: none;
