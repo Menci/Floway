@@ -1,4 +1,4 @@
-import { ArrowShuffle24Regular, Database24Regular, Flash24Regular, Pulse24Regular, Timer24Regular } from '@fluentui/react-icons';
+import { ArrowShuffle24Regular, ArrowSortDownLines24Regular, Database24Regular, Flash24Regular, Pulse24Regular, Timer24Regular } from '@fluentui/react-icons';
 import { useCallback, useId } from 'react';
 
 import { useTranslation } from '../../i18n/translation';
@@ -14,11 +14,13 @@ import {
   ANTHROPIC_MESSAGES_CACHE_TTL_VALUES,
   isOpenAIResponsesRetentionSeconds,
   OPENAI_RESPONSES_RETENTION_STEP_SECONDS,
+  STREAM_ITEM_SERIALIZATION_VALUES,
   STREAMING_HTTP_PROTOCOLS,
   type AnthropicMessagesCacheTtl,
   type ClientSettingsOverrideScope,
   type ResolvedClientSettings,
   type ResolvedSettingValue,
+  type StreamItemSerialization,
   type StreamingHttpProtocol,
 } from '@floway-dev/gateway-contracts';
 import {
@@ -174,6 +176,24 @@ export function ClientSettingsCards({
         protocolLabel={protocolLabel}
         protocols={STREAMING_HTTP_PROTOCOLS}
         value={value.earlyStreamResponse}
+      />
+
+      <OverridableSelectCard<StreamItemSerialization>
+        description={t('settings.client.streamItemSerialization.description')}
+        disabled={disabled}
+        header={t('settings.client.streamItemSerialization.title')}
+        icon={<ArrowSortDownLines24Regular />}
+        labels={{
+          auto: t('settings.client.streamItemSerialization.options.auto'),
+          always: t('settings.client.streamItemSerialization.options.always'),
+        }}
+        onChange={next => {
+          const { streamItemSerialization: _prev, ...rest } = value;
+          onChange(next === undefined ? rest : { ...rest, streamItemSerialization: next });
+        }}
+        options={STREAM_ITEM_SERIALIZATION_VALUES}
+        parent={parent.streamItemSerialization}
+        value={value.streamItemSerialization}
       />
 
       <OverridableBooleanCard

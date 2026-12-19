@@ -30,7 +30,6 @@ const SAMPLE_DEFAULTS: UpstreamOptionDefaults = {
   openaiResponsesPersistentEffort: { preset: 'off' },
   openaiResponsesStore: 'preserve',
   openaiResponsesWebSearch: 'shim',
-  streamItemSerialization: 'auto',
   stripPromptCacheKey: false,
   usageCachedTokensAccounting: 'auto',
   vendorDialect: 'standard',

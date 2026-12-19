@@ -33,6 +33,7 @@ export {
   OPENAI_RESPONSES_RETENTION_MAX_SECONDS,
   OPENAI_RESPONSES_RETENTION_MIN_SECONDS,
   OPENAI_RESPONSES_RETENTION_STEP_SECONDS,
+  STREAM_ITEM_SERIALIZATION_VALUES,
   STREAMING_HTTP_PROTOCOLS,
   isOpenAIResponsesRetentionSeconds,
   isValidCodexAutoApprovalPattern,
@@ -54,6 +55,7 @@ export {
   type ResolvedClientSettings,
   type ResolvedProtocolOverridable,
   type ResolvedSettingValue,
+  type StreamItemSerialization,
   type StreamingHttpProtocol,
 } from './client-settings.ts';
 export {

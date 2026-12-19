@@ -2,7 +2,6 @@ import type { UpstreamOptionDefaults } from '@floway-dev/upstream';
 
 export const CHATGPT_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   vendorDialect: 'standard',
-  streamItemSerialization: 'auto',
   usageCachedTokensAccounting: 'auto',
   stripPromptCacheKey: false,
   // Codex's OpenAI Responses Lite wire carries base instructions as leading developer

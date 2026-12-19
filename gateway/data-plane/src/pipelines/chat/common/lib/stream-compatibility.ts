@@ -1,3 +1,4 @@
+import type { StreamItemSerialization } from '@floway-dev/gateway-contracts';
 import {
   createStream,
   ok,
@@ -7,13 +8,10 @@ import {
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
-import {
-  type OperationStreamError,
-  type UpstreamOptionValues,
-} from '@floway-dev/upstream';
+import type { OperationStreamError } from '@floway-dev/upstream';
 
 export const shouldSerializeStreamItems = (
-  mode: UpstreamOptionValues['streamItemSerialization'],
+  mode: StreamItemSerialization,
   protocol: 'anthropicMessages' | 'openaiResponses',
   userAgent: string | null,
 ): boolean => {

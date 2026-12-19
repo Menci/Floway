@@ -18,7 +18,6 @@ import { renderInApp } from '@floway-dev/web-winui/testing';
 
 const BASE_DEFAULTS: UpstreamOptionDefaults = {
   vendorDialect: 'standard',
-  streamItemSerialization: 'auto',
   usageCachedTokensAccounting: 'auto',
   stripPromptCacheKey: false,
   instructionRole: 'preserve',

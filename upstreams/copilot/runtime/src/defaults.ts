@@ -5,7 +5,6 @@ import type { UpstreamModel, UpstreamOptionDefaults, UpstreamOptionOverrides } f
 // below.
 export const COPILOT_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   vendorDialect: 'standard',
-  streamItemSerialization: 'auto',
   usageCachedTokensAccounting: 'auto',
   stripPromptCacheKey: false,
   instructionRole: 'preserve',

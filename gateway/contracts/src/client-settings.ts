@@ -17,6 +17,13 @@ export const STREAMING_HTTP_PROTOCOLS = [
 
 export type StreamingHttpProtocol = (typeof STREAMING_HTTP_PROTOCOLS)[number];
 
+export const STREAM_ITEM_SERIALIZATION_VALUES = ['auto', 'always'] as const;
+
+export type StreamItemSerialization = (typeof STREAM_ITEM_SERIALIZATION_VALUES)[number];
+
+const isStreamItemSerialization = (value: unknown): value is StreamItemSerialization =>
+  typeof value === 'string' && (STREAM_ITEM_SERIALIZATION_VALUES as readonly string[]).includes(value);
+
 export const ANTHROPIC_MESSAGES_CACHE_TTL_VALUES = ['off', '5m', '1h'] as const;
 
 export type AnthropicMessagesCacheTtl = (typeof ANTHROPIC_MESSAGES_CACHE_TTL_VALUES)[number];
@@ -106,6 +113,7 @@ export interface ClientSettingsOverrides {
   readonly randomizeUpstreams?: boolean;
   readonly openaiResponsesRetentionSeconds?: number;
   readonly earlyStreamResponse?: EarlyStreamResponseOverride;
+  readonly streamItemSerialization?: StreamItemSerialization;
   readonly openaiResponsesPingKeepAlive?: boolean;
   readonly anthropicMessagesCacheTtl?: AnthropicMessagesCacheTtl;
   readonly codexAutoApprovalModels?: readonly string[];
@@ -115,6 +123,7 @@ const DEFAULT_CLIENT_SETTINGS = {
   randomizeUpstreams: false,
   openaiResponsesRetentionSeconds: 0,
   earlyStreamResponse: false,
+  streamItemSerialization: 'auto',
   openaiResponsesPingKeepAlive: false,
   anthropicMessagesCacheTtl: 'off',
   codexAutoApprovalModels: [] as readonly string[],
@@ -124,6 +133,7 @@ export interface ResolvedClientSettings {
   readonly randomizeUpstreams: ResolvedSettingValue<boolean>;
   readonly openaiResponsesRetentionSeconds: ResolvedSettingValue<number>;
   readonly earlyStreamResponse: ResolvedProtocolOverridable<boolean, StreamingHttpProtocol>;
+  readonly streamItemSerialization: ResolvedSettingValue<StreamItemSerialization>;
   readonly openaiResponsesPingKeepAlive: ResolvedSettingValue<boolean>;
   readonly anthropicMessagesCacheTtl: ResolvedSettingValue<AnthropicMessagesCacheTtl>;
   readonly codexAutoApprovalModels: ResolvedSettingValue<readonly string[]>;
@@ -222,6 +232,9 @@ export const normalizeClientSettingsOverrides = (
       ? { openaiResponsesRetentionSeconds: overrides.openaiResponsesRetentionSeconds }
       : {}),
     ...(earlyStreamResponse !== undefined ? { earlyStreamResponse } : {}),
+    ...(overrides.streamItemSerialization !== undefined
+      ? { streamItemSerialization: overrides.streamItemSerialization }
+      : {}),
     ...(overrides.openaiResponsesPingKeepAlive !== undefined
       ? { openaiResponsesPingKeepAlive: overrides.openaiResponsesPingKeepAlive }
       : {}),
@@ -297,6 +310,15 @@ export const parseClientSettingsOverrides = (value: unknown): ClientSettingsOver
     openaiResponsesRetentionSeconds = value.openaiResponsesRetentionSeconds;
   }
   const earlyStreamResponse = parseEarlyStreamResponseOverride(value.earlyStreamResponse);
+  let streamItemSerialization: StreamItemSerialization | undefined;
+  if (value.streamItemSerialization !== undefined) {
+    if (!isStreamItemSerialization(value.streamItemSerialization)) {
+      throw new TypeError(
+        `clientSettings.streamItemSerialization must be one of ${STREAM_ITEM_SERIALIZATION_VALUES.join(', ')}`,
+      );
+    }
+    streamItemSerialization = value.streamItemSerialization;
+  }
   let openaiResponsesPingKeepAlive: boolean | undefined;
   if (value.openaiResponsesPingKeepAlive !== undefined) {
     if (typeof value.openaiResponsesPingKeepAlive !== 'boolean') {
@@ -332,6 +354,7 @@ export const parseClientSettingsOverrides = (value: unknown): ClientSettingsOver
     ...(randomizeUpstreams !== undefined ? { randomizeUpstreams } : {}),
     ...(openaiResponsesRetentionSeconds !== undefined ? { openaiResponsesRetentionSeconds } : {}),
     ...(earlyStreamResponse !== undefined ? { earlyStreamResponse } : {}),
+    ...(streamItemSerialization !== undefined ? { streamItemSerialization } : {}),
     ...(openaiResponsesPingKeepAlive !== undefined ? { openaiResponsesPingKeepAlive } : {}),
     ...(anthropicMessagesCacheTtl !== undefined ? { anthropicMessagesCacheTtl } : {}),
     ...(codexAutoApprovalModels !== undefined ? { codexAutoApprovalModels } : {}),
@@ -381,6 +404,14 @@ export const resolveClientSettings = (layers: ClientSettingsLayers): ResolvedCli
       { scope: 'global', override: layers.global?.earlyStreamResponse },
       { scope: 'user', override: layers.user?.earlyStreamResponse },
       { scope: 'key', override: layers.key?.earlyStreamResponse },
+    ],
+  ),
+  streamItemSerialization: resolveScalarOverridable(
+    DEFAULT_CLIENT_SETTINGS.streamItemSerialization,
+    [
+      { scope: 'global', override: layers.global?.streamItemSerialization },
+      { scope: 'user', override: layers.user?.streamItemSerialization },
+      { scope: 'key', override: layers.key?.streamItemSerialization },
     ],
   ),
   openaiResponsesPingKeepAlive: resolveScalarOverridable(

@@ -28,6 +28,10 @@ describe('client settings resolution', () => {
       value: 0,
       source: 'default',
     });
+    expect(resolved.streamItemSerialization).toEqual({
+      value: 'auto',
+      source: 'default',
+    });
     expect(resolved.openaiResponsesPingKeepAlive).toEqual({
       value: false,
       source: 'default',
@@ -122,22 +126,26 @@ describe('client settings resolution', () => {
       global: {
         randomizeUpstreams: true,
         openaiResponsesRetentionSeconds: 7 * 86_400,
+        streamItemSerialization: 'always',
         openaiResponsesPingKeepAlive: true,
         anthropicMessagesCacheTtl: '1h',
         codexAutoApprovalModels: ['gpt-.*-luna', 'codex-auto-review'],
       },
       user: {
         openaiResponsesRetentionSeconds: 0,
+        streamItemSerialization: 'auto',
         anthropicMessagesCacheTtl: 'off',
         codexAutoApprovalModels: [],
       },
       key: {
+        streamItemSerialization: 'always',
         openaiResponsesPingKeepAlive: false,
         anthropicMessagesCacheTtl: '5m',
       },
     });
     expect(resolved.randomizeUpstreams).toEqual({ value: true, source: 'global' });
     expect(resolved.openaiResponsesRetentionSeconds).toEqual({ value: 0, source: 'user' });
+    expect(resolved.streamItemSerialization).toEqual({ value: 'always', source: 'key' });
     expect(resolved.openaiResponsesPingKeepAlive).toEqual({ value: false, source: 'key' });
     expect(resolved.anthropicMessagesCacheTtl).toEqual({ value: '5m', source: 'key' });
     expect(resolved.codexAutoApprovalModels).toEqual({ value: [], source: 'user' });
@@ -197,6 +205,7 @@ describe('client settings parsing and serialization', () => {
     expect(() => parseClientSettingsOverrides({ extra: true })).toThrow(TypeError);
     expect(() => parseClientSettingsOverrides({ randomizeUpstreams: 'yes' })).toThrow(TypeError);
     expect(() => parseClientSettingsOverrides({ openaiResponsesRetentionSeconds: 3600 })).toThrow(TypeError);
+    expect(() => parseClientSettingsOverrides({ streamItemSerialization: 'never' })).toThrow(TypeError);
     expect(() => parseClientSettingsOverrides({ openaiResponsesPingKeepAlive: 'yes' })).toThrow(TypeError);
     expect(() => parseClientSettingsOverrides({ anthropicMessagesCacheTtl: '30m' })).toThrow(TypeError);
     expect(() => parseClientSettingsOverrides({ codexAutoApprovalModels: 'codex-auto-review' })).toThrow(TypeError);

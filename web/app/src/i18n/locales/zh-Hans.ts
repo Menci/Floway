@@ -218,15 +218,6 @@ const zhHansCN = {
                 mistral: 'Mistral',
               },
             },
-            streamItemSerialization: {
-              label: '流式内容块串行化',
-              description: '将交错到达的流式内容块按顺序逐个输出',
-              details: '缓冲 Anthropic Messages 和 OpenAI Responses 中交错到达的流式内容块，等前一个块结束后再发送下一个。\n选择 **自动** 时，Floway 会在 Anthropic Messages 上自动为已知不兼容的客户端（特定版本的 Vercel AI SDK Anthropic 与 Anthropic JS SDK）开启；如果其他客户端也出现并发块异常，可改为 **始终串行** 。',
-              values: {
-                auto: '自动',
-                always: '始终串行',
-              },
-            },
             usageCachedTokensAccounting: {
               label: '缓存 Token 计费方式',
               description: '指定上游返回的输入 Token 数是否包含缓存 Token',
@@ -2024,6 +2015,14 @@ const zhHansCN = {
         earlyStreamResponse: {
           title: '提前响应流式 HTTP 请求',
           description: '上游超过 5 秒未响应时，提前返回 HTTP 200 SSE 与保活帧防止超时；此后发生的上游错误将通过 SSE 事件返回',
+        },
+        streamItemSerialization: {
+          title: '流式内容块串行化',
+          description: '缓冲 Anthropic Messages 和 OpenAI Responses 中交错到达的流式内容块，等前一个块结束后再发送下一个；自动模式会为已知不兼容的 SDK 自动开启',
+          options: {
+            auto: '自动',
+            always: '始终串行',
+          },
         },
         openaiResponsesPingKeepAlive: {
           title: 'OpenAI Responses SSE ping 保活',
