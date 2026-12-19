@@ -49,23 +49,6 @@ export const stripBillingAttributionFromPayload = <TText extends TextValue = str
   return { payload: nextPayload, anthropicBeta: nextBeta };
 };
 
-export const disableReasoningOnForcedToolChoice = <TText extends TextValue = string>(
-  payload: AnthropicMessagesPayload<TText>,
-  options: UpstreamOptionValues,
-): AnthropicMessagesPayload<TText> => {
-  if (!options.disableReasoningOnForcedToolChoice) return payload;
-  const type = payload.tool_choice?.type;
-  if (type !== 'tool' && type !== 'any') return payload;
-
-  const { output_config, ...rest } = payload;
-  const next: AnthropicMessagesPayload<TText> = { ...rest, thinking: { type: 'disabled' as const } };
-  if (output_config !== undefined) {
-    const { effort: _effort, ...remaining } = output_config;
-    if (Object.keys(remaining).length > 0) next.output_config = remaining;
-  }
-  return next;
-};
-
 export const normalizeEmptyToolsToolChoice = <TText extends TextValue = string>(
   payload: AnthropicMessagesPayload<TText>,
   options: UpstreamOptionValues,

@@ -431,7 +431,6 @@ describe('chat/anthropic-messages pipeline', () => {
         options: stubUpstreamOptions({
           anthropicMessagesWebSearch: 'shim',
           anthropicMessagesStripBillingAttribution: true,
-          disableReasoningOnForcedToolChoice: true,
           inlineSystem: 'rewrite-all',
         }),
       }),
@@ -514,10 +513,10 @@ describe('chat/anthropic-messages pipeline', () => {
 
     expect(res.status).toBe(200);
     expect(searchCalls).toEqual(['floway v11']);
-    // Billing attribution stripped, beta stripped, thinking disabled on forced tool_choice, mid-conv system rewritten
+    // Billing attribution stripped, beta stripped, thinking preserved, mid-conv system rewritten
     expect(observedUpstreamBeta).toEqual(['fast-mode-2026-02-01']);
     expect(observedUpstreamPayload?.system).toBe('Real system prompt');
-    expect(observedUpstreamPayload?.thinking).toEqual({ type: 'disabled' });
+    expect(observedUpstreamPayload?.thinking).toEqual({ type: 'enabled', budget_tokens: 1024 });
     expect(observedUpstreamPayload?.messages[1]?.role).toBe('user');
     expect((observedUpstreamPayload?.tools?.[0] as { input_schema?: unknown }).input_schema).toBeDefined();
 

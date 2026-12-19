@@ -19,7 +19,6 @@ export const CLAUDE_CODE_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   stripPromptCacheKey: false,
   instructionRole: 'preserve',
   inlineSystem: 'rewrite-disallowed',
-  disableReasoningOnForcedToolChoice: false,
   emptyToolsToolChoiceNone: false,
   openaiChatCompletionsCustomTools: 'native',
   openaiResponsesCompaction: 'shim',

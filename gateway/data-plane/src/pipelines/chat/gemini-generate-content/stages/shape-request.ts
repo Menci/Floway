@@ -1,6 +1,5 @@
 import { applyRulesToGeminiGenerateContent } from '../../common/index.ts';
 import {
-  disableGeminiGenerateContentReasoningOnForcedToolChoice,
   normalizeGeminiGenerateContentEmptyToolsToolChoice,
 } from '../lib/shape.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
@@ -31,8 +30,7 @@ export const shapeGeminiGenerateContentRequestStage = defineStep({
   },
   execute: async (req, scope) => {
     const options = req.model.options;
-    let payload = disableGeminiGenerateContentReasoningOnForcedToolChoice(req.payload, options);
-    payload = normalizeGeminiGenerateContentEmptyToolsToolChoice(payload, options);
+    let payload = normalizeGeminiGenerateContentEmptyToolsToolChoice(req.payload, options);
     if (req.candidate.rules !== undefined) {
       payload = applyRulesToGeminiGenerateContent(payload, req.candidate.rules);
     }

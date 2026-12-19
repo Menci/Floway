@@ -85,10 +85,6 @@ export const UPSTREAM_OPTION_SPECS = {
     values: ['keep', 'rewrite-disallowed', 'rewrite-all'] as const,
     group: 'messagesAndTools',
   },
-  disableReasoningOnForcedToolChoice: {
-    kind: 'boolean',
-    group: 'messagesAndTools',
-  },
   emptyToolsToolChoiceNone: {
     kind: 'boolean',
     group: 'messagesAndTools',

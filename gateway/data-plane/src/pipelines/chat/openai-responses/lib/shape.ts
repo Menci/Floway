@@ -84,22 +84,6 @@ export const nullOpenAIResponsesUnresolvedFunctionCallNamespace = <TText extends
   return mutated ? { ...payload, input } : payload;
 };
 
-const hasForcedToolChoice = (payload: CanonicalOpenAIResponsesPayload<TextValue>): boolean => {
-  const toolChoice = payload.tool_choice;
-  if (toolChoice === undefined || toolChoice === null) return false;
-  if (typeof toolChoice === 'string') return toolChoice === 'required';
-  return true;
-};
-
-export const disableOpenAIResponsesReasoningOnForcedToolChoice = <TText extends TextValue = string>(
-  payload: CanonicalOpenAIResponsesPayload<TText>,
-  options: UpstreamOptionValues,
-): CanonicalOpenAIResponsesPayload<TText> => {
-  if (!options.disableReasoningOnForcedToolChoice) return payload;
-  if (!hasForcedToolChoice(payload)) return payload;
-  return { ...payload, reasoning: { effort: 'none' } };
-};
-
 export const normalizeOpenAIResponsesEmptyToolsToolChoice = <TText extends TextValue = string>(
   payload: CanonicalOpenAIResponsesPayload<TText>,
   options: UpstreamOptionValues,

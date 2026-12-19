@@ -330,7 +330,6 @@ describe('chat/openai-chat-completions pipeline', () => {
         options: stubUpstreamOptions({
           vendorDialect: 'deepseek',
           stripPromptCacheKey: true,
-          disableReasoningOnForcedToolChoice: true,
           instructionRole: 'system',
           inlineSystem: 'rewrite-all',
         }),
@@ -367,7 +366,7 @@ describe('chat/openai-chat-completions pipeline', () => {
       body: jsonBody({
         model: 'deepseek-r1',
         prompt_cache_key: 'should-strip',
-        tool_choice: 'required',
+        reasoning_effort: 'none',
         messages: [
           { role: 'developer', content: 'lead' },
           { role: 'user', content: 'hi' },

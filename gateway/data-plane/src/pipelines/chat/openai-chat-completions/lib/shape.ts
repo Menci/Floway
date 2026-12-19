@@ -18,13 +18,6 @@ export const openaiChatCompletionsTargetPicker = chatTargetPicker([
 
 // ── Target request shaping (shared by native and translated requests) ─────────
 
-const hasForcedToolChoice = (payload: OpenAIChatCompletionsPayloadEx<TextValue>): boolean => {
-  const toolChoice = payload.tool_choice;
-  if (toolChoice === undefined || toolChoice === null) return false;
-  if (typeof toolChoice === 'string') return toolChoice === 'required';
-  return true;
-};
-
 export const shapeOpenAIChatCompletionsRequestPayload = <TText extends TextValue = string>(
   sourcePayload: OpenAIChatCompletionsPayloadEx<TText>,
   options: UpstreamOptionValues,
@@ -39,10 +32,6 @@ export const shapeOpenAIChatCompletionsRequestPayload = <TText extends TextValue
       ? { ...sourcePayload.stream_options, include_usage: true }
       : { include_usage: true },
   };
-
-  if (options.disableReasoningOnForcedToolChoice && hasForcedToolChoice(next)) {
-    next = { ...next, reasoning_effort: 'none' };
-  }
 
   if (options.emptyToolsToolChoiceNone && Array.isArray(next.tools) && next.tools.length === 0) {
     next = { ...next, tool_choice: 'none' };

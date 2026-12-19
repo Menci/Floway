@@ -6,7 +6,6 @@ export const OLLAMA_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   stripPromptCacheKey: false,
   instructionRole: 'preserve',
   inlineSystem: 'keep',
-  disableReasoningOnForcedToolChoice: false,
   emptyToolsToolChoiceNone: false,
   // Ollama does not support OpenAI `type: "custom"` tools on either
   // Chat Completions or Responses.

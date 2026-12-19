@@ -6,7 +6,6 @@ export const AZURE_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   stripPromptCacheKey: false,
   instructionRole: 'preserve',
   inlineSystem: 'keep',
-  disableReasoningOnForcedToolChoice: false,
   emptyToolsToolChoiceNone: false,
   openaiChatCompletionsCustomTools: 'native',
   openaiResponsesCompaction: 'shim',

@@ -256,11 +256,6 @@ const en = {
                 'rewrite-all': 'Rewrite all to user',
               },
             },
-            disableReasoningOnForcedToolChoice: {
-              label: 'Disable reasoning on forced tool choice',
-              description: 'Turn off reasoning when `tool_choice` forces a tool call',
-              details: 'Many upstreams reject requests that combine reasoning with a forced tool call.\nWhen enabled, Floway turns off reasoning before forwarding across Anthropic Messages, OpenAI Chat Completions, OpenAI Responses, and Gemini.',
-            },
             emptyToolsToolChoiceNone: {
               label: 'Set tool choice to none when tools are empty',
               description: 'Set `tool_choice` to none whenever `tools` is an empty array',
