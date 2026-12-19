@@ -47,7 +47,8 @@ test('fetchCustomModels reads superset fields from Floway-shaped upstreams', asy
           created_at: '2023-11-14T22:13:20Z',
           owned_by: 'me',
           limits: { max_output_tokens: 4096, max_context_window_tokens: 200000 },
-          kind: 'chat',
+          kind: 'generation',
+          generation: { modalities: { input: ['text', 'image'], output: ['text'] } },
           pricing: { entries: [{ rates: { input_tokens: '1', output_tokens: '2', input_cache_read_tokens: '0.1', input_cache_write_tokens: '1.25' } }] },
           opaqueBlobCompatibilityScope: { bindToUpstream: false, key: 'shared-model' },
         },
@@ -56,6 +57,8 @@ test('fetchCustomModels reads superset fields from Floway-shaped upstreams', asy
     async () => {
       const result = await fetchCustomModels(config, directFetcher);
       const model = result.data[0];
+      assertEquals(model.kind, 'generation');
+      assertEquals(model.generation, { modalities: { input: ['text', 'image'], output: ['text'] } });
       assertEquals(model.limits, { max_output_tokens: 4096, max_context_window_tokens: 200000 });
       assertEquals(model.pricing, { entries: [{ rates: { input_tokens: '1', output_tokens: '2', input_cache_read_tokens: '0.1', input_cache_write_tokens: '1.25' } }] });
       assertEquals(model.opaqueBlobCompatibilityScope, { bindToUpstream: false, key: 'shared-model' });

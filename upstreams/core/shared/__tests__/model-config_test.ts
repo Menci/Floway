@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { chatField, modelsField, pricingField } from '../src/model-config.ts';
+import { generationField, modelsField, pricingField } from '../src/model-config.ts';
 
 test('pricingField rejects malformed entries and duplicate coordinates', () => {
   expect(() => pricingField({ entries: [{ rates: { input_tokens: '1', ouput: 4 } }] }, 'pricing')).toThrow(Error);
@@ -13,27 +13,27 @@ test('pricingField rejects malformed entries and duplicate coordinates', () => {
   }, 'pricing')).toThrow(Error);
 });
 
-describe('chatField', () => {
+describe('generationField', () => {
   // Unlike reasoning.adaptive / reasoning.mandatory, `false` here is the
   // upstream stating it rejects detail 'original', not the absence of a
   // statement.
   test('preserves image_detail_original: false rather than stripping it', () => {
-    const chat = chatField({ image_detail_original: false }, 'm.chat');
-    expect(chat).toEqual({ image_detail_original: false });
+    const generation = generationField({ image_detail_original: false }, 'm.generation');
+    expect(generation).toEqual({ image_detail_original: false });
   });
 
   test('rejects an effort default outside the supported list', () => {
-    expect(() => chatField({ reasoning: { effort: { supported: ['low', 'high'], default: 'medium' } } }, 'm.chat'))
+    expect(() => generationField({ reasoning: { effort: { supported: ['low', 'high'], default: 'medium' } } }, 'm.generation'))
       .toThrow();
   });
 
   test.each(['audio', 'image'])('preserves %s-only input in manual configuration', modality => {
-    const chat = { modalities: { input: [modality], output: ['text'] } };
-    expect(chatField(chat, 'm.chat')).toEqual(chat);
+    const generation = { modalities: { input: [modality], output: ['text'] } };
+    expect(generationField(generation, 'm.generation')).toEqual(generation);
   });
 
   test('rejects an empty input list', () => {
-    expect(() => chatField({ modalities: { input: [], output: ['text'] } }, 'm.chat')).toThrow();
+    expect(() => generationField({ modalities: { input: [], output: ['text'] } }, 'm.generation')).toThrow();
   });
 });
 
@@ -48,8 +48,8 @@ describe('modelsField rerank targets', () => {
 
   test('validates targets against the endpoint-derived runtime kind', () => {
     expect(() => modelsField([{
-      upstreamModelId: 'chat',
-      kind: 'chat',
+      upstreamModelId: 'gen',
+      kind: 'generation',
       endpoints: { openaiChatCompletions: {} },
       rerankTarget: { protocol: 'cohere-v2' },
     }], 'p')).toThrow();
@@ -61,25 +61,34 @@ describe('modelsField rerank targets', () => {
     }], 'p')).toThrow();
   });
 
-  test('accepts an explicit chat kind when endpoints select rerank', () => {
+  test('accepts an explicit generation kind when endpoints select rerank', () => {
     const [model] = modelsField([{
       upstreamModelId: 'reranker',
-      kind: 'chat',
+      kind: 'generation',
       endpoints: { rerank: {} },
       rerankTarget: { protocol: 'cohere-v2' },
     }], 'p');
-    expect(model.kind).toBe('chat');
+    expect(model.kind).toBe('generation');
     expect(model.rerankTarget).toEqual({ protocol: 'cohere-v2' });
   });
+});
+
+test('modelsField rejects generation metadata on non-generation kinds', () => {
+  expect(() => modelsField([{
+    upstreamModelId: 'embed',
+    kind: 'embedding',
+    endpoints: { openaiEmbeddings: {} },
+    generation: { image_detail_original: true },
+  }], 'custom')).toThrow();
 });
 
 test('modelsField derives kind from endpoints when omitted', () => {
   const [embedding] = modelsField([{ upstreamModelId: 'e', endpoints: { openaiEmbeddings: {} } }], 'custom');
   expect(embedding.kind).toBe('embedding');
   const [image] = modelsField([{ upstreamModelId: 'i', endpoints: { openaiImagesGenerations: {}, openaiImagesEdits: {} } }], 'custom');
-  expect(image.kind).toBe('image');
+  expect(image.kind).toBe('generation');
   const [audio] = modelsField([{ upstreamModelId: 'a', endpoints: { openaiAudioTranscriptions: {} } }], 'custom');
   expect(audio.kind).toBe('transcription');
-  const [chat] = modelsField([{ upstreamModelId: 'c', endpoints: { openaiResponses: {} } }], 'custom');
-  expect(chat.kind).toBe('chat');
+  const [responses] = modelsField([{ upstreamModelId: 'c', endpoints: { openaiResponses: {} } }], 'custom');
+  expect(responses.kind).toBe('generation');
 });

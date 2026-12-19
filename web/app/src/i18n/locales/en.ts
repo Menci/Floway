@@ -514,9 +514,8 @@ const en = {
           visibleHint: 'When off, the alias is omitted from /v1/models but can still be requested by name.',
         },
         kind: {
-          chat: 'Chat',
+          generation: 'Generation',
           embedding: 'Embedding',
-          image: 'Image',
           rerank: 'Rerank',
           transcription: 'Transcription',
           decision: 'Decision',
@@ -664,9 +663,8 @@ const en = {
         source: 'Config',
         kind: 'Kind',
         kindValue: {
-          chat: 'Chat',
+          generation: 'Generation',
           embedding: 'Embedding',
-          image: 'Image',
           transcription: 'Transcription',
           rerank: 'Rerank',
           decision: 'Decision',

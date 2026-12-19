@@ -31,7 +31,7 @@ describe('remapPersistentReasoningEffort', () => {
       reasoning: { effort: 'high' },
     };
     const model = stubUpstreamModel({
-      chat: { reasoning: { effort: { supported: ['low', 'high'], default: 'low' } } },
+      generation: { reasoning: { effort: { supported: ['low', 'high'], default: 'low' } } },
       options: withPersistentOption({ preset: 'highest' }),
     });
     expect(remapPersistentReasoningEffort(payload, 'custom', model)).toBe(payload);
@@ -48,7 +48,7 @@ describe('remapPersistentReasoningEffort', () => {
       const payload = persistentPayload('auto');
       const model = stubUpstreamModel({
         endpoints: { openaiResponses: {} },
-        chat: { reasoning: { effort: { supported: ['low', 'medium', 'high', 'max'], default: 'medium' } } },
+        generation: { reasoning: { effort: { supported: ['low', 'medium', 'high', 'max'], default: 'medium' } } },
         upstreamData: { useResponsesLite: false, supportsDisabledReasoning: true },
         options: withPersistentOption(optionValue),
       });
@@ -61,7 +61,7 @@ describe('remapPersistentReasoningEffort', () => {
     const payload = persistentPayload();
     const model = stubUpstreamModel({
       endpoints: { openaiResponses: {} },
-      chat: { reasoning: { effort: { supported: ['low', 'high', 'disabled'], default: 'low' } } },
+      generation: { reasoning: { effort: { supported: ['low', 'high', 'disabled'], default: 'low' } } },
       options: withPersistentOption({ value: 'high' }),
     });
     expect(modelSupportsNativePersistent('custom', model)).toBe(true);
@@ -72,14 +72,14 @@ describe('remapPersistentReasoningEffort', () => {
     const payload = persistentPayload();
     const model = stubUpstreamModel({
       endpoints: { openaiChatCompletions: {} },
-      chat: { reasoning: { effort: { supported: ['low', 'high'], default: 'high' } } },
+      generation: { reasoning: { effort: { supported: ['low', 'high'], default: 'high' } } },
       options: withPersistentOption({ preset: 'off' }),
     });
     expect(remapPersistentReasoningEffort(payload, 'custom', model)).toBe(payload);
 
     expect(remapPersistentReasoningEffort(payload, 'custom', {
       endpoints: { openaiChatCompletions: {} },
-      chat: { reasoning: { effort: { supported: ['low', 'high'], default: 'high' } } },
+      generation: { reasoning: { effort: { supported: ['low', 'high'], default: 'high' } } },
       options: {},
     })).toBe(payload);
   });
@@ -87,7 +87,7 @@ describe('remapPersistentReasoningEffort', () => {
   test('maps default preset to model default effort or strips effort when model declares none', () => {
     const withDefault = stubUpstreamModel({
       endpoints: { openaiChatCompletions: {} },
-      chat: { reasoning: { effort: { supported: ['low', 'medium', 'high'], default: 'medium' } } },
+      generation: { reasoning: { effort: { supported: ['low', 'medium', 'high'], default: 'medium' } } },
       options: withPersistentOption({ preset: 'default' }),
     });
     expect(remapPersistentReasoningEffort(persistentPayload('concise'), 'custom', withDefault).reasoning).toEqual({
@@ -108,7 +108,7 @@ describe('remapPersistentReasoningEffort', () => {
   test('maps highest preset to the last thinking effort (matching Ultra) and falls back cleanly when absent', () => {
     const ordered = stubUpstreamModel({
       endpoints: { geminiGenerateContent: {} },
-      chat: { reasoning: { effort: { supported: ['low', 'high', 'max', 'xhigh', 'none', 'ultra'], default: 'low' } } },
+      generation: { reasoning: { effort: { supported: ['low', 'high', 'max', 'xhigh', 'none', 'ultra'], default: 'low' } } },
       options: withPersistentOption({ preset: 'highest' }),
     });
     expect(remapPersistentReasoningEffort(persistentPayload(), 'custom', ordered).reasoning).toEqual({
@@ -117,7 +117,7 @@ describe('remapPersistentReasoningEffort', () => {
 
     const customTail = stubUpstreamModel({
       endpoints: { openaiChatCompletions: {} },
-      chat: { reasoning: { effort: { supported: ['low', 'high', 'vendor-max', 'none'], default: 'low' } } },
+      generation: { reasoning: { effort: { supported: ['low', 'high', 'vendor-max', 'none'], default: 'low' } } },
       options: withPersistentOption({ preset: 'highest' }),
     });
     expect(remapPersistentReasoningEffort(persistentPayload(), 'custom', customTail).reasoning).toEqual({
@@ -144,7 +144,7 @@ describe('remapPersistentReasoningEffort', () => {
     for (const literal of ['off', 'default', 'highest', 'custom-tier']) {
       const literalModel = stubUpstreamModel({
         endpoints: { openaiResponses: {} },
-        chat: { reasoning: { effort: { supported: ['low', literal], default: 'low' } } },
+        generation: { reasoning: { effort: { supported: ['low', literal], default: 'low' } } },
         options: withPersistentOption({ value: literal }),
       });
       expect(remapPersistentReasoningEffort(persistentPayload(), 'custom', literalModel).reasoning).toEqual({

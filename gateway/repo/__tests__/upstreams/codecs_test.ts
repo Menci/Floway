@@ -43,10 +43,10 @@ test('encodeUpstreamModel is byte-deterministic across property/option orders an
   const modelA: UpstreamModel = {
     id: 'gpt-5',
     upstreamModelId: 'gpt-5-wire',
-    kind: 'chat',
+    kind: 'generation',
     limits: { max_output_tokens: 16_384, max_context_window_tokens: 128_000 },
     endpoints: { openaiResponses: {}, openaiChatCompletions: {} },
-    chat: {
+    generation: {
       modalities: { output: ['text'], input: ['text', 'image'] },
       reasoning: { effort: { default: 'medium', supported: ['low', 'medium', 'high'] } },
     },
@@ -61,13 +61,13 @@ test('encodeUpstreamModel is byte-deterministic across property/option orders an
     optionOverrides: { streamItemSerialization: 'always', vendorDialect: 'deepseek' },
     options: optionsB,
     opaqueBlobCompatibilityScope: { bindToUpstream: false, key: 'shared' },
-    chat: {
+    generation: {
       reasoning: { effort: { supported: ['low', 'medium', 'high'], default: 'medium' } },
       modalities: { input: ['text', 'image'], output: ['text'] },
     },
     endpoints: { openaiChatCompletions: {}, openaiResponses: {} },
     limits: { max_context_window_tokens: 128_000, max_output_tokens: 16_384 },
-    kind: 'chat',
+    kind: 'generation',
     upstreamModelId: 'gpt-5-wire',
     id: 'gpt-5',
   };

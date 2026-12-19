@@ -10,7 +10,7 @@ import { renderInApp } from '@floway-dev/web-winui/testing';
 describe('AliasTargetRow warnings', () => {
   it('joins all warnings for the same rule field inline without a redundant advisory bar', () => {
     const model = catalogModel('reasoner', {
-      chat: {
+      generation: {
         reasoning: {
           budget_tokens: { min: 100, max: 1000 },
         },
@@ -29,7 +29,7 @@ describe('AliasTargetRow warnings', () => {
         index={0}
         isSole
         itemProps={{}}
-        kind="chat"
+        kind="generation"
         onChange={vi.fn()}
         onRemove={vi.fn()}
         target={{

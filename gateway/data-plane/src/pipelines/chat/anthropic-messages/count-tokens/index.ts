@@ -46,6 +46,7 @@ import {
   type ProtocolOperationResult,
   type UpstreamModel,
 } from '@floway-dev/upstream';
+import { modelSupportsTextOutput } from '@floway-dev/upstream-shared';
 
 const encodeAnthropicMessagesCountTokensResponseStage = createEncodeProtocolResponseStage({
   name: 'gateway:anthropic-messages-count-tokens:encode-protocol-response',
@@ -94,8 +95,8 @@ export const anthropicMessagesCountTokensRoute = defineHttpRoute(
       encodeHttpStage,
       encodeAnthropicMessagesCountTokensResponseStage,
       createResolveCandidatesStage({
-        kind: 'chat',
-        supports: candidate => anthropicMessagesCountTokensTargetPicker.canServe(candidate.model.endpoints),
+        kind: 'generation',
+        supports: candidate => modelSupportsTextOutput(candidate.model) && anthropicMessagesCountTokensTargetPicker.canServe(candidate.model.endpoints),
         missingModelError: anthropicMessagesMissingModelError,
         unsupportedModelError: anthropicMessagesUnsupportedModelError('/messages/count_tokens'),
       }),

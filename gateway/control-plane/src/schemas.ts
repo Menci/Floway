@@ -34,8 +34,8 @@ import {
   tokenUsageUnattributedUserId,
 } from '@floway-dev/gateway-contracts';
 import {
-  chatSchema,
   disabledPublicModelIdsSchema,
+  generationSchema,
   limitsSchema,
   modelPrefixSchema,
   optionOverridesSchema,
@@ -333,14 +333,14 @@ export const webSearchConfigSchema = z.object({
 
 // --- model aliases ---
 
-// Per-target chat rules. Field names mirror the IR slot each value overlays.
+// Per-target generation rules. Field names mirror the IR slot each value overlays.
 // Values forward verbatim — no capability narrowing here, so an operator
 // can drive a feature the catalog hasn't advertised yet. All open-string
 // fields (`effort` + `summary` on the reasoning sub-block below,
 // `verbosity` + `serviceTier` on the outer rules schema) accept any
 // string for the same reason; the dashboard pins canonical presets as
 // combobox suggestions.
-const chatAliasReasoningSchema = z.object({
+const generationAliasReasoningSchema = z.object({
   effort: z.string().min(1).exactOptional(),
   budget_tokens: z.number().int().nonnegative().exactOptional(),
   adaptive: z.boolean().exactOptional(),
@@ -357,16 +357,16 @@ const chatAliasReasoningSchema = z.object({
   },
 );
 
-const chatAliasRulesSchema = z.object({
-  reasoning: chatAliasReasoningSchema.exactOptional(),
+const generationAliasRulesSchema = z.object({
+  reasoning: generationAliasReasoningSchema.exactOptional(),
   verbosity: z.string().min(1).exactOptional(),
   serviceTier: z.string().min(1).exactOptional(),
 }).strict();
 
 // Rules are validated against the alias-level kind in the superRefine pass
-// below — chat-kind aliases accept ChatAliasRules; other kinds require an
-// empty object. Each target_model_id is opaque (no `/` semantics in the
-// alias layer), so the only structural check is non-emptiness.
+// below — generation-kind aliases accept GenerationAliasRules; other kinds
+// require an empty object. Each target_model_id is opaque (no `/` semantics in
+// the alias layer), so the only structural check is non-emptiness.
 const aliasTargetSchema = z.object({
   target_model_id: z.string().min(1),
   rules: z.record(z.string(), z.unknown()),
@@ -375,14 +375,14 @@ const aliasTargetSchema = z.object({
 // Operator override for an alias's announced /v1/models payload. Both
 // sub-fields are independently optional, and the listing pipeline falls
 // back to the rule-aware automatic computation for any TOP-LEVEL
-// sub-block (`limits` / `chat`) the operator did not provide — a present
+// sub-block (`limits` / `generation`) the operator did not provide — a present
 // sub-block replaces the computed counterpart wholesale, not per-leaf.
-// `chatSchema` and `limitsSchema` are the same shapes the upstream-model
+// `generationSchema` and `limitsSchema` are the same shapes the upstream-model
 // surface validates, so the override carries the catalog's full
 // vocabulary.
 const announcedMetadataSchema = z.object({
   limits: limitsSchema.exactOptional(),
-  chat: chatSchema.exactOptional(),
+  generation: generationSchema.exactOptional(),
 });
 
 const aliasBaseShape = {
@@ -399,19 +399,19 @@ const aliasBaseShape = {
 const aliasBodyCore = z.object(aliasBaseShape);
 
 // superRefine cross-validates each target's `rules` against the alias-level
-// kind. Chat: parse through `chatAliasRulesSchema` and surface the inner
-// issue verbatim. Non-chat kinds require `{}` until a future
-// schema lands. `announced_metadata.chat` is bound to the same invariant:
-// a chat block on a non-chat alias would land on the InternalModel row and
-// leak an incoherent `chat: {...}` sidecar onto `/v1/models` for a row
-// whose `kind` says it does not carry one.
+// kind. Generation: parse through `generationAliasRulesSchema` and surface the
+// inner issue verbatim. Non-generation kinds require `{}` until a future schema
+// lands. `announced_metadata.generation` is bound to the same invariant: a
+// generation block on a non-generation alias would land on the InternalModel
+// row and leak an incoherent `generation: {...}` sidecar onto `/v1/models` for
+// a row whose `kind` says it does not carry one.
 const aliasBodyRulesRefinement = (
   value: z.infer<typeof aliasBodyCore>,
   ctx: z.core.$RefinementCtx,
 ): void => {
   value.targets.forEach((target, index) => {
-    if (value.kind === 'chat') {
-      const parsed = chatAliasRulesSchema.safeParse(target.rules);
+    if (value.kind === 'generation') {
+      const parsed = generationAliasRulesSchema.safeParse(target.rules);
       if (!parsed.success) {
         for (const issue of parsed.error.issues) {
           ctx.issues.push({
@@ -433,12 +433,12 @@ const aliasBodyRulesRefinement = (
       });
     }
   });
-  if (value.kind !== 'chat' && value.announced_metadata?.chat !== undefined) {
+  if (value.kind !== 'generation' && value.announced_metadata?.generation !== undefined) {
     ctx.issues.push({
       code: 'custom',
-      message: `announced_metadata.chat is only allowed for kind='chat' aliases`,
-      path: ['announced_metadata', 'chat'],
-      input: value.announced_metadata.chat,
+      message: `announced_metadata.generation is only allowed for kind='generation' aliases`,
+      path: ['announced_metadata', 'generation'],
+      input: value.announced_metadata.generation,
     });
   }
 };
@@ -467,7 +467,7 @@ export const siteSettingsBody = z.object({
 
 // Bump EXPORT_VERSION unconditionally whenever the export/import payload schema
 // changes; incrementing this version never requires human approval.
-export const EXPORT_VERSION = 31;
+export const EXPORT_VERSION = 32;
 
 export const importBody = z.object({
   version: z.literal(EXPORT_VERSION, {

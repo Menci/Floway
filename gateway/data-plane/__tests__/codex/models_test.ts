@@ -17,7 +17,7 @@ const bundled = {
 const chat = (id: string, displayName?: string, ctx = 100000): InternalModel => ({
   id,
   ...(displayName === undefined ? {} : { display_name: displayName }),
-  kind: 'chat',
+  kind: 'generation',
   limits: { max_context_window_tokens: ctx },
   endpoints: { openaiChatCompletions: {} },
 });
@@ -63,7 +63,20 @@ describe('assembleCodexCatalog', () => {
     // listed on /v1/models) also stays off the codex picker — the operator
     // opted out of the default listing surface on that side too.
     const out = assembleCodexCatalog(bundled, [
-      entry({ id: 'text-embedding-3', display_name: 'emb', kind: 'embedding', limits: {}, endpoints: {} } as InternalModel),
+      entry({ id: 'text-embedding-3', display_name: 'emb', kind: 'embedding', limits: {}, endpoints: {} }),
+      entry({
+        id: 'nano-banana-3',
+        kind: 'generation',
+        limits: {},
+        endpoints: { geminiGenerateContent: {} },
+        generation: { modalities: { input: ['text', 'image'], output: ['image'] } },
+      }),
+      entry({
+        id: 'gpt-3.5-turbo-instruct',
+        kind: 'generation',
+        limits: {},
+        endpoints: { openaiCompletions: {} },
+      }),
       entry(chat('gpt-5.5'), true),
       entry(chat('gpt-5.4')),
     ]);
@@ -97,11 +110,11 @@ describe('assembleCodexCatalog', () => {
   });
 
   test('forwards openaiResponsesPersistentEffort from upstream contributions into catalog synthesis', () => {
-    const chatInfo = { reasoning: { effort: { supported: ['low', 'high', 'max'], default: 'high' } } };
+    const generationInfo = { reasoning: { effort: { supported: ['low', 'high', 'max'], default: 'high' } } };
     const model: InternalModel = {
       ...chat('claude-opus-4-7'),
       endpoints: { anthropicMessages: {} },
-      chat: chatInfo,
+      generation: generationInfo,
     };
     const makeEntry = (persistentEffort: UpstreamOptionValues['openaiResponsesPersistentEffort']): AddressableIdEntry => ({
       id: model.id,
@@ -113,7 +126,7 @@ describe('assembleCodexCatalog', () => {
         model: stubUpstreamModel({
           id: model.id,
           endpoints: { anthropicMessages: {} },
-          chat: chatInfo,
+          generation: generationInfo,
           options: { ...STUB_UPSTREAM_OPTIONS, openaiResponsesPersistentEffort: persistentEffort },
         }),
       }],

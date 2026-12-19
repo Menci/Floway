@@ -1,4 +1,4 @@
-import { chatFromCopilotRaw } from './chat-from-raw.ts';
+import { generationFromCopilotRaw } from './chat-from-raw.ts';
 import { assertCopilotUpstreamRecord } from './config.ts';
 import { COPILOT_DEFAULT_OPTIONS, defaultOptionsForCopilotModel } from './defaults.ts';
 import { fetchCopilotModels } from './fetch-models.ts';
@@ -18,6 +18,8 @@ import {
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 import {
+  hasImageEndpoint,
+  hasTextGenerationEndpoint,
   type DecisionTarget,
   kindForEndpoints,
   type ModelEndpointKey,
@@ -50,8 +52,8 @@ const copilotRawToUpstreamModel = (
   if (model.created !== undefined) partial.created = model.created;
   const displayName = model.display_name ?? model.name;
   if (displayName !== undefined) partial.display_name = displayName;
-  const chat = chatFromCopilotRaw(model);
-  if (chat !== undefined) partial.chat = chat;
+  const generation = generationFromCopilotRaw(model);
+  if (generation !== undefined) partial.generation = generation;
   return partial;
 };
 
@@ -197,19 +199,29 @@ const finalizeCopilotModels = (
       throw new Error(`Copilot model projection invariant violated: merged model '${mergedModel.id}' has no raw variant group (raw model ids: ${rawIds})`);
     }
     const endpoints = copilotModelEndpoints(variants);
+    const kind = kindForEndpoints(endpoints);
     const pricing = pricingForCopilotPublicModelId(mergedModel.id);
+    const projected = copilotRawToUpstreamModel(mergedModel);
+    const imageOnly = !hasTextGenerationEndpoint(endpoints) && hasImageEndpoint(endpoints);
+    const generation = kind === 'generation'
+      ? imageOnly
+        ? { ...projected.generation, modalities: { input: ['text', 'image'] as const, output: ['image'] as const } }
+        : projected.generation
+      : undefined;
     const draft: Omit<UpstreamModel, 'options'> = {
-      ...copilotRawToUpstreamModel(mergedModel),
+      ...projected,
       upstreamModelId: mergedModel.id,
-      kind: kindForEndpoints(endpoints),
+      kind,
       endpoints,
       upstreamData: { rawModels: variants } satisfies CopilotUpstreamData,
+      ...(generation !== undefined ? { generation } : {}),
       ...(endpoints.decision ? { decisionTarget: copilotDecisionTarget(variants) } : {}),
       ...(pricing ? { pricing } : {}),
       ...((mergedModel.owned_by?.toLowerCase() === 'openai' || /^(?:gpt-|o[134](?:-|$)|codex-)/.test(mergedModel.id))
         ? { opaqueBlobCompatibilityScope: { bindToUpstream: true, key: 'openai' } }
         : {}),
     };
+    if (generation === undefined) delete draft.generation;
     // Layer order: provider upstream default -> operator upstream override
     // -> per-model provider default. Placing the per-model layer last
     // keeps a technical necessity the provider knows about (Vertex

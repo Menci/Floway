@@ -79,7 +79,7 @@ export function AliasTargetRow({
             appearance="subtle"
             aria-expanded={expanded}
             aria-label={toggleLabel}
-            disabled={disabled || kind !== 'chat'}
+            disabled={disabled || kind !== 'generation'}
             icon={<ChevronDownRegular className={expanded ? 'rotate-180' : ''} fontSize={20} />}
             onClick={() => setExpanded(value => !value)}
             size="small"
@@ -113,7 +113,7 @@ export function AliasTargetRow({
         </div>
       </div>
       {error && <Text block className={`${dangerText} ml-10 pb-2`} id={errorId} role="alert" size={200}>{error}</Text>}
-      {expanded && kind === 'chat' && (
+      {expanded && kind === 'generation' && (
         <div className={`${TWO_COLUMN_FORM_CLASS} gap-3 ml-10 py-3`}>
           <RuleCombobox label={t('models.aliases.rules.effort')} value={target.rules.reasoning?.effort ?? ''} items={suggestions.effort} disabled={disabled} warning={warningFor('reasoning.effort')} onChange={value => patchReasoning({ effort: value || undefined })} />
           <Field label={t('models.aliases.rules.budget')} validationMessage={budgetWarning} validationState={budgetWarning ? 'warning' : 'none'}>

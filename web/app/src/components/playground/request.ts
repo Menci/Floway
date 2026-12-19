@@ -4,6 +4,7 @@ import { isEventStreamMediaType } from '@floway-dev/protocols/common';
 import { type GeminiGenerateContentPart } from '@floway-dev/protocols/gemini-generate-content';
 import { type OpenAIChatCompletionsResultEx } from '@floway-dev/protocols/openai-chat-completions';
 import { type OpenAIResponsesOutputItemEx } from '@floway-dev/protocols/openai-responses';
+import { modelSupportsTextChat } from '@floway-dev/upstream-shared';
 
 export type PlaygroundApi = 'openaiResponses' | 'openaiChatCompletions' | 'anthropicMessages' | 'geminiGenerateContent';
 
@@ -25,14 +26,14 @@ export interface PlaygroundMessage {
 
 export const playgroundApis: PlaygroundApi[] = ['openaiResponses', 'openaiChatCompletions', 'anthropicMessages', 'geminiGenerateContent'];
 
-// Every chat model is reachable over every chat protocol: the gateway
-// translates, so the caller's choice of protocol never depends on what the
-// upstream speaks.
+// Every text-chat generation model is reachable over every chat protocol: the
+// gateway translates, so the caller's choice of protocol never depends on what
+// the upstream speaks.
 export const playgroundApisFor = (model: ControlPlaneModel): PlaygroundApi[] =>
-  model.kind === 'chat' ? playgroundApis : [];
+  modelSupportsTextChat(model) ? playgroundApis : [];
 
 export const supportsImageInput = (model: ControlPlaneModel | null): boolean => {
-  const modalities = model?.chat?.modalities?.input;
+  const modalities = model?.generation?.modalities?.input;
   return modalities === undefined || modalities.includes('image');
 };
 

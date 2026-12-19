@@ -71,7 +71,7 @@ export interface MockModelListItem {
   readonly kind?: UpstreamModel['kind'];
   readonly endpoints?: ModelEndpoints;
   readonly limits?: ModelLimits;
-  readonly chat?: UpstreamModel['chat'];
+  readonly generation?: UpstreamModel['generation'];
   readonly pricing?: ModelPricing;
   readonly rerankTarget?: UpstreamModel['rerankTarget'];
   readonly decisionTarget?: UpstreamModel['decisionTarget'];
@@ -452,7 +452,7 @@ const projectMockManualModels = (
     kind: model.kind,
     endpoints: model.endpoints ?? config.endpoints ?? { openaiChatCompletions: {} },
     limits: model.limits ?? {},
-    ...(model.chat !== undefined ? { chat: model.chat } : {}),
+    ...(model.generation !== undefined ? { generation: model.generation } : {}),
     ...(model.pricing !== undefined ? { pricing: model.pricing } : {}),
     ...(model.rerankTarget !== undefined ? { rerankTarget: model.rerankTarget } : {}),
     ...(model.decisionTarget !== undefined ? { decisionTarget: model.decisionTarget } : {}),
@@ -472,10 +472,10 @@ const projectMockAutoModels = (
     id: item.id,
     upstreamModelId: item.id,
     ...(item.display_name !== undefined ? { display_name: item.display_name } : {}),
-    kind: item.kind ?? 'chat',
+    kind: item.kind ?? 'generation',
     endpoints: item.endpoints ?? config.endpoints ?? { openaiChatCompletions: {} },
     limits: item.limits ?? {},
-    ...(item.chat !== undefined ? { chat: item.chat } : {}),
+    ...(item.generation !== undefined ? { generation: item.generation } : {}),
     ...(item.pricing !== undefined ? { pricing: item.pricing } : {}),
     ...(item.rerankTarget !== undefined ? { rerankTarget: item.rerankTarget } : {}),
     ...(item.decisionTarget !== undefined ? { decisionTarget: item.decisionTarget } : {}),

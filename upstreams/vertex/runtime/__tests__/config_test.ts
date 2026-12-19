@@ -56,7 +56,7 @@ test('manual models are limited to the surfaces Vertex serves', () => {
   expect(validateVertexManualModels([{ upstreamModelId: 'gemini-decision-1', endpoints: { decision: {} } }])).toHaveLength(1);
   expect(() => validateVertexManualModels([{ upstreamModelId: 'google/gemini-decision-1', endpoints: { decision: {} } }])).toThrow();
   expect(() => validateVertexManualModels([{ upstreamModelId: 'gemini-decision-1', endpoints: { decision: {}, geminiGenerateContent: {} } }])).toThrow();
-  expect(() => validateVertexManualModels([{ kind: 'chat', upstreamModelId: 'gemini-2.5-pro', endpoints: { decision: {} } }])).toThrow();
+  expect(() => validateVertexManualModels([{ kind: 'generation', upstreamModelId: 'gemini-2.5-pro', endpoints: { decision: {} } }])).toThrow();
   expect(() => validateVertexManualModels([{
     upstreamModelId: 'gemini-decision-1',
     endpoints: { decision: {} },

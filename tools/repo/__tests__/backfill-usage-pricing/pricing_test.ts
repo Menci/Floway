@@ -65,7 +65,7 @@ test('custom disabled model fetching does not reuse cached pricing', () => {
     upstream('custom', {
       modelsFetch: { enabled: false },
     }, {
-      manualModels: [{ kind: 'chat', endpoints: { openaiResponses: {} }, upstreamModelId: 'wire', publicModelId: 'public' }],
+      manualModels: [{ kind: 'generation', endpoints: { openaiResponses: {} }, upstreamModelId: 'wire', publicModelId: 'public' }],
       modelsCacheRevision: MODEL_CATALOG_REVISION,
       modelsCacheFetchedAt: Date.UTC(2026, 0, 1),
       cachedModels: [{ id: 'public', upstreamData: 'wire', pricing: { entries: [{ rates: { input_tokens: '0.02' } }] } }],
@@ -79,7 +79,7 @@ test('custom disabled model fetching does not reuse cached pricing', () => {
 test('ollama manual model with publicModelId override resolves static pricing via upstreamModelId', () => {
   const resolved = resolveUsagePricing(
     upstream('ollama', {}, {
-      manualModels: [{ kind: 'chat', endpoints: { openaiChatCompletions: {} }, upstreamModelId: 'gpt-oss:120b', publicModelId: 'my-oss' }],
+      manualModels: [{ kind: 'generation', endpoints: { openaiChatCompletions: {} }, upstreamModelId: 'gpt-oss:120b', publicModelId: 'my-oss' }],
     }),
     'my-oss',
     Date.UTC(2026, 0, 1, 1),

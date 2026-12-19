@@ -5,5 +5,5 @@ export {
   isValidVertexModelId,
   isVertexEndpointKey,
   splitVertexModelId,
-  VERTEX_CHAT_ENDPOINT_KEYS,
+  VERTEX_GENERATION_ENDPOINT_KEYS,
 } from './model-id.ts';

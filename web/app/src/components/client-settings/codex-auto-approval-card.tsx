@@ -11,6 +11,7 @@ import {
   matchCodexAutoApprovalModel,
   type ResolvedSettingValue,
 } from '@floway-dev/gateway-contracts';
+import { modelSupportsTextChat } from '@floway-dev/upstream-shared';
 import {
   Dropdown,
   LISTBOX_POSITIONING,
@@ -127,7 +128,7 @@ export const codexPreviewFromModelsResult = (
     : {
         status: 'ready',
         modelIds: result.data.data
-          .filter(model => model.kind === 'chat' && model.unlisted !== true)
+          .filter(model => modelSupportsTextChat(model) && model.unlisted !== true)
           .map(model => model.id),
       };
 

@@ -89,14 +89,14 @@ const tagsAndShow = async (request: Request): Promise<Response> => {
 };
 
 describe('ollamaUpstreamRegistration', () => {
-  test('getModels projects chat, embedding, and decision models without attaching chat metadata to non-chat models', async () => {
+  test('getModels projects generation, embedding, and decision models without attaching generation metadata to non-generation models', async () => {
     await withMockedFetch(tagsAndShow, async () => {
       const models = await ollamaUpstreamRegistration.getModels(buildRecord(), {
         fetcher: testFetcher,
         repo: stubUpstreamRuntimeRepo(),
       });
       const gptoss = models.find(m => m.id === 'gpt-oss:120b')!;
-      expect(gptoss.kind).toBe('chat');
+      expect(gptoss.kind).toBe('generation');
       expect(gptoss.options.openaiResponsesStore).toBe('force-false');
       expect(Object.keys(gptoss.endpoints).sort()).toEqual([
         'anthropicMessages',
@@ -113,7 +113,7 @@ describe('ollamaUpstreamRegistration', () => {
       expect(Object.keys(embed.endpoints)).toEqual(['openaiEmbeddings']);
       const decision = models.find(m => m.id === 'clef:cloud')!;
       expect(decision.kind).toBe('decision');
-      expect(decision.chat).toBeUndefined();
+      expect(decision.generation).toBeUndefined();
       expect(decision.decisionTarget).toEqual({ protocol: 'typesafe-systemone' });
     });
   });
@@ -125,17 +125,17 @@ describe('ollamaUpstreamRegistration', () => {
         repo: stubUpstreamRuntimeRepo(),
         manualModels: [{
           upstreamModelId: 'gpt-oss:120b',
-          kind: 'chat',
+          kind: 'generation',
           endpoints: { openaiChatCompletions: {} },
           display_name: 'Pinned 120B',
-          chat: { image_detail_original: true },
+          generation: { image_detail_original: true },
           pricing: { entries: [{ rates: { input_tokens: '99', output_tokens: '99' } }] },
         }],
       });
       expect(models[0]!.id).toBe('gpt-oss:120b');
       expect(models[0]!.display_name).toBe('Pinned 120B');
       expect(Object.keys(models[0]!.endpoints)).toEqual(['openaiChatCompletions']);
-      expect(models[0]!.chat).toEqual({ image_detail_original: true });
+      expect(models[0]!.generation).toEqual({ image_detail_original: true });
       expect(models[0]!.opaqueBlobCompatibilityScope).toEqual({ bindToUpstream: true });
       expect(models[0]!.pricing).toEqual({ entries: [{ rates: { input_tokens: '99', output_tokens: '99' } }] });
       expect(models.filter(m => m.id === 'gpt-oss:120b')).toHaveLength(1);
@@ -154,14 +154,14 @@ describe('ollamaUpstreamRegistration', () => {
         repo: stubUpstreamRuntimeRepo(),
         manualModels: [{
           upstreamModelId: 'qwen-audio:latest',
-          kind: 'chat',
+          kind: 'generation',
           endpoints: { openaiAudioTranscriptions: {} },
-          chat: { image_detail_original: true },
+          generation: { image_detail_original: true },
         }],
       }),
     );
     expect(models.map(model => model.kind)).toEqual(['transcription']);
-    expect(models[0]?.chat).toBeUndefined();
+    expect(models[0]?.generation).toBeUndefined();
 
     let observedHeaders: Headers | undefined;
     let observedForm: FormData | undefined;

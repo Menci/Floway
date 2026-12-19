@@ -85,7 +85,8 @@ const issueAffectsEntry = (issue: ModelPricingIssue, index: number): boolean => 
   return true;
 };
 
-export function PricingEditor({ kind, onChange, readOnly, supportsImageOutput, value }: {
+export function PricingEditor({ hasImageEndpoint, kind, onChange, readOnly, supportsImageOutput, value }: {
+  hasImageEndpoint?: boolean | undefined;
   kind: ModelKind;
   onChange: (value: ModelPricing | undefined) => void;
   readOnly: boolean;
@@ -107,8 +108,11 @@ export function PricingEditor({ kind, onChange, readOnly, supportsImageOutput, v
   const selectedIndex = selectedDraftIndex === -1 ? 0 : selectedDraftIndex;
   const active = drafts[selectedIndex];
   const fields = useMemo(
-    () => visiblePricingFields(drafts, kind, { supportsImageOutput: supportsImageOutput === true }),
-    [drafts, kind, supportsImageOutput],
+    () => visiblePricingFields(drafts, kind, {
+      hasImageEndpoint: hasImageEndpoint === true,
+      supportsImageOutput: supportsImageOutput === true,
+    }),
+    [drafts, hasImageEndpoint, kind, supportsImageOutput],
   );
   const issues = useMemo(() => collectDraftIssues(drafts, value), [drafts, value]);
   const baseIndex = drafts.findIndex(isBaseEntry);

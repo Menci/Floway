@@ -115,7 +115,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       fetchedAt: Date.now(),
       models: [
         { source: 'auto', model: makeTestUpstreamModel({ id: 'embed-1', kind: 'embedding', endpoints: { openaiEmbeddings: {} } }) },
-        { source: 'auto', model: makeTestUpstreamModel({ id: 'chat-1', kind: 'chat', endpoints: { openaiChatCompletions: {} } }) },
+        { source: 'auto', model: makeTestUpstreamModel({ id: 'chat-1', kind: 'generation', endpoints: { openaiChatCompletions: {} } }) },
       ],
     });
     const refreshed = (await env.repo.upstreams.getById('up_1'))!;
@@ -126,7 +126,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       GatewayServices
     >();
     const stage = createResolveCandidatesStage({
-      kind: 'chat',
+      kind: 'generation',
       missingModelError: model => protocolError(404, openaiErrorBody(`missing:${model}`, 'invalid_request_error')),
       unsupportedModelError: model => protocolError(400, openaiErrorBody(`unsupported:${model}`, 'invalid_request_error')),
     });

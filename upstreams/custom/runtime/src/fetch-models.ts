@@ -27,7 +27,7 @@ import {
   type PricingSelector,
   validateModelPricing,
 } from '@floway-dev/pricing';
-import { chatField, fetchUpstreamModels, type ChatModelInfo, opaqueBlobCompatibilityScopeField } from '@floway-dev/upstream';
+import { fetchUpstreamModels, generationField, type GenerationModelInfo, opaqueBlobCompatibilityScopeField } from '@floway-dev/upstream';
 import type { ModelKind, OpaqueBlobCompatibilityScope } from '@floway-dev/upstream-shared';
 
 export interface CustomRawModel {
@@ -50,9 +50,9 @@ export interface CustomRawModel {
   // Optional ModelKind published by Floway-shaped upstreams; absent on plain
   // OpenAI-compat upstreams.
   kind?: ModelKind;
-  // Optional chat metadata from Floway-shaped upstreams; absent on plain
+  // Optional generation metadata from Floway-shaped upstreams; absent on plain
   // OpenAI-compat upstreams.
-  chat?: ChatModelInfo;
+  generation?: GenerationModelInfo;
   opaqueBlobCompatibilityScope?: OpaqueBlobCompatibilityScope;
 }
 
@@ -111,7 +111,7 @@ const parsePricing = (value: unknown): ModelPricing | undefined => {
 };
 
 const parseKind = (value: unknown): ModelKind | undefined => {
-  if (value === 'chat' || value === 'embedding' || value === 'image' || value === 'rerank' || value === 'transcription') return value;
+  if (value === 'generation' || value === 'embedding' || value === 'rerank' || value === 'transcription' || value === 'decision') return value;
   return undefined;
 };
 
@@ -135,10 +135,10 @@ const parseRawModel = (value: unknown): CustomRawModel | null => {
   if (pricing !== undefined) model.pricing = pricing;
   const kind = parseKind(value.kind);
   if (kind !== undefined) model.kind = kind;
-  // Attempt to parse chat metadata; silently skip on malformed data.
+  // Attempt to parse generation metadata; silently skip on malformed data.
   try {
-    const chat = chatField(value.chat, `${value.id}.chat`);
-    if (chat !== undefined) model.chat = chat;
+    const generation = generationField(value.generation, `${value.id}.generation`);
+    if (generation !== undefined) model.generation = generation;
   } catch { /* skip */ }
   try {
     const scope = opaqueBlobCompatibilityScopeField(value.opaqueBlobCompatibilityScope, `${value.id}.opaqueBlobCompatibilityScope`);
@@ -165,7 +165,7 @@ const parseGeminiModel = (value: unknown): CustomRawModel | null => {
       ...(outputTokenLimit !== undefined ? { max_output_tokens: outputTokenLimit } : {}),
     };
   }
-  // Only models that advertise generateContent can serve our chat routes.
+  // Only models that advertise generateContent can serve generation routes.
   if (Array.isArray(value.supportedGenerationMethods)
     && !value.supportedGenerationMethods.includes('generateContent')) return null;
   return model;

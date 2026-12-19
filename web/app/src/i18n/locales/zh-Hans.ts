@@ -509,9 +509,8 @@ const zhHansCN = {
           visibleHint: '关闭只是不在列表中展示，别名仍然可以按名称请求',
         },
         kind: {
-          chat: '对话',
+          generation: '生成',
           embedding: '嵌入',
-          image: '图像',
           rerank: '重排序',
           transcription: '语音转文字',
           decision: '决策',
@@ -658,9 +657,8 @@ const zhHansCN = {
         source: '配置方式',
         kind: '类型',
         kindValue: {
-          chat: '对话',
+          generation: '生成',
           embedding: '嵌入',
-          image: '图像',
           transcription: '语音转文字',
           rerank: '重排序',
           decision: '决策',

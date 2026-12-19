@@ -34,7 +34,7 @@ describe('Ollama config validation', () => {
     assertThrows(
       () => validateOllamaManualModels([{
         upstreamModelId: 'clef',
-        kind: 'chat',
+        kind: 'generation',
         endpoints: { decision: {} },
         decisionTarget: { protocol: 'openai-decisions' },
       }]),

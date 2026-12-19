@@ -1,7 +1,9 @@
 import { test } from 'vitest';
 
-import { createSqlJsDatabase, createSqliteTestDb, migrationSqlByFilename } from './test-sqlite.ts';
+import { SqlRepo } from '../src/sql.ts';
+import { createSqlJsDatabase, createSqliteTestDb, migrationSqlByFilename, wrapSqlJsDatabase } from './test-sqlite.ts';
 import { assertEquals } from '@floway-dev/test-utils';
+import { STUB_UPSTREAM_OPTIONS } from '@floway-dev/upstream/testing';
 
 // Migration filenames must start with a unique NNNN_ prefix so lexical order
 // agrees with `wrangler d1 migrations apply`. These collisions predate the
@@ -95,4 +97,183 @@ test('migration 0116 retires capture dump records and their files while keeping 
   assertEquals(records!.values.map(([id]) => id), ['events', 'plain']);
   const [files] = db.exec('SELECT file_key, state FROM spilled_files');
   assertEquals(files!.values, [['dumps/v1/captured.resp.up.gz', 'retired'], ['dumps/v1/events.resp.up.gz', 'owned']]);
+});
+
+test('migration 0119 unifies chat and image kinds into generation across manual models, cached models, and aliases', async () => {
+  const db = await createSqlJsDatabase();
+  try {
+    for (const [filename, sql] of migrationSqlByFilename) {
+      if (filename === '0119_unify_generation_model_kind.sql') break;
+      db.run(sql);
+    }
+
+    db.run(`
+      INSERT INTO upstreams (
+        id, kind, name, enabled, usage_refresh_interval_minutes, sort_order,
+        created_at, updated_at, version,
+        config_json, state_json, option_overrides, disabled_public_model_ids, proxy_fallback_list_json,
+        model_prefix, model_prefix_addressable, model_prefix_listed,
+        models_cache_revision, models_cache_fetched_at,
+        models_cache_error_message, models_cache_error_at, models_cache_failure_count,
+        hue
+      ) VALUES (
+        'up_1', 'custom', 'Custom', 1, 0, 0,
+        '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 1,
+        '{"baseUrl":"https://example.com","apiKey":"","endpoints":{"openaiChatCompletions":{}},"ingressHeadersRules":[],"modelsFetch":{"enabled":false,"authStyle":"bearer"}}',
+        NULL, '{}', '[]', '[]',
+        NULL, NULL, NULL,
+        40, 1780000000000,
+        NULL, NULL, 0,
+        210
+      )
+    `);
+
+    const manualChatWithBlock = {
+      upstreamModelId: 'gemini-3-pro',
+      kind: 'chat',
+      endpoints: { geminiGenerateContent: {} },
+      chat: {
+        modalities: { input: ['text', 'image'], output: ['text'] },
+        reasoning: { effort: { supported: ['low', 'high'], default: 'low' } },
+      },
+    };
+    const manualImage = {
+      upstreamModelId: 'gpt-image-1',
+      kind: 'image',
+      endpoints: { openaiImagesGenerations: {}, openaiImagesEdits: {} },
+    };
+    const manualEmbedding = {
+      upstreamModelId: 'text-embedding-3-large',
+      kind: 'embedding',
+      endpoints: { openaiEmbeddings: {} },
+    };
+    db.run(
+      `INSERT INTO upstream_manual_models (upstream_id, position, upstream_model_id, public_model_id, kind, config_json)
+       VALUES
+         ('up_1', 0, 'gemini-3-pro', 'gemini-3-pro', 'chat', ?),
+         ('up_1', 1, 'gpt-image-1', 'gpt-image-1', 'image', ?),
+         ('up_1', 2, 'text-embedding-3-large', 'text-embedding-3-large', 'embedding', ?)`,
+      [JSON.stringify(manualChatWithBlock), JSON.stringify(manualImage), JSON.stringify(manualEmbedding)],
+    );
+
+    const cachedBase = {
+      limits: {},
+      opaqueBlobCompatibilityScope: { bindToUpstream: true },
+      options: STUB_UPSTREAM_OPTIONS,
+    };
+    const cachedChat = {
+      ...cachedBase,
+      id: 'gemini-3-pro',
+      upstreamModelId: 'gemini-3-pro',
+      kind: 'chat',
+      endpoints: { geminiGenerateContent: {} },
+      chat: { modalities: { input: ['text', 'image'], output: ['text'] } },
+    };
+    const cachedImage = {
+      ...cachedBase,
+      id: 'gpt-image-1',
+      upstreamModelId: 'gpt-image-1',
+      kind: 'image',
+      endpoints: { openaiImagesGenerations: {}, openaiImagesEdits: {} },
+    };
+    // Colliding (upstream_id, model_id) across chat and image must collapse cleanly without PK violation.
+    const collidingChat = {
+      ...cachedBase,
+      id: 'dual-id',
+      upstreamModelId: 'dual-id',
+      kind: 'chat',
+      endpoints: { geminiGenerateContent: {} },
+      chat: { modalities: { input: ['text', 'image'], output: ['text', 'image'] } },
+    };
+    const collidingImage = {
+      ...cachedBase,
+      id: 'dual-id',
+      upstreamModelId: 'dual-id',
+      kind: 'image',
+      endpoints: { openaiImagesGenerations: {} },
+    };
+    const cachedEmbedding = {
+      ...cachedBase,
+      id: 'dual-id',
+      upstreamModelId: 'dual-id',
+      kind: 'embedding',
+      endpoints: { openaiEmbeddings: {} },
+    };
+    db.run(
+      `INSERT INTO upstream_models (upstream_id, model_id, upstream_model_id, kind, source, disabled, model_json)
+       VALUES
+         ('up_1', 'gemini-3-pro', 'gemini-3-pro', 'chat', 'manual', 0, ?),
+         ('up_1', 'gpt-image-1', 'gpt-image-1', 'image', 'manual', 0, ?),
+         ('up_1', 'dual-id', 'dual-id', 'chat', 'auto', 0, ?),
+         ('up_1', 'dual-id', 'dual-id', 'image', 'auto', 0, ?),
+         ('up_1', 'dual-id', 'dual-id', 'embedding', 'auto', 0, ?)`,
+      [
+        JSON.stringify(cachedChat),
+        JSON.stringify(cachedImage),
+        JSON.stringify(collidingChat),
+        JSON.stringify(collidingImage),
+        JSON.stringify(cachedEmbedding),
+      ],
+    );
+
+    db.run(
+      `INSERT INTO model_aliases (id, name, kind, selection, display_name, visible_in_models_list, targets, announced_metadata_json, sort_order, created_at, updated_at)
+       VALUES
+         ('alias_chat', 'smart', 'chat', 'first-available', NULL, 1, '[{"target_model_id":"gemini-3-pro","rules":{}}]', '{"limits":{"max_output_tokens":4096},"chat":{"modalities":{"input":["text"],"output":["text"]}}}', 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+         ('alias_image', 'art', 'image', 'first-available', NULL, 1, '[{"target_model_id":"gpt-image-1","rules":{}}]', NULL, 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+         ('alias_embed', 'vec', 'embedding', 'first-available', NULL, 1, '[{"target_model_id":"text-embedding-3-large","rules":{}}]', '{"limits":{"max_context_window_tokens":8192}}', 2, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+    );
+
+    db.run(migrationSqlByFilename.find(([filename]) => filename === '0119_unify_generation_model_kind.sql')![1]);
+
+    const repo = new SqlRepo(wrapSqlJsDatabase(db));
+
+    const manual = await repo.upstreamModels.listManualModels('up_1');
+    assertEquals(manual.map(m => ({ id: m.upstreamModelId, kind: m.kind, generation: m.generation })), [
+      {
+        id: 'gemini-3-pro',
+        kind: 'generation',
+        generation: {
+          modalities: { input: ['text', 'image'], output: ['text'] },
+          reasoning: { effort: { supported: ['low', 'high'], default: 'low' } },
+        },
+      },
+      {
+        id: 'gpt-image-1',
+        kind: 'generation',
+        generation: { modalities: { input: ['text', 'image'], output: ['image'] } },
+      },
+      {
+        id: 'text-embedding-3-large',
+        kind: 'embedding',
+        generation: undefined,
+      },
+    ]);
+    const [rawManual] = db.exec("SELECT config_json FROM upstream_manual_models WHERE upstream_model_id = 'gemini-3-pro'");
+    assertEquals('chat' in JSON.parse(String(rawManual!.values[0]![0])), false);
+
+    const cached = await repo.upstreamModels.listByUpstream('up_1');
+    assertEquals(cached.map(({ model }) => ({ id: model.id, kind: model.kind, generation: model.generation })), [
+      { id: 'dual-id', kind: 'embedding', generation: undefined },
+      { id: 'dual-id', kind: 'generation', generation: { modalities: { input: ['text', 'image'], output: ['text', 'image'] } } },
+      { id: 'gemini-3-pro', kind: 'generation', generation: { modalities: { input: ['text', 'image'], output: ['text'] } } },
+      { id: 'gpt-image-1', kind: 'generation', generation: { modalities: { input: ['text', 'image'], output: ['image'] } } },
+    ]);
+
+    const aliases = await repo.modelAliases.list();
+    assertEquals(aliases.map(alias => ({ id: alias.id, kind: alias.kind, announcedMetadata: alias.announcedMetadata })), [
+      {
+        id: 'alias_chat',
+        kind: 'generation',
+        announcedMetadata: {
+          limits: { max_output_tokens: 4096 },
+          generation: { modalities: { input: ['text'], output: ['text'] } },
+        },
+      },
+      { id: 'alias_image', kind: 'generation', announcedMetadata: null },
+      { id: 'alias_embed', kind: 'embedding', announcedMetadata: { limits: { max_context_window_tokens: 8192 } } },
+    ]);
+  } finally {
+    db.close();
+  }
 });

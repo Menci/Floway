@@ -30,7 +30,7 @@ test('a cold candidate read returns empty without triggering upstream I/O', asyn
         upstreamIds: null,
         randomizeUpstreams: false,
         model: 'eventual-model',
-        kind: 'chat',
+        kind: 'generation',
       });
       expect(result.candidates).toEqual([]);
       expect(result.sawModel).toBe(false);
@@ -67,7 +67,7 @@ test('randomizes upstream candidate groups without splitting or reordering a gro
           upstreamIds: null,
           randomizeUpstreams: true,
           model: 'or/gpt-4o',
-          kind: 'chat',
+          kind: 'generation',
         });
         assertEquals(
           resolved.candidates.map(candidate => `${candidate.model.id}@${candidate.upstream.id}`),
@@ -109,11 +109,11 @@ test('enumerateModelCandidates: healthy upstream still resolves alongside a reje
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const resolvedExisting = await enumerateModelCandidates({ upstreamIds: null, randomizeUpstreams: false, model: 'ok-model', kind: 'chat' });
+      const resolvedExisting = await enumerateModelCandidates({ upstreamIds: null, randomizeUpstreams: false, model: 'ok-model', kind: 'generation' });
       assertEquals(resolvedExisting.candidates.map(m => m.upstream.id), ['up_ok']);
       assertEquals(resolvedExisting.candidates[0]?.model.id, 'ok-model');
 
-      const resolvedMissing = await enumerateModelCandidates({ upstreamIds: null, randomizeUpstreams: false, model: 'unknown-model', kind: 'chat' });
+      const resolvedMissing = await enumerateModelCandidates({ upstreamIds: null, randomizeUpstreams: false, model: 'unknown-model', kind: 'generation' });
       assertEquals(resolvedMissing.candidates.length, 0);
     },
   );
@@ -167,7 +167,7 @@ describe('enumerateModelCandidates alias walk (flat + dedup)', () => {
     await repo.modelAliases.insert({
       id: 'alias_interleaved-duplicates',
       name: 'interleaved-duplicates',
-      kind: 'chat',
+      kind: 'generation',
       selection: 'first-available',
       targets: [
         { target_model_id: 'gpt-5', rules: { reasoning: { effort: 'low' } } },
@@ -184,7 +184,7 @@ describe('enumerateModelCandidates alias walk (flat + dedup)', () => {
           upstreamIds: null,
           randomizeUpstreams: false,
           model: 'interleaved-duplicates',
-          kind: 'chat',
+          kind: 'generation',
         });
         expect(resolved.candidates.map(candidate => ({
           binding: `${candidate.model.id}@${candidate.upstream.id}`,
@@ -197,16 +197,16 @@ describe('enumerateModelCandidates alias walk (flat + dedup)', () => {
     );
   });
 
-  test('image alias resolves pure image and image-output chat targets, skips text-only chat, and stays excluded from chat-only lookups', async () => {
+  test('generation alias resolves mixed image and text generation targets while skipping non-generation targets and mismatches', async () => {
     const { repo } = await setupAppTest({ upstream: null });
     await seedUpstreams(repo);
     await repo.modelAliases.insert({
       id: 'alias_art',
       name: 'art-model',
-      kind: 'image',
+      kind: 'generation',
       selection: 'first-available',
       targets: [
-        { target_model_id: 'gpt-4o', rules: {} },
+        { target_model_id: 'text-embedding-3-large', rules: {} },
         { target_model_id: 'gpt-image-2', rules: {} },
         { target_model_id: 'gemini-3.1-flash-image', rules: {} },
       ],
@@ -218,41 +218,47 @@ describe('enumerateModelCandidates alias walk (flat + dedup)', () => {
         const url = new URL(request.url);
         if (url.hostname === 'a.example.com' && url.pathname === '/models') {
           return jsonResponse(mockModelsResponse([
-            { id: 'gpt-4o', kind: 'chat', chat: { modalities: { input: ['text'], output: ['text'] } }, endpoints: { openaiChatCompletions: {} } },
-            { id: 'gpt-image-2', kind: 'image', endpoints: { openaiImagesGenerations: {} } },
+            { id: 'text-embedding-3-large', kind: 'embedding', endpoints: { openaiEmbeddings: {} } },
+            {
+              id: 'gpt-image-2',
+              kind: 'generation',
+              generation: { modalities: { input: ['text', 'image'], output: ['image'] } },
+              endpoints: { openaiImagesGenerations: {} },
+            },
           ]));
         }
         if (url.hostname === 'b.example.com' && url.pathname === '/models') {
           return jsonResponse(mockModelsResponse([
-            { id: 'gemini-3.1-flash-image', kind: 'chat', chat: { modalities: { input: ['text', 'image'], output: ['text', 'image'] } }, endpoints: { geminiGenerateContent: {} } },
+            {
+              id: 'gemini-3.1-flash-image',
+              kind: 'generation',
+              generation: { modalities: { input: ['text', 'image'], output: ['text', 'image'] } },
+              endpoints: { geminiGenerateContent: {} },
+            },
           ]));
         }
         throw new Error(`Unhandled fetch ${request.url}`);
       },
       async () => {
-        const forImage = await enumerateModelCandidates({
+        const forGeneration = await enumerateModelCandidates({
           upstreamIds: null,
           randomizeUpstreams: false,
           model: 'art-model',
-          kind: ['image', 'chat'],
+          kind: 'generation',
         });
-        expect(forImage.candidates.map(candidate => candidate.model.id)).toEqual([
+        expect(forGeneration.candidates.map(candidate => candidate.model.id)).toEqual([
           'gpt-image-2',
           'gemini-3.1-flash-image',
         ]);
-        expect(forImage.candidates.map(candidate => candidate.aliasKind)).toEqual([
-          'image',
-          'image',
-        ]);
 
-        const forChatOnly = await enumerateModelCandidates({
+        const forEmbedding = await enumerateModelCandidates({
           upstreamIds: null,
           randomizeUpstreams: false,
           model: 'art-model',
-          kind: 'chat',
+          kind: 'embedding',
         });
-        expect(forChatOnly.candidates).toEqual([]);
-        expect(forChatOnly.sawModel).toBe(true);
+        expect(forEmbedding.candidates).toEqual([]);
+        expect(forEmbedding.sawModel).toBe(true);
       },
     );
   });

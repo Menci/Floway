@@ -35,10 +35,10 @@ const projectCatalog = (value: unknown, options: UpstreamOptionValues): Upstream
       return [];
     }
     if (isContextCappedVariant(id)) return [];
-    const modalities: NonNullable<NonNullable<UpstreamModel['chat']>['modalities']> = { input: raw.supports_image_in === true ? ['text', 'image'] : ['text'], output: ['text'] };
-    const chat: NonNullable<UpstreamModel['chat']> = { modalities };
+    const modalities: NonNullable<NonNullable<UpstreamModel['generation']>['modalities']> = { input: raw.supports_image_in === true ? ['text', 'image'] : ['text'], output: ['text'] };
+    const generation: NonNullable<UpstreamModel['generation']> = { modalities };
     if (raw.supports_reasoning === true) {
-      chat.reasoning = { mandatory: raw.supports_thinking_type === 'only' };
+      generation.reasoning = { mandatory: raw.supports_thinking_type === 'only' };
       if (raw.think_efforts !== undefined) {
         const efforts = object(raw.think_efforts, 'Kimi Code think_efforts');
         if (efforts.support === true) {
@@ -46,7 +46,7 @@ const projectCatalog = (value: unknown, options: UpstreamOptionValues): Upstream
           const supported = efforts.valid_efforts.map(value => string(value, 'Kimi Code effort'));
           const defaultEffort = string(efforts.default_effort, 'Kimi Code default_effort');
           if (!supported.includes(defaultEffort)) throw new TypeError('Kimi Code default_effort must belong to valid_efforts');
-          chat.reasoning.effort = { supported, default: defaultEffort };
+          generation.reasoning.effort = { supported, default: defaultEffort };
         }
       }
     }
@@ -58,14 +58,14 @@ const projectCatalog = (value: unknown, options: UpstreamOptionValues): Upstream
       ...(raw.created !== undefined ? { created: number(raw.created, 'Kimi Code model.created') } : {}),
       owned_by: 'kimi',
       limits: { max_context_window_tokens: number(raw.context_length, 'Kimi Code model.context_length') },
-      kind: 'chat',
+      kind: 'generation',
       endpoints: { openaiChatCompletions: {}, openaiResponses: {}, anthropicMessages: {} },
       // The catalog has no standard-speed K2.7 Code: its sole Highspeed row
       // remains honest under a speed-free public id only with a fast selector.
       // https://www.kimi.com/code/docs/en/kimi-code/models.html
       upstreamData,
       options,
-      chat: { ...chat, modalities },
+      generation: { ...generation, modalities },
       opaqueBlobCompatibilityScope: { bindToUpstream: true },
     } satisfies UpstreamModel;
   });
@@ -89,11 +89,11 @@ const projectCatalog = (value: unknown, options: UpstreamOptionValues): Upstream
     return {
       ...base,
       limits: { max_context_window_tokens: Math.min(base.limits.max_context_window_tokens, fast.limits.max_context_window_tokens) },
-      chat: {
-        ...base.chat,
+      generation: {
+        ...base.generation,
         modalities: {
-          input: base.chat.modalities.input.filter(modality => fast.chat.modalities.input.includes(modality)),
-          output: base.chat.modalities.output.filter(modality => fast.chat.modalities.output.includes(modality)),
+          input: base.generation.modalities.input.filter(modality => fast.generation.modalities.input.includes(modality)),
+          output: base.generation.modalities.output.filter(modality => fast.generation.modalities.output.includes(modality)),
         },
       },
       upstreamData: { standardModelId: base.upstreamModelId, fastModelId: fast.upstreamModelId } satisfies KimiCodeUpstreamData,

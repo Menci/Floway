@@ -21,7 +21,7 @@ const registerOpenAICompletionsUpstream = async (repo: Awaited<ReturnType<typeof
   }), {
     manualModels: [{
       upstreamModelId: 'davinci-002',
-      kind: 'chat',
+      kind: 'generation',
       endpoints: { openaiCompletions: {} },
     }],
   });

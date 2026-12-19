@@ -16,7 +16,7 @@ import type { ModelKind } from '@floway-dev/upstream-shared';
 export const createResolveCandidatesStage = <TError>(
   options: {
     readonly name?: string;
-    readonly kind: ModelKind | readonly ModelKind[];
+    readonly kind: ModelKind;
     readonly supports?: (candidate: GatewayModelCandidate) => boolean;
     readonly missingModelError: (modelId: string) => Err<OperationError<TError>>;
     readonly unsupportedModelError: (modelId: string) => Err<OperationError<TError>>;

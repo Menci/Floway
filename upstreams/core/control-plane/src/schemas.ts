@@ -116,7 +116,7 @@ const reasoningSchema = z.object({
   { message: 'reasoning must have at least one of effort, budget_tokens, adaptive, mandatory' },
 );
 
-export const chatSchema = z.object({
+export const generationSchema = z.object({
   modalities: modalitiesSchema.exactOptional(),
   // A real boolean, unlike reasoning.adaptive / reasoning.mandatory: false is
   // the upstream stating it rejects detail 'original', not the absence of a
@@ -159,11 +159,11 @@ export const upstreamModelSchema = z.object({
   }).strict().exactOptional(),
   optionOverrides: optionOverridesSchema.exactOptional(),
   limits: limitsSchema.exactOptional(),
-  chat: chatSchema.exactOptional(),
+  generation: generationSchema.exactOptional(),
   opaqueBlobCompatibilityScope: opaqueBlobCompatibilityScopeSchema.exactOptional(),
 }).refine(
-  m => m.chat === undefined || m.kind === undefined || m.kind === 'chat',
-  { message: "chat metadata only allowed when kind === 'chat'", path: ['chat'] },
+  m => m.generation === undefined || m.kind === undefined || m.kind === 'generation',
+  { message: "generation metadata only allowed when kind === 'generation'", path: ['generation'] },
 ).refine(
   m => kindForEndpoints(m.endpoints) !== 'rerank' || m.rerankTarget !== undefined,
   { message: 'rerankTarget is required when endpoints select rerank', path: ['rerankTarget'] },

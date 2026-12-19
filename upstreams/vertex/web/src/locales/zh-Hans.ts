@@ -16,7 +16,7 @@ export const vertexWebZhHans = {
   },
   modelsEditor: {
     vertexModelIdInvalid: '请输入模型 ID 或 `publisher/model` 格式。',
-    vertexModelKinds: 'Vertex AI 仅支持对话与 Decision 模型。',
+    vertexModelKinds: 'Vertex AI 仅支持生成与 Decision 模型。',
     vertexEndpointsInvalid: 'Vertex AI 仅支持 OpenAI Chat Completions、Anthropic Messages、Gemini GenerateContent 与 Decisions。',
     vertexDecisionModelId: 'Decision 模型需要不带前缀的模型 ID。',
     vertexDecisionEndpoints: '只有 Decision 模型能声明 decision 端点，且只能声明这一个端点。',

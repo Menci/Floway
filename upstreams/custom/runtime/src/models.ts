@@ -10,7 +10,7 @@ import {
   type UpstreamOptionValues,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
-import { kindForEndpoints, type ModelEndpoints } from '@floway-dev/upstream-shared';
+import { hasImageEndpoint, hasTextGenerationEndpoint, kindForEndpoints, type ModelEndpoints } from '@floway-dev/upstream-shared';
 
 const customRawToUpstreamModel = (
   model: CustomRawModel,
@@ -39,15 +39,25 @@ const customRawToUpstreamModel = (
   return partial;
 };
 
-// A published embedding/image/transcription kind maps directly to its endpoint;
-// chat takes the upstream default. Rerank rows are removed before this helper
-// because a kind alone cannot select their target wire. Unknown kinds use the
-// id heuristic, then fall back to the configured endpoints.
+// A published embedding/transcription kind maps directly to its endpoint;
+// generation takes the upstream default (falling back to OpenAI image
+// endpoints when Floway published an image-only generation model and the
+// upstream has neither OpenAI image nor Gemini GenerateContent configured).
+// Rerank and decision rows are removed before this helper because a kind alone
+// cannot select their target wire. Unknown kinds use the id heuristic, then
+// fall back to the configured endpoints.
 const autoModelEndpoints = (model: CustomRawModel, configured: ModelEndpoints): ModelEndpoints => {
   if (model.kind === 'embedding') return { openaiEmbeddings: {} };
-  if (model.kind === 'image') return { openaiImagesGenerations: {}, openaiImagesEdits: {} };
   if (model.kind === 'transcription') return { openaiAudioTranscriptions: {} };
-  if (model.kind === 'chat') return configured;
+  if (model.kind === 'generation') {
+    const output = model.generation?.modalities?.output;
+    if (output && output.includes('image') && !output.includes('text')) {
+      return hasImageEndpoint(configured) || configured.geminiGenerateContent !== undefined
+        ? configured
+        : { openaiImagesGenerations: {}, openaiImagesEdits: {} };
+    }
+    return configured;
+  }
   return inferEndpointsFromModelId(model.id) ?? configured;
 };
 
@@ -59,19 +69,25 @@ const finalizeCustomModels = (
   const models: UpstreamModel[] = [];
   for (const rawModel of response.data) {
     if (!rawModel.id) continue;
-    // A catalog kind alone cannot choose between the six incompatible rerank
-    // wires. The auto row remains visible in the dashboard's fetch result, but
-    // only a manual row with rerankTarget enters the routable provider catalog.
+    // A catalog kind alone cannot choose between incompatible rerank or
+    // decision wires. The auto row remains visible in the dashboard's fetch
+    // result, but only a manual row with a target enters the routable catalog.
     if (rawModel.kind === 'rerank' || rawModel.kind === 'decision') continue;
     const endpoints = autoModelEndpoints(rawModel, configuredEndpoints);
     const kind = kindForEndpoints(endpoints);
+    const generation = kind === 'generation'
+      ? rawModel.generation
+        ?? (!hasTextGenerationEndpoint(endpoints) && hasImageEndpoint(endpoints)
+          ? { modalities: { input: ['text', 'image'] as const, output: ['image'] as const } }
+          : undefined)
+      : undefined;
     models.push({
       ...customRawToUpstreamModel(rawModel),
       kind,
       endpoints,
       upstreamData: rawModel.id,
       options,
-      ...(kind === 'chat' && rawModel.chat ? { chat: rawModel.chat } : {}),
+      ...(generation ? { generation } : {}),
     });
   }
   return models;
@@ -100,7 +116,7 @@ export const projectCustomManualModels = (
     };
     if (model.display_name !== undefined) internal.display_name = model.display_name;
     if (model.pricing) internal.pricing = model.pricing;
-    if (kind === 'chat' && model.chat) internal.chat = model.chat;
+    if (kind === 'generation' && model.generation) internal.generation = model.generation;
     return internal;
   });
 };

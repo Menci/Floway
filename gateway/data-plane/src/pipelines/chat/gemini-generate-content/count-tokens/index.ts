@@ -54,7 +54,7 @@ export const geminiGenerateContentCountTokensPipeline = compose({
     encodeHttpStage,
     encodeGeminiGenerateContentCountTokensResponseStage,
     createResolveCandidatesStage({
-      kind: 'chat',
+      kind: 'generation',
       supports: candidate => geminiGenerateContentCountTokensTargetPicker.canServe(candidate.model.endpoints),
       missingModelError: geminiGenerateContentMissingModelError,
       unsupportedModelError: geminiGenerateContentUnsupportedModelError('countTokens'),

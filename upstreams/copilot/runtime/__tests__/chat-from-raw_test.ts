@@ -1,6 +1,6 @@
 import { test } from 'vitest';
 
-import { chatFromCopilotRaw } from '../src/chat-from-raw.ts';
+import { generationFromCopilotRaw } from '../src/chat-from-raw.ts';
 import type { CopilotRawModel } from '../src/types.ts';
 import { assertEquals } from '@floway-dev/test-utils';
 
@@ -9,19 +9,19 @@ const rawModel = (supports: NonNullable<NonNullable<CopilotRawModel['capabilitie
   capabilities: { supports },
 });
 
-test('chatFromCopilotRaw returns undefined when capabilities.supports is absent', () => {
-  assertEquals(chatFromCopilotRaw({ id: 'test-model', capabilities: { type: 'chat' } }), undefined);
+test('generationFromCopilotRaw returns undefined when capabilities.supports is absent', () => {
+  assertEquals(generationFromCopilotRaw({ id: 'test-model', capabilities: { type: 'chat' } }), undefined);
 });
 
-test('chatFromCopilotRaw combines vision, reasoning effort, budget, and adaptive thinking', () => {
-  const chat = chatFromCopilotRaw(rawModel({
+test('generationFromCopilotRaw combines vision, reasoning effort, budget, and adaptive thinking', () => {
+  const generation = generationFromCopilotRaw(rawModel({
     vision: true,
     reasoning_effort: ['low', 'medium', 'high'],
     min_thinking_budget: 1024,
     max_thinking_budget: 32768,
     adaptive_thinking: true,
   }));
-  assertEquals(chat, {
+  assertEquals(generation, {
     modalities: { input: ['text', 'image'], output: ['text'] },
     reasoning: {
       effort: { supported: ['low', 'medium', 'high'], default: 'medium' },
@@ -31,8 +31,8 @@ test('chatFromCopilotRaw combines vision, reasoning effort, budget, and adaptive
   });
 });
 
-test('chatFromCopilotRaw attaches audio input modality for hardcoded Responses audio models only', () => {
-  assertEquals(chatFromCopilotRaw({
+test('generationFromCopilotRaw attaches audio input modality for hardcoded Responses audio models only', () => {
+  assertEquals(generationFromCopilotRaw({
     id: 'gpt-6.3-astra',
     capabilities: { supports: { vision: true, reasoning_effort: ['low', 'medium', 'high', 'xhigh', 'max'] } },
   }), {
@@ -40,18 +40,18 @@ test('chatFromCopilotRaw attaches audio input modality for hardcoded Responses a
     reasoning: { effort: { supported: ['low', 'medium', 'high', 'xhigh', 'max'], default: 'medium' } },
   });
 
-  assertEquals(chatFromCopilotRaw({ id: 'gpt-6.3-astra', capabilities: { type: 'chat' } }), {
+  assertEquals(generationFromCopilotRaw({ id: 'gpt-6.3-astra', capabilities: { type: 'chat' } }), {
     modalities: { input: ['text', 'audio'], output: ['text'] },
   });
 
-  assertEquals(chatFromCopilotRaw({
+  assertEquals(generationFromCopilotRaw({
     id: 'gpt-6.2-astra',
     capabilities: { supports: { vision: true } },
   }), {
     modalities: { input: ['text', 'image'], output: ['text'] },
   });
 
-  assertEquals(chatFromCopilotRaw({
+  assertEquals(generationFromCopilotRaw({
     id: 'gemini-4-neon',
     capabilities: { supports: { vision: true } },
   }), {

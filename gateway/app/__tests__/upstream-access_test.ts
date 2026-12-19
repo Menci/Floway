@@ -19,7 +19,7 @@ test.each(cases)('$name controls model visibility and upstream dispatch', async 
   const { repo, apiKey } = await setupAppTest();
   await repo.upstreams.deleteAll();
   for (const suffix of ['a', 'b']) {
-    const manualModels: UpstreamModelConfig[] = [{ upstreamModelId: `model_${suffix}`, kind: 'chat', endpoints: { openaiChatCompletions: {} } }];
+    const manualModels: UpstreamModelConfig[] = [{ upstreamModelId: `model_${suffix}`, kind: 'generation', endpoints: { openaiChatCompletions: {} } }];
     const upstream = buildCustomUpstreamRecord({
       id: `up_${suffix}`,
       name: `Upstream ${suffix}`,
@@ -41,7 +41,7 @@ test.each(cases)('$name controls model visibility and upstream dispatch', async 
       models: [stubUpstreamModel({
         id: `model_${suffix}`,
         upstreamModelId: `model_${suffix}`,
-        kind: 'chat',
+        kind: 'generation',
         endpoints: { openaiChatCompletions: {} },
       })],
     }), true);

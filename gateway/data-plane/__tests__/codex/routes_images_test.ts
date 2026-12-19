@@ -20,7 +20,7 @@ const saveManualImageUpstream = async (repo: InMemoryRepo): Promise<void> => {
   }), {
     manualModels: [{
       upstreamModelId: 'gpt-image-2',
-      kind: 'image',
+      kind: 'generation',
       endpoints: { openaiImagesGenerations: {}, openaiImagesEdits: {} },
     }],
   });
@@ -36,7 +36,7 @@ test('Codex image routes expose and serve image generation models', async () => 
       if (url.pathname === '/models') {
         return jsonResponse(mockModelsResponse([
           { id: 'gpt-5.6-sol', endpoints: { openaiResponses: {} } },
-          { id: 'gpt-image-2', kind: 'image', endpoints: { openaiImagesGenerations: {}, openaiImagesEdits: {} } },
+          { id: 'gpt-image-2', kind: 'generation', endpoints: { openaiImagesGenerations: {}, openaiImagesEdits: {} } },
         ]));
       }
       if (url.pathname === '/images/generations') {

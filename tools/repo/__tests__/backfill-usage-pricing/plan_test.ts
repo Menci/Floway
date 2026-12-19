@@ -43,11 +43,11 @@ const createDatabase = async (): Promise<string> => {
       ON usage (key_id, model, COALESCE(upstream, ''), hour, pricing_selector, metric);
   `);
   const pricing = { entries: [{ rates: { input_tokens: '0.01' } }] };
-  const manualModel = { kind: 'chat', endpoints: { openaiResponses: {} }, upstreamModelId: 'wire', publicModelId: 'public', pricing };
+  const manualModel = { kind: 'generation', endpoints: { openaiResponses: {} }, upstreamModelId: 'wire', publicModelId: 'public', pricing };
   db.prepare('INSERT INTO upstreams VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .run('azure-1', 'azure', 'Azure', 1, 0, '2026-01-01T00:00:00.000Z', JSON.stringify({}), 1, null, null);
   db.prepare('INSERT INTO upstream_manual_models VALUES (?, ?, ?, ?, ?, ?)')
-    .run('azure-1', 0, 'wire', 'public', 'chat', JSON.stringify(manualModel));
+    .run('azure-1', 0, 'wire', 'public', 'generation', JSON.stringify(manualModel));
   db.prepare('INSERT INTO usage VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
     .run('key-1', 'public', 'azure-1', '2026-01-01T00', '{}', 'input_tokens', '10', null);
   db.prepare('INSERT INTO usage VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
@@ -156,13 +156,13 @@ test('an unguarded plan keeps the stored catalog out of its apply statement', as
       ON usage (key_id, model, COALESCE(upstream, ''), hour, pricing_selector, metric);
   `);
   const pricing = { entries: [{ rates: { input_tokens: '0.01' } }] };
-  const manualModel = { kind: 'chat', endpoints: { openaiResponses: {} }, upstreamModelId: 'wire', publicModelId: 'public', pricing };
+  const manualModel = { kind: 'generation', endpoints: { openaiResponses: {} }, upstreamModelId: 'wire', publicModelId: 'public', pricing };
   db.prepare('INSERT INTO upstreams VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .run('azure-1', 'azure', 'Azure', 1, 0, '2026-01-01T00:00:00.000Z', JSON.stringify({}), 1, 1, Date.now());
   db.prepare('INSERT INTO upstream_manual_models VALUES (?, ?, ?, ?, ?, ?)')
-    .run('azure-1', 0, 'wire', 'public', 'chat', JSON.stringify(manualModel));
+    .run('azure-1', 0, 'wire', 'public', 'generation', JSON.stringify(manualModel));
   db.prepare('INSERT INTO upstream_models VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run('azure-1', 'public', 'wire', 'chat', 'manual', 0, filler);
+    .run('azure-1', 'public', 'wire', 'generation', 'manual', 0, filler);
   db.prepare('INSERT INTO usage VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
     .run('key-1', 'public', 'azure-1', '2026-01-01T00', '{}', 'input_tokens', '10', null);
   db.close();

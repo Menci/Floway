@@ -7,14 +7,14 @@ import { renderInApp } from '@floway-dev/web-winui/testing';
 
 describe('PricingEditor', () => {
   it('omits editing instructions when read-only and keeps rule rows single-line', () => {
-    const empty = renderInApp(<PricingEditor kind="chat" onChange={vi.fn()} readOnly value={undefined} />);
+    const empty = renderInApp(<PricingEditor kind="generation" onChange={vi.fn()} readOnly value={undefined} />);
     expect(screen.getByText(i18n.t('models.editor.noPricingEntries'))).toBeTruthy();
     expect(screen.queryByRole('button', { name: i18n.t('models.editor.setupPricing') })).toBeNull();
     empty.unmount();
 
     const populated = renderInApp(
       <PricingEditor
-        kind="chat"
+        kind="generation"
         onChange={vi.fn()}
         readOnly
         value={{
@@ -33,7 +33,7 @@ describe('PricingEditor', () => {
 
     renderInApp(
       <PricingEditor
-        kind="chat"
+        kind="generation"
         onChange={vi.fn()}
         readOnly={false}
         value={{ entries: [{ rates: { input_tokens: '0.000001' } }] }}

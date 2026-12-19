@@ -29,23 +29,23 @@ export function MetadataEditor({ disabled, issues, kind, onChange, readOnly, val
     const limits = applyFieldPatch(value.limits ?? {}, { [key]: numberValue(raw) });
     onChange(applyFieldPatch(value, { limits: Object.keys(limits).length ? limits : undefined }));
   };
-  const patchChat = (patch: FieldPatch<NonNullable<AnnouncedMetadata['chat']>>) => {
-    const chat = applyFieldPatch(value.chat ?? {}, patch);
-    onChange(applyFieldPatch(value, { chat: chat.image_detail_original !== undefined || chat.modalities || chat.reasoning ? chat : undefined }));
+  const patchGeneration = (patch: FieldPatch<NonNullable<AnnouncedMetadata['generation']>>) => {
+    const generation = applyFieldPatch(value.generation ?? {}, patch);
+    onChange(applyFieldPatch(value, { generation: generation.image_detail_original !== undefined || generation.modalities || generation.reasoning ? generation : undefined }));
   };
-  const patchReasoning = (patch: FieldPatch<NonNullable<NonNullable<AnnouncedMetadata['chat']>['reasoning']>>) => {
-    const reasoning = applyFieldPatch(value.chat?.reasoning ?? {}, patch);
-    patchChat({ reasoning: Object.keys(reasoning).length ? reasoning : undefined });
+  const patchReasoning = (patch: FieldPatch<NonNullable<NonNullable<AnnouncedMetadata['generation']>['reasoning']>>) => {
+    const reasoning = applyFieldPatch(value.generation?.reasoning ?? {}, patch);
+    patchGeneration({ reasoning: Object.keys(reasoning).length ? reasoning : undefined });
   };
-  const effort = value.chat?.reasoning?.effort;
-  const budget = value.chat?.reasoning?.budget_tokens;
+  const effort = value.generation?.reasoning?.effort;
+  const budget = value.generation?.reasoning?.budget_tokens;
   const issueProps = (field: AnnouncedMetadataField) => issues[field] === undefined
     ? {}
     : { validationMessage: t(issues[field]), validationState: 'error' as const };
 
   return (
     <div className="grid gap-5" role="group" aria-label={t('models.aliases.metadata.heading')}>
-      {kind !== 'image' && <section className={SECTION_STACK_CLASS}>
+      <section className={SECTION_STACK_CLASS}>
         <SectionHeader level={4} title={t('models.aliases.metadata.limits')} />
         <ModelLimitsFields
           columnGapClass="gap-3"
@@ -59,16 +59,16 @@ export function MetadataEditor({ disabled, issues, kind, onChange, readOnly, val
           readOnly={readOnly || disabled}
           t={t}
         />
-      </section>}
-      {kind === 'chat' && <>
-        <ModelModalitiesFields chat={value.chat} disabled={disabled} readOnly={readOnly} onChange={patchChat} />
+      </section>
+      {kind === 'generation' && <>
+        <ModelModalitiesFields generation={value.generation} disabled={disabled} readOnly={readOnly} onChange={patchGeneration} />
         <section className={SECTION_STACK_CLASS}>
           <SectionHeader level={4} title={t('models.aliases.metadata.reasoning')} />
           <div className={`${TWO_COLUMN_FORM_CLASS} gap-3`}>
-            <Switch checked={effort !== undefined} disabled={disabled || value.chat?.reasoning?.mandatory === true} readOnly={readOnly} label={t('models.aliases.metadata.effortEnabled')} onChange={(_, data) => patchReasoning({ effort: data.checked ? { supported: ['low', 'medium', 'high'], default: 'medium' } : undefined })} />
-            <Switch checked={budget !== undefined} disabled={disabled || value.chat?.reasoning?.mandatory === true} readOnly={readOnly} label={t('models.aliases.metadata.budgetEnabled')} onChange={(_, data) => patchReasoning({ budget_tokens: data.checked ? {} : undefined })} />
-            <Switch checked={value.chat?.reasoning?.adaptive === true} disabled={disabled || value.chat?.reasoning?.mandatory === true} readOnly={readOnly} label={t('models.aliases.metadata.adaptive')} onChange={(_, data) => patchReasoning({ adaptive: data.checked ? true : undefined })} />
-            <Switch checked={value.chat?.reasoning?.mandatory === true} disabled={disabled || effort !== undefined || budget !== undefined || value.chat?.reasoning?.adaptive === true} readOnly={readOnly} label={t('models.aliases.metadata.mandatory')} onChange={(_, data) => patchReasoning({ mandatory: data.checked ? true : undefined })} />
+            <Switch checked={effort !== undefined} disabled={disabled || value.generation?.reasoning?.mandatory === true} readOnly={readOnly} label={t('models.aliases.metadata.effortEnabled')} onChange={(_, data) => patchReasoning({ effort: data.checked ? { supported: ['low', 'medium', 'high'], default: 'medium' } : undefined })} />
+            <Switch checked={budget !== undefined} disabled={disabled || value.generation?.reasoning?.mandatory === true} readOnly={readOnly} label={t('models.aliases.metadata.budgetEnabled')} onChange={(_, data) => patchReasoning({ budget_tokens: data.checked ? {} : undefined })} />
+            <Switch checked={value.generation?.reasoning?.adaptive === true} disabled={disabled || value.generation?.reasoning?.mandatory === true} readOnly={readOnly} label={t('models.aliases.metadata.adaptive')} onChange={(_, data) => patchReasoning({ adaptive: data.checked ? true : undefined })} />
+            <Switch checked={value.generation?.reasoning?.mandatory === true} disabled={disabled || effort !== undefined || budget !== undefined || value.generation?.reasoning?.adaptive === true} readOnly={readOnly} label={t('models.aliases.metadata.mandatory')} onChange={(_, data) => patchReasoning({ mandatory: data.checked ? true : undefined })} />
           </div>
           {effort && <div className={`${TWO_COLUMN_FORM_CLASS} gap-3`}>
             <CommaSeparatedEffortsInput

@@ -85,7 +85,7 @@ test('catalog assembly returns the merged catalog plus the per-id upstream index
           {
             id: 'shared-model',
             endpoints: { openaiChatCompletions: {} },
-            chat: { image_detail_original: true },
+            generation: { image_detail_original: true },
           },
         ]));
       }
@@ -99,8 +99,8 @@ test('catalog assembly returns the merged catalog plus the per-id upstream index
       assertEquals(model?.display_name, 'Shared Model');
       // The merged endpoint surface is the OR of both upstreams' endpoint maps.
       assertEquals(model?.endpoints, { anthropicMessages: {}, openaiChatCompletions: {} });
-      assertEquals(model?.kind, 'chat');
-      assertEquals(model?.chat?.image_detail_original, false);
+      assertEquals(model?.kind, 'generation');
+      assertEquals(model?.generation?.image_detail_original, false);
       assertEquals(model?.opaqueBlobCompatibilityScope, { bindToUpstream: true });
       assertEquals(model && toPublicModel(model).opaqueBlobCompatibilityScope, { bindToUpstream: true });
       // The reverse index lists every upstream that surfaced this id, in
@@ -113,10 +113,10 @@ test('catalog assembly returns the merged catalog plus the per-id upstream index
       assertEquals([...byUpstream.keys()].sort(), ['up_hybrid', 'up_remote']);
       assertEquals(byUpstream.get('up_remote')?.endpoints, { anthropicMessages: {} });
       assertEquals(byUpstream.get('up_hybrid')?.endpoints, { openaiChatCompletions: {} });
-      assertEquals(byUpstream.get('up_remote')?.chat?.image_detail_original, undefined);
-      assertEquals(byUpstream.get('up_hybrid')?.chat?.image_detail_original, true);
+      assertEquals(byUpstream.get('up_remote')?.generation?.image_detail_original, undefined);
+      assertEquals(byUpstream.get('up_hybrid')?.generation?.image_detail_original, true);
 
-      const resolved = await enumerateModelCandidates({ upstreamIds: null, randomizeUpstreams: false, model: 'shared-model', kind: 'chat' });
+      const resolved = await enumerateModelCandidates({ upstreamIds: null, randomizeUpstreams: false, model: 'shared-model', kind: 'generation' });
       assertEquals(resolved.candidates.map(m => m.upstream.id), ['up_remote', 'up_hybrid']);
       // Each match carries its own per-upstream endpoints — no merge.
       assertEquals(resolved.candidates[0]?.model.endpoints, { anthropicMessages: {} });
@@ -138,7 +138,7 @@ test('disabledPublicModelIds hides models from the catalog and routing, per upst
       proxyFallbackList: [],
     });
   const toManual = (models: { upstreamModelId: string; publicModelId?: string }[]): UpstreamModelConfig[] =>
-    models.map(m => ({ ...m, kind: 'chat', endpoints: { openaiChatCompletions: {} } }));
+    models.map(m => ({ ...m, kind: 'generation', endpoints: { openaiChatCompletions: {} } }));
 
   // up_a disables a solo model and a shared one (by public id, including a
   // publicModelId override); up_b still serves the shared id, enabled.
@@ -167,15 +167,15 @@ test('disabledPublicModelIds hides models from the catalog and routing, per upst
   assertEquals([...catalog.map(m => m.id)].sort(), ['gpt-keep', 'gpt-shared']);
 
   // The solo and override ids resolve to nothing (hidden + unroutable).
-  assertEquals((await enumerateModelCandidates({ upstreamIds: null, randomizeUpstreams: false, model: 'gpt-solo', kind: 'chat' })).candidates.length, 0);
-  assertEquals((await enumerateModelCandidates({ upstreamIds: null, randomizeUpstreams: false, model: 'gpt-override', kind: 'chat' })).candidates.length, 0);
+  assertEquals((await enumerateModelCandidates({ upstreamIds: null, randomizeUpstreams: false, model: 'gpt-solo', kind: 'generation' })).candidates.length, 0);
+  assertEquals((await enumerateModelCandidates({ upstreamIds: null, randomizeUpstreams: false, model: 'gpt-override', kind: 'generation' })).candidates.length, 0);
 
   // The shared id survives because up_b allows it; only up_b binds it.
-  const shared = await enumerateModelCandidates({ upstreamIds: null, randomizeUpstreams: false, model: 'gpt-shared', kind: 'chat' });
+  const shared = await enumerateModelCandidates({ upstreamIds: null, randomizeUpstreams: false, model: 'gpt-shared', kind: 'generation' });
   assertEquals(shared.candidates.map(m => m.upstream.id), ['up_b']);
 
   // The untouched model still routes from up_a.
-  const keep = await enumerateModelCandidates({ upstreamIds: null, randomizeUpstreams: false, model: 'gpt-keep', kind: 'chat' });
+  const keep = await enumerateModelCandidates({ upstreamIds: null, randomizeUpstreams: false, model: 'gpt-keep', kind: 'generation' });
   assertEquals(keep.candidates.map(m => m.upstream.id), ['up_a']);
 });
 
@@ -209,13 +209,13 @@ describe('catalog listing under modelPrefix', () => {
         // the prefixed surface, so a byId-based routing lookup against the
         // stripped bare id would miss. Routing must instead consult each
         // scoped upstream's own catalog, where the bare id is always present.
-        const resolved = await enumerateModelCandidates({ upstreamIds: null, randomizeUpstreams: false, model: 'or/gpt-4o', kind: 'chat' });
+        const resolved = await enumerateModelCandidates({ upstreamIds: null, randomizeUpstreams: false, model: 'or/gpt-4o', kind: 'generation' });
         assertEquals(resolved.candidates.map(m => m.upstream.id), ['up_prefixed']);
         assertEquals(resolved.candidates[0]?.model.id, 'gpt-4o');
 
         // The bare-id request must NOT route to a prefix-only-addressable
         // upstream, regardless of routing path.
-        const bare = await enumerateModelCandidates({ upstreamIds: null, randomizeUpstreams: false, model: 'gpt-4o', kind: 'chat' });
+        const bare = await enumerateModelCandidates({ upstreamIds: null, randomizeUpstreams: false, model: 'gpt-4o', kind: 'generation' });
         assertEquals(bare.candidates.length, 0);
       },
     );
@@ -242,14 +242,14 @@ describe('catalog listing under modelPrefix', () => {
         const catalog = (await listCatalogModels(null)).models;
         assertEquals(catalog.map(m => m.id), ['or/gpt-4o']);
 
-        const bare = await enumerateModelCandidates({ upstreamIds: null, randomizeUpstreams: false, model: 'gpt-4o', kind: 'chat' });
+        const bare = await enumerateModelCandidates({ upstreamIds: null, randomizeUpstreams: false, model: 'gpt-4o', kind: 'generation' });
         assertEquals(bare.candidates.map(m => m.upstream.id), ['up_dual_addressable']);
         assertEquals(bare.candidates[0]?.model.id, 'gpt-4o');
 
         // The prefixed request enumerates both forms against `up_dual_addressable`:
         // the unprefixed lookup (`or/gpt-4o`) misses the upstream catalog, and
         // the prefix-stripped lookup (`gpt-4o`) hits — yielding a single match.
-        const prefixed = await enumerateModelCandidates({ upstreamIds: null, randomizeUpstreams: false, model: 'or/gpt-4o', kind: 'chat' });
+        const prefixed = await enumerateModelCandidates({ upstreamIds: null, randomizeUpstreams: false, model: 'or/gpt-4o', kind: 'generation' });
         assertEquals(prefixed.candidates.map(m => m.upstream.id), ['up_dual_addressable']);
         assertEquals(prefixed.candidates[0]?.model.id, 'gpt-4o');
       },
@@ -299,7 +299,7 @@ describe('catalog listing under modelPrefix', () => {
         throw new Error(`Unhandled fetch ${request.url}`);
       },
       async () => {
-        const resolved = await enumerateModelCandidates({ upstreamIds: null, randomizeUpstreams: false, model: 'aa/bb/gpt-5', kind: 'chat' });
+        const resolved = await enumerateModelCandidates({ upstreamIds: null, randomizeUpstreams: false, model: 'aa/bb/gpt-5', kind: 'generation' });
         assertEquals(resolved.candidates.map(m => m.upstream.id), ['up_short_prefix', 'up_long_prefix', 'up_bare']);
         assertEquals(resolved.candidates.map(m => m.model.id), ['bb/gpt-5', 'gpt-5', 'aa/bb/gpt-5']);
       },

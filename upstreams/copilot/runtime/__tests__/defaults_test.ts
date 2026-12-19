@@ -13,7 +13,7 @@ const model = (
   id,
   upstreamModelId: id,
   opaqueBlobCompatibilityScope: { bindToUpstream: true },
-  kind: 'chat',
+  kind: 'generation',
   endpoints,
   limits: {},
 });

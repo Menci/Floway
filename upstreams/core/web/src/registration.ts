@@ -2,8 +2,8 @@ import type { ComponentType } from 'react';
 import type { RefinementCtx } from 'zod';
 
 import type {
-  ChatEndpointKey,
   CopyableUpstreamBase,
+  GenerationEndpointKey,
   ModelValidationIssue,
   UpstreamConfigSectionProps,
   UpstreamEditorValues,
@@ -61,7 +61,7 @@ export interface UpstreamWebRegistration<
   readonly supportsUsageRefresh?: boolean;
   readonly supportsExternalWebSearch?: boolean;
   readonly upstreamIdField?: UpstreamIdFieldSpec;
-  readonly chatEndpointKeys?: readonly ChatEndpointKey[];
+  readonly generationEndpointKeys?: readonly GenerationEndpointKey[];
   readonly supportedModelKinds?: readonly ModelKind[];
   readonly decisionTarget?: UpstreamDecisionTargetSpec;
   readonly formatSummary: (record: TRecord, t: UpstreamTranslator) => string;

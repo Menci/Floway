@@ -297,7 +297,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       extraModels: [
         {
           id: 'gpt-image-1',
-          kind: 'image',
+          kind: 'generation',
           endpoints: { openaiImagesGenerations: {} },
         },
       ],
@@ -370,7 +370,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       extraModels: [
         {
           id: 'gpt-image-stream',
-          kind: 'image',
+          kind: 'generation',
           endpoints: { openaiImagesGenerations: {} },
         },
       ],
@@ -552,12 +552,12 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       extraModels: [
         {
           id: 'edits-only-image-model',
-          kind: 'image',
+          kind: 'generation',
           endpoints: { openaiImagesEdits: {} },
         },
         {
           id: 'gpt-image-err',
-          kind: 'image',
+          kind: 'generation',
           endpoints: { openaiImagesGenerations: {} },
         },
       ],
@@ -628,7 +628,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       extraModels: [
         {
           id: 'gpt-image-transport',
-          kind: 'image',
+          kind: 'generation',
           endpoints: { openaiImagesGenerations: {} },
         },
       ],
@@ -727,7 +727,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       extraModels: [
         {
           id: 'gpt-image-edit',
-          kind: 'image',
+          kind: 'generation',
           endpoints: { openaiImagesEdits: {} },
         },
       ],
@@ -1236,7 +1236,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       extraModels: [
         {
           id: 'gpt-image-2',
-          kind: 'image',
+          kind: 'generation',
           endpoints: { openaiImagesEdits: {} },
         },
       ],

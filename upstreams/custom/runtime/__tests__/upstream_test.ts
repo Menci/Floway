@@ -14,11 +14,13 @@ import {
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 import { stubUpstreamRuntimeRepo, stubUpstreamServices, type UpstreamPipelineRequest } from '@floway-dev/upstream/testing';
+import type { ModelEndpoints } from '@floway-dev/upstream-shared';
 
 const readBodyJson = async (body: FetchInit['body']): Promise<unknown> =>
   JSON.parse(await new Response(isReplayableBody(body) ? await readReplayableBody(body) : (body ?? null)).text());
 
 interface BuildOptions {
+  endpoints?: ModelEndpoints;
   ingressHeadersRules?: { key: string; value: string | null }[];
   modelsFetchEnabled?: boolean;
 }
@@ -42,7 +44,7 @@ const buildCustomUpstream = (options: BuildOptions = {}): UpstreamRecord & { rea
   config: {
     baseUrl: 'https://custom.example.com',
     apiKey: 'sk-test',
-    endpoints: { openaiChatCompletions: {} },
+    endpoints: options.endpoints ?? { openaiChatCompletions: {} },
     ingressHeadersRules: options.ingressHeadersRules ?? [],
     modelsFetch: { enabled: options.modelsFetchEnabled ?? true, authStyle: 'bearer' },
   },
@@ -88,10 +90,10 @@ describe('customUpstreamRegistration', () => {
     const manualModels: UpstreamModelConfig[] = [
       {
         upstreamModelId: 'manual-only',
-        kind: 'chat',
+        kind: 'generation',
         endpoints: { openaiChatCompletions: {} },
         display_name: 'Manual Only',
-        chat: { image_detail_original: true },
+        generation: { image_detail_original: true },
       },
     ];
     const record = buildCustomUpstream({ modelsFetchEnabled: false });
@@ -113,7 +115,7 @@ describe('customUpstreamRegistration', () => {
         expect(models[0]!.upstreamModelId).toBe('manual-only');
         expect(models[0]!.options.anthropicMessagesStripBillingAttribution).toBe(true);
         expect(models[0]!.opaqueBlobCompatibilityScope).toEqual({ bindToUpstream: true });
-        expect(models[0]!.chat).toEqual({ image_detail_original: true });
+        expect(models[0]!.generation).toEqual({ image_detail_original: true });
       },
     );
     expect(fetchCalls).toBe(0);
@@ -124,7 +126,7 @@ describe('customUpstreamRegistration', () => {
     const manualModels: UpstreamModelConfig[] = [
       {
         upstreamModelId: 'shared-id',
-        kind: 'chat',
+        kind: 'generation',
         endpoints: { openaiChatCompletions: {} },
         display_name: 'Manual Override',
         pricing: manualPricing,
@@ -155,7 +157,7 @@ describe('customUpstreamRegistration', () => {
 
   test('a manual model without explicit pricing stays unpriced even when its shadowed auto row has pricing', async () => {
     const autoPricing: ModelPricing = { entries: [{ rates: { input_tokens: '3', output_tokens: '12' } }] };
-    const manualModels: UpstreamModelConfig[] = [{ upstreamModelId: 'shared-id', kind: 'chat', endpoints: { openaiChatCompletions: {} } }];
+    const manualModels: UpstreamModelConfig[] = [{ upstreamModelId: 'shared-id', kind: 'generation', endpoints: { openaiChatCompletions: {} } }];
 
     await withMockedFetch(
       () => jsonResponse({
@@ -175,15 +177,84 @@ describe('customUpstreamRegistration', () => {
     );
   });
 
-  test('auto-fetched rerank models stay out of the routable provider catalog', async () => {
+  test('auto-fetched rerank and decision models stay out of the routable provider catalog', async () => {
     const models = await withMockedFetch(
-      () => jsonResponse({ object: 'list', data: [{ id: 'auto-reranker', kind: 'rerank' }, { id: 'chat-model', kind: 'chat' }] }),
+      () => jsonResponse({
+        object: 'list',
+        data: [
+          { id: 'auto-reranker', kind: 'rerank' },
+          { id: 'auto-decision', kind: 'decision' },
+          { id: 'gen-model', kind: 'generation' },
+        ],
+      }),
       async () => await customUpstreamRegistration.getModels(buildCustomUpstream(), {
         fetcher: directFetcher,
         repo: stubUpstreamRuntimeRepo(),
       }),
     );
-    expect(models.map(model => model.id)).toEqual(['chat-model']);
+    expect(models.map(model => model.id)).toEqual(['gen-model']);
+  });
+
+  test('auto-fetched image-only generation models and gpt-image-* ids resolve image endpoints and explicit modalities', async () => {
+    const imageOnlyModalities = { input: ['text'], output: ['image'] } as const;
+    const rawCatalog = {
+      object: 'list',
+      data: [
+        { id: 'floway-image-only', kind: 'generation', generation: { modalities: imageOnlyModalities } },
+        { id: 'gpt-image-2' },
+      ],
+    };
+
+    const openaiModels = await withMockedFetch(
+      () => jsonResponse(rawCatalog),
+      async () => await customUpstreamRegistration.getModels(
+        buildCustomUpstream({ endpoints: { openaiChatCompletions: {} } }),
+        { fetcher: directFetcher, repo: stubUpstreamRuntimeRepo() },
+      ),
+    );
+    expect(openaiModels.map(model => ({
+      id: model.id,
+      kind: model.kind,
+      endpoints: model.endpoints,
+      generation: model.generation,
+    }))).toEqual([
+      {
+        id: 'floway-image-only',
+        kind: 'generation',
+        endpoints: { openaiImagesGenerations: {}, openaiImagesEdits: {} },
+        generation: { modalities: imageOnlyModalities },
+      },
+      {
+        id: 'gpt-image-2',
+        kind: 'generation',
+        endpoints: { openaiImagesGenerations: {}, openaiImagesEdits: {} },
+        generation: { modalities: { input: ['text', 'image'], output: ['image'] } },
+      },
+    ]);
+
+    const geminiModels = await withMockedFetch(
+      () => jsonResponse({
+        object: 'list',
+        data: [{ id: 'gemini-image-only', kind: 'generation', generation: { modalities: imageOnlyModalities } }],
+      }),
+      async () => await customUpstreamRegistration.getModels(
+        buildCustomUpstream({ endpoints: { geminiGenerateContent: {} } }),
+        { fetcher: directFetcher, repo: stubUpstreamRuntimeRepo() },
+      ),
+    );
+    expect(geminiModels.map(model => ({
+      id: model.id,
+      kind: model.kind,
+      endpoints: model.endpoints,
+      generation: model.generation,
+    }))).toEqual([
+      {
+        id: 'gemini-image-only',
+        kind: 'generation',
+        endpoints: { geminiGenerateContent: {} },
+        generation: { modalities: imageOnlyModalities },
+      },
+    ]);
   });
 
   test('rerank pipeline uses rerankTarget protocol, raw model id, canonical path, and decodes canonical rerank response', async () => {
@@ -234,7 +305,7 @@ describe('customUpstreamRegistration', () => {
       repo: stubUpstreamRuntimeRepo(),
       manualModels: [{
         upstreamModelId: 'gpt-5',
-        kind: 'chat',
+        kind: 'generation',
         endpoints: { openaiResponses: {} },
       }],
     });

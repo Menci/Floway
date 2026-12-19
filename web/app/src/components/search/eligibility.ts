@@ -1,11 +1,13 @@
 import type { ControlPlaneModel, UpstreamRecord } from '../../api/types';
 import { upstreamWebRegistry } from '../../upstreams';
+import { modelSupportsTextChat } from '@floway-dev/upstream-shared';
 import type { AnyUpstreamWebRegistration } from '@floway-dev/upstream-web';
 
 // Search passthrough sends a chat completion to the upstream it names, so the
-// model it picks has to be one that upstream actually serves on that endpoint.
+// model it picks has to be one that upstream actually serves on a text chat
+// endpoint.
 export const servesChatFor = (model: ControlPlaneModel, upstreamId: string) =>
-  model.kind === 'chat' && model.upstreams.some(binding => binding.id === upstreamId);
+  modelSupportsTextChat(model) && model.upstreams.some(binding => binding.id === upstreamId);
 
 export const eligibleSearchUpstreams = (
   upstreams: readonly UpstreamRecord[],

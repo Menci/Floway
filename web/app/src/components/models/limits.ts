@@ -8,20 +8,18 @@ export type ModelLimitKey = keyof ModelLimits;
 // page states `922,000` maximum input plus `128,000` maximum output for a
 // `1,050,000` context window.
 //
-// Only a chat turn has an output side to split off. Everything else states the
-// window alone: a decision request has no generated stream to cap (Copilot
-// ignores `max_output_tokens` and friends on `/v1/decisions`, reports
+// Only a generation turn has an output side to split off. Everything else
+// states the window alone: a decision request has no generated stream to cap
+// (Copilot ignores `max_output_tokens` and friends on `/v1/decisions`, reports
 // `output_tokens: 0` with `total_tokens == input_tokens`, and accepts 921,858
 // input tokens before rejecting with 400), and embedding, rerank, and
-// transcription responses carry no generated stream either. An image model has
-// no token window at all.
+// transcription responses carry no generated stream either.
 const LIMIT_KEYS_BY_KIND: Readonly<Record<ModelKind, readonly ModelLimitKey[]>> = {
-  chat: ['max_context_window_tokens', 'max_prompt_tokens', 'max_output_tokens'],
+  generation: ['max_context_window_tokens', 'max_prompt_tokens', 'max_output_tokens'],
   embedding: ['max_context_window_tokens'],
   rerank: ['max_context_window_tokens'],
   transcription: ['max_context_window_tokens'],
   decision: ['max_context_window_tokens'],
-  image: [],
 };
 
 export const limitKeysForKind = (kind: ModelKind): readonly ModelLimitKey[] => LIMIT_KEYS_BY_KIND[kind];

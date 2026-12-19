@@ -1,7 +1,6 @@
 import {
-  CHAT_ENDPOINT_KEYS,
-  type ChatEndpointKey,
-  type ImageEndpointKey,
+  GENERATION_ENDPOINT_KEYS,
+  type GenerationEndpointKey,
   type ModelPrefixConfig,
   type ProxyFallbackEntry,
   type QuotaDisplay,
@@ -109,8 +108,8 @@ export interface ModelValidationIssue {
   message: string;
 }
 
-export { CHAT_ENDPOINT_KEYS, type ChatEndpointKey };
-export type SelectableEndpointKey = ChatEndpointKey | ImageEndpointKey;
+export { GENERATION_ENDPOINT_KEYS, type GenerationEndpointKey };
+export type SelectableEndpointKey = GenerationEndpointKey;
 
 const ENDPOINT_LABELS = {
   openaiCompletions: 'OpenAI Completions',

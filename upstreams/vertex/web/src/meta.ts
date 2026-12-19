@@ -1,7 +1,7 @@
 import vertexIconUrl from './assets/vertexai.svg?no-inline';
 import { validateVertexManualModel, validateVertexModelsYaml } from './model-validation';
 import type { VertexDashboardUpstreamRecord } from '@floway-dev/upstream-vertex-control-plane';
-import { VERTEX_CHAT_ENDPOINT_KEYS } from '@floway-dev/upstream-vertex-shared';
+import { VERTEX_GENERATION_ENDPOINT_KEYS } from '@floway-dev/upstream-vertex-shared';
 import type { UpstreamWebRegistration } from '@floway-dev/upstream-web';
 
 export const vertexWebMeta = {
@@ -10,8 +10,8 @@ export const vertexWebMeta = {
   defaultName: 'Vertex AI',
   displayName: 'Vertex AI',
   icon: { kind: 'svg', url: vertexIconUrl, maskSize: '80% 80%' },
-  chatEndpointKeys: VERTEX_CHAT_ENDPOINT_KEYS,
-  supportedModelKinds: ['chat', 'decision'],
+  generationEndpointKeys: VERTEX_GENERATION_ENDPOINT_KEYS,
+  supportedModelKinds: ['generation', 'decision'],
   decisionTarget: { mode: 'fixed', target: { protocol: 'gemini-decisions' }, showPath: false },
   formatSummary: record => `${record.config.projectId}/${record.config.location}`,
   cloneForCopy: (source, base) => ({

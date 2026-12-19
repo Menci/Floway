@@ -32,8 +32,8 @@ export {
   type UpstreamControlPlaneRouteDeps,
 } from './registration.ts';
 export {
-  chatSchema,
   disabledPublicModelIdsSchema,
+  generationSchema,
   limitsSchema,
   modelEndpointsSchema,
   modelPrefixSchema,

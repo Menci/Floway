@@ -2,8 +2,8 @@ import { describe, expect, test } from 'vitest';
 
 import {
   buildClaudeCodeCatalog,
-  chatFromCapabilities,
   fetchClaudeCodeModelsList,
+  generationFromCapabilities,
   type ClaudeCodeApiModel,
   type ClaudeCodeUpstreamData,
 } from '../src/models.ts';
@@ -40,10 +40,10 @@ const SAMPLE_API_MODELS: ClaudeCodeApiModel[] = [
   { id: 'claude-sonnet-4-5-20250929', display_name: 'Claude Sonnet 4.5', max_input_tokens: 1_000_000 },
 ];
 
-describe('chatFromCapabilities', () => {
+describe('generationFromCapabilities', () => {
   // Mirrors Opus 4.6: xhigh=false is dropped from the effort list.
   test('effort with low/medium/high/max + both thinking types → full reasoning', () => {
-    const chat = chatFromCapabilities({
+    const generation = generationFromCapabilities({
       effort: {
         supported: true,
         low: { supported: true },
@@ -54,7 +54,7 @@ describe('chatFromCapabilities', () => {
       },
       thinking: { types: { enabled: { supported: true }, adaptive: { supported: true } } },
     });
-    expect(chat).toEqual({
+    expect(generation).toEqual({
       reasoning: {
         effort: { supported: ['low', 'medium', 'high', 'max'], default: 'medium' },
         budget_tokens: { min: 1024 },

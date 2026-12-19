@@ -8,7 +8,7 @@ import {
 
 describe('manual model validation', () => {
   it('rejects the same incomplete identities and endpoint contracts as the gateway', () => {
-    expect(modelsAreValid([{ upstreamModelId: '', kind: 'chat', endpoints: { openaiChatCompletions: {} } }], 'custom')).toBe(false);
+    expect(modelsAreValid([{ upstreamModelId: '', kind: 'generation', endpoints: { openaiChatCompletions: {} } }], 'custom')).toBe(false);
     expect(modelsAreValid([{ upstreamModelId: 'ranker', kind: 'rerank', endpoints: { rerank: {} } }], 'custom')).toBe(false);
     expect(modelsAreValid([{
       upstreamModelId: 'ranker',
@@ -28,11 +28,11 @@ describe('manual model validation', () => {
 
     withMockUpstreamWebRegistrations([registration], () => {
       expect(modelValidationIssues(
-        { upstreamModelId: 'bad/id', kind: 'chat', endpoints: { openaiChatCompletions: {} } },
+        { upstreamModelId: 'bad/id', kind: 'generation', endpoints: { openaiChatCompletions: {} } },
         'custom',
       )).toEqual([{ field: 'upstreamModelId', message: 'mock.invalidId' }]);
       expect(modelsAreValid(
-        [{ upstreamModelId: 'good-id', kind: 'chat', endpoints: { openaiChatCompletions: {} } }],
+        [{ upstreamModelId: 'good-id', kind: 'generation', endpoints: { openaiChatCompletions: {} } }],
         'custom',
       )).toBe(true);
     });

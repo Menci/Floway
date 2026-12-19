@@ -21,7 +21,7 @@ import type { Fetcher } from '@floway-dev/http';
 import {
   resolveEffectiveOptions,
   UpstreamModelsUnavailableError,
-  type ChatModelInfo,
+  type GenerationModelInfo,
   type UpstreamGetModelsOptions,
   type UpstreamModel,
   type UpstreamOptionValues,
@@ -160,21 +160,21 @@ const parseCapabilities = (raw: unknown): ClaudeCodeApiModel['capabilities'] => 
 // upstream exposes before we hard-code its name.
 export const aliasFromApiId = (apiId: string): string => apiId.replace(/-\d{8}$/, '');
 
-// Derives the `chat` metadata from a model's capabilities block.
+// Derives the `generation` metadata from a model's capabilities block.
 // Returns undefined when no relevant capability is present so the
 // caller can omit the key entirely and keep the UpstreamModel lean.
-export const chatFromCapabilities = (
+export const generationFromCapabilities = (
   capabilities: ClaudeCodeApiModel['capabilities'],
-): ChatModelInfo | undefined => {
+): GenerationModelInfo | undefined => {
   if (capabilities === undefined) return undefined;
 
-  const chat: ChatModelInfo = {};
+  const generation: GenerationModelInfo = {};
 
   if (capabilities.image_input?.supported === true) {
-    chat.modalities = { input: ['text', 'image'], output: ['text'] };
+    generation.modalities = { input: ['text', 'image'], output: ['text'] };
   }
 
-  const reasoning: NonNullable<ChatModelInfo['reasoning']> = {};
+  const reasoning: NonNullable<GenerationModelInfo['reasoning']> = {};
 
   const eff = capabilities.effort;
   if (eff?.supported === true) {
@@ -196,10 +196,10 @@ export const chatFromCapabilities = (
   }
 
   if (reasoning.effort !== undefined || reasoning.budget_tokens !== undefined || reasoning.adaptive !== undefined) {
-    chat.reasoning = reasoning;
+    generation.reasoning = reasoning;
   }
 
-  return (chat.modalities !== undefined || chat.reasoning !== undefined) ? chat : undefined;
+  return (generation.modalities !== undefined || generation.reasoning !== undefined) ? generation : undefined;
 };
 
 export const buildClaudeCodeCatalog = (
@@ -209,20 +209,20 @@ export const buildClaudeCodeCatalog = (
   const alias = aliasFromApiId(api.id);
   const pricing = pricingForClaudeCodePublicModelId(alias);
   const upstreamData: ClaudeCodeUpstreamData = { upstreamModelId: api.id };
-  const chat = chatFromCapabilities(api.capabilities);
+  const generation = generationFromCapabilities(api.capabilities);
   return {
     id: alias,
     upstreamModelId: api.id,
     display_name: api.display_name,
     owned_by: 'anthropic',
-    kind: 'chat',
+    kind: 'generation',
     endpoints: { anthropicMessages: {} },
     options,
     opaqueBlobCompatibilityScope: { bindToUpstream: true },
     limits: { max_context_window_tokens: api.max_input_tokens },
     upstreamData,
     ...(pricing ? { pricing } : {}),
-    ...(chat ? { chat } : {}),
+    ...(generation ? { generation } : {}),
   };
 });
 

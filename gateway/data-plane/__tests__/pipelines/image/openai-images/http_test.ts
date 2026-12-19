@@ -7,9 +7,9 @@ import { jsonResponse, withMockedFetch, assertEquals, assertExists } from '@flow
 test('/v1/images/generations rejects model on upstream without /images/generations capability', async () => {
   const { apiKey, repo } = await setupAppTest({ upstream: null });
 
-  // Chat-only upstream: its /models response advertises gpt-4o as chat, so
-  // the resolver returns `sawModel=true` with zero candidates after the kind
-  // filter — distinguishing wrong-kind from unknown-id at the resolver layer.
+  // Chat-only upstream: its /models response advertises gpt-4o without image
+  // output or image endpoints, so the resolver sees the model but drops it at
+  // the supports check — distinguishing unsupported from unknown-id.
   await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
     id: 'up_chat_only',
     name: 'Chat Only Provider',
@@ -26,7 +26,7 @@ test('/v1/images/generations rejects model on upstream without /images/generatio
     request => {
       const url = new URL(request.url);
       if (url.hostname === 'chat.example.com' && url.pathname === '/models') {
-        return jsonResponse(mockModelsResponse([{ id: 'gpt-4o', kind: 'chat', endpoints: { openaiChatCompletions: {} } }]));
+        return jsonResponse(mockModelsResponse([{ id: 'gpt-4o', kind: 'generation', endpoints: { openaiChatCompletions: {} } }]));
       }
       throw new Error(`Unhandled fetch ${request.url}`);
     },
@@ -63,7 +63,7 @@ test('/v1/images/generations forwards a JSON request through an upstream and rec
         return jsonResponse(mockModelsResponse([{ id: 'chat-only', endpoints: { openaiChatCompletions: {} } }]));
       }
       if (url.hostname === 'images.example.com' && url.pathname === '/models') {
-        return jsonResponse(mockModelsResponse([{ id: 'gpt-image-2', kind: 'image', endpoints: { openaiImagesGenerations: {} } }]));
+        return jsonResponse(mockModelsResponse([{ id: 'gpt-image-2', kind: 'generation', endpoints: { openaiImagesGenerations: {} } }]));
       }
       if (url.hostname === 'images.example.com' && url.pathname === '/images/generations') {
         forwarded = await request.json() as Record<string, unknown>;
@@ -105,7 +105,7 @@ test('/v1/images/edits forwards a multipart request through a manual image model
   }), {
     manualModels: [{
       upstreamModelId: 'gpt-image-2',
-      kind: 'image',
+      kind: 'generation',
       endpoints: { openaiImagesEdits: {} },
     }],
   });

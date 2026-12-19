@@ -44,17 +44,17 @@ export interface ModelContribution {
 }
 
 interface MergeTrackState {
-  hasChat: boolean;
-  allChatImageDetailOriginal: boolean;
+  hasGeneration: boolean;
+  allGenerationImageDetailOriginal: boolean;
   readonly firstScope: OpaqueBlobCompatibilityScope;
   scopeConsistent: boolean;
 }
 
 const internalModelFromSingle = (upstreamModel: UpstreamModel, publicId: string): InternalModel => {
-  const isChat = upstreamModel.kind === 'chat';
-  const chat = isChat
-    ? { ...upstreamModel.chat, image_detail_original: upstreamModel.chat?.image_detail_original === true }
-    : upstreamModel.chat;
+  const isGeneration = upstreamModel.kind === 'generation';
+  const generation = isGeneration
+    ? { ...upstreamModel.generation, image_detail_original: upstreamModel.generation?.image_detail_original === true }
+    : upstreamModel.generation;
   const model: InternalModel = {
     id: publicId,
     limits: upstreamModel.limits,
@@ -66,7 +66,7 @@ const internalModelFromSingle = (upstreamModel: UpstreamModel, publicId: string)
   if (upstreamModel.owned_by !== undefined) model.owned_by = upstreamModel.owned_by;
   if (upstreamModel.created !== undefined) model.created = upstreamModel.created;
   if (upstreamModel.pricing !== undefined) model.pricing = upstreamModel.pricing;
-  if (chat !== undefined) model.chat = chat;
+  if (generation !== undefined) model.generation = generation;
   return model;
 };
 
@@ -84,10 +84,11 @@ export const createCatalogAccumulator = (): CatalogAccumulator => ({
 
 // When multiple upstreams (or multiple kinds on one upstream) expose the same
 // surfaced model id, the first wins for metadata and later ones union-merge
-// their endpoint capability map. `chat.image_detail_original` is the safety
-// exception: it is true only when every chat contribution explicitly accepts it.
-// `kind` is recomputed from the union so a chat-only id that later acquires an
-// embedding-capable contribution gets correctly reclassified.
+// their endpoint capability map. `generation.image_detail_original` is the
+// safety exception: it is true only when every generation contribution
+// explicitly accepts it. `kind` is recomputed from the union so a generation id
+// that later acquires an embedding-capable contribution gets correctly
+// reclassified.
 export const mergeIntoCatalog = (
   acc: CatalogAccumulator,
   upstream: CatalogUpstreamMeta,
@@ -96,12 +97,12 @@ export const mergeIntoCatalog = (
 ): void => {
   const existing = acc.byId.get(publicId);
   if (!existing) {
-    const isChat = surfacedModel.kind === 'chat';
+    const isGeneration = surfacedModel.kind === 'generation';
     acc.byId.set(publicId, internalModelFromSingle(surfacedModel, publicId));
     acc.contributionsById.set(publicId, [{ upstream, model: surfacedModel }]);
     acc.stateById.set(publicId, {
-      hasChat: isChat,
-      allChatImageDetailOriginal: isChat ? surfacedModel.chat?.image_detail_original === true : true,
+      hasGeneration: isGeneration,
+      allGenerationImageDetailOriginal: isGeneration ? surfacedModel.generation?.image_detail_original === true : true,
       firstScope: surfacedModel.opaqueBlobCompatibilityScope,
       scopeConsistent: true,
     });
@@ -119,18 +120,18 @@ export const mergeIntoCatalog = (
   }
   existing.kind = kindForEndpoints(targetEndpoints);
 
-  if (existing.chat === undefined && surfacedModel.chat !== undefined) {
-    existing.chat = surfacedModel.chat;
+  if (existing.generation === undefined && surfacedModel.generation !== undefined) {
+    existing.generation = surfacedModel.generation;
   }
-  if (surfacedModel.kind === 'chat') {
-    const incomingOriginal = surfacedModel.chat?.image_detail_original === true;
-    if (!state.hasChat) {
-      state.hasChat = true;
-      state.allChatImageDetailOriginal = incomingOriginal;
-      existing.chat = { ...existing.chat, image_detail_original: incomingOriginal };
-    } else if (state.allChatImageDetailOriginal && !incomingOriginal) {
-      state.allChatImageDetailOriginal = false;
-      existing.chat = { ...existing.chat, image_detail_original: false };
+  if (surfacedModel.kind === 'generation') {
+    const incomingOriginal = surfacedModel.generation?.image_detail_original === true;
+    if (!state.hasGeneration) {
+      state.hasGeneration = true;
+      state.allGenerationImageDetailOriginal = incomingOriginal;
+      existing.generation = { ...existing.generation, image_detail_original: incomingOriginal };
+    } else if (state.allGenerationImageDetailOriginal && !incomingOriginal) {
+      state.allGenerationImageDetailOriginal = false;
+      existing.generation = { ...existing.generation, image_detail_original: false };
     }
   }
 

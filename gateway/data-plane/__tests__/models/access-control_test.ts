@@ -9,7 +9,7 @@ import { stubUpstreamModel } from '@floway-dev/upstream/testing';
 
 const listingManualModels = (id: string): UpstreamModelConfig[] => [{
   upstreamModelId: `model-${id}`,
-  kind: 'chat',
+  kind: 'generation',
   limits: { max_context_window_tokens: id === 'a' ? 100_000 : 200_000 },
   endpoints: id === 'a' ? { openaiChatCompletions: {} } : { anthropicMessages: {} },
 }];
@@ -57,7 +57,7 @@ test('restricted data-plane aliases keep gateway-wide metadata and caller-scoped
   await repo.modelAliases.insert({
     id: 'alias',
     name: 'mix',
-    kind: 'chat',
+    kind: 'generation',
     selection: 'first-available',
     displayName: null,
     visibleInModelsList: true,

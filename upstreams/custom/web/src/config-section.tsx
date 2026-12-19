@@ -8,9 +8,9 @@ import type { CustomDashboardUpstreamRecord } from '@floway-dev/upstream-custom-
 import { CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS } from '@floway-dev/upstream-custom-shared';
 import {
   ApiKeySecretField,
-  CHAT_ENDPOINT_KEYS,
   EditorSection,
   endpointOptionsFor,
+  GENERATION_ENDPOINT_KEYS,
   type UpstreamConfigSectionProps,
   type UpstreamEditorValues,
 } from '@floway-dev/upstream-web';
@@ -189,7 +189,7 @@ export function CustomConfig({ readOnly }: UpstreamConfigSectionProps<CustomDash
   );
 }
 
-const endpointOptions = endpointOptionsFor(CHAT_ENDPOINT_KEYS);
+const endpointOptions = endpointOptionsFor(GENERATION_ENDPOINT_KEYS);
 
 function EndpointPicker({ readOnly }: { readOnly: boolean }) {
   const { t } = useTranslation();

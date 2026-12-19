@@ -24,6 +24,7 @@ import {
 } from '@floway-dev/gateway-catalog';
 import { selectCodexAutoApprovalModel } from '@floway-dev/gateway-contracts';
 import type { User } from '@floway-dev/gateway-repo';
+import { modelSupportsTextChat } from '@floway-dev/upstream-shared';
 
 // Pure transformation: client catalog + addressable entries →
 // codex-shaped catalog (drops unlisted alternates and non-chat kinds).
@@ -67,13 +68,13 @@ export const assembleCodexCatalog = (
     // publish stay off the codex picker too — they are routable at
     // request time but never surface as their own picker row.
     if (entry.unlisted !== undefined) continue;
-    if (entry.model.kind !== 'chat') continue;
+    if (!modelSupportsTextChat(entry.model)) continue;
     const chatUpstreamModels = entry.contributions
-      .filter(contribution => contribution.model.kind === 'chat')
+      .filter(contribution => modelSupportsTextChat(contribution.model))
       .map(({ upstream, model }) => ({
         upstreamModelId: model.upstreamModelId,
         endpoints: model.endpoints,
-        chat: model.chat,
+        generation: model.generation,
         supportsDisabledReasoning: readChatGPTSupportsDisabledReasoning(upstream.kind, model.upstreamData),
         persistentEffort: model.options.openaiResponsesPersistentEffort,
       }));

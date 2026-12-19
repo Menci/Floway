@@ -115,7 +115,7 @@ export const stubUpstreamModel = (overrides: Partial<UpstreamModel> = {}): Upstr
   id: 'test-model',
   upstreamModelId: 'test-model',
   limits: {},
-  kind: 'chat',
+  kind: 'generation',
   endpoints: { openaiChatCompletions: {}, openaiResponses: {}, anthropicMessages: {} },
   opaqueBlobCompatibilityScope: { bindToUpstream: true },
   options: STUB_UPSTREAM_OPTIONS,

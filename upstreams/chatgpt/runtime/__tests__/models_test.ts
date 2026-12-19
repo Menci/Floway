@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { CHATGPT_CLI_VERSION, CHATGPT_ORIGINATOR, CHATGPT_USER_AGENT } from '../src/constants.ts';
-import { chatgptPlanSupportsImages, chatgptRawToUpstreamModel, fetchChatGPTCatalog } from '../src/models.ts';
+import {
+  chatgptImageUpstreamModel,
+  chatgptPlanSupportsImages,
+  chatgptRawToUpstreamModel,
+  fetchChatGPTCatalog,
+} from '../src/models.ts';
 import { directFetcher } from '@floway-dev/http';
 import { STUB_UPSTREAM_OPTIONS } from '@floway-dev/upstream/testing';
 
@@ -68,10 +73,10 @@ describe('fetchChatGPTCatalog', () => {
     expect(catalog).toHaveLength(4);
     expect(catalog[0].input_modalities).toEqual(['text', 'video', 'image', 'audio']);
     const models = catalog.map(raw => chatgptRawToUpstreamModel(raw, STUB_UPSTREAM_OPTIONS));
-    expect(models[0].chat?.modalities).toEqual({ input: ['text', 'image', 'audio'], output: ['text'] });
-    expect(models[1].chat?.modalities).toEqual({ input: ['text'], output: ['text'] });
-    expect(models[2].chat?.modalities).toEqual({ input: ['audio'], output: ['text'] });
-    expect(models[3].chat?.modalities).toEqual({ input: [], output: ['text'] });
+    expect(models[0].generation?.modalities).toEqual({ input: ['text', 'image', 'audio'], output: ['text'] });
+    expect(models[1].generation?.modalities).toEqual({ input: ['text'], output: ['text'] });
+    expect(models[2].generation?.modalities).toEqual({ input: ['audio'], output: ['text'] });
+    expect(models[3].generation?.modalities).toEqual({ input: [], output: ['text'] });
   });
 
   test.each([null, 'text', [null], [1], [true], [{}], ['']])('rejects malformed input_modalities %j', async input_modalities => {
@@ -88,7 +93,7 @@ describe('chatgptRawToUpstreamModel', () => {
   test('exposes max_context_window when present and keeps upstreamData scoped to Responses Lite', () => {
     const m = chatgptRawToUpstreamModel({ id: 'gpt-5.4', display_name: 'GPT-5.4', context_window: 272000, max_context_window: 872000 }, noFlags);
     expect(m.endpoints).toEqual({ openaiResponses: {} });
-    expect(m.kind).toBe('chat');
+    expect(m.kind).toBe('generation');
     expect(m.limits.max_context_window_tokens).toBe(872000);
     expect(m.upstreamData).toEqual({ useResponsesLite: false });
   });
@@ -98,7 +103,7 @@ describe('chatgptRawToUpstreamModel', () => {
       .toThrow();
   });
 
-  test('populates chat and prefers medium as the derived default when raw advertises modalities and reasoning', () => {
+  test('populates generation and prefers medium as the derived default when raw advertises modalities and reasoning', () => {
     const m = chatgptRawToUpstreamModel({
       id: 'gpt-5.5',
       display_name: 'GPT-5.5',
@@ -106,7 +111,7 @@ describe('chatgptRawToUpstreamModel', () => {
       input_modalities: ['text', 'image'],
       reasoning_efforts: ['low', 'medium', 'high', 'xhigh'],
     }, noFlags);
-    expect(m.chat).toEqual({
+    expect(m.generation).toEqual({
       modalities: { input: ['text', 'image'], output: ['text'] },
       image_detail_original: false,
       reasoning: { effort: { supported: ['low', 'medium', 'high', 'xhigh'], default: 'medium' } },
@@ -120,18 +125,18 @@ describe('chatgptRawToUpstreamModel', () => {
       default_reasoning_effort: 'persistent',
     };
     const model = chatgptRawToUpstreamModel(raw, noFlags);
-    expect(model.chat?.reasoning?.effort).toEqual({ supported: ['low', 'medium', 'high', 'xhigh', 'max'], default: 'medium' });
+    expect(model.generation?.reasoning?.effort).toEqual({ supported: ['low', 'medium', 'high', 'xhigh', 'max'], default: 'medium' });
     expect(model.upstreamData).toEqual({ useResponsesLite: false, supportsDisabledReasoning: true });
     const future = chatgptRawToUpstreamModel({ ...raw, reasoning_efforts: ['persistent', 'future'] }, noFlags);
-    expect(future.chat?.reasoning?.effort).toEqual({ supported: ['future'], default: 'future' });
+    expect(future.generation?.reasoning?.effort).toEqual({ supported: ['future'], default: 'future' });
     const clientOnly = chatgptRawToUpstreamModel({ ...raw, reasoning_efforts: ['persistent'] }, noFlags);
-    expect(clientOnly.chat?.reasoning).toBeUndefined();
+    expect(clientOnly.generation?.reasoning).toBeUndefined();
     expect(clientOnly.upstreamData).toHaveProperty('supportsDisabledReasoning', true);
     const ultra = chatgptRawToUpstreamModel({ ...raw, reasoning_efforts: ['high', 'ultra'], default_reasoning_effort: 'ultra' }, noFlags);
-    expect(ultra.chat?.reasoning?.effort).toEqual({ supported: ['high'], default: 'high' });
+    expect(ultra.generation?.reasoning?.effort).toEqual({ supported: ['high'], default: 'high' });
     expect(ultra.upstreamData).toHaveProperty('supportsDisabledReasoning', false);
     const onlyUltra = chatgptRawToUpstreamModel({ ...raw, reasoning_efforts: ['ultra'], default_reasoning_effort: 'ultra' }, noFlags);
-    expect(onlyUltra.chat?.reasoning).toBeUndefined();
+    expect(onlyUltra.generation?.reasoning).toBeUndefined();
     expect(onlyUltra.upstreamData).toHaveProperty('supportsDisabledReasoning', false);
   });
 
@@ -152,5 +157,14 @@ describe('ChatGPT image capability', () => {
     [undefined, true],
   ])('plan %j image eligibility is %s', (planType, expected) => {
     expect(chatgptPlanSupportsImages(planType)).toBe(expected);
+  });
+
+  test('chatgptImageUpstreamModel projects image-only generation metadata and endpoints', () => {
+    expect(chatgptImageUpstreamModel(STUB_UPSTREAM_OPTIONS)).toMatchObject({
+      id: 'gpt-image-2',
+      kind: 'generation',
+      generation: { modalities: { input: ['text', 'image'], output: ['image'] } },
+      endpoints: { openaiImagesGenerations: {}, openaiImagesEdits: {} },
+    });
   });
 });

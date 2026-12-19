@@ -1,4 +1,4 @@
-import { chatFromOllamaRaw } from './chat-from-raw.ts';
+import { generationFromOllamaRaw } from './chat-from-raw.ts';
 import { assertOllamaUpstreamRecord } from './config.ts';
 import { OLLAMA_DEFAULT_OPTIONS } from './defaults.ts';
 import { fetchOllamaCatalog, type OllamaCatalog } from './fetch-models.ts';
@@ -54,9 +54,9 @@ const finalizeOllamaModels = (
     if (raw.modifiedAt !== undefined) model.created = raw.modifiedAt;
     const pricing = pricingForOllamaModelId(raw.id);
     if (pricing) model.pricing = pricing;
-    if (model.kind === 'chat') {
-      const chat = chatFromOllamaRaw(raw);
-      if (chat) model.chat = chat;
+    if (model.kind === 'generation') {
+      const generation = generationFromOllamaRaw(raw);
+      if (generation) model.generation = generation;
     }
     models.push(model);
   }
@@ -88,7 +88,7 @@ export const projectOllamaManualModels = (
     if (model.display_name !== undefined) internal.display_name = model.display_name;
     const pricing = model.pricing ?? pricingForOllamaModelId(model.upstreamModelId);
     if (pricing) internal.pricing = pricing;
-    if (kind === 'chat' && model.chat) internal.chat = model.chat;
+    if (kind === 'generation' && model.generation) internal.generation = model.generation;
     return internal;
   });
 };

@@ -35,12 +35,12 @@ export const readChatGPTSupportsDisabledReasoning = (
 
 export const modelSupportsNativePersistent = (
   upstreamKind: UpstreamKind,
-  model: Pick<UpstreamModel, 'endpoints' | 'chat' | 'upstreamData'>,
+  model: Pick<UpstreamModel, 'endpoints' | 'generation' | 'upstreamData'>,
 ): boolean =>
   model.endpoints.openaiResponses !== undefined && (
     readChatGPTSupportsDisabledReasoning(upstreamKind, model.upstreamData) === true
-    || model.chat?.reasoning?.effort?.supported.includes(CODEX_PERSISTENT_WIRE_EFFORT) === true
-    || model.chat?.reasoning?.effort?.supported.includes('persistent') === true
+    || model.generation?.reasoning?.effort?.supported.includes(CODEX_PERSISTENT_WIRE_EFFORT) === true
+    || model.generation?.reasoning?.effort?.supported.includes('persistent') === true
   );
 
 const stripReasoningEffort = <TText extends TextValue>(
@@ -55,20 +55,20 @@ const stripReasoningEffort = <TText extends TextValue>(
   return { ...payload, reasoning: restReasoning };
 };
 
-const modelDefaultWireEffort = (model: Pick<UpstreamModel, 'chat'>): string | undefined => {
-  const modelDefault = model.chat?.reasoning?.effort?.default;
+const modelDefaultWireEffort = (model: Pick<UpstreamModel, 'generation'>): string | undefined => {
+  const modelDefault = model.generation?.reasoning?.effort?.default;
   return modelDefault !== undefined && !META_OR_PERSISTENT_EFFORTS.has(modelDefault) ? modelDefault : undefined;
 };
 
 // Matches Codex `/models` Ultra fallback (`synthesize.ts`): effort lists are
 // ordered from lowest to highest, so the last thinking effort is highest.
-const modelHighestThinkingEffort = (model: Pick<UpstreamModel, 'chat'>): string | undefined =>
-  model.chat?.reasoning?.effort?.supported.findLast(effort => !NON_THINKING_OR_META_EFFORTS.has(effort));
+const modelHighestThinkingEffort = (model: Pick<UpstreamModel, 'generation'>): string | undefined =>
+  model.generation?.reasoning?.effort?.supported.findLast(effort => !NON_THINKING_OR_META_EFFORTS.has(effort));
 
 export const remapPersistentReasoningEffort = <TText extends TextValue>(
   payload: CanonicalOpenAIResponsesPayload<TText>,
   upstreamKind: UpstreamKind,
-  model: Pick<UpstreamModel, 'endpoints' | 'chat' | 'upstreamData'> & {
+  model: Pick<UpstreamModel, 'endpoints' | 'generation' | 'upstreamData'> & {
     readonly options: {
       readonly openaiResponsesPersistentEffort?: UpstreamOptionValues['openaiResponsesPersistentEffort'];
     };

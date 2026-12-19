@@ -289,14 +289,14 @@ test('refreshes remote, hybrid, and local-manual catalog modes with matching ent
     kind: 'custom',
     config: { baseUrl: 'https://hybrid.example.com', apiKey: 'sk-h' },
   }), {
-    manualModels: [{ upstreamModelId: 'manual-override', kind: 'chat', endpoints: { openaiChatCompletions: {} } }],
+    manualModels: [{ upstreamModelId: 'manual-override', kind: 'generation', endpoints: { openaiChatCompletions: {} } }],
   });
   await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
     id: 'up_local',
     kind: 'azure',
     proxyFallbackList: [],
   }), {
-    manualModels: [{ upstreamModelId: 'local-only', kind: 'chat', endpoints: { openaiChatCompletions: {} } }],
+    manualModels: [{ upstreamModelId: 'local-only', kind: 'generation', endpoints: { openaiChatCompletions: {} } }],
   });
 
   const fetch = vi.fn((request: Request) => {

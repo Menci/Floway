@@ -61,7 +61,7 @@ import {
   isGeminiGenerateContentErrorEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
 import { protocolOpSpaces } from '@floway-dev/upstream';
-import { hasImageEndpoint } from '@floway-dev/upstream-shared';
+import { hasImageEndpoint, modelSupportsTextOutput } from '@floway-dev/upstream-shared';
 
 const geminiGenerateContentChatDispatch = compose({
   name: 'gateway:gemini-generate-content:chat-dispatch',
@@ -107,7 +107,7 @@ const geminiGenerateContentGeneratePipeline = compose({
       stampEvent: (event, id) => (isGeminiGenerateContentErrorEvent(event) ? event : { ...event, responseId: id }),
     }),
     createResolveCandidatesStage({
-      kind: ['chat', 'image'],
+      kind: 'generation',
       supports: candidate =>
         geminiGenerateContentGenerateTargetPicker.canServe(candidate.model.endpoints)
         || hasImageEndpoint(candidate.model.endpoints),
@@ -117,7 +117,7 @@ const geminiGenerateContentGeneratePipeline = compose({
     createFilterImageModalityCandidatesStage('geminiGenerateContent', {
       wantsImageOutput: geminiGenerateContentWantsImageOutput,
       hasInputImages: hasGeminiGenerateContentInlineInputImages,
-      canServeChat: model => geminiGenerateContentGenerateTargetPicker.canServe(model.endpoints),
+      canServeChat: model => modelSupportsTextOutput(model) && geminiGenerateContentGenerateTargetPicker.canServe(model.endpoints),
       generationPicker: geminiImageGenerationTargetPicker,
       editPicker: geminiImageEditTargetPicker,
       imageOnlyModelError: modelId => geminiGenerateContentGatewayError(

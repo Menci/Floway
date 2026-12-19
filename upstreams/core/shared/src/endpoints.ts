@@ -3,18 +3,18 @@
 // gateway/catalog/, and endpoint dispatch in gateway/data-plane/.
 
 // High-level endpoint-family discriminator. A model belongs to exactly one
-// kind; cross-cutting features (vision, function calling, structured
-// outputs) are orthogonal and modeled separately when needed.
+// kind; cross-cutting generation capabilities (input/output modalities,
+// reasoning, structured outputs) live on `GenerationModelInfo`.
 //
-// The initial vocabulary is seeded from Together AI's model type catalog,
-// projected onto the endpoint families Floway routes. Together's list remains
-// open-ended and uses different names for some families (`transcribe` rather
-// than `transcription`, and `language` / `code` where Floway uses `chat`):
-// https://github.com/togethercomputer/together-python/blob/b294927e2a3efdd79f95123c630d0520d13ba528/src/together/types/models.py#L10-L20
+// `generation` unifies conversational chat, text completion, and image
+// generation models — they share protocols (`geminiGenerateContent`),
+// bidirectional translation (`geminiGenerateContent` <-> OpenAI Images), and
+// token-based multimodal billing, differing only by their declared endpoints
+// and input/output modalities.
 //
 // Add a value here only when we actually route that endpoint family — do not
 // pre-declare future capabilities.
-export const MODEL_KINDS = ['chat', 'embedding', 'image', 'rerank', 'transcription', 'decision'] as const;
+export const MODEL_KINDS = ['generation', 'embedding', 'rerank', 'transcription', 'decision'] as const;
 export type ModelKind = typeof MODEL_KINDS[number];
 
 export const parseModelKind = (value: unknown, label = 'model kind'): ModelKind => {
@@ -30,9 +30,9 @@ export const parseModelKind = (value: unknown, label = 'model kind'): ModelKind 
 // endpoint implies them.
 export interface ModelEndpoints {
   // OpenAI text completions (`/v1/completions`). Passthrough only — we
-  // never translate it to or from the three chat endpoints below, so it has
-  // no endpoint-specific metadata. Orthogonal to `openaiChatCompletions`: a
-  // model can declare any non-empty subset.
+  // never translate it to or from the four conversational chat endpoints below,
+  // so it has no endpoint-specific metadata. Orthogonal to `openaiChatCompletions`:
+  // a model can declare any non-empty subset.
   openaiCompletions?: {};
   openaiChatCompletions?: {};
   openaiResponses?: {};
@@ -56,38 +56,56 @@ export interface ModelEndpoints {
 // addressed by identity rather than as a presence map.
 export type ModelEndpointKey = keyof ModelEndpoints;
 
-export const CHAT_ENDPOINT_KEYS = [
+export const GENERATION_ENDPOINT_KEYS = [
   'openaiCompletions',
   'openaiChatCompletions',
   'openaiResponses',
   'anthropicMessages',
   'geminiGenerateContent',
+  'openaiImagesGenerations',
+  'openaiImagesEdits',
 ] as const satisfies readonly ModelEndpointKey[];
+
+export type GenerationEndpointKey = (typeof GENERATION_ENDPOINT_KEYS)[number];
+
+// Translatable conversational endpoints (Chat Completions, Responses,
+// Anthropic Messages, Gemini GenerateContent). `openaiCompletions` is
+// passthrough-only and excluded here.
+export const CHAT_ENDPOINT_KEYS = [
+  'openaiChatCompletions',
+  'openaiResponses',
+  'anthropicMessages',
+  'geminiGenerateContent',
+] as const satisfies readonly GenerationEndpointKey[];
 
 export type ChatEndpointKey = (typeof CHAT_ENDPOINT_KEYS)[number];
 
 export const IMAGE_ENDPOINT_KEYS = [
   'openaiImagesGenerations',
   'openaiImagesEdits',
-] as const satisfies readonly ModelEndpointKey[];
+] as const satisfies readonly GenerationEndpointKey[];
 
 export type ImageEndpointKey = (typeof IMAGE_ENDPOINT_KEYS)[number];
+
+export const hasChatEndpoint = (endpoints: ModelEndpoints): boolean =>
+  CHAT_ENDPOINT_KEYS.some(key => endpoints[key] !== undefined);
+
+export const hasTextGenerationEndpoint = (endpoints: ModelEndpoints): boolean =>
+  endpoints.openaiCompletions !== undefined || hasChatEndpoint(endpoints);
 
 export const hasImageEndpoint = (endpoints: ModelEndpoints): boolean =>
   IMAGE_ENDPOINT_KEYS.some(key => endpoints[key] !== undefined);
 
 // Derive the high-level model kind from the supported endpoints.
-// `openaiEmbeddings` implies embedding,
-// `openaiImagesGenerations`/`openaiImagesEdits` implies image, `rerank`
-// implies rerank, `openaiAudioTranscriptions` implies transcription,
-// `decision` implies decision, and generation protocols imply chat. Mixed
-// endpoint sets use this first-match order for the single kind while dispatch
-// continues to narrow on each endpoint's presence.
+// `openaiEmbeddings` implies embedding, `rerank` implies rerank,
+// `openaiAudioTranscriptions` implies transcription, `decision` implies
+// decision, and all text/chat/image generation protocols imply generation.
+// Mixed endpoint sets use this first-match order for the single kind while
+// dispatch continues to narrow on each endpoint's presence.
 export const kindForEndpoints = (endpoints: ModelEndpoints): ModelKind => {
   if (endpoints.openaiEmbeddings) return 'embedding';
-  if (hasImageEndpoint(endpoints)) return 'image';
   if (endpoints.rerank) return 'rerank';
   if (endpoints.openaiAudioTranscriptions) return 'transcription';
   if (endpoints.decision) return 'decision';
-  return 'chat';
+  return 'generation';
 };

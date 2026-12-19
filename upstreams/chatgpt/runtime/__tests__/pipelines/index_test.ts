@@ -104,7 +104,7 @@ const imageModel = stubUpstreamModel({
   id: 'gpt-image-2',
   upstreamModelId: 'gpt-image-2',
   display_name: 'GPT-Image-2',
-  kind: 'image',
+  kind: 'generation',
   endpoints: { openaiImagesGenerations: {}, openaiImagesEdits: {} },
 });
 

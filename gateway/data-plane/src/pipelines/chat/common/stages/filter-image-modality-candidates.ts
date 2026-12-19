@@ -17,11 +17,10 @@ import {
   type UpstreamModel,
 } from '@floway-dev/upstream';
 
-// Reusable modality filter for multimodal chat protocols that accept both
-// `chat` and `image` candidates:
+// Reusable modality filter for multimodal generation protocols that serve both
+// text-capable and image-only models:
 // - When the inbound request does not ask for image output, retain only
-//   candidates eligible for chat dispatch (excluding `image`-kind aliases and
-//   pure-image models without chat endpoints).
+//   candidates eligible for text chat dispatch.
 // - When the inbound request asks for image output, retain candidates accepted
 //   by the protocol's image generation or edit picker.
 export const createFilterImageModalityCandidatesStage = <Op extends ProtocolOp>(
@@ -57,7 +56,7 @@ export const createFilterImageModalityCandidatesStage = <Op extends ProtocolOp>(
     execute: async (req, scope) => {
       if (!options.wantsImageOutput(req.payload)) {
         const chatOnly = req.candidates.filter(
-          candidate => candidate.aliasKind !== 'image' && options.canServeChat(candidate.model),
+          candidate => options.canServeChat(candidate.model),
         );
         if (chatOnly.length === 0) {
           scope.services.dump?.error('gateway');

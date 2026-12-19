@@ -15,7 +15,7 @@ import { STUB_UPSTREAM_OPTIONS } from '@floway-dev/upstream/testing';
 const timestamp = '2026-04-29T00:00:00.000Z';
 
 const manualModels: UpstreamModelConfig[] = [
-  { upstreamModelId: 'gpt-5', kind: 'chat', endpoints: { openaiChatCompletions: {} } },
+  { upstreamModelId: 'gpt-5', kind: 'generation', endpoints: { openaiChatCompletions: {} } },
 ];
 
 const baseRecord: UpstreamRecord = {

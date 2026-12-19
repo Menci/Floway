@@ -12,7 +12,7 @@ import { valuesFromRecord } from '../../../src/components/upstream-editor/data';
 import { UpstreamWorkspace, type ModelsYamlDraft } from '../../../src/components/upstream-editor/workspace';
 import { i18n } from '../../../src/i18n';
 import { upstreamRecord } from '../../api/upstream-fixture';
-import type { ChatModelInfo, UpstreamModelConfig } from '@floway-dev/upstream-shared';
+import type { GenerationModelInfo, UpstreamModelConfig } from '@floway-dev/upstream-shared';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
 vi.mock('../../../src/components/upstream-editor/models-yaml-editor', () => ({
@@ -26,13 +26,13 @@ vi.mock('@floway-dev/web-ui', async importOriginal => ({
   ScrollArea: forwardRef<HTMLDivElement, PropsWithChildren>(({ children }, ref) => <div ref={ref}>{children}</div>),
 }));
 
-const model = (id: string, chat?: ChatModelInfo) => ({
+const model = (id: string, generation?: GenerationModelInfo) => ({
   upstreamModelId: id,
   publicModelId: id,
   display_name: id,
-  kind: 'chat' as const,
+  kind: 'generation' as const,
   endpoints: { openaiResponses: {} },
-  ...(chat ? { chat } : {}),
+  ...(generation ? { generation } : {}),
 });
 
 const record = upstreamRecord('up_test', {
@@ -158,7 +158,7 @@ describe('upstream model workspace field-array transitions', () => {
 
     fireEvent.change(yamlEditor, {
       target: {
-        value: '- upstreamModelId: yaml-applied\n  publicModelId: yaml-applied\n  kind: chat\n  endpoints:\n    openaiResponses: {}\n',
+        value: '- upstreamModelId: yaml-applied\n  publicModelId: yaml-applied\n  kind: generation\n  endpoints:\n    openaiResponses: {}\n',
       },
     });
     fireEvent.click(screen.getByRole('button', { name: models('editWithUi') }));
@@ -167,9 +167,9 @@ describe('upstream model workspace field-array transitions', () => {
   });
 
   it('initializes, preserves, and clears original-detail support with image input', () => {
-    const withChat = (chat: ChatModelInfo): UpstreamRecord => ({
+    const withGeneration = (generation: GenerationModelInfo): UpstreamRecord => ({
       ...record,
-      manual_models: [model('model-a', chat)],
+      manual_models: [model('model-a', generation)],
     });
 
     const first = renderInApp(<Harness />);
@@ -178,14 +178,14 @@ describe('upstream model workspace field-array transitions', () => {
     expect(screen.getByRole<HTMLInputElement>('switch', { name: detailLabel }).checked).toBe(false);
     first.unmount();
 
-    const second = renderInApp(<Harness source={withChat({ image_detail_original: true })} />);
+    const second = renderInApp(<Harness source={withGeneration({ image_detail_original: true })} />);
     fireEvent.click(screen.getByRole('button', { name: i18n.t('models.editor.editNamed', { name: 'model-a' }) }));
     expect(screen.queryByRole('switch', { name: detailLabel })).toBeNull();
     fireEvent.click(screen.getByRole('switch', { name: models('imageInput') }));
     expect(screen.getByRole<HTMLInputElement>('switch', { name: detailLabel }).checked).toBe(true);
     second.unmount();
 
-    renderInApp(<Harness source={withChat({ modalities: { input: ['text', 'image'], output: ['text'] }, image_detail_original: true })} />);
+    renderInApp(<Harness source={withGeneration({ modalities: { input: ['text', 'image'], output: ['text'] }, image_detail_original: true })} />);
     fireEvent.click(screen.getByRole('button', { name: i18n.t('models.editor.editNamed', { name: 'model-a' }) }));
     fireEvent.click(screen.getByRole('switch', { name: models('imageInput') }));
     expect(screen.queryByRole('switch', { name: detailLabel })).toBeNull();

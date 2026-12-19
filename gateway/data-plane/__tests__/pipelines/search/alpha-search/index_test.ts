@@ -108,7 +108,7 @@ const seedSearchModel = async (
       model: makeTestUpstreamModel({
         id: modelId,
         upstreamModelId: modelId,
-        kind: 'chat',
+        kind: 'generation',
         endpoints: { openaiResponses: {} },
       }),
     }],

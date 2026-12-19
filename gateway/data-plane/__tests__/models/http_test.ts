@@ -75,7 +75,7 @@ test('/v1/models returns merged model list from multiple upstreams', async () =>
       assertEquals(claude.object, 'model');
       assertEquals(claude.type, 'model');
       assertEquals(claude.display_name, 'Claude Sonnet 4');
-      assertEquals(claude.kind, 'chat');
+      assertEquals(claude.kind, 'generation');
       assertEquals(claude.limits, {});
 
       const anthropicResponse = await requestAppWithWarmModels('/models', {
@@ -135,7 +135,7 @@ test('/v1/models appends visible aliases with their aliasedFrom block and folds 
   await repo.modelAliases.insert({
     id: 'alias_gpt-4o',
     name: 'gpt-4o',
-    kind: 'chat',
+    kind: 'generation',
     selection: 'first-available',
     displayName: null,
     visibleInModelsList: true,
@@ -148,7 +148,7 @@ test('/v1/models appends visible aliases with their aliasedFrom block and folds 
   await repo.modelAliases.insert({
     id: 'alias_gpt-fast',
     name: 'gpt-fast',
-    kind: 'chat',
+    kind: 'generation',
     selection: 'first-available',
     displayName: 'Operator Fast',
     visibleInModelsList: true,
@@ -161,7 +161,7 @@ test('/v1/models appends visible aliases with their aliasedFrom block and folds 
   await repo.modelAliases.insert({
     id: 'alias_hidden-alias',
     name: 'hidden-alias',
-    kind: 'chat',
+    kind: 'generation',
     selection: 'first-available',
     displayName: null,
     visibleInModelsList: false,
@@ -274,7 +274,7 @@ test('/v1/models serves Anthropic-shape rows with a [1m] suffix on 1M-capable id
           endpoints?: unknown;
           limits?: unknown;
           pricing?: unknown;
-          chat?: unknown;
+          generation?: unknown;
         }>;
       };
       // Anthropic envelope: no `object` field, has_more literal false,
@@ -305,7 +305,7 @@ test('/v1/models serves Anthropic-shape rows with a [1m] suffix on 1M-capable id
       assertEquals(opus.endpoints, undefined);
       assertEquals(opus.limits, undefined);
       assertEquals(opus.pricing, undefined);
-      assertEquals(opus.chat, undefined);
+      assertEquals(opus.generation, undefined);
 
       // 200K model stays bare and carries the same Anthropic-shape fields.
       const haiku = claudeCodeBody.data.find(m => m.display_name === 'Claude Haiku 4.5')!;
@@ -330,7 +330,7 @@ test('/v1/models serves Anthropic-shape rows with a [1m] suffix on 1M-capable id
       assertEquals(openAiBody.last_id, 'claude-haiku-4-5');
       const openAiOpus = openAiBody.data.find(m => m.id === 'claude-opus-4-7')!;
       // Superset fields (kind, limits) still present on the default branch.
-      assertEquals(openAiOpus.kind, 'chat');
+      assertEquals(openAiOpus.kind, 'generation');
       assertEquals(openAiOpus.limits?.max_context_window_tokens, 1_000_000);
     },
   );
@@ -347,8 +347,8 @@ test('/v1/models keeps the configured public endpoint when OMP connects through 
     },
   }), {
     manualModels: [
-      { upstreamModelId: 'response-model', kind: 'chat', endpoints: { openaiResponses: {} }, chat: { reasoning: { effort: { supported: ['low'], default: 'low' } } } },
-      { upstreamModelId: 'budget-model', kind: 'chat', endpoints: { anthropicMessages: {} }, chat: { reasoning: { budget_tokens: { min: 1024 } } } },
+      { upstreamModelId: 'response-model', kind: 'generation', endpoints: { openaiResponses: {} }, generation: { reasoning: { effort: { supported: ['low'], default: 'low' } } } },
+      { upstreamModelId: 'budget-model', kind: 'generation', endpoints: { anthropicMessages: {} }, generation: { reasoning: { budget_tokens: { min: 1024 } } } },
     ],
   });
   await withMockedFetch(() => { throw new Error('configured models require no upstream fetch'); }, async () => {
@@ -396,10 +396,10 @@ test('/v1/models serves omp-tailored catalog to omp/* callers and preserves prec
       {
         upstreamModelId: 'test-chat',
         publicModelId: 'test-chat',
-        kind: 'chat',
+        kind: 'generation',
         endpoints: { openaiChatCompletions: {} },
         limits: { max_context_window_tokens: 128_000, max_prompt_tokens: 100_000, max_output_tokens: 4_096 },
-        chat: { modalities: { input: ['text', 'image'], output: ['text'] } },
+        generation: { modalities: { input: ['text', 'image'], output: ['text'] } },
       },
       {
         upstreamModelId: 'test-embed',
@@ -411,7 +411,7 @@ test('/v1/models serves omp-tailored catalog to omp/* callers and preserves prec
       {
         upstreamModelId: 'test-image',
         publicModelId: 'test-image',
-        kind: 'image',
+        kind: 'generation',
         endpoints: { openaiImagesGenerations: {} },
       },
       {

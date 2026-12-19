@@ -32,6 +32,7 @@ import {
   type OpenAICompletionsPayload,
 } from '@floway-dev/protocols/openai-completions';
 import { protocolOpSpaces } from '@floway-dev/upstream';
+import { modelSupportsTextOutput } from '@floway-dev/upstream-shared';
 
 // Protocol-private request metadata for `stream_options.include_usage`.
 const openaiStreamUsageSpace = defineSpace<{ includeUsage: boolean }, Record<never, never>>();
@@ -88,8 +89,8 @@ export const openaiCompletionsRoute = defineHttpRoute(
         stampScalar: (result, id) => ({ ...result, id }),
       }),
       createResolveCandidatesStage({
-        kind: 'chat',
-        supports: candidate => candidate.model.endpoints.openaiCompletions !== undefined,
+        kind: 'generation',
+        supports: candidate => candidate.model.endpoints.openaiCompletions !== undefined && modelSupportsTextOutput(candidate.model),
         missingModelError: modelId =>
           localApiError(404, `Model ${modelId} is not available on any configured upstream.`),
         unsupportedModelError: modelId =>

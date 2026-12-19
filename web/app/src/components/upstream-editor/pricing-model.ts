@@ -39,9 +39,8 @@ const PRICING_FIELD_BY_METRIC = Object.fromEntries(
 ) as Record<BillingMetric, PricingField>;
 
 export const PRICING_FIELDS_BY_KIND: Record<ModelKind, readonly PricingField[]> = {
-  chat: tokenPricingFields('input_tokens', 'input_cache_read_tokens', 'input_cache_write_tokens', 'input_cache_write_1h_tokens', 'output_tokens'),
+  generation: tokenPricingFields('input_tokens', 'input_cache_read_tokens', 'input_cache_write_tokens', 'input_cache_write_1h_tokens', 'output_tokens'),
   embedding: tokenPricingFields('input_tokens'),
-  image: tokenPricingFields('input_tokens', 'input_image_tokens', 'output_tokens', 'output_image_tokens'),
   transcription: [tokenPricingField('input_tokens'), tokenPricingField('input_audio_tokens'), PRICING_FIELD_BY_METRIC.input_audio_seconds, tokenPricingField('output_tokens')],
   rerank: [tokenPricingField('input_tokens'), PRICING_FIELD_BY_METRIC.rerank_searches],
   // Decision models bill input and prompt-caching tokens; output tokens are free.
@@ -91,11 +90,19 @@ export const baseEntryOf = (drafts: readonly PricingEntryDraft[]): PricingEntryD
 export const visiblePricingFields = (
   drafts: readonly PricingEntryDraft[],
   kind: ModelKind,
-  options?: { readonly supportsImageOutput?: boolean },
+  options?: {
+    readonly hasImageEndpoint?: boolean;
+    readonly supportsImageOutput?: boolean;
+  },
 ): readonly PricingField[] => {
   const fields = new Map(PRICING_FIELDS_BY_KIND[kind].map(field => [field.metric, field]));
-  if (kind === 'chat' && options?.supportsImageOutput === true) {
-    fields.set('output_image_tokens', PRICING_FIELD_BY_METRIC.output_image_tokens);
+  if (kind === 'generation') {
+    if (options?.hasImageEndpoint === true) {
+      fields.set('input_image_tokens', PRICING_FIELD_BY_METRIC.input_image_tokens);
+    }
+    if (options?.supportsImageOutput === true) {
+      fields.set('output_image_tokens', PRICING_FIELD_BY_METRIC.output_image_tokens);
+    }
   }
   for (const metric of BILLING_METRICS) {
     if (drafts.some(draft => draft.rates[metric] !== undefined)) fields.set(metric, PRICING_FIELD_BY_METRIC[metric]);

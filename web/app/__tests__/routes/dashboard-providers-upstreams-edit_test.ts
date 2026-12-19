@@ -31,7 +31,7 @@ beforeEach(() => {
       id: 'up_saved',
       editLevel: 'full',
       modelsCache: { fetchedAt: 100, lastError: null, modelCount: 2 },
-      cachedModels: [{ upstreamModelId: 'cached-model', publicModelId: 'cached-model', kind: 'chat', endpoints: { openaiResponses: {} } }],
+      cachedModels: [{ upstreamModelId: 'cached-model', publicModelId: 'cached-model', kind: 'generation', endpoints: { openaiResponses: {} } }],
     }, error: null,
   });
   mocks.loadAux.mockResolvedValue({ proxies: [], runtime: { kind: 'node', runtimeLocation: 'TEST' } });

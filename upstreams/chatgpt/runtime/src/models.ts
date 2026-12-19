@@ -20,7 +20,7 @@ import type { Fetcher } from '@floway-dev/http';
 import {
   resolveEffectiveOptions,
   UpstreamModelsUnavailableError,
-  type ChatModelInfo,
+  type GenerationModelInfo,
   type UpstreamGetModelsOptions,
   type UpstreamModel,
   type UpstreamOptionValues,
@@ -181,16 +181,16 @@ export const chatgptRawToUpstreamModel = (raw: ChatGPTRawModel, options: Upstrea
     throw new TypeError(`ChatGPT model entry ${raw.id} use_responses_lite not a boolean`);
   }
   const pricing = pricingForChatGPTPublicModelId(raw.id);
-  const chat: ChatModelInfo = {};
+  const generation: GenerationModelInfo = {};
   const input = raw.input_modalities?.filter(modality => modality === 'text' || modality === 'image' || modality === 'audio');
   if (input !== undefined) {
-    chat.modalities = { input, output: ['text'] };
+    generation.modalities = { input, output: ['text'] };
   }
   // Upstream `ModelInfo` declares `supports_image_detail_original` under
   // `#[serde(default)]`, so an omitted field means unsupported (`false`) and is
   // always recorded as an explicit boolean.
   // https://github.com/openai/codex/blob/f66d793a2d78287c8c28a5f41f39c58ac49bcc25/codex-rs/protocol/src/openai_models.rs#L383-L385
-  chat.image_detail_original = raw.image_detail_original ?? false;
+  generation.image_detail_original = raw.image_detail_original ?? false;
   const efforts = raw.reasoning_efforts ?? [];
   const requestedDefault = raw.default_reasoning_effort;
   if (efforts.length > 0 && requestedDefault !== undefined && !efforts.includes(requestedDefault)) {
@@ -204,14 +204,14 @@ export const chatgptRawToUpstreamModel = (raw: ChatGPTRawModel, options: Upstrea
     const effortDefault = requestedDefault !== undefined && supported.includes(requestedDefault)
       ? requestedDefault
       : supported.includes('medium') ? 'medium' : supported[0]!;
-    chat.reasoning = { effort: { supported, default: effortDefault } };
+    generation.reasoning = { effort: { supported, default: effortDefault } };
   }
   return {
     id: raw.id,
     upstreamModelId: raw.id,
     display_name: raw.display_name,
     owned_by: 'openai',
-    kind: 'chat',
+    kind: 'generation',
     limits: {
       max_context_window_tokens: maxContextWindow ?? contextWindow,
     },
@@ -226,7 +226,7 @@ export const chatgptRawToUpstreamModel = (raw: ChatGPTRawModel, options: Upstrea
     options,
     opaqueBlobCompatibilityScope: { bindToUpstream: true, key: 'openai' },
     ...(pricing ? { pricing } : {}),
-    ...(Object.keys(chat).length > 0 ? { chat } : {}),
+    ...(Object.keys(generation).length > 0 ? { generation } : {}),
   };
 };
 
@@ -244,8 +244,9 @@ export const chatgptImageUpstreamModel = (options: UpstreamOptionValues): Upstre
   upstreamModelId: CHATGPT_IMAGE_MODEL_ID,
   display_name: 'GPT-Image-2',
   owned_by: 'openai',
-  kind: 'image',
+  kind: 'generation',
   limits: {},
+  generation: { modalities: { input: ['text', 'image'], output: ['image'] } },
   endpoints: { openaiImagesGenerations: {}, openaiImagesEdits: {} },
   options,
   opaqueBlobCompatibilityScope: { bindToUpstream: true, key: 'openai' },

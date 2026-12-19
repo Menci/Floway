@@ -64,7 +64,7 @@ const searchUpstream = () => buildMockUpstreamRecord({
 });
 
 const searchManualModels = (modelIds: readonly string[]) =>
-  modelIds.map(upstreamModelId => ({ upstreamModelId, kind: 'chat' as const, endpoints: { openaiResponses: {} } }));
+  modelIds.map(upstreamModelId => ({ upstreamModelId, kind: 'generation' as const, endpoints: { openaiResponses: {} } }));
 
 interface ProviderOverrides {
   search?: (req: WebSearchBackendRequest) => Promise<WebSearchBackendResult> | WebSearchBackendResult;

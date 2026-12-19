@@ -1,9 +1,8 @@
 import { upstreamWebRegistry } from '../../upstreams';
 import {
-  CHAT_ENDPOINT_KEYS,
-  IMAGE_ENDPOINT_KEYS,
-  type ChatEndpointKey,
+  GENERATION_ENDPOINT_KEYS,
   type DecisionTarget,
+  type GenerationEndpointKey,
   type ModelEndpoints,
   type ModelKind,
   type RerankTarget,
@@ -15,19 +14,19 @@ import {
 } from '@floway-dev/upstream-web';
 
 export {
-  CHAT_ENDPOINT_KEYS,
   endpointOptionsFor,
-  type ChatEndpointKey,
+  GENERATION_ENDPOINT_KEYS,
   type EndpointOption,
+  type GenerationEndpointKey,
 };
 
 export const configuredEndpoints = (configured: ModelEndpoints): ModelEndpoints =>
   Object.keys(configured).length ? structuredClone(configured) : { openaiChatCompletions: {} };
 
-const DEFAULT_MODEL_KINDS: readonly ModelKind[] = ['chat', 'embedding', 'image', 'transcription', 'decision'];
+const DEFAULT_MODEL_KINDS: readonly ModelKind[] = ['generation', 'embedding', 'transcription', 'decision'];
 
-export const chatEndpointKeysFor = (upstreamKind: UpstreamKind): readonly ChatEndpointKey[] =>
-  upstreamWebRegistry.get(upstreamKind).chatEndpointKeys ?? CHAT_ENDPOINT_KEYS;
+export const generationEndpointKeysFor = (upstreamKind: UpstreamKind): readonly GenerationEndpointKey[] =>
+  upstreamWebRegistry.get(upstreamKind).generationEndpointKeys ?? GENERATION_ENDPOINT_KEYS;
 
 export const modelKindsFor = (upstreamKind: UpstreamKind): readonly ModelKind[] =>
   upstreamWebRegistry.get(upstreamKind).supportedModelKinds ?? DEFAULT_MODEL_KINDS;
@@ -46,9 +45,9 @@ const INITIAL_DECISION_TARGET: DecisionTarget = { protocol: 'typesafe-systemone'
 // Everything a model's kind decides about its own shape, for every place that
 // puts a model into a kind: the discovered-model projection of a model that
 // declares a kind of its own, the kind picker, and the auto-to-manual
-// conversion. Chat and image models may be served by more than one endpoint, so
-// a selection already made inside the family is kept and only an empty one
-// falls back to the family default.
+// conversion. Generation models may be served by more than one endpoint, so a
+// selection already made inside the family is kept and only an empty one falls
+// back to the family default.
 export const shapeForKind = (
   kind: ModelKind,
   current: { endpoints: ModelEndpoints; rerankTarget?: RerankTarget; decisionTarget?: DecisionTarget },
@@ -60,9 +59,9 @@ export const shapeForKind = (
   if (kind === 'decision') return upstreamWebRegistry.get(upstreamKind).decisionTarget?.mode === 'configurable'
     ? { endpoints: { decision: {} }, decisionTarget: current.decisionTarget ?? INITIAL_DECISION_TARGET }
     : { endpoints: { decision: {} } };
-  const family = kind === 'image' ? IMAGE_ENDPOINT_KEYS : chatEndpointKeysFor(upstreamKind);
+  const family = generationEndpointKeysFor(upstreamKind);
   const kept: ModelEndpoints = {};
   for (const key of family) if (current.endpoints[key]) kept[key] = current.endpoints[key];
   if (Object.keys(kept).length) return { endpoints: kept };
-  return { endpoints: kind === 'image' ? { openaiImagesGenerations: {}, openaiImagesEdits: {} } : { openaiChatCompletions: {} } };
+  return { endpoints: { openaiChatCompletions: {} } };
 };

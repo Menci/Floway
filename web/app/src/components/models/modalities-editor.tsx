@@ -1,30 +1,40 @@
 import { useId } from 'react';
 
 import { useTranslation } from '../../i18n/translation';
-import type { ChatModelInfo } from '@floway-dev/upstream-shared';
+import type { GenerationModelInfo, Modality } from '@floway-dev/upstream-shared';
 import type { FieldPatch } from '@floway-dev/web-lib';
 import { Switch } from '@floway-dev/web-ui';
 import { Text } from '@floway-dev/web-winui';
 
-export function ModelModalitiesFields({ chat, onChange, disabled = false, readOnly }: {
-  chat?: ChatModelInfo | undefined;
-  onChange: (patch: FieldPatch<Pick<ChatModelInfo, 'modalities' | 'image_detail_original'>>) => void;
+export function ModelModalitiesFields({
+  generation,
+  defaultOutput = ['text'],
+  onChange,
+  disabled = false,
+  readOnly,
+}: {
+  generation?: GenerationModelInfo | undefined;
+  defaultOutput?: readonly Modality[] | undefined;
+  onChange: (patch: FieldPatch<Pick<GenerationModelInfo, 'modalities' | 'image_detail_original'>>) => void;
   disabled?: boolean | undefined;
   readOnly: boolean;
 }) {
   const { t } = useTranslation();
   const inputLabelId = useId();
   const outputLabelId = useId();
-  const input = chat?.modalities?.input ?? ['text'] as const;
-  const output = chat?.modalities?.output ?? ['text'] as const;
+  const input = generation?.modalities?.input ?? ['text'] as const;
+  const output = generation?.modalities?.output ?? defaultOutput;
   const updateModalities = (
     nextInput: readonly typeof input[number][],
     nextOutput: readonly typeof output[number][],
-    extra: FieldPatch<Pick<ChatModelInfo, 'image_detail_original'>> = {},
+    extra: FieldPatch<Pick<GenerationModelInfo, 'image_detail_original'>> = {},
   ) => {
-    const textOnly = nextInput.length === 1 && nextInput[0] === 'text' && nextOutput.length === 1 && nextOutput[0] === 'text';
+    const matchesDefault = nextInput.length === 1
+      && nextInput[0] === 'text'
+      && nextOutput.length === defaultOutput.length
+      && nextOutput.every((value, index) => value === defaultOutput[index]);
     onChange({
-      modalities: textOnly ? undefined : { input: nextInput, output: nextOutput },
+      modalities: matchesDefault ? undefined : { input: nextInput, output: nextOutput },
       ...extra,
     });
   };
@@ -32,7 +42,7 @@ export function ModelModalitiesFields({ chat, onChange, disabled = false, readOn
     const checked = input.includes(modality);
     return <Switch checked={checked} disabled={disabled || (checked && input.length === 1)} readOnly={readOnly} label={label} onChange={(_, data) => {
       const next = data.checked ? [...input, modality] : input.filter(value => value !== modality);
-      updateModalities(next, output, modality === 'image' ? { image_detail_original: data.checked ? chat?.image_detail_original ?? false : undefined } : {});
+      updateModalities(next, output, modality === 'image' ? { image_detail_original: data.checked ? generation?.image_detail_original ?? false : undefined } : {});
     }} />;
   };
   const outputSwitch = (modality: typeof output[number], label: string) => {
@@ -49,7 +59,7 @@ export function ModelModalitiesFields({ chat, onChange, disabled = false, readOn
         <div className="flex flex-wrap gap-4">
           {inputSwitch('text', t('models.editor.textInput'))}
           {inputSwitch('image', t('models.editor.imageInput'))}
-          {input.includes('image') && <Switch checked={chat?.image_detail_original === true} disabled={disabled} readOnly={readOnly}
+          {input.includes('image') && <Switch checked={generation?.image_detail_original === true} disabled={disabled} readOnly={readOnly}
             label={t('models.editor.imageDetailOriginal')} onChange={(_, data) => onChange({ image_detail_original: data.checked })} />}
           {inputSwitch('audio', t('models.editor.audioInput'))}
         </div>

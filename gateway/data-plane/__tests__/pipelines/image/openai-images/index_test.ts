@@ -104,7 +104,7 @@ describe('pipelines/image/openai-images', () => {
     await seedImageModel(env, makeTestUpstreamModel({
       id: 'gpt-image-2',
       upstreamModelId: 'gpt-image-2',
-      kind: 'image',
+      kind: 'generation',
       endpoints: { openaiImagesGenerations: {} },
     }));
 
@@ -183,7 +183,7 @@ describe('pipelines/image/openai-images', () => {
     await seedImageModel(env, makeTestUpstreamModel({
       id: 'gpt-image-edit',
       upstreamModelId: 'gpt-image-edit',
-      kind: 'image',
+      kind: 'generation',
       endpoints: { openaiImagesEdits: {} },
     }));
 
@@ -345,8 +345,8 @@ describe('pipelines/image/openai-images', () => {
           model: makeTestUpstreamModel({
             id: 'gemini-3.1-flash-image',
             upstreamModelId: 'gemini-3.1-flash-image',
-            kind: 'chat',
-            chat: { modalities: { input: ['text', 'image'], output: ['text', 'image'] } },
+            kind: 'generation',
+            generation: { modalities: { input: ['text', 'image'], output: ['text', 'image'] } },
             endpoints: { geminiGenerateContent: {} },
           }),
         },
@@ -355,8 +355,8 @@ describe('pipelines/image/openai-images', () => {
           model: makeTestUpstreamModel({
             id: 'gemini-2.5-flash',
             upstreamModelId: 'gemini-2.5-flash',
-            kind: 'chat',
-            chat: { modalities: { input: ['text', 'image'], output: ['text'] } },
+            kind: 'generation',
+            generation: { modalities: { input: ['text', 'image'], output: ['text'] } },
             endpoints: { geminiGenerateContent: {} },
           }),
         },
@@ -628,21 +628,21 @@ describe('pipelines/image/openai-images', () => {
     await seedImageModel(env, makeTestUpstreamModel({
       id: 'gpt-image-2',
       upstreamModelId: 'gpt-image-2',
-      kind: 'image',
+      kind: 'generation',
       endpoints: { openaiImagesGenerations: {}, openaiImagesEdits: {} },
     }), 'up_openai_img');
     await seedImageModel(env, makeTestUpstreamModel({
       id: 'gemini-3.1-flash-image',
       upstreamModelId: 'gemini-3.1-flash-image',
-      kind: 'chat',
-      chat: { modalities: { input: ['text', 'image'], output: ['text', 'image'] } },
+      kind: 'generation',
+      generation: { modalities: { input: ['text', 'image'], output: ['text', 'image'] } },
       endpoints: { geminiGenerateContent: {} },
     }), 'up_gemini_img');
 
     await env.repo.modelAliases.insert({
       id: 'alias_mixed_img',
       name: 'mixed-image-alias',
-      kind: 'image',
+      kind: 'generation',
       selection: 'first-available',
       displayName: null,
       visibleInModelsList: true,
@@ -810,6 +810,67 @@ describe('pipelines/image/openai-images', () => {
       const perfOps = (await env.repo.performance.listAll()).map(row => row.operation);
       expect(perfOps).toContain('image_edit');
       expect(perfOps).toContain('image_generation');
+    });
+  });
+
+  it('serves image-only geminiGenerateContent models on both /v1/images/generations and /v1/images/edits', async () => {
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01]);
+    const pngB64 = encodeBase64(pngBytes);
+    const env = createTestPipelineEnv();
+    const bg: Promise<unknown>[] = [];
+
+    await seedImageModel(env, makeTestUpstreamModel({
+      id: 'nano-banana-3',
+      upstreamModelId: 'nano-banana-3',
+      kind: 'generation',
+      generation: { modalities: { input: ['text', 'image'], output: ['image'] } },
+      endpoints: { geminiGenerateContent: {} },
+    }), 'up_nano');
+
+    const app = mountImagesApp(env, bg);
+    const seenPayloads: GeminiGenerateContentPayload<TextValue>[] = [];
+
+    await withUpstreamHandlers({
+      custom: {
+        geminiGenerateContent: async (req, scope) => {
+          seenPayloads.push(req.payload);
+          const stream = createStream<Result<GeminiGenerateContentStreamEvent, OperationStreamError>>(scope, () => (async function* () {
+            yield ok({
+              candidates: [{
+                index: 0,
+                content: { role: 'model', parts: [{ inlineData: { mimeType: 'image/png', data: pngB64 } }] },
+                finishReason: 'STOP',
+              }],
+            });
+          })());
+          return {
+            'outbound.dialStartedAt': performance.now(),
+            response: operationOk({ status: 200, headers: [['content-type', 'text/event-stream']] }, stream),
+          };
+        },
+      },
+    }, async () => {
+      const genRes = await app.request('http://localhost/v1/images/generations', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model: 'nano-banana-3', prompt: 'Draw a banana' }),
+      });
+      expect(genRes.status).toBe(200);
+      expect(await genRes.json()).toMatchObject({ data: [{ b64_json: pngB64 }] });
+
+      const editRes = await app.request('http://localhost/v1/images/edits', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          model: 'nano-banana-3',
+          prompt: 'Make it gold',
+          images: [{ image_url: `data:image/png;base64,${pngB64}` }],
+        }),
+      });
+      expect(editRes.status).toBe(200);
+      expect(await editRes.json()).toMatchObject({ data: [{ b64_json: pngB64 }] });
+      expect(seenPayloads).toHaveLength(2);
+      await Promise.all(bg);
     });
   });
 });

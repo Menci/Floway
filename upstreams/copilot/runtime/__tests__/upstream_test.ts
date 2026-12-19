@@ -804,6 +804,8 @@ test('Copilot image edits keeps multipart uploads with pure Uint8Array serializa
     async () => {
       const [model] = await copilotUpstreamRegistration.getModels(copilotUpstream, { fetcher: directFetcher, repo });
       if (!model) throw new Error('expected model');
+      assertEquals(model.kind, 'generation');
+      assertEquals(model.generation, { modalities: { input: ['text', 'image'], output: ['image'] } });
       const { response } = await runCopilotPipeline('openaiImagesEdits', copilotUpstream, repo, model, {
         payload: {
           images: [{
@@ -1064,7 +1066,7 @@ test('Copilot token endpoint 429 + Retry-After surfaces as raw OperationError wi
     id: 'gpt-chat',
     upstreamModelId: 'gpt-chat',
     limits: {},
-    kind: 'chat',
+    kind: 'generation',
     endpoints: { openaiChatCompletions: {} },
     opaqueBlobCompatibilityScope: { bindToUpstream: true },
     options: STUB_UPSTREAM_OPTIONS,

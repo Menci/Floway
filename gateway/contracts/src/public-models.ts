@@ -1,7 +1,7 @@
 import type { AliasSelection, AliasTarget } from './aliases.ts';
 import type { ModelPricing } from '@floway-dev/pricing';
 import type {
-  ChatModelInfo,
+  GenerationModelInfo,
   ModelEndpoints,
   ModelKind,
   ModelLimits,
@@ -49,7 +49,7 @@ export interface PublicModel {
   // are callable exactly where they appear.
   endpoints: ModelEndpoints;
   pricing?: ModelPricing;
-  chat?: ChatModelInfo;
+  generation?: GenerationModelInfo;
   opaqueBlobCompatibilityScope: OpaqueBlobCompatibilityScope;
   // Present only on entries the gateway synthesized from an operator-defined
   // alias; absent for entries that came from an upstream catalog.

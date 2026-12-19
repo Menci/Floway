@@ -1,8 +1,8 @@
 import type { ControlPlaneModel } from '../../api/types';
 import type { CatalogIndex } from '../models/catalog-index';
-import { modelMatchesAliasKind, type AliasTarget, type AnnouncedMetadata, type ChatAliasRules } from '@floway-dev/gateway-contracts';
+import type { AliasTarget, AnnouncedMetadata, GenerationAliasRules } from '@floway-dev/gateway-contracts';
 import type {
-  ChatModelInfo,
+  GenerationModelInfo,
   ModelKind,
   ModelLimits,
 } from '@floway-dev/upstream-shared';
@@ -12,28 +12,31 @@ const intersectArrays = <T>(arrays: readonly (readonly T[])[]) => {
   return arrays[0]!.filter(value => arrays.slice(1).every(array => array.includes(value)));
 };
 
-const effectiveChat = (chat: ChatModelInfo | undefined, rules: ChatAliasRules): ChatModelInfo | undefined => {
-  if (!chat?.reasoning || !rules.reasoning) return chat;
-  const reasoning = { ...chat.reasoning };
+const effectiveGeneration = (
+  generation: GenerationModelInfo | undefined,
+  rules: GenerationAliasRules,
+): GenerationModelInfo | undefined => {
+  if (!generation?.reasoning || !rules.reasoning) return generation;
+  const reasoning = { ...generation.reasoning };
   if (rules.reasoning.effort !== undefined) delete reasoning.effort;
   if (rules.reasoning.budget_tokens !== undefined) delete reasoning.budget_tokens;
   if (rules.reasoning.adaptive === true) delete reasoning.adaptive;
-  return { ...chat, reasoning };
+  return { ...generation, reasoning };
 };
 
-const intersectChat = (chats: readonly ChatModelInfo[]): ChatModelInfo | undefined => {
-  const result: ChatModelInfo = {};
-  if (chats.every(chat => chat.modalities)) {
-    const input = intersectArrays(chats.map(chat => chat.modalities!.input));
-    const output = intersectArrays(chats.map(chat => chat.modalities!.output));
+const intersectGeneration = (generations: readonly GenerationModelInfo[]): GenerationModelInfo | undefined => {
+  const result: GenerationModelInfo = {};
+  if (generations.every(generation => generation.modalities)) {
+    const input = intersectArrays(generations.map(generation => generation.modalities!.input));
+    const output = intersectArrays(generations.map(generation => generation.modalities!.output));
     if (input.length && output.length) result.modalities = { input, output };
   }
-  if (chats.every(chat => chat.image_detail_original !== undefined)) {
-    result.image_detail_original = chats.every(chat => chat.image_detail_original === true);
+  if (generations.every(generation => generation.image_detail_original !== undefined)) {
+    result.image_detail_original = generations.every(generation => generation.image_detail_original === true);
   }
-  if (chats.every(chat => chat.reasoning)) {
-    const blocks = chats.map(chat => chat.reasoning!);
-    const reasoning: NonNullable<ChatModelInfo['reasoning']> = {};
+  if (generations.every(generation => generation.reasoning)) {
+    const blocks = generations.map(generation => generation.reasoning!);
+    const reasoning: NonNullable<GenerationModelInfo['reasoning']> = {};
     if (blocks.every(block => block.effort)) {
       const supported = intersectArrays(blocks.map(block => block.effort!.supported));
       if (supported.length) {
@@ -64,12 +67,10 @@ export const computeAnnouncedMetadata = (
   kind: ModelKind,
   catalog: CatalogIndex,
 ): AnnouncedMetadata => {
-  // Image aliases announce neither token limits nor chat capabilities.
-  if (kind === 'image') return {};
   const available = targets
     .map(target => ({ target, model: catalog.get(target.target_model_id) }))
     .filter((entry): entry is { target: AliasTarget; model: ControlPlaneModel } =>
-      entry.model !== undefined && modelMatchesAliasKind(entry.model, kind));
+      entry.model?.kind === kind);
   if (!available.length) return {};
   const limits: ModelLimits = {};
   for (const key of ['max_context_window_tokens', 'max_prompt_tokens', 'max_output_tokens'] as const) {
@@ -78,11 +79,11 @@ export const computeAnnouncedMetadata = (
   }
   const out: AnnouncedMetadata = {};
   if (Object.keys(limits).length) out.limits = limits;
-  if (kind === 'chat') {
-    const chats = available.map(({ target, model }) => effectiveChat(model.chat, target.rules));
-    if (chats.every((chat): chat is ChatModelInfo => chat !== undefined)) {
-      const chat = intersectChat(chats);
-      if (chat !== undefined) out.chat = chat;
+  if (kind === 'generation') {
+    const generations = available.map(({ target, model }) => effectiveGeneration(model.generation, target.rules));
+    if (generations.every((generation): generation is GenerationModelInfo => generation !== undefined)) {
+      const generation = intersectGeneration(generations);
+      if (generation !== undefined) out.generation = generation;
     }
   }
   return out;

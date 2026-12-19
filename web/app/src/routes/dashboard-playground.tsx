@@ -343,7 +343,7 @@ export default function DashboardPlayground({ loaderData }: Route.ComponentProps
   );
   const imageEnabled = supportsImageInput(selectedModel);
   const effortOptions = useMemo(
-    () => selectedModel?.chat?.reasoning?.effort?.supported ?? EMPTY_EFFORT_OPTIONS,
+    () => selectedModel?.generation?.reasoning?.effort?.supported ?? EMPTY_EFFORT_OPTIONS,
     [selectedModel],
   );
   const matchingModels = useMemo(() => {

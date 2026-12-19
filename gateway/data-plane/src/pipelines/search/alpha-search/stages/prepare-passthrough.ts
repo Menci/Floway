@@ -29,7 +29,7 @@ const resolvePassthroughCandidates = async (
     upstreamIds: [config.upstreamId],
     randomizeUpstreams: false,
     model: config.model,
-    kind: 'chat',
+    kind: 'generation',
     repo: services.gatewayRepo,
   });
   return candidates.filter(candidate => candidate.upstream.id === config.upstreamId);

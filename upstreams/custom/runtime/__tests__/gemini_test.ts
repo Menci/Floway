@@ -17,7 +17,7 @@ const readBodyJson = async (body: FetchInit['body']): Promise<unknown> =>
   JSON.parse(await new Response(isReplayableBody(body) ? await readReplayableBody(body) : (body ?? null)).text());
 
 const defaultGeminiModels: UpstreamModelConfig[] = [
-  { upstreamModelId: 'gemini-3-flash', kind: 'chat', endpoints: { geminiGenerateContent: {} } },
+  { upstreamModelId: 'gemini-3-flash', kind: 'generation', endpoints: { geminiGenerateContent: {} } },
 ];
 
 const buildUpstream = (
@@ -119,7 +119,7 @@ describe('custom Gemini support', () => {
       fetcher: directFetcher,
       repo: stubUpstreamRuntimeRepo(),
       manualModels: [
-        { upstreamModelId: 'models/gemini-3-flash', kind: 'chat', endpoints: { geminiGenerateContent: {} } },
+        { upstreamModelId: 'models/gemini-3-flash', kind: 'generation', endpoints: { geminiGenerateContent: {} } },
       ],
     });
     let observedUrl = '';
@@ -155,7 +155,7 @@ describe('custom Gemini support', () => {
       fetcher: directFetcher,
       repo: stubUpstreamRuntimeRepo(),
       manualModels: [
-        { upstreamModelId: 'models/gemini-3-flash', kind: 'chat', endpoints: { geminiGenerateContent: {} } },
+        { upstreamModelId: 'models/gemini-3-flash', kind: 'generation', endpoints: { geminiGenerateContent: {} } },
       ],
     });
     let observedUrl = '';
