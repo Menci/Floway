@@ -7,7 +7,8 @@
     "./src/calendar-range.css",
     "./src/monaco.ts",
     "./src/monaco-workers.ts",
-    "./src/prism.ts"
+    "./src/prism.ts",
+    "./src/scroll-area.css"
   ],
   "exports": {
     ".": {

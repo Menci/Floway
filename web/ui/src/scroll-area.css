@@ -1,0 +1,4 @@
+/* A focused, collapsed listbox stays mounted. Keep the lazy host display rule
+   below Fluent's display: none regardless of stylesheet arrival order.
+   https://github.com/microsoft/fluentui/blob/4aa1084999a8c1ac7245724ad6c76210fe80acf6/packages/react-components/react-combobox/library/src/components/Combobox/useComboboxStyles.styles.ts#L93-L94 */
+@import 'overlayscrollbars/overlayscrollbars.css' layer(overlayscrollbars);

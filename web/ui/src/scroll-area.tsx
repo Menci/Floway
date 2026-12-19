@@ -7,14 +7,12 @@ type OverlayScrollbarsFactory = (typeof import('overlayscrollbars'))['OverlayScr
 
 let overlayScrollbarsPromise: Promise<OverlayScrollbarsFactory> | null = null;
 
-// Only platforms whose native scrollbars reserve layout width (Windows/Linux
-// classic bars) need OverlayScrollbars. Loading both the JS and stylesheet
-// dynamically keeps macOS, iOS, and mobile browsers from downloading 31 KiB of
-// JS and 14.6 KiB of render-blocking CSS they never initialize.
+// Only load the library and its stylesheet when native scrollbars reserve
+// layout width. This can vary with the user's system scrollbar settings.
 const loadOverlayScrollbars = (): Promise<OverlayScrollbarsFactory> => {
   overlayScrollbarsPromise ??= Promise.all([
     import('overlayscrollbars'),
-    import('overlayscrollbars/overlayscrollbars.css'),
+    import('./scroll-area.css'),
   ]).then(([mod]) => {
     mod.OverlayScrollbars.plugin(mod.ClickScrollPlugin);
     return mod.OverlayScrollbars;
