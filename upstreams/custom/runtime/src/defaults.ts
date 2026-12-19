@@ -3,7 +3,6 @@ import type { UpstreamOptionDefaults } from '@floway-dev/upstream';
 // Exhaustive option defaults for configurable custom HTTP upstreams.
 export const CUSTOM_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   vendorDialect: 'standard',
-  streamItemSerialization: 'auto',
   usageCachedTokensAccounting: 'auto',
   stripPromptCacheKey: false,
   instructionRole: 'preserve',

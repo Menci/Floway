@@ -90,6 +90,7 @@ describe('ClientSettingsCards', () => {
       i18n.t('settings.client.randomizeUpstreams.title'),
       i18n.t('settings.client.openaiResponsesRetention.title'),
       i18n.t('settings.client.earlyStreamResponse.title'),
+      i18n.t('settings.client.streamItemSerialization.title'),
       i18n.t('settings.client.openaiResponsesPingKeepAlive.title'),
       i18n.t('settings.client.anthropicMessagesCacheTtl.title'),
       i18n.t('settings.client.codexAutoApproval.title'),
@@ -99,15 +100,16 @@ describe('ClientSettingsCards', () => {
     expect((comboboxes[1] as HTMLInputElement).value).toBe('');
     expect((comboboxes[1] as HTMLInputElement).placeholder).toBe('7 days (Global)');
     expect(comboboxes[2]!.textContent).toContain('Off (User)');
-    expect(comboboxes[3]!.textContent).toContain('On (Global)');
-    expect(comboboxes[4]!.textContent).toContain('Off (Default)');
-    expect(comboboxes[5]!.textContent).toContain('Auto (Default)');
+    expect(comboboxes[3]!.textContent).toContain('Auto (Default)');
+    expect(comboboxes[4]!.textContent).toContain('On (Global)');
+    expect(comboboxes[5]!.textContent).toContain('Off (Default)');
+    expect(comboboxes[6]!.textContent).toContain('Auto (Default)');
 
-    fireEvent.click(comboboxes[3]!);
+    fireEvent.click(comboboxes[4]!);
     fireEvent.click(await screen.findByRole('option', { name: 'Off' }));
     expect(toClientSettingsOverrides(getDraft())).toEqual({ openaiResponsesPingKeepAlive: false });
 
-    fireEvent.click(comboboxes[3]!);
+    fireEvent.click(comboboxes[4]!);
     fireEvent.click(await screen.findByRole('option', { name: 'On (Global)' }));
     expect(toClientSettingsOverrides(getDraft())).toEqual({});
   });
@@ -218,6 +220,32 @@ describe('ClientSettingsCards', () => {
     }) as HTMLInputElement;
     expect((input.closest('.fui-Combobox') as HTMLElement).style.getPropertyValue('--floway-select-placeholder'))
       .toBe('var(--winui-text-fill-primary)');
+  });
+
+  it('shows inherited streamItemSerialization origin and supports overriding or reverting to inherit', async () => {
+    const { getDraft } = renderCards({
+      parentLayers: {
+        global: { streamItemSerialization: 'always' },
+      },
+      scope: 'key',
+    });
+
+    const combo = screen.getByRole('combobox', {
+      name: i18n.t('settings.client.streamItemSerialization.title'),
+    });
+    expect(combo.textContent).toContain('Always (Global)');
+
+    fireEvent.click(combo);
+    fireEvent.click(await screen.findByRole('option', { name: 'Auto' }));
+    expect(toClientSettingsOverrides(getDraft())).toEqual({ streamItemSerialization: 'auto' });
+
+    fireEvent.click(combo);
+    fireEvent.click(await screen.findByRole('option', { name: 'Always' }));
+    expect(toClientSettingsOverrides(getDraft())).toEqual({ streamItemSerialization: 'always' });
+
+    fireEvent.click(combo);
+    fireEvent.click(await screen.findByRole('option', { name: 'Always (Global)' }));
+    expect(toClientSettingsOverrides(getDraft())).toEqual({});
   });
 
   it('shows inherited Anthropic Messages cache TTL origin and supports overriding or reverting to inherit', async () => {

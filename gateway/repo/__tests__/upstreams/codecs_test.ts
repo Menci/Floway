@@ -36,7 +36,7 @@ test('encodeUpstreamModel is byte-deterministic across property/option orders an
 
   const optionsA = stubUpstreamOptions({
     vendorDialect: 'deepseek',
-    streamItemSerialization: 'always',
+    stripPromptCacheKey: true,
   });
   const optionsB = Object.fromEntries(Object.entries(optionsA).reverse()) as typeof optionsA;
 
@@ -52,13 +52,13 @@ test('encodeUpstreamModel is byte-deterministic across property/option orders an
     },
     opaqueBlobCompatibilityScope: { key: 'shared', bindToUpstream: false },
     options: optionsA,
-    optionOverrides: { vendorDialect: 'deepseek', streamItemSerialization: 'always' },
+    optionOverrides: { vendorDialect: 'deepseek', stripPromptCacheKey: true },
     upstreamData: protoDataA,
   };
 
   const modelB: UpstreamModel = {
     upstreamData: protoDataB,
-    optionOverrides: { streamItemSerialization: 'always', vendorDialect: 'deepseek' },
+    optionOverrides: { stripPromptCacheKey: true, vendorDialect: 'deepseek' },
     options: optionsB,
     opaqueBlobCompatibilityScope: { bindToUpstream: false, key: 'shared' },
     generation: {
@@ -78,7 +78,7 @@ test('encodeUpstreamModel is byte-deterministic across property/option orders an
 
   const decoded = decodeUpstreamModel(encodedA, 'up_test');
   expect(decoded.options).toEqual(optionsA);
-  expect(decoded.optionOverrides).toEqual({ streamItemSerialization: 'always', vendorDialect: 'deepseek' });
+  expect(decoded.optionOverrides).toEqual({ stripPromptCacheKey: true, vendorDialect: 'deepseek' });
   const upstreamData = decoded.upstreamData as Record<string, unknown>;
   expect(Object.hasOwn(upstreamData, '__proto__')).toBe(true);
   expect(upstreamData['__proto__']).toEqual({ nestedA: 2, nestedZ: 1 });

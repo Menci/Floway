@@ -15,7 +15,6 @@ import type { UpstreamOptionDefaults } from '@floway-dev/upstream';
 //   Stripping it here would route billing away from the user's plan.
 export const CLAUDE_CODE_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   vendorDialect: 'standard',
-  streamItemSerialization: 'auto',
   usageCachedTokensAccounting: 'auto',
   stripPromptCacheKey: false,
   instructionRole: 'preserve',

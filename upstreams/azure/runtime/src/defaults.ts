@@ -2,7 +2,6 @@ import type { UpstreamOptionDefaults } from '@floway-dev/upstream';
 
 export const AZURE_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   vendorDialect: 'standard',
-  streamItemSerialization: 'auto',
   usageCachedTokensAccounting: 'auto',
   stripPromptCacheKey: false,
   instructionRole: 'preserve',
