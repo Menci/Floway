@@ -187,6 +187,12 @@ export const fieldCss = `
   display: inline-flex;
 }
 
+/* Keep inline details one level above SettingsCard actions (z-index: 1).
+   https://github.com/Longtianmu/Floway/blob/fea44410ab196f6bc554f4c8f18ce1cd1e0edfb1/web/ui/src/settings-card.tsx#L265-L270 */
+.fui-InfoButton__info.fui-InfoButton__info {
+  z-index: 2;
+}
+
 /* A link's three enabled steps. WinUI walks a HyperlinkButton down the accent
    TEXT ramp, not the accent FILL ramp an accent button takes. Scoped to the
    default appearance, like the disabled step below, because Fluent's subtle
