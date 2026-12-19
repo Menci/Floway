@@ -219,7 +219,6 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
           emptyToolsToolChoiceNone: true,
           openaiResponsesNullUnresolvedFunctionCallNamespace: true,
           instructionRole: 'system',
-          disableReasoningOnForcedToolChoice: true,
           vendorDialect: 'deepseek',
         }),
       },
@@ -256,7 +255,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
           prompt_cache_key: 'cache-1',
           tools: [],
           tool_choice: 'required',
-          reasoning: { effort: 'high' },
+          reasoning: { effort: 'none' },
           temperature: 0.7,
           top_p: 0.9,
           input: [

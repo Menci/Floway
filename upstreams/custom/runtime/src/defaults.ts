@@ -8,7 +8,6 @@ export const CUSTOM_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   stripPromptCacheKey: false,
   instructionRole: 'preserve',
   inlineSystem: 'keep',
-  disableReasoningOnForcedToolChoice: false,
   emptyToolsToolChoiceNone: false,
   // Most OpenAI-compatible custom upstreams reject `type: "custom"` tools on
   // Chat Completions and Responses; operators targeting official OpenAI can

@@ -23,7 +23,6 @@ const BASE_DEFAULTS: UpstreamOptionDefaults = {
   stripPromptCacheKey: false,
   instructionRole: 'preserve',
   inlineSystem: 'keep',
-  disableReasoningOnForcedToolChoice: false,
   emptyToolsToolChoiceNone: false,
   openaiChatCompletionsCustomTools: 'shim',
   openaiResponsesCompaction: 'shim',

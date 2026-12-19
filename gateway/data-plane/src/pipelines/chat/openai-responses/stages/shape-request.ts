@@ -2,7 +2,6 @@ import { applyRulesToOpenAIResponses } from '../../common/index.ts';
 import { normalizeAssistantInputText } from '../lib/items.ts';
 import {
   applyOpenAIResponsesRoleCompatibility,
-  disableOpenAIResponsesReasoningOnForcedToolChoice,
   forceOpenAIResponsesStoreFalse,
   normalizeOpenAIResponsesEmptyToolsToolChoice,
   normalizeOpenAIResponsesVendorDeepSeek,
@@ -42,7 +41,6 @@ export const shapeOpenAIResponsesRequestStage = defineStep({
     let payload = normalizedInput === req.payload.input
       ? req.payload
       : { ...req.payload, input: normalizedInput };
-    payload = disableOpenAIResponsesReasoningOnForcedToolChoice(payload, options);
     payload = normalizeOpenAIResponsesEmptyToolsToolChoice(payload, options);
     payload = stripOpenAIResponsesPromptCacheKey(payload, options);
     if (req.candidate.rules !== undefined) {

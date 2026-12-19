@@ -1,7 +1,6 @@
 import { applyRulesToAnthropicMessages } from '../../common/index.ts';
 import {
   applyAnthropicRoleCompatibility,
-  disableReasoningOnForcedToolChoice,
   normalizeEmptyToolsToolChoice,
 } from '../lib/shape.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
@@ -32,8 +31,7 @@ export const shapeAnthropicMessagesRequestStage = defineStep({
   },
   execute: async (req, scope) => {
     const options = req.model.options;
-    let payload = disableReasoningOnForcedToolChoice(req.payload, options);
-    payload = normalizeEmptyToolsToolChoice(payload, options);
+    let payload = normalizeEmptyToolsToolChoice(req.payload, options);
     payload = applyAnthropicRoleCompatibility(payload, options);
     if (req.candidate.rules !== undefined) {
       payload = applyRulesToAnthropicMessages(payload, req.candidate.rules);

@@ -10,7 +10,6 @@ export const CHATGPT_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   // https://github.com/openai/codex/blob/1f17e7512f0e47625f2cad416f14870688a99814/codex-rs/core/src/client.rs#L829-L849
   instructionRole: 'developer',
   inlineSystem: 'keep',
-  disableReasoningOnForcedToolChoice: false,
   emptyToolsToolChoiceNone: false,
   openaiChatCompletionsCustomTools: 'native',
   openaiResponsesCompaction: 'shim',

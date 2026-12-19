@@ -13,7 +13,6 @@ import {
 const SAMPLE_DEFAULTS: UpstreamOptionDefaults = {
   anthropicMessagesStripBillingAttribution: true,
   anthropicMessagesWebSearch: 'shim',
-  disableReasoningOnForcedToolChoice: false,
   emptyToolsToolChoiceNone: false,
   geminiGenerateContentUrlContext: 'shim',
   geminiGenerateContentWebSearch: 'shim',

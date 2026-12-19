@@ -19,7 +19,6 @@ import type { UpstreamOptionDefaults, UpstreamRegistration } from '@floway-dev/u
 const EMPTY_OPTION_DEFAULTS: UpstreamOptionDefaults = {
   anthropicMessagesStripBillingAttribution: false,
   anthropicMessagesWebSearch: 'native',
-  disableReasoningOnForcedToolChoice: false,
   emptyToolsToolChoiceNone: false,
   geminiGenerateContentUrlContext: 'native',
   geminiGenerateContentWebSearch: 'native',

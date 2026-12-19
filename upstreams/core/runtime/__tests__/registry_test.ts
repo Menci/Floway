@@ -9,7 +9,6 @@ import {
 const EMPTY_OPTION_DEFAULTS: UpstreamOptionDefaults = {
   anthropicMessagesStripBillingAttribution: false,
   anthropicMessagesWebSearch: 'native',
-  disableReasoningOnForcedToolChoice: false,
   emptyToolsToolChoiceNone: false,
   geminiGenerateContentUrlContext: 'native',
   geminiGenerateContentWebSearch: 'native',

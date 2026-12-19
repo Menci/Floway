@@ -261,11 +261,6 @@ const zhHansCN = {
                 'rewrite-all': '全部改写为 user',
               },
             },
-            disableReasoningOnForcedToolChoice: {
-              label: '强制调用工具时关闭思考',
-              description: '当 `tool_choice` 强制调用工具时自动关闭思考',
-              details: '不少上游不支持在强制调用工具时同时开启思考，会直接拒收请求。\n开启后，Floway 会在转发前按对应协议自动关闭思考（支持 Anthropic Messages、OpenAI Chat Completions、OpenAI Responses 和 Gemini）。',
-            },
             emptyToolsToolChoiceNone: {
               label: '工具列表为空时禁用工具选择',
               description: '当 `tools` 为空数组时自动将 `tool_choice` 设为不使用工具',

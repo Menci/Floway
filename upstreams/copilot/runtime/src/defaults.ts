@@ -12,7 +12,6 @@ export const COPILOT_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   // Upstream default is `keep`; Claude models flip this via the per-model
   // default. See `defaultOptionsForCopilotModel` for the empirical basis.
   inlineSystem: 'keep',
-  disableReasoningOnForcedToolChoice: false,
   emptyToolsToolChoiceNone: false,
   // Copilot's `/chat/completions` backend does not accept OpenAI `type: "custom"`
   // tools, while its `/responses` backend supports them natively.
