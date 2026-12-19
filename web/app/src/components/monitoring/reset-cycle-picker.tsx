@@ -65,9 +65,9 @@ export function ResetCyclePicker(props: PickerProps) {
 
 const dateTime = (ms: number) => `${numericDate(new Date(ms), true)} ${numericTime(new Date(ms))}`;
 
-function CycleNavigator({ upstreamId, loadedAt, range, window, finish }: PickerProps & { window: NonNullable<ReturnType<typeof resetWindows>>[number] }) {
+function CycleNavigator({ upstreamId, loadedAt, range, window, finish }: PickerProps & { window: ReturnType<typeof resetWindows>[number] }) {
   const { t } = useTranslation();
-  const { identity, full } = window;
+  const { identity, rule } = window;
   // Keep an extra boundary at each page edge so even a distant URL can be
   // browsed in both directions without fetching all intervening history.
   const [cursor, setCursor] = useState(() => isResetRange(range) && range.end !== null
@@ -76,16 +76,22 @@ function CycleNavigator({ upstreamId, loadedAt, range, window, finish }: PickerP
   const [error, setError] = useState<string>();
   useEffect(() => {
     const controller = new AbortController();
-    const read = (before: number, from?: number) => readResets(upstreamId, identity, full, before, controller.signal, from);
+    const read = (before: number, from?: number) => readResets({
+      upstream_id: upstreamId, kind: rule.kind, metric: identity, full: rule.full, view: 'history',
+      before, ...(from !== undefined && { from }),
+    }, controller.signal);
     void Promise.all([read(cursor ?? loadedAt), cursor === undefined ? null : read(loadedAt, cursor)]).then(([past, recent]) => {
       if (controller.signal.aborted) return;
       if (past.error) { setError(past.error.message); return; }
       if (recent?.error) { setError(recent.error.message); return; }
       const newer = recent?.data.starts.toReversed() ?? [];
-      setPage({ starts: [...newer, ...past.data.starts], index: Math.max(0, newer.length - 1), older: past.data.starts.length === 25, newer: newer.length === 25 });
+      setPage({
+        starts: [...newer, ...past.data.starts], index: Math.max(0, newer.length - 1),
+        older: past.data.hasMore, newer: recent?.data.hasMore ?? false,
+      });
     });
     return () => controller.abort();
-  }, [cursor, loadedAt, upstreamId, identity, full]);
+  }, [cursor, loadedAt, upstreamId, identity, rule]);
   if (error) return <><Text role="alert">{error}</Text><Button onClick={() => finish()}>{t('ui.cancel')}</Button></>;
   if (!page) return <Spinner size="small" label={t('common.loading')} />;
   const { starts, index } = page;
@@ -113,7 +119,7 @@ function CycleNavigator({ upstreamId, loadedAt, range, window, finish }: PickerP
     <div className="flex justify-end gap-2">
       <Button onClick={() => finish()}>{t('ui.cancel')}</Button>
       <Button appearance="primary" disabled={start === undefined} onClick={() => {
-        if (start !== undefined) finish({ kind: 'reset-cycle', upstreamId, metric: identity, start, end });
+        if (start !== undefined) finish({ kind: 'reset-cycle', upstreamId, metric: identity, rule, start, end });
       }}>{t('monitoring.controls.cycle.apply')}</Button>
     </div>
   </>;

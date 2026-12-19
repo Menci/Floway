@@ -174,7 +174,7 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
     if (!background) setError(null);
     const { range, error: rangeError } = await resolveResetRange(singleUpstream(query.filters), query.range, requestedAt, signal);
     if (signal.aborted) return false;
-    const window = { query: sameDashboardRange(query.range, range) ? query : { ...query, range }, requestedAt };
+    const window = { query: query.range === range ? query : { ...query, range }, requestedAt };
     pageWindow.current = window;
     const failed = (error?: GlobalError) => {
       if (pageWindow.current === window) pageWindow.current = undefined;

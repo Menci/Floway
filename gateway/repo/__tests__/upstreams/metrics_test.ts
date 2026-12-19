@@ -58,12 +58,11 @@ for (const [name, create] of [
       const used = { name: 'used', labels: {} };
       const left = { name: 'remaining', labels: {} };
       const minute = 60_000;
-      for (let i = 0; i <= 54; i++) await repo.record(point(i * minute, i % 2, used));
-      const latest = await repo.resetStarts('up-1', used, 0, 54 * minute);
-      expect(latest).toEqual(Array.from({ length: 25 }, (_, i) => (52 - i * 2) * minute));
-      expect(await repo.resetStarts('up-1', used, 0, 54 * minute, 50 * minute)).toEqual([50 * minute, 52 * minute]);
+      for (let i = 0; i <= 8; i++) await repo.record(point(i * minute, i % 2, used));
+      expect(await repo.resetStarts('up-1', used, 0, 8 * minute, undefined, 1)).toEqual([6 * minute]);
+      expect(await repo.resetStarts('up-1', used, 0, 8 * minute, 2 * minute, 2)).toEqual([2 * minute, 4 * minute]);
       for (const [i, value] of [100, 20, 100, 100].entries()) await repo.record(point(i * minute, value, left));
-      expect(await repo.resetStarts('up-1', left, 100, 4 * minute)).toEqual([2 * minute]);
+      expect(await repo.resetStarts('up-1', left, 100, 4 * minute, undefined, 2)).toEqual([2 * minute]);
     });
 
     it('requires a rising balance and matching allowances at both observations', async () => {
@@ -74,7 +73,7 @@ for (const [name, create] of [
         await repo.record(point(i * 60_000, amount, balance));
         await repo.record(point(i * 60_000 + (i === 2 ? 1 : 0), limit, cap));
       }
-      expect(await repo.resetStarts('up-1', balance, cap, 360_000)).toEqual([300_000]);
+      expect(await repo.resetStarts('up-1', balance, cap, 360_000, undefined, 2)).toEqual([300_000]);
     });
   });
 }

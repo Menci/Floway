@@ -675,8 +675,11 @@ export interface UpstreamMetricsRepo {
   // `start`, which is Prometheus's range-query semantics for gauges.
   query(upstreamId: string, start: number, end: number, step: number): Promise<UpstreamMetricRecord[]>;
   latestPerSeries(upstreamId: string, before: number): Promise<UpstreamMetricRecord[]>;
-  // Up to 25 observed refills before the cutoff, newest first or ascending from an inclusive cursor.
-  resetStarts(upstreamId: string, identity: UpstreamMetricIdentity, full: 0 | 100 | UpstreamMetricIdentity, before: number, from?: number): Promise<number[]>;
+  // Observed refills before the cutoff, newest first or ascending from an inclusive cursor.
+  resetStarts(
+    upstreamId: string, identity: UpstreamMetricIdentity, full: 0 | 100 | UpstreamMetricIdentity,
+    before: number, from: number | undefined, limit: number,
+  ): Promise<number[]>;
 }
 
 export type StoredPluginServerStatus = 'active' | 'incompatible' | 'failed' | 'not-provided';

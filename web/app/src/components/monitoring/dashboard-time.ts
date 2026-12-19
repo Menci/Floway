@@ -7,7 +7,7 @@ import {
   metricsHourBucketSizes,
   metricsHourKey,
 } from '@floway-dev/gateway-contracts';
-import { normalizeUpstreamMetricIdentity, upstreamMetricIdentityKey, type UpstreamMetricIdentity } from '@floway-dev/upstream-shared';
+import { normalizeUpstreamMetricIdentity, upstreamMetricIdentityKey, type UpstreamKind, type UpstreamMetricDisplay, type UpstreamMetricIdentity } from '@floway-dev/upstream-shared';
 import { calendarDate, nextCalendarDate, parseCalendarDate, validateCalendarRange, type CalendarDateRange, numericDateTime, numericTime } from '@floway-dev/web-lib';
 
 export type DashboardPreset = 'today' | '7d' | '30d';
@@ -15,6 +15,8 @@ export interface DashboardResetRange {
   kind: 'reset-cycle';
   upstreamId: string;
   metric: UpstreamMetricIdentity;
+  // Only the picker or a fresh series lookup can supply this rule. URLs carry the metric alone.
+  rule?: { kind: UpstreamKind; full: NonNullable<UpstreamMetricDisplay['resetAt']>; registryVersion: number };
   start: number;
   end: number | null;
 }

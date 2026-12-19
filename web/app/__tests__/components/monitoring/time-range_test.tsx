@@ -8,32 +8,52 @@ import { MonitoringTimeRange } from '../../../src/components/monitoring/time-ran
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
 const now = Date.UTC(2026, 9, 10, 14, 30);
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
-const renderEditor = (initial: DashboardRange = 'today') => {
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+const renderEditor = (range: DashboardRange = 'today', initial: { resetUpstreamId?: string; resetSupported?: boolean; loadedAt?: number } = {}) => {
   vi.stubEnv('TZ', 'UTC');
   vi.spyOn(Date, 'now').mockReturnValue(now);
   vi.spyOn(document, 'hasFocus').mockReturnValue(true);
   vi.spyOn(window, 'matchMedia').mockImplementation(query => ({ matches: query === '(prefers-reduced-motion: reduce)', media: query, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {}, onchange: null, dispatchEvent: () => true } as MediaQueryList));
   const change = vi.fn<(range: DashboardRange) => void>();
   const editing = vi.fn();
-  let commitLoaded!: Dispatch<SetStateAction<DashboardRange>>;
+  let update!: Dispatch<SetStateAction<typeof initial>>;
   const router = createMemoryRouter([{
     path: '/',
     Component: () => {
-      const [range, setRange] = useState(initial);
-      commitLoaded = setRange;
+      const [scope, setScope] = useState(initial);
+      update = setScope;
       return <>
-        <MonitoringTimeRange addressOf={() => '/'} ariaLabel="Range" loadedAt={now} onChange={change} onEditingChange={editing} range={range} />
+        <MonitoringTimeRange addressOf={() => '/'} ariaLabel="Range" loadedAt={now} onChange={change} onEditingChange={editing} range={range} {...scope} />
         <button type="button">Outside</button>
       </>;
     },
   }]);
   renderInApp(<RouterProvider router={router} />);
-  return { change, editing, commit: (range: DashboardRange) => act(() => commitLoaded(range)) };
+  return { change, editing, setScope: (scope: typeof initial) => act(() => update(scope)) };
 };
 const open = () => { const custom = screen.getByRole('radio', { name: 'Custom' }); custom.focus(); fireEvent.click(custom); };
 const day = (value: number) => fireEvent.click(screen.getByRole('gridcell', { name: `October ${value}, 2026` }));
 const outside = () => screen.getByRole('button', { name: 'Outside' }).focus();
+
+test('refresh keeps the cycle preview stable and changing upstream closes only the cycle picker', async () => {
+  const fetcher = vi.fn(async () => Response.json({ kind: 'copilot', records: [] }));
+  vi.stubGlobal('fetch', fetcher);
+  const { change, editing, setScope } = renderEditor({
+    kind: 'reset-cycle', upstreamId: 'first', metric: { name: 'quota.remaining', labels: {} }, start: now - 60_000, end: null,
+  }, { resetUpstreamId: 'first' });
+  expect(fetcher).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('radio', { name: 'By Reset Cycle' }));
+  await screen.findByRole('button', { name: 'Cancel' });
+  setScope({ resetUpstreamId: 'first', loadedAt: now + 60_000 });
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  setScope({ resetUpstreamId: 'second', resetSupported: true });
+  expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+  expect(editing.mock.calls).toEqual([[true], [false]]);
+  open(); day(6);
+  setScope({});
+  day(10);
+  expect(change).toHaveBeenCalledWith({ start: '2026-10-06', end: '2026-10-10' });
+});
 
 test('only Custom opens a day range and the second date closes and applies once', async () => {
   const { change } = renderEditor();

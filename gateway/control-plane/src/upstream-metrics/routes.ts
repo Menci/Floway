@@ -26,8 +26,16 @@ export const upstreamMetricSeries = async (c: CtxWithQuery<typeof upstreamMetric
   return c.json({ kind: upstream?.kind ?? null, records });
 };
 
+const RESET_PAGE_SIZE = 24;
+
 export const upstreamMetricResets = async (c: CtxWithJson<typeof upstreamMetricResetsBody>) => {
-  const { upstream_id, metric, full, before, from } = c.req.valid('json');
-  if (!await visibleUpstream(c, upstream_id)) return c.json({ error: 'Upstream not found' }, 404);
-  return c.json({ starts: await getRepo().upstreamMetrics.resetStarts(upstream_id, metric, full, before, from) });
+  const { upstream_id, kind, metric, full, before, from, view } = c.req.valid('json');
+  const upstream = await visibleUpstream(c, upstream_id);
+  if (!upstream) return c.json({ error: 'Upstream not found' }, 404);
+  if (kind !== undefined && upstream.kind !== kind) return c.json({ starts: [], hasMore: false });
+
+  // A refresh needs only the latest reset or the two boundaries of a closed cycle.
+  const limit = view === 'cycle' ? (from === undefined ? 1 : 2) : RESET_PAGE_SIZE + 1;
+  const starts = await getRepo().upstreamMetrics.resetStarts(upstream_id, metric, full, before, from, limit);
+  return c.json({ starts: starts.slice(0, RESET_PAGE_SIZE), hasMore: starts.length > RESET_PAGE_SIZE });
 };

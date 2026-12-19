@@ -2512,7 +2512,7 @@ export class InMemoryRepo implements Repo {
       const latest = new Map(rows.map(row => [upstreamMetricIdentityKey(row), row]));
       return [...latest.values()].sort((a, b) => upstreamMetricIdentityKey(a).localeCompare(upstreamMetricIdentityKey(b)));
     },
-    resetStarts: async (upstreamId, identity, full, before, from) => {
+    resetStarts: async (upstreamId, identity, full, before, from, limit) => {
       const rows = (await this.upstreamMetrics.listAll()).filter(row => row.upstreamId === upstreamId && row.timestamp < before);
       const series = (key: string) => rows.filter(row => upstreamMetricIdentityKey(row) === key);
       const caps = typeof full === 'number' ? null : new Map(series(upstreamMetricIdentityKey(full)).map(row => [row.timestamp, row.value]));
@@ -2525,7 +2525,7 @@ export class InMemoryRepo implements Repo {
         return oldCap !== undefined && oldCap > 0 && prior.value < oldCap && sample.value > prior.value
           && sample.value > 0 && sample.value === caps?.get(sample.timestamp);
       });
-      return (from === undefined ? starts.reverse() : starts).slice(0, 25).map(row => row.timestamp);
+      return (from === undefined ? starts.reverse() : starts).slice(0, limit).map(row => row.timestamp);
     },
   };
   apiKeys: ApiKeyRepo;

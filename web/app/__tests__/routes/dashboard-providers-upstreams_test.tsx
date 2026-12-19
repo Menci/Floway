@@ -95,7 +95,6 @@ const stubGateway = (
 ) => vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost');
   if (url.pathname === '/api/upstreams') return Response.json(pageData.upstreams);
-  if (url.pathname === '/api/upstream-metrics/series') return Response.json({ kind: 'copilot', records: metrics(url).records });
   return await handler(url, init?.signal as AbortSignal | undefined, init?.body);
 }));
 
@@ -135,11 +134,17 @@ it('uses the observed boundaries of an older reset cycle for the selected upstre
   const start = Date.UTC(2026, 4, 1, 0, 15);
   const end = Date.UTC(2026, 5, 1, 0, 20);
   let interval: URLSearchParams | undefined;
+  const requests: string[] = [];
   stubGateway(async (url, _, body) => {
+    if (url.pathname === '/api/upstream-metrics/series') {
+      requests.push('series');
+      return Response.json({ kind: 'copilot', records: metrics(url).records });
+    }
     if (url.pathname === '/api/upstream-metrics/resets') {
-      const { from, full } = JSON.parse(String(body));
+      const { from, full, view } = JSON.parse(String(body));
+      requests.push(view);
       expect(full).toEqual({ name: 'quota.entitlement', labels: { quota: 'premium_interactions' } });
-      return Response.json({ starts: from === start ? [start, end] : [end, start] });
+      return Response.json({ starts: from === start ? [start, end] : [end, start], hasMore: false });
     }
     if (url.pathname === '/api/token-usage/overview') return Response.json({ ...overview(url), buckets: [] });
     if (url.pathname === '/api/upstream-metrics') {
@@ -156,6 +161,7 @@ it('uses the observed boundaries of an older reset cycle for the selected upstre
   await screen.findByRole('button', { name: 'Choose reset cycle' });
   expect(interval?.get('end')).toBe(String(end));
   expect(interval?.get('upstream_id')).toBe('first');
+  expect(requests).toEqual(['series', 'history', 'cycle']);
 });
 
 it('opens metrics and the read-only editor for a view-only row while keeping mutations unavailable', async () => {
