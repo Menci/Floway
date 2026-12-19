@@ -2,13 +2,14 @@ import { describe, test } from 'vitest';
 
 import { loadAddressableSurfaces } from '../../src/listing/addressable.ts';
 import { toPublicModel } from '../../src/models-load.ts';
-import { sortByModelId } from '../../src/upstreams/catalog.ts';
+import { createCatalogAccumulator, mergeIntoCatalog, sortByModelId } from '../../src/upstreams/catalog.ts';
 import { enumerateModelCandidates as enumerateModelCandidatesRaw } from '../../src/upstreams/resolution.ts';
 import { warmModelsForTest } from '../warm-models.ts';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { buildMockUpstreamRecord, mockModelsResponse, setupAppTest, testAdminUser } from '@floway-dev/gateway-runtime/testing';
 import { assertEquals, jsonResponse, withMockedFetch as withMockedFetchRaw } from '@floway-dev/test-utils';
 import type { UpstreamModelConfig } from '@floway-dev/upstream';
+import { stubUpstreamModel } from '@floway-dev/upstream/testing';
 
 const listCatalogModels = async (upstreamFilter: readonly string[] | null) => {
   const entries = (await loadAddressableSurfaces(testAdminUser, upstreamFilter)).callerAddressable.filter(entry => !entry.unlisted);
@@ -305,4 +306,31 @@ describe('catalog listing under modelPrefix', () => {
       },
     );
   });
+});
+
+test('mergeIntoCatalog unions reachable generation output modalities across contributing upstreams regardless of order', () => {
+  const upText = { id: 'up_text', kind: 'custom' as const, name: 'Text', hue: 200 };
+  const upImage = { id: 'up_image', kind: 'custom' as const, name: 'Image', hue: 120 };
+  const textModel = stubUpstreamModel({
+    id: 'hybrid-gen',
+    kind: 'generation',
+    endpoints: { openaiChatCompletions: {} },
+    generation: { modalities: { input: ['text'], output: ['text'] } },
+  });
+  const imageModel = stubUpstreamModel({
+    id: 'hybrid-gen',
+    kind: 'generation',
+    endpoints: { openaiImagesGenerations: {} },
+    generation: { modalities: { input: ['text', 'image'], output: ['image'] } },
+  });
+
+  const textFirst = createCatalogAccumulator();
+  mergeIntoCatalog(textFirst, upText, textModel, 'hybrid-gen');
+  mergeIntoCatalog(textFirst, upImage, imageModel, 'hybrid-gen');
+  assertEquals(textFirst.byId.get('hybrid-gen')?.generation?.modalities?.output, ['text', 'image']);
+
+  const imageFirst = createCatalogAccumulator();
+  mergeIntoCatalog(imageFirst, upImage, imageModel, 'hybrid-gen');
+  mergeIntoCatalog(imageFirst, upText, textModel, 'hybrid-gen');
+  assertEquals(imageFirst.byId.get('hybrid-gen')?.generation?.modalities?.output, ['text', 'image']);
 });

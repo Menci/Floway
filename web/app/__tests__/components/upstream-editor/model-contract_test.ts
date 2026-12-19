@@ -16,6 +16,22 @@ describe('manual model validation', () => {
       endpoints: { rerank: {} },
       rerankTarget: { protocol: 'cohere-v2' },
     }], 'custom')).toBe(true);
+    expect(modelValidationIssues({
+      upstreamModelId: 'img-bad-mixed',
+      kind: 'generation',
+      endpoints: { openaiChatCompletions: {}, openaiImagesGenerations: {} },
+      generation: { modalities: { input: ['text'], output: ['text'] } },
+    }, 'custom')).toEqual([
+      { field: 'configuration', message: 'models.editor.imageEndpointRequiresImageOutput' },
+    ]);
+    expect(modelValidationIssues({
+      upstreamModelId: 'img-bad-only',
+      kind: 'generation',
+      endpoints: { openaiImagesGenerations: {} },
+      generation: { modalities: { input: ['text'], output: ['text', 'image'] } },
+    }, 'custom')).toEqual([
+      { field: 'configuration', message: 'models.editor.imageOnlyEndpointsDisallowTextOutput' },
+    ]);
   });
 
   it('delegates provider-specific manual model constraints to the owning registration', () => {

@@ -7,7 +7,8 @@
 // (`{"object":"list","data":[...]}`) we serve at `/v1/models`.
 //
 // Pipeline: codex publishes a versioned catalog per release (see catalog.ts);
-// for each listed chat-kind addressable model, we call `synthesizeCatalogEntry`
+// for each listed text-chat-capable addressable model, we call
+// `synthesizeCatalogEntry`
 // with the segment-matched client catalog entry as `base` (then a compatible
 // bundled entry, then synthesized instructions on miss), service-tier display
 // metadata indexed across the client catalog, Floway's catalog/upstream model
@@ -27,7 +28,7 @@ import type { User } from '@floway-dev/gateway-repo';
 import { modelSupportsTextChat } from '@floway-dev/upstream-shared';
 
 // Pure transformation: client catalog + addressable entries →
-// codex-shaped catalog (drops unlisted alternates and non-chat kinds).
+// codex-shaped catalog (drops unlisted alternates and models without text chat).
 // Extracted so tests can drive the mapping logic without standing up the
 // addressable-enumeration pipeline.
 export const assembleCodexCatalog = (

@@ -161,15 +161,87 @@ export const requireRerankTarget = (model: UpstreamModel): RerankTarget => {
   return model.rerankTarget;
 };
 
+export const OUTPUT_MODALITY_ORDER = ['text', 'image'] as const satisfies readonly Modality[];
+export const INPUT_MODALITY_ORDER = ['text', 'image', 'audio'] as const satisfies readonly InputModality[];
+
+export interface OutputModalityConstraints {
+  readonly required: readonly Modality[];
+  readonly forbidden: readonly Modality[];
+}
+
+export type OutputModalityViolation =
+  | { readonly code: 'missing-image-output' }
+  | { readonly code: 'unexpected-text-output' };
+
 // Default output modalities when a generation model omits explicit
-// `generation.modalities`: models declaring only OpenAI image endpoints default
-// to image-only output; all other generation models default to text output.
+// `generation.modalities`:
+// - OpenAI image endpoints only → `['image']`
+// - Text generation + OpenAI image endpoints → `['text', 'image']`
+// - Text generation endpoints only → `['text']`
 export const defaultOutputModalitiesForEndpoints = (
   endpoints: ModelEndpoints,
-): readonly Modality[] =>
-  !hasTextGenerationEndpoint(endpoints) && hasImageEndpoint(endpoints)
-    ? ['image']
-    : ['text'];
+): readonly Modality[] => {
+  const hasText = hasTextGenerationEndpoint(endpoints);
+  const hasImage = hasImageEndpoint(endpoints);
+  if (hasText && hasImage) return ['text', 'image'];
+  if (!hasText && hasImage) return ['image'];
+  return ['text'];
+};
+
+// OpenAI image endpoints (`/images/generations`, `/images/edits`) always emit
+// images and never emit text. Any generation model declaring one must include
+// `'image'` output, and a model with only OpenAI image endpoints cannot declare
+// `'text'` output.
+export const outputModalityConstraintsForEndpoints = (
+  endpoints: ModelEndpoints,
+): OutputModalityConstraints => {
+  if (!hasImageEndpoint(endpoints)) return { required: [], forbidden: [] };
+  return {
+    required: ['image'],
+    forbidden: hasTextGenerationEndpoint(endpoints) ? [] : ['text'],
+  };
+};
+
+export const validateOutputModalitiesForEndpoints = (
+  endpoints: ModelEndpoints,
+  output: readonly Modality[],
+): OutputModalityViolation | null => {
+  const { required, forbidden } = outputModalityConstraintsForEndpoints(endpoints);
+  if (required.includes('image') && !output.includes('image')) {
+    return { code: 'missing-image-output' };
+  }
+  if (forbidden.includes('text') && output.includes('text')) {
+    return { code: 'unexpected-text-output' };
+  }
+  return null;
+};
+
+// Reconcile an explicit `generation.modalities` block after `endpoints` change,
+// adding required output modalities, stripping forbidden ones, and dropping
+// `modalities` when the normalized result collapses back to defaults.
+export const reconcileGenerationForEndpoints = (
+  generation: GenerationModelInfo | undefined,
+  endpoints: ModelEndpoints,
+): GenerationModelInfo | undefined => {
+  const modalities = generation?.modalities;
+  if (modalities === undefined) return generation;
+  const { required, forbidden } = outputModalityConstraintsForEndpoints(endpoints);
+  const defaultOutput = defaultOutputModalitiesForEndpoints(endpoints);
+  const nextOutputSet = new Set<Modality>(modalities.output);
+  for (const modality of required) nextOutputSet.add(modality);
+  for (const modality of forbidden) nextOutputSet.delete(modality);
+  const filteredOutput = OUTPUT_MODALITY_ORDER.filter(modality => nextOutputSet.has(modality));
+  const nextOutput = filteredOutput.length > 0 ? filteredOutput : defaultOutput;
+  const nextInput = INPUT_MODALITY_ORDER.filter(modality => modalities.input.includes(modality));
+  const matchesDefault = nextInput.length === 1
+    && nextInput[0] === 'text'
+    && nextOutput.length === defaultOutput.length
+    && nextOutput.every((modality, index) => modality === defaultOutput[index]);
+  const next: GenerationModelInfo = { ...generation };
+  if (matchesDefault) delete next.modalities;
+  else next.modalities = { input: nextInput, output: nextOutput };
+  return next.modalities || next.image_detail_original !== undefined || next.reasoning ? next : undefined;
+};
 
 export const effectiveOutputModalities = (
   model: Pick<ModelMetadata, 'kind' | 'endpoints' | 'generation'>,

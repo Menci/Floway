@@ -1,7 +1,7 @@
 import { test } from 'vitest';
 
-import { generationFromOllamaRaw } from '../src/chat-from-raw.ts';
 import type { OllamaRawModel } from '../src/fetch-models.ts';
+import { generationFromOllamaRaw } from '../src/generation-from-raw.ts';
 import { assertEquals } from '@floway-dev/test-utils';
 
 const rawModel = (id: string, capabilities: string[]): OllamaRawModel => ({

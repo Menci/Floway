@@ -757,6 +757,8 @@ const zhHansCN = {
         options: '模型选项',
         invalidEffort: '思考强度至少需要一个支持值，且默认值必须包含在支持列表中。',
         invalidBudget: '最大思考 Token 预算不能小于最小值。',
+        imageEndpointRequiresImageOutput: '包含 OpenAI Images 端点的模型必须勾选图像输出模态。',
+        imageOnlyEndpointsDisallowTextOutput: '仅包含 OpenAI Images 端点的模型不能勾选文本输出模态。',
         upstreamIdRequired: '请输入上游模型 ID。',
         endpointsRequired: '请至少选择一个支持的 API。',
         rerankTargetRequired: '请为此 API 选择 Rerank 目标。',

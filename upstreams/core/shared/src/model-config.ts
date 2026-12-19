@@ -1,11 +1,12 @@
 import { kindForEndpoints, MODEL_KINDS, type ModelEndpointKey, type ModelEndpoints, type ModelKind } from './endpoints.ts';
-import type {
-  DecisionTarget,
-  GenerationModelInfo,
-  Modality,
-  ModelLimits,
-  OpaqueBlobCompatibilityScope,
-  RerankTarget,
+import {
+  validateOutputModalitiesForEndpoints,
+  type DecisionTarget,
+  type GenerationModelInfo,
+  type Modality,
+  type ModelLimits,
+  type OpaqueBlobCompatibilityScope,
+  type RerankTarget,
 } from './model.ts';
 import { type UpstreamOptionOverrides, validateOptionOverridesRecord } from './options.ts';
 import { validateUpstreamPath } from './url.ts';
@@ -326,6 +327,15 @@ const modelField = (value: unknown, label: string): UpstreamModelConfig => {
   const decisionTarget = decisionTargetField(value.decisionTarget, `${label}.decisionTarget`);
   if (generation !== undefined && kind !== 'generation') {
     throw new Error(`Malformed ${label}: generation field is only allowed when kind === 'generation'`);
+  }
+  if (effectiveKind === 'generation' && generation?.modalities !== undefined) {
+    const violation = validateOutputModalitiesForEndpoints(endpoints, generation.modalities.output);
+    if (violation?.code === 'missing-image-output') {
+      throw new Error(`Malformed ${label}.generation.modalities.output: OpenAI image endpoints require 'image' output modality`);
+    }
+    if (violation?.code === 'unexpected-text-output') {
+      throw new Error(`Malformed ${label}.generation.modalities.output: OpenAI image-only endpoints cannot declare 'text' output modality`);
+    }
   }
   if (effectiveKind === 'rerank' && rerankTarget === undefined) {
     throw new Error(`Malformed ${label}: rerankTarget is required when endpoints select rerank`);

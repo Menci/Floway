@@ -19,7 +19,7 @@
 // decide. OpenAI keeps the model field open while listing these canonical ids:
 // https://github.com/openai/openai-openapi/blob/db3e53198a66732cfe161339ea63bf36fc0137ad/openapi.yaml#L36236-L36277
 // Anything not matching returns null so the caller falls back to the upstream's
-// configured endpoints (the chat case).
+// configured endpoints (the generation case).
 
 import type { ModelEndpoints } from '@floway-dev/upstream-shared';
 

@@ -192,4 +192,49 @@ describe('upstream model workspace field-array transitions', () => {
     fireEvent.click(screen.getByRole('switch', { name: models('imageInput') }));
     expect(screen.getByRole<HTMLInputElement>('switch', { name: detailLabel }).checked).toBe(false);
   });
+
+  it('forces and locks image output when OpenAI image endpoints are selected, and disables text output for image-only endpoints', () => {
+    const source: UpstreamRecord = {
+      ...record,
+      manual_models: [model('model-a', { modalities: { input: ['text', 'image'], output: ['text'] } })],
+    };
+    renderInApp(<Harness source={source} />);
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('models.editor.editNamed', { name: 'model-a' }) }));
+
+    const textOutput = () => screen.getByRole<HTMLInputElement>('switch', { name: models('textOutput') });
+    const imageOutput = () => screen.getByRole<HTMLInputElement>('switch', { name: models('imageOutput') });
+
+    expect(textOutput().checked).toBe(true);
+    expect(imageOutput().checked).toBe(false);
+    expect(imageOutput().disabled).toBe(false);
+
+    // Selecting OpenAI Images Generations alongside Responses forces image output on and locks it.
+    fireEvent.click(screen.getByRole('checkbox', { name: 'OpenAI Images Generations' }));
+    expect(imageOutput().checked).toBe(true);
+    expect(imageOutput().disabled).toBe(true);
+    expect(textOutput().checked).toBe(true);
+    expect(textOutput().disabled).toBe(false);
+
+    // Removing the last text generation endpoint clears and disables text output.
+    fireEvent.click(screen.getByRole('checkbox', { name: 'OpenAI Responses' }));
+    expect(imageOutput().checked).toBe(true);
+    expect(imageOutput().disabled).toBe(true);
+    expect(textOutput().checked).toBe(false);
+    expect(textOutput().disabled).toBe(true);
+
+    // Adding Gemini GenerateContent re-enables text output (staying unchecked for image-only) while image stays locked.
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Gemini GenerateContent' }));
+    expect(imageOutput().checked).toBe(true);
+    expect(imageOutput().disabled).toBe(true);
+    expect(textOutput().checked).toBe(false);
+    expect(textOutput().disabled).toBe(false);
+
+    // Removing OpenAI Images Generations unlocks image output (disabled only because it is now the sole checked output).
+    fireEvent.click(screen.getByRole('checkbox', { name: 'OpenAI Images Generations' }));
+    expect(imageOutput().checked).toBe(true);
+    expect(imageOutput().disabled).toBe(true);
+    fireEvent.click(textOutput());
+    expect(textOutput().checked).toBe(true);
+    expect(imageOutput().disabled).toBe(false);
+  });
 });

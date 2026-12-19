@@ -18,6 +18,8 @@ import {
   defaultOutputModalitiesForEndpoints,
   hasImageEndpoint,
   modelSupportsImageOutput,
+  outputModalityConstraintsForEndpoints,
+  reconcileGenerationForEndpoints,
   type GenerationModelInfo,
   type UpstreamModelConfig,
 } from '@floway-dev/upstream-shared';
@@ -227,7 +229,10 @@ export function ModelDetail({
               onChange={(_, data) => {
                 const endpoints = { ...row.config.endpoints };
                 if (data.checked) endpoints[key] = {}; else delete endpoints[key];
-                patch({ endpoints });
+                patch({
+                  endpoints,
+                  generation: reconcileGenerationForEndpoints(row.config.generation, endpoints),
+                });
               }}
             />)}
           </div>
@@ -259,6 +264,7 @@ export function ModelDetail({
           />
           {row.config.kind === 'generation' && <>
             <ModelModalitiesFields
+              constraints={outputModalityConstraintsForEndpoints(row.config.endpoints)}
               defaultOutput={defaultOutputModalitiesForEndpoints(row.config.endpoints)}
               generation={row.config.generation}
               readOnly={fieldsReadOnly}

@@ -763,6 +763,8 @@ const en = {
         options: 'Model options',
         invalidEffort: 'Reasoning effort must include at least one supported level, and its default must be one of those levels.',
         invalidBudget: 'Maximum reasoning budget must be greater than or equal to the minimum.',
+        imageEndpointRequiresImageOutput: 'Models with OpenAI Images endpoints must include image output modality.',
+        imageOnlyEndpointsDisallowTextOutput: 'Models with only OpenAI Images endpoints cannot include text output modality.',
         upstreamIdRequired: 'Enter an upstream model ID.',
         endpointsRequired: 'Select at least one supported endpoint.',
         rerankTargetRequired: 'Select a Rerank target for this endpoint.',

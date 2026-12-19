@@ -1,7 +1,10 @@
 import type { AliasSelection, AliasTarget } from '@floway-dev/gateway-contracts';
 import type { ModelMetadata, UpstreamKind, UpstreamModel } from '@floway-dev/upstream';
 import {
+  defaultOutputModalitiesForEndpoints,
   kindForEndpoints,
+  OUTPUT_MODALITY_ORDER,
+  type Modality,
   type ModelEndpointKey,
   type OpaqueBlobCompatibilityScope,
 } from '@floway-dev/upstream-shared';
@@ -46,6 +49,8 @@ export interface ModelContribution {
 interface MergeTrackState {
   hasGeneration: boolean;
   allGenerationImageDetailOriginal: boolean;
+  hasDeclaredModalities: boolean;
+  readonly outputModalities: Set<Modality>;
   readonly firstScope: OpaqueBlobCompatibilityScope;
   scopeConsistent: boolean;
 }
@@ -83,12 +88,12 @@ export const createCatalogAccumulator = (): CatalogAccumulator => ({
 });
 
 // When multiple upstreams (or multiple kinds on one upstream) expose the same
-// surfaced model id, the first wins for metadata and later ones union-merge
-// their endpoint capability map. `generation.image_detail_original` is the
-// safety exception: it is true only when every generation contribution
-// explicitly accepts it. `kind` is recomputed from the union so a generation id
-// that later acquires an embedding-capable contribution gets correctly
-// reclassified.
+// surfaced model id, the first wins for metadata while later ones union-merge
+// their endpoint capability map and reachable generation output modalities.
+// `generation.image_detail_original` is the safety exception: it is true only
+// when every generation contribution explicitly accepts it. `kind` is
+// recomputed from the union so a generation id that later acquires an
+// embedding-capable contribution gets correctly reclassified.
 export const mergeIntoCatalog = (
   acc: CatalogAccumulator,
   upstream: CatalogUpstreamMeta,
@@ -103,6 +108,12 @@ export const mergeIntoCatalog = (
     acc.stateById.set(publicId, {
       hasGeneration: isGeneration,
       allGenerationImageDetailOriginal: isGeneration ? surfacedModel.generation?.image_detail_original === true : true,
+      hasDeclaredModalities: isGeneration && surfacedModel.generation?.modalities !== undefined,
+      outputModalities: new Set(
+        isGeneration
+          ? surfacedModel.generation?.modalities?.output ?? defaultOutputModalitiesForEndpoints(surfacedModel.endpoints)
+          : [],
+      ),
       firstScope: surfacedModel.opaqueBlobCompatibilityScope,
       scopeConsistent: true,
     });
@@ -132,6 +143,23 @@ export const mergeIntoCatalog = (
     } else if (state.allGenerationImageDetailOriginal && !incomingOriginal) {
       state.allGenerationImageDetailOriginal = false;
       existing.generation = { ...existing.generation, image_detail_original: false };
+    }
+
+    const incomingOutput = surfacedModel.generation?.modalities?.output
+      ?? defaultOutputModalitiesForEndpoints(surfacedModel.endpoints);
+    for (const modality of incomingOutput) state.outputModalities.add(modality);
+    if (surfacedModel.generation?.modalities !== undefined) {
+      state.hasDeclaredModalities = true;
+    }
+    const mergedOutput = OUTPUT_MODALITY_ORDER.filter(modality => state.outputModalities.has(modality));
+    const defaultOutput = defaultOutputModalitiesForEndpoints(targetEndpoints);
+    const matchesDefaultOutput = mergedOutput.length === defaultOutput.length
+      && mergedOutput.every((modality, index) => modality === defaultOutput[index]);
+    if (state.hasDeclaredModalities || !matchesDefaultOutput) {
+      const input = existing.generation?.modalities?.input
+        ?? surfacedModel.generation?.modalities?.input
+        ?? ['text'];
+      existing.generation = { ...existing.generation, modalities: { input, output: mergedOutput } };
     }
   }
 

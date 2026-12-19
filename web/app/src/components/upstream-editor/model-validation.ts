@@ -3,6 +3,7 @@ import { pricingEntryDraftsFor, pricingIsValid } from './pricing-model';
 import {
   kindForEndpoints,
   modelsField,
+  validateOutputModalitiesForEndpoints,
   type UpstreamKind,
   type UpstreamModelConfig,
   validateUpstreamPath,
@@ -40,6 +41,14 @@ export const modelValidationIssues = (model: UpstreamModelConfig, upstreamKind: 
     issues.push({ field: 'decisionTarget', message: 'models.editor.decisionPathInvalid' });
   }
 
+  if (effectiveKind === 'generation' && model.generation?.modalities !== undefined) {
+    const violation = validateOutputModalitiesForEndpoints(model.endpoints, model.generation.modalities.output);
+    if (violation?.code === 'missing-image-output') {
+      issues.push({ field: 'configuration', message: 'models.editor.imageEndpointRequiresImageOutput' });
+    } else if (violation?.code === 'unexpected-text-output') {
+      issues.push({ field: 'configuration', message: 'models.editor.imageOnlyEndpointsDisallowTextOutput' });
+    }
+  }
   const effort = model.generation?.reasoning?.effort;
   if (effort && (effort.supported.length === 0 || !effort.default || !effort.supported.includes(effort.default))) {
     issues.push({ field: 'reasoning', message: 'models.editor.invalidEffort' });

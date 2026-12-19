@@ -1,7 +1,7 @@
-import { generationFromCopilotRaw } from './chat-from-raw.ts';
 import { assertCopilotUpstreamRecord } from './config.ts';
 import { COPILOT_DEFAULT_OPTIONS, defaultOptionsForCopilotModel } from './defaults.ts';
 import { fetchCopilotModels } from './fetch-models.ts';
+import { generationFromCopilotRaw } from './generation-from-raw.ts';
 import { emptyKnownModels, mergeKnownModels, projectKnownModels } from './known-models.ts';
 import { mergeCopilotVariants } from './merge-variants.ts';
 import { type ModelSelectionHints, resolveCopilotRawModel } from './model-selection.ts';
@@ -20,8 +20,10 @@ import {
 import {
   hasImageEndpoint,
   hasTextGenerationEndpoint,
-  type DecisionTarget,
   kindForEndpoints,
+  reconcileGenerationForEndpoints,
+  validateOutputModalitiesForEndpoints,
+  type DecisionTarget,
   type ModelEndpointKey,
   type ModelEndpoints,
 } from '@floway-dev/upstream-shared';
@@ -184,6 +186,24 @@ export const rawModelFor = (
   return resolveCopilotRawModel({ object: 'list', data: rawModels }, model.upstreamModelId, hints) ?? rawModels[0];
 };
 
+const generationForCopilotModel = (
+  kind: UpstreamModel['kind'],
+  endpoints: ModelEndpoints,
+  projected: UpstreamModel['generation'],
+): UpstreamModel['generation'] => {
+  if (kind !== 'generation') return undefined;
+  if (!hasTextGenerationEndpoint(endpoints) && hasImageEndpoint(endpoints)) {
+    return { ...projected, modalities: { input: ['text', 'image'] as const, output: ['image'] as const } };
+  }
+  if (
+    projected?.modalities !== undefined
+    && validateOutputModalitiesForEndpoints(endpoints, projected.modalities.output) !== null
+  ) {
+    return reconcileGenerationForEndpoints(projected, endpoints);
+  }
+  return projected;
+};
+
 const finalizeCopilotModels = (
   rawModels: CopilotRawModel[],
   upstreamOverrides: UpstreamOptionOverrides,
@@ -202,12 +222,7 @@ const finalizeCopilotModels = (
     const kind = kindForEndpoints(endpoints);
     const pricing = pricingForCopilotPublicModelId(mergedModel.id);
     const projected = copilotRawToUpstreamModel(mergedModel);
-    const imageOnly = !hasTextGenerationEndpoint(endpoints) && hasImageEndpoint(endpoints);
-    const generation = kind === 'generation'
-      ? imageOnly
-        ? { ...projected.generation, modalities: { input: ['text', 'image'] as const, output: ['image'] as const } }
-        : projected.generation
-      : undefined;
+    const generation = generationForCopilotModel(kind, endpoints, projected.generation);
     const draft: Omit<UpstreamModel, 'options'> = {
       ...projected,
       upstreamModelId: mergedModel.id,

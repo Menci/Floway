@@ -13,6 +13,7 @@ import {
   MODEL_KINDS,
   MODEL_PREFIX_MAX_LENGTH,
   MODEL_PREFIX_REGEX,
+  validateOutputModalitiesForEndpoints,
 } from '@floway-dev/upstream-shared';
 
 // Reuse the runtime parseOptionOverridesWire so unknown-id and type errors
@@ -164,6 +165,14 @@ export const upstreamModelSchema = z.object({
 }).refine(
   m => m.generation === undefined || m.kind === undefined || m.kind === 'generation',
   { message: "generation metadata only allowed when kind === 'generation'", path: ['generation'] },
+).refine(
+  m => m.generation?.modalities === undefined
+    || validateOutputModalitiesForEndpoints(m.endpoints, m.generation.modalities.output)?.code !== 'missing-image-output',
+  { message: "OpenAI image endpoints require 'image' output modality", path: ['generation', 'modalities', 'output'] },
+).refine(
+  m => m.generation?.modalities === undefined
+    || validateOutputModalitiesForEndpoints(m.endpoints, m.generation.modalities.output)?.code !== 'unexpected-text-output',
+  { message: "OpenAI image-only endpoints cannot declare 'text' output modality", path: ['generation', 'modalities', 'output'] },
 ).refine(
   m => kindForEndpoints(m.endpoints) !== 'rerank' || m.rerankTarget !== undefined,
   { message: 'rerankTarget is required when endpoints select rerank', path: ['rerankTarget'] },

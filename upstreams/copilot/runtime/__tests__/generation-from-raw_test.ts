@@ -1,6 +1,6 @@
 import { test } from 'vitest';
 
-import { generationFromCopilotRaw } from '../src/chat-from-raw.ts';
+import { generationFromCopilotRaw } from '../src/generation-from-raw.ts';
 import type { CopilotRawModel } from '../src/types.ts';
 import { assertEquals } from '@floway-dev/test-utils';
 

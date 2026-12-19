@@ -10,7 +10,15 @@ import {
   type UpstreamOptionValues,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
-import { hasImageEndpoint, hasTextGenerationEndpoint, kindForEndpoints, type ModelEndpoints } from '@floway-dev/upstream-shared';
+import {
+  hasImageEndpoint,
+  hasTextGenerationEndpoint,
+  IMAGE_ENDPOINT_KEYS,
+  kindForEndpoints,
+  reconcileGenerationForEndpoints,
+  validateOutputModalitiesForEndpoints,
+  type ModelEndpoints,
+} from '@floway-dev/upstream-shared';
 
 const customRawToUpstreamModel = (
   model: CustomRawModel,
@@ -39,13 +47,20 @@ const customRawToUpstreamModel = (
   return partial;
 };
 
+const withoutImageEndpoints = (endpoints: ModelEndpoints): ModelEndpoints => {
+  const next: ModelEndpoints = { ...endpoints };
+  for (const key of IMAGE_ENDPOINT_KEYS) delete next[key];
+  return next;
+};
+
 // A published embedding/transcription kind maps directly to its endpoint;
 // generation takes the upstream default (falling back to OpenAI image
 // endpoints when Floway published an image-only generation model and the
-// upstream has neither OpenAI image nor Gemini GenerateContent configured).
-// Rerank and decision rows are removed before this helper because a kind alone
-// cannot select their target wire. Unknown kinds use the id heuristic, then
-// fall back to the configured endpoints.
+// upstream has neither OpenAI image nor Gemini GenerateContent configured, and
+// stripping OpenAI image endpoints when Floway explicitly published a text-only
+// model against a mixed default). Rerank and decision rows are removed before
+// this helper because a kind alone cannot select their target wire. Unknown
+// kinds use the id heuristic, then fall back to the configured endpoints.
 const autoModelEndpoints = (model: CustomRawModel, configured: ModelEndpoints): ModelEndpoints => {
   if (model.kind === 'embedding') return { openaiEmbeddings: {} };
   if (model.kind === 'transcription') return { openaiAudioTranscriptions: {} };
@@ -56,9 +71,30 @@ const autoModelEndpoints = (model: CustomRawModel, configured: ModelEndpoints): 
         ? configured
         : { openaiImagesGenerations: {}, openaiImagesEdits: {} };
     }
+    if (output && !output.includes('image') && hasImageEndpoint(configured) && hasTextGenerationEndpoint(configured)) {
+      return withoutImageEndpoints(configured);
+    }
     return configured;
   }
   return inferEndpointsFromModelId(model.id) ?? configured;
+};
+
+const autoModelGeneration = (
+  kind: UpstreamModel['kind'],
+  rawModel: CustomRawModel,
+  endpoints: ModelEndpoints,
+): UpstreamModel['generation'] => {
+  if (kind !== 'generation') return undefined;
+  if (rawModel.generation !== undefined) {
+    return rawModel.generation.modalities !== undefined
+      && validateOutputModalitiesForEndpoints(endpoints, rawModel.generation.modalities.output) !== null
+      ? reconcileGenerationForEndpoints(rawModel.generation, endpoints)
+      : rawModel.generation;
+  }
+  if (!hasTextGenerationEndpoint(endpoints) && hasImageEndpoint(endpoints)) {
+    return { modalities: { input: ['text', 'image'] as const, output: ['image'] as const } };
+  }
+  return undefined;
 };
 
 const finalizeCustomModels = (
@@ -75,12 +111,7 @@ const finalizeCustomModels = (
     if (rawModel.kind === 'rerank' || rawModel.kind === 'decision') continue;
     const endpoints = autoModelEndpoints(rawModel, configuredEndpoints);
     const kind = kindForEndpoints(endpoints);
-    const generation = kind === 'generation'
-      ? rawModel.generation
-        ?? (!hasTextGenerationEndpoint(endpoints) && hasImageEndpoint(endpoints)
-          ? { modalities: { input: ['text', 'image'] as const, output: ['image'] as const } }
-          : undefined)
-      : undefined;
+    const generation = autoModelGeneration(kind, rawModel, endpoints);
     models.push({
       ...customRawToUpstreamModel(rawModel),
       kind,

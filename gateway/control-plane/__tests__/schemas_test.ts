@@ -37,6 +37,29 @@ describe('upstreamModelSchema generation', () => {
     expect(validateCreateUpstreamBody(testUpstreamRegistry, body).ok).toBe(true);
   });
 
+  test('enforces output modality constraints for OpenAI image endpoints', () => {
+    const missingImage = structuredClone(baseLocalManual);
+    Object.assign(missingImage.manual_models[0], {
+      endpoints: { openaiChatCompletions: {}, openaiImagesGenerations: {} },
+      generation: { modalities: { input: ['text'], output: ['text'] } },
+    });
+    expect(validateCreateUpstreamBody(testUpstreamRegistry, missingImage).ok).toBe(false);
+
+    const imageOnlyWithText = structuredClone(baseLocalManual);
+    Object.assign(imageOnlyWithText.manual_models[0], {
+      endpoints: { openaiImagesGenerations: {} },
+      generation: { modalities: { input: ['text'], output: ['text', 'image'] } },
+    });
+    expect(validateCreateUpstreamBody(testUpstreamRegistry, imageOnlyWithText).ok).toBe(false);
+
+    const validImageOnly = structuredClone(baseLocalManual);
+    Object.assign(validImageOnly.manual_models[0], {
+      endpoints: { openaiImagesGenerations: {} },
+      generation: { modalities: { input: ['text', 'image'], output: ['image'] } },
+    });
+    expect(validateCreateUpstreamBody(testUpstreamRegistry, validImageOnly).ok).toBe(true);
+  });
+
   test.each([[['audio'], true], [[], false]] as const)('validates %j inputs identically for manual models and alias announcements', (input, expected) => {
     const generation = { modalities: { input, output: ['text'] } };
     const body = structuredClone(baseLocalManual);
