@@ -6,7 +6,6 @@ import { calendarDate, parseCalendarDate, numericDate } from '@floway-dev/web-li
 import { ChoiceGroup } from '@floway-dev/web-ui';
 import { CalendarRange, type CalendarRangeSelection } from '@floway-dev/web-ui/calendar-range';
 import { Popover, PopoverSurface } from '@floway-dev/web-winui';
-import './time-range.css';
 
 export function MonitoringTimeRange({ addressOf, ariaLabel, loadedAt, onChange, onEditingChange, range }: {
   addressOf: ((range: DashboardRange) => string) | null;

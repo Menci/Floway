@@ -29,8 +29,38 @@ const stylesheetModules = import.meta.glob<Record<string, unknown>>(
   { eager: true },
 );
 
+const plainCssFiles = import.meta.glob<string>(
+  [
+    '../src/**/*.css',
+    '../../winui/src/**/*.css',
+    '../../ui/src/**/*.css',
+    '../../charts/src/**/*.css',
+    '../../ui-text-editor/src/**/*.css',
+    '../../../upstreams/*/web/src/**/*.css',
+    '!../src/global.css',
+  ],
+  { query: '?raw', import: 'default', eager: true },
+);
+
 const layers = [criticalCss, winuiCss];
-const webAppDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const testDir = dirname(fileURLToPath(import.meta.url));
+const webAppDir = resolve(testDir, '..');
+
+// Stylesheets loaded strictly behind a dynamic `import()` so Vite keeps them
+// mounted permanently once fetched, outside React Router's `<Links />` route
+// unmount cycle.
+const dynamicLazyCssFiles = new Set([
+  resolve(webAppDir, '../ui-text-editor/src/overlay.css'),
+]);
+
+const resolveRootCssImport = (specifier: string): string => {
+  if (specifier.startsWith('./') || specifier.startsWith('../')) {
+    return resolve(webAppDir, 'src', specifier);
+  }
+  const webUiMatch = /^@floway-dev\/web-ui\/(.+\.css)$/u.exec(specifier);
+  if (webUiMatch) return resolve(webAppDir, '../ui/src', webUiMatch[1]!);
+  throw new Error(`Unrecognized root.tsx CSS import specifier: ${specifier}`);
+};
 
 describe('the stylesheet layers', () => {
   it('carry every rule the source tree declares', () => {
@@ -89,19 +119,37 @@ describe('the stylesheet layers', () => {
     expect(() => assertMonospaceCss('global.css', result.css)).not.toThrow();
   });
 
-  it('keeps co-located feature CSS stylesheets compliant with legacy and monospace invariants', async () => {
-    const featureCssFiles = [
-      resolve(webAppDir, 'src/components/access-control/scope-expression.css'),
-      resolve(webAppDir, 'src/components/monitoring/time-range.css'),
-      resolve(webAppDir, 'src/components/groups/group-avatar.css'),
-      resolve(webAppDir, '../ui/src/calendar-range.css'),
-      resolve(webAppDir, '../ui-text-editor/src/overlay.css'),
-    ];
-    for (const filePath of featureCssFiles) {
-      const raw = readFileSync(filePath, 'utf8');
+  it('registers every non-lazy plain CSS file in root.tsx after winui.css and keeps all plain CSS compliant', async () => {
+    const discovered = Object.entries(plainCssFiles).map(([relPath, raw]) => ({
+      filePath: resolve(testDir, relPath),
+      raw,
+    }));
+    expect(discovered.length).toBeGreaterThan(0);
+
+    const rootSource = readFileSync(resolve(webAppDir, 'src/root.tsx'), 'utf8');
+    const rootCssImports = [...rootSource.matchAll(/^import\s+['"]([^'"]+\.css)['"];$/gmu)].map(match => match[1]!);
+    const globalIndex = rootCssImports.indexOf('./global.css');
+    const winuiIndex = rootCssImports.indexOf('virtual:floway-winui.css');
+    expect(globalIndex).toBeGreaterThanOrEqual(0);
+    expect(winuiIndex).toBeGreaterThan(globalIndex);
+
+    const rootFeatureCssFiles = new Set(
+      rootCssImports
+        .slice(winuiIndex + 1)
+        .map(resolveRootCssImport),
+    );
+
+    for (const { filePath, raw } of discovered) {
       const processed = await postcss(postCssConfig.plugins).process(raw, { from: filePath });
       await assertLegacyCss(filePath, processed.css);
       assertMonospaceCss(filePath, processed.css);
+
+      const inRoot = rootFeatureCssFiles.has(filePath);
+      const isDynamicLazy = dynamicLazyCssFiles.has(filePath);
+      expect(
+        inRoot !== isDynamicLazy,
+        `${filePath} must be imported from web/app/src/root.tsx after virtual:floway-winui.css (or declared as dynamic-lazy)`,
+      ).toBe(true);
     }
   });
 

@@ -1,7 +1,6 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 
 import { CalendarNavigationIcon } from './calendar-navigation-icon';
-import './calendar-range.css';
 import { useTranslation } from './translation';
 import { useLocale } from '@floway-dev/web-i18n';
 import { calendarDate, parseCalendarDate, formatDate, numericDate, prefersReducedMotion } from '@floway-dev/web-lib';

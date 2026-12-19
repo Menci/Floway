@@ -165,6 +165,7 @@ const browserSafeGraph = (): Plugin => ({
 const browserBundleAssertions = (): Plugin => ({
   name: 'floway-browser-bundle-assertions',
   apply: 'build',
+  enforce: 'post',
   applyToEnvironment: environment => environment.name === 'client',
   generateBundle(_, bundle) {
     const chunks = Object.values(bundle).filter(output => output.type === 'chunk');
@@ -253,6 +254,56 @@ const browserBundleAssertions = (): Plugin => ({
         }).join('; ');
         throw new Error(`${label} reached the application shell or login route: ${details}`);
       }
+    }
+
+    // React Router's `<Links />` synchronously unmounts route-scoped `<link
+    // rel="stylesheet">` elements as soon as navigation commits, while
+    // `usePageFrames` keeps the outgoing route mounted for its 150ms leave
+    // animation. Dynamic `<Links />` entries also append after Griffel's runtime
+    // `<style>` buckets, breaking the static-before-Griffel cascade order. Only
+    // `root.tsx` may emit static route CSS (one unified root sheet); heavy
+    // on-demand features (`monaco`, `overlayscrollbars`, `ui-text-editor`) keep
+    // their stylesheets behind dynamic `import()` so Vite leaves them mounted.
+    const collectStaticCss = (entryChunk: (typeof chunks)[number]): Map<string, string[]> => {
+      const seen = new Set<string>();
+      const cssPaths = new Map<string, string[]>();
+      const walk = (chunk: (typeof chunks)[number], path: string[]): void => {
+        if (seen.has(chunk.fileName)) return;
+        seen.add(chunk.fileName);
+        const nextPath = [...path, chunk.fileName];
+        for (const cssFile of chunk.viteMetadata?.importedCss ?? []) {
+          if (!cssPaths.has(cssFile)) cssPaths.set(cssFile, nextPath);
+        }
+        for (const imported of chunk.imports) {
+          const importedChunk = chunksByFile.get(imported);
+          if (importedChunk) walk(importedChunk, nextPath);
+        }
+      };
+      walk(entryChunk, []);
+      return cssPaths;
+    };
+
+    const rootChunks = chunks.filter(chunk => moduleIds(chunk).some(id => id.endsWith('/src/root.tsx')));
+    if (rootChunks.length === 0) throw new Error('The client build emitted no root route chunk');
+    const rootCss = new Set(rootChunks.flatMap(chunk => [...collectStaticCss(chunk).keys()]));
+    if (rootCss.size !== 1) {
+      throw new Error(`Expected root.tsx to emit exactly 1 unified stylesheet; found ${rootCss.size}: ${[...rootCss].join(', ')}`);
+    }
+
+    const nonRootRouteChunks = chunks.filter(chunk =>
+      moduleIds(chunk).some(id => /\/src\/routes\/[^/]+\.tsx$/u.test(id)));
+    if (nonRootRouteChunks.length === 0) throw new Error('The client build emitted no child route chunks');
+    const routeCssViolations: string[] = [];
+    for (const routeChunk of nonRootRouteChunks) {
+      for (const [cssFile, path] of collectStaticCss(routeChunk)) {
+        routeCssViolations.push(`${cssFile} via ${path.join(' -> ')}`);
+      }
+    }
+    if (routeCssViolations.length > 0) {
+      throw new Error(
+        `Non-root routes statically import CSS, which React Router <Links /> unmounts during leave transitions: ${routeCssViolations.join('; ')}. `
+        + 'Import application stylesheets from src/root.tsx, or place heavy feature CSS behind a dynamic import().',
+      );
     }
   },
 });

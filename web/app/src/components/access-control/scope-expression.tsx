@@ -12,7 +12,6 @@ import type { AccessScope } from '@floway-dev/gateway-access-control';
 import { FieldClearIcon, InlineCombobox, TooltipIconButton } from '@floway-dev/web-ui';
 import { highlight, prismTokenStyles } from '@floway-dev/web-ui/prism';
 import { Option, Tooltip, makeStyles, mergeClasses } from '@floway-dev/web-winui';
-import './scope-expression.css';
 
 type Part = 'kind' | 'instance' | 'model';
 
