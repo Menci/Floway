@@ -8,7 +8,7 @@ import type { UpstreamModel, UpstreamModelConfig } from '@floway-dev/upstream';
 import { stubUpstreamModel } from '@floway-dev/upstream/testing';
 
 const manualModelConfigs: UpstreamModelConfig[] = [
-  { upstreamModelId: 'gpt-5', kind: 'chat', endpoints: { openaiChatCompletions: {} } },
+  { upstreamModelId: 'gpt-5', kind: 'generation', endpoints: { openaiChatCompletions: {} } },
 ];
 
 const toStubModels = (configs: readonly UpstreamModelConfig[]): UpstreamModel[] =>
@@ -277,8 +277,8 @@ test('upstream options apply key, view, and all view predicates', async () => {
 test('upstream model counts deduplicate prefix forms on upstreams and key-view upstream options', async () => {
   const { repo, apiKey, adminSession } = await setupAppTest({ upstream: null });
   const manualModels: UpstreamModelConfig[] = [
-    { upstreamModelId: 'gpt-5', kind: 'chat', endpoints: { openaiChatCompletions: {} } },
-    { upstreamModelId: 'gpt-4.1', kind: 'chat', endpoints: { openaiChatCompletions: {} } },
+    { upstreamModelId: 'gpt-5', kind: 'generation', endpoints: { openaiChatCompletions: {} } },
+    { upstreamModelId: 'gpt-4.1', kind: 'generation', endpoints: { openaiChatCompletions: {} } },
   ];
   const upstream = buildMockUpstreamRecord({
     id: 'up_prefixed',

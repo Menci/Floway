@@ -47,7 +47,7 @@ const buildCustomUpstream = (ingressHeadersRules: CustomIngressHeaderRule[]): Up
   },
 });
 
-const CHAT_MODEL: UpstreamModelConfig[] = [{ upstreamModelId: 'chat', kind: 'chat', endpoints: { openaiChatCompletions: {} } }];
+const CHAT_MODEL: UpstreamModelConfig[] = [{ upstreamModelId: 'chat', kind: 'generation', endpoints: { openaiChatCompletions: {} } }];
 
 const RULES: Record<string, CustomIngressHeaderRule[]> = {
   passthrough: [{ key: HEADER, value: null }],
@@ -148,7 +148,7 @@ describe('custom ingress header rules', () => {
     const allEndpointModels: UpstreamModelConfig[] = [
       {
         upstreamModelId: 'chat',
-        kind: 'chat',
+        kind: 'generation',
         endpoints: {
           openaiAudioTranscriptions: {},
           openaiChatCompletions: {},

@@ -3,6 +3,7 @@ import { pricingEntryDraftsFor, pricingIsValid } from './pricing-model';
 import {
   kindForEndpoints,
   modelsField,
+  validateOutputModalitiesForEndpoints,
   type UpstreamKind,
   type UpstreamModelConfig,
   validateUpstreamPath,
@@ -40,11 +41,19 @@ export const modelValidationIssues = (model: UpstreamModelConfig, upstreamKind: 
     issues.push({ field: 'decisionTarget', message: 'models.editor.decisionPathInvalid' });
   }
 
-  const effort = model.chat?.reasoning?.effort;
+  if (model.generation?.modalities !== undefined) {
+    const violation = validateOutputModalitiesForEndpoints(model.endpoints, model.generation.modalities.output);
+    if (violation === 'missing-image-output') {
+      issues.push({ field: 'configuration', message: 'models.editor.imageEndpointRequiresImageOutput' });
+    } else if (violation === 'unexpected-text-output') {
+      issues.push({ field: 'configuration', message: 'models.editor.imageOnlyEndpointsDisallowTextOutput' });
+    }
+  }
+  const effort = model.generation?.reasoning?.effort;
   if (effort && (effort.supported.length === 0 || !effort.default || !effort.supported.includes(effort.default))) {
     issues.push({ field: 'reasoning', message: 'models.editor.invalidEffort' });
   }
-  const budget = model.chat?.reasoning?.budget_tokens;
+  const budget = model.generation?.reasoning?.budget_tokens;
   if (budget?.min !== undefined && budget.max !== undefined && budget.max < budget.min) {
     issues.push({ field: 'reasoning', message: 'models.editor.invalidBudget' });
   }

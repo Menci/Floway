@@ -48,7 +48,7 @@ test('non-interactive CLI writes a private plan and applies only that artifact',
       ON usage (key_id, model, COALESCE(upstream, ''), hour, pricing_selector, metric);
   `);
   const manualModel = {
-    kind: 'chat',
+    kind: 'generation',
     endpoints: { openaiResponses: {} },
     upstreamModelId: 'wire',
     publicModelId: 'public',
@@ -57,7 +57,7 @@ test('non-interactive CLI writes a private plan and applies only that artifact',
   db.prepare('INSERT INTO upstreams VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .run('azure-1', 'azure', 'Azure', 1, 0, '2026-01-01T00:00:00.000Z', JSON.stringify({}), 1, null, null);
   db.prepare('INSERT INTO upstream_manual_models VALUES (?, ?, ?, ?, ?, ?)')
-    .run('azure-1', 0, 'wire', 'public', 'chat', JSON.stringify(manualModel));
+    .run('azure-1', 0, 'wire', 'public', 'generation', JSON.stringify(manualModel));
   db.prepare('INSERT INTO usage VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
     .run('key-1', 'public', 'azure-1', '2026-01-01T00', '{}', 'input_tokens', '10', null);
   db.close();

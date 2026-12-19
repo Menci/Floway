@@ -21,8 +21,8 @@ const credentials = JSON.stringify({
 });
 
 const manualModels: UpstreamModelConfig[] = [
-  { kind: 'chat', upstreamModelId: 'gemini-2.5-pro', endpoints: { geminiGenerateContent: {}, openaiChatCompletions: {} } },
-  { kind: 'chat', upstreamModelId: 'claude-sonnet-4-5@20250929', publicModelId: 'claude-sonnet-4-5', endpoints: { anthropicMessages: {} } },
+  { kind: 'generation', upstreamModelId: 'gemini-2.5-pro', endpoints: { geminiGenerateContent: {}, openaiChatCompletions: {} } },
+  { kind: 'generation', upstreamModelId: 'claude-sonnet-4-5@20250929', publicModelId: 'claude-sonnet-4-5', endpoints: { anthropicMessages: {} } },
 ];
 
 const createBody = (overrides: Record<string, unknown> = {}) => ({
@@ -175,6 +175,6 @@ test('Vertex registration refuses configs and manual models the upstream cannot 
 
   expect(() =>
     vertexControlPlaneRegistration.validateManualModels!([
-      { kind: 'chat', upstreamModelId: 'gemini-2.5-pro', endpoints: { openaiResponses: {} } },
+      { kind: 'generation', upstreamModelId: 'gemini-2.5-pro', endpoints: { openaiResponses: {} } },
     ])).toThrow();
 });

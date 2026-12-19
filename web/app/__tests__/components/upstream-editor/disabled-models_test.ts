@@ -6,7 +6,7 @@ import type { UpstreamModelConfig } from '@floway-dev/upstream-shared';
 const model = (upstreamModelId: string, publicModelId?: string): UpstreamModelConfig => ({
   upstreamModelId,
   ...(publicModelId === undefined ? {} : { publicModelId }),
-  kind: 'chat',
+  kind: 'generation',
   endpoints: { openaiChatCompletions: {} },
 });
 

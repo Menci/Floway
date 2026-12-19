@@ -11,7 +11,7 @@ const imageInputLabel = i18n.t('models.editor.imageInput');
 const imageDetailOriginalLabel = i18n.t('models.editor.imageDetailOriginal');
 
 const initialValue: AnnouncedMetadata = {
-  chat: {
+  generation: {
     reasoning: {
       effort: { supported: ['low'], default: 'low' },
     },
@@ -21,16 +21,16 @@ const initialValue: AnnouncedMetadata = {
 function Harness() {
   const [value, setValue] = useState(initialValue);
   return <>
-    <MetadataEditor disabled={false} issues={{}} kind="chat" onChange={setValue} readOnly={false} value={value} />
-    <output>{JSON.stringify(value.chat?.reasoning?.effort?.supported)}</output>
+    <MetadataEditor disabled={false} issues={{}} kind="generation" onChange={setValue} readOnly={false} value={value} />
+    <output>{JSON.stringify(value.generation?.reasoning?.effort?.supported)}</output>
   </>;
 }
 
 function DetailHarness({ initial }: { initial: AnnouncedMetadata }) {
   const [value, setValue] = useState(initial);
   return <>
-    <MetadataEditor disabled={false} issues={{}} kind="chat" onChange={setValue} readOnly={false} value={value} />
-    <output data-testid="detail">{String(value.chat?.image_detail_original)}</output>
+    <MetadataEditor disabled={false} issues={{}} kind="generation" onChange={setValue} readOnly={false} value={value} />
+    <output data-testid="detail">{String(value.generation?.image_detail_original)}</output>
   </>;
 }
 
@@ -94,7 +94,7 @@ describe('model alias metadata editor', () => {
     // `false` is the upstream stating it rejects detail 'original', not the
     // absence of a statement, so switching the claim off stores `false` rather
     // than deleting the field the way `reasoning.adaptive` does.
-    renderInApp(<DetailHarness initial={{ chat: { modalities: { input: ['text', 'image'], output: ['text'] }, image_detail_original: true } }} />);
+    renderInApp(<DetailHarness initial={{ generation: { modalities: { input: ['text', 'image'], output: ['text'] }, image_detail_original: true } }} />);
     fireEvent.click(screen.getByRole('switch', { name: imageDetailOriginalLabel }));
 
     expect(screen.getByTestId('detail').textContent).toBe('false');

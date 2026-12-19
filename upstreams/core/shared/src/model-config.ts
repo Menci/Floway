@@ -1,11 +1,12 @@
 import { kindForEndpoints, MODEL_KINDS, type ModelEndpointKey, type ModelEndpoints, type ModelKind } from './endpoints.ts';
-import type {
-  ChatModelInfo,
-  DecisionTarget,
-  Modality,
-  ModelLimits,
-  OpaqueBlobCompatibilityScope,
-  RerankTarget,
+import {
+  validateOutputModalitiesForEndpoints,
+  type DecisionTarget,
+  type GenerationModelInfo,
+  type Modality,
+  type ModelLimits,
+  type OpaqueBlobCompatibilityScope,
+  type RerankTarget,
 } from './model.ts';
 import { type UpstreamOptionOverrides, validateOptionOverridesRecord } from './options.ts';
 import { validateUpstreamPath } from './url.ts';
@@ -37,7 +38,7 @@ export interface UpstreamModelConfig {
   display_name?: string;
   limits?: ModelLimits;
   pricing?: ModelPricing;
-  chat?: ChatModelInfo;
+  generation?: GenerationModelInfo;
   rerankTarget?: RerankTarget;
   decisionTarget?: DecisionTarget;
   opaqueBlobCompatibilityScope?: OpaqueBlobCompatibilityScope;
@@ -187,10 +188,10 @@ const optionalNonNegativeIntField = (value: unknown, label: string): number | un
   return value;
 };
 
-const reasoningField = (value: unknown, label: string): NonNullable<ChatModelInfo['reasoning']> => {
+const reasoningField = (value: unknown, label: string): NonNullable<GenerationModelInfo['reasoning']> => {
   if (!isRecord(value)) throw new Error(`Malformed ${label}: must be an object`);
 
-  const result: NonNullable<ChatModelInfo['reasoning']> = {};
+  const result: NonNullable<GenerationModelInfo['reasoning']> = {};
 
   if (value.effort !== undefined) {
     if (!isRecord(value.effort)) throw new Error(`Malformed ${label}.effort: must be an object`);
@@ -239,10 +240,10 @@ const reasoningField = (value: unknown, label: string): NonNullable<ChatModelInf
   return result;
 };
 
-export const chatField = (value: unknown, label: string): ChatModelInfo | undefined => {
+export const generationField = (value: unknown, label: string): GenerationModelInfo | undefined => {
   if (value === undefined) return undefined;
   if (!isRecord(value)) throw new Error(`Malformed ${label}: must be an object`);
-  const out: ChatModelInfo = {};
+  const out: GenerationModelInfo = {};
   if (value.modalities !== undefined) {
     if (!isRecord(value.modalities)) throw new Error(`Malformed ${label}.modalities: must be an object`);
     out.modalities = {
@@ -265,8 +266,7 @@ export const chatField = (value: unknown, label: string): ChatModelInfo | undefi
 
 // An omitted kind derives from endpoints. Explicit legacy values remain
 // round-trippable even when they disagree; UpstreamModel projection derives
-// the effective runtime kind from endpoints, matching the established
-// chat/image/embedding compatibility behavior. The editor writes them
+// the effective runtime kind from endpoints. The editor writes them
 // consistently for newly authored rows.
 const kindField = (value: unknown, endpoints: ModelEndpoints, label: string): ModelKind => {
   if (value === undefined) return kindForEndpoints(endpoints);
@@ -322,11 +322,20 @@ const modelField = (value: unknown, label: string): UpstreamModelConfig => {
   const endpoints = endpointsField(value.endpoints, `${label}.endpoints`);
   const kind = kindField(value.kind, endpoints, `${label}.kind`);
   const effectiveKind = kindForEndpoints(endpoints);
-  const chat = chatField(value.chat, `${label}.chat`);
+  const generation = generationField(value.generation, `${label}.generation`);
   const rerankTarget = rerankTargetField(value.rerankTarget, `${label}.rerankTarget`);
   const decisionTarget = decisionTargetField(value.decisionTarget, `${label}.decisionTarget`);
-  if (chat !== undefined && kind !== 'chat') {
-    throw new Error(`Malformed ${label}: chat field is only allowed when kind === 'chat'`);
+  if (generation !== undefined && kind !== 'generation') {
+    throw new Error(`Malformed ${label}: generation field is only allowed when kind === 'generation'`);
+  }
+  if (generation?.modalities !== undefined) {
+    const violation = validateOutputModalitiesForEndpoints(endpoints, generation.modalities.output);
+    if (violation === 'missing-image-output') {
+      throw new Error(`Malformed ${label}.generation.modalities.output: OpenAI image endpoints require 'image' output modality`);
+    }
+    if (violation === 'unexpected-text-output') {
+      throw new Error(`Malformed ${label}.generation.modalities.output: OpenAI image-only endpoints cannot declare 'text' output modality`);
+    }
   }
   if (effectiveKind === 'rerank' && rerankTarget === undefined) {
     throw new Error(`Malformed ${label}: rerankTarget is required when endpoints select rerank`);
@@ -349,7 +358,7 @@ const modelField = (value: unknown, label: string): UpstreamModelConfig => {
     ...(displayName !== undefined ? { display_name: displayName } : {}),
     ...(limits !== undefined ? { limits } : {}),
     ...(pricing ? { pricing } : {}),
-    ...(chat ? { chat } : {}),
+    ...(generation ? { generation } : {}),
     ...(rerankTarget ? { rerankTarget } : {}),
     ...(decisionTarget ? { decisionTarget } : {}),
     ...(opaqueBlobCompatibilityScope !== undefined ? { opaqueBlobCompatibilityScope } : {}),

@@ -51,7 +51,7 @@ vi.mock('../../../src/components/upstream-editor/workspace', () => ({
     <button type="button" onClick={onRefreshModels}>Fetch models</button>
     <button type="button" onClick={() => onModelsYamlDraftChange({
       baseline: '[]',
-      text: '- upstreamModelId: replacement\n  publicModelId: replacement\n  kind: chat\n  endpoints:\n    openaiChatCompletions: {}\n',
+      text: '- upstreamModelId: replacement\n  publicModelId: replacement\n  kind: generation\n  endpoints:\n    openaiChatCompletions: {}\n',
       error: null,
     })}>Edit YAML</button>
   </>,
@@ -80,7 +80,7 @@ const customRecord = upstreamRecord('up_custom', {
   modelsCache: populatedCache,
   state: null,
 });
-const discovered = [{ upstreamModelId: 'new-model', publicModelId: 'new-model', kind: 'chat' as const, endpoints: { openaiChatCompletions: {} } }];
+const discovered = [{ upstreamModelId: 'new-model', publicModelId: 'new-model', kind: 'generation' as const, endpoints: { openaiChatCompletions: {} } }];
 
 const renderPage = (currentRecord = record, initialDiscovered: UpstreamModelConfig[] | null = []) => {
   const router = createMemoryRouter([{
@@ -142,7 +142,7 @@ test('editing Ollama manual models prompts to save before fetching the catalog',
       baseUrl: 'https://ollama.example.com',
       cloudUsage: false,
     },
-    manual_models: [{ upstreamModelId: 'old-manual', publicModelId: 'old-manual', kind: 'chat', endpoints: { openaiChatCompletions: {} } }],
+    manual_models: [{ upstreamModelId: 'old-manual', publicModelId: 'old-manual', kind: 'generation', endpoints: { openaiChatCompletions: {} } }],
     modelsCache: populatedCache,
     state: null,
   });
@@ -160,7 +160,7 @@ test('editing Ollama manual models prompts to save before fetching the catalog',
 test('editing custom manual models with modelsFetch enabled prompts to save before fetching the catalog', async () => {
   const customWithManual = {
     ...customRecord,
-    manual_models: [{ upstreamModelId: 'old-manual', publicModelId: 'old-manual', kind: 'chat' as const, endpoints: { openaiChatCompletions: {} } }],
+    manual_models: [{ upstreamModelId: 'old-manual', publicModelId: 'old-manual', kind: 'generation' as const, endpoints: { openaiChatCompletions: {} } }],
   };
   apiMocks.patch.mockResolvedValue({ data: { ...customWithManual, manual_models: [] }, error: null });
   renderPage(customWithManual);

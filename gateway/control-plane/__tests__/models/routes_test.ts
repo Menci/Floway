@@ -50,7 +50,7 @@ test('/api/models exposes each upstream as { kind, id } so multi-upstream models
     manualModels: [{
       upstreamModelId: 'local-model',
       publicModelId: 'local-public',
-      kind: 'chat',
+      kind: 'generation',
       endpoints: { openaiResponses: {} },
     }],
   });
@@ -82,7 +82,7 @@ test('/api/models — admin sees raw alias.targets; non-admin sees the caller-na
   await repo.modelAliases.insert({
     id: 'alias_mix',
     name: 'mix',
-    kind: 'chat',
+    kind: 'generation',
     selection: 'first-available',
     displayName: null,
     visibleInModelsList: true,

@@ -9,7 +9,7 @@ import type { ControlPlaneModel } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
 import { indexCatalog } from '../models/catalog-index';
 import { computeAnnouncedMetadata } from './announced-metadata';
-import { aliasBody, aliasDefaults, blankTarget, kindAnnouncesMetadata, metadataForKind, type AliasFormValues } from './form-data';
+import { aliasBody, aliasDefaults, blankTarget, metadataForKind, type AliasFormValues } from './form-data';
 import { MetadataEditor } from './metadata-editor';
 import { AliasTargetRow } from './target-row';
 import { announcedMetadataIssues, targetIssue, ANNOUNCED_METADATA_FIELDS } from './validation';
@@ -84,7 +84,6 @@ export function AliasDialog({ aliases, mode, models, onOpenChange, open, onSaved
   const changeKind = (next: ModelKind) => {
     setValue('kind', next, { shouldValidate: true });
     replace(targets.map(target => ({ ...target, rules: {} })));
-    if (!kindAnnouncesMetadata(next)) setValue('manualMetadata', false);
     setValue('announcedMetadata', metadataForKind(next, values.announcedMetadata));
   };
   const setManual = (enabled: boolean) => {
@@ -140,7 +139,7 @@ export function AliasDialog({ aliases, mode, models, onOpenChange, open, onSaved
       {fields.map((field, index) => <AliasTargetRow key={field.id} disabled={saving} error={errors.targets?.[index]?.target_model_id?.message ? t(errors.targets[index].target_model_id.message) : undefined} handleProps={reorder.handleProps(index)} index={index} isSole={fields.length === 1} itemProps={reorder.itemProps(index)} catalog={catalog} kind={kind} target={targets[index] ?? field} targetIds={targetIds} onChange={target => setValue(`targets.${index}`, target, { shouldDirty: true, shouldValidate: true })} onRemove={() => remove(index)} />)}
       {errors.targets?.message && <Text className={dangerText} role="alert" size={200}>{t(errors.targets.message)}</Text>}
     </section>
-    {kindAnnouncesMetadata(kind) && <SettingsExpander
+    <SettingsExpander
       action={<SettingsSwitch checked={values.manualMetadata} disabled={saving} label={t('models.aliases.metadata.manual')} onChange={setManual} />}
       description={t('models.aliases.metadata.description')}
       icon={<Info24Regular />}
@@ -149,7 +148,7 @@ export function AliasDialog({ aliases, mode, models, onOpenChange, open, onSaved
       toggledOn={values.manualMetadata}
     >
       <MetadataEditor disabled={saving} issues={issuesFromErrors(errors.announcedMetadata, ANNOUNCED_METADATA_FIELDS)} kind={kind} readOnly={!values.manualMetadata} value={values.manualMetadata ? values.announcedMetadata : automaticMetadata} onChange={value => setValue('announcedMetadata', value, { shouldValidate: true })} />
-    </SettingsExpander>}
+    </SettingsExpander>
     {aliasWarnings.length > 0 && <OutcomeMessageBar intent="warning">{aliasWarnings.map(warning => <Text key={warning.type}>{modelAliasWarningText(warning, t)}</Text>)}</OutcomeMessageBar>}
     <SettingsCard
       action={<SettingsSwitch checked={values.visible} disabled={saving} label={t('models.aliases.form.visible')} onChange={checked => setValue('visible', checked)} />}

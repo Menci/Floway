@@ -2,13 +2,13 @@
 
 import type { UpstreamModelConfig } from '@floway-dev/upstream-shared';
 
-export const VERTEX_CHAT_ENDPOINT_KEYS = [
+export const VERTEX_GENERATION_ENDPOINT_KEYS = [
   'openaiChatCompletions',
   'anthropicMessages',
   'geminiGenerateContent',
 ] as const;
 
-const VERTEX_ENDPOINT_KEYS = [...VERTEX_CHAT_ENDPOINT_KEYS, 'decision'] as const;
+const VERTEX_ENDPOINT_KEYS = [...VERTEX_GENERATION_ENDPOINT_KEYS, 'decision'] as const;
 
 const VERTEX_ENDPOINT_SET = new Set<string>(VERTEX_ENDPOINT_KEYS);
 
@@ -68,11 +68,11 @@ export const assertVertexManualModel = (model: Pick<UpstreamModelConfig, 'upstre
     }
     return;
   }
-  if (model.kind !== 'chat') {
-    throw new Error(`model ${model.upstreamModelId} has kind ${model.kind}; Vertex AI serves only chat and decision models`);
+  if (model.kind !== 'generation') {
+    throw new Error(`model ${model.upstreamModelId} has kind ${model.kind}; Vertex AI serves only generation and decision models`);
   }
   if (model.endpoints.decision !== undefined) {
-    throw new Error(`chat model ${model.upstreamModelId} declares decision; only a decision model declares the decision endpoint`);
+    throw new Error(`generation model ${model.upstreamModelId} declares decision; only a decision model declares the decision endpoint`);
   }
   if (model.endpoints.anthropicMessages !== undefined) {
     assertAnthropicPublisher(model.upstreamModelId);

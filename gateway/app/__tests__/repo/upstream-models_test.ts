@@ -50,11 +50,11 @@ test('migration 0102 splits catalogs, manual models, prefixes, and preserves pro
           INSERT INTO proxies (id, name, url, created_at, updated_at, dial_timeout_seconds)
           VALUES ('p_1', 'Proxy 1', 'socks5://198.51.100.1:1080', '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z', NULL)
         `);
-        const customModel = stubUpstreamModel({ id: 'gpt-manual', upstreamModelId: 'gpt-manual-wire', kind: 'chat' });
-        const customAuto = stubUpstreamModel({ id: 'gpt-auto', upstreamModelId: 'gpt-auto-wire', kind: 'chat' });
+        const customModel = stubUpstreamModel({ id: 'gpt-manual', upstreamModelId: 'gpt-manual-wire', kind: 'generation' });
+        const customAuto = stubUpstreamModel({ id: 'gpt-auto', upstreamModelId: 'gpt-auto-wire', kind: 'generation' });
         const customDiscovered = [
-          { upstreamModelId: 'gpt-manual-wire', publicModelId: 'gpt-manual-wire', kind: 'chat', endpoints: { openaiChatCompletions: {} } },
-          { upstreamModelId: 'gpt-auto-wire', publicModelId: 'gpt-auto-wire', kind: 'chat', endpoints: { openaiChatCompletions: {} } },
+          { upstreamModelId: 'gpt-manual-wire', publicModelId: 'gpt-manual-wire', kind: 'generation', endpoints: { openaiChatCompletions: {} } },
+          { upstreamModelId: 'gpt-auto-wire', publicModelId: 'gpt-auto-wire', kind: 'generation', endpoints: { openaiChatCompletions: {} } },
         ];
         db.run(
           `INSERT INTO upstreams (
@@ -71,7 +71,7 @@ test('migration 0102 splits catalogs, manual models, prefixes, and preserves pro
               endpoints: { openaiChatCompletions: {} },
               ingressHeadersRules: [],
               modelsFetch: { enabled: true, authStyle: 'bearer' },
-              models: [{ upstreamModelId: 'gpt-manual-wire', publicModelId: 'gpt-manual', kind: 'chat', endpoints: { openaiChatCompletions: {} } }],
+              models: [{ upstreamModelId: 'gpt-manual-wire', publicModelId: 'gpt-manual', kind: 'generation', endpoints: { openaiChatCompletions: {} } }],
             }),
             null, '{}', '[]', JSON.stringify([{ id: 'p_1' }]),
             JSON.stringify({ prefix: 'or/', addressable: ['unprefixed', 'prefixed'], listed: ['prefixed'] }),
@@ -171,35 +171,35 @@ describe.each(factories)('%s upstream models repository', (_name, createRepo) =>
       fetchedAt: 1000,
       models: [
         { source: 'auto', model: stubUpstreamModel({ id: 'shared-id', kind: 'embedding', endpoints: { openaiEmbeddings: {} } }) },
-        { source: 'auto', model: stubUpstreamModel({ id: 'shared-id', kind: 'chat', endpoints: { openaiChatCompletions: {} } }) },
-        { source: 'auto', model: stubUpstreamModel({ id: 'blocked', kind: 'chat', endpoints: { openaiChatCompletions: {} } }) },
+        { source: 'auto', model: stubUpstreamModel({ id: 'shared-id', kind: 'generation', endpoints: { openaiChatCompletions: {} } }) },
+        { source: 'auto', model: stubUpstreamModel({ id: 'blocked', kind: 'generation', endpoints: { openaiChatCompletions: {} } }) },
       ],
     });
 
     const hits = await repo.upstreamModels.resolve({ modelIds: ['shared-id'], upstreamIds: null });
     expect(hits.map(h => [h.model.id, h.model.kind, h.matchedForm])).toEqual([
-      ['shared-id', 'chat', 'unprefixed'],
       ['shared-id', 'embedding', 'unprefixed'],
+      ['shared-id', 'generation', 'unprefixed'],
     ]);
 
     const catalog = await repo.upstreamModels.listCatalog(null);
     expect((catalog.modelsByUpstream.get('up_dual_kind') ?? []).map(m => [m.id, m.kind])).toEqual([
-      ['shared-id', 'chat'],
       ['shared-id', 'embedding'],
+      ['shared-id', 'generation'],
     ]);
 
     const prefixedHits = await repo.upstreamModels.resolve({ modelIds: ['p/shared-id'], upstreamIds: null });
     expect(prefixedHits.map(h => [h.model.id, h.model.kind, h.matchedForm])).toEqual([
-      ['shared-id', 'chat', 'prefixed'],
       ['shared-id', 'embedding', 'prefixed'],
+      ['shared-id', 'generation', 'prefixed'],
     ]);
 
     // Resolving > 100 distinct model IDs stays within Cloudflare D1's 100-parameter bind ceiling.
     const manyIds = [...Array.from({ length: 120 }, (_, i) => `missing-${i}`), 'shared-id'];
     const manyHits = await repo.upstreamModels.resolve({ modelIds: manyIds, upstreamIds: null });
     expect(manyHits.map(h => [h.model.id, h.model.kind])).toEqual([
-      ['shared-id', 'chat'],
       ['shared-id', 'embedding'],
+      ['shared-id', 'generation'],
     ]);
 
     expect(await repo.upstreamModels.resolve({ modelIds: ['blocked', 'p/blocked'], upstreamIds: null })).toEqual([]);
@@ -216,7 +216,7 @@ describe.each(factories)('%s upstream models repository', (_name, createRepo) =>
     expect((await repo.upstreamModels.resolve({ modelIds: ['blocked'], upstreamIds: null })).map(h => h.model.id)).toEqual(['blocked']);
     expect((await repo.upstreamModels.countActiveByUpstream(['up_dual_kind'])).get('up_dual_kind')).toBe(1);
 
-    expect((await repo.upstreamModels.getByKey('up_dual_kind', 'shared-id', 'chat'))?.kind).toBe('chat');
+    expect((await repo.upstreamModels.getByKey('up_dual_kind', 'shared-id', 'generation'))?.kind).toBe('generation');
     expect((await repo.upstreamModels.getByKey('up_dual_kind', 'shared-id', 'embedding'))?.kind).toBe('embedding');
 
     expect(await repo.upstreams.listIds()).toEqual(['up_dual_kind']);
@@ -390,7 +390,7 @@ test('scoped non-admin /v1/models pre-prunes upstreams, honors model rules, pres
     id: 'alias_smart',
     name: 'smart',
     displayName: 'Smart Alias',
-    kind: 'chat',
+    kind: 'generation',
     selection: 'first-available',
     targets: [{ target_model_id: 'gpt-5', rules: {} }],
     announcedMetadata: null,
@@ -482,7 +482,7 @@ test('saving manual models materializes immediately, keeps manual overrides inde
   const headers = { 'content-type': 'application/json', 'x-floway-session': adminSession };
   const manualModel = (upstreamModelId: string, displayName: string): UpstreamModelConfig => ({
     upstreamModelId,
-    kind: 'chat',
+    kind: 'generation',
     endpoints: { openaiChatCompletions: {} },
     display_name: displayName,
   });
@@ -631,7 +631,7 @@ test('explicit refresh stays local for non-network upstreams and saveUpstream ha
   });
   const manualModels: UpstreamModelConfig[] = [{
     upstreamModelId: 'local-1',
-    kind: 'chat',
+    kind: 'generation',
     endpoints: { openaiChatCompletions: {} },
   }];
   const refreshContext = { runtimeLocation: null, scheduler: trackBackground };

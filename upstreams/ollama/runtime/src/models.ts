@@ -1,7 +1,7 @@
-import { chatFromOllamaRaw } from './chat-from-raw.ts';
 import { assertOllamaUpstreamRecord } from './config.ts';
 import { OLLAMA_DEFAULT_OPTIONS } from './defaults.ts';
 import { fetchOllamaCatalog, type OllamaCatalog } from './fetch-models.ts';
+import { generationFromOllamaRaw } from './generation-from-raw.ts';
 import { pricingForOllamaModelId } from './pricing.ts';
 import {
   publicModelId,
@@ -17,7 +17,7 @@ import { kindForEndpoints, type ModelEndpoints } from '@floway-dev/upstream-shar
 // Vision / tool / thinking capabilities live alongside `embedding` in the
 // /api/show response. Embedding is the only one that drives a different
 // kind/endpoints projection — the others are request-time signals.
-const CHAT_ENDPOINTS: ModelEndpoints = {
+const GENERATION_ENDPOINTS: ModelEndpoints = {
   openaiCompletions: {},
   openaiChatCompletions: {},
   openaiResponses: {},
@@ -36,7 +36,7 @@ const finalizeOllamaModels = (
   for (const raw of catalog.data) {
     const endpoints = raw.capabilities.has('embedding')
       ? EMBEDDING_ENDPOINTS
-      : raw.capabilities.has('decision') ? DECISION_ENDPOINTS : CHAT_ENDPOINTS;
+      : raw.capabilities.has('decision') ? DECISION_ENDPOINTS : GENERATION_ENDPOINTS;
     const limits: UpstreamModel['limits'] = {};
     if (raw.contextLength !== undefined) limits.max_context_window_tokens = raw.contextLength;
     const model: UpstreamModel = {
@@ -54,9 +54,9 @@ const finalizeOllamaModels = (
     if (raw.modifiedAt !== undefined) model.created = raw.modifiedAt;
     const pricing = pricingForOllamaModelId(raw.id);
     if (pricing) model.pricing = pricing;
-    if (model.kind === 'chat') {
-      const chat = chatFromOllamaRaw(raw);
-      if (chat) model.chat = chat;
+    if (model.kind === 'generation') {
+      const generation = generationFromOllamaRaw(raw);
+      if (generation) model.generation = generation;
     }
     models.push(model);
   }
@@ -88,7 +88,7 @@ export const projectOllamaManualModels = (
     if (model.display_name !== undefined) internal.display_name = model.display_name;
     const pricing = model.pricing ?? pricingForOllamaModelId(model.upstreamModelId);
     if (pricing) internal.pricing = pricing;
-    if (kind === 'chat' && model.chat) internal.chat = model.chat;
+    if (kind === 'generation' && model.generation) internal.generation = model.generation;
     return internal;
   });
 };

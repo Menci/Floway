@@ -20,7 +20,7 @@ const REPO_BACKENDS: Array<readonly [string, () => Promise<Repo>]> = [
 const aliasFixture = (overrides: Partial<ModelAliasRecord> = {}): ModelAliasRecord => ({
   id: `alias_${overrides.name ?? 'gpt-fast'}`,
   name: 'gpt-fast',
-  kind: 'chat',
+  kind: 'generation',
   selection: 'first-available',
   displayName: null,
   visibleInModelsList: true,
@@ -75,7 +75,7 @@ test('[sql] preserves passthrough alias metadata fields owned by a future schema
   ).bind(
     'alias_passthrough',
     'passthrough',
-    'chat',
+    'generation',
     'first-available',
     1,
     '[{"target_model_id":"model-a","rules":{"verbosity":"high","futureRule":{"__proto__":{"marker":"rule"}}},"futureTarget":"kept"}]',

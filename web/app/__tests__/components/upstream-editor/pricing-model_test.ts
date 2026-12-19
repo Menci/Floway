@@ -17,7 +17,7 @@ const baseOnly = (rates: Record<string, string>): ModelPricing => ({ entries: [{
 describe('pricing editor model', () => {
   it('keeps sub-cent rates exact instead of rounding through a float', () => {
     const [draft] = pricingEntryDraftsFor(baseOnly({}));
-    const field = PRICING_FIELDS_BY_KIND.chat.find(candidate => candidate.metric === 'input_tokens')!;
+    const field = PRICING_FIELDS_BY_KIND.generation.find(candidate => candidate.metric === 'input_tokens')!;
 
     const priced = withRate(draft!, field, '0.0028');
     expect(priced.rates.input_tokens).toBe('0.0000000028');
@@ -75,16 +75,40 @@ describe('pricing editor model', () => {
     expect(pricingIsValid(next, undefined)).toBe(true);
   });
 
-  it('exposes output_image_tokens pricing on chat models with image output capability without forcing input_image_tokens', () => {
+  it('exposes image token pricing fields according to image endpoint and image output capabilities', () => {
     const [draft] = pricingEntryDraftsFor(baseOnly({}));
-    expect(visiblePricingFields([draft!], 'chat').map(field => field.metric)).not.toContain('output_image_tokens');
-    expect(visiblePricingFields([draft!], 'chat', { supportsImageOutput: true }).map(field => field.metric)).toEqual([
+    expect(visiblePricingFields([draft!], 'generation', { hasImageEndpoint: false, supportsImageOutput: false }).map(field => field.metric)).toEqual([
+      'input_tokens',
+      'input_cache_read_tokens',
+      'input_cache_write_tokens',
+      'input_cache_write_1h_tokens',
+      'output_tokens',
+    ]);
+    // Gemini image-output models bill output_image_tokens without requiring input_image_tokens.
+    expect(visiblePricingFields([draft!], 'generation', { hasImageEndpoint: false, supportsImageOutput: true }).map(field => field.metric)).toEqual([
       'input_tokens',
       'input_cache_read_tokens',
       'input_cache_write_tokens',
       'input_cache_write_1h_tokens',
       'output_tokens',
       'output_image_tokens',
+    ]);
+    expect(visiblePricingFields([draft!], 'generation', { hasImageEndpoint: true, supportsImageOutput: true }).map(field => field.metric)).toEqual([
+      'input_tokens',
+      'input_cache_read_tokens',
+      'input_cache_write_tokens',
+      'input_cache_write_1h_tokens',
+      'output_tokens',
+      'input_image_tokens',
+      'output_image_tokens',
+    ]);
+    expect(visiblePricingFields([draft!], 'generation', { hasImageEndpoint: true, supportsImageOutput: false }).map(field => field.metric)).toEqual([
+      'input_tokens',
+      'input_cache_read_tokens',
+      'input_cache_write_tokens',
+      'input_cache_write_1h_tokens',
+      'output_tokens',
+      'input_image_tokens',
     ]);
   });
 });

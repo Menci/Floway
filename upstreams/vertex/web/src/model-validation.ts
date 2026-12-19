@@ -19,7 +19,7 @@ export const validateVertexManualModel = (
   if (model.kind === 'decision' && model.decisionTarget !== undefined) {
     issues.push({ field: 'decisionTarget', message: 'upstreamVendors.vertex.modelsEditor.vertexDecisionTargetUnexpected' });
   }
-  if (model.kind !== 'chat' && model.kind !== 'decision') {
+  if (model.kind !== 'generation' && model.kind !== 'decision') {
     issues.push({ field: 'configuration', message: 'upstreamVendors.vertex.modelsEditor.vertexModelKinds' });
   } else if (Object.keys(model.endpoints).some(key => !isVertexEndpointKey(key))) {
     issues.push({ field: 'endpoints', message: 'upstreamVendors.vertex.modelsEditor.vertexEndpointsInvalid' });
@@ -27,7 +27,7 @@ export const validateVertexManualModel = (
     issues.push({ field: 'endpoints', message: 'upstreamVendors.vertex.modelsEditor.vertexDecisionEndpoints' });
   } else if (model.kind === 'decision' && validVertexId && model.upstreamModelId.includes('/')) {
     issues.push({ field: 'upstreamModelId', message: 'upstreamVendors.vertex.modelsEditor.vertexDecisionModelId' });
-  } else if (model.kind === 'chat' && model.endpoints.decision !== undefined) {
+  } else if (model.kind === 'generation' && model.endpoints.decision !== undefined) {
     issues.push({ field: 'endpoints', message: 'upstreamVendors.vertex.modelsEditor.vertexDecisionEndpoints' });
   } else if (model.endpoints.anthropicMessages !== undefined && validVertexId && !isAnthropicVertexModelId(model.upstreamModelId)) {
     issues.push({ field: 'endpoints', message: 'upstreamVendors.vertex.modelsEditor.vertexAnthropicPublisher' });
@@ -51,7 +51,7 @@ const vertexModelError = (
   if (model.kind === 'decision' && model.decisionTarget !== undefined) {
     return itemError('decisionTarget', t('upstreamVendors.vertex.modelsEditor.vertexDecisionTargetUnexpected'));
   }
-  if (model.kind !== 'chat' && model.kind !== 'decision') {
+  if (model.kind !== 'generation' && model.kind !== 'decision') {
     return itemError('kind', t('upstreamVendors.vertex.modelsEditor.vertexModelKinds'));
   }
   if (Object.keys(model.endpoints).some(key => !isVertexEndpointKey(key))) {

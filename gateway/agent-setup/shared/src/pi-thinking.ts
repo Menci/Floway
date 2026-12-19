@@ -1,4 +1,4 @@
-import type { ChatModelInfo } from '@floway-dev/upstream-shared';
+import type { GenerationModelInfo } from '@floway-dev/upstream-shared';
 
 // Pi's fixed UI slots are mapped to upstream-owned effort strings; null hides
 // a slot, while an omitted slot would inherit Pi's native default.
@@ -8,7 +8,7 @@ export type PiThinkingLevel = typeof piThinkingLevels[number];
 export type PiThinkingLevelMap = Record<PiThinkingLevel, string | null>;
 type PiThinkingLevelMapResult = { supported: true; map: PiThinkingLevelMap } | { supported: false; message: string };
 
-export const piThinkingLevelMap = (reasoning: ChatModelInfo['reasoning'], modelId: string): PiThinkingLevelMapResult => {
+export const piThinkingLevelMap = (reasoning: GenerationModelInfo['reasoning'], modelId: string): PiThinkingLevelMapResult => {
   const supported = reasoning?.effort?.supported ?? [];
   const map = Object.fromEntries(piThinkingLevels.map(level => [level, null])) as PiThinkingLevelMap;
   if (supported.length > 0) {

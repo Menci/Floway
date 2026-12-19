@@ -51,7 +51,7 @@ const model = (id: string) => ({
   upstreamModelId: id,
   publicModelId: id,
   display_name: id,
-  kind: 'chat' as const,
+  kind: 'generation' as const,
   endpoints: { openaiResponses: {} },
 });
 
@@ -71,7 +71,7 @@ const record = upstreamRecord('up_test', {
   state: null,
 });
 
-const replacementYaml = '- upstreamModelId: replacement\n  publicModelId: replacement\n  kind: chat\n  endpoints:\n    openaiResponses: {}\n';
+const replacementYaml = '- upstreamModelId: replacement\n  publicModelId: replacement\n  kind: generation\n  endpoints:\n    openaiResponses: {}\n';
 
 const renderPage = () => {
   const router = createMemoryRouter([{

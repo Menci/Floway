@@ -1,16 +1,16 @@
 // Synthesizes the alias entries that join the real-model catalog inside
 // the listing pipeline. Every visible alias becomes one `InternalModel`
 // row on the alias-row branch of the discriminated union: metadata
-// (`limits`, `chat`, `endpoints`, `pricing`) is computed against the
+// (`limits`, `generation`, `endpoints`, `pricing`) is computed against the
 // currently-available targets, and the `aliasedFrom` sidecar carries the
 // operator's alias record so wire-projection layers can render the
 // alias-of relationship without a second round trip.
 //
-// `limits`, `chat`, `endpoints`, and `pricing` are computed against the
+// `limits`, `generation`, `endpoints`, and `pricing` are computed against the
 // GATEWAY-WIDE addressable surface — every caller sees the same numbers
 // for the same alias, independent of caller visibility. The operator's
 // stored `announced_metadata` override still wins at sub-block
-// granularity (a present `limits` / `chat` replaces the computed
+// granularity (a present `limits` / `generation` replaces the computed
 // counterpart wholesale, not per-leaf). The intersection is the safe
 // lower bound for the inbound request — every reported capability
 // survives no matter which target the resolver picks.
@@ -38,13 +38,12 @@ import type { InternalAliasedFrom, InternalModel } from '../upstreams/catalog.ts
 import type { AddressableIdEntry } from './addressable.ts';
 import {
   composeAliasDisplayName,
-  modelMatchesAliasKind,
   type AliasTarget,
   type AnnouncedMetadata,
 } from '@floway-dev/gateway-contracts';
 import type { ModelAliasRecord } from '@floway-dev/gateway-repo';
 import {
-  type ChatModelInfo,
+  type GenerationModelInfo,
   type ModelEndpointKey,
   type ModelEndpoints,
   type ModelKind,
@@ -130,24 +129,27 @@ const intersectField = <Src, R>(
 // the corresponding catalog sub-field as unsupported (= undefined) for
 // the purposes of intersection. Fields the rule doesn't touch pass
 // through unchanged.
-const effectiveChatForIntersection = (chat: ChatModelInfo | undefined, target: AliasTarget): ChatModelInfo | undefined => {
-  if (chat === undefined) return undefined;
+const effectiveGenerationForIntersection = (
+  generation: GenerationModelInfo | undefined,
+  target: AliasTarget,
+): GenerationModelInfo | undefined => {
+  if (generation === undefined) return undefined;
   const ruleReasoning = target.rules.reasoning;
-  if (ruleReasoning === undefined) return chat;
-  if (chat.reasoning === undefined) return chat;
+  if (ruleReasoning === undefined) return generation;
+  if (generation.reasoning === undefined) return generation;
 
-  const reasoning: NonNullable<ChatModelInfo['reasoning']> = { ...chat.reasoning };
+  const reasoning: NonNullable<GenerationModelInfo['reasoning']> = { ...generation.reasoning };
   if (ruleReasoning.effort !== undefined) delete reasoning.effort;
   if (ruleReasoning.budget_tokens !== undefined) delete reasoning.budget_tokens;
   if (ruleReasoning.adaptive === true) delete reasoning.adaptive;
 
-  return { ...chat, reasoning };
+  return { ...generation, reasoning };
 };
 
 const intersectReasoning = (
-  rs: readonly NonNullable<ChatModelInfo['reasoning']>[],
-): NonNullable<ChatModelInfo['reasoning']> | undefined => {
-  const result: NonNullable<ChatModelInfo['reasoning']> = {};
+  rs: readonly NonNullable<GenerationModelInfo['reasoning']>[],
+): NonNullable<GenerationModelInfo['reasoning']> | undefined => {
+  const result: NonNullable<GenerationModelInfo['reasoning']> = {};
 
   const effort = intersectField(rs, r => r.effort, efforts => {
     const supported = intersectArrays(efforts.map(e => e.supported));
@@ -182,10 +184,10 @@ const intersectReasoning = (
   return Object.keys(result).length > 0 ? result : undefined;
 };
 
-const intersectChat = (chats: readonly ChatModelInfo[]): ChatModelInfo | undefined => {
-  const result: ChatModelInfo = {};
+const intersectGeneration = (generations: readonly GenerationModelInfo[]): GenerationModelInfo | undefined => {
+  const result: GenerationModelInfo = {};
 
-  const modalities = intersectField(chats, c => c.modalities, mods => {
+  const modalities = intersectField(generations, g => g.modalities, mods => {
     const input = intersectArrays(mods.map(m => m.input));
     const output = intersectArrays(mods.map(m => m.output));
     // Both halves must survive — an alias that consumes a modality but
@@ -200,10 +202,10 @@ const intersectChat = (chats: readonly ChatModelInfo[]): ChatModelInfo | undefin
   // one — `false` is the field's own answer, not a re-encoding of absence. A
   // target that leaves the field undeclared still drops it, as `intersectField`
   // requires of every sub-field here.
-  const imageDetailOriginal = intersectField(chats, c => c.image_detail_original, values => values.every(v => v));
+  const imageDetailOriginal = intersectField(generations, g => g.image_detail_original, values => values.every(v => v));
   if (imageDetailOriginal !== undefined) result.image_detail_original = imageDetailOriginal;
 
-  const reasoning = intersectField(chats, c => c.reasoning, intersectReasoning);
+  const reasoning = intersectField(generations, g => g.reasoning, intersectReasoning);
   if (reasoning !== undefined) result.reasoning = reasoning;
 
   return Object.keys(result).length > 0 ? result : undefined;
@@ -255,43 +257,40 @@ const buildAliasedFrom = (
   return { selection: alias.selection, targets };
 };
 
-// Compute the rule-aware intersection (`limits` + `chat`) over the
+// Compute the rule-aware intersection (`limits` + `generation`) over the
 // alias's currently-available targets. Caller decides whether to use
 // the result directly or overlay it under an operator override.
 const computeAutomaticMetadata = (
   availableTargets: readonly { target: AliasTarget; real: InternalModel }[],
   aliasKind: ModelKind,
-): { limits: ModelLimits; chat: ChatModelInfo | undefined } => {
-  // Image aliases announce neither token limits nor chat capabilities, even
-  // when targeting a multimodal chat model with token limits of its own.
-  if (aliasKind === 'image') return { limits: {}, chat: undefined };
+): { limits: ModelLimits; generation: GenerationModelInfo | undefined } => {
   const limits = intersectLimits(availableTargets.map(({ real }) => real.limits));
-  if (aliasKind !== 'chat') return { limits, chat: undefined };
+  if (aliasKind !== 'generation') return { limits, generation: undefined };
 
-  const effectiveChats = availableTargets
-    .map(({ target, real }) => effectiveChatForIntersection(real.chat, target))
-    .filter((c): c is ChatModelInfo => c !== undefined);
-  // Intersect chat metadata only when every available target carries it
+  const effectiveGenerations = availableTargets
+    .map(({ target, real }) => effectiveGenerationForIntersection(real.generation, target))
+    .filter((g): g is GenerationModelInfo => g !== undefined);
+  // Intersect generation metadata only when every available target carries it
   // (post-downgrade); a half-declared block would leak the metadata of
   // whichever subset happened to carry it.
-  const chat = effectiveChats.length === availableTargets.length
-    ? intersectChat(effectiveChats)
+  const generation = effectiveGenerations.length === availableTargets.length
+    ? intersectGeneration(effectiveGenerations)
     : undefined;
 
-  return { limits, chat };
+  return { limits, generation };
 };
 
 // Merge the operator's override on top of the computed payload at the
-// top-level sub-block boundary: a present `limits` / `chat` on the
+// top-level sub-block boundary: a present `limits` / `generation` on the
 // override replaces the computed counterpart wholesale; an omitted
 // sub-block falls back to the computed value. (Merge is intentionally
 // NOT per-leaf — that's the contract `AnnouncedMetadata` advertises.)
 const mergeWithOverride = (
-  computed: { limits: ModelLimits; chat: ChatModelInfo | undefined },
+  computed: { limits: ModelLimits; generation: GenerationModelInfo | undefined },
   override: AnnouncedMetadata,
-): { limits: ModelLimits; chat: ChatModelInfo | undefined } => ({
+): { limits: ModelLimits; generation: GenerationModelInfo | undefined } => ({
   limits: override.limits ?? computed.limits,
-  chat: override.chat ?? computed.chat,
+  generation: override.generation ?? computed.generation,
 });
 
 // Returns null when no target serves this alias on the gateway, OR when the
@@ -313,7 +312,7 @@ const synthesizeOne = (
   const gatewayAvailable = alias.targets
     .map(target => ({ target, real: gatewayById.get(target.target_model_id) }))
     .filter((entry): entry is { target: AliasTarget; real: InternalModel } =>
-      entry.real !== undefined && modelMatchesAliasKind(entry.real, alias.kind));
+      entry.real !== undefined && entry.real.kind === alias.kind);
   if (gatewayAvailable.length === 0) return null;
 
   // Caller-scope visibility: the alias appears only if at least one
@@ -335,7 +334,7 @@ const synthesizeOne = (
   // restricted to a subset of upstreams never sees a more permissive
   // limit than the admin who knows the alias's true safe-lower-bound.
   const computed = computeAutomaticMetadata(gatewayAvailable, alias.kind);
-  const { limits, chat } = alias.announcedMetadata !== null
+  const { limits, generation } = alias.announcedMetadata !== null
     ? mergeWithOverride(computed, alias.announcedMetadata)
     : computed;
 
@@ -357,7 +356,7 @@ const synthesizeOne = (
     endpoints,
     opaqueBlobCompatibilityScope: commonOpaqueBlobCompatibilityScope(gatewayAvailable.map(({ real }) => real)),
     aliasedFrom: buildAliasedFrom(alias, callerSet, narrowTargets),
-    ...(chat !== undefined ? { chat } : {}),
+    ...(generation !== undefined ? { generation } : {}),
     ...(singleTargetPricing !== undefined ? { pricing: singleTargetPricing } : {}),
   };
   return entry;

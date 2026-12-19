@@ -441,7 +441,7 @@ describe('pipelines/rerank', () => {
         model: makeTestUpstreamModel({
           id: 'chat-only-model',
           upstreamModelId: 'chat-only-model',
-          kind: 'chat',
+          kind: 'generation',
           endpoints: { openaiChatCompletions: {} },
         }),
       }],

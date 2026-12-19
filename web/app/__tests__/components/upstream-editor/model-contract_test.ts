@@ -8,7 +8,7 @@ import {
 
 describe('manual model validation', () => {
   it('rejects the same incomplete identities and endpoint contracts as the gateway', () => {
-    expect(modelsAreValid([{ upstreamModelId: '', kind: 'chat', endpoints: { openaiChatCompletions: {} } }], 'custom')).toBe(false);
+    expect(modelsAreValid([{ upstreamModelId: '', kind: 'generation', endpoints: { openaiChatCompletions: {} } }], 'custom')).toBe(false);
     expect(modelsAreValid([{ upstreamModelId: 'ranker', kind: 'rerank', endpoints: { rerank: {} } }], 'custom')).toBe(false);
     expect(modelsAreValid([{
       upstreamModelId: 'ranker',
@@ -16,6 +16,22 @@ describe('manual model validation', () => {
       endpoints: { rerank: {} },
       rerankTarget: { protocol: 'cohere-v2' },
     }], 'custom')).toBe(true);
+    expect(modelValidationIssues({
+      upstreamModelId: 'img-bad-mixed',
+      kind: 'generation',
+      endpoints: { openaiEmbeddings: {}, openaiImagesGenerations: {} },
+      generation: { modalities: { input: ['text'], output: ['text'] } },
+    }, 'custom')).toEqual([
+      { field: 'configuration', message: 'models.editor.imageEndpointRequiresImageOutput' },
+    ]);
+    expect(modelValidationIssues({
+      upstreamModelId: 'img-bad-only',
+      kind: 'generation',
+      endpoints: { openaiImagesGenerations: {} },
+      generation: { modalities: { input: ['text'], output: ['text', 'image'] } },
+    }, 'custom')).toEqual([
+      { field: 'configuration', message: 'models.editor.imageOnlyEndpointsDisallowTextOutput' },
+    ]);
   });
 
   it('delegates provider-specific manual model constraints to the owning registration', () => {
@@ -28,11 +44,11 @@ describe('manual model validation', () => {
 
     withMockUpstreamWebRegistrations([registration], () => {
       expect(modelValidationIssues(
-        { upstreamModelId: 'bad/id', kind: 'chat', endpoints: { openaiChatCompletions: {} } },
+        { upstreamModelId: 'bad/id', kind: 'generation', endpoints: { openaiChatCompletions: {} } },
         'custom',
       )).toEqual([{ field: 'upstreamModelId', message: 'mock.invalidId' }]);
       expect(modelsAreValid(
-        [{ upstreamModelId: 'good-id', kind: 'chat', endpoints: { openaiChatCompletions: {} } }],
+        [{ upstreamModelId: 'good-id', kind: 'generation', endpoints: { openaiChatCompletions: {} } }],
         'custom',
       )).toBe(true);
     });

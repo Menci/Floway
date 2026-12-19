@@ -9,7 +9,7 @@ import { jsonResponse, withMockedFetch, assertEquals } from '@floway-dev/test-ut
 // suite addresses the Gemini shape the same way a real SDK does.
 const GEMINI_HEADERS = (apiKey: string) => ({ 'x-api-key': apiKey, 'user-agent': 'google-genai-sdk/1.0.0 gl-node/cross' });
 
-test('/v1beta/models lists chat LLM models in Gemini model shape', async () => {
+test('/v1beta/models lists generation models in Gemini model shape and excludes completions-only and embedding models', async () => {
   const { apiKey } = await setupAppTest();
 
   await withMockedFetch(
@@ -21,7 +21,7 @@ test('/v1beta/models lists chat LLM models in Gemini model shape', async () => {
           {
             id: 'gpt-gemini-list',
             display_name: 'GPT Gemini List',
-            kind: 'chat',
+            kind: 'generation',
             endpoints: { openaiChatCompletions: {} },
             limits: {
               max_prompt_tokens: 12345,
@@ -31,8 +31,13 @@ test('/v1beta/models lists chat LLM models in Gemini model shape', async () => {
           {
             id: 'gpt-image-2',
             display_name: 'GPT Image 2',
-            kind: 'image',
+            kind: 'generation',
             endpoints: { openaiImagesGenerations: {}, openaiImagesEdits: {} },
+          },
+          {
+            id: 'gpt-3.5-turbo-instruct',
+            kind: 'generation',
+            endpoints: { openaiCompletions: {} },
           },
           {
             id: 'embedding-only',

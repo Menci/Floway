@@ -369,8 +369,8 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
     const manualIndex = manual.length;
     append({
       upstreamModelId: '',
-      kind: 'chat',
-      ...shapeForKind('chat', { endpoints: {} }, record.kind),
+      kind: 'generation',
+      ...shapeForKind('generation', { endpoints: {} }, record.kind),
       opaqueBlobCompatibilityScope: { bindToUpstream: true },
     });
     onOpenModel({ locator: '', manualIndex, rowKey: null });

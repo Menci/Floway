@@ -4,12 +4,10 @@
 // request payload. Resolution runs above prefix routing and never re-enters
 // itself, which makes recursive aliasing impossible by construction.
 
-import {
-  modelSupportsImageOutput,
-  type ChatModelInfo,
-  type ModelKind,
-  type ModelLimits,
-  type ModelMetadata,
+import type {
+  GenerationModelInfo,
+  ModelKind,
+  ModelLimits,
 } from '@floway-dev/upstream-shared';
 
 // Walk order over the alias's configured targets. Nothing is filtered out
@@ -46,11 +44,11 @@ export type Verbosity = 'low' | 'medium' | 'high' | (string & {});
 // as `ReasoningEffort`.
 export type ServiceTier = 'default' | 'flex' | 'priority' | 'scale' | 'fast' | (string & {});
 
-// Rule overlay applied to a chat-kind alias target. Every field is optional;
-// an absent field leaves the inbound request value untouched. Rule values
-// are forwarded verbatim to the upstream — the gateway does not narrow them
-// against the target's advertised capability metadata.
-export interface ChatAliasRules {
+// Rule overlay applied to a generation-kind alias target. Every field is
+// optional; an absent field leaves the inbound request value untouched. Rule
+// values are forwarded verbatim to the upstream — the gateway does not narrow
+// them against the target's advertised capability metadata.
+export interface GenerationAliasRules {
   reasoning?: {
     effort?: ReasoningEffort;
     budget_tokens?: number;
@@ -61,12 +59,12 @@ export interface ChatAliasRules {
   serviceTier?: ServiceTier;
 }
 
-// Rule overlay payload. Today only chat-kind aliases carry rules — embedding
-// image, and rerank targets pass `{}`, which already satisfies `ChatAliasRules`
-// because every field is optional. The type is a single alias rather than a
-// union so consumers can read `rules.reasoning?.effort` directly without an
-// unchecked cast.
-export type AliasRules = ChatAliasRules;
+// Rule overlay payload. Today only generation-kind aliases carry rules —
+// embedding, rerank, transcription, and decision targets pass `{}`, which
+// already satisfies `GenerationAliasRules` because every field is optional.
+// The type is a single alias rather than a union so consumers can read
+// `rules.reasoning?.effort` directly without an unchecked cast.
+export type AliasRules = GenerationAliasRules;
 
 // One target row inside an alias's `targets` list. Order is meaningful for
 // `first-available` selection and preserved (but ignored) for `random`.
@@ -76,8 +74,8 @@ export interface AliasTarget {
 }
 
 // Operator-set override for the alias's announced /v1/models payload —
-// the `limits` + `chat.*` block the listing surfaces to clients. Sparse:
-// any top-level sub-block (`limits` / `chat`) the operator leaves unset
+// the `limits` + `generation.*` block the listing surfaces to clients. Sparse:
+// any top-level sub-block (`limits` / `generation`) the operator leaves unset
 // falls back wholesale to the rule-aware intersection across the alias's
 // available targets. Fallback is at the sub-block boundary, not per-leaf:
 // posting `{ limits: { max_output_tokens: 8192 } }` replaces `limits`
@@ -91,7 +89,7 @@ export interface AliasTarget {
 // targets have no meaningful merge.
 export interface AnnouncedMetadata {
   limits?: ModelLimits;
-  chat?: ChatModelInfo;
+  generation?: GenerationModelInfo;
 }
 
 // Wire DTO returned by `/api/aliases`. snake_case to match the rest of the
@@ -99,7 +97,7 @@ export interface AnnouncedMetadata {
 // `announced_metadata === null` means "compute the announced payload from
 // targets + rules at listing time". `kind` picks the endpoint family the
 // alias serves; rules are only meaningful when the kind admits them (today
-// that is `chat`).
+// that is `generation`).
 //
 // `id` is the row's opaque, server-issued handle — the only thing the
 // control-plane routes address an alias by. `name` is the public model id
@@ -176,13 +174,3 @@ export const composeAliasDisplayName = (targetModelId: string, rules: AliasRules
   const inline = formatAliasRulesInline(rules);
   return inline === '' ? targetModelId : `${targetModelId} (${inline})`;
 };
-
-// An `image` alias accepts both dedicated `image` models and `chat` models
-// advertising `image` output capability; every other alias kind matches exact
-// model kind.
-export const modelMatchesAliasKind = (
-  model: Pick<ModelMetadata, 'kind' | 'chat'>,
-  aliasKind: ModelKind,
-): boolean =>
-  model.kind === aliasKind
-  || (aliasKind === 'image' && modelSupportsImageOutput(model));

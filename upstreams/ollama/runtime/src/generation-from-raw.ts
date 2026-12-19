@@ -1,5 +1,5 @@
 import type { OllamaRawModel } from './fetch-models.ts';
-import type { ChatModelInfo } from '@floway-dev/upstream';
+import type { GenerationModelInfo } from '@floway-dev/upstream';
 
 // Across Ollama's thinking-capable families, only gpt-oss (harmony) renders
 // `.ThinkLevel` literally in its chat template — every other family (qwen3,
@@ -8,18 +8,18 @@ import type { ChatModelInfo } from '@floway-dev/upstream';
 // per-family signal to discriminate without baking in a family allowlist that
 // drifts as the catalog grows, and an honest `adaptive: true` would force
 // operators of effort-respecting families to opt out of the standard preset.
-// Operators who need stricter behavior can override `chat.reasoning` in the
-// manual row.
-export const chatFromOllamaRaw = (raw: OllamaRawModel): ChatModelInfo | undefined => {
-  const chat: ChatModelInfo = {};
+// Operators who need stricter behavior can override `generation.reasoning` in
+// the manual row.
+export const generationFromOllamaRaw = (raw: OllamaRawModel): GenerationModelInfo | undefined => {
+  const generation: GenerationModelInfo = {};
 
   if (raw.capabilities.has('vision')) {
-    chat.modalities = { input: ['text', 'image'], output: ['text'] };
+    generation.modalities = { input: ['text', 'image'], output: ['text'] };
   }
 
   if (raw.capabilities.has('thinking')) {
-    chat.reasoning = { effort: { supported: ['low', 'medium', 'high'], default: 'medium' } };
+    generation.reasoning = { effort: { supported: ['low', 'medium', 'high'], default: 'medium' } };
   }
 
-  return Object.keys(chat).length > 0 ? chat : undefined;
+  return Object.keys(generation).length > 0 ? generation : undefined;
 };

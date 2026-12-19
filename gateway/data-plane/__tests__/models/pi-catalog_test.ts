@@ -8,7 +8,7 @@ const model = (overrides: Partial<PublicModel> = {}): PublicModel => ({
   object: 'model',
   type: 'model',
   display_name: 'Model',
-  kind: 'chat',
+  kind: 'generation',
   limits: { max_context_window_tokens: 200000, max_output_tokens: 32000 },
   endpoints: { openaiResponses: {} },
   opaqueBlobCompatibilityScope: { bindToUpstream: true },
@@ -19,50 +19,57 @@ const catalogModel = (overrides: Partial<PublicModel> = {}) => toPiCatalog([mode
 
 describe('Pi model catalog', () => {
   test('preserves model identity, vision and known token limits in an independent provider', () => {
-    const mapped = catalogModel({ chat: { modalities: { input: ['text', 'image', 'audio'], output: ['text'] } } });
-    expect(catalogModel({ chat: { modalities: { input: ['audio'], output: ['text'] } } })).toBeUndefined();
+    const mapped = catalogModel({ generation: { modalities: { input: ['text', 'image', 'audio'], output: ['text'] } } });
+    expect(catalogModel({ generation: { modalities: { input: ['audio'], output: ['text'] } } })).toBeUndefined();
     expect(mapped).toMatchObject({ provider: 'floway', api: 'openai-responses', baseUrl: 'https://gateway.example/v1', contextWindow: 200000, maxTokens: 32000, input: ['text', 'image'], reasoning: false });
-    expect(toPiCatalog([model({ kind: 'embedding' })], 'https://gateway.example/v1', 'floway').models).toEqual([]);
+    expect(toPiCatalog([
+      model({ kind: 'embedding', endpoints: { openaiEmbeddings: {} } }),
+      model({
+        id: 'nano-banana-3',
+        endpoints: { geminiGenerateContent: {} },
+        generation: { modalities: { input: ['text', 'image'], output: ['image'] } },
+      }),
+    ], 'https://gateway.example/v1', 'floway').models).toEqual([]);
   });
 
   test('publishes only advertised named efforts and hides mandatory reasoning off', () => {
-    const mapped = catalogModel({ chat: { reasoning: { effort: { supported: ['low', 'medium', 'high'], default: 'medium' }, mandatory: true } } });
+    const mapped = catalogModel({ generation: { reasoning: { effort: { supported: ['low', 'medium', 'high'], default: 'medium' }, mandatory: true } } });
     expect(mapped.thinkingLevelMap).toEqual({ off: null, minimal: null, low: 'low', medium: 'medium', high: 'high', xhigh: null, max: null });
     expect(mapped.reasoning).toBe(true);
-    const disabled = catalogModel({ chat: { reasoning: { effort: { supported: ['none', 'high', 'max'], default: 'high' } } } });
+    const disabled = catalogModel({ generation: { reasoning: { effort: { supported: ['none', 'high', 'max'], default: 'high' } } } });
     expect(disabled.thinkingLevelMap.off).toBe('none');
     expect(disabled.thinkingLevelMap.max).toBe('max');
   });
 
   test('maps open-string efforts into free native slots without losing declared defaults', () => {
-    const mapped = catalogModel({ chat: { reasoning: { effort: { supported: ['fast', 'balanced', 'deep'], default: 'balanced' } } } });
+    const mapped = catalogModel({ generation: { reasoning: { effort: { supported: ['fast', 'balanced', 'deep'], default: 'balanced' } } } });
     expect(mapped.thinkingLevelMap.low).toBe('fast');
     expect(mapped.thinkingLevelMap.medium).toBe('balanced');
     expect(mapped.thinkingLevelMap.high).toBe('deep');
-    const collision = catalogModel({ chat: { reasoning: { effort: { supported: ['low', 'medium', 'custom'], default: 'custom' } } } });
+    const collision = catalogModel({ generation: { reasoning: { effort: { supported: ['low', 'medium', 'custom'], default: 'custom' } } } });
     expect(collision.thinkingLevelMap.low).toBe('low');
     expect(collision.thinkingLevelMap.medium).toBe('medium');
     expect(collision.thinkingLevelMap.high).toBe('custom');
-    expect(() => catalogModel({ chat: { reasoning: { effort: { supported: ['a', 'b', 'c', 'd', 'e', 'f', 'g'], default: 'a' } } } })).toThrow();
+    expect(() => catalogModel({ generation: { reasoning: { effort: { supported: ['a', 'b', 'c', 'd', 'e', 'f', 'g'], default: 'a' } } } })).toThrow();
   });
 
   test('selects native Anthropic for budget models and bounds every selectable budget', () => {
-    const mapped = catalogModel({ chat: { reasoning: { budget_tokens: { min: 4096, max: 10000 } } } });
+    const mapped = catalogModel({ generation: { reasoning: { budget_tokens: { min: 4096, max: 10000 } } } });
     expect(mapped.api).toBe('anthropic-messages');
     expect(mapped.thinkingBudgets).toEqual({ minimal: 4096, low: 4096, medium: 8192, high: 10000 });
     expect(mapped.thinkingLevelMap.off).toBe('off');
-    const adaptive = catalogModel({ chat: { reasoning: { adaptive: true } } });
+    const adaptive = catalogModel({ generation: { reasoning: { adaptive: true } } });
     expect(adaptive.api).toBe('anthropic-messages');
     expect(adaptive.compat).toEqual({ forceAdaptiveThinking: true });
     expect(adaptive.thinkingLevelMap).toEqual({ off: 'off', minimal: null, low: null, medium: null, high: 'high', xhigh: null, max: null });
     expect(adaptive.payloadRemovals).toEqual([['output_config', 'effort']]);
-    const mandatory = catalogModel({ chat: { reasoning: { adaptive: true, mandatory: true } } });
+    const mandatory = catalogModel({ generation: { reasoning: { adaptive: true, mandatory: true } } });
     expect(mandatory.thinkingLevelMap.off).toBe(null);
   });
 
   test('rejects a budget that cannot fit the native answer ceiling', () => {
-    expect(() => catalogModel({ limits: { max_output_tokens: 2048 }, chat: { reasoning: { budget_tokens: { min: 4096 } } } })).toThrow();
-    const mapped = catalogModel({ limits: { max_output_tokens: 10000 }, chat: { reasoning: { budget_tokens: { min: 1024 } } } });
+    expect(() => catalogModel({ limits: { max_output_tokens: 2048 }, generation: { reasoning: { budget_tokens: { min: 4096 } } } })).toThrow();
+    const mapped = catalogModel({ limits: { max_output_tokens: 10000 }, generation: { reasoning: { budget_tokens: { min: 1024 } } } });
     expect(mapped.thinkingBudgets?.high).toBe(8976);
   });
 

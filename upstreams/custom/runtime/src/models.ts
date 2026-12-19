@@ -10,7 +10,15 @@ import {
   type UpstreamOptionValues,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
-import { kindForEndpoints, type ModelEndpoints } from '@floway-dev/upstream-shared';
+import {
+  hasImageEndpoint,
+  hasTextGenerationEndpoint,
+  IMAGE_ENDPOINT_KEYS,
+  kindForEndpoints,
+  reconcileGenerationForEndpoints,
+  validateOutputModalitiesForEndpoints,
+  type ModelEndpoints,
+} from '@floway-dev/upstream-shared';
 
 const customRawToUpstreamModel = (
   model: CustomRawModel,
@@ -39,16 +47,52 @@ const customRawToUpstreamModel = (
   return partial;
 };
 
-// A published embedding/image/transcription kind maps directly to its endpoint;
-// chat takes the upstream default. Rerank rows are removed before this helper
-// because a kind alone cannot select their target wire. Unknown kinds use the
-// id heuristic, then fall back to the configured endpoints.
+const withoutImageEndpoints = (endpoints: ModelEndpoints): ModelEndpoints => {
+  const next: ModelEndpoints = { ...endpoints };
+  for (const key of IMAGE_ENDPOINT_KEYS) delete next[key];
+  return next;
+};
+
+// Published embedding/transcription kinds map directly to their endpoints;
+// generation uses the upstream default adjusted so explicit output modalities
+// stay compatible with OpenAI image endpoints. Rerank and decision rows are
+// skipped before this helper because a kind alone cannot select their wire.
+// Unknown kinds fall through to the id heuristic and then the configured
+// endpoints.
 const autoModelEndpoints = (model: CustomRawModel, configured: ModelEndpoints): ModelEndpoints => {
   if (model.kind === 'embedding') return { openaiEmbeddings: {} };
-  if (model.kind === 'image') return { openaiImagesGenerations: {}, openaiImagesEdits: {} };
   if (model.kind === 'transcription') return { openaiAudioTranscriptions: {} };
-  if (model.kind === 'chat') return configured;
+  if (model.kind === 'generation') {
+    const output = model.generation?.modalities?.output;
+    if (output && output.includes('image') && !output.includes('text')) {
+      return hasImageEndpoint(configured) || configured.geminiGenerateContent !== undefined
+        ? configured
+        : { openaiImagesGenerations: {}, openaiImagesEdits: {} };
+    }
+    if (output && !output.includes('image') && hasImageEndpoint(configured) && hasTextGenerationEndpoint(configured)) {
+      return withoutImageEndpoints(configured);
+    }
+    return configured;
+  }
   return inferEndpointsFromModelId(model.id) ?? configured;
+};
+
+const autoModelGeneration = (
+  kind: UpstreamModel['kind'],
+  rawModel: CustomRawModel,
+  endpoints: ModelEndpoints,
+): UpstreamModel['generation'] => {
+  if (kind !== 'generation') return undefined;
+  if (rawModel.generation !== undefined) {
+    return rawModel.generation.modalities !== undefined
+      && validateOutputModalitiesForEndpoints(endpoints, rawModel.generation.modalities.output) !== null
+      ? reconcileGenerationForEndpoints(rawModel.generation, endpoints)
+      : rawModel.generation;
+  }
+  if (!hasTextGenerationEndpoint(endpoints) && hasImageEndpoint(endpoints)) {
+    return { modalities: { input: ['text', 'image'] as const, output: ['image'] as const } };
+  }
+  return undefined;
 };
 
 const finalizeCustomModels = (
@@ -59,19 +103,20 @@ const finalizeCustomModels = (
   const models: UpstreamModel[] = [];
   for (const rawModel of response.data) {
     if (!rawModel.id) continue;
-    // A catalog kind alone cannot choose between the six incompatible rerank
-    // wires. The auto row remains visible in the dashboard's fetch result, but
-    // only a manual row with rerankTarget enters the routable provider catalog.
+    // A catalog kind alone cannot choose between incompatible rerank or
+    // decision wires, so skip auto-fetched rows; operators declare them as
+    // manual rows with an explicit target.
     if (rawModel.kind === 'rerank' || rawModel.kind === 'decision') continue;
     const endpoints = autoModelEndpoints(rawModel, configuredEndpoints);
     const kind = kindForEndpoints(endpoints);
+    const generation = autoModelGeneration(kind, rawModel, endpoints);
     models.push({
       ...customRawToUpstreamModel(rawModel),
       kind,
       endpoints,
       upstreamData: rawModel.id,
       options,
-      ...(kind === 'chat' && rawModel.chat ? { chat: rawModel.chat } : {}),
+      ...(generation ? { generation } : {}),
     });
   }
   return models;
@@ -100,7 +145,7 @@ export const projectCustomManualModels = (
     };
     if (model.display_name !== undefined) internal.display_name = model.display_name;
     if (model.pricing) internal.pricing = model.pricing;
-    if (kind === 'chat' && model.chat) internal.chat = model.chat;
+    if (kind === 'generation' && model.generation) internal.generation = model.generation;
     return internal;
   });
 };

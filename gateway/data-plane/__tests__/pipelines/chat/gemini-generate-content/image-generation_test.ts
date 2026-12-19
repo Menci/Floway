@@ -130,7 +130,7 @@ describe('chat/gemini-generate-content image generation routing', () => {
     await seedUpstream(env.repo, makeUpstreamRecord(), [
       makeTestUpstreamModel({
         id: 'gpt-image-2.5-flare',
-        kind: 'image',
+        kind: 'generation',
         endpoints: { openaiImagesGenerations: {}, openaiImagesEdits: {} },
       }),
     ]);
@@ -206,7 +206,7 @@ describe('chat/gemini-generate-content image generation routing', () => {
     await seedUpstream(env.repo, makeUpstreamRecord(), [
       makeTestUpstreamModel({
         id: 'gpt-image-2.5-flare',
-        kind: 'image',
+        kind: 'generation',
         endpoints: { openaiImagesGenerations: {}, openaiImagesEdits: {} },
       }),
     ]);
@@ -272,24 +272,24 @@ describe('chat/gemini-generate-content image generation routing', () => {
     await seedUpstream(env.repo, makeUpstreamRecord({ id: 'up_gem_native', sortOrder: 0 }), [
       makeTestUpstreamModel({
         id: 'gemini-3.1-flash-image',
-        kind: 'chat',
+        kind: 'generation',
         endpoints: { geminiGenerateContent: {} },
       }),
       makeTestUpstreamModel({
         id: 'text-only-chat',
-        kind: 'chat',
+        kind: 'generation',
         endpoints: { openaiChatCompletions: {} },
       }),
     ]);
     await seedUpstream(env.repo, makeUpstreamRecord({ id: 'up_img_fallback', sortOrder: 1 }), [
       makeTestUpstreamModel({
         id: 'gemini-3.1-flash-image',
-        kind: 'image',
+        kind: 'generation',
         endpoints: { openaiImagesGenerations: {}, openaiImagesEdits: {} },
       }),
       makeTestUpstreamModel({
         id: 'image-only-model',
-        kind: 'image',
+        kind: 'generation',
         endpoints: { openaiImagesGenerations: {} },
       }),
     ]);
@@ -355,7 +355,7 @@ describe('chat/gemini-generate-content image generation routing', () => {
     await seedUpstream(env.repo, makeUpstreamRecord(), [
       makeTestUpstreamModel({
         id: 'gpt-image-2.5-flare',
-        kind: 'image',
+        kind: 'generation',
         endpoints: { openaiImagesGenerations: {} },
       }),
     ]);
@@ -447,8 +447,8 @@ describe('chat/gemini-generate-content image generation routing', () => {
     await seedUpstream(env.repo, makeUpstreamRecord(), [
       makeTestUpstreamModel({
         id: 'gemini-3.1-flash-image',
-        kind: 'chat',
-        chat: { modalities: { input: ['text', 'image'], output: ['text', 'image'] } },
+        kind: 'generation',
+        generation: { modalities: { input: ['text', 'image'], output: ['text', 'image'] } },
         endpoints: { geminiGenerateContent: {} },
       }),
     ]);
@@ -517,7 +517,7 @@ describe('chat/gemini-generate-content image generation routing', () => {
     await seedUpstream(env.repo, makeUpstreamRecord(), [
       makeTestUpstreamModel({
         id: 'gpt-image-2.5-flare',
-        kind: 'image',
+        kind: 'generation',
         endpoints: { openaiImagesGenerations: {} },
       }),
     ]);
@@ -575,47 +575,86 @@ describe('chat/gemini-generate-content image generation routing', () => {
     });
   });
 
-  it('rejects text-only GenerateContent requests on an image-kind alias targeting an image-output chat model', async () => {
+  it('rejects image-only geminiGenerateContent models on text routes while serving image-modality GenerateContent', async () => {
     const env = createTestPipelineEnv();
     await seedUpstream(env.repo, makeUpstreamRecord(), [
       makeTestUpstreamModel({
-        id: 'gemini-3.1-flash-image',
-        kind: 'chat',
-        chat: { modalities: { input: ['text', 'image'], output: ['text', 'image'] } },
+        id: 'nano-banana-3',
+        kind: 'generation',
+        generation: { modalities: { input: ['text', 'image'], output: ['image'] } },
         endpoints: { geminiGenerateContent: {} },
       }),
     ]);
-    await env.repo.modelAliases.insert({
-      id: 'alias_img_only',
-      name: 'art-gemini',
-      kind: 'image',
-      selection: 'first-available',
-      displayName: null,
-      visibleInModelsList: true,
-      targets: [{ target_model_id: 'gemini-3.1-flash-image', rules: {} }],
-      announcedMetadata: null,
-      sortOrder: 0,
-      createdAt: '2026-01-01T00:00:00.000Z',
-      updatedAt: '2026-01-01T00:00:00.000Z',
-    });
 
-    let called = false;
+    let calls = 0;
     await withUpstreamHandlers({
       custom: {
-        geminiGenerateContent: async () => {
-          called = true;
-          throw new Error('should not dispatch text-only turn to image-kind alias');
+        geminiGenerateContent: async (_req, scope) => {
+          calls += 1;
+          const stream = createStream<Result<GeminiGenerateContentStreamEvent, OperationStreamError>>(scope, () => (async function* () {
+            yield ok({
+              candidates: [{
+                index: 0,
+                content: { role: 'model', parts: [{ inlineData: { mimeType: 'image/png', data: PNG_B64 } }] },
+                finishReason: 'STOP',
+              }],
+            });
+          })());
+          return {
+            'outbound.dialStartedAt': performance.now(),
+            response: operationOk({ status: 200, headers: [] }, stream),
+          };
         },
       },
     }, async () => {
-      const res = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
-        url: 'http://localhost/v1beta/models/art-gemini:generateContent',
+      const textOnlyGemini = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+        url: 'http://localhost/v1beta/models/nano-banana-3:generateContent',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'Just chat' }] }],
         }),
       });
-      expect(res.status).toBe(400);
-      expect(called).toBe(false);
+      expect(textOnlyGemini.status).toBe(400);
+      expect(JSON.parse(textOnlyGemini.bodyText)).toMatchObject({
+        error: {
+          code: 400,
+          status: 'INVALID_ARGUMENT',
+        },
+      });
+
+      const chatCompletions = await runHttpEntry(getCompiledDataPlane().httpRoutes.openaiChatCompletions, env.services, {
+        url: 'http://localhost/v1/chat/completions',
+        body: jsonBody({ model: 'nano-banana-3', messages: [{ role: 'user', content: 'Hello' }] }),
+      });
+      expect(chatCompletions.status).toBe(400);
+
+      const responses = await runHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env.services, {
+        url: 'http://localhost/v1/responses',
+        body: jsonBody({ model: 'nano-banana-3', input: 'Hello' }),
+      });
+      expect(responses.status).toBe(400);
+
+      const messages = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+        url: 'http://localhost/v1/messages',
+        body: jsonBody({ model: 'nano-banana-3', max_tokens: 16, messages: [{ role: 'user', content: 'Hello' }] }),
+      });
+      expect(messages.status).toBe(400);
+
+      const countTokens = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessagesCountTokens, env.services, {
+        url: 'http://localhost/v1/messages/count_tokens',
+        body: jsonBody({ model: 'nano-banana-3', messages: [{ role: 'user', content: 'Hello' }] }),
+      });
+      expect(countTokens.status).toBe(400);
+      expect(calls).toBe(0);
+
+      const imageGemini = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+        url: 'http://localhost/v1beta/models/nano-banana-3:generateContent',
+        body: jsonBody({
+          contents: [{ role: 'user', parts: [{ text: 'Draw a banana' }] }],
+          generationConfig: { responseModalities: ['IMAGE'] },
+        }),
+      });
+      expect(imageGemini.status).toBe(200);
+      expect(calls).toBe(1);
     });
   });
 
@@ -624,7 +663,7 @@ describe('chat/gemini-generate-content image generation routing', () => {
     await seedUpstream(env.repo, makeUpstreamRecord(), [
       makeTestUpstreamModel({
         id: 'mixed-model',
-        kind: 'image',
+        kind: 'generation',
         endpoints: { geminiGenerateContent: {}, openaiImagesGenerations: {} },
       }),
     ]);
@@ -677,14 +716,14 @@ describe('chat/gemini-generate-content image generation routing', () => {
     await seedUpstream(env.repo, makeUpstreamRecord({ id: 'up_img_a', sortOrder: 0 }), [
       makeTestUpstreamModel({
         id: 'gpt-image-failover',
-        kind: 'image',
+        kind: 'generation',
         endpoints: { openaiImagesGenerations: {} },
       }),
     ]);
     await seedUpstream(env.repo, makeUpstreamRecord({ id: 'up_img_b', sortOrder: 1 }), [
       makeTestUpstreamModel({
         id: 'gpt-image-failover',
-        kind: 'image',
+        kind: 'generation',
         endpoints: { openaiImagesGenerations: {} },
       }),
     ]);

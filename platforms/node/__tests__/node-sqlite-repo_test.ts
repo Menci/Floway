@@ -117,7 +117,7 @@ test('repository JSON codecs round-trip upstream, alias, and OpenAI Responses st
         id: 'node-model',
         upstreamModelId: 'node-model',
         limits: {},
-        kind: 'chat',
+        kind: 'generation',
         endpoints: { openaiChatCompletions: {} },
         opaqueBlobCompatibilityScope: { bindToUpstream: true },
         options: stubUpstreamOptions({ vendorDialect: 'qwen' }),
@@ -127,7 +127,7 @@ test('repository JSON codecs round-trip upstream, alias, and OpenAI Responses st
   await repo.modelAliases.insert({
     id: 'alias_node',
     name: 'node-alias',
-    kind: 'chat',
+    kind: 'generation',
     selection: 'first-available',
     displayName: null,
     visibleInModelsList: true,

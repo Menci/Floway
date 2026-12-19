@@ -3,13 +3,17 @@ import { useState } from 'react';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { ClientSettingsCards } from '../../../src/components/client-settings/cards';
-import type { CodexModelsPreview } from '../../../src/components/client-settings/codex-auto-approval-card';
+import {
+  codexPreviewFromModelsResult,
+  type CodexModelsPreview,
+} from '../../../src/components/client-settings/codex-auto-approval-card';
 import {
   hasInvalidClientSettingsDraft,
   toClientSettingsOverrides,
   type ClientSettingsDraft,
 } from '../../../src/components/client-settings/draft';
 import { i18n, setLanguage } from '../../../src/i18n';
+import { catalogModel } from '../../api/model-fixture';
 import {
   resolveClientSettings,
   type ClientSettingsLayers,
@@ -318,5 +322,23 @@ describe('ClientSettingsCards', () => {
     expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Rule 1' }).value).toBe('codex-auto-review');
     expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Rule 2' }).value).toBe('');
     expect(screen.getByRole('button', { name: i18n.t('settings.client.codexAutoApproval.rulesHintLabel') })).toBeTruthy();
+  });
+
+  it('includes only listed text-chat generation models in the Codex auto-approval preview', () => {
+    expect(codexPreviewFromModelsResult({
+      data: {
+        data: [
+          catalogModel('gpt-5.6-luna'),
+          catalogModel('unlisted-chat', { unlisted: true }),
+          catalogModel('image-only-output', {
+            endpoints: { geminiGenerateContent: {} },
+            generation: { modalities: { input: ['text'], output: ['image'] } },
+          }),
+        ],
+      },
+    })).toEqual({
+      status: 'ready',
+      modelIds: ['gpt-5.6-luna'],
+    });
   });
 });

@@ -32,7 +32,7 @@ export const announcedMetadataIssues = (metadata: AnnouncedMetadata): AnnouncedM
   for (const [key, value] of Object.entries(metadata.limits ?? {})) {
     if (!isTokenCount(value)) issues[key as AnnouncedMetadataField] = 'models.aliases.validation.metadataNumber';
   }
-  const budget = metadata.chat?.reasoning?.budget_tokens;
+  const budget = metadata.generation?.reasoning?.budget_tokens;
   if (budget?.min !== undefined && !isTokenCount(budget.min)) issues.budgetMin = 'models.aliases.validation.metadataNumber';
   if (budget?.max !== undefined && !isTokenCount(budget.max)) issues.budgetMax = 'models.aliases.validation.metadataNumber';
   // Report the ordering only once both ends are readable numbers.

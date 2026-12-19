@@ -33,7 +33,7 @@ test('multi-level inheritance governs OpenAI Responses retention on HTTP request
       manualModels: [
         {
           upstreamModelId: 'omni-chat',
-          kind: 'chat',
+          kind: 'generation',
           endpoints: { openaiResponses: {} },
         },
       ],

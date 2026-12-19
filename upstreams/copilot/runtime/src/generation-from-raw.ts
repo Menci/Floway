@@ -1,5 +1,5 @@
 import type { CopilotRawModel } from './types.ts';
-import type { ChatModelInfo } from '@floway-dev/upstream';
+import type { GenerationModelInfo } from '@floway-dev/upstream';
 import type { InputModality } from '@floway-dev/upstream-shared';
 
 // Copilot's `/models` catalog omits audio input capabilities across all models
@@ -20,21 +20,21 @@ const COPILOT_AUDIO_INPUT_MODELS: ReadonlySet<string> = new Set([
   'gpt-6.3-astra',
 ]);
 
-export const chatFromCopilotRaw = (raw: CopilotRawModel): ChatModelInfo | undefined => {
+export const generationFromCopilotRaw = (raw: CopilotRawModel): GenerationModelInfo | undefined => {
   const supports = raw.capabilities?.supports;
   const hasAudio = COPILOT_AUDIO_INPUT_MODELS.has(raw.id);
   if (!supports && !hasAudio) return undefined;
 
-  const chat: ChatModelInfo = {};
+  const generation: GenerationModelInfo = {};
 
   const input: InputModality[] = ['text'];
   if (supports?.vision === true) input.push('image');
   if (hasAudio) input.push('audio');
   if (input.length > 1) {
-    chat.modalities = { input, output: ['text'] };
+    generation.modalities = { input, output: ['text'] };
   }
 
-  const reasoning: NonNullable<ChatModelInfo['reasoning']> = {};
+  const reasoning: NonNullable<GenerationModelInfo['reasoning']> = {};
   const efforts = supports?.reasoning_effort;
   if (efforts && efforts.length > 0) {
     const def = efforts.includes('medium') ? 'medium' : efforts[0];
@@ -52,7 +52,7 @@ export const chatFromCopilotRaw = (raw: CopilotRawModel): ChatModelInfo | undefi
     reasoning.adaptive = true;
   }
 
-  if (Object.keys(reasoning).length > 0) chat.reasoning = reasoning;
+  if (Object.keys(reasoning).length > 0) generation.reasoning = reasoning;
 
-  return Object.keys(chat).length > 0 ? chat : undefined;
+  return Object.keys(generation).length > 0 ? generation : undefined;
 };

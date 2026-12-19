@@ -1,7 +1,7 @@
-import { chatFromCopilotRaw } from './chat-from-raw.ts';
 import { assertCopilotUpstreamRecord } from './config.ts';
 import { COPILOT_DEFAULT_OPTIONS, defaultOptionsForCopilotModel } from './defaults.ts';
 import { fetchCopilotModels } from './fetch-models.ts';
+import { generationFromCopilotRaw } from './generation-from-raw.ts';
 import { emptyKnownModels, mergeKnownModels, projectKnownModels } from './known-models.ts';
 import { mergeCopilotVariants } from './merge-variants.ts';
 import { type ModelSelectionHints, resolveCopilotRawModel } from './model-selection.ts';
@@ -18,8 +18,10 @@ import {
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 import {
-  type DecisionTarget,
+  hasImageEndpoint,
+  hasTextGenerationEndpoint,
   kindForEndpoints,
+  type DecisionTarget,
   type ModelEndpointKey,
   type ModelEndpoints,
 } from '@floway-dev/upstream-shared';
@@ -29,18 +31,18 @@ export interface CopilotUpstreamData {
 }
 
 // Project Copilot's raw `/models` shape into the slim provider-neutral fields.
-// kind/endpoints/upstreamData/options/optionOverrides are set by the caller
-// because they depend on Copilot's endpoint knowledge and the multi-layer
-// option resolution.
+// kind/endpoints/generation/upstreamData/options/optionOverrides are set by
+// the caller because they depend on Copilot's endpoint knowledge and the
+// multi-layer option resolution.
 const copilotRawToUpstreamModel = (
   model: CopilotRawModel,
-): Omit<UpstreamModel, 'kind' | 'endpoints' | 'upstreamData' | 'options' | 'optionOverrides'> => {
+): Omit<UpstreamModel, 'kind' | 'endpoints' | 'generation' | 'upstreamData' | 'options' | 'optionOverrides'> => {
   const limits: UpstreamModel['limits'] = {};
   if (model.capabilities?.limits?.max_output_tokens !== undefined) limits.max_output_tokens = model.capabilities.limits.max_output_tokens;
   if (model.capabilities?.limits?.max_context_window_tokens !== undefined) limits.max_context_window_tokens = model.capabilities.limits.max_context_window_tokens;
   if (model.capabilities?.limits?.max_prompt_tokens !== undefined) limits.max_prompt_tokens = model.capabilities.limits.max_prompt_tokens;
 
-  const partial: Omit<UpstreamModel, 'kind' | 'endpoints' | 'upstreamData' | 'options' | 'optionOverrides'> = {
+  const partial: Omit<UpstreamModel, 'kind' | 'endpoints' | 'generation' | 'upstreamData' | 'options' | 'optionOverrides'> = {
     id: model.id,
     upstreamModelId: model.id,
     limits,
@@ -50,8 +52,6 @@ const copilotRawToUpstreamModel = (
   if (model.created !== undefined) partial.created = model.created;
   const displayName = model.display_name ?? model.name;
   if (displayName !== undefined) partial.display_name = displayName;
-  const chat = chatFromCopilotRaw(model);
-  if (chat !== undefined) partial.chat = chat;
   return partial;
 };
 
@@ -182,6 +182,19 @@ export const rawModelFor = (
   return resolveCopilotRawModel({ object: 'list', data: rawModels }, model.upstreamModelId, hints) ?? rawModels[0];
 };
 
+const generationForCopilotModel = (
+  kind: UpstreamModel['kind'],
+  endpoints: ModelEndpoints,
+  mergedModel: CopilotRawModel,
+): UpstreamModel['generation'] => {
+  if (kind !== 'generation') return undefined;
+  const projected = generationFromCopilotRaw(mergedModel);
+  if (!hasTextGenerationEndpoint(endpoints) && hasImageEndpoint(endpoints)) {
+    return { ...projected, modalities: { input: ['text', 'image'] as const, output: ['image'] as const } };
+  }
+  return projected;
+};
+
 const finalizeCopilotModels = (
   rawModels: CopilotRawModel[],
   upstreamOverrides: UpstreamOptionOverrides,
@@ -197,13 +210,16 @@ const finalizeCopilotModels = (
       throw new Error(`Copilot model projection invariant violated: merged model '${mergedModel.id}' has no raw variant group (raw model ids: ${rawIds})`);
     }
     const endpoints = copilotModelEndpoints(variants);
+    const kind = kindForEndpoints(endpoints);
     const pricing = pricingForCopilotPublicModelId(mergedModel.id);
+    const generation = generationForCopilotModel(kind, endpoints, mergedModel);
     const draft: Omit<UpstreamModel, 'options'> = {
       ...copilotRawToUpstreamModel(mergedModel),
       upstreamModelId: mergedModel.id,
-      kind: kindForEndpoints(endpoints),
+      kind,
       endpoints,
       upstreamData: { rawModels: variants } satisfies CopilotUpstreamData,
+      ...(generation !== undefined ? { generation } : {}),
       ...(endpoints.decision ? { decisionTarget: copilotDecisionTarget(variants) } : {}),
       ...(pricing ? { pricing } : {}),
       ...((mergedModel.owned_by?.toLowerCase() === 'openai' || /^(?:gpt-|o[134](?:-|$)|codex-)/.test(mergedModel.id))

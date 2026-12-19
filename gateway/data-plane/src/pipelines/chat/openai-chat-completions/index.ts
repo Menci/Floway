@@ -42,6 +42,7 @@ import { encodeHex } from '@floway-dev/json-shared';
 import { compose, defineSpace } from '@floway-dev/pipeline';
 import { isOpenAIChatCompletionsErrorEvent } from '@floway-dev/protocols/openai-chat-completions';
 import { protocolOpSpaces } from '@floway-dev/upstream';
+import { modelSupportsTextOutput } from '@floway-dev/upstream-shared';
 
 // Protocol-private request metadata for `stream_options.include_usage`.
 const openaiStreamUsageSpace = defineSpace<{ includeUsage: boolean }, Record<never, never>>();
@@ -69,8 +70,8 @@ export const openaiChatCompletionsRoute = defineHttpRoute(
         stampEvent: (event, id) => (isOpenAIChatCompletionsErrorEvent(event) ? event : { ...event, id }),
       }),
       createResolveCandidatesStage({
-        kind: 'chat',
-        supports: candidate => openaiChatCompletionsTargetPicker.canServe(candidate.model.endpoints),
+        kind: 'generation',
+        supports: candidate => modelSupportsTextOutput(candidate.model) && openaiChatCompletionsTargetPicker.canServe(candidate.model.endpoints),
         missingModelError: openaiChatCompletionsMissingModelError,
         unsupportedModelError: openaiChatCompletionsUnsupportedModelError,
       }),

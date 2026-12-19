@@ -1,7 +1,7 @@
 import { test } from 'vitest';
 
-import { chatFromOllamaRaw } from '../src/chat-from-raw.ts';
 import type { OllamaRawModel } from '../src/fetch-models.ts';
+import { generationFromOllamaRaw } from '../src/generation-from-raw.ts';
 import { assertEquals } from '@floway-dev/test-utils';
 
 const rawModel = (id: string, capabilities: string[]): OllamaRawModel => ({
@@ -11,14 +11,14 @@ const rawModel = (id: string, capabilities: string[]): OllamaRawModel => ({
 
 const EFFORT_PRESET = { supported: ['low', 'medium', 'high'], default: 'medium' };
 
-test('chatFromOllamaRaw vision + thinking → both modalities and effort reasoning', () => {
-  const chat = chatFromOllamaRaw(rawModel('gpt-oss:120b', ['vision', 'thinking']));
-  assertEquals(chat, {
+test('generationFromOllamaRaw vision + thinking → both modalities and effort reasoning', () => {
+  const generation = generationFromOllamaRaw(rawModel('gpt-oss:120b', ['vision', 'thinking']));
+  assertEquals(generation, {
     modalities: { input: ['text', 'image'], output: ['text'] },
     reasoning: { effort: EFFORT_PRESET },
   });
 });
 
-test('chatFromOllamaRaw neither vision nor thinking → undefined', () => {
-  assertEquals(chatFromOllamaRaw(rawModel('mistral:7b', ['completion', 'tools'])), undefined);
+test('generationFromOllamaRaw neither vision nor thinking → undefined', () => {
+  assertEquals(generationFromOllamaRaw(rawModel('mistral:7b', ['completion', 'tools'])), undefined);
 });

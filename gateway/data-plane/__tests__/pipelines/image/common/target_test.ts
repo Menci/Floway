@@ -13,18 +13,18 @@ describe('pipelines/image/common/target', () => {
 
     const geminiWithoutOutputModality = makeTestUpstreamModel({
       id: 'gemini-untagged',
-      kind: 'chat',
+      kind: 'generation',
       endpoints: { geminiGenerateContent: {} },
     });
     const geminiWithImageOutput = makeTestUpstreamModel({
       id: 'gemini-3.1-flash-image',
-      kind: 'chat',
-      chat: { modalities: { input: ['text', 'image'], output: ['text', 'image'] } },
+      kind: 'generation',
+      generation: { modalities: { input: ['text', 'image'], output: ['text', 'image'] } },
       endpoints: { geminiGenerateContent: {} },
     });
     const gptImage = makeTestUpstreamModel({
       id: 'gpt-image-2',
-      kind: 'image',
+      kind: 'generation',
       endpoints: { openaiImagesGenerations: {} },
     });
 

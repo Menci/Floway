@@ -46,7 +46,7 @@ const defaultAzureModels: UpstreamModelConfig[] = [
   {
     upstreamModelId: 'gpt-prod',
     publicModelId: 'gpt-public',
-    kind: 'chat',
+    kind: 'generation',
     endpoints: { openaiChatCompletions: {}, openaiResponses: {}, openaiEmbeddings: {} },
     display_name: 'GPT Public',
     limits: { max_context_window_tokens: 128000 },
@@ -54,7 +54,7 @@ const defaultAzureModels: UpstreamModelConfig[] = [
   {
     upstreamModelId: 'gpt-small',
     publicModelId: ' ',
-    kind: 'chat',
+    kind: 'generation',
     endpoints: { openaiChatCompletions: {} },
   },
 ];
@@ -456,7 +456,7 @@ describe('azureUpstreamRegistration', () => {
         {
           upstreamModelId: 'claude-prod',
           publicModelId: 'claude-public',
-          kind: 'chat',
+          kind: 'generation',
           endpoints: { anthropicMessages: {} },
         },
       ],
@@ -538,7 +538,7 @@ describe('azureUpstreamRegistration', () => {
       repo: stubUpstreamRuntimeRepo(),
       manualModels: [{
         upstreamModelId: 'gpt-image-2',
-        kind: 'image',
+        kind: 'generation',
         endpoints: { openaiImagesEdits: {} },
       }],
     });
@@ -714,7 +714,7 @@ describe('azureUpstreamRegistration', () => {
       repo: stubUpstreamRuntimeRepo(),
       manualModels: [{
         upstreamModelId: 'gpt-prod',
-        kind: 'chat',
+        kind: 'generation',
         endpoints: { openaiCompletions: {}, openaiImagesGenerations: {} },
       }],
     });

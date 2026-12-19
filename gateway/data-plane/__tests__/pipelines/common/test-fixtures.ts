@@ -87,7 +87,7 @@ export const makeTestUpstreamSnapshot = (overrides: Partial<UpstreamSnapshot> = 
 export const makeTestUpstreamModel = (overrides: Partial<UpstreamModel> = {}): UpstreamModel => ({
   id: 'gpt-test',
   upstreamModelId: 'gpt-test-wire',
-  kind: 'chat',
+  kind: 'generation',
   limits: { max_output_tokens: 4096, max_context_window_tokens: 128_000 },
   endpoints: { openaiChatCompletions: {}, openaiResponses: {}, anthropicMessages: {}, geminiGenerateContent: {} },
   opaqueBlobCompatibilityScope: { bindToUpstream: true },

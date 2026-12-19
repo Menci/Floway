@@ -24,7 +24,7 @@ export const projectAzureModels = (
       limits: { ...(model.limits ?? {}) },
       ...(model.display_name !== undefined ? { display_name: model.display_name } : {}),
       ...(model.pricing ? { pricing: model.pricing } : {}),
-      ...(kind === 'chat' && model.chat ? { chat: model.chat } : {}),
+      ...(kind === 'generation' && model.generation ? { generation: model.generation } : {}),
       kind,
       endpoints,
       upstreamData: { upstreamModelId: model.upstreamModelId },

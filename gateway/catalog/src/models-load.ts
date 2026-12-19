@@ -35,7 +35,7 @@ export const toPublicModel = (model: InternalModel): PublicModel => {
     info.created_at = new Date(model.created * 1000).toISOString();
   }
   if (model.pricing) info.pricing = model.pricing;
-  if (model.chat) info.chat = model.chat;
+  if (model.generation) info.generation = model.generation;
   if (model.aliasedFrom !== undefined) {
     info.aliasedFrom = {
       selection: model.aliasedFrom.selection,

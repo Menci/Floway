@@ -9,7 +9,7 @@ export const customWebEn = {
       fetchModels: 'Fetch upstream models',
       fetchModelsAuthStyle: 'Model catalog authentication',
       catalogPath: 'Catalog path',
-      defaultEndpoints: 'Default LLM endpoints',
+      defaultEndpoints: 'Default generation endpoints',
       pathOverrides: 'Path overrides',
       openaiResponsesRetention: 'OpenAI Responses retention',
       openaiResponsesWebSocket: 'OpenAI Responses WebSocket',

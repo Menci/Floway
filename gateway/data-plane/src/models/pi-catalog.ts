@@ -1,7 +1,7 @@
 import { piThinkingLevelMap, type PiThinkingLevel, type PiThinkingLevelMap } from '@floway-dev/gateway-agent-setup-shared';
 import type { PublicModel } from '@floway-dev/gateway-contracts';
 import { decimalStringToNumber, multiplyDecimalStrings, type PriceVector } from '@floway-dev/pricing';
-import type { ChatModelInfo } from '@floway-dev/upstream-shared';
+import { modelSupportsTextChat, type GenerationModelInfo } from '@floway-dev/upstream-shared';
 
 interface PiCostRates {
   input: number;
@@ -60,7 +60,7 @@ const piCost = (model: PublicModel): PiModel['cost'] => {
   return { ...piCostRates(base!.rates), ...(tiers.length > 0 ? { tiers } : {}) };
 };
 
-const piReasoning = (modelId: string, reasoning: ChatModelInfo['reasoning'], maxTokens: number): Pick<PiModel, 'reasoning' | 'thinkingLevelMap' | 'thinkingBudgets' | 'effortOverrides' | 'payloadRemovals' | 'compat'> => {
+const piReasoning = (modelId: string, reasoning: GenerationModelInfo['reasoning'], maxTokens: number): Pick<PiModel, 'reasoning' | 'thinkingLevelMap' | 'thinkingBudgets' | 'effortOverrides' | 'payloadRemovals' | 'compat'> => {
   const supported = reasoning?.effort?.supported ?? [];
   const hasBudget = reasoning?.budget_tokens !== undefined;
   const enabled = supported.length > 0 || hasBudget || reasoning?.adaptive === true || reasoning?.mandatory === true;
@@ -98,16 +98,16 @@ const piReasoning = (modelId: string, reasoning: ChatModelInfo['reasoning'], max
 };
 
 export const toPiCatalog = (models: readonly PublicModel[], baseUrl: string, provider: string): { models: PiModel[] } => ({
-  models: models.filter(model => model.kind === 'chat' && (model.chat?.modalities?.input.some(m => m !== 'audio') ?? true)).map(model => ({
+  models: models.filter(model => modelSupportsTextChat(model) && (model.generation?.modalities?.input.some(m => m !== 'audio') ?? true)).map(model => ({
     id: model.id,
     name: model.display_name || model.id,
     provider,
-    api: model.chat?.reasoning?.budget_tokens !== undefined || model.chat?.reasoning?.adaptive === true
+    api: model.generation?.reasoning?.budget_tokens !== undefined || model.generation?.reasoning?.adaptive === true
       ? 'anthropic-messages'
       : 'openai-responses',
-    baseUrl: model.chat?.reasoning?.budget_tokens !== undefined || model.chat?.reasoning?.adaptive === true ? baseUrl.replace(/\/v1$/, '') : baseUrl,
-    ...piReasoning(model.id, model.chat?.reasoning, model.limits.max_output_tokens ?? PI_DEFAULT_MAX_TOKENS),
-    input: model.chat?.modalities?.input.filter(m => m !== 'audio') ?? ['text'],
+    baseUrl: model.generation?.reasoning?.budget_tokens !== undefined || model.generation?.reasoning?.adaptive === true ? baseUrl.replace(/\/v1$/, '') : baseUrl,
+    ...piReasoning(model.id, model.generation?.reasoning, model.limits.max_output_tokens ?? PI_DEFAULT_MAX_TOKENS),
+    input: model.generation?.modalities?.input.filter(m => m !== 'audio') ?? ['text'],
     contextWindow: model.limits.max_context_window_tokens ?? PI_DEFAULT_CONTEXT_WINDOW,
     maxTokens: model.limits.max_output_tokens ?? PI_DEFAULT_MAX_TOKENS,
     cost: piCost(model),

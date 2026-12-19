@@ -192,7 +192,7 @@ describe('pipelines/embeddings/openai-embeddings', () => {
     const bg: Promise<unknown>[] = [];
     await seedModel(env, 'up_chat', makeTestUpstreamModel({
       id: 'gpt-chat-only',
-      kind: 'chat',
+      kind: 'generation',
       endpoints: { openaiChatCompletions: {} },
     }));
 

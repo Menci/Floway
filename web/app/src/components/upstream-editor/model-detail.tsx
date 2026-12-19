@@ -4,17 +4,28 @@ import { useEffect, useId, useRef } from 'react';
 import type { UpstreamRecord } from '../../api/types';
 import { type TFunction, useTranslation } from '../../i18n/translation';
 import { useRequiredUpstreamWebRegistration } from '../../upstreams';
-import { pruneLimitsForKind } from '../models/limits';
+import { limitKeysForKind, pruneLimitsForKind } from '../models/limits';
 import { ModelLimitsFields } from '../models/limits-editor';
 import { ModelModalitiesFields } from '../models/modalities-editor';
 import { publicModelId, type ModelRow } from './data';
 import { DecisionTargetEditor } from './decision-target-editor';
-import { chatEndpointKeysFor, endpointOptionsFor, modelKindsFor, shapeForKind } from './endpoints';
+import { endpointOptionsFor, generationEndpointKeysFor, modelKindsFor, shapeForKind } from './endpoints';
 import { type ModelValidationField, modelValidationIssues } from './model-validation';
 import { UpstreamOptionsEditor } from './options';
 import { PricingEditor } from './pricing-editor';
 import { RerankTargetEditor } from './rerank-target-editor';
-import { IMAGE_ENDPOINT_KEYS, modelSupportsImageOutput, type ChatModelInfo, type UpstreamModelConfig } from '@floway-dev/upstream-shared';
+import {
+  defaultOutputModalitiesForEndpoints,
+  hasChatEndpoint,
+  hasImageEndpoint,
+  hasTextGenerationEndpoint,
+  modelSupportsImageOutput,
+  reconcileGenerationForEndpoints,
+  type GenerationModelInfo,
+  type InputModality,
+  type ModelEndpoints,
+  type UpstreamModelConfig,
+} from '@floway-dev/upstream-shared';
 import { EditorSection } from '@floway-dev/upstream-web';
 import { applyFieldPatch, type FieldPatch } from '@floway-dev/web-lib';
 import {
@@ -75,29 +86,37 @@ export function ModelDetail({
     if (fieldsReadOnly) return;
     onChange(applyFieldPatch(row.config, next));
   };
-  const setKind = (kind: UpstreamModelConfig['kind']) => patch({
-    kind,
-    chat: kind === 'chat' ? row.config.chat : undefined,
-    // Only a chat turn carries an opaque blob, so the scope goes with the kind.
-    opaqueBlobCompatibilityScope: kind === 'chat' ? row.config.opaqueBlobCompatibilityScope : undefined,
-    rerankTarget: undefined,
-    decisionTarget: undefined,
-    // A kind keeps only the limits it can state, so a value the form no longer
-    // shows is not written back as a budget the new kind cannot mean.
-    ...(kind !== row.config.kind ? { limits: pruneLimitsForKind(row.config.limits, kind) } : {}),
-    ...shapeForKind(kind, row.config, record.kind),
-  });
+  const setKind = (kind: UpstreamModelConfig['kind']) => {
+    const shaped = shapeForKind(kind, row.config, record.kind);
+    const keepChatScope = kind === 'generation' && hasChatEndpoint(shaped.endpoints);
+    patch({
+      kind,
+      generation: kind === 'generation' ? row.config.generation : undefined,
+      // Only conversational endpoints carry opaque history blobs, so the scope goes with them.
+      opaqueBlobCompatibilityScope: keepChatScope ? (row.config.opaqueBlobCompatibilityScope ?? { bindToUpstream: true }) : undefined,
+      rerankTarget: undefined,
+      decisionTarget: undefined,
+      // A model keeps only the limits its kind and endpoints can state, so a
+      // value the form no longer shows is not written back as a budget the new
+      // shape cannot mean.
+      ...(kind !== row.config.kind ? { limits: pruneLimitsForKind(row.config.limits, kind, shaped.endpoints) } : {}),
+      ...shaped,
+    });
+  };
+
+  const updateEndpoints = (endpoints: ModelEndpoints) => patch(reconcileModelForEndpoints(row.config, endpoints));
 
   const updateLimit = (key: keyof NonNullable<UpstreamModelConfig['limits']>, raw: string) => {
     const limits = applyFieldPatch(row.config.limits ?? {}, { [key]: optionalNumber(raw) });
     patch({ limits: Object.keys(limits).length ? limits : undefined });
   };
 
-  const updateChat = (update: FieldPatch<ChatModelInfo>) => patch({ chat: cleanChat(applyFieldPatch(row.config.chat ?? {}, update)) });
+  const updateGeneration = (update: FieldPatch<GenerationModelInfo>) =>
+    patch({ generation: cleanGeneration(applyFieldPatch(row.config.generation ?? {}, update)) });
 
-  const updateReasoning = (update: FieldPatch<NonNullable<ChatModelInfo['reasoning']>>) => {
-    const reasoning = applyFieldPatch(row.config.chat?.reasoning ?? {}, update);
-    updateChat({ reasoning: Object.keys(reasoning).length ? reasoning : undefined });
+  const updateReasoning = (update: FieldPatch<NonNullable<GenerationModelInfo['reasoning']>>) => {
+    const reasoning = applyFieldPatch(row.config.generation?.reasoning ?? {}, update);
+    updateGeneration({ reasoning: Object.keys(reasoning).length ? reasoning : undefined });
   };
 
   const validationIssues = revealValidation ? modelValidationIssues(row.config, record.kind) : [];
@@ -108,10 +127,10 @@ export function ModelDetail({
   const upstreamIdErrorKey = validationIssues.find(candidate => candidate.field === 'upstreamModelId')?.message;
   const upstreamIdError = upstreamIdErrorKey ? <InlineMarkdown>{t(upstreamIdErrorKey)}</InlineMarkdown> : undefined;
   const summaryError = validationIssues.find(issue => issue.field === 'configuration' || issue.field === 'pricing' || issue.field === 'reasoning');
-  const effort = row.config.chat?.reasoning?.effort;
-  const budget = row.config.chat?.reasoning?.budget_tokens;
-  const mandatory = row.config.chat?.reasoning?.mandatory === true;
-  const controlledReasoning = effort !== undefined || budget !== undefined || row.config.chat?.reasoning?.adaptive === true;
+  const effort = row.config.generation?.reasoning?.effort;
+  const budget = row.config.generation?.reasoning?.budget_tokens;
+  const mandatory = row.config.generation?.reasoning?.mandatory === true;
+  const controlledReasoning = effort !== undefined || budget !== undefined || row.config.generation?.reasoning?.adaptive === true;
   const opaqueBlobCompatibilityScope = row.config.opaqueBlobCompatibilityScope;
   const bindOpaqueBlobsToUpstream = opaqueBlobCompatibilityScope?.bindToUpstream ?? true;
   const decisionTargetSpec = registration.decisionTarget;
@@ -122,6 +141,11 @@ export function ModelDetail({
   const showDecisionPath = editableDecisionTarget
     || decisionTargetSpec?.mode !== 'fixed'
     || decisionTargetSpec.showPath !== false;
+
+  const isGeneration = row.config.kind === 'generation';
+  const hasChat = isGeneration && hasChatEndpoint(row.config.endpoints);
+  const hasImage = isGeneration && hasImageEndpoint(row.config.endpoints);
+  const showCapabilities = limitKeysForKind(row.config.kind, row.config.endpoints).length > 0;
 
   const updateOpaqueBlobCompatibilityScope = (
     update: FieldPatch<NonNullable<UpstreamModelConfig['opaqueBlobCompatibilityScope']>>,
@@ -150,7 +174,7 @@ export function ModelDetail({
       {section === 'options' ? <UpstreamOptionsEditor
         defaults={record.option_defaults}
         inherited={upstreamOptions}
-        modelEfforts={row.config.chat?.reasoning?.effort?.supported}
+        modelEfforts={row.config.generation?.reasoning?.effort?.supported}
         readOnly={fieldsReadOnly}
         value={row.config.optionOverrides ?? {}}
         onChange={optionOverrides => patch({ optionOverrides: Object.keys(optionOverrides).length === 0 ? undefined : optionOverrides })}
@@ -182,9 +206,72 @@ export function ModelDetail({
           </div>
         </EditorSection>
 
-        {/* Opaque blobs ride a chat turn's history across models; no other kind
-            carries one. */}
-        {row.config.kind === 'chat' && <EditorSection
+        {isGeneration && <EditorSection error={validationMessage('endpoints')} level={3} title={t('models.editor.endpoints')}>
+          <div className={`${TWO_COLUMN_FORM_CLASS} ${CHECKBOX_LIST_CLASS}`}>
+            {endpointOptionsFor(generationEndpointKeysFor(record.kind)).map(({ key, label }) => <Checkbox
+              checked={key in row.config.endpoints}
+              readOnly={fieldsReadOnly}
+              key={key}
+              label={label}
+              onChange={(_, data) => {
+                const endpoints = { ...row.config.endpoints };
+                if (data.checked) endpoints[key] = {}; else delete endpoints[key];
+                updateEndpoints(endpoints);
+              }}
+            />)}
+          </div>
+        </EditorSection>}
+
+        {row.config.kind === 'rerank' && row.config.rerankTarget && <EditorSection error={validationMessage('rerankTarget')} level={3} title={t('models.editor.rerankTarget')}>
+          <RerankTargetEditor readOnly={fieldsReadOnly} value={row.config.rerankTarget} onChange={rerankTarget => patch({ rerankTarget })} />
+        </EditorSection>}
+
+        {row.config.kind === 'decision' && displayedDecisionTarget !== undefined && <EditorSection error={validationMessage('decisionTarget')} level={3} title={t('models.editor.decisionTarget')}>
+          <DecisionTargetEditor
+            readOnly={fieldsReadOnly || !editableDecisionTarget}
+            showPath={showDecisionPath}
+            value={displayedDecisionTarget}
+            onChange={decisionTarget => {
+              if (editableDecisionTarget) patch({ decisionTarget });
+            }}
+          />
+        </EditorSection>}
+
+        {showCapabilities && <EditorSection level={3} title={t('models.editor.capabilities')}>
+          <ModelLimitsFields
+            columnGapClass="gap-4"
+            endpoints={row.config.endpoints}
+            kind={row.config.kind}
+            limits={row.config.limits}
+            onChange={updateLimit}
+            readOnly={fieldsReadOnly}
+            t={t}
+          />
+          {isGeneration && <ModelModalitiesFields
+            endpoints={row.config.endpoints}
+            generation={row.config.generation}
+            readOnly={fieldsReadOnly}
+            onChange={updateGeneration}
+          />}
+          {hasChat && <div aria-labelledby={reasoningLabelId} className="grid gap-3" role="group">
+            <Text id={reasoningLabelId} weight="semibold">{t('models.editor.reasoning')}</Text>
+            <div className="flex flex-wrap gap-4">
+              <Switch checked={effort !== undefined} disabled={mandatory} readOnly={fieldsReadOnly} label={t('models.editor.effortLevels')} onChange={(_, data) => updateReasoning({ effort: data.checked ? { supported: ['low', 'medium', 'high'], default: 'medium' } : undefined })} />
+              <Switch checked={budget !== undefined} disabled={mandatory} readOnly={fieldsReadOnly} label={t('models.editor.budgetTokens')} onChange={(_, data) => updateReasoning({ budget_tokens: data.checked ? {} : undefined })} />
+              <Switch checked={row.config.generation?.reasoning?.adaptive === true} disabled={mandatory} readOnly={fieldsReadOnly} label={t('models.editor.adaptive')} onChange={(_, data) => updateReasoning({ adaptive: data.checked ? true : undefined })} />
+              <Switch checked={mandatory} disabled={controlledReasoning} readOnly={fieldsReadOnly} label={t('models.editor.mandatory')} onChange={(_, data) => updateReasoning({ mandatory: data.checked ? true : undefined })} />
+            </div>
+            {effort && <EffortEditor readOnly={fieldsReadOnly} effort={effort} onChange={next => updateReasoning({ effort: next })} t={t} />}
+            {budget && <div className={`${TWO_COLUMN_FORM_CLASS} gap-4 max-w-[420px]`}>
+              <NumberField label={t('models.editor.minimum')} placeholder={t('models.editor.exampleNumber', { value: '1024' })} readOnly={fieldsReadOnly} value={budget.min} onChange={raw => updateReasoning({ budget_tokens: numberRange(budget, 'min', raw) })} />
+              <NumberField label={t('models.editor.maximum')} placeholder={t('models.editor.exampleNumber', { value: '32000' })} readOnly={fieldsReadOnly} value={budget.max} onChange={raw => updateReasoning({ budget_tokens: numberRange(budget, 'max', raw) })} />
+            </div>}
+          </div>}
+        </EditorSection>}
+
+        {/* Opaque blobs ride conversational history across models, so only
+            conversational endpoints carry them. */}
+        {hasChat && <EditorSection
           info={<span className="whitespace-pre-line">{t('models.editor.opaqueBlobCompatibilityHint')}</span>}
           level={3}
           title={t('models.editor.opaqueBlobCompatibility')}
@@ -210,67 +297,9 @@ export function ModelDetail({
           </div>
         </EditorSection>}
 
-        {ENDPOINT_CHOICE_KINDS.has(row.config.kind) && <EditorSection error={validationMessage('endpoints')} level={3} title={t('models.editor.endpoints')}>
-          <div className={`${TWO_COLUMN_FORM_CLASS} ${CHECKBOX_LIST_CLASS}`}>
-            {modelEndpointOptions(row.config.kind, record.kind).map(({ key, label }) => <Checkbox
-              checked={key in row.config.endpoints}
-              readOnly={fieldsReadOnly}
-              key={key}
-              label={label}
-              onChange={(_, data) => {
-                const endpoints = { ...row.config.endpoints };
-                if (data.checked) endpoints[key] = {}; else delete endpoints[key];
-                patch({ endpoints });
-              }}
-            />)}
-          </div>
-        </EditorSection>}
-
-        {row.config.kind === 'rerank' && row.config.rerankTarget && <EditorSection error={validationMessage('rerankTarget')} level={3} title={t('models.editor.rerankTarget')}>
-          <RerankTargetEditor readOnly={fieldsReadOnly} value={row.config.rerankTarget} onChange={rerankTarget => patch({ rerankTarget })} />
-        </EditorSection>}
-
-        {row.config.kind === 'decision' && displayedDecisionTarget !== undefined && <EditorSection error={validationMessage('decisionTarget')} level={3} title={t('models.editor.decisionTarget')}>
-          <DecisionTargetEditor
-            readOnly={fieldsReadOnly || !editableDecisionTarget}
-            showPath={showDecisionPath}
-            value={displayedDecisionTarget}
-            onChange={decisionTarget => {
-              if (editableDecisionTarget) patch({ decisionTarget });
-            }}
-          />
-        </EditorSection>}
-
-        {row.config.kind !== 'image' && <EditorSection level={3} title={t('models.editor.capabilities')}>
-          <ModelLimitsFields
-            columnGapClass="gap-4"
-            kind={row.config.kind}
-            limits={row.config.limits}
-            onChange={updateLimit}
-            readOnly={fieldsReadOnly}
-            t={t}
-          />
-          {row.config.kind === 'chat' && <>
-            <ModelModalitiesFields chat={row.config.chat} readOnly={fieldsReadOnly} onChange={updateChat} />
-            <div aria-labelledby={reasoningLabelId} className="grid gap-3" role="group">
-              <Text id={reasoningLabelId} weight="semibold">{t('models.editor.reasoning')}</Text>
-              <div className="flex flex-wrap gap-4">
-                <Switch checked={effort !== undefined} disabled={mandatory} readOnly={fieldsReadOnly} label={t('models.editor.effortLevels')} onChange={(_, data) => updateReasoning({ effort: data.checked ? { supported: ['low', 'medium', 'high'], default: 'medium' } : undefined })} />
-                <Switch checked={budget !== undefined} disabled={mandatory} readOnly={fieldsReadOnly} label={t('models.editor.budgetTokens')} onChange={(_, data) => updateReasoning({ budget_tokens: data.checked ? {} : undefined })} />
-                <Switch checked={row.config.chat?.reasoning?.adaptive === true} disabled={mandatory} readOnly={fieldsReadOnly} label={t('models.editor.adaptive')} onChange={(_, data) => updateReasoning({ adaptive: data.checked ? true : undefined })} />
-                <Switch checked={mandatory} disabled={controlledReasoning} readOnly={fieldsReadOnly} label={t('models.editor.mandatory')} onChange={(_, data) => updateReasoning({ mandatory: data.checked ? true : undefined })} />
-              </div>
-              {effort && <EffortEditor readOnly={fieldsReadOnly} effort={effort} onChange={next => updateReasoning({ effort: next })} t={t} />}
-              {budget && <div className={`${TWO_COLUMN_FORM_CLASS} gap-4 max-w-[420px]`}>
-                <NumberField label={t('models.editor.minimum')} placeholder={t('models.editor.exampleNumber', { value: '1024' })} readOnly={fieldsReadOnly} value={budget.min} onChange={raw => updateReasoning({ budget_tokens: numberRange(budget, 'min', raw) })} />
-                <NumberField label={t('models.editor.maximum')} placeholder={t('models.editor.exampleNumber', { value: '32000' })} readOnly={fieldsReadOnly} value={budget.max} onChange={raw => updateReasoning({ budget_tokens: numberRange(budget, 'max', raw) })} />
-              </div>}
-            </div>
-          </>}
-        </EditorSection>}
-
         <EditorSection level={3} title={t('models.editor.pricing')} description={t('models.editor.pricingHint')}>
           <PricingEditor
+            hasImageEndpoint={hasImage}
             readOnly={fieldsReadOnly}
             kind={row.config.kind}
             supportsImageOutput={modelSupportsImageOutput(row.config)}
@@ -291,7 +320,7 @@ function NumberField({ label, onChange, placeholder, readOnly, value }: { label:
   return <Field className="min-w-0" label={label}><Input className="!w-full" min={0} placeholder={placeholder} readOnly={readOnly} type="number" value={value === undefined ? '' : String(value)} onChange={(_, data) => onChange(data.value)} /></Field>;
 }
 
-function EffortEditor({ effort, onChange, readOnly, t }: { readOnly: boolean; effort: NonNullable<ChatModelInfo['reasoning']>['effort'] & {}; onChange: (effort: NonNullable<ChatModelInfo['reasoning']>['effort']) => void; t: TFunction }) {
+function EffortEditor({ effort, onChange, readOnly, t }: { readOnly: boolean; effort: NonNullable<GenerationModelInfo['reasoning']>['effort'] & {}; onChange: (effort: NonNullable<GenerationModelInfo['reasoning']>['effort']) => void; t: TFunction }) {
   const supported = effort.supported;
   const setSupported = (values: readonly string[]) => onChange({
     supported: [...values],
@@ -318,11 +347,41 @@ function EffortEditor({ effort, onChange, readOnly, t }: { readOnly: boolean; ef
   </div>;
 }
 
+const reconcileModelForEndpoints = (
+  current: UpstreamModelConfig,
+  endpoints: ModelEndpoints,
+): FieldPatch<UpstreamModelConfig> => {
+  // Preserve draft fields when the operator temporarily clears the last
+  // checkbox before selecting a replacement endpoint.
+  if (Object.keys(endpoints).length === 0) return { endpoints };
+
+  const hasChat = hasChatEndpoint(endpoints);
+  let generation: GenerationModelInfo | undefined;
+  if (hasChat) {
+    generation = reconcileGenerationForEndpoints(current.generation, endpoints);
+  } else {
+    const defaultOutput = defaultOutputModalitiesForEndpoints(endpoints);
+    // Only mixed completions + OpenAI Images lets the operator toggle `text`
+    // output; pure completions and pure OpenAI Images have a single fixed output.
+    const output = hasImageEndpoint(endpoints) && hasTextGenerationEndpoint(endpoints)
+      ? (current.generation?.modalities?.output ?? defaultOutput)
+      : defaultOutput;
+    const input: readonly InputModality[] = endpoints.openaiImagesEdits !== undefined
+      ? ['text', 'image']
+      : ['text'];
+    generation = reconcileGenerationForEndpoints({ modalities: { input, output } }, endpoints);
+  }
+
+  return {
+    endpoints,
+    generation,
+    limits: pruneLimitsForKind(current.limits, current.kind, endpoints),
+    opaqueBlobCompatibilityScope: hasChat
+      ? (current.opaqueBlobCompatibilityScope ?? { bindToUpstream: true })
+      : undefined,
+  };
+};
+
 const optionalNumber = (raw: string): number | undefined => raw === '' ? undefined : Number.isFinite(Number(raw)) && Number(raw) >= 0 ? Number(raw) : undefined;
-const cleanChat = (chat: ChatModelInfo): ChatModelInfo | undefined => chat.modalities || chat.image_detail_original !== undefined || chat.reasoning ? chat : undefined;
+const cleanGeneration = (generation: GenerationModelInfo): GenerationModelInfo | undefined => generation.modalities || generation.image_detail_original !== undefined || generation.reasoning ? generation : undefined;
 const numberRange = (range: { min?: number; max?: number }, key: 'min' | 'max', raw: string) => applyFieldPatch(range, { [key]: optionalNumber(raw) });
-
-const ENDPOINT_CHOICE_KINDS = new Set<UpstreamModelConfig['kind']>(['chat', 'image']);
-
-const modelEndpointOptions = (kind: UpstreamModelConfig['kind'], upstreamKind: UpstreamRecord['kind']) =>
-  endpointOptionsFor(kind === 'image' ? IMAGE_ENDPOINT_KEYS : chatEndpointKeysFor(upstreamKind));

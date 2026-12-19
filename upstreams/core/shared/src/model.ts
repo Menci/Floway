@@ -1,4 +1,10 @@
-import type { ModelEndpoints, ModelKind } from './endpoints.ts';
+import {
+  hasChatEndpoint,
+  hasImageEndpoint,
+  hasTextGenerationEndpoint,
+  type ModelEndpoints,
+  type ModelKind,
+} from './endpoints.ts';
 import type { UpstreamOptionOverrides, UpstreamOptionValues } from './options.ts';
 import type { ModelPricing } from '@floway-dev/pricing';
 import type { DecisionProtocol } from '@floway-dev/protocols/decision';
@@ -27,10 +33,11 @@ export interface DecisionTarget {
 export type Modality = 'text' | 'image';
 export type InputModality = Modality | 'audio';
 
-// Chat capability metadata for one model; flows verbatim onto PublicModel.chat.
-// Providers that can read it off the raw upstream catalog fill it themselves;
-// elsewhere it comes from the operator's model config.
-export interface ChatModelInfo {
+// Generation capability metadata for one model; flows verbatim onto
+// PublicModel.generation. Providers that can read it off the raw upstream
+// catalog fill it themselves; elsewhere it comes from the operator's model
+// config.
+export interface GenerationModelInfo {
   modalities?: {
     input: readonly InputModality[];
     output: readonly Modality[];
@@ -91,11 +98,11 @@ export const materializeOpaqueBlobCompatibilityIdentity = (
 //
 // `endpoints` is the precise per-protocol availability map; `kind` is always
 // `kindForEndpoints(endpoints)`, a lossy first-match projection of it onto the
-// endpoint-family discriminator. Only `kind === 'chat'` says anything about the
-// whole map — it means no non-chat family key is present, since each of those
-// short-circuits ahead of it. Every other value says only that its own key is
-// present; the map may carry any other endpoint alongside, and no producer
-// checks otherwise. `gateway/catalog/src/upstreams/catalog.ts`'s
+// endpoint-family discriminator. Only `kind === 'generation'` says anything
+// about the whole map — it means no non-generation family key is present, since
+// each of those short-circuits ahead of it. Every other value says only that
+// its own key is present; the map may carry any other endpoint alongside, and
+// no producer checks otherwise. `gateway/catalog/src/upstreams/catalog.ts`'s
 // union merge manufactures exactly such mixed sets on purpose when several
 // upstreams contribute one public id, then recomputes `kind` from the union.
 export interface ModelMetadata {
@@ -106,7 +113,7 @@ export interface ModelMetadata {
   limits: ModelLimits;
   kind: ModelKind;
   pricing?: ModelPricing;
-  chat?: ChatModelInfo;
+  generation?: GenerationModelInfo;
   endpoints: ModelEndpoints;
   opaqueBlobCompatibilityScope?: OpaqueBlobCompatibilityScope;
 }
@@ -154,8 +161,92 @@ export const requireRerankTarget = (model: UpstreamModel): RerankTarget => {
   return model.rerankTarget;
 };
 
+export const OUTPUT_MODALITY_ORDER = ['text', 'image'] as const satisfies readonly Modality[];
+const INPUT_MODALITY_ORDER = ['text', 'image', 'audio'] as const satisfies readonly InputModality[];
+
+export interface OutputModalityConstraints {
+  readonly required: readonly Modality[];
+  readonly forbidden: readonly Modality[];
+}
+
+export const defaultOutputModalitiesForEndpoints = (
+  endpoints: ModelEndpoints,
+): readonly Modality[] => {
+  const hasText = hasTextGenerationEndpoint(endpoints);
+  const hasImage = hasImageEndpoint(endpoints);
+  if (hasText && hasImage) return ['text', 'image'];
+  if (!hasText && hasImage) return ['image'];
+  return ['text'];
+};
+
+// OpenAI image endpoints (`/images/generations`, `/images/edits`) always emit
+// images and never emit text.
+export const outputModalityConstraintsForEndpoints = (
+  endpoints: ModelEndpoints,
+): OutputModalityConstraints => {
+  if (!hasImageEndpoint(endpoints)) return { required: [], forbidden: [] };
+  return {
+    required: ['image'],
+    forbidden: hasTextGenerationEndpoint(endpoints) ? [] : ['text'],
+  };
+};
+
+export const validateOutputModalitiesForEndpoints = (
+  endpoints: ModelEndpoints,
+  output: readonly Modality[],
+): 'missing-image-output' | 'unexpected-text-output' | null => {
+  const { required, forbidden } = outputModalityConstraintsForEndpoints(endpoints);
+  if (required.includes('image') && !output.includes('image')) {
+    return 'missing-image-output';
+  }
+  if (forbidden.includes('text') && output.includes('text')) {
+    return 'unexpected-text-output';
+  }
+  return null;
+};
+
+export const reconcileGenerationForEndpoints = (
+  generation: GenerationModelInfo | undefined,
+  endpoints: ModelEndpoints,
+): GenerationModelInfo | undefined => {
+  const modalities = generation?.modalities;
+  if (modalities === undefined) return generation;
+  const { required, forbidden } = outputModalityConstraintsForEndpoints(endpoints);
+  const defaultOutput = defaultOutputModalitiesForEndpoints(endpoints);
+  const nextOutputSet = new Set<Modality>(modalities.output);
+  for (const modality of required) nextOutputSet.add(modality);
+  for (const modality of forbidden) nextOutputSet.delete(modality);
+  const filteredOutput = OUTPUT_MODALITY_ORDER.filter(modality => nextOutputSet.has(modality));
+  const nextOutput = filteredOutput.length > 0 ? filteredOutput : defaultOutput;
+  const nextInput = INPUT_MODALITY_ORDER.filter(modality => modalities.input.includes(modality));
+  const matchesDefault = nextInput.length === 1
+    && nextInput[0] === 'text'
+    && nextOutput.length === defaultOutput.length
+    && nextOutput.every((modality, index) => modality === defaultOutput[index]);
+  const next: GenerationModelInfo = { ...generation };
+  if (matchesDefault) delete next.modalities;
+  else next.modalities = { input: nextInput, output: nextOutput };
+  return next.modalities || next.image_detail_original !== undefined || next.reasoning ? next : undefined;
+};
+
+export const effectiveOutputModalities = (
+  model: Pick<ModelMetadata, 'kind' | 'endpoints' | 'generation'>,
+): readonly Modality[] => {
+  if (model.kind !== 'generation') return [];
+  return model.generation?.modalities?.output ?? defaultOutputModalitiesForEndpoints(model.endpoints);
+};
+
+export const modelSupportsTextOutput = (
+  model: Pick<ModelMetadata, 'kind' | 'endpoints' | 'generation'>,
+): boolean => effectiveOutputModalities(model).includes('text');
+
 export const modelSupportsImageOutput = (
-  model: Pick<ModelMetadata, 'kind' | 'chat'>,
-): boolean =>
-  model.kind === 'image'
-  || (model.kind === 'chat' && (model.chat?.modalities?.output.includes('image') ?? false));
+  model: Pick<ModelMetadata, 'kind' | 'endpoints' | 'generation'>,
+): boolean => effectiveOutputModalities(model).includes('image');
+
+// Conversational chat requires both a translatable chat endpoint and text
+// output (image-only `geminiGenerateContent` models declare a chat endpoint
+// without text output).
+export const modelSupportsTextChat = (
+  model: Pick<ModelMetadata, 'kind' | 'endpoints' | 'generation'>,
+): boolean => modelSupportsTextOutput(model) && hasChatEndpoint(model.endpoints);

@@ -82,7 +82,7 @@ describe('enumerateAddressableModelIds', () => {
 
     await withMockedFetch(
       request => jsonResponse(mockModelsResponse([
-        { id: 'shared', kind: new URL(request.url).hostname === 'second.example.com' ? 'embedding' : 'chat' },
+        { id: 'shared', kind: new URL(request.url).hostname === 'second.example.com' ? 'embedding' : 'generation' },
       ])),
       async () => {
         await warmModelsForTest();

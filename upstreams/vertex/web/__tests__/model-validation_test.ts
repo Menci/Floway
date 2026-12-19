@@ -10,14 +10,14 @@ const t = createUpstreamWebTestTranslator({
 });
 
 describe('Vertex AI manual model validation', () => {
-  it('validates Vertex AI model ids, chat-only kind, endpoints, and Anthropic publisher', () => {
+  it('validates Vertex AI model ids, generation/decision kinds, endpoints, and Anthropic publisher', () => {
     expect(validateVertexManualModel(
-      { upstreamModelId: 'anthropic/claude-sonnet-4-5@20250929', kind: 'chat', endpoints: { anthropicMessages: {} } },
+      { upstreamModelId: 'anthropic/claude-sonnet-4-5@20250929', kind: 'generation', endpoints: { anthropicMessages: {} } },
       true,
     )).toEqual([]);
 
     expect(validateVertexManualModel(
-      { upstreamModelId: 'a/b/c', kind: 'chat', endpoints: { geminiGenerateContent: {} } },
+      { upstreamModelId: 'a/b/c', kind: 'generation', endpoints: { geminiGenerateContent: {} } },
       true,
     )).toEqual([
       { field: 'upstreamModelId', message: 'upstreamVendors.vertex.modelsEditor.vertexModelIdInvalid' },
@@ -50,14 +50,14 @@ describe('Vertex AI manual model validation', () => {
     ]);
 
     expect(validateVertexManualModel(
-      { upstreamModelId: 'gemini-2.5-pro', kind: 'chat', endpoints: { decision: {} } },
+      { upstreamModelId: 'gemini-2.5-pro', kind: 'generation', endpoints: { decision: {} } },
       true,
     )).toEqual([
       { field: 'endpoints', message: 'upstreamVendors.vertex.modelsEditor.vertexDecisionEndpoints' },
     ]);
 
     expect(validateVertexManualModel(
-      { upstreamModelId: 'gemini-2.5-pro', kind: 'chat', endpoints: { openaiResponses: {} } },
+      { upstreamModelId: 'gemini-2.5-pro', kind: 'generation', endpoints: { openaiResponses: {} } },
       true,
     )).toEqual([
       { field: 'endpoints', message: 'upstreamVendors.vertex.modelsEditor.vertexEndpointsInvalid' },
@@ -71,7 +71,7 @@ describe('Vertex AI manual model validation', () => {
     ]);
 
     expect(validateVertexManualModel(
-      { upstreamModelId: 'google/gemini-2.5-pro', kind: 'chat', endpoints: { anthropicMessages: {} } },
+      { upstreamModelId: 'google/gemini-2.5-pro', kind: 'generation', endpoints: { anthropicMessages: {} } },
       true,
     )).toEqual([
       { field: 'endpoints', message: 'upstreamVendors.vertex.modelsEditor.vertexAnthropicPublisher' },
@@ -80,12 +80,12 @@ describe('Vertex AI manual model validation', () => {
 
   it('enforces Vertex AI model kind, endpoint, and publisher constraints in YAML with stripped inline code', () => {
     expect(validateVertexModelsYaml(
-      [{ upstreamModelId: 'gemini-2.5-pro', kind: 'chat', endpoints: { geminiGenerateContent: {}, openaiChatCompletions: {} } }],
+      [{ upstreamModelId: 'gemini-2.5-pro', kind: 'generation', endpoints: { geminiGenerateContent: {}, openaiChatCompletions: {} } }],
       t,
     )).toBeNull();
 
     expect(validateVertexModelsYaml(
-      [{ upstreamModelId: 'gemini-2.5-pro', kind: 'chat', endpoints: { openaiResponses: {} } }],
+      [{ upstreamModelId: 'gemini-2.5-pro', kind: 'generation', endpoints: { openaiResponses: {} } }],
       t,
     )).toBe(`models[0].endpoints: ${vertexWebEn.modelsEditor.vertexEndpointsInvalid}`);
 
@@ -105,12 +105,12 @@ describe('Vertex AI manual model validation', () => {
     )).toBe(`models[0].upstreamModelId: ${vertexWebEn.modelsEditor.vertexDecisionModelId}`);
 
     expect(validateVertexModelsYaml(
-      [{ upstreamModelId: 'google/gemini-2.5-pro', kind: 'chat', endpoints: { anthropicMessages: {} } }],
+      [{ upstreamModelId: 'google/gemini-2.5-pro', kind: 'generation', endpoints: { anthropicMessages: {} } }],
       t,
     )).toBe('models[0].endpoints: Anthropic Messages on Vertex AI requires a bare model ID or an anthropic/ publisher prefix.');
 
     expect(validateVertexModelsYaml(
-      [{ upstreamModelId: 'a/b/c', kind: 'chat', endpoints: { geminiGenerateContent: {} } }],
+      [{ upstreamModelId: 'a/b/c', kind: 'generation', endpoints: { geminiGenerateContent: {} } }],
       t,
     )).toBe('models[0].upstreamModelId: Enter a bare model ID or publisher/model.');
   });

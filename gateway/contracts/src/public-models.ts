@@ -1,7 +1,7 @@
 import type { AliasSelection, AliasTarget } from './aliases.ts';
 import type { ModelPricing } from '@floway-dev/pricing';
 import type {
-  ChatModelInfo,
+  GenerationModelInfo,
   ModelEndpoints,
   ModelKind,
   ModelLimits,
@@ -42,14 +42,16 @@ export interface PublicModel {
   // the union across the alias's currently-available targets, so every key
   // advertised here is served natively by at least one of them. It is not a
   // list of client-callable Floway routes. Translation widens the callable
-  // chat surface past the listed keys — a chat source protocol reaches any
-  // candidate carrying one of its preferred chat targets. The non-chat keys
-  // (`openaiCompletions`, `openaiEmbeddings`, `openaiImagesGenerations`,
-  // `openaiImagesEdits`, `rerank`, `openaiAudioTranscriptions`, `decision`)
-  // are callable exactly where they appear.
+  // surface past the listed keys — chat source protocols reach any text-capable
+  // candidate carrying one of their preferred chat targets, and OpenAI Images
+  // and Gemini GenerateContent translate image generation/editing between each
+  // other when image output is supported. `openaiCompletions` is direct-only
+  // and also requires text output; the remaining direct-only keys
+  // (`openaiEmbeddings`, `rerank`, `openaiAudioTranscriptions`, `decision`) are
+  // callable exactly where they appear.
   endpoints: ModelEndpoints;
   pricing?: ModelPricing;
-  chat?: ChatModelInfo;
+  generation?: GenerationModelInfo;
   opaqueBlobCompatibilityScope: OpaqueBlobCompatibilityScope;
   // Present only on entries the gateway synthesized from an operator-defined
   // alias; absent for entries that came from an upstream catalog.

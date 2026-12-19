@@ -48,10 +48,10 @@ import {
 import { stubUpstreamRuntimeRepo, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const MODELS: UpstreamModelConfig[] = [
-  { kind: 'chat', upstreamModelId: 'gemini-2.5-pro', endpoints: { geminiGenerateContent: {}, openaiChatCompletions: {} } },
-  { kind: 'chat', upstreamModelId: 'claude-sonnet-4-5@20250929', publicModelId: 'claude-sonnet-4-5', endpoints: { anthropicMessages: {} } },
-  { kind: 'chat', upstreamModelId: 'anthropic/claude-haiku-4-5@20251001', endpoints: { anthropicMessages: {} } },
-  { kind: 'chat', upstreamModelId: 'meta/llama-4-maverick-17b-128e-instruct-maas', endpoints: { openaiChatCompletions: {} } },
+  { kind: 'generation', upstreamModelId: 'gemini-2.5-pro', endpoints: { geminiGenerateContent: {}, openaiChatCompletions: {} } },
+  { kind: 'generation', upstreamModelId: 'claude-sonnet-4-5@20250929', publicModelId: 'claude-sonnet-4-5', endpoints: { anthropicMessages: {} } },
+  { kind: 'generation', upstreamModelId: 'anthropic/claude-haiku-4-5@20251001', endpoints: { anthropicMessages: {} } },
+  { kind: 'generation', upstreamModelId: 'meta/llama-4-maverick-17b-128e-instruct-maas', endpoints: { openaiChatCompletions: {} } },
 ];
 
 const GEMINI_BODY: GeminiGenerateContentPayload = {
@@ -117,7 +117,7 @@ describe('vertexUpstreamRegistration', () => {
       ['anthropic/claude-haiku-4-5@20251001', 'anthropic/claude-haiku-4-5@20251001', ['anthropicMessages']],
       ['meta/llama-4-maverick-17b-128e-instruct-maas', 'meta/llama-4-maverick-17b-128e-instruct-maas', ['openaiChatCompletions']],
     ]);
-    expect(models.every(item => item.kind === 'chat' && item.options.anthropicMessagesStripBillingAttribution)).toBe(true);
+    expect(models.every(item => item.kind === 'generation' && item.options.anthropicMessagesStripBillingAttribution)).toBe(true);
     expect(models.every(item => item.opaqueBlobCompatibilityScope.bindToUpstream === true)).toBe(true);
 
     expect(vertexUpstreamRegistration.runScheduledTask).toBeUndefined();

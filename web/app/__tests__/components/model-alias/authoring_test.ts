@@ -16,7 +16,7 @@ describe('model alias warnings', () => {
   });
 
   it('warns when pinned rules exceed advertised capabilities', () => {
-    const catalog = catalogModel('reasoner', { chat: { reasoning: { effort: { supported: ['low'], default: 'low' }, budget_tokens: { min: 100, max: 1000 } } } });
+    const catalog = catalogModel('reasoner', { generation: { reasoning: { effort: { supported: ['low'], default: 'low' }, budget_tokens: { min: 100, max: 1000 } } } });
     const warnings = computeRuleWarnings({ reasoning: { effort: 'high', budget_tokens: 5000, adaptive: true } }, catalog);
     expect(warnings.map(warning => warning.key).toSorted())
       .toEqual(['adaptiveBudgetConflict', 'budgetAbove', 'notAdvertisedAdaptive', 'unsupportedEffort']);
@@ -25,54 +25,57 @@ describe('model alias warnings', () => {
 
 describe('announced metadata', () => {
   it('intersects limits, modalities, and effort across reachable targets', () => {
-    const result = computeAnnouncedMetadata([target('a'), target('b')], 'chat', indexCatalog([
-      catalogModel('a', { contextWindow: 200000, chat: { modalities: { input: ['text', 'image'], output: ['text'] }, reasoning: { effort: { supported: ['low', 'medium'], default: 'medium' } } } }),
-      catalogModel('b', { contextWindow: 128000, chat: { modalities: { input: ['text'], output: ['text'] }, reasoning: { effort: { supported: ['low'], default: 'low' } } } }),
+    const result = computeAnnouncedMetadata([target('a'), target('b')], 'generation', indexCatalog([
+      catalogModel('a', { contextWindow: 200000, generation: { modalities: { input: ['text', 'image'], output: ['text'] }, reasoning: { effort: { supported: ['low', 'medium'], default: 'medium' } } } }),
+      catalogModel('b', { contextWindow: 128000, generation: { modalities: { input: ['text'], output: ['text'] }, reasoning: { effort: { supported: ['low'], default: 'low' } } } }),
     ]));
     expect(result.limits).toEqual({ max_context_window_tokens: 128000 });
-    expect(result.chat?.modalities).toEqual({ input: ['text'], output: ['text'] });
-    expect(result.chat?.reasoning?.effort).toEqual({ supported: ['low'], default: 'low' });
+    expect(result.generation?.modalities).toEqual({ input: ['text'], output: ['text'] });
+    expect(result.generation?.reasoning?.effort).toEqual({ supported: ['low'], default: 'low' });
   });
 
   it('announces detail original only when every target states it', () => {
-    const both = computeAnnouncedMetadata([target('a'), target('b')], 'chat', indexCatalog([
-      catalogModel('a', { chat: { image_detail_original: true } }),
-      catalogModel('b', { chat: { image_detail_original: true } }),
+    const both = computeAnnouncedMetadata([target('a'), target('b')], 'generation', indexCatalog([
+      catalogModel('a', { generation: { image_detail_original: true } }),
+      catalogModel('b', { generation: { image_detail_original: true } }),
     ]));
-    expect(both.chat?.image_detail_original).toBe(true);
+    expect(both.generation?.image_detail_original).toBe(true);
 
     // A split verdict is a stated `false`, matching the data plane's
     // intersection: the alias must not promise detail 'original' above any
     // single target's own answer.
-    const split = computeAnnouncedMetadata([target('a'), target('b')], 'chat', indexCatalog([
-      catalogModel('a', { chat: { image_detail_original: true } }),
-      catalogModel('b', { chat: { image_detail_original: false } }),
+    const split = computeAnnouncedMetadata([target('a'), target('b')], 'generation', indexCatalog([
+      catalogModel('a', { generation: { image_detail_original: true } }),
+      catalogModel('b', { generation: { image_detail_original: false } }),
     ]));
-    expect(split.chat?.image_detail_original).toBe(false);
+    expect(split.generation?.image_detail_original).toBe(false);
 
-    const silent = computeAnnouncedMetadata([target('a'), target('b')], 'chat', indexCatalog([
-      catalogModel('a', { chat: { image_detail_original: true } }),
-      catalogModel('b', { chat: { modalities: { input: ['text', 'image'], output: ['text'] } } }),
+    const silent = computeAnnouncedMetadata([target('a'), target('b')], 'generation', indexCatalog([
+      catalogModel('a', { generation: { image_detail_original: true } }),
+      catalogModel('b', { generation: { modalities: { input: ['text', 'image'], output: ['text'] } } }),
     ]));
-    expect(silent.chat?.image_detail_original).toBeUndefined();
+    expect(silent.generation?.image_detail_original).toBeUndefined();
   });
 
-  it('accepts image-output chat targets on image aliases without leaking chat metadata or token limits', () => {
+  it('accepts image-output generation targets and rejects mismatched kinds', () => {
     const geminiImage = catalogModel('gemini-3.1-flash-image', {
-      kind: 'chat',
+      kind: 'generation',
       contextWindow: 1_000_000,
-      chat: { modalities: { input: ['text', 'image'], output: ['text', 'image'] } },
+      generation: { modalities: { input: ['text', 'image'], output: ['text', 'image'] } },
     });
-    const plainChat = catalogModel('gpt-4o', {
-      kind: 'chat',
-      chat: { modalities: { input: ['text'], output: ['text'] } },
+    const embedding = catalogModel('text-embedding-3-large', {
+      kind: 'embedding',
+      endpoints: { openaiEmbeddings: {} },
     });
-    const catalog = indexCatalog([geminiImage, plainChat]);
+    const catalog = indexCatalog([geminiImage, embedding]);
 
-    expect(computeModelWarning('gemini-3.1-flash-image', geminiImage, 'image')).toBeNull();
-    expect(computeModelWarning('gpt-4o', plainChat, 'image')).toMatchObject({ key: 'wrongKind' });
+    expect(computeModelWarning('gemini-3.1-flash-image', geminiImage, 'generation')).toBeNull();
+    expect(computeModelWarning('text-embedding-3-large', embedding, 'generation')).toMatchObject({ key: 'wrongKind' });
 
-    const announced = computeAnnouncedMetadata([target('gemini-3.1-flash-image')], 'image', catalog);
-    expect(announced).toEqual({});
+    const announced = computeAnnouncedMetadata([target('gemini-3.1-flash-image'), target('text-embedding-3-large')], 'generation', catalog);
+    expect(announced).toEqual({
+      limits: { max_context_window_tokens: 1_000_000 },
+      generation: { modalities: { input: ['text', 'image'], output: ['text', 'image'] } },
+    });
   });
 });

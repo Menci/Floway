@@ -2,11 +2,19 @@ import {
   isAbortedOperationStreamError,
   type GatewayServices,
 } from '../../../../common/index.ts';
-import { sidecarCodecFactoryFor, SidecarDomain } from '../../../common/index.ts';
+import {
+  sidecarCodecFactoryFor,
+  SidecarDomain,
+  type ChatTargetApi,
+} from '../../../common/index.ts';
 import {
   geminiGenerateContentGatewayError,
   operationErrorToGeminiGenerateContentErrorEvent,
 } from '../../lib/errors.ts';
+import {
+  geminiGenerateContentTargetPicker,
+  isGeminiOpenAIImageTarget,
+} from '../../lib/shape.ts';
 import { sumGeminiGenerateContentUsage } from '../../lib/usage.ts';
 import { googleSearchHostedTool } from './google-search.ts';
 import { urlContextHostedTool } from './url-context.ts';
@@ -119,6 +127,7 @@ export type HostedToolPrepareResult =
 interface HostedToolPrepareContext {
   readonly payload: GeminiGenerateContentPayload<TextValue>;
   readonly model: UpstreamModel;
+  readonly targetApi: ChatTargetApi;
 }
 
 export type HostedToolRegistration = (
@@ -694,6 +703,7 @@ const HOSTED_TOOL_REGISTRATIONS: readonly HostedToolRegistration[] = [
 const prepareHostedToolsRequest = async (
   payload: GeminiGenerateContentPayload<TextValue>,
   model: UpstreamModel,
+  targetApi: ChatTargetApi,
   services: GatewayServices,
 ): Promise<
   | { readonly kind: 'inactive' }
@@ -709,7 +719,7 @@ const prepareHostedToolsRequest = async (
   const preparedTools: PreparedHostedTool[] = [];
 
   for (const register of HOSTED_TOOL_REGISTRATIONS) {
-    const result = register({ payload, model });
+    const result = register({ payload, model, targetApi });
     if (result.type === 'invalid-request') {
       return {
         kind: 'error',
@@ -746,9 +756,10 @@ const prepareHostedToolsRequest = async (
 export const rewriteGeminiGenerateContentHostedToolsPayload = async (
   payload: GeminiGenerateContentPayload<TextValue>,
   model: UpstreamModel,
+  targetApi: ChatTargetApi,
   services: GatewayServices,
 ): Promise<Result<GeminiGenerateContentPayload<TextValue>, OperationError<GoogleRpcErrorResponse>>> => {
-  const prepared = await prepareHostedToolsRequest(payload, model, services);
+  const prepared = await prepareHostedToolsRequest(payload, model, targetApi, services);
   if (prepared.kind === 'inactive') return ok(payload);
   if (prepared.kind === 'error') return prepared.error;
   return ok(prepared.payload);
@@ -795,7 +806,10 @@ export const runGeminiGenerateContentHostedToolsStage = defineStep({
     response: required<ProtocolOperationResult<'geminiGenerateContent'>>(),
   },
   execute: async (req, scope) => {
-    const prepared = await prepareHostedToolsRequest(req.payload, req.model, scope.services);
+    const targetApi = geminiGenerateContentTargetPicker.pick(req.model, req.payload);
+    if (isGeminiOpenAIImageTarget(targetApi)) return await scope.next(req);
+
+    const prepared = await prepareHostedToolsRequest(req.payload, req.model, targetApi, scope.services);
     if (prepared.kind === 'inactive') return await scope.next(req);
     if (prepared.kind === 'error') {
       return { response: prepared.error };

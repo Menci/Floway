@@ -19,7 +19,7 @@ export const customWebMeta = {
   displayName: 'Custom',
   icon: { kind: 'component', Component: ServerRegular },
   supportsExternalWebSearch: true,
-  supportedModelKinds: ['chat', 'embedding', 'image', 'transcription', 'rerank', 'decision'],
+  supportedModelKinds: ['generation', 'embedding', 'transcription', 'rerank', 'decision'],
   decisionTarget: { mode: 'configurable' },
   formatSummary: record => record.config.baseUrl,
   canFetchModelCatalog: config => Boolean(config.baseUrl) && config.modelsFetch.enabled,

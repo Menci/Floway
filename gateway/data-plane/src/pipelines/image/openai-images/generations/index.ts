@@ -34,7 +34,7 @@ const openaiImagesGenerationsCore = compose({
   stages: [
     createCollectOpenAIImagesStreamStage('openaiImagesGenerations', payload => payload.stream === true),
     createResolveCandidatesStage({
-      kind: ['image', 'chat'],
+      kind: 'generation',
       supports: candidate => openaiImagesGenerationsTargetPicker.canServe(candidate.model),
       missingModelError: modelId =>
         localApiError(404, `Model ${modelId} is not available on any configured upstream.`, { code: 'model_not_found' }),

@@ -72,7 +72,7 @@ const setupAllProtocolUpstream = async () => {
       manualModels: [
         {
           upstreamModelId: 'omni-chat',
-          kind: 'chat',
+          kind: 'generation',
           endpoints: {
             openaiResponses: {},
             openaiChatCompletions: {},

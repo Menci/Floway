@@ -62,7 +62,7 @@ export const routeGeminiGenerateContentCountTokensTargetStage = defineBranch({
       return await scope.to.self(req);
     }
 
-    const rewritten = await rewriteGeminiGenerateContentHostedToolsPayload(req.payload, req.model, scope.services);
+    const rewritten = await rewriteGeminiGenerateContentHostedToolsPayload(req.payload, req.model, targetApi, scope.services);
     if (!rewritten.ok) {
       return { response: rewritten };
     }

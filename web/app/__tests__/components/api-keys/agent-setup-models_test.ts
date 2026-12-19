@@ -4,13 +4,16 @@ import { buildAgentModelOptions, rankAgentSetupModels } from '../../../src/compo
 import { catalogModel } from '../../api/model-fixture';
 
 describe('Agent Setup model ranking', () => {
-  it('uses segment-aware Claude tiers and retains the full chat catalog', () => {
+  it('uses segment-aware Claude tiers and retains only text-chat generation models', () => {
     expect(rankAgentSetupModels([
       catalogModel('claudeish-model', { contextWindow: 200_000 }),
       catalogModel('vendor/claude-opus-4-8', { contextWindow: 200_000 }),
       catalogModel('claude-sonnet-4-5', { contextWindow: 200_000 }),
       catalogModel('gpt-4o', { contextWindow: 200_000 }),
-      catalogModel('embedding', { kind: 'embedding', endpoints: { openaiEmbeddings: {} } }),
+      catalogModel('image-only-modality', {
+        endpoints: { geminiGenerateContent: {} },
+        generation: { modalities: { input: ['text'], output: ['image'] } },
+      }),
     ], { family: 'claude', picker: 'default' }).map(entry => entry.id)).toEqual([
       'vendor/claude-opus-4-8',
       'claude-sonnet-4-5',

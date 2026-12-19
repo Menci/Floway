@@ -120,7 +120,7 @@ describe('Anthropic Messages cache TTL client setting end-to-end', () => {
         manualModels: [
           {
             upstreamModelId: 'claude-sonnet-4-6',
-            kind: 'chat',
+            kind: 'generation',
             endpoints: { anthropicMessages: {} },
           },
         ],

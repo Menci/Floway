@@ -1,4 +1,5 @@
 import type { ControlPlaneModel } from '../../api/types';
+import { modelSupportsTextChat } from '@floway-dev/upstream-shared';
 
 export type ClaudePicker = 'default' | 'fable' | 'opus' | 'sonnet' | 'haiku';
 type ClaudeTier = 'fable' | 'opus' | 'sonnet' | 'haiku' | 'other';
@@ -45,7 +46,7 @@ export const rankAgentSetupModels = (
 ): ControlPlaneModel[] => {
   const seen = new Set<string>();
   const chat = models.filter(model => {
-    if (model.kind !== 'chat' || seen.has(model.id)) return false;
+    if (!modelSupportsTextChat(model) || seen.has(model.id)) return false;
     seen.add(model.id);
     return true;
   });

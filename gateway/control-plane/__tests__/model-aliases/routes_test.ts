@@ -27,7 +27,7 @@ const createAlias = async (adminSession: string, overrides: Record<string, unkno
 
 const baseBody = (overrides: Record<string, unknown> = {}) => ({
   name: 'gpt-fast',
-  kind: 'chat',
+  kind: 'generation',
   selection: 'first-available',
   display_name: null,
   visible_in_models_list: true,

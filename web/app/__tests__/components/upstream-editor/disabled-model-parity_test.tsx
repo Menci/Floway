@@ -30,7 +30,7 @@ const listed = (id: string): UpstreamModelConfig => ({
   upstreamModelId: id,
   publicModelId: id,
   display_name: id,
-  kind: 'chat',
+  kind: 'generation',
   endpoints: { openaiResponses: {} },
 });
 

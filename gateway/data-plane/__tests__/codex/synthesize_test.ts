@@ -9,7 +9,7 @@ import { stubUpstreamModel } from '@floway-dev/upstream/testing';
 const base: InternalModel = {
   id: 'deepseek-v4-pro',
   display_name: 'DeepSeek V4 Pro',
-  kind: 'chat',
+  kind: 'generation',
   limits: { max_context_window_tokens: 128000 },
   endpoints: { openaiChatCompletions: {} },
 };
@@ -115,17 +115,17 @@ describe('synthesizeCatalogEntry', () => {
   });
 
   test('does not advertise Codex audio on a translated route', () => {
-    const entry = synthesizeCatalogEntry({ ...base, endpoints: { anthropicMessages: {} }, chat: { modalities: { input: ['text', 'audio'], output: ['text'] } } }, undefined, { audioInput: true });
+    const entry = synthesizeCatalogEntry({ ...base, endpoints: { anthropicMessages: {} }, generation: { modalities: { input: ['text', 'audio'], output: ['text'] } } }, undefined, { audioInput: true });
     expect(entry.input_modalities).toEqual(['text']);
   });
 
   test('audio requires native Responses and audio input on every chat fallback', () => {
-    const chat: NonNullable<UpstreamModel['chat']> = { modalities: { input: ['text', 'audio'], output: ['text'] } };
-    const primary = stubUpstreamModel({ endpoints: { openaiResponses: {} }, chat });
-    const listed = (fallback: UpstreamModel) => synthesizeCatalogEntry({ ...base, endpoints: primary.endpoints, chat }, undefined, { audioInput: true }, undefined, [primary, fallback]).input_modalities;
+    const generation: NonNullable<UpstreamModel['generation']> = { modalities: { input: ['text', 'audio'], output: ['text'] } };
+    const primary = stubUpstreamModel({ endpoints: { openaiResponses: {} }, generation });
+    const listed = (fallback: UpstreamModel) => synthesizeCatalogEntry({ ...base, endpoints: primary.endpoints, generation }, undefined, { audioInput: true }, undefined, [primary, fallback]).input_modalities;
     expect(listed(primary)).toEqual(['text', 'audio']);
     expect(listed({ ...primary, endpoints: { anthropicMessages: {} } })).toEqual(['text']);
-    expect(listed({ ...primary, chat: { modalities: { input: ['text'], output: ['text'] } } })).toEqual(['text']);
+    expect(listed({ ...primary, generation: { modalities: { input: ['text'], output: ['text'] } } })).toEqual(['text']);
   });
 
   test('rejects original detail when one of several providers does not state it', () => {
@@ -134,12 +134,12 @@ describe('synthesizeCatalogEntry', () => {
       upstreamModelId: 'gpt-5.5',
       endpoints: { openaiResponses: {} },
     };
-    const chat = { image_detail_original: true };
-    const accepting = stubUpstreamModel({ ...draft, chat });
+    const generation = { image_detail_original: true };
+    const accepting = stubUpstreamModel({ ...draft, generation });
     const rejecting = stubUpstreamModel(draft);
 
     for (const chatUpstreamModels of [[accepting, rejecting], [rejecting, accepting]]) {
-      const entry = synthesizeCatalogEntry({ ...base, chat }, bundledBase, {}, undefined, chatUpstreamModels);
+      const entry = synthesizeCatalogEntry({ ...base, generation }, bundledBase, {}, undefined, chatUpstreamModels);
       expect(entry.supports_image_detail_original).toBe(false);
     }
   });
@@ -147,7 +147,7 @@ describe('synthesizeCatalogEntry', () => {
   test.each(['max', 'xhigh'])('adds Ultra and maps it to the last thinking preset %s', effort => {
     const entry = synthesizeCatalogEntry({
       ...base,
-      chat: { reasoning: { effort: { supported: ['low', effort, 'none'], default: 'low' } } },
+      generation: { reasoning: { effort: { supported: ['low', effort, 'none'], default: 'low' } } },
     }, undefined, ultraCapabilities);
     expect(entry.supported_reasoning_levels).toEqual([
       { effort: 'low', description: '' },
@@ -165,7 +165,7 @@ describe('synthesizeCatalogEntry', () => {
   ] as const)('preserves the advertised presets for %s', (_scenario, effort, capabilities) => {
     const entry = synthesizeCatalogEntry({
       ...base,
-      chat: { reasoning: { effort: { supported: [effort], default: effort } } },
+      generation: { reasoning: { effort: { supported: [effort], default: effort } } },
     }, undefined, capabilities);
     expect(entry.supported_reasoning_levels).toEqual([{ effort, description: '' }]);
     expect(entry.multi_agent_reasoning_effort).toBeUndefined();
@@ -214,7 +214,7 @@ describe('synthesizeCatalogEntry', () => {
     test('adds Ultra from registry-overlaid presets while retaining a valid catalog mapping', () => {
       const entry = synthesizeCatalogEntry({
         ...base,
-        chat: { reasoning: { effort: { supported: ['xhigh'], default: 'xhigh' } } },
+        generation: { reasoning: { effort: { supported: ['xhigh'], default: 'xhigh' } } },
       }, {
         ...bundledBase,
         supported_reasoning_levels: [
@@ -247,16 +247,16 @@ describe('synthesizeCatalogEntry', () => {
     test('withholds persistent for non-native models when option is off and exposes profile when mapped', () => {
       const model: InternalModel = {
         ...base,
-        chat: { reasoning: { effort: { supported: ['low', 'high', 'max'], default: 'high' } } },
+        generation: { reasoning: { effort: { supported: ['low', 'high', 'max'], default: 'high' } } },
       };
       const off = synthesizeCatalogEntry(model, undefined, persistentCapabilities, undefined, [
-        { endpoints: { openaiChatCompletions: {} }, chat: model.chat, persistentEffort: { preset: 'off' } },
+        { endpoints: { openaiChatCompletions: {} }, generation: model.generation, persistentEffort: { preset: 'off' } },
       ]);
       expect(off.supported_reasoning_levels?.some(level => level.effort === 'persistent')).toBe(false);
       expect(off.model_messages?.persistent_instructions).toBeUndefined();
 
       const mapped = synthesizeCatalogEntry(model, undefined, persistentCapabilities, undefined, [
-        { endpoints: { openaiChatCompletions: {} }, chat: model.chat, persistentEffort: { preset: 'highest' } },
+        { endpoints: { openaiChatCompletions: {} }, generation: model.generation, persistentEffort: { preset: 'highest' } },
       ]);
       expect(mapped.supported_reasoning_levels).toEqual([
         { effort: 'low', description: '' },
@@ -277,7 +277,7 @@ describe('synthesizeCatalogEntry', () => {
 
     test('replaces stale persistent fields on matched entries that do not natively advertise persistent', () => {
       const matchedWithNull = synthesizeCatalogEntry(
-        { ...base, chat: { reasoning: { effort: { supported: ['high'], default: 'high' } } } },
+        { ...base, generation: { reasoning: { effort: { supported: ['high'], default: 'high' } } } },
         {
           ...bundledBase,
           model_messages: { instructions_template: 'MATCHED', persistent_instructions: null },
@@ -296,7 +296,7 @@ describe('synthesizeCatalogEntry', () => {
       ]);
 
       const matchedWithStaleLegacy = synthesizeCatalogEntry(
-        { ...base, chat: { reasoning: { effort: { supported: ['high'], default: 'high' } } } },
+        { ...base, generation: { reasoning: { effort: { supported: ['high'], default: 'high' } } } },
         {
           ...bundledBase,
           model_messages: { instructions_template: 'MATCHED', persistent_instructions: 'LEGACY 2027 DEADLINE' },
@@ -320,7 +320,7 @@ describe('synthesizeCatalogEntry', () => {
       const nativeModel: InternalModel = {
         ...base,
         endpoints: { openaiResponses: {} },
-        chat: { reasoning: { effort: { supported: ['low', 'max'], default: 'low' } } },
+        generation: { reasoning: { effort: { supported: ['low', 'max'], default: 'low' } } },
       };
       const nativeBase: CatalogModel = {
         ...bundledBase,
@@ -333,30 +333,30 @@ describe('synthesizeCatalogEntry', () => {
       };
 
       const nativeWithOff = synthesizeCatalogEntry(nativeModel, nativeBase, persistentCapabilities, undefined, [
-        { endpoints: { openaiResponses: {} }, chat: nativeModel.chat, supportsDisabledReasoning: true, persistentEffort: { preset: 'off' } },
+        { endpoints: { openaiResponses: {} }, generation: nativeModel.generation, supportsDisabledReasoning: true, persistentEffort: { preset: 'off' } },
       ]);
       expect(nativeWithOff.supported_reasoning_levels?.some(level => level.effort === 'persistent')).toBe(true);
       expect(nativeWithOff.model_messages?.persistent_instructions).toBe('NATIVE PERSISTENT');
 
       const mixedNativeAndOff = synthesizeCatalogEntry(nativeModel, nativeBase, persistentCapabilities, undefined, [
-        { endpoints: { openaiResponses: {} }, chat: nativeModel.chat, supportsDisabledReasoning: true, persistentEffort: { preset: 'off' } },
-        { endpoints: { openaiChatCompletions: {} }, chat: nativeModel.chat, persistentEffort: { preset: 'off' } },
+        { endpoints: { openaiResponses: {} }, generation: nativeModel.generation, supportsDisabledReasoning: true, persistentEffort: { preset: 'off' } },
+        { endpoints: { openaiChatCompletions: {} }, generation: nativeModel.generation, persistentEffort: { preset: 'off' } },
       ]);
       expect(mixedNativeAndOff.supported_reasoning_levels?.some(level => level.effort === 'persistent')).toBe(false);
 
       const mixedNativeAndShimmed = synthesizeCatalogEntry(nativeModel, nativeBase, persistentCapabilities, undefined, [
-        { endpoints: { openaiResponses: {} }, chat: nativeModel.chat, supportsDisabledReasoning: true, persistentEffort: { preset: 'off' } },
-        { endpoints: { openaiChatCompletions: {} }, chat: nativeModel.chat, persistentEffort: { value: 'high' } },
+        { endpoints: { openaiResponses: {} }, generation: nativeModel.generation, supportsDisabledReasoning: true, persistentEffort: { preset: 'off' } },
+        { endpoints: { openaiChatCompletions: {} }, generation: nativeModel.generation, persistentEffort: { value: 'high' } },
       ]);
       expect(mixedNativeAndShimmed.supported_reasoning_levels?.some(level => level.effort === 'persistent')).toBe(true);
 
       const literalOffEffort = synthesizeCatalogEntry(nativeModel, undefined, persistentCapabilities, undefined, [
-        { endpoints: { openaiChatCompletions: {} }, chat: nativeModel.chat, persistentEffort: { value: 'off' } },
+        { endpoints: { openaiChatCompletions: {} }, generation: nativeModel.generation, persistentEffort: { value: 'off' } },
       ]);
       expect(literalOffEffort.supported_reasoning_levels?.some(level => level.effort === 'persistent')).toBe(true);
 
       const devBuild = synthesizeCatalogEntry(nativeModel, undefined, { clientVersion: '0.0.0' }, undefined, [
-        { endpoints: { openaiChatCompletions: {} }, chat: nativeModel.chat, persistentEffort: { preset: 'highest' } },
+        { endpoints: { openaiChatCompletions: {} }, generation: nativeModel.generation, persistentEffort: { preset: 'highest' } },
       ]);
       expect(devBuild.supported_reasoning_levels?.some(level => level.effort === 'persistent')).toBe(true);
       expect(devBuild.model_messages?.persistent_instructions).toBeTruthy();
@@ -366,12 +366,12 @@ describe('synthesizeCatalogEntry', () => {
         { ...nativeBase, minimal_client_version: '0.178.0' },
         persistentCapabilities,
         undefined,
-        [{ endpoints: { openaiResponses: {} }, chat: nativeModel.chat, supportsDisabledReasoning: true, persistentEffort: { preset: 'off' } }],
+        [{ endpoints: { openaiResponses: {} }, generation: nativeModel.generation, supportsDisabledReasoning: true, persistentEffort: { preset: 'off' } }],
       );
       expect(incompatibleNative.supported_reasoning_levels?.some(level => level.effort === 'persistent')).toBe(false);
 
       const prePersistentClient = synthesizeCatalogEntry(nativeModel, undefined, { clientVersion: '0.160.0' }, undefined, [
-        { endpoints: { openaiChatCompletions: {} }, chat: nativeModel.chat, persistentEffort: { preset: 'highest' } },
+        { endpoints: { openaiChatCompletions: {} }, generation: nativeModel.generation, persistentEffort: { preset: 'highest' } },
       ]);
       expect(prePersistentClient.supported_reasoning_levels?.some(level => level.effort === 'persistent')).toBe(false);
     });

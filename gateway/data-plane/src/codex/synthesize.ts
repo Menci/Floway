@@ -115,7 +115,7 @@ const deriveServiceTiers = (
 
 interface CodexModelSource {
   endpoints: UpstreamModel['endpoints'];
-  chat?: UpstreamModel['chat'];
+  generation?: UpstreamModel['generation'];
   // An explicit false still means the provider declared its choices. Never
   // borrow efforts from a snapshot if all of those choices were local.
   supportsDisabledReasoning?: boolean | undefined;
@@ -125,8 +125,8 @@ interface CodexModelSource {
 const isNativePersistentSource = (upstream: CodexModelSource): boolean =>
   upstream.endpoints.openaiResponses !== undefined && (
     upstream.supportsDisabledReasoning === true
-    || upstream.chat?.reasoning?.effort?.supported.includes('disabled') === true
-    || upstream.chat?.reasoning?.effort?.supported.includes('persistent') === true
+    || upstream.generation?.reasoning?.effort?.supported.includes('disabled') === true
+    || upstream.generation?.reasoning?.effort?.supported.includes('persistent') === true
   );
 
 const isShimmedPersistentSource = (upstream: CodexModelSource): boolean =>
@@ -146,7 +146,7 @@ const applyReasoning = (
   { clientVersion, ultraReasoningLevel, persistentProfile }: CodexCatalogCapabilities,
   compatible: boolean,
 ): CodexPersistentProfile | undefined => {
-  const registry = model.chat?.reasoning?.effort;
+  const registry = model.generation?.reasoning?.effort;
   // Alias metadata already accounts for fixed efforts and target intersections.
   // A slug match cannot restore a choice that the alias or upstream omitted.
   const inheritLevels = model.aliasedFrom === undefined && !upstreams.some(upstream => upstream.supportsDisabledReasoning !== undefined);
@@ -158,7 +158,7 @@ const applyReasoning = (
   // The public list can come from the first provider. Codex resolves Ultra
   // before routing, so its wire effort must also work on declared fallbacks.
   const thinking = wire.filter(({ effort }) => effort !== 'none' && effort !== 'disabled'
-    && upstreams.every(upstream => upstream.chat?.reasoning?.effort?.supported.includes(effort)
+    && upstreams.every(upstream => upstream.generation?.reasoning?.effort?.supported.includes(effort)
       ?? upstream.supportsDisabledReasoning === undefined));
 
   // Older v2 clients always send Max for Ultra, even with an explicit mapping.
@@ -242,14 +242,14 @@ export const synthesizeCatalogEntry = (
 
   // Aliases own their announced modalities and original-detail setting.
   const directModels = model.aliasedFrom === undefined ? chatUpstreamModels : undefined;
-  const supportsAudio = capabilities.audioInput && model.endpoints.openaiResponses !== undefined && model.chat?.modalities?.input.includes('audio')
-    && (directModels?.every(upstreamModel => upstreamModel.endpoints.openaiResponses !== undefined && upstreamModel.chat?.modalities?.input.includes('audio')) ?? true);
-  const inputModalities = (model.chat?.modalities?.input ?? source.input_modalities ?? BASELINE.input_modalities)
+  const supportsAudio = capabilities.audioInput && model.endpoints.openaiResponses !== undefined && model.generation?.modalities?.input.includes('audio')
+    && (directModels?.every(upstreamModel => upstreamModel.endpoints.openaiResponses !== undefined && upstreamModel.generation?.modalities?.input.includes('audio')) ?? true);
+  const inputModalities = (model.generation?.modalities?.input ?? source.input_modalities ?? BASELINE.input_modalities)
     .filter(m => m !== 'audio' || supportsAudio);
   const hasImage = inputModalities.includes('image');
   const imageDetailOriginal = directModels?.length
-    ? directModels.every(upstreamModel => upstreamModel.chat?.image_detail_original === true)
-    : model.chat?.image_detail_original === true;
+    ? directModels.every(upstreamModel => upstreamModel.generation?.image_detail_original === true)
+    : model.generation?.image_detail_original === true;
 
   const upstreamLimits = [model.limits.max_context_window_tokens, model.limits.max_prompt_tokens]
     .filter((limit): limit is number => limit !== undefined);

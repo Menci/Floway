@@ -18,17 +18,17 @@ test('the live catalog owns model capabilities, context, thinking requirement an
     const models = await kimiCodeUpstreamRegistration.getModels(record(), { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() });
     expect(models).toHaveLength(3);
     expect(models[0]).toMatchObject({
-      id: 'kimi-arbitrary-model', display_name: 'Kimi A catalog model', upstreamModelId: 'arbitrary-model', kind: 'chat',
+      id: 'kimi-arbitrary-model', display_name: 'Kimi A catalog model', upstreamModelId: 'arbitrary-model', kind: 'generation',
       limits: { max_context_window_tokens: 1_048_576 },
       endpoints: { openaiChatCompletions: {}, openaiResponses: {}, anthropicMessages: {} },
-      chat: { modalities: { input: ['text', 'image'], output: ['text'] }, reasoning: { mandatory: true, effort: { supported: ['low', 'high', 'max'], default: 'high' } } },
+      generation: { modalities: { input: ['text', 'image'], output: ['text'] }, reasoning: { mandatory: true, effort: { supported: ['low', 'high', 'max'], default: 'high' } } },
     });
     expect(models[0].options.openaiChatCompletionsCustomTools).toBe('shim');
     expect(models[0].options.openaiResponsesAgentMessages).toBe('shim');
     expect(models[0].options.openaiResponsesCustomTools).toBe('shim');
-    expect(models[1].chat?.reasoning).toEqual({ mandatory: false });
-    expect(models[1].chat?.modalities?.input).toEqual(['text']);
-    expect(models[2].chat?.reasoning).toBeUndefined();
+    expect(models[1].generation?.reasoning).toEqual({ mandatory: false });
+    expect(models[1].generation?.modalities?.input).toEqual(['text']);
+    expect(models[2].generation?.reasoning).toBeUndefined();
   });
 });
 
@@ -87,7 +87,7 @@ test('a same-version lane inherits its base presentation and intersects context 
     expect(models[0]).toMatchObject({
       id: 'kimi-k9.9-code', display_name: 'Kimi K9.9 Code', upstreamModelId: 'kimi-for-coding',
       upstreamData: { standardModelId: 'kimi-for-coding', fastModelId: 'kimi-for-coding-highspeed' },
-      limits: { max_context_window_tokens: 262_144 }, chat: { modalities: { input: ['text'], output: ['text'] } },
+      limits: { max_context_window_tokens: 262_144 }, generation: { modalities: { input: ['text'], output: ['text'] } },
     });
   });
 });

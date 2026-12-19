@@ -108,7 +108,11 @@ describe('chatgptUpstreamRegistration', () => {
     expect(models[0].limits).toEqual({ max_context_window_tokens: 1000000 });
     expect(models[0].upstreamData).toEqual({ useResponsesLite: false });
     expect(models[1].upstreamData).toEqual({ useResponsesLite: true });
-    expect(models[2]).toMatchObject({ kind: 'image', endpoints: { openaiImagesGenerations: {}, openaiImagesEdits: {} } });
+    expect(models[2]).toMatchObject({
+      kind: 'generation',
+      generation: { modalities: { input: ['text', 'image'], output: ['image'] } },
+      endpoints: { openaiImagesGenerations: {}, openaiImagesEdits: {} },
+    });
     expect(models[0].options.openaiResponsesStore).toBe('force-false');
     expect(models[0].options.openaiResponsesWebSearch).toBe('native');
     expect(models[1].options.openaiResponsesWebSearch).toBe('shim');
@@ -215,7 +219,7 @@ describe('chatgptUpstreamRegistration', () => {
           id: 'gpt-image-2',
           upstreamModelId: 'gpt-image-2',
           display_name: 'GPT-Image-2',
-          kind: 'image',
+          kind: 'generation',
           endpoints: { openaiImagesGenerations: {}, openaiImagesEdits: {} },
         }),
         payload: {

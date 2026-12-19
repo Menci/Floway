@@ -13,6 +13,7 @@ import {
   MODEL_KINDS,
   MODEL_PREFIX_MAX_LENGTH,
   MODEL_PREFIX_REGEX,
+  validateOutputModalitiesForEndpoints,
 } from '@floway-dev/upstream-shared';
 
 // Reuse the runtime parseOptionOverridesWire so unknown-id and type errors
@@ -116,7 +117,7 @@ const reasoningSchema = z.object({
   { message: 'reasoning must have at least one of effort, budget_tokens, adaptive, mandatory' },
 );
 
-export const chatSchema = z.object({
+export const generationSchema = z.object({
   modalities: modalitiesSchema.exactOptional(),
   // A real boolean, unlike reasoning.adaptive / reasoning.mandatory: false is
   // the upstream stating it rejects detail 'original', not the absence of a
@@ -159,12 +160,28 @@ export const upstreamModelSchema = z.object({
   }).strict().exactOptional(),
   optionOverrides: optionOverridesSchema.exactOptional(),
   limits: limitsSchema.exactOptional(),
-  chat: chatSchema.exactOptional(),
+  generation: generationSchema.exactOptional(),
   opaqueBlobCompatibilityScope: opaqueBlobCompatibilityScopeSchema.exactOptional(),
 }).refine(
-  m => m.chat === undefined || m.kind === undefined || m.kind === 'chat',
-  { message: "chat metadata only allowed when kind === 'chat'", path: ['chat'] },
-).refine(
+  m => m.generation === undefined || m.kind === undefined || m.kind === 'generation',
+  { message: "generation metadata only allowed when kind === 'generation'", path: ['generation'] },
+).superRefine((m, ctx) => {
+  if (m.generation?.modalities === undefined) return;
+  const violation = validateOutputModalitiesForEndpoints(m.endpoints, m.generation.modalities.output);
+  if (violation === 'missing-image-output') {
+    ctx.addIssue({
+      code: 'custom',
+      message: "OpenAI image endpoints require 'image' output modality",
+      path: ['generation', 'modalities', 'output'],
+    });
+  } else if (violation === 'unexpected-text-output') {
+    ctx.addIssue({
+      code: 'custom',
+      message: "OpenAI image-only endpoints cannot declare 'text' output modality",
+      path: ['generation', 'modalities', 'output'],
+    });
+  }
+}).refine(
   m => kindForEndpoints(m.endpoints) !== 'rerank' || m.rerankTarget !== undefined,
   { message: 'rerankTarget is required when endpoints select rerank', path: ['rerankTarget'] },
 ).refine(

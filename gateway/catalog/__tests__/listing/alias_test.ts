@@ -8,7 +8,7 @@ import type { ModelAliasRecord } from '@floway-dev/gateway-repo';
 const aliasFixture = (overrides: Partial<ModelAliasRecord> = {}): ModelAliasRecord => ({
   id: `alias_${overrides.name ?? 'gpt-fast'}`,
   name: 'gpt-fast',
-  kind: 'chat',
+  kind: 'generation',
   selection: 'first-available',
   displayName: null,
   visibleInModelsList: true,
@@ -23,7 +23,7 @@ const aliasFixture = (overrides: Partial<ModelAliasRecord> = {}): ModelAliasReco
 const realModel = (
   overrides: Partial<Omit<InternalModel, 'aliasedFrom'>> & { id: string },
 ): InternalModel => ({
-  kind: 'chat',
+  kind: 'generation',
   limits: {},
   endpoints: { openaiChatCompletions: {}, anthropicMessages: {}, openaiResponses: {} },
   ...overrides,
@@ -72,11 +72,11 @@ describe('synthesizeListedAliases', () => {
       ],
     })];
     const realModels = [
-      realModel({ id: 'a', chat: { image_detail_original: true } }),
-      realModel({ id: 'b', chat: { image_detail_original: false } }),
+      realModel({ id: 'a', generation: { image_detail_original: true } }),
+      realModel({ id: 'b', generation: { image_detail_original: false } }),
     ];
     const [entry] = synthesizeListedAliases({ aliases, gatewayAddressableModelIds: listed(realModels), callerAddressableModelIds: listed(realModels), narrowTargets: false });
-    expect(entry.chat?.image_detail_original).toBe(false);
+    expect(entry.generation?.image_detail_original).toBe(false);
   });
 
   test('multi-target alias without rules intersects reasoning.effort across targets', () => {
@@ -88,11 +88,11 @@ describe('synthesizeListedAliases', () => {
       ],
     })];
     const realModels = [
-      realModel({ id: 'a', chat: { reasoning: { effort: { supported: ['low', 'medium', 'high'], default: 'medium' } } } }),
-      realModel({ id: 'b', chat: { reasoning: { effort: { supported: ['medium', 'high'], default: 'medium' } } } }),
+      realModel({ id: 'a', generation: { reasoning: { effort: { supported: ['low', 'medium', 'high'], default: 'medium' } } } }),
+      realModel({ id: 'b', generation: { reasoning: { effort: { supported: ['medium', 'high'], default: 'medium' } } } }),
     ];
     const [entry] = synthesizeListedAliases({ aliases, gatewayAddressableModelIds: listed(realModels), callerAddressableModelIds: listed(realModels), narrowTargets: false });
-    expect(entry.chat?.reasoning?.effort).toEqual({ supported: ['medium', 'high'], default: 'medium' });
+    expect(entry.generation?.reasoning?.effort).toEqual({ supported: ['medium', 'high'], default: 'medium' });
   });
 
   test('an alias target reachable only via the addressable-but-not-listed surface counts as available', () => {
@@ -104,7 +104,7 @@ describe('synthesizeListedAliases', () => {
     const canonical = realModel({
       id: 'claude-opus-4-7',
       display_name: 'Claude Opus 4.7',
-      chat: { modalities: { input: ['text', 'image'], output: ['text'] } },
+      generation: { modalities: { input: ['text', 'image'], output: ['text'] } },
     });
     const aliases = [aliasFixture({
       name: 'fast-claude',
@@ -121,47 +121,47 @@ describe('synthesizeListedAliases', () => {
       narrowTargets: false,
     });
     expect(entry.id).toBe('fast-claude');
-    expect(entry.chat?.modalities).toEqual({ input: ['text', 'image'], output: ['text'] });
+    expect(entry.generation?.modalities).toEqual({ input: ['text', 'image'], output: ['text'] });
     expect(entry.endpoints).toEqual({ openaiChatCompletions: {}, anthropicMessages: {}, openaiResponses: {} });
   });
 
-  test('image alias includes image-output chat targets, omits chat metadata and token limits, and skips text-only chat targets', () => {
+  test('generation alias intersects modalities across Gemini image-capable and OpenAI image targets and skips non-generation targets', () => {
     const geminiImage = realModel({
       id: 'gemini-3.1-flash-image',
-      kind: 'chat',
+      kind: 'generation',
       limits: { max_context_window_tokens: 1_000_000, max_output_tokens: 8192 },
       endpoints: { geminiGenerateContent: {} },
-      chat: { modalities: { input: ['text', 'image'], output: ['text', 'image'] } },
+      generation: { modalities: { input: ['text', 'image'], output: ['text', 'image'] } },
     });
-    const plainChat = realModel({
-      id: 'gpt-4o',
-      kind: 'chat',
-      endpoints: { openaiChatCompletions: {} },
-      chat: { modalities: { input: ['text', 'image'], output: ['text'] } },
+    const embedding = realModel({
+      id: 'text-embedding-3-large',
+      kind: 'embedding',
+      endpoints: { openaiEmbeddings: {} },
     });
     const gptImage = realModel({
       id: 'gpt-image-2',
-      kind: 'image',
+      kind: 'generation',
       endpoints: { openaiImagesGenerations: {}, openaiImagesEdits: {} },
+      generation: { modalities: { input: ['text', 'image'], output: ['image'] } },
     });
 
     const aliases = [
       aliasFixture({
         name: 'image-mix',
-        kind: 'image',
+        kind: 'generation',
         targets: [
-          { target_model_id: 'gpt-4o', rules: {} },
+          { target_model_id: 'text-embedding-3-large', rules: {} },
           { target_model_id: 'gemini-3.1-flash-image', rules: {} },
           { target_model_id: 'gpt-image-2', rules: {} },
         ],
       }),
       aliasFixture({
         name: 'image-gemini-only',
-        kind: 'image',
+        kind: 'generation',
         targets: [{ target_model_id: 'gemini-3.1-flash-image', rules: {} }],
       }),
     ];
-    const surface = listed([geminiImage, plainChat, gptImage]);
+    const surface = listed([geminiImage, embedding, gptImage]);
     const entries = synthesizeListedAliases({
       aliases,
       gatewayAddressableModelIds: surface,
@@ -170,8 +170,8 @@ describe('synthesizeListedAliases', () => {
     });
 
     const mixed = entries.find(entry => entry.id === 'image-mix')!;
-    expect(mixed.kind).toBe('image');
-    expect(mixed.chat).toBeUndefined();
+    expect(mixed.kind).toBe('generation');
+    expect(mixed.generation).toEqual({ modalities: { input: ['text', 'image'], output: ['image'] } });
     expect(mixed.endpoints).toEqual({
       geminiGenerateContent: {},
       openaiImagesGenerations: {},
@@ -179,9 +179,9 @@ describe('synthesizeListedAliases', () => {
     });
 
     const geminiOnly = entries.find(entry => entry.id === 'image-gemini-only')!;
-    expect(geminiOnly.kind).toBe('image');
-    expect(geminiOnly.limits).toEqual({});
-    expect(geminiOnly.chat).toBeUndefined();
+    expect(geminiOnly.kind).toBe('generation');
+    expect(geminiOnly.limits).toEqual({ max_context_window_tokens: 1_000_000, max_output_tokens: 8192 });
+    expect(geminiOnly.generation).toEqual({ modalities: { input: ['text', 'image'], output: ['text', 'image'] } });
     expect(geminiOnly.endpoints).toEqual({ geminiGenerateContent: {} });
   });
 });

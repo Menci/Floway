@@ -130,7 +130,7 @@ describe.each(factories)('%s models refresh persistence', (_name, createRepo) =>
     await expect(repo.insert({ upstream: record })).resolves.not.toBeNull();
     await expect(repo.insert({
       upstream: { ...record, name: 'Loser' },
-      manualModels: [{ upstreamModelId: 'loser', kind: 'chat', endpoints: { openaiChatCompletions: {} } }],
+      manualModels: [{ upstreamModelId: 'loser', kind: 'generation', endpoints: { openaiChatCompletions: {} } }],
     })).resolves.toBeNull();
     expect(await fullRepo.upstreamModels.listManualModels(record.id)).toEqual([]);
     const current = await repo.getById(record.id);
@@ -138,12 +138,12 @@ describe.each(factories)('%s models refresh persistence', (_name, createRepo) =>
     await expect(repo.replace({
       previous: current,
       upstream: { ...current, name: 'Winner' },
-      manualModels: [{ upstreamModelId: 'winner', kind: 'chat', endpoints: { openaiChatCompletions: {} } }],
+      manualModels: [{ upstreamModelId: 'winner', kind: 'generation', endpoints: { openaiChatCompletions: {} } }],
     })).resolves.not.toBeNull();
     await expect(repo.replace({
       previous: current,
       upstream: { ...current, name: 'Stale' },
-      manualModels: [{ upstreamModelId: 'stale', kind: 'chat', endpoints: { openaiChatCompletions: {} } }],
+      manualModels: [{ upstreamModelId: 'stale', kind: 'generation', endpoints: { openaiChatCompletions: {} } }],
     })).resolves.toBeNull();
     expect((await fullRepo.upstreamModels.listManualModels(record.id)).map(m => m.upstreamModelId)).toEqual(['winner']);
   });

@@ -1,6 +1,11 @@
 import type { PublicModel, PublicModelsResponse } from '@floway-dev/gateway-contracts';
 import { decimalStringToNumber, multiplyDecimalStrings } from '@floway-dev/pricing';
-import type { ChatModelInfo } from '@floway-dev/upstream-shared';
+import {
+  hasImageEndpoint,
+  modelSupportsImageOutput,
+  modelSupportsTextChat,
+  type GenerationModelInfo,
+} from '@floway-dev/upstream-shared';
 
 // https://github.com/can1357/oh-my-pi/blob/40e9368ef0458fd9073329cdff4174895f91bc6b/packages/catalog/src/effort.ts
 const OMP_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
@@ -41,7 +46,7 @@ export interface OmpModel {
 // https://github.com/can1357/oh-my-pi/blob/40e9368ef0458fd9073329cdff4174895f91bc6b/packages/utils/src/dirs.ts#L33-L37
 export const isOmpUserAgent = (userAgent: string | undefined): boolean => userAgent?.startsWith('omp/') === true;
 
-const thinkingFor = (reasoning: ChatModelInfo['reasoning']): OmpThinking | undefined => {
+const thinkingFor = (reasoning: GenerationModelInfo['reasoning']): OmpThinking | undefined => {
   if (reasoning === undefined) return undefined;
   const hasBudget = reasoning.budget_tokens !== undefined;
   const isAdaptive = reasoning.adaptive === true;
@@ -78,14 +83,25 @@ const thinkingFor = (reasoning: ChatModelInfo['reasoning']): OmpThinking | undef
   };
 };
 
+const ompKindFor = (model: PublicModel): OmpModel['kind'] | null => {
+  if (model.kind === 'embedding') return 'embedding';
+  if (model.kind !== 'generation') return null;
+  if (modelSupportsTextChat(model)) return 'chat';
+  if (modelSupportsImageOutput(model) && (hasImageEndpoint(model.endpoints) || model.endpoints.geminiGenerateContent !== undefined)) {
+    return 'image';
+  }
+  return null;
+};
+
 export const toOmpModel = (model: PublicModel, provider: string): OmpModel | null => {
-  if (model.kind !== 'chat' && model.kind !== 'embedding' && model.kind !== 'image') return null;
-  const input = model.chat?.modalities?.input.filter(m => m !== 'audio') ?? ['text'] as const;
+  const ompKind = ompKindFor(model);
+  if (ompKind === null) return null;
+  const input = model.generation?.modalities?.input.filter(m => m !== 'audio') ?? ['text'] as const;
   if (!input.length) return null;
-  const reasoning = model.chat?.reasoning;
+  const reasoning = ompKind === 'chat' ? model.generation?.reasoning : undefined;
   let thinking: OmpThinking | undefined;
   try {
-    thinking = model.kind === 'chat' ? thinkingFor(reasoning) : undefined;
+    thinking = thinkingFor(reasoning);
   } catch (error) {
     throw new Error(`Cannot adapt OMP model ${JSON.stringify(model.id)}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   }
@@ -95,8 +111,8 @@ export const toOmpModel = (model: PublicModel, provider: string): OmpModel | nul
   return {
     id: model.id,
     name: model.display_name,
-    kind: model.kind,
-    api: model.kind === 'embedding' ? 'openai-embeddings' : model.kind === 'image' ? 'openai-images' : `floway:${provider}`,
+    kind: ompKind,
+    api: ompKind === 'embedding' ? 'openai-embeddings' : ompKind === 'image' ? 'openai-images' : `floway:${provider}`,
     reasoning: thinking !== undefined || reasoning?.mandatory === true,
     ...(thinking === undefined ? {} : { thinking }),
     input,
@@ -108,7 +124,7 @@ export const toOmpModel = (model: PublicModel, provider: string): OmpModel | nul
     cost: { input: rate('input_tokens'), output: rate('output_tokens'), cacheRead: rate('input_cache_read_tokens'), cacheWrite: rate('input_cache_write_tokens') },
     compat: {
       supportsReasoningEffort: reasoning?.effort !== undefined, supportsDeveloperRole: true, supportsStore: false,
-      ...(model.chat?.image_detail_original === undefined ? {} : { supportsImageDetailOriginal: model.chat.image_detail_original }),
+      ...(model.generation?.image_detail_original === undefined ? {} : { supportsImageDetailOriginal: model.generation.image_detail_original }),
       ...(thinking?.effortMap === undefined ? {} : { reasoningEffortMap: thinking.effortMap }),
     },
   };
@@ -132,8 +148,8 @@ export const toOmpCatalog = (response: PublicModelsResponse, gatewayUrl: string,
     const projected = toOmpModel(model, provider);
     if (projected === null) continue;
     models.push(projected);
-    if (model.kind !== 'chat') continue;
-    const reasoning = model.chat?.reasoning;
+    if (projected.kind !== 'chat') continue;
+    const reasoning = model.generation?.reasoning;
     payloadRemovals[model.id] = reasoning?.adaptive === true && reasoning.effort === undefined ? [['output_config', 'effort']] : [];
     wireApis[model.id] = reasoning?.budget_tokens !== undefined || reasoning?.adaptive === true ? 'anthropic-messages' : 'openai-responses';
     projected.baseUrl = wireApis[model.id] === 'anthropic-messages' ? gatewayUrl : `${gatewayUrl}/v1`;

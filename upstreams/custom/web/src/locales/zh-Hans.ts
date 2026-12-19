@@ -9,7 +9,7 @@ export const customWebZhHans = {
       fetchModels: '从上游获取模型列表',
       fetchModelsAuthStyle: '模型列表认证方式',
       catalogPath: '模型目录路径',
-      defaultEndpoints: '默认 LLM API',
+      defaultEndpoints: '默认生成端点',
       pathOverrides: '路径覆盖',
       openaiResponsesRetention: 'OpenAI Responses 保留时长',
       openaiResponsesWebSocket: 'OpenAI Responses WebSocket',

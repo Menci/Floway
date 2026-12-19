@@ -1,12 +1,12 @@
 import type { ControlPlaneModel } from '../../api/types';
 import type { TFunction } from '../../i18n/translation';
 import type { CatalogIndex } from '../models/catalog-index';
-import { modelMatchesAliasKind, type AliasTarget, type ChatAliasRules } from '@floway-dev/gateway-contracts';
+import type { AliasTarget, GenerationAliasRules } from '@floway-dev/gateway-contracts';
 import type { ModelKind } from '@floway-dev/upstream-shared';
 
 export const realModelIdsForAliasKind = (models: readonly ControlPlaneModel[] | null | undefined, kind: ModelKind) => {
   return (models ?? [])
-    .filter(model => model.aliasedFrom === undefined && modelMatchesAliasKind(model, kind))
+    .filter(model => model.aliasedFrom === undefined && model.kind === kind)
     .map(model => model.id);
 };
 
@@ -20,9 +20,9 @@ export type RuleWarning =
 
 export type RuleWarningField = RuleWarning['field'];
 
-export const computeRuleWarnings = (rules: ChatAliasRules, model: ControlPlaneModel | undefined): RuleWarning[] => {
+export const computeRuleWarnings = (rules: GenerationAliasRules, model: ControlPlaneModel | undefined): RuleWarning[] => {
   const warnings: RuleWarning[] = [];
-  const reasoning = model?.chat?.reasoning;
+  const reasoning = model?.generation?.reasoning;
   const effort = rules.reasoning?.effort;
   if (effort !== undefined) {
     const supported = reasoning?.effort?.supported;
@@ -58,7 +58,7 @@ export const computeModelWarning = (
 ): ModelWarning | null => {
   if (!id) return null;
   if (!model) return { key: 'unknownTarget', values: { id } };
-  if (!modelMatchesAliasKind(model, kind)) return { key: 'wrongKind', values: { id, actual: model.kind, expected: kind } };
+  if (model.kind !== kind) return { key: 'wrongKind', values: { id, actual: model.kind, expected: kind } };
   return null;
 };
 

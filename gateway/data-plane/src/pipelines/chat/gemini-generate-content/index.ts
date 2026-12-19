@@ -5,7 +5,6 @@ import {
   createStampResponseIdStage,
   defineHttpRoute,
   encodeHttpStage,
-  GATEWAY_CORE_RESPONSE,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -19,8 +18,6 @@ import {
 import { anthropicMessagesTarget } from '../anthropic-messages/target.ts';
 import {
   affinityCodecFor,
-  CHAT_TARGET_REQUEST,
-  createFilterImageModalityCandidatesStage,
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
 } from '../common/index.ts';
@@ -32,57 +29,26 @@ import {
   unwrapGeminiGenerateContentAffinity,
 } from './lib/affinity.ts';
 import {
-  geminiGenerateContentGatewayError,
   geminiGenerateContentMissingModelError,
   geminiGenerateContentRoutingUnavailableError,
   geminiGenerateContentUnsupportedModelError,
   operationErrorToGeminiGenerateContentErrorEvent,
 } from './lib/errors.ts';
-import { geminiGenerateContentGenerateTargetPicker } from './lib/shape.ts';
 import { collectGeminiGenerateContentStreamStage } from './stages/collect-stream.ts';
 import { encodeGeminiGenerateContentResponseStage } from './stages/encode-protocol-response.ts';
+import { filterGeminiGenerateContentCandidatesStage } from './stages/filter-candidates.ts';
 import { parseGeminiGenerateContentHttpStage } from './stages/parse-http.ts';
 import { routeGeminiGenerateContentActionStage } from './stages/route-action.ts';
-import {
-  geminiImageEditTargetPicker,
-  geminiImageGenerationTargetPicker,
-  routeGeminiGenerateContentModalityStage,
-} from './stages/route-modality.ts';
 import { routeGeminiGenerateContentTargetStage } from './stages/route-target.ts';
 import { runGeminiGenerateContentHostedToolsStage } from './stages/run-hosted-tools/index.ts';
 import { stampGeminiGenerateContentAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import { suppressGeminiGenerateContentThoughtsStage } from './stages/suppress-thoughts.ts';
 import { geminiGenerateContentTarget } from './target.ts';
 import { encodeBase64url } from '@floway-dev/json-shared';
-import { compose, optional, required } from '@floway-dev/pipeline';
-import {
-  geminiGenerateContentWantsImageOutput,
-  hasGeminiGenerateContentInlineInputImages,
-  isGeminiGenerateContentErrorEvent,
-} from '@floway-dev/protocols/gemini-generate-content';
+import { compose, required } from '@floway-dev/pipeline';
+import { isGeminiGenerateContentErrorEvent } from '@floway-dev/protocols/gemini-generate-content';
 import { protocolOpSpaces } from '@floway-dev/upstream';
-import { hasImageEndpoint } from '@floway-dev/upstream-shared';
-
-const geminiGenerateContentChatDispatch = compose({
-  name: 'gateway:gemini-generate-content:chat-dispatch',
-  spaces: [gatewaySpace, protocolOpSpaces.geminiGenerateContent],
-  request: CHAT_TARGET_REQUEST,
-  response: { ...GATEWAY_CORE_RESPONSE, upstreamTranslation: optional },
-  stages: [
-    createProjectAffinityIngressStage('geminiGenerateContent', {
-      project: projectGeminiGenerateContentAffinityIngress,
-    }),
-    stampGeminiGenerateContentAffinityEgressStage,
-    runGeminiGenerateContentHostedToolsStage,
-    suppressGeminiGenerateContentThoughtsStage,
-    routeGeminiGenerateContentTargetStage.to({
-      self: geminiGenerateContentTarget,
-      openaiChatCompletions: openaiChatCompletionsTarget,
-      anthropicMessages: anthropicMessagesTarget,
-      openaiResponses: openaiResponsesTarget,
-    }),
-  ],
-});
+import { hasChatEndpoint, hasImageEndpoint } from '@floway-dev/upstream-shared';
 
 const geminiGenerateContentGeneratePipeline = compose({
   name: 'gateway:gemini-generate-content',
@@ -107,38 +73,31 @@ const geminiGenerateContentGeneratePipeline = compose({
       stampEvent: (event, id) => (isGeminiGenerateContentErrorEvent(event) ? event : { ...event, responseId: id }),
     }),
     createResolveCandidatesStage({
-      kind: ['chat', 'image'],
+      kind: 'generation',
       supports: candidate =>
-        geminiGenerateContentGenerateTargetPicker.canServe(candidate.model.endpoints)
+        hasChatEndpoint(candidate.model.endpoints)
         || hasImageEndpoint(candidate.model.endpoints),
       missingModelError: geminiGenerateContentMissingModelError,
       unsupportedModelError: geminiGenerateContentUnsupportedModelError('generate'),
     }),
-    createFilterImageModalityCandidatesStage('geminiGenerateContent', {
-      wantsImageOutput: geminiGenerateContentWantsImageOutput,
-      hasInputImages: hasGeminiGenerateContentInlineInputImages,
-      canServeChat: model => geminiGenerateContentGenerateTargetPicker.canServe(model.endpoints),
-      generationPicker: geminiImageGenerationTargetPicker,
-      editPicker: geminiImageEditTargetPicker,
-      imageOnlyModelError: modelId => geminiGenerateContentGatewayError(
-        400,
-        `Model ${modelId} is an image generation model; set generationConfig.responseModalities to include "IMAGE".`,
-      ),
-      unsupportedImageModalityError: (modelId, needsEdit) => geminiGenerateContentGatewayError(
-        400,
-        needsEdit
-          ? `Model ${modelId} does not support image editing via the Gemini generateContent endpoint.`
-          : `Model ${modelId} does not support image generation via the Gemini generateContent endpoint.`,
-      ),
-    }),
+    filterGeminiGenerateContentCandidatesStage,
     createUnwrapAffinityStage('geminiGenerateContent', {
       unwrap: (payload, scope) => unwrapGeminiGenerateContentAffinity(payload, affinityCodecFor(scope.services.auth)),
       routingUnavailableError: geminiGenerateContentRoutingUnavailableError,
     }),
     applyTranslationDumpStage,
     runFailoverStage,
-    routeGeminiGenerateContentModalityStage.to({
-      chat: geminiGenerateContentChatDispatch,
+    createProjectAffinityIngressStage('geminiGenerateContent', {
+      project: projectGeminiGenerateContentAffinityIngress,
+    }),
+    stampGeminiGenerateContentAffinityEgressStage,
+    runGeminiGenerateContentHostedToolsStage,
+    suppressGeminiGenerateContentThoughtsStage,
+    routeGeminiGenerateContentTargetStage.to({
+      self: geminiGenerateContentTarget,
+      openaiChatCompletions: openaiChatCompletionsTarget,
+      anthropicMessages: anthropicMessagesTarget,
+      openaiResponses: openaiResponsesTarget,
       openaiImagesGenerations: openaiImagesGenerationsTarget,
       openaiImagesEdits: openaiImagesEditsTarget,
     }),

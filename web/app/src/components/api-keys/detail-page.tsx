@@ -28,6 +28,7 @@ import { reloadApiKeys, useApiKeysDataStore } from './data-store';
 import { KeyIcon } from './key-icons';
 import { RotateKeyDialog } from './rotate-dialog';
 import { sortApiKeysByName, type ResolvedClientSettings } from '@floway-dev/gateway-contracts';
+import { modelSupportsTextChat } from '@floway-dev/upstream-shared';
 import { canonicalJson, pageNavigation, slideBackNavigation, useEntryRewrite } from '@floway-dev/web-lib';
 import {
   ConfirmDialog,
@@ -150,7 +151,7 @@ export function ApiKeyDetailPage({
     modelIds: reachableModels(
       models,
       values.upstreamOverride ? values.upstreamIds : null,
-      model => model.kind === 'chat' && model.unlisted !== true,
+      model => modelSupportsTextChat(model) && model.unlisted !== true,
     ).map(model => model.id),
   }), [models, values.upstreamOverride, values.upstreamIds]);
   const comparableClientSettings = hasInvalidClientSettingsDraft(clientSettings)

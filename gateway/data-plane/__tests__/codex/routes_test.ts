@@ -42,27 +42,27 @@ describe('Codex model-provider routes', () => {
     });
     await repo.modelAliases.deleteAll();
     await repo.modelAliases.insert({
-      id: 'alias_codex-auto-review', name: 'codex-auto-review', kind: 'chat', selection: 'first-available',
+      id: 'alias_codex-auto-review', name: 'codex-auto-review', kind: 'generation', selection: 'first-available',
       displayName: 'Codex Auto Review', visibleInModelsList: true,
       targets: [{ target_model_id: 'gpt-6.1-sol', rules: {} }],
       announcedMetadata: {
         limits: { max_context_window_tokens: 256000, max_prompt_tokens: 200000, max_output_tokens: 56000 },
-        chat: { modalities: { input: ['text', 'image'], output: ['text'] }, reasoning: { effort: { supported: ['low', 'medium', 'high'], default: 'medium' } } },
+        generation: { modalities: { input: ['text', 'image'], output: ['text'] }, reasoning: { effort: { supported: ['low', 'medium', 'high'], default: 'medium' } } },
       },
       sortOrder: 0, createdAt: '2026-11-20T00:00:00.000Z', updatedAt: '2026-11-20T00:00:00.000Z',
     });
     await repo.modelAliases.insert({
-      id: 'alias_gpt-5.6-luna', name: 'gpt-5.6-luna', kind: 'chat', selection: 'first-available',
+      id: 'alias_gpt-5.6-luna', name: 'gpt-5.6-luna', kind: 'generation', selection: 'first-available',
       displayName: 'Review gpt-5.6-luna', visibleInModelsList: true,
       targets: [{ target_model_id: 'gpt-6.1-sol', rules: {} }],
       announcedMetadata: {
         limits: { max_context_window_tokens: 262144, max_prompt_tokens: 200000, max_output_tokens: 60000 },
-        chat: { modalities: { input: ['text', 'image'], output: ['text'] }, image_detail_original: false },
+        generation: { modalities: { input: ['text', 'image'], output: ['text'] }, image_detail_original: false },
       },
       sortOrder: 1, createdAt: '2026-11-20T00:00:00.000Z', updatedAt: '2026-11-20T00:00:00.000Z',
     });
     await repo.modelAliases.insert({
-      id: 'alias_hidden-codex', name: 'hidden-codex', kind: 'chat', selection: 'first-available',
+      id: 'alias_hidden-codex', name: 'hidden-codex', kind: 'generation', selection: 'first-available',
       displayName: null, visibleInModelsList: false, targets: [{ target_model_id: 'gpt-6.1-sol', rules: {} }],
       announcedMetadata: null, sortOrder: 2, createdAt: '2026-11-20T00:00:00.000Z', updatedAt: '2026-11-20T00:00:00.000Z',
     });
@@ -71,7 +71,7 @@ describe('Codex model-provider routes', () => {
       id: string;
       display_name: string;
       limits?: UpstreamModel['limits'];
-      chat?: UpstreamModel['chat'];
+      generation?: UpstreamModel['generation'];
       pricing?: UpstreamModel['pricing'];
     }
 
@@ -87,7 +87,7 @@ describe('Codex model-provider routes', () => {
           display_name: item.display_name,
           endpoints: { openaiResponses: {} },
           limits: item.limits ?? {},
-          ...(item.chat !== undefined ? { chat: item.chat } : {}),
+          ...(item.generation !== undefined ? { generation: item.generation } : {}),
           ...(item.pricing !== undefined ? { pricing: item.pricing } : {}),
         }));
       },
@@ -103,7 +103,7 @@ describe('Codex model-provider routes', () => {
               id: 'audio-model',
               display_name: 'Audio',
               limits: { max_context_window_tokens: 64000 },
-              chat: { modalities: { input: ['text', 'audio'], output: ['text'] }, image_detail_original: false },
+              generation: { modalities: { input: ['text', 'audio'], output: ['text'] }, image_detail_original: false },
               pricing: {
                 entries: [
                   { selector: { serviceTier: 'ultrafast' }, rates: { input_tokens: '2' } },
@@ -113,18 +113,18 @@ describe('Codex model-provider routes', () => {
             {
               id: 'video-only',
               display_name: 'Video',
-              chat: { modalities: { input: [], output: ['text'] }, image_detail_original: false },
+              generation: { modalities: { input: [], output: ['text'] }, image_detail_original: false },
             },
             {
               id: 'gpt-6.1-sol',
               display_name: 'GPT-6.1 Sol',
               limits: { max_context_window_tokens: 872000 },
-              chat: { image_detail_original: false },
+              generation: { image_detail_original: false },
             },
             {
               id: 'unlimited-model',
               display_name: 'Unlimited Model',
-              chat: { image_detail_original: false },
+              generation: { image_detail_original: false },
             },
           ];
           return jsonResponse({ object: 'list', data });
@@ -198,11 +198,11 @@ describe('Codex model-provider routes', () => {
           modelsFetch: { enabled: false },
         },
       }), {
-        manualModels: [{ upstreamModelId: modelId, kind: 'chat', endpoints: { openaiResponses: {} } }],
+        manualModels: [{ upstreamModelId: modelId, kind: 'generation', endpoints: { openaiResponses: {} } }],
       });
     }
     await repo.modelAliases.insert({
-      id: 'alias_codex-auto-review', name: 'codex-auto-review', kind: 'chat', selection: 'first-available',
+      id: 'alias_codex-auto-review', name: 'codex-auto-review', kind: 'generation', selection: 'first-available',
       displayName: null, visibleInModelsList: true,
       targets: [{ target_model_id: 'approval-model', rules: {} }],
       announcedMetadata: null, sortOrder: 0,

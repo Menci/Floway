@@ -1,7 +1,6 @@
 import {
-  CHAT_ENDPOINT_KEYS,
-  type ChatEndpointKey,
-  type ImageEndpointKey,
+  GENERATION_ENDPOINT_KEYS,
+  type GenerationEndpointKey,
   type ModelPrefixConfig,
   type ProxyFallbackEntry,
   type QuotaDisplay,
@@ -109,8 +108,7 @@ export interface ModelValidationIssue {
   message: string;
 }
 
-export { CHAT_ENDPOINT_KEYS, type ChatEndpointKey };
-export type SelectableEndpointKey = ChatEndpointKey | ImageEndpointKey;
+export { GENERATION_ENDPOINT_KEYS, type GenerationEndpointKey };
 
 const ENDPOINT_LABELS = {
   openaiCompletions: 'OpenAI Completions',
@@ -120,13 +118,13 @@ const ENDPOINT_LABELS = {
   geminiGenerateContent: 'Gemini GenerateContent',
   openaiImagesGenerations: 'OpenAI Images Generations',
   openaiImagesEdits: 'OpenAI Images Edits',
-} as const satisfies Record<SelectableEndpointKey, string>;
+} as const satisfies Record<GenerationEndpointKey, string>;
 
 export interface EndpointOption {
-  readonly key: SelectableEndpointKey;
+  readonly key: GenerationEndpointKey;
   readonly label: string;
 }
 
 export const endpointOptionsFor = (
-  keys: readonly SelectableEndpointKey[],
+  keys: readonly GenerationEndpointKey[],
 ): EndpointOption[] => keys.map(key => ({ key, label: ENDPOINT_LABELS[key] }));

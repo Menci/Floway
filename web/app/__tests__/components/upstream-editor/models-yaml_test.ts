@@ -14,8 +14,8 @@ const stubT = ((key: string, values?: Record<string, unknown>) =>
 
 describe('models YAML rejection', () => {
   it('rejects a rerank model on an upstream whose registration omits rerank from supportedModelKinds', () => {
-    const withoutRerank = createMockUpstreamWebRegistration('azure', { supportedModelKinds: ['chat'] });
-    const withRerank = createMockUpstreamWebRegistration('custom', { supportedModelKinds: ['chat', 'rerank'] });
+    const withoutRerank = createMockUpstreamWebRegistration('azure', { supportedModelKinds: ['generation'] });
+    const withRerank = createMockUpstreamWebRegistration('custom', { supportedModelKinds: ['generation', 'rerank'] });
 
     withMockUpstreamWebRegistrations([withoutRerank, withRerank], () => {
       expect(parseModels(serializeModels([{ ...RERANK_MODEL }]), 'azure', stubT)).toEqual({
@@ -39,14 +39,14 @@ describe('models YAML rejection', () => {
       message: 'models.editor.yamlErrors.notArray',
     });
 
-    const badChat = parseModels(
-      '- upstreamModelId: embed\n  kind: embedding\n  endpoints:\n    openaiEmbeddings: {}\n  chat:\n    image_detail_original: true\n',
+    const badGeneration = parseModels(
+      '- upstreamModelId: embed\n  kind: embedding\n  endpoints:\n    openaiEmbeddings: {}\n  generation:\n    image_detail_original: true\n',
       'custom',
       stubT,
     );
-    expect(badChat).toEqual({
+    expect(badGeneration).toEqual({
       ok: false,
-      message: 'models.editor.yamlErrors.invalidItem:{"path":"models[0]","reason":"chat field is only allowed when kind is \'chat\'"}',
+      message: 'models.editor.yamlErrors.invalidItem:{"path":"models[0]","reason":"generation field is only allowed when kind is \'generation\'"}',
     });
 
     const badPath = parseModels(
@@ -63,7 +63,7 @@ describe('models YAML rejection', () => {
   it('delegates provider-specific YAML validation to the owning registration', () => {
     const registration = createMockUpstreamWebRegistration('custom', {
       validateModelsYaml: (models, t) =>
-        models.some(model => model.kind !== 'chat') ? t('mock.chatOnly') : null,
+        models.some(model => model.kind !== 'generation') ? t('mock.generationOnly') : null,
     });
 
     withMockUpstreamWebRegistrations([registration], () => {
@@ -71,9 +71,9 @@ describe('models YAML rejection', () => {
         serializeModels([{ upstreamModelId: 'embed-1', kind: 'embedding', endpoints: { openaiEmbeddings: {} } }]),
         'custom',
         stubT,
-      )).toEqual({ ok: false, message: 'mock.chatOnly' });
+      )).toEqual({ ok: false, message: 'mock.generationOnly' });
       expect(parseModels(
-        serializeModels([{ upstreamModelId: 'chat-1', kind: 'chat', endpoints: { openaiChatCompletions: {} } }]),
+        serializeModels([{ upstreamModelId: 'gen-1', kind: 'generation', endpoints: { openaiChatCompletions: {} } }]),
         'custom',
         stubT,
       ).ok).toBe(true);

@@ -28,7 +28,7 @@ test('listCatalog returns enabled upstreams in sort order and silently drops del
     hue: 210,
     state: null,
   }, {
-    manualModels: [{ upstreamModelId: 'gpt-prod', kind: 'chat', endpoints: { openaiChatCompletions: {} } }],
+    manualModels: [{ upstreamModelId: 'gpt-prod', kind: 'generation', endpoints: { openaiChatCompletions: {} } }],
   });
   await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
     id: 'up_vertex',
