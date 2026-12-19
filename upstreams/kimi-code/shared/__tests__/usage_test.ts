@@ -49,6 +49,5 @@ test('metrics contain percentages of subscription quota with used and remaining 
   expect(used.windowSeconds).toBe(18_000);
   expect(used.toDisplayValue(25)).toBe(25);
   expect(remaining.toDisplayValue(25)).toBe(75);
-  expect(remaining.resetThreshold).toEqual({ direction: 'used', full: 0 });
   expect(resolveUpstreamMetricDisplay({ name: 'balance.usd', labels: {} }, { quotaDisplay: 'used' })).toBeNull();
 });

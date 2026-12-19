@@ -2,12 +2,10 @@ import type { UpstreamOptionDefaults } from '@floway-dev/upstream';
 
 export const OLLAMA_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   vendorDialect: 'standard',
-  streamItemSerialization: 'auto',
   usageCachedTokensAccounting: 'auto',
   stripPromptCacheKey: false,
   instructionRole: 'preserve',
   inlineSystem: 'keep',
-  disableReasoningOnForcedToolChoice: false,
   emptyToolsToolChoiceNone: false,
   // Ollama does not support OpenAI `type: "custom"` tools on either
   // Chat Completions or Responses.

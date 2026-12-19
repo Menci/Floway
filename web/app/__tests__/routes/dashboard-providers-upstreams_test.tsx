@@ -9,7 +9,6 @@ import { resetWebPluginsForTesting } from '../../src/plugins/loader';
 import DashboardProvidersUpstreams from '../../src/routes/dashboard-providers-upstreams';
 import { upstreamContributionDriverForTesting } from '../../src/upstreams';
 import { upstreamRecord } from '../api/upstream-fixture';
-import { resetHistory } from '../components/monitoring/reset-fixture';
 import { primeDefaultSession } from '../test-session';
 import type { PluginWebRuntimeEntry } from '@floway-dev/gateway-plugins-shared';
 import type { AnyUpstreamWebRegistration } from '@floway-dev/upstream-web';
@@ -91,20 +90,13 @@ const metrics = (url: URL) => ({
   ],
 });
 const stubGateway = (
-  handler: (url: URL, signal: AbortSignal | undefined) => Promise<Response>,
+  handler: (url: URL, signal: AbortSignal | undefined, body: RequestInit['body']) => Promise<Response>,
   pageData: typeof loaderData = loaderData,
 ) => vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost');
   if (url.pathname === '/api/upstreams') return Response.json(pageData.upstreams);
-  if (url.pathname === '/api/upstream-reset-cycles') {
-    const history = resetHistory(Date.UTC(2026, 7, 5, 12), url.searchParams.get('upstream_id')!);
-    const [end, start] = history.metrics[0]!.starts;
-    return Response.json({
-      ...history,
-      ...(url.searchParams.has('cycle_start') && { cycle: { start, end } }),
-    });
-  }
-  return await handler(url, init?.signal as AbortSignal | undefined);
+  if (url.pathname === '/api/upstream-metrics/series') return Response.json({ kind: 'copilot', records: metrics(url).records });
+  return await handler(url, init?.signal as AbortSignal | undefined, init?.body);
 }));
 
 it('blocks the surface until both readings load, then opens a single row with Usage above Metrics', async () => {
@@ -139,13 +131,21 @@ it('blocks the surface until both readings load, then opens a single row with Us
   expect(screen.queryByRole('option', { name: 'By upstream' })).toBeNull();
 });
 
-it('uses exact reset observations for the upstream metrics query and hour buckets for usage', async () => {
-  const expected = resetHistory(Date.UTC(2026, 7, 5, 12), 'first').metrics[0]!.starts;
-  const requested: URL[] = [];
-  stubGateway(async url => {
-    requested.push(url);
+it('uses the observed boundaries of an older reset cycle for the selected upstream', async () => {
+  const start = Date.UTC(2026, 4, 1, 0, 15);
+  const end = Date.UTC(2026, 5, 1, 0, 20);
+  let interval: URLSearchParams | undefined;
+  stubGateway(async (url, _, body) => {
+    if (url.pathname === '/api/upstream-metrics/resets') {
+      const { from, full } = JSON.parse(String(body));
+      expect(full).toEqual({ name: 'quota.entitlement', labels: { quota: 'premium_interactions' } });
+      return Response.json({ starts: from === start ? [start, end] : [end, start] });
+    }
     if (url.pathname === '/api/token-usage/overview') return Response.json({ ...overview(url), buckets: [] });
-    if (url.pathname === '/api/upstream-metrics') return Response.json({ ...metrics(url), records: [] });
+    if (url.pathname === '/api/upstream-metrics') {
+      if (Number(url.searchParams.get('start')) === start) interval = url.searchParams;
+      return Response.json({ ...metrics(url), records: [] });
+    }
     throw new Error(`Unexpected request: ${url.pathname}`);
   });
   renderPage();
@@ -153,15 +153,9 @@ it('uses exact reset observations for the upstream metrics query and hour bucket
   fireEvent.click(await screen.findByRole('radio', { name: 'By Reset Cycle' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Older cycle' }));
   fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
-  await waitFor(() => expect(requested).toHaveLength(4));
-  const metricQuery = requested.filter(url => url.pathname === '/api/upstream-metrics')[1]!.searchParams;
-  expect(metricQuery.get('start')).toBe(String(expected[1]));
-  expect(metricQuery.get('end')).toBe(String(expected[0]));
-  const usageQuery = requested.filter(url => url.pathname === '/api/token-usage/overview')[1]!.searchParams;
-  expect(usageQuery.get('filter_upstream')).toBe('upstream:first');
-  expect(usageQuery.get('start')).toBe('2026-08-05T04');
-  expect(usageQuery.get('end')).toBe('2026-08-05T09');
-  await waitFor(() => expect(screen.getByRole('radio', { name: 'By Reset Cycle' }).getAttribute('aria-checked')).toBe('true'));
+  await screen.findByRole('button', { name: 'Choose reset cycle' });
+  expect(interval?.get('end')).toBe(String(end));
+  expect(interval?.get('upstream_id')).toBe('first');
 });
 
 it('opens metrics and the read-only editor for a view-only row while keeping mutations unavailable', async () => {

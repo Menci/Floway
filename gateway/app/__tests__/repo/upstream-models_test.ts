@@ -293,7 +293,7 @@ test('SQLite publishModelsRefresh writes zero upstream_models changes when uncha
   await saveUpstreamForTest(repo.upstreams, baseUpstream({ id: 'up_diff', kind: 'custom' }));
   const initial = (await repo.upstreams.getById('up_diff'))!;
 
-  const m1Options = stubUpstreamOptions({ vendorDialect: 'deepseek', streamItemSerialization: 'always' });
+  const m1Options = stubUpstreamOptions({ vendorDialect: 'deepseek', stripPromptCacheKey: true });
   const m1OptionsReordered = Object.fromEntries(Object.entries(m1Options).reverse()) as typeof m1Options;
   const m1 = stubUpstreamModel({ id: 'm1', display_name: 'Model 1', options: m1Options });
   const m2 = stubUpstreamModel({ id: 'm2', display_name: 'Model 2', limits: { max_output_tokens: 4096, max_context_window_tokens: 64000 } });

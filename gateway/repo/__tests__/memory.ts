@@ -2507,24 +2507,25 @@ export class InMemoryRepo implements Repo {
       }
       return [...latest.values()].toSorted((a, b) => a.timestamp - b.timestamp);
     },
-    listIdentities: async (upstreamId, before) => [...new Map(this.upstreamMetricRecords
-      .filter(row => row.upstreamId === upstreamId && row.timestamp < before)
-      .map(({ name, labels }) => [upstreamMetricIdentityKey({ name, labels }), { name, labels }] as const))
-      .entries()].toSorted(([a], [b]) => a.localeCompare(b)).map(([, identity]) => identity),
-    queryResetStarts: async (upstreamId, identity, threshold, before, { from = -Infinity, order = 'desc', limit = Infinity } = {}) => {
-      const series = (key: string) => this.upstreamMetricRecords.filter(row =>
-        row.upstreamId === upstreamId && row.timestamp < before && upstreamMetricIdentityKey(row) === key);
-      const allowance = typeof threshold.full === 'number' ? null : new Map(series(upstreamMetricIdentityKey(threshold.full))
-        .filter(row => row.value > 0).map(row => [row.timestamp, row.value]));
-      const samples = series(upstreamMetricIdentityKey(identity)).toSorted((a, b) => a.timestamp - b.timestamp)
-        .map(row => ({ ...row, full: typeof threshold.full === 'number' ? threshold.full : allowance?.get(row.timestamp) }));
-      const starts = samples.flatMap((sample, index) => {
-        const previous = samples[index - 1];
-        return sample.timestamp >= from && sample.value === sample.full && previous?.full !== undefined
-          && (threshold.direction === 'used' ? previous.value > previous.full : previous.value < previous.full)
-          && (allowance === null || sample.value > previous.value) ? [sample.timestamp] : [];
+    latestPerSeries: async (upstreamId, before) => {
+      const rows = (await this.upstreamMetrics.listAll()).filter(row => row.upstreamId === upstreamId && row.timestamp < before);
+      const latest = new Map(rows.map(row => [upstreamMetricIdentityKey(row), row]));
+      return [...latest.values()].sort((a, b) => upstreamMetricIdentityKey(a).localeCompare(upstreamMetricIdentityKey(b)));
+    },
+    resetStarts: async (upstreamId, identity, full, before, from) => {
+      const rows = (await this.upstreamMetrics.listAll()).filter(row => row.upstreamId === upstreamId && row.timestamp < before);
+      const series = (key: string) => rows.filter(row => upstreamMetricIdentityKey(row) === key);
+      const caps = typeof full === 'number' ? null : new Map(series(upstreamMetricIdentityKey(full)).map(row => [row.timestamp, row.value]));
+      const starts = series(upstreamMetricIdentityKey(identity)).filter((sample, index, samples) => {
+        const prior = samples[index - 1];
+        if (!prior || (from !== undefined && sample.timestamp < from)) return false;
+        if (full === 0) return sample.value === 0 && prior.value > 0;
+        if (full === 100) return sample.value === 100 && prior.value < 100;
+        const oldCap = caps?.get(prior.timestamp);
+        return oldCap !== undefined && oldCap > 0 && prior.value < oldCap && sample.value > prior.value
+          && sample.value > 0 && sample.value === caps?.get(sample.timestamp);
       });
-      return (order === 'asc' ? starts : starts.reverse()).slice(0, limit);
+      return (from === undefined ? starts.reverse() : starts).slice(0, 25).map(row => row.timestamp);
     },
   };
   apiKeys: ApiKeyRepo;

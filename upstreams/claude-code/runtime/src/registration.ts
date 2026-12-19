@@ -9,7 +9,7 @@ import {
   type UpstreamRegistration,
   type UpstreamScheduledOptions,
 } from '@floway-dev/upstream';
-import { readClaudeCodeUpstreamState, resolveUpstreamMetricDisplay } from '@floway-dev/upstream-claude-code-shared';
+import { readClaudeCodeUpstreamState } from '@floway-dev/upstream-claude-code-shared';
 
 const runClaudeCodeScheduledTask = async (record: UpstreamRecord, options: UpstreamScheduledOptions): Promise<void> => {
   const account = readClaudeCodeUpstreamState(record.state).accounts[0];
@@ -29,6 +29,5 @@ export const claudeCodeUpstreamRegistration: UpstreamRegistration = {
   catalogMode: 'remote',
   pipelines: claudeCodePipelines,
   getModels: getClaudeCodeModels,
-  resolveMetricDisplay: resolveUpstreamMetricDisplay,
   runScheduledTask: runClaudeCodeScheduledTask,
 };

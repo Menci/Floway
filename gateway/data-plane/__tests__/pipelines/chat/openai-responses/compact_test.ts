@@ -285,7 +285,6 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
         options: stubUpstreamOptions({
           openaiResponsesCollaboration: 'shim',
           openaiResponsesWebSearch: 'shim',
-          disableReasoningOnForcedToolChoice: true,
           vendorDialect: 'deepseek',
         }),
       },
@@ -312,7 +311,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
         path: '/v1/responses/compact',
         body: {
           model: 'gpt-compact-collab',
-          tool_choice: 'required',
+          reasoning: { effort: 'none' },
           tools: [
             {
               type: 'namespace',

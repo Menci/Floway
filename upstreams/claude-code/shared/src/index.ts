@@ -14,4 +14,4 @@ export {
   type ClaudeCodeUpstreamState,
   type ClaudeCodeUsageProbeSnapshotEntry,
 } from './state.ts';
-export { claudeCodeProbeMetrics, claudeCodeQuotaMetrics, resolveUpstreamMetricDisplay, resolveUpstreamMetricDisplays } from './upstream-metrics.ts';
+export { claudeCodeProbeMetrics, claudeCodeQuotaMetrics, resolveUpstreamMetricDisplays } from './upstream-metrics.ts';

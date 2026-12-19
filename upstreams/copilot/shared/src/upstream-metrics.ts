@@ -22,13 +22,7 @@ export const resolveUpstreamMetricDisplay = ({ name, labels }: UpstreamMetricIde
   const credits = isCopilotCreditQuota(quota);
   const keyed = quota === 'premium_interactions' ? 'premiumInteractions' : quota === 'chat' ? 'chat' : quota === 'completions' ? 'completions' : 'other';
   const labelKey = `upstreamVendors.copilot.monitoringSeries.${keyed}.${quantity === 'entitlement' ? 'allowance' : quantity === 'used' ? 'usage' : 'remaining'}` as const;
-  return {
-    name: `${quantity}_${quota}`, labelKey, ...(keyed === 'other' ? { labelValues: { name: quota } } : {}), unit: credits ? 'usd' : 'count',
-    axisPriority: quantity === 'entitlement' ? upstreamMetricAxisPriority.entitlement : upstreamMetricAxisPriority.remainingQuota,
-    windowSeconds: null, emptyValue: null, form: quantity === 'entitlement' ? 'line' : 'area',
-    ...(quantity === 'remaining' && { resetThreshold: { direction: 'remaining', full: { name: 'quota.entitlement', labels: { quota } } } }),
-    toDisplayValue: credits ? copilotCreditsToUsd : value => value,
-  };
+  return { name: `${quantity}_${quota}`, labelKey, ...(keyed === 'other' ? { labelValues: { name: quota } } : {}), unit: credits ? 'usd' : 'count', axisPriority: quantity === 'entitlement' ? upstreamMetricAxisPriority.entitlement : upstreamMetricAxisPriority.remainingQuota, windowSeconds: null, emptyValue: null, form: quantity === 'entitlement' ? 'line' : 'area', toDisplayValue: credits ? copilotCreditsToUsd : value => value };
 };
 
 export const resolveUpstreamMetricDisplays = (samples: readonly UpstreamMetricSample[], options: UpstreamMetricDisplayOptions): UpstreamMetricDisplaySeries[] => {
@@ -61,6 +55,7 @@ export const resolveUpstreamMetricDisplays = (samples: readonly UpstreamMetricSa
     const entitlementDisplay = resolveUpstreamMetricDisplay(entitlementIdentity, options);
     if (selectedDisplay === null || entitlementDisplay === null) throw new TypeError(`Copilot quota ${quota} could not be displayed`);
 
+    if (options.quotaDisplay === 'remaining') selectedDisplay.resetAt = entitlementIdentity;
     result.push({ identity: selectedIdentity, display: selectedDisplay, samples: selectedSamples });
     result.push({ identity: entitlementIdentity, display: entitlementDisplay, samples: entitlement.samples });
     consumed.add(remainingKey);

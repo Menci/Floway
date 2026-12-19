@@ -39,21 +39,23 @@ const decodeUpstreamMetrics = (
     : resolveUpstreamMetricDisplaySeries(samples, options, () => null);
 };
 
-export const upstreamMetricDisplayName = (
-  display: Pick<UpstreamMetricDisplay, 'name' | 'labelKey' | 'labelValues' | 'windowSeconds'>,
+export const localizeDisplay = (
+  display: UpstreamMetricDisplay,
   t: TFunction,
-): string => {
+): ResolvedUpstreamMetricDisplay => {
   if (display.windowSeconds === null) {
-    return display.labelKey === null ? display.name : t(translatedKey(display.labelKey), display.labelValues);
+    const name = display.labelKey === null ? display.name : t(translatedKey(display.labelKey), display.labelValues);
+    return { ...display, name };
   }
   const seconds = display.windowSeconds;
   const window = seconds % 86_400 === 0 ? t('monitoring.upstreams.windows.days', { count: seconds / 86_400 })
     : seconds % 3_600 === 0 ? t('monitoring.upstreams.windows.hours', { count: seconds / 3_600 })
       : seconds % 60 === 0 ? t('monitoring.upstreams.windows.minutes', { count: seconds / 60 })
         : t('monitoring.upstreams.windows.seconds', { count: seconds });
-  return display.labelKey === null
+  const name = display.labelKey === null
     ? display.name === '' ? window : t('monitoring.upstreams.series.window', { name: display.name, window })
     : t(translatedKey(display.labelKey), { ...display.labelValues, window });
+  return { ...display, name };
 };
 
 export const resolveUpstreamMetricDisplays = (
@@ -64,5 +66,5 @@ export const resolveUpstreamMetricDisplays = (
   registration?: AnyUpstreamWebRegistration,
 ): ResolvedUpstreamMetricDisplaySeries[] => decodeUpstreamMetrics(upstream.kind, samples, options, registration).map(series => ({
   ...series,
-  display: { ...series.display, name: upstreamMetricDisplayName(series.display, t) },
+  display: localizeDisplay(series.display, t),
 }));

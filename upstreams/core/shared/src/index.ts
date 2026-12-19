@@ -111,7 +111,6 @@ export {
 } from './record.ts';
 export { joinBaseAndPath, validateUpstreamPath } from './url.ts';
 export {
-  formatUpstreamMetricIdentity,
   groupUpstreamMetricSamples,
   QUOTA_DISPLAYS,
   quotaPercentDisplay,
@@ -121,7 +120,6 @@ export {
   type UpstreamMetricDisplay,
   type UpstreamMetricDisplayOptions,
   type UpstreamMetricDisplaySeries,
-  type UpstreamMetricResetThreshold,
   type UpstreamMetricSample,
   type UpstreamMetricUnit,
 } from './metrics/display.ts';

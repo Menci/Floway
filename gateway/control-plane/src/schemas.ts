@@ -29,6 +29,7 @@ import {
   OPENAI_RESPONSES_RETENTION_MIN_SECONDS,
   OPENAI_RESPONSES_RETENTION_STEP_SECONDS,
   RETENTION_MAX_SECONDS,
+  STREAM_ITEM_SERIALIZATION_VALUES,
   SUPPORTED_LANGUAGES,
   type MetricsBucketGranularity,
   tokenUsageUnattributedUserId,
@@ -186,6 +187,7 @@ export const clientSettingsOverridesBody = z.object({
   randomizeUpstreams: z.boolean().exactOptional(),
   openaiResponsesRetentionSeconds: openaiResponsesRetentionSecondsSchema.exactOptional(),
   earlyStreamResponse: earlyStreamResponseOverrideSchema.exactOptional(),
+  streamItemSerialization: z.enum(STREAM_ITEM_SERIALIZATION_VALUES).exactOptional(),
   openaiResponsesPingKeepAlive: z.boolean().exactOptional(),
   anthropicMessagesCacheTtl: z.enum(ANTHROPIC_MESSAGES_CACHE_TTL_VALUES).exactOptional(),
   codexAutoApprovalModels: codexAutoApprovalModelsSchema.exactOptional(),
@@ -467,7 +469,7 @@ export const siteSettingsBody = z.object({
 
 // Bump EXPORT_VERSION unconditionally whenever the export/import payload schema
 // changes; incrementing this version never requires human approval.
-export const EXPORT_VERSION = 32;
+export const EXPORT_VERSION = 34;
 
 export const importBody = z.object({
   version: z.literal(EXPORT_VERSION, {
@@ -584,17 +586,20 @@ export const upstreamMetricsQuery = z.object({
   step: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().positive()),
 }).refine(query => query.end > query.start, { message: 'Metrics interval end must be later than start' });
 
-const resetCycleTimestamp = z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().nonnegative());
-
-export const upstreamResetCyclesQuery = z.object({
+export const upstreamMetricSeriesQuery = z.object({
   upstream_id: z.string().min(1),
-  before: resetCycleTimestamp.refine(value => value > 0),
-  view: z.enum(['availability', 'history']).optional(),
-  cycle_metric: z.string().min(1).optional(),
-  cycle_start: resetCycleTimestamp.optional(),
-  after: resetCycleTimestamp.optional(),
-  current: z.literal('1').optional(),
-}).refine(query => (query.cycle_start === undefined && query.current === undefined) || (query.view === undefined && query.cycle_metric !== undefined),
-  { message: 'A selected cycle requires a metric identity' })
-  .refine(query => query.after === undefined || (query.view === 'history' && query.cycle_metric !== undefined && query.after < query.before),
-    { message: 'An ascending history page requires a metric identity and a valid interval' });
+  before: z.string().regex(/^\d+$/).transform(Number).pipe(z.int().positive()).exactOptional(),
+});
+
+const metricIdentity = z.object({
+  name: z.string().min(1),
+  labels: z.record(z.string().min(1), z.union([z.string(), z.number(), z.boolean(), z.null()])),
+});
+
+export const upstreamMetricResetsBody = z.object({
+  upstream_id: z.string().min(1),
+  metric: metricIdentity,
+  full: z.union([z.literal(0), z.literal(100), metricIdentity]),
+  before: z.int().positive(),
+  from: z.int().nonnegative().exactOptional(),
+}).refine(({ from, before }) => from === undefined || from < before, { message: 'Invalid reset interval' });

@@ -13,7 +13,6 @@ import {
 const SAMPLE_DEFAULTS: UpstreamOptionDefaults = {
   anthropicMessagesStripBillingAttribution: true,
   anthropicMessagesWebSearch: 'shim',
-  disableReasoningOnForcedToolChoice: false,
   emptyToolsToolChoiceNone: false,
   geminiGenerateContentUrlContext: 'shim',
   geminiGenerateContentWebSearch: 'shim',
@@ -30,7 +29,6 @@ const SAMPLE_DEFAULTS: UpstreamOptionDefaults = {
   openaiResponsesPersistentEffort: { preset: 'off' },
   openaiResponsesStore: 'preserve',
   openaiResponsesWebSearch: 'shim',
-  streamItemSerialization: 'auto',
   stripPromptCacheKey: false,
   usageCachedTokensAccounting: 'auto',
   vendorDialect: 'standard',

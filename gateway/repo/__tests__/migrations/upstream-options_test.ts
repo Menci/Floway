@@ -146,10 +146,9 @@ test('migration 0109 converts upstreams, manual models, and cached upstream_mode
     if (filename === MIGRATION) break;
   }
 
-  // Upstreams pass
+  // Upstreams pass (assert raw 0109 JSON since later migrations retire options from the current catalog)
   const customRow = db.prepare("SELECT option_overrides FROM upstreams WHERE id = 'up_custom'").get() as { option_overrides: string };
-  const customOverrides = decodeUpstreamOptionOverrides(customRow.option_overrides, 'up_custom');
-  expect(parseOptionOverridesWire(customOverrides)).toEqual({
+  expect(JSON.parse(customRow.option_overrides)).toEqual({
     anthropicMessagesStripBillingAttribution: false,
     anthropicMessagesWebSearch: 'native',
     disableReasoningOnForcedToolChoice: true,

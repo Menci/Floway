@@ -2,17 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
 import type { GlobalError } from '../api/client';
-import { CycleInterval } from '../components/monitoring/cycle-interval';
 import { dashboardChartBuckets, isResetRange, sameDashboardRange } from '../components/monitoring/dashboard-time';
 import { MonitoringFilterFields } from '../components/monitoring/dimension-controls';
 import { MonitoringDisplayOptionsMenu } from '../components/monitoring/display-options-menu';
 import { changeMonitoringFilter, changeMonitoringGroupBy, scopeMonitoringIdentity } from '../components/monitoring/filter-state';
-import { singleMonitoringUpstream } from '../components/monitoring/reset-cycles';
 import { MonitoringTimeRange } from '../components/monitoring/time-range';
 import { useMonitoringPolling } from '../components/monitoring/use-poll';
 import { SEARCH_BACKEND_LABEL_KEYS } from '../components/search/backend';
 import { UsageChartSection } from '../components/usage/chart-section';
-import { createUsageOverviewLoader, loadUsagePageData, type UsageOverviewLoader } from '../components/usage/data';
+import { createUsageOverviewLoader, loadUsagePageData, singleUsageUpstream, type UsageOverviewLoader } from '../components/usage/data';
 import { usageDimensions } from '../components/usage/dimensions';
 import { UsageGrouping } from '../components/usage/grouping';
 import { buildSearchChart } from '../components/usage/plot';
@@ -176,18 +174,19 @@ export default function DashboardMonitorUsage({ loaderData }: Route.ComponentPro
     {error && <OutcomeMessageBar onDismiss={() => setError(null)}>{error.message}</OutcomeMessageBar>}
 
     <Panel className={`${PANEL_STACK_CLASS} min-w-0`}>
-      <CycleInterval loadedAt={loadedAt} range={loadedQuery.range} />
       <div className="flex items-end gap-3 min-w-0 flex-wrap">
         {availableDimensions && <UsageGrouping disabled={refreshing} dimensions={availableDimensions} groupBy={loadedQuery.groupBy} onChange={changeGroupBy} />}
-        <MonitoringTimeRange
-          addressOf={range => addressOf({ range })}
-          ariaLabel={t('monitoring.usage.range.label')}
-          loadedAt={loadedAt}
-          onChange={changeRange}
-          onEditingChange={setEditingRange}
-          range={loadedQuery.range}
-          resetUpstreamId={singleMonitoringUpstream(loadedQuery.filters.upstream, 'usage')}
-        />
+        <div className="ml-auto flex-none">
+          <MonitoringTimeRange
+            addressOf={range => addressOf({ range })}
+            ariaLabel={t('monitoring.usage.range.label')}
+            loadedAt={loadedAt}
+            onChange={changeRange}
+            onEditingChange={setEditingRange}
+            range={loadedQuery.range}
+            resetUpstreamId={singleUsageUpstream(loadedQuery.filters)}
+          />
+        </div>
       </div>
       {availableDimensions && <div className="flex items-end gap-3 min-w-0 flex-wrap">
         <MonitoringFilterFields

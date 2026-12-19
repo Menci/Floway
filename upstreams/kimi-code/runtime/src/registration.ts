@@ -3,7 +3,6 @@ import { getKimiCodeModels } from './models.ts';
 import { kimiCodePipelines } from './pipelines/index.ts';
 import { runKimiCodeScheduledTask } from './probe.ts';
 import type { UpstreamRegistration } from '@floway-dev/upstream';
-import { resolveUpstreamMetricDisplay } from '@floway-dev/upstream-kimi-code-shared';
 
 export const kimiCodeUpstreamRegistration: UpstreamRegistration = {
   kind: 'kimi-code',
@@ -11,6 +10,5 @@ export const kimiCodeUpstreamRegistration: UpstreamRegistration = {
   catalogMode: 'remote',
   pipelines: kimiCodePipelines,
   getModels: getKimiCodeModels,
-  resolveMetricDisplay: resolveUpstreamMetricDisplay,
   runScheduledTask: runKimiCodeScheduledTask,
 };

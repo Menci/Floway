@@ -7,9 +7,6 @@ import {
   type LayeredUpstreamRegistry,
   type UpstreamCatalogMode,
   type UpstreamKind,
-  type UpstreamMetricDisplay,
-  type UpstreamMetricDisplayOptions,
-  type UpstreamMetricIdentity,
   type UpstreamModel,
   type UpstreamModelConfig,
   type UpstreamOptionDefaults,
@@ -34,7 +31,6 @@ export interface UpstreamRegistration {
   readonly pipelines: UpstreamPipelineMap;
   readonly getModels: (record: UpstreamRecord, options: UpstreamGetModelsOptions) => Promise<readonly UpstreamModel[]>;
   readonly projectManualModels?: (record: UpstreamRecord, manualModels: readonly UpstreamModelConfig[]) => readonly UpstreamModel[];
-  readonly resolveMetricDisplay?: (identity: UpstreamMetricIdentity, options: UpstreamMetricDisplayOptions) => UpstreamMetricDisplay | null;
   readonly runScheduledTask?: (record: UpstreamRecord, options: UpstreamScheduledOptions) => Promise<void>;
 }
 

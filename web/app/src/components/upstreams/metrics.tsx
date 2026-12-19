@@ -2,7 +2,7 @@ import { lazy, Suspense, useState } from 'react';
 
 import type { ApiResult } from '../../api/client';
 import type { UpstreamRecord } from '../../api/types';
-import { loadWithResetCycles } from '../monitoring/reset-cycles';
+import { resolveResetRange } from '../monitoring/reset-cycles';
 import { loadUpstreamMetrics } from '../upstream-metrics/data';
 import type { UsageOverviewLoader } from '../usage/data';
 import type { UsageFilters, UsageGroupBy, UsageOverviewResponse, UsageRange } from '../usage/types';
@@ -46,20 +46,17 @@ const loadMetricsPanelModule = (): Promise<{ default: MetricsPanelComponent }> =
 const LazyUpstreamMetricsPanel = lazy(loadMetricsPanelModule);
 
 export const loadUpstreamMetricsPanel = async (query: UpstreamMetricsQuery, loadedAt: number, signal: AbortSignal, loadUsageOverview: UsageOverviewLoader): Promise<ApiResult<UpstreamMetricsData>> => {
-  const { upstreamId } = query;
-  if (upstreamId === null) throw new TypeError('Upstream metrics require an upstream ID');
-  const [loaded] = await Promise.all([
-    loadWithResetCycles(upstreamId, query.range, loadedAt, signal, range => Promise.all([
-      loadUsageOverview(range, query.groupBy, query.filters, loadedAt, signal),
-      loadUpstreamMetrics(upstreamId, range, loadedAt, signal),
-    ])),
+  if (query.upstreamId === null) throw new TypeError('Upstream metrics require an upstream ID');
+  const { range, error } = await resolveResetRange(query.upstreamId, query.range, loadedAt, signal);
+  if (error) return { error };
+  const [usage, metrics] = await Promise.all([
+    loadUsageOverview(range, query.groupBy, query.filters, loadedAt, signal),
+    loadUpstreamMetrics(query.upstreamId, range, loadedAt, signal),
     loadMetricsPanelModule(),
   ]);
-  if (loaded.error) return { error: loaded.error };
-  const [usage, metrics] = loaded.data;
   if (usage.error) return { error: usage.error };
   if (metrics.error) return { error: metrics.error };
-  return { data: { query: { ...query, range: loaded.range }, loadedAt, usage: usage.data, metrics: metrics.data } };
+  return { data: { query: { ...query, range }, loadedAt, usage: usage.data, metrics: metrics.data } };
 };
 
 export function UpstreamMetricsRow({ data, immediateCollapse, record, busy, currentUserId, onQueryChange, onRangeEditingChange }: {

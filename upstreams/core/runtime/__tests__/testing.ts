@@ -46,7 +46,6 @@ export { upstreamMetricIdentityKey, type UpstreamMetricIdentity } from '@floway-
 export const STUB_UPSTREAM_OPTIONS: UpstreamOptionValues = {
   anthropicMessagesStripBillingAttribution: false,
   anthropicMessagesWebSearch: 'native',
-  disableReasoningOnForcedToolChoice: false,
   emptyToolsToolChoiceNone: false,
   geminiGenerateContentUrlContext: 'native',
   geminiGenerateContentWebSearch: 'native',
@@ -63,7 +62,6 @@ export const STUB_UPSTREAM_OPTIONS: UpstreamOptionValues = {
   openaiResponsesPersistentEffort: { preset: 'off' },
   openaiResponsesStore: 'preserve',
   openaiResponsesWebSearch: 'native',
-  streamItemSerialization: 'auto',
   stripPromptCacheKey: false,
   usageCachedTokensAccounting: 'auto',
   vendorDialect: 'standard',

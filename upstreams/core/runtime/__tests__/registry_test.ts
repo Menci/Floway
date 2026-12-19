@@ -9,7 +9,6 @@ import {
 const EMPTY_OPTION_DEFAULTS: UpstreamOptionDefaults = {
   anthropicMessagesStripBillingAttribution: false,
   anthropicMessagesWebSearch: 'native',
-  disableReasoningOnForcedToolChoice: false,
   emptyToolsToolChoiceNone: false,
   geminiGenerateContentUrlContext: 'native',
   geminiGenerateContentWebSearch: 'native',
@@ -26,7 +25,6 @@ const EMPTY_OPTION_DEFAULTS: UpstreamOptionDefaults = {
   openaiResponsesPersistentEffort: { preset: 'off' },
   openaiResponsesStore: 'preserve',
   openaiResponsesWebSearch: 'native',
-  streamItemSerialization: 'auto',
   stripPromptCacheKey: false,
   usageCachedTokensAccounting: 'auto',
   vendorDialect: 'standard',

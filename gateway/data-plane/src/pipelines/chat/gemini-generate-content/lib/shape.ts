@@ -79,24 +79,6 @@ export const geminiGenerateContentTargetPicker = {
   },
 };
 
-// GenerateContent rejects setting `thinkingBudget` and `thinkingLevel` simultaneously,
-// so disabling reasoning replaces `thinkingConfig` with `{ thinkingBudget: 0 }`.
-// https://ai.google.dev/api/generate-content#ThinkingConfig
-export const disableGeminiGenerateContentReasoningOnForcedToolChoice = <TText extends TextValue = string>(
-  payload: GeminiGenerateContentPayload<TText>,
-  options: UpstreamOptionValues,
-): GeminiGenerateContentPayload<TText> => {
-  if (!options.disableReasoningOnForcedToolChoice) return payload;
-  if (payload.toolConfig?.functionCallingConfig?.mode !== 'ANY') return payload;
-  return {
-    ...payload,
-    generationConfig: {
-      ...payload.generationConfig,
-      thinkingConfig: { thinkingBudget: 0 },
-    },
-  };
-};
-
 export const normalizeGeminiGenerateContentEmptyToolsToolChoice = <TText extends TextValue = string>(
   payload: GeminiGenerateContentPayload<TText>,
   options: UpstreamOptionValues,

@@ -3,6 +3,7 @@ import {
   METRICS_HOUR_MS,
   type MetricsBucketGranularity,
   metricsBucketHours,
+  metricsBucketStart,
   metricsHourBucketSizes,
   metricsHourKey,
 } from '@floway-dev/gateway-contracts';
@@ -15,14 +16,11 @@ export interface DashboardResetRange {
   upstreamId: string;
   metric: UpstreamMetricIdentity;
   start: number;
-  /** Null follows the current cycle; a closed cycle stays on the same reset. */
   end: number | null;
 }
 export type DashboardRange = DashboardPreset | CalendarDateRange | DashboardResetRange;
 export const isResetRange = (range: DashboardRange): range is DashboardResetRange =>
-  typeof range !== 'string' && 'kind' in range;
-export const isCalendarRange = (range: DashboardRange): range is CalendarDateRange =>
-  typeof range !== 'string' && !isResetRange(range);
+  typeof range === 'object' && 'kind' in range;
 export type DashboardGranularity = Exclude<MetricsBucketGranularity, 'all' | 'week' | 'month' | 'year'>;
 
 export interface DashboardBucketFrame {
@@ -42,27 +40,13 @@ const local4hStart = (date: Date) => {
 const AUTO_BUCKET_TARGET = 48;
 const AUTO_GRANULARITIES: DashboardGranularity[] = [...Object.keys(metricsHourBucketSizes) as Array<keyof typeof metricsHourBucketSizes>, 'day'];
 
-const hourStart = (ms: number) => Math.floor(ms / METRICS_HOUR_MS) * METRICS_HOUR_MS;
-
-const validateResetRange = ({ start, end }: DashboardResetRange) => {
-  if (!Number.isSafeInteger(start) || start < 0 || (end !== null && (!Number.isSafeInteger(end) || end <= start))) {
-    throw new RangeError('Invalid reset cycle boundaries');
-  }
-  metricsHourKey(hourStart(start));
-  if (end !== null) metricsHourKey(hourStart(end));
-};
-
 export const dashboardInterval = (range: DashboardRange, nowMs: number): { start: number; end: number } => {
+  const end = metricsBucketStart(nowMs, 0, 1) + METRICS_HOUR_MS;
   if (isResetRange(range)) {
-    validateResetRange(range);
-    const start = hourStart(range.start);
-    // Assign a boundary hour to the cycle that starts in it: usage and
-    // performance rollups cannot split it. A same-hour reset still shows its
-    // enclosing bucket, the finest resolution the store retains.
-    const end = Math.max(start + METRICS_HOUR_MS, range.end === null
-      ? hourStart(nowMs) + METRICS_HOUR_MS
-      : hourStart(range.end));
-    return { start, end };
+    // A reset owns its entire hour. Two resets within that hour share a bucket.
+    const start = metricsBucketStart(range.start, 0, 1);
+    const until = range.end === null ? end : metricsBucketStart(range.end, 0, 1);
+    return { start, end: Math.max(start + METRICS_HOUR_MS, until) };
   }
   if (typeof range !== 'string') {
     validateCalendarRange(range);
@@ -71,7 +55,6 @@ export const dashboardInterval = (range: DashboardRange, nowMs: number): { start
       end: Math.ceil(parseCalendarDate(nextCalendarDate(range.end)).getTime() / METRICS_HOUR_MS) * METRICS_HOUR_MS,
     };
   }
-  const end = Math.floor(nowMs / METRICS_HOUR_MS) * METRICS_HOUR_MS + METRICS_HOUR_MS;
   if (range === 'today') return { start: end - 24 * METRICS_HOUR_MS, end };
   const start = range === '7d' ? local4hStart(new Date(nowMs)) : new Date(nowMs);
   if (range === '7d') start.setHours(start.getHours() - 41 * 4);
@@ -91,10 +74,9 @@ export const dashboardRangeIsCurrent = (range: DashboardRange, nowMs: number): b
 
 export const sameDashboardRange = (left: DashboardRange, right: DashboardRange): boolean => {
   if (typeof left === 'string' || typeof right === 'string') return left === right;
-  if (isResetRange(left) || isResetRange(right)) return isResetRange(left) && isResetRange(right)
-    && left.upstreamId === right.upstreamId && upstreamMetricIdentityKey(left.metric) === upstreamMetricIdentityKey(right.metric)
-    && left.start === right.start && left.end === right.end;
-  return left.start === right.start && left.end === right.end;
+  if (left.start !== right.start || left.end !== right.end) return false;
+  return !isResetRange(left) || (isResetRange(right) && left.upstreamId === right.upstreamId
+    && upstreamMetricIdentityKey(left.metric) === upstreamMetricIdentityKey(right.metric));
 };
 
 const presetGranularity = (range: DashboardPreset): DashboardGranularity =>
@@ -121,43 +103,43 @@ export const dashboardFixedBucketFrames = (range: DashboardRange, nowMs: number)
   return frames;
 };
 
+const parseResetTime = (value: string | null): number => {
+  const time = Number(value);
+  if (!value || !/^\d+$/.test(value) || !Number.isFinite(new Date(time).getTime())) throw new RangeError('Invalid reset time');
+  return time;
+};
+
 export const parseDashboardRange = (search: URLSearchParams): DashboardRange => {
-  if (search.get('r') === 'reset-cycle') {
+  const kind = search.get('r');
+  if (kind === 'reset-cycle') {
     const upstreamId = search.get('ru');
-    const identity = JSON.parse(search.get('rm') ?? 'null') as UpstreamMetricIdentity | null;
-    const start = search.get('start');
-    const end = search.get('end');
-    if (!upstreamId || identity === null || start === null || !/^\d+$/.test(start) || (end !== null && !/^\d+$/.test(end))) {
-      throw new TypeError('A reset cycle requires an upstream, metric, and boundaries');
+    const identity: unknown = JSON.parse(search.get('rm') ?? 'null');
+    if (!upstreamId || !identity || typeof identity !== 'object' || !('name' in identity) || !('labels' in identity)) {
+      throw new TypeError('Missing reset cycle upstream or metric');
     }
-    const range: DashboardResetRange = {
-      kind: 'reset-cycle', upstreamId, metric: normalizeUpstreamMetricIdentity(identity.name, identity.labels),
-      start: Number(start), end: end === null ? null : Number(end),
-    };
-    validateResetRange(range);
-    return range;
+    const metric = normalizeUpstreamMetricIdentity(identity.name, identity.labels);
+    const start = parseResetTime(search.get('start'));
+    const end = search.has('end') ? parseResetTime(search.get('end')) : null;
+    if (end !== null && end <= start) throw new RangeError('Reset cycle end must follow its start');
+    return { kind, upstreamId, metric, start, end };
   }
-  if (search.get('r') === 'custom') {
+  if (kind === 'custom') {
     const range = { start: search.get('start') ?? '', end: search.get('end') ?? '' };
     validateCalendarRange(range);
     return range;
   }
-  const range = search.get('r');
-  return range === '7d' || range === '30d' ? range : 'today';
+  return kind === '7d' || kind === '30d' ? kind : 'today';
 };
 
 export const serializeDashboardRange = (search: URLSearchParams, range: DashboardRange): void => {
-  if (isResetRange(range)) {
-    validateResetRange(range);
-    search.set('r', 'reset-cycle');
-    search.set('ru', range.upstreamId);
-    search.set('rm', JSON.stringify(normalizeUpstreamMetricIdentity(range.metric.name, range.metric.labels)));
-    search.set('start', String(range.start));
-    if (range.end !== null) search.set('end', String(range.end));
-    return;
-  }
   if (typeof range === 'string') {
     if (range !== 'today') search.set('r', range);
+  } else if (isResetRange(range)) {
+    search.set('r', range.kind);
+    search.set('ru', range.upstreamId);
+    search.set('rm', JSON.stringify(range.metric));
+    search.set('start', String(range.start));
+    if (range.end !== null) search.set('end', String(range.end));
   } else {
     validateCalendarRange(range);
     search.set('r', 'custom');

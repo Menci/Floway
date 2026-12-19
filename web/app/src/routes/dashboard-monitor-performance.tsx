@@ -3,12 +3,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
 import { api, callApi, type GlobalError } from '../api/client';
-import { CycleInterval } from '../components/monitoring/cycle-interval';
 import { dashboardChartBuckets, sameDashboardRange } from '../components/monitoring/dashboard-time';
 import { MonitoringFilterFields, MonitoringGroupByField, type MonitoringDimension } from '../components/monitoring/dimension-controls';
 import { MonitoringDisplayOptionsMenu } from '../components/monitoring/display-options-menu';
 import { changeMonitoringFilter, changeMonitoringGroupBy, scopeMonitoringIdentity } from '../components/monitoring/filter-state';
-import { loadWithResetCycles, singleMonitoringUpstream } from '../components/monitoring/reset-cycles';
+import { resolveResetRange } from '../components/monitoring/reset-cycles';
 import { MonitoringTimeRange } from '../components/monitoring/time-range';
 import { useMonitoringPolling } from '../components/monitoring/use-poll';
 import { PerformanceChartSection } from '../components/performance/chart';
@@ -88,6 +87,8 @@ type RankingRead = {
   scopeKey: string | undefined;
 };
 
+const singleUpstream = ({ upstream }: PerformanceFilters) => upstream.length === 1 ? upstream[0]! : null;
+
 export async function clientLoader({ request }: Route.ClientLoaderArgs): Promise<LoaderData> {
   const user = await requireDashboardUser();
   const parsed = parsePerformanceUrlState(new URL(request.url).searchParams);
@@ -97,13 +98,14 @@ export async function clientLoader({ request }: Route.ClientLoaderArgs): Promise
     userDimensionAvailable: true,
   });
   const loadedAt = Date.now();
+  const { range, error } = await resolveResetRange(singleUpstream(scoped.filters), parsed.range, loadedAt, request.signal);
+  const requestedState = { ...parsed, ...scoped, range };
+  if (error) return { currentUserId: String(user.id), error, loadedAt, overview: null, regionAvailable: null, state: requestedState };
   const performanceLoader = createPerformanceLoader();
-  const [loaded, runtime] = await Promise.all([
-    loadWithResetCycles(singleMonitoringUpstream(scoped.filters.upstream, 'performance'), parsed.range, loadedAt, request.signal,
-      range => performanceLoader.load({ ...scoped, range }, scoped.groupBy, loadedAt)),
-    callApi(() => api.api['runtime-info'].$get({}, { init: { signal: request.signal } })),
+  const [initialOverview, runtime] = await Promise.all([
+    performanceLoader.load(requestedState, requestedState.groupBy, loadedAt),
+    callApi(() => api.api['runtime-info'].$get()),
   ]);
-  const requestedState = { ...parsed, ...scoped, range: loaded.range };
   const regionAvailable = runtime.error ? null : runtime.data.kind === 'cloudflare';
   const normalization = regionAvailable === null
     ? { changed: false, state: requestedState }
@@ -112,15 +114,15 @@ export async function clientLoader({ request }: Route.ClientLoaderArgs): Promise
     ...normalization.state,
     breakdown: regionAvailable === null ? normalization.state.breakdown : normalizePerformanceBreakdownForRuntime(normalization.state.breakdown, regionAvailable),
   };
-  const overview = normalization.changed && loaded.data !== null
-    ? await performanceLoader.load(normalization.state, normalization.state.groupBy, loadedAt)
-    : loaded.data;
+  const overview = !normalization.changed
+    ? initialOverview
+    : await performanceLoader.load(normalization.state, normalization.state.groupBy, loadedAt);
   return {
     currentUserId: String(user.id),
-    error: overview?.error ?? runtime.error ?? loaded.error,
+    error: overview.error ?? runtime.error ?? null,
     loadedAt,
-    overview: overview?.data === undefined ? null : performanceOverviewForDisplay(overview.data),
-    dataset: overview?.data,
+    overview: overview.data === undefined ? null : performanceOverviewForDisplay(overview.data),
+    dataset: overview.data,
     regionAvailable,
     state,
   };
@@ -170,63 +172,74 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
   // A background poll must not clear a failure the operator has not read.
   const reload = useCallback(async (signal: AbortSignal, { background, requestedAt }: { background: boolean; requestedAt: number }) => {
     if (!background) setError(null);
-    let window: typeof pageWindow.current;
-    const load = (activeQuery: PerformanceQuery) => {
-      window = { query: activeQuery, requestedAt };
-      pageWindow.current = window;
-      return performanceLoader.load(activeQuery, activeQuery.groupBy, requestedAt);
-    };
+    const { range, error: rangeError } = await resolveResetRange(singleUpstream(query.filters), query.range, requestedAt, signal);
+    if (signal.aborted) return false;
+    const window = { query: sameDashboardRange(query.range, range) ? query : { ...query, range }, requestedAt };
+    pageWindow.current = window;
     const failed = (error?: GlobalError) => {
-      if (window !== undefined && pageWindow.current === window) pageWindow.current = undefined;
+      if (pageWindow.current === window) pageWindow.current = undefined;
       if (error !== undefined) setError(error);
       return false;
     };
-
-    const pendingRegion = pendingRegionAvailableRef.current;
-    let activeQuery = query;
-    const [loaded, runtime] = await Promise.all([
-      loadWithResetCycles(singleMonitoringUpstream(query.filters.upstream, 'performance'), query.range, requestedAt, signal,
-        range => {
-          if (range !== query.range) activeQuery = { ...query, range };
-          if (signal.aborted || pendingRegion !== null) return Promise.resolve(undefined);
-          return load(activeQuery);
-        }),
-      regionAvailable === null && pendingRegion === null
-        ? callApi(() => api.api['runtime-info'].$get({}, { init: { signal } }))
-        : null,
-    ]);
-    if (signal.aborted) return failed();
-    if (loaded.data === null) return failed(loaded.error);
-
-    let result = loaded.data;
-    if (regionAvailable === null) {
-      if (runtime?.error) return failed(result?.error ?? runtime.error);
-      const nextRegion = runtime === null ? pendingRegion : runtime.data.kind === 'cloudflare';
-      if (nextRegion === null) throw new Error('Runtime capability discovery was not started');
-      pendingRegionAvailableRef.current = nextRegion;
-      const normalization = normalizePerformanceDimensionsForRuntime({
-        ...activeQuery,
-        hidden: [] as string[],
-      }, nextRegion);
-      if (normalization.changed) {
-        const { filters, groupBy } = normalization.state;
-        activeQuery = { ...activeQuery, filters, groupBy };
-      }
-      if (normalization.changed || result === undefined) result = await load(activeQuery);
+    if (rangeError) return failed(rangeError);
+    if (regionAvailable !== null) {
+      const result = await performanceLoader.load(window.query, query.groupBy, requestedAt);
       if (signal.aborted) return failed();
-      if (!result.error || !normalization.changed) {
-        pendingRegionAvailableRef.current = null;
-        setRegionAvailable(nextRegion);
-      }
-      if (!result.error) {
-        setBreakdownGroup(current => normalizePerformanceBreakdownForRuntime(current, nextRegion));
-        setPendingBreakdown(current => current === undefined ? undefined : normalizePerformanceBreakdownForRuntime(current, nextRegion));
-      }
+      if (result.error) return failed(result.error);
+      setDataset(result.data);
+      return window.query;
     }
-    if (result === undefined) throw new Error('Performance overview was not requested');
-    if (result.error) return failed(result.error);
+
+    const discovery = pendingRegionAvailableRef.current === null
+      ? await Promise.all([
+          performanceLoader.load(window.query, query.groupBy, requestedAt),
+          callApi(() => api.api['runtime-info'].$get({}, { init: { signal } })),
+        ]).then(([overviewResult, runtimeResult]) => ({ overviewResult, runtimeResult }))
+      : null;
+    if (signal.aborted) return failed();
+    let nextRegionAvailable: boolean;
+    if (pendingRegionAvailableRef.current === null) {
+      if (discovery === null) throw new Error('Runtime capability discovery was not started');
+      if (discovery.runtimeResult.error) {
+        return failed(discovery.overviewResult.error ?? discovery.runtimeResult.error);
+      }
+      nextRegionAvailable = discovery.runtimeResult.data.kind === 'cloudflare';
+      pendingRegionAvailableRef.current = nextRegionAvailable;
+    } else {
+      nextRegionAvailable = pendingRegionAvailableRef.current;
+    }
+    const normalization = normalizePerformanceDimensionsForRuntime({
+      ...window.query,
+      hidden: [] as string[],
+    }, nextRegionAvailable);
+    const committedQuery = normalization.changed
+      ? {
+          filters: normalization.state.filters,
+          groupBy: normalization.state.groupBy,
+          range,
+        }
+      : window.query;
+    let result;
+    if (normalization.changed) {
+      result = await performanceLoader.load(committedQuery, committedQuery.groupBy, requestedAt);
+    } else {
+      if (discovery === null) throw new Error('Overview was not loaded with runtime capability discovery');
+      result = discovery.overviewResult;
+    }
+    if (signal.aborted) return failed();
+    if (result.error) {
+      if (!normalization.changed) {
+        pendingRegionAvailableRef.current = null;
+        setRegionAvailable(nextRegionAvailable);
+      }
+      return failed(result.error);
+    }
+    pendingRegionAvailableRef.current = null;
+    setRegionAvailable(nextRegionAvailable);
+    setBreakdownGroup(current => normalizePerformanceBreakdownForRuntime(current, nextRegionAvailable));
+    setPendingBreakdown(current => current === undefined ? undefined : normalizePerformanceBreakdownForRuntime(current, nextRegionAvailable));
     setDataset(result.data);
-    return activeQuery === query ? true : activeQuery;
+    return committedQuery;
   }, [query, regionAvailable, performanceLoader]);
 
   const onQueryCommit = useCallback((previous: typeof query, next: typeof query) => {
@@ -419,7 +432,6 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
       if (activeBreakdown === undefined) throw new RangeError('Performance overview has no available breakdown dimension');
       return <>
         <Panel className={`${PANEL_STACK_CLASS} min-w-0`}>
-          <CycleInterval loadedAt={loadedAt} range={loadedQuery.range} />
           <div className="flex items-end gap-3 min-w-0 flex-wrap">
             <MonitoringGroupByField
               disabled={refreshing}
@@ -436,15 +448,17 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
               groupByLabel={t('monitoring.performance.groupBy.label')}
               onGroupByChange={changeGroupBy}
             />
-            <MonitoringTimeRange
-              addressOf={range => addressOf({ range })}
-              ariaLabel={t('monitoring.performance.range.label')}
-              loadedAt={loadedAt}
-              onChange={changeRange}
-              onEditingChange={setEditingRange}
-              range={loadedQuery.range}
-              resetUpstreamId={singleMonitoringUpstream(loadedQuery.filters.upstream, 'performance')}
-            />
+            <div className="ml-auto flex-none">
+              <MonitoringTimeRange
+                addressOf={range => addressOf({ range })}
+                ariaLabel={t('monitoring.performance.range.label')}
+                loadedAt={loadedAt}
+                onChange={changeRange}
+                onEditingChange={setEditingRange}
+                range={loadedQuery.range}
+                resetUpstreamId={singleUpstream(loadedQuery.filters)}
+              />
+            </div>
           </div>
           <div className="flex items-end gap-3 min-w-0 flex-wrap">
             <MonitoringFilterFields

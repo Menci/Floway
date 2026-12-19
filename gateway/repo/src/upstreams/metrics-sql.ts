@@ -1,7 +1,7 @@
 import type { UpstreamMetricsRepo } from '../types.ts';
 import type { UpstreamMetricRecord } from '@floway-dev/gateway-contracts';
 import type { SqlDatabase } from '@floway-dev/platform';
-import { normalizeUpstreamMetricIdentity, type UpstreamMetricIdentity, type UpstreamMetricLabels, type UpstreamMetricResetThreshold } from '@floway-dev/upstream-shared';
+import { normalizeUpstreamMetricIdentity, type UpstreamMetricIdentity, type UpstreamMetricLabels } from '@floway-dev/upstream-shared';
 
 export const UPSTREAM_METRICS_INTERVAL_MS = 60_000;
 const columns = 'upstream_id AS upstreamId, metric_name AS name, metric_labels AS labelsJson, timestamp, value';
@@ -69,47 +69,42 @@ export class SqlUpstreamMetricsRepo implements UpstreamMetricsRepo {
     return decodeRecords(results);
   }
 
-  async listIdentities(upstreamId: string, before: number): Promise<UpstreamMetricIdentity[]> {
+  async latestPerSeries(upstreamId: string, before: number): Promise<UpstreamMetricRecord[]> {
     const { results } = await this.db.prepare(`
-      SELECT DISTINCT metric_name AS name, metric_labels AS labelsJson
-      FROM upstream_metrics
-      WHERE upstream_id = ? AND timestamp < ?
+      SELECT ${columns} FROM upstream_metrics JOIN (
+        SELECT upstream_id, metric_name, metric_labels, MAX(timestamp) AS timestamp
+        FROM upstream_metrics WHERE upstream_id = ? AND timestamp < ?
+        GROUP BY upstream_id, metric_name, metric_labels
+      ) USING (upstream_id, metric_name, metric_labels, timestamp)
       ORDER BY metric_name, metric_labels
-    `).bind(upstreamId, before).all<{ name: string; labelsJson: string }>();
-    return results.map(({ name, labelsJson }) => normalizeUpstreamMetricIdentity(name, JSON.parse(labelsJson)));
+    `).bind(upstreamId, before).all<SqlUpstreamMetricRecord>();
+    return decodeRecords(results);
   }
 
-  async queryResetStarts(
-    upstreamId: string, identity: UpstreamMetricIdentity, threshold: UpstreamMetricResetThreshold, before: number,
-    { from = Number.MIN_SAFE_INTEGER, order = 'desc', limit = -1 }: NonNullable<Parameters<UpstreamMetricsRepo['queryResetStarts']>[4]> = {},
-  ) {
+  async resetStarts(upstreamId: string, identity: UpstreamMetricIdentity, full: 0 | 100 | UpstreamMetricIdentity, before: number, from?: number): Promise<number[]> {
     const metric = encodeIdentity(identity);
-    const full = typeof threshold.full === 'number' ? threshold.full : encodeIdentity(threshold.full);
-    const fullAt = (sample: 'sample' | 'previous') => typeof full === 'number' ? '?' : `(SELECT value FROM upstream_metrics allowance
-      WHERE allowance.upstream_id = ${sample}.upstream_id AND allowance.metric_name = ? AND allowance.metric_labels = ?
-        AND allowance.bucket = ${sample}.bucket AND allowance.timestamp = ${sample}.timestamp AND allowance.value > 0)`;
-    const fullBindings = typeof full === 'number' ? [full] : [full.name, full.labelsJson];
-    const depleted = threshold.direction === 'used' ? '>' : '<';
+    const allowance = typeof full === 'number' ? null : encodeIdentity(full);
+    const refill = full === 0 ? 'sample.value = 0 AND prior.value > 0'
+      : full === 100 ? 'sample.value = 100 AND prior.value < 100'
+        : `sample.value > prior.value AND EXISTS (
+            SELECT 1 FROM upstream_metrics cap JOIN upstream_metrics old_cap USING (upstream_id, metric_name, metric_labels)
+            WHERE cap.upstream_id = sample.upstream_id AND cap.metric_name = ? AND cap.metric_labels = ?
+              AND cap.timestamp = sample.timestamp AND cap.value > 0 AND sample.value = cap.value
+              AND old_cap.timestamp = prior.timestamp AND old_cap.value > 0 AND prior.value < old_cap.value
+          )`;
+    // Seek the immediate predecessor in the series index, even across a page boundary.
     const { results } = await this.db.prepare(`
       SELECT sample.timestamp FROM upstream_metrics sample
+      JOIN upstream_metrics prior ON prior.rowid = (
+        SELECT rowid FROM upstream_metrics
+        WHERE upstream_id = sample.upstream_id AND metric_name = sample.metric_name AND metric_labels = sample.metric_labels
+          AND timestamp < sample.timestamp ORDER BY timestamp DESC LIMIT 1
+      )
       WHERE sample.upstream_id = ? AND sample.metric_name = ? AND sample.metric_labels = ?
-        AND sample.timestamp >= ? AND sample.timestamp < ?
-        AND sample.value = ${fullAt('sample')}
-        AND EXISTS (
-          SELECT 1 FROM upstream_metrics previous
-          WHERE previous.upstream_id = sample.upstream_id AND previous.metric_name = sample.metric_name
-            AND previous.metric_labels = sample.metric_labels
-            AND previous.timestamp = (
-              SELECT earlier.timestamp FROM upstream_metrics earlier
-              WHERE earlier.upstream_id = sample.upstream_id AND earlier.metric_name = sample.metric_name
-                AND earlier.metric_labels = sample.metric_labels AND earlier.timestamp < sample.timestamp
-              ORDER BY earlier.timestamp DESC LIMIT 1
-            )
-            AND previous.value ${depleted} ${fullAt('previous')}
-            ${typeof full === 'number' ? '' : 'AND sample.value > previous.value'}
-        )
-      ORDER BY sample.timestamp ${order === 'asc' ? 'ASC' : 'DESC'} LIMIT ?
-    `).bind(upstreamId, metric.name, metric.labelsJson, from, before, ...fullBindings, ...fullBindings, limit).all<{ timestamp: number }>();
+        AND sample.timestamp >= ? AND sample.timestamp < ? AND ${refill}
+      ORDER BY sample.timestamp ${from === undefined ? 'DESC' : 'ASC'} LIMIT 25
+    `).bind(upstreamId, metric.name, metric.labelsJson, from ?? Number.MIN_SAFE_INTEGER, before,
+      ...allowance ? [allowance.name, allowance.labelsJson] : []).all<{ timestamp: number }>();
     return results.map(row => row.timestamp);
   }
 }

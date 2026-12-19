@@ -1,21 +1,16 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
 import { useTranslation } from '../../i18n/translation';
-import { isCalendarRange, isResetRange, sameDashboardRange, type DashboardPreset, type DashboardRange } from './dashboard-time';
-import { ResetCyclePicker } from './reset-cycle-picker';
-import { readResetCycles } from './reset-cycles';
+import { dashboardInterval, isResetRange, sameDashboardRange, type DashboardPreset, type DashboardRange } from './dashboard-time';
+import { ResetCyclePicker, useResetSupport } from './reset-cycle-picker';
 import { calendarDate, parseCalendarDate, numericDate, numericDateTime } from '@floway-dev/web-lib';
-import { ChoiceGroup, LISTBOX_POSITIONING } from '@floway-dev/web-ui';
+import { ChoiceGroup } from '@floway-dev/web-ui';
 import { CalendarRange, type CalendarRangeSelection } from '@floway-dev/web-ui/calendar-range';
-import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
 import { Popover, PopoverSurface } from '@floway-dev/web-winui';
 
-type RangePicker = 'custom' | 'reset-cycle';
-
-export function MonitoringTimeRange({ addressOf, ariaLabel, disabled = false, loadedAt, onChange, onEditingChange, range, resetUpstreamId = null }: {
+export function MonitoringTimeRange({ addressOf, ariaLabel, loadedAt, onChange, onEditingChange, range, resetUpstreamId = null }: {
   addressOf: ((range: DashboardRange) => string) | null;
   ariaLabel: string;
-  disabled?: boolean;
   loadedAt: number;
   onChange: (range: DashboardRange) => void;
   onEditingChange: (editing: boolean) => void;
@@ -24,40 +19,42 @@ export function MonitoringTimeRange({ addressOf, ariaLabel, disabled = false, lo
 }) {
   const { t } = useTranslation();
   const popupId = useId();
-  const [draft, setDraft] = useState<CalendarRangeSelection>(isCalendarRange(range) ? range : { start: null, end: null });
-  const [session, setSession] = useState({ serial: 0, date: isCalendarRange(range) ? range.start : calendarDate(new Date(loadedAt)), picker: 'custom' as RangePicker, open: false });
-  const [calendarAnchor, setCalendarAnchor] = useState<HTMLElement | null>(null);
+  const supported = useResetSupport(resetUpstreamId);
+  const cycle = isResetRange(range) ? range : null;
+  const calendar = typeof range === 'string' || isResetRange(range) ? null : range;
   const [cycleAnchor, setCycleAnchor] = useState<HTMLElement | null>(null);
-  const [capability, setCapability] = useState<{ upstreamId: string; supported: boolean }>();
-  const cycleAvailable = resetUpstreamId !== null && (isResetRange(range)
-    || (capability?.upstreamId === resetUpstreamId && capability.supported));
-  const { picker, open } = session;
-  const isCyclePicker = picker === 'reset-cycle';
-  const anchor = isCyclePicker ? cycleAnchor : calendarAnchor;
+  const [pickingCycle, setPickingCycle] = useState(false);
+  const [draft, setDraft] = useState<CalendarRangeSelection>(calendar ?? { start: null, end: null });
+  const [editing, setEditing] = useState(false);
+  const [session, setSession] = useState({ serial: 0, date: calendar?.start ?? calendarDate(new Date(loadedAt)) });
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const groupRef = useRef<HTMLDivElement>(null);
   const surfaceRef = useRef<HTMLDivElement>(null);
-  const editingRef = useRef<RangePicker | null>(null);
+  const editingRef = useRef(false);
+  const setAnchorRef = useCallback((element: HTMLElement | null) => setAnchor(element), []);
   const owns = useCallback((target: EventTarget | null) => target instanceof Node && (
     groupRef.current?.contains(target) === true || surfaceRef.current?.contains(target) === true
   ), []);
   const close = useCallback(() => {
     if (!editingRef.current) return;
-    editingRef.current = null;
-    setSession(current => ({ ...current, open: false }));
+    editingRef.current = false;
+    setEditing(false);
     onEditingChange(false);
   }, [onEditingChange]);
-  const begin = (next: RangePicker) => {
-    if (editingRef.current === next) return;
-    const selection = isCalendarRange(range) ? range : { start: null, end: null };
-    if (next === 'custom') setDraft(selection);
-    setSession(current => ({ serial: current.serial + 1, date: selection.start ?? calendarDate(new Date(loadedAt)), picker: next, open: true }));
-    editingRef.current = next;
+  const begin = (pickCycle = false) => {
+    if (editingRef.current && pickingCycle === pickCycle) return;
+    setPickingCycle(pickCycle);
+    const selection = calendar ?? { start: null, end: null };
+    setDraft(selection);
+    setSession(current => ({ serial: current.serial + 1, date: calendar?.start ?? calendarDate(new Date(loadedAt)) }));
+    editingRef.current = true;
+    setEditing(true);
     onEditingChange(true);
   };
   const finish = (next?: DashboardRange) => {
     close();
-    anchor?.focus({ preventScroll: true });
-    if (next !== undefined && !sameDashboardRange(range, next)) onChange(next);
+    (pickingCycle ? cycleAnchor : anchor)?.focus({ preventScroll: true });
+    if (next && !sameDashboardRange(range, next)) onChange(next);
   };
   const select = (selection: CalendarRangeSelection) => {
     setDraft(selection);
@@ -65,8 +62,7 @@ export function MonitoringTimeRange({ addressOf, ariaLabel, disabled = false, lo
     finish({ start: selection.start, end: selection.end });
   };
   useEffect(() => {
-    // Let the focus-trapped cycle popover manage its portalled dropdown.
-    if (!open || isCyclePicker) return;
+    if (!editing || pickingCycle) return;
     // WebKit can blur a calendar button before click without focusing another
     // element. Dismiss only when a press or focus actually lands outside.
     const outside = (event: PointerEvent | FocusEvent) => {
@@ -86,58 +82,44 @@ export function MonitoringTimeRange({ addressOf, ariaLabel, disabled = false, lo
       document.removeEventListener('focusin', outside, true);
       document.removeEventListener('keydown', escape, true);
     };
-  }, [close, isCyclePicker, open, owns]);
-  useEffect(() => {
-    if (resetUpstreamId === null) return;
-    const controller = new AbortController();
-    void readResetCycles(resetUpstreamId, Date.now(), controller.signal, { view: 'availability' }).then(result => {
-      // A failed capability check leaves the picker available for an explicit retry.
-      if (!controller.signal.aborted) setCapability({ upstreamId: resetUpstreamId, supported: result.data?.supported ?? true });
-    });
-    return () => controller.abort();
-  }, [resetUpstreamId]);
-  useEffect(() => {
-    if (!cycleAvailable && editingRef.current === 'reset-cycle') close();
-  }, [close, cycleAvailable]);
+  }, [close, editing, owns, pickingCycle]);
+  const selected = typeof range === 'string' ? range : cycle ? 'reset-cycle' : 'custom';
+  const target = pickingCycle ? cycleAnchor : anchor;
+  const interval = cycle && dashboardInterval(cycle, loadedAt);
   const formatEndpoint = (date: string) => numericDate(parseCalendarDate(date), true);
-  return <div className="floway-monitoring-range ml-auto" data-reset-cycles={cycleAvailable || undefined} inert={disabled} ref={groupRef}>
+  return <div className="floway-monitoring-range" data-cycles={supported || !!cycle || undefined} ref={groupRef}>
     <div className="floway-monitoring-range-caption">
-      {isCalendarRange(range) && <button aria-label={t('monitoring.controls.range.choose')} className="floway-monitoring-range-caption-button winui-focus-rect" onClick={() => begin('custom')} type="button">
-        {formatEndpoint(range.start)}{' - '}{formatEndpoint(range.end)}
+      {cycle && interval && <button aria-label={t('monitoring.controls.cycle.choose')} className="floway-monitoring-range-caption-button winui-focus-rect"
+        title={t('monitoring.controls.cycle.hours', { start: numericDateTime(new Date(interval.start)), end: numericDateTime(new Date(interval.end)) })}
+        onClick={() => begin(true)} type="button">
+        {numericDateTime(new Date(cycle.start))} – {numericDateTime(new Date(cycle.end ?? loadedAt))}
       </button>}
-      {isResetRange(range) && cycleAvailable && <button aria-label={t('monitoring.controls.resetCycle.choose')} className="floway-monitoring-range-caption-button winui-focus-rect" onClick={() => begin('reset-cycle')} type="button">
-        {numericDateTime(new Date(range.start))}{' - '}{numericDateTime(new Date(range.end ?? loadedAt))}
+      {calendar && <button aria-label={t('monitoring.controls.range.choose')} className="floway-monitoring-range-caption-button winui-focus-rect" onClick={() => begin()} type="button">
+        {formatEndpoint(calendar.start)}{' - '}{formatEndpoint(calendar.end)}
       </button>}
     </div>
     <ChoiceGroup ariaLabel={ariaLabel} items={[
       { value: 'today', label: t('monitoring.controls.range.oneDay'), ...(addressOf === null ? { button: true } : { to: addressOf('today') }) },
       { value: '7d', label: t('monitoring.controls.range.sevenDays'), ...(addressOf === null ? { button: true } : { to: addressOf('7d') }) },
       { value: '30d', label: t('monitoring.controls.range.thirtyDays'), ...(addressOf === null ? { button: true } : { to: addressOf('30d') }) },
-      ...(!cycleAvailable ? [] : [{
-        value: 'reset-cycle', label: t('monitoring.controls.resetCycle.filter'), button: true,
-        elementRef: setCycleAnchor, ariaExpanded: open && isCyclePicker, ariaControls: popupId,
+      ...(!supported && !cycle ? [] : [{
+        value: 'reset-cycle', label: t('monitoring.controls.cycle.label'), button: true, elementRef: setCycleAnchor,
+        ariaExpanded: editing && pickingCycle, ariaControls: popupId,
       }]),
-      { value: 'custom', label: t('monitoring.controls.range.custom'), button: true, elementRef: setCalendarAnchor, ariaExpanded: open && !isCyclePicker, ariaControls: popupId },
+      { value: 'custom', label: t('monitoring.controls.range.custom'), button: true, elementRef: setAnchorRef, ariaExpanded: editing && !pickingCycle, ariaControls: popupId },
     ]} onChange={value => {
-      if (value === 'custom' || value === 'reset-cycle') begin(value);
+      if (value === 'custom' || value === 'reset-cycle') begin(value === 'reset-cycle');
       else { close(); onChange(value as DashboardPreset); }
-    }} value={open ? picker : isCalendarRange(range) ? 'custom' : isResetRange(range) ? 'reset-cycle' : range} />
-    <Popover open={open} trapFocus={isCyclePicker} onOpenChange={(event, data) => {
+    }} value={editing ? pickingCycle ? 'reset-cycle' : 'custom' : selected} />
+    <Popover open={editing} trapFocus={pickingCycle} onOpenChange={(event, data) => {
       if (data.open) return;
-      if (event.type === 'keydown' && 'key' in event && event.key === 'Escape') finish();
+      if (event.type === 'keydown' && 'key' in event && event.key === 'Escape') close();
       else if (!owns(event.target)) close();
-    }} positioning={{
-      ...(anchor === null ? {} : { target: anchor }), position: 'below', align: 'end', fallbackPositions: ['above'],
-      ...(isCyclePicker && { autoSize: LISTBOX_POSITIONING.autoSize, overflowBoundaryPadding: LISTBOX_POSITIONING.overflowBoundaryPadding }),
-    }}>
-      <PopoverSurface aria-label={t(isCyclePicker ? 'monitoring.controls.resetCycle.choose' : 'monitoring.controls.range.choose')}
-        className={isCyclePicker ? 'floway-reset-cycle-surface' : 'floway-date-range-surface'} id={popupId}
-        ref={surfaceRef}>
-        {isCyclePicker
-          ? <ScrollArea axes="vertical" className="floway-reset-cycle-scroller" contentClassName="floway-reset-cycle-scroll-content" noTabIndex>
-              {resetUpstreamId !== null && <ResetCyclePicker upstreamId={resetUpstreamId} key={`${resetUpstreamId}:${session.serial}`} loadedAt={loadedAt} range={range} onApply={finish} onCancel={() => finish()} />}
-            </ScrollArea>
-          : <CalendarRange autoFocus displayDate={session.date} key={session.serial} onChange={select} value={draft} />}
+    }} positioning={{ ...(target === null ? {} : { target }), position: 'below', align: 'end', fallbackPositions: ['above'] }}>
+      <PopoverSurface aria-label={t(pickingCycle ? 'monitoring.controls.cycle.choose' : 'monitoring.controls.range.choose')}
+        className={pickingCycle ? 'floway-reset-cycle-surface' : 'floway-date-range-surface'} id={popupId} ref={surfaceRef}>
+        {!pickingCycle ? <CalendarRange autoFocus displayDate={session.date} key={session.serial} onChange={select} value={draft} />
+          : editing && resetUpstreamId !== null && <ResetCyclePicker key={session.serial} upstreamId={resetUpstreamId} loadedAt={loadedAt} range={range} finish={finish} />}
       </PopoverSurface>
     </Popover>
   </div>;

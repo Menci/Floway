@@ -1,6 +1,5 @@
 import {
   ArrowMinimizeVertical24Regular,
-  ArrowSortDownLines24Regular,
   Bot24Regular,
   BoxArrowUp24Regular,
   BoxDismiss24Regular,
@@ -11,7 +10,6 @@ import {
   GlobeSearch24Regular,
   ImageSparkle24Regular,
   KeyReset24Regular,
-  LightbulbFilament24Regular,
   Link24Regular,
   PeopleTeam24Regular,
   PersonSwap24Regular,
@@ -519,12 +517,10 @@ export function UpstreamOptionControl({
 
 const OPTION_ICONS: Record<UpstreamOptionId, ComponentType> = {
   vendorDialect: PlugConnectedSettings24Regular,
-  streamItemSerialization: ArrowSortDownLines24Regular,
   usageCachedTokensAccounting: Calculator24Regular,
   stripPromptCacheKey: KeyReset24Regular,
   instructionRole: PersonSwap24Regular,
   inlineSystem: ChatSettings24Regular,
-  disableReasoningOnForcedToolChoice: LightbulbFilament24Regular,
   emptyToolsToolChoiceNone: BoxDismiss24Regular,
   openaiChatCompletionsCustomTools: WrenchScrewdriver24Regular,
   openaiResponsesCompaction: ArrowMinimizeVertical24Regular,

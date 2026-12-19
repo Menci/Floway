@@ -16,10 +16,10 @@ export const resolveUpstreamMetricDisplay = ({ name, labels }: UpstreamMetricIde
   if (name !== 'quota.used_percent' || typeof labels.window !== 'string' || !Object.hasOwn(WINDOW_DISPLAYS, labels.window)) return null;
   const window = WINDOW_DISPLAYS[labels.window as KimiCodeQuotaWindow['id']];
   return quotaPercentDisplay(options, 'used', {
+    resetAt: 0,
     name: labels.window,
     labelKey: options.quotaDisplay === 'used' ? window.used : window.remaining,
     axisPriority: upstreamMetricAxisPriority.subscriptionQuota,
-    resetThreshold: { direction: 'used', full: 0 },
     windowSeconds: KIMI_CODE_WINDOW_SECONDS[labels.window as KimiCodeQuotaWindow['id']],
     emptyValue: null,
     form: 'area',

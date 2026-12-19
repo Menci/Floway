@@ -30,7 +30,6 @@ import type {
   ModelPrefixConfig,
   UpstreamKind,
   UpstreamMetricIdentity,
-  UpstreamMetricResetThreshold,
   UpstreamModel,
   UpstreamModelConfig,
   UpstreamRecord,
@@ -675,13 +674,9 @@ export interface UpstreamMetricsRepo {
   // The latest sample of each series in every `step`-wide bucket counted from
   // `start`, which is Prometheus's range-query semantics for gauges.
   query(upstreamId: string, start: number, end: number, step: number): Promise<UpstreamMetricRecord[]>;
-  listIdentities(upstreamId: string, before: number): Promise<UpstreamMetricIdentity[]>;
-  // Only count observed transitions to full. An observation before `from`
-  // can establish a transition at the first sample in the requested page.
-  queryResetStarts(
-    upstreamId: string, identity: UpstreamMetricIdentity, threshold: UpstreamMetricResetThreshold, before: number,
-    options?: { from?: number | undefined; order?: 'asc' | 'desc'; limit?: number },
-  ): Promise<number[]>;
+  latestPerSeries(upstreamId: string, before: number): Promise<UpstreamMetricRecord[]>;
+  // Up to 25 observed refills before the cutoff, newest first or ascending from an inclusive cursor.
+  resetStarts(upstreamId: string, identity: UpstreamMetricIdentity, full: 0 | 100 | UpstreamMetricIdentity, before: number, from?: number): Promise<number[]>;
 }
 
 export type StoredPluginServerStatus = 'active' | 'incompatible' | 'failed' | 'not-provided';

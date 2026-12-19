@@ -8,18 +8,6 @@
   width: max-content;
   max-width: 100%;
   min-width: 0;
-  flex: none;
-}
-
-.floway-monitoring-range[data-reset-cycles] {
-  grid-template: 24px auto / minmax(0, 1fr);
-  height: auto;
-  flex: 0 1 auto;
-}
-
-.floway-monitoring-range[data-reset-cycles] > [role="radiogroup"] {
-  flex-wrap: wrap;
-  justify-content: flex-end;
 }
 
 .floway-monitoring-range-caption {
@@ -44,20 +32,18 @@
   cursor: pointer;
 }
 
-/* The cycle flyout uses the same width as the dashboard's confirmation flyouts. */
+.floway-monitoring-range[data-cycles] {
+  grid-template: 24px auto / minmax(0, 1fr);
+  height: auto;
+}
+
+.floway-monitoring-range[data-cycles] > [role="radiogroup"] {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
 .floway-reset-cycle-surface {
-  display: flex;
-  flex-direction: column;
   width: min(320px, calc(100vw - 32px));
-}
-
-/* ComboBox's focus rectangle sits farther out than SelectorBar's stroke.
-   https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/ComboBox/ComboBox_themeresources.xaml#L570 */
-.floway-reset-cycle-scroller {
-  margin: calc(-1 * var(--winui-focus-visual-outset));
-  min-height: 0;
-}
-
-.floway-reset-cycle-scroll-content {
-  padding: var(--winui-focus-visual-outset);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
 }

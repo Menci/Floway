@@ -1,9 +1,30 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
-import { dashboardFixedBucketFrames, dashboardFixedRangeQuery, dashboardInterval, dashboardRangeIsCurrent, parseDashboardRange, serializeDashboardRange, type DashboardResetRange } from '../../../src/components/monitoring/dashboard-time';
+import { dashboardFixedBucketFrames, dashboardFixedRangeQuery, dashboardInterval, dashboardRangeIsCurrent, parseDashboardRange, sameDashboardRange, serializeDashboardRange, type DashboardResetRange } from '../../../src/components/monitoring/dashboard-time';
+import { upstreamMetricsInterval } from '../../../src/components/upstream-metrics/data';
 import { calendarDate } from '@floway-dev/web-lib';
 
 afterEach(() => vi.unstubAllEnvs());
+
+test('reset ranges retain exact metric timestamps and assign the reset hour to the new cycle', () => {
+  const now = Date.UTC(2026, 2, 10, 15, 3);
+  const reset = Date.UTC(2026, 2, 10, 14, 18);
+  const past: DashboardResetRange = {
+    kind: 'reset-cycle', upstreamId: 'seat', metric: { name: 'quota.remaining', labels: { window: '5h' } },
+    start: Date.UTC(2026, 2, 10, 9, 18), end: reset,
+  };
+  const current = { ...past, start: reset, end: null };
+  for (const range of [past, current]) {
+    const search = new URLSearchParams();
+    serializeDashboardRange(search, range);
+    expect(parseDashboardRange(search)).toEqual(range);
+    expect(dashboardRangeIsCurrent(range, now)).toBe(range === current);
+    expect(upstreamMetricsInterval(range, now)).toEqual({ start: range.start, end: range.end ?? now });
+  }
+  expect(sameDashboardRange(past, { ...past, upstreamId: 'another' })).toBe(false);
+  expect(dashboardFixedRangeQuery(past, now)).toEqual({ start: '2026-03-10T09', end: '2026-03-10T14', bucket: 'hour' });
+  expect(dashboardFixedRangeQuery(current, now)).toEqual({ start: '2026-03-10T14', end: '2026-03-10T16', bucket: 'hour' });
+});
 
 test('fixed day grids retain the selected local date range across a clock change', () => {
   vi.stubEnv('TZ', 'America/New_York');
@@ -43,23 +64,4 @@ test('custom fixed aggregation adapts to inclusive calendar-day density and stay
     expect(frames[0]?.start).toBe(interval.start);
     expect(frames.at(-1)?.end).toBe(interval.end);
   }
-});
-
-test('reset cycles round-trip and use adjacent hour buckets', () => {
-  vi.stubEnv('TZ', 'UTC');
-  const previous: DashboardResetRange = {
-    kind: 'reset-cycle', upstreamId: 'up-1', metric: { name: 'quota.utilization', labels: { quota: 'five_hour' } },
-    start: Date.UTC(2026, 9, 10, 8, 15), end: Date.UTC(2026, 9, 10, 13, 15),
-  };
-  const current = { ...previous, start: previous.end!, end: null };
-  const now = Date.UTC(2026, 9, 10, 14, 30);
-  for (const range of [previous, current]) {
-    const search = new URLSearchParams();
-    serializeDashboardRange(search, range);
-    expect(parseDashboardRange(search)).toEqual(range);
-  }
-  expect(dashboardFixedBucketFrames(previous, now).map(frame => frame.key)).toEqual(['2026-10-10T08', '2026-10-10T09', '2026-10-10T10', '2026-10-10T11', '2026-10-10T12']);
-  expect(dashboardFixedBucketFrames(current, now).map(frame => frame.key)).toEqual(['2026-10-10T13', '2026-10-10T14']);
-  expect(dashboardRangeIsCurrent(previous, now)).toBe(false);
-  expect(dashboardRangeIsCurrent(current, now)).toBe(true);
 });

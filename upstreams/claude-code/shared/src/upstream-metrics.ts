@@ -33,7 +33,7 @@ export const claudeCodeProbeMetrics = (body: Record<string, unknown>): UpstreamM
   return metrics;
 };
 
-export const resolveUpstreamMetricDisplay = ({ name, labels }: UpstreamMetricIdentity, options: UpstreamMetricDisplayOptions): UpstreamMetricDisplay | null => {
+const resolveUpstreamMetricDisplay = ({ name, labels }: UpstreamMetricIdentity, options: UpstreamMetricDisplayOptions): UpstreamMetricDisplay | null => {
   const quota = labels.quota;
   if (name !== 'quota.utilization' || typeof quota !== 'string' || Object.keys(labels).length !== 1) return null;
   const extra = quota === 'extra_usage';
@@ -51,6 +51,7 @@ export const resolveUpstreamMetricDisplay = ({ name, labels }: UpstreamMetricIde
   }
   const named = quota === 'seven_day_sonnet' ? 'Sonnet' : quota === 'seven_day_opus' ? 'Opus' : null;
   return quotaPercentDisplay(options, 'used', {
+    ...((quota === 'five_hour' || quota === 'seven_day' || named !== null) && { resetAt: 0 }),
     name: quota,
     labelKey: named === null
       ? options.quotaDisplay === 'used' ? 'monitoring.upstreams.series.usage' : 'monitoring.upstreams.series.remaining'
@@ -58,7 +59,6 @@ export const resolveUpstreamMetricDisplay = ({ name, labels }: UpstreamMetricIde
     ...(named === null ? {} : { labelValues: { name: named } }),
     axisPriority: upstreamMetricAxisPriority.subscriptionQuota,
     windowSeconds: quota === 'five_hour' ? 18_000 : 604_800,
-    ...((quota === 'five_hour' || quota === 'seven_day' || named !== null) && { resetThreshold: { direction: 'used', full: 0 } }),
     emptyValue: null,
     form: 'area',
   });

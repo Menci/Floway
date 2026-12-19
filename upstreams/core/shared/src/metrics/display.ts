@@ -10,10 +10,6 @@ export type QuotaDisplay = (typeof QUOTA_DISPLAYS)[number];
 
 export type UpstreamMetricUnit = 'percent' | 'usd' | 'credits' | 'count' | 'none';
 
-export type UpstreamMetricResetThreshold =
-  | { direction: 'used'; full: number }
-  | { direction: 'remaining'; full: number | UpstreamMetricIdentity };
-
 export const upstreamMetricAxisPriority = {
   subscriptionQuota: 100,
   remainingQuota: 90,
@@ -36,8 +32,8 @@ export interface UpstreamMetricDisplay {
   windowSeconds: number | null;
   emptyValue: number | null;
   form: 'line' | 'area';
-  /** Stored value or simultaneous allowance reading that signifies a full window. */
-  resetThreshold?: UpstreamMetricResetThreshold;
+  /** Stored value or simultaneous allowance observation that marks a full window. */
+  resetAt?: 0 | 100 | UpstreamMetricIdentity;
   toDisplayValue: (storedValue: number) => number;
 }
 
@@ -77,7 +73,7 @@ export const quotaPercentDisplay = (
   toDisplayValue: value => options.quotaDisplay === storedDirection ? value : 100 - value,
 });
 
-export const formatUpstreamMetricIdentity = ({ name, labels }: UpstreamMetricIdentity): string => {
+const formatUpstreamMetricIdentity = ({ name, labels }: UpstreamMetricIdentity): string => {
   const entries = Object.entries(labels);
   if (entries.length === 0) return name;
   return `${name}{${entries.map(([key, value]) => `${key}=${typeof value === 'string' ? JSON.stringify(value) : String(value)}`).join(',')}}`;

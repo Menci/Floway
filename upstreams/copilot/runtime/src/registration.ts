@@ -17,7 +17,6 @@ import {
   type UpstreamRegistration,
   type UpstreamScheduledOptions,
 } from '@floway-dev/upstream';
-import { resolveUpstreamMetricDisplay } from '@floway-dev/upstream-copilot-shared';
 
 const runCopilotScheduledTask = async (record: UpstreamRecord, options: UpstreamScheduledOptions): Promise<void> => {
   const snapshot = readCopilotUpstreamState(record.state).quotaSnapshot;
@@ -40,6 +39,5 @@ export const copilotUpstreamRegistration: UpstreamRegistration = {
   catalogMode: 'remote',
   pipelines: copilotPipelines,
   getModels: getCopilotModels,
-  resolveMetricDisplay: resolveUpstreamMetricDisplay,
   runScheduledTask: runCopilotScheduledTask,
 };

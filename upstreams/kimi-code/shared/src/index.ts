@@ -5,7 +5,7 @@ export {
   type KimiCodeObservation,
   type KimiCodeUpstreamState,
 } from './state.ts';
-export { kimiCodeMetrics, resolveUpstreamMetricDisplay, resolveUpstreamMetricDisplays } from './upstream-metrics.ts';
+export { kimiCodeMetrics, resolveUpstreamMetricDisplays } from './upstream-metrics.ts';
 export {
   KIMI_CODE_WINDOW_SECONDS,
   readKimiCodeUsage,

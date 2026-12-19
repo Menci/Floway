@@ -4,7 +4,6 @@ import { getOllamaModels, projectOllamaManualModels } from './models.ts';
 import { ollamaPipelines } from './pipelines/index.ts';
 import { runOllamaScheduledTask } from './usage-probe.ts';
 import type { UpstreamRegistration } from '@floway-dev/upstream';
-import { resolveUpstreamMetricDisplay } from '@floway-dev/upstream-ollama-shared';
 
 export const ollamaUpstreamRegistration: UpstreamRegistration = {
   kind: 'ollama',
@@ -18,6 +17,5 @@ export const ollamaUpstreamRegistration: UpstreamRegistration = {
   pipelines: ollamaPipelines,
   getModels: getOllamaModels,
   projectManualModels: projectOllamaManualModels,
-  resolveMetricDisplay: resolveUpstreamMetricDisplay,
   runScheduledTask: runOllamaScheduledTask,
 };
