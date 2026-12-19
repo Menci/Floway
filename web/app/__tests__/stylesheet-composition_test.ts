@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 import UnoCSS from '@unocss/postcss';
 import postcss from 'postcss';
+import { preprocessCSS, resolveConfig } from 'vite';
 import { describe, expect, it } from 'vitest';
 
 import { assertLegacyCss, assertMonospaceCss } from '../css-compatibility';
@@ -50,6 +51,7 @@ const webAppDir = resolve(testDir, '..');
 // mounted permanently once fetched, outside React Router's `<Links />` route
 // unmount cycle.
 const dynamicLazyCssFiles = new Set([
+  resolve(webAppDir, '../ui/src/scroll-area.css'),
   resolve(webAppDir, '../ui-text-editor/src/overlay.css'),
 ]);
 
@@ -63,6 +65,21 @@ const resolveRootCssImport = (specifier: string): string => {
 };
 
 describe('the stylesheet layers', () => {
+  it('keeps the lazy scrollbar host display rule below the collapsed Fluent listbox styles', async () => {
+    const file = resolve(webAppDir, '../ui/src/scroll-area.css');
+    const config = await resolveConfig({ configFile: false, root: webAppDir }, 'build');
+    const { code } = await preprocessCSS(readFileSync(file, 'utf8'), file, config);
+    const hostDisplays: string[] = [];
+    postcss.parse(code).walkRules(/\[data-overlayscrollbars~=["']?host["']?\]/u, rule => {
+      rule.walkDecls('display', declaration => {
+        hostDisplays.push(declaration.value);
+        expect(declaration.important).toBeFalsy();
+        expect(rule.parent).toMatchObject({ type: 'atrule', name: 'layer' });
+      });
+    });
+    expect(hostDisplays).toContain('flex');
+  });
+
   it('carry every rule the source tree declares', () => {
     expect(Object.keys(stylesheetModules).length).toBeGreaterThan(0);
 
