@@ -19,7 +19,7 @@ describe('manual model validation', () => {
     expect(modelValidationIssues({
       upstreamModelId: 'img-bad-mixed',
       kind: 'generation',
-      endpoints: { openaiChatCompletions: {}, openaiImagesGenerations: {} },
+      endpoints: { openaiEmbeddings: {}, openaiImagesGenerations: {} },
       generation: { modalities: { input: ['text'], output: ['text'] } },
     }, 'custom')).toEqual([
       { field: 'configuration', message: 'models.editor.imageEndpointRequiresImageOutput' },

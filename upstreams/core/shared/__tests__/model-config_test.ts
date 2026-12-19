@@ -98,7 +98,7 @@ describe('modelsField OpenAI image endpoint output modality invariants', () => {
     expect(() => modelsField([{
       upstreamModelId: 'img-bad-only',
       kind: 'generation',
-      endpoints: { openaiImagesGenerations: {} },
+      endpoints: { openaiEmbeddings: {}, openaiImagesGenerations: {} },
       generation: { modalities: { input: ['text'], output: ['text'] } },
     }], 'custom')).toThrow();
   });

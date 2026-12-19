@@ -328,7 +328,7 @@ const modelField = (value: unknown, label: string): UpstreamModelConfig => {
   if (generation !== undefined && kind !== 'generation') {
     throw new Error(`Malformed ${label}: generation field is only allowed when kind === 'generation'`);
   }
-  if (effectiveKind === 'generation' && generation?.modalities !== undefined) {
+  if (generation?.modalities !== undefined) {
     const violation = validateOutputModalitiesForEndpoints(endpoints, generation.modalities.output);
     if (violation === 'missing-image-output') {
       throw new Error(`Malformed ${label}.generation.modalities.output: OpenAI image endpoints require 'image' output modality`);

@@ -41,7 +41,7 @@ export const modelValidationIssues = (model: UpstreamModelConfig, upstreamKind: 
     issues.push({ field: 'decisionTarget', message: 'models.editor.decisionPathInvalid' });
   }
 
-  if (effectiveKind === 'generation' && model.generation?.modalities !== undefined) {
+  if (model.generation?.modalities !== undefined) {
     const violation = validateOutputModalitiesForEndpoints(model.endpoints, model.generation.modalities.output);
     if (violation === 'missing-image-output') {
       issues.push({ field: 'configuration', message: 'models.editor.imageEndpointRequiresImageOutput' });
