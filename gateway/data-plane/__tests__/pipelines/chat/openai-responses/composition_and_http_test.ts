@@ -15,6 +15,7 @@ import {
   seedUpstreamModel,
   withStubResponses,
 } from './fixtures.ts';
+import { resolveClientSettings } from '@floway-dev/gateway-contracts';
 import { initBackgroundSchedulerResolver } from '@floway-dev/gateway-runtime';
 import { trackBackground } from '@floway-dev/gateway-runtime/testing';
 import { HttpTransportError } from '@floway-dev/http';
@@ -383,5 +384,82 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
     }));
     expect(response.status).toBe(400);
     expect(JSON.parse(bodyText)).toEqual(upstreamErrBody);
+  });
+
+  it('serializes interleaved output items on OpenAI Responses streams when clientSettings.streamItemSerialization is always', async () => {
+    const env = createTestPipelineEnv({
+      auth: {
+        clientSettings: resolveClientSettings({
+          global: { streamItemSerialization: 'always' },
+        }),
+      },
+    });
+    await seedUpstreamModel(env.repo);
+
+    const [createdEvent, ...restTemplateEvents] = makeSimpleResponseEvents({ responseId: 'resp_serial', model: 'gpt-test' });
+    const completedEvent = restTemplateEvents.at(-1)!;
+    const { response, bodyText } = await withStubResponses({
+      onGenerate: async () => ({
+        response: {
+          kind: 'events',
+          events: [
+            ok(createdEvent!),
+            ok({
+              type: 'response.output_item.added',
+              sequence_number: 1,
+              output_index: 0,
+              item: { id: 'msg_0', type: 'message', role: 'assistant', status: 'in_progress', content: [] },
+            }),
+            ok({
+              type: 'response.output_item.added',
+              sequence_number: 2,
+              output_index: 1,
+              item: { id: 'msg_1', type: 'message', role: 'assistant', status: 'in_progress', content: [] },
+            }),
+            ok({
+              type: 'response.output_text.delta',
+              sequence_number: 3,
+              item_id: 'msg_1',
+              output_index: 1,
+              content_index: 0,
+              delta: 'second',
+            }),
+            ok({
+              type: 'response.output_text.delta',
+              sequence_number: 4,
+              item_id: 'msg_0',
+              output_index: 0,
+              content_index: 0,
+              delta: 'first',
+            }),
+            ok({
+              type: 'response.output_item.done',
+              sequence_number: 5,
+              output_index: 0,
+              item: { id: 'msg_0', type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'first', annotations: [] }] },
+            }),
+            ok({
+              type: 'response.output_item.done',
+              sequence_number: 6,
+              output_index: 1,
+              item: { id: 'msg_1', type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'second', annotations: [] }] },
+            }),
+            ok(completedEvent),
+          ],
+        },
+      }),
+    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+      body: { model: 'gpt-test', stream: true, input: 'hi' },
+    }));
+
+    expect(response.status, bodyText).toBe(200);
+    const events = parseSseEvents(bodyText)
+      .filter(e => e.data !== '[DONE]')
+      .map(e => JSON.parse(e.data) as { type: string; output_index?: number; delta?: string; sequence_number: number });
+    const firstDone = events.findIndex(e => e.type === 'response.output_item.done' && e.output_index === 0);
+    const secondAdded = events.findIndex(e => e.type === 'response.output_item.added' && e.output_index === 1);
+    expect(firstDone).toBeGreaterThan(-1);
+    expect(secondAdded).toBeGreaterThan(firstDone);
+    expect(events.map(e => e.sequence_number)).toEqual(events.map((_, index) => index));
   });
 });

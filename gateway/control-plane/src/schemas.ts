@@ -29,6 +29,7 @@ import {
   OPENAI_RESPONSES_RETENTION_MIN_SECONDS,
   OPENAI_RESPONSES_RETENTION_STEP_SECONDS,
   RETENTION_MAX_SECONDS,
+  STREAM_ITEM_SERIALIZATION_VALUES,
   SUPPORTED_LANGUAGES,
   type MetricsBucketGranularity,
   tokenUsageUnattributedUserId,
@@ -186,6 +187,7 @@ export const clientSettingsOverridesBody = z.object({
   randomizeUpstreams: z.boolean().exactOptional(),
   openaiResponsesRetentionSeconds: openaiResponsesRetentionSecondsSchema.exactOptional(),
   earlyStreamResponse: earlyStreamResponseOverrideSchema.exactOptional(),
+  streamItemSerialization: z.enum(STREAM_ITEM_SERIALIZATION_VALUES).exactOptional(),
   openaiResponsesPingKeepAlive: z.boolean().exactOptional(),
   anthropicMessagesCacheTtl: z.enum(ANTHROPIC_MESSAGES_CACHE_TTL_VALUES).exactOptional(),
   codexAutoApprovalModels: codexAutoApprovalModelsSchema.exactOptional(),
@@ -467,7 +469,7 @@ export const siteSettingsBody = z.object({
 
 // Bump EXPORT_VERSION unconditionally whenever the export/import payload schema
 // changes; incrementing this version never requires human approval.
-export const EXPORT_VERSION = 33;
+export const EXPORT_VERSION = 34;
 
 export const importBody = z.object({
   version: z.literal(EXPORT_VERSION, {

@@ -19,6 +19,7 @@ import {
   withUpstreamHandlers,
 } from '../../common/test-fixtures.ts';
 import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-catalog';
+import { resolveClientSettings } from '@floway-dev/gateway-contracts';
 import { DumpAccumulator } from '@floway-dev/gateway-dump';
 import type { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
 import { saveUpstreamForTest, tokenCountsFromUsage } from '@floway-dev/gateway-repo/testing';
@@ -741,6 +742,50 @@ describe('chat/anthropic-messages pipeline', () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+  });
+
+  it('serializes interleaved content blocks for any User-Agent when clientSettings.streamItemSerialization is always', async () => {
+    const env = createTestPipelineEnv({
+      auth: {
+        clientSettings: resolveClientSettings({
+          key: { streamItemSerialization: 'always' },
+        }),
+      },
+    });
+    await seedUpstream(env.repo, makeUpstreamRecord(), [
+      makeTestUpstreamModel({ id: 'claude-sonnet-4', endpoints: { anthropicMessages: {} } }),
+    ]);
+
+    await withUpstreamHandlers({
+      custom: {
+        anthropicMessages: async (_req, scope) => {
+          const stream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+            yield ok(makeAnthropicEvents()[0]!);
+            yield ok({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '', citations: null } });
+            yield ok({ type: 'content_block_start', index: 1, content_block: { type: 'text', text: '', citations: null } });
+            yield ok({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'second' } });
+            yield ok({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'first' } });
+            yield ok({ type: 'content_block_stop', index: 0 });
+            yield ok({ type: 'content_block_stop', index: 1 });
+            yield ok(makeAnthropicEvents()[4]!);
+            yield ok({ type: 'message_stop' });
+          })());
+          return {
+            response: operationOk({ status: 200, headers: [] }, stream),
+          };
+        },
+      },
+    }, async () => {
+      const res = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+        headers: [['content-type', 'application/json'], ['user-agent', 'custom-client/1.0']],
+        body: jsonBody({ model: 'claude-sonnet-4', max_tokens: 64, stream: true, messages: [{ role: 'user', content: 'hi' }] }),
+      });
+      expect(res.status).toBe(200);
+      const firstDelta = res.bodyText.indexOf('"text":"first"');
+      const secondDelta = res.bodyText.indexOf('"text":"second"');
+      expect(firstDelta).toBeGreaterThan(-1);
+      expect(secondDelta).toBeGreaterThan(firstDelta);
     });
   });
 

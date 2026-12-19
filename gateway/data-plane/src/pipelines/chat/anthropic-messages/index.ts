@@ -69,6 +69,7 @@ export const anthropicMessagesRoute = defineHttpRoute(
             : event
         ),
       }),
+      createSerializeStreamItemsStage('anthropicMessages'),
       createResolveCandidatesStage({
         kind: 'generation',
         supports: candidate => modelSupportsTextOutput(candidate.model) && anthropicMessagesGenerateTargetPicker.canServe(candidate.model.endpoints),
@@ -85,7 +86,6 @@ export const anthropicMessagesRoute = defineHttpRoute(
         project: projectAnthropicMessagesAffinityIngress,
       }),
       stampAnthropicMessagesAffinityEgressStage,
-      createSerializeStreamItemsStage('anthropicMessages'),
       answerClaudeCodeProbeStage,
       shimAnthropicMessagesWebSearchStage,
       stripAnthropicMessagesBillingAttributionStage,

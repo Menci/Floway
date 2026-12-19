@@ -279,11 +279,131 @@ test('migration 0119 unifies chat and image kinds into generation across manual 
   }
 });
 
-test('migration 0120 strips disableReasoningOnForcedToolChoice from upstreams, manual models, and cached upstream_models', async () => {
+test('migration 0120 strips streamItemSerialization from upstreams, manual models, and cached upstream_models', async () => {
   const db = await createSqlJsDatabase();
   try {
     for (const [filename, sql] of migrationSqlByFilename) {
-      if (filename === '0120_drop_disable_reasoning_on_forced_tool_choice.sql') break;
+      if (filename === '0120_drop_upstream_stream_item_serialization.sql') break;
+      db.run(sql);
+    }
+
+    db.run(`
+      INSERT INTO upstreams (
+        id, kind, name, enabled, usage_refresh_interval_minutes, sort_order,
+        created_at, updated_at, version,
+        config_json, state_json, option_overrides, disabled_public_model_ids, proxy_fallback_list_json,
+        model_prefix, model_prefix_addressable, model_prefix_listed,
+        models_cache_revision, models_cache_fetched_at,
+        models_cache_error_message, models_cache_error_at, models_cache_failure_count,
+        hue
+      ) VALUES
+        (
+          'up_mixed', 'custom', 'Mixed', 1, 0, 0,
+          '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 1,
+          '{"baseUrl":"https://example.com","apiKey":"","endpoints":{"openaiChatCompletions":{}},"ingressHeadersRules":[],"modelsFetch":{"enabled":false,"authStyle":"bearer"}}',
+          NULL, '{"streamItemSerialization":"always","vendorDialect":"deepseek"}', '[]', '[]',
+          NULL, NULL, NULL,
+          41, 1780000000000,
+          NULL, NULL, 0,
+          210
+        ),
+        (
+          'up_solo', 'custom', 'Solo', 1, 0, 1,
+          '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 1,
+          '{"baseUrl":"https://example.com","apiKey":"","endpoints":{"openaiChatCompletions":{}},"ingressHeadersRules":[],"modelsFetch":{"enabled":false,"authStyle":"bearer"}}',
+          NULL, '{"streamItemSerialization":"always"}', '[]', '[]',
+          NULL, NULL, NULL,
+          41, 1780000000000,
+          NULL, NULL, 0,
+          220
+        )
+    `);
+
+    db.run(
+      `INSERT INTO upstream_manual_models (upstream_id, position, upstream_model_id, public_model_id, kind, config_json)
+       VALUES
+         ('up_mixed', 0, 'm-mixed', 'm-mixed', 'generation', ?),
+         ('up_solo', 0, 'm-solo', 'm-solo', 'generation', ?)`,
+      [
+        JSON.stringify({
+          upstreamModelId: 'm-mixed',
+          kind: 'generation',
+          endpoints: { anthropicMessages: {} },
+          optionOverrides: { streamItemSerialization: 'always', vendorDialect: 'qwen' },
+        }),
+        JSON.stringify({
+          upstreamModelId: 'm-solo',
+          kind: 'generation',
+          endpoints: { anthropicMessages: {} },
+          optionOverrides: { streamItemSerialization: 'always' },
+        }),
+      ],
+    );
+
+    const legacyOptions = { ...STUB_UPSTREAM_OPTIONS, streamItemSerialization: 'always' };
+    db.run(
+      `INSERT INTO upstream_models (upstream_id, model_id, upstream_model_id, kind, source, disabled, model_json)
+       VALUES
+         ('up_mixed', 'm-mixed', 'm-mixed', 'generation', 'manual', 0, ?),
+         ('up_solo', 'm-solo', 'm-solo', 'generation', 'manual', 0, ?)`,
+      [
+        JSON.stringify({
+          id: 'm-mixed',
+          upstreamModelId: 'm-mixed',
+          kind: 'generation',
+          limits: {},
+          endpoints: { anthropicMessages: {} },
+          opaqueBlobCompatibilityScope: { bindToUpstream: true },
+          options: legacyOptions,
+          optionOverrides: { streamItemSerialization: 'always', vendorDialect: 'qwen' },
+        }),
+        JSON.stringify({
+          id: 'm-solo',
+          upstreamModelId: 'm-solo',
+          kind: 'generation',
+          limits: {},
+          endpoints: { anthropicMessages: {} },
+          opaqueBlobCompatibilityScope: { bindToUpstream: true },
+          options: legacyOptions,
+          optionOverrides: { streamItemSerialization: 'always' },
+        }),
+      ],
+    );
+
+    db.run(migrationSqlByFilename.find(([filename]) => filename === '0120_drop_upstream_stream_item_serialization.sql')![1]);
+
+    const repo = new SqlRepo(wrapSqlJsDatabase(db));
+
+    const mixedUpstream = await repo.upstreams.getById('up_mixed');
+    const soloUpstream = await repo.upstreams.getById('up_solo');
+    assertEquals(mixedUpstream?.optionOverrides, { vendorDialect: 'deepseek' });
+    assertEquals(soloUpstream?.optionOverrides, {});
+
+    const [mixedManual] = await repo.upstreamModels.listManualModels('up_mixed');
+    const [soloManual] = await repo.upstreamModels.listManualModels('up_solo');
+    assertEquals(parseOptionOverridesWire(mixedManual!.optionOverrides), { vendorDialect: 'qwen' });
+    assertEquals(soloManual!.optionOverrides, undefined);
+    const [rawSoloManual] = db.exec("SELECT config_json FROM upstream_manual_models WHERE upstream_id = 'up_solo'");
+    assertEquals('optionOverrides' in JSON.parse(String(rawSoloManual!.values[0]![0])), false);
+
+    const [mixedCached] = await repo.upstreamModels.listByUpstream('up_mixed');
+    const [soloCached] = await repo.upstreamModels.listByUpstream('up_solo');
+    assertEquals(mixedCached!.model.options, STUB_UPSTREAM_OPTIONS);
+    assertEquals(parseOptionOverridesWire(mixedCached!.model.optionOverrides), { vendorDialect: 'qwen' });
+    assertEquals(soloCached!.model.options, STUB_UPSTREAM_OPTIONS);
+    assertEquals(soloCached!.model.optionOverrides, undefined);
+    const [rawSoloCached] = db.exec("SELECT model_json FROM upstream_models WHERE upstream_id = 'up_solo'");
+    assertEquals('optionOverrides' in JSON.parse(String(rawSoloCached!.values[0]![0])), false);
+  } finally {
+    db.close();
+  }
+});
+
+test('migration 0121 strips disableReasoningOnForcedToolChoice from upstreams, manual models, and cached upstream_models', async () => {
+  const db = await createSqlJsDatabase();
+  try {
+    for (const [filename, sql] of migrationSqlByFilename) {
+      if (filename === '0121_drop_disable_reasoning_on_forced_tool_choice.sql') break;
       db.run(sql);
     }
 
@@ -303,7 +423,7 @@ test('migration 0120 strips disableReasoningOnForcedToolChoice from upstreams, m
           '{"baseUrl":"https://example.com","apiKey":"","endpoints":{"openaiChatCompletions":{}},"ingressHeadersRules":[],"modelsFetch":{"enabled":false,"authStyle":"bearer"}}',
           NULL, '{"disableReasoningOnForcedToolChoice":true,"vendorDialect":"deepseek"}', '[]', '[]',
           NULL, NULL, NULL,
-          41, 1780000000000,
+          42, 1780000000000,
           NULL, NULL, 0,
           210
         ),
@@ -313,7 +433,7 @@ test('migration 0120 strips disableReasoningOnForcedToolChoice from upstreams, m
           '{"baseUrl":"https://example.com","apiKey":"","endpoints":{"openaiChatCompletions":{}},"ingressHeadersRules":[],"modelsFetch":{"enabled":false,"authStyle":"bearer"}}',
           NULL, '{"disableReasoningOnForcedToolChoice":true}', '[]', '[]',
           NULL, NULL, NULL,
-          41, 1780000000000,
+          42, 1780000000000,
           NULL, NULL, 0,
           220
         )
@@ -370,7 +490,7 @@ test('migration 0120 strips disableReasoningOnForcedToolChoice from upstreams, m
       ],
     );
 
-    db.run(migrationSqlByFilename.find(([filename]) => filename === '0120_drop_disable_reasoning_on_forced_tool_choice.sql')![1]);
+    db.run(migrationSqlByFilename.find(([filename]) => filename === '0121_drop_disable_reasoning_on_forced_tool_choice.sql')![1]);
 
     const repo = new SqlRepo(wrapSqlJsDatabase(db));
 

@@ -62,7 +62,6 @@ export const STUB_UPSTREAM_OPTIONS: UpstreamOptionValues = {
   openaiResponsesPersistentEffort: { preset: 'off' },
   openaiResponsesStore: 'preserve',
   openaiResponsesWebSearch: 'native',
-  streamItemSerialization: 'auto',
   stripPromptCacheKey: false,
   usageCachedTokensAccounting: 'auto',
   vendorDialect: 'standard',

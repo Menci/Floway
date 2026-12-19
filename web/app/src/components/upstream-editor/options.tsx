@@ -1,6 +1,5 @@
 import {
   ArrowMinimizeVertical24Regular,
-  ArrowSortDownLines24Regular,
   Bot24Regular,
   BoxArrowUp24Regular,
   BoxDismiss24Regular,
@@ -518,7 +517,6 @@ export function UpstreamOptionControl({
 
 const OPTION_ICONS: Record<UpstreamOptionId, ComponentType> = {
   vendorDialect: PlugConnectedSettings24Regular,
-  streamItemSerialization: ArrowSortDownLines24Regular,
   usageCachedTokensAccounting: Calculator24Regular,
   stripPromptCacheKey: KeyReset24Regular,
   instructionRole: PersonSwap24Regular,

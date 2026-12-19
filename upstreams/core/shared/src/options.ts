@@ -64,11 +64,6 @@ export const UPSTREAM_OPTION_SPECS = {
     values: ['standard', 'deepseek', 'qwen', 'mistral'] as const,
     group: 'general',
   },
-  streamItemSerialization: {
-    kind: 'enum',
-    values: ['auto', 'always'] as const,
-    group: 'general',
-  },
   usageCachedTokensAccounting: {
     kind: 'enum',
     values: ['auto', 'exclusive'] as const,

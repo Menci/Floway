@@ -54,8 +54,8 @@ export const openaiResponsesWebSocketTurnPipeline = compose({
   request: { ...GATEWAY_CORE_REQUEST, action: required },
   response: GATEWAY_CORE_RESPONSE,
   stages: [
-    ...openaiResponsesRoutingStages('gateway:openai-responses-websocket'),
     serializeOpenAIResponsesStreamItemsStage,
+    ...openaiResponsesRoutingStages('gateway:openai-responses-websocket'),
     answerOpenAIResponsesWebSocketWarmupStage,
     openaiResponsesDispatchTail,
   ],
