@@ -1,0 +1,21 @@
+# {{pluginName}} — Agent Guide
+
+Read `.agents/skills/floway-plugin/SKILL.md` before modifying this Floway plugin.
+
+## Core Architectural Invariant
+
+Plugins ALWAYS adapt to the host; the host may freely break plugin compatibility at any time without backwards-compatibility shims.
+
+## Rules
+
+- Keep all server and web code runtime-independent (Web Standard APIs + whitelisted Floway host modules only; never import `node:*` or `cloudflare:*`).
+- Keep `description` in `floway.plugin.ts` very short (half a line to one line) because Floway displays `version | author | description` inline on each plugin card.
+- Keep `src/web/locales/en.ts` and `src/web/locales/zh-Hans.ts` structurally aligned.
+- Never commit `.env` (keep connection placeholders in `.env.example`).
+- Keep `@floway-dev/plugin-sdk` synced with your target Floway server via `pnpm run update-sdk` whenever the host upgrades.
+- Verify and deploy with:
+  - `pnpm run typecheck`
+  - `pnpm run build`
+  - `pnpm run check`
+  - `pnpm run upload:dry-run`
+  - `pnpm run upload` (installs new or updates existing plugin idempotently)

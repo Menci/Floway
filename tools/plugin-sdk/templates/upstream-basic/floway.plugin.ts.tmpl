@@ -1,0 +1,24 @@
+import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';
+
+export default defineFlowayPlugin({
+  id: {{pluginIdTs}},
+  name: {{pluginNameTs}},
+  version: {{versionTs}},
+  // Keep very short (half a line to one line); rendered inline on the plugin card.
+  description: {{descriptionTs}},
+  contributions: {
+    upstreams: [
+      { kind: {{upstreamKindTs}}, displayName: {{displayNameTs}} },
+    ],
+  },
+  server: {
+    entry: './src/server/index.ts',
+  },
+  web: {
+    entry: './src/web/index.tsx',
+    locales: {
+      en: './src/web/locales/en.ts',
+      'zh-Hans': './src/web/locales/zh-Hans.ts',
+    },
+  },
+});

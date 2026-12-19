@@ -1,0 +1,45 @@
+{
+  "name": "@floway-dev/web-winui",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "import": "./src/index.ts",
+      "types": "./src/index.ts"
+    },
+    "./css": {
+      "import": "./src/css.ts",
+      "types": "./src/css.ts"
+    },
+    "./gallery": {
+      "import": "./src/gallery.ts",
+      "types": "./src/gallery.ts"
+    },
+    "./unocss-config": {
+      "import": "./src/unocss-config.ts",
+      "types": "./src/unocss-config.ts"
+    },
+    "./testing": {
+      "import": "./__tests__/testing/index.ts",
+      "types": "./__tests__/testing/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@floway-dev/web-lib": "workspace:*",
+    "@fluentui/react-components": "^9.75.3",
+    "@fluentui/react-icons": "^2.0.348",
+    "@fluentui/react-toast": "^9.8.6",
+    "react": "^19.3.1"
+  },
+  "devDependencies": {
+    "@testing-library/react": "^16.3.3",
+    "@types/react": "^19.3.3",
+    "happy-dom": "~21.0.4",
+    "postcss": "^8.5.35"
+  }
+}

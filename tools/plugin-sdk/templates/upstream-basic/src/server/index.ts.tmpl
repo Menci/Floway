@@ -1,0 +1,194 @@
+import { z } from 'zod';
+
+import { compose } from '@floway-dev/pipeline';
+import type { UpstreamPluginContext } from '@floway-dev/plugin-sdk';
+import {
+  createBuildHttpRequestStage,
+  createDecodeProtocolResponseStage,
+  joinBaseAndPath,
+  modelsField,
+  OPERATION_RESPONSE,
+  PROTOCOL_OPS,
+  protocolOpSpaces,
+  publicModelId,
+  readHttpResponseStage,
+  resolveEffectiveOptions,
+  sendHttpStage,
+  UPSTREAM_REQUEST,
+  upstreamSpace,
+  type UpstreamModel,
+  type UpstreamModelConfig,
+  type UpstreamOptionDefaults,
+  type UpstreamPipelineMap,
+  type UpstreamRecord,
+  type UpstreamRegistration,
+} from '@floway-dev/upstream';
+import {
+  cloneValue,
+  defineUpstreamControlPlaneRegistration,
+  hasSecret,
+  statelessUpstream,
+  upstreamModelSchema,
+  type AnyUpstreamControlPlaneRegistration,
+  type DashboardUpstreamRecordBase,
+} from '@floway-dev/upstream-control-plane';
+import { kindForEndpoints } from '@floway-dev/upstream-shared';
+
+export interface {{pascalKind}}StoredConfig {
+  baseUrl: string;
+  apiKey?: string;
+}
+
+export type {{pascalKind}}DashboardRecord = DashboardUpstreamRecordBase & {
+  kind: {{upstreamKindTs}};
+  config: Omit<{{pascalKind}}StoredConfig, 'apiKey'> & {
+    apiKey?: string;
+    apiKeySet?: boolean;
+  };
+  manual_models: UpstreamModelConfig[];
+  state: null;
+};
+
+const DEFAULT_OPTIONS: UpstreamOptionDefaults = {
+  vendorDialect: 'standard',
+  streamItemSerialization: 'auto',
+  usageCachedTokensAccounting: 'auto',
+  stripPromptCacheKey: false,
+  instructionRole: 'preserve',
+  inlineSystem: 'keep',
+  disableReasoningOnForcedToolChoice: false,
+  emptyToolsToolChoiceNone: false,
+  openaiChatCompletionsCustomTools: 'native',
+  openaiResponsesCompaction: 'shim',
+  openaiResponsesWebSearch: 'shim',
+  openaiResponsesImageGeneration: 'shim',
+  openaiResponsesCollaboration: 'shim',
+  openaiResponsesCustomTools: 'native',
+  openaiResponsesAgentMessages: 'native',
+  openaiResponsesStandaloneToolOutput: 'native',
+  openaiResponsesNullUnresolvedFunctionCallNamespace: true,
+  openaiResponsesStore: 'preserve',
+  openaiResponsesPersistentEffort: { preset: 'off' },
+  anthropicMessagesWebSearch: 'shim',
+  anthropicMessagesStripBillingAttribution: true,
+  geminiGenerateContentWebSearch: 'shim',
+  geminiGenerateContentUrlContext: 'shim',
+};
+
+const configSchema = z.object({
+  baseUrl: z.string().min(1),
+  apiKey: z.string().exactOptional(),
+});
+
+const manualModelsSchema = z.array(upstreamModelSchema).min(1, 'manual_models must be a non-empty array');
+
+const parseConfig = (raw: unknown): {{pascalKind}}StoredConfig => configSchema.parse(raw);
+
+const buildHeaders = (config: {{pascalKind}}StoredConfig): [string, string][] => [
+  ['content-type', 'application/json'],
+  ...(config.apiKey ? [['authorization', `Bearer ${config.apiKey}`] as [string, string]] : []),
+];
+
+const projectModels = (
+  record: UpstreamRecord,
+  manualModels: readonly UpstreamModelConfig[],
+): UpstreamModel[] => manualModels.map(model => {
+  const endpoints = model.endpoints;
+  const kind = kindForEndpoints(endpoints);
+  return {
+    id: publicModelId(model),
+    upstreamModelId: model.upstreamModelId,
+    limits: { ...(model.limits ?? {}) },
+    ...(model.display_name !== undefined ? { display_name: model.display_name } : {}),
+    ...(model.pricing ? { pricing: model.pricing } : {}),
+    ...(kind === 'generation' && model.generation ? { generation: model.generation } : {}),
+    kind,
+    endpoints,
+    upstreamData: { upstreamModelId: model.upstreamModelId },
+    options: resolveEffectiveOptions(DEFAULT_OPTIONS, [record.optionOverrides, model.optionOverrides]),
+    opaqueBlobCompatibilityScope: model.opaqueBlobCompatibilityScope ?? { bindToUpstream: true },
+  };
+});
+
+const pipelines = {
+  openaiChatCompletions: compose({
+    name: `{{upstreamKind}}:${PROTOCOL_OPS.openaiChatCompletions.slug}`,
+    spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],
+    request: UPSTREAM_REQUEST,
+    response: OPERATION_RESPONSE,
+    stages: [
+      createBuildHttpRequestStage('openaiChatCompletions', {
+        name: `{{upstreamKind}}:${PROTOCOL_OPS.openaiChatCompletions.slug}:build-http-request`,
+        build: ({ upstream, model, payload }) => {
+          const config = parseConfig(upstream.config);
+          return {
+            url: joinBaseAndPath(config.baseUrl, '/chat/completions'),
+            method: 'POST',
+            headers: buildHeaders(config),
+            body: { kind: 'json', value: { ...payload, stream: true, model: model.upstreamModelId } },
+          };
+        },
+      }),
+      createDecodeProtocolResponseStage('openaiChatCompletions'),
+      readHttpResponseStage,
+      sendHttpStage,
+    ],
+  }),
+} satisfies UpstreamPipelineMap;
+
+const runtimeRegistration: UpstreamRegistration = {
+  kind: {{upstreamKindTs}},
+  defaultOptions: DEFAULT_OPTIONS,
+  catalogMode: 'local-manual',
+  pipelines,
+  getModels: (record, { manualModels = [] }) => Promise.resolve(projectModels(record, manualModels)),
+  projectManualModels: projectModels,
+};
+
+export const controlPlaneRegistration = defineUpstreamControlPlaneRegistration<{{pascalKind}}DashboardRecord>()({
+  kind: {{upstreamKindTs}},
+  runtime: runtimeRegistration,
+  createBodyFields: {
+    config: configSchema,
+    manual_models: manualModelsSchema,
+  },
+  normalizeConfig: record => parseConfig(record.config),
+  validateManualModels: raw => {
+    const models = modelsField(raw, '{{upstreamKind}}');
+    if (models.length === 0) {
+      throw new Error('manual_models must be a non-empty array');
+    }
+    return models;
+  },
+  serializeRedacted: (base, upstream, manualModels) => {
+    const config = parseConfig(upstream.config);
+    return {
+      ...base,
+      kind: {{upstreamKindTs}} as const,
+      config: { baseUrl: config.baseUrl, apiKeySet: hasSecret(config.apiKey) },
+      manual_models: cloneValue([...manualModels]),
+      state: statelessUpstream(upstream),
+    };
+  },
+  serializeFull: (base, upstream, manualModels) => {
+    const config = parseConfig(upstream.config);
+    return {
+      ...base,
+      kind: {{upstreamKindTs}} as const,
+      config: cloneValue(config),
+      manual_models: cloneValue([...manualModels]),
+      state: statelessUpstream(upstream),
+    };
+  },
+  serializeBlueprint: base => ({
+    ...base,
+    kind: {{upstreamKindTs}} as const,
+    config: { baseUrl: '', apiKey: '' },
+    manual_models: [] as UpstreamModelConfig[],
+    state: null,
+  }),
+});
+
+export const setup = (ctx: UpstreamPluginContext<AnyUpstreamControlPlaneRegistration>): void => {
+  ctx.registerUpstream(controlPlaneRegistration);
+};

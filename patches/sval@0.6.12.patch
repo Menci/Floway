@@ -1,0 +1,471 @@
+diff --git a/dist/sval.js b/dist/sval.js
+index 49df5a49a..78cad5453 100644
+--- a/dist/sval.js
++++ b/dist/sval.js
+@@ -3631,10 +3631,45 @@ N.acorn = {
+   lineBreakG: jr,
+   nonASCIIwhitespace: si
+ };
++function hasTopLevelAwait(program) {
++  const stack = [...program.body];
++  while (stack.length > 0) {
++    const node = stack.pop();
++    if (!node || typeof node !== "object") continue;
++    if (Array.isArray(node)) {
++      for (let i = 0; i < node.length; i++) stack.push(node[i]);
++      continue;
++    }
++    if (node.type === "AwaitExpression" || (node.type === "ForOfStatement" && node.await)) {
++      return !0;
++    }
++    if (
++      node.type === "FunctionDeclaration"
++      || node.type === "FunctionExpression"
++      || node.type === "ArrowFunctionExpression"
++      || node.type === "StaticBlock"
++    ) {
++      continue;
++    }
++    if (node.type === "PropertyDefinition" || node.type === "MethodDefinition") {
++      if (node.computed && node.key) stack.push(node.key);
++      continue;
++    }
++    for (const key in node) {
++      const child = node[key];
++      if (child && typeof child === "object") stack.push(child);
++    }
++  }
++  return !1;
++}
++function getAsyncGenState(t) {
++  const s = t.find(inAsyncGen);
++  return s ? s.get() : null;
++}
+ function bs(e, t) {
+   return N.parse(e, t);
+ }
+-const ve = { RES: void 0 }, k = { RES: void 0 }, C = { LABEL: void 0 }, _ = { LABEL: void 0 }, ut = B("super"), ye = B("supercall"), lt = B("noctor"), Ie = B("clsctor"), ct = B("newtarget"), R = B("private"), F = B("noinit"), $ = B("deadzone"), P = B("optchain"), Ee = B("import"), G = B("exports"), H = B("strict"), ft = B("strict-fn");
++const ve = { RES: void 0 }, k = { RES: void 0 }, genRet = {}, agYieldRet = {}, inAsyncGen = B("asyncgen"), C = { LABEL: void 0 }, _ = { LABEL: void 0 }, ut = B("super"), ye = B("supercall"), lt = B("noctor"), Ie = B("clsctor"), ct = B("newtarget"), R = B("private"), F = B("noinit"), $ = B("deadzone"), P = B("optchain"), Ee = B("import"), G = B("exports"), H = B("strict"), ft = B("strict-fn");
+ class Ke {
+   constructor(t, r) {
+     this.kind = t, this.value = r;
+@@ -3765,10 +3800,28 @@ const vs = "0.6.12", Ss = {
+   version: vs
+ };
+ function St(e, t = {}) {
+-  const { res: r, err: i, ret: s, fullRet: a } = t;
++  const { res: r, err: i, ret: s, fullRet: a, ag } = t;
+   return new Promise((n, u) => {
+-    if ("ret" in t)
+-      return n(e.return(s));
++    function doRet(val) {
++      if (ag && ag.started && !ag.done) {
++        ag.ret = val;
++        return c(ag.inDelegate ? agYieldRet : genRet);
++      }
++      if (ag) ag.done = !0;
++      let I;
++      try {
++        I = e.return(val);
++      } catch (O) {
++        return u(O);
++      }
++      f(I);
++    }
++    if ("ret" in t) {
++      if (ag && s && typeof s.then === "function") {
++        return s.then(doRet, u), null;
++      }
++      return doRet(s), null;
++    }
+     "err" in t ? c(i) : l(r);
+     function l(g) {
+       let I;
+@@ -3789,10 +3842,21 @@ function St(e, t = {}) {
+       f(I);
+     }
+     function f(g) {
+-      if (g.done) return n(a ? g : g.value);
+-      if (g.value !== ve) return n(g);
++      if (g.done) {
++        if (!a) return n(g.value);
++        if (g.value && typeof g.value.then === "function") {
++          return g.value.then((val) => n({ value: val, done: !0 }), u);
++        }
++        return n(g);
++      }
++      if (g.value !== ve) {
++        if (a && !(ag && ag.inDelegate) && g.value && typeof g.value.then === "function") {
++          return g.value.then((val) => n({ value: val, done: !1 }), c);
++        }
++        return n(g);
++      }
+       const I = g.value.RES;
+-      return (I && I.then === "function" ? I : Promise.resolve(I)).then(l, c);
++      return (I && typeof I.then === "function" ? I : Promise.resolve(I)).then(l, c);
+     }
+   });
+ }
+@@ -4237,7 +4301,93 @@ function* qs(e, t) {
+ }
+ function* Ws(e, t) {
+   const r = yield* p(e.argument, t);
+-  return e.delegate ? yield* r : yield r;
++  if (!e.delegate)
++    return yield r;
++  const ag = getAsyncGenState(t);
++  const isAsyncIter = ag && r != null && typeof Symbol == "function" && typeof r[Symbol.asyncIterator] == "function";
++  const isSyncIter = ag && !isAsyncIter && r != null && typeof Symbol == "function" && typeof r[Symbol.iterator] == "function";
++  if (isAsyncIter || isSyncIter) {
++    const iter = isAsyncIter ? r[Symbol.asyncIterator]() : r[Symbol.iterator]();
++    let step;
++    if (isAsyncIter) {
++      ve.RES = iter.next();
++      step = yield ve;
++    } else {
++      step = iter.next();
++    }
++    for (;;) {
++      if (step.done) {
++        if (!isAsyncIter) {
++          ve.RES = step.value;
++          return yield ve;
++        }
++        return step.value;
++      }
++      let yieldVal = step.value;
++      if (!isAsyncIter) {
++        ve.RES = yieldVal;
++        yieldVal = yield ve;
++      }
++      let sent;
++      ag.inDelegate = !0;
++      try {
++        sent = yield yieldVal;
++      } catch (err) {
++        ag.inDelegate = !1;
++        if (err === agYieldRet) {
++          const retVal = ag.ret;
++          if (typeof iter.return != "function") {
++            ve.RES = retVal;
++            ag.ret = yield ve;
++            throw genRet;
++          }
++          if (isAsyncIter) {
++            ve.RES = iter.return(retVal);
++            step = yield ve;
++          } else {
++            step = iter.return(retVal);
++          }
++          if (step.done) {
++            if (!isAsyncIter) {
++              ve.RES = step.value;
++              ag.ret = yield ve;
++            } else {
++              ag.ret = step.value;
++            }
++            throw genRet;
++          }
++          continue;
++        }
++        if (typeof iter.throw == "function") {
++          if (isAsyncIter) {
++            ve.RES = iter.throw(err);
++            step = yield ve;
++          } else {
++            step = iter.throw(err);
++          }
++          continue;
++        }
++        if (typeof iter.return == "function") {
++          if (isAsyncIter) {
++            ve.RES = iter.return();
++            yield ve;
++          } else {
++            iter.return();
++          }
++        }
++        throw new TypeError("The iterator does not provide a 'throw' method");
++      } finally {
++        ag.inDelegate = !1;
++      }
++      if (isAsyncIter) {
++        ve.RES = iter.next(sent);
++        step = yield ve;
++      } else {
++        step = iter.next(sent);
++      }
++    }
++  }
++  return yield* r;
+ }
+ function* zs(e, t) {
+   return ve.RES = yield* p(e.argument, t), yield ve;
+@@ -4272,7 +4422,7 @@ const Gs = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+   YieldExpression: Ws
+ }, Symbol.toStringTag, { value: "Module" }));
+ function* Mi(e, t, r = {}) {
+-  const { kind: i = "var", hoist: s = !1, onlyBlock: a = !1, feed: n = {} } = r, u = [];
++  const { kind: i, hoist: s = !1, onlyBlock: a = !1, feed: n = {} } = r, u = [];
+   for (let l = 0; l < e.properties.length; l++) {
+     const c = e.properties[l];
+     if (s) {
+@@ -4284,9 +4434,14 @@ function* Mi(e, t, r = {}) {
+           yield* Ae(c, t, { kind: i, hoist: s, onlyBlock: a });
+     } else if (c.type === "Property") {
+       let f;
+-      c.computed ? f = yield* p(c.key, t) : f = c.key.name, u.push(f);
++      c.computed ? f = yield* p(c.key, t) : f = c.key.type === "Literal" ? c.key.value : c.key.name, u.push(f);
+       const g = c.value;
+-      g.type === "Identifier" ? t[i](g.name, n[f]) : yield* W(g, t, { kind: i, feed: n[f] });
++      if (g.type === "Identifier")
++        i ? t[i](g.name, n[f]) : (yield* Re(g, t, { getVar: !0 })).set(n[f]);
++      else if (g.type === "MemberExpression")
++        (yield* qe(g, t, { getVar: !0 })).set(n[f]);
++      else
++        yield* W(g, t, { kind: i, feed: n[f] });
+     } else {
+       const f = z({}, n);
+       for (let g = 0; g < u.length; g++) delete f[u[g]];
+@@ -4308,18 +4463,35 @@ function* ji(e, t, r = {}) {
+           const f = yield* Re(c, t, { getVar: !0 });
+           f.set(n[l]), u.push(f.get());
+         }
+-      else c.type === "RestElement" ? yield* Ae(c, t, { kind: i, feed: n.slice(l) }) : yield* W(c, t, { kind: i, feed: n[l] });
++      else if (c.type === "MemberExpression") {
++        const f = yield* qe(c, t, { getVar: !0 });
++        f.set(n[l]), u.push(f.get());
++      } else c.type === "RestElement" ? yield* Ae(c, t, { kind: i, feed: n.slice(l) }) : yield* W(c, t, { kind: i, feed: n[l] });
+   }
+   if (u.length)
+     return u;
+ }
+ function* Ae(e, t, r = {}) {
+   const { kind: i, hoist: s = !1, onlyBlock: a = !1, feed: n = [] } = r, u = e.argument;
+-  s ? (a || i === "var") && (u.type === "Identifier" ? t[i](u.name, a ? $ : i === "var" ? F : void 0) : yield* W(u, t, { kind: i, hoist: s, onlyBlock: a })) : u.type === "Identifier" ? i ? t[i](u.name, n) : (yield* Re(u, t, { getVar: !0 })).set(n) : yield* W(u, t, { kind: i, feed: n });
++  if (s)
++    (a || i === "var") && (u.type === "Identifier" ? t[i](u.name, a ? $ : i === "var" ? F : void 0) : yield* W(u, t, { kind: i, hoist: s, onlyBlock: a }));
++  else if (u.type === "Identifier")
++    i ? t[i](u.name, n) : (yield* Re(u, t, { getVar: !0 })).set(n);
++  else if (u.type === "MemberExpression")
++    (yield* qe(u, t, { getVar: !0 })).set(n);
++  else
++    yield* W(u, t, { kind: i, feed: n });
+ }
+ function* Ui(e, t, r = {}) {
+-  const { kind: i = "var", hoist: s = !1, onlyBlock: a = !1, feed: n = yield* p(e.right, t) } = r, u = e.left;
+-  s ? (a || i === "var") && (u.type === "Identifier" ? t[i](u.name, a ? $ : i === "var" ? F : void 0) : yield* W(u, t, { kind: i, hoist: s, onlyBlock: a })) : u.type === "Identifier" ? t[i](u.name, n) : yield* W(u, t, { kind: i, feed: n });
++  const { kind: i, hoist: s = !1, onlyBlock: a = !1, feed: n = yield* p(e.right, t) } = r, u = e.left;
++  if (s)
++    (a || i === "var") && (u.type === "Identifier" ? t[i](u.name, a ? $ : i === "var" ? F : void 0) : yield* W(u, t, { kind: i, hoist: s, onlyBlock: a }));
++  else if (u.type === "Identifier")
++    i ? t[i](u.name, n) : (yield* Re(u, t, { getVar: !0 })).set(n);
++  else if (u.type === "MemberExpression")
++    (yield* qe(u, t, { getVar: !0 })).set(n);
++  else
++    yield* W(u, t, { kind: i, feed: n });
+ }
+ const Hs = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+   __proto__: null,
+@@ -4477,9 +4649,12 @@ function* ra(e, t) {
+ }
+ function* zi(e, t, r = {}) {
+   let i;
++  const ag = getAsyncGenState(t);
+   try {
+     i = yield* ce(e.block, t);
+   } catch (s) {
++    if (ag && s === genRet)
++      throw s;
+     if (e.handler) {
+       const a = new V(t), n = e.handler.param;
+       if (n)
+@@ -4487,12 +4662,18 @@ function* zi(e, t, r = {}) {
+           const u = n.name;
+           a.var(u, s);
+         } else
+-          yield* W(n, t, { feed: s });
++          yield* W(n, a, { kind: "let", feed: s });
+       i = yield* Gi(e.handler, a);
+     } else
+       throw s;
+   } finally {
+-    e.finalizer && (i = yield* ce(e.finalizer, t));
++    if (e.finalizer) {
++      const fin = yield* ce(e.finalizer, t);
++      if (fin === _)
++        return fin.LABEL && fin.LABEL === r.label ? void 0 : fin;
++      if (fin === C || fin === k)
++        return fin;
++    }
+   }
+   if (i === _)
+     return i.LABEL && i.LABEL === r.label ? void 0 : i;
+@@ -5248,7 +5429,7 @@ const Va = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+   UpdateExpression: ga
+ }, Symbol.toStringTag, { value: "Module" }));
+ function ar(e, t, r = {}) {
+-  const { kind: i = "var", hoist: s = !1, onlyBlock: a = !1, feed: n = {} } = r, u = [];
++  const { kind: i, hoist: s = !1, onlyBlock: a = !1, feed: n = {} } = r, u = [];
+   for (let l = 0; l < e.properties.length; l++) {
+     const c = e.properties[l];
+     if (s) {
+@@ -5260,9 +5441,14 @@ function ar(e, t, r = {}) {
+           Pe(c, t, { kind: i, hoist: s, onlyBlock: a });
+     } else if (c.type === "Property") {
+       let f;
+-      c.computed ? f = d(c.key, t) : f = c.key.name, u.push(f);
++      c.computed ? f = d(c.key, t) : f = c.key.type === "Literal" ? c.key.value : c.key.name, u.push(f);
+       const g = c.value;
+-      g.type === "Identifier" ? t[i](g.name, n[f]) : q(g, t, { kind: i, feed: n[f] });
++      if (g.type === "Identifier")
++        i ? t[i](g.name, n[f]) : xe(g, t, { getVar: !0 }).set(n[f]);
++      else if (g.type === "MemberExpression")
++        ze(g, t, { getVar: !0 }).set(n[f]);
++      else
++        q(g, t, { kind: i, feed: n[f] });
+     } else {
+       const f = z({}, n);
+       for (let g = 0; g < u.length; g++) delete f[u[g]];
+@@ -5284,18 +5470,35 @@ function nr(e, t, r = {}) {
+           const f = xe(c, t, { getVar: !0 });
+           f.set(n[l]), u.push(f.get());
+         }
+-      else c.type === "RestElement" ? Pe(c, t, { kind: i, feed: n.slice(l) }) : q(c, t, { kind: i, feed: n[l] });
++      else if (c.type === "MemberExpression") {
++        const f = ze(c, t, { getVar: !0 });
++        f.set(n[l]), u.push(f.get());
++      } else c.type === "RestElement" ? Pe(c, t, { kind: i, feed: n.slice(l) }) : q(c, t, { kind: i, feed: n[l] });
+   }
+   if (u.length)
+     return u;
+ }
+ function Pe(e, t, r = {}) {
+   const { kind: i, hoist: s = !1, onlyBlock: a = !1, feed: n = [] } = r, u = e.argument;
+-  s ? (a || i === "var") && (u.type === "Identifier" ? t[i](u.name, a ? $ : i === "var" ? F : void 0) : q(u, t, { kind: i, hoist: s, onlyBlock: a })) : u.type === "Identifier" ? i ? t[i](u.name, n) : xe(u, t, { getVar: !0 }).set(n) : q(u, t, { kind: i, feed: n });
++  if (s)
++    (a || i === "var") && (u.type === "Identifier" ? t[i](u.name, a ? $ : i === "var" ? F : void 0) : q(u, t, { kind: i, hoist: s, onlyBlock: a }));
++  else if (u.type === "Identifier")
++    i ? t[i](u.name, n) : xe(u, t, { getVar: !0 }).set(n);
++  else if (u.type === "MemberExpression")
++    ze(u, t, { getVar: !0 }).set(n);
++  else
++    q(u, t, { kind: i, feed: n });
+ }
+ function or(e, t, r = {}) {
+-  const { kind: i = "var", hoist: s = !1, onlyBlock: a = !1, feed: n = d(e.right, t) } = r, u = e.left;
+-  s ? (a || i === "var") && (u.type === "Identifier" ? t[i](u.name, a ? $ : i === "var" ? F : void 0) : q(u, t, { kind: i, hoist: s, onlyBlock: a })) : u.type === "Identifier" ? t[i](u.name, n) : q(u, t, { kind: i, feed: n });
++  const { kind: i, hoist: s = !1, onlyBlock: a = !1, feed: n = d(e.right, t) } = r, u = e.left;
++  if (s)
++    (a || i === "var") && (u.type === "Identifier" ? t[i](u.name, a ? $ : i === "var" ? F : void 0) : q(u, t, { kind: i, hoist: s, onlyBlock: a }));
++  else if (u.type === "Identifier")
++    i ? t[i](u.name, n) : xe(u, t, { getVar: !0 }).set(n);
++  else if (u.type === "MemberExpression")
++    ze(u, t, { getVar: !0 }).set(n);
++  else
++    q(u, t, { kind: i, feed: n });
+ }
+ const Na = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+   __proto__: null,
+@@ -5463,12 +5666,18 @@ function fr(e, t, r = {}) {
+           const u = n.name;
+           a.var(u, s);
+         } else
+-          q(n, t, { feed: s });
++          q(n, a, { kind: "let", feed: s });
+       i = hr(e.handler, a);
+     } else
+       throw s;
+   } finally {
+-    e.finalizer && (i = fe(e.finalizer, t));
++    if (e.finalizer) {
++      const fin = fe(e.finalizer, t);
++      if (fin === _)
++        return fin.LABEL && fin.LABEL === r.label ? void 0 : fin;
++      if (fin === C || fin === k)
++        return fin;
++    }
+   }
+   if (i === _)
+     return i.LABEL && i.LABEL === r.label ? void 0 : i;
+@@ -5946,35 +6155,44 @@ function ie(e, t, r = {}) {
+     !e.generator && !e.async
+   )
+     return te(e, t, r);
+-  const { superClass: i, construct: s } = r, a = e.params, n = e.body.type === "BlockStatement" && e.body.body.length > 0 && e.body.body[0].directive === "use strict", u = !!((I = t.find(H)) != null && I.get()), l = n || u, c = function* (...D) {
++  const { superClass: i, construct: s } = r, a = e.params, n = e.body.type === "BlockStatement" && e.body.body.length > 0 && e.body.body[0].directive === "use strict", u = !!((I = t.find(H)) != null && I.get()), l = n || u, makeBody = (ag) => function* (...D) {
+     const v = new V(t, !0);
+-    n && !u && v.const(H, !0), e.type !== "ArrowFunctionExpression" && (v.let("this", this), v.let("arguments", arguments), v.const(ct, new.target), i ? (v.const(ut, i), s && v.let(ye, s)) : s && (yield* s(this)));
+-    for (let A = 0; A < a.length; A++) {
+-      const j = a[A];
+-      j.type === "Identifier" ? v.var(j.name, D[A]) : j.type === "RestElement" ? yield* Ae(j, v, { kind: "var", feed: D.slice(A) }) : yield* W(j, v, { kind: "var", feed: D[A] });
++    try {
++      ag && (ag.started = !0);
++      v.const(inAsyncGen, ag), n && !u && v.const(H, !0), e.type !== "ArrowFunctionExpression" && (v.let("this", this), v.let("arguments", arguments), v.const(ct, new.target), i ? (v.const(ut, i), s && v.let(ye, s)) : s && (yield* s(this)));
++      for (let A = 0; A < a.length; A++) {
++        const j = a[A];
++        j.type === "Identifier" ? v.var(j.name, D[A]) : j.type === "RestElement" ? yield* Ae(j, v, { kind: "var", feed: D.slice(A) }) : yield* W(j, v, { kind: "var", feed: D[A] });
++      }
++      let T;
++      if (e.body.type === "BlockStatement" ? (yield* Mt(e.body, v), T = yield* ce(e.body, v, {
++        invasived: !0,
++        hoisted: !0
++      })) : (T = yield* p(e.body, v), e.type === "ArrowFunctionExpression" && (k.RES = T, T = k)), T === k)
++        return T.RES;
++      if (new.target)
++        return v.find("this").get();
++    } catch (err) {
++      if (ag && err === genRet)
++        return ag.ret;
++      throw err;
++    } finally {
++      ag && (ag.done = !0);
+     }
+-    let T;
+-    if (e.body.type === "BlockStatement" ? (yield* Mt(e.body, v), T = yield* ce(e.body, v, {
+-      invasived: !0,
+-      hoisted: !0
+-    })) : (T = yield* p(e.body, v), e.type === "ArrowFunctionExpression" && (k.RES = T, T = k)), T === k)
+-      return T.RES;
+-    if (new.target)
+-      return v.find("this").get();
+-  };
++  }, c = e.async && e.generator ? null : makeBody(null);
+   let f;
+   e.async && e.generator ? f = function() {
+-    const D = c.apply(this, arguments);
+-    let v = Promise.resolve(), T = !1;
+-    const A = (be) => v = v.then(() => St(D, z({ fullRet: !0 }, be))).catch((kr) => {
+-      if (!T)
+-        return T = !0, Promise.reject(kr);
+-    }), j = {
++    const ag = { ret: void 0, inDelegate: !1, started: !1, done: !1 }, D = makeBody(ag).apply(this, arguments);
++    let v = Promise.resolve();
++    const A = (be) => {
++      const next = v.then(() => St(D, z({ fullRet: !0, ag }, be)));
++      return v = next.then(() => void 0, () => void 0), next;
++    }, j = {
+       next: (be) => A({ res: be }),
+       throw: (be) => A({ err: be }),
+       return: (be) => A({ ret: be })
+     };
+-    return typeof Symbol == "function" && (j[Symbol.iterator] = function() {
++    return typeof Symbol == "function" && (j[Symbol.asyncIterator] = function() {
+       return this;
+     }), j;
+   } : e.async ? f = function() {
+@@ -6073,9 +6291,11 @@ const jt = class jt {
+   }
+   run(t) {
+     const r = typeof t == "string" ? this.parse(t) : t, i = this.scope;
+-    this.options.sourceType === "module" && (this.options.ecmaVersion === "latest" || this.options.ecmaVersion >= 13) ? St(function* () {
+-      yield* Mt(r, i), yield* p(r, i);
+-    }()) : (Ft(r, i), d(r, i));
++    if (this.options.sourceType === "module" && (this.options.ecmaVersion === "latest" || this.options.ecmaVersion >= 13) && hasTopLevelAwait(r))
++      return St(function* () {
++        yield* Mt(r, i), yield* p(r, i);
++      }());
++    Ft(r, i), d(r, i);
+   }
+ };
+ jt.version = Ss.version;

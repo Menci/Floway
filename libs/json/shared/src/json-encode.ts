@@ -1,0 +1,270 @@
+import { isRawNumber } from './json.ts';
+
+const textEncoder = new TextEncoder();
+
+// Strings without quotes, backslashes, ASCII control chars, or UTF-16 surrogates
+// need no JSON escaping and can be framed directly without copying multi-MB values.
+const NEEDS_JSON_ESCAPE_PATTERN = /[\\"\u0000-\u001f\ud800-\udfff]/;
+const LITERAL_FLUSH_CHARS = 16 * 1024;
+const JSON_STRING_SLICE_CHARS = 32 * 1024;
+
+export const sliceEndOutsideSurrogatePair = (
+  text: string,
+  offset: number,
+  maxChars: number,
+): number => {
+  let end = Math.min(text.length, offset + maxChars);
+  if (end < text.length) {
+    const lastCode = text.charCodeAt(end - 1);
+    const nextCode = text.charCodeAt(end);
+    if (lastCode >= 0xd800 && lastCode <= 0xdbff && nextCode >= 0xdc00 && nextCode <= 0xdfff) {
+      end += 1;
+    }
+  }
+  return end;
+};
+
+// Computes the exact UTF-8 byte length of ECMA-262 QuoteJSONString content
+// (excluding surrounding quotes) in one allocation-free pass.
+export const jsonEscapedStringUtf8ByteLength = (text: string): number => {
+  let bytes = 0;
+  const len = text.length;
+  for (let i = 0; i < len; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code < 0x20) {
+      bytes += (code === 0x08 || code === 0x09 || code === 0x0a || code === 0x0c || code === 0x0d) ? 2 : 6;
+    } else if (code === 0x22 || code === 0x5c) {
+      bytes += 2;
+    } else if (code < 0x80) {
+      bytes += 1;
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff) {
+      if (i + 1 < len) {
+        const next = text.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          bytes += 4;
+          i += 1;
+          continue;
+        }
+      }
+      // Lone high surrogates serialize as `\ud8xx` (6 ASCII bytes).
+      bytes += 6;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      // Lone low surrogates serialize as `\udcxx` (6 ASCII bytes).
+      bytes += 6;
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+};
+
+const encodeEscapedSlice = (slice: string): Uint8Array => {
+  const escaped = NEEDS_JSON_ESCAPE_PATTERN.test(slice)
+    ? JSON.stringify(slice).slice(1, -1)
+    : slice;
+  return textEncoder.encode(escaped);
+};
+
+// Streams JSON-escaped UTF-8 bytes of string content (excluding surrounding
+// quotes) in bounded slices while keeping UTF-16 surrogate pairs intact.
+export const emitJsonStringContentBytes = (
+  value: string,
+  onBytes: (bytes: Uint8Array) => void,
+): void => {
+  if (value.length === 0) return;
+  if (value.length <= JSON_STRING_SLICE_CHARS) {
+    const encoded = encodeEscapedSlice(value);
+    if (encoded.byteLength > 0) onBytes(encoded);
+    return;
+  }
+  for (let offset = 0; offset < value.length;) {
+    const end = sliceEndOutsideSurrogatePair(value, offset, JSON_STRING_SLICE_CHARS);
+    const encoded = encodeEscapedSlice(value.slice(offset, end));
+    if (encoded.byteLength > 0) onBytes(encoded);
+    offset = end;
+  }
+};
+
+const replaceJsonValue = (raw: unknown, key: string): unknown => {
+  let value = raw;
+  if (
+    value !== null
+    && value !== undefined
+    && !isRawNumber(value)
+    && typeof (value as { toJSON?: unknown }).toJSON === 'function'
+  ) {
+    value = (value as { toJSON: (propertyKey: string) => unknown }).toJSON(key);
+  }
+  if (typeof value === 'function' || typeof value === 'symbol') {
+    return undefined;
+  }
+  if (typeof value === 'object' && value !== null && !isRawNumber(value)) {
+    const ctor = (value as { constructor?: unknown }).constructor;
+    if (ctor === String || ctor === Number || ctor === Boolean) {
+      return value.valueOf();
+    }
+  }
+  return value;
+};
+
+type TraversalFrame =
+  | {
+    readonly kind: 'array';
+    readonly container: readonly unknown[];
+    index: number;
+  }
+  | {
+    readonly kind: 'object';
+    readonly container: Record<string, unknown>;
+    readonly keys: readonly string[];
+    index: number;
+    first: boolean;
+  };
+
+// Yields bounded UTF-8 JSON byte chunks for any JSON-serializable value,
+// slicing large strings so neither JSON escaping nor UTF-8 encoding ever
+// materializes an unbounded multi-MB string or buffer.
+export function* jsonByteChunks(rootValue: unknown): Generator<Uint8Array> {
+  const activeStack = new Set<object>();
+  const frames: TraversalFrame[] = [];
+  let buffer = '';
+
+  const flush = function* (): Generator<Uint8Array> {
+    if (buffer.length === 0) return;
+    const encoded = textEncoder.encode(buffer);
+    buffer = '';
+    if (encoded.byteLength > 0) yield encoded;
+  };
+
+  const emitString = function* (value: string): Generator<Uint8Array> {
+    buffer += '"';
+    if (value.length >= JSON_STRING_SLICE_CHARS) {
+      yield* flush();
+      for (let offset = 0; offset < value.length;) {
+        const end = sliceEndOutsideSurrogatePair(value, offset, JSON_STRING_SLICE_CHARS);
+        const encoded = encodeEscapedSlice(value.slice(offset, end));
+        if (encoded.byteLength > 0) yield encoded;
+        offset = end;
+      }
+      buffer += '"';
+      return;
+    }
+    if (value.length > 0) {
+      buffer += NEEDS_JSON_ESCAPE_PATTERN.test(value)
+        ? JSON.stringify(value).slice(1, -1)
+        : value;
+    }
+    buffer += '"';
+    if (buffer.length >= LITERAL_FLUSH_CHARS) {
+      yield* flush();
+    }
+  };
+
+  const emitValue = function* (value: unknown): Generator<Uint8Array> {
+    if (isRawNumber(value)) {
+      buffer += (value as { readonly rawJSON: string }).rawJSON;
+      if (buffer.length >= LITERAL_FLUSH_CHARS) yield* flush();
+      return;
+    }
+    switch (typeof value) {
+    case 'string':
+      yield* emitString(value);
+      return;
+    case 'number':
+      buffer += Number.isFinite(value) ? String(value) : 'null';
+      if (buffer.length >= LITERAL_FLUSH_CHARS) yield* flush();
+      return;
+    case 'boolean':
+      buffer += value ? 'true' : 'false';
+      if (buffer.length >= LITERAL_FLUSH_CHARS) yield* flush();
+      return;
+    case 'undefined':
+      buffer += 'null';
+      if (buffer.length >= LITERAL_FLUSH_CHARS) yield* flush();
+      return;
+    case 'object':
+      if (value === null) {
+        buffer += 'null';
+        if (buffer.length >= LITERAL_FLUSH_CHARS) yield* flush();
+        return;
+      }
+      break;
+    default:
+      throw new TypeError(`Do not know how to serialize a ${typeof value === 'bigint' ? 'BigInt' : typeof value}`);
+    }
+
+    if (activeStack.has(value)) {
+      throw new TypeError('Converting circular structure to JSON');
+    }
+    activeStack.add(value);
+    if (Array.isArray(value)) {
+      buffer += '[';
+      frames.push({ kind: 'array', container: value, index: 0 });
+    } else {
+      const record = value as Record<string, unknown>;
+      buffer += '{';
+      frames.push({ kind: 'object', container: record, keys: Object.keys(record), index: 0, first: true });
+    }
+    if (buffer.length >= LITERAL_FLUSH_CHARS) yield* flush();
+  };
+
+  yield* emitValue(replaceJsonValue(rootValue, ''));
+
+  while (frames.length > 0) {
+    const frame = frames[frames.length - 1]!;
+    if (frame.kind === 'array') {
+      if (frame.index >= frame.container.length) {
+        buffer += ']';
+        activeStack.delete(frame.container);
+        frames.pop();
+        if (buffer.length >= LITERAL_FLUSH_CHARS) yield* flush();
+        continue;
+      }
+      const idx = frame.index;
+      frame.index += 1;
+      if (idx > 0) buffer += ',';
+      yield* emitValue(replaceJsonValue(frame.container[idx], String(idx)));
+      continue;
+    }
+
+    if (frame.index >= frame.keys.length) {
+      buffer += '}';
+      activeStack.delete(frame.container);
+      frames.pop();
+      if (buffer.length >= LITERAL_FLUSH_CHARS) yield* flush();
+      continue;
+    }
+    const key = frame.keys[frame.index]!;
+    frame.index += 1;
+    const entry = replaceJsonValue(frame.container[key], key);
+    if (entry === undefined) continue;
+    if (!frame.first) buffer += ',';
+    frame.first = false;
+    yield* emitString(key);
+    buffer += ':';
+    yield* emitValue(entry);
+  }
+
+  yield* flush();
+}
+
+export const encodeJsonBody = (value: unknown): Uint8Array => {
+  const chunks: Uint8Array[] = [];
+  let totalLength = 0;
+  for (const chunk of jsonByteChunks(value)) {
+    if (chunk.byteLength === 0) continue;
+    chunks.push(chunk);
+    totalLength += chunk.byteLength;
+  }
+  if (chunks.length === 0) return new Uint8Array(0);
+  if (chunks.length === 1) return chunks[0]!;
+  const out = new Uint8Array(totalLength);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+};

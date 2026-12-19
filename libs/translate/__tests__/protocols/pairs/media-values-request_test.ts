@@ -1,0 +1,64 @@
+import { expect, test } from 'vitest';
+
+import {
+  routeOpenAIChatCompletionsViaAnthropicMessages,
+  routeOpenAIChatCompletionsViaOpenAIResponses,
+  routeOpenAIResponsesViaOpenAIChatCompletions,
+} from '../../../src/index.ts';
+import { openaiChatCompletionsTargetProtocol } from '../../../src/protocols/openai-chat-completions/as-target.ts';
+import { openaiResponsesTargetProtocol } from '../../../src/protocols/openai-responses/as-target.ts';
+import { createTestSidecarCodec } from '../../round-trip/sidecar-codec.ts';
+
+const options = { sidecarCodec: createTestSidecarCodec(), fallbackMaxOutputTokens: 16 };
+
+test.each([
+  'data:image/png;charset=utf-8;base64,AAAA',
+  'data:image/svg+xml,%3Csvg%2F%3E',
+])('image URL %s remains exact between OpenAI request protocols', async url => {
+  const responses = await routeOpenAIChatCompletionsViaOpenAIResponses({
+    stream: true, messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url } }] }],
+  }, options);
+  if (responses.type !== 'trip') throw new Error(responses.message);
+  expect(responses.target.input).toEqual([{ type: 'message', role: 'user', content: [{ type: 'input_image', image_url: url }] }]);
+
+  const chat = await routeOpenAIResponsesViaOpenAIChatCompletions({
+    stream: true, input: [{ type: 'message', role: 'user', content: [{ type: 'input_image', image_url: url }] }],
+  }, options);
+  if (chat.type !== 'trip') throw new Error(chat.message);
+  expect(chat.target.messages).toEqual([{ role: 'user', content: [{ type: 'image_url', image_url: { url } }] }]);
+});
+
+test.each([
+  ['data:;charset=utf-8,hi', 'text/plain;charset=utf-8', 'aGk='],
+  ['data:text/plain;base64,SGk%3D', 'text/plain', 'SGk='],
+] as const)('Messages decodes target-boundary data URL %s', async (url, mediaType, data) => {
+  const result = await routeOpenAIChatCompletionsViaAnthropicMessages({
+    stream: true, messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url } }] }],
+  }, options);
+  if (result.type !== 'trip') throw new Error(result.message);
+  expect(result.target.messages).toEqual([{
+    role: 'user',
+    content: [{
+      type: 'image', source: { type: 'base64', media_type: mediaType, data }, cache_control: { type: 'ephemeral' },
+    }],
+  }]);
+});
+
+test('OpenAI targets treat uppercase DATA: scheme on data-sourced images as data URLs', () => {
+  const dataUrl = 'DATA:image/png;base64,AAAA';
+  const header = { settings: { stream: true } };
+  const turns = [{
+    kind: 'client' as const,
+    items: [{
+      type: 'message' as const,
+      role: 'user' as const,
+      content: [{ type: 'image' as const, image: { source_kind: 'data' as const, data: dataUrl } }],
+    }],
+  }];
+  expect(openaiResponsesTargetProtocol.write(header, turns, options).payload.input).toEqual([
+    { type: 'message', role: 'user', content: [{ type: 'input_image', image_url: dataUrl }] },
+  ]);
+  expect(openaiChatCompletionsTargetProtocol.write(header, turns, options).payload.messages).toEqual([
+    { role: 'user', content: [{ type: 'image_url', image_url: { url: dataUrl } }] },
+  ]);
+});

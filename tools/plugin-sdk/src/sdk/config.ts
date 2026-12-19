@@ -1,0 +1,51 @@
+import { z } from 'zod';
+
+import {
+  pluginMetadataFields,
+  type PluginContributions,
+} from '@floway-dev/gateway-plugins-shared';
+
+export interface FlowayPluginServerConfig {
+  readonly entry: string;
+}
+
+export interface FlowayPluginWebConfig {
+  readonly entry: string;
+  readonly locales?: Readonly<Record<string, string>>;
+}
+
+export interface FlowayPluginConfig {
+  readonly id: string;
+  readonly name: string;
+  readonly version: string;
+  /** Keep very short (half a line to one line); rendered inline on the plugin card. */
+  readonly description?: string;
+  readonly author?: string;
+  readonly homepage?: string;
+  readonly contributions: PluginContributions;
+  readonly server?: FlowayPluginServerConfig;
+  readonly web?: FlowayPluginWebConfig;
+}
+
+const flowayPluginServerConfigSchema = z.object({
+  entry: z.string().min(1),
+}).strict();
+
+const flowayPluginWebConfigSchema = z.object({
+  entry: z.string().min(1),
+  locales: z.record(z.string().min(1), z.string().min(1)).exactOptional(),
+}).strict();
+
+const flowayPluginConfigSchema = z.object({
+  ...pluginMetadataFields,
+  server: flowayPluginServerConfigSchema.exactOptional(),
+  web: flowayPluginWebConfigSchema.exactOptional(),
+}).strict().refine(
+  config => config.server !== undefined || config.web !== undefined,
+  { message: 'Plugin config must declare at least one of server or web entry' },
+);
+
+export const defineFlowayPlugin = <const T extends FlowayPluginConfig>(config: T): T => config;
+
+export const parseFlowayPluginConfig = (raw: unknown): FlowayPluginConfig =>
+  flowayPluginConfigSchema.parse(raw);

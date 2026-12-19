@@ -1,0 +1,42 @@
+{
+  "name": "@floway-dev/platform-node",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "engines": {
+    "node": ">=26.13"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "start": "pnpm --filter @floway-dev/web run build && pnpm --filter @floway-dev/plugin-sdk run pack-sdk && pnpm run start:built",
+    "start:built": "tsx entry.ts"
+  },
+  "dependencies": {
+    "@floway-dev/gateway": "workspace:*",
+    "@floway-dev/gateway-contracts": "workspace:*",
+    "@floway-dev/gateway-dump": "workspace:*",
+    "@floway-dev/gateway-plugins": "workspace:*",
+    "@floway-dev/gateway-plugins-shared": "workspace:*",
+    "@floway-dev/gateway-repo": "workspace:*",
+    "@floway-dev/gateway-runtime": "workspace:*",
+    "@floway-dev/gateway-scheduled": "workspace:*",
+    "@floway-dev/http": "workspace:*",
+    "@floway-dev/platform": "workspace:*",
+    "@hono/node-server": "^2.1.12",
+    "hono": "^5.0.3",
+    "sharp": "^0.35.6",
+    "tsx": "^4.23.16",
+    "undici": "^8.14.1",
+    "ws": "^8.23.2"
+  },
+  "devDependencies": {
+    "@floway-dev/plugin-sdk": "workspace:*",
+    "@floway-dev/test-utils": "workspace:*",
+    "@floway-dev/upstream": "workspace:*",
+    "@peculiar/x509": "^3.1.0",
+    "@types/node": "^26",
+    "@types/ws": "^8.18.2",
+    "reflect-metadata": "^0.2.2",
+    "jsonc-parser": "^3.3.1"
+  }
+}

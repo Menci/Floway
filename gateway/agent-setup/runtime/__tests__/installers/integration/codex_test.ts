@@ -1,0 +1,166 @@
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+
+import { expect, test } from 'vitest';
+
+import { SENTINEL_KEY, codexAuthPath, codexBackupFiles, codexConfig, codexConfigPath, codexEditMap, codexHomeFor, codexInitializeClientName, codexTokenPath, hostPwsh, installerMarker, makeWorkspace, modelServer, placeFakeCodex, readCodexToken, resolveTool, runPowerShellInstaller, runShellInstaller, stagedFiles } from './harness';
+import type { Workspace } from './harness';
+
+// Every fixed leaf the installer must batch-write, independent of model/effort.
+const assertCodexBaseEdits = (ws: Workspace, baseUrl: string): void => {
+  expect(codexInitializeClientName(ws), 'app-server initialize uses neutral Codex clientInfo name').toBe('codex_cli_rs');
+  const edits = codexEditMap(ws);
+  const codexBase = `${baseUrl.replace(/\/$/, '')}/azure-api.codex`;
+  expect(edits.get('model_provider'), 'model_provider set to floway').toBe('floway');
+  expect(edits.get('suppress_unstable_features_warning'), 'under-development feature warning suppressed').toBe(true);
+  expect(edits.get('model_providers.floway.name'), 'provider name is Floway').toBe('Floway');
+  expect(edits.get('model_providers.floway.base_url'), 'provider base_url targets the Codex data-plane path').toBe(codexBase);
+  expect(edits.get('model_providers.floway.model_catalog_url'), 'provider model_catalog_url targets the Codex catalog endpoint explicitly').toBe(`${codexBase}/models`);
+  const auth = edits.get('model_providers.floway.auth') as { command?: unknown; args?: unknown };
+  expect(auth.command, 'provider auth uses the host shell on Unix').toBe('sh');
+  expect(JSON.stringify(auth.args), 'provider auth reads the token under the active CODEX_HOME').toBe(JSON.stringify(['-c', 'cat "${CODEX_HOME:-$HOME/.codex}/floway-token"']));
+  expect(edits.get('model_providers.floway.wire_api'), 'provider wire_api is responses').toBe('responses');
+  expect(edits.get('model_providers.floway.supports_websockets'), 'provider advertises websocket support').toBe(true);
+  expect(JSON.stringify(edits.get('model_providers.floway.http_headers')), 'provider carries the actor-authorization marker').toBe(JSON.stringify({ 'x-openai-actor-authorization': '1' }));
+  expect(edits.get('features.apps'), 'features.apps disabled').toBe(false);
+  expect(edits.get('features.standalone_web_search'), 'client-owned web search enabled').toBe(true);
+  expect(edits.has('model')).toBeTruthy();
+  expect(edits.has('model_reasoning_effort')).toBeTruthy();
+  expect(edits.size, 'the batch contains only the provider, feature-warning, feature, model, and effort leaves managed by Floway').toBe(13);
+};
+
+const assertStagedToken = (ws: Workspace, codexHome?: string): void => {
+  expect(readCodexToken(ws, codexHome), 'provider token carries the setup API key byte-for-byte').toBe(SENTINEL_KEY);
+};
+
+const realCodex = process.env.CODEX_TEST_BIN ?? resolveTool('codex');
+
+test('existing CLI configures via the app-server and stages the provider token', { timeout: 180_000 }, async () => {
+  const ws = makeWorkspace();
+  placeFakeCodex(ws.binDir);
+  const run = await runShellInstaller({ workspace: ws, configuration: codexConfig(), baseUrl: modelServer.url });
+  expect(run.code, `codex setup should succeed:\n${run.combined}`).toBe(0);
+  expect(!existsSync(installerMarker(ws))).toBeTruthy();
+  assertCodexBaseEdits(ws, modelServer.url);
+  assertStagedToken(ws);
+});
+
+test('okOverridden counts as success and reports non-secret override metadata only', { timeout: 180_000 }, async () => {
+  const ws = makeWorkspace();
+  placeFakeCodex(ws.binDir);
+  const run = await runShellInstaller({ workspace: ws, configuration: codexConfig(), baseUrl: modelServer.url, fakeCodexAppServerMode: 'okOverridden' });
+  expect(run.code, `okOverridden must be treated as configured:\n${run.combined}`).toBe(0);
+  expect(run.combined, 'the override message is surfaced').toContain('Overridden by session flags');
+  expect(run.combined, 'the overridden effective value is not echoed').not.toContain('shadow-model');
+  expect(existsSync(codexTokenPath(ws))).toBeTruthy();
+});
+
+test('configuration failure restores prior config and provider token without touching auth.json', { timeout: 180_000 }, async () => {
+  const ws = makeWorkspace();
+  placeFakeCodex(ws.binDir);
+  const home = codexHomeFor(ws);
+  mkdirSync(home, { recursive: true });
+  const priorConfig = 'model_provider = "old"\nkeep_me = "yes"\n';
+  const priorToken = 'old-provider-token';
+  const priorAuth = '{"tokens":{"access_token":"official-account-token"}}';
+  writeFileSync(codexConfigPath(ws), priorConfig);
+  writeFileSync(codexTokenPath(ws), priorToken);
+  writeFileSync(codexAuthPath(ws), priorAuth);
+  const run = await runShellInstaller({ workspace: ws, configuration: codexConfig(), baseUrl: modelServer.url, fakeCodexAppServerMode: 'error' });
+  expect(run.code !== 0).toBeTruthy();
+  expect(readFileSync(codexConfigPath(ws), 'utf8'), 'config.toml restored to the original').toBe(priorConfig);
+  expect(readCodexToken(ws), 'provider token restored to the original').toBe(priorToken);
+  expect(readFileSync(codexAuthPath(ws), 'utf8'), 'auth.json remains byte-for-byte unchanged').toBe(priorAuth);
+  expect(stagedFiles(home).length, 'no staged file is left behind').toBe(0);
+});
+
+test('a restore failure during rollback preserves the provider-token backup and warns instead of silently claiming success', { timeout: 180_000 }, async () => {
+  const ws = makeWorkspace();
+  placeFakeCodex(ws.binDir);
+  const home = codexHomeFor(ws);
+  mkdirSync(home, { recursive: true });
+  writeFileSync(codexTokenPath(ws), 'old-provider-token');
+
+  // Configuration fails (rollback is attempted) and the restore-from-backup mv
+  // itself fails. The original provider token must not be reported as restored.
+  const run = await runShellInstaller({
+    workspace: ws, configuration: codexConfig(), baseUrl: modelServer.url,
+    fakeCodexAppServerMode: 'error', fakeRestoreFailure: true,
+  });
+  expect(run.code !== 0).toBeTruthy();
+  expect(run.combined, 'the warning names the provider-token path').toContain(codexTokenPath(ws));
+  const backups = codexBackupFiles(home, 'floway-token');
+  expect(backups.length, 'the provider-token backup is preserved for manual recovery').toBe(1);
+  expect(readCodexToken(ws), 'the managed token remains in place because restore failed').toBe(SENTINEL_KEY);
+});
+
+// --- Codex PowerShell parse + execution -------------------------------------
+
+test('PowerShell: existing CLI configures via the app-server and stages the provider token', { timeout: 180_000 }, async ({ skip }) => {
+  if (!hostPwsh) return skip(true, 'no PowerShell interpreter on this host');
+  const ws = makeWorkspace();
+  placeFakeCodex(ws.binDir);
+  const run = await runPowerShellInstaller({ workspace: ws, configuration: codexConfig({ model: 'gpt-5-codex', reasoningEffort: 'high' }), baseUrl: modelServer.url });
+  expect(run.code, `codex setup should succeed:\n${run.combined}`).toBe(0);
+  expect(!existsSync(installerMarker(ws))).toBeTruthy();
+  assertCodexBaseEdits(ws, modelServer.url);
+  const edits = codexEditMap(ws);
+  expect(edits.get('model'), 'model written verbatim').toBe('gpt-5-codex');
+  expect(edits.get('model_reasoning_effort'), 'effort written verbatim').toBe('high');
+  assertStagedToken(ws);
+});
+
+test('PowerShell: provider token is UTF-8 without a BOM under a non-default culture', { timeout: 180_000 }, async ({ skip }) => {
+  if (!hostPwsh) return skip(true, 'no PowerShell interpreter on this host');
+  const ws = makeWorkspace();
+  placeFakeCodex(ws.binDir);
+  const run = await runPowerShellInstaller({
+    workspace: ws, configuration: codexConfig(), baseUrl: modelServer.url,
+    powerShellTimeSeparator: '.',
+  });
+  expect(run.code, `culture-independent provider-token staging should succeed:\n${run.combined}`).toBe(0);
+  const token = readFileSync(codexTokenPath(ws));
+  expect(token.toString('utf8'), 'provider token decodes to the exact API key').toBe(SENTINEL_KEY);
+  expect(!(token[0] === 0xef && token[1] === 0xbb && token[2] === 0xbf)).toBeTruthy();
+});
+
+// --- Codex real-binary smoke test -------------------------------------------
+
+for (const [label, runner] of [['Bash', runShellInstaller], ['PowerShell', runPowerShellInstaller]] as const) {
+  test(`${label}: real Codex app-server writes config.toml`, { timeout: 180_000 }, async ({ skip }) => {
+    if (!realCodex) return skip(true, 'real Codex is not installed on this host');
+    if (label === 'PowerShell' && !hostPwsh) return skip(true, 'no PowerShell interpreter on this host');
+    const codexBinary = resolve(realCodex);
+    const version = spawnSync(codexBinary, ['--version'], { encoding: 'utf8', timeout: 10_000 });
+    if (version.error) throw version.error;
+    expect(version.status, `real Codex --version should succeed:\n${version.stderr}`).toBe(0);
+    expect(version.stdout.trim().length > 0).toBeTruthy();
+    console.log(`  Codex compatibility (${label}): ${version.stdout.trim()}`);
+    const ws = makeWorkspace();
+    symlinkSync(codexBinary, join(ws.binDir, 'codex'));
+    const codexHome = join(ws.root, 'real-codex-home');
+    const run = await runner({
+      workspace: ws, baseUrl: modelServer.url,
+      configuration: codexConfig({ model: 'gpt-5-codex', reasoningEffort: 'high' }),
+      codexHome, withCodexInstallHook: false,
+    });
+    expect(run.code, `real codex app-server configuration should succeed:\n${run.combined}`).toBe(0);
+    const configText = readFileSync(codexConfigPath(ws, codexHome), 'utf8');
+    const codexBase = `${modelServer.url.replace(/\/$/, '')}/azure-api.codex`;
+    expect(configText, 'real config.toml carries the provider selection').toContain('model_provider = "floway"');
+    expect(configText, 'real config.toml carries the wire_api').toContain('wire_api = "responses"');
+    expect(configText, 'real config.toml carries websocket support').toContain('supports_websockets = true');
+    expect(configText, 'real config.toml carries the actor-authorization marker').toContain('x-openai-actor-authorization');
+    expect(configText, 'real config.toml enables client-owned web search').toContain('standalone_web_search = true');
+    expect(configText, 'real config.toml suppresses the paired under-development warning').toContain('suppress_unstable_features_warning = true');
+    expect(configText, 'real config.toml carries the provider base_url').toContain(`base_url = "${codexBase}"`);
+    expect(configText, 'real config.toml carries the explicit model_catalog_url').toContain(`model_catalog_url = "${codexBase}/models"`);
+    expect(configText, 'real config.toml carries the selected model').toContain('model = "gpt-5-codex"');
+    expect(configText, 'real config.toml carries the selected effort').toContain('model_reasoning_effort = "high"');
+    expect(configText, 'real config.toml carries command auth on Unix').toContain('command = "sh"');
+    expect(configText, 'the provider token is kept outside config.toml').not.toContain(SENTINEL_KEY);
+    expect(run.combined, 'the provider token is never logged').not.toContain(SENTINEL_KEY);
+    assertStagedToken(ws, codexHome);
+  });
+}

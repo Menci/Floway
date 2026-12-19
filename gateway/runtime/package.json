@@ -1,0 +1,37 @@
+{
+  "name": "@floway-dev/gateway-runtime",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "import": "./src/index.ts",
+      "types": "./src/index.ts"
+    },
+    "./testing": {
+      "import": "./__tests__/testing.ts",
+      "types": "./__tests__/testing.ts"
+    },
+    "./testing/setup": {
+      "import": "./__tests__/vitest.setup.ts",
+      "types": "./__tests__/vitest.setup.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@floway-dev/gateway-contracts": "workspace:*",
+    "@floway-dev/gateway-dump": "workspace:*",
+    "@floway-dev/gateway-repo": "workspace:*",
+    "@floway-dev/platform": "workspace:*",
+    "@hono/zod-validator": "^0.9.1",
+    "hono": "^5.0.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@floway-dev/http": "workspace:*",
+    "@floway-dev/test-utils": "workspace:*",
+    "@floway-dev/upstream": "workspace:*"
+  }
+}
