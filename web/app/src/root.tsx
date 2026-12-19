@@ -19,8 +19,18 @@ import { defaultLanguage, htmlLanguageFor } from '@floway-dev/web-i18n';
 import { AppLoadingScreen } from '@floway-dev/web-ui';
 import { UiTextEditorHost } from '@floway-dev/web-ui-text-editor';
 import { FluentProvider, EMPTY_THEME } from '@floway-dev/web-winui';
+// All application stylesheets aggregate into the single root sheet ahead of
+// runtime Griffel buckets so React Router `<Links />` never unmounts a route's
+// CSS while `usePageFrames` holds its leaving frame on screen, and cascade
+// order stays independent of navigation history. Heavy on-demand features
+// (`monaco`, `overlayscrollbars`, `ui-text-editor`) stay behind dynamic
+// `import()`, where Vite keeps their stylesheets mounted permanently.
 import './global.css';
 import 'virtual:floway-winui.css';
+import '@floway-dev/web-ui/calendar-range.css';
+import './components/groups/group-avatar.css';
+import './components/access-control/scope-expression.css';
+import './components/monitoring/time-range.css';
 
 const RootErrorView = lazy(() => import('./components/root-error-view'));
 
@@ -67,9 +77,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <meta name="theme-color" content="#111111" media="(prefers-color-scheme: dark)" />
         <title>Floway</title>
         {/* Inlined before `<Links />` because it has to be true before the cached
-            stylesheet arrives, and the unified stylesheet emitted by `<Links />`
-            (global.css + virtual:floway-winui.css) must follow it in document
-            order. See ./critical.css.ts. */}
+            stylesheet arrives, and the unified root stylesheet emitted by
+            `<Links />` must follow it in document order. See ./critical.css.ts. */}
         <style>{criticalCss}</style>
         <Links />
       </head>

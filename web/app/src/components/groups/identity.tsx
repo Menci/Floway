@@ -2,7 +2,6 @@ import { Link } from 'react-router';
 
 import type { ControlPlaneGroup } from '../../api/types';
 import { avatarColorForHue, IdentityAvatar, TruncationTooltip } from '@floway-dev/web-ui';
-import './group-avatar.css';
 
 export function GroupAvatar({ group }: { group: Pick<ControlPlaneGroup, 'name' | 'hue'> }) {
   return <IdentityAvatar aria-hidden className="floway-group-avatar" color={avatarColorForHue(group.hue)} name={group.name} shape="square" size={24} />;
