@@ -52,9 +52,9 @@ export function UpstreamMetricsPanel({ data, record, busy, currentUserId, onQuer
       <MonitoringFilterFields disabled={busy} dimensions={dimensions} filters={query.filters} groupBy={query.groupBy}
         onFilterChange={(key, values) => onQueryChange({ ...query, ...changeMonitoringFilter(query, key, values, identityContext) })}
         selectedLabel={count => t('monitoring.usage.filters.selected', { count })} />
-      <MonitoringTimeRange addressOf={null} ariaLabel={t('monitoring.usage.range.label')} inert={busy} loadedAt={loadedAt}
+      <div className="ml-auto flex-none max-w-full" inert={busy}><MonitoringTimeRange addressOf={null} ariaLabel={t('monitoring.usage.range.label')} loadedAt={loadedAt}
         onChange={range => onQueryChange({ ...query, range })} onEditingChange={onRangeEditingChange} range={query.range}
-        resetUpstreamId={record.id} resetSupported={registration?.resolveMetricDisplays !== undefined} />
+        resetUpstreamId={registration?.resolveMetricDisplays ? record.id : null} /></div>
     </div>
     <TokenUsageCharts usage={data.usage} dimensions={dimensions} upstreams={upstreams} groupBy={query.groupBy} range={query.range} loadedAt={loadedAt}
       metric={metric} onMetricChange={setMetric} hidden={hidden} onHiddenChange={setHidden} title={t('monitoring.upstreams.tabs.usage')} />

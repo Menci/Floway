@@ -7,6 +7,7 @@ import { dashboardChartBuckets, sameDashboardRange } from '../components/monitor
 import { MonitoringFilterFields, MonitoringGroupByField, type MonitoringDimension } from '../components/monitoring/dimension-controls';
 import { MonitoringDisplayOptionsMenu } from '../components/monitoring/display-options-menu';
 import { changeMonitoringFilter, changeMonitoringGroupBy, scopeMonitoringIdentity } from '../components/monitoring/filter-state';
+import { useResetUpstreamId } from '../components/monitoring/reset-cycle-picker';
 import { resolveResetRange } from '../components/monitoring/reset-cycles';
 import { MonitoringTimeRange } from '../components/monitoring/time-range';
 import { useMonitoringPolling } from '../components/monitoring/use-poll';
@@ -253,6 +254,7 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
     onQueryCommit,
   );
 
+  const resetUpstreamId = useResetUpstreamId(singleUpstream(loadedQuery.filters), loadedQuery.range);
   const [editingRange, setEditingRange] = useState(false);
   const refreshingRef = useRef(refreshing);
   useEffect(() => {
@@ -448,15 +450,17 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
               groupByLabel={t('monitoring.performance.groupBy.label')}
               onGroupByChange={changeGroupBy}
             />
-            <MonitoringTimeRange
-              addressOf={range => addressOf({ range })}
-              ariaLabel={t('monitoring.performance.range.label')}
-              loadedAt={loadedAt}
-              onChange={changeRange}
-              onEditingChange={setEditingRange}
-              range={loadedQuery.range}
-              resetUpstreamId={singleUpstream(loadedQuery.filters)}
-            />
+            <div className="ml-auto flex-none max-w-full">
+              <MonitoringTimeRange
+                addressOf={range => addressOf({ range })}
+                ariaLabel={t('monitoring.performance.range.label')}
+                loadedAt={loadedAt}
+                onChange={changeRange}
+                onEditingChange={setEditingRange}
+                range={loadedQuery.range}
+                resetUpstreamId={resetUpstreamId}
+              />
+            </div>
           </div>
           <div className="flex items-end gap-3 min-w-0 flex-wrap">
             <MonitoringFilterFields

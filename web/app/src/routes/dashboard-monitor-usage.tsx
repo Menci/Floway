@@ -6,6 +6,7 @@ import { dashboardChartBuckets, isResetRange, sameDashboardRange } from '../comp
 import { MonitoringFilterFields } from '../components/monitoring/dimension-controls';
 import { MonitoringDisplayOptionsMenu } from '../components/monitoring/display-options-menu';
 import { changeMonitoringFilter, changeMonitoringGroupBy, scopeMonitoringIdentity } from '../components/monitoring/filter-state';
+import { useResetUpstreamId } from '../components/monitoring/reset-cycle-picker';
 import { MonitoringTimeRange } from '../components/monitoring/time-range';
 import { useMonitoringPolling } from '../components/monitoring/use-poll';
 import { SEARCH_BACKEND_LABEL_KEYS } from '../components/search/backend';
@@ -107,6 +108,7 @@ export default function DashboardMonitorUsage({ loaderData }: Route.ComponentPro
     setQuery,
     onQueryCommit,
   );
+  const resetUpstreamId = useResetUpstreamId(singleUsageUpstream(loadedQuery.filters), loadedQuery.range);
   const [editingRange, setEditingRange] = useState(false);
   const refreshingRef = useRef(refreshing);
   useEffect(() => {
@@ -176,15 +178,17 @@ export default function DashboardMonitorUsage({ loaderData }: Route.ComponentPro
     <Panel className={`${PANEL_STACK_CLASS} min-w-0`}>
       <div className="flex items-end gap-3 min-w-0 flex-wrap">
         {availableDimensions && <UsageGrouping disabled={refreshing} dimensions={availableDimensions} groupBy={loadedQuery.groupBy} onChange={changeGroupBy} />}
-        <MonitoringTimeRange
-          addressOf={range => addressOf({ range })}
-          ariaLabel={t('monitoring.usage.range.label')}
-          loadedAt={loadedAt}
-          onChange={changeRange}
-          onEditingChange={setEditingRange}
-          range={loadedQuery.range}
-          resetUpstreamId={singleUsageUpstream(loadedQuery.filters)}
-        />
+        <div className="ml-auto flex-none max-w-full">
+          <MonitoringTimeRange
+            addressOf={range => addressOf({ range })}
+            ariaLabel={t('monitoring.usage.range.label')}
+            loadedAt={loadedAt}
+            onChange={changeRange}
+            onEditingChange={setEditingRange}
+            range={loadedQuery.range}
+            resetUpstreamId={resetUpstreamId}
+          />
+        </div>
       </div>
       {availableDimensions && <div className="flex items-end gap-3 min-w-0 flex-wrap">
         <MonitoringFilterFields

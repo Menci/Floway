@@ -43,13 +43,7 @@ const AUTO_BUCKET_TARGET = 48;
 const AUTO_GRANULARITIES: DashboardGranularity[] = [...Object.keys(metricsHourBucketSizes) as Array<keyof typeof metricsHourBucketSizes>, 'day'];
 
 export const dashboardInterval = (range: DashboardRange, nowMs: number): { start: number; end: number } => {
-  const end = metricsBucketStart(nowMs, 0, 1) + METRICS_HOUR_MS;
-  if (isResetRange(range)) {
-    // A reset owns its entire hour. Two resets within that hour share a bucket.
-    const start = metricsBucketStart(range.start, 0, 1);
-    const until = range.end === null ? end : metricsBucketStart(range.end, 0, 1);
-    return { start, end: Math.max(start + METRICS_HOUR_MS, until) };
-  }
+  if (isResetRange(range)) return { start: range.start, end: range.end ?? nowMs };
   if (typeof range !== 'string') {
     validateCalendarRange(range);
     return {
@@ -57,6 +51,7 @@ export const dashboardInterval = (range: DashboardRange, nowMs: number): { start
       end: Math.ceil(parseCalendarDate(nextCalendarDate(range.end)).getTime() / METRICS_HOUR_MS) * METRICS_HOUR_MS,
     };
   }
+  const end = Math.floor(nowMs / METRICS_HOUR_MS) * METRICS_HOUR_MS + METRICS_HOUR_MS;
   if (range === 'today') return { start: end - 24 * METRICS_HOUR_MS, end };
   const start = range === '7d' ? local4hStart(new Date(nowMs)) : new Date(nowMs);
   if (range === '7d') start.setHours(start.getHours() - 41 * 4);
@@ -65,6 +60,13 @@ export const dashboardInterval = (range: DashboardRange, nowMs: number): { start
     start.setHours(0, 0, 0, 0);
   }
   return { start: Math.ceil(start.getTime() / METRICS_HOUR_MS) * METRICS_HOUR_MS, end };
+};
+
+// A reset owns its entire hour. Two resets within that hour share a bucket.
+export const resetCycleHours = (range: DashboardResetRange, nowMs: number) => {
+  const start = metricsBucketStart(range.start, 0, 1);
+  const end = metricsBucketStart(range.end ?? nowMs, 0, 1) + (range.end === null ? METRICS_HOUR_MS : 0);
+  return { start, end: Math.max(start + METRICS_HOUR_MS, end) };
 };
 
 export const dashboardRangeIsCurrent = (range: DashboardRange, nowMs: number): boolean => {
@@ -85,7 +87,7 @@ const presetGranularity = (range: DashboardPreset): DashboardGranularity =>
   range === 'today' ? 'hour' : range === '7d' ? '4h' : 'day';
 
 export const dashboardFixedRangeQuery = (range: DashboardRange, nowMs: number) => {
-  const { start, end } = dashboardInterval(range, nowMs);
+  const { start, end } = isResetRange(range) ? resetCycleHours(range, nowMs) : dashboardInterval(range, nowMs);
   const hours = (end - start) / METRICS_HOUR_MS;
   const bucket: DashboardGranularity = typeof range === 'string'
     ? presetGranularity(range)

@@ -24,11 +24,12 @@ const useMetricSeries = (upstreamId: string | null, before?: number) => {
   return series?.id === upstreamId && series.before === before ? series.result : undefined;
 };
 
-export const useResetSupport = (upstreamId: string | null) => {
-  const series = useMetricSeries(upstreamId);
+export const useResetUpstreamId = (upstreamId: string | null, range: DashboardRange) => {
+  const applied = isResetRange(range) && range.upstreamId === upstreamId;
+  const series = useMetricSeries(applied ? null : upstreamId);
   const registration = useUpstreamWebRegistration(series?.data?.kind ?? null);
   // A failed capability request can be retried by opening the picker.
-  return !!series?.error || registration?.resolveMetricDisplays !== undefined;
+  return applied || series?.error || registration?.resolveMetricDisplays ? upstreamId : null;
 };
 
 interface PickerProps {

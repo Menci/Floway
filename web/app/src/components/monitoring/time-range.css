@@ -4,8 +4,6 @@
   display: grid;
   justify-items: end;
   grid-template: 24px auto / minmax(0, 1fr);
-  margin-inline-start: auto;
-  flex: none;
   width: max-content;
   max-width: 100%;
   min-width: 0;

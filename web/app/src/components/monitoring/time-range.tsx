@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
 import { useTranslation } from '../../i18n/translation';
-import { dashboardInterval, isResetRange, sameDashboardRange, type DashboardPreset, type DashboardRange } from './dashboard-time';
-import { ResetCyclePicker, useResetSupport } from './reset-cycle-picker';
+import { isResetRange, resetCycleHours, sameDashboardRange, type DashboardPreset, type DashboardRange } from './dashboard-time';
+import { ResetCyclePicker } from './reset-cycle-picker';
 import { calendarDate, parseCalendarDate, numericDate, numericDateTime } from '@floway-dev/web-lib';
-import { ChoiceGroup, LISTBOX_POSITIONING } from '@floway-dev/web-ui';
+import { ChoiceGroup } from '@floway-dev/web-ui';
 import { CalendarRange, type CalendarRangeSelection } from '@floway-dev/web-ui/calendar-range';
 import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
 import { Popover, PopoverSurface, Tooltip } from '@floway-dev/web-winui';
@@ -13,28 +13,21 @@ type Picker =
   | { kind: 'custom'; date: string; draft: CalendarRangeSelection }
   | { kind: 'reset-cycle'; upstreamId: string; loadedAt: number; range: DashboardRange };
 
-export function MonitoringTimeRange({
-  addressOf, ariaLabel, inert, loadedAt, onChange, onEditingChange, range, resetUpstreamId = null, resetSupported,
-}: {
+export function MonitoringTimeRange({ addressOf, ariaLabel, loadedAt, onChange, onEditingChange, range, resetUpstreamId = null }: {
   addressOf: ((range: DashboardRange) => string) | null;
   ariaLabel: string;
-  inert?: boolean;
   loadedAt: number;
   onChange: (range: DashboardRange) => void;
   onEditingChange: (editing: boolean) => void;
   range: DashboardRange;
   resetUpstreamId?: string | null;
-  resetSupported?: boolean;
 }) {
   const { t } = useTranslation();
   const popupId = useId();
   const cycle = isResetRange(range) && range.upstreamId === resetUpstreamId ? range : null;
-  const known = cycle ? true : resetSupported;
-  const detected = useResetSupport(known === undefined ? resetUpstreamId : null);
-  const supported = resetUpstreamId !== null && (known ?? detected);
   const calendar = typeof range === 'string' || isResetRange(range) ? null : range;
   const [picker, setPicker] = useState<Picker | null>(null);
-  if (picker?.kind === 'reset-cycle' && (picker.upstreamId !== resetUpstreamId || !supported)) setPicker(null);
+  if (picker?.kind === 'reset-cycle' && picker.upstreamId !== resetUpstreamId) setPicker(null);
   const editing = picker !== null;
   const pickingCycle = picker?.kind === 'reset-cycle';
   const [cycleAnchor, setCycleAnchor] = useState<HTMLElement | null>(null);
@@ -92,9 +85,9 @@ export function MonitoringTimeRange({
     };
   }, [close, editing, owns, pickingCycle]);
   const selected = typeof range === 'string' ? range : cycle ? 'reset-cycle' : 'custom';
-  const interval = cycle && dashboardInterval(cycle, loadedAt);
+  const interval = cycle && resetCycleHours(cycle, loadedAt);
   const formatEndpoint = (date: string) => numericDate(parseCalendarDate(date), true);
-  return <div className="floway-monitoring-range" inert={inert} ref={groupRef}>
+  return <div className="floway-monitoring-range" ref={groupRef}>
     <div className="floway-monitoring-range-caption">
       {cycle && interval && <Tooltip relationship="description" content={t('monitoring.controls.cycle.hours', {
         start: numericDateTime(new Date(interval.start)), end: numericDateTime(new Date(interval.end)),
@@ -111,7 +104,7 @@ export function MonitoringTimeRange({
       { value: 'today', label: t('monitoring.controls.range.oneDay'), ...(addressOf === null ? { button: true } : { to: addressOf('today') }) },
       { value: '7d', label: t('monitoring.controls.range.sevenDays'), ...(addressOf === null ? { button: true } : { to: addressOf('7d') }) },
       { value: '30d', label: t('monitoring.controls.range.thirtyDays'), ...(addressOf === null ? { button: true } : { to: addressOf('30d') }) },
-      ...(!supported ? [] : [{
+      ...(resetUpstreamId === null ? [] : [{
         value: 'reset-cycle', label: t('monitoring.controls.cycle.label'), button: true, elementRef: setCycleAnchor,
         ariaExpanded: pickingCycle, ariaControls: popupId,
       }]),
@@ -125,8 +118,10 @@ export function MonitoringTimeRange({
       if (event.type === 'keydown' && 'key' in event && event.key === 'Escape') close();
       else if (!owns(event.target)) close();
     }} positioning={{
-      ...(pickingCycle ? LISTBOX_POSITIONING : { position: 'below', fallbackPositions: ['above'] }),
-      ...(target === null ? {} : { target }), align: 'end',
+      ...(target === null ? {} : { target }), position: 'below', align: 'end', fallbackPositions: ['above'],
+      // Keep the same viewport clearance as other flyouts without taking their alignment or offset.
+      // https://github.com/Menci/Floway/blob/70d4cbbe37c340c1b8233ce3a0289f2824701fac/web/ui/src/searchable-menu-flyout.tsx#L31-L37
+      ...(pickingCycle && { autoSize: 'height', overflowBoundaryPadding: 8 }),
     }}>
       <PopoverSurface aria-label={t(pickingCycle ? 'monitoring.controls.cycle.choose' : 'monitoring.controls.range.choose')}
         className={pickingCycle ? 'floway-reset-cycle-surface !p-0' : 'floway-date-range-surface'} id={popupId} ref={surfaceRef}>
