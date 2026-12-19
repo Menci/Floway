@@ -1291,6 +1291,20 @@ const en = {
           custom: 'Custom',
           choose: 'Choose date range',
         },
+        cycle: {
+          label: 'By Reset Cycle',
+          choose: 'Choose reset cycle',
+          window: 'Quota window',
+          older: 'Older cycle',
+          newer: 'Newer cycle',
+          current: 'Current cycle',
+          previous: 'Previous cycle',
+          history: 'Historical cycle',
+          ago: '{{count, number}} cycles ago',
+          empty: 'No quota resets observed yet',
+          apply: 'Apply',
+          hours: 'Usage and performance use whole hours ({{start}} – {{end}}). Cycles in the same hour can share data.',
+        },
       },
       charts: {
         displayOptions: {

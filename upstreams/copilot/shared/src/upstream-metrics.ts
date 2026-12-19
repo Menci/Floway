@@ -55,6 +55,7 @@ export const resolveUpstreamMetricDisplays = (samples: readonly UpstreamMetricSa
     const entitlementDisplay = resolveUpstreamMetricDisplay(entitlementIdentity, options);
     if (selectedDisplay === null || entitlementDisplay === null) throw new TypeError(`Copilot quota ${quota} could not be displayed`);
 
+    if (options.quotaDisplay === 'remaining') selectedDisplay.resetAt = entitlementIdentity;
     result.push({ identity: selectedIdentity, display: selectedDisplay, samples: selectedSamples });
     result.push({ identity: entitlementIdentity, display: entitlementDisplay, samples: entitlement.samples });
     consumed.add(remainingKey);

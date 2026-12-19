@@ -39,7 +39,7 @@ const decodeUpstreamMetrics = (
     : resolveUpstreamMetricDisplaySeries(samples, options, () => null);
 };
 
-const localizeDisplay = (
+export const localizeDisplay = (
   display: UpstreamMetricDisplay,
   t: TFunction,
 ): ResolvedUpstreamMetricDisplay => {

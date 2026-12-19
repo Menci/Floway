@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
-import { dashboardFixedBucketFrames, dashboardFixedRangeQuery, dashboardInterval } from '../../../src/components/monitoring/dashboard-time';
+import { dashboardFixedBucketFrames, dashboardFixedRangeQuery, dashboardInterval, dashboardRangeIsCurrent, parseDashboardRange, serializeDashboardRange, type DashboardResetRange } from '../../../src/components/monitoring/dashboard-time';
 import { calendarDate } from '@floway-dev/web-lib';
 
 afterEach(() => vi.unstubAllEnvs());
@@ -42,5 +42,19 @@ test('custom fixed aggregation adapts to inclusive calendar-day density and stay
     expect(frames.length).toBeLessThanOrEqual(48);
     expect(frames[0]?.start).toBe(interval.start);
     expect(frames.at(-1)?.end).toBe(interval.end);
+  }
+});
+
+test('a reset URL preserves the window and only an open cycle follows new readings', () => {
+  const last: DashboardResetRange = {
+    kind: 'reset-cycle', upstreamId: 'seat', metric: { name: 'used', labels: { window: '5h' } },
+    start: Date.UTC(2026, 2, 10, 9, 18), end: Date.UTC(2026, 2, 10, 14, 18),
+  };
+  for (const range of [last, { ...last, start: last.end!, end: null }]) {
+    const search = new URLSearchParams();
+    serializeDashboardRange(search, range);
+    const restored = parseDashboardRange(search);
+    expect(restored).toEqual(range);
+    expect(dashboardRangeIsCurrent(restored, Date.UTC(2026, 2, 10, 15))).toBe(range.end === null);
   }
 });

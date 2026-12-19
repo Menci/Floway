@@ -1,5 +1,6 @@
 import { api, callApi, type ApiResult } from '../../api/client';
-import { dashboardFixedRangeQuery } from '../monitoring/dashboard-time';
+import { dashboardFixedRangeQuery, isResetRange } from '../monitoring/dashboard-time';
+import { resolveResetRange } from '../monitoring/reset-cycles';
 import { canContinueMonitoringSnapshot, mergeMonitoringSnapshot, sameMonitoringBucketGrid, sameMonitoringScope } from '../monitoring/snapshot';
 import { usageOverviewForDisplay } from './overview';
 import type {
@@ -10,7 +11,7 @@ import type {
   UsageOverviewResponse,
   UsageRange,
 } from './types';
-import { sortApiKeysByName, type SearchUsageByKeyResponse, type SearchUsageByUserResponse, type TokenUsageOverviewResponse } from '@floway-dev/gateway-contracts';
+import { sortApiKeysByName, usageUpstreamFromDimensionValue, type SearchUsageByKeyResponse, type SearchUsageByUserResponse, type TokenUsageOverviewResponse } from '@floway-dev/gateway-contracts';
 
 const userBucketId = (userId: number) => `user-${userId}`;
 
@@ -79,16 +80,21 @@ export const createUsageOverviewLoader = (): UsageOverviewLoader => {
   };
 };
 
+export const singleUsageUpstream = ({ upstream }: UsageFilters) =>
+  upstream.length === 1 ? usageUpstreamFromDimensionValue(upstream[0]!) : null;
+
 export const loadUsagePageData = async (
   loadUsageOverview: UsageOverviewLoader,
   currentUserId: string,
-  range: UsageRange,
+  requested: UsageRange,
   groupBy: UsageGroupBy,
   filters: UsageFilters,
   loadedAt: number,
   signal: AbortSignal,
   knownVisibleUserIds?: readonly number[],
 ) => {
+  const { range, error } = await resolveResetRange(singleUsageUpstream(filters), requested, loadedAt, signal);
+  if (error) return { range, error, usage: null, search: null, upstreams: [] };
   const { start, end } = dashboardFixedRangeQuery(range, loadedAt);
   const searchViewFor = (ids: readonly number[] | undefined): SearchUsageView => ids?.some(id => String(id) !== currentUserId)
     ? 'all-by-user'
@@ -101,10 +107,10 @@ export const loadUsagePageData = async (
   let searchView = searchViewFor(knownVisibleUserIds);
   let usageResult;
   let searchResult;
-  if (knownVisibleUserIds === undefined) {
+  if (knownVisibleUserIds === undefined || isResetRange(range)) {
     usageResult = await loadUsageOverview(range, groupBy, filters, loadedAt, signal);
     searchView = searchViewFor(usageResult.data?.visibleUserIds);
-    searchResult = await loadSearch(searchView);
+    if (!isResetRange(range)) searchResult = await loadSearch(searchView);
   } else {
     [usageResult, searchResult] = await Promise.all([
       loadUsageOverview(range, groupBy, filters, loadedAt, signal),
@@ -116,14 +122,15 @@ export const loadUsagePageData = async (
       searchResult = await loadSearch(searchView);
     }
   }
-  const searchData = searchResult.error ? null : searchResult.data;
+  const searchData = searchResult?.data ?? null;
   if (searchData !== null && (Array.isArray(searchData) || searchData.view !== searchView)) {
     throw new TypeError(`Search usage response does not match the requested ${searchView} view`);
   }
   return {
+    range,
     usage: usageResult.data ?? null,
     search: searchData ? searchUsageForDisplay(searchData) : null,
     upstreams: usageResult.data?.upstreams ?? [],
-    error: usageResult.error ?? searchResult.error ?? null,
+    error: usageResult.error ?? searchResult?.error ?? null,
   };
 };

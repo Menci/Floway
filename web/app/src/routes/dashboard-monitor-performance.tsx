@@ -7,6 +7,7 @@ import { dashboardChartBuckets, sameDashboardRange } from '../components/monitor
 import { MonitoringFilterFields, MonitoringGroupByField, type MonitoringDimension } from '../components/monitoring/dimension-controls';
 import { MonitoringDisplayOptionsMenu } from '../components/monitoring/display-options-menu';
 import { changeMonitoringFilter, changeMonitoringGroupBy, scopeMonitoringIdentity } from '../components/monitoring/filter-state';
+import { resolveResetRange } from '../components/monitoring/reset-cycles';
 import { MonitoringTimeRange } from '../components/monitoring/time-range';
 import { useMonitoringPolling } from '../components/monitoring/use-poll';
 import { PerformanceChartSection } from '../components/performance/chart';
@@ -86,6 +87,8 @@ type RankingRead = {
   scopeKey: string | undefined;
 };
 
+const singleUpstream = ({ upstream }: PerformanceFilters) => upstream.length === 1 ? upstream[0]! : null;
+
 export async function clientLoader({ request }: Route.ClientLoaderArgs): Promise<LoaderData> {
   const user = await requireDashboardUser();
   const parsed = parsePerformanceUrlState(new URL(request.url).searchParams);
@@ -95,7 +98,9 @@ export async function clientLoader({ request }: Route.ClientLoaderArgs): Promise
     userDimensionAvailable: true,
   });
   const loadedAt = Date.now();
-  const requestedState = { ...parsed, ...scoped };
+  const { range, error } = await resolveResetRange(singleUpstream(scoped.filters), parsed.range, loadedAt, request.signal);
+  const requestedState = { ...parsed, ...scoped, range };
+  if (error) return { currentUserId: String(user.id), error, loadedAt, overview: null, regionAvailable: null, state: requestedState };
   const performanceLoader = createPerformanceLoader();
   const [initialOverview, runtime] = await Promise.all([
     performanceLoader.load(requestedState, requestedState.groupBy, loadedAt),
@@ -167,24 +172,27 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
   // A background poll must not clear a failure the operator has not read.
   const reload = useCallback(async (signal: AbortSignal, { background, requestedAt }: { background: boolean; requestedAt: number }) => {
     if (!background) setError(null);
-    const window = { query, requestedAt };
+    const { range, error: rangeError } = await resolveResetRange(singleUpstream(query.filters), query.range, requestedAt, signal);
+    if (signal.aborted) return false;
+    const window = { query: query.range === range ? query : { ...query, range }, requestedAt };
     pageWindow.current = window;
     const failed = (error?: GlobalError) => {
       if (pageWindow.current === window) pageWindow.current = undefined;
       if (error !== undefined) setError(error);
       return false;
     };
+    if (rangeError) return failed(rangeError);
     if (regionAvailable !== null) {
-      const result = await performanceLoader.load(query, query.groupBy, requestedAt);
+      const result = await performanceLoader.load(window.query, query.groupBy, requestedAt);
       if (signal.aborted) return failed();
       if (result.error) return failed(result.error);
       setDataset(result.data);
-      return true;
+      return window.query;
     }
 
     const discovery = pendingRegionAvailableRef.current === null
       ? await Promise.all([
-          performanceLoader.load(query, query.groupBy, requestedAt),
+          performanceLoader.load(window.query, query.groupBy, requestedAt),
           callApi(() => api.api['runtime-info'].$get({}, { init: { signal } })),
         ]).then(([overviewResult, runtimeResult]) => ({ overviewResult, runtimeResult }))
       : null;
@@ -201,16 +209,16 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
       nextRegionAvailable = pendingRegionAvailableRef.current;
     }
     const normalization = normalizePerformanceDimensionsForRuntime({
-      ...query,
+      ...window.query,
       hidden: [] as string[],
     }, nextRegionAvailable);
     const committedQuery = normalization.changed
       ? {
           filters: normalization.state.filters,
           groupBy: normalization.state.groupBy,
-          range: query.range,
+          range,
         }
-      : query;
+      : window.query;
     let result;
     if (normalization.changed) {
       result = await performanceLoader.load(committedQuery, committedQuery.groupBy, requestedAt);
@@ -231,7 +239,7 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
     setBreakdownGroup(current => normalizePerformanceBreakdownForRuntime(current, nextRegionAvailable));
     setPendingBreakdown(current => current === undefined ? undefined : normalizePerformanceBreakdownForRuntime(current, nextRegionAvailable));
     setDataset(result.data);
-    return normalization.changed ? committedQuery : true;
+    return committedQuery;
   }, [query, regionAvailable, performanceLoader]);
 
   const onQueryCommit = useCallback((previous: typeof query, next: typeof query) => {
@@ -448,6 +456,7 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
                 onChange={changeRange}
                 onEditingChange={setEditingRange}
                 range={loadedQuery.range}
+                resetUpstreamId={singleUpstream(loadedQuery.filters)}
               />
             </div>
           </div>

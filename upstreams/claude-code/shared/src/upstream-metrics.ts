@@ -51,6 +51,7 @@ const resolveUpstreamMetricDisplay = ({ name, labels }: UpstreamMetricIdentity, 
   }
   const named = quota === 'seven_day_sonnet' ? 'Sonnet' : quota === 'seven_day_opus' ? 'Opus' : null;
   return quotaPercentDisplay(options, 'used', {
+    ...((quota === 'five_hour' || quota === 'seven_day' || named !== null) && { resetAt: 0 }),
     name: quota,
     labelKey: named === null
       ? options.quotaDisplay === 'used' ? 'monitoring.upstreams.series.usage' : 'monitoring.upstreams.series.remaining'

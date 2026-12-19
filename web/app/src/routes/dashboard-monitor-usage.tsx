@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
 import type { GlobalError } from '../api/client';
-import { dashboardChartBuckets, sameDashboardRange } from '../components/monitoring/dashboard-time';
+import { dashboardChartBuckets, isResetRange, sameDashboardRange } from '../components/monitoring/dashboard-time';
 import { MonitoringFilterFields } from '../components/monitoring/dimension-controls';
 import { MonitoringDisplayOptionsMenu } from '../components/monitoring/display-options-menu';
 import { changeMonitoringFilter, changeMonitoringGroupBy, scopeMonitoringIdentity } from '../components/monitoring/filter-state';
@@ -10,7 +10,7 @@ import { MonitoringTimeRange } from '../components/monitoring/time-range';
 import { useMonitoringPolling } from '../components/monitoring/use-poll';
 import { SEARCH_BACKEND_LABEL_KEYS } from '../components/search/backend';
 import { UsageChartSection } from '../components/usage/chart-section';
-import { createUsageOverviewLoader, loadUsagePageData, type UsageOverviewLoader } from '../components/usage/data';
+import { createUsageOverviewLoader, loadUsagePageData, singleUsageUpstream, type UsageOverviewLoader } from '../components/usage/data';
 import { usageDimensions } from '../components/usage/dimensions';
 import { UsageGrouping } from '../components/usage/grouping';
 import { buildSearchChart } from '../components/usage/plot';
@@ -26,7 +26,7 @@ import { useLocale } from '@floway-dev/web-i18n';
 import { formatCount, useEntryRewrite } from '@floway-dev/web-lib';
 import { PageHeader, EmptyStateLine, OutcomeMessageBar, PANEL_STACK_CLASS, Panel, ResourceListActions, useRefreshOnChange } from '@floway-dev/web-ui';
 
-type LoaderData = Awaited<ReturnType<typeof loadUsagePageData>> & {
+type LoaderData = Omit<Awaited<ReturnType<typeof loadUsagePageData>>, 'range'> & {
   currentUserId: string;
   loadOverview: UsageOverviewLoader;
   loadedAt: number;
@@ -43,12 +43,13 @@ export async function clientLoader({ request }: Route.ClientLoaderArgs): Promise
   });
   const loadedAt = Date.now();
   const loadOverview = createUsageOverviewLoader();
+  const { range, ...data } = await loadUsagePageData(loadOverview, String(user.id), parsed.range, scoped.groupBy, scoped.filters, loadedAt, request.signal);
   return {
-    ...await loadUsagePageData(loadOverview, String(user.id), parsed.range, scoped.groupBy, scoped.filters, loadedAt, request.signal),
+    ...data,
     loadOverview,
     currentUserId: String(user.id),
     loadedAt,
-    state: { ...parsed, ...scoped },
+    state: { ...parsed, ...scoped, range },
   };
 }
 
@@ -93,7 +94,7 @@ export default function DashboardMonitorUsage({ loaderData }: Route.ComponentPro
     setSearch(next.search);
     setUpstreams(next.upstreams);
     setError(next.error);
-    return true;
+    return next.range === query.range ? true : { ...query, range: next.range };
   }, [loaderData.loadOverview, loaderData.currentUserId, query]);
 
   const onQueryCommit = useCallback((previous: typeof query, next: typeof query) => {
@@ -144,7 +145,7 @@ export default function DashboardMonitorUsage({ loaderData }: Route.ComponentPro
   );
   // Recorded search traffic stays visible after the operator turns search off.
   // A failed fetch does not establish that there was no search traffic.
-  const showSearch = searchChart === null || searchChart.entries.length > 0 || (searchChart.other?.members.length ?? 0) > 0;
+  const showSearch = !isResetRange(loadedQuery.range) && (searchChart === null || searchChart.entries.length > 0 || (searchChart.other?.members.length ?? 0) > 0);
 
   const changeGroupBy = (next: UsageGroupBy) => {
     if (next === query.groupBy) return;
@@ -183,6 +184,7 @@ export default function DashboardMonitorUsage({ loaderData }: Route.ComponentPro
             onChange={changeRange}
             onEditingChange={setEditingRange}
             range={loadedQuery.range}
+            resetUpstreamId={singleUsageUpstream(loadedQuery.filters)}
           />
         </div>
       </div>

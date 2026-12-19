@@ -19,6 +19,7 @@ const resolveUpstreamMetricDisplay = ({ name, labels }: UpstreamMetricIdentity, 
   if (name === 'quota.remaining_percent' && typeof labels.window === 'string') {
     const session = labels.window === 'session';
     return quotaPercentDisplay(options, 'remaining', {
+      ...((session || labels.window === 'weekly') && { resetAt: 100 }),
       name: labels.window,
       labelKey: session
         ? options.quotaDisplay === 'used' ? 'monitoring.upstreams.series.sessionUsage' : 'monitoring.upstreams.series.sessionRemaining'
@@ -50,7 +51,10 @@ const resolveUpstreamMetricDisplay = ({ name, labels }: UpstreamMetricIdentity, 
     axisPriority = upstreamMetricAxisPriority.entitlement;
   } else return null;
 
-  return { name: metricName, labelKey, unit: 'usd', axisPriority, windowSeconds: null, emptyValue: balance && labels.source === 'purchased' ? 0 : null, form: balance || allowance ? 'line' : 'area', toDisplayValue: value => value };
+  return {
+    ...(balance && labels.source === 'included' && { resetAt: { name: 'allowance.usd', labels } }),
+    name: metricName, labelKey, unit: 'usd', axisPriority, windowSeconds: null, emptyValue: balance && labels.source === 'purchased' ? 0 : null, form: balance || allowance ? 'line' : 'area', toDisplayValue: value => value,
+  };
 };
 
 export const resolveUpstreamMetricDisplays = (samples: readonly UpstreamMetricSample[], options: UpstreamMetricDisplayOptions): UpstreamMetricDisplaySeries[] =>
