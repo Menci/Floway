@@ -1,4 +1,7 @@
-import { geminiGenerateContentGenerateTargetPicker } from '../lib/shape.ts';
+import {
+  geminiGenerateContentTargetPicker,
+  isGeminiOpenAIImageTarget,
+} from '../lib/shape.ts';
 import type { TextValue } from '@floway-dev/json-shared';
 import {
   createStream,
@@ -90,8 +93,8 @@ export const suppressGeminiGenerateContentThoughtsStage = defineStep({
     const res = await scope.next(req);
     if (!res.response.ok) return res;
 
-    const targetApi = geminiGenerateContentGenerateTargetPicker.pick(req.model.endpoints);
-    if (targetApi === 'geminiGenerateContent') return res;
+    const targetApi = geminiGenerateContentTargetPicker.pick(req.model, req.payload);
+    if (targetApi === 'geminiGenerateContent' || isGeminiOpenAIImageTarget(targetApi)) return res;
 
     const includeThoughts = req.payload.generationConfig?.thinkingConfig?.includeThoughts === true;
     if (includeThoughts) return res;

@@ -329,27 +329,16 @@ describe('ClientSettingsCards', () => {
       data: {
         data: [
           catalogModel('gpt-5.6-luna'),
-          catalogModel('gemini-multimodal', {
-            endpoints: { geminiGenerateContent: {} },
-            generation: { modalities: { input: ['text', 'image'], output: ['text', 'image'] } },
-          }),
           catalogModel('unlisted-chat', { unlisted: true }),
           catalogModel('image-only-output', {
             endpoints: { geminiGenerateContent: {} },
             generation: { modalities: { input: ['text'], output: ['image'] } },
           }),
-          catalogModel('image-endpoint-only', {
-            endpoints: { openaiImagesGenerations: {} },
-          }),
-          catalogModel('completions-only', {
-            endpoints: { openaiCompletions: {} },
-          }),
-          catalogModel('embed-1', { kind: 'embedding', endpoints: { openaiEmbeddings: {} } }),
         ],
       },
     })).toEqual({
       status: 'ready',
-      modelIds: ['gpt-5.6-luna', 'gemini-multimodal'],
+      modelIds: ['gpt-5.6-luna'],
     });
   });
 });

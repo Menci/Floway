@@ -46,7 +46,7 @@ const orderAliasTargets = (alias: ModelAliasRecord): readonly ModelAliasRecord['
 // (unprefixed + prefixed on the same upstream) together when randomizing.
 const buildTargetCandidates = (
   matches: readonly ResolvedUpstreamModelMatch[],
-  matchesKind: (model: UpstreamModel) => boolean,
+  kind: ModelKind,
   randomizeUpstreams: boolean,
   snapshotFor: (upstream: StoredUpstreamRecord) => UpstreamSnapshot,
 ): { readonly candidates: readonly GatewayModelCandidate[]; readonly sawModel: boolean } => {
@@ -58,7 +58,7 @@ const buildTargetCandidates = (
 
   for (const match of matches) {
     sawModel = true;
-    if (!matchesKind(match.model)) continue;
+    if (match.model.kind !== kind) continue;
     const upstream = snapshotFor(match.upstream);
     const candidate: GatewayModelCandidate = {
       upstream,
@@ -163,7 +163,7 @@ export const enumerateModelCandidates = async ({
   if (alias === null || orderedTargets === null) {
     return buildTargetCandidates(
       permittedMatches,
-      candidateModel => candidateModel.kind === kind,
+      kind,
       randomizeUpstreams,
       snapshotFor,
     );
@@ -189,7 +189,7 @@ export const enumerateModelCandidates = async ({
     const targetMatches = matchesByInputId.get(target.target_model_id) ?? [];
     const result = buildTargetCandidates(
       targetMatches,
-      candidateModel => candidateModel.kind === kind,
+      kind,
       randomizeUpstreams,
       snapshotFor,
     );

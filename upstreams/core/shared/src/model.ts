@@ -162,22 +162,13 @@ export const requireRerankTarget = (model: UpstreamModel): RerankTarget => {
 };
 
 export const OUTPUT_MODALITY_ORDER = ['text', 'image'] as const satisfies readonly Modality[];
-export const INPUT_MODALITY_ORDER = ['text', 'image', 'audio'] as const satisfies readonly InputModality[];
+const INPUT_MODALITY_ORDER = ['text', 'image', 'audio'] as const satisfies readonly InputModality[];
 
 export interface OutputModalityConstraints {
   readonly required: readonly Modality[];
   readonly forbidden: readonly Modality[];
 }
 
-export type OutputModalityViolation =
-  | { readonly code: 'missing-image-output' }
-  | { readonly code: 'unexpected-text-output' };
-
-// Default output modalities when a generation model omits explicit
-// `generation.modalities`:
-// - OpenAI image endpoints only → `['image']`
-// - Text generation + OpenAI image endpoints → `['text', 'image']`
-// - Text generation endpoints only → `['text']`
 export const defaultOutputModalitiesForEndpoints = (
   endpoints: ModelEndpoints,
 ): readonly Modality[] => {
@@ -189,9 +180,7 @@ export const defaultOutputModalitiesForEndpoints = (
 };
 
 // OpenAI image endpoints (`/images/generations`, `/images/edits`) always emit
-// images and never emit text. Any generation model declaring one must include
-// `'image'` output, and a model with only OpenAI image endpoints cannot declare
-// `'text'` output.
+// images and never emit text.
 export const outputModalityConstraintsForEndpoints = (
   endpoints: ModelEndpoints,
 ): OutputModalityConstraints => {
@@ -205,20 +194,17 @@ export const outputModalityConstraintsForEndpoints = (
 export const validateOutputModalitiesForEndpoints = (
   endpoints: ModelEndpoints,
   output: readonly Modality[],
-): OutputModalityViolation | null => {
+): 'missing-image-output' | 'unexpected-text-output' | null => {
   const { required, forbidden } = outputModalityConstraintsForEndpoints(endpoints);
   if (required.includes('image') && !output.includes('image')) {
-    return { code: 'missing-image-output' };
+    return 'missing-image-output';
   }
   if (forbidden.includes('text') && output.includes('text')) {
-    return { code: 'unexpected-text-output' };
+    return 'unexpected-text-output';
   }
   return null;
 };
 
-// Reconcile an explicit `generation.modalities` block after `endpoints` change,
-// adding required output modalities, stripping forbidden ones, and dropping
-// `modalities` when the normalized result collapses back to defaults.
 export const reconcileGenerationForEndpoints = (
   generation: GenerationModelInfo | undefined,
   endpoints: ModelEndpoints,
@@ -258,9 +244,9 @@ export const modelSupportsImageOutput = (
   model: Pick<ModelMetadata, 'kind' | 'endpoints' | 'generation'>,
 ): boolean => effectiveOutputModalities(model).includes('image');
 
-// Whether a model can serve the translatable conversational chat protocols
-// (OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, and text-mode
-// Gemini GenerateContent) and coding-agent catalogs.
+// Conversational chat requires both a translatable chat endpoint and text
+// output (image-only `geminiGenerateContent` models declare a chat endpoint
+// without text output).
 export const modelSupportsTextChat = (
   model: Pick<ModelMetadata, 'kind' | 'endpoints' | 'generation'>,
 ): boolean => modelSupportsTextOutput(model) && hasChatEndpoint(model.endpoints);

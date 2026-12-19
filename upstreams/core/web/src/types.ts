@@ -109,7 +109,6 @@ export interface ModelValidationIssue {
 }
 
 export { GENERATION_ENDPOINT_KEYS, type GenerationEndpointKey };
-export type SelectableEndpointKey = GenerationEndpointKey;
 
 const ENDPOINT_LABELS = {
   openaiCompletions: 'OpenAI Completions',
@@ -119,13 +118,13 @@ const ENDPOINT_LABELS = {
   geminiGenerateContent: 'Gemini GenerateContent',
   openaiImagesGenerations: 'OpenAI Images Generations',
   openaiImagesEdits: 'OpenAI Images Edits',
-} as const satisfies Record<SelectableEndpointKey, string>;
+} as const satisfies Record<GenerationEndpointKey, string>;
 
 export interface EndpointOption {
-  readonly key: SelectableEndpointKey;
+  readonly key: GenerationEndpointKey;
   readonly label: string;
 }
 
 export const endpointOptionsFor = (
-  keys: readonly SelectableEndpointKey[],
+  keys: readonly GenerationEndpointKey[],
 ): EndpointOption[] => keys.map(key => ({ key, label: ENDPOINT_LABELS[key] }));

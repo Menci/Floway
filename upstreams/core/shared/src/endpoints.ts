@@ -3,14 +3,14 @@
 // gateway/catalog/, and endpoint dispatch in gateway/data-plane/.
 
 // High-level endpoint-family discriminator. A model belongs to exactly one
-// kind; cross-cutting generation capabilities (input/output modalities,
-// reasoning, structured outputs) live on `GenerationModelInfo`.
+// kind; cross-cutting generation capabilities (input/output modalities, image
+// detail support, reasoning) live on `GenerationModelInfo`.
 //
-// `generation` unifies conversational chat, text completion, and image
+// `generation` covers conversational chat, text completion, and image
 // generation models — they share protocols (`geminiGenerateContent`),
 // bidirectional translation (`geminiGenerateContent` <-> OpenAI Images), and
-// token-based multimodal billing, differing only by their declared endpoints
-// and input/output modalities.
+// token-based multimodal billing, distinguished by their declared endpoints and
+// capability metadata.
 //
 // Add a value here only when we actually route that endpoint family — do not
 // pre-declare future capabilities.
@@ -68,17 +68,14 @@ export const GENERATION_ENDPOINT_KEYS = [
 
 export type GenerationEndpointKey = (typeof GENERATION_ENDPOINT_KEYS)[number];
 
-// Translatable conversational endpoints (Chat Completions, Responses,
-// Anthropic Messages, Gemini GenerateContent). `openaiCompletions` is
+// Translatable conversational endpoints; `openaiCompletions` is
 // passthrough-only and excluded here.
-export const CHAT_ENDPOINT_KEYS = [
+const CHAT_ENDPOINT_KEYS = [
   'openaiChatCompletions',
   'openaiResponses',
   'anthropicMessages',
   'geminiGenerateContent',
 ] as const satisfies readonly GenerationEndpointKey[];
-
-export type ChatEndpointKey = (typeof CHAT_ENDPOINT_KEYS)[number];
 
 export const IMAGE_ENDPOINT_KEYS = [
   'openaiImagesGenerations',

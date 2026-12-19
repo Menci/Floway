@@ -101,7 +101,7 @@ export const toOmpModel = (model: PublicModel, provider: string): OmpModel | nul
   const reasoning = ompKind === 'chat' ? model.generation?.reasoning : undefined;
   let thinking: OmpThinking | undefined;
   try {
-    thinking = ompKind === 'chat' ? thinkingFor(reasoning) : undefined;
+    thinking = thinkingFor(reasoning);
   } catch (error) {
     throw new Error(`Cannot adapt OMP model ${JSON.stringify(model.id)}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   }

@@ -43,9 +43,9 @@ export const modelValidationIssues = (model: UpstreamModelConfig, upstreamKind: 
 
   if (effectiveKind === 'generation' && model.generation?.modalities !== undefined) {
     const violation = validateOutputModalitiesForEndpoints(model.endpoints, model.generation.modalities.output);
-    if (violation?.code === 'missing-image-output') {
+    if (violation === 'missing-image-output') {
       issues.push({ field: 'configuration', message: 'models.editor.imageEndpointRequiresImageOutput' });
-    } else if (violation?.code === 'unexpected-text-output') {
+    } else if (violation === 'unexpected-text-output') {
       issues.push({ field: 'configuration', message: 'models.editor.imageOnlyEndpointsDisallowTextOutput' });
     }
   }

@@ -53,14 +53,12 @@ const withoutImageEndpoints = (endpoints: ModelEndpoints): ModelEndpoints => {
   return next;
 };
 
-// A published embedding/transcription kind maps directly to its endpoint;
-// generation takes the upstream default (falling back to OpenAI image
-// endpoints when Floway published an image-only generation model and the
-// upstream has neither OpenAI image nor Gemini GenerateContent configured, and
-// stripping OpenAI image endpoints when Floway explicitly published a text-only
-// model against a mixed default). Rerank and decision rows are removed before
-// this helper because a kind alone cannot select their target wire. Unknown
-// kinds use the id heuristic, then fall back to the configured endpoints.
+// Published embedding/transcription kinds map directly to their endpoints;
+// generation uses the upstream default adjusted so explicit output modalities
+// stay compatible with OpenAI image endpoints. Rerank and decision rows are
+// skipped before this helper because a kind alone cannot select their wire.
+// Unknown kinds fall through to the id heuristic and then the configured
+// endpoints.
 const autoModelEndpoints = (model: CustomRawModel, configured: ModelEndpoints): ModelEndpoints => {
   if (model.kind === 'embedding') return { openaiEmbeddings: {} };
   if (model.kind === 'transcription') return { openaiAudioTranscriptions: {} };
@@ -106,8 +104,8 @@ const finalizeCustomModels = (
   for (const rawModel of response.data) {
     if (!rawModel.id) continue;
     // A catalog kind alone cannot choose between incompatible rerank or
-    // decision wires. The auto row remains visible in the dashboard's fetch
-    // result, but only a manual row with a target enters the routable catalog.
+    // decision wires, so skip auto-fetched rows; operators declare them as
+    // manual rows with an explicit target.
     if (rawModel.kind === 'rerank' || rawModel.kind === 'decision') continue;
     const endpoints = autoModelEndpoints(rawModel, configuredEndpoints);
     const kind = kindForEndpoints(endpoints);

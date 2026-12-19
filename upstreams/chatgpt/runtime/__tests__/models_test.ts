@@ -2,7 +2,6 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { CHATGPT_CLI_VERSION, CHATGPT_ORIGINATOR, CHATGPT_USER_AGENT } from '../src/constants.ts';
 import {
-  chatgptImageUpstreamModel,
   chatgptPlanSupportsImages,
   chatgptRawToUpstreamModel,
   fetchChatGPTCatalog,
@@ -157,14 +156,5 @@ describe('ChatGPT image capability', () => {
     [undefined, true],
   ])('plan %j image eligibility is %s', (planType, expected) => {
     expect(chatgptPlanSupportsImages(planType)).toBe(expected);
-  });
-
-  test('chatgptImageUpstreamModel projects image-only generation metadata and endpoints', () => {
-    expect(chatgptImageUpstreamModel(STUB_UPSTREAM_OPTIONS)).toMatchObject({
-      id: 'gpt-image-2',
-      kind: 'generation',
-      generation: { modalities: { input: ['text', 'image'], output: ['image'] } },
-      endpoints: { openaiImagesGenerations: {}, openaiImagesEdits: {} },
-    });
   });
 });

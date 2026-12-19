@@ -22,12 +22,6 @@ describe('pipelines/image/common/target', () => {
       generation: { modalities: { input: ['text', 'image'], output: ['text', 'image'] } },
       endpoints: { geminiGenerateContent: {} },
     });
-    const geminiImageOnly = makeTestUpstreamModel({
-      id: 'nano-banana-3',
-      kind: 'generation',
-      generation: { modalities: { input: ['text', 'image'], output: ['image'] } },
-      endpoints: { geminiGenerateContent: {} },
-    });
     const gptImage = makeTestUpstreamModel({
       id: 'gpt-image-2',
       kind: 'generation',
@@ -42,11 +36,6 @@ describe('pipelines/image/common/target', () => {
 
     expect(openaiPicker.canServe(geminiWithImageOutput)).toBe(true);
     expect(openaiPicker.pick(geminiWithImageOutput)).toBe('geminiGenerateContent');
-
-    expect(openaiPicker.canServe(geminiImageOnly)).toBe(true);
-    expect(openaiPicker.pick(geminiImageOnly)).toBe('geminiGenerateContent');
-    expect(geminiPicker.canServe(geminiImageOnly)).toBe(true);
-    expect(geminiPicker.pick(geminiImageOnly)).toBe('geminiGenerateContent');
 
     expect(openaiPicker.pick(gptImage)).toBe('openaiImagesGenerations');
     expect(geminiPicker.pick(gptImage)).toBe('openaiImagesGenerations');

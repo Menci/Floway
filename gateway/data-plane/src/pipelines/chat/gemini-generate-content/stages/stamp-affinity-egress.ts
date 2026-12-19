@@ -4,7 +4,12 @@ import {
   affinityIdentity,
   type AffinityEgressOptions,
 } from '../../common/index.ts';
+import {
+  geminiGenerateContentTargetPicker,
+  isGeminiOpenAIImageTarget,
+} from '../lib/shape.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   createStream,
   defineStep,
@@ -24,6 +29,7 @@ import {
   type GeminiGenerateContentCandidate as WireCandidate,
   type GeminiGenerateContentContent,
   type GeminiGenerateContentPart,
+  type GeminiGenerateContentPayload,
   type GeminiGenerateContentResult as WireResult,
   type GeminiGenerateContentStreamEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
@@ -483,6 +489,7 @@ export const stampGeminiGenerateContentAffinityEgressStage = defineStep({
       candidate: required<GatewayModelCandidate>(),
       upstream: required<UpstreamSnapshot>(),
       model: required<UpstreamModel>(),
+      payload: required<GeminiGenerateContentPayload<TextValue>>(),
     },
   },
   response: {
@@ -496,6 +503,9 @@ export const stampGeminiGenerateContentAffinityEgressStage = defineStep({
   execute: async (req, scope) => {
     const res = await scope.next(req);
     if (!res.response.ok) return res;
+
+    const targetApi = geminiGenerateContentTargetPicker.pick(req.model, req.payload);
+    if (isGeminiOpenAIImageTarget(targetApi)) return res;
 
     const { head, body } = res.response.value;
     const wrapped = wrapGeminiGenerateContentAffinityEgress(scope, body, {

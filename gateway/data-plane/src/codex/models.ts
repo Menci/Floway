@@ -8,11 +8,11 @@
 //
 // Pipeline: codex publishes a versioned catalog per release (see catalog.ts);
 // for each listed text-chat-capable addressable model, we call
-// `synthesizeCatalogEntry`
-// with the segment-matched client catalog entry as `base` (then a compatible
-// bundled entry, then synthesized instructions on miss), service-tier display
-// metadata indexed across the client catalog, Floway's catalog/upstream model
-// metadata, and resolved client capabilities (see synthesize.ts).
+// `synthesizeCatalogEntry` with the segment-matched client catalog entry as
+// `base` (then a compatible bundled entry, then synthesized instructions on
+// miss), service-tier display metadata indexed across the client catalog,
+// Floway's catalog/upstream model metadata, and resolved client capabilities
+// (see synthesize.ts).
 
 import { readChatGPTSupportsDisabledReasoning } from '../pipelines/chat/openai-responses/lib/persistent-effort.ts';
 import { bundledModelBySlug, resolveCodexCatalog, type CatalogModel, type CodexCatalog, type CodexCatalogCapabilities, type CodexServiceTier } from './catalog.ts';

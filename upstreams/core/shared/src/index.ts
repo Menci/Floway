@@ -1,5 +1,4 @@
 export {
-  CHAT_ENDPOINT_KEYS,
   GENERATION_ENDPOINT_KEYS,
   hasChatEndpoint,
   hasImageEndpoint,
@@ -8,7 +7,6 @@ export {
   kindForEndpoints,
   MODEL_KINDS,
   parseModelKind,
-  type ChatEndpointKey,
   type GenerationEndpointKey,
   type ImageEndpointKey,
   type ModelEndpointKey,
@@ -55,7 +53,6 @@ export {
 export {
   defaultOutputModalitiesForEndpoints,
   effectiveOutputModalities,
-  INPUT_MODALITY_ORDER,
   materializeOpaqueBlobCompatibilityIdentity,
   modelSupportsImageOutput,
   modelSupportsTextChat,
@@ -75,7 +72,6 @@ export {
   type OpaqueBlobCompatibilityIdentity,
   type OpaqueBlobCompatibilityScope,
   type OutputModalityConstraints,
-  type OutputModalityViolation,
   type RerankTarget,
   type UpstreamModel,
 } from './model.ts';

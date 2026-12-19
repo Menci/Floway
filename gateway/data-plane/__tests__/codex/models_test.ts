@@ -71,12 +71,6 @@ describe('assembleCodexCatalog', () => {
         endpoints: { geminiGenerateContent: {} },
         generation: { modalities: { input: ['text', 'image'], output: ['image'] } },
       }),
-      entry({
-        id: 'gpt-3.5-turbo-instruct',
-        kind: 'generation',
-        limits: {},
-        endpoints: { openaiCompletions: {} },
-      }),
       entry(chat('gpt-5.5'), true),
       entry(chat('gpt-5.4')),
     ]);

@@ -1,4 +1,3 @@
-import { geminiGenerateContentGenerateTargetPicker } from '../../lib/shape.ts';
 import type { HostedToolRegistration } from './index.ts';
 import {
   buildHostedToolExecutionResult,
@@ -161,8 +160,7 @@ const expandUrlContextHistoryInvocation = createHostedToolHistoryExpander({
   missingHistoryNotice: 'Prior URL context contents were not preserved in conversation history. Call google_browse again if you need them.',
 });
 
-export const urlContextHostedTool: HostedToolRegistration = ({ payload, model }) => {
-  const targetApi = geminiGenerateContentGenerateTargetPicker.pick(model.endpoints);
+export const urlContextHostedTool: HostedToolRegistration = ({ payload, model, targetApi }) => {
   if (targetApi === 'geminiGenerateContent' && model.options.geminiGenerateContentUrlContext !== 'shim') {
     return { type: 'ok', tools: [] };
   }

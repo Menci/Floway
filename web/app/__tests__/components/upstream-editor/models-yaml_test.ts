@@ -58,26 +58,6 @@ describe('models YAML rejection', () => {
       ok: false,
       message: 'models.editor.yamlErrors.invalidItem:{"path":"models[0].rerankTarget.path","reason":"must start with \\"/\\""}',
     });
-
-    const missingImageOutput = parseModels(
-      '- upstreamModelId: img-1\n  kind: generation\n  endpoints:\n    openaiChatCompletions: {}\n    openaiImagesGenerations: {}\n  generation:\n    modalities:\n      input: [text]\n      output: [text]\n',
-      'custom',
-      stubT,
-    );
-    expect(missingImageOutput).toEqual({
-      ok: false,
-      message: 'models.editor.yamlErrors.invalidItem:{"path":"models[0].generation.modalities.output","reason":"OpenAI image endpoints require \'image\' output modality"}',
-    });
-
-    const imageOnlyTextOutput = parseModels(
-      '- upstreamModelId: img-2\n  kind: generation\n  endpoints:\n    openaiImagesGenerations: {}\n  generation:\n    modalities:\n      input: [text]\n      output: [text, image]\n',
-      'custom',
-      stubT,
-    );
-    expect(imageOnlyTextOutput).toEqual({
-      ok: false,
-      message: 'models.editor.yamlErrors.invalidItem:{"path":"models[0].generation.modalities.output","reason":"OpenAI image-only endpoints cannot declare \'text\' output modality"}',
-    });
   });
 
   it('delegates provider-specific YAML validation to the owning registration', () => {

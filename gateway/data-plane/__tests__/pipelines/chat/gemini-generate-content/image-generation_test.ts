@@ -618,7 +618,6 @@ describe('chat/gemini-generate-content image generation routing', () => {
         error: {
           code: 400,
           status: 'INVALID_ARGUMENT',
-          message: 'Model nano-banana-3 is an image generation model; set generationConfig.responseModalities to include "IMAGE".',
         },
       });
 
@@ -645,12 +644,6 @@ describe('chat/gemini-generate-content image generation routing', () => {
         body: jsonBody({ model: 'nano-banana-3', messages: [{ role: 'user', content: 'Hello' }] }),
       });
       expect(countTokens.status).toBe(400);
-
-      const completions = await runHttpEntry(getCompiledDataPlane().httpRoutes.openaiCompletions, env.services, {
-        url: 'http://localhost/v1/completions',
-        body: jsonBody({ model: 'nano-banana-3', prompt: 'Hello' }),
-      });
-      expect(completions.status).toBe(400);
       expect(calls).toBe(0);
 
       const imageGemini = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {

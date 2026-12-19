@@ -21,8 +21,6 @@ import {
   hasImageEndpoint,
   hasTextGenerationEndpoint,
   kindForEndpoints,
-  reconcileGenerationForEndpoints,
-  validateOutputModalitiesForEndpoints,
   type DecisionTarget,
   type ModelEndpointKey,
   type ModelEndpoints,
@@ -33,18 +31,18 @@ export interface CopilotUpstreamData {
 }
 
 // Project Copilot's raw `/models` shape into the slim provider-neutral fields.
-// kind/endpoints/upstreamData/options/optionOverrides are set by the caller
-// because they depend on Copilot's endpoint knowledge and the multi-layer
-// option resolution.
+// kind/endpoints/generation/upstreamData/options/optionOverrides are set by
+// the caller because they depend on Copilot's endpoint knowledge and the
+// multi-layer option resolution.
 const copilotRawToUpstreamModel = (
   model: CopilotRawModel,
-): Omit<UpstreamModel, 'kind' | 'endpoints' | 'upstreamData' | 'options' | 'optionOverrides'> => {
+): Omit<UpstreamModel, 'kind' | 'endpoints' | 'generation' | 'upstreamData' | 'options' | 'optionOverrides'> => {
   const limits: UpstreamModel['limits'] = {};
   if (model.capabilities?.limits?.max_output_tokens !== undefined) limits.max_output_tokens = model.capabilities.limits.max_output_tokens;
   if (model.capabilities?.limits?.max_context_window_tokens !== undefined) limits.max_context_window_tokens = model.capabilities.limits.max_context_window_tokens;
   if (model.capabilities?.limits?.max_prompt_tokens !== undefined) limits.max_prompt_tokens = model.capabilities.limits.max_prompt_tokens;
 
-  const partial: Omit<UpstreamModel, 'kind' | 'endpoints' | 'upstreamData' | 'options' | 'optionOverrides'> = {
+  const partial: Omit<UpstreamModel, 'kind' | 'endpoints' | 'generation' | 'upstreamData' | 'options' | 'optionOverrides'> = {
     id: model.id,
     upstreamModelId: model.id,
     limits,
@@ -54,8 +52,6 @@ const copilotRawToUpstreamModel = (
   if (model.created !== undefined) partial.created = model.created;
   const displayName = model.display_name ?? model.name;
   if (displayName !== undefined) partial.display_name = displayName;
-  const generation = generationFromCopilotRaw(model);
-  if (generation !== undefined) partial.generation = generation;
   return partial;
 };
 
@@ -189,17 +185,12 @@ export const rawModelFor = (
 const generationForCopilotModel = (
   kind: UpstreamModel['kind'],
   endpoints: ModelEndpoints,
-  projected: UpstreamModel['generation'],
+  mergedModel: CopilotRawModel,
 ): UpstreamModel['generation'] => {
   if (kind !== 'generation') return undefined;
+  const projected = generationFromCopilotRaw(mergedModel);
   if (!hasTextGenerationEndpoint(endpoints) && hasImageEndpoint(endpoints)) {
     return { ...projected, modalities: { input: ['text', 'image'] as const, output: ['image'] as const } };
-  }
-  if (
-    projected?.modalities !== undefined
-    && validateOutputModalitiesForEndpoints(endpoints, projected.modalities.output) !== null
-  ) {
-    return reconcileGenerationForEndpoints(projected, endpoints);
   }
   return projected;
 };
@@ -221,10 +212,9 @@ const finalizeCopilotModels = (
     const endpoints = copilotModelEndpoints(variants);
     const kind = kindForEndpoints(endpoints);
     const pricing = pricingForCopilotPublicModelId(mergedModel.id);
-    const projected = copilotRawToUpstreamModel(mergedModel);
-    const generation = generationForCopilotModel(kind, endpoints, projected.generation);
+    const generation = generationForCopilotModel(kind, endpoints, mergedModel);
     const draft: Omit<UpstreamModel, 'options'> = {
-      ...projected,
+      ...copilotRawToUpstreamModel(mergedModel),
       upstreamModelId: mergedModel.id,
       kind,
       endpoints,
@@ -236,7 +226,6 @@ const finalizeCopilotModels = (
         ? { opaqueBlobCompatibilityScope: { bindToUpstream: true, key: 'openai' } }
         : {}),
     };
-    if (generation === undefined) delete draft.generation;
     // Layer order: provider upstream default -> operator upstream override
     // -> per-model provider default. Placing the per-model layer last
     // keeps a technical necessity the provider knows about (Vertex

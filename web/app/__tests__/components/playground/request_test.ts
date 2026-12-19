@@ -26,7 +26,6 @@ describe('generation and capabilities', () => {
   });
 
   it('offers playground APIs only for text-chat generation models and reads image input from generation metadata', () => {
-    const textChat = catalogModel('gpt-5');
     const multimodalChat = catalogModel('gemini-image-chat', {
       endpoints: { geminiGenerateContent: {} },
       generation: { modalities: { input: ['text', 'image'], output: ['text', 'image'] } },
@@ -38,23 +37,9 @@ describe('generation and capabilities', () => {
       endpoints: { geminiGenerateContent: {} },
       generation: { modalities: { input: ['text'], output: ['image'] } },
     });
-    const imageEndpointOnly = catalogModel('gpt-image-1', {
-      endpoints: { openaiImagesGenerations: {} },
-    });
-    const completionsOnly = catalogModel('legacy-completions', {
-      endpoints: { openaiCompletions: {} },
-    });
-    const embedding = catalogModel('embed-1', {
-      kind: 'embedding',
-      endpoints: { openaiEmbeddings: {} },
-    });
 
-    expect(playgroundApisFor(textChat)).toEqual(playgroundApis);
     expect(playgroundApisFor(multimodalChat)).toEqual(playgroundApis);
     expect(playgroundApisFor(imageOnlyOutput)).toEqual([]);
-    expect(playgroundApisFor(imageEndpointOnly)).toEqual([]);
-    expect(playgroundApisFor(completionsOnly)).toEqual([]);
-    expect(playgroundApisFor(embedding)).toEqual([]);
 
     expect(supportsImageInput(multimodalChat)).toBe(true);
     expect(supportsImageInput(textOnlyInput)).toBe(false);

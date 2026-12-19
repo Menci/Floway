@@ -45,10 +45,10 @@ export interface PublicModel {
   // surface past the listed keys — chat source protocols reach any text-capable
   // candidate carrying one of their preferred chat targets, and OpenAI Images
   // and Gemini GenerateContent translate image generation/editing between each
-  // other when image output is supported. The direct-only keys
-  // (`openaiCompletions`, `openaiEmbeddings`, `rerank`,
-  // `openaiAudioTranscriptions`, `decision`) are callable exactly where they
-  // appear.
+  // other when image output is supported. `openaiCompletions` is direct-only
+  // and also requires text output; the remaining direct-only keys
+  // (`openaiEmbeddings`, `rerank`, `openaiAudioTranscriptions`, `decision`) are
+  // callable exactly where they appear.
   endpoints: ModelEndpoints;
   pricing?: ModelPricing;
   generation?: GenerationModelInfo;

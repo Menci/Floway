@@ -193,7 +193,7 @@ describe('upstream model workspace field-array transitions', () => {
     expect(screen.getByRole<HTMLInputElement>('switch', { name: detailLabel }).checked).toBe(false);
   });
 
-  it('forces and locks image output when OpenAI image endpoints are selected, and disables text output for image-only endpoints', () => {
+  it('derives visible capabilities and modality constraints from selected generation endpoints', () => {
     const source: UpstreamRecord = {
       ...record,
       manual_models: [model('model-a', { modalities: { input: ['text', 'image'], output: ['text'] } })],
@@ -207,34 +207,47 @@ describe('upstream model workspace field-array transitions', () => {
     expect(textOutput().checked).toBe(true);
     expect(imageOutput().checked).toBe(false);
     expect(imageOutput().disabled).toBe(false);
+    expect(screen.getByText(models('reasoning'))).toBeTruthy();
+    expect(screen.getByText(models('opaqueBlobCompatibility'))).toBeTruthy();
 
-    // Selecting OpenAI Images Generations alongside Responses forces image output on and locks it.
     fireEvent.click(screen.getByRole('checkbox', { name: 'OpenAI Images Generations' }));
     expect(imageOutput().checked).toBe(true);
     expect(imageOutput().disabled).toBe(true);
     expect(textOutput().checked).toBe(true);
     expect(textOutput().disabled).toBe(false);
 
-    // Removing the last text generation endpoint clears and disables text output.
     fireEvent.click(screen.getByRole('checkbox', { name: 'OpenAI Responses' }));
-    expect(imageOutput().checked).toBe(true);
-    expect(imageOutput().disabled).toBe(true);
-    expect(textOutput().checked).toBe(false);
-    expect(textOutput().disabled).toBe(true);
+    expect(screen.queryByText(models('capabilities'))).toBeNull();
+    expect(screen.queryByRole('switch', { name: models('textOutput') })).toBeNull();
+    expect(screen.queryByRole('switch', { name: models('imageOutput') })).toBeNull();
+    expect(screen.queryByText(models('reasoning'))).toBeNull();
+    expect(screen.queryByText(models('opaqueBlobCompatibility'))).toBeNull();
 
-    // Adding Gemini GenerateContent re-enables text output (staying unchecked for image-only) while image stays locked.
     fireEvent.click(screen.getByRole('checkbox', { name: 'Gemini GenerateContent' }));
+    expect(screen.getByText(models('capabilities'))).toBeTruthy();
+    expect(screen.getByText(models('reasoning'))).toBeTruthy();
+    expect(screen.getByText(models('opaqueBlobCompatibility'))).toBeTruthy();
     expect(imageOutput().checked).toBe(true);
     expect(imageOutput().disabled).toBe(true);
-    expect(textOutput().checked).toBe(false);
+    expect(textOutput().checked).toBe(true);
     expect(textOutput().disabled).toBe(false);
 
-    // Removing OpenAI Images Generations unlocks image output (disabled only because it is now the sole checked output).
+    fireEvent.click(textOutput());
+    expect(textOutput().checked).toBe(false);
     fireEvent.click(screen.getByRole('checkbox', { name: 'OpenAI Images Generations' }));
     expect(imageOutput().checked).toBe(true);
     expect(imageOutput().disabled).toBe(true);
     fireEvent.click(textOutput());
     expect(textOutput().checked).toBe(true);
     expect(imageOutput().disabled).toBe(false);
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'OpenAI Completions' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Gemini GenerateContent' }));
+    expect(screen.getByText(models('capabilities'))).toBeTruthy();
+    expect(screen.getByLabelText(i18n.t('models.limits.context'))).toBeTruthy();
+    expect(screen.queryByRole('switch', { name: models('textInput') })).toBeNull();
+    expect(screen.queryByRole('switch', { name: models('textOutput') })).toBeNull();
+    expect(screen.queryByText(models('reasoning'))).toBeNull();
+    expect(screen.queryByText(models('opaqueBlobCompatibility'))).toBeNull();
   });
 });

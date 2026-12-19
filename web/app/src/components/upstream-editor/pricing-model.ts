@@ -90,17 +90,17 @@ export const baseEntryOf = (drafts: readonly PricingEntryDraft[]): PricingEntryD
 export const visiblePricingFields = (
   drafts: readonly PricingEntryDraft[],
   kind: ModelKind,
-  options?: {
-    readonly hasImageEndpoint?: boolean;
-    readonly supportsImageOutput?: boolean;
+  options: {
+    readonly hasImageEndpoint: boolean;
+    readonly supportsImageOutput: boolean;
   },
 ): readonly PricingField[] => {
   const fields = new Map(PRICING_FIELDS_BY_KIND[kind].map(field => [field.metric, field]));
   if (kind === 'generation') {
-    if (options?.hasImageEndpoint === true) {
+    if (options.hasImageEndpoint) {
       fields.set('input_image_tokens', PRICING_FIELD_BY_METRIC.input_image_tokens);
     }
-    if (options?.supportsImageOutput === true) {
+    if (options.supportsImageOutput) {
       fields.set('output_image_tokens', PRICING_FIELD_BY_METRIC.output_image_tokens);
     }
   }

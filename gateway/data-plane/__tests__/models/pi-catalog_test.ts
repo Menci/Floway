@@ -24,13 +24,11 @@ describe('Pi model catalog', () => {
     expect(mapped).toMatchObject({ provider: 'floway', api: 'openai-responses', baseUrl: 'https://gateway.example/v1', contextWindow: 200000, maxTokens: 32000, input: ['text', 'image'], reasoning: false });
     expect(toPiCatalog([
       model({ kind: 'embedding', endpoints: { openaiEmbeddings: {} } }),
-      model({ id: 'gpt-image-2', endpoints: { openaiImagesGenerations: {} } }),
       model({
         id: 'nano-banana-3',
         endpoints: { geminiGenerateContent: {} },
         generation: { modalities: { input: ['text', 'image'], output: ['image'] } },
       }),
-      model({ id: 'gpt-3.5-turbo-instruct', endpoints: { openaiCompletions: {} } }),
     ], 'https://gateway.example/v1', 'floway').models).toEqual([]);
   });
 

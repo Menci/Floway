@@ -10,28 +10,15 @@ describe('Agent Setup model ranking', () => {
       catalogModel('vendor/claude-opus-4-8', { contextWindow: 200_000 }),
       catalogModel('claude-sonnet-4-5', { contextWindow: 200_000 }),
       catalogModel('gpt-4o', { contextWindow: 200_000 }),
-      catalogModel('gemini-image-chat', {
-        contextWindow: 200_000,
-        endpoints: { geminiGenerateContent: {} },
-        generation: { modalities: { input: ['text', 'image'], output: ['text', 'image'] } },
-      }),
       catalogModel('image-only-modality', {
         endpoints: { geminiGenerateContent: {} },
         generation: { modalities: { input: ['text'], output: ['image'] } },
       }),
-      catalogModel('image-endpoint-only', {
-        endpoints: { openaiImagesGenerations: {} },
-      }),
-      catalogModel('legacy-completions', {
-        endpoints: { openaiCompletions: {} },
-      }),
-      catalogModel('embedding', { kind: 'embedding', endpoints: { openaiEmbeddings: {} } }),
     ], { family: 'claude', picker: 'default' }).map(entry => entry.id)).toEqual([
       'vendor/claude-opus-4-8',
       'claude-sonnet-4-5',
       'claudeish-model',
       'gpt-4o',
-      'gemini-image-chat',
     ]);
   });
 

@@ -11,7 +11,7 @@ import {
   type RuleWarningField,
 } from './warnings';
 import type { AliasTarget } from '@floway-dev/gateway-contracts';
-import type { ModelKind } from '@floway-dev/upstream-shared';
+import { hasChatEndpoint, type ModelKind } from '@floway-dev/upstream-shared';
 import { applyFieldPatch, type FieldPatch } from '@floway-dev/web-lib';
 import { useDangerTextClass, Combobox, Dropdown, Input, TWO_COLUMN_FORM_CLASS, TooltipIconButton, ReorderHandle, type ReorderHandleProps } from '@floway-dev/web-ui';
 import {
@@ -51,6 +51,8 @@ export function AliasTargetRow({
   const errorId = useId();
   const [expanded, setExpanded] = useState(false);
   const model = catalog.get(target.target_model_id);
+  const canConfigureRules = kind === 'generation'
+    && (model === undefined || hasChatEndpoint(model.endpoints) || Object.keys(target.rules).length > 0);
   const modelWarning = computeModelWarning(target.target_model_id, model, kind);
   const ruleWarnings = computeRuleWarnings(target.rules, model);
   const options = useMemo(() => filterModelOptions(targetIds.map(id => ({ value: id, label: catalog.get(id)!.display_name })), target.target_model_id), [catalog, target.target_model_id, targetIds]);
@@ -77,10 +79,10 @@ export function AliasTargetRow({
         <Tooltip content={toggleLabel} relationship="label">
           <Button
             appearance="subtle"
-            aria-expanded={expanded}
+            aria-expanded={expanded && canConfigureRules}
             aria-label={toggleLabel}
-            disabled={disabled || kind !== 'generation'}
-            icon={<ChevronDownRegular className={expanded ? 'rotate-180' : ''} fontSize={20} />}
+            disabled={disabled || !canConfigureRules}
+            icon={<ChevronDownRegular className={expanded && canConfigureRules ? 'rotate-180' : ''} fontSize={20} />}
             onClick={() => setExpanded(value => !value)}
             size="small"
           />
@@ -113,7 +115,7 @@ export function AliasTargetRow({
         </div>
       </div>
       {error && <Text block className={`${dangerText} ml-10 pb-2`} id={errorId} role="alert" size={200}>{error}</Text>}
-      {expanded && kind === 'generation' && (
+      {expanded && canConfigureRules && (
         <div className={`${TWO_COLUMN_FORM_CLASS} gap-3 ml-10 py-3`}>
           <RuleCombobox label={t('models.aliases.rules.effort')} value={target.rules.reasoning?.effort ?? ''} items={suggestions.effort} disabled={disabled} warning={warningFor('reasoning.effort')} onChange={value => patchReasoning({ effort: value || undefined })} />
           <Field label={t('models.aliases.rules.budget')} validationMessage={budgetWarning} validationState={budgetWarning ? 'warning' : 'none'}>

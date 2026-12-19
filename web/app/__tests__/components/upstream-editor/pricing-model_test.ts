@@ -77,7 +77,7 @@ describe('pricing editor model', () => {
 
   it('exposes image token pricing fields according to image endpoint and image output capabilities', () => {
     const [draft] = pricingEntryDraftsFor(baseOnly({}));
-    expect(visiblePricingFields([draft!], 'generation').map(field => field.metric)).toEqual([
+    expect(visiblePricingFields([draft!], 'generation', { hasImageEndpoint: false, supportsImageOutput: false }).map(field => field.metric)).toEqual([
       'input_tokens',
       'input_cache_read_tokens',
       'input_cache_write_tokens',
@@ -85,7 +85,7 @@ describe('pricing editor model', () => {
       'output_tokens',
     ]);
     // Gemini image-output models bill output_image_tokens without requiring input_image_tokens.
-    expect(visiblePricingFields([draft!], 'generation', { supportsImageOutput: true }).map(field => field.metric)).toEqual([
+    expect(visiblePricingFields([draft!], 'generation', { hasImageEndpoint: false, supportsImageOutput: true }).map(field => field.metric)).toEqual([
       'input_tokens',
       'input_cache_read_tokens',
       'input_cache_write_tokens',
@@ -93,7 +93,6 @@ describe('pricing editor model', () => {
       'output_tokens',
       'output_image_tokens',
     ]);
-    // OpenAI image-endpoint models expose input_image_tokens alongside output_image_tokens.
     expect(visiblePricingFields([draft!], 'generation', { hasImageEndpoint: true, supportsImageOutput: true }).map(field => field.metric)).toEqual([
       'input_tokens',
       'input_cache_read_tokens',
@@ -103,7 +102,7 @@ describe('pricing editor model', () => {
       'input_image_tokens',
       'output_image_tokens',
     ]);
-    expect(visiblePricingFields([draft!], 'generation', { hasImageEndpoint: true }).map(field => field.metric)).toEqual([
+    expect(visiblePricingFields([draft!], 'generation', { hasImageEndpoint: true, supportsImageOutput: false }).map(field => field.metric)).toEqual([
       'input_tokens',
       'input_cache_read_tokens',
       'input_cache_write_tokens',

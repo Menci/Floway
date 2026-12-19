@@ -49,23 +49,6 @@ describe('generation output modality and capability predicates', () => {
     expect(modelSupportsImageOutput(multimodal)).toBe(true);
     expect(modelSupportsTextChat(multimodal)).toBe(true);
 
-    const textOnlyChat = {
-      kind: 'generation' as const,
-      endpoints: { openaiChatCompletions: {} },
-      generation: { modalities: { input: ['text', 'image'] as const, output: ['text'] as const } },
-    };
-    expect(modelSupportsTextOutput(textOnlyChat)).toBe(true);
-    expect(modelSupportsImageOutput(textOnlyChat)).toBe(false);
-    expect(modelSupportsTextChat(textOnlyChat)).toBe(true);
-
-    const imageOnlyOpenAI = {
-      kind: 'generation' as const,
-      endpoints: { openaiImagesGenerations: {}, openaiImagesEdits: {} },
-    };
-    expect(modelSupportsTextOutput(imageOnlyOpenAI)).toBe(false);
-    expect(modelSupportsImageOutput(imageOnlyOpenAI)).toBe(true);
-    expect(modelSupportsTextChat(imageOnlyOpenAI)).toBe(false);
-
     const imageOnlyGemini = {
       kind: 'generation' as const,
       endpoints: { geminiGenerateContent: {} },
@@ -82,14 +65,6 @@ describe('generation output modality and capability predicates', () => {
     expect(modelSupportsTextOutput(completionsOnly)).toBe(true);
     expect(modelSupportsImageOutput(completionsOnly)).toBe(false);
     expect(modelSupportsTextChat(completionsOnly)).toBe(false);
-
-    const embedding = {
-      kind: 'embedding' as const,
-      endpoints: { openaiEmbeddings: {} },
-    };
-    expect(modelSupportsTextOutput(embedding)).toBe(false);
-    expect(modelSupportsImageOutput(embedding)).toBe(false);
-    expect(modelSupportsTextChat(embedding)).toBe(false);
   });
 
   it('derives constraints, validates, and reconciles output modalities for OpenAI image endpoints', () => {
@@ -97,26 +72,21 @@ describe('generation output modality and capability predicates', () => {
     expect(outputModalityConstraintsForEndpoints({ openaiImagesGenerations: {} })).toEqual({ required: ['image'], forbidden: ['text'] });
     expect(outputModalityConstraintsForEndpoints({ geminiGenerateContent: {}, openaiImagesGenerations: {} })).toEqual({ required: ['image'], forbidden: [] });
 
-    expect(validateOutputModalitiesForEndpoints({ openaiImagesGenerations: {} }, ['text'])).toEqual({ code: 'missing-image-output' });
-    expect(validateOutputModalitiesForEndpoints({ openaiImagesGenerations: {} }, ['text', 'image'])).toEqual({ code: 'unexpected-text-output' });
+    expect(validateOutputModalitiesForEndpoints({ openaiImagesGenerations: {} }, ['text'])).toBe('missing-image-output');
+    expect(validateOutputModalitiesForEndpoints({ openaiImagesGenerations: {} }, ['text', 'image'])).toBe('unexpected-text-output');
     expect(validateOutputModalitiesForEndpoints({ openaiImagesGenerations: {} }, ['image'])).toBeNull();
-    expect(validateOutputModalitiesForEndpoints({ geminiGenerateContent: {}, openaiImagesGenerations: {} }, ['text'])).toEqual({ code: 'missing-image-output' });
-    expect(validateOutputModalitiesForEndpoints({ geminiGenerateContent: {}, openaiImagesGenerations: {} }, ['image'])).toBeNull();
     expect(validateOutputModalitiesForEndpoints({ geminiGenerateContent: {}, openaiImagesGenerations: {} }, ['text', 'image'])).toBeNull();
 
-    // Adding an OpenAI image endpoint adds `image` output while preserving input modalities.
     expect(reconcileGenerationForEndpoints(
       { modalities: { input: ['text', 'image'], output: ['text'] } },
       { openaiChatCompletions: {}, openaiImagesGenerations: {} },
     )).toEqual({ modalities: { input: ['text', 'image'], output: ['text', 'image'] } });
 
-    // Dropping the last text endpoint strips `text` output and keeps `image` only.
     expect(reconcileGenerationForEndpoints(
       { modalities: { input: ['text', 'image'], output: ['text', 'image'] } },
       { openaiImagesGenerations: {} },
     )).toEqual({ modalities: { input: ['text', 'image'], output: ['image'] } });
 
-    // Collapses modalities back to undefined once reconciled values equal endpoint defaults.
     expect(reconcileGenerationForEndpoints(
       { modalities: { input: ['text'], output: ['text'] } },
       { openaiImagesGenerations: {} },

@@ -3,7 +3,6 @@ import {
   type ExternalImageFetcher,
   type GatewayServices,
 } from '../../../../common/index.ts';
-import { geminiGenerateContentGenerateTargetPicker } from '../../lib/shape.ts';
 import type {
   HostedToolDispatchSpec,
   HostedToolRegistration,
@@ -682,8 +681,7 @@ const buildImageHostedTool = (config: GoogleSearchConfig): PreparedHostedTool =>
   };
 };
 
-export const googleSearchHostedTool: HostedToolRegistration = ({ payload, model }) => {
-  const targetApi = geminiGenerateContentGenerateTargetPicker.pick(model.endpoints);
+export const googleSearchHostedTool: HostedToolRegistration = ({ payload, model, targetApi }) => {
   if (targetApi === 'geminiGenerateContent' && model.options.geminiGenerateContentWebSearch !== 'shim') {
     return { type: 'ok', tools: [] };
   }

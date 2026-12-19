@@ -26,11 +26,6 @@ export const IMAGE_EDIT_TARGET_PREFERENCE: readonly ImageEditTargetApi[] = [
 
 const PURE_IMAGE_ENDPOINTS: ReadonlySet<string> = new Set(IMAGE_ENDPOINT_KEYS);
 
-export interface ImageTargetPicker<T extends ImageTargetApi = ImageTargetApi> {
-  readonly canServe: (model: UpstreamModel) => boolean;
-  readonly pick: (model: UpstreamModel) => T;
-}
-
 const modelSupportsImageTarget = (
   model: UpstreamModel,
   target: ImageTargetApi,
@@ -51,7 +46,10 @@ const modelSupportsImageTarget = (
 export const imageTargetPicker = <const T extends ImageTargetApi>(
   nativeTarget: T,
   targets: readonly T[],
-): ImageTargetPicker<T> => {
+): {
+  readonly canServe: (model: UpstreamModel) => boolean;
+  readonly pick: (model: UpstreamModel) => T;
+} => {
   const preference: readonly T[] = [
     nativeTarget,
     ...targets.filter(target => target !== nativeTarget),

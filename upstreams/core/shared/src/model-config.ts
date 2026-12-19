@@ -330,10 +330,10 @@ const modelField = (value: unknown, label: string): UpstreamModelConfig => {
   }
   if (effectiveKind === 'generation' && generation?.modalities !== undefined) {
     const violation = validateOutputModalitiesForEndpoints(endpoints, generation.modalities.output);
-    if (violation?.code === 'missing-image-output') {
+    if (violation === 'missing-image-output') {
       throw new Error(`Malformed ${label}.generation.modalities.output: OpenAI image endpoints require 'image' output modality`);
     }
-    if (violation?.code === 'unexpected-text-output') {
+    if (violation === 'unexpected-text-output') {
       throw new Error(`Malformed ${label}.generation.modalities.output: OpenAI image-only endpoints cannot declare 'text' output modality`);
     }
   }

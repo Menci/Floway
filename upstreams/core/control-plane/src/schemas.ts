@@ -165,15 +165,23 @@ export const upstreamModelSchema = z.object({
 }).refine(
   m => m.generation === undefined || m.kind === undefined || m.kind === 'generation',
   { message: "generation metadata only allowed when kind === 'generation'", path: ['generation'] },
-).refine(
-  m => m.generation?.modalities === undefined
-    || validateOutputModalitiesForEndpoints(m.endpoints, m.generation.modalities.output)?.code !== 'missing-image-output',
-  { message: "OpenAI image endpoints require 'image' output modality", path: ['generation', 'modalities', 'output'] },
-).refine(
-  m => m.generation?.modalities === undefined
-    || validateOutputModalitiesForEndpoints(m.endpoints, m.generation.modalities.output)?.code !== 'unexpected-text-output',
-  { message: "OpenAI image-only endpoints cannot declare 'text' output modality", path: ['generation', 'modalities', 'output'] },
-).refine(
+).superRefine((m, ctx) => {
+  if (m.generation?.modalities === undefined) return;
+  const violation = validateOutputModalitiesForEndpoints(m.endpoints, m.generation.modalities.output);
+  if (violation === 'missing-image-output') {
+    ctx.addIssue({
+      code: 'custom',
+      message: "OpenAI image endpoints require 'image' output modality",
+      path: ['generation', 'modalities', 'output'],
+    });
+  } else if (violation === 'unexpected-text-output') {
+    ctx.addIssue({
+      code: 'custom',
+      message: "OpenAI image-only endpoints cannot declare 'text' output modality",
+      path: ['generation', 'modalities', 'output'],
+    });
+  }
+}).refine(
   m => kindForEndpoints(m.endpoints) !== 'rerank' || m.rerankTarget !== undefined,
   { message: 'rerankTarget is required when endpoints select rerank', path: ['rerankTarget'] },
 ).refine(

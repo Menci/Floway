@@ -2,6 +2,7 @@ import type { AliasSelection, AliasTarget } from '@floway-dev/gateway-contracts'
 import type { ModelMetadata, UpstreamKind, UpstreamModel } from '@floway-dev/upstream';
 import {
   defaultOutputModalitiesForEndpoints,
+  effectiveOutputModalities,
   kindForEndpoints,
   OUTPUT_MODALITY_ORDER,
   type Modality,
@@ -109,11 +110,7 @@ export const mergeIntoCatalog = (
       hasGeneration: isGeneration,
       allGenerationImageDetailOriginal: isGeneration ? surfacedModel.generation?.image_detail_original === true : true,
       hasDeclaredModalities: isGeneration && surfacedModel.generation?.modalities !== undefined,
-      outputModalities: new Set(
-        isGeneration
-          ? surfacedModel.generation?.modalities?.output ?? defaultOutputModalitiesForEndpoints(surfacedModel.endpoints)
-          : [],
-      ),
+      outputModalities: new Set(effectiveOutputModalities(surfacedModel)),
       firstScope: surfacedModel.opaqueBlobCompatibilityScope,
       scopeConsistent: true,
     });
@@ -145,9 +142,7 @@ export const mergeIntoCatalog = (
       existing.generation = { ...existing.generation, image_detail_original: false };
     }
 
-    const incomingOutput = surfacedModel.generation?.modalities?.output
-      ?? defaultOutputModalitiesForEndpoints(surfacedModel.endpoints);
-    for (const modality of incomingOutput) state.outputModalities.add(modality);
+    for (const modality of effectiveOutputModalities(surfacedModel)) state.outputModalities.add(modality);
     if (surfacedModel.generation?.modalities !== undefined) {
       state.hasDeclaredModalities = true;
     }
