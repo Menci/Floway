@@ -448,17 +448,15 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
               groupByLabel={t('monitoring.performance.groupBy.label')}
               onGroupByChange={changeGroupBy}
             />
-            <div className="ml-auto flex-none">
-              <MonitoringTimeRange
-                addressOf={range => addressOf({ range })}
-                ariaLabel={t('monitoring.performance.range.label')}
-                loadedAt={loadedAt}
-                onChange={changeRange}
-                onEditingChange={setEditingRange}
-                range={loadedQuery.range}
-                resetUpstreamId={singleUpstream(loadedQuery.filters)}
-              />
-            </div>
+            <MonitoringTimeRange
+              addressOf={range => addressOf({ range })}
+              ariaLabel={t('monitoring.performance.range.label')}
+              loadedAt={loadedAt}
+              onChange={changeRange}
+              onEditingChange={setEditingRange}
+              range={loadedQuery.range}
+              resetUpstreamId={singleUpstream(loadedQuery.filters)}
+            />
           </div>
           <div className="flex items-end gap-3 min-w-0 flex-wrap">
             <MonitoringFilterFields

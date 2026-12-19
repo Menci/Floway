@@ -2,26 +2,33 @@ import { ChevronLeftRegular, ChevronRightRegular } from '@fluentui/react-icons';
 import { useEffect, useMemo, useState } from 'react';
 
 import { useTranslation } from '../../i18n/translation';
+import { useUpstreamWebRegistration } from '../../upstreams';
 import { localizeDisplay } from '../upstream-metrics/display-name';
 import { isResetRange, type DashboardRange, type DashboardResetRange } from './dashboard-time';
-import { metricResolver, readMetricSeries, readResets, resetWindows } from './reset-cycles';
+import { loadResetPage, readMetricSeries, resetWindows, type ResetWindow } from './reset-cycles';
 import { upstreamMetricIdentityKey } from '@floway-dev/upstream-shared';
 import { numericDate, numericTime } from '@floway-dev/web-lib';
-import { Dropdown, PANEL_STACK_CLASS, TooltipIconButton } from '@floway-dev/web-ui';
+import { Dropdown, PANEL_STACK_CLASS, TIGHT_STACK_CLASS, TooltipIconButton } from '@floway-dev/web-ui';
 import { Button, Field, Option, Spinner, Text } from '@floway-dev/web-winui';
 
-export const useResetSupport = (upstreamId: string | null) => {
-  const [supported, setSupported] = useState<string>();
+const useMetricSeries = (upstreamId: string | null, before?: number) => {
+  const [series, setSeries] = useState<{ id: string; before: number | undefined; result: Awaited<ReturnType<typeof readMetricSeries>> }>();
   useEffect(() => {
     if (!upstreamId) return;
     const controller = new AbortController();
-    void readMetricSeries(upstreamId, controller.signal).then(({ data, error }) => {
-      // A failed capability request can be retried by opening the picker.
-      if (!controller.signal.aborted) setSupported(error || metricResolver(data.kind) ? upstreamId : undefined);
+    void readMetricSeries(upstreamId, controller.signal, before).then(result => {
+      if (!controller.signal.aborted) setSeries({ id: upstreamId, before, result });
     });
     return () => controller.abort();
-  }, [upstreamId]);
-  return supported === upstreamId;
+  }, [upstreamId, before]);
+  return series?.id === upstreamId && series.before === before ? series.result : undefined;
+};
+
+export const useResetSupport = (upstreamId: string | null) => {
+  const series = useMetricSeries(upstreamId);
+  const registration = useUpstreamWebRegistration(series?.data?.kind ?? null);
+  // A failed capability request can be retried by opening the picker.
+  return !!series?.error || registration?.resolveMetricDisplays !== undefined;
 };
 
 interface PickerProps {
@@ -33,17 +40,10 @@ interface PickerProps {
 
 export function ResetCyclePicker(props: PickerProps) {
   const { upstreamId, loadedAt, finish } = props;
-  const [series, setSeries] = useState<Awaited<ReturnType<typeof readMetricSeries>>>();
-  useEffect(() => {
-    const controller = new AbortController();
-    void readMetricSeries(upstreamId, controller.signal, loadedAt).then(result => {
-      if (!controller.signal.aborted) setSeries(result);
-    });
-    return () => controller.abort();
-  }, [loadedAt, upstreamId]);
+  const series = useMetricSeries(upstreamId, loadedAt);
   const windows = useMemo(() => series?.data && resetWindows(series.data), [series]);
   const { t } = useTranslation();
-  const [key, setKey] = useState(isResetRange(props.range) ? upstreamMetricIdentityKey(props.range.metric) : undefined);
+  const [key, setKey] = useState(() => isResetRange(props.range) ? upstreamMetricIdentityKey(props.range.metric) : undefined);
   if (!series) return <Spinner size="small" label={t('common.loading')} />;
   if (!windows?.length) return <div className={PANEL_STACK_CLASS}>
     <Text role={series.error ? 'alert' : 'status'}>{series.error?.message ?? t('monitoring.controls.cycle.empty')}</Text>
@@ -63,55 +63,46 @@ export function ResetCyclePicker(props: PickerProps) {
   </div>;
 }
 
-const dateTime = (ms: number) => `${numericDate(new Date(ms), true)} ${numericTime(new Date(ms))}`;
+const dateTime = (ms: number) => {
+  const date = new Date(ms);
+  return <span className="inline-block">{numericDate(date, true)} {numericTime(date)}</span>;
+};
 
-function CycleNavigator({ upstreamId, loadedAt, range, window, finish }: PickerProps & { window: ReturnType<typeof resetWindows>[number] }) {
+function CycleNavigator({ upstreamId, loadedAt, range, window, finish }: PickerProps & { window: ResetWindow }) {
   const { t } = useTranslation();
-  const { identity, rule } = window;
-  // Keep an extra boundary at each page edge so even a distant URL can be
-  // browsed in both directions without fetching all intervening history.
   const [cursor, setCursor] = useState(() => isResetRange(range) && range.end !== null
     && upstreamMetricIdentityKey(range.metric) === window.key ? range.start : undefined);
-  const [page, setPage] = useState<{ starts: number[]; index: number; older: boolean; newer: boolean }>();
-  const [error, setError] = useState<string>();
+  const [page, setPage] = useState<Awaited<ReturnType<typeof loadResetPage>>>();
   useEffect(() => {
     const controller = new AbortController();
-    const read = (before: number, from?: number) => readResets({
-      upstream_id: upstreamId, kind: rule.kind, metric: identity, full: rule.full, view: 'history',
-      before, ...(from !== undefined && { from }),
-    }, controller.signal);
-    void Promise.all([read(cursor ?? loadedAt), cursor === undefined ? null : read(loadedAt, cursor)]).then(([past, recent]) => {
-      if (controller.signal.aborted) return;
-      if (past.error) { setError(past.error.message); return; }
-      if (recent?.error) { setError(recent.error.message); return; }
-      const newer = recent?.data.starts.toReversed() ?? [];
-      setPage({
-        starts: [...newer, ...past.data.starts], index: Math.max(0, newer.length - 1),
-        older: past.data.hasMore, newer: recent?.data.hasMore ?? false,
-      });
+    void loadResetPage(upstreamId, window, loadedAt, cursor, controller.signal).then(result => {
+      if (!controller.signal.aborted) setPage(result);
     });
     return () => controller.abort();
-  }, [cursor, loadedAt, upstreamId, identity, rule]);
-  if (error) return <><Text role="alert">{error}</Text><Button onClick={() => finish()}>{t('ui.cancel')}</Button></>;
+  }, [cursor, loadedAt, upstreamId, window]);
   if (!page) return <Spinner size="small" label={t('common.loading')} />;
-  const { starts, index } = page;
+  if (page.error) return <>
+    <Text role="alert">{page.error.message}</Text>
+    <Button onClick={() => finish()}>{t('ui.cancel')}</Button>
+  </>;
+  const { starts, index, older, newer } = page.data;
   const start = starts[index];
   const end = starts[index - 1] ?? null;
   const move = (next: number) => {
-    if ((page.older && next === starts.length - 1) || (page.newer && next === 0)) {
+    if ((older && next === starts.length - 1) || (newer && next === 0)) {
       setPage(undefined);
       setCursor(starts[next]);
-    } else setPage({ ...page, index: next });
+    } else setPage({ data: { ...page.data, index: next } });
   };
   return <>
     {start === undefined ? <Text>{t('monitoring.controls.cycle.empty')}</Text>
       : <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2">
           <TooltipIconButton disabledFocusable={index === starts.length - 1} icon={<ChevronLeftRegular />}
             label={t('monitoring.controls.cycle.older')} onClick={() => move(index + 1)} />
-          <div className="text-center" role="status">
-            <Text weight="semibold">{page.newer ? t('monitoring.controls.cycle.history') : index === 0 ? t('monitoring.controls.cycle.current')
+          <div className={TIGHT_STACK_CLASS} role="status">
+            <Text align="center" weight="semibold">{newer ? t('monitoring.controls.cycle.history') : index === 0 ? t('monitoring.controls.cycle.current')
               : index === 1 ? t('monitoring.controls.cycle.previous') : t('monitoring.controls.cycle.ago', { count: index })}</Text>
-            <Text as="p" size={200}>{dateTime(start)} – {dateTime(end ?? loadedAt)}</Text>
+            <Text align="center" size={200}>{dateTime(start)} – {dateTime(end ?? loadedAt)}</Text>
           </div>
           <TooltipIconButton disabledFocusable={index === 0} icon={<ChevronRightRegular />}
             label={t('monitoring.controls.cycle.newer')} onClick={() => move(index - 1)} />
@@ -119,7 +110,7 @@ function CycleNavigator({ upstreamId, loadedAt, range, window, finish }: PickerP
     <div className="flex justify-end gap-2">
       <Button onClick={() => finish()}>{t('ui.cancel')}</Button>
       <Button appearance="primary" disabled={start === undefined} onClick={() => {
-        if (start !== undefined) finish({ kind: 'reset-cycle', upstreamId, metric: identity, rule, start, end });
+        if (start !== undefined) finish({ kind: 'reset-cycle', upstreamId, metric: window.identity, rule: window.rule, start, end });
       }}>{t('monitoring.controls.cycle.apply')}</Button>
     </div>
   </>;

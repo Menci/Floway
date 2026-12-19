@@ -176,17 +176,15 @@ export default function DashboardMonitorUsage({ loaderData }: Route.ComponentPro
     <Panel className={`${PANEL_STACK_CLASS} min-w-0`}>
       <div className="flex items-end gap-3 min-w-0 flex-wrap">
         {availableDimensions && <UsageGrouping disabled={refreshing} dimensions={availableDimensions} groupBy={loadedQuery.groupBy} onChange={changeGroupBy} />}
-        <div className="ml-auto flex-none">
-          <MonitoringTimeRange
-            addressOf={range => addressOf({ range })}
-            ariaLabel={t('monitoring.usage.range.label')}
-            loadedAt={loadedAt}
-            onChange={changeRange}
-            onEditingChange={setEditingRange}
-            range={loadedQuery.range}
-            resetUpstreamId={singleUsageUpstream(loadedQuery.filters)}
-          />
-        </div>
+        <MonitoringTimeRange
+          addressOf={range => addressOf({ range })}
+          ariaLabel={t('monitoring.usage.range.label')}
+          loadedAt={loadedAt}
+          onChange={changeRange}
+          onEditingChange={setEditingRange}
+          range={loadedQuery.range}
+          resetUpstreamId={singleUsageUpstream(loadedQuery.filters)}
+        />
       </div>
       {availableDimensions && <div className="flex items-end gap-3 min-w-0 flex-wrap">
         <MonitoringFilterFields

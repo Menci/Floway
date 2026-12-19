@@ -1,6 +1,6 @@
 import type { InferRequestType } from 'hono/client';
 
-import { api, callApi, type GlobalError } from '../../api/client';
+import { api, callApi, type ApiResult, type GlobalError } from '../../api/client';
 import { upstreamWebRegistry } from '../../upstreams';
 import { isResetRange, type DashboardRange } from './dashboard-time';
 import { upstreamMetricIdentityKey } from '@floway-dev/upstream-shared';
@@ -10,12 +10,10 @@ export const readMetricSeries = (upstreamId: string, signal: AbortSignal, before
 
 type MetricSeries = NonNullable<Awaited<ReturnType<typeof readMetricSeries>>['data']>;
 
-export const metricResolver = (kind: MetricSeries['kind']) => kind === null ? undefined : upstreamWebRegistry.find(kind)?.resolveMetricDisplays;
-
 export const resetWindows = ({ kind, records }: MetricSeries) => {
   if (kind === null) return [];
   const registryVersion = upstreamWebRegistry.getVersion();
-  const series = metricResolver(kind)?.(records, { quotaDisplay: 'remaining' }) ?? [];
+  const series = upstreamWebRegistry.find(kind)?.resolveMetricDisplays?.(records, { quotaDisplay: 'remaining' }) ?? [];
   return series.flatMap(({ identity, display }) => display.resetAt === undefined ? [] : [{
     identity, display, key: upstreamMetricIdentityKey(identity), rule: { kind, full: display.resetAt, registryVersion },
   }]);
@@ -23,8 +21,32 @@ export const resetWindows = ({ kind, records }: MetricSeries) => {
 
 type ResetQuery = InferRequestType<(typeof api.api)['upstream-metrics']['resets']['$post']>['json'];
 
-export const readResets = (json: ResetQuery, signal: AbortSignal) =>
+const readResets = (json: ResetQuery, signal: AbortSignal) =>
   callApi(() => api.api['upstream-metrics'].resets.$post({ json }, { init: { signal } }));
+
+export type ResetWindow = ReturnType<typeof resetWindows>[number];
+type ResetPage = { starts: number[]; index: number; older: boolean; newer: boolean };
+
+// The inclusive forward page owns the cursor. Reverse it so the combined
+// boundaries run newest first, even when a URL opens deep in history.
+export const loadResetPage = async (
+  upstreamId: string, { identity, rule }: ResetWindow, at: number, cursor: number | undefined, signal: AbortSignal,
+): Promise<ApiResult<ResetPage>> => {
+  const read = (before: number, from?: number) => readResets({
+    upstream_id: upstreamId, kind: rule.kind, metric: identity, full: rule.full, view: 'history',
+    before, ...(from !== undefined && { from }),
+  }, signal);
+  const [past, recent] = await Promise.all([read(cursor ?? at), cursor === undefined ? null : read(at, cursor)]);
+  if (past.error) return past;
+  if (recent?.error) return recent;
+  const newer = recent?.data.starts.toReversed() ?? [];
+  return {
+    data: {
+      starts: [...newer, ...past.data.starts], index: Math.max(0, newer.length - 1),
+      older: past.data.hasMore, newer: recent?.data.hasMore ?? false,
+    },
+  };
+};
 
 // Recheck URL boundaries against the selected upstream. Only an open cycle follows a new reset.
 export const resolveResetRange = async (

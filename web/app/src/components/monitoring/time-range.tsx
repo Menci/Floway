@@ -4,17 +4,21 @@ import { useTranslation } from '../../i18n/translation';
 import { dashboardInterval, isResetRange, sameDashboardRange, type DashboardPreset, type DashboardRange } from './dashboard-time';
 import { ResetCyclePicker, useResetSupport } from './reset-cycle-picker';
 import { calendarDate, parseCalendarDate, numericDate, numericDateTime } from '@floway-dev/web-lib';
-import { ChoiceGroup } from '@floway-dev/web-ui';
+import { ChoiceGroup, LISTBOX_POSITIONING } from '@floway-dev/web-ui';
 import { CalendarRange, type CalendarRangeSelection } from '@floway-dev/web-ui/calendar-range';
-import { Popover, PopoverSurface } from '@floway-dev/web-winui';
+import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
+import { Popover, PopoverSurface, Tooltip } from '@floway-dev/web-winui';
 
 type Picker =
   | { kind: 'custom'; date: string; draft: CalendarRangeSelection }
   | { kind: 'reset-cycle'; upstreamId: string; loadedAt: number; range: DashboardRange };
 
-export function MonitoringTimeRange({ addressOf, ariaLabel, loadedAt, onChange, onEditingChange, range, resetUpstreamId = null, resetSupported }: {
+export function MonitoringTimeRange({
+  addressOf, ariaLabel, inert, loadedAt, onChange, onEditingChange, range, resetUpstreamId = null, resetSupported,
+}: {
   addressOf: ((range: DashboardRange) => string) | null;
   ariaLabel: string;
+  inert?: boolean;
   loadedAt: number;
   onChange: (range: DashboardRange) => void;
   onEditingChange: (editing: boolean) => void;
@@ -90,13 +94,15 @@ export function MonitoringTimeRange({ addressOf, ariaLabel, loadedAt, onChange, 
   const selected = typeof range === 'string' ? range : cycle ? 'reset-cycle' : 'custom';
   const interval = cycle && dashboardInterval(cycle, loadedAt);
   const formatEndpoint = (date: string) => numericDate(parseCalendarDate(date), true);
-  return <div className="floway-monitoring-range" data-cycles={supported || undefined} ref={groupRef}>
+  return <div className="floway-monitoring-range" inert={inert} ref={groupRef}>
     <div className="floway-monitoring-range-caption">
-      {cycle && interval && <button aria-label={t('monitoring.controls.cycle.choose')} className="floway-monitoring-range-caption-button winui-focus-rect"
-        title={t('monitoring.controls.cycle.hours', { start: numericDateTime(new Date(interval.start)), end: numericDateTime(new Date(interval.end)) })}
-        onClick={() => begin('reset-cycle')} type="button">
-        {numericDateTime(new Date(cycle.start))} – {numericDateTime(new Date(cycle.end ?? loadedAt))}
-      </button>}
+      {cycle && interval && <Tooltip relationship="description" content={t('monitoring.controls.cycle.hours', {
+        start: numericDateTime(new Date(interval.start)), end: numericDateTime(new Date(interval.end)),
+      })}>
+        <button aria-label={t('monitoring.controls.cycle.choose')} className="floway-monitoring-range-caption-button winui-focus-rect" onClick={() => begin('reset-cycle')} type="button">
+          {numericDateTime(new Date(cycle.start))} – {numericDateTime(new Date(cycle.end ?? loadedAt))}
+        </button>
+      </Tooltip>}
       {calendar && <button aria-label={t('monitoring.controls.range.choose')} className="floway-monitoring-range-caption-button winui-focus-rect" onClick={() => begin('custom')} type="button">
         {formatEndpoint(calendar.start)}{' - '}{formatEndpoint(calendar.end)}
       </button>}
@@ -118,11 +124,16 @@ export function MonitoringTimeRange({ addressOf, ariaLabel, loadedAt, onChange, 
       if (data.open) return;
       if (event.type === 'keydown' && 'key' in event && event.key === 'Escape') close();
       else if (!owns(event.target)) close();
-    }} positioning={{ ...(target === null ? {} : { target }), position: 'below', align: 'end', fallbackPositions: ['above'] }}>
+    }} positioning={{
+      ...(pickingCycle ? LISTBOX_POSITIONING : { position: 'below', fallbackPositions: ['above'] }),
+      ...(target === null ? {} : { target }), align: 'end',
+    }}>
       <PopoverSurface aria-label={t(pickingCycle ? 'monitoring.controls.cycle.choose' : 'monitoring.controls.range.choose')}
-        className={pickingCycle ? 'floway-reset-cycle-surface' : 'floway-date-range-surface'} id={popupId} ref={surfaceRef}>
+        className={pickingCycle ? 'floway-reset-cycle-surface !p-0' : 'floway-date-range-surface'} id={popupId} ref={surfaceRef}>
         {picker?.kind === 'custom' && <CalendarRange autoFocus displayDate={picker.date} onChange={select} value={picker.draft} />}
-        {pickingCycle && <ResetCyclePicker upstreamId={picker.upstreamId} loadedAt={picker.loadedAt} range={picker.range} finish={finish} />}
+        {pickingCycle && <ScrollArea axes="vertical" noTabIndex contentClassName="p-[var(--floway-panel-inset)]">
+          <ResetCyclePicker upstreamId={picker.upstreamId} loadedAt={picker.loadedAt} range={picker.range} finish={finish} />
+        </ScrollArea>}
       </PopoverSurface>
     </Popover>
   </div>;
