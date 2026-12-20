@@ -21,8 +21,8 @@ import {
   type UpstreamModel,
 } from '@floway-dev/upstream';
 
-// Wrap target routing so Codex receives the plaintext marker on both
-// native Responses events and events reconstructed by translation.
+// Apply the shim before target routing to restore the plaintext
+// marker on both native and translated Responses events.
 // Encrypted collaboration history rejects fail-closed on ingress with a
 // failover-eligible 400 error so failover can try a non-shimmed candidate or
 // return HTTP 400 when all candidates reject.
