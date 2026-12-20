@@ -21,8 +21,8 @@ import {
   type UpstreamModel,
 } from '@floway-dev/upstream';
 
-// Rewrites the reserved `collaboration` namespace to an ordinary upstream
-// namespace for plaintext execution and restores client identities on egress.
+// Wrap target routing so Codex receives the plaintext marker on both
+// native Responses events and events reconstructed by translation.
 // Encrypted collaboration history rejects fail-closed on ingress with a
 // failover-eligible 400 error so failover can try a non-shimmed candidate or
 // return HTTP 400 when all candidates reject.
@@ -46,7 +46,7 @@ export const shimOpenAIResponsesCollaborationStage = defineStep({
     response: required<ProtocolOperationResult<'openaiResponses'>>(),
   },
   execute: async (req, scope) => {
-    const rewritten = rewriteCollaborationShimPayload(req.payload, req.model.options);
+    const rewritten = rewriteCollaborationShimPayload(req.payload, req.model);
     if (rewritten.kind === 'unchanged') return await scope.next(req);
     if (rewritten.kind === 'error') {
       return { response: rewritten.error };
