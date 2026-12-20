@@ -2,10 +2,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { serve, upgradeWebSocket } from '@hono/node-server';
-import { WebSocketServer } from 'ws';
-
 import { bootstrapNodePlatform } from './src/bootstrap.ts';
+import { createNodeHttpServer, upgradeNodeWebSocket } from './src/http-server.ts';
 import { applyMigrations } from './src/migrate.ts';
 import { createNodePluginSdkAssetStore, nodePluginSdkDistDir } from './src/plugin-sdk-assets.ts';
 import { createNodePluginServerLoader } from './src/plugin-server-loader.ts';
@@ -31,12 +29,7 @@ initBackgroundSchedulerResolver(_c => promise => {
   promise.catch(err => console.error('[background]', err));
 });
 
-initWebSocketUpgradeResolver((c, events, upgradeHeaders) => {
-  for (const [name, value] of upgradeHeaders ?? []) {
-    c.header(name, value, { append: true });
-  }
-  return upgradeWebSocket(c, events, { onError: err => console.error('[websocket]', err) });
-});
+initWebSocketUpgradeResolver(upgradeNodeWebSocket);
 
 const platform = bootstrapNodePlatform();
 const port = Number(getEnvOptional('PORT', '8788'));
@@ -92,11 +85,9 @@ const scheduleBackground = (promise: Promise<unknown>): void => {
 };
 startScheduledMaintenance(() => runScheduledMaintenance(scheduledRuntimeLocation, scheduleBackground));
 
-serve({
-  fetch,
-  hostname,
-  port,
-  websocket: { server: new WebSocketServer({ noServer: true }) },
-}, info => {
-  console.log(`Floway listening on http://localhost:${info.port}`);
+const server = createNodeHttpServer({ fetch, hostname });
+server.listen(port, hostname, () => {
+  const address = server.address();
+  const listeningPort = address && typeof address !== 'string' ? address.port : port;
+  console.log(`Floway listening on http://localhost:${listeningPort}`);
 });
