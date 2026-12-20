@@ -13,7 +13,7 @@ test('generationFromCopilotRaw returns undefined when capabilities.supports is a
   assertEquals(generationFromCopilotRaw({ id: 'test-model', capabilities: { type: 'chat' } }), undefined);
 });
 
-test('generationFromCopilotRaw combines vision, reasoning effort, budget, and adaptive thinking', () => {
+test('generationFromCopilotRaw combines vision, reasoning effort, budget, adaptive, and can_disable', () => {
   const generation = generationFromCopilotRaw(rawModel({
     vision: true,
     reasoning_effort: ['low', 'medium', 'high'],
@@ -27,6 +27,16 @@ test('generationFromCopilotRaw combines vision, reasoning effort, budget, and ad
       effort: { supported: ['low', 'medium', 'high'], default: 'medium' },
       budget_tokens: { min: 1024, max: 32768 },
       adaptive: true,
+      can_disable: true,
+    },
+  });
+
+  assertEquals(generationFromCopilotRaw(rawModel({
+    reasoning_effort: ['none', 'low', 'medium', 'high'],
+  })), {
+    reasoning: {
+      effort: { supported: ['low', 'medium', 'high'], default: 'medium' },
+      can_disable: true,
     },
   });
 });

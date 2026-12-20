@@ -204,7 +204,11 @@ function AgentConfigurationFields({ agent, configuration, models, onChange }: {
   const codexModel = configuration.codex.model
     ? models.find(model => model.id === configuration.codex.model)
     : rankAgentSetupModels(models, { family: 'codex' })[0];
-  const effortOptions = codexModel?.generation?.reasoning?.effort?.supported ?? [];
+  const codexReasoning = codexModel?.generation?.reasoning;
+  const effortOptions = [
+    ...(codexReasoning?.can_disable === true ? ['none'] : []),
+    ...(codexReasoning?.effort?.supported ?? []),
+  ];
   const patchPi = (patch: Partial<AgentSetupConfiguration['pi']>) => onChange(current => ({ ...current, pi: { ...current.pi, ...patch } }));
 
   if (agent === 'pi' || agent === 'omp') {

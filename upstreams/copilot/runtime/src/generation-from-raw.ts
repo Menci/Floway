@@ -35,7 +35,9 @@ export const generationFromCopilotRaw = (raw: CopilotRawModel): GenerationModelI
   }
 
   const reasoning: NonNullable<GenerationModelInfo['reasoning']> = {};
-  const efforts = supports?.reasoning_effort;
+  const rawEfforts = supports?.reasoning_effort;
+  const hasNoneEffort = rawEfforts?.includes('none') === true;
+  const efforts = rawEfforts?.filter(effort => effort !== 'none');
   if (efforts && efforts.length > 0) {
     const def = efforts.includes('medium') ? 'medium' : efforts[0];
     reasoning.effort = { supported: efforts, default: def };
@@ -52,7 +54,16 @@ export const generationFromCopilotRaw = (raw: CopilotRawModel): GenerationModelI
     reasoning.adaptive = true;
   }
 
-  if (Object.keys(reasoning).length > 0) generation.reasoning = reasoning;
+  if (Object.keys(reasoning).length > 0) {
+    // Effort-only OpenAI models include "none" in `reasoning_effort` when
+    // reasoning can be disabled; budget/adaptive models run through Copilot's
+    // Messages surface where disabling omits the `thinking` block.
+    // https://github.com/microsoft/vscode-copilot-chat/blob/5863f5a7088958050792b5dccbe8b46c6e13eccc/src/platform/endpoint/node/messagesApi.ts#L144-L168
+    if (hasNoneEffort || reasoning.budget_tokens !== undefined || reasoning.adaptive === true) {
+      reasoning.can_disable = true;
+    }
+    generation.reasoning = reasoning;
+  }
 
   return Object.keys(generation).length > 0 ? generation : undefined;
 };

@@ -156,7 +156,7 @@ test('real Pi SDK refresh replaces and removes models while retaining full capab
     cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
     headers: { 'x-model-capability': id, 'accept-encoding': 'identity' }, compat: { supportsDeveloperRole: false },
   });
-  piFixture.models = [fixture('first-model'), { ...fixture('budget-model'), api: 'anthropic-messages', baseUrl: modelServer.url, thinkingBudgets: { minimal: 4096, low: 4096, medium: 8192, high: 10000 }, effortOverrides: { low: 'fast' } }, { ...fixture('mandatory-model'), thinkingLevelMap: { off: null, minimal: null, low: null, medium: null, high: null, xhigh: null, max: null } }, ...['adaptive-model', 'adaptive-mandatory-model'].map(id => ({ ...fixture(id), api: 'anthropic-messages', baseUrl: modelServer.url, thinkingLevelMap: { off: id === 'adaptive-model' ? 'off' : null, minimal: null, low: null, medium: null, high: 'high', xhigh: null, max: null }, compat: { forceAdaptiveThinking: true }, payloadRemovals: [['output_config', 'effort']] }))];
+  piFixture.models = [fixture('first-model'), { ...fixture('budget-model'), api: 'anthropic-messages', baseUrl: modelServer.url, thinkingBudgets: { minimal: 4096, low: 4096, medium: 8192, high: 10000 }, effortOverrides: { low: 'fast' } }, { ...fixture('adaptive-model'), api: 'anthropic-messages', baseUrl: modelServer.url, thinkingLevelMap: { off: 'off', minimal: null, low: null, medium: null, high: 'high', xhigh: null, max: null }, compat: { forceAdaptiveThinking: true }, payloadRemovals: [['output_config', 'effort']] }];
   const refreshedModel = {
     ...fixture('second-model'),
     inputLimits: { images: { resize: { maxWidth: 1234, maxHeight: 987, maxBytes: 345678, jpegQuality: 72 } } },
@@ -190,8 +190,8 @@ const runtime = session.modelRuntime;
 const models = () => runtime.getModels().filter(model => model.provider === 'floway');
 const snapshots = [models()];
 const context = { messages: [{ role: 'user', content: 'Hello', timestamp: Date.now() }] };
-for (const id of ['first-model', 'budget-model', 'mandatory-model', 'adaptive-model', 'adaptive-mandatory-model']) {
-  const response = await runtime.completeSimple(runtime.getModel('floway', id), context, { reasoning: id.startsWith('adaptive') ? 'high' : 'low', headers: { 'x-request-capability': id, 'aCcEpT-EnCoDiNg': 'identity' }, onPayload: payload => { if (id.startsWith('adaptive')) payload.output_config = { ...payload.output_config, format: { type: 'json_schema', schema: { type: 'object' } } }; } });
+for (const id of ['first-model', 'budget-model', 'adaptive-model']) {
+  const response = await runtime.completeSimple(runtime.getModel('floway', id), context, { reasoning: id === 'adaptive-model' ? 'high' : 'low', headers: { 'x-request-capability': id, 'aCcEpT-EnCoDiNg': 'identity' }, onPayload: payload => { if (id === 'adaptive-model') payload.output_config = { ...payload.output_config, format: { type: 'json_schema', schema: { type: 'object' } } }; } });
   assert.equal(response.stopReason, 'stop', response.errorMessage);
 }
 const budgetModel = runtime.getModel('floway', 'budget-model');
@@ -264,14 +264,10 @@ process.stdout.write(JSON.stringify(snapshots));
   const budgetRequests = modelServer.requests.filter(request => request.body?.model === 'budget-model');
   expect((budgetRequests[1]?.body?.output_config as { effort: string }).effort, 'the native payload callback can customize one request').toBe('request-only');
   expect((budgetRequests[2]?.body?.output_config as { effort: string }).effort, 'subsequent requests use the unchanged model metadata').toBe('fast');
-  const mandatory = modelServer.requests.find(request => request.body?.model === 'mandatory-model');
-  expect(mandatory?.body?.reasoning, 'uncontrollable mandatory reasoning does not fabricate an effort or off request').toBe(undefined);
-  for (const id of ['adaptive-model', 'adaptive-mandatory-model']) {
-    const request = modelServer.requests.find(request => request.body?.model === id);
-    const thinking = request?.body?.thinking as { type: string };
-    expect(thinking.type, 'adaptive-only models enable their advertised native mode').toBe('adaptive');
-    const outputConfig = request?.body?.output_config as { effort?: string; format?: unknown };
-    expect(outputConfig.effort, 'no unadvertised effort is fabricated').toBe(undefined);
-    expect(outputConfig.format !== undefined).toBeTruthy();
-  }
+  const adaptiveRequest = modelServer.requests.find(request => request.body?.model === 'adaptive-model');
+  const adaptiveThinking = adaptiveRequest?.body?.thinking as { type: string };
+  expect(adaptiveThinking.type, 'adaptive-only models enable their advertised native mode').toBe('adaptive');
+  const outputConfig = adaptiveRequest?.body?.output_config as { effort?: string; format?: unknown };
+  expect(outputConfig.effort, 'no unadvertised effort is fabricated').toBe(undefined);
+  expect(outputConfig.format !== undefined).toBeTruthy();
 });

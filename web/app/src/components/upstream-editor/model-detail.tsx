@@ -52,7 +52,7 @@ import {
   Text,
 } from '@floway-dev/web-winui';
 
-const reasoningPresets = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+const reasoningPresets = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
 export function ModelDetail({
   onChange,
@@ -116,7 +116,8 @@ export function ModelDetail({
 
   const updateReasoning = (update: FieldPatch<NonNullable<GenerationModelInfo['reasoning']>>) => {
     const reasoning = applyFieldPatch(row.config.generation?.reasoning ?? {}, update);
-    updateGeneration({ reasoning: Object.keys(reasoning).length ? reasoning : undefined });
+    const hasControl = reasoning.effort !== undefined || reasoning.budget_tokens !== undefined || reasoning.adaptive === true;
+    updateGeneration({ reasoning: hasControl ? reasoning : undefined });
   };
 
   const validationIssues = revealValidation ? modelValidationIssues(row.config, record.kind) : [];
@@ -129,8 +130,9 @@ export function ModelDetail({
   const summaryError = validationIssues.find(issue => issue.field === 'configuration' || issue.field === 'pricing' || issue.field === 'reasoning');
   const effort = row.config.generation?.reasoning?.effort;
   const budget = row.config.generation?.reasoning?.budget_tokens;
-  const mandatory = row.config.generation?.reasoning?.mandatory === true;
-  const controlledReasoning = effort !== undefined || budget !== undefined || row.config.generation?.reasoning?.adaptive === true;
+  const adaptive = row.config.generation?.reasoning?.adaptive === true;
+  const hasReasoningControl = effort !== undefined || budget !== undefined || adaptive;
+  const canDisable = row.config.generation?.reasoning?.can_disable === true;
   const opaqueBlobCompatibilityScope = row.config.opaqueBlobCompatibilityScope;
   const bindOpaqueBlobsToUpstream = opaqueBlobCompatibilityScope?.bindToUpstream ?? true;
   const decisionTargetSpec = registration.decisionTarget;
@@ -256,10 +258,10 @@ export function ModelDetail({
           {hasChat && <div aria-labelledby={reasoningLabelId} className="grid gap-3" role="group">
             <Text id={reasoningLabelId} weight="semibold">{t('models.editor.reasoning')}</Text>
             <div className="flex flex-wrap gap-4">
-              <Switch checked={effort !== undefined} disabled={mandatory} readOnly={fieldsReadOnly} label={t('models.editor.effortLevels')} onChange={(_, data) => updateReasoning({ effort: data.checked ? { supported: ['low', 'medium', 'high'], default: 'medium' } : undefined })} />
-              <Switch checked={budget !== undefined} disabled={mandatory} readOnly={fieldsReadOnly} label={t('models.editor.budgetTokens')} onChange={(_, data) => updateReasoning({ budget_tokens: data.checked ? {} : undefined })} />
-              <Switch checked={row.config.generation?.reasoning?.adaptive === true} disabled={mandatory} readOnly={fieldsReadOnly} label={t('models.editor.adaptive')} onChange={(_, data) => updateReasoning({ adaptive: data.checked ? true : undefined })} />
-              <Switch checked={mandatory} disabled={controlledReasoning} readOnly={fieldsReadOnly} label={t('models.editor.mandatory')} onChange={(_, data) => updateReasoning({ mandatory: data.checked ? true : undefined })} />
+              <Switch checked={effort !== undefined} readOnly={fieldsReadOnly} label={t('models.editor.effortLevels')} onChange={(_, data) => updateReasoning({ effort: data.checked ? { supported: ['low', 'medium', 'high'], default: 'medium' } : undefined })} />
+              <Switch checked={budget !== undefined} readOnly={fieldsReadOnly} label={t('models.editor.budgetTokens')} onChange={(_, data) => updateReasoning({ budget_tokens: data.checked ? {} : undefined })} />
+              <Switch checked={adaptive} readOnly={fieldsReadOnly} label={t('models.editor.adaptive')} onChange={(_, data) => updateReasoning({ adaptive: data.checked ? true : undefined })} />
+              <Switch checked={canDisable} disabled={!hasReasoningControl} readOnly={fieldsReadOnly} label={t('models.editor.canDisable')} onChange={(_, data) => updateReasoning({ can_disable: data.checked ? true : undefined })} />
             </div>
             {effort && <EffortEditor readOnly={fieldsReadOnly} effort={effort} onChange={next => updateReasoning({ effort: next })} t={t} />}
             {budget && <div className={`${TWO_COLUMN_FORM_CLASS} gap-4 max-w-[420px]`}>

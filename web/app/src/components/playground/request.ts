@@ -159,10 +159,12 @@ export const generationOptions = (
   if (api === 'anthropicMessages') {
     return {
       max_tokens: anthropicMessagesMaxTokens,
-      ...(reasoningEffort && {
-        thinking: { type: 'enabled' },
-        output_config: { effort: reasoningEffort },
-      }),
+      ...(reasoningEffort && (reasoningEffort.toLowerCase() === 'none'
+        ? { thinking: { type: 'disabled' } }
+        : {
+            thinking: { type: 'enabled' },
+            output_config: { effort: reasoningEffort },
+          })),
     };
   }
 
@@ -172,9 +174,12 @@ export const generationOptions = (
 
   if (api === 'geminiGenerateContent') {
     // Gemini names the level on generationConfig, in the uppercase spelling its
-    // wire uses; the translator reads the same casing.
+    // wire uses; the translator reads the same casing. "none" disables thinking
+    // via a zero budget.
     return reasoningEffort
-      ? { generationConfig: { thinkingConfig: { thinkingLevel: reasoningEffort.toUpperCase() } } }
+      ? reasoningEffort.toLowerCase() === 'none'
+        ? { generationConfig: { thinkingConfig: { thinkingBudget: 0 } } }
+        : { generationConfig: { thinkingConfig: { thinkingLevel: reasoningEffort.toUpperCase() } } }
       : {};
   }
 

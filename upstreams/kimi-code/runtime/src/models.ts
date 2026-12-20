@@ -37,16 +37,22 @@ const projectCatalog = (value: unknown, options: UpstreamOptionValues): Upstream
     if (isContextCappedVariant(id)) return [];
     const modalities: NonNullable<NonNullable<UpstreamModel['generation']>['modalities']> = { input: raw.supports_image_in === true ? ['text', 'image'] : ['text'], output: ['text'] };
     const generation: NonNullable<UpstreamModel['generation']> = { modalities };
-    if (raw.supports_reasoning === true) {
-      generation.reasoning = { mandatory: raw.supports_thinking_type === 'only' };
-      if (raw.think_efforts !== undefined) {
-        const efforts = object(raw.think_efforts, 'Kimi Code think_efforts');
-        if (efforts.support === true) {
-          if (!Array.isArray(efforts.valid_efforts)) throw new TypeError('Kimi Code valid_efforts must be an array');
-          const supported = efforts.valid_efforts.map(value => string(value, 'Kimi Code effort'));
-          const defaultEffort = string(efforts.default_effort, 'Kimi Code default_effort');
-          if (!supported.includes(defaultEffort)) throw new TypeError('Kimi Code default_effort must belong to valid_efforts');
-          generation.reasoning.effort = { supported, default: defaultEffort };
+    if (raw.supports_reasoning === true && raw.think_efforts !== undefined) {
+      const efforts = object(raw.think_efforts, 'Kimi Code think_efforts');
+      if (efforts.support === true) {
+        if (!Array.isArray(efforts.valid_efforts)) throw new TypeError('Kimi Code valid_efforts must be an array');
+        const rawSupported = efforts.valid_efforts.map(value => string(value, 'Kimi Code effort'));
+        const rawDefault = string(efforts.default_effort, 'Kimi Code default_effort');
+        if (!rawSupported.includes(rawDefault)) throw new TypeError('Kimi Code default_effort must belong to valid_efforts');
+        const hasNoneEffort = rawSupported.includes('none');
+        const supported = rawSupported.filter(effort => effort !== 'none');
+        if (supported.length > 0) {
+          const defaultEffort = rawDefault === 'none' ? supported[0]! : rawDefault;
+          const canDisable = raw.supports_thinking_type !== 'only' || hasNoneEffort;
+          generation.reasoning = {
+            effort: { supported, default: defaultEffort },
+            ...(canDisable ? { can_disable: true } : {}),
+          };
         }
       }
     }

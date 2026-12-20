@@ -19,6 +19,7 @@ export const ANNOUNCED_METADATA_FIELDS = [
   'max_context_window_tokens',
   'max_prompt_tokens',
   'max_output_tokens',
+  'efforts',
   'budgetMin',
   'budgetMax',
 ] as const;
@@ -31,6 +32,10 @@ export const announcedMetadataIssues = (metadata: AnnouncedMetadata): AnnouncedM
   const issues: AnnouncedMetadataIssues = {};
   for (const [key, value] of Object.entries(metadata.limits ?? {})) {
     if (!isTokenCount(value)) issues[key as AnnouncedMetadataField] = 'models.aliases.validation.metadataNumber';
+  }
+  const effort = metadata.generation?.reasoning?.effort;
+  if (effort?.supported.some(item => item.toLowerCase() === 'none')) {
+    issues.efforts = 'models.aliases.validation.effortNoneDisallowed';
   }
   const budget = metadata.generation?.reasoning?.budget_tokens;
   if (budget?.min !== undefined && !isTokenCount(budget.min)) issues.budgetMin = 'models.aliases.validation.metadataNumber';

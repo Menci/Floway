@@ -58,6 +58,8 @@ export interface ClaudeCodeApiModel {
       types?: {
         enabled?: { supported: boolean };
         adaptive?: { supported: boolean };
+        // https://github.com/anthropics/anthropic-sdk-typescript/blob/bd0947d98665dabee7932e46e961d84e5fd3ece0/src/resources/models.ts#L345-L377
+        disabled?: { supported: boolean };
       };
     };
     // `supported` is the top-level boolean; other keys are named level
@@ -128,7 +130,11 @@ const parseCapabilities = (raw: unknown): ClaudeCodeApiModel['capabilities'] => 
         const ad = types.adaptive as Record<string, unknown>;
         if (typeof ad.supported === 'boolean') parsedTypes.adaptive = { supported: ad.supported };
       }
-      if (parsedTypes.enabled !== undefined || parsedTypes.adaptive !== undefined) thinking.types = parsedTypes;
+      if (typeof types.disabled === 'object' && types.disabled !== null) {
+        const dis = types.disabled as Record<string, unknown>;
+        if (typeof dis.supported === 'boolean') parsedTypes.disabled = { supported: dis.supported };
+      }
+      if (parsedTypes.enabled !== undefined || parsedTypes.adaptive !== undefined || parsedTypes.disabled !== undefined) thinking.types = parsedTypes;
     }
     if (thinking.types !== undefined) out.thinking = thinking;
   }
@@ -196,6 +202,9 @@ export const generationFromCapabilities = (
   }
 
   if (reasoning.effort !== undefined || reasoning.budget_tokens !== undefined || reasoning.adaptive !== undefined) {
+    if (capabilities.thinking?.types?.disabled?.supported === true) {
+      reasoning.can_disable = true;
+    }
     generation.reasoning = reasoning;
   }
 

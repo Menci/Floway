@@ -52,6 +52,15 @@ test('responses: alias rules overwrite owned fields while preserving reasoning.c
   assertEquals(canonicalUpdated.reasoning, { effort: 'high' });
 });
 
+test('messages: effort=none disables thinking and clears output_config.effort', () => {
+  const body = applyRulesToAnthropicMessages(msgPayload({
+    thinking: { type: 'enabled', budget_tokens: 2048 },
+    output_config: { effort: 'high' },
+  }), { reasoning: { effort: 'none' } });
+  assertEquals(body.thinking, { type: 'disabled' });
+  assertEquals(body.output_config, undefined);
+});
+
 test('messages: summary updates display without changing enabled thinking', () => {
   const body = applyRulesToAnthropicMessages(msgPayload({
     thinking: { type: 'enabled', budget_tokens: 2048 },

@@ -137,6 +137,15 @@ describe('chatgptRawToUpstreamModel', () => {
     const onlyUltra = chatgptRawToUpstreamModel({ ...raw, reasoning_efforts: ['ultra'], default_reasoning_effort: 'ultra' }, noFlags);
     expect(onlyUltra.generation?.reasoning).toBeUndefined();
     expect(onlyUltra.upstreamData).toHaveProperty('supportsDisabledReasoning', false);
+    const disableable = chatgptRawToUpstreamModel({ ...raw, reasoning_efforts: ['none', 'low', 'medium', 'high'], default_reasoning_effort: 'none' }, noFlags);
+    expect(disableable.generation?.reasoning).toEqual({
+      effort: { supported: ['low', 'medium', 'high'], default: 'medium' },
+      can_disable: true,
+    });
+    expect(disableable.upstreamData).toEqual({ useResponsesLite: false });
+    const onlyNone = chatgptRawToUpstreamModel({ ...raw, reasoning_efforts: ['none'], default_reasoning_effort: 'none' }, noFlags);
+    expect(onlyNone.generation?.reasoning).toBeUndefined();
+    expect(onlyNone.upstreamData).toHaveProperty('supportsDisabledReasoning', false);
   });
 
   test('throws when default_reasoning_effort is not in reasoning_efforts', () => {

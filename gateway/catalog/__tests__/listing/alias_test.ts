@@ -79,7 +79,7 @@ describe('synthesizeListedAliases', () => {
     expect(entry.generation?.image_detail_original).toBe(false);
   });
 
-  test('multi-target alias without rules intersects reasoning.effort across targets', () => {
+  test('multi-target alias without rules intersects reasoning.effort and can_disable across targets', () => {
     const aliases = [aliasFixture({
       name: 'unfixed',
       targets: [
@@ -88,11 +88,18 @@ describe('synthesizeListedAliases', () => {
       ],
     })];
     const realModels = [
-      realModel({ id: 'a', generation: { reasoning: { effort: { supported: ['low', 'medium', 'high'], default: 'medium' } } } }),
-      realModel({ id: 'b', generation: { reasoning: { effort: { supported: ['medium', 'high'], default: 'medium' } } } }),
+      realModel({ id: 'a', generation: { reasoning: { effort: { supported: ['low', 'medium', 'high'], default: 'medium' }, can_disable: true } } }),
+      realModel({ id: 'b', generation: { reasoning: { effort: { supported: ['medium', 'high'], default: 'medium' }, can_disable: true } } }),
     ];
     const [entry] = synthesizeListedAliases({ aliases, gatewayAddressableModelIds: listed(realModels), callerAddressableModelIds: listed(realModels), narrowTargets: false });
-    expect(entry.generation?.reasoning?.effort).toEqual({ supported: ['medium', 'high'], default: 'medium' });
+    expect(entry.generation?.reasoning).toEqual({ effort: { supported: ['medium', 'high'], default: 'medium' }, can_disable: true });
+
+    const disjoint = [
+      realModel({ id: 'a', generation: { reasoning: { effort: { supported: ['low'], default: 'low' }, can_disable: true } } }),
+      realModel({ id: 'b', generation: { reasoning: { effort: { supported: ['high'], default: 'high' }, can_disable: true } } }),
+    ];
+    const [disjointEntry] = synthesizeListedAliases({ aliases, gatewayAddressableModelIds: listed(disjoint), callerAddressableModelIds: listed(disjoint), narrowTargets: false });
+    expect(disjointEntry.generation?.reasoning).toBeUndefined();
   });
 
   test('an alias target reachable only via the addressable-but-not-listed surface counts as available', () => {

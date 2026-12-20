@@ -20,18 +20,22 @@ describe('model alias warnings', () => {
     const warnings = computeRuleWarnings({ reasoning: { effort: 'high', budget_tokens: 5000, adaptive: true } }, catalog);
     expect(warnings.map(warning => warning.key).toSorted())
       .toEqual(['adaptiveBudgetConflict', 'budgetAbove', 'notAdvertisedAdaptive', 'unsupportedEffort']);
+    expect(computeRuleWarnings({ reasoning: { effort: 'none' } }, catalog).map(warning => warning.key))
+      .toEqual(['notAdvertisedDisable']);
+    const disableable = catalogModel('disableable', { generation: { reasoning: { adaptive: true, can_disable: true } } });
+    expect(computeRuleWarnings({ reasoning: { effort: 'none' } }, disableable)).toEqual([]);
   });
 });
 
 describe('announced metadata', () => {
-  it('intersects limits, modalities, and effort across reachable targets', () => {
+  it('intersects limits, modalities, effort, and can_disable across reachable targets', () => {
     const result = computeAnnouncedMetadata([target('a'), target('b')], 'generation', indexCatalog([
-      catalogModel('a', { contextWindow: 200000, generation: { modalities: { input: ['text', 'image'], output: ['text'] }, reasoning: { effort: { supported: ['low', 'medium'], default: 'medium' } } } }),
-      catalogModel('b', { contextWindow: 128000, generation: { modalities: { input: ['text'], output: ['text'] }, reasoning: { effort: { supported: ['low'], default: 'low' } } } }),
+      catalogModel('a', { contextWindow: 200000, generation: { modalities: { input: ['text', 'image'], output: ['text'] }, reasoning: { effort: { supported: ['low', 'medium'], default: 'medium' }, can_disable: true } } }),
+      catalogModel('b', { contextWindow: 128000, generation: { modalities: { input: ['text'], output: ['text'] }, reasoning: { effort: { supported: ['low'], default: 'low' }, can_disable: true } } }),
     ]));
     expect(result.limits).toEqual({ max_context_window_tokens: 128000 });
     expect(result.generation?.modalities).toEqual({ input: ['text'], output: ['text'] });
-    expect(result.generation?.reasoning?.effort).toEqual({ supported: ['low'], default: 'low' });
+    expect(result.generation?.reasoning).toEqual({ effort: { supported: ['low'], default: 'low' }, can_disable: true });
   });
 
   it('announces detail original only when every target states it', () => {
