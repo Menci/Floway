@@ -34,6 +34,19 @@ interface RawOpenAIChatCompletionsUsage extends OpenAIChatCompletionsUsageEx {
   prompt_tokens_details?: OpenAIChatPromptTokensDetails;
 }
 
+// Some OpenAI-compatible streaming endpoints (such as Cloudflare Workers AI:
+// https://developers.cloudflare.com/workers-ai/configuration/open-ai-compatibility/)
+// emit an intermediate placeholder `usage` object whose prompt, completion, and
+// total counts are all zero while `prompt_tokens_details.cached_tokens` is
+// already populated, immediately before the final cumulative summary chunk.
+export const isZeroTotalOpenAIChatUsage = (
+  usage: OpenAIChatCompletionsUsage,
+): boolean => (
+  readJsonNumber(usage.prompt_tokens) === 0
+  && readJsonNumber(usage.completion_tokens) === 0
+  && readJsonNumber(usage.total_tokens) === 0
+);
+
 export const normalizeOpenAIChatUsageObject = (
   usage: OpenAIChatCompletionsUsage,
   options: { readonly declaredExclusive: boolean; readonly identity: string },

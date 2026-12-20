@@ -33,9 +33,10 @@ import type {
   AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
 import { serializeSseFrame, type HttpRequestBody } from '@floway-dev/protocols/common';
-import type {
-  OpenAIChatCompletionsPayloadEx,
-  OpenAIChatCompletionsStreamEventEx,
+import {
+  isOpenAIChatCompletionsErrorEvent,
+  type OpenAIChatCompletionsPayloadEx,
+  type OpenAIChatCompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-chat-completions';
 import {
   operationOk,
@@ -204,6 +205,93 @@ describe('chat/openai-chat-completions pipeline', () => {
       input: 24,
       input_cache_read: 16,
       output: 10,
+    });
+  });
+
+  it('strips zero-total placeholder usage chunks without losing choices, non-zero intermediate usage, or final metering', async () => {
+    const env = createTestPipelineEnv();
+    await seedUpstream(env.repo, makeUpstreamRecord(), [
+      makeTestUpstreamModel({
+        id: 'deepseek-cached',
+        endpoints: { openaiChatCompletions: {} },
+        options: stubUpstreamOptions({ usageCachedTokensAccounting: 'auto' }),
+      }),
+    ]);
+
+    await withUpstreamHandlers({
+      custom: {
+        openaiChatCompletions: async (_req, scope) => {
+          const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+            yield ok({
+              id: 'chatcmpl_placeholder',
+              object: 'chat.completion.chunk' as const,
+              created: 1,
+              model: 'deepseek-cached',
+              choices: [{ index: 0, delta: { content: 'ok' }, finish_reason: null }],
+              usage: { prompt_tokens: 0, completion_tokens: 2, total_tokens: 2, prompt_tokens_details: { cached_tokens: 0 } },
+            });
+            // Intermediate zero-total placeholder with choices and cached_tokens before the real summary.
+            yield ok({
+              id: 'chatcmpl_placeholder',
+              object: 'chat.completion.chunk' as const,
+              created: 1,
+              model: 'deepseek-cached',
+              choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
+              usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, prompt_tokens_details: { cached_tokens: 2432 } },
+            });
+            yield ok({
+              id: 'chatcmpl_placeholder',
+              object: 'chat.completion.chunk' as const,
+              created: 1,
+              model: 'deepseek-cached',
+              choices: [],
+              usage: { prompt_tokens: 4846, completion_tokens: 307, total_tokens: 5153, prompt_tokens_details: { cached_tokens: 2432 } },
+            });
+            // Trailing usage-only zero-total placeholder must be dropped without clobbering metered usage.
+            yield ok({
+              id: 'chatcmpl_placeholder',
+              object: 'chat.completion.chunk' as const,
+              created: 1,
+              model: 'deepseek-cached',
+              choices: [],
+              usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, prompt_tokens_details: { cached_tokens: 0 } },
+            });
+          })());
+          return {
+            response: operationOk({ status: 200, headers: [] }, stream),
+          };
+        },
+      },
+    }, async () => {
+      const sseRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.openaiChatCompletions, env.services, {
+        body: jsonBody({
+          model: 'deepseek-cached',
+          stream: true,
+          stream_options: { include_usage: true, continuous_usage_stats: true },
+          messages: [{ role: 'user', content: 'hi' }],
+        }),
+      });
+      expect(sseRes.status).toBe(200);
+      const frames = sseRes.bodyText
+        .split('\n')
+        .filter(line => line.startsWith('data: ') && line !== 'data: [DONE]')
+        .map(line => JSON.parse(line.slice(6)) as OpenAIChatCompletionsStreamEventEx);
+      expect(frames.some(frame => !isOpenAIChatCompletionsErrorEvent(frame) && frame.choices[0]?.finish_reason === 'stop')).toBe(true);
+      const usages = frames
+        .filter((frame): frame is Exclude<OpenAIChatCompletionsStreamEventEx, { error: unknown }> => !isOpenAIChatCompletionsErrorEvent(frame) && frame.usage != null)
+        .map(frame => frame.usage);
+      expect(usages).toEqual([
+        { prompt_tokens: 0, completion_tokens: 2, total_tokens: 2, prompt_tokens_details: { cached_tokens: 0 } },
+        { prompt_tokens: 4846, completion_tokens: 307, total_tokens: 5153, prompt_tokens_details: { cached_tokens: 2432 } },
+      ]);
+    });
+
+    const usageRows = await env.repo.usage.listAll();
+    expect(usageRows).toHaveLength(1);
+    expect(tokenCountsFromUsage(usageRows[0]!)).toEqual({
+      input: 2414,
+      input_cache_read: 2432,
+      output: 307,
     });
   });
 
