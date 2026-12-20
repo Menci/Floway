@@ -80,7 +80,17 @@ export const applyRulesToAnthropicMessages = <TText extends TextValue = string>(
   if (hasReasoning(rules)) {
     const { effort, budget_tokens, adaptive, summary } = rules.reasoning;
     if (effort !== undefined) {
-      next = { ...next, output_config: { ...next.output_config, effort } };
+      if (effort.toLowerCase() === 'none') {
+        const { effort: _droppedEffort, ...restOutputConfig } = next.output_config ?? {};
+        const { output_config: _droppedOutputConfig, ...restBody } = next;
+        next = {
+          ...restBody,
+          thinking: { type: 'disabled' },
+          ...(Object.keys(restOutputConfig).length > 0 ? { output_config: restOutputConfig } : {}),
+        };
+      } else {
+        next = { ...next, output_config: { ...next.output_config, effort } };
+      }
     }
     const display = summary !== undefined ? mapSummaryToAnthropicMessagesDisplay(summary) : undefined;
     const displayPart = display !== undefined ? { display } : {};

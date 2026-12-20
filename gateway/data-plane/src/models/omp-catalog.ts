@@ -53,7 +53,7 @@ const thinkingFor = (reasoning: GenerationModelInfo['reasoning']): OmpThinking |
   const declared = reasoning.effort;
   const slots = new Map<OmpEffort, string>();
   if (declared !== undefined) {
-    const wireEfforts = [...new Set(declared.supported.filter(effort => reasoning.mandatory === true || (effort !== 'none' && effort !== 'off')))];
+    const wireEfforts = [...new Set(declared.supported)];
     if (wireEfforts.length > OMP_EFFORTS.length) throw new Error('OMP supports at most six selectable reasoning efforts.');
     for (const effort of OMP_EFFORTS) if (wireEfforts.includes(effort)) slots.set(effort, effort);
     if (wireEfforts.includes(declared.default) && ![...slots.values()].includes(declared.default) && !slots.has('medium')) slots.set('medium', declared.default);
@@ -64,7 +64,7 @@ const thinkingFor = (reasoning: GenerationModelInfo['reasoning']): OmpThinking |
     }
   }
   const efforts = declared === undefined
-    ? (isAdaptive ? ['high' as const] : hasBudget ? OMP_EFFORTS : reasoning.mandatory === true ? ['minimal' as const] : [])
+    ? (isAdaptive ? ['high' as const] : hasBudget ? OMP_EFFORTS : [])
     : OMP_EFFORTS.filter(effort => slots.has(effort));
   if (efforts.length === 0) return undefined;
   const defaultLevel = declared === undefined ? undefined : efforts.find(effort => slots.get(effort) === declared.default);
@@ -79,7 +79,7 @@ const thinkingFor = (reasoning: GenerationModelInfo['reasoning']): OmpThinking |
     efforts,
     ...(defaultLevel === undefined ? {} : { defaultLevel }),
     ...(Object.keys(effortMap).length === 0 ? {} : { effortMap }),
-    requiresEffort: reasoning.mandatory === true,
+    requiresEffort: reasoning.can_disable !== true,
   };
 };
 
@@ -113,7 +113,7 @@ export const toOmpModel = (model: PublicModel, provider: string): OmpModel | nul
     name: model.display_name,
     kind: ompKind,
     api: ompKind === 'embedding' ? 'openai-embeddings' : ompKind === 'image' ? 'openai-images' : `floway:${provider}`,
-    reasoning: thinking !== undefined || reasoning?.mandatory === true,
+    reasoning: thinking !== undefined,
     ...(thinking === undefined ? {} : { thinking }),
     input,
     // The defaults match OMP's explicit custom-model registration. Declaring

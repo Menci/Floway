@@ -9,26 +9,34 @@ import { stubUpstreamRuntimeRepo } from '@floway-dev/upstream/testing';
 
 afterEach(() => { vi.restoreAllMocks(); });
 
-test('the live catalog owns model capabilities, context, thinking requirement and effort', async () => {
+test('the live catalog owns model capabilities, context and reasoning effort', async () => {
   await withMockedFetch(request => {
     expect(request.url).toBe('https://api.kimi.com/coding/v1/models');
     expect(request.headers.get('authorization')).toBe(`Bearer ${config.apiKey}`);
-    return Response.json({ data: [rawModel(), rawModel({ id: 'optional-thinking', supports_thinking_type: 'enabled', supports_image_in: false, think_efforts: undefined }), rawModel({ id: 'no-reasoning', supports_reasoning: false })] });
+    return Response.json({
+      data: [
+        rawModel(),
+        rawModel({ id: 'optional-thinking', supports_thinking_type: 'enabled', supports_image_in: false, think_efforts: undefined }),
+        rawModel({ id: 'toggleable-effort', supports_thinking_type: 'enabled' }),
+        rawModel({ id: 'no-reasoning', supports_reasoning: false }),
+      ],
+    });
   }, async () => {
     const models = await kimiCodeUpstreamRegistration.getModels(record(), { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() });
-    expect(models).toHaveLength(3);
+    expect(models).toHaveLength(4);
     expect(models[0]).toMatchObject({
       id: 'kimi-arbitrary-model', display_name: 'Kimi A catalog model', upstreamModelId: 'arbitrary-model', kind: 'generation',
       limits: { max_context_window_tokens: 1_048_576 },
       endpoints: { openaiChatCompletions: {}, openaiResponses: {}, anthropicMessages: {} },
-      generation: { modalities: { input: ['text', 'image'], output: ['text'] }, reasoning: { mandatory: true, effort: { supported: ['low', 'high', 'max'], default: 'high' } } },
+      generation: { modalities: { input: ['text', 'image'], output: ['text'] }, reasoning: { effort: { supported: ['low', 'high', 'max'], default: 'high' } } },
     });
     expect(models[0].options.openaiChatCompletionsCustomTools).toBe('shim');
     expect(models[0].options.openaiResponsesAgentMessages).toBe('shim');
     expect(models[0].options.openaiResponsesCustomTools).toBe('shim');
-    expect(models[1].generation?.reasoning).toEqual({ mandatory: false });
+    expect(models[1].generation?.reasoning).toBeUndefined();
     expect(models[1].generation?.modalities?.input).toEqual(['text']);
-    expect(models[2].generation?.reasoning).toBeUndefined();
+    expect(models[2].generation?.reasoning).toEqual({ effort: { supported: ['low', 'high', 'max'], default: 'high' }, can_disable: true });
+    expect(models[3].generation?.reasoning).toBeUndefined();
   });
 });
 

@@ -146,12 +146,16 @@ const applyReasoning = (
   { clientVersion, ultraReasoningLevel, persistentProfile }: CodexCatalogCapabilities,
   compatible: boolean,
 ): CodexPersistentProfile | undefined => {
-  const registry = model.generation?.reasoning?.effort;
+  const reasoning = model.generation?.reasoning;
+  const registry = reasoning?.effort;
   // Alias metadata already accounts for fixed efforts and target intersections.
   // A slug match cannot restore a choice that the alias or upstream omitted.
   const inheritLevels = model.aliasedFrom === undefined && !upstreams.some(upstream => upstream.supportsDisabledReasoning !== undefined);
   const levels = registry !== undefined
-    ? registry.supported.map(effort => ({ effort, description: '' }))
+    ? [
+        ...(reasoning?.can_disable === true ? [{ effort: 'none', description: '' }] : []),
+        ...registry.supported.map(effort => ({ effort, description: '' })),
+      ]
     : inheritLevels ? entry.supported_reasoning_levels ?? [] : [];
   // https://github.com/openai/codex/blob/rust-v0.177.0/codex-rs/protocol/src/openai_models/reasoning_effort.rs#L9-L39
   const wire = levels.filter(({ effort }) => effort !== 'ultra' && effort !== 'persistent');

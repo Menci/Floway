@@ -99,4 +99,25 @@ describe('model alias metadata editor', () => {
 
     expect(screen.getByTestId('detail').textContent).toBe('false');
   });
+
+  it('gates can_disable behind at least one reasoning control and clears it when all controls are turned off', () => {
+    function ReasoningHarness() {
+      const [value, setValue] = useState<AnnouncedMetadata>({});
+      return <>
+        <MetadataEditor disabled={false} issues={{}} kind="generation" onChange={setValue} readOnly={false} value={value} />
+        <output data-testid="reasoning">{JSON.stringify(value.generation?.reasoning ?? null)}</output>
+      </>;
+    }
+    renderInApp(<ReasoningHarness />);
+    const adaptive = screen.getByRole<HTMLInputElement>('switch', { name: i18n.t('models.aliases.metadata.adaptive') });
+    const canDisable = screen.getByRole<HTMLInputElement>('switch', { name: i18n.t('models.aliases.metadata.canDisable') });
+    expect(canDisable.disabled).toBe(true);
+    fireEvent.click(adaptive);
+    expect(canDisable.disabled).toBe(false);
+    fireEvent.click(canDisable);
+    expect(screen.getByTestId('reasoning').textContent).toBe('{"adaptive":true,"can_disable":true}');
+    fireEvent.click(adaptive);
+    expect(canDisable.disabled).toBe(true);
+    expect(screen.getByTestId('reasoning').textContent).toBe('null');
+  });
 });

@@ -12,11 +12,10 @@ export const piThinkingLevelMap = (reasoning: GenerationModelInfo['reasoning'], 
   const supported = reasoning?.effort?.supported ?? [];
   const map = Object.fromEntries(piThinkingLevels.map(level => [level, null])) as PiThinkingLevelMap;
   if (supported.length > 0) {
-    const mandatory = reasoning!.mandatory === true;
     for (const level of piThinkingLevels) {
       if (level !== 'off' && supported.includes(level)) map[level] = level;
     }
-    const custom = [...new Set(supported)].filter(level => (mandatory || (level !== 'none' && level !== 'off')) && (level === 'off' || !piThinkingLevels.includes(level as PiThinkingLevel)));
+    const custom = [...new Set(supported)].filter(level => !piThinkingLevels.includes(level as PiThinkingLevel));
     const assignCustom = (value: string, preferred?: PiThinkingLevel): boolean => {
       const slot = preferred !== undefined && map[preferred] === null ? preferred : (['low', 'medium', 'high', 'minimal', 'xhigh', 'max'] as const).find(level => map[level] === null);
       if (slot === undefined) return false;
@@ -28,16 +27,17 @@ export const piThinkingLevelMap = (reasoning: GenerationModelInfo['reasoning'], 
     for (const effort of custom) {
       if (effort !== defaultEffort && !assignCustom(effort)) return { supported: false, message: `Pi cannot represent all reasoning efforts for model ${modelId}` };
     }
-    if (!mandatory) {
-      if (supported.includes('none')) map.off = 'none';
-      else if (supported.includes('off')) map.off = 'off';
+    if (reasoning!.can_disable === true) {
+      map.off = reasoning!.budget_tokens !== undefined || reasoning!.adaptive === true ? 'off' : 'none';
     }
   } else if (reasoning?.budget_tokens !== undefined) {
     for (const level of ['minimal', 'low', 'medium', 'high'] as const) map[level] = level;
-    if (reasoning.mandatory !== true) map.off = 'off';
+    if (reasoning.can_disable === true) map.off = 'off';
+  } else if (reasoning?.adaptive === true) {
+    map.high = 'high';
+    if (reasoning.can_disable === true) map.off = 'off';
   } else {
-    if (reasoning?.adaptive === true) map.high = 'high';
-    if (reasoning?.mandatory !== true) map.off = 'off';
+    map.off = 'off';
   }
   return { supported: true, map };
 };

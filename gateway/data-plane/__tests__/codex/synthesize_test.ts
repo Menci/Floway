@@ -144,30 +144,27 @@ describe('synthesizeCatalogEntry', () => {
     }
   });
 
-  test.each(['max', 'xhigh'])('adds Ultra and maps it to the last thinking preset %s', effort => {
+  test.each(['max', 'xhigh'])('adds Ultra and maps it to the last thinking preset %s while exposing none from can_disable', effort => {
     const entry = synthesizeCatalogEntry({
       ...base,
-      generation: { reasoning: { effort: { supported: ['low', effort, 'none'], default: 'low' } } },
+      generation: { reasoning: { effort: { supported: ['low', effort], default: 'low' }, can_disable: true } },
     }, undefined, ultraCapabilities);
     expect(entry.supported_reasoning_levels).toEqual([
+      { effort: 'none', description: '' },
       { effort: 'low', description: '' },
       { effort, description: '' },
-      { effort: 'none', description: '' },
       ultraCapabilities.ultraReasoningLevel,
     ]);
     expect(entry.multi_agent_version).toBe('v2');
     expect(entry.multi_agent_reasoning_effort).toBe(effort);
   });
 
-  test.each([
-    ['none-only models', 'none', ultraCapabilities],
-    ['clients without confirmed Ultra support', 'xhigh', {}],
-  ] as const)('preserves the advertised presets for %s', (_scenario, effort, capabilities) => {
+  test('preserves advertised presets for clients without confirmed Ultra support', () => {
     const entry = synthesizeCatalogEntry({
       ...base,
-      generation: { reasoning: { effort: { supported: [effort], default: effort } } },
-    }, undefined, capabilities);
-    expect(entry.supported_reasoning_levels).toEqual([{ effort, description: '' }]);
+      generation: { reasoning: { effort: { supported: ['xhigh'], default: 'xhigh' } } },
+    }, undefined, {});
+    expect(entry.supported_reasoning_levels).toEqual([{ effort: 'xhigh', description: '' }]);
     expect(entry.multi_agent_reasoning_effort).toBeUndefined();
   });
 

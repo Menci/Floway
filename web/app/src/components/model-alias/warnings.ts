@@ -12,6 +12,7 @@ export const realModelIdsForAliasKind = (models: readonly ControlPlaneModel[] | 
 
 export type RuleWarning =
   | { field: 'reasoning.effort'; key: 'notAdvertisedEffort' }
+  | { field: 'reasoning.effort'; key: 'notAdvertisedDisable' }
   | { field: 'reasoning.effort'; key: 'unsupportedEffort'; values: { values: string } }
   | { field: 'reasoning.budget_tokens'; key: 'adaptiveBudgetConflict' }
   | { field: 'reasoning.budget_tokens'; key: 'notAdvertisedBudget' }
@@ -25,9 +26,15 @@ export const computeRuleWarnings = (rules: GenerationAliasRules, model: ControlP
   const reasoning = model?.generation?.reasoning;
   const effort = rules.reasoning?.effort;
   if (effort !== undefined) {
-    const supported = reasoning?.effort?.supported;
-    if (!supported) warnings.push({ field: 'reasoning.effort', key: 'notAdvertisedEffort' });
-    else if (!supported.includes(effort)) warnings.push({ field: 'reasoning.effort', key: 'unsupportedEffort', values: { values: supported.join(', ') } });
+    if (effort.toLowerCase() === 'none') {
+      if (reasoning?.can_disable !== true) {
+        warnings.push({ field: 'reasoning.effort', key: 'notAdvertisedDisable' });
+      }
+    } else {
+      const supported = reasoning?.effort?.supported;
+      if (!supported) warnings.push({ field: 'reasoning.effort', key: 'notAdvertisedEffort' });
+      else if (!supported.includes(effort)) warnings.push({ field: 'reasoning.effort', key: 'unsupportedEffort', values: { values: supported.join(', ') } });
+    }
   }
   const budget = rules.reasoning?.budget_tokens;
   if (rules.reasoning?.adaptive === true && budget !== undefined) {
@@ -95,6 +102,7 @@ export const modelAliasWarningText = (
   case 'unknownTarget': return t('models.aliases.warnings.unknownTarget', warning.values);
   case 'wrongKind': return t('models.aliases.warnings.wrongKind', warning.values);
   case 'notAdvertisedEffort': return t('models.aliases.warnings.notAdvertisedEffort');
+  case 'notAdvertisedDisable': return t('models.aliases.warnings.notAdvertisedDisable');
   case 'unsupportedEffort': return t('models.aliases.warnings.unsupportedEffort', warning.values);
   case 'adaptiveBudgetConflict': return t('models.aliases.warnings.adaptiveBudgetConflict');
   case 'notAdvertisedBudget': return t('models.aliases.warnings.notAdvertisedBudget');

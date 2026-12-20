@@ -95,6 +95,9 @@ const effortSchema = z.object({
     .transform(arr => Array.from(new Set(arr))),
   default: z.string().min(1),
 }).refine(
+  r => !r.supported.some(eff => eff.toLowerCase() === 'none'),
+  { message: 'effort.supported must not include "none"; declare reasoning.can_disable' },
+).refine(
   r => r.supported.includes(r.default),
   { message: 'effort.default must appear in effort.supported' },
 );
@@ -111,15 +114,15 @@ const reasoningSchema = z.object({
   effort: effortSchema.exactOptional(),
   budget_tokens: budgetTokensSchema.exactOptional(),
   adaptive: z.literal(true).exactOptional(),
-  mandatory: z.literal(true).exactOptional(),
+  can_disable: z.literal(true).exactOptional(),
 }).refine(
-  r => r.effort !== undefined || r.budget_tokens !== undefined || r.adaptive !== undefined || r.mandatory !== undefined,
-  { message: 'reasoning must have at least one of effort, budget_tokens, adaptive, mandatory' },
+  r => r.effort !== undefined || r.budget_tokens !== undefined || r.adaptive !== undefined,
+  { message: 'reasoning must have at least one of effort, budget_tokens, adaptive' },
 );
 
 export const generationSchema = z.object({
   modalities: modalitiesSchema.exactOptional(),
-  // A real boolean, unlike reasoning.adaptive / reasoning.mandatory: false is
+  // A real boolean, unlike reasoning.adaptive / reasoning.can_disable: false is
   // the upstream stating it rejects detail 'original', not the absence of a
   // statement.
   image_detail_original: z.boolean().exactOptional(),

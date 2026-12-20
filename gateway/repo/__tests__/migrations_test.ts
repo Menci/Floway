@@ -518,3 +518,161 @@ test('migration 0121 strips disableReasoningOnForcedToolChoice from upstreams, m
     db.close();
   }
 });
+
+test('migration 0122 discards reasoning.mandatory, migrates "none" effort to can_disable, and prunes empty blocks', async () => {
+  const db = await createSqlJsDatabase();
+  try {
+    for (const [filename, sql] of migrationSqlByFilename) {
+      if (filename === '0122_replace_reasoning_mandatory_with_can_disable.sql') break;
+      db.run(sql);
+    }
+
+    db.run(`
+      INSERT INTO upstreams (
+        id, kind, name, enabled, usage_refresh_interval_minutes, sort_order,
+        created_at, updated_at, version,
+        config_json, state_json, option_overrides, disabled_public_model_ids, proxy_fallback_list_json,
+        model_prefix, model_prefix_addressable, model_prefix_listed,
+        models_cache_revision, models_cache_fetched_at,
+        models_cache_error_message, models_cache_error_at, models_cache_failure_count,
+        hue
+      ) VALUES (
+        'up_reasoning', 'custom', 'Reasoning', 1, 0, 0,
+        '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 1,
+        '{"baseUrl":"https://example.com","apiKey":"","endpoints":{"openaiChatCompletions":{}},"ingressHeadersRules":[],"modelsFetch":{"enabled":false,"authStyle":"bearer"}}',
+        NULL, '{}', '[]', '[]',
+        NULL, NULL, NULL,
+        43, 1780000000000,
+        NULL, NULL, 0,
+        210
+      )
+    `);
+
+    db.run(
+      `INSERT INTO upstream_manual_models (upstream_id, position, upstream_model_id, public_model_id, kind, config_json)
+       VALUES
+         ('up_reasoning', 0, 'm-mandatory-effort', 'm-mandatory-effort', 'generation', ?),
+         ('up_reasoning', 1, 'm-none-effort', 'm-none-effort', 'generation', ?),
+         ('up_reasoning', 2, 'm-none-default', 'm-none-default', 'generation', ?),
+         ('up_reasoning', 3, 'm-none-only', 'm-none-only', 'generation', ?),
+         ('up_reasoning', 4, 'm-none-adaptive', 'm-none-adaptive', 'generation', ?),
+         ('up_reasoning', 5, 'm-mandatory-modalities', 'm-mandatory-modalities', 'generation', ?),
+         ('up_reasoning', 6, 'm-mandatory-sole', 'm-mandatory-sole', 'generation', ?)`,
+      [
+        JSON.stringify({
+          upstreamModelId: 'm-mandatory-effort',
+          kind: 'generation',
+          endpoints: { openaiResponses: {} },
+          generation: { reasoning: { mandatory: true, effort: { supported: ['low', 'high'], default: 'high' } } },
+        }),
+        JSON.stringify({
+          upstreamModelId: 'm-none-effort',
+          kind: 'generation',
+          endpoints: { openaiResponses: {} },
+          generation: { reasoning: { effort: { supported: ['none', 'low', 'medium', 'high'], default: 'medium' } } },
+        }),
+        JSON.stringify({
+          upstreamModelId: 'm-none-default',
+          kind: 'generation',
+          endpoints: { openaiResponses: {} },
+          generation: { reasoning: { effort: { supported: ['none', 'low', 'high'], default: 'none' } } },
+        }),
+        JSON.stringify({
+          upstreamModelId: 'm-none-only',
+          kind: 'generation',
+          endpoints: { openaiResponses: {} },
+          generation: { reasoning: { effort: { supported: ['none'], default: 'none' } } },
+        }),
+        JSON.stringify({
+          upstreamModelId: 'm-none-adaptive',
+          kind: 'generation',
+          endpoints: { openaiResponses: {} },
+          generation: { reasoning: { effort: { supported: ['none'], default: 'none' }, adaptive: true } },
+        }),
+        JSON.stringify({
+          upstreamModelId: 'm-mandatory-modalities',
+          kind: 'generation',
+          endpoints: { openaiResponses: {} },
+          generation: { modalities: { input: ['text', 'image'], output: ['text'] }, reasoning: { mandatory: true } },
+        }),
+        JSON.stringify({
+          upstreamModelId: 'm-mandatory-sole',
+          kind: 'generation',
+          endpoints: { openaiResponses: {} },
+          generation: { reasoning: { mandatory: true } },
+        }),
+      ],
+    );
+
+    db.run(
+      `INSERT INTO upstream_models (upstream_id, model_id, upstream_model_id, kind, source, disabled, model_json)
+       VALUES
+         ('up_reasoning', 'm-none', 'm-none', 'generation', 'auto', 0, ?),
+         ('up_reasoning', 'm-false', 'm-false', 'generation', 'auto', 0, ?)`,
+      [
+        JSON.stringify({
+          id: 'm-none',
+          upstreamModelId: 'm-none',
+          kind: 'generation',
+          limits: {},
+          endpoints: { openaiResponses: {} },
+          opaqueBlobCompatibilityScope: { bindToUpstream: true },
+          options: STUB_UPSTREAM_OPTIONS,
+          generation: { modalities: { input: ['text'], output: ['text'] }, reasoning: { mandatory: true, effort: { supported: ['none', 'low', 'high'], default: 'high' } } },
+        }),
+        JSON.stringify({
+          id: 'm-false',
+          upstreamModelId: 'm-false',
+          kind: 'generation',
+          limits: {},
+          endpoints: { openaiResponses: {} },
+          opaqueBlobCompatibilityScope: { bindToUpstream: true },
+          options: STUB_UPSTREAM_OPTIONS,
+          generation: { reasoning: { mandatory: false } },
+        }),
+      ],
+    );
+
+    db.run(
+      `INSERT INTO model_aliases (id, name, kind, selection, display_name, visible_in_models_list, targets, announced_metadata_json, sort_order, created_at, updated_at)
+       VALUES
+         ('alias-none', 'alias-none', 'generation', 'first-available', NULL, 1, '[{"target_model_id":"m-none","rules":{}}]', ?, 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+         ('alias-sole', 'alias-sole', 'generation', 'first-available', NULL, 1, '[{"target_model_id":"m-false","rules":{}}]', ?, 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+      [
+        JSON.stringify({ limits: { max_output_tokens: 8192 }, generation: { reasoning: { mandatory: true, effort: { supported: ['none', 'low', 'high'], default: 'none' } } } }),
+        JSON.stringify({ generation: { reasoning: { mandatory: true } } }),
+      ],
+    );
+
+    db.run(migrationSqlByFilename.find(([filename]) => filename === '0122_replace_reasoning_mandatory_with_can_disable.sql')![1]);
+
+    const repo = new SqlRepo(wrapSqlJsDatabase(db));
+
+    const manualModels = await repo.upstreamModels.listManualModels('up_reasoning');
+    assertEquals(manualModels[0]!.generation, { reasoning: { effort: { supported: ['low', 'high'], default: 'high' } } });
+    assertEquals(manualModels[1]!.generation, { reasoning: { effort: { supported: ['low', 'medium', 'high'], default: 'medium' }, can_disable: true } });
+    assertEquals(manualModels[2]!.generation, { reasoning: { effort: { supported: ['low', 'high'], default: 'low' }, can_disable: true } });
+    assertEquals(manualModels[3]!.generation, undefined);
+    assertEquals(manualModels[4]!.generation, { reasoning: { adaptive: true, can_disable: true } });
+    assertEquals(manualModels[5]!.generation, { modalities: { input: ['text', 'image'], output: ['text'] } });
+    assertEquals(manualModels[6]!.generation, undefined);
+
+    const cachedModels = await repo.upstreamModels.listByUpstream('up_reasoning');
+    const cachedById = new Map(cachedModels.map(entry => [entry.model.id, entry.model]));
+    assertEquals(cachedById.get('m-none')!.generation, {
+      modalities: { input: ['text'], output: ['text'] },
+      reasoning: { effort: { supported: ['low', 'high'], default: 'high' }, can_disable: true },
+    });
+    assertEquals(cachedById.get('m-false')!.generation, undefined);
+
+    const noneAlias = await repo.modelAliases.getById('alias-none');
+    const soleAlias = await repo.modelAliases.getById('alias-sole');
+    assertEquals(noneAlias?.announcedMetadata, {
+      limits: { max_output_tokens: 8192 },
+      generation: { reasoning: { effort: { supported: ['low', 'high'], default: 'low' }, can_disable: true } },
+    });
+    assertEquals(soleAlias?.announcedMetadata, {});
+  } finally {
+    db.close();
+  }
+});

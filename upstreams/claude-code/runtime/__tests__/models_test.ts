@@ -41,8 +41,9 @@ const SAMPLE_API_MODELS: ClaudeCodeApiModel[] = [
 ];
 
 describe('generationFromCapabilities', () => {
-  // Mirrors Opus 4.6: xhigh=false is dropped from the effort list.
-  test('effort with low/medium/high/max + both thinking types → full reasoning', () => {
+  // Mirrors Opus 4.6: xhigh=false is dropped from the effort list and
+  // thinking.types.disabled=true sets can_disable.
+  test('effort with low/medium/high/max + thinking types → full reasoning', () => {
     const generation = generationFromCapabilities({
       effort: {
         supported: true,
@@ -52,15 +53,23 @@ describe('generationFromCapabilities', () => {
         xhigh: { supported: false },
         max: { supported: true },
       },
-      thinking: { types: { enabled: { supported: true }, adaptive: { supported: true } } },
+      thinking: { types: { enabled: { supported: true }, adaptive: { supported: true }, disabled: { supported: true } } },
     });
     expect(generation).toEqual({
       reasoning: {
         effort: { supported: ['low', 'medium', 'high', 'max'], default: 'medium' },
         budget_tokens: { min: 1024 },
         adaptive: true,
+        can_disable: true,
       },
     });
+  });
+
+  test('omits can_disable when thinking.types.disabled is unsupported', () => {
+    const generation = generationFromCapabilities({
+      thinking: { types: { adaptive: { supported: true }, disabled: { supported: false } } },
+    });
+    expect(generation).toEqual({ reasoning: { adaptive: true } });
   });
 
 });

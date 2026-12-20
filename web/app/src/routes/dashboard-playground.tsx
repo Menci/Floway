@@ -342,10 +342,15 @@ export default function DashboardPlayground({ loaderData }: Route.ComponentProps
     [models, publicModelId],
   );
   const imageEnabled = supportsImageInput(selectedModel);
-  const effortOptions = useMemo(
-    () => selectedModel?.generation?.reasoning?.effort?.supported ?? EMPTY_EFFORT_OPTIONS,
-    [selectedModel],
-  );
+  const effortOptions = useMemo(() => {
+    const reasoning = selectedModel?.generation?.reasoning;
+    if (!reasoning) return EMPTY_EFFORT_OPTIONS;
+    const options = [
+      ...(reasoning.can_disable === true ? ['none'] : []),
+      ...(reasoning.effort?.supported ?? []),
+    ];
+    return options.length > 0 ? options : EMPTY_EFFORT_OPTIONS;
+  }, [selectedModel]);
   const matchingModels = useMemo(() => {
     const query = (modelQuery ?? '').trim().toLowerCase();
     if (!query) return models;
