@@ -53,16 +53,13 @@ for (const [name, create] of [
       expect(await repo.latestPerSeries('up-1', 250_000)).toEqual([point(200_000, 8, other), point(190_000, 4)]);
     });
 
-    it('finds observed refills across page boundaries and ignores consecutive full samples', async () => {
+    it('ignores initial and repeated full readings and checks the previous sample across a cursor', async () => {
       const repo = (await create()).upstreamMetrics;
-      const used = { name: 'used', labels: {} };
-      const left = { name: 'remaining', labels: {} };
-      for (const [i, value] of [0, 20, 0, 0, 60, 0, 10, 0].entries()) {
-        await repo.record(point(i * 60_000, value, used));
-        await repo.record(point(i * 60_000, 100 - value, left));
-      }
-      expect(await repo.resetStarts('up-1', used, 0, 420_000, undefined, 1)).toEqual([300_000]);
-      expect(await repo.resetStarts('up-1', left, 100, 480_000, 120_000, 2)).toEqual([120_000, 300_000]);
+      const percent = { name: 'percent', labels: {} };
+      const values = [0, 20, 0, 0, 100, 100, 0, 100, 0, 100];
+      for (const [i, value] of values.entries()) await repo.record(point(i * 60_000, value, percent));
+      expect(await repo.resetStarts('up-1', percent, 0, 480_000, undefined, 4)).toEqual([360_000, 120_000]);
+      expect(await repo.resetStarts('up-1', percent, 100, 600_000, 240_000, 2)).toEqual([240_000, 420_000]);
     });
 
     it('requires a rising balance and simultaneous allowance samples for an absolute refill', async () => {

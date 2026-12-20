@@ -45,16 +45,19 @@ test('custom fixed aggregation adapts to inclusive calendar-day density and stay
   }
 });
 
-test('a reset URL preserves the window and only an open cycle follows new readings', () => {
-  const last: DashboardResetRange = {
+test('reset URLs preserve exact bounds while usage and performance share whole hours', () => {
+  const now = Date.UTC(2026, 2, 10, 15);
+  const reset = Date.UTC(2026, 2, 10, 14, 18);
+  const past: DashboardResetRange = {
     kind: 'reset-cycle', upstreamId: 'seat', metric: { name: 'used', labels: { window: '5h' } },
-    start: Date.UTC(2026, 2, 10, 9, 18), end: Date.UTC(2026, 2, 10, 14, 18),
+    start: Date.UTC(2026, 2, 10, 9, 18), end: reset,
   };
-  for (const range of [last, { ...last, start: last.end!, end: null }]) {
-    const search = new URLSearchParams();
-    serializeDashboardRange(search, range);
-    const restored = parseDashboardRange(search);
-    expect(restored).toEqual(range);
-    expect(dashboardRangeIsCurrent(restored, Date.UTC(2026, 2, 10, 15))).toBe(range.end === null);
-  }
+  const search = new URLSearchParams();
+  serializeDashboardRange(search, past);
+  const restored = parseDashboardRange(search);
+  expect(restored).toEqual(past);
+  expect(dashboardInterval(restored, now)).toEqual({ start: past.start, end: reset });
+  expect(dashboardFixedRangeQuery(restored, now)).toMatchObject({ start: '2026-03-10T09', end: '2026-03-10T14' });
+  expect(dashboardRangeIsCurrent(restored, now)).toBe(false);
+  expect(dashboardRangeIsCurrent({ ...past, start: reset, end: null }, now)).toBe(true);
 });

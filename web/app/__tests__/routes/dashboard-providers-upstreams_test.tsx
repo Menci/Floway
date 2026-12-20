@@ -90,12 +90,12 @@ const metrics = (url: URL) => ({
   ],
 });
 const stubGateway = (
-  handler: (url: URL, signal: AbortSignal | undefined, body: RequestInit['body']) => Promise<Response>,
+  handler: (url: URL, signal: AbortSignal | undefined) => Promise<Response>,
   pageData: typeof loaderData = loaderData,
 ) => vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost');
   if (url.pathname === '/api/upstreams') return Response.json(pageData.upstreams);
-  return await handler(url, init?.signal as AbortSignal | undefined, init?.body);
+  return await handler(url, init?.signal as AbortSignal | undefined);
 }));
 
 it('blocks the surface until both readings load, then opens a single row with Usage above Metrics', async () => {
@@ -128,31 +128,6 @@ it('blocks the surface until both readings load, then opens a single row with Us
   expect(screen.queryByRole('combobox', { name: 'Upstream' })).toBeNull();
   fireEvent.click(screen.getByRole('combobox', { name: 'Group by' }));
   expect(screen.queryByRole('option', { name: 'By upstream' })).toBeNull();
-});
-
-it('applies exact cycle bounds to metrics and whole UTC hours to usage', async () => {
-  const start = Date.UTC(2026, 4, 1, 0, 15);
-  const end = Date.UTC(2026, 5, 1, 0, 20);
-  const intervals = new Map<string, (string | null)[]>();
-  stubGateway(async (url, _, body) => {
-    if (url.pathname === '/api/upstream-metrics/series') return Response.json({ kind: 'copilot', records: metrics(url).records });
-    if (url.pathname === '/api/upstream-metrics/resets') {
-      const { from } = JSON.parse(String(body));
-      return Response.json({ starts: from === start ? [start, end] : [end, start], hasMore: false });
-    }
-    intervals.set(url.pathname, [url.searchParams.get('start'), url.searchParams.get('end')]);
-    if (url.pathname === '/api/token-usage/overview') return Response.json({ ...overview(url), buckets: [] });
-    if (url.pathname === '/api/upstream-metrics') return Response.json({ ...metrics(url), records: [] });
-    throw new Error(`Unexpected request: ${url.pathname}`);
-  });
-  renderPage();
-  fireEvent.click(await waitFor(() => metricsButton('First')));
-  fireEvent.click(await screen.findByRole('radio', { name: 'By Reset Cycle' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Older cycle' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
-  await screen.findByRole('button', { name: 'Choose reset cycle' });
-  expect(intervals.get('/api/upstream-metrics')).toEqual([String(start), String(end)]);
-  expect(intervals.get('/api/token-usage/overview')).toEqual(['2026-05-01T00', '2026-06-01T00']);
 });
 
 it('opens metrics and the read-only editor for a view-only row while keeping mutations unavailable', async () => {

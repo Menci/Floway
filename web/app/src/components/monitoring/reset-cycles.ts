@@ -1,6 +1,7 @@
 import type { InferRequestType } from 'hono/client';
 
 import { api, callApi, type ApiResult, type GlobalError } from '../../api/client';
+import { ensureWebPluginsSynced } from '../../plugins/loader';
 import { upstreamWebRegistry } from '../../upstreams';
 import { isResetRange, type DashboardRange } from './dashboard-time';
 import { upstreamMetricIdentityKey } from '@floway-dev/upstream-shared';
@@ -59,6 +60,8 @@ export const resolveResetRange = async (
   if (rule?.registryVersion !== upstreamWebRegistry.getVersion()) {
     const series = await readMetricSeries(upstreamId, signal, at);
     if (series.error) return { range, error: series.error };
+    // A dashboard deep link can resolve before the layout finishes registering plugin metrics.
+    if (series.data.kind !== null) await ensureWebPluginsSynced();
     const key = upstreamMetricIdentityKey(range.metric);
     rule = resetWindows(series.data).find(item => item.key === key)?.rule;
     if (!rule) return fallback;
