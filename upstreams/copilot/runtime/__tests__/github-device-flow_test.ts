@@ -39,6 +39,7 @@ test('GitHub device flow and user lookup send Copilot User-Agent rather than lib
   for (const headers of captured) {
     expect(headers.get('user-agent')).toBe(USER_AGENT);
   }
+  expect(captured[2]!.get('accept')).toBe('application/vnd.github+json');
   expect(captured[2]!.get('x-vscode-user-agent-library-version')).toBe('electron-fetch');
-  expect(captured[2]!.get('x-github-api-version')).toBeTruthy();
+  expect(captured[2]!.get('x-github-api-version')).toBe('2022-11-28');
 });
