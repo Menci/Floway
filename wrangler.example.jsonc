@@ -51,11 +51,18 @@
     "directory": "web/app/dist/client",
     "binding": "ASSETS",
     "html_handling": "auto-trailing-slash",
-    "not_found_handling": "single-page-application",
-    // The path set that diverts to the Worker (rather than being served by
-    // Workers Static Assets as a SPA fallback) restates, for production on
-    // Cloudflare, the set `@floway-dev/gateway-contracts` (`gateway-paths.ts`)
-    // owns for both the Node static handler and Vite dev proxy:
+    // Keep `not_found_handling` set to `none` so Workers Static Assets never
+    // serves `index.html` with `200 OK` and `/assets/*`'s `immutable` header on
+    // a missing chunk URL during deploy propagation. Unmatched requests fall
+    // through to the Worker (`platforms/cloudflare/src/spa-fallback.ts`), which
+    // answers missing `/assets/*` with `404` + `Cache-Control: no-store` and
+    // serves the SPA shell via `env.ASSETS.fetch('/')` for navigation routes.
+    // https://developers.cloudflare.com/workers/static-assets/routing/single-page-application/
+    "not_found_handling": "none",
+    // The path set that diverts to the Worker ahead of Static Assets restates,
+    // for production on Cloudflare, the set `@floway-dev/gateway-contracts`
+    // (`gateway-paths.ts`) owns for both the Node static handler and Vite dev
+    // proxy:
     //
     //   - `isGatewayPath` in platforms/node/src/static-web.ts (the Node
     //     self-host topology).

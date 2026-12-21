@@ -287,7 +287,7 @@ export const createNodeFetchHandler = (gatewayFetch: FetchHandler, options: Stat
     try {
       pathname = decodeURIComponent(url.pathname);
     } catch {
-      return new Response('Malformed URL path', { status: 400 });
+      return new Response('Malformed URL path', { status: 400, headers: { 'cache-control': 'no-store' } });
     }
     const requestedPath = resolve(root, `.${pathname}`);
     const relativePath = relative(root, requestedPath);
@@ -297,13 +297,15 @@ export const createNodeFetchHandler = (gatewayFetch: FetchHandler, options: Stat
       || isAbsolute(relativePath)
       || isBlockedMetadataPath(relativePath)
     ) {
-      return new Response('Not found', { status: 404 });
+      return new Response('Not found', { status: 404, headers: { 'cache-control': 'no-store' } });
     }
 
     const isStaticAsset = isStaticAssetRelativePath(relativePath);
     const asset = await responseFromFile(requestedPath, request, isStaticAsset, cache);
     if (asset) return asset;
-    if (isStaticAsset || isStaticAssetPath(pathname)) return new Response('Not found', { status: 404 });
+    if (isStaticAsset || isStaticAssetPath(pathname)) {
+      return new Response('Not found', { status: 404, headers: { 'cache-control': 'no-store' } });
+    }
 
     const index = await responseFromFile(resolve(root, 'index.html'), request, false, cache);
     return index ?? new Response('Dashboard assets are unavailable; run pnpm run build:web before starting the Node target.', { status: 503 });

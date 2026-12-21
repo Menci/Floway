@@ -15,30 +15,19 @@
 # index.html is deliberately left out: it is the unhashed document that names
 # the current hashes.
 #
-# The lifetime also lands on a response we did not intend it for, and we accept
-# that. `not_found_handling: single-page-application` answers a request for a
-# file this deployment no longer holds with index.html and a 200, and a rule
-# here is matched against the request URL, with no knowledge of what was served
-# -- so a browser can end up holding HTML, permanently, at a chunk's URL. What
-# bounds it is that the blast radius is that one browser: the asset worker
-# writes to no shared HTTP cache, and the one cache it does use is KV's, keyed
-# by the asset's content hash rather than by URL, so a fallback response is
-# stored under index.html's own hash.
-# https://github.com/cloudflare/workers-sdk/blob/4b52975aac295c8483d6b4001d0b50945293265a/packages/workers-shared/asset-worker/src/utils/kv.ts#L18-L24
-# Cloudflare Pages, where both public reports of this come from, kept a
-# URL-keyed CDN cache instead and so poisoned every visitor at a PoP.
-# https://developers.cloudflare.com/pages/configuration/serving-pages/
-# https://community.cloudflare.com/t/pages-how-to-prevent-caching-404s-when-using-headers/516765
-# https://community.cloudflare.com/t/disable-spa-fallback-for-some-paths-file-extensions/649908
-# Under the deployment that poisons it the URL is already dead, since a deploy
-# only drops the assets whose hash changed; it comes back to life only through
-# a rollback, or through a gradual deployment serving one version's document
-# beside another version's assets. We deploy all at once and roll back rarely,
-# which is the trade we are making here.
-# https://developers.cloudflare.com/workers/versions-and-deployments/gradual-deployments/version-affinity/
+# `wrangler.example.jsonc` sets `not_found_handling: "none"` so Workers Static
+# Assets never falls back to `index.html` (with HTTP 200 and this rule's
+# `immutable` lifetime) when a chunk URL under `/assets/` is absent during
+# deploy propagation or rollback. Existing files under `/assets/` are served
+# directly by Static Assets with the rule below; missing `/assets/` URLs pass
+# through to the Worker (`platforms/cloudflare/src/spa-fallback.ts`) and receive
+# `404` with `Cache-Control: no-store`, while unmatched SPA navigation routes
+# receive the root document via `env.ASSETS.fetch('/')` with its default
+# revalidating header.
 #
 # platforms/node/src/static-web.ts states the same policy for the Node
 # self-host topology, and
-# web/app/__tests__/static-asset-caching_test.ts fails when the two drift.
+# platforms/node/__tests__/static-asset-caching_test.ts fails when the two
+# drift or when `wrangler.example.jsonc` re-enables asset-layer SPA fallback.
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
