@@ -297,7 +297,7 @@ const zhHansCN = {
             openaiResponsesCollaboration: {
               label: 'Codex 协作命名空间',
               description: '由上游原生处理 Codex `collaboration` 命名空间，或由 Floway 改写为普通命名空间',
-              details: '**Floway 实现** 会将保留的 `collaboration` 命名空间改写为普通命名空间、移除消息加密字段，并在响应中还原原名称；若对话历史已包含加密参数，会返回 HTTP 400 以便故障转移尝试启用 **上游原生** 的上游。\n仅当上游原生支持 OpenAI 加密 `collaboration` 协议时选择 **上游原生** 。',
+              details: '**Floway 实现** 会将保留的 `collaboration` 命名空间改写为普通命名空间、移除消息加密字段，并在响应中还原原名称与明文标记；若对话历史已包含加密参数，会返回 HTTP 400 以便故障转移尝试启用 **上游原生** 的上游。\n仅当上游原生支持 OpenAI 加密 `collaboration` 协议时选择 **上游原生** 。路由到非 OpenAI Responses 目标端点时，始终使用 **Floway 实现** 。',
               values: {
                 native: '上游原生',
                 shim: 'Floway 实现',

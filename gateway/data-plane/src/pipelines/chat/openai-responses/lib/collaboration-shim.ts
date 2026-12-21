@@ -363,7 +363,15 @@ export const rewriteCollaborationShimPayload = <TText extends TextValue = string
   payload: CanonicalOpenAIResponsesPayload<TText>,
   model: UpstreamModel,
 ) => {
-  if (model.options.openaiResponsesCollaboration !== 'shim') {
+  const targetApi = openaiResponsesTargetPicker.pick(model.endpoints);
+  // Non-Responses targets (Chat Completions, Anthropic Messages, Gemini) cannot
+  // execute OpenAI's encrypted `collaboration` protocol, and `@floway-dev/translate`
+  // does not emit `encrypted_function_args`. Codex only dispatches a `collaboration`
+  // message action as plaintext when `encrypted_function_args` is explicitly `[]`
+  // (omitting it routes into the encrypted path), so translated targets always
+  // engage the shim regardless of `model.options.openaiResponsesCollaboration`.
+  // https://github.com/openai/codex/blob/57b32ed83238b3c8fdad56b4049dc4e7534ce341/codex-rs/core/src/tools/router.rs#L75-L92
+  if (targetApi === 'openaiResponses' && model.options.openaiResponsesCollaboration !== 'shim') {
     return { kind: 'unchanged' as const };
   }
   if (!hasCollaborationNamespace(payload)) {
@@ -388,9 +396,11 @@ export const rewriteCollaborationShimPayload = <TText extends TextValue = string
     }
   }
 
-  // Only a Responses upstream reserves this namespace. Translation already
-  // flattens tool names and restores their original namespaces on return.
-  const targetNamespace = openaiResponsesTargetPicker.pick(model.endpoints) === 'openaiResponses'
+  // Only a native OpenAI Responses upstream reserves the `collaboration`
+  // namespace for encrypted execution. Translation already flattens tool names
+  // and restores their original namespaces on return, so keeping
+  // `CLIENT_NAMESPACE` preserves stable translated names.
+  const targetNamespace = targetApi === 'openaiResponses'
     ? upstreamNamespace(namespaceNames(payload))
     : CLIENT_NAMESPACE;
   const projectedInput: CanonicalOpenAIResponsesInputItem<TText>[] = [];

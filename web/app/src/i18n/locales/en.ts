@@ -301,7 +301,7 @@ const en = {
             openaiResponsesCollaboration: {
               label: 'Codex collaboration namespace',
               description: 'Forward Codex `collaboration` tools natively or adapt them into a standard namespace',
-              details: '**Floway handled** rewrites the reserved `collaboration` namespace to an ordinary namespace, removes message encryption fields, and restores `collaboration` names in responses. If conversation history already contains encrypted collaboration arguments, the request returns HTTP 400 so failover can try an upstream with **Native** enabled.\nChoose **Native** only when the upstream supports OpenAI’s encrypted `collaboration` protocol directly.',
+              details: '**Floway handled** rewrites the reserved `collaboration` namespace to an ordinary namespace, removes message encryption fields, and restores `collaboration` names and plaintext markers in responses. If conversation history already contains encrypted collaboration arguments, the request returns HTTP 400 so failover can try an upstream with **Native** enabled.\nChoose **Native** only when the upstream supports OpenAI’s encrypted `collaboration` protocol directly. Non-Responses target endpoints always use **Floway handled**.',
               values: {
                 native: 'Native',
                 shim: 'Floway handled',
