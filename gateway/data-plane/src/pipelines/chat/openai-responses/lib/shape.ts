@@ -1,5 +1,5 @@
 import { chatTargetPicker } from '../../common/index.ts';
-import type { TextValue } from '@floway-dev/json-shared';
+import { isTextValueNonEmpty, type TextValue } from '@floway-dev/json-shared';
 import {
   collectOpenAIResponsesTools,
   type CanonicalOpenAIResponsesInputItem,
@@ -24,6 +24,31 @@ export const applyOpenAIResponsesRoleCompatibility = <TText extends TextValue = 
   const rewriteMidConvSystemToUser = options.inlineSystem === 'rewrite-all';
   if (instructionRole === 'preserve' && !rewriteMidConvSystemToUser) {
     return payload;
+  }
+
+  if (instructionRole === 'user') {
+    const topLevelInstructions = payload.instructions != null && isTextValueNonEmpty(payload.instructions)
+      ? payload.instructions
+      : undefined;
+    const first = payload.input[0];
+    const needsEmptyInstructions = topLevelInstructions !== undefined || first?.type !== 'message' || first.role !== 'user';
+    let mutated = topLevelInstructions !== undefined || (needsEmptyInstructions && payload.instructions !== '');
+    const input = payload.input.map((item): CanonicalOpenAIResponsesInputItem<TText> => {
+      if (item.type === 'message' && (item.role === 'system' || item.role === 'developer')) {
+        mutated = true;
+        return { ...item, role: 'user' };
+      }
+      return item;
+    });
+    if (topLevelInstructions !== undefined) {
+      input.unshift({ type: 'message', role: 'user', content: topLevelInstructions });
+    }
+    if (!mutated) return payload;
+    return {
+      ...payload,
+      input,
+      ...(needsEmptyInstructions ? { instructions: '' as TText } : {}),
+    };
   }
 
   let crossedLeadingSystemRun = false;

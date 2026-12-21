@@ -111,23 +111,52 @@ const disallowedContentSystemMessageIndexes = (
   return invalid;
 };
 
+const hasNonEmptyAnthropicSystem = <TText extends TextValue>(
+  system: AnthropicMessagesPayload<TText>['system'],
+): system is NonNullable<AnthropicMessagesPayload<TText>['system']> => {
+  if (system === undefined) return false;
+  if (Array.isArray(system)) return system.length > 0;
+  return isTextValueNonEmpty(system);
+};
+
 export const applyAnthropicRoleCompatibility = <TText extends TextValue = string>(
   payload: AnthropicMessagesPayload<TText>,
   options: UpstreamOptionValues,
 ): AnthropicMessagesPayload<TText> => {
+  const rewriteAllSystemToUser = options.instructionRole === 'user';
   const inlineSystem = options.inlineSystem;
-  if (inlineSystem === 'keep') return payload;
+  if (!rewriteAllSystemToUser && inlineSystem === 'keep') return payload;
 
-  const rewriteAllSystem = inlineSystem === 'rewrite-all';
-  const disallowedIndexes = inlineSystem === 'rewrite-disallowed'
+  const rewriteInlineSystem = rewriteAllSystemToUser || inlineSystem === 'rewrite-all';
+  const disallowedIndexes = !rewriteInlineSystem && inlineSystem === 'rewrite-disallowed'
     ? disallowedContentSystemMessageIndexes(payload.messages)
-    : new Set<number>();
+    : undefined;
+
+  let mutatedMessages = false;
+  const messages = payload.messages.map((message, index): AnthropicMessagesMessage<TText> => {
+    if (message.role === 'system' && (rewriteInlineSystem || disallowedIndexes?.has(index))) {
+      mutatedMessages = true;
+      return { role: 'user', content: message.content };
+    }
+    return message;
+  });
+
+  if (!rewriteAllSystemToUser) {
+    return mutatedMessages ? { ...payload, messages } : payload;
+  }
+
+  const systemMessage = hasNonEmptyAnthropicSystem(payload.system)
+    ? { role: 'user' as const, content: payload.system }
+    : undefined;
+  const needsEmptySystem = systemMessage !== undefined || payload.messages[0]?.role !== 'user';
+  if (systemMessage !== undefined) messages.unshift(systemMessage);
+  if (!mutatedMessages && systemMessage === undefined && (!needsEmptySystem || payload.system === '')) {
+    return payload;
+  }
 
   return {
     ...payload,
-    messages: payload.messages.map((message, index) =>
-      message.role === 'system' && (rewriteAllSystem || disallowedIndexes.has(index))
-        ? { role: 'user' as const, content: message.content }
-        : message),
+    messages,
+    ...(needsEmptySystem ? { system: '' as TText } : {}),
   };
 };

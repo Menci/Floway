@@ -4,6 +4,7 @@ import {
   OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
   OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
 } from '../../../../src/pipelines/chat/openai-responses/lib/items.ts';
+import { applyOpenAIResponsesRoleCompatibility } from '../../../../src/pipelines/chat/openai-responses/lib/shape.ts';
 import { rewriteOpenAIResponsesInboundUsageEvent } from '../../../../src/pipelines/chat/openai-responses/lib/usage.ts';
 import { renderOpenAIHostError } from '../../../../src/pipelines/common/lib/openai-errors.ts';
 import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
@@ -19,7 +20,7 @@ import { resolveClientSettings } from '@floway-dev/gateway-contracts';
 import { initBackgroundSchedulerResolver } from '@floway-dev/gateway-runtime';
 import { trackBackground } from '@floway-dev/gateway-runtime/testing';
 import { HttpTransportError } from '@floway-dev/http';
-import type { TextValue } from '@floway-dev/json-shared';
+import { createLazyText, isLazyText, type TextValue } from '@floway-dev/json-shared';
 import { ok } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
@@ -461,5 +462,104 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
     expect(firstDone).toBeGreaterThan(-1);
     expect(secondAdded).toBeGreaterThan(firstDone);
     expect(events.map(e => e.sequence_number)).toEqual(events.map((_, index) => index));
+  });
+
+  it('rewrites Responses instructions and inline system/developer roles to user when instructionRole is user', async () => {
+    const rewriteAllOptions = stubUpstreamOptions({ instructionRole: 'user' });
+    const reasoning = { type: 'reasoning' as const, id: 'rs_1', summary: [] };
+    const toolResult = { type: 'function_call_output' as const, call_id: 'call_1', output: 'result' };
+    const developerContent = [
+      { type: 'input_text' as const, text: 'more rules' },
+      { type: 'input_image' as const, detail: 'auto' as const, image_url: 'https://example.com/rules.png' },
+    ];
+    expect(applyOpenAIResponsesRoleCompatibility({
+      instructions: 'base rules',
+      input: [
+        { type: 'message', role: 'user', content: 'hello' },
+        reasoning,
+        { type: 'message', role: 'system', content: 'inline rules' },
+        { type: 'message', role: 'developer', content: developerContent },
+        toolResult,
+      ],
+    }, rewriteAllOptions)).toEqual({
+      instructions: '',
+      input: [
+        { type: 'message', role: 'user', content: 'base rules' },
+        { type: 'message', role: 'user', content: 'hello' },
+        reasoning,
+        { type: 'message', role: 'user', content: 'inline rules' },
+        { type: 'message', role: 'user', content: developerContent },
+        toolResult,
+      ],
+    });
+
+    // Only adds empty instructions when the first input item is not a user message.
+    const user = { type: 'message' as const, role: 'user' as const, content: 'hello' };
+    const system = { type: 'message' as const, role: 'system' as const, content: 'rules' };
+    for (const [first, instructions] of [[user, undefined], [reasoning, '']] as const) {
+      const rewritten = applyOpenAIResponsesRoleCompatibility({ input: [first, system] }, rewriteAllOptions);
+      expect(rewritten.instructions).toBe(instructions);
+      expect(rewritten.input).toEqual([first, { ...system, role: 'user' }]);
+    }
+
+    // Preserves LazyText instructions without unspilling.
+    const lazyInstructions = createLazyText([{
+      kind: 'blob',
+      blob: {
+        fileKey: 'resp-inst-1',
+        encoding: 'utf8',
+        rawByteLength: 10,
+        textByteLength: 10,
+        jsonEscapedByteLength: 10,
+        sha256: 'd'.repeat(64),
+      },
+    }]);
+    const lazyRewritten = applyOpenAIResponsesRoleCompatibility<TextValue>({
+      instructions: lazyInstructions,
+      input: [user],
+    }, rewriteAllOptions);
+    expect(lazyRewritten.instructions).toBe('');
+    expect(lazyRewritten.input[0]?.type).toBe('message');
+    if (lazyRewritten.input[0]?.type !== 'message') throw new Error('Expected leading message');
+    expect(lazyRewritten.input[0].role).toBe('user');
+    expect(isLazyText(lazyRewritten.input[0].content)).toBe(true);
+
+    // End-to-end check through composed OpenAI Responses route.
+    const env = createTestPipelineEnv();
+    await seedUpstreamModel(env.repo, {
+      model: {
+        id: 'gpt-user-role',
+        options: rewriteAllOptions,
+      },
+    });
+    const captured: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
+    const { response, bodyText } = await withStubResponses({
+      onGenerate: async ({ payload }) => {
+        captured.push(payload);
+        return {
+          response: {
+            kind: 'events',
+            events: makeSimpleResponseEvents({ model: 'gpt-user-role' }).map(e => ok(e)),
+          },
+        };
+      },
+    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+      body: {
+        model: 'gpt-user-role',
+        stream: false,
+        instructions: 'base rules',
+        input: [
+          { type: 'message', role: 'user', content: 'hello' },
+          { type: 'message', role: 'developer', content: 'dev rules' },
+        ],
+      },
+    }));
+    expect(response.status, bodyText).toBe(200);
+    expect(captured[0]?.instructions).toBe('');
+    expect(captured[0]?.input).toEqual([
+      { type: 'message', role: 'user', content: 'base rules' },
+      { type: 'message', role: 'user', content: 'hello' },
+      { type: 'message', role: 'user', content: 'dev rules' },
+    ]);
   });
 });

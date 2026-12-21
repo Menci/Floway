@@ -55,20 +55,34 @@ export const applyOpenAIChatRoleCompatibility = <TText extends TextValue = strin
   const rewriteMidConvSystemToUser = options.inlineSystem === 'rewrite-all';
   if (instructionRole === 'preserve' && !rewriteMidConvSystemToUser) return payload;
 
-  let crossedLeadingSystemRun = false;
-  return {
-    ...payload,
-    messages: payload.messages.map((message): OpenAIChatCompletionsMessageEx<TText> => {
-      let mapped: OpenAIChatCompletionsMessageEx<TText> = message;
-      if (instructionRole === 'developer' && mapped.role === 'system') mapped = { ...mapped, role: 'developer' };
-      else if (instructionRole === 'system' && mapped.role === 'developer') mapped = { ...mapped, role: 'system' };
-      if (!crossedLeadingSystemRun && mapped.role !== 'system') crossedLeadingSystemRun = true;
-      if (rewriteMidConvSystemToUser && crossedLeadingSystemRun && mapped.role === 'system') {
-        mapped = { ...mapped, role: 'user' };
+  if (instructionRole === 'user') {
+    const needsEmptySystem = payload.messages[0]?.role !== 'user';
+    let mutated = needsEmptySystem;
+    const messages = payload.messages.map((message): OpenAIChatCompletionsMessageEx<TText> => {
+      if (message.role === 'system' || message.role === 'developer') {
+        mutated = true;
+        return { ...message, role: 'user' };
       }
-      return mapped;
-    }),
-  };
+      return message;
+    });
+    if (needsEmptySystem) messages.unshift({ role: 'system', content: '' as TText });
+    return mutated ? { ...payload, messages } : payload;
+  }
+
+  let crossedLeadingSystemRun = false;
+  let mutated = false;
+  const messages = payload.messages.map((message): OpenAIChatCompletionsMessageEx<TText> => {
+    let mapped: OpenAIChatCompletionsMessageEx<TText> = message;
+    if (instructionRole === 'developer' && mapped.role === 'system') mapped = { ...mapped, role: 'developer' };
+    else if (instructionRole === 'system' && mapped.role === 'developer') mapped = { ...mapped, role: 'system' };
+    if (!crossedLeadingSystemRun && mapped.role !== 'system') crossedLeadingSystemRun = true;
+    if (rewriteMidConvSystemToUser && crossedLeadingSystemRun && mapped.role === 'system') {
+      mapped = { ...mapped, role: 'user' };
+    }
+    if (mapped !== message) mutated = true;
+    return mapped;
+  });
+  return mutated ? { ...payload, messages } : payload;
 };
 
 // DeepSeek normalizer:
