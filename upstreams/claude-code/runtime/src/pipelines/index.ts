@@ -1,7 +1,3 @@
-import {
-  ALLOWED_PASSTHROUGH_HEADER_NAMES,
-  ALLOWED_STAINLESS_HEADER_RE,
-} from '../headers.ts';
 import { decodeClaudeCodeAnthropicMessagesStream } from './lib/decode-stream.ts';
 import { claudeCodeAuthenticateRequestStage } from './stages/authenticate-request.ts';
 import { claudeCodeAnthropicMessagesBuildHttpRequestStage } from './stages/build-http-request.ts';
@@ -22,6 +18,7 @@ import {
   upstreamSpace,
   type UpstreamPipelineMap,
 } from '@floway-dev/upstream';
+import { ALLOWED_PASSTHROUGH_HEADER_NAMES, ALLOWED_STAINLESS_HEADER_RE } from '@floway-dev/upstream/client-profiles';
 import type { ClaudeCodeAccountCredential } from '@floway-dev/upstream-claude-code-shared';
 
 export const claudeCodeAccountSpace = defineSpace<{

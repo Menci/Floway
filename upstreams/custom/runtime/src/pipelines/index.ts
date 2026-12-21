@@ -5,7 +5,8 @@ import {
   pathOverrideFor,
 } from '../fetch.ts';
 import { applyCustomProtocolHeaders } from './lib/headers.ts';
-import { customFilterInboundHeadersStage } from './stages/filter-inbound-headers.ts';
+import { customClaudeCodeProfileStage } from './stages/claude-code-profile.ts';
+import { customAnthropicMessagesFilterInboundHeadersStage, customFilterInboundHeadersStage } from './stages/filter-inbound-headers.ts';
 import { customNormalizeGeminiModelStage } from './stages/normalize-gemini-model.ts';
 import type { TextValue } from '@floway-dev/json-shared';
 import { compose, required } from '@floway-dev/pipeline';
@@ -194,14 +195,15 @@ export const customPipelines = {
     request: { ...UPSTREAM_ANTHROPIC_REQUEST, 'inbound.http.headers': required },
     response: OPERATION_RESPONSE,
     stages: [
-      customFilterInboundHeadersStage,
+      customAnthropicMessagesFilterInboundHeadersStage,
+      attachAnthropicBetaHeaderStage,
+      customClaudeCodeProfileStage(),
       buildCustomHttpRequest('anthropicMessages', ({ model, payload, headers }, config) => ({
         url: joinBaseAndPath(config.baseUrl, pathOverrideFor(config, '/messages')),
         method: 'POST',
         headers: applyCustomProtocolHeaders(config, 'x-api-key', headers),
         body: { kind: 'json', value: { ...payload, stream: true, model: model.upstreamModelId } },
       })),
-      attachAnthropicBetaHeaderStage,
       createDecodeProtocolResponseStage('anthropicMessages'),
       readHttpResponseStage,
       sendHttpStage,
@@ -214,14 +216,15 @@ export const customPipelines = {
     request: { ...UPSTREAM_ANTHROPIC_REQUEST, 'inbound.http.headers': required },
     response: OPERATION_RESPONSE,
     stages: [
-      customFilterInboundHeadersStage,
+      customAnthropicMessagesFilterInboundHeadersStage,
+      attachAnthropicBetaHeaderStage,
+      customClaudeCodeProfileStage(true),
       buildCustomHttpRequest('anthropicMessagesCountTokens', ({ model, payload, headers }, config) => ({
         url: joinBaseAndPath(config.baseUrl, derivedPathFor(config, '/messages', '/count_tokens')),
         method: 'POST',
         headers: applyCustomProtocolHeaders(config, 'x-api-key', headers),
         body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
       })),
-      attachAnthropicBetaHeaderStage,
       createDecodeProtocolResponseStage('anthropicMessagesCountTokens'),
       readHttpResponseStage,
       sendHttpStage,

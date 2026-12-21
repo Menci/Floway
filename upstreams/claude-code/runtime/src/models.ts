@@ -15,7 +15,6 @@
 import { ensureClaudeCodeAccessToken } from './access-token.ts';
 import { assertClaudeCodeUpstreamRecord } from './config.ts';
 import { CLAUDE_CODE_DEFAULT_OPTIONS } from './defaults.ts';
-import { CLAUDE_CODE_HEADERS_SONNET_OPUS } from './headers.ts';
 import { pricingForClaudeCodePublicModelId } from './pricing.ts';
 import type { Fetcher } from '@floway-dev/http';
 import {
@@ -27,6 +26,7 @@ import {
   type UpstreamOptionValues,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
+import { CLAUDE_CODE_HEADERS_SONNET_OPUS } from '@floway-dev/upstream/client-profiles';
 import { assertClaudeCodeUpstreamState } from '@floway-dev/upstream-claude-code-shared';
 
 export interface ClaudeCodeUpstreamData {
@@ -77,6 +77,7 @@ export const fetchClaudeCodeModelsList = async (
 ): Promise<ClaudeCodeApiModel[]> => {
   const headers: Record<string, string> = {
     ...CLAUDE_CODE_HEADERS_SONNET_OPUS,
+    'anthropic-beta': [CLAUDE_CODE_HEADERS_SONNET_OPUS['anthropic-beta'], 'oauth-2025-04-20'].filter(Boolean).join(','),
     authorization: `Bearer ${accessToken}`,
   };
   const response = await fetcher(ANTHROPIC_MODELS_ENDPOINT, { method: 'GET', headers });

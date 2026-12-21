@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": { "import": "./src/index.ts", "types": "./src/index.ts" },
+    "./client-profiles": { "import": "./src/client-profiles/claude-code/index.ts", "types": "./src/client-profiles/claude-code/index.ts" },
     "./testing": { "import": "./__tests__/testing.ts", "types": "./__tests__/testing.ts" }
   },
   "scripts": {
@@ -18,10 +19,11 @@
     "@floway-dev/platform": "workspace:*",
     "@floway-dev/protocols": "workspace:*",
     "@floway-dev/translate": "workspace:*",
-    "@floway-dev/upstream-shared": "workspace:*"
+    "@floway-dev/upstream-shared": "workspace:*",
+    "@noble/hashes": "^2.5.0",
+    "uuid": "^14.0.3"
   },
   "devDependencies": {
-    "@floway-dev/pricing": "workspace:*",
-    "@noble/hashes": "^2.5.0"
+    "@floway-dev/pricing": "workspace:*"
   }
 }

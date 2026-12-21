@@ -2,14 +2,15 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import { v4 } from 'uuid';
 
-import { CLAUDE_CLI_VERSION } from '../../headers.ts';
+import { CLAUDE_CLI_VERSION } from './headers.ts';
 import {
   buildBillingBlock,
   computeCcVersionFingerprint,
-  DEFAULT_TEMPLATE_BLOCK,
   extractFirstUserText,
   firstUserFingerprintNeedsUnspill,
   IDENTITY_BLOCK,
+  pickDefaultTemplateBlock,
+  trimCallerCacheBreakpoints,
 } from './system-blocks.ts';
 import {
   concatTextValues,
@@ -27,7 +28,7 @@ import {
   type AnthropicMessagesPayload,
   type AnthropicMessagesTextBlockParam,
 } from '@floway-dev/protocols/anthropic-messages';
-import type { UpstreamModel } from '@floway-dev/upstream';
+import type { UpstreamModel } from '@floway-dev/upstream-shared';
 
 // Synthetic assistant turn closing the hoisted user/assistant pair so
 // Anthropic's role-alternation guard stays satisfied. Matches sub2api:
@@ -37,7 +38,6 @@ const SYNTHETIC_ACK = 'Understood. I will follow these instructions.';
 // Anthropic's prompt-caching API enforces a maximum of 4 cache_control markers
 // across system blocks, tools, and message content blocks:
 // https://platform.claude.com/docs/en/build-with-claude/prompt-caching
-const ANTHROPIC_CACHE_BREAKPOINT_CAP = 4;
 
 const textEncoder = new TextEncoder();
 
@@ -227,17 +227,20 @@ const inspectCacheBreakpoints = (
 // four-breakpoint cap, and upgrading its TTL to `1h` when any downstream
 // breakpoint uses `1h` so Anthropic's longer-before-shorter TTL ordering holds.
 // https://platform.claude.com/docs/en/build-with-claude/prompt-caching#mixing-different-ttls
-export const injectDefaultTemplate = (payload: AnthropicMessagesPayload<TextValue>): AnthropicMessagesPayload<TextValue> => {
+export const injectDefaultTemplate = (payload: AnthropicMessagesPayload<TextValue>, modelId = ''): AnthropicMessagesPayload<TextValue> => {
   if (!Array.isArray(payload.system)) {
     throw new Error('inject-default-template: expected system to be an array (inject-billing-block must run first)');
   }
-  const { count, has1hAfterSystem } = inspectCacheBreakpoints(payload);
-  const templateBlock = count >= ANTHROPIC_CACHE_BREAKPOINT_CAP
-    ? { type: 'text' as const, text: DEFAULT_TEMPLATE_BLOCK.text }
-    : has1hAfterSystem
-      ? { ...DEFAULT_TEMPLATE_BLOCK, cache_control: { type: 'ephemeral' as const, ttl: '1h' as const } }
-      : DEFAULT_TEMPLATE_BLOCK;
-  return { ...payload, system: [...payload.system, templateBlock] };
+  const { has1hAfterSystem } = inspectCacheBreakpoints(payload);
+  const selected = pickDefaultTemplateBlock(modelId);
+  const templateBlock = has1hAfterSystem
+    ? { ...selected, cache_control: { type: 'ephemeral' as const, ttl: '1h' as const } }
+    : selected;
+  const system = [...payload.system, templateBlock];
+  const protectedIndices = new Set([system.length - 1]);
+  const identityIndex = system.findIndex(block => block.text === IDENTITY_BLOCK.text && Boolean(block.cache_control));
+  if (identityIndex !== -1) protectedIndices.add(identityIndex);
+  return trimCallerCacheBreakpoints({ ...payload, system }, protectedIndices);
 };
 
 // Complete re-mimicry pipeline for non-CC-shaped inbound traffic. Order is
@@ -284,7 +287,9 @@ export const applyClaudeCodeMimicry = async (
   const step1 = backfillRequiredFields(payload, model);
   const step2 = synthesizeMetadataUserId(step1, upstreamId, firstUserSessionText);
   const step3 = hoistUserSystemToMessages(step2);
-  const step4 = injectBillingBlock(step3, firstUserFingerprintText);
+  const step4 = model.options.anthropicMessagesStripBillingAttribution
+    ? { ...step3, system: [] }
+    : injectBillingBlock(step3, firstUserFingerprintText);
   const step5 = injectIdentityBlock(step4);
-  return injectDefaultTemplate(step5);
+  return injectDefaultTemplate(step5, model.upstreamModelId);
 };

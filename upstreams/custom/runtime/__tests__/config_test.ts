@@ -28,6 +28,16 @@ const baseRecord: UpstreamRecord = {
   hue: 210,
 };
 
+test('assertCustomUpstreamRecord validates clientProfile and clears null', () => {
+  const config = (clientProfile: unknown) => ({ ...(baseRecord.config as Record<string, unknown>), clientProfile });
+  expect(assertCustomUpstreamRecord({ ...baseRecord, config: config('claude-code') }).config.clientProfile).toBe('claude-code');
+  expect(assertCustomUpstreamRecord({ ...baseRecord, config: config(null) }).config.clientProfile).toBeUndefined();
+  expect(assertCustomUpstreamRecord({ ...baseRecord, config: config(undefined) }).config.clientProfile).toBeUndefined();
+  for (const invalid of ['other', '', 42, {}]) {
+    expect(() => assertCustomUpstreamRecord({ ...baseRecord, config: config(invalid) })).toThrow('clientProfile must be one of claude-code');
+  }
+});
+
 test('assertCustomUpstreamRecord canonicalizes ingress header rules without collapsing empty values', () => {
   const { config } = assertCustomUpstreamRecord({
     ...baseRecord,

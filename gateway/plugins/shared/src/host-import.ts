@@ -84,6 +84,7 @@ export const HOST_SERVER_MODULE_SPECIFIERS = [
   '@floway-dev/translate/lowering',
   '@floway-dev/translate/rerank',
   '@floway-dev/upstream',
+  '@floway-dev/upstream/client-profiles',
   '@floway-dev/upstream-control-plane',
   '@floway-dev/upstream-shared',
   'hono',

@@ -1,11 +1,8 @@
-import { isClaudeCodeShapedRequest } from '../../detection.ts';
-import { pickClaudeCodeHeaders } from '../../headers.ts';
-import { applyClaudeCodeMimicry } from '../lib/mimicry.ts';
+import { shapeClaudeCodeRequest } from '../../client-profile.ts';
 import type { TextValue } from '@floway-dev/json-shared';
 import {
   defineStep,
   hasHeader,
-  headersToPlainEntries,
   optional,
   required,
   service,
@@ -34,6 +31,7 @@ export const claudeCodeAnthropicMessagesBuildHttpRequestStage = defineStep({
       upstream: required<UpstreamSnapshot>(),
       model: required<UpstreamModel>(),
       payload: required<AnthropicMessagesPayload<TextValue>>(),
+      anthropicBeta: optional<readonly string[]>(),
       'outbound.http.headers': optional<HttpHeaders>(),
     },
     provides: {
@@ -46,21 +44,15 @@ export const claudeCodeAnthropicMessagesBuildHttpRequestStage = defineStep({
   execute: async (req, scope) => {
     const upstreamModelId = req.model.upstreamModelId;
     const headers = req['outbound.http.headers'] ?? [];
-    const looksShaped = isClaudeCodeShapedRequest({
-      headers: new Headers(headersToPlainEntries(headers)),
-      body: req.payload,
-      upstreamModelId,
+    const shaped = await shapeClaudeCodeRequest({
+      upstreamId: req.upstream.id, model: req.model, payload: req.payload,
+      headers, anthropicBeta: req.anthropicBeta ?? [], fileStore: scope.services.fileStore,
     });
-
-    const shapedBody = looksShaped
-      ? req.payload
-      : await applyClaudeCodeMimicry(req.payload, req.model, req.upstream.id, scope.services.fileStore);
-
-    const wireHeaders: HttpHeaders = looksShaped
+    const wireHeaders: HttpHeaders = shaped.shaped
       ? (hasHeader(headers, 'content-type')
-          ? headers
-          : setHeader(headers, 'content-type', 'application/json'))
-      : Object.entries(pickClaudeCodeHeaders(upstreamModelId));
+          ? shaped.headers
+          : setHeader(shaped.headers, 'content-type', 'application/json'))
+      : shaped.headers;
 
     return await scope.next({
       ...req,
@@ -70,7 +62,7 @@ export const claudeCodeAnthropicMessagesBuildHttpRequestStage = defineStep({
       'outbound.http.body': {
         kind: 'json',
         value: {
-          ...shapedBody,
+          ...shaped.payload,
           model: upstreamModelId,
           stream: true,
         },

@@ -69,7 +69,7 @@ export const serializeUpstreamRedacted = <Registrations extends readonly AnyUpst
     return serializeDegraded(upstream, {}) as unknown as RedactedSerializedForUpstreams<Registrations>;
   }
   return registration.serializeRedacted(
-    serializeBase(upstream, registration.runtime.defaultOptions),
+    serializeBase(upstream, registration.runtime.optionDefaultsForRecord?.(upstream) ?? registration.runtime.defaultOptions),
     upstream,
     manualModels,
   );
@@ -85,7 +85,7 @@ export const serializeUpstreamFull = <Registrations extends readonly AnyUpstream
     return serializeDegraded(upstream, cloneValue(upstream.config)) as unknown as FullSerializedForUpstreams<Registrations>;
   }
   return registration.serializeFull(
-    serializeBase(upstream, registration.runtime.defaultOptions),
+    serializeBase(upstream, registration.runtime.optionDefaultsForRecord?.(upstream) ?? registration.runtime.defaultOptions),
     upstream,
     manualModels,
   );
@@ -110,7 +110,7 @@ export const serializeUpstreamForExport = <Registrations extends readonly AnyUps
     } as unknown as FullSerializedForUpstreams<Registrations>;
   }
   return registration.serializeFull(
-    serializeBase(upstream, registration.runtime.defaultOptions),
+    serializeBase(upstream, registration.runtime.optionDefaultsForRecord?.(upstream) ?? registration.runtime.defaultOptions),
     upstream,
     manualModels,
   );

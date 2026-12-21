@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
+import * as profile from '../../src/client-profile.ts';
 import { claudeCodePipelines } from '../../src/pipelines/index.ts';
-import * as mimicry from '../../src/pipelines/lib/mimicry.ts';
 import { getHeader, type HttpHeaders } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import { readJsonRequest, runPipeline, testFetcher } from '@floway-dev/test-utils';
@@ -411,7 +411,7 @@ describe('Claude Code composed anthropicMessages pipeline', () => {
   });
 
   test('performs strictly 1 DB read on hot path and runs mimicry once across 401 retry with identical body', async () => {
-    const mimicrySpy = vi.spyOn(mimicry, 'applyClaudeCodeMimicry');
+    const mimicrySpy = vi.spyOn(profile, 'shapeClaudeCodeRequest');
     const bodies: string[] = [];
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
       if (String(url).includes('/v1/oauth/token')) {
@@ -443,7 +443,7 @@ describe('Claude Code composed anthropicMessages pipeline', () => {
   });
 
   test('preflight 503 and cached-quota 429 gates short-circuit before mimicry', async () => {
-    const mimicrySpy = vi.spyOn(mimicry, 'applyClaudeCodeMimicry');
+    const mimicrySpy = vi.spyOn(profile, 'shapeClaudeCodeRequest');
     seedAccount({ state: 'session_terminated', stateMessage: 'revoked' });
 
     const inactive = await runMessages();

@@ -25,7 +25,7 @@ import {
   customIngressHeaderNameIssue,
   isCustomIngressHeaderValue,
 } from '@floway-dev/upstream-custom-shared';
-import type { ModelEndpoints } from '@floway-dev/upstream-shared';
+import { CLIENT_PROFILES, isClientProfile, type ClientProfile, type ModelEndpoints } from '@floway-dev/upstream-shared';
 
 // Logical endpoints the admin may override. Sub-paths (the messages
 // count-tokens endpoint, the responses compact endpoint) and the catalog
@@ -89,6 +89,7 @@ export interface CustomUpstreamConfig {
   baseUrl: string;
   endpoints: ModelEndpoints;
   pathOverrides?: Partial<Record<CustomPathOverrideKey, string>>;
+  clientProfile?: ClientProfile;
   ingressHeadersRules: CustomIngressHeaderRule[];
   modelsFetch: CustomModelsFetch;
   // Seconds this upstream promises to retain stored Responses API items for
@@ -239,6 +240,13 @@ const openaiResponsesWebSocketField = (value: unknown): boolean => {
   return value;
 };
 
+const clientProfileField = (value: unknown): ClientProfile => {
+  if (!isClientProfile(value)) {
+    throw new Error(`Malformed custom upstream config: clientProfile must be one of ${CLIENT_PROFILES.join(', ')}`);
+  }
+  return value;
+};
+
 export const validateCustomManualModels = (value: unknown): UpstreamModelConfig[] =>
   modelsField(value ?? [], 'custom');
 
@@ -250,6 +258,7 @@ export const parseCustomUpstreamConfig = (config: unknown): CustomUpstreamConfig
     baseUrl: baseUrlField(config.baseUrl),
     endpoints: endpointsField(config.endpoints, 'custom upstream config: endpoints', { allowEmpty: true }),
     ...(config.pathOverrides !== undefined ? { pathOverrides: pathOverridesField(config.pathOverrides) } : {}),
+    ...(config.clientProfile !== undefined && config.clientProfile !== null ? { clientProfile: clientProfileField(config.clientProfile) } : {}),
     ingressHeadersRules: ingressHeadersRulesField(config.ingressHeadersRules),
     modelsFetch: modelsFetchField(config.modelsFetch),
     openaiResponsesRetentionSeconds: openaiResponsesRetentionSecondsField(config.openaiResponsesRetentionSeconds),

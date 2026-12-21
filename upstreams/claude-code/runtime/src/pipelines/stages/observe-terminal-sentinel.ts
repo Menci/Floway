@@ -1,5 +1,5 @@
-import { detectClaudeCodeTerminalSentinel } from '../../detection.ts';
 import { logWarn } from '../../log.ts';
+import { detectClaudeCodeTerminalSentinel } from '../../terminal-sentinel.ts';
 import {
   defineStep,
   required,

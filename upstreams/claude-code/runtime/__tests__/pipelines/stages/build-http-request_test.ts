@@ -1,7 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
 
-import { isClaudeCodeShapedRequest } from '../../../src/detection.ts';
-import { CLAUDE_CODE_HEADERS_HAIKU, CLAUDE_CODE_HEADERS_SONNET_OPUS } from '../../../src/headers.ts';
 import {
   ANTHROPIC_MESSAGES_ENDPOINT,
   claudeCodeAnthropicMessagesBuildHttpRequestStage,
@@ -30,6 +28,7 @@ import {
   upstreamSpace,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
+import { CLAUDE_CODE_HEADERS_HAIKU, CLAUDE_CODE_HEADERS_SONNET_OPUS, isClaudeCodeShapedRequest } from '@floway-dev/upstream/client-profiles';
 import { stubUpstreamModel, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const sonnetModel = stubUpstreamModel({
@@ -139,7 +138,11 @@ describe('claudeCodeAnthropicMessagesBuildHttpRequestStage', () => {
 
     expect(sonnet.url).toBe(ANTHROPIC_MESSAGES_ENDPOINT);
     expect(sonnet.method).toBe('POST');
-    expect(Object.fromEntries(sonnet.headers)).toEqual(CLAUDE_CODE_HEADERS_SONNET_OPUS);
+    expect(Object.fromEntries(sonnet.headers)).toEqual({
+      ...CLAUDE_CODE_HEADERS_SONNET_OPUS,
+      'anthropic-beta': `oauth-2025-04-20,${CLAUDE_CODE_HEADERS_SONNET_OPUS['anthropic-beta']}`,
+      'x-claude-code-session-id': expect.any(String),
+    });
     expect(sonnet.body).toMatchObject({
       kind: 'json',
       value: {
@@ -158,7 +161,11 @@ describe('claudeCodeAnthropicMessagesBuildHttpRequestStage', () => {
         messages: [{ role: 'user', content: 'hi' }],
       },
     });
-    expect(Object.fromEntries(haiku.headers)).toEqual(CLAUDE_CODE_HEADERS_HAIKU);
+    expect(Object.fromEntries(haiku.headers)).toEqual({
+      ...CLAUDE_CODE_HEADERS_HAIKU,
+      'anthropic-beta': `oauth-2025-04-20,${CLAUDE_CODE_HEADERS_HAIKU['anthropic-beta']}`,
+      'x-claude-code-session-id': expect.any(String),
+    });
   });
 
   test('preserves shaped CC headers and backfills content-type only when missing', async () => {

@@ -15,6 +15,7 @@
   "dependencies": {
     "@floway-dev/upstream": "workspace:*",
     "@floway-dev/upstream-control-plane": "workspace:*",
+    "@floway-dev/upstream-shared": "workspace:*",
     "@floway-dev/upstream-custom": "workspace:*",
     "zod": "^4.6.7"
   }

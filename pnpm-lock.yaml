@@ -1684,13 +1684,16 @@ importers:
       '@floway-dev/upstream-shared':
         specifier: workspace:*
         version: link:../shared
+      '@noble/hashes':
+        specifier: ^2.5.0
+        version: 2.5.0
+      uuid:
+        specifier: ^14.0.3
+        version: 14.0.3
     devDependencies:
       '@floway-dev/pricing':
         specifier: workspace:*
         version: link:../../../libs/pricing
-      '@noble/hashes':
-        specifier: ^2.5.0
-        version: 2.5.0
 
   upstreams/core/shared:
     dependencies:
@@ -1761,6 +1764,9 @@ importers:
       '@floway-dev/upstream-custom':
         specifier: workspace:*
         version: link:../runtime
+      '@floway-dev/upstream-shared':
+        specifier: workspace:*
+        version: link:../../core/shared
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -1799,13 +1805,20 @@ importers:
         specifier: workspace:*
         version: link:../../../libs/test-utils
 
-  upstreams/custom/shared: {}
+  upstreams/custom/shared:
+    dependencies:
+      '@floway-dev/upstream-shared':
+        specifier: workspace:*
+        version: link:../../core/shared
 
   upstreams/custom/web:
     dependencies:
       '@floway-dev/upstream-custom-shared':
         specifier: workspace:*
         version: link:../shared
+      '@floway-dev/upstream-shared':
+        specifier: workspace:*
+        version: link:../../core/shared
       '@floway-dev/upstream-web':
         specifier: workspace:*
         version: link:../../core/web

@@ -170,7 +170,9 @@ export function UpstreamWorkspace({
   const { t } = useTranslation();
   const registration = useRequiredUpstreamWebRegistration(record.kind);
   const dangerText = useDangerTextClass();
-  const { formState: { errors, submitCount }, getValues } = useFormContext<UpstreamEditorValues>();
+  const { control, formState: { errors, submitCount }, getValues } = useFormContext<UpstreamEditorValues>();
+  const editedConfig = useWatch({ control, name: 'config' });
+  const optionDefaults = record.option_defaults === null ? null : (registration.optionDefaultsForConfig?.(editedConfig, record.option_defaults) ?? record.option_defaults);
   const [params, setParams] = useSearchParams();
   const rewrite = useEntryRewrite();
   // The YAML text is a projection of the manual models — serialized on the way
@@ -289,7 +291,7 @@ export function UpstreamWorkspace({
                 {tab === 'models' ? <div className="grid gap-4">
                   {errors.manualModels?.message && <Text className={dangerText} role="alert" size={200}>{t(errors.manualModels.message)}</Text>}
                   {modelsWorkspace}
-                </div> : <Controller name="optionOverrides" render={({ field }) => <UpstreamOptionsEditor defaults={record.option_defaults} readOnly={editLevel !== 'full'} value={field.value} onChange={field.onChange} />} />}
+                </div> : <Controller name="optionOverrides" render={({ field }) => <UpstreamOptionsEditor defaults={optionDefaults} readOnly={editLevel !== 'full'} value={field.value} onChange={field.onChange} />} />}
               </div>}
         </ScrollArea>}
   </section>;
@@ -338,6 +340,7 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
   const listLayout = useMediaQuery(MODEL_LIST_QUERY);
   const narrowItem = useNarrowListItemClass();
   const registration = useRequiredUpstreamWebRegistration(record.kind);
+  const optionDefaults = record.option_defaults === null ? null : (registration.optionDefaultsForConfig?.(config, record.option_defaults) ?? record.option_defaults);
   const autoFetchCheck = registration.autoFetchEnabled;
   const autoFetchEnabled = isPluginConfigReadOnly(record) || autoFetchCheck === undefined ? true : autoFetchCheck(config);
   const canFetch = canFetchModelCatalog(record, config);
@@ -477,7 +480,7 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
       shouldDirty: true,
       shouldTouch: true,
     });
-  }} record={record} upstreamOptions={upstreamOptions} />{deleteConfirmation}</>;
+  }} record={record} upstreamOptions={upstreamOptions} optionDefaults={optionDefaults} />{deleteConfirmation}</>;
 
   return <><div className="grid grid-cols-[minmax(0,1fr)] gap-4 min-w-0">
     <SectionHeader

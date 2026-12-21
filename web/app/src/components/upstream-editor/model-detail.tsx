@@ -65,6 +65,7 @@ export function ModelDetail({
   row,
   section,
   upstreamOptions,
+  optionDefaults,
 }: {
   onChange: (value: UpstreamModelConfig) => void;
   onDelete: () => void;
@@ -76,6 +77,7 @@ export function ModelDetail({
   row: ModelRow;
   section: 'details' | 'options';
   upstreamOptions: UpstreamRecord['option_overrides'];
+  optionDefaults?: UpstreamRecord['option_defaults'];
 }) {
   const { t } = useTranslation();
   const registration = useRequiredUpstreamWebRegistration(record.kind);
@@ -174,7 +176,7 @@ export function ModelDetail({
       } />
 
       {section === 'options' ? <UpstreamOptionsEditor
-        defaults={record.option_defaults}
+        defaults={optionDefaults ?? record.option_defaults}
         inherited={upstreamOptions}
         modelEfforts={row.config.generation?.reasoning?.effort?.supported}
         readOnly={fieldsReadOnly}

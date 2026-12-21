@@ -15,3 +15,4 @@ export {
   type ClaudeCodeUsageProbeSnapshotEntry,
 } from './state.ts';
 export { claudeCodeProbeMetrics, claudeCodeQuotaMetrics, resolveUpstreamMetricDisplays } from './upstream-metrics.ts';
+export { CLAUDE_CODE_CLIENT_PROFILE_OPTIONS, CLIENT_PROFILES, isClientProfile, type ClientProfile } from '@floway-dev/upstream-shared';
