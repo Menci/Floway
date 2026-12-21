@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { renderGeminiGenerateContentError } from '../../../../src/pipelines/chat/gemini-generate-content/lib/errors.ts';
+import { applyGeminiGenerateContentRoleCompatibility } from '../../../../src/pipelines/chat/gemini-generate-content/lib/shape.ts';
 import {
   DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
   serializeBufferedHttpResponseBody,
@@ -17,7 +18,7 @@ import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-catalog';
 import type { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
 import { saveUpstreamForTest, tokenCountsFromUsage } from '@floway-dev/gateway-repo/testing';
 import { HttpTransportError } from '@floway-dev/http';
-import type { TextValue } from '@floway-dev/json-shared';
+import { createLazyText, isLazyText, type TextValue } from '@floway-dev/json-shared';
 import {
   compile,
   compose,
@@ -708,5 +709,87 @@ describe('chat/gemini-generate-content pipeline', () => {
         error: { code: 500, message: 'upstream gemini err', status: 'INTERNAL' },
       });
     });
+  });
+
+  it('rewrites Gemini system instructions and inline system/developer roles to user across generate and countTokens when instructionRole is user', async () => {
+    const rewriteAllOptions = stubUpstreamOptions({ instructionRole: 'user' });
+
+    // Already-empty text-only systemInstruction on a user-first request stays untouched.
+    const alreadyEmptyPayload: GeminiGenerateContentPayload = {
+      systemInstruction: { parts: [{ text: '' }] },
+      contents: [{ role: 'user', parts: [{ text: 'hello' }] }],
+    };
+    expect(applyGeminiGenerateContentRoleCompatibility(alreadyEmptyPayload, rewriteAllOptions)).toBe(alreadyEmptyPayload);
+
+    // LazyText systemInstruction moves into contents[0] without unspilling.
+    const lazySystem = createLazyText([{
+      kind: 'blob',
+      blob: {
+        fileKey: 'gem-sys-1',
+        encoding: 'utf8',
+        rawByteLength: 10,
+        textByteLength: 10,
+        jsonEscapedByteLength: 10,
+        sha256: 'c'.repeat(64),
+      },
+    }]);
+    const lazyResult = applyGeminiGenerateContentRoleCompatibility<TextValue>({
+      systemInstruction: { parts: [{ text: lazySystem }] },
+      contents: [{ role: 'user', parts: [{ text: 'hello' }] }],
+    }, rewriteAllOptions);
+    expect(lazyResult.systemInstruction).toEqual({ parts: [{ text: '' }] });
+    expect(lazyResult.contents[0]?.role).toBe('user');
+    expect(isLazyText(lazyResult.contents[0]?.parts?.[0]?.text)).toBe(true);
+
+    // Native countTokens across top-level, user-first (omitted role), and inline-first scenarios.
+    for (const scenario of ['top-level', 'user-first', 'inline-first'] as const) {
+      const env = createTestPipelineEnv();
+      await seedUpstream(env.repo, makeUpstreamRecord({ id: `up_gem_role_${scenario}` }), [
+        makeTestUpstreamModel({
+          id: 'gemini-user-role',
+          endpoints: { geminiGenerateContent: {} },
+          options: rewriteAllOptions,
+        }),
+      ]);
+      const hasSystemInstruction = scenario === 'top-level';
+      const systemInstruction = { parts: [{ text: 'base rules' }] };
+      const user = hasSystemInstruction ? { role: 'user', parts: [{ text: 'hello' }] } : { parts: [{ text: 'hello' }] };
+      const inline = { role: 'system', parts: [{ text: 'inline rules' }] };
+      const developer = { role: 'developer', parts: [{ text: 'more rules' }, { inlineData: { mimeType: 'image/png', data: 'AA==' } }] };
+      const toolResult = { role: 'user', parts: [{ functionResponse: { name: 'lookup', response: { ok: true } } }] };
+
+      let observedCountPayload: GeminiGenerateContentPayload<TextValue> | undefined;
+      await withUpstreamHandlers({
+        custom: {
+          geminiGenerateContentCountTokens: async req => {
+            observedCountPayload = req.payload;
+            return { response: operationOk({ status: 200, headers: [] }, { totalTokens: 1 }) };
+          },
+        },
+      }, async () => {
+        const res = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+          url: 'http://localhost/v1beta/models/gemini-user-role:countTokens',
+          body: jsonBody({
+            generateContentRequest: {
+              model: 'models/gemini-user-role',
+              ...(hasSystemInstruction ? { systemInstruction } : {}),
+              contents: scenario === 'inline-first' ? [inline, user, developer, toolResult] : [user, inline, developer, toolResult],
+            },
+          }),
+        });
+        expect(res.status).toBe(200);
+      });
+
+      const rewrittenInline = { ...inline, role: 'user' };
+      expect(observedCountPayload).toEqual({
+        ...(scenario !== 'user-first' ? { systemInstruction: { parts: [{ text: '' }] } } : {}),
+        contents: [
+          ...(hasSystemInstruction ? [{ ...systemInstruction, role: 'user' }] : []),
+          ...(scenario === 'inline-first' ? [rewrittenInline, user] : [user, rewrittenInline]),
+          { ...developer, role: 'user' },
+          toolResult,
+        ],
+      });
+    }
   });
 });

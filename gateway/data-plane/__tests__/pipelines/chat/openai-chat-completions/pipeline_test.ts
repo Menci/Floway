@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  applyOpenAIChatRoleCompatibility,
   normalizeVendorDeepSeekOutbound,
   normalizeVendorMistralOutbound,
   normalizeVendorQwenOutbound,
@@ -20,7 +21,7 @@ import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-catalog';
 import type { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
 import { saveUpstreamForTest, tokenCountsFromUsage } from '@floway-dev/gateway-repo/testing';
 import { HttpTransportError } from '@floway-dev/http';
-import { createLazyText, isLazyText } from '@floway-dev/json-shared';
+import { createLazyText, isLazyText, type TextValue } from '@floway-dev/json-shared';
 import {
   createHostScope,
   createStream,
@@ -33,11 +34,20 @@ import type {
   AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
 import { serializeSseFrame, type HttpRequestBody } from '@floway-dev/protocols/common';
+import type {
+  GeminiGenerateContentPayload,
+  GeminiGenerateContentStreamEvent,
+} from '@floway-dev/protocols/gemini-generate-content';
 import {
   isOpenAIChatCompletionsErrorEvent,
+  type OpenAIChatCompletionsMessageEx,
   type OpenAIChatCompletionsPayloadEx,
   type OpenAIChatCompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-chat-completions';
+import type {
+  CanonicalOpenAIResponsesPayload,
+  OpenAIResponsesStreamEventEx,
+} from '@floway-dev/protocols/openai-responses';
 import {
   operationOk,
   type OperationStreamError,
@@ -616,5 +626,115 @@ describe('chat/openai-chat-completions pipeline', () => {
         .find(block => block.startsWith('data: '));
       expect(JSON.parse(errFrame!.slice('data: '.length))).toEqual({ error: { message: 'upstream failed' } });
     });
+  });
+
+  it('rewrites all system and developer roles to user on native Chat Completions and translated Responses/Gemini targets', async () => {
+    const rewriteAllOptions = stubUpstreamOptions({ instructionRole: 'user' });
+    const toolResult = { role: 'tool' as const, tool_call_id: 'call_1', content: 'result' };
+    const messages: OpenAIChatCompletionsMessageEx[] = [
+      { role: 'developer', content: 'base rules' },
+      { role: 'user', content: 'hello' },
+      { role: 'system', content: [{ type: 'text', text: 'inline rules' }] },
+      toolResult,
+    ];
+    expect(applyOpenAIChatRoleCompatibility({ messages }, stubUpstreamOptions()).messages).toEqual(messages);
+    expect(applyOpenAIChatRoleCompatibility({ messages }, rewriteAllOptions).messages).toEqual([
+      { role: 'system', content: '' },
+      { role: 'user', content: 'base rules' },
+      { role: 'user', content: 'hello' },
+      { role: 'user', content: [{ type: 'text', text: 'inline rules' }] },
+      toolResult,
+    ]);
+
+    // User-first conversation does not prepend an empty leading system message.
+    expect(applyOpenAIChatRoleCompatibility({
+      messages: [
+        { role: 'user', content: 'hello' },
+        { role: 'system', content: 'inline rules' },
+        { role: 'developer', content: 'more rules' },
+      ],
+    }, rewriteAllOptions).messages).toEqual([
+      { role: 'user', content: 'hello' },
+      { role: 'user', content: 'inline rules' },
+      { role: 'user', content: 'more rules' },
+    ]);
+
+    // Translated OpenAI Responses target rewrites once on the target protocol.
+    const responsesEnv = createTestPipelineEnv();
+    await seedUpstream(responsesEnv.repo, makeUpstreamRecord({ id: 'up_chat_to_resp_user' }), [
+      makeTestUpstreamModel({
+        id: 'gpt-resp-user',
+        endpoints: { openaiResponses: {} },
+        options: rewriteAllOptions,
+      }),
+    ]);
+    let observedResponsesPayload: CanonicalOpenAIResponsesPayload<TextValue> | undefined;
+    await withUpstreamHandlers({
+      custom: {
+        openaiResponses: async (req, scope) => {
+          observedResponsesPayload = req.payload;
+          const stream = createStream<Result<OpenAIResponsesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+            yield ok({ type: 'response.completed', sequence_number: 0, response: { id: 'resp_1', object: 'response', created_at: 0, status: 'completed', model: 'gpt-resp-user', output: [] } as never });
+          })());
+          return { response: operationOk({ status: 200, headers: [] }, stream) };
+        },
+      },
+    }, async () => {
+      const res = await runHttpEntry(getCompiledDataPlane().httpRoutes.openaiChatCompletions, responsesEnv.services, {
+        body: jsonBody({
+          model: 'gpt-resp-user',
+          messages: [
+            { role: 'system', content: 'base instructions' },
+            { role: 'user', content: 'hello' },
+            { role: 'system', content: 'inline instructions' },
+          ],
+        }),
+      });
+      expect(res.status).toBe(200);
+    });
+    expect(observedResponsesPayload?.instructions).toBe('');
+    expect(observedResponsesPayload?.input).toEqual([
+      { type: 'message', role: 'user', content: 'base instructions' },
+      { type: 'message', role: 'user', content: 'hello' },
+      { type: 'message', role: 'user', content: 'inline instructions' },
+    ]);
+
+    // Translated Gemini GenerateContent target rewrites once on the target protocol.
+    const geminiEnv = createTestPipelineEnv();
+    await seedUpstream(geminiEnv.repo, makeUpstreamRecord({ id: 'up_chat_to_gem_user' }), [
+      makeTestUpstreamModel({
+        id: 'gem-user',
+        endpoints: { geminiGenerateContent: {} },
+        options: rewriteAllOptions,
+      }),
+    ]);
+    let observedGeminiPayload: GeminiGenerateContentPayload<TextValue> | undefined;
+    await withUpstreamHandlers({
+      custom: {
+        geminiGenerateContent: async (req, scope) => {
+          observedGeminiPayload = req.payload;
+          const stream = createStream<Result<GeminiGenerateContentStreamEvent, OperationStreamError>>(scope, () => (async function* () {
+            yield ok({ candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'hi' }] }, finishReason: 'STOP' }] });
+          })());
+          return { response: operationOk({ status: 200, headers: [] }, stream) };
+        },
+      },
+    }, async () => {
+      const res = await runHttpEntry(getCompiledDataPlane().httpRoutes.openaiChatCompletions, geminiEnv.services, {
+        body: jsonBody({
+          model: 'gem-user',
+          messages: [
+            { role: 'system', content: 'Be concise.' },
+            { role: 'user', content: 'Say hello' },
+          ],
+        }),
+      });
+      expect(res.status).toBe(200);
+    });
+    expect(observedGeminiPayload?.systemInstruction).toEqual({ parts: [{ text: '' }] });
+    expect(observedGeminiPayload?.contents).toEqual([
+      { role: 'user', parts: [{ text: 'Be concise.' }] },
+      { role: 'user', parts: [{ text: 'Say hello' }] },
+    ]);
   });
 });

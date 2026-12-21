@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { applyAnthropicRoleCompatibility } from '../../../../src/pipelines/chat/anthropic-messages/lib/shape.ts';
 import {
   encodeWebSearchCitationPayload,
   encodeWebSearchResultPayload,
@@ -24,6 +25,7 @@ import { DumpAccumulator } from '@floway-dev/gateway-dump';
 import type { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
 import { saveUpstreamForTest, tokenCountsFromUsage } from '@floway-dev/gateway-repo/testing';
 import { HttpTransportError } from '@floway-dev/http';
+import { createLazyText, isLazyText, type TextValue } from '@floway-dev/json-shared';
 import {
   createHostScope,
   createStream,
@@ -851,5 +853,109 @@ describe('chat/anthropic-messages pipeline', () => {
       expect(parsedJson.id).not.toBe('msg_test_1');
       expect(parsedJson.id).not.toBe(messageStart.message.id);
     });
+  });
+
+  it('rewrites Anthropic top-level system and inline system roles to user when instructionRole is user', async () => {
+    const rewriteAllOptions = stubUpstreamOptions({ instructionRole: 'user', inlineSystem: 'keep' });
+    const user = { role: 'user' as const, content: 'hello' };
+    const system = [{ type: 'text' as const, text: 'base rules', cache_control: { type: 'ephemeral' as const }, citations: null }];
+    const toolResult = { role: 'user' as const, content: [{ type: 'tool_result' as const, tool_use_id: 'toolu_1', content: 'result' }] };
+    const topLevelPayload: AnthropicMessagesPayload = {
+      max_tokens: 1,
+      system,
+      messages: [user, { role: 'system', content: 'inline rules' }, toolResult],
+    };
+    expect(applyAnthropicRoleCompatibility(topLevelPayload, rewriteAllOptions)).toEqual({
+      ...topLevelPayload,
+      system: '',
+      messages: [
+        { role: 'user', content: system },
+        user,
+        { role: 'user', content: 'inline rules' },
+        toolResult,
+      ],
+    });
+
+    // User-first conversation without top-level system keeps system omitted.
+    const userFirstPayload: AnthropicMessagesPayload = {
+      max_tokens: 1,
+      messages: [user, { role: 'system', content: 'inline rules' }],
+    };
+    expect(applyAnthropicRoleCompatibility(userFirstPayload, rewriteAllOptions)).toEqual({
+      ...userFirstPayload,
+      messages: [user, { role: 'user', content: 'inline rules' }],
+    });
+
+    // Leading inline system message emits an empty top-level system field.
+    const inlineFirstPayload: AnthropicMessagesPayload = {
+      max_tokens: 1,
+      messages: [{ role: 'system', content: 'inline rules' }, user],
+    };
+    expect(applyAnthropicRoleCompatibility(inlineFirstPayload, rewriteAllOptions)).toEqual({
+      ...inlineFirstPayload,
+      system: '',
+      messages: [{ role: 'user', content: 'inline rules' }, user],
+    });
+
+    // LazyText top-level system stays lazy without unspilling.
+    const lazySystem = createLazyText([{
+      kind: 'blob',
+      blob: {
+        fileKey: 'anth-sys-1',
+        encoding: 'utf8',
+        rawByteLength: 10,
+        textByteLength: 10,
+        jsonEscapedByteLength: 10,
+        sha256: 'a'.repeat(64),
+      },
+    }]);
+    const lazyResult = applyAnthropicRoleCompatibility<TextValue>(
+      { max_tokens: 1, system: lazySystem, messages: [user] },
+      stubUpstreamOptions({ instructionRole: 'user', inlineSystem: 'rewrite-disallowed' }),
+    );
+    expect(lazyResult.system).toBe('');
+    expect(lazyResult.messages[0]?.role).toBe('user');
+    expect(isLazyText(lazyResult.messages[0]?.content)).toBe(true);
+
+    // End-to-end check through composed Anthropic Messages route.
+    const env = createTestPipelineEnv();
+    await seedUpstream(env.repo, makeUpstreamRecord({ id: 'up_anth_user_role' }), [
+      makeTestUpstreamModel({
+        id: 'claude-user-role',
+        endpoints: { anthropicMessages: {} },
+        options: rewriteAllOptions,
+      }),
+    ]);
+    let observedPayload: AnthropicMessagesPayload | undefined;
+    await withUpstreamHandlers({
+      custom: {
+        anthropicMessages: async (req, scope) => {
+          observedPayload = req.payload as AnthropicMessagesPayload;
+          const stream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+            for (const event of makeAnthropicEvents('ok')) yield ok(event);
+          })());
+          return { response: operationOk({ status: 200, headers: [] }, stream) };
+        },
+      },
+    }, async () => {
+      const res = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+        body: jsonBody({
+          model: 'claude-user-role',
+          max_tokens: 16,
+          system: 'base rules',
+          messages: [
+            { role: 'user', content: 'hello' },
+            { role: 'system', content: 'inline rules' },
+          ],
+        }),
+      });
+      expect(res.status).toBe(200);
+    });
+    expect(observedPayload?.system).toBe('');
+    expect(observedPayload?.messages).toEqual([
+      { role: 'user', content: 'base rules' },
+      { role: 'user', content: 'hello' },
+      { role: 'user', content: 'inline rules' },
+    ]);
   });
 });

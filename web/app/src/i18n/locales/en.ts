@@ -238,12 +238,13 @@ const en = {
             },
             instructionRole: {
               label: 'Instruction message role',
-              description: 'Keep or convert `system` and `developer` message roles on OpenAI requests',
-              details: 'Applies to OpenAI Chat Completions (`messages`) and Responses (`input` message items).\nChoose **Rewrite developer → system** for upstreams that reject the `developer` role (such as DeepSeek). Choose **Rewrite system → developer** for upstreams that require `developer` instead of `system`.',
+              description: 'Keep or convert `system` and `developer` instructions to another role',
+              details: '**Rewrite developer → system** and **Rewrite system → developer** apply to OpenAI Chat Completions (`messages`) and Responses (`input` message items): choose **Rewrite developer → system** for upstreams that reject `developer` (such as DeepSeek), or **Rewrite system → developer** for upstreams that require `developer`.\n**Rewrite all → user** applies to OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, and Gemini GenerateContent: it rewrites every `system` and `developer` message to `user`, moves non-empty top-level system instructions to a leading `user` message, and sends an empty leading system instruction when it moves a top-level instruction or when the conversation did not start with a `user` message (taking precedence over **Inline system messages**).',
               values: {
                 preserve: 'Preserve',
                 system: 'Rewrite developer → system',
                 developer: 'Rewrite system → developer',
+                user: 'Rewrite all → user',
               },
             },
             inlineSystem: {

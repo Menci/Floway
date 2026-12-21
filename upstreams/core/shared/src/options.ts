@@ -77,7 +77,7 @@ export const UPSTREAM_OPTION_SPECS = {
   // Messages & Tools
   instructionRole: {
     kind: 'enum',
-    values: ['preserve', 'system', 'developer'] as const,
+    values: ['preserve', 'system', 'developer', 'user'] as const,
     group: 'messagesAndTools',
   },
   inlineSystem: {

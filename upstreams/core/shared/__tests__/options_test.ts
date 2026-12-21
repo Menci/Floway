@@ -113,4 +113,17 @@ describe('upstream options', () => {
     const overrides: UpstreamOptionOverrides = { vendorDialect: 'standard', stripPromptCacheKey: false };
     expect(normalizeOptionOverrides(overrides)).toEqual({ stripPromptCacheKey: false, vendorDialect: 'standard' });
   });
+
+  test('instructionRole accepts user across parsing and layer resolution', () => {
+    const parsed = parseOptionOverridesWire({ instructionRole: 'user' });
+    expect(parsed).toEqual({ instructionRole: 'user' });
+    expect(normalizeOptionOverrides(parsed)).toEqual({ instructionRole: 'user' });
+
+    const resolved = resolveEffectiveOptions(SAMPLE_DEFAULTS, [
+      { instructionRole: 'user' },
+      { inlineSystem: 'rewrite-disallowed' },
+    ]);
+    expect(resolved.instructionRole).toBe('user');
+    expect(resolved.inlineSystem).toBe('rewrite-disallowed');
+  });
 });
