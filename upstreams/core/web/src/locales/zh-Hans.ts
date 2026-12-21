@@ -1,0 +1,47 @@
+export const upstreamWebZhHans = {
+  signals: {
+    plan: '{{plan}}：',
+    percent: '{{percent, number}}%',
+    until: '至 {{date}}',
+    remaining: '{{label}}：剩余 {{percent, number}}%',
+    used: '{{label}}：已用 {{percent, number}}%',
+    resets: '{{time}} 重置',
+    observed: '更新于 {{time}}',
+    rateLimited: '限流',
+    rateLimitedDetail: '已限流，{{time}} 后恢复。',
+  },
+  summary: {
+    noAccount: '尚未连接账号',
+  },
+  editor: {
+    readyToSave: {
+      title: '准备就绪',
+      description: '保存此 {{kind}} 上游以加载模型目录。',
+    },
+    actions: {
+      showSecret: '显示 API 密钥',
+      hideSecret: '隐藏 API 密钥',
+    },
+    fields: {
+      baseUrl: 'Base URL',
+      apiKey: 'API 密钥',
+    },
+    quotaUsedPercent: '已用 {{percent, number}}%',
+    quotaRemainingPercent: '剩余 {{percent, number}}%',
+    oauth: {
+      refresh: '刷新凭据',
+      reimport: '重新导入凭据',
+      import: '导入凭据',
+      credentialJson: '凭据 JSON',
+      importMethod: '凭据导入方式',
+      preparing: '正在准备授权…',
+      openAuthorize: '打开授权页面',
+      copy: '复制授权链接',
+      callback: '回调 URL 或授权码',
+      unrecognized: '无法识别该授权流程，请重新开始。',
+    },
+    validation: {
+      credential: '请先导入凭据。',
+    },
+  },
+} as const;

@@ -1,0 +1,182 @@
+import { describe, expect, test } from 'vitest';
+import { z } from 'zod';
+
+import {
+  HOST_CONTRACT_EPOCH,
+  isValidPluginArchivePath,
+  isValidPluginSdkAssetPath,
+  parsePluginManifest,
+  PLUGIN_MANIFEST_SCHEMA_VERSION,
+  pluginMetadataFields,
+  readUnsupportedManifestSchemaVersion,
+} from '../src/index.ts';
+
+const validManifest = () => ({
+  schemaVersion: PLUGIN_MANIFEST_SCHEMA_VERSION,
+  id: 'acme.custom-upstream',
+  name: 'Acme Upstream',
+  version: '1.2.3',
+  description: 'Acme AI provider plugin',
+  author: 'Acme Corp',
+  homepage: 'https://example.com/acme',
+  hostCompat: {
+    hostContractEpoch: HOST_CONTRACT_EPOCH,
+    server: {
+      '@floway-dev/upstream': { upstreamRegistry: 'abc123' },
+    },
+    web: {
+      '@floway-dev/upstream-web': { defineUpstreamWebRegistration: 'def456' },
+    },
+  },
+  contributions: {
+    upstreams: [
+      { kind: 'acme-ai', displayName: 'Acme AI' },
+    ],
+  },
+  server: {
+    entry: 'server/index.mjs',
+  },
+  web: {
+    entry: 'web/index.mjs',
+    styles: ['web/styles.css'],
+    locales: {
+      en: 'web/locales/en.json',
+      'zh-Hans': 'web/locales/zh-Hans.json',
+    },
+  },
+});
+
+describe('isValidPluginArchivePath', () => {
+  test('accepts normalized relative POSIX paths and rejects traversal, absolute, backslash, and control chars', () => {
+    expect(isValidPluginArchivePath('server/index.mjs')).toBe(true);
+
+    expect(isValidPluginArchivePath('')).toBe(false);
+    expect(isValidPluginArchivePath('/server/index.mjs')).toBe(false);
+    expect(isValidPluginArchivePath('server/index.mjs/')).toBe(false);
+    expect(isValidPluginArchivePath('server/../index.mjs')).toBe(false);
+    expect(isValidPluginArchivePath('./server/index.mjs')).toBe(false);
+    expect(isValidPluginArchivePath('server//index.mjs')).toBe(false);
+    expect(isValidPluginArchivePath('server\\index.mjs')).toBe(false);
+    expect(isValidPluginArchivePath('server/index.mjs\0.txt')).toBe(false);
+  });
+});
+
+describe('isValidPluginSdkAssetPath', () => {
+  test('accepts canonical SDK asset paths (including in-segment dots) and rejects leading slash, traversal, and URL delimiters', () => {
+    expect(isValidPluginSdkAssetPath('meta.json')).toBe(true);
+    expect(isValidPluginSdkAssetPath('skill.md')).toBe(true);
+    expect(isValidPluginSdkAssetPath('tarballs/floway-plugin-sdk-abcd1234-deadbeef.tgz')).toBe(true);
+    expect(isValidPluginSdkAssetPath('tarballs/foo..bar.tgz')).toBe(true);
+
+    expect(isValidPluginSdkAssetPath('')).toBe(false);
+    expect(isValidPluginSdkAssetPath('/meta.json')).toBe(false);
+    expect(isValidPluginSdkAssetPath('tarballs/')).toBe(false);
+    expect(isValidPluginSdkAssetPath('../outside.txt')).toBe(false);
+    expect(isValidPluginSdkAssetPath('tarballs/../outside.txt')).toBe(false);
+    expect(isValidPluginSdkAssetPath('tarballs\\bad.tgz')).toBe(false);
+    expect(isValidPluginSdkAssetPath('%2e%2e/outside.txt')).toBe(false);
+    expect(isValidPluginSdkAssetPath('meta.json?v=1')).toBe(false);
+    expect(isValidPluginSdkAssetPath('meta.json#frag')).toBe(false);
+    expect(isValidPluginSdkAssetPath('meta.json\0')).toBe(false);
+  });
+});
+
+describe('parsePluginManifest', () => {
+  test('parses valid dual-side, server-only, and web-only manifests', () => {
+    const full = parsePluginManifest(validManifest());
+    expect(full.id).toBe('acme.custom-upstream');
+    expect(full.contributions.upstreams).toEqual([{ kind: 'acme-ai', displayName: 'Acme AI' }]);
+
+    const { web: _web, ...serverOnlyRaw } = validManifest();
+    expect(parsePluginManifest(serverOnlyRaw).server?.entry).toBe('server/index.mjs');
+
+    const { server: _server, ...webOnlyRaw } = validManifest();
+    expect(parsePluginManifest(webOnlyRaw).web?.entry).toBe('web/index.mjs');
+  });
+
+  test('rejects invalid schema versions, ids, upstream kinds, duplicate kinds, missing entries, unsafe paths, and non-http homepages', () => {
+    expect(() => parsePluginManifest({ ...validManifest(), schemaVersion: 99 })).toThrow();
+    expect(() => parsePluginManifest({ ...validManifest(), id: 'Bad_Id' })).toThrow();
+    expect(() => parsePluginManifest({ ...validManifest(), id: '-leading-dash' })).toThrow();
+    expect(() => parsePluginManifest({ ...validManifest(), homepage: 'javascript:alert(1)' })).toThrow();
+
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: { upstreams: [{ kind: 'Bad_Kind', displayName: 'Bad' }] },
+    })).toThrow();
+
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: {
+        upstreams: [
+          { kind: 'acme-ai', displayName: 'One' },
+          { kind: 'acme-ai', displayName: 'Two' },
+        ],
+      },
+    })).toThrow();
+
+    const { server: _s, web: _w, ...noEntries } = validManifest();
+    expect(() => parsePluginManifest(noEntries)).toThrow();
+
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      server: { entry: '../escape.mjs' },
+    })).toThrow();
+
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      web: { entry: 'web/index.mjs', styles: ['/abs.css'] },
+    })).toThrow();
+
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      web: { entry: 'web/index.mjs', locales: { en: 'web\\en.json' } },
+    })).toThrow();
+  });
+
+  test('rejects server.entry overlapping with declared web entry, styles, or locales', () => {
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      server: { entry: 'web/index.mjs' },
+    })).toThrow();
+
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      server: { entry: 'web/styles.css' },
+    })).toThrow();
+
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      server: { entry: 'web/locales/en.json' },
+    })).toThrow();
+  });
+
+  test('composes pluginMetadataFields cleanly and rejects unknown contribution keys', () => {
+    const customSchema = z.object({ ...pluginMetadataFields }).strict();
+    const parsed = customSchema.parse({
+      id: 'acme.custom-plugin',
+      name: 'Acme',
+      version: '0.1.0',
+      contributions: { upstreams: [{ kind: 'acme-ai', displayName: 'Acme AI' }] },
+    });
+    expect(parsed.id).toBe('acme.custom-plugin');
+    expect(() => customSchema.parse({
+      id: 'acme.custom-plugin',
+      name: 'Acme',
+      version: '0.1.0',
+      contributions: { upstream: [] },
+    })).toThrow();
+  });
+});
+
+describe('readUnsupportedManifestSchemaVersion', () => {
+  test('returns null for current version or non-manifest inputs and stringifies unsupported JSON versions', () => {
+    expect(readUnsupportedManifestSchemaVersion(null)).toBeNull();
+    expect(readUnsupportedManifestSchemaVersion([])).toBeNull();
+    expect(readUnsupportedManifestSchemaVersion({})).toBeNull();
+    expect(readUnsupportedManifestSchemaVersion({ schemaVersion: PLUGIN_MANIFEST_SCHEMA_VERSION })).toBeNull();
+    expect(readUnsupportedManifestSchemaVersion({ schemaVersion: null })).toBe('null');
+    expect(readUnsupportedManifestSchemaVersion({ schemaVersion: 2 })).toBe('2');
+    expect(readUnsupportedManifestSchemaVersion({ schemaVersion: '1' })).toBe('"1"');
+  });
+});

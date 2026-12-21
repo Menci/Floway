@@ -1,0 +1,100 @@
+{
+  "name": "@floway-dev/web-ui",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "sideEffects": [
+    "./src/calendar-range.css",
+    "./src/monaco.ts",
+    "./src/monaco-workers.ts",
+    "./src/prism.ts",
+    "./src/scroll-area.css"
+  ],
+  "exports": {
+    ".": {
+      "import": "./src/index.ts",
+      "types": "./src/index.ts"
+    },
+    "./body-editor": {
+      "import": "./src/body-editor.tsx",
+      "types": "./src/body-editor.tsx"
+    },
+    "./calendar-range": {
+      "import": "./src/calendar-range.tsx",
+      "types": "./src/calendar-range.tsx"
+    },
+    "./calendar-range.css": "./src/calendar-range.css",
+    "./code-block": {
+      "import": "./src/code-block.tsx",
+      "types": "./src/code-block.tsx"
+    },
+    "./critical-css": {
+      "import": "./src/critical-css.ts",
+      "types": "./src/critical-css.ts"
+    },
+    "./json-editor": {
+      "import": "./src/json-editor.tsx",
+      "types": "./src/json-editor.tsx"
+    },
+    "./locales/en": {
+      "import": "./src/locales/en.ts",
+      "types": "./src/locales/en.ts"
+    },
+    "./locales/zh-Hans": {
+      "import": "./src/locales/zh-Hans.ts",
+      "types": "./src/locales/zh-Hans.ts"
+    },
+    "./markdown": {
+      "import": "./src/markdown.tsx",
+      "types": "./src/markdown.tsx"
+    },
+    "./monaco": {
+      "import": "./src/monaco.ts",
+      "types": "./src/monaco.ts"
+    },
+    "./monaco-workers": {
+      "import": "./src/monaco-workers.ts",
+      "types": "./src/monaco-workers.ts"
+    },
+    "./prism": {
+      "import": "./src/prism.ts",
+      "types": "./src/prism.ts"
+    },
+    "./regex-input": {
+      "import": "./src/regex-input.tsx",
+      "types": "./src/regex-input.tsx"
+    },
+    "./scroll-area": {
+      "import": "./src/scroll-area.tsx",
+      "types": "./src/scroll-area.tsx"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@floway-dev/web-i18n": "workspace:*",
+    "@floway-dev/web-lib": "workspace:*",
+    "@floway-dev/web-winui": "workspace:*",
+    "@fluentui/react-components": "^9.75.3",
+    "@fluentui/react-icons": "^2.0.348",
+    "imask": "^7.6.1",
+    "mdast-util-gfm": "^3.1.0",
+    "micromark-extension-gfm": "^3.0.0",
+    "monaco-editor": "0.58.0",
+    "overlayscrollbars": "^2.17.1",
+    "prismjs": "^1.30.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "react-router": "8.5.4"
+  },
+  "devDependencies": {
+    "@testing-library/react": "^16.3.3",
+    "@types/prismjs": "^1.26.6",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "happy-dom": "~21.0.4",
+    "vite": "^8.4.3"
+  }
+}

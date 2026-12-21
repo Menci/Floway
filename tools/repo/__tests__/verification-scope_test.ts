@@ -1,0 +1,98 @@
+import { readFileSync } from 'node:fs';
+import { basename } from 'node:path';
+
+import { describe, expect, it } from 'vitest';
+
+import { describesExpansion, findRunnerViolations, parseTargets, trapToken, type RunnerFacts } from '../src/verification-scope.ts';
+import { discoverWorkspacePackageDirs } from '../src/workspace.ts';
+
+const runnerEnv = {
+  GITHUB_ACTIONS: 'true',
+  CI: 'true',
+  RUNNER_ENVIRONMENT: 'github-hosted',
+  RUNNER_OS: 'Linux',
+  GITHUB_JOB: 'verify',
+  GITHUB_WORKFLOW_REF: 'Menci/Floway/.github/workflows/verify.yaml@refs/heads/main',
+};
+
+const runner: RunnerFacts = {
+  platform: 'linux',
+  username: 'runner',
+  home: '/home/runner',
+  osReleaseId: 'ubuntu',
+  env: runnerEnv,
+};
+
+describe('findRunnerViolations', () => {
+  it('accepts the GitHub-hosted Ubuntu runner that runs Verify', () => {
+    expect(findRunnerViolations(runner)).toEqual([]);
+  });
+
+  it('rejects a developer machine even when every runner variable is declared', () => {
+    expect(findRunnerViolations({
+      ...runner,
+      platform: 'darwin',
+      username: 'menci',
+      home: '/Users/menci',
+      osReleaseId: undefined,
+    })).toEqual([
+      'process.platform is darwin, not linux',
+      'the user is menci, not runner',
+      'the home directory is /Users/menci, not /home/runner',
+      '/etc/os-release reports ID=nothing, not ubuntu',
+    ]);
+  });
+
+  it('rejects another workflow on a GitHub-hosted runner', () => {
+    expect(findRunnerViolations({
+      ...runner,
+      env: { ...runnerEnv, GITHUB_WORKFLOW_REF: 'Menci/Floway/.github/workflows/build.yaml@refs/heads/main' },
+    })).toEqual(['GITHUB_WORKFLOW_REF is Menci/Floway/.github/workflows/build.yaml@refs/heads/main, not the verify workflow']);
+  });
+});
+
+describe('parseTargets', () => {
+  const valueOptions = new Set(['--project', '--reporter']);
+  const subcommands = new Set(['run']);
+
+  it('keeps only positional targets', () => {
+    expect(parseTargets(['run', 'a_test.ts', '--project', 'x', 'b_test.ts'], valueOptions, subcommands))
+      .toEqual(['a_test.ts', 'b_test.ts']);
+  });
+});
+
+describe('the trap that detects an expanded glob', () => {
+  const trap = 'libs/http/__tests__/lantern_test.ts';
+  const otherTrap = 'libs/proxy/runtime/__tests__/yarrow_test.ts';
+  const real = 'libs/http/__tests__/parser_test.ts';
+
+  it('gives every trap an unrelated filename and its own token', async () => {
+    const { execFileSync } = await import('node:child_process');
+    const found = execFileSync(
+      'find', [...discoverWorkspacePackageDirs(), '-name', '*_test.ts', '-not', '-path', '*/node_modules/*'],
+      { encoding: 'utf8' },
+    ).trim().split('\n').filter(Boolean);
+
+    const traps = found.filter(path => readFileSync(path, 'utf8').includes(trapToken(basename(path))));
+    const names = traps.map(path => basename(path, '_test.ts'));
+
+    expect(traps.length).toBeGreaterThanOrEqual(19);
+    expect(traps).toContain(trap);
+    expect(traps).toContain('gateway/repo/__tests__/kestrel_test.ts');
+    // No shared prefix or suffix, so one `-name` or `grep -v` cannot remove two.
+    expect(new Set(names).size).toBe(names.length);
+    for (const a of names) {
+      for (const b of names) {
+        if (a !== b) expect(a.includes(b) || b.includes(a)).toBe(false);
+      }
+    }
+  });
+
+  it('recognizes a glob that expanded to traps and real files together', () => {
+    expect(describesExpansion([real, trap])).toEqual([trap]);
+  });
+
+  it('allows a list of traps alone, which runs nothing worth hiding', () => {
+    expect(describesExpansion([trap, otherTrap])).toEqual([]);
+  });
+});

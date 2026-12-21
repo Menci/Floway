@@ -1,0 +1,37 @@
+{
+  "name": "@floway-dev/tools",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "engines": {
+    "node": ">=26.13"
+  },
+  "scripts": {
+    "backfill-usage-pricing": "tsx src/backfill-usage-pricing/cli.ts",
+    "local-demo": "tsx src/local-demo/cli.ts",
+    "test-health": "tsx src/test-health/cli.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@floway-dev/gateway-catalog": "workspace:*",
+    "@floway-dev/pricing": "workspace:*",
+    "@floway-dev/upstream": "workspace:*",
+    "@floway-dev/upstream-claude-code": "workspace:*",
+    "@floway-dev/upstream-chatgpt": "workspace:*",
+    "@floway-dev/upstream-copilot": "workspace:*",
+    "@floway-dev/upstream-kimi-code": "workspace:*",
+    "@floway-dev/upstream-ollama": "workspace:*",
+    "fflate": "^0.8.4",
+    "jsonc-parser": "^3.3.1",
+    "tsx": "^4.23.16",
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@floway-dev/test-utils": "workspace:*",
+    "@types/node": "^26",
+    "oxc-parser": "^0.163.0",
+    "typescript": "^7.0.2",
+    "vitest": "5.1.2",
+    "wrangler": "^4.173.1"
+  }
+}

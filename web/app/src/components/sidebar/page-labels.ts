@@ -1,0 +1,18 @@
+export const pageLabelKeys: ReadonlyMap<string, string> = new Map([
+  ['/dashboard/playground', 'playground.title'],
+  ['/dashboard/providers/upstreams', 'upstreams.title'],
+  ['/dashboard/providers/search', 'search.title'],
+  ['/dashboard/providers/proxy', 'proxies.title'],
+  ['/dashboard/providers/model-aliases', 'models.aliases.title'],
+  ['/dashboard/services/api-keys', 'apiKeys.title'],
+  ['/dashboard/services/api-docs', 'apiDocs.title'],
+  ['/dashboard/monitor/requests', 'requests.title'],
+  ['/dashboard/monitor/usage', 'monitoring.usage.title'],
+  ['/dashboard/monitor/performance', 'monitoring.performance.title'],
+  ['/dashboard/admin/users', 'directory.title'],
+  ['/dashboard/admin/permissions', 'permissions.title'],
+  ['/dashboard/admin/plugins', 'plugins.title'],
+  ['/dashboard/admin/backup-restore', 'backupRestore.title'],
+  ['/dashboard/admin/site-settings', 'settings.site.title'],
+  ['/dashboard/settings', 'settings.account.title'],
+]);

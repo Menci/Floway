@@ -1,0 +1,100 @@
+import { expect, test } from 'vitest';
+
+import { routeOpenAIChatCompletionsViaOpenAIResponses } from '../../src/index.ts';
+import {
+  extractStandardIRError,
+  irErrorFromStandardWire,
+  unwrapErrorEnvelope,
+} from '../../src/shared/api-error.ts';
+import { isPlainJSONObject } from '../../src/shared/json/object.ts';
+import { rawJSON } from '../../src/shared/json/raw-json.ts';
+import { createTestSidecarCodec } from '../round-trip/sidecar-codec.ts';
+
+const createTrip = async () => {
+  const trip = await routeOpenAIChatCompletionsViaOpenAIResponses({
+    stream: true, messages: [{ role: 'user', content: 'hello' }],
+  }, { sidecarCodec: createTestSidecarCodec() });
+  if (trip.type !== 'trip') throw new Error(trip.message);
+  return trip;
+};
+
+const parseStandardBody = (value: unknown) => {
+  if (!isPlainJSONObject(value)) return undefined;
+  const { source, envelopeDetails } = unwrapErrorEnvelope(value);
+  return extractStandardIRError(source, envelopeDetails, { requireMessage: true });
+};
+
+test('nonobject and unrecognized parsed error bodies leave the upstream response untouched', async () => {
+  const trip = await createTrip();
+  for (const body of [
+    null,
+    undefined,
+    [],
+    1,
+    rawJSON.rawJSON('1.0'),
+    '502 Bad Gateway',
+    'some upstream prose: exceeds the context window of this model',
+    {},
+    { error: { code: 'context_length_exceeded' } },
+  ]) {
+    expect(trip.error(500, body)).toBeUndefined();
+  }
+});
+
+test('consumes msg only when it supplies the canonical message', () => {
+  expect(parseStandardBody({ error: { message: 'primary', msg: 'secondary' } })).toEqual({
+    message: 'primary', provider_specific_fields: { msg: 'secondary' },
+  });
+  expect(parseStandardBody({ error: { msg: 'alias', trace_id: 'trace' } })).toEqual({
+    message: 'alias', provider_specific_fields: { trace_id: 'trace' },
+  });
+  expect(irErrorFromStandardWire({ msg: 'alias', trace_id: 'trace' })).toEqual({ message: 'alias', trace_id: 'trace' });
+});
+
+test('error metadata collisions reserve original suffix keys across every namespace', () => {
+  expect(parseStandardBody({
+    error: {
+      message: 'failed', trace: 'inner loose',
+      provider_specific_fields: { trace: 'inner container' },
+    },
+    trace: 'outer loose', trace_1: 'original suffix',
+    provider_specific_fields: { trace: 'outer container' },
+  })).toEqual({
+    message: 'failed',
+    provider_specific_fields: {
+      trace: 'inner container', trace_1: 'original suffix',
+      trace_2: 'inner loose', trace_3: 'outer container', trace_4: 'outer loose',
+    },
+  });
+});
+
+test('equal values at one metadata key coalesce across namespaces without consuming explicit suffix keys', () => {
+  expect(parseStandardBody({
+    error: {
+      message: 'failed', trace: { region: 'us', attempts: [1, false, null] },
+      provider_specific_fields: { trace: 'preferred' },
+    },
+    trace: { attempts: [1, false, null], region: 'us' },
+    trace_1: { region: 'us', attempts: [1, false, null] },
+    provider_specific_fields: { trace: { region: 'us', attempts: [1, false, null] } },
+  })).toEqual({
+    message: 'failed',
+    provider_specific_fields: {
+      trace: 'preferred', trace_1: { region: 'us', attempts: [1, false, null] },
+      trace_2: { region: 'us', attempts: [1, false, null] },
+    },
+  });
+});
+
+test('preserves structured error fields when a wire error omits message', () => {
+  const { source, envelopeDetails } = unwrapErrorEnvelope({
+    error: { type: 'rate_limit_error', code: 'rate_limit', param: 'model', status: 'RESOURCE_EXHAUSTED', trace: 't1' },
+  });
+  expect(irErrorFromStandardWire(source, envelopeDetails)).toEqual({
+    message: '',
+    type: 'rate_limit_error',
+    code: 'rate_limit',
+    param: 'model',
+    provider_specific_fields: { status: 'RESOURCE_EXHAUSTED', trace: 't1' },
+  });
+});

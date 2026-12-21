@@ -1,0 +1,145 @@
+import { test } from 'vitest';
+
+import { buildMockUpstreamRecord, flushAsyncWork, mockModelsResponse, requestAppWithWarmModels, setupAppTest } from '../../../test-utils/app.ts';
+import { saveUpstreamForTest, tokenCountsFromUsage } from '@floway-dev/gateway-repo/testing';
+import { jsonResponse, withMockedFetch, assertEquals, assertExists } from '@floway-dev/test-utils';
+
+test('/v1/images/generations rejects model on upstream without /images/generations capability', async () => {
+  const { apiKey, repo } = await setupAppTest({ upstream: null });
+
+  // Chat-only upstream: its /models response advertises gpt-4o without image
+  // output or image endpoints, so the resolver sees the model but drops it at
+  // the supports check — distinguishing unsupported from unknown-id.
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
+    id: 'up_chat_only',
+    name: 'Chat Only Provider',
+    sortOrder: 100,
+    config: {
+      baseUrl: 'https://chat.example.com',
+      apiKey: 'sk-chat',
+      endpoints: { openaiChatCompletions: {} },
+      modelsFetch: { enabled: true },
+    },
+  }));
+
+  await withMockedFetch(
+    request => {
+      const url = new URL(request.url);
+      if (url.hostname === 'chat.example.com' && url.pathname === '/models') {
+        return jsonResponse(mockModelsResponse([{ id: 'gpt-4o', kind: 'generation', endpoints: { openaiChatCompletions: {} } }]));
+      }
+      throw new Error(`Unhandled fetch ${request.url}`);
+    },
+    async () => {
+      const response = await requestAppWithWarmModels('/v1/images/generations', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-api-key': apiKey.key },
+        body: JSON.stringify({ model: 'gpt-4o', prompt: 'hi' }),
+      });
+      assertEquals(response.status, 400);
+    },
+  );
+});
+
+test('/v1/images/generations forwards a JSON request through an upstream and records usage', async () => {
+  const { apiKey, repo } = await setupAppTest();
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
+    id: 'up_images',
+    name: 'Image Provider',
+    sortOrder: 100,
+    config: {
+      baseUrl: 'https://images.example.com',
+      apiKey: 'sk-images',
+      endpoints: {},
+      modelsFetch: { enabled: true },
+    },
+  }));
+
+  let forwarded: Record<string, unknown> | undefined;
+  await withMockedFetch(
+    async request => {
+      const url = new URL(request.url);
+      if (url.hostname === 'mock-upstream.example.com' && url.pathname === '/models') {
+        return jsonResponse(mockModelsResponse([{ id: 'chat-only', endpoints: { openaiChatCompletions: {} } }]));
+      }
+      if (url.hostname === 'images.example.com' && url.pathname === '/models') {
+        return jsonResponse(mockModelsResponse([{ id: 'gpt-image-2', kind: 'generation', endpoints: { openaiImagesGenerations: {} } }]));
+      }
+      if (url.hostname === 'images.example.com' && url.pathname === '/images/generations') {
+        forwarded = await request.json() as Record<string, unknown>;
+        return jsonResponse({ data: [{ b64_json: 'aGVsbG8=' }], usage: { input_tokens: 10, output_tokens: 50 } });
+      }
+      throw new Error(`Unhandled fetch ${request.url}`);
+    },
+    async () => {
+      const response = await requestAppWithWarmModels('/v1/images/generations', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-api-key': apiKey.key },
+        body: JSON.stringify({ model: 'gpt-image-2', prompt: 'a shiba in space' }),
+      });
+      assertEquals(response.status, 200);
+      const body = await response.json() as { data: { b64_json: string }[] };
+      assertEquals(body.data[0].b64_json, 'aGVsbG8=');
+      await flushAsyncWork();
+    },
+  );
+  assertExists(forwarded);
+  assertEquals(forwarded.model, 'gpt-image-2');
+  assertEquals(forwarded.prompt, 'a shiba in space');
+  const usageRows = await repo.usage.listAll();
+  assertEquals(usageRows.some(row => row.model === 'gpt-image-2' && tokenCountsFromUsage(row).input === 10 && tokenCountsFromUsage(row).output === 50), true);
+});
+
+test('/v1/images/edits forwards a multipart request through a manual image model and records usage', async () => {
+  const { apiKey, repo } = await setupAppTest();
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
+    id: 'up_image_edits',
+    name: 'Image Edits Provider',
+    sortOrder: 1,
+    config: {
+      baseUrl: 'https://images-edits.example.com',
+      apiKey: 'sk-edits',
+      endpoints: {},
+      modelsFetch: { enabled: false },
+    },
+  }), {
+    manualModels: [{
+      upstreamModelId: 'gpt-image-2',
+      kind: 'generation',
+      endpoints: { openaiImagesEdits: {} },
+    }],
+  });
+
+  let observedForm: FormData | undefined;
+  await withMockedFetch(
+    async request => {
+      const url = new URL(request.url);
+      if (url.hostname === 'mock-upstream.example.com' && url.pathname === '/models') {
+        return jsonResponse(mockModelsResponse([{ id: 'chat-only', endpoints: { openaiChatCompletions: {} } }]));
+      }
+      if (url.hostname === 'images-edits.example.com' && url.pathname === '/images/edits') {
+        observedForm = await request.formData();
+        return jsonResponse({ data: [{ b64_json: 'aGk=' }], usage: { input_tokens: 7, output_tokens: 11 } });
+      }
+      throw new Error(`Unhandled fetch ${request.url}`);
+    },
+    async () => {
+      const form = new FormData();
+      form.append('model', 'gpt-image-2');
+      form.append('prompt', 'replace sky with aurora');
+      form.append('image', new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' }), 'photo.png');
+      const response = await requestAppWithWarmModels('/v1/images/edits', {
+        method: 'POST',
+        headers: { 'x-api-key': apiKey.key },
+        body: form,
+      });
+      assertEquals(response.status, 200);
+      const body = await response.json() as { data: { b64_json: string }[] };
+      assertEquals(body.data[0].b64_json, 'aGk=');
+      await flushAsyncWork();
+    },
+  );
+  assertEquals(observedForm?.get('model'), 'gpt-image-2');
+  const usageRows = await repo.usage.listAll();
+  assertEquals(usageRows.some(row => row.model === 'gpt-image-2' && tokenCountsFromUsage(row).input === 7 && tokenCountsFromUsage(row).output === 11), true);
+});

@@ -1,0 +1,23 @@
+{
+  "name": "@floway-dev/gateway-contracts",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "import": "./src/index.ts",
+      "types": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@floway-dev/json-shared": "workspace:*",
+    "@floway-dev/pricing": "workspace:*",
+    "@floway-dev/protocols": "workspace:*",
+    "@floway-dev/upstream-shared": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}

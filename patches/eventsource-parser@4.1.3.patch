@@ -1,0 +1,253 @@
+diff --git a/dist/parse.js b/dist/parse.js
+index f40a05a..cf30d11 100644
+--- a/dist/parse.js
++++ b/dist/parse.js
+@@ -38,6 +38,7 @@ export function createParser(config) {
+     let data = '';
+     let dataLines = 0;
+     let eventType;
++    let bare = false;
+     // Set after a `maxBufferSize` overflow. Once tripped, `feed()` throws until
+     // `reset()` is called — see the comment on `maxBufferSize` in `ParserConfig`.
+     let terminated = false;
+@@ -179,8 +180,11 @@ export function createParser(config) {
+         skippingLine = true;
+     }
+     function shouldBufferTrailing(trailing) {
++        if (bare)
++            return true;
+         const firstCharCode = trailing.charCodeAt(0);
+-        return ((firstCharCode === 58 && !!onComment) ||
++        return (firstCharCode === 123 ||
++            (firstCharCode === 58 && !!onComment) ||
+             (firstCharCode === 100 && isPotentialField(trailing, 'data')) ||
+             (firstCharCode === 101 && isPotentialField(trailing, 'event')) ||
+             (firstCharCode === 105 && isPotentialField(trailing, 'id')) ||
+@@ -202,6 +206,7 @@ export function createParser(config) {
+         data = '';
+         dataLines = 0;
+         eventType = undefined;
++        bare = false;
+         skippingLine = false;
+         skipNextLineFeed = false;
+         onError === null || onError === void 0 ? void 0 : onError(new ParseError(`Buffered data exceeded max buffer size of ${maxBufferSize} characters`, {
+@@ -235,18 +240,22 @@ export function createParser(config) {
+                         onId === null || onId === void 0 ? void 0 : onId(id);
+                     }
+                     if (dataLines > 0) {
+-                        onEvent === null || onEvent === void 0 ? void 0 : onEvent({ id, event: eventType, data });
++                        onEvent === null || onEvent === void 0 ? void 0 : onEvent({ id, event: eventType, data, ...(bare ? { bare: true } : {}) });
+                     }
+                     id = undefined;
+                     data = '';
+                     dataLines = 0;
+                     eventType = undefined;
++                    bare = false;
+                     searchIndex = lfIndex + 1;
+                     lfIndex = chunk.indexOf('\n', searchIndex);
+                     continue;
+                 }
+                 const firstCharCode = chunk.charCodeAt(searchIndex);
+-                if (isDataPrefix(chunk, searchIndex, firstCharCode)) {
++                if (bare) {
++                    parseLine(chunk, searchIndex, lfIndex);
++                }
++                else if (isDataPrefix(chunk, searchIndex, firstCharCode)) {
+                     // `data:` line — append the value to the event's data buffer.
+                     // 'data:'.length === 5, 'data: '.length === 6
+                     const valueStart = chunk.charCodeAt(searchIndex + 5) === SPACE ? searchIndex + 6 : searchIndex + 5;
+@@ -343,6 +352,11 @@ export function createParser(config) {
+             dispatchEvent();
+             return;
+         }
++        if (bare) {
++            data = `${data}\n${chunk.slice(start, end)}`;
++            dataLines++;
++            return;
++        }
+         const firstCharCode = chunk.charCodeAt(start);
+         if (isDataPrefix(chunk, start, firstCharCode)) {
+             // 'data:'.length === 5, 'data: '.length === 6
+@@ -380,6 +394,12 @@ export function createParser(config) {
+             return;
+         }
+         const line = chunk.slice(start, end);
++        if (line.charCodeAt(0) === 123) {
++            data = dataLines === 0 ? line : `${data}\n${line}`;
++            dataLines++;
++            bare = true;
++            return;
++        }
+         const fieldSeparatorIndex = line.indexOf(':');
+         if (fieldSeparatorIndex === -1) {
+             processField(line, '', line);
+@@ -438,12 +458,14 @@ export function createParser(config) {
+                 id,
+                 event: eventType,
+                 data,
++                ...(bare ? { bare: true } : {}),
+             });
+         }
+         id = undefined;
+         data = '';
+         dataLines = 0;
+         eventType = undefined;
++        bare = false;
+     }
+     function reset(options = {}) {
+         if (options.consume && pendingFragments.length > 0) {
+@@ -455,6 +477,7 @@ export function createParser(config) {
+         data = '';
+         dataLines = 0;
+         eventType = undefined;
++        bare = false;
+         pendingFragments.length = 0;
+         pendingFragmentsLength = 0;
+         terminated = false;
+diff --git a/dist/types.d.ts b/dist/types.d.ts
+index aed9fa6..4939e68 100644
+--- a/dist/types.d.ts
++++ b/dist/types.d.ts
+@@ -52,6 +52,8 @@ export interface EventSourceMessage {
+      * The data received for this message
+      */
+     data: string;
++    /** True when the payload was a bare line, not an SSE field. */
++    bare?: boolean | undefined;
+ }
+ /**
+  * Callbacks that can be passed to the parser to handle different types of parsed messages
+diff --git a/src/parse.ts b/src/parse.ts
+index ec2a47c..3f9433a 100644
+--- a/src/parse.ts
++++ b/src/parse.ts
+@@ -47,6 +47,9 @@ export function createParser(config: ParserConfig): EventSourceParser {
+   let data = ''
+   let dataLines = 0
+   let eventType: string | undefined
++  // Set when the buffered payload came from a line the SSE grammar does not
++  // claim, so the caller can forward the original framing.
++  let bare = false
+ 
+   // Set after a `maxBufferSize` overflow. Once tripped, `feed()` throws until
+   // `reset()` is called — see the comment on `maxBufferSize` in `ParserConfig`.
+@@ -211,8 +214,10 @@ export function createParser(config: ParserConfig): EventSourceParser {
+   }
+ 
+   function shouldBufferTrailing(trailing: string) {
++    if (bare) return true
+     const firstCharCode = trailing.charCodeAt(0)
+     return (
++      firstCharCode === 123 ||
+       (firstCharCode === 58 && !!onComment) ||
+       (firstCharCode === 100 && isPotentialField(trailing, 'data')) ||
+       (firstCharCode === 101 && isPotentialField(trailing, 'event')) ||
+@@ -235,6 +240,7 @@ export function createParser(config: ParserConfig): EventSourceParser {
+     data = ''
+     dataLines = 0
+     eventType = undefined
++    bare = false
+     skippingLine = false
+     skipNextLineFeed = false
+     onError?.(
+@@ -272,18 +278,21 @@ export function createParser(config: ParserConfig): EventSourceParser {
+             onId?.(id)
+           }
+           if (dataLines > 0) {
+-            onEvent?.({id, event: eventType, data})
++            onEvent?.({id, event: eventType, data, ...(bare ? {bare: true} : {})})
+           }
+           id = undefined
+           data = ''
+           dataLines = 0
+           eventType = undefined
++          bare = false
+           searchIndex = lfIndex + 1
+           lfIndex = chunk.indexOf('\n', searchIndex)
+           continue
+         }
+         const firstCharCode = chunk.charCodeAt(searchIndex)
+-        if (isDataPrefix(chunk, searchIndex, firstCharCode)) {
++        if (bare) {
++          parseLine(chunk, searchIndex, lfIndex)
++        } else if (isDataPrefix(chunk, searchIndex, firstCharCode)) {
+           // `data:` line — append the value to the event's data buffer.
+           // 'data:'.length === 5, 'data: '.length === 6
+           const valueStart =
+@@ -384,6 +393,15 @@ export function createParser(config: ParserConfig): EventSourceParser {
+       return
+     }
+ 
++    // A bare payload runs until the blank line or EOF that ends the event, so a
++    // pretty-printed body keeps its continuation lines, including the ones that
++    // would otherwise parse as fields (`  "code": 500,`).
++    if (bare) {
++      data = `${data}\n${chunk.slice(start, end)}`
++      dataLines++
++      return
++    }
++
+     const firstCharCode = chunk.charCodeAt(start)
+ 
+     if (isDataPrefix(chunk, start, firstCharCode)) {
+@@ -427,6 +445,18 @@ export function createParser(config: ParserConfig): EventSourceParser {
+     }
+ 
+     const line = chunk.slice(start, end)
++    // An object literal is not an SSE field. Gemini writes a bare JSON error
++    // body after the stream has already started, compact or pretty-printed,
++    // and the SSE grammar would otherwise split `{"error":…}` into a field
++    // named `{"error"` and drop it. Surfacing it as event data lets a caller
++    // that expects that body read it.
++    if (line.charCodeAt(0) === 123) {
++      data = dataLines === 0 ? line : `${data}\n${line}`
++      dataLines++
++      bare = true
++      return
++    }
++
+     const fieldSeparatorIndex = line.indexOf(':')
+     if (fieldSeparatorIndex === -1) {
+       processField(line, '', line)
+@@ -494,6 +524,7 @@ export function createParser(config: ParserConfig): EventSourceParser {
+         id,
+         event: eventType,
+         data,
++        ...(bare ? {bare: true} : {}),
+       })
+     }
+ 
+@@ -501,6 +532,7 @@ export function createParser(config: ParserConfig): EventSourceParser {
+     data = ''
+     dataLines = 0
+     eventType = undefined
++    bare = false
+   }
+ 
+   function reset(options: {consume?: boolean} = {}) {
+@@ -514,6 +546,7 @@ export function createParser(config: ParserConfig): EventSourceParser {
+     data = ''
+     dataLines = 0
+     eventType = undefined
++    bare = false
+     pendingFragments.length = 0
+     pendingFragmentsLength = 0
+     terminated = false
+diff --git a/src/types.ts b/src/types.ts
+index b050c46..6fbfaf6 100644
+--- a/src/types.ts
++++ b/src/types.ts
+@@ -55,6 +55,13 @@ export interface EventSourceMessage {
+    * The data received for this message
+    */
+   data: string
++
++  /**
++   * True when the payload was not an SSE field at all — a bare line that opens
++   * an object literal, as Gemini writes for a late error. Callers that forward
++   * the original framing need to tell this apart from a `data:` field.
++   */
++  bare?: boolean | undefined
+ }
+ 
+ /**

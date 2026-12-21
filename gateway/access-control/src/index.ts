@@ -1,0 +1,36 @@
+export {
+  type AccessResolver,
+  createAccessResolver,
+  type ModelUsePlan,
+  resolveEffectiveAssignments,
+} from './resolution.ts';
+export {
+  accessPrincipalSchema,
+  accessRecordInputSchema,
+  accessScopeSchema,
+  accessTargetScopeSchema,
+} from './schemas.ts';
+export {
+  ACCESS_PERMISSIONS,
+  type AccessCheck,
+  type AccessEvaluation,
+  type AccessPermission,
+  type AccessPrincipal,
+  type AccessRecord,
+  AccessRecordConflictError,
+  type AccessRecordInput,
+  type AccessRequirement,
+  type AccessResolution,
+  type AccessScope,
+  accessScopeDepth,
+  accessScopeKey,
+  accessScopeOrderGroup,
+  type AccessTarget,
+  type AccessValues,
+  canonicalAccessScope,
+  type PermissionDecisions,
+  permissionsForScope,
+  sameModelOrderBoundary,
+  type UpstreamEditLevel,
+  validateAccessRecordInput,
+} from './types.ts';

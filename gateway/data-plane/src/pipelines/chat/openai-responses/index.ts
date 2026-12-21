@@ -1,0 +1,78 @@
+import {
+  createInboundEarlyStreamStage,
+  defineHttpRoute,
+  encodeHttpStage,
+  gatewaySpace,
+  INBOUND_HTTP_REQUEST,
+  INBOUND_HTTP_RESPONSE,
+} from '../../common/index.ts';
+import { renderOpenAIHostError } from '../../common/lib/openai-errors.ts';
+import {
+  openaiResponsesDispatchTail,
+  openaiResponsesRoutingStages,
+  serializeOpenAIResponsesStreamItemsStage,
+} from './dispatch.ts';
+import { operationErrorToOpenAIResponsesErrorEvent } from './lib/errors.ts';
+import {
+  collectOpenAIResponsesCompactStreamStage,
+  collectOpenAIResponsesStreamStage,
+} from './stages/collect-stream.ts';
+import { completeOpenAIResponsesResourceStage } from './stages/complete-response-resource.ts';
+import {
+  encodeOpenAIResponsesCompactResponseStage,
+  encodeOpenAIResponsesResponseStage,
+} from './stages/encode-protocol-response.ts';
+import { manageOpenAIResponsesHttpSessionStage } from './stages/manage-session.ts';
+import { parseOpenAIResponsesCompactHttpStage } from './stages/parse-compact-http.ts';
+import { parseOpenAIResponsesHttpStage } from './stages/parse-http.ts';
+import { compose } from '@floway-dev/pipeline';
+import { protocolOpSpaces } from '@floway-dev/upstream';
+
+export const openaiResponsesRoute = defineHttpRoute(
+  compose({
+    name: 'gateway:openai-responses',
+    spaces: [
+      gatewaySpace,
+      protocolOpSpaces.openaiResponses,
+    ],
+    request: INBOUND_HTTP_REQUEST,
+    response: INBOUND_HTTP_RESPONSE,
+    stages: [
+      parseOpenAIResponsesHttpStage,
+      encodeHttpStage,
+      encodeOpenAIResponsesResponseStage,
+      createInboundEarlyStreamStage('openaiResponses', {
+        toErrorEvent: operationErrorToOpenAIResponsesErrorEvent,
+      }),
+      collectOpenAIResponsesStreamStage,
+      completeOpenAIResponsesResourceStage,
+      manageOpenAIResponsesHttpSessionStage,
+      serializeOpenAIResponsesStreamItemsStage,
+      ...openaiResponsesRoutingStages(),
+      openaiResponsesDispatchTail,
+    ],
+  }),
+  renderOpenAIHostError,
+);
+
+export const openaiResponsesCompactRoute = defineHttpRoute(
+  compose({
+    name: 'gateway:openai-responses-compact',
+    spaces: [
+      gatewaySpace,
+      protocolOpSpaces.openaiResponses,
+    ],
+    request: INBOUND_HTTP_REQUEST,
+    response: INBOUND_HTTP_RESPONSE,
+    stages: [
+      parseOpenAIResponsesCompactHttpStage,
+      encodeHttpStage,
+      encodeOpenAIResponsesCompactResponseStage,
+      collectOpenAIResponsesCompactStreamStage,
+      manageOpenAIResponsesHttpSessionStage,
+      ...openaiResponsesRoutingStages('gateway:openai-responses-compact'),
+      openaiResponsesDispatchTail,
+    ],
+  }),
+  renderOpenAIHostError,
+);

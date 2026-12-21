@@ -1,0 +1,25 @@
+import type { UpstreamOptionDefaults } from '@floway-dev/upstream';
+
+export const AZURE_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
+  vendorDialect: 'standard',
+  usageCachedTokensAccounting: 'auto',
+  stripPromptCacheKey: false,
+  instructionRole: 'preserve',
+  inlineSystem: 'keep',
+  emptyToolsToolChoiceNone: false,
+  openaiChatCompletionsCustomTools: 'native',
+  openaiResponsesCompaction: 'shim',
+  openaiResponsesWebSearch: 'shim',
+  openaiResponsesImageGeneration: 'shim',
+  openaiResponsesCollaboration: 'shim',
+  openaiResponsesCustomTools: 'native',
+  openaiResponsesAgentMessages: 'native',
+  openaiResponsesStandaloneToolOutput: 'native',
+  openaiResponsesNullUnresolvedFunctionCallNamespace: true,
+  openaiResponsesStore: 'preserve',
+  openaiResponsesPersistentEffort: { preset: 'off' },
+  anthropicMessagesWebSearch: 'shim',
+  anthropicMessagesStripBillingAttribution: true,
+  geminiGenerateContentWebSearch: 'shim',
+  geminiGenerateContentUrlContext: 'shim',
+};

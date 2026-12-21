@@ -1,0 +1,45 @@
+{
+  "name": "@floway-dev/plugin-sdk",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "engines": {
+    "node": ">=26.13"
+  },
+  "exports": {
+    ".": {
+      "import": "./src/index.ts",
+      "types": "./src/index.ts"
+    },
+    "./repo": {
+      "import": "./src/repo/index.ts",
+      "types": "./src/repo/index.ts"
+    },
+    "./tsconfig.json": "./tsconfig.json"
+  },
+  "scripts": {
+    "build-plugin": "tsx src/repo/cli.ts build",
+    "check-plugin": "tsx src/repo/cli.ts check",
+    "generate-host-compat": "tsx src/repo/cli.ts generate-host-compat",
+    "init-plugin": "tsx src/repo/cli.ts init",
+    "pack-sdk": "tsx src/repo/cli.ts pack-sdk",
+    "typecheck": "tsc --noEmit",
+    "update-sdk": "tsx src/repo/cli.ts update-sdk",
+    "upload-plugin": "tsx src/repo/cli.ts upload"
+  },
+  "dependencies": {
+    "@floway-dev/gateway-plugins": "workspace:*",
+    "@floway-dev/gateway-plugins-shared": "workspace:*",
+    "@floway-dev/web-winui": "workspace:*",
+    "fflate": "^0.8.4",
+    "oxc-parser": "^0.163.0",
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2",
+    "unocss": "^66.14.0",
+    "vite": "^8.4.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26"
+  }
+}

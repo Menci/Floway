@@ -1,0 +1,19 @@
+{
+  "name": "@floway-dev/platform",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    ".": { "import": "./src/index.ts", "types": "./src/index.ts" },
+    "./testing": { "import": "./__tests__/testing.ts", "types": "./__tests__/testing.ts" }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@floway-dev/http": "workspace:*",
+    "@noble/hashes": "^2.5.0",
+    "@scure/base": "^2.5.1",
+    "image-size": "^2.3.0"
+  }
+}

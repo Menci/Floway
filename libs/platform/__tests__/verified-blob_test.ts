@@ -1,0 +1,124 @@
+import { describe, expect, test } from 'vitest';
+
+import { sha256Hex } from '../src/sha256.ts';
+import {
+  VerifiedBlobError,
+  verifyBlobStream,
+  type VerifiedBlobDescriptor,
+} from '../src/verified-blob.ts';
+
+const chunkedStream = (
+  bytes: Uint8Array,
+  chunkSize: number,
+  onCancel?: (reason: unknown) => void,
+): ReadableStream<Uint8Array> => {
+  let offset = 0;
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (offset >= bytes.byteLength) {
+        controller.close();
+        return;
+      }
+      const end = Math.min(offset + chunkSize, bytes.byteLength);
+      controller.enqueue(bytes.subarray(offset, end));
+      offset = end;
+    },
+    cancel(reason) {
+      onCancel?.(reason);
+    },
+  }, { highWaterMark: 0 });
+};
+
+const readAll = async (stream: ReadableStream<Uint8Array>): Promise<Uint8Array> => {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const step = await reader.read();
+      if (step.done) break;
+      chunks.push(step.value);
+      total += step.value.byteLength;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+};
+
+describe('verifyBlobStream', () => {
+  test('streams matching bytes intact across chunks', async () => {
+    const payload = new Uint8Array(256);
+    for (let i = 0; i < payload.length; i += 1) payload[i] = (i * 17) & 0xff;
+    const descriptor: VerifiedBlobDescriptor = {
+      fileKey: 'blobs/good.bin',
+      byteLength: payload.byteLength,
+      sha256: await sha256Hex(payload),
+    };
+
+    const result = await readAll(verifyBlobStream(chunkedStream(payload, 31), descriptor));
+    expect([...result]).toEqual([...payload]);
+  });
+
+  test('propagates stream lock and read errors directly and rejects integrity mismatches with VerifiedBlobError', async () => {
+    const payload = new TextEncoder().encode('hello verified blob');
+    const descriptor: VerifiedBlobDescriptor = {
+      fileKey: 'blobs/item.bin',
+      byteLength: payload.byteLength,
+      sha256: await sha256Hex(payload),
+    };
+
+    const lockedStream = chunkedStream(payload, 8);
+    const lock = lockedStream.getReader();
+    try {
+      expect(() => verifyBlobStream(lockedStream, descriptor)).toThrow(TypeError);
+    } finally {
+      lock.releaseLock();
+    }
+
+    const readCause = new Error('disk EIO');
+    await expect(readAll(verifyBlobStream(new ReadableStream<Uint8Array>({
+      pull() { throw readCause; },
+    }), descriptor))).rejects.toBe(readCause);
+
+    const nonBytesStream = new ReadableStream<unknown>({
+      start(controller) {
+        controller.enqueue('not-bytes');
+        controller.close();
+      },
+    }) as ReadableStream<Uint8Array>;
+    await expect(readAll(verifyBlobStream(nonBytesStream, descriptor))).rejects.toThrow(VerifiedBlobError);
+
+    await expect(readAll(verifyBlobStream(chunkedStream(payload.subarray(0, 5), 2), descriptor))).rejects.toThrow(VerifiedBlobError);
+
+    const oversized = new Uint8Array([...payload, 0]);
+    await expect(readAll(verifyBlobStream(chunkedStream(oversized, 4), descriptor))).rejects.toThrow(VerifiedBlobError);
+
+    const tampered = payload.slice();
+    tampered[0] ^= 0xff;
+    await expect(readAll(verifyBlobStream(chunkedStream(tampered, 4), descriptor))).rejects.toThrow(VerifiedBlobError);
+  });
+
+  test('propagates cancellation reason to the underlying stream without throwing size mismatch', async () => {
+    const payload = new Uint8Array(64).fill(3);
+    const descriptor: VerifiedBlobDescriptor = {
+      fileKey: 'blobs/cancel.bin',
+      byteLength: payload.byteLength,
+      sha256: await sha256Hex(payload),
+    };
+    let cancelReason: unknown;
+    const verified = verifyBlobStream(chunkedStream(payload, 8, reason => { cancelReason = reason; }), descriptor);
+    const reader = verified.getReader();
+    const first = await reader.read();
+    expect(first.done).toBe(false);
+    await reader.cancel('client-stop');
+    reader.releaseLock();
+    expect(cancelReason).toBe('client-stop');
+  });
+});
