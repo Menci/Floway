@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { customWebRegistration } from '../src';
 import { refineCustomIngressHeaderRules } from '../src/ingress-header-rules-validation';
 import { customWebEn } from '../src/locales/en';
+import { customWebZhHans } from '../src/locales/zh-Hans';
 import type { CustomDashboardUpstreamRecord } from '@floway-dev/upstream-custom-control-plane';
 import type { UpstreamEditorValues } from '@floway-dev/upstream-web';
 import { createUpstreamWebTestRecord, createUpstreamWebTestTranslator } from '@floway-dev/upstream-web/testing';
@@ -78,6 +79,13 @@ const valueOf = (element: HTMLElement) => (element as HTMLInputElement).value;
 const placeholderOf = (element: HTMLElement) => (element as HTMLInputElement).placeholder;
 
 describe('Custom ingress header rules', () => {
+  it('labels client emulation consistently in English and Chinese', () => {
+    expect(customWebEn.editor.fields.clientProfile).toBe('Client to emulate');
+    expect(customWebEn.editor.clientProfileNone).toBe('None');
+    expect(customWebZhHans.editor.fields.clientProfile).toBe('模拟客户端');
+    expect(customWebZhHans.editor.clientProfileNone).toBe('不模拟');
+  });
+
   it('selects the Claude Code profile and warns when Anthropic Messages is absent', () => {
     renderInApp(<Harness />);
     fireEvent.click(screen.getByRole('combobox', { name: customWebEn.editor.fields.clientProfile }));
