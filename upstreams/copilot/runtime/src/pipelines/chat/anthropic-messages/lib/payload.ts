@@ -25,31 +25,31 @@ import {
 } from '@floway-dev/upstream';
 
 // Per-model image caps for Claude on Copilot, matching Anthropic's vision
-// sampling limits: Opus >= 4.7 samples up to ~3.59 MP within a 2576px long
-// edge; older Opus and non-Opus Claude models use the ~1.18 MP / 1568px cap.
+// resolution tiers: Claude >= 4.7 across all families samples on the
+// high-resolution tier (up to 4,784 visual tokens within a 2576px long edge,
+// conservatively bounded at ~3.59 MP to account for 28px patch padding); older
+// Claude models use the standard tier (1,568 visual tokens / 1568px, ~1.18 MP).
 // References:
-// - https://docs.claude.com/en/docs/build-with-claude/vision
-// - https://docs.claude.com/en/docs/build-with-claude/vision#evaluate-image-size
+// - https://platform.claude.com/docs/en/build-with-claude/vision#evaluate-image-size
+// - https://platform.claude.com/docs/en/build-with-claude/vision-coordinates#how-claude-resizes-and-pads-images
 const STANDARD_CLAUDE_CAPS: SizeCaps = { maxLongEdge: 1568, maxArea: 1_176_000 };
-const HIGH_RES_OPUS_CAPS: SizeCaps = { maxLongEdge: 2576, maxArea: 3_588_000 };
+const HIGH_RES_CLAUDE_CAPS: SizeCaps = { maxLongEdge: 2576, maxArea: 3_588_000 };
 
 // Accepts both dash-normalized public IDs (`claude-opus-4-7`, `claude-opus-4-8`),
 // dotted raw IDs (`claude-opus-4.7-high`), and whole-number releases
 // (`claude-opus-5`, `claude-sonnet-5`). Bounding the optional minor group to
 // 1-3 digits prevents an embedded YYYYMMDD release date from reading as a minor.
-const CLAUDE_FAMILY_VERSION_PATTERN = /^claude-([a-z]+)-(\d+)(?:[.-](\d{1,3}))?(?=-|$)/;
+const CLAUDE_VERSION_PATTERN = /^claude-[a-z]+-(\d+)(?:[.-](\d{1,3}))?(?=-|$)/;
 
-const parseClaudeFamilyVersion = (modelId: string): {
-  readonly family: string;
+const parseClaudeVersion = (modelId: string): {
   readonly major: number;
   readonly minor: number;
 } | null => {
-  const match = CLAUDE_FAMILY_VERSION_PATTERN.exec(stripClaudeDateSuffix(modelId));
+  const match = CLAUDE_VERSION_PATTERN.exec(stripClaudeDateSuffix(modelId));
   if (!match) return null;
   return {
-    family: match[1]!,
-    major: Number(match[2]),
-    minor: match[3] === undefined ? 0 : Number(match[3]),
+    major: Number(match[1]),
+    minor: match[2] === undefined ? 0 : Number(match[2]),
   };
 };
 
@@ -60,12 +60,10 @@ const isVersionAtLeast = (
 ): boolean =>
   version !== null && (version.major > major || (version.major === major && version.minor >= minor));
 
-export const claudeImageCaps = (upstreamModelId: string): SizeCaps => {
-  const version = parseClaudeFamilyVersion(upstreamModelId);
-  return version?.family === 'opus' && isVersionAtLeast(version, 4, 7)
-    ? HIGH_RES_OPUS_CAPS
+export const claudeImageCaps = (upstreamModelId: string): SizeCaps =>
+  isVersionAtLeast(parseClaudeVersion(upstreamModelId), 4, 7)
+    ? HIGH_RES_CLAUDE_CAPS
     : STANDARD_CLAUDE_CAPS;
-};
 
 const collectImageBlocks = (messages: readonly AnthropicMessagesMessage<TextValue>[]): AnthropicMessagesImageBlock<TextValue>[] => {
   const blocks: AnthropicMessagesImageBlock<TextValue>[] = [];
@@ -183,7 +181,7 @@ export const resolveAnthropicMessagesDownstreamThinkingDisplay = (
   if (display !== undefined) {
     return isAnthropicMessagesThinkingDisplay(display) ? display : undefined;
   }
-  return isVersionAtLeast(parseClaudeFamilyVersion(upstreamModelId), 4, 7) ? 'omitted' : 'summarized';
+  return isVersionAtLeast(parseClaudeVersion(upstreamModelId), 4, 7) ? 'omitted' : 'summarized';
 };
 
 // Promote `thinking.display` to `'summarized'` on the Copilot wire so Copilot
