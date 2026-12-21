@@ -17,7 +17,6 @@ import {
 import { normalizeOpenAIResponsesUsageStage } from './stages/normalize-usage.ts';
 import { shapeOpenAIResponsesRequestStage } from './stages/shape-request.ts';
 import { shimOpenAIResponsesAgentMessageStage } from './stages/shim-agent-message.ts';
-import { shimOpenAIResponsesCollaborationStage } from './stages/shim-collaboration.ts';
 import { shimOpenAIResponsesCustomToolStage } from './stages/shim-custom-tool.ts';
 import { shimOpenAIResponsesStandaloneToolOutputStage } from './stages/shim-standalone-tool-output.ts';
 import { compose, required } from '@floway-dev/pipeline';
@@ -32,7 +31,6 @@ export const openaiResponsesTarget = compose({
   stages: [
     shimOpenAIResponsesAgentMessageStage,
     shimOpenAIResponsesStandaloneToolOutputStage,
-    shimOpenAIResponsesCollaborationStage,
     shimOpenAIResponsesCustomToolStage,
     createRecordMeteringStage('openaiResponses', {
       operation: 'chat',

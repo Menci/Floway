@@ -21,12 +21,17 @@ import {
   type UpstreamModel,
 } from '@floway-dev/upstream';
 
-// Rewrites the reserved `collaboration` namespace to an ordinary upstream
-// namespace for plaintext execution and restores client identities on egress.
+// Sits before `routeOpenAIResponsesTargetStage` so both native Responses and
+// cross-protocol translated streams receive Codex's explicit plaintext marker
+// (`encrypted_function_args: []`). Non-Responses targets cannot execute OpenAI's
+// encrypted `collaboration` protocol and `@floway-dev/translate` omits that
+// marker, which causes Codex to treat translated message calls as encrypted;
+// translated targets therefore force the shim on even when
+// `model.options.openaiResponsesCollaboration` is `'native'`.
 // Encrypted collaboration history rejects fail-closed on ingress with a
-// failover-eligible 400 error so failover can try a non-shimmed candidate or
-// return HTTP 400 when all candidates reject.
-// https://github.com/openai/codex/blob/c4f42d161ae44a8d696ee9fb595709661979d187/codex-rs/core/src/tools/router.rs#L31-L55
+// failover-eligible 400 error so failover can try a native Responses candidate
+// or return HTTP 400 when all candidates reject.
+// https://github.com/openai/codex/blob/57b32ed83238b3c8fdad56b4049dc4e7534ce341/codex-rs/core/src/tools/router.rs#L75-L92
 export const shimOpenAIResponsesCollaborationStage = defineStep({
   name: 'gateway:openai-responses:shim-collaboration',
   request: {
@@ -46,7 +51,7 @@ export const shimOpenAIResponsesCollaborationStage = defineStep({
     response: required<ProtocolOperationResult<'openaiResponses'>>(),
   },
   execute: async (req, scope) => {
-    const rewritten = rewriteCollaborationShimPayload(req.payload, req.model.options);
+    const rewritten = rewriteCollaborationShimPayload(req.payload, req.model);
     if (rewritten.kind === 'unchanged') return await scope.next(req);
     if (rewritten.kind === 'error') {
       return { response: rewritten.error };
