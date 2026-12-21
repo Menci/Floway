@@ -105,14 +105,27 @@ test('compressAnthropicInlineImages recompresses images copy-on-write across all
   assert(rewrittenToolResult.content[0] === innerText);
 });
 
-test('claudeImageCaps selects 2576px high-res cap for Opus >= 4.7 across dash, dot, and whole-number spellings', async () => {
+test('claudeImageCaps selects 2576px high-res cap for all Claude >= 4.7 families across dash, dot, and whole-number spellings', async () => {
   const highRes = { maxLongEdge: 2576, maxArea: 3_588_000 };
   const standard = { maxLongEdge: 1568, maxArea: 1_176_000 };
 
-  for (const id of ['claude-opus-4-7', 'claude-opus-4-8', 'claude-opus-4.7', 'claude-opus-4.7-high', 'claude-opus-4-7-20260219', 'claude-opus-5', 'claude-opus-5-5']) {
+  for (const id of [
+    'claude-opus-4-7',
+    'claude-opus-4-8',
+    'claude-opus-4.7',
+    'claude-opus-4.7-high',
+    'claude-opus-4-7-20260219',
+    'claude-opus-5',
+    'claude-opus-5-5',
+    'claude-opus-5-6',
+    'claude-sonnet-5',
+    'claude-sonnet-5-6',
+    'claude-haiku-5-5',
+    'claude-fable-5-2',
+  ]) {
     assertEquals(claudeImageCaps(id), highRes);
   }
-  for (const id of ['claude-opus-4-6', 'claude-opus-4.6', 'claude-opus-4-20250514', 'claude-sonnet-4-7', 'claude-sonnet-5', 'claude-haiku-4-5']) {
+  for (const id of ['claude-opus-4-6', 'claude-opus-4.6', 'claude-opus-4-20250514', 'claude-sonnet-4-6', 'claude-haiku-4-5']) {
     assertEquals(claudeImageCaps(id), standard);
   }
 
@@ -129,12 +142,13 @@ test('claudeImageCaps selects 2576px high-res cap for Opus >= 4.7 across dash, d
     return targets[0] ?? null;
   };
   assertEquals(await targetFor('claude-opus-4-7'), { width: 1894, height: 1894 });
+  assertEquals(await targetFor('claude-sonnet-5-6'), { width: 1894, height: 1894 });
   assertEquals(await targetFor('claude-opus-4-6'), { width: 1084, height: 1084 });
 });
 
 test('resolveAnthropicMessagesDownstreamThinkingDisplay defaults >= 4.7 (including whole-number Claude 5) to omitted and older models to summarized', () => {
   const adaptive = { thinking: { type: 'adaptive' as const } };
-  for (const id of ['claude-opus-4.7-1m-internal', 'claude-opus-4-7-20260219', 'claude-opus-4-8', 'claude-opus-5', 'claude-sonnet-5']) {
+  for (const id of ['claude-opus-4.7-1m-internal', 'claude-opus-4-7-20260219', 'claude-opus-4-8', 'claude-opus-5', 'claude-sonnet-5', 'claude-opus-5-6', 'claude-sonnet-5-6']) {
     assertEquals(resolveAnthropicMessagesDownstreamThinkingDisplay(adaptive, id), 'omitted');
   }
   for (const id of ['claude-opus-4.6', 'claude-opus-4-20250514', 'gpt-5.2']) {
