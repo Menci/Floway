@@ -11,6 +11,7 @@ export interface WebSearchConfig {
     enabled: boolean;
     upstreamId: string;
     model: string;
+    fallbacks?: { upstreamId: string; model: string }[];
   };
 }
 

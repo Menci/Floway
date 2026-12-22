@@ -2,9 +2,11 @@ import { act, screen } from '@testing-library/react';
 import { createMemoryRouter, Outlet, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import type { UpstreamRecord } from '../../src/api/types';
 import { i18n } from '../../src/i18n';
 import DashboardProvidersSearch, { clientLoader } from '../../src/routes/dashboard-providers-search';
 import { useAuthStore } from '../../src/stores/auth-store';
+import { catalogModel } from '../api/model-fixture';
 import { defaultUserPreferences } from '@floway-dev/gateway-contracts';
 import { stubLocalStorage } from '@floway-dev/web-lib/testing';
 import { OutcomeToastProvider } from '@floway-dev/web-ui';
@@ -45,8 +47,7 @@ const loaderData = {
   error: null,
 };
 
-const pressTest = async (respond: () => Response) => {
-  vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(respond())));
+const renderSettings = async (data: Awaited<ReturnType<typeof clientLoader>>) => {
   const router = createMemoryRouter([
     {
       path: '/',
@@ -54,7 +55,7 @@ const pressTest = async (respond: () => Response) => {
       children: [{
         index: true,
         Component: () => <DashboardProvidersSearch
-          loaderData={loaderData}
+          loaderData={data}
           matches={[] as never}
           params={{}}
         />,
@@ -63,6 +64,40 @@ const pressTest = async (respond: () => Response) => {
   ], { initialEntries: ['/'] });
 
   await act(async () => { renderInApp(<RouterProvider router={router} />); });
+};
+
+it('adds, reorders and removes search upstreams while keeping each model with its upstream', async () => {
+  const saved: unknown[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo, init?: RequestInit) => {
+    const config = await new Request(input, init).json();
+    saved.push(config.passthroughOpenAiSearch);
+    return Response.json(config);
+  }));
+  const first = { upstreamId: 'first', model: 'one' };
+  const second = { upstreamId: 'second', model: 'two' };
+  await renderSettings({
+    ...loaderData,
+    config: { ...loaderData.config, passthroughOpenAiSearch: { enabled: true, ...first } },
+    upstreams: [first, second].map(({ upstreamId }) => ({
+      id: upstreamId, name: upstreamId, kind: 'custom', enabled: true,
+    })) as UpstreamRecord[],
+    models: [first, second].map(({ upstreamId, model }) => catalogModel(model, { upstreams: [upstreamId] })),
+  });
+  const click = async (name: string) => {
+    await act(async () => { screen.getByRole('button', { name }).click(); });
+  };
+  await click('Add upstream');
+  await click('Move search upstream 2 up');
+  await click('Save search settings');
+  expect(saved).toEqual([{ enabled: true, ...second, fallbacks: [first] }]);
+  await click('Remove search upstream 1');
+  await click('Save search settings');
+  expect(saved[1]).toEqual({ enabled: true, ...first });
+});
+
+const pressTest = async (respond: () => Response) => {
+  vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(respond())));
+  await renderSettings(loaderData);
   await act(async () => { screen.getByRole('button', { name: 'Test search' }).click(); });
 };
 
