@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { parseNonNegativeDecimalString } from '@floway-dev/pricing';
+import { DECISION_PROTOCOLS } from '@floway-dev/protocols/decision';
 import { RERANK_PROTOCOLS } from '@floway-dev/protocols/rerank';
 import {
   normalizeDisabledPublicModelIds,
@@ -154,6 +155,10 @@ export const upstreamModelSchema = z.object({
     protocol: z.enum(RERANK_PROTOCOLS),
     path: z.string().exactOptional(),
   }).strict().exactOptional(),
+  decisionTarget: z.object({
+    protocol: z.enum(DECISION_PROTOCOLS),
+    path: z.string().exactOptional(),
+  }).strict().exactOptional(),
   display_name: z.string().exactOptional(),
   pricing: z.object({
     entries: z.array(z.object({
@@ -190,6 +195,9 @@ export const upstreamModelSchema = z.object({
 ).refine(
   m => m.rerankTarget === undefined || kindForEndpoints(m.endpoints) === 'rerank',
   { message: 'rerankTarget is only allowed when endpoints select rerank', path: ['rerankTarget'] },
+).refine(
+  m => m.decisionTarget === undefined || kindForEndpoints(m.endpoints) === 'decision',
+  { message: 'decisionTarget is only allowed when endpoints select decision', path: ['decisionTarget'] },
 );
 
 // Per-upstream proxy fallback list. Each entry is an object with a required
