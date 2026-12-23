@@ -515,7 +515,7 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       validateUpstreamPath: 'effd047d6b',
     },
     '@floway-dev/upstream-control-plane': {
-      '*': '4bbea978cf',
+      '*': '9646cd5d5e',
       cloneValue: '33f8d0dd8a',
       createUpstreamControlPlaneRegistry: 'd0dc17b8cd',
       defineUpstreamControlPlaneRegistration: '4c5d08d564',
@@ -534,7 +534,7 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       statelessUpstream: '2dd40ad28b',
       upstreamErrorMessage: 'ce1c7a4594',
       upstreamHueSchema: '0672027668',
-      upstreamModelSchema: '1360194689',
+      upstreamModelSchema: '88fd5d76f7',
       upstreamRecordEnvelope: '42d47d867b',
       validateCreateUpstreamBody: 'f904768f27',
     },
