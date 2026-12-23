@@ -109,6 +109,63 @@ describe('upstreamModelSchema rerank', () => {
   });
 });
 
+describe('upstreamModelSchema decision', () => {
+  const model = {
+    upstreamModelId: 'decider',
+    kind: 'decision' as const,
+    endpoints: { decision: {} },
+  };
+
+  test.each([
+    { protocol: 'typesafe-systemone' },
+    { protocol: 'typesafe-systemone', path: '/v1/systemone' },
+    { protocol: 'openai-decisions' },
+    { protocol: 'gemini-decisions' },
+  ] as const)('preserves decisionTarget %j on create and update', decisionTarget => {
+    const manual_models = [{ ...model, decisionTarget }];
+    const body = {
+      kind: 'custom' as const,
+      name: 'decision',
+      hue: 210,
+      config: {
+        baseUrl: 'https://decision.example.com',
+        apiKey: 'key',
+        endpoints: {},
+        ingressHeadersRules: [],
+      },
+      manual_models,
+    };
+    expect(validateCreateUpstreamBody(testUpstreamRegistry, body)).toMatchObject({
+      ok: true,
+      data: { manual_models },
+    });
+    expect(updateUpstreamBody.parse({ manual_models })).toStrictEqual({ manual_models });
+  });
+
+  test('rejects an unsupported decision protocol', () => {
+    expect(updateUpstreamBody.safeParse({
+      manual_models: [{ ...model, decisionTarget: { protocol: 'unknown' } }],
+    }).success).toBe(false);
+  });
+
+  test('rejects decisionTarget on a non-decision model', () => {
+    expect(updateUpstreamBody.safeParse({
+      manual_models: [{
+        ...model,
+        kind: 'generation',
+        endpoints: { openaiChatCompletions: {} },
+        decisionTarget: { protocol: 'typesafe-systemone' },
+      }],
+    }).success).toBe(false);
+  });
+
+  test('permits provider-derived decision targets to be omitted', () => {
+    expect(updateUpstreamBody.parse({ manual_models: [model] })).toStrictEqual({
+      manual_models: [model],
+    });
+  });
+});
+
 test('updateUpstreamBody validates open upstream kind slugs', () => {
   expect(updateUpstreamBody.safeParse({ kind: 'acme-ai' }).success).toBe(true);
   expect(updateUpstreamBody.safeParse({ kind: 'Bad_Kind' }).success).toBe(false);
