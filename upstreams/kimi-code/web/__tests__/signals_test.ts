@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { kimiCodeWebRegistration } from '../src/index';
 import { kimiCodeWebEn } from '../src/locales/en';
-import { currentUsage, kimiCodeRecord, legacyUsage } from './fixture';
+import { fiveHourOnlyUsage, kimiCodeRecord, monthlyUsage, monthlyUsageWithWeeklyCounter, weeklyUsage } from './fixture';
 import { upstreamWebEn } from '@floway-dev/upstream-web/locales/en';
 import { createUpstreamWebTestTranslator } from '@floway-dev/upstream-web/testing';
 
@@ -15,7 +15,7 @@ const t = createUpstreamWebTestTranslator({
 
 describe('Kimi Code signals', () => {
   it('reports Kimi Code quota independently of optional account details', () => {
-    const record = kimiCodeRecord(currentUsage);
+    const record = kimiCodeRecord(monthlyUsage);
     expect(kimiCodeWebRegistration.formatPlanLabel(record)).toBeNull();
     expect(kimiCodeWebRegistration.buildSignals(record, { t, locale: 'en', now: NOW, quotaDisplay: 'used' })).toMatchObject([
       { key: 'five_hour', percent: 20, value: '20%', label: '5h' },
@@ -23,9 +23,19 @@ describe('Kimi Code signals', () => {
     ]);
     expect(
       kimiCodeWebRegistration
-        .buildSignals(kimiCodeRecord(legacyUsage), { t, locale: 'en', now: NOW, quotaDisplay: 'remaining' })
+        .buildSignals(kimiCodeRecord(weeklyUsage), { t, locale: 'en', now: NOW, quotaDisplay: 'remaining' })
         .map(signal => [signal.key, signal.value, signal.label]),
     ).toEqual([['five_hour', '90%', '5h'], ['weekly', '70%', '7d']]);
+    expect(
+      kimiCodeWebRegistration
+        .buildSignals(kimiCodeRecord(monthlyUsageWithWeeklyCounter), { t, locale: 'en', now: NOW, quotaDisplay: 'used' })
+        .map(signal => [signal.key, signal.value, signal.label]),
+    ).toEqual([['five_hour', '20%', '5h'], ['monthly', '70%', 'until Dec 1, 2026']]);
+    expect(
+      kimiCodeWebRegistration
+        .buildSignals(kimiCodeRecord(fiveHourOnlyUsage), { t, locale: 'en', now: NOW, quotaDisplay: 'used' })
+        .map(signal => [signal.key, signal.value, signal.label]),
+    ).toEqual([['five_hour', '40%', '5h']]);
 
     record.state!.accountProbe = {
       attemptedAt: 1000,

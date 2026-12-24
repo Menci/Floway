@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
 import { refreshKimiCodeAccountProbe, refreshKimiCodeUsageProbe, runKimiCodeScheduledTask } from '../src/probe.ts';
-import { config, profile, recentState, record, usage } from './fixtures.ts';
+import { config, monthlyUsageWithWeeklyCounter, profile, recentState, record, usage, weeklyUsage } from './fixtures.ts';
 import type { Fetcher } from '@floway-dev/http';
 import { testFetcher, withMockedFetch } from '@floway-dev/test-utils';
 import type { UpstreamRuntimeRepo } from '@floway-dev/upstream';
@@ -28,9 +28,12 @@ const setupRepo = (initial: unknown = null, version = 1) => {
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
-test.each([false, true])('quota probes preserve the raw current-generation or legacy body (%s) and record percentages', async legacy => {
+test.each([
+  ['monthly', usage()],
+  ['weekly', weeklyUsage()],
+  ['monthly ratios alongside weekly counters without limit_7d', monthlyUsageWithWeeklyCounter()],
+] as const)('quota probes preserve the raw %s body and record percentages for served windows', async (_name, body) => {
   const repo = setupRepo();
-  const body = usage(legacy);
   await withMockedFetch(request => {
     expect(request.url).toBe('https://api.kimi.com/coding/v1/usages');
     expect(request.method).toBe('GET');
@@ -42,6 +45,24 @@ test.each([false, true])('quota probes preserve the raw current-generation or le
     expect(repo.read().usageProbe).toEqual({ attemptedAt: expect.any(Number), observation, error: null });
     expect(repo.metrics).toEqual([{ name: 'quota.used_percent', value: 25 }, { name: 'quota.used_percent', value: 50 }]);
   });
+});
+
+test('a scheduled refresh recovers from a persisted limit_7d failure when monthly ratios arrive alongside usage counters', async () => {
+  const failedState = {
+    ...recentState(),
+    usageProbe: {
+      attemptedAt: Date.now() - 10 * 60_000,
+      observation: { fetchedAt: Date.now() - 10 * 60_000, data: weeklyUsage() },
+      error: 'Kimi Code usages.limit_7d must be an object',
+    },
+  };
+  const repo = setupRepo(failedState);
+  const body = monthlyUsageWithWeeklyCounter();
+  const fetcher: Fetcher = async url => url.endsWith('/usages') ? Response.json(body) : Response.json(profile);
+
+  await expect(runKimiCodeScheduledTask(record({ state: failedState, usageRefreshIntervalMinutes: 5 }), { fetcher: async () => fetcher, repo: repo.repo })).resolves.toBeUndefined();
+  expect(repo.read().usageProbe).toMatchObject({ observation: { data: body }, error: null });
+  expect(repo.metrics).toEqual([{ name: 'quota.used_percent', value: 25 }, { name: 'quota.used_percent', value: 50 }]);
 });
 
 test('failed probes retain the last successful observation and propagate the failure', async () => {

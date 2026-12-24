@@ -7,8 +7,9 @@ interface KimiCodeUsageData {
 }
 
 export const resetAt = '2026-12-01T00:00:00Z';
+const weeklyResetAt = '2026-12-07T00:00:00Z';
 
-export const currentUsage: KimiCodeUsageData = {
+export const monthlyUsage: KimiCodeUsageData = {
   limits: [],
   usages: {
     limit_5h: { used_ratio: 0.2, reset_time: resetAt },
@@ -17,16 +18,26 @@ export const currentUsage: KimiCodeUsageData = {
   },
 };
 
-export const legacyUsage: KimiCodeUsageData = {
+export const weeklyUsage: KimiCodeUsageData = {
   limits: [],
-  usage: { limit: '100', used: '30', remaining: '70', resetTime: resetAt },
+  usage: { limit: '100', used: '30', remaining: '70', resetTime: weeklyResetAt },
   usages: {
     limit_5h: { used_ratio: 0.1, reset_time: resetAt },
-    limit_7d: { used_ratio: 0.3, reset_time: resetAt },
+    limit_7d: { used_ratio: 0.3, reset_time: weeklyResetAt },
   },
 };
 
-export const kimiCodeRecord = (usage: KimiCodeUsageData | null = currentUsage): KimiCodeRecord =>
+export const monthlyUsageWithWeeklyCounter: KimiCodeUsageData = {
+  ...monthlyUsage,
+  usage: { limit: '100', used: '30', remaining: '70', resetTime: weeklyResetAt },
+};
+
+export const fiveHourOnlyUsage: KimiCodeUsageData = {
+  limits: [],
+  usages: { limit_5h: { used_ratio: 0.4, reset_time: resetAt } },
+};
+
+export const kimiCodeRecord = (usage: KimiCodeUsageData | null = monthlyUsage): KimiCodeRecord =>
   createUpstreamWebTestRecord<KimiCodeRecord>('up_kimi', {
     kind: 'kimi-code',
     config: { region: 'china', apiKey: 'sk-kimi-fake-test-key' },
