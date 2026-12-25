@@ -32,6 +32,8 @@ export interface UpstreamMetricDisplay {
   windowSeconds: number | null;
   emptyValue: number | null;
   form: 'line' | 'area';
+  /** Stored value or simultaneous allowance observation that marks a full window. */
+  resetAt?: 0 | 100 | UpstreamMetricIdentity;
   toDisplayValue: (storedValue: number) => number;
 }
 

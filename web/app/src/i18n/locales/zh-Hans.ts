@@ -1285,6 +1285,20 @@ const zhHansCN = {
           custom: '自定义',
           choose: '选择日期区间',
         },
+        cycle: {
+          label: '按重置周期',
+          choose: '选择重置周期',
+          window: '额度窗口',
+          older: '往前一个周期',
+          newer: '往后一个周期',
+          current: '本周期',
+          previous: '前一个周期',
+          history: '历史周期',
+          ago: '前 {{count, number}} 个周期',
+          empty: '尚未观测到额度重置',
+          apply: '应用',
+          hours: '用量和性能按整小时汇总（{{start}} 至 {{end}}）。同一小时内的周期可能显示相同数据。',
+        },
       },
       charts: {
         displayOptions: {

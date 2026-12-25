@@ -1,10 +1,9 @@
-/* Reserve both rows so range changes stay below the adjacent 62px Field
-   without changing the control row's height. */
+/* Keep the caption row reserved. The selector supplies its own line height
+   and can wrap inside the available width. */
 .floway-monitoring-range {
   display: grid;
   justify-items: end;
-  grid-template-rows: 24px 34px;
-  height: 58px;
+  grid-template: 24px auto / minmax(0, 1fr);
   width: max-content;
   max-width: 100%;
   min-width: 0;
@@ -30,4 +29,15 @@
   font: inherit;
   white-space: nowrap;
   cursor: pointer;
+}
+
+.floway-monitoring-range > [role="radiogroup"] {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.floway-reset-cycle-surface {
+  width: min(320px, calc(100vw - 2 * var(--floway-panel-inset)));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
 }

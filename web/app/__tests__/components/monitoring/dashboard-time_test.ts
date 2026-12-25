@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
-import { dashboardFixedBucketFrames, dashboardFixedRangeQuery, dashboardInterval } from '../../../src/components/monitoring/dashboard-time';
+import { dashboardFixedBucketFrames, dashboardFixedRangeQuery, dashboardInterval, dashboardRangeIsCurrent, parseDashboardRange, serializeDashboardRange, type DashboardResetRange } from '../../../src/components/monitoring/dashboard-time';
 import { calendarDate } from '@floway-dev/web-lib';
 
 afterEach(() => vi.unstubAllEnvs());
@@ -43,4 +43,21 @@ test('custom fixed aggregation adapts to inclusive calendar-day density and stay
     expect(frames[0]?.start).toBe(interval.start);
     expect(frames.at(-1)?.end).toBe(interval.end);
   }
+});
+
+test('reset URLs preserve exact bounds while usage and performance share whole hours', () => {
+  const now = Date.UTC(2026, 2, 10, 15);
+  const reset = Date.UTC(2026, 2, 10, 14, 18);
+  const past: DashboardResetRange = {
+    kind: 'reset-cycle', upstreamId: 'seat', metric: { name: 'used', labels: { window: '5h' } },
+    start: Date.UTC(2026, 2, 10, 9, 18), end: reset,
+  };
+  const search = new URLSearchParams();
+  serializeDashboardRange(search, past);
+  const restored = parseDashboardRange(search);
+  expect(restored).toEqual(past);
+  expect(dashboardInterval(restored, now)).toEqual({ start: past.start, end: reset });
+  expect(dashboardFixedRangeQuery(restored, now)).toMatchObject({ start: '2026-03-10T09', end: '2026-03-10T14' });
+  expect(dashboardRangeIsCurrent(restored, now)).toBe(false);
+  expect(dashboardRangeIsCurrent({ ...past, start: reset, end: null }, now)).toBe(true);
 });
