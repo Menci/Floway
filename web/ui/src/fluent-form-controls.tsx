@@ -85,11 +85,20 @@ export const LISTBOX_POSITIONING = {
   autoSize: 'height',
   fallbackPositions: ['above'],
   overflowBoundaryPadding: 8,
-  onPositioningEnd: ({ currentTarget }) => {
-    const saved = currentTarget && listboxScroll.get(currentTarget);
-    if (saved && saved.viewport.scrollTop < saved.top) saved.viewport.scrollTop = saved.top;
-  },
 } satisfies NonNullable<ComponentProps<typeof FluentCombobox>['positioning']>;
+
+// Keep scroll handling local to controls that render our viewport. Plugins also
+// use LISTBOX_POSITIONING as a plain layout preset.
+type ListboxPositioning = NonNullable<FluentComboboxProps['positioning']>;
+export const listboxPositioning = (positioning: ListboxPositioning = LISTBOX_POSITIONING): ListboxPositioning =>
+  typeof positioning === 'string' ? positioning : {
+    ...positioning,
+    onPositioningEnd: event => {
+      const saved = event.currentTarget && listboxScroll.get(event.currentTarget);
+      if (saved && saved.viewport.scrollTop < saved.top) saved.viewport.scrollTop = saved.top;
+      positioning.onPositioningEnd?.(event);
+    },
+  };
 
 // The 12px cut rather than Fluent's default 20px artwork scaled down: that
 // stroke is one unit in a twenty-unit box, so at 12px no pixel reaches full
@@ -232,7 +241,7 @@ export const Combobox: ForwardRefExoticComponent<PropsWithoutRef<ComboboxProps> 
       input={{ ...slotProps(props.input), readOnly }}
       onActiveOptionChange={trackActiveOption(props.onActiveOptionChange)}
       {...(readOnly === true || onOptionSelect === undefined ? {} : { onOptionSelect })}
-      positioning={positioning ?? LISTBOX_POSITIONING}
+      positioning={listboxPositioning(positioning)}
       listbox={listboxFor(listWidth, props.freeform === true, emptyMessage)}
       className={mergeClasses(className, SELECT_MIN_WIDTH_CLASS)}
       ref={ref}
@@ -257,7 +266,7 @@ export const Dropdown: ForwardRefExoticComponent<PropsWithoutRef<DropdownProps> 
       // refuse, which reads as enabled until the second click does nothing.
       {...(readOnly === true ? { open: false } : props.open === undefined ? {} : { open: props.open })}
       {...(readOnly === true || onOptionSelect === undefined ? {} : { onOptionSelect })}
-      positioning={positioning ?? LISTBOX_POSITIONING}
+      positioning={listboxPositioning(positioning)}
       listbox={listboxFor(listWidth, false, emptyMessage)}
       className={mergeClasses(className, SELECT_MIN_WIDTH_CLASS)}
       ref={ref}
