@@ -68,6 +68,7 @@ export function MultiselectCombobox({
   const commit = (next: readonly string[]) => {
     if (disabled || readOnly) return;
     const normalized = [...new Set(next.map(normalizeValue).filter(Boolean))];
+    if (open && normalized.length < value.length) setOpenValues([...new Set([...openValues, ...value])]);
     if (!sameValues(normalized, value)) onChange(normalized);
     setQuery('');
   };
@@ -85,7 +86,7 @@ export function MultiselectCombobox({
       event.preventDefault();
       commit([...value, query]);
     } : undefined}
-    onOpenChange={(_, data) => { setOpenValues(data.open ? value : null); setQuery(''); }}
+    onOpenChange={(_, data) => { setOpenValues(data.open ? [] : null); setQuery(''); }}
     onOptionSelect={(_, data) => commit(data.optionValue === '' ? [] : data.selectedOptions)}
     placeholder={placeholder}
     readOnly={(disabled && open) || readOnly}
