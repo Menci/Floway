@@ -47,7 +47,10 @@ export function MultiselectCombobox({
   renderOption?: ((option: MultiselectOption) => ReactNode) | undefined;
   value: readonly string[];
 }) {
-  const [open, setOpen] = useState(false);
+  // Keep value-only options until close. Removing the active row on deselect
+  // would move Fluent's focus (and the scroll position) to the first option.
+  const [openValues, setOpenValues] = useState<readonly string[] | null>(null);
+  const open = openValues !== null;
   const [query, setQuery] = useState('');
   const needle = open ? query.trim().toLowerCase() : '';
   const visible = useMemo(() => {
@@ -55,14 +58,15 @@ export function MultiselectCombobox({
     const optionValues = new Set(options.map(option => option.value));
     const completeOptions = [
       ...options,
-      ...[...new Set(value)].filter(entry => !optionValues.has(entry)).map(entry => ({ value: entry, label: entry })),
+      ...[...new Set([...openValues, ...value])].filter(entry => !optionValues.has(entry)).map(entry => ({ value: entry, label: entry })),
     ];
     return needle === ''
       ? completeOptions
       : completeOptions.filter(option => option.label.toLowerCase().includes(needle) || option.value.toLowerCase().includes(needle));
-  }, [needle, open, options, value]);
+  }, [needle, open, openValues, options, value]);
 
   const commit = (next: readonly string[]) => {
+    if (disabled || readOnly) return;
     const normalized = [...new Set(next.map(normalizeValue).filter(Boolean))];
     if (!sameValues(normalized, value)) onChange(normalized);
     setQuery('');
@@ -71,7 +75,8 @@ export function MultiselectCombobox({
   return <Combobox
     aria-label={ariaLabel}
     className={className}
-    disabled={disabled}
+    // A pending refresh must not blur the input while its list is still open.
+    disabled={disabled && !open}
     freeform={freeform}
     multiselect
     onChange={event => setQuery(event.target.value)}
@@ -80,10 +85,10 @@ export function MultiselectCombobox({
       event.preventDefault();
       commit([...value, query]);
     } : undefined}
-    onOpenChange={(_, data) => { setOpen(data.open); setQuery(''); }}
+    onOpenChange={(_, data) => { setOpenValues(data.open ? value : null); setQuery(''); }}
     onOptionSelect={(_, data) => commit(data.optionValue === '' ? [] : data.selectedOptions)}
     placeholder={placeholder}
-    readOnly={readOnly}
+    readOnly={(disabled && open) || readOnly}
     selectedOptions={clearLabel && value.length === 0 ? [''] : [...value]}
     value={open ? query : closedLabel}
   >

@@ -7,7 +7,7 @@ import type {
   TextareaProps as FluentTextareaProps,
 } from '@fluentui/react-components';
 import { ChevronDown12Regular } from '@fluentui/react-icons';
-import { Children, createElement, forwardRef } from 'react';
+import { Children, createElement, forwardRef, useLayoutEffect } from 'react';
 import type {
   ComponentProps,
   ElementType,
@@ -111,6 +111,30 @@ function ScrollableListbox({
   } = listboxProps as ListboxRenderPropsWithRef;
   const { t } = useTranslation();
   const mergedRef = useMergedRefs(fluentRef, hostProps.ref);
+
+  // Fluent removes the height cap to measure the popup. That can clamp scrollTop
+  // before the cap returns. Keyboard navigation scrolls synchronously, ahead of
+  // the browser's scroll event, so remember its new position immediately too.
+  // https://github.com/microsoft/fluentui/blob/4aa1084999a8c1ac7245724ad6c76210fe80acf6/packages/react-components/react-positioning/library/src/middleware/maxSize.ts#L10-L70
+  useLayoutEffect(() => {
+    const host = hostProps.ref.current;
+    const viewport = viewportRef.current;
+    if (!host || !viewport) return;
+    let top = viewport.scrollTop;
+    const remember = () => { top = viewport.scrollTop; };
+    const restore = () => {
+      if (viewport.scrollTop < top) viewport.scrollTop = top;
+      remember();
+    };
+    viewport.addEventListener('scroll', remember);
+    viewport.addEventListener('activedescendantchange', remember);
+    host.addEventListener('fui-positioningend', restore);
+    return () => {
+      viewport.removeEventListener('scroll', remember);
+      viewport.removeEventListener('activedescendantchange', remember);
+      host.removeEventListener('fui-positioningend', restore);
+    };
+  }, [hostProps.ref, viewportRef]);
 
   return createElement(
     ListboxComponent as ElementType,
