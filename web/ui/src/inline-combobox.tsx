@@ -2,7 +2,7 @@ import type { ComboboxProps as FluentComboboxProps, SlotRenderFunction } from '@
 import { forwardRef } from 'react';
 import type { ComponentProps, ForwardRefExoticComponent, PropsWithoutRef, RefAttributes } from 'react';
 
-import { listboxRenderer, LISTBOX_POSITIONING } from './fluent-form-controls';
+import { listboxRenderer, LISTBOX_POSITIONING, trackActiveOption } from './fluent-form-controls';
 import { Combobox, makeStyles, mergeClasses } from '@floway-dev/web-winui';
 
 const useStyles = makeStyles({
@@ -86,6 +86,7 @@ export const InlineCombobox: ForwardRefExoticComponent<PropsWithoutRef<InlineCom
         className: '!w-max !min-w-40 !max-w-[calc(100vw-16px)]',
         children: listboxRenderer(props.freeform === true, emptyMessage),
       }}
+      onActiveOptionChange={trackActiveOption(props.onActiveOptionChange)}
       positioning={positioning ?? LISTBOX_POSITIONING}
       ref={ref}
       value={value}

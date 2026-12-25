@@ -7,7 +7,7 @@ import type {
   TextareaProps as FluentTextareaProps,
 } from '@fluentui/react-components';
 import { ChevronDown12Regular } from '@fluentui/react-icons';
-import { Children, createElement, forwardRef, useLayoutEffect } from 'react';
+import { Children, createElement, forwardRef } from 'react';
 import type {
   ComponentProps,
   ElementType,
@@ -62,6 +62,18 @@ const slotProps = <T,>(slot: T) => (typeof slot === 'object' && slot !== null ? 
 // needs to clear Fluent's.
 const SELECT_MIN_WIDTH_CLASS = '!min-w-[var(--floway-select-min-width,var(--winui-combo-box-min-width))] [&_input]:!min-w-[0px]';
 
+// Fluent temporarily removes the height cap during measurement, which can clamp scrollTop.
+// https://github.com/microsoft/fluentui/blob/4aa1084999a8c1ac7245724ad6c76210fe80acf6/packages/react-components/react-positioning/library/src/middleware/maxSize.ts#L10-L70
+const listboxScroll = new WeakMap<EventTarget, { viewport: HTMLElement; top: number }>();
+
+// Keyboard navigation scrolls before the browser delivers the scroll event.
+export const trackActiveOption = (onChange: FluentComboboxProps['onActiveOptionChange']): NonNullable<FluentComboboxProps['onActiveOptionChange']> =>
+  (event, data) => {
+    const saved = event.currentTarget && listboxScroll.get(event.currentTarget);
+    if (saved) saved.top = saved.viewport.scrollTop;
+    onChange?.(event, data);
+  };
+
 // Fluent flips the popup to whichever side has room for its natural height, so
 // a long list ends up beside the field rather than under it. Restricting the
 // fallbacks to the opposite edge keeps the list attached, and `autoSize` trims
@@ -73,6 +85,10 @@ export const LISTBOX_POSITIONING = {
   autoSize: 'height',
   fallbackPositions: ['above'],
   overflowBoundaryPadding: 8,
+  onPositioningEnd: ({ currentTarget }) => {
+    const saved = currentTarget && listboxScroll.get(currentTarget);
+    if (saved && saved.viewport.scrollTop < saved.top) saved.viewport.scrollTop = saved.top;
+  },
 } satisfies NonNullable<ComponentProps<typeof FluentCombobox>['positioning']>;
 
 // The 12px cut rather than Fluent's default 20px artwork scaled down: that
@@ -112,30 +128,6 @@ function ScrollableListbox({
   const { t } = useTranslation();
   const mergedRef = useMergedRefs(fluentRef, hostProps.ref);
 
-  // Fluent removes the height cap to measure the popup. That can clamp scrollTop
-  // before the cap returns. Keyboard navigation scrolls synchronously, ahead of
-  // the browser's scroll event, so remember its new position immediately too.
-  // https://github.com/microsoft/fluentui/blob/4aa1084999a8c1ac7245724ad6c76210fe80acf6/packages/react-components/react-positioning/library/src/middleware/maxSize.ts#L10-L70
-  useLayoutEffect(() => {
-    const host = hostProps.ref.current;
-    const viewport = viewportRef.current;
-    if (!host || !viewport) return;
-    let top = viewport.scrollTop;
-    const remember = () => { top = viewport.scrollTop; };
-    const restore = () => {
-      if (viewport.scrollTop < top) viewport.scrollTop = top;
-      remember();
-    };
-    viewport.addEventListener('scroll', remember);
-    viewport.addEventListener('activedescendantchange', remember);
-    host.addEventListener('fui-positioningend', restore);
-    return () => {
-      viewport.removeEventListener('scroll', remember);
-      viewport.removeEventListener('activedescendantchange', remember);
-      host.removeEventListener('fui-positioningend', restore);
-    };
-  }, [hostProps.ref, viewportRef]);
-
   return createElement(
     ListboxComponent as ElementType,
     {
@@ -146,7 +138,10 @@ function ScrollableListbox({
     },
     // JSX rather than createElement, so the ref is a ref to the compiler and not
     // an ordinary prop it has to assume is read in render.
-    <div className="floway-combobox-listbox-viewport" ref={viewportRef} style={viewportStyle}>
+    <div className="floway-combobox-listbox-viewport" ref={viewportRef} style={viewportStyle} onScroll={({ currentTarget: viewport }) => {
+      const host = hostProps.ref.current;
+      if (host) listboxScroll.set(host, { viewport, top: viewport.scrollTop });
+    }}>
       {/* Fluent opens the popup whether or not there is anything in it, so an
           empty list would arrive as a bordered seam a few pixels tall. Filling
           it is not an ARIA obligation, despite appearances: 1.3 renamed the
@@ -235,6 +230,7 @@ export const Combobox: ForwardRefExoticComponent<PropsWithoutRef<ComboboxProps> 
       } : props.clearIcon === undefined ? { children: CLEAR_ICON } : props.clearIcon}
       expandIcon={expandIcon === undefined ? EXPAND_ICON : expandIcon}
       input={{ ...slotProps(props.input), readOnly }}
+      onActiveOptionChange={trackActiveOption(props.onActiveOptionChange)}
       {...(readOnly === true || onOptionSelect === undefined ? {} : { onOptionSelect })}
       positioning={positioning ?? LISTBOX_POSITIONING}
       listbox={listboxFor(listWidth, props.freeform === true, emptyMessage)}
