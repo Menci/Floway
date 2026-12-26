@@ -653,6 +653,9 @@ describe('chat/anthropic-messages pipeline', () => {
 
   it('routes count_tokens natively and via Gemini translation without billing usage rows', async () => {
     const env = createTestPipelineEnv();
+    const resolve = vi.spyOn(env.services.localWebSearch, 'resolveBackend');
+    const create = vi.spyOn(env.services.localWebSearch, 'createSession');
+    let translatedTools: unknown;
     await seedUpstream(env.repo, makeUpstreamRecord({ id: 'up_native', sortOrder: 0 }), [
       makeTestUpstreamModel({ id: 'claude-native', endpoints: { anthropicMessages: {} } }),
     ]);
@@ -665,9 +668,10 @@ describe('chat/anthropic-messages pipeline', () => {
         anthropicMessagesCountTokens: async () => ({
           response: operationOk({ status: 200, headers: [['x-count', 'native']] }, { input_tokens: 42 }),
         }),
-        geminiGenerateContentCountTokens: async () => ({
-          response: operationOk({ status: 200, headers: [] }, { totalTokens: 77 }),
-        }),
+        geminiGenerateContentCountTokens: async req => {
+          translatedTools = req.payload.tools;
+          return { response: operationOk({ status: 200, headers: [] }, { totalTokens: 77 }) };
+        },
       },
     }, async () => {
       const nativeRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessagesCountTokens, env.services, {
@@ -679,10 +683,18 @@ describe('chat/anthropic-messages pipeline', () => {
 
       const translatedRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessagesCountTokens, env.services, {
         url: 'http://localhost/v1/messages/count_tokens',
-        body: jsonBody({ model: 'gemini-only', messages: [{ role: 'user', content: 'hello' }] }),
+        body: jsonBody({
+          model: 'gemini-only',
+          tools: [{ type: 'web_search_20260209', name: 'web_search' }],
+          messages: [{ role: 'user', content: 'hello' }],
+        }),
       });
       expect(translatedRes.status).toBe(200);
       expect(JSON.parse(translatedRes.bodyText)).toEqual({ input_tokens: 77 });
+      expect(translatedTools).toMatchObject([{ functionDeclarations: [{ name: 'web_search' }] }]);
+      expect(resolve).not.toHaveBeenCalled();
+      expect(create).not.toHaveBeenCalled();
+      expect(await env.repo.webSearchUsage.listAll()).toEqual([]);
     });
 
     // Non-billable: zero usage rows recorded; performance rows recorded with operation: 'chat'.
