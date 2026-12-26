@@ -1,6 +1,5 @@
-import { resolveFetchPageMaxBytes } from '../backends/shared.ts';
+import { backendError, resolveFetchPageMaxBytes } from '../backends/shared.ts';
 import { fetchPageAndRecordUsage } from '../fetch-page.ts';
-import type { SearchError } from '../ir/error.ts';
 import type { SearchOperation, SearchRequestIR } from '../ir/request.ts';
 import type { SearchOutcome, SearchPage, SearchResultIR } from '../ir/result.ts';
 import { runWebImageSearchAndRecordUsage, runWebSearchAndRecordUsage } from '../search.ts';
@@ -34,11 +33,6 @@ const unavailable = (configured: Exclude<ConfiguredWebSearchBackend, ActiveBacke
       : `Web search backend ${configured.backend} is missing its credential on this gateway.`,
   },
 } as const);
-
-const backendError = (error: { errorCode: SearchError['code']; message?: string }): SearchError => ({
-  code: error.errorCode,
-  ...(error.message === undefined ? {} : { message: error.message }),
-});
 
 const runQuery = async (
   op: Query,

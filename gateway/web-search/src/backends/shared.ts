@@ -1,4 +1,5 @@
-import { DEFAULT_FETCH_PAGE_MAX_BYTES, type WebSearchBackendErrorCode } from '../types.ts';
+import type { SearchError } from '../ir/error.ts';
+import { DEFAULT_FETCH_PAGE_MAX_BYTES, type WebSearchBackendErrorCode, type WebSearchBackendErrorResult, type WebSearchBackendFailure } from '../types.ts';
 import { isJsonObject } from '@floway-dev/json-shared';
 import { sleep } from '@floway-dev/platform';
 
@@ -36,11 +37,19 @@ export const httpStatusToErrorCode = (status: number): WebSearchBackendErrorCode
   return 'unavailable';
 };
 
-export interface WebSearchBackendErrorResult {
-  type: 'error';
-  errorCode: WebSearchBackendErrorCode;
-  message?: string;
-}
+// Fan-out requests use zero internally for a transport failure. Never expose
+// that sentinel as an HTTP status in search results.
+export const httpFailure = (status: number, message: string, errorCode = httpStatusToErrorCode(status)): WebSearchBackendFailure => ({
+  errorCode,
+  message,
+  ...(status === 0 ? {} : { upstreamStatus: status }),
+});
+
+export const backendError = (failure: WebSearchBackendFailure): SearchError => ({
+  code: failure.errorCode,
+  ...(failure.message === undefined ? {} : { message: failure.message }),
+  ...(failure.upstreamStatus === undefined ? {} : { upstreamStatus: failure.upstreamStatus }),
+});
 
 export type ValidatedWebSearchQuery = { type: 'ok'; query: string } | { type: 'error'; result: WebSearchBackendErrorResult };
 

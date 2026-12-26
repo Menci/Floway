@@ -23,27 +23,21 @@ export interface WebSearchBackendRequest extends SearchFilters {
   readonly signal?: AbortSignal;
 }
 
+export interface WebSearchBackendFailure {
+  readonly errorCode: WebSearchBackendErrorCode;
+  readonly message?: string;
+  readonly upstreamStatus?: number;
+}
+
+export type WebSearchBackendErrorResult = { readonly type: 'error' } & WebSearchBackendFailure;
+
 export type WebSearchBackendResult =
-  | {
-    type: 'ok';
-    results: SearchHit[];
-  }
-  | {
-    type: 'error';
-    errorCode: WebSearchBackendErrorCode;
-    message?: string;
-  };
+  | { readonly type: 'ok'; readonly results: readonly SearchHit[] }
+  | WebSearchBackendErrorResult;
 
 export type WebSearchImageBackendResult =
-  | {
-    type: 'ok';
-    images: SearchImage[];
-  }
-  | {
-    type: 'error';
-    errorCode: WebSearchBackendErrorCode;
-    message?: string;
-  };
+  | { readonly type: 'ok'; readonly images: readonly SearchImage[] }
+  | WebSearchBackendErrorResult;
 
 export interface WebSearchPreviewResult {
   title: string;
@@ -74,17 +68,9 @@ export type WebSearchFetchPageResult =
       truncated: boolean;
       fullContentBytes: number;
     }>;
-    failures: Array<{
-      url: string;
-      errorCode: WebSearchBackendErrorCode;
-      message?: string;
-    }>;
+    failures: Array<{ url: string } & WebSearchBackendFailure>;
   }
-  | {
-    type: 'error';
-    errorCode: WebSearchBackendErrorCode;
-    message?: string;
-  };
+  | WebSearchBackendErrorResult;
 
 export interface WebSearchBackend {
   search(request: WebSearchBackendRequest): Promise<WebSearchBackendResult>;

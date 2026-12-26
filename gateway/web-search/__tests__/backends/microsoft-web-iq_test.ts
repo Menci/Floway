@@ -152,6 +152,7 @@ test('createMicrosoftWebIqWebSearchBackend returns too_many_requests after four 
         assertEquals(await resultPromise, {
           type: 'error',
           errorCode: 'too_many_requests',
+          upstreamStatus: 429,
           message: 'rate limited',
         });
         assertEquals(attemptTimes.length, 5);
@@ -185,6 +186,7 @@ test('createMicrosoftWebIqWebSearchBackend surfaces the envelope userMessage rat
       assertEquals(await provider.search({ query: 'React documentation' }), {
         type: 'error',
         errorCode: 'unavailable',
+        upstreamStatus: 401,
         message: 'Invalid API key provided.',
       });
     },

@@ -162,6 +162,59 @@ test('rejects duplicate IDs and pre-cancelled work before resolving the backend'
   expect(await repo.webSearchUsage.listAll()).toEqual([]);
 });
 
+test('preserves HTTP status and distinguishes a failed fetch batch from web and image failures', async () => {
+  const calls: string[] = [];
+  const { repo, session } = sessionFor(createTavilyWebSearchBackend('test', {
+    fetch: async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      const { include_images } = JSON.parse(String(init?.body)) as { include_images?: boolean };
+      calls.push(path);
+      const status = path === '/extract' ? 403 : include_images ? 413 : 429;
+      return Response.json({ message: `denied ${status}` }, { status });
+    },
+  }));
+  const url = 'https://example.com/';
+  const { outcomes } = await session.execute({
+    operations: [
+      { kind: 'search', id: 2, query: 'Floway' },
+      { kind: 'image-search', id: 4, query: 'Floway' },
+      { kind: 'open', id: 6, url },
+      { kind: 'find', id: 8, url, pattern: 'Floway' },
+    ],
+  }, new AbortController().signal);
+  expect(calls).toEqual(['/extract', '/search', '/search']);
+  expect(outcomes).toEqual([
+    { operationId: 2, status: 'failed', scope: 'operation', error: { code: 'too_many_requests', upstreamStatus: 429, message: 'denied 429' } },
+    { operationId: 4, status: 'failed', scope: 'operation', error: { code: 'request_too_large', upstreamStatus: 413, message: 'denied 413' } },
+    { operationId: 6, status: 'failed', scope: 'batch', error: { code: 'unavailable', upstreamStatus: 403, message: 'denied 403' } },
+    { operationId: 8, status: 'failed', scope: 'batch', error: { code: 'unavailable', upstreamStatus: 403, message: 'denied 403' } },
+  ]);
+  expect(await repo.webSearchUsage.listAll()).toEqual(expect.arrayContaining([
+    expect.objectContaining({ action: 'search', requests: 2 }),
+    expect.objectContaining({ action: 'fetch_page', requests: 1 }),
+  ]));
+});
+
+test('keeps successful, HTTP-failed and transport-failed pages separate in a fan-out batch', async () => {
+  const urls = ['https://ok.test', 'https://missing.test', 'https://timeout.test'];
+  const { session } = sessionFor(createJinaWebSearchBackend('test', {
+    fetch: async (_input, options) => {
+      const { url } = JSON.parse(String(options?.body)) as { url: string };
+      if (url === urls[0]) return Response.json({ code: 200, data: { url, content: 'body' } });
+      if (url === urls[1]) return Response.json({ message: 'not found' }, { status: 404 });
+      throw new DOMException('provider timeout', 'AbortError');
+    },
+  }), 'jina');
+  const result = await session.execute({
+    operations: urls.map((url, id) => ({ id, kind: 'open', url } as const)),
+  }, new AbortController().signal);
+  expect(result.outcomes[0]).toMatchObject({ status: 'ok', value: { page: { content: 'body' } } });
+  expect(result.outcomes[1]).toMatchObject({ status: 'failed', scope: 'operation', error: { upstreamStatus: 404, message: 'not found' } });
+  expect(result.outcomes[2]).toEqual({
+    operationId: 2, status: 'failed', scope: 'operation', error: { code: 'unavailable', message: 'provider timeout' },
+  });
+});
+
 test.each([
   { name: 'jina', factory: createJinaWebSearchBackend },
   { name: 'microsoft-web-iq', factory: createMicrosoftWebIqWebSearchBackend },

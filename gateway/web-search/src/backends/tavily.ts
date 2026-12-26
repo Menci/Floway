@@ -4,7 +4,7 @@ import {
   type WebSearchFetchPageRequest,
   type WebSearchFetchPageResult,
   type WebSearchBackend,
-  type WebSearchBackendErrorCode,
+  type WebSearchBackendErrorResult,
   type WebSearchBackendRequest,
   type WebSearchBackendResult,
   type WebSearchImageBackendResult,
@@ -12,12 +12,11 @@ import {
 } from '../types.ts';
 import {
   extractWebSearchBackendErrorMessage,
-  httpStatusToErrorCode,
+  httpFailure,
   resolveFetchPageMaxBytes,
   resolveWebSearchDateFilter,
   toWebSearchTextBlocks,
   validateWebSearchQuery,
-  type WebSearchBackendErrorResult,
 } from './shared.ts';
 import { truncateUtf8 } from './truncate.ts';
 import { isJsonObject } from '@floway-dev/json-shared';
@@ -209,35 +208,11 @@ export const createTavilyWebSearchBackend = (apiKey: string, deps?: { fetch?: ty
 
       if (!response.ok) {
         const message = await extractWebSearchBackendErrorMessage(response);
-        if (response.status === 429) {
-          return {
-            type: 'error',
-            errorCode: httpStatusToErrorCode(response.status),
-            message: message ?? 'Tavily rate limited the request.',
-          };
-        }
-
-        if (response.status === 400) {
-          return {
-            type: 'error',
-            errorCode: httpStatusToErrorCode(response.status),
-            message: message ?? 'Tavily rejected the search query.',
-          };
-        }
-
-        if (response.status === 413) {
-          return {
-            type: 'error',
-            errorCode: httpStatusToErrorCode(response.status),
-            message: message ?? 'Tavily rejected the request as too large.',
-          };
-        }
-
-        return {
-          type: 'error',
-          errorCode: httpStatusToErrorCode(response.status),
-          message: message ?? 'Tavily search failed.',
-        };
+        const fallback = response.status === 429 ? 'Tavily rate limited the request.'
+          : response.status === 400 ? 'Tavily rejected the search query.'
+            : response.status === 413 ? 'Tavily rejected the request as too large.'
+              : 'Tavily search failed.';
+        return { type: 'error', ...httpFailure(response.status, message ?? fallback) };
       }
 
       const payload = await response.json();
@@ -304,14 +279,12 @@ export const createTavilyWebSearchBackend = (apiKey: string, deps?: { fetch?: ty
 
       if (!response.ok) {
         const message = await extractWebSearchBackendErrorMessage(response);
-        const errorCode: WebSearchBackendErrorCode = httpStatusToErrorCode(response.status);
         // Tavily extract is one batch call, so non-2xx applies to the
         // whole batch. Per-URL granularity only comes through
         // `failed_results` inside a 200.
         return {
           type: 'error',
-          errorCode,
-          message: message ?? `Tavily extract failed (HTTP ${response.status}).`,
+          ...httpFailure(response.status, message ?? `Tavily extract failed (HTTP ${response.status}).`),
         };
       }
 

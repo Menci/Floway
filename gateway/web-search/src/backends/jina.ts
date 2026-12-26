@@ -4,6 +4,7 @@ import {
   type WebSearchFetchPageRequest,
   type WebSearchFetchPageResult,
   type WebSearchBackend,
+  type WebSearchBackendErrorResult,
   type WebSearchBackendRequest,
   type WebSearchBackendResult,
   type WebSearchImageBackendResult,
@@ -12,11 +13,10 @@ import {
 import {
   extractWebSearchBackendErrorMessage,
   fetchWithRetry,
-  httpStatusToErrorCode,
+  httpFailure,
   resolveFetchPageMaxBytes,
   toWebSearchTextBlocks,
   validateWebSearchQuery,
-  type WebSearchBackendErrorResult,
 } from './shared.ts';
 import { truncateUtf8 } from './truncate.ts';
 import { isJsonObject } from '@floway-dev/json-shared';
@@ -265,8 +265,7 @@ export const createJinaWebSearchBackend = (apiKey: string, deps?: { fetch?: type
         }
         return {
           type: 'error',
-          errorCode: httpStatusToErrorCode(response.status),
-          message: envelope?.message ?? `Jina search failed (HTTP ${response.status}).`,
+          ...httpFailure(response.status, envelope?.message ?? `Jina search failed (HTTP ${response.status}).`),
         };
       }
 
@@ -335,7 +334,7 @@ export const createJinaWebSearchBackend = (apiKey: string, deps?: { fetch?: type
     const allHardFail = outcomes.every(outcome => outcome.kind === 'fail' && (outcome.httpStatus === 0 || outcome.httpStatus >= 500));
     if (allHardFail) {
       const first = outcomes[0] as Extract<ReadOutcome, { kind: 'fail' }>;
-      return { type: 'error', errorCode: 'unavailable', message: first.message };
+      return { type: 'error', ...httpFailure(first.httpStatus, first.message) };
     }
 
     const maxBytes = resolveFetchPageMaxBytes(request.maxBytes);
@@ -358,8 +357,7 @@ export const createJinaWebSearchBackend = (apiKey: string, deps?: { fetch?: type
 
       failures.push({
         url: outcome.url,
-        errorCode: httpStatusToErrorCode(outcome.httpStatus),
-        message: outcome.message,
+        ...httpFailure(outcome.httpStatus, outcome.message),
       });
     }
 

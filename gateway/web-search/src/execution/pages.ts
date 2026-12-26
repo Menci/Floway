@@ -1,3 +1,4 @@
+import { backendError } from '../backends/shared.ts';
 import type { SearchError } from '../ir/error.ts';
 import type { SearchPage } from '../ir/result.ts';
 import type { WebSearchFetchPageResult } from '../types.ts';
@@ -40,7 +41,7 @@ const failure = (entry: Failure | undefined): PageOutcome => ({
   scope: 'operation',
   error: entry === undefined
     ? { code: 'missing-page' }
-    : { code: entry.errorCode, ...(entry.message === undefined ? {} : { message: entry.message }) },
+    : backendError(entry),
 });
 
 // A fan-out backend can prove the original URL even across multiple redirects.
@@ -65,20 +66,8 @@ export const matchPages = (
   // matching claims each outcome only once, including per-URL failures.
   for (const canonical of [false, true]) {
     const key = canonical ? comparablePageUrl : (url: string) => url;
-    const pageByUrl = new Map<string, Page[]>();
-    const failureByUrl = new Map<string, Failure[]>();
-    for (const page of pages) {
-      const url = key(page.url);
-      const entries = pageByUrl.get(url) ?? [];
-      entries.push(page);
-      pageByUrl.set(url, entries);
-    }
-    for (const entry of failures) {
-      const url = key(entry.url);
-      const entries = failureByUrl.get(url) ?? [];
-      entries.push(entry);
-      failureByUrl.set(url, entries);
-    }
+    const pageByUrl = Map.groupBy(pages, page => key(page.url));
+    const failureByUrl = Map.groupBy(failures, entry => key(entry.url));
     for (const url of urls) {
       if (outcomes.has(url)) continue;
       const normalized = key(url);

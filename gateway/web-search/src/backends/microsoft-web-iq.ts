@@ -13,6 +13,7 @@ import {
 import {
   extractWebSearchBackendErrorMessage,
   fetchWithRetry,
+  httpFailure,
   httpStatusToErrorCode,
   resolveFetchPageMaxBytes,
   resolveWebSearchDateFilter,
@@ -230,32 +231,11 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
       }
 
       const message = await extractWebSearchBackendErrorMessage(response);
-      if (response.status === 429) {
-        return {
-          type: 'error',
-          errorCode: httpStatusToErrorCode(response.status),
-          message: message ?? 'Microsoft Web IQ rate limited the request.',
-        };
-      }
-      if (response.status === 400) {
-        return {
-          type: 'error',
-          errorCode: httpStatusToErrorCode(response.status),
-          message: message ?? 'Microsoft Web IQ rejected the search query.',
-        };
-      }
-      if (response.status === 413) {
-        return {
-          type: 'error',
-          errorCode: httpStatusToErrorCode(response.status),
-          message: message ?? 'Microsoft Web IQ rejected the request as too large.',
-        };
-      }
-      return {
-        type: 'error',
-        errorCode: httpStatusToErrorCode(response.status),
-        message: message ?? 'Microsoft Web IQ search failed.',
-      };
+      const fallback = response.status === 429 ? 'Microsoft Web IQ rate limited the request.'
+        : response.status === 400 ? 'Microsoft Web IQ rejected the search query.'
+          : response.status === 413 ? 'Microsoft Web IQ rejected the request as too large.'
+            : 'Microsoft Web IQ search failed.';
+      return { type: 'error', ...httpFailure(response.status, message ?? fallback) };
     } catch (error) {
       return {
         type: 'error',
@@ -303,8 +283,7 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
       const message = await extractWebSearchBackendErrorMessage(response);
       return {
         type: 'error',
-        errorCode: httpStatusToErrorCode(response.status),
-        message: message ?? `Microsoft Web IQ image search failed (HTTP ${response.status}).`,
+        ...httpFailure(response.status, message ?? `Microsoft Web IQ image search failed (HTTP ${response.status}).`),
       };
     } catch (error) {
       return {
@@ -335,7 +314,7 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
     const allHardFail = outcomes.every(outcome => outcome.kind === 'fail' && (outcome.httpStatus === 0 || outcome.httpStatus >= 500));
     if (allHardFail) {
       const first = outcomes[0] as Extract<BrowseOutcome, { kind: 'fail' }>;
-      return { type: 'error', errorCode: 'unavailable', message: first.message };
+      return { type: 'error', ...httpFailure(first.httpStatus, first.message) };
     }
 
     const pages: Extract<WebSearchFetchPageResult, { type: 'ok' }>['pages'] = [];
@@ -356,7 +335,7 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
       }
 
       if (outcome.kind === 'cold') {
-        failures.push({ url: outcome.url, errorCode: 'unavailable', message: 'live crawl pending' });
+        failures.push({ url: outcome.url, ...httpFailure(202, 'live crawl pending') });
         continue;
       }
 
@@ -364,7 +343,7 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
       const errorCode: WebSearchBackendErrorCode = outcome.httpStatus === 430
         ? 'too_many_requests'
         : httpStatusToErrorCode(outcome.httpStatus);
-      failures.push({ url: outcome.url, errorCode, message: outcome.message });
+      failures.push({ url: outcome.url, ...httpFailure(outcome.httpStatus, outcome.message, errorCode) });
     }
 
     return { type: 'ok', pages, failures };
