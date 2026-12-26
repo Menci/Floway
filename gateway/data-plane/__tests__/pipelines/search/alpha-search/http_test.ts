@@ -281,5 +281,56 @@ describe('/alpha/search data plane', () => {
       expect(body.output).toContain('(no results)');
       expect(stub.calls).toHaveLength(0);
     });
+
+    it('keeps mixed commands in search/open/find order and charges once for a shared page', async () => {
+      const { apiKey, repo } = await setupAppTest({ webSearchConfig: TAVILY_CONFIG });
+      const url = 'https://example.com/doc';
+      const stub = makeStubProvider();
+      mockResolveConfigured.mockReturnValue({ type: 'enabled', backend: 'tavily', impl: stub.backend });
+
+      const response = await postSearch(buildAlphaSearchApp(), apiKey.key, {
+        commands: {
+          find: [{ ref_id: url, pattern: 'body' }],
+          open: [{ ref_id: url }],
+          search_query: [{ q: 'first' }, { q: 'second' }],
+        },
+      });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        encrypted_output: null,
+        output: [
+          'Search results for "first":\n\n[1] Example A\nhttps://example.com/a\nsnippet A',
+          'Search results for "second":\n\n[1] Example A\nhttps://example.com/a\nsnippet A',
+          'body of https://example.com/doc',
+          '1 match for pattern: `body`\n\nMatch 1:\n"...[body] of https://example.com/doc..."',
+        ].join('\n\n'),
+      });
+      expect(stub.calls).toMatchObject([
+        { kind: 'fetchPage', request: { urls: [url] } },
+        { kind: 'search', request: { query: 'first' } },
+        { kind: 'search', request: { query: 'second' } },
+      ]);
+      expect(await repo.webSearchUsage.listAll()).toEqual(expect.arrayContaining([
+        expect.objectContaining({ action: 'search', requests: 2 }),
+        expect.objectContaining({ action: 'fetch_page', requests: 1 }),
+      ]));
+    });
+
+    it('keeps malformed and blocked page diagnostics in place without dialing the backend', async () => {
+      const { apiKey, repo } = await setupAppTest({ webSearchConfig: TAVILY_CONFIG });
+      const stub = makeStubProvider();
+      mockResolveConfigured.mockReturnValue({ type: 'enabled', backend: 'tavily', impl: stub.backend });
+      const response = await postSearch(buildAlphaSearchApp(), apiKey.key, {
+        settings: { filters: { blocked_domains: ['example.com'] } },
+        commands: { search_query: false, open: [{ ref_id: 'https://sub.example.com/' }] },
+      });
+      expect(await response.json()).toEqual({
+        encrypted_output: null,
+        output: 'Error: the `search_query` sub-property must be an array of objects; got boolean.'
+          + '\n\nError fetching URL `https://sub.example.com/`: Blocked by tool filters',
+      });
+      expect(stub.calls).toEqual([]);
+      expect(await repo.webSearchUsage.listAll()).toEqual([]);
+    });
   });
 });

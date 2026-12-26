@@ -230,6 +230,76 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     expect(completed.response.usage.output_tokens).toBe(17);
   });
 
+  it.each([
+    { results: false, sources: false },
+    { results: true, sources: false },
+    { results: false, sources: true },
+    { results: true, sources: true },
+  ])('keeps multi-query feedback and replay independent of include (results=$results, sources=$sources)', async ({ results, sources }) => {
+    const env = createTestPipelineEnv();
+    await env.repo.webSearchConfig.save(makeWebSearchConfig());
+    const model = 'gpt-search';
+    await seedUpstreamModel(env.repo, { model: { id: model, options: stubUpstreamOptions({ openaiResponsesWebSearch: 'shim' }) } });
+    const queries: string[] = [];
+    const inputs: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
+    const argumentsJson = JSON.stringify({ search_query: [{ q: 'one' }, { q: 'two', recency: 7 }] });
+    const callId = 'call_multi';
+    await withStubResponses({
+      onGenerate: async ({ payload }) => {
+        inputs.push(payload);
+        const events = inputs.length === 1
+          ? makeFunctionCallTurnEvents({ model, callId, itemId: 'fc_multi', name: 'web_search', argumentsJson })
+          : makeSimpleResponseEvents({ model, text: 'Done' });
+        return { response: { kind: 'events', events: events.map(event => ok(event)) } };
+      },
+    }, async () => await withMockedTavily(q => { queries.push(q); }, async () => {
+      const route = getCompiledDataPlane().httpRoutes.openaiResponses;
+      const { response, bodyText } = await invokeHttpEntry(route, env, {
+        body: {
+          model, input: 'Search', tools: [{ type: 'web_search' }], max_tool_calls: 1,
+          include: [
+            ...(results ? ['web_search_call.results'] : []),
+            ...(sources ? ['web_search_call.action.sources'] : []),
+          ],
+        },
+      });
+      expect(response.status, bodyText).toBe(200);
+      const { output } = JSON.parse(bodyText) as { output: OpenAIResponsesOutputItemEx[] };
+      const calls = output.filter(item => item.type === 'web_search_call');
+      expect(calls).toHaveLength(1);
+      const call = calls[0]!;
+      expect(call.status).toBe('completed');
+      const source = { type: 'url', url: 'https://example.test/floway' };
+      expect(call.action).toEqual({
+        type: 'search', query: 'one | two', queries: ['one', 'two'],
+        ...(sources ? { sources: [source, source] } : {}),
+      });
+      if (results) expect(call.results).toHaveLength(2);
+      else expect(call).not.toHaveProperty('results');
+      expect(inputs[1]?.tool_choice).toBe('none');
+      const carrier = output[output.indexOf(call) - 1]!;
+      expect(carrier).toMatchObject({ type: 'reasoning', encrypted_content: expect.any(String) });
+      // The public result array is output-only. Historical calls use the adjacent signed carrier.
+      const { results: _results, ...historical } = call;
+      const replay = await invokeHttpEntry(route, env, {
+        body: { model, input: [carrier, historical, { role: 'user', content: 'Continue' }] },
+      });
+      expect(replay.response.status, replay.bodyText).toBe(200);
+    }));
+    expect(queries).toEqual(['one', 'two']);
+    expect(inputs).toHaveLength(3);
+    const text = 'Floway Docs\nhttps://example.test/floway\nFloway clean-room pipeline runtime.';
+    for (const turn of inputs.slice(1)) {
+      expect(turn.input).toContainEqual(expect.objectContaining({ type: 'function_call', call_id: callId, arguments: argumentsJson }));
+      expect(turn.input).toContainEqual(expect.objectContaining({
+        type: 'function_call_output',
+        call_id: callId,
+        output: `Search results for "one | two":\n\n[1] ${text}\n\n[2] ${text}`,
+      }));
+    }
+    expect(await env.repo.webSearchUsage.listAll()).toMatchObject([{ action: 'search', requests: 2 }]);
+  });
+
   it('dispatches web_search passthrough via producer.run(alphaSearch) with subRequestServices (dump === null)', async () => {
     const env = createTestPipelineEnv();
     await env.repo.webSearchConfig.save(makeWebSearchConfig(true));
