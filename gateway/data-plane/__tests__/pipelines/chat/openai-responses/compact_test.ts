@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
 import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
@@ -351,6 +351,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
 
   it('runs custom-tool, hosted-tool prep, and usage normalization on native compact while keeping neutral TTFT and CompactResource shape', async () => {
     const env = createTestPipelineEnv();
+    const config = vi.spyOn(env.repo.webSearchConfig, 'get');
     await seedUpstreamModel(env.repo, {
       model: {
         id: 'gpt-compact-unified',
@@ -421,6 +422,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
       const sent = seenCompactPayloads[0]!;
       expect(sent.tools?.some(t => t.type === 'custom')).toBe(false);
       expect(sent.tools?.some(t => t.type === 'web_search')).toBe(false);
+      expect(config).not.toHaveBeenCalled();
 
       const compactJson = JSON.parse(compactRes.bodyText) as Record<string, unknown> & {
         output: Array<Record<string, unknown>>;

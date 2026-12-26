@@ -152,7 +152,7 @@ afterEach(() => {
 });
 
 describe('OpenAI Responses WebSocket pipeline and host controller', () => {
-  it('shares an open page with find inside a tool loop but fetches it again on the next WebSocket turn', async () => {
+  it('shares a page within a tool loop and rechecks both pages and settings on the next WebSocket turn', async () => {
     const env = createTestPipelineEnv();
     await env.repo.apiKeys.save(env.services.auth.apiKey);
     await env.repo.webSearchConfig.save({ ...DEFAULT_WEB_SEARCH_CONFIG, backend: 'tavily', tavily: { apiKey: 'test' } });
@@ -185,7 +185,8 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
       const ws = await openFakeWebSocket({ env });
       try {
         let previousId: string | undefined;
-        for (const turn of [1, 2]) {
+        for (const turn of [1, 2, 3]) {
+          if (turn === 3) await env.repo.webSearchConfig.save(DEFAULT_WEB_SEARCH_CONFIG);
           ws.sendClient({
             type: 'response.create', model, store: false, input: `Find on turn ${turn}`,
             tools: [{ type: 'web_search' }],
@@ -199,12 +200,12 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
             { status: 'completed', action: { type: 'open_page', url } },
             { status: 'completed', action: { type: 'find_in_page', url, pattern: 'needle' } },
           ]);
-          expect(fetched).toBe(turn);
+          expect(fetched).toBe(Math.min(turn, 2));
           expect(inputs).toHaveLength(3 * turn);
           expect(inputs.at(-1)).toContainEqual(expect.objectContaining({
             type: 'function_call_output',
             call_id: `call_${3 * turn - 1}`,
-            output: expect.stringContaining(`page ${turn} [needle]`),
+            output: expect.stringContaining(turn === 3 ? 'not configured' : `page ${turn} [needle]`),
           }));
         }
       } finally {

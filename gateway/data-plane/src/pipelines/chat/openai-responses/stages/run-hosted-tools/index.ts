@@ -130,7 +130,7 @@ interface HostedToolResultSlot {
   readonly run: () => AsyncGenerator<HostedToolLifecycleEvent, HostedToolSlotReturn>;
 }
 
-export interface HostedToolLoopState {
+interface HostedToolLoopState {
   iterationCount: number;
   remainingToolCalls: number | undefined;
 }
@@ -150,7 +150,7 @@ interface HostedToolDispatchArgs {
   readonly producerCtx: HostedToolProducerContext;
 }
 
-type HostedToolDispatcher = (args: HostedToolDispatchArgs) => HostedToolResultSlot[];
+export type HostedToolDispatcher = (args: HostedToolDispatchArgs) => HostedToolResultSlot[];
 
 interface HostedToolDispatchSpec {
   readonly hostedTypes: readonly string[];

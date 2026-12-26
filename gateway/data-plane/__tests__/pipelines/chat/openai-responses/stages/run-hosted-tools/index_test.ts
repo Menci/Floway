@@ -214,6 +214,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       expect(carrier).toMatchObject({ type: 'reasoning', encrypted_content: expect.any(String) });
       // The public result array is output-only. Historical calls use the adjacent signed carrier.
       const { results: _results, ...historical } = call;
+      vi.spyOn(env.repo.webSearchConfig, 'get').mockRejectedValue(new Error('Replay must not read search settings'));
       const replay = await invokeHttpEntry(route, env, {
         body: { model, input: [carrier, historical, { role: 'user', content: 'Continue' }] },
       });

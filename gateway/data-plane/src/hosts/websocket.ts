@@ -23,7 +23,6 @@ import {
   type WebSocketHandlers,
   type WebSocketSocket,
 } from '@floway-dev/gateway-runtime';
-import { createLocalWebSearchService } from '@floway-dev/gateway-web-search';
 import { toWebSocketMessage, type WebSocketMessage } from '@floway-dev/http';
 import {
   createHostScope,
@@ -78,9 +77,8 @@ export const servePipelineWebSocket = async (
     resolveSocketReady = resolve;
   });
 
-  // Connection-scoped services shared across turns on this WebSocket: memoized
-  // proxy catalog and web-search backend lookups, plus the stateful outbound
-  // WebSocket slot. Rebuilding the on-demand dial factory on fresh dials keeps
+  // Only the proxy catalog and outbound WebSocket slot span turns.
+  // Rebuilding the on-demand dial factory on fresh dials keeps
   // `proxyFallbackList` aligned with reloaded upstream snapshots while reusing
   // the connection's proxy catalog.
   const connectionProxyCatalog = createOnDemandDialFactory({
@@ -94,7 +92,6 @@ export const servePipelineWebSocket = async (
       sharedProxyCatalog: connectionProxyCatalog,
     }).webSocketDialer(upstream),
   });
-  const connectionLocalWebSearch = createLocalWebSearchService({ repo: bindings.repo });
 
   // Connection-scoped lifecycle promise registered once while the 101 fetch
   // handler is active so Cloudflare Workers waitUntil survives after upgrade.
@@ -186,7 +183,6 @@ export const servePipelineWebSocket = async (
         sharedProxyCatalog: connectionProxyCatalog,
         outboundWebSocket: connectionOutboundWebSocket,
         gracefulInterrupt,
-        localWebSearch: connectionLocalWebSearch,
         ...(withUpstreamKind !== undefined ? { withUpstreamKind } : {}),
       });
     },
