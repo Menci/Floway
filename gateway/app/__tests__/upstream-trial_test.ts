@@ -164,6 +164,14 @@ test.each([
   expect(asked.body).toContain(content);
 });
 
+test.each([
+  ['embedder', 'embedding', () => jsonResponse({ error: { message: 'no quota' } }), 'no quota'],
+  ['painter', 'generation', () => jsonResponse({ data: [] }), '{"data":[]}'],
+  ['listener', 'transcription', () => new Response('<h1>Sign in</h1>', { headers: { 'content-type': 'text/html' } }), '<h1>Sign in</h1>'],
+])('%s is not alive for a status of success alone', async (id, kind, answer, text) => {
+  expect((await trial(id, kind, answer())).told).toEqual({ ok: false, status: 200, error: `The response has no output: ${text}` });
+});
+
 describe('an upstream that does not answer', () => {
   afterEach(() => vi.useRealTimers());
 

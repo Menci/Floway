@@ -18,9 +18,9 @@ import {
   userFromContext,
   type AuthedContext,
 } from '@floway-dev/gateway-runtime';
-import { parseJSONWithRawNumbers } from '@floway-dev/json-shared';
+import { isJsonObject, parseJSONWithRawNumbers } from '@floway-dev/json-shared';
 import { createHostScope, type StreamReader } from '@floway-dev/pipeline';
-import type { HttpRequestBody, SseWritableFrame } from '@floway-dev/protocols/common';
+import type { BufferedHttpBody, HttpRequestBody, SseWritableFrame } from '@floway-dev/protocols/common';
 import {
   isOpenAIChatCompletionsErrorEvent,
   type OpenAIChatCompletionsStreamEventEx,
@@ -91,6 +91,23 @@ const requestBody = (kind: ModelTrialKind, model: string): HttpRequestBody => {
   }
   // Numbers reach the pipelines in the form that the HTTP host parses them to.
   return { kind: 'json', value: parseJSONWithRawNumbers(JSON.stringify({ model, ...JSON_BODIES[kind] })) };
+};
+
+// Where the answers that the pipelines pass on unread hold their output. The
+// text of silence is empty.
+const OUTPUT_FIELDS: Partial<Record<ModelTrialKind, string>> = {
+  completion: 'choices',
+  image: 'data',
+  embedding: 'data',
+  transcription: 'text',
+};
+
+// Some upstreams answer an error with a status of success.
+const hasOutput = (kind: ModelTrialKind, body: BufferedHttpBody): boolean => {
+  const field = OUTPUT_FIELDS[kind];
+  if (field === undefined) return true;
+  const output = body.kind === 'json' && isJsonObject(body.value) ? body.value[field] : undefined;
+  return Array.isArray(output) ? output.length > 0 : typeof output === 'string';
 };
 
 // What an error says, in any of the shapes the routes give it.
@@ -204,8 +221,9 @@ export const tryModel = async (
       events = host.open(body.stream);
       return finish(status, await chatError(events));
     }
-    if (status >= 200 && status < 300) return finish(status, null);
-    return finish(status, errorText(bufferedBodyText(body)) || `The upstream returned HTTP ${status}.`);
+    const text = () => errorText(bufferedBodyText(body));
+    if (status < 200 || status >= 300) return finish(status, text() || `The upstream returned HTTP ${status}.`);
+    return finish(status, hasOutput(kind, body) ? null : `The response has no output: ${text()}`);
   } catch (error) {
     return finish(status, causeText(error));
   } finally {
