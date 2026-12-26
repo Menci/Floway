@@ -1,3 +1,4 @@
+export { searchHitDate, type SearchHit, type SearchImage } from './ir/result.ts';
 export { testWebSearchConfigConnection } from './backend.ts';
 export {
   loadWebSearchConfig,
@@ -43,5 +44,4 @@ export type {
   WebSearchBackendResult,
   WebSearchConfig,
   WebSearchImageBackendResult,
-  WebSearchImageResult,
 } from './types.ts';

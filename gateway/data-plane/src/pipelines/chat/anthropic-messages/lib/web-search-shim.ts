@@ -1,5 +1,6 @@
 import { protocolError } from '../../../common/index.ts';
 import { decodeBase64UrlJson, encodeBase64UrlJson } from '../../common/lib/base64url-json.ts';
+import { searchHitDate } from '@floway-dev/gateway-web-search';
 import type {
   LocalWebSearchService,
   WebSearchBackend,
@@ -227,10 +228,10 @@ const buildNativeWebSearchResultBlock = (
   result: Extract<WebSearchBackendResult, { type: 'ok' }>['results'][number],
 ): AnthropicMessagesWebSearchResultBlock => ({
   type: 'web_search_result',
-  url: result.source,
+  url: result.url,
   title: result.title,
-  encrypted_content: encodeWebSearchResultPayload({ content: result.content }),
-  page_age: result.pageAge ?? null,
+  encrypted_content: encodeWebSearchResultPayload({ content: [...result.content] }),
+  page_age: searchHitDate(result) ?? null,
 });
 
 const decodeOwnedReplayToolResult = (

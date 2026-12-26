@@ -121,7 +121,7 @@ const createStubBackend = (searchCalls: WebSearchBackendRequest[] = []): WebSear
     return {
       type: 'ok',
       results: [{
-        source: 'https://example.com/doc',
+        url: 'https://example.com/doc',
         title: 'Example Doc',
         content: [{ type: 'text', text: 'Snippet body' }],
       }],

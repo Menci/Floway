@@ -8,7 +8,7 @@ import {
   type WebSearchBackendRequest,
   type WebSearchBackendResult,
   type WebSearchImageBackendResult,
-  type WebSearchImageResult,
+  type SearchImage,
 } from '../types.ts';
 import {
   extractWebSearchBackendErrorMessage,
@@ -76,7 +76,7 @@ const toMicrosoftFreshness = (request: WebSearchBackendRequest): string | undefi
   return `${start}/${end}`;
 };
 
-const normalizeImageResult = (value: unknown): WebSearchImageResult | null => {
+const normalizeImageResult = (value: unknown): SearchImage | null => {
   if (!isJsonObject(value) || typeof value.url !== 'string' || value.url.trim().length === 0) {
     return null;
   }
@@ -105,17 +105,11 @@ const normalizeResult = (value: unknown): Extract<WebSearchBackendResult, { type
     return null;
   }
 
-  const pageAge =
-    typeof value.lastUpdatedAt === 'string' && value.lastUpdatedAt.trim().length > 0
-      ? value.lastUpdatedAt
-      : typeof value.crawledAt === 'string' && value.crawledAt.trim().length > 0
-        ? value.crawledAt
-        : undefined;
-
   return {
-    source: value.url,
+    url: value.url,
     title: value.title,
-    ...(pageAge === undefined ? {} : { pageAge }),
+    ...(typeof value.lastUpdatedAt === 'string' && value.lastUpdatedAt.trim() ? { updatedAt: value.lastUpdatedAt } : {}),
+    ...(typeof value.crawledAt === 'string' && value.crawledAt.trim() ? { crawledAt: value.crawledAt } : {}),
     content: toWebSearchTextBlocks(value.content),
   };
 };
@@ -352,6 +346,7 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
         const truncated = truncateUtf8(outcome.data.content ?? '', maxBytes);
         pages.push({
           url: outcome.data.url,
+          requestedUrl: outcome.url,
           ...(outcome.data.title !== undefined ? { title: outcome.data.title } : {}),
           content: truncated.content,
           truncated: truncated.truncated,

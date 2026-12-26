@@ -8,7 +8,7 @@ import {
   type WebSearchBackendRequest,
   type WebSearchBackendResult,
   type WebSearchImageBackendResult,
-  type WebSearchImageResult,
+  type SearchImage,
 } from '../types.ts';
 import {
   extractWebSearchBackendErrorMessage,
@@ -58,9 +58,10 @@ const normalizeResult = (value: unknown): Extract<WebSearchBackendResult, { type
   }
 
   return {
-    source: value.url,
+    url: value.url,
     title: value.title,
-    ...(typeof value.published_date === 'string' && value.published_date.trim().length > 0 ? { pageAge: value.published_date } : {}),
+    ...(typeof value.published_date === 'string' && value.published_date.trim().length > 0 ? { publishedAt: value.published_date } : {}),
+    ...(typeof value.score === 'number' ? { score: value.score } : {}),
     content: toWebSearchTextBlocks(value.content),
   };
 };
@@ -70,8 +71,8 @@ const collectTavilyImages = (
   results: readonly unknown[],
   rawImages: unknown,
   limit: number,
-): WebSearchImageResult[] => {
-  const images: WebSearchImageResult[] = [];
+): SearchImage[] => {
+  const images: SearchImage[] = [];
   const seen = new Set<string>();
   const pushImage = (
     imageUrl: string,

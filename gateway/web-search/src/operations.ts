@@ -660,7 +660,7 @@ const runOneSearchQuery = async (
 
     const results: OpenAIResponsesWebSearchTextResult[] = result.results.map(r => ({
       type: 'text_result' as const,
-      url: r.source,
+      url: r.url,
       title: r.title,
       snippet: truncateString(r.content.map(c => c.text).join('\n'), MAX_SEARCH_SNIPPET_CHARS),
     }));
@@ -669,7 +669,7 @@ const runOneSearchQuery = async (
     // caller opted in. The shape mirrors openai-python `ActionSearch.sources[]`
     // (`{type:'url', url}`).
     const sources = session.includeSearchActionSources
-      ? result.results.map(r => ({ type: 'url' as const, url: r.source }))
+      ? result.results.map(r => ({ type: 'url' as const, url: r.url }))
       : undefined;
     return sources !== undefined ? { results, sources } : { results };
   } catch (e) {

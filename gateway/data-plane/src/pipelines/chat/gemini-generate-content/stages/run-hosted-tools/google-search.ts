@@ -21,9 +21,10 @@ import {
 import {
   extractUrlHostname,
   normalizeDomainEntry,
+  searchHitDate,
   truncatePreservingCodePoints,
   type WebSearchBackendResult,
-  type WebSearchImageResult,
+  type SearchImage,
 } from '@floway-dev/gateway-web-search';
 import { encodeBase64, isJsonObject, readFiniteJsonNumber } from '@floway-dev/json-shared';
 import type { StageScope } from '@floway-dev/pipeline';
@@ -336,21 +337,22 @@ const renderWebQueryGroup = (
   }
   const chunks: GeminiGenerateContentGroundingChunk[] = [];
   const results: PerQueryResultEntry[] = result.results.map((item, idx) => {
-    const domain = extractUrlHostname(item.source);
+    const domain = extractUrlHostname(item.url);
     chunks.push({
       web: {
-        uri: item.source,
+        uri: item.url,
         ...(item.title ? { title: item.title } : {}),
         ...(domain !== undefined ? { domain } : {}),
       },
     });
+    const date = searchHitDate(item);
     const body = item.content.map(block => block.text).join('\n').trim();
     return {
       index: `${turnIndex}.${queryPosition}.${idx + 1}`,
-      ...(item.pageAge !== undefined ? { publicationTime: item.pageAge } : {}),
+      ...(date !== undefined ? { publicationTime: date } : {}),
       snippet: truncatePreservingCodePoints(body, MAX_SEARCH_SNIPPET_CHARS),
-      sourceTitle: item.title !== '' ? item.title : (domain ?? item.source),
-      url: item.source,
+      sourceTitle: item.title !== '' ? item.title : (domain ?? item.url),
+      url: item.url,
     };
   });
   return {
@@ -362,7 +364,7 @@ const renderWebQueryGroup = (
 interface ImageCandidate {
   readonly query: string;
   readonly rank: number;
-  readonly item: WebSearchImageResult;
+  readonly item: SearchImage;
 }
 
 const mediaTypeEssence = (header: string | null): string =>
@@ -573,7 +575,7 @@ const buildImageHostedTool = (config: GoogleSearchConfig): PreparedHostedTool =>
           );
 
           const errors: Array<{ readonly query: string; readonly error: string }> = [];
-          const okOutcomes: Array<{ readonly query: string; readonly images: readonly WebSearchImageResult[] }> = [];
+          const okOutcomes: Array<{ readonly query: string; readonly images: readonly SearchImage[] }> = [];
           for (const { query, result } of outcomes) {
             if (result.type === 'error') {
               errors.push({ query, error: result.message ?? `Image search failed (${result.errorCode}).` });

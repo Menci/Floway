@@ -416,9 +416,9 @@ describe('chat/anthropic-messages pipeline', () => {
           return {
             type: 'ok' as const,
             results: [{
-              source: 'https://floway.example/docs',
+              url: 'https://floway.example/docs',
               title: 'Floway Docs',
-              pageAge: '2026-12-01',
+              publishedAt: '2026-12-01',
               content: [{ type: 'text' as const, text: 'Floway pipeline documentation' }],
             }],
           };

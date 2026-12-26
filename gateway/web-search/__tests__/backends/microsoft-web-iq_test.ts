@@ -17,6 +17,7 @@ test('createMicrosoftWebIqWebSearchBackend calls v3 search/web with passage cont
             url: 'https://react.dev',
             content: 'Official React documentation',
             lastUpdatedAt: '2026-04-01T00:00:00Z',
+            crawledAt: '2026-04-02T00:00:00Z',
           },
         ],
       });
@@ -44,7 +45,8 @@ test('createMicrosoftWebIqWebSearchBackend calls v3 search/web with passage cont
       if (result.type !== 'ok') {
         throw new Error('expected successful Microsoft Web IQ result');
       }
-      assertEquals(result.results[0].pageAge, '2026-04-01T00:00:00Z');
+      assertEquals(result.results[0].crawledAt, '2026-04-02T00:00:00Z');
+      assertEquals(result.results[0].updatedAt, '2026-04-01T00:00:00Z');
     },
   );
 });

@@ -7,7 +7,7 @@ import {
   type WebSearchBackendRequest,
   type WebSearchBackendResult,
   type WebSearchImageBackendResult,
-  type WebSearchImageResult,
+  type SearchImage,
 } from '../types.ts';
 import {
   extractWebSearchBackendErrorMessage,
@@ -71,7 +71,7 @@ const toJinaLanguage = (language: string | undefined): string | undefined => {
   return JINA_WORLD_LANGUAGES.has(primary) ? primary : undefined;
 };
 
-const normalizeImageSearchResult = (value: unknown): WebSearchImageResult | null => {
+const normalizeImageSearchResult = (value: unknown): SearchImage | null => {
   if (!isJsonObject(value) || typeof value.imageUrl !== 'string' || value.imageUrl.trim().length === 0) {
     return null;
   }
@@ -140,9 +140,10 @@ const normalizeSearchResult = (value: unknown): Extract<WebSearchBackendResult, 
       ? value.description
       : '';
   return {
-    source: value.url,
+    url: value.url,
     title: value.title,
-    ...(typeof value.publishedTime === 'string' && value.publishedTime.trim().length > 0 ? { pageAge: value.publishedTime } : {}),
+    ...(typeof value.publishedTime === 'string' && value.publishedTime.trim().length > 0 ? { publishedAt: value.publishedTime } : {}),
+    ...(typeof value.description === 'string' ? { snippet: value.description } : {}),
     content: toWebSearchTextBlocks(text),
   };
 };
@@ -161,7 +162,7 @@ const extractReaderPage = (envelope: JinaEnvelope, requestedUrl: string): { url:
 };
 
 type ReadOutcome =
-  | { kind: 'ok'; url: string; title?: string; content: string }
+  | { kind: 'ok'; requestedUrl: string; url: string; title?: string; content: string }
   | { kind: 'fail'; url: string; httpStatus: number; message: string };
 
 const readOneUrl = async (httpFetch: typeof fetch, apiKey: string, url: string, signal?: AbortSignal): Promise<ReadOutcome> => {
@@ -196,7 +197,7 @@ const readOneUrl = async (httpFetch: typeof fetch, apiKey: string, url: string, 
       return { kind: 'fail', url, httpStatus: response.status, message: envelope.message ?? 'Jina reader returned no content.' };
     }
 
-    return { kind: 'ok', ...page };
+    return { kind: 'ok', requestedUrl: url, ...page };
   } catch (error) {
     // httpStatus=0 signals a transport-level failure (network, abort, etc.)
     // so the batch collapsing rule downstream can distinguish "Jina is
@@ -346,6 +347,7 @@ export const createJinaWebSearchBackend = (apiKey: string, deps?: { fetch?: type
         const truncated = truncateUtf8(outcome.content, maxBytes);
         pages.push({
           url: outcome.url,
+          requestedUrl: outcome.requestedUrl,
           ...(outcome.title !== undefined ? { title: outcome.title } : {}),
           content: truncated.content,
           truncated: truncated.truncated,

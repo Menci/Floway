@@ -21,6 +21,7 @@ test('createJinaWebSearchBackend sends bearer auth, X-Max-Tokens, X-Site, and gl
           title: 'React',
           url: 'https://react.dev',
           content: 'Official React documentation',
+          description: 'React docs',
           publishedTime: 'Fri, 19 Jun 2026 18:46:03 GMT',
         },
       ]);
@@ -46,9 +47,10 @@ test('createJinaWebSearchBackend sends bearer auth, X-Max-Tokens, X-Site, and gl
       assertEquals(request?.headers.get('x-site'), 'react.dev, reactjs.org');
       assertEquals(result.type, 'ok');
       if (result.type !== 'ok') throw new Error('expected ok');
-      assertEquals(result.results[0].source, 'https://react.dev');
+      assertEquals(result.results[0].url, 'https://react.dev');
       assertEquals(result.results[0].title, 'React');
-      assertEquals(result.results[0].pageAge, 'Fri, 19 Jun 2026 18:46:03 GMT');
+      assertEquals(result.results[0].snippet, 'React docs');
+      assertEquals(result.results[0].publishedAt, 'Fri, 19 Jun 2026 18:46:03 GMT');
       assertEquals(result.results[0].content, [{ type: 'text', text: 'Official React documentation' }]);
     },
   );
@@ -152,8 +154,8 @@ test('Jina fetchPage fans out one POST per URL and parses the envelope', async (
       assertEquals(result, {
         type: 'ok',
         pages: [
-          { url: 'https://a.com', title: 'Title https://a.com', content: 'body of https://a.com', truncated: false, fullContentBytes: 21 },
-          { url: 'https://b.com', title: 'Title https://b.com', content: 'body of https://b.com', truncated: false, fullContentBytes: 21 },
+          { requestedUrl: 'https://a.com', url: 'https://a.com', title: 'Title https://a.com', content: 'body of https://a.com', truncated: false, fullContentBytes: 21 },
+          { requestedUrl: 'https://b.com', url: 'https://b.com', title: 'Title https://b.com', content: 'body of https://b.com', truncated: false, fullContentBytes: 21 },
         ],
         failures: [],
       });

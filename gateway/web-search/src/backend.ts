@@ -2,9 +2,10 @@ import { createJinaWebSearchBackend } from './backends/jina.ts';
 import { createMicrosoftWebIqWebSearchBackend } from './backends/microsoft-web-iq.ts';
 import { createTavilyWebSearchBackend } from './backends/tavily.ts';
 import { FIXED_WEB_SEARCH_CONFIG_TEST_QUERY } from './config.ts';
+import { searchHitDate, type SearchTextBlock } from './ir/result.ts';
 import type { ConfiguredWebSearchBackend, WebSearchConfig, WebSearchConfigConnectionTestResult, WebSearchBackend, WebSearchBackendName } from './types.ts';
 
-const toPreviewText = (content: Array<{ type: 'text'; text: string }>): string =>
+const toPreviewText = (content: readonly SearchTextBlock[]): string =>
   content
     .map(block => block.text)
     .join('\n')
@@ -78,12 +79,15 @@ export const testWebSearchConfigConnection = async (config: WebSearchConfig): Pr
     };
   }
 
-  const previews = result.results.slice(0, 3).map(entry => ({
-    title: entry.title,
-    url: entry.source,
-    ...(entry.pageAge === undefined ? {} : { pageAge: entry.pageAge }),
-    previewText: toPreviewText(entry.content),
-  }));
+  const previews = result.results.slice(0, 3).map(entry => {
+    const pageAge = searchHitDate(entry);
+    return {
+      title: entry.title,
+      url: entry.url,
+      ...(pageAge === undefined ? {} : { pageAge }),
+      previewText: toPreviewText(entry.content),
+    };
+  });
 
   if (previews.length === 0) {
     return {

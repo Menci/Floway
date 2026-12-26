@@ -15,6 +15,8 @@ test('createTavilyWebSearchBackend sends bearer auth and domain filters', async 
             title: 'React',
             url: 'https://react.dev',
             content: 'Official React documentation',
+            published_date: '2026-04-01',
+            score: 0.75,
           },
         ],
       });
@@ -40,7 +42,9 @@ test('createTavilyWebSearchBackend sends bearer auth and domain filters', async 
       if (result.type !== 'ok') {
         throw new Error('expected successful Tavily result');
       }
-      assertEquals(result.results[0].source, 'https://react.dev');
+      assertEquals(result.results[0].url, 'https://react.dev');
+      assertEquals(result.results[0].publishedAt, '2026-04-01');
+      assertEquals(result.results[0].score, 0.75);
     },
   );
 });

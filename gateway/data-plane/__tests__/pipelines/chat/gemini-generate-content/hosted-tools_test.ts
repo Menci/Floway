@@ -175,13 +175,13 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
             type: 'ok',
             results: [
               {
-                source: 'https://example.com/a',
+                url: 'https://example.com/a',
                 title: 'Example A',
-                pageAge: '2026-04-01',
+                publishedAt: '2026-04-01',
                 content: [{ type: 'text', text: 'Tokyo weather is 22C sunny.' }],
               },
               {
-                source: 'https://example.com/b',
+                url: 'https://example.com/b',
                 title: 'Example B',
                 content: [{ type: 'text', text: 'Light breeze expected.' }],
               },
@@ -330,7 +330,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       localWebSearch: makeLocalWebSearchStub({
         search: async () => ({
           type: 'ok',
-          results: [{ source: 'https://docs.example.com/guide', title: 'Guide', content: [{ type: 'text', text: 'Overview' }] }],
+          results: [{ url: 'https://docs.example.com/guide', title: 'Guide', content: [{ type: 'text', text: 'Overview' }] }],
         }),
         fetchPage: async req => {
           fetchedRequests.push(req);
@@ -492,7 +492,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       localWebSearch: makeLocalWebSearchStub({
         search: async () => ({
           type: 'ok',
-          results: [{ source: 'https://example.com/news', title: 'News', content: [{ type: 'text', text: 'Breaking news' }] }],
+          results: [{ url: 'https://example.com/news', title: 'News', content: [{ type: 'text', text: 'Breaking news' }] }],
         }),
       }),
     };
@@ -606,7 +606,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       localWebSearch: makeLocalWebSearchStub({
         search: async () => ({
           type: 'ok',
-          results: [{ source: 'https://example.com/native-shim', title: 'Shimmed', content: [{ type: 'text', text: 'data' }] }],
+          results: [{ url: 'https://example.com/native-shim', title: 'Shimmed', content: [{ type: 'text', text: 'data' }] }],
         }),
       }),
     };
@@ -910,7 +910,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
           searchCalls.push(req);
           return {
             type: 'ok',
-            results: [{ source: `https://news.example.com/${searchCalls.length}`, title: `News ${searchCalls.length}`, content: [{ type: 'text', text: `item ${searchCalls.length}` }] }],
+            results: [{ url: `https://news.example.com/${searchCalls.length}`, title: `News ${searchCalls.length}`, content: [{ type: 'text', text: `item ${searchCalls.length}` }] }],
           };
         },
       }),
