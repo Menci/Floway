@@ -1105,6 +1105,25 @@ export class SqlUpstreamModelsRepo implements UpstreamModelsRepo {
     }));
   }
 
+  async listByUpstreams(upstreamIds: readonly string[]): Promise<Map<string, UpstreamModel[]>> {
+    const uniqueIds = [...new Set(upstreamIds)];
+    const map = new Map<string, UpstreamModel[]>(uniqueIds.map(id => [id, []]));
+    if (uniqueIds.length === 0) return map;
+    const { results } = await this.db
+      .prepare(
+        `SELECT upstream_id, model_json
+         FROM upstream_models
+         WHERE upstream_id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
+         ORDER BY upstream_id, kind, model_id`,
+      )
+      .bind(JSON.stringify(uniqueIds))
+      .all<{ upstream_id: string; model_json: string }>();
+    for (const row of results) {
+      map.get(row.upstream_id)!.push(decodeUpstreamModel(row.model_json, row.upstream_id));
+    }
+    return map;
+  }
+
   async getByKey(upstreamId: string, modelId: string, kind: ModelKind): Promise<UpstreamModel | null> {
     const row = await this.db
       .prepare('SELECT model_json FROM upstream_models WHERE upstream_id = ? AND model_id = ? AND kind = ?')

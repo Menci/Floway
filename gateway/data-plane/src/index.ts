@@ -9,3 +9,4 @@ export {
   type DataPlaneWithUpstreamKind,
   type MountDataPlaneOptions,
 } from './routes.ts';
+export { tryModel } from './trial.ts';

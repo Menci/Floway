@@ -162,7 +162,9 @@ export const blueprintUpstreamRecord = (kind: UpstreamKind) =>
   serializeUpstreamBlueprint(testUpstreamRegistry, kind);
 
 const harness = createAppTestHarness({
-  app: createControlPlaneApp(testUpstreamRegistry, testPluginManager),
+  app: createControlPlaneApp(testUpstreamRegistry, testPluginManager, () => {
+    throw new Error('Trials need the data plane');
+  }),
   installDefaultMocks: false,
   onReset: () => {
     installTestUpstreamRegistrations();

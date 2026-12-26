@@ -48,6 +48,23 @@ const apiKey = (id: string, userId: number): ApiKey => ({
 const query = (repo: Repo) => repo.usage.query({ keyIds: ['key-1'], start: '2026-07-12T00', end: '2026-07-12T01' });
 
 for (const backend of backends) {
+  test(`${backend.name} usage repo counts the requests of each model since an hour`, async () => {
+    const repo = await backend.make();
+    await Promise.all([
+      repo.usage.record(record({ keyId: 'key-1', requests: 1 })),
+      repo.usage.record(record({ keyId: 'key-2', hour: '2026-07-13T00', requests: 2 })),
+      repo.usage.record(record({ upstream: 'up_other', requests: 4 })),
+      repo.usage.record(record({ hour: '2026-07-11T23', requests: 8 })),
+      repo.usage.record(record({ upstream: null, requests: 16 })),
+    ]);
+
+    const counts = await repo.usage.countRequestsByModel('2026-07-12T00');
+    expect(counts.sort((a, b) => a.requests - b.requests)).toEqual([
+      { upstream: 'up_chatgpt', model: 'gpt-5.6-sol', requests: 3 },
+      { upstream: 'up_other', model: 'gpt-5.6-sol', requests: 4 },
+    ]);
+  });
+
   test(`${backend.name} usage repo scopes a time window to a set of keys`, async () => {
     const repo = await backend.make();
     await Promise.all([

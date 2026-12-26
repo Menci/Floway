@@ -6,6 +6,7 @@ import {
   DataTrendingRegular,
   DismissCircleRegular,
   EditRegular,
+  HeartPulseRegular,
   ProhibitedRegular,
   WarningRegular,
 } from '@fluentui/react-icons';
@@ -15,6 +16,8 @@ import { useLocation, useNavigate } from 'react-router';
 
 import { abortOptions, api, callApi } from '../api/client';
 import type { ListedUpstreamRecord } from '../api/types';
+import { UpstreamTrialDialog } from '../components/upstream-trials/dialog';
+import type { TrialScope } from '../components/upstream-trials/targets';
 import { UpstreamMetricsRow, loadUpstreamMetricsPanel, type UpstreamMetricsData, type UpstreamMetricsQuery } from '../components/upstreams/metrics';
 import { MODEL_ERROR_TOOLTIP_LENGTH, modelErrorExcerpt } from '../components/upstreams/model-error';
 import { UpstreamSignals } from '../components/upstreams/signals';
@@ -46,13 +49,13 @@ import {
   ResourceListEmptyState,
   ResourceListPanel,
   RouteMenuItem,
-  TABLE_ACTIONS_WITH_LEADING_WIDTH,
   TableActions,
   TableActionsHeader,
   TableCentredCell,
   TableCentredHeader,
   TableColumns,
   TooltipIconButton,
+  tableActionsWidth,
   TruncationTooltip,
   useDialogInvocation,
   useOutcomeToasts,
@@ -62,6 +65,7 @@ import {
 } from '@floway-dev/web-ui';
 import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
 import {
+  Button,
   Menu,
   MenuList,
   MenuPopover,
@@ -251,6 +255,9 @@ export default function DashboardProvidersUpstreams({ loaderData }: Route.Compon
     return () => handle.settle();
   }, [mutationKind, t, toasts]);
 
+  const trialDialog = useDialogInvocation<TrialScope>();
+  const canTest = data.upstreams?.some(record => record.editLevel !== 'off') ?? false;
+
   const { cancel, poll, refresh: reload, refreshing } = useRefresh(useCallback(async (signal: AbortSignal) => {
     const requested = queryRef.current;
     const [next, readings] = await Promise.all([
@@ -418,44 +425,47 @@ export default function DashboardProvidersUpstreams({ loaderData }: Route.Compon
   return (
     <section aria-busy={surfaceBusy} className="dashboard-page">
       <PageHeader
-        actions={user.isAdmin ? <ResourceListActions
-          createLabel={t('upstreams.actions.create')}
-          createTrailingIcon={<ChevronDownRegular className="ml-1.5" />}
-          createTrigger={button => (
-            <Menu positioning={{ autoSize: true }}>
-              <MenuTrigger disableButtonEnhancement>{button}</MenuTrigger>
-              <MenuPopover>
-                <MenuList>
-                  {creatableProviders.map(registration => {
-                    const description = t(`upstreamVendors.${registration.kind}.kind.description`, '');
-                    return (
-                      <RouteMenuItem
-                        icon={{
-                          children: <UpstreamKindIcon kind={registration.kind} className="h-5 w-5" />,
-                          className: 'self-center',
-                        }}
-                        key={registration.kind}
-                        subText={description || undefined}
-                        to={`/dashboard/providers/upstreams/new/${registration.kind}`}
-                      >
-                        {localizedUpstreamKindLabel(registration.kind, t, registration)}
-                      </RouteMenuItem>
-                    );
-                  })}
-                </MenuList>
-              </MenuPopover>
-            </Menu>
-          )}
-          disabled={surfaceBusy}
-          onRefresh={() => void handleRefresh()}
-          refreshLabel={t('upstreams.actions.refresh')}
-          refreshing={refreshing}
-        /> : <ResourceListActions
-          disabled={surfaceBusy}
-          onRefresh={() => void handleRefresh()}
-          refreshLabel={t('upstreams.actions.refresh')}
-          refreshing={refreshing}
-        />}
+        actions={<>
+          {canTest && <Button className="flex-none whitespace-nowrap" icon={<HeartPulseRegular />} onClick={() => trialDialog.open({})}>{t('upstreams.trial.action')}</Button>}
+          {user.isAdmin ? <ResourceListActions
+            createLabel={t('upstreams.actions.create')}
+            createTrailingIcon={<ChevronDownRegular className="ml-1.5" />}
+            createTrigger={button => (
+              <Menu positioning={{ autoSize: true }}>
+                <MenuTrigger disableButtonEnhancement>{button}</MenuTrigger>
+                <MenuPopover>
+                  <MenuList>
+                    {creatableProviders.map(registration => {
+                      const description = t(`upstreamVendors.${registration.kind}.kind.description`, '');
+                      return (
+                        <RouteMenuItem
+                          icon={{
+                            children: <UpstreamKindIcon kind={registration.kind} className="h-5 w-5" />,
+                            className: 'self-center',
+                          }}
+                          key={registration.kind}
+                          subText={description || undefined}
+                          to={`/dashboard/providers/upstreams/new/${registration.kind}`}
+                        >
+                          {localizedUpstreamKindLabel(registration.kind, t, registration)}
+                        </RouteMenuItem>
+                      );
+                    })}
+                  </MenuList>
+                </MenuPopover>
+              </Menu>
+            )}
+            disabled={surfaceBusy}
+            onRefresh={() => void handleRefresh()}
+            refreshLabel={t('upstreams.actions.refresh')}
+            refreshing={refreshing}
+          /> : <ResourceListActions
+            disabled={surfaceBusy}
+            onRefresh={() => void handleRefresh()}
+            refreshLabel={t('upstreams.actions.refresh')}
+            refreshing={refreshing}
+          />}
+        </>}
         title={t('upstreams.title')}
       />
 
@@ -482,6 +492,7 @@ export default function DashboardProvidersUpstreams({ loaderData }: Route.Compon
           onMetrics={toggleMetrics}
           onMetricsQueryChange={changeMetricsQuery}
           onRangeEditingChange={setEditingRange}
+          onTest={record => trialDialog.open({ upstreamId: record.id })}
           mutation={mutation}
           onDelete={openDeleteDialog}
           onDrop={persistDroppedMove}
@@ -492,6 +503,13 @@ export default function DashboardProvidersUpstreams({ loaderData }: Route.Compon
           pendingEnabled={pendingEnabled}
         />
       </ResourceListPanel>
+
+      {trialDialog.invocation && <UpstreamTrialDialog
+        key={trialDialog.invocation.key}
+        onOpenChange={open => { if (!open) trialDialog.close(); }}
+        open={trialDialog.isOpen}
+        scope={trialDialog.invocation.value}
+      />}
 
       {deleteDialog.invocation && <ConfirmDialog
         open={deleteDialog.isOpen}
@@ -551,7 +569,7 @@ function UpstreamsTable({
   onToggle,
   pendingEnabled,
   reorderBusy,
-  currentUserId, metrics, expandedId, immediateCollapse, onDragStart, onMetrics, onMetricsQueryChange, onRangeEditingChange,
+  currentUserId, metrics, expandedId, immediateCollapse, onDragStart, onMetrics, onMetricsQueryChange, onRangeEditingChange, onTest,
 }: {
   administrator: boolean;
   busy: boolean;
@@ -572,6 +590,7 @@ function UpstreamsTable({
   onMetrics: (record: ListedUpstreamRecord) => void;
   onMetricsQueryChange: (query: UpstreamMetricsQuery) => void;
   onRangeEditingChange: (editing: boolean) => void;
+  onTest: (record: ListedUpstreamRecord) => void;
 }) {
   const { t } = useTranslation();
   const styles = useStyles();
@@ -586,7 +605,7 @@ function UpstreamsTable({
   return (
     <ScrollArea axes="horizontal" className="min-w-0">
       <Table aria-label={t('upstreams.table.title')} className={mergeClasses('min-w-[900px]', styles.narrowTable)}>
-        <TableColumns widths={['96px', '200px', null, '140px', '90px', TABLE_ACTIONS_WITH_LEADING_WIDTH]} />
+        <TableColumns widths={['96px', '200px', null, '140px', '90px', tableActionsWidth(5)]} />
         <TableHeader>
           <TableRow>
             <TableHeaderCell>{t('upstreams.table.priority')}</TableHeaderCell>
@@ -611,6 +630,7 @@ function UpstreamsTable({
           onDropError={onDropError}
           onMove={onMove}
           onRangeEditingChange={onRangeEditingChange}
+          onTest={onTest}
           onMetrics={onMetrics}
           onMetricsQueryChange={onMetricsQueryChange}
           onToggle={onToggle}
@@ -642,7 +662,7 @@ const upstreamSegments = (upstreams: readonly ListedUpstreamRecord[]): UpstreamS
 
 function UpstreamSegment({
   administrator, busy, currentUserId, expandedId, immediateCollapse, mutation, onDelete, onDragStart, onDrop, onDropError, onMove,
-  onRangeEditingChange, onMetrics, onMetricsQueryChange, onToggle, pendingEnabled, reorderBusy, segment, metrics,
+  onRangeEditingChange, onMetrics, onMetricsQueryChange, onTest, onToggle, pendingEnabled, reorderBusy, segment, metrics,
 }: {
   administrator: boolean;
   busy: boolean;
@@ -656,6 +676,7 @@ function UpstreamSegment({
   onDropError: (error: unknown, from: number, to: number) => void | Promise<void>;
   onMove: (from: number, to: number) => void;
   onRangeEditingChange: (editing: boolean) => void;
+  onTest: (record: ListedUpstreamRecord) => void;
   onMetrics: (record: ListedUpstreamRecord) => void;
   onMetricsQueryChange: (query: UpstreamMetricsQuery) => void;
   onToggle: (record: ListedUpstreamRecord, enabled: boolean) => void;
@@ -719,6 +740,7 @@ function UpstreamSegment({
           <TableActions leading={<TooltipIconButton aria-controls={canView ? `upstream-metrics-${encodeURIComponent(record.id)}` : undefined} aria-expanded={canView ? expandedId === record.id : undefined}
             disabled={reorderBusy || !canView} icon={<DataTrendingRegular />} label={t('upstreams.actions.metricsNamed', { name: record.name })} onClick={() => onMetrics(record)} />}>
             <TooltipIconButton disabled={busy} icon={<EditRegular />} label={t('upstreams.actions.editNamed', { name: record.name })} to={upstreamEditorPath(record)} />
+            {record.editLevel !== 'off' && <TooltipIconButton disabled={busy || record.pluginUnavailable === true} icon={<HeartPulseRegular />} label={t('upstreams.trial.actionNamed', { name: record.name })} onClick={() => onTest(record)} />}
             {administrator && <TooltipIconButton disabled={busy || record.pluginUnavailable === true || !creatableKinds.has(record.kind)} icon={<CopyRegular />} label={t('upstreams.actions.copyNamed', { name: record.name })} to={upstreamCopyPath(record)} />}
             {administrator && <TooltipIconButton danger disabled={busy && !deleting} disabledFocusable={deleting} icon={deleting ? <Spinner size="tiny" /> : <DeleteRegular />}
               label={t('upstreams.actions.deleteNamed', { name: record.name })} onClick={() => onDelete(record)} />}

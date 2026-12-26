@@ -17,7 +17,7 @@ import { controlPlaneModels } from './models/routes.ts';
 import { performanceOverview } from './performance/routes.ts';
 import { createPluginRoutes, createPluginSdkRoutes, PLUGINS_API_BASE_PATH } from './plugins/routes.ts';
 import { createProxy, deleteProxy, listAllBackoffs, listProxies, listProxyBackoffs, listProxyOptions, resetProxyBackoffs, testProxy, updateProxy } from './proxies/routes.ts';
-import { accessRecordBody, upstreamMetricsQuery, upstreamOptionsQuery, authLoginBody, changeOwnPasswordBody, clientSettingsOverridesBody, updateOwnPreferencesBody, createAliasBody, createGroupBody, createKeyBody, createProxyBody, createUserBody, exportQuery, importBody, modelsQuery, performanceQuery, proxyOptionsQuery, resetBackoffBody, reorderAccessRecordsBody, reorderUpstreamsBody, resolveAccessBody, rotateKeyBody, siteSettingsBody, testProxyBody, tokenUsageOverviewQuery, tokenUsageQuery, updateAliasBody, updateGroupBody, updateKeyBody, updateProxyBody, updateUpstreamBody, updateUserBody, webSearchConfigSchema, webSearchUsageQuery } from './schemas.ts';
+import { accessRecordBody, upstreamMetricsQuery, upstreamOptionsQuery, authLoginBody, changeOwnPasswordBody, clientSettingsOverridesBody, updateOwnPreferencesBody, createAliasBody, createGroupBody, createKeyBody, createProxyBody, createUserBody, exportQuery, importBody, modelsQuery, performanceQuery, proxyOptionsQuery, resetBackoffBody, reorderAccessRecordsBody, reorderUpstreamsBody, resolveAccessBody, rotateKeyBody, siteSettingsBody, testProxyBody, tokenUsageOverviewQuery, tokenUsageQuery, tryModelBody, updateAliasBody, updateGroupBody, updateKeyBody, updateProxyBody, updateUpstreamBody, updateUserBody, webSearchConfigSchema, webSearchUsageQuery } from './schemas.ts';
 import { getWebSearchConfigRoute, putWebSearchConfigRoute, testWebSearchConfigRoute } from './search-config/routes.ts';
 import { webSearchUsage } from './search-usage/routes.ts';
 import { saveUpstream } from './shared/save-upstreams.ts';
@@ -27,6 +27,7 @@ import { tokenUsage } from './token-usage/routes.ts';
 import { upstreamMetrics } from './upstream-metrics/routes.ts';
 import { createFetchSavedModels } from './upstreams/models.ts';
 import { createUpstreamRouteHandlers } from './upstreams/routes.ts';
+import { createTryUpstreamModel, listTrialModels, type TryModel } from './upstreams/trial.ts';
 import { changeOwnPassword, createUser, deleteUser, getUserDirectory, listUsers, updateOwnPreferences, updateUser } from './users/routes.ts';
 import type { PluginManager } from '@floway-dev/gateway-plugins';
 import { getRepo } from '@floway-dev/gateway-repo';
@@ -180,6 +181,7 @@ const createDynamicUpstreamActionRoutes = <Registrations extends readonly AnyUps
 export const createControlPlaneRoutes = <const Registrations extends readonly AnyUpstreamControlPlaneRegistration[]>(
   registry: UpstreamControlPlaneRegistry<Registrations>,
   pluginManager: PluginManager,
+  tryModel: TryModel,
 ) => {
   const dynamicCreateUpstreamBodyValidator = validator(
     'json',
@@ -209,6 +211,7 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
     deleteUpstream,
   } = createUpstreamRouteHandlers(registry, pluginManager);
   const fetchSavedModels = createFetchSavedModels(registry, pluginManager);
+  const tryUpstreamModel = createTryUpstreamModel(registry, pluginManager, tryModel);
   const { exportData, importData } = createDataTransferRoutes(registry, pluginManager);
   const typedUpstreamActionRoutes = createDynamicUpstreamActionRoutes(registry, pluginManager, {
     saveUpstream: change => saveUpstream(
@@ -255,6 +258,7 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
     .get('/api/models', zValidator('query', modelsQuery), controlPlaneModels)
     .get('/api/upstreams', listUpstreams)
     .get('/api/upstreams/blueprint', adminOnlyMiddleware, getUpstreamBlueprint)
+    .get('/api/upstreams/trial-models', listTrialModels)
     .post('/api/upstreams/reorder', zValidator('json', reorderUpstreamsBody), reorderUpstreams)
     // Mount dynamic per-kind upstream action dispatch ahead of `/:id` so
     // vendor actions win over parameterized routes while unmatched paths fall through.
@@ -262,6 +266,7 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
     .get('/api/upstreams/:id', getUpstream)
     .patch('/api/upstreams/:id', zValidator('json', updateUpstreamBody), updateUpstream)
     .post('/api/upstreams/:id/list-models', fetchSavedModels)
+    .post('/api/upstreams/:id/trial', zValidator('json', tryModelBody), tryUpstreamModel)
     .get('/api/proxy-options', zValidator('query', proxyOptionsQuery), listProxyOptions)
     // Minimal upstream picker exposed to non-admin users so they can scope a key
     // to specific upstreams. Returns id/name/provider/enabled only — no config,

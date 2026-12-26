@@ -4,6 +4,7 @@ import { logger } from 'hono/logger';
 
 import { AGENT_SETUP_ROUTE_PATH, agentSetupPublicRoutes } from './agent-setup.ts';
 import { controlPlaneOnError, createControlPlaneRoutes } from './routes.ts';
+import type { TryModel } from './upstreams/trial.ts';
 import type { PluginManager } from '@floway-dev/gateway-plugins';
 import type { AuthVars } from '@floway-dev/gateway-runtime';
 import type {
@@ -12,6 +13,7 @@ import type {
 } from '@floway-dev/upstream-control-plane';
 
 export { createUpstreamBlueprintBase } from './upstreams/serialize.ts';
+export type { TryModel } from './upstreams/trial.ts';
 
 // Builds the control-plane Hono instance as a single chained expression so its
 // inferred return type carries the full path/method map Hono RPC needs without
@@ -19,6 +21,7 @@ export { createUpstreamBlueprintBase } from './upstreams/serialize.ts';
 export const createControlPlaneApp = <const Registrations extends readonly AnyUpstreamControlPlaneRegistration[]>(
   registry: UpstreamControlPlaneRegistry<Registrations>,
   pluginManager: PluginManager,
+  tryModel: TryModel,
 ) =>
   new Hono<{ Variables: AuthVars }>()
     .onError(controlPlaneOnError)
@@ -30,4 +33,4 @@ export const createControlPlaneApp = <const Registrations extends readonly AnyUp
     .route(AGENT_SETUP_ROUTE_PATH, agentSetupPublicRoutes)
     .use('*', logger())
     .use('*', cors())
-    .route('/', createControlPlaneRoutes(registry, pluginManager));
+    .route('/', createControlPlaneRoutes(registry, pluginManager, tryModel));

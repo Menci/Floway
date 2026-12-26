@@ -398,6 +398,11 @@ const aliasBaseShape = {
   sort_order: z.number().int().exactOptional(),
 };
 
+export const tryModelBody = z.object({
+  model: z.string().min(1),
+  kind: z.enum(MODEL_KINDS),
+});
+
 const aliasBodyCore = z.object(aliasBaseShape);
 
 // superRefine cross-validates each target's `rules` against the alias-level

@@ -1,4 +1,5 @@
 import type { OutboundWebSocketDispatchTarget } from './lib/outbound-websocket.ts';
+import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
 import type { ResolvedClientSettings } from '@floway-dev/gateway-contracts';
 import {
   createOnDemandDialFactory,
@@ -84,6 +85,9 @@ export interface GatewayServices extends UpstreamServices {
   readonly externalResourceFetcher: ExternalResourceFetcher;
   readonly localWebSearch: LocalWebSearchService;
   readonly withUpstreamKind?: <T>(kind: string, fn: () => Promise<T>) => Promise<T>;
+  // Set when an operator tries a model out: the only candidate, enabled or not.
+  // The request is no client's, so it is not metered.
+  readonly trial?: GatewayModelCandidate;
   readonly subRequestServices: () => GatewayServices;
 }
 
@@ -122,6 +126,7 @@ export const createGatewayServices = (options: {
   readonly externalResourceFetcher?: ExternalResourceFetcher;
   readonly localWebSearch?: LocalWebSearchService;
   readonly withUpstreamKind?: <T>(kind: string, fn: () => Promise<T>) => Promise<T>;
+  readonly trial?: GatewayModelCandidate;
 }): GatewayServices => {
   const { auth, startedAt, runtimeLocation, bindings, dump } = options;
   const runtimeRepo = createUpstreamRuntimeRepo(bindings.repo);
@@ -156,6 +161,7 @@ export const createGatewayServices = (options: {
       externalResourceFetcher,
       localWebSearch,
       ...(options.withUpstreamKind !== undefined ? { withUpstreamKind: options.withUpstreamKind } : {}),
+      ...(options.trial !== undefined ? { trial: options.trial } : {}),
     });
 
   return {
@@ -164,11 +170,16 @@ export const createGatewayServices = (options: {
     runtimeLocation,
     http,
     repo: runtimeRepo,
-    responsesSession: createScopedResponsesSessionStore(
-      bindings.repo.upstreamResponsesState,
-      auth.apiKey.id,
-      () => responsesContentHasherFor(auth).incrementalHasher,
-    ),
+    // A trial has no conversation to continue, and its API key is not stored.
+    ...(options.trial === undefined
+      ? {
+          responsesSession: createScopedResponsesSessionStore(
+            bindings.repo.upstreamResponsesState,
+            auth.apiKey.id,
+            () => responsesContentHasherFor(auth).incrementalHasher,
+          ),
+        }
+      : { trial: options.trial }),
     ...(options.outboundWebSocket !== undefined
       ? {
           ws: options.outboundWebSocket.service,

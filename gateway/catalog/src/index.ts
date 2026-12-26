@@ -10,6 +10,11 @@ export {
   toPublicModel,
   type ModelListingRepo,
 } from './models-load.ts';
+export {
+  modelTrialKind,
+  type ModelTrial,
+  type ModelTrialKind,
+} from './trial.ts';
 export type {
   CatalogUpstreamMeta,
   InternalModel,
