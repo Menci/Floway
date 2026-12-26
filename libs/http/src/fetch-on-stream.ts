@@ -28,18 +28,21 @@ const writeBytes = async (writer: WritableStreamDefaultWriter<Uint8Array>, bytes
 const writeStreamBody = async (
   writer: WritableStreamDefaultWriter<Uint8Array>,
   body: ReplayableBody,
+  signal: AbortSignal | undefined,
 ): Promise<void> => {
   const reader = body.open().getReader();
   let written = 0;
   try {
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      if (!(value instanceof Uint8Array)) throw new TypeError('HTTP request body stream yielded a non-Uint8Array chunk');
-      written += value.byteLength;
-      if (written > body.contentLength) throw new RangeError('HTTP request body stream exceeded its declared content length');
-      await writeBytes(writer, value);
-    }
+    await runAbortable(signal, reason => reader.cancel(reason), async () => {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (!(value instanceof Uint8Array)) throw new TypeError('HTTP request body stream yielded a non-Uint8Array chunk');
+        written += value.byteLength;
+        if (written > body.contentLength) throw new RangeError('HTTP request body stream exceeded its declared content length');
+        await writeBytes(writer, value);
+      }
+    });
     if (written !== body.contentLength) throw new RangeError('HTTP request body stream ended before its declared content length');
   } catch (error) {
     try {
@@ -157,7 +160,7 @@ export const fetchOnStream = async (
       if (request.body instanceof Uint8Array) {
         await writeBytes(writer, request.body);
       } else if (request.body !== undefined) {
-        await writeStreamBody(writer, request.body);
+        await writeStreamBody(writer, request.body, signal);
       }
     });
   } finally {

@@ -109,6 +109,28 @@ describe('runProxiedRequest — post-dial teardown', () => {
     expect(cancelCalls).toBeGreaterThan(0);
     expect(lastCancelReason).toBeInstanceOf(Error);
   });
+
+  it('closes the socket to the proxy when the caller aborts while the upstream has not answered', async () => {
+    const close = vi.fn(async () => {});
+    const connect = async () => ({
+      readable: new ReadableStream<Uint8Array>({
+        start(controller) { controller.enqueue(new TextEncoder().encode('HTTP/1.1 200 OK\r\n\r\n')); },
+      }),
+      writable: new WritableStream<Uint8Array>(),
+      close,
+    });
+    const controller = new AbortController();
+    const reason = new Error('client gone');
+    setTimeout(() => controller.abort(reason), 5);
+    await expect(runProxiedRequest(
+      { kind: 'http', host: 'proxy.example.com', port: 8080, tls: false, name: 'proxy' },
+      { host: 'api.example.com', port: 80, tls: false },
+      { method: 'GET', path: '/', headers: [] },
+      { socketDial: { ...stubSocketDial, connect }, signal: controller.signal },
+    )).rejects.toBe(reason);
+
+    expect(close).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('runDirectConnectRequest', () => {

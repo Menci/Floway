@@ -440,19 +440,41 @@ describe('fetchOnStream — abort before the response head', () => {
     expect(cancel).toHaveBeenCalledWith(reason);
   });
 
-  it('tears the transport down while the upstream takes no bytes', async () => {
+  it('tears the transport down when the caller had left before', async () => {
+    const written = vi.fn();
+    const reason = new Error('client gone');
+    const { exchange, cancel } = start(new WritableStream({ write: written }), AbortSignal.abort(reason));
+
+    await expect(exchange).rejects.toBe(reason);
+    expect(cancel).toHaveBeenCalledWith(reason);
+    expect(written).not.toHaveBeenCalled();
+  });
+
+  it('does not wait for a write that never goes through', async () => {
     const controller = new AbortController();
-    let failWrite = (_error: Error): void => {};
-    const { exchange, cancel } = start(new WritableStream({
-      write: () => new Promise<void>((_, reject) => { failWrite = reject; }),
-    }), controller.signal);
-    // A torn-down socket fails the write that it was still holding.
-    cancel.mockImplementation(() => failWrite(new Error('socket closed')));
+    const { exchange, cancel } = start(new WritableStream({ write: () => new Promise<void>(() => {}) }), controller.signal);
     const reason = new Error('client gone');
     setTimeout(() => controller.abort(reason), 5);
 
     await expect(exchange).rejects.toBe(reason);
     expect(cancel).toHaveBeenCalledWith(reason);
+  });
+
+  it('gives up a request body that yields nothing more', async () => {
+    const controller = new AbortController();
+    const cancelBody = vi.fn<(reason: unknown) => void>();
+    const exchange = fetchOnStream(
+      { readable: new ReadableStream<Uint8Array>(), writable: new WritableStream<Uint8Array>() },
+      { method: 'POST', path: '/', headers: [], body: { contentLength: 4, open: () => new ReadableStream<Uint8Array>({ cancel: cancelBody }) } },
+      undefined,
+      undefined,
+      controller.signal,
+    );
+    const reason = new Error('client gone');
+    setTimeout(() => controller.abort(reason), 5);
+
+    await expect(exchange).rejects.toBe(reason);
+    expect(cancelBody).toHaveBeenCalledWith(reason);
   });
 
   it('leaves the body to its reader once the head is there', async () => {

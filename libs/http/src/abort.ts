@@ -7,24 +7,28 @@ export const signalAbortReason = (signal: AbortSignal): Error => {
   return new DOMException(String(reason ?? 'aborted'), 'AbortError');
 };
 
-// Runs one step on a transport that knows nothing of `signal`: an abort tears
-// the transport down, which ends the pending read or write, and the step
-// rejects with the abort rather than with what the teardown made of it.
+// Runs one step that knows nothing of `signal`. An abort calls `teardown` and
+// rejects at once: what the step waits for may never settle, and not every
+// runtime fails a pending write when its stream is torn down.
 export const runAbortable = async <T>(
   signal: AbortSignal | undefined,
   teardown: (reason: Error) => Promise<void>,
   step: () => Promise<T>,
 ): Promise<T> => {
   if (signal === undefined) return await step();
-  if (signal.aborted) throw signalAbortReason(signal);
-  const onAbort = (): void => { void teardown(signalAbortReason(signal)).catch(() => {}); };
+  const { promise: aborted, reject } = Promise.withResolvers<never>();
+  const onAbort = (): void => {
+    const reason = signalAbortReason(signal);
+    void teardown(reason).catch(() => {});
+    reject(reason);
+  };
+  if (signal.aborted) {
+    onAbort();
+    return await aborted;
+  }
   signal.addEventListener('abort', onAbort, { once: true });
   try {
-    const value = await step();
-    if (signal.aborted) throw signalAbortReason(signal);
-    return value;
-  } catch (error) {
-    throw signal.aborted ? signalAbortReason(signal) : error;
+    return await Promise.race([aborted, step()]);
   } finally {
     signal.removeEventListener('abort', onAbort);
   }
