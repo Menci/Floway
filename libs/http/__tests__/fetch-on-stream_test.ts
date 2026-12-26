@@ -416,3 +416,66 @@ describe('fetchOnStream — writer-lock release on rejected calls', () => {
     }).not.toThrow();
   });
 });
+
+describe('fetchOnStream — abort before the response head', () => {
+  const start = (writable: WritableStream<Uint8Array>, signal: AbortSignal) => {
+    const cancel = vi.fn<(reason: unknown) => void>();
+    const exchange = fetchOnStream(
+      { readable: new ReadableStream<Uint8Array>({ cancel }), writable },
+      { method: 'POST', path: '/', headers: [], body: new TextEncoder().encode('body') },
+      undefined,
+      undefined,
+      signal,
+    );
+    return { exchange, cancel };
+  };
+
+  it('tears the transport down while the upstream stays silent', async () => {
+    const controller = new AbortController();
+    const { exchange, cancel } = start(new WritableStream(), controller.signal);
+    const reason = new Error('client gone');
+    setTimeout(() => controller.abort(reason), 5);
+
+    await expect(exchange).rejects.toBe(reason);
+    expect(cancel).toHaveBeenCalledWith(reason);
+  });
+
+  it('tears the transport down when the caller had left before', async () => {
+    const written = vi.fn();
+    const reason = new Error('client gone');
+    const { exchange, cancel } = start(new WritableStream({ write: written }), AbortSignal.abort(reason));
+
+    await expect(exchange).rejects.toBe(reason);
+    expect(cancel).toHaveBeenCalledWith(reason);
+    expect(written).not.toHaveBeenCalled();
+  });
+
+  it('does not wait for a write that never goes through', async () => {
+    const controller = new AbortController();
+    const { exchange, cancel } = start(new WritableStream({ write: () => new Promise<void>(() => {}) }), controller.signal);
+    const reason = new Error('client gone');
+    setTimeout(() => controller.abort(reason), 5);
+
+    await expect(exchange).rejects.toBe(reason);
+    expect(cancel).toHaveBeenCalledWith(reason);
+  });
+
+  it('leaves the body to its reader once the head is there', async () => {
+    const controller = new AbortController();
+    const fake = makeFakeDuplex();
+    const exchange = fetchOnStream(
+      { readable: fake.readable, writable: fake.writable },
+      { method: 'GET', path: '/', headers: [] },
+      undefined,
+      undefined,
+      controller.signal,
+    );
+    fake.respond('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n');
+    const response = await exchange;
+    controller.abort();
+    fake.respond('ok');
+    fake.endResponse();
+
+    expect(await response.text()).toBe('ok');
+  });
+});

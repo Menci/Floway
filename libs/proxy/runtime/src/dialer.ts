@@ -8,7 +8,7 @@ import { dialShadowsocks } from './protocols/shadowsocks.ts';
 import { dialSocks5 } from './protocols/socks5.ts';
 import { dialTrojan } from './protocols/trojan.ts';
 import { dialVlessTcpTls, dialVlessWsTls } from './protocols/vless.ts';
-import type { DialedSocket, DialOptions, DialResult, DialTarget, HttpDialOptions, ProxyRequestTarget } from './types.ts';
+import type { DialedSocket, DialOptions, DialResult, DialTarget, HttpDialOptions, ProxyRequestTarget, SocketDial } from './types.ts';
 import {
   fetchOnStream,
   signalAbortReason,
@@ -131,8 +131,20 @@ export const runProxiedRequest = async (
   request: HttpRequest,
   options: HttpDialOptions,
 ): Promise<Response> => {
-  const dialed = await dial(config, target, options);
-  return await runRequestOnStream(dialed, target, request, options);
+  // The dialed streams wrap the socket, and cancelling them does not reach it
+  // through every protocol.
+  let socket: DialedSocket | undefined;
+  const socketDial: SocketDial = {
+    ...options.socketDial,
+    connect: async (...args) => socket = await options.socketDial.connect(...args),
+  };
+  const dialed = await dial(config, target, { ...options, socketDial });
+  try {
+    return await runRequestOnStream(dialed, target, request, options);
+  } catch (error) {
+    void socket?.close().catch(() => {});
+    throw error;
+  }
 };
 
 /**
@@ -151,7 +163,8 @@ export const runDirectConnectRequest = async (
     const response = await runRequestOnStream(socket, target, request, options);
     return closeSocketWithResponse(response, socket, options.signal);
   } catch (error) {
-    await socket.close().catch(() => {});
+    // Not awaited: closing may wait for a write that never goes through.
+    void socket.close().catch(() => {});
     throw error;
   }
 };
@@ -271,7 +284,7 @@ const runRequestOnStream = async (
     const headers = hasHost
       ? request.headers
       : [['Host', defaultHostHeaderValue(target)] as const, ...request.headers];
-    return await fetchOnStream(activeStream, { ...request, headers }, opened.prefix, options.contentDecoders);
+    return await fetchOnStream(activeStream, { ...request, headers }, opened.prefix, options.contentDecoders, options.signal);
   } catch (err) {
     // Any throw past `dial()` means the active stream will never be returned
     // to the caller. Cancel the topmost layer so teardown cascades to every
@@ -393,14 +406,14 @@ const closeSocketWithResponse = (response: Response, socket: DialedSocket, signa
 
   // Reading the body to its end and cancelling it are the ordinary teardown
   // paths, and both of them require someone to still be holding the body. An
-  // abort raised after the dial resolved has no other way to reach this
+  // abort raised after the head arrived has no other way to reach this
   // socket: the dial-stage listener is detached once `withDialDeadline`
   // returns, and the runtime's own `signal` support on connect() covers the
   // handshake only.
   if (signal !== undefined) {
     signal.addEventListener('abort', onAbort, { once: true });
     // addEventListener on an already-aborted signal never fires, so an abort
-    // that landed while the request was in flight would otherwise be lost.
+    // that landed as the head arrived would otherwise be lost.
     if (signal.aborted) void close();
   }
 
