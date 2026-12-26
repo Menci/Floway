@@ -6,8 +6,7 @@ index 51cff8d..e57e9d0 100644
              children: (props)=>{
                  _xAxisRectScale = props.xScale;
                  const ticks = _xAxisRectScale.ticks();
--                const width1 = _xAxisRectScale(ticks[ticks.length - 1]);
-+                const width1 = _xAxisRectScale.range()[1];
+                 const width1 = _xAxisRectScale(ticks[ticks.length - 1]);
                  const rectHeight = props.containerHeight - _margins.top;
                  return /*#__PURE__*/ React.createElement(React.Fragment, null, /*#__PURE__*/ React.createElement("g", null, /*#__PURE__*/ React.createElement("rect", {
                      id: _rectId,
@@ -57,52 +56,6 @@ index 7aefde9..315dc93 100644
                              id: circleId,
                              key: circleId,
                              r: calculateMarkerRadius({
-@@ -926,7 +930,7 @@ const PATH_MULTIPLY_SIZE = 2.5;
-         });
-     }
-     // Helper function to update highlight circle, vertical line, and callout for large datasets
--    const _updateLargeDatasetHighlightAndCallout = (linenumber, lineHeight, pointToHighlight, xAxisCalloutData, formattedDate, yScale)=>{
-+    const _updateLargeDatasetHighlightAndCallout = (linenumber, lineHeight, pointToHighlight, xAxisCalloutData, formattedDate, yScale, mouseEvent)=>{
-         // Check if this point is plottable. If not, close the popover and return.
-         const xPoint = _xAxisScale(pointToHighlight.x);
-         const yPoint = yScale(pointToHighlight.y);
-@@ -935,15 +939,24 @@ const PATH_MULTIPLY_SIZE = 2.5;
-         }
-         const found = findCalloutPoints(calloutPointsRef.current, pointToHighlight.x);
-         const pointToHighlightUpdated = nearestCircleToHighlight === null || nearestCircleToHighlight !== null && pointToHighlight !== null && (nearestCircleToHighlight.x !== pointToHighlight.x || nearestCircleToHighlight.y !== pointToHighlight.y);
-+        // A pointer carries the callout on the cursor, so it keeps moving inside
-+        // one point's span; the "point changed" guard below would otherwise
-+        // freeze it. A keyboard focus has no pointer to follow, so it takes the
-+        // anchored point and the guard applies to it unchanged.
-+        if (found && mouseEvent !== undefined) {
-+            updatePosition(mouseEvent.clientX, mouseEvent.clientY);
-+        }
-         // if no points need to be called out then don't show vertical line and callout card
-         if (found && pointToHighlightUpdated) {
-             _uniqueCallOutID = `#${_staticHighlightCircle}_${linenumber}`;
-             d3Select(`#${_staticHighlightCircle}_${linenumber}`).attr('cx', `${xPoint}`).attr('cy', `${yPoint}`).attr('visibility', 'visibility');
-             d3Select(`#${_verticalLine}`).attr('transform', ()=>`translate(${xPoint}, ${yPoint})`).attr('visibility', 'visibility').attr('y2', `${lineHeight - 5 - yPoint}`);
--            const targetElement = document.getElementById(`${_staticHighlightCircle}_${linenumber}`);
--            const rect = targetElement.getBoundingClientRect();
-             setNearestCircleToHighlight(pointToHighlight);
--            updatePosition(rect.x, rect.y);
-+            if (mouseEvent === undefined) {
-+                const targetElement = document.getElementById(`${_staticHighlightCircle}_${linenumber}`);
-+                const rect = targetElement.getBoundingClientRect();
-+                updatePosition(rect.x, rect.y);
-+            }
-             setStackCalloutProps(found);
-             setYValueHover(found.values);
-             setDataPointCalloutProps(found);
-@@ -1014,7 +1027,7 @@ const PATH_MULTIPLY_SIZE = 2.5;
-         const { xAxisCalloutData } = lineChartData[linenumber].data[index];
-         const formattedDate = xPointToHighlight instanceof Date ? formatDateToLocaleString(xPointToHighlight, props.culture, props.useUTC) : xPointToHighlight;
-         const pointToHighlight = lineChartData[linenumber].data[index];
--        _updateLargeDatasetHighlightAndCallout(linenumber, lineHeight, pointToHighlight, xAxisCalloutData, formattedDate, yScale);
-+        _updateLargeDatasetHighlightAndCallout(linenumber, lineHeight, pointToHighlight, xAxisCalloutData, formattedDate, yScale, mouseEvent);
-     };
-     function _handleFocus(event, lineId, x, xAxisCalloutData, circleId, targetElement, xAxisCalloutAccessibilityData) {
-         _uniqueCallOutID = circleId;
 diff --git a/lib/utilities/utilities.js b/lib/utilities/utilities.js
 index ec7cbb0..08159d9 100644
 --- a/lib/utilities/utilities.js
@@ -136,8 +89,7 @@ index 8d3f43c..499b4be 100644
              children: (props)=>{
                  _xAxisRectScale = props.xScale;
                  const ticks = _xAxisRectScale.ticks();
--                const width1 = _xAxisRectScale(ticks[ticks.length - 1]);
-+                const width1 = _xAxisRectScale.range()[1];
+                 const width1 = _xAxisRectScale(ticks[ticks.length - 1]);
                  const rectHeight = props.containerHeight - _margins.top;
                  return /*#__PURE__*/ _react.createElement(_react.Fragment, null, /*#__PURE__*/ _react.createElement("g", null, /*#__PURE__*/ _react.createElement("rect", {
                      id: _rectId,
@@ -187,52 +139,6 @@ index 91a7ec5..b07d69f 100644
                              id: circleId,
                              key: circleId,
                              r: (0, _index1.calculateMarkerRadius)({
-@@ -931,7 +935,7 @@ const LineChart = /*#__PURE__*/ _react.forwardRef(({ isCalloutForStack = true, .
-         });
-     }
-     // Helper function to update highlight circle, vertical line, and callout for large datasets
--    const _updateLargeDatasetHighlightAndCallout = (linenumber, lineHeight, pointToHighlight, xAxisCalloutData, formattedDate, yScale)=>{
-+    const _updateLargeDatasetHighlightAndCallout = (linenumber, lineHeight, pointToHighlight, xAxisCalloutData, formattedDate, yScale, mouseEvent)=>{
-         // Check if this point is plottable. If not, close the popover and return.
-         const xPoint = _xAxisScale(pointToHighlight.x);
-         const yPoint = yScale(pointToHighlight.y);
-@@ -940,15 +944,24 @@ const LineChart = /*#__PURE__*/ _react.forwardRef(({ isCalloutForStack = true, .
-         }
-         const found = (0, _index1.findCalloutPoints)(calloutPointsRef.current, pointToHighlight.x);
-         const pointToHighlightUpdated = nearestCircleToHighlight === null || nearestCircleToHighlight !== null && pointToHighlight !== null && (nearestCircleToHighlight.x !== pointToHighlight.x || nearestCircleToHighlight.y !== pointToHighlight.y);
-+        // A pointer carries the callout on the cursor, so it keeps moving inside
-+        // one point's span; the "point changed" guard below would otherwise
-+        // freeze it. A keyboard focus has no pointer to follow, so it takes the
-+        // anchored point and the guard applies to it unchanged.
-+        if (found && mouseEvent !== undefined) {
-+            updatePosition(mouseEvent.clientX, mouseEvent.clientY);
-+        }
-         // if no points need to be called out then don't show vertical line and callout card
-         if (found && pointToHighlightUpdated) {
-             _uniqueCallOutID = `#${_staticHighlightCircle}_${linenumber}`;
-             (0, _d3selection.select)(`#${_staticHighlightCircle}_${linenumber}`).attr('cx', `${xPoint}`).attr('cy', `${yPoint}`).attr('visibility', 'visibility');
-             (0, _d3selection.select)(`#${_verticalLine}`).attr('transform', ()=>`translate(${xPoint}, ${yPoint})`).attr('visibility', 'visibility').attr('y2', `${lineHeight - 5 - yPoint}`);
--            const targetElement = document.getElementById(`${_staticHighlightCircle}_${linenumber}`);
--            const rect = targetElement.getBoundingClientRect();
-             setNearestCircleToHighlight(pointToHighlight);
--            updatePosition(rect.x, rect.y);
-+            if (mouseEvent === undefined) {
-+                const targetElement = document.getElementById(`${_staticHighlightCircle}_${linenumber}`);
-+                const rect = targetElement.getBoundingClientRect();
-+                updatePosition(rect.x, rect.y);
-+            }
-             setStackCalloutProps(found);
-             setYValueHover(found.values);
-             setDataPointCalloutProps(found);
-@@ -1019,7 +1032,7 @@ const LineChart = /*#__PURE__*/ _react.forwardRef(({ isCalloutForStack = true, .
-         const { xAxisCalloutData } = lineChartData[linenumber].data[index];
-         const formattedDate = xPointToHighlight instanceof Date ? (0, _chartutilities.formatDateToLocaleString)(xPointToHighlight, props.culture, props.useUTC) : xPointToHighlight;
-         const pointToHighlight = lineChartData[linenumber].data[index];
--        _updateLargeDatasetHighlightAndCallout(linenumber, lineHeight, pointToHighlight, xAxisCalloutData, formattedDate, yScale);
-+        _updateLargeDatasetHighlightAndCallout(linenumber, lineHeight, pointToHighlight, xAxisCalloutData, formattedDate, yScale, mouseEvent);
-     };
-     function _handleFocus(event, lineId, x, xAxisCalloutData, circleId, targetElement, xAxisCalloutAccessibilityData) {
-         _uniqueCallOutID = circleId;
 diff --git a/lib-commonjs/utilities/utilities.cjs b/lib-commonjs/utilities/utilities.cjs
 index b35f862..2c94996 100644
 --- a/lib-commonjs/utilities/utilities.cjs

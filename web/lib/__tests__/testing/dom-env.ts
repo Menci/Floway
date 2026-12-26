@@ -22,6 +22,10 @@ export const installDomTestEnvironment = (): void => {
     value: { ready: Promise.resolve() },
   });
 
+  // happy-dom has no top layer. Every engine the dashboard runs in does, so a
+  // popover is shown unguarded, and here it stays where it is in the document.
+  HTMLElement.prototype.showPopover = () => {};
+
   // Node's own `localStorage` global shadows the one the DOM environment
   // installs, and it is inert unless the runtime was started with a store to back
   // it, so `getItem` is simply absent. Anything that reads the stored session

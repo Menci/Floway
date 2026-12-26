@@ -115,13 +115,17 @@ export const useLinkedChartHover = () => {
   return { assumedHover, pointerStore: store, report };
 };
 
+/** `resolve` has to answer the same point with the same value. */
 export function LinkedChartAssumedHover<T>({ children, hover, resolve }: {
   children: (point: T) => ReactNode;
   hover: AssumedChartHover;
   resolve: (pointer: ChartHoverPointer) => T | null;
 }) {
-  const pointer = useSyncExternalStore(hover.subscribe, hover.getPointer, hover.getPointer);
-  if (pointer === null) return null;
-  const point = resolve(pointer);
+  // The point rather than the pointer, so that a move within one renders nothing.
+  const getPoint = () => {
+    const pointer = hover.getPointer();
+    return pointer === null ? null : resolve(pointer);
+  };
+  const point = useSyncExternalStore(hover.subscribe, getPoint, getPoint);
   return point === null ? null : children(point);
 }
