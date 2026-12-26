@@ -33,6 +33,7 @@ import {
   createRandomOpenAIResponsesItemId,
   isOpenAIResponsesAssistantInputItem,
   isOpenAIResponsesTerminalEvent,
+  WEB_SEARCH_HOSTED_TYPE_NAMES,
   type CanonicalOpenAIResponsesInputItem,
   type CanonicalOpenAIResponsesPayload,
   type OpenAIResponsesErrorBodyEx,
@@ -270,6 +271,39 @@ const hostedToolChoiceToRestore = (
   return selectsHostedTool ? choice : undefined;
 };
 
+// Native declarations and their output items share the hosted call budget.
+// Client-side tool search and local shell commands run outside the provider.
+// https://developers.openai.com/api/reference/python/resources/responses/methods/create
+const isProviderTool = (item: { type?: unknown; execution?: unknown; environment?: unknown }): boolean => {
+  switch (item.type) {
+  case 'file_search':
+  case 'file_search_call':
+  case 'web_search_call':
+  case 'image_generation':
+  case 'image_generation_call':
+  case 'code_interpreter':
+  case 'code_interpreter_call':
+  case 'mcp':
+  case 'mcp_call':
+    return true;
+  case 'tool_search':
+  case 'tool_search_call':
+    return item.execution !== 'client';
+  case 'shell':
+  case 'shell_call':
+    return isJsonObject(item.environment) && item.environment.type !== 'local';
+  default:
+    return WEB_SEARCH_HOSTED_TYPE_NAMES.some(type => type === item.type);
+  }
+};
+
+const reserveHostedCall = (state: HostedToolLoopState): boolean => {
+  if (state.remainingToolCalls === undefined) return true;
+  if (state.remainingToolCalls <= 0) return false;
+  state.remainingToolCalls -= 1;
+  return true;
+};
+
 // Check the rewritten name since client declarations can displace a helper.
 // https://developers.openai.com/api/docs/guides/function-calling
 const allowsHostedCall = (choice: OpenAIResponsesToolChoice | null | undefined, name: string): boolean => {
@@ -287,7 +321,9 @@ const afterHostedBudget = (
   dispatchers: ReadonlyMap<string, HostedToolDispatcher>,
 ): CanonicalOpenAIResponsesPayload<TextValue> => {
   const keep = (tool: { type?: unknown; name?: unknown; namespace?: unknown }): boolean =>
-    tool.type !== 'function' || tool.namespace !== undefined || typeof tool.name !== 'string' || !dispatchers.has(tool.name);
+    tool.type === 'function'
+      ? tool.namespace !== undefined || typeof tool.name !== 'string' || !dispatchers.has(tool.name)
+      : !isProviderTool(tool);
   const { max_tool_calls: _max, tool_choice: choice, ...rest } = payload;
   const tools = payload.tools?.filter(keep);
   const input = payload.input.map(item => {
@@ -871,6 +907,7 @@ const consumeTurnStreaming = async function* (args: {
     if (event.type === 'response.output_item.added') {
       const upstreamIndex = event.output_index;
       const addedItem = event.item;
+      if (isProviderTool(addedItem)) reserveHostedCall(loopState);
       if (addedItem.type === 'function_call' && dispatchers.has(addedItem.name)) {
         interceptedByUpstreamIndex.set(upstreamIndex, {
           addedItem,
@@ -936,11 +973,7 @@ const consumeTurnStreaming = async function* (args: {
         }
         // Several calls may arrive in one batch. Reserve before dispatch so a
         // rejected call neither starts work nor consumes a stream output index.
-        if (!allowsHostedCall(args.toolChoice, event.item.name)) continue;
-        if (loopState.remainingToolCalls !== undefined) {
-          if (loopState.remainingToolCalls <= 0) continue;
-          loopState.remainingToolCalls -= 1;
-        }
+        if (!allowsHostedCall(args.toolChoice, event.item.name) || !reserveHostedCall(loopState)) continue;
         const call: InterceptedFunctionCall = {
           functionCall: event.item,
           parsedArguments: parseServerToolArguments(event.item.arguments),

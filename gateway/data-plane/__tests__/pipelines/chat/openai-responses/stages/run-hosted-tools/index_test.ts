@@ -165,12 +165,21 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
   });
 
   it.each([
-    { choice: 'auto', accepted: true },
-    { choice: 'none', accepted: false },
-    { choice: { type: 'function', name: 'calendar' }, accepted: false },
-    { choice: { type: 'allowed_tools', mode: 'auto', tools: [{ type: 'function', name: 'calendar' }] }, accepted: false },
-    { choice: { type: 'allowed_tools', mode: 'required', tools: [{ type: 'web_search' }, { type: 'function', name: 'calendar' }] }, accepted: true },
-  ])('checks $choice and the shared budget before dispatch without disabling client tools', async ({ choice, accepted }) => {
+    { scenario: 'auto', choice: 'auto', accepted: true },
+    { scenario: 'a native call already used the budget', choice: 'auto', nativeSearch: true, accepted: false },
+    { scenario: 'no tools', choice: 'none', accepted: false },
+    { scenario: 'forced client function', choice: { type: 'function', name: 'calendar' }, accepted: false },
+    {
+      scenario: 'client-only subset',
+      choice: { type: 'allowed_tools', mode: 'auto', tools: [{ type: 'function', name: 'calendar' }] },
+      accepted: false,
+    },
+    {
+      scenario: 'mixed required subset',
+      choice: { type: 'allowed_tools', mode: 'required', tools: [{ type: 'web_search' }, { type: 'function', name: 'calendar' }] },
+      accepted: true,
+    },
+  ])('enforces the shared hosted budget and tool choice for $scenario', async ({ choice, accepted, nativeSearch }) => {
     const env = createTestPipelineEnv();
     await env.repo.webSearchConfig.save(makeWebSearchConfig());
     const model = 'gpt-search';
@@ -186,6 +195,9 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
           name: q === 'calendar' ? 'calendar' : 'web_search',
           arguments: q === 'calendar' ? '{}' : JSON.stringify({ search_query: [{ q }] }),
         }));
+        if (nativeSearch && rounds.length === 1) {
+          output.unshift({ type: 'file_search_call', id: 'fs_1', status: 'completed', queries: ['local docs'] });
+        }
         const events = openaiResponsesResultToEvents({
           object: 'response', id: `resp_${rounds.length}`, status: 'completed', model, output,
           error: null, incomplete_details: null, usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 },
@@ -196,13 +208,14 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
         body: {
           model, input: 'Search', max_tool_calls: 1, tool_choice: choice,
-          tools: [{ type: 'web_search' }, calendar],
+          tools: [{ type: 'web_search' }, { type: 'file_search', vector_store_ids: ['vs_test'] }, calendar],
         },
       })));
     expect(response.status, bodyText).toBe(200);
     expect(queries).toEqual(accepted ? ['first'] : []);
     const { output } = JSON.parse(bodyText) as { output: OpenAIResponsesOutputItemEx[] };
     expect(output.filter(item => item.type === 'web_search_call')).toHaveLength(accepted ? 1 : 0);
+    if (nativeSearch) expect(output).toContainEqual(expect.objectContaining({ type: 'file_search_call' }));
     expect(rounds).toHaveLength(accepted ? 2 : 1);
     expect(await env.repo.webSearchUsage.listAll()).toMatchObject(accepted ? [{ requests: 1 }] : []);
     if (accepted) {
