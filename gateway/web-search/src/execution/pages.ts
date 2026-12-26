@@ -8,7 +8,7 @@ type Failure = PageBatch['failures'][number];
 
 export type PageOutcome =
   | { readonly status: 'ok'; readonly page: SearchPage }
-  | { readonly status: 'failed'; readonly scope: 'operation' | 'batch'; readonly error: SearchError }
+  | { readonly status: 'failed'; readonly scope: 'operation' | 'batch' | 'configuration'; readonly error: SearchError }
   | { readonly status: 'skipped'; readonly reason: 'blocked-url' };
 
 const comparablePageUrl = (value: string): string => {

@@ -24,6 +24,17 @@ interface SessionOptions {
 type ActiveBackend = Extract<ConfiguredWebSearchBackend, { type: 'enabled' }>;
 type Query = Extract<SearchOperation, { kind: 'search' | 'image-search' }>;
 
+const unavailable = (configured: Exclude<ConfiguredWebSearchBackend, ActiveBackend>) => ({
+  status: 'failed',
+  scope: 'configuration',
+  error: {
+    code: 'unavailable',
+    message: configured.type === 'disabled'
+      ? 'Web search backend is not configured on this gateway.'
+      : `Web search backend ${configured.backend} is missing its credential on this gateway.`,
+  },
+} as const);
+
 const backendError = (error: { errorCode: SearchError['code']; message?: string }): SearchError => ({
   code: error.errorCode,
   ...(error.message === undefined ? {} : { message: error.message }),
@@ -73,7 +84,7 @@ export const createSearchSession = (options: SessionOptions): SearchSession => {
 
   const loadPages = async (
     request: SearchRequestIR,
-    active: ActiveBackend,
+    getBackend: SessionOptions['getBackend'],
     signal: AbortSignal,
   ): Promise<Map<string, PageOutcome>> => {
     const pages = new Map<string, PageOutcome>();
@@ -94,8 +105,14 @@ export const createSearchSession = (options: SessionOptions): SearchSession => {
     }
     if (pending.size === 0) return pages;
 
-    const urls = [...pending];
+    const active = await getBackend();
     if (signal.aborted) throw signal.reason;
+    if (active.type !== 'enabled') {
+      const failure = unavailable(active);
+      for (const url of pending) pages.set(url, failure);
+      return pages;
+    }
+    const urls = [...pending];
     const result = await fetchPageAndRecordUsage({
       backend: active.impl,
       backendName: active.backend,
@@ -128,22 +145,19 @@ export const createSearchSession = (options: SessionOptions): SearchSession => {
       ids.add(op.id);
     }
 
-    const active = await options.getBackend();
-    if (signal.aborted) throw signal.reason;
-    if (active.type !== 'enabled') {
-      const error: SearchError = {
-        code: 'unavailable',
-        message: active.type === 'disabled'
-          ? 'Web search backend is not configured on this gateway.'
-          : `Web search backend ${active.backend} is missing its credential on this gateway.`,
-      };
-      return { outcomes: operations.map(op => ({ operationId: op.id, status: 'failed', scope: 'configuration', error })) };
-    }
-
-    const pages = await loadPages(request, active, signal);
+    // A blocked or cached page needs no backend. Resolve once on first
+    // dispatch so unrelated configuration errors cannot mask those outcomes.
+    let backend: Promise<ConfiguredWebSearchBackend> | undefined;
+    const getBackend = () => backend ??= options.getBackend();
+    const pages = await loadPages(request, getBackend, signal);
     if (signal.aborted) throw signal.reason;
     const outcomes = await Promise.all(operations.map(async (op): Promise<SearchOutcome> => {
-      if (op.kind === 'search' || op.kind === 'image-search') return await runQuery(op, request, active, options, signal);
+      if (op.kind === 'search' || op.kind === 'image-search') {
+        const active = await getBackend();
+        if (signal.aborted) throw signal.reason;
+        if (active.type !== 'enabled') return { operationId: op.id, ...unavailable(active) };
+        return await runQuery(op, request, active, options, signal);
+      }
       const fetched = pages.get(op.url);
       if (fetched === undefined) throw new Error(`Missing page outcome for operation ${op.id}`);
       if (fetched.status !== 'ok') return { operationId: op.id, ...fetched };

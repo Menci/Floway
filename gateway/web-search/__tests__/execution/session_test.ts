@@ -73,6 +73,32 @@ test('distinguishes unsatisfiable filters and blocked URLs from empty results wi
   expect(await repo.webSearchUsage.listAll()).toEqual([]);
 });
 
+test('blocked pages skip backend resolution, even in a mixed request with an unavailable search backend', async () => {
+  const getBackend = vi.fn(async () => ({ type: 'disabled' as const }));
+  const session = createSearchSession({ getBackend, repo: new InMemoryRepo(), apiKeyId: 'test' });
+  const signal = new AbortController().signal;
+  const open = { kind: 'open', id: 2, url: 'https://blocked.test/' } as const;
+  const filters = { blockedDomains: ['blocked.test'] };
+  const blocked = { operationId: 2, status: 'skipped', reason: 'blocked-url' };
+  expect((await session.execute({ operations: [open], filters }, signal)).outcomes).toEqual([blocked]);
+  expect(getBackend).not.toHaveBeenCalled();
+
+  const mixed = await session.execute({
+    operations: [
+      { kind: 'search', id: 1, query: 'Floway' },
+      open,
+      { kind: 'find', id: 3, url: 'https://example.com/', pattern: 'hello' },
+    ],
+    filters,
+  }, signal);
+  expect(mixed.outcomes).toMatchObject([
+    { operationId: 1, status: 'failed', scope: 'configuration' },
+    blocked,
+    { operationId: 3, status: 'failed', scope: 'configuration' },
+  ]);
+  expect(getBackend).toHaveBeenCalledTimes(1);
+});
+
 test('reports the actual UTF-8 search coverage and isolates cached pages by session and byte limit', async () => {
   const url = 'https://example.com/truncated';
   const text = `${'a'.repeat(10_239)}🍏 NEEDLE`;
@@ -90,6 +116,7 @@ test('reports the actual UTF-8 search coverage and isolates cached pages by sess
   const blocked = await session.execute({ operations: [open], filters: { blockedDomains: ['example.com'] } }, signal);
   expect(blocked.outcomes[0]).toMatchObject({ status: 'skipped', reason: 'blocked-url' });
   expect(fetch).toHaveBeenCalledTimes(1);
+  expect(getBackend).toHaveBeenCalledTimes(1);
   const expanded = await session.execute({ operations: [find], limits: { maxPageBytes: 65_536 } }, signal);
   expect(expanded.outcomes[0]).toMatchObject({
     value: { result: { truncated: false, searchedBytes: 10_250, matches: [{ matched: 'NEEDLE' }] } },
