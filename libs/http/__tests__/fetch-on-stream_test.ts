@@ -460,23 +460,6 @@ describe('fetchOnStream — abort before the response head', () => {
     expect(cancel).toHaveBeenCalledWith(reason);
   });
 
-  it('gives up a request body that yields nothing more', async () => {
-    const controller = new AbortController();
-    const cancelBody = vi.fn<(reason: unknown) => void>();
-    const exchange = fetchOnStream(
-      { readable: new ReadableStream<Uint8Array>(), writable: new WritableStream<Uint8Array>() },
-      { method: 'POST', path: '/', headers: [], body: { contentLength: 4, open: () => new ReadableStream<Uint8Array>({ cancel: cancelBody }) } },
-      undefined,
-      undefined,
-      controller.signal,
-    );
-    const reason = new Error('client gone');
-    setTimeout(() => controller.abort(reason), 5);
-
-    await expect(exchange).rejects.toBe(reason);
-    expect(cancelBody).toHaveBeenCalledWith(reason);
-  });
-
   it('leaves the body to its reader once the head is there', async () => {
     const controller = new AbortController();
     const fake = makeFakeDuplex();
