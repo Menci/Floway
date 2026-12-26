@@ -167,18 +167,32 @@ describe('runDirectConnectRequest', () => {
   });
 
   // addEventListener on an already-aborted signal never fires, so the abort
-  // that lands while the request is in flight has to be picked up synchronously.
-  it('closes its socket when the caller aborted while the request was in flight', async () => {
+  // that lands before the request is sent has to be picked up synchronously.
+  it('closes its socket when the caller aborted while it was being dialed', async () => {
     const controller = new AbortController();
-    // Abort once the socket exists but before the response is handed back, so
-    // the dial itself still succeeds and the abort lands in the window the
-    // listener install would otherwise miss.
     const direct = makeSocketDial('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok', () => controller.abort('client gone'));
-    await runDirectConnectRequest(
+    await expect(runDirectConnectRequest(
       { host: 'api.example.com', port: 80, tls: false },
       { method: 'GET', path: '/', headers: [] },
       { socketDial: direct.socketDial, signal: controller.signal },
-    );
+    )).rejects.toMatchObject({ name: 'AbortError', message: 'client gone' });
+
+    expect(direct.written()).toBe('');
+    expect(direct.closeCalls()).toBe(1);
+  });
+
+  it('closes its socket when the caller aborts while the upstream has not answered', async () => {
+    const controller = new AbortController();
+    const direct = makeSocketDial('');
+    const { connect } = direct.socketDial;
+    direct.socketDial.connect = async (...args) => ({ ...await connect(...args), readable: new ReadableStream<Uint8Array>() });
+    const reason = new Error('client gone');
+    setTimeout(() => controller.abort(reason), 5);
+    await expect(runDirectConnectRequest(
+      { host: 'api.example.com', port: 80, tls: false },
+      { method: 'GET', path: '/', headers: [] },
+      { socketDial: direct.socketDial, signal: controller.signal },
+    )).rejects.toBe(reason);
 
     expect(direct.closeCalls()).toBe(1);
   });
