@@ -4,14 +4,12 @@ import type {
 } from '../../../common/index.ts';
 import {
   assertLocalWebSearchSupport,
-  executeOperationToText,
-  isSearchResponseLength,
-  maxResultsForContextSize,
+  isLocalOperation,
   parseWebSearchOperations,
-  startBatchFetch,
   UnsupportedLocalWebSearchFeatureError,
-  type WebSearchFilters,
-} from '@floway-dev/gateway-web-search';
+} from '../../openai/commands.ts';
+import { renderAlphaSearchOutput } from '../../openai/render.ts';
+import { localSearchSettings, searchOptionsForCall } from '../../openai/settings.ts';
 import {
   defineTerminal,
   required,
@@ -19,30 +17,10 @@ import {
 } from '@floway-dev/pipeline';
 import type { OpenAIAlphaSearchPayload } from '@floway-dev/protocols/openai-alpha-search';
 import {
+  abortedError,
   operationOk,
   type ProtocolOperationResult,
 } from '@floway-dev/upstream';
-
-const filtersFromSettings = (settings: OpenAIAlphaSearchPayload['settings']): WebSearchFilters => {
-  const filters: WebSearchFilters = {
-    maxResults: maxResultsForContextSize(settings?.search_context_size),
-  };
-  if (settings?.filters?.allowed_domains) filters.allowedDomains = settings.filters.allowed_domains;
-  if (settings?.filters?.blocked_domains) filters.blockedDomains = settings.filters.blocked_domains;
-  const loc = settings?.user_location;
-  if (
-    loc
-    && (loc.city !== undefined || loc.region !== undefined || loc.country !== undefined || loc.timezone !== undefined)
-  ) {
-    filters.userLocation = {
-      ...(loc.city !== undefined ? { city: loc.city } : {}),
-      ...(loc.region !== undefined ? { region: loc.region } : {}),
-      ...(loc.country !== undefined ? { country: loc.country } : {}),
-      ...(loc.timezone !== undefined ? { timezone: loc.timezone } : {}),
-    };
-  }
-  return filters;
-};
 
 const jsonOkResponse = (body: Record<string, unknown>): GatewayCoreOutput<'alphaSearch'> => ({
   response: operationOk(
@@ -79,17 +57,16 @@ export const executeLocalAlphaSearchStage = defineTerminal({
       });
     }
 
-    const responseLength = body.commands?.response_length;
-    const session = scope.services.localWebSearch.createSession({
-      ...(isSearchResponseLength(responseLength) ? { responseLength } : {}),
-      filters: filtersFromSettings(body.settings),
-      apiKeyId: scope.services.auth.apiKey.id,
-      includeSearchActionSources: false,
-      signal: scope.signal,
-    });
-
-    const batch = await startBatchFetch(parsed, session);
-    const blocks = await Promise.all(parsed.ops.map(op => executeOperationToText(op, session, batch)));
-    return jsonOkResponse({ encrypted_output: null, output: blocks.join('\n\n') });
+    const session = scope.services.localWebSearch.createSession({ apiKeyId: scope.services.auth.apiKey.id });
+    try {
+      const result = await session.execute({
+        operations: parsed.ops.filter(isLocalOperation),
+        ...searchOptionsForCall(localSearchSettings(body.settings), body.commands?.response_length),
+      }, scope.signal);
+      return jsonOkResponse({ encrypted_output: null, output: renderAlphaSearchOutput(parsed.ops, result) });
+    } catch (error) {
+      if (scope.signal.aborted) return { response: abortedError(scope.signal) };
+      throw error;
+    }
   },
 });

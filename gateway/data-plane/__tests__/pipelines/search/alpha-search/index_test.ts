@@ -20,7 +20,7 @@ import type {
   WebSearchBackendRequest,
   WebSearchConfig,
 } from '@floway-dev/gateway-web-search';
-import type { resolveConfiguredWebSearchBackend } from '@floway-dev/gateway-web-search/testing';
+import { createSearchSession, type resolveConfiguredWebSearchBackend } from '@floway-dev/gateway-web-search/testing';
 import {
   createHostScope,
   type HttpHeaders,
@@ -51,9 +51,10 @@ vi.mock('@floway-dev/gateway-web-search', async importOriginal => {
       return {
         ...service,
         resolveBackend,
-        createSession: (sessionOpts: Parameters<typeof service.createSession>[0]) => ({
-          ...service.createSession(sessionOpts),
+        createSession: (sessionOpts: Parameters<typeof service.createSession>[0]) => createSearchSession({
+          ...sessionOpts,
           getBackend: resolveBackend,
+          repo: options.repo,
         }),
       };
     },

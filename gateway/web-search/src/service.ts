@@ -1,7 +1,7 @@
 import { resolveConfiguredWebSearchBackend } from './backend.ts';
 import { loadWebSearchConfig } from './config.ts';
+import { createSearchSession, type SearchSession } from './execution/session.ts';
 import { fetchPageAndRecordUsage } from './fetch-page.ts';
-import type { SearchResponseLength, WebSearchExecutionSession, WebSearchFilters } from './operations.ts';
 import { runWebImageSearchAndRecordUsage, runWebSearchAndRecordUsage } from './search.ts';
 import type {
   ConfiguredWebSearchBackend,
@@ -39,11 +39,8 @@ export interface LocalWebSearchService {
   }): Promise<WebSearchFetchPageResult>;
   createSession(opts: {
     readonly apiKeyId: string;
-    readonly filters: WebSearchFilters;
-    readonly includeSearchActionSources: boolean;
-    readonly responseLength?: SearchResponseLength;
-    readonly signal?: AbortSignal;
-  }): WebSearchExecutionSession;
+    readonly pageMatching?: 'one-to-one' | 'by-url';
+  }): SearchSession;
 }
 
 export interface CreateLocalWebSearchServiceOptions {
@@ -83,16 +80,7 @@ export const createLocalWebSearchService = ({
     search: opts => runWebSearchAndRecordUsage({ ...opts, repo }),
     searchImages: opts => runWebImageSearchAndRecordUsage({ ...opts, repo }),
     fetchPage: opts => fetchPageAndRecordUsage({ ...opts, repo }),
-    createSession: opts => ({
-      apiKeyId: opts.apiKeyId,
-      filters: opts.filters,
-      includeSearchActionSources: opts.includeSearchActionSources,
-      ...(opts.responseLength !== undefined ? { responseLength: opts.responseLength } : {}),
-      ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
-      pageCache: new Map(),
-      getBackend: resolveBackend,
-      repo,
-    }),
+    createSession: opts => createSearchSession({ ...opts, getBackend: resolveBackend, repo }),
   };
 
   return service;

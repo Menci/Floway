@@ -15,6 +15,7 @@ import { createOpenAIResponsesContentHasher, quantizeOpenAIResponsesRefreshedAt,
 import { createSqliteTestDb } from '@floway-dev/gateway-repo/testing';
 import { createLocalWebSearchService } from '@floway-dev/gateway-web-search';
 import type { WebSearchConfig } from '@floway-dev/gateway-web-search';
+import { createSearchSession } from '@floway-dev/gateway-web-search/testing';
 import { isReplayableBody, readReplayableBody } from '@floway-dev/http';
 import { encodeBase64, isLazyText, type LazyText, type TextValue } from '@floway-dev/json-shared';
 import { createHostScope, createStream, err, ok, type Result } from '@floway-dev/pipeline';
@@ -1002,8 +1003,9 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       dump: null,
       localWebSearch: {
         ...baseLocalWebSearch,
-        createSession: opts => ({
-          ...baseLocalWebSearch.createSession(opts),
+        createSession: opts => createSearchSession({
+          ...opts,
+          repo: env.repo,
           getBackend: async () => {
             throw new Error('local web search backend crashed');
           },

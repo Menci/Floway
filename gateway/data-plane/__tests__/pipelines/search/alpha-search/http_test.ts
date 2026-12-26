@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { app as gatewayApp, buildMockUpstreamRecord, setupAppTest, warmModelsForTest } from '../../../test-utils/app.ts';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import type { WebSearchConfig, WebSearchBackend, WebSearchBackendRequest, WebSearchBackendResult } from '@floway-dev/gateway-web-search';
-import type { resolveConfiguredWebSearchBackend, WebSearchFetchPageRequest, WebSearchFetchPageResult } from '@floway-dev/gateway-web-search/testing';
+import { createSearchSession, type resolveConfiguredWebSearchBackend, type WebSearchFetchPageRequest, type WebSearchFetchPageResult } from '@floway-dev/gateway-web-search/testing';
 import { withMockedFetch } from '@floway-dev/test-utils';
 
 // Real provider construction (`createTavilyWebSearchBackend` etc.) hits the
@@ -30,9 +30,10 @@ vi.mock('@floway-dev/gateway-web-search', async importOriginal => {
       return {
         ...service,
         resolveBackend,
-        createSession: (sessionOpts: Parameters<typeof service.createSession>[0]) => ({
-          ...service.createSession(sessionOpts),
+        createSession: (sessionOpts: Parameters<typeof service.createSession>[0]) => createSearchSession({
+          ...sessionOpts,
           getBackend: resolveBackend,
+          repo: options.repo,
         }),
       };
     },

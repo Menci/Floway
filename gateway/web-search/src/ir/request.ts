@@ -28,7 +28,8 @@ export interface SearchFilters {
   // Inclusive date-time boundaries take precedence over relative recency.
   readonly publishedAfter?: string;
   readonly publishedBefore?: string;
-  readonly access?: 'cached' | 'indexed' | 'live';
+  // Retain the caller's access mode, including future values beyond cached, indexed and live.
+  readonly access?: string;
 }
 
 export interface SearchLimits {
