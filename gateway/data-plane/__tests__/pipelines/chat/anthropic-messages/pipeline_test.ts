@@ -160,6 +160,31 @@ function* searchCallsInTurn(queries: readonly string[]): Generator<AnthropicMess
   yield* makeAnthropicEvents().slice(-2);
 }
 
+const searchEnv = async () => {
+  const env = createTestPipelineEnv();
+  const model = 'claude-sonnet-4';
+  await seedUpstream(env.repo, makeUpstreamRecord(), [
+    makeTestUpstreamModel({
+      id: model,
+      endpoints: { anthropicMessages: {} },
+      options: stubUpstreamOptions({ anthropicMessagesWebSearch: 'shim' }),
+    }),
+  ]);
+  return { env, model };
+};
+
+const withSearchCalls = async <T>(queries: readonly string[], run: () => Promise<T>) =>
+  await withUpstreamHandlers({
+    custom: {
+      anthropicMessages: async (_req, scope) => {
+        const stream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+          for (const event of searchCallsInTurn(queries)) yield ok(event);
+        })());
+        return { response: operationOk({ status: 200, headers: [] }, stream) };
+      },
+    },
+  }, run);
+
 const runHttpEntry = async (
   compiled: CompiledGatewayHttpRoute,
   services: GatewayServices,
@@ -546,15 +571,7 @@ describe('chat/anthropic-messages pipeline', () => {
   });
 
   it('preserves empty results, rate limits and the per-turn search budget independently', async () => {
-    const env = createTestPipelineEnv();
-    const model = 'claude-sonnet-4';
-    await seedUpstream(env.repo, makeUpstreamRecord(), [
-      makeTestUpstreamModel({
-        id: model,
-        endpoints: { anthropicMessages: {} },
-        options: stubUpstreamOptions({ anthropicMessagesWebSearch: 'shim' }),
-      }),
-    ]);
+    const { env, model } = await searchEnv();
     const queries: string[] = [];
     const services = {
       ...env.services,
@@ -565,16 +582,7 @@ describe('chat/anthropic-messages pipeline', () => {
         },
       }),
     };
-    const response = await withUpstreamHandlers({
-      custom: {
-        anthropicMessages: async (_req, scope) => {
-          const stream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
-            for (const event of searchCallsInTurn(['empty', 'rate limited', 'over budget'])) yield ok(event);
-          })());
-          return { response: operationOk({ status: 200, headers: [] }, stream) };
-        },
-      },
-    }, async () => await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, services, {
+    const response = await withSearchCalls(['empty', 'rate limited', 'over budget'], async () => await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, services, {
       body: jsonBody({
         model, max_tokens: 64, tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 2 }],
         messages: [{ role: 'user', content: 'search' }],
@@ -598,16 +606,46 @@ describe('chat/anthropic-messages pipeline', () => {
     expect(await env.repo.webSearchUsage.listAll()).toMatchObject([{ requests: 2 }]);
   });
 
+  it('counts only the current user turn, including paused searches and tool-result continuations', async () => {
+    const { env, model } = await searchEnv();
+    const search = vi.fn(async () => ({ type: 'ok' as const, results: [] }));
+    const services = { ...env.services, localWebSearch: createLocalWebSearchStub(env.repo, { search }) };
+    const ask = { role: 'user', content: 'Search' };
+    const call = { type: 'server_tool_use', id: 'srvtoolu_old', name: 'web_search', input: { query: 'old' } };
+    const result = { type: 'web_search_tool_result', tool_use_id: call.id, content: [] };
+    const previous = { role: 'assistant', content: [call, result] };
+    const resume = async (messages: unknown[], tool_choice?: unknown) => {
+      const response = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, services, {
+        body: jsonBody({
+          model, max_tokens: 64, messages, tool_choice,
+          tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 1 }, { name: 'calendar', input_schema: { type: 'object' } }],
+        }),
+      });
+      expect(response.status, response.bodyText).toBe(200);
+      return response.bodyText;
+    };
+    await withSearchCalls(['next'], async () => {
+      expect(await resume([ask, previous])).toContain('max_uses_exceeded');
+      const failed = { ...result, content: { type: 'web_search_tool_result_error', error_code: 'too_many_requests' } };
+      expect(await resume([ask, { role: 'assistant', content: [call, failed] }])).toContain('max_uses_exceeded');
+      expect(await resume([
+        ask,
+        { role: 'assistant', content: [call, result, { type: 'tool_use', id: 'toolu_c', name: 'calendar', input: {} }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_c', content: 'today' }] },
+      ])).toContain('max_uses_exceeded');
+      for (const choice of [{ type: 'none' }, { type: 'tool', name: 'calendar' }]) {
+        expect(await resume([ask], choice)).not.toContain('web_search');
+      }
+      expect(search).not.toHaveBeenCalled();
+      const fresh = await resume([ask, { role: 'assistant', content: [call, result, { type: 'text', text: 'Done' }] }, ask]);
+      expect(fresh).not.toContain('max_uses_exceeded');
+      expect(search).toHaveBeenCalledTimes(1);
+      expect(await env.repo.webSearchUsage.listAll()).toMatchObject([{ requests: 1 }]);
+    });
+  });
+
   it('cancels in-flight Messages search without publishing an unavailable result or dispatching the next search', async () => {
-    const env = createTestPipelineEnv();
-    const model = 'claude-sonnet-4';
-    await seedUpstream(env.repo, makeUpstreamRecord(), [
-      makeTestUpstreamModel({
-        id: model,
-        endpoints: { anthropicMessages: {} },
-        options: stubUpstreamOptions({ anthropicMessagesWebSearch: 'shim' }),
-      }),
-    ]);
+    const { env, model } = await searchEnv();
     const controller = new AbortController();
     const started = Promise.withResolvers<AbortSignal | undefined>();
     const queries: string[] = [];
@@ -624,16 +662,7 @@ describe('chat/anthropic-messages pipeline', () => {
         },
       }),
     };
-    await withUpstreamHandlers({
-      custom: {
-        anthropicMessages: async (_req, scope) => {
-          const stream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
-            for (const event of searchCallsInTurn(['slow', 'later'])) yield ok(event);
-          })());
-          return { response: operationOk({ status: 200, headers: [] }, stream) };
-        },
-      },
-    }, async () => {
+    await withSearchCalls(['slow', 'later'], async () => {
       const pending = runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, services, {
         body: jsonBody({
           model, stream: true, max_tokens: 64, tools: [{ type: 'web_search_20250305', name: 'web_search' }],
