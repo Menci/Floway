@@ -80,6 +80,12 @@ const BACKEND_OPTIONS: BackendOption[] = [
     getApiKey: c => c.jina.apiKey,
     setApiKey: (c, k) => ({ ...c, jina: { apiKey: k } }),
   },
+  {
+    value: 'keenable',
+    url: 'https://keenable.ai/',
+    getApiKey: c => c.keenable.apiKey,
+    setApiKey: (c, k) => ({ ...c, keenable: { apiKey: k } }),
+  },
 ];
 
 export default function DashboardProvidersSearch({ loaderData }: Route.ComponentProps) {

@@ -1,4 +1,5 @@
 import { createJinaWebSearchBackend } from './backends/jina.ts';
+import { createKeenableWebSearchBackend } from './backends/keenable.ts';
 import { createMicrosoftWebIqWebSearchBackend } from './backends/microsoft-web-iq.ts';
 import { createTavilyWebSearchBackend } from './backends/tavily.ts';
 import { FIXED_WEB_SEARCH_CONFIG_TEST_QUERY } from './config.ts';
@@ -18,6 +19,7 @@ const BACKEND_FACTORIES: { [N in WebSearchBackendName]: (config: WebSearchConfig
   tavily: config => ({ apiKey: config.tavily.apiKey, build: createTavilyWebSearchBackend }),
   'microsoft-web-iq': config => ({ apiKey: config.microsoftWebIq.apiKey, build: createMicrosoftWebIqWebSearchBackend }),
   jina: config => ({ apiKey: config.jina.apiKey, build: createJinaWebSearchBackend }),
+  keenable: config => ({ apiKey: config.keenable.apiKey, build: createKeenableWebSearchBackend }),
 };
 
 export const resolveConfiguredWebSearchBackend = (config: WebSearchConfig): ConfiguredWebSearchBackend => {

@@ -314,10 +314,11 @@ export const upstreamOptionsQuery = z.object({ view: z.enum(['key', 'view', 'all
 // --- search config ---
 
 export const webSearchConfigSchema = z.object({
-  backend: z.enum(['disabled', 'tavily', 'microsoft-web-iq', 'jina']),
+  backend: z.enum(['disabled', 'tavily', 'microsoft-web-iq', 'jina', 'keenable']),
   tavily: z.object({ apiKey: z.string() }),
   microsoftWebIq: z.object({ apiKey: z.string() }),
   jina: z.object({ apiKey: z.string() }),
+  keenable: z.object({ apiKey: z.string() }),
   passthroughOpenAiSearch: z.object({
     enabled: z.boolean(),
     upstreamId: z.string(),

@@ -952,6 +952,7 @@ const en = {
         tavily: 'Tavily',
         microsoftWebIq: 'Microsoft Web IQ',
         jina: 'Jina',
+        keenable: 'Keenable',
       },
       passthrough: {
         title: 'Passthrough OpenAI search',

@@ -15,6 +15,7 @@ test('loadWebSearchConfig strict-parses a stored row and trims valid api keys', 
     tavily: { apiKey: '  tvly-trim  ' },
     microsoftWebIq: { apiKey: '  ms-trim  ' },
     jina: { apiKey: '  jina-trim  ' },
+    keenable: { apiKey: '  kn-trim  ' },
     passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
   });
 
@@ -23,6 +24,7 @@ test('loadWebSearchConfig strict-parses a stored row and trims valid api keys', 
     tavily: { apiKey: 'tvly-trim' },
     microsoftWebIq: { apiKey: 'ms-trim' },
     jina: { apiKey: 'jina-trim' },
+    keenable: { apiKey: 'kn-trim' },
     passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
   });
 });
@@ -50,6 +52,23 @@ test('current SQL schema round-trips Microsoft Web IQ configuration', async () =
     tavily: { apiKey: '' },
     microsoftWebIq: { apiKey: 'web-iq-test' },
     jina: { apiKey: '' },
+    keenable: { apiKey: '' },
+    passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
+  };
+  await repo.webSearchConfig.save(config);
+  assertEquals(await loadWebSearchConfig(), config);
+});
+
+test('current SQL schema round-trips Keenable configuration', async () => {
+  const repo = new SqlRepo(await createSqliteTestDb());
+  initRepo(repo);
+
+  const config: WebSearchConfig = {
+    backend: 'keenable',
+    tavily: { apiKey: '' },
+    microsoftWebIq: { apiKey: '' },
+    jina: { apiKey: '' },
+    keenable: { apiKey: 'kn-test-key' },
     passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
   };
   await repo.webSearchConfig.save(config);

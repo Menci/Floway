@@ -9,6 +9,7 @@ export const DEFAULT_WEB_SEARCH_CONFIG: WebSearchConfig = {
   tavily: { apiKey: '' },
   microsoftWebIq: { apiKey: '' },
   jina: { apiKey: '' },
+  keenable: { apiKey: '' },
   passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
 };
 
@@ -46,6 +47,12 @@ export const parseWebSearchConfigStrict = (input: unknown): WebSearchConfig => {
   if (typeof input.jina.apiKey !== 'string') {
     throw new Error('search config jina.apiKey must be a string');
   }
+  if (!isJsonObject(input.keenable)) {
+    throw new Error('search config keenable must be an object');
+  }
+  if (typeof input.keenable.apiKey !== 'string') {
+    throw new Error('search config keenable.apiKey must be a string');
+  }
   if (!isJsonObject(input.passthroughOpenAiSearch)) {
     throw new Error('search config passthroughOpenAiSearch must be an object');
   }
@@ -63,6 +70,7 @@ export const parseWebSearchConfigStrict = (input: unknown): WebSearchConfig => {
     tavily: { apiKey: input.tavily.apiKey.trim() },
     microsoftWebIq: { apiKey: input.microsoftWebIq.apiKey.trim() },
     jina: { apiKey: input.jina.apiKey.trim() },
+    keenable: { apiKey: input.keenable.apiKey.trim() },
     passthroughOpenAiSearch: { enabled: passthrough.enabled, upstreamId, model },
   };
 };
