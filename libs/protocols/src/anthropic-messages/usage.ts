@@ -2,39 +2,24 @@ import type { OpenWire } from '../common/open-wire.ts';
 import type * as Beta from './sdk-beta.ts';
 import type * as Native from './sdk-stable.ts';
 import {
-  isJsonObject,
+  cloneJsonValue,
   readFiniteJsonNumber,
-  requireNonNegativeJsonInteger,
+  requireNonNegativeSafeJsonInteger,
   type MaybeRaw,
 } from '@floway-dev/json-shared';
 
 export type AnthropicMessagesUsageIteration = OpenWire<Beta.BetaIterationsUsage[number]>;
 
-const cloneJsonPreservingRaw = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(cloneJsonPreservingRaw);
-  if (!isJsonObject(value)) return value;
-  const out: Record<string, unknown> = {};
-  for (const key of Object.keys(value)) {
-    out[key] = cloneJsonPreservingRaw(value[key]);
-  }
-  return out;
-};
-
 export const cloneAnthropicMessagesUsageIterations = (iterations: AnthropicMessagesUsageIteration[] | null): AnthropicMessagesUsageIteration[] | null =>
-  iterations === null ? null : cloneJsonPreservingRaw(iterations) as AnthropicMessagesUsageIteration[];
+  iterations === null ? null : cloneJsonValue(iterations);
 
-export interface AnthropicMessagesCacheCreationTtlTokens {
-  ephemeral_5m_input_tokens?: MaybeRaw<number>;
-  ephemeral_1h_input_tokens?: MaybeRaw<number>;
-}
-
-export interface AnthropicMessagesCacheCreationTtlSnapshot {
-  ephemeral_5m_input_tokens?: number;
-  ephemeral_1h_input_tokens?: number;
+interface AnthropicMessagesCacheCreationTtl<TNumber = MaybeRaw<number>> {
+  ephemeral_5m_input_tokens?: TNumber;
+  ephemeral_1h_input_tokens?: TNumber;
 }
 
 // Both SDK variants share required nullable fields; beta-only fields remain
-// optional in the unified wire view. Open-string values pass through unchanged.
+// optional in the unified wire view.
 // https://github.com/anthropics/anthropic-sdk-typescript/blob/d49bdab458000bcdffe77bd84b03293f31824fb3/src/resources/messages/messages.ts#L3905-L3955
 export type AnthropicMessagesUsage = OpenWire<Native.Usage> & Partial<Pick<OpenWire<Beta.BetaUsage>, 'iterations' | 'fallback_credit' | 'speed'>>;
 
@@ -45,7 +30,7 @@ export type AnthropicMessagesUsageDelta = Omit<Pick<AnthropicMessagesUsage, 'inp
 export interface AnthropicMessagesUsageDeltaEx extends AnthropicMessagesUsageDelta {
   // new-api sends the complete usage snapshot in its final delta, including TTL buckets.
   // https://github.com/QuantumNous/new-api/blob/6370b29424168039e94d40d610191e7d2e65dbf4/relaykit/relayconvert/internal/oai_chat/to_claude_messages_resp.go#L215-L235
-  cache_creation?: AnthropicMessagesCacheCreationTtlTokens | null;
+  cache_creation?: AnthropicMessagesCacheCreationTtl | null;
   // Floway uses the same full-usage convention for late fixed metadata.
   service_tier?: AnthropicMessagesUsage['service_tier'];
   speed?: AnthropicMessagesUsage['speed'];
@@ -87,7 +72,7 @@ export const toAnthropicMessagesUsageDeltaEx = (usage: AnthropicMessagesUsage): 
 
 export interface AnthropicMessagesCacheCreationUsage {
   cache_creation_input_tokens?: MaybeRaw<number>;
-  cache_creation?: AnthropicMessagesCacheCreationTtlTokens;
+  cache_creation?: AnthropicMessagesCacheCreationTtl;
 }
 
 // Usage as Floway accounts for it: the upstream counters with every `null`
@@ -96,7 +81,7 @@ export interface AnthropicMessagesCacheCreationUsage {
 // `null`, which upstream uses to state that a turn ran no iterations at all.
 export interface AnthropicMessagesUsageSnapshot {
   cache_creation_input_tokens?: number;
-  cache_creation?: AnthropicMessagesCacheCreationTtlSnapshot;
+  cache_creation?: AnthropicMessagesCacheCreationTtl<number>;
   input_tokens?: number;
   output_tokens: number;
   cache_read_input_tokens?: number;
@@ -109,8 +94,8 @@ export interface AnthropicMessagesUsageSnapshot {
 const present = <T>(value: T | null | undefined): value is T => value !== null && value !== undefined;
 
 const toSnapshotCacheCreation = (
-  cacheCreation: AnthropicMessagesCacheCreationTtlTokens,
-): AnthropicMessagesCacheCreationTtlSnapshot => {
+  cacheCreation: AnthropicMessagesCacheCreationTtl,
+): AnthropicMessagesCacheCreationTtl<number> => {
   const m5 = readFiniteJsonNumber(cacheCreation.ephemeral_5m_input_tokens);
   const h1 = readFiniteJsonNumber(cacheCreation.ephemeral_1h_input_tokens);
   return {
@@ -126,7 +111,7 @@ const toSnapshotOutputDetails = (
   return thinkingTokens === undefined ? undefined : { thinking_tokens: thinkingTokens };
 };
 
-export const anthropicMessagesUsageSnapshot = (usage?: Partial<Omit<AnthropicMessagesUsage, 'input_tokens' | 'cache_creation' | 'output_tokens'>> & { output_tokens: MaybeRaw<number>; input_tokens?: MaybeRaw<number> | null; cache_creation?: AnthropicMessagesCacheCreationTtlTokens | null }): AnthropicMessagesUsageSnapshot => {
+export const anthropicMessagesUsageSnapshot = (usage?: Partial<Omit<AnthropicMessagesUsage, 'input_tokens' | 'cache_creation' | 'output_tokens'>> & { output_tokens: MaybeRaw<number>; input_tokens?: MaybeRaw<number> | null; cache_creation?: AnthropicMessagesCacheCreationTtl | null }): AnthropicMessagesUsageSnapshot => {
   if (usage === undefined) return { output_tokens: 0 };
   const outputTokens = readFiniteJsonNumber(usage.output_tokens) ?? 0;
   const inputTokens = readFiniteJsonNumber(usage.input_tokens);
@@ -176,7 +161,7 @@ export const mergeAnthropicMessagesUsageSnapshot = (
 };
 
 const optionalNonNegativeInteger = (name: string, value: MaybeRaw<number> | undefined): number | undefined =>
-  value === undefined ? undefined : requireNonNegativeJsonInteger(value, name);
+  value === undefined ? undefined : requireNonNegativeSafeJsonInteger(value, name);
 
 export const splitAnthropicMessagesCacheCreationTokens = (
   usage: AnthropicMessagesCacheCreationUsage,

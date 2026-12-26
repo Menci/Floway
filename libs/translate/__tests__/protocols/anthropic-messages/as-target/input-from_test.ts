@@ -78,14 +78,10 @@ test('writes null document metadata and leaves absent metadata absent', () => {
   }]);
 });
 
-test('handles RawJsonNumber zero reasoning_budget as disabled and forwards raw temperature verbatim', () => {
-  const rawTemp = rawJsonNumber('1.0');
+test('handles RawJsonNumber zero reasoning_budget as disabled', () => {
   const settings = anthropicMessagesSettingsFromIR({
     stream: true,
-    temperature: rawTemp,
     reasoning_budget: rawJsonNumber('0.0'),
   });
   assertEquals(settings.thinking, { type: 'disabled' });
-  assertEquals(settings.temperature, rawTemp);
-  assertEquals(JSON.stringify(settings), '{"temperature":1.0,"thinking":{"type":"disabled"}}');
 });

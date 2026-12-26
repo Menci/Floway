@@ -8,7 +8,6 @@ import {
 } from '../../src/shared/api-error.ts';
 import { isPlainJSONObject } from '../../src/shared/json/object.ts';
 import { createTestSidecarCodec } from '../round-trip/sidecar-codec.ts';
-import { rawJsonNumber } from '@floway-dev/json-shared';
 
 const createTrip = async () => {
   const trip = await routeOpenAIChatCompletionsViaOpenAIResponses({
@@ -31,7 +30,6 @@ test('nonobject and unrecognized parsed error bodies leave the upstream response
     undefined,
     [],
     1,
-    rawJsonNumber('1.0'),
     '502 Bad Gateway',
     'some upstream prose: exceeds the context window of this model',
     {},

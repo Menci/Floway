@@ -1,6 +1,7 @@
 export * from './base-encoding.ts';
 export * from './lazy-text.ts';
 export {
+  cloneJsonValue,
   isJsonNumber,
   isJsonObject,
   isRawNumber,
@@ -13,7 +14,7 @@ export {
   readFiniteJsonNumber,
   readSafeJsonInteger,
   requireFiniteJsonNumber,
-  requireNonNegativeJsonInteger,
+  requireNonNegativeSafeJsonInteger,
   requireSafeJsonInteger,
   type JsonNumber,
   type JsonObject,

@@ -7,7 +7,7 @@ import {
   type OpenAIResponsesStatefulStore,
   type OpenAIResponsesWebSocketSession,
 } from './store.ts';
-import { requireNonNegativeJsonInteger, type TextValue } from '@floway-dev/json-shared';
+import { requireNonNegativeSafeJsonInteger, type TextValue } from '@floway-dev/json-shared';
 import {
   createStream,
   ok,
@@ -246,7 +246,7 @@ export const applyOpenAIResponsesSessionEvent = async (
   }
 
   if (rawEvent.type === 'response.output_item.done') {
-    const outputIndex = requireNonNegativeJsonInteger(rawEvent.output_index, 'OpenAI Responses output_index');
+    const outputIndex = requireNonNegativeSafeJsonInteger(rawEvent.output_index, 'OpenAI Responses output_index');
     await committer.persistOutputItemDone(rawEvent.item, outputIndex);
     return { event: rawEvent, terminal: false };
   }

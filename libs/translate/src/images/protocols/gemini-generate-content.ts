@@ -296,7 +296,7 @@ export const readGeminiGenerateContentImageRequest = (
   const format = parseGeminiOutputFormat(payload);
 
   const rawCandidateCount = payload.generationConfig?.candidateCount;
-  const candidateCount = rawCandidateCount === undefined ? undefined : readSafeJsonInteger(rawCandidateCount);
+  const candidateCount = readSafeJsonInteger(rawCandidateCount);
   if (rawCandidateCount !== undefined && (candidateCount === undefined || candidateCount < 1)) {
     throw new TranslateInputException(
       'generationConfig.candidateCount must be a positive integer.',

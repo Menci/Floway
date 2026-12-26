@@ -10,7 +10,7 @@ import type {
   AnthropicMessagesUsageDelta,
 } from './index.ts';
 import { cloneAnthropicMessagesUsageIterations, splitAnthropicMessagesCacheCreationTokens, usageDeltaKeys } from './usage.ts';
-import { isJsonObject, parsePartialJSONWithRawNumbers, requireNonNegativeJsonInteger } from '@floway-dev/json-shared';
+import { isJsonObject, parsePartialJSONWithRawNumbers, requireNonNegativeSafeJsonInteger } from '@floway-dev/json-shared';
 
 export const isAnthropicMessagesErrorEvent = (value: unknown): value is AnthropicMessagesErrorEventEx =>
   isJsonObject(value)
@@ -164,17 +164,17 @@ export const createAnthropicMessagesEventAccumulator = (): AnthropicMessagesEven
       captureExtras(event.message, KNOWN_MESSAGE_KEYS, resultExtras);
       break;
     case 'content_block_start': {
-      const index = requireNonNegativeJsonInteger(event.index, 'Anthropic content_block_start index');
+      const index = requireNonNegativeSafeJsonInteger(event.index, 'Anthropic content_block_start index');
       blocks[index] = createBlockAccumulator(event);
       break;
     }
     case 'content_block_delta': {
-      const index = requireNonNegativeJsonInteger(event.index, 'Anthropic content_block_delta index');
+      const index = requireNonNegativeSafeJsonInteger(event.index, 'Anthropic content_block_delta index');
       applyBlockDelta(blocks[index], event);
       break;
     }
     case 'content_block_stop': {
-      const index = requireNonNegativeJsonInteger(event.index, 'Anthropic content_block_stop index');
+      const index = requireNonNegativeSafeJsonInteger(event.index, 'Anthropic content_block_stop index');
       finalizeToolUseInput(blocks[index]);
       break;
     }

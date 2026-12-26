@@ -7,7 +7,7 @@ import { TextCoordinateIndex } from '../../../shared/text-coordinate-index.ts';
 import { toOpenAIResponsesInputAssistantTurn, type OpenAIResponsesItemState, type OpenAIResponsesOutputAssistantTurnState } from './assistant-turn.ts';
 import { openaiResponsesErrorFromEvent, openaiResponsesErrorFromFailed } from './error.ts';
 import { usageToIR } from './usage.ts';
-import { isRawNumber, readSafeJsonInteger, requireNonNegativeJsonInteger } from '@floway-dev/json-shared';
+import { isRawNumber, readSafeJsonInteger, requireNonNegativeSafeJsonInteger } from '@floway-dev/json-shared';
 import type { ProtocolFrame } from '@floway-dev/protocols/common';
 import {
   createOpenAIResponsesEventAccumulator,
@@ -99,7 +99,7 @@ const closedSnapshotEqual = (left: OpenAIResponsesOutputItemEx, right: OpenAIRes
 };
 
 const requireNonNegativeIndex = (label: string, value: unknown): number =>
-  requireNonNegativeJsonInteger(value, `Responses ${label}`);
+  requireNonNegativeSafeJsonInteger(value, `Responses ${label}`);
 
 const annotationToIR = (coordinateIndex: () => TextCoordinateIndex, annotation: OpenAIResponsesAnnotation): IROutputSourceCitation | undefined => {
   if (annotation.type === 'url_citation') {
@@ -184,10 +184,7 @@ export const readOpenAIResponsesEvents = async function* (
     if (response.usage != null) ir.usage(usageToIR(response.usage));
   };
 
-  const requireOutputIndex = (value: unknown): number => requireNonNegativeIndex('output_index', value);
-
   const openItem = (outputIndex: number, item: OpenAIResponsesOutputItemEx): ResponsesItemState => {
-    outputIndex = requireOutputIndex(outputIndex);
     if (items.has(outputIndex)) throw new Error(`Duplicate Responses output_item.added at index ${outputIndex}`);
     const id = itemId(item);
     if (typeof id !== 'string') throw new TypeError('Responses output items require an id');
@@ -217,7 +214,6 @@ export const readOpenAIResponsesEvents = async function* (
   };
 
   const requireItem = (outputIndex: number): ResponsesItemState => {
-    outputIndex = requireOutputIndex(outputIndex);
     const item = items.get(outputIndex);
     if (item === undefined) throw new Error(`Responses event arrived before its output item at index ${outputIndex}`);
     if (item.closed) throw new Error(`Responses event arrived after output item ${outputIndex} closed`);
@@ -424,7 +420,6 @@ export const readOpenAIResponsesEvents = async function* (
     nativeIndex: number,
     annotation: OpenAIResponsesAnnotation | null,
   ): void => {
-    if (!Number.isSafeInteger(nativeIndex) || nativeIndex < 0) throw new RangeError(`Responses annotation_index must be a nonnegative safe integer: ${nativeIndex}`);
     const converted = annotation === null ? undefined : annotationToIR(() => {
       part.coordinateIndex ??= TextCoordinateIndex.codePointsToUTF16(text);
       part.coordinateIndex.assertUTF16Length(text.length);
@@ -580,7 +575,7 @@ export const readOpenAIResponsesEvents = async function* (
       if (!started) {
         if (responseIdentity === undefined) throw new Error('Responses metadata did not establish response identity');
         ir.choice(0);
-        const created = response.created_at === undefined ? undefined : readSafeJsonInteger(response.created_at);
+        const created = readSafeJsonInteger(response.created_at);
         ir.event({ type: 'start', id: responseIdentity.id, ...(created === undefined ? {} : { created }) });
         started = true;
       }
@@ -635,10 +630,10 @@ export const readOpenAIResponsesEvents = async function* (
         finished = true;
       }
     } else if (e.type === 'response.output_item.added') {
-      const state = openItem(requireOutputIndex(e.output_index), e.item);
+      const state = openItem(requireNonNegativeIndex('output_index', e.output_index), e.item);
       reconcileItem(state, e.item);
     } else if (e.type === 'response.output_item.done') {
-      const state = requireItem(requireOutputIndex(e.output_index));
+      const state = requireItem(requireNonNegativeIndex('output_index', e.output_index));
       reconcileItem(state, e.item);
       closeItem(state, e.item);
     } else if (e.type === 'response.audio.delta' || e.type === 'response.audio.transcript.delta') {
@@ -655,7 +650,7 @@ export const readOpenAIResponsesEvents = async function* (
     } else if (e.type === 'response.audio.done' || e.type === 'response.audio.transcript.done') {
       audioDone.add(e.type === 'response.audio.done' ? 'data' : 'transcript');
     } else if ('output_index' in e) {
-      const state = requireItem(requireOutputIndex(e.output_index));
+      const state = requireItem(requireNonNegativeIndex('output_index', e.output_index));
       if (state.item !== undefined || state.type === 'reasoning') {
         if (e.type === 'response.content_part.added' || e.type === 'response.content_part.done') {
           const contentIndex = requireNonNegativeIndex('content_index', e.content_index);

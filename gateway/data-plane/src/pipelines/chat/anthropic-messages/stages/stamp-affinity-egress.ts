@@ -5,7 +5,7 @@ import {
   type AffinityEgressOptions,
 } from '../../common/index.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
-import { requireNonNegativeJsonInteger } from '@floway-dev/json-shared';
+import { requireNonNegativeSafeJsonInteger } from '@floway-dev/json-shared';
 import {
   createStream,
   defineStep,
@@ -117,7 +117,7 @@ const wrapAnthropicMessagesAffinityEgress = <S>(
 
         const event = item.value;
         if (event.type === 'content_block_start') {
-          const eventIndex = requireNonNegativeJsonInteger(event.index, 'Anthropic content_block_start index');
+          const eventIndex = requireNonNegativeSafeJsonInteger(event.index, 'Anthropic content_block_start index');
           const first = !firstBlockSeen;
           firstBlockSeen = true;
           const initialSignature = event.content_block.type === 'thinking' && typeof event.content_block.signature === 'string'
@@ -148,7 +148,7 @@ const wrapAnthropicMessagesAffinityEgress = <S>(
         }
 
         if (isSignatureDeltaEvent(event)) {
-          const eventIndex = requireNonNegativeJsonInteger(event.index, 'Anthropic signature_delta index');
+          const eventIndex = requireNonNegativeSafeJsonInteger(event.index, 'Anthropic signature_delta index');
           const block = openBlocks.get(eventIndex);
           if (block?.type === 'thinking') {
             block.signatureEvent = event;
@@ -166,7 +166,7 @@ const wrapAnthropicMessagesAffinityEgress = <S>(
         }
 
         if (event.type === 'content_block_stop') {
-          const eventIndex = requireNonNegativeJsonInteger(event.index, 'Anthropic content_block_stop index');
+          const eventIndex = requireNonNegativeSafeJsonInteger(event.index, 'Anthropic content_block_stop index');
           const block = openBlocks.get(eventIndex);
           if (block !== undefined) {
             const signature = await wrappedSignatureEvent(eventIndex, block);
@@ -178,7 +178,7 @@ const wrapAnthropicMessagesAffinityEgress = <S>(
         }
 
         if (event.type === 'content_block_delta') {
-          const eventIndex = requireNonNegativeJsonInteger(event.index, 'Anthropic content_block_delta index');
+          const eventIndex = requireNonNegativeSafeJsonInteger(event.index, 'Anthropic content_block_delta index');
           yield indexOffset === 0 ? item : ok({ ...event, index: eventIndex + indexOffset });
           continue;
         }

@@ -10,7 +10,7 @@ import { unwrapToolArguments } from '../../../shared/tool-schema-envelope.ts';
 import type { AnthropicMessagesInputAssistantTurnState } from './assistant-turn.ts';
 import { anthropicMessagesErrorFromEvent } from './error.ts';
 import { type AnthropicMessagesInputCounts, usageToIR } from './usage.ts';
-import { readSafeJsonInteger, requireNonNegativeJsonInteger } from '@floway-dev/json-shared';
+import { readSafeJsonInteger, requireNonNegativeSafeJsonInteger } from '@floway-dev/json-shared';
 import {
   type AnthropicMessagesAssistantContentBlock,
   type AnthropicMessagesStreamEventEx,
@@ -179,12 +179,12 @@ export const readAnthropicMessagesEvents = async function* (
       break;
     case 'content_block_start': {
       if (!started) throw new Error('Messages content_block_start arrived before message_start');
-      const index = requireNonNegativeJsonInteger(e.index, 'Messages content_block_start index');
+      const index = requireNonNegativeSafeJsonInteger(e.index, 'Messages content_block_start index');
       openBlock(index, e.content_block);
       break;
     }
     case 'content_block_delta': {
-      const index = requireNonNegativeJsonInteger(e.index, 'Messages content_block_delta index');
+      const index = requireNonNegativeSafeJsonInteger(e.index, 'Messages content_block_delta index');
       const block = blocks.get(index);
       if (block === undefined) throw new Error('Messages delta arrived before content_block_start');
       const d = e.delta;
@@ -241,7 +241,7 @@ export const readAnthropicMessagesEvents = async function* (
       break;
     }
     case 'content_block_stop': {
-      const index = requireNonNegativeJsonInteger(e.index, 'Messages content_block_stop index');
+      const index = requireNonNegativeSafeJsonInteger(e.index, 'Messages content_block_stop index');
       const block = blocks.get(index);
       if (block === undefined) throw new Error('Messages content_block_stop arrived before content_block_start');
       blocks.delete(index);

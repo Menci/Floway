@@ -12,7 +12,7 @@ import type {
 } from '../types.ts';
 import {
   isJsonObject,
-  requireNonNegativeJsonInteger,
+  requireNonNegativeSafeJsonInteger,
   type MaybeRaw,
   type TextValue,
 } from '@floway-dev/json-shared';
@@ -38,8 +38,6 @@ import {
 // restores native `custom_tool_call` stream events and echoed declarations on
 // egress.
 // https://github.com/openai/openai-node/blob/7423ac3e9351c46300cd094479cded5551a72eb4/src/resources/responses/responses.ts
-
-const isRecord = isJsonObject;
 
 const scopeKey = (namespace: string | undefined): string =>
   namespace === undefined ? 'flat' : `ns:${namespace}`;
@@ -82,10 +80,10 @@ const hasCustomToolInList = (tools: readonly OpenAIResponsesTool<TextValue>[]): 
     || (tool.type === 'namespace' && tool.tools.some(child => child.type === 'custom')));
 
 const hasCustomToolChoice = (choice: OpenAIResponsesToolChoice | null | undefined): boolean => {
-  if (!isRecord(choice)) return false;
+  if (!isJsonObject(choice)) return false;
   if (choice.type === 'custom') return true;
   if (choice.type === 'allowed_tools' && Array.isArray(choice.tools)) {
-    return choice.tools.some(entry => isRecord(entry) && entry.type === 'custom');
+    return choice.tools.some(entry => isJsonObject(entry) && entry.type === 'custom');
   }
   return false;
 };
@@ -100,7 +98,7 @@ const parseCustomToolFormat = (
   path: string,
 ): CustomToolFormatSpec | undefined => {
   if (format === undefined || format === null) return undefined;
-  if (!isRecord(format)) {
+  if (!isJsonObject(format)) {
     throw new CustomToolLoweringError(`Invalid type for '${path}': expected an object.`, path);
   }
   if (format.type === 'text') return { type: 'text' };
@@ -301,7 +299,7 @@ const lowerToolChoice = (
   plan: OpenAIResponsesCustomToolLoweringPlan,
   declaredFunctionSelectors: ReadonlySet<string>,
 ): OpenAIResponsesToolChoice | null => {
-  if (!isRecord(choice)) return choice;
+  if (!isJsonObject(choice)) return choice;
   const lowerSelector = (selector: Record<string, unknown>, path: string): Record<string, unknown> => {
     if (selector.type !== 'custom' || typeof selector.name !== 'string') return selector;
     const flat = plan.loweredByOriginal.get(scopeNameKey(undefined, selector.name));
@@ -326,7 +324,7 @@ const lowerToolChoice = (
   if (choice.type === 'allowed_tools' && Array.isArray(choice.tools)) {
     return {
       ...choice,
-      tools: choice.tools.map((entry, index) => isRecord(entry) ? lowerSelector(entry, `tool_choice.tools[${index}]`) : entry),
+      tools: choice.tools.map((entry, index) => isJsonObject(entry) ? lowerSelector(entry, `tool_choice.tools[${index}]`) : entry),
     } as OpenAIResponsesToolChoice;
   }
   return lowerSelector(choice, 'tool_choice') as OpenAIResponsesToolChoice;
@@ -336,7 +334,7 @@ const restoreToolChoice = (
   choice: OpenAIResponsesToolChoice | null,
   plan: OpenAIResponsesCustomToolLoweringPlan,
 ): OpenAIResponsesToolChoice | null => {
-  if (!isRecord(choice)) return choice;
+  if (!isJsonObject(choice)) return choice;
   const restoreSelector = (selector: Record<string, unknown>): Record<string, unknown> => {
     if (selector.type !== 'function' || typeof selector.name !== 'string') return selector;
     const flat = plan.originalByWire.get(scopeNameKey(undefined, selector.name));
@@ -356,7 +354,7 @@ const restoreToolChoice = (
   if (choice.type === 'allowed_tools' && Array.isArray(choice.tools)) {
     return {
       ...choice,
-      tools: choice.tools.map(entry => isRecord(entry) ? restoreSelector(entry) : entry),
+      tools: choice.tools.map(entry => isJsonObject(entry) ? restoreSelector(entry) : entry),
     } as OpenAIResponsesToolChoice;
   }
   return restoreSelector(choice) as OpenAIResponsesToolChoice;
@@ -540,7 +538,7 @@ const createOpenAIResponsesCustomToolStreamRestorer = (
   };
 
   const requireOutputIndex = (value: MaybeRaw<number>): number =>
-    requireNonNegativeJsonInteger(value, 'OpenAI Responses output_index');
+    requireNonNegativeSafeJsonInteger(value, 'OpenAI Responses output_index');
 
   const push = (event: OpenAIResponsesStreamEventEx): OpenAIResponsesStreamEventEx[] => {
     if (event.sequence_number !== undefined) hasSequenceNumbers = true;

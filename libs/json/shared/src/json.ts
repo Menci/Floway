@@ -4,8 +4,8 @@ export type JsonObject = Record<string, unknown>;
 
 declare const RAW_JSON_NUMBER_BRAND: unique symbol;
 
-// Preserve every number token that the parsed JavaScript value would not serialize identically.
-// Branded so plain `{ rawJSON }` objects cannot pass as intrinsic `JSON.rawJSON` values.
+// Intrinsic `JSON.rawJSON` number token rendered verbatim by `JSON.stringify`.
+// Branded so plain `{ rawJSON }` objects cannot pass as intrinsic values.
 // `toString` and `valueOf` are `never` to mirror the null-prototype runtime object.
 // https://tc39.es/proposal-json-parse-with-source/#sec-json.rawjson
 export interface RawJsonNumber {
@@ -17,13 +17,15 @@ export interface RawJsonNumber {
 
 export type MaybeRaw<T extends number = number> = T | RawJsonNumber;
 
-// A number token preserved from the parsed text, for values a JavaScript number
-// would not serialize back identically. `JSON.stringify` renders it verbatim.
 export type JsonNumber = MaybeRaw<number>;
 
+interface RawJsonToken {
+  readonly rawJSON: string;
+}
+
 const jsonWithRawNumbers = JSON as typeof JSON & {
-  isRawJSON?: (value: unknown) => value is RawJsonNumber;
-  rawJSON: (text: string) => RawJsonNumber;
+  isRawJSON?: (value: unknown) => value is RawJsonToken;
+  rawJSON: (text: string) => RawJsonToken;
 };
 
 const isJsonNumberToken = (text: string): boolean => {
@@ -36,7 +38,7 @@ export const rawJsonNumber = (text: string): RawJsonNumber => {
   if (!isJsonNumberToken(token.rawJSON)) {
     throw new SyntaxError(`Expected a JSON number token, got ${token.rawJSON}`);
   }
-  return token;
+  return token as RawJsonNumber;
 };
 
 export const isRawNumber = (value: unknown): value is RawJsonNumber =>
@@ -45,7 +47,7 @@ export const isRawNumber = (value: unknown): value is RawJsonNumber =>
 export const isJsonNumber = (value: unknown): value is JsonNumber =>
   typeof value === 'number' || isRawNumber(value);
 
-export const jsonNumberText = (value: MaybeRaw<number>): string =>
+export const jsonNumberText = (value: JsonNumber): string =>
   isRawNumber(value) ? value.rawJSON : String(value);
 
 const describeInvalidJsonNumber = (value: unknown): string =>
@@ -138,7 +140,7 @@ export const requireSafeJsonInteger = (value: unknown, label: string): number =>
   return parsed;
 };
 
-export const requireNonNegativeJsonInteger = (value: unknown, label: string): number => {
+export const requireNonNegativeSafeJsonInteger = (value: unknown, label: string): number => {
   const parsed = readSafeJsonInteger(value);
   if (parsed === undefined || parsed < 0) {
     throw new RangeError(`${label} must be a non-negative safe integer: ${describeInvalidJsonNumber(value)}`);
@@ -146,10 +148,6 @@ export const requireNonNegativeJsonInteger = (value: unknown, label: string): nu
   return parsed;
 };
 
-// Read a numeric answer field, keeping an exact source token when the parser
-// preserved one and rejecting anything that is not a finite number.
-// The token is returned as-is: a rebuilt `{ rawJSON }` object loses the
-// intrinsic `JSON.rawJSON` identity and serializes as a plain object.
 export const parseJsonNumber = (value: unknown, field: string): JsonNumber => {
   if (isRawNumber(value)) {
     if (!Number.isFinite(Number(value.rawJSON))) throw new Error(`${field} must be a finite number`);
@@ -469,7 +467,7 @@ export const parsePartialJSONWithRawNumbers = (text: string): unknown => parseJS
 export const jsonInteger = (value: bigint): JsonNumber => {
   const source = value.toString();
   const number = Number(value);
-  return numberTokenNeedsRaw(source, number) ? jsonWithRawNumbers.rawJSON(source) : number;
+  return numberTokenNeedsRaw(source, number) ? jsonWithRawNumbers.rawJSON(source) as RawJsonNumber : number;
 };
 
 export const isJsonObject = (value: unknown): value is JsonObject =>
@@ -478,3 +476,16 @@ export const isJsonObject = (value: unknown): value is JsonObject =>
   && !Array.isArray(value)
   && !isLazyText(value)
   && jsonWithRawNumbers.isRawJSON?.(value) !== true;
+
+// Deep-clones JSON arrays and plain objects while preserving immutable
+// `LazyText` and `JSON.rawJSON` leaves by identity (`structuredClone` strips
+// Symbol brands and throws `DataCloneError` on `JSON.rawJSON`).
+export const cloneJsonValue = <T>(value: T): T => {
+  if (Array.isArray(value)) return value.map(cloneJsonValue) as T;
+  if (!isJsonObject(value)) return value;
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(value)) {
+    out[key] = cloneJsonValue(value[key]);
+  }
+  return out as T;
+};

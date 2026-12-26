@@ -501,15 +501,32 @@ const invalidValue = (param: string, value: unknown, allowed: Iterable<string>):
   code: 'invalid_value',
 });
 
-const integerInRange = (value: unknown, param: string, min: number, max: number): PrepareConfigError | null => {
-  if (value === undefined || value === null) return null;
+type IntegerInRangeResult =
+  | { readonly ok: true; readonly value: number | undefined }
+  | { readonly ok: false; readonly error: PrepareConfigError };
+
+const integerInRange = (value: unknown, param: string, min: number, max: number): IntegerInRangeResult => {
+  if (value === undefined || value === null) return { ok: true, value: undefined };
   const parsed = readSafeJsonInteger(value);
   if (parsed === undefined) {
-    return { message: `Invalid value: ${JSON.stringify(value)}. Expected an integer in [${min}, ${max}].`, param, code: 'invalid_value' };
+    return {
+      ok: false,
+      error: { message: `Invalid value: ${JSON.stringify(value)}. Expected an integer in [${min}, ${max}].`, param, code: 'invalid_value' },
+    };
   }
-  if (parsed < min) return { message: `Invalid value: ${parsed}. Expected an integer >= ${min}.`, param, code: 'integer_below_min_value' };
-  if (parsed > max) return { message: `Invalid value: ${parsed}. Expected an integer <= ${max}.`, param, code: 'integer_above_max_value' };
-  return null;
+  if (parsed < min) {
+    return {
+      ok: false,
+      error: { message: `Invalid value: ${parsed}. Expected an integer >= ${min}.`, param, code: 'integer_below_min_value' },
+    };
+  }
+  if (parsed > max) {
+    return {
+      ok: false,
+      error: { message: `Invalid value: ${parsed}. Expected an integer <= ${max}.`, param, code: 'integer_above_max_value' },
+    };
+  }
+  return { ok: true, value: parsed };
 };
 
 // https://developers.openai.com/api/docs/guides/tools-image-generation
@@ -563,10 +580,10 @@ const validateHostedImageGenerationEntry = (
   if (inputFidelity !== undefined && inputFidelity !== null && (typeof inputFidelity !== 'string' || !ALLOWED_INPUT_FIDELITY.has(inputFidelity))) {
     return { ok: false, error: invalidValue(path('input_fidelity'), inputFidelity, ALLOWED_INPUT_FIDELITY) };
   }
-  const compressionError = integerInRange(tool.output_compression, path('output_compression'), 0, 100);
-  if (compressionError !== null) return { ok: false, error: compressionError };
-  const partialError = integerInRange(tool.partial_images, path('partial_images'), 0, 3);
-  if (partialError !== null) return { ok: false, error: partialError };
+  const compression = integerInRange(tool.output_compression, path('output_compression'), 0, 100);
+  if (!compression.ok) return compression;
+  const partialImages = integerInRange(tool.partial_images, path('partial_images'), 0, 3);
+  if (!partialImages.ok) return partialImages;
 
   // https://github.com/openai/openai-openapi/blob/5162af98d3147432c14680df789e8e12d4891e6b/openapi.yaml#L51524-L51539
   const maskField = tool.input_image_mask;
@@ -619,9 +636,6 @@ const validateHostedImageGenerationEntry = (
     }
   }
 
-  const outputCompression = readSafeJsonInteger(tool.output_compression);
-  const partialImages = readSafeJsonInteger(tool.partial_images);
-
   return {
     ok: true,
     config: {
@@ -631,8 +645,8 @@ const validateHostedImageGenerationEntry = (
       ...(typeof outputFormat === 'string' ? { output_format: outputFormat as 'png' | 'jpeg' } : {}),
       ...(typeof background === 'string' ? { background: background as NonNullable<ImageGenerationConfig['background']> } : {}),
       ...(typeof moderation === 'string' ? { moderation: moderation as 'auto' | 'low' } : {}),
-      ...(outputCompression !== undefined ? { output_compression: outputCompression } : {}),
-      ...(partialImages !== undefined ? { partial_images: partialImages } : {}),
+      ...(compression.value !== undefined ? { output_compression: compression.value } : {}),
+      ...(partialImages.value !== undefined ? { partial_images: partialImages.value } : {}),
       ...(typeof inputFidelity === 'string' ? { input_fidelity: inputFidelity as 'high' | 'low' } : {}),
       ...(mask !== undefined ? { mask } : {}),
       action: (typeof action === 'string' ? action : 'auto') as ImageGenerationConfig['action'],

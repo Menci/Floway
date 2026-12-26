@@ -34,19 +34,17 @@ const BASE_INSTRUCTIONS_CONTENT_KIND = 'model.base_instructions';
 // https://www.rfc-editor.org/rfc/rfc9562.html#name-namespace-id-usage-and-allo
 const UUID_NAMESPACE_OID = '6ba7b812-9dad-11d1-80b4-00c04fd430c8';
 
-const isRecord = isJsonObject;
-
 const isCallableTool = (
   value: unknown,
 ): value is Extract<OpenAIResponsesTool, { type: 'function' | 'custom' }> =>
-  isRecord(value)
+  isJsonObject(value)
   && (value.type === 'function' || value.type === 'custom')
   && typeof value.name === 'string';
 
 const isNamespaceTool = (
   value: unknown,
 ): value is Extract<OpenAIResponsesTool, { type: 'namespace' }> =>
-  isRecord(value)
+  isJsonObject(value)
   && value.type === 'namespace'
   && typeof value.name === 'string'
   && typeof value.description === 'string'
@@ -55,7 +53,7 @@ const isNamespaceTool = (
 const isAdditionalToolsItem = (
   value: unknown,
 ): value is OpenAIResponsesInputAdditionalToolsItem =>
-  isRecord(value)
+  isJsonObject(value)
   && value.type === 'additional_tools'
   && value.role === 'developer'
   && Array.isArray(value.tools)
@@ -193,7 +191,7 @@ export const encodeChatGPTResponsesLiteRequest = <TText extends TextValue = stri
   // https://github.com/openai/codex/blob/b1e72963c3b71a9265a551e54beff078384efed9/codex-rs/core/src/client.rs#L876-L1000
   next.parallel_tool_calls = false;
   next.reasoning = {
-    ...(isRecord(body.reasoning) ? body.reasoning : {}),
+    ...(isJsonObject(body.reasoning) ? body.reasoning : {}),
     context: 'all_turns',
   };
   return {

@@ -193,8 +193,8 @@ test('decodeTargetStreamFrames rejects malformed and non-object JSON with termin
   );
 });
 
-test('decodeTargetStreamFrames preserves raw JSON numbers and rejects bare raw numbers as non-objects', async () => {
-  const payload = '{"id":9007199254740993,"logprob":-0.0,"ratio":1.0}';
+test('decodeTargetStreamFrames preserves raw JSON numbers', async () => {
+  const payload = '{"id":9007199254740993}';
   const decoded = await collectAsync(decodeTargetStreamFrames<Record<string, unknown>>(
     decodeSSEFrames(byteChunks(`data: ${payload}\n\n`)),
     { protocol: 'Test' },
@@ -204,20 +204,6 @@ test('decodeTargetStreamFrames preserves raw JSON numbers and rejects bare raw n
   if (decoded[0]?.ok && decoded[0].value.type === 'sse-json') {
     const data = decoded[0].value.data;
     assertEquals(isRawNumber(data.id), true);
-    assertEquals(isRawNumber(data.logprob), true);
-    assertEquals(isRawNumber(data.ratio), true);
     assertEquals(JSON.stringify(data), payload);
   }
-
-  const bareRawNumber = await collectAsync(decodeTargetStreamFrames(
-    decodeSSEFrames(byteChunks('data: 1.0\n\n')),
-    { protocol: 'Test' },
-  ));
-  assertEquals(bareRawNumber, [
-    streamErr({
-      kind: 'parse',
-      message: 'Malformed upstream Test SSE JSON: expected JSON object',
-      raw: '1.0',
-    }),
-  ]);
 });

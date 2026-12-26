@@ -1,6 +1,5 @@
 import type { IROutputUsage } from '../../../ir/output/types.ts';
-import { requireTokenCount } from '../../../shared/token-count.ts';
-import type { MaybeRaw } from '@floway-dev/json-shared';
+import { requireNonNegativeSafeJsonInteger, type MaybeRaw } from '@floway-dev/json-shared';
 import { type AnthropicMessagesUsageDeltaEx, splitAnthropicMessagesCacheCreationTokens } from '@floway-dev/protocols/anthropic-messages';
 import { splitInclusiveInputTokens } from '@floway-dev/protocols/common';
 
@@ -15,9 +14,9 @@ export interface AnthropicMessagesInputCounts {
 export const usageToIR = (usage: Partial<AnthropicMessagesUsageDeltaEx> | null | undefined, counts: AnthropicMessagesInputCounts): IROutputUsage => {
   const result: Partial<Record<keyof IROutputUsage, number>> = {};
   if (usage == null) return result;
-  const put = (key: keyof IROutputUsage, value: MaybeRaw<number> | undefined | null): void => { if (value != null) result[key] = requireTokenCount(key, value); };
-  if (usage.input_tokens != null) counts.input = requireTokenCount('input_tokens', usage.input_tokens);
-  if (usage.cache_read_input_tokens != null) counts.cacheRead = requireTokenCount('cache_read_input_tokens', usage.cache_read_input_tokens);
+  const put = (key: keyof IROutputUsage, value: MaybeRaw<number> | undefined | null): void => { if (value != null) result[key] = requireNonNegativeSafeJsonInteger(value, key); };
+  if (usage.input_tokens != null) counts.input = requireNonNegativeSafeJsonInteger(usage.input_tokens, 'input_tokens');
+  if (usage.cache_read_input_tokens != null) counts.cacheRead = requireNonNegativeSafeJsonInteger(usage.cache_read_input_tokens, 'cache_read_input_tokens');
   const hasCacheWrite = usage.cache_creation_input_tokens != null || usage.cache_creation != null;
   if (hasCacheWrite) {
     const { cacheWrite, cacheWrite1h } = splitAnthropicMessagesCacheCreationTokens({

@@ -13,8 +13,7 @@ import type {
 import {
   isJsonObject,
   isLazyText,
-  readSafeJsonInteger,
-  requireNonNegativeJsonInteger,
+  requireNonNegativeSafeJsonInteger,
   type TextValue,
 } from '@floway-dev/json-shared';
 import {
@@ -310,7 +309,7 @@ const createOpenAIChatCompletionsCustomToolStreamRestorer = (
     let mutated = false;
 
     for (const choice of event.choices) {
-      const choiceIndex = requireNonNegativeJsonInteger(choice.index, 'Chat Completions choice index');
+      const choiceIndex = requireNonNegativeSafeJsonInteger(choice.index, 'Chat Completions choice index');
       const state = stateForChoice(choiceIndex, envelope);
       const rawDelta = choice.delta as OpenAIChatCompletionsAssistantDeltaEx | undefined;
       const rawToolCalls = rawDelta?.tool_calls;
@@ -337,7 +336,7 @@ const createOpenAIChatCompletionsCustomToolStreamRestorer = (
         };
 
         for (const call of rawToolCalls) {
-          const toolIndex = requireNonNegativeJsonInteger(call.index, 'Chat Completions tool call index');
+          const toolIndex = requireNonNegativeSafeJsonInteger(call.index, 'Chat Completions tool call index');
 
           if (state.passthrough.has(toolIndex)) {
             emittedCalls.push(call);
@@ -432,7 +431,7 @@ const createOpenAIChatCompletionsCustomToolStreamRestorer = (
           for (const flushedCall of flushed) {
             const flushedCustom = flushedCall.custom;
             if (flushedCustom !== undefined) {
-              const existingIdx = mergedToolCalls.findIndex(entry => readSafeJsonInteger(entry.index) === flushedCall.index);
+              const existingIdx = mergedToolCalls.findIndex(entry => entry.index === flushedCall.index);
               if (existingIdx !== -1) {
                 const existing = mergedToolCalls[existingIdx]!;
                 mergedToolCalls[existingIdx] = {

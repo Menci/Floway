@@ -1,4 +1,5 @@
 import {
+  isJsonNumber,
   isJsonObject,
   parseJsonNumber,
   readFiniteJsonNumber,
@@ -45,8 +46,6 @@ export interface ParsedRerankRequest {
   model: string;
   request: CanonicalRerankRequest;
 }
-
-const isRecord = isJsonObject;
 
 const requiredString = (value: unknown, field: string): string => {
   if (typeof value !== 'string' || value.length === 0) throw new Error(`${field} must be a non-empty string`);
@@ -97,7 +96,7 @@ const stringArray = (value: unknown, field: string): string[] => {
 };
 
 const stringRecord = (value: unknown, field: string): Record<string, string> => {
-  if (!isRecord(value) || Object.values(value).some(item => typeof item !== 'string')) {
+  if (!isJsonObject(value) || Object.values(value).some(item => typeof item !== 'string')) {
     throw new Error(`${field} must be a string or an object whose values are strings`);
   }
   return value as Record<string, string>;
@@ -110,7 +109,7 @@ const cohereV1Documents = (value: unknown): RerankInput[] => {
 
 const jinaStructuredInput = (value: unknown, field: string, keys: readonly ('text' | 'image')[]): RerankInput => {
   if (typeof value === 'string') return value;
-  if (!isRecord(value) || !keys.some(key => typeof value[key] === 'string')) {
+  if (!isJsonObject(value) || !keys.some(key => typeof value[key] === 'string')) {
     throw new Error(`${field} must be a string or an object with a string ${keys.join(' or ')} field`);
   }
   return value;
@@ -132,7 +131,7 @@ const rejectFields = (body: Record<string, unknown>, protocol: RerankSourceProto
 };
 
 export const parseRerankRequest = (protocol: RerankSourceProtocol, value: unknown): ParsedRerankRequest => {
-  if (!isRecord(value)) throw new Error('Rerank request body must be an object');
+  if (!isJsonObject(value)) throw new Error('Rerank request body must be an object');
   const model = requiredString(value.model, 'model');
   switch (protocol) {
   case 'cohere-v1': {
@@ -326,22 +325,21 @@ const optionalEmbedding = (value: unknown, field: string): JsonNumber[] | undefi
   if (!Array.isArray(value)) throw new Error(`${field} must be an array of finite numbers`);
   const parsed: JsonNumber[] = [];
   for (const item of value) {
-    try {
-      parsed.push(parseJsonNumber(item, field));
-    } catch {
+    if (!isJsonNumber(item) || readFiniteJsonNumber(item) === undefined) {
       throw new Error(`${field} must be an array of finite numbers`);
     }
+    parsed.push(item);
   }
   return parsed;
 };
 
 const resultDocument = (value: unknown, field: string): RerankInput => {
-  if (typeof value === 'string' || isRecord(value)) return value;
+  if (typeof value === 'string' || isJsonObject(value)) return value;
   throw new Error(`${field} must be a string or an object`);
 };
 
 const resultItem = (value: unknown, field: string): CanonicalRerankResult => {
-  if (!isRecord(value)) throw new Error(`${field} must be an object`);
+  if (!isJsonObject(value)) throw new Error(`${field} must be an object`);
   const index = readSafeJsonInteger(value.index);
   if (index === undefined || index < 0) throw new Error(`${field}.index must be a non-negative integer`);
   const relevanceScore = parseJsonNumber(value.relevance_score, `${field}.relevance_score`);
@@ -360,7 +358,7 @@ const resultsArray = (value: unknown, field: string): CanonicalRerankResult[] =>
 };
 
 const requiredTotalTokensFrom = (value: unknown): number => {
-  const totalTokens = isRecord(value) ? readFiniteJsonNumber(value.total_tokens) : undefined;
+  const totalTokens = isJsonObject(value) ? readFiniteJsonNumber(value.total_tokens) : undefined;
   if (totalTokens === undefined) {
     throw new Error('usage.total_tokens must be a finite number');
   }
@@ -381,7 +379,7 @@ const listEnvelopeModel = (value: Record<string, unknown>): string => {
 
 const optionalRecord = (value: unknown, field: string): Record<string, unknown> | undefined => {
   if (value === undefined || value === null) return undefined;
-  if (!isRecord(value)) throw new Error(`${field} must be an object or null`);
+  if (!isJsonObject(value)) throw new Error(`${field} must be an object or null`);
   return value;
 };
 
@@ -404,7 +402,7 @@ const parseRerankUsage = (
   protocol: RerankProtocol,
   value: unknown,
 ): Pick<CanonicalRerankResponse, 'totalTokens' | 'searchUnits'> => {
-  if (!isRecord(value)) return {};
+  if (!isJsonObject(value)) return {};
   switch (protocol) {
   case 'cohere-v1':
   case 'cohere-v2':
@@ -418,7 +416,7 @@ const parseRerankUsage = (
 };
 
 export const parseRerankResponse = (protocol: RerankProtocol, value: unknown): CanonicalRerankResponse => {
-  if (!isRecord(value)) throw new Error('Rerank response body must be an object');
+  if (!isJsonObject(value)) throw new Error('Rerank response body must be an object');
   const usage = parseRerankUsage(protocol, value);
   switch (protocol) {
   case 'cohere-v1':
@@ -458,7 +456,7 @@ export const parseRerankResponse = (protocol: RerankProtocol, value: unknown): C
     };
   }
   case 'dashscope-native': {
-    if (!isRecord(value.output)) throw new Error('output must be an object');
+    if (!isJsonObject(value.output)) throw new Error('output must be an object');
     return {
       raw: value,
       id: requiredString(value.request_id, 'request_id'),

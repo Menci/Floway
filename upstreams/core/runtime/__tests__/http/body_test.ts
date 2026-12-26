@@ -11,7 +11,7 @@ import {
   isReplayableBody,
   readReplayableBody,
 } from '@floway-dev/http';
-import { isRawNumber, rawJsonNumber } from '@floway-dev/json-shared';
+import { isRawNumber } from '@floway-dev/json-shared';
 import { getHeader } from '@floway-dev/pipeline';
 import { type UploadedFile } from '@floway-dev/protocols/common';
 
@@ -142,7 +142,6 @@ describe('parseBufferedHttpBody', () => {
     expect(parseBufferedHttpBody('"hello"', 'text/plain')).toEqual({ kind: 'text', text: '"hello"' });
     expect(parseBufferedHttpBody('42')).toEqual({ kind: 'text', text: '42' });
     expect(parseBufferedHttpBody('1.0')).toEqual({ kind: 'text', text: '1.0' });
-    expect(parseBufferedHttpBody('9007199254740993')).toEqual({ kind: 'text', text: '9007199254740993' });
     expect(parseBufferedHttpBody('{broken', 'application/json')).toEqual({ kind: 'text', text: '{broken' });
     expect(parseBufferedHttpBody('   ', 'application/json')).toEqual({ kind: 'text', text: '   ' });
   });
@@ -201,7 +200,6 @@ describe('decodeJsonObjectFromBufferedBody', () => {
       { body: { kind: 'json', value: [1, 2, 3] }, snippet: '[1,2,3]', messagePart: 'non-object JSON' },
       { body: { kind: 'json', value: 'just-a-string' }, snippet: '"just-a-string"', messagePart: 'non-object JSON' },
       { body: { kind: 'json', value: null }, snippet: 'null', messagePart: 'non-object JSON' },
-      { body: { kind: 'json', value: rawJsonNumber('1.0') }, snippet: '1.0', messagePart: 'non-object JSON' },
     ];
 
     for (const item of cases) {

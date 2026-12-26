@@ -21,8 +21,6 @@ const UPSTREAM_NAMESPACE = 'collaboration-optimize';
 // https://github.com/openai/codex/blob/c4f42d161ae44a8d696ee9fb595709661979d187/codex-rs/core/src/tools/router.rs#L31-L55
 const MESSAGE_ACTIONS = new Set(['spawn_agent', 'send_message', 'followup_task']);
 
-const isRecord = isJsonObject;
-
 const toolInventories = (
   payload: CanonicalOpenAIResponsesPayload<TextValue>,
 ): Array<readonly OpenAIResponsesTool<TextValue>[] | null | undefined> => [
@@ -74,9 +72,9 @@ const upstreamNamespace = (occupied: ReadonlySet<string>): string => {
 };
 
 const stripMessageEncryption = <T extends OpenAIResponsesTool>(tool: T): T => {
-  if (tool.type !== 'function' || !MESSAGE_ACTIONS.has(tool.name) || !isRecord(tool.parameters)) return tool;
+  if (tool.type !== 'function' || !MESSAGE_ACTIONS.has(tool.name) || !isJsonObject(tool.parameters)) return tool;
   const properties = tool.parameters.properties;
-  if (!isRecord(properties) || !isRecord(properties.message)) return tool;
+  if (!isJsonObject(properties) || !isJsonObject(properties.message)) return tool;
   const { encrypted: _encrypted, ...message } = properties.message;
   return {
     ...tool,
@@ -128,7 +126,7 @@ const rewriteToolChoice = (
   names: ReadonlySet<string>,
   flatNames: ReadonlySet<string>,
 ): OpenAIResponsesToolChoice | null => {
-  if (!isRecord(toolChoice)) return toolChoice;
+  if (!isJsonObject(toolChoice)) return toolChoice;
   const rewrite = (value: Record<string, unknown>): Record<string, unknown> => {
     if (value.type === 'namespace' && value.name === fromNamespace) return { ...value, name: toNamespace };
     if (value.type !== 'function' && value.type !== 'custom') return value;
@@ -143,7 +141,7 @@ const rewriteToolChoice = (
   };
   const rewritten = rewrite(toolChoice);
   return (Array.isArray(rewritten.tools)
-    ? { ...rewritten, tools: rewritten.tools.map(tool => (isRecord(tool) ? rewrite(tool) : tool)) }
+    ? { ...rewritten, tools: rewritten.tools.map(tool => (isJsonObject(tool) ? rewrite(tool) : tool)) }
     : rewritten) as OpenAIResponsesToolChoice;
 };
 

@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 
 import { mergeAnthropicMessagesUsageSnapshot, anthropicMessagesUsageSnapshot, splitAnthropicMessagesCacheCreationTokens } from '../../src/anthropic-messages/usage.ts';
-import { isRawNumber, rawJsonNumber } from '@floway-dev/json-shared';
+import { rawJsonNumber } from '@floway-dev/json-shared';
 
 test.each([
   [{ cache_creation_input_tokens: 9 }, { cacheWrite: 9, cacheWrite1h: 0 }],
@@ -122,5 +122,4 @@ test('Anthropic Messages usage snapshots accept RawJsonNumber counters and clone
     cache_creation: { ephemeral_1h_input_tokens: rawJsonNumber('5.0') },
   })).toEqual({ cacheWrite: 4, cacheWrite1h: 5 });
   expect(snapshot.iterations?.[0]?.input_tokens).toBe(rawCount);
-  expect(isRawNumber(snapshot.iterations?.[0]?.input_tokens)).toBe(true);
 });

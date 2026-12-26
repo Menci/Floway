@@ -22,8 +22,8 @@ const splitModalityCounts = (
   if (!isJsonObject(details)) return null;
   const rawText = details.text_tokens;
   const rawImage = details.image_tokens;
-  const text = rawText === undefined ? undefined : readFiniteJsonNumber(rawText);
-  const image = rawImage === undefined ? undefined : readFiniteJsonNumber(rawImage);
+  const text = readFiniteJsonNumber(rawText);
+  const image = readFiniteJsonNumber(rawImage);
   if (rawText !== undefined && text === undefined) return null;
   if (rawImage !== undefined && image === undefined) return null;
   // A details object that carries neither split is as good as absent.
@@ -53,8 +53,8 @@ const tokenUsageFromOpenAIImagesBody = (body: unknown): TokenUsage | null => {
     output_tokens_details: outputDetails,
   } = usage;
 
-  const inputTotal = rawInputTotal === undefined ? undefined : readFiniteJsonNumber(rawInputTotal);
-  const outputTotal = rawOutputTotal === undefined ? undefined : readFiniteJsonNumber(rawOutputTotal);
+  const inputTotal = readFiniteJsonNumber(rawInputTotal);
+  const outputTotal = readFiniteJsonNumber(rawOutputTotal);
   if (rawInputTotal !== undefined && inputTotal === undefined) return null;
   if (rawOutputTotal !== undefined && outputTotal === undefined) return null;
   if (inputTotal === undefined && outputTotal === undefined) return null;

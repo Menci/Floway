@@ -1,6 +1,5 @@
 import type { IROutputUsage } from '../../../ir/output/types.ts';
-import { requireTokenCount } from '../../../shared/token-count.ts';
-import type { MaybeRaw } from '@floway-dev/json-shared';
+import { requireNonNegativeSafeJsonInteger, type MaybeRaw } from '@floway-dev/json-shared';
 import { splitInclusiveInputTokens } from '@floway-dev/protocols/common';
 
 // The usage fields read here: the protocol usage plus the modality and cache-creation counts that compatible upstreams add.
@@ -21,7 +20,7 @@ interface OpenAIResponsesUsageFields {
 
 export const usageToIR = (usage: OpenAIResponsesUsageFields): IROutputUsage => {
   const result: Partial<Record<keyof IROutputUsage, number>> = {};
-  const put = (key: keyof IROutputUsage, value: MaybeRaw<number> | undefined | null): void => { if (value != null) result[key] = requireTokenCount(key, value); };
+  const put = (key: keyof IROutputUsage, value: MaybeRaw<number> | undefined | null): void => { if (value != null) result[key] = requireNonNegativeSafeJsonInteger(value, key); };
   put('input_tokens_inclusive', usage.input_tokens);
   put('output_tokens_inclusive', usage.output_tokens);
   put('total_tokens', usage.total_tokens);

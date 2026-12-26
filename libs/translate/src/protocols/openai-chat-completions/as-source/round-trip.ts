@@ -29,15 +29,13 @@ export type OpenAIChatCompletionsSidecarDetail = { type: 'reasoning.encrypted'; 
 
 const reasoningFields = ['reasoning', 'reasoning_text', 'reasoning_content'] as const;
 
-const isRecord = isJsonObject;
-
 const reasoningDetails = <TText extends TextValue = string>(turn: OpenAIChatCompletionsSourceAssistantTurn<TText>): unknown[] =>
   Array.isArray(turn.reasoning_details) ? turn.reasoning_details : [];
 
 const reasoningDetailsMaterial = (turn: OpenAIChatCompletionsSourceAssistantTurn): IRJSONObject[] => {
   const materials: IRJSONObject[] = [];
   for (const value of reasoningDetails(turn)) {
-    const item = isRecord(value) ? value : undefined;
+    const item = isJsonObject(value) ? value : undefined;
     if (item?.type === 'reasoning.summary' && typeof item.summary === 'string') materials.push({ type: item.type, summary: item.summary });
     else if (typeof item?.type === 'string') materials.push({ type: item.type });
     else materials.push({});
@@ -96,7 +94,7 @@ export const findOpenAIChatCompletionsSidecarOccurrences = <TText extends TextVa
   turn: OpenAIChatCompletionsSourceAssistantTurn<TText>,
 ): SidecarOccurrence<OpenAIChatCompletionsSourceAssistantTurn<TText>>[] => {
   const details = reasoningDetails(turn);
-  return details.flatMap((detail, detailIndex) => !isRecord(detail) || detail.type !== 'reasoning.encrypted' || typeof detail.data !== 'string' ? [] : [{
+  return details.flatMap((detail, detailIndex) => !isJsonObject(detail) || detail.type !== 'reasoning.encrypted' || typeof detail.data !== 'string' ? [] : [{
     data: detail.data,
     withoutSidecar: () => ({ ...turn, reasoning_details: details.filter((_, index) => index !== detailIndex) }),
   }]);
@@ -116,7 +114,7 @@ export const collectOpenAIChatCompletionsReplayContents = (turn: OpenAIChatCompl
   collectText(turn.refusal);
   for (const field of reasoningFields) collectText(turn[field]);
   for (const value of reasoningDetails(turn)) {
-    if (isRecord(value) && value.type === 'reasoning.summary' && isTextValue(value.summary)) candidates.push(value.summary);
+    if (isJsonObject(value) && value.type === 'reasoning.summary' && isTextValue(value.summary)) candidates.push(value.summary);
   }
   if (turn.function_call != null) collectText(turn.function_call.arguments);
   for (const call of turn.tool_calls ?? []) collectText(call.type === 'function' ? call.function.arguments : call.custom.input);

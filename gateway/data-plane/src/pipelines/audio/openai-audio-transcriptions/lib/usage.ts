@@ -36,7 +36,7 @@ const audioDurationMeasurement = (seconds: unknown, label: string): UsageMeasure
   };
 };
 
-const readNonNegativeAudioTokenCount = (value: unknown, field: string): number => {
+const requireNonNegativeAudioTokenCount = (value: unknown, field: string): number => {
   const parsed = readSafeJsonInteger(value);
   if (parsed === undefined || parsed < 0) {
     throw new Error(`Audio transcription token usage.${field} must be a non-negative safe integer`);
@@ -60,9 +60,9 @@ export const openaiAudioTranscriptionUsageMeasurement = (body: unknown): UsageMe
   }
 
   if (usage.type !== 'tokens') return requestOnlyUsageMeasurement();
-  const inputTokens = readNonNegativeAudioTokenCount(usage.input_tokens, 'input_tokens');
-  const outputTokens = readNonNegativeAudioTokenCount(usage.output_tokens, 'output_tokens');
-  const totalTokens = readNonNegativeAudioTokenCount(usage.total_tokens, 'total_tokens');
+  const inputTokens = requireNonNegativeAudioTokenCount(usage.input_tokens, 'input_tokens');
+  const outputTokens = requireNonNegativeAudioTokenCount(usage.output_tokens, 'output_tokens');
+  const totalTokens = requireNonNegativeAudioTokenCount(usage.total_tokens, 'total_tokens');
   if (totalTokens !== inputTokens + outputTokens) {
     throw new Error('Audio transcription token usage.total_tokens must equal input_tokens plus output_tokens');
   }
@@ -75,10 +75,10 @@ export const openaiAudioTranscriptionUsageMeasurement = (body: unknown): UsageMe
     const details = usage.input_token_details;
     const textTokens = details.text_tokens === undefined
       ? undefined
-      : readNonNegativeAudioTokenCount(details.text_tokens, 'input_token_details.text_tokens');
+      : requireNonNegativeAudioTokenCount(details.text_tokens, 'input_token_details.text_tokens');
     const audioTokens = details.audio_tokens === undefined
       ? undefined
-      : readNonNegativeAudioTokenCount(details.audio_tokens, 'input_token_details.audio_tokens');
+      : requireNonNegativeAudioTokenCount(details.audio_tokens, 'input_token_details.audio_tokens');
     if ((textTokens ?? 0) + (audioTokens ?? 0) > inputTokens) {
       throw new Error('Audio transcription token usage.input_token_details must not exceed input_tokens');
     }

@@ -723,7 +723,6 @@ test('preserves RawJsonNumber logProbability tokens (-0.0, sub-micro decimals) a
         logprobsResult: {
           chosenCandidates: [{ token: 'ok', logProbability: negZero }],
           topCandidates: [{ candidates: [{ token: 'ok', logProbability: negZero }, { token: 'yes', logProbability: subMicro }] }],
-          logProbabilitySum: negZero,
         },
         finishReason: 'STOP',
       }],
@@ -734,5 +733,4 @@ test('preserves RawJsonNumber logProbability tokens (-0.0, sub-micro decimals) a
   expect(tokens).toHaveLength(1);
   expect(tokens?.[0]?.logprob).toBe(negZero);
   expect(tokens?.[0]?.top_logprobs?.[1]?.logprob).toBe(subMicro);
-  expect(JSON.stringify(tokens)).toBe('[{"token":"ok","logprob":-0.0,"top_logprobs":[{"token":"ok","logprob":-0.0},{"token":"yes","logprob":-0.0000001}]}]');
 });

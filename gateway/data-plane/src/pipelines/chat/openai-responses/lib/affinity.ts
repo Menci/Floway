@@ -25,7 +25,7 @@ import {
 } from '../../common/lib/affinity.ts';
 import { isOpenAIResponsesCompactShimItem } from './compact.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
-import { readSafeJsonInteger, requireNonNegativeJsonInteger, type TextValue } from '@floway-dev/json-shared';
+import { readSafeJsonInteger, requireNonNegativeSafeJsonInteger, type TextValue } from '@floway-dev/json-shared';
 import {
   createStream,
   ok,
@@ -409,9 +409,6 @@ const canCarryAffinity = (item: OpenAIResponsesOutputItemEx): boolean =>
   !isOpenAIResponsesCompactShimItem(item)
   && ['reasoning', 'compaction', 'compaction_summary', 'context_compaction', 'agent_message', 'program'].includes(item.type);
 
-const requireNonNegativeIndex = (label: string, value: unknown): number =>
-  requireNonNegativeJsonInteger(value, `OpenAI Responses ${label}`);
-
 const addSequenceOffset = <T extends OpenAIResponsesStreamEventEx>(event: T, offset: number): T => {
   if (offset === 0 || event.sequence_number === undefined) return event;
   const seq = readSafeJsonInteger(event.sequence_number);
@@ -471,7 +468,7 @@ export const wrapOpenAIResponsesAffinityEgress = <S>(
       const shifted = (event: OpenAIResponsesStreamEventEx): OpenAIResponsesStreamEventEx => {
         const outputShifted = prefix !== undefined && 'output_index' in event
           ? (() => {
-              const outputIndex = requireNonNegativeIndex('output_index', event.output_index);
+              const outputIndex = requireNonNegativeSafeJsonInteger(event.output_index, 'OpenAI Responses output_index');
               return { ...event, output_index: outputIndex + outputIndexOffset(outputIndex) } as OpenAIResponsesStreamEventEx;
             })()
           : event;
@@ -591,7 +588,7 @@ export const wrapOpenAIResponsesAffinityEgress = <S>(
           const rawEvent = item.value;
 
           if (rawEvent.type === 'response.output_item.added') {
-            const outputIndex = requireNonNegativeIndex('output_index', rawEvent.output_index);
+            const outputIndex = requireNonNegativeSafeJsonInteger(rawEvent.output_index, 'OpenAI Responses output_index');
             const natural = { ...rawEvent, item: await wrapItem(rawEvent.item, outputIndex) };
             if (firstItem === undefined) {
               firstItem = { outputIndex, canCarry: canCarryAffinity(natural.item) };
@@ -602,7 +599,7 @@ export const wrapOpenAIResponsesAffinityEgress = <S>(
           }
 
           if (rawEvent.type === 'response.output_item.done') {
-            const outputIndex = requireNonNegativeIndex('output_index', rawEvent.output_index);
+            const outputIndex = requireNonNegativeSafeJsonInteger(rawEvent.output_index, 'OpenAI Responses output_index');
             const natural = { ...rawEvent, item: await wrapItem(rawEvent.item, outputIndex) };
             if (firstItem === undefined) {
               firstItem = { outputIndex, canCarry: canCarryAffinity(natural.item) };

@@ -18,7 +18,7 @@ import {
   isJsonObject,
   parseJSONWithRawNumbers,
   readSafeJsonInteger,
-  requireNonNegativeJsonInteger,
+  requireNonNegativeSafeJsonInteger,
   type TextValue,
 } from '@floway-dev/json-shared';
 import {
@@ -840,7 +840,7 @@ const consumeTurnStreaming = async function* (args: {
     }
 
     if (event.type === 'response.output_item.added') {
-      const upstreamIndex = requireNonNegativeJsonInteger(event.output_index, 'OpenAI Responses output_index');
+      const upstreamIndex = requireNonNegativeSafeJsonInteger(event.output_index, 'OpenAI Responses output_index');
       const addedItem = event.item;
       if (addedItem.type === 'function_call' && dispatchers.has(addedItem.name)) {
         interceptedByUpstreamIndex.set(upstreamIndex, {
@@ -873,7 +873,7 @@ const consumeTurnStreaming = async function* (args: {
     }
 
     if (event.type === 'response.output_item.done') {
-      const upstreamIndex = requireNonNegativeJsonInteger(event.output_index, 'OpenAI Responses output_index');
+      const upstreamIndex = requireNonNegativeSafeJsonInteger(event.output_index, 'OpenAI Responses output_index');
       const intercepted = interceptedByUpstreamIndex.get(upstreamIndex);
       if (intercepted !== undefined) {
         if (

@@ -177,8 +177,6 @@ const MISTRAL_FUNCTION_CALL_FIELDS = new Set(['name', 'arguments']);
 const MISTRAL_TOOL_FIELDS = new Set(['type', 'function']);
 const MISTRAL_FUNCTION_FIELDS = new Set(['name', 'description', 'parameters', 'strict']);
 
-const isRecord = isJsonObject;
-
 const pickAllowed = (source: object, allowed: ReadonlySet<string>): Record<string, unknown> => {
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(source)) {
@@ -189,11 +187,11 @@ const pickAllowed = (source: object, allowed: ReadonlySet<string>): Record<strin
 
 const narrowChild = (parent: Record<string, unknown>, key: string, allowed: ReadonlySet<string>): Record<string, unknown> => {
   const child = parent[key];
-  return isRecord(child) ? { ...parent, [key]: pickAllowed(child, allowed) } : parent;
+  return isJsonObject(child) ? { ...parent, [key]: pickAllowed(child, allowed) } : parent;
 };
 
 const narrowMistralToolCall = (toolCall: unknown): unknown =>
-  isRecord(toolCall) ? narrowChild(pickAllowed(toolCall, MISTRAL_TOOL_CALL_FIELDS), 'function', MISTRAL_FUNCTION_CALL_FIELDS) : toolCall;
+  isJsonObject(toolCall) ? narrowChild(pickAllowed(toolCall, MISTRAL_TOOL_CALL_FIELDS), 'function', MISTRAL_FUNCTION_CALL_FIELDS) : toolCall;
 
 const narrowMistralMessage = <TText extends TextValue>(message: OpenAIChatCompletionsMessageEx<TText>): OpenAIChatCompletionsMessageEx<TText> => {
   const allowed = MISTRAL_MESSAGE_FIELDS_BY_ROLE[message.role];
@@ -206,7 +204,7 @@ const narrowMistralMessage = <TText extends TextValue>(message: OpenAIChatComple
 };
 
 const narrowMistralTool = (tool: unknown): unknown =>
-  isRecord(tool) ? narrowChild(pickAllowed(tool, MISTRAL_TOOL_FIELDS), 'function', MISTRAL_FUNCTION_FIELDS) : tool;
+  isJsonObject(tool) ? narrowChild(pickAllowed(tool, MISTRAL_TOOL_FIELDS), 'function', MISTRAL_FUNCTION_FIELDS) : tool;
 
 export const normalizeVendorMistralOutbound = <TText extends TextValue = string>(
   payload: OpenAIChatCompletionsPayloadEx<TText>,
@@ -217,7 +215,7 @@ export const normalizeVendorMistralOutbound = <TText extends TextValue = string>
   }
   const messages = payload.messages.map(narrowMistralMessage);
   if (Array.isArray(narrowed.tools)) narrowed.tools = narrowed.tools.map(narrowMistralTool);
-  if (isRecord(payload.stream_options)) {
+  if (isJsonObject(payload.stream_options)) {
     const kept = pickAllowed(payload.stream_options, MISTRAL_STREAM_OPTIONS_FIELDS);
     if (Object.keys(kept).length > 0) narrowed.stream_options = kept;
   }

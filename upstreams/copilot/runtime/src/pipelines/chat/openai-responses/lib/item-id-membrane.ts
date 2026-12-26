@@ -1,5 +1,5 @@
 import { unwrapCopilotItemId, wrapCopilotItemId } from './item-id-carrier.ts';
-import { encodeHex, readSafeJsonInteger, requireNonNegativeJsonInteger, type TextValue } from '@floway-dev/json-shared';
+import { encodeHex, readSafeJsonInteger, requireNonNegativeSafeJsonInteger, type TextValue } from '@floway-dev/json-shared';
 import {
   isOpenAIResponsesCompactionItem,
   type CanonicalOpenAIResponsesInputItem,
@@ -172,7 +172,7 @@ const normalizeItemLifecycleEvent = (
 ): OpenAIResponsesStreamEventEx | null => {
   if (event.type === 'response.output_item.added') {
     if (!shouldNormalizeItem(event.item)) return event;
-    const outputIndex = requireNonNegativeJsonInteger(event.output_index, 'Copilot OpenAI Responses output_index');
+    const outputIndex = requireNonNegativeSafeJsonInteger(event.output_index, 'Copilot OpenAI Responses output_index');
     const tracked = trackObservedItem(state, outputIndex, event.item);
     if (tracked.added) {
       throw new TypeError(`Copilot OpenAI Responses emitted output_item.added twice for output_index ${outputIndex}`);
@@ -183,7 +183,7 @@ const normalizeItemLifecycleEvent = (
 
   if (event.type === 'response.output_item.done') {
     if (!shouldNormalizeItem(event.item)) return event;
-    const outputIndex = requireNonNegativeJsonInteger(event.output_index, 'Copilot OpenAI Responses output_index');
+    const outputIndex = requireNonNegativeSafeJsonInteger(event.output_index, 'Copilot OpenAI Responses output_index');
     const tracked = trackObservedItem(state, outputIndex, event.item);
     return { ...event, item: normalizeObservedItem(event.item, tracked.publicId) };
   }

@@ -12,7 +12,7 @@ import {
   isTextValue,
   parseJSONWithRawNumbers,
   readSafeJsonInteger,
-  requireNonNegativeJsonInteger,
+  requireNonNegativeSafeJsonInteger,
   type TextValue,
 } from '@floway-dev/json-shared';
 import {
@@ -731,7 +731,7 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
       }
 
       if (event.type === 'content_block_start') {
-        const eventIndex = requireNonNegativeJsonInteger(event.index, 'Anthropic content_block_start index');
+        const eventIndex = requireNonNegativeSafeJsonInteger(event.index, 'Anthropic content_block_start index');
         if (activeBlocks.has(eventIndex)) {
           throw new Error(`upstream Anthropic Messages SSE opened content block ${eventIndex} twice.`);
         }
@@ -765,7 +765,7 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
       }
 
       if (event.type === 'content_block_delta') {
-        const eventIndex = requireNonNegativeJsonInteger(event.index, 'Anthropic content_block_delta index');
+        const eventIndex = requireNonNegativeSafeJsonInteger(event.index, 'Anthropic content_block_delta index');
         const activeBlock = activeBlocks.get(eventIndex);
         if (activeBlock === undefined) {
           throw new Error(`upstream Anthropic Messages SSE emitted content_block_delta for unopened block ${eventIndex}.`);
@@ -791,7 +791,7 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
       }
 
       if (event.type === 'content_block_stop') {
-        const eventIndex = requireNonNegativeJsonInteger(event.index, 'Anthropic content_block_stop index');
+        const eventIndex = requireNonNegativeSafeJsonInteger(event.index, 'Anthropic content_block_stop index');
         const activeBlock = activeBlocks.get(eventIndex);
         if (activeBlock === undefined) {
           throw new Error(`upstream Anthropic Messages SSE emitted content_block_stop for unopened block ${eventIndex}.`);

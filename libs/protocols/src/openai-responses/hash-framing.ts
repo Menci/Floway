@@ -1,6 +1,7 @@
 import {
-  isRawNumber,
+  isJsonNumber,
   isLazyText,
+  jsonNumberText,
   type ExternalBlobRef,
   type TextValue,
 } from '@floway-dev/json-shared';
@@ -220,21 +221,14 @@ export const writeValueToHashStream = (value: unknown, sink: HashByteSink): void
     writeStringToHashStream(value, sink);
     return;
   }
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) {
+  if (isJsonNumber(value)) {
+    if (typeof value === 'number' && !Number.isFinite(value)) {
       sink.writeBytes(TAG_NULL_BYTES);
       return;
     }
-    const text = String(value);
+    const text = jsonNumberText(value);
     writeTaggedLength(TAG_NUMBER, text.length, sink);
     sink.writeUtf8(text);
-    return;
-  }
-  if (isRawNumber(value)) {
-    const text = value.rawJSON;
-    const byteLength = wtf8ByteLength(text);
-    writeTaggedLength(TAG_NUMBER, byteLength, sink);
-    writeInlineStringBytes(text, byteLength, sink);
     return;
   }
   if (typeof value === 'boolean') {

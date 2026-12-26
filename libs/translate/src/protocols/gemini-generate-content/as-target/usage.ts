@@ -1,6 +1,5 @@
 import type { IROutputUsage } from '../../../ir/output/types.ts';
-import { requireTokenCount } from '../../../shared/token-count.ts';
-import type { MaybeRaw } from '@floway-dev/json-shared';
+import { requireNonNegativeSafeJsonInteger, type MaybeRaw } from '@floway-dev/json-shared';
 import { splitInclusiveInputTokens } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentModalityTokenCount, GeminiGenerateContentUsageMetadata } from '@floway-dev/protocols/gemini-generate-content';
 
@@ -24,7 +23,7 @@ const collectModalityCounts = (
   for (const entry of details) {
     const key = entry.modality == null ? undefined : mapping.get(entry.modality);
     if (key === undefined || entry.tokenCount == null) continue;
-    result[key] = (result[key] ?? 0) + requireTokenCount(key, entry.tokenCount);
+    result[key] = (result[key] ?? 0) + requireNonNegativeSafeJsonInteger(entry.tokenCount, key);
   }
 };
 
@@ -35,15 +34,15 @@ const collectModalityCounts = (
 export const usageToIR = (usage: GeminiGenerateContentUsageMetadata): IROutputUsage => {
   const result: Partial<Record<keyof IROutputUsage, number>> = {};
   const put = (key: keyof IROutputUsage, value: MaybeRaw<number> | null | undefined): void => {
-    if (value != null) result[key] = requireTokenCount(key, value);
+    if (value != null) result[key] = requireNonNegativeSafeJsonInteger(value, key);
   };
 
   const prompt = usage.promptTokenCount == null
     ? undefined
-    : requireTokenCount('input_tokens_inclusive', usage.promptTokenCount);
+    : requireNonNegativeSafeJsonInteger(usage.promptTokenCount, 'input_tokens_inclusive');
   const toolUsePrompt = usage.toolUsePromptTokenCount == null
     ? undefined
-    : requireTokenCount('input_tokens_inclusive', usage.toolUsePromptTokenCount);
+    : requireNonNegativeSafeJsonInteger(usage.toolUsePromptTokenCount, 'input_tokens_inclusive');
   if (prompt !== undefined || toolUsePrompt !== undefined) {
     result.input_tokens_inclusive = (prompt ?? 0) + (toolUsePrompt ?? 0);
   }
@@ -52,10 +51,10 @@ export const usageToIR = (usage: GeminiGenerateContentUsageMetadata): IROutputUs
 
   const candidates = usage.candidatesTokenCount == null
     ? undefined
-    : requireTokenCount('output_tokens_inclusive', usage.candidatesTokenCount);
+    : requireNonNegativeSafeJsonInteger(usage.candidatesTokenCount, 'output_tokens_inclusive');
   const thoughts = usage.thoughtsTokenCount == null
     ? undefined
-    : requireTokenCount('reasoning_tokens', usage.thoughtsTokenCount);
+    : requireNonNegativeSafeJsonInteger(usage.thoughtsTokenCount, 'reasoning_tokens');
   if (candidates !== undefined || thoughts !== undefined) {
     result.output_tokens_inclusive = (candidates ?? 0) + (thoughts ?? 0);
   }

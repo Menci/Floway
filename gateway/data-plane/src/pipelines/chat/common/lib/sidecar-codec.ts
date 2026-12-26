@@ -73,8 +73,6 @@ const restoreCBORValue = (value: unknown): unknown => {
   return value;
 };
 
-const isRecord = isJsonObject;
-
 type AuthenticatedSidecar = Record<string, unknown> & { domain: number };
 
 const hasValidDomain = (envelope: Record<string, unknown>): envelope is AuthenticatedSidecar =>
@@ -100,7 +98,7 @@ export const createSidecarCodecFactory = (serverSecret: string): SidecarCodecFac
     const data = buffer.subarray(SIGNATURE_LENGTH);
     if (!await crypto.subtle.verify('HMAC', await cryptoKey, Uint8Array.from(signature), Uint8Array.from(data))) return undefined;
     const envelope: unknown = decodeCBOR(data);
-    if (!isRecord(envelope)) throw new TypeError('Authenticated sidecar envelope is invalid');
+    if (!isJsonObject(envelope)) throw new TypeError('Authenticated sidecar envelope is invalid');
     if (!hasValidDomain(envelope)) throw new TypeError('Authenticated sidecar domain is invalid');
     return envelope;
   };

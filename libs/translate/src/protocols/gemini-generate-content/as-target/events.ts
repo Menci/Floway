@@ -14,7 +14,7 @@ import { generateContentServiceTierToIR } from '../service-tier.ts';
 import type { GeminiGenerateContentInputAssistantTurnState } from './assistant-turn.ts';
 import { geminiGenerateContentErrorFromEvent } from './error.ts';
 import { usageToIR } from './usage.ts';
-import { isJsonNumber, readSafeJsonInteger, requireNonNegativeJsonInteger } from '@floway-dev/json-shared';
+import { isJsonNumber, readSafeJsonInteger, requireNonNegativeSafeJsonInteger } from '@floway-dev/json-shared';
 import type { ProtocolFrame } from '@floway-dev/protocols/common';
 import {
   GEMINI_GENERATE_CONTENT_MISSING_TERMINAL_MESSAGE,
@@ -116,7 +116,7 @@ const resolveGroundingTarget = (
   if (choice.textRuns.length === 0) return undefined;
   if (choice.textRuns.length === 1) return { run: choice.textRuns[0], baseByte: 0 };
 
-  const endByte = segmentSpec?.endIndex === undefined ? undefined : readSafeJsonInteger(segmentSpec.endIndex);
+  const endByte = readSafeJsonInteger(segmentSpec?.endIndex);
   const startByte = segmentSpec?.startIndex === undefined ? 0 : readSafeJsonInteger(segmentSpec.startIndex);
   if (endByte === undefined || startByte === undefined || endByte <= startByte) {
     return { run: choice.textRuns.at(-1)!, baseByte: 0 };
@@ -175,8 +175,7 @@ const groundingChunkToCitation = (
   if (retrieved === undefined) return undefined;
   const source = typeof retrieved.uri === 'string' && retrieved.uri !== '' ? retrieved.uri : undefined;
   const sourceText = typeof retrieved.text === 'string' && retrieved.text !== '' ? retrieved.text : undefined;
-  if (source === undefined && sourceText === undefined) return undefined;
-  const rawPageNumber = retrieved.pageNumber === undefined ? undefined : readSafeJsonInteger(retrieved.pageNumber);
+  const rawPageNumber = readSafeJsonInteger(retrieved.pageNumber);
   const pageNumber = rawPageNumber !== undefined && rawPageNumber > 0
     ? rawPageNumber
     : undefined;
@@ -227,7 +226,7 @@ const applyGroundingMetadata = (choice: GenerateContentChoiceState, metadata: Ge
             run,
             baseByte,
             support.segment?.startIndex === undefined ? undefined : readSafeJsonInteger(support.segment.startIndex),
-            support.segment?.endIndex === undefined ? undefined : readSafeJsonInteger(support.segment.endIndex),
+            readSafeJsonInteger(support.segment?.endIndex),
           );
           rangeComputed = true;
         }
@@ -567,7 +566,7 @@ export const readGeminiGenerateContentEvents = async function* (
     }
 
     for (const candidate of event.candidates ?? []) {
-      const wireIndex = candidate.index === undefined ? 0 : requireNonNegativeJsonInteger(candidate.index, 'Gemini candidate index');
+      const wireIndex = candidate.index === undefined ? 0 : requireNonNegativeSafeJsonInteger(candidate.index, 'Gemini candidate index');
       const existing = choices.get(wireIndex);
 
       const finishReason = candidate.finishReason;

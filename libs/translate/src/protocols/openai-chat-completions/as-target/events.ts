@@ -13,7 +13,7 @@ import { usageToIR } from './usage.ts';
 import {
   isJsonObject,
   readSafeJsonInteger,
-  requireNonNegativeJsonInteger,
+  requireNonNegativeSafeJsonInteger,
   requireSafeJsonInteger,
 } from '@floway-dev/json-shared';
 import type { ProtocolFrame } from '@floway-dev/protocols/common';
@@ -494,7 +494,7 @@ export const readOpenAIChatCompletionsEvents = async function* (
   };
 
   const readChoice = (chunk: ChatChunk, entry: ChatChoiceEvent): void => {
-    const index = requireNonNegativeJsonInteger(entry.index, 'ChatCompletions choice index');
+    const index = requireNonNegativeSafeJsonInteger(entry.index, 'ChatCompletions choice index');
     const nativeDelta = entry.delta;
     const deltaIsObject = isDelta(nativeDelta);
     const delta: ChatDelta = deltaIsObject ? nativeDelta : {};

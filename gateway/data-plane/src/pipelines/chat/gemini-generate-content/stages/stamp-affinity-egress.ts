@@ -9,7 +9,7 @@ import {
   isGeminiOpenAIImageTarget,
 } from '../lib/shape.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
-import { requireNonNegativeJsonInteger, type TextValue } from '@floway-dev/json-shared';
+import { requireNonNegativeSafeJsonInteger, type TextValue } from '@floway-dev/json-shared';
 import {
   createStream,
   defineStep,
@@ -152,7 +152,7 @@ const cloneGeminiGenerateContentEvent = (event: WireResult): GeminiGenerateConte
       ? {}
       : {
           candidates: candidates.map(candidate => {
-            const index = candidate.index === undefined ? 0 : requireNonNegativeJsonInteger(candidate.index, 'Gemini candidate index');
+            const index = candidate.index === undefined ? 0 : requireNonNegativeSafeJsonInteger(candidate.index, 'Gemini candidate index');
             return {
               ...candidate,
               index,

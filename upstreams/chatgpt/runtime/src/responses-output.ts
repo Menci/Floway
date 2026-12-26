@@ -1,4 +1,4 @@
-import { requireNonNegativeJsonInteger } from '@floway-dev/json-shared';
+import { requireNonNegativeSafeJsonInteger } from '@floway-dev/json-shared';
 import type { OpenAIResponsesOutputItemEx, OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 
 // Codex can close messages and native compaction items but omit them from its
@@ -18,7 +18,7 @@ export const createChatGPTResponsesOutputRestorer = (): ((
 
   return event => {
     if (event.type === 'response.output_item.added' || event.type === 'response.output_item.done') {
-      const outputIndex = requireNonNegativeJsonInteger(event.output_index, 'ChatGPT output_index');
+      const outputIndex = requireNonNegativeSafeJsonInteger(event.output_index, 'ChatGPT output_index');
       if (event.item.id != null) {
         const previousIndex = itemIndices.get(event.item.id);
         if (previousIndex !== undefined && previousIndex !== outputIndex) {

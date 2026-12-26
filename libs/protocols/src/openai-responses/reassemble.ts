@@ -4,7 +4,7 @@ import type {
   OpenAIResponsesStreamEventEx,
 } from './index.ts';
 import { isOpenAIResponsesErrorEvent, isOpenAIResponsesTerminalEvent } from './terminal-event.ts';
-import { requireNonNegativeJsonInteger } from '@floway-dev/json-shared';
+import { requireNonNegativeSafeJsonInteger } from '@floway-dev/json-shared';
 
 export const OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE = 'OpenAI Responses stream ended without a terminal event.';
 
@@ -50,7 +50,7 @@ export const createOpenAIResponsesEventAccumulator = (): OpenAIResponsesEventAcc
       return;
     }
     if (event.type === 'response.output_item.done') {
-      const outputIndex = requireNonNegativeJsonInteger(event.output_index, 'OpenAI Responses output_index');
+      const outputIndex = requireNonNegativeSafeJsonInteger(event.output_index, 'OpenAI Responses output_index');
       closedItems.set(outputIndex, event.item);
       return;
     }
