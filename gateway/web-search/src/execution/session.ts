@@ -3,7 +3,7 @@ import { fetchPageAndRecordUsage } from '../fetch-page.ts';
 import type { SearchOperation, SearchRequestIR } from '../ir/request.ts';
 import type { SearchOutcome, SearchPage, SearchResultIR } from '../ir/result.ts';
 import { runWebImageSearchAndRecordUsage, runWebSearchAndRecordUsage } from '../search.ts';
-import type { ConfiguredWebSearchBackend, WebSearchBackendRequest } from '../types.ts';
+import type { ConfiguredWebSearchBackend, WebSearchBackendFailure, WebSearchBackendRequest } from '../types.ts';
 import { intersectAllowedDomains, isUrlAllowed } from './filters.ts';
 import { findInPage } from './find.ts';
 import { matchPages, type PageOutcome } from './pages.ts';
@@ -37,7 +37,6 @@ const unavailable = (configured: Exclude<ConfiguredWebSearchBackend, ActiveBacke
 const runQuery = async (
   op: Query,
   request: SearchRequestIR,
-  active: ActiveBackend,
   options: SessionOptions,
   signal: AbortSignal,
 ): Promise<SearchOutcome<Query>> => {
@@ -47,6 +46,9 @@ const runQuery = async (
   if (allowedDomains?.length === 0) {
     return { operationId: op.id, status: 'skipped', reason: 'empty-domain-intersection' };
   }
+  const active = await options.getBackend();
+  if (signal.aborted) throw signal.reason;
+  if (active.type !== 'enabled') return { operationId: op.id, ...unavailable(active) };
   const query: WebSearchBackendRequest = {
     ...filters,
     query: op.query,
@@ -56,19 +58,17 @@ const runQuery = async (
     signal,
   };
   const args = { backend: active.impl, backendName: active.backend, keyId: options.apiKeyId, repo: options.repo, request: query };
-  if (signal.aborted) throw signal.reason;
-  const result = op.kind === 'search'
-    ? await runWebSearchAndRecordUsage(args)
-    : await runWebImageSearchAndRecordUsage(args);
-  if (signal.aborted) throw signal.reason;
-  if (result.type === 'error') {
-    return { operationId: op.id, status: 'failed', scope: 'operation', error: backendError(result) };
+  const failed = (failure: WebSearchBackendFailure) => ({
+    operationId: op.id, status: 'failed', scope: 'operation', error: backendError(failure),
+  } as const);
+  if (op.kind === 'search') {
+    const result = await runWebSearchAndRecordUsage(args);
+    return result.type === 'error' ? failed(result)
+      : { operationId: op.id, status: 'ok', value: { kind: 'search', hits: result.results } };
   }
-  return {
-    operationId: op.id,
-    status: 'ok',
-    value: 'images' in result ? { kind: 'image-search', images: result.images } : { kind: 'search', hits: result.results },
-  };
+  const result = await runWebImageSearchAndRecordUsage(args);
+  return result.type === 'error' ? failed(result)
+    : { operationId: op.id, status: 'ok', value: { kind: 'image-search', images: result.images } };
 };
 
 // A session belongs to one tool loop. Configuration resolution can be shared
@@ -78,35 +78,38 @@ export const createSearchSession = (options: SessionOptions): SearchSession => {
 
   const loadPages = async (
     request: SearchRequestIR,
-    getBackend: SessionOptions['getBackend'],
+    requested: ReadonlySet<string>,
     signal: AbortSignal,
   ): Promise<Map<string, PageOutcome>> => {
     const pages = new Map<string, PageOutcome>();
-    const pending = new Set<string>();
+    const urls: string[] = [];
+    const filters = request.filters ?? {};
     const maxBytes = resolveFetchPageMaxBytes(request.limits?.maxPageBytes);
-    const cacheKey = (url: string) => JSON.stringify([request.filters?.access, maxBytes, url]);
-    for (const op of request.operations) {
-      if (op.kind !== 'open' && op.kind !== 'find') continue;
-      const url = op.url;
-      if (pages.has(url) || pending.has(url)) continue;
-      if (!isUrlAllowed(url, request.filters ?? {})) {
-        pages.set(url, { status: 'skipped', reason: 'blocked-url' });
+    const cacheKey = (url: string) => JSON.stringify([filters.access, maxBytes, url]);
+    const blocked = { status: 'skipped', reason: 'blocked-url' } as const;
+    // A redirect may leave the allowed domains. Cached pages are subject to
+    // the current call's filters, including calls that only find text.
+    const checkPage = (page: SearchPage): PageOutcome =>
+      page.returnedUrl === page.requestedUrl || isUrlAllowed(page.returnedUrl, filters)
+        ? { status: 'ok', page } : blocked;
+    for (const url of requested) {
+      if (!isUrlAllowed(url, filters)) {
+        pages.set(url, blocked);
         continue;
       }
       const cached = cache.get(cacheKey(url));
-      if (cached === undefined) pending.add(url);
-      else pages.set(url, { status: 'ok', page: cached });
+      if (cached === undefined) urls.push(url);
+      else pages.set(url, checkPage(cached));
     }
-    if (pending.size === 0) return pages;
+    if (urls.length === 0) return pages;
 
-    const active = await getBackend();
+    const active = await options.getBackend();
     if (signal.aborted) throw signal.reason;
     if (active.type !== 'enabled') {
       const failure = unavailable(active);
-      for (const url of pending) pages.set(url, failure);
+      for (const url of urls) pages.set(url, failure);
       return pages;
     }
-    const urls = [...pending];
     const result = await fetchPageAndRecordUsage({
       backend: active.impl,
       backendName: active.backend,
@@ -121,7 +124,8 @@ export const createSearchSession = (options: SessionOptions): SearchSession => {
       return pages;
     }
     const matched = matchPages(urls, result, options.pageMatching ?? 'one-to-one');
-    for (const [url, outcome] of matched) {
+    for (const [url, entry] of matched) {
+      const outcome = entry.status === 'ok' ? checkPage(entry.page) : entry;
       if (outcome.status === 'ok') cache.set(cacheKey(url), outcome.page);
       pages.set(url, outcome);
     }
@@ -134,25 +138,20 @@ export const createSearchSession = (options: SessionOptions): SearchSession => {
     const { operations } = request;
     if (operations.length === 0) return { outcomes: [] };
     const ids = new Set<number>();
+    const pageUrls = new Set<string>();
     for (const op of operations) {
       if (ids.has(op.id)) throw new TypeError(`Duplicate search operation ID: ${op.id}`);
       ids.add(op.id);
+      if (op.kind === 'open' || op.kind === 'find') pageUrls.add(op.url);
     }
 
-    // A blocked or cached page needs no backend. Resolve once on first
-    // dispatch so unrelated configuration errors cannot mask those outcomes.
-    let backend: Promise<ConfiguredWebSearchBackend> | undefined;
-    const getBackend = () => backend ??= options.getBackend();
-    const pages = await loadPages(request, getBackend, signal);
+    const pages = pageUrls.size === 0 ? undefined : await loadPages(request, pageUrls, signal);
     if (signal.aborted) throw signal.reason;
     const outcomes = await Promise.all(operations.map(async (op): Promise<SearchOutcome> => {
       if (op.kind === 'search' || op.kind === 'image-search') {
-        const active = await getBackend();
-        if (signal.aborted) throw signal.reason;
-        if (active.type !== 'enabled') return { operationId: op.id, ...unavailable(active) };
-        return await runQuery(op, request, active, options, signal);
+        return await runQuery(op, request, options, signal);
       }
-      const fetched = pages.get(op.url);
+      const fetched = pages?.get(op.url);
       if (fetched === undefined) throw new Error(`Missing page outcome for operation ${op.id}`);
       if (fetched.status !== 'ok') return { operationId: op.id, ...fetched };
       return {

@@ -11,7 +11,6 @@ export interface SearchHit {
   readonly title: string;
   readonly content: readonly SearchTextBlock[];
   readonly snippet?: string;
-  readonly summary?: string;
   readonly publishedAt?: string;
   readonly updatedAt?: string;
   readonly crawledAt?: string;

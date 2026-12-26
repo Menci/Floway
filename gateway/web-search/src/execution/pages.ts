@@ -65,13 +65,14 @@ export const matchPages = (
   // Lookups by URL may reuse a page across fragment variants. One-to-one
   // matching claims each outcome only once, including per-URL failures.
   for (const canonical of [false, true]) {
+    if (pages.size === 0 && failures.size === 0) break;
     const key = canonical ? comparablePageUrl : (url: string) => url;
     const pageByUrl = Map.groupBy(pages, page => key(page.url));
-    const failureByUrl = Map.groupBy(failures, entry => key(entry.url));
+    const failureByUrl = byUrl ? undefined : Map.groupBy(failures, entry => key(entry.url));
     for (const url of urls) {
       if (outcomes.has(url)) continue;
       const normalized = key(url);
-      const failed = byUrl ? undefined : failureByUrl.get(normalized)?.shift();
+      const failed = failureByUrl?.get(normalized)?.shift();
       if (failed !== undefined) {
         outcomes.set(url, failure(failed));
         failures.delete(failed);

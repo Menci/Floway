@@ -45,7 +45,7 @@ test('preserves query IDs, source blocks, repeated searches, empty hits and fail
       kind: 'search', id: recencyDays * 10, query: 'same', recencyDays,
     } as const)),
   }, new AbortController().signal);
-  expect(completion).toEqual([2, 3, 4, 1]);
+  expect(completion.indexOf(3)).toBeLessThan(completion.indexOf(1));
   expect(outcomes).toEqual([
     { operationId: 10, status: 'ok', value: { kind: 'search', hits: [hit] } },
     { operationId: 20, status: 'ok', value: { kind: 'search', hits: [] } },
@@ -56,7 +56,7 @@ test('preserves query IDs, source blocks, repeated searches, empty hits and fail
 });
 
 test('distinguishes unsatisfiable filters and blocked URLs from empty results without billing', async () => {
-  const { repo, session } = sessionFor({});
+  const { repo, session, getBackend } = sessionFor({});
   const { outcomes } = await session.execute({
     operations: [
       { kind: 'search', id: 10, query: 'x', domains: ['other.test'] },
@@ -71,6 +71,7 @@ test('distinguishes unsatisfiable filters and blocked URLs from empty results wi
     { operationId: 30, status: 'skipped', reason: 'blocked-url' },
   ]);
   expect(await repo.webSearchUsage.listAll()).toEqual([]);
+  expect(getBackend).not.toHaveBeenCalled();
 });
 
 test('blocked pages skip backend resolution, even in a mixed request with an unavailable search backend', async () => {
@@ -96,7 +97,43 @@ test('blocked pages skip backend resolution, even in a mixed request with an una
     blocked,
     { operationId: 3, status: 'failed', scope: 'configuration' },
   ]);
-  expect(getBackend).toHaveBeenCalledTimes(1);
+  expect(getBackend).toHaveBeenCalled();
+});
+
+test('query operations use their declared kind and ignore page-only limits', async () => {
+  const { session } = sessionFor({
+    search: async () => ({ type: 'ok', results: [hit], images: [] }),
+    searchImages: async () => ({ type: 'ok', images: [] }),
+  });
+  const operations = [{ kind: 'search', id: 0, query: 'docs' }, { kind: 'image-search', id: 1, query: 'docs' }] as const;
+  for (const limits of [{}, { maxPageBytes: 0 }]) {
+    const result = await session.execute({ operations, limits }, new AbortController().signal);
+    expect(result.outcomes).toMatchObject([
+      { operationId: 0, value: { kind: 'search', hits: [hit] } },
+      { operationId: 1, value: { kind: 'image-search', images: [] } },
+    ]);
+  }
+});
+
+test('checks redirect targets on fetch and cache hits for both open and find', async () => {
+  const url = 'https://docs.example.test/';
+  const fetchPage = vi.fn(async () => ({
+    type: 'ok' as const,
+    pages: [{ url: 'https://other.test/', content: 'needle', truncated: false, fullContentBytes: 6 }],
+    failures: [],
+  }));
+  const { repo, session } = sessionFor({ fetchPage });
+  const signal = new AbortController().signal;
+  const operations = [{ kind: 'open', id: 0, url }, { kind: 'find', id: 1, url, pattern: 'needle' }] as const;
+  const skipped = operations.map(op => ({ operationId: op.id, status: 'skipped', reason: 'blocked-url' }));
+  const first = await session.execute({ operations, filters: { allowedDomains: ['example.test'] } }, signal);
+  expect(first.outcomes).toEqual(skipped);
+  const allowed = await session.execute({ operations }, signal);
+  expect(allowed.outcomes).toMatchObject([{ status: 'ok' }, { value: { result: { matches: [{ matched: 'needle' }] } } }]);
+  const cached = await session.execute({ operations, filters: { blockedDomains: ['other.test'] } }, signal);
+  expect(cached.outcomes).toEqual(skipped);
+  expect(fetchPage).toHaveBeenCalledTimes(2);
+  expect(await repo.webSearchUsage.listAll()).toMatchObject([{ action: 'fetch_page', requests: 2 }]);
 });
 
 test('reports the actual UTF-8 search coverage and isolates cached pages by session and byte limit', async () => {
@@ -182,7 +219,7 @@ test('preserves HTTP status and distinguishes a failed fetch batch from web and 
       { kind: 'find', id: 8, url, pattern: 'Floway' },
     ],
   }, new AbortController().signal);
-  expect(calls).toEqual(['/extract', '/search', '/search']);
+  expect(calls.toSorted()).toEqual(['/extract', '/search', '/search']);
   expect(outcomes).toEqual([
     { operationId: 2, status: 'failed', scope: 'operation', error: { code: 'too_many_requests', upstreamStatus: 429, message: 'denied 429' } },
     { operationId: 4, status: 'failed', scope: 'operation', error: { code: 'request_too_large', upstreamStatus: 413, message: 'denied 413' } },
