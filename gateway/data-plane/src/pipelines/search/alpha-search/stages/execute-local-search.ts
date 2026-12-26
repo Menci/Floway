@@ -3,10 +3,8 @@ import type {
   GatewayServices,
 } from '../../../common/index.ts';
 import {
-  assertLocalWebSearchSupport,
   isLocalOperation,
   parseWebSearchOperations,
-  UnsupportedLocalWebSearchFeatureError,
 } from '../../openai/commands.ts';
 import { renderAlphaSearchOutput } from '../../openai/render.ts';
 import { localSearchSettings, searchOptionsForCall } from '../../openai/settings.ts';
@@ -40,17 +38,11 @@ export const executeLocalAlphaSearchStage = defineTerminal({
   },
   execute: async (req, scope) => {
     const body = req.payload;
-    try {
-      assertLocalWebSearchSupport(body.commands ?? {});
-    } catch (error) {
-      if (error instanceof UnsupportedLocalWebSearchFeatureError) {
-        return jsonOkResponse({ encrypted_output: null, output: error.message });
-      }
-      throw error;
-    }
-
     const parsed = parseWebSearchOperations(body.commands ?? {});
-    if (parsed.kind !== 'ops' || parsed.ops.length === 0) {
+    if (parsed.unsupported !== undefined) {
+      return jsonOkResponse({ encrypted_output: null, output: parsed.unsupported });
+    }
+    if (parsed.ops.length === 0) {
       return jsonOkResponse({
         encrypted_output: null,
         output: 'No web search commands were provided. Populate at least one of `search_query`, `open`, or `find`.',

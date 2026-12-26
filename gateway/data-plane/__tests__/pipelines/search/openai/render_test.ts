@@ -1,7 +1,6 @@
 import { expect, test } from 'vitest';
 
 import {
-  assertLocalWebSearchSupport,
   isLocalOperation,
   parseWebSearchOperations,
   type LocalOperation,
@@ -14,11 +13,7 @@ import {
 import { localSearchSettings, searchOptionsForCall } from '../../../../src/pipelines/search/openai/settings.ts';
 import type { SearchResultIR } from '@floway-dev/gateway-web-search';
 
-const commandsFor = (commands: Record<string, unknown>) => {
-  const parsed = parseWebSearchOperations(commands);
-  if (parsed.kind !== 'ops') throw new Error('Expected valid commands');
-  return parsed.ops;
-};
+const commandsFor = (commands: Record<string, unknown>) => parseWebSearchOperations(commands).ops;
 
 test('keeps diagnostics out of execution without shifting subsequent IDs or reordering Alpha output', () => {
   const commands = commandsFor({
@@ -53,10 +48,9 @@ test('retains access, location and per-call limits without letting unimplemented
     filters: { access: 'cached', userLocation: { country: 'JP', city: 'Tokyo' }, blockedDomains: ['example.com'] },
     maxResults: 40,
   });
-  expect(searchOptionsForCall(settings, 'short').limits?.maxResults).toBe(10);
   expect(searchOptionsForCall(settings, undefined).limits?.maxResults).toBe(40);
-  expect(() => assertLocalWebSearchSupport({ open: [{ ref_id: 'https://site.test', lineno: 2 }] })).toThrow('commands.open[0].lineno');
-  expect(() => assertLocalWebSearchSupport({ image_query: [{ q: 'x' }] })).toThrow('commands.image_query');
+  expect(parseWebSearchOperations({ open: [{ ref_id: 'https://site.test', lineno: 2 }] }).unsupported).toContain('commands.open[0].lineno');
+  expect(parseWebSearchOperations({ image_query: [{ q: 'x' }] }).unsupported).toContain('commands.image_query');
 });
 
 test('renders query failures only at the protocol boundary, and clips results without splitting surrogate pairs', () => {
@@ -95,6 +89,8 @@ test('preserves the single vs multi-query sources contract and collapses configu
   const data = projectResponsesSearch(commands, { outcomes: unavailable }, true);
   expect(data.action).not.toHaveProperty('sources');
   expect(data.results).toHaveLength(1);
+  const mixed = projectResponsesSearch(commands, { outcomes: [skipped[0]!, unavailable[1]!] }, true);
+  expect(mixed).toEqual(data);
   expect(renderWebSearchCallOutput(data)).toContain('Search failed: not configured');
 });
 

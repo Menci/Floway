@@ -2,11 +2,8 @@ import { isEqual } from 'es-toolkit';
 
 import { getCompiledDataPlane } from '../../../../compiled.ts';
 import {
-  assertLocalWebSearchSupport,
   isLocalOperation,
   parseWebSearchOperations,
-  UNSUPPORTED_LOCAL_WEB_SEARCH_FEATURE_ERROR_NAME,
-  UnsupportedLocalWebSearchFeatureError,
   type ParsedWebSearchOperations,
 } from '../../../../search/openai/commands.ts';
 import {
@@ -437,7 +434,7 @@ const derivePlannedWebSearchAction = (
   parsed: ParsedWebSearchOperations,
   commands: Record<string, unknown>,
 ): OpenAIResponsesWebSearchAction => {
-  if (parsed.kind === 'ops' && parsed.ops.length > 0) {
+  if (parsed.ops.length > 0) {
     const operations = parsed.ops.map(op => op.kind === 'invalid' ? op.attempted : op);
     const first = operations[0]!;
     if (first.kind === 'search') {
@@ -504,7 +501,7 @@ const executeAlphaSearchViaSubRequest = async (args: {
     }
     const status = error.head.status;
     const details = parseAlphaUpstreamError(error);
-    if (details?.name === UNSUPPORTED_LOCAL_WEB_SEARCH_FEATURE_ERROR_NAME) {
+    if (details?.name === 'UnsupportedLocalWebSearchFeatureError') {
       return { kind: 'ok', data: unsupportedFeatureDiagnostic(action, details.message) };
     }
     const raw = error.kind === 'protocol'
@@ -562,9 +559,6 @@ const settleSlot = (
   }
   const handleError = (error: unknown): WebSearchSlotResolution => {
     if (signal.aborted) return abortedResolution(signal);
-    if (error instanceof UnsupportedLocalWebSearchFeatureError) {
-      return { kind: 'ok', data: unsupportedFeatureDiagnostic(action, error.message) };
-    }
     return { kind: 'failed', data: executionErrorData(action, errorMessage(error)) };
   };
   let promise: Promise<WebSearchSlotResolution>;
@@ -624,7 +618,7 @@ const planShimSlot = (args: {
     };
   }
 
-  if (parsed.kind === 'malformed' || parsed.ops.length === 0) {
+  if (parsed.ops.length === 0 && parsed.unsupported === undefined) {
     return {
       id: synthesizeWebSearchCallId(),
       resolve: async () => ({
@@ -658,26 +652,14 @@ const planShimSlot = (args: {
     };
   }
 
-  try {
-    assertLocalWebSearchSupport(commands);
-  } catch (error) {
-    if (error instanceof UnsupportedLocalWebSearchFeatureError) {
-      return {
-        id: synthesizeWebSearchCallId(),
-        resolve: async () => ({
-          kind: 'ok',
-          data: unsupportedFeatureDiagnostic(
-            { type: 'search', query: Object.keys(commands).join(', ') },
-            error.message,
-          ),
-        }),
-      };
-    }
+  const { unsupported } = parsed;
+  if (unsupported !== undefined) {
     return {
       id: synthesizeWebSearchCallId(),
-      resolve: async () => (signal.aborted
-        ? abortedResolution(signal)
-        : { kind: 'failed', data: executionErrorData(plannedAction, errorMessage(error)) }),
+      resolve: async () => ({
+        kind: 'ok',
+        data: unsupportedFeatureDiagnostic({ type: 'search', query: Object.keys(commands).join(', ') }, unsupported),
+      }),
     };
   }
 
@@ -762,7 +744,7 @@ export const webSearchHostedTool: HostedToolRegistration = async ({ payload, mod
             dispatcher: ({ intercepted, loopState, currentInput, producerCtx }) => {
               const commands = intercepted.parsedArguments ?? {};
               const slot = planShimSlot({
-                parsed: parseWebSearchOperations(intercepted.parsedArguments),
+                parsed: parseWebSearchOperations(commands),
                 commands,
                 toolName: intercepted.functionCall.name,
                 session: localSession,

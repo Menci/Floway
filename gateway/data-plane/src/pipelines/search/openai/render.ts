@@ -1,4 +1,4 @@
-import { UnsupportedLocalWebSearchFeatureError, type LocalOperation, type OpenAISearchCommand } from './commands.ts';
+import type { LocalOperation, OpenAISearchCommand } from './commands.ts';
 import {
   truncatePreservingCodePoints,
   type SearchMatch,
@@ -183,7 +183,6 @@ export const renderAlphaSearchOutput = (commands: readonly OpenAISearchCommand[]
   let index = 0;
   return commands.map(command => {
     switch (command.kind) {
-    case 'unsupported': throw new UnsupportedLocalWebSearchFeatureError(`commands.${command.subProperty}`);
     case 'wrong-type': return wrongTypeOperationText(command.subProperty, command.actualType);
     case 'invalid': {
       const op = command.attempted;
@@ -206,7 +205,6 @@ export const projectResponsesSearch = (
 ): ResponsesWebSearchReplayData => {
   const first = commands[0]!;
   switch (first.kind) {
-  case 'unsupported': throw new UnsupportedLocalWebSearchFeatureError(`commands.${first.subProperty}`);
   case 'wrong-type': return schemaDiagnostic(
     `wrong-type sub-property: ${first.subProperty}`, 'Malformed sub-property', wrongTypeOperationText(first.subProperty, first.actualType),
   );
@@ -233,13 +231,15 @@ export const projectResponsesSearch = (
     const results: OpenAIResponsesWebSearchTextResult[] = [];
     const sources: { type: 'url'; url: string }[] = [];
     let showSources = includeSources && commands.length > 1;
+    let reportedConfigurationFailure = false;
     for (const [index, command] of commands.entries()) {
       if (command.kind !== 'search') throw new Error('Mixed hosted web search call');
       queries.push(command.query);
       const outcome = requireOutcome(result, index, command.id);
       if (outcome.status === 'failed' && outcome.scope === 'configuration') {
         showSources = false;
-        if (index > 0) continue;
+        if (reportedConfigurationFailure) continue;
+        reportedConfigurationFailure = true;
       }
       const entries = queryResults(outcome);
       results.push(...entries);

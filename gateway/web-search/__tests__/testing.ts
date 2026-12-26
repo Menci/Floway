@@ -3,16 +3,9 @@ import type { LocalWebSearchService } from '../src/service.ts';
 import type { WebSearchBackend } from '../src/types.ts';
 import type { Repo } from '@floway-dev/gateway-repo';
 
-export { resolveConfiguredWebSearchBackend } from '../src/backend.ts';
 export { createSearchSession };
 export { DEFAULT_WEB_SEARCH_CONFIG } from '../src/config.ts';
-export type {
-  WebSearchBackend,
-  WebSearchBackendRequest,
-  WebSearchBackendResult,
-  WebSearchFetchPageRequest,
-  WebSearchFetchPageResult,
-} from '../src/types.ts';
+export type { WebSearchBackendRequest, WebSearchFetchPageRequest } from '../src/types.ts';
 
 // Substitute the backend only. Exercise the real batch executor, cancellation
 // and usage accounting in protocol tests.

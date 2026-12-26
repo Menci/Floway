@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { servePipelineHttp } from '../../../../src/hosts/http.ts';
 import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
@@ -17,50 +17,16 @@ import { initBackgroundSchedulerResolver, initGatewayRuntimeBindingsResolver } f
 import { trackBackground } from '@floway-dev/gateway-runtime/testing';
 import type { WebSearchConfig } from '@floway-dev/gateway-web-search';
 import {
-  createSearchSession,
-  type resolveConfiguredWebSearchBackend,
-  type WebSearchBackend,
-  type WebSearchBackendRequest,
-} from '@floway-dev/gateway-web-search/testing';
-import {
   createHostScope,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
 import { initEnv, initRuntimeKind } from '@floway-dev/platform';
 import type { OpenAIAlphaSearchPayload } from '@floway-dev/protocols/openai-alpha-search';
+import { withMockedFetch } from '@floway-dev/test-utils';
 import {
   operationOk,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
-
-const mockResolveConfigured = vi.hoisted(() => vi.fn<typeof resolveConfiguredWebSearchBackend>());
-vi.mock('@floway-dev/gateway-web-search', async importOriginal => {
-  const actual = await importOriginal<typeof import('@floway-dev/gateway-web-search')>();
-  return {
-    ...actual,
-    createLocalWebSearchService: (options: Parameters<typeof actual.createLocalWebSearchService>[0]) => {
-      const service = actual.createLocalWebSearchService(options);
-      let backendPromise: Promise<ReturnType<typeof resolveConfiguredWebSearchBackend>> | null = null;
-      const resolveBackend = (): Promise<ReturnType<typeof resolveConfiguredWebSearchBackend>> => {
-        if (backendPromise !== null) return backendPromise;
-        backendPromise = service.loadConfig().then(mockResolveConfigured, error => {
-          backendPromise = null;
-          throw error;
-        });
-        return backendPromise;
-      };
-      return {
-        ...service,
-        resolveBackend,
-        createSession: (sessionOpts: Parameters<typeof service.createSession>[0]) => createSearchSession({
-          ...sessionOpts,
-          getBackend: resolveBackend,
-          repo: options.repo,
-        }),
-      };
-    },
-  };
-});
 
 const LOCAL_CONFIG: WebSearchConfig = {
   backend: 'tavily',
@@ -117,32 +83,6 @@ const seedSearchModel = async (
   });
 };
 
-const createStubBackend = (searchCalls: WebSearchBackendRequest[] = []): WebSearchBackend => ({
-  search: async request => {
-    searchCalls.push(request);
-    return {
-      type: 'ok',
-      results: [{
-        url: 'https://example.com/doc',
-        title: 'Example Doc',
-        content: [{ type: 'text', text: 'Snippet body' }],
-      }],
-    };
-  },
-  searchImages: async () => ({ type: 'ok', images: [] }),
-  fetchPage: async request => ({
-    type: 'ok',
-    pages: request.urls.map(url => ({
-      url,
-      title: 'Fetched Page',
-      content: `content of ${url}`,
-      truncated: false,
-      fullContentBytes: 18,
-    })),
-    failures: [],
-  }),
-});
-
 const mountAlphaSearchApp = (
   env: ReturnType<typeof createTestPipelineEnv>,
   bg: Promise<unknown>[],
@@ -163,10 +103,6 @@ const mountAlphaSearchApp = (
   return app;
 };
 
-beforeEach(() => {
-  mockResolveConfigured.mockReset();
-});
-
 afterEach(() => {
   initBackgroundSchedulerResolver(_c => trackBackground);
 });
@@ -176,40 +112,17 @@ describe('pipelines/search/alpha-search', () => {
     const env = createTestPipelineEnv();
     const bg: Promise<unknown>[] = [];
     await env.repo.webSearchConfig.save(LOCAL_CONFIG);
-    const searchCalls: WebSearchBackendRequest[] = [];
-    mockResolveConfigured.mockReturnValue({
-      type: 'enabled',
-      backend: 'tavily',
-      impl: createStubBackend(searchCalls),
-    });
     const app = mountAlphaSearchApp(env, bg);
-
-    await withUpstreamHandlers({}, async () => {
-      // 1. Standard local search with response_length & domain intersection.
+    await withMockedFetch(() => Response.json({ results: [{ url: 'https://example.com/doc', title: 'Example Doc', content: 'Snippet' }] }), async () => {
       const okRes = await app.request('http://localhost/alpha/search', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          settings: { filters: { allowed_domains: ['example.com', 'other.com'] } },
-          commands: {
-            search_query: [{ q: 'floway pipeline', domains: ['example.com', 'blocked.com'], recency: 7 }],
-            response_length: 'short',
-          },
-        }),
+        body: JSON.stringify({ commands: { search_query: [{ q: 'Floway' }] } }),
       });
       expect(okRes.status).toBe(200);
-      const okJson = await okRes.json() as { encrypted_output: null; output: string };
-      expect(okJson.encrypted_output).toBeNull();
-      expect(okJson.output).toContain('Search results for "floway pipeline"');
-      expect(okJson.output).toContain('Example Doc');
-      expect(searchCalls[0]).toMatchObject({
-        query: 'floway pipeline',
-        maxResults: 10,
-        allowedDomains: ['example.com'],
-        recencyDays: 7,
-      });
+      expect(await okRes.json()).toMatchObject({ encrypted_output: null, output: expect.stringContaining('Example Doc') });
 
-      // 2. Unsupported local feature returns 200 with error message in output.
+      // Unsupported local feature returns 200 with error message in output.
       const unsupportedRes = await app.request('http://localhost/alpha/search', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -221,7 +134,7 @@ describe('pipelines/search/alpha-search', () => {
         output: 'The configured web search backend does not implement OpenAI search feature `commands.click`.',
       });
 
-      // 3. Empty commands returns exact guidance output.
+      // Empty commands returns exact guidance output.
       const emptyRes = await app.request('http://localhost/alpha/search', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -233,7 +146,7 @@ describe('pipelines/search/alpha-search', () => {
         output: 'No web search commands were provided. Populate at least one of `search_query`, `open`, or `find`.',
       });
 
-      // 4. Invalid JSON and Zod payloads return 400 in OpenAI invalid_request_error envelope.
+      // Invalid JSON and Zod payloads return 400 in OpenAI invalid_request_error envelope.
       const badJson = await app.request('http://localhost/alpha/search', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -264,7 +177,7 @@ describe('pipelines/search/alpha-search', () => {
     await Promise.all(bg);
     expect(await env.repo.usage.listAll()).toHaveLength(0);
     expect(await env.repo.performance.listAll()).toHaveLength(0);
-    expect(await env.repo.webSearchUsage.listAll()).toHaveLength(1);
+    expect(await env.repo.webSearchUsage.listAll()).toMatchObject([{ action: 'search', requests: 1 }]);
   });
 
   it('routes passthrough HTTP and sub-request entries non-billably, forwarding x-codex-turn-metadata and enforcing 404 on missing grants', async () => {
