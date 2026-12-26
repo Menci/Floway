@@ -39,14 +39,17 @@ export const createResolveCandidatesStage = <TError>(
       const { modelId, ...rest } = req;
       scope.services.dump?.requestedModel(modelId);
 
-      const { candidates, sawModel } = await enumerateModelCandidates({
-        subject: scope.services.auth.user,
-        upstreamIds: scope.services.auth.upstreamIds,
-        randomizeUpstreams: scope.services.auth.clientSettings.randomizeUpstreams.value,
-        model: modelId,
-        kind: options.kind,
-        repo: scope.services.gatewayRepo,
-      });
+      const { trial } = scope.services;
+      const { candidates, sawModel } = trial !== undefined
+        ? { candidates: [trial], sawModel: true }
+        : await enumerateModelCandidates({
+            subject: scope.services.auth.user,
+            upstreamIds: scope.services.auth.upstreamIds,
+            randomizeUpstreams: scope.services.auth.clientSettings.randomizeUpstreams.value,
+            model: modelId,
+            kind: options.kind,
+            repo: scope.services.gatewayRepo,
+          });
 
       const viable = options.supports === undefined
         ? candidates

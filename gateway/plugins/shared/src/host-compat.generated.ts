@@ -767,7 +767,7 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       validateCalendarRange: 'd235518805',
     },
     '@floway-dev/web-ui': {
-      '*': 'ee14c26b94',
+      '*': '7134c8e8c2',
       AppLoadingScreen: '972b2ce565',
       BackNavigationButton: '51401ecb41',
       CHECKBOX_LIST_CLASS: '68bb765d81',
@@ -858,6 +858,7 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       parsedRetention: '35afd50744',
       sortDirectionProps: '06b9b77843',
       stopRowSelection: '3a08ba6206',
+      tableActionsWidth: 'dc9da64e17',
       useBadgeHue: 'a11f8ec3f4',
       useCopyLabel: '99710115b9',
       useCopyToClipboard: 'ec2432a3f2',

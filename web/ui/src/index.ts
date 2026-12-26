@@ -115,6 +115,7 @@ export {
   TableCentredHeader,
   TableTrailingCell,
   TableTrailingHeader,
+  tableActionsWidth,
 } from './table-actions';
 export { TableColumns } from './table-columns';
 export { TableExpansionRow } from './table-expansion-row';

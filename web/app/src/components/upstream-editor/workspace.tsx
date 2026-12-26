@@ -6,6 +6,8 @@ import {
   CodeRegular,
   DeleteRegular,
   EditRegular,
+  HeartPulseRegular,
+  PlayRegular,
   WarningRegular,
 } from '@fluentui/react-icons';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -16,6 +18,8 @@ import { useSearchParams } from 'react-router';
 import type { UpstreamRecord } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
 import { useRequiredUpstreamWebRegistration } from '../../upstreams';
+import { UpstreamTrialDialog } from '../upstream-trials/dialog';
+import type { TrialScope } from '../upstream-trials/targets';
 import { MODEL_ERROR_EDITOR_LENGTH, modelErrorExcerpt } from '../upstreams/model-error';
 import type { ModelListingFailure, ModelRow, UpstreamEditLevel, UpstreamEditorValues } from './data';
 import { canFetchModelCatalog, hasLocalManualCatalog, isPluginConfigReadOnly, manualModelsSupported, modelsEditable, publicModelId } from './data';
@@ -332,6 +336,7 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
   const disabled = useWatch({ control, name: 'disabledPublicModelIds' });
   const upstreamOptions = useWatch({ control, name: 'optionOverrides' });
   const deleteDialog = useDialogInvocation<ModelRow>();
+  const trialDialog = useDialogInvocation<TrialScope>();
   const [pendingManualUpstreamModelId, setPendingManualUpstreamModelId] = useState<string | null>(null);
   const [pendingManualConfig, setPendingManualConfig] = useState<UpstreamModelConfig | null>(null);
   const [search, setSearch] = useState('');
@@ -424,6 +429,10 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
   const openRow = (row: ModelRow) => onOpenModel({ locator: row.config.upstreamModelId, manualIndex: row.manualIndex, rowKey: row.key });
   const enabledSwitch = (row: ModelRow, id: string) => <Switch aria-label={t('models.editor.enabledFor', { name: row.config.display_name ?? id })} checked={!disabled.includes(id)} readOnly={!editableModels} onChange={(_, data) => setEnabled(id, data.checked)} />;
   const deleteButton = (row: ModelRow, id: string) => editableModels && !readOnly && row.manualIndex !== null && <TooltipIconButton danger icon={<DeleteRegular />} label={t('models.editor.deleteNamed', { name: row.config.display_name ?? id })} onClick={() => deleteDialog.open(row)} />;
+
+  // An upstream that has not been created yet has nothing on the server to try.
+  const canTest = record.id !== '' && editableModels && record.pluginUnavailable !== true;
+  const testButton = (row: ModelRow, id: string) => canTest && <TooltipIconButton icon={<PlayRegular />} label={t('upstreams.trial.testNamed', { name: row.config.display_name ?? id })} onClick={() => trialDialog.open({ upstreamId: record.id, model: { id, kind: row.config.kind } })} />;
 
   const deleteTarget = deleteDialog.invocation?.value;
   const manualDeleteTarget = deleteTarget?.manualIndex == null
@@ -520,7 +529,10 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
         </ScrollArea>}
       </div>
     </OutcomeMessageBar>}
-    <Input value={search} onChange={(_, data) => setSearch(data.value)} placeholder={t('models.editor.search')} />
+    <div className="flex min-w-0 items-center gap-2">
+      <Input className="min-w-0 flex-1" value={search} onChange={(_, data) => setSearch(data.value)} placeholder={t('models.editor.search')} />
+      {canTest && <Button className="flex-none whitespace-nowrap" icon={<HeartPulseRegular />} onClick={() => trialDialog.open({ upstreamId: record.id })}>{t('upstreams.trial.testModels')}</Button>}
+    </div>
     <ResourceListPanel rowHeight="56px">
       {listLayout ? filtered.length === 0
         ? <EmptyStateLine>{t('models.editor.noMatches')}</EmptyStateLine>
@@ -544,7 +556,7 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
                       <Text size={200}>{sourceLabel(row)}</Text>
                     </div>
                   </div>
-                  <span className="flex flex-none items-center gap-1" {...stopRowSelection}>{deleteButton(row, id)}</span>
+                  <span className="flex flex-none items-center gap-1" {...stopRowSelection}>{testButton(row, id)}{deleteButton(row, id)}</span>
                   <ChevronRightRegular aria-hidden="true" className="flex-none text-fui-fg3" fontSize={16} />
                 </div>
               </ListItem>;
@@ -567,13 +579,19 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
                   <TableCentredCell>{t(`models.editor.kindValue.${row.config.kind}`)}</TableCentredCell>
                   <TableCell className="overflow-hidden"><span className="flex items-center gap-1 min-w-0 max-w-full"><TruncationTooltip content={id} relationship="label">{measureRef => <code className="winui-focus-rect block min-w-0 max-w-[calc(100%-36px)] truncate leading-[var(--lineHeightBase300)]" ref={measureRef} tabIndex={0}>{id}</code>}</TruncationTooltip><TooltipIconButton className="flex-none" icon={copyOutcomeIcon(outcomeFor(id))} label={copyLabel(outcomeFor(id), t('models.editor.copy'))} onClick={() => copy(id, id)} /></span></TableCell>
                   <TableCentredCell>{sourceLabel(row)}</TableCentredCell>
-                  <TableCell><TableActions><TooltipIconButton icon={<EditRegular />} label={t('models.editor.editNamed', { name: row.config.display_name ?? id })} onClick={() => openRow(row)} />{deleteButton(row, id)}</TableActions></TableCell>
+                  <TableCell><TableActions>{testButton(row, id)}<TooltipIconButton icon={<EditRegular />} label={t('models.editor.editNamed', { name: row.config.display_name ?? id })} onClick={() => openRow(row)} />{deleteButton(row, id)}</TableActions></TableCell>
                 </TableRow>;
               })}</TableBody>
             </Table>
           </ScrollArea>}
     </ResourceListPanel>
-  </div>{deleteConfirmation}</>;
+  </div>{deleteConfirmation}{trialDialog.invocation && <UpstreamTrialDialog
+    key={trialDialog.invocation.key}
+    onOpenChange={open => { if (!open) trialDialog.close(); }}
+    open={trialDialog.isOpen}
+    savedOnly
+    scope={trialDialog.invocation.value}
+  />}</>;
 }
 
 function ModelsCacheStatus({ cache }: { cache: UpstreamRecord['modelsCache'] }) {

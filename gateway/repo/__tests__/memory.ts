@@ -774,6 +774,16 @@ class MemoryUsageRepo implements UsageRepo {
     );
   }
 
+  countRequestsByModel(start: string): Promise<{ upstream: string; model: string; requests: number }[]> {
+    const counts = new Map<string, { upstream: string; model: string; requests: number }>();
+    for (const { hour, model, requests, upstream } of this.store.values()) {
+      if (hour < start || upstream === null || upstream === undefined) continue;
+      const key = JSON.stringify([upstream, model]);
+      counts.set(key, { upstream, model, requests: (counts.get(key)?.requests ?? 0) + requests });
+    }
+    return Promise.resolve([...counts.values()]);
+  }
+
   async queryOverview(opts: UsageOverviewQueryOptions): Promise<UsageOverviewResult[]> {
     const keyToUser = new Map((await this.apiKeys.listIncludingDeleted()).map(key => [key.id, key.userId]));
     const records = [...this.store.values()]
@@ -1675,6 +1685,15 @@ class MemoryUpstreamModelsRepo implements UpstreamModelsRepo {
       ? entries
       : entries.filter(entry => entry.source === options.source);
     return Promise.resolve(filtered.map(entry => ({ source: entry.source, model: structuredClone(entry.model) })));
+  }
+
+  listByUpstreams(upstreamIds: readonly string[]): Promise<Map<string, UpstreamModel[]>> {
+    const map = new Map<string, UpstreamModel[]>();
+    for (const id of new Set(upstreamIds)) {
+      const models = (this.shared.models.get(id) ?? []).map(entry => structuredClone(entry.model));
+      map.set(id, models.sort((a, b) => a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id)));
+    }
+    return Promise.resolve(map);
   }
 
   getByKey(upstreamId: string, modelId: string, kind: ModelKind): Promise<UpstreamModel | null> {
