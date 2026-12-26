@@ -32,7 +32,7 @@ const TAVILY_EXTRACT_URL = 'https://api.tavily.com/extract';
 // hostnames. Returning `undefined` for an empty list omits the field
 // entirely, matching how Tavily distinguishes "no filter" from "filter
 // to empty set".
-const tavilyDomainList = (domains?: string[]): string[] | undefined => {
+const tavilyDomainList = (domains?: readonly string[]): string[] | undefined => {
   const normalized = normalizeDomainList(domains);
   return normalized.length > 0 ? normalized : undefined;
 };

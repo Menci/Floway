@@ -1,0 +1,162 @@
+import { expect, test, vi } from 'vitest';
+
+import { createJinaWebSearchBackend } from '../../src/backends/jina.ts';
+import { createMicrosoftWebIqWebSearchBackend } from '../../src/backends/microsoft-web-iq.ts';
+import { createTavilyWebSearchBackend } from '../../src/backends/tavily.ts';
+import { createSearchSession } from '../../src/execution/session.ts';
+import type { SearchHit } from '../../src/ir/result.ts';
+import type { WebSearchBackend, WebSearchBackendName } from '../../src/types.ts';
+import { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
+
+const sessionFor = (impl: Partial<WebSearchBackend>, backend: WebSearchBackendName = 'tavily') => {
+  const repo = new InMemoryRepo();
+  const unexpected = async (): Promise<never> => { throw new Error('Unexpected backend method'); };
+  const getBackend = vi.fn(async () => ({
+    type: 'enabled' as const,
+    backend,
+    impl: { search: unexpected, searchImages: unexpected, fetchPage: unexpected, ...impl },
+  }));
+  const session = createSearchSession({ apiKeyId: 'test', getBackend, repo });
+  return { repo, session, getBackend };
+};
+
+const hit: SearchHit = {
+  title: 'Guide',
+  url: 'https://example.com/guide',
+  content: [{ type: 'text', text: 'one' }, { type: 'text', text: 'two'.repeat(900) }],
+  publishedAt: '2026-04-01',
+};
+
+test('preserves query IDs, source blocks, repeated searches, empty hits and failures across out-of-order completion', async () => {
+  const first = Promise.withResolvers<void>();
+  const completion: number[] = [];
+  const { repo, session } = sessionFor({
+    search: async request => {
+      if (request.recencyDays === 1) await first.promise;
+      completion.push(request.recencyDays!);
+      if (request.recencyDays === 3) first.resolve();
+      if (request.recencyDays === 2) return { type: 'ok', results: [] };
+      if (request.recencyDays === 3) return { type: 'error', errorCode: 'too_many_requests', message: 'slow down' };
+      return { type: 'ok', results: [hit] };
+    },
+  });
+  const { outcomes } = await session.execute({
+    operations: [1, 2, 3, 4].map(recencyDays => ({
+      kind: 'search', id: recencyDays * 10, query: 'same', recencyDays,
+    } as const)),
+  }, new AbortController().signal);
+  expect(completion).toEqual([2, 3, 4, 1]);
+  expect(outcomes).toEqual([
+    { operationId: 10, status: 'ok', value: { kind: 'search', hits: [hit] } },
+    { operationId: 20, status: 'ok', value: { kind: 'search', hits: [] } },
+    { operationId: 30, status: 'failed', scope: 'operation', error: { code: 'too_many_requests', message: 'slow down' } },
+    { operationId: 40, status: 'ok', value: { kind: 'search', hits: [hit] } },
+  ]);
+  expect(await repo.webSearchUsage.listAll()).toMatchObject([{ action: 'search', requests: 4 }]);
+});
+
+test('distinguishes unsatisfiable filters and blocked URLs from empty results without billing', async () => {
+  const { repo, session } = sessionFor({});
+  const { outcomes } = await session.execute({
+    operations: [
+      { kind: 'search', id: 10, query: 'x', domains: ['other.test'] },
+      { kind: 'open', id: 20, url: 'https://blocked.example.com/' },
+      { kind: 'find', id: 30, url: 'https://unrelated.test/', pattern: 'x' },
+    ],
+    filters: { allowedDomains: ['example.com'], blockedDomains: ['blocked.example.com'] },
+  }, new AbortController().signal);
+  expect(outcomes).toEqual([
+    { operationId: 10, status: 'skipped', reason: 'empty-domain-intersection' },
+    { operationId: 20, status: 'skipped', reason: 'blocked-url' },
+    { operationId: 30, status: 'skipped', reason: 'blocked-url' },
+  ]);
+  expect(await repo.webSearchUsage.listAll()).toEqual([]);
+});
+
+test('reports the actual UTF-8 search coverage and isolates cached pages by session and byte limit', async () => {
+  const url = 'https://example.com/truncated';
+  const text = `${'a'.repeat(10_239)}🍏 NEEDLE`;
+  const fetch = vi.fn(async () => Response.json({ results: [{ url, raw_content: text }] }));
+  const { repo, session, getBackend } = sessionFor(createTavilyWebSearchBackend('test', { fetch }));
+  const signal = new AbortController().signal;
+  const open = { kind: 'open', id: 5, url } as const;
+  const find = { kind: 'find', id: 8, url, pattern: 'needle' } as const;
+  const batch = await session.execute({ operations: [open, find] }, signal);
+  expect(batch.outcomes).toMatchObject([
+    { operationId: 5, value: { kind: 'open', page: { truncated: true, fullContentBytes: 10_250 } } },
+    { operationId: 8, value: { kind: 'find', result: { matches: [], truncated: true, searchedBytes: 10_239, fullContentBytes: 10_250 } } },
+  ]);
+  await session.execute({ operations: [find] }, signal);
+  const blocked = await session.execute({ operations: [open], filters: { blockedDomains: ['example.com'] } }, signal);
+  expect(blocked.outcomes[0]).toMatchObject({ status: 'skipped', reason: 'blocked-url' });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  const expanded = await session.execute({ operations: [find], limits: { maxPageBytes: 65_536 } }, signal);
+  expect(expanded.outcomes[0]).toMatchObject({
+    value: { result: { truncated: false, searchedBytes: 10_250, matches: [{ matched: 'NEEDLE' }] } },
+  });
+  const second = createSearchSession({ apiKeyId: 'another', getBackend, repo });
+  await second.execute({ operations: [open] }, signal);
+  expect(fetch).toHaveBeenCalledTimes(3);
+  expect(await repo.webSearchUsage.listAll()).toEqual(expect.arrayContaining([
+    expect.objectContaining({ action: 'fetch_page', keyId: 'test', requests: 2 }),
+    expect.objectContaining({ action: 'fetch_page', keyId: 'another', requests: 1 }),
+  ]));
+});
+
+test.each([
+  { name: 'jina', factory: createJinaWebSearchBackend },
+  { name: 'microsoft-web-iq', factory: createMicrosoftWebIqWebSearchBackend },
+] as const)('$name retains both URL identities across multiple redirects', async ({ name, factory }) => {
+  const urls = ['https://one.test/', 'https://two.test/'];
+  const { session, repo } = sessionFor(factory('test', {
+    fetch: async (_input, options) => {
+      const { url } = JSON.parse(String(options?.body)) as { url: string };
+      const page = { url: `${url}final`, content: `body ${url}` };
+      return Response.json(name === 'jina' ? { code: 200, data: page } : page);
+    },
+  }), name);
+  const { outcomes } = await session.execute({
+    operations: urls.map((url, id) => ({ kind: 'open', id, url } as const)),
+  }, new AbortController().signal);
+  expect(outcomes).toMatchObject(urls.map((url, operationId) => ({
+    operationId, status: 'ok', value: { page: { requestedUrl: url, returnedUrl: `${url}final`, content: `body ${url}` } },
+  })));
+  expect(await repo.webSearchUsage.listAll()).toMatchObject([{ backend: name, action: 'fetch_page', requests: 2 }]);
+});
+
+test('rejects duplicate IDs and pre-cancelled work before resolving the backend', async () => {
+  const { session, getBackend, repo } = sessionFor({});
+  const controller = new AbortController();
+  const query = { kind: 'search', id: 0, query: 'Floway' } as const;
+  await expect(session.execute({ operations: [query, query] }, controller.signal)).rejects.toThrow('Duplicate search operation ID');
+  controller.abort(new Error('disconnected'));
+  await expect(session.execute({ operations: [query] }, controller.signal)).rejects.toBe(controller.signal.reason);
+  expect(getBackend).not.toHaveBeenCalled();
+  expect(await repo.webSearchUsage.listAll()).toEqual([]);
+});
+
+test.each([
+  { name: 'jina', factory: createJinaWebSearchBackend },
+  { name: 'microsoft-web-iq', factory: createMicrosoftWebIqWebSearchBackend },
+  { name: 'tavily', factory: createTavilyWebSearchBackend },
+] as const)('$name keeps cancellation distinct from a provider timeout and records attempted calls', async ({ name, factory }) => {
+  const controller = new AbortController();
+  const reason = new Error('cancelled by caller');
+  const timeout = new DOMException('provider timeout', 'AbortError');
+  const signals: (AbortSignal | null | undefined)[] = [];
+  const { session, repo } = sessionFor(factory('test', {
+    fetch: async (_input, options) => {
+      signals.push(options?.signal);
+      if (signals.length === 1) throw timeout;
+      controller.abort(reason);
+      throw reason;
+    },
+  }), name);
+  const operations = [{ kind: 'search', id: 12, query: 'Floway' }] as const;
+  const failure = await session.execute({ operations }, controller.signal);
+  expect(failure.outcomes).toMatchObject([{ status: 'failed', error: { message: 'provider timeout' } }]);
+  await expect(session.execute({ operations }, controller.signal)).rejects.toBe(reason);
+  expect(signals).toHaveLength(2);
+  for (const signal of signals) expect(signal).toBe(controller.signal);
+  expect(await repo.webSearchUsage.listAll()).toMatchObject([{ backend: name, action: 'search', requests: 2 }]);
+});

@@ -1,5 +1,5 @@
 import type { WebSearchBackendErrorCode } from './ir/error.ts';
-import type { SearchLocation } from './ir/request.ts';
+import type { SearchFilters, SearchLocation } from './ir/request.ts';
 import type { SearchHit, SearchImage } from './ir/result.ts';
 import type { WebSearchConfig, WebSearchBackendName } from '@floway-dev/gateway-contracts';
 
@@ -17,7 +17,8 @@ export const DEFAULT_FETCH_PAGE_MAX_BYTES = 10_240;
 export interface WebSearchBackendRequest {
   query: string;
   allowedDomains?: string[] | undefined;
-  blockedDomains?: string[] | undefined;
+  blockedDomains?: readonly string[] | undefined;
+  access?: SearchFilters['access'];
   userLocation?: SearchLocation | undefined;
   // BCP-47 language tag (e.g. 'en', 'en-US', 'zh-Hans') for localizing search
   // results. Backends map to their native language format or omit when unsupported.
