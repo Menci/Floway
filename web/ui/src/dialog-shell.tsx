@@ -51,7 +51,7 @@ export function DialogShell({ actions, children, onExited, onOpenChange, onSubmi
           <DialogBody className="floway-dialog-shell__body">
             {title}
             <DialogContent className="floway-dialog-shell__content">
-              <ScrollArea axes="vertical" className="floway-dialog-shell__scroller h-full min-h-0" contentClassName="grid gap-4" viewportClassName="floway-dialog-shell__scrollport">
+              <ScrollArea axes="vertical" className="floway-dialog-shell__scroller h-full min-h-0" contentClassName="floway-dialog-shell__scroll-content grid gap-4">
                 {children}
               </ScrollArea>
             </DialogContent>

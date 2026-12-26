@@ -158,9 +158,18 @@ export const dialogCss = `
    are written together, on the two boxes DialogShell itself supplies, and a
    DialogContent that is not DialogShell's gets neither. The length is the room
    a focus visual needs outside the control it belongs to, which ../tokens.ts
-   derives. */
+   derives.
+
+   The end side also makes room for the 12px rail of ./scrollbar.css.ts, which
+   is laid over the scrollport and would otherwise cover the content's edge. Both
+   fit in the 24px of padding beside the cell, so the content stays under the
+   title.
+
+   The room is on the content rather than on the scrollport, whose padding
+   OverlayScrollbars owns: it writes the host's there as an inline style. */
 .floway-dialog-shell__content.floway-dialog-shell__content {
-  margin-inline: calc(-1 * var(--winui-focus-visual-outset));
+  --floway-dialog-scroll-gutter: calc(var(--winui-focus-visual-outset) + 12px);
+  margin-inline: calc(-1 * var(--winui-focus-visual-outset)) calc(-1 * var(--floway-dialog-scroll-gutter));
 }
 
 /* ContentDialog presents its content with TextWrapping="Wrap", which breaks
@@ -171,8 +180,8 @@ export const dialogCss = `
    and overflow the scrollport instead of wrapping in it.
    https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/ContentDialog_themeresources.xaml#L246
    https://drafts.csswg.org/css-text-4/#overflow-wrap-property */
-.floway-dialog-shell__scrollport {
-  padding-inline: var(--winui-focus-visual-outset);
+.floway-dialog-shell__scroll-content {
+  padding-inline: var(--winui-focus-visual-outset) var(--floway-dialog-scroll-gutter);
   overflow-wrap: anywhere;
 }
 
