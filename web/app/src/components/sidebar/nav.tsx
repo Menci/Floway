@@ -1,7 +1,12 @@
 import type { NavItemProps } from '@fluentui/react-components';
-import { DismissRegular, ShareIos20Color } from '@fluentui/react-icons';
-import { useId, useRef } from 'react';
-import type { MouseEventHandler, ReactNode } from 'react';
+import {
+  DismissRegular,
+  PanelLeftContractRegular,
+  PanelLeftExpandRegular,
+  ShareIos20Color,
+} from '@fluentui/react-icons';
+import { useId, useRef, useState } from 'react';
+import type { MouseEventHandler, ReactElement } from 'react';
 import { useLinkClickHandler, useLocation, useNavigation } from 'react-router';
 
 import type { AuthUser } from '../../api/auth';
@@ -20,8 +25,10 @@ import {
   NavDrawerHeader,
   NavItem,
   NavSectionHeader,
-  makeStyles,
   NavSelectionIndicator,
+  Tooltip,
+  makeStyles,
+  mergeClasses,
 } from '@floway-dev/web-winui';
 
 const useStyles = makeStyles({
@@ -38,10 +45,119 @@ const useStyles = makeStyles({
   item: {
     gap: '12px',
     minHeight: '36px',
+    overflow: 'hidden',
     paddingBottom: '8px',
     paddingLeft: '12px',
     paddingRight: '14px',
     paddingTop: '8px',
+  },
+  // The label keeps the width it has in the open pane and is cut off by its
+  // item, so it only fades: a width that followed the pane would lay it out in
+  // every frame and break its lines anew on the way. That width is the pane's
+  // less 78: the list's 10 on either side, and the item's 12 of padding, 20 of
+  // glyph, 12 of gap and 14 of padding. A pane that does not name its width is
+  // the drawer, which is 320 wide. The glyph stays 12px inside the 44px rail
+  // slot (12 + 20 + 12 = 44) without moving.
+  itemLabel: {
+    display: 'inline-block',
+    flexShrink: 0,
+    maxWidth: 'calc(var(--floway-sidebar-width, 320px) - 78px)',
+    opacity: 1,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    transitionDuration: 'var(--winui-expand-animation-duration)',
+    transitionProperty: 'opacity',
+    transitionTimingFunction: 'var(--winui-control-fast-out-slow-in-easing)',
+    '@media (prefers-reduced-motion: reduce)': {
+      transitionDuration: 'var(--winui-reduced-motion-duration)',
+    },
+  },
+  // One line, so that a label of two does not leave its glyph in a taller row.
+  itemLabelCollapsed: {
+    opacity: 0,
+    transitionDuration: 'var(--winui-collapse-animation-duration)',
+    whiteSpace: 'nowrap',
+  },
+  header: {
+    paddingBottom: '16px',
+    paddingLeft: '20px',
+    paddingRight: '20px',
+    paddingTop: '16px',
+    transitionDuration: 'var(--winui-expand-animation-duration)',
+    transitionProperty: 'padding',
+    transitionTimingFunction: 'var(--winui-control-fast-out-slow-in-easing)',
+    '@media (prefers-reduced-motion: reduce)': {
+      transitionDuration: 'var(--winui-reduced-motion-duration)',
+    },
+  },
+  headerCollapsed: {
+    paddingLeft: '16px',
+    paddingRight: '16px',
+    transitionDuration: 'var(--winui-collapse-animation-duration)',
+  },
+  logoSlot: {
+    display: 'flex',
+    flexGrow: 1,
+    flexShrink: 1,
+    marginRight: '8px',
+    maxWidth: '280px',
+    minWidth: 0,
+    opacity: 1,
+    overflow: 'hidden',
+    transitionDuration: 'var(--winui-expand-animation-duration)',
+    transitionProperty: 'max-width, opacity, margin-right',
+    transitionTimingFunction: 'var(--winui-control-fast-out-slow-in-easing)',
+    '@media (prefers-reduced-motion: reduce)': {
+      transitionDuration: 'var(--winui-reduced-motion-duration)',
+    },
+  },
+  logoSlotCollapsed: {
+    flexGrow: 0,
+    marginRight: 0,
+    maxWidth: 0,
+    opacity: 0,
+    pointerEvents: 'none',
+    transitionDuration: 'var(--winui-collapse-animation-duration)',
+  },
+  sectionHeaderWrap: {
+    maxHeight: '44px',
+    opacity: 1,
+    overflow: 'hidden',
+    transitionDuration: 'var(--winui-expand-animation-duration)',
+    transitionProperty: 'max-height, opacity',
+    transitionTimingFunction: 'var(--winui-control-fast-out-slow-in-easing)',
+    '@media (prefers-reduced-motion: reduce)': {
+      transitionDuration: 'var(--winui-reduced-motion-duration)',
+    },
+  },
+  sectionHeaderWrapCollapsed: {
+    maxHeight: 0,
+    opacity: 0,
+    transitionDuration: 'var(--winui-collapse-animation-duration)',
+  },
+  sectionDivider: {
+    backgroundColor: 'var(--winui-divider-stroke-default)',
+    height: '1px',
+    marginBottom: 0,
+    marginLeft: '8px',
+    marginRight: '8px',
+    marginTop: 0,
+    maxHeight: 0,
+    opacity: 0,
+    overflow: 'hidden',
+    transitionDuration: 'var(--winui-collapse-animation-duration)',
+    transitionProperty: 'max-height, opacity, margin-top, margin-bottom',
+    transitionTimingFunction: 'var(--winui-control-fast-out-slow-in-easing)',
+    '@media (prefers-reduced-motion: reduce)': {
+      transitionDuration: 'var(--winui-reduced-motion-duration)',
+    },
+  },
+  sectionDividerVisible: {
+    marginBottom: '8px',
+    marginTop: '8px',
+    maxHeight: '1px',
+    opacity: 1,
+    transitionDuration: 'var(--winui-expand-animation-duration)',
   },
   // ShareIos draws its tray opening upward. Turned a quarter clockwise the
   // arrow leaves to the right, which is the direction a sign-out reads in.
@@ -56,9 +172,10 @@ const useStyles = makeStyles({
 // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/NavigationView/NavigationView_themeresources.xaml#L600-L603
 const NAV_INDICATOR_INSET = 0;
 
-function SidebarLink({ children, icon, onNavigate, pending, to }: {
-  children: ReactNode;
+function SidebarLink({ collapsed = false, icon, label, onNavigate, pending, to }: {
+  collapsed?: boolean | undefined;
   icon: NavItemProps['icon'];
+  label: string;
   onNavigate?: (() => void) | undefined;
   pending: boolean;
   to: string;
@@ -70,21 +187,57 @@ function SidebarLink({ children, icon, onNavigate, pending, to }: {
     handleLinkClick(event);
     if (followsInThisView) onNavigate?.();
   };
-  return <NavItem
-    as="a"
-    className={styles.item}
-    data-nav-pending={pending || undefined}
-    data-nav-value={to}
-    href={to}
-    icon={icon}
-    onClick={handleClick}
-    value={to}
-  >{children}</NavItem>;
+  const item = (
+    <NavItem
+      as="a"
+      className={styles.item}
+      data-nav-pending={pending || undefined}
+      data-nav-value={to}
+      href={to}
+      icon={icon}
+      onClick={handleClick}
+      value={to}
+    >
+      <span
+        aria-hidden={collapsed || undefined}
+        className={mergeClasses(styles.itemLabel, collapsed && styles.itemLabelCollapsed)}
+      >
+        {label}
+      </span>
+    </NavItem>
+  );
+  return <RailTooltip collapsed={collapsed} label={label}>{item}</RailTooltip>;
+}
+
+// The tooltip wraps the item in both states and only shows in one. Put around
+// it on collapsing, it would mount every item of the pane anew, and a new
+// element has no label to fade out.
+function RailTooltip({ children, collapsed, label }: { children: ReactElement; collapsed: boolean; label: string }) {
+  const [asked, setAsked] = useState(false);
+  return <Tooltip
+    content={label}
+    onVisibleChange={(_, data) => setAsked(data.visible)}
+    positioning="after"
+    relationship="label"
+    visible={collapsed && asked}
+  >
+    {children}
+  </Tooltip>;
 }
 
 const AccountIcon = accountPage.icon;
 
-export function Sidebar({ onNavigate, user }: { onNavigate?: (() => void) | undefined; user: AuthUser }) {
+export function Sidebar({
+  collapsed = false,
+  onNavigate,
+  onToggleCollapse,
+  user,
+}: {
+  collapsed?: boolean | undefined;
+  onNavigate?: (() => void) | undefined;
+  onToggleCollapse?: (() => void) | undefined;
+  user: AuthUser;
+}) {
   const { t } = useTranslation();
   const { pathname } = useLocation();
   const navigation = useNavigation();
@@ -105,6 +258,30 @@ export function Sidebar({ onNavigate, user }: { onNavigate?: (() => void) | unde
     dashboardPages.find(page => path === page.to || path.startsWith(`${page.to}/`))?.to ?? '';
   const selectedValue = valueForPath(pathname);
   const pendingValue = navigation.location ? valueForPath(navigation.location.pathname) : '';
+  const visibleGroups = navGroups
+    .filter(group => !group.adminOnly || user.isAdmin)
+    .map(group => ({
+      ...group,
+      items: group.items.filter(item => (!item.adminOnly || user.isAdmin)
+        && (!item.permissions || user.canViewPermissions)
+        && (!item.upstreams || user.canViewUpstreams)),
+    }))
+    .filter(group => group.items.length > 0);
+  const signOutLabel = t('auth.logout.label');
+  const signOutItem = (
+    <NavItem
+      className={styles.item}
+      icon={<ShareIos20Color className={styles.signOutIcon} idPrefix={iconIdPrefix} />}
+      value="logout"
+    >
+      <span
+        aria-hidden={collapsed || undefined}
+        className={mergeClasses(styles.itemLabel, collapsed && styles.itemLabelCollapsed)}
+      >
+        {signOutLabel}
+      </span>
+    </NavItem>
+  );
 
   return <>
     <NavDrawer
@@ -122,38 +299,75 @@ export function Sidebar({ onNavigate, user }: { onNavigate?: (() => void) | unde
       surfaceMotion={null}
       type="inline"
     >
-      <NavDrawerHeader className="!bg-transparent !px-5 !py-4">
+      <NavDrawerHeader className={mergeClasses('!bg-transparent', styles.header, collapsed && styles.headerCollapsed)}>
         <div className="flex items-center min-h-10">
-          <FlowayLogo />
-          {onNavigate && <Button appearance="subtle" aria-label={t('app.navigation.close')} className="!ml-auto" icon={<DismissRegular />} onClick={onNavigate} />}
+          <div
+            aria-hidden={collapsed || undefined}
+            className={mergeClasses(styles.logoSlot, collapsed && styles.logoSlotCollapsed)}
+          >
+            <FlowayLogo />
+          </div>
+          {onNavigate ? (
+            <Button
+              appearance="subtle"
+              aria-label={t('app.navigation.close')}
+              className="flex-none"
+              icon={<DismissRegular />}
+              onClick={onNavigate}
+            />
+          ) : onToggleCollapse ? (
+            <Tooltip
+              content={t(collapsed ? 'app.navigation.expand' : 'app.navigation.collapse')}
+              positioning="after"
+              relationship="label"
+            >
+              <Button
+                appearance="subtle"
+                aria-expanded={!collapsed}
+                className="flex-none"
+                icon={collapsed ? <PanelLeftExpandRegular /> : <PanelLeftContractRegular />}
+                onClick={onToggleCollapse}
+              />
+            </Tooltip>
+          ) : null}
         </div>
       </NavDrawerHeader>
       <NavDrawerBody className="!bg-transparent overflow-hidden !p-0">
-        <ScrollArea axes="vertical" className="h-full min-h-0" contentClassName="px-[10px]" noTabIndex>
+        <ScrollArea axes="vertical" className="h-full min-h-0" contentClassName="px-[10px]" noTabIndex resizesInMotion>
           <div className="relative" ref={bodyRef}>
             <NavSelectionIndicator containerRef={bodyRef} inset={NAV_INDICATOR_INSET} otherListIs="below" selectedValue={selectedValue} />
-            {navGroups.map((group, groupIndex) => {
-              if (group.adminOnly && !user.isAdmin) return null;
-              const items = group.items.filter(item => (!item.adminOnly || user.isAdmin)
-                && (!item.permissions || user.canViewPermissions)
-                && (!item.upstreams || user.canViewUpstreams));
-              if (items.length === 0) return null;
-              return <div key={group.labelKey ?? groupIndex}>
-                {group.labelKey && <NavSectionHeader>{t(group.labelKey)}</NavSectionHeader>}
+            {visibleGroups.map((group, groupIndex) => (
+              <div key={group.labelKey ?? groupIndex}>
+                {groupIndex > 0 && (
+                  <div
+                    aria-hidden="true"
+                    className={mergeClasses(styles.sectionDivider, collapsed && styles.sectionDividerVisible)}
+                  />
+                )}
+                {group.labelKey && (
+                  <div
+                    aria-hidden={collapsed || undefined}
+                    className={mergeClasses(styles.sectionHeaderWrap, collapsed && styles.sectionHeaderWrapCollapsed)}
+                  >
+                    <NavSectionHeader>{t(group.labelKey)}</NavSectionHeader>
+                  </div>
+                )}
                 <div className="grid gap-1">
-                  {items.map(item => {
+                  {group.items.map(item => {
                     const Icon = item.icon;
                     return <SidebarLink
+                      collapsed={collapsed}
                       icon={<Icon idPrefix={iconIdPrefix} />}
                       key={item.to}
+                      label={t(item.labelKey)}
                       onNavigate={onNavigate}
                       pending={pendingValue === item.to}
                       to={item.to}
-                    >{t(item.labelKey)}</SidebarLink>;
+                    />;
                   })}
                 </div>
-              </div>;
-            })}
+              </div>
+            ))}
           </div>
         </ScrollArea>
       </NavDrawerBody>
@@ -167,12 +381,14 @@ export function Sidebar({ onNavigate, user }: { onNavigate?: (() => void) | unde
         <div className="grid gap-y-1 relative w-full" ref={footerRef}>
           <NavSelectionIndicator containerRef={footerRef} inset={NAV_INDICATOR_INSET} otherListIs="above" selectedValue={selectedValue} />
           <SidebarLink
+            collapsed={collapsed}
             icon={<AccountIcon idPrefix={iconIdPrefix} />}
+            label={user.username}
             onNavigate={onNavigate}
             pending={pendingValue === accountPage.to}
             to={accountPage.to}
-          >{user.username}</SidebarLink>
-          <NavItem className={styles.item} icon={<ShareIos20Color className={styles.signOutIcon} idPrefix={iconIdPrefix} />} value="logout">{t('auth.logout.label')}</NavItem>
+          />
+          <RailTooltip collapsed={collapsed} label={signOutLabel}>{signOutItem}</RailTooltip>
         </div>
       </NavDrawerFooter>
     </NavDrawer>

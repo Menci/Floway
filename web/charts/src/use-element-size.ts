@@ -1,5 +1,7 @@
 import { useLayoutEffect, useState } from 'react';
 
+import { whenLayoutRests } from '@floway-dev/web-lib';
+
 export interface ElementSize {
   width: number;
   height: number;
@@ -16,9 +18,16 @@ export const useElementSize = (element: HTMLElement | null): ElementSize => {
       setSize(prev => (prev.width === width && prev.height === height ? prev : { width, height }));
     };
     update();
-    const observer = new ResizeObserver(update);
+    let dropUpdate = () => {};
+    const observer = new ResizeObserver(() => {
+      dropUpdate();
+      dropUpdate = whenLayoutRests(update);
+    });
     observer.observe(element);
-    return () => observer.disconnect();
+    return () => {
+      dropUpdate();
+      observer.disconnect();
+    };
   }, [element]);
   return size;
 };

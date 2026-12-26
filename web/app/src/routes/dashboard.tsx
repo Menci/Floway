@@ -13,6 +13,7 @@ import type { AuthUser } from '../api/auth';
 import { FlowayLogo } from '../components/logo';
 import { pageFrameTransitionClass, usePageFrames } from '../components/page-frames';
 import { Sidebar } from '../components/sidebar/nav';
+import { usePaneSlide } from '../components/sidebar/pane-slide';
 import { useTranslation } from '../i18n/translation';
 import { ensureWebPluginsSynced } from '../plugins/loader';
 import '../upstreams';
@@ -40,6 +41,26 @@ import {
   PAGE_ENTER_MS,
   PAGE_ENTER_OFFSET_PX,
 } from '@floway-dev/web-winui';
+
+const SIDEBAR_COLLAPSED_STORAGE_KEY = 'floway.sidebar.collapsed';
+
+const readStoredSidebarCollapsed = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+};
+
+const writeStoredSidebarCollapsed = (collapsed: boolean): void => {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, collapsed ? 'true' : 'false');
+  } catch {
+    // Without storage the choice lasts as long as the page.
+  }
+};
 
 const subpageDepth = (pathname: string, rootPath: string): number => {
   const normalizedRoot = rootPath.replace(/\/+$/, '');
@@ -95,7 +116,14 @@ export default function Dashboard({}: Route.ComponentProps) {
 function DashboardShell({ user }: { user: AuthUser }) {
   const { t } = useTranslation();
   const [navigationOpen, setNavigationOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(readStoredSidebarCollapsed);
   const [headerHost, setHeaderHost] = useState<HTMLDivElement | null>(null);
+  const paneSlide = usePaneSlide(sidebarCollapsed);
+  const toggleSidebarCollapsed = () => {
+    paneSlide.rememberShown();
+    setSidebarCollapsed(!sidebarCollapsed);
+    writeStoredSidebarCollapsed(!sidebarCollapsed);
+  };
   const headerHostContext = useMemo<PageHeaderHost>(() => ({ host: headerHost }), [headerHost]);
   // The entrance is started on the element, not declared in the sheet;
   // ../winui/page-transition.css.ts says why. React state and a deliberate
@@ -178,9 +206,16 @@ function DashboardShell({ user }: { user: AuthUser }) {
         >
           {t('app.navigation.skip')}
         </a>
-        <div className="grid grid-cols-[clamp(240px,18vw,290px)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] h-[100dvh] min-h-0 max-[900px]:grid-cols-1 max-[900px]:grid-rows-[58px_minmax(0,1fr)]">
-          <div className="min-h-0 max-[900px]:hidden">
-            <Sidebar user={user} />
+        <div className="grid grid-cols-[auto_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] h-[100dvh] min-h-0 overflow-hidden max-[900px]:grid-cols-1 max-[900px]:grid-rows-[58px_minmax(0,1fr)]">
+          {/* The rail is the 44px of an item's glyph slot and the 10px the list
+              keeps on either side of it, where NavigationView's compact pane is
+              48: its items sit 4px from the edge.
+              https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/NavigationView/NavigationView_themeresources.xaml#L208
+              https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/NavigationView/NavigationView_themeresources.xaml#L228 */}
+          <div className={`relative min-h-0 max-[900px]:hidden [--floway-sidebar-width:clamp(240px,18vw,290px)] ${sidebarCollapsed ? 'w-[64px]' : 'w-[var(--floway-sidebar-width)]'}`}>
+            <div className="absolute inset-y-0 start-0 w-full overflow-hidden [contain:strict]" ref={paneSlide.paneRef}>
+              <Sidebar collapsed={sidebarCollapsed} onToggleCollapse={toggleSidebarCollapsed} user={user} />
+            </div>
           </div>
           <header className="hidden max-[900px]:flex items-center gap-3 border-b border-b-solid border-fui-divider px-4">
             <Button
@@ -191,7 +226,7 @@ function DashboardShell({ user }: { user: AuthUser }) {
             />
             <FlowayLogo />
           </header>
-          <div className="flex flex-col min-h-0 overflow-hidden">
+          <div className="flex flex-col min-h-0 overflow-hidden" ref={paneSlide.contentRef}>
             <div
               className="flex-none p-[19px_var(--floway-page-inset)_15px] max-[680px]:p-[13px_16px_13px] empty:hidden"
               ref={setHeaderHost}
