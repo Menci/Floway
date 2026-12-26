@@ -62,6 +62,18 @@ const slotProps = <T,>(slot: T) => (typeof slot === 'object' && slot !== null ? 
 // needs to clear Fluent's.
 const SELECT_MIN_WIDTH_CLASS = '!min-w-[var(--floway-select-min-width,var(--winui-combo-box-min-width))] [&_input]:!min-w-[0px]';
 
+// Fluent temporarily removes the height cap during measurement, which can clamp scrollTop.
+// https://github.com/microsoft/fluentui/blob/4aa1084999a8c1ac7245724ad6c76210fe80acf6/packages/react-components/react-positioning/library/src/middleware/maxSize.ts#L10-L70
+const listboxScroll = new WeakMap<EventTarget, { viewport: HTMLElement; top: number }>();
+
+// Keyboard navigation scrolls before the browser delivers the scroll event.
+export const trackActiveOption = (onChange: FluentComboboxProps['onActiveOptionChange']): NonNullable<FluentComboboxProps['onActiveOptionChange']> =>
+  (event, data) => {
+    const saved = event.currentTarget && listboxScroll.get(event.currentTarget);
+    if (saved) saved.top = saved.viewport.scrollTop;
+    onChange?.(event, data);
+  };
+
 // Fluent flips the popup to whichever side has room for its natural height, so
 // a long list ends up beside the field rather than under it. Restricting the
 // fallbacks to the opposite edge keeps the list attached, and `autoSize` trims
@@ -74,6 +86,19 @@ export const LISTBOX_POSITIONING = {
   fallbackPositions: ['above'],
   overflowBoundaryPadding: 8,
 } satisfies NonNullable<ComponentProps<typeof FluentCombobox>['positioning']>;
+
+// Keep scroll handling local to controls that render our viewport. Plugins also
+// use LISTBOX_POSITIONING as a plain layout preset.
+type ListboxPositioning = NonNullable<FluentComboboxProps['positioning']>;
+export const listboxPositioning = (positioning: ListboxPositioning = LISTBOX_POSITIONING): ListboxPositioning =>
+  typeof positioning === 'string' ? positioning : {
+    ...positioning,
+    onPositioningEnd: event => {
+      const saved = event.currentTarget && listboxScroll.get(event.currentTarget);
+      if (saved && saved.viewport.scrollTop < saved.top) saved.viewport.scrollTop = saved.top;
+      positioning.onPositioningEnd?.(event);
+    },
+  };
 
 // The 12px cut rather than Fluent's default 20px artwork scaled down: that
 // stroke is one unit in a twenty-unit box, so at 12px no pixel reaches full
@@ -122,7 +147,10 @@ function ScrollableListbox({
     },
     // JSX rather than createElement, so the ref is a ref to the compiler and not
     // an ordinary prop it has to assume is read in render.
-    <div className="floway-combobox-listbox-viewport" ref={viewportRef} style={viewportStyle}>
+    <div className="floway-combobox-listbox-viewport" ref={viewportRef} style={viewportStyle} onScroll={({ currentTarget: viewport }) => {
+      const host = hostProps.ref.current;
+      if (host) listboxScroll.set(host, { viewport, top: viewport.scrollTop });
+    }}>
       {/* Fluent opens the popup whether or not there is anything in it, so an
           empty list would arrive as a bordered seam a few pixels tall. Filling
           it is not an ARIA obligation, despite appearances: 1.3 renamed the
@@ -211,8 +239,9 @@ export const Combobox: ForwardRefExoticComponent<PropsWithoutRef<ComboboxProps> 
       } : props.clearIcon === undefined ? { children: CLEAR_ICON } : props.clearIcon}
       expandIcon={expandIcon === undefined ? EXPAND_ICON : expandIcon}
       input={{ ...slotProps(props.input), readOnly }}
+      onActiveOptionChange={trackActiveOption(props.onActiveOptionChange)}
       {...(readOnly === true || onOptionSelect === undefined ? {} : { onOptionSelect })}
-      positioning={positioning ?? LISTBOX_POSITIONING}
+      positioning={listboxPositioning(positioning)}
       listbox={listboxFor(listWidth, props.freeform === true, emptyMessage)}
       className={mergeClasses(className, SELECT_MIN_WIDTH_CLASS)}
       ref={ref}
@@ -237,7 +266,7 @@ export const Dropdown: ForwardRefExoticComponent<PropsWithoutRef<DropdownProps> 
       // refuse, which reads as enabled until the second click does nothing.
       {...(readOnly === true ? { open: false } : props.open === undefined ? {} : { open: props.open })}
       {...(readOnly === true || onOptionSelect === undefined ? {} : { onOptionSelect })}
-      positioning={positioning ?? LISTBOX_POSITIONING}
+      positioning={listboxPositioning(positioning)}
       listbox={listboxFor(listWidth, false, emptyMessage)}
       className={mergeClasses(className, SELECT_MIN_WIDTH_CLASS)}
       ref={ref}

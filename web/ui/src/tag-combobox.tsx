@@ -1,7 +1,7 @@
 import { ChevronDown12Regular } from '@fluentui/react-icons';
 import { useState, type ReactNode } from 'react';
 
-import { listboxRenderer, LISTBOX_POSITIONING, type ListboxRenderFunction } from './fluent-form-controls';
+import { listboxPositioning, listboxRenderer, type ListboxRenderFunction } from './fluent-form-controls';
 import {
   TagPicker,
   TagPickerControl,
@@ -35,7 +35,7 @@ export function TagCombobox({ disabled, emptyMessage, label, onChange, options, 
     disabled={disabled}
     onOpenChange={(_, data) => { if (!data.open) setQuery(''); }}
     onOptionSelect={(_, data) => { onChange(data.selectedOptions); setQuery(''); }}
-    positioning={LISTBOX_POSITIONING}
+    positioning={listboxPositioning()}
     selectedOptions={value}
   >
     <TagPickerControl expandIcon={<ChevronDown12Regular />}>
