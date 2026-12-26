@@ -21,22 +21,24 @@ const resolvePassthroughCandidates = async (
 ): Promise<readonly GatewayModelCandidate[]> => {
   if (!config.enabled) return [];
   const allowedUpstreamIds = services.auth.upstreamIds;
-  if (allowedUpstreamIds !== null && !allowedUpstreamIds.includes(config.upstreamId)) {
-    return [];
+  const resolved: GatewayModelCandidate[] = [];
+  for (const { upstreamId, model } of [config, ...(config.fallbacks ?? [])]) {
+    if (allowedUpstreamIds !== null && !allowedUpstreamIds.includes(upstreamId)) continue;
+    const { candidates } = await enumerateModelCandidates({
+      subject: services.auth.user,
+      upstreamIds: [upstreamId],
+      randomizeUpstreams: false,
+      model,
+      kind: 'generation',
+      repo: services.gatewayRepo,
+    });
+    resolved.push(...candidates.filter(candidate => candidate.upstream.id === upstreamId));
   }
-  const { candidates } = await enumerateModelCandidates({
-    subject: services.auth.user,
-    upstreamIds: [config.upstreamId],
-    randomizeUpstreams: false,
-    model: config.model,
-    kind: 'generation',
-    repo: services.gatewayRepo,
-  });
-  return candidates.filter(candidate => candidate.upstream.id === config.upstreamId);
+  return resolved;
 };
 
 // Shared passthrough preparation for both the HTTP passthrough branch and the
-// hosted web-search sub-request entry: resolves the private passthrough model,
+// hosted web-search sub-request entry: resolves the ordered search targets,
 // keeps strictly `x-codex-turn-metadata`, and strips caller `model`.
 export const prepareAlphaSearchPassthroughStage = defineStep({
   name: 'gateway:alpha-search:prepare-passthrough',
@@ -63,8 +65,7 @@ export const prepareAlphaSearchPassthroughStage = defineStep({
     );
     if (candidates.length === 0) {
       scope.services.dump?.error('gateway');
-      // The configured passthrough model is private; missing models, disabled
-      // passthrough, and missing caller grants share the same 404 response.
+      // Keep the configured targets private when none are available to the caller.
       return { response: localApiError(404, 'Search model not found.') };
     }
 

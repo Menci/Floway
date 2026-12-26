@@ -947,7 +947,11 @@ const zhHansCN = {
       },
       passthrough: {
         title: '透传 OpenAI 搜索',
-        description: '将 /alpha/search 和 OpenAI Responses 托管搜索转发到指定的 ChatGPT 或 OpenAI 兼容上游',
+        description: '按顺序转发 /alpha/search 和 Responses 托管搜索，跳过调用方无权使用的上游。',
+        add: '添加上游',
+        moveUp: '上移第 {{position}} 个搜索上游',
+        moveDown: '下移第 {{position}} 个搜索上游',
+        remove: '移除第 {{position}} 个搜索上游',
         upstream: '搜索上游',
         model: '搜索模型',
         empty: '请添加一个已启用且包含对话模型的 ChatGPT 或自定义上游。',

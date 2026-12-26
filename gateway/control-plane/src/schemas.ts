@@ -322,14 +322,26 @@ export const webSearchConfigSchema = z.object({
     enabled: z.boolean(),
     upstreamId: z.string(),
     model: z.string(),
+    fallbacks: z.array(z.object({
+      upstreamId: z.string().trim().min(1),
+      model: z.string().trim().min(1),
+    })).exactOptional(),
   }),
 }).superRefine((config, ctx) => {
-  if (!config.passthroughOpenAiSearch.enabled) return;
-  if (config.passthroughOpenAiSearch.upstreamId.trim() === '') {
+  const { enabled, upstreamId, model, fallbacks = [] } = config.passthroughOpenAiSearch;
+  if (!enabled && fallbacks.length === 0) return;
+  if (upstreamId.trim() === '') {
     ctx.addIssue({ code: 'custom', path: ['passthroughOpenAiSearch', 'upstreamId'], message: 'Select an upstream' });
   }
-  if (config.passthroughOpenAiSearch.model.trim() === '') {
+  if (model.trim() === '') {
     ctx.addIssue({ code: 'custom', path: ['passthroughOpenAiSearch', 'model'], message: 'Select a model' });
+  }
+  const seen = new Set([upstreamId.trim()]);
+  for (const [index, target] of fallbacks.entries()) {
+    if (seen.has(target.upstreamId)) {
+      ctx.addIssue({ code: 'custom', path: ['passthroughOpenAiSearch', 'fallbacks', index, 'upstreamId'], message: 'Select a different upstream' });
+    }
+    seen.add(target.upstreamId);
   }
 });
 

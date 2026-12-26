@@ -67,3 +67,24 @@ test('/api/search-config PUT persists config and POST /test returns preview', as
     },
   );
 });
+
+test('search settings retain distinct upstreams and reject incomplete or duplicate fallbacks', async () => {
+  const { adminSession } = await setupAppTest();
+  const headers = { 'content-type': 'application/json', 'x-floway-session': adminSession };
+  const config = await (await requestApp('/api/search-config', { headers })).json();
+  const save = (fallbacks: { upstreamId: string; model: string }[]) => requestApp('/api/search-config', {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify({
+      ...config,
+      passthroughOpenAiSearch: { enabled: true, upstreamId: 'first', model: 'a', fallbacks },
+    }),
+  });
+  const second = { upstreamId: 'second', model: 'b' };
+  assertEquals((await save([second])).status, 200);
+  assertEquals((await save([second, second])).status, 400);
+  assertEquals((await save([{ upstreamId: ' first ', model: 'b' }])).status, 400);
+  assertEquals((await save([{ ...second, model: ' ' }])).status, 400);
+  const saved = await (await requestApp('/api/search-config', { headers })).json();
+  assertEquals(saved.passthroughOpenAiSearch.fallbacks, [second]);
+});

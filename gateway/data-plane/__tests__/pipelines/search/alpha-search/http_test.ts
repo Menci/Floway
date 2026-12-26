@@ -108,6 +108,7 @@ const buildAlphaSearchApp = () => gatewayApp;
 const SEARCH_PATHS = [
   '/alpha/search',
   '/v1/alpha/search',
+  '/azure-api.codex/alpha/search',
 ] as const;
 const SEARCH_PATH = SEARCH_PATHS[0];
 
@@ -179,6 +180,60 @@ describe('/alpha/search data plane', () => {
         },
       );
     });
+  });
+
+  it('uses ordered, permitted search upstreams for the Codex endpoint', async () => {
+    const { apiKey, repo } = await setupAppTest({
+      webSearchConfig: {
+        ...PASSTHROUGH_CONFIG,
+        passthroughOpenAiSearch: {
+          ...PASSTHROUGH_CONFIG.passthroughOpenAiSearch,
+          fallbacks: [{ upstreamId: 'up_beta', model: 'second-search' }],
+        },
+      },
+    });
+    await repo.upstreams.deleteAll();
+    await saveUpstreamForTest(repo.upstreams, searchUpstream(), { manualModels: searchManualModels(['gpt-search']) });
+    const second = { ...searchUpstream(), id: 'up_beta', name: 'Second Search' };
+    await saveUpstreamForTest(repo.upstreams, second, { manualModels: searchManualModels(['second-search']) });
+    const calls: string[] = [];
+    let failPrimary = false;
+    const search = () => postSearch(gatewayApp, apiKey.key, {
+      model: 'caller-model',
+      commands: { search_query: [{ q: 'Floway' }] },
+    }, '/azure-api.codex/alpha/search');
+    await withMockedFetch(
+      async request => {
+        const { model } = await request.json() as { model: string };
+        calls.push(model);
+        if (failPrimary && model === 'gpt-search') return Response.json({ error: 'busy' }, { status: 503 });
+        return Response.json({ encrypted_output: null, output: model });
+      },
+      async () => {
+        await warmModelsForTest();
+        expect((await search()).status).toBe(200);
+        expect(calls.splice(0)).toEqual(['gpt-search']);
+
+        failPrimary = true;
+        expect(await (await search()).json()).toMatchObject({ output: 'second-search' });
+        expect(calls.splice(0)).toEqual(['gpt-search', 'second-search']);
+
+        await repo.apiKeys.save({ ...apiKey, upstreamIds: ['up_beta'] });
+        expect((await search()).status).toBe(200);
+        expect(calls.splice(0)).toEqual(['second-search']);
+
+        await repo.accessRecords.save({
+          principal: { kind: 'user', id: apiKey.userId },
+          scope: { kind: 'upstreamModel', upstreamId: 'up_beta', model: { kind: 'exact', value: 'second-search' } },
+          sortOrder: 0,
+          values: { 'Model.Use': false },
+        });
+        const denied = await search();
+        expect(denied.status).toBe(404);
+        expect(await denied.json()).toMatchObject({ error: { message: 'Search model not found.' } });
+        expect(calls).toEqual([]);
+      },
+    );
   });
 
   describe('command execution', () => {

@@ -55,3 +55,20 @@ test('current SQL schema round-trips Microsoft Web IQ configuration', async () =
   await repo.webSearchConfig.save(config);
   assertEquals(await loadWebSearchConfig(), config);
 });
+
+test('SQL preserves search fallback order and clears removed targets', async () => {
+  const repo = new SqlRepo(await createSqliteTestDb());
+  const config = {
+    ...DEFAULT_WEB_SEARCH_CONFIG,
+    passthroughOpenAiSearch: {
+      enabled: true,
+      upstreamId: 'primary',
+      model: 'a',
+      fallbacks: [{ upstreamId: 'third', model: 'b' }, { upstreamId: 'second', model: 'c' }],
+    },
+  };
+  await repo.webSearchConfig.save(config);
+  assertEquals(await loadWebSearchConfig(repo), config);
+  await repo.webSearchConfig.save(DEFAULT_WEB_SEARCH_CONFIG);
+  assertEquals(await loadWebSearchConfig(repo), DEFAULT_WEB_SEARCH_CONFIG);
+});
