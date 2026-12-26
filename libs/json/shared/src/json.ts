@@ -2,25 +2,105 @@ import { isLazyText } from './lazy-text.ts';
 
 export type JsonObject = Record<string, unknown>;
 
+declare const RAW_JSON_NUMBER_BRAND: unique symbol;
+
 // Preserve every number token that the parsed JavaScript value would not serialize identically.
+// Branded so plain `{ rawJSON }` objects cannot pass as intrinsic `JSON.rawJSON` values.
 // https://tc39.es/proposal-json-parse-with-source/#sec-json.rawjson
-const jsonWithRawNumbers = JSON as typeof JSON & {
-  rawJSON: (text: string) => { readonly rawJSON: string };
-};
+export interface RawJsonNumber {
+  readonly [RAW_JSON_NUMBER_BRAND]: true;
+  readonly rawJSON: string;
+}
+
+export type MaybeRaw<T extends number = number> = T | RawJsonNumber;
 
 // A number token preserved from the parsed text, for values a JavaScript number
 // would not serialize back identically. `JSON.stringify` renders it verbatim.
-export type JsonNumber = number | { readonly rawJSON: string };
+export type JsonNumber = MaybeRaw<number>;
 
-const jsonWithRawCheck = JSON as typeof JSON & { isRawJSON?: (value: unknown) => boolean };
+const jsonWithRawNumbers = JSON as typeof JSON & {
+  isRawJSON?: (value: unknown) => value is RawJsonNumber;
+  rawJSON: (text: string) => RawJsonNumber;
+};
 
-export const isRawNumber = (value: unknown): boolean => jsonWithRawCheck.isRawJSON?.(value) === true;
+export const rawJsonNumber = (text: string): RawJsonNumber => {
+  const token = jsonWithRawNumbers.rawJSON(text);
+  const first = token.rawJSON.charCodeAt(0);
+  if (first !== 45 && (first < 48 || first > 57)) {
+    throw new SyntaxError(`Expected a JSON number token, got ${token.rawJSON}`);
+  }
+  return token;
+};
+
+export const isRawNumber = (value: unknown): value is RawJsonNumber =>
+  jsonWithRawNumbers.isRawJSON?.(value) === true;
+
+export const isJsonNumber = (value: unknown): value is JsonNumber =>
+  typeof value === 'number' || isRawNumber(value);
 
 export const readFiniteJsonNumber = (value: unknown): number | undefined => {
   if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
   if (isRawNumber(value)) {
-    const parsed = Number((value as { readonly rawJSON: string }).rawJSON);
+    const parsed = Number(value.rawJSON);
     return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  return undefined;
+};
+
+// Exact integer check for a valid JSON number token whose IEEE-754 `Number`
+// value already satisfies `Number.isSafeInteger`: rejects underflow (`1e-400` -> 0)
+// and sub-ULP fractions (`9007199254740991.4` -> 9007199254740991).
+const isExactIntegerJsonToken = (source: string): boolean => {
+  let i = source.charCodeAt(0) === 45 ? 1 : 0;
+  const len = source.length;
+  let digitCount = 0;
+  let lastNonZeroIndex = -1;
+  while (i < len) {
+    const code = source.charCodeAt(i);
+    if (code >= 48 && code <= 57) {
+      if (code !== 48) lastNonZeroIndex = digitCount;
+      digitCount += 1;
+      i += 1;
+    } else {
+      break;
+    }
+  }
+
+  let fracDigits = 0;
+  if (i < len && source.charCodeAt(i) === 46) {
+    i += 1;
+    while (i < len) {
+      const code = source.charCodeAt(i);
+      if (code >= 48 && code <= 57) {
+        if (code !== 48) lastNonZeroIndex = digitCount;
+        digitCount += 1;
+        fracDigits += 1;
+        i += 1;
+      } else {
+        break;
+      }
+    }
+  }
+
+  if (lastNonZeroIndex === -1) return true;
+
+  let exp = 0;
+  if (i < len && (source.charCodeAt(i) === 101 || source.charCodeAt(i) === 69)) {
+    exp = Number(source.slice(i + 1));
+  }
+
+  const trailingZeros = digitCount - 1 - lastNonZeroIndex;
+  return exp - fracDigits + trailingZeros >= 0;
+};
+
+export const readSafeJsonInteger = (value: unknown): number | undefined => {
+  if (typeof value === 'number') {
+    return Number.isSafeInteger(value) ? (value === 0 ? 0 : value) : undefined;
+  }
+  if (isRawNumber(value)) {
+    const parsed = Number(value.rawJSON);
+    if (!Number.isSafeInteger(parsed) || !isExactIntegerJsonToken(value.rawJSON)) return undefined;
+    return parsed === 0 ? 0 : parsed;
   }
   return undefined;
 };
@@ -31,8 +111,8 @@ export const readFiniteJsonNumber = (value: unknown): number | undefined => {
 // intrinsic `JSON.rawJSON` identity and serializes as a plain object.
 export const parseJsonNumber = (value: unknown, field: string): JsonNumber => {
   if (isRawNumber(value)) {
-    if (!Number.isFinite(Number((value as { rawJSON: string }).rawJSON))) throw new Error(`${field} must be a finite number`);
-    return value as JsonNumber;
+    if (!Number.isFinite(Number(value.rawJSON))) throw new Error(`${field} must be a finite number`);
+    return value;
   }
   if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error(`${field} must be a finite number`);
   return value;
@@ -345,10 +425,11 @@ export const parsePartialJSONWithRawNumbers = (text: string): unknown => parseJS
   generateJSONFromTokens(closeOpenJSONContainers(stripIncompleteJSONSuffix(tokenizePartialJSON(text)))),
 );
 
-export const jsonInteger = (value: bigint): number | { readonly rawJSON: string } => {
+export const jsonInteger = (value: bigint): JsonNumber => {
+  const source = value.toString();
   const number = Number(value);
-  return Number.isSafeInteger(number) ? number : jsonWithRawNumbers.rawJSON(value.toString());
+  return numberTokenNeedsRaw(source, number) ? jsonWithRawNumbers.rawJSON(source) : number;
 };
 
 export const isJsonObject = (value: unknown): value is JsonObject =>
-  typeof value === 'object' && value !== null && !Array.isArray(value) && !isLazyText(value);
+  typeof value === 'object' && value !== null && !Array.isArray(value) && !isLazyText(value) && !isRawNumber(value);

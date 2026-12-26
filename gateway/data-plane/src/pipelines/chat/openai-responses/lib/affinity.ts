@@ -25,7 +25,7 @@ import {
 } from '../../common/lib/affinity.ts';
 import { isOpenAIResponsesCompactShimItem } from './compact.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
-import type { TextValue } from '@floway-dev/json-shared';
+import { readSafeJsonInteger, type TextValue } from '@floway-dev/json-shared';
 import {
   createStream,
   ok,
@@ -409,10 +409,19 @@ const canCarryAffinity = (item: OpenAIResponsesOutputItemEx): boolean =>
   !isOpenAIResponsesCompactShimItem(item)
   && ['reasoning', 'compaction', 'compaction_summary', 'context_compaction', 'agent_message', 'program'].includes(item.type);
 
-const addSequenceOffset = <T extends OpenAIResponsesStreamEventEx>(event: T, offset: number): T =>
-  offset === 0 || event.sequence_number === undefined
-    ? event
-    : { ...event, sequence_number: event.sequence_number + offset };
+const requireNonNegativeIndex = (label: string, value: unknown): number => {
+  const index = readSafeJsonInteger(value);
+  if (index === undefined || index < 0) {
+    throw new RangeError(`Invalid OpenAI Responses ${label}: ${String(value)}`);
+  }
+  return index;
+};
+
+const addSequenceOffset = <T extends OpenAIResponsesStreamEventEx>(event: T, offset: number): T => {
+  if (offset === 0 || event.sequence_number === undefined) return event;
+  const seq = readSafeJsonInteger(event.sequence_number);
+  return seq === undefined ? event : { ...event, sequence_number: seq + offset };
+};
 
 interface SyntheticPrefix {
   readonly originalOutputIndex: number;
@@ -466,7 +475,10 @@ export const wrapOpenAIResponsesAffinityEgress = <S>(
 
       const shifted = (event: OpenAIResponsesStreamEventEx): OpenAIResponsesStreamEventEx => {
         const outputShifted = prefix !== undefined && 'output_index' in event
-          ? { ...event, output_index: event.output_index + outputIndexOffset(event.output_index) } as OpenAIResponsesStreamEventEx
+          ? (() => {
+              const outputIndex = requireNonNegativeIndex('output_index', event.output_index);
+              return { ...event, output_index: outputIndex + outputIndexOffset(outputIndex) } as OpenAIResponsesStreamEventEx;
+            })()
           : event;
         return addSequenceOffset(outputShifted, sequenceOffset);
       };
@@ -584,23 +596,25 @@ export const wrapOpenAIResponsesAffinityEgress = <S>(
           const rawEvent = item.value;
 
           if (rawEvent.type === 'response.output_item.added') {
-            const natural = { ...rawEvent, item: await wrapItem(rawEvent.item, rawEvent.output_index) };
+            const outputIndex = requireNonNegativeIndex('output_index', rawEvent.output_index);
+            const natural = { ...rawEvent, item: await wrapItem(rawEvent.item, outputIndex) };
             if (firstItem === undefined) {
-              firstItem = { outputIndex: natural.output_index, canCarry: canCarryAffinity(natural.item) };
-              if (!firstItem.canCarry) yield* insertPrefix(natural.output_index, natural.sequence_number);
+              firstItem = { outputIndex, canCarry: canCarryAffinity(natural.item) };
+              if (!firstItem.canCarry) yield* insertPrefix(outputIndex, readSafeJsonInteger(natural.sequence_number));
             }
             yield ok(shifted(natural));
             continue;
           }
 
           if (rawEvent.type === 'response.output_item.done') {
-            const natural = { ...rawEvent, item: await wrapItem(rawEvent.item, rawEvent.output_index) };
+            const outputIndex = requireNonNegativeIndex('output_index', rawEvent.output_index);
+            const natural = { ...rawEvent, item: await wrapItem(rawEvent.item, outputIndex) };
             if (firstItem === undefined) {
-              firstItem = { outputIndex: natural.output_index, canCarry: canCarryAffinity(natural.item) };
-              if (!firstItem.canCarry) yield* insertPrefix(natural.output_index, natural.sequence_number);
+              firstItem = { outputIndex, canCarry: canCarryAffinity(natural.item) };
+              if (!firstItem.canCarry) yield* insertPrefix(outputIndex, readSafeJsonInteger(natural.sequence_number));
             }
-            const stampedItem = firstItem.canCarry && natural.output_index === firstItem.outputIndex
-              ? await ensureItemCarrier(natural.item, natural.output_index)
+            const stampedItem = firstItem.canCarry && outputIndex === firstItem.outputIndex
+              ? await ensureItemCarrier(natural.item, outputIndex)
               : natural.item;
             yield ok(shifted({ ...natural, item: stampedItem }));
             continue;
@@ -611,7 +625,7 @@ export const wrapOpenAIResponsesAffinityEgress = <S>(
             if (firstItem === undefined) {
               const first = naturalResponse.output[0];
               firstItem = first === undefined ? undefined : { outputIndex: 0, canCarry: canCarryAffinity(first) };
-              if (!firstItem?.canCarry) yield* insertPrefix(0, rawEvent.sequence_number);
+              if (!firstItem?.canCarry) yield* insertPrefix(0, readSafeJsonInteger(rawEvent.sequence_number));
             }
             const response = await rewriteResponse(naturalResponse, true);
             yield ok(addSequenceOffset({ ...rawEvent, response }, sequenceOffset));
@@ -629,7 +643,7 @@ export const wrapOpenAIResponsesAffinityEgress = <S>(
             const naturalResponse = await wrapResult(rawEvent.response);
             if (firstItem === undefined && naturalResponse.output[0] !== undefined) {
               firstItem = { outputIndex: 0, canCarry: canCarryAffinity(naturalResponse.output[0]) };
-              if (!firstItem.canCarry) yield* insertPrefix(0, rawEvent.sequence_number);
+              if (!firstItem.canCarry) yield* insertPrefix(0, readSafeJsonInteger(rawEvent.sequence_number));
             }
             const response = await rewriteResponse(naturalResponse, false);
             yield ok(addSequenceOffset({ ...rawEvent, response }, sequenceOffset));

@@ -1,6 +1,16 @@
 import { test } from 'vitest';
 
-import { parseJSONWithRawNumbers, parsePartialJSONWithRawNumbers } from '../src/json.ts';
+import {
+  isJsonNumber,
+  isJsonObject,
+  isRawNumber,
+  jsonInteger,
+  parseJSONWithRawNumbers,
+  parsePartialJSONWithRawNumbers,
+  rawJsonNumber,
+  readFiniteJsonNumber,
+  readSafeJsonInteger,
+} from '../src/json.ts';
 import { assert, assertEquals } from '@floway-dev/test-utils';
 
 test('parseJSONWithRawNumbers preserves every number token that would serialize differently', () => {
@@ -59,4 +69,61 @@ test('parsePartialJSONWithRawNumbers keeps complete source values from an incomp
   assert(json.isRawJSON(value.large));
   assertEquals(value.unfinished, undefined);
   assertEquals(JSON.stringify(value), String.raw`{"__proto__":{"polluted":true},"text":"\ud800","large":900719925474099312345}`);
+});
+
+test('isJsonObject rejects raw JSON numbers and rawJsonNumber validates numeric tokens', () => {
+  const token = rawJsonNumber('1.0');
+  assert(isRawNumber(token));
+  assert(isJsonNumber(token));
+  assert(isJsonNumber(42));
+  assertEquals(isJsonNumber('42'), false);
+  assertEquals(isJsonObject(token), false);
+  assertEquals(isJsonObject({ rawJSON: '1.0' }), true);
+  assertEquals(isRawNumber({ rawJSON: '1.0' }), false);
+
+  for (const invalid of ['true', 'null', '"1"', ' 1', '1.']) {
+    let threw = false;
+    try {
+      rawJsonNumber(invalid);
+    } catch (error) {
+      threw = error instanceof SyntaxError;
+    }
+    assert(threw);
+  }
+});
+
+test('readSafeJsonInteger accepts exact safe integer tokens and rejects sub-ULP fractions and underflow', () => {
+  assertEquals(readSafeJsonInteger(0), 0);
+  assert(Object.is(readSafeJsonInteger(-0), 0));
+  assertEquals(readSafeJsonInteger(9007199254740991), 9007199254740991);
+  assertEquals(readSafeJsonInteger(9007199254740992), undefined);
+  assertEquals(readSafeJsonInteger(1.5), undefined);
+  assertEquals(readSafeJsonInteger(Number.POSITIVE_INFINITY), undefined);
+
+  assert(Object.is(readSafeJsonInteger(rawJsonNumber('-0')), 0));
+  assert(Object.is(readSafeJsonInteger(rawJsonNumber('-0.0')), 0));
+  assertEquals(readSafeJsonInteger(rawJsonNumber('0.00')), 0);
+  assertEquals(readSafeJsonInteger(rawJsonNumber('0e-999999999')), 0);
+  assertEquals(readSafeJsonInteger(rawJsonNumber('1.0')), 1);
+  assertEquals(readSafeJsonInteger(rawJsonNumber('1e3')), 1000);
+  assertEquals(readSafeJsonInteger(rawJsonNumber('1.500e+2')), 150);
+  assertEquals(readSafeJsonInteger(rawJsonNumber('9007199254740991.0')), 9007199254740991);
+  assertEquals(readSafeJsonInteger(rawJsonNumber(`0.${'0'.repeat(100)}1e101`)), 1);
+
+  assertEquals(readSafeJsonInteger(rawJsonNumber('9007199254740991.4')), undefined);
+  assertEquals(readSafeJsonInteger(rawJsonNumber('9007199254740990.6')), undefined);
+  assertEquals(readSafeJsonInteger(rawJsonNumber('1.00000000000000000001')), undefined);
+  assertEquals(readSafeJsonInteger(rawJsonNumber('1e-400')), undefined);
+  assertEquals(readSafeJsonInteger(rawJsonNumber('1e-999999999999999999')), undefined);
+  assertEquals(readSafeJsonInteger(rawJsonNumber('9007199254740993')), undefined);
+  assertEquals(readSafeJsonInteger(rawJsonNumber('1e400')), undefined);
+  assertEquals(readFiniteJsonNumber(rawJsonNumber('1e400')), undefined);
+  assertEquals(readFiniteJsonNumber(rawJsonNumber('1.0')), 1);
+});
+
+test('jsonInteger matches parseJSONWithRawNumbers canonical representation', () => {
+  assertEquals(jsonInteger(9007199254740992n), 9007199254740992);
+  const raw = jsonInteger(9007199254740993n);
+  assert(isRawNumber(raw));
+  assertEquals(JSON.stringify(raw), '9007199254740993');
 });

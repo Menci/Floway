@@ -10,6 +10,7 @@ import { unwrapToolArguments } from '../../../shared/tool-schema-envelope.ts';
 import type { AnthropicMessagesInputAssistantTurnState } from './assistant-turn.ts';
 import { anthropicMessagesErrorFromEvent } from './error.ts';
 import { type AnthropicMessagesInputCounts, usageToIR } from './usage.ts';
+import { readSafeJsonInteger } from '@floway-dev/json-shared';
 import {
   type AnthropicMessagesAssistantContentBlock,
   type AnthropicMessagesStreamEventEx,
@@ -26,15 +27,22 @@ const messagesCitationToIR = (citation: AnthropicMessagesTextCitation): IROutput
   const label = isSearchLocation ? citation.title : citation.document_title;
   const citedText = typeof citation.cited_text === 'string' && citation.cited_text !== '' ? citation.cited_text : undefined;
   if (source === undefined && citedText === undefined) return undefined;
+  const pageRange = citation.type === 'page_location'
+    ? (() => {
+        const start = readSafeJsonInteger(citation.start_page_number);
+        const end = readSafeJsonInteger(citation.end_page_number);
+        return start !== undefined && end !== undefined
+          ? { start_one_based: start, end_one_based_exclusive: end }
+          : undefined;
+      })()
+    : undefined;
   return {
     type: 'source_citation',
     source_kind: citation.type === 'web_search_result_location' ? 'url' : citation.type === 'search_result_location' ? 'search_result' : 'document',
     ...(source === undefined ? {} : { source }),
     ...(label == null ? {} : { source_label: label }),
     ...(citedText === undefined ? {} : { source_text: citedText }),
-    ...(citation.type === 'page_location'
-      ? { source_page_range: { start_one_based: citation.start_page_number, end_one_based_exclusive: citation.end_page_number } }
-      : {}),
+    ...(pageRange === undefined ? {} : { source_page_range: pageRange }),
   } as IROutputSourceCitation;
 };
 
@@ -148,12 +156,17 @@ export const readAnthropicMessagesEvents = async function* (
       ir.event({ type: 'start', id: e.message.id });
       started = true;
       break;
-    case 'content_block_start':
+    case 'content_block_start': {
       if (!started) throw new Error('Messages content_block_start arrived before message_start');
-      openBlock(e.index, e.content_block);
+      const index = readSafeJsonInteger(e.index);
+      if (index === undefined || index < 0) throw new RangeError(`Invalid Messages content_block_start index: ${String(e.index)}`);
+      openBlock(index, e.content_block);
       break;
+    }
     case 'content_block_delta': {
-      const block = blocks.get(e.index);
+      const index = readSafeJsonInteger(e.index);
+      if (index === undefined || index < 0) throw new RangeError(`Invalid Messages content_block_delta index: ${String(e.index)}`);
+      const block = blocks.get(index);
       if (block === undefined) throw new Error('Messages delta arrived before content_block_start');
       const d = e.delta;
       if (block.item === undefined) break;
@@ -209,12 +222,14 @@ export const readAnthropicMessagesEvents = async function* (
       break;
     }
     case 'content_block_stop': {
-      const block = blocks.get(e.index);
+      const index = readSafeJsonInteger(e.index);
+      if (index === undefined || index < 0) throw new RangeError(`Invalid Messages content_block_stop index: ${String(e.index)}`);
+      const block = blocks.get(index);
       if (block === undefined) throw new Error('Messages content_block_stop arrived before content_block_start');
-      blocks.delete(e.index);
+      blocks.delete(index);
       if (block.item !== undefined) {
         if (block.tool === 'custom') {
-          const nativeBlock = nativeAccumulator.contentBlock(e.index);
+          const nativeBlock = nativeAccumulator.contentBlock(index);
           if (nativeBlock?.type !== 'tool_use') throw new TypeError('Expected a Messages tool_use block');
           const nativeObject = requireJSONObject(nativeBlock.input);
           const nativeInput = nativeObject.input;
@@ -234,7 +249,7 @@ export const readAnthropicMessagesEvents = async function* (
         } else if (block.tool === 'enveloped' || (block.tool === 'function' && block.jsonField === undefined)) {
           let input = block.wrappedInput;
           if (input === '') {
-            const nativeBlock = nativeAccumulator.contentBlock(e.index);
+            const nativeBlock = nativeAccumulator.contentBlock(index);
             if (nativeBlock?.type !== 'tool_use') throw new TypeError('Expected a Messages tool_use block');
             input = JSON.stringify(requireJSONObject(nativeBlock.input));
           }

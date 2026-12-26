@@ -1,7 +1,11 @@
 import { test } from 'vitest';
 
 import type { IRInputTurnWithCallIds } from '../../../../src/composition/request/call-ids.ts';
-import { anthropicMessagesConversationFromIR } from '../../../../src/protocols/anthropic-messages/as-target/input-from.ts';
+import {
+  anthropicMessagesConversationFromIR,
+  anthropicMessagesSettingsFromIR,
+} from '../../../../src/protocols/anthropic-messages/as-target/input-from.ts';
+import { rawJsonNumber } from '@floway-dev/json-shared';
 import { assertEquals } from '@floway-dev/test-utils';
 
 test('writes a content-backed IR document as a native Messages document', () => {
@@ -72,4 +76,16 @@ test('writes null document metadata and leaves absent metadata absent', () => {
       { type: 'document', source: { type: 'text', media_type: 'text/plain', data: 'b' }, title: null, context: null, citations: null, cache_control: null },
     ],
   }]);
+});
+
+test('handles RawJsonNumber zero reasoning_budget as disabled and forwards raw temperature verbatim', () => {
+  const rawTemp = rawJsonNumber('1.0');
+  const settings = anthropicMessagesSettingsFromIR({
+    stream: true,
+    temperature: rawTemp,
+    reasoning_budget: rawJsonNumber('0.0'),
+  });
+  assertEquals(settings.thinking, { type: 'disabled' });
+  assertEquals(settings.temperature, rawTemp);
+  assertEquals(JSON.stringify(settings), '{"temperature":1.0,"thinking":{"type":"disabled"}}');
 });

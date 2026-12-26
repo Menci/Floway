@@ -9,8 +9,7 @@ import {
   type MeteringUsageOptions,
 } from '../../../common/index.ts';
 import type { StreamCompletenessTracker } from '../../common/index.ts';
-import { readJsonNumber } from '../../common/lib/json-number.ts';
-import { isJsonObject } from '@floway-dev/json-shared';
+import { isJsonObject, readFiniteJsonNumber } from '@floway-dev/json-shared';
 import { billableServiceTier } from '@floway-dev/pricing';
 import { splitInclusiveInputTokens } from '@floway-dev/protocols/common';
 import {
@@ -39,10 +38,12 @@ const sumTokenDetails = (
   for (const key of keys) {
     const leftValue = left?.[key];
     const rightValue = right?.[key];
-    if (typeof leftValue === 'number' || typeof rightValue === 'number') {
+    const leftNum = readFiniteJsonNumber(leftValue);
+    const rightNum = readFiniteJsonNumber(rightValue);
+    if (leftNum !== undefined || rightNum !== undefined) {
       entries.push([
         key,
-        (typeof leftValue === 'number' ? leftValue : 0) + (typeof rightValue === 'number' ? rightValue : 0),
+        (leftNum ?? 0) + (rightNum ?? 0),
       ]);
     } else if (isJsonObject(leftValue) || isJsonObject(rightValue)) {
       entries.push([
@@ -73,13 +74,13 @@ export const sumOpenAIResponsesUsage = (
   const leftOutput = left.output_tokens_details ?? undefined;
   const rightOutput = right.output_tokens_details ?? undefined;
   return {
-    input_tokens: left.input_tokens + right.input_tokens,
-    output_tokens: left.output_tokens + right.output_tokens,
-    total_tokens: left.total_tokens + right.total_tokens,
+    input_tokens: (readFiniteJsonNumber(left.input_tokens) ?? 0) + (readFiniteJsonNumber(right.input_tokens) ?? 0),
+    output_tokens: (readFiniteJsonNumber(left.output_tokens) ?? 0) + (readFiniteJsonNumber(right.output_tokens) ?? 0),
+    total_tokens: (readFiniteJsonNumber(left.total_tokens) ?? 0) + (readFiniteJsonNumber(right.total_tokens) ?? 0),
     ...(leftInput !== undefined || rightInput !== undefined
       ? {
           input_tokens_details: {
-            cached_tokens: (leftInput?.cached_tokens ?? 0) + (rightInput?.cached_tokens ?? 0),
+            cached_tokens: (readFiniteJsonNumber(leftInput?.cached_tokens) ?? 0) + (readFiniteJsonNumber(rightInput?.cached_tokens) ?? 0),
             ...sumTokenDetails(leftInput, rightInput),
           } as NonNullable<OpenAIResponsesUsage['input_tokens_details']>,
         }
@@ -87,7 +88,7 @@ export const sumOpenAIResponsesUsage = (
     ...(leftOutput !== undefined || rightOutput !== undefined
       ? {
           output_tokens_details: {
-            reasoning_tokens: (leftOutput?.reasoning_tokens ?? 0) + (rightOutput?.reasoning_tokens ?? 0),
+            reasoning_tokens: (readFiniteJsonNumber(leftOutput?.reasoning_tokens) ?? 0) + (readFiniteJsonNumber(rightOutput?.reasoning_tokens) ?? 0),
             ...sumTokenDetails(leftOutput, rightOutput),
           } as NonNullable<OpenAIResponsesUsage['output_tokens_details']>,
         }
@@ -106,10 +107,15 @@ export const billableUsageFromOpenAIResponsesResult = (
 ): BillableUsage | null => {
   const usage = response.usage;
   if (!usage) return null;
-  const cacheWrite = usage.input_tokens_details?.cache_write_tokens ?? 0;
+  const inputTokens = readFiniteJsonNumber(usage.input_tokens);
+  const outputTokens = readFiniteJsonNumber(usage.output_tokens);
+  if (inputTokens === undefined || outputTokens === undefined) {
+    throw new RangeError(`OpenAI Responses usage counts must be finite numbers: input=${String(usage.input_tokens)}, output=${String(usage.output_tokens)}`);
+  }
+  const cacheWrite = readFiniteJsonNumber(usage.input_tokens_details?.cache_write_tokens) ?? 0;
   const { input, cacheRead } = splitInclusiveInputTokens(
-    usage.input_tokens,
-    usage.input_tokens_details?.cached_tokens,
+    inputTokens,
+    readFiniteJsonNumber(usage.input_tokens_details?.cached_tokens),
     cacheWrite,
   );
   const tier = billableServiceTier(response.service_tier);
@@ -119,7 +125,7 @@ export const billableUsageFromOpenAIResponsesResult = (
     cacheWrite,
     // OpenAI Responses has no cache-write TTL split; every write bills at one rate.
     cacheWrite1h: 0,
-    output: usage.output_tokens,
+    output: outputTokens,
     ...(tier !== null ? { tier } : {}),
   };
 };
@@ -179,10 +185,10 @@ const normalizeOpenAIResponsesUsageObject = (
   const rawDetails = usage.input_tokens_details as RawInputTokensDetails | undefined;
   if (rawDetails?.cache_creation_input_tokens !== undefined) {
     const { cache_creation_input_tokens: aliasWrite, ...restDetails } = rawDetails;
-    const aliasCount = readJsonNumber(aliasWrite);
+    const aliasCount = readFiniteJsonNumber(aliasWrite);
     const nextDetails: NonNullable<OpenAIResponsesUsage['input_tokens_details']> = {
       ...restDetails,
-      ...(aliasCount != null && readJsonNumber(restDetails.cache_write_tokens) == null
+      ...(aliasCount !== undefined && readFiniteJsonNumber(restDetails.cache_write_tokens) === undefined
         ? { cache_write_tokens: aliasCount }
         : {}),
     };
@@ -190,17 +196,17 @@ const normalizeOpenAIResponsesUsageObject = (
   }
 
   const current = next ?? usage;
-  const inputTokens = readJsonNumber(current.input_tokens);
-  const outputTokens = readJsonNumber(current.output_tokens);
-  if (inputTokens != null && outputTokens != null) {
+  const inputTokens = readFiniteJsonNumber(current.input_tokens);
+  const outputTokens = readFiniteJsonNumber(current.output_tokens);
+  if (inputTokens !== undefined && outputTokens !== undefined) {
     const details = current.input_tokens_details;
-    const cacheRead = readJsonNumber(details?.cached_tokens) ?? 0;
-    const cacheWrite = readJsonNumber(details?.cache_write_tokens) ?? 0;
+    const cacheRead = readFiniteJsonNumber(details?.cached_tokens) ?? 0;
+    const cacheWrite = readFiniteJsonNumber(details?.cache_write_tokens) ?? 0;
     if (cacheRead !== 0 || cacheWrite !== 0) {
       const fold = foldsExclusiveCacheTokens(declaredExclusive, {
         inputTokens,
         outputTokens,
-        totalTokens: readJsonNumber(current.total_tokens) ?? undefined,
+        totalTokens: readFiniteJsonNumber(current.total_tokens),
         cacheRead,
         cacheWrite,
       }, identity);

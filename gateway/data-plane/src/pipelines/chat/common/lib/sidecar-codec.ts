@@ -7,6 +7,8 @@ import {
   decodeForgivingBase64,
   encodeBase64,
   encodeBase64url,
+  isRawNumber,
+  rawJsonNumber,
 } from '@floway-dev/json-shared';
 import { SidecarTaggedValue, type SidecarCodec } from '@floway-dev/translate';
 
@@ -24,14 +26,10 @@ const SIGNATURE_LENGTH = 32;
 const APPLICATION_TAG_MIN = 65_536;
 const RAW_JSON_TAG = 65_539;
 const encoder = new Encoder({ useRecords: false, tagUint8Array: false });
-const rawJSON = JSON as typeof JSON & {
-  isRawJSON: (value: unknown) => value is { readonly rawJSON: string };
-  rawJSON: (text: string) => { readonly rawJSON: string };
-};
 
 const mapCBORValue = (value: unknown, transform: (value: unknown) => unknown): unknown => {
   const mapped = transform(value);
-  if (mapped instanceof Tag || mapped instanceof SidecarTaggedValue || mapped instanceof Uint8Array || rawJSON.isRawJSON(mapped)) return mapped;
+  if (mapped instanceof Tag || mapped instanceof SidecarTaggedValue || mapped instanceof Uint8Array || isRawNumber(mapped)) return mapped;
   if (Array.isArray(mapped)) return mapped.map(child => mapCBORValue(child, transform));
   if (typeof mapped === 'object' && mapped !== null) {
     return Object.fromEntries(Object.entries(mapped).map(([key, child]) => [key, mapCBORValue(child, transform)]));
@@ -41,7 +39,7 @@ const mapCBORValue = (value: unknown, transform: (value: unknown) => unknown): u
 
 export const encodeCBORValue = (value: unknown): Uint8Array => encoder.encode(mapCBORValue(value, item => {
   if (item instanceof SidecarTaggedValue) return new Tag(item.value, item.tag);
-  if (rawJSON.isRawJSON(item)) return new Tag(item.rawJSON, RAW_JSON_TAG);
+  if (isRawNumber(item)) return new Tag(item.rawJSON, RAW_JSON_TAG);
   if (typeof item === 'string' && item.length >= 22) {
     const decodedBase64 = decodeCanonicalBase64(item);
     if (decodedBase64) return new Tag(decodedBase64, 22);
@@ -54,7 +52,7 @@ export const encodeCBORValue = (value: unknown): Uint8Array => encoder.encode(ma
 const restoreCBORValue = (value: unknown): unknown => {
   if (value instanceof Tag && value.tag === RAW_JSON_TAG) {
     if (typeof value.value !== 'string') throw new TypeError('Raw JSON sidecar tag requires a string');
-    return rawJSON.rawJSON(value.value);
+    return rawJsonNumber(value.value);
   }
   if (value instanceof Tag && value.tag === 22) {
     if (!(value.value instanceof Uint8Array)) throw new TypeError('Base64 sidecar tag requires bytes');
@@ -65,7 +63,7 @@ const restoreCBORValue = (value: unknown): unknown => {
     return encodeBase64url(value.value);
   }
   if (value instanceof Tag && value.tag >= APPLICATION_TAG_MIN) return new SidecarTaggedValue(value.tag, value.value);
-  if (value instanceof Tag || value instanceof Uint8Array || rawJSON.isRawJSON(value)) return value;
+  if (value instanceof Tag || value instanceof Uint8Array || isRawNumber(value)) return value;
   if (Array.isArray(value)) {
     for (let index = 0; index < value.length; index++) value[index] = restoreCBORValue(value[index]);
   } else if (typeof value === 'object' && value !== null) {

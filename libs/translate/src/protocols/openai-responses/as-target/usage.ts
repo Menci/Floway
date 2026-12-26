@@ -1,26 +1,27 @@
 import type { IROutputUsage } from '../../../ir/output/types.ts';
 import { requireTokenCount } from '../../../shared/token-count.ts';
+import type { MaybeRaw } from '@floway-dev/json-shared';
 import { splitInclusiveInputTokens } from '@floway-dev/protocols/common';
 
 // The usage fields read here: the protocol usage plus the modality and cache-creation counts that compatible upstreams add.
 interface OpenAIResponsesUsageFields {
-  input_tokens?: number;
-  output_tokens?: number;
-  total_tokens?: number;
+  input_tokens?: MaybeRaw<number>;
+  output_tokens?: MaybeRaw<number>;
+  total_tokens?: MaybeRaw<number>;
   input_tokens_details?: {
-    cached_tokens?: number;
-    cache_write_tokens?: number;
-    cache_creation_input_tokens?: number;
-    audio_tokens?: number;
-    image_tokens?: number;
-    text_tokens?: number;
+    cached_tokens?: MaybeRaw<number>;
+    cache_write_tokens?: MaybeRaw<number>;
+    cache_creation_input_tokens?: MaybeRaw<number>;
+    audio_tokens?: MaybeRaw<number>;
+    image_tokens?: MaybeRaw<number>;
+    text_tokens?: MaybeRaw<number>;
   };
-  output_tokens_details?: { reasoning_tokens?: number; audio_tokens?: number; text_tokens?: number };
+  output_tokens_details?: { reasoning_tokens?: MaybeRaw<number>; audio_tokens?: MaybeRaw<number>; text_tokens?: MaybeRaw<number> };
 }
 
 export const usageToIR = (usage: OpenAIResponsesUsageFields): IROutputUsage => {
   const result: Partial<Record<keyof IROutputUsage, number>> = {};
-  const put = (key: keyof IROutputUsage, value: number | undefined | null): void => { if (value != null) result[key] = requireTokenCount(key, value); };
+  const put = (key: keyof IROutputUsage, value: MaybeRaw<number> | undefined | null): void => { if (value != null) result[key] = requireTokenCount(key, value); };
   put('input_tokens_inclusive', usage.input_tokens);
   put('output_tokens_inclusive', usage.output_tokens);
   put('total_tokens', usage.total_tokens);

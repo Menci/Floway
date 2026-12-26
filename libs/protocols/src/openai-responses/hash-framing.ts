@@ -231,7 +231,7 @@ export const writeValueToHashStream = (value: unknown, sink: HashByteSink): void
     return;
   }
   if (isRawNumber(value)) {
-    const text = (value as { readonly rawJSON: string }).rawJSON;
+    const text = value.rawJSON;
     const byteLength = wtf8ByteLength(text);
     writeTaggedLength(TAG_NUMBER, byteLength, sink);
     writeInlineStringBytes(text, byteLength, sink);

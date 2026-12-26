@@ -8,7 +8,7 @@ import type {
   OpenAIResponsesPromptCacheRetention,
   OpenAIResponsesResultEx,
 } from './index.ts';
-import type { TextValue } from '@floway-dev/json-shared';
+import type { MaybeRaw, TextValue } from '@floway-dev/json-shared';
 
 export interface OpenAIResponsesCompactPayloadEx {
   input?: string | OpenAIResponsesRequestInputItem[] | null;
@@ -62,7 +62,7 @@ export interface OpenAIResponsesCompactionResultEx {
   id: string;
   object: string;
   output: OpenAIResponsesStoredItem[];
-  created_at?: number;
+  created_at?: MaybeRaw<number>;
   usage?: OpenAIResponsesResultEx['usage'];
 }
 

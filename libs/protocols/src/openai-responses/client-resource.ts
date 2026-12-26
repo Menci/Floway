@@ -1,5 +1,6 @@
 import type { OpenAIResponsesCompactionResultEx } from './compact.ts';
 import type { OpenAIResponsesFunctionTool, OpenAIResponsesResultEx, OpenAIResponsesStreamEventEx, OpenAIResponsesTool } from './index.ts';
+import type { MaybeRaw } from '@floway-dev/json-shared';
 
 // The shape a client-facing OpenAI Responses body must have, derived from
 // `OpenAIResponsesResultEx` rather than restated beside it. `OpenAIResponsesResultEx` models
@@ -111,7 +112,7 @@ export type ClientResponseResource =
 // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/public/openapi/openapi.json#L3935-L4008
 export type ClientOpenAIResponsesCompaction =
   Omit<OpenAIResponsesCompactionResultEx, 'object' | 'created_at' | 'usage'>
-  & { object: 'response.compaction'; created_at: number; usage: ClientOpenAIResponsesUsage; status?: OpenAIResponsesResultEx['status'] };
+  & { object: 'response.compaction'; created_at: MaybeRaw<number>; usage: ClientOpenAIResponsesUsage; status?: OpenAIResponsesResultEx['status'] };
 
 // Every resource-bearing member of the stream union, re-declared with the
 // completed resource. Distributive so each member keeps its `type` literal.

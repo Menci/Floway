@@ -8,6 +8,7 @@ import {
   type UsageQuantities,
 } from '@floway-dev/gateway-contracts';
 import { getRepo, type Repo } from '@floway-dev/gateway-repo';
+import { readFiniteJsonNumber } from '@floway-dev/json-shared';
 import { priceRequest, type PricingContext } from '@floway-dev/pricing';
 
 const TOKEN_USAGE_KEYS = ['input', 'input_cache_read', 'input_cache_write', 'input_cache_write_1h', 'input_image', 'output', 'output_image'] as const satisfies readonly Exclude<keyof TokenUsage, 'tier'>[];
@@ -75,7 +76,8 @@ export const openAICacheTokensFromUsage = (usage: unknown): {
 
 const firstNumber = (candidates: readonly unknown[]): number => {
   for (const candidate of candidates) {
-    if (typeof candidate === 'number') return candidate;
+    const parsed = readFiniteJsonNumber(candidate);
+    if (parsed !== undefined) return parsed;
   }
   return 0;
 };

@@ -4,6 +4,7 @@ import type {
   OpenAIResponsesStreamEventEx,
 } from './index.ts';
 import { isOpenAIResponsesErrorEvent, isOpenAIResponsesTerminalEvent } from './terminal-event.ts';
+import { readSafeJsonInteger } from '@floway-dev/json-shared';
 
 export const OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE = 'OpenAI Responses stream ended without a terminal event.';
 
@@ -49,7 +50,9 @@ export const createOpenAIResponsesEventAccumulator = (): OpenAIResponsesEventAcc
       return;
     }
     if (event.type === 'response.output_item.done') {
-      closedItems.set(event.output_index, event.item);
+      const outputIndex = readSafeJsonInteger(event.output_index);
+      if (outputIndex === undefined || outputIndex < 0) throw new RangeError(`Invalid OpenAI Responses output_index: ${String(event.output_index)}`);
+      closedItems.set(outputIndex, event.item);
       return;
     }
     if (

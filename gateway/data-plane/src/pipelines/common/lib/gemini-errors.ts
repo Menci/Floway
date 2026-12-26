@@ -14,13 +14,17 @@ import {
 const gatewayErrorStatus = (status: number): string =>
   googleRpcStatusForHttpStatus(status) ?? 'INTERNAL';
 
+type NumericGoogleRpcErrorResponse = {
+  readonly error: GoogleRpcErrorResponse['error'] & { readonly code: number };
+};
+
 // The Google RPC status envelope every Gemini surface answers with.
 // https://ai.google.dev/api/rest/v1beta/Status
 export const geminiRpcErrorPayload = (
   status: number,
   message: string,
   extension?: Record<string, unknown>,
-): GoogleRpcErrorResponse => {
+): NumericGoogleRpcErrorResponse => {
   const code = googleRpcHttpStatusCode(status);
   return {
     error: {
@@ -40,7 +44,7 @@ export const geminiRpcErrorPayload = (
 export const internalGeminiRpcErrorPayload = (
   status: number,
   error: InternalDebugError,
-): GoogleRpcErrorResponse => {
+): NumericGoogleRpcErrorResponse => {
   const code = googleRpcHttpStatusCode(status);
   const { stack, ...fields } = internalDebugErrorFields(error);
   return {

@@ -1,6 +1,6 @@
 import { openaiResponsesInputError } from './errors.ts';
 import { openaiResponsesTargetPicker } from './shape.ts';
-import type { TextValue } from '@floway-dev/json-shared';
+import { readSafeJsonInteger, type TextValue } from '@floway-dev/json-shared';
 import type {
   CanonicalOpenAIResponsesInputItem,
   CanonicalOpenAIResponsesPayload,
@@ -319,14 +319,16 @@ export const createClientEventRestorer = (targetNamespace: string, declaredNames
 
   return (event: OpenAIResponsesStreamEventEx): OpenAIResponsesStreamEventEx => {
     if (event.type === 'response.output_item.added' || event.type === 'response.output_item.done') {
+      const outputIndex = readSafeJsonInteger(event.output_index);
       const item: OpenAIResponsesOutputItemEx = event.item.type === 'function_call'
-        ? bind<OpenAIResponsesOutputFunctionCallEx>(event.item, event.output_index)
+        ? bind<OpenAIResponsesOutputFunctionCallEx>(event.item, outputIndex)
         : event.item;
       return { ...event, item: clientItem(item, targetNamespace, names) };
     }
     if (event.type === 'response.function_call_arguments.delta' || event.type === 'response.function_call_arguments.done') {
-      const bound: typeof event & CollaborationCarrierFields = bind(event, event.output_index);
-      const identity = bindings.get(`id:${event.item_id}`) ?? bindings.get(`index:${event.output_index}`);
+      const outputIndex = readSafeJsonInteger(event.output_index);
+      const bound: typeof event & CollaborationCarrierFields = bind(event, outputIndex);
+      const identity = bindings.get(`id:${event.item_id}`) ?? (outputIndex === undefined ? undefined : bindings.get(`index:${outputIndex}`));
       if (identity?.namespace !== targetNamespace) return event;
       const restored = {
         ...bound,

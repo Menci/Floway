@@ -1,3 +1,4 @@
+import { readSafeJsonInteger } from '@floway-dev/json-shared';
 import type { OpenAIResponsesOutputItemEx, OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 
 // Codex can close messages and native compaction items but omit them from its
@@ -17,21 +18,25 @@ export const createChatGPTResponsesOutputRestorer = (): ((
 
   return event => {
     if (event.type === 'response.output_item.added' || event.type === 'response.output_item.done') {
+      const outputIndex = readSafeJsonInteger(event.output_index);
+      if (outputIndex === undefined || outputIndex < 0) {
+        throw new RangeError(`Invalid ChatGPT output_index: ${String(event.output_index)}`);
+      }
       if (event.item.id != null) {
         const previousIndex = itemIndices.get(event.item.id);
-        if (previousIndex !== undefined && previousIndex !== event.output_index) {
-          throw new TypeError(`ChatGPT output item ${event.item.id} has conflicting output_index values ${previousIndex} and ${event.output_index}`);
+        if (previousIndex !== undefined && previousIndex !== outputIndex) {
+          throw new TypeError(`ChatGPT output item ${event.item.id} has conflicting output_index values ${previousIndex} and ${outputIndex}`);
         }
-        const previousId = indexedIds.get(event.output_index);
+        const previousId = indexedIds.get(outputIndex);
         if (previousId !== undefined && previousId !== event.item.id) {
-          throw new TypeError(`ChatGPT output_index ${event.output_index} has conflicting item IDs ${previousId} and ${event.item.id}`);
+          throw new TypeError(`ChatGPT output_index ${outputIndex} has conflicting item IDs ${previousId} and ${event.item.id}`);
         }
-        itemIndices.set(event.item.id, event.output_index);
-        indexedIds.set(event.output_index, event.item.id);
+        itemIndices.set(event.item.id, outputIndex);
+        indexedIds.set(outputIndex, event.item.id);
       }
-    }
-    if (event.type === 'response.output_item.done') {
-      closedItems.set(event.output_index, event.item);
+      if (event.type === 'response.output_item.done') {
+        closedItems.set(outputIndex, event.item);
+      }
     }
     if (event.type === 'response.completed' || event.type === 'response.incomplete' || event.type === 'response.failed') {
       const stated = event.response.output;

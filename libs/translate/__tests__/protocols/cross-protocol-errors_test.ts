@@ -4,11 +4,11 @@ import type { IRErrorPayload } from '../../src/ir/output/error.ts';
 import { readAnthropicMessagesEvents } from '../../src/protocols/anthropic-messages/as-target/events.ts';
 import { readOpenAIChatCompletionsEvents } from '../../src/protocols/openai-chat-completions/as-target/events.ts';
 import { readOpenAIResponsesEvents } from '../../src/protocols/openai-responses/as-target/events.ts';
-import { rawJSON } from '../../src/shared/json/raw-json.ts';
 import { createTestSidecarCodec } from '../round-trip/sidecar-codec.ts';
 import { createRoundTripReaderCapture } from '../round-trip/test-helpers.ts';
 import { collect, iterate } from '../shared/iterables.ts';
 import { requireTrip } from './require-trip.ts';
+import { rawJsonNumber } from '@floway-dev/json-shared';
 import { PROMPT_TOO_LONG_MESSAGE } from '@floway-dev/protocols/anthropic-messages';
 import { eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
 import {
@@ -204,8 +204,8 @@ test.each([
 
 test('preserves JSON.rawJSON values inside translated error payloads', async () => {
   const trip = await requireTrip(routeOpenAIChatCompletionsViaOpenAIResponses(chat, options()));
-  const limit = rawJSON.rawJSON('9007199254740993');
-  const fraction = rawJSON.rawJSON('1.0');
+  const limit = rawJsonNumber('9007199254740993');
+  const fraction = rawJsonNumber('1.0');
   const translated = trip.error(502, { error: { message: 'failed', limit, fraction } });
   expect(translated?.status).toBe(502);
   expect(translated?.body).toEqual({

@@ -5,6 +5,7 @@ import {
   type MeteringUsageOptions,
 } from '../../../common/index.ts';
 import type { StreamCompletenessTracker } from '../../common/index.ts';
+import { readFiniteJsonNumber } from '@floway-dev/json-shared';
 import { billableServiceTier } from '@floway-dev/pricing';
 import { splitInclusiveInputTokens } from '@floway-dev/protocols/common';
 import {
@@ -39,11 +40,12 @@ const sumModalityTokenCounts = (
         extras.push({ ...entry });
         continue;
       }
+      const count = readFiniteJsonNumber(entry.tokenCount);
       if (!totals.has(entry.modality)) {
         order.push(entry.modality);
-        totals.set(entry.modality, entry.tokenCount);
-      } else if (entry.tokenCount !== undefined) {
-        totals.set(entry.modality, (totals.get(entry.modality) ?? 0) + entry.tokenCount);
+        totals.set(entry.modality, count);
+      } else if (count !== undefined) {
+        totals.set(entry.modality, (totals.get(entry.modality) ?? 0) + count);
       }
     }
   }
@@ -80,8 +82,8 @@ export const sumGeminiGenerateContentUsage = (
         Array.isArray(rightVal) ? (rightVal as GeminiGenerateContentModalityTokenCount[]) : undefined,
       );
       if (summed !== undefined) merged[key] = summed;
-    } else if (typeof leftVal === 'number' || typeof rightVal === 'number') {
-      merged[key] = (typeof leftVal === 'number' ? leftVal : 0) + (typeof rightVal === 'number' ? rightVal : 0);
+    } else if (readFiniteJsonNumber(leftVal) !== undefined || readFiniteJsonNumber(rightVal) !== undefined) {
+      merged[key] = (readFiniteJsonNumber(leftVal) ?? 0) + (readFiniteJsonNumber(rightVal) ?? 0);
     } else if (rightVal !== undefined) {
       merged[key] = rightVal;
     } else if (leftVal !== undefined) {
@@ -98,8 +100,9 @@ const sumImageModalityTokens = (
   if (details === undefined) return 0;
   let total = 0;
   for (const entry of details) {
-    if (entry.modality?.toUpperCase() === 'IMAGE' && typeof entry.tokenCount === 'number' && entry.tokenCount > 0) {
-      total += entry.tokenCount;
+    const count = readFiniteJsonNumber(entry.tokenCount);
+    if (entry.modality?.toUpperCase() === 'IMAGE' && count !== undefined && count > 0) {
+      total += count;
     }
   }
   return total;
@@ -119,20 +122,22 @@ const sumImageModalityTokens = (
 const billableUsageFromGeminiGenerateContentUsage = (
   usage: GeminiGenerateContentUsageMetadata,
 ): BillableUsage | null => {
-  if (usage.promptTokenCount === undefined && usage.candidatesTokenCount === undefined) return null;
-  const prompt = usage.promptTokenCount ?? 0;
-  const toolUsePrompt = usage.toolUsePromptTokenCount ?? 0;
+  const promptCount = readFiniteJsonNumber(usage.promptTokenCount);
+  const candidatesCount = readFiniteJsonNumber(usage.candidatesTokenCount);
+  if (promptCount === undefined && candidatesCount === undefined) return null;
+  const prompt = promptCount ?? 0;
+  const toolUsePrompt = readFiniteJsonNumber(usage.toolUsePromptTokenCount) ?? 0;
   const { input, cacheRead } = splitInclusiveInputTokens(
     prompt + toolUsePrompt,
-    usage.cachedContentTokenCount,
+    readFiniteJsonNumber(usage.cachedContentTokenCount),
     undefined,
   );
-  const candidates = usage.candidatesTokenCount ?? 0;
+  const candidates = candidatesCount ?? 0;
   const outputImage = Math.min(candidates, sumImageModalityTokens(usage.candidatesTokensDetails));
   // Thoughts are billed at the text output rate, so the non-image billable
   // output is the non-image candidate tokens plus thoughts — the same
   // inclusive convention the other protocols use for reasoning tokens.
-  const output = (candidates - outputImage) + (usage.thoughtsTokenCount ?? 0);
+  const output = (candidates - outputImage) + (readFiniteJsonNumber(usage.thoughtsTokenCount) ?? 0);
   const tier = billableServiceTier(usage.serviceTier);
   return {
     input,

@@ -5,6 +5,7 @@ import {
   unwrapErrorEnvelope,
 } from '../../../shared/api-error.ts';
 import { isPlainJSONObject } from '../../../shared/json/object.ts';
+import { readSafeJsonInteger } from '@floway-dev/json-shared';
 import { googleRpcStatusForHttpStatus } from '@floway-dev/protocols/common';
 
 // Google's HTTP/JSON error representation of `google.rpc.Status` uses numeric HTTP `code`
@@ -55,11 +56,12 @@ const googleRpcErrorToIR = (
   if (requireMessage && message === undefined) return undefined;
 
   const status = stringOf(source.status);
-  const httpStatus = typeof source.code === 'number' ? googleRpcStatusForHttpStatus(source.code) : undefined;
+  const numericCode = readSafeJsonInteger(source.code);
+  const httpStatus = numericCode !== undefined ? googleRpcStatusForHttpStatus(numericCode) : undefined;
   const inferredType = (status === undefined ? undefined : googleRpcErrorType(status))
     ?? (httpStatus === undefined ? undefined : googleRpcErrorType(httpStatus));
 
-  if (typeof source.code !== 'number' && inferredType === undefined) {
+  if (numericCode === undefined && inferredType === undefined) {
     return extractStandardIRError(source, envelopeDetails, { requireMessage });
   }
 

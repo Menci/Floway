@@ -1,4 +1,5 @@
 import type { StreamItemSerialization } from '@floway-dev/gateway-contracts';
+import { readSafeJsonInteger } from '@floway-dev/json-shared';
 import {
   createStream,
   ok,
@@ -104,9 +105,18 @@ export const serializeAnthropicMessagesStream = <S>(
     scope,
     source,
     event => {
-      if (event.type === 'content_block_start') return { index: event.index, kind: 'start' };
-      if (event.type === 'content_block_delta') return { index: event.index, kind: 'delta' };
-      if (event.type === 'content_block_stop') return { index: event.index, kind: 'end' };
+      if (event.type === 'content_block_start') {
+        const index = readSafeJsonInteger(event.index);
+        return index === undefined ? undefined : { index, kind: 'start' };
+      }
+      if (event.type === 'content_block_delta') {
+        const index = readSafeJsonInteger(event.index);
+        return index === undefined ? undefined : { index, kind: 'delta' };
+      }
+      if (event.type === 'content_block_stop') {
+        const index = readSafeJsonInteger(event.index);
+        return index === undefined ? undefined : { index, kind: 'end' };
+      }
       return undefined;
     },
     event => event.type === 'error',
@@ -121,8 +131,10 @@ export const serializeOpenAIResponsesStream = <S>(
     source,
     event => {
       if (!('output_index' in event)) return undefined;
+      const index = readSafeJsonInteger(event.output_index);
+      if (index === undefined) return undefined;
       return {
-        index: event.output_index,
+        index,
         kind: event.type === 'response.output_item.added'
           ? 'start'
           : event.type === 'response.output_item.done'
@@ -131,5 +143,5 @@ export const serializeOpenAIResponsesStream = <S>(
       };
     },
     event => event.type === 'error' || event.type === 'response.failed',
-    (event, sequence) => (event.sequence_number === sequence ? event : { ...event, sequence_number: sequence }),
+    (event, sequence) => (readSafeJsonInteger(event.sequence_number) === sequence ? event : { ...event, sequence_number: sequence }),
   );

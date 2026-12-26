@@ -10,7 +10,7 @@ import type {
   LoweringStreamRestorer,
   LowerRequestResult,
 } from '../types.ts';
-import { isJsonObject, isLazyText, type TextValue } from '@floway-dev/json-shared';
+import { isJsonObject, isLazyText, readSafeJsonInteger, type TextValue } from '@floway-dev/json-shared';
 import {
   isOpenAIChatCompletionsErrorEvent,
   isOpenAIChatCompletionsTerminalFinishReason,
@@ -304,7 +304,9 @@ const createOpenAIChatCompletionsCustomToolStreamRestorer = (
     let mutated = false;
 
     for (const choice of event.choices) {
-      const state = stateForChoice(choice.index, envelope);
+      const choiceIndex = readSafeJsonInteger(choice.index);
+      if (choiceIndex === undefined || choiceIndex < 0) throw new RangeError(`Invalid Chat Completions choice index: ${String(choice.index)}`);
+      const state = stateForChoice(choiceIndex, envelope);
       const rawDelta = choice.delta as OpenAIChatCompletionsAssistantDeltaEx | undefined;
       const rawToolCalls = rawDelta?.tool_calls;
       const isTerminal = isOpenAIChatCompletionsTerminalFinishReason(choice.finish_reason);
@@ -330,7 +332,8 @@ const createOpenAIChatCompletionsCustomToolStreamRestorer = (
         };
 
         for (const call of rawToolCalls) {
-          const toolIndex = call.index;
+          const toolIndex = readSafeJsonInteger(call.index);
+          if (toolIndex === undefined || toolIndex < 0) throw new RangeError(`Invalid Chat Completions tool call index: ${String(call.index)}`);
 
           if (state.passthrough.has(toolIndex)) {
             emittedCalls.push(call);

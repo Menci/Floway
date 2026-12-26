@@ -12,6 +12,7 @@ import {
   OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
   OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
 } from '../lib/items.ts';
+import { readSafeJsonInteger } from '@floway-dev/json-shared';
 import {
   setHeader,
   type StageScope,
@@ -111,7 +112,8 @@ const createOpenAIResponsesSseHandlers = (
       const event: OpenAIResponsesStreamEventEx = rawEvent.sequence_number === undefined
         ? { ...rawEvent, sequence_number: nextSequence }
         : rawEvent;
-      nextSequence = Math.max(nextSequence, (event.sequence_number ?? 0) + 1);
+      const eventSeq = readSafeJsonInteger(event.sequence_number);
+      if (eventSeq !== undefined) nextSequence = Math.max(nextSequence, eventSeq + 1);
 
       if ('response' in event) announced = event.response;
       accumulator.accept(event);

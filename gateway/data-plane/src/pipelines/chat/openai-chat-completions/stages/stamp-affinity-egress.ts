@@ -6,6 +6,7 @@ import {
 } from '../../common/index.ts';
 import { isEncryptedReasoningDetail } from '../lib/affinity.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
+import { readSafeJsonInteger } from '@floway-dev/json-shared';
 import {
   createStream,
   defineStep,
@@ -111,7 +112,11 @@ const wrapOpenAIChatCompletionsAffinityEgress = <S>(
         }> = [];
 
         for (const choice of event.choices) {
-          const { index, delta: sourceDelta, finish_reason: finishReason, ...choiceExtras } = choice;
+          const { index: rawIndex, delta: sourceDelta, finish_reason: finishReason, ...choiceExtras } = choice;
+          const index = readSafeJsonInteger(rawIndex);
+          if (index === undefined || index < 0) {
+            throw new RangeError(`Invalid Chat Completions choice index: ${String(rawIndex)}`);
+          }
           const previous = choices.get(index);
           const state = previous === undefined || previous.finished ? { finished: false } : previous;
           choices.set(index, state);

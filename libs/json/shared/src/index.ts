@@ -1,15 +1,20 @@
 export * from './base-encoding.ts';
 export * from './lazy-text.ts';
 export {
+  isJsonNumber,
   isJsonObject,
   isRawNumber,
   jsonInteger,
   parseJsonNumber,
   parseJSONWithRawNumbers,
   parsePartialJSONWithRawNumbers,
+  rawJsonNumber,
   readFiniteJsonNumber,
+  readSafeJsonInteger,
   type JsonNumber,
   type JsonObject,
+  type MaybeRaw,
+  type RawJsonNumber,
 } from './json.ts';
 export {
   emitJsonStringContentBytes,

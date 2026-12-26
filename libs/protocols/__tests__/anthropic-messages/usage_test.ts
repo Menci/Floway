@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 
 import { mergeAnthropicMessagesUsageSnapshot, anthropicMessagesUsageSnapshot, splitAnthropicMessagesCacheCreationTokens } from '../../src/anthropic-messages/usage.ts';
+import { isRawNumber, rawJsonNumber } from '@floway-dev/json-shared';
 
 test.each([
   [{ cache_creation_input_tokens: 9 }, { cacheWrite: 9, cacheWrite1h: 0 }],
@@ -95,4 +96,31 @@ test('Anthropic Messages usage snapshots preserve nullable iterations and isolat
     },
   }]);
   expect(mergeAnthropicMessagesUsageSnapshot(snapshot, { output_tokens: 1, iterations: null }).iterations).toEqual(snapshot.iterations);
+});
+
+test('Anthropic Messages usage snapshots accept RawJsonNumber counters and clone iterations containing RawJsonNumber without DataCloneError', () => {
+  const rawCount = rawJsonNumber('1e2');
+  const snapshot = anthropicMessagesUsageSnapshot({
+    input_tokens: rawJsonNumber('10.0'),
+    output_tokens: rawJsonNumber('2.0'),
+    cache_creation_input_tokens: rawJsonNumber('9.0'),
+    cache_creation: { ephemeral_1h_input_tokens: rawJsonNumber('5.0') },
+    iterations: [{
+      type: 'compaction',
+      input_tokens: rawCount,
+      output_tokens: rawJsonNumber('1.0'),
+      cache_creation_input_tokens: 0,
+      cache_read_input_tokens: 0,
+      cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0 },
+    }],
+  });
+
+  expect(snapshot.input_tokens).toBe(10);
+  expect(snapshot.output_tokens).toBe(2);
+  expect(splitAnthropicMessagesCacheCreationTokens({
+    cache_creation_input_tokens: rawJsonNumber('9.0'),
+    cache_creation: { ephemeral_1h_input_tokens: rawJsonNumber('5.0') },
+  })).toEqual({ cacheWrite: 4, cacheWrite1h: 5 });
+  expect(snapshot.iterations?.[0]?.input_tokens).toBe(rawCount);
+  expect(isRawNumber(snapshot.iterations?.[0]?.input_tokens)).toBe(true);
 });

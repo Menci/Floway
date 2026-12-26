@@ -1,5 +1,6 @@
 import type { IROutputUsage } from '../../../ir/output/types.ts';
 import { requireTokenCount } from '../../../shared/token-count.ts';
+import type { MaybeRaw } from '@floway-dev/json-shared';
 import { splitInclusiveInputTokens } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentModalityTokenCount, GeminiGenerateContentUsageMetadata } from '@floway-dev/protocols/gemini-generate-content';
 
@@ -33,7 +34,7 @@ const collectModalityCounts = (
 // https://ai.google.dev/api/generate-content#UsageMetadata
 export const usageToIR = (usage: GeminiGenerateContentUsageMetadata): IROutputUsage => {
   const result: Partial<Record<keyof IROutputUsage, number>> = {};
-  const put = (key: keyof IROutputUsage, value: number | null | undefined): void => {
+  const put = (key: keyof IROutputUsage, value: MaybeRaw<number> | null | undefined): void => {
     if (value != null) result[key] = requireTokenCount(key, value);
   };
 

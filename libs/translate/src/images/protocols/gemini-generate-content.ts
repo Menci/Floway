@@ -20,7 +20,7 @@ import {
   type ImageIRRecord,
   type ImageOutputFormat,
 } from '../canonical.ts';
-import type { TextValue } from '@floway-dev/json-shared';
+import { readFiniteJsonNumber, readSafeJsonInteger, type TextValue } from '@floway-dev/json-shared';
 import {
   doneFrame,
   eventFrame,
@@ -245,13 +245,14 @@ const parseGeminiOutputFormat = (
   const compression = imageOutputOptions?.compressionQuality;
   let outputCompression: number | undefined;
   if (compression !== undefined) {
-    if (!Number.isInteger(compression) || compression < 0 || compression > 100) {
+    const parsedCompression = readSafeJsonInteger(compression);
+    if (parsedCompression === undefined || parsedCompression < 0 || parsedCompression > 100) {
       throw new TranslateInputException(
         'generationConfig.imageConfig.imageOutputOptions.compressionQuality must be an integer between 0 and 100.',
         { param: 'generationConfig.imageConfig.imageOutputOptions.compressionQuality' },
       );
     }
-    outputCompression = compression;
+    outputCompression = parsedCompression;
   }
 
   return {
@@ -294,8 +295,9 @@ export const readGeminiGenerateContentImageRequest = (
   const background = parseGeminiBackground(payload.generationConfig?.imageConfig?.background);
   const format = parseGeminiOutputFormat(payload);
 
-  const candidateCount = payload.generationConfig?.candidateCount;
-  if (candidateCount !== undefined && (!Number.isInteger(candidateCount) || candidateCount < 1)) {
+  const rawCandidateCount = payload.generationConfig?.candidateCount;
+  const candidateCount = rawCandidateCount === undefined ? undefined : readSafeJsonInteger(rawCandidateCount);
+  if (rawCandidateCount !== undefined && (candidateCount === undefined || candidateCount < 1)) {
     throw new TranslateInputException(
       'generationConfig.candidateCount must be a positive integer.',
       { param: 'generationConfig.candidateCount' },
@@ -446,8 +448,9 @@ const sumModalityTokens = (
   if (details === undefined) return 0;
   let total = 0;
   for (const entry of details) {
-    if (entry.modality?.toUpperCase() === modality && typeof entry.tokenCount === 'number') {
-      total += entry.tokenCount;
+    const count = readFiniteJsonNumber(entry.tokenCount);
+    if (entry.modality?.toUpperCase() === modality && count !== undefined) {
+      total += count;
     }
   }
   return total;
@@ -457,14 +460,19 @@ const canonicalUsageFromGemini = (
   usage: GeminiGenerateContentUsageMetadata | undefined,
 ): CanonicalImageUsage | undefined => {
   if (usage === undefined) return undefined;
-  const hasInput = usage.promptTokenCount !== undefined || usage.toolUsePromptTokenCount !== undefined;
-  const hasOutput = usage.candidatesTokenCount !== undefined || usage.thoughtsTokenCount !== undefined;
-  if (!hasInput && !hasOutput && usage.totalTokenCount === undefined) return undefined;
+  const promptTokenCount = readFiniteJsonNumber(usage.promptTokenCount);
+  const toolUsePromptTokenCount = readFiniteJsonNumber(usage.toolUsePromptTokenCount);
+  const candidatesTokenCount = readFiniteJsonNumber(usage.candidatesTokenCount);
+  const thoughtsTokenCount = readFiniteJsonNumber(usage.thoughtsTokenCount);
+  const totalTokenCount = readFiniteJsonNumber(usage.totalTokenCount);
+  const hasInput = promptTokenCount !== undefined || toolUsePromptTokenCount !== undefined;
+  const hasOutput = candidatesTokenCount !== undefined || thoughtsTokenCount !== undefined;
+  if (!hasInput && !hasOutput && totalTokenCount === undefined) return undefined;
 
-  const inputTokens = (usage.promptTokenCount ?? 0) + (usage.toolUsePromptTokenCount ?? 0);
-  const candidatesTokens = usage.candidatesTokenCount ?? 0;
-  const outputTokens = candidatesTokens + (usage.thoughtsTokenCount ?? 0);
-  const totalTokens = usage.totalTokenCount ?? (inputTokens + outputTokens);
+  const inputTokens = (promptTokenCount ?? 0) + (toolUsePromptTokenCount ?? 0);
+  const candidatesTokens = candidatesTokenCount ?? 0;
+  const outputTokens = candidatesTokens + (thoughtsTokenCount ?? 0);
+  const totalTokens = totalTokenCount ?? (inputTokens + outputTokens);
 
   const hasPromptDetails = Array.isArray(usage.promptTokensDetails) && usage.promptTokensDetails.length > 0;
   const hasCandidatesDetails = Array.isArray(usage.candidatesTokensDetails) && usage.candidatesTokensDetails.length > 0;

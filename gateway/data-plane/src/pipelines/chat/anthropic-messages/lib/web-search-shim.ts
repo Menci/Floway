@@ -7,7 +7,7 @@ import type {
   WebSearchBackendRequest,
   WebSearchBackendResult,
 } from '@floway-dev/gateway-web-search';
-import { isJsonObject, isTextValue, type TextValue } from '@floway-dev/json-shared';
+import { isJsonObject, isTextValue, parseJSONWithRawNumbers, readSafeJsonInteger, type TextValue } from '@floway-dev/json-shared';
 import {
   createStream,
   ok,
@@ -133,8 +133,10 @@ const hasExactKeys = (value: Record<string, unknown>, keys: string[]): boolean =
   return actualKeys.length === keys.length && actualKeys.every(key => keys.includes(key));
 };
 
-const isNonNegativeInteger = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isInteger(value) && value >= 0;
+const isNonNegativeInteger = (value: unknown): value is number => {
+  const numeric = readSafeJsonInteger(value);
+  return numeric !== undefined && numeric >= 0;
+};
 
 const isShimWebSearchResultPayload = (value: unknown): value is ShimWebSearchResultPayload => {
   if (!isJsonObject(value) || !hasExactKeys(value, ['content'])) return false;
@@ -478,10 +480,11 @@ const buildAnthropicMessagesWebSearchShimState = (
       }
     : undefined;
 
+  const maxUses = readSafeJsonInteger(nativeTool.max_uses);
   return {
     mode: 'active',
     toolVersion: nativeTool.type,
-    maxUses: nativeTool.max_uses ?? undefined,
+    maxUses,
     allowedDomains: normalizeNonEmptyDomainList(nativeTool.allowed_domains ?? undefined),
     blockedDomains: normalizeNonEmptyDomainList(nativeTool.blocked_domains ?? undefined),
     userLocation,
@@ -523,16 +526,24 @@ const rewriteResponseCitationToNative = (
   state: AnthropicMessagesWebSearchShimState,
 ): AnthropicMessagesTextCitation => {
   if (state.mode === 'inactive' || citation.type !== 'search_result_location') return citation;
-  if (state.requestSearchResultOwnership[citation.search_result_index] !== 'owned') return citation;
+  const searchResultIndex = readSafeJsonInteger(citation.search_result_index);
+  const startBlockIndex = readSafeJsonInteger(citation.start_block_index);
+  const endBlockIndex = readSafeJsonInteger(citation.end_block_index);
+  if (
+    searchResultIndex === undefined
+    || startBlockIndex === undefined
+    || endBlockIndex === undefined
+    || state.requestSearchResultOwnership[searchResultIndex] !== 'owned'
+  ) return citation;
   return {
     cited_text: '',
     type: 'web_search_result_location',
     url: citation.source,
     title: citation.title,
     encrypted_index: encodeWebSearchCitationPayload({
-      search_result_index: citation.search_result_index,
-      start_block_index: citation.start_block_index,
-      end_block_index: citation.end_block_index,
+      search_result_index: searchResultIndex,
+      start_block_index: startBlockIndex,
+      end_block_index: endBlockIndex,
     }),
     ...(citation.cited_text ? { cited_text: citation.cited_text } : {}),
   };
@@ -611,7 +622,7 @@ const runWebSearchStopHandler = async function* (
   const parsedInput = (() => {
     if (block.inputJson === '') return null;
     try {
-      const parsed = JSON.parse(block.inputJson) as unknown;
+      const parsed = parseJSONWithRawNumbers(block.inputJson);
       return isJsonObject(parsed) ? parsed : null;
     } catch {
       return null;
@@ -705,7 +716,7 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
     ): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, OperationStreamError>> {
       if (activeWebSearchIndex !== undefined) {
         const belongsToSearch = (event.type === 'content_block_delta' || event.type === 'content_block_stop')
-          && event.index === activeWebSearchIndex;
+          && readSafeJsonInteger(event.index) === activeWebSearchIndex;
         if (!belongsToSearch && event.type !== 'error' && event.type !== 'ping') {
           deferredEvents.push(event);
           return;
@@ -713,25 +724,29 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
       }
 
       if (event.type === 'content_block_start') {
-        if (activeBlocks.has(event.index)) {
-          throw new Error(`upstream Anthropic Messages SSE opened content block ${event.index} twice.`);
+        const eventIndex = readSafeJsonInteger(event.index);
+        if (eventIndex === undefined || eventIndex < 0) {
+          throw new RangeError(`Invalid Anthropic content_block_start index: ${String(event.index)}`);
         }
-        const downstreamBase = event.index + shimState.downstreamIndexOffset;
+        if (activeBlocks.has(eventIndex)) {
+          throw new Error(`upstream Anthropic Messages SSE opened content block ${eventIndex} twice.`);
+        }
+        const downstreamBase = eventIndex + shimState.downstreamIndexOffset;
 
         if (state.mode === 'active' && event.content_block.type === 'tool_use' && event.content_block.name === WEB_SEARCH_TOOL_NAME) {
-          activeBlocks.set(event.index, {
+          activeBlocks.set(eventIndex, {
             kind: 'web-search-tool-use',
             upstreamToolUseId: event.content_block.id,
             serverToolUseIndex: downstreamBase,
             resultIndex: downstreamBase + 1,
             inputJson: '',
           });
-          activeWebSearchIndex = event.index;
+          activeWebSearchIndex = eventIndex;
           return;
         }
 
         if (event.content_block.type === 'text') {
-          activeBlocks.set(event.index, { kind: 'text', downstreamIndex: downstreamBase });
+          activeBlocks.set(eventIndex, { kind: 'text', downstreamIndex: downstreamBase });
           yield ok({ ...rewriteContentBlockStartCitations(event, state), index: downstreamBase });
           return;
         }
@@ -740,20 +755,24 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
           shimState.hasRemainingClientToolUse = true;
         }
 
-        activeBlocks.set(event.index, { kind: 'passthrough', downstreamIndex: downstreamBase });
+        activeBlocks.set(eventIndex, { kind: 'passthrough', downstreamIndex: downstreamBase });
         yield ok({ ...event, index: downstreamBase });
         return;
       }
 
       if (event.type === 'content_block_delta') {
-        const activeBlock = activeBlocks.get(event.index);
+        const eventIndex = readSafeJsonInteger(event.index);
+        if (eventIndex === undefined || eventIndex < 0) {
+          throw new RangeError(`Invalid Anthropic content_block_delta index: ${String(event.index)}`);
+        }
+        const activeBlock = activeBlocks.get(eventIndex);
         if (activeBlock === undefined) {
-          throw new Error(`upstream Anthropic Messages SSE emitted content_block_delta for unopened block ${event.index}.`);
+          throw new Error(`upstream Anthropic Messages SSE emitted content_block_delta for unopened block ${eventIndex}.`);
         }
 
         if (activeBlock.kind === 'web-search-tool-use') {
           if (event.delta.type === 'input_json_delta') {
-            activeBlocks.set(event.index, {
+            activeBlocks.set(eventIndex, {
               ...activeBlock,
               inputJson: activeBlock.inputJson + event.delta.partial_json,
             });
@@ -771,9 +790,13 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
       }
 
       if (event.type === 'content_block_stop') {
-        const activeBlock = activeBlocks.get(event.index);
+        const eventIndex = readSafeJsonInteger(event.index);
+        if (eventIndex === undefined || eventIndex < 0) {
+          throw new RangeError(`Invalid Anthropic content_block_stop index: ${String(event.index)}`);
+        }
+        const activeBlock = activeBlocks.get(eventIndex);
         if (activeBlock === undefined) {
-          throw new Error(`upstream Anthropic Messages SSE emitted content_block_stop for unopened block ${event.index}.`);
+          throw new Error(`upstream Anthropic Messages SSE emitted content_block_stop for unopened block ${eventIndex}.`);
         }
 
         if (activeBlock.kind === 'web-search-tool-use') {
@@ -781,7 +804,7 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
             throw new Error('web-search shim entered intercept path without active state.');
           }
           yield* runWebSearchStopHandler(activeBlock, shimState, state, backend!);
-          activeBlocks.delete(event.index);
+          activeBlocks.delete(eventIndex);
           activeWebSearchIndex = undefined;
           const resume = deferredEvents;
           deferredEvents = [];
@@ -793,7 +816,7 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
         }
 
         yield ok({ type: 'content_block_stop', index: activeBlock.downstreamIndex });
-        activeBlocks.delete(event.index);
+        activeBlocks.delete(eventIndex);
         return;
       }
 

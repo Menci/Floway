@@ -164,7 +164,7 @@ export function* jsonByteChunks(rootValue: unknown): Generator<Uint8Array> {
 
   const emitValue = function* (value: unknown): Generator<Uint8Array> {
     if (isRawNumber(value)) {
-      buffer += (value as { readonly rawJSON: string }).rawJSON;
+      buffer += value.rawJSON;
       if (buffer.length >= LITERAL_FLUSH_CHARS) yield* flush();
       return;
     }

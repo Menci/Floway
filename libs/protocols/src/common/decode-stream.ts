@@ -1,7 +1,7 @@
 import { createParser } from 'eventsource-parser';
 
 import { type SseFrame, type SseRawFrame, type SseReadableFrame, sseFrame, sseRawFrame } from './sse.ts';
-import { isJsonObject } from '@floway-dev/json-shared';
+import { isJsonObject, parseJSONWithRawNumbers } from '@floway-dev/json-shared';
 
 export type ParsedTargetStreamFrame<TEvent> =
   | { type: 'done' }
@@ -125,7 +125,7 @@ export const decodeTargetStreamFrames = async function* <TEvent, TTransport = un
 
     let parsed: unknown;
     try {
-      parsed = JSON.parse(data) as unknown;
+      parsed = parseJSONWithRawNumbers(data);
     } catch (error) {
       if (signal?.aborted) {
         yield streamErr(abortedProtocolStreamError(signal));

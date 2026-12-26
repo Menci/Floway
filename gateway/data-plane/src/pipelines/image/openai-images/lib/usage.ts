@@ -5,6 +5,7 @@ import {
   type StreamUsageAccumulator,
 } from '../../../common/index.ts';
 import type { MeteredModelIdentity, TokenUsage } from '@floway-dev/gateway-contracts';
+import { isJsonObject, readFiniteJsonNumber } from '@floway-dev/json-shared';
 import {
   isOpenAIImagesCompletedEvent,
   type OpenAIImagesStreamItem,
@@ -25,10 +26,13 @@ const splitModalityCounts = (
 ): TokenUsage | null => {
   if (total === undefined) return {};
   if (details === undefined) return { [textUsageKey]: total };
-  if (!details || typeof details !== 'object') return null;
-  const { text_tokens: text, image_tokens: image } = details as { text_tokens?: unknown; image_tokens?: unknown };
-  if (text !== undefined && typeof text !== 'number') return null;
-  if (image !== undefined && typeof image !== 'number') return null;
+  if (!isJsonObject(details)) return null;
+  const rawText = details.text_tokens;
+  const rawImage = details.image_tokens;
+  const text = rawText === undefined ? undefined : readFiniteJsonNumber(rawText);
+  const image = rawImage === undefined ? undefined : readFiniteJsonNumber(rawImage);
+  if (rawText !== undefined && text === undefined) return null;
+  if (rawImage !== undefined && image === undefined) return null;
   // A details object that carries neither split is as good as absent.
   if (text === undefined && image === undefined) return { [textUsageKey]: total };
   return { [textUsageKey]: text ?? 0, [imageUsageKey]: image ?? 0 };
@@ -46,18 +50,20 @@ const splitModalityCounts = (
 // that is a non-number is treated as a malformed upstream payload (return
 // null) rather than silently coerced.
 const tokenUsageFromOpenAIImagesBody = (body: unknown): TokenUsage | null => {
-  if (!body || typeof body !== 'object') return null;
-  const { usage } = body as { usage?: unknown };
-  if (!usage || typeof usage !== 'object') return null;
+  if (!isJsonObject(body)) return null;
+  const { usage } = body;
+  if (!isJsonObject(usage)) return null;
   const {
-    input_tokens: inputTotal,
-    output_tokens: outputTotal,
+    input_tokens: rawInputTotal,
+    output_tokens: rawOutputTotal,
     input_tokens_details: inputDetails,
     output_tokens_details: outputDetails,
   } = usage as ImagesUsageShape;
 
-  if (inputTotal !== undefined && typeof inputTotal !== 'number') return null;
-  if (outputTotal !== undefined && typeof outputTotal !== 'number') return null;
+  const inputTotal = rawInputTotal === undefined ? undefined : readFiniteJsonNumber(rawInputTotal);
+  const outputTotal = rawOutputTotal === undefined ? undefined : readFiniteJsonNumber(rawOutputTotal);
+  if (rawInputTotal !== undefined && inputTotal === undefined) return null;
+  if (rawOutputTotal !== undefined && outputTotal === undefined) return null;
   if (inputTotal === undefined && outputTotal === undefined) return null;
 
   const input = splitModalityCounts('input', 'input_image', inputTotal, inputDetails);

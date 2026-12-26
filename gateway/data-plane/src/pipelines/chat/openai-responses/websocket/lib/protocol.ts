@@ -1,4 +1,5 @@
 import { internalDebugErrorFields, toInternalDebugError } from '../../../../../shared/internal-error.ts';
+import { isJsonObject, parseJSONWithRawNumbers, readSafeJsonInteger } from '@floway-dev/json-shared';
 import type { BufferedHttpBody } from '@floway-dev/protocols/common';
 import {
   canonicalizeOpenAIResponsesPayload,
@@ -28,14 +29,14 @@ export type OpenAIResponsesWebSocketClientEvent = Partial<OpenAIResponsesRequest
 };
 
 const extractEventId = (parsed: unknown): string | undefined =>
-  parsed && typeof parsed === 'object' && typeof (parsed as { event_id?: unknown }).event_id === 'string'
-    ? (parsed as { event_id: string }).event_id
+  isJsonObject(parsed) && typeof parsed.event_id === 'string'
+    ? parsed.event_id
     : undefined;
 
 const extractCreatePayloadSource = (
   message: OpenAIResponsesWebSocketClientEvent,
 ): Record<string, unknown> => (
-  message.response && typeof message.response === 'object'
+  isJsonObject(message.response)
     ? message.response
     : Object.fromEntries(Object.entries(message).filter(([key]) => key !== 'type' && key !== 'event_id'))
 );
@@ -55,7 +56,7 @@ export const parseWebSocketCreateFrame = (text: string):
   } => {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(text) as unknown;
+    parsed = parseJSONWithRawNumbers(text);
   } catch (cause) {
     return {
       ok: false,
@@ -70,7 +71,7 @@ export const parseWebSocketCreateFrame = (text: string):
   }
 
   const eventId = extractEventId(parsed);
-  if (!parsed || typeof parsed !== 'object' || typeof (parsed as { type?: unknown }).type !== 'string') {
+  if (!isJsonObject(parsed) || typeof parsed.type !== 'string') {
     return {
       ok: false,
       eventId,
@@ -125,11 +126,11 @@ export const parseWebSocketCreateFrame = (text: string):
 
 export const parseInterruptControlMessage = (text: string): OpenAIResponsesWebSocketClientEvent | undefined => {
   try {
-    const parsed = JSON.parse(text) as unknown;
-    if (!parsed || typeof parsed !== 'object' || typeof (parsed as { type?: unknown }).type !== 'string') {
+    const parsed = parseJSONWithRawNumbers(text);
+    if (!isJsonObject(parsed) || typeof parsed.type !== 'string') {
       return undefined;
     }
-    if ((parsed as { type: string }).type !== 'response.interrupt') return undefined;
+    if (parsed.type !== 'response.interrupt') return undefined;
     return parsed as OpenAIResponsesWebSocketClientEvent;
   } catch {
     return undefined;
@@ -217,7 +218,9 @@ export const createDownstreamSequence = () => {
   return {
     renumber: (event: ClientOpenAIResponsesStreamEvent): ClientOpenAIResponsesStreamEvent => {
       if (event.sequence_number === undefined) return event;
-      const sequenceNumber = event.sequence_number + shift;
+      const baseSequence = readSafeJsonInteger(event.sequence_number);
+      if (baseSequence === undefined) return event;
+      const sequenceNumber = baseSequence + shift;
       next = sequenceNumber + 1;
       return { ...event, sequence_number: sequenceNumber };
     },

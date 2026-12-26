@@ -1,6 +1,6 @@
-import { rawJSON } from '../../shared/json/raw-json.ts';
 import { SidecarTaggedValue } from '../codec.ts';
 import { ContentReference, type ContentReferenceSegment } from './types.ts';
+import { isRawNumber } from '@floway-dev/json-shared';
 
 const THIN_TEXT_TAG = 65_536;
 const THIN_JSON_TAG = 65_537;
@@ -13,7 +13,7 @@ const isContentReferenceSegment = (value: unknown): value is ContentReferenceSeg
 
 const mapValue = (value: unknown, transform: (value: unknown) => unknown): unknown => {
   const mapped = transform(value);
-  if (mapped instanceof SidecarTaggedValue || mapped instanceof Uint8Array || rawJSON.isRawJSON(mapped)) return mapped;
+  if (mapped instanceof SidecarTaggedValue || mapped instanceof Uint8Array || isRawNumber(mapped)) return mapped;
   if (Array.isArray(mapped)) return mapped.map(child => mapValue(child, transform));
   if (typeof mapped === 'object' && mapped !== null) {
     return Object.fromEntries(Object.entries(mapped).map(([key, child]) => [key, mapValue(child, transform)]));
@@ -40,7 +40,7 @@ export const untagContentReferences = (value: unknown): unknown => {
     }
     return value;
   }
-  if (value instanceof Uint8Array || rawJSON.isRawJSON(value)) return value;
+  if (value instanceof Uint8Array || isRawNumber(value)) return value;
   if (Array.isArray(value)) {
     for (let index = 0; index < value.length; index++) value[index] = untagContentReferences(value[index]);
     return value;

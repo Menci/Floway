@@ -1,5 +1,5 @@
 import { TranslateInputException } from '../../../shared/input-error.ts';
-import { jsonInteger } from '@floway-dev/json-shared';
+import { isJsonObject, jsonInteger } from '@floway-dev/json-shared';
 import type { GeminiGenerateContentFunctionDeclaration, GeminiGenerateContentGenerationConfig, GeminiGenerateContentSchema } from '@floway-dev/protocols/gemini-generate-content';
 
 const types: Readonly<Record<string, string>> = { STRING: 'string', NUMBER: 'number', INTEGER: 'integer', BOOLEAN: 'boolean', ARRAY: 'array', OBJECT: 'object', NULL: 'null' };
@@ -29,8 +29,8 @@ export const geminiSchemaToJsonSchema = (schema: GeminiGenerateContentSchema): R
 const jsonSchemaObject = (schema: unknown): Record<string, unknown> => {
   if (schema === true) return {};
   if (schema === false) return { not: {} };
-  if (schema === null || typeof schema !== 'object' || Array.isArray(schema)) throw new TranslateInputException('The target protocol requires an object JSON Schema.');
-  return schema as Record<string, unknown>;
+  if (!isJsonObject(schema)) throw new TranslateInputException('The target protocol requires an object JSON Schema.');
+  return schema;
 };
 
 export const geminiFunctionParameters = (declaration: GeminiGenerateContentFunctionDeclaration): Record<string, unknown> | undefined => {

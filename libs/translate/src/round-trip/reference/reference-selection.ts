@@ -1,11 +1,11 @@
 import type { IRJSONObject } from '../../ir/common/json.ts';
 import { requireJSONObject } from '../../shared/json/object.ts';
-import { rawJSON } from '../../shared/json/raw-json.ts';
 import type { InputAssistantTurnByProtocol, InputAssistantTurnFor } from '../input-assistant-turn.ts';
 import type { TextPlacement } from '../text-groups.ts';
 import { type InputAssistantTurnStateFor, type ReferenceableInputAssistantTurnFor } from './assistant-turn-types.ts';
 import { createFieldReferencer, isReadFieldState, pairedChildren, type EmittedFieldId, type ReadFieldState, type ReadFieldStates, type ReferenceBuilder } from './reference-builder.ts';
 import { ContentReference, type ContentReferenceSegment } from './types.ts';
+import { isRawNumber } from '@floway-dev/json-shared';
 
 interface ReferencedAssistantTurn<Turn> {
   readonly targetTurn: Turn;
@@ -29,7 +29,7 @@ const estimateReferenceCost = (reference: ContentReference): number => REFERENCE
   + reference.parts.reduce<number>((cost, part) => cost + (typeof part === 'number' ? 4 : 16), 0);
 
 const estimateJSONLiteralCost = (value: unknown, ancestors = new Set<object>()): number => {
-  if (rawJSON.isRawJSON(value)) return value.rawJSON.length;
+  if (isRawNumber(value)) return value.rawJSON.length;
   if (value === null || typeof value === 'boolean' || typeof value === 'number') return 1;
   if (typeof value === 'string') return value.length;
   if (typeof value !== 'object') throw new TypeError('JSON reference cost requires a JSON value');

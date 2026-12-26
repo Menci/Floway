@@ -10,7 +10,7 @@ import type {
   AnthropicMessagesUsageDelta,
 } from './index.ts';
 import { cloneAnthropicMessagesUsageIterations, splitAnthropicMessagesCacheCreationTokens, usageDeltaKeys } from './usage.ts';
-import { isJsonObject, parsePartialJSONWithRawNumbers } from '@floway-dev/json-shared';
+import { isJsonObject, parsePartialJSONWithRawNumbers, readFiniteJsonNumber, readSafeJsonInteger } from '@floway-dev/json-shared';
 
 export const isAnthropicMessagesErrorEvent = (value: unknown): value is AnthropicMessagesErrorEventEx =>
   isJsonObject(value)
@@ -163,15 +163,24 @@ export const createAnthropicMessagesEventAccumulator = (): AnthropicMessagesEven
       usage = { ...event.message.usage };
       captureExtras(event.message, KNOWN_MESSAGE_KEYS, resultExtras);
       break;
-    case 'content_block_start':
-      blocks[event.index] = createBlockAccumulator(event);
+    case 'content_block_start': {
+      const index = readSafeJsonInteger(event.index);
+      if (index === undefined || index < 0) throw new RangeError(`Invalid Anthropic content_block_start index: ${String(event.index)}`);
+      blocks[index] = createBlockAccumulator(event);
       break;
-    case 'content_block_delta':
-      applyBlockDelta(blocks[event.index], event);
+    }
+    case 'content_block_delta': {
+      const index = readSafeJsonInteger(event.index);
+      if (index === undefined || index < 0) throw new RangeError(`Invalid Anthropic content_block_delta index: ${String(event.index)}`);
+      applyBlockDelta(blocks[index], event);
       break;
-    case 'content_block_stop':
-      finalizeToolUseInput(blocks[event.index]);
+    }
+    case 'content_block_stop': {
+      const index = readSafeJsonInteger(event.index);
+      if (index === undefined || index < 0) throw new RangeError(`Invalid Anthropic content_block_stop index: ${String(event.index)}`);
+      finalizeToolUseInput(blocks[index]);
       break;
+    }
     case 'message_delta':
       if (event.delta.stop_reason != null) {
         stopReason = event.delta.stop_reason;
@@ -188,7 +197,16 @@ export const createAnthropicMessagesEventAccumulator = (): AnthropicMessagesEven
       if (deltaUsage?.cache_creation !== undefined) {
         if (deltaUsage.cache_creation === null) usage.cache_creation = null;
         else {
-          const tokens = splitAnthropicMessagesCacheCreationTokens({ cache_creation: deltaUsage.cache_creation, ...(usage.cache_creation_input_tokens === null ? {} : { cache_creation_input_tokens: usage.cache_creation_input_tokens }) });
+          const flat = readFiniteJsonNumber(usage.cache_creation_input_tokens);
+          const m5 = readFiniteJsonNumber(deltaUsage.cache_creation.ephemeral_5m_input_tokens);
+          const h1 = readFiniteJsonNumber(deltaUsage.cache_creation.ephemeral_1h_input_tokens);
+          const tokens = splitAnthropicMessagesCacheCreationTokens({
+            cache_creation: {
+              ...(m5 === undefined ? {} : { ephemeral_5m_input_tokens: m5 }),
+              ...(h1 === undefined ? {} : { ephemeral_1h_input_tokens: h1 }),
+            },
+            ...(flat === undefined ? {} : { cache_creation_input_tokens: flat }),
+          });
           usage.cache_creation = { ephemeral_5m_input_tokens: tokens.cacheWrite, ephemeral_1h_input_tokens: tokens.cacheWrite1h };
         }
       }

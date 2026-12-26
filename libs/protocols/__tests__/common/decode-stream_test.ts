@@ -9,6 +9,7 @@ import {
 } from '../../src/common/decode-stream.ts';
 import { type SseFrame, sseFrame, sseRawFrame } from '../../src/common/sse.ts';
 import { byteChunks, collectAsync, hangingByteChunks } from './test-utils.ts';
+import { isRawNumber } from '@floway-dev/json-shared';
 import { assertEquals, assertRejects } from '@floway-dev/test-utils';
 
 test('decodeSSEFrames decodes split multi-byte UTF-8 and flushes a trailing data line without a blank line', async () => {
@@ -190,4 +191,33 @@ test('decodeTargetStreamFrames rejects malformed and non-object JSON with termin
       streamErr({ kind: 'aborted', reason: 'aborted-mid-frame' }),
     ],
   );
+});
+
+test('decodeTargetStreamFrames preserves raw JSON numbers and rejects bare raw numbers as non-objects', async () => {
+  const payload = '{"id":9007199254740993,"logprob":-0.0,"ratio":1.0}';
+  const decoded = await collectAsync(decodeTargetStreamFrames<Record<string, unknown>>(
+    decodeSSEFrames(byteChunks(`data: ${payload}\n\n`)),
+    { protocol: 'Test' },
+  ));
+  assertEquals(decoded.length, 1);
+  assertEquals(decoded[0]?.ok, true);
+  if (decoded[0]?.ok && decoded[0].value.type === 'sse-json') {
+    const data = decoded[0].value.data;
+    assertEquals(isRawNumber(data.id), true);
+    assertEquals(isRawNumber(data.logprob), true);
+    assertEquals(isRawNumber(data.ratio), true);
+    assertEquals(JSON.stringify(data), payload);
+  }
+
+  const bareRawNumber = await collectAsync(decodeTargetStreamFrames(
+    decodeSSEFrames(byteChunks('data: 1.0\n\n')),
+    { protocol: 'Test' },
+  ));
+  assertEquals(bareRawNumber, [
+    streamErr({
+      kind: 'parse',
+      message: 'Malformed upstream Test SSE JSON: expected JSON object',
+      raw: '1.0',
+    }),
+  ]);
 });

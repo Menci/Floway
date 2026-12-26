@@ -3,7 +3,7 @@ import type { ANTHROPIC_MESSAGES_WEB_SEARCH_ERROR_CODES } from './constants.ts';
 import type * as Beta from './sdk-beta.ts';
 import type * as Native from './sdk-stable.ts';
 import type { AnthropicMessagesUsage, AnthropicMessagesUsageDelta, AnthropicMessagesUsageDeltaEx } from './usage.ts';
-import type { TextValue } from '@floway-dev/json-shared';
+import type { MaybeRaw, TextValue } from '@floway-dev/json-shared';
 
 export { ANTHROPIC_MESSAGES_FALLBACK_MAX_TOKENS, ANTHROPIC_MESSAGES_WEB_SEARCH_ERROR_CODES } from './constants.ts';
 
@@ -12,16 +12,16 @@ export interface AnthropicMessagesMetadataEx extends Native.Metadata { [field: s
 export type AnthropicMessagesThinkingConfig = OpenWire<Beta.BetaThinkingConfigParam>;
 export type AnthropicMessagesThinkingDisplay = NonNullable<OpenWire<Beta.BetaThinkingConfigEnabled['display']>>;
 
-export interface AnthropicMessagesPayload<TText extends TextValue = string> extends Omit<Native.MessageCreateParamsBase & Beta.MessageCreateParamsBase, 'model' | 'messages' | 'max_tokens' | 'system' | 'metadata' | 'stop_sequences' | 'stream' | 'temperature' | 'top_p' | 'top_k' | 'tools' | 'tool_choice' | 'thinking' | 'output_config' | 'service_tier' | 'speed'> {
+export interface AnthropicMessagesPayload<TText extends TextValue = string> extends Omit<OpenWire<Native.MessageCreateParamsBase> & OpenWire<Beta.MessageCreateParamsBase>, 'model' | 'messages' | 'max_tokens' | 'system' | 'metadata' | 'stop_sequences' | 'stream' | 'temperature' | 'top_p' | 'top_k' | 'tools' | 'tool_choice' | 'thinking' | 'output_config' | 'service_tier' | 'speed'> {
   messages: AnthropicMessagesMessage<TText>[];
-  max_tokens: number;
+  max_tokens: MaybeRaw<number>;
   system?: TText | AnthropicMessagesTextBlockParam<TText>[];
   metadata?: { user_id?: string | null };
   stop_sequences?: string[];
   stream?: boolean;
-  temperature?: number;
-  top_p?: number;
-  top_k?: number;
+  temperature?: MaybeRaw<number>;
+  top_p?: MaybeRaw<number>;
+  top_k?: MaybeRaw<number>;
   tools?: AnthropicMessagesTool[];
   tool_choice?: OpenWire<Native.ToolChoice | Beta.BetaToolChoice>;
   thinking?: AnthropicMessagesThinkingConfig;
@@ -177,14 +177,14 @@ export interface AnthropicMessagesClientTool {
   cache_control?: AnthropicMessagesCacheControl | null;
 }
 
-type NativeWebSearchTool = Native.WebSearchTool20250305 | Native.WebSearchTool20260209 | Native.WebSearchTool20260318 | Beta.BetaWebSearchTool20250305 | Beta.BetaWebSearchTool20260209 | Beta.BetaWebSearchTool20260318;
+type NativeWebSearchTool = OpenWire<Native.WebSearchTool20250305 | Native.WebSearchTool20260209 | Native.WebSearchTool20260318 | Beta.BetaWebSearchTool20250305 | Beta.BetaWebSearchTool20260209 | Beta.BetaWebSearchTool20260318>;
 export type AnthropicMessagesNativeWebSearchTool = NativeWebSearchTool extends infer Tool ? Tool extends NativeWebSearchTool ? Omit<Tool, 'name' | 'allowed_callers'> & { name: string; allowed_callers?: string[] } : never : never;
 
-export type AnthropicMessagesNativeTool = Exclude<Native.ToolUnion, Native.Tool | Native.WebSearchTool20250305 | Native.WebSearchTool20260209 | Native.WebSearchTool20260318> | Exclude<Beta.BetaToolUnion, Beta.BetaTool | Beta.BetaWebSearchTool20250305 | Beta.BetaWebSearchTool20260209 | Beta.BetaWebSearchTool20260318>;
+export type AnthropicMessagesNativeTool = OpenWire<Exclude<Native.ToolUnion, Native.Tool | Native.WebSearchTool20250305 | Native.WebSearchTool20260209 | Native.WebSearchTool20260318> | Exclude<Beta.BetaToolUnion, Beta.BetaTool | Beta.BetaWebSearchTool20250305 | Beta.BetaWebSearchTool20260209 | Beta.BetaWebSearchTool20260318>>;
 export type AnthropicMessagesTool = AnthropicMessagesClientTool | AnthropicMessagesNativeWebSearchTool | AnthropicMessagesNativeTool;
 
 export { createAnthropicMessagesUsage, toAnthropicMessagesUsageDelta, toAnthropicMessagesUsageDeltaEx, mergeAnthropicMessagesUsageSnapshot, anthropicMessagesUsageSnapshot, splitAnthropicMessagesCacheCreationTokens, type AnthropicMessagesCacheCreationUsage, type AnthropicMessagesUsage, type AnthropicMessagesUsageDelta, type AnthropicMessagesUsageDeltaEx, type AnthropicMessagesUsageIteration, type AnthropicMessagesUsageSnapshot } from './usage.ts';
-export interface AnthropicMessagesResult extends Omit<Native.Message, 'content' | 'usage' | 'model' | 'stop_reason' | 'stop_details' | 'container'>, Partial<Pick<Beta.BetaMessage, 'context_management' | 'input_transformations'>> {
+export interface AnthropicMessagesResult extends Omit<OpenWire<Native.Message>, 'content' | 'usage' | 'model' | 'stop_reason' | 'stop_details' | 'container'>, Partial<Pick<OpenWire<Beta.BetaMessage>, 'context_management' | 'input_transformations'>> {
   id: string;
   type: 'message';
   role: 'assistant';
@@ -192,7 +192,7 @@ export interface AnthropicMessagesResult extends Omit<Native.Message, 'content' 
   model: string;
   stop_reason: 'end_turn' | 'max_tokens' | 'stop_sequence' | 'tool_use' | 'pause_turn' | 'refusal' | 'model_context_window_exceeded' | 'compaction' | null;
   stop_details: AnthropicMessagesRefusalStopDetails | null;
-  container: Native.Container | Beta.BetaContainer | null;
+  container: OpenWire<Native.Container | Beta.BetaContainer> | null;
   stop_sequence: string | null;
   usage: AnthropicMessagesUsage;
 }
@@ -200,15 +200,15 @@ export interface AnthropicMessagesResult extends Omit<Native.Message, 'content' 
 // Official response from POST /v1/messages/count_tokens.
 // https://platform.claude.com/docs/en/api/messages-count-tokens
 export interface AnthropicMessagesCountTokensResult {
-  input_tokens: number;
+  input_tokens: MaybeRaw<number>;
   [key: string]: unknown;
 }
 
 // GitHub Copilot's translated /v1/messages/count_tokens endpoint returns
 // `total_tokens` in place of Anthropic's `input_tokens`.
 export interface AnthropicMessagesCountTokensResultEx extends Omit<AnthropicMessagesCountTokensResult, 'input_tokens'> {
-  input_tokens?: number;
-  total_tokens?: number;
+  input_tokens?: MaybeRaw<number>;
+  total_tokens?: MaybeRaw<number>;
 }
 
 export type AnthropicMessagesStreamEventEx =
@@ -233,35 +233,35 @@ export interface AnthropicMessagesMessageStartEvent {
 
 export interface AnthropicMessagesContentBlockStartEvent {
   type: 'content_block_start';
-  index: number;
+  index: MaybeRaw<number>;
   content_block: AnthropicMessagesAssistantContentBlock;
 }
 export interface AnthropicMessagesContentBlockDeltaEvent {
   type: 'content_block_delta';
-  index: number;
+  index: MaybeRaw<number>;
   delta:
     | { type: 'text_delta'; text: string }
     | { type: 'citations_delta'; citation: AnthropicMessagesTextCitation }
     | { type: 'input_json_delta'; partial_json: string }
-    | { type: 'thinking_delta'; thinking: string; estimated_tokens?: number | null }
+    | { type: 'thinking_delta'; thinking: string; estimated_tokens?: MaybeRaw<number> | null }
     | { type: 'signature_delta'; signature: string }
     | { type: 'compaction_delta'; content: string | null; encrypted_content?: string | null };
 }
 
 export interface AnthropicMessagesContentBlockStopEvent {
   type: 'content_block_stop';
-  index: number;
+  index: MaybeRaw<number>;
 }
 export interface AnthropicMessagesMessageDeltaEvent {
   type: 'message_delta';
   delta: {
-    container: Native.Container | Beta.BetaContainer | null;
+    container: OpenWire<Native.Container | Beta.BetaContainer> | null;
     stop_reason: AnthropicMessagesResult['stop_reason'];
     stop_details: AnthropicMessagesRefusalStopDetails | null;
     stop_sequence: string | null;
   };
-  context_management?: Beta.BetaContextManagementResponse | null;
-  input_transformations?: Beta.BetaInputTransformation[] | null;
+  context_management?: OpenWire<Beta.BetaContextManagementResponse> | null;
+  input_transformations?: OpenWire<Beta.BetaInputTransformation>[] | null;
   usage: AnthropicMessagesUsageDelta;
 }
 

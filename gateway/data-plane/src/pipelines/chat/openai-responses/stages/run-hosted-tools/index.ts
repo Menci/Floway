@@ -14,7 +14,7 @@ import {
 import { sumOpenAIResponsesUsage, type OpenAIResponsesUsage } from '../../lib/usage.ts';
 import { imageGenerationHostedTool } from './image-generation.ts';
 import { webSearchHostedTool } from './web-search.ts';
-import { isJsonObject, type TextValue } from '@floway-dev/json-shared';
+import { isJsonObject, parseJSONWithRawNumbers, readSafeJsonInteger, type TextValue } from '@floway-dev/json-shared';
 import {
   createStream,
   defineStep,
@@ -446,12 +446,12 @@ const parseServerToolArguments = (argumentsJson: string): Record<string, unknown
   if (argumentsJson === '') return {};
   let parsed: unknown;
   try {
-    parsed = JSON.parse(jsonrepair(argumentsJson)) as unknown;
+    parsed = parseJSONWithRawNumbers(jsonrepair(argumentsJson));
   } catch {
     return null;
   }
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-  return parsed as Record<string, unknown>;
+  if (!isJsonObject(parsed)) return null;
+  return parsed;
 };
 
 const syntheticPrologueResponse = (
@@ -488,13 +488,14 @@ const rewriteOutputIndex = (
   merge: MergeState,
 ): OpenAIResponsesStreamEventEx | null => {
   const indexed = event as OpenAIResponsesStreamEventEx & { output_index?: unknown; item_id?: unknown };
-  if (typeof indexed.output_index !== 'number') return null;
-  let downstreamIndex = openItems.get(indexed.output_index);
+  const upstreamIndex = readSafeJsonInteger(indexed.output_index);
+  if (upstreamIndex === undefined) return null;
+  let downstreamIndex = openItems.get(upstreamIndex);
   if (downstreamIndex === undefined) {
     downstreamIndex = merge.outputIndex++;
-    openItems.set(indexed.output_index, downstreamIndex);
+    openItems.set(upstreamIndex, downstreamIndex);
   }
-  const downstreamItemId = openItemIds.get(indexed.output_index);
+  const downstreamItemId = openItemIds.get(upstreamIndex);
   return {
     ...event,
     output_index: downstreamIndex,
@@ -721,13 +722,15 @@ const deferHostedCallBatch = async function* (
           deferring = true;
         }
         if (deferring && (event.item.type === 'function_call' || event.item.type === 'custom_tool_call')) {
-          deferredIndexes.add(event.output_index);
+          const outputIndex = readSafeJsonInteger(event.output_index);
+          if (outputIndex !== undefined) deferredIndexes.add(outputIndex);
         }
       }
-      if ('output_index' in event && typeof event.output_index === 'number' && deferredIndexes.has(event.output_index)) {
-        const batch = pending.get(event.output_index) ?? [];
+      const eventOutputIndex = 'output_index' in event ? readSafeJsonInteger(event.output_index) : undefined;
+      if (eventOutputIndex !== undefined && deferredIndexes.has(eventOutputIndex)) {
+        const batch = pending.get(eventOutputIndex) ?? [];
         batch.push(item);
-        pending.set(event.output_index, batch);
+        pending.set(eventOutputIndex, batch);
       } else {
         yield item;
       }
@@ -831,7 +834,10 @@ const consumeTurnStreaming = async function* (args: {
     }
 
     if (event.type === 'response.output_item.added') {
-      const upstreamIndex = event.output_index;
+      const upstreamIndex = readSafeJsonInteger(event.output_index);
+      if (upstreamIndex === undefined || upstreamIndex < 0) {
+        throw new RangeError(`Invalid OpenAI Responses output_index: ${String(event.output_index)}`);
+      }
       const addedItem = event.item;
       if (addedItem.type === 'function_call' && dispatchers.has(addedItem.name)) {
         interceptedByUpstreamIndex.set(upstreamIndex, {
@@ -864,7 +870,10 @@ const consumeTurnStreaming = async function* (args: {
     }
 
     if (event.type === 'response.output_item.done') {
-      const upstreamIndex = event.output_index;
+      const upstreamIndex = readSafeJsonInteger(event.output_index);
+      if (upstreamIndex === undefined || upstreamIndex < 0) {
+        throw new RangeError(`Invalid OpenAI Responses output_index: ${String(event.output_index)}`);
+      }
       const intercepted = interceptedByUpstreamIndex.get(upstreamIndex);
       if (intercepted !== undefined) {
         if (
@@ -933,7 +942,8 @@ const consumeTurnStreaming = async function* (args: {
     }
 
     if (event.type === 'response.function_call_arguments.delta' || event.type === 'response.function_call_arguments.done') {
-      const intercepted = interceptedByUpstreamIndex.get(event.output_index);
+      const upstreamIndex = readSafeJsonInteger(event.output_index);
+      const intercepted = upstreamIndex === undefined ? undefined : interceptedByUpstreamIndex.get(upstreamIndex);
       if (intercepted !== undefined) {
         intercepted.bufferedEvents.push(event);
         continue;
@@ -944,8 +954,9 @@ const consumeTurnStreaming = async function* (args: {
     }
 
     const maybeIndexedForIntercepted = event as OpenAIResponsesStreamEventEx & { output_index?: unknown };
-    const pending = typeof maybeIndexedForIntercepted.output_index === 'number'
-      ? interceptedByUpstreamIndex.get(maybeIndexedForIntercepted.output_index)
+    const maybeInterceptedIndex = readSafeJsonInteger(maybeIndexedForIntercepted.output_index);
+    const pending = maybeInterceptedIndex !== undefined
+      ? interceptedByUpstreamIndex.get(maybeInterceptedIndex)
       : undefined;
     if (pending !== undefined) {
       pending.bufferedEvents.push(event);
@@ -1360,9 +1371,7 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
       turn1Payload.tool_choice,
       dispatchers,
     );
-    const initialRemainingToolCalls = typeof turn1Payload.max_tool_calls === 'number'
-      ? turn1Payload.max_tool_calls
-      : undefined;
+    const initialRemainingToolCalls = readSafeJsonInteger(turn1Payload.max_tool_calls);
 
     const wrappedStream = createStream(scope, producer =>
       (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> {

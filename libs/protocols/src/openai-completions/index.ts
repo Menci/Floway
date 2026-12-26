@@ -1,3 +1,5 @@
+import type { MaybeRaw } from '@floway-dev/json-shared';
+
 // OpenAI text-completion protocol (POST /v1/completions). Floway runs
 // this endpoint as a passthrough: the gateway extracts `model` at the HTTP
 // boundary and carries the remaining body through an open index signature so
@@ -15,23 +17,23 @@ export interface OpenAICompletionsPayload {
 // `logprobs` accepts provider extensions; reassembly accumulates the standard
 // per-token arrays while keeping extension values opaque.
 interface OpenAICompletionsChoiceStreaming {
-  index: number;
+  index: MaybeRaw<number>;
   text?: string;
   finish_reason?: string | null;
   logprobs?: unknown;
 }
 
 export interface OpenAICompletionsUsage {
-  prompt_tokens: number;
-  completion_tokens: number;
-  total_tokens: number;
+  prompt_tokens: MaybeRaw<number>;
+  completion_tokens: MaybeRaw<number>;
+  total_tokens: MaybeRaw<number>;
   // OpenAI's CompletionUsage schema (which /v1/completions reuses verbatim
   // from /v1/chat/completions) carries an optional prompt-cache split.
   // OpenAI's own text models do not populate it today, but vLLM, llama.cpp,
   // Fireworks, OpenRouter, and xAI Grok all emit `cached_tokens` here on
   // /v1/completions, and Azure mirrors the schema. Floway extracts it when
   // present so billing metrics match what the upstream actually reported.
-  prompt_tokens_details?: { cached_tokens?: number };
+  prompt_tokens_details?: { cached_tokens?: MaybeRaw<number> };
 }
 
 // One streaming chunk on the wire. The final usage chunk (sent when
@@ -42,7 +44,7 @@ export interface OpenAICompletionsUsage {
 export interface OpenAICompletionsStreamEvent {
   id: string;
   object: 'text_completion';
-  created: number;
+  created: MaybeRaw<number>;
   model: string;
   choices: OpenAICompletionsChoiceStreaming[];
   usage?: OpenAICompletionsUsage;
@@ -53,7 +55,7 @@ export interface OpenAICompletionsStreamEvent {
 export interface OpenAICompletionsErrorPayload {
   message?: string;
   type?: string;
-  code?: string | number | null;
+  code?: string | MaybeRaw<number> | null;
   param?: string | null;
   provider_specific_fields?: Record<string, unknown>;
   [field: string]: unknown;
@@ -68,7 +70,7 @@ export type OpenAICompletionsStreamEventEx =
   | OpenAICompletionsErrorEvent;
 
 export interface OpenAICompletionsChoice {
-  index: number;
+  index: MaybeRaw<number>;
   text: string;
   finish_reason: string | null;
   logprobs?: unknown;
@@ -77,7 +79,7 @@ export interface OpenAICompletionsChoice {
 export interface OpenAICompletionsResult {
   id: string;
   object: 'text_completion';
-  created: number;
+  created: MaybeRaw<number>;
   model: string;
   choices: OpenAICompletionsChoice[];
   usage?: OpenAICompletionsUsage;

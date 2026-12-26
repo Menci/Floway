@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 
 import { geminiFunctionParameters, geminiResponseSchema, geminiSchemaToJsonSchema } from '../../../../src/protocols/gemini-generate-content/as-source/schema.ts';
-import { rawJSON } from '../../../../src/shared/json/raw-json.ts';
+import { rawJsonNumber } from '@floway-dev/json-shared';
 
 test('converts Google Schema validation keywords while preserving literal data', () => {
   const source = {
@@ -39,7 +39,7 @@ test('rejects mutually exclusive Gemini schema fields', () => {
 });
 
 test('raw JSON Schema outputs share immutable subtrees by identity, preserving own __proto__, rawJSON, and Proxy key order', () => {
-  const rawLimit = rawJSON.rawJSON('9007199254740993');
+  const rawLimit = rawJsonNumber('9007199254740993');
   const orderedTarget = Object.freeze({ 1: { type: 'string' }, 2: { type: 'number', maximum: rawLimit } });
   const orderedProps = new Proxy(orderedTarget, {
     ownKeys: () => ['2', '1'],
@@ -61,7 +61,7 @@ test('raw JSON Schema outputs share immutable subtrees by identity, preserving o
 });
 
 test('frozen Google Schema translates without mutation while preserving rawJSON and Proxy fields by identity', () => {
-  const rawExample = rawJSON.rawJSON('1e400');
+  const rawExample = rawJsonNumber('1e400');
   const exampleTarget = Object.freeze({ 1: 'first', 2: rawExample });
   const exampleProxy = new Proxy(exampleTarget, { ownKeys: () => ['2', '1'] });
   const propertyOrdering = ['2', '1'];

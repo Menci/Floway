@@ -13,8 +13,10 @@ import {
   type ChatGPTAccountCredential,
 } from '../../../state.ts';
 import {
+  isJsonObject,
   isTextValue,
   isTextValueNonEmpty,
+  parseJSONWithRawNumbers,
   type TextValue,
 } from '@floway-dev/json-shared';
 import {
@@ -128,8 +130,8 @@ export const clientChatGPTClientMetadata = (body: unknown): Record<string, unkno
 const parseClientTurnMetadataJson = (raw: string | null): Record<string, unknown> | null => {
   if (raw === null) return null;
   try {
-    const parsed = JSON.parse(raw) as unknown;
-    return isObject(parsed) ? parsed : null;
+    const parsed = parseJSONWithRawNumbers(raw);
+    return isJsonObject(parsed) ? parsed : null;
   } catch {
     return null;
   }

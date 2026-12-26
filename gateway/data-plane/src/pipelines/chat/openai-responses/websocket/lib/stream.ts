@@ -26,6 +26,7 @@ import {
   serverErrorEnvelope,
 } from './protocol.ts';
 import type { DumpAccumulator } from '@floway-dev/gateway-dump';
+import { readSafeJsonInteger } from '@floway-dev/json-shared';
 import type { Result, StreamReader } from '@floway-dev/pipeline';
 import { eventFrame } from '@floway-dev/protocols/common';
 import {
@@ -270,14 +271,19 @@ export const deliverWebSocketTurnStream = async (options: {
         turn.created = true;
       }
       if (event.type === 'response.output_item.added' && typeof event.item.id === 'string') {
-        pendingItems.set(event.output_index, event.item.id);
+        const outputIndex = readSafeJsonInteger(event.output_index);
+        if (outputIndex !== undefined) pendingItems.set(outputIndex, event.item.id);
       }
       if (event.type === 'response.output_item.done') {
-        pendingItems.delete(event.output_index);
-        completedItems.set(event.output_index, event.item);
+        const outputIndex = readSafeJsonInteger(event.output_index);
+        if (outputIndex !== undefined) {
+          pendingItems.delete(outputIndex);
+          completedItems.set(outputIndex, event.item);
+        }
       }
       if (event.type === 'response.output_item.interrupted') {
-        pendingItems.delete(event.output_index);
+        const outputIndex = readSafeJsonInteger(event.output_index);
+        if (outputIndex !== undefined) pendingItems.delete(outputIndex);
       }
 
       if (isOpenAIResponsesTerminalEvent(event)) {

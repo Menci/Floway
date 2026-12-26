@@ -13,6 +13,7 @@ import {
   type OpenAIImagesResultEx,
   type OpenAIImagesStreamEvent,
 } from '../../src/openai-images/index.ts';
+import type { MaybeRaw } from '@floway-dev/json-shared';
 
 const encoder = new TextEncoder();
 
@@ -97,7 +98,7 @@ describe('OpenAIImagesResult vs OpenAIImagesResultEx types', () => {
       usage: { input_tokens: 10, input_tokens_details: { text_tokens: 10 } },
     } satisfies OpenAIImagesResultEx;
     const widened: OpenAIImagesResultEx = strictResult;
-    const created: number = widened.created;
+    const created: MaybeRaw<number> = widened.created;
     const b64: string | undefined = sparseResult.data?.[0]?.b64_json;
 
     expect(created).toBe(1_700_000_000);

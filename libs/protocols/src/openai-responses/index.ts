@@ -1,7 +1,7 @@
 import type { OpenWire } from '../common/open-wire.ts';
 import type * as OfficialBeta from './sdk-beta.ts';
 import type * as Official from './sdk.ts';
-import type { TextValue } from '@floway-dev/json-shared';
+import type { MaybeRaw, TextValue } from '@floway-dev/json-shared';
 
 // OpenAI Responses API type definitions
 // Used for translating Anthropic Messages ↔ OpenAI Responses APIs
@@ -20,9 +20,9 @@ export interface OpenAIResponsesPromptCacheOptions {
 
 export type OpenAIResponsesPromptCacheRetention = 'in_memory' | '24h' | (string & {});
 
-export type OpenAIResponsesPayload = Omit<Official.ResponseCreateParamsBase, 'model'> & {
-  presence_penalty?: number | null;
-  frequency_penalty?: number | null;
+export type OpenAIResponsesPayload = Omit<OpenWire<Official.ResponseCreateParamsBase>, 'model'> & {
+  presence_penalty?: MaybeRaw<number> | null;
+  frequency_penalty?: MaybeRaw<number> | null;
   // WebSocket response.create only: false warms request state without generation.
   // https://developers.openai.com/api/docs/guides/websocket-mode
   generate?: boolean | null;
@@ -32,7 +32,7 @@ export type OpenAIResponsesPayload = Omit<Official.ResponseCreateParamsBase, 'mo
 export interface OpenAIResponsesPayloadEx extends Omit<OpenAIResponsesPayload, 'input' | 'access_programs' | 'context_management' | 'conversation' | 'moderation' | 'prompt' | 'stream_options' | 'user' | 'previous_response_id' | 'instructions' | 'temperature' | 'top_p' | 'max_output_tokens' | 'max_tool_calls' | 'tools' | 'tool_choice' | 'metadata' | 'stream' | 'store' | 'parallel_tool_calls' | 'reasoning' | 'include' | 'text' | 'prompt_cache_key' | 'prompt_cache_options' | 'prompt_cache_retention' | 'safety_identifier' | 'service_tier' | 'truncation' | 'background' | 'top_logprobs' | 'presence_penalty' | 'frequency_penalty'> {
   input: string | CanonicalOpenAIResponsesInputItem[];
   access_programs?: { cyber?: string };
-  context_management?: { type: string; compact_threshold?: number | null }[] | null;
+  context_management?: { type: string; compact_threshold?: MaybeRaw<number> | null }[] | null;
   conversation?: string | { id: string } | null;
   moderation?: { model: string; policy?: { input?: { mode: string } | null; output?: { mode: string } | null } | null } | null;
   prompt?: { id: string; version?: string | null; variables?: Record<string, string | OpenAIResponsesInputText | OpenAIResponsesInputImage | OpenAIResponsesInputFile> | null } | null;
@@ -40,16 +40,16 @@ export interface OpenAIResponsesPayloadEx extends Omit<OpenAIResponsesPayload, '
   user?: string;
   previous_response_id?: string | null;
   instructions?: string | null;
-  temperature?: number | null;
-  top_p?: number | null;
-  max_output_tokens?: number | null;
+  temperature?: MaybeRaw<number> | null;
+  top_p?: MaybeRaw<number> | null;
+  max_output_tokens?: MaybeRaw<number> | null;
   // Per the OpenAI Responses spec: "The maximum number of total calls to
   // built-in tools that can be processed in a response. This maximum
   // number applies across all built-in tool calls, not per individual
   // tool. Any further attempts to call a tool by the model will be
   // ignored." Reference (openai-python parameter declaration):
   // https://github.com/openai/openai-python/blob/main/src/openai/types/responses/response_create_params.py
-  max_tool_calls?: number | null;
+  max_tool_calls?: MaybeRaw<number> | null;
   tools?: OpenAIResponsesTool[] | null;
   tool_choice?: OpenAIResponsesToolChoice | null;
   metadata?: Record<string, string> | null;
@@ -93,13 +93,13 @@ export interface OpenAIResponsesPayloadEx extends Omit<OpenAIResponsesPayload, '
   // https://github.com/openai/openai-openapi/blob/db14b6e1712aaf5265cf5a6871adff7a9c61d31c/openapi.yaml#L59062-L59068
   background?: boolean | null;
   // https://github.com/openai/openai-openapi/blob/db14b6e1712aaf5265cf5a6871adff7a9c61d31c/openapi.yaml#L44064-L44080
-  top_logprobs?: number | null;
+  top_logprobs?: MaybeRaw<number> | null;
   // OpenResponses includes these standard request and response sampling controls.
   // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/public/openapi/openapi.json#L2691-L2723
   // https://github.com/openai/openai-openapi/blob/db14b6e1712aaf5265cf5a6871adff7a9c61d31c/openapi.yaml#L32766-L32771
-  presence_penalty?: number | null;
+  presence_penalty?: MaybeRaw<number> | null;
   // https://github.com/openai/openai-openapi/blob/db14b6e1712aaf5265cf5a6871adff7a9c61d31c/openapi.yaml#L32752-L32757
-  frequency_penalty?: number | null;
+  frequency_penalty?: MaybeRaw<number> | null;
 }
 
 // Canonical inputs include documented provider extensions and normalized message discriminators.
@@ -519,7 +519,7 @@ export type OpenAIResponsesWebSearchTool = Omit<OpenWire<Official.WebSearchTool 
   external_web_access?: boolean | OpenWire<'cached' | 'indexed' | 'live'>;
   indexed_web_access?: boolean;
   search_content_types?: OpenWire<'text' | 'image'>[];
-  image_settings?: { max_results?: number; caption?: boolean };
+  image_settings?: { max_results?: MaybeRaw<number>; caption?: boolean };
   return_token_budget?: OpenWire<'default' | 'unlimited'>;
   allowed_callers?: OpenWire<'direct' | 'shell' | 'code_interpreter'>[];
 };
@@ -581,7 +581,7 @@ export type OpenAIResponsesToolChoice =
 
 // ── Response types ──
 
-export type OpenAIResponsesResult = Official.Response & { presence_penalty?: number; frequency_penalty?: number };
+export type OpenAIResponsesResult = OpenWire<Official.Response> & { presence_penalty?: MaybeRaw<number>; frequency_penalty?: MaybeRaw<number> };
 export interface OpenAIResponsesErrorPayload { type: string; code: string | null; message: string; param: string | null; headers?: Record<string, string> }
 
 export interface OpenAIResponsesErrorEx extends Omit<Official.ResponseError, 'code'> {
@@ -621,15 +621,15 @@ export interface OpenAIResponsesResultEx extends Omit<Partial<OpenAIResponsesRes
   // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/public/openapi/openapi.json#L2613-L2629
   // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/public/openapi/openapi.json#L2691-L2723
   usage?: {
-    input_tokens: number;
-    output_tokens: number;
-    total_tokens: number;
+    input_tokens: MaybeRaw<number>;
+    output_tokens: MaybeRaw<number>;
+    total_tokens: MaybeRaw<number>;
     // Both fields are disjoint subsets of input_tokens. Older compatible
     // upstreams may omit cache_write_tokens even when they provide details.
     // https://github.com/openai/openai-python/blob/f16fbbd2bd25dc1ff150b5f78dbd15ff6bab6d91/src/openai/types/responses/response_usage.py
     // https://github.com/openai/openai-node/blob/61539248cbe04665de68a71e6fd878127ae4db87/src/resources/responses/responses.ts#L7259-L7269
-    input_tokens_details?: { cached_tokens: number; cache_write_tokens?: number };
-    output_tokens_details?: { reasoning_tokens: number };
+    input_tokens_details?: { cached_tokens: MaybeRaw<number>; cache_write_tokens?: MaybeRaw<number> };
+    output_tokens_details?: { reasoning_tokens: MaybeRaw<number> };
   } | null;
   // ── Further fields the response resource declares required ──
   //
@@ -644,22 +644,22 @@ export interface OpenAIResponsesResultEx extends Omit<Partial<OpenAIResponsesRes
   // restating it.
   //
   // Unix seconds, not milliseconds.
-  created_at?: number;
+  created_at?: MaybeRaw<number>;
   // Null until the response reaches a terminal status.
-  completed_at?: number | null;
+  completed_at?: MaybeRaw<number> | null;
   previous_response_id?: string | null;
   instructions?: string | CanonicalOpenAIResponsesInputItem[] | null;
   truncation?: 'auto' | 'disabled' | (string & {}) | null;
   parallel_tool_calls?: boolean;
   text?: { format?: Official.ResponseFormatTextConfig | null; verbosity?: string | null } | null;
-  top_p?: number | null;
-  presence_penalty?: number | null;
-  frequency_penalty?: number | null;
-  top_logprobs?: number | null;
-  temperature?: number | null;
+  top_p?: MaybeRaw<number> | null;
+  presence_penalty?: MaybeRaw<number> | null;
+  frequency_penalty?: MaybeRaw<number> | null;
+  top_logprobs?: MaybeRaw<number> | null;
+  temperature?: MaybeRaw<number> | null;
   reasoning?: OpenAIResponsesPayloadEx['reasoning'];
-  max_output_tokens?: number | null;
-  max_tool_calls?: number | null;
+  max_output_tokens?: MaybeRaw<number> | null;
+  max_tool_calls?: MaybeRaw<number> | null;
   // Whether the response was stored so it can be retrieved later — the wording
   // of the schema's own description, which is why the gateway answers it from
   // its store rather than from the request's `store` flag.
@@ -745,8 +745,8 @@ export type OpenAIResponsesLogprob = OpenWire<Official.ResponseOutputText.Logpro
 // https://github.com/openai/openai-node/blob/7665932e2b7965a5e0a3123fe3de4dbdb4131933/src/resources/responses/responses.ts#L8756-L8791
 export interface OpenAIResponsesStreamLogprob {
   token: string;
-  logprob: number;
-  top_logprobs?: { token?: string; logprob?: number }[];
+  logprob: MaybeRaw<number>;
+  top_logprobs?: { token?: string; logprob?: MaybeRaw<number> }[];
 }
 
 // Preserve source byte metadata during translation: ChatCompletions allows null
@@ -754,8 +754,8 @@ export interface OpenAIResponsesStreamLogprob {
 // lossless cross-protocol extension, not the standard Responses SSE contract.
 // https://github.com/openai/openai-node/blob/7665932e2b7965a5e0a3123fe3de4dbdb4131933/src/resources/chat/completions/completions.ts#L2187-L2248
 export interface OpenAIResponsesStreamLogprobEx extends Omit<OpenAIResponsesStreamLogprob, 'top_logprobs'> {
-  bytes?: readonly number[] | null;
-  top_logprobs?: readonly (NonNullable<OpenAIResponsesStreamLogprob['top_logprobs']>[number] & { bytes?: readonly number[] | null })[];
+  bytes?: readonly MaybeRaw<number>[] | null;
+  top_logprobs?: readonly (NonNullable<OpenAIResponsesStreamLogprob['top_logprobs']>[number] & { bytes?: readonly MaybeRaw<number>[] | null })[];
 }
 
 // Terminal snapshots retain the source metadata available on the stream; the
@@ -768,72 +768,72 @@ export type OpenAIResponsesOutputLogprobEx = Omit<OpenAIResponsesLogprob, 'bytes
 
 // Spec marks sequence_number required, but some Copilot upstreams omit it
 // on the wire; the stream parser backfills a monotonic counter when missing.
-export type OpenAIResponsesStreamEventEx = OpenAIResponsesStreamEventVariant & { sequence_number?: number };
+export type OpenAIResponsesStreamEventEx = OpenAIResponsesStreamEventVariant & { sequence_number?: MaybeRaw<number> };
 
 type OpenAIResponsesStreamEventVariant =
   | { type: 'response.audio.delta' | 'response.audio.transcript.delta'; delta: string }
   | { type: 'response.audio.done' | 'response.audio.transcript.done' }
-  | { type: 'response.code_interpreter_call_code.delta' | 'response.mcp_call_arguments.delta'; delta: string; item_id: string; output_index: number }
-  | { type: 'response.code_interpreter_call_code.done'; code: string; item_id: string; output_index: number }
-  | { type: 'response.mcp_call_arguments.done'; arguments: string; item_id: string; output_index: number }
-  | { type: 'response.code_interpreter_call.in_progress' | 'response.code_interpreter_call.interpreting' | 'response.code_interpreter_call.completed' | 'response.file_search_call.in_progress' | 'response.file_search_call.searching' | 'response.file_search_call.completed' | 'response.mcp_call.in_progress' | 'response.mcp_call.completed' | 'response.mcp_call.failed' | 'response.mcp_list_tools.in_progress' | 'response.mcp_list_tools.completed' | 'response.mcp_list_tools.failed'; item_id: string; output_index: number }
-  | { type: 'response.shell_call_output_content.delta'; command_index: number; delta: { stdout?: string; stderr?: string }; item_id: string; output_index: number }
-  | { type: 'response.shell_call_output_content.done'; command_index: number; output: { stdout: string; stderr: string; outcome: { type: 'exit'; exit_code: number } | { type: 'timeout' } }[]; item_id: string; output_index: number }
+  | { type: 'response.code_interpreter_call_code.delta' | 'response.mcp_call_arguments.delta'; delta: string; item_id: string; output_index: MaybeRaw<number> }
+  | { type: 'response.code_interpreter_call_code.done'; code: string; item_id: string; output_index: MaybeRaw<number> }
+  | { type: 'response.mcp_call_arguments.done'; arguments: string; item_id: string; output_index: MaybeRaw<number> }
+  | { type: 'response.code_interpreter_call.in_progress' | 'response.code_interpreter_call.interpreting' | 'response.code_interpreter_call.completed' | 'response.file_search_call.in_progress' | 'response.file_search_call.searching' | 'response.file_search_call.completed' | 'response.mcp_call.in_progress' | 'response.mcp_call.completed' | 'response.mcp_call.failed' | 'response.mcp_list_tools.in_progress' | 'response.mcp_list_tools.completed' | 'response.mcp_list_tools.failed'; item_id: string; output_index: MaybeRaw<number> }
+  | { type: 'response.shell_call_output_content.delta'; command_index: MaybeRaw<number>; delta: { stdout?: string; stderr?: string }; item_id: string; output_index: MaybeRaw<number> }
+  | { type: 'response.shell_call_output_content.done'; command_index: MaybeRaw<number>; output: { stdout: string; stderr: string; outcome: { type: 'exit'; exit_code: MaybeRaw<number> } | { type: 'timeout' } }[]; item_id: string; output_index: MaybeRaw<number> }
   // https://github.com/openai/openai-node/blob/39a15b412fc129df15339ebd6e3e6547854aa81f/src/resources/responses/responses.ts#L6456-L6471
   | { type: 'response.queued'; response: OpenAIResponsesResultEx }
   | { type: 'response.created'; response: OpenAIResponsesResultEx }
   | { type: 'response.in_progress'; response: OpenAIResponsesResultEx }
   | {
     type: 'response.output_item.added';
-    output_index: number;
+    output_index: MaybeRaw<number>;
     item: OpenAIResponsesOutputItemEx;
   }
   | {
     type: 'response.output_item.done';
-    output_index: number;
+    output_index: MaybeRaw<number>;
     item: OpenAIResponsesOutputItemEx;
   }
   | {
     type: 'response.content_part.added';
     item_id: string;
-    output_index: number;
-    content_index: number;
+    output_index: MaybeRaw<number>;
+    content_index: MaybeRaw<number>;
     part: OpenAIResponsesOutputContentBlock | OpenAIResponsesReasoningText;
   }
   | {
     type: 'response.content_part.done';
     item_id: string;
-    output_index: number;
-    content_index: number;
+    output_index: MaybeRaw<number>;
+    content_index: MaybeRaw<number>;
     part: OpenAIResponsesOutputContentBlock | OpenAIResponsesReasoningText;
   }
   | {
     type: 'response.reasoning_summary_part.added';
     item_id: string;
-    output_index: number;
-    summary_index: number;
+    output_index: MaybeRaw<number>;
+    summary_index: MaybeRaw<number>;
     part: { type: 'summary_text'; text: string };
   }
   | {
     type: 'response.reasoning_summary_part.done';
     status?: string;
     item_id: string;
-    output_index: number;
-    summary_index: number;
+    output_index: MaybeRaw<number>;
+    summary_index: MaybeRaw<number>;
     part: { type: 'summary_text'; text: string };
   }
   | {
     type: 'response.reasoning_summary_text.delta';
     item_id: string;
-    output_index: number;
-    summary_index: number;
+    output_index: MaybeRaw<number>;
+    summary_index: MaybeRaw<number>;
     delta: string;
   }
   | {
     type: 'response.reasoning_summary_text.done';
     item_id: string;
-    output_index: number;
-    summary_index: number;
+    output_index: MaybeRaw<number>;
+    summary_index: MaybeRaw<number>;
     text: string;
   }
   // Open Responses spells incremental reasoning differently from OpenAI.
@@ -841,16 +841,16 @@ type OpenAIResponsesStreamEventVariant =
   | {
     type: 'response.reasoning.delta';
     item_id: string;
-    output_index: number;
-    content_index: number;
+    output_index: MaybeRaw<number>;
+    content_index: MaybeRaw<number>;
     delta: string;
     obfuscation?: string;
   }
   | {
     type: 'response.reasoning.done';
     item_id: string;
-    output_index: number;
-    content_index: number;
+    output_index: MaybeRaw<number>;
+    content_index: MaybeRaw<number>;
     text: string;
   }
   // https://github.com/openai/openai-python/blob/d4dceb221b9a92c55c232d5b330ae89beb539415/src/openai/types/responses/response_reasoning_text_delta_event.py#L9-L31
@@ -858,15 +858,15 @@ type OpenAIResponsesStreamEventVariant =
   | {
     type: 'response.reasoning_text.delta';
     item_id: string;
-    output_index: number;
-    content_index: number;
+    output_index: MaybeRaw<number>;
+    content_index: MaybeRaw<number>;
     delta: string;
   }
   | {
     type: 'response.reasoning_text.done';
     item_id: string;
-    output_index: number;
-    content_index: number;
+    output_index: MaybeRaw<number>;
+    content_index: MaybeRaw<number>;
     text: string;
   }
   // Both text events carry the token log probabilities of their span.
@@ -875,44 +875,44 @@ type OpenAIResponsesStreamEventVariant =
   | {
     type: 'response.output_text.delta';
     item_id: string;
-    output_index: number;
-    content_index: number;
+    output_index: MaybeRaw<number>;
+    content_index: MaybeRaw<number>;
     delta: string;
     logprobs?: OpenAIResponsesStreamLogprobEx[];
   }
   | {
     type: 'response.output_text.done';
     item_id: string;
-    output_index: number;
-    content_index: number;
+    output_index: MaybeRaw<number>;
+    content_index: MaybeRaw<number>;
     text: string;
     logprobs?: OpenAIResponsesStreamLogprobEx[];
   }
   | {
     type: 'response.refusal.delta';
     item_id: string;
-    output_index: number;
-    content_index: number;
+    output_index: MaybeRaw<number>;
+    content_index: MaybeRaw<number>;
     delta: string;
   }
   | {
     type: 'response.refusal.done';
     item_id: string;
-    output_index: number;
-    content_index: number;
+    output_index: MaybeRaw<number>;
+    content_index: MaybeRaw<number>;
     refusal: string;
   }
   | {
     type: 'response.output_text.annotation.added';
-    output_index: number;
-    content_index: number;
-    annotation_index: number;
+    output_index: MaybeRaw<number>;
+    content_index: MaybeRaw<number>;
+    annotation_index: MaybeRaw<number>;
     item_id: string;
     annotation: OpenAIResponsesAnnotation | null;
   }
   | {
     type: 'response.web_search_call.in_progress';
-    output_index: number;
+    output_index: MaybeRaw<number>;
     item_id: string;
   }
   // Intermediate progress event for hosted `web_search`. Native upstreams
@@ -920,29 +920,29 @@ type OpenAIResponsesStreamEventVariant =
   // lifecycles do the same.
   | {
     type: 'response.web_search_call.searching';
-    output_index: number;
+    output_index: MaybeRaw<number>;
     item_id: string;
   }
   | {
     type: 'response.web_search_call.completed';
-    output_index: number;
+    output_index: MaybeRaw<number>;
     item_id: string;
   }
   | {
     type: 'response.image_generation_call.in_progress';
-    output_index: number;
+    output_index: MaybeRaw<number>;
     item_id: string;
   }
   | {
     type: 'response.image_generation_call.generating';
-    output_index: number;
+    output_index: MaybeRaw<number>;
     item_id: string;
   }
   | {
     type: 'response.image_generation_call.partial_image';
-    output_index: number;
+    output_index: MaybeRaw<number>;
     item_id: string;
-    partial_image_index: number;
+    partial_image_index: MaybeRaw<number>;
     partial_image_b64: string;
     background?: 'transparent' | 'opaque';
     output_format?: 'png' | 'jpeg';
@@ -951,13 +951,13 @@ type OpenAIResponsesStreamEventVariant =
   }
   | {
     type: 'response.image_generation_call.completed';
-    output_index: number;
+    output_index: MaybeRaw<number>;
     item_id: string;
   }
   | {
     type: 'response.function_call_arguments.delta';
     item_id: string;
-    output_index: number;
+    output_index: MaybeRaw<number>;
     delta: string;
   }
   // The done event names the function that was called.
@@ -965,54 +965,54 @@ type OpenAIResponsesStreamEventVariant =
   | {
     type: 'response.function_call_arguments.done';
     item_id: string;
-    output_index: number;
+    output_index: MaybeRaw<number>;
     arguments: string;
     name?: string;
   }
   | {
     type: 'response.custom_tool_call_input.delta';
     item_id: string;
-    output_index: number;
+    output_index: MaybeRaw<number>;
     delta: string;
   }
   | {
     type: 'response.custom_tool_call_input.done';
     item_id: string;
-    output_index: number;
+    output_index: MaybeRaw<number>;
     input: string;
   }
   // https://github.com/vercel/ai/blob/6b6a8bbe9247e0ed70c8a7f6e850a1ab16096528/packages/openai/src/responses/__fixtures__/openai-shell-tool.1.chunks.txt#L4-L10
   | {
     type: 'response.shell_call_command.added';
-    output_index: number;
-    command_index: number;
+    output_index: MaybeRaw<number>;
+    command_index: MaybeRaw<number>;
     command: string;
   }
   | {
     type: 'response.shell_call_command.delta';
-    output_index: number;
-    command_index: number;
+    output_index: MaybeRaw<number>;
+    command_index: MaybeRaw<number>;
     delta: string;
     obfuscation?: string;
   }
   | {
     type: 'response.shell_call_command.done';
-    output_index: number;
-    command_index: number;
+    output_index: MaybeRaw<number>;
+    command_index: MaybeRaw<number>;
     command: string;
   }
   // https://github.com/vercel/ai/blob/6b6a8bbe9247e0ed70c8a7f6e850a1ab16096528/packages/openai/src/responses/__fixtures__/openai-apply-patch-tool.1.chunks.txt#L4-L36
   | {
     type: 'response.apply_patch_call_operation_diff.delta';
     item_id: string;
-    output_index: number;
+    output_index: MaybeRaw<number>;
     delta: string;
     obfuscation?: string;
   }
   | {
     type: 'response.apply_patch_call_operation_diff.done';
     item_id: string;
-    output_index: number;
+    output_index: MaybeRaw<number>;
     diff: string;
   }
   // Native compaction progress carries no summary; the final encrypted item
@@ -1021,7 +1021,7 @@ type OpenAIResponsesStreamEventVariant =
   | {
     type: 'response.compaction.compacting';
     item_id: string;
-    output_index: number;
+    output_index: MaybeRaw<number>;
   }
   // Codex Responses WebSocket interrupt discards an output item that reached
   // `response.output_item.added` without reaching `.done`.
@@ -1030,7 +1030,7 @@ type OpenAIResponsesStreamEventVariant =
     type: 'response.output_item.interrupted';
     response_id: string;
     item_id: string;
-    output_index: number;
+    output_index: MaybeRaw<number>;
   }
   | { type: 'response.completed'; response: OpenAIResponsesResultEx }
   | { type: 'response.incomplete'; response: OpenAIResponsesResultEx }

@@ -18,7 +18,7 @@ import { openaiResponsesErrorEventOf } from './error.ts';
 import { createRandomOpenAIResponsesResponseId } from './response-id.ts';
 import { collectOpenAIResponsesTextPlacements, computeOpenAIResponsesTurnDigest, createOpenAIResponsesSidecarItem } from './round-trip.ts';
 import { usageFromIR } from './usage.ts';
-import { isJsonObject } from '@floway-dev/json-shared';
+import { isJsonNumber, isJsonObject } from '@floway-dev/json-shared';
 import { eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
 import {
   createRandomOpenAIResponsesItemId,
@@ -99,7 +99,7 @@ const textPartLogprobMetadata = (value: unknown): TextPartLogprobMetadata | unde
 };
 
 const isIRTokenLogprob = (value: unknown): value is IROutputTokenLogprob =>
-  isJsonObject(value) && typeof value.token === 'string' && typeof value.logprob === 'number';
+  isJsonObject(value) && typeof value.token === 'string' && isJsonNumber(value.logprob);
 
 const reasoningPartAdded = (field: ReasoningField, itemId: string, outputIndex: number, index: number): OpenAIResponsesStreamEventEx =>
   field === 'summary'

@@ -10,7 +10,7 @@ import type {
   LoweringStreamRestorer,
   LowerRequestResult,
 } from '../types.ts';
-import type { TextValue } from '@floway-dev/json-shared';
+import { readSafeJsonInteger, type MaybeRaw, type TextValue } from '@floway-dev/json-shared';
 import {
   createRandomOpenAIResponsesItemId,
   type CanonicalOpenAIResponsesInputItem,
@@ -535,27 +535,34 @@ const createOpenAIResponsesCustomToolStreamRestorer = (
     } as OpenAIResponsesResultEx;
   };
 
+  const requireOutputIndex = (value: MaybeRaw<number>): number => {
+    const index = readSafeJsonInteger(value);
+    if (index === undefined || index < 0) throw new RangeError(`Invalid OpenAI Responses output_index: ${String(value)}`);
+    return index;
+  };
+
   const push = (event: OpenAIResponsesStreamEventEx): OpenAIResponsesStreamEventEx[] => {
-    if (typeof event.sequence_number === 'number') hasSequenceNumbers = true;
+    if (event.sequence_number !== undefined) hasSequenceNumbers = true;
 
     if (event.type === 'response.output_item.added') {
+      const outputIndex = requireOutputIndex(event.output_index);
       if (event.item.type === 'function_call') {
         const match = resolveLoweredCall(event.item, plan);
         if (match !== undefined) {
-          const state = track(event.output_index, event.item.id, match, event.item.arguments ?? '');
+          const state = track(outputIndex, event.item.id, match, event.item.arguments ?? '');
           return [stampSequence({
             ...event,
             item: toClientCustomToolCall(event.item, state.clientItemId, match, ''),
           })];
         }
       } else if (event.item.type === 'additional_tools' || event.item.type === 'tool_search_output') {
-        return [stampSequence({ ...event, item: restoreOutputItem(event.item, event.output_index) })];
+        return [stampSequence({ ...event, item: restoreOutputItem(event.item, outputIndex) })];
       }
       return [stampSequence(event)];
     }
 
     if (event.type === 'response.function_call_arguments.delta') {
-      const tracked = lookupTracked(event.output_index, event.item_id);
+      const tracked = lookupTracked(requireOutputIndex(event.output_index), event.item_id);
       if (tracked !== undefined) {
         tracked.bufferedArguments += event.delta;
         return [];
@@ -564,10 +571,11 @@ const createOpenAIResponsesCustomToolStreamRestorer = (
     }
 
     if (event.type === 'response.function_call_arguments.done') {
-      let tracked = lookupTracked(event.output_index, event.item_id);
+      const outputIndex = requireOutputIndex(event.output_index);
+      let tracked = lookupTracked(outputIndex, event.item_id);
       if (tracked === undefined && typeof event.name === 'string') {
         const match = resolveLoweredCall({ name: event.name }, plan);
-        if (match !== undefined) tracked = track(event.output_index, event.item_id, match);
+        if (match !== undefined) tracked = track(outputIndex, event.item_id, match);
       }
       if (tracked !== undefined) {
         const wrapped = event.arguments !== '' ? event.arguments : tracked.bufferedArguments;
@@ -595,8 +603,9 @@ const createOpenAIResponsesCustomToolStreamRestorer = (
     }
 
     if (event.type === 'response.output_item.done') {
+      const outputIndex = requireOutputIndex(event.output_index);
       if (event.item.type === 'function_call') {
-        const tracked = lookupTracked(event.output_index, event.item.id);
+        const tracked = lookupTracked(outputIndex, event.item.id);
         if (tracked !== undefined) {
           const wrapped = event.item.arguments !== '' ? event.item.arguments : tracked.bufferedArguments;
           const unwrapped = tracked.emittedInputDone ? tracked.unwrappedInput! : unwrapCustomToolInput(wrapped);
@@ -627,7 +636,7 @@ const createOpenAIResponsesCustomToolStreamRestorer = (
         }
         const match = resolveLoweredCall(event.item, plan);
         if (match !== undefined) {
-          const state = track(event.output_index, event.item.id, match);
+          const state = track(outputIndex, event.item.id, match);
           const unwrapped = unwrapCustomToolInput(event.item.arguments);
           state.unwrappedInput = unwrapped;
           return [stampSequence({
@@ -636,13 +645,13 @@ const createOpenAIResponsesCustomToolStreamRestorer = (
           })];
         }
       } else if (event.item.type === 'additional_tools' || event.item.type === 'tool_search_output') {
-        return [stampSequence({ ...event, item: restoreOutputItem(event.item, event.output_index) })];
+        return [stampSequence({ ...event, item: restoreOutputItem(event.item, outputIndex) })];
       }
       return [stampSequence(event)];
     }
 
     if (event.type === 'response.output_item.interrupted') {
-      const tracked = lookupTracked(event.output_index, event.item_id);
+      const tracked = lookupTracked(requireOutputIndex(event.output_index), event.item_id);
       if (tracked !== undefined) {
         return [stampSequence({ ...event, item_id: tracked.clientItemId })];
       }

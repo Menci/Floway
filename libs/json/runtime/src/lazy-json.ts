@@ -138,7 +138,7 @@ const compileLazyJsonPlan = (rootValue: unknown): LazyJsonPlan => {
       return;
     }
     if (isRawNumber(value)) {
-      appendLiteral((value as { readonly rawJSON: string }).rawJSON);
+      appendLiteral(value.rawJSON);
       return;
     }
     switch (typeof value) {

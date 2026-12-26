@@ -14,6 +14,7 @@ import { generateContentServiceTierToIR } from '../service-tier.ts';
 import type { GeminiGenerateContentInputAssistantTurnState } from './assistant-turn.ts';
 import { geminiGenerateContentErrorFromEvent } from './error.ts';
 import { usageToIR } from './usage.ts';
+import { isJsonNumber, readSafeJsonInteger } from '@floway-dev/json-shared';
 import type { ProtocolFrame } from '@floway-dev/protocols/common';
 import {
   GEMINI_GENERATE_CONTENT_MISSING_TERMINAL_MESSAGE,
@@ -106,7 +107,8 @@ const resolveGroundingTarget = (
   choice: GenerateContentChoiceState,
   segmentSpec: NonNullable<NonNullable<GeminiGenerateContentGroundingMetadata['groundingSupports']>[number]['segment']> | undefined,
 ): { readonly run: TextRun; readonly baseByte: number } | undefined => {
-  const partIndex = segmentSpec?.partIndex ?? 0;
+  const partIndex = segmentSpec?.partIndex === undefined ? 0 : readSafeJsonInteger(segmentSpec.partIndex);
+  if (partIndex === undefined || partIndex < 0) return undefined;
   if (partIndex !== 0) {
     const byLogical = choice.textRuns.find(run => run.logicalIndex === partIndex);
     return byLogical === undefined ? undefined : { run: byLogical, baseByte: 0 };
@@ -114,9 +116,9 @@ const resolveGroundingTarget = (
   if (choice.textRuns.length === 0) return undefined;
   if (choice.textRuns.length === 1) return { run: choice.textRuns[0], baseByte: 0 };
 
-  const endByte = segmentSpec?.endIndex;
-  const startByte = segmentSpec?.startIndex ?? 0;
-  if (endByte === undefined || endByte <= startByte) {
+  const endByte = segmentSpec?.endIndex === undefined ? undefined : readSafeJsonInteger(segmentSpec.endIndex);
+  const startByte = segmentSpec?.startIndex === undefined ? 0 : readSafeJsonInteger(segmentSpec.startIndex);
+  if (endByte === undefined || startByte === undefined || endByte <= startByte) {
     return { run: choice.textRuns.at(-1)!, baseByte: 0 };
   }
   let offset = 0;
@@ -174,8 +176,9 @@ const groundingChunkToCitation = (
   const source = typeof retrieved.uri === 'string' && retrieved.uri !== '' ? retrieved.uri : undefined;
   const sourceText = typeof retrieved.text === 'string' && retrieved.text !== '' ? retrieved.text : undefined;
   if (source === undefined && sourceText === undefined) return undefined;
-  const pageNumber = retrieved.pageNumber !== undefined && retrieved.pageNumber > 0
-    ? retrieved.pageNumber
+  const rawPageNumber = retrieved.pageNumber === undefined ? undefined : readSafeJsonInteger(retrieved.pageNumber);
+  const pageNumber = rawPageNumber !== undefined && rawPageNumber > 0
+    ? rawPageNumber
     : undefined;
   return {
     type: 'source_citation',
@@ -199,14 +202,21 @@ const applyGroundingMetadata = (choice: GenerateContentChoiceState, metadata: Ge
     const { run, baseByte } = target;
     let range: TextRange | undefined;
     let rangeComputed = false;
-    for (const chunkIndex of support.groundingChunkIndices ?? []) {
-      const chunk = chunks[chunkIndex];
+    for (const rawChunkIndex of support.groundingChunkIndices ?? []) {
+      const chunkIndex = readSafeJsonInteger(rawChunkIndex);
+      const chunk = chunkIndex === undefined ? undefined : chunks[chunkIndex];
       if (chunk === undefined) continue;
       const baseCitation = groundingChunkToCitation(chunk);
       if (baseCitation === undefined) continue;
       if (run.part.isOpen || run.citationKeys.size > 0) {
         if (!rangeComputed) {
-          range = utf8ByteRangeToUTF16(choice.irIndex, run, baseByte, support.segment?.startIndex, support.segment?.endIndex);
+          range = utf8ByteRangeToUTF16(
+            choice.irIndex,
+            run,
+            baseByte,
+            support.segment?.startIndex === undefined ? undefined : readSafeJsonInteger(support.segment.startIndex),
+            support.segment?.endIndex === undefined ? undefined : readSafeJsonInteger(support.segment.endIndex),
+          );
           rangeComputed = true;
         }
         const citation = range === undefined ? baseCitation : { ...baseCitation, output_text_range: range };
@@ -321,9 +331,9 @@ export const readGeminiGenerateContentEvents = async function* (
     const handle = ir.choice(choice.irIndex);
     for (let i = 0; i < chosen.length; i++) {
       const entry = chosen[i];
-      if (typeof entry.token !== 'string' || typeof entry.logProbability !== 'number') continue;
+      if (typeof entry.token !== 'string' || !isJsonNumber(entry.logProbability)) continue;
       const alternatives = top[i]?.candidates?.flatMap(alt =>
-        typeof alt.token === 'string' && typeof alt.logProbability === 'number'
+        typeof alt.token === 'string' && isJsonNumber(alt.logProbability)
           ? [{ token: alt.token, logprob: alt.logProbability }]
           : []);
       if (choice.logprobTokenCount === 0) {
@@ -545,7 +555,8 @@ export const readGeminiGenerateContentEvents = async function* (
     }
 
     for (const candidate of event.candidates ?? []) {
-      const wireIndex = candidate.index ?? 0;
+      const wireIndex = candidate.index === undefined ? 0 : readSafeJsonInteger(candidate.index);
+      if (wireIndex === undefined || wireIndex < 0) throw new RangeError(`Invalid Gemini candidate index: ${String(candidate.index)}`);
       const existing = choices.get(wireIndex);
 
       const finishReason = candidate.finishReason;

@@ -12,7 +12,7 @@ import { toOpenAIChatCompletionsInputAssistantTurn, type OpenAIChatCompletionsOu
 import { openaiChatCompletionsErrorFromIR } from './error.ts';
 import { collectOpenAIChatCompletionsTextPlacements, computeOpenAIChatCompletionsTurnDigest, createOpenAIChatCompletionsSidecarDetails } from './round-trip.ts';
 import { usageFromIR } from './usage.ts';
-import { isJsonObject } from '@floway-dev/json-shared';
+import { isJsonNumber, isJsonObject } from '@floway-dev/json-shared';
 import { doneFrame, eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
 import {
   type OpenAIChatCompletionsAnnotation,
@@ -66,10 +66,10 @@ const logprobMetadata = (value: unknown): LogprobMetadata | undefined => {
 };
 
 const isIRTokenLogprob = (value: unknown): value is IROutputTokenLogprob =>
-  isJsonObject(value) && typeof value.token === 'string' && typeof value.logprob === 'number';
+  isJsonObject(value) && typeof value.token === 'string' && isJsonNumber(value.logprob);
 
 // Emitted deltas carry the assistant extension fields (reasoning, annotations) beside the standard ones.
-type ChatChoiceChunk = Omit<OpenAIChatCompletionsStreamEvent['choices'][number], 'delta'> & { delta: OpenAIChatCompletionsAssistantDeltaEx };
+type ChatChoiceChunk = Omit<OpenAIChatCompletionsStreamEvent['choices'][number], 'delta' | 'index'> & { index: number; delta: OpenAIChatCompletionsAssistantDeltaEx };
 type ChatChunkFields = Partial<Pick<OpenAIChatCompletionsStreamEvent, 'service_tier' | 'usage'>>;
 type ChatTextField = 'content' | 'refusal' | 'reasoning_text';
 
