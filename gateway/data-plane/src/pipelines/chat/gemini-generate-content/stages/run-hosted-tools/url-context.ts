@@ -114,16 +114,6 @@ const isHttpUrl = (value: string): boolean => {
   }
 };
 
-const canonicalUrlWithoutFragment = (raw: string): string => {
-  try {
-    const parsed = new URL(raw);
-    parsed.hash = '';
-    return parsed.toString();
-  } catch {
-    return raw;
-  }
-};
-
 const extractUrls = (
   args: Record<string, unknown> | undefined,
 ): { readonly ok: true; readonly urls: string[] } | { readonly ok: false; readonly message: string } => {
@@ -271,57 +261,53 @@ export const urlContextHostedTool: HostedToolRegistration = ({ payload, model, t
             async () => {
               const configured = await producer.services.localWebSearch.resolveBackend();
               if (configured.type === 'enabled') {
-                const fetched = await producer.services.localWebSearch.fetchPage({
-                  backend: configured.impl,
-                  backendName: configured.backend,
-                  keyId: producer.services.auth.apiKey.id,
-                  request: { urls: urlsToFetch, maxBytes: MAX_URL_CONTEXT_PAGE_BYTES, signal },
+                const session = producer.services.localWebSearch.createSession({
+                  apiKeyId: producer.services.auth.apiKey.id,
+                  pageMatching: 'by-url',
                 });
-
-                if (fetched.type === 'error') {
-                  return buildBatchErrorResult(fetched.message ?? `URL retrieval failed (${fetched.errorCode}).`);
+                const { outcomes } = await session.execute({
+                  operations: urlsToFetch.map((url, id) => ({ kind: 'open', id, url } as const)),
+                  limits: { maxPageBytes: MAX_URL_CONTEXT_PAGE_BYTES },
+                }, signal);
+                const first = outcomes[0]!;
+                if (first.status === 'failed' && first.scope === 'batch') {
+                  return buildBatchErrorResult(first.error.message ?? `URL retrieval failed (${first.error.code}).`);
                 }
-
-                // Fetch backends may return a canonicalized or post-redirect `page.url` that differs from the requested URL.
-                const exactPageByUrl = new Map(fetched.pages.map(page => [page.url, page]));
-                const canonicalPageByUrl = new Map(fetched.pages.map(page => [canonicalUrlWithoutFragment(page.url), page]));
-                const failureByUrl = new Map(fetched.failures.map(f => [f.url, f]));
 
                 const results: PerQueryResultEntry[] = [];
                 const urlMetadata: UrlContextMetadataEntry[] = [];
                 const groundingChunks: GeminiGenerateContentGroundingChunk[] = [];
 
-                for (const [idx, url] of urlsToFetch.entries()) {
-                  let page = exactPageByUrl.get(url) ?? canonicalPageByUrl.get(canonicalUrlWithoutFragment(url));
-                  if (page === undefined && urlsToFetch.length === 1 && fetched.pages.length === 1) {
-                    page = fetched.pages[0];
-                  }
-                  const entryIndex = `${turnIndex}.${idx + 1}`;
-                  if (page !== undefined) {
+                for (const outcome of outcomes) {
+                  const url = urlsToFetch[outcome.operationId]!;
+                  const entryIndex = `${turnIndex}.${outcome.operationId + 1}`;
+                  if (outcome.status === 'ok') {
+                    const { page } = outcome.value;
                     const snippet = page.truncated
                       ? `${page.content}\n\n[Content truncated at ${MAX_URL_CONTEXT_PAGE_BYTES} bytes.]`
                       : page.content;
                     results.push({
                       index: entryIndex,
                       snippet,
-                      sourceTitle: page.title !== undefined && page.title !== '' ? page.title : page.url,
-                      url: page.url,
+                      sourceTitle: page.title !== undefined && page.title !== '' ? page.title : page.returnedUrl,
+                      url: page.returnedUrl,
                     });
                     urlMetadata.push({
                       retrievedUrl: url,
                       urlRetrievalStatus: URL_RETRIEVAL_STATUS_SUCCESS,
                     });
-                    const domain = extractUrlHostname(page.url);
+                    const domain = extractUrlHostname(page.returnedUrl);
                     groundingChunks.push({
                       web: {
-                        uri: page.url,
+                        uri: page.returnedUrl,
                         ...(page.title ? { title: page.title } : {}),
                         ...(domain !== undefined ? { domain } : {}),
                       },
                     });
                   } else {
-                    const failure = failureByUrl.get(url);
-                    const reason = failure?.message ?? failure?.errorCode ?? 'unavailable';
+                    const reason = outcome.status === 'failed' && outcome.error.code !== 'missing-page'
+                      ? outcome.error.message ?? outcome.error.code
+                      : 'unavailable';
                     // Follows Vertex AI's `google:browse` refusal prefix while surfacing the backend failure reason.
                     results.push({
                       index: entryIndex,

@@ -15,12 +15,13 @@ import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import type { AuthVars } from '@floway-dev/gateway-runtime';
 import { initBackgroundSchedulerResolver, initGatewayRuntimeBindingsResolver } from '@floway-dev/gateway-runtime';
 import { trackBackground } from '@floway-dev/gateway-runtime/testing';
-import type {
-  WebSearchBackend,
-  WebSearchBackendRequest,
-  WebSearchConfig,
-} from '@floway-dev/gateway-web-search';
-import { createSearchSession, type resolveConfiguredWebSearchBackend } from '@floway-dev/gateway-web-search/testing';
+import type { WebSearchConfig } from '@floway-dev/gateway-web-search';
+import {
+  createSearchSession,
+  type resolveConfiguredWebSearchBackend,
+  type WebSearchBackend,
+  type WebSearchBackendRequest,
+} from '@floway-dev/gateway-web-search/testing';
 import {
   createHostScope,
   type HttpHeaders,
@@ -39,8 +40,8 @@ vi.mock('@floway-dev/gateway-web-search', async importOriginal => {
     ...actual,
     createLocalWebSearchService: (options: Parameters<typeof actual.createLocalWebSearchService>[0]) => {
       const service = actual.createLocalWebSearchService(options);
-      let backendPromise: ReturnType<typeof service.resolveBackend> | null = null;
-      const resolveBackend = (): ReturnType<typeof service.resolveBackend> => {
+      let backendPromise: Promise<ReturnType<typeof resolveConfiguredWebSearchBackend>> | null = null;
+      const resolveBackend = (): Promise<ReturnType<typeof resolveConfiguredWebSearchBackend>> => {
         if (backendPromise !== null) return backendPromise;
         backendPromise = service.loadConfig().then(mockResolveConfigured, error => {
           backendPromise = null;

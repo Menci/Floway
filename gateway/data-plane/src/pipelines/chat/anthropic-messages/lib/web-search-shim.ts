@@ -1,13 +1,6 @@
 import { protocolError } from '../../../common/index.ts';
 import { decodeBase64UrlJson, encodeBase64UrlJson } from '../../common/lib/base64url-json.ts';
-import { searchHitDate } from '@floway-dev/gateway-web-search';
-import type {
-  LocalWebSearchService,
-  WebSearchBackend,
-  WebSearchBackendName,
-  WebSearchBackendRequest,
-  WebSearchBackendResult,
-} from '@floway-dev/gateway-web-search';
+import { searchHitDate, type SearchFilters, type SearchHit, type SearchSession } from '@floway-dev/gateway-web-search';
 import { isJsonObject, isTextValue, type TextValue } from '@floway-dev/json-shared';
 import {
   createStream,
@@ -83,13 +76,6 @@ interface ReplayAwareAnthropicMessagesWebSearchShimState {
   requestSearchResultOwnership: SearchResultOwnership[];
 }
 
-export interface ActiveAnthropicMessagesWebSearchBackend {
-  readonly backendName: WebSearchBackendName;
-  readonly impl: WebSearchBackend;
-  readonly apiKeyId: string;
-  readonly search: LocalWebSearchService['search'];
-}
-
 type AnthropicMessagesWebSearchShimState =
   | {
     readonly mode: 'inactive';
@@ -101,9 +87,7 @@ type AnthropicMessagesWebSearchShimState =
     readonly mode: 'active';
     readonly toolVersion: AnthropicMessagesNativeWebSearchTool['type'];
     readonly maxUses: number | undefined;
-    readonly allowedDomains: string[] | undefined;
-    readonly blockedDomains: string[] | undefined;
-    readonly userLocation: WebSearchBackendRequest['userLocation'];
+    readonly filters: SearchFilters;
   } & ReplayAwareAnthropicMessagesWebSearchShimState);
 
 // Official Anthropic API exposes native web_search to the model with this
@@ -225,7 +209,7 @@ const buildNativeWebSearchServerToolUseBlock = (
 });
 
 const buildNativeWebSearchResultBlock = (
-  result: Extract<WebSearchBackendResult, { type: 'ok' }>['results'][number],
+  result: SearchHit,
 ): AnthropicMessagesWebSearchResultBlock => ({
   type: 'web_search_result',
   url: result.url,
@@ -470,7 +454,9 @@ const buildAnthropicMessagesWebSearchShimState = (
     };
   }
 
-  const userLocation: WebSearchBackendRequest['userLocation'] = nativeTool.user_location
+  const allowedDomains = normalizeNonEmptyDomainList(nativeTool.allowed_domains ?? undefined);
+  const blockedDomains = normalizeNonEmptyDomainList(nativeTool.blocked_domains ?? undefined);
+  const userLocation = nativeTool.user_location
     ? {
         ...(nativeTool.user_location.city != null ? { city: nativeTool.user_location.city } : {}),
         ...(nativeTool.user_location.region != null ? { region: nativeTool.user_location.region } : {}),
@@ -483,9 +469,11 @@ const buildAnthropicMessagesWebSearchShimState = (
     mode: 'active',
     toolVersion: nativeTool.type,
     maxUses: nativeTool.max_uses ?? undefined,
-    allowedDomains: normalizeNonEmptyDomainList(nativeTool.allowed_domains ?? undefined),
-    blockedDomains: normalizeNonEmptyDomainList(nativeTool.blocked_domains ?? undefined),
-    userLocation,
+    filters: {
+      ...(allowedDomains === undefined ? {} : { allowedDomains }),
+      ...(blockedDomains === undefined ? {} : { blockedDomains }),
+      ...(userLocation === undefined ? {} : { userLocation }),
+    },
     priorSearchUseCount: replay.priorSearchUseCount,
     requestSearchResultOwnership: replay.requestSearchResultOwnership,
   };
@@ -536,21 +524,6 @@ const rewriteResponseCitationToNative = (
       end_block_index: citation.end_block_index,
     }),
     ...(citation.cited_text ? { cited_text: citation.cited_text } : {}),
-  };
-};
-
-const buildNativeWebSearchResultBlockFromBackendResult = (
-  result: WebSearchBackendResult,
-  toolUseId: string,
-): Extract<AnthropicMessagesAssistantContentBlock, { type: 'web_search_tool_result' }> => {
-  if (result.type === 'error') {
-    return buildNativeWebSearchErrorResultBlock(toolUseId, result.errorCode);
-  }
-  return {
-    type: 'web_search_tool_result',
-    tool_use_id: toNativeServerToolUseId(toolUseId),
-    content: result.results.map(buildNativeWebSearchResultBlock),
-    caller: { type: 'direct' },
   };
 };
 
@@ -607,7 +580,8 @@ const runWebSearchStopHandler = async function* (
   block: Extract<ActiveBlock, { kind: 'web-search-tool-use' }>,
   shimState: ShimStreamingState,
   state: Extract<AnthropicMessagesWebSearchShimState, { mode: 'active' }>,
-  backend: ActiveAnthropicMessagesWebSearchBackend,
+  session: SearchSession,
+  signal: AbortSignal,
 ): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, OperationStreamError>> {
   const parsedInput = (() => {
     if (block.inputJson === '') return null;
@@ -643,24 +617,24 @@ const runWebSearchStopHandler = async function* (
     shimState.executedSearchCount += 1;
     shimState.currentSearchUseCount += 1;
 
-    try {
-      const request: WebSearchBackendRequest = {
-        query,
-        ...(state.allowedDomains !== undefined ? { allowedDomains: state.allowedDomains } : {}),
-        ...(state.blockedDomains !== undefined ? { blockedDomains: state.blockedDomains } : {}),
-        ...(state.userLocation !== undefined ? { userLocation: state.userLocation } : {}),
-      };
-      const backendResult = await backend.search({
-        backend: backend.impl,
-        backendName: backend.backendName,
-        keyId: backend.apiKeyId,
-        request,
-      });
-      return buildNativeWebSearchResultBlockFromBackendResult(backendResult, block.upstreamToolUseId);
-    } catch {
-      return buildNativeWebSearchErrorResultBlock(block.upstreamToolUseId, 'unavailable');
+    const result = await session.execute({
+      operations: [{ id: 0, kind: 'search', query }],
+      filters: state.filters,
+    }, signal);
+    const outcome = result.outcomes[0]!;
+    if (outcome.status === 'failed') {
+      const code = outcome.error.code;
+      return buildNativeWebSearchErrorResultBlock(block.upstreamToolUseId, code === 'missing-page' ? 'unavailable' : code);
     }
-  })();
+    return {
+      tool_use_id: toNativeServerToolUseId(block.upstreamToolUseId),
+      content: outcome.status === 'skipped' ? [] : outcome.value.hits.map(buildNativeWebSearchResultBlock),
+    };
+  })().catch((error: unknown) => {
+    if (signal.aborted) return undefined;
+    throw error;
+  });
+  if (resultBlock === undefined || signal.aborted) return;
 
   yield ok({
     type: 'content_block_start',
@@ -680,10 +654,10 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
   scope: StageScope<S>,
   source: Stream<AnthropicMessagesStreamEventEx, OperationStreamError>,
   state: Exclude<AnthropicMessagesWebSearchShimState, { mode: 'inactive' }>,
-  backend?: ActiveAnthropicMessagesWebSearchBackend,
+  session?: SearchSession,
 ): Stream<AnthropicMessagesStreamEventEx, OperationStreamError> => {
-  if (state.mode === 'active' && backend === undefined) {
-    throw new Error('Active messages web-search rewrite requires a search backend.');
+  if (state.mode === 'active' && session === undefined) {
+    throw new Error('Active messages web-search rewrite requires a search session.');
   }
 
   return createStream(scope, producer => (async function* (): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, OperationStreamError>> {
@@ -781,7 +755,8 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
           if (state.mode !== 'active') {
             throw new Error('web-search shim entered intercept path without active state.');
           }
-          yield* runWebSearchStopHandler(activeBlock, shimState, state, backend!);
+          yield* runWebSearchStopHandler(activeBlock, shimState, state, session!, producer.signal);
+          if (producer.signal.aborted) return;
           activeBlocks.delete(event.index);
           activeWebSearchIndex = undefined;
           const resume = deferredEvents;
@@ -833,6 +808,7 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
 
     try {
       for await (const item of reader) {
+        if (producer.signal.aborted) return;
         if (!item.ok) {
           deferredEvents = [];
           if (!terminated) yield item;

@@ -1,5 +1,5 @@
 import type { WebSearchBackendErrorCode } from './ir/error.ts';
-import type { SearchFilters, SearchLocation } from './ir/request.ts';
+import type { SearchFilters } from './ir/request.ts';
 import type { SearchHit, SearchImage } from './ir/result.ts';
 import type { WebSearchConfig, WebSearchBackendName } from '@floway-dev/gateway-contracts';
 
@@ -14,31 +14,13 @@ export const DEFAULT_WEB_SEARCH_RESULT_COUNT = 10;
 // regardless of upstream page size.
 export const DEFAULT_FETCH_PAGE_MAX_BYTES = 10_240;
 
-export interface WebSearchBackendRequest {
-  query: string;
-  allowedDomains?: string[] | undefined;
-  blockedDomains?: readonly string[] | undefined;
-  access?: SearchFilters['access'];
-  userLocation?: SearchLocation | undefined;
-  // BCP-47 language tag (e.g. 'en', 'en-US', 'zh-Hans') for localizing search
-  // results. Backends map to their native language format or omit when unsupported.
-  language?: string | undefined;
-  // Omission uses the backend's own default count.
-  maxResults?: number | undefined;
-  // Only results published or updated
-  // within this many days are relevant. Providers without a native date
-  // filter treat this as a ranking hint.
-  recencyDays?: number | undefined;
-  // Inclusive RFC 3339 / ISO 8601 date-time boundaries. Take precedence over
-  // `recencyDays` when provided; backends without native date-range support
-  // degrade by omitting them.
-  publishedAfter?: string | undefined;
-  publishedBefore?: string | undefined;
-  // Aborted when the downstream client disconnects. Providers MUST
-  // pass this through to the underlying HTTP fetch so a cancelled
-  // request stops generating upstream load instead of running to
-  // completion.
-  signal?: AbortSignal | undefined;
+export interface WebSearchBackendRequest extends SearchFilters {
+  readonly query: string;
+  // Omission uses the backend's default result count. Backends may approximate
+  // recency while retaining an explicit date range when available.
+  readonly maxResults?: number;
+  readonly recencyDays?: number;
+  readonly signal?: AbortSignal;
 }
 
 export type WebSearchBackendResult =

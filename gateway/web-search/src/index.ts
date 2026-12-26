@@ -24,11 +24,4 @@ export {
   type LocalWebSearchService,
 } from './service.ts';
 export { truncatePreservingCodePoints } from './text.ts';
-export type {
-  WebSearchBackend,
-  WebSearchBackendName,
-  WebSearchBackendRequest,
-  WebSearchBackendResult,
-  WebSearchConfig,
-  WebSearchImageBackendResult,
-} from './types.ts';
+export type { WebSearchBackendName, WebSearchConfig } from './types.ts';

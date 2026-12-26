@@ -2,8 +2,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { app as gatewayApp, buildMockUpstreamRecord, setupAppTest, warmModelsForTest } from '../../../test-utils/app.ts';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
-import type { WebSearchConfig, WebSearchBackend, WebSearchBackendRequest, WebSearchBackendResult } from '@floway-dev/gateway-web-search';
-import { createSearchSession, type resolveConfiguredWebSearchBackend, type WebSearchFetchPageRequest, type WebSearchFetchPageResult } from '@floway-dev/gateway-web-search/testing';
+import type { WebSearchConfig } from '@floway-dev/gateway-web-search';
+import {
+  createSearchSession,
+  type resolveConfiguredWebSearchBackend,
+  type WebSearchBackend,
+  type WebSearchBackendRequest,
+  type WebSearchBackendResult,
+  type WebSearchFetchPageRequest,
+  type WebSearchFetchPageResult,
+} from '@floway-dev/gateway-web-search/testing';
 import { withMockedFetch } from '@floway-dev/test-utils';
 
 // Real provider construction (`createTavilyWebSearchBackend` etc.) hits the
@@ -18,8 +26,8 @@ vi.mock('@floway-dev/gateway-web-search', async importOriginal => {
     ...actual,
     createLocalWebSearchService: (options: Parameters<typeof actual.createLocalWebSearchService>[0]) => {
       const service = actual.createLocalWebSearchService(options);
-      let backendPromise: ReturnType<typeof service.resolveBackend> | null = null;
-      const resolveBackend = (): ReturnType<typeof service.resolveBackend> => {
+      let backendPromise: Promise<ReturnType<typeof resolveConfiguredWebSearchBackend>> | null = null;
+      const resolveBackend = (): Promise<ReturnType<typeof resolveConfiguredWebSearchBackend>> => {
         if (backendPromise !== null) return backendPromise;
         backendPromise = service.loadConfig().then(mockResolveConfigured, error => {
           backendPromise = null;

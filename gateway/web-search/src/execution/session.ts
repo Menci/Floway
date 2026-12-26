@@ -45,8 +45,7 @@ const runQuery = async (
   const query: WebSearchBackendRequest = {
     ...filters,
     query: op.query,
-    allowedDomains,
-    blockedDomains: filters.blockedDomains,
+    ...(allowedDomains === undefined ? {} : { allowedDomains }),
     ...(op.kind === 'search' && op.recencyDays !== undefined ? { recencyDays: op.recencyDays } : {}),
     ...(request.limits?.maxResults === undefined ? {} : { maxResults: request.limits.maxResults }),
     signal,

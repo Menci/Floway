@@ -13,12 +13,11 @@ import {
 import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-catalog';
 import type { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
-import type {
-  LocalWebSearchService,
-  WebSearchBackendRequest,
-  WebSearchBackendResult,
-  WebSearchImageBackendResult,
-} from '@floway-dev/gateway-web-search';
+import {
+  createLocalWebSearchStub,
+  type WebSearchBackendRequest,
+  type WebSearchFetchPageRequest,
+} from '@floway-dev/gateway-web-search/testing';
 import {
   decodeCanonicalBase64,
   parseJSONWithRawNumbers,
@@ -91,35 +90,6 @@ const seedUpstream = async (
   });
 };
 
-type WebSearchFetchPageRequest = Parameters<LocalWebSearchService['fetchPage']>[0]['request'];
-type WebSearchFetchPageResult = Awaited<ReturnType<LocalWebSearchService['fetchPage']>>;
-
-const makeLocalWebSearchStub = (opts: {
-  readonly search: (req: WebSearchBackendRequest) => Promise<WebSearchBackendResult>;
-  readonly searchImages?: (req: WebSearchBackendRequest) => Promise<WebSearchImageBackendResult>;
-  readonly fetchPage?: (req: WebSearchFetchPageRequest) => Promise<WebSearchFetchPageResult>;
-}): LocalWebSearchService => {
-  const searchImagesFn = opts.searchImages ?? (async () => ({ type: 'ok' as const, images: [] }));
-  const fetchPageFn = opts.fetchPage ?? (async () => ({ type: 'ok' as const, pages: [], failures: [] }));
-  const impl = { search: opts.search, searchImages: searchImagesFn, fetchPage: fetchPageFn };
-  return {
-    loadConfig: async () => {
-      throw new Error('loadConfig not expected');
-    },
-    resolveBackend: async () => ({
-      type: 'enabled',
-      backend: 'tavily',
-      impl,
-    }),
-    search: async ({ request }) => await opts.search(request),
-    searchImages: async ({ request }) => await searchImagesFn(request),
-    fetchPage: async ({ request }) => await fetchPageFn(request),
-    createSession: () => {
-      throw new Error('createSession not expected');
-    },
-  };
-};
-
 const runGeminiHttpEntry = async (
   services: GatewayServices,
   request: {
@@ -168,7 +138,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
     const searchCalls: WebSearchBackendRequest[] = [];
     const services: GatewayServices = {
       ...env.services,
-      localWebSearch: makeLocalWebSearchStub({
+      localWebSearch: createLocalWebSearchStub(env.repo, {
         search: async req => {
           searchCalls.push(req);
           return {
@@ -327,7 +297,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
     const fetchedRequests: WebSearchFetchPageRequest[] = [];
     const services: GatewayServices = {
       ...env.services,
-      localWebSearch: makeLocalWebSearchStub({
+      localWebSearch: createLocalWebSearchStub(env.repo, {
         search: async () => ({
           type: 'ok',
           results: [{ url: 'https://docs.example.com/guide', title: 'Guide', content: [{ type: 'text', text: 'Overview' }] }],
@@ -489,7 +459,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
 
     const services: GatewayServices = {
       ...env.services,
-      localWebSearch: makeLocalWebSearchStub({
+      localWebSearch: createLocalWebSearchStub(env.repo, {
         search: async () => ({
           type: 'ok',
           results: [{ url: 'https://example.com/news', title: 'News', content: [{ type: 'text', text: 'Breaking news' }] }],
@@ -603,7 +573,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
 
     const services: GatewayServices = {
       ...env.services,
-      localWebSearch: makeLocalWebSearchStub({
+      localWebSearch: createLocalWebSearchStub(env.repo, {
         search: async () => ({
           type: 'ok',
           results: [{ url: 'https://example.com/native-shim', title: 'Shimmed', content: [{ type: 'text', text: 'data' }] }],
@@ -745,7 +715,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
           headers: { 'content-type': 'image/png' },
         });
       },
-      localWebSearch: makeLocalWebSearchStub({
+      localWebSearch: createLocalWebSearchStub(env.repo, {
         search: async () => {
           throw new Error('web search should not be called for imageSearch-only request');
         },
@@ -905,7 +875,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
     const searchCalls: WebSearchBackendRequest[] = [];
     const services: GatewayServices = {
       ...env.services,
-      localWebSearch: makeLocalWebSearchStub({
+      localWebSearch: createLocalWebSearchStub(env.repo, {
         search: async req => {
           searchCalls.push(req);
           return {
@@ -1150,7 +1120,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
 
     const services: GatewayServices = {
       ...env.services,
-      localWebSearch: makeLocalWebSearchStub({
+      localWebSearch: createLocalWebSearchStub(env.repo, {
         search: async req => {
           notifySearchStarted();
           await new Promise<void>(resolve => {
@@ -1218,7 +1188,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
     const brokenServices: GatewayServices = {
       ...env.services,
       localWebSearch: {
-        ...makeLocalWebSearchStub({ search: async () => ({ type: 'ok', results: [] }) }),
+        ...createLocalWebSearchStub(env.repo, { search: async () => ({ type: 'ok', results: [] }) }),
         resolveBackend: async () => {
           throw new Error('corrupt search config in database');
         },

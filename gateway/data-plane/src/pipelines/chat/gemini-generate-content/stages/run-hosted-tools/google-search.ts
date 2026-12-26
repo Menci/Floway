@@ -23,8 +23,11 @@ import {
   normalizeDomainEntry,
   searchHitDate,
   truncatePreservingCodePoints,
-  type WebSearchBackendResult,
+  type SearchFilters,
   type SearchImage,
+  type SearchOperation,
+  type SearchOutcome,
+  type SearchSession,
 } from '@floway-dev/gateway-web-search';
 import { encodeBase64, isJsonObject, readFiniteJsonNumber } from '@floway-dev/json-shared';
 import type { StageScope } from '@floway-dev/pipeline';
@@ -241,13 +244,12 @@ const validateAndExtractGoogleSearchConfig = (
   };
 };
 
-const sharedSearchOptionsFromConfig = (config: GoogleSearchConfig, signal: AbortSignal) => ({
+const searchFiltersFromConfig = (config: GoogleSearchConfig): SearchFilters => ({
   ...(config.blockedDomains !== undefined ? { blockedDomains: [...config.blockedDomains] } : {}),
   ...(config.publishedAfter !== undefined ? { publishedAfter: config.publishedAfter } : {}),
   ...(config.publishedBefore !== undefined ? { publishedBefore: config.publishedBefore } : {}),
   ...(config.language !== undefined ? { language: config.language } : {}),
   ...(config.coordinates !== undefined ? { userLocation: { coordinates: config.coordinates } } : {}),
-  signal,
 });
 
 // https://github.com/asgeirtj/system_prompts_leaks/blob/a0abff29b629311822fc2b2cfd47cb3434ed2096/Google/gemini-3.1-pro-api.md#L13-L35
@@ -314,20 +316,20 @@ const extractQueries = (
 
 const renderWebQueryGroup = (
   query: string,
-  result: WebSearchBackendResult,
+  result: SearchOutcome<Extract<SearchOperation, { kind: 'search' }>>,
   turnIndex: number,
   queryPosition: number,
 ): {
   readonly group: { readonly query: string; readonly results: PerQueryResultEntry[] };
   readonly chunks: GeminiGenerateContentGroundingChunk[];
 } => {
-  if (result.type === 'error') {
+  if (result.status === 'failed') {
     return {
       group: {
         query,
         results: [{
           index: `${turnIndex}.${queryPosition}.1`,
-          snippet: `Search failed: ${result.message ?? result.errorCode}`,
+          snippet: `Search failed: ${result.error.message ?? result.error.code}`,
           sourceTitle: '',
           url: '',
         }],
@@ -336,7 +338,8 @@ const renderWebQueryGroup = (
     };
   }
   const chunks: GeminiGenerateContentGroundingChunk[] = [];
-  const results: PerQueryResultEntry[] = result.results.map((item, idx) => {
+  const hits = result.status === 'ok' ? result.value.hits : [];
+  const results: PerQueryResultEntry[] = hits.map((item, idx) => {
     const domain = extractUrlHostname(item.url);
     chunks.push({
       web: {
@@ -392,11 +395,6 @@ const fetchCompressedImageThumbnail = async (
   }
 };
 
-type EnabledWebSearchBackend = Extract<
-  Awaited<ReturnType<GatewayServices['localWebSearch']['resolveBackend']>>,
-  { readonly type: 'enabled' }
->;
-
 const createSearchDispatcher = (options: {
   readonly toolType: typeof GOOGLE_SEARCH_WEB_TOOL_TYPE | typeof GOOGLE_SEARCH_IMAGE_TOOL_TYPE;
   readonly slotIdPrefix: 'gs' | 'gi';
@@ -406,8 +404,8 @@ const createSearchDispatcher = (options: {
   readonly executeEnabled: (args: {
     readonly queries: readonly string[];
     readonly turnIndex: number;
-    readonly sharedRequestOptions: ReturnType<typeof sharedSearchOptionsFromConfig>;
-    readonly configured: EnabledWebSearchBackend;
+    readonly filters: SearchFilters;
+    readonly session: SearchSession;
     readonly producer: StageScope<GatewayServices>;
   }) => Promise<{
     readonly response: Record<string, unknown>;
@@ -449,7 +447,7 @@ const createSearchDispatcher = (options: {
 
   const { queries } = parsed;
   const toolCallArgs = { queries: [...queries] };
-  const sharedRequestOptions = sharedSearchOptionsFromConfig(options.config, signal);
+  const filters = searchFiltersFromConfig(options.config);
 
   const run = settleHostedToolExecution(
     async () => {
@@ -458,8 +456,8 @@ const createSearchDispatcher = (options: {
         const outcome = await options.executeEnabled({
           queries,
           turnIndex,
-          sharedRequestOptions,
-          configured,
+          filters,
+          session: producer.services.localWebSearch.createSession({ apiKeyId: producer.services.auth.apiKey.id }),
           producer,
         });
         return buildHostedToolExecutionResult({
@@ -518,21 +516,13 @@ const buildWebHostedTool = (config: GoogleSearchConfig): PreparedHostedTool => {
         limitErrorMessage: `Web search iteration limit (${HOSTED_TOOL_ITERATION_CAP}) reached. Summarize what you have already found and answer the user directly.`,
         config,
         collector,
-        executeEnabled: async ({ queries, turnIndex, sharedRequestOptions, configured, producer }) => {
-          const apiKeyId = producer.services.auth.apiKey.id;
-          const outcomes = await Promise.all(
-            queries.map(async query => ({
-              query,
-              result: await producer.services.localWebSearch.search({
-                backend: configured.impl,
-                backendName: configured.backend,
-                keyId: apiKeyId,
-                request: { query, ...sharedRequestOptions },
-              }),
-            })),
-          );
-          const rendered = outcomes.map(({ query, result }, index) =>
-            renderWebQueryGroup(query, result, turnIndex, index + 1));
+        executeEnabled: async ({ queries, turnIndex, filters, session, producer }) => {
+          const { outcomes } = await session.execute({
+            operations: queries.map((query, id) => ({ kind: 'search', query, id } as const)),
+            filters,
+          }, producer.signal);
+          const rendered = outcomes.map(result =>
+            renderWebQueryGroup(queries[result.operationId]!, result, turnIndex, result.operationId + 1));
           return {
             response: { result: formatSearchResults(rendered.map(entry => entry.group)) },
             groundingChunks: rendered.flatMap(entry => entry.chunks),
@@ -560,27 +550,20 @@ const buildImageHostedTool = (config: GoogleSearchConfig): PreparedHostedTool =>
         limitErrorMessage: `Image search iteration limit (${HOSTED_TOOL_ITERATION_CAP}) reached. Answer using the images already retrieved.`,
         config,
         collector,
-        executeEnabled: async ({ queries, sharedRequestOptions, configured, producer }) => {
-          const apiKeyId = producer.services.auth.apiKey.id;
-          const outcomes = await Promise.all(
-            queries.map(async query => ({
-              query,
-              result: await producer.services.localWebSearch.searchImages({
-                backend: configured.impl,
-                backendName: configured.backend,
-                keyId: apiKeyId,
-                request: { query, ...sharedRequestOptions },
-              }),
-            })),
-          );
+        executeEnabled: async ({ queries, filters, session, producer }) => {
+          const { outcomes } = await session.execute({
+            operations: queries.map((query, id) => ({ kind: 'image-search', query, id } as const)),
+            filters,
+          }, producer.signal);
 
           const errors: Array<{ readonly query: string; readonly error: string }> = [];
           const okOutcomes: Array<{ readonly query: string; readonly images: readonly SearchImage[] }> = [];
-          for (const { query, result } of outcomes) {
-            if (result.type === 'error') {
-              errors.push({ query, error: result.message ?? `Image search failed (${result.errorCode}).` });
-            } else {
-              okOutcomes.push({ query, images: result.images });
+          for (const outcome of outcomes) {
+            const query = queries[outcome.operationId]!;
+            if (outcome.status === 'failed') {
+              errors.push({ query, error: outcome.error.message ?? `Image search failed (${outcome.error.code}).` });
+            } else if (outcome.status === 'ok') {
+              okOutcomes.push({ query, images: outcome.value.images });
             }
           }
 

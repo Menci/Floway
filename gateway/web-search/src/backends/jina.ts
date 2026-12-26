@@ -120,7 +120,7 @@ const isAssertionEmptyResults = (envelope: JinaEnvelope): boolean =>
 // literal `", "` separator (comma + space). Anything else collapses to a
 // single bogus hostname server-side; see `serper-search.ts:209` in
 // jina-ai/reader.
-const buildSiteHeader = (allowedDomains?: string[]): string | undefined => {
+const buildSiteHeader = (allowedDomains?: readonly string[]): string | undefined => {
   const normalized = normalizeDomainList(allowedDomains);
   return normalized.length > 0 ? normalized.join(', ') : undefined;
 };

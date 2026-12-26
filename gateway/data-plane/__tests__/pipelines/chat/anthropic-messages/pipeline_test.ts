@@ -24,6 +24,7 @@ import { resolveClientSettings } from '@floway-dev/gateway-contracts';
 import { DumpAccumulator } from '@floway-dev/gateway-dump';
 import type { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
 import { saveUpstreamForTest, tokenCountsFromUsage } from '@floway-dev/gateway-repo/testing';
+import { createLocalWebSearchStub } from '@floway-dev/gateway-web-search/testing';
 import { HttpTransportError } from '@floway-dev/http';
 import { createLazyText, isLazyText, type TextValue } from '@floway-dev/json-shared';
 import {
@@ -146,6 +147,19 @@ const makeAnthropicEvents = (
   { type: 'message_stop' },
 ];
 
+function* searchCallsInTurn(queries: readonly string[]): Generator<AnthropicMessagesStreamEventEx> {
+  yield makeAnthropicEvents()[0]!;
+  for (const [index, query] of queries.entries()) {
+    yield {
+      type: 'content_block_start', index,
+      content_block: { type: 'tool_use', id: `toolu_ws_${index}`, name: 'web_search', input: {} },
+    };
+    yield { type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ query }) } };
+    yield { type: 'content_block_stop', index };
+  }
+  yield* makeAnthropicEvents().slice(-2);
+}
+
 const runHttpEntry = async (
   compiled: CompiledGatewayHttpRoute,
   services: GatewayServices,
@@ -155,11 +169,11 @@ const runHttpEntry = async (
     readonly headers?: HttpHeaders;
     readonly body: HttpRequestBody;
   },
-  options: { readonly logs?: LogEntry[] } = {},
+  options: { readonly logs?: LogEntry[]; readonly signal?: AbortSignal } = {},
 ) => {
   const bg: Promise<unknown>[] = [];
   const host = createHostScope({
-    signal: new AbortController().signal,
+    signal: options.signal ?? new AbortController().signal,
     waitUntil: p => { bg.push(p); },
     ...(options.logs !== undefined ? { onLog: logEntry => { options.logs!.push(logEntry); } } : {}),
   });
@@ -400,30 +414,20 @@ describe('chat/anthropic-messages pipeline', () => {
     const env = createTestPipelineEnv();
     const customServices = {
       ...env.services,
-      localWebSearch: {
-        ...env.services.localWebSearch,
-        resolveBackend: async () => ({
-          type: 'enabled' as const,
-          backend: 'tavily' as const,
-          impl: {
-            search: async () => ({ type: 'ok' as const, results: [] }),
-            searchImages: async () => ({ type: 'ok' as const, images: [] }),
-            fetchPage: async () => ({ type: 'error' as const, errorCode: 'unavailable' as const }),
-          },
-        }),
-        search: async (opts: { readonly request: { readonly query: string } }) => {
-          searchCalls.push(opts.request.query);
+      localWebSearch: createLocalWebSearchStub(env.repo, {
+        search: async request => {
+          searchCalls.push(request.query);
           return {
-            type: 'ok' as const,
+            type: 'ok',
             results: [{
               url: 'https://floway.example/docs',
               title: 'Floway Docs',
               publishedAt: '2026-12-01',
-              content: [{ type: 'text' as const, text: 'Floway pipeline documentation' }],
+              content: [{ type: 'text', text: 'Floway pipeline documentation' }],
             }],
           };
         },
-      },
+      }),
     };
 
     await seedUpstream(env.repo, makeUpstreamRecord(), [
@@ -530,7 +534,121 @@ describe('chat/anthropic-messages pipeline', () => {
     expect(resultBody.stop_reason).toBe('pause_turn');
     expect(resultBody.usage.server_tool_use?.web_search_requests).toBe(1);
     expect(resultBody.content.some(b => b.type === 'server_tool_use')).toBe(true);
-    expect(resultBody.content.some(b => b.type === 'web_search_tool_result')).toBe(true);
+    expect(resultBody.content.find(b => b.type === 'web_search_tool_result')).toMatchObject({
+      tool_use_id: 'srvtoolu_ws_1',
+      content: [{
+        type: 'web_search_result',
+        page_age: '2026-12-01',
+        encrypted_content: encodeWebSearchResultPayload({ content: [{ type: 'text', text: 'Floway pipeline documentation' }] }),
+      }],
+    });
+    expect(await env.repo.webSearchUsage.listAll()).toMatchObject([{ action: 'search', requests: 1 }]);
+  });
+
+  it('preserves empty results, rate limits and the per-turn search budget independently', async () => {
+    const env = createTestPipelineEnv();
+    const model = 'claude-sonnet-4';
+    await seedUpstream(env.repo, makeUpstreamRecord(), [
+      makeTestUpstreamModel({
+        id: model,
+        endpoints: { anthropicMessages: {} },
+        options: stubUpstreamOptions({ anthropicMessagesWebSearch: 'shim' }),
+      }),
+    ]);
+    const queries: string[] = [];
+    const services = {
+      ...env.services,
+      localWebSearch: createLocalWebSearchStub(env.repo, {
+        search: async ({ query }) => {
+          queries.push(query);
+          return query === 'empty' ? { type: 'ok', results: [] } : { type: 'error', errorCode: 'too_many_requests' };
+        },
+      }),
+    };
+    const response = await withUpstreamHandlers({
+      custom: {
+        anthropicMessages: async (_req, scope) => {
+          const stream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+            for (const event of searchCallsInTurn(['empty', 'rate limited', 'over budget'])) yield ok(event);
+          })());
+          return { response: operationOk({ status: 200, headers: [] }, stream) };
+        },
+      },
+    }, async () => await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, services, {
+      body: jsonBody({
+        model, max_tokens: 64, tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 2 }],
+        messages: [{ role: 'user', content: 'search' }],
+      }),
+    }));
+    expect(response.status, response.bodyText).toBe(200);
+    expect(queries).toEqual(['empty', 'rate limited']);
+    expect(JSON.parse(response.bodyText)).toMatchObject({
+      stop_reason: 'pause_turn',
+      usage: { server_tool_use: { web_search_requests: 2 } },
+      content: [
+        { type: 'redacted_thinking', data: expect.any(String) },
+        { type: 'server_tool_use', id: 'srvtoolu_ws_0' },
+        { type: 'web_search_tool_result', tool_use_id: 'srvtoolu_ws_0', content: [] },
+        { type: 'server_tool_use', id: 'srvtoolu_ws_1' },
+        { type: 'web_search_tool_result', tool_use_id: 'srvtoolu_ws_1', content: { error_code: 'too_many_requests' } },
+        { type: 'server_tool_use', id: 'srvtoolu_ws_2' },
+        { type: 'web_search_tool_result', tool_use_id: 'srvtoolu_ws_2', content: { error_code: 'max_uses_exceeded' } },
+      ],
+    });
+    expect(await env.repo.webSearchUsage.listAll()).toMatchObject([{ requests: 2 }]);
+  });
+
+  it('cancels in-flight Messages search without publishing an unavailable result or dispatching the next search', async () => {
+    const env = createTestPipelineEnv();
+    const model = 'claude-sonnet-4';
+    await seedUpstream(env.repo, makeUpstreamRecord(), [
+      makeTestUpstreamModel({
+        id: model,
+        endpoints: { anthropicMessages: {} },
+        options: stubUpstreamOptions({ anthropicMessagesWebSearch: 'shim' }),
+      }),
+    ]);
+    const controller = new AbortController();
+    const started = Promise.withResolvers<AbortSignal | undefined>();
+    const queries: string[] = [];
+    const services = {
+      ...env.services,
+      localWebSearch: createLocalWebSearchStub(env.repo, {
+        search: async ({ query, signal }) => {
+          queries.push(query);
+          started.resolve(signal);
+          if (signal && !signal.aborted) {
+            await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+          }
+          return { type: 'error', errorCode: 'unavailable' };
+        },
+      }),
+    };
+    await withUpstreamHandlers({
+      custom: {
+        anthropicMessages: async (_req, scope) => {
+          const stream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+            for (const event of searchCallsInTurn(['slow', 'later'])) yield ok(event);
+          })());
+          return { response: operationOk({ status: 200, headers: [] }, stream) };
+        },
+      },
+    }, async () => {
+      const pending = runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, services, {
+        body: jsonBody({
+          model, stream: true, max_tokens: 64, tools: [{ type: 'web_search_20250305', name: 'web_search' }],
+          messages: [{ role: 'user', content: 'search' }],
+        }),
+      }, { signal: controller.signal });
+      const signal = await started.promise;
+      expect(signal?.aborted).toBe(false);
+      controller.abort('client disconnected');
+      const response = await pending;
+      expect(signal?.aborted).toBe(true);
+      expect(queries).toEqual(['slow']);
+      expect(response.bodyText).not.toContain('web_search_tool_result');
+      expect(await env.repo.webSearchUsage.listAll()).toMatchObject([{ requests: 1 }]);
+    });
   });
 
   it('routes count_tokens natively and via Gemini translation without billing usage rows', async () => {
