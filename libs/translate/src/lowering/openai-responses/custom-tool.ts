@@ -10,7 +10,12 @@ import type {
   LoweringStreamRestorer,
   LowerRequestResult,
 } from '../types.ts';
-import { readSafeJsonInteger, type MaybeRaw, type TextValue } from '@floway-dev/json-shared';
+import {
+  isJsonObject,
+  requireNonNegativeJsonInteger,
+  type MaybeRaw,
+  type TextValue,
+} from '@floway-dev/json-shared';
 import {
   createRandomOpenAIResponsesItemId,
   type CanonicalOpenAIResponsesInputItem,
@@ -34,8 +39,7 @@ import {
 // egress.
 // https://github.com/openai/openai-node/blob/7423ac3e9351c46300cd094479cded5551a72eb4/src/resources/responses/responses.ts
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
+const isRecord = isJsonObject;
 
 const scopeKey = (namespace: string | undefined): string =>
   namespace === undefined ? 'flat' : `ns:${namespace}`;
@@ -535,11 +539,8 @@ const createOpenAIResponsesCustomToolStreamRestorer = (
     } as OpenAIResponsesResultEx;
   };
 
-  const requireOutputIndex = (value: MaybeRaw<number>): number => {
-    const index = readSafeJsonInteger(value);
-    if (index === undefined || index < 0) throw new RangeError(`Invalid OpenAI Responses output_index: ${String(value)}`);
-    return index;
-  };
+  const requireOutputIndex = (value: MaybeRaw<number>): number =>
+    requireNonNegativeJsonInteger(value, 'OpenAI Responses output_index');
 
   const push = (event: OpenAIResponsesStreamEventEx): OpenAIResponsesStreamEventEx[] => {
     if (event.sequence_number !== undefined) hasSequenceNumbers = true;

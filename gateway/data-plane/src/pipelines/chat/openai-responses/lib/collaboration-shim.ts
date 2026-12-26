@@ -1,6 +1,6 @@
 import { openaiResponsesInputError } from './errors.ts';
 import { openaiResponsesTargetPicker } from './shape.ts';
-import { readSafeJsonInteger, type TextValue } from '@floway-dev/json-shared';
+import { isJsonObject, readSafeJsonInteger, type TextValue } from '@floway-dev/json-shared';
 import type {
   CanonicalOpenAIResponsesInputItem,
   CanonicalOpenAIResponsesPayload,
@@ -21,8 +21,7 @@ const UPSTREAM_NAMESPACE = 'collaboration-optimize';
 // https://github.com/openai/codex/blob/c4f42d161ae44a8d696ee9fb595709661979d187/codex-rs/core/src/tools/router.rs#L31-L55
 const MESSAGE_ACTIONS = new Set(['spawn_agent', 'send_message', 'followup_task']);
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
+const isRecord = isJsonObject;
 
 const toolInventories = (
   payload: CanonicalOpenAIResponsesPayload<TextValue>,

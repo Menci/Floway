@@ -7,7 +7,12 @@ import {
   type MeteringUsageOptions,
 } from '../../../common/index.ts';
 import type { UsageQuantities } from '@floway-dev/gateway-contracts';
-import { isRawNumber, readFiniteJsonNumber } from '@floway-dev/json-shared';
+import {
+  isJsonObject,
+  isRawNumber,
+  readFiniteJsonNumber,
+  readSafeJsonInteger,
+} from '@floway-dev/json-shared';
 import { getHeader } from '@floway-dev/pipeline';
 import { parseDecimalString } from '@floway-dev/pricing';
 import { isJsonMediaType } from '@floway-dev/protocols/common';
@@ -25,74 +30,55 @@ const audioDurationMeasurement = (seconds: unknown, label: string): UsageMeasure
   if (numeric === undefined || numeric < 0) {
     throw new Error(`Audio transcription ${label} must be a finite non-negative number`);
   }
-  const decimalText = isRawNumber(seconds)
-    ? (seconds as { readonly rawJSON: string }).rawJSON
-    : String(numeric);
+  const decimalText = isRawNumber(seconds) ? seconds.rawJSON : String(numeric);
   return {
     quantities: { input_audio_seconds: parseDecimalString(decimalText) },
   };
 };
 
+const readNonNegativeAudioTokenCount = (value: unknown, field: string): number => {
+  const parsed = readSafeJsonInteger(value);
+  if (parsed === undefined || parsed < 0) {
+    throw new Error(`Audio transcription token usage.${field} must be a non-negative safe integer`);
+  }
+  return parsed;
+};
+
 export const openaiAudioTranscriptionUsageMeasurement = (body: unknown): UsageMeasurement => {
-  if (!body || typeof body !== 'object') return requestOnlyUsageMeasurement();
+  if (!isJsonObject(body)) return requestOnlyUsageMeasurement();
   if (!Object.hasOwn(body, 'usage')) {
     if (!Object.hasOwn(body, 'duration')) return requestOnlyUsageMeasurement();
-    return audioDurationMeasurement((body as { duration: unknown }).duration, 'duration');
+    return audioDurationMeasurement(body.duration, 'duration');
   }
-  const usage = (body as { usage: unknown }).usage;
-  if (!usage || typeof usage !== 'object' || Array.isArray(usage)) {
+  const usage = body.usage;
+  if (!isJsonObject(usage)) {
     throw new Error('Audio transcription usage must be an object');
   }
-  const metric = usage as {
-    type?: unknown;
-    seconds?: unknown;
-    input_tokens?: unknown;
-    input_token_details?: unknown;
-    output_tokens?: unknown;
-    total_tokens?: unknown;
-  };
 
-  if (metric.type === 'duration') {
-    return audioDurationMeasurement(metric.seconds, 'duration usage.seconds');
+  if (usage.type === 'duration') {
+    return audioDurationMeasurement(usage.seconds, 'duration usage.seconds');
   }
 
-  if (metric.type !== 'tokens') return requestOnlyUsageMeasurement();
-  for (const [field, value] of [
-    ['input_tokens', metric.input_tokens],
-    ['output_tokens', metric.output_tokens],
-    ['total_tokens', metric.total_tokens],
-  ] as const) {
-    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
-      throw new Error(`Audio transcription token usage.${field} must be a non-negative safe integer`);
-    }
-  }
-  const inputTokens = metric.input_tokens as number;
-  const outputTokens = metric.output_tokens as number;
-  const totalTokens = metric.total_tokens as number;
+  if (usage.type !== 'tokens') return requestOnlyUsageMeasurement();
+  const inputTokens = readNonNegativeAudioTokenCount(usage.input_tokens, 'input_tokens');
+  const outputTokens = readNonNegativeAudioTokenCount(usage.output_tokens, 'output_tokens');
+  const totalTokens = readNonNegativeAudioTokenCount(usage.total_tokens, 'total_tokens');
   if (totalTokens !== inputTokens + outputTokens) {
     throw new Error('Audio transcription token usage.total_tokens must equal input_tokens plus output_tokens');
   }
 
   let inputQuantities: UsageQuantities = { input_tokens: parseDecimalString(String(inputTokens)) };
-  if (metric.input_token_details !== undefined) {
-    if (
-      !metric.input_token_details
-      || typeof metric.input_token_details !== 'object'
-      || Array.isArray(metric.input_token_details)
-    ) {
+  if (usage.input_token_details !== undefined) {
+    if (!isJsonObject(usage.input_token_details)) {
       throw new Error('Audio transcription token usage.input_token_details must be an object');
     }
-    const details = metric.input_token_details as { text_tokens?: unknown; audio_tokens?: unknown };
-    for (const [field, value] of [
-      ['text_tokens', details.text_tokens],
-      ['audio_tokens', details.audio_tokens],
-    ] as const) {
-      if (value !== undefined && (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0)) {
-        throw new Error(`Audio transcription token usage.input_token_details.${field} must be a non-negative safe integer`);
-      }
-    }
-    const textTokens = details.text_tokens as number | undefined;
-    const audioTokens = details.audio_tokens as number | undefined;
+    const details = usage.input_token_details;
+    const textTokens = details.text_tokens === undefined
+      ? undefined
+      : readNonNegativeAudioTokenCount(details.text_tokens, 'input_token_details.text_tokens');
+    const audioTokens = details.audio_tokens === undefined
+      ? undefined
+      : readNonNegativeAudioTokenCount(details.audio_tokens, 'input_token_details.audio_tokens');
     if ((textTokens ?? 0) + (audioTokens ?? 0) > inputTokens) {
       throw new Error('Audio transcription token usage.input_token_details must not exceed input_tokens');
     }

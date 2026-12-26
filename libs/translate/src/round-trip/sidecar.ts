@@ -4,6 +4,7 @@ import type { ReferenceableInputAssistantTurnFor } from './reference/assistant-t
 import { tagContentReferences, untagContentReferences } from './reference/content-reference-tag.ts';
 import type { ContentReference } from './reference/types.ts';
 import type { RoundTripTurnDigest } from './turn-digest.ts';
+import { isJsonObject } from '@floway-dev/json-shared';
 
 export const ROUND_TRIP_SIDECAR_VERSION = 4;
 const SUPPORTED_SIDECAR_VERSIONS = [1, 2, 3, ROUND_TRIP_SIDECAR_VERSION] as const;
@@ -27,7 +28,7 @@ export type RoundTripSidecar<Target extends AssistantTurnProtocol> = {
 type RoundTripSidecarByTarget = { [Target in AssistantTurnProtocol]: RoundTripSidecar<Target> };
 export type AnyRoundTripSidecar = RoundTripSidecarByTarget[AssistantTurnProtocol];
 
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+const isRecord = isJsonObject;
 
 const isAssistantTurnProtocol = (value: unknown): value is AssistantTurnProtocol =>
   value === 'openaiChatCompletions' || value === 'openaiResponses' || value === 'anthropicMessages' || value === 'geminiGenerateContent';

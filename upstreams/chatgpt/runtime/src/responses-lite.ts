@@ -1,6 +1,7 @@
 import { v5 as uuidV5 } from 'uuid';
 
 import {
+  isJsonObject,
   isLazyText,
   type TextValue,
 } from '@floway-dev/json-shared';
@@ -33,8 +34,7 @@ const BASE_INSTRUCTIONS_CONTENT_KIND = 'model.base_instructions';
 // https://www.rfc-editor.org/rfc/rfc9562.html#name-namespace-id-usage-and-allo
 const UUID_NAMESPACE_OID = '6ba7b812-9dad-11d1-80b4-00c04fd430c8';
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
+const isRecord = isJsonObject;
 
 const isCallableTool = (
   value: unknown,

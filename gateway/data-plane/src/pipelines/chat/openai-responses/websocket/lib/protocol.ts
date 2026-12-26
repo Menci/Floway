@@ -168,13 +168,11 @@ export const serverErrorEnvelope = (error: unknown): Record<string, unknown> => 
 };
 
 export const normalizeErrorBody = (body: unknown, status: number): Record<string, unknown> => {
-  const nestedError = body && typeof body === 'object' && 'error' in body
-    ? (body as { error?: unknown }).error
-    : undefined;
-  const source = nestedError && typeof nestedError === 'object'
-    ? (nestedError as Record<string, unknown>)
-    : body && typeof body === 'object'
-      ? (body as Record<string, unknown>)
+  const nestedError = isJsonObject(body) && 'error' in body ? body.error : undefined;
+  const source = isJsonObject(nestedError)
+    ? nestedError
+    : isJsonObject(body)
+      ? body
       : {};
   const type = typeof source.type === 'string'
     ? source.type
@@ -191,7 +189,7 @@ export const normalizeErrorBody = (body: unknown, status: number): Record<string
 };
 
 export const serializeWsJson = (value: unknown, eventId?: string): string => {
-  const payload = eventId === undefined || !value || typeof value !== 'object'
+  const payload = eventId === undefined || !isJsonObject(value)
     ? value
     : { ...value, event_id: eventId };
   return JSON.stringify(payload);

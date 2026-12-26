@@ -7,6 +7,7 @@ import type { RoundTripReader } from '../../../../src/round-trip/reader.ts';
 import { appendEmittedField, collectEmittedFieldPlacements, createEmittedFieldState, createReferenceBuilder } from '../../../../src/round-trip/reference/reference-builder.ts';
 import { referenceAssistantTurn } from '../../../../src/round-trip/reference/reference-selection.ts';
 import { restoreAssistantTurn } from '../../../../src/round-trip/reference/restore.ts';
+import { rawJsonNumber } from '@floway-dev/json-shared';
 import { doneFrame, eventFrame } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsStreamEvent, OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
 
@@ -198,4 +199,12 @@ test('preserves string-valued SSE error messages and ignores empty or null error
     eventFrame({ id: 'chatcmpl', object: 'chat.completion.chunk', created: 1, model: 'model', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], error: '' } as unknown as OpenAIChatCompletionsStreamEvent),
   ]);
   expect(okTurns.get(0)).toMatchObject({ role: 'assistant', content: 'ok' });
+});
+
+test('normalizes RawJsonNumber choice and tool call indices when streaming Chat Completions', async () => {
+  const turns = await drain([
+    chunk([{ index: rawJsonNumber('0.0'), delta: { role: 'assistant', content: 'hi' }, finish_reason: null }]),
+    chunk([{ index: rawJsonNumber('0.0'), delta: {}, finish_reason: 'stop' }]),
+  ]);
+  expect(turns.get(0)).toMatchObject({ role: 'assistant', content: 'hi' });
 });

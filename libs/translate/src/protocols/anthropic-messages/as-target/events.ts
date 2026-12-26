@@ -10,7 +10,7 @@ import { unwrapToolArguments } from '../../../shared/tool-schema-envelope.ts';
 import type { AnthropicMessagesInputAssistantTurnState } from './assistant-turn.ts';
 import { anthropicMessagesErrorFromEvent } from './error.ts';
 import { type AnthropicMessagesInputCounts, usageToIR } from './usage.ts';
-import { readSafeJsonInteger } from '@floway-dev/json-shared';
+import { readSafeJsonInteger, requireNonNegativeJsonInteger } from '@floway-dev/json-shared';
 import {
   type AnthropicMessagesAssistantContentBlock,
   type AnthropicMessagesStreamEventEx,
@@ -26,7 +26,6 @@ const messagesCitationToIR = (citation: AnthropicMessagesTextCitation): IROutput
     : citation.type === 'search_result_location' ? citation.source : citation.file_id ?? undefined;
   const label = isSearchLocation ? citation.title : citation.document_title;
   const citedText = typeof citation.cited_text === 'string' && citation.cited_text !== '' ? citation.cited_text : undefined;
-  if (source === undefined && citedText === undefined) return undefined;
   const pageRange = citation.type === 'page_location'
     ? (() => {
         const start = readSafeJsonInteger(citation.start_page_number);
@@ -36,14 +35,36 @@ const messagesCitationToIR = (citation: AnthropicMessagesTextCitation): IROutput
           : undefined;
       })()
     : undefined;
-  return {
-    type: 'source_citation',
-    source_kind: citation.type === 'web_search_result_location' ? 'url' : citation.type === 'search_result_location' ? 'search_result' : 'document',
-    ...(source === undefined ? {} : { source }),
+  const shared = {
+    type: 'source_citation' as const,
     ...(label == null ? {} : { source_label: label }),
-    ...(citedText === undefined ? {} : { source_text: citedText }),
     ...(pageRange === undefined ? {} : { source_page_range: pageRange }),
-  } as IROutputSourceCitation;
+  };
+  if (citation.type === 'web_search_result_location') {
+    return {
+      ...shared,
+      source_kind: 'url',
+      source: citation.url,
+      ...(citedText === undefined ? {} : { source_text: citedText }),
+    };
+  }
+  const sourceKind = citation.type === 'search_result_location' ? 'search_result' : 'document';
+  if (source !== undefined) {
+    return {
+      ...shared,
+      source_kind: sourceKind,
+      source,
+      ...(citedText === undefined ? {} : { source_text: citedText }),
+    };
+  }
+  if (citedText !== undefined) {
+    return {
+      ...shared,
+      source_kind: sourceKind,
+      source_text: citedText,
+    };
+  }
+  return undefined;
 };
 
 // Blocks that open no IR item; their content is not translated.
@@ -158,14 +179,12 @@ export const readAnthropicMessagesEvents = async function* (
       break;
     case 'content_block_start': {
       if (!started) throw new Error('Messages content_block_start arrived before message_start');
-      const index = readSafeJsonInteger(e.index);
-      if (index === undefined || index < 0) throw new RangeError(`Invalid Messages content_block_start index: ${String(e.index)}`);
+      const index = requireNonNegativeJsonInteger(e.index, 'Messages content_block_start index');
       openBlock(index, e.content_block);
       break;
     }
     case 'content_block_delta': {
-      const index = readSafeJsonInteger(e.index);
-      if (index === undefined || index < 0) throw new RangeError(`Invalid Messages content_block_delta index: ${String(e.index)}`);
+      const index = requireNonNegativeJsonInteger(e.index, 'Messages content_block_delta index');
       const block = blocks.get(index);
       if (block === undefined) throw new Error('Messages delta arrived before content_block_start');
       const d = e.delta;
@@ -222,8 +241,7 @@ export const readAnthropicMessagesEvents = async function* (
       break;
     }
     case 'content_block_stop': {
-      const index = readSafeJsonInteger(e.index);
-      if (index === undefined || index < 0) throw new RangeError(`Invalid Messages content_block_stop index: ${String(e.index)}`);
+      const index = requireNonNegativeJsonInteger(e.index, 'Messages content_block_stop index');
       const block = blocks.get(index);
       if (block === undefined) throw new Error('Messages content_block_stop arrived before content_block_start');
       blocks.delete(index);

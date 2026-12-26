@@ -10,7 +10,12 @@ import { unwrapToolArguments } from '../../../shared/tool-schema-envelope.ts';
 import { toOpenAIChatCompletionsInputAssistantTurn, type OpenAIChatCompletionsOutputAssistantTurnState } from './assistant-turn.ts';
 import { openaiChatCompletionsErrorFromEvent } from './error.ts';
 import { usageToIR } from './usage.ts';
-import { readSafeJsonInteger } from '@floway-dev/json-shared';
+import {
+  isJsonObject,
+  readSafeJsonInteger,
+  requireNonNegativeJsonInteger,
+  requireSafeJsonInteger,
+} from '@floway-dev/json-shared';
 import type { ProtocolFrame } from '@floway-dev/protocols/common';
 import {
   createOpenAIChatCompletionsEventAccumulator,
@@ -49,7 +54,7 @@ type ChatChunk = Omit<OpenAIChatCompletionsStreamEvent, keyof { choices: unknown
   choices: ChatChoiceEvent[];
 };
 
-const isDelta = (value: unknown): value is ChatDelta => value !== null && typeof value === 'object' && !Array.isArray(value);
+const isDelta = (value: unknown): value is ChatDelta => isJsonObject(value);
 
 type ChatReasoningField = 'reasoning' | 'reasoning_text' | 'reasoning_content';
 
@@ -362,8 +367,7 @@ export const readOpenAIChatCompletionsEvents = async function* (
   };
 
   const readToolCall = (index: number, choice: ChatChoiceState, call: ChatToolCall): void => {
-    const callIndex = readSafeJsonInteger(call.index);
-    if (callIndex === undefined) throw new RangeError(`Invalid ChatCompletions tool call index: ${String(call.index)}`);
+    const callIndex = requireSafeJsonInteger(call.index, 'ChatCompletions tool call index');
     let tool = choice.tools.get(callIndex);
     if (tool?.item !== undefined && !tool.item.isOpen) {
       console.warn('Ignoring ChatCompletions update for a closed tool call', { choice: index, tool: callIndex });
@@ -440,7 +444,7 @@ export const readOpenAIChatCompletionsEvents = async function* (
       // Clients such as the Vercel AI SDK reject a first tool delta without one:
       // https://github.com/vercel/ai/blob/ba05943b69ad070558bb5bc912da99ec66d7d263/packages/provider-utils/src/streaming-tool-call-tracker.ts#L356-L395
       const custom = tool.kind === 'custom';
-      const callId = call.index === -1 ? IRAbsent : tool.id;
+      const callId = callIndex === -1 ? IRAbsent : tool.id;
       tool.item = createItem(index, choice, custom
         ? { type: 'custom_tool_call', ...(callId === undefined ? {} : { call_id: callId }), ...namingOf(tool.name), input: '' }
         : { type: 'function_call', ...(callId === undefined ? {} : { call_id: callId }), ...namingOf(tool.name), arguments: '' });
@@ -490,7 +494,7 @@ export const readOpenAIChatCompletionsEvents = async function* (
   };
 
   const readChoice = (chunk: ChatChunk, entry: ChatChoiceEvent): void => {
-    const index = entry.index as number;
+    const index = requireNonNegativeJsonInteger(entry.index, 'ChatCompletions choice index');
     const nativeDelta = entry.delta;
     const deltaIsObject = isDelta(nativeDelta);
     const delta: ChatDelta = deltaIsObject ? nativeDelta : {};

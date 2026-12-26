@@ -8,7 +8,7 @@ import {
   type SseFrame,
   type SseReadableFrame,
 } from '../common/index.ts';
-import type { MaybeRaw, TextValue } from '@floway-dev/json-shared';
+import { isJsonObject, type MaybeRaw, type TextValue } from '@floway-dev/json-shared';
 
 // JSON payload accepted by POST /v1/images/generations. Field set follows
 // OpenAI's reference for gpt-image-* and legacy dall-e-* (dall-e is
@@ -122,22 +122,19 @@ export interface OpenAIImagesStreamItem {
 }
 
 export const isOpenAIImagesPartialImageEvent = (event: unknown): boolean =>
-  typeof event === 'object'
-  && event !== null
-  && typeof (event as { type?: unknown }).type === 'string'
-  && ((event as { type: string }).type).endsWith('.partial_image');
+  isJsonObject(event)
+  && typeof event.type === 'string'
+  && event.type.endsWith('.partial_image');
 
 export const isOpenAIImagesCompletedEvent = (event: unknown): boolean =>
-  typeof event === 'object'
-  && event !== null
-  && typeof (event as { type?: unknown }).type === 'string'
-  && ((event as { type: string }).type).endsWith('.completed');
+  isJsonObject(event)
+  && typeof event.type === 'string'
+  && event.type.endsWith('.completed');
 
 export const isOpenAIImagesErrorEvent = (event: unknown): boolean =>
-  typeof event === 'object'
-  && event !== null
+  isJsonObject(event)
   && (
-    (event as { type?: unknown }).type === 'error'
+    event.type === 'error'
     || openaiErrorPayloadMessage(event) !== null
   );
 

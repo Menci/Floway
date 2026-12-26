@@ -7,7 +7,14 @@ import type {
   WebSearchBackendRequest,
   WebSearchBackendResult,
 } from '@floway-dev/gateway-web-search';
-import { isJsonObject, isTextValue, parseJSONWithRawNumbers, readSafeJsonInteger, type TextValue } from '@floway-dev/json-shared';
+import {
+  isJsonObject,
+  isTextValue,
+  parseJSONWithRawNumbers,
+  readSafeJsonInteger,
+  requireNonNegativeJsonInteger,
+  type TextValue,
+} from '@floway-dev/json-shared';
 import {
   createStream,
   ok,
@@ -724,10 +731,7 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
       }
 
       if (event.type === 'content_block_start') {
-        const eventIndex = readSafeJsonInteger(event.index);
-        if (eventIndex === undefined || eventIndex < 0) {
-          throw new RangeError(`Invalid Anthropic content_block_start index: ${String(event.index)}`);
-        }
+        const eventIndex = requireNonNegativeJsonInteger(event.index, 'Anthropic content_block_start index');
         if (activeBlocks.has(eventIndex)) {
           throw new Error(`upstream Anthropic Messages SSE opened content block ${eventIndex} twice.`);
         }
@@ -761,10 +765,7 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
       }
 
       if (event.type === 'content_block_delta') {
-        const eventIndex = readSafeJsonInteger(event.index);
-        if (eventIndex === undefined || eventIndex < 0) {
-          throw new RangeError(`Invalid Anthropic content_block_delta index: ${String(event.index)}`);
-        }
+        const eventIndex = requireNonNegativeJsonInteger(event.index, 'Anthropic content_block_delta index');
         const activeBlock = activeBlocks.get(eventIndex);
         if (activeBlock === undefined) {
           throw new Error(`upstream Anthropic Messages SSE emitted content_block_delta for unopened block ${eventIndex}.`);
@@ -790,10 +791,7 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
       }
 
       if (event.type === 'content_block_stop') {
-        const eventIndex = readSafeJsonInteger(event.index);
-        if (eventIndex === undefined || eventIndex < 0) {
-          throw new RangeError(`Invalid Anthropic content_block_stop index: ${String(event.index)}`);
-        }
+        const eventIndex = requireNonNegativeJsonInteger(event.index, 'Anthropic content_block_stop index');
         const activeBlock = activeBlocks.get(eventIndex);
         if (activeBlock === undefined) {
           throw new Error(`upstream Anthropic Messages SSE emitted content_block_stop for unopened block ${eventIndex}.`);

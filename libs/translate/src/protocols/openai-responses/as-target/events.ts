@@ -7,7 +7,7 @@ import { TextCoordinateIndex } from '../../../shared/text-coordinate-index.ts';
 import { toOpenAIResponsesInputAssistantTurn, type OpenAIResponsesItemState, type OpenAIResponsesOutputAssistantTurnState } from './assistant-turn.ts';
 import { openaiResponsesErrorFromEvent, openaiResponsesErrorFromFailed } from './error.ts';
 import { usageToIR } from './usage.ts';
-import { readSafeJsonInteger } from '@floway-dev/json-shared';
+import { isRawNumber, readSafeJsonInteger, requireNonNegativeJsonInteger } from '@floway-dev/json-shared';
 import type { ProtocolFrame } from '@floway-dev/protocols/common';
 import {
   createOpenAIResponsesEventAccumulator,
@@ -78,6 +78,7 @@ type ResponsesItemState = ResponsesItemStateBase & (
 
 const deepEqual = (left: unknown, right: unknown): boolean => {
   if (Object.is(left, right)) return true;
+  if (isRawNumber(left) || isRawNumber(right)) return isRawNumber(left) && isRawNumber(right) && left.rawJSON === right.rawJSON;
   if (left === null || right === null || typeof left !== 'object' || typeof right !== 'object') return false;
   if (Array.isArray(left) || Array.isArray(right)) {
     return Array.isArray(left) && Array.isArray(right) && left.length === right.length && left.every((value, index) => deepEqual(value, right[index]));
@@ -97,13 +98,8 @@ const closedSnapshotEqual = (left: OpenAIResponsesOutputItemEx, right: OpenAIRes
   return deepEqual(leftSnapshot, rightSnapshot);
 };
 
-const requireNonNegativeIndex = (label: string, value: unknown): number => {
-  const index = readSafeJsonInteger(value);
-  if (index === undefined || index < 0) {
-    throw new RangeError(`Responses ${label} must be a nonnegative safe integer: ${String(value)}`);
-  }
-  return index;
-};
+const requireNonNegativeIndex = (label: string, value: unknown): number =>
+  requireNonNegativeJsonInteger(value, `Responses ${label}`);
 
 const annotationToIR = (coordinateIndex: () => TextCoordinateIndex, annotation: OpenAIResponsesAnnotation): IROutputSourceCitation | undefined => {
   if (annotation.type === 'url_citation') {

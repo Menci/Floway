@@ -1,4 +1,4 @@
-import type { TextValue } from '@floway-dev/json-shared';
+import { readSafeJsonInteger, type TextValue } from '@floway-dev/json-shared';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 
 // Decide whether an inbound /v1/messages request is already shaped like a
@@ -129,7 +129,7 @@ const looksLikeBillingBlock = (text: string): boolean =>
 // Real Claude Code's periodic connectivity probe carries max_tokens=1 against
 // a Haiku wire model id and omits `system` and `metadata.user_id`.
 const detectHaikuProbe = (upstreamModelId: string, body: AnthropicMessagesPayload<TextValue>): boolean =>
-  upstreamModelId.includes('haiku') && body.max_tokens === 1;
+  upstreamModelId.includes('haiku') && readSafeJsonInteger(body.max_tokens) === 1;
 
 const extractSystemTexts = (body: AnthropicMessagesPayload<TextValue>): string[] => {
   const { system } = body;

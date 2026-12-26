@@ -11,13 +11,6 @@ import {
   type OpenAIImagesStreamItem,
 } from '@floway-dev/protocols/openai-images';
 
-interface ImagesUsageShape {
-  input_tokens?: unknown;
-  output_tokens?: unknown;
-  input_tokens_details?: unknown;
-  output_tokens_details?: unknown;
-}
-
 const splitModalityCounts = (
   textUsageKey: Exclude<keyof TokenUsage, 'tier'>,
   imageUsageKey: Exclude<keyof TokenUsage, 'tier'>,
@@ -58,7 +51,7 @@ const tokenUsageFromOpenAIImagesBody = (body: unknown): TokenUsage | null => {
     output_tokens: rawOutputTotal,
     input_tokens_details: inputDetails,
     output_tokens_details: outputDetails,
-  } = usage as ImagesUsageShape;
+  } = usage;
 
   const inputTotal = rawInputTotal === undefined ? undefined : readFiniteJsonNumber(rawInputTotal);
   const outputTotal = rawOutputTotal === undefined ? undefined : readFiniteJsonNumber(rawOutputTotal);

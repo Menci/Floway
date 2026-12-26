@@ -1,5 +1,5 @@
 import { unwrapCopilotItemId, wrapCopilotItemId } from './item-id-carrier.ts';
-import { encodeHex, readSafeJsonInteger, type TextValue } from '@floway-dev/json-shared';
+import { encodeHex, readSafeJsonInteger, requireNonNegativeJsonInteger, type TextValue } from '@floway-dev/json-shared';
 import {
   isOpenAIResponsesCompactionItem,
   type CanonicalOpenAIResponsesInputItem,
@@ -172,10 +172,7 @@ const normalizeItemLifecycleEvent = (
 ): OpenAIResponsesStreamEventEx | null => {
   if (event.type === 'response.output_item.added') {
     if (!shouldNormalizeItem(event.item)) return event;
-    const outputIndex = readSafeJsonInteger(event.output_index);
-    if (outputIndex === undefined || outputIndex < 0) {
-      throw new RangeError(`Invalid Copilot OpenAI Responses output_index: ${String(event.output_index)}`);
-    }
+    const outputIndex = requireNonNegativeJsonInteger(event.output_index, 'Copilot OpenAI Responses output_index');
     const tracked = trackObservedItem(state, outputIndex, event.item);
     if (tracked.added) {
       throw new TypeError(`Copilot OpenAI Responses emitted output_item.added twice for output_index ${outputIndex}`);
@@ -186,10 +183,7 @@ const normalizeItemLifecycleEvent = (
 
   if (event.type === 'response.output_item.done') {
     if (!shouldNormalizeItem(event.item)) return event;
-    const outputIndex = readSafeJsonInteger(event.output_index);
-    if (outputIndex === undefined || outputIndex < 0) {
-      throw new RangeError(`Invalid Copilot OpenAI Responses output_index: ${String(event.output_index)}`);
-    }
+    const outputIndex = requireNonNegativeJsonInteger(event.output_index, 'Copilot OpenAI Responses output_index');
     const tracked = trackObservedItem(state, outputIndex, event.item);
     return { ...event, item: normalizeObservedItem(event.item, tracked.publicId) };
   }
@@ -299,13 +293,14 @@ export const normalizeStreamEvent = (
     const reason = requiresItemId ? 'is missing item_id' : 'carries an invalid item_id extension';
     throw new TypeError(`Copilot OpenAI Responses event '${event.type}' ${reason}`);
   }
-  if (typeof carrier.output_index !== 'number') {
+  const outputIndex = readSafeJsonInteger(carrier.output_index);
+  if (outputIndex === undefined || outputIndex < 0) {
     if (!requiresItemId) {
       throw new TypeError(`Copilot OpenAI Responses event '${event.type}' carries an invalid item_id extension`);
     }
     throw new TypeError(`Copilot OpenAI Responses event '${event.type}' carries item_id without output_index`);
   }
-  return { ...carrier, item_id: trackedAt(state, carrier.output_index).publicId } as OpenAIResponsesStreamEventEx;
+  return { ...carrier, item_id: trackedAt(state, outputIndex).publicId } as OpenAIResponsesStreamEventEx;
 };
 
 // Synthesized compaction streams pair freshly minted client-safe retained

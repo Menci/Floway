@@ -7,7 +7,7 @@ import {
   type OpenAIImagesStreamEvent,
   type OpenAIImagesUsageEx,
 } from './index.ts';
-import { isJsonObject } from '@floway-dev/json-shared';
+import { isJsonNumber, isJsonObject, type MaybeRaw } from '@floway-dev/json-shared';
 
 export interface OpenAIImagesEventAccumulator {
   readonly accept: (event: OpenAIImagesStreamEvent) => void;
@@ -16,7 +16,7 @@ export interface OpenAIImagesEventAccumulator {
 
 export const createOpenAIImagesEventAccumulator = (): OpenAIImagesEventAccumulator => {
   let sawCompleted = false;
-  let created = 0;
+  let created: MaybeRaw<number> = 0;
   const data: OpenAIImage[] = [];
   let background: string | undefined;
   let outputFormat: string | undefined;
@@ -28,7 +28,7 @@ export const createOpenAIImagesEventAccumulator = (): OpenAIImagesEventAccumulat
     accept: event => {
       if (!isOpenAIImagesCompletedEvent(event)) return;
       sawCompleted = true;
-      if (typeof event.created_at === 'number') created = event.created_at;
+      if (isJsonNumber(event.created_at)) created = event.created_at;
       if (typeof event.b64_json === 'string' && event.b64_json.length > 0) {
         data.push({ b64_json: event.b64_json });
       }

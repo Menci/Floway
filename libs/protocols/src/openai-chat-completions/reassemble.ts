@@ -1,7 +1,7 @@
 import { captureExtras } from '../common/reassemble-extras.ts';
 import { isOpenAIChatCompletionsErrorEvent, openaiChatCompletionsErrorPayloadMessage } from './errors.ts';
 import type { OpenAIChatCompletionsChoiceNonStreaming, OpenAIChatCompletionsChoiceNonStreamingEx, OpenAIChatCompletionsDelta, OpenAIChatCompletionsAssistantDeltaEx, OpenAIChatCompletionsAssistantOutputMessageEx, OpenAIChatCompletionsFinishReason, OpenAIChatCompletionsResultEx, OpenAIChatCompletionsStreamEventEx, OpenAIChatCompletionsToolCall, OpenAIChatCompletionsAudio, OpenAIChatCompletionsLogprobs } from './index.ts';
-import { isJsonObject, readSafeJsonInteger, type MaybeRaw } from '@floway-dev/json-shared';
+import { isJsonObject, requireNonNegativeJsonInteger, type MaybeRaw } from '@floway-dev/json-shared';
 
 // OpenAI-compatible relays (e.g. SenseNova) can serialize an unset streaming
 // `finish_reason` as `""` instead of `null`; official SDKs and gateways treat
@@ -64,8 +64,7 @@ const accumulateToolCalls = (choice: ChoiceAccumulator, value: OpenAIChatComplet
   if (value == null) return;
 
   for (const toolCall of value) {
-    const toolIndex = readSafeJsonInteger(toolCall.index);
-    if (toolIndex === undefined || toolIndex < 0) throw new RangeError(`Invalid Chat Completions tool call index: ${String(toolCall.index)}`);
+    const toolIndex = requireNonNegativeJsonInteger(toolCall.index, 'Chat Completions tool call index');
     const fn = toolCall.function;
     const custom = toolCall.custom;
     const current: ToolCallAccumulator = choice.toolCalls.get(toolIndex) ?? { id: '', name: '', arguments: '', type: 'function', extras: {} };
@@ -218,8 +217,7 @@ export const createOpenAIChatCompletionsEventAccumulator = (): OpenAIChatComplet
     captureExtras(chunk, KNOWN_CHUNK_KEYS, chunkExtras);
 
     for (const streamed of chunk.choices) {
-      const choiceIndex = readSafeJsonInteger(streamed.index);
-      if (choiceIndex === undefined || choiceIndex < 0) throw new RangeError(`Invalid Chat Completions choice index: ${String(streamed.index)}`);
+      const choiceIndex = requireNonNegativeJsonInteger(streamed.index, 'Chat Completions choice index');
       const choice = choices.get(choiceIndex) ?? createChoiceAccumulator(choiceIndex);
       choices.set(choiceIndex, choice);
       captureExtras(streamed, KNOWN_CHOICE_KEYS, choice.choiceExtras);

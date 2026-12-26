@@ -1,6 +1,6 @@
 import type { OpenAICompletionsChoice, OpenAICompletionsResult, OpenAICompletionsStreamEventEx, OpenAICompletionsUsage } from './index.ts';
 import { isOpenAICompletionsErrorEvent, openaiCompletionsErrorPayloadMessage } from './stream.ts';
-import { isJsonObject, readSafeJsonInteger, type MaybeRaw } from '@floway-dev/json-shared';
+import { isJsonObject, requireNonNegativeJsonInteger, type MaybeRaw } from '@floway-dev/json-shared';
 
 // Fold a /v1/completions streaming chunk sequence back into the
 // single-shot envelope used by the dashboard's dump renderer. The
@@ -67,8 +67,7 @@ export const reassembleOpenAICompletionsEvents = async (chunks: AsyncIterable<Op
       // Placeholder choices (only `index`, no `text` / `finish_reason`)
       // appear in the Zhipu/GLM vLLM fork's final usage chunk; they
       // contribute nothing here.
-      const choiceIndex = readSafeJsonInteger(choice.index);
-      if (choiceIndex === undefined || choiceIndex < 0) throw new RangeError(`Invalid Completions choice index: ${String(choice.index)}`);
+      const choiceIndex = requireNonNegativeJsonInteger(choice.index, 'Completions choice index');
       const accumulator = choices.get(choiceIndex) ?? { text: '', finishReason: null, logprobs: undefined };
       if (choice.text !== undefined) accumulator.text += choice.text;
       if (choice.finish_reason) accumulator.finishReason = choice.finish_reason;

@@ -82,12 +82,16 @@ export const sumGeminiGenerateContentUsage = (
         Array.isArray(rightVal) ? (rightVal as GeminiGenerateContentModalityTokenCount[]) : undefined,
       );
       if (summed !== undefined) merged[key] = summed;
-    } else if (readFiniteJsonNumber(leftVal) !== undefined || readFiniteJsonNumber(rightVal) !== undefined) {
-      merged[key] = (readFiniteJsonNumber(leftVal) ?? 0) + (readFiniteJsonNumber(rightVal) ?? 0);
-    } else if (rightVal !== undefined) {
-      merged[key] = rightVal;
-    } else if (leftVal !== undefined) {
-      merged[key] = leftVal;
+    } else {
+      const leftNum = readFiniteJsonNumber(leftVal);
+      const rightNum = readFiniteJsonNumber(rightVal);
+      if (leftNum !== undefined || rightNum !== undefined) {
+        merged[key] = (leftNum ?? 0) + (rightNum ?? 0);
+      } else if (rightVal !== undefined) {
+        merged[key] = rightVal;
+      } else if (leftVal !== undefined) {
+        merged[key] = leftVal;
+      }
     }
   }
 

@@ -10,7 +10,13 @@ import type {
   LoweringStreamRestorer,
   LowerRequestResult,
 } from '../types.ts';
-import { isJsonObject, isLazyText, readSafeJsonInteger, type TextValue } from '@floway-dev/json-shared';
+import {
+  isJsonObject,
+  isLazyText,
+  readSafeJsonInteger,
+  requireNonNegativeJsonInteger,
+  type TextValue,
+} from '@floway-dev/json-shared';
 import {
   isOpenAIChatCompletionsErrorEvent,
   isOpenAIChatCompletionsTerminalFinishReason,
@@ -304,8 +310,7 @@ const createOpenAIChatCompletionsCustomToolStreamRestorer = (
     let mutated = false;
 
     for (const choice of event.choices) {
-      const choiceIndex = readSafeJsonInteger(choice.index);
-      if (choiceIndex === undefined || choiceIndex < 0) throw new RangeError(`Invalid Chat Completions choice index: ${String(choice.index)}`);
+      const choiceIndex = requireNonNegativeJsonInteger(choice.index, 'Chat Completions choice index');
       const state = stateForChoice(choiceIndex, envelope);
       const rawDelta = choice.delta as OpenAIChatCompletionsAssistantDeltaEx | undefined;
       const rawToolCalls = rawDelta?.tool_calls;
@@ -332,8 +337,7 @@ const createOpenAIChatCompletionsCustomToolStreamRestorer = (
         };
 
         for (const call of rawToolCalls) {
-          const toolIndex = readSafeJsonInteger(call.index);
-          if (toolIndex === undefined || toolIndex < 0) throw new RangeError(`Invalid Chat Completions tool call index: ${String(call.index)}`);
+          const toolIndex = requireNonNegativeJsonInteger(call.index, 'Chat Completions tool call index');
 
           if (state.passthrough.has(toolIndex)) {
             emittedCalls.push(call);
@@ -428,7 +432,7 @@ const createOpenAIChatCompletionsCustomToolStreamRestorer = (
           for (const flushedCall of flushed) {
             const flushedCustom = flushedCall.custom;
             if (flushedCustom !== undefined) {
-              const existingIdx = mergedToolCalls.findIndex(entry => entry.index === flushedCall.index);
+              const existingIdx = mergedToolCalls.findIndex(entry => readSafeJsonInteger(entry.index) === flushedCall.index);
               if (existingIdx !== -1) {
                 const existing = mergedToolCalls[existingIdx]!;
                 mergedToolCalls[existingIdx] = {

@@ -5,13 +5,17 @@ import {
   isJsonObject,
   isRawNumber,
   jsonInteger,
+  jsonNumberText,
   parseJSONWithRawNumbers,
   parsePartialJSONWithRawNumbers,
   rawJsonNumber,
   readFiniteJsonNumber,
   readSafeJsonInteger,
+  requireFiniteJsonNumber,
+  requireNonNegativeJsonInteger,
+  requireSafeJsonInteger,
 } from '../src/json.ts';
-import { assert, assertEquals } from '@floway-dev/test-utils';
+import { assert, assertEquals, assertThrows } from '@floway-dev/test-utils';
 
 test('parseJSONWithRawNumbers preserves every number token that would serialize differently', () => {
   const source = '{"safe":9007199254740991,"decimal":1.25,"rounded":0.10000000000000001,"negativeZero":-0,"negDecimalZero":-0.0,"subMicro":0.0000001,"exponent":1e2,"trailing":1.2300,"large":900719925474099312345,"overflow":1e999}';
@@ -81,6 +85,14 @@ test('isJsonObject rejects raw JSON numbers and rawJsonNumber validates numeric 
   assertEquals(isJsonObject({ rawJSON: '1.0' }), true);
   assertEquals(isRawNumber({ rawJSON: '1.0' }), false);
 
+  const json = JSON as typeof JSON & { rawJSON: (text: string) => unknown };
+  const rawBool = json.rawJSON('true');
+  assertEquals(isRawNumber(rawBool), false);
+  assertEquals(isJsonObject(rawBool), false);
+
+  assertEquals(jsonNumberText(42), '42');
+  assertEquals(jsonNumberText(token), '1.0');
+
   for (const invalid of ['true', 'null', '"1"', ' 1', '1.']) {
     let threw = false;
     try {
@@ -126,4 +138,16 @@ test('jsonInteger matches parseJSONWithRawNumbers canonical representation', () 
   const raw = jsonInteger(9007199254740993n);
   assert(isRawNumber(raw));
   assertEquals(JSON.stringify(raw), '9007199254740993');
+});
+
+test('require* numeric validators format invalid null-prototype RawJsonNumber tokens without throwing TypeError', () => {
+  assertEquals(requireFiniteJsonNumber(rawJsonNumber('1.5'), 'field'), 1.5);
+  assertEquals(requireSafeJsonInteger(rawJsonNumber('-1.0'), 'field'), -1);
+  assertEquals(requireNonNegativeJsonInteger(rawJsonNumber('0.0'), 'field'), 0);
+
+  assertThrows(() => requireFiniteJsonNumber(rawJsonNumber('1e400'), 'usage.input_tokens'), RangeError, '1e400');
+  assertThrows(() => requireSafeJsonInteger(rawJsonNumber('1.5'), 'call.index'), RangeError, '1.5');
+  assertThrows(() => requireNonNegativeJsonInteger(rawJsonNumber('-1.0'), 'event.index'), RangeError, '-1.0');
+  assertThrows(() => requireNonNegativeJsonInteger(rawJsonNumber('9007199254740993'), 'event.index'), RangeError, '9007199254740993');
+  assertThrows(() => requireNonNegativeJsonInteger(Object.create(null), 'event.index'), RangeError, '[object Object]');
 });

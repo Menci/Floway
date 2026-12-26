@@ -1,22 +1,27 @@
 import type { OpenWire } from '../common/open-wire.ts';
 import type * as Beta from './sdk-beta.ts';
 import type * as Native from './sdk-stable.ts';
-import { isRawNumber, readFiniteJsonNumber, readSafeJsonInteger, type MaybeRaw } from '@floway-dev/json-shared';
+import {
+  isJsonObject,
+  readFiniteJsonNumber,
+  requireNonNegativeJsonInteger,
+  type MaybeRaw,
+} from '@floway-dev/json-shared';
 
 export type AnthropicMessagesUsageIteration = OpenWire<Beta.BetaIterationsUsage[number]>;
 
-const cloneJsonPreservingRaw = <T>(value: T): T => {
-  if (value === null || typeof value !== 'object' || isRawNumber(value)) return value;
-  if (Array.isArray(value)) return value.map(cloneJsonPreservingRaw) as T;
+const cloneJsonPreservingRaw = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(cloneJsonPreservingRaw);
+  if (!isJsonObject(value)) return value;
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(value)) {
-    out[key] = cloneJsonPreservingRaw((value as Record<string, unknown>)[key]);
+    out[key] = cloneJsonPreservingRaw(value[key]);
   }
-  return out as T;
+  return out;
 };
 
 export const cloneAnthropicMessagesUsageIterations = (iterations: AnthropicMessagesUsageIteration[] | null): AnthropicMessagesUsageIteration[] | null =>
-  iterations === null ? null : cloneJsonPreservingRaw(iterations);
+  iterations === null ? null : cloneJsonPreservingRaw(iterations) as AnthropicMessagesUsageIteration[];
 
 export interface AnthropicMessagesCacheCreationTtlTokens {
   ephemeral_5m_input_tokens?: MaybeRaw<number>;
@@ -31,10 +36,7 @@ export interface AnthropicMessagesCacheCreationTtlSnapshot {
 // Both SDK variants share required nullable fields; beta-only fields remain
 // optional in the unified wire view. Open-string values pass through unchanged.
 // https://github.com/anthropics/anthropic-sdk-typescript/blob/d49bdab458000bcdffe77bd84b03293f31824fb3/src/resources/messages/messages.ts#L3905-L3955
-export type AnthropicMessagesUsage = Omit<OpenWire<Native.Usage>, 'service_tier'> & Partial<Pick<OpenWire<Beta.BetaUsage>, 'iterations' | 'fallback_credit'>> & {
-  service_tier: OpenWire<Native.Usage['service_tier']>;
-  speed?: OpenWire<Beta.BetaUsage['speed']>;
-};
+export type AnthropicMessagesUsage = OpenWire<Native.Usage> & Partial<Pick<OpenWire<Beta.BetaUsage>, 'iterations' | 'fallback_credit' | 'speed'>>;
 
 export type AnthropicMessagesUsageDelta = Omit<Pick<AnthropicMessagesUsage, 'input_tokens' | 'output_tokens' | 'cache_read_input_tokens' | 'cache_creation_input_tokens' | 'output_tokens_details' | 'server_tool_use' | 'iterations' | 'fallback_credit'>, 'input_tokens'> & {
   input_tokens: MaybeRaw<number> | null;
@@ -173,21 +175,15 @@ export const mergeAnthropicMessagesUsageSnapshot = (
   };
 };
 
-const requireNonNegativeSafeInteger = (name: string, value: MaybeRaw<number> | undefined): number | undefined => {
-  if (value === undefined) return undefined;
-  const parsed = readSafeJsonInteger(value);
-  if (parsed === undefined || parsed < 0) {
-    throw new RangeError(`${name} must be a non-negative safe integer: ${String(value)}`);
-  }
-  return parsed;
-};
+const optionalNonNegativeInteger = (name: string, value: MaybeRaw<number> | undefined): number | undefined =>
+  value === undefined ? undefined : requireNonNegativeJsonInteger(value, name);
 
 export const splitAnthropicMessagesCacheCreationTokens = (
   usage: AnthropicMessagesCacheCreationUsage,
 ): { cacheWrite: number; cacheWrite1h: number } => {
-  const flat = requireNonNegativeSafeInteger('cache_creation_input_tokens', usage.cache_creation_input_tokens);
-  const cacheWrite5m = requireNonNegativeSafeInteger('ephemeral_5m_input_tokens', usage.cache_creation?.ephemeral_5m_input_tokens);
-  const cacheWrite1h = requireNonNegativeSafeInteger('ephemeral_1h_input_tokens', usage.cache_creation?.ephemeral_1h_input_tokens);
+  const flat = optionalNonNegativeInteger('cache_creation_input_tokens', usage.cache_creation_input_tokens);
+  const cacheWrite5m = optionalNonNegativeInteger('ephemeral_5m_input_tokens', usage.cache_creation?.ephemeral_5m_input_tokens);
+  const cacheWrite1h = optionalNonNegativeInteger('ephemeral_1h_input_tokens', usage.cache_creation?.ephemeral_1h_input_tokens);
 
   if (flat === undefined) {
     return { cacheWrite: cacheWrite5m ?? 0, cacheWrite1h: cacheWrite1h ?? 0 };

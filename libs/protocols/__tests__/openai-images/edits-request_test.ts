@@ -10,6 +10,7 @@ import {
   encodeBase64,
   encodeHex,
   isLazyText,
+  rawJsonNumber,
   type ExternalBlobRef,
   type LazyText,
 } from '@floway-dev/json-shared';
@@ -80,13 +81,13 @@ test('serializeOpenAIImagesEditsRequest uses singular image for one upload and i
   const multiple = serializeOpenAIImagesEditsRequest({
     images: [{ type: 'upload', file: first }, { type: 'upload', file: second }],
     mask: { type: 'inline', reference: { image_url: 'data:image/png;base64,bWFzaw==' } },
-    parameters: { prompt: 'multiple', n: 2 },
+    parameters: { prompt: 'multiple', n: rawJsonNumber('2.0') },
   }, 'gpt-image');
   expect(multiple).toEqual({
     kind: 'multipart',
     parts: [
       { name: 'prompt', value: 'multiple' },
-      { name: 'n', value: '2' },
+      { name: 'n', value: '2.0' },
       { name: 'image[]', value: first },
       { name: 'image[]', value: second },
       { name: 'mask', value: { name: 'image-2', mediaType: 'image/png', bytes: textEncoder.encode('mask') } },

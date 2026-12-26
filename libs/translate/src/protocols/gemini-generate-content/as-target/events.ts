@@ -14,7 +14,7 @@ import { generateContentServiceTierToIR } from '../service-tier.ts';
 import type { GeminiGenerateContentInputAssistantTurnState } from './assistant-turn.ts';
 import { geminiGenerateContentErrorFromEvent } from './error.ts';
 import { usageToIR } from './usage.ts';
-import { isJsonNumber, readSafeJsonInteger } from '@floway-dev/json-shared';
+import { isJsonNumber, readSafeJsonInteger, requireNonNegativeJsonInteger } from '@floway-dev/json-shared';
 import type { ProtocolFrame } from '@floway-dev/protocols/common';
 import {
   GEMINI_GENERATE_CONTENT_MISSING_TERMINAL_MESSAGE,
@@ -180,16 +180,28 @@ const groundingChunkToCitation = (
   const pageNumber = rawPageNumber !== undefined && rawPageNumber > 0
     ? rawPageNumber
     : undefined;
-  return {
-    type: 'source_citation',
-    source_kind: 'document',
-    ...(source === undefined ? {} : { source }),
+  const shared = {
+    type: 'source_citation' as const,
+    source_kind: 'document' as const,
     ...(retrieved.title === undefined ? {} : { source_label: retrieved.title }),
-    ...(sourceText === undefined ? {} : { source_text: sourceText }),
     ...(pageNumber === undefined
       ? {}
       : { source_page_range: { start_one_based: pageNumber, end_one_based_exclusive: pageNumber + 1 } }),
-  } as IROutputSourceCitation;
+  };
+  if (source !== undefined) {
+    return {
+      ...shared,
+      source,
+      ...(sourceText === undefined ? {} : { source_text: sourceText }),
+    };
+  }
+  if (sourceText !== undefined) {
+    return {
+      ...shared,
+      source_text: sourceText,
+    };
+  }
+  return undefined;
 };
 
 const applyGroundingMetadata = (choice: GenerateContentChoiceState, metadata: GeminiGenerateContentGroundingMetadata): void => {
@@ -555,8 +567,7 @@ export const readGeminiGenerateContentEvents = async function* (
     }
 
     for (const candidate of event.candidates ?? []) {
-      const wireIndex = candidate.index === undefined ? 0 : readSafeJsonInteger(candidate.index);
-      if (wireIndex === undefined || wireIndex < 0) throw new RangeError(`Invalid Gemini candidate index: ${String(candidate.index)}`);
+      const wireIndex = candidate.index === undefined ? 0 : requireNonNegativeJsonInteger(candidate.index, 'Gemini candidate index');
       const existing = choices.get(wireIndex);
 
       const finishReason = candidate.finishReason;

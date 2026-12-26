@@ -8,7 +8,7 @@ import {
   type UsageQuantities,
 } from '@floway-dev/gateway-contracts';
 import { getRepo, type Repo } from '@floway-dev/gateway-repo';
-import { readFiniteJsonNumber } from '@floway-dev/json-shared';
+import { isJsonObject, readFiniteJsonNumber } from '@floway-dev/json-shared';
 import { priceRequest, type PricingContext } from '@floway-dev/pricing';
 
 const TOKEN_USAGE_KEYS = ['input', 'input_cache_read', 'input_cache_write', 'input_cache_write_1h', 'input_image', 'output', 'output_image'] as const satisfies readonly Exclude<keyof TokenUsage, 'tier'>[];
@@ -52,25 +52,15 @@ export const tokenUsage = (counts: TokenUsage): TokenUsage => {
 // no cache fields at all (Together, Perplexity, SiliconFlow, TGI, Ollama-
 // compat, plus most providers without a cache layer) fall through to zero,
 // leaving the whole prompt count on the bare input bucket.
-interface OpenAIUsageWithCacheVariants {
-  prompt_tokens_details?: {
-    cached_tokens?: unknown;
-    cache_creation_input_tokens?: unknown;
-    cache_write_tokens?: unknown;
-  };
-  prompt_cache_hit_tokens?: unknown;
-  cached_tokens?: unknown;
-}
-
 export const openAICacheTokensFromUsage = (usage: unknown): {
   readonly cacheRead: number;
   readonly cacheWrite: number;
 } => {
-  if (!usage || typeof usage !== 'object') return { cacheRead: 0, cacheWrite: 0 };
-  const u = usage as OpenAIUsageWithCacheVariants;
+  if (!isJsonObject(usage)) return { cacheRead: 0, cacheWrite: 0 };
+  const details = isJsonObject(usage.prompt_tokens_details) ? usage.prompt_tokens_details : undefined;
   return {
-    cacheRead: firstNumber([u.prompt_tokens_details?.cached_tokens, u.prompt_cache_hit_tokens, u.cached_tokens]),
-    cacheWrite: firstNumber([u.prompt_tokens_details?.cache_creation_input_tokens, u.prompt_tokens_details?.cache_write_tokens]),
+    cacheRead: firstNumber([details?.cached_tokens, usage.prompt_cache_hit_tokens, usage.cached_tokens]),
+    cacheWrite: firstNumber([details?.cache_creation_input_tokens, details?.cache_write_tokens]),
   };
 };
 

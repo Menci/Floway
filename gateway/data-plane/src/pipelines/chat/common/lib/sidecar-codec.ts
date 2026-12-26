@@ -7,6 +7,7 @@ import {
   decodeForgivingBase64,
   encodeBase64,
   encodeBase64url,
+  isJsonObject,
   isRawNumber,
   rawJsonNumber,
 } from '@floway-dev/json-shared';
@@ -72,8 +73,7 @@ const restoreCBORValue = (value: unknown): unknown => {
   return value;
 };
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
+const isRecord = isJsonObject;
 
 type AuthenticatedSidecar = Record<string, unknown> & { domain: number };
 

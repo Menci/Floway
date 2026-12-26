@@ -1,5 +1,5 @@
 import { chatTargetPicker } from '../../common/index.ts';
-import { concatTextValues, isTextValue, type TextValue } from '@floway-dev/json-shared';
+import { concatTextValues, isJsonObject, isTextValue, type TextValue } from '@floway-dev/json-shared';
 import type {
   OpenAIChatCompletionsAssistantDeltaEx,
   OpenAIChatCompletionsMessageEx,
@@ -177,8 +177,7 @@ const MISTRAL_FUNCTION_CALL_FIELDS = new Set(['name', 'arguments']);
 const MISTRAL_TOOL_FIELDS = new Set(['type', 'function']);
 const MISTRAL_FUNCTION_FIELDS = new Set(['name', 'description', 'parameters', 'strict']);
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
+const isRecord = isJsonObject;
 
 const pickAllowed = (source: object, allowed: ReadonlySet<string>): Record<string, unknown> => {
   const out: Record<string, unknown> = {};

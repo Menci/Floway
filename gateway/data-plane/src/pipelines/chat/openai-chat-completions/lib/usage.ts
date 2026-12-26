@@ -8,7 +8,7 @@ import {
   usageEntryFromTokenUsage,
   type MeteringUsageOptions,
 } from '../../../common/index.ts';
-import { readFiniteJsonNumber, type MaybeRaw } from '@floway-dev/json-shared';
+import { readFiniteJsonNumber, requireFiniteJsonNumber } from '@floway-dev/json-shared';
 import { billableServiceTier } from '@floway-dev/pricing';
 import {
   splitInclusiveInputTokens,
@@ -22,16 +22,11 @@ import {
 
 type OpenAIChatCompletionsUsage = NonNullable<OpenAIChatCompletionsStreamEvent['usage']>;
 
-type OpenAIChatPromptTokensDetails = NonNullable<OpenAIChatCompletionsUsageEx['prompt_tokens_details']> & {
-  cache_write_tokens?: MaybeRaw<number>;
-};
-
 interface RawOpenAIChatCompletionsUsage extends OpenAIChatCompletionsUsageEx {
   prompt_cache_hit_tokens?: unknown;
   prompt_cache_miss_tokens?: unknown;
   cached_tokens?: unknown;
   reasoning_tokens?: unknown;
-  prompt_tokens_details?: OpenAIChatPromptTokensDetails;
 }
 
 // Some OpenAI-compatible streaming endpoints (such as Cloudflare Workers AI:
@@ -121,18 +116,14 @@ export const normalizeOpenAIChatUsageObject = (
 };
 
 const billableUsageFromOpenAIChatCompletionsUsage = (
-  usage: OpenAIChatCompletionsUsage,
+  usage: OpenAIChatCompletionsUsageEx,
   serviceTier: string | null | undefined,
 ): BillableUsage => {
-  const extensions = usage as OpenAIChatCompletionsUsageEx;
-  const cacheWrite = readFiniteJsonNumber(extensions.prompt_tokens_details?.cache_creation_input_tokens)
-    ?? readFiniteJsonNumber((extensions.prompt_tokens_details as { cache_write_tokens?: MaybeRaw<number> } | undefined)?.cache_write_tokens)
+  const cacheWrite = readFiniteJsonNumber(usage.prompt_tokens_details?.cache_creation_input_tokens)
+    ?? readFiniteJsonNumber(usage.prompt_tokens_details?.cache_write_tokens)
     ?? 0;
-  const promptTokens = readFiniteJsonNumber(usage.prompt_tokens);
-  const completionTokens = readFiniteJsonNumber(usage.completion_tokens);
-  if (promptTokens === undefined || completionTokens === undefined) {
-    throw new RangeError(`OpenAI Chat Completions usage counts must be finite numbers: prompt=${String(usage.prompt_tokens)}, completion=${String(usage.completion_tokens)}`);
-  }
+  const promptTokens = requireFiniteJsonNumber(usage.prompt_tokens, 'OpenAI Chat Completions usage.prompt_tokens');
+  const completionTokens = requireFiniteJsonNumber(usage.completion_tokens, 'OpenAI Chat Completions usage.completion_tokens');
   const { input, cacheRead } = splitInclusiveInputTokens(
     promptTokens,
     readFiniteJsonNumber(usage.prompt_tokens_details?.cached_tokens),

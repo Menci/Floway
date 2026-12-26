@@ -1,4 +1,11 @@
-import { encodeBase64, parseJSONWithRawNumbers, parseJsonNumber, readFiniteJsonNumber, type JsonNumber } from '@floway-dev/json-shared';
+import {
+  encodeBase64,
+  isJsonObject,
+  parseJSONWithRawNumbers,
+  parseJsonNumber,
+  readFiniteJsonNumber,
+  type JsonNumber,
+} from '@floway-dev/json-shared';
 import {
   isJsonMediaType,
   isLazyUploadedFile,
@@ -209,8 +216,7 @@ export interface ParsedDecisionRequest {
   request: CanonicalDecisionRequest;
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
+const isRecord = isJsonObject;
 
 const requiredString = (value: unknown, field: string): string => {
   if (typeof value !== 'string' || value.length === 0) throw new Error(`${field} must be a non-empty string`);
@@ -1451,10 +1457,11 @@ const openAIScoreProbabilities = (value: unknown, field: string): readonly { val
   if (!Array.isArray(value)) throw new Error(`${field} must be an array`);
   return value.map((entry, index) => {
     if (!isRecord(entry)) throw new Error(`${field}[${index}] must be an object`);
-    if (typeof entry.value !== 'number') throw new Error(`${field}[${index}].value must be a number`);
+    const scoreValue = readFiniteJsonNumber(entry.value);
+    if (scoreValue === undefined) throw new Error(`${field}[${index}].value must be a number`);
     if (entry.label !== undefined && typeof entry.label !== 'string') throw new Error(`${field}[${index}].label must be a string`);
     return {
-      value: entry.value,
+      value: scoreValue,
       ...(entry.label === undefined ? {} : { label: entry.label }),
       probability: finiteNumber(entry.probability, `${field}[${index}].probability`),
     };

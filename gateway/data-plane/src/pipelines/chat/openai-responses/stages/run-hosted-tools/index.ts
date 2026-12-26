@@ -14,7 +14,13 @@ import {
 import { sumOpenAIResponsesUsage, type OpenAIResponsesUsage } from '../../lib/usage.ts';
 import { imageGenerationHostedTool } from './image-generation.ts';
 import { webSearchHostedTool } from './web-search.ts';
-import { isJsonObject, parseJSONWithRawNumbers, readSafeJsonInteger, type TextValue } from '@floway-dev/json-shared';
+import {
+  isJsonObject,
+  parseJSONWithRawNumbers,
+  readSafeJsonInteger,
+  requireNonNegativeJsonInteger,
+  type TextValue,
+} from '@floway-dev/json-shared';
 import {
   createStream,
   defineStep,
@@ -834,10 +840,7 @@ const consumeTurnStreaming = async function* (args: {
     }
 
     if (event.type === 'response.output_item.added') {
-      const upstreamIndex = readSafeJsonInteger(event.output_index);
-      if (upstreamIndex === undefined || upstreamIndex < 0) {
-        throw new RangeError(`Invalid OpenAI Responses output_index: ${String(event.output_index)}`);
-      }
+      const upstreamIndex = requireNonNegativeJsonInteger(event.output_index, 'OpenAI Responses output_index');
       const addedItem = event.item;
       if (addedItem.type === 'function_call' && dispatchers.has(addedItem.name)) {
         interceptedByUpstreamIndex.set(upstreamIndex, {
@@ -870,10 +873,7 @@ const consumeTurnStreaming = async function* (args: {
     }
 
     if (event.type === 'response.output_item.done') {
-      const upstreamIndex = readSafeJsonInteger(event.output_index);
-      if (upstreamIndex === undefined || upstreamIndex < 0) {
-        throw new RangeError(`Invalid OpenAI Responses output_index: ${String(event.output_index)}`);
-      }
+      const upstreamIndex = requireNonNegativeJsonInteger(event.output_index, 'OpenAI Responses output_index');
       const intercepted = interceptedByUpstreamIndex.get(upstreamIndex);
       if (intercepted !== undefined) {
         if (

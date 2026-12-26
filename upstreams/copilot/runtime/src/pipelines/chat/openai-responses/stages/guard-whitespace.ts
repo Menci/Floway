@@ -1,5 +1,5 @@
 import { checkWhitespaceOverflow } from '../../common/lib/whitespace-overflow.ts';
-import { readSafeJsonInteger } from '@floway-dev/json-shared';
+import { requireNonNegativeJsonInteger } from '@floway-dev/json-shared';
 import {
   defineStep,
   required,
@@ -44,10 +44,7 @@ export const copilotOpenAIResponsesGuardWhitespaceStage = defineStep({
     const whitespaceByOutputIndex = new Map<number, number>();
     const guarded = transformStream(scope, body, (event, ctrl) => {
       if (event.type === 'response.function_call_arguments.delta') {
-        const outputIndex = readSafeJsonInteger(event.output_index);
-        if (outputIndex === undefined || outputIndex < 0) {
-          throw new RangeError(`Invalid OpenAI Responses output_index: ${String(event.output_index)}`);
-        }
+        const outputIndex = requireNonNegativeJsonInteger(event.output_index, 'OpenAI Responses output_index');
         const current = whitespaceByOutputIndex.get(outputIndex) ?? 0;
         const { count, exceeded } = checkWhitespaceOverflow(event.delta, current);
         whitespaceByOutputIndex.set(outputIndex, count);

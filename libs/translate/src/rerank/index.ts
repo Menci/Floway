@@ -1,4 +1,10 @@
-import { readFiniteJsonNumber } from '@floway-dev/json-shared';
+import {
+  isJsonObject,
+  parseJsonNumber,
+  readFiniteJsonNumber,
+  readSafeJsonInteger,
+  type JsonNumber,
+} from '@floway-dev/json-shared';
 import type { RerankProtocol, RerankSourceProtocol } from '@floway-dev/protocols/rerank';
 
 type RerankInput = string | Record<string, unknown>;
@@ -21,9 +27,9 @@ export interface CanonicalRerankRequest {
 
 interface CanonicalRerankResult {
   index: number;
-  relevanceScore: number;
+  relevanceScore: JsonNumber;
   document?: RerankInput;
-  embedding?: number[];
+  embedding?: JsonNumber[];
 }
 
 export interface CanonicalRerankResponse {
@@ -40,8 +46,7 @@ export interface ParsedRerankRequest {
   request: CanonicalRerankRequest;
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
+const isRecord = isJsonObject;
 
 const requiredString = (value: unknown, field: string): string => {
   if (typeof value !== 'string' || value.length === 0) throw new Error(`${field} must be a non-empty string`);
@@ -68,18 +73,20 @@ const optionalNullableFiniteNumber = (value: unknown, field: string): number | u
   value === null ? undefined : optionalFiniteNumber(value, field);
 
 const optionalPositiveInteger = (value: unknown, field: string): number | undefined => {
-  const number = optionalFiniteNumber(value, field);
-  if (number !== undefined && (!Number.isInteger(number) || number < 1)) throw new Error(`${field} must be a positive integer`);
-  return number;
+  if (value === undefined) return undefined;
+  const parsed = readSafeJsonInteger(value);
+  if (parsed === undefined || parsed < 1) throw new Error(`${field} must be a positive integer`);
+  return parsed;
 };
 
 const optionalNullablePositiveInteger = (value: unknown, field: string): number | undefined =>
   value === null ? undefined : optionalPositiveInteger(value, field);
 
 const optionalInteger = (value: unknown, field: string): number | undefined => {
-  const number = optionalFiniteNumber(value, field);
-  if (number !== undefined && !Number.isInteger(number)) throw new Error(`${field} must be an integer`);
-  return number;
+  if (value === undefined) return undefined;
+  const parsed = readSafeJsonInteger(value);
+  if (parsed === undefined) throw new Error(`${field} must be an integer`);
+  return parsed;
 };
 
 const stringArray = (value: unknown, field: string): string[] => {
@@ -314,14 +321,16 @@ export const serializeRerankRequest = (
   }
 };
 
-const optionalEmbedding = (value: unknown, field: string): number[] | undefined => {
+const optionalEmbedding = (value: unknown, field: string): JsonNumber[] | undefined => {
   if (value === undefined || value === null) return undefined;
   if (!Array.isArray(value)) throw new Error(`${field} must be an array of finite numbers`);
-  const parsed: number[] = [];
+  const parsed: JsonNumber[] = [];
   for (const item of value) {
-    const number = readFiniteJsonNumber(item);
-    if (number === undefined) throw new Error(`${field} must be an array of finite numbers`);
-    parsed.push(number);
+    try {
+      parsed.push(parseJsonNumber(item, field));
+    } catch {
+      throw new Error(`${field} must be an array of finite numbers`);
+    }
   }
   return parsed;
 };
@@ -333,10 +342,9 @@ const resultDocument = (value: unknown, field: string): RerankInput => {
 
 const resultItem = (value: unknown, field: string): CanonicalRerankResult => {
   if (!isRecord(value)) throw new Error(`${field} must be an object`);
-  const index = readFiniteJsonNumber(value.index);
-  if (index === undefined || !Number.isInteger(index) || index < 0) throw new Error(`${field}.index must be a non-negative integer`);
-  const relevanceScore = readFiniteJsonNumber(value.relevance_score);
-  if (relevanceScore === undefined) throw new Error(`${field}.relevance_score must be a finite number`);
+  const index = readSafeJsonInteger(value.index);
+  if (index === undefined || index < 0) throw new Error(`${field}.index must be a non-negative integer`);
+  const relevanceScore = parseJsonNumber(value.relevance_score, `${field}.relevance_score`);
   const embedding = optionalEmbedding(value.embedding, `${field}.embedding`);
   return {
     index,

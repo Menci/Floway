@@ -10,7 +10,7 @@ import type { SseReadableFrame } from '../common/sse.ts';
 import { isOpenAIChatCompletionsErrorEvent } from './errors.ts';
 import type { OpenAIChatCompletionsFinishReason, OpenAIChatCompletionsStreamEventEx } from './index.ts';
 import { isOpenAIChatCompletionsTerminalFinishReason } from './reassemble.ts';
-import { isJsonObject } from '@floway-dev/json-shared';
+import { isJsonObject, readSafeJsonInteger } from '@floway-dev/json-shared';
 
 export interface DecodeOpenAIChatCompletionsStreamOptions {
   signal?: AbortSignal | undefined;
@@ -48,12 +48,11 @@ export const decodeOpenAIChatCompletionsStream = async function* <TTransport = u
         if (
           isJsonObject(choice)
           && isOpenAIChatCompletionsTerminalFinishReason(choice.finish_reason as OpenAIChatCompletionsFinishReason | null | undefined)
-          && typeof choice.index === 'number'
-          && Number.isInteger(choice.index)
-          && choice.index >= 0
-          && choice.index < expectedChoices
         ) {
-          finishedChoices.add(choice.index);
+          const choiceIndex = readSafeJsonInteger(choice.index);
+          if (choiceIndex !== undefined && choiceIndex >= 0 && choiceIndex < expectedChoices) {
+            finishedChoices.add(choiceIndex);
+          }
         }
       }
     }

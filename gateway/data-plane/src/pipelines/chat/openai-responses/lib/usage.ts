@@ -9,7 +9,7 @@ import {
   type MeteringUsageOptions,
 } from '../../../common/index.ts';
 import type { StreamCompletenessTracker } from '../../common/index.ts';
-import { isJsonObject, readFiniteJsonNumber } from '@floway-dev/json-shared';
+import { isJsonObject, readFiniteJsonNumber, requireFiniteJsonNumber } from '@floway-dev/json-shared';
 import { billableServiceTier } from '@floway-dev/pricing';
 import { splitInclusiveInputTokens } from '@floway-dev/protocols/common';
 import {
@@ -107,11 +107,8 @@ export const billableUsageFromOpenAIResponsesResult = (
 ): BillableUsage | null => {
   const usage = response.usage;
   if (!usage) return null;
-  const inputTokens = readFiniteJsonNumber(usage.input_tokens);
-  const outputTokens = readFiniteJsonNumber(usage.output_tokens);
-  if (inputTokens === undefined || outputTokens === undefined) {
-    throw new RangeError(`OpenAI Responses usage counts must be finite numbers: input=${String(usage.input_tokens)}, output=${String(usage.output_tokens)}`);
-  }
+  const inputTokens = requireFiniteJsonNumber(usage.input_tokens, 'OpenAI Responses usage.input_tokens');
+  const outputTokens = requireFiniteJsonNumber(usage.output_tokens, 'OpenAI Responses usage.output_tokens');
   const cacheWrite = readFiniteJsonNumber(usage.input_tokens_details?.cache_write_tokens) ?? 0;
   const { input, cacheRead } = splitInclusiveInputTokens(
     inputTokens,

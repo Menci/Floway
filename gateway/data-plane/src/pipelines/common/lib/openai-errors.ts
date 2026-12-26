@@ -9,7 +9,7 @@ import {
   type HttpOperationError,
 } from './errors.ts';
 import { jsonErrorHttpResponse } from './http-response.ts';
-import { isJsonObject } from '@floway-dev/json-shared';
+import { isJsonObject, readSafeJsonInteger } from '@floway-dev/json-shared';
 import type { Err } from '@floway-dev/pipeline';
 import {
   eventFrame,
@@ -128,8 +128,8 @@ export const openaiErrorHttpStatus = (
   const details = isJsonObject(payload.provider_specific_fields)
     ? payload.provider_specific_fields
     : undefined;
-  const providerCode = details?.code;
-  if (typeof providerCode === 'number' && Number.isInteger(providerCode) && providerCode >= 400 && providerCode <= 599) {
+  const providerCode = readSafeJsonInteger(details?.code);
+  if (providerCode !== undefined && providerCode >= 400 && providerCode <= 599) {
     return providerCode;
   }
   for (const classification of [payload.code, payload.type, details?.code, details?.type]) {
