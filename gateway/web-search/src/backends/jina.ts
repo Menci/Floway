@@ -1,4 +1,5 @@
 import { extractUrlHostname, normalizeDomainList } from '../domain-normalize.ts';
+import { isIndexOnly } from '../ir/request.ts';
 import {
   DEFAULT_WEB_SEARCH_RESULT_COUNT,
   type WebSearchFetchPageRequest,
@@ -243,6 +244,9 @@ export const createJinaWebSearchBackend = (apiKey: string, deps?: { fetch?: type
       accept: 'application/json',
       'x-max-tokens': String(JINA_SEARCH_MAX_TOKENS_PER_RESULT),
     };
+    // Use the search index's snippets without visiting result pages.
+    // https://jina.ai/news/snippet-selection-and-url-ranking-in-deepsearch-deepresearch/
+    if (isIndexOnly(request.access)) headers['x-respond-with'] = 'no-content';
     const siteHeader = buildSiteHeader(request.allowedDomains);
     if (siteHeader !== undefined) {
       headers['x-site'] = siteHeader;

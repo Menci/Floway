@@ -115,7 +115,7 @@ export const createSearchSession = (options: SessionOptions): SearchSession => {
       backendName: active.backend,
       keyId: options.apiKeyId,
       repo: options.repo,
-      request: { urls, maxBytes, signal },
+      request: { urls, maxBytes, signal, access: filters.access },
     });
     if (signal.aborted) throw signal.reason;
     if (result.type === 'error') {

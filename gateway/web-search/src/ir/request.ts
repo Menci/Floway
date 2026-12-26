@@ -37,6 +37,10 @@ export interface SearchLimits {
   readonly maxPageBytes?: number;
 }
 
+// Both modes prohibit a live crawl, even when an index lookup misses.
+export const isIndexOnly = (access: SearchFilters['access']): boolean =>
+  access === 'cached' || access === 'indexed';
+
 export interface SearchRequestIR<Op extends SearchOperation = SearchOperation> {
   readonly operations: readonly Op[];
   readonly filters?: SearchFilters;

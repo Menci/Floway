@@ -175,6 +175,18 @@ describe('/alpha/search data plane', () => {
       expect(usage).toMatchObject([{ backend: 'tavily', keyId, action: 'search', requests: 1 }]);
     });
 
+    it('uses the search index and never dials or charges live-only extraction in cached mode', async () => {
+      const url = 'https://example.com/';
+      const { body, calls, usage } = await postLocal({
+        settings: { external_web_access: false, type: 'web_search_preview' },
+        commands: { search_query: [{ q: 'docs' }], open: [{ ref_id: url }], find: [{ ref_id: url, pattern: 'x' }] },
+      });
+      expect(calls).toMatchObject([{ query: 'docs', max_age_hours: -1 }]);
+      expect(usage).toMatchObject([{ action: 'search', requests: 1 }]);
+      expect(body.output).toContain('snippet A');
+      expect(body.output).toContain('without live access');
+    });
+
     it('does not widen filtering when global and query domains do not intersect', async () => {
       const { body, calls, usage } = await postLocal({
         settings: { filters: { allowed_domains: ['example.com'] } },

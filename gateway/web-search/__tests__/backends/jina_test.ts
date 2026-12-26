@@ -56,12 +56,17 @@ test('createJinaWebSearchBackend sends bearer auth, X-Max-Tokens, X-Site, and gl
   );
 });
 
-test('createJinaWebSearchBackend falls back to SERP description when content is absent', async () => {
+test('Jina requests only indexed snippets when live access is disabled', async () => {
+  let mode: string | null | undefined;
   await withMockedFetch(
-    () => okEnvelope([{ title: 'React', url: 'https://react.dev', description: 'short snippet' }]),
+    request => {
+      mode = request.headers.get('x-respond-with');
+      return okEnvelope([{ title: 'React', url: 'https://react.dev', description: 'short snippet' }]);
+    },
     async () => {
       const provider = createJinaWebSearchBackend('jina-test');
-      const result = await provider.search({ query: 'React' });
+      const result = await provider.search({ query: 'React', access: 'cached' });
+      assertEquals(mode, 'no-content');
       if (result.type !== 'ok') throw new Error('expected ok');
       assertEquals(result.results[0].content, [{ type: 'text', text: 'short snippet' }]);
     },

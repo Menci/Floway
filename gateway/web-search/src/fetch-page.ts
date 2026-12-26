@@ -1,3 +1,4 @@
+import { isIndexOnly } from './ir/request.ts';
 import type { WebSearchFetchPageRequest, WebSearchFetchPageResult, WebSearchBackend, WebSearchBackendName } from './types.ts';
 import { recordWebSearchUsage } from './usage.ts';
 import type { Repo } from '@floway-dev/gateway-repo';
@@ -9,8 +10,12 @@ export const fetchPageAndRecordUsage = async (args: {
   request: WebSearchFetchPageRequest;
   repo?: Repo;
 }): Promise<WebSearchFetchPageResult> => {
+  const fetchPage = isIndexOnly(args.request.access) ? args.backend.fetchIndexedPage : args.backend.fetchPage;
+  if (fetchPage === undefined) {
+    return { type: 'error', errorCode: 'unavailable', message: 'The configured search backend cannot retrieve pages without live access.' };
+  }
   try {
-    return await args.backend.fetchPage(args.request);
+    return await fetchPage.call(args.backend, args.request);
   } finally {
     // Usage recording must never mask the backend result; log and swallow
     // recording failures.

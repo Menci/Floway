@@ -144,15 +144,17 @@ const browseOneUrl = async (
   apiKey: string,
   url: string,
   maxLength: number,
+  liveCrawl: 'none' | 'fallback',
   signal?: AbortSignal,
 ): Promise<BrowseOutcome> => {
   try {
     const response = await postMicrosoftJson(httpFetch, apiKey, MICROSOFT_WEB_IQ_BROWSE_URL, {
       url,
       maxLength,
-      liveCrawl: 'fallback',
+      // https://learn.microsoft.com/en-us/web-iq/reference/browse
+      liveCrawl,
       contentFormat: 'markdown',
-      renderDynamicPages: true,
+      ...(liveCrawl === 'fallback' ? { renderDynamicPages: true } : {}),
     }, signal);
 
     // Microsoft Web IQ returns 202 with `retryAfter` when the page isn't
@@ -294,7 +296,7 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
     }
   };
 
-  const fetchPage = async (request: WebSearchFetchPageRequest): Promise<WebSearchFetchPageResult> => {
+  const fetchPage = async (request: WebSearchFetchPageRequest, liveCrawl: 'none' | 'fallback'): Promise<WebSearchFetchPageResult> => {
     if (request.urls.length === 0) {
       return { type: 'ok', pages: [], failures: [] };
     }
@@ -305,7 +307,7 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
       Math.max(MICROSOFT_WEB_IQ_BROWSE_DEFAULT_MAX_LENGTH, maxBytes),
     );
     const outcomes = await Promise.all(
-      request.urls.map(url => browseOneUrl(httpFetch, apiKey, url, browseMaxLength, request.signal)),
+      request.urls.map(url => browseOneUrl(httpFetch, apiKey, url, browseMaxLength, liveCrawl, request.signal)),
     );
 
     // Whole-batch failure (every URL transport-failed or 5xx) collapses
@@ -349,5 +351,10 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
     return { type: 'ok', pages, failures };
   };
 
-  return { search, searchImages, fetchPage };
+  return {
+    search,
+    searchImages,
+    fetchPage: request => fetchPage(request, 'fallback'),
+    fetchIndexedPage: request => fetchPage(request, 'none'),
+  };
 };

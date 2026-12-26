@@ -1,4 +1,5 @@
 import { extractUrlHostname, normalizeDomainList } from '../domain-normalize.ts';
+import { isIndexOnly } from '../ir/request.ts';
 import {
   DEFAULT_WEB_SEARCH_RESULT_COUNT,
   type WebSearchFetchPageRequest,
@@ -168,6 +169,8 @@ export const createTavilyWebSearchBackend = (apiKey: string, deps?: { fetch?: ty
       query: validatedQuery.query,
       max_results: limit,
     };
+    // https://docs.tavily.com/documentation/api-reference/endpoint/search
+    if (isIndexOnly(request.access)) body.max_age_hours = -1;
     if (typeof request.userLocation?.country === 'string' && request.userLocation.country.trim().length > 0) {
       body.country = request.userLocation.country.trim();
     }

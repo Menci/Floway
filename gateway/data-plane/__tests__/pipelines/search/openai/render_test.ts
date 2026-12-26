@@ -10,7 +10,7 @@ import {
   renderAlphaSearchOutput,
   renderWebSearchCallOutput,
 } from '../../../../src/pipelines/search/openai/render.ts';
-import { localSearchSettings, searchOptionsForCall } from '../../../../src/pipelines/search/openai/settings.ts';
+import { localHostedSearchSettings, localSearchSettings, searchOptionsForCall } from '../../../../src/pipelines/search/openai/settings.ts';
 import type { SearchResultIR } from '@floway-dev/gateway-web-search';
 
 const commandsFor = (commands: Record<string, unknown>) => parseWebSearchOperations(commands).ops;
@@ -49,6 +49,8 @@ test('retains access, location and per-call limits without letting unimplemented
     maxResults: 40,
   });
   expect(searchOptionsForCall(settings, undefined).limits?.maxResults).toBe(40);
+  expect(localHostedSearchSettings({ type: 'web_search_preview', external_web_access: false }).filters.access).toBeUndefined();
+  expect(localHostedSearchSettings({ type: 'web_search', external_web_access: false }).filters.access).toBe('cached');
   expect(parseWebSearchOperations({ open: [{ ref_id: 'https://site.test', lineno: 2 }] }).unsupported).toContain('commands.open[0].lineno');
   expect(parseWebSearchOperations({ image_query: [{ q: 'x' }] }).unsupported).toContain('commands.image_query');
 });

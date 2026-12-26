@@ -48,6 +48,7 @@ export interface WebSearchPreviewResult {
 
 export interface WebSearchFetchPageRequest {
   urls: string[];
+  readonly access?: SearchFilters['access'];
   // Per-page UTF-8 byte cap; defaults to `DEFAULT_FETCH_PAGE_MAX_BYTES` when omitted.
   maxBytes?: number | undefined;
   // See WebSearchBackendRequest.signal — same semantics: providers
@@ -73,9 +74,12 @@ export type WebSearchFetchPageResult =
   | WebSearchBackendErrorResult;
 
 export interface WebSearchBackend {
+  // Searches must honor the requested access mode. Retrieving whole pages
+  // without a live fallback requires explicit support from the backend.
   search(request: WebSearchBackendRequest): Promise<WebSearchBackendResult>;
   searchImages(request: WebSearchBackendRequest): Promise<WebSearchImageBackendResult>;
   fetchPage(request: WebSearchFetchPageRequest): Promise<WebSearchFetchPageResult>;
+  fetchIndexedPage?(request: WebSearchFetchPageRequest): Promise<WebSearchFetchPageResult>;
 }
 
 export type ConfiguredWebSearchBackend =

@@ -17,7 +17,7 @@ import {
 import {
   CONTEXT_SIZE_TO_MAX_RESULTS,
   DEFAULT_SEARCH_CONTEXT_SIZE,
-  localSearchSettings,
+  localHostedSearchSettings,
   searchOptionsForCall,
 } from '../../../../search/openai/settings.ts';
 import { openaiResponsesTargetPicker } from '../../lib/shape.ts';
@@ -597,7 +597,7 @@ const createSearchDispatcher = (
       localSession ??= services.localWebSearch.createSession({ apiKeyId: services.auth.apiKey.id });
       const result = await localSession.execute({
         operations: ops.filter(isLocalOperation),
-        ...searchOptionsForCall(localSearchSettings(tool), commands.response_length),
+        ...searchOptionsForCall(localHostedSearchSettings(tool), commands.response_length),
       }, signal);
       return { kind: 'ok', data: projectResponsesSearch(ops, result, includeSources) };
     };

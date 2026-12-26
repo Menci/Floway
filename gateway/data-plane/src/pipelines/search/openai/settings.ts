@@ -70,6 +70,15 @@ export const localSearchSettings = (
   };
 };
 
+// Only Responses preview tools ignore external_web_access. Alpha settings
+// are open objects and may contain an unrelated extension named "type".
+// https://developers.openai.com/api/docs/guides/tools-web-search
+export const localHostedSearchSettings = (tool: OpenAIResponsesWebSearchTool): OpenAISearchSettings => {
+  if (tool.type !== 'web_search_preview' && tool.type !== 'web_search_preview_2025_03_11') return localSearchSettings(tool);
+  const { external_web_access: _ignored, ...settings } = tool;
+  return localSearchSettings(settings);
+};
+
 export const searchOptionsForCall = (
   settings: OpenAISearchSettings,
   responseLength: unknown,

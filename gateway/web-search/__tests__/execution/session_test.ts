@@ -188,6 +188,24 @@ test.each([
   expect(await repo.webSearchUsage.listAll()).toMatchObject([{ backend: name, action: 'fetch_page', requests: 2 }]);
 });
 
+test('Web IQ uses its index without live crawl for restricted pages and keeps live results separate', async () => {
+  const url = 'https://example.com/';
+  const calls: unknown[] = [];
+  const { session } = sessionFor(createMicrosoftWebIqWebSearchBackend('test', {
+    fetch: async (_input, options) => {
+      calls.push(JSON.parse(String(options?.body)));
+      return Response.json({ url, content: 'needle' });
+    },
+  }), 'microsoft-web-iq');
+  const operations = [{ kind: 'find', id: 0, url, pattern: 'needle' }] as const;
+  for (const access of ['live', 'indexed', 'indexed']) {
+    const result = await session.execute({ operations, filters: { access } }, new AbortController().signal);
+    expect(result.outcomes[0]).toMatchObject({ status: 'ok', value: { result: { matches: [{ matched: 'needle' }] } } });
+  }
+  expect(calls).toMatchObject([{ liveCrawl: 'fallback', renderDynamicPages: true }, { liveCrawl: 'none' }]);
+  expect(calls[1]).not.toHaveProperty('renderDynamicPages');
+});
+
 test('rejects duplicate IDs and pre-cancelled work before resolving the backend', async () => {
   const { session, getBackend, repo } = sessionFor({});
   const controller = new AbortController();
