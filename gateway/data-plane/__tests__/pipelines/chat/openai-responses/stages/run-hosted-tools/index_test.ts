@@ -5,6 +5,7 @@ import { getCompiledDataPlane } from '../../../../../../src/pipelines/compiled.t
 import { createTestPipelineEnv, makeTestApiKey } from '../../../../common/test-fixtures.ts';
 import {
   invokeHttpEntry,
+  makeFunctionCallTurnEvents,
   makeSimpleResponseEvents,
   parseSseEvents,
   seedUpstreamModel,
@@ -29,8 +30,6 @@ import {
 import type {
   CanonicalOpenAIResponsesPayload,
   OpenAIResponsesOutputItemEx,
-  OpenAIResponsesResultEx,
-  OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import { jsonResponse, MemoryFileStore, runPipeline, withMockedFetch } from '@floway-dev/test-utils';
 import {
@@ -44,73 +43,6 @@ import {
   stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/upstream/testing';
-
-const makeFunctionCallTurnEvents = (args: {
-  readonly model: string;
-  readonly callId: string;
-  readonly itemId: string;
-  readonly name: string;
-  readonly argumentsJson: string;
-  readonly usage?: OpenAIResponsesResultEx['usage'];
-}): readonly OpenAIResponsesStreamEventEx[] => {
-  const fnItem: OpenAIResponsesOutputItemEx = {
-    type: 'function_call',
-    id: args.itemId,
-    call_id: args.callId,
-    name: args.name,
-    arguments: args.argumentsJson,
-    status: 'completed',
-  };
-  const base: OpenAIResponsesResultEx = {
-    id: 'resp_turn_1',
-    object: 'response',
-    model: args.model,
-    status: 'in_progress',
-    output: [],
-    error: null,
-    incomplete_details: null,
-  };
-  return [
-    { type: 'response.created', sequence_number: 0, response: base },
-    { type: 'response.in_progress', sequence_number: 1, response: base },
-    {
-      type: 'response.output_item.added',
-      sequence_number: 2,
-      output_index: 0,
-      item: { ...fnItem, status: 'in_progress', arguments: '' },
-    },
-    {
-      type: 'response.function_call_arguments.delta',
-      sequence_number: 3,
-      item_id: args.itemId,
-      output_index: 0,
-      delta: args.argumentsJson,
-    },
-    {
-      type: 'response.function_call_arguments.done',
-      sequence_number: 4,
-      item_id: args.itemId,
-      output_index: 0,
-      arguments: args.argumentsJson,
-    },
-    {
-      type: 'response.output_item.done',
-      sequence_number: 5,
-      output_index: 0,
-      item: fnItem,
-    },
-    {
-      type: 'response.completed',
-      sequence_number: 6,
-      response: {
-        ...base,
-        status: 'completed',
-        output: [fnItem],
-        usage: args.usage ?? { input_tokens: 15, output_tokens: 6, total_tokens: 21 },
-      },
-    },
-  ];
-};
 
 const makeWebSearchConfig = (passthroughOpenAiSearch = false): WebSearchConfig => ({
   backend: 'tavily',
