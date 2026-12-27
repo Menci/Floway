@@ -1,11 +1,10 @@
 import { AreaChart, LineChart, type CustomizedCalloutData } from '@fluentui/react-charts';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { useLayoutEffect, useMemo, useRef, type ComponentProps } from 'react';
 
 import { useTranslation } from '../../i18n/translation';
-import type { ChartBucket } from '../monitoring/dashboard-time';
 import { hasUsageCallout, UsageChartCallout } from './callout';
 import type { CalloutPoint, UsageChartModel } from './types';
-import { AssumedChartHover, chartHoverPointer, ChartHost, chartMargins, chartPlotWidth, chartTickCount, chartTickValues, FluentChartPointMarkers, formatAxisDate, LinkedChartAssumedHover, nearestChartPoint, useChartFrame, useLinkedChartHover, visibleSeriesData, type ChartHoverPointer } from '@floway-dev/web-charts';
+import { ChartHost, chartMargins, chartPlotWidth, chartTickCount, chartTickValues, FluentChartPlot, formatAxisDate, useChartFrame, visibleSeriesData } from '@floway-dev/web-charts';
 import { makeStyles } from '@floway-dev/web-winui';
 
 // Distinct hues are how a multi-series plot is read, so the series paint is
@@ -33,72 +32,34 @@ export function UsageChart({ chart, hidden, valueFormatter }: { chart: UsageChar
   const entryByLegend = useMemo(() => new Map(chart.entries.map(entry => [entry.legend, entry])), [chart.entries]);
   const visibleData = useMemo(() => visibleSeriesData(chart.entries, chart.plot.data, hidden), [chart.entries, chart.plot.data, hidden]);
   const labelByTime = useMemo(() => new Map(chart.buckets.map(bucket => [bucket.date.getTime(), bucket.label])), [chart.buckets]);
-  const { assumedHover, pointerStore, report } = useLinkedChartHover();
-  const [realHover, setRealHover] = useState(false);
-  const pointerRef = useRef<ChartHoverPointer | null>(null);
-  const realBucketRef = useRef<ChartBucket | null>(null);
-  const first = chart.buckets[0]?.date.getTime();
-  const last = chart.buckets.at(-1)?.date.getTime();
-  // A line form drops the buckets a series has no reading in, so the times the
-  // plot can answer for are the ones its series actually carry.
-  const plottedTimes = useMemo(() => [...new Set(visibleData.lineChartData?.flatMap(series =>
-    series.data.flatMap(point => point.x instanceof Date ? [point.x.getTime()] : [])) ?? [])].sort((left, right) => left - right), [visibleData]);
-  const pointAt = useCallback((xRatio: number) => {
-    if (first === undefined || last === undefined) return null;
-    return nearestChartPoint(plottedTimes, first + xRatio * (last - first), candidate => candidate);
-  }, [first, last, plottedTimes]);
-  const positionOf = useCallback((time: number) => first === undefined || last === undefined || first === last ? null : (time - first) / (last - first), [first, last]);
 
-  const renderCallout = useCallback((point: CalloutPoint | null) => (
-    <UsageChartCallout chart={chart} labelByTime={labelByTime} point={point} valueFormatter={valueFormatter} />
-  ), [chart, labelByTime, valueFormatter]);
-
-  // The chart keeps its own hover state across a query switch, so it
+  const renderCallout = (point: CalloutPoint) => hasUsageCallout(chart, point)
+    ? <UsageChartCallout chart={chart} labelByTime={labelByTime} point={point} valueFormatter={valueFormatter} />
+    : null;
+  // The chart keeps its own focus state across a query switch, so it
   // can ask for a callout carrying legends from the dataset it just replaced.
   // Such a row is dropped rather than substituted -- a table describing the
   // data must not name a series the data does not have.
-  const reportRealHover = useCallback((bucket: ChartBucket | null) => {
-    realBucketRef.current = bucket;
-    setRealHover(bucket !== null);
-    if (bucket === null) {
-      report(null);
-      return;
-    }
-    // The reported position must be one this plot reads back as the point on
-    // screen, which a pointer left behind by the mouse is not once a keyboard
-    // focus moves the hover elsewhere.
-    const timestamp = bucket.date.getTime();
-    const retained = pointerRef.current !== null && pointAt(pointerRef.current.xRatio) === timestamp ? pointerRef.current : null;
-    const position = positionOf(timestamp);
-    report(retained ?? (position === null ? null : { xRatio: position, yRatio: 0.5 }));
-  }, [pointAt, positionOf, report]);
-
-  const lineCallout = useCallback((data?: CustomizedCalloutData) => {
-    if (!data) return null;
-    const point = {
-      x: data.x,
-      rows: data.values.flatMap(value => {
-        const entry = entryByLegend.get(value.legend);
-        return entry ? [{ id: entry.id, label: entry.label, color: value.color, value: Number(value.y) }] : [];
-      }),
-    };
-    const timestamp = data.x instanceof Date ? data.x.getTime() : Number(data.x);
-    const bucket = chart.buckets.find(candidate => candidate.date.getTime() === timestamp);
-    return bucket && hasUsageCallout(chart, point)
-      ? <UsageRealHover bucket={bucket} onChange={reportRealHover}>{renderCallout(point)}</UsageRealHover>
-      : renderCallout(point);
-  }, [chart, entryByLegend, renderCallout, reportRealHover]);
+  const focusCallout = (data?: CustomizedCalloutData) => data ? renderCallout({
+    x: data.x,
+    rows: data.values.flatMap(value => {
+      const entry = entryByLegend.get(value.legend);
+      return entry ? [{ id: entry.id, label: entry.label, color: value.color, value: Number(value.y) }] : [];
+    }),
+  }) : null;
+  const pointerCallout = (time: number) => renderCallout({
+    x: new Date(time),
+    rows: visibleData.lineChartData?.flatMap(series => {
+      const entry = entryByLegend.get(series.legend);
+      const value = series.data.find(candidate => candidate.x instanceof Date && candidate.x.getTime() === time);
+      return entry && value ? [{ id: entry.id, label: entry.label, color: series.color!, value: Number(value.y) }] : [];
+    }) ?? [],
+  });
 
   const hasData = visibleData.lineChartData?.some(series => series.data.length > 0) ?? false;
 
   return (
-    <ChartHost className={areaBoundaryStyles.root} emptyText={t('monitoring.usage.empty')} hasData={hasData}
-      onMouseEnter={() => setRealHover(true)} onMouseLeave={() => { pointerRef.current = null; reportRealHover(null); }}
-      onMouseMove={event => {
-        const pointer = chartHoverPointer(event.currentTarget, event.clientX, event.clientY);
-        pointerRef.current = pointer;
-        if (realBucketRef.current !== null) report(pointer);
-      }}>
+    <ChartHost className={areaBoundaryStyles.root} emptyText={t('monitoring.usage.empty')} hasData={hasData}>
       {({ element, size }) => {
         const tickCount = chartTickCount(chartPlotWidth(size.width), chart.buckets.length <= 24 ? 6 : 7);
         const tickValues = chartTickValues(chart.buckets, tickCount).map(bucket => bucket.date);
@@ -107,13 +68,12 @@ export function UsageChart({ chart, hidden, valueFormatter }: { chart: UsageChar
           <StackedAreaChart
             customDateTimeFormatter={formatAxisDate}
             data={visibleData}
-            element={element}
             enablePerfOptimization
             height={size.height}
             hideLegend
             margins={chartMargins}
             mode="tonexty"
-            onRenderCalloutPerStack={lineCallout}
+            onRenderCalloutPerStack={focusCallout}
             styles={chartRootStyles}
             tickValues={tickValues}
             width={size.width}
@@ -128,7 +88,7 @@ export function UsageChart({ chart, hidden, valueFormatter }: { chart: UsageChar
             height={size.height}
             hideLegend
             margins={chartMargins}
-            onRenderCalloutPerStack={lineCallout}
+            onRenderCalloutPerStack={focusCallout}
             styles={chartRootStyles}
             tickValues={tickValues}
             width={size.width}
@@ -137,56 +97,26 @@ export function UsageChart({ chart, hidden, valueFormatter }: { chart: UsageChar
             yMinValue={0}
           />
         );
-        const assumedCallout = (assumed: ChartBucket) => {
-          if (realHover || first === undefined || last === undefined) return null;
-          const timestamp = assumed.date.getTime();
-          const point = {
-            x: assumed.date,
-            rows: visibleData.lineChartData?.flatMap(series => {
-              const entry = entryByLegend.get(series.legend);
-              const value = series.data.find(candidate => candidate.x instanceof Date && candidate.x.getTime() === timestamp);
-              return entry && value ? [{ id: entry.id, label: entry.label, color: series.color!, value: Number(value.y) }] : [];
-            }) ?? [],
-          };
-          const callout = hasUsageCallout(chart, point) ? renderCallout(point) : null;
-          const x = chartMargins.left + (last === first ? 0.5 : (timestamp - first) / (last - first)) * chartPlotWidth(size.width);
-          return <AssumedChartHover bottom={chartMargins.bottom} element={element} pointerStore={pointerStore} top={chartMargins.top} x={x}>
-            {callout}
-          </AssumedChartHover>;
-        };
-        return <>
-          {renderedChart}
-          <FluentChartPointMarkers data={visibleData} element={element} form={chart.plot.form} />
-          <LinkedChartAssumedHover hover={assumedHover} resolve={pointer => {
-            const nearest = pointAt(pointer.xRatio);
-            return nearest === null ? null : chart.buckets.find(bucket => bucket.date.getTime() === nearest) ?? null;
-          }}>{assumedCallout}</LinkedChartAssumedHover>
-        </>;
+        return (
+          <FluentChartPlot data={visibleData} element={element} end={chart.buckets.at(-1)!.date.getTime()} form={chart.plot.form} renderCallout={pointerCallout} size={size} start={chart.buckets[0]!.date.getTime()}>
+            {renderedChart}
+          </FluentChartPlot>
+        );
       }}
     </ChartHost>
   );
 }
 
-function UsageRealHover({ bucket, children, onChange }: {
-  bucket: ChartBucket;
-  children: ReactNode;
-  onChange: (bucket: ChartBucket | null) => void;
-}) {
-  useEffect(() => {
-    onChange(bucket);
-  }, [bucket, onChange]);
-  return children;
-}
-
 // Fluent emits each stacked band right after its own boundary line, and the
 // band's top edge is that line, so every band paints over the stroke it was
 // meant to be capped by. Moving the lines to the end of the series group is the
-// paint order the boundary rule above assumes, and it is why this form takes the
-// host element: the reorder is driven by the mutations it repairs rather than by
-// a render or a frame tick, so each re-emission of the group is answered before
-// the browser paints it.
-function StackedAreaChart({ element, ...chartProps }: { element: HTMLElement } & ComponentProps<typeof AreaChart>) {
+// paint order the boundary rule above assumes. The reorder is driven by the
+// mutations it repairs rather than by a render or a frame tick, so each
+// re-emission of the group is answered before the browser paints it.
+function StackedAreaChart(chartProps: ComponentProps<typeof AreaChart>) {
+  const elementRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
+    const element = elementRef.current!;
     const raiseBoundaries = () => {
       const lines = [...element.querySelectorAll<SVGPathElement>('path[id*="-line-"]')];
       const group = lines[0]?.parentElement;
@@ -206,7 +136,7 @@ function StackedAreaChart({ element, ...chartProps }: { element: HTMLElement } &
     const observer = new MutationObserver(raiseBoundaries);
     observer.observe(element, { childList: true, subtree: true });
     return () => observer.disconnect();
-  }, [element]);
+  }, []);
 
-  return <AreaChart {...chartProps} />;
+  return <div className="h-full" ref={elementRef}><AreaChart {...chartProps} /></div>;
 }

@@ -188,7 +188,7 @@ overrides:
 packageExtensionsChecksum: sha256-SQzjETAOI+XtldXXjNK89fO5ih8PFhtiHq5gOBvYFsg=
 
 patchedDependencies:
-  '@fluentui/react-charts@9.3.30': 6085e78582f7ec53dcc0e17c372736fc8ca6eb19cae0e2c76d2d3cddf0cc5e6e
+  '@fluentui/react-charts@9.3.30': 9999ee92820d6d5a63069cbb25de2fe19875bfe8dd2a9a3924df83f458eccbb7
   '@fluentui/react-utilities@9.27.1': bf299219a9ecf9831d0bda3ff4510167adcd94fd387a60ebd4c9a35b35ba62cc
   '@hono/node-server@2.1.12': 7ca41b3e2dbe391976ba563e89e3c4bcd938e1357e926b2a91b39c7a449b8f62
   '@reclaimprotocol/tls@0.2.0': 713bf2b6939f6925df8993671832c229d68d7725227673248396724b7faa237a
@@ -2265,7 +2265,7 @@ importers:
         version: link:../winui
       '@fluentui/react-charts':
         specifier: ^9.3.30
-        version: 9.3.30(patch_hash=6085e78582f7ec53dcc0e17c372736fc8ca6eb19cae0e2c76d2d3cddf0cc5e6e)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(scheduler@0.28.0)
+        version: 9.3.30(patch_hash=9999ee92820d6d5a63069cbb25de2fe19875bfe8dd2a9a3924df83f458eccbb7)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(scheduler@0.28.0)
       '@fluentui/react-components':
         specifier: ^9.75.3
         version: 9.75.3(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(scheduler@0.28.0)
@@ -2395,7 +2395,7 @@ importers:
         version: link:../winui
       '@fluentui/react-charts':
         specifier: ^9.3.30
-        version: 9.3.30(patch_hash=6085e78582f7ec53dcc0e17c372736fc8ca6eb19cae0e2c76d2d3cddf0cc5e6e)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(scheduler@0.28.0)
+        version: 9.3.30(patch_hash=9999ee92820d6d5a63069cbb25de2fe19875bfe8dd2a9a3924df83f458eccbb7)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(scheduler@0.28.0)
       '@fluentui/react-icons':
         specifier: ^2.0.348
         version: 2.0.348(react@19.3.1)
@@ -7806,7 +7806,7 @@ snapshots:
       - react-dom
       - scheduler
 
-  '@fluentui/react-charts@9.3.30(patch_hash=6085e78582f7ec53dcc0e17c372736fc8ca6eb19cae0e2c76d2d3cddf0cc5e6e)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(scheduler@0.28.0)':
+  '@fluentui/react-charts@9.3.30(patch_hash=9999ee92820d6d5a63069cbb25de2fe19875bfe8dd2a9a3924df83f458eccbb7)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(scheduler@0.28.0)':
     dependencies:
       '@fluentui/chart-utilities': 1.1.41
       '@fluentui/react-button': 9.11.4(@types/react@19.3.3)(react@19.3.1)

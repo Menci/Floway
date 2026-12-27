@@ -1,5 +1,5 @@
 import { area, curveMonotoneX, line } from 'd3-shape';
-import { useMemo, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { memo, useMemo, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 
 import { ChartCalloutPopover } from './callout-popover';
 import { chartTickStyle } from './frame-styles';
@@ -63,6 +63,157 @@ const areaPathFor = (points: readonly PlotPoint[], baselineY: number): string | 
         .y1(point => point.y)
         .curve(curveMonotoneX)(points);
 
+interface PlotFrame {
+  axes: readonly TimeSeriesAxis[];
+  end: number;
+  size: ElementSize;
+  start: number;
+}
+
+const plotGeometry = ({ axes, end, size, start }: PlotFrame) => {
+  const plotLeft = chartMargins.left;
+  const plotTop = chartMargins.top;
+  const plotWidth = chartPlotWidth(size.width);
+  const plotHeight = Math.max(0, size.height - chartMargins.top - chartMargins.bottom);
+  const plotBottom = plotTop + plotHeight;
+  return {
+    plotLeft,
+    plotTop,
+    plotWidth,
+    plotRight: plotLeft + plotWidth,
+    plotHeight,
+    plotBottom,
+    axisFor: (axisId: string): TimeSeriesAxis => {
+      const axis = axes.find(candidate => candidate.id === axisId);
+      if (axis === undefined) throw new RangeError(`Unknown time-series axis: ${axisId}`);
+      return axis;
+    },
+    xOf: (timestamp: number) => plotLeft + (end === start ? 0.5 : normalizeLinear(timestamp, start, end)) * plotWidth,
+    yOf: (value: number, domain: readonly [number, number]) => plotBottom - normalizeLinear(value, domain[0], domain[1]) * plotHeight,
+  };
+};
+
+// Everything but the hover, which would otherwise draw every curve again at each
+// point the pointer crosses.
+const PlotDrawing = memo(function PlotDrawing({ formatXTick, series, timestamps, ...frame }: PlotFrame & {
+  formatXTick: (timestamp: number) => string;
+  series: readonly TimeSeriesPlotSeries[];
+  timestamps: readonly number[];
+}) {
+  const { axisFor, plotBottom, plotLeft, plotRight, plotWidth, xOf, yOf } = plotGeometry(frame);
+  const primaryAxis = frame.axes[0];
+  const tickCount = chartTickCount(plotWidth);
+  const xTicks = Array.from({ length: tickCount }, (_, index) => frame.start + (frame.end - frame.start) * index / (tickCount - 1));
+  const visibleSeries = series.filter(item => item.hidden !== true);
+  return <>
+    {primaryAxis !== undefined && (
+      <g aria-hidden="true" data-chart-grid="">
+        {primaryAxis.ticks.map((tick, index) => {
+          const y = yOf(tick, primaryAxis.domain);
+          return (
+            <line
+              key={index}
+              stroke="var(--colorNeutralForeground1)"
+              strokeOpacity={0.2}
+              strokeWidth={1}
+              x1={plotLeft}
+              x2={plotRight}
+              y1={y}
+              y2={y}
+            />
+          );
+        })}
+      </g>
+    )}
+
+    <g data-chart-x-axis="">
+      {xTicks.map((tick, index) => (
+        <g className="tick" key={index}>
+          <text
+            dy="0.71em"
+            style={chartTickStyle}
+            textAnchor={index === 0 ? 'start' : index === xTicks.length - 1 ? 'end' : 'middle'}
+            x={xOf(tick)}
+            y={plotBottom + 10}
+          >
+            {formatXTick(tick)}
+          </text>
+        </g>
+      ))}
+    </g>
+
+    {primaryAxis !== undefined && (
+      <g data-chart-y-axis={primaryAxis.id}>
+        {primaryAxis.ticks.map((tick, index) => (
+          <g className="tick" key={index}>
+            <text
+              dominantBaseline="central"
+              style={chartTickStyle}
+              textAnchor="end"
+              x={plotLeft - 8}
+              y={yOf(tick, primaryAxis.domain)}
+            >
+              {primaryAxis.formatTick(tick)}
+            </text>
+          </g>
+        ))}
+      </g>
+    )}
+
+    <g data-chart-series-layer="">
+      {visibleSeries.map(item => {
+        const axis = axisFor(item.axisId);
+        const points: PlotPoint[] = [];
+        for (let index = 0; index < timestamps.length; index += 1) {
+          const value = item.values[index];
+          if (value === undefined) continue;
+          points.push({ index, x: xOf(timestamps[index]!), y: yOf(value, axis.domain) });
+        }
+        if (points.length === 0) return null;
+        const linePath = lineGenerator(points);
+        const baselineValue = Math.min(axis.domain[1], Math.max(axis.domain[0], 0));
+        const areaPath = item.form === 'area' ? areaPathFor(points, yOf(baselineValue, axis.domain)) : null;
+        const markers = seriesRunBoundaryPoints(item.values);
+        return (
+          <g data-chart-series={item.id} key={item.id}>
+            {areaPath !== null && (
+              <path
+                d={areaPath}
+                data-chart-series-area={item.id}
+                fill={item.color}
+                fillOpacity={0.16}
+                stroke="none"
+              />
+            )}
+            {linePath !== null && (
+              <path
+                d={linePath}
+                data-chart-series-curve={item.id}
+                data-chart-series-form={item.form}
+                fill="none"
+                stroke={item.color}
+                strokeWidth={2}
+              />
+            )}
+            {points.filter(point => markers[point.index]).map(point => (
+              <circle
+                cx={point.x}
+                cy={point.y}
+                data-chart-point-marker="boundary"
+                fill={item.color}
+                key={point.index}
+                r={2}
+                stroke={item.color}
+                strokeWidth={1.5}
+              />
+            ))}
+          </g>
+        );
+      })}
+    </g>
+  </>;
+});
+
 export function TimeSeriesPlot({
   ariaLabel,
   axes,
@@ -94,28 +245,13 @@ export function TimeSeriesPlot({
 }) {
   const [active, setActive] = useState<ActiveHover | null>(null);
 
-  const plotLeft = chartMargins.left;
-  const plotTop = chartMargins.top;
-  const plotWidth = chartPlotWidth(size.width);
-  const plotRight = plotLeft + plotWidth;
-  const plotHeight = Math.max(0, size.height - chartMargins.top - chartMargins.bottom);
-  const plotBottom = plotTop + plotHeight;
-
-  const axisById = useMemo(() => new Map(axes.map(axis => [axis.id, axis])), [axes]);
-  const primaryAxis = axes[0];
-  const axisFor = (axisId: string): TimeSeriesAxis => {
-    const axis = axisById.get(axisId);
-    if (axis === undefined) throw new RangeError(`Unknown time-series axis: ${axisId}`);
-    return axis;
-  };
+  const geometry = useMemo(() => plotGeometry({ axes, end, size, start }), [axes, end, size, start]);
+  const { axisFor, plotBottom, plotHeight, plotLeft, plotRight, plotTop, plotWidth, xOf, yOf } = geometry;
 
   const indexedTimestamps = useMemo(
     () => timestamps.map((timestamp, index) => ({ index, timestamp })),
     [timestamps],
   );
-
-  const xOf = (timestamp: number) => plotLeft + (end === start ? 0.5 : normalizeLinear(timestamp, start, end)) * plotWidth;
-  const yOf = (value: number, domain: readonly [number, number]) => plotBottom - normalizeLinear(value, domain[0], domain[1]) * plotHeight;
 
   const resolvedActiveIndex = active !== null && active.index < timestamps.length ? active.index : null;
   const activeX = resolvedActiveIndex === null ? 0 : xOf(timestamps[resolvedActiveIndex]!);
@@ -201,8 +337,6 @@ export function TimeSeriesPlot({
     onPointerMove?.({ xRatio: ratio, yRatio: 0.5 });
   };
 
-  const tickCount = chartTickCount(plotWidth);
-  const xTicks = Array.from({ length: tickCount }, (_, index) => start + (end - start) * index / (tickCount - 1));
   const visibleSeries = series.filter(item => item.hidden !== true);
   const activeCallout = resolvedActiveIndex === null ? null : renderCallout(resolvedActiveIndex);
 
@@ -220,111 +354,7 @@ export function TimeSeriesPlot({
       tabIndex={0}
     >
       <svg className="block overflow-visible" height={size.height} width={size.width}>
-        {primaryAxis !== undefined && (
-          <g aria-hidden="true" data-chart-grid="">
-            {primaryAxis.ticks.map((tick, index) => {
-              const y = yOf(tick, primaryAxis.domain);
-              return (
-                <line
-                  key={index}
-                  stroke="var(--colorNeutralForeground1)"
-                  strokeOpacity={0.2}
-                  strokeWidth={1}
-                  x1={plotLeft}
-                  x2={plotRight}
-                  y1={y}
-                  y2={y}
-                />
-              );
-            })}
-          </g>
-        )}
-
-        <g data-chart-x-axis="">
-          {xTicks.map((tick, index) => (
-            <g className="tick" key={index}>
-              <text
-                dy="0.71em"
-                style={chartTickStyle}
-                textAnchor={index === 0 ? 'start' : index === xTicks.length - 1 ? 'end' : 'middle'}
-                x={xOf(tick)}
-                y={plotBottom + 10}
-              >
-                {formatXTick(tick)}
-              </text>
-            </g>
-          ))}
-        </g>
-
-        {primaryAxis !== undefined && (
-          <g data-chart-y-axis={primaryAxis.id}>
-            {primaryAxis.ticks.map((tick, index) => (
-              <g className="tick" key={index}>
-                <text
-                  dominantBaseline="central"
-                  style={chartTickStyle}
-                  textAnchor="end"
-                  x={plotLeft - 8}
-                  y={yOf(tick, primaryAxis.domain)}
-                >
-                  {primaryAxis.formatTick(tick)}
-                </text>
-              </g>
-            ))}
-          </g>
-        )}
-
-        <g data-chart-series-layer="">
-          {visibleSeries.map(item => {
-            const axis = axisFor(item.axisId);
-            const points: PlotPoint[] = [];
-            for (let index = 0; index < timestamps.length; index += 1) {
-              const value = item.values[index];
-              if (value === undefined) continue;
-              points.push({ index, x: xOf(timestamps[index]!), y: yOf(value, axis.domain) });
-            }
-            if (points.length === 0) return null;
-            const linePath = lineGenerator(points);
-            const baselineValue = Math.min(axis.domain[1], Math.max(axis.domain[0], 0));
-            const areaPath = item.form === 'area' ? areaPathFor(points, yOf(baselineValue, axis.domain)) : null;
-            const markers = seriesRunBoundaryPoints(item.values);
-            return (
-              <g data-chart-series={item.id} key={item.id}>
-                {areaPath !== null && (
-                  <path
-                    d={areaPath}
-                    data-chart-series-area={item.id}
-                    fill={item.color}
-                    fillOpacity={0.16}
-                    stroke="none"
-                  />
-                )}
-                {linePath !== null && (
-                  <path
-                    d={linePath}
-                    data-chart-series-curve={item.id}
-                    data-chart-series-form={item.form}
-                    fill="none"
-                    stroke={item.color}
-                    strokeWidth={2}
-                  />
-                )}
-                {points.filter(point => markers[point.index]).map(point => (
-                  <circle
-                    cx={point.x}
-                    cy={point.y}
-                    data-chart-point-marker="boundary"
-                    fill={item.color}
-                    key={point.index}
-                    r={2}
-                    stroke={item.color}
-                    strokeWidth={1.5}
-                  />
-                ))}
-              </g>
-            );
-          })}
-        </g>
+        <PlotDrawing axes={axes} end={end} formatXTick={formatXTick} series={series} size={size} start={start} timestamps={timestamps} />
 
         {resolvedActiveIndex !== null && (
           <g aria-hidden="true" data-chart-hover-layer="">

@@ -1,11 +1,11 @@
 export { AssumedChartHover } from './assumed-hover';
 export { ChartCalloutPopover } from './callout-popover';
 export { ChartCalloutTable } from './callout-table';
+export { FluentChartPlot } from './fluent-plot';
 export { chartTickStyle, useChartFrame } from './frame-styles';
 export { ChartHost } from './host';
 export { chartMargins, chartPlotWidth, chartTickCount } from './layout';
 export {
-  chartHoverPointer,
   chartPointerOffset,
   LinkedChartAssumedHover,
   LinkedChartHoverProvider,
@@ -15,7 +15,6 @@ export {
   type ChartHoverPointerStore,
 } from './linked-hover';
 export { colorForHue, hueForSeriesSlot, OTHER_SERIES_COLOR } from './palette';
-export { FluentChartPointMarkers, seriesRunBoundaryPoints } from './point-markers';
 export { ChartSection, SeriesIncludesText, type ChartSectionOther } from './section';
 export {
   OTHER_SERIES_ID,

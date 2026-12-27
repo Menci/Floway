@@ -11,12 +11,27 @@ export const formatBytes = (value: number, locale: string): string => {
   return `${decimals(value / 1024 ** 3, 2, locale)} GB`;
 };
 
+// Constructing a format takes far longer than using it, which a table pays in
+// every cell.
+const numberFormat = (options?: Intl.NumberFormatOptions): ((locale: string) => Intl.NumberFormat) => {
+  const formats = new Map<string, Intl.NumberFormat>();
+  return locale => {
+    const known = formats.get(locale);
+    if (known !== undefined) return known;
+    const format = new Intl.NumberFormat(locale, options);
+    formats.set(locale, format);
+    return format;
+  };
+};
+const compactFormat = numberFormat({ notation: 'compact', maximumFractionDigits: 1 });
+const plainFormat = numberFormat();
+
 // `Intl` rather than a hand-rolled thousands ladder: zh-Hans groups by 万, not K.
 export const formatCompactCount = (value: number, locale: string): string =>
-  new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 }).format(value);
+  compactFormat(locale).format(value);
 
 export const formatNumber = (value: number, locale: string): string =>
-  new Intl.NumberFormat(locale).format(value);
+  plainFormat(locale).format(value);
 
 // Clamped at zero: a negative tally is an arithmetic artifact, not a quantity.
 export const formatCount = (value: number, locale: string): string =>
