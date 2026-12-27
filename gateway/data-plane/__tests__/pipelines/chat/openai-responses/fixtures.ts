@@ -34,6 +34,7 @@ import type {
 } from '@floway-dev/protocols/openai-images';
 import {
   openaiResponsesCompactionToEvents,
+  openaiResponsesResultToEvents,
   type CanonicalOpenAIResponsesPayload,
   type OpenAIResponsesCompactionResultEx,
   type OpenAIResponsesOutputItemEx,
@@ -173,63 +174,15 @@ export const makeFunctionCallTurnEvents = (args: {
   readonly argumentsJson: string;
   readonly usage?: OpenAIResponsesResultEx['usage'];
 }): readonly OpenAIResponsesStreamEventEx[] => {
-  const fnItem: OpenAIResponsesOutputItemEx = {
-    type: 'function_call',
-    id: args.itemId,
-    call_id: args.callId,
-    name: args.name,
-    arguments: args.argumentsJson,
-    status: 'completed',
-  };
-  const base: OpenAIResponsesResultEx = {
-    id: 'resp_turn_1',
-    object: 'response',
-    model: args.model,
-    status: 'in_progress',
-    output: [],
-    error: null,
-    incomplete_details: null,
-  };
-  return [
-    { type: 'response.created', sequence_number: 0, response: base },
-    { type: 'response.in_progress', sequence_number: 1, response: base },
-    {
-      type: 'response.output_item.added',
-      sequence_number: 2,
-      output_index: 0,
-      item: { ...fnItem, status: 'in_progress', arguments: '' },
-    },
-    {
-      type: 'response.function_call_arguments.delta',
-      sequence_number: 3,
-      item_id: args.itemId,
-      output_index: 0,
-      delta: args.argumentsJson,
-    },
-    {
-      type: 'response.function_call_arguments.done',
-      sequence_number: 4,
-      item_id: args.itemId,
-      output_index: 0,
-      arguments: args.argumentsJson,
-    },
-    {
-      type: 'response.output_item.done',
-      sequence_number: 5,
-      output_index: 0,
-      item: fnItem,
-    },
-    {
-      type: 'response.completed',
-      sequence_number: 6,
-      response: {
-        ...base,
-        status: 'completed',
-        output: [fnItem],
-        usage: args.usage ?? { input_tokens: 15, output_tokens: 6, total_tokens: 21 },
-      },
-    },
-  ];
+  return openaiResponsesResultToEvents({
+    id: 'resp_turn_1', object: 'response', model: args.model, status: 'completed',
+    error: null, incomplete_details: null,
+    output: [{
+      type: 'function_call', id: args.itemId, call_id: args.callId, name: args.name,
+      arguments: args.argumentsJson, status: 'completed',
+    }],
+    usage: args.usage ?? { input_tokens: 15, output_tokens: 6, total_tokens: 21 },
+  }).map(frame => frame.event);
 };
 
 export const makeSimpleResponseEvents = (options: {

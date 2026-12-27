@@ -3,7 +3,6 @@ import type { LocalWebSearchService } from '../src/service.ts';
 import type { WebSearchBackend } from '../src/types.ts';
 import type { Repo } from '@floway-dev/gateway-repo';
 
-export { createSearchSession };
 export { DEFAULT_WEB_SEARCH_CONFIG } from '../src/config.ts';
 export type { WebSearchBackendRequest, WebSearchFetchPageRequest } from '../src/types.ts';
 
