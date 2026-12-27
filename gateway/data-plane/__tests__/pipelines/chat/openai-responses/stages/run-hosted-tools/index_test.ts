@@ -93,14 +93,14 @@ const searchTurns = (argumentsJson: string) => {
 };
 
 describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', () => {
-  it('streams local search results without sources and combines usage across the two model calls', async () => {
+  it.each([false, true])('streams local results and sums both model calls with sources enabled = %s', async sources => {
     const { env, model } = await searchEnv();
     const { inputs, onGenerate } = searchTurns(JSON.stringify({ search_query: [{ q: 'Floway' }] }));
     const { response, bodyText } = await withStubResponses({ onGenerate }, async () =>
       await withMockedTavily(() => {}, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
         body: {
           model, stream: true, input: 'Search', tools: [{ type: 'web_search' }],
-          max_tool_calls: 1, include: ['web_search_call.results'],
+          max_tool_calls: 1, include: ['web_search_call.results', ...(sources ? ['web_search_call.action.sources'] : [])],
         },
       })));
     expect(response.status, bodyText).toBe(200);
@@ -113,7 +113,8 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     expect(result.usage).toMatchObject({ input_tokens: 40, output_tokens: 17 });
     const call = result.output.find(item => item.type === 'web_search_call');
     expect(call?.results).toMatchObject([{ url: 'https://example.test/floway' }]);
-    expect(call?.action).not.toHaveProperty('sources');
+    if (sources) expect(call?.action).toMatchObject({ sources: [{ type: 'url', url: 'https://example.test/floway' }] });
+    else expect(call?.action).not.toHaveProperty('sources');
     expect(result.output.at(-1)?.type).toBe('message');
   });
 
@@ -164,11 +165,14 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     expect(response.status, bodyText).toBe(200);
     expect(queries).toEqual(accepted ? ['first'] : []);
     const { output } = JSON.parse(bodyText) as { output: OpenAIResponsesOutputItemEx[] };
-    expect(output.filter(item => item.type === 'web_search_call')).toHaveLength(accepted ? 1 : 0);
+    const searches = output.filter(item => item.type === 'web_search_call');
+    expect(searches).toHaveLength(accepted ? 1 : 0);
     if (nativeSearch) expect(output).toContainEqual(expect.objectContaining({ type: 'file_search_call' }));
     expect(rounds).toHaveLength(accepted ? 2 : 1);
     expect(await env.repo.webSearchUsage.listAll()).toMatchObject(accepted ? [{ requests: 1 }] : []);
     if (accepted) {
+      expect(searches[0]).not.toHaveProperty('results');
+      expect(searches[0]?.action).not.toHaveProperty('sources');
       expect(rounds[1]?.tools).toMatchObject([calendar]);
       expect(rounds[1]?.tool_choice).toEqual(typeof choice === 'string' ? 'auto'
         : { type: 'allowed_tools', mode: 'auto', tools: [{ type: 'function', name: 'calendar' }] });
