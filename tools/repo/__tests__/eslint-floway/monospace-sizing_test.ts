@@ -1,123 +1,7 @@
-import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-
 import { describe, expect, it } from 'vitest';
 
-import { monospaceEslintPlugin } from '../src/eslint-monospace.ts';
-
-const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
-const oxlintBin = resolve(repoRoot, 'node_modules/.bin/oxlint');
-
-interface LintCase {
-  readonly filePath: string;
-  readonly code: string;
-}
-
-interface LintCaseResult {
-  readonly fatalMessages: string[];
-  readonly messageIds: string[];
-}
-
-interface OxlintDiagnostic {
-  readonly code?: string;
-  readonly message: string;
-  readonly filename?: string;
-}
-
-const escapeRegex = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-const matchMessageId = (message: string): string => {
-  const messages = monospaceEslintPlugin.rules['monospace-sizing'].meta.messages;
-  for (const [messageId, template] of Object.entries(messages)) {
-    const pattern = `^${escapeRegex(template).replace(/\\\{\\\{[^}]+\\\}\\\}/g, '[\\s\\S]+')}$`;
-    if (new RegExp(pattern).test(message)) return messageId;
-  }
-  return '';
-};
-
-// Materialize each fixture case under a temporary root and run the real `oxlint`
-// binary against the `floway/monospace-sizing` overrides extracted from
-// `oxlint.config.ts`, exercising real `WEB_FILES` scoping and exemptions.
-const lintWithRepoConfig = (cases: readonly LintCase[]): LintCaseResult[] => {
-  const results: LintCaseResult[] = Array.from({ length: cases.length }, () => ({
-    fatalMessages: [],
-    messageIds: [],
-  }));
-
-  const batches: Array<Map<string, { index: number; code: string }>> = [];
-  for (let index = 0; index < cases.length; index += 1) {
-    const item = cases[index]!;
-    let targetBatch = batches.find(batch => !batch.has(item.filePath));
-    if (!targetBatch) {
-      targetBatch = new Map();
-      batches.push(targetBatch);
-    }
-    targetBatch.set(item.filePath, { index, code: item.code });
-  }
-
-  const repoConfigUrl = pathToFileURL(resolve(repoRoot, 'oxlint.config.ts')).href;
-  const monospacePluginPath = resolve(repoRoot, 'tools/repo/src/eslint-monospace.ts');
-
-  for (const batch of batches) {
-    const tempRoot = realpathSync(mkdtempSync(join(tmpdir(), 'floway-oxlint-mono-')));
-    try {
-      const configPath = join(tempRoot, 'oxlint.config.mjs');
-      writeFileSync(configPath, `
-import repoConfig from ${JSON.stringify(repoConfigUrl)};
-
-const monospaceOverrides = (repoConfig.overrides ?? [])
-  .filter(override => Object.hasOwn(override.rules ?? {}, 'floway/monospace-sizing'))
-  .map(override => ({
-    files: override.files,
-    ...(override.excludeFiles ? { excludeFiles: override.excludeFiles } : {}),
-    ...(override.jsPlugins ? { jsPlugins: [{ name: 'floway', specifier: ${JSON.stringify(monospacePluginPath)} }] } : {}),
-    rules: { 'floway/monospace-sizing': override.rules['floway/monospace-sizing'] },
-  }));
-
-export default {
-  options: { typeAware: false },
-  categories: { correctness: 'off' },
-  plugins: [],
-  overrides: monospaceOverrides,
-};
-`, 'utf8');
-
-      const relFiles: string[] = [];
-      for (const [filePath, { code }] of batch) {
-        const absFile = join(tempRoot, filePath);
-        mkdirSync(dirname(absFile), { recursive: true });
-        writeFileSync(absFile, code, 'utf8');
-        relFiles.push(filePath);
-      }
-
-      const proc = spawnSync(oxlintBin, ['--config', configPath, '--format', 'json', ...relFiles], {
-        cwd: tempRoot,
-        encoding: 'utf8',
-        maxBuffer: 8 * 1024 * 1024,
-      });
-
-      if (proc.error) throw proc.error;
-      const parsed = JSON.parse(proc.stdout) as { diagnostics?: OxlintDiagnostic[] };
-      for (const diag of parsed.diagnostics ?? []) {
-        const normalizedFile = diag.filename?.replaceAll('\\', '/').replace(/^\.\//, '') ?? '';
-        const entry = batch.get(normalizedFile);
-        if (!entry) continue;
-        if (diag.code !== 'floway(monospace-sizing)') {
-          results[entry.index]!.fatalMessages.push(diag.message);
-          continue;
-        }
-        results[entry.index]!.messageIds.push(matchMessageId(diag.message));
-      }
-    } finally {
-      rmSync(tempRoot, { recursive: true, force: true });
-    }
-  }
-
-  return results;
-};
+import { flowayEslintPlugin } from '../../src/eslint-floway/index.ts';
+import { lintFlowayRuleWithRepoConfig, type LintCase } from './harness.ts';
 
 const appFile = 'web/app/src/__monospace-lint-fixture__.tsx';
 
@@ -257,7 +141,11 @@ describe('floway/monospace-sizing ESLint rule', () => {
       },
     ];
 
-    const results = lintWithRepoConfig([...blockedCases, ...validCases]);
+    const results = lintFlowayRuleWithRepoConfig(
+      'monospace-sizing',
+      flowayEslintPlugin.rules['monospace-sizing'].meta.messages,
+      [...blockedCases, ...validCases],
+    );
 
     for (let i = 0; i < blockedCases.length; i += 1) {
       const result = results[i]!;

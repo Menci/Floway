@@ -1253,7 +1253,7 @@ const zhHansCN = {
       upstreamKind: '上游类型',
       upstreamId: '上游 ID',
       upstreamCall: '上游调用',
-      callOption: '第 {{number}} / {{count}} 次调用 · {{method}} {{status}}',
+      callOption: '第 {{number}} / {{count}} 次调用（{{method}} {{status}}）',
       upstreamRequest: '上游请求',
       upstreamResponse: '上游响应',
       metadata: '详情',

@@ -870,7 +870,7 @@ export default defineConfig({
       files: WEB_FILES,
       plugins: ['eslint', 'typescript', 'import', 'react'],
       jsPlugins: [
-        { name: 'floway', specifier: './tools/repo/src/eslint-monospace.ts' },
+        { name: 'floway', specifier: './tools/repo/src/eslint-floway/index.ts' },
       ],
       rules: {
         'react/rules-of-hooks': 'error',
@@ -891,6 +891,19 @@ export default defineConfig({
         'react/jsx-key': 'error',
         'react/jsx-no-target-blank': 'error',
         'react/no-danger-with-children': 'error',
+      },
+    },
+    {
+      // Middle dots are forbidden across production UI code and localized copy;
+      // tests remain outside this override so negative assertions and external
+      // fixtures can mention the character.
+      files: WEB_FILES,
+      excludeFiles: ['**/__tests__/**'],
+      jsPlugins: [
+        { name: 'floway', specifier: './tools/repo/src/eslint-floway/index.ts' },
+      ],
+      rules: {
+        'floway/no-middle-dot': 'error',
       },
     },
     {

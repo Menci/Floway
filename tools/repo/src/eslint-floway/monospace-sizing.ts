@@ -1,21 +1,8 @@
 // Custom ESLint rule enforcing Floway's monospace-minus-1px invariant across
 // all web source files (Griffel makeStyles, inline styles, JSX className/props,
 // CSS-in-TS template strings, and Monaco editor configuration).
-//
-// Typed structurally so `tools/` needs no dependency on `eslint`.
 
-interface AstNode {
-  type: string;
-  [key: string]: unknown;
-}
-
-interface RuleContext {
-  report: (descriptor: {
-    node: AstNode;
-    messageId: string;
-    data?: Record<string, string>;
-  }) => void;
-}
+import { propertyName, type AstNode, type RuleContext } from './types.ts';
 
 const MONO_FONT_VALUE_RE = /fontFamilyMonospace|monospaceStack|\b(?:ui-)?monospace\b|\b(?:Meslo|Consolas|Menlo|SFMono|Courier)\b/i;
 const RAW_CSS_MONO_RE = /(?:^|[;{]\s*)(?:font-family|font)\s*:[^;\n}]*(?:fontFamilyMonospace|\b(?:ui-)?monospace\b|\b(?:Meslo|Consolas|Menlo|SFMono|Courier)\b)/i;
@@ -24,15 +11,6 @@ const CONFLICTING_FONT_SIZE_CLASS_RE = /^(?:[a-z0-9[\]-]+:)*!?text-(?:xs|sm|base
 const OBSOLETE_MONO_SIZE_CLASSES = new Set(['mono-size-xs', 'mono-size-100']);
 const MONO_HTML_TAGS = new Set(['code', 'kbd', 'samp', 'pre']);
 const MONO_HELPER_NAMES = new Set(['monoTextStyle', 'monoEditorFont']);
-
-const propertyName = (prop: AstNode): string | null => {
-  if (prop.type !== 'Property' || prop.computed === true) return null;
-  const key = prop.key as AstNode | undefined;
-  if (!key) return null;
-  if (key.type === 'Identifier' && typeof key.name === 'string') return key.name;
-  if (key.type === 'Literal' && typeof key.value === 'string') return key.value;
-  return null;
-};
 
 const jsxElementName = (node: AstNode): string | null => {
   if (node.type === 'JSXIdentifier' && typeof node.name === 'string') return node.name;
@@ -379,14 +357,3 @@ export const monospaceSizingRule = {
     };
   },
 };
-
-export const monospaceEslintPlugin = {
-  meta: {
-    name: 'floway',
-  },
-  rules: {
-    'monospace-sizing': monospaceSizingRule,
-  },
-};
-
-export default monospaceEslintPlugin;
