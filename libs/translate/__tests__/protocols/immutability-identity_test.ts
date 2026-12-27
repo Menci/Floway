@@ -1,11 +1,10 @@
 import { describe, expect, test } from 'vitest';
 
 import { geminiGenerateContentPayloadFromIR } from '../../src/protocols/gemini-generate-content/as-target/input-from.ts';
-import { rawJSON } from '../../src/shared/json/raw-json.ts';
 import { envelopeRootToolSchema } from '../../src/shared/tool-schema-envelope.ts';
 import { createTestSidecarCodec } from '../round-trip/sidecar-codec.ts';
 import { expectTrip } from '../trip.ts';
-import type { TextValue } from '@floway-dev/json-shared';
+import { isRawNumber, rawJsonNumber, type RawJsonNumber, type TextValue } from '@floway-dev/json-shared';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import type { GeminiGenerateContentPart, GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
@@ -26,7 +25,7 @@ import {
 } from '@floway-dev/translate';
 
 const deepFreeze = <T>(value: T): T => {
-  if (typeof value !== 'object' || value === null || rawJSON.isRawJSON(value) || Object.isFrozen(value)) {
+  if (typeof value !== 'object' || value === null || isRawNumber(value) || Object.isFrozen(value)) {
     return value;
   }
   for (const child of Object.values(value)) deepFreeze(child);
@@ -47,8 +46,8 @@ const orderedProxy = <T extends Record<string, unknown>>(entries: readonly (read
 };
 
 interface SharedSchemaFixture {
-  readonly rawBigInt: { readonly rawJSON: string };
-  readonly rawOverflow: { readonly rawJSON: string };
+  readonly rawBigInt: RawJsonNumber;
+  readonly rawOverflow: RawJsonNumber;
   readonly toolProperties: Record<string, unknown>;
   readonly toolSchema: Record<string, unknown> & { type: 'object' };
   readonly outputProperties: Record<string, unknown>;
@@ -56,8 +55,8 @@ interface SharedSchemaFixture {
 }
 
 const makeSharedSchemaFixture = (): SharedSchemaFixture => {
-  const rawBigInt = rawJSON.rawJSON('9007199254740993');
-  const rawOverflow = rawJSON.rawJSON('1e400');
+  const rawBigInt = rawJsonNumber('9007199254740993');
+  const rawOverflow = rawJsonNumber('1e400');
   const toolProperties = orderedProxy<Record<string, unknown>>([
     ['2', deepFreeze({ type: 'integer', maximum: rawBigInt })],
     ['1', deepFreeze({ type: 'number', default: rawOverflow })],
@@ -288,7 +287,7 @@ describe('immutability and identity preservation across all 4 chat protocols', (
   });
 
   test('normalizing a frozen object schema without properties rebuilds only the wrapper and shares untouched subtrees', async () => {
-    const rawLimit = rawJSON.rawJSON('1e400');
+    const rawLimit = rawJsonNumber('1e400');
     const customExtension = orderedProxy<Record<string, unknown>>([['2', rawLimit], ['1', 'kept']]);
     const bareObjectSchema = deepFreeze({ type: 'object' as const, minimum: rawLimit, 'x-meta': customExtension });
     const source: AnthropicMessagesPayload = deepFreeze({
@@ -316,7 +315,7 @@ describe('immutability and identity preservation across all 4 chat protocols', (
   });
 
   test('frozen Google-dialect Gemini schema preserves Proxy propertyOrdering, rawJSON constraints, and shared fields across all targets', async () => {
-    const rawExample = rawJSON.rawJSON('1e400');
+    const rawExample = rawJsonNumber('1e400');
     const exampleProxy = orderedProxy<Record<string, unknown>>([['2', rawExample], ['1', 'ok']]);
     const googleSchema = deepFreeze({
       type: 'OBJECT',
@@ -356,7 +355,7 @@ describe('immutability and identity preservation across all 4 chat protocols', (
   });
 
   test('geminiGenerateContentPayloadFromIR translates a deeply frozen restored assistant turn without cloning or mutating', () => {
-    const rawAmount = rawJSON.rawJSON('9007199254740993');
+    const rawAmount = rawJsonNumber('9007199254740993');
     const restoredPart: GeminiGenerateContentPart = deepFreeze({
       functionCall: { id: 'call_1', name: 'lookup', args: { amount: rawAmount } },
       thoughtSignature: 'sig-opaque',
@@ -380,7 +379,7 @@ describe('immutability and identity preservation across all 4 chat protocols', (
   });
 
   test('envelopeRootToolSchema preserves untouched Proxy and rawJSON subtrees by identity on frozen root-combinator schemas', () => {
-    const rawLimit = rawJSON.rawJSON('9007199254740993');
+    const rawLimit = rawJsonNumber('9007199254740993');
     const untouchedProps = orderedProxy<Record<string, unknown>>([
       ['2', deepFreeze({ type: 'integer', maximum: rawLimit })],
       ['1', deepFreeze({ type: 'string' })],

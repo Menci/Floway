@@ -8,6 +8,7 @@ import { createTestSidecarCodec } from '../../../round-trip/sidecar-codec.ts';
 import { iterate } from '../../../shared/iterables.ts';
 import { expectTrip } from '../../../trip.ts';
 import { toOpenAIResponsesInputItems } from '../../helpers.ts';
+import { rawJsonNumber } from '@floway-dev/json-shared';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import { doneFrame, eventFrame, FAST_SERVICE_TIER, type ProtocolFrame } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentStreamEvent } from '@floway-dev/protocols/gemini-generate-content';
@@ -1107,4 +1108,14 @@ test('forwards TranslateOptions.fallbackModel into Gemini target event reading w
     options(),
   ));
   await expect(collectOpenAIResponsesProtocolEventsToResult(withoutFallback.events(iterate(frames)))).rejects.toThrow(TypeError);
+});
+
+test('maps RawJsonNumber zero reasoning_budget to disabled Gemini thinkingConfig', async () => {
+  const trip = expectTrip(await routeAnthropicMessagesViaGeminiGenerateContent({
+    max_tokens: 256,
+    stream: true,
+    thinking: { type: 'enabled', budget_tokens: rawJsonNumber('0.0') },
+    messages: [{ role: 'user', content: 'hi' }],
+  }, options()));
+  expect(trip.target.generationConfig?.thinkingConfig).toEqual({ thinkingBudget: 0 });
 });

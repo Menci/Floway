@@ -5,6 +5,7 @@ import {
   type AffinityEgressOptions,
 } from '../../common/index.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
+import { requireNonNegativeSafeJsonInteger } from '@floway-dev/json-shared';
 import {
   createStream,
   defineStep,
@@ -116,19 +117,20 @@ const wrapAnthropicMessagesAffinityEgress = <S>(
 
         const event = item.value;
         if (event.type === 'content_block_start') {
+          const eventIndex = requireNonNegativeSafeJsonInteger(event.index, 'Anthropic content_block_start index');
           const first = !firstBlockSeen;
           firstBlockSeen = true;
           const initialSignature = event.content_block.type === 'thinking' && typeof event.content_block.signature === 'string'
             ? event.content_block.signature
             : undefined;
-          openBlocks.set(event.index, { type: event.content_block.type, initialSignature });
+          openBlocks.set(eventIndex, { type: event.content_block.type, initialSignature });
 
           if (first && initialSignature === undefined && event.content_block.type !== 'redacted_thinking') {
             for (const synthetic of await syntheticEvents()) yield ok(synthetic);
             indexOffset = 1;
           }
 
-          const index = event.index + indexOffset;
+          const index = eventIndex + indexOffset;
           if (event.content_block.type !== 'redacted_thinking') {
             yield ok({ ...event, index });
             continue;
@@ -146,13 +148,14 @@ const wrapAnthropicMessagesAffinityEgress = <S>(
         }
 
         if (isSignatureDeltaEvent(event)) {
-          const block = openBlocks.get(event.index);
+          const eventIndex = requireNonNegativeSafeJsonInteger(event.index, 'Anthropic signature_delta index');
+          const block = openBlocks.get(eventIndex);
           if (block?.type === 'thinking') {
             block.signatureEvent = event;
           } else {
             yield ok({
               ...event,
-              index: event.index + indexOffset,
+              index: eventIndex + indexOffset,
               delta: {
                 ...event.delta,
                 signature: await options.codec.wrap(event.delta.signature, options.affinity, 'anthropic-messages.thinking.signature'),
@@ -163,18 +166,20 @@ const wrapAnthropicMessagesAffinityEgress = <S>(
         }
 
         if (event.type === 'content_block_stop') {
-          const block = openBlocks.get(event.index);
+          const eventIndex = requireNonNegativeSafeJsonInteger(event.index, 'Anthropic content_block_stop index');
+          const block = openBlocks.get(eventIndex);
           if (block !== undefined) {
-            const signature = await wrappedSignatureEvent(event.index, block);
+            const signature = await wrappedSignatureEvent(eventIndex, block);
             if (signature !== null) yield ok(signature);
-            openBlocks.delete(event.index);
+            openBlocks.delete(eventIndex);
           }
-          yield indexOffset === 0 ? item : ok({ ...event, index: event.index + indexOffset });
+          yield indexOffset === 0 ? item : ok({ ...event, index: eventIndex + indexOffset });
           continue;
         }
 
         if (event.type === 'content_block_delta') {
-          yield indexOffset === 0 ? item : ok({ ...event, index: event.index + indexOffset });
+          const eventIndex = requireNonNegativeSafeJsonInteger(event.index, 'Anthropic content_block_delta index');
+          yield indexOffset === 0 ? item : ok({ ...event, index: eventIndex + indexOffset });
           continue;
         }
 

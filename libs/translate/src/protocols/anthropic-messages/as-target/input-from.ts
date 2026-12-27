@@ -10,6 +10,7 @@ import {
   isTextValue,
   isTextValueNonEmpty,
   parseJSONWithRawNumbers,
+  readFiniteJsonNumber,
   type TextValue,
 } from '@floway-dev/json-shared';
 import type {
@@ -364,7 +365,7 @@ export const anthropicMessagesSettingsFromIR = (settings: IRInputSettings): Part
   const thinking = settings.reasoning_budget_dynamic === true
     ? { type: 'adaptive' as const }
     : settings.reasoning_budget !== undefined
-      ? settings.reasoning_budget === 0
+      ? readFiniteJsonNumber(settings.reasoning_budget) === 0
         ? { type: 'disabled' as const }
         : { type: 'enabled' as const, budget_tokens: settings.reasoning_budget }
       : settings.reasoning_effort === 'none'

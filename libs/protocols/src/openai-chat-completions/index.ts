@@ -1,6 +1,6 @@
 import type { OpenWire } from '../common/open-wire.ts';
 import type * as Official from './sdk.ts';
-import type { TextValue } from '@floway-dev/json-shared';
+import type { MaybeRaw, TextValue } from '@floway-dev/json-shared';
 
 // Request, response and chunk shapes follow the official Chat Completions wire contracts.
 // https://github.com/openai/openai-node/blob/7423ac3e9351c46300cd094479cded5551a72eb4/src/resources/chat/completions/completions.ts
@@ -137,12 +137,12 @@ export type OpenAIChatCompletionsToolCallEx<TText extends TextValue = string> = 
 // https://github.com/BerriAI/litellm/blob/cad87a900fbe8b99eba258e6ebb23f58225a8002/litellm/types/llms/openai.py#L646-L651
 export interface OpenAIChatCompletionsReasoningItemEx<TText extends TextValue = string> { type: 'reasoning'; id?: string; summary?: { type: 'summary_text'; text: TText }[] }
 
-export type OpenAIChatCompletionsUsage = NonNullable<Official.ChatCompletion['usage']>;
+export type OpenAIChatCompletionsUsage = OpenWire<NonNullable<Official.ChatCompletion['usage']>>;
 
 export interface OpenAIChatCompletionsUsageEx extends Omit<OpenAIChatCompletionsUsage, 'prompt_tokens_details'> {
   // Some upstreams report cache creation through this nonstandard alias.
   // https://github.com/caozhiyuan/copilot-api/commit/a99c23551b0f3198d78dd51142dd0096cc6da049
-  prompt_tokens_details?: OpenAIChatCompletionsUsage['prompt_tokens_details'] & { cache_creation_input_tokens?: number };
+  prompt_tokens_details?: OpenAIChatCompletionsUsage['prompt_tokens_details'] & { cache_creation_input_tokens?: MaybeRaw<number> };
 }
 export type OpenAIChatCompletionsLogprobs = OpenWire<Official.ChatCompletion.Choice.Logprobs>;
 export type OpenAIChatCompletionsTokenLogprob = OpenWire<Official.ChatCompletionTokenLogprob>;
@@ -180,7 +180,7 @@ export type OpenAIChatCompletionsStreamEvent = Omit<OpenWire<Official.ChatComple
 export interface OpenAIChatCompletionsErrorPayload {
   message?: string;
   type?: string;
-  code?: string | number | null;
+  code?: string | MaybeRaw<number> | null;
   param?: string | null;
   provider_specific_fields?: Record<string, unknown>;
   [field: string]: unknown;

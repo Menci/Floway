@@ -1,5 +1,5 @@
 import type { GoogleRpcErrorResponse } from '../common/error.ts';
-import type { TextValue } from '@floway-dev/json-shared';
+import type { MaybeRaw, TextValue } from '@floway-dev/json-shared';
 
 // Gemini Developer REST wire types plus shared Vertex AI GenerateContent extensions
 // (such as `labels`, `googleSearch.excludeDomains`, and `groundingChunks[].web.domain`).
@@ -26,7 +26,7 @@ export interface GeminiGenerateContentContent<TText extends TextValue = string> 
 export interface GeminiGenerateContentPartMetadata {
   thought?: boolean;
   thoughtSignature?: string;
-  videoMetadata?: { startOffset?: string; endOffset?: string; fps?: number };
+  videoMetadata?: { startOffset?: string; endOffset?: string; fps?: MaybeRaw<number> };
   partMetadata?: Record<string, unknown>;
   mediaResolution?: { level?: string };
   mediaProcessing?: string;
@@ -61,48 +61,48 @@ export interface GeminiGenerateContentSchema {
   type: string;
   format?: string; title?: string; description?: string; nullable?: boolean;
   enum?: string[]; properties?: Record<string, GeminiGenerateContentSchema>; items?: GeminiGenerateContentSchema; anyOf?: GeminiGenerateContentSchema[];
-  required?: string[]; propertyOrdering?: string[]; minimum?: number; maximum?: number; pattern?: string;
+  required?: string[]; propertyOrdering?: string[]; minimum?: MaybeRaw<number>; maximum?: MaybeRaw<number>; pattern?: string;
   default?: unknown; example?: unknown;
   minItems?: string; maxItems?: string; minLength?: string; maxLength?: string; minProperties?: string; maxProperties?: string;
 }
 export interface GeminiGenerateContentVoiceConfig { voice?: string; prebuiltVoiceConfig?: { voiceName?: string } }
-export interface GeminiGenerateContentImageOutputOptions { mimeType?: string; compressionQuality?: number }
+export interface GeminiGenerateContentImageOutputOptions { mimeType?: string; compressionQuality?: MaybeRaw<number> }
 export interface GeminiGenerateContentImageConfig { aspectRatio?: string; imageSize?: string; background?: string; imageOutputOptions?: GeminiGenerateContentImageOutputOptions }
 export interface GeminiGenerateContentGenerationConfig {
-  temperature?: number; topP?: number; topK?: number; maxOutputTokens?: number; stopSequences?: string[]; candidateCount?: number;
-  presencePenalty?: number; frequencyPenalty?: number; seed?: number;
+  temperature?: MaybeRaw<number>; topP?: MaybeRaw<number>; topK?: MaybeRaw<number>; maxOutputTokens?: MaybeRaw<number>; stopSequences?: string[]; candidateCount?: MaybeRaw<number>;
+  presencePenalty?: MaybeRaw<number>; frequencyPenalty?: MaybeRaw<number>; seed?: MaybeRaw<number>;
   responseMimeType?: string; responseSchema?: GeminiGenerateContentSchema; responseJsonSchema?: unknown;
-  responseModalities?: string[]; responseLogprobs?: boolean; logprobs?: number; mediaResolution?: string;
+  responseModalities?: string[]; responseLogprobs?: boolean; logprobs?: MaybeRaw<number>; mediaResolution?: string;
   thinkingConfig?: GeminiGenerateContentThinkingConfig;
   imageConfig?: GeminiGenerateContentImageConfig;
   speechConfig?: { languageCode?: string; voiceConfig?: GeminiGenerateContentVoiceConfig; multiSpeakerVoiceConfig?: { speakerVoiceConfigs: { speaker: string; voiceConfig: GeminiGenerateContentVoiceConfig }[] } };
   enableAffectiveDialog?: boolean; enableEnhancedCivicAnswers?: boolean;
   translationConfig?: { targetLanguageCode: string; echoTargetLanguage?: boolean };
   audioTranscriptionConfig?: { languageCodes?: string[]; adaptationPhrases?: string[]; customVocabulary?: string[]; wordTimestamp?: boolean; diarization?: boolean; mode?: string; languageHints?: { languageCodes: string[] }; languageAuto?: Record<string, never> };
-  responseFormat?: { text?: { mimeType?: string; schema?: unknown }; image?: { mimeType?: string; delivery?: string; aspectRatio?: string; imageSize?: string }; audio?: { mimeType?: string; sampleRate?: number; bitRate?: number; delivery?: string } };
+  responseFormat?: { text?: { mimeType?: string; schema?: unknown }; image?: { mimeType?: string; delivery?: string; aspectRatio?: string; imageSize?: string }; audio?: { mimeType?: string; sampleRate?: MaybeRaw<number>; bitRate?: MaybeRaw<number>; delivery?: string } };
 }
-export interface GeminiGenerateContentThinkingConfig { thinkingBudget?: number; thinkingLevel?: 'THINKING_LEVEL_UNSPECIFIED' | 'MINIMAL' | 'LOW' | 'MEDIUM' | 'HIGH' | 'XHIGH' | 'EXTRA_HIGH' | 'MAX' | (string & {}); includeThoughts?: boolean }
+export interface GeminiGenerateContentThinkingConfig { thinkingBudget?: MaybeRaw<number>; thinkingLevel?: 'THINKING_LEVEL_UNSPECIFIED' | 'MINIMAL' | 'LOW' | 'MEDIUM' | 'HIGH' | 'XHIGH' | 'EXTRA_HIGH' | 'MAX' | (string & {}); includeThoughts?: boolean }
 export interface GeminiGenerateContentFunctionCallingConfig { mode?: 'MODE_UNSPECIFIED' | 'AUTO' | 'NONE' | 'ANY' | 'VALIDATED' | (string & {}); allowedFunctionNames?: string[] }
-export interface GeminiGenerateContentToolConfig { functionCallingConfig?: GeminiGenerateContentFunctionCallingConfig; retrievalConfig?: { latLng?: { latitude?: number; longitude?: number }; languageCode?: string }; includeServerSideToolInvocations?: boolean }
+export interface GeminiGenerateContentToolConfig { functionCallingConfig?: GeminiGenerateContentFunctionCallingConfig; retrievalConfig?: { latLng?: { latitude?: MaybeRaw<number>; longitude?: MaybeRaw<number> }; languageCode?: string }; includeServerSideToolInvocations?: boolean }
 export interface GeminiGenerateContentToolGroup {
   functionDeclarations?: GeminiGenerateContentFunctionDeclaration[];
   googleSearch?: { timeRangeFilter?: { startTime?: string; endTime?: string }; searchTypes?: { imageSearch?: Record<string, never>; webSearch?: Record<string, never> }; excludeDomains?: string[] };
-  googleSearchRetrieval?: { dynamicRetrievalConfig?: { mode?: string; dynamicThreshold?: number } };
+  googleSearchRetrieval?: { dynamicRetrievalConfig?: { mode?: string; dynamicThreshold?: MaybeRaw<number> } };
   codeExecution?: Record<string, never>;
   computerUse?: { environment: string; excludedPredefinedFunctions?: string[]; disabledSafetyPolicies?: string[]; enablePromptInjectionDetection?: boolean };
   urlContext?: Record<string, never>;
-  fileSearch?: { fileSearchStoreNames: string[]; topK?: number; metadataFilter?: string };
+  fileSearch?: { fileSearchStoreNames: string[]; topK?: MaybeRaw<number>; metadataFilter?: string };
   mcpServers?: { name?: string; streamableHttpTransport?: { url?: string; headers?: Record<string, string>; timeout?: string; sseReadTimeout?: string; terminateOnClose?: boolean } }[];
   googleMaps?: { enableWidget?: boolean };
 }
 export interface GeminiGenerateContentFunctionDeclaration { name: string; description?: string; parameters?: GeminiGenerateContentSchema; parametersJsonSchema?: unknown; response?: GeminiGenerateContentSchema; responseJsonSchema?: unknown; behavior?: string }
 export interface GeminiGenerateContentSafetySetting { category: string; threshold: string }
 export interface GeminiGenerateContentSafetyRating { category: string; probability: string; blocked?: boolean }
-export interface GeminiGenerateContentCitationMetadata { citationSources?: { startIndex?: number; endIndex?: number; uri?: string; license?: string }[] }
-export interface GeminiGenerateContentLogprobCandidate { token?: string; tokenId?: number; logProbability?: number }
+export interface GeminiGenerateContentCitationMetadata { citationSources?: { startIndex?: MaybeRaw<number>; endIndex?: MaybeRaw<number>; uri?: string; license?: string }[] }
+export interface GeminiGenerateContentLogprobCandidate { token?: string; tokenId?: MaybeRaw<number>; logProbability?: MaybeRaw<number> }
 export interface GeminiGenerateContentGroundingChunk {
   web?: { uri?: string; title?: string; domain?: string };
-  retrievedContext?: { uri?: string; title?: string; text?: string; fileSearchStore?: string; mediaId?: string; pageNumber?: number; customMetadata?: { key?: string; stringValue?: string; numericValue?: number; stringListValue?: { values?: string[] } }[] };
+  retrievedContext?: { uri?: string; title?: string; text?: string; fileSearchStore?: string; mediaId?: string; pageNumber?: MaybeRaw<number>; customMetadata?: { key?: string; stringValue?: string; numericValue?: MaybeRaw<number>; stringListValue?: { values?: string[] } }[] };
   maps?: { uri?: string; title?: string; text?: string; placeId?: string; placeAnswerSources?: { reviewSnippets?: { reviewId?: string; title?: string; googleMapsUri?: string }[] } };
   image?: { imageUri?: string; sourceUri?: string; domain?: string; title?: string };
 }
@@ -110,25 +110,25 @@ export interface GeminiGenerateContentGroundingMetadata {
   webSearchQueries?: string[]; imageSearchQueries?: string[];
   searchEntryPoint?: { renderedContent?: string; sdkBlob?: string };
   groundingChunks?: GeminiGenerateContentGroundingChunk[];
-  groundingSupports?: { groundingChunkIndices?: number[]; confidenceScores?: number[]; renderedParts?: number[]; segment?: { partIndex?: number; startIndex?: number; endIndex?: number; text?: string } }[];
-  retrievalMetadata?: { googleSearchDynamicRetrievalScore?: number };
+  groundingSupports?: { groundingChunkIndices?: MaybeRaw<number>[]; confidenceScores?: MaybeRaw<number>[]; renderedParts?: MaybeRaw<number>[]; segment?: { partIndex?: MaybeRaw<number>; startIndex?: MaybeRaw<number>; endIndex?: MaybeRaw<number>; text?: string } }[];
+  retrievalMetadata?: { googleSearchDynamicRetrievalScore?: MaybeRaw<number> };
   googleMapsWidgetContextToken?: string;
 }
 export interface GeminiGenerateContentCandidate {
-  index?: number; content?: GeminiGenerateContentContent;
+  index?: MaybeRaw<number>; content?: GeminiGenerateContentContent;
   finishReason?: GeminiGenerateContentFinishReason; finishMessage?: string;
   safetyRatings?: GeminiGenerateContentSafetyRating[];
-  tokenCount?: number; avgLogprobs?: number;
+  tokenCount?: MaybeRaw<number>; avgLogprobs?: MaybeRaw<number>;
   citationMetadata?: GeminiGenerateContentCitationMetadata;
-  logprobsResult?: { chosenCandidates?: GeminiGenerateContentLogprobCandidate[]; topCandidates?: { candidates?: GeminiGenerateContentLogprobCandidate[] }[]; logProbabilitySum?: number };
+  logprobsResult?: { chosenCandidates?: GeminiGenerateContentLogprobCandidate[]; topCandidates?: { candidates?: GeminiGenerateContentLogprobCandidate[] }[]; logProbabilitySum?: MaybeRaw<number> };
   groundingMetadata?: GeminiGenerateContentGroundingMetadata;
-  groundingAttributions?: { sourceId?: { groundingPassage?: { passageId?: string; partIndex?: number }; semanticRetrieverChunk?: { source?: string; chunk?: string } }; content?: GeminiGenerateContentContent }[];
+  groundingAttributions?: { sourceId?: { groundingPassage?: { passageId?: string; partIndex?: MaybeRaw<number> }; semanticRetrieverChunk?: { source?: string; chunk?: string } }; content?: GeminiGenerateContentContent }[];
   urlContextMetadata?: { urlMetadata?: { retrievedUrl?: string; urlRetrievalStatus?: string }[] };
 }
 export type GeminiGenerateContentFinishReason = 'FINISH_REASON_UNSPECIFIED' | 'STOP' | 'MAX_TOKENS' | 'SAFETY' | 'RECITATION' | 'LANGUAGE' | 'OTHER' | 'BLOCKLIST' | 'PROHIBITED_CONTENT' | 'SPII' | 'MALFORMED_FUNCTION_CALL' | 'IMAGE_SAFETY' | 'IMAGE_PROHIBITED_CONTENT' | 'IMAGE_OTHER' | 'NO_IMAGE' | 'IMAGE_RECITATION' | 'UNEXPECTED_TOOL_CALL' | 'TOO_MANY_TOOL_CALLS' | 'MISSING_THOUGHT_SIGNATURE' | 'MALFORMED_RESPONSE' | 'ESCALATION' | 'PUP_LIMITED_DISABLED' | (string & {});
-export interface GeminiGenerateContentModalityTokenCount { modality?: string; tokenCount?: number }
+export interface GeminiGenerateContentModalityTokenCount { modality?: string; tokenCount?: MaybeRaw<number> }
 export interface GeminiGenerateContentUsageMetadata {
-  promptTokenCount?: number; candidatesTokenCount?: number; totalTokenCount?: number; cachedContentTokenCount?: number; thoughtsTokenCount?: number; toolUsePromptTokenCount?: number;
+  promptTokenCount?: MaybeRaw<number>; candidatesTokenCount?: MaybeRaw<number>; totalTokenCount?: MaybeRaw<number>; cachedContentTokenCount?: MaybeRaw<number>; thoughtsTokenCount?: MaybeRaw<number>; toolUsePromptTokenCount?: MaybeRaw<number>;
   promptTokensDetails?: GeminiGenerateContentModalityTokenCount[]; cacheTokensDetails?: GeminiGenerateContentModalityTokenCount[]; candidatesTokensDetails?: GeminiGenerateContentModalityTokenCount[]; toolUsePromptTokensDetails?: GeminiGenerateContentModalityTokenCount[];
   serviceTier?: string;
 }
@@ -140,8 +140,8 @@ export interface GeminiGenerateContentResult {
 // Developer REST CountTokensResponse.
 // https://generativelanguage.googleapis.com/$discovery/rest?version=v1beta
 export interface GeminiGenerateContentCountTokensResult {
-  totalTokens: number;
-  cachedContentTokenCount?: number;
+  totalTokens: MaybeRaw<number>;
+  cachedContentTokenCount?: MaybeRaw<number>;
   promptTokensDetails?: GeminiGenerateContentModalityTokenCount[];
   cacheTokensDetails?: GeminiGenerateContentModalityTokenCount[];
   [key: string]: unknown;

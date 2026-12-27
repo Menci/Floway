@@ -17,6 +17,7 @@ import {
   concatTextValues,
   isTextValue,
   isTextValueNonEmpty,
+  parseJSONWithRawNumbers,
   type TextValue,
 } from '@floway-dev/json-shared';
 
@@ -35,7 +36,7 @@ const checkpointWith = (
 const writeStringifiedJsonCanonical = (raw: string, sink: HashByteSink): void => {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    parsed = parseJSONWithRawNumbers(raw);
   } catch {
     writeObjectStartToHashStream(sink);
     writeStringToHashStream('raw', sink);

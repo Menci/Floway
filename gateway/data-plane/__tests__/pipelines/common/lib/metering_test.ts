@@ -15,6 +15,7 @@ import {
   makeTestUpstreamSnapshot,
 } from '../test-fixtures.ts';
 import { DumpAccumulator } from '@floway-dev/gateway-dump';
+import { readFiniteJsonNumber } from '@floway-dev/json-shared';
 import {
   compile,
   compose,
@@ -78,8 +79,8 @@ describe('target metering stage', () => {
                 observe: event => {
                   if ('usage' in event && event.usage !== undefined && event.usage !== null) {
                     sawUsage = true;
-                    input = event.usage.prompt_tokens;
-                    output = event.usage.completion_tokens;
+                    input = readFiniteJsonNumber(event.usage.prompt_tokens) ?? 0;
+                    output = readFiniteJsonNumber(event.usage.completion_tokens) ?? 0;
                   }
                 },
                 finish: ({ completedNormally }) => {

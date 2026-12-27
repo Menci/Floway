@@ -38,6 +38,7 @@ import {
   isTextValueNonEmpty,
   lazy,
   matchInlineDataUrlPrefix,
+  readSafeJsonInteger,
   strictBinaryLazyBase64DecodedByteLength,
   unspillLazyFields,
   type ExternalBlobRef,
@@ -500,14 +501,32 @@ const invalidValue = (param: string, value: unknown, allowed: Iterable<string>):
   code: 'invalid_value',
 });
 
-const integerInRange = (value: unknown, param: string, min: number, max: number): PrepareConfigError | null => {
-  if (value === undefined || value === null) return null;
-  if (typeof value !== 'number' || !Number.isInteger(value)) {
-    return { message: `Invalid value: ${JSON.stringify(value)}. Expected an integer in [${min}, ${max}].`, param, code: 'invalid_value' };
+type IntegerInRangeResult =
+  | { readonly ok: true; readonly value: number | undefined }
+  | { readonly ok: false; readonly error: PrepareConfigError };
+
+const integerInRange = (value: unknown, param: string, min: number, max: number): IntegerInRangeResult => {
+  if (value === undefined || value === null) return { ok: true, value: undefined };
+  const parsed = readSafeJsonInteger(value);
+  if (parsed === undefined) {
+    return {
+      ok: false,
+      error: { message: `Invalid value: ${JSON.stringify(value)}. Expected an integer in [${min}, ${max}].`, param, code: 'invalid_value' },
+    };
   }
-  if (value < min) return { message: `Invalid value: ${value}. Expected an integer >= ${min}.`, param, code: 'integer_below_min_value' };
-  if (value > max) return { message: `Invalid value: ${value}. Expected an integer <= ${max}.`, param, code: 'integer_above_max_value' };
-  return null;
+  if (parsed < min) {
+    return {
+      ok: false,
+      error: { message: `Invalid value: ${parsed}. Expected an integer >= ${min}.`, param, code: 'integer_below_min_value' },
+    };
+  }
+  if (parsed > max) {
+    return {
+      ok: false,
+      error: { message: `Invalid value: ${parsed}. Expected an integer <= ${max}.`, param, code: 'integer_above_max_value' },
+    };
+  }
+  return { ok: true, value: parsed };
 };
 
 // https://developers.openai.com/api/docs/guides/tools-image-generation
@@ -561,10 +580,10 @@ const validateHostedImageGenerationEntry = (
   if (inputFidelity !== undefined && inputFidelity !== null && (typeof inputFidelity !== 'string' || !ALLOWED_INPUT_FIDELITY.has(inputFidelity))) {
     return { ok: false, error: invalidValue(path('input_fidelity'), inputFidelity, ALLOWED_INPUT_FIDELITY) };
   }
-  const compressionError = integerInRange(tool.output_compression, path('output_compression'), 0, 100);
-  if (compressionError !== null) return { ok: false, error: compressionError };
-  const partialError = integerInRange(tool.partial_images, path('partial_images'), 0, 3);
-  if (partialError !== null) return { ok: false, error: partialError };
+  const compression = integerInRange(tool.output_compression, path('output_compression'), 0, 100);
+  if (!compression.ok) return compression;
+  const partialImages = integerInRange(tool.partial_images, path('partial_images'), 0, 3);
+  if (!partialImages.ok) return partialImages;
 
   // https://github.com/openai/openai-openapi/blob/5162af98d3147432c14680df789e8e12d4891e6b/openapi.yaml#L51524-L51539
   const maskField = tool.input_image_mask;
@@ -626,8 +645,8 @@ const validateHostedImageGenerationEntry = (
       ...(typeof outputFormat === 'string' ? { output_format: outputFormat as 'png' | 'jpeg' } : {}),
       ...(typeof background === 'string' ? { background: background as NonNullable<ImageGenerationConfig['background']> } : {}),
       ...(typeof moderation === 'string' ? { moderation: moderation as 'auto' | 'low' } : {}),
-      ...(typeof tool.output_compression === 'number' ? { output_compression: tool.output_compression } : {}),
-      ...(typeof tool.partial_images === 'number' ? { partial_images: tool.partial_images } : {}),
+      ...(compression.value !== undefined ? { output_compression: compression.value } : {}),
+      ...(partialImages.value !== undefined ? { partial_images: partialImages.value } : {}),
       ...(typeof inputFidelity === 'string' ? { input_fidelity: inputFidelity as 'high' | 'low' } : {}),
       ...(mask !== undefined ? { mask } : {}),
       action: (typeof action === 'string' ? action : 'auto') as ImageGenerationConfig['action'],
@@ -1273,7 +1292,7 @@ const consumeImageStream = async function* (
       if (isOpenAIImagesPartialImageEvent(event)) {
         yield {
           type: 'response.image_generation_call.partial_image',
-          partial_image_index: typeof event.partial_image_index === 'number' ? event.partial_image_index : 0,
+          partial_image_index: readSafeJsonInteger(event.partial_image_index) ?? 0,
           partial_image_b64: typeof event.b64_json === 'string' ? event.b64_json : '',
           ...extractEcho(event),
         };

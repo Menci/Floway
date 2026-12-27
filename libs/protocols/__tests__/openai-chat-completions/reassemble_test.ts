@@ -2,6 +2,7 @@ import { test } from 'vitest';
 
 import type { OpenAIChatCompletionsAssistantOutputMessageEx, OpenAIChatCompletionsStreamEvent, OpenAIChatCompletionsResult, OpenAIChatCompletionsAssistantDeltaEx } from '../../src/openai-chat-completions/index.ts';
 import { reassembleOpenAIChatCompletionsEvents } from '../../src/openai-chat-completions/reassemble.ts';
+import { rawJsonNumber } from '@floway-dev/json-shared';
 import { assertEquals, assertRejects } from '@floway-dev/test-utils';
 
 function makeEvents<T = OpenAIChatCompletionsStreamEvent>(chunks: Array<{ event?: string; data: unknown }>): AsyncIterable<T> {
@@ -215,4 +216,16 @@ test('fills model and created from later chunks even when an initial filter chun
   assertEquals(result.model, 'gpt-4o');
   assertEquals(result.created, 1700000);
   assertEquals(result.choices[0].message.content, 'ok');
+});
+
+test('replaces RawJsonNumber zero created and merges RawJsonNumber-indexed reasoning_details', async () => {
+  const realCreated = rawJsonNumber('1700000.0');
+  const result = await reassembleOpenAIChatCompletionsEvents(makeEvents([
+    { data: { id: 'c', object: 'chat.completion.chunk', created: rawJsonNumber('0.0'), model: 'm', choices: [{ index: 0, delta: { role: 'assistant', reasoning_details: [{ type: 'reasoning.text', index: rawJsonNumber('0.0'), text: 'hel' }] }, finish_reason: null }] } },
+    { data: { id: 'c', object: 'chat.completion.chunk', created: realCreated, model: 'm', choices: [{ index: 0, delta: { reasoning_details: [{ type: 'reasoning.text', index: rawJsonNumber('0.0'), text: 'lo' }] }, finish_reason: 'stop' }] } },
+  ]));
+  assertEquals(result.created, realCreated);
+  assertEquals((result.choices[0].message as OpenAIChatCompletionsAssistantOutputMessageEx).reasoning_details, [
+    { type: 'reasoning.text', index: rawJsonNumber('0.0'), text: 'hello' },
+  ]);
 });

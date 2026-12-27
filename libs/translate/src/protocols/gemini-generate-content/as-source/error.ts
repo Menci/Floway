@@ -10,7 +10,7 @@ import {
  * HTTP failures supply an upstream status; streaming failures derive a code from the error kind.
  * Context overflow selects our local 400 code.
  */
-export const geminiGenerateContentErrorFromIR = (error: IRErrorPayload, httpStatus?: number): GoogleRpcErrorResponse['error'] => {
+export const geminiGenerateContentErrorFromIR = (error: IRErrorPayload, httpStatus?: number): GoogleRpcErrorResponse['error'] & { readonly code: number } => {
   const details = errorDetailsOf(error, ['message']);
   // Preserve unmodeled diagnostic fields in a chosen Struct Any inside details.
   // https://protobuf.dev/reference/protobuf/google.protobuf/#struct

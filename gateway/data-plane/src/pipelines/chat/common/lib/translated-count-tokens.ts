@@ -3,6 +3,7 @@ import {
   translateUpstreamError,
   type UpstreamTranslationMeta,
 } from '../../../common/index.ts';
+import { readSafeJsonInteger } from '@floway-dev/json-shared';
 import type { Result } from '@floway-dev/pipeline';
 import type { AnthropicMessagesCountTokensResultEx } from '@floway-dev/protocols/anthropic-messages';
 import type { GeminiGenerateContentCountTokensResult } from '@floway-dev/protocols/gemini-generate-content';
@@ -31,12 +32,11 @@ const extractTargetTokenCount = <TargetApi extends CountTokensTargetApi>(
 ): number | undefined => {
   if (targetApi === 'geminiGenerateContent') {
     const { totalTokens } = body as GeminiGenerateContentCountTokensResult;
-    return typeof totalTokens === 'number' ? totalTokens : undefined;
+    return readSafeJsonInteger(totalTokens);
   }
   // Anthropic emits `{ input_tokens }`; Copilot's translated count emits `{ total_tokens }`.
   const { input_tokens, total_tokens } = body as AnthropicMessagesCountTokensResultEx;
-  if (typeof input_tokens === 'number') return input_tokens;
-  return typeof total_tokens === 'number' ? total_tokens : undefined;
+  return readSafeJsonInteger(input_tokens) ?? readSafeJsonInteger(total_tokens);
 };
 
 // Shared response reshaper for cross-protocol `count_tokens` (Anthropic

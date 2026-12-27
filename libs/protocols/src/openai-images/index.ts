@@ -8,7 +8,7 @@ import {
   type SseFrame,
   type SseReadableFrame,
 } from '../common/index.ts';
-import type { TextValue } from '@floway-dev/json-shared';
+import { isJsonObject, type MaybeRaw, type TextValue } from '@floway-dev/json-shared';
 
 // JSON payload accepted by POST /v1/images/generations. Field set follows
 // OpenAI's reference for gpt-image-* and legacy dall-e-* (dall-e is
@@ -19,16 +19,16 @@ import type { TextValue } from '@floway-dev/json-shared';
 // intersection form would widen every typed field to `unknown` on read.
 export interface OpenAIImagesGenerationsPayload {
   prompt: string;
-  n?: number;
+  n?: MaybeRaw<number>;
   size?: string;
   quality?: string;
   output_format?: 'png' | 'jpeg' | 'webp';
-  output_compression?: number;
+  output_compression?: MaybeRaw<number>;
   background?: 'transparent' | 'opaque' | 'auto';
   moderation?: 'low' | 'auto';
   response_format?: 'url' | 'b64_json';
   stream?: boolean;
-  partial_images?: number;
+  partial_images?: MaybeRaw<number>;
   user?: string;
   [key: string]: unknown;
 }
@@ -58,22 +58,22 @@ export interface OpenAIImage {
 }
 
 export interface OpenAIImagesUsageTokensDetails {
-  text_tokens: number;
-  image_tokens: number;
+  text_tokens: MaybeRaw<number>;
+  image_tokens: MaybeRaw<number>;
   [key: string]: unknown;
 }
 
 export interface OpenAIImagesUsage {
-  total_tokens: number;
-  input_tokens: number;
-  output_tokens: number;
+  total_tokens: MaybeRaw<number>;
+  input_tokens: MaybeRaw<number>;
+  output_tokens: MaybeRaw<number>;
   input_tokens_details: OpenAIImagesUsageTokensDetails;
   output_tokens_details?: OpenAIImagesUsageTokensDetails;
   [key: string]: unknown;
 }
 
 interface OpenAIImagesResultBase {
-  created: number;
+  created: MaybeRaw<number>;
   data?: OpenAIImage[];
   background?: 'transparent' | 'opaque' | (string & {});
   output_format?: 'png' | 'webp' | 'jpeg' | (string & {});
@@ -88,15 +88,15 @@ export interface OpenAIImagesResult extends OpenAIImagesResultBase {
 
 // Sparse image usage reported by compatible providers and partial envelopes.
 export interface OpenAIImagesUsageTokensDetailsEx {
-  text_tokens?: number;
-  image_tokens?: number;
+  text_tokens?: MaybeRaw<number>;
+  image_tokens?: MaybeRaw<number>;
   [key: string]: unknown;
 }
 
 export interface OpenAIImagesUsageEx {
-  total_tokens?: number;
-  input_tokens?: number;
-  output_tokens?: number;
+  total_tokens?: MaybeRaw<number>;
+  input_tokens?: MaybeRaw<number>;
+  output_tokens?: MaybeRaw<number>;
   input_tokens_details?: OpenAIImagesUsageTokensDetailsEx;
   output_tokens_details?: OpenAIImagesUsageTokensDetailsEx;
   [key: string]: unknown;
@@ -122,22 +122,19 @@ export interface OpenAIImagesStreamItem {
 }
 
 export const isOpenAIImagesPartialImageEvent = (event: unknown): boolean =>
-  typeof event === 'object'
-  && event !== null
-  && typeof (event as { type?: unknown }).type === 'string'
-  && ((event as { type: string }).type).endsWith('.partial_image');
+  isJsonObject(event)
+  && typeof event.type === 'string'
+  && event.type.endsWith('.partial_image');
 
 export const isOpenAIImagesCompletedEvent = (event: unknown): boolean =>
-  typeof event === 'object'
-  && event !== null
-  && typeof (event as { type?: unknown }).type === 'string'
-  && ((event as { type: string }).type).endsWith('.completed');
+  isJsonObject(event)
+  && typeof event.type === 'string'
+  && event.type.endsWith('.completed');
 
 export const isOpenAIImagesErrorEvent = (event: unknown): boolean =>
-  typeof event === 'object'
-  && event !== null
+  isJsonObject(event)
   && (
-    (event as { type?: unknown }).type === 'error'
+    event.type === 'error'
     || openaiErrorPayloadMessage(event) !== null
   );
 

@@ -1,3 +1,5 @@
+import { isJsonObject, parseJSONWithRawNumbers } from '@floway-dev/json-shared';
+
 const MAX_LOWERED_CUSTOM_TOOL_NAME_LENGTH = 64;
 
 export type CustomToolFormatSpec =
@@ -48,11 +50,11 @@ export const unwrapCustomToolInput = (wrappedArguments: string): string => {
   if (wrappedArguments.length === 0) return '';
   let parsed: unknown;
   try {
-    parsed = JSON.parse(wrappedArguments);
+    parsed = parseJSONWithRawNumbers(wrappedArguments);
   } catch {
     return wrappedArguments;
   }
-  if (typeof parsed === 'object' && parsed !== null && 'input' in parsed && typeof parsed.input === 'string') return parsed.input;
+  if (isJsonObject(parsed) && typeof parsed.input === 'string') return parsed.input;
   console.warn('Custom tool wrapper has no string input; returning the entire JSON value as freeform input.');
   return wrappedArguments;
 };

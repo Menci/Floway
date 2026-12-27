@@ -10,7 +10,7 @@ import type {
   AnthropicMessagesUsageDelta,
 } from './index.ts';
 import { cloneAnthropicMessagesUsageIterations, splitAnthropicMessagesCacheCreationTokens, usageDeltaKeys } from './usage.ts';
-import { isJsonObject, parsePartialJSONWithRawNumbers } from '@floway-dev/json-shared';
+import { isJsonObject, parsePartialJSONWithRawNumbers, requireNonNegativeSafeJsonInteger } from '@floway-dev/json-shared';
 
 export const isAnthropicMessagesErrorEvent = (value: unknown): value is AnthropicMessagesErrorEventEx =>
   isJsonObject(value)
@@ -163,15 +163,21 @@ export const createAnthropicMessagesEventAccumulator = (): AnthropicMessagesEven
       usage = { ...event.message.usage };
       captureExtras(event.message, KNOWN_MESSAGE_KEYS, resultExtras);
       break;
-    case 'content_block_start':
-      blocks[event.index] = createBlockAccumulator(event);
+    case 'content_block_start': {
+      const index = requireNonNegativeSafeJsonInteger(event.index, 'Anthropic content_block_start index');
+      blocks[index] = createBlockAccumulator(event);
       break;
-    case 'content_block_delta':
-      applyBlockDelta(blocks[event.index], event);
+    }
+    case 'content_block_delta': {
+      const index = requireNonNegativeSafeJsonInteger(event.index, 'Anthropic content_block_delta index');
+      applyBlockDelta(blocks[index], event);
       break;
-    case 'content_block_stop':
-      finalizeToolUseInput(blocks[event.index]);
+    }
+    case 'content_block_stop': {
+      const index = requireNonNegativeSafeJsonInteger(event.index, 'Anthropic content_block_stop index');
+      finalizeToolUseInput(blocks[index]);
       break;
+    }
     case 'message_delta':
       if (event.delta.stop_reason != null) {
         stopReason = event.delta.stop_reason;
@@ -180,7 +186,7 @@ export const createAnthropicMessagesEventAccumulator = (): AnthropicMessagesEven
         stopDetails = event.delta.stop_details;
       }
       if ('stop_sequence' in event.delta) {
-        stopSequence = event.delta.stop_sequence as string | null;
+        stopSequence = event.delta.stop_sequence;
       }
       if (usage === undefined) throw new Error('Messages message_delta arrived before message_start');
       const deltaUsage = event.usage;
@@ -188,7 +194,12 @@ export const createAnthropicMessagesEventAccumulator = (): AnthropicMessagesEven
       if (deltaUsage?.cache_creation !== undefined) {
         if (deltaUsage.cache_creation === null) usage.cache_creation = null;
         else {
-          const tokens = splitAnthropicMessagesCacheCreationTokens({ cache_creation: deltaUsage.cache_creation, ...(usage.cache_creation_input_tokens === null ? {} : { cache_creation_input_tokens: usage.cache_creation_input_tokens }) });
+          const tokens = splitAnthropicMessagesCacheCreationTokens({
+            cache_creation: deltaUsage.cache_creation,
+            ...(usage.cache_creation_input_tokens != null
+              ? { cache_creation_input_tokens: usage.cache_creation_input_tokens }
+              : {}),
+          });
           usage.cache_creation = { ephemeral_5m_input_tokens: tokens.cacheWrite, ephemeral_1h_input_tokens: tokens.cacheWrite1h };
         }
       }

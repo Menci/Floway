@@ -1,4 +1,11 @@
-import { readFiniteJsonNumber } from '@floway-dev/json-shared';
+import {
+  isJsonNumber,
+  isJsonObject,
+  parseJsonNumber,
+  readFiniteJsonNumber,
+  readSafeJsonInteger,
+  type MaybeRaw,
+} from '@floway-dev/json-shared';
 import type { RerankProtocol, RerankSourceProtocol } from '@floway-dev/protocols/rerank';
 
 type RerankInput = string | Record<string, unknown>;
@@ -21,9 +28,9 @@ export interface CanonicalRerankRequest {
 
 interface CanonicalRerankResult {
   index: number;
-  relevanceScore: number;
+  relevanceScore: MaybeRaw<number>;
   document?: RerankInput;
-  embedding?: number[];
+  embedding?: MaybeRaw<number>[];
 }
 
 export interface CanonicalRerankResponse {
@@ -39,9 +46,6 @@ export interface ParsedRerankRequest {
   model: string;
   request: CanonicalRerankRequest;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const requiredString = (value: unknown, field: string): string => {
   if (typeof value !== 'string' || value.length === 0) throw new Error(`${field} must be a non-empty string`);
@@ -68,18 +72,20 @@ const optionalNullableFiniteNumber = (value: unknown, field: string): number | u
   value === null ? undefined : optionalFiniteNumber(value, field);
 
 const optionalPositiveInteger = (value: unknown, field: string): number | undefined => {
-  const number = optionalFiniteNumber(value, field);
-  if (number !== undefined && (!Number.isInteger(number) || number < 1)) throw new Error(`${field} must be a positive integer`);
-  return number;
+  if (value === undefined) return undefined;
+  const parsed = readSafeJsonInteger(value);
+  if (parsed === undefined || parsed < 1) throw new Error(`${field} must be a positive integer`);
+  return parsed;
 };
 
 const optionalNullablePositiveInteger = (value: unknown, field: string): number | undefined =>
   value === null ? undefined : optionalPositiveInteger(value, field);
 
 const optionalInteger = (value: unknown, field: string): number | undefined => {
-  const number = optionalFiniteNumber(value, field);
-  if (number !== undefined && !Number.isInteger(number)) throw new Error(`${field} must be an integer`);
-  return number;
+  if (value === undefined) return undefined;
+  const parsed = readSafeJsonInteger(value);
+  if (parsed === undefined) throw new Error(`${field} must be an integer`);
+  return parsed;
 };
 
 const stringArray = (value: unknown, field: string): string[] => {
@@ -90,7 +96,7 @@ const stringArray = (value: unknown, field: string): string[] => {
 };
 
 const stringRecord = (value: unknown, field: string): Record<string, string> => {
-  if (!isRecord(value) || Object.values(value).some(item => typeof item !== 'string')) {
+  if (!isJsonObject(value) || Object.values(value).some(item => typeof item !== 'string')) {
     throw new Error(`${field} must be a string or an object whose values are strings`);
   }
   return value as Record<string, string>;
@@ -103,7 +109,7 @@ const cohereV1Documents = (value: unknown): RerankInput[] => {
 
 const jinaStructuredInput = (value: unknown, field: string, keys: readonly ('text' | 'image')[]): RerankInput => {
   if (typeof value === 'string') return value;
-  if (!isRecord(value) || !keys.some(key => typeof value[key] === 'string')) {
+  if (!isJsonObject(value) || !keys.some(key => typeof value[key] === 'string')) {
     throw new Error(`${field} must be a string or an object with a string ${keys.join(' or ')} field`);
   }
   return value;
@@ -125,7 +131,7 @@ const rejectFields = (body: Record<string, unknown>, protocol: RerankSourceProto
 };
 
 export const parseRerankRequest = (protocol: RerankSourceProtocol, value: unknown): ParsedRerankRequest => {
-  if (!isRecord(value)) throw new Error('Rerank request body must be an object');
+  if (!isJsonObject(value)) throw new Error('Rerank request body must be an object');
   const model = requiredString(value.model, 'model');
   switch (protocol) {
   case 'cohere-v1': {
@@ -314,29 +320,29 @@ export const serializeRerankRequest = (
   }
 };
 
-const optionalEmbedding = (value: unknown, field: string): number[] | undefined => {
+const optionalEmbedding = (value: unknown, field: string): MaybeRaw<number>[] | undefined => {
   if (value === undefined || value === null) return undefined;
   if (!Array.isArray(value)) throw new Error(`${field} must be an array of finite numbers`);
-  const parsed: number[] = [];
+  const parsed: MaybeRaw<number>[] = [];
   for (const item of value) {
-    const number = readFiniteJsonNumber(item);
-    if (number === undefined) throw new Error(`${field} must be an array of finite numbers`);
-    parsed.push(number);
+    if (!isJsonNumber(item) || readFiniteJsonNumber(item) === undefined) {
+      throw new Error(`${field} must be an array of finite numbers`);
+    }
+    parsed.push(item);
   }
   return parsed;
 };
 
 const resultDocument = (value: unknown, field: string): RerankInput => {
-  if (typeof value === 'string' || isRecord(value)) return value;
+  if (typeof value === 'string' || isJsonObject(value)) return value;
   throw new Error(`${field} must be a string or an object`);
 };
 
 const resultItem = (value: unknown, field: string): CanonicalRerankResult => {
-  if (!isRecord(value)) throw new Error(`${field} must be an object`);
-  const index = readFiniteJsonNumber(value.index);
-  if (index === undefined || !Number.isInteger(index) || index < 0) throw new Error(`${field}.index must be a non-negative integer`);
-  const relevanceScore = readFiniteJsonNumber(value.relevance_score);
-  if (relevanceScore === undefined) throw new Error(`${field}.relevance_score must be a finite number`);
+  if (!isJsonObject(value)) throw new Error(`${field} must be an object`);
+  const index = readSafeJsonInteger(value.index);
+  if (index === undefined || index < 0) throw new Error(`${field}.index must be a non-negative integer`);
+  const relevanceScore = parseJsonNumber(value.relevance_score, `${field}.relevance_score`);
   const embedding = optionalEmbedding(value.embedding, `${field}.embedding`);
   return {
     index,
@@ -352,7 +358,7 @@ const resultsArray = (value: unknown, field: string): CanonicalRerankResult[] =>
 };
 
 const requiredTotalTokensFrom = (value: unknown): number => {
-  const totalTokens = isRecord(value) ? readFiniteJsonNumber(value.total_tokens) : undefined;
+  const totalTokens = isJsonObject(value) ? readFiniteJsonNumber(value.total_tokens) : undefined;
   if (totalTokens === undefined) {
     throw new Error('usage.total_tokens must be a finite number');
   }
@@ -373,7 +379,7 @@ const listEnvelopeModel = (value: Record<string, unknown>): string => {
 
 const optionalRecord = (value: unknown, field: string): Record<string, unknown> | undefined => {
   if (value === undefined || value === null) return undefined;
-  if (!isRecord(value)) throw new Error(`${field} must be an object or null`);
+  if (!isJsonObject(value)) throw new Error(`${field} must be an object or null`);
   return value;
 };
 
@@ -396,7 +402,7 @@ const parseRerankUsage = (
   protocol: RerankProtocol,
   value: unknown,
 ): Pick<CanonicalRerankResponse, 'totalTokens' | 'searchUnits'> => {
-  if (!isRecord(value)) return {};
+  if (!isJsonObject(value)) return {};
   switch (protocol) {
   case 'cohere-v1':
   case 'cohere-v2':
@@ -410,7 +416,7 @@ const parseRerankUsage = (
 };
 
 export const parseRerankResponse = (protocol: RerankProtocol, value: unknown): CanonicalRerankResponse => {
-  if (!isRecord(value)) throw new Error('Rerank response body must be an object');
+  if (!isJsonObject(value)) throw new Error('Rerank response body must be an object');
   const usage = parseRerankUsage(protocol, value);
   switch (protocol) {
   case 'cohere-v1':
@@ -450,7 +456,7 @@ export const parseRerankResponse = (protocol: RerankProtocol, value: unknown): C
     };
   }
   case 'dashscope-native': {
-    if (!isRecord(value.output)) throw new Error('output must be an object');
+    if (!isJsonObject(value.output)) throw new Error('output must be an object');
     return {
       raw: value,
       id: requiredString(value.request_id, 'request_id'),

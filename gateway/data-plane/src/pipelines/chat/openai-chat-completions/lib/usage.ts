@@ -8,7 +8,7 @@ import {
   usageEntryFromTokenUsage,
   type MeteringUsageOptions,
 } from '../../../common/index.ts';
-import { readJsonNumber } from '../../common/lib/json-number.ts';
+import { readFiniteJsonNumber, requireFiniteJsonNumber } from '@floway-dev/json-shared';
 import { billableServiceTier } from '@floway-dev/pricing';
 import {
   splitInclusiveInputTokens,
@@ -22,16 +22,11 @@ import {
 
 type OpenAIChatCompletionsUsage = NonNullable<OpenAIChatCompletionsStreamEvent['usage']>;
 
-type OpenAIChatPromptTokensDetails = NonNullable<OpenAIChatCompletionsUsageEx['prompt_tokens_details']> & {
-  cache_write_tokens?: number;
-};
-
 interface RawOpenAIChatCompletionsUsage extends OpenAIChatCompletionsUsageEx {
   prompt_cache_hit_tokens?: unknown;
   prompt_cache_miss_tokens?: unknown;
   cached_tokens?: unknown;
   reasoning_tokens?: unknown;
-  prompt_tokens_details?: OpenAIChatPromptTokensDetails;
 }
 
 // Some OpenAI-compatible streaming endpoints (such as Cloudflare Workers AI:
@@ -42,9 +37,9 @@ interface RawOpenAIChatCompletionsUsage extends OpenAIChatCompletionsUsageEx {
 export const isZeroTotalOpenAIChatUsage = (
   usage: OpenAIChatCompletionsUsage,
 ): boolean => (
-  readJsonNumber(usage.prompt_tokens) === 0
-  && readJsonNumber(usage.completion_tokens) === 0
-  && readJsonNumber(usage.total_tokens) === 0
+  readFiniteJsonNumber(usage.prompt_tokens) === 0
+  && readFiniteJsonNumber(usage.completion_tokens) === 0
+  && readFiniteJsonNumber(usage.total_tokens) === 0
 );
 
 export const normalizeOpenAIChatUsageObject = (
@@ -62,12 +57,12 @@ export const normalizeOpenAIChatUsageObject = (
     || raw.cached_tokens !== undefined
   ) {
     const target = ensureMutable();
-    const flatCached = readJsonNumber(raw.prompt_cache_hit_tokens) ?? readJsonNumber(raw.cached_tokens);
+    const flatCached = readFiniteJsonNumber(raw.prompt_cache_hit_tokens) ?? readFiniteJsonNumber(raw.cached_tokens);
     delete target.prompt_cache_hit_tokens;
     delete target.prompt_cache_miss_tokens;
     delete target.cached_tokens;
     const existingDetails = raw.prompt_tokens_details;
-    if (flatCached != null && readJsonNumber(existingDetails?.cached_tokens) == null) {
+    if (flatCached !== undefined && readFiniteJsonNumber(existingDetails?.cached_tokens) === undefined) {
       target.prompt_tokens_details = {
         ...existingDetails,
         cached_tokens: flatCached,
@@ -78,10 +73,10 @@ export const normalizeOpenAIChatUsageObject = (
   // 2. Flat reasoning_tokens -> completion_tokens_details.reasoning_tokens.
   if (raw.reasoning_tokens !== undefined) {
     const target = ensureMutable();
-    const flatReasoning = readJsonNumber(raw.reasoning_tokens);
+    const flatReasoning = readFiniteJsonNumber(raw.reasoning_tokens);
     delete target.reasoning_tokens;
     const existingDetails = raw.completion_tokens_details;
-    if (flatReasoning != null && readJsonNumber(existingDetails?.reasoning_tokens) == null) {
+    if (flatReasoning !== undefined && readFiniteJsonNumber(existingDetails?.reasoning_tokens) === undefined) {
       target.completion_tokens_details = {
         ...existingDetails,
         reasoning_tokens: flatReasoning,
@@ -91,13 +86,13 @@ export const normalizeOpenAIChatUsageObject = (
 
   // 3. Exclusive cached-token fold (fail-loud RangeError via foldsExclusiveCacheTokens).
   const current = next ?? raw;
-  const inputTokens = readJsonNumber(current.prompt_tokens);
-  const outputTokens = readJsonNumber(current.completion_tokens);
-  if (inputTokens != null && outputTokens != null) {
+  const inputTokens = readFiniteJsonNumber(current.prompt_tokens);
+  const outputTokens = readFiniteJsonNumber(current.completion_tokens);
+  if (inputTokens !== undefined && outputTokens !== undefined) {
     const details = current.prompt_tokens_details;
-    const cacheRead = readJsonNumber(details?.cached_tokens) ?? 0;
-    const cacheWrite = readJsonNumber(details?.cache_creation_input_tokens)
-      ?? readJsonNumber(details?.cache_write_tokens)
+    const cacheRead = readFiniteJsonNumber(details?.cached_tokens) ?? 0;
+    const cacheWrite = readFiniteJsonNumber(details?.cache_creation_input_tokens)
+      ?? readFiniteJsonNumber(details?.cache_write_tokens)
       ?? 0;
     if (cacheRead !== 0 || cacheWrite !== 0) {
       const fold = foldsExclusiveCacheTokens(
@@ -105,7 +100,7 @@ export const normalizeOpenAIChatUsageObject = (
         {
           inputTokens,
           outputTokens,
-          totalTokens: readJsonNumber(current.total_tokens) ?? undefined,
+          totalTokens: readFiniteJsonNumber(current.total_tokens),
           cacheRead,
           cacheWrite,
         },
@@ -121,16 +116,17 @@ export const normalizeOpenAIChatUsageObject = (
 };
 
 const billableUsageFromOpenAIChatCompletionsUsage = (
-  usage: OpenAIChatCompletionsUsage,
+  usage: OpenAIChatCompletionsUsageEx,
   serviceTier: string | null | undefined,
 ): BillableUsage => {
-  const extensions = usage as OpenAIChatCompletionsUsageEx;
-  const cacheWrite = extensions.prompt_tokens_details?.cache_creation_input_tokens
-    ?? (extensions.prompt_tokens_details as { cache_write_tokens?: number } | undefined)?.cache_write_tokens
+  const cacheWrite = readFiniteJsonNumber(usage.prompt_tokens_details?.cache_creation_input_tokens)
+    ?? readFiniteJsonNumber(usage.prompt_tokens_details?.cache_write_tokens)
     ?? 0;
+  const promptTokens = requireFiniteJsonNumber(usage.prompt_tokens, 'OpenAI Chat Completions usage.prompt_tokens');
+  const completionTokens = requireFiniteJsonNumber(usage.completion_tokens, 'OpenAI Chat Completions usage.completion_tokens');
   const { input, cacheRead } = splitInclusiveInputTokens(
-    usage.prompt_tokens,
-    usage.prompt_tokens_details?.cached_tokens,
+    promptTokens,
+    readFiniteJsonNumber(usage.prompt_tokens_details?.cached_tokens),
     cacheWrite,
   );
   const tier = billableServiceTier(serviceTier);
@@ -139,7 +135,7 @@ const billableUsageFromOpenAIChatCompletionsUsage = (
     cacheRead,
     cacheWrite,
     cacheWrite1h: 0,
-    output: usage.completion_tokens,
+    output: completionTokens,
     ...(tier !== null ? { tier } : {}),
   };
 };

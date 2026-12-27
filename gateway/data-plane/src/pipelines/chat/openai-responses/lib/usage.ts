@@ -9,8 +9,7 @@ import {
   type MeteringUsageOptions,
 } from '../../../common/index.ts';
 import type { StreamCompletenessTracker } from '../../common/index.ts';
-import { readJsonNumber } from '../../common/lib/json-number.ts';
-import { isJsonObject } from '@floway-dev/json-shared';
+import { isJsonObject, readFiniteJsonNumber, requireNonNegativeSafeJsonInteger } from '@floway-dev/json-shared';
 import { billableServiceTier } from '@floway-dev/pricing';
 import { splitInclusiveInputTokens } from '@floway-dev/protocols/common';
 import {
@@ -39,10 +38,12 @@ const sumTokenDetails = (
   for (const key of keys) {
     const leftValue = left?.[key];
     const rightValue = right?.[key];
-    if (typeof leftValue === 'number' || typeof rightValue === 'number') {
+    const leftNum = readFiniteJsonNumber(leftValue);
+    const rightNum = readFiniteJsonNumber(rightValue);
+    if (leftNum !== undefined || rightNum !== undefined) {
       entries.push([
         key,
-        (typeof leftValue === 'number' ? leftValue : 0) + (typeof rightValue === 'number' ? rightValue : 0),
+        (leftNum ?? 0) + (rightNum ?? 0),
       ]);
     } else if (isJsonObject(leftValue) || isJsonObject(rightValue)) {
       entries.push([
@@ -72,23 +73,35 @@ export const sumOpenAIResponsesUsage = (
   const rightInput = right.input_tokens_details ?? undefined;
   const leftOutput = left.output_tokens_details ?? undefined;
   const rightOutput = right.output_tokens_details ?? undefined;
+  const leftTotalTokens = left.total_tokens == null
+    ? undefined
+    : requireNonNegativeSafeJsonInteger(left.total_tokens, 'OpenAI Responses usage.total_tokens');
+  const rightTotalTokens = right.total_tokens == null
+    ? undefined
+    : requireNonNegativeSafeJsonInteger(right.total_tokens, 'OpenAI Responses usage.total_tokens');
   return {
-    input_tokens: left.input_tokens + right.input_tokens,
-    output_tokens: left.output_tokens + right.output_tokens,
-    total_tokens: left.total_tokens + right.total_tokens,
+    input_tokens: requireNonNegativeSafeJsonInteger(left.input_tokens, 'OpenAI Responses usage.input_tokens')
+      + requireNonNegativeSafeJsonInteger(right.input_tokens, 'OpenAI Responses usage.input_tokens'),
+    output_tokens: requireNonNegativeSafeJsonInteger(left.output_tokens, 'OpenAI Responses usage.output_tokens')
+      + requireNonNegativeSafeJsonInteger(right.output_tokens, 'OpenAI Responses usage.output_tokens'),
+    ...(leftTotalTokens !== undefined && rightTotalTokens !== undefined
+      ? { total_tokens: leftTotalTokens + rightTotalTokens }
+      : {}),
     ...(leftInput !== undefined || rightInput !== undefined
       ? {
           input_tokens_details: {
-            cached_tokens: (leftInput?.cached_tokens ?? 0) + (rightInput?.cached_tokens ?? 0),
             ...sumTokenDetails(leftInput, rightInput),
+            cached_tokens: (leftInput?.cached_tokens == null ? 0 : requireNonNegativeSafeJsonInteger(leftInput.cached_tokens, 'OpenAI Responses usage.input_tokens_details.cached_tokens'))
+              + (rightInput?.cached_tokens == null ? 0 : requireNonNegativeSafeJsonInteger(rightInput.cached_tokens, 'OpenAI Responses usage.input_tokens_details.cached_tokens')),
           } as NonNullable<OpenAIResponsesUsage['input_tokens_details']>,
         }
       : {}),
     ...(leftOutput !== undefined || rightOutput !== undefined
       ? {
           output_tokens_details: {
-            reasoning_tokens: (leftOutput?.reasoning_tokens ?? 0) + (rightOutput?.reasoning_tokens ?? 0),
             ...sumTokenDetails(leftOutput, rightOutput),
+            reasoning_tokens: (leftOutput?.reasoning_tokens == null ? 0 : requireNonNegativeSafeJsonInteger(leftOutput.reasoning_tokens, 'OpenAI Responses usage.output_tokens_details.reasoning_tokens'))
+              + (rightOutput?.reasoning_tokens == null ? 0 : requireNonNegativeSafeJsonInteger(rightOutput.reasoning_tokens, 'OpenAI Responses usage.output_tokens_details.reasoning_tokens')),
           } as NonNullable<OpenAIResponsesUsage['output_tokens_details']>,
         }
       : {}),
@@ -106,10 +119,19 @@ export const billableUsageFromOpenAIResponsesResult = (
 ): BillableUsage | null => {
   const usage = response.usage;
   if (!usage) return null;
-  const cacheWrite = usage.input_tokens_details?.cache_write_tokens ?? 0;
+  const inputTokens = requireNonNegativeSafeJsonInteger(usage.input_tokens, 'OpenAI Responses usage.input_tokens');
+  const outputTokens = requireNonNegativeSafeJsonInteger(usage.output_tokens, 'OpenAI Responses usage.output_tokens');
+  const rawCached = usage.input_tokens_details?.cached_tokens;
+  const cachedTokens = rawCached === undefined
+    ? undefined
+    : requireNonNegativeSafeJsonInteger(rawCached, 'OpenAI Responses usage.input_tokens_details.cached_tokens');
+  const rawCacheWrite = usage.input_tokens_details?.cache_write_tokens;
+  const cacheWrite = rawCacheWrite === undefined
+    ? 0
+    : requireNonNegativeSafeJsonInteger(rawCacheWrite, 'OpenAI Responses usage.input_tokens_details.cache_write_tokens');
   const { input, cacheRead } = splitInclusiveInputTokens(
-    usage.input_tokens,
-    usage.input_tokens_details?.cached_tokens,
+    inputTokens,
+    cachedTokens,
     cacheWrite,
   );
   const tier = billableServiceTier(response.service_tier);
@@ -119,7 +141,7 @@ export const billableUsageFromOpenAIResponsesResult = (
     cacheWrite,
     // OpenAI Responses has no cache-write TTL split; every write bills at one rate.
     cacheWrite1h: 0,
-    output: usage.output_tokens,
+    output: outputTokens,
     ...(tier !== null ? { tier } : {}),
   };
 };
@@ -179,10 +201,10 @@ const normalizeOpenAIResponsesUsageObject = (
   const rawDetails = usage.input_tokens_details as RawInputTokensDetails | undefined;
   if (rawDetails?.cache_creation_input_tokens !== undefined) {
     const { cache_creation_input_tokens: aliasWrite, ...restDetails } = rawDetails;
-    const aliasCount = readJsonNumber(aliasWrite);
+    const aliasCount = readFiniteJsonNumber(aliasWrite);
     const nextDetails: NonNullable<OpenAIResponsesUsage['input_tokens_details']> = {
       ...restDetails,
-      ...(aliasCount != null && readJsonNumber(restDetails.cache_write_tokens) == null
+      ...(aliasCount !== undefined && readFiniteJsonNumber(restDetails.cache_write_tokens) === undefined
         ? { cache_write_tokens: aliasCount }
         : {}),
     };
@@ -190,17 +212,17 @@ const normalizeOpenAIResponsesUsageObject = (
   }
 
   const current = next ?? usage;
-  const inputTokens = readJsonNumber(current.input_tokens);
-  const outputTokens = readJsonNumber(current.output_tokens);
-  if (inputTokens != null && outputTokens != null) {
+  const inputTokens = readFiniteJsonNumber(current.input_tokens);
+  const outputTokens = readFiniteJsonNumber(current.output_tokens);
+  if (inputTokens !== undefined && outputTokens !== undefined) {
     const details = current.input_tokens_details;
-    const cacheRead = readJsonNumber(details?.cached_tokens) ?? 0;
-    const cacheWrite = readJsonNumber(details?.cache_write_tokens) ?? 0;
+    const cacheRead = readFiniteJsonNumber(details?.cached_tokens) ?? 0;
+    const cacheWrite = readFiniteJsonNumber(details?.cache_write_tokens) ?? 0;
     if (cacheRead !== 0 || cacheWrite !== 0) {
       const fold = foldsExclusiveCacheTokens(declaredExclusive, {
         inputTokens,
         outputTokens,
-        totalTokens: readJsonNumber(current.total_tokens) ?? undefined,
+        totalTokens: readFiniteJsonNumber(current.total_tokens),
         cacheRead,
         cacheWrite,
       }, identity);

@@ -94,7 +94,7 @@ export const parseBufferedHttpBody = (
   if (trimmed.length > 0) {
     try {
       const parsed = parseJSONWithRawNumbers(trimmed);
-      if (isJsonContentType || (typeof parsed === 'object' && parsed !== null)) {
+      if (isJsonContentType || isJsonObject(parsed) || Array.isArray(parsed)) {
         return { kind: 'json', value: parsed };
       }
     } catch {
