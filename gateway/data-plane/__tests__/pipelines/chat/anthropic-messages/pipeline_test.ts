@@ -26,7 +26,7 @@ import type { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
 import { saveUpstreamForTest, tokenCountsFromUsage } from '@floway-dev/gateway-repo/testing';
 import { createLocalWebSearchStub } from '@floway-dev/gateway-web-search/testing';
 import { HttpTransportError } from '@floway-dev/http';
-import { createLazyText, isLazyText, type TextValue } from '@floway-dev/json-shared';
+import { createLazyText, isLazyText, rawJsonNumber, type TextValue } from '@floway-dev/json-shared';
 import {
   createHostScope,
   createStream,
@@ -585,6 +585,18 @@ describe('chat/anthropic-messages pipeline', () => {
     expect(await env.repo.webSearchUsage.listAll()).toMatchObject([{ requests: 2 }]);
   });
 
+  it('rejects a fractional search limit instead of treating it as unlimited', async () => {
+    const { env, model } = await searchEnv();
+    const response = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+      body: jsonBody({
+        model, max_tokens: 64, messages: [{ role: 'user', content: 'Search' }],
+        tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: rawJsonNumber('1.0000000000000001') }],
+      }),
+    });
+    expect(response.status).toBe(400);
+    expect(response.bodyText).toContain('max_uses');
+  });
+
   it('counts only the current user turn, including paused searches and tool-result continuations', async () => {
     const { env, model } = await searchEnv();
     const search = vi.fn(async () => ({ type: 'ok' as const, results: [] }));
@@ -597,7 +609,7 @@ describe('chat/anthropic-messages pipeline', () => {
       const response = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, services, {
         body: jsonBody({
           model, max_tokens: 64, messages, tool_choice,
-          tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 1 }, { name: 'calendar', input_schema: { type: 'object' } }],
+          tools: [{ type: 'web_search_20260209', name: 'web_search', max_uses: rawJsonNumber('1.0') }, { name: 'calendar', input_schema: { type: 'object' } }],
         }),
       });
       expect(response.status, response.bodyText).toBe(200);
@@ -607,21 +619,21 @@ describe('chat/anthropic-messages pipeline', () => {
       expect(await resume([ask, previous])).toContain('max_uses_exceeded');
       const failed = { ...result, content: { type: 'web_search_tool_result_error', error_code: 'too_many_requests' } };
       expect(await resume([ask, { role: 'assistant', content: [call, failed] }])).toContain('max_uses_exceeded');
-      expect(await resume([
-        ask,
-        { role: 'assistant', content: [call, result, { type: 'tool_use', id: 'toolu_c', name: 'calendar', input: {} }] },
-        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_c', content: 'today' }] },
-      ])).toContain('max_uses_exceeded');
+      const combined = { role: 'assistant', content: [call, result, { type: 'tool_use', id: 'toolu_c', name: 'calendar', input: {} }] };
+      const calendar = { type: 'tool_result', tool_use_id: 'toolu_c', content: 'today' };
+      expect(await resume([ask, combined, { role: 'user', content: [calendar] }])).toContain('max_uses_exceeded');
       for (const choice of [{ type: 'none' }, { type: 'tool', name: 'calendar' }]) {
         const ignored = await resume([ask], choice);
         expect(ignored).not.toContain('web_search');
         expect(JSON.parse(ignored).stop_reason).toBe('end_turn');
       }
       expect(search).not.toHaveBeenCalled();
-      const fresh = await resume([ask, { role: 'assistant', content: [call, result, { type: 'text', text: 'Done' }] }, ask]);
-      expect(fresh).not.toContain('max_uses_exceeded');
-      expect(search).toHaveBeenCalledTimes(1);
-      expect(await env.repo.webSearchUsage.listAll()).toMatchObject([{ requests: 1 }]);
+      const fresh = { role: 'user', content: [calendar, { type: 'text', text: 'Search again' }] };
+      expect(await resume([ask, combined, fresh])).not.toContain('max_uses_exceeded');
+      const caller = { type: 'code_execution_20260120', tool_id: 'srvtoolu_code' };
+      expect(await resume([ask, { role: 'assistant', content: [{ ...call, caller }, { ...failed, caller }] }])).not.toContain('max_uses_exceeded');
+      expect(await resume([ask, { role: 'assistant', content: [call, result, { type: 'text', text: 'Done' }] }, ask])).not.toContain('max_uses_exceeded');
+      expect(await env.repo.webSearchUsage.listAll()).toMatchObject([{ requests: 3 }]);
     });
   });
 

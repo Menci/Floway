@@ -315,14 +315,14 @@ const prepareAnthropicMessagesWebSearchReplay = (
     }
 
     if (message.role === 'user') {
-      // Tool results continue the paused turn. A new user prompt resets only
-      // its budget, while citation ownership still spans the complete history.
+      // A message with new user content starts a turn even when it also
+      // supplies tool results. Those results still need to be merged below.
       // https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool
       const { content } = message;
-      const continuesTurn = Array.isArray(content) && content.some(block => block.type === 'tool_result');
-      if (!continuesTurn) priorSearchUseCount = 0;
+      const hasToolResults = Array.isArray(content) && content.some(block => block.type === 'tool_result');
+      if (!hasToolResults || content.some(block => block.type !== 'tool_result')) priorSearchUseCount = 0;
       const foreignSearchResultOwnership = collectForeignSearchResultOwnership(content);
-      if (pendingOwnedReplayToolResults.length > 0 && continuesTurn) {
+      if (pendingOwnedReplayToolResults.length > 0 && hasToolResults) {
         const toolResults = pendingOwnedReplayToolResults.map(({ upstreamToolResult }) => upstreamToolResult);
         rewrittenMessages.push({
           role: 'user',
@@ -352,8 +352,12 @@ const prepareAnthropicMessagesWebSearchReplay = (
     pendingOwnedReplayToolResults.push(...ownedReplayResultsByServerToolUseId.values());
 
     const rewrittenContent = message.content.flatMap((block): AnthropicMessagesAssistantInputContentBlock<TextValue>[] => {
-      // Failed searches also consume a use even when there is no result to decode.
-      if (block.type === 'server_tool_use' && block.name === WEB_SEARCH_TOOL_NAME) priorSearchUseCount += 1;
+      // Failed direct calls count across requests. Searches made by code
+      // execution for dynamic filtering do not carry over.
+      // https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool#max-uses
+      if (block.type === 'server_tool_use' && block.name === WEB_SEARCH_TOOL_NAME && (block.caller?.type ?? 'direct') === 'direct') {
+        priorSearchUseCount += 1;
+      }
       if (block.type === 'server_tool_use' && ownedReplayResultsByServerToolUseId.has(block.id)) {
         return [{
           type: 'tool_use',
@@ -398,7 +402,7 @@ const prepareAnthropicMessagesWebSearchReplay = (
 
 const validateNativeWebSearchToolDefinitions = (
   payload: AnthropicMessagesPayload<TextValue>,
-): { readonly type: 'ok'; readonly nativeTool?: AnthropicMessagesNativeWebSearchTool }
+): { readonly type: 'ok'; readonly nativeTool?: AnthropicMessagesNativeWebSearchTool; readonly maxUses?: number }
   | { readonly type: 'invalid-request'; readonly message: string } => {
   const nativeToolEntries = (payload.tools ?? []).flatMap((tool, index) =>
     (isNativeWebSearchToolDefinition(tool) ? [{ tool, index }] : []));
@@ -411,33 +415,35 @@ const validateNativeWebSearchToolDefinitions = (
   }
 
   const entry = nativeToolEntries[0];
-  const nativeTool = entry?.tool;
-  if (nativeTool?.name !== undefined && nativeTool.name !== WEB_SEARCH_TOOL_NAME) {
+  if (entry === undefined) return { type: 'ok' };
+  const nativeTool = entry.tool;
+  if (nativeTool.name !== undefined && nativeTool.name !== WEB_SEARCH_TOOL_NAME) {
     return {
       type: 'invalid-request',
-      message: `tools.${entry!.index}.${nativeTool.type}.name: Input should be '${WEB_SEARCH_TOOL_NAME}'`,
+      message: `tools.${entry.index}.${nativeTool.type}.name: Input should be '${WEB_SEARCH_TOOL_NAME}'`,
     };
   }
 
-  if (
-    nativeTool !== undefined
-    && (payload.tools ?? []).some(
-      tool => !isNativeWebSearchToolDefinition(tool) && 'name' in tool && tool.name === WEB_SEARCH_TOOL_NAME,
-    )
-  ) {
+  if (payload.tools?.some(tool => !isNativeWebSearchToolDefinition(tool) && 'name' in tool && tool.name === WEB_SEARCH_TOOL_NAME)) {
     return {
       type: 'invalid-request',
       message: `Native web search tool name collides with another client tool: ${WEB_SEARCH_TOOL_NAME}.`,
     };
   }
 
-  return nativeTool === undefined ? { type: 'ok' } : { type: 'ok', nativeTool };
+  if (nativeTool.max_uses == null) return { type: 'ok', nativeTool };
+  const maxUses = readSafeJsonInteger(nativeTool.max_uses);
+  if (maxUses === undefined || maxUses < 0) {
+    return { type: 'invalid-request', message: `tools.${entry.index}.${nativeTool.type}.max_uses: Expected a non-negative safe integer.` };
+  }
+  return { type: 'ok', nativeTool, maxUses };
 };
 
 const buildAnthropicMessagesWebSearchShimState = (
   nativeTool: AnthropicMessagesNativeWebSearchTool | undefined,
   replay: PreparedAnthropicMessagesWebSearchReplay,
   choice: AnthropicMessagesPayload['tool_choice'],
+  maxUses: number | undefined,
 ): AnthropicMessagesWebSearchShimState => {
   if (nativeTool === undefined && !replay.hasOwnedReplay) return { mode: 'inactive' };
   const { requestSearchResultOwnership } = replay;
@@ -458,7 +464,6 @@ const buildAnthropicMessagesWebSearchShimState = (
       }
     : undefined;
 
-  const maxUses = readSafeJsonInteger(nativeTool.max_uses);
   return {
     mode: 'active',
     remainingUses: maxUses === undefined ? undefined : maxUses - replay.priorSearchUseCount,
@@ -478,7 +483,7 @@ export const prepareAnthropicMessagesWebSearchShimRequest = (
   if (validated.type !== 'ok') return validated;
 
   const replay = prepareAnthropicMessagesWebSearchReplay(payload.messages);
-  const state = buildAnthropicMessagesWebSearchShimState(validated.nativeTool, replay, payload.tool_choice);
+  const state = buildAnthropicMessagesWebSearchShimState(validated.nativeTool, replay, payload.tool_choice, validated.maxUses);
   if (state.mode === 'inactive') return { type: 'ok' as const, payload, state };
 
   return {
