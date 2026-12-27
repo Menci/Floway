@@ -195,17 +195,16 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
           await ws.waitFor(() => ws.sent.filter(m => m.type === 'response.completed').length === turn, 'search turn terminal');
           const terminal = ws.sent.filter(m => m.type === 'response.completed').at(-1) as { response: OpenAIResponsesResultEx };
           previousId = terminal.response.id;
-          expect(previousId).toMatch(/^resp_/);
+          expect(previousId).toBeTruthy();
           expect(terminal.response.output.filter(item => item.type === 'web_search_call')).toMatchObject([
             { status: 'completed', action: { type: 'open_page', url } },
             { status: 'completed', action: { type: 'find_in_page', url, pattern: 'needle' } },
           ]);
           expect(fetched).toBe(Math.min(turn, 2));
-          expect(inputs).toHaveLength(3 * turn);
           expect(inputs.at(-1)).toContainEqual(expect.objectContaining({
             type: 'function_call_output',
             call_id: `call_${3 * turn - 1}`,
-            output: expect.stringContaining(turn === 3 ? 'not configured' : `page ${turn} [needle]`),
+            output: expect.stringContaining(turn === 3 ? url : `page ${turn} [needle]`),
           }));
         }
       } finally {

@@ -148,7 +148,8 @@ const makeAnthropicEvents = (
 ];
 
 function* searchCallsInTurn(queries: readonly string[]): Generator<AnthropicMessagesStreamEventEx> {
-  yield makeAnthropicEvents()[0]!;
+  const events = makeAnthropicEvents();
+  yield events[0]!;
   for (const [index, query] of queries.entries()) {
     yield {
       type: 'content_block_start', index,
@@ -157,17 +158,19 @@ function* searchCallsInTurn(queries: readonly string[]): Generator<AnthropicMess
     yield { type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ query }) } };
     yield { type: 'content_block_stop', index };
   }
-  yield* makeAnthropicEvents().slice(-2);
+  for (const event of events.slice(-2)) {
+    yield event.type === 'message_delta' ? { ...event, delta: { ...event.delta, stop_reason: 'tool_use' } } : event;
+  }
 }
 
-const searchEnv = async () => {
+const searchEnv = async (options: Parameters<typeof stubUpstreamOptions>[0] = {}) => {
   const env = createTestPipelineEnv();
   const model = 'claude-sonnet-4';
   await seedUpstream(env.repo, makeUpstreamRecord(), [
     makeTestUpstreamModel({
       id: model,
       endpoints: { anthropicMessages: {} },
-      options: stubUpstreamOptions({ anthropicMessagesWebSearch: 'shim' }),
+      options: stubUpstreamOptions({ ...options, anthropicMessagesWebSearch: 'shim' }),
     }),
   ]);
   return { env, model };
@@ -434,38 +437,20 @@ describe('chat/anthropic-messages pipeline', () => {
     });
   });
 
-  it('executes web-search-shim via services.localWebSearch, emits pause_turn, and handles replay + shaping flags', async () => {
-    const searchCalls: string[] = [];
-    const env = createTestPipelineEnv();
+  it('rewrites prior search citations and returns dated hits with Messages request shaping enabled', async () => {
+    const { env, model } = await searchEnv({ anthropicMessagesStripBillingAttribution: true, inlineSystem: 'rewrite-all' });
     const customServices = {
       ...env.services,
       localWebSearch: createLocalWebSearchStub(env.repo, {
-        search: async request => {
-          searchCalls.push(request.query);
-          return {
-            type: 'ok',
-            results: [{
-              url: 'https://floway.example/docs',
-              title: 'Floway Docs',
-              publishedAt: '2026-12-01',
-              content: [{ type: 'text', text: 'Floway pipeline documentation' }],
-            }],
-          };
-        },
-      }),
-    };
-
-    await seedUpstream(env.repo, makeUpstreamRecord(), [
-      makeTestUpstreamModel({
-        id: 'claude-sonnet-4',
-        endpoints: { anthropicMessages: {} },
-        options: stubUpstreamOptions({
-          anthropicMessagesWebSearch: 'shim',
-          anthropicMessagesStripBillingAttribution: true,
-          inlineSystem: 'rewrite-all',
+        search: async ({ query }) => ({
+          type: 'ok',
+          results: [{
+            url: 'https://floway.example/docs', title: 'Floway Docs', publishedAt: '2026-12-01',
+            content: [{ type: 'text', text: query }],
+          }],
         }),
       }),
-    ]);
+    };
 
     let observedUpstreamPayload: AnthropicMessagesPayload | undefined;
     let observedUpstreamBeta: readonly string[] | undefined;
@@ -475,34 +460,15 @@ describe('chat/anthropic-messages pipeline', () => {
           observedUpstreamPayload = req.payload as AnthropicMessagesPayload;
           observedUpstreamBeta = req.anthropicBeta;
           const stream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
-            yield ok(makeAnthropicEvents()[0]!);
-            yield ok({
-              type: 'content_block_start',
-              index: 0,
-              content_block: { type: 'tool_use', id: 'toolu_ws_1', name: 'web_search', input: {} },
-            });
-            yield ok({
-              type: 'content_block_delta',
-              index: 0,
-              delta: { type: 'input_json_delta', partial_json: '{"query":"floway v11"}' },
-            });
-            yield ok({ type: 'content_block_stop', index: 0 });
-            yield ok({
-              type: 'message_delta',
-              delta: { container: null, stop_reason: 'tool_use', stop_details: null, stop_sequence: null },
-              usage: { input_tokens: null, cache_creation_input_tokens: null, cache_read_input_tokens: null, output_tokens_details: null, server_tool_use: null, output_tokens: 5 },
-            });
-            yield ok({ type: 'message_stop' });
+            for (const event of searchCallsInTurn(['Floway docs'])) yield ok(event);
           })());
-          return {
-            response: operationOk({ status: 200, headers: [] }, stream),
-          };
+          return { response: operationOk({ status: 200, headers: [] }, stream) };
         },
       },
     }, async () => await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, customServices, {
       headers: [['content-type', 'application/json'], ['anthropic-beta', 'claude-code-20250219,fast-mode-2026-02-01']],
       body: jsonBody({
-        model: 'claude-sonnet-4',
+        model,
         max_tokens: 64,
         system: 'x-anthropic-billing-header: cch=abcdef12;\nReal system prompt',
         tools: [{ type: 'web_search_20260209', name: 'web_search', max_uses: 2 }],
@@ -543,28 +509,24 @@ describe('chat/anthropic-messages pipeline', () => {
     }));
 
     expect(res.status).toBe(200);
-    expect(searchCalls).toEqual(['floway v11']);
     // Billing attribution stripped, beta stripped, thinking preserved, mid-conv system rewritten
     expect(observedUpstreamBeta).toEqual(['fast-mode-2026-02-01']);
     expect(observedUpstreamPayload?.system).toBe('Real system prompt');
     expect(observedUpstreamPayload?.thinking).toEqual({ type: 'enabled', budget_tokens: 1024 });
     expect(observedUpstreamPayload?.messages[1]?.role).toBe('user');
+    const priorAnswer = observedUpstreamPayload?.messages.find(message => message.role === 'assistant');
+    expect(priorAnswer?.content).toContainEqual(expect.objectContaining({
+      type: 'text', citations: [expect.objectContaining({ type: 'search_result_location', search_result_index: 0 })],
+    }));
     expect((observedUpstreamPayload?.tools?.[0] as { input_schema?: unknown }).input_schema).toBeDefined();
 
-    const resultBody = JSON.parse(res.bodyText) as {
-      stop_reason: string;
-      usage: { server_tool_use?: { web_search_requests: number } };
-      content: Array<{ type: string }>;
-    };
-    expect(resultBody.stop_reason).toBe('pause_turn');
-    expect(resultBody.usage.server_tool_use?.web_search_requests).toBe(1);
-    expect(resultBody.content.some(b => b.type === 'server_tool_use')).toBe(true);
-    expect(resultBody.content.find(b => b.type === 'web_search_tool_result')).toMatchObject({
-      tool_use_id: 'srvtoolu_ws_1',
+    const { content } = JSON.parse(res.bodyText) as { content: Array<{ type: string }> };
+    expect(content.find(block => block.type === 'web_search_tool_result')).toMatchObject({
+      tool_use_id: 'srvtoolu_ws_0',
       content: [{
         type: 'web_search_result',
         page_age: '2026-12-01',
-        encrypted_content: encodeWebSearchResultPayload({ content: [{ type: 'text', text: 'Floway pipeline documentation' }] }),
+        encrypted_content: encodeWebSearchResultPayload({ content: [{ type: 'text', text: 'Floway docs' }] }),
       }],
     });
     expect(await env.repo.webSearchUsage.listAll()).toMatchObject([{ action: 'search', requests: 1 }]);
@@ -634,7 +596,9 @@ describe('chat/anthropic-messages pipeline', () => {
         { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_c', content: 'today' }] },
       ])).toContain('max_uses_exceeded');
       for (const choice of [{ type: 'none' }, { type: 'tool', name: 'calendar' }]) {
-        expect(await resume([ask], choice)).not.toContain('web_search');
+        const ignored = await resume([ask], choice);
+        expect(ignored).not.toContain('web_search');
+        expect(JSON.parse(ignored).stop_reason).toBe('end_turn');
       }
       expect(search).not.toHaveBeenCalled();
       const fresh = await resume([ask, { role: 'assistant', content: [call, result, { type: 'text', text: 'Done' }] }, ask]);
