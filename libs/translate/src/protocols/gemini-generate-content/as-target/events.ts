@@ -131,20 +131,17 @@ const resolveGroundingTarget = (
   return { run: last, baseByte: offset - ensureRunIndex(last).utf8Length };
 };
 
-// Proto3 JSON omits default zero values like `startIndex: 0`.
-// https://protobuf.dev/programming-guides/json/#presence
 const utf8ByteRangeToUTF16 = (
   choiceIndex: number,
   run: TextRun,
   baseByte: number,
-  startByte: number | undefined,
-  endByte: number | undefined,
+  startByte: number,
+  endByte: number,
 ): TextRange | undefined => {
-  const rawStart = startByte ?? 0;
-  if (endByte === undefined || endByte <= rawStart) return undefined;
+  if (endByte <= startByte) return undefined;
   const index = ensureRunIndex(run);
   const availableBytes = index.utf8Length;
-  const localStart = rawStart - baseByte;
+  const localStart = startByte - baseByte;
   const localEnd = endByte - baseByte;
   const clampedStart = Math.min(localStart, availableBytes);
   const clampedEnd = Math.min(localEnd, availableBytes);
@@ -153,7 +150,7 @@ const utf8ByteRangeToUTF16 = (
       clampedStart >= clampedEnd
         ? 'Dropping Gemini GenerateContent grounding range outside streamed text'
         : 'Clamping Gemini GenerateContent grounding range to streamed text',
-      { choice: choiceIndex, startByte: rawStart, endByte, availableBytes: baseByte + availableBytes },
+      { choice: choiceIndex, startByte, endByte, availableBytes: baseByte + availableBytes },
     );
   }
   if (clampedStart >= clampedEnd) return undefined;
@@ -221,13 +218,15 @@ const applyGroundingMetadata = (choice: GenerateContentChoiceState, metadata: Ge
       if (baseCitation === undefined) continue;
       if (run.part.isOpen || run.citationKeys.size > 0) {
         if (!rangeComputed) {
-          range = utf8ByteRangeToUTF16(
-            choice.irIndex,
-            run,
-            baseByte,
-            support.segment?.startIndex === undefined ? undefined : readSafeJsonInteger(support.segment.startIndex),
-            readSafeJsonInteger(support.segment?.endIndex),
-          );
+          // Proto3 JSON omits default zero values like `startIndex: 0`.
+          // https://protobuf.dev/programming-guides/json/#presence
+          const startByte = support.segment?.startIndex === undefined
+            ? 0
+            : readSafeJsonInteger(support.segment.startIndex);
+          const endByte = readSafeJsonInteger(support.segment?.endIndex);
+          range = startByte === undefined || endByte === undefined
+            ? undefined
+            : utf8ByteRangeToUTF16(choice.irIndex, run, baseByte, startByte, endByte);
           rangeComputed = true;
         }
         const citation = range === undefined ? baseCitation : { ...baseCitation, output_text_range: range };

@@ -4,7 +4,7 @@ import {
   parseJSONWithRawNumbers,
   parseJsonNumber,
   readFiniteJsonNumber,
-  type JsonNumber,
+  type MaybeRaw,
 } from '@floway-dev/json-shared';
 import {
   isJsonMediaType,
@@ -148,7 +148,7 @@ interface DecisionNoulAnswer {
   type: 'noul';
   name: string;
   // Probability that the answer is yes. Noul has no separate confidence.
-  noul: JsonNumber;
+  noul: MaybeRaw<number>;
 }
 
 interface DecisionChoiceAnswer {
@@ -156,23 +156,23 @@ interface DecisionChoiceAnswer {
   name: string;
   choice: string | boolean;
   // Every dialect marks these required on a Choice answer.
-  confidence: JsonNumber;
+  confidence: MaybeRaw<number>;
   // One entry per supplied option, summing to 1.
-  probabilities: readonly { value: string | boolean; probability: JsonNumber }[];
+  probabilities: readonly { value: string | boolean; probability: MaybeRaw<number> }[];
 }
 
 interface DecisionScoreAnswer {
   type: 'score';
   name: string;
-  score: JsonNumber;
+  score: MaybeRaw<number>;
   // Every dialect marks these required on a Score answer.
-  confidence: JsonNumber;
+  confidence: MaybeRaw<number>;
   // Level label keyed by level number. Every System One and Gemini answer
   // carries it; the OpenAI shape inlines each label instead.
   // System One echoes each level's criteria value verbatim, so a structured
   // criteria comes back structured.
   legend?: Record<string, DecisionEntry>;
-  probabilities: readonly { value: number; label?: string; probability: JsonNumber }[];
+  probabilities: readonly { value: number; label?: string; probability: MaybeRaw<number> }[];
 }
 
 // The model declined one question. The OpenAI dialect defines this answer; the
@@ -223,7 +223,7 @@ const requiredString = (value: unknown, field: string): string => {
 
 // Answer numbers keep their source token when the upstream body was parsed with
 // `parseJSONWithRawNumbers`, so a probability re-serializes byte for byte.
-const finiteNumber = (value: unknown, field: string): JsonNumber => parseJsonNumber(value, field);
+const finiteNumber = (value: unknown, field: string): MaybeRaw<number> => parseJsonNumber(value, field);
 
 // OpenAI requires 2–255 choices and 2–10 levels; System One's schema permits a
 // single option or level, and these stricter bounds are applied to both.
@@ -1337,7 +1337,7 @@ export const serializeDecisionRequest = (protocol: DecisionProtocol, model: stri
 
 // `Object.fromEntries` defines each key as its own property, so a key such as
 // `__proto__` survives instead of reaching the inherited setter.
-const requiredNumberRecord = (value: unknown, field: string): Record<string, JsonNumber> => {
+const requiredNumberRecord = (value: unknown, field: string): Record<string, MaybeRaw<number>> => {
   if (!isJsonObject(value)) throw new Error(`${field} must be an object`);
   return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, finiteNumber(entry, `${field}.${key}`)]));
 };
@@ -1441,7 +1441,7 @@ const parseGeminiDecisionsResponse = (body: Record<string, unknown>, usage: Deci
 // OpenAI marks `probabilities` required on Choice and Score answers, so a
 // non-array is a broken response. A missing entry value type is likewise an
 // upstream contract violation, not the absence of detail.
-const openAITypedProbabilities = (value: unknown, field: string): readonly { value: string | boolean; probability: JsonNumber }[] => {
+const openAITypedProbabilities = (value: unknown, field: string): readonly { value: string | boolean; probability: MaybeRaw<number> }[] => {
   if (!Array.isArray(value)) throw new Error(`${field} must be an array`);
   return value.map((entry, index) => {
     if (!isJsonObject(entry)) throw new Error(`${field}[${index}] must be an object`);
@@ -1451,7 +1451,7 @@ const openAITypedProbabilities = (value: unknown, field: string): readonly { val
   });
 };
 
-const openAIScoreProbabilities = (value: unknown, field: string): readonly { value: number; label?: string; probability: JsonNumber }[] => {
+const openAIScoreProbabilities = (value: unknown, field: string): readonly { value: number; label?: string; probability: MaybeRaw<number> }[] => {
   if (!Array.isArray(value)) throw new Error(`${field} must be an array`);
   return value.map((entry, index) => {
     if (!isJsonObject(entry)) throw new Error(`${field}[${index}] must be an object`);

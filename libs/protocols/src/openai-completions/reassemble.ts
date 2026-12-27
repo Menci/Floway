@@ -1,6 +1,6 @@
 import type { OpenAICompletionsChoice, OpenAICompletionsResult, OpenAICompletionsStreamEventEx, OpenAICompletionsUsage } from './index.ts';
 import { isOpenAICompletionsErrorEvent, openaiCompletionsErrorPayloadMessage } from './stream.ts';
-import { isJsonObject, requireNonNegativeSafeJsonInteger, type MaybeRaw } from '@floway-dev/json-shared';
+import { isJsonObject, readFiniteJsonNumber, requireNonNegativeSafeJsonInteger, type MaybeRaw } from '@floway-dev/json-shared';
 
 // Fold a /v1/completions streaming chunk sequence back into the
 // single-shot envelope used by the dashboard's dump renderer. The
@@ -30,9 +30,15 @@ const accumulateLogprobs = (current: unknown, incoming: unknown): unknown => {
   return result;
 };
 
+const isNonZeroCreated = (value: unknown): value is MaybeRaw<number> => {
+  const numeric = readFiniteJsonNumber(value);
+  return numeric !== undefined && numeric !== 0;
+};
+
 export const reassembleOpenAICompletionsEvents = async (chunks: AsyncIterable<OpenAICompletionsStreamEventEx>): Promise<OpenAICompletionsResult> => {
   let id = '';
   let model = '';
+  let hasCreated = false;
   let created: MaybeRaw<number> = 0;
   let systemFingerprint: string | undefined;
   let serviceTier: string | null | undefined;
@@ -51,7 +57,10 @@ export const reassembleOpenAICompletionsEvents = async (chunks: AsyncIterable<Op
     }
     if (!id && chunk.id) id = chunk.id;
     if (!model && chunk.model) model = chunk.model;
-    if (!created && chunk.created) created = chunk.created;
+    if (!hasCreated && isNonZeroCreated(chunk.created)) {
+      created = chunk.created;
+      hasCreated = true;
+    }
     if (systemFingerprint === undefined && chunk.system_fingerprint !== undefined) {
       systemFingerprint = chunk.system_fingerprint;
     }

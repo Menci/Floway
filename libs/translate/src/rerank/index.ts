@@ -4,7 +4,7 @@ import {
   parseJsonNumber,
   readFiniteJsonNumber,
   readSafeJsonInteger,
-  type JsonNumber,
+  type MaybeRaw,
 } from '@floway-dev/json-shared';
 import type { RerankProtocol, RerankSourceProtocol } from '@floway-dev/protocols/rerank';
 
@@ -28,9 +28,9 @@ export interface CanonicalRerankRequest {
 
 interface CanonicalRerankResult {
   index: number;
-  relevanceScore: JsonNumber;
+  relevanceScore: MaybeRaw<number>;
   document?: RerankInput;
-  embedding?: JsonNumber[];
+  embedding?: MaybeRaw<number>[];
 }
 
 export interface CanonicalRerankResponse {
@@ -320,10 +320,10 @@ export const serializeRerankRequest = (
   }
 };
 
-const optionalEmbedding = (value: unknown, field: string): JsonNumber[] | undefined => {
+const optionalEmbedding = (value: unknown, field: string): MaybeRaw<number>[] | undefined => {
   if (value === undefined || value === null) return undefined;
   if (!Array.isArray(value)) throw new Error(`${field} must be an array of finite numbers`);
-  const parsed: JsonNumber[] = [];
+  const parsed: MaybeRaw<number>[] = [];
   for (const item of value) {
     if (!isJsonNumber(item) || readFiniteJsonNumber(item) === undefined) {
       throw new Error(`${field} must be an array of finite numbers`);

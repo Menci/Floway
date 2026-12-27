@@ -11,6 +11,7 @@ import type {
   LowerRequestResult,
 } from '../types.ts';
 import {
+  isJsonNumber,
   isJsonObject,
   requireNonNegativeSafeJsonInteger,
   type MaybeRaw,
@@ -541,7 +542,7 @@ const createOpenAIResponsesCustomToolStreamRestorer = (
     requireNonNegativeSafeJsonInteger(value, 'OpenAI Responses output_index');
 
   const push = (event: OpenAIResponsesStreamEventEx): OpenAIResponsesStreamEventEx[] => {
-    if (event.sequence_number !== undefined) hasSequenceNumbers = true;
+    if (isJsonNumber(event.sequence_number)) hasSequenceNumbers = true;
 
     if (event.type === 'response.output_item.added') {
       const outputIndex = requireOutputIndex(event.output_index);

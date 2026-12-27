@@ -123,3 +123,18 @@ test('Anthropic Messages usage snapshots accept RawJsonNumber counters and clone
   })).toEqual({ cacheWrite: 4, cacheWrite1h: 5 });
   expect(snapshot.iterations?.[0]?.input_tokens).toBe(rawCount);
 });
+
+test('Anthropic Messages usage snapshots reject non-finite and sub-ULP fractional RawJsonNumber counters', () => {
+  expect(() => anthropicMessagesUsageSnapshot({
+    output_tokens: rawJsonNumber('1e400'),
+  })).toThrow(RangeError);
+  expect(() => anthropicMessagesUsageSnapshot({
+    output_tokens: 1,
+    cache_creation: { ephemeral_1h_input_tokens: rawJsonNumber('9007199254740991.4') },
+  })).toThrow(RangeError);
+  const start = anthropicMessagesUsageSnapshot({ output_tokens: 1 });
+  expect(() => mergeAnthropicMessagesUsageSnapshot(start, {
+    output_tokens: 2,
+    input_tokens: rawJsonNumber('1e400'),
+  })).toThrow(RangeError);
+});

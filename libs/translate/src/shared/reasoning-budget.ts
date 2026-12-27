@@ -1,4 +1,4 @@
-import { readFiniteJsonNumber, type MaybeRaw } from '@floway-dev/json-shared';
+import { isJsonNumber, isRawNumber, type MaybeRaw } from '@floway-dev/json-shared';
 
 /**
  * Approximate numeric budgets using community effort-tier defaults as upper bounds.
@@ -9,8 +9,14 @@ import { readFiniteJsonNumber, type MaybeRaw } from '@floway-dev/json-shared';
  * https://github.com/BerriAI/litellm/blob/88e03e548716a45284597edf2b7f47a7e6a66d5f/litellm/constants.py#L184
  */
 export const reasoningEffortForBudget = (budget: MaybeRaw<number>): string => {
-  const numeric = readFiniteJsonNumber(budget);
-  if (numeric === undefined || numeric <= 0) return 'none';
+  if (!isJsonNumber(budget)) {
+    throw new RangeError('reasoning_budget must be a JSON number');
+  }
+  const numeric = isRawNumber(budget) ? Number(budget.rawJSON) : budget;
+  if (Number.isNaN(numeric)) {
+    throw new RangeError('reasoning_budget must be a JSON number');
+  }
+  if (numeric <= 0) return 'none';
   if (numeric <= 2048) return 'low';
   if (numeric <= 8192) return 'medium';
   return 'high';

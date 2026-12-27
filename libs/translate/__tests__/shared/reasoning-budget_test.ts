@@ -1,7 +1,8 @@
 import { test } from 'vitest';
 
 import { reasoningEffortForBudget } from '../../src/shared/reasoning-budget.ts';
-import { assertEquals } from '@floway-dev/test-utils';
+import { rawJsonNumber } from '@floway-dev/json-shared';
+import { assertEquals, assertThrows } from '@floway-dev/test-utils';
 
 test.each([
   [0, 'none'],
@@ -12,4 +13,10 @@ test.each([
   [8193, 'high'],
 ] as const)('budget %i approximates effort %s on a target without a budget slot', (budget, effort) => {
   assertEquals(reasoningEffortForBudget(budget), effort);
+});
+
+test('approximates RawJsonNumber zero and overflow budgets and rejects non-numeric budgets', () => {
+  assertEquals(reasoningEffortForBudget(rawJsonNumber('0.0')), 'none');
+  assertEquals(reasoningEffortForBudget(rawJsonNumber('1e309')), 'high');
+  assertThrows(() => reasoningEffortForBudget(Number.NaN), RangeError);
 });

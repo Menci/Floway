@@ -36,7 +36,6 @@ import {
   type UpstreamSnapshot,
   type UpstreamStateRepo,
 } from '@floway-dev/upstream';
-import { isObject } from '@floway-dev/upstream-chatgpt-shared';
 
 const utf8Decoder = new TextDecoder();
 
@@ -122,9 +121,9 @@ export const stringField = (record: Record<string, unknown> | null, key: string)
 };
 
 export const clientChatGPTClientMetadata = (body: unknown): Record<string, unknown> => {
-  if (!isObject(body)) return {};
+  if (!isJsonObject(body)) return {};
   const candidate = body.client_metadata;
-  return isObject(candidate) ? candidate : {};
+  return isJsonObject(candidate) ? candidate : {};
 };
 
 const parseClientTurnMetadataJson = (raw: string | null): Record<string, unknown> | null => {
@@ -350,12 +349,12 @@ export const buildCodexWebSocketWireHeaders = (args: {
 const extractChatGPTErrorFromJson = (
   value: unknown,
 ): { readonly code: string | null; readonly message: string } => {
-  const root = isObject(value) ? value : null;
+  const root = isJsonObject(value) ? value : null;
   let code: string | null = null;
   let nestedMessage: string | null = null;
   if (typeof root?.error === 'string') {
     code = root.error;
-  } else if (isObject(root?.error)) {
+  } else if (isJsonObject(root?.error)) {
     if (typeof root.error.code === 'string') code = root.error.code;
     if (typeof root.error.message === 'string') nestedMessage = root.error.message;
   } else if (root?.type === 'error') {

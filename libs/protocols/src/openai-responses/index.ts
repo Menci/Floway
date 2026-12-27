@@ -623,7 +623,7 @@ export interface OpenAIResponsesResultEx extends Omit<Partial<OpenAIResponsesRes
   usage?: {
     input_tokens: MaybeRaw<number>;
     output_tokens: MaybeRaw<number>;
-    total_tokens: MaybeRaw<number>;
+    total_tokens?: MaybeRaw<number>;
     // Both fields are disjoint subsets of input_tokens. Older compatible
     // upstreams may omit cache_write_tokens even when they provide details.
     // https://github.com/openai/openai-python/blob/f16fbbd2bd25dc1ff150b5f78dbd15ff6bab6d91/src/openai/types/responses/response_usage.py

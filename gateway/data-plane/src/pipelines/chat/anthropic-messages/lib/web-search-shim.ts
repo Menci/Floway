@@ -140,11 +140,6 @@ const hasExactKeys = (value: Record<string, unknown>, keys: string[]): boolean =
   return actualKeys.length === keys.length && actualKeys.every(key => keys.includes(key));
 };
 
-const isNonNegativeInteger = (value: unknown): value is number => {
-  const numeric = readSafeJsonInteger(value);
-  return numeric !== undefined && numeric >= 0;
-};
-
 const isShimWebSearchResultPayload = (value: unknown): value is ShimWebSearchResultPayload => {
   if (!isJsonObject(value) || !hasExactKeys(value, ['content'])) return false;
   const content = value.content;
@@ -153,14 +148,25 @@ const isShimWebSearchResultPayload = (value: unknown): value is ShimWebSearchRes
   );
 };
 
-const isShimWebSearchCitationPayload = (value: unknown): value is ShimWebSearchCitationPayload => {
+const parseShimWebSearchCitationPayload = (value: unknown): ShimWebSearchCitationPayload | null => {
   if (!isJsonObject(value) || !hasExactKeys(value, ['search_result_index', 'start_block_index', 'end_block_index'])) {
-    return false;
+    return null;
   }
-  return isNonNegativeInteger(value.search_result_index)
-    && isNonNegativeInteger(value.start_block_index)
-    && isNonNegativeInteger(value.end_block_index)
-    && value.end_block_index >= value.start_block_index;
+  const searchResultIndex = readSafeJsonInteger(value.search_result_index);
+  const startBlockIndex = readSafeJsonInteger(value.start_block_index);
+  const endBlockIndex = readSafeJsonInteger(value.end_block_index);
+  if (
+    searchResultIndex === undefined || searchResultIndex < 0
+    || startBlockIndex === undefined || startBlockIndex < 0
+    || endBlockIndex === undefined || endBlockIndex < startBlockIndex
+  ) {
+    return null;
+  }
+  return {
+    search_result_index: searchResultIndex,
+    start_block_index: startBlockIndex,
+    end_block_index: endBlockIndex,
+  };
 };
 
 export const encodeWebSearchResultPayload = (payload: ShimWebSearchResultPayload): string =>
@@ -174,10 +180,8 @@ const decodeWebSearchResultPayload = (value: string): ShimWebSearchResultPayload
 export const encodeWebSearchCitationPayload = (payload: ShimWebSearchCitationPayload): string =>
   encodeBase64UrlJson(payload);
 
-const decodeWebSearchCitationPayload = (value: string): ShimWebSearchCitationPayload | null => {
-  const decoded = decodeBase64UrlJson(value);
-  return isShimWebSearchCitationPayload(decoded) ? decoded : null;
-};
+const decodeWebSearchCitationPayload = (value: string): ShimWebSearchCitationPayload | null =>
+  parseShimWebSearchCitationPayload(decodeBase64UrlJson(value));
 
 const isNativeWebSearchToolDefinition = (
   tool: AnthropicMessagesTool,

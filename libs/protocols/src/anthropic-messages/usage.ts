@@ -3,7 +3,6 @@ import type * as Beta from './sdk-beta.ts';
 import type * as Native from './sdk-stable.ts';
 import {
   cloneJsonValue,
-  readFiniteJsonNumber,
   requireNonNegativeSafeJsonInteger,
   type MaybeRaw,
 } from '@floway-dev/json-shared';
@@ -93,11 +92,14 @@ export interface AnthropicMessagesUsageSnapshot {
 
 const present = <T>(value: T | null | undefined): value is T => value !== null && value !== undefined;
 
+const optionalWireTokenCount = (name: string, value: MaybeRaw<number> | null | undefined): number | undefined =>
+  present(value) ? requireNonNegativeSafeJsonInteger(value, name) : undefined;
+
 const toSnapshotCacheCreation = (
   cacheCreation: AnthropicMessagesCacheCreationTtl,
 ): AnthropicMessagesCacheCreationTtl<number> => {
-  const m5 = readFiniteJsonNumber(cacheCreation.ephemeral_5m_input_tokens);
-  const h1 = readFiniteJsonNumber(cacheCreation.ephemeral_1h_input_tokens);
+  const m5 = optionalWireTokenCount('ephemeral_5m_input_tokens', cacheCreation.ephemeral_5m_input_tokens);
+  const h1 = optionalWireTokenCount('ephemeral_1h_input_tokens', cacheCreation.ephemeral_1h_input_tokens);
   return {
     ...(m5 !== undefined ? { ephemeral_5m_input_tokens: m5 } : {}),
     ...(h1 !== undefined ? { ephemeral_1h_input_tokens: h1 } : {}),
@@ -107,16 +109,16 @@ const toSnapshotCacheCreation = (
 const toSnapshotOutputDetails = (
   details: { thinking_tokens: MaybeRaw<number> },
 ): { thinking_tokens: number } | undefined => {
-  const thinkingTokens = readFiniteJsonNumber(details.thinking_tokens);
+  const thinkingTokens = optionalWireTokenCount('thinking_tokens', details.thinking_tokens);
   return thinkingTokens === undefined ? undefined : { thinking_tokens: thinkingTokens };
 };
 
 export const anthropicMessagesUsageSnapshot = (usage?: Partial<Omit<AnthropicMessagesUsage, 'input_tokens' | 'cache_creation' | 'output_tokens'>> & { output_tokens: MaybeRaw<number>; input_tokens?: MaybeRaw<number> | null; cache_creation?: AnthropicMessagesCacheCreationTtl | null }): AnthropicMessagesUsageSnapshot => {
   if (usage === undefined) return { output_tokens: 0 };
-  const outputTokens = readFiniteJsonNumber(usage.output_tokens) ?? 0;
-  const inputTokens = readFiniteJsonNumber(usage.input_tokens);
-  const cacheRead = readFiniteJsonNumber(usage.cache_read_input_tokens);
-  const cacheCreationInput = readFiniteJsonNumber(usage.cache_creation_input_tokens);
+  const outputTokens = requireNonNegativeSafeJsonInteger(usage.output_tokens, 'output_tokens');
+  const inputTokens = optionalWireTokenCount('input_tokens', usage.input_tokens);
+  const cacheRead = optionalWireTokenCount('cache_read_input_tokens', usage.cache_read_input_tokens);
+  const cacheCreationInput = optionalWireTokenCount('cache_creation_input_tokens', usage.cache_creation_input_tokens);
   const outputDetails = present(usage.output_tokens_details) ? toSnapshotOutputDetails(usage.output_tokens_details) : undefined;
   return {
     output_tokens: outputTokens,
@@ -141,10 +143,10 @@ export const mergeAnthropicMessagesUsageSnapshot = (
     : delta.cache_creation === null
       ? null
       : toSnapshotCacheCreation(delta.cache_creation);
-  const outputTokens = readFiniteJsonNumber(delta.output_tokens) ?? current.output_tokens;
-  const inputTokens = readFiniteJsonNumber(delta.input_tokens);
-  const cacheRead = readFiniteJsonNumber(delta.cache_read_input_tokens);
-  const cacheCreationInput = readFiniteJsonNumber(delta.cache_creation_input_tokens);
+  const outputTokens = requireNonNegativeSafeJsonInteger(delta.output_tokens, 'output_tokens');
+  const inputTokens = optionalWireTokenCount('input_tokens', delta.input_tokens);
+  const cacheRead = optionalWireTokenCount('cache_read_input_tokens', delta.cache_read_input_tokens);
+  const cacheCreationInput = optionalWireTokenCount('cache_creation_input_tokens', delta.cache_creation_input_tokens);
   const outputDetails = present(delta.output_tokens_details) ? toSnapshotOutputDetails(delta.output_tokens_details) : undefined;
   return {
     ...rest,

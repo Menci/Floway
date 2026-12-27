@@ -1,7 +1,15 @@
 import { captureExtras } from '../common/reassemble-extras.ts';
 import { isOpenAIChatCompletionsErrorEvent, openaiChatCompletionsErrorPayloadMessage } from './errors.ts';
 import type { OpenAIChatCompletionsChoiceNonStreaming, OpenAIChatCompletionsChoiceNonStreamingEx, OpenAIChatCompletionsDelta, OpenAIChatCompletionsAssistantDeltaEx, OpenAIChatCompletionsAssistantOutputMessageEx, OpenAIChatCompletionsFinishReason, OpenAIChatCompletionsResultEx, OpenAIChatCompletionsStreamEventEx, OpenAIChatCompletionsToolCall, OpenAIChatCompletionsAudio, OpenAIChatCompletionsLogprobs } from './index.ts';
-import { isJsonObject, requireNonNegativeSafeJsonInteger, type MaybeRaw } from '@floway-dev/json-shared';
+import {
+  isJsonNumber,
+  isJsonObject,
+  jsonNumberText,
+  readFiniteJsonNumber,
+  readSafeJsonInteger,
+  requireNonNegativeSafeJsonInteger,
+  type MaybeRaw,
+} from '@floway-dev/json-shared';
 
 // OpenAI-compatible relays (e.g. SenseNova) can serialize an unset streaming
 // `finish_reason` as `""` instead of `null`; official SDKs and gateways treat
@@ -87,6 +95,22 @@ const accumulateToolCalls = (choice: ChoiceAccumulator, value: OpenAIChatComplet
   }
 };
 
+const isNonZeroCreated = (value: unknown): value is MaybeRaw<number> => {
+  const numeric = readFiniteJsonNumber(value);
+  return numeric !== undefined && numeric !== 0;
+};
+
+const sameReasoningDetailKey = (key: 'id' | 'index' | 'format', left: unknown, right: unknown): boolean => {
+  if (left === right) return true;
+  if (key === 'index' && isJsonNumber(left) && isJsonNumber(right)) {
+    const leftInt = readSafeJsonInteger(left);
+    const rightInt = readSafeJsonInteger(right);
+    if (leftInt !== undefined && rightInt !== undefined) return leftInt === rightInt;
+    return jsonNumberText(left) === jsonNumberText(right);
+  }
+  return false;
+};
+
 // OpenRouter streams text/summary fragments with repeated indices; encrypted
 // entries are complete opaque blocks and must remain separate.
 // https://github.com/OpenRouterTeam/ai-sdk-provider/blob/e96af18b188cd2df507a2ecdc8b0976856e1f3a0/src/chat/index.ts#L774-L819
@@ -98,7 +122,7 @@ const accumulateReasoningDetails = (current: unknown, incoming: unknown): unknow
     if (!isJsonObject(previous) || !isJsonObject(detail)
       || previous.type !== detail.type
       || detail.type !== 'reasoning.text' && detail.type !== 'reasoning.summary'
-      || ['id', 'index', 'format'].some(key => previous[key] != null && detail[key] != null && previous[key] !== detail[key])) {
+      || (['id', 'index', 'format'] as const).some(key => previous[key] != null && detail[key] != null && !sameReasoningDetailKey(key, previous[key], detail[key]))) {
       details.push(detail);
       continue;
     }
@@ -192,6 +216,7 @@ export interface OpenAIChatCompletionsEventAccumulator {
 export const createOpenAIChatCompletionsEventAccumulator = (): OpenAIChatCompletionsEventAccumulator => {
   let id = '';
   let model = '';
+  let hasCreated = false;
   let created: MaybeRaw<number> = 0;
   let systemFingerprint: string | undefined;
   let serviceTier: OpenAIChatCompletionsResultEx['service_tier'];
@@ -206,7 +231,10 @@ export const createOpenAIChatCompletionsEventAccumulator = (): OpenAIChatComplet
 
     if (!id && chunk.id) id = chunk.id;
     if (!model && chunk.model) model = chunk.model;
-    if (!created && chunk.created) created = chunk.created;
+    if (!hasCreated && isNonZeroCreated(chunk.created)) {
+      created = chunk.created;
+      hasCreated = true;
+    }
     if (!systemFingerprint && typeof chunk.system_fingerprint === 'string' && chunk.system_fingerprint) {
       systemFingerprint = chunk.system_fingerprint;
     }

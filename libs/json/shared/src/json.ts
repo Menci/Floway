@@ -17,8 +17,6 @@ export interface RawJsonNumber {
 
 export type MaybeRaw<T extends number = number> = T | RawJsonNumber;
 
-export type JsonNumber = MaybeRaw<number>;
-
 interface RawJsonToken {
   readonly rawJSON: string;
 }
@@ -44,10 +42,10 @@ export const rawJsonNumber = (text: string): RawJsonNumber => {
 export const isRawNumber = (value: unknown): value is RawJsonNumber =>
   jsonWithRawNumbers.isRawJSON?.(value) === true && isJsonNumberToken(value.rawJSON);
 
-export const isJsonNumber = (value: unknown): value is JsonNumber =>
+export const isJsonNumber = (value: unknown): value is MaybeRaw<number> =>
   typeof value === 'number' || isRawNumber(value);
 
-export const jsonNumberText = (value: JsonNumber): string =>
+export const jsonNumberText = (value: MaybeRaw<number>): string =>
   isRawNumber(value) ? value.rawJSON : String(value);
 
 const describeInvalidJsonNumber = (value: unknown): string =>
@@ -148,7 +146,7 @@ export const requireNonNegativeSafeJsonInteger = (value: unknown, label: string)
   return parsed;
 };
 
-export const parseJsonNumber = (value: unknown, field: string): JsonNumber => {
+export const parseJsonNumber = (value: unknown, field: string): MaybeRaw<number> => {
   if (isRawNumber(value)) {
     if (!Number.isFinite(Number(value.rawJSON))) throw new Error(`${field} must be a finite number`);
     return value;
@@ -464,7 +462,7 @@ export const parsePartialJSONWithRawNumbers = (text: string): unknown => parseJS
   generateJSONFromTokens(closeOpenJSONContainers(stripIncompleteJSONSuffix(tokenizePartialJSON(text)))),
 );
 
-export const jsonInteger = (value: bigint): JsonNumber => {
+export const jsonInteger = (value: bigint): MaybeRaw<number> => {
   const source = value.toString();
   const number = Number(value);
   return numberTokenNeedsRaw(source, number) ? jsonWithRawNumbers.rawJSON(source) as RawJsonNumber : number;

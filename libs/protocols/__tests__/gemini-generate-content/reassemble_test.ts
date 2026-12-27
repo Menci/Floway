@@ -1,8 +1,9 @@
 import { test } from 'vitest';
 
 import type { GeminiGenerateContentPart, GeminiGenerateContentResult, GeminiGenerateContentStreamEvent } from '../../src/gemini-generate-content/index.ts';
-import { appendGeminiGenerateContentPart, createGeminiGenerateContentEventAccumulator, reassembleGeminiGenerateContentEvents } from '../../src/gemini-generate-content/reassemble.ts';
-import { assertEquals } from '@floway-dev/test-utils';
+import { appendGeminiGenerateContentPart, createGeminiGenerateContentEventAccumulator, mergeGeminiGenerateContentLogprobsResult, reassembleGeminiGenerateContentEvents } from '../../src/gemini-generate-content/reassemble.ts';
+import { rawJsonNumber } from '@floway-dev/json-shared';
+import { assertEquals, assertThrows } from '@floway-dev/test-utils';
 
 const eventsFrom = async function* (events: readonly GeminiGenerateContentStreamEvent[]) {
   yield* events;
@@ -135,4 +136,12 @@ test('reassembleGeminiGenerateContentEvents concatenates per-chunk logprobsResul
     ],
     logProbabilitySum: -1.75,
   });
+
+  assertThrows(
+    () => mergeGeminiGenerateContentLogprobsResult(
+      { logProbabilitySum: rawJsonNumber('-1e400') },
+      {},
+    ),
+    RangeError,
+  );
 });

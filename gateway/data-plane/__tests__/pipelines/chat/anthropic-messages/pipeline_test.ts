@@ -499,13 +499,22 @@ describe('chat/anthropic-messages pipeline', () => {
               {
                 type: 'text',
                 text: 'cited',
-                citations: [{
-                  type: 'web_search_result_location',
-                  url: 'https://old.example',
-                  title: 'Old',
-                  encrypted_index: encodeWebSearchCitationPayload({ search_result_index: 0, start_block_index: 0, end_block_index: 0 }),
-                  cited_text: 'old',
-                }],
+                citations: [
+                  {
+                    type: 'web_search_result_location',
+                    url: 'https://old.example',
+                    title: 'Old',
+                    encrypted_index: encodeWebSearchCitationPayload({ search_result_index: 0, start_block_index: 0, end_block_index: 0 }),
+                    cited_text: 'old',
+                  },
+                  {
+                    type: 'web_search_result_location',
+                    url: 'https://old.example',
+                    title: 'Old',
+                    encrypted_index: Buffer.from('{"search_result_index":0.0,"start_block_index":0.0,"end_block_index":0.0}').toString('base64url'),
+                    cited_text: 'old raw',
+                  },
+                ],
               },
             ],
           },

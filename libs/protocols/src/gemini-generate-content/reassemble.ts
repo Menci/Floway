@@ -2,7 +2,7 @@ import { captureExtras } from '../common/reassemble-extras.ts';
 import { isGeminiGenerateContentErrorEvent } from './error.ts';
 import { GEMINI_GENERATE_CONTENT_CANDIDATE_KEYS, GEMINI_GENERATE_CONTENT_RESULT_KEYS } from './field-keys.ts';
 import type { GeminiGenerateContentCandidate, GeminiGenerateContentContent, GeminiGenerateContentFinishReason, GeminiGenerateContentPart, GeminiGenerateContentResult, GeminiGenerateContentStreamEvent } from './index.ts';
-import { readFiniteJsonNumber, requireNonNegativeSafeJsonInteger } from '@floway-dev/json-shared';
+import { requireFiniteJsonNumber, requireNonNegativeSafeJsonInteger } from '@floway-dev/json-shared';
 
 // Relays (e.g. New-API) and Vertex chunks can emit empty or unspecified finishReason values on non-terminal frames.
 // https://github.com/googleapis/googleapis/blob/e7513c828b8db536fa12fc5493d541f323aedf90/google/ai/generativelanguage/v1beta/generative_service.proto#L686-L762
@@ -37,9 +37,12 @@ export const mergeGeminiGenerateContentLogprobsResult = (
     ...(earlier?.topCandidates === undefined && later.topCandidates === undefined
       ? {}
       : { topCandidates: [...(earlier?.topCandidates ?? []), ...(later.topCandidates ?? [])] }),
-    ...(earlier?.logProbabilitySum === undefined && later.logProbabilitySum === undefined
+    ...(earlier?.logProbabilitySum == null && later.logProbabilitySum == null
       ? {}
-      : { logProbabilitySum: (readFiniteJsonNumber(earlier?.logProbabilitySum) ?? 0) + (readFiniteJsonNumber(later.logProbabilitySum) ?? 0) }),
+      : {
+          logProbabilitySum: (earlier?.logProbabilitySum == null ? 0 : requireFiniteJsonNumber(earlier.logProbabilitySum, 'Gemini logprobsResult.logProbabilitySum'))
+            + (later.logProbabilitySum == null ? 0 : requireFiniteJsonNumber(later.logProbabilitySum, 'Gemini logprobsResult.logProbabilitySum')),
+        }),
   };
 };
 

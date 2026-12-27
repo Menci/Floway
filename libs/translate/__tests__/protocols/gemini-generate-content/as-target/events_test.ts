@@ -734,3 +734,38 @@ test('preserves RawJsonNumber logProbability tokens (-0.0, sub-micro decimals) a
   expect(tokens?.[0]?.logprob).toBe(negZero);
   expect(tokens?.[0]?.top_logprobs?.[1]?.logprob).toBe(subMicro);
 });
+
+test('omits grounding output_text_range when startIndex is a non-integer RawJsonNumber instead of defaulting to 0', async () => {
+  const { state } = await runReader(iterate([
+    eventFrame({
+      modelVersion: 'gemini-2.5-pro',
+      candidates: [{
+        index: 0,
+        content: { role: 'model', parts: [{ text: 'hello world' }] },
+        groundingMetadata: {
+          groundingChunks: [{ web: { uri: 'https://example.com', title: 'Example' } }],
+          groundingSupports: [{
+            segment: { startIndex: rawJsonNumber('1e-400'), endIndex: 5 },
+            groundingChunkIndices: [0],
+          }],
+        },
+        finishReason: 'STOP',
+      }],
+    }),
+  ]));
+
+  const message = state.choices[0]?.items[0];
+  expect(message?.type).toBe('message');
+  if (message?.type === 'message') {
+    const part = message.content[0];
+    expect(part?.type).toBe('text');
+    if (part?.type === 'text') {
+      expect(part.annotations).toEqual([{
+        type: 'source_citation',
+        source_kind: 'url',
+        source: 'https://example.com',
+        source_label: 'Example',
+      }]);
+    }
+  }
+});

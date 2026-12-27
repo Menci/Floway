@@ -16,7 +16,6 @@ export {
   requireFiniteJsonNumber,
   requireNonNegativeSafeJsonInteger,
   requireSafeJsonInteger,
-  type JsonNumber,
   type JsonObject,
   type MaybeRaw,
   type RawJsonNumber,
