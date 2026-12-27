@@ -559,12 +559,14 @@ describe('chat/anthropic-messages pipeline', () => {
         },
       }),
     };
-    const response = await withSearchCalls(['empty', 'rate limited', ' ', 'over budget'], async () => await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, services, {
-      body: jsonBody({
-        model, max_tokens: 64, tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3 }],
-        messages: [{ role: 'user', content: 'search' }],
-      }),
-    }));
+    const run = (allowed_domains?: string[]) => withSearchCalls(['empty', 'rate limited', ' ', 'over budget'], () =>
+      runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, services, {
+        body: jsonBody({
+          model, max_tokens: 64, tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3, allowed_domains }],
+          messages: [{ role: 'user', content: 'search' }],
+        }),
+      }));
+    const response = await run();
     expect(response.status, response.bodyText).toBe(200);
     expect(queries).toEqual(['empty', 'rate limited']);
     expect(JSON.parse(response.bodyText)).toMatchObject({
@@ -582,6 +584,10 @@ describe('chat/anthropic-messages pipeline', () => {
         { type: 'web_search_tool_result', tool_use_id: 'srvtoolu_ws_3', content: { error_code: 'max_uses_exceeded' } },
       ],
     });
+    const skipped = await run(['localhost']);
+    expect(skipped.status, skipped.bodyText).toBe(200);
+    expect(skipped.bodyText).toContain('max_uses_exceeded');
+    expect(JSON.parse(skipped.bodyText).usage.server_tool_use?.web_search_requests ?? 0).toBe(0);
     expect(await env.repo.webSearchUsage.listAll()).toMatchObject([{ requests: 2 }]);
   });
 

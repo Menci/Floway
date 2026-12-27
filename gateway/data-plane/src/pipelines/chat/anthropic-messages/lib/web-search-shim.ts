@@ -622,13 +622,12 @@ const runWebSearchStopHandler = async function* (
       return buildNativeWebSearchErrorResultBlock(block.upstreamToolUseId, 'query_too_long');
     }
 
-    shimState.executedSearchCount += 1;
-
     const result = await session.execute({
       operations: [{ id: 0, kind: 'search', query }],
       filters: state.filters,
     }, signal);
     const outcome = result.outcomes[0]!;
+    if (outcome.status !== 'skipped') shimState.executedSearchCount += 1;
     if (outcome.status === 'failed') {
       const code = outcome.error.code;
       return buildNativeWebSearchErrorResultBlock(block.upstreamToolUseId, code === 'missing-page' ? 'unavailable' : code);
