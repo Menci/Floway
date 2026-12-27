@@ -92,6 +92,33 @@ test('filters operations before consulting the backend even when other operation
   expect(await repo.webSearchUsage.listAll()).toEqual([]);
 });
 
+test('narrows domain hints in either direction and checks every hit before returning it', async () => {
+  const hints: (readonly string[] | undefined)[] = [];
+  const urls = [
+    'https://docs.example.com/a', 'https://docs.other.test/b', 'https://same.test/c',
+    'https://example.com/d', 'https://bad.docs.example.com/e', 'https://unrelated.test/f',
+  ];
+  const { session, repo } = sessionFor({
+    search: async request => {
+      hints.push(request.allowedDomains);
+      return { type: 'ok', results: urls.map(url => ({ title: url, url, content: [] })) };
+    },
+  });
+  const { outcomes } = await session.execute({
+    operations: [
+      { kind: 'search', id: 1, query: 'docs', domains: ['docs.example.com', 'other.test', 'SAME.test'] },
+      { kind: 'search', id: 2, query: 'elsewhere', domains: ['notexample.com'] },
+    ],
+    filters: { allowedDomains: ['Example.COM', 'docs.other.test', 'same.test'], blockedDomains: ['bad.docs.example.com'] },
+  }, new AbortController().signal);
+  expect(hints.map(list => list?.toSorted())).toEqual([['docs.example.com', 'docs.other.test', 'same.test']]);
+  expect(outcomes).toMatchObject([
+    { status: 'ok', value: { hits: urls.slice(0, 3).map(url => ({ url })) } },
+    { status: 'skipped', reason: 'empty-domain-intersection' },
+  ]);
+  expect(await repo.webSearchUsage.listAll()).toMatchObject([{ requests: 1 }]);
+});
+
 test('checks redirect targets on fetch and cache hits for both open and find', async () => {
   const url = 'https://docs.example.test/';
   const fetchPage = vi.fn(async () => ({

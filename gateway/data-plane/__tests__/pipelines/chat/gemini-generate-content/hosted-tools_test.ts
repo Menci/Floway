@@ -144,6 +144,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
           return {
             type: 'ok',
             results: [
+              { url: 'https://ads.spam.example.com/news', title: 'Excluded', content: [] },
               {
                 url: 'https://example.com/a',
                 title: 'Example A',
@@ -730,6 +731,12 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
           return {
             type: 'ok',
             images: [{
+              imageUrl: 'https://blocked.test/image.jpg',
+              sourceUrl: 'https://paris.example.com/eiffel',
+            }, {
+              imageUrl: 'https://cdn.example.com/other.jpg',
+              sourceUrl: 'https://ads.blocked.test/photo',
+            }, {
               imageUrl: 'https://cdn.example.com/eiffel.jpg',
               sourceUrl: 'https://paris.example.com/eiffel',
               title: 'Eiffel Tower',
@@ -788,7 +795,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
         url: 'http://localhost/v1beta/models/deepseek-v4.1-flash:generateContent',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'Find a photo of the Eiffel Tower' }] }],
-          tools: [{ googleSearch: { searchTypes: { imageSearch: {} } } }],
+          tools: [{ googleSearch: { searchTypes: { imageSearch: {} }, excludeDomains: ['blocked.test'] } }],
           toolConfig: { includeServerSideToolInvocations: true },
         }),
       });

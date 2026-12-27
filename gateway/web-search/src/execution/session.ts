@@ -4,7 +4,7 @@ import type { SearchOperation, SearchRequestIR } from '../ir/request.ts';
 import type { SearchOutcome, SearchPage, SearchResultIR } from '../ir/result.ts';
 import { runWebImageSearchAndRecordUsage, runWebSearchAndRecordUsage } from '../search.ts';
 import type { ConfiguredWebSearchBackend, WebSearchBackendFailure, WebSearchBackendRequest } from '../types.ts';
-import { intersectAllowedDomains, isUrlAllowed } from './filters.ts';
+import { resolveDomains } from './filters.ts';
 import { findInPage } from './find.ts';
 import { matchPages, type PageOutcome } from './pages.ts';
 import type { Repo } from '@floway-dev/gateway-repo';
@@ -41,7 +41,7 @@ const runQuery = async (
   signal: AbortSignal,
 ): Promise<SearchOutcome<Query>> => {
   const filters = request.filters ?? {};
-  const allowedDomains = intersectAllowedDomains(filters.allowedDomains, op.kind === 'search' ? op.domains : undefined);
+  const { allowedDomains, blockedDomains, allows } = resolveDomains(filters, op.kind === 'search' ? op.domains : undefined);
   // Backends interpret [] as unrestricted. A disjoint intersection must never be sent.
   if (allowedDomains?.length === 0) {
     return { operationId: op.id, status: 'skipped', reason: 'empty-domain-intersection' };
@@ -53,6 +53,7 @@ const runQuery = async (
     ...filters,
     query: op.query,
     ...(allowedDomains === undefined ? {} : { allowedDomains }),
+    ...(blockedDomains === undefined ? {} : { blockedDomains }),
     ...(op.kind === 'search' && op.recencyDays !== undefined ? { recencyDays: op.recencyDays } : {}),
     ...(request.limits?.maxResults === undefined ? {} : { maxResults: request.limits.maxResults }),
     signal,
@@ -61,14 +62,21 @@ const runQuery = async (
   const failed = (failure: WebSearchBackendFailure) => ({
     operationId: op.id, status: 'failed', scope: 'operation', error: backendError(failure),
   } as const);
+  // Providers implement different subsets of the filters. Check hits before
+  // protocol rendering, history capture or thumbnail retrieval.
+  const restricted = allowedDomains !== undefined || blockedDomains !== undefined;
   if (op.kind === 'search') {
     const result = await runWebSearchAndRecordUsage(args);
-    return result.type === 'error' ? failed(result)
-      : { operationId: op.id, status: 'ok', value: { kind: 'search', hits: result.results } };
+    if (result.type === 'error') return failed(result);
+    const hits = restricted ? result.results.filter(hit => allows(hit.url)) : result.results;
+    return { operationId: op.id, status: 'ok', value: { kind: 'search', hits } };
   }
   const result = await runWebImageSearchAndRecordUsage(args);
-  return result.type === 'error' ? failed(result)
-    : { operationId: op.id, status: 'ok', value: { kind: 'image-search', images: result.images } };
+  if (result.type === 'error') return failed(result);
+  const images = restricted
+    ? result.images.filter(image => allows(image.imageUrl) && (image.sourceUrl === undefined || allows(image.sourceUrl)))
+    : result.images;
+  return { operationId: op.id, status: 'ok', value: { kind: 'image-search', images } };
 };
 
 // A session belongs to one tool loop. Configuration resolution can be shared
@@ -84,16 +92,17 @@ export const createSearchSession = (options: SessionOptions): SearchSession => {
     const pages = new Map<string, PageOutcome>();
     const urls: string[] = [];
     const filters = request.filters ?? {};
+    const { allows } = resolveDomains(filters);
     const maxBytes = resolveFetchPageMaxBytes(request.limits?.maxPageBytes);
     const cacheKey = (url: string) => JSON.stringify([filters.access, maxBytes, url]);
     const blocked = { status: 'skipped', reason: 'blocked-url' } as const;
     // A redirect may leave the allowed domains. Cached pages are subject to
     // the current call's filters, including calls that only find text.
     const checkPage = (page: SearchPage): PageOutcome =>
-      page.returnedUrl === page.requestedUrl || isUrlAllowed(page.returnedUrl, filters)
+      page.returnedUrl === page.requestedUrl || allows(page.returnedUrl)
         ? { status: 'ok', page } : blocked;
     for (const url of requested) {
-      if (!isUrlAllowed(url, filters)) {
+      if (!allows(url)) {
         pages.set(url, blocked);
         continue;
       }

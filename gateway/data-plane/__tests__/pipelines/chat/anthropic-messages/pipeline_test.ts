@@ -445,8 +445,10 @@ describe('chat/anthropic-messages pipeline', () => {
         search: async ({ query }) => ({
           type: 'ok',
           results: [{
-            url: 'https://floway.example/docs', title: 'Floway Docs', publishedAt: '2026-12-01',
+            url: 'https://floway.example/guide/v1/docs', title: 'Floway Docs', publishedAt: '2026-12-01',
             content: [{ type: 'text', text: query }],
+          }, {
+            url: 'https://floway.example/other', title: 'Other', content: [],
           }],
         }),
       }),
@@ -471,7 +473,7 @@ describe('chat/anthropic-messages pipeline', () => {
         model,
         max_tokens: 64,
         system: 'x-anthropic-billing-header: cch=abcdef12;\nReal system prompt',
-        tools: [{ type: 'web_search_20260209', name: 'web_search', max_uses: 2 }],
+        tools: [{ type: 'web_search_20260209', name: 'web_search', max_uses: 2, allowed_domains: ['floway.example/guide/*/docs'] }],
         tool_choice: { type: 'any' },
         thinking: { type: 'enabled', budget_tokens: 1024 },
         messages: [
@@ -525,6 +527,7 @@ describe('chat/anthropic-messages pipeline', () => {
       tool_use_id: 'srvtoolu_ws_0',
       content: [{
         type: 'web_search_result',
+        url: 'https://floway.example/guide/v1/docs',
         page_age: '2026-12-01',
         encrypted_content: encodeWebSearchResultPayload({ content: [{ type: 'text', text: 'Floway docs' }] }),
       }],
