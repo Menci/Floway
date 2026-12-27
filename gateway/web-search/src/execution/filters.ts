@@ -28,7 +28,9 @@ const parseRules = (entries: readonly string[] | undefined): DomainRule[] | unde
   const slash = value.indexOf('/');
   const host = normalizeDomainEntry(slash < 0 ? value : value.slice(0, slash));
   if (host === null) return [];
-  return [{ host, path: slash < 0 ? undefined : value.slice(slash).split('*') }];
+  const path = slash < 0 ? undefined : value.slice(slash).split('*');
+  // Both "/" and "/*" cover every path, even when only the target host is known.
+  return [{ host, path: path?.join('') === '/' ? undefined : path }];
 });
 
 const matchesPath = (pathname: string, parts: readonly string[]): boolean => {
@@ -49,7 +51,8 @@ export const resolveDomains = (filters: SearchFilters, queryDomains?: readonly s
   // Excluding an entire host for a path-only exclusion would drop valid results.
   const blockedDomains = blocked?.filter(rule => !rule.path).map(rule => rule.host);
 
-  const allows = (value: string | URL): boolean => {
+  const allows = (value: string | URL, destinationHost?: string | null): boolean => {
+    if (destinationHost === null) return false;
     let url: URL;
     try {
       url = typeof value === 'string' ? new URL(value) : value;
@@ -59,10 +62,16 @@ export const resolveDomains = (filters: SearchFilters, queryDomains?: readonly s
     const host = url.hostname.replace(/\.$/, '');
     const matches = (rule: DomainRule) =>
       within(host, rule.host) && (!rule.path || matchesPath(url.pathname, rule.path));
-    return host !== '' && !blocked?.some(matches)
-      && (allowed === undefined || allowed.some(matches))
-      && (scoped === undefined || scoped.some(domain => within(host, domain)));
+    if (host === '' || blocked?.some(matches)) return false;
+    if (scoped && !scoped.some(domain => within(destinationHost ?? host, domain))) return false;
+    if (destinationHost === undefined) return allowed === undefined || allowed.some(matches);
+
+    // The redirect path says nothing about the destination path. Require a
+    // whole-host allowance and reject any applicable destination exclusion.
+    return !blocked?.some(rule => within(destinationHost, rule.host))
+      && (allowed === undefined || allowed.some(rule => !rule.path && within(destinationHost, rule.host)));
   };
 
-  return { allowedDomains, blockedDomains, allows };
+  const restricted = allowedDomains !== undefined || (blocked?.length ?? 0) > 0;
+  return { allowedDomains, blockedDomains, allows, restricted };
 };

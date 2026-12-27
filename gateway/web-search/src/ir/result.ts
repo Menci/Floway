@@ -6,7 +6,12 @@ export interface SearchTextBlock {
   readonly text: string;
 }
 
-export interface SearchHit {
+interface SearchDestination {
+  // Only set for a redirect link. null means the provider didn't identify the destination.
+  readonly destinationHost?: string | null;
+}
+
+export interface SearchHit extends SearchDestination {
   readonly url: string;
   readonly title: string;
   readonly content: readonly SearchTextBlock[];
@@ -21,7 +26,7 @@ export interface SearchHit {
 export const searchHitDate = (hit: SearchHit): string | undefined =>
   hit.publishedAt ?? hit.updatedAt ?? hit.crawledAt;
 
-export interface SearchImage {
+export interface SearchImage extends SearchDestination {
   readonly imageUrl: string;
   readonly sourceUrl?: string;
   readonly title?: string;

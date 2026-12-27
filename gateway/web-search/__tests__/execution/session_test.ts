@@ -119,6 +119,25 @@ test('narrows domain hints in either direction and checks every hit before retur
   expect(await repo.webSearchUsage.listAll()).toMatchObject([{ requests: 1 }]);
 });
 
+test('Web IQ filters redirected hits by destination without treating a click path as the source path', async () => {
+  const url = 'https://relay.test/click/1';
+  const result = { title: 'Guide', url, clickUrl: url, domain: 'Docs.Example.com' };
+  const { session } = sessionFor(createMicrosoftWebIqWebSearchBackend('test', {
+    fetch: async () => Response.json({
+      webResults: [result, { ...result, domain: null }],
+      imageResults: [result, { ...result, hostPageUrl: 'https://outside.test/' }],
+    }),
+  }), 'microsoft-web-iq');
+  const operations = [{ kind: 'search', id: 1, query: 'docs' }, { kind: 'image-search', id: 2, query: 'docs' }] as const;
+  const signal = new AbortController().signal;
+  const allowed = await session.execute({ operations, filters: { allowedDomains: ['example.com/*'] } }, signal);
+  expect(allowed.outcomes).toMatchObject([{ value: { hits: [{ url }] } }, { value: { images: [{ imageUrl: url }] } }]);
+  for (const filters of [{ blockedDomains: ['example.com'] }, { allowedDomains: ['example.com/click'] }]) {
+    const blocked = await session.execute({ operations, filters }, signal);
+    expect(blocked.outcomes).toMatchObject([{ value: { hits: [] } }, { value: { images: [] } }]);
+  }
+});
+
 test('checks redirect targets on fetch and cache hits for both open and find', async () => {
   const url = 'https://docs.example.test/';
   const fetchPage = vi.fn(async () => ({

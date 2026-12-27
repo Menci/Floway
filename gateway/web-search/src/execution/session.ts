@@ -41,7 +41,7 @@ const runQuery = async (
   signal: AbortSignal,
 ): Promise<SearchOutcome<Query>> => {
   const filters = request.filters ?? {};
-  const { allowedDomains, blockedDomains, allows } = resolveDomains(filters, op.kind === 'search' ? op.domains : undefined);
+  const { allowedDomains, blockedDomains, allows, restricted } = resolveDomains(filters, op.kind === 'search' ? op.domains : undefined);
   // Backends interpret [] as unrestricted. A disjoint intersection must never be sent.
   if (allowedDomains?.length === 0) {
     return { operationId: op.id, status: 'skipped', reason: 'empty-domain-intersection' };
@@ -64,17 +64,17 @@ const runQuery = async (
   } as const);
   // Providers implement different subsets of the filters. Check hits before
   // protocol rendering, history capture or thumbnail retrieval.
-  const restricted = allowedDomains !== undefined || blockedDomains !== undefined;
   if (op.kind === 'search') {
     const result = await runWebSearchAndRecordUsage(args);
     if (result.type === 'error') return failed(result);
-    const hits = restricted ? result.results.filter(hit => allows(hit.url)) : result.results;
+    const hits = restricted ? result.results.filter(hit => allows(hit.url, hit.destinationHost)) : result.results;
     return { operationId: op.id, status: 'ok', value: { kind: 'search', hits } };
   }
   const result = await runWebImageSearchAndRecordUsage(args);
   if (result.type === 'error') return failed(result);
   const images = restricted
-    ? result.images.filter(image => allows(image.imageUrl) && (image.sourceUrl === undefined || allows(image.sourceUrl)))
+    ? result.images.filter(image => allows(image.imageUrl, image.destinationHost)
+      && (image.sourceUrl === undefined || allows(image.sourceUrl)))
     : result.images;
   return { operationId: op.id, status: 'ok', value: { kind: 'image-search', images } };
 };

@@ -1,4 +1,4 @@
-import { extractUrlHostname, normalizeDomainList } from '../domain-normalize.ts';
+import { extractUrlHostname, normalizeDomainEntry, normalizeDomainList } from '../domain-normalize.ts';
 import {
   DEFAULT_WEB_SEARCH_RESULT_COUNT,
   type WebSearchFetchPageRequest,
@@ -77,6 +77,14 @@ const toMicrosoftFreshness = (request: WebSearchBackendRequest): string | undefi
   return `${start}/${end}`;
 };
 
+// With URL redirection enabled, Web IQ can replace the source URL with clickUrl.
+// https://learn.microsoft.com/en-us/web-iq/reference/web-search#webresult
+// https://learn.microsoft.com/en-us/web-iq/reference/image-search#imageresult
+const redirectDestination = (value: Record<string, unknown>, url: string) =>
+  url !== '' && typeof value.clickUrl === 'string' && value.clickUrl.trim() === url
+    ? { destinationHost: typeof value.domain === 'string' ? normalizeDomainEntry(value.domain) : null }
+    : {};
+
 const normalizeImageResult = (value: unknown): SearchImage | null => {
   if (!isJsonObject(value) || typeof value.url !== 'string' || value.url.trim().length === 0) {
     return null;
@@ -94,6 +102,7 @@ const normalizeImageResult = (value: unknown): SearchImage | null => {
     : extractUrlHostname(sourceUrl ?? imageUrl);
   return {
     imageUrl,
+    ...redirectDestination(value, imageUrl),
     ...(sourceUrl !== undefined ? { sourceUrl } : {}),
     ...(title !== undefined ? { title } : {}),
     ...(domain !== undefined ? { domain } : {}),
@@ -108,6 +117,7 @@ const normalizeResult = (value: unknown): Extract<WebSearchBackendResult, { type
 
   return {
     url: value.url,
+    ...redirectDestination(value, value.url.trim()),
     title: value.title,
     ...(typeof value.lastUpdatedAt === 'string' && value.lastUpdatedAt.trim() ? { updatedAt: value.lastUpdatedAt } : {}),
     ...(typeof value.crawledAt === 'string' && value.crawledAt.trim() ? { crawledAt: value.crawledAt } : {}),
