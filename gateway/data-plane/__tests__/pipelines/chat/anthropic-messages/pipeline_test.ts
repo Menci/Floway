@@ -496,13 +496,22 @@ describe('chat/anthropic-messages pipeline', () => {
               {
                 type: 'text',
                 text: 'cited',
-                citations: [{
-                  type: 'web_search_result_location',
-                  url: 'https://old.example',
-                  title: 'Old',
-                  encrypted_index: encodeWebSearchCitationPayload({ search_result_index: 0, start_block_index: 0, end_block_index: 0 }),
-                  cited_text: 'old',
-                }],
+                citations: [
+                  {
+                    type: 'web_search_result_location',
+                    url: 'https://old.example',
+                    title: 'Old',
+                    encrypted_index: encodeWebSearchCitationPayload({ search_result_index: 0, start_block_index: 0, end_block_index: 0 }),
+                    cited_text: 'old',
+                  },
+                  {
+                    type: 'web_search_result_location',
+                    url: 'https://old.example',
+                    title: 'Old',
+                    encrypted_index: Buffer.from('{"search_result_index":0.0,"start_block_index":0.0,"end_block_index":0.0}').toString('base64url'),
+                    cited_text: 'old raw',
+                  },
+                ],
               },
             ],
           },
@@ -518,7 +527,10 @@ describe('chat/anthropic-messages pipeline', () => {
     expect(observedUpstreamPayload?.messages[1]?.role).toBe('user');
     const priorAnswer = observedUpstreamPayload?.messages.find(message => message.role === 'assistant');
     expect(priorAnswer?.content).toContainEqual(expect.objectContaining({
-      type: 'text', citations: [expect.objectContaining({ type: 'search_result_location', search_result_index: 0 })],
+      type: 'text',
+      citations: ['old', 'old raw'].map(cited_text => expect.objectContaining({
+        type: 'search_result_location', search_result_index: 0, cited_text,
+      })),
     }));
     expect((observedUpstreamPayload?.tools?.[0] as { input_schema?: unknown }).input_schema).toBeDefined();
 

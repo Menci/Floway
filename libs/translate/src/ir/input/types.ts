@@ -1,18 +1,18 @@
-import type { TextValue } from '@floway-dev/json-shared';
+import type { MaybeRaw, TextValue } from '@floway-dev/json-shared';
 
 // Input Fit IR contains cross-protocol request semantics; authenticated native replay bypasses it.
 // Coverage comments name the source protocols that can populate each type or field.
 // All
 export interface IRInputSettings {
   readonly stream: boolean; // All
-  readonly temperature?: number | null; // All
-  readonly top_p?: number | null; // All
-  readonly top_k?: number; // Messages, GenerateContent
+  readonly temperature?: MaybeRaw<number> | null; // All
+  readonly top_p?: MaybeRaw<number> | null; // All
+  readonly top_k?: MaybeRaw<number>; // Messages, GenerateContent
   readonly stop?: readonly string[]; // ChatCompletions, Messages, GenerateContent
-  readonly seed?: number; // ChatCompletions, GenerateContent
+  readonly seed?: MaybeRaw<number>; // ChatCompletions, GenerateContent
   // The visible-output ceiling is distinct from a cap that includes reasoning.
-  readonly max_visible_output_tokens?: number | null; // ChatCompletions
-  readonly max_output_tokens?: number | null; // All
+  readonly max_visible_output_tokens?: MaybeRaw<number> | null; // ChatCompletions
+  readonly max_output_tokens?: MaybeRaw<number> | null; // All
   readonly output_format?: IRInputOutputFormat; // All
   readonly metadata?: Readonly<Record<string, string>> | null; // ChatCompletions, Responses, Messages
   readonly store?: boolean | null; // ChatCompletions, Responses
@@ -20,7 +20,7 @@ export interface IRInputSettings {
   readonly parallel_tool_calls?: boolean | null; // ChatCompletions, Responses, Messages
   // Effort and numeric budget are independent source controls.
   readonly reasoning_effort?: string; // All
-  readonly reasoning_budget?: number; // Messages, GenerateContent
+  readonly reasoning_budget?: MaybeRaw<number>; // Messages, GenerateContent
   readonly reasoning_budget_dynamic?: boolean; // Messages, GenerateContent
   readonly reasoning_summary?: string; // Responses
   readonly verbosity?: string; // ChatCompletions, Responses
@@ -30,10 +30,10 @@ export interface IRInputSettings {
   readonly safety_identifier?: string | null; // ChatCompletions, Responses
   readonly user?: string; // ChatCompletions, Responses
   readonly logprobs?: boolean | null; // ChatCompletions, Responses
-  readonly top_logprobs?: number | null; // ChatCompletions, Responses
-  readonly choice_count?: number; // ChatCompletions, GenerateContent
-  readonly presence_penalty?: number | null; // ChatCompletions, Responses, GenerateContent
-  readonly frequency_penalty?: number | null; // ChatCompletions, Responses, GenerateContent
+  readonly top_logprobs?: MaybeRaw<number> | null; // ChatCompletions, Responses
+  readonly choice_count?: MaybeRaw<number>; // ChatCompletions, GenerateContent
+  readonly presence_penalty?: MaybeRaw<number> | null; // ChatCompletions, Responses, GenerateContent
+  readonly frequency_penalty?: MaybeRaw<number> | null; // ChatCompletions, Responses, GenerateContent
 }
 
 // ChatCompletions, Responses

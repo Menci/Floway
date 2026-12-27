@@ -8,7 +8,7 @@ import {
   type HttpTransportFailure,
 } from '../http/types.ts';
 import { protocolError, rawError, transportError, type OperationError } from './error.ts';
-import { isJsonObject, type TextValue } from '@floway-dev/json-shared';
+import { isJsonObject, readSafeJsonInteger, type TextValue } from '@floway-dev/json-shared';
 import {
   getHeader,
   ok,
@@ -318,7 +318,7 @@ export const PROTOCOL_OPS: ProtocolOpSpecs = Object.freeze<ProtocolOpSpecs>({
   openaiChatCompletions: {
     slug: 'openai-chat-completions',
     decodeStream: ({ req }) => {
-      const expectedChoices = req.payload.n ?? 1;
+      const expectedChoices = readSafeJsonInteger(req.payload.n) ?? 1;
       return (frames, signal) => decodeOpenAIChatCompletionsStream(frames, {
         signal,
         expectedChoices,

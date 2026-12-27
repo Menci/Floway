@@ -7,7 +7,6 @@ import {
   unwrapErrorEnvelope,
 } from '../../src/shared/api-error.ts';
 import { isPlainJSONObject } from '../../src/shared/json/object.ts';
-import { rawJSON } from '../../src/shared/json/raw-json.ts';
 import { createTestSidecarCodec } from '../round-trip/sidecar-codec.ts';
 
 const createTrip = async () => {
@@ -31,7 +30,6 @@ test('nonobject and unrecognized parsed error bodies leave the upstream response
     undefined,
     [],
     1,
-    rawJSON.rawJSON('1.0'),
     '502 Bad Gateway',
     'some upstream prose: exceeds the context window of this model',
     {},

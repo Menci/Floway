@@ -2,6 +2,7 @@ import { test } from 'vitest';
 
 import type { OpenAICompletionsStreamEvent } from '../../src/openai-completions/index.ts';
 import { reassembleOpenAICompletionsEvents } from '../../src/openai-completions/reassemble.ts';
+import { rawJsonNumber } from '@floway-dev/json-shared';
 import { assertEquals } from '@floway-dev/test-utils';
 
 const chunk = (text: string, finish_reason: string | null = null, extra: Partial<OpenAICompletionsStreamEvent> = {}): OpenAICompletionsStreamEvent => ({
@@ -100,7 +101,7 @@ test('preserves collected arrays across empty, null, and omitted logprob fields'
 
 test('fills model and created from later chunks even when an initial chunk already carries a stamped id', async () => {
   const result = await reassembleOpenAICompletionsEvents(fromArray([
-    { id: 'cmpl-stamped', object: 'text_completion', created: 0, model: '', choices: [] },
+    { id: 'cmpl-stamped', object: 'text_completion', created: rawJsonNumber('0.0'), model: '', choices: [] },
     { id: 'cmpl-stamped', object: 'text_completion', created: 1700000, model: 'davinci-002', choices: [{ index: 0, text: 'ok', finish_reason: 'stop' }] },
   ]));
   assertEquals(result.id, 'cmpl-stamped');

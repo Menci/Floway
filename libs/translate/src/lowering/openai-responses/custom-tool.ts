@@ -10,7 +10,13 @@ import type {
   LoweringStreamRestorer,
   LowerRequestResult,
 } from '../types.ts';
-import type { TextValue } from '@floway-dev/json-shared';
+import {
+  isJsonNumber,
+  isJsonObject,
+  requireNonNegativeSafeJsonInteger,
+  type MaybeRaw,
+  type TextValue,
+} from '@floway-dev/json-shared';
 import {
   createRandomOpenAIResponsesItemId,
   type CanonicalOpenAIResponsesInputItem,
@@ -33,9 +39,6 @@ import {
 // restores native `custom_tool_call` stream events and echoed declarations on
 // egress.
 // https://github.com/openai/openai-node/blob/7423ac3e9351c46300cd094479cded5551a72eb4/src/resources/responses/responses.ts
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const scopeKey = (namespace: string | undefined): string =>
   namespace === undefined ? 'flat' : `ns:${namespace}`;
@@ -78,10 +81,10 @@ const hasCustomToolInList = (tools: readonly OpenAIResponsesTool<TextValue>[]): 
     || (tool.type === 'namespace' && tool.tools.some(child => child.type === 'custom')));
 
 const hasCustomToolChoice = (choice: OpenAIResponsesToolChoice | null | undefined): boolean => {
-  if (!isRecord(choice)) return false;
+  if (!isJsonObject(choice)) return false;
   if (choice.type === 'custom') return true;
   if (choice.type === 'allowed_tools' && Array.isArray(choice.tools)) {
-    return choice.tools.some(entry => isRecord(entry) && entry.type === 'custom');
+    return choice.tools.some(entry => isJsonObject(entry) && entry.type === 'custom');
   }
   return false;
 };
@@ -96,7 +99,7 @@ const parseCustomToolFormat = (
   path: string,
 ): CustomToolFormatSpec | undefined => {
   if (format === undefined || format === null) return undefined;
-  if (!isRecord(format)) {
+  if (!isJsonObject(format)) {
     throw new CustomToolLoweringError(`Invalid type for '${path}': expected an object.`, path);
   }
   if (format.type === 'text') return { type: 'text' };
@@ -297,7 +300,7 @@ const lowerToolChoice = (
   plan: OpenAIResponsesCustomToolLoweringPlan,
   declaredFunctionSelectors: ReadonlySet<string>,
 ): OpenAIResponsesToolChoice | null => {
-  if (!isRecord(choice)) return choice;
+  if (!isJsonObject(choice)) return choice;
   const lowerSelector = (selector: Record<string, unknown>, path: string): Record<string, unknown> => {
     if (selector.type !== 'custom' || typeof selector.name !== 'string') return selector;
     const flat = plan.loweredByOriginal.get(scopeNameKey(undefined, selector.name));
@@ -322,7 +325,7 @@ const lowerToolChoice = (
   if (choice.type === 'allowed_tools' && Array.isArray(choice.tools)) {
     return {
       ...choice,
-      tools: choice.tools.map((entry, index) => isRecord(entry) ? lowerSelector(entry, `tool_choice.tools[${index}]`) : entry),
+      tools: choice.tools.map((entry, index) => isJsonObject(entry) ? lowerSelector(entry, `tool_choice.tools[${index}]`) : entry),
     } as OpenAIResponsesToolChoice;
   }
   return lowerSelector(choice, 'tool_choice') as OpenAIResponsesToolChoice;
@@ -332,7 +335,7 @@ const restoreToolChoice = (
   choice: OpenAIResponsesToolChoice | null,
   plan: OpenAIResponsesCustomToolLoweringPlan,
 ): OpenAIResponsesToolChoice | null => {
-  if (!isRecord(choice)) return choice;
+  if (!isJsonObject(choice)) return choice;
   const restoreSelector = (selector: Record<string, unknown>): Record<string, unknown> => {
     if (selector.type !== 'function' || typeof selector.name !== 'string') return selector;
     const flat = plan.originalByWire.get(scopeNameKey(undefined, selector.name));
@@ -352,7 +355,7 @@ const restoreToolChoice = (
   if (choice.type === 'allowed_tools' && Array.isArray(choice.tools)) {
     return {
       ...choice,
-      tools: choice.tools.map(entry => isRecord(entry) ? restoreSelector(entry) : entry),
+      tools: choice.tools.map(entry => isJsonObject(entry) ? restoreSelector(entry) : entry),
     } as OpenAIResponsesToolChoice;
   }
   return restoreSelector(choice) as OpenAIResponsesToolChoice;
@@ -535,27 +538,31 @@ const createOpenAIResponsesCustomToolStreamRestorer = (
     } as OpenAIResponsesResultEx;
   };
 
+  const requireOutputIndex = (value: MaybeRaw<number>): number =>
+    requireNonNegativeSafeJsonInteger(value, 'OpenAI Responses output_index');
+
   const push = (event: OpenAIResponsesStreamEventEx): OpenAIResponsesStreamEventEx[] => {
-    if (typeof event.sequence_number === 'number') hasSequenceNumbers = true;
+    if (isJsonNumber(event.sequence_number)) hasSequenceNumbers = true;
 
     if (event.type === 'response.output_item.added') {
+      const outputIndex = requireOutputIndex(event.output_index);
       if (event.item.type === 'function_call') {
         const match = resolveLoweredCall(event.item, plan);
         if (match !== undefined) {
-          const state = track(event.output_index, event.item.id, match, event.item.arguments ?? '');
+          const state = track(outputIndex, event.item.id, match, event.item.arguments ?? '');
           return [stampSequence({
             ...event,
             item: toClientCustomToolCall(event.item, state.clientItemId, match, ''),
           })];
         }
       } else if (event.item.type === 'additional_tools' || event.item.type === 'tool_search_output') {
-        return [stampSequence({ ...event, item: restoreOutputItem(event.item, event.output_index) })];
+        return [stampSequence({ ...event, item: restoreOutputItem(event.item, outputIndex) })];
       }
       return [stampSequence(event)];
     }
 
     if (event.type === 'response.function_call_arguments.delta') {
-      const tracked = lookupTracked(event.output_index, event.item_id);
+      const tracked = lookupTracked(requireOutputIndex(event.output_index), event.item_id);
       if (tracked !== undefined) {
         tracked.bufferedArguments += event.delta;
         return [];
@@ -564,10 +571,11 @@ const createOpenAIResponsesCustomToolStreamRestorer = (
     }
 
     if (event.type === 'response.function_call_arguments.done') {
-      let tracked = lookupTracked(event.output_index, event.item_id);
+      const outputIndex = requireOutputIndex(event.output_index);
+      let tracked = lookupTracked(outputIndex, event.item_id);
       if (tracked === undefined && typeof event.name === 'string') {
         const match = resolveLoweredCall({ name: event.name }, plan);
-        if (match !== undefined) tracked = track(event.output_index, event.item_id, match);
+        if (match !== undefined) tracked = track(outputIndex, event.item_id, match);
       }
       if (tracked !== undefined) {
         const wrapped = event.arguments !== '' ? event.arguments : tracked.bufferedArguments;
@@ -595,8 +603,9 @@ const createOpenAIResponsesCustomToolStreamRestorer = (
     }
 
     if (event.type === 'response.output_item.done') {
+      const outputIndex = requireOutputIndex(event.output_index);
       if (event.item.type === 'function_call') {
-        const tracked = lookupTracked(event.output_index, event.item.id);
+        const tracked = lookupTracked(outputIndex, event.item.id);
         if (tracked !== undefined) {
           const wrapped = event.item.arguments !== '' ? event.item.arguments : tracked.bufferedArguments;
           const unwrapped = tracked.emittedInputDone ? tracked.unwrappedInput! : unwrapCustomToolInput(wrapped);
@@ -627,7 +636,7 @@ const createOpenAIResponsesCustomToolStreamRestorer = (
         }
         const match = resolveLoweredCall(event.item, plan);
         if (match !== undefined) {
-          const state = track(event.output_index, event.item.id, match);
+          const state = track(outputIndex, event.item.id, match);
           const unwrapped = unwrapCustomToolInput(event.item.arguments);
           state.unwrappedInput = unwrapped;
           return [stampSequence({
@@ -636,13 +645,13 @@ const createOpenAIResponsesCustomToolStreamRestorer = (
           })];
         }
       } else if (event.item.type === 'additional_tools' || event.item.type === 'tool_search_output') {
-        return [stampSequence({ ...event, item: restoreOutputItem(event.item, event.output_index) })];
+        return [stampSequence({ ...event, item: restoreOutputItem(event.item, outputIndex) })];
       }
       return [stampSequence(event)];
     }
 
     if (event.type === 'response.output_item.interrupted') {
-      const tracked = lookupTracked(event.output_index, event.item_id);
+      const tracked = lookupTracked(requireOutputIndex(event.output_index), event.item_id);
       if (tracked !== undefined) {
         return [stampSequence({ ...event, item_id: tracked.clientItemId })];
       }

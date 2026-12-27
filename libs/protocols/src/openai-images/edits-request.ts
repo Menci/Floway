@@ -11,7 +11,9 @@ import type { OpenAIImageEditReference } from './index.ts';
 import {
   decodeForgivingBase64,
   encodeBase64,
+  isJsonNumber,
   isLazyText,
+  jsonNumberText,
   lazy,
   matchInlineDataUrlPrefix,
   strictBinaryLazyBase64DecodedByteLength,
@@ -106,7 +108,7 @@ const buildMultipartParts = (request: OpenAIImagesEditsRequest, model: string): 
     source.type === 'upload'
     || (source.type === 'inline' && Object.keys(source.reference).every(key => key === 'image_url')));
   const compatibleParameters = Object.values(request.parameters).every(value =>
-    typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean');
+    typeof value === 'string' || isJsonNumber(value) || typeof value === 'boolean');
   if (!compatibleSources || !compatibleParameters) return null;
 
   const images: UploadedFile[] = [];
@@ -120,7 +122,7 @@ const buildMultipartParts = (request: OpenAIImagesEditsRequest, model: string): 
 
   const parts: HttpMultipartPart[] = [];
   for (const [name, value] of Object.entries(request.parameters)) {
-    parts.push({ name, value: String(value) });
+    parts.push({ name, value: isJsonNumber(value) ? jsonNumberText(value) : String(value) });
   }
   const imageField = images.length === 1 ? 'image' : 'image[]';
   for (const image of images) parts.push({ name: imageField, value: image });

@@ -1,9 +1,9 @@
 import type { IROutputUsage } from '../../../ir/output/types.ts';
-import { requireTokenCount } from '../../../shared/token-count.ts';
+import { requireNonNegativeSafeJsonInteger } from '@floway-dev/json-shared';
 import { type AnthropicMessagesUsage, createAnthropicMessagesUsage } from '@floway-dev/protocols/anthropic-messages';
 import { splitInclusiveInputTokens } from '@floway-dev/protocols/common';
 export const usageFromIR = (usage: IROutputUsage): AnthropicMessagesUsage => {
-  const count = (key: keyof IROutputUsage): number | undefined => usage[key] === undefined ? undefined : requireTokenCount(key, usage[key]);
+  const count = (key: keyof IROutputUsage): number | undefined => usage[key] === undefined ? undefined : requireNonNegativeSafeJsonInteger(usage[key], key);
   const input = count('input_tokens_inclusive') ?? 0;
   const output = count('output_tokens_inclusive') ?? 0;
   const cached = count('cached_input_tokens') ?? 0;

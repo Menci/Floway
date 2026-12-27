@@ -1,6 +1,6 @@
 import { openaiResponsesInputError } from './errors.ts';
 import { openaiResponsesTargetPicker } from './shape.ts';
-import type { TextValue } from '@floway-dev/json-shared';
+import { isJsonObject, readSafeJsonInteger, type TextValue } from '@floway-dev/json-shared';
 import type {
   CanonicalOpenAIResponsesInputItem,
   CanonicalOpenAIResponsesPayload,
@@ -20,9 +20,6 @@ const UPSTREAM_NAMESPACE = 'collaboration-optimize';
 // Codex dispatches these message actions locally when the marker is empty.
 // https://github.com/openai/codex/blob/c4f42d161ae44a8d696ee9fb595709661979d187/codex-rs/core/src/tools/router.rs#L31-L55
 const MESSAGE_ACTIONS = new Set(['spawn_agent', 'send_message', 'followup_task']);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const toolInventories = (
   payload: CanonicalOpenAIResponsesPayload<TextValue>,
@@ -75,9 +72,9 @@ const upstreamNamespace = (occupied: ReadonlySet<string>): string => {
 };
 
 const stripMessageEncryption = <T extends OpenAIResponsesTool>(tool: T): T => {
-  if (tool.type !== 'function' || !MESSAGE_ACTIONS.has(tool.name) || !isRecord(tool.parameters)) return tool;
+  if (tool.type !== 'function' || !MESSAGE_ACTIONS.has(tool.name) || !isJsonObject(tool.parameters)) return tool;
   const properties = tool.parameters.properties;
-  if (!isRecord(properties) || !isRecord(properties.message)) return tool;
+  if (!isJsonObject(properties) || !isJsonObject(properties.message)) return tool;
   const { encrypted: _encrypted, ...message } = properties.message;
   return {
     ...tool,
@@ -129,7 +126,7 @@ const rewriteToolChoice = (
   names: ReadonlySet<string>,
   flatNames: ReadonlySet<string>,
 ): OpenAIResponsesToolChoice | null => {
-  if (!isRecord(toolChoice)) return toolChoice;
+  if (!isJsonObject(toolChoice)) return toolChoice;
   const rewrite = (value: Record<string, unknown>): Record<string, unknown> => {
     if (value.type === 'namespace' && value.name === fromNamespace) return { ...value, name: toNamespace };
     if (value.type !== 'function' && value.type !== 'custom') return value;
@@ -144,7 +141,7 @@ const rewriteToolChoice = (
   };
   const rewritten = rewrite(toolChoice);
   return (Array.isArray(rewritten.tools)
-    ? { ...rewritten, tools: rewritten.tools.map(tool => (isRecord(tool) ? rewrite(tool) : tool)) }
+    ? { ...rewritten, tools: rewritten.tools.map(tool => (isJsonObject(tool) ? rewrite(tool) : tool)) }
     : rewritten) as OpenAIResponsesToolChoice;
 };
 
@@ -319,14 +316,16 @@ export const createClientEventRestorer = (targetNamespace: string, declaredNames
 
   return (event: OpenAIResponsesStreamEventEx): OpenAIResponsesStreamEventEx => {
     if (event.type === 'response.output_item.added' || event.type === 'response.output_item.done') {
+      const outputIndex = readSafeJsonInteger(event.output_index);
       const item: OpenAIResponsesOutputItemEx = event.item.type === 'function_call'
-        ? bind<OpenAIResponsesOutputFunctionCallEx>(event.item, event.output_index)
+        ? bind<OpenAIResponsesOutputFunctionCallEx>(event.item, outputIndex)
         : event.item;
       return { ...event, item: clientItem(item, targetNamespace, names) };
     }
     if (event.type === 'response.function_call_arguments.delta' || event.type === 'response.function_call_arguments.done') {
-      const bound: typeof event & CollaborationCarrierFields = bind(event, event.output_index);
-      const identity = bindings.get(`id:${event.item_id}`) ?? bindings.get(`index:${event.output_index}`);
+      const outputIndex = readSafeJsonInteger(event.output_index);
+      const bound: typeof event & CollaborationCarrierFields = bind(event, outputIndex);
+      const identity = bindings.get(`id:${event.item_id}`) ?? (outputIndex === undefined ? undefined : bindings.get(`index:${outputIndex}`));
       if (identity?.namespace !== targetNamespace) return event;
       const restored = {
         ...bound,

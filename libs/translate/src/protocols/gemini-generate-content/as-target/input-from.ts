@@ -24,6 +24,7 @@ import {
   isTextValue,
   isTextValueNonEmpty,
   parseJSONWithRawNumbers,
+  readFiniteJsonNumber,
   type TextValue,
 } from '@floway-dev/json-shared';
 import type {
@@ -444,7 +445,7 @@ const thinkingLevelFromEffort = (effort: string): string => {
 const thinkingConfigFromSettings = (settings: IRInputSettings): GeminiGenerateContentThinkingConfig | undefined => {
   const includeThoughts = settings.reasoning_summary === undefined ? undefined : settings.reasoning_summary !== 'omitted';
   if (settings.reasoning_budget !== undefined) {
-    return settings.reasoning_budget === 0
+    return readFiniteJsonNumber(settings.reasoning_budget) === 0
       ? { thinkingBudget: 0 }
       : { thinkingBudget: settings.reasoning_budget, includeThoughts: includeThoughts ?? true };
   }

@@ -5,6 +5,7 @@ import {
   type GatewayServices,
   type InboundHttpResponseValue,
 } from '../../../common/index.ts';
+import { readSafeJsonInteger, type MaybeRaw } from '@floway-dev/json-shared';
 import { defineStep, required, service } from '@floway-dev/pipeline';
 import {
   openaiErrorBody,
@@ -16,6 +17,14 @@ import {
 } from '@floway-dev/protocols/openai-alpha-search';
 
 const domainListSchema = z.array(z.string());
+
+const nonNegativeSafeJsonIntegerSchema = z.custom<MaybeRaw<number>>(
+  value => {
+    const parsed = readSafeJsonInteger(value);
+    return parsed !== undefined && parsed >= 0;
+  },
+  { message: 'Expected a non-negative safe integer' },
+);
 
 // OpenAI Codex SearchSettings schema. Loose objects keep future fields intact
 // for passthrough while local providers consume the routing fields they support.
@@ -34,7 +43,7 @@ const searchSettingsSchema = z.looseObject({
   }).exactOptional(),
   search_context_size: z.enum(OPENAI_ALPHA_SEARCH_CONTEXT_SIZES).exactOptional(),
   image_settings: z.looseObject({
-    max_results: z.number().int().nonnegative().exactOptional(),
+    max_results: nonNegativeSafeJsonIntegerSchema.exactOptional(),
     caption: z.boolean().exactOptional(),
   }).exactOptional(),
   allowed_callers: z.array(z.enum(['direct', 'shell', 'code_interpreter'])).exactOptional(),

@@ -175,7 +175,7 @@ describe('/alpha/search data plane', () => {
     it('preserves parse failures and local diagnostics without backend work', async () => {
       const { apiKey, repo } = await setupAppTest({ webSearchConfig: TAVILY_CONFIG });
       await withMockedFetch(() => { throw new Error('Unexpected search'); }, async () => {
-        for (const invalid of ['{bad', { settings: { search_context_size: 'gigantic' } }]) {
+        for (const invalid of ['{bad', { settings: { search_context_size: 'gigantic' } }, '{"settings":{"image_settings":{"max_results":-1.0}}}']) {
           const response = await postSearch(apiKey.key, invalid);
           expect(response.status).toBe(400);
           expect(await response.json()).toMatchObject({ error: { type: 'invalid_request_error', message: expect.any(String) } });
@@ -244,6 +244,11 @@ describe('/alpha/search data plane', () => {
       expect(body.output).toMatch(/react.*sub\.example\.com.*find.*boolean/s);
       expect(calls).toEqual([]);
       expect(usage).toEqual([]);
+    });
+
+    it('accepts an integer-valued JSON decimal for settings.image_settings.max_results', async () => {
+      const { calls } = await postLocal('{"settings":{"image_settings":{"max_results":2.0}},"commands":{"search_query":[{"q":"react"}]}}');
+      expect(calls).toMatchObject([{ query: 'react' }]);
     });
   });
 });

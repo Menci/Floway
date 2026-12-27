@@ -26,6 +26,7 @@ import {
   concatTextValues,
   isTextValue,
   isTextValueNonEmpty,
+  readFiniteJsonNumber,
   type TextValue,
 } from '@floway-dev/json-shared';
 import {
@@ -288,6 +289,7 @@ const geminiGenerateContentSettingsToIR = (payload: GeminiGenerateContentPayload
   }
   const thinkingConfig = config?.thinkingConfig ?? undefined;
   const budget = thinkingConfig?.thinkingBudget ?? undefined;
+  const numericBudget = readFiniteJsonNumber(budget);
   // A level is what the caller stated, including an empty one: it is an open
   // string, and a target that accepts it forwards it verbatim. A budget is a
   // different quantity the caller may state instead, so it travels on its own
@@ -299,7 +301,7 @@ const geminiGenerateContentSettingsToIR = (payload: GeminiGenerateContentPayload
     throw new TranslateInputException('Unable to submit request because thinking_budget and thinking_level are not supported together.');
   }
   // A zero thinking budget maps to disabled reasoning.
-  const effort = statedLevel ?? (budget === 0 ? 'none' : undefined);
+  const effort = statedLevel ?? (numericBudget === 0 ? 'none' : undefined);
   const schema = config === undefined ? undefined : geminiResponseSchema(config);
   const outputFormat: IRInputOutputFormat | undefined = schema !== undefined
     ? { type: 'json_schema', schema, name: 'gemini_response' }
@@ -321,8 +323,8 @@ const geminiGenerateContentSettingsToIR = (payload: GeminiGenerateContentPayload
     ...(config?.frequencyPenalty == null ? {} : { frequency_penalty: config.frequencyPenalty }),
     ...(effort === undefined ? {} : { reasoning_effort: effort }),
     // A negative budget asks the model to choose its own and states no number.
-    ...(budget === undefined || budget <= 0 ? {} : { reasoning_budget: budget }),
-    ...(budget === undefined || budget >= 0 ? {} : { reasoning_budget_dynamic: true }),
+    ...(budget === undefined || numericBudget === undefined || numericBudget <= 0 ? {} : { reasoning_budget: budget }),
+    ...(numericBudget === undefined || numericBudget >= 0 ? {} : { reasoning_budget_dynamic: true }),
   };
 };
 

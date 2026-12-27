@@ -3,16 +3,17 @@ import { irPathKey, unionVariantNode } from './operation-paths.ts';
 import type { IRPath } from './records.ts';
 import type { IRSchemaNode } from './schema.ts';
 import { type IROutputValue } from './types.ts';
+import { isJsonObject, isRawNumber } from '@floway-dev/json-shared';
 
 type IRValueVisitor = (path: IRPath, node: IRSchemaNode, value: IROutputValue) => void;
 
-const isPlainObject = (value: unknown): value is Record<string, IROutputValue> => typeof value === 'object' && value !== null && !Array.isArray(value);
+const isPlainObject = (value: unknown): value is Record<string, IROutputValue> => isJsonObject(value);
 
 // Opaque values are replaced as a whole, so only what no output IR value may contain is rejected.
 const assertPlainValue = (path: IRPath, value: unknown): void => {
   if (value === undefined) throw new TypeError(`output IR values cannot contain undefined: ${irPathKey(path)}`);
   if (value === IRAbsent) throw new TypeError(`IRAbsent is not allowed at ${irPathKey(path)}`);
-  if (typeof value !== 'object' || value === null) return;
+  if (typeof value !== 'object' || value === null || isRawNumber(value)) return;
   for (const [key, child] of Object.entries(value)) assertPlainValue([...path, Array.isArray(value) ? Number(key) : key], child);
 };
 

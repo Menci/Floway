@@ -4,6 +4,7 @@ import type { ReferenceableInputAssistantTurnFor } from './reference/assistant-t
 import { tagContentReferences, untagContentReferences } from './reference/content-reference-tag.ts';
 import type { ContentReference } from './reference/types.ts';
 import type { RoundTripTurnDigest } from './turn-digest.ts';
+import { isJsonObject } from '@floway-dev/json-shared';
 
 export const ROUND_TRIP_SIDECAR_VERSION = 4;
 const SUPPORTED_SIDECAR_VERSIONS = [1, 2, 3, ROUND_TRIP_SIDECAR_VERSION] as const;
@@ -27,18 +28,16 @@ export type RoundTripSidecar<Target extends AssistantTurnProtocol> = {
 type RoundTripSidecarByTarget = { [Target in AssistantTurnProtocol]: RoundTripSidecar<Target> };
 export type AnyRoundTripSidecar = RoundTripSidecarByTarget[AssistantTurnProtocol];
 
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
-
 const isAssistantTurnProtocol = (value: unknown): value is AssistantTurnProtocol =>
   value === 'openaiChatCompletions' || value === 'openaiResponses' || value === 'anthropicMessages' || value === 'geminiGenerateContent';
 
 const assertTargetTurnContainer = (target: AssistantTurnProtocol, value: unknown): void => {
   if (target === 'openaiChatCompletions') {
-    if (!isRecord(value) || value.role !== 'assistant') throw new TypeError('Chat Completions assistant turn is invalid');
+    if (!isJsonObject(value) || value.role !== 'assistant') throw new TypeError('Chat Completions assistant turn is invalid');
     return;
   }
   if (target === 'anthropicMessages') {
-    if (!isRecord(value) || value.role !== 'assistant' || !Array.isArray(value.content)) throw new TypeError('Messages assistant turn is invalid');
+    if (!isJsonObject(value) || value.role !== 'assistant' || !Array.isArray(value.content)) throw new TypeError('Messages assistant turn is invalid');
     return;
   }
   if (!Array.isArray(value)) throw new TypeError(`${target} assistant turn is invalid`);
@@ -59,7 +58,7 @@ function assertRoundTripEnvelope(value: Record<string, unknown>): asserts value 
 export const decodeRoundTripSidecar = async (codec: SidecarCodec, source: AssistantTurnProtocol, data: string): Promise<AnyRoundTripSidecar | undefined> => {
   const sidecar = untagContentReferences(await codec.decode(data));
   if (sidecar === undefined) return undefined;
-  if (!isRecord(sidecar) || typeof sidecar.source !== 'string') throw new TypeError('Authenticated assistant-turn sidecar envelope is invalid');
+  if (!isJsonObject(sidecar) || typeof sidecar.source !== 'string') throw new TypeError('Authenticated assistant-turn sidecar envelope is invalid');
   if (sidecar.source !== source) return undefined;
   assertRoundTripEnvelope(sidecar);
   return sidecar;

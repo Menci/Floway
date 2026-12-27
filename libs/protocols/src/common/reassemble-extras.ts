@@ -23,19 +23,20 @@
 // `system_fingerprint`, `service_tier`) — MUST be registered as known keys
 // by the caller, otherwise this helper concatenates the same value N times.
 
-const isPlainObject = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
+import { isJsonObject, readSafeJsonInteger } from '@floway-dev/json-shared';
 
 const isPlainObjectArray = (value: unknown): value is Record<string, unknown>[] => {
   if (!Array.isArray(value)) return false;
   for (const item of value) {
-    if (!isPlainObject(item)) return false;
+    if (!isJsonObject(item)) return false;
   }
   return true;
 };
 
-const isArrayItemIndex = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+const readArrayItemIndex = (value: unknown): number | undefined => {
+  const index = readSafeJsonInteger(value);
+  return index !== undefined && index >= 0 ? index : undefined;
+};
 
 const setOwnProperty = (target: Record<string, unknown>, key: string, value: unknown): void => {
   if (key === '__proto__') Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true });
@@ -47,7 +48,7 @@ const mergeObjectEntry = (target: Record<string, unknown>, incoming: Record<stri
     if (k === 'index') continue;
     const current = Object.hasOwn(target, k) ? target[k] : undefined;
     if (typeof current === 'string' && typeof v === 'string') setOwnProperty(target, k, current + v);
-    else if (isPlainObject(current) && isPlainObject(v)) setOwnProperty(target, k, { ...current, ...v });
+    else if (isJsonObject(current) && isJsonObject(v)) setOwnProperty(target, k, { ...current, ...v });
     else if (v !== undefined && v !== null) setOwnProperty(target, k, v);
   }
 };
@@ -61,13 +62,14 @@ const mergeObjectArrays = (
 
   const insert = (item: Record<string, unknown>): void => {
     const rawIndex = Object.hasOwn(item, 'index') ? item.index : undefined;
-    if (!isArrayItemIndex(rawIndex)) {
+    const index = readArrayItemIndex(rawIndex);
+    if (index === undefined) {
       unindexed.push({ ...item });
       return;
     }
-    const current = indexed.get(rawIndex);
+    const current = indexed.get(index);
     if (current !== undefined) mergeObjectEntry(current, item);
-    else indexed.set(rawIndex, { ...item });
+    else indexed.set(index, { ...item });
   };
 
   for (const item of existing) insert(item);
@@ -94,7 +96,7 @@ const accumulate = (acc: Record<string, unknown>, key: string, value: unknown): 
     return;
   }
 
-  if (isPlainObject(existing) && isPlainObject(value)) {
+  if (isJsonObject(existing) && isJsonObject(value)) {
     setOwnProperty(acc, key, { ...existing, ...value });
     return;
   }

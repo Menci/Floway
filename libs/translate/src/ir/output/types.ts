@@ -1,6 +1,7 @@
 import type { TextRange } from '../../shared/text-range.ts';
 import type { JSONValueOf } from '../common/json.ts';
 import type { IRAbsent } from './absent.ts';
+import type { MaybeRaw } from '@floway-dev/json-shared';
 
 // All
 export type IROutputValue = JSONValueOf<IRAbsent>;
@@ -151,8 +152,8 @@ export type IROutputTokenLogprob = IROutputTokenLogprobAlternative & {
 // ChatCompletions, Responses, GenerateContent
 type IROutputTokenLogprobAlternative = {
   readonly token: string; // ChatCompletions, Responses, GenerateContent
-  readonly logprob: number; // ChatCompletions, Responses, GenerateContent
-  readonly bytes?: readonly number[] | null; // ChatCompletions, Responses
+  readonly logprob: MaybeRaw<number>; // ChatCompletions, Responses, GenerateContent
+  readonly bytes?: readonly MaybeRaw<number>[] | null; // ChatCompletions, Responses
 };
 
 // All

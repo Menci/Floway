@@ -6,6 +6,7 @@ import {
 } from '../../common/index.ts';
 import { isEncryptedReasoningDetail } from '../lib/affinity.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
+import { requireNonNegativeSafeJsonInteger } from '@floway-dev/json-shared';
 import {
   createStream,
   defineStep,
@@ -111,7 +112,8 @@ const wrapOpenAIChatCompletionsAffinityEgress = <S>(
         }> = [];
 
         for (const choice of event.choices) {
-          const { index, delta: sourceDelta, finish_reason: finishReason, ...choiceExtras } = choice;
+          const { index: rawIndex, delta: sourceDelta, finish_reason: finishReason, ...choiceExtras } = choice;
+          const index = requireNonNegativeSafeJsonInteger(rawIndex, 'Chat Completions choice index');
           const previous = choices.get(index);
           const state = previous === undefined || previous.finished ? { finished: false } : previous;
           choices.set(index, state);

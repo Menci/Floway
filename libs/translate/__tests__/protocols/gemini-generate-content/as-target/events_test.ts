@@ -9,6 +9,7 @@ import { readGeminiGenerateContentEvents } from '../../../../src/protocols/gemin
 import { referenceAssistantTurn } from '../../../../src/round-trip/reference/reference-selection.ts';
 import { createRoundTripReaderCapture } from '../../../round-trip/test-helpers.ts';
 import { iterate } from '../../../shared/iterables.ts';
+import { rawJsonNumber } from '@floway-dev/json-shared';
 import { doneFrame, eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentStreamEvent } from '@floway-dev/protocols/gemini-generate-content';
 
@@ -708,4 +709,63 @@ test('reads ordinary candidates from frames with a null error field', async () =
 
   expect(state.choices[0]?.items).toEqual([{ type: 'message', content: [{ type: 'text', text: 'hello' }] }]);
   expect(records.at(-1)).toEqual({ type: 'finish', status: 'completed' });
+});
+
+test('preserves RawJsonNumber logProbability tokens (-0.0, sub-micro decimals) and accepts raw candidate indices', async () => {
+  const negZero = rawJsonNumber('-0.0');
+  const subMicro = rawJsonNumber('-0.0000001');
+  const { state } = await runReader(iterate([
+    eventFrame({
+      modelVersion: 'gemini-2.5-pro',
+      candidates: [{
+        index: rawJsonNumber('0.0'),
+        content: { role: 'model', parts: [{ text: 'ok' }] },
+        logprobsResult: {
+          chosenCandidates: [{ token: 'ok', logProbability: negZero }],
+          topCandidates: [{ candidates: [{ token: 'ok', logProbability: negZero }, { token: 'yes', logProbability: subMicro }] }],
+        },
+        finishReason: 'STOP',
+      }],
+    }),
+  ]));
+
+  const tokens = state.choices[0]?.logprobs?.[0]?.tokens;
+  expect(tokens).toHaveLength(1);
+  expect(tokens?.[0]?.logprob).toBe(negZero);
+  expect(tokens?.[0]?.top_logprobs?.[1]?.logprob).toBe(subMicro);
+});
+
+test('omits grounding output_text_range when startIndex is a non-integer RawJsonNumber instead of defaulting to 0', async () => {
+  const { state } = await runReader(iterate([
+    eventFrame({
+      modelVersion: 'gemini-2.5-pro',
+      candidates: [{
+        index: 0,
+        content: { role: 'model', parts: [{ text: 'hello world' }] },
+        groundingMetadata: {
+          groundingChunks: [{ web: { uri: 'https://example.com', title: 'Example' } }],
+          groundingSupports: [{
+            segment: { startIndex: rawJsonNumber('1e-400'), endIndex: 5 },
+            groundingChunkIndices: [0],
+          }],
+        },
+        finishReason: 'STOP',
+      }],
+    }),
+  ]));
+
+  const message = state.choices[0]?.items[0];
+  expect(message?.type).toBe('message');
+  if (message?.type === 'message') {
+    const part = message.content[0];
+    expect(part?.type).toBe('text');
+    if (part?.type === 'text') {
+      expect(part.annotations).toEqual([{
+        type: 'source_citation',
+        source_kind: 'url',
+        source: 'https://example.com',
+        source_label: 'Example',
+      }]);
+    }
+  }
 });

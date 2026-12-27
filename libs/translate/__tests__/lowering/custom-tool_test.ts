@@ -403,3 +403,23 @@ test('custom-tool lowering rejects undeclared custom tool_choice only when it co
   assert(responsesPassthrough.kind === 'rewritten');
   assertEquals(responsesPassthrough.payload.tool_choice, { type: 'function', name: 'missing' });
 });
+
+test('OpenAI Responses custom-tool stream restorer does not enable synthetic sequence numbers on non-numeric sequence_number', () => {
+  const lowered = lowerOpenAIResponsesCustomTools({
+    input: [],
+    tools: [{ type: 'custom', name: 'patch' }],
+  });
+  assert(lowered.kind === 'rewritten');
+  const restorer = lowered.createStreamRestorer();
+  const first = restorer.push({
+    type: 'response.created',
+    sequence_number: null as unknown as number,
+    response: { id: 'resp_1', object: 'response', model: 'm', output: [], status: 'in_progress', error: null, incomplete_details: null },
+  });
+  const second = restorer.push({
+    type: 'response.completed',
+    response: { id: 'resp_1', object: 'response', model: 'm', output: [], status: 'completed', error: null, incomplete_details: null },
+  });
+  assertEquals(first[0]?.sequence_number, null as unknown as number);
+  assertEquals('sequence_number' in (second[0] ?? {}), false);
+});
