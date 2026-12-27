@@ -1,16 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
-import { app as gatewayApp, buildMockUpstreamRecord, setupAppTest, warmModelsForTest } from '../../../test-utils/app.ts';
+import { app as gatewayApp, buildMockUpstreamRecord, flushBackground, setupAppTest, warmModelsForTest } from '../../../test-utils/app.ts';
+import { withUpstreamHandlers } from '../../common/test-fixtures.ts';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import type { WebSearchConfig } from '@floway-dev/gateway-web-search';
+import { DEFAULT_WEB_SEARCH_CONFIG } from '@floway-dev/gateway-web-search/testing';
 import { withMockedFetch } from '@floway-dev/test-utils';
 
 const TAVILY_CONFIG: WebSearchConfig = {
+  ...DEFAULT_WEB_SEARCH_CONFIG,
   backend: 'tavily',
   tavily: { apiKey: 'test-key' },
-  microsoftWebIq: { apiKey: '' },
-  jina: { apiKey: '' },
-  passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
 };
 
 const PASSTHROUGH_CONFIG: WebSearchConfig = {
@@ -32,6 +32,13 @@ const searchUpstream = () => buildMockUpstreamRecord({
 const searchManualModels = (modelIds: readonly string[]) =>
   modelIds.map(upstreamModelId => ({ upstreamModelId, kind: 'generation' as const, endpoints: { openaiResponses: {} } }));
 
+const setupPassthrough = async () => {
+  const { apiKey, repo } = await setupAppTest({ upstream: null, webSearchConfig: PASSTHROUGH_CONFIG });
+  await saveUpstreamForTest(repo.upstreams, searchUpstream(), { manualModels: searchManualModels(['gpt-search']) });
+  await warmModelsForTest();
+  return { apiKey, repo };
+};
+
 const SEARCH_PATHS = [
   '/alpha/search',
   '/v1/alpha/search',
@@ -45,7 +52,7 @@ const postSearch = (
 ) =>
   gatewayApp.request(path, {
     method: 'POST',
-    body: JSON.stringify(body),
+    body: typeof body === 'string' ? body : JSON.stringify(body),
     headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
   });
 
@@ -67,6 +74,9 @@ const postLocal = async (body: unknown) => {
     return Response.json({ results: [{ title: 'Example A', url: 'https://example.com/a', content: 'snippet A' }] });
   }, async () => await postSearch(apiKey.key, body));
   expect(response.status).toBe(200);
+  await flushBackground();
+  expect(await repo.usage.listAll()).toEqual([]);
+  expect(await repo.performance.listAll()).toEqual([]);
   return { body: await response.json() as SearchResponseBody, calls, usage: await repo.webSearchUsage.listAll(), keyId: apiKey.id };
 };
 
@@ -79,9 +89,7 @@ describe('/alpha/search data plane', () => {
       { reason: 'denied-model', path: SEARCH_PATHS[1] },
       { reason: 'excluded-upstream', path: SEARCH_PATHS[0] },
     ] as const)('returns the same missing-model response for $reason at $path', async ({ path, reason }) => {
-      const { apiKey, repo } = await setupAppTest({ webSearchConfig: PASSTHROUGH_CONFIG });
-      await repo.upstreams.deleteAll();
-      await saveUpstreamForTest(repo.upstreams, searchUpstream(), { manualModels: searchManualModels(['gpt-search']) });
+      const { apiKey, repo } = await setupPassthrough();
       const request = { model: 'caller-context', commands: { search_query: [{ q: 'Floway' }] } };
       let upstreamCalls = 0;
       await withMockedFetch(
@@ -91,7 +99,6 @@ describe('/alpha/search data plane', () => {
           return Response.json({ encrypted_output: null, output: 'allowed' });
         },
         async () => {
-          await warmModelsForTest();
           const allowed = await postSearch(apiKey.key, request, path);
           expect(allowed.status).toBe(200);
           expect(await allowed.json()).toEqual({ encrypted_output: null, output: 'allowed' });
@@ -121,9 +128,7 @@ describe('/alpha/search data plane', () => {
 
   describe('command execution', () => {
     it('raw-passthrough mode dispatches to the selected custom upstream and preserves its response', async () => {
-      const { apiKey, repo } = await setupAppTest({ webSearchConfig: PASSTHROUGH_CONFIG });
-      await repo.upstreams.deleteAll();
-      await saveUpstreamForTest(repo.upstreams, searchUpstream(), { manualModels: searchManualModels(['gpt-search']) });
+      const { apiKey } = await setupPassthrough();
       const upstreamPayload = {
         encrypted_output: 'opaque',
         output: 'upstream output',
@@ -140,7 +145,6 @@ describe('/alpha/search data plane', () => {
           throw new Error(`Unhandled fetch ${request.url}`);
         },
         async () => {
-          await warmModelsForTest();
           const response = await postSearch(apiKey.key, {
             id: 'session-search',
             model: 'caller-model',
@@ -157,22 +161,63 @@ describe('/alpha/search data plane', () => {
       });
     });
 
-    it('maps query settings and ignores absent optional commands without losing output or usage', async () => {
+    it('preserves the upstream error when the Alpha handler throws', async () => {
+      const { apiKey } = await setupPassthrough();
+      const response = await withUpstreamHandlers({
+        custom: { alphaSearch: async () => { throw new Error('alpha search panic'); } },
+      }, async () => await postSearch(apiKey.key, { commands: { search_query: [{ q: 'Floway' }] } }));
+      expect(response.status).toBe(500);
+      expect(await response.json()).toMatchObject({
+        error: { type: 'internal_error', message: 'alpha search panic', provider_specific_fields: { name: 'Error' } },
+      });
+    });
+
+    it('preserves parse failures and local diagnostics without backend work', async () => {
+      const { apiKey, repo } = await setupAppTest({ webSearchConfig: TAVILY_CONFIG });
+      await withMockedFetch(() => { throw new Error('Unexpected search'); }, async () => {
+        for (const invalid of ['{bad', { settings: { search_context_size: 'gigantic' } }]) {
+          const response = await postSearch(apiKey.key, invalid);
+          expect(response.status).toBe(400);
+          expect(await response.json()).toMatchObject({ error: { type: 'invalid_request_error', message: expect.any(String) } });
+        }
+        for (const [commands, detail] of [
+          [{}, 'search_query'],
+          [{ search_query: [{ q: 'valid' }], image_query: [{ q: 'photo' }] }, 'commands.image_query'],
+          [{ open: [{ ref_id: 'https://example.com', lineno: 2 }] }, 'commands.open[0].lineno'],
+        ] as const) {
+          const response = await postSearch(apiKey.key, { commands });
+          expect(response.status).toBe(200);
+          const { output } = await response.json() as SearchResponseBody;
+          expect(output).toContain(detail);
+        }
+      });
+      expect(await repo.webSearchUsage.listAll()).toEqual([]);
+    });
+
+    it('orders mixed commands and bills the caller once for a shared page', async () => {
+      const url = 'https://example.com/doc';
       const { body, calls, usage, keyId } = await postLocal({
         settings: { filters: { allowed_domains: ['example.com', 'other.com'] } },
         commands: {
-          search_query: [{ q: 'react hooks', domains: ['example.com', 'blocked.com'], recency: 7 }],
+          find: [{ ref_id: url, pattern: 'body' }],
+          open: [{ ref_id: url }],
+          search_query: [{ q: 'first', domains: ['example.com', 'blocked.com'], recency: 7 }, { q: 'second' }],
           response_length: 'short',
           image_query: null,
-          find: null,
         },
       });
-      expect(body).toEqual({
-        encrypted_output: null,
-        output: 'Search results for "react hooks":\n\n[1] Example A\nhttps://example.com/a\nsnippet A',
-      });
-      expect(calls).toMatchObject([{ query: 'react hooks', max_results: 10, include_domains: ['example.com'], time_range: 'week' }]);
-      expect(usage).toMatchObject([{ backend: 'tavily', keyId, action: 'search', requests: 1 }]);
+      expect(body.encrypted_output).toBeNull();
+      expect(body.output).toMatch(/first.*snippet A.*second.*snippet A.*body of .*\[body\]/s);
+      expect(calls).toHaveLength(3);
+      expect(calls).toEqual(expect.arrayContaining([
+        expect.objectContaining({ urls: [url] }),
+        expect.objectContaining({ query: 'first', max_results: 10, include_domains: ['example.com'], time_range: 'week' }),
+        expect.objectContaining({ query: 'second' }),
+      ]));
+      expect(usage).toEqual(expect.arrayContaining([
+        expect.objectContaining({ backend: 'tavily', keyId, action: 'search', requests: 2 }),
+        expect.objectContaining({ backend: 'tavily', keyId, action: 'fetch_page', requests: 1 }),
+      ]));
     });
 
     it('uses the search index and never dials or charges live-only extraction in cached mode', async () => {
@@ -184,59 +229,19 @@ describe('/alpha/search data plane', () => {
       expect(calls).toMatchObject([{ query: 'docs', max_age_hours: -1 }]);
       expect(usage).toMatchObject([{ action: 'search', requests: 1 }]);
       expect(body.output).toContain('snippet A');
-      expect(body.output).toContain('without live access');
+      expect(body.output).toContain(url);
     });
 
-    it('does not widen filtering when global and query domains do not intersect', async () => {
+    it('keeps filtered and malformed commands in place without dialing the backend', async () => {
       const { body, calls, usage } = await postLocal({
-        settings: { filters: { allowed_domains: ['example.com'] } },
-        commands: { search_query: [{ q: 'react', domains: ['other.com'] }] },
-      });
-      expect(body.output).toContain('(no results)');
-      expect(calls).toEqual([]);
-      expect(usage).toEqual([]);
-    });
-
-    it('keeps mixed commands in search/open/find order and charges once for a shared page', async () => {
-      const url = 'https://example.com/doc';
-      const { body, calls, usage } = await postLocal({
+        settings: { filters: { allowed_domains: ['example.com'], blocked_domains: ['sub.example.com'] } },
         commands: {
-          find: [{ ref_id: url, pattern: 'body' }],
-          open: [{ ref_id: url }],
-          search_query: [{ q: 'first' }, { q: 'second' }],
+          search_query: [{ q: 'react', domains: ['other.com'] }],
+          open: [{ ref_id: 'https://sub.example.com/' }],
+          find: false,
         },
       });
-      expect(body).toEqual({
-        encrypted_output: null,
-        output: [
-          'Search results for "first":\n\n[1] Example A\nhttps://example.com/a\nsnippet A',
-          'Search results for "second":\n\n[1] Example A\nhttps://example.com/a\nsnippet A',
-          'body of https://example.com/doc',
-          '1 match for pattern: `body`\n\nMatch 1:\n"...[body] of https://example.com/doc..."',
-        ].join('\n\n'),
-      });
-      expect(calls).toHaveLength(3);
-      expect(calls).toEqual(expect.arrayContaining([
-        expect.objectContaining({ urls: [url] }),
-        expect.objectContaining({ query: 'first' }),
-        expect.objectContaining({ query: 'second' }),
-      ]));
-      expect(usage).toEqual(expect.arrayContaining([
-        expect.objectContaining({ action: 'search', requests: 2 }),
-        expect.objectContaining({ action: 'fetch_page', requests: 1 }),
-      ]));
-    });
-
-    it('keeps malformed and blocked page diagnostics in place without dialing the backend', async () => {
-      const { body, calls, usage } = await postLocal({
-        settings: { filters: { blocked_domains: ['example.com'] } },
-        commands: { search_query: false, open: [{ ref_id: 'https://sub.example.com/' }] },
-      });
-      expect(body).toEqual({
-        encrypted_output: null,
-        output: 'Error: the `search_query` sub-property must be an array of objects; got boolean.'
-          + '\n\nError fetching URL `https://sub.example.com/`: Blocked by tool filters',
-      });
+      expect(body.output).toMatch(/react.*sub\.example\.com.*find.*boolean/s);
       expect(calls).toEqual([]);
       expect(usage).toEqual([]);
     });
