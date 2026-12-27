@@ -582,7 +582,10 @@ const runWebSearchStopHandler = async function* (
   yield ok({ type: 'content_block_stop', index: block.serverToolUseIndex });
 
   const resultBlock = await (async () => {
-    if (state.remainingUses !== undefined && shimState.executedSearchCount >= state.remainingUses) {
+    // Replay counts every emitted server_tool_use, including invalid input.
+    // Only calls that reach the backend contribute to search usage.
+    // https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool
+    if (state.remainingUses !== undefined && shimState.interceptedSearches > state.remainingUses) {
       return buildNativeWebSearchErrorResultBlock(block.upstreamToolUseId, 'max_uses_exceeded');
     }
     if (!query || query.length === 0) {

@@ -532,7 +532,7 @@ describe('chat/anthropic-messages pipeline', () => {
     expect(await env.repo.webSearchUsage.listAll()).toMatchObject([{ action: 'search', requests: 1 }]);
   });
 
-  it('preserves empty results, rate limits and the per-turn search budget independently', async () => {
+  it('counts failed searches toward max_uses but only bills backend requests', async () => {
     const { env, model } = await searchEnv();
     const queries: string[] = [];
     const services = {
@@ -544,9 +544,9 @@ describe('chat/anthropic-messages pipeline', () => {
         },
       }),
     };
-    const response = await withSearchCalls(['empty', 'rate limited', 'over budget'], async () => await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, services, {
+    const response = await withSearchCalls(['empty', 'rate limited', ' ', 'over budget'], async () => await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, services, {
       body: jsonBody({
-        model, max_tokens: 64, tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 2 }],
+        model, max_tokens: 64, tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3 }],
         messages: [{ role: 'user', content: 'search' }],
       }),
     }));
@@ -562,7 +562,9 @@ describe('chat/anthropic-messages pipeline', () => {
         { type: 'server_tool_use', id: 'srvtoolu_ws_1' },
         { type: 'web_search_tool_result', tool_use_id: 'srvtoolu_ws_1', content: { error_code: 'too_many_requests' } },
         { type: 'server_tool_use', id: 'srvtoolu_ws_2' },
-        { type: 'web_search_tool_result', tool_use_id: 'srvtoolu_ws_2', content: { error_code: 'max_uses_exceeded' } },
+        { type: 'web_search_tool_result', tool_use_id: 'srvtoolu_ws_2', content: { error_code: 'invalid_tool_input' } },
+        { type: 'server_tool_use', id: 'srvtoolu_ws_3' },
+        { type: 'web_search_tool_result', tool_use_id: 'srvtoolu_ws_3', content: { error_code: 'max_uses_exceeded' } },
       ],
     });
     expect(await env.repo.webSearchUsage.listAll()).toMatchObject([{ requests: 2 }]);
