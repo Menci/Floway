@@ -1,3 +1,4 @@
+export { resolveDomains } from './execution/filters.ts';
 export type { SearchSession } from './execution/session.ts';
 export type { SearchError } from './ir/error.ts';
 export type { SearchFilters, SearchLocation, SearchLimits, SearchRequestIR, SearchOperation } from './ir/request.ts';

@@ -49,10 +49,10 @@ export const resolveDomains = (filters: SearchFilters, queryDomains?: readonly s
   // Excluding an entire host for a path-only exclusion would drop valid results.
   const blockedDomains = blocked?.filter(rule => !rule.path).map(rule => rule.host);
 
-  const allows = (value: string): boolean => {
+  const allows = (value: string | URL): boolean => {
     let url: URL;
     try {
-      url = new URL(value);
+      url = typeof value === 'string' ? new URL(value) : value;
     } catch {
       return false;
     }

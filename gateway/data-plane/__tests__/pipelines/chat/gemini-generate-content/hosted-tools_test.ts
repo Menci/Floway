@@ -717,6 +717,10 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       ...env.services,
       externalResourceFetcher: async url => {
         fetchedImageUrls.push(url.href);
+        if (url.pathname === '/redirect') {
+          return new Response(null, { status: 302, headers: { location: 'https://cdn.blocked.test/image.jpg' } });
+        }
+        if (url.pathname === '/missing.jpg') return new Response(null, { status: 404 });
         return new Response(Uint8Array.from(PNG_1X1_BYTES), {
           status: 200,
           headers: { 'content-type': 'image/png' },
@@ -728,6 +732,12 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
         },
         searchImages: async req => {
           imageSearchCalls.push(req);
+          if (req.query === 'postcards') {
+            return {
+              type: 'ok',
+              images: [{ imageUrl: 'https://cdn.example.com/redirect' }, { imageUrl: 'https://cdn.example.com/missing.jpg' }],
+            };
+          }
           return {
             type: 'ok',
             images: [{
@@ -757,7 +767,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
           turn += 1;
           const idx = turn;
           const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
-            if (idx === 1) {
+            if (idx === 1 || idx === 4) {
               yield ok({
                 id: 'img_1',
                 object: 'chat.completion.chunk' as const,
@@ -771,7 +781,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
                       index: 0,
                       id: 'call_img_1',
                       type: 'function',
-                      function: { name: 'google_image_search', arguments: JSON.stringify({ queries: ['Eiffel Tower night'] }) },
+                      function: { name: 'google_image_search', arguments: JSON.stringify({ queries: [idx === 1 ? 'Eiffel Tower night' : 'postcards'] }) },
                     }],
                   },
                   finish_reason: 'tool_calls',
@@ -869,7 +879,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
         url: 'http://localhost/v1beta/models/deepseek-v4.1-flash:generateContent',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'Search web and images together' }] }],
-          tools: [{ googleSearch: { searchTypes: { webSearch: {}, imageSearch: {} } } }],
+          tools: [{ googleSearch: { searchTypes: { webSearch: {}, imageSearch: {} }, excludeDomains: ['blocked.test'] } }],
         }),
       });
       expect(bothRes.status).toBe(200);
@@ -877,6 +887,12 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
         'google_search',
         'google_image_search',
       ]);
+      // A failed thumbnail may fall back to its URL. A blocked redirect must never appear there.
+      expect(fetchedImageUrls.slice(1)).toEqual(['https://cdn.example.com/redirect', 'https://cdn.example.com/missing.jpg']);
+      const fallback = observedPayloads[4]?.messages.find(m => m.role === 'tool');
+      expect(typeof fallback?.content === 'string' ? JSON.parse(fallback.content) : null).toEqual({
+        retrieved_images: [{ query: 'postcards', rank: 2, image_url: 'https://cdn.example.com/missing.jpg' }],
+      });
     });
   });
 

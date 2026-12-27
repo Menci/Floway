@@ -21,6 +21,7 @@ import {
 import {
   extractUrlHostname,
   normalizeDomainEntry,
+  resolveDomains,
   searchHitDate,
   truncatePreservingCodePoints,
   type SearchFilters,
@@ -373,25 +374,28 @@ interface ImageCandidate {
 const mediaTypeEssence = (header: string | null): string =>
   (header === null ? '' : header.split(';', 1)[0]!.trim().toLowerCase());
 
-const fetchCompressedImageThumbnail = async (
-  imageUrl: string,
+const fetchImageCandidate = async (
+  candidate: ImageCandidate,
   fetchImage: ExternalImageFetcher,
   imageProcessor: ImageProcessor,
   signal: AbortSignal,
-): Promise<string | null> => {
-  const fetched = await fetchImage(imageUrl, signal);
-  if (fetched.type !== 'success') return null;
+): Promise<{ candidate: ImageCandidate; base64: string | null } | undefined> => {
+  const fetched = await fetchImage(candidate.item.imageUrl, signal);
+  // Never put a blocked redirect back into the model context as a URL-only fallback.
+  if (fetched.type === 'invalid-redirect' && fetched.reason === 'blocked-location') return undefined;
+  const fallback = { candidate, base64: null };
+  if (fetched.type !== 'success') return fallback;
   const dims = dimensionsFromBytes(fetched.data);
   if (dims === null && !SUPPORTED_IMAGE_MEDIA_TYPES.has(mediaTypeEssence(fetched.mediaType))) {
-    return null;
+    return fallback;
   }
   try {
     const target = dims === null ? null : fitWithin(dims, { maxLongEdge: IMAGE_THUMBNAIL_MAX_LONG_EDGE });
     const webp = await imageProcessor.compressToWebp(fetched.data, target);
-    return encodeBase64(webp);
+    return { candidate, base64: encodeBase64(webp) };
   } catch (error) {
     if (signal.aborted) throw error;
-    return null;
+    return fallback;
   }
 };
 
@@ -580,35 +584,17 @@ const buildImageHostedTool = (config: GoogleSearchConfig): PreparedHostedTool =>
             }
           }
 
-          const fetchedThumbnails: Array<string | null> = [];
-          if (candidates.length > 0) {
-            fetchImage ??= createExternalImageFetcher(producer.services.externalResourceFetcher, {
-              maxBytes: IMAGE_FETCH_MAX_BYTES,
-              timeoutMs: IMAGE_FETCH_TIMEOUT_MS,
-            });
-            const activeFetcher = fetchImage;
-            fetchedThumbnails.push(...await Promise.all(
-              candidates.map(candidate => fetchCompressedImageThumbnail(
-                candidate.item.imageUrl,
-                activeFetcher,
-                producer.services.imageProcessor,
-                producer.signal,
-              )),
-            ));
-          }
-
-          const selected: Array<{ readonly candidate: ImageCandidate; readonly base64: string | null }> = [];
-          for (const [idx, candidate] of candidates.entries()) {
-            const base64 = fetchedThumbnails[idx]!;
-            if (base64 === null) continue;
-            selected.push({ candidate, base64 });
-            if (selected.length >= MAX_IMAGES_PER_CALL) break;
-          }
-          if (selected.length === 0) {
-            for (const candidate of candidates.slice(0, MAX_IMAGES_PER_CALL)) {
-              selected.push({ candidate, base64: null });
-            }
-          }
+          fetchImage ??= createExternalImageFetcher(producer.services.externalResourceFetcher, {
+            maxBytes: IMAGE_FETCH_MAX_BYTES,
+            timeoutMs: IMAGE_FETCH_TIMEOUT_MS,
+            allowRedirect: resolveDomains(filters).allows,
+          });
+          const activeFetcher = fetchImage;
+          const fetched = await Promise.all(candidates.map(candidate =>
+            fetchImageCandidate(candidate, activeFetcher, producer.services.imageProcessor, producer.signal)));
+          const allowed = fetched.filter(entry => entry !== undefined);
+          const thumbnails = allowed.filter(entry => entry.base64 !== null);
+          const selected = (thumbnails.length > 0 ? thumbnails : allowed).slice(0, MAX_IMAGES_PER_CALL);
 
           const groundingChunks: GeminiGenerateContentGroundingChunk[] = [];
           const responseParts: GeminiGenerateContentFunctionResponsePart[] = [];
