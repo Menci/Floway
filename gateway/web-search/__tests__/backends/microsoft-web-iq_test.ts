@@ -201,7 +201,7 @@ test('Microsoft Web IQ fetchPage issues one /v3/browse call per URL in parallel'
       const body = JSON.parse(await incoming.text());
       callBodies.push(body);
       return jsonResponse({
-        url: body.url,
+        url: `${body.url}/final`,
         title: 'T',
         content: `body of ${body.url}`,
         crawledAt: '2026-05-24T00:00:00Z',
@@ -209,18 +209,15 @@ test('Microsoft Web IQ fetchPage issues one /v3/browse call per URL in parallel'
     },
     async () => {
       const provider = createMicrosoftWebIqWebSearchBackend('ms-test');
-      const result = await provider.fetchPage({ urls: ['https://a.com', 'https://b.com'] });
-
-      assertEquals(callBodies.length, 2);
-      const urlsCalled = callBodies.map(b => b.url).sort();
-      assertEquals(urlsCalled, ['https://a.com', 'https://b.com']);
+      const urls = ['https://a.com', 'https://b.com'];
+      const result = await provider.fetchPage({ urls });
+      assertEquals(callBodies.map(b => b.url).sort(), urls);
       if (result.type !== 'ok') throw new Error('expected ok');
-      assertEquals(result.pages.length, 2);
       assertEquals(result.failures, []);
-      const pagesByUrl = Object.fromEntries(result.pages.map(p => [p.url, p]));
-      assertEquals(pagesByUrl['https://a.com'].content, 'body of https://a.com');
-      assertEquals(pagesByUrl['https://a.com'].title, 'T');
-      assertEquals(pagesByUrl['https://a.com'].truncated, false);
+      const pages = Object.fromEntries(result.pages.map(page => [page.requestedUrl, page]));
+      for (const url of urls) {
+        expect(pages[url]).toMatchObject({ url: `${url}/final`, content: `body of ${url}`, title: 'T', truncated: false });
+      }
     },
   );
 });

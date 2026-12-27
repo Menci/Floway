@@ -138,31 +138,33 @@ test('createJinaWebSearchBackend maps language to hl and supports searchImages v
   );
 });
 
-test('Jina fetchPage fans out one POST per URL and parses the envelope', async () => {
+test('Jina keeps redirect identity and individual HTTP and transport failures in one batch', async () => {
   const captured: Request[] = [];
   await withMockedFetch(
     async incoming => {
-      const clone = incoming.clone();
       captured.push(incoming);
-      const body = JSON.parse(await clone.text());
-      return okEnvelope({ url: body.url as string, title: `Title ${body.url as string}`, content: `body of ${body.url as string}` });
+      const { url } = await incoming.json() as { url: string };
+      if (url === 'https://missing.test') return jsonResponse({ message: 'not found' }, 404);
+      if (url === 'https://timeout.test') throw new DOMException('timeout', 'AbortError');
+      return okEnvelope({ url: `${url}/final`, title: 'Guide', content: url });
     },
     async () => {
-      const provider = createJinaWebSearchBackend('jina-test');
-      const result = await provider.fetchPage({ urls: ['https://a.com', 'https://b.com'] });
-
-      assertEquals(captured.length, 2);
+      const urls = ['https://a.com', 'https://b.com', 'https://missing.test', 'https://timeout.test'];
+      const result = await createJinaWebSearchBackend('jina-test').fetchPage({ urls });
+      assertEquals(captured.length, urls.length);
       assertEquals(captured[0].url, 'https://r.jina.ai/');
       assertEquals(captured[0].method, 'POST');
       assertEquals(captured[0].headers.get('authorization'), 'Bearer jina-test');
       assertEquals(captured[0].headers.get('accept'), 'application/json');
       assertEquals(result, {
         type: 'ok',
-        pages: [
-          { requestedUrl: 'https://a.com', url: 'https://a.com', title: 'Title https://a.com', content: 'body of https://a.com', truncated: false, fullContentBytes: 21 },
-          { requestedUrl: 'https://b.com', url: 'https://b.com', title: 'Title https://b.com', content: 'body of https://b.com', truncated: false, fullContentBytes: 21 },
+        pages: urls.slice(0, 2).map(requestedUrl => ({
+          requestedUrl, url: `${requestedUrl}/final`, title: 'Guide', content: requestedUrl, truncated: false, fullContentBytes: requestedUrl.length,
+        })),
+        failures: [
+          { url: urls[2], errorCode: 'unavailable', upstreamStatus: 404, message: 'not found' },
+          { url: urls[3], errorCode: 'unavailable', message: 'timeout' },
         ],
-        failures: [],
       });
     },
   );
