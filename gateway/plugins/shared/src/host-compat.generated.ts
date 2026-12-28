@@ -777,7 +777,7 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       whenLayoutRests: '0ad55283aa',
     },
     '@floway-dev/web-ui': {
-      '*': 'ee14c26b94',
+      '*': '8ede90c4aa',
       AppLoadingScreen: '972b2ce565',
       BackNavigationButton: '51401ecb41',
       CHECKBOX_LIST_CLASS: '68bb765d81',
@@ -832,6 +832,7 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       SCROLLPORT_FILL_CLASS: '78d21ec1a5',
       SECTION_STACK_CLASS: '1e57d5577d',
       SETTINGS_CARD_TRIGGER_PROPS: '4d5dd323a4',
+      SETTINGS_COLUMN_MAX_WIDTH_CLASS: '9fa2842f1c',
       SETTINGS_PAGE_CLASS: '9797a8db0c',
       SETTINGS_SECTION_HEADER_CLASS: '8196e835b8',
       SearchableMenuFlyout: '27bc16a345',
