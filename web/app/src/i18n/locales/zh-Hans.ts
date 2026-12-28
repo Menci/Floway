@@ -59,6 +59,17 @@ const zhHansCN = {
         submit: '登录',
         genericError: '无法登录。请检查网关连接后重试。',
       },
+      singleSignOn: {
+        action: '使用 {{provider}} 登录',
+        failure: {
+          cancelled: '单点登录已取消，或被身份提供商拒绝。',
+          expired: '本次登录已失效，请重新登录。',
+          providerUnavailable: '无法连接身份提供商，请稍后重试。',
+          rejected: '无法验证身份提供商返回的结果。请重试，或联系管理员。',
+          accountRemoved: '该 Floway 账号已被移除，请联系管理员。',
+          misconfigured: '单点登录配置有误，请联系管理员。',
+        },
+      },
       logout: {
         label: '退出登录',
         title: '确认退出 Floway？',
@@ -1503,6 +1514,10 @@ const zhHansCN = {
         role: {
           admin: '管理员',
         },
+        singleSignOn: {
+          label: 'SSO',
+          description: '通过单点登录，提供商用户名为 {{username}}',
+        },
         dialog: {
           createTitle: '新建用户',
           editTitle: '编辑 {{username}}',
@@ -1528,6 +1543,7 @@ const zhHansCN = {
         delete: {
           title: '删除用户',
           message: '删除 {{username}}？该用户的会话会被撤销，API 密钥将停止工作。',
+          singleSignOnMessage: '删除 {{username}}？该用户的会话会被撤销，API 密钥将停止工作，此后也无法再通过单点登录进入。',
         },
         createdWithoutAccess: '未选择用户组：该用户创建后无法使用任何上游，需将其加入用户组或在“权限”中单独授权。',
       },

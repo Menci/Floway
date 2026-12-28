@@ -118,3 +118,25 @@ test('keeps an open user editor paired with the group metadata it was opened wit
   expect(screen.getByRole('dialog').textContent).toContain('Platform');
   expect(screen.getByRole('dialog').textContent).toContain('Research');
 });
+
+test('names the provider account of a single sign-on user and withholds the password reset', async () => {
+  const external: ControlPlaneUser = { ...user, id: 2, username: 'grace-2', isAdmin: false, externalIdentity: { providerUsername: 'grace' } };
+  loaderData.directory.users.push(external);
+  try {
+    renderPage();
+
+    const name = await screen.findByRole('button', { name: 'grace-2' });
+    const label = i18n.t('directory.users.singleSignOn.description', { username: 'grace' });
+    expect(name.getAttribute('aria-description')).toBe(label);
+    const marks = screen.getAllByText(i18n.t('directory.users.singleSignOn.label'));
+    expect(marks.map(mark => mark.closest('.fui-Tag')?.getAttribute('aria-label'))).toEqual([label]);
+    expect(screen.queryByRole('button', { name: 'Reset the password of user grace-2' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Reset the password of user frank' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete user grace-2' }));
+    expect((await screen.findByRole('dialog')).textContent)
+      .toContain(i18n.t('directory.users.delete.singleSignOnMessage', { username: 'grace-2' }));
+  } finally {
+    loaderData.directory.users.pop();
+  }
+});

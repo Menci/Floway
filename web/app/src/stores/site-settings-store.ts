@@ -1,11 +1,13 @@
 import { create } from 'zustand';
 
-import { getSiteSettings } from '../api/site-settings';
+import { getSiteSettings, type SiteSettings } from '../api/site-settings';
 
 interface SiteSettingsStore {
   // null = not read yet, or the deployment stored no override. Both render the
   // built-in wordmark, so the store never invents a name of its own.
   siteName: string | null;
+  // null = not read yet, or the deployment offers no single sign-on.
+  singleSignOn: SiteSettings['single_sign_on'];
   loaded: boolean;
   setSiteName: (siteName: string | null) => void;
   load: () => Promise<void>;
@@ -15,9 +17,12 @@ let pending: Promise<void> | null = null;
 
 export const useSiteSettingsStore = create<SiteSettingsStore>((set, get) => ({
   siteName: null,
+  singleSignOn: null,
   loaded: false,
 
-  setSiteName: siteName => set({ siteName, loaded: true }),
+  // Only a read marks the settings loaded: a saved name says nothing about the
+  // rest of them.
+  setSiteName: siteName => set({ siteName }),
 
   // The name decorates every page, so a failed read leaves the built-in
   // wordmark in place rather than taking the app down with it — that is what a
@@ -28,7 +33,7 @@ export const useSiteSettingsStore = create<SiteSettingsStore>((set, get) => ({
     if (get().loaded) return;
     pending ??= getSiteSettings()
       .then(result => {
-        if (!result.error) set({ siteName: result.data.site_name, loaded: true });
+        if (!result.error) set({ siteName: result.data.site_name, singleSignOn: result.data.single_sign_on, loaded: true });
       })
       .finally(() => { pending = null; });
     await pending;

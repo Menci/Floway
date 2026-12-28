@@ -279,7 +279,7 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
           busy={deleting}
           error={deleteError}
           key={deleteDialog.invocation.key}
-          message={t('directory.users.delete.message', {
+          message={t(deleteDialog.invocation.value.externalIdentity === null ? 'directory.users.delete.message' : 'directory.users.delete.singleSignOnMessage', {
             username: deleteDialog.invocation.value.username,
           })}
           onConfirm={() => void deleteUser(deleteDialog.invocation!.value)}

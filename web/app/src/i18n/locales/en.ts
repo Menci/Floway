@@ -60,6 +60,17 @@ const en = {
         submit: 'Sign in',
         genericError: 'Unable to sign in. Check the gateway and try again.',
       },
+      singleSignOn: {
+        action: 'Sign in with {{provider}}',
+        failure: {
+          cancelled: 'Single sign-on was cancelled or declined by the identity provider.',
+          expired: 'This sign-in attempt is no longer valid. Try again.',
+          providerUnavailable: 'The identity provider could not be reached. Try again later.',
+          rejected: 'The identity provider’s response could not be verified. Try again, or contact your administrator.',
+          accountRemoved: 'This Floway account has been removed. Contact your administrator.',
+          misconfigured: 'Single sign-on is not set up correctly. Contact your administrator.',
+        },
+      },
       logout: {
         label: 'Sign out',
         title: 'Sign out of Floway?',
@@ -1514,6 +1525,10 @@ const en = {
         role: {
           admin: 'Administrator',
         },
+        singleSignOn: {
+          label: 'SSO',
+          description: 'Signs in through single sign-on as {{username}}',
+        },
         dialog: {
           createTitle: 'New user',
           editTitle: 'Edit {{username}}',
@@ -1539,6 +1554,7 @@ const en = {
         delete: {
           title: 'Delete user',
           message: 'Delete {{username}}? Their sessions will be revoked and their API keys will stop working.',
+          singleSignOnMessage: 'Delete {{username}}? Their sessions will be revoked, their API keys will stop working, and they will no longer be able to sign in through single sign-on.',
         },
         createdWithoutAccess: 'No group is selected: this user will not be able to use any upstream until they join a group or are granted access in Permissions.',
       },

@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from 'react';
-import { useFetcher } from 'react-router';
+import { useFetcher, useSearchParams } from 'react-router';
 
+import { SINGLE_SIGN_ON_ERROR_PARAM, singleSignOnFailureMessage } from '../auth/single-sign-on';
 import { Trans, useTranslation } from '../i18n/translation';
+import { useSiteSettingsStore } from '../stores/site-settings-store';
 import { FlowayLogo } from './logo';
 import { Input, CONTROL_ROW_CLASS, OutcomeMessageBar, Panel } from '@floway-dev/web-ui';
 import { Button, Field } from '@floway-dev/web-winui';
@@ -43,6 +45,14 @@ export interface LoginActionData {
 export function LoginForm() {
   const { t } = useTranslation();
   const fetcher = useFetcher<LoginActionData>();
+  const singleSignOn = useSiteSettingsStore(state => state.singleSignOn);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const singleSignOnError = searchParams.get(SINGLE_SIGN_ON_ERROR_PARAM);
+  const clearSingleSignOnError = () => setSearchParams(current => {
+    const params = new URLSearchParams(current);
+    params.delete(SINGLE_SIGN_ON_ERROR_PARAM);
+    return params;
+  }, { replace: true });
   const isSubmitting = fetcher.state !== 'idle';
   // The fetcher keeps its last response for as long as it lives, so a bar read
   // straight off it has no state a dismiss could clear. Each response is taken
@@ -77,6 +87,7 @@ export function LoginForm() {
     // The submit button stays focusable while in flight (disabledFocusable),
     // so the form's own submission path stays open.
     if (isSubmitting) return;
+    if (singleSignOnError !== null) clearSingleSignOnError();
     void fetcher.submit(
       {
         username: values.username.trim(),
@@ -131,15 +142,29 @@ export function LoginForm() {
           />
         </Field>
 
-        {/* Full width so the submit sits flush under the fields above it. */}
-        <Button
-          appearance="primary"
-          className={`mt-3.5 w-full ${CONTROL_ROW_CLASS}`}
-          disabledFocusable={isSubmitting}
-          type="submit"
-        >
-          {t('auth.login.submit')}
-        </Button>
+        {/* Full width so the buttons sit flush under the fields above them. */}
+        <div className="mt-3.5 grid gap-2">
+          <Button
+            appearance="primary"
+            className={`w-full ${CONTROL_ROW_CLASS}`}
+            disabledFocusable={isSubmitting}
+            type="submit"
+          >
+            {t('auth.login.submit')}
+          </Button>
+          {/* A document navigation: the gateway answers it with a redirect to
+              the identity provider. */}
+          {singleSignOn && (
+            <Button
+              as="a"
+              className={`w-full ${CONTROL_ROW_CLASS}`}
+              disabledFocusable={isSubmitting}
+              href={singleSignOn.start_url}
+            >
+              {t('auth.singleSignOn.action', { provider: singleSignOn.provider_name })}
+            </Button>
+          )}
+        </div>
 
         <p className="m-0 text-center text-fui-base200 leading-[var(--lineHeightBase300)] text-fui-fg2">
           <Trans
@@ -156,6 +181,11 @@ export function LoginForm() {
       {serverError && (
         <OutcomeMessageBar className="mt-[18px]" onDismiss={() => setServerError(null)}>
           {t(serverError)}
+        </OutcomeMessageBar>
+      )}
+      {singleSignOnError !== null && (
+        <OutcomeMessageBar className="mt-[18px]" onDismiss={clearSingleSignOnError}>
+          {t(singleSignOnFailureMessage(singleSignOnError))}
         </OutcomeMessageBar>
       )}
     </Panel>

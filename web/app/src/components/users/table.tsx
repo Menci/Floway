@@ -64,9 +64,14 @@ export function UsersTable({
         <TableBody>
           {users.map(user => {
             const protectedUser = user.id === 1 || user.id === actorId;
+            const providerUsername = user.externalIdentity?.providerUsername;
+            const traits = [
+              ...(user.isAdmin ? [t('directory.users.role.admin')] : []),
+              ...(providerUsername === undefined ? [] : [t('directory.users.singleSignOn.description', { username: providerUsername })]),
+            ];
             return (
               <TableRow key={user.id}>
-                <TableCell><button aria-description={user.isAdmin ? t('directory.users.role.admin') : undefined} aria-label={user.username} className="winui-focus-rect floway-identity-action" disabled={disabled} onClick={() => onEdit(user)} type="button"><UserIdentity isAdmin={user.isAdmin} username={user.username} /></button></TableCell>
+                <TableCell><button aria-description={traits.length === 0 ? undefined : traits.join(', ')} aria-label={user.username} className="winui-focus-rect floway-identity-action" disabled={disabled} onClick={() => onEdit(user)} type="button"><UserIdentity isAdmin={user.isAdmin} providerUsername={providerUsername} username={user.username} /></button></TableCell>
                 <TableCell className="whitespace-nowrap">
                   <Tooltip content={dateTime(user.createdAt, locale)} relationship="description">
                     <time className="winui-focus-rect floway-control-label whitespace-nowrap" dateTime={user.createdAt} tabIndex={0}>{shortDate(user.createdAt, locale)}</time>
@@ -81,12 +86,12 @@ export function UsersTable({
                       label={t('directory.users.actions.editNamed', { name: user.username })}
                       onClick={() => onEdit(user)}
                     />
-                    <TooltipIconButton
+                    {user.externalIdentity === null && <TooltipIconButton
                       disabled={disabled}
                       icon={<KeyRegular />}
                       label={t('directory.users.actions.resetPasswordNamed', { name: user.username })}
                       onClick={() => onResetPassword(user)}
-                    />
+                    />}
                     <TooltipIconButton
                       danger
                       disabled={disabled || protectedUser}

@@ -16,6 +16,7 @@ import { useTranslation } from '../i18n/translation';
 import { useAuthStore } from '../stores/auth-store';
 import { useUserPreferences } from '../stores/use-preferences';
 import type { Route } from './+types/dashboard-settings';
+import { useDashboardOutletContext } from './dashboard-context';
 import { requireDashboardSession } from './guards';
 import { resolveClientSettings, type UserPreferences } from '@floway-dev/gateway-contracts';
 import { QUOTA_DISPLAYS, type QuotaDisplay } from '@floway-dev/upstream-shared';
@@ -93,6 +94,8 @@ export async function clientAction({
 export default function DashboardSettings({ loaderData }: Route.ComponentProps) {
   const { t } = useTranslation();
   const [passwordOpen, setPasswordOpen] = useState(false);
+  // An account bound to an identity provider has no password of its own.
+  const hasPassword = !useDashboardOutletContext().user.hasExternalIdentity;
 
   return (
     <section className={`dashboard-page ${SETTINGS_COLUMN_MAX_WIDTH_CLASS}`}>
@@ -102,13 +105,15 @@ export default function DashboardSettings({ loaderData }: Route.ComponentProps) 
         <div className={SETTINGS_SECTION_HEADER_CLASS}><SectionHeader level={4} title={t('settings.account.appearance')} /></div>
         <PreferencesSection />
 
-        <div className={SETTINGS_SECTION_HEADER_CLASS}><SectionHeader level={4} title={t('settings.account.security')} /></div>
-        <SettingsCard
-          description={t('settings.account.password.description')}
-          header={t('settings.account.password.title')}
-          icon={<LockClosed24Regular />}
-          onClick={() => setPasswordOpen(true)}
-        />
+        {hasPassword && <>
+          <div className={SETTINGS_SECTION_HEADER_CLASS}><SectionHeader level={4} title={t('settings.account.security')} /></div>
+          <SettingsCard
+            description={t('settings.account.password.description')}
+            header={t('settings.account.password.title')}
+            icon={<LockClosed24Regular />}
+            onClick={() => setPasswordOpen(true)}
+          />
+        </>}
 
         <ClientSettingsSectionHeader scope="user" />
         {loaderData.clientSettingsError
@@ -130,7 +135,7 @@ export default function DashboardSettings({ loaderData }: Route.ComponentProps) 
         <DeveloperSection />
       </div>
 
-      <PasswordDialog onOpenChange={setPasswordOpen} open={passwordOpen} />
+      {hasPassword && <PasswordDialog onOpenChange={setPasswordOpen} open={passwordOpen} />}
     </section>
   );
 }

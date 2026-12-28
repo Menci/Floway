@@ -1,5 +1,5 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
-import { createMemoryRouter, RouterProvider } from 'react-router';
+import { createMemoryRouter, Outlet, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { i18n, setLanguage } from '../../src/i18n';
@@ -25,14 +25,16 @@ const user = {
 
 const renderPage = (
   clientSettings: { global: ClientSettingsOverrides; user: ClientSettingsOverrides } = { global: {}, user: {} },
+  account = user,
 ) => {
   const loaderData = { clientSettings, clientSettingsError: null };
   return renderInApp(<RouterProvider router={createMemoryRouter([
     {
-      path: '/dashboard/settings',
-      element: <OutcomeToastProvider>
-        <DashboardSettings loaderData={loaderData} matches={[] as never} params={{}} />
-      </OutcomeToastProvider>,
+      element: <OutcomeToastProvider><Outlet context={{ user: account }} /></OutcomeToastProvider>,
+      children: [{
+        path: '/dashboard/settings',
+        element: <DashboardSettings loaderData={loaderData} matches={[] as never} params={{}} />,
+      }],
     },
   ], { initialEntries: ['/dashboard/settings'] })} />);
 };
@@ -82,6 +84,13 @@ describe('preference form', () => {
       i18n.t('settings.client.titles.user'),
       i18n.t('settings.account.developer'),
     ]);
+  });
+
+  it('offers no password change to an account that signs in through its provider', () => {
+    renderPage(undefined, { ...user, hasExternalIdentity: true });
+
+    expect(screen.queryByText(i18n.t('settings.account.password.title'))).toBeNull();
+    expect(screen.getAllByRole('heading', { level: 4 }).map(node => node.textContent)).not.toContain(i18n.t('settings.account.security'));
   });
 
   it('saves user client settings overrides via PUT /api/users/me/client-settings', async () => {
