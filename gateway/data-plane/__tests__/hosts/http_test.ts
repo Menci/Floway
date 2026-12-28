@@ -19,9 +19,10 @@ import {
 } from '../../src/pipelines/common/index.ts';
 import { renderOpenAIHostError } from '../../src/pipelines/common/lib/openai-errors.ts';
 import { createTestPipelineEnv, makeTestApiKey, makeTestUser } from '../pipelines/common/test-fixtures.ts';
-import { resolveClientSettings, type DumpWriteBody } from '@floway-dev/gateway-contracts';
-import { DumpAccumulator } from '@floway-dev/gateway-dump';
-import { initBackgroundSchedulerResolver, type AuthVars } from '@floway-dev/gateway-runtime';
+import { resolveClientSettings, type DumpBlobBody } from '@floway-dev/gateway-contracts';
+import { DumpAccumulator, type DumpSpillSession, type DumpStore } from '@floway-dev/gateway-dump';
+import { createMemoryDumpSpillSession } from '@floway-dev/gateway-dump/testing';
+import { initBackgroundSchedulerResolver, initGatewayRuntimeBindingsResolver, type AuthVars } from '@floway-dev/gateway-runtime';
 import { trackBackground } from '@floway-dev/gateway-runtime/testing';
 import { HttpTransportError } from '@floway-dev/http';
 import { parseJSONWithRawNumbers } from '@floway-dev/json-shared';
@@ -46,10 +47,13 @@ import {
 
 const textEncoder = new TextEncoder();
 
-const readDumpWriteBodyText = async (body: DumpWriteBody | undefined): Promise<string> => {
-  if (body === undefined) throw new Error('expected captured dump body');
-  return await new Response(body.open()).text();
+const readDumpCapturedBodyText = (body: DumpBlobBody | undefined): string => {
+  if (body?.kind !== 'bytes') throw new Error(`expected in-memory captured dump body, got ${body?.kind}`);
+  return new TextDecoder().decode(body.bytes);
 };
+
+const readDumpCapturedBodyLength = (body: DumpBlobBody | undefined): number =>
+  body === undefined ? 0 : body.kind === 'bytes' ? body.bytes.byteLength : body.byteLength;
 
 const mountAuthedTestRoute = (
   handler: (c: Parameters<typeof servePipelineHttp>[0]) => Promise<Response>,
@@ -194,8 +198,8 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     const capturedResponse = stored.capture?.response;
     expect(capturedResponse?.complete).toBe(true);
     expect(capturedResponse?.error).toBeNull();
-    expect(capturedResponse?.body.byteLength).toBe(expectedWire.length);
-    expect(await readDumpWriteBodyText(capturedResponse?.body)).toBe(expectedWire);
+    expect(readDumpCapturedBodyLength(capturedResponse?.body)).toBe(expectedWire.length);
+    expect(readDumpCapturedBodyText(capturedResponse?.body)).toBe(expectedWire);
   });
 
   it('strips bodies on 204/304 responses and renders pre-header panics via the provided renderHostError', async () => {
@@ -471,8 +475,8 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     const abortCaptured = abortEnv.dumpStubs.stored[0]?.record.capture?.response;
     expect(abortCaptured?.complete).toBe(false);
     expect(abortCaptured?.error).toBe('Stream aborted');
-    expect(abortCaptured?.body.byteLength).toBe('part-1'.length);
-    expect(await readDumpWriteBodyText(abortCaptured?.body)).toBe('part-1');
+    expect(readDumpCapturedBodyLength(abortCaptured?.body)).toBe('part-1'.length);
+    expect(readDumpCapturedBodyText(abortCaptured?.body)).toBe('part-1');
 
     const env = createTestPipelineEnv();
     const bg: Promise<unknown>[] = [];
@@ -637,5 +641,112 @@ describe('parseHttpRequestBody', () => {
         { name: 'plain-file', contentType: 'text/plain', value: { name: 'a.txt', mediaType: 'text/plain', bytes: textEncoder.encode('hi') } },
       ],
     });
+  });
+
+  it('streams inbound HTTP bodies into DumpSpillSession in a single pass and discards staged files on client abort', async () => {
+    const env = createTestPipelineEnv();
+    const bg: Promise<unknown>[] = [];
+    initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
+
+    let discarded = 0;
+    const observedChunks: number[] = [];
+    const customStore: DumpStore = {
+      ...env.dumpStubs.store,
+      createSession(): DumpSpillSession {
+        const inner = createMemoryDumpSpillSession();
+        return {
+          ...inner,
+          createRequestWriter(contentType) {
+            const writer = inner.createRequestWriter(contentType);
+            return {
+              ...writer,
+              async write(chunk) {
+                observedChunks.push(chunk.byteLength);
+                await writer.write(chunk);
+              },
+            };
+          },
+          async discard() {
+            discarded += 1;
+            await inner.discard();
+          },
+        };
+      },
+    };
+    const apiKey = makeTestApiKey({ dumpRetentionSeconds: 3600 });
+    let observedParsed: HttpRequestBody | null = null;
+    let holdAbort!: () => void;
+    const abortGate = new Promise<void>(resolve => { holdAbort = resolve; });
+
+    const entry = compile(compose({
+      name: 'test:stream-ingress',
+      spaces: [gatewaySpace],
+      request: INBOUND_HTTP_REQUEST,
+      response: INBOUND_HTTP_RESPONSE,
+      stages: [defineTerminal({
+        name: 'test:stream-ingress',
+        services: service<GatewayServices>(),
+        request: { 'inbound.http.body': required<HttpRequestBody>() },
+        response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
+        execute: async (req, scope): Promise<InboundHttpResponse> => {
+          observedParsed = req['inbound.http.body'];
+          if (req['inbound.http.body'].kind === 'json' && (req['inbound.http.body'].value as { hold?: boolean }).hold) {
+            await abortGate;
+            if (scope.signal.aborted) throw new Error('aborted');
+          }
+          return {
+            'inbound.http.response': inboundHttpResponseValue(
+              { status: 200, headers: [['content-type', 'application/json']] },
+              { kind: 'json', value: { ok: true } },
+            ),
+          };
+        },
+      })],
+    }));
+
+    initGatewayRuntimeBindingsResolver(() => ({ ...env.bindings, dumpStore: customStore }));
+    const app = mountAuthedTestRoute(
+      c => servePipelineHttp(c, { entry, renderHostError: renderOpenAIHostError }),
+      apiKey,
+    );
+
+    const payloadBytes = textEncoder.encode('{"hello":"🌍-stream","count":42}');
+    const res = await app.request('http://localhost/v1/test', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: new ReadableStream<Uint8Array>({
+        start(controller) {
+          // Split right inside the 4-byte UTF-8 emoji sequence.
+          controller.enqueue(payloadBytes.subarray(0, 12));
+          controller.enqueue(payloadBytes.subarray(12));
+          controller.close();
+        },
+      }),
+      // @ts-expect-error undici streaming request
+      duplex: 'half',
+    });
+    expect(res.status).toBe(200);
+    await Promise.allSettled(bg.splice(0));
+    expect(observedChunks).toEqual([12, payloadBytes.byteLength - 12]);
+    expect(observedParsed).toEqual({ kind: 'json', value: { hello: '🌍-stream', count: 42 } });
+    // Session discard runs in writeCaptured() finally to clean up any unreferenced staged files.
+    expect(discarded).toBe(1);
+
+    // Client abort before headers discards staged files and skips dump persistence.
+    const abortController = new AbortController();
+    const abortPromise = app.request(new Request('http://localhost/v1/test', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ hold: true }),
+      signal: abortController.signal,
+    }));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    abortController.abort(new Error('client gone'));
+    holdAbort();
+    const abortRes = await abortPromise;
+    expect(abortRes.status).toBe(499);
+    await Promise.allSettled(bg.splice(0));
+    expect(discarded).toBe(2);
+    expect(env.dumpStubs.stored).toHaveLength(1);
   });
 });

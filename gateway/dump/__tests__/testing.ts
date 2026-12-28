@@ -1,12 +1,14 @@
+import { createMemoryDumpSpillSession } from '../src/body-writer.ts';
 import type { DumpBroker } from '../src/broker.ts';
 import type { DumpStore } from '../src/store-contract.ts';
 import type { DumpMetadata, DumpRecordId } from '@floway-dev/gateway-contracts';
 
+export { createMemoryDumpSpillSession } from '../src/body-writer.ts';
 export * from './test-fixtures.ts';
 
 export const createNoopDumpStore = (): DumpStore => ({
-  async prepareRequestBody(body) {
-    return { encoding: 'identity', bytes: body, decodedByteLength: body.byteLength };
+  createSession() {
+    return createMemoryDumpSpillSession();
   },
   async put(): Promise<void> { /* noop */ },
   async list(): Promise<DumpMetadata[]> { return []; },

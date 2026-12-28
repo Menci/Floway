@@ -10,22 +10,59 @@ export const createGzipTransform = (): ReadableWritablePair<Uint8Array, Uint8Arr
 export const createGunzipTransform = (): ReadableWritablePair<Uint8Array, Uint8Array> =>
   new DecompressionStream('gzip') as unknown as ReadableWritablePair<Uint8Array, Uint8Array>;
 
-// Assemble the source stream directly via `ReadableStream` to avoid
-// `new Blob([bytes]).stream()`: in Node, `Blob` is a `BaseObject` rooted in
-// the realm's `BaseObjectList`, and `Blob.prototype.stream()` retains its
-// native backing buffer invisible to `heapUsed` (growing RSS).
+// Stream bounded slices directly via `ReadableStream` rather than
+// `new Blob([bytes]).stream()` (which retains native backing buffers in Node's
+// BaseObjectList) or enqueueing the full buffer in one chunk (which forces
+// `CompressionStream` / `DecompressionStream` to allocate multi-megabyte
+// staging buffers).
 // https://github.com/nodejs/node/issues/63574
 // https://github.com/nodejs/node/issues/64105
-const bytesStream = (bytes: Uint8Array): ReadableStream<Uint8Array> =>
-  new ReadableStream<Uint8Array>({
-    start(controller) {
-      controller.enqueue(bytes);
-      controller.close();
-    },
-  });
+const STREAM_CHUNK_SIZE = 64 * 1024;
 
-const collect = async (stream: ReadableStream<Uint8Array>): Promise<Uint8Array> =>
-  new Uint8Array(await new Response(stream).arrayBuffer());
+const bytesStream = (bytes: Uint8Array): ReadableStream<Uint8Array> => {
+  let offset = 0;
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (offset >= bytes.byteLength) {
+        controller.close();
+        return;
+      }
+      const end = Math.min(offset + STREAM_CHUNK_SIZE, bytes.byteLength);
+      controller.enqueue(bytes.subarray(offset, end));
+      offset = end;
+    },
+  }, { highWaterMark: 0 });
+};
+
+const collect = async (stream: ReadableStream<Uint8Array>): Promise<Uint8Array> => {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (value.byteLength > 0) {
+        chunks.push(value);
+        totalBytes += value.byteLength;
+      }
+    }
+  } catch (error) {
+    await reader.cancel(error).catch(() => {});
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+  if (totalBytes === 0) return new Uint8Array(0);
+  if (chunks.length === 1) return chunks[0]!;
+  const out = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+};
 
 export const gzipBytes = async (bytes: Uint8Array): Promise<Uint8Array> =>
   await collect(bytesStream(bytes).pipeThrough(createGzipTransform()));

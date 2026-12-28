@@ -1,10 +1,12 @@
 import { expect, test } from 'vitest';
 
+import { createDumpSpillSession } from '../src/body-writer.ts';
 import { createHttpCapture } from '../src/http-capture.ts';
 import { readStreamBytes } from '../src/stream.ts';
-import type { DumpWriteBody, DumpWriteExchange } from '@floway-dev/gateway-contracts';
+import type { DumpBlobBody, DumpWriteExchange } from '@floway-dev/gateway-contracts';
 import { encodeJsonBody } from '@floway-dev/json-shared';
 import { compose, optional, required, secret } from '@floway-dev/pipeline';
+import { createGunzipTransform, createGzipTransform } from '@floway-dev/platform';
 import { runPipeline } from '@floway-dev/test-utils';
 import {
   sendHttpStage,
@@ -20,8 +22,11 @@ const makeTestUpstreamServices = (http: UpstreamHttpService): UpstreamServices =
 
 const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text);
 
-const bodyBytes = async (body: DumpWriteBody | undefined): Promise<Uint8Array> => await readStreamBytes(body!.open());
-const bodyText = async (body: DumpWriteBody | undefined): Promise<string> => new TextDecoder().decode(await bodyBytes(body));
+const bodyBytes = (body: DumpBlobBody | undefined): Uint8Array => {
+  if (body?.kind !== 'bytes') throw new Error(`expected in-memory bytes body, got ${body?.kind}`);
+  return body.bytes;
+};
+const bodyText = (body: DumpBlobBody | undefined): string => new TextDecoder().decode(bodyBytes(body));
 
 const sendHttpPipeline = compose({
   name: 'test:http-capture:send-http',
@@ -42,7 +47,7 @@ const sendHttpPipeline = compose({
 
 test('redacts sealed Secret headers at rest while preserving repeated header line order', async () => {
   const exchanges: DumpWriteExchange[] = [];
-  const { capture } = createHttpCapture(exchanges);
+  const { capture, finalize } = createHttpCapture(exchanges);
 
   const recorder = capture({
     upstreamId: 'upstream-1',
@@ -67,6 +72,7 @@ test('redacts sealed Secret headers at rest while preserving repeated header lin
   });
   recorder.recordChunk(utf8('data: hello\n\n'));
   recorder.finish();
+  await finalize();
 
   expect(exchanges).toHaveLength(1);
   expect(exchanges[0]?.request.headers).toEqual([
@@ -81,13 +87,13 @@ test('redacts sealed Secret headers at rest while preserving repeated header lin
     ['x-token', '[redacted]'],
   ]);
   expect(exchanges[0]?.response?.complete).toBe(true);
-  expect(await bodyText(exchanges[0]?.response?.body)).toBe('data: hello\n\n');
-  expect(exchanges[0]?.response?.body.byteLength).toBe(13);
+  expect(bodyText(exchanges[0]?.response?.body)).toBe('data: hello\n\n');
+  expect(bodyBytes(exchanges[0]?.response?.body).byteLength).toBe(13);
 });
 
 test('defensively copies request and response body buffers so caller mutations cannot corrupt stored dump data', async () => {
   const exchanges: DumpWriteExchange[] = [];
-  const { capture } = createHttpCapture(exchanges);
+  const { capture, finalize } = createHttpCapture(exchanges);
 
   const reqBuf = utf8('{"hello":"world"}');
   const recorder = capture({
@@ -107,9 +113,10 @@ test('defensively copies request and response body buffers so caller mutations c
   recorder.recordChunk(chunk);
   chunk.fill(0x21);
   recorder.finish();
+  await finalize();
 
-  expect(await bodyText(exchanges[0]?.request.body)).toBe('{"hello":"world"}');
-  expect(await bodyText(exchanges[0]?.response?.body)).toBe('immutable-chunk');
+  expect(bodyText(exchanges[0]?.request.body)).toBe('{"hello":"world"}');
+  expect(bodyText(exchanges[0]?.response?.body)).toBe('immutable-chunk');
 });
 
 test('integrates with sendHttpStage across success, streaming errors, dial failures, and binary bytes', async () => {
@@ -180,7 +187,6 @@ test('integrates with sendHttpStage across success, streaming errors, dial failu
     status: 200,
     complete: false,
   });
-  expect(await bodyText(exchanges[1]?.response?.body)).toBe('data: partial\n');
   expect(exchanges[1]?.response?.error).toContain('socket reset');
 
   // 3. Binary bytes captured without lossy UTF-8 decoding.
@@ -215,12 +221,13 @@ test('integrates with sendHttpStage across success, streaming errors, dial failu
   );
   expect(binaryChunksOk).toBe(true);
   await finalize();
-  expect(await bodyText(exchanges[1]?.request.body)).toBe('{"ok":true}');
+  expect(bodyText(exchanges[1]?.request.body)).toBe('{"ok":true}');
+  expect(bodyText(exchanges[1]?.response?.body)).toBe('data: partial\n');
   expect(exchanges[2]?.response).toMatchObject({ status: 200, complete: true });
-  expect(Array.from(await bodyBytes(exchanges[2]?.response?.body))).toEqual([255, 128]);
+  expect(Array.from(bodyBytes(exchanges[2]?.response?.body))).toEqual([255, 128]);
 });
 
-test('streams ReplayableBody request capture through gzip and finalizes the raw request bytes', async () => {
+test('streams ReplayableBody request capture and validates wire encoding in one pass', async () => {
   const exchanges: DumpWriteExchange[] = [];
   const { capture, finalize } = createHttpCapture(exchanges);
   const upstream = stubUpstreamSnapshot({ id: 'up_stream_capture' });
@@ -291,9 +298,74 @@ test('streams ReplayableBody request capture through gzip and finalizes the raw 
 
   expect(sawReplayableJson).toBe(true);
   expect(wireJsonText).toBe(JSON.stringify(jsonPayload));
-  expect(await bodyText(exchanges[0]?.request.body)).toBe(wireJsonText);
-  expect(exchanges[0]?.request.body.byteLength).toBe(utf8(wireJsonText).byteLength);
-  expect(Array.from(await bodyBytes(exchanges[1]?.request.body))).toEqual([0xff, 0x80, 0x01, 0x02, 0x03]);
-  expect(exchanges[1]?.request.body.byteLength).toBe(5);
+  expect(bodyText(exchanges[0]?.request.body)).toBe(wireJsonText);
+  expect(exchanges[0]?.request.body.encoding).toBe('utf8');
+  expect(Array.from(bodyBytes(exchanges[1]?.request.body))).toEqual([0xff, 0x80, 0x01, 0x02, 0x03]);
+  expect(exchanges[1]?.request.body.encoding).toBe('base64');
   expect(exchanges[2]?.error).toContain('request stream broke');
+});
+
+test('spills large streamed request and response bodies directly to gzipped blobs via DumpSpillSession', async () => {
+  const stored = new Map<string, Uint8Array>();
+  let nextIndex = 0;
+  const session = createDumpSpillSession({
+    spillThresholdBytes: 32,
+    allocateRequestSpill: null,
+    allocateBlobSpill: () => {
+      const blobIndex = nextIndex;
+      nextIndex += 1;
+      const fileKey = `blob-${blobIndex}.gz`;
+      return {
+        fileKey,
+        blobIndex,
+        start: async rawStream => {
+          stored.set(fileKey, await readStreamBytes(rawStream.pipeThrough(createGzipTransform())));
+        },
+      };
+    },
+  });
+
+  const exchanges: DumpWriteExchange[] = [];
+  const { capture, finalize } = createHttpCapture(exchanges, session);
+
+  const reqPayload = `{"msg":"${'alpha-'.repeat(20)}"}`;
+  const respPayload = `data: ${'beta-'.repeat(20)}\n\n`;
+  const recorder = capture({
+    upstreamId: 'up_spill',
+    url: 'https://spill.test/v1/responses',
+    method: 'POST',
+    headers: [['content-type', 'application/json']],
+    body: new ReadableStream<Uint8Array>({
+      start(controller) {
+        const bytes = utf8(reqPayload);
+        controller.enqueue(bytes.subarray(0, 20));
+        controller.enqueue(bytes.subarray(20));
+        controller.close();
+      },
+    }),
+  });
+  recorder.recordResponse({ status: 200, headers: [['content-type', 'text/event-stream']] });
+  const respBytes = utf8(respPayload);
+  recorder.recordChunk(respBytes.subarray(0, 20));
+  recorder.recordChunk(respBytes.subarray(20));
+  recorder.finish();
+
+  await finalize();
+
+  const reqBody = exchanges[0]?.request.body;
+  const respBody = exchanges[0]?.response?.body;
+  expect(reqBody).toMatchObject({ kind: 'spilled', byteLength: utf8(reqPayload).byteLength, encoding: 'utf8' });
+  expect(respBody).toMatchObject({ kind: 'spilled', byteLength: respBytes.byteLength, encoding: 'utf8' });
+  if (reqBody?.kind !== 'spilled' || respBody?.kind !== 'spilled') throw new Error('expected spilled bodies');
+  expect(new Set([reqBody.blobIndex, respBody.blobIndex])).toEqual(new Set([0, 1]));
+
+  const gunzip = async (key: string) => {
+    const gz = stored.get(key)!;
+    const raw = await readStreamBytes(new ReadableStream<Uint8Array>({
+      start(c) { c.enqueue(gz); c.close(); },
+    }).pipeThrough(createGunzipTransform()));
+    return new TextDecoder().decode(raw);
+  };
+  expect(await gunzip(reqBody.fileKey)).toBe(reqPayload);
+  expect(await gunzip(respBody.fileKey)).toBe(respPayload);
 });

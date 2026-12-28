@@ -1,8 +1,32 @@
-import type { DumpMetadata, DumpRecordId, DumpWriteRecord, PreparedDumpRequestBody } from '@floway-dev/gateway-contracts';
+import type {
+  DumpBlobBody,
+  DumpMetadata,
+  DumpRecordId,
+  DumpRequestBody,
+  DumpWriteRecord,
+} from '@floway-dev/gateway-contracts';
 
 // Per-API-key request dump storage contract: metadata in SQL, bodies in the
-// FileStore. Request bytes are prepared before the terminal write; reads
-// stream the dashboard's wire JSON straight from the stored files.
+// FileStore. Large bodies spill through a per-request DumpSpillSession while
+// the request is in flight; reads stream the dashboard's wire JSON straight
+// from the stored files.
+
+export const DEFAULT_DUMP_SPILL_THRESHOLD_BYTES = 512 * 1024;
+
+export interface DumpBodyWriter<TBody> {
+  write(chunk: Uint8Array): Promise<void>;
+  finish(): Promise<TBody>;
+  abort(reason?: unknown): Promise<void>;
+}
+
+export interface DumpSpillSession {
+  createRequestWriter(contentType: string): DumpBodyWriter<DumpRequestBody>;
+  createBlobWriter(contentType: string): DumpBodyWriter<DumpBlobBody>;
+  captureRequestBytes(bytes: Uint8Array, contentType: string): Promise<DumpRequestBody>;
+  captureBlobBytes(bytes: Uint8Array, contentType: string): Promise<DumpBlobBody>;
+  captureBlobStream(stream: ReadableStream<Uint8Array>, contentType: string): Promise<DumpBlobBody>;
+  discard(): Promise<void>;
+}
 
 export interface DumpListOptions {
   before?: DumpRecordId;
@@ -12,10 +36,7 @@ export interface DumpListOptions {
 }
 
 export interface DumpStore {
-  // Starts body preparation while the request is in flight. Implementations
-  // may return identity bytes, but persistent stores compress here so the
-  // accumulator can release the original request buffer before terminal IO.
-  prepareRequestBody(body: Uint8Array): Promise<PreparedDumpRequestBody>;
+  createSession(keyId: string, recordId: DumpRecordId, startedAt: number): DumpSpillSession;
 
   // Write body files BEFORE the metadata row so a partial failure leaves
   // orphan files (sweep-collectable), not orphan rows (broken records).
