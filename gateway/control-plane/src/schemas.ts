@@ -62,6 +62,9 @@ export const authLoginBody = z.object({
   password: z.string().max(1024),
 });
 
+// The query string the identity provider appended to the callback page.
+export const oidcCompleteBody = z.object({ callback: z.string().max(8192) });
+
 // --- users ---
 
 export const USERNAME_PATTERN = /^[a-zA-Z0-9_.\-]{1,64}$/;

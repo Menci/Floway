@@ -11,6 +11,7 @@ import type {
   UpstreamControlPlaneRegistry,
 } from '@floway-dev/upstream-control-plane';
 
+export { assertSignInConfiguration } from './auth/oidc/config.ts';
 export { createUpstreamBlueprintBase } from './upstreams/serialize.ts';
 
 // Builds the control-plane Hono instance as a single chained expression so its

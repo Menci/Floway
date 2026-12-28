@@ -9,7 +9,7 @@ import { createNodePluginSdkAssetStore, nodePluginSdkDistDir } from './src/plugi
 import { createNodePluginServerLoader } from './src/plugin-server-loader.ts';
 import { startScheduledMaintenance } from './src/scheduled-maintenance.ts';
 import { createNodeFetchHandler, nodeWebDistDir } from './src/static-web.ts';
-import { createApp } from '@floway-dev/gateway';
+import { assertSignInConfiguration, createApp } from '@floway-dev/gateway';
 import { initPluginServerLoader } from '@floway-dev/gateway-plugins';
 import { initRepo, SqlRepo } from '@floway-dev/gateway-repo';
 import {
@@ -46,6 +46,8 @@ if (process.env.NODE_ENV === 'production' && !process.env.ADMIN_KEY) {
   console.error('FATAL: NODE_ENV=production requires ADMIN_KEY. Passwordless admin login is only allowed on dev instances.');
   process.exit(1);
 }
+
+assertSignInConfiguration();
 
 await applyMigrations(platform.db);
 const repo = new SqlRepo(platform.db, platform.fileStore);

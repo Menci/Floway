@@ -32,6 +32,29 @@ Open <http://localhost:8788>, leave the username blank, and sign in with
 Ask your agent or follow the [deployment guide](docker/systemd/README.md) yourself
 to run Floway as a systemd service with Podman.
 
+### Single sign-on
+
+Floway can sign people in through an OpenID Connect provider next to local
+accounts. Create the group new people should join, register
+`https://<your-floway-host>/login/callback` as the redirect URI of a
+confidential client that signs ID tokens with an asymmetric key, and set:
+
+| Variable | Required | Value |
+|---|---|---|
+| `OIDC_ENABLED` | Yes | `true` |
+| `OIDC_ISSUER` | Yes | Issuer exactly as the provider publishes it |
+| `OIDC_CLIENT_ID` | Yes | Client ID |
+| `OIDC_CLIENT_SECRET` | Yes | Client secret |
+| `OIDC_REDIRECT_URI` | Yes | The redirect URI registered above |
+| `OIDC_DEFAULT_GROUP_ID` | Yes | ID of the group, shown as `group=` in its dashboard link |
+| `OIDC_PROVIDER_NAME` | No | Name on the sign-in button; defaults to `SSO` |
+| `OIDC_SCOPES` | No | Defaults to `openid profile` |
+| `OIDC_SESSION_TTL_HOURS` | No | Dashboard session lifetime of these users; defaults to `168` |
+
+The first sign-in creates an ordinary user. Restrict who may sign in at the
+provider, and delete the user in Floway when someone leaves: disabling them at
+the provider alone does not revoke their API keys.
+
 ## Usage
 
 Add an upstream under **Providers → Upstreams**, then create a key under

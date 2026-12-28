@@ -17,7 +17,7 @@ test('an admin stores the site name and the public read reflects it', async () =
 
   assertEquals(put.status, 200);
   assertEquals(await put.json(), { site_name: 'Menci Gateway' });
-  assertEquals(await (await getSettings()).json(), { site_name: 'Menci Gateway' });
+  assertEquals(await (await getSettings()).json(), { site_name: 'Menci Gateway', single_sign_on: null });
 });
 
 test('clearing the name restores the built-in default', async () => {
@@ -33,5 +33,5 @@ test('clearing the name restores the built-in default', async () => {
 
   assertEquals(cleared.status, 200);
   assertEquals(await cleared.json(), { site_name: null });
-  assertEquals(await (await getSettings()).json(), { site_name: null });
+  assertEquals(await (await getSettings()).json(), { site_name: null, single_sign_on: null });
 });
