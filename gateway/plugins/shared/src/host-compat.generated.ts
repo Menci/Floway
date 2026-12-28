@@ -34,7 +34,7 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       serializeStoredState: 'fd1928e35d',
     },
     '@floway-dev/gateway-runtime': {
-      '*': '7650e7fda9',
+      '*': '11f0b9612f',
       apiKeyFromContext: 'f5afa42e5c',
       authMethodFromContext: '0cbe3b5193',
       authenticateDataPlaneRequest: '4dcfff1088',
@@ -43,6 +43,7 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       controlPlaneAuthMiddleware: '0ac928f276',
       effectiveUpstreamIdsFromContext: 'f608466cd4',
       encodedJsonResponse: '6ec29958fe',
+      externalSessionTtlMs: '80d68c71ea',
       gatewayRuntimeBindingsFromContext: '0eec754d87',
       getRuntimeInfo: '53521c745a',
       getRuntimeLocation: 'df2eab253c',

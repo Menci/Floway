@@ -22,7 +22,7 @@ afterEach(() => {
 test('dashboard navigation refreshes capability fields from auth/me without eagerly syncing web plugins', async () => {
   useAuthStore.getState().primeFromLogin({
     token: 'session',
-    user: { id: 2, username: 'alice', isAdmin: false, canViewPermissions: false, canViewUpstreams: false, preferences: { ...defaultUserPreferences } },
+    user: { id: 2, username: 'alice', isAdmin: false, canViewPermissions: false, canViewUpstreams: false, hasExternalIdentity: false, preferences: { ...defaultUserPreferences } },
   });
   const requestedPaths: string[] = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
@@ -30,7 +30,7 @@ test('dashboard navigation refreshes capability fields from auth/me without eage
     requestedPaths.push(pathname);
     if (pathname === '/auth/me') {
       return Response.json({
-        user: { id: 2, username: 'alice', isAdmin: false, canViewPermissions: true, canViewUpstreams: true, preferences: { ...defaultUserPreferences } },
+        user: { id: 2, username: 'alice', isAdmin: false, canViewPermissions: true, canViewUpstreams: true, hasExternalIdentity: false, preferences: { ...defaultUserPreferences } },
         viaApiKey: false,
         apiKey: null,
       });

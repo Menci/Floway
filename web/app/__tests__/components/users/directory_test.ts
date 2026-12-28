@@ -6,8 +6,8 @@ import { defaultUserPreferences } from '@floway-dev/gateway-contracts';
 
 const directory: ControlPlaneUserDirectory = {
   users: [
-    { id: 1, username: 'alice', isAdmin: true, createdAt: '2026-01-01T00:00:00Z', preferences: { ...defaultUserPreferences } },
-    { id: 2, username: 'bob', isAdmin: false, createdAt: '2026-01-02T00:00:00Z', preferences: { ...defaultUserPreferences } },
+    { id: 1, username: 'alice', isAdmin: true, externalIdentity: null, createdAt: '2026-01-01T00:00:00Z', preferences: { ...defaultUserPreferences } },
+    { id: 2, username: 'bob', isAdmin: false, externalIdentity: null, createdAt: '2026-01-02T00:00:00Z', preferences: { ...defaultUserPreferences } },
   ],
   groups: [
     { id: 1, name: 'Platform', hue: 210, createdAt: '2026-01-01T00:00:00Z', deletedAt: null },

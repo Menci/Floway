@@ -7,6 +7,8 @@ import { notifyDisabledBestEffort } from '@floway-dev/gateway-dump';
 import { generateServerSecret, getRepo, SEED_ADMIN_USER_ID, type ApiKey, type User } from '@floway-dev/gateway-repo';
 import { authMethodFromContext, sessionIdFromContext, userFromContext, type AuthedContext, type CtxWithJson } from '@floway-dev/gateway-runtime';
 
+const EXTERNAL_PASSWORD_ERROR = 'This account signs in through single sign-on and cannot have a password.';
+
 const parseUserId = (raw: string): number | null => {
   const n = Number(raw);
   return Number.isInteger(n) && n >= 1 ? n : null;
@@ -32,12 +34,21 @@ export const listUsers = async (c: AuthedContext) => {
 
 export const getUserDirectory = async (c: AuthedContext) => {
   const repo = getRepo();
-  const [directory, preferenceRows] = await Promise.all([repo.readUserDirectory(), repo.userPreferences.listAll()]);
+  const [directory, preferenceRows, externalIdentities] = await Promise.all([
+    repo.readUserDirectory(),
+    repo.userPreferences.listAll(),
+    repo.externalIdentities.listAll(),
+  ]);
   const preferencesByUser = new Map(preferenceRows.map(row => [row.userId, row.preferences]));
+  const externalIdentityByUser = new Map(externalIdentities.map(identity => [identity.userId, identity]));
   const groupIdsByUser = new Map(directory.users.map(user => [user.id, [] as number[]]));
   for (const membership of directory.memberships) groupIdsByUser.get(membership.userId)!.push(membership.groupId);
   return c.json({
-    users: directory.users.map(user => userToDirectoryWire(user, preferencesByUser.get(user.id) ?? defaultUserPreferences)),
+    users: directory.users.map(user => userToDirectoryWire(
+      user,
+      preferencesByUser.get(user.id) ?? defaultUserPreferences,
+      externalIdentityByUser.get(user.id) ?? null,
+    )),
     groups: directory.groups,
     memberships: directory.memberships,
   });
@@ -101,6 +112,9 @@ export const updateUser = async (c: CtxWithJson<typeof updateUserBody>) => {
   if (body.username !== undefined && body.username !== existing.username) {
     const dup = await repo.users.findByUsername(body.username);
     if (dup && dup.id !== id) return c.json({ error: 'That username is already taken (usernames are case-insensitive).' }, 400);
+  }
+  if (body.password !== undefined && await repo.externalIdentities.getByUserId(id)) {
+    return c.json({ error: EXTERNAL_PASSWORD_ERROR }, 400);
   }
   const overrides: Partial<User> = {};
   if (body.username !== undefined) overrides.username = body.username;
@@ -169,6 +183,7 @@ export const changeOwnPassword = async (c: CtxWithJson<typeof changeOwnPasswordB
   // not authentication failures. The dashboard's auth client treats 401 as
   // "session expired" and silently signs the user out, which is wrong here —
   // the actor's session is fine, they just typed the wrong current password.
+  if (await repo.externalIdentities.getByUserId(user.id)) return c.json({ error: EXTERNAL_PASSWORD_ERROR }, 400);
   if (user.passwordHash === null) {
     return c.json({ error: 'This account has no password set; ask an admin to reset it.' }, 400);
   }

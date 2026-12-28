@@ -12,6 +12,7 @@ export const primeDefaultSession = (): void => {
       isAdmin: true,
       canViewPermissions: true,
       canViewUpstreams: true,
+      hasExternalIdentity: false,
       preferences: { ...defaultUserPreferences },
     },
   });

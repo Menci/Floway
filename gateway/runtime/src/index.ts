@@ -24,6 +24,7 @@ export {
   userFromContext,
 } from './middleware/auth.ts';
 export { encodedJsonResponse, negotiateContentEncoding } from './encoded-json-response.ts';
+export { externalSessionTtlMs } from './external-session.ts';
 export { internalErrorResponse } from './middleware/internal-error-response.ts';
 export { getRuntimeInfo, getRuntimeLocation } from './runtime-info.ts';
 export { shortId } from './short-id.ts';

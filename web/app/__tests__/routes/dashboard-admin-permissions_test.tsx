@@ -76,7 +76,7 @@ test('an operator sees every authorized principal in a read-only view', async ()
 test('the permissions loader redirects an operator without Permission.View', async () => {
   useAuthStore.getState().primeFromLogin({
     token: 'operator-session',
-    user: { id: 2, username: 'alice', isAdmin: false, canViewPermissions: false, canViewUpstreams: false, preferences: { ...defaultUserPreferences } },
+    user: { id: 2, username: 'alice', isAdmin: false, canViewPermissions: false, canViewUpstreams: false, hasExternalIdentity: false, preferences: { ...defaultUserPreferences } },
   });
   await expect(clientLoader()).rejects.toMatchObject({ status: 302 });
 });

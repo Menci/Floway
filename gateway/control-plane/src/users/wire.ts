@@ -1,5 +1,5 @@
 import type { UserPreferences } from '@floway-dev/gateway-contracts';
-import type { User } from '@floway-dev/gateway-repo';
+import type { ExternalIdentity, User } from '@floway-dev/gateway-repo';
 
 export interface SessionCapabilities {
   canViewPermissions: boolean;
@@ -13,17 +13,17 @@ export const userToSessionWire = (
   user: User,
   capabilities: SessionCapabilities,
   preferences: UserPreferences,
+  hasExternalIdentity: boolean,
 ) => ({
   id: user.id,
   username: user.username,
   isAdmin: user.isAdmin,
   preferences,
+  hasExternalIdentity,
   ...capabilities,
 });
 
-// Directory rows describe an account, not the caller's capabilities, so they
-// carry no session surface flags.
-export const userToDirectoryWire = (user: User, preferences: UserPreferences) => ({
+const userToAccountWire = (user: User, preferences: UserPreferences) => ({
   id: user.id,
   username: user.username,
   isAdmin: user.isAdmin,
@@ -31,11 +31,24 @@ export const userToDirectoryWire = (user: User, preferences: UserPreferences) =>
   createdAt: user.createdAt,
 });
 
+// Directory rows describe an account, not the caller's capabilities, so they
+// carry no session surface flags. The provider username is usually an email
+// address, so it appears only here, behind the administrator gate, and not in
+// the account shape that permission delegates also read.
+export const userToDirectoryWire = (
+  user: User,
+  preferences: UserPreferences,
+  externalIdentity: ExternalIdentity | null,
+) => ({
+  ...userToAccountWire(user, preferences),
+  externalIdentity: externalIdentity === null ? null : { providerUsername: externalIdentity.providerUsername },
+});
+
 export const userToAdminWire = (
   user: User,
   groupIds: readonly number[],
   preferences: UserPreferences,
 ) => ({
-  ...userToDirectoryWire(user, preferences),
+  ...userToAccountWire(user, preferences),
   groupIds,
 });

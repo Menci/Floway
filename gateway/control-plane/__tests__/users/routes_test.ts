@@ -114,6 +114,48 @@ test('PATCH /api/users/me/password requires session and a correct current passwo
   expect(updated?.passwordHash).not.toBeNull();
 });
 
+test('an externally bound user cannot be given a password by an administrator or by themselves', async () => {
+  const { adminSession, repo } = await setupAppTest();
+  const passwordHash = await hashPassword('old-pw');
+  const bound = { id: 3, username: 'bob', passwordHash, isAdmin: false, createdAt: '2026-01-01T00:00:00.000Z', deletedAt: null };
+  await repo.users.restore({
+    mode: 'merge',
+    users: [bound],
+    externalIdentities: [{ issuer: 'https://sso.example.com/', subject: 'bob-subject', userId: 3, providerUsername: 'bob@example.com', createdAt: '2026-01-01T00:00:00.000Z' }],
+  });
+  const session = await repo.sessions.create(3);
+
+  assertEquals((await adminPatch(adminSession, 3, { username: 'robert', password: 'reset-pw' })).status, 400);
+  expect(await repo.users.getById(3)).toEqual(bound);
+
+  const own = await requestApp('/api/users/me/password', {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json', 'x-floway-session': session.id },
+    body: JSON.stringify({ currentPassword: 'old-pw', newPassword: 'new-pw' }),
+  });
+  assertEquals(own.status, 400);
+  assertEquals((await repo.users.getById(3))?.passwordHash, passwordHash);
+
+  assertEquals((await adminPatch(adminSession, 3, { username: 'robert', isAdmin: true })).status, 200);
+  expect(await repo.sessions.getByIdAndTouch(session.id)).not.toBeNull();
+});
+
+test('the provider username reaches the administrator directory and not the permission workspace', async () => {
+  const { adminSession, repo } = await setupAppTest();
+  await repo.users.restore({
+    mode: 'merge',
+    users: [{ id: 3, username: 'bob', passwordHash: null, isAdmin: false, createdAt: '2026-01-01T00:00:00.000Z', deletedAt: null }],
+    externalIdentities: [{ issuer: 'https://sso.example.com/', subject: 'bob-subject', userId: 3, providerUsername: 'bob@example.com', createdAt: '2026-01-01T00:00:00.000Z' }],
+  });
+  const headers = { 'x-floway-session': adminSession };
+  const directory = await (await requestApp('/api/user-directory', { headers })).json() as { users: Array<{ id: number; externalIdentity: unknown }> };
+  expect(new Map(directory.users.map(user => [user.id, user.externalIdentity]))).toEqual(new Map<number, unknown>([
+    [1, null], [2, null], [3, { providerUsername: 'bob@example.com' }],
+  ]));
+  expect(JSON.stringify(directory)).not.toContain('bob-subject');
+  expect(await (await requestApp('/api/permissions', { headers })).text()).not.toContain('bob@example.com');
+});
+
 const patchPreferences = (sessionId: string, body: unknown) => requestApp('/api/users/me/preferences', {
   method: 'PATCH',
   headers: { 'content-type': 'application/json', 'x-floway-session': sessionId },

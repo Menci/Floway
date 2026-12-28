@@ -19,6 +19,7 @@ const user = {
   isAdmin: true,
   canViewPermissions: true,
   canViewUpstreams: true,
+  hasExternalIdentity: false,
   preferences: { ...defaultUserPreferences, foldSmallSeries: true },
 };
 

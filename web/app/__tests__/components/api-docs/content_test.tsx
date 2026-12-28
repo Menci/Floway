@@ -24,6 +24,7 @@ const primeUser = (isAdmin: boolean) => {
       isAdmin,
       canViewPermissions: true,
       canViewUpstreams: true,
+      hasExternalIdentity: false,
       preferences: { ...defaultUserPreferences },
     },
   });

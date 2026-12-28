@@ -22,6 +22,7 @@ const renderSidebar = (
         isAdmin: false,
         canViewPermissions,
         canViewUpstreams,
+        hasExternalIdentity: false,
         preferences: { ...defaultUserPreferences },
       }}
     />
@@ -79,6 +80,7 @@ test('keeps the same links through a collapse, so that their labels fade instead
           isAdmin: false,
           canViewPermissions: false,
           canViewUpstreams: true,
+          hasExternalIdentity: false,
           preferences: { ...defaultUserPreferences },
         }}
       />

@@ -52,6 +52,33 @@ test('/auth/login matches the username case-insensitively', async () => {
   assertEquals(body.user.id, 2);
 });
 
+test('/auth/login refuses the correct password of an externally bound user', async () => {
+  const { repo } = await setupAppTest();
+  const alice = { id: 30, username: 'alice', passwordHash: await hashPassword('hunter2'), isAdmin: false, createdAt: '2026-01-01T00:00:00.000Z', deletedAt: null };
+  await repo.users.save(alice);
+  const login = () => requestApp('/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ username: 'alice', password: 'hunter2' }),
+  });
+  const local = await login();
+  assertEquals(local.status, 200);
+  assertEquals((await local.json()).user.hasExternalIdentity, false);
+
+  await repo.users.restore({
+    mode: 'merge',
+    users: [alice],
+    externalIdentities: [{ issuer: 'https://sso.example.com/', subject: 'alice-subject', userId: alice.id, providerUsername: 'alice@example.com', createdAt: '2026-01-01T00:00:00.000Z' }],
+  });
+  const bound = await login();
+  assertEquals(bound.status, 401);
+  assertEquals(await bound.json(), { error: 'Invalid username or password' });
+
+  const session = await repo.sessions.create(alice.id);
+  const me = await requestApp('/auth/me', { headers: { 'x-floway-session': session.id } });
+  assertEquals((await me.json()).user.hasExternalIdentity, true);
+});
+
 test('/auth/logout deletes the current session only', async () => {
   const { repo } = await setupAppTest();
   const sessionA = await repo.sessions.create(1);

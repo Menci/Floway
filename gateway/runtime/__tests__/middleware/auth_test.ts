@@ -11,9 +11,10 @@ import {
   userFromContext,
   type AuthVars,
 } from '../../src/middleware/auth.ts';
+import { FakeTime } from '../test-time.ts';
 import { initRepo } from '@floway-dev/gateway-repo';
 import { setupAppTest } from '@floway-dev/gateway-runtime/testing';
-import { initRuntimeKind } from '@floway-dev/platform';
+import { initEnv, initRuntimeKind } from '@floway-dev/platform';
 import { assertEquals } from '@floway-dev/test-utils';
 
 afterEach(() => {
@@ -108,6 +109,52 @@ test('session token for a deleted user is invalidated', async () => {
   assertEquals(followUp.status, 401);
   initRepo(repo);
   expect(await repo.sessions.getByIdAndTouch(session.id)).toBeNull();
+});
+
+const bindUser = (repo: Awaited<ReturnType<typeof setupAppTest>>['repo'], userId: number) => repo.users.restore({
+  mode: 'merge',
+  users: [{ id: userId, username: `bound-${userId}`, passwordHash: null, isAdmin: false, createdAt: '2026-01-01T00:00:00.000Z', deletedAt: null }],
+  externalIdentities: [{ issuer: 'https://sso.example.com/', subject: `subject-${userId}`, userId, providerUsername: 'bound@example.com', createdAt: '2026-01-01T00:00:00.000Z' }],
+});
+
+test.each([
+  ['the seven-day default', undefined, 168],
+  ['a blank setting', '', 168],
+  ['the configured lifetime', '2', 2],
+] as const)('a session of an externally bound user ends after %s and is removed', async (_label, configured, hours) => {
+  const { repo } = await setupAppTest();
+  initEnv(name => name === 'OIDC_SESSION_TTL_HOURS' ? configured : undefined);
+  await bindUser(repo, 50);
+  const time = new FakeTime(new Date('2026-06-01T00:00:00.000Z'));
+  try {
+    const session = await repo.sessions.create(50);
+    const local = await repo.sessions.create(1);
+    const app = controlPlaneAuthTestApp();
+    const request = (id: string) => app.request('/api/keys', { headers: { 'x-floway-session': id } });
+
+    time.tick(hours * 60 * 60 * 1000 - 1);
+    assertEquals((await request(session.id)).status, 200);
+
+    time.tick(1);
+    const ended = await request(session.id);
+    assertEquals(ended.status, 401);
+    expect(await ended.json()).toEqual({ error: 'Invalid session' });
+    expect(await repo.sessions.getByIdAndTouch(session.id)).toBeNull();
+    assertEquals((await request(local.id)).status, 200);
+  } finally {
+    time.restore();
+    initEnv(() => '');
+  }
+});
+
+test('the bound-session lifetime does not limit the user API key', async () => {
+  const { repo, apiKey } = await setupAppTest();
+  await repo.users.restore({
+    mode: 'merge',
+    users: [],
+    externalIdentities: [{ issuer: 'https://sso.example.com/', subject: 'key-owner', userId: apiKey.userId, providerUsername: 'owner', createdAt: '2020-01-01T00:00:00.000Z' }],
+  });
+  assertEquals((await apiKeyOnlyAuthTestApp().request('/v1/models', { headers: { 'x-api-key': apiKey.key } })).status, 200);
 });
 
 test('API key whose owner was deleted is rejected as invalid_api_key even when disabled', async () => {
