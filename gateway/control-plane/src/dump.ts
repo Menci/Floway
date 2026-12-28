@@ -73,6 +73,7 @@ export const dumpRoutes = new Hono()
 
     return streamSSE(c, async stream => {
       const onAbort = () => controller.abort();
+      stream.onAbort(onAbort);
       c.req.raw.signal.addEventListener('abort', onAbort, { once: true });
       try {
         await stream.writeSSE({ event: 'snapshot', data: JSON.stringify({ records: snapshot }) });
