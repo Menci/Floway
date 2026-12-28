@@ -55,7 +55,7 @@ const dumpRecord = (id: string, completedAt: number): DumpWriteRecord => ({
     method: 'POST',
     path: '/v1/responses',
     headers: [],
-    body: { encoding: 'identity', bytes: new Uint8Array(), decodedByteLength: 0 },
+    body: { kind: 'bytes', bytes: new Uint8Array() },
   },
   response: { status: 200, headers: [], body: { type: 'none' } },
 });

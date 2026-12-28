@@ -50,7 +50,7 @@ const fileBackedDumpRecord = (id: string, completedAt: number): DumpWriteRecord 
     method: 'POST',
     path: '/v1/responses',
     headers: [],
-    body: { encoding: 'identity', bytes: new Uint8Array([1]), decodedByteLength: 1 },
+    body: { kind: 'bytes', bytes: new Uint8Array([1]) },
   },
   response: { status: 200, headers: [], body: { type: 'bytes', body: new Uint8Array([2]) } },
 });

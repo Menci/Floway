@@ -21,23 +21,6 @@ export const bytesToStream = (bytes: Uint8Array): ReadableStream<Uint8Array> => 
   }, { highWaterMark: 0 });
 };
 
-export const chunksToStream = (chunks: readonly Uint8Array[]): ReadableStream<Uint8Array> => {
-  let index = 0;
-  return new ReadableStream<Uint8Array>({
-    pull(controller) {
-      while (index < chunks.length) {
-        const chunk = chunks[index]!;
-        index += 1;
-        if (chunk.byteLength > 0) {
-          controller.enqueue(chunk);
-          return;
-        }
-      }
-      controller.close();
-    },
-  }, { highWaterMark: 0 });
-};
-
 export const jsonToStream = (value: unknown): ReadableStream<Uint8Array> => {
   const iterator = jsonByteChunks(value);
   return new ReadableStream<Uint8Array>({
@@ -62,7 +45,6 @@ export const jsonToStream = (value: unknown): ReadableStream<Uint8Array> => {
 
 export const iterableToStream = (
   source: AsyncIterable<Uint8Array> | ((signal: AbortSignal) => AsyncIterable<Uint8Array>),
-  onCancel?: () => void | Promise<void>,
 ): ReadableStream<Uint8Array> => {
   const controller = new AbortController();
   const iterable = typeof source === 'function' ? source(controller.signal) : source;
@@ -75,11 +57,7 @@ export const iterableToStream = (
     },
     async cancel(reason) {
       controller.abort(reason);
-      try {
-        await iterator.return?.(reason);
-      } finally {
-        await onCancel?.();
-      }
+      await iterator.return?.(reason);
     },
   }, { highWaterMark: 0 });
 };
@@ -108,68 +86,6 @@ export async function* readChunks(
     reader.releaseLock();
   }
 }
-
-// Forward-only reader over a byte stream made of one newline-terminated line
-// followed by sections of a length known from that line.
-export class FramedByteReader {
-  private readonly reader: ReadableStreamDefaultReader<Uint8Array>;
-  private pending: Uint8Array = new Uint8Array(0);
-  private cancelPromise: Promise<void> | null = null;
-
-  constructor(stream: ReadableStream<Uint8Array>) {
-    this.reader = stream.getReader();
-  }
-
-  async readLine(): Promise<Uint8Array> {
-    const parts: Uint8Array[] = [];
-    for (;;) {
-      const newline = this.pending.indexOf(0x0a);
-      if (newline >= 0) {
-        parts.push(this.pending.subarray(0, newline));
-        this.pending = this.pending.subarray(newline + 1);
-        break;
-      }
-      parts.push(this.pending);
-      this.pending = await this.next();
-    }
-    return concatBytes(parts);
-  }
-
-  async* take(length: number): AsyncGenerator<Uint8Array> {
-    let remaining = length;
-    while (remaining > 0) {
-      if (this.pending.byteLength === 0) this.pending = await this.next();
-      const size = Math.min(remaining, this.pending.byteLength);
-      yield this.pending.subarray(0, size);
-      this.pending = this.pending.subarray(size);
-      remaining -= size;
-    }
-  }
-
-  cancel(): Promise<void> {
-    this.cancelPromise ??= this.reader.cancel().catch(() => {}).finally(() => {
-      this.reader.releaseLock();
-    });
-    return this.cancelPromise;
-  }
-
-  private async next(): Promise<Uint8Array> {
-    const { value, done } = await this.reader.read();
-    if (done) throw new Error('dump capture frame is truncated');
-    return value;
-  }
-}
-
-const concatBytes = (parts: readonly Uint8Array[]): Uint8Array => {
-  if (parts.length === 1) return parts[0]!;
-  const out = new Uint8Array(parts.reduce((total, part) => total + part.byteLength, 0));
-  let offset = 0;
-  for (const part of parts) {
-    out.set(part, offset);
-    offset += part.byteLength;
-  }
-  return out;
-};
 
 export const readStreamBytes = async (stream: ReadableStream<Uint8Array>): Promise<Uint8Array> => {
   const reader = stream.getReader();

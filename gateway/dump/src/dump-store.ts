@@ -1,28 +1,41 @@
-import { encodeCaptureFrame, openCaptureFrame, type OpenedCaptureFrame } from './capture-frame.ts';
-import { renderDumpRecordWire, type BodySource } from './record-wire.ts';
+import {
+  createDumpSpillSession,
+  type BlobSpillTarget,
+  type RequestSpillTarget,
+} from './body-writer.ts';
+import { renderDumpRecordWire, type StoredBodySource } from './record-wire.ts';
 import {
   decodeDumpBodyDescriptor,
   decodeDumpHeaders,
   decodePersistedDumpMetadata,
+  decodeStoredCapture,
   encodeDumpBodyDescriptor,
   encodeDumpHeaders,
   encodePersistedDumpMetadata,
   validateDumpStreamEvents,
+  validateStoredCapture,
   type DumpBodyDescriptor,
+  type StoredDumpCapture,
 } from './storage-codec.ts';
-import type { DumpListOptions, DumpStore } from './store-contract.ts';
+import {
+  DEFAULT_DUMP_SPILL_THRESHOLD_BYTES,
+  type DumpListOptions,
+  type DumpSpillSession,
+  type DumpStore,
+} from './store-contract.ts';
 import {
   bytesToStream,
   iterableToStream,
   jsonToStream,
+  readStreamBytes,
 } from './stream.ts';
-import { contentTypeOf } from './wire.ts';
+import { contentTypeOf, detectBytesEncoding, encodeInlineDumpBody } from './wire.ts';
 import type {
+  DumpBlobBody,
   DumpMetadata,
   DumpRecordId,
   DumpUpstreamRef,
   DumpWriteRecord,
-  PreparedDumpRequestBody,
 } from '@floway-dev/gateway-contracts';
 import {
   parseUpstreamHue,
@@ -32,17 +45,18 @@ import {
 import {
   createGunzipTransform,
   createGzipTransform,
-  gzipBytes,
   type FileStore,
   type SqlDatabase,
 } from '@floway-dev/platform';
 
-// Bodies live at `dumps/v1/{keyId}/{YYYYMMDDHH}/{recordId}-{uniqueSuffix}.{req|resp}.gz`.
+// Bodies live at `dumps/v1/{keyId}/{YYYYMMDDHH}/{recordId}-{uniqueSuffix}.{req|resp|resp.up|blob.N}.gz`.
 // The hour segment remains useful for operator inspection; lifecycle and
-// collection are driven by the shared spilled_files registry.
+// collection are driven by the shared `spilled_files` registry (`dump_records`
+// and `dump_record_blobs` triggers).
 
 const DUMP_FILE_PREFIX = 'dumps/v1/';
 const HOUR_MS = 60 * 60 * 1000;
+const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
 
 interface DumpRow {
   id: string;
@@ -57,6 +71,8 @@ interface DumpRow {
   response_body_descriptor: string | null;
   response_upstream_body_descriptor: string | null;
 }
+
+type StoredCaptureBody = StoredDumpCapture['capture']['exchanges'][number]['request']['body'];
 
 // A null `upstream_id` means no upstream was identified at capture time
 // (auth/validation reject, no candidate matched); a non-null id with a null
@@ -88,6 +104,9 @@ const hourBucket = (ms: number): string => {
 const bodyPath = (keyId: string, bucket: string, recordId: string, side: 'req' | 'resp' | 'resp.up'): string =>
   `${DUMP_FILE_PREFIX}${keyId}/${bucket}/${recordId}-${crypto.randomUUID()}.${side}.gz`;
 
+const blobPath = (keyId: string, bucket: string, recordId: string, blobIndex: number): string =>
+  `${DUMP_FILE_PREFIX}${keyId}/${bucket}/${recordId}-${crypto.randomUUID()}.blob.${blobIndex}.gz`;
+
 const putGzipStream = async (
   files: FileStore,
   key: string,
@@ -101,9 +120,10 @@ const putRawBody = async (
   key: string,
   rawBytes: Uint8Array,
   type: DumpBodyDescriptor['type'],
+  encoding?: DumpBodyDescriptor['encoding'],
 ): Promise<DumpBodyDescriptor> => {
   await putGzipStream(files, key, bytesToStream(rawBytes));
-  return { key, type };
+  return encoding === undefined ? { key, type } : { key, type, encoding };
 };
 
 const putJsonBody = async (
@@ -116,63 +136,170 @@ const putJsonBody = async (
   return { key, type };
 };
 
-const putPreparedBody = async (
+const fetchGzipStream = async (
   files: FileStore,
-  key: string,
-  prepared: PreparedDumpRequestBody,
-): Promise<DumpBodyDescriptor> => {
-  if (prepared.encoding === 'gzip') {
-    await files.put(key, prepared.bytes);
-  } else {
-    await putGzipStream(files, key, bytesToStream(prepared.bytes));
-  }
-  return { key, type: 'bytes' };
-};
-
-const fetchBodyStream = async (
-  files: FileStore,
-  descriptor: DumpBodyDescriptor,
+  fileKey: string,
 ): Promise<ReadableStream<Uint8Array>> => {
-  const gzStream = await files.getStream(descriptor.key);
-  if (!gzStream) throw new Error(`dump body missing for key=${descriptor.key}`);
+  const gzStream = await files.getStream(fileKey);
+  if (!gzStream) throw new Error(`dump body missing for key=${fileKey}`);
   return gzStream.pipeThrough(createGunzipTransform());
 };
 
-export class FileDumpStore implements DumpStore {
-  constructor(private readonly db: SqlDatabase, private readonly files: FileStore) {}
+const collectMaxBlobIndex = (record: DumpWriteRecord): number => {
+  let max = -1;
+  const observe = (body: DumpBlobBody | undefined) => {
+    if (body?.kind === 'spilled' && body.blobIndex > max) {
+      max = body.blobIndex;
+    }
+  };
+  if (record.capture !== undefined) {
+    for (const exchange of record.capture.exchanges) {
+      observe(exchange.request.body);
+      observe(exchange.response?.body);
+    }
+    observe(record.capture.response?.body);
+  }
+  if (record.response.upstream?.body.type === 'bytes') {
+    observe(record.response.upstream.body.body);
+  }
+  return max;
+};
 
-  async prepareRequestBody(body: Uint8Array): Promise<PreparedDumpRequestBody> {
-    return {
-      encoding: 'gzip',
-      bytes: await gzipBytes(body),
-      decodedByteLength: body.byteLength,
+export interface FileDumpStoreOptions {
+  readonly spillThresholdBytes?: number;
+}
+
+export class FileDumpStore implements DumpStore {
+  private readonly spillThresholdBytes: number;
+
+  constructor(
+    private readonly db: SqlDatabase,
+    private readonly files: FileStore,
+    options: FileDumpStoreOptions = {},
+  ) {
+    this.spillThresholdBytes = options.spillThresholdBytes ?? DEFAULT_DUMP_SPILL_THRESHOLD_BYTES;
+  }
+
+  private async stageSingleSpilledFile(
+    fileKey: string,
+    ownerKind: string,
+    ownerKey: string,
+  ): Promise<void> {
+    await this.db
+      .prepare(
+        `INSERT INTO spilled_files (file_key, owner_kind, owner_key, state, collect_after)
+         VALUES (?, ?, ?, 'staged', ?)`,
+      )
+      .bind(fileKey, ownerKind, ownerKey, Date.now() + SPILLED_FILE_STAGE_GRACE_MS)
+      .run();
+  }
+
+  // Retires and deletes a file ONLY if it is still `staged` (never touching
+  // files already adopted into `owned` by `put()`).
+  private async releaseStagedSpilledFile(fileKey: string): Promise<void> {
+    const retired = await this.db
+      .prepare(
+        `UPDATE spilled_files
+         SET state = 'retired', collect_after = 0
+         WHERE file_key = ? AND state = 'staged' AND claim_token IS NULL
+         RETURNING file_key`,
+      )
+      .bind(fileKey)
+      .first<{ file_key: string }>();
+    if (retired === null) return;
+    try {
+      await this.files.deleteKeys([fileKey]);
+      await this.db
+        .prepare(
+          `DELETE FROM spilled_files
+           WHERE file_key = ? AND state = 'retired' AND claim_token IS NULL`,
+        )
+        .bind(fileKey)
+        .run();
+    } catch {
+      // Already retired with collect_after = 0; scheduled sweep will collect.
+    }
+  }
+
+  createSession(keyId: string, recordId: DumpRecordId, startedAt: number): DumpSpillSession {
+    const bucket = hourBucket(startedAt);
+    const stagedKeys: string[] = [];
+    let nextBlobIndex = 0;
+
+    const allocateRequestSpill = (): RequestSpillTarget => {
+      const fileKey = bodyPath(keyId, bucket, recordId, 'req');
+      const ownerKey = JSON.stringify([keyId, recordId]);
+      return {
+        fileKey,
+        start: async rawStream => {
+          await this.stageSingleSpilledFile(fileKey, 'dump-request', ownerKey);
+          stagedKeys.push(fileKey);
+          try {
+            await putGzipStream(this.files, fileKey, rawStream);
+          } catch (error) {
+            await this.releaseStagedSpilledFile(fileKey).catch(() => {});
+            throw error;
+          }
+        },
+      };
     };
+
+    const allocateBlobSpill = (): BlobSpillTarget => {
+      const blobIndex = nextBlobIndex;
+      nextBlobIndex += 1;
+      const fileKey = blobPath(keyId, bucket, recordId, blobIndex);
+      const ownerKey = JSON.stringify([keyId, recordId, blobIndex]);
+      return {
+        fileKey,
+        blobIndex,
+        start: async rawStream => {
+          await this.stageSingleSpilledFile(fileKey, 'dump-blob', ownerKey);
+          stagedKeys.push(fileKey);
+          try {
+            await putGzipStream(this.files, fileKey, rawStream);
+          } catch (error) {
+            await this.releaseStagedSpilledFile(fileKey).catch(() => {});
+            throw error;
+          }
+        },
+      };
+    };
+
+    return createDumpSpillSession({
+      spillThresholdBytes: this.spillThresholdBytes,
+      allocateRequestSpill,
+      allocateBlobSpill,
+      onDiscard: async () => {
+        const keys = stagedKeys.splice(0);
+        await Promise.allSettled(keys.map(key => this.releaseStagedSpilledFile(key)));
+      },
+    });
   }
 
   async put(keyId: string, record: DumpWriteRecord): Promise<void> {
     const bucket = hourBucket(record.meta.completedAt);
-    const requestFileKey = record.request.body.decodedByteLength === 0
+    const requestBody = record.request.body;
+    const preSpilledRequest = requestBody.kind === 'spilled' && requestBody.byteLength > 0 ? requestBody : null;
+    const requestFileKey = preSpilledRequest !== null
       ? null
-      : bodyPath(keyId, bucket, record.meta.id, 'req');
+      : requestBody.kind === 'bytes' && requestBody.bytes.byteLength > 0
+        ? bodyPath(keyId, bucket, record.meta.id, 'req')
+        : null;
     const responseFileKey = record.response.body.type === 'bytes' && record.response.body.body.byteLength === 0
       ? null
       : record.response.body.type === 'none'
         ? null
         : bodyPath(keyId, bucket, record.meta.id, 'resp');
-    // The pre-translation upstream body, when present. Same descriptor shape
-    // as the downstream response body (`{key, type}`), spilled under a
-    // distinct `resp.up` side so the sweep can own it independently.
     const upstream = record.response.upstream;
     const upstreamBody = upstream?.body;
+    const upstreamIsEmptyBytes = upstreamBody?.type === 'bytes'
+      && (upstreamBody.body.kind === 'bytes' ? upstreamBody.body.bytes.byteLength === 0 : upstreamBody.body.byteLength === 0);
     const upstreamFileKey = record.capture !== undefined
       ? bodyPath(keyId, bucket, record.meta.id, 'resp.up')
-      : upstreamBody === undefined
+      : upstreamBody === undefined || upstreamBody.type === 'none' || upstreamIsEmptyBytes
         ? null
-        : upstreamBody.type === 'bytes' && upstreamBody.body.byteLength === 0
-          ? null
-          : upstreamBody.type === 'none'
-            ? null
-            : bodyPath(keyId, bucket, record.meta.id, 'resp.up');
+        : bodyPath(keyId, bucket, record.meta.id, 'resp.up');
+
     const staged = [
       ...(requestFileKey === null ? [] : [{ fileKey: requestFileKey, ownerKind: 'dump-request' }]),
       ...(responseFileKey === null ? [] : [{ fileKey: responseFileKey, ownerKind: 'dump-response' }]),
@@ -193,44 +320,118 @@ export class FileDumpStore implements DumpStore {
         .bind(keyId, record.meta.id, Date.now() + SPILLED_FILE_STAGE_GRACE_MS, JSON.stringify(staged))
         .run();
     }
-    const requestDescriptor = record.request.body.decodedByteLength === 0
-      ? null
-      : await putPreparedBody(this.files, requestFileKey!, record.request.body);
+
+    let requestDescriptor: DumpBodyDescriptor | null = null;
+    if (preSpilledRequest !== null) {
+      requestDescriptor = { key: preSpilledRequest.fileKey, type: 'bytes', encoding: preSpilledRequest.encoding };
+    } else if (requestFileKey !== null && requestBody.kind === 'bytes') {
+      const encoding = requestBody.encoding ?? detectBytesEncoding(requestBody.bytes, contentTypeOf(record.request.headers));
+      requestDescriptor = await putRawBody(this.files, requestFileKey, requestBody.bytes, 'bytes', encoding);
+    }
 
     let responseDescriptor: DumpBodyDescriptor | null = null;
     if (record.response.body.type === 'bytes') {
       if (record.response.body.body.byteLength > 0) {
-        responseDescriptor = await putRawBody(this.files, responseFileKey!, record.response.body.body, 'bytes');
+        const encoding = detectBytesEncoding(record.response.body.body, contentTypeOf(record.response.headers));
+        responseDescriptor = await putRawBody(this.files, responseFileKey!, record.response.body.body, 'bytes', encoding);
       }
     } else if (record.response.body.type === 'stream') {
       const validated = validateDumpStreamEvents(record.response.body.events, `dump record ${record.meta.id} response events`);
       responseDescriptor = await putJsonBody(this.files, responseFileKey!, validated, 'events');
     }
 
+    const blobsToAdopt = new Map<string, number>();
+    let nextDirectBlobIndex = collectMaxBlobIndex(record) + 1;
+
+    const encodeCaptureBody = async (
+      body: DumpBlobBody,
+      contentType: string,
+    ): Promise<StoredCaptureBody> => {
+      if (body.kind === 'spilled') {
+        blobsToAdopt.set(body.fileKey, body.blobIndex);
+        return { fileKey: body.fileKey, encoding: body.encoding };
+      }
+      const encoding = body.encoding ?? detectBytesEncoding(body.bytes, contentType);
+      if (body.bytes.byteLength >= this.spillThresholdBytes) {
+        const blobIndex = nextDirectBlobIndex;
+        nextDirectBlobIndex += 1;
+        const fileKey = blobPath(keyId, bucket, record.meta.id, blobIndex);
+        await this.stageSingleSpilledFile(fileKey, 'dump-blob', JSON.stringify([keyId, record.meta.id, blobIndex]));
+        await putGzipStream(this.files, fileKey, bytesToStream(body.bytes));
+        blobsToAdopt.set(fileKey, blobIndex);
+        return { fileKey, encoding };
+      }
+      return encodeInlineDumpBody(body.bytes, encoding);
+    };
+
     let upstreamDescriptor: DumpBodyDescriptor | null = null;
     if (record.capture !== undefined) {
-      const frame = await encodeCaptureFrame(
-        record.capture,
-        contentTypeOf(record.response.headers),
-        record.response.upstream,
-        `dump record ${record.meta.id}`,
-      );
-      await putGzipStream(this.files, upstreamFileKey!, frame);
-      upstreamDescriptor = { key: upstreamFileKey!, type: 'capture' };
-    } else if (upstreamBody !== undefined) {
-      if (upstreamBody.type === 'bytes') {
-        if (upstreamBody.body.byteLength > 0) {
-          upstreamDescriptor = await putRawBody(this.files, upstreamFileKey!, upstreamBody.body, 'bytes');
+      const exchanges = [];
+      for (const exchange of record.capture.exchanges) {
+        const reqBody = await encodeCaptureBody(exchange.request.body, contentTypeOf(exchange.request.headers));
+        const res = exchange.response === null
+          ? null
+          : {
+              ...exchange.response,
+              body: await encodeCaptureBody(exchange.response.body, contentTypeOf(exchange.response.headers)),
+            };
+        exchanges.push({
+          ...exchange,
+          request: { ...exchange.request, body: reqBody },
+          response: res,
+        });
+      }
+      const finalResponse = record.capture.response === undefined
+        ? undefined
+        : {
+            ...record.capture.response,
+            body: await encodeCaptureBody(record.capture.response.body, contentTypeOf(record.response.headers)),
+          };
+
+      let storedUpstream: StoredDumpCapture['upstream'];
+      if (upstream !== undefined) {
+        if (upstream.body.type === 'stream') {
+          storedUpstream = {
+            ...upstream,
+            body: {
+              type: 'stream',
+              events: validateDumpStreamEvents(upstream.body.events, `dump record ${record.meta.id} upstream response events`),
+            },
+          };
+        } else if (upstream.body.type === 'bytes') {
+          storedUpstream = {
+            ...upstream,
+            body: {
+              type: 'bytes',
+              body: await encodeCaptureBody(upstream.body.body, contentTypeOf(upstream.headers)),
+            },
+          };
+        } else {
+          storedUpstream = { ...upstream, body: { type: 'none' } };
         }
+      }
+
+      const storedCapture = validateStoredCapture({
+        capture: { exchanges, ...(finalResponse === undefined ? {} : { response: finalResponse }) },
+        ...(storedUpstream === undefined ? {} : { upstream: storedUpstream }),
+      }, `dump record ${record.meta.id} capture`);
+      upstreamDescriptor = await putJsonBody(this.files, upstreamFileKey!, storedCapture, 'capture');
+    } else if (upstreamBody !== undefined && upstreamFileKey !== null) {
+      if (upstreamBody.type === 'bytes') {
+        if (upstreamBody.body.kind === 'spilled') {
+          throw new Error(`Standalone upstream body cannot reference a capture blob: ${upstreamBody.body.fileKey}`);
+        }
+        const encoding = upstreamBody.body.encoding ?? detectBytesEncoding(upstreamBody.body.bytes, contentTypeOf(upstream!.headers));
+        upstreamDescriptor = await putRawBody(this.files, upstreamFileKey, upstreamBody.body.bytes, 'bytes', encoding);
       } else if (upstreamBody.type === 'stream') {
         const validated = validateDumpStreamEvents(upstreamBody.events, `dump record ${record.meta.id} upstream response events`);
-        upstreamDescriptor = await putJsonBody(this.files, upstreamFileKey!, validated, 'events');
+        upstreamDescriptor = await putJsonBody(this.files, upstreamFileKey, validated, 'events');
       }
     }
 
     // Files before row — a partial failure leaves orphan files the sweep
     // collects, never an orphan row whose detail fetch would 404.
-    await this.db.prepare(
+    const insertRecord = this.db.prepare(
       `INSERT INTO dump_records
        (key_id, id, created_at, upstream_id, meta_json, request_headers_json, response_headers_json, request_body_descriptor, response_body_descriptor, response_upstream_body_descriptor)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -253,7 +454,26 @@ export class FileDumpStore implements DumpStore {
       upstreamDescriptor === null
         ? null
         : encodeDumpBodyDescriptor(upstreamDescriptor, `dump record ${record.meta.id} upstream response body descriptor`),
-    ).run();
+    );
+
+    if (blobsToAdopt.size === 0) {
+      await insertRecord.run();
+      return;
+    }
+
+    const blobRows = [...blobsToAdopt.entries()].map(([fileKey, blobIndex]) => ({ fileKey, blobIndex }));
+    const insertBlobs = this.db.prepare(
+      `INSERT INTO dump_record_blobs (key_id, record_id, blob_index, file_key)
+       SELECT ?, ?, json_extract(value, '$.blobIndex'), json_extract(value, '$.fileKey')
+       FROM json_each(?)`,
+    ).bind(keyId, record.meta.id, JSON.stringify(blobRows));
+
+    if (this.db.batch !== undefined) {
+      await this.db.batch([insertRecord, insertBlobs]);
+    } else {
+      await insertRecord.run();
+      await insertBlobs.run();
+    }
   }
 
   async list(keyId: string, opts: DumpListOptions): Promise<DumpMetadata[]> {
@@ -306,11 +526,14 @@ export class FileDumpStore implements DumpStore {
       ...decodePersistedDumpMetadata(row.meta_json, `dump record ${recordId} metadata`),
       upstream: hydrateUpstream(row),
     };
-    const sourceOf = (descriptor: DumpBodyDescriptor): BodySource => () => fetchBodyStream(this.files, descriptor);
     const bodyOf = (text: string | null, context: string) => {
       if (text === null) return null;
       const descriptor = decodeDumpBodyDescriptor(text, context);
-      return { descriptor, open: sourceOf(descriptor) };
+      const source: StoredBodySource = {
+        open: () => fetchGzipStream(this.files, descriptor.key),
+        ...(descriptor.encoding === undefined ? {} : { encoding: descriptor.encoding }),
+      };
+      return { descriptor, source };
     };
     const requestBody = bodyOf(row.request_body_descriptor, `dump record ${recordId} request body descriptor`);
     const responseBody = bodyOf(row.response_body_descriptor, `dump record ${recordId} response body descriptor`);
@@ -323,31 +546,30 @@ export class FileDumpStore implements DumpStore {
       ? null
       : decodeDumpHeaders(row.response_headers_json, `dump record ${recordId} response headers`);
 
-    // A capture frame carries the upstream view too. Opening it here surfaces a
-    // missing or corrupt file before the response starts.
-    const captureFrame: OpenedCaptureFrame | null = upstreamBody?.descriptor.type === 'capture'
-      ? await openCaptureFrame(await upstreamBody.open())
-      : null;
+    // Capture JSON holds only small inline bodies and file-key references for
+    // large spilled blobs, so reading and validating it here surfaces missing
+    // or corrupt capture files before streaming starts while keeping zero file
+    // handles open before the consumer pulls.
+    let storedCapture: StoredDumpCapture | null = null;
+    if (upstreamBody?.descriptor.type === 'capture') {
+      const captureBytes = await readStreamBytes(await upstreamBody.source.open());
+      storedCapture = decodeStoredCapture(utf8Decoder.decode(captureBytes), `dump record ${recordId} capture`);
+    }
 
-    // Pass `captureFrame.cancel` to `iterableToStream` too: cancelling the
-    // returned stream before its first pull skips `renderDumpRecordWire`'s
-    // `finally` block because the generator has not entered its body yet.
-    return iterableToStream(
-      signal => renderDumpRecordWire({
-        meta,
-        requestHeaders,
-        requestBody: requestBody?.open ?? null,
-        responseHeaders,
-        responseBody: responseBody === null
-          ? null
-          : { type: responseBody.descriptor.type === 'events' ? 'events' : 'bytes', open: responseBody.open },
-        captureFrame,
-        upstreamBody: upstreamBody === null || captureFrame !== null
-          ? null
-          : { type: upstreamBody.descriptor.type === 'events' ? 'events' : 'bytes', open: upstreamBody.open },
-      }, signal),
-      captureFrame === null ? undefined : () => captureFrame.cancel(),
-    );
+    return iterableToStream(signal => renderDumpRecordWire({
+      meta,
+      requestHeaders,
+      requestBody: requestBody?.source ?? null,
+      responseHeaders,
+      responseBody: responseBody === null
+        ? null
+        : { type: responseBody.descriptor.type === 'events' ? 'events' : 'bytes', ...responseBody.source },
+      storedCapture,
+      openBlob: key => fetchGzipStream(this.files, key),
+      upstreamBody: upstreamBody === null || storedCapture !== null
+        ? null
+        : { type: upstreamBody.descriptor.type === 'events' ? 'events' : 'bytes', ...upstreamBody.source },
+    }, signal));
   }
 
   async deleteExpiredBatch(keyId: string, now: number, limit: number): Promise<number> {
