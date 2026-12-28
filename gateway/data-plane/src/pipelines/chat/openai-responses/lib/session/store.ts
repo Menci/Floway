@@ -272,7 +272,8 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
       if (!this.committedItemIds.has(row.id)) return [row];
       const committed = this.loadedItems.get(row.id);
       if (committed === undefined) throw new Error(`Committed OpenAI Responses item disappeared from request state: ${row.id}`);
-      this.options.contentHasher.assertSameItem(row, committed);
+      // A snapshot can pass the loaded row itself. Only a distinct row can conflict with it.
+      if (row !== committed) this.options.contentHasher.assertSameItem(row, committed);
       return [];
     });
     if (pending.length === 0) return;
