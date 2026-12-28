@@ -299,6 +299,8 @@ export interface SiteSettings {
   // null = this deployment has not chosen a name; the dashboard renders its
   // built-in default and keeps tracking it across releases.
   siteName: string | null;
+  // null = follow runtime default (`defaultOffloadLargeRequestFields`).
+  offloadLargeRequestFields: boolean | null;
 }
 
 export interface SiteSettingsRepo {
@@ -636,6 +638,14 @@ export interface UpstreamResponsesStateRepo extends UpstreamResponsesStateBacken
 }
 
 export interface SpilledFilesRepo {
+  stageInboundBlob(
+    fileKey: string,
+    apiKeyId: string,
+    requestId: string,
+    sequence: number,
+    collectAfter: number,
+  ): Promise<void>;
+  claimStagedInboundBlobs(token: string, fileKeys: readonly string[], now: number): Promise<string[]>;
   claimCollectible(token: string, now: number, staleClaimedBefore: number, limit: number): Promise<string[]>;
   acknowledge(token: string): Promise<number>;
 }

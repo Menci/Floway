@@ -130,6 +130,7 @@ import {
   type WebSearchConfig,
   type WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
+import { isLazyText } from '@floway-dev/json-shared';
 import {
   addDecimalStrings,
   type BillingMetric,
@@ -1114,7 +1115,7 @@ class MemoryPerformanceRepo implements PerformanceRepo {
 }
 
 class MemorySiteSettingsRepo implements SiteSettingsRepo {
-  private settings: SiteSettings = { siteName: null };
+  private settings: SiteSettings = { siteName: null, offloadLargeRequestFields: null };
 
   get(): Promise<SiteSettings> {
     return Promise.resolve({ ...this.settings });
@@ -1737,6 +1738,7 @@ class MemoryOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
     private readonly apiKeys: ApiKeyRepo,
     private readonly clientSettings: ClientSettingsRepo,
     private readonly expirationSweeps: ExpirationSweepsRepo,
+    private readonly spilledFiles: MemorySpilledFilesRepo,
   ) {}
 
   listStoredApiKeyIds(): string[] {
@@ -1815,7 +1817,10 @@ class MemoryOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
       const key = scopedOpenAIResponsesKey(item.apiKeyId, item.id);
       if (!previous.has(key)) previous.set(key, this.store.has(key) ? cloneStoredOpenAIResponsesItem(this.store.get(key)!) : undefined);
     }
-    for (const [key, item] of pending) this.store.set(key, cloneStoredOpenAIResponsesItem(item));
+    for (const [key, item] of pending) {
+      this.spilledFiles.adoptInboundBlobsInValue(item.payload.item, item.apiKeyId);
+      this.store.set(key, cloneStoredOpenAIResponsesItem(item));
+    }
     for (const item of quantizedItems) {
       const stored = this.store.get(scopedOpenAIResponsesKey(item.apiKeyId, item.id))!;
       if (stored.refreshedAt < item.refreshedAt) stored.refreshedAt = item.refreshedAt;
@@ -1973,15 +1978,82 @@ class MemoryOpenAIResponsesSnapshotsRepo implements OpenAIResponsesSnapshotsRepo
 
 class MemorySpilledFilesRepo implements SpilledFilesRepo {
   private readonly files = new Map<string, {
-    collectAfter: number;
+    ownerKind: string;
+    apiKeyId: string | null;
+    state: 'staged' | 'owned' | 'retired';
+    collectAfter: number | null;
     claimToken: string | null;
     claimedAt: number | null;
   }>();
 
+  stageInboundBlob(
+    fileKey: string,
+    apiKeyId: string,
+    _requestId: string,
+    _sequence: number,
+    collectAfter: number,
+  ): Promise<void> {
+    if (this.files.has(fileKey)) {
+      return Promise.reject(new Error(`Duplicate spilled file key: ${fileKey}`));
+    }
+    this.files.set(fileKey, {
+      ownerKind: 'inbound-json-blob',
+      apiKeyId,
+      state: 'staged',
+      collectAfter,
+      claimToken: null,
+      claimedAt: null,
+    });
+    return Promise.resolve();
+  }
+
+  claimStagedInboundBlobs(token: string, fileKeys: readonly string[], now: number): Promise<string[]> {
+    const claimed: string[] = [];
+    for (const key of new Set(fileKeys)) {
+      const file = this.files.get(key);
+      if (file === undefined) continue;
+      if (file.ownerKind !== 'inbound-json-blob' || file.state !== 'staged' || file.claimToken !== null) continue;
+      file.claimToken = token;
+      file.claimedAt = now;
+      claimed.push(key);
+    }
+    return Promise.resolve(claimed.toSorted());
+  }
+
+  adoptInboundBlobsInValue(value: unknown, apiKeyId: string): void {
+    if (isLazyText(value)) {
+      for (const chunk of value.chunks) {
+        if (chunk.kind !== 'blob') continue;
+        const file = this.files.get(chunk.blob.fileKey);
+        if (
+          file?.ownerKind === 'inbound-json-blob'
+          && file.apiKeyId === apiKeyId
+          && file.state === 'staged'
+          && file.claimToken === null
+        ) {
+          file.ownerKind = 'responses-item-blob';
+          file.state = 'owned';
+          file.collectAfter = null;
+        }
+      }
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const entry of value) this.adoptInboundBlobsInValue(entry, apiKeyId);
+      return;
+    }
+    if (value !== null && typeof value === 'object') {
+      for (const entry of Object.values(value)) this.adoptInboundBlobsInValue(entry, apiKeyId);
+    }
+  }
+
   claimCollectible(token: string, now: number, staleClaimedBefore: number, limit: number): Promise<string[]> {
     const keys = [...this.files]
       .filter(([, file]) =>
-        file.collectAfter <= now && (file.claimToken === null || file.claimedAt! < staleClaimedBefore))
+        file.state !== 'owned'
+        && file.collectAfter !== null
+        && file.collectAfter <= now
+        && (file.claimToken === null || file.claimedAt! < staleClaimedBefore))
       .map(([fileKey]) => fileKey)
       .sort()
       .slice(0, limit);
@@ -2002,7 +2074,6 @@ class MemorySpilledFilesRepo implements SpilledFilesRepo {
     }
     return Promise.resolve(changes);
   }
-
 }
 
 interface MemoryExpirationSweepRow extends ExpirationSweepClaim {
@@ -2578,10 +2649,11 @@ export class InMemoryRepo implements Repo {
     this.proxies = proxies;
     this.proxyBackoffs = new MemoryProxyBackoffRepo(backoffRows, proxies, upstreams);
     this.modelAliases = new MemoryModelAliasesRepo();
-    this.openaiResponsesItems = new MemoryOpenAIResponsesItemsRepo(this.apiKeys, this.clientSettings, this.expirationSweeps);
+    const spilledFiles = new MemorySpilledFilesRepo();
+    this.spilledFiles = spilledFiles;
+    this.openaiResponsesItems = new MemoryOpenAIResponsesItemsRepo(this.apiKeys, this.clientSettings, this.expirationSweeps, spilledFiles);
     this.openaiResponsesSnapshots = new MemoryOpenAIResponsesSnapshotsRepo(this.apiKeys, this.clientSettings, this.expirationSweeps);
     this.upstreamResponsesState = new MemoryUpstreamResponsesStateRepo();
-    this.spilledFiles = new MemorySpilledFilesRepo();
     this.agentSetup = new MemoryAgentSetupRepo();
     this.plugins = new MemoryPluginsRepo();
   }

@@ -224,6 +224,7 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
           item.payload,
           hasher,
           this.fileStore,
+          async (fileKey, blobIndex) => await this.tryAdoptInboundBlob(fileKey, item.apiKeyId, item.id, blobIndex),
         ),
         payloadHash: hasher.hashValue(item.payload),
       };
@@ -318,6 +319,42 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
     }
   }
 
+  private async tryAdoptInboundBlob(
+    fileKey: string,
+    apiKeyId: string,
+    itemId: string,
+    blobIndex: number,
+  ): Promise<boolean> {
+    // Re-bind an unclaimed same-tenant inbound-staged blob to this item slot in
+    // one atomic UPDATE so `responses_item_blobs_validate_insert` accepts it
+    // directly without reading or re-uploading the blob bytes. CAST(? AS INTEGER)
+    // is required because `node:sqlite` and D1 bind JS numbers as REAL (`0.0`),
+    // while `NEW.blob_index` inside the trigger has INTEGER affinity (`0`).
+    const row = await this.db
+      .prepare(
+        `UPDATE spilled_files
+         SET owner_kind = 'responses-item-blob',
+             owner_key = json_array(?, ?, CAST(? AS INTEGER)),
+             collect_after = ?
+         WHERE file_key = ?
+           AND owner_kind = 'inbound-json-blob'
+           AND json_extract(owner_key, '$[0]') = ?
+           AND state = 'staged'
+           AND claim_token IS NULL
+         RETURNING file_key`,
+      )
+      .bind(
+        apiKeyId,
+        itemId,
+        blobIndex,
+        Date.now() + SPILLED_FILE_STAGE_GRACE_MS,
+        fileKey,
+        apiKeyId,
+      )
+      .first<{ file_key: string }>();
+    return row !== null;
+  }
+
   private async stageFiles(prepared: readonly PreparedOpenAIResponsesItem[]): Promise<void> {
     const files = prepared.flatMap(({ item, payload }) => [
       ...(payload.file === null
@@ -329,13 +366,15 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
             itemId: item.id,
             blobIndex: null,
           }]),
-      ...payload.blobs.map(blob => ({
-        fileKey: blob.fileKey,
-        ownerKind: 'responses-item-blob',
-        apiKeyId: item.apiKeyId,
-        itemId: item.id,
-        blobIndex: blob.blobIndex,
-      })),
+      ...payload.blobs
+        .filter(blob => blob.kind === 'upload')
+        .map(blob => ({
+          fileKey: blob.fileKey,
+          ownerKind: 'responses-item-blob',
+          apiKeyId: item.apiKeyId,
+          itemId: item.id,
+          blobIndex: blob.blobIndex,
+        })),
     ]);
     if (files.length === 0) return;
     await this.db

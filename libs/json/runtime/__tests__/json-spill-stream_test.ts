@@ -1,0 +1,320 @@
+import { describe, expect, test } from 'vitest';
+
+import {
+  createJsonSpillStreamParser,
+  jsonReplayableBody,
+  JsonStreamParseError,
+} from '../src/index.ts';
+import { readReplayableBody } from '@floway-dev/http';
+import {
+  encodeBase64,
+  isLazyText,
+  isRawNumber,
+  jsonNumberText,
+  parseJSONWithRawNumbers,
+  unspillLazyText,
+  type ExternalBlobEncoding,
+  type ExternalBlobTextHasher,
+  type LazyText,
+  type MaybeRaw,
+} from '@floway-dev/json-shared';
+import { createSha256Hasher, type FileStore } from '@floway-dev/platform';
+
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+class SpyMemoryFileStore implements FileStore {
+  readonly files = new Map<string, Uint8Array>();
+  getCalls = 0;
+  getStreamCalls = 0;
+  putStreamCalls = 0;
+
+  async put(key: string, body: Uint8Array): Promise<void> {
+    this.files.set(key, body.slice());
+  }
+
+  async putStream(key: string, body: ReadableStream<Uint8Array>): Promise<void> {
+    this.putStreamCalls += 1;
+    const reader = body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        chunks.push(value.slice());
+        total += value.byteLength;
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    const merged = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    this.files.set(key, merged);
+  }
+
+  async get(key: string): Promise<Uint8Array | null> {
+    this.getCalls += 1;
+    return this.files.get(key)?.slice() ?? null;
+  }
+
+  async getStream(key: string): Promise<ReadableStream<Uint8Array> | null> {
+    this.getStreamCalls += 1;
+    const bytes = this.files.get(key);
+    if (bytes === undefined) return null;
+    const copy = bytes.slice();
+    return new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(copy);
+        controller.close();
+      },
+    });
+  }
+
+  async deleteKeys(keys: readonly string[]): Promise<void> {
+    for (const key of keys) this.files.delete(key);
+  }
+}
+
+const makeTextHasherFactory = (): (() => ExternalBlobTextHasher) => () => {
+  const hasher = createSha256Hasher();
+  return {
+    updateUtf8(text: string): void {
+      hasher.update(textEncoder.encode(text));
+    },
+    updateBytes(bytes: Uint8Array): void {
+      hasher.update(bytes);
+    },
+    digest(): string {
+      return `sha256:${hasher.digestHex()}`;
+    },
+  };
+};
+
+const parseInChunks = async (
+  raw: Uint8Array | string,
+  chunkSize: number,
+  options: Parameters<typeof createJsonSpillStreamParser>[0],
+): Promise<unknown> => {
+  const bytes = typeof raw === 'string' ? textEncoder.encode(raw) : raw;
+  const parser = createJsonSpillStreamParser(options);
+  for (let offset = 0; offset < bytes.byteLength; offset += chunkSize) {
+    await parser.feed(bytes.subarray(offset, Math.min(bytes.byteLength, offset + chunkSize)));
+  }
+  return await parser.finish();
+};
+
+const deterministicBytes = (length: number): Uint8Array => {
+  const out = new Uint8Array(length);
+  for (let i = 0; i < length; i += 1) {
+    out[i] = (i * 131 + 17) & 0xff;
+  }
+  return out;
+};
+
+describe('createJsonSpillStreamParser', () => {
+  test('matches parseJSONWithRawNumbers on numbers, escapes, surrogates, and __proto__', async () => {
+    const fileStore = new SpyMemoryFileStore();
+    let seq = 0;
+    const json = '{"__proto__":{"polluted":true},"big":9007199254740993,"negZero":-0,"trail":1.50,"exp":1e25,"ok":42,"bools":[true,false,null],"escaped":"line1\\n\\t\\"quote\\"\\\\\\u0041\\uD83D\\uDE00"}';
+
+    const parsed = await parseInChunks(json, 7, {
+      fileStore,
+      allocateFileKey: async (encoding: ExternalBlobEncoding) => `blob/${seq++}.${encoding}`,
+      thresholdBytes: 1024,
+    }) as Record<string, unknown>;
+
+    expect(fileStore.files.size).toBe(0);
+    expect(Object.prototype.hasOwnProperty.call(parsed, '__proto__')).toBe(true);
+    expect(isRawNumber(parsed.big)).toBe(true);
+    expect(jsonNumberText(parsed.big as MaybeRaw<number>)).toBe('9007199254740993');
+    expect(isRawNumber(parsed.negZero)).toBe(true);
+    expect(jsonNumberText(parsed.negZero as MaybeRaw<number>)).toBe('-0');
+    expect(isRawNumber(parsed.trail)).toBe(true);
+    expect(jsonNumberText(parsed.trail as MaybeRaw<number>)).toBe('1.50');
+    expect(parsed.ok).toBe(42);
+    expect(parsed.escaped).toBe('line1\n\t"quote"\\A\u{1F600}');
+
+    const reference = parseJSONWithRawNumbers(json) as Record<string, unknown>;
+    expect(textDecoder.decode(await readReplayableBody(jsonReplayableBody(parsed, fileStore))))
+      .toBe(textDecoder.decode(await readReplayableBody(jsonReplayableBody(reference))));
+  });
+
+  test('spills data URL canonical base64 into inline header + base64-binary blob and raw base64 directly', async () => {
+    const fileStore = new SpyMemoryFileStore();
+    let seq = 0;
+    const pngBytes = deterministicBytes(307); // non-multiple of 3 -> exercises canonical padding `=`
+    const rawBytes = deterministicBytes(300);
+    const dataUrl = `data:image/png;base64,${encodeBase64(pngBytes)}`;
+    const rawBase64 = encodeBase64(rawBytes);
+    const json = JSON.stringify({
+      image_url: dataUrl,
+      source: { type: 'base64', data: rawBase64 },
+      small: 'stays inline',
+    });
+
+    const parsed = await parseInChunks(json, 19, {
+      fileStore,
+      allocateFileKey: async encoding => `blob/${seq++}.${encoding}`,
+      createTextHasher: makeTextHasherFactory(),
+      thresholdBytes: 128,
+    }) as { image_url: LazyText; source: { data: LazyText }; small: string };
+
+    expect(parsed.small).toBe('stays inline');
+
+    expect(isLazyText(parsed.image_url)).toBe(true);
+    expect(parsed.image_url.chunks).toHaveLength(2);
+    expect(parsed.image_url.chunks[0]).toEqual({ kind: 'inline', text: 'data:image/png;base64,' });
+    const imgChunk = parsed.image_url.chunks[1]!;
+    expect(imgChunk.kind).toBe('blob');
+    if (imgChunk.kind === 'blob') {
+      expect(imgChunk.blob.encoding).toBe('base64-binary');
+      expect(imgChunk.blob.rawByteLength).toBe(pngBytes.byteLength);
+      expect(imgChunk.blob.textByteLength).toBe(encodeBase64(pngBytes).length);
+      expect(imgChunk.blob.jsonEscapedByteLength).toBe(encodeBase64(pngBytes).length);
+      expect(imgChunk.blob.textHash).toBe(`sha256:${(() => {
+        const h = createSha256Hasher();
+        h.update(textEncoder.encode(encodeBase64(pngBytes)));
+        return h.digestHex();
+      })()}`);
+    }
+
+    expect(isLazyText(parsed.source.data)).toBe(true);
+    expect(parsed.source.data.chunks).toHaveLength(1);
+    expect(parsed.source.data.chunks[0]!.kind).toBe('blob');
+
+    expect(await unspillLazyText(parsed.image_url, fileStore)).toBe(dataUrl);
+    expect(await unspillLazyText(parsed.source.data, fileStore)).toBe(rawBase64);
+    expect(textDecoder.decode(await readReplayableBody(jsonReplayableBody(parsed, fileStore)))).toBe(json);
+  });
+
+  test('uses zero-reread rope chunking on late non-canonical base64 (newline, bad padding, post-padding, unpadded tail)', async () => {
+    const fileStore = new SpyMemoryFileStore();
+    let seq = 0;
+    const prefix = encodeBase64(deterministicBytes(150)); // 200 canonical chars
+    const suffix = encodeBase64(deterministicBytes(150));
+    const cases = {
+      withNewline: `data:image/png;base64,${prefix}\n${suffix}`,
+      postPadding: `data:image/png;base64,${encodeBase64(deterministicBytes(151))}EXTRA_TAIL_${'x'.repeat(200)}`,
+      unpaddedTail: `data:image/png;base64,${prefix}AB`,
+      nonZeroPadBits: `data:image/png;base64,${prefix}AB==`,
+    };
+    const json = JSON.stringify(cases);
+
+    const parsed = await parseInChunks(json, 23, {
+      fileStore,
+      allocateFileKey: async encoding => `blob/${seq++}.${encoding}`,
+      createTextHasher: makeTextHasherFactory(),
+      thresholdBytes: 128,
+    }) as Record<string, LazyText>;
+
+    expect(fileStore.getCalls).toBe(0);
+    expect(fileStore.getStreamCalls).toBe(0);
+
+    for (const [key, expected] of Object.entries(cases)) {
+      const value = parsed[key]!;
+      expect(isLazyText(value)).toBe(true);
+      expect(value.chunks.length).toBeGreaterThanOrEqual(2);
+      expect(await unspillLazyText(value, fileStore)).toBe(expected);
+    }
+
+    const roundTripped = textDecoder.decode(await readReplayableBody(jsonReplayableBody(parsed, fileStore)));
+    expect(roundTripped).toBe(json);
+  });
+
+  test('uses zero-reread rope chunking for lone UTF-16 surrogates in both utf8 and base64 modes', async () => {
+    const fileStore = new SpyMemoryFileStore();
+    let seq = 0;
+    const utf8Prefix = 'hello "world" \\ line\n'.repeat(20);
+    const utf8Suffix = 'after-surrogate '.repeat(20);
+    const base64Prefix = encodeBase64(deterministicBytes(150));
+    const json = `{"utf8":${JSON.stringify(utf8Prefix).slice(0, -1)}\\uD800${JSON.stringify(utf8Suffix).slice(1)},"b64":"data:image/png;base64,${base64Prefix}\\uDC00${'z'.repeat(200)}"}`;
+
+    const parsed = await parseInChunks(json, 17, {
+      fileStore,
+      allocateFileKey: async encoding => `blob/${seq++}.${encoding}`,
+      createTextHasher: makeTextHasherFactory(),
+      thresholdBytes: 128,
+    }) as { utf8: LazyText; b64: LazyText };
+
+    expect(fileStore.getCalls).toBe(0);
+    expect(fileStore.getStreamCalls).toBe(0);
+    expect(isLazyText(parsed.utf8)).toBe(true);
+    expect(isLazyText(parsed.b64)).toBe(true);
+    expect(await unspillLazyText(parsed.utf8, fileStore)).toBe(`${utf8Prefix}\uD800${utf8Suffix}`);
+    expect(await unspillLazyText(parsed.b64, fileStore)).toBe(`data:image/png;base64,${base64Prefix}\uDC00${'z'.repeat(200)}`);
+
+    const wire = textDecoder.decode(await readReplayableBody(jsonReplayableBody(parsed, fileStore)));
+    expect(JSON.parse(wire)).toEqual({
+      utf8: `${utf8Prefix}\uD800${utf8Suffix}`,
+      b64: `data:image/png;base64,${base64Prefix}\uDC00${'z'.repeat(200)}`,
+    });
+  });
+
+  test('respects nonSpilledKeys, preserves URL schemes inline, and enforces maxBlobs cap', async () => {
+    const fileStore = new SpyMemoryFileStore();
+    let seq = 0;
+    const big = 'a'.repeat(200);
+    const json = JSON.stringify({
+      encrypted_content: big,
+      nested: { arguments: { payload: big } },
+      link: `https://example.com/${'p'.repeat(200)}`,
+      spill1: big,
+      overCap: big,
+    });
+
+    const parsed = await parseInChunks(json, 31, {
+      fileStore,
+      allocateFileKey: async encoding => `blob/${seq++}.${encoding}`,
+      thresholdBytes: 128,
+      maxBlobs: 2,
+      nonSpilledKeys: new Set(['encrypted_content', 'arguments']),
+    }) as Record<string, unknown>;
+
+    expect(typeof parsed.encrypted_content).toBe('string');
+    expect(typeof (parsed.nested as { arguments: { payload: unknown } }).arguments.payload).toBe('string');
+    expect(isLazyText(parsed.link)).toBe(true);
+    expect((parsed.link as LazyText).chunks[0]).toEqual({ kind: 'inline', text: 'https://' });
+    expect(isLazyText(parsed.spill1)).toBe(true);
+    expect(typeof parsed.overCap).toBe('string');
+    expect(fileStore.putStreamCalls).toBe(2);
+    expect(textDecoder.decode(await readReplayableBody(jsonReplayableBody(parsed, fileStore)))).toBe(json);
+  });
+
+  test('rejects invalid UTF-8, invalid JSON syntax, and propagates FileStore putStream errors cleanly', async () => {
+    const fileStore = new SpyMemoryFileStore();
+    let seq = 0;
+
+    await expect(parseInChunks(new Uint8Array([0xff, 0xfe]), 1, {
+      fileStore,
+      allocateFileKey: async encoding => `blob/${seq++}.${encoding}`,
+      thresholdBytes: 64,
+    })).rejects.toBeInstanceOf(JsonStreamParseError);
+
+    await expect(parseInChunks('{"a": 01}', 3, {
+      fileStore,
+      allocateFileKey: async encoding => `blob/${seq++}.${encoding}`,
+      thresholdBytes: 64,
+    })).rejects.toBeInstanceOf(JsonStreamParseError);
+
+    const failingStore: FileStore = {
+      put: fileStore.put.bind(fileStore),
+      putStream: async () => {
+        throw new Error('R2 boom');
+      },
+      get: fileStore.get.bind(fileStore),
+      getStream: fileStore.getStream.bind(fileStore),
+      deleteKeys: fileStore.deleteKeys.bind(fileStore),
+    };
+
+    await expect(parseInChunks(JSON.stringify({ big: 'x'.repeat(200) }), 32, {
+      fileStore: failingStore,
+      allocateFileKey: async encoding => `blob/${seq++}.${encoding}`,
+      thresholdBytes: 64,
+    })).rejects.toThrow('R2 boom');
+  });
+});

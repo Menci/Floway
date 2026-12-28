@@ -45,6 +45,19 @@ export interface LazyTextBlobStore {
   getStream(key: string): Promise<ReadableStream<Uint8Array> | null>;
 }
 
+export interface ExternalBlobTextHasher {
+  updateUtf8(text: string): void;
+  updateBytes(bytes: Uint8Array): void;
+  digest(): string;
+}
+
+// Upper bound on buffered inline `data:<mime>;base64,` headers before falling
+// back to plain UTF-8 spilling so malformed headerless `data:` strings cannot
+// hold unbounded memory.
+export const MAX_INLINE_DATA_URL_HEADER_CHARS = 256;
+
+const URL_SCHEME_PREFIX = /^[A-Za-z][A-Za-z0-9+.-]{0,63}:(?:\/\/)?/;
+
 export interface InlineDataUrlMatch<TRest extends TextValue = TextValue> {
   readonly header: string;
   readonly mimeType: string;
@@ -328,6 +341,18 @@ export function matchInlineDataUrlPrefix(value: TextValue): InlineDataUrlMatch |
     rest,
   };
 }
+
+export const extractInlineUrlPrefix = (value: string): string | null => {
+  if (value.length >= 5 && value.slice(0, 5).toLowerCase() === 'data:') {
+    const comma = value.indexOf(',');
+    if (comma !== -1 && comma < MAX_INLINE_DATA_URL_HEADER_CHARS) {
+      return value.slice(0, comma + 1);
+    }
+    return value.slice(0, 5);
+  }
+  const schemeMatch = URL_SCHEME_PREFIX.exec(value);
+  return schemeMatch === null ? null : schemeMatch[0];
+};
 
 export const containsLazyText = (value: unknown): boolean => {
   if (value === null || typeof value !== 'object') return false;

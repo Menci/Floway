@@ -22,6 +22,7 @@ export {
   createOpenAIResponsesContentHasher,
   type OpenAIResponsesContentHasher,
 } from './openai-responses/hash.ts';
+export { OPENAI_RESPONSES_NON_SPILLED_KEYS } from './openai-responses/payload.ts';
 export {
   OPENAI_RESPONSES_REFRESH_GRANULARITY_MS,
   openaiResponsesStateCutoff,

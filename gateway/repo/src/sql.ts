@@ -1275,18 +1275,26 @@ class SqlSiteSettingsRepo implements SiteSettingsRepo {
 
   async get(): Promise<SiteSettings> {
     const row = await this.db
-      .prepare('SELECT site_name FROM site_settings WHERE id = 1')
-      .first<{ site_name: string | null }>();
+      .prepare('SELECT site_name, offload_large_request_fields FROM site_settings WHERE id = 1')
+      .first<{ site_name: string | null; offload_large_request_fields: number | null }>();
     if (!row) throw new Error('site_settings singleton row missing');
-    return { siteName: row.site_name };
+    return {
+      siteName: row.site_name,
+      offloadLargeRequestFields: row.offload_large_request_fields === null
+        ? null
+        : row.offload_large_request_fields === 1,
+    };
   }
 
   async save(settings: SiteSettings): Promise<void> {
     await this.db
       .prepare(`UPDATE site_settings
-         SET site_name = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         SET site_name = ?, offload_large_request_fields = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
          WHERE id = 1`)
-      .bind(settings.siteName)
+      .bind(
+        settings.siteName,
+        settings.offloadLargeRequestFields === null ? null : (settings.offloadLargeRequestFields ? 1 : 0),
+      )
       .run();
   }
 }

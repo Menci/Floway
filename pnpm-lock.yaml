@@ -530,6 +530,9 @@ importers:
       '@floway-dev/http':
         specifier: workspace:*
         version: link:../../libs/http
+      '@floway-dev/json':
+        specifier: workspace:*
+        version: link:../../libs/json/runtime
       '@floway-dev/json-shared':
         specifier: workspace:*
         version: link:../../libs/json/shared

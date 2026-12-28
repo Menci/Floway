@@ -23,7 +23,7 @@ export {
   type SizeCaps,
 } from './image-processor.ts';
 export { getRuntimeKind, initRuntimeKind } from './runtime-kind.ts';
-export { sha256Hex } from './sha256.ts';
+export { createSha256Hasher, sha256Hex, type Sha256Hasher } from './sha256.ts';
 export { sleep } from './sleep.ts';
 export {
   getSocketDial,

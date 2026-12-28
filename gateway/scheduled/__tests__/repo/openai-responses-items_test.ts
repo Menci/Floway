@@ -10,7 +10,7 @@ import {
 } from '@floway-dev/gateway-repo';
 import type { ApiKey, Repo, StoredOpenAIResponsesItem } from '@floway-dev/gateway-repo';
 import { createSqliteTestDb, InMemoryRepo, prepareStoredOpenAIResponsesPayload } from '@floway-dev/gateway-repo/testing';
-import { encodeBase64, isLazyText, unspillAllLazyText } from '@floway-dev/json-shared';
+import { createLazyText, encodeBase64, isLazyText, unspillAllLazyText } from '@floway-dev/json-shared';
 import { gzipBytes, initFileStore, sha256Hex } from '@floway-dev/platform';
 import { MemoryFileStore } from '@floway-dev/test-utils';
 
@@ -484,4 +484,153 @@ test('SQL hydration retries with every current item identity column after a repl
   });
 
   expect(await repo.openaiResponsesItems.lookupMany(replacement.apiKeyId, [replacement.id], 0)).toEqual([replacement]);
+});
+
+test('SQL adopts same-tenant staged inbound-json-blob leaves zero-copy, copies on second reference or foreign tenant, and reclaims unadopted blobs', async () => {
+  const db = await createSqliteTestDb();
+  const files = new MemoryFileStore();
+  const repo = new SqlRepo(db, files);
+  initRepo(repo);
+  initFileStore(files);
+  const now = atDay(10, DAY_MS / 2);
+  vi.useFakeTimers();
+  vi.setSystemTime(now);
+  await saveKeyWithRetention(repo, 2 * RETENTION_SECONDS);
+  await saveKeyWithRetention(repo, 2 * RETENTION_SECONDS, {
+    id: 'key-b',
+    key: 'raw-key-b',
+    serverSecret: '22'.repeat(32),
+  });
+
+  const hasherB = createOpenAIResponsesContentHasher('22'.repeat(32));
+
+  const makeInboundBlobLeaf = async (
+    ownerApiKeyId: string,
+    contentHasher: ReturnType<typeof createOpenAIResponsesContentHasher>,
+    seq: number,
+    rawBytes: Uint8Array,
+  ) => {
+    const fileKey = `inbound-json-blobs/v1/${ownerApiKeyId}/req-1/${seq}.bin`;
+    const b64 = encodeBase64(rawBytes);
+    const b64Bytes = new TextEncoder().encode(b64);
+    const hasher = contentHasher.createBlobTextHasher();
+    hasher.updateBytes(b64Bytes);
+    await files.put(fileKey, rawBytes);
+    await repo.spilledFiles.stageInboundBlob(fileKey, ownerApiKeyId, 'req-1', seq, now + 60_000);
+    const lazy = createLazyText([
+      { kind: 'inline', text: 'data:image/png;base64,' },
+      {
+        kind: 'blob',
+        blob: {
+          fileKey,
+          encoding: 'base64-binary',
+          rawByteLength: rawBytes.byteLength,
+          textByteLength: b64Bytes.byteLength,
+          jsonEscapedByteLength: b64Bytes.byteLength,
+          sha256: await sha256Hex(rawBytes),
+          textHash: hasher.digest(),
+        },
+      },
+    ]);
+    return { fileKey, lazy, flat: `data:image/png;base64,${b64}` };
+  };
+
+  const imgBytes1 = new Uint8Array(40 * 1024).map((_, i) => (i * 13 + 7) & 0xff);
+  const imgBytes2 = new Uint8Array(40 * 1024).map((_, i) => (i * 19 + 3) & 0xff);
+  const blob1 = await makeInboundBlobLeaf('key-a', TEST_HASHER, 0, imgBytes1);
+  const blobUnadopted = await makeInboundBlobLeaf('key-a', TEST_HASHER, 1, imgBytes2);
+
+  const getSpy = vi.spyOn(files, 'get');
+  const putSpy = vi.spyOn(files, 'put');
+
+  const item1Payload = {
+    item: {
+      type: 'message',
+      id: 'msg-adopt-1',
+      role: 'user',
+      content: [{ type: 'input_image', image_url: blob1.lazy }],
+    },
+  };
+  await repo.openaiResponsesItems.insertMany([{
+    id: 'msg-adopt-1',
+    apiKeyId: 'key-a',
+    payload: item1Payload,
+    itemHash: TEST_HASHER.hashValue(item1Payload.item),
+    refreshedAt: now,
+  }], 0);
+
+  expect(getSpy).toHaveBeenCalledTimes(0);
+  expect(putSpy).toHaveBeenCalledTimes(0);
+
+  const adoptedRow = await db.prepare(
+    'SELECT owner_kind, owner_key, state FROM spilled_files WHERE file_key = ?',
+  ).bind(blob1.fileKey).first<{ owner_kind: string; owner_key: string; state: string }>();
+  expect(adoptedRow).toEqual({
+    owner_kind: 'responses-item-blob',
+    owner_key: JSON.stringify(['key-a', 'msg-adopt-1', 0]),
+    state: 'owned',
+  });
+
+  const token = 'claim-req-1';
+  const claimed = await repo.spilledFiles.claimStagedInboundBlobs(token, [blob1.fileKey, blobUnadopted.fileKey], now);
+  expect(claimed).toEqual([blobUnadopted.fileKey]);
+  await files.deleteKeys(claimed);
+  await repo.spilledFiles.acknowledge(token);
+  expect(await files.get(blobUnadopted.fileKey)).toBeNull();
+  expect(await files.get(blob1.fileKey)).not.toBeNull();
+
+  const item2Payload = {
+    item: {
+      type: 'message',
+      id: 'msg-adopt-2',
+      role: 'user',
+      content: [{ type: 'input_image', image_url: blob1.lazy }],
+    },
+  };
+  await repo.openaiResponsesItems.insertMany([{
+    id: 'msg-adopt-2',
+    apiKeyId: 'key-a',
+    payload: item2Payload,
+    itemHash: TEST_HASHER.hashValue(item2Payload.item),
+    refreshedAt: now,
+  }], 0);
+
+  const item2Blob = await db.prepare(
+    "SELECT file_key FROM responses_item_blobs WHERE api_key_id = 'key-a' AND item_id = 'msg-adopt-2'",
+  ).first<{ file_key: string }>();
+  expect(item2Blob?.file_key).toBeDefined();
+  expect(item2Blob!.file_key).not.toBe(blob1.fileKey);
+
+  const blobCross = await makeInboundBlobLeaf('key-a', hasherB, 2, imgBytes2);
+  const foreignPayload = {
+    item: {
+      type: 'message',
+      id: 'msg-foreign-copy',
+      role: 'user',
+      content: [{ type: 'input_image', image_url: blobCross.lazy }],
+    },
+  };
+  await repo.openaiResponsesItems.insertMany([{
+    id: 'msg-foreign-copy',
+    apiKeyId: 'key-b',
+    payload: foreignPayload,
+    itemHash: hasherB.hashValue(foreignPayload.item),
+    refreshedAt: now,
+  }], 0);
+  expect((await db.prepare('SELECT owner_kind, state FROM spilled_files WHERE file_key = ?').bind(blobCross.fileKey).first<{ owner_kind: string; state: string }>()))
+    .toEqual({ owner_kind: 'inbound-json-blob', state: 'staged' });
+
+  await collectSpilledFiles(now + 120_000);
+  expect(await files.get(blobCross.fileKey)).toBeNull();
+  expect(await db.prepare('SELECT file_key FROM spilled_files WHERE file_key = ?').bind(blobCross.fileKey).first()).toBeNull();
+
+  const loaded = await repo.openaiResponsesItems.lookupMany('key-a', ['msg-adopt-1'], 0);
+  expect(await unspillAllLazyText(loaded[0]!.payload, files)).toEqual({
+    item: {
+      type: 'message',
+      id: 'msg-adopt-1',
+      role: 'user',
+      content: [{ type: 'input_image', image_url: blob1.flat }],
+    },
+  });
 });

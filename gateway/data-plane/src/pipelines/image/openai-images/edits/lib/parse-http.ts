@@ -1,4 +1,4 @@
-import { isJsonObject } from '@floway-dev/json-shared';
+import { isJsonObject, isTextValue, type TextValue } from '@floway-dev/json-shared';
 import { isBase64ImageDataUrl, type HttpRequestBody } from '@floway-dev/protocols/common';
 import type {
   OpenAIImageEditReference,
@@ -12,8 +12,8 @@ const openaiImageEditSource = (value: unknown, path: string): OpenAIImagesEditsS
   }
   const reference = value as { image_url?: unknown; file_id?: unknown };
   const { image_url: imageUrl, file_id: fileId } = reference;
-  if (typeof imageUrl === 'string' && fileId === undefined) {
-    const imageReference = reference as OpenAIImageEditReference & { image_url: string };
+  if (isTextValue(imageUrl) && fileId === undefined) {
+    const imageReference = reference as OpenAIImageEditReference & { image_url: TextValue };
     return isBase64ImageDataUrl(imageUrl)
       ? { type: 'inline', reference: imageReference }
       : { type: 'reference', reference: imageReference };

@@ -8,6 +8,7 @@ export {
   jsonInteger,
   jsonNumberText,
   parseJsonNumber,
+  parseJsonNumberToken,
   parseJSONWithRawNumbers,
   parsePartialJSONWithRawNumbers,
   rawJsonNumber,
@@ -25,5 +26,6 @@ export {
   encodeJsonBody,
   jsonByteChunks,
   jsonEscapedStringUtf8ByteLength,
+  jsonEscapedUtf8ByteLength,
   sliceEndOutsideSurrogatePair,
 } from './json-encode.ts';

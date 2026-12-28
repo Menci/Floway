@@ -1,6 +1,6 @@
 import { deriveServerSecretSubkey } from '../server-secret.ts';
 import type { StoredOpenAIResponsesItem } from '../types.ts';
-import type { ExternalBlobRef } from '@floway-dev/json-shared';
+import type { ExternalBlobRef, ExternalBlobTextHasher } from '@floway-dev/json-shared';
 import {
   createPolyHasher,
   derivePolyHashKey,
@@ -32,6 +32,7 @@ export interface OpenAIResponsesContentHasher {
   readonly incrementalHasher: IncrementalByteHasher;
   hashValue(value: unknown): string;
   assertSameItem(expected: StoredOpenAIResponsesItem, actual: StoredOpenAIResponsesItem): void;
+  createBlobTextHasher(): ExternalBlobTextHasher;
 }
 
 export interface OpenAIResponsesSpillHasher {
@@ -116,10 +117,26 @@ export const createInternalOpenAIResponsesHasher = (
     }
   };
 
+  const createBlobTextHasher = (): ExternalBlobTextHasher => {
+    const hasher = createPolyHasher(key);
+    return {
+      updateUtf8(text: string): void {
+        hasher.updateUtf8String(text);
+      },
+      updateBytes(bytes: Uint8Array): void {
+        hasher.updateBytes(bytes);
+      },
+      digest(): string {
+        return formatPolyHashDigestHex(hasher.digest());
+      },
+    };
+  };
+
   return {
     incrementalHasher,
     hashValue,
     assertSameItem,
+    createBlobTextHasher,
     digestText(text: string): string {
       return formatPolyHashDigestHex(hashUtf8String(key, text));
     },
@@ -137,5 +154,6 @@ export const createOpenAIResponsesContentHasher = (
     incrementalHasher: internal.incrementalHasher,
     hashValue: internal.hashValue,
     assertSameItem: internal.assertSameItem,
+    createBlobTextHasher: internal.createBlobTextHasher,
   };
 };

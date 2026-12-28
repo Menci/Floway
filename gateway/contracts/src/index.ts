@@ -147,6 +147,10 @@ export {
   isSensitiveHeader,
   REDACTED_HEADER_VALUE,
 } from './sensitive-headers.ts';
+export {
+  defaultOffloadLargeRequestFields,
+  resolveOffloadLargeRequestFields,
+} from './site-settings.ts';
 export type {
   MonitoringOverviewScope,
   MonitoringOverviewSnapshot,

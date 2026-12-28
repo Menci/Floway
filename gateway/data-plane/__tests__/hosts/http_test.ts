@@ -25,7 +25,13 @@ import { createMemoryDumpSpillSession } from '@floway-dev/gateway-dump/testing';
 import { initBackgroundSchedulerResolver, initGatewayRuntimeBindingsResolver, type AuthVars } from '@floway-dev/gateway-runtime';
 import { trackBackground } from '@floway-dev/gateway-runtime/testing';
 import { HttpTransportError } from '@floway-dev/http';
-import { parseJSONWithRawNumbers } from '@floway-dev/json-shared';
+import {
+  encodeBase64,
+  isLazyText,
+  parseJSONWithRawNumbers,
+  unspillAllLazyText,
+  type LazyText,
+} from '@floway-dev/json-shared';
 import {
   compile,
   compose,
@@ -44,6 +50,7 @@ import {
   sseRawFrame,
   type HttpRequestBody,
 } from '@floway-dev/protocols/common';
+import { MemoryFileStore } from '@floway-dev/test-utils';
 
 const textEncoder = new TextEncoder();
 
@@ -74,6 +81,7 @@ const mountAuthedTestRoute = (
 };
 
 afterEach(() => {
+  initRuntimeKind('node');
   initBackgroundSchedulerResolver(_c => trackBackground);
 });
 
@@ -748,5 +756,361 @@ describe('parseHttpRequestBody', () => {
     await Promise.allSettled(bg.splice(0));
     expect(discarded).toBe(2);
     expect(env.dumpStubs.stored).toHaveLength(1);
+  });
+});
+
+describe('inbound large-request JSON offloading', () => {
+  class TrackingFileStore extends MemoryFileStore {
+    private readonly liveKeys = new Set<string>();
+
+    override async put(key: string, body: Uint8Array): Promise<void> {
+      await super.put(key, body);
+      this.liveKeys.add(key);
+    }
+
+    override async putStream(key: string, body: ReadableStream<Uint8Array>): Promise<void> {
+      await super.putStream(key, body);
+      this.liveKeys.add(key);
+    }
+
+    override async deleteKeys(keys: readonly string[]): Promise<void> {
+      await super.deleteKeys(keys);
+      for (const key of keys) this.liveKeys.delete(key);
+    }
+
+    keys(): string[] {
+      return [...this.liveKeys];
+    }
+  }
+
+  const LEAF_SIZE_ABOVE_THRESHOLD = 128 * 1024 + 4096;
+
+  const makeLargeMultimodalPayload = () => {
+    const rawPng = new Uint8Array(3_200_000);
+    for (let i = 0; i < rawPng.byteLength; i++) rawPng[i] = (i * 29 + 5) & 0xff;
+    const dataUrl = `data:image/png;base64,${encodeBase64(rawPng)}`;
+    const largeText = `Prefix "quoted"\n中文😀${'segment-'.repeat(Math.ceil(LEAF_SIZE_ABOVE_THRESHOLD / 8))}`;
+    const largeEncrypted = 'e'.repeat(LEAF_SIZE_ABOVE_THRESHOLD);
+    const payload = {
+      model: 'gpt-test',
+      input: [
+        {
+          type: 'message',
+          role: 'user',
+          content: [
+            { type: 'input_image', image_url: dataUrl },
+            { type: 'input_text', text: largeText },
+          ],
+        },
+        {
+          type: 'reasoning',
+          encrypted_content: largeEncrypted,
+        },
+      ],
+    };
+    const json = JSON.stringify(payload);
+    return { payload, json, dataUrl, largeText, largeEncrypted };
+  };
+
+  it('skips siteSettings lookup and FileStore writes for bodies below 4 MiB', async () => {
+    const files = new TrackingFileStore();
+    const env = createTestPipelineEnv({ fileStore: files });
+    const siteSettingsSpy = vi.spyOn(env.repo.siteSettings, 'get');
+    const putStreamSpy = vi.spyOn(files, 'putStream');
+    const bg: Promise<unknown>[] = [];
+    initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
+
+    let observedBody: HttpRequestBody | null = null;
+    const entry = compile(compose({
+      name: 'test:under-threshold',
+      spaces: [gatewaySpace],
+      request: INBOUND_HTTP_REQUEST,
+      response: INBOUND_HTTP_RESPONSE,
+      stages: [defineTerminal({
+        name: 'test:under-threshold',
+        request: { 'inbound.http.body': required<HttpRequestBody>() },
+        response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
+        execute: async req => {
+          observedBody = req['inbound.http.body'];
+          return {
+            'inbound.http.response': inboundHttpResponseValue(
+              { status: 200, headers: [['content-type', 'application/json']] },
+              { kind: 'json', value: { ok: true } },
+            ),
+          };
+        },
+      })],
+    }));
+
+    const app = mountAuthedTestRoute(
+      c => servePipelineHttp(c, { entry, renderHostError: renderOpenAIHostError }),
+      makeTestApiKey({ dumpRetentionSeconds: null }),
+    );
+    initRuntimeKind('cloudflare');
+
+    const smallLargeField = 'x'.repeat(LEAF_SIZE_ABOVE_THRESHOLD);
+    const req = new Request('http://localhost/v1/test', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: smallLargeField }),
+    });
+    Object.defineProperty(req, 'cf', { value: { colo: 'SJC' } });
+    const res = await app.request(req);
+    expect(res.status).toBe(200);
+    await Promise.allSettled(bg);
+
+    expect(siteSettingsSpy).not.toHaveBeenCalled();
+    expect(putStreamSpy).not.toHaveBeenCalled();
+    expect(observedBody).toEqual({ kind: 'json', value: { text: smallLargeField } });
+  });
+
+  it('respects runtime defaults and site_settings overrides for >= 4 MiB requests, keeping non-spilled keys inline and cleaning up staged blobs', async () => {
+    const { payload, json, dataUrl, largeText, largeEncrypted } = makeLargeMultimodalPayload();
+
+    const runCase = async (runtime: 'node' | 'cloudflare', setting: boolean | null, chunked: boolean) => {
+      const files = new TrackingFileStore();
+      const env = createTestPipelineEnv({ fileStore: files });
+      await env.repo.siteSettings.save({ siteName: null, offloadLargeRequestFields: setting });
+      const bg: Promise<unknown>[] = [];
+      initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
+
+      let sawLazyImage = false;
+      let sawLazyText = false;
+      let encryptedType = '';
+      let restoredPayload: unknown = null;
+
+      const entry = compile(compose({
+        name: 'test:offload-check',
+        spaces: [gatewaySpace],
+        request: INBOUND_HTTP_REQUEST,
+        response: INBOUND_HTTP_RESPONSE,
+        stages: [defineTerminal({
+          name: 'test:offload-check',
+          request: { 'inbound.http.body': required<HttpRequestBody>() },
+          response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
+          execute: async req => {
+            if (req['inbound.http.body'].kind !== 'json') throw new Error('expected json');
+            const value = req['inbound.http.body'].value as {
+              input: [
+                { content: [{ image_url: unknown }, { text: unknown }] },
+                { encrypted_content: unknown },
+              ];
+            };
+            const img = value.input[0].content[0].image_url;
+            const txt = value.input[0].content[1].text;
+            sawLazyImage = isLazyText(img);
+            sawLazyText = isLazyText(txt);
+            encryptedType = typeof value.input[1].encrypted_content;
+            restoredPayload = await unspillAllLazyText(value, files);
+            return {
+              'inbound.http.response': inboundHttpResponseValue(
+                { status: 200, headers: [['content-type', 'application/json']] },
+                { kind: 'json', value: { ok: true } },
+              ),
+            };
+          },
+        })],
+      }));
+
+      const app = mountAuthedTestRoute(
+        c => servePipelineHttp(c, { entry, renderHostError: renderOpenAIHostError }),
+        makeTestApiKey({ dumpRetentionSeconds: 3600 }),
+      );
+      initRuntimeKind(runtime);
+
+      const bytes = textEncoder.encode(json);
+      const bodyInit = chunked
+        ? new ReadableStream<Uint8Array>({
+            start(controller) {
+              const step = 256 * 1024;
+              for (let off = 0; off < bytes.byteLength; off += step) {
+                controller.enqueue(bytes.subarray(off, Math.min(off + step, bytes.byteLength)));
+              }
+              controller.close();
+            },
+          })
+        : json;
+
+      const req = new Request('http://localhost/v1/test', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          ...(chunked ? {} : { 'content-length': String(bytes.byteLength) }),
+        },
+        body: bodyInit,
+        ...(chunked ? { duplex: 'half' } : {}),
+      } as RequestInit);
+      if (runtime === 'cloudflare') {
+        Object.defineProperty(req, 'cf', { value: { colo: 'SJC' } });
+      }
+      const res = await app.request(req);
+      expect(res.status).toBe(200);
+      await Promise.allSettled(bg);
+
+      return {
+        sawLazyImage,
+        sawLazyText,
+        encryptedType,
+        restoredPayload,
+        remainingFileKeys: files.keys(),
+        dumpCount: env.dumpStubs.stored.length,
+        dumpRequestBytes: env.dumpStubs.stored[0]?.record.meta.requestBytes,
+      };
+    };
+
+    const nodeDefault = await runCase('node', null, false);
+    expect(nodeDefault.sawLazyImage).toBe(false);
+    expect(nodeDefault.sawLazyText).toBe(false);
+    expect(nodeDefault.restoredPayload).toEqual(payload);
+
+    const cfDefault = await runCase('cloudflare', null, false);
+    expect(cfDefault.sawLazyImage).toBe(true);
+    expect(cfDefault.sawLazyText).toBe(true);
+    expect(cfDefault.encryptedType).toBe('string');
+    expect(cfDefault.restoredPayload).toEqual({
+      ...payload,
+      input: [
+        { type: 'message', role: 'user', content: [{ type: 'input_image', image_url: dataUrl }, { type: 'input_text', text: largeText }] },
+        { type: 'reasoning', encrypted_content: largeEncrypted },
+      ],
+    });
+    expect(cfDefault.remainingFileKeys).toEqual([]);
+    expect(cfDefault.dumpCount).toBe(1);
+    expect(cfDefault.dumpRequestBytes).toBe(textEncoder.encode(json).byteLength);
+
+    const cfDisabled = await runCase('cloudflare', false, false);
+    expect(cfDisabled.sawLazyImage).toBe(false);
+    expect(cfDisabled.sawLazyText).toBe(false);
+
+    const nodeEnabledChunked = await runCase('node', true, true);
+    expect(nodeEnabledChunked.sawLazyImage).toBe(true);
+    expect(nodeEnabledChunked.sawLazyText).toBe(true);
+    expect(nodeEnabledChunked.restoredPayload).toEqual(payload);
+    expect(nodeEnabledChunked.remainingFileKeys).toEqual([]);
+  });
+
+  it('keeps offloaded blobs alive while an SSE stream and background tasks run, then deletes them on teardown', async () => {
+    const { json, dataUrl } = makeLargeMultimodalPayload();
+    const files = new TrackingFileStore();
+    const env = createTestPipelineEnv({ fileStore: files });
+    await env.repo.siteSettings.save({ siteName: null, offloadLargeRequestFields: true });
+    const bg: Promise<unknown>[] = [];
+    initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
+
+    let releaseSecondChunk!: () => void;
+    const secondChunkGate = new Promise<void>(resolve => { releaseSecondChunk = resolve; });
+    let releaseBackground!: () => void;
+    const backgroundGate = new Promise<void>(resolve => { releaseBackground = resolve; });
+    let capturedLazy: LazyText | null = null;
+    let backgroundReadMatched = false;
+
+    const entry = compile(compose({
+      name: 'test:offload-sse',
+      spaces: [gatewaySpace],
+      request: INBOUND_HTTP_REQUEST,
+      response: INBOUND_HTTP_RESPONSE,
+      stages: [defineTerminal({
+        name: 'test:offload-sse',
+        request: { 'inbound.http.body': required<HttpRequestBody>() },
+        response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
+        execute: async (req, scope): Promise<InboundHttpResponse> => {
+          const val = (req['inbound.http.body'] as { kind: 'json'; value: { input: [{ content: [{ image_url: LazyText }] }] } }).value;
+          capturedLazy = val.input[0].content[0].image_url;
+          scope.detach(async () => {
+            await backgroundGate;
+            const restored = await unspillAllLazyText(capturedLazy, files);
+            backgroundReadMatched = restored === dataUrl;
+          });
+          const stream = createStream(scope, () => (async function* () {
+            yield ok(sseFrame('first'));
+            await secondChunkGate;
+            yield ok(sseFrame('second'));
+          })());
+          return {
+            'inbound.http.response': inboundHttpResponseValue(
+              { status: 200, headers: [['content-type', 'text/event-stream']] },
+              { kind: 'sse', stream },
+            ),
+          };
+        },
+      })],
+    }));
+
+    const app = mountAuthedTestRoute(
+      c => servePipelineHttp(c, { entry, renderHostError: renderOpenAIHostError }),
+      makeTestApiKey({ dumpRetentionSeconds: null }),
+    );
+
+    const res = await app.request('http://localhost/v1/test', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: json,
+    });
+    const reader = res.body!.getReader();
+    const first = await reader.read();
+    expect(new TextDecoder().decode(first.value)).toBe('data: first\n\n');
+
+    expect(files.keys().length).toBeGreaterThan(0);
+    expect(await unspillAllLazyText(capturedLazy, files)).toBe(dataUrl);
+
+    releaseSecondChunk();
+    const second = await reader.read();
+    expect(new TextDecoder().decode(second.value)).toBe('data: second\n\n');
+    expect((await reader.read()).done).toBe(true);
+
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(files.keys().length).toBeGreaterThan(0);
+
+    releaseBackground();
+    await Promise.allSettled(bg);
+    expect(backgroundReadMatched).toBe(true);
+    expect(files.keys()).toEqual([]);
+  });
+
+  it('cleans up staged blobs immediately when a >= 4 MiB JSON body fails syntax validation mid-stream', async () => {
+    const { json } = makeLargeMultimodalPayload();
+    const brokenJson = `${json.slice(0, -10)}<<<not-json`;
+    const files = new TrackingFileStore();
+    const env = createTestPipelineEnv({ fileStore: files });
+    await env.repo.siteSettings.save({ siteName: null, offloadLargeRequestFields: true });
+    const bg: Promise<unknown>[] = [];
+    initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
+
+    let observedBody: HttpRequestBody | null = null;
+    const entry = compile(compose({
+      name: 'test:offload-broken-json',
+      spaces: [gatewaySpace],
+      request: INBOUND_HTTP_REQUEST,
+      response: INBOUND_HTTP_RESPONSE,
+      stages: [defineTerminal({
+        name: 'test:offload-broken-json',
+        request: { 'inbound.http.body': required<HttpRequestBody>() },
+        response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
+        execute: async req => {
+          observedBody = req['inbound.http.body'];
+          return {
+            'inbound.http.response': inboundHttpResponseValue(
+              { status: 400, headers: [['content-type', 'application/json']] },
+              { kind: 'json', value: { error: 'invalid json' } },
+            ),
+          };
+        },
+      })],
+    }));
+
+    const app = mountAuthedTestRoute(
+      c => servePipelineHttp(c, { entry, renderHostError: renderOpenAIHostError }),
+      makeTestApiKey({ dumpRetentionSeconds: null }),
+    );
+
+    const res = await app.request('http://localhost/v1/test', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: brokenJson,
+    });
+    expect(res.status).toBe(400);
+    await Promise.allSettled(bg);
+    expect(observedBody).toEqual({ kind: 'text', text: '' });
+    expect(files.keys()).toEqual([]);
   });
 });
