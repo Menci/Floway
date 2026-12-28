@@ -348,4 +348,24 @@ describe('custom transport URLs and auth styles', () => {
       { pathname: '/v1/models', authorization: null, xApiKey: null, xGoogApiKey: 'sk-test' },
     ]);
   });
+
+  test('customFetchModels replaces an existing cursor parameter while preserving other endpoint query parameters', async () => {
+    const config = parseCustomUpstreamConfig({
+      ...(baseRecord.config as Record<string, unknown>),
+      modelsFetch: { enabled: true, authStyle: 'x-api-key', endpoint: '/v1/models?limit=20&after_id=old' },
+    });
+    let observedUrl: string | null = null;
+
+    await withMockedFetch(
+      request => {
+        observedUrl = request.url;
+        return new Response('{}', { status: 200 });
+      },
+      async () => {
+        await customFetchModels(config, { method: 'GET' }, directFetcher, { param: 'after_id', value: 'next/1' });
+      },
+    );
+
+    expect(observedUrl).toBe('https://custom.example.com/v1/models?limit=20&after_id=next%2F1');
+  });
 });
