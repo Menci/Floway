@@ -59,18 +59,17 @@ export function SingleSignOnSection({ groups, initialSettings }: {
     else toasts.succeed(t('settings.singleSignOn.testSucceeded'));
   };
 
-  const row = (name: RowName, control: (label: string) => ReactNode, description?: string) => {
+  const row = (name: RowName, control: (label: string) => ReactNode) => {
     const label = t(`settings.singleSignOn.${name}`);
     return <SettingsExpanderItem
       action={<div className="grid w-[clamp(240px,40cqi,320px)] max-w-full">{control(label)}</div>}
-      description={description}
       header={label}
     />;
   };
 
-  const textRow = (name: TextSetting, description?: string) => row(name, label => (
+  const textRow = (name: TextSetting) => row(name, label => (
     <Input aria-label={label} onChange={(_, data) => patch({ [name]: data.value })} value={draft[name]} />
-  ), description);
+  ));
 
   return <>
     <SettingsExpander
@@ -82,15 +81,15 @@ export function SingleSignOnSection({ groups, initialSettings }: {
       icon={<PersonKey24Regular />}
       toggledOn={draft.enabled}
     >
-      {textRow('providerName', t('settings.singleSignOn.providerNameHint'))}
-      {textRow('publicOrigin', t('settings.singleSignOn.publicOriginHint'))}
+      {textRow('providerName')}
+      {textRow('publicOrigin')}
       {row('redirectUri', label => <Input
         aria-label={label}
         contentAfter={<TooltipIconButton icon={copyOutcomeIcon(outcomeFor())} label={copyLabel(outcomeFor(), t('ui.copy.action'))} onClick={() => copy(redirectUri)} />}
         readOnly
         value={redirectUri}
-      />, t('settings.singleSignOn.redirectUriHint'))}
-      {textRow('issuer', t('settings.singleSignOn.issuerHint'))}
+      />)}
+      {textRow('issuer')}
       {textRow('clientId')}
       {row('clientSecret', label => <SecretInput
         aria-label={label}
@@ -103,7 +102,7 @@ export function SingleSignOnSection({ groups, initialSettings }: {
         revealed={secretVisible}
         value={draft.clientSecret}
       />)}
-      {textRow('scopes', t('settings.singleSignOn.scopesHint'))}
+      {textRow('scopes')}
       {row('defaultGroup', label => <Dropdown
         aria-label={label}
         disabled={groups.length === 0}
@@ -113,7 +112,7 @@ export function SingleSignOnSection({ groups, initialSettings }: {
         value={defaultGroup?.name ?? ''}
       >
         {groups.map(group => <Option key={group.id} text={group.name} value={String(group.id)}>{group.name}</Option>)}
-      </Dropdown>, t('settings.singleSignOn.defaultGroupHint'))}
+      </Dropdown>)}
       {row('sessionTtlHours', label => <Input
         aria-label={label}
         inputMode="numeric"
@@ -121,7 +120,7 @@ export function SingleSignOnSection({ groups, initialSettings }: {
         onChange={(_, data) => patch({ sessionTtlHours: Number(data.value) })}
         type="number"
         value={draft.sessionTtlHours === 0 ? '' : String(draft.sessionTtlHours)}
-      />, t('settings.singleSignOn.sessionTtlHoursHint'))}
+      />)}
       <SettingsExpanderItem
         action={<Button className="whitespace-nowrap" disabled={draft.issuer.trim() === ''} disabledFocusable={busy} onClick={() => void test()}>{t('settings.singleSignOn.test')}</Button>}
         description={t('settings.singleSignOn.connectionHint')}

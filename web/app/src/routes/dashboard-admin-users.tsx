@@ -263,7 +263,7 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
         />}
 
         {tab === 'users' && visibleRemovedUsers.length > 0 && <>
-          <SectionHeader description={t('directory.users.removed.description')} level={4} title={t('directory.users.removed.title')} />
+          <SectionHeader level={4} title={t('directory.users.removed.title')} />
           <ResourceListPanel><RemovedUsersTable
             disabled={busy}
             onRelease={target => { setReleaseError(null); releaseDialog.open(target); }}
