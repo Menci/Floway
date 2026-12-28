@@ -26,6 +26,8 @@ export {
   PAGE_LEAVE_ANIMATIONS,
   REPOSITION_ANIMATION_MS,
   REPOSITION_EASING,
+  SPLIT_VIEW_INLINE_EASING,
+  SPLIT_VIEW_INLINE_MS,
 } from './winui/motion';
 export { NavSelectionIndicator } from './winui/nav-selection-indicator';
 export {

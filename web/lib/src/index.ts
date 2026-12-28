@@ -77,6 +77,7 @@ export {
   type PageTransitionKind,
 } from './page-navigation';
 export { clampPercent, percentText } from './percent';
+export { holdLayoutReaders, whenLayoutRests } from './layout-motion';
 export { prefersReducedMotion } from './reduced-motion';
 export { oneOf, repeatedValues } from './search-params';
 export { installSecureContextCrypto } from './secure-context-crypto';

@@ -32,6 +32,12 @@ interface ScrollAreaProps extends PropsWithChildren {
   contentClassName?: string | undefined;
   noTabIndex?: boolean | undefined;
   /**
+   * For a scroller whose own size, or that of its content, is animated: the
+   * scrollbar follows the first change at once and the rest when they pause.
+   * Following each one measures the whole scroller anew in every frame.
+   */
+  resizesInMotion?: boolean | undefined;
+  /**
    * Styles the scrollport itself -- the box that clips. Padding on the host is
    * outside the clip, so a shadow, focus ring or outline drawn inside the
    * scroller is cut at the scrollport's edge; padding here keeps the overhang.
@@ -122,12 +128,23 @@ const VIEWPORT_STYLES: Record<ScrollAxes, Record<'native' | 'overlay', CSSProper
   },
 };
 
+// Each is the timeout, the longest wait, and whether the first change is taken
+// at once. Only changes of the tree and of sizes come with a motion; the other
+// two are the library's defaults, which its types ask to repeat.
+const MOTION_DEBOUNCE: { [source in 'mutation' | 'resize' | 'event' | 'env']: [number, number, boolean] | [number, number] } = {
+  mutation: [100, 500, true],
+  resize: [100, 500, true],
+  event: [33, 99],
+  env: [222, 666, true],
+};
+
 const initializeScrollArea = (
   host: HTMLElement,
   viewport: HTMLElement,
   axes: ScrollAxes,
   noTabIndex: boolean,
   overlayScrollbarsEnabled: boolean,
+  resizesInMotion: boolean,
 ) => {
   if (!overlayScrollbarsEnabled) return;
   let disposed = false;
@@ -136,6 +153,7 @@ const initializeScrollArea = (
     if (disposed) return;
     instance = OverlayScrollbars({ target: host, elements: { viewport } }, {
       overflow: libraryOverflowFor(axes),
+      ...(resizesInMotion ? { update: { debounce: MOTION_DEBOUNCE } } : {}),
       scrollbars: {
         autoHide: 'leave',
         autoHideSuspend: true,
@@ -156,6 +174,7 @@ const initializeScrollArea = (
 interface ScrollAreaHost {
   axes: ScrollAxes;
   noTabIndex?: boolean;
+  resizesInMotion?: boolean;
   /**
    * A host whose scrollport is built by something else -- a virtualised list
    * owning its own element -- hands it over here instead of taking
@@ -170,7 +189,7 @@ interface ScrollAreaHost {
  * between them. `ScrollArea` is this hook over a plain div; a host that has to
  * be some other element calls the hook directly.
  */
-export const useScrollAreaHost = ({ axes, noTabIndex = false, viewport }: ScrollAreaHost) => {
+export const useScrollAreaHost = ({ axes, noTabIndex = false, resizesInMotion = false, viewport }: ScrollAreaHost) => {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const overlayScrollbarsEnabled = useOverlayScrollbarsEnabled();
@@ -179,8 +198,8 @@ export const useScrollAreaHost = ({ axes, noTabIndex = false, viewport }: Scroll
     const host = hostRef.current;
     const scrollport = viewport === undefined ? viewportRef.current : viewport;
     if (!host || !scrollport) return;
-    return initializeScrollArea(host, scrollport, axes, noTabIndex, overlayScrollbarsEnabled);
-  }, [axes, noTabIndex, overlayScrollbarsEnabled, viewport]);
+    return initializeScrollArea(host, scrollport, axes, noTabIndex, overlayScrollbarsEnabled, resizesInMotion);
+  }, [axes, noTabIndex, overlayScrollbarsEnabled, resizesInMotion, viewport]);
 
   return {
     hostProps: {
@@ -199,9 +218,10 @@ export const ScrollArea = forwardRef<HTMLDivElement, ScrollAreaProps>(function S
   className,
   contentClassName = '',
   noTabIndex = false,
+  resizesInMotion = false,
   viewportClassName,
 }, forwardedRef) {
-  const { hostProps, viewportRef, viewportStyle } = useScrollAreaHost({ axes, noTabIndex });
+  const { hostProps, viewportRef, viewportStyle } = useScrollAreaHost({ axes, noTabIndex, resizesInMotion });
   useImperativeHandle(forwardedRef, () => viewportRef.current as HTMLDivElement, [viewportRef]);
 
   return (

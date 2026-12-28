@@ -15,6 +15,8 @@ const en = {
         label: 'Dashboard navigation',
         open: 'Open navigation',
         close: 'Close navigation',
+        collapse: 'Collapse sidebar',
+        expand: 'Expand sidebar',
         skip: 'Skip to main content',
         groups: {
           providers: 'Providers',

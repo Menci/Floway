@@ -14,6 +14,8 @@ const zhHansCN = {
         label: '控制台导航',
         open: '打开导航',
         close: '关闭导航',
+        collapse: '折叠侧栏',
+        expand: '展开侧栏',
         skip: '跳到主要内容',
         groups: {
           providers: '接入',

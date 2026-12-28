@@ -704,7 +704,7 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       useLocale: '4769768782',
     },
     '@floway-dev/web-lib': {
-      '*': 'd741463c0d',
+      '*': 'cfedcf2825',
       DARK_SCHEME_QUERY: '79be0e4dbe',
       HUE_RAIL_GRADIENT: 'c80ff8e198',
       NO_READING: 'bed8bfb37e',
@@ -741,6 +741,7 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       formatUsd: '537b4e3a69',
       formatUsdNumber: 'bf97c32179',
       hexToOklchHue: 'dac3608151',
+      holdLayoutReaders: '1bc2c23f06',
       hueBadgeTone: 'd815ca778e',
       installSecureContextCrypto: '260daf2838',
       isAbortError: 'cef9cf1e24',
@@ -773,6 +774,7 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       useNow: 'f59f6c8013',
       useSourceMappedStack: '20e112b9a4',
       validateCalendarRange: 'd235518805',
+      whenLayoutRests: '0ad55283aa',
     },
     '@floway-dev/web-ui': {
       '*': 'ee14c26b94',
@@ -892,7 +894,7 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       markdownUrlTransform: '0fc3a3617f',
     },
     '@floway-dev/web-winui': {
-      '*': '235ed6c90b',
+      '*': '9256bf5813',
       Accordion: 'b3bf1f3dea',
       AccordionHeader: 'd5a8c26a54',
       AccordionItem: '701845dcfb',
@@ -973,6 +975,8 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       REPOSITION_EASING: 'e8751fa7a0',
       Radio: '4ce5b53a98',
       RadioGroup: 'bb8a127c85',
+      SPLIT_VIEW_INLINE_EASING: '51cd602428',
+      SPLIT_VIEW_INLINE_MS: '1d5e44835d',
       Spinner: '250218e6a0',
       Switch: 'c0470ad557',
       Tab: '8ba3e98a53',
