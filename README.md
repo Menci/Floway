@@ -32,35 +32,6 @@ Open <http://localhost:8788>, leave the username blank, and sign in with
 Ask your agent or follow the [deployment guide](docker/systemd/README.md) yourself
 to run Floway as a systemd service with Podman.
 
-### Single sign-on
-
-Floway can sign people in through an OpenID Connect provider next to local
-accounts. Create the group new people should join, register
-`https://<your-floway-host>/login/callback` as the redirect URI of a
-confidential client that signs ID tokens with an asymmetric key, and set:
-
-| Variable | Required | Value |
-|---|---|---|
-| `OIDC_ENABLED` | Yes | `true` |
-| `OIDC_ISSUER` | Yes | Issuer exactly as the provider publishes it |
-| `OIDC_CLIENT_ID` | Yes | Client ID |
-| `OIDC_CLIENT_SECRET` | Yes | Client secret |
-| `OIDC_PUBLIC_ORIGIN` | Yes | `https://<your-floway-host>`, the address people open the dashboard at |
-| `OIDC_DEFAULT_GROUP` | Yes | Name of the group; change it here when you rename the group |
-| `OIDC_PROVIDER_NAME` | No | Name on the sign-in button; defaults to `SSO` |
-| `OIDC_SCOPES` | No | Defaults to `openid profile` |
-| `OIDC_SESSION_TTL_HOURS` | No | Lifetime of dashboard sessions opened from now on; defaults to `168` |
-
-The first sign-in creates an ordinary user. Restrict who may sign in at the
-provider, and delete the user in Floway when someone leaves: disabling them at
-the provider alone does not revoke their API keys. A deleted user is turned away
-until an administrator allows them again on the users page, and then starts over
-as a new user.
-
-The Node.js server refuses to start on incomplete settings. Cloudflare Workers
-reports them on the sign-in page once someone follows the button, and names the
-setting in its log.
-
 ## Usage
 
 Add an upstream under **Providers → Upstreams**, then create a key under
