@@ -75,6 +75,9 @@ const USER_BOB: User = {
   deletedAt: null,
 };
 
+// The same user as an account of the identity provider, which has no password.
+const BOUND_BOB: User = { ...USER_BOB, passwordHash: null };
+
 const BOB_IDENTITY: ExternalIdentity = {
   issuer: 'https://sso.example.com/application/o/floway/',
   subject: 'bob-subject',
@@ -338,7 +341,7 @@ describe.each([
 ] as const)('external identity imports (%s)', (_label, makeRepo) => {
   const setupBound = async () => {
     const { app, repo } = setup(await makeRepo());
-    await repo.users.restore({ mode: 'merge', users: [SEED_ADMIN, USER_BOB], externalIdentities: [BOB_IDENTITY] });
+    await repo.users.restore({ mode: 'merge', users: [SEED_ADMIN, BOUND_BOB], externalIdentities: [BOB_IDENTITY] });
     return { app, repo };
   };
 
@@ -346,20 +349,20 @@ describe.each([
     const { app, repo } = await setupBound();
     expect((await doImport(app, 'replace', latestImportData())).status).toBe(200);
     const successor = await repo.users.createNewUser({ username: 'carol', passwordHash: null, isAdmin: false, createdAt: '2026-01-03T00:00:00.000Z', deletedAt: null });
-    expect(successor.id).toBe(USER_BOB.id);
+    expect(successor.id).toBe(BOUND_BOB.id);
     expect(await repo.externalIdentities.getByUserId(successor.id)).toBeNull();
     expect(await repo.externalIdentities.find(BOB_IDENTITY.issuer, BOB_IDENTITY.subject)).toBeNull();
   });
 
   test('a replace import that cannot be written keeps the existing users, bindings, and sessions', async () => {
     const { app, repo } = await setupBound();
-    const session = await repo.sessions.create(USER_BOB.id);
-    const usernameClash = [SEED_ADMIN, { ...USER_BOB, id: 5 }, { ...USER_BOB, id: 6 }];
+    const session = await repo.sessions.create(BOUND_BOB.id);
+    const usernameClash = [SEED_ADMIN, { ...BOUND_BOB, id: 5 }, { ...BOUND_BOB, id: 6 }];
     app.onError((_error, c) => c.json({ error: 'write failed' }, 500));
     expect((await doImport(app, 'replace', latestImportData({ users: usernameClash }))).status).toBe(500);
-    expect(await repo.users.getById(USER_BOB.id)).toEqual(USER_BOB);
+    expect(await repo.users.getById(BOUND_BOB.id)).toEqual(BOUND_BOB);
     expect(await repo.externalIdentities.listAll()).toEqual([BOB_IDENTITY]);
-    expect((await repo.sessions.getByIdAndTouch(session.id))?.userId).toBe(USER_BOB.id);
+    expect((await repo.sessions.getByIdAndTouch(session.id))?.userId).toBe(BOUND_BOB.id);
   });
 
   test.each([
@@ -369,7 +372,7 @@ describe.each([
   ])('a merge is refused before any write when %s', async (_case, externalIdentities) => {
     const { app, repo } = await setupBound();
     const before = (await doExport(app)).data;
-    const result = await doImport(app, 'merge', latestImportData({ users: [SEED_ADMIN, { ...USER_BOB, username: 'mallory' }], externalIdentities }));
+    const result = await doImport(app, 'merge', latestImportData({ users: [SEED_ADMIN, { ...BOUND_BOB, username: 'mallory' }], externalIdentities }));
     expect(result.status).toBe(400);
     expect(result.body.error).toContain('invalid externalIdentities');
     expect((await doExport(app)).data).toEqual(before);
@@ -385,17 +388,17 @@ describe.each([
 
   test('a merge is refused when a bound identity would move to another user id', async () => {
     const { app } = await setupBound();
-    const moved = { ...USER_BOB, id: 9, username: 'bob-moved' };
+    const moved = { ...BOUND_BOB, id: 9, username: 'bob-moved' };
     const result = await doImport(app, 'merge', latestImportData({ users: [SEED_ADMIN, moved], externalIdentities: [{ ...BOB_IDENTITY, userId: moved.id }] }));
     expect(result.status).toBe(400);
-    expect(result.body.error).toContain(`already belongs to user ${USER_BOB.id}`);
+    expect(result.body.error).toContain(`already belongs to user ${BOUND_BOB.id}`);
   });
 
   test('a merge accepts matching bindings and adds new bound users', async () => {
     const { app, repo } = await setupBound();
-    const dave = { ...USER_BOB, id: 7, username: 'dave' };
+    const dave = { ...BOUND_BOB, id: 7, username: 'dave' };
     const daveIdentity = { ...BOB_IDENTITY, subject: 'dave-subject', userId: dave.id };
-    const result = await doImport(app, 'merge', latestImportData({ users: [SEED_ADMIN, USER_BOB, dave], externalIdentities: [BOB_IDENTITY, daveIdentity] }));
+    const result = await doImport(app, 'merge', latestImportData({ users: [SEED_ADMIN, BOUND_BOB, dave], externalIdentities: [BOB_IDENTITY, daveIdentity] }));
     expect(result.status).toBe(200);
     expect(await repo.externalIdentities.listAll()).toEqual([BOB_IDENTITY, daveIdentity]);
   });
@@ -405,10 +408,11 @@ describe.each([
     ['a user outside the payload', { externalIdentities: [{ ...BOB_IDENTITY, userId: 99 }] }],
     ['two identities for one user', { externalIdentities: [BOB_IDENTITY, { ...BOB_IDENTITY, subject: 'other' }] }],
     ['one identity for two users', { externalIdentities: [BOB_IDENTITY, { ...BOB_IDENTITY, userId: SEED_ADMIN.id }] }],
+    ['a bound user who has a password', { users: [SEED_ADMIN, USER_BOB], externalIdentities: [BOB_IDENTITY] }],
   ])('a payload with %s is rejected before any write', async (_case, overrides) => {
     const { app } = await setupBound();
     const before = (await doExport(app)).data;
-    const result = await doImport(app, 'replace', latestImportData({ users: [SEED_ADMIN, USER_BOB], ...overrides }));
+    const result = await doImport(app, 'replace', latestImportData({ users: [SEED_ADMIN, BOUND_BOB], ...overrides }));
     expect(result.status).toBe(400);
     expect(result.body.error).toContain('invalid externalIdentities');
     expect((await doExport(app)).data).toEqual(before);
@@ -889,7 +893,9 @@ test('replace import refuses payload missing user 1', async () => {
 
 test('a full export re-imports verbatim — the export→import round trip is closed', async () => {
   const { app, repo } = setup();
-  await repo.users.restore({ mode: 'merge', users: [SEED_ADMIN, USER_BOB], externalIdentities: [BOB_IDENTITY] });
+  const boundUser = { ...BOUND_BOB, id: 3, username: 'dave' };
+  const boundIdentity = { ...BOB_IDENTITY, userId: boundUser.id };
+  await repo.users.restore({ mode: 'merge', users: [SEED_ADMIN, USER_BOB, boundUser], externalIdentities: [boundIdentity] });
   await repo.apiKeys.save(KEY_A);
   await repo.apiKeys.save({ ...KEY_B, userId: USER_BOB.id, enabled: false });
   await saveUpstreamForTest(repo.upstreams, COPILOT_UPSTREAM);
@@ -928,12 +934,13 @@ test('a full export re-imports verbatim — the export→import round trip is cl
   // invariant, so this test fails the moment the two sides drift.
   const result = await doImport(app, 'replace', exported.data);
   assertEquals(result.status, 200);
-  assertEquals(result.body.imported, { users: 2, externalIdentities: 1, userPreferences: 0, groups: 0, accessRecords: 0, apiKeys: 2, upstreams: 3, proxies: 0, usage: 2, searchUsage: 2, upstreamMetrics: 0, performance: 2 });
+  assertEquals(result.body.imported, { users: 3, externalIdentities: 1, userPreferences: 0, groups: 0, accessRecords: 0, apiKeys: 2, upstreams: 3, proxies: 0, usage: 2, searchUsage: 2, upstreamMetrics: 0, performance: 2 });
 
   // Spot-check fidelity across collection types (order-independent).
   assertEquals((await repo.upstreams.list()).find(u => u.id === 'up_copilot_a')?.state, COPILOT_UPSTREAM.state);
   assertEquals((await repo.users.listIncludingDeleted()).find(u => u.id === USER_BOB.id), USER_BOB);
-  assertEquals(await repo.externalIdentities.listAll(), [BOB_IDENTITY]);
+  assertEquals((await repo.users.listIncludingDeleted()).find(u => u.id === boundUser.id), boundUser);
+  assertEquals(await repo.externalIdentities.listAll(), [boundIdentity]);
   const restoredKeyB = await repo.apiKeys.findByRawKey(KEY_B.key);
   assertEquals(restoredKeyB?.userId, USER_BOB.id);
   assertEquals(restoredKeyB?.enabled, false);

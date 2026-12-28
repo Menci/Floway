@@ -165,7 +165,7 @@ const setup = async (env: Record<string, string> = {}) => {
       OIDC_ISSUER: ISSUER,
       OIDC_CLIENT_ID: CLIENT_ID,
       OIDC_CLIENT_SECRET: CLIENT_SECRET,
-      OIDC_REDIRECT_URI: `${ORIGIN}/login/callback`,
+      OIDC_PUBLIC_ORIGIN: ORIGIN,
       OIDC_DEFAULT_GROUP: 'members',
       ...overrides,
     };
@@ -225,7 +225,7 @@ describe('starting', () => {
   });
 
   test('uses an unprefixed cookie on a loopback http deployment', async () => {
-    await setup({ OIDC_REDIRECT_URI: 'http://127.0.0.1:5174/login/callback' });
+    await setup({ OIDC_PUBLIC_ORIGIN: 'http://127.0.0.1:5174/' });
     const [cookie] = (await requestApp('/auth/oidc/start', {})).headers.getSetCookie();
     expect(cookie).toMatch(/^floway_sign_in_[0-9a-f]{16}=/);
     expect(cookie).not.toContain('Secure');
@@ -470,7 +470,7 @@ describe('provider answers', () => {
     const { repo, provider } = await setup();
     const browser = createBrowser();
     const location = (await browser.start()).headers.get('location')!;
-    provider.secrets.push(...browser.cookies.values(), 'leaked-body');
+    provider.secrets.push(...browser.cookies.values(), 'leaked-body', 'alice-subject');
     const callback = provider.approve(location);
     arrange(provider);
     const response = await browser.complete(callback);
@@ -539,15 +539,122 @@ describe('provider answers', () => {
     ['access_denied', { status: 400, code: 'cancelled' }],
     ['temporarily_unavailable', { status: 502, code: 'provider_unavailable' }],
     ['invalid_scope', { status: 500, code: 'misconfigured' }],
-  ])('an authorization error of %s is reported without its description', async (error, expected) => {
+  ])('an authorization error of %s reaches the browser without its description', async (error, expected) => {
     await setup();
     const browser = createBrowser();
     const state = new URL((await browser.start()).headers.get('location')!).searchParams.get('state')!;
     const response = await browser.complete(new URLSearchParams({ error, error_description: 'provider-text', state }));
     const text = await response.text();
     expect({ status: response.status, code: (JSON.parse(text) as { code: string }).code }).toEqual(expected);
-    expect(text + printed.join('\n')).not.toContain('provider-text');
+    expect(text).not.toContain('provider-text');
     expect(browser.cookies.size).toBe(0);
+  });
+});
+
+// The line after the tag is all that the log of a deployed Worker keeps.
+describe('the log states why sign-in failed', () => {
+  const logged = () => printed.filter(line => line.startsWith('[oidc] ')).map(line => line.split('\n')[0]!.slice('[oidc] '.length));
+  const tokenAnswer = (body: unknown, init: ResponseInit) => (path: string) => path.endsWith('/token/') ? Response.json(body, init) : undefined;
+
+  test.each<[string, (provider: Provider) => void, string]>([
+    [
+      'a refused client',
+      provider => { provider.intercept = tokenAnswer({ error: 'invalid_client', error_description: 'Client authentication failed' }, { status: 400 }); },
+      'server responded with an error in the response body {"status":400,"error":"invalid_client","error_description":"Client authentication failed"}',
+    ],
+    [
+      'a client refused with a challenge',
+      provider => { provider.intercept = tokenAnswer({ error: 'invalid_client', error_description: 'Wrong secret' }, { status: 401, headers: { 'www-authenticate': 'Basic realm="sso"' } }); },
+      'server responded with a challenge in the WWW-Authenticate HTTP Header {"status":401,"error":"invalid_client","error_description":"Wrong secret"}',
+    ],
+    [
+      'a challenge without a readable body',
+      provider => { provider.intercept = path => path.endsWith('/token/') ? new Response('denied', { status: 401, headers: { 'www-authenticate': 'Basic realm="sso"' } }) : undefined; },
+      'server responded with a challenge in the WWW-Authenticate HTTP Header {"status":401}',
+    ],
+    [
+      'an unexpected status',
+      provider => { provider.intercept = path => path.endsWith('/token/') ? new Response('moved', { status: 404, headers: { 'content-type': 'application/json' } }) : undefined; },
+      '"response" is not a conform Token Endpoint response (unexpected HTTP status code) {"status":404,"content_type":"application/json"}',
+    ],
+    [
+      'another audience',
+      provider => { provider.claimOverrides = { aud: 'other-client' }; },
+      'unexpected JWT "aud" (audience) claim value {"expected":"floway-client","actual":"other-client"}',
+    ],
+    [
+      'an expired token',
+      provider => { provider.claimOverrides = { exp: 1000 }; },
+      'unexpected JWT "exp" (expiration time) claim value, expiration is past current timestamp {"actual":1000,"now":1780272000}',
+    ],
+    [
+      'an unpublished key',
+      provider => { provider.signingKey = signingKeys[1]!; },
+      'error when selecting a JWT verification key, no applicable keys found {"alg":"RS256","kid":"second"}',
+    ],
+    [
+      'an unsupported algorithm',
+      provider => { provider.algorithm = 'HS256'; },
+      'unexpected JWT "alg" header parameter {"expected":["RS256"],"alg":"HS256","kid":"first"}',
+    ],
+    ['another nonce', provider => { provider.claimOverrides = { nonce: 'stale-nonce' }; }, 'unexpected ID Token "nonce" claim value'],
+    [
+      'a body that is not JSON',
+      provider => { provider.intercept = path => path.endsWith('/token/') ? new Response('{"access_token":"leaked-body', { headers: { 'content-type': 'application/json' } }) : undefined; },
+      'failed to parse "response" body as JSON',
+    ],
+  ])('%s', async (_case, arrange, expected) => {
+    const { provider } = await setup();
+    vi.useFakeTimers({ now: new Date('2026-06-01T00:00:00Z'), toFake: ['Date'] });
+    const browser = createBrowser();
+    const callback = provider.approve((await browser.start()).headers.get('location')!, { email: 'alice@example.com' });
+    arrange(provider);
+    await browser.complete(callback);
+    expect(logged()).toEqual([`SignInFailure: ${expected}`]);
+    for (const secret of [...provider.secrets, 'alice', 'stale-nonce', 'leaked-body']) expect(printed.join('\n')).not.toContain(secret);
+  });
+
+  test('a description that quotes the request is redacted', async () => {
+    const { provider } = await setup();
+    const browser = createBrowser();
+    const callback = provider.approve((await browser.start()).headers.get('location')!);
+    provider.intercept = tokenAnswer({ error: 'invalid_request', error_description: `code=${callback.get('code')} state=${callback.get('state')} secret=${CLIENT_SECRET}` }, { status: 400 });
+    await browser.complete(callback);
+    expect(logged()[0]).toContain('"error_description":"code=[redacted] state=[redacted] secret=[redacted]"');
+    for (const secret of provider.secrets) expect(printed.join('\n')).not.toContain(secret);
+  });
+
+  test('an authorization error with the description the provider gave', async () => {
+    await setup();
+    const browser = createBrowser();
+    const state = new URL((await browser.start()).headers.get('location')!).searchParams.get('state')!;
+    await browser.complete(new URLSearchParams({ error: 'invalid_scope', error_description: `No such scope\n[oidc] ${state}`, state }));
+    expect(logged()).toEqual(['SignInFailure: authorization response from the server is an error {"error":"invalid_scope","error_description":"No such scope\\n[oidc] [redacted]"}']);
+    expect(printed.join('\n')).not.toContain(state);
+  });
+
+  test('a discovery document that names another issuer', async () => {
+    const { provider } = await setup();
+    provider.intercept = () => Response.json({ issuer: 'https://sso.example.com/other/' });
+    await requestApp('/auth/oidc/start', {});
+    expect(logged()).toEqual([`SignInFailure: "response" body "issuer" property does not match the expected value {"expected":"${ISSUER}","actual":"https://sso.example.com/other/"}`]);
+  });
+
+  test('a failed request with every reason in its chain, and without the bytes attached to it', async () => {
+    const { provider } = await setup();
+    const parserError = Object.assign(new Error('Response does not match the HTTP/1.1 protocol'), { code: 'HPE_INVALID_HEADER_TOKEN', data: 'leaked-body' });
+    const refused = new AggregateError([new Error('connect ECONNREFUSED ::1:443'), new Error('connect ECONNREFUSED 127.0.0.1:443')], '');
+    for (const cause of [parserError, refused]) {
+      provider.intercept = () => { throw new TypeError('fetch failed', { cause }); };
+      await requestApp('/auth/oidc/start', {});
+    }
+    const failed = 'SignInFailure: request to https://sso.example.com failed: fetch failed';
+    expect(logged()).toEqual([
+      `${failed}: Response does not match the HTTP/1.1 protocol`,
+      `${failed}: connect ECONNREFUSED ::1:443: connect ECONNREFUSED 127.0.0.1:443`,
+    ]);
+    expect(printed.join('\n')).toContain('HPE_INVALID_HEADER_TOKEN');
+    expect(printed.join('\n')).not.toContain('leaked-body');
   });
 });
 
@@ -573,9 +680,9 @@ describe('configuration', () => {
     [{ OIDC_ISSUER: '', OIDC_DEFAULT_GROUP: ' ' }, 'OIDC_ISSUER, OIDC_DEFAULT_GROUP'],
     [{ OIDC_ENABLED: 'yes' }, 'OIDC_ENABLED'],
     [{ OIDC_ISSUER: 'http://sso.example.com/' }, 'OIDC_ISSUER'],
-    [{ OIDC_REDIRECT_URI: 'http://floway.example.com/login/callback' }, 'OIDC_REDIRECT_URI'],
-    [{ OIDC_REDIRECT_URI: `${ORIGIN}/auth/oidc/callback` }, '/login/callback'],
-    [{ OIDC_REDIRECT_URI: `${ORIGIN}/login/callback?next=1` }, 'OIDC_REDIRECT_URI'],
+    [{ OIDC_PUBLIC_ORIGIN: 'http://floway.example.com' }, 'OIDC_PUBLIC_ORIGIN'],
+    [{ OIDC_PUBLIC_ORIGIN: `${ORIGIN}/login/callback` }, `such as ${ORIGIN}`],
+    [{ OIDC_PUBLIC_ORIGIN: `${ORIGIN}/?next=1` }, 'OIDC_PUBLIC_ORIGIN'],
     [{ OIDC_SCOPES: 'profile email' }, 'OIDC_SCOPES'],
     [{ OIDC_SESSION_TTL_HOURS: '-1' }, 'OIDC_SESSION_TTL_HOURS'],
     [{ OIDC_SESSION_TTL_HOURS: 'a week' }, 'OIDC_SESSION_TTL_HOURS'],

@@ -116,8 +116,7 @@ test('PATCH /api/users/me/password requires session and a correct current passwo
 
 test('an externally bound user cannot be given a password by an administrator or by themselves', async () => {
   const { adminSession, repo } = await setupAppTest();
-  const passwordHash = await hashPassword('old-pw');
-  const bound = { id: 3, username: 'bob', passwordHash, isAdmin: false, createdAt: '2026-01-01T00:00:00.000Z', deletedAt: null };
+  const bound = { id: 3, username: 'bob', passwordHash: null, isAdmin: false, createdAt: '2026-01-01T00:00:00.000Z', deletedAt: null };
   await repo.users.restore({
     mode: 'merge',
     users: [bound],
@@ -131,10 +130,11 @@ test('an externally bound user cannot be given a password by an administrator or
   const own = await requestApp('/api/users/me/password', {
     method: 'PATCH',
     headers: { 'content-type': 'application/json', 'x-floway-session': session.id },
-    body: JSON.stringify({ currentPassword: 'old-pw', newPassword: 'new-pw' }),
+    body: JSON.stringify({ currentPassword: 'anything', newPassword: 'new-pw' }),
   });
   assertEquals(own.status, 400);
-  assertEquals((await repo.users.getById(3))?.passwordHash, passwordHash);
+  assertEquals(await own.json(), { error: 'This account signs in through single sign-on and cannot have a password.' });
+  expect(await repo.users.getById(3)).toEqual(bound);
 
   assertEquals((await adminPatch(adminSession, 3, { username: 'robert', isAdmin: true })).status, 200);
   expect(await repo.sessions.getByIdAndTouch(session.id)).not.toBeNull();

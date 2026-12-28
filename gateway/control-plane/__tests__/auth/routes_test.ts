@@ -52,7 +52,7 @@ test('/auth/login matches the username case-insensitively', async () => {
   assertEquals(body.user.id, 2);
 });
 
-test('/auth/login refuses the correct password of an externally bound user', async () => {
+test('/auth/login refuses an externally bound user, who has no password', async () => {
   const { repo } = await setupAppTest();
   const alice = { id: 30, username: 'alice', passwordHash: await hashPassword('hunter2'), isAdmin: false, createdAt: '2026-01-01T00:00:00.000Z', deletedAt: null };
   await repo.users.save(alice);
@@ -67,7 +67,7 @@ test('/auth/login refuses the correct password of an externally bound user', asy
 
   await repo.users.restore({
     mode: 'merge',
-    users: [alice],
+    users: [{ ...alice, passwordHash: null }],
     externalIdentities: [{ issuer: 'https://sso.example.com/', subject: 'alice-subject', userId: alice.id, providerUsername: 'alice@example.com', createdAt: '2026-01-01T00:00:00.000Z' }],
   });
   const bound = await login();

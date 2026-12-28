@@ -2,7 +2,7 @@ import type { oidcCompleteBody } from '../../schemas.ts';
 import { openSession } from '../session.ts';
 import { signInProviderAccount } from './account.ts';
 import { readOidcConfig, type OidcConfig } from './config.ts';
-import { SignInFailure, withoutCause, type SignInFailureCode } from './failure.ts';
+import { SignInFailure, type SignInFailureCode } from './failure.ts';
 import { beginAuthorization, completeAuthorization } from './provider.ts';
 import { storeTransaction, takeTransaction } from './transaction.ts';
 import type { User } from '@floway-dev/gateway-repo';
@@ -27,7 +27,7 @@ const resolveConfig = (): OidcConfig | null => {
   try {
     return readOidcConfig();
   } catch (error) {
-    throw withoutCause('misconfigured', error);
+    throw new SignInFailure('misconfigured', error instanceof Error ? error.message : String(error), { cause: error });
   }
 };
 

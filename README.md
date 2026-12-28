@@ -45,7 +45,7 @@ confidential client that signs ID tokens with an asymmetric key, and set:
 | `OIDC_ISSUER` | Yes | Issuer exactly as the provider publishes it |
 | `OIDC_CLIENT_ID` | Yes | Client ID |
 | `OIDC_CLIENT_SECRET` | Yes | Client secret |
-| `OIDC_REDIRECT_URI` | Yes | The redirect URI registered above |
+| `OIDC_PUBLIC_ORIGIN` | Yes | `https://<your-floway-host>`, the address people open the dashboard at |
 | `OIDC_DEFAULT_GROUP` | Yes | Name of the group; change it here when you rename the group |
 | `OIDC_PROVIDER_NAME` | No | Name on the sign-in button; defaults to `SSO` |
 | `OIDC_SCOPES` | No | Defaults to `openid profile` |

@@ -652,10 +652,13 @@ export const parseImportData = async (
     return { type: 'invalid', error: 'invalid users: payload must include user 1 (the primary administrator)' };
   }
   const userIds = new Set(users.records.map(user => user.id));
+  const passwordUserIds = new Set(users.records.filter(user => user.passwordHash !== null).map(user => user.id));
   const externalIdentities = parseCollection('externalIdentities', externalIdentitySchema, value.externalIdentities, {
     arrayError: 'externalIdentities must be an array',
     validateRecord: ({ issuer, subject, userId }, _index, prior) => {
       if (!userIds.has(userId)) return `user ${userId} does not match any user in the payload`;
+      // Password sign-in relies on this: it does not look for an identity.
+      if (passwordUserIds.has(userId)) return `user ${userId} signs in through a provider and cannot have a password`;
       if (prior.some(candidate => candidate.userId === userId)) return `duplicate external identity for user ${userId}`;
       return prior.some(candidate => candidate.issuer === issuer && candidate.subject === subject)
         ? `duplicate external identity ${subject} at ${issuer}`

@@ -27,12 +27,7 @@ const resolveLoginUser = async (c: CtxWithJson<typeof authLoginBody>): Promise<U
     await verifyPassword(password, await dummyPasswordHash());
     return null;
   }
-  if (!(await verifyPassword(password, user.passwordHash))) return null;
-  // An externally bound user signs in only through the provider, even when a
-  // password hash is stored. Checked after the password so that only its
-  // holder could observe the extra query.
-  if (await repo.externalIdentities.getByUserId(user.id)) return null;
-  return user;
+  return await verifyPassword(password, user.passwordHash) ? user : null;
 };
 
 export const authLogin = async (c: CtxWithJson<typeof authLoginBody>) => {

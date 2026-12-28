@@ -13,7 +13,7 @@ const REQUIRED = [
   'OIDC_ISSUER',
   'OIDC_CLIENT_ID',
   'OIDC_CLIENT_SECRET',
-  'OIDC_REDIRECT_URI',
+  'OIDC_PUBLIC_ORIGIN',
   'OIDC_DEFAULT_GROUP',
 ] as const;
 
@@ -69,9 +69,9 @@ export const readOidcConfig = (): OidcConfig | null => {
   const missing = REQUIRED.filter(name => values[name] === '');
   if (missing.length > 0) throw new Error(`OIDC_ENABLED=true requires ${missing.join(', ')}`);
 
-  const redirectUri = readUrl('OIDC_REDIRECT_URI', values.OIDC_REDIRECT_URI);
-  if (redirectUri.href !== `${redirectUri.origin}${CALLBACK_PATH}`) {
-    throw new Error(`OIDC_REDIRECT_URI must be the public Floway origin followed by ${CALLBACK_PATH}`);
+  const publicUrl = readUrl('OIDC_PUBLIC_ORIGIN', values.OIDC_PUBLIC_ORIGIN);
+  if (publicUrl.href !== `${publicUrl.origin}/`) {
+    throw new Error(`OIDC_PUBLIC_ORIGIN must be an origin without a path, such as ${publicUrl.origin}`);
   }
   const scopes = getEnvOptional('OIDC_SCOPES', '').trim() || 'openid profile';
   if (!scopes.split(/\s+/).includes('openid')) throw new Error('OIDC_SCOPES must include openid');
@@ -81,8 +81,8 @@ export const readOidcConfig = (): OidcConfig | null => {
     issuer: readUrl('OIDC_ISSUER', values.OIDC_ISSUER),
     clientId: values.OIDC_CLIENT_ID,
     clientSecret: values.OIDC_CLIENT_SECRET,
-    redirectUri: redirectUri.href,
-    origin: redirectUri.origin,
+    redirectUri: `${publicUrl.origin}${CALLBACK_PATH}`,
+    origin: publicUrl.origin,
     scopes,
     defaultGroup: values.OIDC_DEFAULT_GROUP,
     sessionTtlMs: readSessionTtlMs(),

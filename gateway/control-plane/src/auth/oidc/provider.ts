@@ -1,7 +1,8 @@
 import * as oauth from 'oauth4webapi';
 
 import type { OidcConfig } from './config.ts';
-import { SignInFailure, withoutCause } from './failure.ts';
+import { SignInFailure, type SignInFailureCode } from './failure.ts';
+import { providerFailure } from './provider-failure.ts';
 import type { SignInTransaction } from './transaction.ts';
 import { getFetch } from '@floway-dev/platform';
 
@@ -24,10 +25,7 @@ const providerFetch = async (
   try {
     response = await getFetch()(url, { ...init, body: body ?? null, signal: signal ?? null });
   } catch (error) {
-    // fetch reports the socket or DNS failure as a cause carrying a code.
-    const code = error instanceof Error && error.cause instanceof Error ? Reflect.get(error.cause, 'code') : undefined;
-    const reason = typeof code === 'string' ? code : error instanceof Error ? error.name : 'unknown error';
-    throw new SignInFailure('provider_unavailable', `request to ${new URL(url).origin} failed: ${reason}`);
+    throw await providerFailure('provider_unavailable', error, { context: `request to ${new URL(url).origin} failed` });
   }
   if (response.status >= 500) {
     await response.body?.cancel();
@@ -58,7 +56,7 @@ const discover = async (config: OidcConfig): Promise<oauth.AuthorizationServer> 
     discovered = { issuer, server, expiresAt: Date.now() + DISCOVERY_TTL_MS };
     return server;
   } catch (error) {
-    throw withoutCause('misconfigured', error);
+    throw await providerFailure('misconfigured', error);
   }
 };
 
@@ -88,24 +86,23 @@ export const beginAuthorization = async (config: OidcConfig): Promise<{ url: str
 };
 
 // https://www.rfc-editor.org/rfc/rfc6749#section-4.1.2.1
-const authorizationFailure = (error: oauth.AuthorizationResponseError): SignInFailure => {
+const callbackFailureCode = (error: unknown): SignInFailureCode => {
+  if (!(error instanceof oauth.AuthorizationResponseError)) return 'rejected';
   switch (error.error) {
-  case 'access_denied': return withoutCause('cancelled', error);
+  case 'access_denied': return 'cancelled';
   case 'server_error':
-  case 'temporarily_unavailable': return withoutCause('provider_unavailable', error);
-  default: return withoutCause('misconfigured', error);
+  case 'temporarily_unavailable': return 'provider_unavailable';
+  default: return 'misconfigured';
   }
 };
 
 // https://www.rfc-editor.org/rfc/rfc6749#section-5.2
-const tokenFailure = (error: unknown): SignInFailure => {
+const tokenFailureCode = (error: unknown): SignInFailureCode => {
   // A provider answers 401 with a challenge when it refuses the client itself.
-  if (error instanceof oauth.WWWAuthenticateChallengeError) return withoutCause('misconfigured', error);
-  if (error instanceof oauth.ResponseBodyError) {
-    // The code was already redeemed or has lapsed.
-    return withoutCause(error.error === 'invalid_grant' ? 'expired' : 'misconfigured', error);
-  }
-  return withoutCause('rejected', error);
+  if (error instanceof oauth.WWWAuthenticateChallengeError) return 'misconfigured';
+  if (!(error instanceof oauth.ResponseBodyError)) return 'rejected';
+  // The code was already redeemed or has lapsed.
+  return error.error === 'invalid_grant' ? 'expired' : 'misconfigured';
 };
 
 export const completeAuthorization = async (
@@ -120,12 +117,13 @@ export const completeAuthorization = async (
   const clientAuthentication = server.token_endpoint_auth_methods_supported?.includes('client_secret_post')
     ? oauth.ClientSecretPost(config.clientSecret)
     : oauth.ClientSecretBasic(config.clientSecret);
+  const secrets = [config.clientSecret, callback.get('code') ?? '', transaction.state, transaction.nonce, transaction.codeVerifier];
 
   let parameters: URLSearchParams;
   try {
     parameters = oauth.validateAuthResponse(server, client, callback, transaction.state);
   } catch (error) {
-    throw error instanceof oauth.AuthorizationResponseError ? authorizationFailure(error) : withoutCause('rejected', error);
+    throw await providerFailure(callbackFailureCode(error), error, { secrets });
   }
 
   let claims: oauth.IDToken;
@@ -143,7 +141,7 @@ export const completeAuthorization = async (
     // The provider may have replaced its endpoints or keys since they were
     // read, so the next attempt reads them again.
     discovered = null;
-    throw tokenFailure(error);
+    throw await providerFailure(tokenFailureCode(error), error, { secrets });
   }
   if (claims.sub === '') throw new SignInFailure('rejected', 'the ID token has an empty subject');
   const { preferred_username: username } = claims;
