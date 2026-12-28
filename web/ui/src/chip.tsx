@@ -6,10 +6,13 @@ const useStyles = makeStyles({
   // Fluent sizes the chip to its content, so a long label carries the chip
   // past the column that holds it.
   root: { maxWidth: '100%' },
-  // Clipping removes the grid item's automatic minimum, so the label can
-  // shrink below its content width and produce an ellipsis.
+  // Inline-only clipping paired with `minWidth: 0` lets the grid item shrink
+  // below its content width and produce an ellipsis without slicing tall CJK
+  // glyphs or descenders vertically under `text-box-trim`.
   text: {
-    overflow: 'hidden',
+    minWidth: 0,
+    overflowX: 'clip',
+    overflowY: 'visible',
     textOverflow: 'ellipsis',
   },
 });

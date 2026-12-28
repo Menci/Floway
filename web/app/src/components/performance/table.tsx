@@ -93,9 +93,9 @@ export function PerformanceTable({
         const members = membersByGroup?.get(row.group);
         return <TableRow key={row.group}><TableCell>{members !== undefined
           ? <Tooltip content={<SeriesIncludesText names={members} />} relationship="description">
-              <span className="winui-focus-rect block overflow-hidden text-ellipsis whitespace-nowrap" tabIndex={0}>{displayName}</span>
+              <span className="winui-focus-rect block truncate" tabIndex={0}>{displayName}</span>
             </Tooltip>
-          : <TruncationTooltip content={row.group} relationship="description">{measureRef => <span className="winui-focus-rect block overflow-hidden text-ellipsis whitespace-nowrap" ref={measureRef} tabIndex={0}>{displayName}</span>}</TruncationTooltip>
+          : <TruncationTooltip content={row.group} relationship="description">{measureRef => <span className="winui-focus-rect block truncate" ref={measureRef} tabIndex={0}>{displayName}</span>}</TruncationTooltip>
         }</TableCell><TableTrailingCell>{formatCount(row.requests, locale)}</TableTrailingCell><TableTrailingCell>{formatCount(row.errors, locale)}</TableTrailingCell><TableTrailingCell>{formatPerformanceLatency(row, percentile, locale)}</TableTrailingCell><TableTrailingCell>{formatPerformanceSpeed(row, percentile)}</TableTrailingCell></TableRow>;
       }) : <TableRow><TableCell colSpan={5}><EmptyStateLine>{t('monitoring.performance.empty')}</EmptyStateLine></TableCell></TableRow>}</TableBody>
     </Table></ScrollArea>

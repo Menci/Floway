@@ -46,6 +46,19 @@ export const flowayUnoConfigBase = {
     ['tabular-nums', { 'font-variant-numeric': 'tabular-nums' }],
     ['proportional-nums', { 'font-variant-numeric': 'proportional-nums' }],
     ['rotate-180', { transform: 'rotate(180deg)' }],
+    // Inline-only ellipsis truncation: presetWind3's default `truncate` uses
+    // two-axis `overflow: hidden`, which clips tall CJK glyphs, diacritics, and
+    // descenders vertically (especially under `text-box-trim`). Pairing
+    // `overflow-x: clip` with `overflow-y: visible` preserves vertical ink
+    // without establishing a scroll container; zero-specificity
+    // `:where(..., .truncate) { min-width: 0 }` in `winui/controls/text.css.ts`
+    // keeps flex/grid shrinking intact while yielding to explicit `min-w-*`.
+    ['truncate', {
+      'overflow-x': 'clip',
+      'overflow-y': 'visible',
+      'text-overflow': 'ellipsis',
+      'white-space': 'nowrap',
+    }],
   ] satisfies Array<[string, Record<string, string>]>,
   // `font-mono` belongs to web/winui's monospace stylesheet, not UnoCSS: it
   // scales 1px below the surrounding or stamped type-ramp step and reaches

@@ -1,9 +1,34 @@
 // Text and Divider, restyled from Fluent 2 Web onto WinUI 3.
 //
-// Text contributes no rule: WinUI states no type scale to diff Fluent's ramp
-// against, and text colour is already inherited from the theme layer's
-// TextFillColor remap. The absence of an invented type ramp is deliberate.
+// WinUI states no type scale to diff Fluent's ramp against, and text colour is
+// already inherited from the theme layer's TextFillColor remap, so Text only
+// fixes Fluent's nowrap overflow behavior below.
 export const textCss = `
+/* Fluent's nowrap atom sets two-axis \`overflow: hidden\`, which clips CJK glyphs
+   and descenders vertically whenever a line box is tight and hard-clips inline
+   text without an ellipsis when \`truncate\` is not requested (and collapses flex
+   automatic minimum width to 0, crushing unwrapped labels). Without \`truncate\`,
+   \`wrap={false}\` only prevents wrapping; with \`truncate\`, clip the inline axis
+   alone so vertical ink stays visible while \`text-overflow: ellipsis\` and
+   \`scrollWidth > clientWidth\` measurements keep working. Zero-specificity
+   \`min-width: 0\` preserves flex shrinking while letting caller-supplied minima
+   such as \`min-w-16\` win.
+   https://github.com/microsoft/fluentui/blob/4aa1084999a8c1ac7245724ad6c76210fe80acf6/packages/react-components/react-text/library/src/components/Text/useTextStyles.styles.ts#L31-L40
+   https://drafts.csswg.org/css-overflow-3/#overflow-properties
+   https://drafts.csswg.org/css-flexbox-1/#min-size-auto */
+.fui-Text.fui-Text[data-winui-wrap='false']:not([data-winui-truncate]) {
+  overflow: visible;
+}
+
+:where(.fui-Text[data-winui-wrap='false'][data-winui-truncate], .truncate) {
+  min-width: 0;
+}
+
+.fui-Text.fui-Text[data-winui-wrap='false'][data-winui-truncate] {
+  overflow-x: clip;
+  overflow-y: visible;
+}
+
 /* WinUI names exactly one divider brush, so only Fluent's default appearance --
    the one reading colorNeutralStroke2 -- has something to move onto. That
    appearance reaches the DOM as a hashed atom, so the token it reads is

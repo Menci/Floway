@@ -15,6 +15,8 @@ export const winuiIntentAttribute = 'data-winui-intent';
 const winuiSizeAttribute = 'data-winui-size';
 export const winuiTextSizeAttribute = 'data-winui-text-size';
 export const winuiFontAttribute = 'data-winui-font';
+export const winuiWrapAttribute = 'data-winui-wrap';
+export const winuiTruncateAttribute = 'data-winui-truncate';
 const winuiSeverityMarkAttribute = 'data-winui-severity-mark';
 export const winuiCheckedAttribute = 'data-winui-checked';
 
@@ -185,15 +187,28 @@ export const stampAppearanceAndTextSize = <Component>(
   { prop: 'size', attribute: winuiTextSizeAttribute, fallback: fallbackSize, slots, map: mapSize },
 );
 
-// Fluent's typography components resolve `size` and `font` to hashed Griffel
-// atoms. Stamping the resolved step and monospace font lets monospace.css.ts
-// reduce every step by 1px without callers pairing a second utility class.
+// Fluent's typography components resolve `size`, `font`, `wrap`, and `truncate`
+// to hashed Griffel atoms. Stamping them lets monospace.css.ts scale monospace
+// steps and lets text.css.ts replace Fluent's two-axis `overflow: hidden` with
+// inline-only clipping without losing single-line nowrap semantics.
 // https://github.com/microsoft/fluentui/blob/4aa1084999a8c1ac7245724ad6c76210fe80acf6/packages/react-components/react-text/library/src/components/Text/useText.ts#L19-L26
 export const stampTypography = <Component>(component: Component, defaultSize: number): Component =>
   wrapFluent(component, (props: PropCarrier) => ({
     ...props,
     [winuiTextSizeAttribute]: String(props.size ?? defaultSize),
     ...(props.font === 'monospace' ? { [winuiFontAttribute]: 'monospace' } : {}),
+    ...(props.wrap === false ? { [winuiWrapAttribute]: 'false' } : {}),
+    ...(props.truncate === true ? { [winuiTruncateAttribute]: '' } : {}),
+  }));
+
+// Fluent's TableCellLayout resolves `truncate` to hashed `overflow-x: hidden`
+// atoms across its root, content, and main slots. Stamping the flag lets
+// table.css.ts switch those slots to `overflow-x: clip; overflow-y: visible`.
+// https://github.com/microsoft/fluentui/blob/4aa1084999a8c1ac7245724ad6c76210fe80acf6/packages/react-components/react-table/library/src/components/TableCellLayout/useTableCellLayoutStyles.styles.ts#L16-L37
+export const stampTruncate = <Component>(component: Component): Component =>
+  wrapFluent(component, (props: PropCarrier) => ({
+    ...props,
+    ...(props.truncate === true ? { [winuiTruncateAttribute]: '' } : {}),
   }));
 
 export const wrapAvatar = <Component>(component: Component): Component =>
