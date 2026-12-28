@@ -30,7 +30,11 @@ export const createControlPlaneApp = <const Registrations extends readonly AnyUp
       await next();
       if (c.req.method === 'HEAD' && c.res.body !== null) {
         await c.res.body.cancel();
-        c.res = new Response(null, c.res);
+        c.res = new Response(null, {
+          status: c.res.status,
+          statusText: c.res.statusText,
+          headers: c.res.headers,
+        });
       }
     })
     // The public Agent Setup script endpoints reveal the selected API key as
