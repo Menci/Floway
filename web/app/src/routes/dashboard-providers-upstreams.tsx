@@ -704,7 +704,7 @@ function UpstreamSegment({
         <TableCell className="overflow-x-clip">
           <UpstreamBadge label={record.name} to={canView || canEdit ? upstreamEditorPath(record) : undefined} upstream={record} />
         </TableCell>
-        <TableCell className="overflow-x-clip"><UpstreamDetailsCell record={record} /></TableCell>
+        <TableCell className="overflow-x-clip py-2"><UpstreamDetailsCell record={record} /></TableCell>
         <TableCell><ModelStatus count={record.modelsCache.modelCount} record={record} /></TableCell>
         <TableCentredCell>
           <Switch aria-label={t('upstreams.actions.toggle', { name: record.name })} checked={pendingEnabled?.id === record.id ? pendingEnabled.enabled : record.enabled}

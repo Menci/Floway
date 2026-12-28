@@ -87,7 +87,7 @@ export function UpstreamSignals({ record }: { record: UpstreamRecord }) {
   const preferences = useUserPreferences();
   const { plan, signals } = upstreamReadout(record, t, locale, now, preferences.quotaDisplay);
 
-  return <div className="flex items-baseline gap-x-1.5 min-w-0">
+  return <div className={mergeClasses('flex items-baseline min-w-0', signals.length > 0 ? 'flex-wrap gap-x-2.5 gap-y-0.5' : 'gap-x-1.5')}>
     <Text
       size={200}
       className={mergeClasses('text-fui-fg3', signals.length === 0 ? 'min-w-0' : 'flex-none')}
@@ -97,14 +97,12 @@ export function UpstreamSignals({ record }: { record: UpstreamRecord }) {
     >
       {signals.length === 0 ? plan : t('upstreamWeb.signals.plan', { plan })}
     </Text>
-    {signals.length > 0 && <div className="flex items-baseline gap-x-3 min-w-0">
-      {signals.map(signal => <Tooltip content={signal.detail} key={signal.key} relationship="description">
-        <span className={mergeClasses('winui-focus-rect inline-flex items-baseline gap-1 min-w-0', styles.signal)} tabIndex={0}>
-          {signal.percent !== null && <ProgressRing percent={preferences.quotaDisplay === 'used' ? signal.percent : 100 - signal.percent} tone={quotaRingTone(signal.percent)} />}
-          <Text size={200} className={mergeClasses('flex-none tabular-nums', signal.blocked === true ? styles.blocked : styles.value)} weight="medium" wrap={false}>{signal.value}</Text>
-          {signal.label !== null && <Text size={200} className={mergeClasses('tabular-nums', styles.label)} truncate wrap={false}>{signal.label}</Text>}
-        </span>
-      </Tooltip>)}
-    </div>}
+    {signals.map(signal => <Tooltip content={signal.detail} key={signal.key} relationship="description">
+      <span className={mergeClasses('winui-focus-rect inline-flex items-baseline gap-1 flex-none max-w-full', styles.signal)} tabIndex={0}>
+        {signal.percent !== null && <ProgressRing percent={preferences.quotaDisplay === 'used' ? signal.percent : 100 - signal.percent} tone={quotaRingTone(signal.percent)} />}
+        <Text size={200} className={mergeClasses('flex-none tabular-nums', signal.blocked === true ? styles.blocked : styles.value)} weight="medium" wrap={false}>{signal.value}</Text>
+        {signal.label !== null && <Text size={200} className={mergeClasses('min-w-0 tabular-nums', styles.label)} truncate wrap={false}>{signal.label}</Text>}
+      </span>
+    </Tooltip>)}
   </div>;
 }
