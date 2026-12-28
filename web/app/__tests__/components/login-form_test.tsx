@@ -52,6 +52,10 @@ describe('single sign-on', () => {
     const action = screen.getByText(i18n.t('auth.singleSignOn.action', { provider: 'Authentik' })).closest('a')!;
     expect(action.getAttribute('href')).toBe('http://127.0.0.1:5174/auth/oidc/start');
     expect(screen.getByRole('button', { name: i18n.t('auth.login.submit') })).toBeTruthy();
+    // The ADMIN_KEY hint explains the password form, so it stays inside it.
+    const form = document.querySelector('form')!;
+    expect(form.querySelector('code')?.textContent).toBe('ADMIN_KEY');
+    expect(form.contains(action)).toBe(false);
   });
 
   it.each([

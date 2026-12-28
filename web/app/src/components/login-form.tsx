@@ -142,29 +142,15 @@ export function LoginForm() {
           />
         </Field>
 
-        {/* Full width so the buttons sit flush under the fields above them. */}
-        <div className="mt-3.5 grid gap-2">
-          <Button
-            appearance="primary"
-            className={`w-full ${CONTROL_ROW_CLASS}`}
-            disabledFocusable={isSubmitting}
-            type="submit"
-          >
-            {t('auth.login.submit')}
-          </Button>
-          {/* A document navigation: the gateway answers it with a redirect to
-              the identity provider. */}
-          {singleSignOn && (
-            <Button
-              as="a"
-              className={`w-full ${CONTROL_ROW_CLASS}`}
-              disabledFocusable={isSubmitting}
-              href={singleSignOn.start_url}
-            >
-              {t('auth.singleSignOn.action', { provider: singleSignOn.provider_name })}
-            </Button>
-          )}
-        </div>
+        {/* Full width so the button sits flush under the fields above it. */}
+        <Button
+          appearance="primary"
+          className={`mt-3.5 w-full ${CONTROL_ROW_CLASS}`}
+          disabledFocusable={isSubmitting}
+          type="submit"
+        >
+          {t('auth.login.submit')}
+        </Button>
 
         <p className="m-0 text-center text-fui-base200 leading-[var(--lineHeightBase300)] text-fui-fg2">
           <Trans
@@ -177,6 +163,21 @@ export function LoginForm() {
           />
         </p>
       </form>
+
+      {singleSignOn && (
+        <div className="mt-2 border-t border-t-solid border-fui-divider pt-5">
+          {/* A document navigation: the gateway answers it with a redirect to
+              the identity provider. */}
+          <Button
+            as="a"
+            className={`w-full ${CONTROL_ROW_CLASS}`}
+            disabledFocusable={isSubmitting}
+            href={singleSignOn.start_url}
+          >
+            {t('auth.singleSignOn.action', { provider: singleSignOn.provider_name })}
+          </Button>
+        </div>
+      )}
 
       {serverError && (
         <OutcomeMessageBar className="mt-[18px]" onDismiss={() => setServerError(null)}>
