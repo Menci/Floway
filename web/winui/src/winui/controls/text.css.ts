@@ -20,7 +20,7 @@ export const textCss = `
   overflow: visible;
 }
 
-:where(.fui-Text[data-winui-wrap='false'][data-winui-truncate]) {
+:where(.fui-Text[data-winui-wrap='false'][data-winui-truncate], .truncate) {
   min-width: 0;
 }
 

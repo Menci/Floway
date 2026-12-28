@@ -20,7 +20,7 @@ const rowTitleClass = 'winui-focus-rect text-fui-fg1 no-underline hover:underlin
 // second editor competing over the same record rather than a second view of
 // anything. What earns an anchor is a view a reader would want beside another.
 //
-// Inline-only clipping (`overflow-x-clip overflow-y-visible`) produces an
+// Inline-only `truncate` (`overflow-x: clip; overflow-y: visible`) produces an
 // ellipsis without slicing descenders or CJK glyphs vertically; the explicit
 // leading keeps the focus rect aligned with the body text step.
 // Fluent clones a Tooltip's trigger element, so any prop this button drops --
@@ -32,7 +32,7 @@ export function RowTitleButton({ children, onClick, ...trigger }: {
   children: ReactNode;
   onClick: () => void;
 } & RowTitleTriggerProps) {
-  return <button className={mergeClasses(rowTitleClass, 'floway-control-label block bg-transparent border-0 cursor-pointer leading-[var(--lineHeightBase300)] min-w-0 max-w-full overflow-x-clip overflow-y-visible text-ellipsis whitespace-nowrap p-0 text-fui-base300 text-left')} onClick={onClick} type="button" {...trigger}>
+  return <button className={mergeClasses(rowTitleClass, 'floway-control-label block bg-transparent border-0 cursor-pointer leading-[var(--lineHeightBase300)] min-w-0 max-w-full truncate p-0 text-fui-base300 text-left')} onClick={onClick} type="button" {...trigger}>
     {children}
   </button>;
 }

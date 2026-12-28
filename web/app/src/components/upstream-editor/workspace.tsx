@@ -551,8 +551,8 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
             })}
           </List>
         : <ScrollArea axes="horizontal" className="min-w-0">
-            <Table aria-label={t('models.editor.title')} className="w-full min-w-[664px]">
-              <TableColumns widths={['80px', '25%', '88px', null, '80px', TABLE_ACTIONS_WIDTH]} />
+            <Table aria-label={t('models.editor.title')} className="w-full min-w-[688px]">
+              <TableColumns widths={['80px', '25%', '112px', null, '80px', TABLE_ACTIONS_WIDTH]} />
               <TableHeader><TableRow><TableCentredHeader>{t('models.editor.enabled')}</TableCentredHeader><TableHeaderCell>{t('models.editor.name')}</TableHeaderCell><TableCentredHeader>{t('models.editor.kind')}</TableCentredHeader><TableHeaderCell>{t('models.editor.id')}</TableHeaderCell><TableCentredHeader>{t('models.editor.source')}</TableCentredHeader><TableActionsHeader /></TableRow></TableHeader>
               <TableBody>{filtered.length === 0 ? <TableRow><TableCell colSpan={6}><EmptyStateLine>{t('models.editor.noMatches')}</EmptyStateLine></TableCell></TableRow> : filtered.map(row => {
                 const id = publicModelId(row.config); return <TableRow className="h-14" key={row.key}>
@@ -565,7 +565,7 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
                     </TruncationTooltip>
                   </TableCell>
                   <TableCentredCell>{t(`models.editor.kindValue.${row.config.kind}`)}</TableCentredCell>
-                  <TableCell className="overflow-x-clip"><span className="flex items-center gap-1 min-w-0 max-w-full"><TruncationTooltip content={id} relationship="label">{measureRef => <code className="winui-focus-rect block min-w-0 max-w-[calc(100%-36px)] overflow-x-clip overflow-y-visible text-ellipsis whitespace-nowrap leading-[var(--lineHeightBase300)]" ref={measureRef} tabIndex={0}>{id}</code>}</TruncationTooltip><TooltipIconButton className="flex-none" icon={copyOutcomeIcon(outcomeFor(id))} label={copyLabel(outcomeFor(id), t('models.editor.copy'))} onClick={() => copy(id, id)} /></span></TableCell>
+                  <TableCell className="overflow-x-clip"><span className="flex items-center gap-1 min-w-0 max-w-full"><TruncationTooltip content={id} relationship="label">{measureRef => <code className="winui-focus-rect block min-w-0 max-w-[calc(100%-36px)] truncate leading-[var(--lineHeightBase300)]" ref={measureRef} tabIndex={0}>{id}</code>}</TruncationTooltip><TooltipIconButton className="flex-none" icon={copyOutcomeIcon(outcomeFor(id))} label={copyLabel(outcomeFor(id), t('models.editor.copy'))} onClick={() => copy(id, id)} /></span></TableCell>
                   <TableCentredCell>{sourceLabel(row)}</TableCentredCell>
                   <TableCell><TableActions><TooltipIconButton icon={<EditRegular />} label={t('models.editor.editNamed', { name: row.config.display_name ?? id })} onClick={() => openRow(row)} />{deleteButton(row, id)}</TableActions></TableCell>
                 </TableRow>;

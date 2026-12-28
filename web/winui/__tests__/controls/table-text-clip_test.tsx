@@ -82,7 +82,7 @@ describe('TableCellLayout and Text inline-only clipping', () => {
 
     const nowrapTruncateMinWidth = declarationsMatching(
       textCss,
-      selector => selector === ":where(.fui-Text[data-winui-wrap='false'][data-winui-truncate])",
+      selector => selector === ":where(.fui-Text[data-winui-wrap='false'][data-winui-truncate], .truncate)",
     );
     expect(nowrapTruncateMinWidth.get('min-width')).toBe('0');
   });
