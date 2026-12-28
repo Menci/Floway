@@ -14,6 +14,7 @@ import {
 } from '../components/requests/record-detail-client';
 import { useDumpSubscription } from '../components/requests/use-dump-subscription';
 import { useTranslation } from '../i18n/translation';
+import { ensureUpstreamKindsResolved } from '../upstreams';
 import type { Route } from './+types/dashboard-monitor-requests';
 import { dashboardWorkspaceHandle } from './dashboard-route-handle';
 import { requireDashboardSession } from './guards';
@@ -41,11 +42,20 @@ interface LoaderData extends LoadedRecordDetail {
   selectedKeyId: string | null;
 }
 
-const loadRecordDetail = (
+const loadRecordDetail = async (
   keyId: string,
   recordId: string,
   signal?: AbortSignal,
-): Promise<LoadedRecordDetail> => loadRecordDetailOffThread(keyId, recordId, signal);
+): Promise<LoadedRecordDetail> => {
+  const loaded = await loadRecordDetailOffThread(keyId, recordId, signal);
+  if (signal?.aborted) return EMPTY_RECORD_DETAIL;
+  const kind = loaded.summary?.meta.upstream?.kind;
+  if (kind) {
+    await ensureUpstreamKindsResolved([kind]);
+    if (signal?.aborted) return EMPTY_RECORD_DETAIL;
+  }
+  return loaded;
+};
 
 // Selecting or closing a record changes only `?record=...`; skip re-running
 // `clientLoader` so row clicks do not refetch `/api/keys` and the records page.
@@ -82,12 +92,18 @@ export async function clientLoader({ request }: Route.ClientLoaderArgs): Promise
       ? loadRecordDetail(selectedKeyId, recordId, request.signal)
       : Promise.resolve(EMPTY_RECORD_DETAIL),
   ]);
+  const records = recordsResult.data?.records ?? [];
+  const kinds = records.flatMap(record => (record.upstream ? [record.upstream.kind] : []));
+  if (detail.summary?.meta.upstream?.kind) {
+    kinds.push(detail.summary.meta.upstream.kind);
+  }
+  await ensureUpstreamKindsResolved(kinds);
   return {
     ...detail,
     error: keysResult.error?.message ?? null,
     keys,
     loadedRecordId: recordId,
-    records: recordsResult.data?.records ?? [],
+    records,
     recordsError: recordsResult.error?.message ?? null,
     selectedKeyId,
   };

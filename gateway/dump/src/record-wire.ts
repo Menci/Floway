@@ -1,6 +1,5 @@
 import type { OpenedCaptureFrame } from './capture-frame.ts';
-import { readChunks } from './stream.ts';
-import { contentTypeOf, renderOpenBody } from './wire.ts';
+import { contentTypeOf, openBodyChunks, renderOpenBody } from './wire.ts';
 import type { DumpMetadata } from '@floway-dev/gateway-contracts';
 
 export type BodySource = () => Promise<ReadableStream<Uint8Array>>;
@@ -28,21 +27,22 @@ const emptyBody: BodySource = async () => new ReadableStream<Uint8Array>({ start
 async function* renderStoredBody(
   body: { readonly type: 'events' | 'bytes'; readonly open: BodySource } | null,
   contentType: string,
+  signal?: AbortSignal,
 ): AsyncGenerator<Uint8Array> {
   if (body?.type === 'events') {
     yield text('{"type":"stream","events":');
-    yield* readChunks(await body.open());
+    yield* openBodyChunks(body.open, signal);
     yield text('}');
     return;
   }
   yield text('{"type":"bytes","body":');
-  yield* renderOpenBody(body?.open ?? emptyBody, contentType);
+  yield* renderOpenBody(body?.open ?? emptyBody, contentType, signal);
   yield text('}');
 }
 
 // Streams the JSON text of a `DumpRecord`. Every body is copied from its file
 // through a bounded slice, so a record costs the same memory at any size.
-export async function* renderDumpRecordWire(input: RecordWireInput): AsyncGenerator<Uint8Array> {
+export async function* renderDumpRecordWire(input: RecordWireInput, signal?: AbortSignal): AsyncGenerator<Uint8Array> {
   const { meta, captureFrame } = input;
   try {
     yield text('{');
@@ -52,11 +52,11 @@ export async function* renderDumpRecordWire(input: RecordWireInput): AsyncGenera
       yield text(',');
     }
     yield text(`"meta":${J(meta)},"request":{"method":${J(meta.method)},"path":${J(meta.path)},"headers":${J(input.requestHeaders)},"body":`);
-    yield* renderOpenBody(input.requestBody ?? emptyBody, contentTypeOf(input.requestHeaders));
+    yield* renderOpenBody(input.requestBody ?? emptyBody, contentTypeOf(input.requestHeaders), signal);
     const responseHeaders = input.responseHeaders ?? [];
     yield text(`},"response":{"status":${J(meta.status)},"headers":${J(responseHeaders)},"body":`);
     if (input.responseHeaders === null) yield text('{"type":"none"}');
-    else yield* renderStoredBody(input.responseBody, contentTypeOf(responseHeaders));
+    else yield* renderStoredBody(input.responseBody, contentTypeOf(responseHeaders), signal);
     if (captureFrame?.hasUpstream === true) {
       yield text(',"upstream":');
       yield* captureFrame.renderUpstream();
@@ -64,7 +64,7 @@ export async function* renderDumpRecordWire(input: RecordWireInput): AsyncGenera
       // Status and headers were not persisted for this view; the bytes case
       // carries an api-error envelope that the dashboard renders as a body.
       yield text(',"upstream":{"status":null,"headers":[],"body":');
-      yield* renderStoredBody(input.upstreamBody, '');
+      yield* renderStoredBody(input.upstreamBody, '', signal);
       yield text('}');
     }
     yield text('}}');

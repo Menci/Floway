@@ -22,6 +22,21 @@ export const createControlPlaneApp = <const Registrations extends readonly AnyUp
 ) =>
   new Hono<{ Variables: AuthVars }>()
     .onError(controlPlaneOnError)
+    // Hono dispatches HEAD through GET and replaces the result with
+    // `new Response(null, res)` without cancelling `res.body`, which strands
+    // streaming bodies (such as dump wire streams backed by Node FileHandles)
+    // until GC. Cancel every HEAD response body before returning to Hono.
+    .use('*', async (c, next) => {
+      await next();
+      if (c.req.method === 'HEAD' && c.res.body !== null) {
+        await c.res.body.cancel();
+        c.res = new Response(null, {
+          status: c.res.status,
+          statusText: c.res.statusText,
+          headers: c.res.headers,
+        });
+      }
+    })
     // The public Agent Setup script endpoints reveal the selected API key as
     // executable source to an unauthenticated machine on purpose. They are mounted
     // here, structurally ahead of the logger / CORS / auth middleware below, so no
