@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   createOpenAIResponsesWebSocketSession,
@@ -55,6 +55,25 @@ const holdsItem = async (session: OpenAIResponsesWebSocketSession, id: string): 
 };
 
 describe('WebSocket connection-local response state', () => {
+  it('skips self-comparisons at snapshot commit but still rejects conflicting outputs', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 0, 1) });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const session = createOpenAIResponsesWebSocketSession();
+    const assertSameItem = vi.fn(policy.contentHasher.assertSameItem);
+    const store = session.createStore({} as Repo, {
+      ...policy,
+      contentHasher: { ...policy.contentHasher, assertSameItem },
+    }, Date.now(), false);
+
+    const id = await store.persistOutputItem(message('msg_1', 'a1'));
+    await store.commitSnapshot('resp_1', 'append', [id]);
+    expect(assertSameItem).not.toHaveBeenCalled();
+
+    const next = openStore(session);
+    expect((await next.loadSnapshot('resp_1'))?.itemIds).toEqual([id]);
+    await expect(next.persistOutputItem(message(id, 'changed'))).rejects.toThrow('item id collision');
+  });
+
   it('keeps only the most recent response and the items it references', async () => {
     const session = createOpenAIResponsesWebSocketSession();
     await runTurn(session, { input: 'q1', output: message('msg_1', 'a1'), responseId: 'resp_1' });
