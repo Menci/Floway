@@ -57,6 +57,8 @@ import type {
   UpstreamResponsesStateMatch,
   UpstreamResponsesStateRepo,
   ScheduledMaintenanceRepo,
+  SingleSignOnRepo,
+  SingleSignOnSettings,
   SiteSettings,
   SiteSettingsRepo,
   SpilledFilesRepo,
@@ -307,9 +309,9 @@ class MemoryExternalIdentitiesRepo implements ExternalIdentitiesRepo {
   }
 
   async provisionUser(input: ExternalUserProvision): Promise<ExternalUserProvisionResult> {
-    const { issuer, subject, providerUsername, username, defaultKey, groupName, createdAt } = input;
+    const { issuer, subject, providerUsername, username, defaultKey, groupId, createdAt } = input;
     if (await this.find(issuer, subject)) return 'identity-exists';
-    const group = await this.groups.findByName(groupName);
+    const group = await this.groups.getById(groupId);
     if (!group) return 'group-missing';
     if (await this.users.findByUsername(username)) return 'username-taken';
     const user = await this.users.createNewUser({ username, passwordHash: null, isAdmin: false, createdAt, deletedAt: null });
@@ -1316,6 +1318,21 @@ class MemoryClientSettingsRepo implements ClientSettingsRepo {
         throw error;
       }
     }
+  }
+}
+
+class MemorySingleSignOnRepo implements SingleSignOnRepo {
+  private settings: SingleSignOnSettings = {
+    enabled: false, providerName: 'SSO', issuer: '', clientId: '', clientSecret: '', publicOrigin: '', scopes: 'openid profile', defaultGroupId: null, sessionTtlHours: 168,
+  };
+
+  get(): Promise<SingleSignOnSettings> {
+    return Promise.resolve({ ...this.settings });
+  }
+
+  save(settings: SingleSignOnSettings): Promise<void> {
+    this.settings = { ...settings };
+    return Promise.resolve();
   }
 }
 
@@ -2625,6 +2642,7 @@ export class InMemoryRepo implements Repo {
   webSearchUsage: WebSearchUsageRepo;
   performance: PerformanceRepo;
   siteSettings: SiteSettingsRepo;
+  singleSignOn: SingleSignOnRepo;
   clientSettings: ClientSettingsRepo;
   webSearchConfig: WebSearchConfigRepo;
   upstreams: UpstreamRepo;
@@ -2665,6 +2683,7 @@ export class InMemoryRepo implements Repo {
     this.webSearchUsage = new MemoryWebSearchUsageRepo();
     this.performance = new MemoryPerformanceRepo(this.apiKeys);
     this.siteSettings = new MemorySiteSettingsRepo();
+    this.singleSignOn = new MemorySingleSignOnRepo();
     this.clientSettings = new MemoryClientSettingsRepo(async (scope, scopeId) => {
       const storedKeyIds = new Set([
         ...this.openaiResponsesItems.listStoredApiKeyIds(),

@@ -60,6 +60,7 @@ export type {
   Repo,
   ResolvedUpstreamModelMatch,
   ScheduledMaintenanceRepo,
+  SingleSignOnSettings,
   SiteSettings,
   StoredOpenAIResponsesItem,
   StoredOpenAIResponsesSnapshot,

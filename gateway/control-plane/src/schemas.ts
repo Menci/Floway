@@ -34,6 +34,7 @@ import {
   type MetricsBucketGranularity,
   tokenUsageUnattributedUserId,
 } from '@floway-dev/gateway-contracts';
+import type { SingleSignOnSettings } from '@floway-dev/gateway-repo';
 import {
   disabledPublicModelIdsSchema,
   generationSchema,
@@ -466,6 +467,61 @@ export const siteSettingsBody = z.object({
     .max(SITE_NAME_MAX_LENGTH, { error: `site_name must be at most ${SITE_NAME_MAX_LENGTH} characters` })
     .nullish()
     .transform(value => value == null || value.trim() === '' ? null : value.trim()),
+});
+
+// --- single sign-on ---
+
+const SESSION_MAX_HOURS = 365 * 24;
+const SESSION_HOURS_ERROR = `Session length must be a whole number of hours, at most ${SESSION_MAX_HOURS}`;
+const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
+
+const signInUrlError = (name: string, value: string): string | null => {
+  if (!URL.canParse(value)) return `${name} must be an absolute URL`;
+  const { protocol, hostname } = new URL(value);
+  if (protocol === 'https:' || (protocol === 'http:' && LOOPBACK_HOSTS.includes(hostname))) return null;
+  return `${name} must use https, except on a loopback address`;
+};
+
+const singleSignOnError = (settings: SingleSignOnSettings): string | null => {
+  const required = {
+    'Provider name': settings.providerName,
+    'Issuer URL': settings.issuer,
+    'Client ID': settings.clientId,
+    'Client secret': settings.clientSecret,
+    'Public address': settings.publicOrigin,
+    'Default group': settings.defaultGroupId,
+  };
+  const missing = Object.entries(required).filter(([, value]) => value === '' || value === null).map(([name]) => name);
+  if (missing.length > 0) return `Single sign-on cannot be turned on without: ${missing.join(', ')}`;
+  const urlError = signInUrlError('Issuer URL', settings.issuer) ?? signInUrlError('Public address', settings.publicOrigin);
+  if (urlError !== null) return urlError;
+  const { origin } = new URL(settings.publicOrigin);
+  if (settings.publicOrigin !== origin) return `Public address must be an origin without a path, such as ${origin}`;
+  return settings.scopes.split(/\s+/).includes('openid') ? null : 'Scopes must include openid';
+};
+
+// Settings that are off are kept as typed, so they can be left half filled in;
+// turning them on takes a complete set.
+export const singleSignOnBody = z.object({
+  enabled: z.boolean(),
+  providerName: z.string().trim().max(64, { error: 'Provider name must be at most 64 characters' }),
+  issuer: z.string().trim(),
+  clientId: z.string().trim(),
+  clientSecret: z.string().trim(),
+  publicOrigin: z.string().trim().transform(value => value.replace(/\/$/, '')),
+  scopes: z.string().trim(),
+  defaultGroupId: z.int().positive().nullable(),
+  sessionTtlHours: z.int({ error: SESSION_HOURS_ERROR }).min(1, { error: SESSION_HOURS_ERROR }).max(SESSION_MAX_HOURS, { error: SESSION_HOURS_ERROR }),
+}).strict().superRefine((settings, ctx) => {
+  const message = settings.enabled ? singleSignOnError(settings) : null;
+  if (message !== null) ctx.addIssue({ code: 'custom', message });
+});
+
+export const singleSignOnTestBody = z.object({
+  issuer: z.string().trim().superRefine((value, ctx) => {
+    const message = signInUrlError('Issuer URL', value);
+    if (message !== null) ctx.addIssue({ code: 'custom', message });
+  }),
 });
 
 // --- data transfer ---

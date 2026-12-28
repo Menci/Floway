@@ -12,6 +12,7 @@ import type {
   ApiKey,
   ExternalIdentity,
   Repo,
+  SingleSignOnSettings,
   StoredOpenAIResponsesItem,
   StoredUpstreamRecord,
   User,
@@ -55,6 +56,10 @@ const KEY_B: ApiKey = {
   enabled: true,
   deletedAt: null,
   dumpRetentionSeconds: null,
+};
+
+const SINGLE_SIGN_ON_OFF: SingleSignOnSettings = {
+  enabled: false, providerName: 'SSO', issuer: '', clientId: '', clientSecret: '', publicOrigin: '', scopes: 'openid profile', defaultGroupId: null, sessionTtlHours: 168,
 };
 
 const SEED_ADMIN: User = {
@@ -300,6 +305,7 @@ const latestImportData = (overrides: Record<string, unknown> = {}) => ({
   performanceIncluded: false,
   searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
   siteSettings: { siteName: null },
+  singleSignOn: SINGLE_SIGN_ON_OFF,
   clientSettings: [],
   ...overrides,
 });
@@ -388,6 +394,24 @@ describe('external identity imports', () => {
   });
 });
 
+test('single sign-on settings move with a backup, but not without their default group', async () => {
+  const { app, repo } = setup(new SqlRepo(await createSqliteTestDb()));
+  const group = await repo.groups.create('Members', 120);
+  const singleSignOn = {
+    enabled: true, providerName: 'Authentik', issuer: 'https://sso.example.com/', clientId: 'floway-client', clientSecret: 'client-secret',
+    publicOrigin: 'https://floway.example.com', scopes: 'openid', defaultGroupId: group.id, sessionTtlHours: 12,
+  };
+  await repo.singleSignOn.save(singleSignOn);
+  const { data } = await doExport(app);
+  expect(data.singleSignOn).toEqual(singleSignOn);
+
+  const restored = setup(new SqlRepo(await createSqliteTestDb()));
+  const refused = await doImport(restored.app, 'replace', { ...data, groups: [] });
+  expect(refused).toMatchObject({ status: 400, body: { error: expect.stringContaining('invalid singleSignOn') } });
+  expect((await doImport(restored.app, 'replace', data)).status).toBe(200);
+  expect(await restored.repo.singleSignOn.get()).toEqual(singleSignOn);
+});
+
 const EMPTY_ACCESS_TRANSFER = { externalIdentities: [], groups: [], accessRecords: [] } as const;
 
 test('import rejects any version other than the current one before deleting data', async () => {
@@ -451,6 +475,7 @@ test('import replace writes upstreams and clears replaced collections', async ()
       passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
     },
     siteSettings: { siteName: null },
+    singleSignOn: SINGLE_SIGN_ON_OFF,
   });
 
   assertEquals(result.status, 200);
@@ -612,6 +637,7 @@ test('import rejects invalid records before clearing existing data', async () =>
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
     siteSettings: { siteName: null },
+    singleSignOn: SINGLE_SIGN_ON_OFF,
   });
   const badUsage = await doImport(app, 'replace', {
     ...EMPTY_ACCESS_TRANSFER,
@@ -624,6 +650,7 @@ test('import rejects invalid records before clearing existing data', async () =>
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
     siteSettings: { siteName: null },
+    singleSignOn: SINGLE_SIGN_ON_OFF,
   });
   const badUpstream = await doImport(app, 'replace', {
     ...EMPTY_ACCESS_TRANSFER,
@@ -636,6 +663,7 @@ test('import rejects invalid records before clearing existing data', async () =>
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
     siteSettings: { siteName: null },
+    singleSignOn: SINGLE_SIGN_ON_OFF,
   });
   const invalidKind = await doImport(app, 'replace', {
     ...EMPTY_ACCESS_TRANSFER,
@@ -648,6 +676,7 @@ test('import rejects invalid records before clearing existing data', async () =>
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
     siteSettings: { siteName: null },
+    singleSignOn: SINGLE_SIGN_ON_OFF,
   });
   const badOptions = await doImport(app, 'replace', {
     ...EMPTY_ACCESS_TRANSFER,
@@ -660,6 +689,7 @@ test('import rejects invalid records before clearing existing data', async () =>
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
     siteSettings: { siteName: null },
+    singleSignOn: SINGLE_SIGN_ON_OFF,
   });
   const legacyFlags = await doImport(app, 'replace', {
     ...EMPTY_ACCESS_TRANSFER,
@@ -672,6 +702,7 @@ test('import rejects invalid records before clearing existing data', async () =>
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
     siteSettings: { siteName: null },
+    singleSignOn: SINGLE_SIGN_ON_OFF,
   });
   const badWebSearchUsage = await doImport(app, 'replace', {
     ...EMPTY_ACCESS_TRANSFER,
@@ -684,6 +715,7 @@ test('import rejects invalid records before clearing existing data', async () =>
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
     siteSettings: { siteName: null },
+    singleSignOn: SINGLE_SIGN_ON_OFF,
   });
 
   assertEquals(badApiKeys.status, 400);
@@ -833,6 +865,7 @@ test('replace-mode import clears sessions before writing users', async () => {
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
     siteSettings: { siteName: null },
+    singleSignOn: SINGLE_SIGN_ON_OFF,
   });
 
   assertEquals(result.status, 200);
@@ -855,6 +888,7 @@ test('replace import refuses payload missing user 1', async () => {
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
     siteSettings: { siteName: null },
+    singleSignOn: SINGLE_SIGN_ON_OFF,
   });
   assertEquals(result.status, 400);
   expect(result.body.error).toContain('user 1');

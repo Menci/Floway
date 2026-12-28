@@ -82,7 +82,7 @@ export class SqlExternalIdentitiesRepo implements ExternalIdentitiesRepo {
 
   async provisionUser(input: ExternalUserProvision): Promise<ExternalUserProvisionResult> {
     if (!this.db.batch) throw new Error('externalIdentities.provisionUser requires atomic SQL batch support');
-    const { issuer, subject, providerUsername, username, defaultKey, groupName, createdAt } = input;
+    const { issuer, subject, providerUsername, username, defaultKey, groupId, createdAt } = input;
     // Every statement after the first resolves the new user through a value the
     // batch itself wrote, and each precondition is a constraint, so a losing
     // race or a missing group aborts the whole batch instead of leaving a
@@ -104,13 +104,13 @@ export class SqlExternalIdentitiesRepo implements ExternalIdentitiesRepo {
         // A missing or deleted group yields NULL, which group_id rejects.
         this.db.prepare(
           `INSERT INTO group_members (group_id, user_id, created_at)
-           SELECT (SELECT id FROM groups WHERE name = ? AND deleted_at IS NULL), user_id, ?
+           SELECT (SELECT id FROM groups WHERE id = ? AND deleted_at IS NULL), user_id, ?
            FROM external_identities WHERE issuer = ? AND subject = ?`,
-        ).bind(groupName, createdAt, issuer, subject),
+        ).bind(groupId, createdAt, issuer, subject),
       ]);
     } catch (error) {
       if (await this.find(issuer, subject)) return 'identity-exists';
-      const group = await this.db.prepare('SELECT id FROM groups WHERE name = ? AND deleted_at IS NULL').bind(groupName).first();
+      const group = await this.db.prepare('SELECT id FROM groups WHERE id = ? AND deleted_at IS NULL').bind(groupId).first();
       if (!group) return 'group-missing';
       const taken = await this.db.prepare('SELECT id FROM users WHERE username = ? AND deleted_at IS NULL').bind(username).first();
       if (taken) return 'username-taken';

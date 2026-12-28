@@ -42,6 +42,8 @@ import type {
   OpenAIResponsesSnapshotsRepo,
   ScheduledMaintenanceRepo,
   SpilledFilesRepo,
+  SingleSignOnRepo,
+  SingleSignOnSettings,
   SiteSettings,
   SiteSettingsRepo,
   WebSearchConfigRepo,
@@ -1296,6 +1298,42 @@ class SqlSiteSettingsRepo implements SiteSettingsRepo {
   }
 }
 
+class SqlSingleSignOnRepo implements SingleSignOnRepo {
+  constructor(private db: SqlDatabase) {}
+
+  async get(): Promise<SingleSignOnSettings> {
+    const row = await this.db
+      .prepare(`SELECT enabled, provider_name, issuer, client_id, client_secret, public_origin, scopes, default_group_id, session_ttl_hours
+         FROM single_sign_on_settings WHERE id = 1`)
+      .first<{ enabled: number; provider_name: string; issuer: string; client_id: string; client_secret: string; public_origin: string; scopes: string; default_group_id: number | null; session_ttl_hours: number }>();
+    if (!row) throw new Error('single_sign_on_settings singleton row missing');
+    return {
+      enabled: row.enabled === 1,
+      providerName: row.provider_name,
+      issuer: row.issuer,
+      clientId: row.client_id,
+      clientSecret: row.client_secret,
+      publicOrigin: row.public_origin,
+      scopes: row.scopes,
+      defaultGroupId: row.default_group_id,
+      sessionTtlHours: row.session_ttl_hours,
+    };
+  }
+
+  async save(settings: SingleSignOnSettings): Promise<void> {
+    await this.db
+      .prepare(`UPDATE single_sign_on_settings
+         SET enabled = ?, provider_name = ?, issuer = ?, client_id = ?, client_secret = ?, public_origin = ?, scopes = ?,
+             default_group_id = ?, session_ttl_hours = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE id = 1`)
+      .bind(
+        settings.enabled ? 1 : 0, settings.providerName, settings.issuer, settings.clientId, settings.clientSecret, settings.publicOrigin, settings.scopes,
+        settings.defaultGroupId, settings.sessionTtlHours,
+      )
+      .run();
+  }
+}
+
 class SqlClientSettingsRepo implements ClientSettingsRepo {
   constructor(private db: SqlDatabase) {}
 
@@ -1934,6 +1972,7 @@ export class SqlRepo implements Repo {
   webSearchUsage: WebSearchUsageRepo;
   performance: PerformanceRepo;
   siteSettings: SiteSettingsRepo;
+  singleSignOn: SingleSignOnRepo;
   clientSettings: ClientSettingsRepo;
   webSearchConfig: WebSearchConfigRepo;
   upstreams: UpstreamRepo;
@@ -2001,6 +2040,7 @@ export class SqlRepo implements Repo {
     this.webSearchUsage = new SqlWebSearchUsageRepo(db);
     this.performance = new SqlPerformanceRepo(db);
     this.siteSettings = new SqlSiteSettingsRepo(db);
+    this.singleSignOn = new SqlSingleSignOnRepo(db);
     this.clientSettings = new SqlClientSettingsRepo(db);
     this.webSearchConfig = new SqlWebSearchConfigRepo(db);
     this.upstreams = new SqlUpstreamRepo(db);

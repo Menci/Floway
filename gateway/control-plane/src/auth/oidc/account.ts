@@ -31,7 +31,7 @@ const boundUser = async (identity: ExternalIdentity, providerUsername: string): 
 // The provider account decides which Floway user signs in through its issuer
 // and subject alone. A name that matches an existing user only ever leads to a
 // different, numbered username.
-export const signInProviderAccount = async (account: ProviderAccount, defaultGroup: string): Promise<User> => {
+export const signInProviderAccount = async (account: ProviderAccount, defaultGroupId: number): Promise<User> => {
   const { externalIdentities } = getRepo();
   const { issuer, subject } = account;
   const providerUsername = account.preferredUsername ?? subject;
@@ -51,12 +51,12 @@ export const signInProviderAccount = async (account: ProviderAccount, defaultGro
         key: generateApiKeyToken(),
         serverSecret: generateServerSecret(),
       },
-      groupName: defaultGroup,
+      groupId: defaultGroupId,
       createdAt: new Date().toISOString(),
     });
     if (result === 'username-taken') continue;
     if (result === 'group-missing') {
-      throw new SignInFailure('misconfigured', `OIDC_DEFAULT_GROUP names ${JSON.stringify(defaultGroup)}, which is not a group`);
+      throw new SignInFailure('misconfigured', `the default group (${defaultGroupId}) was deleted`);
     }
     // 'identity-exists' means a concurrent first sign-in of the same account
     // won; both then continue with the one user it created.

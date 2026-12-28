@@ -17,6 +17,7 @@ const data = {
   performanceIncluded: false,
   searchConfig: null,
   siteSettings: { siteName: null },
+  singleSignOn: null,
   clientSettings: [],
 };
 

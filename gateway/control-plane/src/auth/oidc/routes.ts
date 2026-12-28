@@ -1,7 +1,7 @@
 import type { oidcCompleteBody } from '../../schemas.ts';
 import { openSession } from '../session.ts';
 import { signInProviderAccount } from './account.ts';
-import { readOidcConfig, type OidcConfig } from './config.ts';
+import { loadOidcConfig, type OidcConfig } from './config.ts';
 import { SignInFailure, type SignInFailureCode } from './failure.ts';
 import { beginAuthorization, completeAuthorization } from './provider.ts';
 import { storeTransaction, takeTransaction } from './transaction.ts';
@@ -23,25 +23,13 @@ const reportFailure = (failure: SignInFailure): void => {
   if (failure.code !== 'cancelled' && failure.code !== 'expired') console.error('[oidc]', failure.code, failure.message);
 };
 
-const resolveConfig = (): OidcConfig | null => {
-  try {
-    return readOidcConfig();
-  } catch (error) {
-    throw new SignInFailure('misconfigured', error instanceof Error ? error.message : String(error), { cause: error });
-  }
-};
-
 const notEnabled = (c: AuthedContext) => c.json({ error: 'Single sign-on is not enabled.' }, 404);
 
 export const startOidcSignIn = async (c: AuthedContext) => {
   c.header('Cache-Control', 'no-store');
-  // Unknown until the settings prove readable; the browser then resolves the
-  // redirect against the address it is on.
-  let origin = '';
+  const config = await loadOidcConfig();
+  if (config === null) return notEnabled(c);
   try {
-    const config = resolveConfig();
-    if (config === null) return notEnabled(c);
-    origin = config.origin;
     const { url, transaction } = await beginAuthorization(config, backgroundSchedulerFromContext(c));
     await storeTransaction(c, config, transaction);
     return c.redirect(url);
@@ -49,7 +37,7 @@ export const startOidcSignIn = async (c: AuthedContext) => {
     if (!(error instanceof SignInFailure)) throw error;
     reportFailure(error);
     // This is a page navigation, so the sign-in page reports the failure.
-    return c.redirect(`${origin}/?sso_error=${error.code}`);
+    return c.redirect(`${config.origin}/?sso_error=${error.code}`);
   }
 };
 
@@ -61,14 +49,14 @@ const resolveCallbackUser = async (c: AuthedContext, config: OidcConfig, callbac
   const transaction = state === null ? null : await takeTransaction(c, config, state);
   if (transaction === null) throw new SignInFailure('expired', 'no sign-in attempt matches this callback');
   const account = await completeAuthorization(config, callback, transaction, backgroundSchedulerFromContext(c));
-  return await signInProviderAccount(account, config.defaultGroup);
+  return await signInProviderAccount(account, config.defaultGroupId);
 };
 
 export const completeOidcSignIn = async (c: CtxWithJson<typeof oidcCompleteBody>) => {
   c.header('Cache-Control', 'no-store');
+  const config = await loadOidcConfig();
+  if (config === null) return notEnabled(c);
   try {
-    const config = resolveConfig();
-    if (config === null) return notEnabled(c);
     const user = await resolveCallbackUser(c, config, new URLSearchParams(c.req.valid('json').callback));
     return c.json(await openSession(user, new Date(Date.now() + config.sessionTtlMs).toISOString()));
   } catch (error) {

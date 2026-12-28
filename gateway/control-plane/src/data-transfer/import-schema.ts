@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { USERNAME_PATTERN } from '../schemas.ts';
+import { singleSignOnBody, USERNAME_PATTERN } from '../schemas.ts';
 import { isRecord } from '../shared/field-validators.ts';
 import { PASSWORD_HASH_SCHEME } from '../shared/passwords.ts';
 import { parseUpstreamIdsValue } from '../shared/upstream-ids.ts';
@@ -21,7 +21,7 @@ import {
   type UserPreferences,
   type WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
-import type { ApiKey, ClientSettingsRecord, ExternalIdentity, Group, SiteSettings, User } from '@floway-dev/gateway-repo';
+import type { ApiKey, ClientSettingsRecord, ExternalIdentity, Group, SingleSignOnSettings, SiteSettings, User } from '@floway-dev/gateway-repo';
 import { parseServerSecret, SEED_ADMIN_USER_ID } from '@floway-dev/gateway-repo';
 import type { WebSearchConfig } from '@floway-dev/gateway-web-search';
 import { parseWebSearchConfigStrict } from '@floway-dev/gateway-web-search';
@@ -70,6 +70,7 @@ export interface ParsedImportData {
   performanceIncluded: boolean;
   searchConfig: WebSearchConfig;
   siteSettings: SiteSettings;
+  singleSignOn: SingleSignOnSettings;
   clientSettings: ClientSettingsRecord[];
 }
 
@@ -779,6 +780,16 @@ export const parseImportData = async (
     return { type: 'invalid', error: `invalid siteSettings: ${messageFor(cause)}` };
   }
 
+  let singleSignOn: SingleSignOnSettings;
+  try {
+    singleSignOn = parseValue(singleSignOnBody, value.singleSignOn);
+  } catch (cause) {
+    return { type: 'invalid', error: `invalid singleSignOn: ${messageFor(cause)}` };
+  }
+  if (singleSignOn.enabled && !groups.records.some(group => group.id === singleSignOn.defaultGroupId && group.deletedAt === null)) {
+    return { type: 'invalid', error: `invalid singleSignOn: default group ${singleSignOn.defaultGroupId} does not match any active group in the payload` };
+  }
+
   if (typeof value.performanceIncluded !== 'boolean') {
     return { type: 'invalid', error: 'performanceIncluded must be a boolean' };
   }
@@ -812,6 +823,7 @@ export const parseImportData = async (
       performanceIncluded: value.performanceIncluded,
       searchConfig,
       siteSettings,
+      singleSignOn,
       clientSettings: clientSettings.records,
     },
   };

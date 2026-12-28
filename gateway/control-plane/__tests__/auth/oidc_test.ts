@@ -2,9 +2,9 @@ import { inspect } from 'node:util';
 
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
-import { readOidcConfig } from '../../src/auth/oidc/config.ts';
 import { requestApp, setupAppTest } from '../test-utils/app.ts';
-import { getFetch, initEnv, initFetch } from '@floway-dev/platform';
+import type { SingleSignOnSettings } from '@floway-dev/gateway-repo';
+import { getFetch, initFetch } from '@floway-dev/platform';
 
 const ORIGIN = 'https://floway.example.com';
 const CLIENT_ID = 'floway-client';
@@ -32,7 +32,6 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
-  initEnv(() => '');
   initFetch(originalFetch);
 });
 
@@ -43,20 +42,21 @@ interface Misbehavior {
   answer?: (path: string) => Response | undefined;
 }
 
-const setup = async (env: Record<string, string> = {}) => {
+const setup = async (settings: Partial<SingleSignOnSettings> = {}) => {
   const { repo, adminSession } = await setupAppTest();
   const group = await repo.groups.create('Members', 120);
-  initEnv(name => ({
-    ADMIN_KEY: 'admin-test-key',
-    OIDC_ENABLED: 'true',
-    OIDC_PROVIDER_NAME: 'Authentik',
-    OIDC_ISSUER: issuer,
-    OIDC_CLIENT_ID: CLIENT_ID,
-    OIDC_CLIENT_SECRET: CLIENT_SECRET,
-    OIDC_PUBLIC_ORIGIN: ORIGIN,
-    OIDC_DEFAULT_GROUP: 'members',
-    ...env,
-  } as Record<string, string>)[name]);
+  await repo.singleSignOn.save({
+    enabled: true,
+    providerName: 'Authentik',
+    issuer,
+    clientId: CLIENT_ID,
+    clientSecret: CLIENT_SECRET,
+    publicOrigin: ORIGIN,
+    scopes: 'openid profile',
+    defaultGroupId: group.id,
+    sessionTtlHours: 168,
+    ...settings,
+  });
 
   let authorization = new URLSearchParams();
   let provider: Misbehavior = {};
@@ -118,7 +118,7 @@ test.each([
   [ORIGIN, /^__Host-floway_sign_in_/, ['HttpOnly', 'Max-Age=600', 'Path=/', 'SameSite=Strict', 'Secure']],
   ['http://127.0.0.1:5174', /^floway_sign_in_/, ['HttpOnly', 'Max-Age=600', 'Path=/', 'SameSite=Strict']],
 ])('starting from %s sends the browser to the provider and seals the attempt in a strict cookie', async (origin, name, attributes) => {
-  await setup({ OIDC_PUBLIC_ORIGIN: origin });
+  await setup({ publicOrigin: origin });
   const response = await requestApp('/auth/oidc/start', {});
   const location = new URL(response.headers.get('location')!);
   expect(location.origin + location.pathname).toBe('https://sso.example.com/authorize');
@@ -138,7 +138,7 @@ test.each([
 });
 
 test('the first sign-in creates an ordinary user in the default group, and later ones return to it', async () => {
-  const { repo, group, signIn } = await setup({ OIDC_SESSION_TTL_HOURS: '2' });
+  const { repo, group, signIn } = await setup({ sessionTtlHours: 2 });
   vi.useFakeTimers({ now: new Date('2026-06-01T00:00:00Z'), toFake: ['Date'] });
   const first = await signIn();
   const { id } = first.body.user;
@@ -251,33 +251,11 @@ test('provider metadata is read once every five minutes, also by simultaneous an
   expect(reads()).toBe(2);
 });
 
-const siteSettings = async () => await (await requestApp('/api/site-settings', {})).json();
-
-test.each(['', 'false', 'yes'])('OIDC_ENABLED=%s offers no sign-in', async value => {
-  await setup({ OIDC_ENABLED: value });
-  expect(await siteSettings()).toEqual({ site_name: null, single_sign_on: null });
-});
-
-test('broken settings leave the public settings readable and are reported by following the button', async () => {
-  await setup({ OIDC_ISSUER: '' });
-  expect(await siteSettings()).toEqual({ site_name: null, single_sign_on: { provider_name: 'Authentik', start_url: '/auth/oidc/start' } });
-  expect((await requestApp('/auth/oidc/start', {})).headers.get('location')).toBe('/?sso_error=misconfigured');
-  expect(logged.join('\n')).toContain('OIDC_ENABLED=true requires OIDC_ISSUER');
-});
-
-test.each([
-  ['OIDC_ENABLED', 'yes'],
-  ['OIDC_ISSUER', 'http://sso.example.com/'],
-  ['OIDC_PUBLIC_ORIGIN', `${ORIGIN}/login/callback`],
-  ['OIDC_SCOPES', 'profile'],
-  ['OIDC_SESSION_TTL_HOURS', '-1'],
-])('%s=%s is refused', async (name, value) => {
-  await setup({ [name]: value });
-  expect(readOidcConfig).toThrow(name);
-});
-
-test('a missing default group is reported when a new person signs in', async () => {
-  const { signIn } = await setup({ OIDC_DEFAULT_GROUP: 'Nobody' });
-  expect(await signIn()).toMatchObject({ status: 500, body: { code: 'misconfigured' } });
-  expect(logged.join('\n')).toContain('OIDC_DEFAULT_GROUP names "Nobody"');
+test('the sign-in page is offered the provider only while single sign-on is on', async () => {
+  const { repo } = await setup();
+  const offer = async () => (await (await requestApp('/api/site-settings', {})).json()).single_sign_on;
+  expect(await offer()).toEqual({ provider_name: 'Authentik', start_url: `${ORIGIN}/auth/oidc/start` });
+  await repo.singleSignOn.save({ ...await repo.singleSignOn.get(), enabled: false });
+  expect(await offer()).toBeNull();
+  expect((await requestApp('/auth/oidc/start', {})).status).toBe(404);
 });

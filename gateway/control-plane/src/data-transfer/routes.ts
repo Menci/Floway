@@ -24,7 +24,7 @@ import type {
 import { notifyDisabledBestEffort } from '@floway-dev/gateway-dump';
 import type { PluginManager } from '@floway-dev/gateway-plugins';
 import { groupNameKey, getRepo } from '@floway-dev/gateway-repo';
-import type { ApiKey, ClientSettingsRecord, ExternalIdentity, Group, SiteSettings, StoredUpstreamRecord, User, UserPreferencesRepo } from '@floway-dev/gateway-repo';
+import type { ApiKey, ClientSettingsRecord, ExternalIdentity, Group, SingleSignOnSettings, SiteSettings, StoredUpstreamRecord, User, UserPreferencesRepo } from '@floway-dev/gateway-repo';
 import {
   backgroundSchedulerFromContext,
   gatewayRuntimeBindingsFromContext,
@@ -60,6 +60,7 @@ interface ExportPayload<SerializedUpstream> {
     performanceIncluded: boolean;
     searchConfig: WebSearchConfig;
     siteSettings: SiteSettings;
+    singleSignOn: SingleSignOnSettings;
     clientSettings: ClientSettingsRecord[];
   };
 }
@@ -178,7 +179,7 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
     const includePerformance = c.req.valid('query').include_performance === '1';
     const memberships = await repo.groups.listMemberships();
 
-    const [users, externalIdentities, userPreferences, groups, accessRecords, apiKeys, usage, webSearchUsage, upstreamMetrics, performance, rawWebSearchConfig, upstreams, proxies, siteSettings, clientSettings] = await Promise.all([
+    const [users, externalIdentities, userPreferences, groups, accessRecords, apiKeys, usage, webSearchUsage, upstreamMetrics, performance, rawWebSearchConfig, upstreams, proxies, siteSettings, singleSignOn, clientSettings] = await Promise.all([
       repo.users.listIncludingDeleted(),
       repo.externalIdentities.listAll(),
       repo.userPreferences.listAll(),
@@ -193,6 +194,7 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
       repo.upstreams.list(),
       repo.proxies.list(),
       repo.siteSettings.get(),
+      repo.singleSignOn.get(),
       repo.clientSettings.listAll(),
     ]);
 
@@ -242,6 +244,7 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
         performanceIncluded: includePerformance,
         searchConfig: rawWebSearchConfig === null ? parseWebSearchConfigDefault() : parseWebSearchConfigStrict(rawWebSearchConfig),
         siteSettings,
+        singleSignOn,
         clientSettings,
       },
     };
@@ -255,7 +258,7 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
     const withUpstreamKind = withKindForContext(c);
     const parsed = await parseImportData(rawData, registry, withUpstreamKind);
     if (parsed.type === 'invalid') return c.json({ error: parsed.error }, 400);
-    const { users, externalIdentities, userPreferences, groups, accessRecords, apiKeys, upstreams, proxies, usage, searchUsage, upstreamMetrics, performance, performanceIncluded, searchConfig, siteSettings, clientSettings } = parsed.data;
+    const { users, externalIdentities, userPreferences, groups, accessRecords, apiKeys, upstreams, proxies, usage, searchUsage, upstreamMetrics, performance, performanceIncluded, searchConfig, siteSettings, singleSignOn, clientSettings } = parsed.data;
 
     const repo = getRepo();
     // Merge mode needs each key's prior dump policy to identify transitions that
@@ -366,6 +369,7 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
     }
     for (const record of performance) await repo.performance.set(record);
     await repo.siteSettings.save(siteSettings);
+    await repo.singleSignOn.save(singleSignOn);
     for (const record of clientSettings) await repo.clientSettings.save(record.scope, record.scopeId, record.settings);
     await repo.webSearchConfig.save(searchConfig);
 

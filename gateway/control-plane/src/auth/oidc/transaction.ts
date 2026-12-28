@@ -47,7 +47,7 @@ const cookieName = async (state: string): Promise<string> => {
 };
 
 // Browsers refuse the __Host- prefix and, in part, Secure itself over plain
-// http, which the configuration admits only on a loopback address.
+// http, which the settings admit only on a loopback address.
 const cookieOptions = (config: OidcConfig): CookieOptions => ({
   path: '/',
   httpOnly: true,

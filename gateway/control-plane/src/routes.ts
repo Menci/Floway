@@ -19,10 +19,11 @@ import { controlPlaneModels } from './models/routes.ts';
 import { performanceOverview } from './performance/routes.ts';
 import { createPluginRoutes, createPluginSdkRoutes, PLUGINS_API_BASE_PATH } from './plugins/routes.ts';
 import { createProxy, deleteProxy, listAllBackoffs, listProxies, listProxyBackoffs, listProxyOptions, resetProxyBackoffs, testProxy, updateProxy } from './proxies/routes.ts';
-import { accessRecordBody, upstreamMetricsQuery, upstreamOptionsQuery, authLoginBody, changeOwnPasswordBody, clientSettingsOverridesBody, updateOwnPreferencesBody, createAliasBody, createGroupBody, createKeyBody, createProxyBody, createUserBody, exportQuery, importBody, modelsQuery, oidcCompleteBody, performanceQuery, proxyOptionsQuery, resetBackoffBody, reorderAccessRecordsBody, reorderUpstreamsBody, resolveAccessBody, rotateKeyBody, siteSettingsBody, testProxyBody, tokenUsageOverviewQuery, tokenUsageQuery, updateAliasBody, updateGroupBody, updateKeyBody, updateProxyBody, updateUpstreamBody, updateUserBody, webSearchConfigSchema, webSearchUsageQuery } from './schemas.ts';
+import { accessRecordBody, upstreamMetricsQuery, upstreamOptionsQuery, authLoginBody, changeOwnPasswordBody, clientSettingsOverridesBody, updateOwnPreferencesBody, createAliasBody, createGroupBody, createKeyBody, createProxyBody, createUserBody, exportQuery, importBody, modelsQuery, oidcCompleteBody, performanceQuery, proxyOptionsQuery, resetBackoffBody, reorderAccessRecordsBody, reorderUpstreamsBody, resolveAccessBody, rotateKeyBody, singleSignOnBody, singleSignOnTestBody, siteSettingsBody, testProxyBody, tokenUsageOverviewQuery, tokenUsageQuery, updateAliasBody, updateGroupBody, updateKeyBody, updateProxyBody, updateUpstreamBody, updateUserBody, webSearchConfigSchema, webSearchUsageQuery } from './schemas.ts';
 import { getWebSearchConfigRoute, putWebSearchConfigRoute, testWebSearchConfigRoute } from './search-config/routes.ts';
 import { webSearchUsage } from './search-usage/routes.ts';
 import { saveUpstream } from './shared/save-upstreams.ts';
+import { getSingleSignOn, putSingleSignOn, testSingleSignOn } from './single-sign-on/routes.ts';
 import { getSiteSettings, putSiteSettings } from './site-settings/routes.ts';
 import { tokenUsageOverview } from './token-usage/overview.ts';
 import { tokenUsage } from './token-usage/routes.ts';
@@ -324,6 +325,9 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
       .put('/aliases/:id', zValidator('json', updateAliasBody), updateAlias)
       .delete('/aliases/:id', deleteAlias)
       .put('/site-settings', zValidator('json', siteSettingsBody), putSiteSettings)
+      .get('/single-sign-on', getSingleSignOn)
+      .put('/single-sign-on', zValidator('json', singleSignOnBody), putSingleSignOn)
+      .post('/single-sign-on/test', zValidator('json', singleSignOnTestBody), testSingleSignOn)
       .put('/client-settings/global', zValidator('json', clientSettingsOverridesBody), putGlobalClientSettings)
       .get('/search-config', getWebSearchConfigRoute)
       .put('/search-config', zValidator('json', webSearchConfigSchema), putWebSearchConfigRoute)

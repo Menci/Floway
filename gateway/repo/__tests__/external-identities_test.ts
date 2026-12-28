@@ -11,7 +11,7 @@ const ALICE: ExternalUserProvision = {
   providerUsername: 'alice@example.com',
   username: 'alice',
   defaultKey: { id: 'key-1', name: 'Default', key: 'sk-test-1', serverSecret: '1'.repeat(64) },
-  groupName: 'members',
+  groupId: 1,
   createdAt: '2026-12-28T00:00:00.000Z',
 };
 const OTHER_KEY = { id: 'key-2', name: 'Default', key: 'sk-test-2', serverSecret: '2'.repeat(64) };
@@ -34,7 +34,7 @@ test('provisions a passwordless user with one key and the default group', async 
 
 test.each([
   ['username-taken', { username: 'ALICE', subject: 'other-subject' }],
-  ['group-missing', { groupName: 'Nobody', subject: 'other-subject', username: 'other' }],
+  ['group-missing', { groupId: 2, subject: 'other-subject', username: 'other' }],
   ['identity-exists', { username: 'other' }],
 ] as const)('reports %s without writing anything', async (expected, overrides) => {
   const { repo, snapshot } = await setup();

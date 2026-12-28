@@ -6,10 +6,13 @@ import { z } from 'zod';
 
 import { api, callApi } from '../api/client';
 import { getClientSettings, putGlobalClientSettings } from '../api/client-settings';
+import { getSingleSignOn, type SingleSignOnSettings } from '../api/single-sign-on';
 import { getSiteSettings, putSiteSettings } from '../api/site-settings';
+import type { ControlPlaneGroup } from '../api/types';
 import { codexPreviewFromModelsResult, type CodexModelsPreview } from '../components/client-settings/codex-auto-approval-card';
 import { ClientSettingsSection } from '../components/client-settings/section';
 import { ClientSettingsSectionHeader } from '../components/client-settings/section-header';
+import { SingleSignOnSection } from '../components/single-sign-on/section';
 import { useTranslation } from '../i18n/translation';
 import { useSiteSettingsStore } from '../stores/site-settings-store';
 import type { Route } from './+types/dashboard-admin-site-settings';
@@ -30,14 +33,18 @@ interface LoaderData {
   error: string | null;
   globalClientSettings: ClientSettingsOverrides | null;
   clientSettingsError: string | null;
+  singleSignOn: { settings: SingleSignOnSettings; groups: Array<Pick<ControlPlaneGroup, 'id' | 'name'>> } | null;
+  singleSignOnError: string | null;
   codexPreview?: CodexModelsPreview | undefined;
 }
 
 export async function clientLoader(): Promise<LoaderData> {
   await requireDashboardAdmin();
-  const [siteResult, clientSettingsResult, modelsResult] = await Promise.all([
+  const [siteResult, clientSettingsResult, singleSignOnResult, groupsResult, modelsResult] = await Promise.all([
     getSiteSettings(),
     getClientSettings(),
+    getSingleSignOn(),
+    callApi(() => api.api.groups.$get()),
     callApi(() => api.api.models.$get({ query: {} })),
   ]);
   return {
@@ -45,6 +52,8 @@ export async function clientLoader(): Promise<LoaderData> {
     error: siteResult.error ? siteResult.error.message : null,
     globalClientSettings: clientSettingsResult.error ? null : clientSettingsResult.data.global,
     clientSettingsError: clientSettingsResult.error ? clientSettingsResult.error.message : null,
+    singleSignOn: singleSignOnResult.error || groupsResult.error ? null : { settings: singleSignOnResult.data, groups: groupsResult.data },
+    singleSignOnError: singleSignOnResult.error?.message ?? groupsResult.error?.message ?? null,
     codexPreview: codexPreviewFromModelsResult(modelsResult),
   };
 }
@@ -142,6 +151,11 @@ export default function DashboardAdminSiteSettings({ loaderData }: Route.Compone
                 </Button>
               </div>
             </form>}
+
+        <div className={SETTINGS_SECTION_HEADER_CLASS}><SectionHeader level={4} title={t('settings.singleSignOn.section')} /></div>
+        {loaderData.singleSignOn === null
+          ? <OutcomeMessageBar>{loaderData.singleSignOnError}</OutcomeMessageBar>
+          : <SingleSignOnSection groups={loaderData.singleSignOn.groups} initialSettings={loaderData.singleSignOn.settings} />}
 
         <ClientSettingsSectionHeader scope="global" />
         {loaderData.clientSettingsError

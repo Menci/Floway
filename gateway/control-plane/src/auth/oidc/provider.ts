@@ -51,12 +51,34 @@ const providerFetch = async (
   return response;
 };
 
-const requestOptions = (config: OidcConfig) => ({
+const requestOptions = (issuer: URL) => ({
   signal: () => AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   [oauth.customFetch]: providerFetch,
-  // The configuration admits an http issuer only on a loopback address.
-  [oauth.allowInsecureRequests]: config.issuer.protocol === 'http:',
+  // The settings admit an http issuer only on a loopback address.
+  [oauth.allowInsecureRequests]: issuer.protocol === 'http:',
 });
+
+// Reads what the provider publishes about itself, and refuses a provider that no
+// sign-in could complete with.
+export const fetchProviderMetadata = async (issuer: URL): Promise<oauth.AuthorizationServer> => {
+  let server: oauth.AuthorizationServer;
+  try {
+    server = await oauth.processDiscoveryResponse(issuer, await oauth.discoveryRequest(issuer, requestOptions(issuer)));
+  } catch (error) {
+    throw providerFailure('misconfigured', error);
+  }
+  for (const endpoint of ['authorization_endpoint', 'token_endpoint', 'jwks_uri'] as const) {
+    if (server[endpoint] === undefined) throw new SignInFailure('misconfigured', `the provider's metadata names no ${endpoint}`);
+  }
+  // These sign with the client secret, or not at all, so the provider publishes
+  // nothing to verify an ID token against.
+  // https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation
+  const algorithms = server.id_token_signing_alg_values_supported;
+  if (algorithms?.every(algorithm => algorithm.startsWith('HS') || algorithm === 'none')) {
+    throw new SignInFailure('misconfigured', `the provider signs ID tokens only with ${algorithms.join(', ')}; choose an RSA or EC signing key for this client`);
+  }
+  return server;
+};
 
 // The provider's metadata, kept in this process. oauth4webapi caches a
 // provider's signing keys against this very object, so handing out the same one
@@ -74,14 +96,9 @@ const discover = async (config: OidcConfig, schedule: BackgroundScheduler): Prom
     key: issuer,
     detach: worker => schedule(Promise.resolve(worker())),
     execute: async () => {
-      try {
-        const response = await oauth.discoveryRequest(config.issuer, requestOptions(config));
-        const server = await oauth.processDiscoveryResponse(config.issuer, response);
-        discovered = { issuer, server, expiresAt: Date.now() + DISCOVERY_TTL_MS };
-        return server;
-      } catch (error) {
-        throw providerFailure('misconfigured', error);
-      }
+      const server = await fetchProviderMetadata(config.issuer);
+      discovered = { issuer, server, expiresAt: Date.now() + DISCOVERY_TTL_MS };
+      return server;
     },
   });
 };
@@ -91,15 +108,12 @@ export const beginAuthorization = async (
   schedule: BackgroundScheduler,
 ): Promise<{ url: string; transaction: SignInTransaction }> => {
   const server = await discover(config, schedule);
-  if (server.authorization_endpoint === undefined) {
-    throw new SignInFailure('misconfigured', 'the discovery document names no authorization endpoint');
-  }
   const transaction: SignInTransaction = {
     state: oauth.generateRandomState(),
     nonce: oauth.generateRandomNonce(),
     codeVerifier: oauth.generateRandomCodeVerifier(),
   };
-  const url = new URL(server.authorization_endpoint);
+  const url = new URL(server.authorization_endpoint!);
   const parameters = {
     client_id: config.clientId,
     redirect_uri: config.redirectUri,
@@ -158,13 +172,13 @@ export const completeAuthorization = async (
   let claims: oauth.IDToken;
   try {
     const response = await oauth.authorizationCodeGrantRequest(
-      server, client, clientAuthentication, parameters, config.redirectUri, transaction.codeVerifier, requestOptions(config),
+      server, client, clientAuthentication, parameters, config.redirectUri, transaction.codeVerifier, requestOptions(config.issuer),
     );
     const tokens = await oauth.processAuthorizationCodeResponse(server, client, response, {
       expectedNonce: transaction.nonce,
       requireIdToken: true,
     });
-    await oauth.validateApplicationLevelSignature(server, response, requestOptions(config));
+    await oauth.validateApplicationLevelSignature(server, response, requestOptions(config.issuer));
     claims = oauth.getValidatedIdTokenClaims(tokens)!;
   } catch (error) {
     throw providerFailure(tokenFailureCode(error), error);

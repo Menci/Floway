@@ -11,6 +11,7 @@ interface SiteSettingsStore {
   loaded: boolean;
   setSiteName: (siteName: string | null) => void;
   load: () => Promise<void>;
+  refresh: () => Promise<void>;
 }
 
 let pending: Promise<void> | null = null;
@@ -31,11 +32,12 @@ export const useSiteSettingsStore = create<SiteSettingsStore>((set, get) => ({
   // rather than treating it as an unset name.
   load: async () => {
     if (get().loaded) return;
-    pending ??= getSiteSettings()
-      .then(result => {
-        if (!result.error) set({ siteName: result.data.site_name, singleSignOn: result.data.single_sign_on, loaded: true });
-      })
-      .finally(() => { pending = null; });
+    pending ??= get().refresh().finally(() => { pending = null; });
     await pending;
+  },
+
+  refresh: async () => {
+    const result = await getSiteSettings();
+    if (!result.error) set({ siteName: result.data.site_name, singleSignOn: result.data.single_sign_on, loaded: true });
   },
 }));

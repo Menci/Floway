@@ -136,8 +136,7 @@ export interface ExternalUserProvision {
   providerUsername: string;
   username: string;
   defaultKey: Pick<ApiKey, 'id' | 'name' | 'key' | 'serverSecret'>;
-  // Matched the way group names are unique: case-insensitively, among active groups.
-  groupName: string;
+  groupId: number;
   createdAt: string;
 }
 
@@ -365,6 +364,26 @@ export interface SiteSettings {
 export interface SiteSettingsRepo {
   get(): Promise<SiteSettings>;
   save(settings: SiteSettings): Promise<void>;
+}
+
+// Sign-in through an OpenID Connect provider. Settings are only ever stored as
+// enabled when they are complete; the rest may be blank until then.
+export interface SingleSignOnSettings {
+  enabled: boolean;
+  providerName: string;
+  issuer: string;
+  clientId: string;
+  clientSecret: string;
+  publicOrigin: string;
+  scopes: string;
+  // The group every new user joins.
+  defaultGroupId: number | null;
+  sessionTtlHours: number;
+}
+
+export interface SingleSignOnRepo {
+  get(): Promise<SingleSignOnSettings>;
+  save(settings: SingleSignOnSettings): Promise<void>;
 }
 
 export interface ClientSettingsRecord {
@@ -783,6 +802,7 @@ export interface Repo {
   webSearchUsage: WebSearchUsageRepo;
   performance: PerformanceRepo;
   siteSettings: SiteSettingsRepo;
+  singleSignOn: SingleSignOnRepo;
   clientSettings: ClientSettingsRepo;
   webSearchConfig: WebSearchConfigRepo;
   upstreams: UpstreamRepo;

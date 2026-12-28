@@ -18,3 +18,24 @@ CREATE TABLE external_identities (
 -- since the provider is only consulted at sign-in.
 ALTER TABLE sessions ADD COLUMN expires_at TEXT;
 CREATE INDEX idx_sessions_expires ON sessions(expires_at) WHERE expires_at IS NOT NULL;
+
+-- Kept apart from site_settings, which is readable without a session.
+--
+-- default_group_id carries no REFERENCES clause for the same reason as user_id
+-- above; the gateway refuses to delete the group while sign-in is enabled.
+CREATE TABLE single_sign_on_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+  provider_name TEXT NOT NULL,
+  issuer TEXT NOT NULL,
+  client_id TEXT NOT NULL,
+  client_secret TEXT NOT NULL,
+  public_origin TEXT NOT NULL,
+  scopes TEXT NOT NULL,
+  default_group_id INTEGER,
+  session_ttl_hours INTEGER NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+INSERT INTO single_sign_on_settings (id, enabled, provider_name, issuer, client_id, client_secret, public_origin, scopes, default_group_id, session_ttl_hours, updated_at)
+VALUES (1, 0, 'SSO', '', '', '', '', 'openid profile', NULL, 168, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));

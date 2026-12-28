@@ -1,4 +1,4 @@
-import { readSignInOffer } from '../auth/oidc/config.ts';
+import { loadOidcConfig } from '../auth/oidc/config.ts';
 import type { siteSettingsBody } from '../schemas.ts';
 import { getRepo } from '@floway-dev/gateway-repo';
 import type { AuthedContext, CtxWithJson } from '@floway-dev/gateway-runtime';
@@ -7,13 +7,13 @@ import type { AuthedContext, CtxWithJson } from '@floway-dev/gateway-runtime';
 // before any credential exists, so this read cannot sit behind the admin gate
 // that owns the write.
 //
-// `single_sign_on` comes from the environment and is read-only.
+// `single_sign_on` is what the sign-in page offers, and read-only here: the
+// settings behind it hold a secret and have an admin route of their own.
 export const getSiteSettings = async (c: AuthedContext) => {
-  const settings = await getRepo().siteSettings.get();
-  const offer = readSignInOffer();
+  const [settings, signIn] = await Promise.all([getRepo().siteSettings.get(), loadOidcConfig()]);
   return c.json({
     site_name: settings.siteName,
-    single_sign_on: offer && { provider_name: offer.providerName, start_url: offer.startUrl },
+    single_sign_on: signIn && { provider_name: signIn.providerName, start_url: signIn.startUrl },
   });
 };
 
