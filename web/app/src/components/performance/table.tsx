@@ -82,7 +82,7 @@ export function PerformanceTable({
   }), [groupBy, labelByGroup, labels, percentile, rows, sort]);
   const sortDirection = (key: PerformanceTableSortKey) => sort.key === key ? sort.direction : undefined;
 
-  return <section className="grid gap-2.5 min-w-0">
+  return <section className="grid gap-2 min-w-0">
     <ScrollArea axes="horizontal" className="rounded-[var(--winui-overlay-corner-radius,8px)] min-w-0"><Table aria-label={t(`monitoring.performance.groupBy.${groupBy}`)} size="small" className="min-w-[570px]">
       {/* Sizing the four measure columns to their widest label leaves the rest
           to the name, the only column whose content has no bound. */}

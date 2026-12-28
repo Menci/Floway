@@ -244,7 +244,7 @@ export default function DashboardMonitorRequests({ loaderData }: Route.Component
   };
 
   return (
-    <section className="flex flex-col h-full min-h-0 gap-[18px] min-w-0">
+    <section className="flex flex-col h-full min-h-0 gap-4 min-w-0">
       <PageHeader title={t('requests.title')} />
       {keysError && (keys === null || keys.length === 0) ? (
         <OutcomeMessageBar onDismiss={() => setReplacement({ ...shown, keysError: null })}>{keysError}</OutcomeMessageBar>

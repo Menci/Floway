@@ -1931,7 +1931,6 @@ const zhHansCN = {
             title: '文案编辑模式',
             description: '按住 {{key}} 并点击界面文案，在本地预览修改并导出翻译 JSON',
           },
-          save: '保存偏好',
           saved: '偏好已保存',
         },
         currentPassword: '当前密码',

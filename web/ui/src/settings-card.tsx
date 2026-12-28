@@ -275,6 +275,18 @@ const useStyles = makeStyles({
       order: 1,
     },
   },
+  expanderNoIcon: {
+    '--floway-expander-item-start': '16px',
+  },
+  expanderAction: {
+    // 4px separation ahead of the 32px chevron box + 8px trailing header padding
+    // produces the 44px ChevronColumn gutter from CommunityToolkit and Windows 11 Settings.
+    // https://github.com/CommunityToolkit/Windows/blob/c076d3dd722e43204ffbeb16057090f8498c8166/components/SettingsControls/src/SettingsExpander/SettingsExpander.xaml#L17
+    marginInlineEnd: '4px',
+    [WRAPPED]: {
+      marginInlineEnd: 0,
+    },
+  },
   expanderHeaderOpen: { borderEndStartRadius: 0, borderEndEndRadius: 0 },
   // The disclosure paints nothing and lays out nothing: it carries the row's
   // click target, stretched over the row from behind, and takes its name from
@@ -318,10 +330,11 @@ const useStyles = makeStyles({
   },
   // DefaultSettingsExpanderItemStyle: MinHeight 52, top-only 1px border, corner
   // radius 0, and SettingsExpanderItemPadding 58,8,44,8. Our header icon slot
-  // is 24px wide (4px wider than the toolkit's 20px icon box) and our 32px
-  // chevron box sits inside an 8px trailing margin (40px total), so we align
-  // item text to `16px + ICON_COLUMN` (62px) and trailing controls to `40px`,
-  // lining them up directly beneath the expander header's control.
+  // is 24px wide (4px wider than the toolkit's 20px icon box), so icon-bearing
+  // expanders align item text to `16px + ICON_COLUMN` (62px) while icon-less
+  // expanders override `--floway-expander-item-start` to `16px`. Trailing
+  // controls align to `44px` (4px action gap + 32px chevron + 8px padding),
+  // matching both CommunityToolkit and Windows 11 Settings' ChevronColumn.
   // https://github.com/CommunityToolkit/Windows/blob/c076d3dd722e43204ffbeb16057090f8498c8166/components/SettingsControls/src/SettingsExpander/SettingsExpander.xaml#L16-L34
   expanderItem: {
     alignItems: 'center',
@@ -334,8 +347,8 @@ const useStyles = makeStyles({
     display: 'flex',
     minHeight: '52px',
     paddingBlock: '8px',
-    paddingInlineEnd: '40px',
-    paddingInlineStart: `calc(16px + ${ICON_COLUMN})`,
+    paddingInlineEnd: '44px',
+    paddingInlineStart: `var(--floway-expander-item-start, calc(16px + ${ICON_COLUMN}))`,
     '&:first-child': {
       borderTopWidth: 0,
     },
@@ -782,7 +795,7 @@ export function SettingsExpander({
   // which leaves the action a sibling that sits above it.
   // https://html.spec.whatwg.org/multipage/form-elements.html#the-button-element
   // https://github.com/CommunityToolkit/Windows/blob/c076d3dd722e43204ffbeb16057090f8498c8166/components/SettingsControls/src/SettingsExpander/SettingsExpander.xaml
-  return <div className={styles.row} ref={rowRef}>
+  return <div className={mergeClasses(styles.row, icon === undefined && styles.expanderNoIcon)} ref={rowRef}>
     <div className={mergeClasses(
       styles.card,
       expandable && !disclosureDisabled && styles.interactive,
@@ -800,7 +813,7 @@ export function SettingsExpander({
         type="button"
       />}
       <CardText description={description} header={header} icon={icon} id={headerId} />
-      {action !== undefined && <span className={styles.action} {...{ [ACTION_MARKER]: '' }}>{action}</span>}
+      {action !== undefined && <span className={mergeClasses(styles.action, expandable && styles.expanderAction)} {...{ [ACTION_MARKER]: '' }}>{action}</span>}
       {expandable && <span aria-hidden className={styles.chevron}>
         <svg className={mergeClasses(styles.chevronGlyph, isOpen && styles.chevronOpen)} width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
           <path d="M3.15 5.65c.2-.2.5-.2.7 0L8 9.79l4.15-4.14a.5.5 0 0 1 .7.7l-4.5 4.5a.5.5 0 0 1-.7 0l-4.5-4.5a.5.5 0 0 1 0-.7Z" />

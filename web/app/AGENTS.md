@@ -27,14 +27,115 @@ rasterised ink, a replica is not the component, and a served status code is not
 a working page. When measurements contradict what someone can plainly see, stop
 measuring and read the pixels.
 
-## Ground every visual and motion value in upstream source
+## Ground visual and motion values in the right reference tier
 
-This layer restyles Fluent onto WinUI 3, so it has an external ground truth.
-Take values from `microsoft-ui-xaml` at the pinned SHA, from the Community
-Toolkit, or from Fluent's installed source — not from a screenshot and not from
-recollection of the design language. Cite it at the value, and make the citation
-cover that value: a reference landing near the thing it justifies satisfies the
-rule and catches nothing.
+Floway relies on two distinct WinUI reference tiers. Treating them as one
+causes agents to invert Windows 11 Settings conventions and stock WinUI 3
+defaults.
+
+### Tier 1 — Control tokens, templates, and motion (`web/winui`, `web/ui` primitives)
+
+Control geometry, theme brushes, elevation borders, focus rings, typography,
+and motion curves come from upstream source code — never from memory or
+eyeballing — with a permalink covering the exact value:
+
+- `microsoft/microsoft-ui-xaml` (`188f602b27cdb47572b28c380e9c087b02e1ccee`):
+  control templates, theme resources, state brushes, focus visuals, motion
+  curves (`controls/dev/**`).
+- `CommunityToolkit/Windows` (`c076d3dd722e43204ffbeb16057090f8498c8166`):
+  `SettingsCard.xaml` and `SettingsExpander.xaml` (`components/SettingsControls/src/**`
+  — 4px `SettingsCardSpacing`, 68px `MinHeight`, 16px padding, 44px trailing
+  chevron gutter, 476px / 286px wrap thresholds).
+- Installed `@fluentui/*` source when matching a Fluent slot or selector
+  specificity.
+
+### Tier 2 — Shell chrome and page layout (`web/app`, `web/ui` layout)
+
+Floway's target shell and page design is **Windows 11 Settings (`SystemSettings.exe`)**,
+which deliberately overrides several stock `microsoft-ui-xaml` `NavigationView`
+defaults. Because `SystemSettings.exe` is closed-source and not every workspace
+has a Windows 11 host, ground shell and page-layout work in the public online
+references below plus the verified Windows 11 25H2 baseline table recorded here:
+
+1. **Microsoft official Windows 11 design docs** (`MicrosoftDocs/windows-dev-docs`,
+   pinned `9faccce8e799865138ad3d9833c2e553cefeebbc`, plain Markdown readable
+   from any environment):
+   - `hub/apps/design/app-settings/guidelines-for-app-settings.md` — immediate-apply
+     lightweight settings, `1000-1100px` max width, `BodyStrong` section headers,
+     `SettingsCard` / `SettingsExpander`.
+   - `hub/apps/design/signature-experiences/geometry.md` — corner radius hierarchy
+     (`OverlayCornerRadius` 8px for top-level containers/overlays,
+     `ControlCornerRadius` 4px for persistent in-page controls and rows).
+   - `hub/apps/design/signature-experiences/layering.md` and `materials.md` —
+     frameless Mica canvas and card fill layering.
+   - `hub/apps/design/layout/screen-sizes-and-breakpoints-for-responsive-design.md` —
+     4px layout grid and responsive thresholds.
+2. **Microsoft first-party open-source XAML references** — every repo below
+   matches only a subset of Windows 11 Settings; follow what it matches and
+   avoid copying its documented divergences:
+   - `microsoft/PowerToys` (`166f1ea31c01e825ffdf6fc790072bd3e0107937`,
+     `src/settings-ui/Settings.UI/SettingsXAML/Views/ShellPage.xaml` and
+     `src/modules/cmdpal/Microsoft.CmdPal.UI/Settings/SettingsWindow.xaml`) —
+     **closest single public shell reference**: transparent
+     `NavigationViewContentBackground` and `BorderBrush`,
+     `IsPaneToggleButtonVisible="False"` on desktop, 2-tier responsive collapse
+     skipping automatic icon-rail mode (`CompactModeThresholdWidth == ExpandedModeThresholdWidth`),
+     `BreadcrumbBar` `28px SemiBold` + `16px` chevron + `MaxWidth="1000"`,
+     compact content inset (`16-20px`). *Diverges*: keeps 16px monochrome
+     sidebar icons.
+   - `CommunityToolkit/Windows` (`c076d3dd722e43204ffbeb16057090f8498c8166`,
+     `components/SettingsControls/samples/SettingsPageExample.xaml`) — canonical
+     `MaxWidth="1000"`, `SettingsCardSpacing="4"`, `SettingsSectionHeaderTextBlockStyle`
+     (`1,30,0,6`), `44px` chevron gutter.
+   - `microsoft/terminal` (`105bb39c99541ebe0e3a52ba4e8815b6d2bac2b9`,
+     `src/cascadia/TerminalSettingsEditor/MainPage.xaml`) — matches frameless
+     transparent `NavigationViewExpandedPaneBackground` / `NavigationViewContentBackground`,
+     `NavigationViewContentGridBorderThickness="0"`, `BreadcrumbBar MaxWidth="1000"`.
+     *Diverges*: keeps stock 3-tier pane toggle and 16px monochrome icons.
+   - `microsoft/MIDI` (`d6b4a2f7176e3e31d542380e89f53109cd94d482`,
+     `src/in-box/user-tools/midi-multitool/MainWindow.xaml`) — matches Windows
+     11 Settings' 20px multi-color sidebar icons
+     (`NavigationViewItemOnLeftIconBoxHeight="20"` with multi-color icons in
+     light/dark). *Diverges*: keeps stock `IsPaneToggleButtonVisible="True"`
+     and 3-tier breakpoints.
+   - `microsoft/WinUI-Gallery` (`f4dc3eb367f4bcecac1793829d9a221e924e5bfb`,
+     `WinUIGallery/Samples/Spacing/SpacingPage.xaml` and `Pages/SettingsPage.xaml`) —
+     canonical for the 4px spacing grid and section header spacing.
+     **Shell divergence warning**: WinUI Gallery uses stock `NavigationView`
+     with a bordered white `ContentGrid` card, top-left hamburger button,
+     automatic 48px compact icon rail, `MaxWidth="1064"`, and `36px` padding
+     *inside* that framed box. Never copy its `36px` margin onto a frameless
+     Mica canvas, where sidebar trailing padding and content leading inset add
+     together visually.
+   - `microsoft/devhome` (`d52734ce0e33a82af3313d24c3c2979c37b68bab`) — matches
+     pinned `BreadcrumbBar` and flush-left empty/list states. *Diverges*: keeps
+     stock `NavigationViewContentGridBorderThickness="1,1,0,0"`.
+
+### Windows 11 Settings vs stock WinUI 3 anti-inversion table
+
+Verified against Windows 11 25H2 (Build 26200) `Windows.UI.SettingsAppThreshold.pri`
+(`RootPage.xbf`, `L2Page.xbf`, `CategoryPage.xbf`, `SettingsPageHost.xbf`,
+`Styles2.xbf`, `CardViewStyles.xbf`, `Colors.xbf`) and `SystemSettings.dll`.
+Consult this table before proposing options or auditing shell UI so stock
+`NavigationView` defaults are never presented as Windows 11 Settings (and
+Windows 11 Settings traits are never mislabelled as Floway departures):
+
+| Surface | Windows 11 Settings (25H2 Build 26200) | Stock WinUI 3 `NavigationView` | Floway decision |
+|---|---|---|---|
+| Content canvas | Frameless transparent Mica (`Background=#00FFFFFF`, `BorderThickness=0`) | Bordered rounded card (`ContentGrid` `BorderThickness=1,1,0,0`, `CornerRadius=8,0,0,0`) | Matches Windows 11 Settings |
+| Desktop pane toggle & breakpoints | `OpenPaneLength=300`, `IsPaneToggleButtonVisible=False`, 2-tier jump at `800px` (`LeftMinimal` <-> `Left`, no automatic icon rail) | `OpenPaneLength=320`, top-left hamburger button, 3-tier `641 / 1008` with automatic 48px compact rail | 2-tier responsive (`900px` -> overlay drawer) + optional operator-triggered desktop collapse rail (`72px`) |
+| Sidebar icons & item inset | 20px full-bleed multi-color icons (`IconBoxHeight=20`), pill left inset `16px` (`Margin=12,0,0,0` + `4px`), pill right `4px`, pill left -> icon ink `~10px`, pill left -> label `~44px`, row height `36px` | 16px monochrome glyphs tinted by foreground brush, `4px` pill margin on both sides | `24Color` cut (`~20px` painted ink) at `pl-8` + `gap-12` inside symmetric `16px` pane padding; Logo, section headers, and icon ink optically aligned at `x = 26px` |
+| Middle gap & page margins | `~30px` total pill-to-card gap (`4px` pill right + `26px` L2 host margin; `28px` on L1/Header), `24px` right margin, `24px` bottom padding | `36px` / `56px` inside framed `ContentGrid` (`WinUI-Gallery`) | `16px` sidebar right + `16px` content left = `32px` total middle gap (both open and collapsed), `24px` right margin, `36px` scroll bottom |
+| Single-column `MaxWidth` & alignment | `1000px` (`EntityItemPageTemplateWidthCap=1000`) on content and `BreadcrumbBar` header; centered past `1350px` | Unconstrained or `1064px` (`WinUI-Gallery`) | `1000px` on content and `PageHeader`, **left-aligned** (Floway product decision so header titles stay anchored across settings pages and full-width workspaces) |
+| Corner radius hierarchy | Outer container cards (`CardView`, summary tiles) `8px`; settings rows & expanders `4px` (`OverlayCornerRadius` vs `ControlCornerRadius`) | Inline controls `4px`; no container card control | `Panel` (`.fui-Card`) `8px`; `SettingsCard` / `SettingsExpander` `4px` |
+| Expander chevron & sub-rows | `44px` trailing `ChevronColumn` (`4px` gap + `32px` chevron + `8px` margin) on both header and child rows; iconless child rows align to header text | Same `44px` trailing padding in Community Toolkit `SettingsExpander` | `44px` trailing gutter (`4px` action margin + `32px` chevron + `8px` padding); iconless expanders drop the icon column indent |
+| Narrow/mobile top bar | `AppTitleBar.MinHeight = 48px`, `SeparatorBrush = #00FFFFFF` (no bottom divider in light/dark) | Top bar with divider depending on app chrome | `48px` height, no bottom divider |
+
+When presenting design options to the operator, label each option accurately by
+its real source (**Windows 11 Settings**, **Stock WinUI 3 `NavigationView`**,
+or **Floway custom**) and state why it belongs to that tier.
+
+### Transcription, derivation, and departures
 
 Transcribe the constraint, not the number. A value carries a kind — a bound on
 painted ink, a floor a computed size may already exceed, a shorthand that cannot
@@ -42,20 +143,22 @@ be split across sides — and the digits without the kind are right in the
 dictionary and wrong on screen. It also assumes a context: what it sits on, what
 is behind it, what was already applied. State both where the value is declared.
 
-Where a value follows from other values, derive it by formula. A magic number is
-a defect even when it is right, because it cannot survive a change to what it
-was derived from. When sites disagree on an unsourced value, the one upstream
-resource that states the quantity decides — never the majority.
+Where a value follows from other values, derive it by formula. Keep every layout
+gap and padding on the 4px / 8px grid unless an upstream formula dictates
+otherwise (for example, `SettingsSectionHeader` `30px` top margin + `4px` stack
+gap, or `SettingsCard` `2px` icon start margin). Align sidebar chrome by painted
+optical ink, not raw SVG bounding boxes, when icons carry internal viewBox
+margins.
 
-A departure from upstream belongs to the human and is recorded in their words. A
-rationale you wrote for your own departure is not a decision, and a comment
-claiming the faithful option was impossible is a claim to check — check it and
-take the faithful option if it is there, rather than deleting either one on
-suspicion.
+A departure from the target tier belongs to the human and is recorded in their
+words. A rationale you wrote for your own departure is not a decision, and a
+comment claiming the faithful option was impossible is a claim to check — check
+it and take the faithful option if it is there, rather than deleting either one
+on suspicion.
 
 When reproducing an existing design, work from the artifact and compare side by
 side. Eyeballing produces something plausible that is wrong in every state you
-did not photograph.
+did not verify.
 
 ## Fix at the layer that owns it
 
