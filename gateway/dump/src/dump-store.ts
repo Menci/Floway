@@ -316,29 +316,38 @@ export class FileDumpStore implements DumpStore {
     const responseBody = bodyOf(row.response_body_descriptor, `dump record ${recordId} response body descriptor`);
     const upstreamBody = bodyOf(row.response_upstream_body_descriptor, `dump record ${recordId} upstream response body descriptor`);
 
+    const requestHeaders = decodeDumpHeaders(row.request_headers_json, `dump record ${recordId} request headers`);
+    // Headers are null iff the record has no response; a null descriptor with
+    // headers is a legitimate empty-body response (nothing to gzip).
+    const responseHeaders = row.response_headers_json === null
+      ? null
+      : decodeDumpHeaders(row.response_headers_json, `dump record ${recordId} response headers`);
+
     // A capture frame carries the upstream view too. Opening it here surfaces a
     // missing or corrupt file before the response starts.
     const captureFrame: OpenedCaptureFrame | null = upstreamBody?.descriptor.type === 'capture'
       ? await openCaptureFrame(await upstreamBody.open())
       : null;
 
-    return iterableToStream(renderDumpRecordWire({
-      meta,
-      requestHeaders: decodeDumpHeaders(row.request_headers_json, `dump record ${recordId} request headers`),
-      requestBody: requestBody?.open ?? null,
-      // Headers are null iff the record has no response; a null descriptor with
-      // headers is a legitimate empty-body response (nothing to gzip).
-      responseHeaders: row.response_headers_json === null
-        ? null
-        : decodeDumpHeaders(row.response_headers_json, `dump record ${recordId} response headers`),
-      responseBody: responseBody === null
-        ? null
-        : { type: responseBody.descriptor.type === 'events' ? 'events' : 'bytes', open: responseBody.open },
-      captureFrame,
-      upstreamBody: upstreamBody === null || captureFrame !== null
-        ? null
-        : { type: upstreamBody.descriptor.type === 'events' ? 'events' : 'bytes', open: upstreamBody.open },
-    }));
+    // Pass `captureFrame.cancel` to `iterableToStream` too: cancelling the
+    // returned stream before its first pull skips `renderDumpRecordWire`'s
+    // `finally` block because the generator has not entered its body yet.
+    return iterableToStream(
+      signal => renderDumpRecordWire({
+        meta,
+        requestHeaders,
+        requestBody: requestBody?.open ?? null,
+        responseHeaders,
+        responseBody: responseBody === null
+          ? null
+          : { type: responseBody.descriptor.type === 'events' ? 'events' : 'bytes', open: responseBody.open },
+        captureFrame,
+        upstreamBody: upstreamBody === null || captureFrame !== null
+          ? null
+          : { type: upstreamBody.descriptor.type === 'events' ? 'events' : 'bytes', open: upstreamBody.open },
+      }, signal),
+      captureFrame === null ? undefined : () => captureFrame.cancel(),
+    );
   }
 
   async deleteExpiredBatch(keyId: string, now: number, limit: number): Promise<number> {

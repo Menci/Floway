@@ -23,19 +23,34 @@ export const redactSensitiveHeaders = (headers: ReadonlyArray<readonly [string, 
 
 type BodySource = () => ReadableStream<Uint8Array> | Promise<ReadableStream<Uint8Array>>;
 
+export async function* openBodyChunks(open: BodySource, signal?: AbortSignal): AsyncGenerator<Uint8Array> {
+  if (signal?.aborted) return;
+  const stream = await open();
+  if (signal?.aborted) {
+    await stream.cancel().catch(() => {});
+    return;
+  }
+  yield* readChunks(stream, signal);
+}
+
 // Wire encoding decision: textual content-types try UTF-8 first and fall
 // back to base64 when the bytes do not decode cleanly (a content-type
 // that lied about being text). The body is only inspected, never retained.
-export const chooseBodyEncoding = async (open: BodySource, contentType: string): Promise<DumpBody['encoding']> => {
+export const chooseBodyEncoding = async (
+  open: BodySource,
+  contentType: string,
+  signal?: AbortSignal,
+): Promise<DumpBody['encoding']> => {
   if (!isTextualMediaType(contentType)) return 'base64';
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-  for await (const chunk of readChunks(await open())) {
+  for await (const chunk of openBodyChunks(open, signal)) {
     try {
       decoder.decode(chunk, { stream: true });
     } catch {
       return 'base64';
     }
   }
+  if (signal?.aborted) return 'base64';
   try {
     decoder.decode();
     return 'utf8';
@@ -85,8 +100,16 @@ export async function* renderBody(
 }
 
 // Streams the JSON text of a `DumpBody` for a body that can be opened twice:
-// once to pick the encoding and once to render it.
-export async function* renderOpenBody(open: BodySource, contentType: string): AsyncGenerator<Uint8Array> {
-  const encoding = await chooseBodyEncoding(open, contentType);
-  yield* renderBody(encoding, readChunks(await open()));
+// once to pick the encoding and once to render it. Opening the second handle
+// inside `openBodyChunks` defers acquisition past `renderBody`'s opening prefix
+// yield so cancelling during `chooseBodyEncoding` never leaves an unstepped
+// stream holding an open file handle.
+export async function* renderOpenBody(
+  open: BodySource,
+  contentType: string,
+  signal?: AbortSignal,
+): AsyncGenerator<Uint8Array> {
+  const encoding = await chooseBodyEncoding(open, contentType, signal);
+  if (signal?.aborted) return;
+  yield* renderBody(encoding, openBodyChunks(open, signal));
 }

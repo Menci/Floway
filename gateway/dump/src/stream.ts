@@ -60,29 +60,49 @@ export const jsonToStream = (value: unknown): ReadableStream<Uint8Array> => {
   }, { highWaterMark: 0 });
 };
 
-export const iterableToStream = (source: AsyncIterable<Uint8Array>): ReadableStream<Uint8Array> => {
-  const iterator = source[Symbol.asyncIterator]();
+export const iterableToStream = (
+  source: AsyncIterable<Uint8Array> | ((signal: AbortSignal) => AsyncIterable<Uint8Array>),
+  onCancel?: () => void | Promise<void>,
+): ReadableStream<Uint8Array> => {
+  const controller = new AbortController();
+  const iterable = typeof source === 'function' ? source(controller.signal) : source;
+  const iterator = iterable[Symbol.asyncIterator]();
   return new ReadableStream<Uint8Array>({
-    async pull(controller) {
+    async pull(streamController) {
       const step = await iterator.next();
-      if (step.done) controller.close();
-      else controller.enqueue(step.value);
+      if (step.done) streamController.close();
+      else streamController.enqueue(step.value);
     },
     async cancel(reason) {
-      await iterator.return?.(reason);
+      controller.abort(reason);
+      try {
+        await iterator.return?.(reason);
+      } finally {
+        await onCancel?.();
+      }
     },
   }, { highWaterMark: 0 });
 };
 
-export async function* readChunks(stream: ReadableStream<Uint8Array>): AsyncGenerator<Uint8Array> {
+export async function* readChunks(
+  stream: ReadableStream<Uint8Array>,
+  signal?: AbortSignal,
+): AsyncGenerator<Uint8Array> {
   const reader = stream.getReader();
+  const onAbort = () => { void reader.cancel().catch(() => {}); };
+  if (signal !== undefined) {
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+  }
   try {
     for (;;) {
+      if (signal?.aborted) return;
       const { value, done } = await reader.read();
       if (done) return;
       if (value.byteLength > 0) yield value;
     }
   } finally {
+    signal?.removeEventListener('abort', onAbort);
     // Early return cancels the source; completion makes the cancel a no-op.
     await reader.cancel().catch(() => {});
     reader.releaseLock();
@@ -94,6 +114,7 @@ export async function* readChunks(stream: ReadableStream<Uint8Array>): AsyncGene
 export class FramedByteReader {
   private readonly reader: ReadableStreamDefaultReader<Uint8Array>;
   private pending: Uint8Array = new Uint8Array(0);
+  private cancelPromise: Promise<void> | null = null;
 
   constructor(stream: ReadableStream<Uint8Array>) {
     this.reader = stream.getReader();
@@ -125,9 +146,11 @@ export class FramedByteReader {
     }
   }
 
-  async cancel(): Promise<void> {
-    await this.reader.cancel().catch(() => {});
-    this.reader.releaseLock();
+  cancel(): Promise<void> {
+    this.cancelPromise ??= this.reader.cancel().catch(() => {}).finally(() => {
+      this.reader.releaseLock();
+    });
+    return this.cancelPromise;
   }
 
   private async next(): Promise<Uint8Array> {
