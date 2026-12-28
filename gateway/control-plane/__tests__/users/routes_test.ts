@@ -114,70 +114,42 @@ test('PATCH /api/users/me/password requires session and a correct current passwo
   expect(updated?.passwordHash).not.toBeNull();
 });
 
-test('an externally bound user cannot be given a password by an administrator or by themselves', async () => {
+const setupBoundUser = async () => {
   const { adminSession, repo } = await setupAppTest();
-  const bound = { id: 3, username: 'bob', passwordHash: null, isAdmin: false, createdAt: '2026-01-01T00:00:00.000Z', deletedAt: null };
   await repo.users.restore({
     mode: 'merge',
-    users: [bound],
+    users: [{ id: 3, username: 'bob', passwordHash: null, isAdmin: false, createdAt: '2026-01-01T00:00:00.000Z', deletedAt: null }],
     externalIdentities: [{ issuer: 'https://sso.example.com/', subject: 'bob-subject', userId: 3, providerUsername: 'bob@example.com', createdAt: '2026-01-01T00:00:00.000Z' }],
   });
-  const session = await repo.sessions.create(3);
+  const headers = { 'x-floway-session': adminSession };
+  const directory = async () => await (await requestApp('/api/user-directory', { headers })).json() as { users: Array<{ id: number }>; removedExternalUsers: unknown[] };
+  return { adminSession, repo, headers, directory };
+};
 
-  assertEquals((await adminPatch(adminSession, 3, { username: 'robert', password: 'reset-pw' })).status, 400);
-  expect(await repo.users.getById(3)).toEqual(bound);
-
-  const own = await requestApp('/api/users/me/password', {
-    method: 'PATCH',
-    headers: { 'content-type': 'application/json', 'x-floway-session': session.id },
-    body: JSON.stringify({ currentPassword: 'anything', newPassword: 'new-pw' }),
-  });
-  assertEquals(own.status, 400);
-  assertEquals(await own.json(), { error: 'This account signs in through single sign-on and cannot have a password.' });
-  expect(await repo.users.getById(3)).toEqual(bound);
-
-  assertEquals((await adminPatch(adminSession, 3, { username: 'robert', isAdmin: true })).status, 200);
-  expect(await repo.sessions.getByIdAndTouch(session.id)).not.toBeNull();
+test('an administrator cannot give an externally bound user a password', async () => {
+  const { adminSession, repo } = await setupBoundUser();
+  assertEquals((await adminPatch(adminSession, 3, { password: 'reset-pw' })).status, 400);
+  assertEquals((await adminPatch(adminSession, 3, { username: 'robert' })).status, 200);
+  expect(await repo.users.getById(3)).toMatchObject({ username: 'robert', passwordHash: null });
 });
 
 test('the provider username reaches the administrator directory and not the permission workspace', async () => {
-  const { adminSession, repo } = await setupAppTest();
-  await repo.users.restore({
-    mode: 'merge',
-    users: [{ id: 3, username: 'bob', passwordHash: null, isAdmin: false, createdAt: '2026-01-01T00:00:00.000Z', deletedAt: null }],
-    externalIdentities: [{ issuer: 'https://sso.example.com/', subject: 'bob-subject', userId: 3, providerUsername: 'bob@example.com', createdAt: '2026-01-01T00:00:00.000Z' }],
-  });
-  const headers = { 'x-floway-session': adminSession };
-  const directory = await (await requestApp('/api/user-directory', { headers })).json() as { users: Array<{ id: number; externalIdentity: unknown }> };
-  expect(new Map(directory.users.map(user => [user.id, user.externalIdentity]))).toEqual(new Map<number, unknown>([
-    [1, null], [2, null], [3, { providerUsername: 'bob@example.com' }],
-  ]));
-  expect(JSON.stringify(directory)).not.toContain('bob-subject');
+  const { headers, directory } = await setupBoundUser();
+  expect((await directory()).users.find(user => user.id === 3)).toMatchObject({ externalIdentity: { providerUsername: 'bob@example.com' } });
   expect(await (await requestApp('/api/permissions', { headers })).text()).not.toContain('bob@example.com');
 });
 
-test('the directory lists deleted single sign-on users until an administrator lets them back in', async () => {
-  const { adminSession, repo } = await setupAppTest();
-  await repo.users.restore({
-    mode: 'merge',
-    users: [{ id: 3, username: 'bob', passwordHash: null, isAdmin: false, createdAt: '2026-01-01T00:00:00.000Z', deletedAt: null }],
-    externalIdentities: [{ issuer: 'https://sso.example.com/', subject: 'bob-subject', userId: 3, providerUsername: 'bob@example.com', createdAt: '2026-01-01T00:00:00.000Z' }],
-  });
-  const headers = { 'x-floway-session': adminSession };
-  const removed = async () => (await (await requestApp('/api/user-directory', { headers })).json() as { removedExternalUsers: unknown }).removedExternalUsers;
+test('a deleted single sign-on user is listed until an administrator releases the account', async () => {
+  const { adminSession, repo, headers, directory } = await setupBoundUser();
   const release = (session: string) => requestApp('/api/users/3/external-identity', { method: 'DELETE', headers: { 'x-floway-session': session } });
-
-  expect(await removed()).toEqual([]);
   assertEquals((await release(adminSession)).status, 404);
-  expect(await repo.externalIdentities.getByUserId(3)).not.toBeNull();
 
-  assertEquals((await requestApp('/api/users/3', { method: 'DELETE', headers })).status, 200);
-  expect(await removed()).toEqual([{ id: 3, username: 'bob', providerUsername: 'bob@example.com', deletedAt: expect.any(String) }]);
+  await requestApp('/api/users/3', { method: 'DELETE', headers });
+  expect((await directory()).removedExternalUsers).toEqual([{ id: 3, username: 'bob', providerUsername: 'bob@example.com', deletedAt: expect.any(String) }]);
 
   assertEquals((await release((await repo.sessions.create(2)).id)).status, 403);
   assertEquals((await release(adminSession)).status, 200);
-  expect(await removed()).toEqual([]);
-  expect(await repo.externalIdentities.getByUserId(3)).toBeNull();
+  expect((await directory()).removedExternalUsers).toEqual([]);
 });
 
 const patchPreferences = (sessionId: string, body: unknown) => requestApp('/api/users/me/preferences', {

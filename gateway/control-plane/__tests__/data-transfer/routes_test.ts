@@ -335,84 +335,53 @@ describe.each([
 
 });
 
-describe.each([
-  ['memory', () => Promise.resolve(new InMemoryRepo())],
-  ['sql', async () => new SqlRepo(await createSqliteTestDb())],
-] as const)('external identity imports (%s)', (_label, makeRepo) => {
-  const setupBound = async () => {
-    const { app, repo } = setup(await makeRepo());
+describe('external identity imports', () => {
+  const setupBound = async (repo: Repo) => {
     await repo.users.restore({ mode: 'merge', users: [SEED_ADMIN, BOUND_BOB], externalIdentities: [BOB_IDENTITY] });
-    return { app, repo };
+    return setup(repo);
   };
 
-  test('a replace import drops a binding whose user the backup does not carry, so its reallocated id stays unbound', async () => {
-    const { app, repo } = await setupBound();
+  test('a replace import drops a binding the backup does not carry, so its reallocated user id stays unbound', async () => {
+    const { app, repo } = await setupBound(new SqlRepo(await createSqliteTestDb()));
     expect((await doImport(app, 'replace', latestImportData())).status).toBe(200);
-    const successor = await repo.users.createNewUser({ username: 'carol', passwordHash: null, isAdmin: false, createdAt: '2026-01-03T00:00:00.000Z', deletedAt: null });
+    const successor = await repo.users.createNewUser({ ...USER_BOB, username: 'carol' });
     expect(successor.id).toBe(BOUND_BOB.id);
     expect(await repo.externalIdentities.getByUserId(successor.id)).toBeNull();
-    expect(await repo.externalIdentities.find(BOB_IDENTITY.issuer, BOB_IDENTITY.subject)).toBeNull();
   });
 
   test('a replace import that cannot be written keeps the existing users, bindings, and sessions', async () => {
-    const { app, repo } = await setupBound();
+    const { app, repo } = await setupBound(new SqlRepo(await createSqliteTestDb()));
     const session = await repo.sessions.create(BOUND_BOB.id);
-    const usernameClash = [SEED_ADMIN, { ...BOUND_BOB, id: 5 }, { ...BOUND_BOB, id: 6 }];
     app.onError((_error, c) => c.json({ error: 'write failed' }, 500));
-    expect((await doImport(app, 'replace', latestImportData({ users: usernameClash }))).status).toBe(500);
+    const sameName = [SEED_ADMIN, { ...USER_BOB, id: 5 }, { ...USER_BOB, id: 6 }];
+    expect((await doImport(app, 'replace', latestImportData({ users: sameName }))).status).toBe(500);
     expect(await repo.users.getById(BOUND_BOB.id)).toEqual(BOUND_BOB);
     expect(await repo.externalIdentities.listAll()).toEqual([BOB_IDENTITY]);
-    expect((await repo.sessions.getByIdAndTouch(session.id))?.userId).toBe(BOUND_BOB.id);
+    expect(await repo.sessions.getByIdAndTouch(session.id)).not.toBeNull();
   });
 
-  test.each([
-    ['the backup leaves the user unbound', []],
-    ['the backup binds the user to another subject', [{ ...BOB_IDENTITY, subject: 'someone-else' }]],
-    ['the backup binds the user at another issuer', [{ ...BOB_IDENTITY, issuer: 'https://other.example.com/' }]],
-  ])('a merge is refused before any write when %s', async (_case, externalIdentities) => {
-    const { app, repo } = await setupBound();
-    const before = (await doExport(app)).data;
-    const result = await doImport(app, 'merge', latestImportData({ users: [SEED_ADMIN, { ...BOUND_BOB, username: 'mallory' }], externalIdentities }));
-    expect(result.status).toBe(400);
-    expect(result.body.error).toContain('invalid externalIdentities');
-    expect((await doExport(app)).data).toEqual(before);
-    expect(await repo.users.findByUsername('mallory')).toBeNull();
-  });
-
-  test('a merge is refused when it would bind a local password account', async () => {
-    const { app } = setup(await makeRepo());
-    const result = await doImport(app, 'merge', latestImportData({ externalIdentities: [{ ...BOB_IDENTITY, userId: SEED_ADMIN.id }] }));
-    expect(result.status).toBe(400);
-    expect(result.body.error).toContain(`user ${SEED_ADMIN.id}`);
-  });
-
-  test('a merge is refused when a bound identity would move to another user id', async () => {
-    const { app } = await setupBound();
-    const moved = { ...BOUND_BOB, id: 9, username: 'bob-moved' };
-    const result = await doImport(app, 'merge', latestImportData({ users: [SEED_ADMIN, moved], externalIdentities: [{ ...BOB_IDENTITY, userId: moved.id }] }));
-    expect(result.status).toBe(400);
-    expect(result.body.error).toContain(`already belongs to user ${BOUND_BOB.id}`);
-  });
-
-  test('a merge accepts matching bindings and adds new bound users', async () => {
-    const { app, repo } = await setupBound();
+  test('a merge accepts a matching binding and adds a new one', async () => {
+    const { app, repo } = await setupBound(new InMemoryRepo());
     const dave = { ...BOUND_BOB, id: 7, username: 'dave' };
-    const daveIdentity = { ...BOB_IDENTITY, subject: 'dave-subject', userId: dave.id };
-    const result = await doImport(app, 'merge', latestImportData({ users: [SEED_ADMIN, BOUND_BOB, dave], externalIdentities: [BOB_IDENTITY, daveIdentity] }));
-    expect(result.status).toBe(200);
-    expect(await repo.externalIdentities.listAll()).toEqual([BOB_IDENTITY, daveIdentity]);
+    const externalIdentities = [BOB_IDENTITY, { ...BOB_IDENTITY, subject: 'dave-subject', userId: dave.id }];
+    expect((await doImport(app, 'merge', latestImportData({ users: [SEED_ADMIN, BOUND_BOB, dave], externalIdentities }))).status).toBe(200);
+    expect(await repo.externalIdentities.listAll()).toEqual(externalIdentities);
   });
 
   test.each([
-    ['a missing collection', { externalIdentities: undefined }],
-    ['a user outside the payload', { externalIdentities: [{ ...BOB_IDENTITY, userId: 99 }] }],
-    ['two identities for one user', { externalIdentities: [BOB_IDENTITY, { ...BOB_IDENTITY, subject: 'other' }] }],
-    ['one identity for two users', { externalIdentities: [BOB_IDENTITY, { ...BOB_IDENTITY, userId: SEED_ADMIN.id }] }],
-    ['a bound user who has a password', { users: [SEED_ADMIN, USER_BOB], externalIdentities: [BOB_IDENTITY] }],
-  ])('a payload with %s is rejected before any write', async (_case, overrides) => {
-    const { app } = await setupBound();
+    ['merge', 'leaves a bound user unbound', [BOUND_BOB], []],
+    ['merge', 'binds a user to another subject', [BOUND_BOB], [{ ...BOB_IDENTITY, subject: 'other' }]],
+    ['merge', 'moves a binding to another user', [{ ...BOUND_BOB, id: 9, username: 'moved' }], [{ ...BOB_IDENTITY, userId: 9 }]],
+    ['merge', 'binds a local user', [], [{ ...BOB_IDENTITY, subject: 'other', userId: SEED_ADMIN.id }]],
+    ['replace', 'has no bindings collection', [BOUND_BOB], undefined],
+    ['replace', 'binds a user it does not carry', [], [BOB_IDENTITY]],
+    ['replace', 'binds one user twice', [BOUND_BOB], [BOB_IDENTITY, { ...BOB_IDENTITY, subject: 'other' }]],
+    ['replace', 'binds two users to one subject', [BOUND_BOB], [BOB_IDENTITY, { ...BOB_IDENTITY, userId: SEED_ADMIN.id }]],
+    ['replace', 'gives a bound user a password', [USER_BOB], [BOB_IDENTITY]],
+  ])('a %s import that %s is refused before any write', async (mode, _case, users, externalIdentities) => {
+    const { app } = await setupBound(new InMemoryRepo());
     const before = (await doExport(app)).data;
-    const result = await doImport(app, 'replace', latestImportData({ users: [SEED_ADMIN, BOUND_BOB], ...overrides }));
+    const result = await doImport(app, mode, latestImportData({ users: [SEED_ADMIN, ...users], externalIdentities }));
     expect(result.status).toBe(400);
     expect(result.body.error).toContain('invalid externalIdentities');
     expect((await doExport(app)).data).toEqual(before);

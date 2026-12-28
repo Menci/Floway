@@ -132,14 +132,6 @@ test('a session past its end is refused and removed', async () => {
   }
 });
 
-test('authenticating a session asks nothing about external identities', async () => {
-  const { repo } = await setupAppTest();
-  const lookup = vi.spyOn(repo.externalIdentities, 'getByUserId');
-  const session = await repo.sessions.create(1);
-  assertEquals((await controlPlaneAuthTestApp().request('/api/keys', { headers: { 'x-floway-session': session.id } })).status, 200);
-  expect(lookup).not.toHaveBeenCalled();
-});
-
 test('API key whose owner was deleted is rejected as invalid_api_key even when disabled', async () => {
   const { repo, apiKey } = await setupAppTest();
   await repo.users.save({

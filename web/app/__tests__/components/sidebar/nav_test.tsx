@@ -4,7 +4,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { expect, test, vi } from 'vitest';
 
 import { Sidebar } from '../../../src/components/sidebar/nav';
-import { defaultUserPreferences } from '@floway-dev/gateway-contracts';
+import { testSessionUser } from '../../test-session';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
 const renderSidebar = (
@@ -16,15 +16,7 @@ const renderSidebar = (
   Component: () => (
     <Sidebar
       {...props}
-      user={{
-        id: 2,
-        username: 'operator',
-        isAdmin: false,
-        canViewPermissions,
-        canViewUpstreams,
-        hasExternalIdentity: false,
-        preferences: { ...defaultUserPreferences },
-      }}
+      user={testSessionUser({ id: 2, username: 'operator', isAdmin: false, canViewPermissions, canViewUpstreams })}
     />
   ),
 }], { initialEntries: ['/'] })} />);
@@ -74,15 +66,7 @@ test('keeps the same links through a collapse, so that their labels fade instead
       <Sidebar
         collapsed={collapsed}
         onToggleCollapse={() => setCollapsed(value => !value)}
-        user={{
-          id: 2,
-          username: 'operator',
-          isAdmin: false,
-          canViewPermissions: false,
-          canViewUpstreams: true,
-          hasExternalIdentity: false,
-          preferences: { ...defaultUserPreferences },
-        }}
+        user={testSessionUser({ id: 2, username: 'operator', isAdmin: false, canViewPermissions: false })}
       />
     );
   };

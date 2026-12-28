@@ -254,8 +254,6 @@ class MemoryUsersRepo implements UsersRepo {
 
 class MemoryExternalIdentitiesRepo implements ExternalIdentitiesRepo {
   private identities: ExternalIdentity[] = [];
-  // Serializes provisioning the way the SQL batch does.
-  private provisioning: Promise<unknown> = Promise.resolve();
 
   constructor(
     private users: UsersRepo,
@@ -299,13 +297,7 @@ class MemoryExternalIdentitiesRepo implements ExternalIdentitiesRepo {
     return Promise.resolve();
   }
 
-  provisionUser(input: ExternalUserProvision): Promise<ExternalUserProvisionResult> {
-    const result = this.provisioning.then(() => this.provisionUserNow(input));
-    this.provisioning = result.catch(() => undefined);
-    return result;
-  }
-
-  private async provisionUserNow(input: ExternalUserProvision): Promise<ExternalUserProvisionResult> {
+  async provisionUser(input: ExternalUserProvision): Promise<ExternalUserProvisionResult> {
     const { issuer, subject, providerUsername, username, defaultKey, groupName, createdAt } = input;
     if (await this.find(issuer, subject)) return 'identity-exists';
     const group = await this.groups.findByName(groupName);

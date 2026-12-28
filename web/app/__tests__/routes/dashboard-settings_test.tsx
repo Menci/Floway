@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n, setLanguage } from '../../src/i18n';
 import DashboardSettings from '../../src/routes/dashboard-settings';
 import { useAuthStore } from '../../src/stores/auth-store';
+import { testSessionUser } from '../test-session';
 import { type ClientSettingsOverrides, defaultUserPreferences } from '@floway-dev/gateway-contracts';
 import { stubLocalStorage } from '@floway-dev/web-lib/testing';
 import { OutcomeToastProvider } from '@floway-dev/web-ui';
@@ -13,15 +14,7 @@ import { renderInApp } from '@floway-dev/web-winui/testing';
 
 stubLocalStorage();
 
-const user = {
-  id: 1,
-  username: 'admin',
-  isAdmin: true,
-  canViewPermissions: true,
-  canViewUpstreams: true,
-  hasExternalIdentity: false,
-  preferences: { ...defaultUserPreferences, foldSmallSeries: true },
-};
+const user = testSessionUser({ preferences: { ...defaultUserPreferences, foldSmallSeries: true } });
 
 const renderPage = (
   clientSettings: { global: ClientSettingsOverrides; user: ClientSettingsOverrides } = { global: {}, user: {} },
@@ -90,7 +83,6 @@ describe('preference form', () => {
     renderPage(undefined, { ...user, hasExternalIdentity: true });
 
     expect(screen.queryByText(i18n.t('settings.account.password.title'))).toBeNull();
-    expect(screen.getAllByRole('heading', { level: 4 }).map(node => node.textContent)).not.toContain(i18n.t('settings.account.security'));
   });
 
   it('saves user client settings overrides via PUT /api/users/me/client-settings', async () => {

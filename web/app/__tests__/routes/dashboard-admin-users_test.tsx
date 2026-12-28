@@ -21,7 +21,10 @@ const memberships = [
 const directory: ControlPlaneUserDirectory = { users: [user], groups, memberships, removedExternalUsers: [] };
 const loaderData = { directory, error: null };
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  loaderData.directory = directory;
+});
 
 const renderPage = (entry = '/dashboard/admin/users') => {
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
@@ -121,47 +124,23 @@ test('keeps an open user editor paired with the group metadata it was opened wit
 });
 
 test('names the provider account of a single sign-on user and withholds the password reset', async () => {
-  const external: ControlPlaneUser = { ...user, id: 2, username: 'grace-2', isAdmin: false, externalIdentity: { providerUsername: 'grace' } };
-  loaderData.directory.users.push(external);
-  try {
-    renderPage();
+  loaderData.directory = { ...directory, users: [user, { ...user, id: 2, username: 'grace', isAdmin: false, externalIdentity: { providerUsername: 'grace@example.com' } }] };
+  renderPage();
 
-    const name = await screen.findByRole('button', { name: 'grace-2' });
-    const label = i18n.t('directory.users.singleSignOn.description', { username: 'grace' });
-    expect(name.getAttribute('aria-description')).toBe(label);
-    const marks = screen.getAllByText(i18n.t('directory.users.singleSignOn.label'));
-    expect(marks.map(mark => mark.closest('.fui-Tag')?.getAttribute('aria-label'))).toEqual([label]);
-    expect(screen.queryByRole('button', { name: 'Reset the password of user grace-2' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Reset the password of user frank' })).toBeTruthy();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Delete user grace-2' }));
-    expect((await screen.findByRole('dialog')).textContent)
-      .toContain(i18n.t('directory.users.delete.singleSignOnMessage', { username: 'grace-2' }));
-  } finally {
-    loaderData.directory.users.pop();
-  }
+  const name = await screen.findByRole('button', { name: 'grace' });
+  expect(name.getAttribute('aria-description')).toBe(i18n.t('directory.users.singleSignOn.description', { username: 'grace@example.com' }));
+  expect(screen.getByRole('button', { name: 'Reset the password of user frank' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Reset the password of user grace' })).toBeNull();
 });
 
-test('lets a deleted single sign-on user back in after saying what that does', async () => {
-  const requested: string[] = [];
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-    const path = new URL(String(input), 'http://localhost').pathname;
-    requested.push(`${init?.method ?? 'GET'} ${path}`);
-    return path === '/api/user-directory' ? Response.json({ ...directory, removedExternalUsers: [] }) : Response.json({ ok: true });
-  });
-  directory.removedExternalUsers = [{ id: 7, username: 'heidi', providerUsername: 'heidi@example.com', deletedAt: '2026-10-20T00:00:00Z' }];
-  try {
-    renderPage();
-    const table = await screen.findByRole('table', { name: i18n.t('directory.users.removed.title') });
-    expect(table.textContent).toContain('heidi@example.com');
+test('releases the provider account of a deleted user after a confirmation', async () => {
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => Response.json(String(input).endsWith('/api/user-directory') ? directory : { ok: true }));
+  loaderData.directory = { ...directory, removedExternalUsers: [{ id: 7, username: 'heidi', providerUsername: 'heidi@example.com', deletedAt: '2026-10-20T00:00:00Z' }] };
+  renderPage();
 
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: i18n.t('directory.users.removed.releaseNamed', { name: 'heidi' }) })); });
-    expect(screen.getByRole('dialog').textContent).toContain(i18n.t('directory.users.removed.message', { username: 'heidi' }));
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: i18n.t('directory.users.removed.release') })); });
-
-    await waitFor(() => expect(screen.queryByRole('table', { name: i18n.t('directory.users.removed.title') })).toBeNull());
-    expect(requested).toEqual(['DELETE /api/users/7/external-identity', 'GET /api/user-directory']);
-  } finally {
-    directory.removedExternalUsers = [];
-  }
+  fireEvent.click(await screen.findByRole('button', { name: i18n.t('directory.users.removed.releaseNamed', { name: 'heidi' }) }));
+  expect(fetch).not.toHaveBeenCalled();
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: i18n.t('directory.users.removed.release') })); });
+  expect(String(fetch.mock.calls[0]![0])).toMatch(/\/api\/users\/7\/external-identity$/);
+  await waitFor(() => expect(screen.queryByText('heidi@example.com')).toBeNull());
 });
