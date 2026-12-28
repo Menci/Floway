@@ -31,6 +31,7 @@ import {
 } from '../components/playground/request';
 import { streamPlaygroundText } from '../components/playground/stream';
 import { useTranslation } from '../i18n/translation';
+import { ensureUpstreamKindsResolved } from '../upstreams';
 import type { Route } from './+types/dashboard-playground';
 import { dashboardWorkspaceHandle } from './dashboard-route-handle';
 import { requireDashboardSession } from './guards';
@@ -98,9 +99,13 @@ export async function clientLoader(): Promise<LoaderData> {
     callApi(() => api.api.keys.$get()),
     callApi(() => api.api.models.$get({ query: {} })),
   ]);
+  const loadedModels = models.data?.data ?? null;
+  if (loadedModels !== null) {
+    await ensureUpstreamKindsResolved(loadedModels.flatMap(model => model.upstreams.map(upstream => upstream.kind)));
+  }
   return {
     keys: keys.data ? sortApiKeysByName(keys.data) : null,
-    models: models.data?.data ?? null,
+    models: loadedModels,
     error: keys.error?.message ?? models.error?.message ?? null,
   };
 }

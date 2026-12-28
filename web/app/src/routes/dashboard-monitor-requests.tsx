@@ -10,6 +10,7 @@ import { RequestListPanel } from '../components/requests/list';
 import { collectKindFromTargetApi, collectStream, detectCollectKind, type CollectedStream } from '../components/requests/stream-render';
 import { useDumpSubscription } from '../components/requests/use-dump-subscription';
 import { useTranslation } from '../i18n/translation';
+import { ensureUpstreamKindsResolved } from '../upstreams';
 import type { Route } from './+types/dashboard-monitor-requests';
 import { dashboardWorkspaceHandle } from './dashboard-route-handle';
 import { requireDashboardSession } from './guards';
@@ -62,6 +63,10 @@ const loadRecordDetail = async (
   ));
   if (signal?.aborted) return EMPTY_RECORD_DETAIL;
   const record = recordResult.data ?? null;
+  if (record?.meta.upstream?.kind) {
+    await ensureUpstreamKindsResolved([record.meta.upstream.kind]);
+    if (signal?.aborted) return EMPTY_RECORD_DETAIL;
+  }
   const collectKind = record ? detectCollectKind(record.meta.path) : null;
   const streamEvents = record?.response.body.type === 'stream' ? record.response.body.events : [];
   const collected = collectKind && streamEvents.length ? await collectStream(collectKind, streamEvents) : null;
@@ -114,12 +119,18 @@ export async function clientLoader({ request }: Route.ClientLoaderArgs): Promise
       ? loadRecordDetail(selectedKeyId, recordId, request.signal)
       : Promise.resolve(EMPTY_RECORD_DETAIL),
   ]);
+  const records = recordsResult.data?.records ?? [];
+  const kinds = records.flatMap(record => (record.upstream ? [record.upstream.kind] : []));
+  if (detail.record?.meta.upstream?.kind) {
+    kinds.push(detail.record.meta.upstream.kind);
+  }
+  await ensureUpstreamKindsResolved(kinds);
   return {
     ...detail,
     error: keysResult.error?.message ?? null,
     keys,
     loadedRecordId: recordId,
-    records: recordsResult.data?.records ?? [],
+    records,
     recordsError: recordsResult.error?.message ?? null,
     selectedKeyId,
   };

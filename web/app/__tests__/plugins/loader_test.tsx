@@ -1,6 +1,7 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { loadPluginsSection, usePluginsDataStore } from '../../src/components/plugins/data-store';
 import { i18n, setLanguage } from '../../src/i18n';
 import { useTranslation } from '../../src/i18n/translation';
 import {
@@ -14,6 +15,7 @@ import {
   syncWebPlugins,
 } from '../../src/plugins/loader';
 import {
+  ensureAllUpstreamPluginsLoaded,
   ensureUpstreamKindCreatable,
   ensureUpstreamKindsResolved,
   upstreamContributionDriverForTesting,
@@ -649,5 +651,127 @@ describe('syncWebPlugins', () => {
     } finally {
       unsubscribe();
     }
+  });
+
+  it('loads only plugins owning requested kinds (including built-in overrides) and caches the manifest across routes', async () => {
+    const requestedUrls: string[] = [];
+    const runtimeResponse: PluginWebRuntimeResponse = {
+      plugins: [
+        makeRuntimeEntry({
+          id: 'alpha-plugin',
+          contributions: { upstreams: [{ kind: 'alpha', displayName: 'Alpha AI' }] },
+          entryUrl: '/api/plugins/alpha-plugin/sha-v1/web/index.mjs',
+        }),
+        makeRuntimeEntry({
+          id: 'beta-plugin',
+          contributions: { upstreams: [{ kind: 'beta', displayName: 'Beta AI' }] },
+          entryUrl: '/api/plugins/beta-plugin/sha-v1/web/index.mjs',
+        }),
+        makeRuntimeEntry({
+          id: 'custom-override',
+          contributions: { upstreams: [{ kind: 'custom', displayName: 'Custom Plus' }] },
+          entryUrl: '/api/plugins/custom-override/sha-v1/web/index.mjs',
+        }),
+        makeRuntimeEntry({
+          id: 'non-upstream-plugin',
+          contributions: {},
+          entryUrl: '/api/plugins/non-upstream-plugin/sha-v1/web/index.mjs',
+        }),
+      ],
+    };
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost').pathname;
+      requestedUrls.push(url);
+      if (url === '/api/plugins/web-runtime') return Response.json(runtimeResponse);
+      if (url === '/api/plugins/alpha-plugin/sha-v1/web/index.mjs') {
+        return new Response(samplePluginFactory('alpha', 'Alpha AI', 'Alpha summary'));
+      }
+      if (url === '/api/plugins/beta-plugin/sha-v1/web/index.mjs') {
+        return new Response(samplePluginFactory('beta', 'Beta AI', 'Beta summary'));
+      }
+      if (url === '/api/plugins/custom-override/sha-v1/web/index.mjs') {
+        return new Response(samplePluginFactory('custom', 'Custom Plus', 'Custom Plus summary'));
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }));
+
+    // An empty kinds list makes zero network requests.
+    await ensureUpstreamKindsResolved([]);
+    expect(requestedUrls).toEqual([]);
+
+    // Requesting only `alpha` downloads only `alpha-plugin`, not `beta-plugin`, `custom-override`, or `non-upstream-plugin`.
+    await ensureUpstreamKindsResolved(['alpha']);
+    expect(requestedUrls).toEqual([
+      '/api/plugins/web-runtime',
+      '/api/plugins/alpha-plugin/sha-v1/web/index.mjs',
+    ]);
+    expect(upstreamWebRegistry.has('alpha')).toBe(true);
+    expect(upstreamWebRegistry.has('beta')).toBe(false);
+    expect(upstreamWebRegistry.getPluginOwner('custom')).toBeNull();
+    expect(getWebPluginClientState().synced).toBe(false);
+
+    // Resolving a built-in kind overridden by a plugin reuses the cached manifest and downloads only the override.
+    await ensureUpstreamKindsResolved(['custom']);
+    expect(requestedUrls).toEqual([
+      '/api/plugins/web-runtime',
+      '/api/plugins/alpha-plugin/sha-v1/web/index.mjs',
+      '/api/plugins/custom-override/sha-v1/web/index.mjs',
+    ]);
+    expect(upstreamWebRegistry.getPluginOwner('custom')).toBe('custom-override');
+    expect(upstreamWebRegistry.has('beta')).toBe(false);
+
+    // Checking creatability for `beta` loads only `beta-plugin` while reusing the cached manifest.
+    expect(await ensureUpstreamKindCreatable('beta')).toBe(true);
+    expect(requestedUrls).toEqual([
+      '/api/plugins/web-runtime',
+      '/api/plugins/alpha-plugin/sha-v1/web/index.mjs',
+      '/api/plugins/custom-override/sha-v1/web/index.mjs',
+      '/api/plugins/beta-plugin/sha-v1/web/index.mjs',
+    ]);
+
+    // Loading all upstream plugins skips plugins with no upstream contributions and avoids refetching loaded ones.
+    await ensureAllUpstreamPluginsLoaded();
+    expect(requestedUrls).not.toContain('/api/plugins/non-upstream-plugin/sha-v1/web/index.mjs');
+    expect(requestedUrls.filter(url => url === '/api/plugins/web-runtime')).toHaveLength(1);
+  });
+
+  it('awaits syncWebPlugins before loadPluginsSection resolves so web client state is ready on first paint', async () => {
+    usePluginsDataStore.getState().resetForTesting();
+    let releaseBundle!: (response: Response) => void;
+    const bundlePromise = new Promise<Response>(resolve => {
+      releaseBundle = resolve;
+    });
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost').pathname;
+      if (url === '/api/plugins') return Response.json({ plugins: [] });
+      if (url === '/api/plugins/sdk/meta.json') return new Response('Not found', { status: 404 });
+      if (url === '/api/plugins/web-runtime') {
+        return Response.json({ plugins: [makeRuntimeEntry()] } satisfies PluginWebRuntimeResponse);
+      }
+      if (url === '/api/plugins/acme-plugin/sha-v1/web/index.mjs') {
+        return await bundlePromise;
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }));
+
+    let settled = false;
+    const loading = loadPluginsSection().then(result => {
+      settled = true;
+      return result;
+    });
+
+    await waitFor(() => expect(settled).toBe(false));
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    releaseBundle(new Response(samplePluginFactory('acme', 'Acme AI', 'Acme summary')));
+    await loading;
+
+    expect(settled).toBe(true);
+    expect(getWebPluginClientState().synced).toBe(true);
+    expect(getWebPluginClientState().plugins['acme-plugin']?.status).toBe('loaded');
+    usePluginsDataStore.getState().resetForTesting();
   });
 });

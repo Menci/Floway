@@ -12,9 +12,9 @@ import {
   type WebPluginClientState,
 } from '../plugins/client-state';
 import {
+  ensureAllContributionsLoaded,
   ensureContributionsResolved,
   registerWebPluginContributionDriver,
-  syncWebPlugins,
 } from '../plugins/loader';
 import { createUpstreamContributionDriver } from '../plugins/upstream-driver';
 import { useUserPreferences } from '../stores/use-preferences';
@@ -263,15 +263,19 @@ export const useCreatableUpstreamRegistrations = (): readonly AnyUpstreamWebRegi
 export const ensureUpstreamKindsResolved = (kinds: readonly string[]): Promise<void> =>
   ensureContributionsResolved('upstreams', kinds);
 
+export const ensureAllUpstreamPluginsLoaded = (): Promise<void> =>
+  ensureAllContributionsLoaded('upstreams');
+
 export const preloadUpstreamKindEditor = (kind: string): Promise<void> => {
   const preload = BUILTIN_EDITOR_PRELOADERS[kind];
   return preload ? preload() : Promise.resolve();
 };
 
 export const ensureUpstreamKindCreatable = async (kind: string): Promise<boolean> => {
-  if (!isUpstreamKindCreatable(kind)) {
-    await syncWebPlugins();
-  }
+  await ensureContributionsResolved('upstreams', [kind], {
+    isSatisfied: isUpstreamKindCreatable,
+    registerUnknownFallback: false,
+  });
   return isUpstreamKindCreatable(kind);
 };
 
