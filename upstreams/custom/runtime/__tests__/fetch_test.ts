@@ -312,4 +312,40 @@ describe('custom transport URLs and auth styles', () => {
       { auth: null, xApiKey: null, anthropicVersion: null },
     ]);
   });
+
+  test('customFetchModels selects /v1beta/models for x-goog-api-key, /v1/models for other auth styles, and honors endpoint overrides', async () => {
+    const observed: Array<{ pathname: string; authorization: string | null; xApiKey: string | null; xGoogApiKey: string | null }> = [];
+    const runFetch = async (modelsFetch: { enabled: true; authStyle: 'bearer' | 'x-api-key' | 'x-goog-api-key'; endpoint?: string }) => {
+      const config = parseCustomUpstreamConfig({
+        ...(baseRecord.config as Record<string, unknown>),
+        modelsFetch,
+      });
+      await customFetchModels(config, { method: 'GET' }, directFetcher);
+    };
+
+    await withMockedFetch(
+      request => {
+        observed.push({
+          pathname: new URL(request.url).pathname,
+          authorization: request.headers.get('authorization'),
+          xApiKey: request.headers.get('x-api-key'),
+          xGoogApiKey: request.headers.get('x-goog-api-key'),
+        });
+        return new Response('{}', { status: 200 });
+      },
+      async () => {
+        await runFetch({ enabled: true, authStyle: 'bearer' });
+        await runFetch({ enabled: true, authStyle: 'x-api-key' });
+        await runFetch({ enabled: true, authStyle: 'x-goog-api-key' });
+        await runFetch({ enabled: true, authStyle: 'x-goog-api-key', endpoint: '/v1/models' });
+      },
+    );
+
+    expect(observed).toEqual([
+      { pathname: '/v1/models', authorization: 'Bearer sk-test', xApiKey: null, xGoogApiKey: null },
+      { pathname: '/v1/models', authorization: null, xApiKey: 'sk-test', xGoogApiKey: null },
+      { pathname: '/v1beta/models', authorization: null, xApiKey: null, xGoogApiKey: 'sk-test' },
+      { pathname: '/v1/models', authorization: null, xApiKey: null, xGoogApiKey: 'sk-test' },
+    ]);
+  });
 });

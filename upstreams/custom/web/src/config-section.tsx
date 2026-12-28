@@ -5,7 +5,10 @@ import { CustomIngressHeaderRules } from './ingress-header-rules';
 import { PATH_OVERRIDE_OPTIONS } from './path-override-options';
 import { useTranslation } from './translation';
 import type { CustomDashboardUpstreamRecord } from '@floway-dev/upstream-custom-control-plane';
-import { CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS } from '@floway-dev/upstream-custom-shared';
+import {
+  CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS,
+  defaultCustomModelsFetchEndpoint,
+} from '@floway-dev/upstream-custom-shared';
 import { CLIENT_PROFILES } from '@floway-dev/upstream-shared';
 import {
   ApiKeySecretField,
@@ -154,7 +157,7 @@ export function CustomConfig({ readOnly }: UpstreamConfigSectionProps<CustomDash
             )} />
           </span>,
         }}>
-          <Controller control={control} name="config.modelsFetch.endpoint" render={({ field }) => <Input className="font-mono" name={field.name} onBlur={field.onBlur} onChange={(_, data) => field.onChange(data.value)} placeholder={modelsFetchAuthStyle === 'x-goog-api-key' ? '/v1beta/models' : '/v1/models'} readOnly={readOnly} ref={field.ref} value={field.value ?? ''} />} />
+          <Controller control={control} name="config.modelsFetch.endpoint" render={({ field }) => <Input className="font-mono" name={field.name} onBlur={field.onBlur} onChange={(_, data) => field.onChange(data.value)} placeholder={defaultCustomModelsFetchEndpoint(modelsFetchAuthStyle)} readOnly={readOnly} ref={field.ref} value={field.value ?? ''} />} />
         </Field>
       )}
       <Controller
