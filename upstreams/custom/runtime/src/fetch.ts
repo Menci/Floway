@@ -1,6 +1,7 @@
 import type { CustomPathOverrideKey, CustomUpstreamConfig } from './config.ts';
 import type { Fetcher, FetchInit } from '@floway-dev/http';
 import { joinBaseAndPath } from '@floway-dev/upstream';
+import { defaultCustomModelsFetchEndpoint } from '@floway-dev/upstream-custom-shared';
 
 // https://docs.anthropic.com/en/api/versioning
 export const ANTHROPIC_VERSION = '2023-06-01';
@@ -85,12 +86,12 @@ export const customFetchModels = async (
   fetcher: Fetcher,
   pageToken?: string,
 ): Promise<Response> => {
-  const basePath = config.modelsFetch.endpoint ?? '/v1/models';
+  const { authStyle } = config.modelsFetch;
+  const basePath = config.modelsFetch.endpoint ?? defaultCustomModelsFetchEndpoint(authStyle);
   const path = pageToken === undefined
     ? basePath
     : `${basePath}${basePath.includes('?') ? '&' : '?'}pageToken=${encodeURIComponent(pageToken)}`;
   const headers: [string, string][] = init.headers ? [...new Headers(init.headers)] : [];
-  const { authStyle } = config.modelsFetch;
   if (config.apiKey !== '' && authStyle === 'x-api-key') {
     replaceHeaderLine(headers, 'x-api-key', config.apiKey);
     if (!hasHeaderLine(headers, 'anthropic-version')) headers.push(['anthropic-version', ANTHROPIC_VERSION]);

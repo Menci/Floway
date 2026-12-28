@@ -21,9 +21,11 @@
 
 import { createSnapshotConfigReader, endpointsField, modelsField, validateUpstreamPath, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
 import {
+  CUSTOM_AUTH_STYLES,
   CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS,
   customIngressHeaderNameIssue,
   isCustomIngressHeaderValue,
+  type CustomAuthStyle,
 } from '@floway-dev/upstream-custom-shared';
 import { CLIENT_PROFILES, isClientProfile, type ClientProfile, type ModelEndpoints } from '@floway-dev/upstream-shared';
 
@@ -50,7 +52,7 @@ const CUSTOM_PATH_OVERRIDE_KEYS = [
 
 export type CustomPathOverrideKey = typeof CUSTOM_PATH_OVERRIDE_KEYS[number];
 
-export type CustomAuthStyle = 'bearer' | 'x-api-key' | 'x-goog-api-key';
+export type { CustomAuthStyle };
 
 export interface CustomModelsFetch {
   enabled: boolean;
@@ -189,10 +191,10 @@ const pathOverridesField = (value: unknown): NonNullable<CustomUpstreamConfig['p
   return pathOverrides;
 };
 
-const CUSTOM_AUTH_STYLES: ReadonlySet<CustomAuthStyle> = new Set<CustomAuthStyle>(['bearer', 'x-api-key', 'x-goog-api-key']);
+const CUSTOM_AUTH_STYLE_SET: ReadonlySet<CustomAuthStyle> = new Set<CustomAuthStyle>(CUSTOM_AUTH_STYLES);
 
 const customAuthStyleField = (value: unknown): CustomAuthStyle => {
-  if (typeof value !== 'string' || !CUSTOM_AUTH_STYLES.has(value as CustomAuthStyle)) {
+  if (typeof value !== 'string' || !CUSTOM_AUTH_STYLE_SET.has(value as CustomAuthStyle)) {
     throw new Error('Malformed custom upstream config: modelsFetch.authStyle must be "bearer", "x-api-key", or "x-goog-api-key"');
   }
   return value as CustomAuthStyle;
