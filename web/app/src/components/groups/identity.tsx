@@ -10,7 +10,7 @@ export function GroupAvatar({ group }: { group: Pick<ControlPlaneGroup, 'name' |
 export function GroupIdentity({ group }: { group: Pick<ControlPlaneGroup, 'name' | 'hue'> }) {
   return <span className="floway-identity">
     <GroupAvatar group={group} />
-    <TruncationTooltip content={group.name} relationship="label">{ref => <span className="floway-identity-name truncate" ref={ref}>{group.name}</span>}</TruncationTooltip>
+    <TruncationTooltip content={group.name} relationship="label">{ref => <span className="floway-identity-name min-w-0 overflow-x-clip overflow-y-visible text-ellipsis whitespace-nowrap" ref={ref}>{group.name}</span>}</TruncationTooltip>
   </span>;
 }
 
