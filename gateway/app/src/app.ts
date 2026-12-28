@@ -4,6 +4,7 @@ import { BUILTIN_UPSTREAM_REGISTRATIONS } from './upstreams/index.ts';
 import { createControlPlaneApp } from '@floway-dev/gateway-control-plane';
 import {
   mountDataPlane,
+  tryModel,
   type DataPlaneWithUpstreamKind,
 } from '@floway-dev/gateway-data-plane';
 import {
@@ -34,7 +35,7 @@ export const createApp = (options?: CreateAppOptions) => {
       hostImport: HOST_SERVER_IMPORT,
     },
   );
-  const app = createControlPlaneApp(registry, pluginManager);
+  const app = createControlPlaneApp(registry, pluginManager, tryModel);
   const withUpstreamKind: DataPlaneWithUpstreamKind | undefined =
     options?.pluginManagerOptions?.activationMode === 'lazy'
       ? (kind, bindings, fn) => pluginManager.withPluginLease({ upstreams: [kind] }, () => bindings, fn)

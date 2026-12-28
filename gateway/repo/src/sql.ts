@@ -894,6 +894,19 @@ class SqlUsageRepo implements UsageRepo {
     return querySqlUsageOverview(this.db, opts);
   }
 
+  async countRequestsByModel(start: string): Promise<{ upstream: string; model: string; requests: number }[]> {
+    const { results } = await this.db
+      .prepare(
+        `SELECT upstream, model, SUM(requests) AS requests
+         FROM usage_requests
+         WHERE hour >= ? AND upstream IS NOT NULL
+         GROUP BY upstream, model`,
+      )
+      .bind(start)
+      .all<{ upstream: string; model: string; requests: number }>();
+    return results;
+  }
+
   async listAll(): Promise<UsageRecord[]> {
     const [{ results: metrics }, { results: requests }] = await Promise.all([
       this.db.prepare('SELECT key_id, model, upstream, hour, pricing_selector, metric, quantity, unit_price FROM usage ORDER BY rowid').all<UsageMetricRow>(),

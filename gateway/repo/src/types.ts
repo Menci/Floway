@@ -256,6 +256,12 @@ export interface UsageRepo {
   record(record: UsageRecord): Promise<void>;
   query(opts: { keyIds?: readonly string[]; start: string; end: string }): Promise<UsageRecord[]>;
   queryOverview(opts: UsageOverviewQueryOptions): Promise<UsageOverviewResult[]>;
+  // Requests of all keys since the hour `start`, by upstream and model.
+  countRequestsByModel(start: string): Promise<{
+    readonly upstream: string;
+    readonly model: string;
+    readonly requests: number;
+  }[]>;
   listAll(): Promise<UsageRecord[]>;
   // Replacement upsert: quantities and unit prices are overwritten from the record.
   set(record: UsageRecord): Promise<void>;
@@ -447,6 +453,7 @@ export interface UpstreamModelsRepo {
   }[]>;
   countActiveByUpstream(upstreamIds?: readonly string[]): Promise<Map<string, number | null>>;
   listByUpstream(upstreamId: string, options?: { readonly source?: UpstreamModelSource }): Promise<UpstreamModelEntry[]>;
+  listByUpstreams(upstreamIds: readonly string[]): Promise<Map<string, UpstreamModel[]>>;
   getByKey(upstreamId: string, modelId: string, kind: ModelKind): Promise<UpstreamModel | null>;
   listManualModels(upstreamId: string): Promise<UpstreamModelConfig[]>;
   listManualModelsByUpstreams(upstreamIds: readonly string[]): Promise<Map<string, UpstreamModelConfig[]>>;

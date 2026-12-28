@@ -128,7 +128,7 @@ export const emitUsageEntries = (
   scope: Pick<StageScope<GatewayServices>, 'services' | 'detach'>,
   entries: readonly UsageEntry[],
 ): void => {
-  if (entries.length === 0) return;
+  if (entries.length === 0 || scope.services.trial !== undefined) return;
   const dump = scope.services.dump;
   if (dump !== null) {
     const last = entries.at(-1)!;
@@ -151,6 +151,16 @@ export const emitUsageEntries = (
   });
 };
 
+const recordPerformance = (
+  scope: Pick<StageScope<GatewayServices>, 'services' | 'detach'>,
+  sample: Parameters<typeof persistPerformanceSample>[1],
+): void => {
+  if (scope.services.trial !== undefined) return;
+  scope.detach(async services => {
+    await persistPerformanceSample(services.gatewayRepo, sample);
+  });
+};
+
 export const recordScalarMetering = (
   scope: Pick<StageScope<GatewayServices>, 'services' | 'signal' | 'detach'>,
   record: {
@@ -168,30 +178,25 @@ export const recordScalarMetering = (
     // records a failed attempt sample (`errorsNoOutput`).
     if (response.error.kind === 'aborted' || scope.signal.aborted) return;
     scope.services.dump?.setTtftMs(null);
-    scope.detach(async services => {
-      await persistPerformanceSample(services.gatewayRepo, {
-        metrics,
-        failed: true,
-        ttftMs: null,
-        firstOutputTokenAt: null,
-        outputTokens: 0,
-        requestFinishedAt: finishedAt,
-      });
+    recordPerformance(scope, {
+      metrics,
+      failed: true,
+      ttftMs: null,
+      firstOutputTokenAt: null,
+      outputTokens: 0,
+      requestFinishedAt: finishedAt,
     });
     return;
   }
 
   scope.services.dump?.setTtftMs(null);
-  const outputTokens = sumOutputTokens(entries);
-  scope.detach(async services => {
-    await persistPerformanceSample(services.gatewayRepo, {
-      metrics,
-      failed: false,
-      ttftMs: null,
-      firstOutputTokenAt: null,
-      outputTokens,
-      requestFinishedAt: finishedAt,
-    });
+  recordPerformance(scope, {
+    metrics,
+    failed: false,
+    ttftMs: null,
+    firstOutputTokenAt: null,
+    outputTokens: sumOutputTokens(entries),
+    requestFinishedAt: finishedAt,
   });
 };
 
@@ -258,15 +263,13 @@ export const wrapMeteredStream = <TEvent>(
         const recordedTtftMs = ttftMs;
         const recordedFirstOutputTokenAt = firstOutputTokenAt;
         const outputTokens = sumOutputTokens(entries);
-        producer.detach(async services => {
-          await persistPerformanceSample(services.gatewayRepo, {
-            metrics,
-            failed: outcome.failed,
-            ttftMs: recordedTtftMs,
-            firstOutputTokenAt: recordedFirstOutputTokenAt,
-            outputTokens,
-            requestFinishedAt: finishedAt,
-          });
+        recordPerformance(producer, {
+          metrics,
+          failed: outcome.failed,
+          ttftMs: recordedTtftMs,
+          firstOutputTokenAt: recordedFirstOutputTokenAt,
+          outputTokens,
+          requestFinishedAt: finishedAt,
         });
       }
 
