@@ -1,9 +1,7 @@
 import { expect, test } from 'vitest';
 
-import { encodeCaptureFrame } from '../src/capture-frame.ts';
 import { FileDumpStore } from '../src/dump-store.ts';
 import { encodeDumpBodyDescriptor, encodeDumpHeaders, encodePersistedDumpMetadata } from '../src/storage-codec.ts';
-import { bytesToStream, readStreamBytes } from '../src/stream.ts';
 import { fakeMeta } from './test-fixtures.ts';
 import { gzipBytes, type FileStore, type SqlDatabase } from '@floway-dev/platform';
 
@@ -69,27 +67,33 @@ const flushMicrotasks = async (): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, 20));
 };
 
-test('cancelling openWireStream before its first pull closes an eagerly opened capture frame handle', async () => {
-  // Use incompressible bytes so the gzipped frame stays well above a single
-  // read chunk and the file handle remains open after reading the header line.
+test('openWireStream closes capture JSON before returning and releases spilled blob handles on mid-stream cancel', async () => {
   const bodyBytes = new Uint8Array(256 * 1024);
   let state = 0x1234_5678;
   for (let i = 0; i < bodyBytes.byteLength; i += 1) {
     state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
     bodyBytes[i] = state >>> 24;
   }
-  const rawFrame = await readStreamBytes(await encodeCaptureFrame({
-    exchanges: [{
-      upstreamId: 'u1',
-      request: { url: 'https://u1.test', method: 'POST', headers: [['content-type', 'application/octet-stream']], body: { byteLength: bodyBytes.byteLength, open: () => bytesToStream(bodyBytes) } },
-      response: null,
-      error: null,
-    }],
-  }, 'application/json', undefined, 'test capture'));
-  const gzFrame = await gzipBytes(rawFrame);
-
+  const blobKey = 'dumps/v1/k1/2026122800/r1.blob.0.gz';
   const captureKey = 'dumps/v1/k1/2026122800/r1.resp.up.gz';
-  const tracked = trackedFileStore(new Map([[captureKey, gzFrame]]));
+  const gzBlob = await gzipBytes(bodyBytes);
+  const gzCapture = await gzipBytes(new TextEncoder().encode(JSON.stringify({
+    capture: {
+      exchanges: [{
+        upstreamId: 'u1',
+        request: {
+          url: 'https://u1.test',
+          method: 'POST',
+          headers: [['content-type', 'application/octet-stream']],
+          body: { fileKey: blobKey, encoding: 'base64' },
+        },
+        response: null,
+        error: null,
+      }],
+    },
+  })));
+
+  const tracked = trackedFileStore(new Map([[captureKey, gzCapture], [blobKey, gzBlob]]));
   const store = new FileDumpStore(stubSingleRowDb({
     id: 'r1',
     upstream_id: null,
@@ -106,14 +110,22 @@ test('cancelling openWireStream before its first pull closes an eagerly opened c
 
   const wire = await store.openWireStream('k1', 'r1');
   expect(wire).not.toBeNull();
-  expect(tracked.openHandles).toBe(1);
+  // Capture JSON was validated and closed; spilled blob has not opened yet.
+  expect(tracked.openCalls).toBe(1);
+  expect(tracked.openHandles).toBe(0);
 
-  await wire!.cancel('discarded before first pull');
+  const reader = wire!.getReader();
+  for (let i = 0; i < 6; i += 1) {
+    const step = await reader.read();
+    if (step.done) break;
+  }
+  expect(tracked.openCalls).toBe(2);
+  await reader.cancel('discarded mid-blob');
   await flushMicrotasks();
   expect(tracked.openHandles).toBe(0);
 });
 
-test('corrupt request headers fail openWireStream before opening a capture frame handle', async () => {
+test('corrupt request headers fail openWireStream before opening a capture file handle', async () => {
   const captureKey = 'dumps/v1/k1/2026122800/r2.resp.up.gz';
   const tracked = trackedFileStore(new Map([[captureKey, new Uint8Array([1, 2, 3])]]));
   const store = new FileDumpStore(stubSingleRowDb({

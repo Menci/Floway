@@ -1,3 +1,4 @@
+import { createMemoryDumpSpillSession } from '../src/body-writer.ts';
 import type { DumpBroker } from '../src/broker.ts';
 import type { DumpStore } from '../src/store-contract.ts';
 import { jsonToStream } from '../src/stream.ts';
@@ -23,7 +24,7 @@ export const fakeMeta = (overrides: Partial<DumpMetadata> = {}): DumpMetadata =>
 
 export const fakeRecord = (overrides: Partial<DumpMetadata> = {}): DumpWriteRecord => ({
   meta: fakeMeta(overrides),
-  request: { method: 'POST', path: '/v1/x', headers: [], body: { encoding: 'identity', bytes: new Uint8Array(), decodedByteLength: 0 } },
+  request: { method: 'POST', path: '/v1/x', headers: [], body: { kind: 'bytes', bytes: new Uint8Array() } },
   response: { status: 200, headers: [], body: { type: 'none' } },
 });
 
@@ -56,8 +57,8 @@ export const installDumpStubs = (
   const throws: Partial<Record<DumpStubFailMethod, Error>> = {};
 
   const store: DumpStore = {
-    async prepareRequestBody(body) {
-      return { encoding: 'identity', bytes: body, decodedByteLength: body.byteLength };
+    createSession() {
+      return createMemoryDumpSpillSession();
     },
     async put(keyId, record) {
       if (throws.put) throw throws.put;

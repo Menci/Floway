@@ -2,7 +2,6 @@ import { expect, test } from 'vitest';
 
 import { DumpAccumulator, type DumpUpstreamLookup } from '../src/accumulator.ts';
 import { initDumpBroker, initDumpStore } from '../src/registry.ts';
-import { readStreamBytes } from '../src/stream.ts';
 import { installDumpStubs } from './test-fixtures.ts';
 import type { DumpUpstreamRef } from '@floway-dev/gateway-contracts';
 
@@ -190,8 +189,8 @@ test('DumpAccumulator selects the last exchange matching winning upstreamId for 
   expect(record.response.upstream?.status).toBe(200);
   expect(record.response.upstream?.headers).toEqual([['content-type', 'application/json'], ['x-turn', '2']]);
   expect(record.response.upstream?.body.type).toBe('bytes');
-  if (record.response.upstream?.body.type === 'bytes') {
-    expect(textDecoder.decode(record.response.upstream.body.body)).toBe('{"winner":"turn2"}');
+  if (record.response.upstream?.body.type === 'bytes' && record.response.upstream.body.body.kind === 'bytes') {
+    expect(textDecoder.decode(record.response.upstream.body.body.bytes)).toBe('{"winner":"turn2"}');
   }
 });
 
@@ -247,5 +246,8 @@ test('DumpAccumulator awaits streaming httpCapture request bodies before persist
 
   expect(stubs.stored).toHaveLength(1);
   const capturedBody = stubs.stored[0]!.record.capture?.exchanges[0]?.request.body;
-  expect(textDecoder.decode(await readStreamBytes(capturedBody!.open()))).toBe('{"part":1,"part":2}');
+  expect(capturedBody?.kind).toBe('bytes');
+  if (capturedBody?.kind === 'bytes') {
+    expect(textDecoder.decode(capturedBody.bytes)).toBe('{"part":1,"part":2}');
+  }
 });
