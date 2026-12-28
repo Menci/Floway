@@ -95,6 +95,7 @@ const stubGateway = (
 ) => vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost');
   if (url.pathname === '/api/upstreams') return Response.json(pageData.upstreams);
+  if (url.pathname === '/api/plugins/web-runtime') return Response.json({ plugins: [] });
   return await handler(url, init?.signal as AbortSignal | undefined);
 }));
 
@@ -168,6 +169,7 @@ it('lets only a contiguous full segment move and leaves its locked neighbours in
       return Response.json({ ok: true });
     }
     if (url.pathname === '/api/upstreams') return Response.json(segmented);
+    if (url.pathname === '/api/plugins/web-runtime') return Response.json({ plugins: [] });
     throw new Error(`Unexpected request: ${url.pathname}`);
   }));
   renderPage(user, { ...loaderData, upstreams: segmented });

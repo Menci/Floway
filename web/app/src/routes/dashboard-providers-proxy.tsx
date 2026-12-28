@@ -5,6 +5,7 @@ import type { ProxyRecord, BackoffRow } from '../api/types';
 import { ProxyDialog } from '../components/proxy/dialog';
 import { ProxyList } from '../components/proxy/list';
 import { useTranslation } from '../i18n/translation';
+import { ensureUpstreamKindsResolved } from '../upstreams';
 import type { Route } from './+types/dashboard-providers-proxy';
 import { requireDashboardAdmin } from './guards';
 import { ConfirmDialog, PageHeader, EmptyStateLine, OutcomeMessageBar, useOutcomeToasts, Panel, ResourceListActions, ResourceListPanel, useDialogInvocation, useRefresh } from '@floway-dev/web-ui';
@@ -22,6 +23,9 @@ const loadPageData = async (): Promise<LoaderData> => {
     callApi(() => api.api.proxies.$get()),
     callApi(() => api.api.proxies.backoffs.$get()),
   ]);
+  if (backoffsRes.data) {
+    await ensureUpstreamKindsResolved(backoffsRes.data.map(row => row.upstream.kind));
+  }
   return {
     proxies: proxiesRes.data ?? null,
     backoffs: backoffsRes.data ?? null,
@@ -61,6 +65,10 @@ export default function DashboardProvidersProxy({ loaderData }: Route.ComponentP
     // Set together or not at all: a torn pair shows proxies from one round trip
     // beside backoffs from another.
     if (signal.aborted) return;
+    if (backoffsRes.data) {
+      await ensureUpstreamKindsResolved(backoffsRes.data.map(row => row.upstream.kind));
+      if (signal.aborted) return;
+    }
     if (proxiesRes.data) setProxies(proxiesRes.data);
     if (backoffsRes.data) setBackoffs(backoffsRes.data);
     setLoadError(proxiesRes.error?.message ?? backoffsRes.error?.message ?? null);

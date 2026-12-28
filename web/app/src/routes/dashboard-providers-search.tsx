@@ -10,7 +10,7 @@ import tavilyIconUrl from '../assets/tavily-color.svg';
 import { SEARCH_BACKEND_LABEL_KEYS } from '../components/search/backend';
 import { eligibleSearchUpstreams, servesChatFor } from '../components/search/eligibility';
 import { useTranslation } from '../i18n/translation';
-import { useUpstreamWebRegistrations } from '../upstreams';
+import { ensureUpstreamKindsResolved, useUpstreamWebRegistrations } from '../upstreams';
 import type { Route } from './+types/dashboard-providers-search';
 import { requireDashboardAdmin } from './guards';
 import { useDangerTextClass, PageHeader, EmptyStateLine, Dropdown, LISTBOX_POSITIONING, PANEL_STACK_CLASS, SETTINGS_COLUMN_MAX_WIDTH_CLASS, SETTINGS_PAGE_CLASS, TWO_COLUMN_FORM_CLASS, OpenLinkLabel, OutcomeMessageBar, useOutcomeToasts, Panel, SecretInput, SectionHeader, SettingsExpander, SettingsSwitch, StatusBadge, TooltipIconButton } from '@floway-dev/web-ui';
@@ -35,6 +35,9 @@ export async function clientLoader(): Promise<LoaderData> {
     callApi(() => api.api.models.$get({ query: { aliases: 'false', include_unlisted: 'true' } })),
   ]);
   if (configResult.error) throw new Error(configResult.error.message);
+  if (upstreamsResult.data) {
+    await ensureUpstreamKindsResolved(upstreamsResult.data.map(upstream => upstream.kind));
+  }
   return {
     config: configResult.data,
     upstreams: upstreamsResult.data ?? null,

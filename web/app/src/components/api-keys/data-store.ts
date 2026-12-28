@@ -4,6 +4,7 @@ import { api, callApi } from '../../api/client';
 import { getClientSettings, type ClientSettingsSnapshot } from '../../api/client-settings';
 import { mapResult, mergeResults } from '../../api/partial-results';
 import type { ApiKey, ControlPlaneModel, UpstreamOption } from '../../api/types';
+import { ensureUpstreamKindsResolved } from '../../upstreams';
 import { sortApiKeysByName } from '@floway-dev/gateway-contracts';
 
 export interface ApiKeysSectionData {
@@ -105,6 +106,11 @@ export const loadApiKeysSection = async (): Promise<ApiKeysSectionData> => {
     models: mapResult(modelsRes, body => body.data),
     clientSettings: clientSettingsRes,
   });
+  const kinds = [
+    ...(values.upstreams ?? []).map(upstream => upstream.kind),
+    ...(values.models ?? []).flatMap(model => model.upstreams.map(upstream => upstream.kind)),
+  ];
+  await ensureUpstreamKindsResolved(kinds);
   const snapshot: ApiKeysSectionData = {
     ...values,
     keys: values.keys ? sortApiKeysByName(values.keys) : null,

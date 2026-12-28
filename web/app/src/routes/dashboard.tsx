@@ -15,7 +15,6 @@ import { pageFrameTransitionClass, usePageFrames } from '../components/page-fram
 import { Sidebar } from '../components/sidebar/nav';
 import { usePaneSlide } from '../components/sidebar/pane-slide';
 import { useTranslation } from '../i18n/translation';
-import { ensureWebPluginsSynced } from '../plugins/loader';
 import '../upstreams';
 import { useAuthStore } from '../stores/auth-store';
 import type { Route } from './+types/dashboard';
@@ -91,13 +90,10 @@ export const resolveDashboardTransition = ({
 
 export async function clientLoader() {
   requireDashboardSession();
-  const pluginsPromise = ensureWebPluginsSynced();
   const user = await useAuthStore.getState().refresh();
   if (user) {
-    await pluginsPromise;
     return null;
   }
-  pluginsPromise.catch(() => {});
   const error = useAuthStore.getState().error;
   if (error) throw new Error(error.message, { cause: error });
   throw redirect('/');
