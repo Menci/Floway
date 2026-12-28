@@ -1957,7 +1957,6 @@ const en = {
             title: 'UI text editor',
             description: 'Hold {{key}} and click interface text to preview edits locally and export translation JSON',
           },
-          save: 'Save preferences',
           saved: 'Preferences saved',
         },
         currentPassword: 'Current password',

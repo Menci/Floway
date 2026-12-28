@@ -10,7 +10,7 @@ import { useTranslation, type TFunction } from '../i18n/translation';
 import { requireDashboardAdmin } from './guards';
 import { useLocale } from '@floway-dev/web-i18n';
 import { formatCount, dateTime } from '@floway-dev/web-lib';
-import { ConfirmDialog, PageHeader, SETTINGS_PAGE_CLASS, SETTINGS_SECTION_HEADER_CLASS, OutcomeMessageBar, useOutcomeToasts, SectionHeader, useDialogInvocation } from '@floway-dev/web-ui';
+import { ConfirmDialog, PageHeader, SETTINGS_COLUMN_MAX_WIDTH_CLASS, SETTINGS_PAGE_CLASS, SETTINGS_SECTION_HEADER_CLASS, OutcomeMessageBar, useOutcomeToasts, SectionHeader, useDialogInvocation } from '@floway-dev/web-ui';
 import { Button, Checkbox, Field, Spinner, Text } from '@floway-dev/web-winui';
 
 interface ImportErrorState {
@@ -220,8 +220,8 @@ export default function DashboardAdminBackupRestore() {
   }, [importParsedData, locale]);
 
   return (
-    <section className="dashboard-page max-w-[960px]">
-      <PageHeader title={t('backupRestore.title')} />
+    <section className={`dashboard-page ${SETTINGS_COLUMN_MAX_WIDTH_CLASS}`}>
+      <PageHeader className={SETTINGS_COLUMN_MAX_WIDTH_CLASS} title={t('backupRestore.title')} />
 
       <div className={SETTINGS_PAGE_CLASS}>
         <div className={SETTINGS_SECTION_HEADER_CLASS}>

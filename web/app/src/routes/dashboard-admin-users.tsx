@@ -193,7 +193,7 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
         title={t('directory.title')}
       />
 
-      <div className="flex items-center justify-between gap-3 flex-wrap -mb-1">
+      <div className="flex items-center justify-between gap-3 flex-wrap">
         <TabList aria-label={t('directory.title')} onTabSelect={(_, event) => { setTab(event.value === 'groups' ? 'groups' : 'users'); setQuery(''); }} selectedValue={tab}>
           <Tab value="users"><span className="inline-flex items-baseline gap-1.5"><span className="floway-control-label">{t('directory.users.tabs.users')}</span>{users && <Text className="floway-control-label text-fui-fg3 proportional-nums">{users.length}</Text>}</span></Tab>
           <Tab value="groups"><span className="inline-flex items-baseline gap-1.5"><span className="floway-control-label">{t('directory.users.tabs.groups')}</span>{groups && <Text className="floway-control-label text-fui-fg3 proportional-nums">{groups.length}</Text>}</span></Tab>

@@ -29,6 +29,7 @@ import {
   OutcomeMessageBar,
   PageHeader,
   Panel,
+  SETTINGS_COLUMN_MAX_WIDTH_CLASS,
   SETTINGS_PAGE_CLASS,
   useOutcomeToasts,
 } from '@floway-dev/web-ui';
@@ -183,8 +184,8 @@ export default function DashboardAdminPlugins() {
   };
 
   return (
-    <section className="grid gap-3 min-w-0 max-w-[960px]">
-      <PageHeader title={t('plugins.title')} />
+    <section className={`dashboard-page ${SETTINGS_COLUMN_MAX_WIDTH_CLASS}`}>
+      <PageHeader className={SETTINGS_COLUMN_MAX_WIDTH_CLASS} title={t('plugins.title')} />
 
       {webClientState.syncError !== null && (
         <MessageBar intent="error">

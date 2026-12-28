@@ -83,7 +83,7 @@ export function AgentSetupCard({
   const effectiveView = usesExtension ? 'setup' : view;
   const showLeaseLiveness = effectiveView === 'setup' && setup.lease !== null && !setup.terminated;
 
-  return <div className="grid gap-[14px] min-w-0">
+  return <div className="grid gap-4 min-w-0">
     <SectionHeader level={2} title={t('apiKeys.configuration.title')} actions={
       !usesExtension && (
         <TabList aria-label={t('apiKeys.agentSetup.accessMethod')} onTabSelect={(_, data) => setView(data.value === 'snippets' ? 'snippets' : 'setup')} selectedValue={view} size="small">

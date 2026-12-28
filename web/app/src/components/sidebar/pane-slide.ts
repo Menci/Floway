@@ -19,8 +19,8 @@ interface ShownSnapshot {
  *
  * The padded item lists (`[data-sidebar-list-clip]`) share the same right-edge
  * clip inset with 4px rounding so the selected item highlight and text labels
- * reach the 44px rail slot cleanly before the pane settles to its compact width,
- * avoiding any last-frame snap across the trailing 10px list padding.
+ * reach the 40px rail slot cleanly before the pane settles to its compact width,
+ * avoiding any last-frame snap across the trailing 16px list padding.
  */
 export const usePaneSlide = (collapsed: boolean) => {
   const paneRef = useRef<HTMLDivElement>(null);

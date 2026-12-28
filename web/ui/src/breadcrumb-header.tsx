@@ -42,7 +42,7 @@ export function BreadcrumbHeader({
   segments: readonly BreadcrumbSegment[];
 }) {
   if (segments.length === 0) return null;
-  return <header className={mergeClasses('flex items-center justify-between gap-[18px] min-w-0 max-[900px]:flex-col max-[900px]:items-stretch', className)}>
+  return <header className={mergeClasses('flex items-center justify-between gap-4 min-w-0 max-[900px]:flex-col max-[900px]:items-stretch', className)}>
     <div className="min-w-0 flex-1">
       {segments.length === 1
         ? <h1 className="floway-breadcrumb-current">{segments[0]!.label}</h1>

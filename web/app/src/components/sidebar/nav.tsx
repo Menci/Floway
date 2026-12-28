@@ -3,7 +3,7 @@ import {
   DismissRegular,
   PanelLeftContractRegular,
   PanelLeftExpandRegular,
-  ShareIos20Color,
+  ShareIos24Color,
 } from '@fluentui/react-icons';
 import { useId, useRef, useState } from 'react';
 import type { MouseEventHandler, ReactElement } from 'react';
@@ -32,28 +32,37 @@ import {
 } from '@floway-dev/web-winui';
 
 const useStyles = makeStyles({
-  // 36px is a floor rather than a fixed height, so a two-line label lengthens
-  // the row instead of being cut. The left-pane template's 40px icon column
-  // plus the presenter's 4 puts the label at 44; Fluent's icon slot is 20px
-  // wide, so the gap carrying the label to that 44 is 12 rather than 16.
+  // 36px is a floor so a two-line label lengthens the row instead of clipping.
+  // Windows 11 Settings places a 20px-ink icon centered at 20px inside the pill
+  // (10px from the pill leading edge, 7px after the 3px selection indicator)
+  // with the label starting at 44px. Fluent's 24-cut carries ~20px of ink
+  // inside a 24px box (~2px internal margin on each side), so paddingLeft 8px
+  // + 24px icon + 12px gap lands the icon ink at 10..30px, label at 44px, and
+  // gives a symmetric 40px rail slot (8 + 24 + 8) when collapsed.
   // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/NavigationView/NavigationView_themeresources.xaml#L208
-  // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/NavigationView/NavigationView_themeresources.xaml#L217
-  // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/NavigationView/NavigationView_themeresources.xaml#L219
   // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/NavigationView/NavigationView_themeresources.xaml#L251
-  // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/NavigationView/NavigationView_themeresources.xaml#L604-L616
-  // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/NavigationView/NavigationViewItemPresenter.cpp#L286-L290
+  // https://github.com/microsoft/MIDI/blob/d6b4a2f7176e3e31d542380e89f53109cd94d482/src/in-box/user-tools/midi-multitool/MainWindow.xaml#L172-L176
   item: {
     alignItems: 'center',
     gap: '12px',
     minHeight: '36px',
     overflow: 'hidden',
-    paddingBottom: '8px',
-    paddingLeft: '12px',
+    paddingBottom: '6px',
+    paddingLeft: '8px',
     paddingRight: '14px',
-    paddingTop: '8px',
+    paddingTop: '6px',
+    '& > span:first-of-type': {
+      fontSize: '24px',
+      height: '24px',
+      width: '24px',
+    },
+    '& svg': {
+      height: '24px',
+      width: '24px',
+    },
   },
-  // The label keeps its expanded line width (pane width less 78px: 20px list
-  // padding, 12px item padding, 20px icon, 12px gap, 14px trailing padding;
+  // The label keeps its expanded line width (pane width less 90px: 32px list
+  // padding, 8px item padding, 24px icon, 12px gap, 14px trailing padding;
   // 320px in the overlay drawer) so collapsing does not reflow lines. Instead
   // of snapping white-space on frame 0, max-height eases a two-line label back
   // to a single 36px row over the 200ms slide while opacity fades out in the
@@ -62,7 +71,7 @@ const useStyles = makeStyles({
     display: 'block',
     flexShrink: 0,
     maxHeight: '44px',
-    maxWidth: 'calc(var(--floway-sidebar-width, 320px) - 78px)',
+    maxWidth: 'calc(var(--floway-sidebar-width, 320px) - 90px)',
     opacity: 1,
     overflow: 'hidden',
     textOverflow: 'ellipsis',
@@ -81,23 +90,26 @@ const useStyles = makeStyles({
     transitionDelay: '0ms, 0ms',
     transitionDuration: 'var(--winui-split-view-inline-duration), calc(var(--winui-split-view-inline-duration) / 2)',
   },
-  // Preserves the Windows 11 Settings spacious brand header in the open pane
-  // (intentional departure from NavigationView's top-left PaneToggleButton).
+  // Optical left alignment across the sidebar: nav items sit inside 16px list
+  // padding with 8px leading padding plus ~2px SVG icon inset, putting visible
+  // icon ink at x = 26px. floway-blue.svg carries 6.07px of internal leading
+  // margin at 44px (`69 / 500 * 44`), so paddingLeft 20px places the visible
+  // brand mark on the same x = 26px axis as the section headers and icons
+  // below (leaving x = 16px solely for the active pill edge and indicator).
   // The toggle button glides on a compositor transform aligned with the 200ms
-  // pane clip: flush with the nav items' right edge when open (openWidth - 10)
-  // and centered over the 44x36 rail slot (x = 10..54) when collapsed.
-  // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/NavigationView/NavigationView.xaml#L186-L202
+  // pane clip: flush with the nav items' right edge when open (openWidth - 16)
+  // and centered over the 40x36 rail slot (x = 16..56) when collapsed.
   collapsibleHeader: {
     paddingBottom: '16px',
     paddingLeft: '20px',
-    paddingRight: '10px',
+    paddingRight: '16px',
     paddingTop: '16px',
     position: 'relative',
   },
   logoSlot: {
     display: 'flex',
     flexShrink: 0,
-    maxWidth: 'calc(var(--floway-sidebar-width, 320px) - 82px)',
+    maxWidth: 'calc(var(--floway-sidebar-width, 300px) - 82px)',
     minWidth: 0,
     opacity: 1,
     overflow: 'hidden',
@@ -116,10 +128,10 @@ const useStyles = makeStyles({
     transitionDelay: '0ms',
   },
   toggleSlot: {
-    left: '10px',
+    left: '16px',
     position: 'absolute',
     top: '50%',
-    transform: 'translate(calc(var(--floway-sidebar-width, 260px) - 64px), -50%)',
+    transform: 'translate(calc(var(--floway-sidebar-width, 280px) - 72px), -50%)',
     transitionDuration: 'var(--winui-split-view-inline-duration)',
     transitionProperty: 'transform',
     transitionTimingFunction: 'var(--winui-split-view-inline-easing)',
@@ -130,24 +142,25 @@ const useStyles = makeStyles({
   toggleSlotCollapsed: {
     transform: 'translate(0px, -50%)',
   },
-  // Matches the 44x36 hit box of every collapsed nav item below so hover and
-  // focus visuals share the same column edges (x = 10..54), the way
-  // PaneToggleButtonWidth/Height match NavigationViewItem in WinUI.
-  // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/NavigationView/NavigationView_themeresources.xaml#L204-L209
+  // Matches the 40x36 hit box of every collapsed nav item below so hover and
+  // focus visuals share the same column edges (x = 16..56), keeping icons
+  // anchored horizontally across collapse and expand.
   toggleButton: {
     height: '36px',
     paddingBottom: 0,
     paddingLeft: 0,
     paddingRight: 0,
     paddingTop: 0,
-    width: '44px',
+    width: '40px',
   },
-  // WinUI's NavigationViewItemHeader collapses to zero height without adding
-  // a separator: opacity fades out in the first 100ms on collapse and fades in
-  // over the second 100ms on expand, matching SplitView's 200ms inline spline.
+  // WinUI's NavigationViewItemHeader is 40px tall and collapses to zero height
+  // without adding a separator: opacity fades out in the first 100ms on
+  // collapse and fades in over the second 100ms on expand, matching SplitView's
+  // 200ms inline spline.
+  // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/NavigationView/NavigationView_themeresources.xaml#L230
   // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/NavigationView/NavigationView.xaml#L514-L558
   sectionHeaderWrap: {
-    height: '36px',
+    height: '40px',
     overflow: 'hidden',
     transitionDuration: 'var(--winui-split-view-inline-duration)',
     transitionProperty: 'height',
@@ -158,6 +171,12 @@ const useStyles = makeStyles({
   },
   sectionHeaderWrapCollapsed: {
     height: 0,
+  },
+  // 8px item paddingLeft + 2px internal SVG margin of 24Color icons = 10px,
+  // landing section header stems at x = 26px in optical line with the icons
+  // below and the Floway brand mark above.
+  sectionHeader: {
+    '--floway-nav-section-header-inset': '10px',
   },
   sectionHeaderText: {
     opacity: 1,
@@ -286,7 +305,7 @@ export function Sidebar({
   const signOutItem = (
     <NavItem
       className={styles.item}
-      icon={<ShareIos20Color className={styles.signOutIcon} idPrefix={iconIdPrefix} />}
+      icon={<ShareIos24Color className={styles.signOutIcon} idPrefix={iconIdPrefix} />}
       value="logout"
     >
       <span
@@ -341,7 +360,7 @@ export function Sidebar({
           </div>
         </NavDrawerHeader>
       ) : (
-        <NavDrawerHeader className="!bg-transparent !px-5 !py-4">
+        <NavDrawerHeader className="!bg-transparent !pl-5 !pr-4 !py-4">
           <div className="flex items-center min-h-10">
             <FlowayLogo />
             {onNavigate && (
@@ -357,7 +376,7 @@ export function Sidebar({
         </NavDrawerHeader>
       )}
       <NavDrawerBody className="!bg-transparent overflow-hidden !p-0">
-        <ScrollArea axes="vertical" className="h-full min-h-0" contentClassName="px-[10px]" noTabIndex resizesInMotion>
+        <ScrollArea axes="vertical" className="h-full min-h-0" contentClassName="px-4" noTabIndex resizesInMotion>
           <div className="relative" data-sidebar-list-clip="" ref={bodyRef}>
             <NavSelectionIndicator containerRef={bodyRef} inset={NAV_INDICATOR_INSET} otherListIs="below" selectedValue={selectedValue} />
             {visibleGroups.map((group, groupIndex) => (
@@ -368,7 +387,7 @@ export function Sidebar({
                     className={mergeClasses(styles.sectionHeaderWrap, collapsed && styles.sectionHeaderWrapCollapsed)}
                   >
                     <div className={mergeClasses(styles.sectionHeaderText, collapsed && styles.sectionHeaderTextCollapsed)}>
-                      <NavSectionHeader>{t(group.labelKey)}</NavSectionHeader>
+                      <NavSectionHeader className={styles.sectionHeader}>{t(group.labelKey)}</NavSectionHeader>
                     </div>
                   </div>
                 )}
@@ -397,7 +416,7 @@ export function Sidebar({
           than a grouping rule.
           https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/NavigationView/NavigationView.xaml#L375
           https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/NavigationView/NavigationView.cpp#L1585-L1626 */}
-      <NavDrawerFooter className="!bg-transparent !gap-y-1 !px-[10px] !py-3">
+      <NavDrawerFooter className="!bg-transparent !gap-y-1 !px-4 !py-3">
         <div className="grid gap-y-1 relative w-full" data-sidebar-list-clip="" ref={footerRef}>
           <NavSelectionIndicator containerRef={footerRef} inset={NAV_INDICATOR_INSET} otherListIs="above" selectedValue={selectedValue} />
           <SidebarLink
