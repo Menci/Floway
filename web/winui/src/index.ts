@@ -17,17 +17,17 @@ export {
   RANGE_LARGE_COLUMNS,
 } from './winui/calendar-range';
 export {
-  COLLAPSE_ANIMATION_MS,
   CONTROL_FAST_ANIMATION_MS,
   CONTROL_FAST_OUT_SLOW_IN_EASING,
   CONTROL_NORMAL_ANIMATION_MS,
-  EXPAND_ANIMATION_MS,
   PAGE_ENTER_EASING,
   PAGE_ENTER_MS,
   PAGE_ENTER_OFFSET_PX,
   PAGE_LEAVE_ANIMATIONS,
   REPOSITION_ANIMATION_MS,
   REPOSITION_EASING,
+  SPLIT_VIEW_INLINE_EASING,
+  SPLIT_VIEW_INLINE_MS,
 } from './winui/motion';
 export { NavSelectionIndicator } from './winui/nav-selection-indicator';
 export {

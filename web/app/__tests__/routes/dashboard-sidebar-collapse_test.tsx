@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import Dashboard from '../../src/routes/dashboard';
 import { primeDefaultSession } from '../test-session';
+import { SPLIT_VIEW_INLINE_EASING, SPLIT_VIEW_INLINE_MS } from '@floway-dev/web-winui';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
 const renderShell = () => renderInApp(<RouterProvider router={createMemoryRouter([{
@@ -12,11 +13,11 @@ const renderShell = () => renderInApp(<RouterProvider router={createMemoryRouter
   children: [{ index: true, element: <div>Overview body</div> }],
 }], { initialEntries: ['/dashboard'] })} />);
 
-// The pane animates its width and the content one horizontal translation. A page
-// coming in animates a vertical one, on the same method.
+// The pane and its two padded item lists animate clipPath while the content
+// animates one horizontal translation (page entrance animates a vertical one).
 const slides = () => vi.mocked(HTMLElement.prototype.animate).mock.calls
-  .map(([keyframes]) => (keyframes as Keyframe[])[0]!)
-  .filter(({ translate, width }) => width !== undefined || /^\S+$/.test(String(translate ?? '')));
+  .map(([keyframes, options]) => ({ first: (keyframes as Keyframe[])[0]!, options: options as KeyframeAnimationOptions | undefined }))
+  .filter(({ first }) => first.clipPath !== undefined || /^\S+$/.test(String(first.translate ?? '')));
 
 beforeEach(() => {
   window.localStorage.clear();
@@ -34,13 +35,25 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
-test('slides the pane and the content once for each toggle, and not on the first render', () => {
+test('slides the pane clip, list clips, and content on WinUI SplitView inline timing for each toggle, and not on first render', () => {
   renderShell();
   expect(slides()).toHaveLength(0);
+
   fireEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
-  expect(slides()).toHaveLength(2);
+  const collapseSlides = slides();
+  expect(collapseSlides).toHaveLength(4);
+  for (const slide of collapseSlides) {
+    expect(slide.first.width).toBeUndefined();
+    expect(slide.options).toEqual({ duration: SPLIT_VIEW_INLINE_MS, easing: SPLIT_VIEW_INLINE_EASING });
+  }
+
   fireEvent.click(screen.getByRole('button', { name: 'Expand sidebar' }));
-  expect(slides()).toHaveLength(4);
+  const allSlides = slides();
+  expect(allSlides).toHaveLength(8);
+  for (const slide of allSlides.slice(4)) {
+    expect(slide.first.width).toBeUndefined();
+    expect(slide.options).toEqual({ duration: SPLIT_VIEW_INLINE_MS, easing: SPLIT_VIEW_INLINE_EASING });
+  }
 });
 
 test('comes back the way it was left', () => {
