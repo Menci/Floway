@@ -106,6 +106,8 @@ it('fills in single sign-on, shows why saving was refused, and offers it on the 
   renderPage(null);
   const field = (name: string) => screen.getByLabelText<HTMLInputElement>(i18n.t(`settings.singleSignOn.${name}`));
   const type = (name: string, value: string) => fireEvent.change(field(name), { target: { value } });
+  const saveButton = () => screen.queryByRole('button', { name: i18n.t('settings.singleSignOn.save') });
+  expect(saveButton()).toBeNull();
   fireEvent.click(screen.getByRole('switch', { name: i18n.t('settings.singleSignOn.title') }));
   await waitFor(() => expect(field('redirectUri').value).toBe(`${window.location.origin}/login/callback`));
   type('providerName', 'Authentik');
@@ -115,12 +117,13 @@ it('fills in single sign-on, shows why saving was refused, and offers it on the 
   fireEvent.click(field('defaultGroup'));
   fireEvent.click(await screen.findByRole('option', { name: 'Members' }));
 
-  const save = () => fireEvent.click(screen.getByRole('button', { name: i18n.t('settings.singleSignOn.save') }));
+  const save = () => fireEvent.click(saveButton()!);
   save();
   expect(await screen.findByText('The provider is down')).toBeTruthy();
   expect(useSiteSettingsStore.getState().singleSignOn).toBeNull();
   save();
   await waitFor(() => expect(useSiteSettingsStore.getState().singleSignOn).toEqual(offer));
+  expect(saveButton()).toBeNull();
   expect(saved[1]).toEqual({
     ...SINGLE_SIGN_ON_OFF, enabled: true, providerName: 'Authentik', issuer: 'https://sso.example.com/', clientId: 'floway', clientSecret: 'client-secret',
     publicOrigin: window.location.origin, defaultGroupId: 3,
