@@ -468,8 +468,10 @@ export const siteSettingsBody = z.object({
 // --- data transfer ---
 
 // Bump EXPORT_VERSION unconditionally whenever the export/import payload schema
-// changes; incrementing this version never requires human approval.
-export const EXPORT_VERSION = 36;
+// changes; incrementing this version never requires human approval. This
+// distribution numbers its payload from 9001 so that no upstream Floway version
+// number ever names a payload with a different shape.
+export const EXPORT_VERSION = 9001;
 
 export const importBody = z.object({
   version: z.literal(EXPORT_VERSION, {

@@ -109,6 +109,29 @@ export interface Session {
   lastSeenAt: string;
 }
 
+// One account at an OpenID provider, bound to one Floway user. The binding
+// outlives a soft-deleted user, which is what stops a removed person from
+// being provisioned again on their next sign-in.
+export interface ExternalIdentity {
+  issuer: string;
+  subject: string;
+  userId: number;
+  providerUsername: string;
+  createdAt: string;
+}
+
+export interface ExternalUserProvision {
+  issuer: string;
+  subject: string;
+  providerUsername: string;
+  username: string;
+  defaultKey: Pick<ApiKey, 'id' | 'name' | 'key' | 'serverSecret'>;
+  groupId: number;
+  createdAt: string;
+}
+
+export type ExternalUserProvisionResult = 'created' | 'identity-exists' | 'username-taken' | 'group-missing';
+
 export interface UsageOverviewQueryOptions {
   actorUserId: number;
   isAdmin: boolean;
@@ -188,7 +211,28 @@ export interface UsersRepo {
   // duplicate-username races surface instead of silently overwriting state.
   save(user: User, groupIds?: readonly number[]): Promise<void>;
   softDelete(id: number): Promise<boolean>;
-  deleteAll(): Promise<void>;
+  // Writes imported users and their external identities as one atomic unit.
+  // User ids are reallocated from MAX(id), so a binding that outlived its user
+  // row, or a sign-in landing between the two writes, would hand one person's
+  // account to another. `replace` also clears existing users, bindings, and
+  // sessions inside the same unit.
+  restore(input: UsersRestoreInput): Promise<void>;
+}
+
+export interface UsersRestoreInput {
+  mode: 'merge' | 'replace';
+  users: readonly User[];
+  externalIdentities: readonly ExternalIdentity[];
+}
+
+export interface ExternalIdentitiesRepo {
+  listAll(): Promise<ExternalIdentity[]>;
+  find(issuer: string, subject: string): Promise<ExternalIdentity | null>;
+  getByUserId(userId: number): Promise<ExternalIdentity | null>;
+  updateProviderUsername(issuer: string, subject: string, providerUsername: string): Promise<void>;
+  // Creates the user, binding, default API key, and default group membership
+  // atomically. Any result other than 'created' means nothing was written.
+  provisionUser(input: ExternalUserProvision): Promise<ExternalUserProvisionResult>;
 }
 
 export type GroupWithMembers = Group & { memberIds: number[] };
@@ -245,7 +289,6 @@ export interface SessionsRepo {
   deleteById(id: string): Promise<boolean>;
   deleteByUserId(userId: number): Promise<number>;
   deleteByUserIdExcept(userId: number, exceptId: string): Promise<number>;
-  deleteAll(): Promise<void>;
 }
 
 export interface UsageRepo {
@@ -713,6 +756,7 @@ export interface Repo {
   upstreamMetrics: UpstreamMetricsRepo;
   apiKeys: ApiKeyRepo;
   users: UsersRepo;
+  externalIdentities: ExternalIdentitiesRepo;
   userPreferences: UserPreferencesRepo;
   groups: GroupsRepo;
   accessRecords: AccessRecordsRepo;

@@ -21,7 +21,7 @@ import {
   type UserPreferences,
   type WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
-import type { ApiKey, ClientSettingsRecord, Group, SiteSettings, User } from '@floway-dev/gateway-repo';
+import type { ApiKey, ClientSettingsRecord, ExternalIdentity, Group, SiteSettings, User } from '@floway-dev/gateway-repo';
 import { parseServerSecret, SEED_ADMIN_USER_ID } from '@floway-dev/gateway-repo';
 import type { WebSearchConfig } from '@floway-dev/gateway-web-search';
 import { parseWebSearchConfigStrict } from '@floway-dev/gateway-web-search';
@@ -56,6 +56,7 @@ export interface SerializedProxy {
 
 export interface ParsedImportData {
   users: User[];
+  externalIdentities: ExternalIdentity[];
   userPreferences: Array<{ userId: number; preferences: UserPreferences }>;
   groups: Array<Group & { memberIds: number[] }>;
   accessRecords: AccessRecordInput[];
@@ -304,6 +305,16 @@ const userSchema = z.object({
   ], { error: `passwordHash must be null or start with ${PASSWORD_HASH_SCHEME}$` }),
   isAdmin: z.boolean({ error: 'isAdmin must be a boolean' }),
   deletedAt: nullableStringSchema('deletedAt'),
+  createdAt: nonEmptyStringSchema('createdAt'),
+});
+
+// issuer and subject are compared byte for byte at sign-in, so they are carried
+// verbatim rather than trimmed like the operator-entered fields around them.
+const externalIdentitySchema = z.object({
+  issuer: nonEmptyStringWithError('issuer must be a non-empty string'),
+  subject: nonEmptyStringWithError('subject must be a non-empty string'),
+  userId: positiveIntegerSchema('userId'),
+  providerUsername: z.string({ error: 'providerUsername must be a string' }),
   createdAt: nonEmptyStringSchema('createdAt'),
 });
 
@@ -641,6 +652,17 @@ export const parseImportData = async (
     return { type: 'invalid', error: 'invalid users: payload must include user 1 (the primary administrator)' };
   }
   const userIds = new Set(users.records.map(user => user.id));
+  const externalIdentities = parseCollection('externalIdentities', externalIdentitySchema, value.externalIdentities, {
+    arrayError: 'externalIdentities must be an array',
+    validateRecord: ({ issuer, subject, userId }, _index, prior) => {
+      if (!userIds.has(userId)) return `user ${userId} does not match any user in the payload`;
+      if (prior.some(candidate => candidate.userId === userId)) return `duplicate external identity for user ${userId}`;
+      return prior.some(candidate => candidate.issuer === issuer && candidate.subject === subject)
+        ? `duplicate external identity ${subject} at ${issuer}`
+        : null;
+    },
+  });
+  if (externalIdentities.type === 'invalid') return externalIdentities;
   const userPreferences = parseCollection('userPreferences', userPreferencesSchema, value.userPreferences, {
     arrayError: 'userPreferences must be an array',
     optional: true,
@@ -773,6 +795,7 @@ export const parseImportData = async (
     type: 'ok',
     data: {
       users: users.records,
+      externalIdentities: externalIdentities.records,
       userPreferences: userPreferences.records,
       groups: groups.records,
       accessRecords: accessRecords.records,

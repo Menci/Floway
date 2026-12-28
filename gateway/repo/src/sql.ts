@@ -1,4 +1,5 @@
 import { SqlExpirationSweepsRepo } from './expiration-sweeps-sql.ts';
+import { restoreExternalIdentityStatement, SqlExternalIdentitiesRepo } from './external-identities-sql.ts';
 import { decodeAliasTargets, decodeAnnouncedMetadata, encodeAliasTargets, encodeAnnouncedMetadata } from './model-alias-codecs.ts';
 import { bucketForTtftMs, bucketForTpotUs } from './monitoring/performance-histogram.ts';
 import { querySqlPerformanceOverview } from './monitoring/performance-overview-sql.ts';
@@ -18,6 +19,7 @@ import type {
   ApiKeyRepo,
   ApiKeyUpdate,
   ExpirationSweepsRepo,
+  ExternalIdentitiesRepo,
   Group,
   GroupMembership,
   GroupWithMembers,
@@ -55,6 +57,7 @@ import type {
   UserDirectory,
   UserPreferencesRepo,
   UsersRepo,
+  UsersRestoreInput,
 } from './types.ts';
 import { SqlUpstreamMetricsRepo } from './upstreams/metrics-sql.ts';
 import { SqlUpstreamModelsRepo, SqlUpstreamRepo } from './upstreams/models-sql.ts';
@@ -323,6 +326,15 @@ const toUser = (row: UserRow): User => ({
   deletedAt: row.deleted_at,
 });
 
+const saveUserStatement = (db: SqlDatabase, user: User) => db.prepare(
+  `INSERT INTO users (${USER_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?)
+   ON CONFLICT (id) DO UPDATE SET
+     username = excluded.username,
+     password_hash = excluded.password_hash,
+     is_admin = excluded.is_admin,
+     deleted_at = excluded.deleted_at`,
+).bind(user.id, user.username, user.passwordHash, user.isAdmin ? 1 : 0, user.createdAt, user.deletedAt);
+
 class SqlUsersRepo implements UsersRepo {
   constructor(private db: SqlDatabase) {}
 
@@ -379,23 +391,7 @@ class SqlUsersRepo implements UsersRepo {
   }
 
   async save(user: User, groupIds?: readonly number[]): Promise<void> {
-    const save = this.db
-      .prepare(
-        `INSERT INTO users (${USER_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT (id) DO UPDATE SET
-           username = excluded.username,
-           password_hash = excluded.password_hash,
-           is_admin = excluded.is_admin,
-           deleted_at = excluded.deleted_at`,
-      )
-      .bind(
-        user.id,
-        user.username,
-        user.passwordHash,
-        user.isAdmin ? 1 : 0,
-        user.createdAt,
-        user.deletedAt,
-      );
+    const save = saveUserStatement(this.db, user);
     await runStatements(this.db, [save, ...(groupIds === undefined ? [] : userGroupStatements(this.db, user.id, groupIds))]);
   }
 
@@ -407,8 +403,15 @@ class SqlUsersRepo implements UsersRepo {
     return (result.meta.changes ?? 0) > 0;
   }
 
-  async deleteAll(): Promise<void> {
-    await this.db.prepare('DELETE FROM users').run();
+  async restore({ mode, users, externalIdentities }: UsersRestoreInput): Promise<void> {
+    if (!this.db.batch) throw new Error('users.restore requires atomic SQL batch support');
+    await this.db.batch([
+      ...(mode === 'replace'
+        ? ['sessions', 'external_identities', 'users'].map(table => this.db.prepare(`DELETE FROM ${table}`))
+        : []),
+      ...users.map(user => saveUserStatement(this.db, user)),
+      ...externalIdentities.map(identity => restoreExternalIdentityStatement(this.db, identity)),
+    ]);
   }
 }
 
@@ -801,10 +804,6 @@ class SqlSessionsRepo implements SessionsRepo {
       .bind(userId, exceptId)
       .run();
     return result.meta.changes ?? 0;
-  }
-
-  async deleteAll(): Promise<void> {
-    await this.db.prepare('DELETE FROM sessions').run();
   }
 }
 
@@ -1919,6 +1918,7 @@ class SqlAgentSetupRepo implements AgentSetupRepository {
 export class SqlRepo implements Repo {
   upstreamMetrics: SqlUpstreamMetricsRepo;
   users: UsersRepo;
+  externalIdentities: ExternalIdentitiesRepo;
   userPreferences: UserPreferencesRepo;
   groups: GroupsRepo;
   accessRecords: AccessRecordsRepo;
@@ -1985,6 +1985,7 @@ export class SqlRepo implements Repo {
   constructor(private readonly db: SqlDatabase, fileStore?: FileStore) {
     this.upstreamMetrics = new SqlUpstreamMetricsRepo(db);
     this.users = new SqlUsersRepo(db);
+    this.externalIdentities = new SqlExternalIdentitiesRepo(db);
     this.userPreferences = new SqlUserPreferencesRepo(db);
     this.groups = new SqlGroupsRepo(db);
     this.accessRecords = new SqlAccessRecordsRepo(db);

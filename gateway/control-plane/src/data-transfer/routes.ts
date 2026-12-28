@@ -24,7 +24,7 @@ import type {
 import { notifyDisabledBestEffort } from '@floway-dev/gateway-dump';
 import type { PluginManager } from '@floway-dev/gateway-plugins';
 import { groupNameKey, getRepo } from '@floway-dev/gateway-repo';
-import type { ApiKey, ClientSettingsRecord, Group, SiteSettings, StoredUpstreamRecord, User, UserPreferencesRepo } from '@floway-dev/gateway-repo';
+import type { ApiKey, ClientSettingsRecord, ExternalIdentity, Group, SiteSettings, StoredUpstreamRecord, User, UserPreferencesRepo } from '@floway-dev/gateway-repo';
 import {
   backgroundSchedulerFromContext,
   gatewayRuntimeBindingsFromContext,
@@ -46,6 +46,7 @@ interface ExportPayload<SerializedUpstream> {
   exportedAt: string;
   data: {
     users: User[];
+    externalIdentities: ExternalIdentity[];
     userPreferences: Awaited<ReturnType<UserPreferencesRepo['listAll']>>;
     groups: Array<Group & { memberIds: number[] }>;
     accessRecords: AccessRecordInput[];
@@ -101,6 +102,36 @@ const validateApiKeyIdentities = (records: readonly ApiKey[], existing: readonly
   return null;
 };
 
+// A merge overwrites users by id, and ids are only meaningful within one
+// deployment's history. An id that is bound differently on the two sides
+// therefore names two different people, and merging them would let one sign in
+// to the other's account.
+const validateExternalIdentityMerge = (
+  users: readonly User[],
+  identities: readonly ExternalIdentity[],
+  existingUsers: readonly User[],
+  existingIdentities: readonly ExternalIdentity[],
+): string | null => {
+  const existingUserIds = new Set(existingUsers.map(user => user.id));
+  const existingByUserId = new Map(existingIdentities.map(identity => [identity.userId, identity]));
+  const importedByUserId = new Map(identities.map(identity => [identity.userId, identity]));
+  for (const { id } of users) {
+    if (!existingUserIds.has(id)) continue;
+    const existing = existingByUserId.get(id);
+    const imported = importedByUserId.get(id);
+    if (existing?.issuer !== imported?.issuer || existing?.subject !== imported?.subject) {
+      return `user ${id} is bound to a different external identity in this deployment`;
+    }
+  }
+  for (const imported of identities) {
+    const existing = existingIdentities.find(({ issuer, subject }) => issuer === imported.issuer && subject === imported.subject);
+    if (existing !== undefined && existing.userId !== imported.userId) {
+      return `the external identity of user ${imported.userId} already belongs to user ${existing.userId} in this deployment`;
+    }
+  }
+  return null;
+};
+
 // Every fallback must resolve in the post-import catalog. Merge mode may refer
 // to an existing local proxy; replace mode may only refer to imported proxies
 // and the built-in direct transports because it clears the proxy repository.
@@ -147,8 +178,9 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
     const includePerformance = c.req.valid('query').include_performance === '1';
     const memberships = await repo.groups.listMemberships();
 
-    const [users, userPreferences, groups, accessRecords, apiKeys, usage, webSearchUsage, upstreamMetrics, performance, rawWebSearchConfig, upstreams, proxies, siteSettings, clientSettings] = await Promise.all([
+    const [users, externalIdentities, userPreferences, groups, accessRecords, apiKeys, usage, webSearchUsage, upstreamMetrics, performance, rawWebSearchConfig, upstreams, proxies, siteSettings, clientSettings] = await Promise.all([
       repo.users.listIncludingDeleted(),
+      repo.externalIdentities.listAll(),
       repo.userPreferences.listAll(),
       repo.groups.listIncludingDeleted(),
       repo.accessRecords.list(),
@@ -197,6 +229,7 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
       exportedAt: new Date().toISOString(),
       data: {
         users,
+        externalIdentities,
         userPreferences,
         groups: groups.map(group => ({ ...group, memberIds: memberships.get(group.id) ?? [] })),
         accessRecords: accessRecords.map(({ principal, scope, sortOrder, values }) => ({ principal, scope, sortOrder, values })),
@@ -222,7 +255,7 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
     const withUpstreamKind = withKindForContext(c);
     const parsed = await parseImportData(rawData, registry, withUpstreamKind);
     if (parsed.type === 'invalid') return c.json({ error: parsed.error }, 400);
-    const { users, userPreferences, groups, accessRecords, apiKeys, upstreams, proxies, usage, searchUsage, upstreamMetrics, performance, performanceIncluded, searchConfig, siteSettings, clientSettings } = parsed.data;
+    const { users, externalIdentities, userPreferences, groups, accessRecords, apiKeys, upstreams, proxies, usage, searchUsage, upstreamMetrics, performance, performanceIncluded, searchConfig, siteSettings, clientSettings } = parsed.data;
 
     const repo = getRepo();
     // Merge mode needs each key's prior dump policy to identify transitions that
@@ -230,6 +263,11 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
     const preImportKeys = await repo.apiKeys.listIncludingDeleted();
     const apiKeyIdentityError = validateApiKeyIdentities(apiKeys, mode === 'merge' ? preImportKeys : [], mode);
     if (apiKeyIdentityError) return c.json({ error: `invalid apiKeys: ${apiKeyIdentityError}` }, 400);
+    if (mode === 'merge') {
+      const [existingUsers, existingIdentities] = await Promise.all([repo.users.listIncludingDeleted(), repo.externalIdentities.listAll()]);
+      const identityError = validateExternalIdentityMerge(users, externalIdentities, existingUsers, existingIdentities);
+      if (identityError) return c.json({ error: `invalid externalIdentities: ${identityError}` }, 400);
+    }
     const importedGroupIds = new Set(groups.map(group => group.id));
     const retainedGroups = mode === 'merge' ? (await repo.groups.list()).filter(group => !importedGroupIds.has(group.id)) : [];
     const groupNames = new Map<string, number>();
@@ -258,9 +296,9 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
 
       // D1 does not expose a transaction spanning these repositories. Complete
       // validation therefore happens before this delete wave; a storage failure
-      // after it begins can still leave a partially restored deployment.
+      // after it begins can still leave a partially restored deployment. Users,
+      // their external identities, and sessions are replaced together below.
       const deletes: Promise<unknown>[] = [
-        repo.sessions.deleteAll(),
         repo.apiKeys.deleteAll(),
         repo.usage.deleteAll(),
         repo.webSearchUsage.deleteAll(),
@@ -273,14 +311,13 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
         repo.clientSettings.deleteAll(),
         repo.accessRecords.deleteAll(),
         repo.groups.deleteAll(),
-        repo.users.deleteAll(),
       ];
       if (performanceIncluded) deletes.push(repo.performance.deleteAll());
       await Promise.all(deletes);
     }
 
     // Users precede their API keys, and proxies precede upstream fallback refs.
-    for (const user of users) await repo.users.save(user);
+    await repo.users.restore({ mode, users, externalIdentities });
     for (const { userId, preferences } of userPreferences) await repo.userPreferences.save(userId, preferences);
     await repo.groups.restore(groups);
     for (const record of accessRecords) await repo.accessRecords.save(record);
@@ -336,6 +373,7 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
       ok: true,
       imported: {
         users: users.length,
+        externalIdentities: externalIdentities.length,
         userPreferences: userPreferences.length,
         groups: groups.length,
         accessRecords: accessRecords.length,

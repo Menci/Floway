@@ -49,6 +49,8 @@ export type {
   ClientSettingsRepo,
   ExpirationDomain,
   ExpirationSweepCompletion,
+  ExternalIdentity,
+  ExternalUserProvisionResult,
   Group,
   ModelAliasesRepo,
   ModelAliasRecord,

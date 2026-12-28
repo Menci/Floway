@@ -29,6 +29,10 @@ import type {
   ClientSettingsRecord,
   ClientSettingsRepo,
   EnabledUpstreamModelsCacheRow,
+  ExternalIdentitiesRepo,
+  ExternalIdentity,
+  ExternalUserProvision,
+  ExternalUserProvisionResult,
   Group,
   GroupWithMembers,
   GroupsRepo,
@@ -81,6 +85,7 @@ import type {
   GroupMembership,
   UserPreferencesRepo,
   UsersRepo,
+  UsersRestoreInput,
 } from '../src/types.ts';
 import { serializeStoredState } from '../src/upstreams/json.ts';
 import { partitionMonitoringOverviewRecords } from './monitoring-overview-oracle.ts';
@@ -168,7 +173,11 @@ const SEED_ADMIN_USER: User = {
 const usernamesMatch = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
 class MemoryUsersRepo implements UsersRepo {
-  constructor(private groups: GroupsRepo) {}
+  constructor(
+    private groups: GroupsRepo,
+    private sessions: MemorySessionsRepo,
+    private externalIdentities: () => MemoryExternalIdentitiesRepo,
+  ) {}
   private users: User[] = [{ ...SEED_ADMIN_USER }];
 
   snapshot(): User[] {
@@ -221,9 +230,91 @@ class MemoryUsersRepo implements UsersRepo {
     return true;
   }
 
-  deleteAll(): Promise<void> {
-    this.users = [];
+  async restore({ mode, users, externalIdentities }: UsersRestoreInput): Promise<void> {
+    const previousUsers = this.users;
+    const identities = this.externalIdentities();
+    const previousIdentities = identities.snapshot();
+    try {
+      if (mode === 'replace') {
+        this.users = [];
+        identities.reset([]);
+      } else {
+        this.users = [...this.users];
+      }
+      for (const user of users) await this.save(user);
+      identities.restore(externalIdentities);
+    } catch (error) {
+      this.users = previousUsers;
+      identities.reset(previousIdentities);
+      throw error;
+    }
+    if (mode === 'replace') await this.sessions.deleteAll();
+  }
+}
+
+class MemoryExternalIdentitiesRepo implements ExternalIdentitiesRepo {
+  private identities: ExternalIdentity[] = [];
+  // Serializes provisioning the way the SQL batch does.
+  private provisioning: Promise<unknown> = Promise.resolve();
+
+  constructor(
+    private users: UsersRepo,
+    private apiKeys: ApiKeyRepo,
+    private groups: GroupsRepo,
+  ) {}
+
+  snapshot(): ExternalIdentity[] {
+    return this.identities.map(identity => ({ ...identity }));
+  }
+
+  reset(identities: readonly ExternalIdentity[]): void {
+    this.identities = identities.map(identity => ({ ...identity }));
+  }
+
+  restore(identities: readonly ExternalIdentity[]): void {
+    for (const identity of identities) {
+      const existing = this.identities.find(row => row.issuer === identity.issuer && row.subject === identity.subject);
+      if (existing && existing.userId !== identity.userId) throw new Error(`external identity already belongs to user ${existing.userId}`);
+      if (existing) existing.providerUsername = identity.providerUsername;
+      else if (this.identities.some(row => row.userId === identity.userId)) throw new Error(`user ${identity.userId} already has an external identity`);
+      else this.identities.push({ ...identity });
+    }
+  }
+
+  listAll(): Promise<ExternalIdentity[]> {
+    return Promise.resolve(this.snapshot().toSorted((a, b) => a.userId - b.userId));
+  }
+
+  find(issuer: string, subject: string): Promise<ExternalIdentity | null> {
+    return Promise.resolve(this.snapshot().find(row => row.issuer === issuer && row.subject === subject) ?? null);
+  }
+
+  getByUserId(userId: number): Promise<ExternalIdentity | null> {
+    return Promise.resolve(this.snapshot().find(row => row.userId === userId) ?? null);
+  }
+
+  updateProviderUsername(issuer: string, subject: string, providerUsername: string): Promise<void> {
+    const identity = this.identities.find(row => row.issuer === issuer && row.subject === subject);
+    if (identity) identity.providerUsername = providerUsername;
     return Promise.resolve();
+  }
+
+  provisionUser(input: ExternalUserProvision): Promise<ExternalUserProvisionResult> {
+    const result = this.provisioning.then(() => this.provisionUserNow(input));
+    this.provisioning = result.catch(() => undefined);
+    return result;
+  }
+
+  private async provisionUserNow(input: ExternalUserProvision): Promise<ExternalUserProvisionResult> {
+    const { issuer, subject, providerUsername, username, defaultKey, groupId, createdAt } = input;
+    if (await this.find(issuer, subject)) return 'identity-exists';
+    if (!await this.groups.getById(groupId)) return 'group-missing';
+    if (await this.users.findByUsername(username)) return 'username-taken';
+    const user = await this.users.createNewUser({ username, passwordHash: null, isAdmin: false, createdAt, deletedAt: null });
+    this.identities.push({ issuer, subject, userId: user.id, providerUsername, createdAt });
+    await this.apiKeys.save({ ...defaultKey, userId: user.id, createdAt, enabled: true, upstreamIds: null, deletedAt: null, dumpRetentionSeconds: null });
+    await this.groups.setMember(groupId, user.id, true);
+    return 'created';
   }
 }
 
@@ -2510,10 +2601,11 @@ export class InMemoryRepo implements Repo {
   };
   apiKeys: ApiKeyRepo;
   users: MemoryUsersRepo;
+  externalIdentities: MemoryExternalIdentitiesRepo;
   userPreferences: UserPreferencesRepo;
   groups: MemoryGroupsRepo;
   accessRecords: AccessRecordsRepo;
-  sessions: SessionsRepo;
+  sessions: MemorySessionsRepo;
   usage: UsageRepo;
   webSearchUsage: WebSearchUsageRepo;
   performance: PerformanceRepo;
@@ -2544,15 +2636,16 @@ export class InMemoryRepo implements Repo {
 
   constructor() {
     this.groups = new MemoryGroupsRepo();
-    this.users = new MemoryUsersRepo(this.groups);
+    this.sessions = new MemorySessionsRepo();
+    this.users = new MemoryUsersRepo(this.groups, this.sessions, () => this.externalIdentities);
     this.accessRecords = new MemoryAccessRecordsRepo();
     this.userPreferences = new MemoryUserPreferencesRepo();
-    this.sessions = new MemorySessionsRepo();
     this.expirationSweeps = new MemoryExpirationSweepsRepo();
     this.scheduledMaintenance = new MemoryScheduledMaintenanceRepo();
     const backoffRows = new MemoryProxyBackoffRows();
     const upstreamStore = new MemoryUpstreamStore();
     this.apiKeys = new MemoryApiKeyRepo(this.expirationSweeps);
+    this.externalIdentities = new MemoryExternalIdentitiesRepo(this.users, this.apiKeys, this.groups);
     this.usage = new MemoryUsageRepo(this.apiKeys);
     this.webSearchUsage = new MemoryWebSearchUsageRepo();
     this.performance = new MemoryPerformanceRepo(this.apiKeys);

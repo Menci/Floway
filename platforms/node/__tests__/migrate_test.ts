@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -36,7 +36,6 @@ test('applies all real migration files against a fresh sqlite', () => withTemp(a
 test('mid-migration failure rolls back and leaves no partial schema', () => withTemp(async dir => {
   const migrationsDir = join(dir, 'migrations');
   await rm(migrationsDir, { recursive: true, force: true });
-  const { mkdir } = await import('node:fs/promises');
   await mkdir(migrationsDir, { recursive: true });
 
   // First statement creates a table; second is invalid SQL — the transaction
@@ -57,4 +56,17 @@ test('mid-migration failure rolls back and leaves no partial schema', () => with
 
   const recorded = await db.prepare('SELECT name FROM _migrations').all<{ name: string }>();
   assertEquals(recorded.results, []);
+}));
+
+test('applies a lower-numbered migration that arrives after a higher-numbered one', () => withTemp(async dir => {
+  const migrationsDir = join(dir, 'migrations');
+  await mkdir(migrationsDir);
+  const db = createNodeSqliteDatabase(join(dir, 'late.db'));
+  await writeFile(join(migrationsDir, '9001_own.sql'), 'CREATE TABLE own (id INTEGER PRIMARY KEY);');
+  await applyMigrations(db, migrationsDir);
+  await writeFile(join(migrationsDir, '0123_upstream.sql'), 'CREATE TABLE upstream (id INTEGER PRIMARY KEY);');
+  await applyMigrations(db, migrationsDir);
+
+  const { results } = await db.prepare("SELECT name FROM sqlite_master WHERE name IN ('own', 'upstream') ORDER BY name").all<{ name: string }>();
+  assertEquals(results.map(row => row.name), ['own', 'upstream']);
 }));

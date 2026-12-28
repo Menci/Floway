@@ -1,0 +1,109 @@
+import type {
+  ExternalIdentitiesRepo,
+  ExternalIdentity,
+  ExternalUserProvision,
+  ExternalUserProvisionResult,
+} from './types.ts';
+import type { SqlDatabase, SqlPreparedStatement } from '@floway-dev/platform';
+
+interface ExternalIdentityRow {
+  issuer: string;
+  subject: string;
+  user_id: number;
+  provider_username: string;
+  created_at: string;
+}
+
+const EXTERNAL_IDENTITY_COLUMNS = 'issuer, subject, user_id, provider_username, created_at';
+
+const toExternalIdentity = (row: ExternalIdentityRow): ExternalIdentity => ({
+  issuer: row.issuer,
+  subject: row.subject,
+  userId: row.user_id,
+  providerUsername: row.provider_username,
+  createdAt: row.created_at,
+});
+
+// A binding is never re-pointed. Restoring an identity that already belongs to
+// another user resolves user_id to NULL, and restoring a second identity for one
+// user breaks UNIQUE (user_id); either aborts the batch this runs in.
+export const restoreExternalIdentityStatement = (db: SqlDatabase, identity: ExternalIdentity): SqlPreparedStatement =>
+  db.prepare(
+    `INSERT INTO external_identities (${EXTERNAL_IDENTITY_COLUMNS}) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (issuer, subject) DO UPDATE SET
+       user_id = CASE WHEN user_id = excluded.user_id THEN user_id END,
+       provider_username = excluded.provider_username`,
+  ).bind(identity.issuer, identity.subject, identity.userId, identity.providerUsername, identity.createdAt);
+
+export class SqlExternalIdentitiesRepo implements ExternalIdentitiesRepo {
+  constructor(private readonly db: SqlDatabase) {}
+
+  async listAll(): Promise<ExternalIdentity[]> {
+    const { results } = await this.db
+      .prepare(`SELECT ${EXTERNAL_IDENTITY_COLUMNS} FROM external_identities ORDER BY user_id`)
+      .all<ExternalIdentityRow>();
+    return results.map(toExternalIdentity);
+  }
+
+  async find(issuer: string, subject: string): Promise<ExternalIdentity | null> {
+    const row = await this.db
+      .prepare(`SELECT ${EXTERNAL_IDENTITY_COLUMNS} FROM external_identities WHERE issuer = ? AND subject = ?`)
+      .bind(issuer, subject)
+      .first<ExternalIdentityRow>();
+    return row ? toExternalIdentity(row) : null;
+  }
+
+  async getByUserId(userId: number): Promise<ExternalIdentity | null> {
+    const row = await this.db
+      .prepare(`SELECT ${EXTERNAL_IDENTITY_COLUMNS} FROM external_identities WHERE user_id = ?`)
+      .bind(userId)
+      .first<ExternalIdentityRow>();
+    return row ? toExternalIdentity(row) : null;
+  }
+
+  async updateProviderUsername(issuer: string, subject: string, providerUsername: string): Promise<void> {
+    await this.db
+      .prepare('UPDATE external_identities SET provider_username = ? WHERE issuer = ? AND subject = ?')
+      .bind(providerUsername, issuer, subject)
+      .run();
+  }
+
+  async provisionUser(input: ExternalUserProvision): Promise<ExternalUserProvisionResult> {
+    if (!this.db.batch) throw new Error('externalIdentities.provisionUser requires atomic SQL batch support');
+    const { issuer, subject, providerUsername, username, defaultKey, groupId, createdAt } = input;
+    // Every statement after the first resolves the new user through a value the
+    // batch itself wrote, and each precondition is a constraint, so a losing
+    // race or a missing group aborts the whole batch instead of leaving a
+    // partial account behind.
+    try {
+      await this.db.batch([
+        this.db.prepare(
+          `INSERT INTO users (id, username, password_hash, is_admin, created_at, deleted_at)
+           SELECT COALESCE(MAX(id), 0) + 1, ?, NULL, 0, ?, NULL FROM users`,
+        ).bind(username, createdAt),
+        this.db.prepare(
+          `INSERT INTO external_identities (${EXTERNAL_IDENTITY_COLUMNS})
+           SELECT ?, ?, id, ?, ? FROM users WHERE username = ? AND deleted_at IS NULL`,
+        ).bind(issuer, subject, providerUsername, createdAt, username),
+        this.db.prepare(
+          `INSERT INTO api_keys (id, user_id, name, key, server_secret, created_at, enabled)
+           SELECT ?, user_id, ?, ?, ?, ?, 1 FROM external_identities WHERE issuer = ? AND subject = ?`,
+        ).bind(defaultKey.id, defaultKey.name, defaultKey.key, defaultKey.serverSecret, createdAt, issuer, subject),
+        // A missing or deleted group yields NULL, which group_id rejects.
+        this.db.prepare(
+          `INSERT INTO group_members (group_id, user_id, created_at)
+           SELECT (SELECT id FROM groups WHERE id = ? AND deleted_at IS NULL), user_id, ?
+           FROM external_identities WHERE issuer = ? AND subject = ?`,
+        ).bind(groupId, createdAt, issuer, subject),
+      ]);
+    } catch (error) {
+      if (await this.find(issuer, subject)) return 'identity-exists';
+      const group = await this.db.prepare('SELECT id FROM groups WHERE id = ? AND deleted_at IS NULL').bind(groupId).first();
+      if (!group) return 'group-missing';
+      const taken = await this.db.prepare('SELECT id FROM users WHERE username = ? AND deleted_at IS NULL').bind(username).first();
+      if (taken) return 'username-taken';
+      throw error;
+    }
+    return 'created';
+  }
+}

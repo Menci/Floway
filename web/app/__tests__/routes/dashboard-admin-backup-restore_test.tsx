@@ -12,6 +12,7 @@ const validBackup = (overrides: Record<string, unknown> = {}) => JSON.stringify(
   exportedAt: '2026-07-28T00:00:00.000Z',
   data: {
     users: [{ id: 1 }],
+    externalIdentities: [],
     userPreferences: [],
     groups: [],
     accessRecords: [],
@@ -68,6 +69,7 @@ describe('backup and restore operation surfaces', () => {
     selectBackupFile(validBackup({
       data: {
         users: [],
+        externalIdentities: [],
         userPreferences: [],
         groups: [],
         accessRecords: [],
