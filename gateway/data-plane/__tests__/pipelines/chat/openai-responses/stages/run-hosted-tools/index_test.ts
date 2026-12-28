@@ -230,9 +230,18 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     expect(completed.response.usage.output_tokens).toBe(17);
   });
 
-  it('dispatches web_search passthrough via producer.run(alphaSearch) with subRequestServices (dump === null)', async () => {
+  it.each(['primary', 'fallback'])('dispatches hosted web_search to the %s target with no sub-request dump', async target => {
     const env = createTestPipelineEnv();
-    await env.repo.webSearchConfig.save(makeWebSearchConfig(true));
+    const config = makeWebSearchConfig(true);
+    if (target === 'fallback') {
+      config.passthroughOpenAiSearch = {
+        enabled: true,
+        upstreamId: 'missing',
+        model: 'missing',
+        fallbacks: [{ upstreamId: 'up_test_1', model: 'gpt-alpha' }],
+      };
+    }
+    await env.repo.webSearchConfig.save(config);
     await seedUpstreamModel(env.repo, {
       model: {
         id: 'gpt-alpha',

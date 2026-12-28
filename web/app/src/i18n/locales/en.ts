@@ -955,7 +955,11 @@ const en = {
       },
       passthrough: {
         title: 'Passthrough OpenAI search',
-        description: 'Route /alpha/search and OpenAI Responses hosted search through a selected ChatGPT or OpenAI-compatible upstream',
+        description: 'Route /alpha/search and hosted Responses searches in order, skipping upstreams the caller cannot use.',
+        add: 'Add upstream',
+        moveUp: 'Move search upstream {{position}} up',
+        moveDown: 'Move search upstream {{position}} down',
+        remove: 'Remove search upstream {{position}}',
         upstream: 'Search upstream',
         model: 'Search model',
         empty: 'Add an enabled ChatGPT or Custom upstream with a chat model to use passthrough search.',

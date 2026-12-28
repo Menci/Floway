@@ -55,7 +55,20 @@ export const parseWebSearchConfigStrict = (input: unknown): WebSearchConfig => {
   }
   const upstreamId = passthrough.upstreamId.trim();
   const model = passthrough.model.trim();
-  if (passthrough.enabled && (upstreamId === '' || model === '')) {
+  const rawFallbacks = passthrough.fallbacks === undefined ? [] : passthrough.fallbacks;
+  if (!Array.isArray(rawFallbacks)) throw new Error('search passthrough fallbacks must be an array');
+  const seen = new Set([upstreamId]);
+  const fallbacks = rawFallbacks.map((target: unknown) => {
+    if (!isJsonObject(target) || typeof target.upstreamId !== 'string' || typeof target.model !== 'string'
+      || !target.upstreamId.trim() || !target.model.trim()) {
+      throw new Error('each search fallback requires an upstream and model');
+    }
+    const id = target.upstreamId.trim();
+    if (seen.has(id)) throw new Error('each search upstream may only be selected once');
+    seen.add(id);
+    return { upstreamId: id, model: target.model.trim() };
+  });
+  if ((passthrough.enabled || fallbacks.length > 0) && (upstreamId === '' || model === '')) {
     throw new Error('enabled OpenAI search passthrough requires an upstream and model');
   }
   return {
@@ -63,7 +76,12 @@ export const parseWebSearchConfigStrict = (input: unknown): WebSearchConfig => {
     tavily: { apiKey: input.tavily.apiKey.trim() },
     microsoftWebIq: { apiKey: input.microsoftWebIq.apiKey.trim() },
     jina: { apiKey: input.jina.apiKey.trim() },
-    passthroughOpenAiSearch: { enabled: passthrough.enabled, upstreamId, model },
+    passthroughOpenAiSearch: {
+      enabled: passthrough.enabled,
+      upstreamId,
+      model,
+      ...(fallbacks.length > 0 ? { fallbacks } : {}),
+    },
   };
 };
 
