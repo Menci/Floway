@@ -11,14 +11,23 @@ services:
       FLOWAY_DB_PATH: /data/floway.db
       FLOWAY_FILES_DIR: /data/files
       HOST: 0.0.0.0
+      # Sign-in through an OpenID Connect provider. Setting OIDC_ENABLED to true
+      # turns it on and makes the five variables after it required. Register
+      # <OIDC_PUBLIC_ORIGIN>/login/callback at the provider as the redirect URI of
+      # a confidential client that signs ID tokens with an asymmetric key.
       OIDC_ENABLED: ${OIDC_ENABLED:-}
-      OIDC_PROVIDER_NAME: ${OIDC_PROVIDER_NAME:-}
+      # The issuer exactly as the provider's metadata states it.
       OIDC_ISSUER: ${OIDC_ISSUER:-}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      # Where people open the dashboard, such as https://floway.example.com.
       OIDC_PUBLIC_ORIGIN: ${OIDC_PUBLIC_ORIGIN:-}
-      OIDC_SCOPES: ${OIDC_SCOPES:-}
+      # Name of an existing group, which everyone joins on their first sign-in.
       OIDC_DEFAULT_GROUP: ${OIDC_DEFAULT_GROUP:-}
+      # Optional: the name on the sign-in button (SSO), the requested scopes
+      # (openid profile), and the hours a dashboard session lasts (168).
+      OIDC_PROVIDER_NAME: ${OIDC_PROVIDER_NAME:-}
+      OIDC_SCOPES: ${OIDC_SCOPES:-}
       OIDC_SESSION_TTL_HOURS: ${OIDC_SESSION_TTL_HOURS:-}
       PORT: 8788
       RUNTIME_LOCATION: LOCAL

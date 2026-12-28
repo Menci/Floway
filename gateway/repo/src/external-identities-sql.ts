@@ -3,6 +3,7 @@ import type {
   ExternalIdentity,
   ExternalUserProvision,
   ExternalUserProvisionResult,
+  RemovedExternalUser,
 } from './types.ts';
 import type { SqlDatabase, SqlPreparedStatement } from '@floway-dev/platform';
 
@@ -43,6 +44,17 @@ export class SqlExternalIdentitiesRepo implements ExternalIdentitiesRepo {
       .prepare(`SELECT ${EXTERNAL_IDENTITY_COLUMNS} FROM external_identities ORDER BY user_id`)
       .all<ExternalIdentityRow>();
     return results.map(toExternalIdentity);
+  }
+
+  async listRemovedUsers(): Promise<RemovedExternalUser[]> {
+    const { results } = await this.db
+      .prepare(
+        `SELECT users.id, users.username, provider_username AS providerUsername, users.deleted_at AS deletedAt
+         FROM external_identities JOIN users ON users.id = external_identities.user_id
+         WHERE users.deleted_at IS NOT NULL ORDER BY users.id`,
+      )
+      .all<RemovedExternalUser>();
+    return results;
   }
 
   async find(issuer: string, subject: string): Promise<ExternalIdentity | null> {

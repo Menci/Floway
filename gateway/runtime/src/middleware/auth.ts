@@ -145,8 +145,7 @@ export const controlPlaneAuthMiddleware = async (c: AuthedContext, next: Next) =
     const { repo } = gatewayRuntimeBindingsFromContext(c);
     const session = await repo.sessions.getByIdAndTouch(sessionToken);
     if (!session) return c.json({ error: 'Invalid session' }, 401);
-    const expired = session.expiresAt !== null && Date.parse(session.expiresAt) <= Date.now();
-    const user = expired ? null : await repo.users.getById(session.userId);
+    const user = await repo.users.getById(session.userId);
     if (!user) {
       await repo.sessions.deleteById(sessionToken);
       return c.json({ error: 'Invalid session' }, 401);

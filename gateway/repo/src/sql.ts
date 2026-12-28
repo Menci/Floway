@@ -769,12 +769,12 @@ class SqlSessionsRepo implements SessionsRepo {
   constructor(private db: SqlDatabase) {}
 
   async getByIdAndTouch(id: string): Promise<Session | null> {
+    const now = new Date().toISOString();
     const row = await this.db
-      .prepare(`SELECT ${SESSION_COLUMNS} FROM sessions WHERE id = ?`)
-      .bind(id)
+      .prepare(`SELECT ${SESSION_COLUMNS} FROM sessions WHERE id = ? AND (expires_at IS NULL OR expires_at > ?)`)
+      .bind(id, now)
       .first<SessionRow>();
     if (!row) return null;
-    const now = new Date().toISOString();
     await this.db.prepare('UPDATE sessions SET last_seen_at = ? WHERE id = ?').bind(now, id).run();
     return { id: row.id, userId: row.user_id, createdAt: row.created_at, lastSeenAt: now, expiresAt: row.expires_at };
   }

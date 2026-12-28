@@ -6,7 +6,7 @@ import { SignInFailure, type SignInFailureCode } from './failure.ts';
 import { beginAuthorization, completeAuthorization } from './provider.ts';
 import { storeTransaction, takeTransaction } from './transaction.ts';
 import type { User } from '@floway-dev/gateway-repo';
-import type { AuthedContext, CtxWithJson } from '@floway-dev/gateway-runtime';
+import { backgroundSchedulerFromContext, type AuthedContext, type CtxWithJson } from '@floway-dev/gateway-runtime';
 
 // 401 is absent on purpose: the dashboard treats it as its own session ending.
 const FAILURE_RESPONSES = {
@@ -20,7 +20,7 @@ const FAILURE_RESPONSES = {
 
 // Ending an attempt early or late is ordinary use; the rest needs an operator.
 const reportFailure = (failure: SignInFailure): void => {
-  if (failure.code !== 'cancelled' && failure.code !== 'expired') console.error('[oidc]', failure);
+  if (failure.code !== 'cancelled' && failure.code !== 'expired') console.error('[oidc]', failure.code, failure.message);
 };
 
 const resolveConfig = (): OidcConfig | null => {
@@ -42,7 +42,7 @@ export const startOidcSignIn = async (c: AuthedContext) => {
     const config = resolveConfig();
     if (config === null) return notEnabled(c);
     origin = config.origin;
-    const { url, transaction } = await beginAuthorization(config);
+    const { url, transaction } = await beginAuthorization(config, backgroundSchedulerFromContext(c));
     await storeTransaction(c, config, transaction);
     return c.redirect(url);
   } catch (error) {
@@ -60,7 +60,8 @@ const resolveCallbackUser = async (c: AuthedContext, config: OidcConfig, callbac
   const state = callback.get('state');
   const transaction = state === null ? null : await takeTransaction(c, config, state);
   if (transaction === null) throw new SignInFailure('expired', 'no sign-in attempt matches this callback');
-  return await signInProviderAccount(await completeAuthorization(config, callback, transaction), config.defaultGroup);
+  const account = await completeAuthorization(config, callback, transaction, backgroundSchedulerFromContext(c));
+  return await signInProviderAccount(account, config.defaultGroup);
 };
 
 export const completeOidcSignIn = async (c: CtxWithJson<typeof oidcCompleteBody>) => {

@@ -126,9 +126,16 @@ const setupBoundUser = async () => {
   return { adminSession, repo, headers, directory };
 };
 
-test('an administrator cannot give an externally bound user a password', async () => {
+test('neither an administrator nor the user can give an externally bound account a password', async () => {
   const { adminSession, repo } = await setupBoundUser();
   assertEquals((await adminPatch(adminSession, 3, { password: 'reset-pw' })).status, 400);
+  const own = await requestApp('/api/users/me/password', {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json', 'x-floway-session': (await repo.sessions.create(3)).id },
+    body: JSON.stringify({ currentPassword: 'anything', newPassword: 'new-pw' }),
+  });
+  assertEquals(own.status, 400);
+  assertEquals(await own.json(), { error: 'This account signs in through single sign-on and cannot have a password.' });
   assertEquals((await adminPatch(adminSession, 3, { username: 'robert' })).status, 200);
   expect(await repo.users.getById(3)).toMatchObject({ username: 'robert', passwordHash: null });
 });

@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { SqlRepo } from '../src/sql.ts';
 import type { Repo } from '../src/types.ts';
@@ -15,6 +15,8 @@ const backends: ReadonlyArray<readonly [string, RepoFactory]> = [
   ['sql', makeSqlRepo],
 ];
 
+afterEach(() => { vi.useRealTimers(); });
+
 describe.each(backends)('SessionsRepo (%s)', (_label, makeRepo) => {
 
   test('getByIdAndTouch returns the session and bumps last_seen_at', async () => {
@@ -27,18 +29,19 @@ describe.each(backends)('SessionsRepo (%s)', (_label, makeRepo) => {
     expect(touched!.lastSeenAt > session.lastSeenAt).toBe(true);
   });
 
-  test('a session keeps the end it was opened with, and only ended ones are swept', async () => {
+  test('an ended session is not returned, and only ended ones are swept', async () => {
     const repo = await makeRepo();
-    const endless = await repo.sessions.create(1);
-    const ended = await repo.sessions.create(1, '2026-06-01T00:00:00.000Z');
-    const open = await repo.sessions.create(1, '2026-06-01T00:00:00.001Z');
-    expect((await repo.sessions.getByIdAndTouch(endless.id))!.expiresAt).toBeNull();
-    expect((await repo.sessions.getByIdAndTouch(open.id))!.expiresAt).toBe('2026-06-01T00:00:00.001Z');
-
-    expect(await repo.sessions.deleteExpired('2026-06-01T00:00:00.000Z')).toBe(1);
-    expect(await repo.sessions.getByIdAndTouch(ended.id)).toBeNull();
-    expect(await repo.sessions.getByIdAndTouch(open.id)).not.toBeNull();
-    expect(await repo.sessions.getByIdAndTouch(endless.id)).not.toBeNull();
+    const now = '2026-06-01T00:00:00.000Z';
+    vi.useFakeTimers({ now: new Date(now), toFake: ['Date'] });
+    const [ended, open, endless] = [
+      await repo.sessions.create(1, now),
+      await repo.sessions.create(1, '2026-06-01T00:00:00.001Z'),
+      await repo.sessions.create(1),
+    ];
+    const returned = async () => (await Promise.all([ended, open, endless].map(session => repo.sessions.getByIdAndTouch(session.id)))).map(session => session?.expiresAt);
+    expect(await returned()).toEqual([undefined, '2026-06-01T00:00:00.001Z', null]);
+    expect(await repo.sessions.deleteExpired(now)).toBe(1);
+    expect(await returned()).toEqual([undefined, '2026-06-01T00:00:00.001Z', null]);
   });
 
 });

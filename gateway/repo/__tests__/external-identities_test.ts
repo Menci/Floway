@@ -43,10 +43,12 @@ test.each([
   expect(await snapshot()).toEqual(before);
 });
 
-test('only the binding of a deleted user can be released', async () => {
+test('only the binding of a deleted user is listed as removed and can be released', async () => {
   const { repo, identity } = await setup();
   expect(await repo.externalIdentities.releaseRemoved(identity.userId)).toBe(false);
+  expect(await repo.externalIdentities.listRemovedUsers()).toEqual([]);
   await repo.users.softDelete(identity.userId);
+  expect(await repo.externalIdentities.listRemovedUsers()).toEqual([{ id: identity.userId, username: 'alice', providerUsername: 'alice@example.com', deletedAt: expect.any(String) }]);
   expect(await repo.externalIdentities.releaseRemoved(identity.userId)).toBe(true);
   expect(await repo.externalIdentities.provisionUser({ ...ALICE, defaultKey: OTHER_KEY })).toBe('created');
 });

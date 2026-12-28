@@ -122,6 +122,14 @@ export interface ExternalIdentity {
   createdAt: string;
 }
 
+// A deleted user whose provider account is still bound, and so still refused.
+export interface RemovedExternalUser {
+  id: number;
+  username: string;
+  providerUsername: string;
+  deletedAt: string;
+}
+
 export interface ExternalUserProvision {
   issuer: string;
   subject: string;
@@ -230,6 +238,7 @@ export interface UsersRestoreInput {
 
 export interface ExternalIdentitiesRepo {
   listAll(): Promise<ExternalIdentity[]>;
+  listRemovedUsers(): Promise<RemovedExternalUser[]>;
   find(issuer: string, subject: string): Promise<ExternalIdentity | null>;
   getByUserId(userId: number): Promise<ExternalIdentity | null>;
   updateProviderUsername(issuer: string, subject: string, providerUsername: string): Promise<void>;
@@ -291,6 +300,7 @@ export interface AccessRecordsRepo {
 }
 
 export interface SessionsRepo {
+  // Null for a session that has ended, too; `deleteExpired` removes those.
   getByIdAndTouch(id: string): Promise<Session | null>;
   create(userId: number, expiresAt?: string | null): Promise<Session>;
   deleteExpired(now: string): Promise<number>;

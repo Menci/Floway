@@ -45,8 +45,10 @@ const readUrl = (name: string, value: string): URL => {
   return url;
 };
 
+const enabledSetting = (): string => getEnvOptional('OIDC_ENABLED', '').trim();
+
 const readEnabled = (): boolean => {
-  const value = getEnvOptional('OIDC_ENABLED', '').trim();
+  const value = enabledSetting();
   if (value === 'true') return true;
   if (value === '' || value === 'false') return false;
   throw new Error('OIDC_ENABLED must be true or false');
@@ -94,13 +96,15 @@ export interface SignInOffer {
   readonly startUrl: string;
 }
 
-// What the sign-in page offers; null when OIDC sign-in is off. The start URL is
+// What the sign-in page offers; null unless OIDC sign-in is on. The start URL is
 // absolute because the attempt's cookie belongs to one origin: starting from
 // another name of the same server would strand the callback without it.
 //
-// Broken settings are still offered. Following the offer is what reports them,
-// on the sign-in page and in the log, where a deployment has no startup check.
+// Once it is on, broken settings are still offered. Following the offer is what
+// reports them, on the sign-in page and in the log, where a deployment has no
+// startup check.
 export const readSignInOffer = (): SignInOffer | null => {
+  if (enabledSetting() !== 'true') return null;
   let config: OidcConfig | null;
   try {
     config = readOidcConfig();

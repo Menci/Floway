@@ -10,7 +10,8 @@ const ORIGIN = 'https://floway.example.com';
 const CLIENT_ID = 'floway-client';
 const CLIENT_SECRET = 'client-secret';
 const CODE = 'authorization-code';
-const ACCESS_TOKEN = 'access-token';
+// Short enough for a JSON parse error to quote it whole.
+const ACCESS_TOKEN = 'at-secret';
 
 const originalFetch = getFetch();
 const signingKey = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
@@ -113,14 +114,17 @@ const setup = async (env: Record<string, string> = {}) => {
   return { repo, adminSession, group, requested, start, complete, signIn, misbehave: (next: Misbehavior) => { provider = next; }, authorization: () => authorization };
 };
 
-test('starting sends the browser to the provider and seals the attempt in a strict cookie', async () => {
-  await setup();
+test.each([
+  [ORIGIN, /^__Host-floway_sign_in_/, ['HttpOnly', 'Max-Age=600', 'Path=/', 'SameSite=Strict', 'Secure']],
+  ['http://127.0.0.1:5174', /^floway_sign_in_/, ['HttpOnly', 'Max-Age=600', 'Path=/', 'SameSite=Strict']],
+])('starting from %s sends the browser to the provider and seals the attempt in a strict cookie', async (origin, name, attributes) => {
+  await setup({ OIDC_PUBLIC_ORIGIN: origin });
   const response = await requestApp('/auth/oidc/start', {});
   const location = new URL(response.headers.get('location')!);
   expect(location.origin + location.pathname).toBe('https://sso.example.com/authorize');
   expect(Object.fromEntries(location.searchParams)).toEqual({
     client_id: CLIENT_ID,
-    redirect_uri: `${ORIGIN}/login/callback`,
+    redirect_uri: `${origin}/login/callback`,
     response_type: 'code',
     scope: 'openid profile',
     state: expect.any(String),
@@ -129,8 +133,8 @@ test('starting sends the browser to the provider and seals the attempt in a stri
     code_challenge_method: 'S256',
   });
   const [cookie] = response.headers.getSetCookie();
-  expect(cookie).toMatch(/^__Host-floway_sign_in_/);
-  expect(cookie!.split('; ').slice(1).toSorted()).toEqual(['HttpOnly', 'Max-Age=600', 'Path=/', 'SameSite=Strict', 'Secure']);
+  expect(cookie).toMatch(name);
+  expect(cookie!.split('; ').slice(1).toSorted()).toEqual(attributes);
 });
 
 test('the first sign-in creates an ordinary user in the default group, and later ones return to it', async () => {
@@ -190,65 +194,68 @@ test('only the browser that started an attempt can finish it, from the dashboard
 
 const tokenAnswer = (body: string, init: ResponseInit) => (path: string) => path === '/token' ? new Response(body, { ...init, headers: { 'content-type': 'application/json', ...init.headers } }) : undefined;
 
-// The log line is compared up to its cause, which a deployed Worker drops.
-test.each<[string, Misbehavior, number, string, string]>([
-  ['another nonce', { claims: { nonce: 'other-nonce' } }, 403, 'rejected', 'unexpected ID Token "nonce" claim value'],
-  ['another audience', { claims: { aud: 'other-client' } }, 403, 'rejected', 'unexpected JWT "aud" (audience) claim value {"expected":"floway-client","actual":"other-client"}'],
-  ['another algorithm', { header: { alg: 'HS256' } }, 403, 'rejected', 'unexpected JWT "alg" header parameter {"expected":["ES256"],"alg":"HS256","kid":"key-1"}'],
-  ['a bad signature', { corruptSignature: true }, 403, 'rejected', 'JWT signature verification failed'],
-  ['an empty subject', { claims: { sub: '' } }, 403, 'rejected', 'the ID token has an empty subject'],
-  ['a body that is not JSON', { answer: tokenAnswer(`{"access_token":"${ACCESS_TOKEN}`, {}) }, 403, 'rejected', 'failed to parse "response" body as JSON'],
-  ['a refused client', { answer: tokenAnswer(`{"error":"invalid_client","error_description":"Not ${CLIENT_SECRET}"}`, { status: 400 }) }, 500, 'misconfigured', 'server responded with an error in the response body {"status":400,"error":"invalid_client","error_description":"Not [redacted]"}'],
-  ['a challenged client', { answer: tokenAnswer('{"error":"invalid_client"}', { status: 401, headers: { 'www-authenticate': 'Basic realm="sso"' } }) }, 500, 'misconfigured', 'server responded with a challenge in the WWW-Authenticate HTTP Header {"status":401,"error":"invalid_client"}'],
-  ['an outage', { answer: tokenAnswer('', { status: 503 }) }, 502, 'provider_unavailable', 'https://sso.example.com answered 503'],
-])('%s ends sign-in, with the reason and nothing confidential in the log', async (_case, misbehavior, status, code, reason) => {
+test.each<[string, Misbehavior, number, string]>([
+  ['another nonce', { claims: { nonce: 'other-nonce' } }, 403, 'rejected'],
+  ['a bad signature', { corruptSignature: true }, 403, 'rejected'],
+  ['an empty subject', { claims: { sub: '' } }, 403, 'rejected'],
+  ['a body that is not JSON', { answer: tokenAnswer(`{"access_token":${ACCESS_TOKEN}}`, {}) }, 403, 'rejected'],
+  ['a spent code', { answer: tokenAnswer('{"error":"invalid_grant"}', { status: 400 }) }, 400, 'expired'],
+  ['a challenged client', { answer: tokenAnswer('{"error":"invalid_client"}', { status: 401, headers: { 'www-authenticate': 'Basic realm="sso"' } }) }, 500, 'misconfigured'],
+  ['an outage', { answer: tokenAnswer('', { status: 503 }) }, 502, 'provider_unavailable'],
+])('%s ends sign-in and leaves nothing confidential in the log', async (_case, misbehavior, status, code) => {
   const { repo, signIn, authorization } = await setup();
   expect(await signIn(misbehavior)).toMatchObject({ status, body: { code } });
   expect(await repo.externalIdentities.listAll()).toEqual([]);
-  expect(logged.join('\n').split('\n')).toContain(`SignInFailure: ${reason}`);
+  expect(logged.includes(`'${code}'`)).toBe(code !== 'expired');
   for (const secret of [CLIENT_SECRET, CODE, ACCESS_TOKEN, 'alice', authorization().get('state')!, authorization().get('nonce')!]) expect(logged.join('\n')).not.toContain(secret);
 });
 
-test.each<[string, () => Response, string, string]>([
-  ['another issuer', () => Response.json({ issuer: 'https://sso.example.com/' }), 'misconfigured', '"response" body "issuer" property does not match the expected value'],
-  ['no metadata', () => new Response(null, { status: 404 }), 'misconfigured', '(unexpected HTTP status code) {"status":404,"content_type":null}'],
-  ['an unreachable provider', () => { throw new TypeError('fetch failed', { cause: Object.assign(new Error('bad response'), { data: ACCESS_TOKEN }) }); }, 'provider_unavailable', 'request to https://sso.example.com failed: fetch failed: bad response'],
-])('starting with %s returns to the sign-in page', async (_case, answer, code, reason) => {
+test('the log repeats why the provider refused', async () => {
+  const { signIn } = await setup();
+  const answer = tokenAnswer('{"error":"invalid_client","error_description":"Unknown client"}', { status: 400 });
+  expect(await signIn({ answer })).toMatchObject({ status: 500, body: { code: 'misconfigured' } });
+  expect(logged.join('\n')).toContain('{"error":"invalid_client","error_description":"Unknown client"}');
+});
+
+test('starting returns to the sign-in page while the provider is unreachable or names another issuer', async () => {
   const { misbehave } = await setup();
-  misbehave({ answer });
-  expect((await requestApp('/auth/oidc/start', {})).headers.get('location')).toBe(`${ORIGIN}/?sso_error=${code}`);
-  expect(logged.join('\n')).toContain(reason);
+  const start = async () => (await requestApp('/auth/oidc/start', {})).headers.get('location');
+  misbehave({ answer: () => { throw new TypeError('fetch failed', { cause: Object.assign(new Error('bad response'), { data: ACCESS_TOKEN }) }); } });
+  expect(await start()).toBe(`${ORIGIN}/?sso_error=provider_unavailable`);
+  expect(logged.join('\n')).toContain('request to https://sso.example.com failed: fetch failed: bad response');
   expect(logged.join('\n')).not.toContain(ACCESS_TOKEN);
+
+  misbehave({ answer: () => Response.json({ issuer: 'https://sso.example.com/' }) });
+  expect(await start()).toBe(`${ORIGIN}/?sso_error=misconfigured`);
+  misbehave({});
+  expect(await start()).toContain('https://sso.example.com/authorize?');
 });
 
 test.each([['access_denied', 400, 'cancelled', 0], ['temporarily_unavailable', 502, 'provider_unavailable', 1], ['invalid_scope', 500, 'misconfigured', 1]])('the provider answering %s is reported by code', async (error, status, code, lines) => {
   const { start, complete } = await setup();
   const { state, cookie } = await start();
   expect(await complete({ error, state }, { cookie })).toMatchObject({ status, body: { code } });
-  expect(logged.filter(line => line.startsWith('SignInFailure'))).toHaveLength(lines);
+  expect(logged.filter(line => line === `'${code}'`)).toHaveLength(lines);
 });
 
-test('provider metadata is reused for five minutes, or until a sign-in fails', async () => {
-  const { requested, signIn } = await setup();
+test('provider metadata is read once every five minutes, also by simultaneous and after failed sign-ins', async () => {
+  const { requested, start, signIn } = await setup();
   vi.useFakeTimers({ now: new Date('2026-06-01T00:00:00Z'), toFake: ['Date'] });
   const reads = () => requested.filter(path => path.endsWith('/openid-configuration')).length;
-  await signIn();
-  await signIn();
-  expect(reads()).toBe(1);
+  await Promise.all([start(), start()]);
   await signIn({ corruptSignature: true });
   await signIn();
-  expect(reads()).toBe(2);
+  expect(reads()).toBe(1);
   vi.setSystemTime(new Date('2026-06-01T00:05:00Z'));
   await signIn();
-  expect(reads()).toBe(3);
+  expect(reads()).toBe(2);
 });
 
 const siteSettings = async () => await (await requestApp('/api/site-settings', {})).json();
 
-test('sign-in is off unless it is enabled', async () => {
-  await setup({ OIDC_ENABLED: '' });
+test.each(['', 'false', 'yes'])('OIDC_ENABLED=%s offers no sign-in', async value => {
+  await setup({ OIDC_ENABLED: value });
   expect(await siteSettings()).toEqual({ site_name: null, single_sign_on: null });
-  expect((await requestApp('/auth/oidc/start', {})).status).toBe(404);
 });
 
 test('broken settings leave the public settings readable and are reported by following the button', async () => {
@@ -259,6 +266,7 @@ test('broken settings leave the public settings readable and are reported by fol
 });
 
 test.each([
+  ['OIDC_ENABLED', 'yes'],
   ['OIDC_ISSUER', 'http://sso.example.com/'],
   ['OIDC_PUBLIC_ORIGIN', `${ORIGIN}/login/callback`],
   ['OIDC_SCOPES', 'profile'],

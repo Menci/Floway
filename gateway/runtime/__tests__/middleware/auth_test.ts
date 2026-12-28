@@ -11,7 +11,6 @@ import {
   userFromContext,
   type AuthVars,
 } from '../../src/middleware/auth.ts';
-import { FakeTime } from '../test-time.ts';
 import { initRepo } from '@floway-dev/gateway-repo';
 import { setupAppTest } from '@floway-dev/gateway-runtime/testing';
 import { initRuntimeKind } from '@floway-dev/platform';
@@ -109,27 +108,6 @@ test('session token for a deleted user is invalidated', async () => {
   assertEquals(followUp.status, 401);
   initRepo(repo);
   expect(await repo.sessions.getByIdAndTouch(session.id)).toBeNull();
-});
-
-test('a session past its end is refused and removed', async () => {
-  const { repo } = await setupAppTest();
-  const time = new FakeTime(new Date('2026-06-01T00:00:00.000Z'));
-  try {
-    const session = await repo.sessions.create(1, '2026-06-01T02:00:00.000Z');
-    const app = controlPlaneAuthTestApp();
-    const request = () => app.request('/api/keys', { headers: { 'x-floway-session': session.id } });
-
-    time.tick(2 * 60 * 60 * 1000 - 1);
-    assertEquals((await request()).status, 200);
-
-    time.tick(1);
-    const ended = await request();
-    assertEquals(ended.status, 401);
-    expect(await ended.json()).toEqual({ error: 'Invalid session' });
-    expect(await repo.sessions.getByIdAndTouch(session.id)).toBeNull();
-  } finally {
-    time.restore();
-  }
 });
 
 test('API key whose owner was deleted is rejected as invalid_api_key even when disabled', async () => {

@@ -48,6 +48,7 @@ import type {
   ProxyDialBackoffPolicy,
   ProxyRecord,
   ProxyRepo,
+  RemovedExternalUser,
   Repo,
   ResolvedUpstreamModelMatch,
   OpenAIResponsesItemsRepo,
@@ -295,6 +296,14 @@ class MemoryExternalIdentitiesRepo implements ExternalIdentitiesRepo {
     const identity = this.identities.find(row => row.issuer === issuer && row.subject === subject);
     if (identity) identity.providerUsername = providerUsername;
     return Promise.resolve();
+  }
+
+  async listRemovedUsers(): Promise<RemovedExternalUser[]> {
+    const users = new Map((await this.users.listIncludingDeleted()).map(user => [user.id, user]));
+    return (await this.listAll()).flatMap(({ userId, providerUsername }) => {
+      const user = users.get(userId);
+      return user?.deletedAt ? [{ id: userId, username: user.username, providerUsername, deletedAt: user.deletedAt }] : [];
+    });
   }
 
   async provisionUser(input: ExternalUserProvision): Promise<ExternalUserProvisionResult> {
@@ -585,9 +594,9 @@ class MemorySessionsRepo implements SessionsRepo {
   private sessions: Session[] = [];
 
   getByIdAndTouch(id: string): Promise<Session | null> {
-    const i = this.sessions.findIndex(s => s.id === id);
-    if (i < 0) return Promise.resolve(null);
     const now = new Date().toISOString();
+    const i = this.sessions.findIndex(s => s.id === id && (s.expiresAt === null || s.expiresAt > now));
+    if (i < 0) return Promise.resolve(null);
     this.sessions[i] = { ...this.sessions[i], lastSeenAt: now };
     return Promise.resolve({ ...this.sessions[i] });
   }

@@ -123,7 +123,7 @@ test('keeps an open user editor paired with the group metadata it was opened wit
   expect(screen.getByRole('dialog').textContent).toContain('Research');
 });
 
-test('names the provider account of a single sign-on user and withholds the password reset', async () => {
+test('names and finds the provider account of a single sign-on user, and withholds the password reset', async () => {
   loaderData.directory = { ...directory, users: [user, { ...user, id: 2, username: 'grace', isAdmin: false, externalIdentity: { providerUsername: 'grace@example.com' } }] };
   renderPage();
 
@@ -131,6 +131,10 @@ test('names the provider account of a single sign-on user and withholds the pass
   expect(name.getAttribute('aria-description')).toBe(i18n.t('directory.users.singleSignOn.description', { username: 'grace@example.com' }));
   expect(screen.getByRole('button', { name: 'Reset the password of user frank' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Reset the password of user grace' })).toBeNull();
+
+  fireEvent.change(screen.getByRole('textbox', { name: i18n.t('directory.users.search') }), { target: { value: 'grace@' } });
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'frank' })).toBeNull());
+  expect(screen.getByRole('button', { name: 'grace' })).toBeTruthy();
 });
 
 test('releases the provider account of a deleted user after a confirmation', async () => {

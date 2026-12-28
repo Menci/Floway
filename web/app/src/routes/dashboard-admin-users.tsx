@@ -170,9 +170,10 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
   const groups = directory?.groups ?? null;
   const loaded = users !== null && groups !== null;
   const needle = query.trim().toLowerCase();
-  const visibleUsers = users?.filter(user => user.username.toLowerCase().includes(needle));
-  const visibleRemovedUsers = directory?.removedExternalUsers.filter(user =>
-    user.username.toLowerCase().includes(needle) || user.providerUsername.toLowerCase().includes(needle)) ?? [];
+  const matchesUser = (username: string, providerUsername = '') =>
+    username.toLowerCase().includes(needle) || providerUsername.toLowerCase().includes(needle);
+  const visibleUsers = users?.filter(user => matchesUser(user.username, user.externalIdentity?.providerUsername));
+  const visibleRemovedUsers = directory?.removedExternalUsers.filter(user => matchesUser(user.username, user.providerUsername)) ?? [];
   const visibleGroups = groups?.filter(group => group.name.toLowerCase().includes(needle));
   const activeGroupId = visibleGroups?.find(group => group.id === selectedGroupId)?.id ?? visibleGroups?.[0]?.id;
   useEffect(() => {
