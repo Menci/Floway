@@ -1,8 +1,17 @@
-import { fireEvent, screen } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { useEffect, type ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { RequestDetailPanel } from '../../../src/components/requests/detail';
+import {
+  createInlineRecordDetail,
+  type LoadedRecordDetail,
+} from '../../../src/components/requests/record-detail-client';
+import {
+  createCachedRecordEntry,
+  renderViewFromEntry,
+  type RenderedViewResult,
+} from '../../../src/components/requests/record-detail-engine';
 import { i18n } from '../../../src/i18n';
 import type { DumpRecord } from '@floway-dev/gateway-contracts';
 import { renderInApp } from '@floway-dev/web-winui/testing';
@@ -10,11 +19,11 @@ import { renderInApp } from '@floway-dev/web-winui/testing';
 const bodyEditorMounts = vi.fn();
 
 vi.mock('@floway-dev/web-ui/body-editor', () => ({
-  default: function MockBodyEditor({ text, toolbarStart }: { text: string; toolbarStart?: ReactNode }) {
+  default: function MockBodyEditor({ loading, text, toolbarStart }: { loading?: boolean; text: string; toolbarStart?: ReactNode }) {
     useEffect(() => {
       bodyEditorMounts();
     }, []);
-    return <>{toolbarStart}<pre data-testid="body-content">{text}</pre></>;
+    return <>{toolbarStart}<pre data-loading={loading ? 'true' : 'false'} data-testid="body-content">{text}</pre></>;
   },
 }));
 
@@ -27,7 +36,8 @@ const record: DumpRecord = {
 
 describe('request detail navigation', () => {
   it('opens each body directly and preserves malformed raw response text', async () => {
-    renderInApp(<RequestDetailPanel record={record} recordId="detail" error={null} collected={{ result: { content: 'parsed response' }, truncated: true, error: null }} upstreamCollected={null} retainLastRecord={false} />);
+    const detail = createInlineRecordDetail(record, { result: { content: 'parsed response' }, truncated: true, error: null }, null);
+    renderInApp(<RequestDetailPanel detail={detail} recordId="detail" retainLastRecord={false} />);
     expect((await screen.findByTestId('body-content')).textContent).toContain('parsed response');
     expect(screen.queryByText('large request')).toBeNull();
     fireEvent.click(screen.getByRole('combobox', { name: 'Request details' }));
@@ -59,7 +69,7 @@ it('switches upstream attempts without showing the last attempt’s payload', as
       ],
     },
   };
-  renderInApp(<RequestDetailPanel record={multiple} recordId="detail" error={null} collected={null} upstreamCollected={null} retainLastRecord={false} />);
+  renderInApp(<RequestDetailPanel detail={createInlineRecordDetail(multiple, null, null)} recordId="detail" retainLastRecord={false} />);
   fireEvent.click(screen.getByRole('combobox', { name: 'Request details' }));
   fireEvent.click(screen.getByRole('option', { name: 'Upstream request' }));
   expect((await screen.findByTestId('body-content')).textContent).toContain('second attempt');
@@ -77,7 +87,7 @@ describe('request details dialog metadata and localized errors', () => {
         upstream: { id: 'up-chatgpt-1', name: 'ChatGPT Prod', kind: 'chatgpt', hue: 120 },
       },
     };
-    renderInApp(<RequestDetailPanel record={withUpstream} recordId="detail" error={null} collected={null} upstreamCollected={null} retainLastRecord={false} />);
+    renderInApp(<RequestDetailPanel detail={createInlineRecordDetail(withUpstream, null, null)} recordId="detail" retainLastRecord={false} />);
 
     fireEvent.click(screen.getByRole('button', { name: i18n.t('requests.metadata') }));
     expect(screen.getByText(i18n.t('requests.upstreamKind'))).toBeTruthy();
@@ -96,7 +106,7 @@ describe('request details dialog metadata and localized errors', () => {
         error: { kind: 'upstream' },
       },
     };
-    renderInApp(<RequestDetailPanel record={errored} recordId="detail" error={null} collected={null} upstreamCollected={null} retainLastRecord={false} />);
+    renderInApp(<RequestDetailPanel detail={createInlineRecordDetail(errored, null, null)} recordId="detail" retainLastRecord={false} />);
 
     fireEvent.click(screen.getByRole('button', { name: i18n.t('requests.diagnostics', { count: '1' }) }));
     expect(screen.queryByText(i18n.t('requests.upstreamKind'))).toBeNull();
@@ -116,11 +126,8 @@ describe('request details dialog metadata and localized errors', () => {
 
     const view = renderInApp(
       <RequestDetailPanel
-        record={record}
+        detail={createInlineRecordDetail(record, { result: { content: 'first response' }, truncated: false, error: null }, null)}
         recordId="detail"
-        error={null}
-        collected={{ result: { content: 'first response' }, truncated: false, error: null }}
-        upstreamCollected={null}
         retainLastRecord={false}
       />,
     );
@@ -133,17 +140,62 @@ describe('request details dialog metadata and localized errors', () => {
 
     view.rerender(
       <RequestDetailPanel
-        record={secondRecord}
+        detail={createInlineRecordDetail(secondRecord, null, null)}
         recordId="detail-2"
-        error={null}
-        collected={null}
-        upstreamCollected={null}
         retainLastRecord={false}
       />,
     );
 
     expect((await screen.findByTestId('body-content')).textContent).toContain('second response');
     expect(screen.getByRole('combobox', { name: 'Request details' }).textContent).toContain('Client response');
+    expect(bodyEditorMounts).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps BodyEditor mounted while async worker views format and caches repeat tab visits', async () => {
+    bodyEditorMounts.mockClear();
+    const entry = createCachedRecordEntry(record, { result: { content: 'initial response' }, truncated: false, error: null }, null);
+    const initialView = renderViewFromEntry(entry, 'response', 0, 'collected');
+
+    let resolveRequestView!: (result: RenderedViewResult) => void;
+    const renderView = vi.fn(() => new Promise<RenderedViewResult>(resolve => {
+      resolveRequestView = resolve;
+    }));
+    const asyncDetail: LoadedRecordDetail = {
+      summary: entry.summary,
+      initialView,
+      recordError: null,
+      client: {
+        renderView,
+        renderEvents: vi.fn(),
+        exportRecord: vi.fn(),
+      },
+    };
+
+    renderInApp(<RequestDetailPanel detail={asyncDetail} recordId="detail" retainLastRecord={false} />);
+    expect((await screen.findByTestId('body-content')).textContent).toContain('initial response');
+    expect(bodyEditorMounts).toHaveBeenCalledTimes(1);
+    expect(renderView).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('combobox', { name: 'Request details' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Client request' }));
+    await waitFor(() => expect(renderView).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId('body-content').getAttribute('data-loading')).toBe('true');
+    expect(bodyEditorMounts).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveRequestView(renderViewFromEntry(entry, 'request', 0, 'collected'));
+    });
+    await waitFor(() => expect(screen.getByTestId('body-content').textContent).toContain('large request'));
+    expect(screen.getByTestId('body-content').getAttribute('data-loading')).toBe('false');
+
+    // Switching away and back hits the per-record cache without invoking the worker again.
+    fireEvent.click(screen.getByRole('combobox', { name: 'Request details' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Client response' }));
+    expect(screen.getByTestId('body-content').textContent).toContain('initial response');
+    fireEvent.click(screen.getByRole('combobox', { name: 'Request details' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Client request' }));
+    expect(screen.getByTestId('body-content').textContent).toContain('large request');
+    expect(renderView).toHaveBeenCalledTimes(1);
     expect(bodyEditorMounts).toHaveBeenCalledTimes(1);
   });
 });

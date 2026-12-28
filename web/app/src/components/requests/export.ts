@@ -27,8 +27,13 @@ const redactRecord = (record: DumpRecord): DumpRecord => {
 
 const serializeRecord = (record: DumpRecord): string => JSON.stringify({ format: 'floway-request-dump', version: 1, record: redactRecord(record) }, null, 2);
 
+export const exportRecordFilename = (recordId: string): string => `floway-requests-${recordId}.json`;
+
+export const serializeExportedRecordsJson = (records: DumpRecord[]): string =>
+  JSON.stringify({ format: 'floway-request-dump', version: 1, records: records.map(redactRecord) }, null, 2);
+
 export const exportRecords = (records: DumpRecord[], separate: boolean): Blob => {
-  if (!separate) return new Blob([JSON.stringify({ format: 'floway-request-dump', version: 1, records: records.map(redactRecord) }, null, 2)], { type: 'application/json' });
+  if (!separate) return new Blob([serializeExportedRecordsJson(records)], { type: 'application/json' });
   // POSIX ustar keeps each UTF-8 JSON record independently readable without a runtime dependency.
   // https://pubs.opengroup.org/onlinepubs/9699919799/utilities/pax.html#tag_20_92_13_06
   const encoder = new TextEncoder();
@@ -56,11 +61,18 @@ export const exportRecords = (records: DumpRecord[], separate: boolean): Blob =>
   return new Blob(chunks, { type: 'application/x-tar' });
 };
 
-export const downloadRecords = (records: DumpRecord[], separate = false): void => {
-  const url = URL.createObjectURL(exportRecords(records, separate));
+export const triggerBlobDownload = (blob: Blob, filename: string): void => {
+  const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.download = `floway-requests-${records.length === 1 ? records[0]!.meta.id : new Date().toISOString().slice(0, 10)}.${separate ? 'tar' : 'json'}`;
+  anchor.download = filename;
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+
+export const downloadRecords = (records: DumpRecord[], separate = false): void => {
+  triggerBlobDownload(
+    exportRecords(records, separate),
+    `floway-requests-${records.length === 1 ? records[0]!.meta.id : new Date().toISOString().slice(0, 10)}.${separate ? 'tar' : 'json'}`,
+  );
 };

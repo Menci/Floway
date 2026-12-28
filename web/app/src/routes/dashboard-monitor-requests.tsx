@@ -2,37 +2,27 @@ import { DismissRegular } from '@fluentui/react-icons';
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useSearchParams, type ShouldRevalidateFunctionArgs } from 'react-router';
 
-import { abortOptions, api, callApi } from '../api/client';
+import { api, callApi } from '../api/client';
 import type { ApiKey } from '../api/types';
 import { RequestDetailPanel } from '../components/requests/detail';
 import { refreshRequestKeys } from '../components/requests/key-refresh';
 import { RequestListPanel } from '../components/requests/list';
-import { collectKindFromTargetApi, collectStream, detectCollectKind, type CollectedStream } from '../components/requests/stream-render';
+import {
+  EMPTY_RECORD_DETAIL,
+  loadRecordDetailOffThread,
+  type LoadedRecordDetail,
+} from '../components/requests/record-detail-client';
 import { useDumpSubscription } from '../components/requests/use-dump-subscription';
 import { useTranslation } from '../i18n/translation';
 import type { Route } from './+types/dashboard-monitor-requests';
 import { dashboardWorkspaceHandle } from './dashboard-route-handle';
 import { requireDashboardSession } from './guards';
-import { sortApiKeysByName, type DumpMetadata, type DumpRecord } from '@floway-dev/gateway-contracts';
+import { sortApiKeysByName, type DumpMetadata } from '@floway-dev/gateway-contracts';
 import { useEntryRewrite, useMediaQuery } from '@floway-dev/web-lib';
 import { PageHeader, EmptyState, EmptyStateLine, PANE_GAP_CLASS, OpenLinkLabel, OutcomeMessageBar, Panel, RouteLink, usePollWhileVisible, useRefresh } from '@floway-dev/web-ui';
 import { Button, DrawerBody, DrawerHeader, DrawerHeaderTitle, OverlayDrawer } from '@floway-dev/web-winui';
 
 export const handle = dashboardWorkspaceHandle;
-
-interface LoadedRecordDetail {
-  collected: CollectedStream | null;
-  upstreamCollected: CollectedStream | null;
-  record: DumpRecord | null;
-  recordError: string | null;
-}
-
-const EMPTY_RECORD_DETAIL: LoadedRecordDetail = {
-  collected: null,
-  upstreamCollected: null,
-  record: null,
-  recordError: null,
-};
 
 interface DetailState extends LoadedRecordDetail {
   recordId: string | null;
@@ -51,33 +41,11 @@ interface LoaderData extends LoadedRecordDetail {
   selectedKeyId: string | null;
 }
 
-const loadRecordDetail = async (
+const loadRecordDetail = (
   keyId: string,
   recordId: string,
   signal?: AbortSignal,
-): Promise<LoadedRecordDetail> => {
-  const recordResult = await callApi(() => api.api.dump.keys[':keyId'].records[':recordId'].$get(
-    { param: { keyId, recordId } },
-    abortOptions(signal),
-  ));
-  if (signal?.aborted) return EMPTY_RECORD_DETAIL;
-  const record = recordResult.data ?? null;
-  const collectKind = record ? detectCollectKind(record.meta.path) : null;
-  const streamEvents = record?.response.body.type === 'stream' ? record.response.body.events : [];
-  const collected = collectKind && streamEvents.length ? await collectStream(collectKind, streamEvents) : null;
-  // The pre-translation upstream view: dispatched by `meta.targetApi` (the
-  // target protocol) rather than `meta.path` (the source protocol). Only
-  // translated turns carry an upstream body.
-  const upstreamCollectKind = record?.meta.targetApi ? collectKindFromTargetApi(record.meta.targetApi) : null;
-  const upstreamStreamEvents = record?.response.upstream?.body.type === 'stream' ? record.response.upstream.body.events : [];
-  const upstreamCollected = upstreamCollectKind && upstreamStreamEvents.length ? await collectStream(upstreamCollectKind, upstreamStreamEvents) : null;
-  return {
-    collected,
-    upstreamCollected,
-    record,
-    recordError: recordResult.error?.message ?? null,
-  };
-};
+): Promise<LoadedRecordDetail> => loadRecordDetailOffThread(keyId, recordId, signal);
 
 // Selecting or closing a record changes only `?record=...`; skip re-running
 // `clientLoader` so row clicks do not refetch `/api/keys` and the records page.
@@ -152,12 +120,12 @@ export default function DashboardMonitorRequests({ loaderData }: Route.Component
   const q = searchParams.get('q') ?? '';
   const failures = searchParams.get('failures') === 'true';
 
-  const hasLoaderDetail = loaderData.record !== null || loaderData.recordError !== null;
+  const hasLoaderDetail = loaderData.summary !== null || loaderData.recordError !== null;
   if (selectedRecordId === null && (detailState !== null || hasLoaderDetail) && (detailState?.source !== loaderData || detailState.recordId !== null)) {
     setDetailState({ ...EMPTY_RECORD_DETAIL, recordId: null, source: loaderData });
   }
 
-  const loaderRecordId = loaderData.loadedRecordId ?? loaderData.record?.meta.id ?? null;
+  const loaderRecordId = loaderData.loadedRecordId ?? loaderData.summary?.meta.id ?? null;
   const matchingDetailState = detailState?.source === loaderData ? detailState : null;
   const hasLoadedSelectedRecord =
     selectedRecordId === null
@@ -293,14 +261,14 @@ export default function DashboardMonitorRequests({ loaderData }: Route.Component
           </DrawerHeader>
           <DrawerBody className="!p-0 min-h-0">
             <div className="h-full min-h-0" inert={selectedRecordId === null}>
-              <RequestDetailPanel collected={activeDetail.collected} upstreamCollected={activeDetail.upstreamCollected} error={activeDetail.recordError} record={activeDetail.record} recordId={selectedRecordId} retainLastRecord />
+              <RequestDetailPanel detail={activeDetail} recordId={selectedRecordId} retainLastRecord />
             </div>
           </DrawerBody>
         </OverlayDrawer>
       </> : (
         <div className={`flex-1 min-h-0 min-w-0 grid grid-cols-[minmax(0,1fr)_420px] ${PANE_GAP_CLASS}`}>
           <Panel className="!block overflow-hidden min-w-0 h-full" padding="flush">
-            <RequestDetailPanel collected={activeDetail.collected} upstreamCollected={activeDetail.upstreamCollected} error={activeDetail.recordError} record={activeDetail.record} recordId={selectedRecordId} retainLastRecord={false} />
+            <RequestDetailPanel detail={activeDetail} recordId={selectedRecordId} retainLastRecord={false} />
           </Panel>
           <Panel className="!block overflow-hidden min-w-0 h-full" padding="flush">
             <RequestListPanel
