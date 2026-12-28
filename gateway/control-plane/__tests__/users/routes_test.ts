@@ -156,6 +156,30 @@ test('the provider username reaches the administrator directory and not the perm
   expect(await (await requestApp('/api/permissions', { headers })).text()).not.toContain('bob@example.com');
 });
 
+test('the directory lists deleted single sign-on users until an administrator lets them back in', async () => {
+  const { adminSession, repo } = await setupAppTest();
+  await repo.users.restore({
+    mode: 'merge',
+    users: [{ id: 3, username: 'bob', passwordHash: null, isAdmin: false, createdAt: '2026-01-01T00:00:00.000Z', deletedAt: null }],
+    externalIdentities: [{ issuer: 'https://sso.example.com/', subject: 'bob-subject', userId: 3, providerUsername: 'bob@example.com', createdAt: '2026-01-01T00:00:00.000Z' }],
+  });
+  const headers = { 'x-floway-session': adminSession };
+  const removed = async () => (await (await requestApp('/api/user-directory', { headers })).json() as { removedExternalUsers: unknown }).removedExternalUsers;
+  const release = (session: string) => requestApp('/api/users/3/external-identity', { method: 'DELETE', headers: { 'x-floway-session': session } });
+
+  expect(await removed()).toEqual([]);
+  assertEquals((await release(adminSession)).status, 404);
+  expect(await repo.externalIdentities.getByUserId(3)).not.toBeNull();
+
+  assertEquals((await requestApp('/api/users/3', { method: 'DELETE', headers })).status, 200);
+  expect(await removed()).toEqual([{ id: 3, username: 'bob', providerUsername: 'bob@example.com', deletedAt: expect.any(String) }]);
+
+  assertEquals((await release((await repo.sessions.create(2)).id)).status, 403);
+  assertEquals((await release(adminSession)).status, 200);
+  expect(await removed()).toEqual([]);
+  expect(await repo.externalIdentities.getByUserId(3)).toBeNull();
+});
+
 const patchPreferences = (sessionId: string, body: unknown) => requestApp('/api/users/me/preferences', {
   method: 'PATCH',
   headers: { 'content-type': 'application/json', 'x-floway-session': sessionId },

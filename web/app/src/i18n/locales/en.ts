@@ -1515,6 +1515,10 @@ const en = {
             pending: 'Deleting user {{username}}',
             success: 'Deleted user {{username}}',
           },
+          release: {
+            pending: 'Letting {{username}} sign in again',
+            success: '{{username}} can sign in again',
+          },
         },
         table: {
           label: 'Floway users',
@@ -1528,6 +1532,16 @@ const en = {
         singleSignOn: {
           label: 'SSO',
           description: 'Signs in through single sign-on as {{username}}',
+        },
+        removed: {
+          title: 'Deleted single sign-on users',
+          description: 'The identity provider may still admit these people, but Floway turns them away.',
+          providerUsername: 'Provider username',
+          deleted: 'Deleted',
+          release: 'Allow sign-in',
+          releaseNamed: 'Allow {{name}} to sign in again',
+          releaseTitle: 'Allow sign-in again',
+          message: 'Allow {{username}} to sign in again? Their next single sign-on creates a new user in the default group. The deleted user’s API keys and usage are not carried over.',
         },
         dialog: {
           createTitle: 'New user',
@@ -1554,7 +1568,7 @@ const en = {
         delete: {
           title: 'Delete user',
           message: 'Delete {{username}}? Their sessions will be revoked and their API keys will stop working.',
-          singleSignOnMessage: 'Delete {{username}}? Their sessions will be revoked, their API keys will stop working, and they will no longer be able to sign in through single sign-on.',
+          singleSignOnMessage: 'Delete {{username}}? Their sessions will be revoked, their API keys will stop working, and they will no longer be able to sign in through single sign-on unless you allow it again.',
         },
         createdWithoutAccess: 'No group is selected: this user will not be able to use any upstream until they join a group or are granted access in Permissions.',
       },

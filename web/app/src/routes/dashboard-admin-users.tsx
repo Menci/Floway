@@ -11,13 +11,14 @@ import { GroupsMasterDetail } from '../components/groups/master-detail';
 import { UserDialog } from '../components/users/dialog';
 import { indexUserDirectory, type DirectoryGroupOption } from '../components/users/directory';
 import { PasswordDialog } from '../components/users/password-dialog';
+import { RemovedUsersTable, type RemovedExternalUser } from '../components/users/removed-table';
 import { UsersTable } from '../components/users/table';
 import { useTranslation } from '../i18n/translation';
 import { useAuthStore } from '../stores/auth-store';
 import type { Route } from './+types/dashboard-admin-users';
 import { useDashboardOutletContext } from './dashboard-context';
 import { requireDashboardAdmin } from './guards';
-import { ConfirmDialog, PageHeader, EmptyStateLine, Input, OutcomeMessageBar, useOutcomeToasts, Panel, ResourceListActions, ResourceListPanel, useDialogInvocation, useRefresh } from '@floway-dev/web-ui';
+import { ConfirmDialog, PageHeader, EmptyStateLine, Input, OutcomeMessageBar, useOutcomeToasts, Panel, ResourceListActions, ResourceListPanel, SectionHeader, useDialogInvocation, useRefresh } from '@floway-dev/web-ui';
 import { Button, Tab, TabList, Text } from '@floway-dev/web-winui';
 
 // `null` is a failed fetch, not an empty deployment: a gateway always has a user.
@@ -77,6 +78,7 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
   const editorDialog = useDialogInvocation<({ kind: 'create' } | { kind: 'edit'; user: ControlPlaneUser; groupIds: readonly number[] }) & { groups: readonly DirectoryGroupOption[] }>();
   const passwordDialog = useDialogInvocation<ControlPlaneUser>();
   const deleteDialog = useDialogInvocation<ControlPlaneUser>();
+  const releaseDialog = useDialogInvocation<RemovedExternalUser>();
   const groupDialog = useDialogInvocation<{ group?: ControlPlaneGroup }>();
   const deleteGroupDialog = useDialogInvocation<ControlPlaneGroup>();
 
@@ -87,6 +89,8 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
   };
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [releasing, setReleasing] = useState(false);
+  const [releaseError, setReleaseError] = useState<string | null>(null);
   const [deletingGroup, setDeletingGroup] = useState(false);
   const [deleteGroupError, setDeleteGroupError] = useState<string | null>(null);
 
@@ -97,7 +101,7 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
     setPageError(next.error);
   }, [data]);
   const { refresh, refreshing } = useRefresh(reload);
-  const busy = refreshing || deleting || deletingGroup || changingMember;
+  const busy = refreshing || deleting || releasing || deletingGroup || changingMember;
 
   const afterSaved = async (savedId?: number) => {
     await refresh();
@@ -127,6 +131,23 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
     await refresh();
   };
 
+  const releaseUser = async (target: RemovedExternalUser) => {
+    setReleasing(true);
+    setReleaseError(null);
+    const handle = toasts.start(t('directory.users.toast.release.pending', { username: target.username }));
+    const result = await callApi(() =>
+      api.api.users[':id']['external-identity'].$delete({ param: { id: String(target.id) } }));
+    setReleasing(false);
+    if (result.error) {
+      handle.settle();
+      setReleaseError(result.error.message);
+      return;
+    }
+    releaseDialog.close();
+    handle.succeed(t('directory.users.toast.release.success', { username: target.username }));
+    await refresh();
+  };
+
   const deleteGroup = async (target: ControlPlaneGroup) => {
     setDeletingGroup(true);
     setDeleteGroupError(null);
@@ -150,6 +171,8 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
   const loaded = users !== null && groups !== null;
   const needle = query.trim().toLowerCase();
   const visibleUsers = users?.filter(user => user.username.toLowerCase().includes(needle));
+  const visibleRemovedUsers = directory?.removedExternalUsers.filter(user =>
+    user.username.toLowerCase().includes(needle) || user.providerUsername.toLowerCase().includes(needle)) ?? [];
   const visibleGroups = groups?.filter(group => group.name.toLowerCase().includes(needle));
   const activeGroupId = visibleGroups?.find(group => group.id === selectedGroupId)?.id ?? visibleGroups?.[0]?.id;
   useEffect(() => {
@@ -185,7 +208,7 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
     <section aria-busy={busy} className="dashboard-page">
       <PageHeader
         actions={<ResourceListActions
-          disabled={deleting || deletingGroup || changingMember}
+          disabled={deleting || releasing || deletingGroup || changingMember}
           onRefresh={() => void refresh()}
           refreshLabel={t('directory.users.actions.refresh')}
           refreshing={refreshing}
@@ -238,6 +261,15 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
           onEdit={group => groupDialog.open({ group })}
         />}
 
+        {tab === 'users' && visibleRemovedUsers.length > 0 && <>
+          <SectionHeader description={t('directory.users.removed.description')} level={4} title={t('directory.users.removed.title')} />
+          <ResourceListPanel><RemovedUsersTable
+            disabled={busy}
+            onRelease={target => { setReleaseError(null); releaseDialog.open(target); }}
+            users={visibleRemovedUsers}
+          /></ResourceListPanel>
+        </>}
+
         {editorDialog.invocation?.value.kind === 'create' && <UserDialog
           open={editorDialog.isOpen}
           actorId={actor.id}
@@ -286,6 +318,19 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
           onDismissError={() => setDeleteError(null)}
           onOpenChange={open => { if (!open) deleteDialog.close(); }}
           title={t('directory.users.delete.title')}
+        />}
+        {releaseDialog.invocation && <ConfirmDialog
+          actionIntent="primary"
+          actionLabel={t('directory.users.removed.release')}
+          busy={releasing}
+          error={releaseError}
+          key={releaseDialog.invocation.key}
+          message={t('directory.users.removed.message', { username: releaseDialog.invocation.value.username })}
+          onConfirm={() => void releaseUser(releaseDialog.invocation!.value)}
+          onDismissError={() => setReleaseError(null)}
+          onOpenChange={open => { if (!open) releaseDialog.close(); }}
+          open={releaseDialog.isOpen}
+          title={t('directory.users.removed.releaseTitle')}
         />}
         {deleteGroupDialog.invocation && <ConfirmDialog
           actionLabel={t('directory.groups.actions.delete')}

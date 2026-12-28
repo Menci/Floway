@@ -20,7 +20,9 @@ const printed = await vi.hoisted(async () => {
 type Fetcher = ReturnType<typeof getFetch>;
 const originalFetch = getFetch();
 
-const ISSUER = 'https://sso.example.com/application/o/floway/';
+// Its own for every test, since the gateway remembers what a provider published.
+let ISSUER: string;
+let providers = 0;
 const ORIGIN = 'https://floway.example.com';
 const CLIENT_ID = 'floway-client';
 const CLIENT_SECRET = 'client-secret-value';
@@ -164,7 +166,7 @@ const setup = async (env: Record<string, string> = {}) => {
       OIDC_CLIENT_ID: CLIENT_ID,
       OIDC_CLIENT_SECRET: CLIENT_SECRET,
       OIDC_REDIRECT_URI: `${ORIGIN}/login/callback`,
-      OIDC_DEFAULT_GROUP_ID: String(group.id),
+      OIDC_DEFAULT_GROUP: 'members',
       ...overrides,
     };
     initEnv(name => values[name]);
@@ -185,7 +187,11 @@ const setup = async (env: Record<string, string> = {}) => {
 
 const failure = async (response: Response) => ({ status: response.status, code: (await response.json() as { code?: string }).code });
 
-beforeEach(() => { printed.length = 0; });
+beforeEach(() => {
+  printed.length = 0;
+  providers += 1;
+  ISSUER = `https://sso.example.com/application/o/floway-${providers}/`;
+});
 
 afterEach(() => {
   vi.useRealTimers();
@@ -300,11 +306,11 @@ describe('completing', () => {
     const { repo, configure, signIn, signedInUser } = await setup();
     const alice = await signedInUser();
     const before = (await repo.users.listIncludingDeleted()).length;
-    configure({ OIDC_DEFAULT_GROUP_ID: '999' });
+    configure({ OIDC_DEFAULT_GROUP: 'Nobody' });
     expect(await failure(await signIn({ sub: 'newcomer', preferred_username: 'newcomer' }))).toEqual({ status: 500, code: 'misconfigured' });
     expect(await repo.users.listIncludingDeleted()).toHaveLength(before);
     expect((await signedInUser()).id).toBe(alice.id);
-    expect(printed.join('\n')).toContain('OIDC_DEFAULT_GROUP_ID');
+    expect(printed.join('\n')).toContain('OIDC_DEFAULT_GROUP names "Nobody"');
   });
 
   test('a deleted user stays out and is not created again', async () => {
@@ -317,6 +323,44 @@ describe('completing', () => {
     expect(await failure(await signIn())).toEqual({ status: 403, code: 'account_removed' });
     expect(await repo.users.listIncludingDeleted()).toHaveLength(before);
     expect(await repo.apiKeys.findByRawKey(key!.key)).toBeNull();
+  });
+
+  test('a deleted user who is let back in becomes a new user', async () => {
+    const { repo, adminSession, group, signIn, signedInUser } = await setup();
+    const alice = await signedInUser();
+    const [key] = await repo.apiKeys.listByUserId(alice.id);
+    const headers = { 'x-floway-session': adminSession };
+    const release = () => requestApp(`/api/users/${alice.id}/external-identity`, { method: 'DELETE', headers });
+    expect((await release()).status).toBe(404);
+
+    await requestApp(`/api/users/${alice.id}`, { method: 'DELETE', headers });
+    expect((await signIn()).status).toBe(403);
+    expect((await release()).status).toBe(200);
+    expect((await release()).status).toBe(404);
+
+    const again = await signedInUser();
+    expect(again).toMatchObject({ username: 'alice' });
+    expect(again.id).not.toBe(alice.id);
+    expect(await repo.groups.listIdsByUserId(again.id)).toEqual([group.id]);
+    expect(await repo.apiKeys.findByRawKey(key!.key)).toBeNull();
+  });
+
+  test.each([
+    ['the seven-day default', '', 168],
+    ['the configured lifetime', '2', 2],
+  ])('the session ends after %s, whatever the setting becomes', async (_case, configured, hours) => {
+    const { repo, configure, signIn } = await setup({ OIDC_SESSION_TTL_HOURS: configured });
+    vi.useFakeTimers({ now: new Date('2026-06-01T00:00:00Z'), toFake: ['Date'] });
+    const { token } = await (await signIn()).json() as { token: string };
+    const end = Date.parse('2026-06-01T00:00:00Z') + hours * 60 * 60 * 1000;
+    expect((await repo.sessions.getByIdAndTouch(token))!.expiresAt).toBe(new Date(end).toISOString());
+
+    configure({ OIDC_ENABLED: 'false', OIDC_SESSION_TTL_HOURS: 'a week' });
+    const me = async () => (await requestApp('/auth/me', { headers: { 'x-floway-session': token } })).status;
+    vi.setSystemTime(end - 1);
+    expect(await me()).toBe(200);
+    vi.setSystemTime(end);
+    expect(await me()).toBe(401);
   });
 });
 
@@ -452,12 +496,43 @@ describe('provider answers', () => {
     for (const secret of [...provider.secrets, token]) expect(printed.join('\n')).not.toContain(secret);
   });
 
-  test('a replaced signing key is picked up', async () => {
+  test('what it published is reused for five minutes', async () => {
     const { provider, signedInUser } = await setup();
+    vi.useFakeTimers({ now: new Date('2026-06-01T00:00:00Z'), toFake: ['Date'] });
+    const requested = async () => {
+      provider.paths.length = 0;
+      await signedInUser();
+      return provider.paths.map(path => path.split('/').findLast(part => part !== ''));
+    };
+    expect(await requested()).toEqual(['openid-configuration', 'token', 'jwks']);
+    expect(await requested()).toEqual(['token']);
+    vi.setSystemTime(new Date('2026-06-01T00:05:00Z'));
+    expect(await requested()).toEqual(['openid-configuration', 'token', 'jwks']);
+  });
+
+  test('a replaced signing key is picked up, at the latest by the second attempt', async () => {
+    const { provider, signIn, signedInUser } = await setup();
+    vi.useFakeTimers({ now: new Date('2026-06-01T00:00:00Z'), toFake: ['Date'] });
     const before = await signedInUser();
-    provider.signingKey = signingKeys[1]!;
-    provider.publishedKeys = [signingKeys[1]!];
+    const replaceKey = (key: SigningKey) => {
+      provider.signingKey = key;
+      provider.publishedKeys = [key];
+    };
+    replaceKey(signingKeys[1]!);
+    expect(await failure(await signIn())).toEqual({ status: 403, code: 'rejected' });
     expect((await signedInUser()).id).toBe(before.id);
+
+    replaceKey(signingKeys[0]!);
+    vi.setSystemTime(new Date('2026-06-01T00:01:00Z'));
+    expect((await signedInUser()).id).toBe(before.id);
+  });
+
+  test('a failed read of its metadata is not remembered', async () => {
+    const { provider, signIn } = await setup();
+    provider.intercept = () => new Response('down', { status: 503 });
+    expect((await requestApp('/auth/oidc/start', {})).headers.get('location')).toBe(`${ORIGIN}/?sso_error=provider_unavailable`);
+    provider.intercept = () => undefined;
+    expect((await signIn()).status).toBe(200);
   });
 
   test.each([
@@ -495,14 +570,15 @@ describe('configuration', () => {
   });
 
   test.each([
-    [{ OIDC_ISSUER: '', OIDC_DEFAULT_GROUP_ID: ' ' }, 'OIDC_ISSUER, OIDC_DEFAULT_GROUP_ID'],
+    [{ OIDC_ISSUER: '', OIDC_DEFAULT_GROUP: ' ' }, 'OIDC_ISSUER, OIDC_DEFAULT_GROUP'],
     [{ OIDC_ENABLED: 'yes' }, 'OIDC_ENABLED'],
     [{ OIDC_ISSUER: 'http://sso.example.com/' }, 'OIDC_ISSUER'],
     [{ OIDC_REDIRECT_URI: 'http://floway.example.com/login/callback' }, 'OIDC_REDIRECT_URI'],
     [{ OIDC_REDIRECT_URI: `${ORIGIN}/auth/oidc/callback` }, '/login/callback'],
     [{ OIDC_REDIRECT_URI: `${ORIGIN}/login/callback?next=1` }, 'OIDC_REDIRECT_URI'],
     [{ OIDC_SCOPES: 'profile email' }, 'OIDC_SCOPES'],
-    [{ OIDC_DEFAULT_GROUP_ID: 'members' }, 'OIDC_DEFAULT_GROUP_ID'],
+    [{ OIDC_SESSION_TTL_HOURS: '-1' }, 'OIDC_SESSION_TTL_HOURS'],
+    [{ OIDC_SESSION_TTL_HOURS: 'a week' }, 'OIDC_SESSION_TTL_HOURS'],
   ])('%j is an error that names the variable and not the secret', async (overrides, expected) => {
     await setup(overrides);
     let message = '';
@@ -513,5 +589,21 @@ describe('configuration', () => {
     }
     expect(message).toContain(expected);
     expect(message).not.toContain(CLIENT_SECRET);
+  });
+
+  test('broken settings keep the public settings readable and are reported by following the button', async () => {
+    const { repo } = await setup({ OIDC_ISSUER: '' });
+    await repo.siteSettings.save({ siteName: 'My Gateway' });
+    expect(await settings()).toEqual({
+      site_name: 'My Gateway',
+      single_sign_on: { provider_name: 'Authentik', start_url: '/auth/oidc/start' },
+    });
+    const started = await requestApp('/auth/oidc/start', {});
+    expect(started.status).toBe(302);
+    expect(started.headers.get('location')).toBe('/?sso_error=misconfigured');
+    expect(printed.join('\n')).toContain('OIDC_ENABLED=true requires OIDC_ISSUER');
+    const completed = await createBrowser().complete(new URLSearchParams());
+    expect(await completed.json()).toEqual({ error: 'Single sign-on is not configured correctly.', code: 'misconfigured' });
+    expect(completed.status).toBe(500);
   });
 });

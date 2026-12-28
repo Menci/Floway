@@ -13,3 +13,8 @@ CREATE TABLE external_identities (
   created_at TEXT NOT NULL,
   PRIMARY KEY (issuer, subject)
 );
+
+-- NULL never ends. A session opened through a provider ends at a fixed time,
+-- since the provider is only consulted at sign-in.
+ALTER TABLE sessions ADD COLUMN expires_at TEXT;
+CREATE INDEX idx_sessions_expires ON sessions(expires_at) WHERE expires_at IS NOT NULL;

@@ -1,16 +1,20 @@
-import { externalSessionTtlMs } from '@floway-dev/gateway-runtime';
 import { getEnvOptional } from '@floway-dev/platform';
 
 // The dashboard route the provider sends the browser back to. It stays outside
 // `/auth/*`, which every deployment target routes to the gateway.
 const CALLBACK_PATH = '/login/callback';
 
+export const OIDC_START_PATH = '/auth/oidc/start';
+
+const DEFAULT_SESSION_TTL_HOURS = 168;
+const HOUR_MS = 60 * 60 * 1000;
+
 const REQUIRED = [
   'OIDC_ISSUER',
   'OIDC_CLIENT_ID',
   'OIDC_CLIENT_SECRET',
   'OIDC_REDIRECT_URI',
-  'OIDC_DEFAULT_GROUP_ID',
+  'OIDC_DEFAULT_GROUP',
 ] as const;
 
 export interface OidcConfig {
@@ -23,7 +27,11 @@ export interface OidcConfig {
   // headers behind a reverse proxy do not reliably carry it.
   readonly origin: string;
   readonly scopes: string;
-  readonly defaultGroupId: number;
+  readonly defaultGroup: string;
+  // How long a dashboard session opened through the provider lasts. The provider
+  // is only consulted at sign-in, so this bounds how long someone it no longer
+  // admits keeps dashboard access.
+  readonly sessionTtlMs: number;
 }
 
 const isLoopback = (url: URL): boolean => ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
@@ -44,6 +52,15 @@ const readEnabled = (): boolean => {
   throw new Error('OIDC_ENABLED must be true or false');
 };
 
+const readProviderName = (): string => getEnvOptional('OIDC_PROVIDER_NAME', '').trim() || 'SSO';
+
+const readSessionTtlMs = (): number => {
+  const raw = getEnvOptional('OIDC_SESSION_TTL_HOURS', '').trim();
+  const hours = raw === '' ? DEFAULT_SESSION_TTL_HOURS : Number(raw);
+  if (!Number.isFinite(hours) || hours <= 0) throw new Error('OIDC_SESSION_TTL_HOURS must be a positive number of hours');
+  return hours * HOUR_MS;
+};
+
 // Null when OIDC sign-in is off. A blank variable counts as unset, which is how
 // compose files pass through a variable the operator did not define.
 export const readOidcConfig = (): OidcConfig | null => {
@@ -58,23 +75,43 @@ export const readOidcConfig = (): OidcConfig | null => {
   }
   const scopes = getEnvOptional('OIDC_SCOPES', '').trim() || 'openid profile';
   if (!scopes.split(/\s+/).includes('openid')) throw new Error('OIDC_SCOPES must include openid');
-  if (!/^[1-9]\d*$/.test(values.OIDC_DEFAULT_GROUP_ID)) throw new Error('OIDC_DEFAULT_GROUP_ID must be a group ID');
 
   return {
-    providerName: getEnvOptional('OIDC_PROVIDER_NAME', '').trim() || 'SSO',
+    providerName: readProviderName(),
     issuer: readUrl('OIDC_ISSUER', values.OIDC_ISSUER),
     clientId: values.OIDC_CLIENT_ID,
     clientSecret: values.OIDC_CLIENT_SECRET,
     redirectUri: redirectUri.href,
     origin: redirectUri.origin,
     scopes,
-    defaultGroupId: Number(values.OIDC_DEFAULT_GROUP_ID),
+    defaultGroup: values.OIDC_DEFAULT_GROUP,
+    sessionTtlMs: readSessionTtlMs(),
   };
+};
+
+export interface SignInOffer {
+  readonly providerName: string;
+  readonly startUrl: string;
+}
+
+// What the sign-in page offers; null when OIDC sign-in is off. The start URL is
+// absolute because the attempt's cookie belongs to one origin: starting from
+// another name of the same server would strand the callback without it.
+//
+// Broken settings are still offered. Following the offer is what reports them,
+// on the sign-in page and in the log, where a deployment has no startup check.
+export const readSignInOffer = (): SignInOffer | null => {
+  let config: OidcConfig | null;
+  try {
+    config = readOidcConfig();
+  } catch {
+    return { providerName: readProviderName(), startUrl: OIDC_START_PATH };
+  }
+  return config && { providerName: config.providerName, startUrl: `${config.origin}${OIDC_START_PATH}` };
 };
 
 // Lets a long-running server refuse to start on settings that would otherwise
 // only fail once someone tries to sign in.
 export const assertSignInConfiguration = (): void => {
   readOidcConfig();
-  externalSessionTtlMs();
 };

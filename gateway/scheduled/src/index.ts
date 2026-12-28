@@ -101,6 +101,7 @@ export const runScheduledMaintenance = async (
   await Promise.all([
     runSweep('upstreams.tasks', () => runUpstreamScheduledTasks(runtimeLocation, withUpstreamKind)),
     runSweep('models.refresh', () => scheduleModelsCacheRefreshes(runtimeLocation, backgroundScheduler, withUpstreamKind)),
+    runSweep('sessions.sweep', () => getRepo().sessions.deleteExpired(new Date(nowMs).toISOString())),
     storageMaintenance(),
   ]);
 };

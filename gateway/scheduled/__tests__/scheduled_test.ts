@@ -77,6 +77,20 @@ test('scheduled maintenance isolates the shared expiration driver from later col
   expect(imageSwept).toBe(true);
 });
 
+test('scheduled maintenance removes the sessions that have ended', async () => {
+  const { repo } = await setupAppTest();
+  await repo.upstreams.deleteAll();
+  initFileStore(new MemoryFileStore());
+  initImageCacheStore({ async get() { return null; }, async put() {}, async sweepExpired() {} });
+  const ended = await repo.sessions.create(1, new Date(Date.now() - 1).toISOString());
+  const open = await repo.sessions.create(1, new Date(Date.now() + 60_000).toISOString());
+
+  await runScheduledMaintenance('TEST', () => {});
+
+  expect(await repo.sessions.getByIdAndTouch(ended.id)).toBeNull();
+  expect(await repo.sessions.getByIdAndTouch(open.id)).not.toBeNull();
+});
+
 test('one maintenance tick collects every file retired by its four dump units', async () => {
   const now = Date.UTC(2026, 6, 23, 12);
   vi.useFakeTimers();

@@ -46,14 +46,20 @@ confidential client that signs ID tokens with an asymmetric key, and set:
 | `OIDC_CLIENT_ID` | Yes | Client ID |
 | `OIDC_CLIENT_SECRET` | Yes | Client secret |
 | `OIDC_REDIRECT_URI` | Yes | The redirect URI registered above |
-| `OIDC_DEFAULT_GROUP_ID` | Yes | ID of the group, shown as `group=` in its dashboard link |
+| `OIDC_DEFAULT_GROUP` | Yes | Name of the group; change it here when you rename the group |
 | `OIDC_PROVIDER_NAME` | No | Name on the sign-in button; defaults to `SSO` |
 | `OIDC_SCOPES` | No | Defaults to `openid profile` |
-| `OIDC_SESSION_TTL_HOURS` | No | Dashboard session lifetime of these users; defaults to `168` |
+| `OIDC_SESSION_TTL_HOURS` | No | Lifetime of dashboard sessions opened from now on; defaults to `168` |
 
 The first sign-in creates an ordinary user. Restrict who may sign in at the
 provider, and delete the user in Floway when someone leaves: disabling them at
-the provider alone does not revoke their API keys.
+the provider alone does not revoke their API keys. A deleted user is turned away
+until an administrator allows them again on the users page, and then starts over
+as a new user.
+
+The Node.js server refuses to start on incomplete settings. Cloudflare Workers
+reports them on the sign-in page once someone follows the button, and names the
+setting in its log.
 
 ## Usage
 

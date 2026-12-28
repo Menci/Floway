@@ -27,4 +27,18 @@ describe.each(backends)('SessionsRepo (%s)', (_label, makeRepo) => {
     expect(touched!.lastSeenAt > session.lastSeenAt).toBe(true);
   });
 
+  test('a session keeps the end it was opened with, and only ended ones are swept', async () => {
+    const repo = await makeRepo();
+    const endless = await repo.sessions.create(1);
+    const ended = await repo.sessions.create(1, '2026-06-01T00:00:00.000Z');
+    const open = await repo.sessions.create(1, '2026-06-01T00:00:00.001Z');
+    expect((await repo.sessions.getByIdAndTouch(endless.id))!.expiresAt).toBeNull();
+    expect((await repo.sessions.getByIdAndTouch(open.id))!.expiresAt).toBe('2026-06-01T00:00:00.001Z');
+
+    expect(await repo.sessions.deleteExpired('2026-06-01T00:00:00.000Z')).toBe(1);
+    expect(await repo.sessions.getByIdAndTouch(ended.id)).toBeNull();
+    expect(await repo.sessions.getByIdAndTouch(open.id)).not.toBeNull();
+    expect(await repo.sessions.getByIdAndTouch(endless.id)).not.toBeNull();
+  });
+
 });

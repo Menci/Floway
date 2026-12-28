@@ -43,6 +43,10 @@ export const getUserDirectory = async (c: AuthedContext) => {
   const externalIdentityByUser = new Map(externalIdentities.map(identity => [identity.userId, identity]));
   const groupIdsByUser = new Map(directory.users.map(user => [user.id, [] as number[]]));
   for (const membership of directory.memberships) groupIdsByUser.get(membership.userId)!.push(membership.groupId);
+  const removedIdentities = externalIdentities.filter(identity => !groupIdsByUser.has(identity.userId));
+  const removedUsers = removedIdentities.length === 0
+    ? new Map<number, User>()
+    : new Map((await repo.users.listIncludingDeleted()).map(user => [user.id, user]));
   return c.json({
     users: directory.users.map(user => userToDirectoryWire(
       user,
@@ -51,6 +55,11 @@ export const getUserDirectory = async (c: AuthedContext) => {
     )),
     groups: directory.groups,
     memberships: directory.memberships,
+    // Deleted users whose provider account is still refused.
+    removedExternalUsers: removedIdentities.flatMap(({ userId, providerUsername }) => {
+      const user = removedUsers.get(userId);
+      return user?.deletedAt ? [{ id: userId, username: user.username, providerUsername, deletedAt: user.deletedAt }] : [];
+    }),
   });
 };
 
@@ -154,6 +163,17 @@ export const deleteUser = async (c: AuthedContext) => {
   await repo.accessRecords.deleteByPrincipal({ kind: 'user', id });
   const ok = await repo.users.softDelete(id);
   if (!ok) return c.json({ error: 'User not found' }, 404);
+  return c.json({ ok: true });
+};
+
+// Lets a deleted user's provider account sign in again. It then becomes a new
+// user: the deleted one, their API keys, and their usage stay as they are.
+export const releaseRemovedUser = async (c: AuthedContext) => {
+  const id = parseUserId(c.req.param('id')!);
+  if (id === null) return c.json({ error: 'Invalid user ID' }, 400);
+  if (!await getRepo().externalIdentities.releaseRemoved(id)) {
+    return c.json({ error: 'No deleted user with a single sign-on account has this ID.' }, 404);
+  }
   return c.json({ ok: true });
 };
 

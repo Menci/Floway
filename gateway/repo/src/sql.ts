@@ -760,9 +760,10 @@ interface SessionRow {
   user_id: number;
   created_at: string;
   last_seen_at: string;
+  expires_at: string | null;
 }
 
-const SESSION_COLUMNS = 'id, user_id, created_at, last_seen_at';
+const SESSION_COLUMNS = 'id, user_id, created_at, last_seen_at, expires_at';
 
 class SqlSessionsRepo implements SessionsRepo {
   constructor(private db: SqlDatabase) {}
@@ -775,17 +776,22 @@ class SqlSessionsRepo implements SessionsRepo {
     if (!row) return null;
     const now = new Date().toISOString();
     await this.db.prepare('UPDATE sessions SET last_seen_at = ? WHERE id = ?').bind(now, id).run();
-    return { id: row.id, userId: row.user_id, createdAt: row.created_at, lastSeenAt: now };
+    return { id: row.id, userId: row.user_id, createdAt: row.created_at, lastSeenAt: now, expiresAt: row.expires_at };
   }
 
-  async create(userId: number): Promise<Session> {
+  async create(userId: number, expiresAt: string | null = null): Promise<Session> {
     const id = generateSessionToken();
     const now = new Date().toISOString();
     await this.db
-      .prepare(`INSERT INTO sessions (${SESSION_COLUMNS}) VALUES (?, ?, ?, ?)`)
-      .bind(id, userId, now, now)
+      .prepare(`INSERT INTO sessions (${SESSION_COLUMNS}) VALUES (?, ?, ?, ?, ?)`)
+      .bind(id, userId, now, now, expiresAt)
       .run();
-    return { id, userId, createdAt: now, lastSeenAt: now };
+    return { id, userId, createdAt: now, lastSeenAt: now, expiresAt };
+  }
+
+  async deleteExpired(now: string): Promise<number> {
+    const result = await this.db.prepare('DELETE FROM sessions WHERE expires_at <= ?').bind(now).run();
+    return result.meta.changes ?? 0;
   }
 
   async deleteById(id: string): Promise<boolean> {

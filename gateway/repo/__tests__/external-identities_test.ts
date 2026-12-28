@@ -25,7 +25,7 @@ describe.each(backends)('ExternalIdentitiesRepo (%s)', (_label, makeRepo) => {
         providerUsername: 'alice@example.com',
         username: 'alice',
         defaultKey: { id: `key-${keys}`, name: 'Default', key: `sk-test-${keys}`, serverSecret: String(keys).padStart(64, '0') },
-        groupId: group.id,
+        groupName: 'members',
         createdAt: '2026-12-28T00:00:00.000Z',
         ...overrides,
       };
@@ -70,7 +70,7 @@ describe.each(backends)('ExternalIdentitiesRepo (%s)', (_label, makeRepo) => {
 
   test.each([
     ['username-taken', { username: 'ALICE', subject: 'other-subject' }],
-    ['group-missing', { groupId: 999, subject: 'other-subject', username: 'other' }],
+    ['group-missing', { groupName: 'Nobody', subject: 'other-subject', username: 'other' }],
     ['identity-exists', { username: 'other' }],
   ] as const)('reports %s without writing anything', async (expected, overrides) => {
     const { repo, provision, snapshot } = await setup();
@@ -95,6 +95,21 @@ describe.each(backends)('ExternalIdentitiesRepo (%s)', (_label, makeRepo) => {
     await repo.users.softDelete(identity.userId);
     expect(await repo.externalIdentities.find(ISSUER, 'alice-subject')).toEqual(identity);
     expect(await repo.externalIdentities.provisionUser(provision({ username: 'alice-again' }))).toBe('identity-exists');
+  });
+
+  test('releasing a deleted user lets the account become a new one', async () => {
+    const { repo, provision } = await setup();
+    await repo.externalIdentities.provisionUser(provision());
+    const { userId } = (await repo.externalIdentities.find(ISSUER, 'alice-subject'))!;
+    expect(await repo.externalIdentities.releaseRemoved(userId)).toBe(false);
+    expect(await repo.externalIdentities.find(ISSUER, 'alice-subject')).not.toBeNull();
+
+    await repo.users.softDelete(userId);
+    expect(await repo.externalIdentities.releaseRemoved(userId)).toBe(true);
+    expect(await repo.externalIdentities.releaseRemoved(userId)).toBe(false);
+    expect(await repo.externalIdentities.provisionUser(provision())).toBe('created');
+    expect((await repo.externalIdentities.find(ISSUER, 'alice-subject'))!.userId).not.toBe(userId);
+    expect((await repo.users.getById(userId))).toBeNull();
   });
 
   test('subjects are matched exactly and only within their issuer', async () => {

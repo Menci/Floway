@@ -306,15 +306,23 @@ class MemoryExternalIdentitiesRepo implements ExternalIdentitiesRepo {
   }
 
   private async provisionUserNow(input: ExternalUserProvision): Promise<ExternalUserProvisionResult> {
-    const { issuer, subject, providerUsername, username, defaultKey, groupId, createdAt } = input;
+    const { issuer, subject, providerUsername, username, defaultKey, groupName, createdAt } = input;
     if (await this.find(issuer, subject)) return 'identity-exists';
-    if (!await this.groups.getById(groupId)) return 'group-missing';
+    const group = await this.groups.findByName(groupName);
+    if (!group) return 'group-missing';
     if (await this.users.findByUsername(username)) return 'username-taken';
     const user = await this.users.createNewUser({ username, passwordHash: null, isAdmin: false, createdAt, deletedAt: null });
     this.identities.push({ issuer, subject, userId: user.id, providerUsername, createdAt });
     await this.apiKeys.save({ ...defaultKey, userId: user.id, createdAt, enabled: true, upstreamIds: null, deletedAt: null, dumpRetentionSeconds: null });
-    await this.groups.setMember(groupId, user.id, true);
+    await this.groups.setMember(group.id, user.id, true);
     return 'created';
+  }
+
+  async releaseRemoved(userId: number): Promise<boolean> {
+    if (await this.users.getById(userId)) return false;
+    const before = this.identities.length;
+    this.identities = this.identities.filter(row => row.userId !== userId);
+    return this.identities.length < before;
   }
 }
 
@@ -592,11 +600,17 @@ class MemorySessionsRepo implements SessionsRepo {
     return Promise.resolve({ ...this.sessions[i] });
   }
 
-  create(userId: number): Promise<Session> {
+  create(userId: number, expiresAt: string | null = null): Promise<Session> {
     const now = new Date().toISOString();
-    const session: Session = { id: generateSessionToken(), userId, createdAt: now, lastSeenAt: now };
+    const session: Session = { id: generateSessionToken(), userId, createdAt: now, lastSeenAt: now, expiresAt };
     this.sessions.push(session);
     return Promise.resolve({ ...session });
+  }
+
+  deleteExpired(now: string): Promise<number> {
+    const before = this.sessions.length;
+    this.sessions = this.sessions.filter(s => s.expiresAt === null || s.expiresAt > now);
+    return Promise.resolve(before - this.sessions.length);
   }
 
   deleteById(id: string): Promise<boolean> {

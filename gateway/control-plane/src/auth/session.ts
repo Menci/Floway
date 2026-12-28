@@ -19,10 +19,11 @@ export const describeSessionUser = async (user: User) => {
   );
 };
 
-// The one response shape every sign-in path returns to the dashboard.
-export const openSession = async (user: User) => {
+// The one response shape every sign-in path returns to the dashboard. Each path
+// states when its session ends; null never does.
+export const openSession = async (user: User, expiresAt: string | null) => {
   const [session, sessionUser] = await Promise.all([
-    getRepo().sessions.create(user.id),
+    getRepo().sessions.create(user.id, expiresAt),
     describeSessionUser(user),
   ]);
   return { token: session.id, user: sessionUser };

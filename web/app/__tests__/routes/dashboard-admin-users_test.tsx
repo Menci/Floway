@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, Outlet, RouterProvider, useLoaderData } from 'react-router';
 import { afterEach, expect, test, vi } from 'vitest';
 
-import type { ControlPlaneGroup, ControlPlaneUser } from '../../src/api/types';
+import type { ControlPlaneGroup, ControlPlaneUser, ControlPlaneUserDirectory } from '../../src/api/types';
 import { i18n } from '../../src/i18n';
 import DashboardAdminUsers, { shouldRevalidate } from '../../src/routes/dashboard-admin-users';
 import { defaultUserPreferences } from '@floway-dev/gateway-contracts';
@@ -18,7 +18,8 @@ const memberships = [
   { groupId: 1, userId: 1, createdAt: '2026-10-10T09:30:00Z' },
   { groupId: 2, userId: 1, createdAt: '2026-10-12T10:00:00Z' },
 ];
-const loaderData = { directory: { users: [user], groups, memberships }, error: null };
+const directory: ControlPlaneUserDirectory = { users: [user], groups, memberships, removedExternalUsers: [] };
+const loaderData = { directory, error: null };
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -104,7 +105,7 @@ test('keeps account dates visible and locks every editor during refresh', async 
 test('keeps an open user editor paired with the group metadata it was opened with', async () => {
   vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
     const path = new URL(String(input), 'http://localhost').pathname;
-    if (path === '/api/user-directory') return Response.json({ users: [user], groups: [], memberships: [] });
+    if (path === '/api/user-directory') return Response.json({ ...directory, groups: [], memberships: [] });
     throw new Error(`Unexpected request: ${path}`);
   });
   renderPage();
@@ -138,5 +139,29 @@ test('names the provider account of a single sign-on user and withholds the pass
       .toContain(i18n.t('directory.users.delete.singleSignOnMessage', { username: 'grace-2' }));
   } finally {
     loaderData.directory.users.pop();
+  }
+});
+
+test('lets a deleted single sign-on user back in after saying what that does', async () => {
+  const requested: string[] = [];
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const path = new URL(String(input), 'http://localhost').pathname;
+    requested.push(`${init?.method ?? 'GET'} ${path}`);
+    return path === '/api/user-directory' ? Response.json({ ...directory, removedExternalUsers: [] }) : Response.json({ ok: true });
+  });
+  directory.removedExternalUsers = [{ id: 7, username: 'heidi', providerUsername: 'heidi@example.com', deletedAt: '2026-10-20T00:00:00Z' }];
+  try {
+    renderPage();
+    const table = await screen.findByRole('table', { name: i18n.t('directory.users.removed.title') });
+    expect(table.textContent).toContain('heidi@example.com');
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: i18n.t('directory.users.removed.releaseNamed', { name: 'heidi' }) })); });
+    expect(screen.getByRole('dialog').textContent).toContain(i18n.t('directory.users.removed.message', { username: 'heidi' }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: i18n.t('directory.users.removed.release') })); });
+
+    await waitFor(() => expect(screen.queryByRole('table', { name: i18n.t('directory.users.removed.title') })).toBeNull());
+    expect(requested).toEqual(['DELETE /api/users/7/external-identity', 'GET /api/user-directory']);
+  } finally {
+    directory.removedExternalUsers = [];
   }
 });

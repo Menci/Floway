@@ -1,7 +1,6 @@
 import type { Context, Next } from 'hono';
 
 import { gatewayRuntimeBindingsFromContext } from '../bindings.ts';
-import { externalSessionTtlMs } from '../external-session.ts';
 import { resolveClientSettings, type ResolvedClientSettings } from '@floway-dev/gateway-contracts';
 import { SEED_ADMIN_USER_ID, type ApiKey, type Repo, type User } from '@floway-dev/gateway-repo';
 import { getEnvOptional, getRuntimeKind, timingSafeEqual } from '@floway-dev/platform';
@@ -146,13 +145,9 @@ export const controlPlaneAuthMiddleware = async (c: AuthedContext, next: Next) =
     const { repo } = gatewayRuntimeBindingsFromContext(c);
     const session = await repo.sessions.getByIdAndTouch(sessionToken);
     if (!session) return c.json({ error: 'Invalid session' }, 401);
-    const [user, externalIdentity] = await Promise.all([
-      repo.users.getById(session.userId),
-      repo.externalIdentities.getByUserId(session.userId),
-    ]);
-    const expired = externalIdentity !== null
-      && Date.parse(session.createdAt) + externalSessionTtlMs() <= Date.now();
-    if (!user || expired) {
+    const expired = session.expiresAt !== null && Date.parse(session.expiresAt) <= Date.now();
+    const user = expired ? null : await repo.users.getById(session.userId);
+    if (!user) {
       await repo.sessions.deleteById(sessionToken);
       return c.json({ error: 'Invalid session' }, 401);
     }

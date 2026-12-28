@@ -38,7 +38,7 @@ const resolveLoginUser = async (c: CtxWithJson<typeof authLoginBody>): Promise<U
 export const authLogin = async (c: CtxWithJson<typeof authLoginBody>) => {
   const user = await resolveLoginUser(c);
   if (!user) return c.json({ error: 'Invalid username or password' }, 401);
-  return c.json(await openSession(user));
+  return c.json(await openSession(user, null));
 };
 
 export const authLogout = async (c: AuthedContext) => {

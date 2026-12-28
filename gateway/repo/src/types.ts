@@ -107,11 +107,13 @@ export interface Session {
   userId: number;
   createdAt: string;
   lastSeenAt: string;
+  // Null never ends.
+  expiresAt: string | null;
 }
 
 // One account at an OpenID provider, bound to one Floway user. The binding
 // outlives a soft-deleted user, which is what stops a removed person from
-// being provisioned again on their next sign-in.
+// being provisioned again on their next sign-in until it is released.
 export interface ExternalIdentity {
   issuer: string;
   subject: string;
@@ -126,7 +128,8 @@ export interface ExternalUserProvision {
   providerUsername: string;
   username: string;
   defaultKey: Pick<ApiKey, 'id' | 'name' | 'key' | 'serverSecret'>;
-  groupId: number;
+  // Matched the way group names are unique: case-insensitively, among active groups.
+  groupName: string;
   createdAt: string;
 }
 
@@ -233,6 +236,10 @@ export interface ExternalIdentitiesRepo {
   // Creates the user, binding, default API key, and default group membership
   // atomically. Any result other than 'created' means nothing was written.
   provisionUser(input: ExternalUserProvision): Promise<ExternalUserProvisionResult>;
+  // Forgets the binding of a user who is no longer active, so that the account
+  // is provisioned as a new user on its next sign-in. False when that user has
+  // no binding or is active: an active one would lose their only way in.
+  releaseRemoved(userId: number): Promise<boolean>;
 }
 
 export type GroupWithMembers = Group & { memberIds: number[] };
@@ -285,7 +292,8 @@ export interface AccessRecordsRepo {
 
 export interface SessionsRepo {
   getByIdAndTouch(id: string): Promise<Session | null>;
-  create(userId: number): Promise<Session>;
+  create(userId: number, expiresAt?: string | null): Promise<Session>;
+  deleteExpired(now: string): Promise<number>;
   deleteById(id: string): Promise<boolean>;
   deleteByUserId(userId: number): Promise<number>;
   deleteByUserIdExcept(userId: number, exceptId: string): Promise<number>;

@@ -1504,6 +1504,10 @@ const zhHansCN = {
             pending: '正在删除用户 {{username}}',
             success: '已删除用户 {{username}}',
           },
+          release: {
+            pending: '正在允许 {{username}} 重新登录',
+            success: '{{username}} 可以重新登录了',
+          },
         },
         table: {
           label: 'Floway 用户',
@@ -1517,6 +1521,16 @@ const zhHansCN = {
         singleSignOn: {
           label: 'SSO',
           description: '通过单点登录，提供商用户名为 {{username}}',
+        },
+        removed: {
+          title: '已删除的单点登录用户',
+          description: '身份提供商可能仍允许这些人登录，但 Floway 会拒绝。',
+          providerUsername: '提供商用户名',
+          deleted: '删除时间',
+          release: '允许登录',
+          releaseNamed: '允许 {{name}} 重新登录',
+          releaseTitle: '允许重新登录',
+          message: '允许 {{username}} 重新登录？对方下次单点登录时会创建一个新用户并加入默认用户组，原用户的 API 密钥和用量不会转移。',
         },
         dialog: {
           createTitle: '新建用户',
@@ -1543,7 +1557,7 @@ const zhHansCN = {
         delete: {
           title: '删除用户',
           message: '删除 {{username}}？该用户的会话会被撤销，API 密钥将停止工作。',
-          singleSignOnMessage: '删除 {{username}}？该用户的会话会被撤销，API 密钥将停止工作，此后也无法再通过单点登录进入。',
+          singleSignOnMessage: '删除 {{username}}？该用户的会话会被撤销，API 密钥将停止工作，此后也无法再通过单点登录进入，除非重新允许。',
         },
         createdWithoutAccess: '未选择用户组：该用户创建后无法使用任何上游，需将其加入用户组或在“权限”中单独授权。',
       },

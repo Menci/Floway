@@ -2,13 +2,11 @@ import type { oidcCompleteBody } from '../../schemas.ts';
 import { openSession } from '../session.ts';
 import { signInProviderAccount } from './account.ts';
 import { readOidcConfig, type OidcConfig } from './config.ts';
-import { SignInFailure, type SignInFailureCode } from './failure.ts';
+import { SignInFailure, withoutCause, type SignInFailureCode } from './failure.ts';
 import { beginAuthorization, completeAuthorization } from './provider.ts';
 import { storeTransaction, takeTransaction } from './transaction.ts';
 import type { User } from '@floway-dev/gateway-repo';
 import type { AuthedContext, CtxWithJson } from '@floway-dev/gateway-runtime';
-
-export const OIDC_START_PATH = '/auth/oidc/start';
 
 // 401 is absent on purpose: the dashboard treats it as its own session ending.
 const FAILURE_RESPONSES = {
@@ -25,13 +23,25 @@ const reportFailure = (failure: SignInFailure): void => {
   if (failure.code !== 'cancelled' && failure.code !== 'expired') console.error('[oidc]', failure);
 };
 
+const resolveConfig = (): OidcConfig | null => {
+  try {
+    return readOidcConfig();
+  } catch (error) {
+    throw withoutCause('misconfigured', error);
+  }
+};
+
 const notEnabled = (c: AuthedContext) => c.json({ error: 'Single sign-on is not enabled.' }, 404);
 
 export const startOidcSignIn = async (c: AuthedContext) => {
   c.header('Cache-Control', 'no-store');
-  const config = readOidcConfig();
-  if (config === null) return notEnabled(c);
+  // Unknown until the settings prove readable; the browser then resolves the
+  // redirect against the address it is on.
+  let origin = '';
   try {
+    const config = resolveConfig();
+    if (config === null) return notEnabled(c);
+    origin = config.origin;
     const { url, transaction } = await beginAuthorization(config);
     await storeTransaction(c, config, transaction);
     return c.redirect(url);
@@ -39,7 +49,7 @@ export const startOidcSignIn = async (c: AuthedContext) => {
     if (!(error instanceof SignInFailure)) throw error;
     reportFailure(error);
     // This is a page navigation, so the sign-in page reports the failure.
-    return c.redirect(`${config.origin}/?sso_error=${error.code}`);
+    return c.redirect(`${origin}/?sso_error=${error.code}`);
   }
 };
 
@@ -50,16 +60,16 @@ const resolveCallbackUser = async (c: AuthedContext, config: OidcConfig, callbac
   const state = callback.get('state');
   const transaction = state === null ? null : await takeTransaction(c, config, state);
   if (transaction === null) throw new SignInFailure('expired', 'no sign-in attempt matches this callback');
-  return await signInProviderAccount(await completeAuthorization(config, callback, transaction), config.defaultGroupId);
+  return await signInProviderAccount(await completeAuthorization(config, callback, transaction), config.defaultGroup);
 };
 
 export const completeOidcSignIn = async (c: CtxWithJson<typeof oidcCompleteBody>) => {
   c.header('Cache-Control', 'no-store');
-  const config = readOidcConfig();
-  if (config === null) return notEnabled(c);
   try {
+    const config = resolveConfig();
+    if (config === null) return notEnabled(c);
     const user = await resolveCallbackUser(c, config, new URLSearchParams(c.req.valid('json').callback));
-    return c.json(await openSession(user));
+    return c.json(await openSession(user, new Date(Date.now() + config.sessionTtlMs).toISOString()));
   } catch (error) {
     if (!(error instanceof SignInFailure)) throw error;
     reportFailure(error);

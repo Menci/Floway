@@ -7,7 +7,8 @@ import { createAccessRecord, deleteAccessRecord, getPermissionsData, listAccessR
 import { fullUpstreamActionError } from './access-control/upstream-edit.ts';
 import { AGENT_SETUP_ROUTE_PATH, agentSetupControlRoutes } from './agent-setup.ts';
 import { createKey, deleteKey, listKeys, rotateKey, updateKey } from './api-keys/routes.ts';
-import { completeOidcSignIn, OIDC_START_PATH, startOidcSignIn } from './auth/oidc/routes.ts';
+import { OIDC_START_PATH } from './auth/oidc/config.ts';
+import { completeOidcSignIn, startOidcSignIn } from './auth/oidc/routes.ts';
 import { authLogin, authLogout, authMe } from './auth/routes.ts';
 import { getClientSettings, putGlobalClientSettings, putOwnClientSettings } from './client-settings/routes.ts';
 import { createDataTransferRoutes } from './data-transfer/routes.ts';
@@ -28,7 +29,7 @@ import { tokenUsage } from './token-usage/routes.ts';
 import { upstreamMetrics } from './upstream-metrics/routes.ts';
 import { createFetchSavedModels } from './upstreams/models.ts';
 import { createUpstreamRouteHandlers } from './upstreams/routes.ts';
-import { changeOwnPassword, createUser, deleteUser, getUserDirectory, listUsers, updateOwnPreferences, updateUser } from './users/routes.ts';
+import { changeOwnPassword, createUser, deleteUser, getUserDirectory, listUsers, releaseRemovedUser, updateOwnPreferences, updateUser } from './users/routes.ts';
 import type { PluginManager } from '@floway-dev/gateway-plugins';
 import { getRepo } from '@floway-dev/gateway-repo';
 import {
@@ -293,6 +294,7 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
       .post('/users', zValidator('json', createUserBody), createUser)
       .patch('/users/:id', zValidator('json', updateUserBody), updateUser)
       .delete('/users/:id', deleteUser)
+      .delete('/users/:id/external-identity', releaseRemovedUser)
       .get('/groups', listGroups)
       .post('/groups', zValidator('json', createGroupBody), createGroup)
       .patch('/groups/:id', zValidator('json', updateGroupBody), updateGroup)

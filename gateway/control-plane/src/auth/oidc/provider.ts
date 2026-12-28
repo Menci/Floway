@@ -6,6 +6,7 @@ import type { SignInTransaction } from './transaction.ts';
 import { getFetch } from '@floway-dev/platform';
 
 const REQUEST_TIMEOUT_MS = 10_000;
+const DISCOVERY_TTL_MS = 5 * 60 * 1000;
 
 export interface ProviderAccount {
   readonly issuer: string;
@@ -42,12 +43,20 @@ const requestOptions = (config: OidcConfig) => ({
   [oauth.allowInsecureRequests]: config.issuer.protocol === 'http:',
 });
 
-// Read on every sign-in rather than cached: sign-ins are rare, and a cache
-// would keep serving endpoints and keys the provider has since replaced.
+// The provider's metadata, kept in this process. oauth4webapi caches a
+// provider's signing keys against this very object, so handing out the same one
+// is also what spares a sign-in the key request.
+// https://github.com/panva/oauth4webapi/blob/v3.8.9/src/index.ts#L3273
+let discovered: { readonly issuer: string; readonly server: oauth.AuthorizationServer; readonly expiresAt: number } | null = null;
+
 const discover = async (config: OidcConfig): Promise<oauth.AuthorizationServer> => {
+  const issuer = config.issuer.href;
+  if (discovered?.issuer === issuer && Date.now() < discovered.expiresAt) return discovered.server;
   try {
     const response = await oauth.discoveryRequest(config.issuer, requestOptions(config));
-    return await oauth.processDiscoveryResponse(config.issuer, response);
+    const server = await oauth.processDiscoveryResponse(config.issuer, response);
+    discovered = { issuer, server, expiresAt: Date.now() + DISCOVERY_TTL_MS };
+    return server;
   } catch (error) {
     throw withoutCause('misconfigured', error);
   }
@@ -131,6 +140,9 @@ export const completeAuthorization = async (
     await oauth.validateApplicationLevelSignature(server, response, requestOptions(config));
     claims = oauth.getValidatedIdTokenClaims(tokens)!;
   } catch (error) {
+    // The provider may have replaced its endpoints or keys since they were
+    // read, so the next attempt reads them again.
+    discovered = null;
     throw tokenFailure(error);
   }
   if (claims.sub === '') throw new SignInFailure('rejected', 'the ID token has an empty subject');
