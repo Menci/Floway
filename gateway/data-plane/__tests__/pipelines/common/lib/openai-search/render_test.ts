@@ -4,13 +4,13 @@ import {
   isLocalOperation,
   parseWebSearchOperations,
   type LocalOperation,
-} from '../../../../src/pipelines/search/openai/commands.ts';
+} from '../../../../../src/pipelines/common/lib/openai-search/commands.ts';
 import {
   projectResponsesSearch,
   renderAlphaSearchOutput,
   renderWebSearchCallOutput,
-} from '../../../../src/pipelines/search/openai/render.ts';
-import { localHostedSearchSettings, searchOptionsForCall } from '../../../../src/pipelines/search/openai/settings.ts';
+} from '../../../../../src/pipelines/common/lib/openai-search/render.ts';
+import { localHostedSearchSettings, searchOptionsForCall } from '../../../../../src/pipelines/common/lib/openai-search/settings.ts';
 import type { SearchResultIR } from '@floway-dev/gateway-web-search';
 
 const commandsFor = (commands: Record<string, unknown>) => parseWebSearchOperations(commands).ops;
@@ -45,6 +45,7 @@ test('preserves tool settings and applies cached access only to non-preview tool
     limits: { maxResults: 40 },
   });
   expect(localHostedSearchSettings({ type: 'web_search_preview', external_web_access: false }).filters.access).toBeUndefined();
+  expect(localHostedSearchSettings({ type: 'web_search', filters: { allowed_domains: [], blocked_domains: [] } }).filters).toEqual({});
 });
 
 test('renders query failures only at the protocol boundary, and clips results without splitting surrogate pairs', () => {
@@ -68,11 +69,11 @@ test('renders query failures only at the protocol boundary, and clips results wi
   expect(renderWebSearchCallOutput({ ...data, outputText: '' })).toBe('');
 });
 
-test('preserves the single vs multi-query sources contract and collapses configuration diagnostics once', () => {
+test('reports empty sources uniformly for skipped queries and omits sources on configuration failure', () => {
   const commands = commandsFor({ search_query: [{ q: 'a' }, { q: 'b' }] });
   const skipped = commands.map((_, operationId) => ({ status: 'skipped', reason: 'empty-domain-intersection', operationId } as const));
   const single = projectResponsesSearch(commands.slice(0, 1), { outcomes: skipped.slice(0, 1) }, true);
-  expect(single.action).not.toHaveProperty('sources');
+  expect(single.action).toHaveProperty('sources', []);
   expect(projectResponsesSearch(commands, { outcomes: skipped }, true).action).toHaveProperty('sources', []);
   const unavailable = commands.map((_, operationId) => ({
     status: 'failed', scope: 'configuration', error: { code: 'unavailable', message: 'not configured' }, operationId,

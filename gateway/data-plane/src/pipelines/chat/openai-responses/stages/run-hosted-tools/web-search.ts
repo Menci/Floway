@@ -1,11 +1,10 @@
 import { isEqual } from 'es-toolkit';
 
-import { getCompiledDataPlane } from '../../../../compiled.ts';
 import {
   isLocalOperation,
   parseWebSearchOperations,
   type ParsedWebSearchOperations,
-} from '../../../../search/openai/commands.ts';
+} from '../../../../common/lib/openai-search/commands.ts';
 import {
   actionSearchQueries,
   projectResponsesSearch,
@@ -13,13 +12,14 @@ import {
   schemaDiagnostic,
   unsupportedFeatureDiagnostic,
   type ResponsesWebSearchReplayData,
-} from '../../../../search/openai/render.ts';
+} from '../../../../common/lib/openai-search/render.ts';
 import {
   CONTEXT_SIZE_TO_MAX_RESULTS,
   DEFAULT_SEARCH_CONTEXT_SIZE,
   localHostedSearchSettings,
   searchOptionsForCall,
-} from '../../../../search/openai/settings.ts';
+} from '../../../../common/lib/openai-search/settings.ts';
+import { getCompiledDataPlane } from '../../../../compiled.ts';
 import { openaiResponsesTargetPicker } from '../../lib/shape.ts';
 import type {
   HostedToolHistoryExpansion,

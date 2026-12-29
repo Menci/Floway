@@ -5,9 +5,9 @@ import type {
 import {
   isLocalOperation,
   parseWebSearchOperations,
-} from '../../openai/commands.ts';
-import { renderAlphaSearchOutput } from '../../openai/render.ts';
-import { localSearchSettings, searchOptionsForCall } from '../../openai/settings.ts';
+} from '../../../common/lib/openai-search/commands.ts';
+import { renderAlphaSearchOutput } from '../../../common/lib/openai-search/render.ts';
+import { localSearchSettings, searchOptionsForCall } from '../../../common/lib/openai-search/settings.ts';
 import {
   defineTerminal,
   required,

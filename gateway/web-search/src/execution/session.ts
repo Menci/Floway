@@ -17,7 +17,6 @@ interface SessionOptions {
   readonly apiKeyId: string;
   readonly repo: Repo;
   readonly getBackend: () => Promise<ConfiguredWebSearchBackend>;
-  readonly pageMatching?: 'one-to-one' | 'by-url';
 }
 
 type ActiveBackend = Extract<ConfiguredWebSearchBackend, { type: 'enabled' }>;
@@ -132,7 +131,7 @@ export const createSearchSession = (options: SessionOptions): SearchSession => {
       for (const url of urls) pages.set(url, { status: 'failed', scope: 'batch', error });
       return pages;
     }
-    const matched = matchPages(urls, result, options.pageMatching ?? 'one-to-one');
+    const matched = matchPages(urls, result);
     for (const [url, entry] of matched) {
       const outcome = entry.status === 'ok' ? checkPage(entry.page) : entry;
       if (outcome.status === 'ok') cache.set(cacheKey(url), outcome.page);

@@ -459,6 +459,104 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
     });
   });
 
+  it('reuses cached urlContext pages across turns in one hosted-tool loop without discarding cached hits on a later batch error', async () => {
+    const env = createTestPipelineEnv();
+    await seedUpstream(env.repo, makeUpstreamRecord(), [
+      makeTestUpstreamModel({ id: 'deepseek-v4.1-flash', endpoints: { openaiChatCompletions: {} } }),
+    ]);
+
+    const fetchedRequests: WebSearchFetchPageRequest[] = [];
+    const services: GatewayServices = {
+      ...env.services,
+      localWebSearch: createLocalWebSearchStub(env.repo, {
+        fetchPage: async req => {
+          fetchedRequests.push(req);
+          if (fetchedRequests.length === 1) {
+            return {
+              type: 'ok',
+              pages: [{ url: 'https://docs.example.com/guide', title: 'Guide', content: 'Cached body.', truncated: false, fullContentBytes: 12 }],
+              failures: [],
+            };
+          }
+          return { type: 'error', errorCode: 'too_many_requests', message: 'rate limited' };
+        },
+      }),
+    };
+
+    let turn = 0;
+    await withUpstreamHandlers({
+      custom: {
+        openaiChatCompletions: async (_req, scope) => {
+          turn += 1;
+          const currentTurn = turn;
+          const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+            if (currentTurn <= 2) {
+              const urls = currentTurn === 1
+                ? ['https://docs.example.com/guide']
+                : ['https://docs.example.com/guide', 'https://docs.example.com/other'];
+              yield ok({
+                id: `c_${currentTurn}`,
+                object: 'chat.completion.chunk' as const,
+                created: currentTurn,
+                model: 'deepseek-v4.1-flash',
+                choices: [{
+                  index: 0,
+                  delta: {
+                    role: 'assistant',
+                    tool_calls: [{
+                      index: 0,
+                      id: `call_u_${currentTurn}`,
+                      type: 'function',
+                      function: { name: 'google_browse', arguments: JSON.stringify({ urls }) },
+                    }],
+                  },
+                  finish_reason: null,
+                }],
+              });
+              yield ok({
+                id: `c_${currentTurn}`,
+                object: 'chat.completion.chunk' as const,
+                created: currentTurn,
+                model: 'deepseek-v4.1-flash',
+                choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }],
+              });
+              return;
+            }
+            yield ok({
+              id: 'c_3',
+              object: 'chat.completion.chunk' as const,
+              created: 3,
+              model: 'deepseek-v4.1-flash',
+              choices: [{ index: 0, delta: { role: 'assistant', content: 'Done.' }, finish_reason: 'stop' }],
+            });
+          })());
+          return { response: operationOk({ status: 200, headers: [] }, stream) };
+        },
+      },
+    }, async () => {
+      const res = await runGeminiHttpEntry(services, {
+        url: 'http://localhost/v1beta/models/deepseek-v4.1-flash:generateContent',
+        body: jsonBody({
+          contents: [{ role: 'user', parts: [{ text: 'Read two pages' }] }],
+          tools: [{ urlContext: {} }],
+        }),
+      });
+      expect(res.status, res.bodyText).toBe(200);
+      expect(fetchedRequests.map(r => r.urls)).toEqual([
+        ['https://docs.example.com/guide'],
+        ['https://docs.example.com/other'],
+      ]);
+      const body = JSON.parse(res.bodyText) as GeminiGenerateContentResult;
+      expect(body.candidates?.[0]?.urlContextMetadata).toEqual({
+        urlMetadata: [
+          { retrievedUrl: 'https://docs.example.com/guide', urlRetrievalStatus: 'URL_RETRIEVAL_STATUS_SUCCESS' },
+          { retrievedUrl: 'https://docs.example.com/guide', urlRetrievalStatus: 'URL_RETRIEVAL_STATUS_SUCCESS' },
+          { retrievedUrl: 'https://docs.example.com/other', urlRetrievalStatus: 'URL_RETRIEVAL_STATUS_ERROR' },
+        ],
+      });
+    });
+  });
+
   it('allocates collision-free helper names, honors includeServerSideToolInvocations replay, and keeps client calls intact', async () => {
     const env = createTestPipelineEnv();
     await seedUpstream(env.repo, makeUpstreamRecord(), [

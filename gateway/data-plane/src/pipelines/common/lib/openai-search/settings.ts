@@ -52,8 +52,8 @@ export const localSearchSettings = (
   const access = settings?.external_web_access;
   return {
     filters: {
-      ...(settings?.filters?.allowed_domains ? { allowedDomains: settings.filters.allowed_domains } : {}),
-      ...(settings?.filters?.blocked_domains ? { blockedDomains: settings.filters.blocked_domains } : {}),
+      ...(settings?.filters?.allowed_domains?.length ? { allowedDomains: settings.filters.allowed_domains } : {}),
+      ...(settings?.filters?.blocked_domains?.length ? { blockedDomains: settings.filters.blocked_domains } : {}),
       ...(loc && (loc.city != null || loc.region != null || loc.country != null || loc.timezone != null)
         ? {
             userLocation: {

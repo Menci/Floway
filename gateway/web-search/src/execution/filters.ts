@@ -23,24 +23,42 @@ interface DomainRule {
   readonly path: readonly string[] | undefined;
 }
 
-const parseRules = (entries: readonly string[] | undefined): DomainRule[] | undefined => entries?.flatMap(entry => {
-  const value = entry.trim();
-  const slash = value.indexOf('/');
-  const host = normalizeDomainEntry(slash < 0 ? value : value.slice(0, slash));
-  if (host === null) return [];
-  const path = slash < 0 ? undefined : value.slice(slash).split('*');
-  // Both "/" and "/*" cover every path, even when only the target host is known.
-  return [{ host, path: path?.join('') === '/' ? undefined : path }];
-});
+const parseRules = (entries: readonly string[] | undefined): DomainRule[] | undefined => {
+  if (entries === undefined || entries.length === 0) return undefined;
+  return entries.flatMap(entry => {
+    const value = entry.trim();
+    const slash = value.indexOf('/');
+    const host = normalizeDomainEntry(slash < 0 ? value : value.slice(0, slash));
+    if (host === null) return [];
+    const path = slash < 0 ? undefined : value.slice(slash).split('*');
+    // Both "/" and "/*" cover every path, even when only the target host is known.
+    return [{ host, path: path?.join('') === '/' ? undefined : path }];
+  });
+};
+
+const endsOnPathBoundary = (pathname: string, segment: string, start: number): boolean => {
+  if (segment.endsWith('/')) return true;
+  const end = start + segment.length;
+  return end === pathname.length || pathname[end] === '/';
+};
 
 const matchesPath = (pathname: string, parts: readonly string[]): boolean => {
-  let offset = 0;
-  for (const [index, part] of parts.entries()) {
+  const first = parts[0]!;
+  if (!pathname.startsWith(first)) return false;
+  if (parts.length === 1) return endsOnPathBoundary(pathname, first, 0);
+  let offset = first.length;
+  for (let index = 1; index < parts.length - 1; index++) {
+    const part = parts[index]!;
     const start = pathname.indexOf(part, offset);
-    if (start < 0 || (index === 0 && start !== 0)) return false;
+    if (start < 0) return false;
     offset = start + part.length;
   }
-  return true;
+  const last = parts.at(-1)!;
+  if (last === '') return true;
+  for (let start = pathname.indexOf(last, offset); start >= 0; start = pathname.indexOf(last, start + 1)) {
+    if (endsOnPathBoundary(pathname, last, start)) return true;
+  }
+  return false;
 };
 
 export const resolveDomains = (filters: SearchFilters, queryDomains?: readonly string[]) => {

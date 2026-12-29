@@ -162,14 +162,19 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
           tools: [{ type: 'web_search' }, { type: 'file_search', vector_store_ids: ['vs_test'] }, calendar],
         },
       })));
-    expect(response.status, bodyText).toBe(200);
     expect(queries).toEqual(accepted ? ['first'] : []);
-    const { output } = JSON.parse(bodyText) as { output: OpenAIResponsesOutputItemEx[] };
+    expect(rounds).toHaveLength(accepted ? 2 : 1);
+    expect(await env.repo.webSearchUsage.listAll()).toMatchObject(accepted ? [{ requests: 1 }] : []);
+    if (!accepted && !nativeSearch) {
+      expect(response.status, bodyText).toBe(500);
+      expect(JSON.parse(bodyText)).toMatchObject({ type: 'error', code: 'server_error' });
+      return;
+    }
+    expect(response.status, bodyText).toBe(200);
+    const { output } = JSON.parse(bodyText) as OpenAIResponsesResultEx;
     const searches = output.filter(item => item.type === 'web_search_call');
     expect(searches).toHaveLength(accepted ? 1 : 0);
     if (nativeSearch) expect(output).toContainEqual(expect.objectContaining({ type: 'file_search_call' }));
-    expect(rounds).toHaveLength(accepted ? 2 : 1);
-    expect(await env.repo.webSearchUsage.listAll()).toMatchObject(accepted ? [{ requests: 1 }] : []);
     if (accepted) {
       expect(searches[0]).not.toHaveProperty('results');
       expect(searches[0]?.action).not.toHaveProperty('sources');
@@ -177,6 +182,49 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       expect(rounds[1]?.tool_choice).toEqual(typeof choice === 'string' ? 'auto'
         : { type: 'allowed_tools', mode: 'auto', tools: [{ type: 'function', name: 'calendar' }] });
       expect(output.at(-1)).toMatchObject({ type: 'function_call', name: 'calendar' });
+    }
+  });
+
+  it.each([
+    { scenario: 'tool_choice none with reasoning only', stream: false, exhaustedFollowUp: false },
+    { scenario: 'exhausted budget follow-up over SSE', stream: true, exhaustedFollowUp: true },
+  ])('fails explicitly when rejected hosted searches leave no answer ($scenario)', async ({ stream, exhaustedFollowUp }) => {
+    const { env, model } = await searchEnv();
+    let round = 0;
+    const { response, bodyText } = await withStubResponses({
+      onGenerate: async () => {
+        round += 1;
+        const output: OpenAIResponsesOutputItemEx[] = [
+          { type: 'reasoning', id: `rs_${round}`, summary: [] },
+          {
+            type: 'function_call', id: `fc_${round}`, call_id: `call_${round}`, status: 'completed',
+            name: 'web_search', arguments: JSON.stringify({ search_query: [{ q: `q${round}` }] }),
+          },
+        ];
+        const events = openaiResponsesResultToEvents({
+          object: 'response', id: `resp_${round}`, status: 'completed', model, output,
+          error: null, incomplete_details: null, usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 },
+        });
+        return { response: { kind: 'events', events: events.map(frame => ok(frame.event)) } };
+      },
+    }, async () => await withMockedTavily(() => {}, async () =>
+      await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+        body: {
+          model, stream, input: 'Search', tools: [{ type: 'web_search' }],
+          ...(exhaustedFollowUp ? { max_tool_calls: 1 } : { tool_choice: 'none' }),
+        },
+      })));
+    expect(round).toBe(exhaustedFollowUp ? 2 : 1);
+    if (stream) {
+      expect(response.status, bodyText).toBe(200);
+      const frames = parseSseEvents(bodyText);
+      expect(frames.some(f => f.event === 'error')).toBe(true);
+      const terminal = (JSON.parse(frames.find(f => f.event === 'response.failed')!.data) as { response: OpenAIResponsesResultEx }).response;
+      expect(terminal.status).toBe('failed');
+      expect(terminal.error?.code).toBe('server_error');
+    } else {
+      expect(response.status, bodyText).toBe(500);
+      expect(JSON.parse(bodyText)).toMatchObject({ type: 'error', code: 'server_error' });
     }
   });
 

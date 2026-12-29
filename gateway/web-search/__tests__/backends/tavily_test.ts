@@ -49,6 +49,23 @@ test('createTavilyWebSearchBackend sends bearer auth and domain filters', async 
   );
 });
 
+test('createTavilyWebSearchBackend requests strict cache mode when live access is disabled', async () => {
+  const bodies: Record<string, unknown>[] = [];
+  await withMockedFetch(
+    async incoming => {
+      bodies.push(JSON.parse(await incoming.text()) as Record<string, unknown>);
+      return jsonResponse({ results: [] });
+    },
+    async () => {
+      const provider = createTavilyWebSearchBackend('tvly-test');
+      await provider.search({ query: 'React', access: 'cached' });
+      await provider.search({ query: 'React', access: 'indexed' });
+      await provider.search({ query: 'React', access: 'live' });
+      assertEquals(bodies.map(body => body.max_age_hours), [-1, -1, undefined]);
+    },
+  );
+});
+
 test('createTavilyWebSearchBackend maps recencyDays to a publish-date window', async () => {
   for (const [days, expected] of [[1, 'day'], [3, 'week'], [10, 'month'], [400, 'year']] as const) {
     let request: Request | undefined;

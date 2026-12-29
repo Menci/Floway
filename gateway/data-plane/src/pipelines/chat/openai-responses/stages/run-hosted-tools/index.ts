@@ -216,6 +216,8 @@ interface TurnSummary {
   readonly dispatchedSlots: DispatchedHostedToolSlot[];
   readonly sawServerToolCall: boolean;
   readonly sawClientToolCall: boolean;
+  readonly sawRejectedHostedCall: boolean;
+  readonly sawAnswerOutput: boolean;
   readonly turnUsage: OpenAIResponsesUsage | undefined;
   readonly terminalStatus: UpstreamTerminal;
 }
@@ -838,6 +840,8 @@ const consumeTurnStreaming = async function* (args: {
   const dispatchedSlots: DispatchedHostedToolSlot[] = [];
   let sawServerToolCall = false;
   let sawClientToolCall = false;
+  let sawRejectedHostedCall = false;
+  let sawAnswerOutput = false;
   let turnUsage: OpenAIResponsesUsage | undefined;
   let terminalStatus: UpstreamTerminal | undefined;
   let errorEvent: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> | undefined;
@@ -869,6 +873,8 @@ const consumeTurnStreaming = async function* (args: {
         dispatchedSlots,
         sawServerToolCall,
         sawClientToolCall,
+        sawRejectedHostedCall,
+        sawAnswerOutput,
         turnUsage,
         terminalStatus: { kind: 'stream-error', error: item.error },
       };
@@ -927,6 +933,7 @@ const consumeTurnStreaming = async function* (args: {
       }
 
       if (addedItem.type === 'function_call' || addedItem.type === 'custom_tool_call') sawClientToolCall = true;
+      if (addedItem.type !== 'reasoning') sawAnswerOutput = true;
 
       const downstreamIndex = merge.outputIndex++;
       openItems.set(upstreamIndex, downstreamIndex);
@@ -968,6 +975,7 @@ const consumeTurnStreaming = async function* (args: {
           openItems.set(upstreamIndex, downstreamIndex);
           if (itemId !== undefined) openItemIds.set(upstreamIndex, itemId);
           sawClientToolCall = true;
+          sawAnswerOutput = true;
           yield stamp({
             type: 'response.output_item.added',
             output_index: downstreamIndex,
@@ -983,7 +991,10 @@ const consumeTurnStreaming = async function* (args: {
         }
         // Several calls may arrive in one batch. Reserve before dispatch so a
         // rejected call neither starts work nor consumes a stream output index.
-        if (!allowsHostedCall(args.toolChoice, event.item.name) || !reserveHostedCall(loopState)) continue;
+        if (!allowsHostedCall(args.toolChoice, event.item.name) || !reserveHostedCall(loopState)) {
+          sawRejectedHostedCall = true;
+          continue;
+        }
         const call: InterceptedFunctionCall = {
           functionCall: event.item,
           parsedArguments: parseServerToolArguments(event.item.arguments),
@@ -1064,6 +1075,8 @@ const consumeTurnStreaming = async function* (args: {
       dispatchedSlots,
       sawServerToolCall,
       sawClientToolCall,
+      sawRejectedHostedCall,
+      sawAnswerOutput,
       turnUsage,
       terminalStatus: { kind: 'stream-error', error: abortedStreamErrorFromSignal(producerCtx.producer.signal) },
     };
@@ -1118,7 +1131,15 @@ const consumeTurnStreaming = async function* (args: {
     };
   }
 
-  return { dispatchedSlots, sawServerToolCall, sawClientToolCall, turnUsage, terminalStatus };
+  return {
+    dispatchedSlots,
+    sawServerToolCall,
+    sawClientToolCall,
+    sawRejectedHostedCall,
+    sawAnswerOutput,
+    turnUsage,
+    terminalStatus,
+  };
 };
 
 const errorEventFromOperationError = (
@@ -1601,6 +1622,21 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
             }
 
             if (!turn.sawServerToolCall && !turn.sawClientToolCall) {
+              if (turn.sawRejectedHostedCall && !turn.sawAnswerOutput) {
+                const failure: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> = {
+                  type: 'error',
+                  code: 'server_error',
+                  message: 'Upstream model only invoked disallowed hosted tools and produced no answer.',
+                  param: null,
+                  sequence_number: merge.sequenceNumber++,
+                };
+                yield ok(failure);
+                yield synthesizeTerminalEnvelope(merge, {
+                  kind: 'failed',
+                  error: responseErrorFromEvent(failure),
+                }, active);
+                return;
+              }
               yield synthesizeTerminalEnvelope(merge, { kind: 'completed' }, active);
               return;
             }

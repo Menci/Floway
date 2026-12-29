@@ -230,7 +230,7 @@ export const projectResponsesSearch = (
     const queries: string[] = [];
     const results: OpenAIResponsesWebSearchTextResult[] = [];
     const sources: { type: 'url'; url: string }[] = [];
-    let showSources = includeSources && commands.length > 1;
+    let showSources = false;
     let reportedConfigurationFailure = false;
     for (const [index, command] of commands.entries()) {
       if (command.kind !== 'search') throw new Error('Mixed hosted web search call');
@@ -243,9 +243,11 @@ export const projectResponsesSearch = (
       }
       const entries = queryResults(outcome);
       results.push(...entries);
-      if (includeSources && outcome.status === 'ok') {
+      if (includeSources && (outcome.status === 'ok' || outcome.status === 'skipped')) {
         showSources = true;
-        for (const entry of entries) sources.push({ type: 'url', url: entry.url });
+        if (outcome.status === 'ok') {
+          for (const entry of entries) sources.push({ type: 'url', url: entry.url });
+        }
       }
     }
     return {

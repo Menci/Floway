@@ -15,7 +15,6 @@ export interface LocalWebSearchService {
   resolveBackend(): Promise<BackendAvailability>;
   createSession(opts: {
     readonly apiKeyId: string;
-    readonly pageMatching?: 'one-to-one' | 'by-url';
   }): SearchSession;
 }
 

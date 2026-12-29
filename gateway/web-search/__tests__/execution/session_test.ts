@@ -119,6 +119,39 @@ test('narrows domain hints in either direction and checks every hit before retur
   expect(await repo.webSearchUsage.listAll()).toMatchObject([{ requests: 1 }]);
 });
 
+test('treats empty domain lists as unrestricted and enforces path segment boundaries', async () => {
+  const urls = [
+    'https://example.com/docs',
+    'https://example.com/docs/guide',
+    'https://example.com/docs-evil/secret',
+    'https://example.com/a/byz/b',
+    'https://example.com/a/x/byz',
+  ];
+  const { session } = sessionFor({
+    search: async () => ({ type: 'ok', results: urls.map(url => ({ title: url, url, content: [] })) }),
+  });
+  const signal = new AbortController().signal;
+  const unrestricted = await session.execute({
+    operations: [{ kind: 'search', id: 1, query: 'all' }],
+    filters: { allowedDomains: [], blockedDomains: [] },
+  }, signal);
+  expect(unrestricted.outcomes).toMatchObject([{ status: 'ok', value: { hits: urls.map(url => ({ url })) } }]);
+  const scoped = await session.execute({
+    operations: [{ kind: 'search', id: 2, query: 'docs' }],
+    filters: { allowedDomains: ['example.com/docs', 'example.com/a/*/b'] },
+  }, signal);
+  expect(scoped.outcomes).toMatchObject([{
+    status: 'ok',
+    value: {
+      hits: [
+        { url: 'https://example.com/docs' },
+        { url: 'https://example.com/docs/guide' },
+        { url: 'https://example.com/a/byz/b' },
+      ],
+    },
+  }]);
+});
+
 test('Web IQ filters redirected hits by destination without treating a click path as the source path', async () => {
   const url = 'https://relay.test/click/1';
   const result = { title: 'Guide', url, clickUrl: url, domain: 'Docs.Example.com' };

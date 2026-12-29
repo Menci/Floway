@@ -548,6 +548,8 @@ interface ShimStreamingState {
   downstreamIndexOffset: number;
   executedSearchCount: number;
   interceptedSearches: number;
+  excludedSearches: number;
+  emittedAnswerBlock: boolean;
   hasRemainingClientToolUse: boolean;
 }
 
@@ -627,7 +629,9 @@ const runWebSearchStopHandler = async function* (
       filters: state.filters,
     }, signal);
     const outcome = result.outcomes[0]!;
-    if (outcome.status !== 'skipped') shimState.executedSearchCount += 1;
+    if (outcome.status !== 'skipped' && !(outcome.status === 'failed' && outcome.scope === 'configuration')) {
+      shimState.executedSearchCount += 1;
+    }
     if (outcome.status === 'failed') {
       const code = outcome.error.code;
       return buildNativeWebSearchErrorResultBlock(block.upstreamToolUseId, code === 'missing-page' ? 'unavailable' : code);
@@ -672,6 +676,8 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
       downstreamIndexOffset: 0,
       executedSearchCount: 0,
       interceptedSearches: 0,
+      excludedSearches: 0,
+      emittedAnswerBlock: false,
       hasRemainingClientToolUse: false,
     };
 
@@ -702,6 +708,7 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
         if (state.mode !== 'replay_only' && event.content_block.type === 'tool_use' && event.content_block.name === WEB_SEARCH_TOOL_NAME) {
           if (state.mode === 'excluded') {
             activeBlocks.set(eventIndex, { kind: 'excluded' });
+            shimState.excludedSearches += 1;
             shimState.downstreamIndexOffset -= 1;
             return;
           }
@@ -714,6 +721,10 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
           });
           activeWebSearchIndex = eventIndex;
           return;
+        }
+
+        if (event.content_block.type !== 'thinking' && event.content_block.type !== 'redacted_thinking') {
+          shimState.emittedAnswerBlock = true;
         }
 
         if (event.content_block.type === 'text') {
@@ -793,6 +804,17 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
 
       if (event.type === 'message_delta') {
         const interceptedAny = shimState.interceptedSearches > 0;
+        if (!interceptedAny && shimState.excludedSearches > 0 && !shimState.emittedAnswerBlock) {
+          terminated = true;
+          yield ok({
+            type: 'error',
+            error: {
+              type: 'api_error',
+              message: 'Upstream model only invoked disallowed web_search tool calls and produced no answer.',
+            },
+          });
+          return;
+        }
         const baseUsage = event.usage ?? EMPTY_MESSAGES_USAGE_DELTA;
         const newUsage = shimState.executedSearchCount > 0
           ? {

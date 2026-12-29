@@ -9,7 +9,7 @@ import {
   settleHostedToolExecution,
   type PerQueryResultEntry,
 } from './shared.ts';
-import { extractUrlHostname } from '@floway-dev/gateway-web-search';
+import { extractUrlHostname, type SearchSession } from '@floway-dev/gateway-web-search';
 import { isJsonObject } from '@floway-dev/json-shared';
 import type {
   GeminiGenerateContentCandidate,
@@ -177,6 +177,7 @@ export const urlContextHostedTool: HostedToolRegistration = ({ payload, model, t
 
   const collector = createUrlContextCollector();
   let fetchedUrlCount = 0;
+  let session: SearchSession | undefined;
 
   return {
     type: 'ok',
@@ -261,16 +262,19 @@ export const urlContextHostedTool: HostedToolRegistration = ({ payload, model, t
             async () => {
               const configured = await producer.services.localWebSearch.resolveBackend();
               if (configured.type === 'enabled') {
-                const session = producer.services.localWebSearch.createSession({
+                session ??= producer.services.localWebSearch.createSession({
                   apiKeyId: producer.services.auth.apiKey.id,
-                  pageMatching: 'by-url',
                 });
                 const { outcomes } = await session.execute({
                   operations: urlsToFetch.map((url, id) => ({ kind: 'open', id, url } as const)),
                   limits: { maxPageBytes: MAX_URL_CONTEXT_PAGE_BYTES },
                 }, signal);
                 const first = outcomes[0]!;
-                if (first.status === 'failed' && first.scope === 'batch') {
+                if (
+                  first.status === 'failed'
+                  && first.scope === 'batch'
+                  && outcomes.every(outcome => outcome.status === 'failed' && outcome.scope === 'batch')
+                ) {
                   return buildBatchErrorResult(first.error.message ?? `URL retrieval failed (${first.error.code}).`);
                 }
 
