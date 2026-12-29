@@ -2,7 +2,7 @@ import type { IRInputAssistantItemWithCallIds, IRInputClientItemWithCallIds, IRI
 import { requireStreaming } from '../../../ir/input/streaming.ts';
 import type { IRInputRequestHeader, IRInputSettings, IRInputTool, IRInputToolChoice, IRInputDocument, IRInputMedia, IRInputToolResultContentPart, IRInputClientItem } from '../../../ir/input/types.ts';
 import { requireKnownCustomToolFormat } from '../../../shared/custom-tool.ts';
-import { isDataURL, toBase64DataURL } from '../../../shared/data-url.ts';
+import { isDataURL, parseDataURL, toBase64DataURL } from '../../../shared/data-url.ts';
 import { DOCUMENT_CLOSE_TAG, documentImage, documentOpening } from '../../../shared/document.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { reasoningEffortForBudget } from '../../../shared/reasoning-budget.ts';
@@ -23,9 +23,32 @@ import type {
 
 // Chat Completions names a container while the input IR keeps MIME types.
 const audioFormat = (mediaType: string): string => {
-  if (mediaType === 'audio/wav') return 'wav';
-  if (mediaType === 'audio/mpeg' || mediaType === 'audio/mp3') return 'mp3';
+  const base = mediaType.split(';', 1)[0]!.trim().toLowerCase();
+  if (base === 'audio/wav') return 'wav';
+  if (base === 'audio/mpeg' || base === 'audio/mp3') return 'mp3';
   throw new TranslateInputException(`Cannot translate audio MIME type '${mediaType}' to OpenAI Chat Completions.`);
+};
+
+const audioFromDataUrl = (url: TextValue): OpenAIChatCompletionsUserContentPart<TextValue> => {
+  const parsed = parseDataURL(url);
+  if (parsed.media_type === undefined) throw new TranslateInputException('Cannot translate an untyped audio data URL to OpenAI Chat Completions.');
+  return { type: 'input_audio', input_audio: { data: parsed.data, format: audioFormat(parsed.media_type) } };
+};
+
+const audioPart = (media: IRInputMedia): OpenAIChatCompletionsUserContentPart<TextValue> => {
+  switch (media.source_kind) {
+  case 'base64':
+    if (media.media_type === undefined) throw new TranslateInputException('Cannot translate untyped audio to OpenAI Chat Completions.');
+    return { type: 'input_audio', input_audio: { data: media.data, format: audioFormat(media.media_type) } };
+  case 'url':
+    if (!isDataURL(media.url)) throw new TranslateInputException('Cannot translate a remote audio URL to OpenAI Chat Completions.');
+    return audioFromDataUrl(media.url);
+  case 'data':
+    if (!isDataURL(media.data)) throw new TranslateInputException('Cannot translate untyped audio data to OpenAI Chat Completions.');
+    return audioFromDataUrl(media.data);
+  case 'file':
+    throw new TranslateInputException('Cannot translate file_id-only audio content to OpenAI Chat Completions.');
+  }
 };
 
 const dataUrl = (media: Extract<IRInputMedia, { source_kind: 'base64' }>, requireMediaType: boolean): TextValue => media.media_type === undefined && !requireMediaType
@@ -73,14 +96,14 @@ const userContent = (item: Extract<IRInputClientItem, { type: 'message'; role: '
     case 'image': return imageUrlPart(part.image, part.detail);
     case 'file': return filePart(part.file, part.filename);
     case 'document': return documentParts(part.document);
-    case 'audio': return { type: 'input_audio' as const, input_audio: { data: part.audio.data, format: audioFormat(part.audio.media_type) } };
+    case 'audio': return audioPart(part.audio);
     }
   });
 };
 
 /**
  * A Chat `tool` message admits only text, while the input IR tool result may carry
- * attachments. Image, file, and document parts are lifted into a user message
+ * attachments. Image, file, audio, and document parts are lifted into a user message
  * that follows the result, so the target still receives them.
  *
  * https://github.com/openai/openai-node/blob/61539248cbe04665de68a71e6fd878127ae4db87/src/resources/chat/completions/completions.ts#L1893-L1908
@@ -95,10 +118,11 @@ const openaiChatCompletionsToolResultContent = (
   const lifted = output.flatMap(part => part.type === 'image'
     ? [imageUrlPart(part.image, part.detail)]
     : part.type === 'file' ? [filePart(part.file, part.filename)]
-      : part.type === 'document' ? documentParts(part.document) : []);
+      : part.type === 'audio' ? [audioPart(part.audio)]
+        : part.type === 'document' ? documentParts(part.document) : []);
   if (lifted.length === 0) return { content: text, lifted: [] };
-  const kinds = new Set(output.flatMap(part => part.type === 'image' || part.type === 'file' || part.type === 'document' ? [part.type] : []));
-  const noun = kinds.size > 1 ? 'Attachments' : kinds.has('image') ? 'Image output' : kinds.has('file') ? 'File output' : 'Document output';
+  const kinds = new Set(output.flatMap(part => part.type === 'image' || part.type === 'file' || part.type === 'audio' || part.type === 'document' ? [part.type] : []));
+  const noun = kinds.size > 1 ? 'Attachments' : kinds.has('image') ? 'Image output' : kinds.has('file') ? 'File output' : kinds.has('audio') ? 'Audio output' : 'Document output';
   return {
     content: !isTextValueNonEmpty(text) ? `${noun} is attached in the following user message.` : text,
     lifted: [{ type: 'text', text: `${noun} from tool call ${callId}:` }, ...lifted],

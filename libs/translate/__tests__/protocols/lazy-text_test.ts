@@ -585,6 +585,90 @@ test('non-canonical UTF-8 blob LazyText data URLs unspill selectively for Anthro
   expect(await unspillAllLazyText(chatLazy.target, fixture.store)).toEqual(chatFlat.target);
 });
 
+test('OpenAI Responses input_audio preserves canonical LazyText on Gemini and Chat Completions and unspills only non-canonical audio data URLs on Chat Completions', async () => {
+  const fixture = createLazyFixtureStore();
+  const sidecarCodec = createTestSidecarCodec('lazy-responses-audio');
+  const wavBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 1, 2, 3, 4, 5, 6]);
+  const { lazy: lazyWav } = fixture.base64Lazy(wavBytes);
+  const canonicalAudioUrl = lazy`data:audio/wav;base64,${lazyWav}`;
+
+  const canonicalPayload: CanonicalOpenAIResponsesPayload<TextValue> = {
+    stream: true,
+    tools: [{ type: 'function', name: 'capture_audio', parameters: { type: 'object' } }],
+    input: [
+      {
+        type: 'message',
+        role: 'user',
+        content: [{ type: 'input_audio', audio_url: canonicalAudioUrl }],
+      },
+      { type: 'function_call', call_id: 'call_audio', name: 'capture_audio', arguments: '{}' },
+      {
+        type: 'function_call_output',
+        call_id: 'call_audio',
+        output: [{ type: 'input_audio', audio_url: canonicalAudioUrl }],
+      },
+    ],
+  };
+  const flatCanonical = await unspillAllLazyText(canonicalPayload, fixture.store);
+  fixture.getSpy.mockClear();
+
+  const geminiLazy = await requireTrip(routeOpenAIResponsesViaGeminiGenerateContent(canonicalPayload, { sidecarCodec, fileStore: fixture.store }));
+  const geminiFlat = await requireTrip(routeOpenAIResponsesViaGeminiGenerateContent(flatCanonical, { sidecarCodec }));
+  expect(fixture.getSpy).not.toHaveBeenCalled();
+  expect(isLazyText(geminiLazy.target.contents[0]!.parts![0]!.inlineData?.data)).toBe(true);
+  expect(isLazyText(geminiLazy.target.contents[2]!.parts![0]!.functionResponse?.parts?.[0]?.inlineData.data)).toBe(true);
+  expect(await unspillAllLazyText(geminiLazy.target, fixture.store)).toEqual(geminiFlat.target);
+
+  fixture.getSpy.mockClear();
+  const chatLazy = await requireTrip(routeOpenAIResponsesViaOpenAIChatCompletions(canonicalPayload, { sidecarCodec, fileStore: fixture.store }));
+  const chatFlat = await requireTrip(routeOpenAIResponsesViaOpenAIChatCompletions(flatCanonical, { sidecarCodec }));
+  expect(fixture.getSpy).not.toHaveBeenCalled();
+  const chatUserAudio = (chatLazy.target.messages[0]!.content as Array<{ input_audio: { data: unknown } }>)[0]!;
+  const chatLiftedAudio = (chatLazy.target.messages[3]!.content as Array<{ input_audio?: { data: unknown } }>)[1]!;
+  expect(isLazyText(chatUserAudio.input_audio.data)).toBe(true);
+  expect(isLazyText(chatLiftedAudio.input_audio?.data)).toBe(true);
+  expect(await unspillAllLazyText(chatLazy.target, fixture.store)).toEqual(chatFlat.target);
+
+  // Reverse directions (Gemini & Chat Completions -> OpenAI Responses) also keep audio lazy.
+  fixture.getSpy.mockClear();
+  const fromGemini = await requireTrip(routeGeminiGenerateContentViaOpenAIResponses({
+    contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'audio/ogg', data: lazyWav } }] }],
+  }, { sidecarCodec }));
+  expect(isLazyText((fromGemini.target.input[0] as { content: Array<{ audio_url: unknown }> }).content[0]!.audio_url)).toBe(true);
+  const fromChat = await requireTrip(routeOpenAIChatCompletionsViaOpenAIResponses({
+    stream: true,
+    messages: [{ role: 'user', content: [{ type: 'input_audio', input_audio: { format: 'wav', data: lazyWav } }] }],
+  }, { sidecarCodec }));
+  expect(isLazyText((fromChat.target.input[0] as { content: Array<{ audio_url: unknown }> }).content[0]!.audio_url)).toBe(true);
+  expect(fixture.getSpy).not.toHaveBeenCalled();
+
+  // On Chat Completions, a non-canonical audio data URL unspills while a sibling non-canonical image URL stays lazy.
+  const nonCanonicalTail = `${encodeBase64(wavBytes).slice(0, 4)}\n${encodeBase64(wavBytes).slice(4)}`;
+  const mixedPayload: CanonicalOpenAIResponsesPayload<TextValue> = {
+    stream: true,
+    input: [{
+      type: 'message',
+      role: 'user',
+      content: [
+        { type: 'input_image', image_url: lazy`data:image/png;base64,${fixture.utf8Lazy(nonCanonicalTail)}` },
+        { type: 'input_audio', audio_url: lazy`data:audio/wav;base64,${fixture.utf8Lazy(nonCanonicalTail)}` },
+      ],
+    }],
+  };
+  const flatMixed = await unspillAllLazyText(mixedPayload, fixture.store);
+  fixture.getSpy.mockClear();
+
+  await expect(routeOpenAIResponsesViaOpenAIChatCompletions(mixedPayload, { sidecarCodec }))
+    .rejects.toThrow('Cannot unspill LazyText without a fileStore');
+  const mixedLazy = await requireTrip(routeOpenAIResponsesViaOpenAIChatCompletions(mixedPayload, { sidecarCodec, fileStore: fixture.store }));
+  const mixedFlat = await requireTrip(routeOpenAIResponsesViaOpenAIChatCompletions(flatMixed, { sidecarCodec }));
+  expect(fixture.getSpy).toHaveBeenCalledTimes(1);
+  const mixedParts = mixedLazy.target.messages[0]!.content as Array<Record<string, unknown>>;
+  expect(isLazyText((mixedParts[0]!.image_url as { url: unknown }).url)).toBe(true);
+  expect(typeof (mixedParts[1]!.input_audio as { data: unknown }).data).toBe('string');
+  expect(await unspillAllLazyText(mixedLazy.target, fixture.store)).toEqual(mixedFlat.target);
+});
+
 test('createTurnDigestComputer and createTurnDigestVerifier reject spilled LazyText before calling materialOf', async () => {
   const fixture = createLazyFixtureStore();
   const lazyText = fixture.utf8Lazy('never coerce to [object Object]');
