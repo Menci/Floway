@@ -41,8 +41,9 @@ interface Misbehavior {
   answer?: (path: string) => Response | undefined;
 }
 
-const setup = async (settings: Partial<SingleSignOnSettings> = {}) => {
+const setup = async (settings: Partial<SingleSignOnSettings> = {}, publicOrigin: string | null = ORIGIN) => {
   const { repo, adminSession } = await setupAppTest();
+  await repo.siteSettings.save({ siteName: null, publicOrigin, offloadLargeRequestFields: null });
   const group = await repo.groups.create('Members', 120);
   const secondaryGroup = await repo.groups.create('Engineering', 210);
   await repo.singleSignOn.save({
@@ -51,7 +52,6 @@ const setup = async (settings: Partial<SingleSignOnSettings> = {}) => {
     issuer,
     clientId: CLIENT_ID,
     clientSecret: CLIENT_SECRET,
-    publicOrigin: ORIGIN,
     scopes: 'openid profile email',
     defaultGroupIds: [group.id, secondaryGroup.id],
     sessionTtlHours: 168,
@@ -118,7 +118,7 @@ test.each([
   [ORIGIN, /^__Host-floway_sign_in_/, ['HttpOnly', 'Max-Age=600', 'Path=/', 'SameSite=Strict', 'Secure']],
   ['http://127.0.0.1:5174', /^floway_sign_in_/, ['HttpOnly', 'Max-Age=600', 'Path=/', 'SameSite=Strict']],
 ])('starting from %s sends the browser to the provider and seals the attempt in a strict cookie', async (origin, name, attributes) => {
-  await setup({ publicOrigin: origin });
+  await setup({}, origin);
   const response = await requestApp('/auth/oidc/start', {});
   const location = new URL(response.headers.get('location')!);
   expect(location.origin + location.pathname).toBe('https://sso.example.com/authorize');

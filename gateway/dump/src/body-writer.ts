@@ -206,13 +206,6 @@ export const createDumpSpillSession = (options: {
     createRequestWriter,
     createBlobWriter,
 
-    async captureRequestBytes(bytes: Uint8Array, contentType: string): Promise<DumpRequestBody> {
-      if (bytes.byteLength === 0) {
-        return { kind: 'bytes', bytes: EMPTY_BYTES, encoding: detectBytesEncoding(EMPTY_BYTES, contentType) };
-      }
-      return await writeAllBytes(createRequestWriter(contentType), bytes);
-    },
-
     async captureBlobBytes(bytes: Uint8Array, contentType: string): Promise<DumpBlobBody> {
       if (bytes.byteLength === 0) {
         return { kind: 'bytes', bytes: EMPTY_BYTES, encoding: detectBytesEncoding(EMPTY_BYTES, contentType) };

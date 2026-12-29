@@ -10,8 +10,8 @@ import { makeStyles } from '@floway-dev/web-winui';
 const failedAvatarEmails = new Set<string>();
 
 // Fluent's AvatarSize steps skip 22 (16 | 20 | 24) and 92 (72 | 96); Griffel's
-// mergeClasses replaces the nearest step's width/height atoms while keeping its
-// initials typography step.
+// mergeClasses replaces the nearest step's width/height atoms while
+// `--floway-person-picture-size` drives the proportional initials font size.
 const useStyles = makeStyles({
   size22: {
     height: '22px',
@@ -26,8 +26,8 @@ const useStyles = makeStyles({
 const SIZE_22_STYLE = { '--floway-person-picture-size': '22px' } as CSSProperties;
 const SIZE_92_STYLE = { '--floway-person-picture-size': '92px' } as CSSProperties;
 
-// Identity pictures intentionally use Fluent Web's username-derived palette
-// and typography rather than WinUI PersonPicture's neutral appearance.
+// Identity pictures use Fluent Web's username-derived palette alongside WinUI
+// PersonPicture's proportional initials sizing.
 // https://github.com/microsoft/fluentui/blob/4aa1084999a8c1ac7245724ad6c76210fe80acf6/packages/react-components/react-avatar/library/src/components/Avatar/useAvatar.tsx#L35-L39
 export function UserAvatar({ email, size = 24, username }: {
   email?: string | null | undefined;

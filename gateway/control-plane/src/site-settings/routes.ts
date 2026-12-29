@@ -6,6 +6,7 @@ import { getRuntimeKind } from '@floway-dev/platform';
 
 const siteSettingsToWire = (settings: SiteSettings) => ({
   site_name: settings.siteName,
+  public_origin: settings.publicOrigin,
   offload_large_request_fields: settings.offloadLargeRequestFields,
   offload_large_request_fields_default: defaultOffloadLargeRequestFields(getRuntimeKind()),
 });
@@ -16,11 +17,16 @@ export const getSiteSettings = async (c: AuthedContext) => {
 };
 
 export const putSiteSettings = async (c: CtxWithJson<typeof siteSettingsBody>) => {
-  const { site_name, offload_large_request_fields } = c.req.valid('json');
+  const { site_name, public_origin, offload_large_request_fields } = c.req.valid('json');
+  const repo = getRepo();
+  if (public_origin === null && (await repo.singleSignOn.get()).enabled) {
+    return c.json({ error: 'Cannot clear External URL while single sign-on is enabled.' }, 400);
+  }
   const settings: SiteSettings = {
     siteName: site_name,
+    publicOrigin: public_origin,
     offloadLargeRequestFields: offload_large_request_fields,
   };
-  await getRepo().siteSettings.save(settings);
+  await repo.siteSettings.save(settings);
   return c.json(siteSettingsToWire(settings));
 };

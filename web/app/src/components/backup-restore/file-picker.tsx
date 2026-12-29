@@ -1,6 +1,6 @@
 import type { DragEventHandler, ReactNode } from 'react';
 
-import { TIGHT_STACK_CLASS } from '@floway-dev/web-ui';
+import { AdaptiveTime, TIGHT_STACK_CLASS } from '@floway-dev/web-ui';
 import { Text, makeStyles, mergeClasses } from '@floway-dev/web-winui';
 
 // Full-bleed interactive secondary dropzone band seated directly inside an
@@ -89,7 +89,7 @@ export function BackupFileSummary({ action, exportedAt, name }: {
   return <div className="flex items-center gap-3 flex-wrap min-w-0">
     <div className="min-w-0 flex-1 grid">
       <Text block>{name}</Text>
-      {exportedAt !== undefined && <Text block size={200} className="text-fui-fg2 tabular-nums">{exportedAt}</Text>}
+      {exportedAt !== undefined && <Text block size={200} className="text-fui-fg2 tabular-nums"><AdaptiveTime value={exportedAt} /></Text>}
     </div>
     {action}
   </div>;

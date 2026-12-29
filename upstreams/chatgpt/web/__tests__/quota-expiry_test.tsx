@@ -58,8 +58,9 @@ beforeEach(() => { setTestQuotaDisplay('remaining'); });
 afterEach(() => { vi.useRealTimers(); });
 
 const rateLimited = t('upstreamWeb.signals.rateLimited');
+const rateLimitedBadgePrefix = t('upstreamVendors.chatgpt.editor.rateLimitedRelative', { time: '' }).split('(')[0]!;
 const rateLimitedUntil = (node: Element | null) =>
-  node?.textContent?.startsWith(t('upstreamVendors.chatgpt.editor.rateLimitedUntil', { time: '' })) ?? false;
+  node?.textContent?.startsWith(rateLimitedBadgePrefix) ?? false;
 const heavyStatus = (percent: number) => t('upstreamVendors.chatgpt.editor.status.heavy', { percent });
 const remaining = (percent: number) => t('upstreamWeb.editor.quotaRemainingPercent', { percent });
 

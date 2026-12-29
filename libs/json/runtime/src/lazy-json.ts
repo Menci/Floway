@@ -3,8 +3,9 @@ import {
   emitJsonStringContentBytes,
   encodeBase64,
   isLazyText,
-  isRawNumber,
+  isRawJson,
   jsonEscapedStringUtf8ByteLength,
+  replaceJsonValue,
   sliceEndOutsideSurrogatePair,
   type ExternalBlobRef,
   type LazyText,
@@ -35,31 +36,6 @@ interface LazyJsonPlan {
   readonly blobRefs: readonly ExternalBlobRef[];
   readonly contentLength: number;
 }
-
-// Mirrors `jsonByteChunks`'s `replaceJsonValue` so `toJSON`, omitted
-// functions/symbols, and boxed primitives match byte-for-byte.
-const replaceJsonValue = (raw: unknown, key: string): unknown => {
-  let value = raw;
-  if (
-    value !== null
-    && value !== undefined
-    && !isLazyText(value)
-    && !isRawNumber(value)
-    && typeof (value as { toJSON?: unknown }).toJSON === 'function'
-  ) {
-    value = (value as { toJSON: (propertyKey: string) => unknown }).toJSON(key);
-  }
-  if (typeof value === 'function' || typeof value === 'symbol') {
-    return undefined;
-  }
-  if (typeof value === 'object' && value !== null && !isLazyText(value) && !isRawNumber(value)) {
-    const ctor = (value as { constructor?: unknown }).constructor;
-    if (ctor === String || ctor === Number || ctor === Boolean) {
-      return value.valueOf();
-    }
-  }
-  return value;
-};
 
 const validateBlobRefLengths = (blob: ExternalBlobRef): void => {
   if (!Number.isSafeInteger(blob.rawByteLength) || blob.rawByteLength < 0) {
@@ -136,7 +112,7 @@ const compileLazyJsonPlan = (rootValue: unknown): LazyJsonPlan => {
       appendLazyText(value);
       return;
     }
-    if (isRawNumber(value)) {
+    if (isRawJson(value)) {
       appendLiteral(value.rawJSON);
       return;
     }

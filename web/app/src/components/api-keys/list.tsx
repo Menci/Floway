@@ -6,7 +6,7 @@ import { type TFunction, useTranslation } from '../../i18n/translation';
 import { KeyIcon } from './key-icons';
 import { sortApiKeysByName } from '@floway-dev/gateway-contracts';
 import { useLocale } from '@floway-dev/web-i18n';
-import { dateTime, relativeTime, shortDate, slideForwardNavigation, useNow } from '@floway-dev/web-lib';
+import { adaptiveTimeParts, dateTime, slideForwardNavigation, useNow } from '@floway-dev/web-lib';
 import {
   ConfirmFlyoutPopover,
   SETTINGS_CARD_TRIGGER_PROPS,
@@ -327,6 +327,6 @@ const formatLastUsedSummary = (
   t: TFunction,
 ): string => {
   if (!key.last_used_at) return t('apiKeys.list.neverUsed');
-  return relativeTime(key.last_used_at, locale, { now })
-    ?? t('apiKeys.list.usedOn', { date: shortDate(key.last_used_at, locale) });
+  const { text, isRelative } = adaptiveTimeParts(key.last_used_at, locale, { now });
+  return isRelative ? text : t('apiKeys.list.usedOn', { date: text });
 };

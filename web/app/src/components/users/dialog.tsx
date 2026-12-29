@@ -8,7 +8,7 @@ import { api, callApi } from '../../api/client';
 import type { ControlPlaneUser } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
 import { GroupsCombobox, type GroupOption } from '../groups/field';
-import { DialogShell, Input, OutcomeMessageBar, useOutcomeToasts, SettingsCard, SettingsSwitch, TruncationTooltip, useDiscardGuard } from '@floway-dev/web-ui';
+import { DialogShell, Input, OutcomeMessageBar, useOutcomeToasts, SETTINGS_READOUT_MAX_WIDTH_CLASS, SettingsCard, SettingsSwitch, TruncationTooltip, useDiscardGuard } from '@floway-dev/web-ui';
 import {
   Button,
   DialogActions,
@@ -202,7 +202,7 @@ export function UserDialog(props: UserDialogProps) {
       {props.mode === 'edit' && props.user.externalIdentity !== null && (
         <SettingsCard
           action={<TruncationTooltip content={props.user.externalIdentity.providerUsername} relationship="label">
-            {ref => <Text block className="text-fui-fg2 max-w-[220px]" font="monospace" ref={ref} size={200} truncate wrap={false}>{props.user.externalIdentity!.providerUsername}</Text>}
+            {ref => <Text block className={`text-fui-fg2 ${SETTINGS_READOUT_MAX_WIDTH_CLASS}`} font="monospace" ref={ref} size={200} truncate wrap={false}>{props.user.externalIdentity!.providerUsername}</Text>}
           </TruncationTooltip>}
           description={t('directory.users.form.singleSignOnDescription')}
           header={t('directory.users.form.singleSignOn')}

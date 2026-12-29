@@ -1,3 +1,4 @@
+import { validateWebSearchQuery } from './backends/shared.ts';
 import type {
   WebSearchBackend,
   WebSearchBackendName,
@@ -19,7 +20,11 @@ interface RecordableSearchOptions {
 const runAndRecordSearchUsage = async <TResult>(
   opts: RecordableSearchOptions,
   execute: () => Promise<TResult>,
-): Promise<TResult> => {
+) => {
+  // A provider's HTTP 400 can carry the same error code as a local rejection.
+  const validated = validateWebSearchQuery(opts.request.query);
+  if (validated.type === 'error') return validated.result;
+
   try {
     return await execute();
   } finally {

@@ -4,9 +4,8 @@ import { accountStatus, type ChatGPTRecord, chatgptRenewable, findCredential, la
 import { ChatGPTResetCards } from './reset-cards';
 import { useTranslation } from './translation';
 import { QuotaProgressRow, shortAccountId, UpstreamKindIcon, useQuotaDisplay, WALL_CLOCK_REFRESH_MS } from '@floway-dev/upstream-web';
-import { useLocale } from '@floway-dev/web-i18n';
-import { dateTime, useNow } from '@floway-dev/web-lib';
-import { StatusBadge, TruncationTooltip } from '@floway-dev/web-ui';
+import { useNow } from '@floway-dev/web-lib';
+import { AdaptiveTime, StatusBadge, TruncationTooltip } from '@floway-dev/web-ui';
 import { Text } from '@floway-dev/web-winui';
 
 export function ChatGPTAccountCard({ readOnly = false, record }: {
@@ -16,7 +15,6 @@ export function ChatGPTAccountCard({ readOnly = false, record }: {
   const { t } = useTranslation();
   const quotaDisplay = useQuotaDisplay();
   const now = useNow(WALL_CLOCK_REFRESH_MS);
-  const locale = useLocale();
   const account = record.config.accounts[0];
   const lookup = findCredential(record);
   const credential = lookup.kind === 'present' ? lookup.credential : null;
@@ -33,14 +31,29 @@ export function ChatGPTAccountCard({ readOnly = false, record }: {
     : status.reason === 'heavy'
       ? t('upstreamVendors.chatgpt.editor.status.heavy', { percent: status.percent })
       : status.reason === 'rate-limited'
-        ? t('upstreamVendors.chatgpt.editor.status.rateLimited', { time: dateTime(status.until, locale) })
+        ? <AdaptiveTime
+            direction="any"
+            format={({ text, isRelative }) => t(
+              isRelative
+                ? 'upstreamVendors.chatgpt.editor.status.rateLimitedRelative'
+                : 'upstreamVendors.chatgpt.editor.status.rateLimited',
+              { time: text },
+            )}
+            intervalMs={WALL_CLOCK_REFRESH_MS}
+            value={status.until}
+          />
         : t(`upstreamVendors.chatgpt.editor.status.${status.reason}`);
 
   const renewable = credential === null ? null : chatgptRenewable(credential);
   const accountId = account.chatgptAccountId;
   const expiresAt = credential?.accessToken?.expiresAt ?? null;
   const bearerLabel = expiresAt !== null
-    ? t('upstreamVendors.chatgpt.editor.expires', { time: dateTime(new Date(expiresAt).toISOString(), locale) })
+    ? <AdaptiveTime
+        direction="any"
+        format={({ text }) => t('upstreamVendors.chatgpt.editor.expires', { time: text })}
+        intervalMs={WALL_CLOCK_REFRESH_MS}
+        value={expiresAt}
+      />
     : renewable === false
       ? t('upstreamVendors.chatgpt.editor.expiryUnknownAccessOnly')
       : t('upstreamVendors.chatgpt.editor.expiryUnknown');
@@ -92,20 +105,45 @@ export function ChatGPTAccountCard({ readOnly = false, record }: {
                 {t('upstreamVendors.chatgpt.editor.windowMinutes', { minutes: item.windowMinutes })}
               </Text>}
               footer={item.resetAt && <Text size={200} className="text-fui-fg3">
-                {t('upstreamVendors.chatgpt.editor.resetsAt', { time: dateTime(item.resetAt, locale) })}
+                <AdaptiveTime
+                  direction="any"
+                  format={({ text }) => t('upstreamVendors.chatgpt.editor.resetsAt', { time: text })}
+                  intervalMs={WALL_CLOCK_REFRESH_MS}
+                  value={item.resetAt}
+                />
               </Text>}
             />
           ))}
           <div className="flex flex-wrap gap-x-4 gap-y-1">
             {entry.rateLimitedUntil && <Text size={200} className="text-fui-fg3">
-              {t('upstreamVendors.chatgpt.editor.rateLimitedUntil', { time: dateTime(entry.rateLimitedUntil, locale) })}
+              <AdaptiveTime
+                direction="any"
+                format={({ text, isRelative }) => t(
+                  isRelative
+                    ? 'upstreamVendors.chatgpt.editor.rateLimitedRelative'
+                    : 'upstreamVendors.chatgpt.editor.rateLimitedUntil',
+                  { time: text },
+                )}
+                intervalMs={WALL_CLOCK_REFRESH_MS}
+                value={entry.rateLimitedUntil}
+              />
             </Text>}
-            <Text size={200} className="text-fui-fg3">{t('upstreamVendors.chatgpt.editor.observed', { time: dateTime(entry.observedAt, locale) })}</Text>
+            <Text size={200} className="text-fui-fg3">
+              <AdaptiveTime
+                format={({ text }) => t('upstreamVendors.chatgpt.editor.observed', { time: text })}
+                intervalMs={WALL_CLOCK_REFRESH_MS}
+                value={entry.observedAt}
+              />
+            </Text>
           </div>
         </section>)}
 
     {credential?.state_updated_at && <Text size={200} className="text-fui-fg3 border-0 border-t border-solid border-fui-divider pt-3">
-      {t('upstreamVendors.chatgpt.editor.stateUpdated', { time: dateTime(credential.state_updated_at, locale) })}
+      <AdaptiveTime
+        format={({ text }) => t('upstreamVendors.chatgpt.editor.stateUpdated', { time: text })}
+        intervalMs={WALL_CLOCK_REFRESH_MS}
+        value={credential.state_updated_at}
+      />
     </Text>}
 
     {!readOnly && record.id !== '' && <ChatGPTResetCards

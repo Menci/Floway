@@ -12,9 +12,8 @@ import {
 } from './account';
 import { type TFunction, useTranslation } from './translation';
 import { QuotaProgressRow, shortAccountId, UpstreamKindIcon, useQuotaDisplay, WALL_CLOCK_REFRESH_MS } from '@floway-dev/upstream-web';
-import { useLocale } from '@floway-dev/web-i18n';
-import { dateTime, relativeTime, useNow } from '@floway-dev/web-lib';
-import { StatusBadge, TruncationTooltip } from '@floway-dev/web-ui';
+import { useNow } from '@floway-dev/web-lib';
+import { AdaptiveTime, StatusBadge, TruncationTooltip } from '@floway-dev/web-ui';
 import {
   Accordion,
   AccordionHeader,
@@ -44,7 +43,6 @@ export function ClaudeCodeAccountCard({ onRefreshQuota, probing, readOnly = fals
 }) {
   const { t } = useTranslation();
   const quotaDisplay = useQuotaDisplay();
-  const locale = useLocale();
   const now = useNow(WALL_CLOCK_REFRESH_MS);
   const account = record.config.accounts[0];
   const lookup = findCredential(record);
@@ -115,10 +113,19 @@ export function ClaudeCodeAccountCard({ onRefreshQuota, probing, readOnly = fals
           right={windowStatus && <Text size={200} className="text-fui-fg3">{windowStatus}</Text>}
           footer={<div className="flex flex-wrap items-baseline justify-between gap-x-3">
             {row.resetAt && <Text size={200} className="text-fui-fg3">
-              {t('upstreamVendors.claude-code.editor.resetsAt', { time: dateTime(row.resetAt, locale) })}
+              <AdaptiveTime
+                direction="any"
+                format={({ text }) => t('upstreamVendors.claude-code.editor.resetsAt', { time: text })}
+                intervalMs={WALL_CLOCK_REFRESH_MS}
+                value={row.resetAt}
+              />
             </Text>}
             <Text size={200} className="text-fui-fg3">
-              {t('upstreamVendors.claude-code.editor.observed', { time: dateTime(row.fetchedAt, locale) })}
+              <AdaptiveTime
+                format={({ text }) => t('upstreamVendors.claude-code.editor.observed', { time: text })}
+                intervalMs={WALL_CLOCK_REFRESH_MS}
+                value={row.fetchedAt}
+              />
             </Text>
           </div>}
         />;
@@ -150,10 +157,19 @@ export function ClaudeCodeAccountCard({ onRefreshQuota, probing, readOnly = fals
 
     <div className="flex flex-wrap gap-x-4 gap-y-1 border-0 border-t border-solid border-fui-divider pt-3">
       {credential?.stateUpdatedAt && <Text size={200} className="text-fui-fg3">
-        {t('upstreamVendors.claude-code.editor.stateUpdated', { time: dateTime(credential.stateUpdatedAt, locale) })}
+        <AdaptiveTime
+          format={({ text }) => t('upstreamVendors.claude-code.editor.stateUpdated', { time: text })}
+          intervalMs={WALL_CLOCK_REFRESH_MS}
+          value={credential.stateUpdatedAt}
+        />
       </Text>}
       {accessTokenExpiresAt !== null && <Text size={200} className="text-fui-fg3">
-        {t('upstreamVendors.claude-code.editor.tokenExpires', { time: relativeTime(accessTokenExpiresAt, locale, { now }) ?? dateTime(accessTokenExpiresAt, locale) })}
+        <AdaptiveTime
+          direction="any"
+          format={({ text }) => t('upstreamVendors.claude-code.editor.tokenExpires', { time: text })}
+          intervalMs={WALL_CLOCK_REFRESH_MS}
+          value={accessTokenExpiresAt}
+        />
       </Text>}
     </div>
   </section>;

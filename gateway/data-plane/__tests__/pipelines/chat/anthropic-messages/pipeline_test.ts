@@ -25,6 +25,7 @@ import { resolveClientSettings } from '@floway-dev/gateway-contracts';
 import { DumpAccumulator } from '@floway-dev/gateway-dump';
 import type { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
 import { saveUpstreamForTest, tokenCountsFromUsage } from '@floway-dev/gateway-repo/testing';
+import type { WebSearchBackendRequest } from '@floway-dev/gateway-web-search';
 import { HttpTransportError } from '@floway-dev/http';
 import { createLazyText, isLazyText, rawJsonNumber, type TextValue } from '@floway-dev/json-shared';
 import {
@@ -396,7 +397,7 @@ describe('chat/anthropic-messages pipeline', () => {
   });
 
   it('executes web-search-shim via services.localWebSearch, emits pause_turn, and handles replay + shaping flags', async () => {
-    const searchCalls: string[] = [];
+    const searchCalls: WebSearchBackendRequest[] = [];
     const env = createTestPipelineEnv();
     const customServices = {
       ...env.services,
@@ -411,12 +412,12 @@ describe('chat/anthropic-messages pipeline', () => {
             fetchPage: async () => ({ type: 'error' as const, errorCode: 'unavailable' as const }),
           },
         }),
-        search: async (opts: { readonly request: { readonly query: string } }) => {
-          searchCalls.push(opts.request.query);
+        search: async (opts: { readonly request: WebSearchBackendRequest }) => {
+          searchCalls.push(opts.request);
           return {
             type: 'ok' as const,
             results: [{
-              source: 'https://floway.example/docs',
+              source: 'https://floway.example/guide/v1/docs',
               title: 'Floway Docs',
               pageAge: '2026-12-01',
               content: [{ type: 'text' as const, text: 'Floway pipeline documentation' }],
@@ -476,7 +477,7 @@ describe('chat/anthropic-messages pipeline', () => {
         model: 'claude-sonnet-4',
         max_tokens: 64,
         system: 'x-anthropic-billing-header: cch=abcdef12;\nReal system prompt',
-        tools: [{ type: 'web_search_20260209', name: 'web_search', max_uses: 2 }],
+        tools: [{ type: 'web_search_20260209', name: 'web_search', max_uses: 2, allowed_domains: ['floway.example/guide/*/docs'] }],
         tool_choice: { type: 'any' },
         thinking: { type: 'enabled', budget_tokens: 1024 },
         messages: [
@@ -523,7 +524,7 @@ describe('chat/anthropic-messages pipeline', () => {
     }));
 
     expect(res.status).toBe(200);
-    expect(searchCalls).toEqual(['floway v11']);
+    expect(searchCalls).toMatchObject([{ query: 'floway v11', allowedDomains: ['floway.example/guide/*/docs'] }]);
     // Billing attribution stripped, beta stripped, thinking preserved, mid-conv system rewritten
     expect(observedUpstreamBeta).toEqual(['fast-mode-2026-02-01']);
     expect(observedUpstreamPayload?.system).toBe('Real system prompt');
@@ -617,7 +618,17 @@ describe('chat/anthropic-messages pipeline', () => {
     });
   });
 
-  it('rejects a fractional search limit instead of treating it as unlimited', async () => {
+  it.each([
+    { max_uses: rawJsonNumber('1.0000000000000001') },
+    { allowed_domains: 'example.com' },
+    { blocked_domains: [23] },
+    { allowed_domains: ['   '] },
+    { blocked_domains: ['example.com', 'https://example.org'] },
+    { allowed_domains: ['*.example.com'] },
+    { allowed_domains: ['example.com:443'] },
+    { blocked_domains: ['example.com/path?query'] },
+    { allowed_domains: ['example.com'], blocked_domains: ['example.org'] },
+  ])('rejects invalid web search tool settings %j', async settings => {
     const env = createTestPipelineEnv();
     await seedUpstream(env.repo, makeUpstreamRecord(), [
       makeTestUpstreamModel({
@@ -631,7 +642,7 @@ describe('chat/anthropic-messages pipeline', () => {
         model: 'claude-sonnet-4',
         max_tokens: 64,
         messages: [{ role: 'user', content: 'Search' }],
-        tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: rawJsonNumber('1.0000000000000001') }],
+        tools: [{ type: 'web_search_20250305', name: 'web_search', ...settings }],
       }),
     });
     expect(response.status).toBe(400);

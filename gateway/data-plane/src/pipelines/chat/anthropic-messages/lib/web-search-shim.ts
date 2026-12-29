@@ -1,11 +1,12 @@
 import { protocolError } from '../../../common/index.ts';
 import { decodeBase64UrlJson, encodeBase64UrlJson } from '../../common/lib/base64url-json.ts';
-import type {
-  LocalWebSearchService,
-  WebSearchBackend,
-  WebSearchBackendName,
-  WebSearchBackendRequest,
-  WebSearchBackendResult,
+import {
+  normalizeDomainEntry,
+  type LocalWebSearchService,
+  type WebSearchBackend,
+  type WebSearchBackendName,
+  type WebSearchBackendRequest,
+  type WebSearchBackendResult,
 } from '@floway-dev/gateway-web-search';
 import {
   isJsonObject,
@@ -127,10 +128,16 @@ const UPSTREAM_WEB_SEARCH_TOOL_DEFINITION: AnthropicMessagesClientTool = {
   },
 };
 
-const normalizeNonEmptyDomainList = (domains?: string[]): string[] | undefined => {
-  const normalized = domains?.map(domain => domain.trim()).filter(domain => domain.length > 0);
-  return normalized && normalized.length > 0 ? [...new Set(normalized)] : undefined;
+// Messages accepts subpaths and wildcards in the path only.
+// https://platform.claude.com/docs/en/agents-and-tools/tool-use/server-tools#domain-filtering
+const isWebSearchDomain = (entry: unknown): boolean => {
+  if (typeof entry !== 'string') return false;
+  const value = entry.trim();
+  return !/[\s\\?#]/.test(value) && normalizeDomainEntry(value.split('/', 1)[0]!) !== null;
 };
+
+const normalizeNonEmptyDomainList = (domains?: string[]): string[] | undefined =>
+  domains?.length ? [...new Set(domains.map(domain => domain.trim()))] : undefined;
 
 const hasExactKeys = (value: Record<string, unknown>, keys: string[]): boolean => {
   const actualKeys = Object.keys(value);
@@ -462,6 +469,22 @@ const validateNativeWebSearchToolDefinitions = (
       type: 'invalid-request',
       message: `Native web search tool name collides with another client tool: ${WEB_SEARCH_TOOL_NAME}.`,
     };
+  }
+
+  if (nativeTool.allowed_domains != null && nativeTool.blocked_domains != null) {
+    return {
+      type: 'invalid-request',
+      message: `tools.${entry.index}.${nativeTool.type}: Specify only one of allowed_domains and blocked_domains.`,
+    };
+  }
+  for (const field of ['allowed_domains', 'blocked_domains'] as const) {
+    const domains = nativeTool[field];
+    if (domains != null && (!Array.isArray(domains) || !domains.every(isWebSearchDomain))) {
+      return {
+        type: 'invalid-request',
+        message: `tools.${entry.index}.${nativeTool.type}.${field}: Expected a list of domains with optional paths.`,
+      };
+    }
   }
 
   if (nativeTool.max_uses == null) return { type: 'ok', nativeTool };

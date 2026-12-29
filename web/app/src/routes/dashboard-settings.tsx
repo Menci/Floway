@@ -8,9 +8,11 @@ import { z } from 'zod';
 import { changeOwnPassword, updateOwnEmail, updateOwnPreferences, type AuthUser } from '../api/auth';
 import { api, callApi } from '../api/client';
 import { getClientSettings, putOwnClientSettings, type ClientSettingsSnapshot } from '../api/client-settings';
+import { listOwnPasskeys, type PasskeyListResponse } from '../api/passkeys';
 import { codexPreviewFromModelsResult, type CodexModelsPreview } from '../components/client-settings/codex-auto-approval-card';
 import { ClientSettingsSection } from '../components/client-settings/section';
 import { ClientSettingsSectionHeader } from '../components/client-settings/section-header';
+import { PasskeysCard } from '../components/passkeys/card';
 import { UserAvatar } from '../components/users/avatar';
 import { setLanguage } from '../i18n';
 import { useTranslation } from '../i18n/translation';
@@ -22,7 +24,7 @@ import { requireDashboardSession } from './guards';
 import { resolveClientSettings, type UserPreferences } from '@floway-dev/gateway-contracts';
 import { QUOTA_DISPLAYS, type QuotaDisplay } from '@floway-dev/upstream-shared';
 import { browserLanguage, languageNames, normalizeLanguage, supportedLanguages } from '@floway-dev/web-i18n';
-import { PageHeader, DialogShell, Dropdown, Input, SETTINGS_COLUMN_MAX_WIDTH_CLASS, SETTINGS_PAGE_CLASS, SETTINGS_SECTION_HEADER_CLASS, LocalLanguageZiIcon, OutcomeMessageBar, useOutcomeToasts, SectionHeader, SettingsCard, SettingsSwitch } from '@floway-dev/web-ui';
+import { PageHeader, DialogShell, Dropdown, Input, SETTINGS_COLUMN_MAX_WIDTH_CLASS, SETTINGS_PAGE_CLASS, SETTINGS_READOUT_MAX_WIDTH_CLASS, SETTINGS_SECTION_HEADER_CLASS, LocalLanguageZiIcon, OutcomeMessageBar, useOutcomeToasts, SectionHeader, SettingsCard, SettingsSwitch } from '@floway-dev/web-ui';
 import { getAltKeyLabel, syncUiTextEditorPreference } from '@floway-dev/web-ui-text-editor';
 import {
   Button,
@@ -32,12 +34,13 @@ import {
   Option,
   Text,
   makeStyles,
-  mergeClasses,
 } from '@floway-dev/web-winui';
 
 interface LoaderData {
   clientSettings: ClientSettingsSnapshot | null;
   clientSettingsError: string | null;
+  passkeys: PasskeyListResponse | null;
+  passkeysError: string | null;
   codexPreview?: CodexModelsPreview | undefined;
 }
 
@@ -54,23 +57,22 @@ const useStyles = makeStyles({
     minWidth: 0,
     textTransform: 'uppercase',
   },
-  // Read-only value text stays transparent to pointer hit-testing so hovering
-  // or clicking over the value activates the clickable SettingsCard row itself.
-  emailReadout: {
-    maxWidth: 'min(280px, 100%)',
-    pointerEvents: 'none',
-  },
 });
 
 export async function clientLoader(): Promise<LoaderData> {
   requireDashboardSession();
-  const [result, modelsResult] = await Promise.all([
+  const [result, modelsResult, passkeysResult] = await Promise.all([
     getClientSettings(),
     callApi(() => api.api.models.$get({ query: {} })),
+    listOwnPasskeys(),
   ]);
-  return result.error
-    ? { clientSettings: null, clientSettingsError: result.error.message, codexPreview: codexPreviewFromModelsResult(modelsResult) }
-    : { clientSettings: result.data, clientSettingsError: null, codexPreview: codexPreviewFromModelsResult(modelsResult) };
+  return {
+    clientSettings: result.error ? null : result.data,
+    clientSettingsError: result.error ? result.error.message : null,
+    passkeys: passkeysResult.error ? null : passkeysResult.data,
+    passkeysError: passkeysResult.error ? passkeysResult.error.message : null,
+    codexPreview: codexPreviewFromModelsResult(modelsResult),
+  };
 }
 
 const passwordSchema = z
@@ -117,7 +119,6 @@ export async function clientAction({
 
 export default function DashboardSettings({ loaderData }: Route.ComponentProps) {
   const { t } = useTranslation();
-  const styles = useStyles();
   const [emailOpen, setEmailOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
   const user = useDashboardOutletContext().user;
@@ -135,7 +136,7 @@ export default function DashboardSettings({ loaderData }: Route.ComponentProps) 
             action={
               <Text
                 block
-                className={mergeClasses(styles.emailReadout, user.email !== null ? 'text-fui-fg2' : 'text-fui-fg3')}
+                className={`${SETTINGS_READOUT_MAX_WIDTH_CLASS} ${user.email !== null ? 'text-fui-fg2' : 'text-fui-fg3'}`}
                 truncate
                 wrap={false}
               >
@@ -154,12 +155,19 @@ export default function DashboardSettings({ loaderData }: Route.ComponentProps) 
               icon={<CloudLink24Regular />}
             />
           ) : (
-            <SettingsCard
-              description={t('settings.account.password.description')}
-              header={t('settings.account.password.title')}
-              icon={<LockClosed24Regular />}
-              onClick={() => setPasswordOpen(true)}
-            />
+            <>
+              <SettingsCard
+                description={t('settings.account.password.description')}
+                header={t('settings.account.password.title')}
+                icon={<LockClosed24Regular />}
+                onClick={() => setPasswordOpen(true)}
+              />
+              <PasskeysCard
+                initialData={loaderData.passkeys}
+                isAdmin={user.isAdmin}
+                loadError={loaderData.passkeysError}
+              />
+            </>
           )}
         </div>
 
@@ -306,8 +314,8 @@ function EmailDialog({
       onOpenChange={(_, data) => { if (!data.open && !saving) close(); }}
       onSubmit={() => void handleSubmit(submit)()}
       open={open}
-      surfaceClassName="!w-[min(430px,calc(100vw-48px))]"
       title={<DialogTitle>{t('settings.account.email.editTitle')}</DialogTitle>}
+      width="compact"
     >
       <Controller
         control={control}
@@ -512,8 +520,8 @@ function PasswordDialog({ onOpenChange, open }: { onOpenChange: (open: boolean) 
     onOpenChange={(_, data) => { if (!data.open && !saving) onOpenChange(false); }}
     onSubmit={() => void handleSubmit(submit)()}
     open={open}
-    surfaceClassName="!w-[min(430px,calc(100vw-48px))]"
     title={<DialogTitle>{t('settings.account.password.title')}</DialogTitle>}
+    width="compact"
   >
     <Controller
       control={control}

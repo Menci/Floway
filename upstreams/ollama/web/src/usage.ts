@@ -2,7 +2,7 @@ import { parseNonNegativeDecimalString } from '@floway-dev/pricing';
 import type { OllamaDashboardUpstreamRecord } from '@floway-dev/upstream-ollama-control-plane';
 import type { OllamaAccountUsage } from '@floway-dev/upstream-ollama-shared';
 import { FIVE_HOUR_WINDOW_MINUTES, SEVEN_DAY_WINDOW_MINUTES, type UpstreamTranslator } from '@floway-dev/upstream-web';
-import { formatUsd, shortDate } from '@floway-dev/web-lib';
+import { formatUsd, shortDateRange } from '@floway-dev/web-lib';
 
 export type OllamaRecord = OllamaDashboardUpstreamRecord;
 
@@ -37,7 +37,7 @@ export const includedCreditsHint = (
   t: UpstreamTranslator,
   locale: string,
 ): string =>
-  t('upstreamVendors.ollama.editor.usage.usedCreditsHint', { from: shortDate(included.from, locale), until: shortDate(included.until, locale) });
+  t('upstreamVendors.ollama.editor.usage.usedCreditsHint', shortDateRange(included.from, included.until, locale));
 
 export const activityRangeDays = (range: string): number => {
   if (range === '24h') return 1;
@@ -51,10 +51,10 @@ export const activityCostHint = (
   t: UpstreamTranslator,
   locale: string,
 ): string =>
-  t(activity.scope === 'self' ? 'upstreamVendors.ollama.signals.costRangeSelf' : 'upstreamVendors.ollama.signals.costRange', {
-    from: shortDate(activity.from, locale),
-    until: shortDate(activity.until, locale),
-  });
+  t(
+    activity.scope === 'self' ? 'upstreamVendors.ollama.signals.costRangeSelf' : 'upstreamVendors.ollama.signals.costRange',
+    shortDateRange(activity.from, activity.until, locale),
+  );
 
 export const activityCostText = (amount: number): string =>
   `${amount < 0 ? '-' : ''}${formatUsd(parseNonNegativeDecimalString(String(Math.abs(amount))))}`;

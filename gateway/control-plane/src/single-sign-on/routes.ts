@@ -22,6 +22,10 @@ export const putSingleSignOn = async (c: CtxWithJson<typeof singleSignOnSettings
   const settings = c.req.valid('json');
   const repo = getRepo();
   if (settings.enabled) {
+    const siteSettings = await repo.siteSettings.get();
+    if (siteSettings.publicOrigin === null) {
+      return c.json({ error: 'Single sign-on requires External URL to be configured in Site settings.' }, 400);
+    }
     if (settings.defaultGroupIds.length > 0) {
       const existingGroupIds = new Set((await repo.groups.list()).map(group => group.id));
       if (settings.defaultGroupIds.some(id => !existingGroupIds.has(id))) {

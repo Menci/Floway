@@ -1,7 +1,7 @@
-import { Storage24Regular, TextEditStyle24Regular } from '@fluentui/react-icons';
+import { Globe24Regular, Storage24Regular, TextEditStyle24Regular } from '@fluentui/react-icons';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useEffect, useState } from 'react';
-import { Controller, useForm } from 'react-hook-form';
+import { Controller, useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 
 import { api, callApi } from '../api/client';
@@ -17,7 +17,7 @@ import { useTranslation } from '../i18n/translation';
 import { useBootstrapStore } from '../stores/bootstrap-store';
 import type { Route } from './+types/dashboard-admin-site-settings';
 import { requireDashboardAdmin } from './guards';
-import { resolveClientSettings, type ClientSettingsOverrides } from '@floway-dev/gateway-contracts';
+import { describePasskeyOrigin, normalizePublicOrigin, parsePublicOrigin, resolveClientSettings, type ClientSettingsOverrides } from '@floway-dev/gateway-contracts';
 import { Dropdown, Input, LISTBOX_POSITIONING, OutcomeMessageBar, PageHeader, SectionHeader, SETTINGS_COLUMN_MAX_WIDTH_CLASS, SETTINGS_PAGE_CLASS, SETTINGS_SECTION_HEADER_CLASS, SettingsCard, useOutcomeToasts } from '@floway-dev/web-ui';
 import { Button, Field, Option } from '@floway-dev/web-winui';
 
@@ -49,6 +49,7 @@ const offloadSettingFor = (choice: string): boolean | null => {
 
 interface LoaderData {
   siteName: string | null;
+  publicOrigin: string | null;
   offloadLargeRequestFields: boolean | null;
   offloadLargeRequestFieldsDefault: boolean;
   error: string | null;
@@ -70,6 +71,7 @@ export async function clientLoader(): Promise<LoaderData> {
   ]);
   return {
     siteName: siteResult.error ? null : siteResult.data.site_name,
+    publicOrigin: siteResult.error ? null : siteResult.data.public_origin,
     offloadLargeRequestFields: siteResult.error ? null : siteResult.data.offload_large_request_fields,
     offloadLargeRequestFieldsDefault: siteResult.error ? false : siteResult.data.offload_large_request_fields_default,
     error: siteResult.error ? siteResult.error.message : null,
@@ -93,6 +95,18 @@ const siteSettingsFormSchema = z.object({
   siteName: z
     .string()
     .max(SITE_NAME_MAX_LENGTH, 'settings.site.validation.tooLong'),
+  publicOrigin: z.string().superRefine((value, ctx) => {
+    const normalized = normalizePublicOrigin(value);
+    if (normalized === '') return;
+    const parsed = parsePublicOrigin(normalized);
+    if (parsed.error === 'invalid') {
+      ctx.addIssue({ code: 'custom', message: 'settings.site.validation.originInvalid' });
+    } else if (parsed.error === 'https-required') {
+      ctx.addIssue({ code: 'custom', message: 'settings.site.validation.originHttpsRequired' });
+    } else if (parsed.error === 'origin-only') {
+      ctx.addIssue({ code: 'custom', message: 'settings.site.validation.originNoPath' });
+    }
+  }),
   offloadLargeRequestFields: z.boolean().nullable(),
 });
 
@@ -101,7 +115,13 @@ type SiteSettingsFormValues = z.infer<typeof siteSettingsFormSchema>;
 export default function DashboardAdminSiteSettings({ loaderData }: Route.ComponentProps) {
   const { t } = useTranslation();
   const toasts = useOutcomeToasts();
-  const setSiteName = useBootstrapStore(state => state.setSiteName);
+  const refreshBootstrap = useBootstrapStore(state => state.refresh);
+  const [prevLoaderOrigin, setPrevLoaderOrigin] = useState<string | null>(loaderData.publicOrigin);
+  const [savedPublicOrigin, setSavedPublicOrigin] = useState<string | null>(loaderData.publicOrigin);
+  if (prevLoaderOrigin !== loaderData.publicOrigin) {
+    setPrevLoaderOrigin(loaderData.publicOrigin);
+    setSavedPublicOrigin(loaderData.publicOrigin);
+  }
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const defaultOffload = loaderData.offloadLargeRequestFieldsDefault;
@@ -114,6 +134,7 @@ export default function DashboardAdminSiteSettings({ loaderData }: Route.Compone
     resolver: zodResolver(siteSettingsFormSchema),
     defaultValues: {
       siteName: loaderData.siteName ?? '',
+      publicOrigin: loaderData.publicOrigin ?? '',
       offloadLargeRequestFields: loaderData.offloadLargeRequestFields,
     },
   });
@@ -121,9 +142,14 @@ export default function DashboardAdminSiteSettings({ loaderData }: Route.Compone
   useEffect(() => {
     reset({
       siteName: loaderData.siteName ?? '',
+      publicOrigin: loaderData.publicOrigin ?? '',
       offloadLargeRequestFields: loaderData.offloadLargeRequestFields,
     });
-  }, [loaderData.siteName, loaderData.offloadLargeRequestFields, reset]);
+  }, [loaderData.siteName, loaderData.publicOrigin, loaderData.offloadLargeRequestFields, reset]);
+
+  const draftPublicOrigin = useWatch({ control, name: 'publicOrigin' });
+  const draftPasskeyOrigin = describePasskeyOrigin(draftPublicOrigin);
+  const showIpPasskeyHint = !errors.publicOrigin && !draftPasskeyOrigin.ready && draftPasskeyOrigin.reason === 'ip-address';
 
   const offloadLabels: Record<OffloadChoice, string> = {
     default: t('settings.site.defaultValue', { value: t(defaultOffload ? 'ui.on' : 'ui.off') }),
@@ -136,8 +162,10 @@ export default function DashboardAdminSiteSettings({ loaderData }: Route.Compone
     setSaving(true);
     setSaveError(null);
     const trimmed = values.siteName.trim();
+    const normalizedOrigin = normalizePublicOrigin(values.publicOrigin);
     const result = await putSiteSettings({
       site_name: trimmed === '' ? null : trimmed,
+      public_origin: normalizedOrigin === '' ? null : normalizedOrigin,
       offload_large_request_fields: values.offloadLargeRequestFields,
     });
     setSaving(false);
@@ -145,18 +173,25 @@ export default function DashboardAdminSiteSettings({ loaderData }: Route.Compone
       setSaveError(result.error.message);
       return;
     }
-    // The wordmark and title read the store, so the page and the rest of the
-    // dashboard agree without another round trip. Resetting adopts the stored
-    // values too: the gateway trims `site_name` and maps a blank to NULL, and
-    // leaving typed whitespace in that field would show a value the deployment
-    // does not hold.
-    setSiteName(result.data.site_name);
+    setSavedPublicOrigin(result.data.public_origin);
     reset({
       siteName: result.data.site_name ?? '',
+      publicOrigin: result.data.public_origin ?? '',
       offloadLargeRequestFields: result.data.offload_large_request_fields,
     });
     toasts.succeed(t('settings.site.updated'));
+    await refreshBootstrap();
   };
+
+  const publicOriginValidationMessage = (() => {
+    const key = errors.publicOrigin?.message;
+    if (!key) return undefined;
+    if (key === 'settings.site.validation.originNoPath') {
+      const trimmed = draftPublicOrigin.trim();
+      return URL.canParse(trimmed) ? t(key, { origin: new URL(trimmed).origin }) : undefined;
+    }
+    return t(key);
+  })();
 
   return (
     <section className={`dashboard-page ${SETTINGS_COLUMN_MAX_WIDTH_CLASS}`}>
@@ -170,30 +205,59 @@ export default function DashboardAdminSiteSettings({ loaderData }: Route.Compone
           ? <OutcomeMessageBar>{loaderData.error}</OutcomeMessageBar>
           : <form className="grid gap-1" onSubmit={event => void handleSubmit(submit)(event)}>
               <SettingsCard
-                action={<div className="w-[var(--floway-select-min-width,var(--winui-combo-box-min-width))] max-w-full">
-                  <Controller
-                    control={control}
-                    name="siteName"
-                    render={({ field }) => (
-                      <Field
-                        validationMessage={errors.siteName?.message ? t(errors.siteName.message, { max: SITE_NAME_MAX_LENGTH }) : undefined}
-                        validationState={errors.siteName ? 'error' : 'none'}
-                      >
-                        <Input
-                          {...field}
-                          aria-label={t('settings.site.name')}
-                          disabled={saving}
-                          maxLength={SITE_NAME_MAX_LENGTH}
-                          placeholder={t('settings.site.namePlaceholder')}
-                        />
-                      </Field>
-                    )}
-                  />
-                </div>}
+                action={<Controller
+                  control={control}
+                  name="siteName"
+                  render={({ field }) => (
+                    <Field
+                      validationMessage={errors.siteName?.message ? t(errors.siteName.message, { max: SITE_NAME_MAX_LENGTH }) : undefined}
+                      validationState={errors.siteName ? 'error' : 'none'}
+                    >
+                      <Input
+                        {...field}
+                        aria-label={t('settings.site.name')}
+                        disabled={saving}
+                        maxLength={SITE_NAME_MAX_LENGTH}
+                        placeholder={t('settings.site.namePlaceholder')}
+                      />
+                    </Field>
+                  )}
+                />}
                 description={t('settings.site.nameHint')}
                 header={t('settings.site.name')}
                 icon={<TextEditStyle24Regular />}
               />
+
+              <SettingsCard
+                action={<Controller
+                  control={control}
+                  name="publicOrigin"
+                  render={({ field }) => (
+                    <Field
+                      validationMessage={publicOriginValidationMessage}
+                      validationState={publicOriginValidationMessage ? 'error' : 'none'}
+                    >
+                      <Input
+                        {...field}
+                        aria-label={t('settings.site.publicOrigin')}
+                        autoComplete="off"
+                        disabled={saving}
+                        placeholder={t('settings.site.publicOriginPlaceholder')}
+                        spellCheck={false}
+                      />
+                    </Field>
+                  )}
+                />}
+                description={t('settings.site.publicOriginHint')}
+                header={t('settings.site.publicOrigin')}
+                icon={<Globe24Regular />}
+              />
+
+              {showIpPasskeyHint && (
+                <OutcomeMessageBar intent="warning">
+                  {t('settings.site.publicOriginIpPasskeyHint')}
+                </OutcomeMessageBar>
+              )}
 
               <SettingsCard
                 action={<Controller
@@ -238,7 +302,7 @@ export default function DashboardAdminSiteSettings({ loaderData }: Route.Compone
         <div className={SETTINGS_SECTION_HEADER_CLASS}><SectionHeader level={4} title={t('settings.singleSignOn.section')} /></div>
         {loaderData.singleSignOn === null
           ? <OutcomeMessageBar>{loaderData.singleSignOnError}</OutcomeMessageBar>
-          : <SingleSignOnSection groups={loaderData.singleSignOn.groups} initialSettings={loaderData.singleSignOn.settings} />}
+          : <SingleSignOnSection groups={loaderData.singleSignOn.groups} initialSettings={loaderData.singleSignOn.settings} sitePublicOrigin={savedPublicOrigin} />}
 
         <ClientSettingsSectionHeader scope="global" />
         {loaderData.clientSettingsError
