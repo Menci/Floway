@@ -129,21 +129,14 @@ const normalizeSearchResult = (value: unknown): SearchHit | null => {
   if (!isJsonObject(value) || typeof value.title !== 'string' || typeof value.url !== 'string') {
     return null;
   }
-  // `content` is the readability-extracted markdown (when present, capped to
-  // JINA_SEARCH_MAX_TOKENS_PER_RESULT by `X-Max-Tokens`); `description` is
-  // the SERP-level snippet that Jina always returns. Prefer the former, fall
-  // back to the latter — matches what Tavily and Microsoft Web IQ hand
-  // back as result-level `content`.
-  const text = typeof value.content === 'string'
-    ? value.content
-    : typeof value.description === 'string'
-      ? value.description
-      : '';
+  // Jina fills absent page content with '' and keeps the search snippet in description.
+  // https://github.com/jina-ai/reader/blob/a9c8d46c1e4f8a2f4a4fe19e0f154c115d2aa974/src/api/searcher.ts#L733-L755
+  const content = toWebSearchTextBlocks(value.content);
   return {
     url: value.url,
     title: value.title,
     ...(typeof value.publishedTime === 'string' && value.publishedTime.trim().length > 0 ? { pageAge: value.publishedTime } : {}),
-    content: toWebSearchTextBlocks(text),
+    content: content.length > 0 ? content : toWebSearchTextBlocks(value.description),
   };
 };
 

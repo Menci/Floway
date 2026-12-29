@@ -60,7 +60,7 @@ test('Jina requests only indexed snippets when live access is disabled', async (
   await withMockedFetch(
     request => {
       mode = request.headers.get('x-respond-with');
-      return okEnvelope([{ title: 'React', url: 'https://react.dev', description: 'short snippet' }]);
+      return okEnvelope([{ title: 'React', url: 'https://react.dev', content: '', description: 'short snippet' }]);
     },
     async () => {
       const provider = createJinaWebSearchBackend('jina-test');
