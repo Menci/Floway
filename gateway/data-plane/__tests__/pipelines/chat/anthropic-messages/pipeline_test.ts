@@ -25,7 +25,7 @@ import { resolveClientSettings } from '@floway-dev/gateway-contracts';
 import { DumpAccumulator } from '@floway-dev/gateway-dump';
 import type { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
 import { saveUpstreamForTest, tokenCountsFromUsage } from '@floway-dev/gateway-repo/testing';
-import { createLocalWebSearchStub } from '@floway-dev/gateway-web-search/testing';
+import { createLocalWebSearchStub, type WebSearchBackendRequest } from '@floway-dev/gateway-web-search/testing';
 import { HttpTransportError } from '@floway-dev/http';
 import { createLazyText, isLazyText, rawJsonNumber, type TextValue } from '@floway-dev/json-shared';
 import {
@@ -439,18 +439,22 @@ describe('chat/anthropic-messages pipeline', () => {
 
   it('rewrites prior search citations and returns dated hits with Messages request shaping enabled', async () => {
     const { env, model } = await searchEnv({ anthropicMessagesStripBillingAttribution: true, inlineSystem: 'rewrite-all' });
+    const searchCalls: WebSearchBackendRequest[] = [];
     const customServices = {
       ...env.services,
       localWebSearch: createLocalWebSearchStub(env.repo, {
-        search: async ({ query }) => ({
-          type: 'ok',
-          results: [{
-            url: 'https://floway.example/guide/v1/docs', title: 'Floway Docs', pageAge: '2026-12-01',
-            content: [{ type: 'text', text: query }],
-          }, {
-            url: 'https://floway.example/other', title: 'Other', content: [],
-          }],
-        }),
+        search: async request => {
+          searchCalls.push(request);
+          return {
+            type: 'ok',
+            results: [{
+              url: 'https://floway.example/guide/v1/docs', title: 'Floway Docs', pageAge: '2026-12-01',
+              content: [{ type: 'text', text: request.query }],
+            }, {
+              url: 'https://floway.example/other', title: 'Other', content: [],
+            }],
+          };
+        },
       }),
     };
 
@@ -520,6 +524,7 @@ describe('chat/anthropic-messages pipeline', () => {
     }));
 
     expect(res.status).toBe(200);
+    expect(searchCalls).toMatchObject([{ query: 'Floway docs', allowedDomains: ['floway.example'] }]);
     // Billing attribution stripped, beta stripped, thinking preserved, mid-conv system rewritten
     expect(observedUpstreamBeta).toEqual(['fast-mode-2026-02-01']);
     expect(observedUpstreamPayload?.system).toBe('Real system prompt');
@@ -646,14 +651,24 @@ describe('chat/anthropic-messages pipeline', () => {
     });
   });
 
-  it('rejects a fractional search limit instead of treating it as unlimited', async () => {
+  it.each([
+    { max_uses: rawJsonNumber('1.0000000000000001') },
+    { allowed_domains: 'example.com' },
+    { blocked_domains: [23] },
+    { allowed_domains: ['   '] },
+    { blocked_domains: ['example.com', 'https://example.org'] },
+    { allowed_domains: ['*.example.com'] },
+    { allowed_domains: ['example.com:443'] },
+    { blocked_domains: ['example.com/path?query'] },
+    { allowed_domains: ['example.com'], blocked_domains: ['example.org'] },
+  ])('rejects invalid web search tool settings %j', async settings => {
     const { env, model } = await searchEnv();
     const response = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
       body: jsonBody({
         model,
         max_tokens: 64,
         messages: [{ role: 'user', content: 'Search' }],
-        tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: rawJsonNumber('1.0000000000000001') }],
+        tools: [{ type: 'web_search_20250305', name: 'web_search', ...settings }],
       }),
     });
     expect(response.status).toBe(400);
