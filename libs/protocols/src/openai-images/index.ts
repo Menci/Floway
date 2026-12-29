@@ -44,8 +44,10 @@ export {
   type OpenAIImagesEditsSource,
 } from './edits-request.ts';
 
-export type OpenAIImageEditReference =
-  | { image_url: TextValue; file_id?: never; [key: string]: unknown }
+export { OPENAI_IMAGES_EDITS_PAYLOAD_SPILL_SCHEMA } from './spill-schema.ts';
+
+export type OpenAIImageEditReference<TText extends TextValue = string> =
+  | { image_url: TText; file_id?: never; [key: string]: unknown }
   | { file_id: string; image_url?: never; [key: string]: unknown };
 
 // Official scalar response from POST /v1/images/generations and /v1/images/edits.

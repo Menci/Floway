@@ -96,7 +96,7 @@ test('/api/models — admin sees raw alias.targets; non-admin sees the caller-na
     updatedAt: '2026-01-01T00:00:00.000Z',
   });
 
-  const nonAdminSession = (await repo.sessions.create(2)).id;
+  const nonAdminSession = (await repo.sessions.create(2, null)).id;
 
   await withMockedFetch(modelsFetchHandler, async () => {
     const adminResponse = await requestAppWithWarmModels('/api/models', { headers: { 'x-floway-session': adminSession } });

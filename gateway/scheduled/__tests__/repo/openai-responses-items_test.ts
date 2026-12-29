@@ -10,8 +10,8 @@ import {
 } from '@floway-dev/gateway-repo';
 import type { ApiKey, Repo, StoredOpenAIResponsesItem } from '@floway-dev/gateway-repo';
 import { createSqliteTestDb, InMemoryRepo, prepareStoredOpenAIResponsesPayload } from '@floway-dev/gateway-repo/testing';
-import { encodeBase64, isLazyText, unspillAllLazyText } from '@floway-dev/json-shared';
-import { gzipBytes, initFileStore, sha256Hex } from '@floway-dev/platform';
+import { createLazyText, encodeBase64, isLazyText, unspillAllLazyText } from '@floway-dev/json-shared';
+import { gzipBytes, initFileStore, PackFileStore, sha256Hex } from '@floway-dev/platform';
 import { MemoryFileStore } from '@floway-dev/test-utils';
 
 const RETENTION_SECONDS = 24 * 60 * 60;
@@ -484,4 +484,161 @@ test('SQL hydration retries with every current item identity column after a repl
   });
 
   expect(await repo.openaiResponsesItems.lookupMany(replacement.apiKeyId, [replacement.id], 0)).toEqual([replacement]);
+});
+
+test('SQL stream-copies PackFileStore slices sequentially into standalone persistent blobs and reclaims staged pack files', async () => {
+  const db = await createSqliteTestDb();
+  const files = new MemoryFileStore();
+  const repo = new SqlRepo(db, files);
+  initRepo(repo);
+  initFileStore(files);
+  const now = atDay(10, DAY_MS / 2);
+  vi.useFakeTimers();
+  vi.setSystemTime(now);
+  await saveKeyWithRetention(repo, 2 * RETENTION_SECONDS);
+
+  const imgBytes1 = new Uint8Array(40 * 1024).map((_, i) => (i * 13 + 7) & 0xff);
+  const imgBytes2 = new Uint8Array(40 * 1024).map((_, i) => (i * 19 + 3) & 0xff);
+  const packKey = 'inbound-json-packs/v1/key-a/req-1.pack';
+  const packStore = new PackFileStore({
+    underlying: files,
+    virtualKeyPrefix: 'inbound-json-packs/v1/virtual/req-1/',
+    allocatePackFileKey: async () => {
+      await repo.spilledFiles.stageInboundPack(packKey, 'key-a', 'req-1', now + 60_000);
+      return packKey;
+    },
+  });
+
+  const makePackSliceLeaf = async (virtualKey: string, rawBytes: Uint8Array) => {
+    await packStore.put(virtualKey, rawBytes);
+    const b64 = encodeBase64(rawBytes);
+    const b64Bytes = new TextEncoder().encode(b64);
+    const hasher = TEST_HASHER.createBlobTextHasher();
+    hasher.updateBytes(b64Bytes);
+    const lazy = createLazyText([
+      { kind: 'inline', text: 'data:image/png;base64,' },
+      {
+        kind: 'blob',
+        blob: {
+          fileKey: virtualKey,
+          encoding: 'base64-binary',
+          rawByteLength: rawBytes.byteLength,
+          textByteLength: b64Bytes.byteLength,
+          jsonEscapedByteLength: b64Bytes.byteLength,
+          textHash: hasher.digest(),
+        },
+      },
+    ]);
+    return { lazy, flat: `data:image/png;base64,${b64}` };
+  };
+
+  const slice1 = await makePackSliceLeaf('inbound-json-packs/v1/virtual/req-1/0.bin', imgBytes1);
+  const slice2 = await makePackSliceLeaf('inbound-json-packs/v1/virtual/req-1/1.bin', imgBytes2);
+  await packStore.commit();
+
+  const getSpy = vi.spyOn(files, 'get');
+  const getStreamSpy = vi.spyOn(files, 'getStream');
+  const putStreamSpy = vi.spyOn(files, 'putStream');
+
+  const itemPayload = {
+    item: {
+      type: 'message',
+      id: 'msg-pack-1',
+      role: 'user',
+      content: [
+        { type: 'input_image', image_url: slice1.lazy },
+        { type: 'input_image', image_url: slice2.lazy },
+      ],
+    },
+  };
+  await repo.openaiResponsesItems.insertMany([{
+    id: 'msg-pack-1',
+    apiKeyId: 'key-a',
+    payload: itemPayload,
+    itemHash: TEST_HASHER.hashValue(itemPayload.item),
+    refreshedAt: now,
+  }], 0, packStore);
+
+  expect(getSpy).toHaveBeenCalledTimes(0);
+  expect(getStreamSpy).toHaveBeenCalledTimes(1);
+  expect(putStreamSpy).toHaveBeenCalledTimes(2);
+
+  await packStore.close();
+  const token = 'claim-req-1';
+  expect(await repo.spilledFiles.claimStagedInboundPack(token, packKey, now)).toBe(true);
+  await files.deleteKeys([packKey]);
+  await repo.spilledFiles.acknowledge(token);
+
+  const loaded = await repo.openaiResponsesItems.lookupMany('key-a', ['msg-pack-1'], 0);
+  expect(await unspillAllLazyText(loaded[0]!.payload, files)).toEqual({
+    item: {
+      type: 'message',
+      id: 'msg-pack-1',
+      role: 'user',
+      content: [
+        { type: 'input_image', image_url: slice1.flat },
+        { type: 'input_image', image_url: slice2.flat },
+      ],
+    },
+  });
+
+  const orphanKey = 'inbound-json-packs/v1/key-a/req-orphan.pack';
+  await files.put(orphanKey, imgBytes1);
+  await repo.spilledFiles.stageInboundPack(orphanKey, 'key-a', 'req-orphan', now + 60_000);
+  await collectSpilledFiles(now + 120_000);
+  expect(await files.get(orphanKey)).toBeNull();
+  expect(await db.prepare('SELECT file_key FROM spilled_files WHERE file_key = ?').bind(orphanKey).first()).toBeNull();
+});
+
+test('SQL insertMany and refreshMany verify v3 metadata without reading spilled skeleton files and reject conflicting duplicates atomically', async () => {
+  const db = await createSqliteTestDb();
+  const files = new MemoryFileStore();
+  const repo = new SqlRepo(db, files);
+  initRepo(repo);
+  initFileStore(files);
+  vi.useFakeTimers();
+  vi.setSystemTime(atDay(10, DAY_MS / 2));
+  await saveKeyWithRetention(repo, 7 * RETENTION_SECONDS);
+
+  const spilled = storedItem('msg-meta-only', atDay(10), largeIncompressibleContent());
+  await repo.openaiResponsesItems.insertMany([spilled], atDay(8));
+  const rowAfterInsert = await db.prepare(
+    'SELECT payload_file_key, refreshed_at FROM responses_items WHERE id = ?',
+  ).bind(spilled.id).first<{ payload_file_key: string | null; refreshed_at: number }>();
+  expect(rowAfterInsert?.payload_file_key).not.toBeNull();
+  expect(rowAfterInsert?.refreshed_at).toBe(atDay(10));
+
+  const getSpy = vi.spyOn(files, 'get');
+  const prepareSpy = vi.spyOn(db, 'prepare');
+
+  // Re-inserting an identical already-persisted item touches neither FileStore nor a second post-insert SELECT.
+  await repo.openaiResponsesItems.insertMany([spilled], atDay(8));
+  expect(getSpy).toHaveBeenCalledTimes(0);
+  const itemMetadataSelects = prepareSpy.mock.calls
+    .map(([sql]) => sql)
+    .filter(sql => sql.includes('FROM responses_items'));
+  expect(itemMetadataSelects).toHaveLength(1);
+  const selectClause = itemMetadataSelects[0]!.split('FROM')[0]!;
+  expect(selectClause).not.toContain('payload_json');
+  expect(selectClause).not.toContain('payload_file_key');
+
+  // Re-inserting with a newer day refreshes refreshed_at without re-reading the skeleton file.
+  await repo.openaiResponsesItems.insertMany([{ ...spilled, refreshedAt: atDay(11) }], atDay(8));
+  expect(getSpy).toHaveBeenCalledTimes(0);
+  expect((await db.prepare('SELECT refreshed_at FROM responses_items WHERE id = ?').bind(spilled.id).first<{ refreshed_at: number }>())?.refreshed_at)
+    .toBe(atDay(11));
+
+  // Explicit refreshMany advances refreshed_at with 0 FileStore reads.
+  await repo.openaiResponsesItems.refreshMany([spilled], atDay(12), atDay(8));
+  expect(getSpy).toHaveBeenCalledTimes(0);
+  expect((await db.prepare('SELECT refreshed_at FROM responses_items WHERE id = ?').bind(spilled.id).first<{ refreshed_at: number }>())?.refreshed_at)
+    .toBe(atDay(12));
+
+  // Conflicting payloads still reject on insertMany and on duplicate refreshMany without advancing refreshed_at.
+  const conflicting = storedItem(spilled.id, atDay(13), 'conflicting');
+  await expect(repo.openaiResponsesItems.insertMany([conflicting], atDay(8))).rejects.toThrow('id collision');
+  await expect(repo.openaiResponsesItems.refreshMany([spilled, conflicting], atDay(13), atDay(8))).rejects.toThrow('id collision');
+  expect(getSpy).toHaveBeenCalledTimes(0);
+  expect((await db.prepare('SELECT refreshed_at FROM responses_items WHERE id = ?').bind(spilled.id).first<{ refreshed_at: number }>())?.refreshed_at)
+    .toBe(atDay(12));
 });

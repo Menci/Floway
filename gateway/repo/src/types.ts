@@ -25,6 +25,7 @@ import type {
   WebSearchUsageAction,
   WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
+import type { FileStore } from '@floway-dev/platform';
 import type {
   ModelKind,
   ModelPrefixConfig,
@@ -85,9 +86,11 @@ export interface ApiKey {
 export interface User {
   id: number;
   username: string;
-  // null = the row is not a credential — sign-in is only possible via
-  // the blank-username /auth/login path (ADMIN_KEY match, or the
-  // dev-only passwordless shortcut when ADMIN_KEY is unset).
+  email: string | null;
+  // null = no local password — the user signs in either through a bound
+  // ExternalIdentity (OpenID Connect) or, for the seed admin, via the
+  // blank-username /auth/login path (ADMIN_KEY match, or the dev-only
+  // passwordless shortcut when ADMIN_KEY is unset).
   passwordHash: string | null;
   isAdmin: boolean;
   createdAt: string;
@@ -107,7 +110,44 @@ export interface Session {
   userId: number;
   createdAt: string;
   lastSeenAt: string;
+  // Null never ends.
+  expiresAt: string | null;
 }
+
+// One account at an OpenID provider, bound to one Floway user. The binding
+// outlives a soft-deleted user, which is what stops a removed person from
+// being provisioned again on their next sign-in until it is released.
+export interface ExternalIdentity {
+  issuer: string;
+  subject: string;
+  userId: number;
+  providerUsername: string;
+  idTokenClaims: Record<string, unknown>;
+  createdAt: string;
+}
+
+// A deleted user whose provider account is still bound, and so still refused.
+export interface RemovedExternalUser {
+  id: number;
+  username: string;
+  email: string | null;
+  providerUsername: string;
+  deletedAt: string;
+}
+
+export interface ExternalUserProvision {
+  issuer: string;
+  subject: string;
+  providerUsername: string;
+  idTokenClaims: Record<string, unknown>;
+  username: string;
+  email: string | null;
+  defaultKey: Pick<ApiKey, 'id' | 'name' | 'key' | 'serverSecret'>;
+  groupIds: readonly number[];
+  createdAt: string;
+}
+
+export type ExternalUserProvisionResult = 'created' | 'identity-exists' | 'username-taken' | 'email-taken' | 'group-missing';
 
 export interface UsageOverviewQueryOptions {
   actorUserId: number;
@@ -180,15 +220,36 @@ export interface UsersRepo {
   listIncludingDeleted(): Promise<User[]>;
   getById(id: number): Promise<User | null>;
   findByUsername(username: string): Promise<User | null>;
+  findByEmail(email: string): Promise<User | null>;
   // Atomic insert that allocates id = MAX(id) + 1 in a single statement so two
   // concurrent admin creates can't compute the same id and silently overwrite
   // each other.
   createNewUser(template: Omit<User, 'id'>): Promise<User>;
-  // Throws when the username is already taken by another active row, so
-  // duplicate-username races surface instead of silently overwriting state.
+  // Throws when the username or email is already taken by another active row,
+  // so duplicate-identity races surface instead of silently overwriting state.
   save(user: User, groupIds?: readonly number[]): Promise<void>;
   softDelete(id: number): Promise<boolean>;
-  deleteAll(): Promise<void>;
+}
+
+export interface UsersRestoreInput {
+  mode: 'merge' | 'replace';
+  users: readonly User[];
+  externalIdentities: readonly ExternalIdentity[];
+}
+
+export interface ExternalIdentitiesRepo {
+  listAll(): Promise<ExternalIdentity[]>;
+  listRemovedUsers(): Promise<RemovedExternalUser[]>;
+  find(issuer: string, subject: string): Promise<ExternalIdentity | null>;
+  getByUserId(userId: number): Promise<ExternalIdentity | null>;
+  updateSnapshot(issuer: string, subject: string, providerUsername: string, idTokenClaims: Record<string, unknown>): Promise<void>;
+  // Creates the user, binding, default API key, and default group membership
+  // atomically. Any result other than 'created' means nothing was written.
+  provisionUser(input: ExternalUserProvision): Promise<ExternalUserProvisionResult>;
+  // Forgets the binding of a user who is no longer active, so that the account
+  // is provisioned as a new user on its next sign-in. False when that user has
+  // no binding or is active: an active one would lose their only way in.
+  releaseRemoved(userId: number): Promise<boolean>;
 }
 
 export type GroupWithMembers = Group & { memberIds: number[] };
@@ -240,12 +301,13 @@ export interface AccessRecordsRepo {
 }
 
 export interface SessionsRepo {
+  // Null for a session that has ended, too; `deleteExpired` removes those.
   getByIdAndTouch(id: string): Promise<Session | null>;
-  create(userId: number): Promise<Session>;
+  create(userId: number, expiresAt: string | null): Promise<Session>;
+  deleteExpired(now: string): Promise<number>;
   deleteById(id: string): Promise<boolean>;
   deleteByUserId(userId: number): Promise<number>;
   deleteByUserIdExcept(userId: number, exceptId: string): Promise<number>;
-  deleteAll(): Promise<void>;
 }
 
 export interface UsageRepo {
@@ -299,11 +361,33 @@ export interface SiteSettings {
   // null = this deployment has not chosen a name; the dashboard renders its
   // built-in default and keeps tracking it across releases.
   siteName: string | null;
+  // null = follow runtime default (`defaultOffloadLargeRequestFields`).
+  offloadLargeRequestFields: boolean | null;
 }
 
 export interface SiteSettingsRepo {
   get(): Promise<SiteSettings>;
   save(settings: SiteSettings): Promise<void>;
+}
+
+// Sign-in through an OpenID Connect provider. Configuration fields are validated
+// as complete only when `enabled` is true; disabled settings may hold blank or
+// incomplete drafts.
+export interface SingleSignOnSettings {
+  enabled: boolean;
+  providerName: string;
+  issuer: string;
+  clientId: string;
+  clientSecret: string;
+  publicOrigin: string;
+  scopes: string;
+  defaultGroupIds: number[];
+  sessionTtlHours: number;
+}
+
+export interface SingleSignOnRepo {
+  get(): Promise<SingleSignOnSettings>;
+  save(settings: SingleSignOnSettings): Promise<void>;
 }
 
 export interface ClientSettingsRecord {
@@ -576,6 +660,7 @@ export interface OpenAIResponsesItemsRepo {
   insertMany(
     items: readonly StoredOpenAIResponsesItem[],
     earliestVisibleCutoff: number,
+    sourceFileStore?: FileStore,
   ): Promise<void>;
   refreshMany(
     items: readonly StoredOpenAIResponsesItem[],
@@ -636,6 +721,13 @@ export interface UpstreamResponsesStateRepo extends UpstreamResponsesStateBacken
 }
 
 export interface SpilledFilesRepo {
+  stageInboundPack(
+    fileKey: string,
+    apiKeyId: string,
+    requestId: string,
+    collectAfter: number,
+  ): Promise<void>;
+  claimStagedInboundPack(token: string, fileKey: string, now: number): Promise<boolean>;
   claimCollectible(token: string, now: number, staleClaimedBefore: number, limit: number): Promise<string[]>;
   acknowledge(token: string): Promise<number>;
 }
@@ -710,9 +802,16 @@ export interface PluginsRepo {
 export interface Repo {
   // Active users, groups and their memberships must share one read snapshot.
   readUserDirectory(): Promise<UserDirectory>;
+  // Writes imported users and their external identities as one atomic unit.
+  // User ids are reallocated from MAX(id), so a binding that outlived its user
+  // row, or a sign-in landing between the two writes, would hand one person's
+  // account to another. `replace` also clears existing users, bindings, and
+  // sessions inside the same unit.
+  restoreUsers(input: UsersRestoreInput): Promise<void>;
   upstreamMetrics: UpstreamMetricsRepo;
   apiKeys: ApiKeyRepo;
   users: UsersRepo;
+  externalIdentities: ExternalIdentitiesRepo;
   userPreferences: UserPreferencesRepo;
   groups: GroupsRepo;
   accessRecords: AccessRecordsRepo;
@@ -721,6 +820,7 @@ export interface Repo {
   webSearchUsage: WebSearchUsageRepo;
   performance: PerformanceRepo;
   siteSettings: SiteSettingsRepo;
+  singleSignOn: SingleSignOnRepo;
   clientSettings: ClientSettingsRepo;
   webSearchConfig: WebSearchConfigRepo;
   upstreams: UpstreamRepo;

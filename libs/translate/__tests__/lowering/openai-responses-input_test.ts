@@ -154,7 +154,6 @@ test('lowerOpenAIResponsesAgentMessageContent preserves LazyText input_audio aud
         rawByteLength: 3,
         textByteLength: 4,
         jsonEscapedByteLength: 4,
-        sha256: '00'.repeat(32),
       },
     },
   ]);

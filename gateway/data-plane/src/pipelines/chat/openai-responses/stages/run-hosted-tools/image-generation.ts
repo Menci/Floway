@@ -6,8 +6,8 @@ import {
   editSupportedMime,
   IMAGE_HEADER_SNIFF_BYTES,
   isAbortedOperationStreamError,
+  readBinaryBlobBytes,
   readLazyImageHeaderPrefix,
-  readVerifiedBinaryBlobBytes,
   singleBinaryBlob,
   sniffImageMimeFromPrefix,
   toOwnedBytes,
@@ -118,10 +118,10 @@ const KNOWN_TOOL_FIELDS = new Set([
 const outputFormatMime = (outputFormat: string | null | undefined): string =>
   (outputFormat === 'jpeg' ? 'image/jpeg' : outputFormat === 'webp' ? 'image/webp' : 'image/png');
 
-const isHostedImageGenerationTool = <TText extends TextValue>(tool: OpenAIResponsesTool<TText>): tool is OpenAIResponsesImageGenerationTool<TText> =>
+const isHostedImageGenerationTool = (tool: OpenAIResponsesTool<TextValue>): tool is OpenAIResponsesImageGenerationTool<TextValue> =>
   tool.type === 'image_generation';
 
-const recognizeImageGenerationTool = <TText extends TextValue>(raw: OpenAIResponsesTool<TText>): OpenAIResponsesImageGenerationTool<TText> | undefined =>
+const recognizeImageGenerationTool = (raw: OpenAIResponsesTool<TextValue>): OpenAIResponsesImageGenerationTool<TextValue> | undefined =>
   (isHostedImageGenerationTool(raw) ? raw : undefined);
 
 interface EagerImageSource {
@@ -191,7 +191,7 @@ const lazySourceKey = (lazy: LazyText): string =>
   lazy.chunks.map(chunk =>
     (chunk.kind === 'inline'
       ? `i:${chunk.text}`
-      : `b:${chunk.blob.fileKey}\0${chunk.blob.encoding}\0${chunk.blob.rawByteLength}\0${chunk.blob.sha256}`)).join('\u0001');
+      : `b:${chunk.blob.fileKey}\0${chunk.blob.encoding}\0${chunk.blob.rawByteLength}`)).join('\u0001');
 
 type ResolvedTranscodeKey =
   | { readonly key: string; readonly bytes: Uint8Array<ArrayBuffer> }
@@ -242,8 +242,11 @@ const prepareEditSources = async (
     if (keyPromise === undefined) {
       const singleBlob = source.kind === 'lazy' ? singleBinaryBlob(source.lazyBase64) : null;
       if (singleBlob !== null) {
+        if (singleBlob.textHash === undefined) {
+          throw new Error(`External lazy-text image blob missing textHash: ${singleBlob.fileKey}`);
+        }
         keyPromise = Promise.resolve({
-          key: `${effectiveMime}\u0000${singleBlob.sha256}`,
+          key: `${effectiveMime}\u0000blob:${singleBlob.textHash}`,
           singleBlob,
         });
       } else {
@@ -265,7 +268,7 @@ const prepareEditSources = async (
       prepared = (async () => {
         const bytes = 'bytes' in resolved
           ? resolved.bytes
-          : await readVerifiedBinaryBlobBytes(resolved.singleBlob, fileStore);
+          : await readBinaryBlobBytes(resolved.singleBlob, fileStore);
         const encoded = await imageProcessor.compressToWebp(bytes, null);
         return {
           kind: 'eager' as const,

@@ -10,6 +10,7 @@ import {
   serializeBufferedHttpResponseBody,
   type CompiledGatewayHttpRoute,
   type GatewayServices,
+  type InboundHttpRequestBody,
 } from '../../../../src/pipelines/common/index.ts';
 import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
 import {
@@ -33,7 +34,7 @@ import {
 import type {
   AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
-import { serializeSseFrame, type HttpRequestBody } from '@floway-dev/protocols/common';
+import { serializeSseFrame } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentPayload,
   GeminiGenerateContentStreamEvent,
@@ -56,7 +57,7 @@ import {
 import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
 
 const textDecoder = new TextDecoder();
-const jsonBody = (value: unknown): HttpRequestBody => ({ kind: 'json', value });
+const jsonBody = (value: unknown): InboundHttpRequestBody => ({ kind: 'json', value });
 
 const makeUpstreamRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => ({
   id: 'up_chat_1',
@@ -98,7 +99,7 @@ const runHttpEntry = async (
   services: GatewayServices,
   request: {
     readonly headers?: HttpHeaders;
-    readonly body: HttpRequestBody;
+    readonly body: InboundHttpRequestBody;
   },
   options: { readonly logs?: LogEntry[] } = {},
 ) => {
@@ -407,7 +408,6 @@ describe('chat/openai-chat-completions pipeline', () => {
         rawByteLength: 8,
         textByteLength: 8,
         jsonEscapedByteLength: 8,
-        sha256: 'b'.repeat(64),
       },
     }]);
     const deepseekLazyOut = normalizeVendorDeepSeekOutbound({

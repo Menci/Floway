@@ -145,7 +145,7 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
     const { store, hydratedPayload } = resolvedSession.session;
     const committer = createOpenAIResponsesTurnCommitter(store, turn.responseId);
     const resourceSources = {
-      request: extractResponseResourceRequestDefaults(payload),
+      request: await extractResponseResourceRequestDefaults(payload, turnServices.fileStore),
       createdAt,
       stored: store.writesDurableState,
     };

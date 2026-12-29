@@ -82,6 +82,8 @@ export const runScheduledMaintenance = async (
       await runSweep('spilledFiles.collect', () => collectSpilledFiles(nowMs));
       await heartbeat.assertOwned();
       await runSweep('imageCacheStore.sweepExpired', () => getImageCacheStore().sweepExpired(nowMs));
+      await heartbeat.assertOwned();
+      await runSweep('sessions.sweep', () => getRepo().sessions.deleteExpired(new Date(nowMs).toISOString()));
     } catch (error) {
       capture(error);
     }

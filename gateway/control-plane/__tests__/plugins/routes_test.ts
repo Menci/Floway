@@ -204,7 +204,7 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
   test('enforces direct admin auth (session / x-floway-admin-key allowed; admin API key & non-admin rejected 403)', async () => {
     const { repo, adminSession, adminKey } = await setupAppTest({ upstream: null });
 
-    const nonAdminSession = (await repo.sessions.create(2)).id;
+    const nonAdminSession = (await repo.sessions.create(2, null)).id;
     const adminApiKey = 'raw_admin_api_key_secret';
     await repo.apiKeys.save({
       id: 'key_admin_1',
@@ -472,7 +472,7 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
 
     // Models-only user editing manual_models while the plugin is unavailable
     // receives 409 because the unavailability check precedes edit-level authorization.
-    const modelsOnlySession = (await repo.sessions.create(2)).id;
+    const modelsOnlySession = (await repo.sessions.create(2, null)).id;
     await repo.accessRecords.save({
       principal: { kind: 'user', id: 2 },
       scope: { kind: 'upstream', upstreamId: createdUpstream.id },

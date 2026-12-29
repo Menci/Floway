@@ -13,6 +13,7 @@ import {
   TableActionsHeader,
   TableColumns,
   TooltipIconButton,
+  TruncationTooltip,
 } from '@floway-dev/web-ui';
 import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
 import {
@@ -22,12 +23,16 @@ import {
   TableHeader,
   TableHeaderCell,
   TableRow,
+  Text,
   Tooltip,
 } from '@floway-dev/web-winui';
+
+export const USER_DIRECTORY_TABLE_WIDTHS: (string | null)[] = ['20%', '24%', '140px', null, TABLE_ACTIONS_WIDTH];
 
 export function UsersTable({
   actorId,
   disabled,
+  filtered = false,
   onDelete,
   onEdit,
   onResetPassword,
@@ -36,6 +41,7 @@ export function UsersTable({
 }: {
   actorId: number;
   disabled: boolean;
+  filtered?: boolean | undefined;
   onDelete: (user: ControlPlaneUser) => void;
   onEdit: (user: ControlPlaneUser) => void;
   onResetPassword: (user: ControlPlaneUser) => void;
@@ -46,16 +52,17 @@ export function UsersTable({
   const locale = useLocale();
 
   if (users.length === 0) {
-    return <ResourceListEmptyState>{t('directory.users.empty')}</ResourceListEmptyState>;
+    return <ResourceListEmptyState>{t(filtered ? 'directory.users.noMatches' : 'directory.users.empty')}</ResourceListEmptyState>;
   }
 
   return (
     <ScrollArea axes="horizontal" className="min-w-0">
-      <Table aria-label={t('directory.users.table.label')} className="min-w-[820px]" style={{ tableLayout: 'auto' }}>
-        <TableColumns widths={['22%', null, '50%', TABLE_ACTIONS_WIDTH]} />
+      <Table aria-label={t('directory.users.table.label')} className="min-w-[920px]" style={{ tableLayout: 'auto' }}>
+        <TableColumns widths={USER_DIRECTORY_TABLE_WIDTHS} />
         <TableHeader>
           <TableRow>
             <TableHeaderCell>{t('directory.users.table.username')}</TableHeaderCell>
+            <TableHeaderCell>{t('directory.users.table.email')}</TableHeaderCell>
             <TableHeaderCell className="whitespace-nowrap">{t('directory.users.table.created')}</TableHeaderCell>
             <TableHeaderCell>{t('directory.users.table.groups')}</TableHeaderCell>
             <TableActionsHeader />
@@ -64,9 +71,34 @@ export function UsersTable({
         <TableBody>
           {users.map(user => {
             const protectedUser = user.id === 1 || user.id === actorId;
+            const providerUsername = user.externalIdentity?.providerUsername;
+            const traits = [
+              ...(user.isAdmin ? [t('directory.users.role.admin')] : []),
+              ...(providerUsername === undefined ? [] : [t('directory.users.singleSignOn.description', { username: providerUsername })]),
+            ];
             return (
               <TableRow key={user.id}>
-                <TableCell><button aria-description={user.isAdmin ? t('directory.users.role.admin') : undefined} aria-label={user.username} className="winui-focus-rect floway-identity-action" disabled={disabled} onClick={() => onEdit(user)} type="button"><UserIdentity isAdmin={user.isAdmin} username={user.username} /></button></TableCell>
+                <TableCell className="overflow-x-clip">
+                  <button
+                    aria-description={traits.length === 0 ? undefined : traits.join(', ')}
+                    aria-label={user.username}
+                    className="winui-focus-rect floway-identity-action max-w-full"
+                    disabled={disabled}
+                    onClick={() => onEdit(user)}
+                    type="button"
+                  >
+                    <UserIdentity email={user.email} isAdmin={user.isAdmin} providerUsername={providerUsername} username={user.username} />
+                  </button>
+                </TableCell>
+                <TableCell className="overflow-x-clip">
+                  {user.email !== null ? (
+                    <TruncationTooltip content={user.email} relationship="label">
+                      {ref => <Text block ref={ref} truncate wrap={false}>{user.email}</Text>}
+                    </TruncationTooltip>
+                  ) : (
+                    <Text className="text-fui-fg3">—</Text>
+                  )}
+                </TableCell>
                 <TableCell className="whitespace-nowrap">
                   <Tooltip content={dateTime(user.createdAt, locale)} relationship="description">
                     <time className="winui-focus-rect floway-control-label whitespace-nowrap" dateTime={user.createdAt} tabIndex={0}>{shortDate(user.createdAt, locale)}</time>
@@ -75,17 +107,17 @@ export function UsersTable({
                 <TableCell><GroupMemberships groups={groupsByUser.get(user.id)!} /></TableCell>
                 <TableCell>
                   <TableActions>
+                    {user.externalIdentity === null && <TooltipIconButton
+                      disabled={disabled}
+                      icon={<KeyRegular />}
+                      label={t('directory.users.actions.resetPasswordNamed', { name: user.username })}
+                      onClick={() => onResetPassword(user)}
+                    />}
                     <TooltipIconButton
                       disabled={disabled}
                       icon={<EditRegular />}
                       label={t('directory.users.actions.editNamed', { name: user.username })}
                       onClick={() => onEdit(user)}
-                    />
-                    <TooltipIconButton
-                      disabled={disabled}
-                      icon={<KeyRegular />}
-                      label={t('directory.users.actions.resetPasswordNamed', { name: user.username })}
-                      onClick={() => onResetPassword(user)}
                     />
                     <TooltipIconButton
                       danger

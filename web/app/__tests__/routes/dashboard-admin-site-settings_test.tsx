@@ -4,19 +4,39 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { i18n } from '../../src/i18n';
 import DashboardAdminSiteSettings from '../../src/routes/dashboard-admin-site-settings';
-import { useSiteSettingsStore } from '../../src/stores/site-settings-store';
+import { useBootstrapStore } from '../../src/stores/bootstrap-store';
 import { OutcomeToastProvider } from '@floway-dev/web-ui';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
-beforeEach(() => useSiteSettingsStore.setState({ siteName: null, loaded: false }));
+beforeEach(() => useBootstrapStore.setState({ siteName: null, runtime: null, singleSignOn: null }));
 afterEach(() => vi.unstubAllGlobals());
 
-const renderPage = (siteName: string | null) => {
+const SINGLE_SIGN_ON_OFF = {
+  enabled: false, providerName: 'SSO', issuer: '', clientId: '', clientSecret: '', publicOrigin: '', scopes: 'openid profile email', defaultGroupIds: [] as number[], sessionTtlHours: 168,
+};
+
+const renderPage = (
+  siteName: string | null,
+  options?: {
+    offloadLargeRequestFields?: boolean | null;
+    offloadLargeRequestFieldsDefault?: boolean;
+  },
+) => {
   const loaderData = {
     siteName,
+    offloadLargeRequestFields: options?.offloadLargeRequestFields ?? null,
+    offloadLargeRequestFieldsDefault: options?.offloadLargeRequestFieldsDefault ?? false,
     error: null,
     globalClientSettings: {},
     clientSettingsError: null,
+    singleSignOn: {
+      settings: SINGLE_SIGN_ON_OFF,
+      groups: [
+        { id: 3, name: 'Members', hue: 120, memberCount: 2 },
+        { id: 5, name: 'Engineering', hue: 210, memberCount: 1 },
+      ],
+    },
+    singleSignOnError: null,
   };
   return renderInApp(<RouterProvider router={createMemoryRouter([
     {
@@ -34,24 +54,77 @@ const renderPage = (siteName: string | null) => {
   ], { initialEntries: ['/'] })} />);
 };
 
-it('renders the stored name and saves a trimmed replacement into the shared store', async () => {
+it('renders the stored name and saves a trimmed replacement and offload mode into the shared store', async () => {
   const requests: Array<{ url: string; init: RequestInit | undefined }> = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     requests.push({ url: String(input), init });
-    return Response.json({ site_name: 'Team Gateway' });
+    return Response.json({
+      site_name: 'Team Gateway',
+      offload_large_request_fields: true,
+      offload_large_request_fields_default: true,
+    });
   }));
-  const view = renderPage('Old Name');
+  const view = renderPage('Old Name', {
+    offloadLargeRequestFields: null,
+    offloadLargeRequestFieldsDefault: true,
+  });
 
   const input = view.container.querySelector('input')!;
   expect(input.value).toBe('Old Name');
   expect(input.placeholder).toBe('Floway');
 
+  const offloadCombo = screen.getByRole('combobox', {
+    name: i18n.t('settings.site.offloadLargeRequestFields.title'),
+  });
+  expect(offloadCombo.textContent).toBe(
+    i18n.t('settings.site.defaultValue', { value: i18n.t('ui.on') }),
+  );
+  fireEvent.click(offloadCombo);
+  fireEvent.click(await screen.findByRole('option', { name: i18n.t('ui.on') }));
+
   fireEvent.change(input, { target: { value: '  Team Gateway  ' } });
   await act(async () => { screen.getByRole('button', { name: 'Save' }).click(); });
 
-  await waitFor(() => expect(useSiteSettingsStore.getState().siteName).toBe('Team Gateway'));
+  await waitFor(() => expect(useBootstrapStore.getState().siteName).toBe('Team Gateway'));
+  expect(await screen.findByText(i18n.t('settings.site.updated'))).toBeTruthy();
   expect(new URL(requests[0]!.url, 'http://localhost').pathname).toBe('/api/site-settings');
-  expect(JSON.parse(String(requests[0]!.init?.body))).toEqual({ site_name: 'Team Gateway' });
+  expect(JSON.parse(String(requests[0]!.init?.body))).toEqual({
+    site_name: 'Team Gateway',
+    offload_large_request_fields: true,
+  });
+});
+
+it('shows Off (Default) on Node runtime and allows saving Off and Default back to null', async () => {
+  const requests: Array<{ url: string; init: RequestInit | undefined }> = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    requests.push({ url: String(input), init });
+    const parsed = JSON.parse(String(init?.body)) as { site_name: string | null; offload_large_request_fields: boolean | null };
+    return Response.json({
+      ...parsed,
+      offload_large_request_fields_default: false,
+    });
+  }));
+  renderPage(null, {
+    offloadLargeRequestFields: false,
+    offloadLargeRequestFieldsDefault: false,
+  });
+
+  const offloadCombo = screen.getByRole('combobox', {
+    name: i18n.t('settings.site.offloadLargeRequestFields.title'),
+  });
+  expect(offloadCombo.textContent).toBe(i18n.t('ui.off'));
+  fireEvent.click(offloadCombo);
+  const defaultOffLabel = i18n.t('settings.site.defaultValue', {
+    value: i18n.t('ui.off'),
+  });
+  fireEvent.click(await screen.findByRole('option', { name: defaultOffLabel }));
+  await act(async () => { screen.getByRole('button', { name: 'Save' }).click(); });
+
+  await waitFor(() => expect(requests).toHaveLength(1));
+  expect(JSON.parse(String(requests[0]!.init?.body))).toEqual({
+    site_name: null,
+    offload_large_request_fields: null,
+  });
 });
 
 it('reports a failed save instead of clearing the field', async () => {
@@ -62,7 +135,7 @@ it('reports a failed save instead of clearing the field', async () => {
 
   expect(await screen.findByText('Unavailable')).toBeTruthy();
   expect(view.container.querySelector('input')!.value).toBe('Old Name');
-  expect(useSiteSettingsStore.getState().siteName).toBeNull();
+  expect(useBootstrapStore.getState().siteName).toBeNull();
 });
 
 it('saves global client settings overrides via PUT /api/client-settings/global', async () => {
@@ -86,4 +159,41 @@ it('saves global client settings overrides via PUT /api/client-settings/global',
   expect(new URL(requests[0]!.url, 'http://localhost').pathname).toBe('/api/client-settings/global');
   expect(requests[0]!.init?.method).toBe('PUT');
   expect(JSON.parse(String(requests[0]!.init?.body))).toEqual({ randomizeUpstreams: true });
+});
+
+it('fills in single sign-on, shows why saving was refused, and offers it on the sign-in page once saved', async () => {
+  const offer = { providerName: 'Authentik', startUrl: `${window.location.origin}/auth/oidc/start` };
+  const saved: unknown[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method !== 'PUT') return Response.json({ site_name: null, runtime: { kind: 'node', runtimeLocation: 'LOCAL' }, single_sign_on: offer });
+    const body: unknown = JSON.parse(String(init.body));
+    saved.push(body);
+    return saved.length === 1 ? Response.json({ error: 'The provider is down' }, { status: 400 }) : Response.json(body);
+  }));
+  renderPage(null);
+  const field = (name: string) => screen.getByLabelText<HTMLInputElement>(i18n.t(`settings.singleSignOn.${name}`));
+  const type = (name: string, value: string) => fireEvent.change(field(name), { target: { value } });
+  const saveButton = () => screen.getByRole('button', { name: i18n.t('settings.singleSignOn.save') });
+  fireEvent.click(screen.getByRole('switch', { name: i18n.t('settings.singleSignOn.title') }));
+  await waitFor(() => expect(screen.getByText(`${window.location.origin}/login/callback`)).toBeTruthy());
+  type('providerName', 'Authentik');
+  type('issuer', 'https://sso.example.com/');
+  type('clientId', 'floway');
+  type('clientSecret', 'client-secret');
+  const groupsCombo = screen.getByRole('combobox', { name: i18n.t('settings.singleSignOn.defaultGroups') });
+  fireEvent.click(groupsCombo);
+  fireEvent.click(await screen.findByRole('option', { name: /Members/ }));
+  fireEvent.click(groupsCombo);
+  fireEvent.click(await screen.findByRole('option', { name: /Engineering/ }));
+
+  const save = () => fireEvent.click(saveButton());
+  save();
+  expect(await screen.findByText('The provider is down')).toBeTruthy();
+  expect(useBootstrapStore.getState().singleSignOn).toBeNull();
+  save();
+  await waitFor(() => expect(useBootstrapStore.getState().singleSignOn).toEqual(offer));
+  expect(saved[1]).toEqual({
+    ...SINGLE_SIGN_ON_OFF, enabled: true, providerName: 'Authentik', issuer: 'https://sso.example.com/', clientId: 'floway', clientSecret: 'client-secret',
+    publicOrigin: window.location.origin, defaultGroupIds: [3, 5],
+  });
 });

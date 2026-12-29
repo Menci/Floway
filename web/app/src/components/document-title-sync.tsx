@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { useLocation } from 'react-router';
 
 import { useTranslation } from '../i18n/translation';
-import { useSiteSettingsStore } from '../stores/site-settings-store';
+import { useBootstrapStore } from '../stores/bootstrap-store';
 import { pageLabelKeys } from './sidebar/page-labels';
 import { withoutUiTextEditorMarkers } from '@floway-dev/web-ui-text-editor';
 
@@ -38,7 +38,7 @@ const titleKeyForPathname = (pathname: string) => {
 export function DocumentTitleSync() {
   const location = useLocation();
   const { i18n, t } = useTranslation();
-  const siteName = useSiteSettingsStore(state => state.siteName);
+  const siteName = useBootstrapStore(state => state.siteName);
 
   useEffect(() => {
     withoutUiTextEditorMarkers(() => {

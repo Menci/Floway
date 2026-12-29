@@ -8,7 +8,6 @@ import {
 import {
   createLazyText,
   encodeBase64,
-  encodeHex,
   encodeJsonBody,
   parseJSONWithRawNumbers,
   unspillAllLazyText,
@@ -19,16 +18,10 @@ import {
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
-const sha256Hex = async (bytes: Uint8Array): Promise<string> => {
-  const copy = new Uint8Array(bytes);
-  const digest = await crypto.subtle.digest('SHA-256', copy);
-  return encodeHex(new Uint8Array(digest));
-};
-
 const jsonEscapedByteLength = (text: string): number =>
   textEncoder.encode(JSON.stringify(text).slice(1, -1)).byteLength;
 
-const makeUtf8Blob = async (fileKey: string, text: string): Promise<{ blob: ExternalBlobRef; bytes: Uint8Array }> => {
+const makeUtf8Blob = (fileKey: string, text: string): { blob: ExternalBlobRef; bytes: Uint8Array } => {
   const bytes = textEncoder.encode(text);
   return {
     bytes,
@@ -38,12 +31,11 @@ const makeUtf8Blob = async (fileKey: string, text: string): Promise<{ blob: Exte
       rawByteLength: bytes.byteLength,
       textByteLength: bytes.byteLength,
       jsonEscapedByteLength: jsonEscapedByteLength(text),
-      sha256: await sha256Hex(bytes),
     },
   };
 };
 
-const makeBase64Blob = async (fileKey: string, raw: Uint8Array): Promise<{ blob: ExternalBlobRef; raw: Uint8Array; base64: string }> => {
+const makeBase64Blob = (fileKey: string, raw: Uint8Array): { blob: ExternalBlobRef; raw: Uint8Array; base64: string } => {
   const base64 = encodeBase64(raw);
   return {
     raw,
@@ -54,7 +46,6 @@ const makeBase64Blob = async (fileKey: string, raw: Uint8Array): Promise<{ blob:
       rawByteLength: raw.byteLength,
       textByteLength: base64.length,
       jsonEscapedByteLength: base64.length,
-      sha256: await sha256Hex(raw),
     },
   };
 };
@@ -131,7 +122,7 @@ describe('plain JSON ReplayableBody', () => {
 
 describe('streaming LazyText JSON ReplayableBody', () => {
   test('throws synchronously without fileStore and computes exact O(skeleton) contentLength with 0 FileStore calls before open/read', async () => {
-    const utf8 = await makeUtf8Blob('k-sync-check', 'hello "world"\n中文😀');
+    const utf8 = makeUtf8Blob('k-sync-check', 'hello "world"\n中文😀');
     const lazy = createLazyText([
       { kind: 'inline', text: '<pre>' },
       { kind: 'blob', blob: utf8.blob },
@@ -168,14 +159,14 @@ describe('streaming LazyText JSON ReplayableBody', () => {
 
   test('matches unspilled jsonByteChunks byte-for-byte across utf8/base64 arbitrary chunk splits and JSON edge cases', async () => {
     const utf8Text = `\uFEFFQuote: " Slash: \\ Controls: \u0000\u0008\u0009\u000a\u000c\u000d\u001f CJK: 中文 Emoji: 😀👨‍👩‍👧‍👦 ${'abc\n"'.repeat(120)}`;
-    const utf8Entry = await makeUtf8Blob('k-utf8-edge', utf8Text);
+    const utf8Entry = makeUtf8Blob('k-utf8-edge', utf8Text);
 
     const rawSizes = [0, 1, 2, 3, 4, 5, 55_001];
-    const b64Entries = await Promise.all(rawSizes.map(async (size, idx) => {
+    const b64Entries = rawSizes.map((size, idx) => {
       const bytes = new Uint8Array(size);
       for (let i = 0; i < size; i += 1) bytes[i] = (i * 31 + idx * 17 + 5) & 0xff;
-      return await makeBase64Blob(`k-b64-${size}`, bytes);
-    }));
+      return makeBase64Blob(`k-b64-${size}`, bytes);
+    });
 
     const sharedNode = { shared: true, ratio: parseJSONWithRawNumbers('1.0') };
     const sparseArray = new Array<unknown>(4);
@@ -254,7 +245,7 @@ describe('streaming LazyText JSON ReplayableBody', () => {
     // 2. > 32 KiB single-chunk unescaped UTF-8 blob with a 4-byte emoji surrogate pair straddling the 32 KiB slice boundary.
     const largeB64Entry = b64Entries.at(-1)!;
     const surrogateStraddleText = `${'a'.repeat(32 * 1024 - 1)}😀${'b'.repeat(2048)}`;
-    const surrogateStraddleEntry = await makeUtf8Blob('k-utf8-straddle', surrogateStraddleText);
+    const surrogateStraddleEntry = makeUtf8Blob('k-utf8-straddle', surrogateStraddleText);
     const largePayload = {
       b64Rem: createLazyText([{ kind: 'blob', blob: largeB64Entry.blob }]),
       b64Whole: createLazyText([{ kind: 'blob', blob: { ...largeB64Entry.blob, fileKey: 'k-b64-whole' } }]),
@@ -296,9 +287,7 @@ describe('streaming LazyText JSON ReplayableBody', () => {
 
   test('bounds concurrent prefetched streams to PREFETCH_WINDOW and advances sliding window in document order', async () => {
     const blobCount = 10;
-    const entries = await Promise.all(
-      Array.from({ length: blobCount }, (_, i) => makeUtf8Blob(`win-${i}`, `payload-blob-${i}-${'z'.repeat(32)}`)),
-    );
+    const entries = Array.from({ length: blobCount }, (_, i) => makeUtf8Blob(`win-${i}`, `payload-blob-${i}-${'z'.repeat(32)}`));
     const payload = {
       items: entries.map(entry => createLazyText([{ kind: 'blob', blob: entry.blob }])),
     };
@@ -374,9 +363,7 @@ describe('streaming LazyText JSON ReplayableBody', () => {
   });
 
   test('cancels active, prefetched, and late-resolving streams cleanly on cancel() and mid-stream errors without unhandled rejections', async () => {
-    const entries = await Promise.all(
-      Array.from({ length: 5 }, (_, i) => makeUtf8Blob(`cancel-${i}`, `block-${i}-${'a'.repeat(40)}`)),
-    );
+    const entries = Array.from({ length: 5 }, (_, i) => makeUtf8Blob(`cancel-${i}`, `block-${i}-${'a'.repeat(40)}`));
     const payload = {
       items: entries.map(entry => createLazyText([{ kind: 'blob', blob: entry.blob }])),
     };
@@ -468,11 +455,10 @@ describe('streaming LazyText JSON ReplayableBody', () => {
     expect(errCancelledKeys).toEqual(['cancel-1', 'cancel-3']);
   });
 
-  test('fails with HttpBodySourceError on missing, rejected, read-error, truncated, oversized, hash-mismatch, invalid-UTF8, and length-mismatch blobs', async () => {
-    const utf8 = await makeUtf8Blob('u-ok', 'hello "world"\n');
-    const b64 = await makeBase64Blob('b-ok', new Uint8Array([1, 2, 3, 4, 5]));
+  test('fails with HttpBodySourceError on missing, rejected, read-error, invalid-UTF8, and length-mismatch blobs', async () => {
+    const utf8 = makeUtf8Blob('u-ok', 'hello "world"\n');
+    const b64 = makeBase64Blob('b-ok', new Uint8Array([1, 2, 3, 4, 5]));
     const lazyUtf8 = createLazyText([{ kind: 'blob', blob: utf8.blob }]);
-    const lazyB64 = createLazyText([{ kind: 'blob', blob: b64.blob }]);
 
     const expectBodySourceError = async (
       value: unknown,
@@ -489,10 +475,8 @@ describe('streaming LazyText JSON ReplayableBody', () => {
       }
     };
 
-    // 1. Missing blob (getStream returns null)
     await expectBodySourceError({ v: lazyUtf8 }, makeChunkedBlobStore([]).store, 'missing');
 
-    // 2. Rejected getStream() preserves cause
     const openCause = new Error('R2 timeout');
     await expectBodySourceError(
       { v: lazyUtf8 },
@@ -501,7 +485,6 @@ describe('streaming LazyText JSON ReplayableBody', () => {
       openCause,
     );
 
-    // 3. Stream read error mid-stream preserves cause
     const readCause = new Error('EIO disk read failure');
     await expectBodySourceError(
       { v: lazyUtf8 },
@@ -516,32 +499,6 @@ describe('streaming LazyText JSON ReplayableBody', () => {
       readCause,
     );
 
-    // 4. Truncated stream (too few raw bytes)
-    await expectBodySourceError(
-      { v: lazyUtf8 },
-      makeChunkedBlobStore([['u-ok', utf8.bytes.slice(0, 4)]], 2).store,
-      'size mismatch',
-    );
-
-    // 5. Oversized stream (too many raw bytes)
-    const oversized = new Uint8Array(utf8.bytes.byteLength + 2);
-    oversized.set(utf8.bytes, 0);
-    await expectBodySourceError(
-      { v: lazyUtf8 },
-      makeChunkedBlobStore([['u-ok', oversized]], 3).store,
-      'size mismatch',
-    );
-
-    // 6. SHA-256 hash mismatch with identical byte length
-    const tampered = utf8.bytes.slice();
-    tampered[0] ^= 0x01;
-    await expectBodySourceError(
-      { v: lazyUtf8 },
-      makeChunkedBlobStore([['u-ok', tampered]], 3).store,
-      'hash mismatch',
-    );
-
-    // 7. Invalid UTF-8 bytes mid-stream
     const invalidUtf8 = new Uint8Array([0xff, 0xfe, 0x80, 0xc0]);
     const invalidUtf8Lazy = createLazyText([{
       kind: 'blob',
@@ -551,7 +508,6 @@ describe('streaming LazyText JSON ReplayableBody', () => {
         rawByteLength: invalidUtf8.byteLength,
         textByteLength: invalidUtf8.byteLength,
         jsonEscapedByteLength: invalidUtf8.byteLength,
-        sha256: await sha256Hex(invalidUtf8),
       },
     }]);
     await expectBodySourceError(
@@ -560,7 +516,6 @@ describe('streaming LazyText JSON ReplayableBody', () => {
       'invalid UTF-8',
     );
 
-    // 8. Truncated multi-byte UTF-8 sequence at EOF
     const truncatedMultibyte = new Uint8Array([0x61, 0xf0, 0x9f]);
     const truncatedMultibyteLazy = createLazyText([{
       kind: 'blob',
@@ -570,7 +525,6 @@ describe('streaming LazyText JSON ReplayableBody', () => {
         rawByteLength: truncatedMultibyte.byteLength,
         textByteLength: truncatedMultibyte.byteLength,
         jsonEscapedByteLength: truncatedMultibyte.byteLength,
-        sha256: await sha256Hex(truncatedMultibyte),
       },
     }]);
     await expectBodySourceError(
@@ -579,7 +533,6 @@ describe('streaming LazyText JSON ReplayableBody', () => {
       'invalid UTF-8 at EOF',
     );
 
-    // 9. utf8 jsonEscapedByteLength mismatch (declared too small & too large)
     const tooSmallUtf8Lazy = createLazyText([{
       kind: 'blob',
       blob: {
@@ -605,7 +558,6 @@ describe('streaming LazyText JSON ReplayableBody', () => {
       'JSON-escaped length mismatch',
     );
 
-    // 10. base64-binary length mismatch (too small & too large)
     const tooSmallB64Lazy = createLazyText([{
       kind: 'blob',
       blob: {
@@ -631,15 +583,6 @@ describe('streaming LazyText JSON ReplayableBody', () => {
       { v: tooLargeB64Lazy },
       makeChunkedBlobStore([['b-ok', b64.raw]], 2).store,
       'base64 length mismatch',
-    );
-
-    // 11. base64-binary SHA-256 mismatch
-    const tamperedB64 = b64.raw.slice();
-    tamperedB64[4] ^= 0xff;
-    await expectBodySourceError(
-      { v: lazyB64 },
-      makeChunkedBlobStore([['b-ok', tamperedB64]], 2).store,
-      'hash mismatch',
     );
   });
 });

@@ -257,7 +257,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
           prompt_cache_key: 'cache-1',
           tools: [],
           tool_choice: 'required',
-          reasoning: { effort: 'none' },
+          reasoning: { effort: 'none', summary: 'auto' },
           temperature: 0.7,
           top_p: 0.9,
           input: [
@@ -299,7 +299,8 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
     const wire = captured[0]!;
     expect(wire.store).toBe(false);
     expect(wire.prompt_cache_key).toBeUndefined();
-    expect(wire.reasoning).toBeUndefined();
+    expect(wire.reasoning).toEqual({ effort: 'none', summary: 'auto' });
+    expect(wire).not.toHaveProperty('thinking');
     expect(wire.input[0]).toMatchObject({ type: 'message', role: 'system' });
     expect(wire.input[1]).toMatchObject({
       type: 'message',
@@ -511,7 +512,6 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
         rawByteLength: 10,
         textByteLength: 10,
         jsonEscapedByteLength: 10,
-        sha256: 'd'.repeat(64),
       },
     }]);
     const lazyRewritten = applyOpenAIResponsesRoleCompatibility<TextValue>({

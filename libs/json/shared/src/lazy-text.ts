@@ -1,4 +1,4 @@
-import { encodeBase64, encodeHex } from './base-encoding.ts';
+import { encodeBase64 } from './base-encoding.ts';
 
 const LAZY_TEXT_BRAND: unique symbol = Symbol('floway.lazyText');
 
@@ -12,7 +12,6 @@ export interface ExternalBlobRef {
   // Precomputed JSON-escaped UTF-8 byte length used by streaming HTTP JSON
   // egress to emit exact `Content-Length` without reading external blobs.
   readonly jsonEscapedByteLength: number;
-  readonly sha256: string;
   readonly textHash?: string;
 }
 
@@ -23,6 +22,8 @@ export type LazyTextChunk =
 export interface LazyText {
   readonly [LAZY_TEXT_BRAND]: true;
   readonly chunks: readonly LazyTextChunk[];
+  readonly toString?: never;
+  readonly valueOf?: never;
 }
 
 export type TextValue = string | LazyText;
@@ -45,6 +46,18 @@ export interface LazyTextBlobStore {
   getStream(key: string): Promise<ReadableStream<Uint8Array> | null>;
 }
 
+export interface ExternalBlobTextHasher {
+  updateUtf8(text: string): void;
+  updateBytes(bytes: Uint8Array): void;
+  digest(): string;
+}
+
+// Caps buffered or inline `data:` headers so unterminated or oversized `data:`
+// prefixes cannot retain unbounded memory.
+export const MAX_INLINE_DATA_URL_HEADER_CHARS = 256;
+
+const URL_SCHEME_PREFIX = /^[A-Za-z][A-Za-z0-9+.-]{0,63}:(?:\/\/)?/;
+
 export interface InlineDataUrlMatch<TRest extends TextValue = TextValue> {
   readonly header: string;
   readonly mimeType: string;
@@ -59,14 +72,6 @@ const jsonWithRawCheck = JSON as typeof JSON & { isRawJSON?: (value: unknown) =>
 const isOpaqueLeafObject = (value: object): boolean =>
   jsonWithRawCheck.isRawJSON?.(value) === true || ArrayBuffer.isView(value);
 
-const sha256Hex = async (bytes: Uint8Array): Promise<string> => {
-  const view = bytes.buffer instanceof ArrayBuffer
-    ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-    : new Uint8Array(bytes);
-  const digest = await crypto.subtle.digest('SHA-256', view);
-  return encodeHex(new Uint8Array(digest));
-};
-
 export const isLazyText = (value: unknown): value is LazyText =>
   typeof value === 'object'
   && value !== null
@@ -74,6 +79,25 @@ export const isLazyText = (value: unknown): value is LazyText =>
 
 export const isTextValue = (value: unknown): value is TextValue =>
   typeof value === 'string' || isLazyText(value);
+
+// Shared null-prototype for every `LazyText` leaf so accidental native
+// `JSON.stringify`, `Response.json`, or implicit string coercion fails loudly
+// with zero overhead on non-lazy objects (V8 stays on its native fast path).
+const LAZY_TEXT_PROTO = Object.freeze(Object.defineProperties(Object.create(null) as object, {
+  toJSON: {
+    value(): never {
+      throw new TypeError('Cannot serialize LazyText with JSON.stringify; unspill or serialize via createLazyJsonBody');
+    },
+  },
+  [Symbol.toPrimitive]: {
+    value(): never {
+      throw new TypeError('Cannot coerce LazyText to a primitive; unspill it first');
+    },
+  },
+  [Symbol.toStringTag]: {
+    value: 'LazyText',
+  },
+}));
 
 export const createLazyText = (chunks: readonly LazyTextChunk[]): TextValue => {
   const normalized: LazyTextChunk[] = [];
@@ -106,10 +130,15 @@ export const createLazyText = (chunks: readonly LazyTextChunk[]): TextValue => {
     return first?.kind === 'inline' ? first.text : '';
   }
 
-  return Object.freeze({
-    [LAZY_TEXT_BRAND]: true as const,
-    chunks: Object.freeze(normalized),
-  });
+  const value = Object.create(LAZY_TEXT_PROTO) as {
+    [LAZY_TEXT_BRAND]: true;
+    chunks: readonly LazyTextChunk[];
+    toString?: never;
+    valueOf?: never;
+  };
+  value[LAZY_TEXT_BRAND] = true;
+  value.chunks = Object.freeze(normalized);
+  return Object.freeze(value);
 };
 
 export const concatTextValues = (...parts: readonly TextValue[]): TextValue => {
@@ -329,6 +358,18 @@ export function matchInlineDataUrlPrefix(value: TextValue): InlineDataUrlMatch |
   };
 }
 
+export const extractInlineUrlPrefix = (value: string): string | null => {
+  if (value.length >= 5 && value.slice(0, 5).toLowerCase() === 'data:') {
+    const comma = value.indexOf(',');
+    if (comma !== -1 && comma < MAX_INLINE_DATA_URL_HEADER_CHARS) {
+      return value.slice(0, comma + 1);
+    }
+    return value.slice(0, 5);
+  }
+  const schemeMatch = URL_SCHEME_PREFIX.exec(value);
+  return schemeMatch === null ? null : schemeMatch[0];
+};
+
 export const containsLazyText = (value: unknown): boolean => {
   if (value === null || typeof value !== 'object') return false;
   if (isLazyText(value)) return true;
@@ -345,7 +386,7 @@ export const containsLazyText = (value: unknown): boolean => {
   return false;
 };
 
-const readVerifiedBlobString = async (
+const readBlobString = async (
   blob: ExternalBlobRef,
   blobStore: LazyTextBlobStore,
 ): Promise<string> => {
@@ -353,25 +394,9 @@ const readVerifiedBlobString = async (
   if (bytes === null) {
     throw new Error(`External lazy-text blob missing: ${blob.fileKey}`);
   }
-  if (bytes.byteLength !== blob.rawByteLength) {
-    throw new Error(
-      `External lazy-text blob size mismatch for ${blob.fileKey}: expected ${blob.rawByteLength}, got ${bytes.byteLength}`,
-    );
-  }
-  const actualSha256 = await sha256Hex(bytes);
-  if (actualSha256 !== blob.sha256) {
-    throw new Error(`External lazy-text blob hash mismatch for ${blob.fileKey}`);
-  }
-  if (blob.encoding === 'base64-binary') {
-    const encoded = encodeBase64(bytes);
-    if (encoded.length !== blob.textByteLength) {
-      throw new Error(
-        `External lazy-text base64 length mismatch for ${blob.fileKey}: expected ${blob.textByteLength}, got ${encoded.length}`,
-      );
-    }
-    return encoded;
-  }
-  return fatalUtf8Decoder.decode(bytes);
+  return blob.encoding === 'base64-binary'
+    ? encodeBase64(bytes)
+    : fatalUtf8Decoder.decode(bytes);
 };
 
 const readCachedBlobString = (
@@ -379,10 +404,10 @@ const readCachedBlobString = (
   blobStore: LazyTextBlobStore | undefined,
   cache: Map<string, Promise<string>>,
 ): Promise<string> => {
-  const cacheKey = `${blob.fileKey}\0${blob.encoding}\0${blob.rawByteLength}\0${blob.textByteLength}\0${blob.sha256}`;
+  const cacheKey = `${blob.fileKey}\0${blob.encoding}`;
   let pending = cache.get(cacheKey);
   if (pending === undefined) {
-    pending = readVerifiedBlobString(blob, requireBlobStore(blobStore));
+    pending = readBlobString(blob, requireBlobStore(blobStore));
     cache.set(cacheKey, pending);
   }
   return pending;

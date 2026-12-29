@@ -6,7 +6,6 @@ import { requireTrip } from './require-trip.ts';
 import {
   createLazyText,
   encodeBase64,
-  encodeHex,
   isLazyText,
   lazy,
   unspillAllLazyText,
@@ -39,12 +38,6 @@ import {
 
 const encoder = new TextEncoder();
 
-const sha256Hex = async (bytes: Uint8Array): Promise<string> => {
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  return encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', copy)));
-};
-
 const createLazyFixtureStore = () => {
   const blobs = new Map<string, Uint8Array>();
   let nextId = 0;
@@ -64,9 +57,8 @@ const createLazyFixtureStore = () => {
   };
   const getSpy = vi.spyOn(store, 'get');
 
-  const utf8Lazy = async (text: string): Promise<LazyText> => {
+  const utf8Lazy = (text: string): LazyText => {
     const raw = encoder.encode(text);
-    const sha256 = await sha256Hex(raw);
     const fileKey = `blobs/utf8-${nextId++}.txt`;
     blobs.set(fileKey, raw);
     const jsonEscapedByteLength = encoder.encode(JSON.stringify(text).slice(1, -1)).byteLength;
@@ -78,14 +70,12 @@ const createLazyFixtureStore = () => {
         rawByteLength: raw.byteLength,
         textByteLength: raw.byteLength,
         jsonEscapedByteLength,
-        sha256,
       },
     }]) as LazyText;
   };
 
-  const base64Lazy = async (raw: Uint8Array): Promise<{ readonly base64: string; readonly lazy: LazyText }> => {
+  const base64Lazy = (raw: Uint8Array): { readonly base64: string; readonly lazy: LazyText } => {
     const base64 = encodeBase64(raw);
-    const sha256 = await sha256Hex(raw);
     const fileKey = `blobs/bin-${nextId++}.bin`;
     blobs.set(fileKey, raw);
     const lazy = createLazyText([{
@@ -96,7 +86,6 @@ const createLazyFixtureStore = () => {
         rawByteLength: raw.byteLength,
         textByteLength: base64.length,
         jsonEscapedByteLength: base64.length,
-        sha256,
       },
     }]) as LazyText;
     return { base64, lazy };
@@ -118,15 +107,15 @@ const buildResponsesFixture = async (
   const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4, 5, 6]);
   const pdfBytes = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 7, 8, 9]);
 
-  const lazyInstructions = await fixture.utf8Lazy(instructionsText);
-  const lazyUserText = await fixture.utf8Lazy(userText);
-  const lazyAssistantText = await fixture.utf8Lazy(assistantText);
-  const lazyReasoning = await fixture.utf8Lazy(reasoningSummary);
-  const lazyCustomInput = await fixture.utf8Lazy(customInput);
-  const lazyToolOutput = await fixture.utf8Lazy(toolOutputText);
-  const lazyTrailingUser = await fixture.utf8Lazy(trailingUserText);
-  const { lazy: lazyPngBase64 } = await fixture.base64Lazy(pngBytes);
-  const { lazy: lazyPdfBase64 } = await fixture.base64Lazy(pdfBytes);
+  const lazyInstructions = fixture.utf8Lazy(instructionsText);
+  const lazyUserText = fixture.utf8Lazy(userText);
+  const lazyAssistantText = fixture.utf8Lazy(assistantText);
+  const lazyReasoning = fixture.utf8Lazy(reasoningSummary);
+  const lazyCustomInput = fixture.utf8Lazy(customInput);
+  const lazyToolOutput = fixture.utf8Lazy(toolOutputText);
+  const lazyTrailingUser = fixture.utf8Lazy(trailingUserText);
+  const { lazy: lazyPngBase64 } = fixture.base64Lazy(pngBytes);
+  const { lazy: lazyPdfBase64 } = fixture.base64Lazy(pdfBytes);
 
   const lazyPngDataUrl = lazy`data:image/png;base64,${lazyPngBase64}`;
   const lazyPdfDataUrl = lazy`data:application/pdf;base64,${lazyPdfBase64}`;
@@ -292,8 +281,8 @@ test('OpenAI Responses -> OpenAI Chat Completions preserves LazyText across syst
 test('Anthropic, Gemini, and Chat Completions -> OpenAI Responses preserve LazyText and reassemble data URLs with zero blob reads', async () => {
   const fixture = createLazyFixtureStore();
   const sidecarCodec = createTestSidecarCodec('lazy-reverse-to-responses');
-  const lazyText = await fixture.utf8Lazy(`Reverse lazy text ${'body '.repeat(100)}`);
-  const { lazy: lazyPng } = await fixture.base64Lazy(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]));
+  const lazyText = fixture.utf8Lazy(`Reverse lazy text ${'body '.repeat(100)}`);
+  const { lazy: lazyPng } = fixture.base64Lazy(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]));
   fixture.getSpy.mockClear();
 
   const anthropicPayload: AnthropicMessagesPayload<TextValue> = {
@@ -350,7 +339,7 @@ test('Anthropic, Gemini, and Chat Completions -> OpenAI Responses preserve LazyT
 
 test('unsupported OpenAI Responses input item carrying LazyText returns TranslateInputError instead of throwing BigInt', async () => {
   const fixture = createLazyFixtureStore();
-  const { lazy: lazyImage } = await fixture.base64Lazy(new Uint8Array([1, 2, 3, 4]));
+  const { lazy: lazyImage } = fixture.base64Lazy(new Uint8Array([1, 2, 3, 4]));
   const result = await routeOpenAIResponsesViaAnthropicMessages({
     stream: true,
     input: [
@@ -436,8 +425,8 @@ test('round-trip sidecar matches Turn 1 plain strings against Turn 2 hydrated La
   }
   expect(completedOutput.length).toBeGreaterThanOrEqual(2);
 
-  const lazyUserPrompt = await fixture.utf8Lazy(`Huge user prompt ${'u'.repeat(2_000)}`);
-  const lazyAssistantText = await fixture.utf8Lazy(largeAssistantText);
+  const lazyUserPrompt = fixture.utf8Lazy(`Huge user prompt ${'u'.repeat(2_000)}`);
+  const lazyAssistantText = fixture.utf8Lazy(largeAssistantText);
   fixture.getSpy.mockClear();
 
   // Case 1: User turn has LazyText, assistant turn with sidecar is plain strings -> zero FileStore reads!
@@ -504,8 +493,8 @@ test('Gemini target unspills LazyText JSON-object tool output so Turn 2 matches 
     files: Array.from({ length: 120 }, (_, i) => ({ path: `src/file_${i}.ts`, lines: i + 1 })),
   });
   const userPromptText = `Keep user prompt lazy ${'u'.repeat(1_000)}`;
-  const lazyJsonOutput = await fixture.utf8Lazy(jsonToolOutput);
-  const lazyUserPrompt = await fixture.utf8Lazy(userPromptText);
+  const lazyJsonOutput = fixture.utf8Lazy(jsonToolOutput);
+  const lazyUserPrompt = fixture.utf8Lazy(userPromptText);
   fixture.getSpy.mockClear();
 
   const buildPayload = (output: TextValue, userPrompt: TextValue): CanonicalOpenAIResponsesPayload<TextValue> => ({
@@ -549,9 +538,9 @@ test('non-canonical UTF-8 blob LazyText data URLs unspill selectively for Anthro
   const nonCanonicalBase64Tail = `${encodeBase64(rawImage).slice(0, 8)}\n${encodeBase64(rawImage).slice(8)}`;
   const plainTextTail = 'hello%20world';
 
-  const lazyNonCanonicalImageUrl = lazy`data:image/png;base64,${await fixture.utf8Lazy(nonCanonicalBase64Tail)}`;
-  const lazyPlainTextDataUrl = lazy`data:text/plain,${await fixture.utf8Lazy(plainTextTail)}`;
-  const lazyUserText = await fixture.utf8Lazy(`Keep user text lazy ${'z'.repeat(1_000)}`);
+  const lazyNonCanonicalImageUrl = lazy`data:image/png;base64,${fixture.utf8Lazy(nonCanonicalBase64Tail)}`;
+  const lazyPlainTextDataUrl = lazy`data:text/plain,${fixture.utf8Lazy(plainTextTail)}`;
+  const lazyUserText = fixture.utf8Lazy(`Keep user text lazy ${'z'.repeat(1_000)}`);
 
   const lazyPayload: CanonicalOpenAIResponsesPayload<TextValue> = {
     stream: true,
@@ -598,7 +587,7 @@ test('non-canonical UTF-8 blob LazyText data URLs unspill selectively for Anthro
 
 test('createTurnDigestComputer and createTurnDigestVerifier reject spilled LazyText before calling materialOf', async () => {
   const fixture = createLazyFixtureStore();
-  const lazyText = await fixture.utf8Lazy('never coerce to [object Object]');
+  const lazyText = fixture.utf8Lazy('never coerce to [object Object]');
   const materialOf = vi.fn((turn: { readonly text: TextValue }) => ({ text: `${turn.text as string}` }));
 
   const compute = createTurnDigestComputer(materialOf);
@@ -607,4 +596,57 @@ test('createTurnDigestComputer and createTurnDigestVerifier reject spilled LazyT
   await expect(compute({ text: lazyText })).rejects.toThrow(TypeError);
   await expect(verify({ text: lazyText }, new Uint8Array(8), 4)).rejects.toThrow(TypeError);
   expect(materialOf).not.toHaveBeenCalled();
+});
+
+test('Anthropic -> OpenAI Responses unspills only spilled search_result blocks while preserving sibling LazyText fields', async () => {
+  const fixture = createLazyFixtureStore();
+  const sidecarCodec = createTestSidecarCodec();
+  const lazyUserText = fixture.utf8Lazy(`User prompt ${'u '.repeat(120)}`);
+  const lazySnippetText = fixture.utf8Lazy('Snippet with "quotes"\nand unicode 中文');
+  const lazyToolText = fixture.utf8Lazy(`Tool output ${'t '.repeat(120)}`);
+
+  const payload: AnthropicMessagesPayload<TextValue> = {
+    max_tokens: 256,
+    stream: true,
+    messages: [
+      { role: 'user', content: [{ type: 'text', text: lazyUserText }] },
+      { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_sr', name: 'search_docs', input: { q: 'lazy' } }] },
+      {
+        role: 'user',
+        content: [{
+          type: 'tool_result',
+          tool_use_id: 'toolu_sr',
+          content: [
+            {
+              type: 'search_result',
+              source: 'https://docs.example.test/lazy',
+              title: 'Lazy docs',
+              content: [{ type: 'text', text: lazySnippetText }],
+            },
+            { type: 'text', text: lazyToolText },
+          ],
+        }],
+      },
+    ],
+  };
+
+  const flatPayload = await unspillAllLazyText(payload, fixture.store);
+  fixture.getSpy.mockClear();
+
+  const flatTrip = await requireTrip(routeAnthropicMessagesViaOpenAIResponses(flatPayload, { sidecarCodec }));
+  const lazyTrip = await requireTrip(routeAnthropicMessagesViaOpenAIResponses(payload, { sidecarCodec, fileStore: fixture.store }));
+
+  expect(fixture.getSpy).toHaveBeenCalledTimes(1);
+  const userMsg = lazyTrip.target.input[0] as { content: unknown };
+  const toolOut = lazyTrip.target.input[2] as { output: Array<{ text: unknown }> };
+  expect(isLazyText(userMsg.content)).toBe(true);
+  expect(typeof toolOut.output[0]!.text).toBe('string');
+  expect(JSON.parse(toolOut.output[0]!.text as string)).toEqual([{
+    type: 'search_result',
+    source: 'https://docs.example.test/lazy',
+    title: 'Lazy docs',
+    content: [{ type: 'text', text: 'Snippet with "quotes"\nand unicode 中文' }],
+  }]);
+  expect(isLazyText(toolOut.output[1]!.text)).toBe(true);
+  expect(await unspillAllLazyText(lazyTrip.target, fixture.store)).toEqual(flatTrip.target);
 });

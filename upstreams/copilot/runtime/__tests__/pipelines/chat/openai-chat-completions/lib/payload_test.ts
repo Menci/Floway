@@ -8,7 +8,6 @@ import {
 import {
   createLazyText,
   encodeBase64,
-  encodeHex,
   isLazyText,
   lazy,
   type LazyTextBlobStore,
@@ -169,7 +168,6 @@ test('attachCacheControlMarkers tags first two systems and last two non-systems 
 test('Copilot Chat Completions helpers compress LazyText image URLs, split LazyText Gemini assistant messages, and attach cache markers to LazyText messages', async () => {
   const rawBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 9, 8, 7, 6]);
   const base64 = encodeBase64(rawBytes);
-  const digest = encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', rawBytes)));
   const fileKey = 'blobs/chat-img.bin';
   const fileStore: LazyTextBlobStore = {
     get: async key => (key === fileKey ? rawBytes : null),
@@ -190,7 +188,6 @@ test('Copilot Chat Completions helpers compress LazyText image URLs, split LazyT
       rawByteLength: rawBytes.byteLength,
       textByteLength: base64.length,
       jsonEscapedByteLength: base64.length,
-      sha256: digest,
     },
   }])}`;
 
@@ -213,7 +210,6 @@ test('Copilot Chat Completions helpers compress LazyText image URLs, split LazyT
       rawByteLength: 20,
       textByteLength: 20,
       jsonEscapedByteLength: 20,
-      sha256: 'e'.repeat(64),
     },
   }]);
 

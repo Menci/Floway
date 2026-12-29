@@ -13,11 +13,12 @@ import { TranslateInputException } from '../shared/input-error.ts';
 import type { TranslateOptions, Translator } from '../types.ts';
 import { resolveReading } from './reading.ts';
 import type { SourceReading, RestoredAssistantTurn } from './reading.ts';
-import type { TextValue } from '@floway-dev/json-shared';
+import type { LazyTextBlobStore, TextValue } from '@floway-dev/json-shared';
 import type { ProtocolFrame } from '@floway-dev/protocols/common';
 
 export interface SourceProtocol<Name extends AssistantTurnProtocol, Payload, Event> {
   readonly name: Name;
+  readonly unspillLazyPayload?: (payload: Payload, fileStore: LazyTextBlobStore | undefined) => Promise<Payload>;
   readonly read: (payload: Payload) => SourceReading<SourceAssistantTurnFor<Name, TextValue>>;
   readonly sidecarRecognition: SidecarRecognition<SourceAssistantTurnFor<Name, TextValue>>;
   readonly writeError: (error: IRErrorPayload, status: number) => { readonly body: unknown; readonly status?: number };
@@ -68,7 +69,10 @@ export const composeTranslation = <
   target: TargetProtocol<TgtName, TgtPayload, TgtEvent, Context>,
 ): Translator<SrcPayload, SrcEvent, TgtPayload, TgtEvent> => async (payload, options) => {
   try {
-    const reading = source.read(payload);
+    const sourcePayload = source.unspillLazyPayload === undefined
+      ? payload
+      : await source.unspillLazyPayload(payload, options.fileStore);
+    const reading = source.read(sourcePayload);
     const resolvedTurns = await resolveReading(reading, turn => roundTripAssistantTurn(
       source.name, target.name, turn.assistantTurn, options.sidecarCodec, source.sidecarRecognition, options.fileStore,
     ));
@@ -87,7 +91,7 @@ export const composeTranslation = <
       },
       events: frames => {
         const coordinator = createRoundTripCoordinator(source.name, target.name, options.sidecarCodec);
-        return source.writeEvents(payload, target.readEvents(frames, context, coordinator.reader), coordinator.writer);
+        return source.writeEvents(sourcePayload, target.readEvents(frames, context, coordinator.reader), coordinator.writer);
       },
     };
   } catch (error) {

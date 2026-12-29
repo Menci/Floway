@@ -23,6 +23,7 @@ export { Input } from './input';
 export { HttpMethodBadge, HttpStatusBadge } from './http-badge';
 export { IdentityAvatar } from './identity-avatar';
 export { infoLabelSlot } from './info-label';
+export { InfoTooltipButton } from './info-tooltip-button';
 export { InlineCombobox } from './inline-combobox';
 export {
   CHECKBOX_LIST_CLASS,

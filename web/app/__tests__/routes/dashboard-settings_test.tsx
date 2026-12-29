@@ -1,10 +1,11 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
-import { createMemoryRouter, RouterProvider } from 'react-router';
+import { createMemoryRouter, Outlet, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { i18n, setLanguage } from '../../src/i18n';
 import DashboardSettings from '../../src/routes/dashboard-settings';
 import { useAuthStore } from '../../src/stores/auth-store';
+import { testSessionUser } from '../test-session';
 import { type ClientSettingsOverrides, defaultUserPreferences } from '@floway-dev/gateway-contracts';
 import { stubLocalStorage } from '@floway-dev/web-lib/testing';
 import { OutcomeToastProvider } from '@floway-dev/web-ui';
@@ -13,25 +14,20 @@ import { renderInApp } from '@floway-dev/web-winui/testing';
 
 stubLocalStorage();
 
-const user = {
-  id: 1,
-  username: 'admin',
-  isAdmin: true,
-  canViewPermissions: true,
-  canViewUpstreams: true,
-  preferences: { ...defaultUserPreferences, foldSmallSeries: true },
-};
+const user = testSessionUser({ email: 'admin@example.com', preferences: { ...defaultUserPreferences, foldSmallSeries: true } });
 
 const renderPage = (
   clientSettings: { global: ClientSettingsOverrides; user: ClientSettingsOverrides } = { global: {}, user: {} },
+  account = user,
 ) => {
   const loaderData = { clientSettings, clientSettingsError: null };
   return renderInApp(<RouterProvider router={createMemoryRouter([
     {
-      path: '/dashboard/settings',
-      element: <OutcomeToastProvider>
-        <DashboardSettings loaderData={loaderData} matches={[] as never} params={{}} />
-      </OutcomeToastProvider>,
+      element: <OutcomeToastProvider><Outlet context={{ user: account }} /></OutcomeToastProvider>,
+      children: [{
+        path: '/dashboard/settings',
+        element: <DashboardSettings loaderData={loaderData} matches={[] as never} params={{}} />,
+      }],
     },
   ], { initialEntries: ['/dashboard/settings'] })} />);
 };
@@ -76,11 +72,36 @@ describe('preference form', () => {
     expect(screen.queryByText(/Language used by the dashboard/i)).toBeNull();
     const headings = screen.getAllByRole('heading', { level: 4 }).map(node => node.textContent);
     expect(headings).toEqual([
+      i18n.t('settings.account.profile'),
       i18n.t('settings.account.appearance'),
       i18n.t('settings.account.security'),
       i18n.t('settings.client.titles.user'),
       i18n.t('settings.account.developer'),
     ]);
+  });
+
+  it('shows single sign-on info instead of password change for an externally authenticated account', () => {
+    renderPage(undefined, { ...user, hasExternalIdentity: true });
+
+    expect(screen.queryByText(i18n.t('settings.account.password.title'))).toBeNull();
+    expect(screen.getByText(i18n.t('settings.account.singleSignOn.title'))).toBeTruthy();
+  });
+
+  it('saves own email via PATCH /api/users/me/email and updates the auth store', async () => {
+    const fetch = vi.fn(async () => Response.json({ email: 'new-admin@example.com' }));
+    vi.stubGlobal('fetch', fetch);
+    renderPage();
+
+    const input = screen.getByLabelText<HTMLInputElement>(i18n.t('settings.account.email.title'));
+    expect(input.value).toBe('admin@example.com');
+    fireEvent.change(input, { target: { value: '  New-Admin@Example.COM  ' } });
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('settings.account.email.save') }));
+
+    await waitFor(() => expect(useAuthStore.getState().session!.user.email).toBe('new-admin@example.com'));
+    const request = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(new URL(request[0], 'http://localhost').pathname).toBe('/api/users/me/email');
+    expect(request[1].method).toBe('PATCH');
+    expect(JSON.parse(String(request[1].body))).toEqual({ email: 'new-admin@example.com' });
   });
 
   it('saves user client settings overrides via PUT /api/users/me/client-settings', async () => {

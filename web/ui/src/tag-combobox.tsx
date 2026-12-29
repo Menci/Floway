@@ -13,7 +13,7 @@ import {
 
 export interface TagComboboxOption { value: string; label: string }
 
-export function TagCombobox({ disabled, emptyMessage, label, onChange, options, placeholder, renderOption, renderTag, value }: {
+export function TagCombobox({ disabled, emptyMessage, label, onChange, options, placeholder, renderOption, renderTag, renderUnknownTag, value }: {
   disabled?: boolean | undefined;
   emptyMessage: string;
   label: string;
@@ -22,6 +22,7 @@ export function TagCombobox({ disabled, emptyMessage, label, onChange, options, 
   placeholder: string;
   renderOption: (option: TagComboboxOption) => ReactNode;
   renderTag: (option: TagComboboxOption) => ReactNode;
+  renderUnknownTag?: ((value: string) => ReactNode) | undefined;
   value: string[];
 }) {
   const [query, setQuery] = useState('');
@@ -40,7 +41,10 @@ export function TagCombobox({ disabled, emptyMessage, label, onChange, options, 
   >
     <TagPickerControl expandIcon={<ChevronDown12Regular />}>
       <TagPickerGroup aria-label={label}>
-        {value.map(id => options.find(option => option.value === id)!).map(renderTag)}
+        {value.map(id => {
+          const option = options.find(item => item.value === id);
+          return option ? renderTag(option) : renderUnknownTag?.(id);
+        })}
       </TagPickerGroup>
       <TagPickerInput aria-label={label} autoComplete="off" data-query-empty={query.length === 0} onChange={event => setQuery(event.target.value)} placeholder={value.length === 0 ? placeholder : undefined} spellCheck={false} value={query} />
     </TagPickerControl>

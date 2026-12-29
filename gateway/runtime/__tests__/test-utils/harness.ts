@@ -68,6 +68,7 @@ const TEST_UPSTREAM_TIMESTAMP = '2026-03-15T00:00:00.000Z';
 export const testAdminUser: User = {
   id: 1,
   username: 'admin',
+  email: null,
   passwordHash: null,
   isAdmin: true,
   createdAt: '1970-01-01T00:00:00.000Z',
@@ -291,6 +292,7 @@ export const createAppTestHarness = <App extends RequestableApp>(config: {
     await repo.users.save({
       id: 2,
       username: 'tester',
+      email: null,
       passwordHash: null,
       isAdmin: false,
       createdAt: '2026-03-15T00:00:00.000Z',
@@ -327,7 +329,7 @@ export const createAppTestHarness = <App extends RequestableApp>(config: {
       await repo.webSearchConfig.save(options.webSearchConfig);
     }
 
-    const adminSession = (await repo.sessions.create(1)).id;
+    const adminSession = (await repo.sessions.create(1, null)).id;
 
     return { repo, adminKey: adminKey ?? '', adminSession, apiKey, upstream: upstream ?? buildMockUpstreamRecord() };
   };

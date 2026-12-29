@@ -11,6 +11,7 @@ import {
   serializeBufferedHttpResponseBody,
   type CompiledGatewayHttpRoute,
   type GatewayServices,
+  type InboundHttpRequestBody,
 } from '../../../../src/pipelines/common/index.ts';
 import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
 import {
@@ -39,7 +40,7 @@ import type {
   AnthropicMessagesPayload,
   AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
-import { serializeSseFrame, type HttpRequestBody } from '@floway-dev/protocols/common';
+import { serializeSseFrame } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
 import {
   operationOk,
@@ -49,7 +50,7 @@ import {
 import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
 
 const textDecoder = new TextDecoder();
-const jsonBody = (value: unknown): HttpRequestBody => ({ kind: 'json', value });
+const jsonBody = (value: unknown): InboundHttpRequestBody => ({ kind: 'json', value });
 
 const makeUpstreamRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => ({
   id: 'up_anth_1',
@@ -195,7 +196,7 @@ const runHttpEntry = async (
     readonly url?: string;
     readonly method?: string;
     readonly headers?: HttpHeaders;
-    readonly body: HttpRequestBody;
+    readonly body: InboundHttpRequestBody;
   },
   options: { readonly logs?: LogEntry[]; readonly signal?: AbortSignal } = {},
 ) => {
@@ -266,7 +267,7 @@ describe('chat/anthropic-messages pipeline', () => {
       expect(JSON.parse(betaRes.bodyText)).toMatchObject({ error: { type: 'invalid_request_error', param: 'anthropic_beta' } });
 
       const invalidRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
-        body: { kind: 'text', text: '{not-json' },
+        body: { kind: 'invalid-json' },
       });
       expect(invalidRes.status).toBe(400);
 
@@ -1064,7 +1065,6 @@ describe('chat/anthropic-messages pipeline', () => {
         rawByteLength: 10,
         textByteLength: 10,
         jsonEscapedByteLength: 10,
-        sha256: 'a'.repeat(64),
       },
     }]);
     const lazyResult = applyAnthropicRoleCompatibility<TextValue>(

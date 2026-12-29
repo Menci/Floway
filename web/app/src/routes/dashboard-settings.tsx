@@ -1,11 +1,11 @@
-import { DataUsage24Regular, Edit24Regular, LockClosed24Regular } from '@fluentui/react-icons';
+import { CloudLink24Regular, DataUsage24Regular, Edit24Regular, LockClosed24Regular, Mail24Regular } from '@fluentui/react-icons';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useEffect, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { useFetcher } from 'react-router';
 import { z } from 'zod';
 
-import { changeOwnPassword, updateOwnPreferences } from '../api/auth';
+import { changeOwnPassword, updateOwnEmail, updateOwnPreferences } from '../api/auth';
 import { api, callApi } from '../api/client';
 import { getClientSettings, putOwnClientSettings, type ClientSettingsSnapshot } from '../api/client-settings';
 import { codexPreviewFromModelsResult, type CodexModelsPreview } from '../components/client-settings/codex-auto-approval-card';
@@ -16,6 +16,7 @@ import { useTranslation } from '../i18n/translation';
 import { useAuthStore } from '../stores/auth-store';
 import { useUserPreferences } from '../stores/use-preferences';
 import type { Route } from './+types/dashboard-settings';
+import { useDashboardOutletContext } from './dashboard-context';
 import { requireDashboardSession } from './guards';
 import { resolveClientSettings, type UserPreferences } from '@floway-dev/gateway-contracts';
 import { QUOTA_DISPLAYS, type QuotaDisplay } from '@floway-dev/upstream-shared';
@@ -93,22 +94,34 @@ export async function clientAction({
 export default function DashboardSettings({ loaderData }: Route.ComponentProps) {
   const { t } = useTranslation();
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const { hasExternalIdentity } = useDashboardOutletContext().user;
 
   return (
     <section className={`dashboard-page ${SETTINGS_COLUMN_MAX_WIDTH_CLASS}`}>
       <PageHeader className={SETTINGS_COLUMN_MAX_WIDTH_CLASS} title={t('settings.account.title')} />
 
       <div className={SETTINGS_PAGE_CLASS}>
+        <div className={SETTINGS_SECTION_HEADER_CLASS}><SectionHeader level={4} title={t('settings.account.profile')} /></div>
+        <ProfileSection />
+
         <div className={SETTINGS_SECTION_HEADER_CLASS}><SectionHeader level={4} title={t('settings.account.appearance')} /></div>
         <PreferencesSection />
 
         <div className={SETTINGS_SECTION_HEADER_CLASS}><SectionHeader level={4} title={t('settings.account.security')} /></div>
-        <SettingsCard
-          description={t('settings.account.password.description')}
-          header={t('settings.account.password.title')}
-          icon={<LockClosed24Regular />}
-          onClick={() => setPasswordOpen(true)}
-        />
+        {hasExternalIdentity ? (
+          <SettingsCard
+            description={t('settings.account.singleSignOn.description')}
+            header={t('settings.account.singleSignOn.title')}
+            icon={<CloudLink24Regular />}
+          />
+        ) : (
+          <SettingsCard
+            description={t('settings.account.password.description')}
+            header={t('settings.account.password.title')}
+            icon={<LockClosed24Regular />}
+            onClick={() => setPasswordOpen(true)}
+          />
+        )}
 
         <ClientSettingsSectionHeader scope="user" />
         {loaderData.clientSettingsError
@@ -130,8 +143,98 @@ export default function DashboardSettings({ loaderData }: Route.ComponentProps) 
         <DeveloperSection />
       </div>
 
-      <PasswordDialog onOpenChange={setPasswordOpen} open={passwordOpen} />
+      {!hasExternalIdentity && <PasswordDialog onOpenChange={setPasswordOpen} open={passwordOpen} />}
     </section>
+  );
+}
+
+const EMAIL_MAX_LENGTH = 254;
+const emailFormat = z.email();
+
+const emailFormSchema = z.object({
+  email: z.string().refine(value => {
+    const trimmed = value.trim();
+    return trimmed === '' || (trimmed.length <= EMAIL_MAX_LENGTH && emailFormat.safeParse(trimmed).success);
+  }, 'settings.account.email.invalid'),
+});
+
+type EmailFormValues = z.infer<typeof emailFormSchema>;
+
+function ProfileSection() {
+  const { t } = useTranslation();
+  const toasts = useOutcomeToasts();
+  const savedEmail = useAuthStore(state => state.session?.user.email ?? null);
+  const replaceEmail = useAuthStore(state => state.replaceEmail);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const {
+    control,
+    handleSubmit,
+    reset,
+    formState: { errors },
+  } = useForm<EmailFormValues>({
+    resolver: zodResolver(emailFormSchema),
+    defaultValues: { email: savedEmail ?? '' },
+  });
+
+  useEffect(() => {
+    reset({ email: savedEmail ?? '' });
+  }, [reset, savedEmail]);
+
+  const submit = async (values: EmailFormValues) => {
+    if (saving) return;
+    setSaving(true);
+    setSaveError(null);
+    const trimmed = values.email.trim().toLowerCase();
+    const result = await updateOwnEmail({ email: trimmed === '' ? null : trimmed });
+    setSaving(false);
+    if (result.error) {
+      setSaveError(result.error.message);
+      return;
+    }
+    replaceEmail(result.data.email);
+    reset({ email: result.data.email ?? '' });
+    toasts.succeed(t('settings.account.email.updated'));
+  };
+
+  return (
+    <form className="grid gap-1" noValidate onSubmit={event => void handleSubmit(submit)(event)}>
+      <SettingsCard
+        action={<div className="w-[280px] max-w-full">
+          <Controller
+            control={control}
+            name="email"
+            render={({ field }) => (
+              <Field
+                validationMessage={errors.email?.message ? t(errors.email.message) : undefined}
+                validationState={errors.email ? 'error' : 'none'}
+              >
+                <Input
+                  {...field}
+                  aria-label={t('settings.account.email.title')}
+                  autoComplete="email"
+                  disabled={saving}
+                  placeholder={t('settings.account.email.placeholder')}
+                  spellCheck={false}
+                  type="email"
+                />
+              </Field>
+            )}
+          />
+        </div>}
+        description={t('settings.account.email.description')}
+        header={t('settings.account.email.title')}
+        icon={<Mail24Regular />}
+      />
+
+      {saveError && <OutcomeMessageBar onDismiss={() => setSaveError(null)}>{saveError}</OutcomeMessageBar>}
+
+      <div className="flex justify-start mt-3">
+        <Button appearance="primary" disabledFocusable={saving} type="submit">
+          {t('settings.account.email.save')}
+        </Button>
+      </div>
+    </form>
   );
 }
 

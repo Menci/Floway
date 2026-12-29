@@ -21,19 +21,26 @@ import { accessPrincipalSchema, accessRecordInputSchema, accessTargetScopeSchema
 import {
   ANTHROPIC_MESSAGES_CACHE_TTL_VALUES,
   CUSTOM_API_KEY_MAX_LENGTH,
+  hasOpenIdScope,
   isMetricsBucketGranularity,
   isValidCodexAutoApprovalPattern,
   KEY_SOURCES,
   normalizeClientSettingsOverrides,
+  normalizeSingleSignOnOrigin,
   OPENAI_RESPONSES_RETENTION_MAX_SECONDS,
   OPENAI_RESPONSES_RETENTION_MIN_SECONDS,
   OPENAI_RESPONSES_RETENTION_STEP_SECONDS,
+  parseSignInUrl,
+  parseSingleSignOnPublicOrigin,
+  SINGLE_SIGN_ON_PROVIDER_NAME_MAX_LENGTH,
+  SINGLE_SIGN_ON_SESSION_MAX_HOURS,
   RETENTION_MAX_SECONDS,
   STREAM_ITEM_SERIALIZATION_VALUES,
   SUPPORTED_LANGUAGES,
   type MetricsBucketGranularity,
   tokenUsageUnattributedUserId,
 } from '@floway-dev/gateway-contracts';
+import type { SingleSignOnSettings } from '@floway-dev/gateway-repo';
 import {
   disabledPublicModelIdsSchema,
   generationSchema,
@@ -46,7 +53,17 @@ import {
 } from '@floway-dev/upstream-control-plane';
 import { MODEL_KINDS, QUOTA_DISPLAYS, UPSTREAM_KIND_PATTERN } from '@floway-dev/upstream-shared';
 
-// --- auth ---
+// --- auth & users ---
+
+export const USERNAME_PATTERN = /^[a-zA-Z0-9_.\-]{1,64}$/;
+export const EMAIL_MAX_LENGTH = 254;
+
+const usernameSchema = z.string().regex(USERNAME_PATTERN, 'username must be 1-64 chars of [A-Za-z0-9_.-]');
+export const emailSchema = z.string({ error: 'email must be a valid email address' })
+  .trim()
+  .toLowerCase()
+  .max(EMAIL_MAX_LENGTH, { error: `email must be at most ${EMAIL_MAX_LENGTH} characters` })
+  .pipe(z.email({ error: 'email must be a valid email address' }));
 
 // Cap PBKDF2 input length: 1024 bytes — well above any real passphrase. The
 // CPU cost dependency on length is sub-linear past SHA-256's 64-byte block
@@ -54,22 +71,30 @@ import { MODEL_KINDS, QUOTA_DISPLAYS, UPSTREAM_KIND_PATTERN } from '@floway-dev/
 // JSON-parse + zod + pre-hash work is still worth bounding.
 const passwordSchema = z.string().min(1).max(1024);
 
-// Both fields are allowed empty so the blank-username login path (ADMIN_KEY
+// Both fields are allowed empty so the blank-identifier login path (ADMIN_KEY
 // match, or the dev-only passwordless shortcut when ADMIN_KEY is unset)
-// passes validation; the login handler dispatches on the empty values.
+// passes validation; the login handler dispatches on empty vs `@` (disjoint
+// from USERNAME_PATTERN).
+const loginIdentifierSchema = z.string()
+  .trim()
+  .refine(
+    value => value === ''
+      || USERNAME_PATTERN.test(value)
+      || (value.includes('@') && emailSchema.safeParse(value).success),
+    'username must be a valid email address, 1-64 chars of [A-Za-z0-9_.-], or empty for ADMIN_KEY login',
+  );
+
 export const authLoginBody = z.object({
-  username: z.string().regex(/^[a-zA-Z0-9_.\-]{0,64}$/, 'username must be 0-64 chars of [A-Za-z0-9_.-] (empty for ADMIN_KEY login)'),
+  username: loginIdentifierSchema,
   password: z.string().max(1024),
 });
 
-// --- users ---
-
-export const USERNAME_PATTERN = /^[a-zA-Z0-9_.\-]{1,64}$/;
-
-const usernameSchema = z.string().regex(USERNAME_PATTERN, 'username must be 1-64 chars of [A-Za-z0-9_.-]');
+// The query string the identity provider appended to the callback page.
+export const oidcCompleteBody = z.object({ callback: z.string().max(8192) });
 
 export const createUserBody = z.object({
   username: usernameSchema,
+  email: emailSchema.nullable().exactOptional(),
   password: passwordSchema,
   isAdmin: z.boolean().exactOptional(),
   groupIds: z.array(z.number().int().positive()).exactOptional(),
@@ -77,6 +102,7 @@ export const createUserBody = z.object({
 
 export const updateUserBody = z.object({
   username: usernameSchema.exactOptional(),
+  email: emailSchema.nullable().exactOptional(),
   password: passwordSchema.exactOptional(),
   isAdmin: z.boolean().exactOptional(),
   groupIds: z.array(z.number().int().positive()).exactOptional(),
@@ -115,6 +141,10 @@ export const reorderAccessRecordsBody = z.object({
 export const changeOwnPasswordBody = z.object({
   currentPassword: passwordSchema,
   newPassword: passwordSchema,
+});
+
+export const updateOwnEmailBody = z.object({
+  email: emailSchema.nullable(),
 });
 
 export const updateOwnPreferencesBody = z.object({
@@ -463,13 +493,70 @@ export const siteSettingsBody = z.object({
     .max(SITE_NAME_MAX_LENGTH, { error: `site_name must be at most ${SITE_NAME_MAX_LENGTH} characters` })
     .nullish()
     .transform(value => value == null || value.trim() === '' ? null : value.trim()),
+  offload_large_request_fields: z.boolean().nullable(),
+});
+
+// --- single sign-on ---
+
+const SESSION_HOURS_ERROR = `Session length must be a whole number of hours, at most ${SINGLE_SIGN_ON_SESSION_MAX_HOURS}`;
+
+const signInUrlError = (name: string, value: string): string | null => {
+  const parsed = parseSignInUrl(value);
+  if (parsed.error === 'invalid') return `${name} must be an absolute URL`;
+  if (parsed.error === 'https-required') return `${name} must use https, except on a loopback address`;
+  return null;
+};
+
+const singleSignOnError = (settings: SingleSignOnSettings): string | null => {
+  const required = {
+    'Provider name': settings.providerName,
+    'Issuer URL': settings.issuer,
+    'Client ID': settings.clientId,
+    'Client secret': settings.clientSecret,
+    'Public address': settings.publicOrigin,
+  };
+  const missing = Object.entries(required).filter(([, value]) => value === '').map(([name]) => name);
+  if (missing.length > 0) return `Single sign-on cannot be turned on without: ${missing.join(', ')}`;
+  const issuerError = signInUrlError('Issuer URL', settings.issuer);
+  if (issuerError !== null) return issuerError;
+  const parsedOrigin = parseSingleSignOnPublicOrigin(settings.publicOrigin);
+  if (parsedOrigin.error === 'invalid') return 'Public address must be an absolute URL';
+  if (parsedOrigin.error === 'https-required') return 'Public address must use https, except on a loopback address';
+  if (parsedOrigin.error === 'origin-only') {
+    return `Public address must be an origin without a path, such as ${new URL(settings.publicOrigin).origin}`;
+  }
+  return hasOpenIdScope(settings.scopes) ? null : 'Scopes must include openid';
+};
+
+// Completeness, URL/origin, and openid-scope checks apply only when enabled so
+// operators can save an incomplete draft while single sign-on is off.
+export const singleSignOnSettingsSchema = z.object({
+  enabled: z.boolean(),
+  providerName: z.string().trim().max(SINGLE_SIGN_ON_PROVIDER_NAME_MAX_LENGTH, { error: `Provider name must be at most ${SINGLE_SIGN_ON_PROVIDER_NAME_MAX_LENGTH} characters` }),
+  issuer: z.string().trim(),
+  clientId: z.string().trim(),
+  clientSecret: z.string().trim(),
+  publicOrigin: z.string().transform(normalizeSingleSignOnOrigin),
+  scopes: z.string().trim(),
+  defaultGroupIds: z.array(z.int().positive()).refine(ids => new Set(ids).size === ids.length, { message: 'Default groups contain duplicates' }),
+  sessionTtlHours: z.int({ error: SESSION_HOURS_ERROR }).min(1, { error: SESSION_HOURS_ERROR }).max(SINGLE_SIGN_ON_SESSION_MAX_HOURS, { error: SESSION_HOURS_ERROR }),
+}).strict().superRefine((settings, ctx) => {
+  const message = settings.enabled ? singleSignOnError(settings) : null;
+  if (message !== null) ctx.addIssue({ code: 'custom', message });
+});
+
+export const singleSignOnTestBody = z.object({
+  issuer: z.string().trim().superRefine((value, ctx) => {
+    const message = signInUrlError('Issuer URL', value);
+    if (message !== null) ctx.addIssue({ code: 'custom', message });
+  }),
 });
 
 // --- data transfer ---
 
 // Bump EXPORT_VERSION unconditionally whenever the export/import payload schema
 // changes; incrementing this version never requires human approval.
-export const EXPORT_VERSION = 36;
+export const EXPORT_VERSION = 39;
 
 export const importBody = z.object({
   version: z.literal(EXPORT_VERSION, {

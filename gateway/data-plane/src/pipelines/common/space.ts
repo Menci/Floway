@@ -12,7 +12,7 @@ import {
 } from '@floway-dev/pipeline';
 import type {
   BufferedHttpBody,
-  HttpRequestBody,
+  HttpMultipartPart,
   SseWritableFrame,
 } from '@floway-dev/protocols/common';
 import type {
@@ -48,6 +48,13 @@ export interface UpstreamTranslationMeta {
   };
 }
 
+export type InboundHttpRequestBody =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'json'; readonly value: unknown }
+  | { readonly kind: 'invalid-json' }
+  | { readonly kind: 'multipart'; readonly parts: readonly HttpMultipartPart[] }
+  | { readonly kind: 'invalid-multipart' };
+
 // Inbound client HTTP traffic and outbound remote HTTP traffic share symmetrical
 // 4-key request shapes (`url`/`method`/`headers`/`body`) and layered response
 // shapes (`inbound.http.{framed,response}` vs `outbound.http.{raw,framed}`).
@@ -55,7 +62,7 @@ export interface InboundHttpRequest {
   'inbound.http.url': string;
   'inbound.http.method': string;
   'inbound.http.headers': HttpHeaders;
-  'inbound.http.body': HttpRequestBody;
+  'inbound.http.body': InboundHttpRequestBody;
 }
 
 type InboundHttpFramedBody =

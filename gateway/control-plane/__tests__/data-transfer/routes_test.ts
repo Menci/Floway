@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { describe, expect, test } from 'vitest';
 
 import { createDataTransferRoutes } from '../../src/data-transfer/routes.ts';
-import { exportQuery, importBody } from '../../src/schemas.ts';
+import { EXPORT_VERSION, exportQuery, importBody } from '../../src/schemas.ts';
 import { testPluginManager, testUpstreamRegistry, installTestUpstreamRegistrations, upstreamRecordToFullJson } from '../test-utils/app.ts';
 import type { PerformanceMetricsRecord, WebSearchUsageRecord, UsageRecord } from '@floway-dev/gateway-contracts';
 import { initDumpBroker, initDumpStore } from '@floway-dev/gateway-dump';
@@ -10,7 +10,9 @@ import { installDumpStubs } from '@floway-dev/gateway-dump/testing';
 import { initRepo, SqlRepo } from '@floway-dev/gateway-repo';
 import type {
   ApiKey,
+  ExternalIdentity,
   Repo,
+  SingleSignOnSettings,
   StoredOpenAIResponsesItem,
   StoredUpstreamRecord,
   User,
@@ -56,9 +58,14 @@ const KEY_B: ApiKey = {
   dumpRetentionSeconds: null,
 };
 
+const SINGLE_SIGN_ON_OFF: SingleSignOnSettings = {
+  enabled: false, providerName: 'SSO', issuer: '', clientId: '', clientSecret: '', publicOrigin: '', scopes: 'openid profile email', defaultGroupIds: [], sessionTtlHours: 168,
+};
+
 const SEED_ADMIN: User = {
   id: 1,
   username: 'admin',
+  email: null,
   passwordHash: null,
   isAdmin: true,
   createdAt: '2026-01-01T00:00:00.000Z',
@@ -68,10 +75,27 @@ const SEED_ADMIN: User = {
 const USER_BOB: User = {
   id: 2,
   username: 'bob',
+  email: 'bob@example.com',
   passwordHash: 'pbkdf2-sha256$600000$c2FsdA==$aGFzaA==',
   isAdmin: false,
   createdAt: '2026-02-01T00:00:00.000Z',
   deletedAt: null,
+};
+
+const BOUND_BOB: User = { ...USER_BOB, passwordHash: null };
+
+const BOB_IDENTITY: ExternalIdentity = {
+  issuer: 'https://sso.example.com/application/o/floway/',
+  subject: 'bob-subject',
+  userId: USER_BOB.id,
+  providerUsername: 'bob@example.com',
+  idTokenClaims: {
+    iss: 'https://sso.example.com/application/o/floway/',
+    sub: 'bob-subject',
+    preferred_username: 'bob@example.com',
+    email: 'bob@example.com',
+  },
+  createdAt: '2026-01-02T00:00:00.000Z',
 };
 
 const EMPTY_MODELS_CACHE = { revision: null, fetchedAt: null, lastError: null };
@@ -265,7 +289,7 @@ const doExport = async (app: Hono, includePerformance = false) => {
   return (await resp.json()) as Record<string, any>;
 };
 
-const doImport = async (app: Hono, mode: string, data: unknown, version: unknown = 36) => {
+const doImport = async (app: Hono, mode: string, data: unknown, version: unknown = EXPORT_VERSION) => {
   const resp = await app.request('/import', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -276,6 +300,7 @@ const doImport = async (app: Hono, mode: string, data: unknown, version: unknown
 
 const latestImportData = (overrides: Record<string, unknown> = {}) => ({
   users: [SEED_ADMIN],
+  externalIdentities: [],
   userPreferences: [],
   groups: [],
   accessRecords: [],
@@ -286,7 +311,8 @@ const latestImportData = (overrides: Record<string, unknown> = {}) => ({
   upstreamMetrics: [],
   performanceIncluded: false,
   searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
-  siteSettings: { siteName: null },
+  siteSettings: { siteName: null, offloadLargeRequestFields: null },
+  singleSignOn: SINGLE_SIGN_ON_OFF,
   clientSettings: [],
   ...overrides,
 });
@@ -320,16 +346,118 @@ describe.each([
     expect((await doExport(app)).data).toEqual(before);
   });
 
+  test('rejects duplicate active user emails before any replace or merge writes', async () => {
+    const { app, repo } = setup(await makeRepo());
+    await repo.users.save(USER_BOB);
+    const before = (await doExport(app)).data;
+
+    const intraPayload = await doImport(app, 'replace', latestImportData({
+      users: [
+        SEED_ADMIN,
+        USER_BOB,
+        { ...USER_BOB, id: 3, username: 'carol', email: 'BOB@example.com' },
+      ],
+    }));
+    expect(intraPayload.status).toBe(400);
+    expect(intraPayload.body.error).toContain('active user emails conflict');
+    expect((await doExport(app)).data).toEqual(before);
+
+    const mergeConflict = await doImport(app, 'merge', latestImportData({
+      users: [
+        SEED_ADMIN,
+        { ...USER_BOB, id: 3, username: 'carol', email: 'bob@example.com' },
+      ],
+    }));
+    expect(mergeConflict.status).toBe(400);
+    expect(mergeConflict.body.error).toContain('active user emails conflict');
+    expect((await doExport(app)).data).toEqual(before);
+  });
+
 });
 
-const EMPTY_ACCESS_TRANSFER = { groups: [], accessRecords: [] } as const;
+describe('external identity imports', () => {
+  const setupBound = async (repo: Repo) => {
+    await repo.restoreUsers({ mode: 'merge', users: [SEED_ADMIN, BOUND_BOB], externalIdentities: [BOB_IDENTITY] });
+    return setup(repo);
+  };
+
+  test('a replace import drops sessions and bindings the backup does not carry, so its reallocated user id stays unbound', async () => {
+    const { app, repo } = await setupBound(new SqlRepo(await createSqliteTestDb()));
+    const session = await repo.sessions.create(BOUND_BOB.id, null);
+    expect((await doImport(app, 'replace', latestImportData())).status).toBe(200);
+    expect(await repo.sessions.getByIdAndTouch(session.id)).toBeNull();
+    const successor = await repo.users.createNewUser({ ...USER_BOB, username: 'carol' });
+    expect(successor.id).toBe(BOUND_BOB.id);
+    expect(await repo.externalIdentities.getByUserId(successor.id)).toBeNull();
+  });
+
+  test('a replace import that cannot be written keeps the existing users, bindings, and sessions', async () => {
+    const { app, repo } = await setupBound(new SqlRepo(await createSqliteTestDb()));
+    const session = await repo.sessions.create(BOUND_BOB.id, null);
+    app.onError((_error, c) => c.json({ error: 'write failed' }, 500));
+    const sameName = [SEED_ADMIN, { ...USER_BOB, id: 5, email: null }, { ...USER_BOB, id: 6, email: null }];
+    expect((await doImport(app, 'replace', latestImportData({ users: sameName }))).status).toBe(500);
+    expect(await repo.users.getById(BOUND_BOB.id)).toEqual(BOUND_BOB);
+    expect(await repo.externalIdentities.listAll()).toEqual([BOB_IDENTITY]);
+    expect(await repo.sessions.getByIdAndTouch(session.id)).not.toBeNull();
+  });
+
+  test('a merge accepts a matching binding and adds a new one', async () => {
+    const { app, repo } = await setupBound(new InMemoryRepo());
+    const dave = { ...BOUND_BOB, id: 7, username: 'dave', email: 'dave@example.com' };
+    const externalIdentities = [BOB_IDENTITY, { ...BOB_IDENTITY, subject: 'dave-subject', userId: dave.id }];
+    expect((await doImport(app, 'merge', latestImportData({ users: [SEED_ADMIN, BOUND_BOB, dave], externalIdentities }))).status).toBe(200);
+    expect(await repo.externalIdentities.listAll()).toEqual(externalIdentities);
+  });
+
+  test.each([
+    ['merge', 'leaves a bound user unbound', [BOUND_BOB], []],
+    ['merge', 'binds a user to another subject', [BOUND_BOB], [{ ...BOB_IDENTITY, subject: 'other' }]],
+    ['merge', 'moves a binding to another user', [{ ...BOUND_BOB, id: 9, username: 'moved' }], [{ ...BOB_IDENTITY, userId: 9 }]],
+    ['merge', 'binds a local user', [], [{ ...BOB_IDENTITY, subject: 'other', userId: SEED_ADMIN.id }]],
+    ['replace', 'has no bindings collection', [BOUND_BOB], undefined],
+    ['replace', 'binds a user it does not carry', [], [BOB_IDENTITY]],
+    ['replace', 'binds one user twice', [BOUND_BOB], [BOB_IDENTITY, { ...BOB_IDENTITY, subject: 'other' }]],
+    ['replace', 'binds two users to one subject', [BOUND_BOB], [BOB_IDENTITY, { ...BOB_IDENTITY, userId: SEED_ADMIN.id }]],
+    ['replace', 'gives a bound user a password', [USER_BOB], [BOB_IDENTITY]],
+    ['replace', 'has non-object ID token claims', [BOUND_BOB], [{ ...BOB_IDENTITY, idTokenClaims: 'not-an-object' }]],
+  ])('a %s import that %s is refused before any write', async (mode, _case, users, externalIdentities) => {
+    const { app } = await setupBound(new InMemoryRepo());
+    const before = (await doExport(app)).data;
+    const result = await doImport(app, mode, latestImportData({ users: [SEED_ADMIN, ...users], externalIdentities }));
+    expect(result.status).toBe(400);
+    expect(result.body.error).toContain('invalid externalIdentities');
+    expect((await doExport(app)).data).toEqual(before);
+  });
+});
+
+test('single sign-on settings move with a backup, but not without their default groups', async () => {
+  const { app, repo } = setup(new SqlRepo(await createSqliteTestDb()));
+  const members = await repo.groups.create('Members', 120);
+  const engineering = await repo.groups.create('Engineering', 210);
+  const singleSignOn = {
+    enabled: true, providerName: 'Authentik', issuer: 'https://sso.example.com/', clientId: 'floway-client', clientSecret: 'client-secret',
+    publicOrigin: 'https://floway.example.com', scopes: 'openid', defaultGroupIds: [members.id, engineering.id], sessionTtlHours: 12,
+  };
+  await repo.singleSignOn.save(singleSignOn);
+  const { data } = await doExport(app);
+  expect(data.singleSignOn).toEqual(singleSignOn);
+
+  const restored = setup(new SqlRepo(await createSqliteTestDb()));
+  const refused = await doImport(restored.app, 'replace', { ...data, groups: [] });
+  expect(refused).toMatchObject({ status: 400, body: { error: expect.stringContaining('invalid singleSignOn') } });
+  expect((await doImport(restored.app, 'replace', data)).status).toBe(200);
+  expect(await restored.repo.singleSignOn.get()).toEqual(singleSignOn);
+});
+
+const EMPTY_ACCESS_TRANSFER = { externalIdentities: [], groups: [], accessRecords: [] } as const;
 
 test('import rejects any version other than the current one before deleting data', async () => {
   const { app, repo } = setup();
   await repo.apiKeys.save(KEY_A);
   await saveUpstreamForTest(repo.upstreams, CUSTOM_UPSTREAM);
 
-  const VERSION_ERROR = 'version must be 36 — older export formats are not supported; re-export from the current deployment';
+  const VERSION_ERROR = `version must be ${EXPORT_VERSION} — older export formats are not supported; re-export from the current deployment`;
   const previousV25 = await doImport(app, 'replace', latestImportData(), 25);
   const previousV11 = await doImport(app, 'replace', latestImportData(), 11);
   const ancientVersion = await doImport(app, 'replace', { apiKeys: [] }, 1);
@@ -384,11 +512,12 @@ test('import replace writes upstreams and clears replaced collections', async ()
       jina: { apiKey: '' },
       passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
     },
-    siteSettings: { siteName: null },
+    siteSettings: { siteName: null, offloadLargeRequestFields: null },
+    singleSignOn: SINGLE_SIGN_ON_OFF,
   });
 
   assertEquals(result.status, 200);
-  assertEquals(result.body.imported, { users: 1, userPreferences: 0, groups: 0, accessRecords: 0, apiKeys: 1, upstreams: 1, proxies: 0, usage: 1, searchUsage: 1, upstreamMetrics: 0, performance: 0 });
+  assertEquals(result.body.imported, { users: 1, externalIdentities: 0, userPreferences: 0, groups: 0, accessRecords: 0, apiKeys: 1, upstreams: 1, proxies: 0, usage: 1, searchUsage: 1, upstreamMetrics: 0, performance: 0 });
   const restoredKey = await repo.apiKeys.findByRawKey(KEY_B.key);
   if (restoredKey === null) throw new Error('restored key missing');
   assertEquals(restoredKey, KEY_B);
@@ -545,7 +674,8 @@ test('import rejects invalid records before clearing existing data', async () =>
     upstreamMetrics: [],
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
-    siteSettings: { siteName: null },
+    siteSettings: { siteName: null, offloadLargeRequestFields: null },
+    singleSignOn: SINGLE_SIGN_ON_OFF,
   });
   const badUsage = await doImport(app, 'replace', {
     ...EMPTY_ACCESS_TRANSFER,
@@ -557,7 +687,8 @@ test('import rejects invalid records before clearing existing data', async () =>
     upstreamMetrics: [],
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
-    siteSettings: { siteName: null },
+    siteSettings: { siteName: null, offloadLargeRequestFields: null },
+    singleSignOn: SINGLE_SIGN_ON_OFF,
   });
   const badUpstream = await doImport(app, 'replace', {
     ...EMPTY_ACCESS_TRANSFER,
@@ -569,7 +700,8 @@ test('import rejects invalid records before clearing existing data', async () =>
     upstreamMetrics: [],
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
-    siteSettings: { siteName: null },
+    siteSettings: { siteName: null, offloadLargeRequestFields: null },
+    singleSignOn: SINGLE_SIGN_ON_OFF,
   });
   const invalidKind = await doImport(app, 'replace', {
     ...EMPTY_ACCESS_TRANSFER,
@@ -581,7 +713,8 @@ test('import rejects invalid records before clearing existing data', async () =>
     upstreamMetrics: [],
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
-    siteSettings: { siteName: null },
+    siteSettings: { siteName: null, offloadLargeRequestFields: null },
+    singleSignOn: SINGLE_SIGN_ON_OFF,
   });
   const badOptions = await doImport(app, 'replace', {
     ...EMPTY_ACCESS_TRANSFER,
@@ -593,7 +726,8 @@ test('import rejects invalid records before clearing existing data', async () =>
     upstreamMetrics: [],
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
-    siteSettings: { siteName: null },
+    siteSettings: { siteName: null, offloadLargeRequestFields: null },
+    singleSignOn: SINGLE_SIGN_ON_OFF,
   });
   const legacyFlags = await doImport(app, 'replace', {
     ...EMPTY_ACCESS_TRANSFER,
@@ -605,7 +739,8 @@ test('import rejects invalid records before clearing existing data', async () =>
     upstreamMetrics: [],
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
-    siteSettings: { siteName: null },
+    siteSettings: { siteName: null, offloadLargeRequestFields: null },
+    singleSignOn: SINGLE_SIGN_ON_OFF,
   });
   const badWebSearchUsage = await doImport(app, 'replace', {
     ...EMPTY_ACCESS_TRANSFER,
@@ -617,7 +752,8 @@ test('import rejects invalid records before clearing existing data', async () =>
     upstreamMetrics: [],
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
-    siteSettings: { siteName: null },
+    siteSettings: { siteName: null, offloadLargeRequestFields: null },
+    singleSignOn: SINGLE_SIGN_ON_OFF,
   });
 
   assertEquals(badApiKeys.status, 400);
@@ -749,34 +885,7 @@ test('import replace wipes proxy_upstream_backoffs alongside the proxies it cool
   assertEquals(await repo.proxyBackoffs.listAll(), []);
 });
 
-test('replace-mode import clears sessions before writing users', async () => {
-  const { app, repo } = setup();
-  await repo.users.save(SEED_ADMIN);
-  await repo.users.save(USER_BOB);
-  await repo.sessions.create(SEED_ADMIN.id);
-  await repo.sessions.create(USER_BOB.id);
-
-  const result = await doImport(app, 'replace', {
-    ...EMPTY_ACCESS_TRANSFER,
-    users: [SEED_ADMIN, USER_BOB],
-    apiKeys: [],
-    upstreams: [],
-    usage: [],
-    searchUsage: [],
-    upstreamMetrics: [],
-    performanceIncluded: false,
-    searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
-    siteSettings: { siteName: null },
-  }, 36);
-
-  assertEquals(result.status, 200);
-  // No public listAll on sessions; create a fresh session and check the
-  // deletion happened by directly calling deleteByUserId — both should report 0.
-  assertEquals(await repo.sessions.deleteByUserId(SEED_ADMIN.id), 0);
-  assertEquals(await repo.sessions.deleteByUserId(USER_BOB.id), 0);
-});
-
-test('v36 replace import refuses payload missing user 1', async () => {
+test('replace import refuses payload missing user 1', async () => {
   const { app } = setup();
   const result = await doImport(app, 'replace', {
     ...EMPTY_ACCESS_TRANSFER,
@@ -788,16 +897,18 @@ test('v36 replace import refuses payload missing user 1', async () => {
     upstreamMetrics: [],
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
-    siteSettings: { siteName: null },
-  }, 36);
+    siteSettings: { siteName: null, offloadLargeRequestFields: null },
+    singleSignOn: SINGLE_SIGN_ON_OFF,
+  }, EXPORT_VERSION);
   assertEquals(result.status, 400);
   expect(result.body.error).toContain('user 1');
 });
 
-test('a full v36 export re-imports verbatim — the export→import round trip is closed', async () => {
+test('a full export re-imports verbatim — the export→import round trip is closed', async () => {
   const { app, repo } = setup();
-  await repo.users.save(SEED_ADMIN);
-  await repo.users.save(USER_BOB);
+  const boundUser = { ...BOUND_BOB, id: 3, username: 'dave', email: 'dave@example.com' };
+  const boundIdentity = { ...BOB_IDENTITY, userId: boundUser.id };
+  await repo.restoreUsers({ mode: 'merge', users: [SEED_ADMIN, USER_BOB, boundUser], externalIdentities: [boundIdentity] });
   await repo.apiKeys.save(KEY_A);
   await repo.apiKeys.save({ ...KEY_B, userId: USER_BOB.id, enabled: false });
   await saveUpstreamForTest(repo.upstreams, COPILOT_UPSTREAM);
@@ -817,6 +928,7 @@ test('a full v36 export re-imports verbatim — the export→import round trip i
     passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
   };
   await repo.webSearchConfig.save(config);
+  await repo.siteSettings.save({ siteName: 'Acme Gateway', offloadLargeRequestFields: true });
   await repo.clientSettings.save('global', 'global', {
     earlyStreamResponse: { mode: 'per-protocol', protocols: { openaiResponses: true } },
     streamItemSerialization: 'always',
@@ -829,18 +941,20 @@ test('a full v36 export re-imports verbatim — the export→import round trip i
   });
 
   const exported = await doExport(app, true);
-  assertEquals(exported.version, 36);
+  assertEquals(exported.version, EXPORT_VERSION);
 
   // Replace-import the export's own `data`, verbatim. If the export emits any
   // shape the import parser rejects, this 400s — the round trip is the
   // invariant, so this test fails the moment the two sides drift.
-  const result = await doImport(app, 'replace', exported.data, 36);
+  const result = await doImport(app, 'replace', exported.data, EXPORT_VERSION);
   assertEquals(result.status, 200);
-  assertEquals(result.body.imported, { users: 2, userPreferences: 0, groups: 0, accessRecords: 0, apiKeys: 2, upstreams: 3, proxies: 0, usage: 2, searchUsage: 2, upstreamMetrics: 0, performance: 2 });
+  assertEquals(result.body.imported, { users: 3, externalIdentities: 1, userPreferences: 0, groups: 0, accessRecords: 0, apiKeys: 2, upstreams: 3, proxies: 0, usage: 2, searchUsage: 2, upstreamMetrics: 0, performance: 2 });
 
   // Spot-check fidelity across collection types (order-independent).
   assertEquals((await repo.upstreams.list()).find(u => u.id === 'up_copilot_a')?.state, COPILOT_UPSTREAM.state);
   assertEquals((await repo.users.listIncludingDeleted()).find(u => u.id === USER_BOB.id), USER_BOB);
+  assertEquals((await repo.users.listIncludingDeleted()).find(u => u.id === boundUser.id), boundUser);
+  assertEquals(await repo.externalIdentities.listAll(), [boundIdentity]);
   const restoredKeyB = await repo.apiKeys.findByRawKey(KEY_B.key);
   assertEquals(restoredKeyB?.userId, USER_BOB.id);
   assertEquals(restoredKeyB?.enabled, false);
@@ -849,6 +963,7 @@ test('a full v36 export re-imports verbatim — the export→import round trip i
   assertEquals((await repo.usage.listAll()).find(u => u.keyId === restoredKeyA.id && u.hour === USAGE_1.hour), { ...USAGE_1, keyId: restoredKeyA.id });
   assertEquals((await repo.performance.listAll()).find(p => p.keyId === restoredKeyA.id && p.hour === PERFORMANCE_1.hour), { ...PERFORMANCE_1, keyId: restoredKeyA.id });
   assertEquals(await repo.webSearchConfig.get(), config);
+  assertEquals(await repo.siteSettings.get(), { siteName: 'Acme Gateway', offloadLargeRequestFields: true });
   assertEquals(await repo.clientSettings.getEffectiveLayers(USER_BOB.id, KEY_A.id), {
     global: {
       earlyStreamResponse: { mode: 'per-protocol', protocols: { openaiResponses: true } },
