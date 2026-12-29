@@ -26,7 +26,7 @@ import { DumpAccumulator } from '@floway-dev/gateway-dump';
 import type { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
 import { saveUpstreamForTest, tokenCountsFromUsage } from '@floway-dev/gateway-repo/testing';
 import { HttpTransportError } from '@floway-dev/http';
-import { createLazyText, isLazyText, type TextValue } from '@floway-dev/json-shared';
+import { createLazyText, isLazyText, rawJsonNumber, type TextValue } from '@floway-dev/json-shared';
 import {
   createHostScope,
   createStream,
@@ -541,6 +541,214 @@ describe('chat/anthropic-messages pipeline', () => {
     expect(resultBody.usage.server_tool_use?.web_search_requests).toBe(1);
     expect(resultBody.content.some(b => b.type === 'server_tool_use')).toBe(true);
     expect(resultBody.content.some(b => b.type === 'web_search_tool_result')).toBe(true);
+  });
+
+  it('counts failed searches toward max_uses but only bills backend requests', async () => {
+    const env = createTestPipelineEnv();
+    await seedUpstream(env.repo, makeUpstreamRecord(), [
+      makeTestUpstreamModel({
+        id: 'claude-sonnet-4',
+        endpoints: { anthropicMessages: {} },
+        options: stubUpstreamOptions({ anthropicMessagesWebSearch: 'shim' }),
+      }),
+    ]);
+    const queries: string[] = [];
+    const services = {
+      ...env.services,
+      localWebSearch: {
+        ...env.services.localWebSearch,
+        resolveBackend: async () => ({
+          type: 'enabled' as const,
+          backend: 'tavily' as const,
+          impl: {
+            search: async () => ({ type: 'ok' as const, results: [] }),
+            searchImages: async () => ({ type: 'ok' as const, images: [] }),
+            fetchPage: async () => ({ type: 'error' as const, errorCode: 'unavailable' as const }),
+          },
+        }),
+        search: async (opts: { readonly request: { readonly query: string } }) => {
+          queries.push(opts.request.query);
+          return opts.request.query === 'empty'
+            ? { type: 'ok' as const, results: [] }
+            : { type: 'error' as const, errorCode: 'too_many_requests' as const };
+        },
+      },
+    };
+    const response = await withUpstreamHandlers({
+      custom: {
+        anthropicMessages: async (_req, scope) => {
+          const events = makeAnthropicEvents();
+          const stream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+            yield ok(events[0]!);
+            for (const [index, query] of ['empty', 'rate limited', ' ', 'over budget'].entries()) {
+              yield ok({ type: 'content_block_start', index, content_block: { type: 'tool_use', id: `toolu_ws_${index}`, name: 'web_search', input: {} } });
+              yield ok({ type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ query }) } });
+              yield ok({ type: 'content_block_stop', index });
+            }
+            yield ok({ ...(events[4] as Extract<AnthropicMessagesStreamEventEx, { type: 'message_delta' }>), delta: { container: null, stop_reason: 'tool_use', stop_details: null, stop_sequence: null } });
+            yield ok(events[5]!);
+          })());
+          return { response: operationOk({ status: 200, headers: [] }, stream) };
+        },
+      },
+    }, async () => await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, services, {
+      body: jsonBody({
+        model: 'claude-sonnet-4',
+        max_tokens: 64,
+        tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3 }],
+        messages: [{ role: 'user', content: 'search' }],
+      }),
+    }));
+    expect(response.status, response.bodyText).toBe(200);
+    expect(queries).toEqual(['empty', 'rate limited']);
+    expect(JSON.parse(response.bodyText)).toMatchObject({
+      stop_reason: 'pause_turn',
+      usage: { server_tool_use: { web_search_requests: 2 } },
+      content: [
+        { type: 'redacted_thinking', data: expect.any(String) },
+        { type: 'server_tool_use', id: 'srvtoolu_ws_0' },
+        { type: 'web_search_tool_result', tool_use_id: 'srvtoolu_ws_0', content: [] },
+        { type: 'server_tool_use', id: 'srvtoolu_ws_1' },
+        { type: 'web_search_tool_result', tool_use_id: 'srvtoolu_ws_1', content: { error_code: 'too_many_requests' } },
+        { type: 'server_tool_use', id: 'srvtoolu_ws_2' },
+        { type: 'web_search_tool_result', tool_use_id: 'srvtoolu_ws_2', content: { error_code: 'invalid_tool_input' } },
+        { type: 'server_tool_use', id: 'srvtoolu_ws_3' },
+        { type: 'web_search_tool_result', tool_use_id: 'srvtoolu_ws_3', content: { error_code: 'max_uses_exceeded' } },
+      ],
+    });
+  });
+
+  it('rejects a fractional search limit instead of treating it as unlimited', async () => {
+    const env = createTestPipelineEnv();
+    await seedUpstream(env.repo, makeUpstreamRecord(), [
+      makeTestUpstreamModel({
+        id: 'claude-sonnet-4',
+        endpoints: { anthropicMessages: {} },
+        options: stubUpstreamOptions({ anthropicMessagesWebSearch: 'shim' }),
+      }),
+    ]);
+    const response = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+      body: jsonBody({
+        model: 'claude-sonnet-4',
+        max_tokens: 64,
+        messages: [{ role: 'user', content: 'Search' }],
+        tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: rawJsonNumber('1.0000000000000001') }],
+      }),
+    });
+    expect(response.status).toBe(400);
+    expect(JSON.parse(response.bodyText)).toMatchObject({ type: 'error', error: { type: 'invalid_request_error' } });
+  });
+
+  it('counts only the current user turn, including paused searches, tool-result continuations, and excluded tool_choice', async () => {
+    const env = createTestPipelineEnv();
+    await seedUpstream(env.repo, makeUpstreamRecord(), [
+      makeTestUpstreamModel({
+        id: 'claude-sonnet-4',
+        endpoints: { anthropicMessages: {} },
+        options: stubUpstreamOptions({ anthropicMessagesWebSearch: 'shim' }),
+      }),
+    ]);
+    const search = vi.fn(async () => ({ type: 'ok' as const, results: [] }));
+    const services = {
+      ...env.services,
+      localWebSearch: {
+        ...env.services.localWebSearch,
+        resolveBackend: async () => ({
+          type: 'enabled' as const,
+          backend: 'tavily' as const,
+          impl: {
+            search: async () => ({ type: 'ok' as const, results: [] }),
+            searchImages: async () => ({ type: 'ok' as const, images: [] }),
+            fetchPage: async () => ({ type: 'error' as const, errorCode: 'unavailable' as const }),
+          },
+        }),
+        search,
+      },
+    };
+    const ask = { role: 'user', content: 'Search' };
+    const call = { type: 'server_tool_use', id: 'srvtoolu_old', name: 'web_search', input: { query: 'old' } };
+    const result = { type: 'web_search_tool_result', tool_use_id: call.id, content: [] };
+    const previous = { role: 'assistant', content: [call, result] };
+    const resume = async (messages: unknown[], tool_choice?: unknown) => {
+      const response = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, services, {
+        body: jsonBody({
+          model: 'claude-sonnet-4',
+          max_tokens: 64,
+          messages,
+          tool_choice,
+          tools: [{ type: 'web_search_20260209', name: 'web_search', max_uses: rawJsonNumber('1.0') }, { name: 'calendar', input_schema: { type: 'object' } }],
+        }),
+      });
+      expect(response.status, response.bodyText).toBe(200);
+      return response.bodyText;
+    };
+    await withUpstreamHandlers({
+      custom: {
+        anthropicMessages: async (_req, scope) => {
+          const events = makeAnthropicEvents();
+          const stream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+            yield ok(events[0]!);
+            yield ok({ type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'toolu_ws_0', name: 'web_search', input: {} } });
+            yield ok({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"query":"next"}' } });
+            yield ok({ type: 'content_block_stop', index: 0 });
+            yield ok({ ...(events[4] as Extract<AnthropicMessagesStreamEventEx, { type: 'message_delta' }>), delta: { container: null, stop_reason: 'tool_use', stop_details: null, stop_sequence: null } });
+            yield ok(events[5]!);
+          })());
+          return { response: operationOk({ status: 200, headers: [] }, stream) };
+        },
+      },
+    }, async () => {
+      expect(await resume([ask, previous])).toContain('max_uses_exceeded');
+      const failed = { ...result, content: { type: 'web_search_tool_result_error', error_code: 'too_many_requests' } };
+      expect(await resume([ask, { role: 'assistant', content: [call, failed] }])).toContain('max_uses_exceeded');
+      const combined = { role: 'assistant', content: [call, result, { type: 'tool_use', id: 'toolu_c', name: 'calendar', input: {} }] };
+      const calendar = { type: 'tool_result', tool_use_id: 'toolu_c', content: 'today' };
+      expect(await resume([ask, combined, { role: 'user', content: [calendar] }])).toContain('max_uses_exceeded');
+      const excludedResponse = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, services, {
+        body: jsonBody({
+          model: 'claude-sonnet-4',
+          max_tokens: 64,
+          messages: [ask],
+          tool_choice: { type: 'tool', name: 'calendar' },
+          tools: [{ type: 'web_search_20260209', name: 'web_search', max_uses: rawJsonNumber('1.0') }, { name: 'calendar', input_schema: { type: 'object' } }],
+        }),
+      });
+      expect(excludedResponse.status, excludedResponse.bodyText).toBe(500);
+      expect(JSON.parse(excludedResponse.bodyText)).toMatchObject({ type: 'error', error: { type: 'api_error' } });
+      expect(search).not.toHaveBeenCalled();
+      const fresh = { role: 'user', content: [calendar, { type: 'text', text: 'Search again' }] };
+      expect(await resume([ask, combined, fresh])).not.toContain('max_uses_exceeded');
+      const caller = { type: 'code_execution_20260120', tool_id: 'srvtoolu_code' };
+      expect(await resume([ask, { role: 'assistant', content: [{ ...call, caller }, { ...failed, caller }] }])).not.toContain('max_uses_exceeded');
+      expect(await resume([ask, { role: 'assistant', content: [call, result, { type: 'text', text: 'Done' }] }, ask])).not.toContain('max_uses_exceeded');
+      expect(search).toHaveBeenCalledTimes(3);
+    });
+    await withUpstreamHandlers({
+      custom: {
+        anthropicMessages: async (_req, scope) => {
+          const events = makeAnthropicEvents('Kept answer');
+          const stream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+            yield ok(events[0]!);
+            yield ok({ type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'toolu_ws_0', name: 'web_search', input: {} } });
+            yield ok({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"query":"blocked"}' } });
+            yield ok({ type: 'content_block_stop', index: 0 });
+            yield ok({ type: 'content_block_start', index: 1, content_block: { type: 'text', text: '', citations: null } });
+            yield ok({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'Kept answer' } });
+            yield ok({ type: 'content_block_stop', index: 1 });
+            yield ok({ ...(events[4] as Extract<AnthropicMessagesStreamEventEx, { type: 'message_delta' }>), delta: { container: null, stop_reason: 'tool_use', stop_details: null, stop_sequence: null } });
+            yield ok(events[5]!);
+          })());
+          return { response: operationOk({ status: 200, headers: [] }, stream) };
+        },
+      },
+    }, async () => {
+      const kept = await resume([ask], { type: 'none' });
+      expect(JSON.parse(kept)).toMatchObject({
+        stop_reason: 'end_turn',
+        content: expect.arrayContaining([expect.objectContaining({ type: 'text', text: 'Kept answer' })]),
+      });
+      expect(kept).not.toContain('web_search');
+    });
   });
 
   it('routes count_tokens natively and via Gemini translation without billing usage rows', async () => {
