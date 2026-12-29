@@ -43,6 +43,7 @@ export function DialogShell({ actions, children, onExited, onOpenChange, onSubmi
       >
         <form
           className="floway-dialog-shell__form"
+          noValidate
           onSubmit={e => {
             e.preventDefault();
             onSubmit?.();

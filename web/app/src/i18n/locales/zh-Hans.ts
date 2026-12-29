@@ -1468,6 +1468,7 @@ const zhHansCN = {
           groups: '用户组',
         },
         empty: '没有用户',
+        noMatches: '没有匹配的用户',
         actions: {
           create: '新建用户',
           editNamed: '编辑用户 {{name}}',
@@ -1498,6 +1499,7 @@ const zhHansCN = {
         table: {
           label: 'Floway 用户',
           username: '用户名',
+          email: '邮箱',
           created: '创建时间',
           groups: '用户组',
         },
@@ -1512,6 +1514,8 @@ const zhHansCN = {
         form: {
           username: '用户名',
           usernameHint: '可使用字母、数字、点、连字符或下划线，最多 64 个字符。',
+          email: '邮箱',
+          emailPlaceholder: 'name@example.com',
           password: '初始密码',
           newPassword: '新密码',
           confirmPassword: '确认新密码',
@@ -1522,6 +1526,7 @@ const zhHansCN = {
         },
         validation: {
           username: '用户名须为 1-64 位字母、数字、点、连字符或下划线。',
+          email: '请输入有效的邮箱地址。',
           passwordRequired: '必须填写密码。',
           passwordMax: '密码不能超过 1024 个字符。',
           passwordMismatch: '两次输入的密码不一致。',
@@ -1915,9 +1920,18 @@ const zhHansCN = {
     settings: {
       account: {
         title: '设置',
+        profile: '个人资料',
         appearance: '外观',
         security: '安全',
         developer: '开发者',
+        email: {
+          title: '邮箱',
+          description: '可选。将通过 WeAvatar 展示你的头像。',
+          placeholder: 'name@example.com',
+          save: '保存',
+          updated: '邮箱已更新',
+          invalid: '请输入有效的邮箱地址。',
+        },
         preferences: {
           quotaDisplay: {
             title: '额度展示',

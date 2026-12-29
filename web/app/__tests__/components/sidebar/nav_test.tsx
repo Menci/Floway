@@ -19,6 +19,7 @@ const renderSidebar = (
       user={{
         id: 2,
         username: 'operator',
+        email: null,
         isAdmin: false,
         canViewPermissions,
         canViewUpstreams,
@@ -76,6 +77,7 @@ test('keeps the same links through a collapse, so that their labels fade instead
         user={{
           id: 2,
           username: 'operator',
+          email: null,
           isAdmin: false,
           canViewPermissions: false,
           canViewUpstreams: true,

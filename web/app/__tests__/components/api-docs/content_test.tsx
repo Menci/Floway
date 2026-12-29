@@ -21,6 +21,7 @@ const primeUser = (isAdmin: boolean) => {
     user: {
       id: isAdmin ? 1 : 2,
       username: isAdmin ? 'admin' : 'operator',
+      email: null,
       isAdmin,
       canViewPermissions: true,
       canViewUpstreams: true,

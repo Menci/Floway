@@ -16,6 +16,7 @@ stubLocalStorage();
 const user = {
   id: 1,
   username: 'admin',
+  email: 'admin@example.com' as string | null,
   isAdmin: true,
   canViewPermissions: true,
   canViewUpstreams: true,
@@ -76,11 +77,29 @@ describe('preference form', () => {
     expect(screen.queryByText(/Language used by the dashboard/i)).toBeNull();
     const headings = screen.getAllByRole('heading', { level: 4 }).map(node => node.textContent);
     expect(headings).toEqual([
+      i18n.t('settings.account.profile'),
       i18n.t('settings.account.appearance'),
       i18n.t('settings.account.security'),
       i18n.t('settings.client.titles.user'),
       i18n.t('settings.account.developer'),
     ]);
+  });
+
+  it('saves own email via PATCH /api/users/me/email and updates the auth store', async () => {
+    const fetch = vi.fn(async () => Response.json({ email: 'new-admin@example.com' }));
+    vi.stubGlobal('fetch', fetch);
+    renderPage();
+
+    const input = screen.getByLabelText<HTMLInputElement>(i18n.t('settings.account.email.title'));
+    expect(input.value).toBe('admin@example.com');
+    fireEvent.change(input, { target: { value: '  New-Admin@Example.COM  ' } });
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('settings.account.email.save') }));
+
+    await waitFor(() => expect(useAuthStore.getState().session!.user.email).toBe('new-admin@example.com'));
+    const request = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(new URL(request[0], 'http://localhost').pathname).toBe('/api/users/me/email');
+    expect(request[1].method).toBe('PATCH');
+    expect(JSON.parse(String(request[1].body))).toEqual({ email: 'new-admin@example.com' });
   });
 
   it('saves user client settings overrides via PUT /api/users/me/client-settings', async () => {

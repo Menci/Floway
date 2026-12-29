@@ -230,6 +230,16 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
     const preImportKeys = await repo.apiKeys.listIncludingDeleted();
     const apiKeyIdentityError = validateApiKeyIdentities(apiKeys, mode === 'merge' ? preImportKeys : [], mode);
     if (apiKeyIdentityError) return c.json({ error: `invalid apiKeys: ${apiKeyIdentityError}` }, 400);
+    const importedUserIds = new Set(users.map(user => user.id));
+    const retainedUsers = mode === 'merge' ? (await repo.users.list()).filter(user => !importedUserIds.has(user.id)) : [];
+    const userEmails = new Map<string, number>();
+    for (const user of [...retainedUsers, ...users]) {
+      if (user.deletedAt !== null || user.email === null) continue;
+      const key = user.email.toLowerCase();
+      const previousId = userEmails.get(key);
+      if (previousId !== undefined) return c.json({ error: `invalid users: active user emails conflict for ids ${previousId} and ${user.id}` }, 400);
+      userEmails.set(key, user.id);
+    }
     const importedGroupIds = new Set(groups.map(group => group.id));
     const retainedGroups = mode === 'merge' ? (await repo.groups.list()).filter(group => !importedGroupIds.has(group.id)) : [];
     const groupNames = new Map<string, number>();

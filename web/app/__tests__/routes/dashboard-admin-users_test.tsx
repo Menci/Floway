@@ -13,7 +13,7 @@ const groups: ControlPlaneGroup[] = [
   { id: 1, name: 'Platform', hue: 210, createdAt: '2026-10-01T00:00:00Z', deletedAt: null },
   { id: 2, name: 'Research', hue: 150, createdAt: '2026-10-01T00:00:00Z', deletedAt: null },
 ];
-const user: ControlPlaneUser = { id: 1, username: 'frank', isAdmin: true, createdAt: '2026-10-01T00:00:00Z', preferences: { ...defaultUserPreferences } };
+const user: ControlPlaneUser = { id: 1, username: 'frank', email: 'frank@example.com', isAdmin: true, createdAt: '2026-10-01T00:00:00Z', preferences: { ...defaultUserPreferences } };
 const memberships = [
   { groupId: 1, userId: 1, createdAt: '2026-10-10T09:30:00Z' },
   { groupId: 2, userId: 1, createdAt: '2026-10-12T10:00:00Z' },
@@ -86,7 +86,9 @@ test('keeps account dates visible and locks every editor during refresh', async 
   vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise(resolve => { finish = resolve; }));
   renderPage();
   const name = await screen.findByRole<HTMLButtonElement>('button', { name: 'frank' });
+  expect(screen.getByRole('columnheader', { name: 'Email' })).toBeTruthy();
   expect(screen.getByRole('columnheader', { name: 'Created' })).toBeTruthy();
+  expect(screen.getByText('frank@example.com')).toBeTruthy();
   expect(screen.queryByRole('columnheader', { name: 'Role' })).toBeNull();
   expect(name.getAttribute('aria-description')).toBe(i18n.t('directory.users.role.admin'));
   const table = screen.getByRole('table');
@@ -117,4 +119,13 @@ test('keeps an open user editor paired with the group metadata it was opened wit
   await waitFor(() => expect(groupTab.textContent).toMatch(/0$/));
   expect(screen.getByRole('dialog').textContent).toContain('Platform');
   expect(screen.getByRole('dialog').textContent).toContain('Research');
+});
+
+test('searches users by email as well as username', async () => {
+  renderPage();
+  await screen.findByRole('button', { name: 'frank' });
+  fireEvent.change(screen.getByRole('textbox', { name: i18n.t('directory.users.search') }), { target: { value: 'frank@example' } });
+  expect(screen.getByRole('button', { name: 'frank' })).toBeTruthy();
+  fireEvent.change(screen.getByRole('textbox', { name: i18n.t('directory.users.search') }), { target: { value: 'nobody@example' } });
+  expect(screen.getByText(i18n.t('directory.users.noMatches'))).toBeTruthy();
 });

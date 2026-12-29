@@ -36,6 +36,7 @@ test('/auth/login matches the username case-insensitively', async () => {
   await repo.users.save({
     id: 2,
     username: 'Alice',
+    email: null,
     passwordHash: await hashPassword('hunter2'),
     isAdmin: false,
     createdAt: '2026-01-01T00:00:00.000Z',

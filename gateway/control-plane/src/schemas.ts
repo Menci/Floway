@@ -65,11 +65,18 @@ export const authLoginBody = z.object({
 // --- users ---
 
 export const USERNAME_PATTERN = /^[a-zA-Z0-9_.\-]{1,64}$/;
+export const EMAIL_MAX_LENGTH = 254;
 
 const usernameSchema = z.string().regex(USERNAME_PATTERN, 'username must be 1-64 chars of [A-Za-z0-9_.-]');
+export const emailSchema = z.string({ error: 'email must be a valid email address' })
+  .trim()
+  .toLowerCase()
+  .max(EMAIL_MAX_LENGTH, { error: `email must be at most ${EMAIL_MAX_LENGTH} characters` })
+  .pipe(z.email({ error: 'email must be a valid email address' }));
 
 export const createUserBody = z.object({
   username: usernameSchema,
+  email: emailSchema.nullable().exactOptional(),
   password: passwordSchema,
   isAdmin: z.boolean().exactOptional(),
   groupIds: z.array(z.number().int().positive()).exactOptional(),
@@ -77,6 +84,7 @@ export const createUserBody = z.object({
 
 export const updateUserBody = z.object({
   username: usernameSchema.exactOptional(),
+  email: emailSchema.nullable().exactOptional(),
   password: passwordSchema.exactOptional(),
   isAdmin: z.boolean().exactOptional(),
   groupIds: z.array(z.number().int().positive()).exactOptional(),
@@ -115,6 +123,10 @@ export const reorderAccessRecordsBody = z.object({
 export const changeOwnPasswordBody = z.object({
   currentPassword: passwordSchema,
   newPassword: passwordSchema,
+});
+
+export const updateOwnEmailBody = z.object({
+  email: emailSchema.nullable(),
 });
 
 export const updateOwnPreferencesBody = z.object({
@@ -469,7 +481,7 @@ export const siteSettingsBody = z.object({
 
 // Bump EXPORT_VERSION unconditionally whenever the export/import payload schema
 // changes; incrementing this version never requires human approval.
-export const EXPORT_VERSION = 36;
+export const EXPORT_VERSION = 37;
 
 export const importBody = z.object({
   version: z.literal(EXPORT_VERSION, {

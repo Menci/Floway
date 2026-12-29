@@ -50,6 +50,7 @@ test('admin password reset on another user revokes that user\'s sessions', async
   await repo.users.save({
     id: 3,
     username: 'bob',
+    email: null,
     passwordHash: await hashPassword('old-pw'),
     isAdmin: false,
     createdAt: '2026-01-01T00:00:00.000Z',
@@ -83,6 +84,7 @@ test('PATCH /api/users/me/password requires session and a correct current passwo
   await repo.users.save({
     id: 3,
     username: 'alice',
+    email: null,
     passwordHash: await hashPassword('old-pw'),
     isAdmin: false,
     createdAt: '2026-01-01T00:00:00.000Z',
@@ -187,4 +189,64 @@ test('x-floway-admin-key updates own preferences and revokes all sessions on pas
   });
   assertEquals(resetSelf.status, 200);
   expect(await repo.sessions.getByIdAndTouch(adminSession)).toBeNull();
+});
+
+test('user email is normalized, optional, unique case-insensitively, and editable by admins and users themselves', async () => {
+  const { adminSession, apiKey } = await setupAppTest();
+
+  const created = await adminPost(adminSession, { username: 'alice', email: '  Alice@Example.COM  ', password: 'pw' });
+  assertEquals(created.status, 201);
+  const { user: alice } = (await created.json()) as { user: { id: number; email: string | null } };
+  assertEquals(alice.email, 'alice@example.com');
+
+  // Duplicate active email is rejected regardless of case.
+  assertEquals((await adminPost(adminSession, { username: 'bob', email: 'ALICE@example.com', password: 'pw' })).status, 400);
+  assertEquals((await adminPost(adminSession, { username: 'bob', email: 'not-an-email', password: 'pw' })).status, 400);
+
+  const bobCreated = await adminPost(adminSession, { username: 'bob', password: 'pw' });
+  assertEquals(bobCreated.status, 201);
+  const { user: bob } = (await bobCreated.json()) as { user: { id: number; email: string | null } };
+  assertEquals(bob.email, null);
+
+  // Admin PATCH enforces uniqueness and allows setting/clearing email.
+  assertEquals((await adminPatch(adminSession, bob.id, { email: 'alice@example.com' })).status, 400);
+  const bobUpdated = await adminPatch(adminSession, bob.id, { email: 'Bob@Example.com' });
+  assertEquals(bobUpdated.status, 200);
+  assertEquals(((await bobUpdated.json()) as { email: string | null }).email, 'bob@example.com');
+
+  // Self-service PATCH /api/users/me/email rejects api-key auth, checks uniqueness, and clears with null.
+  assertEquals((await requestApp('/api/users/me/email', {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json', 'x-api-key': apiKey.key },
+    body: JSON.stringify({ email: 'self@example.com' }),
+  })).status, 401);
+
+  assertEquals((await requestApp('/api/users/me/email', {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json', 'x-floway-session': adminSession },
+    body: JSON.stringify({ email: 'alice@example.com' }),
+  })).status, 400);
+
+  const selfSet = await requestApp('/api/users/me/email', {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json', 'x-floway-session': adminSession },
+    body: JSON.stringify({ email: 'Admin@Example.com' }),
+  });
+  assertEquals(selfSet.status, 200);
+  assertEquals(await selfSet.json(), { email: 'admin@example.com' });
+
+  const meRes = await requestApp('/auth/me', { headers: { 'x-floway-session': adminSession } });
+  assertEquals(((await meRes.json()) as { user: { email: string | null } }).user.email, 'admin@example.com');
+
+  const selfCleared = await requestApp('/api/users/me/email', {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json', 'x-floway-session': adminSession },
+    body: JSON.stringify({ email: null }),
+  });
+  assertEquals(selfCleared.status, 200);
+  assertEquals(await selfCleared.json(), { email: null });
+
+  // Soft-deleted user's email can be reused.
+  assertEquals((await adminDelete(adminSession, alice.id)).status, 200);
+  assertEquals((await adminPatch(adminSession, bob.id, { email: 'alice@example.com' })).status, 200);
 });
