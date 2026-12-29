@@ -637,6 +637,7 @@ const en = {
         manual: 'Manual',
         add: 'Add',
         refresh: 'Refresh models',
+        cacheWaitTimeout: 'Models are still loading. Try refreshing in a moment.',
         cacheNever: 'Never fetched',
         cacheFetchedNow: 'Fetched just now',
         cacheFetched: 'Fetched {{time}}',
