@@ -13,7 +13,7 @@ const groups: ControlPlaneGroup[] = [
   { id: 1, name: 'Platform', hue: 210, createdAt: '2026-10-01T00:00:00Z', deletedAt: null },
   { id: 2, name: 'Research', hue: 150, createdAt: '2026-10-01T00:00:00Z', deletedAt: null },
 ];
-const user: ControlPlaneUser = { id: 1, username: 'frank', email: 'frank@example.com', isAdmin: true, externalIdentity: null, createdAt: '2026-10-01T00:00:00Z', preferences: { ...defaultUserPreferences } };
+const user: ControlPlaneUser = { id: 1, username: 'frank', email: 'frank@example.com', isAdmin: true, externalIdentity: null, passkeyCount: 0, createdAt: '2026-10-01T00:00:00Z', preferences: { ...defaultUserPreferences } };
 const memberships = [
   { groupId: 1, userId: 1, createdAt: '2026-10-10T09:30:00Z' },
   { groupId: 2, userId: 1, createdAt: '2026-10-12T10:00:00Z' },
@@ -131,8 +131,8 @@ test('names and finds the provider account of a single sign-on user, and withhol
 
   const name = await screen.findByRole('button', { name: 'grace' });
   expect(name.getAttribute('aria-description')).toBe(i18n.t('directory.users.singleSignOn.description', { username: 'grace@example.com' }));
-  expect(screen.getByRole('button', { name: 'Reset the password of user frank' })).toBeTruthy();
-  expect(screen.queryByRole('button', { name: 'Reset the password of user grace' })).toBeNull();
+  expect(screen.getByRole('button', { name: i18n.t('directory.users.actions.manageCredentialsNamed', { name: 'frank' }) })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: i18n.t('directory.users.actions.manageCredentialsNamed', { name: 'grace' }) })).toBeNull();
 
   fireEvent.change(screen.getByRole('textbox', { name: i18n.t('directory.users.search') }), { target: { value: 'grace@' } });
   await waitFor(() => expect(screen.queryByRole('button', { name: 'frank' })).toBeNull());

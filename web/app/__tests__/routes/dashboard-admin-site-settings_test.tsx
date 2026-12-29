@@ -8,22 +8,24 @@ import { useBootstrapStore } from '../../src/stores/bootstrap-store';
 import { OutcomeToastProvider } from '@floway-dev/web-ui';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
-beforeEach(() => useBootstrapStore.setState({ siteName: null, runtime: null, singleSignOn: null }));
+beforeEach(() => useBootstrapStore.setState({ siteName: null, publicOrigin: null, runtime: null, passkey: null, singleSignOn: null }));
 afterEach(() => vi.unstubAllGlobals());
 
 const SINGLE_SIGN_ON_OFF = {
-  enabled: false, providerName: 'SSO', issuer: '', clientId: '', clientSecret: '', publicOrigin: '', scopes: 'openid profile email', defaultGroupIds: [] as number[], sessionTtlHours: 168,
+  enabled: false, providerName: 'SSO', issuer: '', clientId: '', clientSecret: '', scopes: 'openid profile email', defaultGroupIds: [] as number[], sessionTtlHours: 168,
 };
 
 const renderPage = (
   siteName: string | null,
   options?: {
+    publicOrigin?: string | null;
     offloadLargeRequestFields?: boolean | null;
     offloadLargeRequestFieldsDefault?: boolean;
   },
 ) => {
   const loaderData = {
     siteName,
+    publicOrigin: options?.publicOrigin ?? null,
     offloadLargeRequestFields: options?.offloadLargeRequestFields ?? null,
     offloadLargeRequestFieldsDefault: options?.offloadLargeRequestFieldsDefault ?? false,
     error: null,
@@ -58,13 +60,25 @@ it('renders the stored name and saves a trimmed replacement and offload mode int
   const requests: Array<{ url: string; init: RequestInit | undefined }> = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     requests.push({ url: String(input), init });
+    const pathname = new URL(String(input), 'http://localhost').pathname;
+    if (pathname === '/api/bootstrap') {
+      return Response.json({
+        site_name: 'Team Gateway',
+        public_origin: 'https://floway.example.com',
+        runtime: { kind: 'node', runtimeLocation: 'LOCAL' },
+        passkey: { rpId: 'floway.example.com' },
+        single_sign_on: null,
+      });
+    }
     return Response.json({
       site_name: 'Team Gateway',
+      public_origin: 'https://floway.example.com',
       offload_large_request_fields: true,
       offload_large_request_fields_default: true,
     });
   }));
   const view = renderPage('Old Name', {
+    publicOrigin: 'https://floway.example.com',
     offloadLargeRequestFields: null,
     offloadLargeRequestFieldsDefault: true,
   });
@@ -90,6 +104,7 @@ it('renders the stored name and saves a trimmed replacement and offload mode int
   expect(new URL(requests[0]!.url, 'http://localhost').pathname).toBe('/api/site-settings');
   expect(JSON.parse(String(requests[0]!.init?.body))).toEqual({
     site_name: 'Team Gateway',
+    public_origin: 'https://floway.example.com',
     offload_large_request_fields: true,
   });
 });
@@ -98,7 +113,17 @@ it('shows Off (Default) on Node runtime and allows saving Off and Default back t
   const requests: Array<{ url: string; init: RequestInit | undefined }> = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     requests.push({ url: String(input), init });
-    const parsed = JSON.parse(String(init?.body)) as { site_name: string | null; offload_large_request_fields: boolean | null };
+    const pathname = new URL(String(input), 'http://localhost').pathname;
+    if (pathname === '/api/bootstrap') {
+      return Response.json({
+        site_name: null,
+        public_origin: null,
+        runtime: { kind: 'node', runtimeLocation: 'LOCAL' },
+        passkey: null,
+        single_sign_on: null,
+      });
+    }
+    const parsed = JSON.parse(String(init?.body)) as { site_name: string | null; public_origin: string | null; offload_large_request_fields: boolean | null };
     return Response.json({
       ...parsed,
       offload_large_request_fields_default: false,
@@ -120,9 +145,10 @@ it('shows Off (Default) on Node runtime and allows saving Off and Default back t
   fireEvent.click(await screen.findByRole('option', { name: defaultOffLabel }));
   await act(async () => { screen.getByRole('button', { name: 'Save' }).click(); });
 
-  await waitFor(() => expect(requests).toHaveLength(1));
+  await waitFor(() => expect(requests.some(request => new URL(request.url, 'http://localhost').pathname === '/api/site-settings')).toBe(true));
   expect(JSON.parse(String(requests[0]!.init?.body))).toEqual({
     site_name: null,
+    public_origin: null,
     offload_large_request_fields: null,
   });
 });
@@ -165,12 +191,12 @@ it('fills in single sign-on, shows why saving was refused, and offers it on the 
   const offer = { providerName: 'Authentik', startUrl: `${window.location.origin}/auth/oidc/start` };
   const saved: unknown[] = [];
   vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
-    if (init?.method !== 'PUT') return Response.json({ site_name: null, runtime: { kind: 'node', runtimeLocation: 'LOCAL' }, single_sign_on: offer });
+    if (init?.method !== 'PUT') return Response.json({ site_name: null, public_origin: window.location.origin, runtime: { kind: 'node', runtimeLocation: 'LOCAL' }, passkey: { rpId: window.location.hostname }, single_sign_on: offer });
     const body: unknown = JSON.parse(String(init.body));
     saved.push(body);
     return saved.length === 1 ? Response.json({ error: 'The provider is down' }, { status: 400 }) : Response.json(body);
   }));
-  renderPage(null);
+  renderPage(null, { publicOrigin: window.location.origin });
   const field = (name: string) => screen.getByLabelText<HTMLInputElement>(i18n.t(`settings.singleSignOn.${name}`));
   const type = (name: string, value: string) => fireEvent.change(field(name), { target: { value } });
   const saveButton = () => screen.getByRole('button', { name: i18n.t('settings.singleSignOn.save') });
@@ -194,6 +220,6 @@ it('fills in single sign-on, shows why saving was refused, and offers it on the 
   await waitFor(() => expect(useBootstrapStore.getState().singleSignOn).toEqual(offer));
   expect(saved[1]).toEqual({
     ...SINGLE_SIGN_ON_OFF, enabled: true, providerName: 'Authentik', issuer: 'https://sso.example.com/', clientId: 'floway', clientSecret: 'client-secret',
-    publicOrigin: window.location.origin, defaultGroupIds: [3, 5],
+    defaultGroupIds: [3, 5],
   });
 });

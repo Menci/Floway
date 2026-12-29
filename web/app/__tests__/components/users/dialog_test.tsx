@@ -9,7 +9,7 @@ import { OutcomeToastProvider } from '@floway-dev/web-ui';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
 const user: ControlPlaneUser = {
-  id: 2, username: 'operator', email: 'operator@example.com', isAdmin: false, externalIdentity: null,
+  id: 2, username: 'operator', email: 'operator@example.com', isAdmin: false, externalIdentity: null, passkeyCount: 0,
   createdAt: '2026-01-01T00:00:00.000Z',
   preferences: { ...defaultUserPreferences },
 };

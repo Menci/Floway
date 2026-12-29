@@ -713,7 +713,7 @@ test('/v1/systemone accepts multipart/form-data requests for same-dialect and cr
 
 test('/v1/systemone offloads >= 4 MiB multipart images and streams base64 JSON to upstream', async () => {
   const { apiKey, repo } = await setupAppTest();
-  await repo.siteSettings.save({ siteName: null, offloadLargeRequestFields: true });
+  await repo.siteSettings.save({ siteName: null, publicOrigin: null, offloadLargeRequestFields: true });
 
   const pngBytes = new Uint8Array(2_200_000);
   pngBytes.set([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);

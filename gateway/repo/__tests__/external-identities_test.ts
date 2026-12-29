@@ -84,6 +84,6 @@ test('restore never re-points a binding to another user', async () => {
   const { repo, identity, snapshot } = await setup();
   const before = await snapshot();
   const other = { id: 50, username: 'other', email: null, passwordHash: null, isAdmin: false, createdAt: ALICE.createdAt, deletedAt: null };
-  await expect(repo.restoreUsers({ mode: 'merge', users: [other], externalIdentities: [{ ...identity, userId: other.id }] })).rejects.toThrow();
+  await expect(repo.restoreUsers({ mode: 'merge', users: [other], externalIdentities: [{ ...identity, userId: other.id }], passkeys: [] })).rejects.toThrow();
   expect(await snapshot()).toEqual(before);
 });

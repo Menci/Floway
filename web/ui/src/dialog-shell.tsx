@@ -8,6 +8,7 @@ import { Dialog, DialogBody, DialogContent, DialogSurface, mergeClasses } from '
 // ../../winui/controls/dialog.css.ts. The prop's type is read off this record,
 // so a call site asks for a measure by name and cannot state a length.
 const surfaceWidthClasses = {
+  compact: 'floway-dialog-shell--compact',
   standard: '',
   editor: 'floway-dialog-shell--editor',
 };
@@ -15,7 +16,7 @@ const surfaceWidthClasses = {
 // Fluent can only animate a dialog out while the surface is still mounted, so
 // `open` is a prop: a shell hard-coded to `open` and closed by unmounting leaves
 // the exit no frames to run in.
-export function DialogShell({ actions, children, onExited, onOpenChange, onSubmit, open, surfaceClassName, title, width = 'standard' }: {
+export function DialogShell({ actions, children, onExited, onOpenChange, onSubmit, open, title, width = 'standard' }: {
   actions: ReactNode;
   children: ReactNode;
   /**
@@ -28,7 +29,6 @@ export function DialogShell({ actions, children, onExited, onOpenChange, onSubmi
   onOpenChange: NonNullable<DialogProps['onOpenChange']>;
   onSubmit?: (() => void) | undefined;
   open: boolean;
-  surfaceClassName?: string | undefined;
   title: ReactNode;
   width?: keyof typeof surfaceWidthClasses | undefined;
 }) {
@@ -39,7 +39,7 @@ export function DialogShell({ actions, children, onExited, onOpenChange, onSubmi
       surfaceMotion={{ onMotionFinish: (_, data) => { if (data.direction === 'exit') onExited?.(); } }}
     >
       <DialogSurface
-        className={mergeClasses('floway-dialog-shell !m-auto', surfaceWidthClasses[width], surfaceClassName)}
+        className={mergeClasses('floway-dialog-shell !m-auto', surfaceWidthClasses[width])}
       >
         <form
           className="floway-dialog-shell__form"

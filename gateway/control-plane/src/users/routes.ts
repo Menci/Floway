@@ -8,6 +8,7 @@ import { generateServerSecret, getRepo, SEED_ADMIN_USER_ID, type ApiKey, type Us
 import { authMethodFromContext, sessionIdFromContext, userFromContext, type AuthedContext, type CtxWithJson } from '@floway-dev/gateway-runtime';
 
 const EXTERNAL_PASSWORD_ERROR = 'This account signs in through single sign-on and cannot have a password.';
+const EXTERNAL_PASSKEY_ERROR = 'This account signs in through single sign-on and cannot use passkeys.';
 
 const parseUserId = (raw: string): number | null => {
   const n = Number(raw);
@@ -40,6 +41,7 @@ export const getUserDirectory = async (c: AuthedContext) => {
     repo.externalIdentities.listAll(),
     repo.externalIdentities.listRemovedUsers(),
   ]);
+  const passkeyCountByUser = await repo.passkeys.countByUserIds(directory.users.map(user => user.id));
   const preferencesByUser = new Map(preferenceRows.map(row => [row.userId, row.preferences]));
   const externalIdentityByUser = new Map(externalIdentities.map(identity => [identity.userId, identity]));
   const groupIdsByUser = new Map(directory.users.map(user => [user.id, [] as number[]]));
@@ -49,6 +51,7 @@ export const getUserDirectory = async (c: AuthedContext) => {
       user,
       preferencesByUser.get(user.id) ?? defaultUserPreferences,
       externalIdentityByUser.get(user.id) ?? null,
+      passkeyCountByUser.get(user.id)!,
     )),
     groups: directory.groups,
     memberships: directory.memberships,
@@ -162,6 +165,8 @@ export const deleteUser = async (c: AuthedContext) => {
 
   await repo.apiKeys.softDeleteByUserId(id);
   await repo.sessions.deleteByUserId(id);
+  await repo.passkeys.deleteByUserId(id);
+  await repo.passkeyChallenges.deleteByUserId(id);
   await repo.groups.deleteMembershipsByUserId(id);
   await repo.accessRecords.deleteByPrincipal({ kind: 'user', id });
   const ok = await repo.users.softDelete(id);
@@ -177,6 +182,23 @@ export const releaseRemovedUser = async (c: AuthedContext<'/users/:id/external-i
   if (!await getRepo().externalIdentities.releaseRemoved(id)) {
     return c.json({ error: 'No deleted user with a single sign-on account has this ID.' }, 404);
   }
+  return c.json({ ok: true });
+};
+
+export const deleteUserPasskeys = async (c: AuthedContext<'/users/:id/passkeys'>) => {
+  const id = parseUserId(c.req.param('id'));
+  if (id === null) return c.json({ error: 'Invalid user ID' }, 400);
+  const repo = getRepo();
+  const existing = await repo.users.getById(id);
+  if (!existing) return c.json({ error: 'User not found' }, 404);
+  if (await repo.externalIdentities.getByUserId(id)) {
+    return c.json({ error: EXTERNAL_PASSKEY_ERROR }, 400);
+  }
+  await repo.passkeys.deleteByUserId(id);
+  await repo.passkeyChallenges.deleteByUserId(id);
+  const sessionId = sessionIdFromContext(c);
+  if (sessionId) await repo.sessions.deleteByUserIdExcept(id, sessionId);
+  else await repo.sessions.deleteByUserId(id);
   return c.json({ ok: true });
 };
 

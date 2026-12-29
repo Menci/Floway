@@ -92,8 +92,8 @@ export function ConfirmDialog({
         </Button>
       </DialogActions>}
       onOpenChange={(_, data) => !busy && onOpenChange(data.open)}
-      surfaceClassName="!w-[min(430px,calc(100vw-48px))]"
       title={<DialogTitle>{title}</DialogTitle>}
+      width="compact"
     >
       <div className="grid gap-3 min-w-0">
         <span>{message}</span>

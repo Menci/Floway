@@ -2,9 +2,11 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, Outlet, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { PasskeyListResponse } from '../../src/api/passkeys';
 import { i18n, setLanguage } from '../../src/i18n';
 import DashboardSettings from '../../src/routes/dashboard-settings';
 import { useAuthStore } from '../../src/stores/auth-store';
+import { useBootstrapStore } from '../../src/stores/bootstrap-store';
 import { testSessionUser } from '../test-session';
 import { type ClientSettingsOverrides, defaultUserPreferences } from '@floway-dev/gateway-contracts';
 import { stubLocalStorage } from '@floway-dev/web-lib/testing';
@@ -21,12 +23,25 @@ function TestDashboardOutlet() {
   return <OutcomeToastProvider><Outlet context={{ user: sessionUser }} /></OutcomeToastProvider>;
 }
 
+const readyPasskeys: PasskeyListResponse = {
+  passkeys: [],
+  originState: { ready: true, origin: 'https://floway.example.com', rpId: 'floway.example.com' },
+  signal: null,
+};
+
 const renderPage = (
   clientSettings: { global: ClientSettingsOverrides; user: ClientSettingsOverrides } = { global: {}, user: {} },
   account = user,
+  passkeys: PasskeyListResponse | null = readyPasskeys,
+  passkeysError: string | null = null,
 ) => {
   useAuthStore.getState().primeFromLogin({ token: 'session', user: account });
-  const loaderData = { clientSettings, clientSettingsError: null };
+  const loaderData = {
+    clientSettings,
+    clientSettingsError: null,
+    passkeys,
+    passkeysError,
+  };
   return renderInApp(<RouterProvider router={createMemoryRouter([
     {
       element: <TestDashboardOutlet />,
@@ -50,6 +65,7 @@ beforeEach(async () => {
   mirrorTesting.resetBootState(false);
   await setLanguage('en');
   useAuthStore.getState().clear();
+  useBootstrapStore.setState({ siteName: null, publicOrigin: null, runtime: null, passkey: null, singleSignOn: null });
 });
 
 afterEach(() => {
@@ -214,13 +230,13 @@ describe('dashboard settings', () => {
   });
 
   it('keeps the saved value when the server refuses the write', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: 'Unavailable' }, { status: 503 })));
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: 'Preferences unavailable' }, { status: 503 })));
     renderPage();
 
     fireEvent.click(screen.getByRole('combobox', { name: 'Quota display' }));
     fireEvent.click(await screen.findByRole('option', { name: 'Usage' }));
 
-    await waitFor(() => expect(screen.getByText('Unavailable')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Preferences unavailable')).toBeTruthy());
     expect(useAuthStore.getState().session!.user.preferences.quotaDisplay).toBe('remaining');
     expect(i18n.language).toBe('en');
   });
@@ -234,5 +250,126 @@ describe('dashboard settings', () => {
     await waitFor(() => expect(screen.getByText('Developer unavailable')).toBeTruthy());
     expect(useAuthStore.getState().session!.user.preferences.uiTextEditor).toBe(false);
     expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('hides the passkeys card from standard users when External URL is not ready', () => {
+    const standardUser = testSessionUser({ isAdmin: false, username: 'operator' });
+    const existingPasskey = {
+      id: 'cred-1',
+      name: 'MacBook Touch ID',
+      deviceType: 'multiDevice' as const,
+      backedUp: true,
+      transports: ['internal'],
+      aaguid: '00000000-0000-0000-0000-000000000000',
+      createdAt: '2026-12-30T00:00:00.000Z',
+      lastUsedAt: null,
+    };
+
+    renderPage(undefined, standardUser, {
+      passkeys: [existingPasskey],
+      originState: { ready: false, reason: 'missing' },
+      signal: null,
+    });
+    expect(screen.queryByText(i18n.t('settings.account.passkeys.title'))).toBeNull();
+  });
+
+  it('shows a non-expandable Unavailable passkeys card with a reason tooltip to admins when External URL is missing', async () => {
+    const existingPasskey = {
+      id: 'cred-1',
+      name: 'MacBook Touch ID',
+      deviceType: 'multiDevice' as const,
+      backedUp: true,
+      transports: ['internal'],
+      aaguid: '00000000-0000-0000-0000-000000000000',
+      createdAt: '2026-12-30T00:00:00.000Z',
+      lastUsedAt: null,
+    };
+
+    renderPage(undefined, user, {
+      passkeys: [existingPasskey],
+      originState: { ready: false, reason: 'missing' },
+      signal: null,
+    });
+
+    expect(screen.queryByRole('button', { name: i18n.t('settings.account.passkeys.title') })).toBeNull();
+    expect(screen.getByText(i18n.t('settings.account.passkeys.unavailable.label'))).toBeTruthy();
+    expect(screen.getByText(i18n.t('settings.account.passkeys.description'))).toBeTruthy();
+    expect(screen.queryByText(i18n.t('settings.account.passkeys.count', { count: 1 }))).toBeNull();
+
+    fireEvent.focus(screen.getByRole('button', { name: i18n.t('settings.account.passkeys.unavailable.reasonLabel') }));
+    expect((await screen.findByRole('tooltip')).textContent).toBe(i18n.t('settings.account.passkeys.unavailable.missingOrigin'));
+  });
+
+  it('shows the ready non-expandable Add passkey button when 0 passkeys and adaptive timeAgo with short Add button when populated', () => {
+    vi.stubGlobal('PublicKeyCredential', class {});
+    const localOrigin = window.location.origin;
+    const { unmount } = renderPage(undefined, user, {
+      passkeys: [],
+      originState: { ready: true, origin: localOrigin, rpId: 'localhost' },
+      signal: null,
+    });
+
+    expect(screen.queryByRole('button', { name: i18n.t('settings.account.passkeys.title') })).toBeNull();
+    const addButton = screen.getByRole<HTMLButtonElement>('button', { name: i18n.t('settings.account.passkeys.add') });
+    expect(addButton.disabled).toBe(false);
+    unmount();
+
+    const twoHoursAgo = new Date(Date.now() - 2 * 3_600_000).toISOString();
+    const sixtyDaysAgo = new Date(Date.now() - 60 * 86_400_000).toISOString();
+    renderPage(undefined, user, {
+      passkeys: [
+        {
+          id: 'cred-1',
+          name: 'YubiKey 5',
+          deviceType: 'singleDevice',
+          backedUp: false,
+          transports: ['usb'],
+          aaguid: '00000000-0000-0000-0000-000000000000',
+          createdAt: twoHoursAgo,
+          lastUsedAt: null,
+        },
+        {
+          id: 'cred-2',
+          name: 'Archive Key',
+          deviceType: 'multiDevice',
+          backedUp: true,
+          transports: ['internal'],
+          aaguid: '00000000-0000-0000-0000-000000000000',
+          createdAt: sixtyDaysAgo,
+          lastUsedAt: twoHoursAgo,
+        },
+      ],
+      originState: { ready: true, origin: localOrigin, rpId: 'localhost' },
+      signal: null,
+    });
+
+    const toggle = screen.getByRole('button', { name: i18n.t('settings.account.passkeys.title') });
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByText(i18n.t('settings.account.passkeys.count', { count: 2 }))).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(screen.getByText('YubiKey 5')).toBeTruthy();
+    expect(screen.getByText(/Added 2 hours ago/)).toBeTruthy();
+    expect(screen.getByText(/Last used 2 hours ago/)).toBeTruthy();
+    expect(screen.getByText(i18n.t('settings.account.passkeys.addRowTitle'))).toBeTruthy();
+    expect(screen.getByRole('button', { name: i18n.t('settings.account.passkeys.addShort') })).toBeTruthy();
+  });
+
+  it('reports origin mismatch ahead of browser support in the unavailable tooltip when opened on another origin without PublicKeyCredential', async () => {
+    renderPage(undefined, testSessionUser({ isAdmin: false, username: 'operator' }), readyPasskeys);
+
+    expect(screen.queryByRole('button', { name: i18n.t('settings.account.passkeys.title') })).toBeNull();
+    expect(screen.getByText(i18n.t('settings.account.passkeys.unavailable.label'))).toBeTruthy();
+    fireEvent.focus(screen.getByRole('button', { name: i18n.t('settings.account.passkeys.unavailable.reasonLabel') }));
+    expect((await screen.findByRole('tooltip')).textContent)
+      .toBe(i18n.t('settings.account.passkeys.unavailable.originMismatch', { origin: 'https://floway.example.com' }));
+  });
+
+  it('surfaces loadError without misreporting unsupported browser when initial passkey load fails', () => {
+    renderPage(undefined, user, null, 'Passkeys failed to load');
+
+    expect(screen.getByText('Passkeys failed to load')).toBeTruthy();
+    expect(screen.queryByText(i18n.t('settings.account.passkeys.unavailable.label'))).toBeNull();
+    const addButton = screen.getByRole<HTMLButtonElement>('button', { name: i18n.t('settings.account.passkeys.add') });
+    expect(addButton.disabled).toBe(true);
   });
 });

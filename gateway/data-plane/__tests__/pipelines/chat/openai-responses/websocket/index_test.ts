@@ -976,7 +976,7 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
     const files = new TrackingFileStore();
     const env = createTestPipelineEnv({ auth: { apiKey }, fileStore: files });
     await env.repo.apiKeys.save(apiKey);
-    await env.repo.siteSettings.save({ siteName: null, offloadLargeRequestFields: true });
+    await env.repo.siteSettings.save({ siteName: null, publicOrigin: null, offloadLargeRequestFields: true });
     await seedUpstreamModel(env.repo);
 
     const makeLargeDataUrl = (seed: number): string => {
@@ -1103,7 +1103,7 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
     const env = createTestPipelineEnv({ auth: { apiKey }, repo, fileStore: files });
     await repo.apiKeys.save(apiKey);
     await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 86400 });
-    await repo.siteSettings.save({ siteName: null, offloadLargeRequestFields: true });
+    await repo.siteSettings.save({ siteName: null, publicOrigin: null, offloadLargeRequestFields: true });
     await seedUpstreamModel(repo);
 
     const raw = new Uint8Array(3_150_000);
@@ -1165,7 +1165,7 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
       );
       await ws2.close();
 
-      await repo.siteSettings.save({ siteName: null, offloadLargeRequestFields: false });
+      await repo.siteSettings.save({ siteName: null, publicOrigin: null, offloadLargeRequestFields: false });
       const ws3 = await openFakeWebSocket({ env });
       ws3.sendClient({
         type: 'response.create',
@@ -1201,7 +1201,7 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
     const files = new TrackingFileStore();
     const env = createTestPipelineEnv({ auth: { apiKey }, fileStore: files });
     await env.repo.apiKeys.save(apiKey);
-    await env.repo.siteSettings.save({ siteName: null, offloadLargeRequestFields: true });
+    await env.repo.siteSettings.save({ siteName: null, publicOrigin: null, offloadLargeRequestFields: true });
     await seedUpstreamModel(env.repo);
 
     const raw = new Uint8Array(3_150_000);

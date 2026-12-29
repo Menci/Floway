@@ -27,6 +27,42 @@ rasterised ink, a replica is not the component, and a served status code is not
 a working page. When measurements contradict what someone can plainly see, stop
 measuring and read the pixels.
 
+## UI delivery and critic gate
+
+DOM assertions and console-error checks do not catch layout misalignment,
+inconsistent control widths, ungrounded WinUI anti-patterns, or speculative UI
+additions. Every UI change must pass three checks before stopping:
+
+1. **Read the pixels**: Capture real screenshots from the running instance for
+   every added or modified page, dialog, and state (including populated and
+   empty states, desktop and wrapped narrow widths, and light/dark themes where
+   color or elevation changed), and inspect every PNG with your image-reading
+   tool. Verify that sibling controls in the same section share one aligned
+   width, dialog internals share clean left/right columns on the 4px/8px grid,
+   and no custom markup duplicates an existing `web/ui` primitive such as
+   `SettingsCard` or `DialogShell`.
+2. **UI change ledger**: Account for every added or modified visible element in
+   `git diff`:
+   - **Necessity**: Name the explicit user requirement or indispensable user
+     flow step that requires the element. Elements added only by analogy (for
+     example an extra icon beside a table username) are deleted.
+   - **WinUI evidence**: Cite the Tier 1 (`microsoft-ui-xaml` /
+     `CommunityToolkit/Windows`) or Tier 2 (Windows 11 Settings / PowerToys /
+     `windows-dev-docs` / existing isomorphic Floway surface) precedent. If no
+     precedent exists, label it `Floway custom` and get human confirmation.
+3. **Independent read-only critic subagent**: Launch a read-only subagent with
+   the user's original request, the UI `git diff`, the rendered PNG
+   screenshots, and this file (`web/app/AGENTS.md`). The critic must:
+   - Challenge **every added or modified UI element not explicitly requested by
+     the user** with the explicit question: *"Does this element strictly need
+     to exist?"* Any element without an airtight justification is removed.
+   - Flag any WinUI anti-pattern or uncited departure (including multi-control
+     `SettingsExpander` header clusters, `StatusBadge` pills in settings row
+     descriptions, call-site pixel widths, and hand-built replicas of
+     `SettingsCard`).
+   - Inspect the rendered screenshots directly for alignment, rhythm, clipping,
+     and contrast defects. Resolve every valid finding before stopping.
+
 ## Ground visual and motion values in the right reference tier
 
 Floway relies on two distinct WinUI reference tiers. Treating them as one

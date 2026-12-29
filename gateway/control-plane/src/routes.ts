@@ -8,6 +8,15 @@ import { fullUpstreamActionError } from './access-control/upstream-edit.ts';
 import { AGENT_SETUP_ROUTE_PATH, agentSetupControlRoutes } from './agent-setup.ts';
 import { createKey, deleteKey, listKeys, rotateKey, updateKey } from './api-keys/routes.ts';
 import { completeOidcSignIn, OIDC_START_PATH, startOidcSignIn } from './auth/oidc/routes.ts';
+import {
+  deleteOwnPasskey,
+  finishPasskeyLogin,
+  finishPasskeyRegistration,
+  listOwnPasskeys,
+  renameOwnPasskey,
+  startPasskeyLogin,
+  startPasskeyRegistration,
+} from './auth/passkey/routes.ts';
 import { authLogin, authLogout, authMe } from './auth/routes.ts';
 import { getBootstrap } from './bootstrap/routes.ts';
 import { getClientSettings, putGlobalClientSettings, putOwnClientSettings } from './client-settings/routes.ts';
@@ -19,7 +28,7 @@ import { controlPlaneModels } from './models/routes.ts';
 import { performanceOverview } from './performance/routes.ts';
 import { createPluginRoutes, createPluginSdkRoutes, PLUGINS_API_BASE_PATH } from './plugins/routes.ts';
 import { createProxy, deleteProxy, listAllBackoffs, listProxies, listProxyBackoffs, listProxyOptions, resetProxyBackoffs, testProxy, updateProxy } from './proxies/routes.ts';
-import { accessRecordBody, upstreamMetricsQuery, upstreamOptionsQuery, authLoginBody, changeOwnPasswordBody, clientSettingsOverridesBody, updateOwnEmailBody, updateOwnPreferencesBody, createAliasBody, createGroupBody, createKeyBody, createProxyBody, createUserBody, exportQuery, importBody, modelsQuery, oidcCompleteBody, performanceQuery, proxyOptionsQuery, resetBackoffBody, reorderAccessRecordsBody, reorderUpstreamsBody, resolveAccessBody, rotateKeyBody, singleSignOnSettingsSchema, singleSignOnTestBody, siteSettingsBody, testProxyBody, tokenUsageOverviewQuery, tokenUsageQuery, updateAliasBody, updateGroupBody, updateKeyBody, updateProxyBody, updateUpstreamBody, updateUserBody, webSearchConfigSchema, webSearchUsageQuery } from './schemas.ts';
+import { accessRecordBody, upstreamMetricsQuery, upstreamOptionsQuery, authLoginBody, changeOwnPasswordBody, clientSettingsOverridesBody, updateOwnEmailBody, updateOwnPreferencesBody, createAliasBody, createGroupBody, createKeyBody, createProxyBody, createUserBody, exportQuery, importBody, modelsQuery, oidcCompleteBody, passkeyLoginFinishBody, passkeyRegisterFinishBody, performanceQuery, proxyOptionsQuery, renamePasskeyBody, resetBackoffBody, reorderAccessRecordsBody, reorderUpstreamsBody, resolveAccessBody, rotateKeyBody, singleSignOnSettingsSchema, singleSignOnTestBody, siteSettingsBody, testProxyBody, tokenUsageOverviewQuery, tokenUsageQuery, updateAliasBody, updateGroupBody, updateKeyBody, updateProxyBody, updateUpstreamBody, updateUserBody, webSearchConfigSchema, webSearchUsageQuery } from './schemas.ts';
 import { getWebSearchConfigRoute, putWebSearchConfigRoute, testWebSearchConfigRoute } from './search-config/routes.ts';
 import { webSearchUsage } from './search-usage/routes.ts';
 import { saveUpstream } from './shared/save-upstreams.ts';
@@ -30,7 +39,7 @@ import { tokenUsage } from './token-usage/routes.ts';
 import { upstreamMetrics } from './upstream-metrics/routes.ts';
 import { createFetchSavedModels } from './upstreams/models.ts';
 import { createUpstreamRouteHandlers } from './upstreams/routes.ts';
-import { changeOwnPassword, createUser, deleteUser, getUserDirectory, listUsers, releaseRemovedUser, updateOwnEmail, updateOwnPreferences, updateUser } from './users/routes.ts';
+import { changeOwnPassword, createUser, deleteUser, deleteUserPasskeys, getUserDirectory, listUsers, releaseRemovedUser, updateOwnEmail, updateOwnPreferences, updateUser } from './users/routes.ts';
 import type { PluginManager } from '@floway-dev/gateway-plugins';
 import { getRepo } from '@floway-dev/gateway-repo';
 import {
@@ -228,6 +237,8 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
     .get('/api/health', c => c.json({ status: 'ok', service: 'floway' }))
     .get('/favicon.ico', () => new Response(null, { status: 204 }))
     .post('/auth/login', zValidator('json', authLoginBody), authLogin)
+    .post('/auth/passkey/login/start', startPasskeyLogin)
+    .post('/auth/passkey/login/finish', zValidator('json', passkeyLoginFinishBody), finishPasskeyLogin)
     .get(OIDC_START_PATH, startOidcSignIn)
     .post('/auth/oidc/complete', zValidator('json', oidcCompleteBody), completeOidcSignIn)
     // Public read: fetched at dashboard boot before authentication and
@@ -282,6 +293,11 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
     // passwords through PATCH /api/users/:id below, which is admin-gated.
     .patch('/api/users/me/email', zValidator('json', updateOwnEmailBody), updateOwnEmail)
     .patch('/api/users/me/password', zValidator('json', changeOwnPasswordBody), changeOwnPassword)
+    .get('/api/users/me/passkeys', listOwnPasskeys)
+    .post('/api/users/me/passkeys/register/start', startPasskeyRegistration)
+    .post('/api/users/me/passkeys/register/finish', zValidator('json', passkeyRegisterFinishBody), finishPasskeyRegistration)
+    .patch('/api/users/me/passkeys/:id', zValidator('json', renamePasskeyBody), renameOwnPasskey)
+    .delete('/api/users/me/passkeys/:id', deleteOwnPasskey)
     .patch('/api/users/me/preferences', zValidator('json', updateOwnPreferencesBody), updateOwnPreferences)
     .put('/api/users/me/client-settings', zValidator('json', clientSettingsOverridesBody), putOwnClientSettings)
     .get('/api/permissions', getPermissionsData)
@@ -295,6 +311,7 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
       .patch('/users/:id', zValidator('json', updateUserBody), updateUser)
       .delete('/users/:id', deleteUser)
       .delete('/users/:id/external-identity', releaseRemovedUser)
+      .delete('/users/:id/passkeys', deleteUserPasskeys)
       .get('/groups', listGroups)
       .post('/groups', zValidator('json', createGroupBody), createGroup)
       .patch('/groups/:id', zValidator('json', updateGroupBody), updateGroup)
