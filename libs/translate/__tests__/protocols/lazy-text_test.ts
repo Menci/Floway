@@ -597,3 +597,56 @@ test('createTurnDigestComputer and createTurnDigestVerifier reject spilled LazyT
   await expect(verify({ text: lazyText }, new Uint8Array(8), 4)).rejects.toThrow(TypeError);
   expect(materialOf).not.toHaveBeenCalled();
 });
+
+test('Anthropic -> OpenAI Responses unspills only spilled search_result blocks while preserving sibling LazyText fields', async () => {
+  const fixture = createLazyFixtureStore();
+  const sidecarCodec = createTestSidecarCodec();
+  const lazyUserText = fixture.utf8Lazy(`User prompt ${'u '.repeat(120)}`);
+  const lazySnippetText = fixture.utf8Lazy('Snippet with "quotes"\nand unicode 中文');
+  const lazyToolText = fixture.utf8Lazy(`Tool output ${'t '.repeat(120)}`);
+
+  const payload: AnthropicMessagesPayload<TextValue> = {
+    max_tokens: 256,
+    stream: true,
+    messages: [
+      { role: 'user', content: [{ type: 'text', text: lazyUserText }] },
+      { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_sr', name: 'search_docs', input: { q: 'lazy' } }] },
+      {
+        role: 'user',
+        content: [{
+          type: 'tool_result',
+          tool_use_id: 'toolu_sr',
+          content: [
+            {
+              type: 'search_result',
+              source: 'https://docs.example.test/lazy',
+              title: 'Lazy docs',
+              content: [{ type: 'text', text: lazySnippetText }],
+            },
+            { type: 'text', text: lazyToolText },
+          ],
+        }],
+      },
+    ],
+  };
+
+  const flatPayload = await unspillAllLazyText(payload, fixture.store);
+  fixture.getSpy.mockClear();
+
+  const flatTrip = await requireTrip(routeAnthropicMessagesViaOpenAIResponses(flatPayload, { sidecarCodec }));
+  const lazyTrip = await requireTrip(routeAnthropicMessagesViaOpenAIResponses(payload, { sidecarCodec, fileStore: fixture.store }));
+
+  expect(fixture.getSpy).toHaveBeenCalledTimes(1);
+  const userMsg = lazyTrip.target.input[0] as { content: unknown };
+  const toolOut = lazyTrip.target.input[2] as { output: Array<{ text: unknown }> };
+  expect(isLazyText(userMsg.content)).toBe(true);
+  expect(typeof toolOut.output[0]!.text).toBe('string');
+  expect(JSON.parse(toolOut.output[0]!.text as string)).toEqual([{
+    type: 'search_result',
+    source: 'https://docs.example.test/lazy',
+    title: 'Lazy docs',
+    content: [{ type: 'text', text: 'Snippet with "quotes"\nand unicode 中文' }],
+  }]);
+  expect(isLazyText(toolOut.output[1]!.text)).toBe(true);
+  expect(await unspillAllLazyText(lazyTrip.target, fixture.store)).toEqual(flatTrip.target);
+});

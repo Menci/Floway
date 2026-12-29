@@ -2,6 +2,7 @@ import { test } from 'vitest';
 
 import { buildMockUpstreamRecord, flushAsyncWork, mockModelsResponse, requestAppWithWarmModels, setupAppTest } from '../../../test-utils/app.ts';
 import { saveUpstreamForTest, tokenCountsFromUsage } from '@floway-dev/gateway-repo/testing';
+import { encodeBase64 } from '@floway-dev/json-shared';
 import { jsonResponse, withMockedFetch, assertEquals, assertExists } from '@floway-dev/test-utils';
 
 test('/v1/images/generations rejects model on upstream without /images/generations capability', async () => {
@@ -142,4 +143,64 @@ test('/v1/images/edits forwards a multipart request through a manual image model
   assertEquals(observedForm?.get('model'), 'gpt-image-2');
   const usageRows = await repo.usage.listAll();
   assertEquals(usageRows.some(row => row.model === 'gpt-image-2' && tokenCountsFromUsage(row).input === 7 && tokenCountsFromUsage(row).output === 11), true);
+});
+
+test('/v1/images/edits accepts a large JSON request with offloaded LazyText image_url and streams it verbatim to upstream', async () => {
+  const { apiKey, repo } = await setupAppTest();
+  await repo.siteSettings.save({ siteName: null, offloadLargeRequestFields: true });
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
+    id: 'up_image_edits_json',
+    name: 'Image Edits JSON Provider',
+    sortOrder: 1,
+    config: {
+      baseUrl: 'https://images-edits-json.example.com',
+      apiKey: 'sk-edits-json',
+      endpoints: {},
+      modelsFetch: { enabled: false },
+    },
+  }), {
+    manualModels: [{
+      upstreamModelId: 'gpt-image-2',
+      kind: 'generation',
+      endpoints: { openaiImagesEdits: {} },
+    }],
+  });
+
+  const rawPng = new Uint8Array(3_200_000);
+  rawPng.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  for (let i = 8; i < rawPng.byteLength; i++) rawPng[i] = (i * 31) & 0xff;
+  const dataUrl = `data:image/png;base64,${encodeBase64(rawPng)}`;
+
+  let forwardedBytes: Uint8Array | undefined;
+  await withMockedFetch(
+    async request => {
+      const url = new URL(request.url);
+      if (url.hostname === 'mock-upstream.example.com' && url.pathname === '/models') {
+        return jsonResponse(mockModelsResponse([{ id: 'chat-only', endpoints: { openaiChatCompletions: {} } }]));
+      }
+      if (url.hostname === 'images-edits-json.example.com' && url.pathname === '/images/edits') {
+        const form = await request.formData();
+        const file = form.get('image');
+        if (!(file instanceof File)) throw new Error('expected uploaded image file');
+        forwardedBytes = new Uint8Array(await file.arrayBuffer());
+        return jsonResponse({ data: [{ b64_json: 'b2s=' }], usage: { input_tokens: 9, output_tokens: 12 } });
+      }
+      throw new Error(`Unhandled fetch ${request.url}`);
+    },
+    async () => {
+      const body = JSON.stringify({
+        model: 'gpt-image-2',
+        prompt: 'color grade',
+        images: [{ image_url: dataUrl }],
+      });
+      const response = await requestAppWithWarmModels('/v1/images/edits', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-api-key': apiKey.key },
+        body,
+      });
+      assertEquals(response.status, 200);
+      await flushAsyncWork();
+    },
+  );
+  assertEquals(forwardedBytes, rawPng);
 });
