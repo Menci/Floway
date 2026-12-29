@@ -42,9 +42,14 @@ export const SETTINGS_CARD_TRIGGER_PROPS: Readonly<{ readonly [TRIGGER_MARKER]: 
 });
 
 // Applies the settings row's canonical control width to compound custom action
-// boxes (for example a read-only copyable value box or a field with a trailing
-// hint) without hardcoding pixel widths at call sites.
+// boxes (for example a field with a trailing hint) without hardcoding pixel
+// widths at call sites.
 export const SETTINGS_CONTROL_WIDTH_CLASS = '!w-[var(--floway-settings-control-width,var(--winui-combo-box-min-width))] max-w-full';
+
+// Caps wide read-only action readouts (for example a copyable callback URI)
+// to a responsive desktop bound inside `SettingsCard` / `SettingsExpanderItem`
+// while expanding to full width once the row wraps below 476px.
+export const SETTINGS_READOUT_MAX_WIDTH_CLASS = 'max-w-[var(--floway-settings-readout-max-width,100%)]';
 
 // SettingsCardWrapThreshold 476 and SettingsCardWrapNoIconThreshold 286. The
 // toolkit's ControlSizeTrigger activates on `MinWidth <= ActualWidth <
@@ -257,6 +262,7 @@ const useStyles = makeStyles({
   // https://github.com/CommunityToolkit/Windows/blob/c076d3dd722e43204ffbeb16057090f8498c8166/components/SettingsControls/src/SettingsCard/SettingsCard.xaml#L453-L458
   action: {
     '--floway-settings-control-width': '200px',
+    '--floway-settings-readout-max-width': 'min(440px, 48cqi)',
     '--floway-select-min-width': 'var(--floway-settings-control-width)',
     // Trailing controls stay at their natural width on desktop so long header
     // descriptions never crush buttons onto two lines before the 476px wrap.
@@ -300,9 +306,11 @@ const useStyles = makeStyles({
     },
     [WRAPPED]: {
       '--floway-settings-control-width': '100%',
+      '--floway-settings-readout-max-width': '100%',
       flexBasis: `calc(100% - ${ICON_COLUMN_VAR})`,
       flexShrink: 1,
       marginInlineStart: ICON_COLUMN_VAR,
+      maxWidth: `calc(100% - ${ICON_COLUMN_VAR})`,
       minWidth: 0,
       order: 1,
       '& > .fui-Dropdown': { width: '100%' },
@@ -390,6 +398,7 @@ const useStyles = makeStyles({
     color: 'var(--winui-text-fill-primary)',
     display: 'flex',
     minHeight: '52px',
+    minWidth: 0,
     paddingBlock: '8px',
     paddingInlineEnd: '44px',
     paddingInlineStart: `var(--floway-expander-item-start, calc(16px + ${ICON_COLUMN}))`,

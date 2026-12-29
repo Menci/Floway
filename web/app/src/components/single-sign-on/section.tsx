@@ -13,13 +13,12 @@ import {
   type SignInUrlError,
 } from '@floway-dev/gateway-contracts';
 import {
-  CONTROL_ROW_CLASS,
   copyOutcomeIcon,
   Input,
   OutcomeMessageBar,
   RouteLink,
   SecretInput,
-  SETTINGS_CONTROL_WIDTH_CLASS,
+  SETTINGS_READOUT_MAX_WIDTH_CLASS,
   SettingsExpander,
   SettingsExpanderItem,
   SettingsSwitch,
@@ -30,7 +29,17 @@ import {
   useDangerTextClass,
   useOutcomeToasts,
 } from '@floway-dev/web-ui';
-import { Button, Field, Spinner, Text } from '@floway-dev/web-winui';
+import { Button, Field, Spinner, Text, makeStyles, mergeClasses } from '@floway-dev/web-winui';
+
+const useStyles = makeStyles({
+  // Truncate from the start so the trailing `/login/callback` path stays
+  // visible on long origins; `<bdi>` inside keeps URL punctuation in natural
+  // LTR order without inserting invisible bidi control characters.
+  redirectUriText: {
+    direction: 'rtl',
+    textAlign: 'left',
+  },
+});
 
 type ValidationErrors = Partial<Record<Exclude<keyof SingleSignOnSettings, 'enabled'>, string>> & {
   sitePublicOrigin?: string;
@@ -105,6 +114,7 @@ export function SingleSignOnSection({ groups, initialSettings, sitePublicOrigin 
   sitePublicOrigin: string | null;
 }) {
   const { t } = useTranslation();
+  const styles = useStyles();
   const toasts = useOutcomeToasts();
   const dangerTextClass = useDangerTextClass();
   const { copy, outcomeFor } = useCopyToClipboard();
@@ -207,18 +217,29 @@ export function SingleSignOnSection({ groups, initialSettings, sitePublicOrigin 
       >
         <SettingsExpanderItem
           action={redirectUri !== null ? (
-            <div className={SETTINGS_CONTROL_WIDTH_CLASS}>
-              <div className={`flex items-center justify-between gap-2 min-w-0 rounded-[var(--winui-control-corner-radius)] border border-solid border-[var(--winui-control-stroke-default)] bg-[var(--winui-subtle-fill-secondary)] pl-3 pr-1 ${CONTROL_ROW_CLASS}`}>
-                <TruncationTooltip content={redirectUri} relationship="label">
-                  {ref => <Text block className="winui-focus-rect text-fui-fg2 select-all min-w-0" font="monospace" ref={ref} size={200} tabIndex={0} truncate wrap={false}>{redirectUri}</Text>}
-                </TruncationTooltip>
-                <TooltipIconButton
-                  className="flex-none"
-                  icon={copyOutcomeIcon(outcomeFor())}
-                  label={copyLabel(outcomeFor(), t('ui.copy.action'))}
-                  onClick={() => copy(redirectUri)}
-                />
-              </div>
+            <div className={`flex items-center gap-1 min-w-0 ${SETTINGS_READOUT_MAX_WIDTH_CLASS}`}>
+              <TruncationTooltip content={redirectUri} relationship="label">
+                {ref => (
+                  <Text
+                    block
+                    className={mergeClasses('winui-focus-rect text-fui-fg2 select-all min-w-0', styles.redirectUriText)}
+                    font="monospace"
+                    ref={ref}
+                    size={200}
+                    tabIndex={0}
+                    truncate
+                    wrap={false}
+                  >
+                    <bdi>{redirectUri}</bdi>
+                  </Text>
+                )}
+              </TruncationTooltip>
+              <TooltipIconButton
+                className="flex-none"
+                icon={copyOutcomeIcon(outcomeFor())}
+                label={copyLabel(outcomeFor(), t('ui.copy.action'))}
+                onClick={() => copy(redirectUri)}
+              />
             </div>
           ) : (
             <Text className="text-fui-fg3" size={300}>{t('settings.singleSignOn.redirectUriUnset')}</Text>
