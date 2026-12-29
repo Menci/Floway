@@ -129,6 +129,7 @@ const setupBoundUser = async () => {
       idTokenClaims: { iss: 'https://sso.example.com/', sub: 'bob-subject', preferred_username: 'bob@example.com', email: 'bob@example.com', department: 'secret-dept' },
       createdAt: '2026-01-01T00:00:00.000Z',
     }],
+    passkeys: [],
   });
   const headers = { 'x-floway-session': adminSession };
   const directory = async () => await (await requestApp('/api/user-directory', { headers })).json() as { users: Array<{ id: number }>; removedExternalUsers: unknown[] };

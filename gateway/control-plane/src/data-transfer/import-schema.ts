@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { emailSchema, singleSignOnSettingsSchema, USERNAME_PATTERN } from '../schemas.ts';
+import { emailSchema, passkeyNameSchema, publicOriginError, singleSignOnSettingsSchema, USERNAME_PATTERN } from '../schemas.ts';
 import { isRecord } from '../shared/field-validators.ts';
 import { PASSWORD_HASH_SCHEME } from '../shared/passwords.ts';
 import { parseUpstreamIdsValue } from '../shared/upstream-ids.ts';
@@ -10,9 +10,11 @@ import type { WithUpstreamKind } from '@floway-dev/gateway-catalog';
 import {
   CLIENT_SETTINGS_OVERRIDE_SCOPES,
   isWebSearchBackendName,
+  normalizePublicOrigin,
   parseClientSettingsOverrides,
   parsePerformanceOperation,
   parseUserPreferences,
+  PASSKEY_DEVICE_TYPES,
   RETENTION_MAX_SECONDS,
   type PerformanceMetric,
   type PerformanceMetricsRecord,
@@ -21,7 +23,7 @@ import {
   type UserPreferences,
   type WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
-import type { ApiKey, ClientSettingsRecord, ExternalIdentity, Group, SingleSignOnSettings, SiteSettings, User } from '@floway-dev/gateway-repo';
+import type { ApiKey, ClientSettingsRecord, ExternalIdentity, Group, Passkey, SingleSignOnSettings, SiteSettings, User } from '@floway-dev/gateway-repo';
 import { parseServerSecret, SEED_ADMIN_USER_ID } from '@floway-dev/gateway-repo';
 import type { WebSearchConfig } from '@floway-dev/gateway-web-search';
 import { parseWebSearchConfigStrict } from '@floway-dev/gateway-web-search';
@@ -57,6 +59,7 @@ export interface SerializedProxy {
 export interface ParsedImportData {
   users: User[];
   externalIdentities: ExternalIdentity[];
+  passkeys: Passkey[];
   userPreferences: Array<{ userId: number; preferences: UserPreferences }>;
   groups: Array<Group & { memberIds: number[] }>;
   accessRecords: AccessRecordInput[];
@@ -565,11 +568,34 @@ const upstreamMetricsSchema = parsedBy((value): UpstreamMetricRecord => {
   return { ...record, ...normalizeUpstreamMetricIdentity(record.name, record.labels) };
 });
 
+const passkeySchema = z.object({
+  id: nonEmptyStringSchema('id'),
+  userId: positiveIntegerSchema('userId'),
+  name: passkeyNameSchema,
+  publicKey: nonEmptyStringSchema('publicKey'),
+  counter: nonNegativeSafeIntegerSchema('counter must be a non-negative integer'),
+  deviceType: z.enum(PASSKEY_DEVICE_TYPES, { error: 'deviceType must be singleDevice or multiDevice' }),
+  backedUp: z.boolean({ error: 'backedUp must be a boolean' }),
+  transports: z.array(z.string({ error: 'transports entries must be strings' }), { error: 'transports must be an array' }),
+  aaguid: z.string({ error: 'aaguid must be a string' }),
+  createdAt: nonEmptyStringSchema('createdAt'),
+  lastUsedAt: nullableStringSchema('lastUsedAt'),
+}).strict();
+
 // A NULL name is the deployment accepting the built-in default, so the import
 // must be able to express it. Trimming matches the write route, which keeps a
 // re-import of an export byte-identical.
 const siteSettingsSchema = z.object({
   siteName: z.string().max(64).nullable().transform(value => value == null || value.trim() === '' ? null : value.trim()),
+  publicOrigin: z.string().nullable().transform(value => {
+    if (value === null) return null;
+    const normalized = normalizePublicOrigin(value);
+    return normalized === '' ? null : normalized;
+  }).superRefine((value, ctx) => {
+    if (value === null) return;
+    const message = publicOriginError(value);
+    if (message !== null) ctx.addIssue({ code: 'custom', message });
+  }),
   offloadLargeRequestFields: z.boolean().nullable(),
 }).strict();
 
@@ -670,6 +696,16 @@ export const parseImportData = async (
     },
   });
   if (externalIdentities.type === 'invalid') return externalIdentities;
+  const externalUserIds = new Set(externalIdentities.records.map(identity => identity.userId));
+  const passkeys = parseCollection('passkeys', passkeySchema, value.passkeys, {
+    arrayError: 'passkeys must be an array',
+    validateRecord: ({ id, userId }, _index, prior) => {
+      if (!userIds.has(userId)) return `user ${userId} does not match any user in the payload`;
+      if (externalUserIds.has(userId)) return `user ${userId} signs in through a provider and cannot have passkeys`;
+      return prior.some(candidate => candidate.id === id) ? `duplicate passkey id ${id}` : null;
+    },
+  });
+  if (passkeys.type === 'invalid') return passkeys;
   const userPreferences = parseCollection('userPreferences', userPreferencesSchema, value.userPreferences, {
     arrayError: 'userPreferences must be an array',
     optional: true,
@@ -789,6 +825,9 @@ export const parseImportData = async (
   }
   const singleSignOn = parsedSingleSignOn.data;
   if (singleSignOn.enabled) {
+    if (siteSettings.publicOrigin === null) {
+      return { type: 'invalid', error: 'invalid singleSignOn: External URL must be configured in siteSettings while single sign-on is enabled' };
+    }
     const activeGroupIds = new Set(groups.records.filter(group => group.deletedAt === null).map(group => group.id));
     const missingGroupIds = singleSignOn.defaultGroupIds.filter(id => !activeGroupIds.has(id));
     if (missingGroupIds.length > 0) {
@@ -816,6 +855,7 @@ export const parseImportData = async (
     data: {
       users: users.records,
       externalIdentities: externalIdentities.records,
+      passkeys: passkeys.records,
       userPreferences: userPreferences.records,
       groups: groups.records,
       accessRecords: accessRecords.records,

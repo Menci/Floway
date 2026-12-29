@@ -8,9 +8,11 @@ import { z } from 'zod';
 import { changeOwnPassword, updateOwnEmail, updateOwnPreferences, type AuthUser } from '../api/auth';
 import { api, callApi } from '../api/client';
 import { getClientSettings, putOwnClientSettings, type ClientSettingsSnapshot } from '../api/client-settings';
+import { listOwnPasskeys, type PasskeyListResponse } from '../api/passkeys';
 import { codexPreviewFromModelsResult, type CodexModelsPreview } from '../components/client-settings/codex-auto-approval-card';
 import { ClientSettingsSection } from '../components/client-settings/section';
 import { ClientSettingsSectionHeader } from '../components/client-settings/section-header';
+import { AccountPasskeysSlot } from '../components/settings/passkeys-section';
 import { UserAvatar } from '../components/users/avatar';
 import { setLanguage } from '../i18n';
 import { useTranslation } from '../i18n/translation';
@@ -38,6 +40,8 @@ import {
 interface LoaderData {
   clientSettings: ClientSettingsSnapshot | null;
   clientSettingsError: string | null;
+  passkeys: PasskeyListResponse | null;
+  passkeysError: string | null;
   codexPreview?: CodexModelsPreview | undefined;
 }
 
@@ -64,13 +68,18 @@ const useStyles = makeStyles({
 
 export async function clientLoader(): Promise<LoaderData> {
   requireDashboardSession();
-  const [result, modelsResult] = await Promise.all([
+  const [result, modelsResult, passkeysResult] = await Promise.all([
     getClientSettings(),
     callApi(() => api.api.models.$get({ query: {} })),
+    listOwnPasskeys(),
   ]);
-  return result.error
-    ? { clientSettings: null, clientSettingsError: result.error.message, codexPreview: codexPreviewFromModelsResult(modelsResult) }
-    : { clientSettings: result.data, clientSettingsError: null, codexPreview: codexPreviewFromModelsResult(modelsResult) };
+  return {
+    clientSettings: result.error ? null : result.data,
+    clientSettingsError: result.error ? result.error.message : null,
+    passkeys: passkeysResult.error ? null : passkeysResult.data,
+    passkeysError: passkeysResult.error ? passkeysResult.error.message : null,
+    codexPreview: codexPreviewFromModelsResult(modelsResult),
+  };
 }
 
 const passwordSchema = z
@@ -154,14 +163,29 @@ export default function DashboardSettings({ loaderData }: Route.ComponentProps) 
               icon={<CloudLink24Regular />}
             />
           ) : (
-            <SettingsCard
-              description={t('settings.account.password.description')}
-              header={t('settings.account.password.title')}
-              icon={<LockClosed24Regular />}
-              onClick={() => setPasswordOpen(true)}
-            />
+            <>
+              <SettingsCard
+                description={t('settings.account.password.description')}
+                header={t('settings.account.password.title')}
+                icon={<LockClosed24Regular />}
+                onClick={() => setPasswordOpen(true)}
+              />
+              <AccountPasskeysSlot
+                initialData={loaderData.passkeys}
+                loadError={loaderData.passkeysError}
+                placement="account-cards"
+              />
+            </>
           )}
         </div>
+
+        {!user.hasExternalIdentity && (
+          <AccountPasskeysSlot
+            initialData={loaderData.passkeys}
+            loadError={loaderData.passkeysError}
+            placement="standalone-section"
+          />
+        )}
 
         <div className={SETTINGS_SECTION_HEADER_CLASS}><SectionHeader level={4} title={t('settings.account.appearance')} /></div>
         <PreferencesSection />

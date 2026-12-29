@@ -8,7 +8,6 @@ import { GroupsCombobox, type GroupOption } from '../groups/field';
 import {
   hasOpenIdScope,
   parseSignInUrl,
-  parseSingleSignOnPublicOrigin,
   SINGLE_SIGN_ON_PROVIDER_NAME_MAX_LENGTH,
   SINGLE_SIGN_ON_SESSION_MAX_HOURS,
   type SignInUrlError,
@@ -27,13 +26,16 @@ import {
   TruncationTooltip,
   useCopyLabel,
   useCopyToClipboard,
+  useDangerTextClass,
   useOutcomeToasts,
 } from '@floway-dev/web-ui';
 import { Button, Field, Spinner, Text } from '@floway-dev/web-winui';
 
 const CONTROL_SLOT_CLASS = 'w-[360px] max-w-full';
 
-type ValidationErrors = Partial<Record<Exclude<keyof SingleSignOnSettings, 'enabled'>, string>>;
+type ValidationErrors = Partial<Record<Exclude<keyof SingleSignOnSettings, 'enabled'>, string>> & {
+  sitePublicOrigin?: string;
+};
 
 const urlErrorKey = (error: SignInUrlError) =>
   error === 'invalid'
@@ -50,14 +52,13 @@ const parseSessionHours = (raw: string): number | null => {
 const initialDraftFor = (settings: SingleSignOnSettings): SingleSignOnSettings => ({
   ...settings,
   defaultGroupIds: [...settings.defaultGroupIds],
-  publicOrigin: settings.publicOrigin
-    || (parseSingleSignOnPublicOrigin(window.location.origin).origin ?? ''),
 });
 
 const validateDraft = (
   draft: SingleSignOnSettings,
   sessionTtlInput: string,
   groups: readonly GroupOption[],
+  sitePublicOrigin: string | null,
   t: TFunction,
 ): ValidationErrors => {
   const errors: ValidationErrors = {};
@@ -69,15 +70,8 @@ const validateDraft = (
   }
   if (!draft.enabled) return errors;
 
-  if (draft.publicOrigin.trim().replace(/\/$/, '') === '') {
-    errors.publicOrigin = t('settings.singleSignOn.validation.required');
-  } else {
-    const parsedOrigin = parseSingleSignOnPublicOrigin(draft.publicOrigin);
-    if (parsedOrigin.error === 'origin-only') {
-      errors.publicOrigin = t('settings.singleSignOn.validation.originNoPath', { origin: new URL(draft.publicOrigin.trim()).origin });
-    } else if (parsedOrigin.error !== null) {
-      errors.publicOrigin = t(urlErrorKey(parsedOrigin.error));
-    }
+  if (sitePublicOrigin === null) {
+    errors.sitePublicOrigin = t('settings.singleSignOn.validation.sitePublicOriginRequired');
   }
 
   if (draft.providerName.trim() === '') errors.providerName = t('settings.singleSignOn.validation.required');
@@ -106,12 +100,14 @@ const validateDraft = (
 
 type DiscoveryTestResult = { ok: true } | { ok: false; error: string };
 
-export function SingleSignOnSection({ groups, initialSettings }: {
+export function SingleSignOnSection({ groups, initialSettings, sitePublicOrigin }: {
   groups: readonly GroupOption[];
   initialSettings: SingleSignOnSettings;
+  sitePublicOrigin: string | null;
 }) {
   const { t } = useTranslation();
   const toasts = useOutcomeToasts();
+  const dangerTextClass = useDangerTextClass();
   const { copy, outcomeFor } = useCopyToClipboard();
   const copyLabel = useCopyLabel();
   const refreshBootstrap = useBootstrapStore(state => state.refresh);
@@ -146,9 +142,8 @@ export function SingleSignOnSection({ groups, initialSettings }: {
     }
   };
 
-  const validOrigin = parseSingleSignOnPublicOrigin(draft.publicOrigin).origin;
-  const redirectUri = validOrigin === null ? null : `${validOrigin}/login/callback`;
-  const validationErrors = submitted ? validateDraft(draft, sessionTtlInput, groups, t) : {};
+  const redirectUri = sitePublicOrigin === null ? null : `${sitePublicOrigin}/login/callback`;
+  const validationErrors = submitted ? validateDraft(draft, sessionTtlInput, groups, sitePublicOrigin, t) : {};
   const effectiveIssuerError = validationErrors.issuer ?? (issuerTestError === null ? undefined : t(urlErrorKey(issuerTestError)));
   const hasVisibleErrors = Object.keys(validationErrors).length > 0 || issuerTestError !== null;
 
@@ -158,7 +153,7 @@ export function SingleSignOnSection({ groups, initialSettings }: {
     if (busy) return;
     setSubmitted(true);
     setIssuerTestError(null);
-    const errors = validateDraft(draft, sessionTtlInput, groups, t);
+    const errors = validateDraft(draft, sessionTtlInput, groups, sitePublicOrigin, t);
     if (Object.keys(errors).length > 0) return;
 
     const sessionTtlHours = parseSessionHours(sessionTtlInput)!;
@@ -213,27 +208,6 @@ export function SingleSignOnSection({ groups, initialSettings }: {
       >
         <SettingsExpanderItem
           action={<div className={CONTROL_SLOT_CLASS}>
-            <Field
-              validationMessage={validationErrors.publicOrigin}
-              validationState={validationErrors.publicOrigin ? 'error' : 'none'}
-            >
-              <Input
-                aria-label={t('settings.singleSignOn.publicOrigin')}
-                autoComplete="off"
-                disabled={busy}
-                onChange={(_, data) => patch({ publicOrigin: data.value })}
-                placeholder={t('settings.singleSignOn.publicOriginPlaceholder')}
-                spellCheck={false}
-                value={draft.publicOrigin}
-              />
-            </Field>
-          </div>}
-          description={t('settings.singleSignOn.publicOriginHint')}
-          header={t('settings.singleSignOn.publicOrigin')}
-        />
-
-        <SettingsExpanderItem
-          action={<div className={CONTROL_SLOT_CLASS}>
             <div className={`flex items-center justify-between gap-2 min-w-0 rounded-[var(--winui-control-corner-radius)] border border-solid border-[var(--winui-control-stroke-default)] bg-[var(--winui-subtle-fill-secondary)] pl-3 pr-1 ${CONTROL_ROW_CLASS}`}>
               {redirectUri !== null ? (
                 <>
@@ -251,6 +225,11 @@ export function SingleSignOnSection({ groups, initialSettings }: {
                 <Text className="text-fui-fg3" size={200}>{t('settings.singleSignOn.redirectUriPending')}</Text>
               )}
             </div>
+            {validationErrors.sitePublicOrigin && (
+              <Text block className={`mt-1 ${dangerTextClass}`} size={200}>
+                {validationErrors.sitePublicOrigin}
+              </Text>
+            )}
           </div>}
           description={t('settings.singleSignOn.redirectUriHint')}
           header={t('settings.singleSignOn.redirectUri')}

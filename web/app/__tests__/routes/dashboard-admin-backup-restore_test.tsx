@@ -13,6 +13,7 @@ const validBackup = (overrides: Record<string, unknown> = {}) => JSON.stringify(
   data: {
     users: [{ id: 1 }],
     externalIdentities: [],
+    passkeys: [],
     userPreferences: [],
     groups: [],
     accessRecords: [],
@@ -24,7 +25,7 @@ const validBackup = (overrides: Record<string, unknown> = {}) => JSON.stringify(
     upstreamMetrics: [],
     performanceIncluded: false,
     searchConfig: null,
-    siteSettings: { siteName: null, offloadLargeRequestFields: null },
+    siteSettings: { siteName: null, publicOrigin: null, offloadLargeRequestFields: null },
     singleSignOn: null,
     clientSettings: [],
   },
@@ -71,6 +72,7 @@ describe('backup and restore operation surfaces', () => {
       data: {
         users: [],
         externalIdentities: [],
+        passkeys: [],
         userPreferences: [],
         groups: [],
         accessRecords: [],
@@ -83,7 +85,7 @@ describe('backup and restore operation surfaces', () => {
         performance: [],
         performanceIncluded: false,
         searchConfig: null,
-        siteSettings: { siteName: null, offloadLargeRequestFields: null },
+        siteSettings: { siteName: null, publicOrigin: null, offloadLargeRequestFields: null },
         singleSignOn: null,
         clientSettings: [],
       },

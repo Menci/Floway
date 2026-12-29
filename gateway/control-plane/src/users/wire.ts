@@ -14,6 +14,7 @@ export const userToSessionWire = (
   capabilities: SessionCapabilities,
   preferences: UserPreferences,
   hasExternalIdentity: boolean,
+  passkeyCount: number,
 ) => ({
   id: user.id,
   username: user.username,
@@ -21,6 +22,7 @@ export const userToSessionWire = (
   isAdmin: user.isAdmin,
   preferences,
   hasExternalIdentity,
+  passkeyCount,
   ...capabilities,
 });
 
@@ -42,9 +44,11 @@ export const userToDirectoryWire = (
   user: User,
   preferences: UserPreferences,
   externalIdentity: ExternalIdentity | null,
+  passkeyCount: number,
 ) => ({
   ...userToAccountWire(user, preferences),
   externalIdentity: externalIdentity === null ? null : { providerUsername: externalIdentity.providerUsername },
+  passkeyCount,
 });
 
 export const userToAccountWithGroupsWire = (

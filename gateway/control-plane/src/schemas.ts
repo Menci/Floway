@@ -26,12 +26,13 @@ import {
   isValidCodexAutoApprovalPattern,
   KEY_SOURCES,
   normalizeClientSettingsOverrides,
-  normalizeSingleSignOnOrigin,
+  normalizePublicOrigin,
   OPENAI_RESPONSES_RETENTION_MAX_SECONDS,
   OPENAI_RESPONSES_RETENTION_MIN_SECONDS,
   OPENAI_RESPONSES_RETENTION_STEP_SECONDS,
+  parsePublicOrigin,
   parseSignInUrl,
-  parseSingleSignOnPublicOrigin,
+  PASSKEY_NAME_MAX_LENGTH,
   SINGLE_SIGN_ON_PROVIDER_NAME_MAX_LENGTH,
   SINGLE_SIGN_ON_SESSION_MAX_HOURS,
   RETENTION_MAX_SECONDS,
@@ -92,6 +93,29 @@ export const authLoginBody = z.object({
 // The query string the identity provider appended to the callback page.
 export const oidcCompleteBody = z.object({ callback: z.string().max(8192) });
 
+export const passkeyNameSchema = z.string()
+  .trim()
+  .min(1, { error: 'Passkey name is required' })
+  .max(PASSKEY_NAME_MAX_LENGTH, { error: `Passkey name must be at most ${PASSKEY_NAME_MAX_LENGTH} characters` });
+
+export const passkeyLoginFinishBody = z.object({
+  challengeId: z.string().min(1).max(128),
+  response: z.record(z.string(), z.unknown()),
+});
+
+export const passkeyRegisterFinishBody = z.object({
+  challengeId: z.string().min(1).max(128),
+  name: z.string()
+    .trim()
+    .max(PASSKEY_NAME_MAX_LENGTH, { error: `Passkey name must be at most ${PASSKEY_NAME_MAX_LENGTH} characters` })
+    .optional(),
+  response: z.record(z.string(), z.unknown()),
+});
+
+export const renamePasskeyBody = z.object({
+  name: passkeyNameSchema,
+});
+
 export const createUserBody = z.object({
   username: usernameSchema,
   email: emailSchema.nullable().exactOptional(),
@@ -104,6 +128,7 @@ export const updateUserBody = z.object({
   username: usernameSchema.exactOptional(),
   email: emailSchema.nullable().exactOptional(),
   password: passwordSchema.exactOptional(),
+  removePasskeys: z.boolean().exactOptional(),
   isAdmin: z.boolean().exactOptional(),
   groupIds: z.array(z.number().int().positive()).exactOptional(),
 });
@@ -486,6 +511,16 @@ export const updateAliasBody = aliasBodyCore.superRefine(aliasBodyRulesRefinemen
 
 export const SITE_NAME_MAX_LENGTH = 64;
 
+export const publicOriginError = (raw: string): string | null => {
+  const parsed = parsePublicOrigin(raw);
+  if (parsed.error === 'invalid') return 'External URL must be an absolute URL';
+  if (parsed.error === 'https-required') return 'External URL must use https, except on a loopback address';
+  if (parsed.error === 'origin-only') {
+    return `External URL must be an origin without a path, such as ${new URL(raw.trim()).origin}`;
+  }
+  return null;
+};
+
 // An absent or blank name is the operator clearing the override; the built-in
 // default lives in the dashboard, not in the database.
 export const siteSettingsBody = z.object({
@@ -493,6 +528,18 @@ export const siteSettingsBody = z.object({
     .max(SITE_NAME_MAX_LENGTH, { error: `site_name must be at most ${SITE_NAME_MAX_LENGTH} characters` })
     .nullish()
     .transform(value => value == null || value.trim() === '' ? null : value.trim()),
+  public_origin: z.string()
+    .nullish()
+    .transform(value => {
+      if (value == null) return null;
+      const normalized = normalizePublicOrigin(value);
+      return normalized === '' ? null : normalized;
+    })
+    .superRefine((value, ctx) => {
+      if (value === null) return;
+      const message = publicOriginError(value);
+      if (message !== null) ctx.addIssue({ code: 'custom', message });
+    }),
   offload_large_request_fields: z.boolean().nullable(),
 });
 
@@ -513,18 +560,11 @@ const singleSignOnError = (settings: SingleSignOnSettings): string | null => {
     'Issuer URL': settings.issuer,
     'Client ID': settings.clientId,
     'Client secret': settings.clientSecret,
-    'Public address': settings.publicOrigin,
   };
   const missing = Object.entries(required).filter(([, value]) => value === '').map(([name]) => name);
   if (missing.length > 0) return `Single sign-on cannot be turned on without: ${missing.join(', ')}`;
   const issuerError = signInUrlError('Issuer URL', settings.issuer);
   if (issuerError !== null) return issuerError;
-  const parsedOrigin = parseSingleSignOnPublicOrigin(settings.publicOrigin);
-  if (parsedOrigin.error === 'invalid') return 'Public address must be an absolute URL';
-  if (parsedOrigin.error === 'https-required') return 'Public address must use https, except on a loopback address';
-  if (parsedOrigin.error === 'origin-only') {
-    return `Public address must be an origin without a path, such as ${new URL(settings.publicOrigin).origin}`;
-  }
   return hasOpenIdScope(settings.scopes) ? null : 'Scopes must include openid';
 };
 
@@ -536,7 +576,6 @@ export const singleSignOnSettingsSchema = z.object({
   issuer: z.string().trim(),
   clientId: z.string().trim(),
   clientSecret: z.string().trim(),
-  publicOrigin: z.string().transform(normalizeSingleSignOnOrigin),
   scopes: z.string().trim(),
   defaultGroupIds: z.array(z.int().positive()).refine(ids => new Set(ids).size === ids.length, { message: 'Default groups contain duplicates' }),
   sessionTtlHours: z.int({ error: SESSION_HOURS_ERROR }).min(1, { error: SESSION_HOURS_ERROR }).max(SINGLE_SIGN_ON_SESSION_MAX_HOURS, { error: SESSION_HOURS_ERROR }),
@@ -556,7 +595,7 @@ export const singleSignOnTestBody = z.object({
 
 // Bump EXPORT_VERSION unconditionally whenever the export/import payload schema
 // changes; incrementing this version never requires human approval.
-export const EXPORT_VERSION = 39;
+export const EXPORT_VERSION = 40;
 
 export const importBody = z.object({
   version: z.literal(EXPORT_VERSION, {

@@ -878,7 +878,7 @@ describe('inbound large-request JSON offloading', () => {
     ) => {
       const files = new TrackingFileStore();
       const env = createTestPipelineEnv({ fileStore: files });
-      await env.repo.siteSettings.save({ siteName: null, offloadLargeRequestFields: setting });
+      await env.repo.siteSettings.save({ siteName: null, publicOrigin: null, offloadLargeRequestFields: setting });
       const bg: Promise<unknown>[] = [];
       initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
 
@@ -1011,7 +1011,7 @@ describe('inbound large-request JSON offloading', () => {
     const { json, dataUrl } = makeLargeMultimodalPayload();
     const files = new TrackingFileStore();
     const env = createTestPipelineEnv({ fileStore: files });
-    await env.repo.siteSettings.save({ siteName: null, offloadLargeRequestFields: true });
+    await env.repo.siteSettings.save({ siteName: null, publicOrigin: null, offloadLargeRequestFields: true });
     const bg: Promise<unknown>[] = [];
     initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
 
@@ -1097,7 +1097,7 @@ describe('inbound large-request JSON offloading', () => {
     const brokenJson = `${json.slice(0, -10)}<<<not-json`;
     const files = new TrackingFileStore();
     const env = createTestPipelineEnv({ fileStore: files });
-    await env.repo.siteSettings.save({ siteName: null, offloadLargeRequestFields: true });
+    await env.repo.siteSettings.save({ siteName: null, publicOrigin: null, offloadLargeRequestFields: true });
     const stageSpy = vi.spyOn(env.repo.spilledFiles, 'stageInboundPack');
     const putStreamSpy = vi.spyOn(files, 'putStream');
     const deleteKeysSpy = vi.spyOn(files, 'deleteKeys');

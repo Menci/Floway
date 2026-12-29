@@ -147,7 +147,7 @@ test('/v1/images/edits forwards a multipart request through a manual image model
 
 test('/v1/images/edits accepts a large JSON request with offloaded LazyText image_url and streams it verbatim to upstream', async () => {
   const { apiKey, repo } = await setupAppTest();
-  await repo.siteSettings.save({ siteName: null, offloadLargeRequestFields: true });
+  await repo.siteSettings.save({ siteName: null, publicOrigin: null, offloadLargeRequestFields: true });
   await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
     id: 'up_image_edits_json',
     name: 'Image Edits JSON Provider',

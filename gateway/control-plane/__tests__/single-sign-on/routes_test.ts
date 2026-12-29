@@ -15,9 +15,10 @@ const metadata = {
   id_token_signing_alg_values_supported: ['RS256'],
 };
 
-const setup = async () => {
+const setup = async (publicOrigin: string | null = 'https://floway.example.com') => {
   initFetch(async () => Response.json(metadata));
   const { repo, adminSession } = await setupAppTest();
+  await repo.siteSettings.save({ siteName: null, publicOrigin, offloadLargeRequestFields: null });
   const members = await repo.groups.create('Members', 120);
   const engineering = await repo.groups.create('Engineering', 210);
   const settings = {
@@ -26,7 +27,6 @@ const setup = async () => {
     issuer: ISSUER,
     clientId: 'floway-client',
     clientSecret: 'client-secret',
-    publicOrigin: 'https://floway.example.com',
     scopes: 'openid profile email',
     defaultGroupIds: [members.id, engineering.id],
     sessionTtlHours: 168,
@@ -46,14 +46,24 @@ test('settings are kept half filled in while off, and stored trimmed once they a
   const { settings, request, save } = await setup();
   expect((await save({ enabled: false, issuer: '', defaultGroupIds: [] })).status).toBe(200);
   expect((await save({ enabled: true, defaultGroupIds: [] })).status).toBe(200);
-  expect((await save({ issuer: ` ${ISSUER} `, publicOrigin: 'https://floway.example.com/' })).status).toBe(200);
+  expect((await save({ issuer: ` ${ISSUER} ` })).status).toBe(200);
   expect((await request('GET', '/single-sign-on')).body).toEqual(settings);
+});
+
+test('single sign-on cannot be turned on without site External URL and blocks clearing it while enabled', async () => {
+  const { request, save } = await setup(null);
+  expect(await save({})).toMatchObject({ status: 400, body: { error: expect.stringContaining('External URL') } });
+  expect((await request('PUT', '/site-settings', { site_name: null, public_origin: 'https://floway.example.com', offload_large_request_fields: null })).status).toBe(200);
+  expect((await save({})).status).toBe(200);
+  expect(await request('PUT', '/site-settings', { site_name: null, public_origin: null, offload_large_request_fields: null })).toMatchObject({
+    status: 400,
+    body: { error: expect.stringContaining('External URL') },
+  });
 });
 
 test.each([
   { issuer: '', clientId: '' },
   { issuer: 'http://sso.example.com/' },
-  { publicOrigin: 'https://floway.example.com/login/callback' },
   { scopes: 'profile' },
   { sessionTtlHours: 0 },
   { defaultGroupIds: [1, 1] },

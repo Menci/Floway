@@ -7,6 +7,7 @@ import type {
   AnnouncedMetadata,
   ClientSettingsOverrides,
   ClientSettingsOverrideScope,
+  PasskeyDeviceType,
   PerformanceDimensions,
   PerformanceGroupBy,
   PerformanceOverviewFilters,
@@ -231,10 +232,58 @@ export interface UsersRepo {
   softDelete(id: number): Promise<boolean>;
 }
 
+export interface Passkey {
+  id: string;
+  userId: number;
+  name: string;
+  publicKey: string;
+  counter: number;
+  deviceType: PasskeyDeviceType;
+  backedUp: boolean;
+  transports: string[];
+  aaguid: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+export type PasskeyChallengeKind = 'registration' | 'authentication';
+
+export interface PasskeyChallenge {
+  id: string;
+  kind: PasskeyChallengeKind;
+  userId: number | null;
+  challenge: string;
+  rpId: string;
+  origin: string;
+  expiresAt: string;
+  createdAt: string;
+}
+
+export interface PasskeysRepo {
+  listAll(): Promise<Passkey[]>;
+  listByUserId(userId: number): Promise<Passkey[]>;
+  countByUserIds(userIds: readonly number[]): Promise<Map<number, number>>;
+  getById(id: string): Promise<Passkey | null>;
+  insert(passkey: Passkey): Promise<void>;
+  rename(id: string, userId: number, name: string): Promise<Passkey | null>;
+  recordUse(id: string, counter: number, backedUp: boolean, lastUsedAt: string): Promise<void>;
+  deleteByIdForUser(id: string, userId: number): Promise<boolean>;
+  deleteByUserId(userId: number): Promise<number>;
+}
+
+export interface PasskeyChallengesRepo {
+  create(record: PasskeyChallenge): Promise<void>;
+  take(id: string, kind: PasskeyChallengeKind, now: string): Promise<PasskeyChallenge | null>;
+  deleteByUserId(userId: number): Promise<number>;
+  deleteExpired(now: string): Promise<number>;
+  deleteAll(): Promise<void>;
+}
+
 export interface UsersRestoreInput {
   mode: 'merge' | 'replace';
   users: readonly User[];
   externalIdentities: readonly ExternalIdentity[];
+  passkeys: readonly Passkey[];
 }
 
 export interface ExternalIdentitiesRepo {
@@ -361,6 +410,9 @@ export interface SiteSettings {
   // null = this deployment has not chosen a name; the dashboard renders its
   // built-in default and keeps tracking it across releases.
   siteName: string | null;
+  // null = deployment has not configured its authoritative external origin;
+  // OIDC single sign-on and WebAuthn passkeys both require it.
+  publicOrigin: string | null;
   // null = follow runtime default (`defaultOffloadLargeRequestFields`).
   offloadLargeRequestFields: boolean | null;
 }
@@ -379,7 +431,6 @@ export interface SingleSignOnSettings {
   issuer: string;
   clientId: string;
   clientSecret: string;
-  publicOrigin: string;
   scopes: string;
   defaultGroupIds: number[];
   sessionTtlHours: number;
@@ -812,6 +863,8 @@ export interface Repo {
   apiKeys: ApiKeyRepo;
   users: UsersRepo;
   externalIdentities: ExternalIdentitiesRepo;
+  passkeys: PasskeysRepo;
+  passkeyChallenges: PasskeyChallengesRepo;
   userPreferences: UserPreferencesRepo;
   groups: GroupsRepo;
   accessRecords: AccessRecordsRepo;

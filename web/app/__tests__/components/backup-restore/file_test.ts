@@ -5,6 +5,7 @@ import { BACKUP_FILE_VERSION, parseBackupFile } from '../../../src/components/ba
 const data = {
   users: [],
   externalIdentities: [],
+  passkeys: [],
   userPreferences: [],
   groups: [],
   accessRecords: [],
@@ -16,7 +17,7 @@ const data = {
   upstreamMetrics: [],
   performanceIncluded: false,
   searchConfig: null,
-  siteSettings: { siteName: null, offloadLargeRequestFields: null },
+  siteSettings: { siteName: null, publicOrigin: null, offloadLargeRequestFields: null },
   singleSignOn: null,
   clientSettings: [],
 };

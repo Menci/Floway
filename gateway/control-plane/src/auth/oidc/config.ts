@@ -22,8 +22,11 @@ export interface OidcConfig {
 }
 
 export const loadOidcConfig = async (): Promise<OidcConfig | null> => {
-  const { enabled, issuer, clientId, clientSecret, publicOrigin, scopes, defaultGroupIds, sessionTtlHours } = await getRepo().singleSignOn.get();
-  if (!enabled) return null;
+  const repo = getRepo();
+  const [singleSignOn, siteSettings] = await Promise.all([repo.singleSignOn.get(), repo.siteSettings.get()]);
+  if (!singleSignOn.enabled || siteSettings.publicOrigin === null) return null;
+  const { issuer, clientId, clientSecret, scopes, defaultGroupIds, sessionTtlHours } = singleSignOn;
+  const { publicOrigin } = siteSettings;
   return {
     issuer: new URL(issuer),
     clientId,

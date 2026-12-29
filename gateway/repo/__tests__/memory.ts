@@ -40,6 +40,11 @@ import type {
   ModelsRefreshSuccessInput,
   ModelAliasesRepo,
   ModelAliasRecord,
+  Passkey,
+  PasskeyChallenge,
+  PasskeyChallengeKind,
+  PasskeyChallengesRepo,
+  PasskeysRepo,
   PerformanceRepo,
   PerformanceOverviewQueryOptions,
   PerformanceSliceQuery,
@@ -1229,7 +1234,7 @@ class MemoryPerformanceRepo implements PerformanceRepo {
 }
 
 class MemorySiteSettingsRepo implements SiteSettingsRepo {
-  private settings: SiteSettings = { siteName: null, offloadLargeRequestFields: null };
+  private settings: SiteSettings = { siteName: null, publicOrigin: null, offloadLargeRequestFields: null };
 
   get(): Promise<SiteSettings> {
     return Promise.resolve({ ...this.settings });
@@ -1330,7 +1335,7 @@ class MemoryClientSettingsRepo implements ClientSettingsRepo {
 
 class MemorySingleSignOnRepo implements SingleSignOnRepo {
   private settings: SingleSignOnSettings = {
-    enabled: false, providerName: 'SSO', issuer: '', clientId: '', clientSecret: '', publicOrigin: '', scopes: 'openid profile email', defaultGroupIds: [], sessionTtlHours: 168,
+    enabled: false, providerName: 'SSO', issuer: '', clientId: '', clientSecret: '', scopes: 'openid profile email', defaultGroupIds: [], sessionTtlHours: 168,
   };
 
   get(): Promise<SingleSignOnSettings> {
@@ -1339,6 +1344,150 @@ class MemorySingleSignOnRepo implements SingleSignOnRepo {
 
   save(settings: SingleSignOnSettings): Promise<void> {
     this.settings = { ...settings, defaultGroupIds: [...settings.defaultGroupIds] };
+    return Promise.resolve();
+  }
+}
+
+class MemoryPasskeysRepo implements PasskeysRepo {
+  private readonly records = new Map<string, Passkey>();
+
+  private clone(passkey: Passkey): Passkey {
+    return { ...passkey, transports: [...passkey.transports] };
+  }
+
+  snapshot(): Passkey[] {
+    return [...this.records.values()].map(passkey => this.clone(passkey));
+  }
+
+  reset(records: readonly Passkey[]): void {
+    this.records.clear();
+    for (const record of records) this.records.set(record.id, this.clone(record));
+  }
+
+  restore(records: readonly Passkey[]): void {
+    for (const record of records) {
+      const existing = this.records.get(record.id);
+      if (existing !== undefined && existing.userId !== record.userId) {
+        throw new Error(`NOT NULL constraint failed: passkeys.user_id (${record.id})`);
+      }
+      this.records.set(record.id, this.clone(record));
+    }
+  }
+
+  listAll(): Promise<Passkey[]> {
+    return Promise.resolve(
+      [...this.records.values()]
+        .toSorted((a, b) => a.userId - b.userId || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+        .map(passkey => this.clone(passkey)),
+    );
+  }
+
+  listByUserId(userId: number): Promise<Passkey[]> {
+    return Promise.resolve(
+      [...this.records.values()]
+        .filter(passkey => passkey.userId === userId)
+        .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+        .map(passkey => this.clone(passkey)),
+    );
+  }
+
+  countByUserIds(userIds: readonly number[]): Promise<Map<number, number>> {
+    const counts = new Map<number, number>(userIds.map(id => [id, 0]));
+    for (const passkey of this.records.values()) {
+      const current = counts.get(passkey.userId);
+      if (current !== undefined) counts.set(passkey.userId, current + 1);
+    }
+    return Promise.resolve(counts);
+  }
+
+  getById(id: string): Promise<Passkey | null> {
+    const record = this.records.get(id);
+    return Promise.resolve(record ? this.clone(record) : null);
+  }
+
+  insert(passkey: Passkey): Promise<void> {
+    if (this.records.has(passkey.id)) {
+      return Promise.reject(new Error(`UNIQUE constraint failed: passkeys.id (${passkey.id})`));
+    }
+    this.records.set(passkey.id, this.clone(passkey));
+    return Promise.resolve();
+  }
+
+  rename(id: string, userId: number, name: string): Promise<Passkey | null> {
+    const existing = this.records.get(id);
+    if (!existing || existing.userId !== userId) return Promise.resolve(null);
+    const updated: Passkey = { ...existing, name };
+    this.records.set(id, updated);
+    return Promise.resolve(this.clone(updated));
+  }
+
+  recordUse(id: string, counter: number, backedUp: boolean, lastUsedAt: string): Promise<void> {
+    const existing = this.records.get(id);
+    if (existing) {
+      this.records.set(id, { ...existing, counter, backedUp, lastUsedAt });
+    }
+    return Promise.resolve();
+  }
+
+  deleteByIdForUser(id: string, userId: number): Promise<boolean> {
+    const existing = this.records.get(id);
+    if (!existing || existing.userId !== userId) return Promise.resolve(false);
+    this.records.delete(id);
+    return Promise.resolve(true);
+  }
+
+  deleteByUserId(userId: number): Promise<number> {
+    let removed = 0;
+    for (const [id, passkey] of this.records) {
+      if (passkey.userId === userId) {
+        this.records.delete(id);
+        removed += 1;
+      }
+    }
+    return Promise.resolve(removed);
+  }
+}
+
+class MemoryPasskeyChallengesRepo implements PasskeyChallengesRepo {
+  private readonly records = new Map<string, PasskeyChallenge>();
+
+  create(record: PasskeyChallenge): Promise<void> {
+    this.records.set(record.id, { ...record });
+    return Promise.resolve();
+  }
+
+  take(id: string, kind: PasskeyChallengeKind, now: string): Promise<PasskeyChallenge | null> {
+    const existing = this.records.get(id);
+    if (!existing || existing.kind !== kind) return Promise.resolve(null);
+    this.records.delete(id);
+    if (existing.expiresAt <= now) return Promise.resolve(null);
+    return Promise.resolve({ ...existing });
+  }
+
+  deleteByUserId(userId: number): Promise<number> {
+    let removed = 0;
+    for (const [id, record] of this.records) {
+      if (record.userId === userId) {
+        this.records.delete(id);
+        removed += 1;
+      }
+    }
+    return Promise.resolve(removed);
+  }
+
+  deleteExpired(now: string): Promise<number> {
+    let removed = 0;
+    for (const [id, record] of this.records) {
+      if (record.expiresAt <= now) {
+        this.records.delete(id);
+        removed += 1;
+      }
+    }
+    return Promise.resolve(removed);
+  }
+
+  deleteAll(): Promise<void> {
+    this.records.clear();
     return Promise.resolve();
   }
 }
@@ -2665,6 +2814,8 @@ export class InMemoryRepo implements Repo {
   apiKeys: ApiKeyRepo;
   users: MemoryUsersRepo;
   externalIdentities: MemoryExternalIdentitiesRepo;
+  passkeys: MemoryPasskeysRepo;
+  passkeyChallenges: MemoryPasskeyChallengesRepo;
   userPreferences: UserPreferencesRepo;
   groups: MemoryGroupsRepo;
   accessRecords: AccessRecordsRepo;
@@ -2698,22 +2849,29 @@ export class InMemoryRepo implements Repo {
     return Promise.resolve({ users, groups, memberships });
   }
 
-  async restoreUsers({ mode, users, externalIdentities }: UsersRestoreInput): Promise<void> {
+  async restoreUsers({ mode, users, externalIdentities, passkeys }: UsersRestoreInput): Promise<void> {
     const previousUsers = await this.users.listIncludingDeleted();
     const previousIdentities = this.externalIdentities.snapshot();
+    const previousPasskeys = this.passkeys.snapshot();
     try {
       if (mode === 'replace') {
         this.users.replaceAll([]);
         this.externalIdentities.reset([]);
+        this.passkeys.reset([]);
       }
       for (const user of users) await this.users.save(user);
       this.externalIdentities.restore(externalIdentities);
+      this.passkeys.restore(passkeys);
     } catch (error) {
       this.users.replaceAll(previousUsers);
       this.externalIdentities.reset(previousIdentities);
+      this.passkeys.reset(previousPasskeys);
       throw error;
     }
-    if (mode === 'replace') await this.sessions.deleteAll();
+    if (mode === 'replace') {
+      await this.sessions.deleteAll();
+      await this.passkeyChallenges.deleteAll();
+    }
   }
 
   constructor() {
@@ -2728,6 +2886,8 @@ export class InMemoryRepo implements Repo {
     const upstreamStore = new MemoryUpstreamStore();
     this.apiKeys = new MemoryApiKeyRepo(this.expirationSweeps);
     this.externalIdentities = new MemoryExternalIdentitiesRepo(this.users, this.apiKeys, this.groups);
+    this.passkeys = new MemoryPasskeysRepo();
+    this.passkeyChallenges = new MemoryPasskeyChallengesRepo();
     this.usage = new MemoryUsageRepo(this.apiKeys);
     this.webSearchUsage = new MemoryWebSearchUsageRepo();
     this.performance = new MemoryPerformanceRepo(this.apiKeys);

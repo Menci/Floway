@@ -8,6 +8,7 @@ import { generateServerSecret, getRepo, SEED_ADMIN_USER_ID, type ApiKey, type Us
 import { authMethodFromContext, sessionIdFromContext, userFromContext, type AuthedContext, type CtxWithJson } from '@floway-dev/gateway-runtime';
 
 const EXTERNAL_PASSWORD_ERROR = 'This account signs in through single sign-on and cannot have a password.';
+const EXTERNAL_PASSKEY_ERROR = 'This account signs in through single sign-on and cannot use passkeys.';
 
 const parseUserId = (raw: string): number | null => {
   const n = Number(raw);
@@ -40,6 +41,7 @@ export const getUserDirectory = async (c: AuthedContext) => {
     repo.externalIdentities.listAll(),
     repo.externalIdentities.listRemovedUsers(),
   ]);
+  const passkeyCountByUser = await repo.passkeys.countByUserIds(directory.users.map(user => user.id));
   const preferencesByUser = new Map(preferenceRows.map(row => [row.userId, row.preferences]));
   const externalIdentityByUser = new Map(externalIdentities.map(identity => [identity.userId, identity]));
   const groupIdsByUser = new Map(directory.users.map(user => [user.id, [] as number[]]));
@@ -49,6 +51,7 @@ export const getUserDirectory = async (c: AuthedContext) => {
       user,
       preferencesByUser.get(user.id) ?? defaultUserPreferences,
       externalIdentityByUser.get(user.id) ?? null,
+      passkeyCountByUser.get(user.id) ?? 0,
     )),
     groups: directory.groups,
     memberships: directory.memberships,
@@ -127,6 +130,9 @@ export const updateUser = async (c: CtxWithJson<typeof updateUserBody>) => {
   if (body.password !== undefined && await repo.externalIdentities.getByUserId(id)) {
     return c.json({ error: EXTERNAL_PASSWORD_ERROR }, 400);
   }
+  if (body.removePasskeys === true && await repo.externalIdentities.getByUserId(id)) {
+    return c.json({ error: EXTERNAL_PASSKEY_ERROR }, 400);
+  }
   const overrides: Partial<User> = {};
   if (body.username !== undefined) overrides.username = body.username;
   if (body.email !== undefined) overrides.email = body.email;
@@ -135,7 +141,12 @@ export const updateUser = async (c: CtxWithJson<typeof updateUserBody>) => {
   const next: User = { ...existing, ...overrides };
   await repo.users.save(next, body.groupIds);
 
-  if (body.password !== undefined) {
+  if (body.removePasskeys === true) {
+    await repo.passkeys.deleteByUserId(id);
+    await repo.passkeyChallenges.deleteByUserId(id);
+  }
+
+  if (body.password !== undefined || body.removePasskeys === true) {
     const sessionId = sessionIdFromContext(c);
     if (sessionId) await repo.sessions.deleteByUserIdExcept(id, sessionId);
     else await repo.sessions.deleteByUserId(id);
@@ -162,6 +173,8 @@ export const deleteUser = async (c: AuthedContext) => {
 
   await repo.apiKeys.softDeleteByUserId(id);
   await repo.sessions.deleteByUserId(id);
+  await repo.passkeys.deleteByUserId(id);
+  await repo.passkeyChallenges.deleteByUserId(id);
   await repo.groups.deleteMembershipsByUserId(id);
   await repo.accessRecords.deleteByPrincipal({ kind: 'user', id });
   const ok = await repo.users.softDelete(id);

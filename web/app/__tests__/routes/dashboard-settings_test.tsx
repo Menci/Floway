@@ -26,7 +26,12 @@ const renderPage = (
   account = user,
 ) => {
   useAuthStore.getState().primeFromLogin({ token: 'session', user: account });
-  const loaderData = { clientSettings, clientSettingsError: null };
+  const loaderData = {
+    clientSettings,
+    clientSettingsError: null,
+    passkeys: { passkeys: [], originState: { ready: true as const, origin: 'https://floway.example.com', rpId: 'floway.example.com' }, signal: null },
+    passkeysError: null,
+  };
   return renderInApp(<RouterProvider router={createMemoryRouter([
     {
       element: <TestDashboardOutlet />,

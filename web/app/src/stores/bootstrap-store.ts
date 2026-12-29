@@ -8,7 +8,9 @@ interface BootstrapStore {
   // null = not read yet, or the deployment stored no override. Both render the
   // built-in wordmark, so the store never invents a name of its own.
   siteName: string | null;
+  publicOrigin: string | null;
   runtime: RuntimeInfo | null;
+  passkey: BootstrapInfo['passkey'];
   // null = not read yet, or the deployment offers no single sign-on.
   singleSignOn: BootstrapInfo['single_sign_on'];
   setSiteName: (siteName: string | null) => void;
@@ -23,7 +25,9 @@ export const useBootstrapStore = create<BootstrapStore>((set, get) => {
     if (!result.error) {
       set({
         siteName: result.data.site_name,
+        publicOrigin: result.data.public_origin,
         runtime: result.data.runtime,
+        passkey: result.data.passkey,
         singleSignOn: result.data.single_sign_on,
       });
     }
@@ -32,7 +36,9 @@ export const useBootstrapStore = create<BootstrapStore>((set, get) => {
 
   return {
     siteName: null,
+    publicOrigin: null,
     runtime: null,
+    passkey: null,
     singleSignOn: null,
 
     setSiteName: siteName => set({ siteName }),
@@ -43,7 +49,15 @@ export const useBootstrapStore = create<BootstrapStore>((set, get) => {
     load: async signal => {
       const state = get();
       if (state.runtime !== null) {
-        return { data: { site_name: state.siteName, runtime: state.runtime, single_sign_on: state.singleSignOn } };
+        return {
+          data: {
+            site_name: state.siteName,
+            public_origin: state.publicOrigin,
+            runtime: state.runtime,
+            passkey: state.passkey,
+            single_sign_on: state.singleSignOn,
+          },
+        };
       }
       if (signal !== undefined) {
         return commit(await getBootstrap(signal));
