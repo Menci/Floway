@@ -64,6 +64,9 @@ const runQuery = async (
   const active = await options.getBackend();
   if (signal.aborted) throw signal.reason;
   if (active.type !== 'enabled') return { operationId: op.id, ...unavailable(active) };
+  // An explicit empty allow-list selects no search results. Keep configuration
+  // errors visible and check explicit open/find URLs independently.
+  if (filters.allowedDomains?.length === 0) return { operationId: op.id, status: 'skipped' };
   const query: WebSearchBackendRequest = {
     ...filters,
     query: op.query,

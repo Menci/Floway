@@ -220,6 +220,21 @@ describe('/alpha/search data plane', () => {
       ]));
     });
 
+    it('skips queries for an empty allow-list while applying exclusions to explicit pages', async () => {
+      const url = 'https://example.com/doc';
+      const { body, calls, usage } = await postLocal({
+        settings: { filters: { allowed_domains: [], blocked_domains: ['blocked.test'] } },
+        commands: {
+          search_query: [{ q: 'docs' }],
+          open: [{ ref_id: url }, { ref_id: 'https://blocked.test/' }],
+          find: [{ ref_id: url, pattern: 'body' }],
+        },
+      });
+      expect(calls).toMatchObject([{ urls: [url] }]);
+      expect(usage).toMatchObject([{ action: 'fetch_page', requests: 1 }]);
+      expect(body.output).toMatch(/docs.*\(no results\).*body of .*Blocked by tool filters.*\[body\]/s);
+    });
+
     it('uses the search index and never dials or charges live-only extraction in cached mode', async () => {
       const url = 'https://example.com/';
       const { body, calls, usage } = await postLocal({

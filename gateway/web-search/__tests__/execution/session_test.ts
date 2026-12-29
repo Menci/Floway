@@ -118,7 +118,7 @@ test('narrows domain hints in either direction and checks every hit before retur
   expect(await repo.webSearchUsage.listAll()).toMatchObject([{ requests: 1 }]);
 });
 
-test('treats empty domain lists as unrestricted and enforces path segment boundaries', async () => {
+test('treats an empty block-list as unrestricted and enforces path segment boundaries', async () => {
   const urls = [
     'https://example.com/docs',
     'https://example.com/docs/guide',
@@ -138,7 +138,7 @@ test('treats empty domain lists as unrestricted and enforces path segment bounda
   const signal = new AbortController().signal;
   const unrestricted = await session.execute({
     operations: [{ kind: 'search', id: 1, query: 'all' }],
-    filters: { allowedDomains: [], blockedDomains: [] },
+    filters: { blockedDomains: [] },
   }, signal);
   expect(unrestricted.outcomes).toMatchObject([{ status: 'ok', value: { hits: urls.map(url => ({ url })) } }]);
   const scoped = await session.execute({

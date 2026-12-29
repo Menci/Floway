@@ -62,7 +62,7 @@ export const openAISearchRequestOptions = (
   const indexOnly = access === false || access === 'cached' || access === 'indexed';
   return {
     filters: {
-      ...(settings?.filters?.allowed_domains?.length ? { allowedDomains: settings.filters.allowed_domains } : {}),
+      ...(settings?.filters?.allowed_domains != null ? { allowedDomains: settings.filters.allowed_domains } : {}),
       ...(settings?.filters?.blocked_domains?.length ? { blockedDomains: settings.filters.blocked_domains } : {}),
       ...(loc && (loc.city != null || loc.region != null || loc.country != null || loc.timezone != null)
         ? {

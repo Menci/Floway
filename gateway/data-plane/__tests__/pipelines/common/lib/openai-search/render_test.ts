@@ -30,5 +30,5 @@ test('normalizes OpenAI search settings into index-only and domain filters', () 
     filters: { indexOnly: true, userLocation: { country: 'JP', city: 'Tokyo' }, blockedDomains: ['example.com'] },
     limits: { maxResults: 40 },
   });
-  expect(openAISearchRequestOptions({ filters: { allowed_domains: [], blocked_domains: [] } }, undefined).filters).toEqual({});
+  expect(openAISearchRequestOptions({ filters: { allowed_domains: [], blocked_domains: [] } }, undefined).filters).toEqual({ allowedDomains: [] });
 });
