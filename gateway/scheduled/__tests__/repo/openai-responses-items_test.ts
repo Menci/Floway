@@ -485,3 +485,56 @@ test('SQL hydration retries with every current item identity column after a repl
 
   expect(await repo.openaiResponsesItems.lookupMany(replacement.apiKeyId, [replacement.id], 0)).toEqual([replacement]);
 });
+
+test('SQL insertMany and refreshMany verify v3 metadata without reading spilled skeleton files and reject conflicting duplicates atomically', async () => {
+  const db = await createSqliteTestDb();
+  const files = new MemoryFileStore();
+  const repo = new SqlRepo(db, files);
+  initRepo(repo);
+  initFileStore(files);
+  vi.useFakeTimers();
+  vi.setSystemTime(atDay(10, DAY_MS / 2));
+  await saveKeyWithRetention(repo, 7 * RETENTION_SECONDS);
+
+  const spilled = storedItem('msg-meta-only', atDay(10), largeIncompressibleContent());
+  await repo.openaiResponsesItems.insertMany([spilled], atDay(8));
+  const rowAfterInsert = await db.prepare(
+    'SELECT payload_file_key, refreshed_at FROM responses_items WHERE id = ?',
+  ).bind(spilled.id).first<{ payload_file_key: string | null; refreshed_at: number }>();
+  expect(rowAfterInsert?.payload_file_key).not.toBeNull();
+  expect(rowAfterInsert?.refreshed_at).toBe(atDay(10));
+
+  const getSpy = vi.spyOn(files, 'get');
+  const prepareSpy = vi.spyOn(db, 'prepare');
+
+  // Re-inserting an identical already-persisted item touches neither FileStore nor a second post-insert SELECT.
+  await repo.openaiResponsesItems.insertMany([spilled], atDay(8));
+  expect(getSpy).toHaveBeenCalledTimes(0);
+  const itemMetadataSelects = prepareSpy.mock.calls
+    .map(([sql]) => sql)
+    .filter(sql => sql.includes('FROM responses_items'));
+  expect(itemMetadataSelects).toHaveLength(1);
+  const selectClause = itemMetadataSelects[0]!.split('FROM')[0]!;
+  expect(selectClause).not.toContain('payload_json');
+  expect(selectClause).not.toContain('payload_file_key');
+
+  // Re-inserting with a newer day refreshes refreshed_at without re-reading the skeleton file.
+  await repo.openaiResponsesItems.insertMany([{ ...spilled, refreshedAt: atDay(11) }], atDay(8));
+  expect(getSpy).toHaveBeenCalledTimes(0);
+  expect((await db.prepare('SELECT refreshed_at FROM responses_items WHERE id = ?').bind(spilled.id).first<{ refreshed_at: number }>())?.refreshed_at)
+    .toBe(atDay(11));
+
+  // Explicit refreshMany advances refreshed_at with 0 FileStore reads.
+  await repo.openaiResponsesItems.refreshMany([spilled], atDay(12), atDay(8));
+  expect(getSpy).toHaveBeenCalledTimes(0);
+  expect((await db.prepare('SELECT refreshed_at FROM responses_items WHERE id = ?').bind(spilled.id).first<{ refreshed_at: number }>())?.refreshed_at)
+    .toBe(atDay(12));
+
+  // Conflicting payloads still reject on insertMany and on duplicate refreshMany without advancing refreshed_at.
+  const conflicting = storedItem(spilled.id, atDay(13), 'conflicting');
+  await expect(repo.openaiResponsesItems.insertMany([conflicting], atDay(8))).rejects.toThrow('id collision');
+  await expect(repo.openaiResponsesItems.refreshMany([spilled, conflicting], atDay(13), atDay(8))).rejects.toThrow('id collision');
+  expect(getSpy).toHaveBeenCalledTimes(0);
+  expect((await db.prepare('SELECT refreshed_at FROM responses_items WHERE id = ?').bind(spilled.id).first<{ refreshed_at: number }>())?.refreshed_at)
+    .toBe(atDay(12));
+});

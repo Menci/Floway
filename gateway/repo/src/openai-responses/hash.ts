@@ -110,7 +110,7 @@ export const createInternalOpenAIResponsesHasher = (
       expected.id !== actual.id
       || expected.apiKeyId !== actual.apiKeyId
       || expected.itemHash !== actual.itemHash
-      || hashValue(expected.payload) !== hashValue(actual.payload)
+      || (expected.payload !== actual.payload && hashValue(expected.payload) !== hashValue(actual.payload))
     ) {
       throw new Error(`OpenAI Responses item id collision: ${expected.id}`);
     }

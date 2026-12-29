@@ -64,12 +64,21 @@ export interface OpenAIResponsesStatefulStore {
   ): Promise<void>;
 }
 
+interface BackingCommittedItem {
+  readonly row: StoredOpenAIResponsesItem;
+  refreshedAt: number;
+}
+
 class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStore {
   private readonly loadedItems = new Map<string, StoredOpenAIResponsesItem>();
   private readonly loadedByItemHash = new Map<string, StoredOpenAIResponsesItem>();
   private readonly stagedInputItemIds: string[] = [];
   private previousSnapshotItemIds: string[] = [];
-  private readonly committedItemIds = new Set<string>();
+  // Tracks which canonical row each backing already holds (from reads or prior
+  // writes in this turn) alongside its persisted `refreshedAt`, so re-inserts
+  // and no-op retention writes are skipped per backing while cross-backing
+  // backfills and cross-day refreshes still execute.
+  private readonly committedByBacking = new Map<OpenAIResponsesStatefulBacking, Map<string, BackingCommittedItem>>();
   private readonly inputItemHashes = new WeakMap<CanonicalOpenAIResponsesInputItem<TextValue>, string>();
 
   constructor(private readonly options: LayeredOpenAIResponsesStatefulStoreOptions) {}
@@ -94,9 +103,13 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
       if (!snapshot.itemIds.every(itemId => this.loadedItems.has(itemId))) continue;
       if (this.options.writes.length > 0) {
         const refreshedAt = quantizeOpenAIResponsesRefreshedAt(Date.now());
-        const items = snapshot.itemIds.map(itemId => this.loadedItems.get(itemId)!);
-        await this.commitAndRefreshItems(items, refreshedAt);
-        await Promise.all(this.options.writes.map(write => write.insertSnapshot({ ...snapshot, refreshedAt })));
+        const uniqueItems = [...new Set(snapshot.itemIds)].map(itemId => this.loadedItems.get(itemId)!);
+        await this.commitAndRefreshItems(uniqueItems, refreshedAt);
+        const snapshotWrites = this.options.writes.filter(write =>
+          write !== backing || snapshot.refreshedAt < refreshedAt);
+        if (snapshotWrites.length > 0) {
+          await Promise.all(snapshotWrites.map(write => write.insertSnapshot({ ...snapshot, refreshedAt })));
+        }
         if (snapshot.refreshedAt < refreshedAt) snapshot.refreshedAt = refreshedAt;
       }
       this.previousSnapshotItemIds = [...snapshot.itemIds];
@@ -144,8 +157,14 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
       itemHash: this.options.contentHasher.hashValue(item),
       refreshedAt: quantizeOpenAIResponsesRefreshedAt(Date.now()),
     });
-    await this.commitItems([cloned]);
-    this.rememberItem(cloned);
+    const loaded = this.loadedItems.get(id);
+    if (loaded !== undefined) {
+      this.options.contentHasher.assertSameItem(cloned, loaded);
+      await this.commitAndRefreshItems([loaded], cloned.refreshedAt);
+      return id;
+    }
+    await this.commitAndRefreshItems([cloned], cloned.refreshedAt);
+    this.rememberItem(cloned, true);
     return id;
   }
 
@@ -181,7 +200,11 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
     for (const backing of this.options.reads) {
       if (ids.length === 0 && query.itemHashes.length === 0) return;
       const results = await backing.lookupItems({ apiKeyId: this.apiKeyId, ids, itemHashes: query.itemHashes });
-      for (const item of results) this.rememberItem(item);
+      const committed = this.committedForBacking(backing);
+      for (const item of results) {
+        const stored = this.rememberItem(item);
+        if (stored !== null) committed.set(stored.id, { row: stored, refreshedAt: stored.refreshedAt });
+      }
       ids = ids.filter(id => !this.loadedItems.has(id));
     }
   }
@@ -241,44 +264,74 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
     return hash;
   }
 
-  private rememberItem(row: StoredOpenAIResponsesItem): void {
-    const cloned = cloneStoredOpenAIResponsesItem(row);
-    const existing = this.loadedItems.get(cloned.id);
-    if (existing !== undefined && existing.refreshedAt >= cloned.refreshedAt) return;
-    this.loadedItems.set(cloned.id, cloned);
-    const byHash = this.loadedByItemHash.get(cloned.itemHash);
-    if (byHash === undefined || compareOpenAIResponsesItemsByFreshness(cloned, byHash) < 0) {
-      this.loadedByItemHash.set(cloned.itemHash, cloned);
+  private committedForBacking(backing: OpenAIResponsesStatefulBacking): Map<string, BackingCommittedItem> {
+    let map = this.committedByBacking.get(backing);
+    if (map === undefined) {
+      map = new Map();
+      this.committedByBacking.set(backing, map);
     }
+    return map;
+  }
+
+  private rememberItem(row: StoredOpenAIResponsesItem, alreadyCloned = false): StoredOpenAIResponsesItem | null {
+    const existing = this.loadedItems.get(row.id);
+    if (existing !== undefined && existing.refreshedAt >= row.refreshedAt) return null;
+    const stored = alreadyCloned ? row : cloneStoredOpenAIResponsesItem(row);
+    this.loadedItems.set(stored.id, stored);
+    const byHash = this.loadedByItemHash.get(stored.itemHash);
+    if (byHash === undefined || compareOpenAIResponsesItemsByFreshness(stored, byHash) < 0) {
+      this.loadedByItemHash.set(stored.itemHash, stored);
+    }
+    return stored;
   }
 
   private async commitAndRefreshItems(rows: readonly StoredOpenAIResponsesItem[], refreshedAt: number): Promise<void> {
     if (rows.length === 0) return;
-    const staleAlreadyCommitted = rows.filter(row =>
-      this.committedItemIds.has(row.id) && row.refreshedAt < refreshedAt);
-    const refreshedRows = rows.map(row => (row.refreshedAt < refreshedAt ? { ...row, refreshedAt } : row));
-    await this.commitItems(refreshedRows);
-    if (staleAlreadyCommitted.length > 0) {
-      await Promise.all(this.options.writes.map(write =>
-        write.refreshItems(staleAlreadyCommitted, refreshedAt)));
+    const plans = this.options.writes.map(write => {
+      const committed = this.committedForBacking(write);
+      const toInsert: StoredOpenAIResponsesItem[] = [];
+      const toRefresh: StoredOpenAIResponsesItem[] = [];
+      for (const row of rows) {
+        const entry = committed.get(row.id);
+        if (entry === undefined) {
+          toInsert.push(row.refreshedAt < refreshedAt ? { ...row, refreshedAt } : row);
+          continue;
+        }
+        if (entry.row !== row) {
+          this.options.contentHasher.assertSameItem(row, entry.row);
+        }
+        if (entry.refreshedAt < refreshedAt) {
+          toRefresh.push(row);
+        }
+      }
+      return { write, committed, toInsert, toRefresh };
+    });
+
+    for (const { write, committed, toInsert } of plans) {
+      if (toInsert.length === 0) continue;
+      await write.insertItems(toInsert);
+      for (const inserted of toInsert) {
+        const canonical = this.loadedItems.get(inserted.id) ?? inserted;
+        committed.set(inserted.id, { row: canonical, refreshedAt: inserted.refreshedAt });
+      }
     }
+
+    const refreshPlans = plans.filter(plan => plan.toRefresh.length > 0);
+    if (refreshPlans.length > 0) {
+      await Promise.all(refreshPlans.map(async ({ write, committed, toRefresh }) => {
+        await write.refreshItems(toRefresh, refreshedAt);
+        for (const refreshed of toRefresh) {
+          const entry = committed.get(refreshed.id);
+          if (entry !== undefined && entry.refreshedAt < refreshedAt) {
+            entry.refreshedAt = refreshedAt;
+          }
+        }
+      }));
+    }
+
     for (const row of rows) {
       if (row.refreshedAt < refreshedAt) row.refreshedAt = refreshedAt;
     }
-  }
-
-  private async commitItems(rows: readonly StoredOpenAIResponsesItem[]): Promise<void> {
-    const pending = rows.flatMap(row => {
-      if (!this.committedItemIds.has(row.id)) return [row];
-      const committed = this.loadedItems.get(row.id);
-      if (committed === undefined) throw new Error(`Committed OpenAI Responses item disappeared from request state: ${row.id}`);
-      // A snapshot can pass the loaded row itself. Only a distinct row can conflict with it.
-      if (row !== committed) this.options.contentHasher.assertSameItem(row, committed);
-      return [];
-    });
-    if (pending.length === 0) return;
-    for (const write of this.options.writes) await write.insertItems(pending);
-    for (const row of pending) this.committedItemIds.add(row.id);
   }
 }
 
@@ -337,6 +390,18 @@ class MemoryOpenAIResponsesStatefulBacking {
   }
 
   lookupItems(query: OpenAIResponsesStatefulItemLookup): Promise<StoredOpenAIResponsesItem[]> {
+    if (query.ids.length === 0 && query.itemHashes.length === 0) return Promise.resolve([]);
+    if (query.itemHashes.length === 0) {
+      const matched: StoredOpenAIResponsesItem[] = [];
+      const seen = new Set<string>();
+      for (const id of query.ids) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const row = this.items.get(scopedOpenAIResponsesKey(query.apiKeyId, id));
+        if (row !== undefined) matched.push(cloneStoredOpenAIResponsesItem(row));
+      }
+      return Promise.resolve(matched.toSorted(compareOpenAIResponsesItemsByFreshness));
+    }
     const ids = new Set(query.ids);
     const hashes = new Set(query.itemHashes);
     return Promise.resolve([...this.items.values()]
