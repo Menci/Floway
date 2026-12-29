@@ -25,7 +25,6 @@ import {
   type HttpRequestBody,
 } from '@floway-dev/protocols/common';
 
-const textEncoder = new TextEncoder();
 const fatalUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
 const forgivingUtf8Decoder = new TextDecoder();
 
@@ -151,7 +150,7 @@ export const serializeHttpRequestBody = (
   body: HttpRequestBody,
   headers: HttpHeaders,
   fileStore?: LazyTextBlobStore,
-): { readonly body: ReplayableBody | Uint8Array<ArrayBuffer> | undefined; readonly headers: HttpHeaders } => {
+): { readonly body: ReplayableBody | undefined; readonly headers: HttpHeaders } => {
   switch (body.kind) {
   case 'none':
     return { body: undefined, headers };
@@ -169,10 +168,5 @@ export const serializeHttpRequestBody = (
       headers: setHeader(headers, 'content-type', encoded.contentType),
     };
   }
-  case 'text':
-    return {
-      body: toOwnedBytes(textEncoder.encode(body.text)),
-      headers,
-    };
   }
 };

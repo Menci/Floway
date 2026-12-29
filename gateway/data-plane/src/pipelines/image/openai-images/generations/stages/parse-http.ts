@@ -2,10 +2,11 @@ import {
   jsonErrorHttpResponse,
   type GatewayServices,
   type InboundHttpResponseValue,
+  type InboundHttpRequestBody,
 } from '../../../../common/index.ts';
 import { isJsonObject } from '@floway-dev/json-shared';
 import { defineStep, required, service } from '@floway-dev/pipeline';
-import { openaiErrorBody, type HttpRequestBody } from '@floway-dev/protocols/common';
+import { openaiErrorBody } from '@floway-dev/protocols/common';
 import type { OpenAIImagesGenerationsPayload } from '@floway-dev/protocols/openai-images';
 
 export const parseOpenAIImagesGenerationsHttpStage = defineStep({
@@ -15,7 +16,7 @@ export const parseOpenAIImagesGenerationsHttpStage = defineStep({
     needs: {
       'inbound.http.url': required<string>(),
       'inbound.http.method': required<string>(),
-      'inbound.http.body': required<HttpRequestBody>(),
+      'inbound.http.body': required<InboundHttpRequestBody>(),
     },
     consumes: ['inbound.http.url', 'inbound.http.method', 'inbound.http.body'],
     provides: {

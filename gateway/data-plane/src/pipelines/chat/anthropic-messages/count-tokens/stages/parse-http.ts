@@ -2,6 +2,7 @@ import {
   jsonErrorHttpResponse,
   type GatewayServices,
   type InboundHttpResponseValue,
+  type InboundHttpRequestBody,
 } from '../../../../common/index.ts';
 import { parseAnthropicMessagesHttpBody } from '../../lib/parse-http.ts';
 import {
@@ -11,7 +12,6 @@ import {
   type HttpHeaders,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import type { HttpRequestBody } from '@floway-dev/protocols/common';
 
 export const parseAnthropicMessagesCountTokensHttpStage = defineStep({
   name: 'gateway:anthropic-messages-count-tokens:parse-http',
@@ -21,7 +21,7 @@ export const parseAnthropicMessagesCountTokensHttpStage = defineStep({
       'inbound.http.url': required<string>(),
       'inbound.http.method': required<string>(),
       'inbound.http.headers': required<HttpHeaders>(),
-      'inbound.http.body': required<HttpRequestBody>(),
+      'inbound.http.body': required<InboundHttpRequestBody>(),
     },
     consumes: ['inbound.http.url', 'inbound.http.method', 'inbound.http.body'],
     provides: {

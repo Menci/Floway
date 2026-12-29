@@ -7,6 +7,7 @@ import {
   serializeBufferedHttpResponseBody,
   type CompiledGatewayHttpRoute,
   type GatewayServices,
+  type InboundHttpRequestBody,
 } from '../../../../src/pipelines/common/index.ts';
 import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
 import {
@@ -32,7 +33,7 @@ import {
   type LogEntry,
   type Result,
 } from '@floway-dev/pipeline';
-import { serializeSseFrame, type HttpRequestBody } from '@floway-dev/protocols/common';
+import { serializeSseFrame } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentPayload,
   GeminiGenerateContentStreamEvent,
@@ -53,7 +54,7 @@ import {
 import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
 
 const textDecoder = new TextDecoder();
-const jsonBody = (value: unknown): HttpRequestBody => ({ kind: 'json', value });
+const jsonBody = (value: unknown): InboundHttpRequestBody => ({ kind: 'json', value });
 
 const makeUpstreamRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => ({
   id: 'up_gem_1',
@@ -97,7 +98,7 @@ const runHttpEntry = async (
     readonly url: string;
     readonly method?: string;
     readonly headers?: HttpHeaders;
-    readonly body: HttpRequestBody;
+    readonly body: InboundHttpRequestBody;
   },
   options: { readonly logs?: LogEntry[] } = {},
 ) => {
@@ -181,7 +182,7 @@ describe('chat/gemini-generate-content pipeline', () => {
       // Malformed JSON -> 400 Google RPC
       const badJsonRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
         url: 'http://localhost/v1beta/models/gemini-2.5-pro:generateContent',
-        body: { kind: 'text', text: '{bad' },
+        body: { kind: 'invalid-json' },
       });
       expect(badJsonRes.status).toBe(400);
       expect(JSON.parse(badJsonRes.bodyText)).toMatchObject({ error: { code: 400, status: 'INVALID_ARGUMENT' } });

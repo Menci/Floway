@@ -2,10 +2,10 @@ import {
   jsonErrorHttpResponse,
   type GatewayServices,
   type InboundHttpResponseValue,
+  type InboundHttpRequestBody,
 } from '../../../common/index.ts';
 import { parseOpenAIResponsesJsonBody } from '../lib/parse-http.ts';
 import { defineStep, required, service } from '@floway-dev/pipeline';
-import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import type { OpenAIResponsesAction } from '@floway-dev/upstream';
 
@@ -16,7 +16,7 @@ export const parseOpenAIResponsesCompactHttpStage = defineStep({
     needs: {
       'inbound.http.url': required<string>(),
       'inbound.http.method': required<string>(),
-      'inbound.http.body': required<HttpRequestBody>(),
+      'inbound.http.body': required<InboundHttpRequestBody>(),
     },
     consumes: ['inbound.http.url', 'inbound.http.method', 'inbound.http.body'],
     provides: {
