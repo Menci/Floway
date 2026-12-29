@@ -1,7 +1,6 @@
-import { responsesContentHasherFor, type GatewayAuth } from '../pipelines/common/index.ts';
+import { responsesContentHasherFor, type GatewayAuth } from '../../pipelines/common/index.ts';
 import { defaultOffloadLargeRequestFields } from '@floway-dev/gateway-contracts';
 import { SPILLED_FILE_STAGE_GRACE_MS, type Repo } from '@floway-dev/gateway-repo';
-import type { WebSocketMessage } from '@floway-dev/http';
 import {
   createJsonSpillStreamParser,
   type JsonSpillStreamParser,
@@ -17,15 +16,14 @@ import {
 
 // Body gate keeps smaller bodies on in-memory `parseJSONWithRawNumbers()` with
 // zero storage I/O; leaf threshold targets large embedded media/attachments while
-// keeping ordinary text and tool outputs inline. Every spilled leaf in one
-// request streams sequentially into a single pack object so multi-blob payloads
-// incur one staging row and one storage object write.
+// keeping ordinary text and tool outputs inline. Every spilled leaf in one HTTP
+// request or WebSocket turn streams sequentially into a single pack object so
+// multi-blob payloads incur one staging row and one storage object write.
 export const INBOUND_JSON_OFFLOAD_BODY_THRESHOLD_BYTES = 4 * 1024 * 1024;
-export const INBOUND_JSON_OFFLOAD_LEAF_THRESHOLD_BYTES = 128 * 1024;
+const INBOUND_JSON_OFFLOAD_LEAF_THRESHOLD_BYTES = 128 * 1024;
 const INBOUND_JSON_PACK_FILE_ROOT = 'inbound-json-packs/v1/';
 const INBOUND_JSON_PACK_VIRTUAL_ROOT = `${INBOUND_JSON_PACK_FILE_ROOT}virtual/`;
-const MESSAGE_UTF8_CHUNK_BYTES = 64 * 1024;
-const DEFAULT_PACK_LEASE_RENEW_INTERVAL_MS = Math.floor(SPILLED_FILE_STAGE_GRACE_MS / 2);
+const PACK_LEASE_RENEW_INTERVAL_MS = Math.floor(SPILLED_FILE_STAGE_GRACE_MS / 2);
 
 const textEncoder = new TextEncoder();
 
@@ -34,83 +32,9 @@ export const isInboundJsonOffloadEnabled = async (repo: Repo): Promise<boolean> 
   return settings.offloadLargeRequestFields ?? defaultOffloadLargeRequestFields(getRuntimeKind());
 };
 
-export const webSocketMessageUtf8ReachesThreshold = (
-  message: WebSocketMessage,
-  thresholdBytes: number,
-): boolean => {
-  if (message.kind === 'binary') return message.bytes.byteLength >= thresholdBytes;
-  const text = message.text;
-  if (text.length >= thresholdBytes) return true;
-  if (text.length * 3 < thresholdBytes) return false;
-
-  let bytes = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
-    if (code < 0x80) {
-      bytes += 1;
-    } else if (code < 0x800) {
-      bytes += 2;
-    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
-      const next = text.charCodeAt(i + 1);
-      if (next >= 0xdc00 && next <= 0xdfff) {
-        bytes += 4;
-        i += 1;
-      } else {
-        bytes += 3;
-      }
-    } else {
-      bytes += 3;
-    }
-    if (bytes >= thresholdBytes) return true;
-  }
-  return false;
-};
-
-// Streams a WebSocket message as owned UTF-8 chunks without allocating a single
-// full-message `Uint8Array` copy. Owned slices guarantee downstream consumers
-// (such as inline dump buffers) never alias a reused scratch buffer. Returning
-// `false` from `onChunk` stops iteration early.
-export const forEachWebSocketMessageUtf8Chunk = async (
-  message: WebSocketMessage,
-  onChunk: (chunk: Uint8Array) => Promise<boolean | void> | boolean | void,
-  chunkBytes: number = MESSAGE_UTF8_CHUNK_BYTES,
-): Promise<number> => {
-  if (message.kind === 'binary') {
-    const bytes = message.bytes;
-    let totalBytes = 0;
-    for (let offset = 0; offset < bytes.byteLength; offset += chunkBytes) {
-      const slice = bytes.subarray(offset, Math.min(bytes.byteLength, offset + chunkBytes));
-      totalBytes += slice.byteLength;
-      if ((await onChunk(slice)) === false) return totalBytes;
-    }
-    return totalBytes;
-  }
-
-  const text = message.text;
-  if (text.length === 0) return 0;
-
-  const scratch = new Uint8Array(Math.min(chunkBytes, text.length * 3));
-  let offset = 0;
-  let totalBytes = 0;
-  while (offset < text.length) {
-    let sliceEnd = Math.min(text.length, offset + scratch.byteLength);
-    if (sliceEnd < text.length) {
-      const lastUnit = text.charCodeAt(sliceEnd - 1);
-      if (lastUnit >= 0xd800 && lastUnit <= 0xdbff) sliceEnd -= 1;
-    }
-    const slice = offset === 0 && sliceEnd === text.length ? text : text.slice(offset, sliceEnd);
-    const { read, written } = textEncoder.encodeInto(slice, scratch);
-    offset += read;
-    if (written === 0) continue;
-    totalBytes += written;
-    if ((await onChunk(scratch.slice(0, written))) === false) return totalBytes;
-  }
-  return totalBytes;
-};
-
 export class InboundJsonOffloadSession {
   readonly packId = crypto.randomUUID();
-  readonly virtualPrefix: string;
+  private readonly virtualPrefix: string;
   private sequence = 0;
   readonly fileStore: PackFileStore;
 
@@ -195,63 +119,60 @@ const packIdFromVirtualKey = (key: string): string | null => {
   return key.slice(INBOUND_JSON_PACK_VIRTUAL_ROOT.length, slashIndex);
 };
 
-// Connection-scoped overlay routing virtual keys from every retained turn pack
-// to its owning `PackFileStore`, forwarding all other keys to `underlying`.
-// Keeps staged `spilled_files` leases renewed while packs stay live across
-// long-lived WebSocket connections, and deletes packs once unreferenced.
+interface RegisteredInboundPack {
+  readonly session: InboundJsonOffloadSession;
+  readonly packKey: string;
+}
+
+// Connection-scoped `FileStore` overlay routing retained turn-pack virtual keys
+// to their owning `PackFileStore` and other keys to `underlyingFileStore`.
+// Renews staged `spilled_files` leases while packs stay live so scheduled
+// collection does not reap active packs on long-lived connections.
 export class ConnectionInboundPackPool {
-  private readonly packs = new Map<string, InboundJsonOffloadSession>();
+  private readonly packs = new Map<string, RegisteredInboundPack>();
   private readonly retiring = new Set<string>();
   private leaseTimer: ReturnType<typeof setInterval> | null = null;
-  private readonly leaseRenewIntervalMs: number;
   readonly fileStore: FileStore;
 
   constructor(private readonly options: {
     readonly repo: Repo;
     readonly underlyingFileStore: FileStore;
-    readonly leaseRenewIntervalMs?: number;
   }) {
-    this.leaseRenewIntervalMs = options.leaseRenewIntervalMs ?? DEFAULT_PACK_LEASE_RENEW_INTERVAL_MS;
-    const resolveTarget = (key: string): FileStore | null => {
+    const resolveReadTarget = (key: string): FileStore | null => {
       const packId = packIdFromVirtualKey(key);
       if (packId === null) return options.underlyingFileStore;
-      return this.packs.get(packId)?.fileStore ?? null;
+      return this.packs.get(packId)?.session.fileStore ?? null;
     };
     this.fileStore = {
       put: async (key, body) => {
-        const target = resolveTarget(key);
-        if (target === null) throw new Error(`ConnectionInboundPackPool: unknown pack key (${key})`);
-        await target.put(key, body);
+        if (packIdFromVirtualKey(key) !== null) {
+          throw new Error(`ConnectionInboundPackPool: virtual pack keys are read-only (${key})`);
+        }
+        await options.underlyingFileStore.put(key, body);
       },
       putStream: async (key, body) => {
-        const target = resolveTarget(key);
-        if (target === null) throw new Error(`ConnectionInboundPackPool: unknown pack key (${key})`);
-        await target.putStream(key, body);
+        if (packIdFromVirtualKey(key) !== null) {
+          throw new Error(`ConnectionInboundPackPool: virtual pack keys are read-only (${key})`);
+        }
+        await options.underlyingFileStore.putStream(key, body);
       },
       get: async (key, range?: FileStoreByteRange) => {
-        const target = resolveTarget(key);
+        const target = resolveReadTarget(key);
         if (target === null) return null;
         return range === undefined ? await target.get(key) : await target.get(key, range);
       },
       getStream: async (key, range?: FileStoreByteRange) => {
-        const target = resolveTarget(key);
+        const target = resolveReadTarget(key);
         if (target === null) return null;
         return range === undefined ? await target.getStream(key) : await target.getStream(key, range);
       },
       deleteKeys: async keys => {
-        const passThrough: string[] = [];
         for (const key of keys) {
-          const packId = packIdFromVirtualKey(key);
-          if (packId === null) {
-            passThrough.push(key);
-          } else {
-            const session = this.packs.get(packId);
-            if (session !== undefined) await session.fileStore.deleteKeys([key]);
+          if (packIdFromVirtualKey(key) !== null) {
+            throw new Error(`ConnectionInboundPackPool: virtual pack keys cannot be deleted individually (${key})`);
           }
         }
-        if (passThrough.length > 0) {
-          await options.underlyingFileStore.deleteKeys(passThrough);
-        }
+        await options.underlyingFileStore.deleteKeys(keys);
       },
     };
   }
@@ -261,12 +182,15 @@ export class ConnectionInboundPackPool {
   }
 
   register(session: InboundJsonOffloadSession): void {
-    this.packs.set(session.packId, session);
+    const packKey = session.getPackFileKey();
+    if (packKey === null) {
+      throw new Error(`ConnectionInboundPackPool: cannot register uncommitted pack (${session.packId})`);
+    }
+    this.packs.set(session.packId, { session, packKey });
     this.ensureLeaseTimer();
   }
 
-  collectUnreferencedPackIds(retainedBlobKeys: ReadonlySet<string>): string[] {
-    if (this.packs.size === 0) return [];
+  retireUnreferencedPackIds(retainedBlobKeys: ReadonlySet<string>): string[] {
     const keepPackIds = new Set<string>();
     for (const key of retainedBlobKeys) {
       const packId = packIdFromVirtualKey(key);
@@ -285,30 +209,31 @@ export class ConnectionInboundPackPool {
     const sessions: InboundJsonOffloadSession[] = [];
     for (const packId of packIds) {
       this.retiring.delete(packId);
-      const session = this.packs.get(packId);
-      if (session === undefined) continue;
+      const entry = this.packs.get(packId);
+      if (entry === undefined) {
+        throw new Error(`ConnectionInboundPackPool: unknown pack id (${packId})`);
+      }
       this.packs.delete(packId);
-      sessions.push(session);
+      sessions.push(entry.session);
     }
     if (this.packs.size === 0) this.clearLeaseTimer();
-    if (sessions.length === 0) return;
-    await Promise.allSettled(sessions.map(session => session.discard(reason)));
+    await Promise.all(sessions.map(session => session.discard(reason)));
   }
 
   async discardAll(reason?: unknown): Promise<void> {
     this.clearLeaseTimer();
-    const sessions = [...this.packs.values()];
+    const sessions = [...this.packs.values()].map(entry => entry.session);
     this.packs.clear();
     this.retiring.clear();
     if (sessions.length === 0) return;
-    await Promise.allSettled(sessions.map(session => session.discard(reason)));
+    await Promise.all(sessions.map(session => session.discard(reason)));
   }
 
   private ensureLeaseTimer(): void {
     if (this.leaseTimer !== null) return;
     this.leaseTimer = setInterval(() => {
       void this.renewActiveLeases();
-    }, this.leaseRenewIntervalMs);
+    }, PACK_LEASE_RENEW_INTERVAL_MS);
   }
 
   private clearLeaseTimer(): void {
@@ -319,10 +244,9 @@ export class ConnectionInboundPackPool {
 
   private async renewActiveLeases(): Promise<void> {
     const activeKeys: string[] = [];
-    for (const [packId, session] of this.packs) {
+    for (const [packId, entry] of this.packs) {
       if (this.retiring.has(packId)) continue;
-      const packKey = session.getPackFileKey();
-      if (packKey !== null) activeKeys.push(packKey);
+      activeKeys.push(entry.packKey);
     }
     if (activeKeys.length === 0) return;
     try {
@@ -331,7 +255,7 @@ export class ConnectionInboundPackPool {
         Date.now() + SPILLED_FILE_STAGE_GRACE_MS,
       );
     } catch (error) {
-      console.error('[inbound-offload] ws pack lease renewal failed:', error);
+      console.error('[inbound-offload] pack lease renewal failed:', error);
     }
   }
 }

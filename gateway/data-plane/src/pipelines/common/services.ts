@@ -97,6 +97,10 @@ export type BeginWebSocketJsonTurnResult =
     readonly ok: true;
     readonly value: unknown;
     readonly services: GatewayServices;
+    readonly finish: (options: {
+      readonly dumpStatus?: number;
+      readonly collectRetainedBlobKeys: () => ReadonlySet<string>;
+    }) => void;
   }
   | {
     readonly ok: false;
@@ -112,13 +116,6 @@ export interface GatewayWebSocketServices {
     readonly startedAt: number;
     readonly gracefulInterrupt: GracefulInterruptControl;
   }) => Promise<BeginWebSocketJsonTurnResult>;
-  readonly persistTurnDump: (
-    dump: DumpAccumulator,
-    status: number,
-    headers?: ReadonlyArray<readonly [string, string]>,
-  ) => void;
-  readonly discardTurnDump: (dump: DumpAccumulator) => void;
-  readonly reconcileRetainedPacks: (collectRetainedBlobKeys: () => ReadonlySet<string>) => void;
 }
 
 export const createGatewayServices = (options: {

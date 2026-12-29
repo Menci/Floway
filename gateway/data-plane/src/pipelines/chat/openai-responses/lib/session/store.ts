@@ -344,7 +344,7 @@ class RepoOpenAIResponsesStatefulBacking implements OpenAIResponsesStatefulBacki
     private readonly repo: Repo,
     requestStartedAt: number,
     retentionSeconds: number,
-    private readonly sourceFileStore?: FileStore,
+    private readonly sourceFileStore: FileStore,
   ) {
     this.earliestVisibleCutoff = openaiResponsesStateCutoff(requestStartedAt, retentionSeconds);
   }
@@ -530,7 +530,7 @@ const createDurableBacking = (
   repo: Repo,
   policy: OpenAIResponsesStatePolicy,
   requestStartedAt: number,
-  sourceFileStore?: FileStore,
+  sourceFileStore: FileStore,
 ): RepoOpenAIResponsesStatefulBacking | null =>
   policy.retentionSeconds === 0
     ? null
@@ -546,7 +546,7 @@ export const createOpenAIResponsesHttpStore = (
   policy: OpenAIResponsesStatePolicy,
   requestStartedAt: number,
   store: boolean | undefined,
-  sourceFileStore?: FileStore,
+  sourceFileStore: FileStore,
 ): OpenAIResponsesStatefulStore => {
   const durable = createDurableBacking(repo, policy, requestStartedAt, sourceFileStore);
   return new LayeredOpenAIResponsesStatefulStore({
@@ -563,7 +563,7 @@ export interface OpenAIResponsesWebSocketSession {
     policy: OpenAIResponsesStatePolicy,
     requestStartedAt: number,
     store: boolean | undefined,
-    sourceFileStore?: FileStore,
+    sourceFileStore: FileStore,
   ): OpenAIResponsesStatefulStore;
   evictSnapshot(apiKeyId: string, id: string): void;
   collectReferencedBlobFileKeys(): Set<string>;

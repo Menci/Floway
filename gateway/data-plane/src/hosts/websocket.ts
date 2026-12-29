@@ -15,12 +15,10 @@ import { stripFlowayAuthHeaders, webHeaderPairs } from './http.ts';
 import {
   ConnectionInboundPackPool,
   createInboundJsonSpillParser,
-  forEachWebSocketMessageUtf8Chunk,
   INBOUND_JSON_OFFLOAD_BODY_THRESHOLD_BYTES,
   InboundJsonOffloadSession,
   isInboundJsonOffloadEnabled,
-  webSocketMessageUtf8ReachesThreshold,
-} from './inbound-json-offload.ts';
+} from './lib/inbound-json-offload.ts';
 import { createOnDemandDialFactory } from '@floway-dev/gateway-dial';
 import { DumpAccumulator } from '@floway-dev/gateway-dump';
 import {
@@ -48,6 +46,83 @@ import {
   type Result,
   type StreamReader,
 } from '@floway-dev/pipeline';
+
+const MESSAGE_UTF8_CHUNK_BYTES = 64 * 1024;
+const textEncoder = new TextEncoder();
+
+const webSocketMessageUtf8ReachesThreshold = (
+  message: WebSocketMessage,
+  thresholdBytes: number,
+): boolean => {
+  if (message.kind === 'binary') return message.bytes.byteLength >= thresholdBytes;
+  const text = message.text;
+  if (text.length >= thresholdBytes) return true;
+  if (text.length * 3 < thresholdBytes) return false;
+
+  let bytes = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) {
+      bytes += 1;
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+    if (bytes >= thresholdBytes) return true;
+  }
+  return false;
+};
+
+// Yields UTF-8 chunks of a WebSocket message without allocating a full-message
+// `Uint8Array`. Text encoding copies each chunk out of its reused scratch buffer
+// so consumers that retain chunks (such as inline dump buffers) never observe
+// aliasing; binary messages yield zero-copy `subarray` views of `message.bytes`.
+function* webSocketMessageUtf8Chunks(
+  message: WebSocketMessage,
+  chunkBytes: number = MESSAGE_UTF8_CHUNK_BYTES,
+): Generator<Uint8Array, void, void> {
+  if (!Number.isSafeInteger(chunkBytes) || chunkBytes < 4) {
+    throw new RangeError(`chunkBytes must be a safe integer >= 4 (got ${chunkBytes})`);
+  }
+  if (message.kind === 'binary') {
+    const bytes = message.bytes;
+    for (let offset = 0; offset < bytes.byteLength; offset += chunkBytes) {
+      yield bytes.subarray(offset, Math.min(bytes.byteLength, offset + chunkBytes));
+    }
+    return;
+  }
+
+  const text = message.text;
+  if (text.length === 0) return;
+
+  const scratch = new Uint8Array(Math.min(chunkBytes, text.length * 3));
+  let offset = 0;
+  while (offset < text.length) {
+    let sliceEnd = Math.min(text.length, offset + scratch.byteLength);
+    if (sliceEnd < text.length) {
+      const lastUnit = text.charCodeAt(sliceEnd - 1);
+      if (lastUnit >= 0xd800 && lastUnit <= 0xdbff) sliceEnd -= 1;
+    }
+    const slice = offset === 0 && sliceEnd === text.length ? text : text.slice(offset, sliceEnd);
+    const { read, written } = textEncoder.encodeInto(slice, scratch);
+    offset += read;
+    yield scratch.slice(0, written);
+  }
+}
+
+export {
+  webSocketMessageUtf8Chunks as webSocketMessageUtf8ChunksForTesting,
+  webSocketMessageUtf8ReachesThreshold as webSocketMessageUtf8ReachesThresholdForTesting,
+};
 
 // Protocol-agnostic WebSocket host: one upgrade maps to one `host.run(...)`
 // call returning handshake headers and the outbound message stream on
@@ -92,10 +167,10 @@ export const servePipelineWebSocket = async (
   });
 
   // Connection-scoped services shared across turns on this WebSocket: memoized
-  // proxy catalog and web-search backend lookups, plus the stateful outbound
-  // WebSocket slot. Rebuilding the on-demand dial factory on fresh dials keeps
-  // `proxyFallbackList` aligned with reloaded upstream snapshots while reusing
-  // the connection's proxy catalog.
+  // proxy catalog and web-search backend lookups, the stateful outbound
+  // WebSocket slot, and the retained inbound-pack pool. Rebuilding the
+  // on-demand dial factory on fresh dials keeps `proxyFallbackList` aligned
+  // with reloaded upstream snapshots while reusing the connection's proxy catalog.
   const connectionProxyCatalog = createOnDemandDialFactory({
     repo: bindings.repo,
     runtimeLocation,
@@ -191,7 +266,6 @@ export const servePipelineWebSocket = async (
               path: upgradePath,
               headers: rawUpgradeHeaders,
             },
-            null,
             startedAt,
             {
               repo: bindings.repo,
@@ -231,24 +305,11 @@ export const servePipelineWebSocket = async (
             auth,
             signal: connectionAbortController.signal,
           });
-          const parseFailure: { failed: boolean; cause: unknown } = { failed: false, cause: undefined };
-          const totalBytes = await forEachWebSocketMessageUtf8Chunk(message, async chunk => {
-            try {
-              await parser!.feed(chunk);
-            } catch (error) {
-              if (error instanceof JsonStreamParseError) {
-                parseFailure.failed = true;
-                parseFailure.cause = error;
-                return false;
-              }
-              throw error;
-            }
+          let totalBytes = 0;
+          for (const chunk of webSocketMessageUtf8Chunks(message)) {
+            await parser.feed(chunk);
             await requestDump?.write(chunk);
-            return true;
-          });
-          if (parseFailure.failed) {
-            await abortTurnResources(parseFailure.cause);
-            return { ok: false, cause: parseFailure.cause };
+            totalBytes += chunk.byteLength;
           }
           // Finish dump upload before finalizing the offload parser so dump
           // compression buffers are released first.
@@ -256,15 +317,7 @@ export const servePipelineWebSocket = async (
             requestDumpFinished = true;
             await requestDump.finish(totalBytes);
           }
-          try {
-            parsedValue = await parser.finish();
-          } catch (error) {
-            if (error instanceof JsonStreamParseError) {
-              await abortTurnResources(error);
-              return { ok: false, cause: error };
-            }
-            throw error;
-          }
+          parsedValue = await parser.finish();
           if (await offload.commit()) {
             connectionPackPool.register(offload);
           }
@@ -276,15 +329,20 @@ export const servePipelineWebSocket = async (
             return { ok: false, cause };
           }
           if (requestDump !== null) {
-            const totalBytes = await forEachWebSocketMessageUtf8Chunk(message, async chunk => {
+            let totalBytes = 0;
+            for (const chunk of webSocketMessageUtf8Chunks(message)) {
               await requestDump.write(chunk);
-            });
+              totalBytes += chunk.byteLength;
+            }
             requestDumpFinished = true;
             await requestDump.finish(totalBytes);
           }
         }
       } catch (error) {
         await abortTurnResources(error);
+        if (error instanceof JsonStreamParseError) {
+          return { ok: false, cause: error };
+        }
         throw error;
       }
 
@@ -301,45 +359,49 @@ export const servePipelineWebSocket = async (
         ...(withUpstreamKind !== undefined ? { withUpstreamKind } : {}),
       });
 
-      return { ok: true, value: parsedValue, services };
-    },
-    persistTurnDump: (dump, status, headers = []) => {
-      const task = (async () => {
-        await host.drainBackground();
-        await dump.writeCaptured({
-          status,
-          headers,
-          rawCaptured: false,
-          streamed: true,
-          bytes: new Uint8Array(),
-          payloadBytes: dump.sentPayloadBytes,
-          streamError: null,
-        });
-      })().catch(error => {
-        console.error('[dump] archive write failed:', error);
-      });
-      postTurnTail = postTurnTail.then(() => task);
-    },
-    discardTurnDump: dump => {
-      const task = (async () => {
-        await host.drainBackground();
-        await dump.discard();
-      })().catch(error => {
-        console.error('[dump] staged discard failed:', error);
-      });
-      postTurnTail = postTurnTail.then(() => task);
-    },
-    reconcileRetainedPacks: collectRetainedBlobKeys => {
-      if (connectionPackPool.size === 0) return;
-      const toDiscard = connectionPackPool.collectUnreferencedPackIds(collectRetainedBlobKeys());
-      if (toDiscard.length === 0) return;
-      const task = (async () => {
-        await host.drainBackground();
-        await connectionPackPool.discardPacks(toDiscard);
-      })().catch(error => {
-        console.error('[inbound-offload] ws pack discard failed:', error);
-      });
-      postTurnTail = postTurnTail.then(() => task);
+      const finish = ({
+        dumpStatus,
+        collectRetainedBlobKeys,
+      }: {
+        readonly dumpStatus?: number;
+        readonly collectRetainedBlobKeys: () => ReadonlySet<string>;
+      }): void => {
+        const toDiscard = connectionPackPool.size === 0
+          ? []
+          : connectionPackPool.retireUnreferencedPackIds(collectRetainedBlobKeys());
+        if (dump === null && toDiscard.length === 0) return;
+        const task = (async () => {
+          await host.drainBackground();
+          if (dump !== null) {
+            try {
+              if (dumpStatus !== undefined) {
+                await dump.writeCaptured({
+                  status: dumpStatus,
+                  headers: [],
+                  rawCaptured: false,
+                  streamed: true,
+                  bytes: new Uint8Array(),
+                  payloadBytes: dump.sentPayloadBytes,
+                  streamError: null,
+                });
+              } else {
+                await dump.discard();
+              }
+            } catch (error) {
+              console.error(
+                dumpStatus !== undefined ? '[dump] archive write failed:' : '[dump] staged discard failed:',
+                error,
+              );
+            }
+          }
+          if (toDiscard.length > 0) {
+            await connectionPackPool.discardPacks(toDiscard);
+          }
+        })();
+        postTurnTail = postTurnTail.then(() => task);
+      };
+
+      return { ok: true, value: parsedValue, services, finish };
     },
   };
 

@@ -3,6 +3,7 @@ import {
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
   panicHttpStatus,
+  type BeginWebSocketJsonTurnResult,
   type GatewayCoreOutput,
   type GatewayServices,
   type WebSocketSessionContext,
@@ -35,6 +36,7 @@ import {
 } from './stream.ts';
 import type { DumpAccumulator } from '@floway-dev/gateway-dump';
 import type { WebSocketMessage } from '@floway-dev/http';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   compose,
   getHeader,
@@ -43,6 +45,7 @@ import {
 } from '@floway-dev/pipeline';
 import {
   OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA,
+  type CanonicalOpenAIResponsesPayload,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import {
@@ -64,10 +67,8 @@ export const openaiResponsesWebSocketTurnPipeline = compose({
   ],
 });
 
-// Orchestrates one logical WebSocket `response.create` turn: per-turn
-// re-authentication, frame parsing/offloading, shared session hydration,
-// shared `webSocketTurn` invocation, WebSocket stream delivery, and post-turn
-// retained pack reconciliation.
+type FinishWebSocketTurn = Extract<BeginWebSocketJsonTurnResult, { readonly ok: true }>['finish'];
+
 export const runOpenAIResponsesWebSocketTurn = async (options: {
   readonly ctx: WebSocketSessionContext;
   readonly wsSession: OpenAIResponsesWebSocketSession;
@@ -78,15 +79,10 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
   const connectionSignal = ctx.scope.signal;
   let eventId: string | undefined;
   let dump: DumpAccumulator | null = null;
-  let dumpPersisted = false;
+  let finishTurn: FinishWebSocketTurn | null = null;
+  let dumpStatus: number | undefined;
   let apiKeyId: string | undefined;
   let previousResponseId: string | undefined;
-
-  const persistDump = (status: number): void => {
-    if (dump === null || dumpPersisted) return;
-    dumpPersisted = true;
-    ctx.scope.services.persistTurnDump(dump, status);
-  };
 
   const evictPreviousSnapshot = (): void => {
     if (apiKeyId === undefined || previousResponseId === undefined) return;
@@ -109,7 +105,7 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
     const retryAfter = getHeader(headers, 'retry-after');
     const errorBody = normalizeErrorBody(errorPayloadFromOperationError(error), status);
     failTurn(status, errorBody, retryAfter);
-    persistDump(status);
+    dumpStatus = status;
   };
 
   try {
@@ -128,7 +124,8 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
     const createdAt = Math.floor(startedAt / 1000);
     const gracefulInterrupt = createGracefulInterruptController();
     let turnServices: GatewayServices;
-    let frame: ReturnType<typeof validateWebSocketCreateFrame>;
+    let requestedModelId: string;
+    let payload: CanonicalOpenAIResponsesPayload<TextValue>;
     {
       const began = await ctx.scope.services.beginJsonTurn({
         auth: authed.auth,
@@ -141,25 +138,26 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
         emitWsError(ctx, 400, formatWebSocketJsonParseError(began.cause));
         return;
       }
+      finishTurn = began.finish;
       turnServices = began.services;
       dump = turnServices.dump;
-      frame = validateWebSocketCreateFrame(began.value);
+      const frame = validateWebSocketCreateFrame(began.value);
+      eventId = frame.eventId;
+      if (!frame.ok) {
+        emitWsError(ctx, frame.status, frame.error, eventId);
+        return;
+      }
+      requestedModelId = frame.modelId;
+      payload = frame.payload;
     }
 
-    eventId = frame.eventId;
-    if (!frame.ok) {
-      emitWsError(ctx, frame.status, frame.error, eventId);
-      return;
-    }
-
-    const { modelId: requestedModelId, payload } = frame;
     previousResponseId = payload.previous_response_id ?? undefined;
 
     const resolvedSession = await resolveSessionInput(payload, turnServices, wsSession);
     if (!resolvedSession.ok) {
       const described = describeOpenAIResponsesSessionError(resolvedSession.error);
       failTurn(described.status, normalizeErrorBody(described.error, described.status));
-      persistDump(described.status);
+      dumpStatus = described.status;
       return;
     }
 
@@ -206,10 +204,8 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
       if (connectionSignal.aborted) return;
       const status = panicHttpStatus(error);
       failTurn(status, serverErrorEnvelope(error));
-      if (dump !== null) {
-        dump.failed(error);
-        persistDump(status);
-      }
+      dump?.failed(error);
+      dumpStatus = status;
       return;
     }
 
@@ -220,7 +216,7 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
     }
 
     reader = ctx.scope.open(res.response.value.body);
-    await deliverWebSocketTurnStream({
+    dumpStatus = await deliverWebSocketTurnStream({
       ctx,
       reader,
       turn,
@@ -229,7 +225,6 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
       requestedModelId,
       eventId,
       dump,
-      persistDump,
       gracefulInterrupt,
       cancelTurnCall,
       teardownTurnCall,
@@ -240,14 +235,12 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
     if (connectionSignal.aborted) return;
     const status = panicHttpStatus(error);
     failTurn(status, serverErrorEnvelope(error));
-    if (dump !== null) {
-      dump.failed(error);
-      persistDump(status);
-    }
+    dump?.failed(error);
+    dumpStatus = status;
   } finally {
-    if (dump !== null && !dumpPersisted) {
-      ctx.scope.services.discardTurnDump(dump);
-    }
-    ctx.scope.services.reconcileRetainedPacks(() => wsSession.collectReferencedBlobFileKeys());
+    finishTurn?.({
+      ...(dumpStatus !== undefined ? { dumpStatus } : {}),
+      collectRetainedBlobKeys: () => wsSession.collectReferencedBlobFileKeys(),
+    });
   }
 };

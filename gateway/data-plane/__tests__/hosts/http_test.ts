@@ -405,8 +405,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     const runDump = async (translated: boolean) => {
       const dump = new DumpAccumulator(
         makeTestApiKey({ dumpRetentionSeconds: 3600 }),
-        { method: 'POST', path: '/v1/messages', headers: [], bodyByteLength: 2, streamError: null },
-        textEncoder.encode('{}'),
+        { method: 'POST', path: '/v1/messages', headers: [] },
         Date.now(),
         { repo: env.repo, dumpStore: env.bindings.dumpStore, dumpBroker: env.bindings.dumpBroker },
       );

@@ -18,8 +18,8 @@ import {
   INBOUND_JSON_OFFLOAD_BODY_THRESHOLD_BYTES,
   InboundJsonOffloadSession,
   isInboundJsonOffloadEnabled,
-} from './inbound-json-offload.ts';
-import { parseMultipartZeroCopy } from './multipart.ts';
+} from './lib/inbound-json-offload.ts';
+import { parseMultipartZeroCopy } from './lib/multipart.ts';
 import { DumpAccumulator } from '@floway-dev/gateway-dump';
 import type { Repo } from '@floway-dev/gateway-repo';
 import {
@@ -172,7 +172,7 @@ const feedOffloadChunk = async (
 // `spillSchema` hold raw chunks in `pending` until
 // `INBOUND_JSON_OFFLOAD_BODY_THRESHOLD_BYTES` is declared or received, so
 // smaller bodies skip the `site_settings` lookup while larger chunked bodies
-// can replay those chunks into `createJsonSpillStreamParser`.
+// can replay those chunks into `createInboundJsonSpillParser`.
 const readAndParseNonMultipartHttpBody = async (
   rawBody: ReadableStream<Uint8Array>,
   declaredLength: number | null,
@@ -554,7 +554,6 @@ const launchInboundHttpCall = async (
           path: c.req.path,
           headers: webHeaderPairs(c.req.raw.headers),
         },
-        null,
         startedAt,
         {
           repo: bindings.repo,

@@ -90,7 +90,7 @@ export const openaiResponsesWebSocketSessionStage = createWebSocketSessionStage(
         }
 
         // Hold the raw frame in a mutable cell so the turn queue closure
-        // releases it as soon as `prepareWebSocketTurn` consumes it.
+        // releases it as soon as `runOpenAIResponsesWebSocketTurn` consumes it.
         let pendingMessage: WebSocketMessage | null = message;
         turnQueue = turnQueue
           .then(async () => {

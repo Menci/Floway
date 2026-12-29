@@ -219,8 +219,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     await saveUpstreamForTest(baseEnv.repo.upstreams, customRecord('up_3'));
     const dump = new DumpAccumulator(
       makeTestApiKey({ dumpRetentionSeconds: 3600 }),
-      { method: 'POST', path: '/v1/chat/completions', headers: [], bodyByteLength: 2, streamError: null },
-      new Uint8Array([123, 125]),
+      { method: 'POST', path: '/v1/chat/completions', headers: [] },
       Date.now(),
       { repo: baseEnv.repo, dumpStore: baseEnv.bindings.dumpStore, dumpBroker: baseEnv.bindings.dumpBroker },
     );
@@ -287,8 +286,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     await saveUpstreamForTest(nativeWinBaseEnv.repo.upstreams, customRecord('up_2'));
     const nativeWinDump = new DumpAccumulator(
       makeTestApiKey({ dumpRetentionSeconds: 3600 }),
-      { method: 'POST', path: '/v1/chat/completions', headers: [], bodyByteLength: 2, streamError: null },
-      new Uint8Array([123, 125]),
+      { method: 'POST', path: '/v1/chat/completions', headers: [] },
       Date.now(),
       { repo: nativeWinBaseEnv.repo, dumpStore: nativeWinBaseEnv.bindings.dumpStore, dumpBroker: nativeWinBaseEnv.bindings.dumpBroker },
     );
@@ -337,8 +335,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     const preDialBaseEnv = createTestPipelineEnv();
     const preDialDump = new DumpAccumulator(
       makeTestApiKey({ dumpRetentionSeconds: 3600 }),
-      { method: 'POST', path: '/v1/chat/completions', headers: [], bodyByteLength: 2, streamError: null },
-      new Uint8Array([123, 125]),
+      { method: 'POST', path: '/v1/chat/completions', headers: [] },
       Date.now(),
       { repo: preDialBaseEnv.repo, dumpStore: preDialBaseEnv.bindings.dumpStore, dumpBroker: preDialBaseEnv.bindings.dumpBroker },
     );
@@ -595,8 +592,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       await saveUpstreamForTest(baseEnv.repo.upstreams, customRecord('up_2'));
       const dump = new DumpAccumulator(
         makeTestApiKey({ dumpRetentionSeconds: 3600 }),
-        { method: 'POST', path: '/v1/embeddings', headers: [], bodyByteLength: 2, streamError: null },
-        new Uint8Array([123, 125]),
+        { method: 'POST', path: '/v1/embeddings', headers: [] },
         Date.now(),
         { repo: baseEnv.repo, dumpStore: baseEnv.bindings.dumpStore, dumpBroker: baseEnv.bindings.dumpBroker },
       );
