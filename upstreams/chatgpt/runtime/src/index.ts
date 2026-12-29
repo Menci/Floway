@@ -26,6 +26,7 @@ export { pricingForChatGPTPublicModelId } from './pricing.ts';
 export {
   clearChatGPTQuota,
   getChatGPTQuota,
+  putChatGPTQuota,
 } from './quota.ts';
 export {
   ChatGPTRateLimitResetRequestError,

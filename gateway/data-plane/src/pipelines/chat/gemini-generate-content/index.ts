@@ -2,15 +2,15 @@ import {
   applyTranslationDumpStage,
   createInboundEarlyStreamStage,
   createResolveCandidatesStage,
+  createRunFailoverStage,
   createStampResponseIdStage,
   defineHttpRoute,
   encodeHttpStage,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
-  runFailoverStage,
 } from '../../common/index.ts';
-import { renderGeminiHostError } from '../../common/lib/gemini-errors.ts';
+import { geminiQuotaErrorPayload, renderGeminiHostError } from '../../common/lib/gemini-errors.ts';
 import {
   openaiImagesEditsTarget,
   openaiImagesGenerationsTarget,
@@ -86,7 +86,7 @@ const geminiGenerateContentGeneratePipeline = compose({
       routingUnavailableError: geminiGenerateContentRoutingUnavailableError,
     }),
     applyTranslationDumpStage,
-    runFailoverStage,
+    createRunFailoverStage(geminiQuotaErrorPayload),
     createProjectAffinityIngressStage('geminiGenerateContent', {
       project: projectGeminiGenerateContentAffinityIngress,
     }),

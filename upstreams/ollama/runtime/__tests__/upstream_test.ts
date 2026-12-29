@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 
 import { ollamaPipelines } from '../src/pipelines/index.ts';
 import { ollamaUpstreamRegistration } from '../src/registration.ts';
-import { CREDIT_BALANCE, USAGE_TOTALS } from './usage-fixture.ts';
+import { accountUsage, CREDIT_BALANCE, LEGACY_BALANCE, USAGE_TOTALS } from './usage-fixture.ts';
 import { isReplayableBody, readReplayableBody, type Fetcher, type FetchInit } from '@floway-dev/http';
 import { isStream, type HostScope } from '@floway-dev/pipeline';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
@@ -23,6 +23,7 @@ import {
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
 import { stubUpstreamRuntimeRepo, stubUpstreamServices } from '@floway-dev/upstream/testing';
+import type { OllamaUsageData } from '@floway-dev/upstream-ollama-shared';
 
 const readBodyInit = async (body: FetchInit['body']): Promise<BodyInit | null> =>
   isReplayableBody(body) ? await readReplayableBody(body) : (body ?? null);
@@ -519,4 +520,16 @@ describe('ollamaUpstreamRegistration', () => {
     expect(seen[2]!.beta).toBe('context-1m');
     expect('stream' in seen[3]!.body).toBe(false);
   });
+});
+
+test('reads Ollama period limits and legacy window deadlines independently', () => {
+  const nextReset = (data: OllamaUsageData, name: string, labels: Record<string, string>) => {
+    const upstream = buildRecord({ state: { usageProbe: { attemptedAt: 1, observation: { fetchedAt: 1, data }, error: null } } });
+    return ollamaUpstreamRegistration.readUpstreamMetricResetAt!(upstream, { name, labels });
+  };
+  expect(nextReset(accountUsage(), 'balance.usd', { source: 'included' })).toBe(CREDIT_BALANCE.included.period.until);
+  const legacy = { balance: LEGACY_BALANCE, usage: USAGE_TOTALS };
+  expect(nextReset(legacy, 'quota.remaining_percent', { window: 'session' })).toBe(LEGACY_BALANCE.included.session.resets_at);
+  expect(nextReset(legacy, 'quota.remaining_percent', { window: 'weekly' })).toBe(LEGACY_BALANCE.included.weekly.resets_at);
+  expect(nextReset(legacy, 'balance.usd', { source: 'included' })).toBe(null);
 });

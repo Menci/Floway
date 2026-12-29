@@ -33,6 +33,7 @@ import {
   SUPPORTED_LANGUAGES,
   type MetricsBucketGranularity,
   tokenUsageUnattributedUserId,
+  upstreamMetricIdentitySchema,
 } from '@floway-dev/gateway-contracts';
 import {
   disabledPublicModelIdsSchema,
@@ -44,7 +45,7 @@ import {
   upstreamHueSchema,
   upstreamModelSchema,
 } from '@floway-dev/upstream-control-plane';
-import { MODEL_KINDS, normalizeUpstreamMetricIdentity, QUOTA_DISPLAYS, UPSTREAM_KIND_PATTERN } from '@floway-dev/upstream-shared';
+import { MODEL_KINDS, QUOTA_DISPLAYS, UPSTREAM_KIND_PATTERN } from '@floway-dev/upstream-shared';
 
 // --- auth ---
 
@@ -469,7 +470,7 @@ export const siteSettingsBody = z.object({
 
 // Bump EXPORT_VERSION unconditionally whenever the export/import payload schema
 // changes; incrementing this version never requires human approval.
-export const EXPORT_VERSION = 34;
+export const EXPORT_VERSION = 40;
 
 export const importBody = z.object({
   version: z.literal(EXPORT_VERSION, {
@@ -591,23 +592,12 @@ export const upstreamMetricSeriesQuery = z.object({
   before: z.string().regex(/^\d+$/).transform(Number).pipe(z.int().positive()).exactOptional(),
 });
 
-// The shared normalizer preserves every label key, including those omitted by z.record.
-const metricIdentity = z.object({ name: z.string(), labels: z.unknown() }).transform(({ name, labels }, ctx) => {
-  try {
-    return normalizeUpstreamMetricIdentity(name, labels);
-  } catch (error) {
-    if (!(error instanceof TypeError)) throw error;
-    ctx.addIssue({ code: 'custom', message: error.message });
-    return z.NEVER;
-  }
-});
-
 export const upstreamMetricResetsBody = z.object({
   upstream_id: z.string().min(1),
   kind: z.string().regex(UPSTREAM_KIND_PATTERN, 'Invalid upstream kind').exactOptional(),
   view: z.enum(['history', 'cycle']).exactOptional(),
-  metric: metricIdentity,
-  full: z.union([z.literal(0), z.literal(100), metricIdentity]),
+  metric: upstreamMetricIdentitySchema,
+  full: z.union([z.literal(0), z.literal(100), upstreamMetricIdentitySchema]),
   before: z.int().positive(),
   from: z.int().nonnegative().exactOptional(),
 }).refine(({ from, before }) => from === undefined || from < before, { message: 'Invalid reset interval' });

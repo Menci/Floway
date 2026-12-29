@@ -47,6 +47,7 @@ test('metrics contain percentages of subscription quota with used and remaining 
   const remaining = resolveUpstreamMetricDisplay(metrics[0], { quotaDisplay: 'remaining' })!;
   expect(used.unit).toBe('percent');
   expect(used.windowSeconds).toBe(18_000);
+  expect(remaining.resetAt).toBe(0);
   expect(used.toDisplayValue(25)).toBe(25);
   expect(remaining.toDisplayValue(25)).toBe(75);
   expect(resolveUpstreamMetricDisplay({ name: 'balance.usd', labels: {} }, { quotaDisplay: 'used' })).toBeNull();

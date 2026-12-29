@@ -57,6 +57,7 @@ describe('translation resources', () => {
       'monitoring',
       'directory',
       'permissions',
+      'quotas',
       'backupRestore',
       'plugins',
       'settings',

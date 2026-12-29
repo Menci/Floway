@@ -19,4 +19,4 @@ export {
   type ChatGPTQuotaSnapshotMap,
   type ChatGPTUpstreamState,
 } from './state.ts';
-export { chatgptMetrics, resolveUpstreamMetricDisplays } from './upstream-metrics.ts';
+export { chatgptMetrics, chatgptQuotaWindows, resolveUpstreamMetricDisplay, resolveUpstreamMetricDisplays } from './upstream-metrics.ts';

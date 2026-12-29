@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { describe, expect, test } from 'vitest';
 
 import { createDataTransferRoutes } from '../../src/data-transfer/routes.ts';
-import { exportQuery, importBody } from '../../src/schemas.ts';
+import { EXPORT_VERSION, exportQuery, importBody } from '../../src/schemas.ts';
 import { testPluginManager, testUpstreamRegistry, installTestUpstreamRegistrations, upstreamRecordToFullJson } from '../test-utils/app.ts';
 import type { PerformanceMetricsRecord, WebSearchUsageRecord, UsageRecord } from '@floway-dev/gateway-contracts';
 import { initDumpBroker, initDumpStore } from '@floway-dev/gateway-dump';
@@ -265,7 +265,7 @@ const doExport = async (app: Hono, includePerformance = false) => {
   return (await resp.json()) as Record<string, any>;
 };
 
-const doImport = async (app: Hono, mode: string, data: unknown, version: unknown = 34) => {
+const doImport = async (app: Hono, mode: string, data: unknown, version: unknown = EXPORT_VERSION) => {
   const resp = await app.request('/import', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -329,7 +329,7 @@ test('import rejects any version other than the current one before deleting data
   await repo.apiKeys.save(KEY_A);
   await saveUpstreamForTest(repo.upstreams, CUSTOM_UPSTREAM);
 
-  const VERSION_ERROR = 'version must be 34 — older export formats are not supported; re-export from the current deployment';
+  const VERSION_ERROR = `version must be ${EXPORT_VERSION} — older export formats are not supported; re-export from the current deployment`;
   const previousV25 = await doImport(app, 'replace', latestImportData(), 25);
   const previousV11 = await doImport(app, 'replace', latestImportData(), 11);
   const ancientVersion = await doImport(app, 'replace', { apiKeys: [] }, 1);
@@ -767,7 +767,7 @@ test('replace-mode import clears sessions before writing users', async () => {
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
     siteSettings: { siteName: null },
-  }, 34);
+  }, EXPORT_VERSION);
 
   assertEquals(result.status, 200);
   // No public listAll on sessions; create a fresh session and check the
@@ -776,7 +776,7 @@ test('replace-mode import clears sessions before writing users', async () => {
   assertEquals(await repo.sessions.deleteByUserId(USER_BOB.id), 0);
 });
 
-test('v34 replace import refuses payload missing user 1', async () => {
+test('replace import refuses payload missing user 1', async () => {
   const { app } = setup();
   const result = await doImport(app, 'replace', {
     ...EMPTY_ACCESS_TRANSFER,
@@ -789,17 +789,27 @@ test('v34 replace import refuses payload missing user 1', async () => {
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
     siteSettings: { siteName: null },
-  }, 34);
+  }, EXPORT_VERSION);
   assertEquals(result.status, 400);
   expect(result.body.error).toContain('user 1');
 });
 
-test('a full v34 export re-imports verbatim — the export→import round trip is closed', async () => {
+test('a full export re-imports verbatim — the export→import round trip is closed', async () => {
   const { app, repo } = setup();
   await repo.users.save(SEED_ADMIN);
   await repo.users.save(USER_BOB);
   await repo.apiKeys.save(KEY_A);
   await repo.apiKeys.save({ ...KEY_B, userId: USER_BOB.id, enabled: false });
+  const quota = {
+    id: crypto.randomUUID(), userId: USER_BOB.id, upstreamId: 'up_copilot_a', limitUsd: '2', hardLimitUsd: '3', enforce: true,
+    reset: { kind: 'upstream' as const, upstreamId: 'up_copilot_a', metric: { name: 'quota.window.used_percent', labels: { window_seconds: 18_000 } } },
+    observedCycleStart: 900, startsAt: 1_000, spentUsd: '2.75', unpriced: true,
+  };
+  const settlement = {
+    id: crypto.randomUUID(), keyId: KEY_B.id, upstream: 'up_copilot_a', timestamp: 1_100, spentUsd: '0.25', unpriced: false,
+  };
+  assertEquals(await repo.userQuotas.insert(quota), true);
+  await repo.usage.setSettlement(settlement);
   await saveUpstreamForTest(repo.upstreams, COPILOT_UPSTREAM);
   await saveUpstreamForTest(repo.upstreams, CUSTOM_UPSTREAM);
   await saveUpstreamForTest(repo.upstreams, AZURE_UPSTREAM, { manualModels: AZURE_MANUAL_MODELS });
@@ -829,16 +839,23 @@ test('a full v34 export re-imports verbatim — the export→import round trip i
   });
 
   const exported = await doExport(app, true);
-  assertEquals(exported.version, 34);
+  assertEquals(exported.version, EXPORT_VERSION);
+  assertEquals(exported.data.userQuotas, [quota]);
+  assertEquals(exported.data.usageSettlements, [settlement]);
 
   // Replace-import the export's own `data`, verbatim. If the export emits any
   // shape the import parser rejects, this 400s — the round trip is the
   // invariant, so this test fails the moment the two sides drift.
-  const result = await doImport(app, 'replace', exported.data, 34);
+  const result = await doImport(app, 'replace', exported.data, EXPORT_VERSION);
   assertEquals(result.status, 200);
   assertEquals(result.body.imported, { users: 2, userPreferences: 0, groups: 0, accessRecords: 0, apiKeys: 2, upstreams: 3, proxies: 0, usage: 2, searchUsage: 2, upstreamMetrics: 0, performance: 2 });
 
   // Spot-check fidelity across collection types (order-independent).
+  const restoredQuota = await repo.userQuotas.get(quota.id);
+  if (restoredQuota === null) throw new Error('restored quota missing');
+  const { revision: _revision, ...quotaValue } = restoredQuota;
+  assertEquals(quotaValue, quota);
+  assertEquals(await repo.usage.listSettlements(), [settlement]);
   assertEquals((await repo.upstreams.list()).find(u => u.id === 'up_copilot_a')?.state, COPILOT_UPSTREAM.state);
   assertEquals((await repo.users.listIncludingDeleted()).find(u => u.id === USER_BOB.id), USER_BOB);
   const restoredKeyB = await repo.apiKeys.findByRawKey(KEY_B.key);

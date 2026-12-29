@@ -17,6 +17,7 @@ import {
   type UpstreamRegistration,
   type UpstreamScheduledOptions,
 } from '@floway-dev/upstream';
+import { resolveUpstreamMetricDisplay } from '@floway-dev/upstream-copilot-shared';
 
 const runCopilotScheduledTask = async (record: UpstreamRecord, options: UpstreamScheduledOptions): Promise<void> => {
   const snapshot = readCopilotUpstreamState(record.state).quotaSnapshot;
@@ -37,6 +38,14 @@ export const copilotUpstreamRegistration: UpstreamRegistration = {
   kind: 'copilot',
   defaultOptions: COPILOT_DEFAULT_OPTIONS,
   catalogMode: 'remote',
+  resolveUpstreamMetricDisplay,
+  readUpstreamMetricResetAt(record, { name, labels }) {
+    if (name !== 'quota.remaining' || typeof labels.quota !== 'string') return null;
+    const snapshot = readCopilotUpstreamState(record.state).quotaSnapshot?.data;
+    if (snapshot === undefined || !Object.hasOwn(snapshot.quotas, labels.quota)) return null;
+    const quota = snapshot.quotas[labels.quota]!;
+    return quota.unlimited || quota.entitlement === 0 ? null : snapshot.reset_at;
+  },
   pipelines: copilotPipelines,
   getModels: getCopilotModels,
   runScheduledTask: runCopilotScheduledTask,

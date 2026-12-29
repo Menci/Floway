@@ -41,8 +41,11 @@ export type {
   OutboundHttpRequest,
 } from './http/types.ts';
 
-export { normalizeUpstreamMetricIdentity } from '@floway-dev/upstream-shared';
-export type { UpstreamMetricLabels } from '@floway-dev/upstream-shared';
+export { normalizeUpstreamMetricIdentity, upstreamMetricIdentityKey } from '@floway-dev/upstream-shared';
+export type {
+  UpstreamMetricIdentity,
+  UpstreamMetricLabels,
+} from '@floway-dev/upstream-shared';
 
 export { recordUpstreamMetrics } from './metrics/record.ts';
 

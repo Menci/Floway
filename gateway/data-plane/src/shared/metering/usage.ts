@@ -1,5 +1,4 @@
 import {
-  currentHour,
   sumInputTokenQuantities,
   tokenUsageQuantities,
   usageMetrics,
@@ -7,7 +6,8 @@ import {
   type TokenUsage,
   type UsageQuantities,
 } from '@floway-dev/gateway-contracts';
-import { getRepo, type Repo } from '@floway-dev/gateway-repo';
+import { chargeUserQuota, getRepo, quotaChargeForMetrics, type Repo, usageHourAt } from '@floway-dev/gateway-repo';
+import type { BackgroundScheduler } from '@floway-dev/platform';
 import { priceRequest, type PricingContext } from '@floway-dev/pricing';
 
 const TOKEN_USAGE_KEYS = ['input', 'input_cache_read', 'input_cache_write', 'input_cache_write_1h', 'input_image', 'output', 'output_image'] as const satisfies readonly Exclude<keyof TokenUsage, 'tier'>[];
@@ -191,25 +191,35 @@ const pricingContextFromUsage = (measurement: UsageMeasurement): PricingContext 
 };
 
 export const recordUsage = async (
-  keyId: string,
+  { apiKeyId, userId, backgroundScheduler }: { apiKeyId: string; userId: number; backgroundScheduler: BackgroundScheduler },
   modelIdentity: MeteredModelIdentity,
   measurement: UsageMeasurement,
   repo: Repo = getRepo(),
 ): Promise<void> => {
   const priced = priceRequest(modelIdentity.pricing, pricingContextFromUsage(measurement));
   const metrics = usageMetrics(measurement.quantities, priced.rates);
-  await Promise.all([
-    repo.usage.record({
-      keyId,
-      model: modelIdentity.model,
-      upstream: modelIdentity.upstream,
-      hour: currentHour(),
-      pricingSelector: priced.selector,
-      requests: 1,
-      metrics,
-    }),
-    repo.apiKeys.setLastUsedAt(keyId, new Date().toISOString()),
-  ]);
+  const timestamp = Date.now();
+  const cost = quotaChargeForMetrics(metrics);
+  const settlement = { ...cost, id: crypto.randomUUID(), keyId: apiKeyId, upstream: modelIdentity.upstream, timestamp };
+  const usage = repo.usage.record({
+    keyId: apiKeyId,
+    model: modelIdentity.model,
+    upstream: modelIdentity.upstream,
+    hour: usageHourAt(timestamp),
+    pricingSelector: priced.selector,
+    requests: 1,
+    metrics,
+  }, settlement);
+  const charge = chargeUserQuota(repo, userId, modelIdentity.upstream, cost);
+  const lastUsed = repo.apiKeys.setLastUsedAt(apiKeyId, new Date(timestamp).toISOString());
+  // Keep all writes alive after a disconnect. Await the original promises
+  // for the counters or usage history needed by the next quota check.
+  backgroundScheduler(Promise.all([
+    usage.catch(error => console.error('Floway: failed to record usage telemetry', error)),
+    charge.catch(error => console.error('Floway: failed to settle user quota', error)),
+    lastUsed.catch(error => console.error('Floway: failed to update the last-used API key timestamp', error)),
+  ]));
+  if (await charge) await usage;
 };
 
 // The complete, canonical view of what an upstream turn cost, read from that

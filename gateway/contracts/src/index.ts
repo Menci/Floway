@@ -173,7 +173,7 @@ export {
   type PerformanceMetricsContext,
   type MeteredModelIdentity,
 } from './metrics.ts';
-export type { UpstreamMetricRecord } from './upstream-metric-types.ts';
+export { upstreamMetricIdentitySchema, type UpstreamMetricRecord } from './upstream-metric-types.ts';
 export {
   type DisplayUsageByUserRecord,
   type DisplayUsageMetric,

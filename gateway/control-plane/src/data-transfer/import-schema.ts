@@ -21,8 +21,8 @@ import {
   type UserPreferences,
   type WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
-import type { ApiKey, ClientSettingsRecord, Group, SiteSettings, User } from '@floway-dev/gateway-repo';
-import { parseServerSecret, SEED_ADMIN_USER_ID } from '@floway-dev/gateway-repo';
+import type { ApiKey, ClientSettingsRecord, Group, QuotaRecord, SiteSettings, UsageSettlement, User } from '@floway-dev/gateway-repo';
+import { quotaRecordSchema, parseServerSecret, SEED_ADMIN_USER_ID } from '@floway-dev/gateway-repo';
 import type { WebSearchConfig } from '@floway-dev/gateway-web-search';
 import { parseWebSearchConfigStrict } from '@floway-dev/gateway-web-search';
 import {
@@ -57,12 +57,14 @@ export interface SerializedProxy {
 export interface ParsedImportData {
   users: User[];
   userPreferences: Array<{ userId: number; preferences: UserPreferences }>;
+  userQuotas: QuotaRecord[];
   groups: Array<Group & { memberIds: number[] }>;
   accessRecords: AccessRecordInput[];
   apiKeys: ApiKey[];
   upstreams: ImportedUpstream[];
   proxies: SerializedProxy[];
   usage: UsageRecord[];
+  usageSettlements: UsageSettlement[];
   searchUsage: WebSearchUsageRecord[];
   upstreamMetrics: UpstreamMetricRecord[];
   performance: PerformanceMetricsRecord[];
@@ -558,6 +560,15 @@ const siteSettingsSchema = z.object({
   siteName: z.string().max(64).nullable().transform(value => value == null || value.trim() === '' ? null : value.trim()),
 }).strict();
 
+const usageSettlementSchema = z.object({
+  id: quotaRecordSchema.shape.id,
+  keyId: z.string().min(1),
+  upstream: z.string().min(1).nullable(),
+  timestamp: z.number().int().nonnegative(),
+  spentUsd: quotaRecordSchema.shape.spentUsd,
+  unpriced: z.boolean(),
+});
+
 const parseUpstreamsCollection = async (
   value: unknown,
   registry: UpstreamControlPlaneRegistry,
@@ -656,6 +667,18 @@ export const parseImportData = async (
     },
   });
   if (userPreferences.type === 'invalid') return userPreferences;
+  const userQuotas = parseCollection('userQuotas', quotaRecordSchema, value.userQuotas, { arrayError: 'userQuotas must be an array', optional: true });
+  if (userQuotas.type === 'invalid') return userQuotas;
+  const activeUserIds = new Set(users.records.filter(user => user.deletedAt === null).map(user => user.id));
+  const quotaIds = new Set<string>();
+  const quotaScopes = new Set<string>();
+  for (const quota of userQuotas.records) {
+    if (!activeUserIds.has(quota.userId)) return { type: 'invalid', error: 'invalid userQuotas: quota must belong to an active user in the payload' };
+    const scope = JSON.stringify([quota.userId, quota.upstreamId]);
+    if (quotaIds.has(quota.id) || quotaScopes.has(scope)) return { type: 'invalid', error: 'invalid userQuotas: duplicate quota id or scope' };
+    quotaIds.add(quota.id);
+    quotaScopes.add(scope);
+  }
   const groups = parseCollection('groups', groupTransferSchema, value.groups, {
     arrayError: 'groups must be an array',
     validateInput: (input, _index, prior) => {
@@ -713,6 +736,13 @@ export const parseImportData = async (
 
   const usage = parseCollection('usage', usageSchema, value.usage, { arrayError: 'usage must be an array' });
   if (usage.type === 'invalid') return usage;
+  const settlements = parseCollection('usageSettlements', usageSettlementSchema, value.usageSettlements, {
+    arrayError: 'usageSettlements must be an array', optional: true,
+  });
+  if (settlements.type === 'invalid') return settlements;
+  if (new Set(settlements.records.map(record => record.id)).size !== settlements.records.length) {
+    return { type: 'invalid', error: 'invalid usageSettlements: duplicate settlement id' };
+  }
   const upstreams = await parseUpstreamsCollection(value.upstreams, registry, withUpstreamKind);
   if (upstreams.type === 'invalid') return upstreams;
   const upstreamIds = new Map<string, number>();
@@ -774,12 +804,14 @@ export const parseImportData = async (
     data: {
       users: users.records,
       userPreferences: userPreferences.records,
+      userQuotas: userQuotas.records,
       groups: groups.records,
       accessRecords: accessRecords.records,
       apiKeys: apiKeys.records,
       upstreams: upstreams.records,
       proxies: proxies.records,
       usage: usage.records,
+      usageSettlements: settlements.records,
       searchUsage: searchUsage.records,
       upstreamMetrics: upstreamMetrics.records,
       performance,

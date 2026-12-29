@@ -8,7 +8,7 @@ import {
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
-  runFailoverStage,
+  createRunFailoverStage,
 } from '../../common/index.ts';
 import {
   affinityCodecFor,
@@ -24,6 +24,7 @@ import {
   unwrapAnthropicMessagesAffinity,
 } from './lib/affinity.ts';
 import {
+  anthropicMessagesErrorBody,
   operationErrorToAnthropicMessagesErrorEvent,
   renderAnthropicMessagesHostError,
   anthropicMessagesMissingModelError,
@@ -81,7 +82,7 @@ export const anthropicMessagesRoute = defineHttpRoute(
         routingUnavailableError: anthropicMessagesRoutingUnavailableError,
       }),
       applyTranslationDumpStage,
-      runFailoverStage,
+      createRunFailoverStage(message => anthropicMessagesErrorBody('rate_limit_error', message)),
       createProjectAffinityIngressStage('anthropicMessages', {
         project: projectAnthropicMessagesAffinityIngress,
       }),

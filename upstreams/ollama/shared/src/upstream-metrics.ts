@@ -15,7 +15,7 @@ export const ollamaMetrics = (body: unknown): UpstreamMetrics => {
   return metrics;
 };
 
-const resolveUpstreamMetricDisplay = ({ name, labels }: UpstreamMetricIdentity, options: UpstreamMetricDisplayOptions): UpstreamMetricDisplay | null => {
+export const resolveUpstreamMetricDisplay = ({ name, labels }: UpstreamMetricIdentity, options: UpstreamMetricDisplayOptions): UpstreamMetricDisplay | null => {
   if (name === 'quota.remaining_percent' && typeof labels.window === 'string') {
     const session = labels.window === 'session';
     return quotaPercentDisplay(options, 'remaining', {
@@ -52,8 +52,10 @@ const resolveUpstreamMetricDisplay = ({ name, labels }: UpstreamMetricIdentity, 
   } else return null;
 
   return {
+    name: metricName, labelKey, unit: 'usd', axisPriority, windowSeconds: null,
+    emptyValue: balance && labels.source === 'purchased' ? 0 : null, form: balance || allowance ? 'line' : 'area',
     ...(balance && labels.source === 'included' && { resetAt: { name: 'allowance.usd', labels } }),
-    name: metricName, labelKey, unit: 'usd', axisPriority, windowSeconds: null, emptyValue: balance && labels.source === 'purchased' ? 0 : null, form: balance || allowance ? 'line' : 'area', toDisplayValue: value => value,
+    toDisplayValue: value => value,
   };
 };
 

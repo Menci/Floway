@@ -24,7 +24,7 @@ import type {
 import { notifyDisabledBestEffort } from '@floway-dev/gateway-dump';
 import type { PluginManager } from '@floway-dev/gateway-plugins';
 import { groupNameKey, getRepo } from '@floway-dev/gateway-repo';
-import type { ApiKey, ClientSettingsRecord, Group, SiteSettings, StoredUpstreamRecord, User, UserPreferencesRepo } from '@floway-dev/gateway-repo';
+import type { ApiKey, ClientSettingsRecord, Group, QuotaRecord, SiteSettings, StoredUpstreamRecord, UsageSettlement, User, UserPreferencesRepo } from '@floway-dev/gateway-repo';
 import {
   backgroundSchedulerFromContext,
   gatewayRuntimeBindingsFromContext,
@@ -47,12 +47,14 @@ interface ExportPayload<SerializedUpstream> {
   data: {
     users: User[];
     userPreferences: Awaited<ReturnType<UserPreferencesRepo['listAll']>>;
+    userQuotas: QuotaRecord[];
     groups: Array<Group & { memberIds: number[] }>;
     accessRecords: AccessRecordInput[];
     apiKeys: ApiKey[];
     upstreams: SerializedUpstream[];
     proxies: SerializedProxy[];
     usage: UsageRecord[];
+    usageSettlements: UsageSettlement[];
     searchUsage: WebSearchUsageRecord[];
     upstreamMetrics: UpstreamMetricRecord[];
     performance?: PerformanceMetricsRecord[];
@@ -147,13 +149,15 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
     const includePerformance = c.req.valid('query').include_performance === '1';
     const memberships = await repo.groups.listMemberships();
 
-    const [users, userPreferences, groups, accessRecords, apiKeys, usage, webSearchUsage, upstreamMetrics, performance, rawWebSearchConfig, upstreams, proxies, siteSettings, clientSettings] = await Promise.all([
+    const [users, userPreferences, userQuotas, groups, accessRecords, apiKeys, usage, usageSettlements, webSearchUsage, upstreamMetrics, performance, rawWebSearchConfig, upstreams, proxies, siteSettings, clientSettings] = await Promise.all([
       repo.users.listIncludingDeleted(),
       repo.userPreferences.listAll(),
+      repo.userQuotas.list(),
       repo.groups.listIncludingDeleted(),
       repo.accessRecords.list(),
       repo.apiKeys.listIncludingDeleted(),
       repo.usage.listAll(),
+      repo.usage.listSettlements(),
       repo.webSearchUsage.listAll(),
       repo.upstreamMetrics.listAll(),
       includePerformance ? repo.performance.listAll() : Promise.resolve([]),
@@ -164,6 +168,7 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
       repo.clientSettings.listAll(),
     ]);
 
+    const activeUserIds = new Set(users.filter(user => user.deletedAt === null).map(user => user.id));
     const manualModelsByUpstream = await repo.upstreamModels.listManualModelsByUpstreams(
       upstreams.map(u => u.id),
     );
@@ -198,12 +203,14 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
       data: {
         users,
         userPreferences,
+        userQuotas: userQuotas.filter(quota => activeUserIds.has(quota.userId)).map(({ revision: _revision, ...quota }) => quota),
         groups: groups.map(group => ({ ...group, memberIds: memberships.get(group.id) ?? [] })),
         accessRecords: accessRecords.map(({ principal, scope, sortOrder, values }) => ({ principal, scope, sortOrder, values })),
         apiKeys,
         upstreams: serializedUpstreams,
         proxies: proxies.map(proxy => ({ id: proxy.id, name: proxy.name, url: proxy.url, dial_timeout_seconds: proxy.dialTimeoutSeconds })),
         usage,
+        usageSettlements,
         searchUsage: webSearchUsage,
         upstreamMetrics,
         performanceIncluded: includePerformance,
@@ -222,7 +229,7 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
     const withUpstreamKind = withKindForContext(c);
     const parsed = await parseImportData(rawData, registry, withUpstreamKind);
     if (parsed.type === 'invalid') return c.json({ error: parsed.error }, 400);
-    const { users, userPreferences, groups, accessRecords, apiKeys, upstreams, proxies, usage, searchUsage, upstreamMetrics, performance, performanceIncluded, searchConfig, siteSettings, clientSettings } = parsed.data;
+    const { users, userPreferences, userQuotas, groups, accessRecords, apiKeys, upstreams, proxies, usage, usageSettlements, searchUsage, upstreamMetrics, performance, performanceIncluded, searchConfig, siteSettings, clientSettings } = parsed.data;
 
     const repo = getRepo();
     // Merge mode needs each key's prior dump policy to identify transitions that
@@ -253,6 +260,16 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
       : [];
     const normalizedUpstreams = normalizeUpstreamOrder([...retainedUpstreams, ...upstreams]);
 
+    const previousQuotas = mode === 'merge' && userQuotas.length > 0 ? await repo.userQuotas.list() : [];
+    const quotaById = new Map(previousQuotas.map(quota => [quota.id, quota]));
+    const quotaByScope = new Map(previousQuotas.map(quota => [JSON.stringify([quota.userId, quota.upstreamId]), quota]));
+    for (const quota of userQuotas) {
+      const previous = quotaById.get(quota.id);
+      if (previous && (previous.userId !== quota.userId || previous.upstreamId !== quota.upstreamId)) {
+        return c.json({ error: 'invalid userQuotas: quota id belongs to another scope' }, 400);
+      }
+    }
+
     if (mode === 'replace') {
       for (const key of preImportKeys) await notifyDisabledBestEffort(key.id, 'replace-mode import');
 
@@ -261,6 +278,7 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
       // after it begins can still leave a partially restored deployment.
       const deletes: Promise<unknown>[] = [
         repo.sessions.deleteAll(),
+        repo.userQuotas.deleteAll(),
         repo.apiKeys.deleteAll(),
         repo.usage.deleteAll(),
         repo.webSearchUsage.deleteAll(),
@@ -281,6 +299,13 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
 
     // Users precede their API keys, and proxies precede upstream fallback refs.
     for (const user of users) await repo.users.save(user);
+    for (const quota of userQuotas) {
+      const previous = quotaByScope.get(JSON.stringify([quota.userId, quota.upstreamId]));
+      const saved = previous === undefined
+        ? await repo.userQuotas.insert(quota)
+        : await repo.userQuotas.replaceIfCurrent([{ ...quota, id: previous.id, revision: previous.revision }]);
+      if (!saved) throw new Error('Floway: quota changed while restoring the backup');
+    }
     for (const { userId, preferences } of userPreferences) await repo.userPreferences.save(userId, preferences);
     await repo.groups.restore(groups);
     for (const record of accessRecords) await repo.accessRecords.save(record);
@@ -300,6 +325,7 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
       }
     }
     for (const record of usage) await repo.usage.set(record);
+    for (const settlement of usageSettlements) await repo.usage.setSettlement(settlement);
     for (const record of searchUsage) await repo.webSearchUsage.set(record);
     for (const record of upstreamMetrics) await repo.upstreamMetrics.set(record);
     const refreshContext = {

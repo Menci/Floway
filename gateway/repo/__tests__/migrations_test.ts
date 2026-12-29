@@ -518,3 +518,35 @@ test('migration 0121 strips disableReasoningOnForcedToolChoice from upstreams, m
     db.close();
   }
 });
+
+test('migration 0127 preserves quota usage and supports setting and clearing an exact hard limit', async () => {
+  const db = await createSqlJsDatabase();
+  try {
+    const migration = '0127_user_quotas.sql';
+    const id = crypto.randomUUID();
+    for (const [, sql] of migrationSqlByFilename) db.run(sql);
+    db.run(`
+      INSERT INTO user_quotas (id, user_id, limit_usd, enforce, reset_json, starts_at, spent_usd, unpriced, revision)
+      VALUES (?, 1, '10', 1, '{"kind":"manual"}', 123, '9.5', 0, 'original')
+    `, [id]);
+    db.run(migrationSqlByFilename.find(([filename]) => filename === migration)![1]);
+
+    const { userQuotas } = new SqlRepo(wrapSqlJsDatabase(db));
+    const existing = (await userQuotas.get(id))!;
+    assertEquals(existing, {
+      id, userId: 1, upstreamId: null, limitUsd: '10', hardLimitUsd: null, enforce: true,
+      reset: { kind: 'manual' }, startsAt: 123, observedCycleStart: undefined, spentUsd: '9.5', unpriced: false, revision: 'original',
+    });
+    const hardLimitUsd = '100000000000000000.000000000001';
+    assertEquals(await userQuotas.replaceIfCurrent([{ ...existing, hardLimitUsd }]), true);
+    const [updated] = await userQuotas.list(1);
+    assertEquals(updated!.hardLimitUsd, hardLimitUsd);
+    assertEquals(await userQuotas.replaceIfCurrent([{ ...updated!, hardLimitUsd: null }]), true);
+    assertEquals((await userQuotas.get(id))?.hardLimitUsd, null);
+    const scopedId = crypto.randomUUID();
+    assertEquals(await userQuotas.insert({ ...existing, id: scopedId, upstreamId: 'primary', hardLimitUsd }), true);
+    assertEquals((await userQuotas.get(scopedId))?.hardLimitUsd, hardLimitUsd);
+  } finally {
+    db.close();
+  }
+});

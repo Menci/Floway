@@ -1,4 +1,5 @@
 import type { OverviewBucket, OverviewBucketId } from './monitoring/bucket-sql.ts';
+import type { QuotaRecord } from './user-quotas/schema.ts';
 import type { AccessPrincipal, AccessRecord, AccessRecordInput } from '@floway-dev/gateway-access-control';
 import type { AgentSetupRepository } from '@floway-dev/gateway-agent-setup-shared';
 import type {
@@ -25,6 +26,7 @@ import type {
   WebSearchUsageAction,
   WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
+import type { DecimalString } from '@floway-dev/pricing';
 import type {
   ModelKind,
   ModelPrefixConfig,
@@ -121,6 +123,25 @@ export interface UsageOverviewQueryOptions {
   filters: UsageOverviewFilters;
   bucket: OverviewBucket;
   hourlyBuckets: readonly OverviewBucketId[];
+}
+
+export interface UsageCharge {
+  spentUsd: DecimalString;
+  unpriced: boolean;
+}
+
+export interface UsageSettlement extends UsageCharge {
+  id: string;
+  keyId: string;
+  upstream: string | null;
+  timestamp: number;
+}
+
+export interface QuotaUsageWindow {
+  userId: number;
+  upstreamId: string | null;
+  start: number;
+  through: number;
 }
 
 export interface PerformanceOverviewQueryOptions {
@@ -254,10 +275,13 @@ export interface UsageRepo {
   // metric) conflict, quantities are summed exactly. The first write
   // establishes the unit-price snapshot, including an unpriced snapshot;
   // later writes that share the row keep it unchanged.
-  record(record: UsageRecord): Promise<void>;
+  record(record: UsageRecord, settlement?: UsageSettlement): Promise<void>;
   query(opts: { keyIds?: readonly string[]; start: string; end: string }): Promise<UsageRecord[]>;
+  queryQuotaUsage(window: QuotaUsageWindow): Promise<UsageCharge & { partialHistory: boolean }>;
   queryOverview(opts: UsageOverviewQueryOptions): Promise<UsageOverviewResult[]>;
   listAll(): Promise<UsageRecord[]>;
+  listSettlements(): Promise<UsageSettlement[]>;
+  setSettlement(settlement: UsageSettlement): Promise<void>;
   // Replacement upsert: quantities and unit prices are overwritten from the record.
   set(record: UsageRecord): Promise<void>;
   deleteAll(): Promise<void>;
@@ -675,11 +699,25 @@ export interface UpstreamMetricsRepo {
   // `start`, which is Prometheus's range-query semantics for gauges.
   query(upstreamId: string, start: number, end: number, step: number): Promise<UpstreamMetricRecord[]>;
   latestPerSeries(upstreamId: string, before: number): Promise<UpstreamMetricRecord[]>;
-  // Observed refills before the cutoff, newest first or ascending from an inclusive cursor.
+  // Refills in [from, before). An inclusive cursor defaults to ascending order,
+  // while quota checks request the newest refill since the observed cycle.
   resetStarts(
     upstreamId: string, identity: UpstreamMetricIdentity, full: 0 | 100 | UpstreamMetricIdentity,
-    before: number, from: number | undefined, limit: number,
+    before: number, from: number | undefined, limit: number, order?: 'asc' | 'desc',
   ): Promise<number[]>;
+}
+
+export type QuotaRevision = QuotaRecord & { revision: string };
+
+export interface UserQuotasRepo {
+  // With an upstream filter, also include the user's total quota.
+  list(userId?: number, upstreamId?: string | null): Promise<QuotaRevision[]>;
+  get(id: string): Promise<QuotaRevision | null>;
+  insert(record: QuotaRecord): Promise<boolean>;
+  replaceIfCurrent(records: readonly QuotaRevision[]): Promise<boolean>;
+  delete(id: string): Promise<boolean>;
+  deleteByUserId(userId: number): Promise<void>;
+  deleteAll(): Promise<void>;
 }
 
 export type StoredPluginServerStatus = 'active' | 'incompatible' | 'failed' | 'not-provided';
@@ -718,6 +756,7 @@ export interface Repo {
   // Active users, groups and their memberships must share one read snapshot.
   readUserDirectory(): Promise<UserDirectory>;
   upstreamMetrics: UpstreamMetricsRepo;
+  userQuotas: UserQuotasRepo;
   apiKeys: ApiKeyRepo;
   users: UsersRepo;
   userPreferences: UserPreferencesRepo;

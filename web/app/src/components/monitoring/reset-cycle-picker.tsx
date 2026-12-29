@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { useTranslation } from '../../i18n/translation';
 import { useUpstreamWebRegistration } from '../../upstreams';
-import { localizeDisplay } from '../upstream-metrics/display-name';
+import { upstreamMetricDisplayName } from '../upstream-metrics/display-name';
 import { isResetRange, type DashboardRange, type DashboardResetRange } from './dashboard-time';
 import { loadResetPage, readMetricSeries, resetWindows, type ResetWindow } from './reset-cycles';
 import { upstreamMetricIdentityKey } from '@floway-dev/upstream-shared';
@@ -51,7 +51,7 @@ export function ResetCyclePicker(props: PickerProps) {
     <Button onClick={() => finish()}>{t('ui.cancel')}</Button>
   </div>;
   const selected = windows.find(item => item.key === key) ?? windows[0]!;
-  const names = windows.map(item => localizeDisplay(item.display, t).name);
+  const names = windows.map(item => upstreamMetricDisplayName(item.display, t));
   const label = (index: number) => names.indexOf(names[index]!) === names.lastIndexOf(names[index]!) ? names[index]! : windows[index]!.key;
   return <div className={PANEL_STACK_CLASS}>
     <Field label={t('monitoring.controls.cycle.window')}>

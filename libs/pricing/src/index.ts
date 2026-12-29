@@ -1,5 +1,6 @@
 export {
   addDecimalStrings,
+  compareDecimalStrings,
   decimalStringIsZero,
   decimalStringToNumber,
   divideDecimalString,

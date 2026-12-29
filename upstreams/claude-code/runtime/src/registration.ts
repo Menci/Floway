@@ -2,6 +2,7 @@ import { ensureClaudeCodeAccessToken } from './access-token.ts';
 import { CLAUDE_CODE_DEFAULT_OPTIONS } from './defaults.ts';
 import { getClaudeCodeModels } from './models.ts';
 import { claudeCodePipelines } from './pipelines/index.ts';
+import { readClaudeCodeMetricResetAt } from './quota-reset.ts';
 import { fetchClaudeCodeUsageProbe, persistClaudeCodeUsageProbe } from './usage-probe.ts';
 import {
   runScheduledUsageRefresh,
@@ -9,7 +10,7 @@ import {
   type UpstreamRegistration,
   type UpstreamScheduledOptions,
 } from '@floway-dev/upstream';
-import { readClaudeCodeUpstreamState } from '@floway-dev/upstream-claude-code-shared';
+import { readClaudeCodeUpstreamState, resolveUpstreamMetricDisplay } from '@floway-dev/upstream-claude-code-shared';
 
 const runClaudeCodeScheduledTask = async (record: UpstreamRecord, options: UpstreamScheduledOptions): Promise<void> => {
   const account = readClaudeCodeUpstreamState(record.state).accounts[0];
@@ -27,6 +28,8 @@ export const claudeCodeUpstreamRegistration: UpstreamRegistration = {
   kind: 'claude-code',
   defaultOptions: CLAUDE_CODE_DEFAULT_OPTIONS,
   catalogMode: 'remote',
+  resolveUpstreamMetricDisplay,
+  readUpstreamMetricResetAt: readClaudeCodeMetricResetAt,
   pipelines: claudeCodePipelines,
   getModels: getClaudeCodeModels,
   runScheduledTask: runClaudeCodeScheduledTask,

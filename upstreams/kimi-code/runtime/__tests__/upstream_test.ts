@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 
 import { kimiCodePipelines } from '../src/pipelines/index.ts';
 import { kimiCodeUpstreamRegistration } from '../src/registration.ts';
-import { config, profile, rawModel, recentState, record, speedCatalog, usage } from './fixtures.ts';
+import { config, profile, rawModel, recentState, record, RESET, speedCatalog, usage } from './fixtures.ts';
 import { HttpTransportError, type Fetcher } from '@floway-dev/http';
 import { getHeader, isSecret, isStream, unwrapSecret, type HostScope, type Pipeline, type Result, type Stream } from '@floway-dev/pipeline';
 import { priceRequest } from '@floway-dev/pricing';
@@ -24,6 +24,13 @@ import { stubUpstreamRuntimeRepo, stubUpstreamServices } from '@floway-dev/upstr
 import { readKimiCodeUpstreamState } from '@floway-dev/upstream-kimi-code-shared';
 
 type KimiCodeOp = keyof typeof kimiCodePipelines;
+
+test('does not borrow a deadline from a different Kimi Code plan window', () => {
+  const upstream = record();
+  const nextReset = (window: string) => kimiCodeUpstreamRegistration.readUpstreamMetricResetAt!(upstream, { name: 'quota.used_percent', labels: { window } });
+  expect(nextReset('monthly')).toBe(RESET);
+  expect(nextReset('weekly')).toBeNull();
+});
 
 const frames = {
   chat: 'data: {"id":"turn","object":"chat.completion.chunk","created":1,"model":"kimi-for-coding","choices":[{"index":0,"delta":{"content":"PONG"},"finish_reason":null}]}\n\ndata: [DONE]\n\n',

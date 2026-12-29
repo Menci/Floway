@@ -12,6 +12,7 @@ import {
   type OpenAIResponsesContentHasher,
 } from '../src/openai-responses/hash.ts';
 import { quantizeOpenAIResponsesRefreshedAt, OPENAI_RESPONSES_REFRESH_GRANULARITY_MS, openaiResponsesStateCutoff } from '../src/openai-responses/retention.ts';
+import { addUsageCharges, assertSettlementForUsage, quotaUsageBounds, usageChargeForTerms } from '../src/quota-usage.ts';
 import { SEED_ADMIN_USER_ID } from '../src/seed-admin.ts';
 import { generateSessionToken } from '../src/session-tokens.ts';
 import { proxyDialBackoffMaxShift } from '../src/sql.ts';
@@ -44,6 +45,7 @@ import type {
   ProxyDialBackoffPolicy,
   ProxyRecord,
   ProxyRepo,
+  QuotaUsageWindow,
   Repo,
   ResolvedUpstreamModelMatch,
   OpenAIResponsesItemsRepo,
@@ -76,6 +78,7 @@ import type {
   UpstreamRepo,
   UsageOverviewQueryOptions,
   UsageRepo,
+  UsageSettlement,
   User,
   UserDirectory,
   GroupMembership,
@@ -83,6 +86,7 @@ import type {
   UsersRepo,
 } from '../src/types.ts';
 import { serializeStoredState } from '../src/upstreams/json.ts';
+import { MemoryUserQuotasRepo } from './memory-user-quotas.ts';
 import { partitionMonitoringOverviewRecords } from './monitoring-overview-oracle.ts';
 import { aggregatePerformanceForDisplay, aggregatePerformanceSlice } from './performance-overview-oracle.ts';
 import {
@@ -727,6 +731,7 @@ const aggregateMemoryOverview = (
 
 class MemoryUsageRepo implements UsageRepo {
   private store = new Map<string, UsageBucketState>();
+  private settlements = new Map<string, UsageSettlement>();
 
   constructor(private readonly apiKeys: ApiKeyRepo) {}
 
@@ -749,7 +754,11 @@ class MemoryUsageRepo implements UsageRepo {
     return state;
   }
 
-  record(record: UsageRecord): Promise<void> {
+  record(record: UsageRecord, settlement?: UsageSettlement): Promise<void> {
+    if (settlement !== undefined) {
+      assertSettlementForUsage(record, settlement);
+      this.settlements.set(settlement.id, { ...settlement });
+    }
     const state = this.bucket(record);
     state.requests += record.requests;
     for (const row of usageMetricRows(record)) {
@@ -772,6 +781,23 @@ class MemoryUsageRepo implements UsageRepo {
         .map(r => this.toRecord(r))
         .sort((a, b) => a.hour.localeCompare(b.hour)),
     );
+  }
+
+  async queryQuotaUsage(window: QuotaUsageWindow) {
+    const { boundary, firstFullHour, endHour } = quotaUsageBounds(window);
+    const keys = new Set((await this.apiKeys.listByUserIdIncludingDeleted(window.userId)).map(key => key.id));
+    const inScope = (record: { keyId: string; upstream: string | null }) =>
+      keys.has(record.keyId) && (window.upstreamId === null || record.upstream === window.upstreamId);
+    const buckets = [...this.store.values()].map(state => this.toRecord(state)).filter(inScope);
+    const hourly = usageChargeForTerms(buckets.filter(row => row.hour >= firstFullHour && row.hour < endHour)
+      .flatMap(bucket => bucket.metrics.map(metric => ({ ...metric, occurrences: 1 }))));
+    if (boundary === null) return { ...hourly, partialHistory: false };
+    const timed = [...this.settlements.values()].filter(record => inScope(record) && record.timestamp >= boundary.from && record.timestamp < boundary.end);
+    const allRequests = buckets.filter(bucket => bucket.hour === boundary.hour).reduce((count, bucket) => count + bucket.requests, 0);
+    return {
+      ...timed.filter(record => record.timestamp >= window.start && record.timestamp <= window.through).reduce(addUsageCharges, hourly),
+      partialHistory: allRequests > timed.length,
+    };
   }
 
   async queryOverview(opts: UsageOverviewQueryOptions): Promise<UsageOverviewResult[]> {
@@ -839,6 +865,15 @@ class MemoryUsageRepo implements UsageRepo {
     return Promise.resolve([...this.store.values()].map(r => this.toRecord(r)).sort((a, b) => a.hour.localeCompare(b.hour)));
   }
 
+  listSettlements(): Promise<UsageSettlement[]> {
+    return Promise.resolve([...this.settlements.values()].map(row => ({ ...row })).sort((a, b) => a.timestamp - b.timestamp || a.id.localeCompare(b.id)));
+  }
+
+  setSettlement(settlement: UsageSettlement): Promise<void> {
+    this.settlements.set(settlement.id, { ...settlement });
+    return Promise.resolve();
+  }
+
   set(record: UsageRecord): Promise<void> {
     const pricingSelector = canonicalizePricingSelector(record.pricingSelector);
     const k = this.key({ ...record, pricingSelector });
@@ -859,6 +894,7 @@ class MemoryUsageRepo implements UsageRepo {
   }
 
   deleteAll(): Promise<void> {
+    this.settlements.clear();
     this.store.clear();
     return Promise.resolve();
   }
@@ -2512,7 +2548,7 @@ export class InMemoryRepo implements Repo {
       const latest = new Map(rows.map(row => [upstreamMetricIdentityKey(row), row]));
       return [...latest.values()].sort((a, b) => upstreamMetricIdentityKey(a).localeCompare(upstreamMetricIdentityKey(b)));
     },
-    resetStarts: async (upstreamId, identity, full, before, from, limit) => {
+    resetStarts: async (upstreamId, identity, full, before, from, limit, order = from === undefined ? 'desc' : 'asc') => {
       const rows = (await this.upstreamMetrics.listAll()).filter(row => row.upstreamId === upstreamId && row.timestamp < before);
       const series = (key: string) => rows.filter(row => upstreamMetricIdentityKey(row) === key);
       const caps = typeof full === 'number' ? null : new Map(series(upstreamMetricIdentityKey(full)).map(row => [row.timestamp, row.value]));
@@ -2525,9 +2561,10 @@ export class InMemoryRepo implements Repo {
         return oldCap !== undefined && oldCap > 0 && prior.value < oldCap && sample.value > prior.value
           && sample.value > 0 && sample.value === caps?.get(sample.timestamp);
       });
-      return (from === undefined ? starts.reverse() : starts).slice(0, limit).map(row => row.timestamp);
+      return (order === 'desc' ? starts.reverse() : starts).slice(0, limit).map(row => row.timestamp);
     },
   };
+  userQuotas: MemoryUserQuotasRepo;
   apiKeys: ApiKeyRepo;
   users: MemoryUsersRepo;
   userPreferences: UserPreferencesRepo;
@@ -2565,6 +2602,7 @@ export class InMemoryRepo implements Repo {
   constructor() {
     this.groups = new MemoryGroupsRepo();
     this.users = new MemoryUsersRepo(this.groups);
+    this.userQuotas = new MemoryUserQuotasRepo(this.users);
     this.accessRecords = new MemoryAccessRecordsRepo();
     this.userPreferences = new MemoryUserPreferencesRepo();
     this.sessions = new MemorySessionsRepo();

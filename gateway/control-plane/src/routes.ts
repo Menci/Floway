@@ -27,9 +27,10 @@ import { tokenUsage } from './token-usage/routes.ts';
 import { upstreamMetrics, upstreamMetricSeries, upstreamMetricResets } from './upstream-metrics/routes.ts';
 import { createFetchSavedModels } from './upstreams/models.ts';
 import { createUpstreamRouteHandlers } from './upstreams/routes.ts';
+import { createUserQuota, deleteUserQuota, listQuotaResetOptions, listUserQuotas, resetUserQuota, updateUserQuota } from './user-quotas/routes.ts';
 import { changeOwnPassword, createUser, deleteUser, getUserDirectory, listUsers, updateOwnPreferences, updateUser } from './users/routes.ts';
 import type { PluginManager } from '@floway-dev/gateway-plugins';
-import { getRepo } from '@floway-dev/gateway-repo';
+import { createQuotaSchema, getRepo, quotaPolicySchema } from '@floway-dev/gateway-repo';
 import {
   type AuthedContext,
   type AuthVars,
@@ -254,6 +255,7 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
     .get('/api/upstream-metrics', zValidator('query', upstreamMetricsQuery), upstreamMetrics)
     .get('/api/upstream-metrics/series', zValidator('query', upstreamMetricSeriesQuery), upstreamMetricSeries)
     .post('/api/upstream-metrics/resets', zValidator('json', upstreamMetricResetsBody), upstreamMetricResets)
+    .get('/api/user-quotas', listUserQuotas)
     .get('/api/models', zValidator('query', modelsQuery), controlPlaneModels)
     .get('/api/upstreams', listUpstreams)
     .get('/api/upstreams/blueprint', adminOnlyMiddleware, getUpstreamBlueprint)
@@ -291,6 +293,11 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
       .post('/users', zValidator('json', createUserBody), createUser)
       .patch('/users/:id', zValidator('json', updateUserBody), updateUser)
       .delete('/users/:id', deleteUser)
+      .get('/user-quota-reset-options/:id', listQuotaResetOptions)
+      .post('/user-quotas', zValidator('json', createQuotaSchema), createUserQuota)
+      .put('/user-quotas/:id', zValidator('json', quotaPolicySchema), updateUserQuota)
+      .post('/user-quotas/:id/reset', resetUserQuota)
+      .delete('/user-quotas/:id', deleteUserQuota)
       .get('/groups', listGroups)
       .post('/groups', zValidator('json', createGroupBody), createGroup)
       .patch('/groups/:id', zValidator('json', updateGroupBody), updateGroup)

@@ -9,7 +9,7 @@ it('uses actual durations and active limits to identify reordered ChatGPT window
   expect(chatgptMetrics(snapshot).toSorted((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right))))
     .toEqual(chatgptMetrics(reordered).toSorted((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right))));
   const identity = { name: 'quota.window.used_percent', labels: { limit: 'codex', window_seconds: 18_000 } };
-  expect(resolveUpstreamMetricDisplay(identity, { quotaDisplay: 'remaining' })).toMatchObject({ name: '', unit: 'percent', axisPriority: upstreamMetricAxisPriority.subscriptionQuota, windowSeconds: 18_000, emptyValue: null, form: 'area' });
+  expect(resolveUpstreamMetricDisplay(identity, { quotaDisplay: 'remaining' })).toMatchObject({ name: '', unit: 'percent', axisPriority: upstreamMetricAxisPriority.subscriptionQuota, windowSeconds: 18_000, resetAt: 0, emptyValue: null, form: 'area' });
   expect(chatgptMetrics(snapshot).find(metric => metric.name === 'credits.balance')?.value).toBe(0);
   expect(chatgptMetrics({ observed_at: snapshot.observed_at, primary_used_percent: 50 })).toHaveLength(0);
 });

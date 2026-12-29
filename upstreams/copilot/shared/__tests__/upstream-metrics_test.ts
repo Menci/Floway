@@ -36,11 +36,16 @@ it('switches absolute quota series between remaining and used while retaining th
   expect(remaining.map(series => series.identity.name)).toEqual(['quota.remaining', 'quota.entitlement']);
   expect(remaining[0]!.samples.map(sample => sample.value)).toEqual([213, 180]);
   expect(remaining[0]!.display.labelKey).toBe('upstreamVendors.copilot.monitoringSeries.chat.remaining');
+  const allowance = { name: 'quota.entitlement', labels: { quota: 'chat' } };
+  expect(remaining[0]!.display.resetAt).toEqual(allowance);
+  expect(resolveUpstreamMetricDisplay(remaining[0]!.identity, { quotaDisplay: 'remaining' })?.resetAt).toEqual(allowance);
+  expect(remaining[1]!.display.resetAt).toBeUndefined();
 
   const used = resolveUpstreamMetricDisplays(samples, { quotaDisplay: 'used' });
   expect(used.map(series => series.identity.name)).toEqual(['quota.used', 'quota.entitlement']);
   expect(used[0]!.samples.map(sample => sample.value)).toEqual([87, 120]);
   expect(used[0]!.display.labelKey).toBe('upstreamVendors.copilot.monitoringSeries.chat.usage');
+  expect(used[0]!.display.resetAt).toBeUndefined();
   expect(used[1]!.samples.map(sample => sample.value)).toEqual([300, 300]);
 });
 

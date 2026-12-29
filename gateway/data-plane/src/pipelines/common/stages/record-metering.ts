@@ -126,7 +126,7 @@ export const createRecordMeteringStage = <
         const entries = usageOptions?.extractFromError !== undefined
           ? usageOptions.extractFromError(response.error, context)
           : [];
-        recordScalarMetering(scope, {
+        await recordScalarMetering(scope, {
           metrics,
           response,
           entries,
@@ -154,7 +154,7 @@ export const createRecordMeteringStage = <
         const entries = extractFromResult !== undefined
           ? extractFromResult(body as ProtocolScalarResponse<Op>, context)
           : [];
-        recordScalarMetering(scope, {
+        await recordScalarMetering(scope, {
           metrics,
           response,
           entries,

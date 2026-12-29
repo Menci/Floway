@@ -49,7 +49,7 @@ export const answerOpenAIResponsesWebSocketWarmupStage = defineStep({
     if (req.payload.generate !== false) return await scope.next(req);
 
     const identity = meteredIdentity(req.upstream, req.model);
-    emitUsageEntries(scope, [requestOnlyUsageEntry(identity)]);
+    await emitUsageEntries(scope, [requestOnlyUsageEntry(identity)]);
 
     const result: OpenAIResponsesResultEx = {
       id: '',

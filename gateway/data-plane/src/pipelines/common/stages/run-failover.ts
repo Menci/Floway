@@ -1,7 +1,9 @@
 import parseHttpDate from 'http-dates';
 
+import { quotaExceededResponse } from '../../../shared/quota-response.ts';
 import type { GatewayServices } from '../space.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
+import { hasQuotaCapacity } from '@floway-dev/gateway-catalog';
 import {
   defineStep,
   err,
@@ -47,7 +49,7 @@ const RUN_FAILOVER_STAGE_NAME = 'gateway:run-failover';
 // are attributed to `'upstream'` only when the attempt actually failed at
 // `dispatch-upstream`, and `'gateway'` when a gateway-owned stage below
 // `run-failover` rejected the request locally.
-export const runFailoverStage = defineStep({
+export const createRunFailoverStage = (quotaBody?: (message: string) => unknown) => defineStep({
   name: RUN_FAILOVER_STAGE_NAME,
   services: service<GatewayServices>(),
   request: {
@@ -76,10 +78,14 @@ export const runFailoverStage = defineStep({
       readonly res: AttemptOutput;
       readonly upstreamErrorId: string | null;
     } | null = null;
+    let denied = false;
     let earliestRetryTime: number | null = null;
 
     try {
       for (const candidate of candidates) {
+        const allowed = !scope.signal.aborted && await hasQuotaCapacity(
+          scope.services.gatewayRepo, scope.services.auth.user.id, candidate.upstream.id,
+        );
         if (scope.signal.aborted) {
           if (selected !== null) {
             scope.cancel(selected.call);
@@ -90,6 +96,10 @@ export const runFailoverStage = defineStep({
           };
         }
 
+        if (!allowed) {
+          denied = true;
+          continue;
+        }
         dump?.beginFailoverAttempt();
         const call = scope.next({
           ...rest,
@@ -153,6 +163,10 @@ export const runFailoverStage = defineStep({
       }
 
       if (selected === null) {
+        if (denied) {
+          dump?.error('gateway');
+          return { response: quotaExceededResponse(quotaBody) };
+        }
         throw new Error(`Invariant broken: failover stage "${RUN_FAILOVER_STAGE_NAME}" exhausted candidates with neither success nor failure`);
       }
 
@@ -181,3 +195,5 @@ export const runFailoverStage = defineStep({
     }
   },
 });
+
+export const runFailoverStage = createRunFailoverStage();

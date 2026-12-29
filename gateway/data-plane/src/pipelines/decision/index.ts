@@ -4,6 +4,7 @@ import {
   createEncodeProtocolResponseStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
+  createRunFailoverStage,
   defineHttpRoute,
   encodeHttpStage,
   GATEWAY_CORE_RESPONSE,
@@ -11,9 +12,9 @@ import {
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
-  runFailoverStage,
   usageEntryFromTokenUsage,
 } from '../common/index.ts';
+import { geminiQuotaErrorPayload } from '../common/lib/gemini-errors.ts';
 import {
   decisionGatewayError,
   decisionUnsupportedUpstreamError,
@@ -109,7 +110,7 @@ const createDecisionRoute = (sourceProtocol: DecisionProtocol) => {
             decisionGatewayError(sourceProtocol, 400, `Model ${modelId} does not support decision.`),
         }),
         createFilterDecisionCandidatesStage(sourceProtocol),
-        runFailoverStage,
+        createRunFailoverStage(sourceProtocol === 'gemini-decisions' ? geminiQuotaErrorPayload : undefined),
         createTranslateDecisionStage(sourceProtocol).to({
           target: decisionTarget,
         }),

@@ -83,7 +83,7 @@ export class SqlUpstreamMetricsRepo implements UpstreamMetricsRepo {
 
   async resetStarts(
     upstreamId: string, identity: UpstreamMetricIdentity, full: 0 | 100 | UpstreamMetricIdentity,
-    before: number, from: number | undefined, limit: number,
+    before: number, from: number | undefined, limit: number, order: 'asc' | 'desc' = from === undefined ? 'desc' : 'asc',
   ): Promise<number[]> {
     const metric = encodeIdentity(identity);
     const allowance = typeof full === 'number' ? null : encodeIdentity(full);
@@ -105,7 +105,7 @@ export class SqlUpstreamMetricsRepo implements UpstreamMetricsRepo {
       )
       WHERE sample.upstream_id = ? AND sample.metric_name = ? AND sample.metric_labels = ?
         AND sample.timestamp >= ? AND sample.timestamp < ? AND ${refill}
-      ORDER BY sample.timestamp ${from === undefined ? 'DESC' : 'ASC'} LIMIT ?
+      ORDER BY sample.timestamp ${order === 'desc' ? 'DESC' : 'ASC'} LIMIT ?
     `).bind(
       upstreamId, metric.name, metric.labelsJson, from ?? Number.MIN_SAFE_INTEGER, before,
       ...(allowance ? [allowance.name, allowance.labelsJson] : []), limit,

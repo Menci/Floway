@@ -45,6 +45,7 @@
   },
   "devDependencies": {
     "@floway-dev/gateway-catalog": "workspace:*",
-    "@floway-dev/test-utils": "workspace:*"
+    "@floway-dev/test-utils": "workspace:*",
+    "@floway-dev/upstream-chatgpt": "workspace:*"
   }
 }

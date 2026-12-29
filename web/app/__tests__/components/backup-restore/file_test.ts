@@ -49,6 +49,17 @@ describe('backup file validation', () => {
     });
   });
 
+  it('preserves quota rules and usage settlements alongside client settings', () => {
+    const withQuotas = {
+      ...data,
+      userQuotas: [{ id: 'quota' }],
+      usageSettlements: [{ id: 'settlement' }],
+      clientSettings: [{ id: 'settings' }],
+    };
+    expect(parseBackupFile(backup({ data: withQuotas }))).toMatchObject({ ok: true, payload: { data: withQuotas } });
+    expect(parseBackupFile(backup())).toMatchObject({ ok: true, payload: { data } });
+  });
+
   it('keeps performance presence synchronized with its flag', () => {
     expect(parseBackupFile(backup({ data: { ...data, performance: [] } }))).toEqual({
       ok: false,

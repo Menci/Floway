@@ -122,7 +122,7 @@ export {
 } from './stages/encode-protocol-response.ts';
 export { createRecordMeteringStage } from './stages/record-metering.ts';
 export { createResolveCandidatesStage } from './stages/resolve-candidates.ts';
-export { runFailoverStage } from './stages/run-failover.ts';
+export { createRunFailoverStage, runFailoverStage } from './stages/run-failover.ts';
 export {
   createStampResponseIdStage,
   type StampResponseIdStageOptions,

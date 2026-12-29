@@ -1,7 +1,9 @@
+import { quotaExceededResponse } from '../../../../shared/quota-response.ts';
 import type {
   GatewayCoreOutput,
   GatewayServices,
 } from '../../../common/index.ts';
+import { hasQuotaCapacity } from '@floway-dev/gateway-catalog';
 import {
   assertLocalWebSearchSupport,
   executeOperationToText,
@@ -61,6 +63,10 @@ export const executeLocalAlphaSearchStage = defineTerminal({
     response: required<ProtocolOperationResult<'alphaSearch'>>(),
   },
   execute: async (req, scope) => {
+    if (!await hasQuotaCapacity(scope.services.gatewayRepo, scope.services.auth.user.id, null)) {
+      scope.services.dump?.error('gateway');
+      return { response: quotaExceededResponse() };
+    }
     const body = req.payload;
     try {
       assertLocalWebSearchSupport(body.commands ?? {});

@@ -34,3 +34,10 @@ export {
   enumerateModelCandidates,
   type GatewayModelCandidate,
 } from './upstreams/resolution.ts';
+export {
+  hasQuotaCapacity,
+  metricDisplayResolverForKind,
+  quotaResetDisplay,
+  readQuotaPeriod,
+  readUpstreamMetricResetAt,
+} from './user-quotas/period.ts';

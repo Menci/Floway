@@ -27,6 +27,7 @@ export {
   openaiResponsesStateCutoff,
   quantizeOpenAIResponsesRefreshedAt,
 } from './openai-responses/retention.ts';
+export { usageHourAt } from './quota-usage.ts';
 export { SEED_ADMIN_USER_ID } from './seed-admin.ts';
 export {
   deriveServerSecretSubkey,
@@ -55,6 +56,8 @@ export type {
   PerformanceSliceQuery,
   ProxyDialBackoffPolicy,
   ProxyRecord,
+  QuotaRevision,
+  QuotaUsageWindow,
   Repo,
   ResolvedUpstreamModelMatch,
   ScheduledMaintenanceRepo,
@@ -74,12 +77,32 @@ export type {
   UpstreamResponsesStateBackend,
   UpstreamResponsesStateMatch,
   UpstreamResponsesStateRepo,
+  UsageCharge,
+  UsageSettlement,
   User,
   UserDirectory,
   UserPreferencesRepo,
+  UserQuotasRepo,
 } from './types.ts';
 export { serializeStoredConfig, serializeStoredState } from './upstreams/json.ts';
 export {
   parseUpstreamHue,
   parseUpstreamKind,
 } from './upstreams/parse.ts';
+export {
+  chargeUserQuota,
+  quotaChargeForMetrics,
+  quotaProgress,
+  USER_QUOTA_CODE,
+  USER_QUOTA_MESSAGE,
+} from './user-quotas/accounting.ts';
+export {
+  createQuotaSchema,
+  quotaIdSchema,
+  quotaPolicySchema,
+  quotaRecordSchema,
+  quotaResetSchema,
+  type QuotaPolicy,
+  type QuotaRecord,
+  type QuotaReset,
+} from './user-quotas/schema.ts';

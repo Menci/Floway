@@ -7,6 +7,9 @@ import {
   type LayeredUpstreamRegistry,
   type UpstreamCatalogMode,
   type UpstreamKind,
+  type UpstreamMetricDisplay,
+  type UpstreamMetricDisplayOptions,
+  type UpstreamMetricIdentity,
   type UpstreamModel,
   type UpstreamModelConfig,
   type UpstreamOptionDefaults,
@@ -28,6 +31,8 @@ export interface UpstreamRegistration {
   readonly catalogMode: UpstreamCatalogMode;
   readonly requiresNetworkForModels?: (record: Pick<UpstreamRecord, 'kind' | 'config'>) => boolean;
   readonly sameRemoteConnection?: (previous: UpstreamRecord, next: UpstreamRecord) => boolean;
+  readonly resolveUpstreamMetricDisplay?: (identity: UpstreamMetricIdentity, options: UpstreamMetricDisplayOptions) => UpstreamMetricDisplay | null;
+  readonly readUpstreamMetricResetAt?: (record: UpstreamRecord, identity: UpstreamMetricIdentity) => string | null;
   readonly pipelines: UpstreamPipelineMap;
   readonly getModels: (record: UpstreamRecord, options: UpstreamGetModelsOptions) => Promise<readonly UpstreamModel[]>;
   readonly projectManualModels?: (record: UpstreamRecord, manualModels: readonly UpstreamModelConfig[]) => readonly UpstreamModel[];

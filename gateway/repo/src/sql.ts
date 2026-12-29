@@ -7,6 +7,8 @@ import { querySqlUsageOverview } from './monitoring/usage-overview-sql.ts';
 import { SqlOpenAIResponsesItemsRepo, SqlOpenAIResponsesSnapshotsRepo } from './openai-responses/state-sql.ts';
 import { SqlUpstreamResponsesStateRepo } from './openai-responses/upstream-state-sql.ts';
 import { SqlPluginsRepo } from './plugins-sql.ts';
+import { listUsageSettlements, querySqlQuotaUsage, usageSettlementUpsert } from './quota-usage-sql.ts';
+import { assertSettlementForUsage } from './quota-usage.ts';
 import { SqlScheduledMaintenanceRepo } from './scheduled-maintenance-sql.ts';
 import { parseServerSecret } from './server-secret.ts';
 import { generateSessionToken } from './session-tokens.ts';
@@ -36,6 +38,7 @@ import type {
   ProxyRecord,
   ProxyRepo,
   Repo,
+  QuotaUsageWindow,
   OpenAIResponsesItemsRepo,
   OpenAIResponsesSnapshotsRepo,
   ScheduledMaintenanceRepo,
@@ -51,6 +54,7 @@ import type {
   UpstreamResponsesStateRepo,
   UsageOverviewQueryOptions,
   UsageRepo,
+  UsageSettlement,
   User,
   UserDirectory,
   UserPreferencesRepo,
@@ -58,6 +62,7 @@ import type {
 } from './types.ts';
 import { SqlUpstreamMetricsRepo } from './upstreams/metrics-sql.ts';
 import { SqlUpstreamModelsRepo, SqlUpstreamRepo } from './upstreams/models-sql.ts';
+import { SqlUserQuotasRepo } from './user-quotas-sql.ts';
 import {
   accessScopeDepth,
   accessScopeKey,
@@ -839,7 +844,7 @@ class SqlUsageRepo implements UsageRepo {
     throw new Error(`Failed to aggregate usage metric ${row.metric} after 100 concurrent updates`);
   }
 
-  async record(record: UsageRecord): Promise<void> {
+  async record(record: UsageRecord, settlement?: UsageSettlement): Promise<void> {
     const upstream = record.upstream ?? null;
     const selector = canonicalPricingSelectorKey(record.pricingSelector);
     const identity = [record.keyId, record.model, upstream, record.hour, selector] as const;
@@ -848,11 +853,14 @@ class SqlUsageRepo implements UsageRepo {
        ON CONFLICT DO UPDATE SET requests = requests + excluded.requests`,
     ).bind(...identity, record.requests);
 
+    if (settlement !== undefined) assertSettlementForUsage(record, settlement);
+    const base = settlement === undefined ? [request] : [request, usageSettlementUpsert(this.db, settlement)];
+
     let metrics: UsageRecord['metrics'];
     try {
       metrics = usageMetricRows(record);
     } catch (error) {
-      await request.run();
+      await runStatements(this.db, base);
       throw error;
     }
 
@@ -866,9 +874,9 @@ class SqlUsageRepo implements UsageRepo {
          AND excluded.quantity = CAST(CAST(excluded.quantity AS INTEGER) AS TEXT)
          AND CAST(usage.quantity AS INTEGER) <= 9223372036854775807 - CAST(excluded.quantity AS INTEGER)`,
     ).bind(...identity, row.metric, row.quantity, row.unitPrice));
-    const [, ...writes] = await runStatements(this.db, [request, ...increments]);
+    const results = await runStatements(this.db, [...base, ...increments]);
     const exact = metrics.filter((row, index) => {
-      const changes = writes[index].meta.changes;
+      const changes = results[base.length + index].meta.changes;
       if (changes !== 0 && changes !== 1) throw new Error(`Invalid usage metric ${row.metric} change count: ${String(changes)}`);
       return changes === 0;
     });
@@ -894,12 +902,24 @@ class SqlUsageRepo implements UsageRepo {
     return querySqlUsageOverview(this.db, opts);
   }
 
+  queryQuotaUsage(window: QuotaUsageWindow) {
+    return querySqlQuotaUsage(this.db, window);
+  }
+
   async listAll(): Promise<UsageRecord[]> {
     const [{ results: metrics }, { results: requests }] = await Promise.all([
       this.db.prepare('SELECT key_id, model, upstream, hour, pricing_selector, metric, quantity, unit_price FROM usage ORDER BY rowid').all<UsageMetricRow>(),
       this.db.prepare('SELECT key_id, model, upstream, hour, pricing_selector, requests FROM usage_requests').all<UsageRequestRow>(),
     ]);
     return assembleUsageRecords(metrics, requests);
+  }
+
+  listSettlements(): Promise<UsageSettlement[]> {
+    return listUsageSettlements(this.db);
+  }
+
+  async setSettlement(settlement: UsageSettlement): Promise<void> {
+    await usageSettlementUpsert(this.db, settlement).run();
   }
 
   async set(record: UsageRecord): Promise<void> {
@@ -920,7 +940,7 @@ class SqlUsageRepo implements UsageRepo {
   }
 
   async deleteAll(): Promise<void> {
-    await runStatements(this.db, [this.db.prepare('DELETE FROM usage'), this.db.prepare('DELETE FROM usage_requests')]);
+    await runStatements(this.db, [this.db.prepare('DELETE FROM usage'), this.db.prepare('DELETE FROM usage_requests'), this.db.prepare('DELETE FROM usage_settlements')]);
   }
 }
 
@@ -1918,6 +1938,7 @@ class SqlAgentSetupRepo implements AgentSetupRepository {
 
 export class SqlRepo implements Repo {
   upstreamMetrics: SqlUpstreamMetricsRepo;
+  userQuotas: SqlUserQuotasRepo;
   users: UsersRepo;
   userPreferences: UserPreferencesRepo;
   groups: GroupsRepo;
@@ -1984,6 +2005,7 @@ export class SqlRepo implements Repo {
 
   constructor(private readonly db: SqlDatabase, fileStore?: FileStore) {
     this.upstreamMetrics = new SqlUpstreamMetricsRepo(db);
+    this.userQuotas = new SqlUserQuotasRepo(db);
     this.users = new SqlUsersRepo(db);
     this.userPreferences = new SqlUserPreferencesRepo(db);
     this.groups = new SqlGroupsRepo(db);

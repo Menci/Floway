@@ -2,12 +2,12 @@ import {
   applyTranslationDumpStage,
   createEncodeProtocolResponseStage,
   createResolveCandidatesStage,
+  createRunFailoverStage,
   encodeHttpStage,
   gatewaySpace,
   INBOUND_HTTP_RESPONSE,
-  runFailoverStage,
 } from '../../../common/index.ts';
-import { geminiRpcErrorPayload } from '../../../common/lib/gemini-errors.ts';
+import { geminiQuotaErrorPayload, geminiRpcErrorPayload } from '../../../common/lib/gemini-errors.ts';
 import { anthropicMessagesCountTokensTarget } from '../../anthropic-messages/target.ts';
 import {
   affinityCodecFor,
@@ -64,7 +64,7 @@ export const geminiGenerateContentCountTokensPipeline = compose({
       routingUnavailableError: geminiGenerateContentRoutingUnavailableError,
     }),
     applyTranslationDumpStage,
-    runFailoverStage,
+    createRunFailoverStage(geminiQuotaErrorPayload),
     createProjectAffinityIngressStage('geminiGenerateContentCountTokens', {
       project: projectGeminiGenerateContentAffinityIngress,
     }),

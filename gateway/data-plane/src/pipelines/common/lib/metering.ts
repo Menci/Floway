@@ -124,10 +124,10 @@ const sumOutputTokens = (entries: readonly UsageEntry[]): number => {
   return total;
 };
 
-export const emitUsageEntries = (
+export const emitUsageEntries = async (
   scope: Pick<StageScope<GatewayServices>, 'services' | 'detach'>,
   entries: readonly UsageEntry[],
-): void => {
+): Promise<void> => {
   if (entries.length === 0) return;
   const dump = scope.services.dump;
   if (dump !== null) {
@@ -135,23 +135,22 @@ export const emitUsageEntries = (
     const merged = mergeUsageQuantities(entries.map(entry => entry.quantities));
     dump.success(last.identity, Object.keys(merged).length > 0 ? merged : null);
   }
-  const keyId = scope.services.auth.apiKey.id;
-  scope.detach(async services => {
-    for (const entry of entries) {
-      await recordUsage(
-        keyId,
-        entry.identity,
-        {
-          quantities: entry.quantities,
-          ...(entry.serviceTier !== undefined ? { serviceTier: entry.serviceTier } : {}),
-        },
-        services.gatewayRepo,
-      );
-    }
-  });
+  const { auth, gatewayRepo } = scope.services;
+  for (const entry of entries) {
+    await recordUsage(
+      {
+        apiKeyId: auth.apiKey.id,
+        userId: auth.user.id,
+        backgroundScheduler: work => scope.detach(async () => { await work; }),
+      },
+      entry.identity,
+      entry,
+      gatewayRepo,
+    );
+  }
 };
 
-export const recordScalarMetering = (
+export const recordScalarMetering = async (
   scope: Pick<StageScope<GatewayServices>, 'services' | 'signal' | 'detach'>,
   record: {
     readonly metrics: PerformanceMetricsContext;
@@ -159,9 +158,9 @@ export const recordScalarMetering = (
     readonly entries: readonly UsageEntry[];
     readonly finishedAt: number;
   },
-): void => {
+): Promise<void> => {
   const { metrics, response, entries, finishedAt } = record;
-  emitUsageEntries(scope, entries);
+  await emitUsageEntries(scope, entries);
 
   if (!response.ok) {
     // Every non-aborted failure passing through the upstream attempt boundary
@@ -222,13 +221,13 @@ export const wrapMeteredStream = <TEvent>(
     let settled = false;
     let ttftMs: number | null = null;
 
-    const settle = (outcome: {
+    const settle = async (outcome: {
       readonly completedNormally: boolean;
       readonly aborted: boolean;
       readonly panicked: boolean;
       readonly recordPerformance: boolean;
       readonly failed: boolean;
-    }): void => {
+    }): Promise<void> => {
       if (settled) return;
       settled = true;
 
@@ -247,7 +246,7 @@ export const wrapMeteredStream = <TEvent>(
           hasUsageFinishError = true;
           usageFinishError = finishError;
         }
-        emitUsageEntries(producer, entries);
+        await emitUsageEntries(producer, entries);
       }
       if (firstOutputTokenAt === null) {
         producer.services.dump?.setTtftMs(null);
@@ -281,7 +280,7 @@ export const wrapMeteredStream = <TEvent>(
           const aborted = isAbortedOperationStreamError(item.error) || producer.signal.aborted;
           // Settle synchronously BEFORE yielding terminal Err so downstream
           // `cancel(call)` / `reader.discard()` never races settlement.
-          settle({
+          await settle({
             completedNormally: false,
             aborted,
             panicked: false,
@@ -306,7 +305,7 @@ export const wrapMeteredStream = <TEvent>(
       }
       // Abort-first three-state rule, State 1: normal EOF settles before
       // exiting even if `producer.signal.aborted` flipped concurrently.
-      settle({
+      await settle({
         completedNormally: true,
         aborted: false,
         panicked: false,
@@ -322,7 +321,7 @@ export const wrapMeteredStream = <TEvent>(
         // State 2: aborted before settlement -> exclude from performance;
         // State 3: non-aborted premature exit -> record error.
         const aborted = producer.signal.aborted;
-        settle({
+        await settle({
           completedNormally: false,
           aborted,
           panicked,
