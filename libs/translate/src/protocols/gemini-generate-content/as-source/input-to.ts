@@ -61,7 +61,7 @@ const inlinePart = (part: GeminiGenerateContentPart<TextValue>): IRInputUserCont
   switch (inlineData.kind) {
   case 'image': return { type: 'image', image: media };
   case 'pdf': return { type: 'file', file: media };
-  case 'audio': return { type: 'audio', audio: { media_type: inlineData.mimeType, data: inlineData.data } };
+  case 'audio': return { type: 'audio', audio: media };
   // Inline data outside known image/audio kinds becomes a file with its original MIME type.
   // The selected upstream owns acceptance.
   case 'other': return { type: 'file', file: media };
@@ -72,9 +72,10 @@ const functionResponsePart = (
   part: NonNullable<NonNullable<GeminiGenerateContentPart<TextValue>['functionResponse']>['parts']>[number],
 ): IRInputToolResultContentPart => {
   const media = { source_kind: 'base64' as const, media_type: part.inlineData.mimeType, data: part.inlineData.data };
-  return geminiGenerateContentInlineData({ inlineData: part.inlineData })?.kind === 'image'
-    ? { type: 'image', image: media }
-    : { type: 'file', file: media };
+  const kind = geminiGenerateContentInlineData({ inlineData: part.inlineData })?.kind;
+  if (kind === 'image') return { type: 'image', image: media };
+  if (kind === 'audio') return { type: 'audio', audio: media };
+  return { type: 'file', file: media };
 };
 
 const userParts = (content: GeminiGenerateContentContent<TextValue>): IRInputClientItem[] => {
@@ -330,19 +331,14 @@ const geminiGenerateContentSettingsToIR = (payload: GeminiGenerateContentPayload
 
 const GEMINI_GENERATE_CONTENT_SUPPORTED_IMAGE_MIME_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'] as const;
 
-const GEMINI_GENERATE_CONTENT_AUDIO_MIME_TYPES = ['audio/wav', 'audio/mp3', 'audio/mpeg'] as const;
-
-type GeminiGenerateContentAudioMimeType = (typeof GEMINI_GENERATE_CONTENT_AUDIO_MIME_TYPES)[number];
-
-const isAudioMimeType = (value: string): value is GeminiGenerateContentAudioMimeType =>
-  (GEMINI_GENERATE_CONTENT_AUDIO_MIME_TYPES as readonly string[]).includes(value);
+const isAudioMimeType = (value: string): boolean => value.toLowerCase().startsWith('audio/');
 
 type GeminiGenerateContentSupportedImageMimeType = (typeof GEMINI_GENERATE_CONTENT_SUPPORTED_IMAGE_MIME_TYPES)[number];
 
 type GeminiGenerateContentInlineData =
   | { kind: 'image'; mimeType: GeminiGenerateContentSupportedImageMimeType; data: TextValue }
   | { kind: 'pdf'; mimeType: 'application/pdf'; data: TextValue }
-  | { kind: 'audio'; mimeType: GeminiGenerateContentAudioMimeType; data: TextValue }
+  | { kind: 'audio'; mimeType: string; data: TextValue }
   // Any other MIME type: carried as a file and left for the target to judge.
   | { kind: 'other'; mimeType: string; data: TextValue };
 

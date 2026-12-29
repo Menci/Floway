@@ -170,3 +170,58 @@ test('buildTargetPayload maps generation config, JSON schema, and reasoning cont
 
   assertEquals((await buildWithTestSidecar({ contents: [], generationConfig: { responseMimeType: 'application/json' } })).text, { format: { type: 'json_object' } });
 });
+
+test('buildTargetPayload maps Gemini inline audio in user turns and functionResponse parts to OpenAI Responses input_audio', async () => {
+  const result = await buildWithTestSidecar({
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          { inlineData: { mimeType: 'audio/wav', data: 'd2F2' } },
+          { inlineData: { mimeType: 'audio/ogg', data: 'b2dn' } },
+        ],
+      },
+      {
+        role: 'model',
+        parts: [{ functionCall: { id: 'call_clip', name: 'get_clip', args: {} } }],
+      },
+      {
+        role: 'user',
+        parts: [{
+          functionResponse: {
+            id: 'call_clip',
+            name: 'get_clip',
+            response: { ok: true },
+            parts: [{ inlineData: { mimeType: 'audio/mpeg', data: 'bXAz' } }],
+          },
+        }],
+      },
+    ],
+  });
+  assertEquals(result.input, [
+    {
+      type: 'message',
+      role: 'user',
+      content: [
+        { type: 'input_audio', audio_url: 'data:audio/wav;base64,d2F2' },
+        { type: 'input_audio', audio_url: 'data:audio/ogg;base64,b2dn' },
+      ],
+    },
+    {
+      type: 'function_call',
+      call_id: 'call_clip',
+      name: 'get_clip',
+      arguments: '{}',
+      status: 'completed',
+    },
+    {
+      type: 'function_call_output',
+      call_id: 'call_clip',
+      output: [
+        { type: 'input_text', text: '{"ok":true}' },
+        { type: 'input_audio', audio_url: 'data:audio/mpeg;base64,bXAz' },
+      ],
+      status: 'completed',
+    },
+  ]);
+});

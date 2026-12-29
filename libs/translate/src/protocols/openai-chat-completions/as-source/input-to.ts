@@ -80,7 +80,14 @@ const userContentPart = (part: OpenAIChatCompletionsUserContentPart<TextValue>):
       ...(part.image_url.detail === undefined ? {} : { detail: part.image_url.detail }),
     };
   case 'input_audio':
-    return { type: 'audio', audio: { media_type: AUDIO_MEDIA_TYPES[part.input_audio.format] ?? `audio/${part.input_audio.format}`, data: part.input_audio.data } };
+    return {
+      type: 'audio',
+      audio: {
+        source_kind: 'base64',
+        media_type: AUDIO_MEDIA_TYPES[part.input_audio.format] ?? `audio/${part.input_audio.format}`,
+        data: part.input_audio.data,
+      },
+    };
   case 'file': {
     const filename = part.file.filename === undefined ? {} : { filename: part.file.filename };
     if (part.file.file_id !== undefined) return { type: 'file', file: { source_kind: 'file', file_id: part.file.file_id }, ...filename };

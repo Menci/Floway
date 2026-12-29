@@ -153,15 +153,16 @@ const buildToolResult = (
   } else {
     const texts: TextValue[] = [];
     const rawLiftedParts: GeminiGenerateContentPart<TextValue>[] = [];
-    const liftedKinds = new Set<'image' | 'file' | 'document'>();
+    const liftedKinds = new Set<'image' | 'file' | 'audio' | 'document'>();
     for (const part of item.output) {
       switch (part.type) {
       case 'text':
         texts.push(part.text);
         break;
       case 'image':
-      case 'file': {
-        const converted = mediaPart(part.type === 'image' ? part.image : part.file);
+      case 'file':
+      case 'audio': {
+        const converted = mediaPart(part.type === 'image' ? part.image : part.type === 'file' ? part.file : part.audio);
         if (converted.inlineData !== undefined) {
           inlineParts.push({ inlineData: converted.inlineData });
         } else {
@@ -185,7 +186,9 @@ const buildToolResult = (
           ? ['Image output', 'is']
           : liftedKinds.has('file')
             ? ['File output', 'is']
-            : ['Document output', 'is'];
+            : liftedKinds.has('audio')
+              ? ['Audio output', 'is']
+              : ['Document output', 'is'];
       liftedPlaceholder = `${noun} ${verb} attached in the following user content.`;
       liftedParts = [
         { text: `${noun} from tool call ${matched.wireId ?? matched.name}:` },
@@ -230,7 +233,7 @@ const userMessageParts = (item: Extract<IRInputClientItem, { type: 'message'; ro
       parts.push(...documentParts(part.document));
       break;
     case 'audio':
-      parts.push({ inlineData: { mimeType: part.audio.media_type, data: part.audio.data } });
+      parts.push(mediaPart(part.audio));
       break;
     }
   }

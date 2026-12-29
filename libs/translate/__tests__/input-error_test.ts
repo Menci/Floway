@@ -23,6 +23,10 @@ const chat = {
   stream: true,
   messages: [{ role: 'user' as const, content: [{ type: 'input_audio' as const, input_audio: { format: 'wav' as const, data: 'AAAA' } }] }],
 };
+const chatInvalidFile = {
+  stream: true,
+  messages: [{ role: 'user' as const, content: [{ type: 'file' as const, file: {} }] }],
+};
 const chatFileId = {
   stream: true,
   messages: [{ role: 'user' as const, content: [{ type: 'file' as const, file: { file_id: 'file_123' } }] }],
@@ -37,7 +41,7 @@ const routes = [
   () => translate.routeAnthropicMessagesViaOpenAIResponses(messages, options),
   () => translate.routeAnthropicMessagesViaGeminiGenerateContent(messages, options),
   () => translate.routeOpenAIChatCompletionsViaAnthropicMessages(chat, options),
-  () => translate.routeOpenAIChatCompletionsViaOpenAIResponses(chat, options),
+  () => translate.routeOpenAIChatCompletionsViaOpenAIResponses(chatInvalidFile, options),
   () => translate.routeOpenAIChatCompletionsViaGeminiGenerateContent(chatFileId, options),
   () => translate.routeOpenAIResponsesViaAnthropicMessages(responses, options),
   () => translate.routeOpenAIResponsesViaOpenAIChatCompletions(responses, options),
@@ -47,11 +51,42 @@ const routes = [
   () => translate.routeGeminiGenerateContentViaOpenAIResponses(gemini, options),
 ];
 
-test('cross-protocol routing rejects native audio references instead of silently losing them', async () => {
-  const content = [{ type: 'input_audio' as const, file_id: 'audio-file' }];
-  for (const item of [{ type: 'message' as const, role: 'user' as const, content }, { type: 'function_call_output' as const, call_id: 'call', output: content }]) {
-    const result = await translate.routeOpenAIResponsesViaAnthropicMessages({ input: [item] }, options);
+test('cross-protocol routing rejects untranslatable audio references instead of silently losing them', async () => {
+  const fileIdContent = [{ type: 'input_audio' as const, file_id: 'audio-file' }];
+  const inlineContent = [{ type: 'input_audio' as const, audio_url: 'data:audio/wav;base64,QQ==' }];
+  const cases = (content: typeof fileIdContent | typeof inlineContent) => [
+    [{ type: 'message' as const, role: 'user' as const, content }],
+    [
+      { type: 'function_call' as const, call_id: 'call', name: 'get_audio', arguments: '{}' },
+      { type: 'function_call_output' as const, call_id: 'call', output: content },
+    ],
+  ];
+  for (const input of cases(fileIdContent)) {
+    for (const [route, pattern] of [
+      [translate.routeOpenAIResponsesViaAnthropicMessages, /audio/i],
+      [translate.routeOpenAIResponsesViaGeminiGenerateContent, /file id/i],
+      [translate.routeOpenAIResponsesViaOpenAIChatCompletions, /file_id.*audio/i],
+    ] as const) {
+      const result = await route({ stream: true, input }, options);
+      expect(result).toMatchObject({ type: 'input-error' });
+      if (result.type === 'input-error') expect(result.message).toMatch(pattern);
+    }
+  }
+  for (const input of cases(inlineContent)) {
+    const result = await translate.routeOpenAIResponsesViaAnthropicMessages({ stream: true, input }, options);
     expect(result).toMatchObject({ type: 'input-error' });
+    if (result.type === 'input-error') expect(result.message).toMatch(/audio/i);
+  }
+  for (const malformed of [
+    { type: 'input_audio' as const },
+    { type: 'input_audio' as const, audio_url: 'data:audio/wav;base64,QQ==', file_id: 'audio-file' },
+  ]) {
+    const result = await translate.routeOpenAIResponsesViaGeminiGenerateContent({
+      stream: true,
+      input: [{ type: 'message', role: 'user', content: [malformed as never] }],
+    }, options);
+    expect(result).toMatchObject({ type: 'input-error' });
+    if (result.type === 'input-error') expect(result.message).toMatch(/input_audio/);
   }
 });
 
