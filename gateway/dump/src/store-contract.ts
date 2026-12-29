@@ -22,7 +22,6 @@ export interface DumpBodyWriter<TBody> {
 export interface DumpSpillSession {
   createRequestWriter(contentType: string): DumpBodyWriter<DumpRequestBody>;
   createBlobWriter(contentType: string): DumpBodyWriter<DumpBlobBody>;
-  captureRequestBytes(bytes: Uint8Array, contentType: string): Promise<DumpRequestBody>;
   captureBlobBytes(bytes: Uint8Array, contentType: string): Promise<DumpBlobBody>;
   captureBlobStream(stream: ReadableStream<Uint8Array>, contentType: string): Promise<DumpBlobBody>;
   discard(): Promise<void>;

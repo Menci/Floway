@@ -3,10 +3,8 @@ import {
   editFileExt,
   editSupportedMime,
   IMAGE_HEADER_SNIFF_BYTES,
-  readLazyImageHeaderPrefix,
   sniffImageMimeFromPrefix,
   toOwnedBytes,
-  unspillLazyImageBytes,
   type GatewayServices,
 } from '../../../common/index.ts';
 import {
@@ -14,6 +12,8 @@ import {
   encodeBase64,
   isLazyText,
   matchInlineDataUrlPrefix,
+  readLazyBase64Bytes,
+  readLazyBase64PrefixBytes,
   strictBinaryLazyBase64DecodedByteLength,
   unspillLazyText,
   type LazyText,
@@ -55,7 +55,7 @@ const decodeBase64InputBytes = (
 };
 
 const transcodeInputImageToWebp = async (
-  bytes: Uint8Array<ArrayBuffer>,
+  bytes: Uint8Array,
   index: number,
   imageProcessor: ImageProcessor,
 ): Promise<PreparedUploadResult> => {
@@ -112,7 +112,7 @@ export const prepareOpenAIImagesEditsUploadFromInline = async (
   if (isLazyText(raw.data)) {
     const byteLength = strictBinaryLazyBase64DecodedByteLength(raw.data);
     if (byteLength !== null) {
-      const prefix = await readLazyImageHeaderPrefix(raw.data, IMAGE_HEADER_SNIFF_BYTES, services.fileStore);
+      const prefix = await readLazyBase64PrefixBytes(raw.data, IMAGE_HEADER_SNIFF_BYTES, services.fileStore);
       const effectiveMime = sniffImageMimeFromPrefix(prefix) ?? raw.mimeType;
       const supported = editSupportedMime(effectiveMime);
       if (supported !== null) {
@@ -126,7 +126,7 @@ export const prepareOpenAIImagesEditsUploadFromInline = async (
           },
         };
       }
-      const bytes = await unspillLazyImageBytes(raw.data, services.fileStore);
+      const bytes = await readLazyBase64Bytes(raw.data, services.fileStore);
       return await transcodeInputImageToWebp(bytes, index, services.imageProcessor);
     }
     const text = await unspillLazyText(raw.data, services.fileStore);
@@ -198,7 +198,7 @@ export const resolveOpenAIImagesEditsSourcesToInline = async (
         const declared = mediaTypeEssence(source.file.mediaType);
         let mimeType = declared !== null && isImageMediaType(declared) ? declared : null;
         if (mimeType === null) {
-          const prefix = await readLazyImageHeaderPrefix(
+          const prefix = await readLazyBase64PrefixBytes(
             source.file.lazyBase64,
             IMAGE_HEADER_SNIFF_BYTES,
             services.fileStore,

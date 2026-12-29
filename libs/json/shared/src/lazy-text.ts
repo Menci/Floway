@@ -1,4 +1,4 @@
-import { encodeBase64 } from './base-encoding.ts';
+import { decodeForgivingBase64, encodeBase64 } from './base-encoding.ts';
 
 declare const LAZY_TEXT_BRAND: unique symbol;
 const lazyTextInstances = new WeakSet<object>();
@@ -42,9 +42,21 @@ export type UnspilledText<T> =
             ? { [K in keyof T]: UnspilledText<T[K]> }
             : T;
 
+export interface LazyTextBlobByteRange {
+  readonly offset: number;
+  readonly length: number;
+}
+
 export interface LazyTextBlobStore {
-  get(key: string): Promise<Uint8Array | null>;
-  getStream(key: string): Promise<ReadableStream<Uint8Array> | null>;
+  get(key: string, range?: LazyTextBlobByteRange): Promise<Uint8Array | null>;
+  getStream(key: string, range?: LazyTextBlobByteRange): Promise<ReadableStream<Uint8Array> | null>;
+}
+
+export class LazyTextBlobError extends Error {
+  constructor(message: string, options?: { readonly cause?: unknown }) {
+    super(message, options);
+    this.name = 'LazyTextBlobError';
+  }
 }
 
 export interface ExternalBlobTextHasher {
@@ -387,14 +399,30 @@ export const containsLazyText = (value: unknown): boolean => {
   return false;
 };
 
+const readBlobBytes = async (
+  blob: ExternalBlobRef,
+  blobStore: LazyTextBlobStore,
+  range?: LazyTextBlobByteRange,
+): Promise<Uint8Array> => {
+  let bytes: Uint8Array | null;
+  try {
+    bytes = range === undefined
+      ? await blobStore.get(blob.fileKey)
+      : await blobStore.get(blob.fileKey, range);
+  } catch (cause) {
+    throw new LazyTextBlobError(`Failed to read external lazy-text blob: ${blob.fileKey}`, { cause });
+  }
+  if (bytes === null) {
+    throw new LazyTextBlobError(`External lazy-text blob missing: ${blob.fileKey}`);
+  }
+  return bytes;
+};
+
 const readBlobString = async (
   blob: ExternalBlobRef,
   blobStore: LazyTextBlobStore,
 ): Promise<string> => {
-  const bytes = await blobStore.get(blob.fileKey);
-  if (bytes === null) {
-    throw new Error(`External lazy-text blob missing: ${blob.fileKey}`);
-  }
+  const bytes = await readBlobBytes(blob, blobStore);
   return blob.encoding === 'base64-binary'
     ? encodeBase64(bytes)
     : fatalUtf8Decoder.decode(bytes);
@@ -416,9 +444,64 @@ const readCachedBlobString = (
 
 const requireBlobStore = (blobStore: LazyTextBlobStore | undefined): LazyTextBlobStore => {
   if (blobStore === undefined) {
-    throw new Error('Cannot unspill LazyText without a fileStore');
+    throw new LazyTextBlobError('Cannot unspill LazyText without a fileStore');
   }
   return blobStore;
+};
+
+// Reads at most `maxDecodedBytes` decoded binary bytes from the head of a
+// base64-valued `LazyText` using ranged blob reads so format sniffing avoids
+// full-object transfers.
+export const readLazyBase64PrefixBytes = async (
+  lazyBase64: LazyText,
+  maxDecodedBytes: number,
+  fileStore: LazyTextBlobStore | undefined,
+): Promise<Uint8Array> => {
+  const store = requireBlobStore(fileStore);
+
+  const first = lazyBase64.chunks[0];
+  if (
+    first?.kind === 'blob'
+    && first.blob.encoding === 'base64-binary'
+    && (lazyBase64.chunks.length === 1 || first.blob.rawByteLength >= maxDecodedBytes)
+  ) {
+    const length = Math.min(maxDecodedBytes, first.blob.rawByteLength);
+    return await readBlobBytes(first.blob, store, { offset: 0, length });
+  }
+
+  const targetChars = Math.ceil(maxDecodedBytes / 3) * 4;
+  let collected = '';
+  for (const chunk of lazyBase64.chunks) {
+    const remainingChars = targetChars - collected.length;
+    if (remainingChars <= 0) break;
+    if (chunk.kind === 'inline') {
+      collected += chunk.text.slice(0, remainingChars);
+      continue;
+    }
+    if (chunk.blob.encoding === 'base64-binary') {
+      const length = Math.min(Math.ceil(remainingChars / 4) * 3, chunk.blob.rawByteLength);
+      const prefixBytes = await readBlobBytes(chunk.blob, store, { offset: 0, length });
+      collected += encodeBase64(prefixBytes).slice(0, remainingChars);
+      continue;
+    }
+    const length = Math.min(remainingChars, chunk.blob.rawByteLength);
+    const prefixBytes = await readBlobBytes(chunk.blob, store, { offset: 0, length });
+    collected += fatalUtf8Decoder.decode(prefixBytes);
+  }
+  const alignedLen = collected.length - (collected.length % 4);
+  return decodeForgivingBase64(collected.slice(0, alignedLen)).subarray(0, maxDecodedBytes);
+};
+
+export const readLazyBase64Bytes = async (
+  lazyBase64: LazyText,
+  fileStore: LazyTextBlobStore | undefined,
+): Promise<Uint8Array> => {
+  const only = lazyBase64.chunks.length === 1 ? lazyBase64.chunks[0] : undefined;
+  if (only?.kind === 'blob' && only.blob.encoding === 'base64-binary') {
+    return await readBlobBytes(only.blob, requireBlobStore(fileStore));
+  }
+  const base64 = await unspillLazyText(lazyBase64, fileStore);
+  return decodeForgivingBase64(base64);
 };
 
 export const unspillLazyText = async (

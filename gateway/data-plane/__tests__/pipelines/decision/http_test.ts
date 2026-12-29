@@ -710,3 +710,79 @@ test('/v1/systemone accepts multipart/form-data requests for same-dialect and cr
   );
   assertEquals(dispatched, false);
 });
+
+test('/v1/systemone offloads >= 4 MiB multipart images and streams base64 JSON to upstream', async () => {
+  const { apiKey, repo } = await setupAppTest();
+  await repo.siteSettings.save({ siteName: null, offloadLargeRequestFields: true });
+
+  const pngBytes = new Uint8Array(2_200_000);
+  pngBytes.set([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+  for (let i = 8; i < pngBytes.byteLength; i += 1) pngBytes[i] = (i * 13 + 3) & 0xff;
+
+  const jpegBytes = new Uint8Array(2_100_000);
+  jpegBytes.set([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10]);
+  for (let i = 6; i < jpegBytes.byteLength; i += 1) jpegBytes[i] = (i * 29 + 7) & 0xff;
+
+  const pngB64 = encodeBase64(pngBytes);
+  const jpegB64 = encodeBase64(jpegBytes);
+  const boundary = 's1-large-boundary';
+  const multipartBody = buildMultipartBody(boundary, [
+    {
+      name: 'request',
+      contentType: 'application/json',
+      body: JSON.stringify({
+        model: 'public-decision',
+        state: 'Compare <image:a> and <image:b>',
+        assets: {
+          '<image:a>': { type: 'image', part: 'asset-a' },
+          '<image:b>': { type: 'image', part: 'asset-b' },
+        },
+        questions: { match: { type: 'noul', instructions: 'Do they match?' } },
+      }),
+    },
+    {
+      name: 'asset-a',
+      filename: 'a.png',
+      contentType: 'image/png',
+      body: pngBytes,
+    },
+    {
+      name: 'asset-b',
+      body: jpegBytes,
+    },
+  ]);
+
+  await saveDecisionUpstream(repo, { protocol: 'typesafe-systemone' });
+  let seenSystemOne: Record<string, unknown> | undefined;
+  await withMockedFetch(
+    async request => {
+      seenSystemOne = (await request.json()) as Record<string, unknown>;
+      return jsonResponse({
+        model: 'microsoft-decision-1.1',
+        answers: { match: { type: 'noul', noul: 0.9 } },
+        usage: { input_tokens: 500, output_tokens: 1 },
+      });
+    },
+    async () => {
+      const response = await requestAppWithWarmModels('/v1/systemone', {
+        method: 'POST',
+        headers: {
+          'content-type': `multipart/form-data; boundary=${boundary}`,
+          'x-api-key': apiKey.key,
+        },
+        body: multipartBody,
+      });
+      assertEquals(response.status, 200);
+    },
+  );
+  await flushAsyncWork();
+  assertEquals(seenSystemOne, {
+    model: 'raw-decision',
+    state: 'Compare <image:a> and <image:b>',
+    assets: {
+      '<image:a>': { type: 'image', format: 'png', data_base64: pngB64 },
+      '<image:b>': { type: 'image', format: 'jpeg', data_base64: jpegB64 },
+    },
+    questions: { match: { type: 'noul', instructions: 'Do they match?' } },
+  });
+});
