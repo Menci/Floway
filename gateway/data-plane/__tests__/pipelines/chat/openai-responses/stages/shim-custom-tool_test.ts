@@ -10,7 +10,7 @@ import {
   seedUpstreamModel,
   withStubResponses,
 } from '../fixtures.ts';
-import type { TextValue } from '@floway-dev/json-shared';
+import { containsLazyText, type TextValue } from '@floway-dev/json-shared';
 import {
   compose,
   createStream,
@@ -58,7 +58,12 @@ const execCustomTool = (): OpenAIResponsesCustomTool => ({
 
 const plainTools = (
   tools: CanonicalOpenAIResponsesPayload<TextValue>['tools'],
-): OpenAIResponsesTool[] => (tools ?? []) as OpenAIResponsesTool[];
+): OpenAIResponsesTool[] => {
+  if (containsLazyText(tools)) {
+    throw new TypeError('Unexpected LazyText in stub response tools');
+  }
+  return (tools ?? []) as OpenAIResponsesTool[];
+};
 
 const baseResponse = (
   overrides: Partial<OpenAIResponsesResultEx> = {},
