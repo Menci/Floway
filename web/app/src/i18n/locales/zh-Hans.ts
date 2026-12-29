@@ -212,7 +212,7 @@ const zhHansCN = {
             vendorDialect: {
               label: '厂商兼容模式',
               description: '适配特定厂商的非标准 OpenAI 兼容字段',
-              details: '仅在接入以下非标准 OpenAI 兼容 API 时切换。\n**DeepSeek** 的 Responses 接口直接使用 `reasoning.effort: "none"` 关闭思考。仅在 Chat Completions 下，Floway 将 `reasoning_effort: "none"` 转为 `thinking: { type: "disabled" }`，同步转换思考字段与 `reasoning_content`，并将 `json_schema` 转为 `json_object`。\n**阿里云百炼**（Qwen）：将 `reasoning_effort: "none"` 和 `reasoning.effort: "none"` 转为 `enable_thinking: false`。\n**Mistral**（仅 Chat Completions）：剔除不支持的字段以避免 `422 extra_forbidden`，未设 `max_tokens` 时用 `max_completion_tokens` 补全。',
+              details: '仅在接入以下非标准 OpenAI 兼容 API 时切换。\n**DeepSeek**（仅 Chat Completions）：将 `reasoning_effort: "none"` 转为 `thinking: { type: "disabled" }`，同步转换思考字段与 `reasoning_content`，并将 `json_schema` 转为 `json_object`。\n**阿里云百炼**（Qwen）：将 `reasoning_effort: "none"` 和 `reasoning.effort: "none"` 转为 `enable_thinking: false`。\n**Mistral**（仅 Chat Completions）：剔除不支持的字段以避免 `422 extra_forbidden`，未设 `max_tokens` 时用 `max_completion_tokens` 补全。',
               values: {
                 standard: '标准 OpenAI',
                 deepseek: 'DeepSeek',
