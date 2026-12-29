@@ -69,13 +69,13 @@ test('spills large canonical base64 data URLs, raw base64, and well-formed UTF-8
       arguments: largeArguments,
       encrypted_content: largeEncrypted,
       fingerprint: largeEncrypted,
-      loneSurrogate: largeLoneSurrogate,
       literalSentinel: { $flowayLazyText: 'not-a-lazy-text' },
       content: [
         { type: 'input_image', image_url: img1 },
         { type: 'input_image', image_url: img2 },
         { type: 'input_file', file_data: rawB64 },
         { type: 'input_text', text: largeUtf8 },
+        { type: 'input_text', text: largeLoneSurrogate },
       ],
     },
   };
@@ -94,7 +94,6 @@ test('spills large canonical base64 data URLs, raw base64, and well-formed UTF-8
     arguments: unknown;
     encrypted_content: unknown;
     fingerprint: unknown;
-    loneSurrogate: unknown;
     literalSentinel: unknown;
     content: Array<Record<string, unknown>>;
   };
@@ -102,8 +101,8 @@ test('spills large canonical base64 data URLs, raw base64, and well-formed UTF-8
   expect(item.arguments).toBe(largeArguments);
   expect(typeof item.encrypted_content).toBe('string');
   expect(typeof item.fingerprint).toBe('string');
-  expect(typeof item.loneSurrogate).toBe('string');
-  expect(item.loneSurrogate).toBe(largeLoneSurrogate);
+  expect(typeof item.content[4]!.text).toBe('string');
+  expect(item.content[4]!.text).toBe(largeLoneSurrogate);
   expect(item.literalSentinel).toEqual({ $flowayLazyText: 'not-a-lazy-text' });
 
   expect(isLazyText(item.content[0]!.image_url)).toBe(true);

@@ -1,5 +1,6 @@
 export * from './base-encoding.ts';
 export * from './lazy-text.ts';
+export * from './spill-schema.ts';
 export {
   cloneJsonValue,
   isJsonNumber,

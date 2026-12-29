@@ -67,9 +67,13 @@ type WithAnthropicBlockText<TBlock, TText extends TextValue> =
         ? Omit<TBlock, 'source'> & { source: WithAnthropicSourceText<TSource, TText> }
         : TBlock extends { readonly type: 'document'; readonly source: infer TSource }
           ? Omit<TBlock, 'source'> & { source: WithAnthropicSourceText<TSource, TText> }
-          : TBlock extends { readonly type: 'tool_result'; readonly content?: string | readonly (infer TItem)[] }
+          : TBlock extends { readonly type: 'tool_result' | 'mcp_tool_result'; readonly content?: string | readonly (infer TItem)[] }
             ? Omit<TBlock, 'content'> & { content?: TText | WithAnthropicBlockText<TItem, TText>[] }
-            : TBlock;
+            : TBlock extends { readonly type: 'search_result'; readonly content: readonly (infer TItem)[] }
+              ? Omit<TBlock, 'content'> & { content: WithAnthropicBlockText<TItem, TText>[] }
+              : TBlock extends { readonly type: 'compaction'; readonly content?: string | null }
+                ? Omit<TBlock, 'content'> & { content?: TText | null }
+                : TBlock;
 
 export type AnthropicMessagesTextBlock<TText extends TextValue = string> = WithAnthropicBlockText<OpenWire<Native.TextBlock>, TText>;
 export type AnthropicMessagesTextBlockParam<TText extends TextValue = string> = WithAnthropicBlockText<OpenWire<Native.TextBlockParam>, TText>;
@@ -89,7 +93,8 @@ export type AnthropicMessagesDocumentBlockEx<TText extends TextValue = string> =
   title?: string | null;
 };
 
-export type AnthropicMessagesSearchResultBlock = OpenWire<Native.SearchResultBlockParam | Beta.BetaSearchResultBlockParam>;
+export type AnthropicMessagesSearchResultBlock<TText extends TextValue = string> =
+  WithAnthropicBlockText<OpenWire<Native.SearchResultBlockParam | Beta.BetaSearchResultBlockParam>, TText>;
 
 export type AnthropicMessagesWebSearchResultBlock = OpenWire<Native.WebSearchResultBlock | Beta.BetaWebSearchResultBlock>;
 
@@ -304,6 +309,7 @@ export { generateAnthropicId } from './id.ts';
 export { createAnthropicMessagesEventAccumulator, isAnthropicMessagesErrorEvent, reassembleAnthropicMessagesEvents, type AnthropicMessagesEventAccumulator } from './reassemble.ts';
 export { anthropicMessagesProtocolFrameToSSEFrame } from './to-sse.ts';
 export { PROMPT_TOO_LONG_MESSAGE, buildPromptTooLongBody } from './context-window-error.ts';
+export { ANTHROPIC_MESSAGES_PAYLOAD_SPILL_SCHEMA } from './spill-schema.ts';
 export {
   decodeAnthropicError,
   type AnthropicErrorBody,

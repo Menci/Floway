@@ -135,7 +135,7 @@ export type CanonicalOpenAIResponsesInputItem<TText extends TextValue = string> 
   | OpenAIResponsesApplyPatchCallItem<TText>
   | OpenAIResponsesApplyPatchCallOutputItem<TText>
   | OpenAIResponsesMcpCallItem<TText>
-  | OpenAIResponsesMcpListToolsItem
+  | OpenAIResponsesMcpListToolsItem<TText>
   | OpenAIResponsesMcpApprovalRequestItem
   | OpenAIResponsesMcpApprovalResponseItem;
 
@@ -168,22 +168,25 @@ export type OpenAIResponsesInputMessage<TText extends TextValue = string> = Open
 // and translator boundaries normalize it before internal item processing so the
 // canonical union remains explicitly discriminated.
 // https://github.com/openai/openai-node/blob/61539248cbe04665de68a71e6fd878127ae4db87/src/resources/responses/responses.ts#L697-L721
-export type OpenAIResponsesEasyInputMessage = Omit<OpenWire<Official.EasyInputMessage>, 'content'> & CodexInternalChatMessageMetadata & {
-  content: string | OpenAIResponsesInputContent[];
+export type OpenAIResponsesEasyInputMessage<TText extends TextValue = string> = Omit<OpenWire<Official.EasyInputMessage>, 'content'> & CodexInternalChatMessageMetadata & {
+  content: TText | OpenAIResponsesInputContent<TText>[];
 };
 
-export type OpenAIResponsesRequestInputItem =
-  | OpenAIResponsesEasyInputMessage
-  | CanonicalOpenAIResponsesInputItem;
+export type OpenAIResponsesRequestInputItem<TText extends TextValue = string> =
+  | OpenAIResponsesEasyInputMessage<TText>
+  | CanonicalOpenAIResponsesInputItem<TText>;
 
-export type OpenAIResponsesRequestPayloadEx = Omit<OpenAIResponsesPayloadEx, 'input'> & {
+export type OpenAIResponsesRequestPayloadEx<TText extends TextValue = string> = Omit<OpenAIResponsesPayloadEx, 'input' | 'instructions' | 'tools'> & {
   model?: string;
-  input?: string | OpenAIResponsesRequestInputItem[];
+  instructions?: TText | null;
+  input?: TText | OpenAIResponsesRequestInputItem<TText>[];
+  tools?: OpenAIResponsesTool<TText>[] | null;
 };
 
-export type CanonicalOpenAIResponsesPayload<TText extends TextValue = string> = Omit<OpenAIResponsesPayloadEx, 'input' | 'instructions'> & {
+export type CanonicalOpenAIResponsesPayload<TText extends TextValue = string> = Omit<OpenAIResponsesPayloadEx, 'input' | 'instructions' | 'tools'> & {
   instructions?: TText | null;
   input: CanonicalOpenAIResponsesInputItem<TText>[];
+  tools?: OpenAIResponsesTool<TText>[] | null;
 };
 
 // Replayed history carries assistant output text inside input messages; Codex
@@ -483,7 +486,9 @@ export type OpenAIResponsesMcpCallItem<TText extends TextValue = string> = Omit<
   error?: OpenWire<Official.McpToolCallError> | TText | null;
 };
 
-export type OpenAIResponsesMcpListToolsItem = OpenWire<Official.ResponseInputItem.McpListTools>;
+export type OpenAIResponsesMcpListToolsItem<TText extends TextValue = string> = Omit<OpenWire<Official.ResponseInputItem.McpListTools>, 'error'> & {
+  error?: TText | null;
+};
 export type OpenAIResponsesMcpApprovalRequestItem = OpenWire<Official.ResponseInputItem.McpApprovalRequest>;
 export type OpenAIResponsesMcpApprovalResponseItem = OpenWire<Official.ResponseInputItem.McpApprovalResponse>;
 
@@ -1099,6 +1104,11 @@ export {
 export { openaiResponsesProtocolFrameToSSEFrame } from './to-sse.ts';
 
 export { canonicalizeOpenAIResponsesPayload, isCodexAudioReference } from './canonicalize-payload.ts';
+export {
+  OPENAI_RESPONSES_ITEM_SPILL_SCHEMA,
+  OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA,
+  OPENAI_RESPONSES_TOOL_SPILL_SCHEMA,
+} from './spill-schema.ts';
 export {
   writeValueToHashStream,
   type HashByteSink,

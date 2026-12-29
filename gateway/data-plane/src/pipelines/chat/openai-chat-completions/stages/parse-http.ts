@@ -3,7 +3,7 @@ import {
   type GatewayServices,
   type InboundHttpResponseValue,
 } from '../../../common/index.ts';
-import { isJsonObject } from '@floway-dev/json-shared';
+import { isJsonObject, type TextValue } from '@floway-dev/json-shared';
 import { defineStep, required, service } from '@floway-dev/pipeline';
 import {
   openaiErrorBody,
@@ -31,7 +31,7 @@ export const parseOpenAIChatCompletionsHttpStage = defineStep({
       stream: required<boolean>(),
       includeUsage: required<boolean>(),
       modelId: required<string>(),
-      payload: required<OpenAIChatCompletionsPayloadEx>(),
+      payload: required<OpenAIChatCompletionsPayloadEx<TextValue>>(),
     },
   },
   shortCircuit: {
@@ -75,7 +75,7 @@ export const parseOpenAIChatCompletionsHttpStage = defineStep({
     }
 
     const { model: modelId, ...bodyWithoutModel } = parsed;
-    const payload = bodyWithoutModel as unknown as OpenAIChatCompletionsPayloadEx;
+    const payload = bodyWithoutModel as unknown as OpenAIChatCompletionsPayloadEx<TextValue>;
 
     return await scope.next({
       ...rest,

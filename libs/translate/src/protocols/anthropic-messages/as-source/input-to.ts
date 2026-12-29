@@ -19,7 +19,7 @@ import type {
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { partitionAnthropicMessagesTurns, type AnthropicMessagesConversationTurn } from './conversation-turns.ts';
 import type { AnthropicMessagesSourceAssistantTurn } from './round-trip.ts';
-import { isTextValue, isTextValueNonEmpty, type TextValue } from '@floway-dev/json-shared';
+import { containsLazyText, isTextValue, isTextValueNonEmpty, type TextValue } from '@floway-dev/json-shared';
 import type {
   AnthropicMessagesAssistantInputContentBlock,
   AnthropicMessagesClientTool,
@@ -108,7 +108,7 @@ const toolResultPart = (block: AnthropicMessagesToolResultBlock<TextValue>['cont
   if (block === undefined) return [];
   if (isTextValue(block)) return [{ type: 'text', text: block }];
   const parts: IRInputToolResultContentPart[] = [];
-  const searchResults: AnthropicMessagesSearchResultBlock[] = [];
+  const searchResults: AnthropicMessagesSearchResultBlock<TextValue>[] = [];
   // Only consecutive search results share an array, so text and images retain
   // their positions while an all-search result still becomes one JSON value.
   const flushSearchResults = (): void => {
@@ -118,6 +118,9 @@ const toolResultPart = (block: AnthropicMessagesToolResultBlock<TextValue>['cont
   };
   for (const part of block) {
     if (part.type === 'search_result') {
+      if (containsLazyText(part)) {
+        throw new TypeError('Anthropic search_result block contains spilled LazyText; unspill before reading');
+      }
       searchResults.push(part);
       continue;
     }

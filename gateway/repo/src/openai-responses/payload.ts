@@ -4,6 +4,7 @@ import {
   type OpenAIResponsesSpillHasher,
 } from './hash.ts';
 import {
+  canSpillStringAtSchema,
   createLazyText,
   decodeCanonicalBase64,
   decodeForgivingBase64,
@@ -14,9 +15,12 @@ import {
   isRawNumber,
   jsonEscapedUtf8ByteLength,
   matchInlineDataUrlPrefix,
+  spillSchemaForArrayItem,
+  spillSchemaForObjectField,
   unspillLazyText,
   type ExternalBlobEncoding,
   type ExternalBlobRef,
+  type JsonSpillSchema,
   type LazyText,
   type LazyTextChunk,
 } from '@floway-dev/json-shared';
@@ -27,6 +31,7 @@ import {
   sha256Hex,
   type FileStore,
 } from '@floway-dev/platform';
+import { OPENAI_RESPONSES_ITEM_SPILL_SCHEMA } from '@floway-dev/protocols/openai-responses';
 
 export const BLOB_SPILL_THRESHOLD_BYTES = 32 * 1024;
 
@@ -39,15 +44,6 @@ const OPENAI_RESPONSES_ITEM_BLOBS_FILE_ROOT = 'responses-items/v3/blobs/';
 const LAZY_TEXT_SENTINEL_KEY = '$flowayLazyText';
 const ESCAPED_OBJECT_SENTINEL_KEY = '$flowayEscaped';
 const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/;
-
-// Keys kept inline because downstream OpenAI Responses stages parse or unwrap
-// them directly as plain strings (`function_call.arguments`, opaque affinity
-// carriers).
-export const OPENAI_RESPONSES_NON_SPILLED_KEYS: ReadonlySet<string> = new Set([
-  'arguments',
-  'encrypted_content',
-  'fingerprint',
-]);
 
 type StoredOpenAIResponsesPayloadJson =
   | {
@@ -255,23 +251,24 @@ const encodeLazyText = async (
 const encodeItemValue = async (
   value: unknown,
   ctx: SpillContext,
-  allowSpill: boolean,
+  schema: JsonSpillSchema | undefined,
 ): Promise<unknown> => {
   if (typeof value === 'string') {
-    if (!allowSpill) return value;
+    if (!canSpillStringAtSchema(schema)) return value;
     const spilled = trySpillStringToChunks(value, ctx);
     return spilled === null ? value : { [LAZY_TEXT_SENTINEL_KEY]: spilled };
   }
   if (isLazyText(value)) {
-    return await encodeLazyText(value, ctx, allowSpill);
+    return await encodeLazyText(value, ctx, canSpillStringAtSchema(schema));
   }
   if (value === null || typeof value !== 'object' || isRawNumber(value)) {
     return value;
   }
   if (Array.isArray(value)) {
+    const itemSchema = spillSchemaForArrayItem(schema);
     const out: unknown[] = [];
     for (const entry of value) {
-      out.push(await encodeItemValue(entry, ctx, allowSpill));
+      out.push(await encodeItemValue(entry, ctx, itemSchema));
     }
     return out;
   }
@@ -282,8 +279,7 @@ const encodeItemValue = async (
   for (const key of keys) {
     const entry = record[key];
     if (entry === undefined) continue;
-    const childAllowSpill = allowSpill && !OPENAI_RESPONSES_NON_SPILLED_KEYS.has(key);
-    out[key] = await encodeItemValue(entry, ctx, childAllowSpill);
+    out[key] = await encodeItemValue(entry, ctx, spillSchemaForObjectField(schema, key));
   }
   const outKeys = Object.keys(out);
   if (
@@ -316,7 +312,7 @@ export const prepareStoredOpenAIResponsesPayload = async (
     blobs: [],
   };
 
-  const encodedItem = await encodeItemValue(payload.item, ctx, true);
+  const encodedItem = await encodeItemValue(payload.item, ctx, OPENAI_RESPONSES_ITEM_SPILL_SCHEMA);
   const rawBytes = encoder.encode(JSON.stringify({ item: encodedItem }));
   const gzippedBytes = await gzipBytes(rawBytes);
   const skeletonSha256 = await sha256Hex(gzippedBytes);

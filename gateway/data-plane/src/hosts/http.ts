@@ -17,7 +17,6 @@ import { parseMultipartZeroCopy } from './multipart.ts';
 import { resolveOffloadLargeRequestFields } from '@floway-dev/gateway-contracts';
 import { DumpAccumulator } from '@floway-dev/gateway-dump';
 import {
-  OPENAI_RESPONSES_NON_SPILLED_KEYS,
   SPILLED_FILE_STAGE_GRACE_MS,
   type Repo,
 } from '@floway-dev/gateway-repo';
@@ -38,7 +37,11 @@ import {
   JsonStreamParseError,
   type JsonSpillStreamParser,
 } from '@floway-dev/json';
-import { parseJSONWithRawNumbers, type ExternalBlobEncoding } from '@floway-dev/json-shared';
+import {
+  parseJSONWithRawNumbers,
+  type ExternalBlobEncoding,
+  type JsonSpillSchema,
+} from '@floway-dev/json-shared';
 import {
   createHostScope,
   filterHeaders,
@@ -71,15 +74,6 @@ import { UpstreamContractError } from '@floway-dev/upstream';
 const INBOUND_JSON_OFFLOAD_BODY_THRESHOLD_BYTES = 4 * 1024 * 1024;
 const INBOUND_JSON_OFFLOAD_LEAF_THRESHOLD_BYTES = 128 * 1024;
 const INBOUND_JSON_BLOB_FILE_ROOT = 'inbound-json-blobs/v1/';
-
-// Keys kept inline during inbound HTTP JSON offloading across all protocols
-// because downstream argument parsing and affinity/thinking-signature
-// unwrapping require plain strings directly.
-const INBOUND_JSON_NON_SPILLED_KEYS: ReadonlySet<string> = new Set([
-  ...OPENAI_RESPONSES_NON_SPILLED_KEYS,
-  'signature',
-  'thoughtSignature',
-]);
 
 const textEncoder = new TextEncoder();
 const fatalUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
@@ -209,7 +203,7 @@ type OffloadReadState = {
 };
 
 type NonMultipartReadState =
-  | { readonly kind: 'pending'; chunks: Array<Uint8Array | undefined> }
+  | { readonly kind: 'pending'; readonly spillSchema: JsonSpillSchema; chunks: Array<Uint8Array | undefined> }
   | { readonly kind: 'inline'; readonly decoder: TextBodyDecoder }
   | OffloadReadState
   | { readonly kind: 'invalid-json' };
@@ -273,29 +267,32 @@ const readAndParseNonMultipartHttpBody = async (
   auth: GatewayAuth,
   repo: Repo,
   fileStore: FileStore,
+  spillSchema: JsonSpillSchema | undefined,
 ): Promise<{
   readonly body: InboundHttpRequestBody;
   readonly offload: InboundJsonOffloadSession | null;
 }> => {
-  const createOffloadState = (): OffloadReadState => {
+  const createOffloadState = (schema: JsonSpillSchema): OffloadReadState => {
     const session = new InboundJsonOffloadSession(auth.apiKey.id, repo, fileStore);
     const parser = createJsonSpillStreamParser({
       fileStore: session.fileStore,
       allocateFileKey: async encoding => session.allocateVirtualKey(encoding),
+      spillSchema: schema,
       createTextHasher: () => responsesContentHasherFor(auth).createBlobTextHasher(),
       thresholdBytes: INBOUND_JSON_OFFLOAD_LEAF_THRESHOLD_BYTES,
-      nonSpilledKeys: INBOUND_JSON_NON_SPILLED_KEYS,
       signal,
     });
     return { kind: 'offload', session, parser };
   };
 
-  let state: NonMultipartReadState = { kind: 'pending', chunks: [] };
+  let state: NonMultipartReadState = spillSchema === undefined
+    ? { kind: 'inline', decoder: createTextBodyDecoder() }
+    : { kind: 'pending', spillSchema, chunks: [] };
   let bodyByteLength = 0;
 
-  if (declaredLength !== null && declaredLength >= INBOUND_JSON_OFFLOAD_BODY_THRESHOLD_BYTES) {
+  if (spillSchema !== undefined && declaredLength !== null && declaredLength >= INBOUND_JSON_OFFLOAD_BODY_THRESHOLD_BYTES) {
     state = (await isOffloadingEnabled(repo))
-      ? createOffloadState()
+      ? createOffloadState(spillSchema)
       : { kind: 'inline', decoder: createTextBodyDecoder() };
   }
 
@@ -324,7 +321,7 @@ const readAndParseNonMultipartHttpBody = async (
           const chunks: Array<Uint8Array | undefined> = state.chunks;
           state.chunks = [];
           if (await isOffloadingEnabled(repo)) {
-            let offloadState: OffloadReadState | { readonly kind: 'invalid-json' } = createOffloadState();
+            let offloadState: OffloadReadState | { readonly kind: 'invalid-json' } = createOffloadState(state.spillSchema);
             state = offloadState;
             for (let i = 0; i < chunks.length; i += 1) {
               const chunk = chunks[i];
@@ -409,6 +406,7 @@ const readAndParseInboundHttpBody = async (
   dump: DumpAccumulator | null,
   auth: GatewayAuth,
   bindings: ReturnType<typeof gatewayRuntimeBindingsFromContext>,
+  spillSchema: JsonSpillSchema | undefined,
 ): Promise<{
   readonly body: InboundHttpRequestBody;
   readonly offload: InboundJsonOffloadSession | null;
@@ -432,6 +430,7 @@ const readAndParseInboundHttpBody = async (
     auth,
     bindings.repo,
     bindings.fileStore,
+    spillSchema,
   );
 };
 
@@ -633,6 +632,7 @@ const launchInboundHttpCall = async (
   runtimeLocation: ReturnType<typeof getRuntimeLocation>,
   bindings: ReturnType<typeof gatewayRuntimeBindingsFromContext>,
   withUpstreamKind: GatewayServices['withUpstreamKind'],
+  spillSchema: JsonSpillSchema | undefined,
 ): Promise<{
   readonly call: Promise<InboundHttpResponse>;
   readonly dump: DumpAccumulator | null;
@@ -661,7 +661,7 @@ const launchInboundHttpCall = async (
 
   let offload: InboundJsonOffloadSession | null = null;
   try {
-    const read = await readAndParseInboundHttpBody(c, dump, auth, bindings);
+    const read = await readAndParseInboundHttpBody(c, dump, auth, bindings, spillSchema);
     offload = read.offload;
 
     const services = createGatewayServices({
@@ -699,6 +699,7 @@ export const servePipelineHttp = async (
   options: {
     readonly entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
     readonly renderHostError: HostErrorRenderer;
+    readonly spillSchema?: JsonSpillSchema;
     readonly withUpstreamKind?: DataPlaneWithUpstreamKind;
   },
 ): Promise<Response> => {
@@ -739,6 +740,7 @@ export const servePipelineHttp = async (
       runtimeLocation,
       bindings,
       withUpstreamKind,
+      options.spillSchema,
     ));
     res = await call;
   } catch (error) {

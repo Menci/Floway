@@ -15,10 +15,12 @@ import { sumOpenAIResponsesUsage, type OpenAIResponsesUsage } from '../../lib/us
 import { imageGenerationHostedTool } from './image-generation.ts';
 import { webSearchHostedTool } from './web-search.ts';
 import {
+  containsLazyText,
   isJsonObject,
   parseJSONWithRawNumbers,
   readSafeJsonInteger,
   requireNonNegativeSafeJsonInteger,
+  unspillAllLazyText,
   type TextValue,
 } from '@floway-dev/json-shared';
 import {
@@ -417,10 +419,10 @@ const rewriteHostedDeclarations = (
   toolName: string,
 ): {
   readonly payload: CanonicalOpenAIResponsesPayload<TextValue>;
-  readonly canonicalTopLevelHostedTool: OpenAIResponsesHostedTool | undefined;
+  readonly canonicalTopLevelHostedTool: OpenAIResponsesHostedTool<TextValue> | undefined;
 } => {
   let matchedAny = false;
-  let canonicalTopLevelHostedTool: OpenAIResponsesHostedTool | undefined;
+  let canonicalTopLevelHostedTool: OpenAIResponsesHostedTool<TextValue> | undefined;
   const rewrite = <TText extends TextValue>(
     tools: OpenAIResponsesTool<TText>[],
     onCanonical?: (canonical: OpenAIResponsesHostedTool<TText>) => void,
@@ -1289,7 +1291,10 @@ const prepareHostedToolsRequest = async (
     let canonicalHostedTool: OpenAIResponsesHostedTool | undefined;
     if (hosted !== undefined) {
       const rewrite = rewriteHostedDeclarations(workingPayload, hosted, toolName);
-      canonicalHostedTool = rewrite.canonicalTopLevelHostedTool;
+      canonicalHostedTool = rewrite.canonicalTopLevelHostedTool !== undefined
+        && containsLazyText(rewrite.canonicalTopLevelHostedTool)
+        ? await unspillAllLazyText(rewrite.canonicalTopLevelHostedTool, scope.services.fileStore)
+        : rewrite.canonicalTopLevelHostedTool as OpenAIResponsesHostedTool | undefined;
       workingPayload = rewrite.payload;
     }
     const originalToolChoice = helperFunctionChoice?.original ?? hostedToolChoiceToRestore(choice, hosted, toolName);

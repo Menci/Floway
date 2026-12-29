@@ -1,4 +1,11 @@
-import { isLazyText, type TextValue } from '@floway-dev/json-shared';
+import {
+  containsLazyText,
+  isLazyText,
+  unspillAllLazyText,
+  unspillLazyText,
+  type LazyTextBlobStore,
+  type TextValue,
+} from '@floway-dev/json-shared';
 import type {
   CanonicalOpenAIResponsesPayload,
   ClientOpenAIResponsesReasoning,
@@ -68,14 +75,22 @@ const completeUsageOrNull = (
 // multi-megabyte conversation histories become eligible for GC immediately.
 export type ResponseResourceRequestDefaults = Omit<CanonicalOpenAIResponsesPayload, 'input'>;
 
-export const extractResponseResourceRequestDefaults = (
+export const extractResponseResourceRequestDefaults = async (
   request: CanonicalOpenAIResponsesPayload<TextValue>,
-): ResponseResourceRequestDefaults => {
-  const { input: _input, instructions, ...rest } = request;
-  if (isLazyText(instructions)) {
-    throw new TypeError('Response resource request defaults cannot retain spilled LazyText instructions');
-  }
-  return instructions === undefined ? rest : { ...rest, instructions };
+  fileStore?: LazyTextBlobStore,
+): Promise<ResponseResourceRequestDefaults> => {
+  const { input: _input, instructions, tools, ...rest } = request;
+  const resolvedInstructions = isLazyText(instructions)
+    ? await unspillLazyText(instructions, fileStore)
+    : instructions;
+  const resolvedTools = tools != null && containsLazyText(tools)
+    ? await unspillAllLazyText(tools, fileStore)
+    : tools as OpenAIResponsesTool[] | null | undefined;
+  return {
+    ...rest,
+    ...(resolvedInstructions === undefined ? {} : { instructions: resolvedInstructions }),
+    ...(resolvedTools === undefined ? {} : { tools: resolvedTools }),
+  };
 };
 
 export interface ResponseResourceSources {

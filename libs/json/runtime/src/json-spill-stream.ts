@@ -1,5 +1,6 @@
 import { signalAbortReason } from '@floway-dev/http';
 import {
+  canSpillStringAtSchema,
   createLazyText,
   decodeCanonicalBase64,
   extractInlineUrlPrefix,
@@ -8,9 +9,12 @@ import {
   MAX_INLINE_DATA_URL_HEADER_CHARS,
   parseJsonNumberToken,
   sliceEndOutsideSurrogatePair,
+  spillSchemaForArrayItem,
+  spillSchemaForObjectField,
   type ExternalBlobEncoding,
   type ExternalBlobRef,
   type ExternalBlobTextHasher,
+  type JsonSpillSchema,
   type LazyTextChunk,
   type TextValue,
 } from '@floway-dev/json-shared';
@@ -54,9 +58,9 @@ export class JsonStreamParseError extends Error {
 export interface JsonSpillStreamParserOptions {
   readonly fileStore: FileStore;
   readonly allocateFileKey: (encoding: ExternalBlobEncoding) => Promise<string>;
+  readonly spillSchema: JsonSpillSchema;
   readonly createTextHasher?: () => ExternalBlobTextHasher;
   readonly thresholdBytes?: number;
-  readonly nonSpilledKeys?: ReadonlySet<string>;
   readonly signal?: AbortSignal;
 }
 
@@ -536,12 +540,12 @@ type ContainerFrame =
     readonly kind: 'object';
     readonly value: Record<string, unknown>;
     currentKey: string;
-    readonly ancestorNonSpilled: boolean;
+    readonly schema: JsonSpillSchema | undefined;
   }
   | {
     readonly kind: 'array';
     readonly value: unknown[];
-    readonly ancestorNonSpilled: boolean;
+    readonly itemSchema: JsonSpillSchema | undefined;
   };
 
 type StructuralState =
@@ -572,7 +576,6 @@ export const createJsonSpillStreamParser = (
   options: JsonSpillStreamParserOptions,
 ): JsonSpillStreamParser => {
   const thresholdBytes = options.thresholdBytes ?? DEFAULT_JSON_SPILL_THRESHOLD_BYTES;
-  const nonSpilledKeys = options.nonSpilledKeys;
   const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
 
   const containers: ContainerFrame[] = [];
@@ -614,11 +617,12 @@ export const createJsonSpillStreamParser = (
     throw new JsonStreamParseError(message);
   };
 
-  const isCurrentValueNonSpilled = (): boolean => {
-    if (containers.length === 0) return false;
+  const currentValueSpillSchema = (): JsonSpillSchema | undefined => {
+    if (containers.length === 0) return options.spillSchema;
     const parent = containers[containers.length - 1]!;
-    if (parent.ancestorNonSpilled) return true;
-    return parent.kind === 'object' && nonSpilledKeys?.has(parent.currentKey) === true;
+    return parent.kind === 'object'
+      ? spillSchemaForObjectField(parent.schema, parent.currentKey)
+      : parent.itemSchema;
   };
 
   const completeValue = (value: unknown): void => {
@@ -654,7 +658,7 @@ export const createJsonSpillStreamParser = (
     unicodeHexValue = 0;
     pendingHighSurrogate = null;
     activeSpiller = new StringValueSpiller(
-      role === 'value' && !isCurrentValueNonSpilled(),
+      role === 'value' && canSpillStringAtSchema(currentValueSpillSchema()),
       thresholdBytes,
       options,
     );
@@ -906,7 +910,7 @@ export const createJsonSpillStreamParser = (
         kind: 'object',
         value: {},
         currentKey: '',
-        ancestorNonSpilled: isCurrentValueNonSpilled(),
+        schema: currentValueSpillSchema(),
       });
       structuralState = 'object-first';
       return;
@@ -915,7 +919,7 @@ export const createJsonSpillStreamParser = (
       containers.push({
         kind: 'array',
         value: [],
-        ancestorNonSpilled: isCurrentValueNonSpilled(),
+        itemSchema: spillSchemaForArrayItem(currentValueSpillSchema()),
       });
       structuralState = 'array-first';
       return;

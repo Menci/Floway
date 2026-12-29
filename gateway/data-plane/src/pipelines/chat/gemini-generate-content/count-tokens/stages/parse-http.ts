@@ -5,7 +5,7 @@ import {
 } from '../../../../common/index.ts';
 import { geminiRpcErrorPayload } from '../../../../common/lib/gemini-errors.ts';
 import { parseGeminiJsonObjectBody } from '../../lib/parse-http.ts';
-import { isJsonObject } from '@floway-dev/json-shared';
+import { isJsonObject, type TextValue } from '@floway-dev/json-shared';
 import { defineStep, required, service } from '@floway-dev/pipeline';
 import { type InboundHttpRequestBody } from '@floway-dev/protocols/common';
 import type {
@@ -13,14 +13,14 @@ import type {
   GeminiGenerateContentPayload,
 } from '@floway-dev/protocols/gemini-generate-content';
 
-const isGeminiContents = (value: unknown): value is GeminiGenerateContentContent[] =>
+const isGeminiContents = (value: unknown): value is GeminiGenerateContentContent<TextValue>[] =>
   Array.isArray(value);
 
 // `:countTokens` accepts either a nested `generateContentRequest` envelope
 // (Gemini Developer API SDK shape) or top-level `contents` + `tools` /
 // `systemInstruction` / `generationConfig` (Vertex AI `CountTokensRequest`).
 // Strip any `model` field so the internal payload stays model-free.
-const extractCountTokensPayload = (body: Record<string, unknown>): GeminiGenerateContentPayload => {
+const extractCountTokensPayload = (body: Record<string, unknown>): GeminiGenerateContentPayload<TextValue> => {
   if (isJsonObject(body.generateContentRequest)) {
     const { model: _ignoredModel, ...requestRest } = body.generateContentRequest;
     return {
@@ -44,7 +44,7 @@ export const parseGeminiGenerateContentCountTokensHttpStage = defineStep({
     },
     consumes: ['inbound.http.body'],
     provides: {
-      payload: required<GeminiGenerateContentPayload>(),
+      payload: required<GeminiGenerateContentPayload<TextValue>>(),
     },
   },
   shortCircuit: {

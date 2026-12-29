@@ -40,7 +40,10 @@ import { stampOpenAIChatCompletionsAffinityEgressStage } from './stages/stamp-af
 import { openaiChatCompletionsTarget } from './target.ts';
 import { encodeHex } from '@floway-dev/json-shared';
 import { compose, defineSpace } from '@floway-dev/pipeline';
-import { isOpenAIChatCompletionsErrorEvent } from '@floway-dev/protocols/openai-chat-completions';
+import {
+  isOpenAIChatCompletionsErrorEvent,
+  OPENAI_CHAT_COMPLETIONS_PAYLOAD_SPILL_SCHEMA,
+} from '@floway-dev/protocols/openai-chat-completions';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 import { modelSupportsTextOutput } from '@floway-dev/upstream-shared';
 
@@ -94,4 +97,5 @@ export const openaiChatCompletionsRoute = defineHttpRoute(
     ],
   }),
   renderOpenAIHostError,
+  OPENAI_CHAT_COMPLETIONS_PAYLOAD_SPILL_SCHEMA,
 );

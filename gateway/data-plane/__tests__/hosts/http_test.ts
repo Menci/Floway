@@ -50,6 +50,7 @@ import {
   sseRawFrame,
   type InboundHttpRequestBody,
 } from '@floway-dev/protocols/common';
+import { OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA } from '@floway-dev/protocols/openai-responses';
 import { MemoryFileStore } from '@floway-dev/test-utils';
 
 const textEncoder = new TextEncoder();
@@ -845,7 +846,11 @@ describe('inbound large-request JSON offloading', () => {
     }));
 
     const app = mountAuthedTestRoute(
-      c => servePipelineHttp(c, { entry, renderHostError: renderOpenAIHostError }),
+      c => servePipelineHttp(c, {
+        entry,
+        renderHostError: renderOpenAIHostError,
+        spillSchema: OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA,
+      }),
       makeTestApiKey({ dumpRetentionSeconds: null }),
     );
     initRuntimeKind('cloudflare');
@@ -866,10 +871,15 @@ describe('inbound large-request JSON offloading', () => {
     expect(observedBody).toEqual({ kind: 'json', value: { text: smallLargeField } });
   });
 
-  it('respects runtime defaults and site_settings overrides for >= 4 MiB requests, keeping non-spilled keys inline and cleaning up staged blobs', async () => {
+  it('respects runtime defaults, route spillSchema, and site_settings overrides for >= 4 MiB requests, keeping non-spilled keys inline and cleaning up staged blobs', async () => {
     const { payload, json, dataUrl, largeText, largeEncrypted } = makeLargeMultimodalPayload();
 
-    const runCase = async (runtime: 'node' | 'cloudflare', setting: boolean | null, chunked: boolean) => {
+    const runCase = async (
+      runtime: 'node' | 'cloudflare',
+      setting: boolean | null,
+      chunked: boolean,
+      withSpillSchema = true,
+    ) => {
       const files = new TrackingFileStore();
       const env = createTestPipelineEnv({ fileStore: files });
       await env.repo.siteSettings.save({ siteName: null, offloadLargeRequestFields: setting });
@@ -916,7 +926,11 @@ describe('inbound large-request JSON offloading', () => {
       }));
 
       const app = mountAuthedTestRoute(
-        c => servePipelineHttp(c, { entry, renderHostError: renderOpenAIHostError }),
+        c => servePipelineHttp(c, {
+          entry,
+          renderHostError: renderOpenAIHostError,
+          ...(withSpillSchema ? { spillSchema: OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA } : {}),
+        }),
         makeTestApiKey({ dumpRetentionSeconds: 3600 }),
       );
       initRuntimeKind(runtime);
@@ -990,6 +1004,11 @@ describe('inbound large-request JSON offloading', () => {
     expect(nodeEnabledChunked.sawLazyText).toBe(true);
     expect(nodeEnabledChunked.restoredPayload).toEqual(payload);
     expect(nodeEnabledChunked.remainingFileKeys).toEqual([]);
+
+    const noSchemaRoute = await runCase('cloudflare', true, false, false);
+    expect(noSchemaRoute.sawLazyImage).toBe(false);
+    expect(noSchemaRoute.sawLazyText).toBe(false);
+    expect(noSchemaRoute.restoredPayload).toEqual(payload);
   });
 
   it('keeps offloaded blobs alive while an SSE stream and background tasks run, then deletes them on teardown', async () => {
@@ -1043,7 +1062,11 @@ describe('inbound large-request JSON offloading', () => {
     }));
 
     const app = mountAuthedTestRoute(
-      c => servePipelineHttp(c, { entry, renderHostError: renderOpenAIHostError }),
+      c => servePipelineHttp(c, {
+        entry,
+        renderHostError: renderOpenAIHostError,
+        spillSchema: OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA,
+      }),
       makeTestApiKey({ dumpRetentionSeconds: null }),
     );
 
@@ -1105,7 +1128,11 @@ describe('inbound large-request JSON offloading', () => {
     }));
 
     const app = mountAuthedTestRoute(
-      c => servePipelineHttp(c, { entry, renderHostError: renderOpenAIHostError }),
+      c => servePipelineHttp(c, {
+        entry,
+        renderHostError: renderOpenAIHostError,
+        spillSchema: OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA,
+      }),
       makeTestApiKey({ dumpRetentionSeconds: null }),
     );
 

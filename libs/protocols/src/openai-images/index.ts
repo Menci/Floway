@@ -8,7 +8,7 @@ import {
   type SseFrame,
   type SseReadableFrame,
 } from '../common/index.ts';
-import { isJsonObject, type MaybeRaw, type TextValue } from '@floway-dev/json-shared';
+import { isJsonObject, type JsonSpillSchema, type MaybeRaw, type TextValue } from '@floway-dev/json-shared';
 
 // JSON payload accepted by POST /v1/images/generations. Field set follows
 // OpenAI's reference for gpt-image-* and legacy dall-e-* (dall-e is
@@ -44,9 +44,26 @@ export {
   type OpenAIImagesEditsSource,
 } from './edits-request.ts';
 
-export type OpenAIImageEditReference =
-  | { image_url: TextValue; file_id?: never; [key: string]: unknown }
+export type OpenAIImageEditReference<TText extends TextValue = TextValue> =
+  | { image_url: TText; file_id?: never; [key: string]: unknown }
   | { file_id: string; image_url?: never; [key: string]: unknown };
+
+export const OPENAI_IMAGES_EDITS_PAYLOAD_SPILL_SCHEMA = {
+  fields: {
+    images: {
+      items: {
+        fields: {
+          image_url: true,
+        },
+      },
+    },
+    mask: {
+      fields: {
+        image_url: true,
+      },
+    },
+  },
+} as const satisfies JsonSpillSchema;
 
 // Official scalar response from POST /v1/images/generations and /v1/images/edits.
 // https://github.com/openai/openai-openapi/blob/a3276900e58b8b2a92e0cb087cd2e6e005f58458/openapi.yaml

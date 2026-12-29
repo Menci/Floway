@@ -46,7 +46,10 @@ import { suppressGeminiGenerateContentThoughtsStage } from './stages/suppress-th
 import { geminiGenerateContentTarget } from './target.ts';
 import { encodeBase64url } from '@floway-dev/json-shared';
 import { compose, required } from '@floway-dev/pipeline';
-import { isGeminiGenerateContentErrorEvent } from '@floway-dev/protocols/gemini-generate-content';
+import {
+  GEMINI_GENERATE_CONTENT_ROUTE_SPILL_SCHEMA,
+  isGeminiGenerateContentErrorEvent,
+} from '@floway-dev/protocols/gemini-generate-content';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 import { hasChatEndpoint, hasImageEndpoint } from '@floway-dev/upstream-shared';
 
@@ -118,4 +121,5 @@ export const geminiGenerateContentRoute = defineHttpRoute(
     ],
   }),
   renderGeminiHostError(() => 500),
+  GEMINI_GENERATE_CONTENT_ROUTE_SPILL_SCHEMA,
 );
