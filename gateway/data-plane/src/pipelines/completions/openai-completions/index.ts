@@ -3,6 +3,7 @@ import {
   createEarlyStreamStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
+  createRetainOnClientDisconnectStage,
   createStampResponseIdStage,
   defineHttpRoute,
   encodeHttpStage,
@@ -97,6 +98,7 @@ export const openaiCompletionsRoute = defineHttpRoute(
           localApiError(400, `Model ${modelId} does not support the /completions endpoint.`),
       }),
       runFailoverStage,
+      createRetainOnClientDisconnectStage('openaiCompletions'),
       createRecordMeteringStage('openaiCompletions', {
         operation: 'text_completion',
         isInBandError: isOpenAICompletionsErrorEvent,

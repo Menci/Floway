@@ -45,7 +45,6 @@ export interface ActiveOpenAIResponsesTurnState {
   interrupted: boolean;
   terminal: boolean;
   requestInterrupt?: ((eventId: string | undefined) => void) | undefined;
-  cancelUpstream?: (() => void) | undefined;
 }
 
 const UTF8_ENCODER = new TextEncoder();
@@ -87,11 +86,13 @@ export const deliverWebSocketTurnStream = async (options: {
   readonly eventId: string | undefined;
   readonly dump: DumpAccumulator | null;
   readonly gracefulInterrupt: GracefulInterruptController;
-  readonly cancelTurnCall: () => void;
-  readonly teardownTurnCall: () => void;
+  readonly turnControl: {
+    readonly abort: () => void;
+    readonly retained: boolean;
+  };
   readonly failTurn: (status: number, error: Record<string, unknown>, retryAfter?: string) => void;
   readonly evictPreviousSnapshot: () => void;
-}): Promise<200 | 500> => {
+}): Promise<200 | 499 | 500> => {
   const {
     ctx,
     reader,
@@ -102,8 +103,7 @@ export const deliverWebSocketTurnStream = async (options: {
     eventId,
     dump,
     gracefulInterrupt,
-    cancelTurnCall,
-    teardownTurnCall,
+    turnControl,
     failTurn,
     evictPreviousSnapshot,
   } = options;
@@ -156,6 +156,7 @@ export const deliverWebSocketTurnStream = async (options: {
     clearGracefulTimer();
     hardAborted = true;
     emitInterruptAccepted();
+    turnControl.abort();
     const interruptRequestedAt = Date.now();
     interruptWaitWarning = setTimeout(() => {
       console.warn('Floway: Responses WebSocket interrupt is still waiting for the upstream stream to stop after abort', {
@@ -164,7 +165,6 @@ export const deliverWebSocketTurnStream = async (options: {
         waitedMs: Date.now() - interruptRequestedAt,
       });
     }, INTERRUPT_UPSTREAM_ABORT_WARNING_MS);
-    cancelTurnCall();
   };
 
   turn.requestInterrupt = (reqEventId): void => {
@@ -305,7 +305,6 @@ export const deliverWebSocketTurnStream = async (options: {
 
     if (turn.interrupted && !turn.terminal) {
       emitInterruptAccepted();
-      teardownTurnCall();
       // https://github.com/openai/codex/blob/12de0e395d3313bc564190d983cb4f5acf0be713/codex-rs/core/tests/suite/pending_input.rs#L1140-L1168
       for (const [outputIndex, itemId] of [...pendingItems].sort(([left], [right]) => left - right)) {
         const interruptedEvent: ClientOpenAIResponsesStreamEvent = {
@@ -376,6 +375,7 @@ export const deliverWebSocketTurnStream = async (options: {
   };
 
   let turnEndedFailed = true;
+  let retainedClientDisconnect = false;
   try {
     await run();
   } catch (error) {
@@ -391,16 +391,17 @@ export const deliverWebSocketTurnStream = async (options: {
     clearGracefulTimer();
     clearInterruptWarning();
     turn.requestInterrupt = undefined;
-    turn.cancelUpstream = undefined;
-    teardownTurnCall();
 
+    retainedClientDisconnect = stoppedByDownstream
+      && !sawSourceFailure
+      && turnControl.retained;
     turnEndedFailed = streamFailed || sawSourceFailure || stoppedByDownstream || !completedNormally;
     if (turnEndedFailed) {
       evictPreviousSnapshot();
-      if (!streamFailed) {
+      if (!streamFailed && !retainedClientDisconnect) {
         dump?.failed(`responses ws turn failed (stopped=${stoppedByDownstream}, source-failed=${sawSourceFailure})`);
       }
     }
   }
-  return turnEndedFailed ? 500 : 200;
+  return turnEndedFailed ? (retainedClientDisconnect ? 499 : 500) : 200;
 };

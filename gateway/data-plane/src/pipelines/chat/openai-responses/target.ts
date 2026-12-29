@@ -1,6 +1,7 @@
 import {
   createDispatchUpstreamStage,
   createRecordMeteringStage,
+  createRetainOnClientDisconnectStage,
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
 } from '../../common/index.ts';
@@ -32,6 +33,7 @@ export const openaiResponsesTarget = compose({
     shimOpenAIResponsesAgentMessageStage,
     shimOpenAIResponsesStandaloneToolOutputStage,
     shimOpenAIResponsesCustomToolStage,
+    createRetainOnClientDisconnectStage('openaiResponses'),
     createRecordMeteringStage('openaiResponses', {
       operation: 'chat',
       needs: { action: required<OpenAIResponsesAction>() },

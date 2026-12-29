@@ -1040,6 +1040,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       runtimeLocation: env.services.runtimeLocation,
       bindings: env.bindings,
       dump: null,
+      clientSignal: env.services.clientSignal,
       localWebSearch: {
         ...baseLocalWebSearch,
         createSession: opts => ({

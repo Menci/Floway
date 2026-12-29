@@ -537,6 +537,8 @@ const launchInboundHttpCall = async (
   bindings: ReturnType<typeof gatewayRuntimeBindingsFromContext>,
   withUpstreamKind: GatewayServices['withUpstreamKind'],
   spillSchema: JsonSpillSchema | undefined,
+  clientSignal: AbortSignal,
+  onClientDisconnectRetained: () => void,
 ): Promise<{
   readonly call: Promise<InboundHttpResponse>;
   readonly dump: DumpAccumulator | null;
@@ -573,6 +575,8 @@ const launchInboundHttpCall = async (
       runtimeLocation,
       bindings: offload === null ? bindings : { ...bindings, fileStore: offload.fileStore },
       dump,
+      clientSignal,
+      onClientDisconnectRetained,
       ...(withUpstreamKind !== undefined ? { withUpstreamKind } : {}),
     });
 
@@ -622,10 +626,50 @@ export const servePipelineHttp = async (
     : <T>(kind: string, fn: () => Promise<T>) => options.withUpstreamKind!(kind, bindings, fn);
 
   const inboundSignal = c.req.raw.signal;
+  const clientAbortController = new AbortController();
+  let clientDisconnectRetained = false;
+  let onMidStreamInboundAbort: (() => void) | null = null;
+
+  const onInboundAbort = (): void => {
+    clientAbortController.abort(inboundSignal.reason);
+    const handler = onMidStreamInboundAbort;
+    onMidStreamInboundAbort = null;
+    handler?.();
+  };
+  if (inboundSignal.aborted) {
+    onInboundAbort();
+  } else {
+    inboundSignal.addEventListener('abort', onInboundAbort, { once: true });
+  }
+
+  const cleanupInboundAbort = (): void => {
+    onMidStreamInboundAbort = null;
+    inboundSignal.removeEventListener('abort', onInboundAbort);
+  };
+
   const host = createHostScope({
-    signal: inboundSignal,
+    signal: clientAbortController.signal,
     waitUntil,
   });
+
+  const submitPreHeadDisconnectPostWork = (
+    requestDump: DumpAccumulator | null,
+    requestOffload: InboundJsonOffloadSession | null,
+  ): void => {
+    if (clientDisconnectRetained) {
+      submitPostRequestWrite(requestDump, () => ({
+        status: 499,
+        headers: [],
+        rawCaptured: false,
+        streamed: false,
+        bytes: new Uint8Array(0),
+        payloadBytes: 0,
+        streamError: null,
+      }), requestOffload, () => host.drainBackground(), waitUntil);
+    } else {
+      submitPostRequestDiscard(requestDump, requestOffload, () => host.drainBackground(), waitUntil);
+    }
+  };
 
   let call: Promise<InboundHttpResponse> | null = null;
   let dump: DumpAccumulator | null = null;
@@ -642,16 +686,19 @@ export const servePipelineHttp = async (
       bindings,
       withUpstreamKind,
       options.spillSchema,
+      clientAbortController.signal,
+      () => { clientDisconnectRetained = true; },
     ));
     res = await call;
   } catch (error) {
+    cleanupInboundAbort();
     if (call !== null) host.cancel(call);
     host.close();
 
     // Client disconnect before response headers: terminate cleanly without
     // synthesizing a panic response or archiving a panic dump.
-    if (inboundSignal.aborted) {
-      submitPostRequestDiscard(dump, offload, () => host.drainBackground(), waitUntil);
+    if (clientAbortController.signal.aborted) {
+      submitPreHeadDisconnectPostWork(dump, offload);
       return new Response(null, { status: 499 });
     }
 
@@ -693,12 +740,13 @@ export const servePipelineHttp = async (
     });
   }
 
-  if (inboundSignal.aborted) {
+  if (clientAbortController.signal.aborted) {
+    cleanupInboundAbort();
     // Cancelling the call aborts its child signal and discards any transferred
     // resources (including an unopened SSE stream) in abort-first order.
     host.cancel(call);
     host.close();
-    submitPostRequestDiscard(dump, offload, () => host.drainBackground(), waitUntil);
+    submitPreHeadDisconnectPostWork(dump, offload);
     return new Response(null, { status: 499 });
   }
 
@@ -708,6 +756,7 @@ export const servePipelineHttp = async (
   const responseHeaders = new Headers(wireLines);
 
   if (body.kind !== 'sse') {
+    cleanupInboundAbort();
     host.cancel(call);
     host.close();
 
@@ -728,6 +777,7 @@ export const servePipelineHttp = async (
   }
 
   if (!allowsBody(status)) {
+    cleanupInboundAbort();
     // Cancelling the call aborts its child signal before discarding `body.stream`.
     host.cancel(call);
     host.close();
@@ -748,12 +798,24 @@ export const servePipelineHttp = async (
   let totalBytes = 0;
   let streamError: string | null = null;
   let tornDown = false;
+  let streamController: ReadableStreamDefaultController<Uint8Array> | null = null;
+
+  const closeStreamController = (): void => {
+    if (streamController === null) return;
+    const controller = streamController;
+    streamController = null;
+    try {
+      controller.close();
+    } catch {
+      // Stream is already closed, errored, or cancelling.
+    }
+  };
 
   const teardown = (): void => {
-    if (tornDown) return;
     tornDown = true;
-    // Cancel the call before discarding the reader so every upstream producer
-    // observes `signal.aborted === true` before drain-to-EOF runs.
+    cleanupInboundAbort();
+    // Cancel the call before discarding the reader so every producer under its
+    // child signal observes `signal.aborted === true` before drain-to-EOF runs.
     host.cancel(call);
     reader.discard();
     host.close();
@@ -770,13 +832,26 @@ export const servePipelineHttp = async (
     capturedChunks.length = 0;
   };
 
+  onMidStreamInboundAbort = () => {
+    if (!clientDisconnectRetained) {
+      streamError = 'Stream aborted';
+    }
+    closeStreamController();
+    teardown();
+  };
+
   // Tap response chunks inside a single ReadableStream (no `response.body.tee()`).
   const readable = new ReadableStream<Uint8Array>({
+    start: controller => {
+      streamController = controller;
+    },
     pull: async controller => {
       try {
         while (true) {
           const step = await reader.next();
+          if (tornDown) return;
           if (step.done) {
+            streamController = null;
             teardown();
             controller.close();
             return;
@@ -784,6 +859,7 @@ export const servePipelineHttp = async (
           const item = step.value;
           if (!item.ok) {
             streamError = 'Stream aborted';
+            streamController = null;
             teardown();
             controller.close();
             return;
@@ -798,20 +874,25 @@ export const servePipelineHttp = async (
           return;
         }
       } catch (error) {
+        if (tornDown) return;
         streamError = error instanceof Error ? error.message : String(error);
-        if (!tornDown && !inboundSignal.aborted) {
-          dump?.failed(error);
-        }
+        dump?.failed(error);
+        streamController = null;
         teardown();
         controller.error(error);
       }
     },
     cancel: reason => {
-      streamError ??= reason instanceof Error
-        ? reason.message
-        : reason !== undefined
-          ? String(reason)
-          : 'Client cancelled response stream';
+      streamController = null;
+      if (tornDown) return;
+      clientAbortController.abort(reason);
+      if (!clientDisconnectRetained) {
+        streamError = reason instanceof Error
+          ? reason.message
+          : reason !== undefined
+            ? String(reason)
+            : 'Client cancelled response stream';
+      }
       teardown();
     },
   }, { highWaterMark: 0 });

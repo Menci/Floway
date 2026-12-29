@@ -4,7 +4,7 @@ import {
   gatewaySpace,
   panicHttpStatus,
   type BeginWebSocketJsonTurnResult,
-  type GatewayCoreOutput,
+  type ExecuteWebSocketTurn,
   type GatewayServices,
   type WebSocketSessionContext,
 } from '../../../../common/index.ts';
@@ -45,17 +45,15 @@ import {
   compose,
   getHeader,
   required,
-  type StreamReader,
 } from '@floway-dev/pipeline';
 import {
   OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA,
   type CanonicalOpenAIResponsesPayload,
-  type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import {
   createGracefulInterruptController,
   protocolOpSpaces,
-  type OperationStreamError,
+  type ProtocolOperationError,
 } from '@floway-dev/upstream';
 
 export const openaiResponsesWebSocketTurnPipeline = compose({
@@ -101,10 +99,8 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
   };
 
   const emitFailedOperationOutcome = (
-    outcome: GatewayCoreOutput<'openaiResponses'>,
+    error: ProtocolOperationError<'openaiResponses'>,
   ): void => {
-    if (outcome.response.ok) return;
-    const error = outcome.response.error;
     if (error.kind === 'aborted') return;
     if (error.kind === 'transport') throw error.error;
     const { status, headers } = error.head;
@@ -130,6 +126,7 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
     const createdAt = Math.floor(startedAt / 1000);
     const gracefulInterrupt = createGracefulInterruptController();
     let turnServices: GatewayServices;
+    let executeTurn: ExecuteWebSocketTurn;
     let hasExpiredBlobs: HasExpiredWebSocketBlobs;
     let requestedModelId: string;
     let payload: CanonicalOpenAIResponsesPayload<TextValue>;
@@ -148,6 +145,7 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
       finishTurn = began.finish;
       hasExpiredBlobs = began.hasExpiredBlobs;
       turnServices = began.services;
+      executeTurn = began.executeTurn;
       dump = turnServices.dump;
       const frame = validateWebSocketCreateFrame(began.value);
       eventId = frame.eventId;
@@ -185,7 +183,7 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
       stored: store.writesDurableState,
     };
 
-    const turnCall = ctx.scope.run(
+    await executeTurn(
       getCompiledDataPlane().openaiResponsesWebSocketTurn,
       {
         'inbound.http.headers': ctx.headers,
@@ -193,60 +191,26 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
         payload: hydratedPayload,
         action: 'generate',
       },
-      turnServices,
+      {
+        onError: emitFailedOperationOutcome,
+        onStream: async (reader, turnControl) => {
+          dumpStatus = await deliverWebSocketTurnStream({
+            ctx,
+            reader,
+            turn,
+            committer,
+            resourceSources,
+            requestedModelId,
+            eventId,
+            dump,
+            gracefulInterrupt,
+            turnControl,
+            failTurn,
+            evictPreviousSnapshot,
+          });
+        },
+      },
     );
-
-    let callCancelled = false;
-    let reader: StreamReader<OpenAIResponsesStreamEventEx, OperationStreamError> | null = null;
-    const cancelTurnCall = (): void => {
-      if (!callCancelled) {
-        callCancelled = true;
-        ctx.scope.cancel(turnCall);
-      }
-    };
-    const teardownTurnCall = (): void => {
-      // Cancel the sub-pipeline call before discarding the stream reader so
-      // leaf upstream I/O observes `signal.aborted === true` before drain.
-      cancelTurnCall();
-      reader?.discard();
-    };
-    turn.cancelUpstream = teardownTurnCall;
-
-    let res: GatewayCoreOutput<'openaiResponses'>;
-    try {
-      res = await turnCall;
-    } catch (error) {
-      teardownTurnCall();
-      if (connectionSignal.aborted) return;
-      const status = panicHttpStatus(error);
-      failTurn(status, serverErrorEnvelope(error));
-      dump?.failed(error);
-      dumpStatus = status;
-      return;
-    }
-
-    if (!res.response.ok) {
-      teardownTurnCall();
-      emitFailedOperationOutcome(res);
-      return;
-    }
-
-    reader = ctx.scope.open(res.response.value.body);
-    dumpStatus = await deliverWebSocketTurnStream({
-      ctx,
-      reader,
-      turn,
-      committer,
-      resourceSources,
-      requestedModelId,
-      eventId,
-      dump,
-      gracefulInterrupt,
-      cancelTurnCall,
-      teardownTurnCall,
-      failTurn,
-      evictPreviousSnapshot,
-    });
   } catch (error) {
     if (connectionSignal.aborted) return;
     const status = panicHttpStatus(error);
