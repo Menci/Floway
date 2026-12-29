@@ -27,15 +27,19 @@ import {
   type WebSocketSocket,
 } from '@floway-dev/gateway-runtime';
 import { trackBackground } from '@floway-dev/gateway-runtime/testing';
+import type { WebSearchConfig } from '@floway-dev/gateway-web-search';
 import { HttpTransportError } from '@floway-dev/http';
 import type { TextValue } from '@floway-dev/json-shared';
 import { ok } from '@floway-dev/pipeline';
 import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
-import type {
-  CanonicalOpenAIResponsesPayload,
-  OpenAIResponsesResultEx,
-  OpenAIResponsesStreamEventEx,
+import {
+  openaiResponsesResultToEvents,
+  type CanonicalOpenAIResponsesPayload,
+  type OpenAIResponsesResultEx,
+  type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
+import { withMockedFetch } from '@floway-dev/test-utils';
+import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
 
 // Capture unmocked timer functions so frame waits keep a real wall-clock
 // timeout even while a test fakes `setTimeout`/`Date` for keepalive checks.
@@ -147,7 +151,87 @@ afterEach(() => {
   initBackgroundSchedulerResolver(_c => trackBackground);
 });
 
+const DISABLED_WEB_SEARCH_CONFIG: WebSearchConfig = {
+  backend: 'disabled',
+  tavily: { apiKey: '' },
+  microsoftWebIq: { apiKey: '' },
+  jina: { apiKey: '' },
+  passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
+};
+
 describe('OpenAI Responses WebSocket pipeline and host controller', () => {
+  it('shares a page within a tool loop and rechecks both pages and settings on the next WebSocket turn', async () => {
+    const env = createTestPipelineEnv();
+    await env.repo.apiKeys.save(env.services.auth.apiKey);
+    await env.repo.webSearchConfig.save({ ...DISABLED_WEB_SEARCH_CONFIG, backend: 'tavily', tavily: { apiKey: 'test' } });
+    const model = 'gpt-test';
+    await seedUpstreamModel(env.repo, { model: { id: model, options: stubUpstreamOptions({ openaiResponsesWebSearch: 'shim' }) } });
+    const url = 'https://example.com/docs';
+    const inputs: CanonicalOpenAIResponsesPayload<TextValue>['input'][] = [];
+    let fetched = 0;
+    await withMockedFetch(async request => {
+      expect(request.url).toBe('https://api.tavily.com/extract');
+      expect(await request.json()).toMatchObject({ urls: [url] });
+      fetched += 1;
+      return Response.json({ results: [{ url, raw_content: `page ${fetched} needle` }] });
+    }, async () => await withStubResponses({
+      onGenerate: async ({ payload }) => {
+        const step = inputs.length % 3;
+        inputs.push(payload.input);
+        const events = step === 2
+          ? makeSimpleResponseEvents({ responseId: `resp_final_${inputs.length}`, messageId: `msg_${inputs.length}` })
+          : openaiResponsesResultToEvents({
+              id: `resp_call_${inputs.length}`,
+              object: 'response',
+              model,
+              status: 'completed',
+              output: [{
+                type: 'function_call',
+                id: `fc_${inputs.length}`,
+                call_id: `call_${inputs.length}`,
+                name: 'web_search',
+                arguments: JSON.stringify(step === 0 ? { open: [{ ref_id: url }] } : { find: [{ ref_id: url, pattern: 'needle' }] }),
+                status: 'completed',
+              }],
+              error: null,
+              incomplete_details: null,
+              usage: { input_tokens: 15, output_tokens: 6, total_tokens: 21 },
+            }).map(frame => frame.event);
+        return { response: { kind: 'events', events: events.map(event => ok(event)) } };
+      },
+    }, async () => {
+      const ws = await openFakeWebSocket({ env });
+      try {
+        let previousId: string | undefined;
+        for (const turn of [1, 2, 3]) {
+          if (turn === 3) await env.repo.webSearchConfig.save(DISABLED_WEB_SEARCH_CONFIG);
+          ws.sendClient({
+            type: 'response.create', model, store: false, input: `Find on turn ${turn}`,
+            tools: [{ type: 'web_search' }],
+            ...(previousId !== undefined ? { previous_response_id: previousId } : {}),
+          });
+          await ws.waitFor(() => ws.sent.filter(m => m.type === 'response.completed').length === turn, 'search turn terminal');
+          const terminal = ws.sent.filter(m => m.type === 'response.completed').at(-1) as { response: OpenAIResponsesResultEx };
+          previousId = terminal.response.id;
+          expect(previousId).toBeTruthy();
+          expect(terminal.response.output.filter(item => item.type === 'web_search_call')).toMatchObject([
+            { status: 'completed', action: { type: 'open_page', url } },
+            { status: 'completed', action: { type: 'find_in_page', url, pattern: 'needle' } },
+          ]);
+          expect(fetched).toBe(Math.min(turn, 2));
+          expect(inputs.at(-1)).toContainEqual(expect.objectContaining({
+            type: 'function_call_output',
+            call_id: `call_${3 * turn - 1}`,
+            output: expect.stringContaining(turn === 3 ? url : `page ${turn} [needle]`),
+          }));
+        }
+      } finally {
+        await ws.close();
+      }
+    }));
+    expect(await env.repo.webSearchUsage.listAll()).toMatchObject([{ action: 'fetch_page', requests: 2 }]);
+  });
+
   it('serves multi-turn WebSocket previous_response_id with store:false and records DumpAccumulator method=WS', async () => {
     const apiKey = makeTestApiKey({ dumpRetentionSeconds: 3600 });
     const env = createTestPipelineEnv({ auth: { apiKey } });
