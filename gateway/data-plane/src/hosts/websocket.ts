@@ -33,7 +33,6 @@ import {
   type WebSocketHandlers,
   type WebSocketSocket,
 } from '@floway-dev/gateway-runtime';
-import { createLocalWebSearchService } from '@floway-dev/gateway-web-search';
 import { toWebSocketMessage, type WebSocketMessage } from '@floway-dev/http';
 import { JsonStreamParseError } from '@floway-dev/json';
 import { parseJSONWithRawNumbers } from '@floway-dev/json-shared';
@@ -167,11 +166,11 @@ export const servePipelineWebSocket = async (
     resolveSocketReady = resolve;
   });
 
-  // Connection-scoped services shared across turns on this WebSocket: memoized
-  // proxy catalog and web-search backend lookups, the stateful outbound
-  // WebSocket slot, and the retained inbound-pack pool. Rebuilding the
-  // on-demand dial factory on fresh dials keeps `proxyFallbackList` aligned
-  // with reloaded upstream snapshots while reusing the connection's proxy catalog.
+  // Only the proxy catalog, outbound WebSocket slot, and retained inbound-pack
+  // pool span turns so turn-scoped services observe updated configuration.
+  // Rebuilding the on-demand dial factory on fresh dials keeps
+  // `proxyFallbackList` aligned with reloaded upstream snapshots while reusing
+  // the connection's proxy catalog.
   const connectionProxyCatalog = createOnDemandDialFactory({
     repo: bindings.repo,
     runtimeLocation,
@@ -183,7 +182,6 @@ export const servePipelineWebSocket = async (
       sharedProxyCatalog: connectionProxyCatalog,
     }).webSocketDialer(upstream),
   });
-  const connectionLocalWebSearch = createLocalWebSearchService({ repo: bindings.repo });
   const connectionPackPool = new ConnectionInboundPackPool(bindings.fileStore);
 
   // Connection-scoped lifecycle promise registered once while the 101 fetch
@@ -358,7 +356,6 @@ export const servePipelineWebSocket = async (
         sharedProxyCatalog: connectionProxyCatalog,
         outboundWebSocket: connectionOutboundWebSocket,
         gracefulInterrupt,
-        localWebSearch: connectionLocalWebSearch,
         ...(withUpstreamKind !== undefined ? { withUpstreamKind } : {}),
       });
 
