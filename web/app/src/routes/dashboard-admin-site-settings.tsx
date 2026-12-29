@@ -143,7 +143,7 @@ export default function DashboardAdminSiteSettings({ loaderData }: Route.Compone
           ? <OutcomeMessageBar>{loaderData.error}</OutcomeMessageBar>
           : <form className="grid gap-1" onSubmit={event => void handleSubmit(submit)(event)}>
               <SettingsCard
-                action={<div className="w-[240px] max-w-full">
+                action={<div className="w-[var(--floway-select-min-width,var(--winui-combo-box-min-width))] max-w-full">
                   <Controller
                     control={control}
                     name="siteName"
