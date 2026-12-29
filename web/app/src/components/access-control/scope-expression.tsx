@@ -444,7 +444,7 @@ const optionsFor = (
     }
   } else if (active === 'instance' && kind === 'user') {
     for (const user of data.users) {
-      add({ key: String(user.id), value: String(user.id), text: user.username, content: <UserIdentity isAdmin={user.isAdmin} username={user.username} /> }, user.username.toLowerCase().includes(needle));
+      add({ key: String(user.id), value: String(user.id), text: user.username, content: <UserIdentity email={user.email} isAdmin={user.isAdmin} username={user.username} /> }, user.username.toLowerCase().includes(needle));
     }
   } else if (active === 'instance' && kind === 'group') {
     for (const group of data.groups) {
@@ -510,7 +510,7 @@ function InstancePart({ data, kind, t, value }: {
   if (kind === 'user' && value?.kind === 'user') {
     const user = data.users.find(candidate => candidate.id === value.userId);
     return user
-      ? <PartToken><UserIdentity isAdmin={user.isAdmin} username={user.username} /></PartToken>
+      ? <PartToken><UserIdentity email={user.email} isAdmin={user.isAdmin} username={user.username} /></PartToken>
       : <UnknownPart description={t('permissions.scope.unknownUserId', { id: String(value.userId) })} icon={<PersonRegular />} />;
   }
   if (kind === 'group' && value?.kind === 'group') {

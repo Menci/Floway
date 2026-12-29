@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { describe, expect, test } from 'vitest';
 
 import { createDataTransferRoutes } from '../../src/data-transfer/routes.ts';
-import { exportQuery, importBody } from '../../src/schemas.ts';
+import { EXPORT_VERSION, exportQuery, importBody } from '../../src/schemas.ts';
 import { testPluginManager, testUpstreamRegistry, installTestUpstreamRegistrations, upstreamRecordToFullJson } from '../test-utils/app.ts';
 import type { PerformanceMetricsRecord, WebSearchUsageRecord, UsageRecord } from '@floway-dev/gateway-contracts';
 import { initDumpBroker, initDumpStore } from '@floway-dev/gateway-dump';
@@ -59,6 +59,7 @@ const KEY_B: ApiKey = {
 const SEED_ADMIN: User = {
   id: 1,
   username: 'admin',
+  email: null,
   passwordHash: null,
   isAdmin: true,
   createdAt: '2026-01-01T00:00:00.000Z',
@@ -68,6 +69,7 @@ const SEED_ADMIN: User = {
 const USER_BOB: User = {
   id: 2,
   username: 'bob',
+  email: 'bob@example.com',
   passwordHash: 'pbkdf2-sha256$600000$c2FsdA==$aGFzaA==',
   isAdmin: false,
   createdAt: '2026-02-01T00:00:00.000Z',
@@ -265,7 +267,7 @@ const doExport = async (app: Hono, includePerformance = false) => {
   return (await resp.json()) as Record<string, any>;
 };
 
-const doImport = async (app: Hono, mode: string, data: unknown, version: unknown = 37) => {
+const doImport = async (app: Hono, mode: string, data: unknown, version: unknown = EXPORT_VERSION) => {
   const resp = await app.request('/import', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -320,6 +322,33 @@ describe.each([
     expect((await doExport(app)).data).toEqual(before);
   });
 
+  test('rejects duplicate active user emails before any replace or merge writes', async () => {
+    const { app, repo } = setup(await makeRepo());
+    await repo.users.save(USER_BOB);
+    const before = (await doExport(app)).data;
+
+    const intraPayload = await doImport(app, 'replace', latestImportData({
+      users: [
+        SEED_ADMIN,
+        USER_BOB,
+        { ...USER_BOB, id: 3, username: 'carol', email: 'BOB@example.com' },
+      ],
+    }));
+    expect(intraPayload.status).toBe(400);
+    expect(intraPayload.body.error).toContain('active user emails conflict');
+    expect((await doExport(app)).data).toEqual(before);
+
+    const mergeConflict = await doImport(app, 'merge', latestImportData({
+      users: [
+        SEED_ADMIN,
+        { ...USER_BOB, id: 3, username: 'carol', email: 'bob@example.com' },
+      ],
+    }));
+    expect(mergeConflict.status).toBe(400);
+    expect(mergeConflict.body.error).toContain('active user emails conflict');
+    expect((await doExport(app)).data).toEqual(before);
+  });
+
 });
 
 const EMPTY_ACCESS_TRANSFER = { groups: [], accessRecords: [] } as const;
@@ -329,7 +358,7 @@ test('import rejects any version other than the current one before deleting data
   await repo.apiKeys.save(KEY_A);
   await saveUpstreamForTest(repo.upstreams, CUSTOM_UPSTREAM);
 
-  const VERSION_ERROR = 'version must be 37 — older export formats are not supported; re-export from the current deployment';
+  const VERSION_ERROR = `version must be ${EXPORT_VERSION} — older export formats are not supported; re-export from the current deployment`;
   const previousV25 = await doImport(app, 'replace', latestImportData(), 25);
   const previousV11 = await doImport(app, 'replace', latestImportData(), 11);
   const ancientVersion = await doImport(app, 'replace', { apiKeys: [] }, 1);
@@ -767,7 +796,7 @@ test('replace-mode import clears sessions before writing users', async () => {
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
     siteSettings: { siteName: null, offloadLargeRequestFields: null },
-  }, 37);
+  }, EXPORT_VERSION);
 
   assertEquals(result.status, 200);
   // No public listAll on sessions; create a fresh session and check the
@@ -776,7 +805,7 @@ test('replace-mode import clears sessions before writing users', async () => {
   assertEquals(await repo.sessions.deleteByUserId(USER_BOB.id), 0);
 });
 
-test('v37 replace import refuses payload missing user 1', async () => {
+test('replace import refuses payload missing user 1', async () => {
   const { app } = setup();
   const result = await doImport(app, 'replace', {
     ...EMPTY_ACCESS_TRANSFER,
@@ -789,12 +818,12 @@ test('v37 replace import refuses payload missing user 1', async () => {
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
     siteSettings: { siteName: null, offloadLargeRequestFields: null },
-  }, 37);
+  }, EXPORT_VERSION);
   assertEquals(result.status, 400);
   expect(result.body.error).toContain('user 1');
 });
 
-test('a full v37 export re-imports verbatim — the export→import round trip is closed', async () => {
+test('a full export re-imports verbatim — the export→import round trip is closed', async () => {
   const { app, repo } = setup();
   await repo.users.save(SEED_ADMIN);
   await repo.users.save(USER_BOB);
@@ -830,12 +859,12 @@ test('a full v37 export re-imports verbatim — the export→import round trip i
   });
 
   const exported = await doExport(app, true);
-  assertEquals(exported.version, 37);
+  assertEquals(exported.version, EXPORT_VERSION);
 
   // Replace-import the export's own `data`, verbatim. If the export emits any
   // shape the import parser rejects, this 400s — the round trip is the
   // invariant, so this test fails the moment the two sides drift.
-  const result = await doImport(app, 'replace', exported.data, 37);
+  const result = await doImport(app, 'replace', exported.data, EXPORT_VERSION);
   assertEquals(result.status, 200);
   assertEquals(result.body.imported, { users: 2, userPreferences: 0, groups: 0, accessRecords: 0, apiKeys: 2, upstreams: 3, proxies: 0, usage: 2, searchUsage: 2, upstreamMetrics: 0, performance: 2 });
 

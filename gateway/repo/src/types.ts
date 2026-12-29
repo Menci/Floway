@@ -86,6 +86,7 @@ export interface ApiKey {
 export interface User {
   id: number;
   username: string;
+  email: string | null;
   // null = the row is not a credential — sign-in is only possible via
   // the blank-username /auth/login path (ADMIN_KEY match, or the
   // dev-only passwordless shortcut when ADMIN_KEY is unset).
@@ -181,12 +182,13 @@ export interface UsersRepo {
   listIncludingDeleted(): Promise<User[]>;
   getById(id: number): Promise<User | null>;
   findByUsername(username: string): Promise<User | null>;
+  findByEmail(email: string): Promise<User | null>;
   // Atomic insert that allocates id = MAX(id) + 1 in a single statement so two
   // concurrent admin creates can't compute the same id and silently overwrite
   // each other.
   createNewUser(template: Omit<User, 'id'>): Promise<User>;
-  // Throws when the username is already taken by another active row, so
-  // duplicate-username races surface instead of silently overwriting state.
+  // Throws when the username or email is already taken by another active row,
+  // so duplicate-identity races surface instead of silently overwriting state.
   save(user: User, groupIds?: readonly number[]): Promise<void>;
   softDelete(id: number): Promise<boolean>;
   deleteAll(): Promise<void>;

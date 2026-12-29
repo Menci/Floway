@@ -33,7 +33,10 @@ const resolveLoginUser = async (c: CtxWithJson<typeof authLoginBody>): Promise<U
     return await resolveAuthenticatedAdminKey(c, repo, password);
   }
 
-  const user = await repo.users.findByUsername(username);
+  // USERNAME_PATTERN excludes `@`, so email and username namespaces are disjoint.
+  const user = username.includes('@')
+    ? await repo.users.findByEmail(username.toLowerCase())
+    : await repo.users.findByUsername(username);
   // Burn equivalent PBKDF2 work on the no-user / no-hash branch so request
   // latency does not distinguish a real account from a missing one.
   if (!user?.passwordHash) {
@@ -46,7 +49,7 @@ const resolveLoginUser = async (c: CtxWithJson<typeof authLoginBody>): Promise<U
 
 export const authLogin = async (c: CtxWithJson<typeof authLoginBody>) => {
   const user = await resolveLoginUser(c);
-  if (!user) return c.json({ error: 'Invalid username or password' }, 401);
+  if (!user) return c.json({ error: 'Invalid email, username, or password' }, 401);
   const repo = getRepo();
   const [session, capabilities, preferences] = await Promise.all([
     repo.sessions.create(user.id),

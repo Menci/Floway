@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { USERNAME_PATTERN } from '../schemas.ts';
+import { emailSchema, USERNAME_PATTERN } from '../schemas.ts';
 import { isRecord } from '../shared/field-validators.ts';
 import { PASSWORD_HASH_SCHEME } from '../shared/passwords.ts';
 import { parseUpstreamIdsValue } from '../shared/upstream-ids.ts';
@@ -296,6 +296,7 @@ const userSchema = z.object({
   id: positiveIntegerSchema('id'),
   username: z.string({ error: 'username must match ^[a-zA-Z0-9_.-]{1,64}$' })
     .regex(USERNAME_PATTERN, { error: 'username must match ^[a-zA-Z0-9_.-]{1,64}$' }),
+  email: emailSchema.nullable(),
   passwordHash: z.union([
     z.string().refine(value => value.startsWith(`${PASSWORD_HASH_SCHEME}$`), {
       error: `passwordHash must be null or start with ${PASSWORD_HASH_SCHEME}$`,

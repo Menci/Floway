@@ -22,6 +22,8 @@ interface AuthStore {
   initialize: () => Promise<AuthUser | null>;
   refresh: () => Promise<AuthUser | null>;
   primeFromLogin: (login: LoginResponse) => void;
+  /** Writes an email the server has already accepted into the cached user. */
+  replaceEmail: (email: string | null) => void;
   /** Writes preferences the server has already accepted into the cached user. */
   replacePreferences: (preferences: UserPreferences) => void;
 }
@@ -108,6 +110,12 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
       session: { token: login.token, user: login.user },
       error: null,
     });
+  },
+
+  replaceEmail: email => {
+    const { session } = get();
+    if (session === null) return;
+    set({ session: { ...session, user: { ...session.user, email } } });
   },
 
   replacePreferences: preferences => {

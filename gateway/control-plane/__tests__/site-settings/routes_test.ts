@@ -90,6 +90,7 @@ test('GET /api/site-settings requires admin credentials', async () => {
   await repo.users.save({
     id: 2,
     username: 'member',
+    email: null,
     passwordHash: 'pbkdf2-sha256$600000$YQ==$YQ==',
     isAdmin: false,
     createdAt: '2026-01-01T00:00:00.000Z',

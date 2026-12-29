@@ -306,17 +306,19 @@ class SqlApiKeyRepo implements ApiKeyRepo {
 interface UserRow {
   id: number;
   username: string;
+  email: string | null;
   password_hash: string | null;
   is_admin: number;
   created_at: string;
   deleted_at: string | null;
 }
 
-const USER_COLUMNS = 'id, username, password_hash, is_admin, created_at, deleted_at';
+const USER_COLUMNS = 'id, username, email, password_hash, is_admin, created_at, deleted_at';
 
 const toUser = (row: UserRow): User => ({
   id: row.id,
   username: row.username,
+  email: row.email,
   passwordHash: row.password_hash,
   isAdmin: row.is_admin === 1,
   createdAt: row.created_at,
@@ -356,18 +358,27 @@ class SqlUsersRepo implements UsersRepo {
     return row ? toUser(row) : null;
   }
 
+  async findByEmail(email: string): Promise<User | null> {
+    const row = await this.db
+      .prepare(`SELECT ${USER_COLUMNS} FROM users WHERE email = ? AND deleted_at IS NULL`)
+      .bind(email)
+      .first<UserRow>();
+    return row ? toUser(row) : null;
+  }
+
   async createNewUser(template: Omit<User, 'id'>): Promise<User> {
     // INSERT ... SELECT computes id = MAX(id) + 1 in one statement, so
     // concurrent admin creates serialize on D1's per-database write lock and
     // pick distinct ids.
     const row = await this.db
       .prepare(
-        `INSERT INTO users (id, username, password_hash, is_admin, created_at, deleted_at)
-         SELECT COALESCE(MAX(id), 0) + 1, ?, ?, ?, ?, ? FROM users
+        `INSERT INTO users (id, username, email, password_hash, is_admin, created_at, deleted_at)
+         SELECT COALESCE(MAX(id), 0) + 1, ?, ?, ?, ?, ?, ? FROM users
          RETURNING id`,
       )
       .bind(
         template.username,
+        template.email,
         template.passwordHash,
         template.isAdmin ? 1 : 0,
         template.createdAt,
@@ -381,9 +392,10 @@ class SqlUsersRepo implements UsersRepo {
   async save(user: User, groupIds?: readonly number[]): Promise<void> {
     const save = this.db
       .prepare(
-        `INSERT INTO users (${USER_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?)
+        `INSERT INTO users (${USER_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET
            username = excluded.username,
+           email = excluded.email,
            password_hash = excluded.password_hash,
            is_admin = excluded.is_admin,
            deleted_at = excluded.deleted_at`,
@@ -391,6 +403,7 @@ class SqlUsersRepo implements UsersRepo {
       .bind(
         user.id,
         user.username,
+        user.email,
         user.passwordHash,
         user.isAdmin ? 1 : 0,
         user.createdAt,
@@ -1957,7 +1970,7 @@ export class SqlRepo implements Repo {
     // snapshot, including when another request creates or deletes a group.
     const { results } = await this.db.prepare(`
       SELECT 'user' AS kind, id, json_object(
-        'id', id, 'username', username, 'password_hash', password_hash,
+        'id', id, 'username', username, 'email', email, 'password_hash', password_hash,
         'is_admin', is_admin,
         'created_at', created_at, 'deleted_at', deleted_at
       ) AS record FROM users WHERE deleted_at IS NULL
