@@ -21,7 +21,7 @@ test('does not guess when two redirect destinations are ambiguous', () => {
   const pages = matchPages(urls, {
     type: 'ok', pages: [page('https://one.test/'), page('https://two.test/')], failures: [],
   });
-  for (const url of urls) expect(pages.get(url)).toMatchObject({ status: 'failed', error: { code: 'missing-page' } });
+  for (const url of urls) expect(pages.get(url)).toMatchObject({ status: 'failed', error: { code: 'missing_page' } });
 });
 
 test('matches exact and fragment variants, reusing a single page across fragments without losing failures', () => {
@@ -29,12 +29,12 @@ test('matches exact and fragment variants, reusing a single page across fragment
   const batch = {
     type: 'ok' as const,
     pages: [page('https://site.test/', 'base'), page('https://site.test/#b', 'other')],
-    failures: [{ url: urls[2]!, errorCode: 'too_many_requests' as const, upstreamStatus: 429, message: 'rate limited' }],
+    failures: [{ url: urls[2]!, error: { code: 'too_many_requests' as const, message: 'rate limited' } }],
   };
   const pages = matchPages(urls, batch);
   expect(pages.get(urls[0]!)).toMatchObject({ page: { content: 'other' } });
   expect(pages.get(urls[1]!)).toMatchObject({ page: { content: 'base' } });
-  expect(pages.get(urls[2]!)).toMatchObject({ status: 'failed', scope: 'operation', error: { code: 'too_many_requests', upstreamStatus: 429, message: 'rate limited' } });
+  expect(pages.get(urls[2]!)).toMatchObject({ status: 'failed', scope: 'operation', error: { code: 'too_many_requests', message: 'rate limited' } });
   const shared = matchPages(urls, { ...batch, pages: batch.pages.slice(0, 1) });
   for (const url of urls.slice(0, 2)) expect(shared.get(url)).toMatchObject({ page: { content: 'base', requestedUrl: url } });
 });

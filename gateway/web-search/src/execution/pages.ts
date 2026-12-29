@@ -1,4 +1,3 @@
-import { backendError } from '../backends/shared.ts';
 import type { SearchError } from '../ir/error.ts';
 import type { SearchPage } from '../ir/result.ts';
 import type { WebSearchFetchPageResult } from '../types.ts';
@@ -7,10 +6,9 @@ type PageBatch = Extract<WebSearchFetchPageResult, { type: 'ok' }>;
 type Page = PageBatch['pages'][number];
 type Failure = PageBatch['failures'][number];
 
-export type PageOutcome =
+type MatchedPage =
   | { readonly status: 'ok'; readonly page: SearchPage }
-  | { readonly status: 'failed'; readonly scope: 'operation' | 'batch' | 'configuration'; readonly error: SearchError }
-  | { readonly status: 'skipped'; readonly reason: 'blocked-url' };
+  | { readonly status: 'failed'; readonly scope: 'operation'; readonly error: SearchError };
 
 const comparablePageUrl = (value: string): string => {
   try {
@@ -24,7 +22,7 @@ const comparablePageUrl = (value: string): string => {
   }
 };
 
-const success = (requestedUrl: string, page: Page): PageOutcome => ({
+const success = (requestedUrl: string, page: Page): MatchedPage => ({
   status: 'ok',
   page: {
     requestedUrl,
@@ -36,12 +34,10 @@ const success = (requestedUrl: string, page: Page): PageOutcome => ({
   },
 });
 
-const failure = (entry: Failure | undefined): PageOutcome => ({
+const failure = (entry: Failure | undefined): MatchedPage => ({
   status: 'failed',
   scope: 'operation',
-  error: entry === undefined
-    ? { code: 'missing-page' }
-    : backendError(entry),
+  error: entry === undefined ? { code: 'missing_page' } : entry.error,
 });
 
 // A fan-out backend can prove the original URL even across multiple redirects.
@@ -51,8 +47,8 @@ const failure = (entry: Failure | undefined): PageOutcome => ({
 export const matchPages = (
   urls: readonly string[],
   result: PageBatch,
-): Map<string, PageOutcome> => {
-  const outcomes = new Map<string, PageOutcome>();
+): Map<string, MatchedPage> => {
+  const outcomes = new Map<string, MatchedPage>();
   const pages = new Set(result.pages);
   const failures = new Set(result.failures);
   const canonicalPage = new Map<string, Page>();

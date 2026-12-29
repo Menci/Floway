@@ -45,8 +45,7 @@ test('createMicrosoftWebIqWebSearchBackend calls v3 search/web with passage cont
       if (result.type !== 'ok') {
         throw new Error('expected successful Microsoft Web IQ result');
       }
-      assertEquals(result.results[0].crawledAt, '2026-04-02T00:00:00Z');
-      assertEquals(result.results[0].updatedAt, '2026-04-01T00:00:00Z');
+      assertEquals(result.results[0].pageAge, '2026-04-01T00:00:00Z');
     },
   );
 });
@@ -151,9 +150,10 @@ test('createMicrosoftWebIqWebSearchBackend returns too_many_requests after four 
 
         assertEquals(await resultPromise, {
           type: 'error',
-          errorCode: 'too_many_requests',
-          upstreamStatus: 429,
-          message: 'rate limited',
+          error: {
+            code: 'too_many_requests',
+            message: 'rate limited',
+          },
         });
         assertEquals(attemptTimes.length, 5);
         assertEquals(
@@ -185,9 +185,10 @@ test('createMicrosoftWebIqWebSearchBackend surfaces the envelope userMessage rat
       const provider = createMicrosoftWebIqWebSearchBackend('ms-test');
       assertEquals(await provider.search({ query: 'React documentation' }), {
         type: 'error',
-        errorCode: 'unavailable',
-        upstreamStatus: 401,
-        message: 'Invalid API key provided.',
+        error: {
+          code: 'unavailable',
+          message: 'Invalid API key provided.',
+        },
       });
     },
   );
@@ -229,7 +230,7 @@ test('Microsoft Web IQ fetchPage treats HTTP 202 as a per-URL failure (cold cach
       const provider = createMicrosoftWebIqWebSearchBackend('ms-test');
       const result = await provider.fetchPage({ urls: ['https://cold.com'] });
       if (result.type !== 'ok') throw new Error('expected ok');
-      expect(result.failures).toMatchObject([{ url: 'https://cold.com', errorCode: 'unavailable' }]);
+      expect(result.failures).toMatchObject([{ url: 'https://cold.com', error: { code: 'unavailable' } }]);
       assertEquals(result.pages, []);
     },
   );

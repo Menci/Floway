@@ -77,10 +77,11 @@ export const servePipelineWebSocket = async (
     resolveSocketReady = resolve;
   });
 
-  // Only the proxy catalog and outbound WebSocket slot span turns.
-  // Rebuilding the on-demand dial factory on fresh dials keeps
-  // `proxyFallbackList` aligned with reloaded upstream snapshots while reusing
-  // the connection's proxy catalog.
+  // Only the proxy catalog and outbound WebSocket slot span turns so
+  // turn-scoped services observe updated configuration. Rebuilding the
+  // on-demand dial factory on fresh dials keeps `proxyFallbackList` aligned
+  // with reloaded upstream snapshots while reusing the connection's proxy
+  // catalog.
   const connectionProxyCatalog = createOnDemandDialFactory({
     repo: bindings.repo,
     runtimeLocation,

@@ -93,14 +93,14 @@ const searchTurns = (argumentsJson: string) => {
 };
 
 describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', () => {
-  it.each([false, true])('streams local results and sums both model calls with sources enabled = %s', async sources => {
+  it('streams local results without sources and sums both model calls', async () => {
     const { env, model } = await searchEnv();
     const { inputs, onGenerate } = searchTurns(JSON.stringify({ search_query: [{ q: 'Floway' }] }));
     const { response, bodyText } = await withStubResponses({ onGenerate }, async () =>
       await withMockedTavily(() => {}, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
         body: {
           model, stream: true, input: 'Search', tools: [{ type: 'web_search' }],
-          max_tool_calls: 1, include: ['web_search_call.results', ...(sources ? ['web_search_call.action.sources'] : [])],
+          max_tool_calls: 1, include: ['web_search_call.results'],
         },
       })));
     expect(response.status, bodyText).toBe(200);
@@ -113,8 +113,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     expect(result.usage).toMatchObject({ input_tokens: 40, output_tokens: 17 });
     const call = result.output.find(item => item.type === 'web_search_call');
     expect(call?.results).toMatchObject([{ url: 'https://example.test/floway' }]);
-    if (sources) expect(call?.action).toMatchObject({ sources: [{ type: 'url', url: 'https://example.test/floway' }] });
-    else expect(call?.action).not.toHaveProperty('sources');
+    expect(call?.action).not.toHaveProperty('sources');
     expect(result.output.at(-1)?.type).toBe('message');
   });
 
@@ -185,10 +184,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     }
   });
 
-  it.each([
-    { scenario: 'tool_choice none with reasoning only', stream: false, exhaustedFollowUp: false },
-    { scenario: 'exhausted budget follow-up over SSE', stream: true, exhaustedFollowUp: true },
-  ])('fails explicitly when rejected hosted searches leave no answer ($scenario)', async ({ stream, exhaustedFollowUp }) => {
+  it('fails explicitly over SSE when an exhausted follow-up emits only reasoning and rejected hosted searches', async () => {
     const { env, model } = await searchEnv();
     let round = 0;
     const { response, bodyText } = await withStubResponses({
@@ -209,23 +205,15 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       },
     }, async () => await withMockedTavily(() => {}, async () =>
       await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
-        body: {
-          model, stream, input: 'Search', tools: [{ type: 'web_search' }],
-          ...(exhaustedFollowUp ? { max_tool_calls: 1 } : { tool_choice: 'none' }),
-        },
+        body: { model, stream: true, input: 'Search', tools: [{ type: 'web_search' }], max_tool_calls: 1 },
       })));
-    expect(round).toBe(exhaustedFollowUp ? 2 : 1);
-    if (stream) {
-      expect(response.status, bodyText).toBe(200);
-      const frames = parseSseEvents(bodyText);
-      expect(frames.some(f => f.event === 'error')).toBe(true);
-      const terminal = (JSON.parse(frames.find(f => f.event === 'response.failed')!.data) as { response: OpenAIResponsesResultEx }).response;
-      expect(terminal.status).toBe('failed');
-      expect(terminal.error?.code).toBe('server_error');
-    } else {
-      expect(response.status, bodyText).toBe(500);
-      expect(JSON.parse(bodyText)).toMatchObject({ type: 'error', code: 'server_error' });
-    }
+    expect(round).toBe(2);
+    expect(response.status, bodyText).toBe(200);
+    const frames = parseSseEvents(bodyText);
+    expect(frames.some(f => f.event === 'error')).toBe(true);
+    const terminal = (JSON.parse(frames.find(f => f.event === 'response.failed')!.data) as { response: OpenAIResponsesResultEx }).response;
+    expect(terminal.status).toBe('failed');
+    expect(terminal.error?.code).toBe('server_error');
   });
 
   it('returns only sources while preserving both query results through feedback and signed replay', async () => {

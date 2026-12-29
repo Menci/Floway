@@ -1,21 +1,22 @@
 import { extractUrlHostname, normalizeDomainEntry, normalizeDomainList } from '../domain-normalize.ts';
+import type { SearchBackendErrorCode } from '../ir/error.ts';
 import {
   DEFAULT_WEB_SEARCH_RESULT_COUNT,
-  type WebSearchFetchPageRequest,
-  type WebSearchFetchPageResult,
+  resolveFetchPageMaxBytes,
   type WebSearchBackend,
-  type WebSearchBackendErrorCode,
+  type WebSearchBackendHit,
+  type WebSearchBackendImage,
   type WebSearchBackendRequest,
   type WebSearchBackendResult,
+  type WebSearchFetchPageRequest,
+  type WebSearchFetchPageResult,
   type WebSearchImageBackendResult,
-  type SearchImage,
 } from '../types.ts';
 import {
   extractWebSearchBackendErrorMessage,
   fetchWithRetry,
   httpFailure,
   httpStatusToErrorCode,
-  resolveFetchPageMaxBytes,
   resolveWebSearchDateFilter,
   toWebSearchTextBlocks,
   validateWebSearchQuery,
@@ -85,7 +86,7 @@ const redirectDestination = (value: Record<string, unknown>, url: string) =>
     ? { destinationHost: typeof value.domain === 'string' ? normalizeDomainEntry(value.domain) : null }
     : {};
 
-const normalizeImageResult = (value: unknown): SearchImage | null => {
+const normalizeImageResult = (value: unknown): WebSearchBackendImage | null => {
   if (!isJsonObject(value) || typeof value.url !== 'string' || value.url.trim().length === 0) {
     return null;
   }
@@ -110,17 +111,18 @@ const normalizeImageResult = (value: unknown): SearchImage | null => {
   };
 };
 
-const normalizeResult = (value: unknown): Extract<WebSearchBackendResult, { type: 'ok' }>['results'][number] | null => {
+const normalizeResult = (value: unknown): WebSearchBackendHit | null => {
   if (!isJsonObject(value) || typeof value.title !== 'string' || typeof value.url !== 'string') {
     return null;
   }
 
+  const pageAge = (typeof value.lastUpdatedAt === 'string' && value.lastUpdatedAt.trim() ? value.lastUpdatedAt : undefined)
+    ?? (typeof value.crawledAt === 'string' && value.crawledAt.trim() ? value.crawledAt : undefined);
   return {
     url: value.url,
     ...redirectDestination(value, value.url.trim()),
     title: value.title,
-    ...(typeof value.lastUpdatedAt === 'string' && value.lastUpdatedAt.trim() ? { updatedAt: value.lastUpdatedAt } : {}),
-    ...(typeof value.crawledAt === 'string' && value.crawledAt.trim() ? { crawledAt: value.crawledAt } : {}),
+    ...(pageAge !== undefined ? { pageAge } : {}),
     content: toWebSearchTextBlocks(value.content),
   };
 };
@@ -128,9 +130,9 @@ const normalizeResult = (value: unknown): Extract<WebSearchBackendResult, { type
 // One /v3/browse outcome. The fetchPage batch aggregates these and
 // collapses to a {type:'error'} envelope only when every URL hard-failed.
 type BrowseOutcome =
-  | { kind: 'ok'; url: string; data: { url: string; title?: string; content?: string; lastUpdatedAt?: string; crawledAt?: string } }
+  | { kind: 'ok'; url: string; data: { url: string; title?: string; content?: string } }
   | { kind: 'cold'; url: string }
-  | { kind: 'fail'; url: string; httpStatus: number; message: string };
+  | { kind: 'fail'; url: string; httpStatus?: number; message: string };
 
 const postMicrosoftJson = (
   httpFetch: typeof fetch,
@@ -191,12 +193,10 @@ const browseOneUrl = async (
         url: payload.url,
         ...(typeof payload.title === 'string' ? { title: payload.title } : {}),
         ...(typeof payload.content === 'string' ? { content: payload.content } : {}),
-        ...(typeof payload.lastUpdatedAt === 'string' ? { lastUpdatedAt: payload.lastUpdatedAt } : {}),
-        ...(typeof payload.crawledAt === 'string' ? { crawledAt: payload.crawledAt } : {}),
       },
     };
   } catch (error) {
-    return { kind: 'fail', url, httpStatus: 0, message: error instanceof Error ? error.message : String(error) };
+    return { kind: 'fail', url, message: error instanceof Error ? error.message : String(error) };
   }
 };
 
@@ -234,8 +234,10 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
         if (!isJsonObject(payload) || !Array.isArray(payload.webResults)) {
           return {
             type: 'error',
-            errorCode: 'unavailable',
-            message: 'Microsoft Web IQ returned an unexpected payload shape; check provider status.',
+            error: {
+              code: 'unavailable',
+              message: 'Microsoft Web IQ returned an unexpected payload shape; check provider status.',
+            },
           };
         }
         const results = payload.webResults.map(normalizeResult).filter((entry): entry is NonNullable<typeof entry> => entry !== null);
@@ -247,12 +249,14 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
         : response.status === 400 ? 'Microsoft Web IQ rejected the search query.'
           : response.status === 413 ? 'Microsoft Web IQ rejected the request as too large.'
             : 'Microsoft Web IQ search failed.';
-      return { type: 'error', ...httpFailure(response.status, message ?? fallback) };
+      return { type: 'error', error: httpFailure(response.status, message ?? fallback) };
     } catch (error) {
       return {
         type: 'error',
-        errorCode: 'unavailable',
-        message: error instanceof Error ? error.message : 'Microsoft Web IQ search failed.',
+        error: {
+          code: 'unavailable',
+          message: error instanceof Error ? error.message : 'Microsoft Web IQ search failed.',
+        },
       };
     }
   };
@@ -281,8 +285,10 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
         if (!isJsonObject(payload) || !Array.isArray(payload.imageResults)) {
           return {
             type: 'error',
-            errorCode: 'unavailable',
-            message: 'Microsoft Web IQ image search returned an unexpected payload shape; check provider status.',
+            error: {
+              code: 'unavailable',
+              message: 'Microsoft Web IQ image search returned an unexpected payload shape; check provider status.',
+            },
           };
         }
         const images = payload.imageResults
@@ -295,13 +301,15 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
       const message = await extractWebSearchBackendErrorMessage(response);
       return {
         type: 'error',
-        ...httpFailure(response.status, message ?? `Microsoft Web IQ image search failed (HTTP ${response.status}).`),
+        error: httpFailure(response.status, message ?? `Microsoft Web IQ image search failed (HTTP ${response.status}).`),
       };
     } catch (error) {
       return {
         type: 'error',
-        errorCode: 'unavailable',
-        message: error instanceof Error ? error.message : 'Microsoft Web IQ image search failed.',
+        error: {
+          code: 'unavailable',
+          message: error instanceof Error ? error.message : 'Microsoft Web IQ image search failed.',
+        },
       };
     }
   };
@@ -323,10 +331,15 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
     // Whole-batch failure (every URL transport-failed or 5xx) collapses
     // into one {type:'error'} envelope; 4xx/202 stay per-URL so one bad
     // URL doesn't poison the batch.
-    const allHardFail = outcomes.every(outcome => outcome.kind === 'fail' && (outcome.httpStatus === 0 || outcome.httpStatus >= 500));
+    const allHardFail = outcomes.every(outcome => outcome.kind === 'fail' && (outcome.httpStatus === undefined || outcome.httpStatus >= 500));
     if (allHardFail) {
       const first = outcomes[0] as Extract<BrowseOutcome, { kind: 'fail' }>;
-      return { type: 'error', ...httpFailure(first.httpStatus, first.message) };
+      return {
+        type: 'error',
+        error: first.httpStatus === undefined
+          ? { code: 'unavailable', message: first.message }
+          : httpFailure(first.httpStatus, first.message),
+      };
     }
 
     const pages: Extract<WebSearchFetchPageResult, { type: 'ok' }>['pages'] = [];
@@ -347,15 +360,17 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
       }
 
       if (outcome.kind === 'cold') {
-        failures.push({ url: outcome.url, ...httpFailure(202, 'live crawl pending') });
+        failures.push({ url: outcome.url, error: { code: 'unavailable', message: 'live crawl pending' } });
         continue;
       }
 
       // 430 is the Browse-only "Too Many On-Demand Crawls" signal.
-      const errorCode: WebSearchBackendErrorCode = outcome.httpStatus === 430
+      const code: SearchBackendErrorCode = outcome.httpStatus === 430
         ? 'too_many_requests'
-        : httpStatusToErrorCode(outcome.httpStatus);
-      failures.push({ url: outcome.url, ...httpFailure(outcome.httpStatus, outcome.message, errorCode) });
+        : outcome.httpStatus === undefined
+          ? 'unavailable'
+          : httpStatusToErrorCode(outcome.httpStatus);
+      failures.push({ url: outcome.url, error: { code, message: outcome.message } });
     }
 
     return { type: 'ok', pages, failures };

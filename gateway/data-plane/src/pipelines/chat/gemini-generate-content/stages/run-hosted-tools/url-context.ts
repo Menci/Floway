@@ -309,7 +309,7 @@ export const urlContextHostedTool: HostedToolRegistration = ({ payload, model, t
                       },
                     });
                   } else {
-                    const reason = outcome.status === 'failed' && outcome.error.code !== 'missing-page'
+                    const reason = outcome.status === 'failed' && outcome.error.code !== 'missing_page'
                       ? outcome.error.message ?? outcome.error.code
                       : 'unavailable';
                     // Follows Vertex AI's `google:browse` refusal prefix while surfacing the backend failure reason.

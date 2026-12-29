@@ -1,10 +1,8 @@
-import type { WebSearchBackendErrorCode } from './ir/error.ts';
+import type { SearchBackendErrorCode, SearchError } from './ir/error.ts';
 import type { SearchFilters } from './ir/request.ts';
 import type { SearchHit, SearchImage } from './ir/result.ts';
 import type { WebSearchConfig, WebSearchBackendName } from '@floway-dev/gateway-contracts';
 
-export type { WebSearchBackendErrorCode } from './ir/error.ts';
-export type { SearchImage } from './ir/result.ts';
 export type { WebSearchConfig, WebSearchBackendName } from '@floway-dev/gateway-contracts';
 
 export const DEFAULT_WEB_SEARCH_RESULT_COUNT = 10;
@@ -14,29 +12,42 @@ export const DEFAULT_WEB_SEARCH_RESULT_COUNT = 10;
 // regardless of upstream page size.
 export const DEFAULT_FETCH_PAGE_MAX_BYTES = 10_240;
 
+export const resolveFetchPageMaxBytes = (maxBytes: number | undefined): number => {
+  if (maxBytes === undefined) return DEFAULT_FETCH_PAGE_MAX_BYTES;
+  const floored = Math.floor(maxBytes);
+  if (!Number.isFinite(maxBytes) || floored <= 0) {
+    throw new RangeError(`maxBytes must be a positive finite number: ${String(maxBytes)}.`);
+  }
+  return floored;
+};
+
+interface RedirectDestination {
+  // Only set for a redirect link. null means the provider didn't identify the destination.
+  readonly destinationHost?: string | null;
+}
+
+export type WebSearchBackendHit = SearchHit & RedirectDestination;
+export type WebSearchBackendImage = SearchImage & RedirectDestination;
+
 export interface WebSearchBackendRequest extends SearchFilters {
   readonly query: string;
-  // Omission uses the backend's default result count. Backends may approximate
-  // recency while retaining an explicit date range when available.
+  // Defaults to `DEFAULT_WEB_SEARCH_RESULT_COUNT` when omitted.
   readonly maxResults?: number;
+  // Backends may bucket recency into coarser provider ranges or omit unsupported date filters.
   readonly recencyDays?: number;
   readonly signal?: AbortSignal;
 }
 
-export interface WebSearchBackendFailure {
-  readonly errorCode: WebSearchBackendErrorCode;
-  readonly message?: string;
-  readonly upstreamStatus?: number;
-}
+export type WebSearchBackendFailure = SearchError<SearchBackendErrorCode>;
 
-export type WebSearchBackendErrorResult = { readonly type: 'error' } & WebSearchBackendFailure;
+export type WebSearchBackendErrorResult = { readonly type: 'error'; readonly error: WebSearchBackendFailure };
 
 export type WebSearchBackendResult =
-  | { readonly type: 'ok'; readonly results: readonly SearchHit[] }
+  | { readonly type: 'ok'; readonly results: readonly WebSearchBackendHit[] }
   | WebSearchBackendErrorResult;
 
 export type WebSearchImageBackendResult =
-  | { readonly type: 'ok'; readonly images: readonly SearchImage[] }
+  | { readonly type: 'ok'; readonly images: readonly WebSearchBackendImage[] }
   | WebSearchBackendErrorResult;
 
 export interface WebSearchPreviewResult {
@@ -48,7 +59,6 @@ export interface WebSearchPreviewResult {
 
 export interface WebSearchFetchPageRequest {
   urls: string[];
-  readonly access?: SearchFilters['access'];
   // Per-page UTF-8 byte cap; defaults to `DEFAULT_FETCH_PAGE_MAX_BYTES` when omitted.
   maxBytes?: number | undefined;
   // See WebSearchBackendRequest.signal — same semantics: providers
@@ -62,20 +72,20 @@ export type WebSearchFetchPageResult =
     type: 'ok';
     pages: Array<{
       url: string;
-      // Known for single-URL requests. A batch service may only report final URLs.
+      // Set by fan-out backends that fetch each URL individually; batch APIs may report only final URLs.
       requestedUrl?: string;
       title?: string;
       content: string;
       truncated: boolean;
       fullContentBytes: number;
     }>;
-    failures: Array<{ url: string } & WebSearchBackendFailure>;
+    failures: Array<{ readonly url: string; readonly error: WebSearchBackendFailure }>;
   }
   | WebSearchBackendErrorResult;
 
+// Searches must honor `request.indexOnly`. Whole-page retrieval without a live
+// fallback requires explicit support via `fetchIndexedPage`.
 export interface WebSearchBackend {
-  // Searches must honor the requested access mode. Retrieving whole pages
-  // without a live fallback requires explicit support from the backend.
   search(request: WebSearchBackendRequest): Promise<WebSearchBackendResult>;
   searchImages(request: WebSearchBackendRequest): Promise<WebSearchImageBackendResult>;
   fetchPage(request: WebSearchFetchPageRequest): Promise<WebSearchFetchPageResult>;

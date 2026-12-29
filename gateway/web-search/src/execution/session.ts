@@ -1,12 +1,18 @@
-import { backendError, resolveFetchPageMaxBytes } from '../backends/shared.ts';
-import { fetchPageAndRecordUsage } from '../fetch-page.ts';
+import { fetchIndexedPageAndRecordUsage, fetchPageAndRecordUsage } from '../fetch-page.ts';
+import type { SearchError } from '../ir/error.ts';
 import type { SearchOperation, SearchRequestIR } from '../ir/request.ts';
 import type { SearchOutcome, SearchPage, SearchResultIR } from '../ir/result.ts';
 import { runWebImageSearchAndRecordUsage, runWebSearchAndRecordUsage } from '../search.ts';
-import type { ConfiguredWebSearchBackend, WebSearchBackendFailure, WebSearchBackendRequest } from '../types.ts';
+import {
+  resolveFetchPageMaxBytes,
+  type ConfiguredWebSearchBackend,
+  type WebSearchBackendFailure,
+  type WebSearchBackendRequest,
+  type WebSearchFetchPageResult,
+} from '../types.ts';
 import { resolveDomains } from './filters.ts';
 import { findInPage } from './find.ts';
-import { matchPages, type PageOutcome } from './pages.ts';
+import { matchPages } from './pages.ts';
 import type { Repo } from '@floway-dev/gateway-repo';
 
 export interface SearchSession {
@@ -19,10 +25,20 @@ interface SessionOptions {
   readonly getBackend: () => Promise<ConfiguredWebSearchBackend>;
 }
 
-type ActiveBackend = Extract<ConfiguredWebSearchBackend, { type: 'enabled' }>;
 type Query = Extract<SearchOperation, { kind: 'search' | 'image-search' }>;
 
-const unavailable = (configured: Exclude<ConfiguredWebSearchBackend, ActiveBackend>) => ({
+type PageOutcome =
+  | { readonly status: 'ok'; readonly page: SearchPage }
+  | { readonly status: 'failed'; readonly scope: 'operation' | 'batch' | 'configuration'; readonly error: SearchError }
+  | { readonly status: 'skipped' };
+
+const withoutDestination = <T extends { readonly destinationHost?: string | null }>(item: T): Omit<T, 'destinationHost'> => {
+  if (!('destinationHost' in item)) return item;
+  const { destinationHost: _, ...rest } = item;
+  return rest;
+};
+
+const unavailable = (configured: Exclude<ConfiguredWebSearchBackend, { type: 'enabled' }>) => ({
   status: 'failed',
   scope: 'configuration',
   error: {
@@ -43,7 +59,7 @@ const runQuery = async (
   const { allowedDomains, blockedDomains, allows, restricted } = resolveDomains(filters, op.kind === 'search' ? op.domains : undefined);
   // Backends interpret [] as unrestricted. A disjoint intersection must never be sent.
   if (allowedDomains?.length === 0) {
-    return { operationId: op.id, status: 'skipped', reason: 'empty-domain-intersection' };
+    return { operationId: op.id, status: 'skipped' };
   }
   const active = await options.getBackend();
   if (signal.aborted) throw signal.reason;
@@ -58,23 +74,24 @@ const runQuery = async (
     signal,
   };
   const args = { backend: active.impl, backendName: active.backend, keyId: options.apiKeyId, repo: options.repo, request: query };
-  const failed = (failure: WebSearchBackendFailure) => ({
-    operationId: op.id, status: 'failed', scope: 'operation', error: backendError(failure),
+  const failed = (error: WebSearchBackendFailure) => ({
+    operationId: op.id, status: 'failed', scope: 'operation', error,
   } as const);
   // Providers implement different subsets of the filters. Check hits before
   // protocol rendering, history capture or thumbnail retrieval.
   if (op.kind === 'search') {
     const result = await runWebSearchAndRecordUsage(args);
-    if (result.type === 'error') return failed(result);
-    const hits = restricted ? result.results.filter(hit => allows(hit.url, hit.destinationHost)) : result.results;
+    if (result.type === 'error') return failed(result.error);
+    const hits = (restricted ? result.results.filter(hit => allows(hit.url, hit.destinationHost)) : result.results)
+      .map(withoutDestination);
     return { operationId: op.id, status: 'ok', value: { kind: 'search', hits } };
   }
   const result = await runWebImageSearchAndRecordUsage(args);
-  if (result.type === 'error') return failed(result);
-  const images = restricted
+  if (result.type === 'error') return failed(result.error);
+  const images = (restricted
     ? result.images.filter(image => allows(image.imageUrl, image.destinationHost)
       && (image.sourceUrl === undefined || allows(image.sourceUrl)))
-    : result.images;
+    : result.images).map(withoutDestination);
   return { operationId: op.id, status: 'ok', value: { kind: 'image-search', images } };
 };
 
@@ -93,8 +110,9 @@ export const createSearchSession = (options: SessionOptions): SearchSession => {
     const filters = request.filters ?? {};
     const { allows } = resolveDomains(filters);
     const maxBytes = resolveFetchPageMaxBytes(request.limits?.maxPageBytes);
-    const cacheKey = (url: string) => JSON.stringify([filters.access, maxBytes, url]);
-    const blocked = { status: 'skipped', reason: 'blocked-url' } as const;
+    const indexOnly = Boolean(filters.indexOnly);
+    const cacheKey = (url: string) => JSON.stringify([indexOnly, maxBytes, url]);
+    const blocked = { status: 'skipped' } as const;
     // A redirect may leave the allowed domains. Cached pages are subject to
     // the current call's filters, including calls that only find text.
     const checkPage = (page: SearchPage): PageOutcome =>
@@ -118,17 +136,38 @@ export const createSearchSession = (options: SessionOptions): SearchSession => {
       for (const url of urls) pages.set(url, failure);
       return pages;
     }
-    const result = await fetchPageAndRecordUsage({
-      backend: active.impl,
-      backendName: active.backend,
-      keyId: options.apiKeyId,
-      repo: options.repo,
-      request: { urls, maxBytes, signal, access: filters.access },
-    });
+
+    let result: WebSearchFetchPageResult;
+    const fetchRequest = { urls, maxBytes, signal };
+    if (indexOnly) {
+      const fetchIndexedPage = active.impl.fetchIndexedPage;
+      if (fetchIndexedPage === undefined) {
+        const error = {
+          code: 'unavailable' as const,
+          message: 'The configured search backend cannot retrieve pages without live access.',
+        };
+        for (const url of urls) pages.set(url, { status: 'failed', scope: 'batch', error });
+        return pages;
+      }
+      result = await fetchIndexedPageAndRecordUsage({
+        fetchIndexedPage,
+        backendName: active.backend,
+        keyId: options.apiKeyId,
+        repo: options.repo,
+        request: fetchRequest,
+      });
+    } else {
+      result = await fetchPageAndRecordUsage({
+        backend: active.impl,
+        backendName: active.backend,
+        keyId: options.apiKeyId,
+        repo: options.repo,
+        request: fetchRequest,
+      });
+    }
     if (signal.aborted) throw signal.reason;
     if (result.type === 'error') {
-      const error = backendError(result);
-      for (const url of urls) pages.set(url, { status: 'failed', scope: 'batch', error });
+      for (const url of urls) pages.set(url, { status: 'failed', scope: 'batch', error: result.error });
       return pages;
     }
     const matched = matchPages(urls, result);
@@ -145,29 +184,24 @@ export const createSearchSession = (options: SessionOptions): SearchSession => {
     if (signal.aborted) throw signal.reason;
     const { operations } = request;
     if (operations.length === 0) return { outcomes: [] };
-    const ids = new Set<number>();
     const pageUrls = new Set<string>();
     for (const op of operations) {
-      if (ids.has(op.id)) throw new TypeError(`Duplicate search operation ID: ${op.id}`);
-      ids.add(op.id);
       if (op.kind === 'open' || op.kind === 'find') pageUrls.add(op.url);
     }
 
     const pages = pageUrls.size === 0 ? undefined : await loadPages(request, pageUrls, signal);
-    if (signal.aborted) throw signal.reason;
     const outcomes = await Promise.all(operations.map(async (op): Promise<SearchOutcome> => {
       if (op.kind === 'search' || op.kind === 'image-search') {
         return await runQuery(op, request, options, signal);
       }
-      const fetched = pages?.get(op.url);
-      if (fetched === undefined) throw new Error(`Missing page outcome for operation ${op.id}`);
+      const fetched = pages!.get(op.url)!;
       if (fetched.status !== 'ok') return { operationId: op.id, ...fetched };
       return {
         operationId: op.id,
         status: 'ok',
         value: op.kind === 'open'
           ? { kind: 'open', page: fetched.page }
-          : { kind: 'find', result: findInPage(fetched.page, op.pattern) },
+          : { kind: 'find', matches: findInPage(fetched.page.content, op.pattern) },
       };
     }));
     if (signal.aborted) throw signal.reason;

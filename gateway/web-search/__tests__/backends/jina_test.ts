@@ -49,8 +49,7 @@ test('createJinaWebSearchBackend sends bearer auth, X-Max-Tokens, X-Site, and gl
       if (result.type !== 'ok') throw new Error('expected ok');
       assertEquals(result.results[0].url, 'https://react.dev');
       assertEquals(result.results[0].title, 'React');
-      assertEquals(result.results[0].snippet, 'React docs');
-      assertEquals(result.results[0].publishedAt, 'Fri, 19 Jun 2026 18:46:03 GMT');
+      assertEquals(result.results[0].pageAge, 'Fri, 19 Jun 2026 18:46:03 GMT');
       assertEquals(result.results[0].content, [{ type: 'text', text: 'Official React documentation' }]);
     },
   );
@@ -65,7 +64,7 @@ test('Jina requests only indexed snippets when live access is disabled', async (
     },
     async () => {
       const provider = createJinaWebSearchBackend('jina-test');
-      const result = await provider.search({ query: 'React', access: 'cached' });
+      const result = await provider.search({ query: 'React', indexOnly: true });
       assertEquals(mode, 'no-content');
       if (result.type !== 'ok') throw new Error('expected ok');
       assertEquals(result.results[0].content, [{ type: 'text', text: 'short snippet' }]);
@@ -162,8 +161,8 @@ test('Jina keeps redirect identity and individual HTTP and transport failures in
           requestedUrl, url: `${requestedUrl}/final`, title: 'Guide', content: requestedUrl, truncated: false, fullContentBytes: requestedUrl.length,
         })),
         failures: [
-          { url: urls[2], errorCode: 'unavailable', upstreamStatus: 404, message: 'not found' },
-          { url: urls[3], errorCode: 'unavailable', message: 'timeout' },
+          { url: urls[2], error: { code: 'unavailable', message: 'not found' } },
+          { url: urls[3], error: { code: 'unavailable', message: 'timeout' } },
         ],
       });
     },

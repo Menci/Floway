@@ -1,7 +1,7 @@
 import { normalizeDomainEntry, normalizeDomainList } from '../domain-normalize.ts';
 import type { SearchFilters } from '../ir/request.ts';
 
-// A domain includes its subdomains, but not siblings or lookalike suffixes.
+// Domain filters match only the domain and its subdomains.
 // https://developers.openai.com/api/docs/guides/tools-web-search
 const within = (host: string, domain: string): boolean => host === domain || host.endsWith(`.${domain}`);
 

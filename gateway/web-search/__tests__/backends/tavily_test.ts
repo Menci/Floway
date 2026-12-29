@@ -43,8 +43,7 @@ test('createTavilyWebSearchBackend sends bearer auth and domain filters', async 
         throw new Error('expected successful Tavily result');
       }
       assertEquals(result.results[0].url, 'https://react.dev');
-      assertEquals(result.results[0].publishedAt, '2026-04-01');
-      assertEquals(result.results[0].score, 0.75);
+      assertEquals(result.results[0].pageAge, '2026-04-01');
     },
   );
 });
@@ -58,10 +57,9 @@ test('createTavilyWebSearchBackend requests strict cache mode when live access i
     },
     async () => {
       const provider = createTavilyWebSearchBackend('tvly-test');
-      await provider.search({ query: 'React', access: 'cached' });
-      await provider.search({ query: 'React', access: 'indexed' });
-      await provider.search({ query: 'React', access: 'live' });
-      assertEquals(bodies.map(body => body.max_age_hours), [-1, -1, undefined]);
+      await provider.search({ query: 'React', indexOnly: true });
+      await provider.search({ query: 'React' });
+      assertEquals(bodies.map(body => body.max_age_hours), [-1, undefined]);
     },
   );
 });

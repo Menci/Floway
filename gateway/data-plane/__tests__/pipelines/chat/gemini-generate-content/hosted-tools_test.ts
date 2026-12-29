@@ -145,11 +145,10 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
           return {
             type: 'ok',
             results: [
-              { url: 'https://ads.spam.example.com/news', title: 'Excluded', content: [] },
               {
                 url: 'https://example.com/a',
                 title: 'Example A',
-                publishedAt: '2026-04-01',
+                pageAge: '2026-04-01',
                 content: [{ type: 'text', text: 'Tokyo weather is 22C sunny.' }],
               },
               {
@@ -310,7 +309,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
           return {
             type: 'ok',
             pages: [{ url: 'https://docs.example.com/guide', title: 'Guide', content: 'Full page details.', truncated: false, fullContentBytes: 18 }],
-            failures: [{ url: 'https://bad.example.com/404', errorCode: 'unavailable', message: '404' }],
+            failures: [{ url: 'https://bad.example.com/404', error: { code: 'unavailable', message: '404' } }],
           };
         },
       }),
@@ -478,7 +477,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
               failures: [],
             };
           }
-          return { type: 'error', errorCode: 'too_many_requests', message: 'rate limited' };
+          return { type: 'error', error: { code: 'too_many_requests', message: 'rate limited' } };
         },
       }),
     };
@@ -493,7 +492,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
             if (currentTurn <= 2) {
               const urls = currentTurn === 1
                 ? ['https://docs.example.com/guide']
-                : ['https://docs.example.com/guide', 'https://docs.example.com/other'];
+                : ['https://docs.example.com/other', 'https://docs.example.com/guide'];
               yield ok({
                 id: `c_${currentTurn}`,
                 object: 'chat.completion.chunk' as const,
@@ -550,8 +549,8 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       expect(body.candidates?.[0]?.urlContextMetadata).toEqual({
         urlMetadata: [
           { retrievedUrl: 'https://docs.example.com/guide', urlRetrievalStatus: 'URL_RETRIEVAL_STATUS_SUCCESS' },
-          { retrievedUrl: 'https://docs.example.com/guide', urlRetrievalStatus: 'URL_RETRIEVAL_STATUS_SUCCESS' },
           { retrievedUrl: 'https://docs.example.com/other', urlRetrievalStatus: 'URL_RETRIEVAL_STATUS_ERROR' },
+          { retrievedUrl: 'https://docs.example.com/guide', urlRetrievalStatus: 'URL_RETRIEVAL_STATUS_SUCCESS' },
         ],
       });
     });
@@ -843,9 +842,6 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
               imageUrl: 'https://blocked.test/image.jpg',
               sourceUrl: 'https://paris.example.com/eiffel',
             }, {
-              imageUrl: 'https://cdn.example.com/other.jpg',
-              sourceUrl: 'https://ads.blocked.test/photo',
-            }, {
               imageUrl: 'https://cdn.example.com/eiffel.jpg',
               sourceUrl: 'https://paris.example.com/eiffel',
               title: 'Eiffel Tower',
@@ -966,7 +962,6 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       expect(turn2Res.status).toBe(200);
       expect(fetchedImageUrls).toHaveLength(1);
       expect(imageSearchCalls).toHaveLength(1);
-      expect(await env.repo.webSearchUsage.listAll()).toMatchObject([{ action: 'search', requests: 1 }]);
       const turn2ReplayMessages = observedPayloads[2]?.messages ?? [];
       expect(turn2ReplayMessages.some(
         m => m.role === 'user' && Array.isArray(m.content) && m.content.some(
@@ -1236,7 +1231,6 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       expect(JSON.parse(countOk.bodyText)).toEqual({ totalTokens: 42 });
       expect(observedCountToolNames[0]).toEqual(['google_search']);
       expect(searchCalls.map(call => call.query)).toEqual(['ts', 'rust']);
-      expect(await env.repo.webSearchUsage.listAll()).toMatchObject([{ action: 'search', requests: 2 }]);
     });
   });
 

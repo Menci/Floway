@@ -1,24 +1,27 @@
 import type { SearchOperation } from '@floway-dev/gateway-web-search';
 import { isOpenAIAlphaSearchResponseLength } from '@floway-dev/protocols/openai-alpha-search';
 
-export type LocalOperation = Extract<SearchOperation, { kind: 'search' | 'open' | 'find' }>;
+export type OpenAISearchOperation = Extract<SearchOperation, { kind: 'search' | 'open' | 'find' }>;
 
 export type OpenAISearchCommand =
-  | LocalOperation
+  | OpenAISearchOperation
   | {
     readonly kind: 'invalid';
-    readonly attempted: LocalOperation;
+    readonly attempted: OpenAISearchOperation;
     readonly title: 'Invalid ref_id' | 'Missing argument';
     readonly message: string;
   }
   | { readonly kind: 'wrong-type'; readonly subProperty: string; readonly actualType: string };
 
-export interface ParsedWebSearchOperations {
-  readonly ops: readonly OpenAISearchCommand[];
+export interface ParsedOpenAISearchCommands {
+  readonly commands: readonly OpenAISearchCommand[];
+  // Unsupported local features are recorded on the parse result so Alpha
+  // passthrough can forward the raw command object while using the parsed
+  // commands for the public action.
   readonly unsupported?: string;
 }
 
-export const isLocalOperation = (command: OpenAISearchCommand): command is LocalOperation =>
+export const isOpenAISearchOperation = (command: OpenAISearchCommand): command is OpenAISearchOperation =>
   command.kind === 'search' || command.kind === 'open' || command.kind === 'find';
 
 // Stricter than `/^https?:\/\//i`: that regex accepts `https://` (empty
@@ -50,8 +53,6 @@ const COMMAND_FIELDS = new Map([
   ['find', new Set(['ref_id', 'pattern'])],
 ]);
 
-// Local capability diagnostics are data. Alpha passthrough forwards the original
-// command object and uses the parsed operations only for the public action.
 const unsupportedFeature = (path: string): string =>
   `The configured web search backend does not implement OpenAI search feature \`${path}\`.`;
 
@@ -61,12 +62,10 @@ const stringField = (entry: unknown, key: string): string => {
   return typeof value === 'string' ? value : '';
 };
 
-const describeJsonType = (v: unknown): string => v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v;
-
 // Diagnostics occupy their original positions but never reach a backend.
 // Clients may serialize absent optional commands and fields as null.
-export const parseWebSearchOperations = (args: Record<string, unknown>): ParsedWebSearchOperations => {
-  const ops: OpenAISearchCommand[] = [];
+export const parseOpenAISearchCommands = (args: Record<string, unknown>): ParsedOpenAISearchCommands => {
+  const commands: OpenAISearchCommand[] = [];
   let unsupported: string | undefined;
   for (const [key, value] of Object.entries(args)) {
     if (value === null || COMMAND_FIELDS.has(key)) continue;
@@ -78,7 +77,7 @@ export const parseWebSearchOperations = (args: Record<string, unknown>): ParsedW
     const entries = args[key];
     if (entries === undefined || entries === null) continue;
     if (!Array.isArray(entries)) {
-      ops.push({ kind: 'wrong-type', subProperty: key, actualType: describeJsonType(entries) });
+      commands.push({ kind: 'wrong-type', subProperty: key, actualType: typeof entries });
       continue;
     }
     for (const [index, entry] of entries.entries()) {
@@ -89,16 +88,16 @@ export const parseWebSearchOperations = (args: Record<string, unknown>): ParsedW
           }
         }
       }
-      const id = ops.length;
+      const id = commands.length;
       if (key === 'search_query') {
         const query = stringField(entry, 'q');
         if (query === '') {
-          ops.push({ kind: 'invalid', attempted: { kind: 'search', id, query }, title: 'Missing argument', message: missingArgError('q') });
+          commands.push({ kind: 'invalid', attempted: { kind: 'search', id, query }, title: 'Missing argument', message: missingArgError('q') });
           continue;
         }
         const { domains, recency } = entry as Record<string, unknown>;
         const allowed = Array.isArray(domains) ? domains.filter((domain): domain is string => typeof domain === 'string') : [];
-        ops.push({
+        commands.push({
           kind: 'search',
           id,
           query,
@@ -108,18 +107,18 @@ export const parseWebSearchOperations = (args: Record<string, unknown>): ParsedW
         continue;
       }
       const url = stringField(entry, 'ref_id');
-      const op: LocalOperation = key === 'open' ? { kind: 'open', id, url } : { kind: 'find', id, url, pattern: stringField(entry, 'pattern') };
+      const op: OpenAISearchOperation = key === 'open' ? { kind: 'open', id, url } : { kind: 'find', id, url, pattern: stringField(entry, 'pattern') };
       if (url === '') {
-        ops.push({ kind: 'invalid', attempted: op, title: 'Missing argument', message: missingArgError('ref_id') });
+        commands.push({ kind: 'invalid', attempted: op, title: 'Missing argument', message: missingArgError('ref_id') });
       } else if (!isUrl(url)) {
-        ops.push({ kind: 'invalid', attempted: op, title: 'Invalid ref_id', message: refIdError(url) });
+        commands.push({ kind: 'invalid', attempted: op, title: 'Invalid ref_id', message: refIdError(url) });
       } else if (op.kind === 'find' && op.pattern === '') {
-        ops.push({ kind: 'invalid', attempted: op, title: 'Missing argument', message: missingArgError('pattern') });
+        commands.push({ kind: 'invalid', attempted: op, title: 'Missing argument', message: missingArgError('pattern') });
       } else {
-        ops.push(op);
+        commands.push(op);
       }
     }
   }
 
-  return unsupported === undefined ? { ops } : { ops, unsupported };
+  return unsupported === undefined ? { commands } : { commands, unsupported };
 };

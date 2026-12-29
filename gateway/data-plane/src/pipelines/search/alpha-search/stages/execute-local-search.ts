@@ -3,11 +3,11 @@ import type {
   GatewayServices,
 } from '../../../common/index.ts';
 import {
-  isLocalOperation,
-  parseWebSearchOperations,
+  isOpenAISearchOperation,
+  parseOpenAISearchCommands,
 } from '../../../common/lib/openai-search/commands.ts';
 import { renderAlphaSearchOutput } from '../../../common/lib/openai-search/render.ts';
-import { localSearchSettings, searchOptionsForCall } from '../../../common/lib/openai-search/settings.ts';
+import { openAISearchRequestOptions } from '../../../common/lib/openai-search/settings.ts';
 import {
   defineTerminal,
   required,
@@ -38,11 +38,11 @@ export const executeLocalAlphaSearchStage = defineTerminal({
   },
   execute: async (req, scope) => {
     const body = req.payload;
-    const parsed = parseWebSearchOperations(body.commands ?? {});
+    const parsed = parseOpenAISearchCommands(body.commands ?? {});
     if (parsed.unsupported !== undefined) {
       return jsonOkResponse({ encrypted_output: null, output: parsed.unsupported });
     }
-    if (parsed.ops.length === 0) {
+    if (parsed.commands.length === 0) {
       return jsonOkResponse({
         encrypted_output: null,
         output: 'No web search commands were provided. Populate at least one of `search_query`, `open`, or `find`.',
@@ -52,10 +52,10 @@ export const executeLocalAlphaSearchStage = defineTerminal({
     const session = scope.services.localWebSearch.createSession({ apiKeyId: scope.services.auth.apiKey.id });
     try {
       const result = await session.execute({
-        operations: parsed.ops.filter(isLocalOperation),
-        ...searchOptionsForCall(localSearchSettings(body.settings), body.commands?.response_length),
+        operations: parsed.commands.filter(isOpenAISearchOperation),
+        ...openAISearchRequestOptions(body.settings, body.commands?.response_length),
       }, scope.signal);
-      return jsonOkResponse({ encrypted_output: null, output: renderAlphaSearchOutput(parsed.ops, result) });
+      return jsonOkResponse({ encrypted_output: null, output: renderAlphaSearchOutput(parsed.commands, result) });
     } catch (error) {
       if (scope.signal.aborted) return { response: abortedError(scope.signal) };
       throw error;

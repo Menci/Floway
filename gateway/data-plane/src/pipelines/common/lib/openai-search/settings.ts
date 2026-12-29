@@ -1,12 +1,10 @@
-import type { SearchFilters, SearchRequestIR } from '@floway-dev/gateway-web-search';
+import type { SearchRequestIR } from '@floway-dev/gateway-web-search';
 import {
   isOpenAIAlphaSearchContextSize,
   isOpenAIAlphaSearchResponseLength,
   type OpenAIAlphaSearchContextSize,
   type OpenAIAlphaSearchResponseLength,
-  type OpenAIAlphaSearchSettings,
 } from '@floway-dev/protocols/openai-alpha-search';
-import type { OpenAIResponsesWebSearchTool } from '@floway-dev/protocols/openai-responses';
 
 // Search-context-size → result-count mapping. Approximates the ~40 results
 // native hosted web_search returns regardless of search_context_size;
@@ -14,7 +12,7 @@ import type { OpenAIResponsesWebSearchTool } from '@floway-dev/protocols/openai-
 // context-window cost. `medium` is the native default (matches openai-python
 // `WebSearchTool.search_context_size` docstring: "Defaults to 'medium'").
 //   https://github.com/openai/openai-python/blob/f16fbbd2bd25dc1ff150b5f78dbd15ff6bab6d91/src/openai/types/responses/web_search_tool.py#L65-L70
-export const CONTEXT_SIZE_TO_MAX_RESULTS: Record<OpenAIAlphaSearchContextSize, number> = {
+const CONTEXT_SIZE_TO_MAX_RESULTS: Record<OpenAIAlphaSearchContextSize, number> = {
   low: 10,
   medium: 20,
   high: 40,
@@ -38,18 +36,30 @@ const maxResultsForResponseLength = (length: OpenAIAlphaSearchResponseLength): n
   }
 };
 
-export interface OpenAISearchSettings {
-  readonly filters: SearchFilters;
-  readonly maxResults: number;
+export interface OpenAISearchSettingsInput {
+  readonly search_context_size?: string | null | undefined;
+  readonly user_location?: {
+    readonly city?: string | null | undefined;
+    readonly region?: string | null | undefined;
+    readonly country?: string | null | undefined;
+    readonly timezone?: string | null | undefined;
+  } | null | undefined;
+  readonly filters?: {
+    readonly allowed_domains?: readonly string[] | null | undefined;
+    readonly blocked_domains?: readonly string[] | null | undefined;
+  } | null | undefined;
+  readonly external_web_access?: boolean | string | null | undefined;
 }
 
-export const localSearchSettings = (
-  settings: OpenAIAlphaSearchSettings | OpenAIResponsesWebSearchTool | undefined,
-): OpenAISearchSettings => {
+export const openAISearchRequestOptions = (
+  settings: OpenAISearchSettingsInput | undefined,
+  responseLength: unknown,
+): Required<Pick<SearchRequestIR, 'filters' | 'limits'>> => {
   const size = settings?.search_context_size ?? DEFAULT_SEARCH_CONTEXT_SIZE;
   if (!isOpenAIAlphaSearchContextSize(size)) throw new Error(`Unvalidated search_context_size '${size}'`);
   const loc = settings?.user_location;
   const access = settings?.external_web_access;
+  const indexOnly = access === false || access === 'cached' || access === 'indexed';
   return {
     filters: {
       ...(settings?.filters?.allowed_domains?.length ? { allowedDomains: settings.filters.allowed_domains } : {}),
@@ -64,29 +74,12 @@ export const localSearchSettings = (
             },
           }
         : {}),
-      ...(access === undefined ? {} : { access: typeof access === 'boolean' ? (access ? 'live' : 'cached') : access }),
+      ...(indexOnly ? { indexOnly: true } : {}),
     },
-    maxResults: CONTEXT_SIZE_TO_MAX_RESULTS[size],
+    limits: {
+      maxResults: isOpenAIAlphaSearchResponseLength(responseLength)
+        ? maxResultsForResponseLength(responseLength)
+        : CONTEXT_SIZE_TO_MAX_RESULTS[size],
+    },
   };
 };
-
-// Only Responses preview tools ignore external_web_access. Alpha settings
-// are open objects and may contain an unrelated extension named "type".
-// https://developers.openai.com/api/docs/guides/tools-web-search
-export const localHostedSearchSettings = (tool: OpenAIResponsesWebSearchTool): OpenAISearchSettings => {
-  if (tool.type !== 'web_search_preview' && tool.type !== 'web_search_preview_2025_03_11') return localSearchSettings(tool);
-  const { external_web_access: _ignored, ...settings } = tool;
-  return localSearchSettings(settings);
-};
-
-export const searchOptionsForCall = (
-  settings: OpenAISearchSettings,
-  responseLength: unknown,
-): Pick<SearchRequestIR, 'filters' | 'limits'> => ({
-  filters: settings.filters,
-  limits: {
-    maxResults: isOpenAIAlphaSearchResponseLength(responseLength)
-      ? maxResultsForResponseLength(responseLength)
-      : settings.maxResults,
-  },
-});

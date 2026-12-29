@@ -1,20 +1,19 @@
 import { extractUrlHostname, normalizeDomainList } from '../domain-normalize.ts';
-import { isIndexOnly } from '../ir/request.ts';
+import type { SearchHit, SearchImage } from '../ir/result.ts';
 import {
   DEFAULT_WEB_SEARCH_RESULT_COUNT,
-  type WebSearchFetchPageRequest,
-  type WebSearchFetchPageResult,
+  resolveFetchPageMaxBytes,
   type WebSearchBackend,
   type WebSearchBackendErrorResult,
   type WebSearchBackendRequest,
   type WebSearchBackendResult,
+  type WebSearchFetchPageRequest,
+  type WebSearchFetchPageResult,
   type WebSearchImageBackendResult,
-  type SearchImage,
 } from '../types.ts';
 import {
   extractWebSearchBackendErrorMessage,
   httpFailure,
-  resolveFetchPageMaxBytes,
   resolveWebSearchDateFilter,
   toWebSearchTextBlocks,
   validateWebSearchQuery,
@@ -52,7 +51,7 @@ const toTavilyLanguage = (language: string | undefined): string | undefined => {
   return /^[a-z]{2}$/.test(primary) ? primary : undefined;
 };
 
-const normalizeResult = (value: unknown): Extract<WebSearchBackendResult, { type: 'ok' }>['results'][number] | null => {
+const normalizeResult = (value: unknown): SearchHit | null => {
   if (!isJsonObject(value) || typeof value.title !== 'string' || typeof value.url !== 'string') {
     return null;
   }
@@ -60,8 +59,7 @@ const normalizeResult = (value: unknown): Extract<WebSearchBackendResult, { type
   return {
     url: value.url,
     title: value.title,
-    ...(typeof value.published_date === 'string' && value.published_date.trim().length > 0 ? { publishedAt: value.published_date } : {}),
-    ...(typeof value.score === 'number' ? { score: value.score } : {}),
+    ...(typeof value.published_date === 'string' && value.published_date.trim().length > 0 ? { pageAge: value.published_date } : {}),
     content: toWebSearchTextBlocks(value.content),
   };
 };
@@ -170,7 +168,7 @@ export const createTavilyWebSearchBackend = (apiKey: string, deps?: { fetch?: ty
       max_results: limit,
     };
     // https://docs.tavily.com/documentation/api-reference/endpoint/search
-    if (isIndexOnly(request.access)) body.max_age_hours = -1;
+    if (request.indexOnly) body.max_age_hours = -1;
     if (typeof request.userLocation?.country === 'string' && request.userLocation.country.trim().length > 0) {
       body.country = request.userLocation.country.trim();
     }
@@ -215,7 +213,7 @@ export const createTavilyWebSearchBackend = (apiKey: string, deps?: { fetch?: ty
           : response.status === 400 ? 'Tavily rejected the search query.'
             : response.status === 413 ? 'Tavily rejected the request as too large.'
               : 'Tavily search failed.';
-        return { type: 'error', ...httpFailure(response.status, message ?? fallback) };
+        return { type: 'error', error: httpFailure(response.status, message ?? fallback) };
       }
 
       const payload = await response.json();
@@ -224,8 +222,10 @@ export const createTavilyWebSearchBackend = (apiKey: string, deps?: { fetch?: ty
       if (!isJsonObject(payload) || !Array.isArray(payload.results)) {
         return {
           type: 'error',
-          errorCode: 'unavailable',
-          message: 'Tavily returned an unexpected payload shape; check provider status.',
+          error: {
+            code: 'unavailable',
+            message: 'Tavily returned an unexpected payload shape; check provider status.',
+          },
         };
       }
 
@@ -238,8 +238,10 @@ export const createTavilyWebSearchBackend = (apiKey: string, deps?: { fetch?: ty
     } catch (error) {
       return {
         type: 'error',
-        errorCode: 'unavailable',
-        message: error instanceof Error ? error.message : 'Tavily search failed.',
+        error: {
+          code: 'unavailable',
+          message: error instanceof Error ? error.message : 'Tavily search failed.',
+        },
       };
     }
   };
@@ -287,13 +289,16 @@ export const createTavilyWebSearchBackend = (apiKey: string, deps?: { fetch?: ty
         // `failed_results` inside a 200.
         return {
           type: 'error',
-          ...httpFailure(response.status, message ?? `Tavily extract failed (HTTP ${response.status}).`),
+          error: httpFailure(response.status, message ?? `Tavily extract failed (HTTP ${response.status}).`),
         };
       }
 
       const payload = await response.json();
       if (!isJsonObject(payload)) {
-        return { type: 'error', errorCode: 'unavailable', message: 'Tavily extract returned an unexpected payload.' };
+        return {
+          type: 'error',
+          error: { code: 'unavailable', message: 'Tavily extract returned an unexpected payload.' },
+        };
       }
 
       // 200 with neither `results` nor `failed_results` is a Tavily
@@ -305,8 +310,10 @@ export const createTavilyWebSearchBackend = (apiKey: string, deps?: { fetch?: ty
       if (!resultsIsArray && !failedIsArray) {
         return {
           type: 'error',
-          errorCode: 'unavailable',
-          message: 'Tavily extract returned an unexpected payload shape; check provider status.',
+          error: {
+            code: 'unavailable',
+            message: 'Tavily extract returned an unexpected payload shape; check provider status.',
+          },
         };
       }
 
@@ -330,16 +337,20 @@ export const createTavilyWebSearchBackend = (apiKey: string, deps?: { fetch?: ty
 
       const failures = rawFailures.map(entry => ({
         url: entry.url,
-        errorCode: 'unavailable' as const,
-        ...(typeof entry.error === 'string' && entry.error.length > 0 ? { message: entry.error } : {}),
+        error: {
+          code: 'unavailable' as const,
+          ...(typeof entry.error === 'string' && entry.error.length > 0 ? { message: entry.error } : {}),
+        },
       }));
 
       return { type: 'ok', pages, failures };
     } catch (error) {
       return {
         type: 'error',
-        errorCode: 'unavailable',
-        message: error instanceof Error ? error.message : 'Tavily extract failed.',
+        error: {
+          code: 'unavailable',
+          message: error instanceof Error ? error.message : 'Tavily extract failed.',
+        },
       };
     }
   };

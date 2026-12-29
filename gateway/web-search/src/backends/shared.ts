@@ -1,5 +1,6 @@
-import type { SearchError } from '../ir/error.ts';
-import { DEFAULT_FETCH_PAGE_MAX_BYTES, type WebSearchBackendErrorCode, type WebSearchBackendErrorResult, type WebSearchBackendFailure } from '../types.ts';
+import type { SearchBackendErrorCode } from '../ir/error.ts';
+import type { SearchTextBlock } from '../ir/result.ts';
+import type { WebSearchBackendErrorResult, WebSearchBackendFailure } from '../types.ts';
 import { isJsonObject } from '@floway-dev/json-shared';
 import { sleep } from '@floway-dev/platform';
 
@@ -30,25 +31,16 @@ export const fetchWithRetry = async (
   }
 };
 
-export const httpStatusToErrorCode = (status: number): WebSearchBackendErrorCode => {
+export const httpStatusToErrorCode = (status: number): SearchBackendErrorCode => {
   if (status === 429) return 'too_many_requests';
   if (status === 413) return 'request_too_large';
   if (status === 400) return 'invalid_tool_input';
   return 'unavailable';
 };
 
-// Fan-out requests use zero internally for a transport failure. Never expose
-// that sentinel as an HTTP status in search results.
-export const httpFailure = (status: number, message: string, errorCode = httpStatusToErrorCode(status)): WebSearchBackendFailure => ({
-  errorCode,
+export const httpFailure = (status: number, message: string): WebSearchBackendFailure => ({
+  code: httpStatusToErrorCode(status),
   message,
-  ...(status === 0 ? {} : { upstreamStatus: status }),
-});
-
-export const backendError = (failure: WebSearchBackendFailure): SearchError => ({
-  code: failure.errorCode,
-  ...(failure.message === undefined ? {} : { message: failure.message }),
-  ...(failure.upstreamStatus === undefined ? {} : { upstreamStatus: failure.upstreamStatus }),
 });
 
 export type ValidatedWebSearchQuery = { type: 'ok'; query: string } | { type: 'error'; result: WebSearchBackendErrorResult };
@@ -60,8 +52,10 @@ export const validateWebSearchQuery = (query: string): ValidatedWebSearchQuery =
       type: 'error',
       result: {
         type: 'error',
-        errorCode: 'invalid_tool_input',
-        message: 'Search query must not be empty.',
+        error: {
+          code: 'invalid_tool_input',
+          message: 'Search query must not be empty.',
+        },
       },
     };
   }
@@ -71,8 +65,10 @@ export const validateWebSearchQuery = (query: string): ValidatedWebSearchQuery =
       type: 'error',
       result: {
         type: 'error',
-        errorCode: 'query_too_long',
-        message: 'Search query must be at most 1000 characters.',
+        error: {
+          code: 'query_too_long',
+          message: 'Search query must be at most 1000 characters.',
+        },
       },
     };
   }
@@ -80,7 +76,7 @@ export const validateWebSearchQuery = (query: string): ValidatedWebSearchQuery =
   return { type: 'ok', query: normalized };
 };
 
-export const toWebSearchTextBlocks = (content: unknown): Array<{ type: 'text'; text: string }> =>
+export const toWebSearchTextBlocks = (content: unknown): SearchTextBlock[] =>
   typeof content === 'string' && content.trim().length > 0 ? [{ type: 'text', text: content.trim() }] : [];
 
 const parseIsoDateMs = (value: string | undefined, field: 'publishedAfter' | 'publishedBefore'): number | undefined => {
@@ -125,15 +121,6 @@ export const resolveWebSearchDateFilter = (request: {
     return { kind: 'relative', range };
   }
   return undefined;
-};
-
-export const resolveFetchPageMaxBytes = (maxBytes: number | undefined): number => {
-  if (maxBytes === undefined) return DEFAULT_FETCH_PAGE_MAX_BYTES;
-  const floored = Math.floor(maxBytes);
-  if (!Number.isFinite(maxBytes) || floored <= 0) {
-    throw new RangeError(`maxBytes must be a positive finite number: ${String(maxBytes)}.`);
-  }
-  return floored;
 };
 
 // Cap the diagnostic body read at 8 KiB so a hostile or runaway

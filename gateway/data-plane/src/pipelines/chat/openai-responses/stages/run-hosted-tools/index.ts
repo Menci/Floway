@@ -283,7 +283,7 @@ const hostedToolChoiceToRestore = (
 // Native declarations and their output items share the hosted call budget.
 // Client-side tool search and local shell commands run outside the provider.
 // https://developers.openai.com/api/reference/python/resources/responses/methods/create
-const isProviderTool = (item: { type?: unknown; execution?: unknown; environment?: unknown }): boolean => {
+const isNativeHostedToolOrCall = (item: { type?: unknown; execution?: unknown; environment?: unknown }): boolean => {
   switch (item.type) {
   case 'file_search':
   case 'file_search_call':
@@ -317,9 +317,9 @@ const reserveHostedCall = (state: HostedToolLoopState): boolean => {
 // https://developers.openai.com/api/docs/guides/function-calling
 const allowsHostedCall = (choice: OpenAIResponsesToolChoice | null | undefined, name: string): boolean => {
   if (choice == null || typeof choice === 'string') return choice !== 'none';
-  if (choice.type === 'function') return !('namespace' in choice && choice.namespace !== undefined) && choice.name === name;
+  if (choice.type === 'function') return choice.name === name;
   return choice.type === 'allowed_tools' && Array.isArray(choice.tools) && choice.tools.some(selector =>
-    selector?.type === 'function' && selector.namespace === undefined && selector.name === name);
+    selector?.type === 'function' && selector.name === name);
 };
 
 // max_tool_calls counts built-in calls. Preserve the caller's client functions
@@ -332,7 +332,7 @@ const afterHostedBudget = (
   const keep = (tool: { type?: unknown; name?: unknown; namespace?: unknown }): boolean =>
     tool.type === 'function'
       ? tool.namespace !== undefined || typeof tool.name !== 'string' || !dispatchers.has(tool.name)
-      : !isProviderTool(tool);
+      : !isNativeHostedToolOrCall(tool);
   const { max_tool_calls: _max, tool_choice: choice, ...rest } = payload;
   const tools = payload.tools?.filter(keep);
   const input = payload.input.map(item => {
@@ -923,7 +923,7 @@ const consumeTurnStreaming = async function* (args: {
     if (event.type === 'response.output_item.added') {
       const upstreamIndex = requireNonNegativeSafeJsonInteger(event.output_index, 'OpenAI Responses output_index');
       const addedItem = event.item;
-      if (isProviderTool(addedItem)) reserveHostedCall(loopState);
+      if (isNativeHostedToolOrCall(addedItem)) reserveHostedCall(loopState);
       if (addedItem.type === 'function_call' && dispatchers.has(addedItem.name)) {
         interceptedByUpstreamIndex.set(upstreamIndex, {
           addedItem,

@@ -1,6 +1,6 @@
 import { protocolError } from '../../../common/index.ts';
 import { decodeBase64UrlJson, encodeBase64UrlJson } from '../../common/lib/base64url-json.ts';
-import { searchHitDate, type SearchFilters, type SearchHit, type SearchSession } from '@floway-dev/gateway-web-search';
+import type { SearchFilters, SearchHit, SearchSession } from '@floway-dev/gateway-web-search';
 import {
   isJsonObject,
   isTextValue,
@@ -76,22 +76,20 @@ interface OwnedReplayToolResult {
   searchResultOwnership: SearchResultOwnership[];
 }
 
-interface ReplayAwareAnthropicMessagesWebSearchShimState {
-  requestSearchResultOwnership: SearchResultOwnership[];
-}
-
 type AnthropicMessagesWebSearchShimState =
   | {
     readonly mode: 'inactive';
   }
-  | ({
+  | {
     readonly mode: 'replay_only' | 'excluded';
-  } & ReplayAwareAnthropicMessagesWebSearchShimState)
-  | ({
+    readonly requestSearchResultOwnership: SearchResultOwnership[];
+  }
+  | {
     readonly mode: 'active';
     readonly remainingUses: number | undefined;
     readonly filters: SearchFilters;
-  } & ReplayAwareAnthropicMessagesWebSearchShimState);
+    readonly requestSearchResultOwnership: SearchResultOwnership[];
+  };
 
 // Official Anthropic API exposes native web_search to the model with this
 // description and query-only input schema, and requires the native tool name to
@@ -186,14 +184,11 @@ const buildUpstreamSearchResultBlock = (
   citations: { enabled: true },
 });
 
-const buildNativeWebSearchErrorResultBlock = (
-  toolUseId: string,
+const webSearchErrorContent = (
   errorCode: AnthropicMessagesWebSearchErrorCode,
-): Extract<AnthropicMessagesAssistantContentBlock, { type: 'web_search_tool_result' }> => ({
-  type: 'web_search_tool_result',
-  tool_use_id: toNativeServerToolUseId(toolUseId),
-  content: { type: 'web_search_tool_result_error', error_code: errorCode },
-  caller: { type: 'direct' },
+): Extract<AnthropicMessagesAssistantContentBlock, { type: 'web_search_tool_result' }>['content'] => ({
+  type: 'web_search_tool_result_error',
+  error_code: errorCode,
 });
 
 const buildNativeWebSearchServerToolUseBlock = (
@@ -214,7 +209,7 @@ const buildNativeWebSearchResultBlock = (
   url: result.url,
   title: result.title,
   encrypted_content: encodeWebSearchResultPayload({ content: [...result.content] }),
-  page_age: searchHitDate(result) ?? null,
+  page_age: result.pageAge ?? null,
 });
 
 const decodeOwnedReplayToolResult = (
@@ -448,7 +443,7 @@ const buildAnthropicMessagesWebSearchShimState = (
   if (nativeTool === undefined && !replay.hasOwnedReplay) return { mode: 'inactive' };
   const { requestSearchResultOwnership } = replay;
   if (nativeTool === undefined) return { mode: 'replay_only', requestSearchResultOwnership };
-  // https://platform.claude.com/docs/en/agents-and-tools/tool-use/implement-tool-use
+  // https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools#tool-choice-options
   if (choice?.type === 'none' || (choice?.type === 'tool' && choice.name !== WEB_SEARCH_TOOL_NAME)) {
     return { mode: 'excluded', requestSearchResultOwnership };
   }
@@ -610,18 +605,18 @@ const runWebSearchStopHandler = async function* (
   });
   yield ok({ type: 'content_block_stop', index: block.serverToolUseIndex });
 
-  const resultBlock = await (async () => {
+  const resultContent = await (async (): Promise<Extract<AnthropicMessagesAssistantContentBlock, { type: 'web_search_tool_result' }>['content'] | undefined> => {
     // Replay counts every emitted server_tool_use, including invalid input.
     // Only calls that reach the backend contribute to search usage.
     // https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool
     if (state.remainingUses !== undefined && shimState.interceptedSearches > state.remainingUses) {
-      return buildNativeWebSearchErrorResultBlock(block.upstreamToolUseId, 'max_uses_exceeded');
+      return webSearchErrorContent('max_uses_exceeded');
     }
     if (!query || query.length === 0) {
-      return buildNativeWebSearchErrorResultBlock(block.upstreamToolUseId, 'invalid_tool_input');
+      return webSearchErrorContent('invalid_tool_input');
     }
     if (query.length > MAX_QUERY_LENGTH) {
-      return buildNativeWebSearchErrorResultBlock(block.upstreamToolUseId, 'query_too_long');
+      return webSearchErrorContent('query_too_long');
     }
 
     const result = await session.execute({
@@ -629,30 +624,27 @@ const runWebSearchStopHandler = async function* (
       filters: state.filters,
     }, signal);
     const outcome = result.outcomes[0]!;
-    if (outcome.status !== 'skipped' && !(outcome.status === 'failed' && outcome.scope === 'configuration')) {
+    if (outcome.status !== 'skipped') {
       shimState.executedSearchCount += 1;
     }
     if (outcome.status === 'failed') {
       const code = outcome.error.code;
-      return buildNativeWebSearchErrorResultBlock(block.upstreamToolUseId, code === 'missing-page' ? 'unavailable' : code);
+      return webSearchErrorContent(code === 'missing_page' ? 'unavailable' : code);
     }
-    return {
-      tool_use_id: toNativeServerToolUseId(block.upstreamToolUseId),
-      content: outcome.status === 'skipped' ? [] : outcome.value.hits.map(buildNativeWebSearchResultBlock),
-    };
+    return outcome.status === 'skipped' ? [] : outcome.value.hits.map(buildNativeWebSearchResultBlock);
   })().catch((error: unknown) => {
     if (signal.aborted) return undefined;
     throw error;
   });
-  if (resultBlock === undefined || signal.aborted) return;
+  if (resultContent === undefined || signal.aborted) return;
 
   yield ok({
     type: 'content_block_start',
     index: block.resultIndex,
     content_block: {
       type: 'web_search_tool_result',
-      tool_use_id: resultBlock.tool_use_id,
-      content: resultBlock.content,
+      tool_use_id: toNativeServerToolUseId(block.upstreamToolUseId),
+      content: resultContent,
     },
   });
   yield ok({ type: 'content_block_stop', index: block.resultIndex });

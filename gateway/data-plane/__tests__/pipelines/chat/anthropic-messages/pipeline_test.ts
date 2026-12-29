@@ -446,7 +446,7 @@ describe('chat/anthropic-messages pipeline', () => {
         search: async ({ query }) => ({
           type: 'ok',
           results: [{
-            url: 'https://floway.example/guide/v1/docs', title: 'Floway Docs', publishedAt: '2026-12-01',
+            url: 'https://floway.example/guide/v1/docs', title: 'Floway Docs', pageAge: '2026-12-01',
             content: [{ type: 'text', text: query }],
           }, {
             url: 'https://floway.example/other', title: 'Other', content: [],
@@ -556,7 +556,7 @@ describe('chat/anthropic-messages pipeline', () => {
       localWebSearch: createLocalWebSearchStub(env.repo, {
         search: async ({ query }) => {
           queries.push(query);
-          return query === 'empty' ? { type: 'ok', results: [] } : { type: 'error', errorCode: 'too_many_requests' };
+          return query === 'empty' ? { type: 'ok', results: [] } : { type: 'error', error: { code: 'too_many_requests' } };
         },
       }),
     };
@@ -589,35 +589,6 @@ describe('chat/anthropic-messages pipeline', () => {
     expect(skipped.status, skipped.bodyText).toBe(200);
     expect(skipped.bodyText).toContain('max_uses_exceeded');
     expect(JSON.parse(skipped.bodyText).usage.server_tool_use?.web_search_requests ?? 0).toBe(0);
-    expect(await env.repo.webSearchUsage.listAll()).toMatchObject([{ requests: 2 }]);
-
-    const unconfiguredServices = {
-      ...env.services,
-      localWebSearch: {
-        ...env.services.localWebSearch,
-        resolveBackend: async () => ({ type: 'enabled' as const, backend: 'tavily' as const }),
-        createSession: () => ({
-          execute: async () => ({
-            outcomes: [{ operationId: 0, status: 'failed' as const, scope: 'configuration' as const, error: { code: 'unavailable' as const, message: 'disabled' } }],
-          }),
-        }),
-      },
-    };
-    const configFailed = await withSearchCalls(['unconfigured'], () =>
-      runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, unconfiguredServices, {
-        body: jsonBody({
-          model, max_tokens: 64, tools: [{ type: 'web_search_20250305', name: 'web_search' }],
-          messages: [{ role: 'user', content: 'search' }],
-        }),
-      }));
-    expect(configFailed.status, configFailed.bodyText).toBe(200);
-    expect(JSON.parse(configFailed.bodyText)).toMatchObject({
-      stop_reason: 'pause_turn',
-      usage: { server_tool_use: null },
-      content: expect.arrayContaining([
-        expect.objectContaining({ type: 'web_search_tool_result', content: { type: 'web_search_tool_result_error', error_code: 'unavailable' } }),
-      ]),
-    });
   });
 
   it('rejects a fractional search limit instead of treating it as unlimited', async () => {
@@ -629,7 +600,7 @@ describe('chat/anthropic-messages pipeline', () => {
       }),
     });
     expect(response.status).toBe(400);
-    expect(response.bodyText).toContain('max_uses');
+    expect(JSON.parse(response.bodyText)).toMatchObject({ type: 'error', error: { type: 'invalid_request_error' } });
   });
 
   it('counts only the current user turn, including paused searches and tool-result continuations', async () => {
@@ -657,16 +628,14 @@ describe('chat/anthropic-messages pipeline', () => {
       const combined = { role: 'assistant', content: [call, result, { type: 'tool_use', id: 'toolu_c', name: 'calendar', input: {} }] };
       const calendar = { type: 'tool_result', tool_use_id: 'toolu_c', content: 'today' };
       expect(await resume([ask, combined, { role: 'user', content: [calendar] }])).toContain('max_uses_exceeded');
-      for (const choice of [{ type: 'none' }, { type: 'tool', name: 'calendar' }]) {
-        const response = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, services, {
-          body: jsonBody({
-            model, max_tokens: 64, messages: [ask], tool_choice: choice,
-            tools: [{ type: 'web_search_20260209', name: 'web_search', max_uses: rawJsonNumber('1.0') }, { name: 'calendar', input_schema: { type: 'object' } }],
-          }),
-        });
-        expect(response.status, response.bodyText).toBe(500);
-        expect(JSON.parse(response.bodyText)).toMatchObject({ type: 'error', error: { type: 'api_error' } });
-      }
+      const excludedResponse = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, services, {
+        body: jsonBody({
+          model, max_tokens: 64, messages: [ask], tool_choice: { type: 'tool', name: 'calendar' },
+          tools: [{ type: 'web_search_20260209', name: 'web_search', max_uses: rawJsonNumber('1.0') }, { name: 'calendar', input_schema: { type: 'object' } }],
+        }),
+      });
+      expect(excludedResponse.status, excludedResponse.bodyText).toBe(500);
+      expect(JSON.parse(excludedResponse.bodyText)).toMatchObject({ type: 'error', error: { type: 'api_error' } });
       expect(search).not.toHaveBeenCalled();
       const fresh = { role: 'user', content: [calendar, { type: 'text', text: 'Search again' }] };
       expect(await resume([ask, combined, fresh])).not.toContain('max_uses_exceeded');
@@ -717,7 +686,7 @@ describe('chat/anthropic-messages pipeline', () => {
           if (signal && !signal.aborted) {
             await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
           }
-          return { type: 'error', errorCode: 'unavailable' };
+          return { type: 'error', error: { code: 'unavailable' } };
         },
       }),
     };
@@ -735,14 +704,11 @@ describe('chat/anthropic-messages pipeline', () => {
       expect(signal?.aborted).toBe(true);
       expect(queries).toEqual(['slow']);
       expect(response.bodyText).not.toContain('web_search_tool_result');
-      expect(await env.repo.webSearchUsage.listAll()).toMatchObject([{ requests: 1 }]);
     });
   });
 
   it('routes count_tokens natively and via Gemini translation without billing usage rows', async () => {
     const env = createTestPipelineEnv();
-    const resolve = vi.spyOn(env.services.localWebSearch, 'resolveBackend');
-    const create = vi.spyOn(env.services.localWebSearch, 'createSession');
     let translatedTools: unknown;
     await seedUpstream(env.repo, makeUpstreamRecord({ id: 'up_native', sortOrder: 0 }), [
       makeTestUpstreamModel({ id: 'claude-native', endpoints: { anthropicMessages: {} } }),
@@ -780,9 +746,6 @@ describe('chat/anthropic-messages pipeline', () => {
       expect(translatedRes.status).toBe(200);
       expect(JSON.parse(translatedRes.bodyText)).toEqual({ input_tokens: 77 });
       expect(translatedTools).toMatchObject([{ functionDeclarations: [{ name: 'web_search' }] }]);
-      expect(resolve).not.toHaveBeenCalled();
-      expect(create).not.toHaveBeenCalled();
-      expect(await env.repo.webSearchUsage.listAll()).toEqual([]);
     });
 
     // Non-billable: zero usage rows recorded; performance rows recorded with operation: 'chat'.

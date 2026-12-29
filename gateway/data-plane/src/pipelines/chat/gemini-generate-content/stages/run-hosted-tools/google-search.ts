@@ -22,7 +22,6 @@ import {
   extractUrlHostname,
   normalizeDomainEntry,
   resolveDomains,
-  searchHitDate,
   truncatePreservingCodePoints,
   type SearchFilters,
   type SearchImage,
@@ -349,11 +348,10 @@ const renderWebQueryGroup = (
         ...(domain !== undefined ? { domain } : {}),
       },
     });
-    const date = searchHitDate(item);
     const body = item.content.map(block => block.text).join('\n').trim();
     return {
       index: `${turnIndex}.${queryPosition}.${idx + 1}`,
-      ...(date !== undefined ? { publicationTime: date } : {}),
+      ...(item.pageAge !== undefined ? { publicationTime: item.pageAge } : {}),
       snippet: truncatePreservingCodePoints(body, MAX_SEARCH_SNIPPET_CHARS),
       sourceTitle: item.title !== '' ? item.title : (domain ?? item.url),
       url: item.url,
@@ -416,80 +414,84 @@ const createSearchDispatcher = (options: {
     readonly responseParts?: readonly GeminiGenerateContentFunctionResponsePart[];
     readonly groundingChunks: readonly GeminiGenerateContentGroundingChunk[];
   }>;
-}): HostedToolDispatchSpec['dispatcher'] => ({ call, loopState, producer }) => {
-  const { signal } = producer;
-  const turnIndex = loopState.iterationCount;
-  const slotId = call.id ?? `${options.slotIdPrefix}_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
-  const fallbackToolCallArgs = isJsonObject(call.args) ? call.args : {};
+}): HostedToolDispatchSpec['dispatcher'] => {
+  let session: SearchSession | undefined;
+  return ({ call, loopState, producer }) => {
+    const { signal } = producer;
+    const turnIndex = loopState.iterationCount;
+    const slotId = call.id ?? `${options.slotIdPrefix}_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+    const fallbackToolCallArgs = isJsonObject(call.args) ? call.args : {};
 
-  if (turnIndex > HOSTED_TOOL_ITERATION_CAP) {
-    const limitPayload = { error: options.limitErrorMessage };
-    return {
-      id: slotId,
-      run: async () => buildHostedToolExecutionResult({
-        toolType: options.toolType,
-        toolCallArgs: fallbackToolCallArgs,
-        response: limitPayload,
-        toolResponse: limitPayload,
-      }),
-    };
-  }
+    if (turnIndex > HOSTED_TOOL_ITERATION_CAP) {
+      const limitPayload = { error: options.limitErrorMessage };
+      return {
+        id: slotId,
+        run: async () => buildHostedToolExecutionResult({
+          toolType: options.toolType,
+          toolCallArgs: fallbackToolCallArgs,
+          response: limitPayload,
+          toolResponse: limitPayload,
+        }),
+      };
+    }
 
-  const parsed = extractQueries(call.args);
-  if (!parsed.ok) {
-    const invalidPayload = { error: parsed.message };
-    return {
-      id: slotId,
-      run: async () => buildHostedToolExecutionResult({
-        toolType: options.toolType,
-        toolCallArgs: fallbackToolCallArgs,
-        response: invalidPayload,
-        toolResponse: invalidPayload,
-      }),
-    };
-  }
+    const parsed = extractQueries(call.args);
+    if (!parsed.ok) {
+      const invalidPayload = { error: parsed.message };
+      return {
+        id: slotId,
+        run: async () => buildHostedToolExecutionResult({
+          toolType: options.toolType,
+          toolCallArgs: fallbackToolCallArgs,
+          response: invalidPayload,
+          toolResponse: invalidPayload,
+        }),
+      };
+    }
 
-  const { queries } = parsed;
-  const toolCallArgs = { queries: [...queries] };
-  const filters = searchFiltersFromConfig(options.config);
+    const { queries } = parsed;
+    const toolCallArgs = { queries: [...queries] };
+    const filters = searchFiltersFromConfig(options.config);
 
-  const run = settleHostedToolExecution(
-    async () => {
-      const configured = await producer.services.localWebSearch.resolveBackend();
-      if (configured.type === 'enabled') {
-        const outcome = await options.executeEnabled({
-          queries,
-          turnIndex,
-          filters,
-          session: producer.services.localWebSearch.createSession({ apiKeyId: producer.services.auth.apiKey.id }),
-          producer,
-        });
+    const run = settleHostedToolExecution(
+      async () => {
+        const configured = await producer.services.localWebSearch.resolveBackend();
+        if (configured.type === 'enabled') {
+          session ??= producer.services.localWebSearch.createSession({ apiKeyId: producer.services.auth.apiKey.id });
+          const outcome = await options.executeEnabled({
+            queries,
+            turnIndex,
+            filters,
+            session,
+            producer,
+          });
+          return buildHostedToolExecutionResult({
+            toolType: options.toolType,
+            toolCallArgs,
+            response: outcome.response,
+            ...(outcome.responseParts !== undefined ? { responseParts: outcome.responseParts } : {}),
+            toolResponse: toolCallArgs,
+            commitMetadata: () => options.collector.record(queries, outcome.groundingChunks),
+          });
+        }
+
+        const message = configured.type === 'disabled'
+          ? 'Web search is not enabled in Floway search settings.'
+          : `Configured web search backend '${configured.backend}' is missing its API credential.`;
+        const errorPayload = { error: message };
         return buildHostedToolExecutionResult({
           toolType: options.toolType,
           toolCallArgs,
-          response: outcome.response,
-          ...(outcome.responseParts !== undefined ? { responseParts: outcome.responseParts } : {}),
-          toolResponse: toolCallArgs,
-          commitMetadata: () => options.collector.record(queries, outcome.groundingChunks),
+          response: errorPayload,
+          toolResponse: errorPayload,
+          commitMetadata: () => options.collector.record(queries, []),
         });
-      }
+      },
+      signal,
+    );
 
-      const message = configured.type === 'disabled'
-        ? 'Web search is not enabled in Floway search settings.'
-        : `Configured web search backend '${configured.backend}' is missing its API credential.`;
-      const errorPayload = { error: message };
-      return buildHostedToolExecutionResult({
-        toolType: options.toolType,
-        toolCallArgs,
-        response: errorPayload,
-        toolResponse: errorPayload,
-        commitMetadata: () => options.collector.record(queries, []),
-      });
-    },
-    signal,
-  );
-
-  return { id: slotId, run };
+    return { id: slotId, run };
+  };
 };
 
 const expandGoogleSearchHistoryInvocation = createHostedToolHistoryExpander({

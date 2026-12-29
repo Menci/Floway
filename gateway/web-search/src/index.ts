@@ -1,16 +1,12 @@
 export { resolveDomains } from './execution/filters.ts';
 export type { SearchSession } from './execution/session.ts';
-export type { SearchError } from './ir/error.ts';
-export type { SearchFilters, SearchLocation, SearchLimits, SearchRequestIR, SearchOperation } from './ir/request.ts';
-export {
-  searchHitDate,
-  type SearchFindResult,
-  type SearchHit,
-  type SearchImage,
-  type SearchMatch,
-  type SearchOutcome,
-  type SearchPage,
-  type SearchResultIR,
+export type { SearchFilters, SearchOperation, SearchRequestIR } from './ir/request.ts';
+export type {
+  SearchHit,
+  SearchImage,
+  SearchMatch,
+  SearchOutcome,
+  SearchResultIR,
 } from './ir/result.ts';
 export { testWebSearchConfigConnection } from './backend.ts';
 export {
@@ -25,4 +21,4 @@ export {
   type LocalWebSearchService,
 } from './service.ts';
 export { truncatePreservingCodePoints } from './text.ts';
-export type { WebSearchBackendName, WebSearchConfig } from './types.ts';
+export type { WebSearchConfig } from './types.ts';

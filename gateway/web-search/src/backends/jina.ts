@@ -1,21 +1,20 @@
 import { extractUrlHostname, normalizeDomainList } from '../domain-normalize.ts';
-import { isIndexOnly } from '../ir/request.ts';
+import type { SearchHit, SearchImage } from '../ir/result.ts';
 import {
   DEFAULT_WEB_SEARCH_RESULT_COUNT,
-  type WebSearchFetchPageRequest,
-  type WebSearchFetchPageResult,
+  resolveFetchPageMaxBytes,
   type WebSearchBackend,
   type WebSearchBackendErrorResult,
   type WebSearchBackendRequest,
   type WebSearchBackendResult,
+  type WebSearchFetchPageRequest,
+  type WebSearchFetchPageResult,
   type WebSearchImageBackendResult,
-  type SearchImage,
 } from '../types.ts';
 import {
   extractWebSearchBackendErrorMessage,
   fetchWithRetry,
   httpFailure,
-  resolveFetchPageMaxBytes,
   toWebSearchTextBlocks,
   validateWebSearchQuery,
 } from './shared.ts';
@@ -126,7 +125,7 @@ const buildSiteHeader = (allowedDomains?: readonly string[]): string | undefined
   return normalized.length > 0 ? normalized.join(', ') : undefined;
 };
 
-const normalizeSearchResult = (value: unknown): Extract<WebSearchBackendResult, { type: 'ok' }>['results'][number] | null => {
+const normalizeSearchResult = (value: unknown): SearchHit | null => {
   if (!isJsonObject(value) || typeof value.title !== 'string' || typeof value.url !== 'string') {
     return null;
   }
@@ -143,8 +142,7 @@ const normalizeSearchResult = (value: unknown): Extract<WebSearchBackendResult, 
   return {
     url: value.url,
     title: value.title,
-    ...(typeof value.publishedTime === 'string' && value.publishedTime.trim().length > 0 ? { publishedAt: value.publishedTime } : {}),
-    ...(typeof value.description === 'string' ? { snippet: value.description } : {}),
+    ...(typeof value.publishedTime === 'string' && value.publishedTime.trim().length > 0 ? { pageAge: value.publishedTime } : {}),
     content: toWebSearchTextBlocks(text),
   };
 };
@@ -164,7 +162,7 @@ const extractReaderPage = (envelope: JinaEnvelope, requestedUrl: string): { url:
 
 type ReadOutcome =
   | { kind: 'ok'; requestedUrl: string; url: string; title?: string; content: string }
-  | { kind: 'fail'; url: string; httpStatus: number; message: string };
+  | { kind: 'fail'; url: string; httpStatus?: number; message: string };
 
 const readOneUrl = async (httpFetch: typeof fetch, apiKey: string, url: string, signal?: AbortSignal): Promise<ReadOutcome> => {
   try {
@@ -200,10 +198,8 @@ const readOneUrl = async (httpFetch: typeof fetch, apiKey: string, url: string, 
 
     return { kind: 'ok', requestedUrl: url, ...page };
   } catch (error) {
-    // httpStatus=0 signals a transport-level failure (network, abort, etc.)
-    // so the batch collapsing rule downstream can distinguish "Jina is
-    // unreachable" from "one URL was rejected".
-    return { kind: 'fail', url, httpStatus: 0, message: error instanceof Error ? error.message : String(error) };
+    // Omitted `httpStatus` distinguishes a transport failure from a per-URL HTTP error.
+    return { kind: 'fail', url, message: error instanceof Error ? error.message : String(error) };
   }
 };
 
@@ -246,7 +242,7 @@ export const createJinaWebSearchBackend = (apiKey: string, deps?: { fetch?: type
     };
     // Use the search index's snippets without visiting result pages.
     // https://jina.ai/news/snippet-selection-and-url-ranking-in-deepsearch-deepresearch/
-    if (isIndexOnly(request.access)) headers['x-respond-with'] = 'no-content';
+    if (request.indexOnly) headers['x-respond-with'] = 'no-content';
     const siteHeader = buildSiteHeader(request.allowedDomains);
     if (siteHeader !== undefined) {
       headers['x-site'] = siteHeader;
@@ -269,15 +265,17 @@ export const createJinaWebSearchBackend = (apiKey: string, deps?: { fetch?: type
         }
         return {
           type: 'error',
-          ...httpFailure(response.status, envelope?.message ?? `Jina search failed (HTTP ${response.status}).`),
+          error: httpFailure(response.status, envelope?.message ?? `Jina search failed (HTTP ${response.status}).`),
         };
       }
 
       if (envelope === null || !Array.isArray(envelope.data)) {
         return {
           type: 'error',
-          errorCode: 'unavailable',
-          message: 'Jina search returned an unexpected payload shape; check provider status.',
+          error: {
+            code: 'unavailable',
+            message: 'Jina search returned an unexpected payload shape; check provider status.',
+          },
         };
       }
 
@@ -285,8 +283,10 @@ export const createJinaWebSearchBackend = (apiKey: string, deps?: { fetch?: type
     } catch (error) {
       return {
         type: 'error',
-        errorCode: 'unavailable',
-        message: error instanceof Error ? error.message : 'Jina search failed.',
+        error: {
+          code: 'unavailable',
+          message: error instanceof Error ? error.message : 'Jina search failed.',
+        },
       };
     }
   };
@@ -335,10 +335,15 @@ export const createJinaWebSearchBackend = (apiKey: string, deps?: { fetch?: type
     // Whole-batch transport / 5xx failure collapses into one envelope —
     // mirrors Microsoft Web IQ's policy. Per-URL 4xx stays granular so
     // a single bad target doesn't poison the rest of the batch.
-    const allHardFail = outcomes.every(outcome => outcome.kind === 'fail' && (outcome.httpStatus === 0 || outcome.httpStatus >= 500));
+    const allHardFail = outcomes.every(outcome => outcome.kind === 'fail' && (outcome.httpStatus === undefined || outcome.httpStatus >= 500));
     if (allHardFail) {
       const first = outcomes[0] as Extract<ReadOutcome, { kind: 'fail' }>;
-      return { type: 'error', ...httpFailure(first.httpStatus, first.message) };
+      return {
+        type: 'error',
+        error: first.httpStatus === undefined
+          ? { code: 'unavailable', message: first.message }
+          : httpFailure(first.httpStatus, first.message),
+      };
     }
 
     const maxBytes = resolveFetchPageMaxBytes(request.maxBytes);
@@ -361,7 +366,9 @@ export const createJinaWebSearchBackend = (apiKey: string, deps?: { fetch?: type
 
       failures.push({
         url: outcome.url,
-        ...httpFailure(outcome.httpStatus, outcome.message),
+        error: outcome.httpStatus === undefined
+          ? { code: 'unavailable', message: outcome.message }
+          : httpFailure(outcome.httpStatus, outcome.message),
       });
     }
 
