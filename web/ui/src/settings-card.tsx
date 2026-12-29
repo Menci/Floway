@@ -310,6 +310,17 @@ const useStyles = makeStyles({
       '& > .fui-Field': { width: '100%' },
     },
   },
+  // ContentAlignment="Left" in SettingsCard hides header/description/icon and
+  // anchors the content at the item's leading text inset without wrap shifting.
+  // https://github.com/CommunityToolkit/Windows/blob/c076d3dd722e43204ffbeb16057090f8498c8166/components/SettingsControls/src/SettingsCard/SettingsCard.xaml#L344-L357
+  actionLeft: {
+    [WRAPPED]: {
+      flexBasis: 'auto',
+      flexShrink: 0,
+      marginInlineStart: 0,
+      order: 0,
+    },
+  },
   // On clickable rows and expandable headers, read-only action text lets hover
   // and clicks pass straight through to the stretched disclosure underneath
   // while real controls retain their own pointer target.
@@ -623,16 +634,35 @@ export function SettingsCard({
   </div>;
 }
 
-export function SettingsExpanderItem({ action, description, header, icon }: {
-  action?: ReactNode | undefined;
-  description?: ReactNode;
-  header: ReactNode;
-  icon?: ReactNode | undefined;
-}) {
+type SettingsExpanderItemProps =
+  | {
+    action?: ReactNode | undefined;
+    contentAlignment?: 'right' | undefined;
+    description?: ReactNode;
+    header: ReactNode;
+    icon?: ReactNode | undefined;
+  }
+  | {
+    action: ReactNode;
+    contentAlignment: 'left';
+    description?: undefined;
+    header?: undefined;
+    icon?: undefined;
+  };
+
+// https://github.com/CommunityToolkit/Windows/blob/c076d3dd722e43204ffbeb16057090f8498c8166/components/SettingsControls/src/SettingsCard/SettingsCard.xaml#L344-L357
+export function SettingsExpanderItem({
+  action,
+  contentAlignment = 'right',
+  description,
+  header,
+  icon,
+}: SettingsExpanderItemProps) {
   const styles = useStyles();
+  const isLeftAligned = contentAlignment === 'left';
   return <div className={styles.expanderItem}>
-    <CardText description={description} header={header} icon={icon} />
-    {action !== undefined && <span className={styles.action}>{action}</span>}
+    {!isLeftAligned && <CardText description={description} header={header} icon={icon} />}
+    {action !== undefined && <span className={mergeClasses(styles.action, isLeftAligned && styles.actionLeft)}>{action}</span>}
   </div>;
 }
 
