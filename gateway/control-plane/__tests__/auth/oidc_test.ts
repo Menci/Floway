@@ -52,7 +52,7 @@ const setup = async (settings: Partial<SingleSignOnSettings> = {}) => {
     clientId: CLIENT_ID,
     clientSecret: CLIENT_SECRET,
     publicOrigin: ORIGIN,
-    scopes: 'openid profile',
+    scopes: 'openid profile email',
     defaultGroupId: group.id,
     sessionTtlHours: 168,
     ...settings,
@@ -126,7 +126,7 @@ test.each([
     client_id: CLIENT_ID,
     redirect_uri: `${origin}/login/callback`,
     response_type: 'code',
-    scope: 'openid profile',
+    scope: 'openid profile email',
     state: expect.any(String),
     nonce: expect.any(String),
     code_challenge: expect.any(String),
@@ -140,14 +140,21 @@ test.each([
 test('the first sign-in creates an ordinary user in the default group, and later ones return to it', async () => {
   const { repo, group, signIn } = await setup({ sessionTtlHours: 2 });
   vi.useFakeTimers({ now: new Date('2026-06-01T00:00:00Z'), toFake: ['Date'] });
-  const first = await signIn();
+  const first = await signIn({ claims: { email: 'alice@example.com' } });
   const { id } = first.body.user;
   expect(first.cookies).toEqual([expect.stringMatching(/^__Host-floway_sign_in_[^=]+=;.*Max-Age=0/)]);
   expect(first.body.user).toMatchObject({ username: 'alice', isAdmin: false, hasExternalIdentity: true });
   expect((await repo.sessions.getByIdAndTouch(first.body.token))!.expiresAt).toBe('2026-06-01T02:00:00.000Z');
   expect(await repo.groups.listIdsByUserId(id)).toEqual([group.id]);
+  const initialIdentity = (await repo.externalIdentities.getByUserId(id))!;
+  expect(initialIdentity.idTokenClaims).toMatchObject({ iss: issuer, sub: 'alice-subject', preferred_username: 'alice', email: 'alice@example.com' });
+  expect(JSON.stringify(initialIdentity)).not.toContain(ACCESS_TOKEN);
 
-  expect((await signIn({ claims: { preferred_username: 'renamed' } })).body.user).toMatchObject({ id, username: 'alice' });
+  expect((await signIn({ claims: { preferred_username: 'renamed', email: 'renamed@example.com' } })).body.user).toMatchObject({ id, username: 'alice' });
+  expect(await repo.externalIdentities.getByUserId(id)).toMatchObject({
+    providerUsername: 'renamed',
+    idTokenClaims: expect.objectContaining({ preferred_username: 'renamed', email: 'renamed@example.com' }),
+  });
   expect(await repo.apiKeys.listByUserId(id)).toHaveLength(1);
 });
 

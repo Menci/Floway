@@ -1,6 +1,7 @@
 -- Binds one account at an OpenID provider to one Floway user. (issuer, subject)
 -- is the only identity a sign-in is matched on; provider_username is a display
--- snapshot and never takes part in matching.
+-- snapshot and id_token_claims_json keeps the last verified ID token payload so
+-- future migrations can project additional fields with SQLite JSON functions.
 --
 -- user_id carries no REFERENCES clause, matching group_members: a migration
 -- that rebuilds the users table drops it with foreign keys enforced, which a
@@ -10,6 +11,7 @@ CREATE TABLE external_identities (
   subject TEXT NOT NULL,
   user_id INTEGER NOT NULL UNIQUE,
   provider_username TEXT NOT NULL,
+  id_token_claims_json TEXT NOT NULL,
   created_at TEXT NOT NULL,
   PRIMARY KEY (issuer, subject)
 );
@@ -38,4 +40,4 @@ CREATE TABLE single_sign_on_settings (
 );
 
 INSERT INTO single_sign_on_settings (id, enabled, provider_name, issuer, client_id, client_secret, public_origin, scopes, default_group_id, session_ttl_hours, updated_at)
-VALUES (1, 0, 'SSO', '', '', '', '', 'openid profile', NULL, 168, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+VALUES (1, 0, 'SSO', '', '', '', '', 'openid profile email', NULL, 168, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));

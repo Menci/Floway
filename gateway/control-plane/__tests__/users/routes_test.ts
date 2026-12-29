@@ -119,7 +119,14 @@ const setupBoundUser = async () => {
   await repo.users.restore({
     mode: 'merge',
     users: [{ id: 3, username: 'bob', passwordHash: null, isAdmin: false, createdAt: '2026-01-01T00:00:00.000Z', deletedAt: null }],
-    externalIdentities: [{ issuer: 'https://sso.example.com/', subject: 'bob-subject', userId: 3, providerUsername: 'bob@example.com', createdAt: '2026-01-01T00:00:00.000Z' }],
+    externalIdentities: [{
+      issuer: 'https://sso.example.com/',
+      subject: 'bob-subject',
+      userId: 3,
+      providerUsername: 'bob@example.com',
+      idTokenClaims: { iss: 'https://sso.example.com/', sub: 'bob-subject', preferred_username: 'bob@example.com', email: 'bob@example.com', department: 'secret-dept' },
+      createdAt: '2026-01-01T00:00:00.000Z',
+    }],
   });
   const headers = { 'x-floway-session': adminSession };
   const directory = async () => await (await requestApp('/api/user-directory', { headers })).json() as { users: Array<{ id: number }>; removedExternalUsers: unknown[] };
@@ -140,9 +147,11 @@ test('neither an administrator nor the user can give an externally bound account
   expect(await repo.users.getById(3)).toMatchObject({ username: 'robert', passwordHash: null });
 });
 
-test('the provider username reaches the administrator directory and not the permission workspace', async () => {
+test('the provider username reaches the administrator directory without raw claims or permission workspace leakage', async () => {
   const { headers, directory } = await setupBoundUser();
-  expect((await directory()).users.find(user => user.id === 3)).toMatchObject({ externalIdentity: { providerUsername: 'bob@example.com' } });
+  const body = await directory();
+  expect(body.users.find(user => user.id === 3)).toMatchObject({ externalIdentity: { providerUsername: 'bob@example.com' } });
+  expect(JSON.stringify(body)).not.toContain('secret-dept');
   expect(await (await requestApp('/api/permissions', { headers })).text()).not.toContain('bob@example.com');
 });
 

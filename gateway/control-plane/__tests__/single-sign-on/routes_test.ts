@@ -26,7 +26,7 @@ const setup = async () => {
     clientId: 'floway-client',
     clientSecret: 'client-secret',
     publicOrigin: 'https://floway.example.com',
-    scopes: 'openid profile',
+    scopes: 'openid profile email',
     defaultGroupId: group.id as number | null,
     sessionTtlHours: 168,
   };

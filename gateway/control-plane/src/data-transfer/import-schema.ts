@@ -316,6 +316,7 @@ const externalIdentitySchema = z.object({
   subject: nonEmptyStringWithError('subject must be a non-empty string'),
   userId: positiveIntegerSchema('userId'),
   providerUsername: z.string({ error: 'providerUsername must be a string' }),
+  idTokenClaims: z.record(z.string(), z.unknown(), { error: 'idTokenClaims must be a JSON object' }),
   createdAt: nonEmptyStringSchema('createdAt'),
 });
 

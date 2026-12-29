@@ -265,20 +265,25 @@ class MemoryExternalIdentitiesRepo implements ExternalIdentitiesRepo {
   ) {}
 
   snapshot(): ExternalIdentity[] {
-    return this.identities.map(identity => ({ ...identity }));
+    return this.identities.map(identity => ({ ...identity, idTokenClaims: structuredClone(identity.idTokenClaims) }));
   }
 
   reset(identities: readonly ExternalIdentity[]): void {
-    this.identities = identities.map(identity => ({ ...identity }));
+    this.identities = identities.map(identity => ({ ...identity, idTokenClaims: structuredClone(identity.idTokenClaims) }));
   }
 
   restore(identities: readonly ExternalIdentity[]): void {
     for (const identity of identities) {
       const existing = this.identities.find(row => row.issuer === identity.issuer && row.subject === identity.subject);
       if (existing && existing.userId !== identity.userId) throw new Error(`external identity already belongs to user ${existing.userId}`);
-      if (existing) existing.providerUsername = identity.providerUsername;
-      else if (this.identities.some(row => row.userId === identity.userId)) throw new Error(`user ${identity.userId} already has an external identity`);
-      else this.identities.push({ ...identity });
+      if (existing) {
+        existing.providerUsername = identity.providerUsername;
+        existing.idTokenClaims = structuredClone(identity.idTokenClaims);
+      } else if (this.identities.some(row => row.userId === identity.userId)) {
+        throw new Error(`user ${identity.userId} already has an external identity`);
+      } else {
+        this.identities.push({ ...identity, idTokenClaims: structuredClone(identity.idTokenClaims) });
+      }
     }
   }
 
@@ -294,9 +299,12 @@ class MemoryExternalIdentitiesRepo implements ExternalIdentitiesRepo {
     return Promise.resolve(this.snapshot().find(row => row.userId === userId) ?? null);
   }
 
-  updateProviderUsername(issuer: string, subject: string, providerUsername: string): Promise<void> {
+  updateSnapshot(issuer: string, subject: string, providerUsername: string, idTokenClaims: Record<string, unknown>): Promise<void> {
     const identity = this.identities.find(row => row.issuer === issuer && row.subject === subject);
-    if (identity) identity.providerUsername = providerUsername;
+    if (identity) {
+      identity.providerUsername = providerUsername;
+      identity.idTokenClaims = structuredClone(idTokenClaims);
+    }
     return Promise.resolve();
   }
 
@@ -309,13 +317,13 @@ class MemoryExternalIdentitiesRepo implements ExternalIdentitiesRepo {
   }
 
   async provisionUser(input: ExternalUserProvision): Promise<ExternalUserProvisionResult> {
-    const { issuer, subject, providerUsername, username, defaultKey, groupId, createdAt } = input;
+    const { issuer, subject, providerUsername, idTokenClaims, username, defaultKey, groupId, createdAt } = input;
     if (await this.find(issuer, subject)) return 'identity-exists';
     const group = await this.groups.getById(groupId);
     if (!group) return 'group-missing';
     if (await this.users.findByUsername(username)) return 'username-taken';
     const user = await this.users.createNewUser({ username, passwordHash: null, isAdmin: false, createdAt, deletedAt: null });
-    this.identities.push({ issuer, subject, userId: user.id, providerUsername, createdAt });
+    this.identities.push({ issuer, subject, userId: user.id, providerUsername, idTokenClaims: structuredClone(idTokenClaims), createdAt });
     await this.apiKeys.save({ ...defaultKey, userId: user.id, createdAt, enabled: true, upstreamIds: null, deletedAt: null, dumpRetentionSeconds: null });
     await this.groups.setMember(group.id, user.id, true);
     return 'created';
@@ -1323,7 +1331,7 @@ class MemoryClientSettingsRepo implements ClientSettingsRepo {
 
 class MemorySingleSignOnRepo implements SingleSignOnRepo {
   private settings: SingleSignOnSettings = {
-    enabled: false, providerName: 'SSO', issuer: '', clientId: '', clientSecret: '', publicOrigin: '', scopes: 'openid profile', defaultGroupId: null, sessionTtlHours: 168,
+    enabled: false, providerName: 'SSO', issuer: '', clientId: '', clientSecret: '', publicOrigin: '', scopes: 'openid profile email', defaultGroupId: null, sessionTtlHours: 168,
   };
 
   get(): Promise<SingleSignOnSettings> {

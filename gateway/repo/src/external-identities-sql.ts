@@ -5,6 +5,7 @@ import type {
   ExternalUserProvisionResult,
   RemovedExternalUser,
 } from './types.ts';
+import { isJsonObject } from '@floway-dev/json-shared';
 import type { SqlDatabase, SqlPreparedStatement } from '@floway-dev/platform';
 
 interface ExternalIdentityRow {
@@ -12,16 +13,31 @@ interface ExternalIdentityRow {
   subject: string;
   user_id: number;
   provider_username: string;
+  id_token_claims_json: string;
   created_at: string;
 }
 
-const EXTERNAL_IDENTITY_COLUMNS = 'issuer, subject, user_id, provider_username, created_at';
+const EXTERNAL_IDENTITY_COLUMNS = 'issuer, subject, user_id, provider_username, id_token_claims_json, created_at';
+
+const parseIdTokenClaims = (raw: string, issuer: string, subject: string): Record<string, unknown> => {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (cause) {
+    throw new Error(`id_token_claims_json is malformed for (${issuer}, ${subject})`, { cause });
+  }
+  if (!isJsonObject(parsed)) {
+    throw new Error(`id_token_claims_json must be a JSON object for (${issuer}, ${subject})`);
+  }
+  return parsed;
+};
 
 const toExternalIdentity = (row: ExternalIdentityRow): ExternalIdentity => ({
   issuer: row.issuer,
   subject: row.subject,
   userId: row.user_id,
   providerUsername: row.provider_username,
+  idTokenClaims: parseIdTokenClaims(row.id_token_claims_json, row.issuer, row.subject),
   createdAt: row.created_at,
 });
 
@@ -30,11 +46,19 @@ const toExternalIdentity = (row: ExternalIdentityRow): ExternalIdentity => ({
 // user breaks UNIQUE (user_id); either aborts the batch this runs in.
 export const restoreExternalIdentityStatement = (db: SqlDatabase, identity: ExternalIdentity): SqlPreparedStatement =>
   db.prepare(
-    `INSERT INTO external_identities (${EXTERNAL_IDENTITY_COLUMNS}) VALUES (?, ?, ?, ?, ?)
+    `INSERT INTO external_identities (${EXTERNAL_IDENTITY_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?)
      ON CONFLICT (issuer, subject) DO UPDATE SET
        user_id = CASE WHEN user_id = excluded.user_id THEN user_id END,
-       provider_username = excluded.provider_username`,
-  ).bind(identity.issuer, identity.subject, identity.userId, identity.providerUsername, identity.createdAt);
+       provider_username = excluded.provider_username,
+       id_token_claims_json = excluded.id_token_claims_json`,
+  ).bind(
+    identity.issuer,
+    identity.subject,
+    identity.userId,
+    identity.providerUsername,
+    JSON.stringify(identity.idTokenClaims),
+    identity.createdAt,
+  );
 
 export class SqlExternalIdentitiesRepo implements ExternalIdentitiesRepo {
   constructor(private readonly db: SqlDatabase) {}
@@ -73,16 +97,16 @@ export class SqlExternalIdentitiesRepo implements ExternalIdentitiesRepo {
     return row ? toExternalIdentity(row) : null;
   }
 
-  async updateProviderUsername(issuer: string, subject: string, providerUsername: string): Promise<void> {
+  async updateSnapshot(issuer: string, subject: string, providerUsername: string, idTokenClaims: Record<string, unknown>): Promise<void> {
     await this.db
-      .prepare('UPDATE external_identities SET provider_username = ? WHERE issuer = ? AND subject = ?')
-      .bind(providerUsername, issuer, subject)
+      .prepare('UPDATE external_identities SET provider_username = ?, id_token_claims_json = ? WHERE issuer = ? AND subject = ?')
+      .bind(providerUsername, JSON.stringify(idTokenClaims), issuer, subject)
       .run();
   }
 
   async provisionUser(input: ExternalUserProvision): Promise<ExternalUserProvisionResult> {
     if (!this.db.batch) throw new Error('externalIdentities.provisionUser requires atomic SQL batch support');
-    const { issuer, subject, providerUsername, username, defaultKey, groupId, createdAt } = input;
+    const { issuer, subject, providerUsername, idTokenClaims, username, defaultKey, groupId, createdAt } = input;
     // Every statement after the first resolves the new user through a value the
     // batch itself wrote, and each precondition is a constraint, so a losing
     // race or a missing group aborts the whole batch instead of leaving a
@@ -95,8 +119,8 @@ export class SqlExternalIdentitiesRepo implements ExternalIdentitiesRepo {
         ).bind(username, createdAt),
         this.db.prepare(
           `INSERT INTO external_identities (${EXTERNAL_IDENTITY_COLUMNS})
-           SELECT ?, ?, id, ?, ? FROM users WHERE username = ? AND deleted_at IS NULL`,
-        ).bind(issuer, subject, providerUsername, createdAt, username),
+           SELECT ?, ?, id, ?, ?, ? FROM users WHERE username = ? AND deleted_at IS NULL`,
+        ).bind(issuer, subject, providerUsername, JSON.stringify(idTokenClaims), createdAt, username),
         this.db.prepare(
           `INSERT INTO api_keys (id, user_id, name, key, server_secret, created_at, enabled)
            SELECT ?, user_id, ?, ?, ?, ?, 1 FROM external_identities WHERE issuer = ? AND subject = ?`,

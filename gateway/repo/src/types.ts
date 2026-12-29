@@ -119,6 +119,7 @@ export interface ExternalIdentity {
   subject: string;
   userId: number;
   providerUsername: string;
+  idTokenClaims: Record<string, unknown>;
   createdAt: string;
 }
 
@@ -134,6 +135,7 @@ export interface ExternalUserProvision {
   issuer: string;
   subject: string;
   providerUsername: string;
+  idTokenClaims: Record<string, unknown>;
   username: string;
   defaultKey: Pick<ApiKey, 'id' | 'name' | 'key' | 'serverSecret'>;
   groupId: number;
@@ -240,7 +242,7 @@ export interface ExternalIdentitiesRepo {
   listRemovedUsers(): Promise<RemovedExternalUser[]>;
   find(issuer: string, subject: string): Promise<ExternalIdentity | null>;
   getByUserId(userId: number): Promise<ExternalIdentity | null>;
-  updateProviderUsername(issuer: string, subject: string, providerUsername: string): Promise<void>;
+  updateSnapshot(issuer: string, subject: string, providerUsername: string, idTokenClaims: Record<string, unknown>): Promise<void>;
   // Creates the user, binding, default API key, and default group membership
   // atomically. Any result other than 'created' means nothing was written.
   provisionUser(input: ExternalUserProvision): Promise<ExternalUserProvisionResult>;

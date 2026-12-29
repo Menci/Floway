@@ -13,6 +13,7 @@ export interface ProviderAccount {
   readonly issuer: string;
   readonly subject: string;
   readonly preferredUsername: string | null;
+  readonly idTokenClaims: Record<string, unknown>;
 }
 
 // The provider's own words where it gave any, and otherwise the messages along
@@ -189,5 +190,6 @@ export const completeAuthorization = async (
     issuer: claims.iss,
     subject: claims.sub,
     preferredUsername: typeof username === 'string' && username.trim() !== '' ? username.trim() : null,
+    idTokenClaims: claims,
   };
 };

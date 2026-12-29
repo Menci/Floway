@@ -59,7 +59,7 @@ const KEY_B: ApiKey = {
 };
 
 const SINGLE_SIGN_ON_OFF: SingleSignOnSettings = {
-  enabled: false, providerName: 'SSO', issuer: '', clientId: '', clientSecret: '', publicOrigin: '', scopes: 'openid profile', defaultGroupId: null, sessionTtlHours: 168,
+  enabled: false, providerName: 'SSO', issuer: '', clientId: '', clientSecret: '', publicOrigin: '', scopes: 'openid profile email', defaultGroupId: null, sessionTtlHours: 168,
 };
 
 const SEED_ADMIN: User = {
@@ -88,6 +88,12 @@ const BOB_IDENTITY: ExternalIdentity = {
   subject: 'bob-subject',
   userId: USER_BOB.id,
   providerUsername: 'bob@example.com',
+  idTokenClaims: {
+    iss: 'https://sso.example.com/application/o/floway/',
+    sub: 'bob-subject',
+    preferred_username: 'bob@example.com',
+    email: 'bob@example.com',
+  },
   createdAt: '2026-01-02T00:00:00.000Z',
 };
 
@@ -384,6 +390,7 @@ describe('external identity imports', () => {
     ['replace', 'binds one user twice', [BOUND_BOB], [BOB_IDENTITY, { ...BOB_IDENTITY, subject: 'other' }]],
     ['replace', 'binds two users to one subject', [BOUND_BOB], [BOB_IDENTITY, { ...BOB_IDENTITY, userId: SEED_ADMIN.id }]],
     ['replace', 'gives a bound user a password', [USER_BOB], [BOB_IDENTITY]],
+    ['replace', 'has non-object ID token claims', [BOUND_BOB], [{ ...BOB_IDENTITY, idTokenClaims: 'not-an-object' }]],
   ])('a %s import that %s is refused before any write', async (mode, _case, users, externalIdentities) => {
     const { app } = await setupBound(new InMemoryRepo());
     const before = (await doExport(app)).data;

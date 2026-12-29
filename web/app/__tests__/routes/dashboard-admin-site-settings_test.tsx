@@ -12,7 +12,7 @@ beforeEach(() => useSiteSettingsStore.setState({ siteName: null, singleSignOn: n
 afterEach(() => vi.unstubAllGlobals());
 
 const SINGLE_SIGN_ON_OFF = {
-  enabled: false, providerName: 'SSO', issuer: '', clientId: '', clientSecret: '', publicOrigin: '', scopes: 'openid profile', defaultGroupId: null, sessionTtlHours: 168,
+  enabled: false, providerName: 'SSO', issuer: '', clientId: '', clientSecret: '', publicOrigin: '', scopes: 'openid profile email', defaultGroupId: null, sessionTtlHours: 168,
 };
 
 const renderPage = (siteName: string | null) => {

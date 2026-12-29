@@ -15,15 +15,20 @@ const numberedUsername = (base: string, attempt: number): string => {
   return `${base.slice(0, USERNAME_MAX_LENGTH - suffix.length)}${suffix}`;
 };
 
-const boundUser = async (identity: ExternalIdentity, providerUsername: string): Promise<User> => {
+const boundUser = async (
+  identity: ExternalIdentity,
+  providerUsername: string,
+  idTokenClaims: Record<string, unknown>,
+  refresh: boolean,
+): Promise<User> => {
   const repo = getRepo();
   const user = await repo.users.getById(identity.userId);
   // The binding outlives a deleted user on purpose. Provisioning a replacement
   // here would let someone an administrator removed back in; an administrator
   // releases the binding to allow that.
   if (!user) throw new SignInFailure('account_removed', `the user bound to this identity (${identity.userId}) was deleted`);
-  if (identity.providerUsername !== providerUsername) {
-    await repo.externalIdentities.updateProviderUsername(identity.issuer, identity.subject, providerUsername);
+  if (refresh) {
+    await repo.externalIdentities.updateSnapshot(identity.issuer, identity.subject, providerUsername, idTokenClaims);
   }
   return user;
 };
@@ -33,10 +38,10 @@ const boundUser = async (identity: ExternalIdentity, providerUsername: string): 
 // different, numbered username.
 export const signInProviderAccount = async (account: ProviderAccount, defaultGroupId: number): Promise<User> => {
   const { externalIdentities } = getRepo();
-  const { issuer, subject } = account;
+  const { issuer, subject, idTokenClaims } = account;
   const providerUsername = account.preferredUsername ?? subject;
   const existing = await externalIdentities.find(issuer, subject);
-  if (existing) return await boundUser(existing, providerUsername);
+  if (existing) return await boundUser(existing, providerUsername, idTokenClaims, true);
 
   const base = baseUsername(account.preferredUsername);
   for (let attempt = 1; attempt <= MAX_USERNAME_ATTEMPTS; attempt++) {
@@ -44,6 +49,7 @@ export const signInProviderAccount = async (account: ProviderAccount, defaultGro
       issuer,
       subject,
       providerUsername,
+      idTokenClaims,
       username: numberedUsername(base, attempt),
       defaultKey: {
         id: crypto.randomUUID(),
@@ -62,7 +68,7 @@ export const signInProviderAccount = async (account: ProviderAccount, defaultGro
     // won; both then continue with the one user it created.
     const identity = await externalIdentities.find(issuer, subject);
     if (!identity) throw new Error(`external identity is missing after provisioning reported ${result}`);
-    return await boundUser(identity, providerUsername);
+    return await boundUser(identity, providerUsername, idTokenClaims, result !== 'created');
   }
   throw new Error(`no free username within ${MAX_USERNAME_ATTEMPTS} attempts for a new external user`);
 };

@@ -61,6 +61,7 @@ test('concurrent first sign-ins of one external identity provision a single acco
     issuer: 'https://sso.example.com/',
     subject: 'alice-subject',
     providerUsername: 'alice@example.com',
+    idTokenClaims: { iss: 'https://sso.example.com/', sub: 'alice-subject', preferred_username: 'alice@example.com' },
     username: `alice-${attempt}`,
     defaultKey: { id: `key-${attempt}`, name: 'Default', key: `sk-test-${attempt}`, serverSecret: String(attempt).padStart(64, '0') },
     groupId: group.id,

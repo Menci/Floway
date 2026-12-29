@@ -5,10 +5,12 @@ import type { ExternalUserProvision } from '../src/types.ts';
 import { createSqliteTestDb } from './test-sqlite.ts';
 
 const ISSUER = 'https://sso.example.com/';
+const ALICE_CLAIMS = { iss: ISSUER, sub: 'alice-subject', preferred_username: 'alice@example.com', email: 'alice@example.com' };
 const ALICE: ExternalUserProvision = {
   issuer: ISSUER,
   subject: 'alice-subject',
   providerUsername: 'alice@example.com',
+  idTokenClaims: ALICE_CLAIMS,
   username: 'alice',
   defaultKey: { id: 'key-1', name: 'Default', key: 'sk-test-1', serverSecret: '1'.repeat(64) },
   groupId: 1,
@@ -17,19 +19,34 @@ const ALICE: ExternalUserProvision = {
 const OTHER_KEY = { id: 'key-2', name: 'Default', key: 'sk-test-2', serverSecret: '2'.repeat(64) };
 
 const setup = async () => {
-  const repo = new SqlRepo(await createSqliteTestDb());
+  const db = await createSqliteTestDb();
+  const repo = new SqlRepo(db);
   const group = await repo.groups.create('Members', 120);
   expect(await repo.externalIdentities.provisionUser(ALICE)).toBe('created');
   const identity = (await repo.externalIdentities.find(ISSUER, ALICE.subject))!;
   const snapshot = async () => [await repo.users.listIncludingDeleted(), await repo.externalIdentities.listAll(), await repo.apiKeys.list(), await repo.groups.listMemberIds(group.id)];
-  return { repo, group, identity, snapshot };
+  return { db, repo, group, identity, snapshot };
 };
 
-test('provisions a passwordless user with one key and the default group', async () => {
-  const { repo, group, identity } = await setup();
+test('provisions a passwordless user with one key, the default group, and queryable ID token claims', async () => {
+  const { db, repo, group, identity } = await setup();
+  expect((await repo.singleSignOn.get()).scopes).toBe('openid profile email');
   expect(await repo.users.getById(identity.userId)).toMatchObject({ username: 'alice', passwordHash: null, isAdmin: false });
   expect(await repo.apiKeys.listByUserId(identity.userId)).toMatchObject([{ id: 'key-1', enabled: true }]);
   expect(await repo.groups.listMemberIds(group.id)).toEqual([identity.userId]);
+  expect(identity.idTokenClaims).toEqual(ALICE_CLAIMS);
+  const extracted = await db
+    .prepare("SELECT json_extract(id_token_claims_json, '$.email') AS email FROM external_identities WHERE user_id = ?")
+    .bind(identity.userId)
+    .first<{ email: string }>();
+  expect(extracted).toEqual({ email: 'alice@example.com' });
+
+  const refreshedClaims = { ...ALICE_CLAIMS, preferred_username: 'alice-renamed', email: 'renamed@example.com' };
+  await repo.externalIdentities.updateSnapshot(ISSUER, ALICE.subject, 'alice-renamed', refreshedClaims);
+  expect(await repo.externalIdentities.find(ISSUER, ALICE.subject)).toMatchObject({
+    providerUsername: 'alice-renamed',
+    idTokenClaims: refreshedClaims,
+  });
 });
 
 test.each([
