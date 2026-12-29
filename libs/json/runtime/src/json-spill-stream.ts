@@ -688,7 +688,8 @@ export const createJsonSpillStreamParser = (
   options: JsonSpillStreamParserOptions,
 ): JsonSpillStreamParser => {
   const thresholdBytes = options.thresholdBytes ?? DEFAULT_JSON_SPILL_THRESHOLD_BYTES;
-  const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
+  // Preserve leading UTF-8 BOM (`0xEF 0xBB 0xBF`) so it is rejected per RFC 8259 §8.1.
+  const utf8Decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
   const containers: ContainerFrame[] = [];
   let rootValue: unknown = undefined;

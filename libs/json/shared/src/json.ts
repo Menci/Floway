@@ -17,19 +17,22 @@ export interface RawJsonNumber {
 
 export type MaybeRaw<T extends number = number> = T | RawJsonNumber;
 
-interface RawJsonToken {
+export interface RawJsonValue {
   readonly rawJSON: string;
 }
 
 const jsonWithRawNumbers = JSON as typeof JSON & {
-  isRawJSON?: (value: unknown) => value is RawJsonToken;
-  rawJSON: (text: string) => RawJsonToken;
+  isRawJSON?: (value: unknown) => value is RawJsonValue;
+  rawJSON: (text: string) => RawJsonValue;
 };
 
 const isJsonNumberToken = (text: string): boolean => {
   const first = text.charCodeAt(0);
   return first === 45 || (first >= 48 && first <= 57);
 };
+
+export const isRawJson = (value: unknown): value is RawJsonValue =>
+  jsonWithRawNumbers.isRawJSON?.(value) === true;
 
 export const rawJsonNumber = (text: string): RawJsonNumber => {
   const token = jsonWithRawNumbers.rawJSON(text);
@@ -40,7 +43,7 @@ export const rawJsonNumber = (text: string): RawJsonNumber => {
 };
 
 export const isRawNumber = (value: unknown): value is RawJsonNumber =>
-  jsonWithRawNumbers.isRawJSON?.(value) === true && isJsonNumberToken(value.rawJSON);
+  isRawJson(value) && isJsonNumberToken(value.rawJSON);
 
 export const isJsonNumber = (value: unknown): value is MaybeRaw<number> =>
   typeof value === 'number' || isRawNumber(value);
