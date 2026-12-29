@@ -54,6 +54,14 @@ export const formatWebSocketJsonParseError = (cause: unknown): Record<string, un
   message: `WebSocket message must be valid JSON: ${cause instanceof Error ? cause.message : String(cause)}`,
 });
 
+// https://github.com/openai/codex/blob/cfbdbdcc4a6308425c91e70d30fca332f1bdd530/codex-rs/codex-api/src/endpoint/responses_websocket.rs#L446-L447
+// https://github.com/openai/codex/blob/cfbdbdcc4a6308425c91e70d30fca332f1bdd530/codex-rs/codex-api/src/endpoint/responses_websocket.rs#L1072-L1089
+export const websocketConnectionLimitError = (): Record<string, unknown> => ({
+  type: 'invalid_request_error',
+  code: 'websocket_connection_limit_reached',
+  message: 'Responses websocket connection limit reached. Create a new websocket connection to continue.',
+});
+
 // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L99-L115
 export const validateWebSocketCreateFrame = (parsed: unknown): ValidatedWebSocketCreateFrame => {
   const eventId = extractEventId(parsed);

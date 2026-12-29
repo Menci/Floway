@@ -15,7 +15,10 @@ import {
   serializeOpenAIResponsesStreamItemsStage,
 } from '../../dispatch.ts';
 import { extractResponseResourceRequestDefaults } from '../../lib/response-resource.ts';
-import type { OpenAIResponsesWebSocketSession } from '../../lib/session/store.ts';
+import {
+  collectBlobFileKeys,
+  type OpenAIResponsesWebSocketSession,
+} from '../../lib/session/store.ts';
 import {
   createOpenAIResponsesTurnCommitter,
   describeOpenAIResponsesSessionError,
@@ -28,6 +31,7 @@ import {
   normalizeErrorBody,
   serverErrorEnvelope,
   validateWebSocketCreateFrame,
+  websocketConnectionLimitError,
 } from './protocol.ts';
 import {
   deliverWebSocketTurnStream,
@@ -67,7 +71,9 @@ export const openaiResponsesWebSocketTurnPipeline = compose({
   ],
 });
 
-type FinishWebSocketTurn = Extract<BeginWebSocketJsonTurnResult, { readonly ok: true }>['finish'];
+type BeginOk = Extract<BeginWebSocketJsonTurnResult, { readonly ok: true }>;
+type FinishWebSocketTurn = BeginOk['finish'];
+type HasExpiredWebSocketBlobs = BeginOk['hasExpiredBlobs'];
 
 export const runOpenAIResponsesWebSocketTurn = async (options: {
   readonly ctx: WebSocketSessionContext;
@@ -124,6 +130,7 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
     const createdAt = Math.floor(startedAt / 1000);
     const gracefulInterrupt = createGracefulInterruptController();
     let turnServices: GatewayServices;
+    let hasExpiredBlobs: HasExpiredWebSocketBlobs;
     let requestedModelId: string;
     let payload: CanonicalOpenAIResponsesPayload<TextValue>;
     {
@@ -139,6 +146,7 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
         return;
       }
       finishTurn = began.finish;
+      hasExpiredBlobs = began.hasExpiredBlobs;
       turnServices = began.services;
       dump = turnServices.dump;
       const frame = validateWebSocketCreateFrame(began.value);
@@ -162,6 +170,14 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
     }
 
     const { store, hydratedPayload } = resolvedSession.session;
+    if (hasExpiredBlobs(() => collectBlobFileKeys(hydratedPayload.input))) {
+      turnServices.dump?.error('gateway');
+      failTurn(400, websocketConnectionLimitError());
+      dumpStatus = 400;
+      ctx.close();
+      return;
+    }
+
     const committer = createOpenAIResponsesTurnCommitter(store, turn.responseId);
     const resourceSources = {
       request: await extractResponseResourceRequestDefaults(payload, turnServices.fileStore),

@@ -393,6 +393,12 @@ const collectBlobFileKeysInValue = (value: unknown, out: Set<string>): void => {
   }
 };
 
+export const collectBlobFileKeys = (value: unknown): Set<string> => {
+  const keys = new Set<string>();
+  collectBlobFileKeysInValue(value, keys);
+  return keys;
+};
+
 class MemoryOpenAIResponsesStatefulBacking {
   private readonly items = new Map<string, StoredOpenAIResponsesItem>();
   private readonly snapshots = new Map<string, StoredOpenAIResponsesSnapshot>();

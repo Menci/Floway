@@ -97,6 +97,7 @@ export type BeginWebSocketJsonTurnResult =
     readonly ok: true;
     readonly value: unknown;
     readonly services: GatewayServices;
+    readonly hasExpiredBlobs: (collectBlobKeys: () => ReadonlySet<string>) => boolean;
     readonly finish: (options: {
       readonly dumpStatus?: number;
       readonly collectRetainedBlobKeys: () => ReadonlySet<string>;

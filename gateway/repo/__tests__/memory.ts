@@ -2125,15 +2125,6 @@ class MemorySpilledFilesRepo implements SpilledFilesRepo {
     return Promise.resolve();
   }
 
-  renewStagedInboundPacks(fileKeys: readonly string[], collectAfter: number): Promise<void> {
-    for (const fileKey of fileKeys) {
-      const file = this.files.get(fileKey);
-      if (file === undefined || file.claimToken !== null) continue;
-      file.collectAfter = collectAfter;
-    }
-    return Promise.resolve();
-  }
-
   claimStagedInboundPack(token: string, fileKey: string, now: number): Promise<boolean> {
     const file = this.files.get(fileKey);
     if (file === undefined || file.claimToken !== null) return Promise.resolve(false);

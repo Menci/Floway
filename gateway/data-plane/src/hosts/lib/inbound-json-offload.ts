@@ -23,7 +23,14 @@ export const INBOUND_JSON_OFFLOAD_BODY_THRESHOLD_BYTES = 4 * 1024 * 1024;
 const INBOUND_JSON_OFFLOAD_LEAF_THRESHOLD_BYTES = 128 * 1024;
 const INBOUND_JSON_PACK_FILE_ROOT = 'inbound-json-packs/v1/';
 const INBOUND_JSON_PACK_VIRTUAL_ROOT = `${INBOUND_JSON_PACK_FILE_ROOT}virtual/`;
-const PACK_LEASE_RENEW_INTERVAL_MS = Math.floor(SPILLED_FILE_STAGE_GRACE_MS / 2);
+
+// WebSocket packs remain usable across multi-turn connections for 3 hours,
+// while `spilled_files.collect_after` waits 4 hours so any turn admitted right
+// before the 3-hour cutoff retains a full 1-hour drain buffer (matching HTTP's
+// `SPILLED_FILE_STAGE_GRACE_MS`) before scheduled GC can reap the pack.
+export const WEBSOCKET_INBOUND_JSON_PACK_MAX_AGE_MS = 3 * 60 * 60 * 1000;
+export const WEBSOCKET_INBOUND_JSON_PACK_STAGE_GRACE_MS =
+  WEBSOCKET_INBOUND_JSON_PACK_MAX_AGE_MS + SPILLED_FILE_STAGE_GRACE_MS;
 
 const textEncoder = new TextEncoder();
 
@@ -36,12 +43,14 @@ export class InboundJsonOffloadSession {
   readonly packId = crypto.randomUUID();
   private readonly virtualPrefix: string;
   private sequence = 0;
+  private stagedAt: number | null = null;
   readonly fileStore: PackFileStore;
 
   constructor(
     private readonly apiKeyId: string,
     private readonly repo: Repo,
     private readonly underlyingFileStore: FileStore,
+    private readonly stageGraceMs: number = SPILLED_FILE_STAGE_GRACE_MS,
   ) {
     this.virtualPrefix = `${INBOUND_JSON_PACK_VIRTUAL_ROOT}${this.packId}/`;
     this.fileStore = new PackFileStore({
@@ -54,17 +63,23 @@ export class InboundJsonOffloadSession {
   private async allocatePackFileKey(): Promise<string> {
     const apiKeyHash = await sha256Hex(textEncoder.encode(this.apiKeyId));
     const fileKey = `${INBOUND_JSON_PACK_FILE_ROOT}${apiKeyHash}/${this.packId}.pack`;
+    const now = Date.now();
     await this.repo.spilledFiles.stageInboundPack(
       fileKey,
       this.apiKeyId,
       this.packId,
-      Date.now() + SPILLED_FILE_STAGE_GRACE_MS,
+      now + this.stageGraceMs,
     );
+    this.stagedAt = now;
     return fileKey;
   }
 
   getPackFileKey(): string | null {
     return this.fileStore.getPackFileKey();
+  }
+
+  getStagedAt(): number | null {
+    return this.stagedAt;
   }
 
   allocateVirtualKey(encoding: ExternalBlobEncoding): string {
@@ -121,26 +136,22 @@ const packIdFromVirtualKey = (key: string): string | null => {
 
 interface RegisteredInboundPack {
   readonly session: InboundJsonOffloadSession;
-  readonly packKey: string;
+  readonly usableUntil: number;
 }
 
 // Connection-scoped `FileStore` overlay routing retained turn-pack virtual keys
-// to their owning `PackFileStore` and other keys to `underlyingFileStore`.
-// Renews staged `spilled_files` leases while packs stay live so scheduled
-// collection does not reap active packs on long-lived connections.
+// to their owning `PackFileStore` and other keys to `underlyingFileStore`,
+// tracking per-pack usable lifetimes so turns referencing expired packs fail
+// before dialing upstream.
 export class ConnectionInboundPackPool {
   private readonly packs = new Map<string, RegisteredInboundPack>();
   private readonly retiring = new Set<string>();
-  private leaseTimer: ReturnType<typeof setInterval> | null = null;
   readonly fileStore: FileStore;
 
-  constructor(private readonly options: {
-    readonly repo: Repo;
-    readonly underlyingFileStore: FileStore;
-  }) {
+  constructor(underlyingFileStore: FileStore) {
     const resolveReadTarget = (key: string): FileStore | null => {
       const packId = packIdFromVirtualKey(key);
-      if (packId === null) return options.underlyingFileStore;
+      if (packId === null) return underlyingFileStore;
       return this.packs.get(packId)?.session.fileStore ?? null;
     };
     this.fileStore = {
@@ -148,13 +159,13 @@ export class ConnectionInboundPackPool {
         if (packIdFromVirtualKey(key) !== null) {
           throw new Error(`ConnectionInboundPackPool: virtual pack keys are read-only (${key})`);
         }
-        await options.underlyingFileStore.put(key, body);
+        await underlyingFileStore.put(key, body);
       },
       putStream: async (key, body) => {
         if (packIdFromVirtualKey(key) !== null) {
           throw new Error(`ConnectionInboundPackPool: virtual pack keys are read-only (${key})`);
         }
-        await options.underlyingFileStore.putStream(key, body);
+        await underlyingFileStore.putStream(key, body);
       },
       get: async (key, range?: FileStoreByteRange) => {
         const target = resolveReadTarget(key);
@@ -172,7 +183,7 @@ export class ConnectionInboundPackPool {
             throw new Error(`ConnectionInboundPackPool: virtual pack keys cannot be deleted individually (${key})`);
           }
         }
-        await options.underlyingFileStore.deleteKeys(keys);
+        await underlyingFileStore.deleteKeys(keys);
       },
     };
   }
@@ -182,12 +193,26 @@ export class ConnectionInboundPackPool {
   }
 
   register(session: InboundJsonOffloadSession): void {
-    const packKey = session.getPackFileKey();
-    if (packKey === null) {
+    const stagedAt = session.getStagedAt();
+    if (session.getPackFileKey() === null || stagedAt === null) {
       throw new Error(`ConnectionInboundPackPool: cannot register uncommitted pack (${session.packId})`);
     }
-    this.packs.set(session.packId, { session, packKey });
-    this.ensureLeaseTimer();
+    this.packs.set(session.packId, {
+      session,
+      usableUntil: stagedAt + WEBSOCKET_INBOUND_JSON_PACK_MAX_AGE_MS,
+    });
+  }
+
+  hasExpiredPack(blobKeys: ReadonlySet<string>, now: number = Date.now()): boolean {
+    for (const key of blobKeys) {
+      const packId = packIdFromVirtualKey(key);
+      if (packId === null) continue;
+      const entry = this.packs.get(packId);
+      if (entry === undefined || this.retiring.has(packId) || now >= entry.usableUntil) {
+        return true;
+      }
+    }
+    return false;
   }
 
   retireUnreferencedPackIds(retainedBlobKeys: ReadonlySet<string>): string[] {
@@ -216,46 +241,14 @@ export class ConnectionInboundPackPool {
       this.packs.delete(packId);
       sessions.push(entry.session);
     }
-    if (this.packs.size === 0) this.clearLeaseTimer();
     await Promise.all(sessions.map(session => session.discard(reason)));
   }
 
   async discardAll(reason?: unknown): Promise<void> {
-    this.clearLeaseTimer();
     const sessions = [...this.packs.values()].map(entry => entry.session);
     this.packs.clear();
     this.retiring.clear();
     if (sessions.length === 0) return;
     await Promise.all(sessions.map(session => session.discard(reason)));
-  }
-
-  private ensureLeaseTimer(): void {
-    if (this.leaseTimer !== null) return;
-    this.leaseTimer = setInterval(() => {
-      void this.renewActiveLeases();
-    }, PACK_LEASE_RENEW_INTERVAL_MS);
-  }
-
-  private clearLeaseTimer(): void {
-    if (this.leaseTimer === null) return;
-    clearInterval(this.leaseTimer);
-    this.leaseTimer = null;
-  }
-
-  private async renewActiveLeases(): Promise<void> {
-    const activeKeys: string[] = [];
-    for (const [packId, entry] of this.packs) {
-      if (this.retiring.has(packId)) continue;
-      activeKeys.push(entry.packKey);
-    }
-    if (activeKeys.length === 0) return;
-    try {
-      await this.options.repo.spilledFiles.renewStagedInboundPacks(
-        activeKeys,
-        Date.now() + SPILLED_FILE_STAGE_GRACE_MS,
-      );
-    } catch (error) {
-      console.error('[inbound-offload] pack lease renewal failed:', error);
-    }
   }
 }

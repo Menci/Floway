@@ -585,10 +585,7 @@ test('SQL stream-copies PackFileStore slices sequentially into standalone persis
   const orphanKey = 'inbound-json-packs/v1/key-a/req-orphan.pack';
   await files.put(orphanKey, imgBytes1);
   await repo.spilledFiles.stageInboundPack(orphanKey, 'key-a', 'req-orphan', now + 60_000);
-  await repo.spilledFiles.renewStagedInboundPacks([orphanKey], now + 180_000);
   await collectSpilledFiles(now + 120_000);
-  expect(await files.get(orphanKey)).toEqual(imgBytes1);
-  await collectSpilledFiles(now + 240_000);
   expect(await files.get(orphanKey)).toBeNull();
   expect(await db.prepare('SELECT file_key FROM spilled_files WHERE file_key = ?').bind(orphanKey).first()).toBeNull();
 });

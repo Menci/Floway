@@ -727,7 +727,6 @@ export interface SpilledFilesRepo {
     requestId: string,
     collectAfter: number,
   ): Promise<void>;
-  renewStagedInboundPacks(fileKeys: readonly string[], collectAfter: number): Promise<void>;
   claimStagedInboundPack(token: string, fileKey: string, now: number): Promise<boolean>;
   claimCollectible(token: string, now: number, staleClaimedBefore: number, limit: number): Promise<string[]>;
   acknowledge(token: string): Promise<number>;

@@ -18,6 +18,7 @@ import {
   INBOUND_JSON_OFFLOAD_BODY_THRESHOLD_BYTES,
   InboundJsonOffloadSession,
   isInboundJsonOffloadEnabled,
+  WEBSOCKET_INBOUND_JSON_PACK_STAGE_GRACE_MS,
 } from './lib/inbound-json-offload.ts';
 import { createOnDemandDialFactory } from '@floway-dev/gateway-dial';
 import { DumpAccumulator } from '@floway-dev/gateway-dump';
@@ -183,10 +184,7 @@ export const servePipelineWebSocket = async (
     }).webSocketDialer(upstream),
   });
   const connectionLocalWebSearch = createLocalWebSearchService({ repo: bindings.repo });
-  const connectionPackPool = new ConnectionInboundPackPool({
-    repo: bindings.repo,
-    underlyingFileStore: bindings.fileStore,
-  });
+  const connectionPackPool = new ConnectionInboundPackPool(bindings.fileStore);
 
   // Connection-scoped lifecycle promise registered once while the 101 fetch
   // handler is active so Cloudflare Workers waitUntil survives after upgrade.
@@ -298,7 +296,12 @@ export const servePipelineWebSocket = async (
 
       try {
         if (shouldOffload) {
-          offload = new InboundJsonOffloadSession(auth.apiKey.id, bindings.repo, bindings.fileStore);
+          offload = new InboundJsonOffloadSession(
+            auth.apiKey.id,
+            bindings.repo,
+            bindings.fileStore,
+            WEBSOCKET_INBOUND_JSON_PACK_STAGE_GRACE_MS,
+          );
           parser = createInboundJsonSpillParser({
             session: offload,
             spillSchema,
@@ -401,7 +404,10 @@ export const servePipelineWebSocket = async (
         postTurnTail = postTurnTail.then(() => task);
       };
 
-      return { ok: true, value: parsedValue, services, finish };
+      const hasExpiredBlobs = (collectBlobKeys: () => ReadonlySet<string>): boolean =>
+        connectionPackPool.size > 0 && connectionPackPool.hasExpiredPack(collectBlobKeys());
+
+      return { ok: true, value: parsedValue, services, hasExpiredBlobs, finish };
     },
   };
 

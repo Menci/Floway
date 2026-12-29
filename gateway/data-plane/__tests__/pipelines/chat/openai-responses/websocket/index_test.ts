@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { WEBSOCKET_INBOUND_JSON_PACK_STAGE_GRACE_MS } from '../../../../../src/hosts/lib/inbound-json-offload.ts';
 import { servePipelineWebSocket } from '../../../../../src/hosts/websocket.ts';
 import {
   OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
@@ -92,6 +93,7 @@ const waitForCondition = async (
 
 interface FakeWsHarness {
   readonly sent: Record<string, unknown>[];
+  readonly closeCalls: Array<{ readonly code: number | undefined; readonly reason: string | undefined }>;
   readonly sendClient: (payload: unknown) => void;
   readonly sendRaw: (data: string | Uint8Array) => void;
   readonly waitFor: (
@@ -141,6 +143,7 @@ const openFakeWebSocket = async (args: {
   expect(capturedHandlers).not.toBeNull();
 
   const sent: Record<string, unknown>[] = [];
+  const closeCalls: Array<{ readonly code: number | undefined; readonly reason: string | undefined }> = [];
   const waiters = new Set<{ readonly predicate: () => boolean; readonly resolve: () => void }>();
   const notifyWaiters = (): void => {
     for (const waiter of [...waiters]) {
@@ -157,10 +160,15 @@ const openFakeWebSocket = async (args: {
       sent.push(JSON.parse(text) as Record<string, unknown>);
       notifyWaiters();
     },
+    close: (code, reason) => {
+      closeCalls.push({ code, reason });
+      notifyWaiters();
+    },
   };
 
   return {
     sent,
+    closeCalls,
     bg,
     sendClient: payload => {
       capturedHandlers!.onMessage({ data: JSON.stringify(payload) }, socket);
@@ -1100,5 +1108,87 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
     const thirdContent = (seenPayloads[2]!.payload.input[0] as { content: Array<{ image_url: TextValue }> }).content[0]!;
     expect(typeof thirdContent.image_url).toBe('string');
     expect(thirdContent.image_url).toBe(imageUrl);
+  });
+
+  it('returns websocket_connection_limit_reached and closes the socket when a follow-up turn references an expired or collected pack', async () => {
+    const t0 = 1_700_000_000_000;
+    vi.useFakeTimers({ toFake: ['Date'], now: t0 });
+
+    const apiKey = makeTestApiKey({ dumpRetentionSeconds: 3600 });
+    const files = new TrackingFileStore();
+    const env = createTestPipelineEnv({ auth: { apiKey }, fileStore: files });
+    await env.repo.apiKeys.save(apiKey);
+    await env.repo.siteSettings.save({ siteName: null, offloadLargeRequestFields: true });
+    await seedUpstreamModel(env.repo);
+
+    const raw = new Uint8Array(3_150_000);
+    raw[0] = 0x89;
+    raw[1] = 0x50;
+    const imageUrl = `data:image/png;base64,${Buffer.from(raw).toString('base64')}`;
+
+    let generateCalls = 0;
+    await withStubResponses({
+      onGenerate: async () => {
+        generateCalls += 1;
+        return {
+          response: {
+            kind: 'events',
+            events: makeSimpleResponseEvents({
+              text: 'turn-1-ok',
+              responseId: 'resp_up_exp_1',
+              messageId: 'msg_exp_1',
+            }).map(e => ok(e)),
+          },
+        };
+      },
+    }, async () => {
+      const ws = await openFakeWebSocket({ env });
+      ws.sendClient({
+        type: 'response.create',
+        event_id: 'evt_exp_1',
+        model: 'gpt-test',
+        store: false,
+        input: [{
+          type: 'message',
+          role: 'user',
+          content: [{ type: 'input_image', image_url: imageUrl }],
+        }],
+      });
+      await ws.waitFor(() => ws.sent.some(m => m.type === 'response.completed'));
+      const resp1Id = (ws.sent.find(m => m.type === 'response.completed') as { response: { id: string } }).response.id;
+
+      const afterGrace = t0 + WEBSOCKET_INBOUND_JSON_PACK_STAGE_GRACE_MS + 1_000;
+      vi.setSystemTime(afterGrace);
+      const claimed = await env.repo.spilledFiles.claimCollectible('gc-expired', afterGrace, t0, 10);
+      expect(claimed).toHaveLength(1);
+      await files.deleteKeys(claimed);
+      await env.repo.spilledFiles.acknowledge('gc-expired');
+      expect(files.keys().filter(k => k.startsWith('inbound-json-packs/'))).toEqual([]);
+
+      ws.sendClient({
+        type: 'response.create',
+        event_id: 'evt_exp_2',
+        model: 'gpt-test',
+        store: false,
+        previous_response_id: resp1Id,
+        input: 'Follow up after pack expired',
+      });
+      await ws.waitFor(() => ws.sent.some(m => m.type === 'error' && m.event_id === 'evt_exp_2'));
+      await ws.waitFor(() => ws.closeCalls.length === 1);
+
+      const errorFrame = ws.sent.find(m => m.type === 'error' && m.event_id === 'evt_exp_2') as {
+        status: number;
+        error: { type: string; code: string; message: string };
+      };
+      expect(errorFrame.status).toBe(400);
+      expect(errorFrame.error).toMatchObject({
+        type: 'invalid_request_error',
+        code: 'websocket_connection_limit_reached',
+      });
+      expect(ws.closeCalls).toEqual([{ code: 1000, reason: undefined }]);
+      await ws.close();
+    });
+
+    expect(generateCalls).toBe(1);
   });
 });
