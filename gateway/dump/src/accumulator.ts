@@ -111,6 +111,7 @@ export class DumpAccumulator {
   private inputTokens: number | null = null;
   private outputTokens: number | null = null;
   private ttftMs: number | null = null;
+  private clientDisconnected = false;
   private errorMeta: DumpErrorMeta | null = null;
   private attemptUpstreamErrorId: string | null = null;
   private capturedRequestBody: Promise<DumpRequestBody>;
@@ -227,6 +228,10 @@ export class DumpAccumulator {
     if (ms !== null && this.ttftMs === null) {
       this.ttftMs = ms;
     }
+  }
+
+  markClientDisconnected(): void {
+    this.clientDisconnected = true;
   }
 
   beginFailoverAttempt(): void {
@@ -349,6 +354,7 @@ export class DumpAccumulator {
           ?? (this.requestStreamError !== null ? { kind: 'failed', reason: this.requestStreamError } : null)
           ?? (response.streamError !== null ? { kind: 'failed', reason: response.streamError } : null),
         targetApi: this.upstreamTargetApi,
+        ...(this.clientDisconnected ? { clientDisconnected: true } : {}),
       };
 
       const upstream = this.buildTranslatedUpstreamView();

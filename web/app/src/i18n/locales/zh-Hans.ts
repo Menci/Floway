@@ -1227,6 +1227,7 @@ const zhHansCN = {
       listLabel: '请求记录',
       empty: '尚未记录任何请求',
       streamDisconnected: '请求流已断开。',
+      clientDisconnected: '客户端已断开连接',
       unknownModel: '未知模型',
       status: {
         success: '请求成功',

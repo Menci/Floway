@@ -304,7 +304,7 @@ const RequestRowContent = memo(function RequestRowContent({
   const { t } = useTranslation();
   const locale = useLocale();
   const address = useRouteAddress(addressOfRecord(record.id), () => onSelect(record.id));
-  const severity = requestSeverity(record.status, record.error);
+  const severity = requestSeverity(record.status, record.error, record.clientDisconnected);
   const tokens = totalTokens(record);
   const rowError = errorLabel(record.error, t, record.status);
   const StatusIcon = severity === 'success' ? CheckmarkCircleRegular : DismissCircleRegular;

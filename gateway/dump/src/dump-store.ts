@@ -499,7 +499,7 @@ export class FileDumpStore implements DumpStore {
       conditions.push('(d.created_at < ? OR (d.created_at = ? AND d.id < ?))');
       parameters.push(beforeTs, beforeTs, beforeId!);
     }
-    if (opts.failures) conditions.push("(json_type(d.meta_json, '$.error') != 'null' OR json_extract(d.meta_json, '$.status') >= 400)");
+    if (opts.failures) conditions.push("(json_type(d.meta_json, '$.error') != 'null' OR json_extract(d.meta_json, '$.status') >= 400 OR json_extract(d.meta_json, '$.clientDisconnected') = 1)");
     if (opts.q) {
       conditions.push(`instr(lower(d.id || ' ' || coalesce(json_extract(d.meta_json, '$.path'), '') || ' ' || coalesce(json_extract(d.meta_json, '$.model'), '') || ' ' || coalesce(u.name, '') || ' ' || coalesce(json_extract(d.meta_json, '$.status'), '') || ' ' || coalesce(json_extract(d.meta_json, '$.error.reason'), json_extract(d.meta_json, '$.error.kind'), '')), lower(?)) > 0`);
       parameters.push(opts.q);

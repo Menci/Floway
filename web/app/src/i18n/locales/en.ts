@@ -1236,6 +1236,7 @@ const en = {
       listLabel: 'Recorded requests',
       empty: 'No requests recorded yet',
       streamDisconnected: 'The request stream disconnected.',
+      clientDisconnected: 'Client disconnected',
       unknownModel: 'Unknown model',
       status: {
         success: 'Successful request',

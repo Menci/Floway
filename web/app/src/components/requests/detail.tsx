@@ -240,6 +240,7 @@ function RecordDetail({ client, initialView, summary }: {
 
   const diagnostics = [...new Set([
     errorLabel(summary.meta.error, t),
+    summary.meta.clientDisconnected ? t('requests.clientDisconnected') : null,
     exchange?.error,
     rawError,
     collectedError,
@@ -287,7 +288,7 @@ function RecordDetail({ client, initialView, summary }: {
       <Dropdown size="small" className="grow basis-40" aria-label={t('requests.detailTitle')} selectedOptions={[source]} value={labels[source]} onOptionSelect={(_, data) => chooseSource(data.optionValue)}>
         {Object.entries(labels).map(([value, label]) => <Option key={value} value={value}>{label}</Option>)}
       </Dropdown>
-      <HttpStatusBadge severity={requestSeverity(status, summary.meta.error)}>{status ?? t('requests.noStatus')}</HttpStatusBadge>
+      <HttpStatusBadge severity={requestSeverity(status, summary.meta.error, upstream ? false : summary.meta.clientDisconnected)}>{status ?? t('requests.noStatus')}</HttpStatusBadge>
       <Tooltip content={t('requests.duration', { value: formatDuration(summary.meta.durationMs, locale) })} relationship="description">
         <span className="inline-flex items-center gap-1 shrink-0 text-fui-fg3">
           <TimerRegular aria-hidden="true" className="block flex-none" fontSize={16} /> <Text size={200} className="tabular-nums">{formatDuration(summary.meta.durationMs, locale)}</Text>
