@@ -22,7 +22,6 @@ import {
   canonicalizeOpenAIResponsesPayload,
   type OPENAI_RESPONSES_ITEM_SPILL_SCHEMA,
   type OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA,
-  type OPENAI_RESPONSES_WS_CREATE_SPILL_SCHEMA,
   type CanonicalOpenAIResponsesInputItem,
   type CanonicalOpenAIResponsesPayload,
   type OpenAIResponsesRequestPayloadEx,
@@ -71,17 +70,6 @@ describe('protocol JsonSpillSchema bijective type alignment', () => {
       .toExtend<OpenAIResponsesRequestPayloadEx<TextValue>>();
     expectTypeOf<OpenAIResponsesRequestPayloadEx<TextValue>>()
       .toExtend<ApplySpillSchema<OpenAIResponsesRequestPayloadEx, typeof OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA>>();
-
-    type OpenAIResponsesWsCreateWire<TText extends TextValue = string> =
-      Partial<OpenAIResponsesRequestPayloadEx<TText>> & {
-        type: string;
-        event_id?: string;
-        response?: Partial<OpenAIResponsesRequestPayloadEx<TText>>;
-      };
-    expectTypeOf<ApplySpillSchema<OpenAIResponsesWsCreateWire, typeof OPENAI_RESPONSES_WS_CREATE_SPILL_SCHEMA>>()
-      .toExtend<OpenAIResponsesWsCreateWire<TextValue>>();
-    expectTypeOf<OpenAIResponsesWsCreateWire<TextValue>>()
-      .toExtend<ApplySpillSchema<OpenAIResponsesWsCreateWire, typeof OPENAI_RESPONSES_WS_CREATE_SPILL_SCHEMA>>();
   });
 
   test('Anthropic Messages schema matches <TText> in both directions', () => {

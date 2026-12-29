@@ -1107,7 +1107,6 @@ export { canonicalizeOpenAIResponsesPayload, isCodexAudioReference } from './can
 export {
   OPENAI_RESPONSES_ITEM_SPILL_SCHEMA,
   OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA,
-  OPENAI_RESPONSES_WS_CREATE_SPILL_SCHEMA,
 } from './spill-schema.ts';
 export {
   writeValueToHashStream,

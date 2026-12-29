@@ -29,7 +29,6 @@ export type OpenAIResponsesWebSocketClientEvent<TText extends TextValue = string
     event_id?: string;
     response_id?: string;
     mode?: string;
-    response?: Partial<OpenAIResponsesRequestPayloadEx<TText>>;
     [key: string]: unknown;
   };
 
@@ -40,11 +39,8 @@ const extractEventId = (parsed: unknown): string | undefined =>
 
 const extractCreatePayloadSource = (
   message: OpenAIResponsesWebSocketClientEvent<TextValue>,
-): Record<string, unknown> => (
-  isJsonObject(message.response)
-    ? message.response
-    : Object.fromEntries(Object.entries(message).filter(([key]) => key !== 'type' && key !== 'event_id'))
-);
+): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(message).filter(([key]) => key !== 'type' && key !== 'event_id'));
 
 export type ValidatedWebSocketCreateFrame =
   | {

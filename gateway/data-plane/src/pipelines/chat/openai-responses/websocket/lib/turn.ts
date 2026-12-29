@@ -35,7 +35,6 @@ import {
 } from './stream.ts';
 import type { DumpAccumulator } from '@floway-dev/gateway-dump';
 import type { WebSocketMessage } from '@floway-dev/http';
-import type { TextValue } from '@floway-dev/json-shared';
 import {
   compose,
   getHeader,
@@ -43,14 +42,12 @@ import {
   type StreamReader,
 } from '@floway-dev/pipeline';
 import {
-  OPENAI_RESPONSES_WS_CREATE_SPILL_SCHEMA,
-  type CanonicalOpenAIResponsesPayload,
+  OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import {
   createGracefulInterruptController,
   protocolOpSpaces,
-  type GracefulInterruptController,
   type OperationStreamError,
 } from '@floway-dev/upstream';
 
@@ -66,86 +63,6 @@ export const openaiResponsesWebSocketTurnPipeline = compose({
     openaiResponsesDispatchTail,
   ],
 });
-
-type PreparedWebSocketTurn =
-  | {
-    readonly ok: true;
-    readonly apiKeyId: string;
-    readonly eventId: string | undefined;
-    readonly modelId: string;
-    readonly payload: CanonicalOpenAIResponsesPayload<TextValue>;
-    readonly createdAt: number;
-    readonly gracefulInterrupt: GracefulInterruptController;
-    readonly turnServices: GatewayServices;
-  }
-  | {
-    readonly ok: false;
-    readonly status: number;
-    readonly error: Record<string, unknown>;
-    readonly eventId?: string | undefined;
-    readonly dump?: DumpAccumulator | null;
-  };
-
-// Keeps the raw `WebSocketMessage` scoped to this inner frame so once JSON
-// parsing/offloading finishes, the raw frame string or buffer is immediately
-// eligible for GC before session hydration, upstream dialing, or streaming.
-const prepareWebSocketTurn = async (
-  ctx: WebSocketSessionContext,
-  consumeMessage: () => WebSocketMessage,
-): Promise<PreparedWebSocketTurn> => {
-  const authed = await ctx.scope.services.reauthenticate();
-  if (!authed.ok) {
-    return {
-      ok: false,
-      status: authed.failure.status,
-      error: {
-        type: 'authentication_error',
-        code: authed.failure.reason,
-        message: authed.failure.message,
-      },
-    };
-  }
-
-  const startedAt = Date.now();
-  const createdAt = Math.floor(startedAt / 1000);
-  const gracefulInterrupt = createGracefulInterruptController();
-  const began = await ctx.scope.services.beginJsonTurn({
-    auth: authed.auth,
-    message: consumeMessage(),
-    spillSchema: OPENAI_RESPONSES_WS_CREATE_SPILL_SCHEMA,
-    startedAt,
-    gracefulInterrupt: gracefulInterrupt.control,
-  });
-  if (!began.ok) {
-    return {
-      ok: false,
-      status: 400,
-      error: formatWebSocketJsonParseError(began.cause),
-    };
-  }
-
-  const frame = validateWebSocketCreateFrame(began.value);
-  if (!frame.ok) {
-    return {
-      ok: false,
-      status: frame.status,
-      error: frame.error,
-      eventId: frame.eventId,
-      dump: began.services.dump,
-    };
-  }
-
-  return {
-    ok: true,
-    apiKeyId: authed.auth.apiKey.id,
-    eventId: frame.eventId,
-    modelId: frame.modelId,
-    payload: frame.payload,
-    createdAt,
-    gracefulInterrupt,
-    turnServices: began.services,
-  };
-};
 
 // Orchestrates one logical WebSocket `response.create` turn: per-turn
 // re-authentication, frame parsing/offloading, shared session hydration,
@@ -196,24 +113,46 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
   };
 
   try {
-    const prepared = await prepareWebSocketTurn(ctx, consumeMessage);
-    if (!prepared.ok) {
-      eventId = prepared.eventId;
-      dump = prepared.dump ?? null;
-      emitWsError(ctx, prepared.status, prepared.error, eventId);
+    const authed = await ctx.scope.services.reauthenticate();
+    if (!authed.ok) {
+      emitWsError(ctx, authed.failure.status, {
+        type: 'authentication_error',
+        code: authed.failure.reason,
+        message: authed.failure.message,
+      });
+      return;
+    }
+    apiKeyId = authed.auth.apiKey.id;
+
+    const startedAt = Date.now();
+    const createdAt = Math.floor(startedAt / 1000);
+    const gracefulInterrupt = createGracefulInterruptController();
+    let turnServices: GatewayServices;
+    let frame: ReturnType<typeof validateWebSocketCreateFrame>;
+    {
+      const began = await ctx.scope.services.beginJsonTurn({
+        auth: authed.auth,
+        message: consumeMessage(),
+        spillSchema: OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA,
+        startedAt,
+        gracefulInterrupt: gracefulInterrupt.control,
+      });
+      if (!began.ok) {
+        emitWsError(ctx, 400, formatWebSocketJsonParseError(began.cause));
+        return;
+      }
+      turnServices = began.services;
+      dump = turnServices.dump;
+      frame = validateWebSocketCreateFrame(began.value);
+    }
+
+    eventId = frame.eventId;
+    if (!frame.ok) {
+      emitWsError(ctx, frame.status, frame.error, eventId);
       return;
     }
 
-    apiKeyId = prepared.apiKeyId;
-    eventId = prepared.eventId;
-    dump = prepared.turnServices.dump;
-    const {
-      modelId: requestedModelId,
-      payload,
-      createdAt,
-      gracefulInterrupt,
-      turnServices,
-    } = prepared;
+    const { modelId: requestedModelId, payload } = frame;
     previousResponseId = payload.previous_response_id ?? undefined;
 
     const resolvedSession = await resolveSessionInput(payload, turnServices, wsSession);

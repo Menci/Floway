@@ -90,10 +90,3 @@ export const OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA = {
     },
   },
 } as const satisfies JsonSpillSchema;
-
-export const OPENAI_RESPONSES_WS_CREATE_SPILL_SCHEMA = {
-  fields: {
-    ...OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA.fields,
-    response: OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA,
-  },
-} as const satisfies JsonSpillSchema;

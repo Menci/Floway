@@ -367,11 +367,10 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       serializeOpenAIImagesEditsRequest: '0f5d4ee195',
     },
     '@floway-dev/protocols/openai-responses': {
-      '*': 'bd8e0109e4',
+      '*': '0791a023e0',
       OPENAI_RESPONSES_ITEM_SPILL_SCHEMA: 'd55a4a053e',
       OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE: '7adf6feb5b',
       OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA: '1c1a643128',
-      OPENAI_RESPONSES_WS_CREATE_SPILL_SCHEMA: 'f3e836eae3',
       WEB_SEARCH_HOSTED_TYPE_NAMES: '08a15a3134',
       advanceOpenAIResponsesCanonicalHistory: 'a87d898e53',
       buildOpenAIResponsesWebSocketBody: 'faa92bac44',

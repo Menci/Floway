@@ -971,20 +971,18 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
       await ws.waitFor(() => ws.sent.some(m => m.type === 'response.completed'));
       const resp1Id = (ws.sent.find(m => m.type === 'response.completed') as { response: { id: string } }).response.id;
 
-      // Turn 2: nested `response: { ... }` >= 4 MiB chaining `previous_response_id` reads both Pack 1 and Pack 2.
+      // Turn 2: second >= 4 MiB turn chaining `previous_response_id` reads both Pack 1 and Pack 2.
       ws.sendClient({
         type: 'response.create',
         event_id: 'evt_off_2',
-        response: {
-          model: 'gpt-test',
-          store: false,
-          previous_response_id: resp1Id,
-          input: [{
-            type: 'message',
-            role: 'user',
-            content: [{ type: 'input_image', image_url: image2 }],
-          }],
-        },
+        model: 'gpt-test',
+        store: false,
+        previous_response_id: resp1Id,
+        input: [{
+          type: 'message',
+          role: 'user',
+          content: [{ type: 'input_image', image_url: image2 }],
+        }],
       });
       await ws.waitFor(() => ws.sent.filter(m => m.type === 'response.completed').length === 2);
 
