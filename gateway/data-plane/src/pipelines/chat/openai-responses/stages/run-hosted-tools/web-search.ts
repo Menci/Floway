@@ -675,6 +675,13 @@ const executeAlphaSearchViaSubRequest = async (args: {
 
 const ITERATION_CAP = 30;
 
+// Alpha can execute commands unknown to the local parser. Empty arrays and
+// response_length alone must not send the conversation to the search model.
+// https://github.com/openai/codex/blob/2f19a57704fb7b1db032bc38cf995034254eaebb/codex-rs/codex-api/src/search.rs#L31-L213
+const hasAlphaSearchCommand = (commands: Record<string, unknown>): boolean =>
+  Object.entries(commands).some(([key, value]) =>
+    key !== 'response_length' && value != null && (!Array.isArray(value) || value.length > 0));
+
 // One dispatcher belongs to one response. Only an actual call selects a route.
 // Replay, compaction and unused declarations require no live search settings.
 const createSearchDispatcher = (
@@ -704,7 +711,7 @@ const createSearchDispatcher = (
         };
       }
       const { commands: parsedCommands, unsupported } = parsed;
-      if (parsedCommands.length === 0 && unsupported === undefined) {
+      if (parsedCommands.length === 0 && !hasAlphaSearchCommand(commands)) {
         return {
           kind: 'ok',
           data: schemaDiagnostic(

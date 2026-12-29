@@ -145,12 +145,21 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     expect(await env.repo.webSearchUsage.listAll()).toMatchObject([{ action: 'search', requests: 2 }]);
   });
 
-  it('runs Alpha with sub-request services and feeds its output back to the model', async () => {
+  it.each([
+    { commands: { search_query: [{ q: 'alpha query' }] }, forward: true },
+    { commands: { image_query: [{ q: 'photo' }], open: null }, forward: true },
+    { commands: { image_query: [], extension: { query: 'future' } }, forward: true },
+    { commands: { image_query: [], open: null, response_length: 'short' }, forward: false },
+    { commands: { response_length: 'invalid' }, forward: false },
+  ])('runs Alpha only for non-empty search commands and returns feedback for $commands', async ({ commands, forward }) => {
     const { env, model } = await searchEnv(true);
-    const { inputs, onGenerate } = searchTurns(JSON.stringify({ search_query: [{ q: 'alpha query' }] }));
+    const { inputs, onGenerate } = searchTurns(JSON.stringify(commands));
+    const readConfig = vi.spyOn(env.repo.webSearchConfig, 'get');
+    const forwarded: unknown[] = [];
     const { response, bodyText } = await withStubResponses({
       onGenerate,
-      onAlphaSearch: async (_req, scope) => {
+      onAlphaSearch: async (req, scope) => {
+        forwarded.push(req.payload.commands);
         expect(scope.services.dump).toBeNull();
         return {
           response: operationOk({ status: 200, headers: [['content-type', 'application/json']] }, { kind: 'json', value: { output: 'Alpha Hit' } }),
@@ -160,7 +169,11 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       body: { model, tools: [{ type: 'web_search' }], input: 'Search' },
     }));
     expect(response.status, bodyText).toBe(200);
-    expect(inputs[1]?.input).toContainEqual(expect.objectContaining({ type: 'function_call_output', output: 'Alpha Hit' }));
+    expect(forwarded).toEqual(forward ? [commands] : []);
+    if (!forward) expect(readConfig).not.toHaveBeenCalled();
+    expect(inputs[1]?.input).toContainEqual(expect.objectContaining({
+      type: 'function_call_output', output: forward ? 'Alpha Hit' : expect.stringContaining('Malformed arguments'),
+    }));
     expect(await env.repo.webSearchUsage.listAll()).toEqual([]);
   });
 
