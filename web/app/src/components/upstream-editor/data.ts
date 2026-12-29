@@ -156,6 +156,33 @@ const listingFailure = (error: { message: string; raw?: unknown }): ModelCatalog
   };
 };
 
+// Saving an enabled upstream already schedules discovery. Read the stored
+// catalog until that job finishes, without competing with it for publication.
+export const waitForSavedModelCatalog = async (id: string, signal: AbortSignal): Promise<ModelCatalogFetch> => {
+  const deadline = AbortSignal.timeout(20_000);
+  const pending = AbortSignal.any([signal, deadline]);
+  for (let delay = 250; !pending.aborted; delay = Math.min(delay * 2, 2000)) {
+    await new Promise<void>(resolve => {
+      const finish = () => {
+        clearTimeout(timer);
+        pending.removeEventListener('abort', finish);
+        resolve();
+      };
+      const timer = setTimeout(finish, delay);
+      pending.addEventListener('abort', finish);
+    });
+    if (pending.aborted) break;
+    const result = await callApi(() => api.api.upstreams[':id'].$get({ param: { id } }, { init: { signal: pending } }));
+    if (pending.aborted) break;
+    if (result.error) return listingFailure(result.error);
+    const { cachedModels, modelsCache } = result.data;
+    if (modelsCache.lastError !== null || cachedModels !== null) {
+      return { discovered: cachedModels, modelsError: null, modelsCache };
+    }
+  }
+  return listingFailure({ message: i18n.t('models.editor.cacheWaitTimeout') });
+};
+
 export const fetchSavedModelCatalog = async (
   record: UpstreamRecord,
   signal: AbortSignal,

@@ -17,10 +17,10 @@ import { renderInApp } from '@floway-dev/web-winui/testing';
 // window, which is the single-column layout page-sectioned_test.tsx covers.
 stubMatchMedia(() => false);
 
-const apiMocks = vi.hoisted(() => ({ patch: vi.fn(), listModels: vi.fn() }));
+const apiMocks = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn(), listModels: vi.fn() }));
 
 vi.mock('../../../src/api/client', () => ({
-  api: { api: { upstreams: { ':id': { $patch: apiMocks.patch, 'list-models': { $post: apiMocks.listModels } } } } },
+  api: { api: { upstreams: { ':id': { $get: apiMocks.get, $patch: apiMocks.patch, 'list-models': { $post: apiMocks.listModels } } } } },
   callApi: (operation: () => unknown) => operation(),
 }));
 
@@ -82,14 +82,14 @@ const customRecord = upstreamRecord('up_custom', {
 });
 const discovered = [{ upstreamModelId: 'new-model', publicModelId: 'new-model', kind: 'generation' as const, endpoints: { openaiChatCompletions: {} } }];
 
-const renderPage = (currentRecord = record, initialDiscovered: UpstreamModelConfig[] | null = []) => {
+const renderPage = (currentRecord = record, initialDiscovered: UpstreamModelConfig[] | null = [], state?: unknown) => {
   const router = createMemoryRouter([{
     path: '/editor',
     element: <OutcomeToastProvider><UpstreamEditorPage data={{
       mode: 'edit', view: true, editLevel: 'full', record: currentRecord, discovered: initialDiscovered,
       proxies: [], runtime: { kind: 'node', runtimeLocation: 'TEST' },
     }} /></OutcomeToastProvider>,
-  }], { initialEntries: ['/editor'] });
+  }], { initialEntries: [{ pathname: '/editor', state }] });
   return renderInApp(<RouterProvider router={router} />);
 };
 
@@ -99,8 +99,49 @@ beforeEach(() => {
   apiMocks.listModels.mockResolvedValue({ data: { kind: 'copilot', data: discovered, modelsCache: populatedCache }, error: null });
 });
 
+const coldRecord = { ...record, modelsCache: { fetchedAt: null, lastError: null, modelCount: null } };
+
+test('after creation the editor waits for cached models without starting a competing discovery', async () => {
+  apiMocks.get
+    .mockResolvedValueOnce({ data: { ...coldRecord, cachedModels: null } })
+    .mockResolvedValueOnce({ data: { ...record, cachedModels: discovered } });
+  renderPage(coldRecord, null, { createdUpstreamId: record.id });
+  await waitFor(() => expect(screen.getByTestId('discovered').textContent).toBe('new-model'), { timeout: 2000 });
+  expect(apiMocks.get).toHaveBeenCalledTimes(2);
+  expect(apiMocks.listModels).not.toHaveBeenCalled();
+});
+
+test('saving an edit that clears the catalog accepts an empty background result', async () => {
+  apiMocks.patch.mockResolvedValue({ data: coldRecord });
+  apiMocks.get.mockResolvedValueOnce({ data: { modelsCache: { ...populatedCache, modelCount: 0 }, cachedModels: [] } });
+  renderPage(record, discovered);
+  fireEvent.click(screen.getByRole('button', { name: 'Edit discovery' }));
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('upstreams.editor.actions.save') }));
+  await waitFor(() => expect(screen.getByTestId('catalog-available').textContent).toBe('false'));
+  await waitFor(() => expect(screen.getByTestId('catalog-available').textContent).toBe('true'));
+  expect(screen.getByTestId('discovered').textContent).toBe('');
+  expect(apiMocks.listModels).not.toHaveBeenCalled();
+});
+
+test('disabled upstreams have no create job to wait for', async () => {
+  renderPage({ ...coldRecord, enabled: false }, null, { createdUpstreamId: record.id });
+  await waitFor(() => expect(screen.getByTestId('discovered').textContent).toBe('new-model'));
+  expect(apiMocks.get).not.toHaveBeenCalled();
+  expect(apiMocks.listModels).toHaveBeenCalledTimes(1);
+});
+
+test('a failed background discovery leaves manual refresh available', async () => {
+  const modelsCache = { ...coldRecord.modelsCache, lastError: { message: 'listing failed', at: 123 } };
+  apiMocks.get.mockResolvedValueOnce({ data: { modelsCache, cachedModels: null } });
+  renderPage(coldRecord, null, { createdUpstreamId: record.id });
+  await waitFor(() => expect(screen.getByTestId('cache-last-error').textContent).toBe('listing failed'));
+  expect(apiMocks.listModels).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Fetch models' }));
+  await waitFor(() => expect(screen.getByTestId('discovered').textContent).toBe('new-model'));
+  expect(apiMocks.listModels).toHaveBeenCalledTimes(1);
+});
+
 test('auto-fetches on edit mount under React StrictMode when the upstream has never fetched models', async () => {
-  const coldRecord = { ...record, modelsCache: { fetchedAt: null, lastError: null, modelCount: null } };
   const router = createMemoryRouter([{
     path: '/editor',
     element: <StrictMode><OutcomeToastProvider><UpstreamEditorPage data={{

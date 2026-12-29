@@ -631,6 +631,7 @@ const zhHansCN = {
         manual: '手动',
         add: '添加',
         refresh: '刷新模型',
+        cacheWaitTimeout: '模型列表尚未加载完成，请稍后手动刷新。',
         cacheNever: '从未获取',
         cacheFetchedNow: '刚刚获取',
         cacheFetched: '获取于 {{time}}',
