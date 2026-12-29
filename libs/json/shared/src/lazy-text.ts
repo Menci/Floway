@@ -1,6 +1,7 @@
 import { encodeBase64 } from './base-encoding.ts';
 
-const LAZY_TEXT_BRAND: unique symbol = Symbol('floway.lazyText');
+declare const LAZY_TEXT_BRAND: unique symbol;
+const lazyTextInstances = new WeakSet<object>();
 
 export type ExternalBlobEncoding = 'utf8' | 'base64-binary';
 
@@ -72,10 +73,12 @@ const jsonWithRawCheck = JSON as typeof JSON & { isRawJSON?: (value: unknown) =>
 const isOpaqueLeafObject = (value: object): boolean =>
   jsonWithRawCheck.isRawJSON?.(value) === true || ArrayBuffer.isView(value);
 
+// WeakSet membership avoids property reads that would invoke Proxy `get` traps
+// during JSON serialization and tree traversal.
 export const isLazyText = (value: unknown): value is LazyText =>
   typeof value === 'object'
   && value !== null
-  && (value as Partial<LazyText>)[LAZY_TEXT_BRAND] === true;
+  && lazyTextInstances.has(value);
 
 export const isTextValue = (value: unknown): value is TextValue =>
   typeof value === 'string' || isLazyText(value);
@@ -131,14 +134,12 @@ export const createLazyText = (chunks: readonly LazyTextChunk[]): TextValue => {
   }
 
   const value = Object.create(LAZY_TEXT_PROTO) as {
-    [LAZY_TEXT_BRAND]: true;
     chunks: readonly LazyTextChunk[];
-    toString?: never;
-    valueOf?: never;
   };
-  value[LAZY_TEXT_BRAND] = true;
   value.chunks = Object.freeze(normalized);
-  return Object.freeze(value);
+  const frozen = Object.freeze(value) as LazyText;
+  lazyTextInstances.add(frozen);
+  return frozen;
 };
 
 export const concatTextValues = (...parts: readonly TextValue[]): TextValue => {
