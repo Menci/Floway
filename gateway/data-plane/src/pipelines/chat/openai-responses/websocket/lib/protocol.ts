@@ -1,4 +1,6 @@
 import { internalDebugErrorFields, toInternalDebugError } from '../../../../../shared/internal-error.ts';
+import { webSocketMessageText } from '../../../../common/index.ts';
+import type { WebSocketMessage } from '@floway-dev/http';
 import { isJsonObject, parseJSONWithRawNumbers, readSafeJsonInteger, type TextValue } from '@floway-dev/json-shared';
 import type { BufferedHttpBody } from '@floway-dev/protocols/common';
 import {
@@ -17,16 +19,19 @@ export const INTERRUPT_GRACEFUL_ACK_TIMEOUT_MS = 1_500;
 export const INTERRUPT_GRACEFUL_DRAIN_TIMEOUT_MS = 5_000;
 export const INTERRUPT_UPSTREAM_ABORT_WARNING_MS = 5_000;
 const FORGIVING_UTF8_DECODER = new TextDecoder();
+const MAX_INTERRUPT_CONTROL_FRAME_BYTES = 64 * 1024;
+const LEADING_JSON_TYPE_PATTERN = /^\s*\{\s*"type"\s*:\s*"([^"\\]+)"/;
 
 // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L99-L115
-export type OpenAIResponsesWebSocketClientEvent = Partial<OpenAIResponsesRequestPayloadEx> & {
-  type: string;
-  event_id?: string;
-  response_id?: string;
-  mode?: string;
-  response?: Partial<OpenAIResponsesRequestPayloadEx>;
-  [key: string]: unknown;
-};
+export type OpenAIResponsesWebSocketClientEvent<TText extends TextValue = string> =
+  Partial<OpenAIResponsesRequestPayloadEx<TText>> & {
+    type: string;
+    event_id?: string;
+    response_id?: string;
+    mode?: string;
+    response?: Partial<OpenAIResponsesRequestPayloadEx<TText>>;
+    [key: string]: unknown;
+  };
 
 const extractEventId = (parsed: unknown): string | undefined =>
   isJsonObject(parsed) && typeof parsed.event_id === 'string'
@@ -34,14 +39,14 @@ const extractEventId = (parsed: unknown): string | undefined =>
     : undefined;
 
 const extractCreatePayloadSource = (
-  message: OpenAIResponsesWebSocketClientEvent,
+  message: OpenAIResponsesWebSocketClientEvent<TextValue>,
 ): Record<string, unknown> => (
   isJsonObject(message.response)
     ? message.response
     : Object.fromEntries(Object.entries(message).filter(([key]) => key !== 'type' && key !== 'event_id'))
 );
 
-export const parseWebSocketCreateFrame = (text: string):
+export type ValidatedWebSocketCreateFrame =
   | {
     readonly ok: true;
     readonly eventId: string | undefined;
@@ -53,23 +58,15 @@ export const parseWebSocketCreateFrame = (text: string):
     readonly eventId: string | undefined;
     readonly status: number;
     readonly error: Record<string, unknown>;
-  } => {
-  let parsed: unknown;
-  try {
-    parsed = parseJSONWithRawNumbers(text);
-  } catch (cause) {
-    return {
-      ok: false,
-      eventId: undefined,
-      status: 400,
-      error: {
-        type: 'invalid_request_error',
-        code: 'invalid_request_error',
-        message: `WebSocket message must be valid JSON: ${cause instanceof Error ? cause.message : String(cause)}`,
-      },
-    };
-  }
+  };
 
+export const formatWebSocketJsonParseError = (cause: unknown): Record<string, unknown> => ({
+  type: 'invalid_request_error',
+  code: 'invalid_request_error',
+  message: `WebSocket message must be valid JSON: ${cause instanceof Error ? cause.message : String(cause)}`,
+});
+
+export const validateWebSocketCreateFrame = (parsed: unknown): ValidatedWebSocketCreateFrame => {
   const eventId = extractEventId(parsed);
   if (!isJsonObject(parsed) || typeof parsed.type !== 'string') {
     return {
@@ -84,7 +81,7 @@ export const parseWebSocketCreateFrame = (text: string):
     };
   }
 
-  const message = parsed as OpenAIResponsesWebSocketClientEvent;
+  const message = parsed as OpenAIResponsesWebSocketClientEvent<TextValue>;
   if (message.type !== 'response.create') {
     return {
       ok: false,
@@ -124,7 +121,24 @@ export const parseWebSocketCreateFrame = (text: string):
   };
 };
 
-export const parseInterruptControlMessage = (text: string): OpenAIResponsesWebSocketClientEvent | undefined => {
+// Detects out-of-band `response.interrupt` frames without full-parsing large
+// `response.create` turns: rejects oversized frames in O(1) and skips frames
+// whose leading `"type"` field is already a non-interrupt event.
+export const tryParseInterruptControlMessage = (
+  message: WebSocketMessage,
+): OpenAIResponsesWebSocketClientEvent | undefined => {
+  if (message.kind === 'binary') {
+    if (message.bytes.byteLength > MAX_INTERRUPT_CONTROL_FRAME_BYTES) return undefined;
+  } else if (message.text.length > MAX_INTERRUPT_CONTROL_FRAME_BYTES) {
+    return undefined;
+  }
+
+  const text = webSocketMessageText(message);
+  const leadingType = LEADING_JSON_TYPE_PATTERN.exec(text);
+  if (leadingType !== null && leadingType[1] !== 'response.interrupt') {
+    return undefined;
+  }
+
   try {
     const parsed = parseJSONWithRawNumbers(text);
     if (!isJsonObject(parsed) || typeof parsed.type !== 'string') {

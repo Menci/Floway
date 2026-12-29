@@ -3,6 +3,8 @@ import {
   createGatewayServices,
   createOutboundWebSocketSlot,
   toOwnedBytes,
+  webSocketMessageText,
+  type BeginWebSocketJsonTurnResult,
   type DataPlaneWithUpstreamKind,
   type GatewayWebSocketServices,
   type InboundWebSocketRequest,
@@ -10,6 +12,15 @@ import {
   type ReauthenticateResult,
 } from '../pipelines/common/index.ts';
 import { stripFlowayAuthHeaders, webHeaderPairs } from './http.ts';
+import {
+  ConnectionInboundPackPool,
+  createInboundJsonSpillParser,
+  forEachWebSocketMessageUtf8Chunk,
+  INBOUND_JSON_OFFLOAD_BODY_THRESHOLD_BYTES,
+  InboundJsonOffloadSession,
+  isInboundJsonOffloadEnabled,
+  webSocketMessageUtf8ReachesThreshold,
+} from './inbound-json-offload.ts';
 import { createOnDemandDialFactory } from '@floway-dev/gateway-dial';
 import { DumpAccumulator } from '@floway-dev/gateway-dump';
 import {
@@ -25,6 +36,8 @@ import {
 } from '@floway-dev/gateway-runtime';
 import { createLocalWebSearchService } from '@floway-dev/gateway-web-search';
 import { toWebSocketMessage, type WebSocketMessage } from '@floway-dev/http';
+import { JsonStreamParseError } from '@floway-dev/json';
+import { parseJSONWithRawNumbers } from '@floway-dev/json-shared';
 import {
   createHostScope,
   createStream,
@@ -95,12 +108,16 @@ export const servePipelineWebSocket = async (
     }).webSocketDialer(upstream),
   });
   const connectionLocalWebSearch = createLocalWebSearchService({ repo: bindings.repo });
+  const connectionPackPool = new ConnectionInboundPackPool({
+    repo: bindings.repo,
+    underlyingFileStore: bindings.fileStore,
+  });
 
   // Connection-scoped lifecycle promise registered once while the 101 fetch
   // handler is active so Cloudflare Workers waitUntil survives after upgrade.
   let sessionClosedResolve!: () => void;
   const sessionClosed = new Promise<void>(resolve => { sessionClosedResolve = resolve; });
-  let dumpWritesTail: Promise<void> = Promise.resolve();
+  let postTurnTail: Promise<void> = Promise.resolve();
 
   const host = createHostScope({
     signal: connectionAbortController.signal,
@@ -111,7 +128,8 @@ export const servePipelineWebSocket = async (
   rootWaitUntil((async () => {
     await sessionClosed;
     await host.drainBackground();
-    await dumpWritesTail;
+    await postTurnTail;
+    await connectionPackPool.discardAll();
   })());
 
   const currentSocket = (): WebSocketSocket | null => activeSocket;
@@ -157,7 +175,13 @@ export const servePipelineWebSocket = async (
         },
       };
     },
-    createTurnServices: ({ auth, requestBytes, startedAt, gracefulInterrupt }) => {
+    beginJsonTurn: async ({
+      auth,
+      message,
+      spillSchema,
+      startedAt,
+      gracefulInterrupt,
+    }): Promise<BeginWebSocketJsonTurnResult> => {
       const dump = auth.apiKey.dumpRetentionSeconds === null
         ? null
         : new DumpAccumulator(
@@ -166,10 +190,8 @@ export const servePipelineWebSocket = async (
               method: 'WS',
               path: upgradePath,
               headers: rawUpgradeHeaders,
-              bodyByteLength: requestBytes.byteLength,
-              streamError: null,
             },
-            requestBytes,
+            null,
             startedAt,
             {
               repo: bindings.repo,
@@ -177,11 +199,100 @@ export const servePipelineWebSocket = async (
               dumpBroker: bindings.dumpBroker,
             },
           );
-      return createGatewayServices({
+
+      const shouldOffload = spillSchema !== undefined
+        && webSocketMessageUtf8ReachesThreshold(message, INBOUND_JSON_OFFLOAD_BODY_THRESHOLD_BYTES)
+        && await isInboundJsonOffloadEnabled(bindings.repo);
+
+      let offload: InboundJsonOffloadSession | null = null;
+      let parser: ReturnType<typeof createInboundJsonSpillParser> | null = null;
+      const requestDump = dump?.beginRequestBody('application/json') ?? null;
+      let requestDumpFinished = false;
+      let parsedValue: unknown;
+
+      const abortTurnResources = async (reason: unknown): Promise<void> => {
+        if (parser !== null) await parser.abort(reason);
+        if (offload !== null) await offload.discard(reason);
+        if (requestDump !== null && !requestDumpFinished) {
+          requestDumpFinished = true;
+          await requestDump.fail(reason, reason instanceof Error ? reason.message : String(reason));
+        }
+        await dump?.discard().catch(discardErr => {
+          console.error('[dump] staged discard failed:', discardErr);
+        });
+      };
+
+      try {
+        if (shouldOffload) {
+          offload = new InboundJsonOffloadSession(auth.apiKey.id, bindings.repo, bindings.fileStore);
+          parser = createInboundJsonSpillParser({
+            session: offload,
+            spillSchema,
+            auth,
+            signal: connectionAbortController.signal,
+          });
+          const parseFailure: { failed: boolean; cause: unknown } = { failed: false, cause: undefined };
+          const totalBytes = await forEachWebSocketMessageUtf8Chunk(message, async chunk => {
+            try {
+              await parser!.feed(chunk);
+            } catch (error) {
+              if (error instanceof JsonStreamParseError) {
+                parseFailure.failed = true;
+                parseFailure.cause = error;
+                return false;
+              }
+              throw error;
+            }
+            await requestDump?.write(chunk);
+            return true;
+          });
+          if (parseFailure.failed) {
+            await abortTurnResources(parseFailure.cause);
+            return { ok: false, cause: parseFailure.cause };
+          }
+          // Finish dump upload before finalizing the offload parser so dump
+          // compression buffers are released first.
+          if (requestDump !== null) {
+            requestDumpFinished = true;
+            await requestDump.finish(totalBytes);
+          }
+          try {
+            parsedValue = await parser.finish();
+          } catch (error) {
+            if (error instanceof JsonStreamParseError) {
+              await abortTurnResources(error);
+              return { ok: false, cause: error };
+            }
+            throw error;
+          }
+          if (await offload.commit()) {
+            connectionPackPool.register(offload);
+          }
+        } else {
+          try {
+            parsedValue = parseJSONWithRawNumbers(webSocketMessageText(message));
+          } catch (cause) {
+            await abortTurnResources(cause);
+            return { ok: false, cause };
+          }
+          if (requestDump !== null) {
+            const totalBytes = await forEachWebSocketMessageUtf8Chunk(message, async chunk => {
+              await requestDump.write(chunk);
+            });
+            requestDumpFinished = true;
+            await requestDump.finish(totalBytes);
+          }
+        }
+      } catch (error) {
+        await abortTurnResources(error);
+        throw error;
+      }
+
+      const services = createGatewayServices({
         auth,
         startedAt,
         runtimeLocation,
-        bindings,
+        bindings: { ...bindings, fileStore: connectionPackPool.fileStore },
         dump,
         sharedProxyCatalog: connectionProxyCatalog,
         outboundWebSocket: connectionOutboundWebSocket,
@@ -189,6 +300,8 @@ export const servePipelineWebSocket = async (
         localWebSearch: connectionLocalWebSearch,
         ...(withUpstreamKind !== undefined ? { withUpstreamKind } : {}),
       });
+
+      return { ok: true, value: parsedValue, services };
     },
     persistTurnDump: (dump, status, headers = []) => {
       const task = (async () => {
@@ -205,7 +318,28 @@ export const servePipelineWebSocket = async (
       })().catch(error => {
         console.error('[dump] archive write failed:', error);
       });
-      dumpWritesTail = dumpWritesTail.then(() => task);
+      postTurnTail = postTurnTail.then(() => task);
+    },
+    discardTurnDump: dump => {
+      const task = (async () => {
+        await host.drainBackground();
+        await dump.discard();
+      })().catch(error => {
+        console.error('[dump] staged discard failed:', error);
+      });
+      postTurnTail = postTurnTail.then(() => task);
+    },
+    reconcileRetainedPacks: collectRetainedBlobKeys => {
+      if (connectionPackPool.size === 0) return;
+      const toDiscard = connectionPackPool.collectUnreferencedPackIds(collectRetainedBlobKeys());
+      if (toDiscard.length === 0) return;
+      const task = (async () => {
+        await host.drainBackground();
+        await connectionPackPool.discardPacks(toDiscard);
+      })().catch(error => {
+        console.error('[inbound-offload] ws pack discard failed:', error);
+      });
+      postTurnTail = postTurnTail.then(() => task);
     },
   };
 

@@ -19,6 +19,21 @@ export class SqlSpilledFilesRepo implements SpilledFilesRepo {
       .run();
   }
 
+  async renewStagedInboundPacks(fileKeys: readonly string[], collectAfter: number): Promise<void> {
+    if (fileKeys.length === 0) return;
+    await this.db
+      .prepare(
+        `UPDATE spilled_files
+         SET collect_after = ?
+         WHERE owner_kind = 'inbound-json-pack'
+           AND state = 'staged'
+           AND claim_token IS NULL
+           AND file_key IN (SELECT value FROM json_each(?))`,
+      )
+      .bind(collectAfter, JSON.stringify(fileKeys))
+      .run();
+  }
+
   async claimStagedInboundPack(token: string, fileKey: string, now: number): Promise<boolean> {
     const row = await this.db
       .prepare(

@@ -3,7 +3,6 @@ import type { Context, Next } from 'hono';
 import {
   createGatewayServices,
   filterResponseHeaders,
-  responsesContentHasherFor,
   serializeBufferedHttpResponseBody,
   toOwnedBytes,
   type DataPlaneWithUpstreamKind,
@@ -14,13 +13,15 @@ import {
   type InboundHttpRequestBody,
   type InboundHttpResponse,
 } from '../pipelines/common/index.ts';
-import { parseMultipartZeroCopy } from './multipart.ts';
-import { defaultOffloadLargeRequestFields } from '@floway-dev/gateway-contracts';
-import { DumpAccumulator } from '@floway-dev/gateway-dump';
 import {
-  SPILLED_FILE_STAGE_GRACE_MS,
-  type Repo,
-} from '@floway-dev/gateway-repo';
+  createInboundJsonSpillParser,
+  INBOUND_JSON_OFFLOAD_BODY_THRESHOLD_BYTES,
+  InboundJsonOffloadSession,
+  isInboundJsonOffloadEnabled,
+} from './inbound-json-offload.ts';
+import { parseMultipartZeroCopy } from './multipart.ts';
+import { DumpAccumulator } from '@floway-dev/gateway-dump';
+import type { Repo } from '@floway-dev/gateway-repo';
 import {
   apiKeyFromContext,
   authenticateDataPlaneRequest,
@@ -34,13 +35,11 @@ import {
   type AuthFailure,
 } from '@floway-dev/gateway-runtime';
 import {
-  createJsonSpillStreamParser,
   JsonStreamParseError,
   type JsonSpillStreamParser,
 } from '@floway-dev/json';
 import {
   parseJSONWithRawNumbers,
-  type ExternalBlobEncoding,
   type JsonSpillSchema,
 } from '@floway-dev/json-shared';
 import {
@@ -51,12 +50,9 @@ import {
   type CompiledPipeline,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
-import {
-  getRuntimeKind,
-  PackFileStore,
-  sha256Hex,
-  type BackgroundScheduler,
-  type FileStore,
+import type {
+  BackgroundScheduler,
+  FileStore,
 } from '@floway-dev/platform';
 import {
   isMultipartFormDataMediaType,
@@ -65,15 +61,6 @@ import {
   type UploadedFile,
 } from '@floway-dev/protocols/common';
 import { UpstreamContractError } from '@floway-dev/upstream';
-
-// Body gate keeps smaller bodies on in-memory `parseJSONWithRawNumbers()` with
-// zero storage I/O; leaf threshold targets large embedded media/attachments while
-// keeping ordinary text and tool outputs inline. Every spilled leaf in one
-// request streams sequentially into a single pack object so multi-blob payloads
-// incur one staging row and one storage object write.
-const INBOUND_JSON_OFFLOAD_BODY_THRESHOLD_BYTES = 4 * 1024 * 1024;
-const INBOUND_JSON_OFFLOAD_LEAF_THRESHOLD_BYTES = 128 * 1024;
-const INBOUND_JSON_PACK_FILE_ROOT = 'inbound-json-packs/v1/';
 
 const textEncoder = new TextEncoder();
 const fatalUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
@@ -134,68 +121,6 @@ const parseDeclaredContentLength = (header: string | null): number | null => {
   return Number.isSafeInteger(value) ? value : null;
 };
 
-class InboundJsonOffloadSession {
-  private readonly requestId = crypto.randomUUID();
-  private readonly virtualPrefix: string;
-  private sequence = 0;
-  readonly fileStore: PackFileStore;
-
-  constructor(
-    private readonly apiKeyId: string,
-    private readonly repo: Repo,
-    private readonly underlyingFileStore: FileStore,
-  ) {
-    this.virtualPrefix = `${INBOUND_JSON_PACK_FILE_ROOT}virtual/${this.requestId}/`;
-    this.fileStore = new PackFileStore({
-      underlying: underlyingFileStore,
-      virtualKeyPrefix: this.virtualPrefix,
-      allocatePackFileKey: () => this.allocatePackFileKey(),
-    });
-  }
-
-  private async allocatePackFileKey(): Promise<string> {
-    const apiKeyHash = await sha256Hex(textEncoder.encode(this.apiKeyId));
-    const fileKey = `${INBOUND_JSON_PACK_FILE_ROOT}${apiKeyHash}/${this.requestId}.pack`;
-    await this.repo.spilledFiles.stageInboundPack(
-      fileKey,
-      this.apiKeyId,
-      this.requestId,
-      Date.now() + SPILLED_FILE_STAGE_GRACE_MS,
-    );
-    return fileKey;
-  }
-
-  allocateVirtualKey(encoding: ExternalBlobEncoding): string {
-    const seq = this.sequence;
-    this.sequence += 1;
-    const ext = encoding === 'base64-binary' ? 'bin' : 'txt';
-    return `${this.virtualPrefix}${seq}.${ext}`;
-  }
-
-  async commit(): Promise<boolean> {
-    return (await this.fileStore.commit()) !== null;
-  }
-
-  async discard(reason?: unknown): Promise<void> {
-    try {
-      await this.fileStore.close(reason);
-      const packKey = this.fileStore.getPackFileKey();
-      if (packKey === null) return;
-      const token = crypto.randomUUID();
-      const claimed = await this.repo.spilledFiles.claimStagedInboundPack(
-        token,
-        packKey,
-        Date.now(),
-      );
-      if (!claimed) return;
-      await this.underlyingFileStore.deleteKeys([packKey]);
-      await this.repo.spilledFiles.acknowledge(token);
-    } catch (error) {
-      console.error('[inbound-offload] staged discard failed:', error);
-    }
-  }
-}
-
 type OffloadReadState = {
   readonly kind: 'offload';
   readonly session: InboundJsonOffloadSession;
@@ -207,11 +132,6 @@ type NonMultipartReadState =
   | { readonly kind: 'inline'; readonly decoder: TextBodyDecoder }
   | OffloadReadState
   | { readonly kind: 'invalid-json' };
-
-const isOffloadingEnabled = async (repo: Repo): Promise<boolean> => {
-  const settings = await repo.siteSettings.get();
-  return settings.offloadLargeRequestFields ?? defaultOffloadLargeRequestFields(getRuntimeKind());
-};
 
 const cleanupOffloadState = async (state: NonMultipartReadState, reason?: unknown): Promise<void> => {
   if (state.kind !== 'offload') return;
@@ -269,12 +189,10 @@ const readAndParseNonMultipartHttpBody = async (
 }> => {
   const createOffloadState = (schema: JsonSpillSchema): OffloadReadState => {
     const session = new InboundJsonOffloadSession(auth.apiKey.id, repo, fileStore);
-    const parser = createJsonSpillStreamParser({
-      fileStore: session.fileStore,
-      allocateFileKey: encoding => session.allocateVirtualKey(encoding),
+    const parser = createInboundJsonSpillParser({
+      session,
       spillSchema: schema,
-      createTextHasher: () => responsesContentHasherFor(auth).createBlobTextHasher(),
-      thresholdBytes: INBOUND_JSON_OFFLOAD_LEAF_THRESHOLD_BYTES,
+      auth,
       signal,
     });
     return { kind: 'offload', session, parser };
@@ -284,7 +202,7 @@ const readAndParseNonMultipartHttpBody = async (
   if (spillSchema === undefined) {
     state = { kind: 'inline', decoder: createTextBodyDecoder() };
   } else if (declaredLength !== null && declaredLength >= INBOUND_JSON_OFFLOAD_BODY_THRESHOLD_BYTES) {
-    state = (await isOffloadingEnabled(repo))
+    state = (await isInboundJsonOffloadEnabled(repo))
       ? createOffloadState(spillSchema)
       : { kind: 'inline', decoder: createTextBodyDecoder() };
   } else {
@@ -316,7 +234,7 @@ const readAndParseNonMultipartHttpBody = async (
         if (bodyByteLength >= INBOUND_JSON_OFFLOAD_BODY_THRESHOLD_BYTES) {
           const chunks = state.chunks;
           state.chunks = [];
-          if (await isOffloadingEnabled(repo)) {
+          if (await isInboundJsonOffloadEnabled(repo)) {
             const offloadState = createOffloadState(state.spillSchema);
             state = offloadState;
             chunks.reverse();

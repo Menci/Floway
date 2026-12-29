@@ -66,6 +66,7 @@ export { bridgeTranslatedStream } from './lib/translate-stream.ts';
 export {
   createGatewayServices,
   responsesContentHasherFor,
+  type BeginWebSocketJsonTurnResult,
   type DataPlaneWithUpstreamKind,
   type ReauthenticateResult,
 } from './services.ts';
@@ -130,7 +131,6 @@ export {
 } from './stages/stamp-response-id.ts';
 export {
   createWebSocketSessionStage,
-  webSocketMessageBytes,
   webSocketMessageText,
   wsTextMessage,
   type WebSocketSessionContext,

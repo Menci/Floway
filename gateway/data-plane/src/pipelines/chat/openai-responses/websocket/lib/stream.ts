@@ -86,6 +86,7 @@ export const deliverWebSocketTurnStream = async (options: {
   readonly requestedModelId: string;
   readonly eventId: string | undefined;
   readonly dump: DumpAccumulator | null;
+  readonly persistDump: (status: number) => void;
   readonly gracefulInterrupt: GracefulInterruptController;
   readonly cancelTurnCall: () => void;
   readonly teardownTurnCall: () => void;
@@ -101,6 +102,7 @@ export const deliverWebSocketTurnStream = async (options: {
     requestedModelId,
     eventId,
     dump,
+    persistDump,
     gracefulInterrupt,
     cancelTurnCall,
     teardownTurnCall,
@@ -395,6 +397,6 @@ export const deliverWebSocketTurnStream = async (options: {
         dump?.failed(`responses ws turn failed (stopped=${stoppedByDownstream}, source-failed=${sawSourceFailure})`);
       }
     }
-    if (dump !== null) ctx.scope.services.persistTurnDump(dump, turnEndedFailed ? 500 : 200);
+    persistDump(turnEndedFailed ? 500 : 200);
   }
 };

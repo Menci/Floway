@@ -14,7 +14,7 @@ import type {
   StoredOpenAIResponsesItem,
   StoredOpenAIResponsesSnapshot,
 } from '@floway-dev/gateway-repo';
-import type { TextValue } from '@floway-dev/json-shared';
+import { isJsonObject, isLazyText, type TextValue } from '@floway-dev/json-shared';
 import type { FileStore } from '@floway-dev/platform';
 import type {
   CanonicalOpenAIResponsesInputItem,
@@ -376,6 +376,23 @@ class RepoOpenAIResponsesStatefulBacking implements OpenAIResponsesStatefulBacki
   }
 }
 
+const collectBlobFileKeysInValue = (value: unknown, out: Set<string>): void => {
+  if (isLazyText(value)) {
+    for (const chunk of value.chunks) {
+      if (chunk.kind === 'blob') out.add(chunk.blob.fileKey);
+    }
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const entry of value) collectBlobFileKeysInValue(entry, out);
+    return;
+  }
+  if (!isJsonObject(value)) return;
+  for (const key of Object.keys(value)) {
+    collectBlobFileKeysInValue(value[key], out);
+  }
+};
+
 class MemoryOpenAIResponsesStatefulBacking {
   private readonly items = new Map<string, StoredOpenAIResponsesItem>();
   private readonly snapshots = new Map<string, StoredOpenAIResponsesSnapshot>();
@@ -484,6 +501,14 @@ class MemoryOpenAIResponsesStatefulBacking {
     this.pruneUnreferencedItems();
   }
 
+  collectReferencedBlobFileKeys(): Set<string> {
+    const keys = new Set<string>();
+    for (const row of this.items.values()) {
+      collectBlobFileKeysInValue(row.payload.item, keys);
+    }
+    return keys;
+  }
+
   private pruneUnreferencedItems(): void {
     const referenced = new Set<string>();
     for (const snapshot of this.snapshots.values()) {
@@ -538,17 +563,19 @@ export interface OpenAIResponsesWebSocketSession {
     policy: OpenAIResponsesStatePolicy,
     requestStartedAt: number,
     store: boolean | undefined,
+    sourceFileStore?: FileStore,
   ): OpenAIResponsesStatefulStore;
   evictSnapshot(apiKeyId: string, id: string): void;
+  collectReferencedBlobFileKeys(): Set<string>;
 }
 
 export const createOpenAIResponsesWebSocketSession = (): OpenAIResponsesWebSocketSession => {
   // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L125
   const local = new MemoryOpenAIResponsesStatefulBacking();
   return {
-    createStore(repo, policy, requestStartedAt, store) {
+    createStore(repo, policy, requestStartedAt, store, sourceFileStore) {
       const scopedLocal = local.scoped(policy.contentHasher);
-      const durable = createDurableBacking(repo, policy, requestStartedAt);
+      const durable = createDurableBacking(repo, policy, requestStartedAt, sourceFileStore);
       const writes = store === false || durable === null ? [scopedLocal] : [scopedLocal, durable];
       return new LayeredOpenAIResponsesStatefulStore({
         apiKeyId: policy.apiKeyId,
@@ -559,6 +586,9 @@ export const createOpenAIResponsesWebSocketSession = (): OpenAIResponsesWebSocke
     },
     evictSnapshot(apiKeyId, id) {
       local.evictSnapshot(apiKeyId, id);
+    },
+    collectReferencedBlobFileKeys() {
+      return local.collectReferencedBlobFileKeys();
     },
   };
 };

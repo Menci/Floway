@@ -9,15 +9,21 @@ import {
 import {
   INTERRUPT_GRACEFUL_ACK_TIMEOUT_MS,
   KEEP_ALIVE_EVENT_TYPE,
+  tryParseInterruptControlMessage,
 } from '../../../../../src/pipelines/chat/openai-responses/websocket/lib/protocol.ts';
-import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../../src/pipelines/common/index.ts';
+import {
+  DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
+  wsTextMessage,
+} from '../../../../../src/pipelines/common/index.ts';
 import { getCompiledDataPlane } from '../../../../../src/pipelines/compiled.ts';
-import { createTestPipelineEnv, makeTestApiKey } from '../../../common/test-fixtures.ts';
+import { createTestPipelineEnv, makeTestApiKey, type TestPipelineEnv } from '../../../common/test-fixtures.ts';
 import {
   makeSimpleResponseEvents,
   seedUpstreamModel,
   withStubResponses,
 } from '../fixtures.ts';
+import { SqlRepo, type Repo } from '@floway-dev/gateway-repo';
+import { createSqliteTestDb } from '@floway-dev/gateway-repo/testing';
 import {
   type AuthVars,
   initBackgroundSchedulerResolver,
@@ -28,23 +34,81 @@ import {
 } from '@floway-dev/gateway-runtime';
 import { trackBackground } from '@floway-dev/gateway-runtime/testing';
 import { HttpTransportError } from '@floway-dev/http';
-import type { TextValue } from '@floway-dev/json-shared';
+import { jsonReplayableBody } from '@floway-dev/json';
+import { isLazyText, unspillAllLazyText, type TextValue } from '@floway-dev/json-shared';
 import { ok } from '@floway-dev/pipeline';
-import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
+import {
+  initEnv,
+  initExternalResourceFetcher,
+  initRuntimeKind,
+  type FileStore,
+  type FileStoreByteRange,
+} from '@floway-dev/platform';
 import type {
   CanonicalOpenAIResponsesPayload,
   OpenAIResponsesResultEx,
   OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
+import { MemoryFileStore } from '@floway-dev/test-utils';
+
+class TrackingFileStore implements FileStore {
+  private readonly inner = new MemoryFileStore();
+  private readonly storedKeys = new Set<string>();
+
+  keys(): string[] {
+    return [...this.storedKeys];
+  }
+
+  async put(key: string, body: Uint8Array): Promise<void> {
+    this.storedKeys.add(key);
+    await this.inner.put(key, body);
+  }
+
+  async putStream(key: string, body: ReadableStream<Uint8Array>): Promise<void> {
+    this.storedKeys.add(key);
+    try {
+      await this.inner.putStream(key, body);
+    } catch (error) {
+      this.storedKeys.delete(key);
+      throw error;
+    }
+  }
+
+  async get(key: string, range?: FileStoreByteRange): Promise<Uint8Array | null> {
+    return await this.inner.get(key, range);
+  }
+
+  async getStream(key: string, range?: FileStoreByteRange): Promise<ReadableStream<Uint8Array> | null> {
+    return await this.inner.getStream(key, range);
+  }
+
+  async deleteKeys(keys: readonly string[]): Promise<void> {
+    for (const key of keys) this.storedKeys.delete(key);
+    await this.inner.deleteKeys(keys);
+  }
+}
 
 // Capture unmocked timer functions so frame waits keep a real wall-clock
 // timeout even while a test fakes `setTimeout`/`Date` for keepalive checks.
 const realSetTimeout = globalThis.setTimeout;
 const realClearTimeout = globalThis.clearTimeout;
 
+const waitForCondition = async (
+  predicate: () => boolean,
+  label: string,
+  timeoutMs = 2_000,
+): Promise<void> => {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate()) {
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}`);
+    await new Promise<void>(resolve => { realSetTimeout(resolve, 5); });
+  }
+};
+
 interface FakeWsHarness {
   readonly sent: Record<string, unknown>[];
   readonly sendClient: (payload: unknown) => void;
+  readonly sendRaw: (data: string | Uint8Array) => void;
   readonly waitFor: (
     predicate: () => boolean,
     label?: string | (() => string),
@@ -55,7 +119,7 @@ interface FakeWsHarness {
 }
 
 const openFakeWebSocket = async (args: {
-  readonly env: ReturnType<typeof createTestPipelineEnv>;
+  readonly env: TestPipelineEnv<Repo>;
 }): Promise<FakeWsHarness> => {
   const { env } = args;
   const bg: Promise<unknown>[] = [];
@@ -115,6 +179,9 @@ const openFakeWebSocket = async (args: {
     bg,
     sendClient: payload => {
       capturedHandlers!.onMessage({ data: JSON.stringify(payload) }, socket);
+    },
+    sendRaw: data => {
+      capturedHandlers!.onMessage({ data }, socket);
     },
     waitFor: (predicate, label = 'WebSocket condition', timeoutMs = 2_000) => {
       if (predicate()) return Promise.resolve();
@@ -808,5 +875,259 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
     });
 
     expect(abortObserved).toEqual([true, true]);
+  });
+
+  it('skips full JSON parsing in tryParseInterruptControlMessage for response.create and oversized frames while detecting interrupts in any key order', () => {
+    const parseSpy = vi.spyOn(JSON, 'parse');
+    try {
+      expect(tryParseInterruptControlMessage(wsTextMessage('{"type":"response.create","model":"gpt-test","input":"hi"}'))).toBeUndefined();
+      expect(tryParseInterruptControlMessage(wsTextMessage(`{"model":"gpt-test","input":"${'x'.repeat(70 * 1024)}","type":"response.create"}`))).toBeUndefined();
+      expect(tryParseInterruptControlMessage({ kind: 'binary', bytes: new Uint8Array(70 * 1024) })).toBeUndefined();
+      expect(parseSpy).not.toHaveBeenCalled();
+
+      expect(tryParseInterruptControlMessage(wsTextMessage(JSON.stringify({
+        response_id: 'resp_1',
+        mode: 'discard_partial_items',
+        type: 'response.interrupt',
+      })))).toMatchObject({ type: 'response.interrupt', response_id: 'resp_1' });
+    } finally {
+      parseSpy.mockRestore();
+    }
+  });
+
+  it('offloads >= 4 MiB WebSocket response.create frames across multi-turn store:false sessions, prunes retired packs while connected, and cleans up invalid frames', async () => {
+    const apiKey = makeTestApiKey({ dumpRetentionSeconds: 3600 });
+    const files = new TrackingFileStore();
+    const env = createTestPipelineEnv({ auth: { apiKey }, fileStore: files });
+    await env.repo.apiKeys.save(apiKey);
+    await env.repo.siteSettings.save({ siteName: null, offloadLargeRequestFields: true });
+    await seedUpstreamModel(env.repo);
+
+    const makeLargeDataUrl = (seed: number): string => {
+      const raw = new Uint8Array(3_150_000);
+      raw[0] = 0x89;
+      raw[1] = 0x50;
+      raw[2] = seed;
+      return `data:image/png;base64,${Buffer.from(raw).toString('base64')}`;
+    };
+    const image1 = makeLargeDataUrl(1);
+    const image2 = makeLargeDataUrl(2);
+
+    const observedLazyCounts: number[] = [];
+    const serializedInputs: unknown[] = [];
+
+    const countLazy = (value: unknown): number => {
+      if (isLazyText(value)) return 1;
+      if (Array.isArray(value)) {
+        let sum = 0;
+        for (const entry of value) sum += countLazy(entry);
+        return sum;
+      }
+      if (value !== null && typeof value === 'object') {
+        let sum = 0;
+        for (const entry of Object.values(value as Record<string, unknown>)) sum += countLazy(entry);
+        return sum;
+      }
+      return 0;
+    };
+
+    const readBodyJson = async (value: unknown, fileStore: FileStore): Promise<unknown> => {
+      const body = jsonReplayableBody(value, fileStore);
+      const text = await new Response(body.open()).text();
+      return JSON.parse(text) as unknown;
+    };
+
+    await withStubResponses({
+      onGenerate: async ({ payload }, scope) => {
+        observedLazyCounts.push(countLazy(payload.input));
+        serializedInputs.push(await readBodyJson(payload.input, scope.services.fileStore));
+        const turnIndex = observedLazyCounts.length;
+        return {
+          response: {
+            kind: 'events',
+            events: makeSimpleResponseEvents({
+              text: `ws-offload-reply-${turnIndex}`,
+              responseId: `resp_up_off_${turnIndex}`,
+              messageId: `msg_off_${turnIndex}`,
+            }).map(e => ok(e)),
+          },
+        };
+      },
+    }, async () => {
+      const ws = await openFakeWebSocket({ env });
+
+      // Turn 1: flat >= 4 MiB response.create with store: false offloads into Pack 1.
+      ws.sendClient({
+        type: 'response.create',
+        event_id: 'evt_off_1',
+        model: 'gpt-test',
+        store: false,
+        input: [{
+          type: 'message',
+          role: 'user',
+          content: [{ type: 'input_image', image_url: image1 }],
+        }],
+      });
+      await ws.waitFor(() => ws.sent.some(m => m.type === 'response.completed'));
+      const resp1Id = (ws.sent.find(m => m.type === 'response.completed') as { response: { id: string } }).response.id;
+
+      // Turn 2: nested `response: { ... }` >= 4 MiB chaining `previous_response_id` reads both Pack 1 and Pack 2.
+      ws.sendClient({
+        type: 'response.create',
+        event_id: 'evt_off_2',
+        response: {
+          model: 'gpt-test',
+          store: false,
+          previous_response_id: resp1Id,
+          input: [{
+            type: 'message',
+            role: 'user',
+            content: [{ type: 'input_image', image_url: image2 }],
+          }],
+        },
+      });
+      await ws.waitFor(() => ws.sent.filter(m => m.type === 'response.completed').length === 2);
+
+      // Both packs are retained while referenced by the live WebSocket snapshot.
+      const activePackKeys = () => files.keys().filter(k => k.startsWith('inbound-json-packs/'));
+      expect(activePackKeys()).toHaveLength(2);
+
+      // Turn 3: fresh turn without previous_response_id replaces the snapshot and prunes Pack 1 & Pack 2 while connected.
+      ws.sendClient({
+        type: 'response.create',
+        event_id: 'evt_off_3',
+        model: 'gpt-test',
+        store: false,
+        input: 'Start clean without prior images',
+      });
+      await ws.waitFor(() => ws.sent.filter(m => m.type === 'response.completed').length === 3);
+      await waitForCondition(() => activePackKeys().length === 0, 'retired packs discarded while connected');
+
+      // Turn 4: oversized unsupported event type and oversized malformed JSON emit 400 and leave zero packs.
+      ws.sendClient({
+        type: 'response.unknown',
+        event_id: 'evt_bad_type',
+        input: [{ type: 'message', role: 'user', content: [{ type: 'input_image', image_url: image1 }] }],
+      });
+      await ws.waitFor(() => ws.sent.some(m => m.type === 'error' && m.event_id === 'evt_bad_type'));
+
+      ws.sendRaw(`{"type":"response.create","input":[{"type":"message","role":"user","content":[{"type":"input_image","image_url":"${image1}"}]}] TRUNCATED`);
+      await ws.waitFor(() => ws.sent.filter(m => m.type === 'error').length === 2);
+      await waitForCondition(() => activePackKeys().length === 0, 'invalid frame packs discarded');
+
+      await ws.close();
+      expect(activePackKeys()).toHaveLength(0);
+    });
+
+    expect(observedLazyCounts).toEqual([1, 2, 0]);
+    expect(JSON.stringify(serializedInputs[0])).toContain(image1);
+    expect(JSON.stringify(serializedInputs[1])).toContain(image1);
+    expect(JSON.stringify(serializedInputs[1])).toContain(image2);
+    expect(env.dumpStubs.stored).toHaveLength(3);
+    expect(env.dumpStubs.stored[0]!.record.meta.method).toBe('WS');
+    expect(await env.repo.spilledFiles.claimCollectible('verify', Date.now() + 7_200_000, Date.now(), 10)).toEqual([]);
+  });
+
+  it('stream-copies offloaded WebSocket blobs into durable storage on store:true and respects offloadLargeRequestFields:false', async () => {
+    const db = await createSqliteTestDb();
+    const files = new TrackingFileStore();
+    const repo = new SqlRepo(db, files);
+    const apiKey = makeTestApiKey();
+    const env = createTestPipelineEnv({ auth: { apiKey }, repo, fileStore: files });
+    await repo.apiKeys.save(apiKey);
+    await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 86400 });
+    await repo.siteSettings.save({ siteName: null, offloadLargeRequestFields: true });
+    await seedUpstreamModel(repo);
+
+    const raw = new Uint8Array(3_150_000);
+    raw[0] = 0x89;
+    raw[1] = 0x50;
+    const imageUrl = `data:image/png;base64,${Buffer.from(raw).toString('base64')}`;
+
+    const seenPayloads: Array<{ readonly payload: CanonicalOpenAIResponsesPayload<TextValue>; readonly unspilled: unknown }> = [];
+    await withStubResponses({
+      onGenerate: async ({ payload }, scope) => {
+        seenPayloads.push({
+          payload,
+          unspilled: await unspillAllLazyText(payload.input, scope.services.fileStore),
+        });
+        const n = seenPayloads.length;
+        return {
+          response: {
+            kind: 'events',
+            events: makeSimpleResponseEvents({
+              text: `durable-reply-${n}`,
+              responseId: `resp_up_dur_${n}`,
+              messageId: `msg_dur_${n}`,
+            }).map(e => ok(e)),
+          },
+        };
+      },
+    }, async () => {
+      // Connection 1: offload enabled + store: true -> copies pack slice to durable storage and deletes pack on close.
+      const ws1 = await openFakeWebSocket({ env });
+      ws1.sendClient({
+        type: 'response.create',
+        model: 'gpt-test',
+        store: true,
+        input: [{
+          type: 'message',
+          role: 'user',
+          content: [{ type: 'input_image', image_url: imageUrl }],
+        }],
+      });
+      await ws1.waitFor(
+        () => ws1.sent.some(m => m.type === 'response.completed'),
+        () => `ws1 completed; sent=${JSON.stringify(ws1.sent)}`,
+      );
+      const resp1Id = (ws1.sent.find(m => m.type === 'response.completed') as { response: { id: string } }).response.id;
+      await ws1.close();
+
+      expect(files.keys().filter(k => k.startsWith('inbound-json-packs/'))).toEqual([]);
+      expect(files.keys().some(k => k.startsWith('responses-items/v3/blobs/'))).toBe(true);
+
+      // Connection 2: hydrates previous_response_id from durable storage after Pack 1 is gone.
+      const ws2 = await openFakeWebSocket({ env });
+      ws2.sendClient({
+        type: 'response.create',
+        model: 'gpt-test',
+        store: false,
+        previous_response_id: resp1Id,
+        input: 'Follow up on new connection',
+      });
+      await ws2.waitFor(
+        () => ws2.sent.some(m => m.type === 'response.completed'),
+        () => `ws2 completed; sent=${JSON.stringify(ws2.sent)}`,
+      );
+      await ws2.close();
+
+      // Connection 3: feature disabled -> large payload stays inline with zero pack writes.
+      await repo.siteSettings.save({ siteName: null, offloadLargeRequestFields: false });
+      const ws3 = await openFakeWebSocket({ env });
+      ws3.sendClient({
+        type: 'response.create',
+        model: 'gpt-test',
+        store: false,
+        input: [{
+          type: 'message',
+          role: 'user',
+          content: [{ type: 'input_image', image_url: imageUrl }],
+        }],
+      });
+      await ws3.waitFor(
+        () => ws3.sent.some(m => m.type === 'response.completed'),
+        () => `ws3 completed; sent=${JSON.stringify(ws3.sent)}`,
+      );
+      await ws3.close();
+      expect(files.keys().filter(k => k.startsWith('inbound-json-packs/'))).toEqual([]);
+    });
+
+    const firstContent = (seenPayloads[0]!.payload.input[0] as { content: Array<{ image_url: TextValue }> }).content[0]!;
+    expect(isLazyText(firstContent.image_url)).toBe(true);
+    expect(JSON.stringify(seenPayloads[1]!.unspilled)).toContain(imageUrl);
+
+    const thirdContent = (seenPayloads[2]!.payload.input[0] as { content: Array<{ image_url: TextValue }> }).content[0]!;
+    expect(typeof thirdContent.image_url).toBe('string');
+    expect(thirdContent.image_url).toBe(imageUrl);
   });
 });

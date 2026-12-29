@@ -15,7 +15,8 @@ import {
 } from '@floway-dev/gateway-repo';
 import type { AuthFailure, GatewayRuntimeBindings } from '@floway-dev/gateway-runtime';
 import { createLocalWebSearchService, type LocalWebSearchService } from '@floway-dev/gateway-web-search';
-import type { Fetcher } from '@floway-dev/http';
+import type { Fetcher, WebSocketMessage } from '@floway-dev/http';
+import type { JsonSpillSchema } from '@floway-dev/json-shared';
 import type { ExternalResourceFetcher, FileStore, ImageProcessor } from '@floway-dev/platform';
 import type { IncrementalByteHasher } from '@floway-dev/protocols/openai-responses';
 import {
@@ -91,19 +92,33 @@ export type ReauthenticateResult =
   | { readonly ok: true; readonly auth: GatewayAuth }
   | { readonly ok: false; readonly failure: AuthFailure };
 
+export type BeginWebSocketJsonTurnResult =
+  | {
+    readonly ok: true;
+    readonly value: unknown;
+    readonly services: GatewayServices;
+  }
+  | {
+    readonly ok: false;
+    readonly cause: unknown;
+  };
+
 export interface GatewayWebSocketServices {
   readonly reauthenticate: () => Promise<ReauthenticateResult>;
-  readonly createTurnServices: (options: {
+  readonly beginJsonTurn: (options: {
     readonly auth: GatewayAuth;
-    readonly requestBytes: Uint8Array;
+    readonly message: WebSocketMessage;
+    readonly spillSchema?: JsonSpillSchema;
     readonly startedAt: number;
     readonly gracefulInterrupt: GracefulInterruptControl;
-  }) => GatewayServices;
+  }) => Promise<BeginWebSocketJsonTurnResult>;
   readonly persistTurnDump: (
     dump: DumpAccumulator,
     status: number,
     headers?: ReadonlyArray<readonly [string, string]>,
   ) => void;
+  readonly discardTurnDump: (dump: DumpAccumulator) => void;
+  readonly reconcileRetainedPacks: (collectRetainedBlobKeys: () => ReadonlySet<string>) => void;
 }
 
 export const createGatewayServices = (options: {
