@@ -130,9 +130,6 @@ export const updateUser = async (c: CtxWithJson<typeof updateUserBody>) => {
   if (body.password !== undefined && await repo.externalIdentities.getByUserId(id)) {
     return c.json({ error: EXTERNAL_PASSWORD_ERROR }, 400);
   }
-  if (body.removePasskeys === true && await repo.externalIdentities.getByUserId(id)) {
-    return c.json({ error: EXTERNAL_PASSKEY_ERROR }, 400);
-  }
   const overrides: Partial<User> = {};
   if (body.username !== undefined) overrides.username = body.username;
   if (body.email !== undefined) overrides.email = body.email;
@@ -141,12 +138,7 @@ export const updateUser = async (c: CtxWithJson<typeof updateUserBody>) => {
   const next: User = { ...existing, ...overrides };
   await repo.users.save(next, body.groupIds);
 
-  if (body.removePasskeys === true) {
-    await repo.passkeys.deleteByUserId(id);
-    await repo.passkeyChallenges.deleteByUserId(id);
-  }
-
-  if (body.password !== undefined || body.removePasskeys === true) {
+  if (body.password !== undefined) {
     const sessionId = sessionIdFromContext(c);
     if (sessionId) await repo.sessions.deleteByUserIdExcept(id, sessionId);
     else await repo.sessions.deleteByUserId(id);
@@ -190,6 +182,23 @@ export const releaseRemovedUser = async (c: AuthedContext<'/users/:id/external-i
   if (!await getRepo().externalIdentities.releaseRemoved(id)) {
     return c.json({ error: 'No deleted user with a single sign-on account has this ID.' }, 404);
   }
+  return c.json({ ok: true });
+};
+
+export const deleteUserPasskeys = async (c: AuthedContext<'/users/:id/passkeys'>) => {
+  const id = parseUserId(c.req.param('id'));
+  if (id === null) return c.json({ error: 'Invalid user ID' }, 400);
+  const repo = getRepo();
+  const existing = await repo.users.getById(id);
+  if (!existing) return c.json({ error: 'User not found' }, 404);
+  if (await repo.externalIdentities.getByUserId(id)) {
+    return c.json({ error: EXTERNAL_PASSKEY_ERROR }, 400);
+  }
+  await repo.passkeys.deleteByUserId(id);
+  await repo.passkeyChallenges.deleteByUserId(id);
+  const sessionId = sessionIdFromContext(c);
+  if (sessionId) await repo.sessions.deleteByUserIdExcept(id, sessionId);
+  else await repo.sessions.deleteByUserId(id);
   return c.json({ ok: true });
 };
 

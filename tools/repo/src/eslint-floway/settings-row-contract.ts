@@ -6,7 +6,34 @@ const SETTINGS_ROW_COMPONENTS = new Set([
   'SettingsExpanderItem',
 ]);
 
-const HARDCODED_ACTION_WIDTH_RE = /^!?(?:min-)?w-\[(?:\d+(?:\.\d+)?(?:px|rem|em)|var\(--floway-select-min-width[^\]]*)\]$/;
+const HARDCODED_ACTION_WIDTH_RE = /^!?(?:(?:min|max)-)?w-\[(?:(?:\d+(?:\.\d+)?(?:px|rem|em))|(?:min|max|clamp|calc)\([^[\]]*\d+(?:\.\d+)?(?:px|rem|em)[^[\]]*\)|var\(--floway-select-min-width[^\]]*)\]$/;
+const HARDCODED_STYLE_WIDTH_RE = /(?:\d+(?:\.\d+)?(?:px|rem|em)|--floway-select-min-width)/;
+const WIDTH_STYLE_PROPS = new Set(['width', 'minWidth', 'maxWidth']);
+
+const propertyKeyName = (key: AstNode): string | null => {
+  if (key.type === 'Identifier') return key.name as string;
+  if (key.type === 'Literal' && typeof key.value === 'string') return key.value;
+  return null;
+};
+
+const styleObjectHasHardcodedWidth = (obj: AstNode | undefined): boolean => {
+  if (obj?.type !== 'ObjectExpression') return false;
+  for (const prop of obj.properties as AstNode[]) {
+    if (prop.type !== 'Property' || prop.computed) continue;
+    const key = propertyKeyName(prop.key as AstNode);
+    if (key === null || !WIDTH_STYLE_PROPS.has(key)) continue;
+    const val = unwrapTsExpr(prop.value as AstNode | undefined);
+    if (!val) continue;
+    if (val.type === 'Literal') {
+      if (typeof val.value === 'number' && val.value > 0) return true;
+      if (typeof val.value === 'string' && HARDCODED_STYLE_WIDTH_RE.test(val.value)) return true;
+    } else if (val.type === 'TemplateLiteral') {
+      const quasis = val.quasis as AstNode[];
+      if (quasis.some(q => HARDCODED_STYLE_WIDTH_RE.test((q.value as { raw: string }).raw))) return true;
+    }
+  }
+  return false;
+};
 
 const findJsxAttribute = (opening: AstNode, attrName: string): AstNode | null => {
   for (const attr of opening.attributes as AstNode[]) {
@@ -91,13 +118,14 @@ export const settingsRowContractRule = {
     },
     schema: [],
     messages: {
-      actionWidth: 'Do not hardcode width utilities or legacy --floway-select-min-width overrides inside SettingsCard, SettingsExpander, or SettingsExpanderItem action slots. Rely on SettingsCard\'s unified control width or use SETTINGS_CONTROL_WIDTH_CLASS / SETTINGS_READOUT_MAX_WIDTH_CLASS.',
+      actionWidth: 'Do not hardcode width styles, width utilities, or legacy --floway-select-min-width overrides inside SettingsCard, SettingsExpander, or SettingsExpanderItem action slots. Rely on SettingsCard\'s unified control width or use SETTINGS_CONTROL_WIDTH_CLASS / SETTINGS_READOUT_MAX_WIDTH_CLASS.',
       expanderCompositeAction: 'SettingsExpander header `action` must hold a single control or read-only readout, matching CommunityToolkit SettingsExpander. Move secondary actions into SettingsExpanderItem rows.',
       statusBadgeInDescription: 'Do not render StatusBadge inside a SettingsCard, SettingsExpander, or SettingsExpanderItem description. Use plain secondary Text metadata per Windows 11 Settings conventions.',
     },
   },
   create(context: RuleContext) {
     const constStrings = new Map<string, string[]>();
+    const widthStyleKeys = new Set<string>();
     const localBadgeComponents = new Set<string>();
     const reported = new WeakSet<AstNode>();
 
@@ -123,6 +151,21 @@ export const settingsRowContractRule = {
               if (init.type === 'Literal' && typeof init.value === 'string') {
                 const tokens = init.value.trim().split(/\s+/).filter(Boolean);
                 if (tokens.length > 0) constStrings.set(name, tokens);
+              } else if (
+                init.type === 'CallExpression'
+                && (init.callee as AstNode).type === 'Identifier'
+                && (init.callee as AstNode).name === 'makeStyles'
+              ) {
+                const stylesArg = unwrapTsExpr((init.arguments as AstNode[])[0]);
+                if (stylesArg?.type === 'ObjectExpression') {
+                  for (const prop of stylesArg.properties as AstNode[]) {
+                    if (prop.type !== 'Property' || prop.computed) continue;
+                    const key = propertyKeyName(prop.key as AstNode);
+                    if (key !== null && styleObjectHasHardcodedWidth(unwrapTsExpr(prop.value as AstNode | undefined))) {
+                      widthStyleKeys.add(key);
+                    }
+                  }
+                }
               } else if (
                 (init.type === 'ArrowFunctionExpression' || init.type === 'FunctionExpression')
                 && /^[A-Z]/.test(name)
@@ -152,10 +195,24 @@ export const settingsRowContractRule = {
             if (node.type !== 'JSXAttribute') return;
             const attrName = (node.name as AstNode).name;
             if (attrName !== 'className') return;
+            const attrExpr = extractAttributeExpr(node);
             const tokens: string[] = [];
-            collectClassTokens(extractAttributeExpr(node), constStrings, tokens);
+            collectClassTokens(attrExpr, constStrings, tokens);
             if (tokens.some(token => HARDCODED_ACTION_WIDTH_RE.test(token))) {
               reportOnce(node, 'actionWidth');
+              return;
+            }
+            if (widthStyleKeys.size > 0) {
+              visitSubtree(attrExpr, inner => {
+                if (
+                  inner.type === 'MemberExpression'
+                  && !inner.computed
+                  && (inner.property as AstNode).type === 'Identifier'
+                  && widthStyleKeys.has((inner.property as AstNode).name as string)
+                ) {
+                  reportOnce(node, 'actionWidth');
+                }
+              });
             }
           });
 

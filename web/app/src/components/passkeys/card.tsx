@@ -22,9 +22,8 @@ import {
 } from '../../auth/passkey';
 import { useTranslation } from '../../i18n/translation';
 import { PASSKEY_NAME_MAX_LENGTH } from '@floway-dev/gateway-contracts';
-import { useLocale } from '@floway-dev/web-i18n';
-import { dateTime, relativeTime, shortDate, useNow } from '@floway-dev/web-lib';
 import {
+  AdaptiveTime,
   ConfirmDialog,
   DialogShell,
   InfoTooltipButton,
@@ -44,7 +43,6 @@ import {
   Field,
   Spinner,
   Text,
-  Tooltip,
 } from '@floway-dev/web-winui';
 
 interface PasskeyNameForm {
@@ -68,37 +66,23 @@ const UNAVAILABLE_TOOLTIP_POSITIONING = {
   align: 'end',
   overflowBoundaryPadding: 12,
 } as const;
-const RELATIVE_TIME_TICK_MS = 60_000;
 
-const formatAdaptivePastTime = (value: string, locale: string, now: number): string => {
-  const timestamp = Date.parse(value);
-  const effectiveNow = Number.isFinite(timestamp) ? Math.max(now, timestamp) : now;
-  return relativeTime(value, locale, { now: effectiveNow }) ?? shortDate(value, locale);
-};
-
-function PasskeyMetadata({
-  now,
-  passkey,
-}: {
-  now: number;
-  passkey: PasskeyRecord;
-}) {
+function PasskeyMetadata({ passkey }: { passkey: PasskeyRecord }) {
   const { t } = useTranslation();
-  const locale = useLocale();
   return (
     <span className="inline-flex flex-wrap items-center gap-x-1 text-fui-fg2">
-      <Tooltip content={dateTime(passkey.createdAt, locale)} relationship="description">
-        <time className="winui-focus-rect text-fui-base200 text-fui-fg2" dateTime={passkey.createdAt} tabIndex={0}>
-          {t('settings.account.passkeys.createdAt', { date: formatAdaptivePastTime(passkey.createdAt, locale, now) })}
-        </time>
-      </Tooltip>
+      <AdaptiveTime
+        className="text-fui-base200 text-fui-fg2"
+        format={({ text }) => t('settings.account.passkeys.createdAt', { date: text })}
+        value={passkey.createdAt}
+      />
       <Text aria-hidden className="text-fui-fg2" size={200}>/</Text>
       {passkey.lastUsedAt !== null ? (
-        <Tooltip content={dateTime(passkey.lastUsedAt, locale)} relationship="description">
-          <time className="winui-focus-rect text-fui-base200 text-fui-fg2" dateTime={passkey.lastUsedAt} tabIndex={0}>
-            {t('settings.account.passkeys.lastUsedAt', { date: formatAdaptivePastTime(passkey.lastUsedAt, locale, now) })}
-          </time>
-        </Tooltip>
+        <AdaptiveTime
+          className="text-fui-base200 text-fui-fg2"
+          format={({ text }) => t('settings.account.passkeys.lastUsedAt', { date: text })}
+          value={passkey.lastUsedAt}
+        />
       ) : (
         <Text className="text-fui-fg2" size={200}>
           {t('settings.account.passkeys.neverUsed')}
@@ -276,7 +260,6 @@ export function PasskeysCard({
 }) {
   const { t } = useTranslation();
   const toasts = useOutcomeToasts();
-  const now = useNow(RELATIVE_TIME_TICK_MS);
 
   const [prevInitialData, setPrevInitialData] = useState(initialData);
   const [passkeys, setPasskeys] = useState<PasskeyRecord[]>(() => initialData?.passkeys ?? []);
@@ -411,7 +394,7 @@ export function PasskeysCard({
                 />
               </div>
             }
-            description={<PasskeyMetadata now={now} passkey={passkey} />}
+            description={<PasskeyMetadata passkey={passkey} />}
             header={passkey.name}
             key={passkey.id}
           />

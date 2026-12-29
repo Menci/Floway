@@ -297,7 +297,7 @@ test('refuses passkey ceremonies when publicOrigin is missing or an IP address, 
   expect(badLogin.status).toBe(400);
 });
 
-test('SSO users cannot register passkeys and admin removePasskeys revokes credentials and sessions', async () => {
+test('SSO users cannot register passkeys and admin DELETE /api/users/:id/passkeys revokes credentials and sessions', async () => {
   const { adminSession, repo } = await setupWithOrigin();
   await repo.restoreUsers({
     mode: 'merge',
@@ -334,11 +334,15 @@ test('SSO users cannot register passkeys and admin removePasskeys revokes creden
     headers: { 'x-floway-session': ssoSession },
   })).status).toBe(400);
 
-  expect((await requestApp('/api/users/3', {
-    method: 'PATCH',
-    headers: { 'content-type': 'application/json', 'x-floway-session': adminSession },
-    body: JSON.stringify({ removePasskeys: true }),
+  expect((await requestApp('/api/users/3/passkeys', {
+    method: 'DELETE',
+    headers: { 'x-floway-session': adminSession },
   })).status).toBe(400);
+
+  expect((await requestApp('/api/users/9999/passkeys', {
+    method: 'DELETE',
+    headers: { 'x-floway-session': adminSession },
+  })).status).toBe(404);
 
   const directory = await (await requestApp('/api/user-directory', {
     headers: { 'x-floway-session': adminSession },
@@ -346,12 +350,17 @@ test('SSO users cannot register passkeys and admin removePasskeys revokes creden
   expect(directory.users.find(user => user.id === 2)?.passkeyCount).toBe(1);
 
   const aliceSession = (await repo.sessions.create(2, null)).id;
-  const resetRes = await requestApp('/api/users/2', {
-    method: 'PATCH',
-    headers: { 'content-type': 'application/json', 'x-floway-session': adminSession },
-    body: JSON.stringify({ removePasskeys: true }),
+  expect((await requestApp('/api/users/2/passkeys', {
+    method: 'DELETE',
+    headers: { 'x-floway-session': aliceSession },
+  })).status).toBe(403);
+
+  const revokeRes = await requestApp('/api/users/2/passkeys', {
+    method: 'DELETE',
+    headers: { 'x-floway-session': adminSession },
   });
-  expect(resetRes.status).toBe(200);
+  expect(revokeRes.status).toBe(200);
+  expect(await revokeRes.json()).toEqual({ ok: true });
   expect(await repo.passkeys.listByUserId(2)).toEqual([]);
   expect(await repo.sessions.getByIdAndTouch(aliceSession)).toBeNull();
 });

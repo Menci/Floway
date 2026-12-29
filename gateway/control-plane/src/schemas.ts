@@ -168,7 +168,6 @@ export const updateUserBody = z.object({
   username: usernameSchema.exactOptional(),
   email: emailSchema.nullable().exactOptional(),
   password: passwordSchema.exactOptional(),
-  removePasskeys: z.boolean().exactOptional(),
   isAdmin: z.boolean().exactOptional(),
   groupIds: z.array(z.number().int().positive()).exactOptional(),
 });

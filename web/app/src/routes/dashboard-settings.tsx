@@ -24,7 +24,7 @@ import { requireDashboardSession } from './guards';
 import { resolveClientSettings, type UserPreferences } from '@floway-dev/gateway-contracts';
 import { QUOTA_DISPLAYS, type QuotaDisplay } from '@floway-dev/upstream-shared';
 import { browserLanguage, languageNames, normalizeLanguage, supportedLanguages } from '@floway-dev/web-i18n';
-import { PageHeader, DialogShell, Dropdown, Input, SETTINGS_COLUMN_MAX_WIDTH_CLASS, SETTINGS_PAGE_CLASS, SETTINGS_SECTION_HEADER_CLASS, LocalLanguageZiIcon, OutcomeMessageBar, useOutcomeToasts, SectionHeader, SettingsCard, SettingsSwitch } from '@floway-dev/web-ui';
+import { PageHeader, DialogShell, Dropdown, Input, SETTINGS_COLUMN_MAX_WIDTH_CLASS, SETTINGS_PAGE_CLASS, SETTINGS_READOUT_MAX_WIDTH_CLASS, SETTINGS_SECTION_HEADER_CLASS, LocalLanguageZiIcon, OutcomeMessageBar, useOutcomeToasts, SectionHeader, SettingsCard, SettingsSwitch } from '@floway-dev/web-ui';
 import { getAltKeyLabel, syncUiTextEditorPreference } from '@floway-dev/web-ui-text-editor';
 import {
   Button,
@@ -34,7 +34,6 @@ import {
   Option,
   Text,
   makeStyles,
-  mergeClasses,
 } from '@floway-dev/web-winui';
 
 interface LoaderData {
@@ -57,9 +56,6 @@ const useStyles = makeStyles({
     margin: 0,
     minWidth: 0,
     textTransform: 'uppercase',
-  },
-  emailReadout: {
-    maxWidth: 'min(280px, 100%)',
   },
 });
 
@@ -123,7 +119,6 @@ export async function clientAction({
 
 export default function DashboardSettings({ loaderData }: Route.ComponentProps) {
   const { t } = useTranslation();
-  const styles = useStyles();
   const [emailOpen, setEmailOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
   const user = useDashboardOutletContext().user;
@@ -141,7 +136,7 @@ export default function DashboardSettings({ loaderData }: Route.ComponentProps) 
             action={
               <Text
                 block
-                className={mergeClasses(styles.emailReadout, user.email !== null ? 'text-fui-fg2' : 'text-fui-fg3')}
+                className={`${SETTINGS_READOUT_MAX_WIDTH_CLASS} ${user.email !== null ? 'text-fui-fg2' : 'text-fui-fg3'}`}
                 truncate
                 wrap={false}
               >

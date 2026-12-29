@@ -92,9 +92,8 @@ export function CredentialsDialog({ onOpenChange, open, onSaved, user }: {
     setRemoveError(null);
     try {
       const handle = toasts.start(t('directory.users.toast.removePasskeys.pending', { username: user.username }));
-      const result = await callApi(() => api.api.users[':id'].$patch({
+      const result = await callApi(() => api.api.users[':id'].passkeys.$delete({
         param: { id: String(user.id) },
-        json: { removePasskeys: true },
       }));
       if (result.error) {
         handle.settle();

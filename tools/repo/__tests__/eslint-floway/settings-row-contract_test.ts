@@ -50,6 +50,51 @@ export const View = () => (
 `,
       },
       {
+        label: 'hardcoded max-w-[220px] on read-only Text inside SettingsCard action',
+        filePath: appFile,
+        expected: 'actionWidth',
+        code: `
+export const View = () => (
+  <SettingsCard
+    action={<Text className="text-fui-fg2 max-w-[220px]">alice</Text>}
+    header="Single sign-on"
+  />
+);
+`,
+      },
+      {
+        label: 'hardcoded max-w-[min(280px,100%)] inside SettingsCard action',
+        filePath: appFile,
+        expected: 'actionWidth',
+        code: `
+export const View = () => (
+  <SettingsCard
+    action={<Text className="max-w-[min(280px,100%)]">alice@example.com</Text>}
+    header="Email"
+  />
+);
+`,
+      },
+      {
+        label: 'Griffel makeStyles hardcoded maxWidth inside SettingsCard action',
+        filePath: appFile,
+        expected: 'actionWidth',
+        code: `
+const useStyles = makeStyles({
+  emailReadout: { maxWidth: 'min(280px, 100%)' },
+});
+export const View = () => {
+  const styles = useStyles();
+  return (
+    <SettingsCard
+      action={<Text className={mergeClasses(styles.emailReadout, 'text-fui-fg2')}>alice@example.com</Text>}
+      header="Email"
+    />
+  );
+};
+`,
+      },
+      {
         label: 'select-min-width workaround on SettingsCard action div',
         filePath: appFile,
         expected: 'actionWidth',
@@ -130,15 +175,21 @@ export const View = () => (
 
     const allowedCases: Array<LintCase & { readonly label: string }> = [
       {
-        label: 'exported SETTINGS_CONTROL_WIDTH_CLASS for custom non-input box',
+        label: 'exported SETTINGS_CONTROL_WIDTH_CLASS and SETTINGS_READOUT_MAX_WIDTH_CLASS',
         filePath: appFile,
         code: `
-import { SETTINGS_CONTROL_WIDTH_CLASS } from '@floway-dev/web-ui';
+import { SETTINGS_CONTROL_WIDTH_CLASS, SETTINGS_READOUT_MAX_WIDTH_CLASS } from '@floway-dev/web-ui';
 export const View = () => (
-  <SettingsExpanderItem
-    action={<div className={SETTINGS_CONTROL_WIDTH_CLASS}><Text>https://example.com</Text></div>}
-    header="Redirect URI"
-  />
+  <>
+    <SettingsExpanderItem
+      action={<div className={SETTINGS_CONTROL_WIDTH_CLASS}><Text>https://example.com</Text></div>}
+      header="Redirect URI"
+    />
+    <SettingsCard
+      action={<Text className={SETTINGS_READOUT_MAX_WIDTH_CLASS}>alice@example.com</Text>}
+      header="Email"
+    />
+  </>
 );
 `,
       },

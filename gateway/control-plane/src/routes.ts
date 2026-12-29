@@ -39,7 +39,7 @@ import { tokenUsage } from './token-usage/routes.ts';
 import { upstreamMetrics } from './upstream-metrics/routes.ts';
 import { createFetchSavedModels } from './upstreams/models.ts';
 import { createUpstreamRouteHandlers } from './upstreams/routes.ts';
-import { changeOwnPassword, createUser, deleteUser, getUserDirectory, listUsers, releaseRemovedUser, updateOwnEmail, updateOwnPreferences, updateUser } from './users/routes.ts';
+import { changeOwnPassword, createUser, deleteUser, deleteUserPasskeys, getUserDirectory, listUsers, releaseRemovedUser, updateOwnEmail, updateOwnPreferences, updateUser } from './users/routes.ts';
 import type { PluginManager } from '@floway-dev/gateway-plugins';
 import { getRepo } from '@floway-dev/gateway-repo';
 import {
@@ -311,6 +311,7 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
       .patch('/users/:id', zValidator('json', updateUserBody), updateUser)
       .delete('/users/:id', deleteUser)
       .delete('/users/:id/external-identity', releaseRemovedUser)
+      .delete('/users/:id/passkeys', deleteUserPasskeys)
       .get('/groups', listGroups)
       .post('/groups', zValidator('json', createGroupBody), createGroup)
       .patch('/groups/:id', zValidator('json', updateGroupBody), updateGroup)
