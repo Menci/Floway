@@ -1,4 +1,4 @@
-import { EyeOffRegular, EyeRegular, ShieldGlobe24Regular } from '@fluentui/react-icons';
+import { CloudLink24Regular, EyeOffRegular, EyeRegular } from '@fluentui/react-icons';
 import { useState, type FormEvent } from 'react';
 
 import { putSingleSignOn, testSingleSignOn, type SingleSignOnSettings } from '../../api/single-sign-on';
@@ -257,7 +257,7 @@ export function SingleSignOnSection({ groups, initialSettings }: {
         defaultOpen={draft.enabled}
         description={t('settings.singleSignOn.description')}
         header={t('settings.singleSignOn.title')}
-        icon={<ShieldGlobe24Regular />}
+        icon={<CloudLink24Regular />}
         revealOn={draft.enabled || saveError !== null || hasVisibleErrors}
       >
         <SettingsExpanderItem

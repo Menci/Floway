@@ -1,4 +1,4 @@
-import { DataUsage24Regular, Edit24Regular, LockClosed24Regular, Mail24Regular, ShieldGlobe24Regular } from '@fluentui/react-icons';
+import { CloudLink24Regular, DataUsage24Regular, Edit24Regular, LockClosed24Regular, Mail24Regular } from '@fluentui/react-icons';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useEffect, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
@@ -124,7 +124,7 @@ export default function DashboardSettings({ loaderData }: Route.ComponentProps) 
               ? t('settings.account.singleSignOn.descriptionNamed', { provider: providerName })
               : t('settings.account.singleSignOn.description')}
             header={t('settings.account.singleSignOn.title')}
-            icon={<ShieldGlobe24Regular />}
+            icon={<CloudLink24Regular />}
           />
         )}
 

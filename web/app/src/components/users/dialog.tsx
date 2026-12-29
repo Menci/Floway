@@ -1,4 +1,4 @@
-import { PersonRibbon24Regular, ShieldGlobe24Regular } from '@fluentui/react-icons';
+import { CloudLink24Regular, PersonRibbon24Regular } from '@fluentui/react-icons';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useCallback, useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
@@ -187,7 +187,7 @@ export function UserDialog(props: UserDialogProps) {
           </TruncationTooltip>}
           description={t('directory.users.form.singleSignOnDescription')}
           header={t('directory.users.form.singleSignOn')}
-          icon={<ShieldGlobe24Regular />}
+          icon={<CloudLink24Regular />}
         />
       )}
       <SettingsCard

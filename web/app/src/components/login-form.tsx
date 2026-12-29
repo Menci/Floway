@@ -1,4 +1,4 @@
-import { ShieldGlobe20Regular } from '@fluentui/react-icons';
+import { CloudLink20Regular } from '@fluentui/react-icons';
 import { useEffect, useState, type FormEvent } from 'react';
 import { useFetcher, useSearchParams } from 'react-router';
 
@@ -210,7 +210,7 @@ export function LoginForm() {
             className={`w-full ${CONTROL_ROW_CLASS}`}
             disabledFocusable={isSubmitting || isRedirecting}
             href={singleSignOn.start_url}
-            icon={isRedirecting ? <Spinner size="tiny" /> : <ShieldGlobe20Regular />}
+            icon={isRedirecting ? <Spinner size="tiny" /> : <CloudLink20Regular />}
             onClick={event => {
               if (isSubmitting || isRedirecting) {
                 event.preventDefault();

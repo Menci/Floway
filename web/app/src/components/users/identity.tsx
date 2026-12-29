@@ -1,4 +1,4 @@
-import { PersonRibbon16Regular, ShieldGlobe16Regular } from '@fluentui/react-icons';
+import { CloudLink16Regular, PersonRibbon16Regular } from '@fluentui/react-icons';
 
 import { useTranslation } from '../../i18n/translation';
 import { UserAvatar } from './avatar';
@@ -20,7 +20,7 @@ export function UserIdentity({ email, isAdmin, providerUsername, username }: {
       <span aria-label={t('directory.users.role.admin')} className="floway-admin-indicator inline-flex flex-none text-fui-fg2" role="img"><PersonRibbon16Regular aria-hidden style={{ width: 16, height: 16 }} /></span>
     </Tooltip>}
     {providerUsername !== undefined && <Tooltip content={t('directory.users.singleSignOn.description', { username: providerUsername })} relationship="label">
-      <span aria-label={t('directory.users.singleSignOn.description', { username: providerUsername })} className="inline-flex flex-none text-fui-fg2" role="img"><ShieldGlobe16Regular aria-hidden style={{ width: 16, height: 16 }} /></span>
+      <span aria-label={t('directory.users.singleSignOn.description', { username: providerUsername })} className="inline-flex flex-none text-fui-fg2" role="img"><CloudLink16Regular aria-hidden style={{ width: 16, height: 16 }} /></span>
     </Tooltip>}
   </span>;
 }
