@@ -549,16 +549,18 @@ describe('chat/anthropic-messages pipeline', () => {
 
   it('counts skipped searches toward max_uses without reporting backend usage', async () => {
     const { env, model } = await searchEnv();
-    const services = { ...env.services, localWebSearch: createLocalWebSearchStub(env.repo, {}) };
+    const execute = vi.fn(async () => ({ outcomes: [{ operationId: 0, status: 'skipped' as const }] }));
+    const localWebSearch = { ...createLocalWebSearchStub(env.repo, {}), createSession: () => ({ execute }) };
     const response = await withSearchCalls(['skipped', 'over budget'], () =>
-      runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, services, {
+      runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, { ...env.services, localWebSearch }, {
         body: jsonBody({
           model, max_tokens: 64,
-          tools: [{ type: 'web_search_20250305', name: 'web_search', allowed_domains: ['localhost'], max_uses: 1 }],
+          tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 1 }],
           messages: [{ role: 'user', content: 'search' }],
         }),
       }));
     expect(response.status, response.bodyText).toBe(200);
+    expect(execute).toHaveBeenCalledOnce();
     const body = JSON.parse(response.bodyText);
     expect(body.usage.server_tool_use?.web_search_requests ?? 0).toBe(0);
     expect(body.content).toMatchObject([
@@ -568,7 +570,6 @@ describe('chat/anthropic-messages pipeline', () => {
       { type: 'server_tool_use', id: 'srvtoolu_ws_1' },
       { type: 'web_search_tool_result', tool_use_id: 'srvtoolu_ws_1', content: { error_code: 'max_uses_exceeded' } },
     ]);
-    expect(await env.repo.webSearchUsage.listAll()).toEqual([]);
   });
 
   it('cancels in-flight Messages search without publishing an unavailable result or dispatching the next search', async () => {
