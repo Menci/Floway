@@ -203,7 +203,7 @@ export default function DashboardAdminSiteSettings({ loaderData }: Route.Compone
             save overwrite a value this page never saw. */}
         {loaderData.error
           ? <OutcomeMessageBar>{loaderData.error}</OutcomeMessageBar>
-          : <form className="grid gap-1" onSubmit={event => void handleSubmit(submit)(event)}>
+          : <form aria-label={t('settings.site.general')} className="grid gap-1" onSubmit={event => void handleSubmit(submit)(event)}>
               <SettingsCard
                 action={<Controller
                   control={control}
@@ -294,7 +294,7 @@ export default function DashboardAdminSiteSettings({ loaderData }: Route.Compone
 
               <div className="flex justify-start mt-3">
                 <Button appearance="primary" disabledFocusable={saving} type="submit">
-                  {t('settings.site.save')}
+                  {t('ui.save')}
                 </Button>
               </div>
             </form>}

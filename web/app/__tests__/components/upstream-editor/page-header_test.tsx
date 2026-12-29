@@ -78,7 +78,7 @@ describe('upstream editor pinned breadcrumb header', () => {
     expect(backLink.getAttribute('href')).toBe('/dashboard/providers/upstreams');
     expect(within(nav).getByRole('heading', { level: 1, name: 'Primary OpenAI' })).toBeTruthy();
 
-    const save = within(headerHost).getByRole<HTMLButtonElement>('button', { name: i18n.t('upstreams.editor.actions.save') });
+    const save = within(headerHost).getByRole<HTMLButtonElement>('button', { name: i18n.t('ui.save') });
     expect(save.disabled).toBe(true);
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit name' }));

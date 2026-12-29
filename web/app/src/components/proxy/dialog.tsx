@@ -183,7 +183,7 @@ export function ProxyDialog({ backoffs, onOpenChange, open, onSaved, record }: {
     actions={<DialogActions>
       <Button className="!whitespace-nowrap" disabled={saving || testing} onClick={requestClose}>{t('ui.cancel')}</Button>
       <Button className="!whitespace-nowrap" disabled={!canTest || saving} disabledFocusable={testing} onClick={() => void handleTest()}>{t('proxies.actions.test')}</Button>
-      <Button appearance="primary" className="!whitespace-nowrap" disabled={testing} disabledFocusable={saving} type="submit">{t('proxies.actions.save')}</Button>
+      <Button appearance="primary" className="!whitespace-nowrap" disabled={testing} disabledFocusable={saving} type="submit">{t('ui.save')}</Button>
     </DialogActions>}
     onOpenChange={(_, data) => {
       if (!data.open && !saving && !testing) requestClose();

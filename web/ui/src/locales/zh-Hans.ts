@@ -21,6 +21,7 @@ export const uiZhHans = {
   },
   on: '开',
   off: '关',
+  save: '保存',
   cancel: '取消',
   dismiss: '关闭',
   noOptions: '无可选项',

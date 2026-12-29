@@ -32,7 +32,7 @@ describe('user identity settings', () => {
         fireEvent.change(screen.getByLabelText(i18n.t('directory.users.form.password')), { target: { value: 'password' } });
       });
     }
-    await act(async () => { screen.getByRole('button', { name: i18n.t(mode === 'create' ? 'directory.users.actions.create' : 'directory.users.actions.save') }).click(); });
+    await act(async () => { screen.getByRole('button', { name: i18n.t(mode === 'create' ? 'directory.users.actions.create' : 'ui.save') }).click(); });
     expect(onSaved).toHaveBeenCalledOnce();
     expect(fetch).toHaveBeenCalledOnce();
     expect(fetch).toHaveBeenCalledWith(mode === 'create' ? '/api/users' : '/api/users/2', expect.objectContaining({
@@ -47,7 +47,7 @@ describe('user identity settings', () => {
     renderInApp(<OutcomeToastProvider><UserDialog mode="edit" user={user} groupIds={[]} actorId={1} groups={[]} onOpenChange={vi.fn()} onSaved={vi.fn(async () => {})} open /></OutcomeToastProvider>);
     await act(async () => {
       fireEvent.change(screen.getByLabelText(i18n.t('directory.users.form.email')), { target: { value: 'not-an-email' } });
-      screen.getByRole('button', { name: i18n.t('directory.users.actions.save') }).click();
+      screen.getByRole('button', { name: i18n.t('ui.save') }).click();
     });
     expect(screen.getByText(i18n.t('directory.users.validation.email'))).toBeTruthy();
     expect(fetch).not.toHaveBeenCalled();

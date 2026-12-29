@@ -274,7 +274,7 @@ export function UpstreamEditorPage({ data }: { data: UpstreamEditorLoaderData })
   // to send, and its credential gates are submit-time schema issues that only
   // Save can raise. An invalid colour draft counts as a change, keeping the
   // button live for the press that surfaces the field's own error.
-  const saveButton = !readOnly && <Button appearance="primary" disabled={data.mode === 'edit' && !hasUnsavedChanges} disabledFocusable={saving} icon={saving ? <Spinner size="tiny" /> : <SaveRegular />} onClick={() => void submitForm()}>{t('upstreams.editor.actions.save')}</Button>;
+  const saveButton = !readOnly && <Button appearance="primary" disabled={data.mode === 'edit' && !hasUnsavedChanges} disabledFocusable={saving} icon={saving ? <Spinner size="tiny" /> : <SaveRegular />} onClick={() => void submitForm()}>{t('ui.save')}</Button>;
   const unsavedNote = hasUnsavedChanges && <Text size={200} className="text-fui-fg2" wrap={false}>{t('upstreams.editor.unsaved')}</Text>;
   const currentBreadcrumbLabel = isPersisted(record)
     ? record.name

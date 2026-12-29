@@ -141,7 +141,7 @@ describe('dashboard settings', () => {
     fireEvent.click(screen.getByRole('button', { name: i18n.t('settings.account.email.title') }));
     const dialog = await screen.findByRole('dialog');
     const input = within(dialog).getByLabelText<HTMLInputElement>(i18n.t('settings.account.email.title'));
-    const saveButton = within(dialog).getByRole<HTMLButtonElement>('button', { name: i18n.t('settings.account.email.save') });
+    const saveButton = within(dialog).getByRole<HTMLButtonElement>('button', { name: i18n.t('ui.save') });
     expect(input.value).toBe('admin@example.com');
     expect(saveButton.disabled).toBe(true);
 
@@ -163,7 +163,7 @@ describe('dashboard settings', () => {
     const clearDialog = await screen.findByRole('dialog');
     const clearInput = within(clearDialog).getByLabelText<HTMLInputElement>(i18n.t('settings.account.email.title'));
     fireEvent.change(clearInput, { target: { value: '   ' } });
-    fireEvent.click(within(clearDialog).getByRole('button', { name: i18n.t('settings.account.email.save') }));
+    fireEvent.click(within(clearDialog).getByRole('button', { name: i18n.t('ui.save') }));
 
     await waitFor(() => expect(useAuthStore.getState().session!.user.email).toBeNull());
     const secondCall = fetch.mock.calls[1] as unknown as [string, RequestInit];
@@ -182,7 +182,7 @@ describe('dashboard settings', () => {
     const dialog = await screen.findByRole('dialog');
     const input = within(dialog).getByLabelText<HTMLInputElement>(i18n.t('settings.account.email.title'));
     fireEvent.change(input, { target: { value: 'taken@example.com' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: i18n.t('settings.account.email.save') }));
+    fireEvent.click(within(dialog).getByRole('button', { name: i18n.t('ui.save') }));
 
     await waitFor(() => expect(screen.getByText('Email already in use')).toBeTruthy());
     expect(screen.getByRole('dialog')).toBeTruthy();
@@ -204,7 +204,7 @@ describe('dashboard settings', () => {
 
     fireEvent.click(screen.getByRole('combobox', { name: i18n.t('settings.client.earlyStreamResponse.title') }));
     fireEvent.click(await screen.findByRole('option', { name: i18n.t('ui.on') }));
-    fireEvent.click(screen.getByRole('button', { name: i18n.t('settings.client.save') }));
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('ui.save') }));
 
     await waitFor(() => expect(fetch).toHaveBeenCalledOnce());
     const request = fetch.mock.calls[0] as unknown as [string, RequestInit];

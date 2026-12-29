@@ -307,7 +307,7 @@ function EmailDialog({
         <DialogActions>
           <Button disabled={saving} onClick={close}>{t('ui.cancel')}</Button>
           <Button appearance="primary" disabled={!dirty} disabledFocusable={saving} type="submit">
-            {t('settings.account.email.save')}
+            {t('ui.save')}
           </Button>
         </DialogActions>
       }

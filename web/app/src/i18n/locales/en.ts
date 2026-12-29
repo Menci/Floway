@@ -165,7 +165,6 @@ const en = {
         prefixInvalid: 'The prefix must end in /, use only letters, numbers, dots, underscores, hyphens, or slashes, and contain at most {{max, number}} characters.',
         prefixDescription: 'Matched as a literal prefix on incoming model IDs. Must end with /.',
         actions: {
-          save: 'Save changes',
           reorder: 'Reorder',
           remove: 'Remove',
         },
@@ -503,7 +502,6 @@ const en = {
         actions: {
           create: 'New alias',
           refresh: 'Refresh aliases',
-          save: 'Save',
           delete: 'Delete',
           addTarget: 'Add target',
           editNamed: 'Edit alias {{name}}',
@@ -829,7 +827,6 @@ const en = {
         newTopic: 'New topic',
         edit: 'Edit',
         delete: 'Delete',
-        save: 'Save',
         image: 'Add image URL',
         send: 'Send',
         stop: 'Stop',
@@ -916,7 +913,6 @@ const en = {
       },
       actions: {
         create: 'New proxy',
-        save: 'Save proxy',
         editNamed: 'Edit proxy {{name}}',
         test: 'Test',
         delete: 'Delete',
@@ -992,7 +988,6 @@ const en = {
       unavailable: '{{id}} (unavailable)',
       getKeyLink: 'Get API key',
       apiKeyLabel: 'API key',
-      save: 'Save search settings',
       toast: {
         save: {
           pending: 'Saving search settings',
@@ -1039,7 +1034,6 @@ const en = {
       actions: {
         create: 'Create',
         createAndReturn: 'Create and return',
-        save: 'Save',
         saveAndReturn: 'Save and return',
         copy: 'Copy',
         rotate: 'Rotate key',
@@ -1515,7 +1509,6 @@ const en = {
           delete: 'Delete user',
           deleteNamed: 'Delete user {{name}}',
           refresh: 'Refresh users and groups',
-          save: 'Save changes',
         },
         toast: {
           create: {
@@ -1634,7 +1627,6 @@ const en = {
         invalidName: 'Enter a name between 1 and 64 characters.',
         actions: {
           create: 'New group',
-          save: 'Save changes',
           edit: 'Edit group',
           delete: 'Delete group',
           add: 'Add member',
@@ -1704,7 +1696,6 @@ const en = {
         add: 'New rule',
         edit: 'Edit rule',
         delete: 'Delete rule',
-        save: 'Save rule',
         refresh: 'Refresh permissions',
         clearFilters: 'Clear filters',
         removeScopeSegment: 'Remove last scope segment',
@@ -2026,7 +2017,6 @@ const en = {
           notSet: 'Not set',
           placeholder: 'name@example.com',
           removeHint: 'Leave blank to remove.',
-          save: 'Save',
           updated: 'Email updated',
           invalid: 'Enter a valid email address.',
         },
@@ -2079,7 +2069,6 @@ const en = {
           renameDialog: {
             title: 'Rename passkey',
             nameLabel: 'Passkey name',
-            save: 'Save',
             success: 'Passkey renamed',
           },
           deleteDialog: {
@@ -2131,7 +2120,6 @@ const en = {
           title: 'Offload large request fields',
           description: 'Stream large fields (e.g. Base64 media) through file storage to prevent OOM with extra storage I/O',
         },
-        save: 'Save',
         updated: 'Site settings saved',
         validation: {
           tooLong: 'Enter at most {{max}} characters.',
@@ -2174,7 +2162,6 @@ const en = {
         test: 'Test discovery',
         testSucceeded: 'OpenID Connect discovery succeeded',
         testFailed: 'Discovery check failed',
-        save: 'Save single sign-on settings',
         saved: 'Single sign-on settings saved',
         validation: {
           required: 'Required when single sign-on is turned on.',
@@ -2204,7 +2191,6 @@ const en = {
             key: 'Services → API keys in the sidebar, then open a key',
           },
         },
-        save: 'Save client settings',
         saved: 'Client settings saved',
         inheritedValue: '{{value}} ({{source}})',
         perProtocol: 'Per protocol',

@@ -162,7 +162,6 @@ const zhHansCN = {
         prefixInvalid: '前缀必须以 / 结尾，只能包含字母、数字、点、下划线、连字符或斜杠，且不超过 {{max, number}} 个字符。',
         prefixDescription: '作为字面前缀匹配传入的模型 ID，必须以 / 结尾。',
         actions: {
-          save: '保存更改',
           reorder: '拖动排序',
           remove: '移除',
         },
@@ -498,7 +497,6 @@ const zhHansCN = {
         actions: {
           create: '新建别名',
           refresh: '刷新别名',
-          save: '保存',
           delete: '删除',
           addTarget: '添加目标',
           editNamed: '编辑别名 {{name}}',
@@ -823,7 +821,6 @@ const zhHansCN = {
         newTopic: '新话题',
         edit: '编辑',
         delete: '删除',
-        save: '保存',
         image: '添加图片 URL',
         send: '发送',
         stop: '停止',
@@ -910,7 +907,6 @@ const zhHansCN = {
       },
       actions: {
         create: '新建代理',
-        save: '保存代理',
         editNamed: '编辑代理 {{name}}',
         test: '测试',
         delete: '删除',
@@ -984,7 +980,6 @@ const zhHansCN = {
       unavailable: '{{id}}（不可用）',
       getKeyLink: '获取 API 密钥',
       apiKeyLabel: 'API 密钥',
-      save: '保存搜索设置',
       toast: {
         save: {
           pending: '正在保存搜索设置',
@@ -1030,7 +1025,6 @@ const zhHansCN = {
       actions: {
         create: '创建',
         createAndReturn: '创建并返回',
-        save: '保存',
         saveAndReturn: '保存并返回',
         copy: '复制',
         rotate: '轮换 API 密钥',
@@ -1504,7 +1498,6 @@ const zhHansCN = {
           delete: '删除用户',
           deleteNamed: '删除用户 {{name}}',
           refresh: '刷新用户和用户组',
-          save: '保存更改',
         },
         toast: {
           create: {
@@ -1617,7 +1610,6 @@ const zhHansCN = {
         invalidName: '请输入 1 至 64 个字符的名称。',
         actions: {
           create: '新建用户组',
-          save: '保存更改',
           edit: '编辑用户组',
           delete: '删除用户组',
           add: '添加成员',
@@ -1686,7 +1678,6 @@ const zhHansCN = {
         add: '新建规则',
         edit: '编辑规则',
         delete: '删除规则',
-        save: '保存规则',
         refresh: '刷新权限',
         clearFilters: '清除筛选',
         removeScopeSegment: '移除范围最后一段',
@@ -1995,7 +1986,6 @@ const zhHansCN = {
           notSet: '未设置',
           placeholder: 'name@example.com',
           removeHint: '留空保存可移除邮箱。',
-          save: '保存',
           updated: '邮箱已更新',
           invalid: '请输入有效的邮箱地址。',
         },
@@ -2047,7 +2037,6 @@ const zhHansCN = {
           renameDialog: {
             title: '重命名通行密钥',
             nameLabel: '通行密钥名称',
-            save: '保存',
             success: '通行密钥已重命名',
           },
           deleteDialog: {
@@ -2099,7 +2088,6 @@ const zhHansCN = {
           title: '暂存大请求字段',
           description: '将大型字段（如 Base64 媒体）流式暂存至文件存储以防止 OOM，会增加存储 I/O 开销',
         },
-        save: '保存',
         updated: '站点设置已保存',
         validation: {
           tooLong: '最多输入 {{max}} 个字符。',
@@ -2142,7 +2130,6 @@ const zhHansCN = {
         test: '测试发现文档',
         testSucceeded: 'OpenID Connect 发现文档校验通过',
         testFailed: '发现文档校验失败',
-        save: '保存单点登录设置',
         saved: '单点登录设置已保存',
         validation: {
           required: '启用单点登录时此项必填。',
@@ -2172,7 +2159,6 @@ const zhHansCN = {
             key: '侧边栏“服务 → API 密钥”，打开具体密钥',
           },
         },
-        save: '保存客户端设置',
         saved: '客户端设置已保存',
         inheritedValue: '{{value}}（{{source}}）',
         perProtocol: '按协议设置',
