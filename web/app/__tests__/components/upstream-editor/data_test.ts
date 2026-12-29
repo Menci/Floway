@@ -4,7 +4,7 @@ import type { UpstreamRecord } from '../../../src/api/types';
 import {
   canFetchModelCatalog,
   createBody,
-  hasLocalManualCatalog,
+  fetchesRemoteCatalog,
   isPluginConfigReadOnly,
   manualModelsSupported,
   previewRecord,
@@ -101,17 +101,17 @@ test('catalog capabilities derive from the owning web registration catalogMode',
 
   withMockUpstreamWebRegistrations(registrations, () => {
     const remote = makeRecord('acme-remote');
-    expect(hasLocalManualCatalog(remote)).toBe(false);
+    expect(fetchesRemoteCatalog(remote, remote.config)).toBe(true);
     expect(manualModelsSupported(remote)).toBe(false);
     expect(canFetchModelCatalog(remote, remote.config)).toBe(true);
 
     const local = makeRecord('acme-local');
-    expect(hasLocalManualCatalog(local)).toBe(true);
+    expect(fetchesRemoteCatalog(local, local.config)).toBe(false);
     expect(manualModelsSupported(local)).toBe(true);
     expect(canFetchModelCatalog(local, local.config)).toBe(false);
 
     const hybrid = makeRecord('acme-hybrid');
-    expect(hasLocalManualCatalog(hybrid)).toBe(false);
+    expect(fetchesRemoteCatalog(hybrid, hybrid.config)).toBe(true);
     expect(manualModelsSupported(hybrid)).toBe(true);
     expect(canFetchModelCatalog(hybrid, hybrid.config)).toBe(true);
   });

@@ -13,7 +13,7 @@ export interface AdaptiveTimeProps {
   readonly className?: string | undefined;
   readonly direction?: 'past' | 'any' | undefined;
   readonly focusable?: boolean | undefined;
-  readonly format?: ((parts: AdaptiveTimeParts) => string) | undefined;
+  readonly format?: ((parts: AdaptiveTimeParts, now: number) => string) | undefined;
   readonly intervalMs?: number | undefined;
   readonly style?: Intl.RelativeTimeFormatStyle | undefined;
   readonly tooltip?: boolean | undefined;
@@ -33,7 +33,7 @@ export function AdaptiveTime({
   const locale = useLocale();
   const now = useNow(intervalMs);
   const parts = adaptiveTimeParts(value, locale, { now, direction, style });
-  const label = format ? format(parts) : parts.text;
+  const label = format ? format(parts, now) : parts.text;
   const iso = typeof value === 'string' ? value : new Date(value).toISOString();
   const canFocus = focusable ?? tooltip;
 
