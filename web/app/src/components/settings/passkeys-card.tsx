@@ -1,6 +1,7 @@
 import {
   DeleteRegular,
   EditRegular,
+  ErrorCircle16Regular,
   PersonPasskey24Regular,
 } from '@fluentui/react-icons';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -22,19 +23,16 @@ import {
 import { useTranslation } from '../../i18n/translation';
 import { useAuthStore } from '../../stores/auth-store';
 import { useBootstrapStore } from '../../stores/bootstrap-store';
-import {
-  PasskeysPreviewBar,
-  usePasskeysPreviewOptions,
-  type PasskeysMetadataColorVariant,
-} from './passkeys-preview-bar';
 import { PASSKEY_NAME_MAX_LENGTH } from '@floway-dev/gateway-contracts';
 import { useLocale } from '@floway-dev/web-i18n';
-import { dateTime, shortDate } from '@floway-dev/web-lib';
+import { dateTime, relativeTime, shortDate, useNow } from '@floway-dev/web-lib';
 import {
   ConfirmDialog,
   DialogShell,
+  InfoTooltipButton,
   Input,
   OutcomeMessageBar,
+  SettingsCard,
   SettingsExpander,
   SettingsExpanderItem,
   TooltipIconButton,
@@ -67,32 +65,44 @@ const renamePasskeySchema = z.object({
     .max(PASSKEY_NAME_MAX_LENGTH, 'settings.account.passkeys.validation.nameMax'),
 });
 
+const UNAVAILABLE_TOOLTIP_POSITIONING = {
+  position: 'above',
+  align: 'end',
+  overflowBoundaryPadding: 12,
+} as const;
+const RELATIVE_TIME_TICK_MS = 60_000;
+
+const formatAdaptivePastTime = (value: string, locale: string, now: number): string => {
+  const timestamp = Date.parse(value);
+  const effectiveNow = Number.isFinite(timestamp) ? Math.max(now, timestamp) : now;
+  return relativeTime(value, locale, { now: effectiveNow }) ?? shortDate(value, locale);
+};
+
 function PasskeyMetadata({
-  colorVariant,
+  now,
   passkey,
 }: {
-  colorVariant: PasskeysMetadataColorVariant;
+  now: number;
   passkey: PasskeyRecord;
 }) {
   const { t } = useTranslation();
   const locale = useLocale();
-  const subtleClass = colorVariant === 'unified-fg2' ? 'text-fui-fg2' : 'text-fui-fg3';
   return (
     <span className="inline-flex flex-wrap items-center gap-x-1 text-fui-fg2">
       <Tooltip content={dateTime(passkey.createdAt, locale)} relationship="description">
         <time className="winui-focus-rect text-fui-base200 text-fui-fg2" dateTime={passkey.createdAt} tabIndex={0}>
-          {t('settings.account.passkeys.createdAt', { date: shortDate(passkey.createdAt, locale) })}
+          {t('settings.account.passkeys.createdAt', { date: formatAdaptivePastTime(passkey.createdAt, locale, now) })}
         </time>
       </Tooltip>
-      <Text aria-hidden className={subtleClass} size={200}>/</Text>
+      <Text aria-hidden className="text-fui-fg2" size={200}>/</Text>
       {passkey.lastUsedAt !== null ? (
         <Tooltip content={dateTime(passkey.lastUsedAt, locale)} relationship="description">
           <time className="winui-focus-rect text-fui-base200 text-fui-fg2" dateTime={passkey.lastUsedAt} tabIndex={0}>
-            {t('settings.account.passkeys.lastUsedAt', { date: shortDate(passkey.lastUsedAt, locale) })}
+            {t('settings.account.passkeys.lastUsedAt', { date: formatAdaptivePastTime(passkey.lastUsedAt, locale, now) })}
           </time>
         </Tooltip>
       ) : (
-        <Text className={subtleClass} size={200}>
+        <Text className="text-fui-fg2" size={200}>
           {t('settings.account.passkeys.neverUsed')}
         </Text>
       )}
@@ -267,12 +277,11 @@ export function AccountPasskeysCard({
   loadError: string | null;
 }) {
   const { t } = useTranslation();
-  const locale = useLocale();
   const toasts = useOutcomeToasts();
+  const now = useNow(RELATIVE_TIME_TICK_MS);
   const replacePasskeyCount = useAuthStore(state => state.replacePasskeyCount);
   const bootstrapRuntime = useBootstrapStore(state => state.runtime);
   const bootstrapPasskey = useBootstrapStore(state => state.passkey);
-  const preview = usePasskeysPreviewOptions();
 
   const [prevInitialData, setPrevInitialData] = useState(initialData);
   const [passkeys, setPasskeys] = useState<PasskeyRecord[]>(() => initialData?.passkeys ?? []);
@@ -306,7 +315,7 @@ export function AccountPasskeysCard({
     && typeof window !== 'undefined'
     && window.location.origin !== originState.origin;
 
-  const liveUnavailableReason: string | null = (() => {
+  const unavailableReason: string | null = (() => {
     if (originState === null) return null;
     if (!originState.ready) {
       return originState.reason === 'ip-address'
@@ -320,46 +329,31 @@ export function AccountPasskeysCard({
     return null;
   })();
 
-  const previewPasskeys: PasskeyRecord[] = preview.options.mode === 'ready' && passkeys.length === 0
-    ? [
-        {
-          id: 'preview-1',
-          name: 'YubiKey 5C NFC',
-          deviceType: 'singleDevice',
-          backedUp: false,
-          transports: ['usb', 'nfc'],
-          aaguid: '00000000-0000-0000-0000-000000000000',
-          createdAt: '2026-12-16T08:00:00.000Z',
-          lastUsedAt: null,
-        },
-        {
-          id: 'preview-2',
-          name: 'MacBook Pro Touch ID',
-          deviceType: 'multiDevice',
-          backedUp: true,
-          transports: ['internal'],
-          aaguid: '00000000-0000-0000-0000-000000000000',
-          createdAt: '2026-12-25T10:30:00.000Z',
-          lastUsedAt: '2026-12-29T18:15:00.000Z',
-        },
-      ]
-    : passkeys;
+  if (unavailableReason !== null) {
+    return (
+      <SettingsCard
+        action={
+          <span className="inline-flex items-center gap-1">
+            <Text className="text-fui-fg2" size={300}>
+              {t('settings.account.passkeys.unavailable.label')}
+            </Text>
+            <InfoTooltipButton
+              content={unavailableReason}
+              icon={<ErrorCircle16Regular />}
+              label={t('settings.account.passkeys.unavailable.reasonLabel')}
+              positioning={UNAVAILABLE_TOOLTIP_POSITIONING}
+            />
+          </span>
+        }
+        description={t('settings.account.passkeys.description')}
+        header={t('settings.account.passkeys.title')}
+        icon={<PersonPasskey24Regular />}
+      />
+    );
+  }
 
-  const unavailableReason: string | null = preview.options.mode === 'ready'
-    ? null
-    : preview.options.mode === 'unconfigured'
-      ? t('settings.account.passkeys.unavailable.missingOrigin')
-      : liveUnavailableReason;
-
-  const hasPasskeys = previewPasskeys.length > 0;
-  const isUnavailable = unavailableReason !== null;
-  const canRegister = preview.options.mode === 'ready'
-    ? true
-    : loadError === null && !isUnavailable && originState?.ready === true;
-  const showPasskeyRows = !isUnavailable || preview.options.unavailableList === 'keep-list';
-  const isZh = locale.startsWith('zh');
-  const shortAddLabel = isZh ? '添加' : 'Add';
-  const optionAHeader = isZh ? '添加新通行密钥' : t('settings.account.passkeys.addRowTitle');
+  const hasPasskeys = passkeys.length > 0;
+  const canRegister = loadError === null && originState?.ready === true;
 
   const handleAdded = (created: PasskeyRecord) => {
     const next = [...passkeys, created];
@@ -395,13 +389,9 @@ export function AccountPasskeysCard({
   return (
     <>
       <SettingsExpander
-        action={isUnavailable ? (
+        action={hasPasskeys ? (
           <Text className="text-fui-fg2" size={300}>
-            {t('settings.account.passkeys.unavailable.label')}
-          </Text>
-        ) : hasPasskeys ? (
-          <Text className="text-fui-fg2" size={300}>
-            {t('settings.account.passkeys.count', { count: previewPasskeys.length })}
+            {t('settings.account.passkeys.count', { count: passkeys.length })}
           </Text>
         ) : (
           <Button
@@ -413,17 +403,12 @@ export function AccountPasskeysCard({
         )}
         contentFlush
         description={t('settings.account.passkeys.description')}
-        expandable={hasPasskeys || isUnavailable}
+        expandable={hasPasskeys}
         header={t('settings.account.passkeys.title')}
         icon={<PersonPasskey24Regular />}
-        revealOn={revealAfterAdd || preview.revealCounter > 0}
+        revealOn={revealAfterAdd}
       >
-        {unavailableReason !== null && (
-          <div className="px-4 py-3">
-            <OutcomeMessageBar intent="warning">{unavailableReason}</OutcomeMessageBar>
-          </div>
-        )}
-        {showPasskeyRows && previewPasskeys.map(passkey => (
+        {passkeys.map(passkey => (
           <SettingsExpanderItem
             action={
               <div className="flex items-center gap-1">
@@ -445,47 +430,23 @@ export function AccountPasskeysCard({
                 />
               </div>
             }
-            description={<PasskeyMetadata colorVariant={preview.options.metadataColor} passkey={passkey} />}
+            description={<PasskeyMetadata now={now} passkey={passkey} />}
             header={passkey.name}
             key={passkey.id}
           />
         ))}
-        {!isUnavailable && (
-          preview.options.addRow === 'B' ? (
-            <SettingsExpanderItem
-              action={
-                <Button
-                  disabled={!canRegister}
-                  onClick={() => addDialog.open()}
-                >
-                  {t('settings.account.passkeys.add')}
-                </Button>
-              }
-              contentAlignment="left"
-            />
-          ) : (
-            <SettingsExpanderItem
-              action={
-                <Button
-                  disabled={!canRegister}
-                  onClick={() => addDialog.open()}
-                >
-                  {preview.options.addRow === 'A' ? shortAddLabel : t('settings.account.passkeys.add')}
-                </Button>
-              }
-              header={preview.options.addRow === 'A' ? optionAHeader : t('settings.account.passkeys.addRowTitle')}
-            />
-          )
-        )}
-      </SettingsExpander>
-
-      {import.meta.env.DEV && (
-        <PasskeysPreviewBar
-          isLiveUnavailable={liveUnavailableReason !== null}
-          onUpdate={preview.update}
-          options={preview.options}
+        <SettingsExpanderItem
+          action={
+            <Button
+              disabled={!canRegister}
+              onClick={() => addDialog.open()}
+            >
+              {t('settings.account.passkeys.addShort')}
+            </Button>
+          }
+          header={t('settings.account.passkeys.addRowTitle')}
         />
-      )}
+      </SettingsExpander>
 
       {!hasPasskeys && loadError && <OutcomeMessageBar>{loadError}</OutcomeMessageBar>}
 

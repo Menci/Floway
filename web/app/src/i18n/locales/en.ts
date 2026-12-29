@@ -2050,6 +2050,7 @@ const en = {
           title: 'Passkeys',
           description: 'Sign in quickly with biometrics, a security key, or your password manager',
           add: 'Add passkey',
+          addShort: 'Add',
           addRowTitle: 'Add another passkey',
           count_one: '{{count, number}} passkey',
           count_other: '{{count, number}} passkeys',
@@ -2080,9 +2081,10 @@ const en = {
           },
           unavailable: {
             label: 'Unavailable',
-            missingOrigin: 'Passkeys require an External URL in Site settings before they can be used.',
-            ipOrigin: 'Passkeys require a domain name or localhost as External URL. IP addresses are not supported.',
-            originMismatch: 'Passkeys are bound to {{origin}}. Open Floway at that address to add a passkey.',
+            reasonLabel: 'Why passkeys are unavailable',
+            missingOrigin: 'External URL is not configured. Set External URL in Site settings to enable passkeys.',
+            ipOrigin: 'External URL is set to an IP address, which passkeys do not support. Set a domain name or localhost in Site settings.',
+            originMismatch: 'Passkeys are bound to {{origin}}. Open Floway at that address to manage passkeys.',
             unsupportedBrowser: 'This browser does not support passkeys.',
           },
           validation: {
