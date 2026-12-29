@@ -145,6 +145,7 @@ export function createTestPipelineEnv(options: TestPipelineEnvBaseOptions & { re
     runtimeLocation: options.runtimeLocation ?? 'LOCAL',
     bindings,
     dump: options.dump ?? null,
+    clientSignal: new AbortController().signal,
   });
   return { repo, fileStore, dumpStubs, bindings, services };
 }

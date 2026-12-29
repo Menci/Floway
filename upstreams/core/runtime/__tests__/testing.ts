@@ -51,6 +51,7 @@ export const STUB_UPSTREAM_OPTIONS: UpstreamOptionValues = {
   geminiGenerateContentWebSearch: 'native',
   inlineSystem: 'keep',
   instructionRole: 'preserve',
+  onClientDisconnect: 'cancel',
   openaiChatCompletionsCustomTools: 'native',
   openaiResponsesAgentMessages: 'native',
   openaiResponsesCollaboration: 'native',
@@ -99,11 +100,12 @@ export const stubUpstreamResponsesSession = (secret = 'test-secret'): UpstreamRe
 });
 
 export const stubUpstreamServices = (
-  overrides: Partial<Pick<UpstreamServices, 'http' | 'ws' | 'gracefulInterrupt' | 'repo' | 'responsesSession' | 'fileStore'>> = {},
+  overrides: Partial<Pick<UpstreamServices, 'http' | 'ws' | 'attemptRetention' | 'gracefulInterrupt' | 'repo' | 'responsesSession' | 'fileStore'>> = {},
 ) => ({
   http: overrides.http ?? { fetcher: () => directFetcher },
   repo: overrides.repo ?? stubUpstreamRuntimeRepo(),
   ...(overrides.ws !== undefined ? { ws: overrides.ws } : {}),
+  ...(overrides.attemptRetention !== undefined ? { attemptRetention: overrides.attemptRetention } : {}),
   ...(overrides.gracefulInterrupt !== undefined ? { gracefulInterrupt: overrides.gracefulInterrupt } : {}),
   ...(overrides.responsesSession !== undefined ? { responsesSession: overrides.responsesSession } : {}),
   ...(overrides.fileStore !== undefined ? { fileStore: overrides.fileStore } : {}),

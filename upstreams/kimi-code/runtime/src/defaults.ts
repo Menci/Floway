@@ -4,6 +4,7 @@ export const KIMI_CODE_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   vendorDialect: 'standard',
   usageCachedTokensAccounting: 'auto',
   stripPromptCacheKey: false,
+  onClientDisconnect: 'cancel',
   instructionRole: 'preserve',
   inlineSystem: 'keep',
   emptyToolsToolChoiceNone: false,

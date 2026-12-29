@@ -20,6 +20,7 @@ const BASE_DEFAULTS: UpstreamOptionDefaults = {
   vendorDialect: 'standard',
   usageCachedTokensAccounting: 'auto',
   stripPromptCacheKey: false,
+  onClientDisconnect: 'cancel',
   instructionRole: 'preserve',
   inlineSystem: 'keep',
   emptyToolsToolChoiceNone: false,

@@ -1,6 +1,7 @@
 import {
   createDispatchUpstreamStage,
   createRecordMeteringStage,
+  createRetainOnClientDisconnectStage,
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
 } from '../../common/index.ts';
@@ -29,6 +30,7 @@ export const anthropicMessagesTarget = compose({
   request: CHAT_ANTHROPIC_TARGET_REQUEST,
   response: GATEWAY_CORE_RESPONSE,
   stages: [
+    createRetainOnClientDisconnectStage('anthropicMessages'),
     createRecordMeteringStage('anthropicMessages', {
       operation: 'chat',
       isFirstOutputToken: isAnthropicMessagesFirstOutputToken,
@@ -61,6 +63,7 @@ export const anthropicMessagesCountTokensTarget = compose({
   request: CHAT_ANTHROPIC_TARGET_REQUEST,
   response: GATEWAY_CORE_RESPONSE,
   stages: [
+    createRetainOnClientDisconnectStage('anthropicMessagesCountTokens'),
     createRecordMeteringStage('anthropicMessagesCountTokens', {
       operation: 'chat',
     }),

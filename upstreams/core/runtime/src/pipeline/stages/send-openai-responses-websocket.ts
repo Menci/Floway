@@ -560,200 +560,218 @@ export const createSendOpenAIResponsesWebSocketStage = <
         };
       }
 
-      try {
-        await handle.connection.sendText(captured.wireBody, { signal: scope.signal });
-      } catch (error) {
-        if (scope.signal.aborted) {
-          captured.abort(scope.signal.reason);
-          await handle.discard(scope.signal.reason);
-          return {
-            response: err(abortedHttpTransportFailure(scope.signal, error)),
-            'outbound.dialStartedAt': dialStartedAt,
-          };
-        }
-        const bodySourceError = findHttpBodySourceError(error);
-        if (bodySourceError !== null) {
-          captured.failBodySource(bodySourceError);
-          await handle.discard(bodySourceError);
-          throw bodySourceError;
-        }
-        captured.fail(error);
-        await handle.discard(error);
-        const transportErr = handle.reused
-          ? new WebSocketStaleConnectionError(
-              error instanceof Error ? error.message : String(error),
-              error,
-            )
-          : (error instanceof Error ? error : new HttpTransportError(error));
+      if (scope.signal.aborted) {
+        captured.abort(scope.signal.reason);
         return {
-          response: transportError(transportErr),
+          response: abortedError(scope.signal),
           'outbound.dialStartedAt': dialStartedAt,
         };
       }
-
-      const recorder = captured.recorder;
-      const reader = handle.connection.readable.getReader();
-      let released = false;
-      const releaseReader = (): void => {
-        if (released) return;
-        released = true;
-        reader.releaseLock();
-      };
+      const attemptRetention = scope.services.attemptRetention;
+      attemptRetention?.arm();
+      let transferredToStream = false;
 
       try {
-        while (true) {
-          let step: ReadableStreamReadResult<WebSocketMessage>;
-          try {
-            step = await readFirstMessageWithAbort(reader, handle, scope.signal);
-          } catch (error) {
-            releaseReader();
-            await handle.discard(error);
-            if (scope.signal.aborted) {
-              recorder?.cancel(scope.signal.reason);
-              return {
-                response: err(abortedHttpTransportFailure(scope.signal, error)),
-                'outbound.dialStartedAt': dialStartedAt,
-              };
-            }
-            recorder?.fail(error);
-            const transportErr = handle.reused
-              ? new WebSocketStaleConnectionError(
-                  error instanceof Error ? error.message : String(error),
-                  error,
-                )
-              : (error instanceof Error ? error : new HttpTransportError(error));
+        try {
+          await handle.connection.sendText(captured.wireBody, { signal: scope.signal });
+        } catch (error) {
+          if (scope.signal.aborted) {
+            captured.abort(scope.signal.reason);
+            await handle.discard(scope.signal.reason);
             return {
-              response: transportError(transportErr),
+              response: err(abortedHttpTransportFailure(scope.signal, error)),
               'outbound.dialStartedAt': dialStartedAt,
             };
           }
-
-          if (step.done) {
-            releaseReader();
-            await handle.discard('upstream websocket closed before first response event');
-            if (scope.signal.aborted) {
-              recorder?.cancel(scope.signal.reason);
-              return {
-                response: err(abortedHttpTransportFailure(scope.signal)),
-                'outbound.dialStartedAt': dialStartedAt,
-              };
-            }
-            const closeInfo = handle.connection.closeInfo;
-            const message = closeInfo !== null
-              ? `Upstream WebSocket closed before first response event (code ${closeInfo.code}${closeInfo.reason ? `: ${closeInfo.reason}` : ''})`
-              : 'Upstream WebSocket closed before first response event';
-            const eofErr = handle.reused
-              ? new WebSocketStaleConnectionError(message)
-              : new HttpTransportError(new Error(message));
-            recorder?.fail(eofErr);
-            return {
-              response: transportError(eofErr),
-              'outbound.dialStartedAt': dialStartedAt,
-            };
+          const bodySourceError = findHttpBodySourceError(error);
+          if (bodySourceError !== null) {
+            captured.failBodySource(bodySourceError);
+            await handle.discard(bodySourceError);
+            throw bodySourceError;
           }
-
-          const message = step.value;
-          if (message.kind !== 'text') {
-            releaseReader();
-            const binaryErr = new UpstreamContractError(
-              'Upstream WebSocket emitted unexpected binary frame before first response event',
-              { status: 200, contentType: 'application/json', bodySnippet: '<binary>', headers: [] },
-            );
-            recorder?.fail(binaryErr);
-            await handle.discard(binaryErr);
-            return {
-              response: transportError(binaryErr),
-              'outbound.dialStartedAt': dialStartedAt,
-            };
-          }
-
-          const parsedResult = parseJsonObjectFrame(message.text);
-          if (!parsedResult.ok) {
-            releaseReader();
-            const contractErr = new UpstreamContractError(
-              parsedResult.error.message,
-              { status: 200, contentType: 'application/json', bodySnippet: message.text.slice(0, 1024), headers: [] },
-            );
-            recorder?.fail(contractErr);
-            await handle.discard(contractErr);
-            return {
-              response: transportError(contractErr),
-              'outbound.dialStartedAt': dialStartedAt,
-            };
-          }
-
-          const parsed = parsedResult.value;
-          if (parsed.type === 'ping') continue;
-
-          if (parsed.type === 'error') {
-            releaseReader();
-            const errorHead = parsePreStreamErrorHead(parsed);
-            // A 401 error on an open socket invalidates the authenticated
-            // handshake; tear down the socket so an outer 401 refresh retry
-            // reconnects with the refreshed Authorization header.
-            if (errorHead.status === 401) {
-              await handle.discard('upstream websocket returned 401');
-            }
-            if (recorder !== undefined) {
-              recorder.recordResponse(errorHead);
-              recorder.recordChunk(utf8Encoder.encode(message.text));
-              recorder.finish();
-            }
-            return {
-              response: decodeProtocolErrorBody('openaiResponses', errorHead, { kind: 'json', value: parsed }),
-              'outbound.dialStartedAt': dialStartedAt,
-            };
-          }
-
-          if (controlEventHandler?.(parsed, scope.detach) === true) {
-            continue;
-          }
-
-          if (!isOpenAIResponsesStreamEvent(parsed)) {
-            releaseReader();
-            const contractErr = new UpstreamContractError(
-              'Malformed upstream OpenAI Responses WebSocket event: missing string "type"',
-              { status: 200, contentType: 'application/json', bodySnippet: message.text.slice(0, 1024), headers: [] },
-            );
-            recorder?.fail(contractErr);
-            await handle.discard(contractErr);
-            return {
-              response: transportError(contractErr),
-              'outbound.dialStartedAt': dialStartedAt,
-            };
-          }
-
-          const head: HttpResponseHead = {
-            status: 200,
-            headers: handle.reused
-              ? []
-              : handshakeHeadersForFirstTurn(handle.connection.responseHeaders),
-          };
-          recorder?.recordResponse(head);
-          const firstIsTerminal = isOpenAIResponsesTerminalEvent(parsed);
-          released = true; // Ownership transferred to stream wrapper.
-          const stream = createOpenAIResponsesWebSocketEventStream(
-            scope,
-            handle,
-            reader,
-            {
-              event: parsed,
-              raw: message.text,
-            },
-            firstIsTerminal,
-            controlEventHandler,
-            options.supportsGracefulInterrupt === true ? (scope.services.gracefulInterrupt ?? null) : null,
-            recorder,
-          );
+          captured.fail(error);
+          await handle.discard(error);
+          const transportErr = handle.reused
+            ? new WebSocketStaleConnectionError(
+                error instanceof Error ? error.message : String(error),
+                error,
+              )
+            : (error instanceof Error ? error : new HttpTransportError(error));
           return {
-            response: operationOk(head, stream),
+            response: transportError(transportErr),
             'outbound.dialStartedAt': dialStartedAt,
           };
         }
-      } catch (error) {
-        releaseReader();
-        await handle.discard(error);
-        throw error;
+
+        const recorder = captured.recorder;
+        const reader = handle.connection.readable.getReader();
+        let released = false;
+        const releaseReader = (): void => {
+          if (released) return;
+          released = true;
+          reader.releaseLock();
+        };
+
+        try {
+          while (true) {
+            let step: ReadableStreamReadResult<WebSocketMessage>;
+            try {
+              step = await readFirstMessageWithAbort(reader, handle, scope.signal);
+            } catch (error) {
+              releaseReader();
+              await handle.discard(error);
+              if (scope.signal.aborted) {
+                recorder?.cancel(scope.signal.reason);
+                return {
+                  response: err(abortedHttpTransportFailure(scope.signal, error)),
+                  'outbound.dialStartedAt': dialStartedAt,
+                };
+              }
+              recorder?.fail(error);
+              const transportErr = handle.reused
+                ? new WebSocketStaleConnectionError(
+                    error instanceof Error ? error.message : String(error),
+                    error,
+                  )
+                : (error instanceof Error ? error : new HttpTransportError(error));
+              return {
+                response: transportError(transportErr),
+                'outbound.dialStartedAt': dialStartedAt,
+              };
+            }
+
+            if (step.done) {
+              releaseReader();
+              await handle.discard('upstream websocket closed before first response event');
+              if (scope.signal.aborted) {
+                recorder?.cancel(scope.signal.reason);
+                return {
+                  response: err(abortedHttpTransportFailure(scope.signal)),
+                  'outbound.dialStartedAt': dialStartedAt,
+                };
+              }
+              const closeInfo = handle.connection.closeInfo;
+              const message = closeInfo !== null
+                ? `Upstream WebSocket closed before first response event (code ${closeInfo.code}${closeInfo.reason ? `: ${closeInfo.reason}` : ''})`
+                : 'Upstream WebSocket closed before first response event';
+              const eofErr = handle.reused
+                ? new WebSocketStaleConnectionError(message)
+                : new HttpTransportError(new Error(message));
+              recorder?.fail(eofErr);
+              return {
+                response: transportError(eofErr),
+                'outbound.dialStartedAt': dialStartedAt,
+              };
+            }
+
+            const message = step.value;
+            if (message.kind !== 'text') {
+              releaseReader();
+              const binaryErr = new UpstreamContractError(
+                'Upstream WebSocket emitted unexpected binary frame before first response event',
+                { status: 200, contentType: 'application/json', bodySnippet: '<binary>', headers: [] },
+              );
+              recorder?.fail(binaryErr);
+              await handle.discard(binaryErr);
+              return {
+                response: transportError(binaryErr),
+                'outbound.dialStartedAt': dialStartedAt,
+              };
+            }
+
+            const parsedResult = parseJsonObjectFrame(message.text);
+            if (!parsedResult.ok) {
+              releaseReader();
+              const contractErr = new UpstreamContractError(
+                parsedResult.error.message,
+                { status: 200, contentType: 'application/json', bodySnippet: message.text.slice(0, 1024), headers: [] },
+              );
+              recorder?.fail(contractErr);
+              await handle.discard(contractErr);
+              return {
+                response: transportError(contractErr),
+                'outbound.dialStartedAt': dialStartedAt,
+              };
+            }
+
+            const parsed = parsedResult.value;
+            if (parsed.type === 'ping') continue;
+
+            if (parsed.type === 'error') {
+              releaseReader();
+              const errorHead = parsePreStreamErrorHead(parsed);
+              // A 401 error on an open socket invalidates the authenticated
+              // handshake; tear down the socket so an outer 401 refresh retry
+              // reconnects with the refreshed Authorization header.
+              if (errorHead.status === 401) {
+                await handle.discard('upstream websocket returned 401');
+              }
+              if (recorder !== undefined) {
+                recorder.recordResponse(errorHead);
+                recorder.recordChunk(utf8Encoder.encode(message.text));
+                recorder.finish();
+              }
+              return {
+                response: decodeProtocolErrorBody('openaiResponses', errorHead, { kind: 'json', value: parsed }),
+                'outbound.dialStartedAt': dialStartedAt,
+              };
+            }
+
+            if (controlEventHandler?.(parsed, scope.detach) === true) {
+              continue;
+            }
+
+            if (!isOpenAIResponsesStreamEvent(parsed)) {
+              releaseReader();
+              const contractErr = new UpstreamContractError(
+                'Malformed upstream OpenAI Responses WebSocket event: missing string "type"',
+                { status: 200, contentType: 'application/json', bodySnippet: message.text.slice(0, 1024), headers: [] },
+              );
+              recorder?.fail(contractErr);
+              await handle.discard(contractErr);
+              return {
+                response: transportError(contractErr),
+                'outbound.dialStartedAt': dialStartedAt,
+              };
+            }
+
+            const head: HttpResponseHead = {
+              status: 200,
+              headers: handle.reused
+                ? []
+                : handshakeHeadersForFirstTurn(handle.connection.responseHeaders),
+            };
+            recorder?.recordResponse(head);
+            const firstIsTerminal = isOpenAIResponsesTerminalEvent(parsed);
+            released = true; // Ownership transferred to stream wrapper.
+            const stream = createOpenAIResponsesWebSocketEventStream(
+              scope,
+              handle,
+              reader,
+              {
+                event: parsed,
+                raw: message.text,
+              },
+              firstIsTerminal,
+              controlEventHandler,
+              options.supportsGracefulInterrupt === true ? (scope.services.gracefulInterrupt ?? null) : null,
+              recorder,
+            );
+            transferredToStream = true;
+            return {
+              response: operationOk(head, stream),
+              'outbound.dialStartedAt': dialStartedAt,
+            };
+          }
+        } catch (error) {
+          releaseReader();
+          await handle.discard(error);
+          throw error;
+        }
+      } finally {
+        if (!transferredToStream) {
+          attemptRetention?.disarm();
+        }
       }
     },
   });

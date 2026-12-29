@@ -127,9 +127,6 @@ export const openaiResponsesWebSocketSessionStage = createWebSocketSessionStage(
           });
       },
       onClose: async () => {
-        if (ctx.scope.signal.aborted) {
-          activeTurn?.cancelUpstream?.();
-        }
         await Promise.allSettled([turnQueue, ...pendingControlTasks]);
       },
     };

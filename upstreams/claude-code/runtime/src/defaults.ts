@@ -17,6 +17,7 @@ export const CLAUDE_CODE_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   vendorDialect: 'standard',
   usageCachedTokensAccounting: 'auto',
   stripPromptCacheKey: false,
+  onClientDisconnect: 'cancel',
   instructionRole: 'preserve',
   inlineSystem: 'rewrite-disallowed',
   emptyToolsToolChoiceNone: false,

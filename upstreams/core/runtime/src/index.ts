@@ -10,6 +10,13 @@ export type {
   UpstreamOptionValues,
 } from '@floway-dev/upstream-shared';
 
+export { createAttemptRetentionController } from './attempt-retention.ts';
+export type {
+  AttemptRetentionControl,
+  AttemptRetentionController,
+  AttemptRetentionOptions,
+} from './attempt-retention.ts';
+
 export { createGracefulInterruptController } from './graceful-interrupt.ts';
 export type {
   GracefulInterruptCallbacks,

@@ -1,3 +1,4 @@
+import type { CallOptions } from '../scope.ts';
 import type {
   AnySpace,
   EmptyRecord,
@@ -51,12 +52,13 @@ type EdgeSpec<Edge, Dir extends 'request' | 'response', Field extends 'needs' | 
 export type EdgeConsumes<Edge, Dir extends 'request' | 'response'> =
   Edge extends Record<Dir, { readonly consumes: infer C extends readonly string[] }> ? C : readonly [];
 
-export type EdgeCallFn<ReqNeeds, Edge> = (
+export type EdgeCallFn<ReqNeeds, Edge, SProvides = never> = (
   req: PassthroughRequest<TypedHandoff<
     ReqNeeds,
     EdgeSpec<Edge, 'request', 'provides'>,
     EdgeConsumes<Edge, 'request'>
   >>,
+  options?: CallOptions<SProvides>,
 ) => Promise<PassthroughResponse<PickTypedSpec<EdgeSpec<Edge, 'response', 'needs'>>>>;
 
 export type EdgeHandoffReturn<Edge> = TypedHandoff<
@@ -106,6 +108,8 @@ export interface StaticBranch<
   out OwnResKeys extends string,
   in S,
   Edges extends Readonly<Record<string, BranchEdgeDecl>>,
+  out SWrite = Record<never, never>,
+  out SWriteKeys extends string = never,
 > {
   readonly name: string;
   readonly to: <
@@ -129,7 +133,9 @@ export interface StaticBranch<
     OwnReqKeys | { [K in keyof Edges]: EdgeTargetReqKeys<Edges[K], TargetInOf<Targets[K]>> }[keyof Edges],
     OwnResWrite | { [K in keyof Edges]: EdgeTargetResWrite<Edges[K], TargetOutOf<Targets[K]>> }[keyof Edges],
     OwnResKeys | { [K in keyof Edges]: EdgeTargetResKeys<Edges[K], TargetOutOf<Targets[K]>> }[keyof Edges],
-    S & UnionToIntersection<{ [K in keyof Edges]: TargetSOf<Targets[K]> }[keyof Edges]>
+    S & UnionToIntersection<{ [K in keyof Edges]: TargetSOf<Targets[K]> }[keyof Edges]>,
+    SWrite,
+    SWriteKeys
   >;
 }
 
@@ -144,6 +150,8 @@ export interface DynamicBranch<
   out OwnResKeys extends string,
   in S,
   Edge extends BranchEdgeDecl,
+  out SWrite = Record<never, never>,
+  out SWriteKeys extends string = never,
 > {
   readonly name: string;
   readonly to: <
@@ -159,9 +167,14 @@ export interface DynamicBranch<
     OwnReqKeys | EdgeTargetReqKeys<Edge, TIn>,
     OwnResWrite | EdgeTargetResWrite<Edge, TOut>,
     OwnResKeys | EdgeTargetResKeys<Edge, TOut>,
-    S & TS
+    S & TS,
+    SWrite,
+    SWriteKeys
   >;
 }
+
+type ServiceWriteTarget<S> = [unknown] extends [S] ? EmptyRecord : KeySlice<S>;
+type ServiceWriteTargetKeys<S> = [unknown] extends [S] ? never : keyof S & string;
 
 export type SpaceStep<Req, Res, S> = Step<
   KeySlice<Req>,
@@ -170,7 +183,9 @@ export type SpaceStep<Req, Res, S> = Step<
   KeySlice<Res>,
   KeySlice<Res>,
   keyof Res & string,
-  S
+  S,
+  ServiceWriteTarget<S>,
+  ServiceWriteTargetKeys<S>
 >;
 
 export type SpaceTail<Req, Res, S> = Tail<
@@ -178,7 +193,9 @@ export type SpaceTail<Req, Res, S> = Tail<
   keyof Req & string,
   KeySlice<Res>,
   keyof Res & string,
-  S
+  S,
+  ServiceWriteTarget<S>,
+  ServiceWriteTargetKeys<S>
 >;
 
 // Validates either a regular `Tail` stage (terminal or bound branch) or a
@@ -201,8 +218,26 @@ export type SpaceComposeTail<Req, Res, S, Candidate> =
     : SpaceTail<Req, Res, S>;
 
 export type SpaceBranch<Req, Res, S> =
-  | StaticBranch<KeySlice<Req>, keyof Req & string, KeySlice<Res>, keyof Res & string, S, any>
-  | DynamicBranch<KeySlice<Req>, keyof Req & string, KeySlice<Res>, keyof Res & string, S, any>;
+  | StaticBranch<
+    KeySlice<Req>,
+    keyof Req & string,
+    KeySlice<Res>,
+    keyof Res & string,
+    S,
+    any,
+    ServiceWriteTarget<S>,
+    ServiceWriteTargetKeys<S>
+  >
+  | DynamicBranch<
+    KeySlice<Req>,
+    keyof Req & string,
+    KeySlice<Res>,
+    keyof Res & string,
+    S,
+    any,
+    ServiceWriteTarget<S>,
+    ServiceWriteTargetKeys<S>
+  >;
 
 type SpaceReq<Sp> = Sp extends Space<infer Req, any, any> ? Req : never;
 type SpaceRes<Sp> = Sp extends Space<any, infer Res, any> ? Res : never;

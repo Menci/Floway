@@ -1,6 +1,6 @@
 import { isResource } from './core/resource.ts';
 import type { Resource } from './core/resource.ts';
-import { createScopedResource } from './core/runtime/host.ts';
+import { cleanupRemainingMovedCustody, createScopedResource } from './core/runtime/host.ts';
 import type { ResourceChildScopeOf } from './core/runtime/host.ts';
 import type { Scope } from './core/scope.ts';
 import { err, isResult, ok } from './result.ts';
@@ -41,10 +41,10 @@ export interface Stream<out T, out E = never> extends Resource<StreamReader<T, E
   readonly [STREAM_BRAND]: () => readonly [T, E];
 }
 
-export interface CreateStreamOptions {
+export interface CreateStreamOptions<TScope extends Scope = Scope> {
   readonly moveResources?: readonly Resource<unknown>[];
   readonly moveCalls?: readonly Promise<unknown>[];
-  readonly onDisposeUnopened?: () => void | Promise<void>;
+  readonly onDisposeUnopened?: (producer: ResourceChildScopeOf<TScope>) => void | Promise<void>;
 }
 
 type ResultOk<Item> = Item extends { readonly ok: true; readonly value: infer T } ? T : never;
@@ -68,7 +68,7 @@ export const createStream = <
 >(
   scope: TScope,
   factory: (producer: ResourceChildScopeOf<TScope>) => AsyncIterable<Item>,
-  options?: CreateStreamOptions,
+  options?: CreateStreamOptions<TScope>,
 ): Stream<ResultOk<Item>, ResultErr<Item>> => {
   type T = ResultOk<Item>;
   type E = ResultErr<Item>;
@@ -179,16 +179,16 @@ export const createStream = <
           if (done) return;
           if (!pullRequested) {
             done = true;
-            // Cancel moved calls before discarding unopened moved resources so moved
-            // call subtrees abort synchronously before any resource `dispose()` runs.
-            for (const movedCall of movedCalls) childScope.cancel(movedCall);
-            for (const movedResource of movedResources) childScope.discard(movedResource);
+            const finalizeUnopened = (): void => {
+              cleanupRemainingMovedCustody(childScope, movedCalls, movedResources);
+              control.finish();
+            };
             if (onDisposeUnopened !== undefined) {
               try {
-                const cleanup = onDisposeUnopened();
+                const cleanup = onDisposeUnopened(childScope);
                 if (cleanup instanceof Promise) {
                   const settled = cleanup.then(
-                    () => { control.finish(); },
+                    () => { finalizeUnopened(); },
                     error => {
                       panicked = true;
                       panicError = error;
@@ -206,7 +206,7 @@ export const createStream = <
                 throw error;
               }
             }
-            control.finish();
+            finalizeUnopened();
             return;
           }
           // Drain through the single normal exit path; active leaf I/O is

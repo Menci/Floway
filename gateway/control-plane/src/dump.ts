@@ -79,7 +79,7 @@ export const dumpRoutes = new Hono()
         await stream.writeSSE({ event: 'snapshot', data: JSON.stringify({ records: snapshot }) });
         try {
           for await (const meta of subscription) {
-            if (failures === 'true' && meta.error === null && (meta.status ?? 0) < 400) continue;
+            if (failures === 'true' && meta.error === null && (meta.status ?? 0) < 400 && !meta.clientDisconnected) continue;
             if (q && ![meta.id, meta.path, meta.model, meta.upstream?.name, meta.status, meta.error?.kind === 'failed' ? meta.error.reason : meta.error?.kind].join(' ').toLowerCase().includes(q.toLowerCase())) continue;
             await stream.writeSSE({ event: 'appended', data: JSON.stringify(meta) });
           }

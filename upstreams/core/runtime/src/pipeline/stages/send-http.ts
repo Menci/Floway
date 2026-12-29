@@ -40,6 +40,12 @@ export const sendHttpStage = defineTerminal({
     'outbound.dialStartedAt': optional<number>(),
   },
   execute: async (req, scope) => {
+    if (scope.signal.aborted) {
+      return { 'outbound.http.raw': err(abortedHttpTransportFailure(scope.signal)) };
+    }
+    const attemptRetention = scope.services.attemptRetention;
+    attemptRetention?.arm();
+
     const sent = await sendHttp({
       upstreamId: req.upstream.id,
       url: req['outbound.http.url'],
@@ -54,14 +60,19 @@ export const sendHttpStage = defineTerminal({
     });
 
     if (!sent.ok) {
+      attemptRetention?.disarm();
       return {
         'outbound.http.raw': err(sent.error),
         ...(sent.dialStartedAt === undefined ? {} : { 'outbound.dialStartedAt': sent.dialStartedAt }),
       };
     }
 
+    const is2xx = sent.head.status >= 200 && sent.head.status < 300;
     if (sent.body === null) {
       sent.recorder?.finish();
+      if (!is2xx) {
+        attemptRetention?.disarm();
+      }
       return {
         'outbound.http.raw': ok({ head: sent.head, body: null }),
         'outbound.dialStartedAt': sent.dialStartedAt,
@@ -140,6 +151,9 @@ export const sendHttpStage = defineTerminal({
         if (!recorderTerminated) {
           terminateRecorderCancel(cancelledByAbort ? producer.signal.reason : undefined);
         }
+        if (!is2xx) {
+          attemptRetention?.disarm();
+        }
         if (cancelState.promise !== null) {
           await cancelState.promise;
         } else if (!reachedEof && !cancelledByAbort) {
@@ -158,6 +172,9 @@ export const sendHttpStage = defineTerminal({
     })(), {
       onDisposeUnopened: () => {
         const reason = scope.signal.aborted ? scope.signal.reason : undefined;
+        if (!is2xx) {
+          attemptRetention?.disarm();
+        }
         recorder?.cancel(reason);
         return readable.cancel(reason).catch(() => {});
       },

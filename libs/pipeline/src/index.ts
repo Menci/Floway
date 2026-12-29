@@ -10,7 +10,11 @@ export type {
 export type { LogEntry, Logger, LogSink } from './core/log.ts';
 export { carryResources, isResource } from './core/resource.ts';
 export type {
+  CallOptions,
+  DetachedScope,
+  DetachOptions,
   HostScope,
+  RunCallOptions,
   Scope,
   StageScope,
 } from './core/scope.ts';
@@ -47,4 +51,4 @@ export type { Err, Ok, Result } from './result.ts';
 export { isSecret, secret, unwrapSecret } from './secret.ts';
 export type { Secret } from './secret.ts';
 export { createStream, isStream, transformStream } from './stream.ts';
-export type { Stream, StreamReader } from './stream.ts';
+export type { CreateStreamOptions, Stream, StreamReader } from './stream.ts';
