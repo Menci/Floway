@@ -7,7 +7,6 @@ import { createHttpCapture } from './http-capture.ts';
 import { getDumpBroker, getDumpStore } from './registry.ts';
 import type { DumpBodyWriter, DumpSpillSession, DumpStore } from './store-contract.ts';
 import { ulid } from './ulid.ts';
-import { contentTypeOf } from './wire.ts';
 import {
   outputTokenQuantity,
   sumInputTokenQuantities,
@@ -45,11 +44,9 @@ interface DumpRequestSnapshot {
   readonly method: string;
   readonly path: string;
   readonly headers: ReadonlyArray<readonly [string, string]>;
-  readonly bodyByteLength?: number;
-  readonly streamError?: string | null;
 }
 
-// Handle returned by `DumpAccumulator.beginRequestBody` so HTTP hosts stream
+// Handle returned by `DumpAccumulator.beginRequestBody` so hosts stream
 // inbound chunks into dump storage without touching spill sessions or error
 // isolation directly.
 export interface DumpInboundRequestHandle {
@@ -126,20 +123,14 @@ export class DumpAccumulator {
   constructor(
     private readonly apiKey: { readonly id: string },
     private readonly requestSnapshot: DumpRequestSnapshot,
-    requestBody: Uint8Array | null,
     private readonly startedAt: number,
     private readonly bindings: DumpAccumulatorBindings = {},
   ) {
     this.recordId = ulid(startedAt);
-    this.requestByteLength = requestSnapshot.bodyByteLength ?? (requestBody?.byteLength ?? 0);
-    this.requestStreamError = requestSnapshot.streamError ?? null;
+    this.requestByteLength = 0;
+    this.requestStreamError = null;
     this.session = this.store().createSession(apiKey.id, this.recordId, startedAt);
-    // When the caller hands over an eager buffer (e.g. WebSocket turns), start
-    // capture immediately; streaming HTTP hosts pass `null` and drive
-    // `beginRequestBody()` or `captureRequestBytes()`.
-    this.capturedRequestBody = requestBody === null
-      ? Promise.resolve({ kind: 'bytes', bytes: EMPTY_BYTES })
-      : settleHandled(this.session.captureRequestBytes(requestBody, contentTypeOf(requestSnapshot.headers)));
+    this.capturedRequestBody = Promise.resolve({ kind: 'bytes', bytes: EMPTY_BYTES });
     this.httpCaptureSession = createHttpCapture(this.exchanges, this.session);
     this.httpCapture = this.httpCaptureSession.capture;
   }

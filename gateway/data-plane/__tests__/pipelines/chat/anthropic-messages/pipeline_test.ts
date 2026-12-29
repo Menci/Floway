@@ -27,7 +27,7 @@ import type { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
 import { saveUpstreamForTest, tokenCountsFromUsage } from '@floway-dev/gateway-repo/testing';
 import { createLocalWebSearchStub } from '@floway-dev/gateway-web-search/testing';
 import { HttpTransportError } from '@floway-dev/http';
-import { createLazyText, isLazyText, type TextValue } from '@floway-dev/json-shared';
+import { createLazyText, isLazyText, rawJsonNumber, type TextValue } from '@floway-dev/json-shared';
 import {
   createHostScope,
   createStream,
@@ -382,8 +382,7 @@ describe('chat/anthropic-messages pipeline', () => {
     const baseEnv = createTestPipelineEnv();
     const dump = new DumpAccumulator(
       makeTestApiKey({ dumpRetentionSeconds: 3600 }),
-      { method: 'POST', path: '/v1/messages', headers: [], bodyByteLength: 2, streamError: null },
-      new Uint8Array([123, 125]),
+      { method: 'POST', path: '/v1/messages', headers: [] },
       Date.now(),
       { repo: baseEnv.repo, dumpStore: baseEnv.bindings.dumpStore, dumpBroker: baseEnv.bindings.dumpBroker },
     );
@@ -548,44 +547,28 @@ describe('chat/anthropic-messages pipeline', () => {
     expect(await env.repo.webSearchUsage.listAll()).toMatchObject([{ action: 'search', requests: 1 }]);
   });
 
-  it('excludes skipped searches from reported backend usage and surfaces backend error codes', async () => {
+  it('counts skipped searches toward max_uses without reporting backend usage', async () => {
     const { env, model } = await searchEnv();
-    const queries: string[] = [];
-    const services = {
-      ...env.services,
-      localWebSearch: createLocalWebSearchStub(env.repo, {
-        search: async ({ query }) => {
-          queries.push(query);
-          return query === 'empty' ? { type: 'ok', results: [] } : { type: 'error', error: { code: 'too_many_requests' } };
-        },
-      }),
-    };
-    const run = (allowed_domains?: string[]) => withSearchCalls(['empty', 'rate limited', ' '], () =>
+    const services = { ...env.services, localWebSearch: createLocalWebSearchStub(env.repo, {}) };
+    const response = await withSearchCalls(['skipped', 'over budget'], () =>
       runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, services, {
         body: jsonBody({
-          model, max_tokens: 64, tools: [{ type: 'web_search_20250305', name: 'web_search', allowed_domains }],
+          model, max_tokens: 64,
+          tools: [{ type: 'web_search_20250305', name: 'web_search', allowed_domains: ['localhost'], max_uses: 1 }],
           messages: [{ role: 'user', content: 'search' }],
         }),
       }));
-    const response = await run();
     expect(response.status, response.bodyText).toBe(200);
-    expect(queries).toEqual(['empty', 'rate limited']);
-    expect(JSON.parse(response.bodyText)).toMatchObject({
-      stop_reason: 'pause_turn',
-      usage: { server_tool_use: { web_search_requests: 2 } },
-      content: [
-        { type: 'redacted_thinking', data: expect.any(String) },
-        { type: 'server_tool_use', id: 'srvtoolu_ws_0' },
-        { type: 'web_search_tool_result', tool_use_id: 'srvtoolu_ws_0', content: [] },
-        { type: 'server_tool_use', id: 'srvtoolu_ws_1' },
-        { type: 'web_search_tool_result', tool_use_id: 'srvtoolu_ws_1', content: { error_code: 'too_many_requests' } },
-        { type: 'server_tool_use', id: 'srvtoolu_ws_2' },
-        { type: 'web_search_tool_result', tool_use_id: 'srvtoolu_ws_2', content: { error_code: 'invalid_tool_input' } },
-      ],
-    });
-    const skipped = await run(['localhost']);
-    expect(skipped.status, skipped.bodyText).toBe(200);
-    expect(JSON.parse(skipped.bodyText).usage.server_tool_use?.web_search_requests ?? 0).toBe(0);
+    const body = JSON.parse(response.bodyText);
+    expect(body.usage.server_tool_use?.web_search_requests ?? 0).toBe(0);
+    expect(body.content).toMatchObject([
+      { type: 'redacted_thinking' },
+      { type: 'server_tool_use', id: 'srvtoolu_ws_0' },
+      { type: 'web_search_tool_result', tool_use_id: 'srvtoolu_ws_0', content: [] },
+      { type: 'server_tool_use', id: 'srvtoolu_ws_1' },
+      { type: 'web_search_tool_result', tool_use_id: 'srvtoolu_ws_1', content: { error_code: 'max_uses_exceeded' } },
+    ]);
+    expect(await env.repo.webSearchUsage.listAll()).toEqual([]);
   });
 
   it('cancels in-flight Messages search without publishing an unavailable result or dispatching the next search', async () => {
@@ -620,6 +603,137 @@ describe('chat/anthropic-messages pipeline', () => {
       expect(signal?.aborted).toBe(true);
       expect(queries).toEqual(['slow']);
       expect(response.bodyText).not.toContain('web_search_tool_result');
+    });
+  });
+
+  it('counts failed searches toward max_uses but only bills backend requests', async () => {
+    const { env, model } = await searchEnv();
+    const queries: string[] = [];
+    const services = {
+      ...env.services,
+      localWebSearch: createLocalWebSearchStub(env.repo, {
+        search: async ({ query }) => {
+          queries.push(query);
+          return query === 'empty' ? { type: 'ok', results: [] } : { type: 'error', error: { code: 'too_many_requests' } };
+        },
+      }),
+    };
+    const response = await withSearchCalls(['empty', 'rate limited', ' ', 'over budget'], () =>
+      runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, services, {
+        body: jsonBody({
+          model, max_tokens: 64,
+          tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3 }],
+          messages: [{ role: 'user', content: 'search' }],
+        }),
+      }));
+    expect(response.status, response.bodyText).toBe(200);
+    expect(queries).toEqual(['empty', 'rate limited']);
+    expect(JSON.parse(response.bodyText)).toMatchObject({
+      stop_reason: 'pause_turn',
+      usage: { server_tool_use: { web_search_requests: 2 } },
+      content: [
+        { type: 'redacted_thinking', data: expect.any(String) },
+        { type: 'server_tool_use', id: 'srvtoolu_ws_0' },
+        { type: 'web_search_tool_result', tool_use_id: 'srvtoolu_ws_0', content: [] },
+        { type: 'server_tool_use', id: 'srvtoolu_ws_1' },
+        { type: 'web_search_tool_result', tool_use_id: 'srvtoolu_ws_1', content: { error_code: 'too_many_requests' } },
+        { type: 'server_tool_use', id: 'srvtoolu_ws_2' },
+        { type: 'web_search_tool_result', tool_use_id: 'srvtoolu_ws_2', content: { error_code: 'invalid_tool_input' } },
+        { type: 'server_tool_use', id: 'srvtoolu_ws_3' },
+        { type: 'web_search_tool_result', tool_use_id: 'srvtoolu_ws_3', content: { error_code: 'max_uses_exceeded' } },
+      ],
+    });
+  });
+
+  it('rejects a fractional search limit instead of treating it as unlimited', async () => {
+    const { env, model } = await searchEnv();
+    const response = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+      body: jsonBody({
+        model,
+        max_tokens: 64,
+        messages: [{ role: 'user', content: 'Search' }],
+        tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: rawJsonNumber('1.0000000000000001') }],
+      }),
+    });
+    expect(response.status).toBe(400);
+    expect(JSON.parse(response.bodyText)).toMatchObject({ type: 'error', error: { type: 'invalid_request_error' } });
+  });
+
+  it('counts only the current user turn, including paused searches, tool-result continuations, and excluded tool_choice', async () => {
+    const { env, model } = await searchEnv();
+    const search = vi.fn(async () => ({ type: 'ok' as const, results: [] }));
+    const services = {
+      ...env.services,
+      localWebSearch: createLocalWebSearchStub(env.repo, { search }),
+    };
+    const ask = { role: 'user', content: 'Search' };
+    const call = { type: 'server_tool_use', id: 'srvtoolu_old', name: 'web_search', input: { query: 'old' } };
+    const result = { type: 'web_search_tool_result', tool_use_id: call.id, content: [] };
+    const previous = { role: 'assistant', content: [call, result] };
+    const resume = async (messages: unknown[], tool_choice?: unknown) => {
+      const response = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, services, {
+        body: jsonBody({
+          model,
+          max_tokens: 64,
+          messages,
+          tool_choice,
+          tools: [{ type: 'web_search_20260209', name: 'web_search', max_uses: rawJsonNumber('1.0') }, { name: 'calendar', input_schema: { type: 'object' } }],
+        }),
+      });
+      expect(response.status, response.bodyText).toBe(200);
+      return response.bodyText;
+    };
+    await withSearchCalls(['next'], async () => {
+      expect(await resume([ask, previous])).toContain('max_uses_exceeded');
+      const failed = { ...result, content: { type: 'web_search_tool_result_error', error_code: 'too_many_requests' } };
+      expect(await resume([ask, { role: 'assistant', content: [call, failed] }])).toContain('max_uses_exceeded');
+      const combined = { role: 'assistant', content: [call, result, { type: 'tool_use', id: 'toolu_c', name: 'calendar', input: {} }] };
+      const calendar = { type: 'tool_result', tool_use_id: 'toolu_c', content: 'today' };
+      expect(await resume([ask, combined, { role: 'user', content: [calendar] }])).toContain('max_uses_exceeded');
+      const excludedResponse = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, services, {
+        body: jsonBody({
+          model,
+          max_tokens: 64,
+          messages: [ask],
+          tool_choice: { type: 'tool', name: 'calendar' },
+          tools: [{ type: 'web_search_20260209', name: 'web_search', max_uses: rawJsonNumber('1.0') }, { name: 'calendar', input_schema: { type: 'object' } }],
+        }),
+      });
+      expect(excludedResponse.status, excludedResponse.bodyText).toBe(500);
+      expect(JSON.parse(excludedResponse.bodyText)).toMatchObject({ type: 'error', error: { type: 'api_error' } });
+      expect(search).not.toHaveBeenCalled();
+      const fresh = { role: 'user', content: [calendar, { type: 'text', text: 'Search again' }] };
+      expect(await resume([ask, combined, fresh])).not.toContain('max_uses_exceeded');
+      const caller = { type: 'code_execution_20260120', tool_id: 'srvtoolu_code' };
+      expect(await resume([ask, { role: 'assistant', content: [{ ...call, caller }, { ...failed, caller }] }])).not.toContain('max_uses_exceeded');
+      expect(await resume([ask, { role: 'assistant', content: [call, result, { type: 'text', text: 'Done' }] }, ask])).not.toContain('max_uses_exceeded');
+      expect(search).toHaveBeenCalledTimes(3);
+    });
+    await withUpstreamHandlers({
+      custom: {
+        anthropicMessages: async (_req, scope) => {
+          const events = makeAnthropicEvents('Kept answer');
+          const stream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+            yield ok(events[0]!);
+            yield ok({ type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'toolu_ws_0', name: 'web_search', input: {} } });
+            yield ok({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"query":"blocked"}' } });
+            yield ok({ type: 'content_block_stop', index: 0 });
+            yield ok({ type: 'content_block_start', index: 1, content_block: { type: 'text', text: '', citations: null } });
+            yield ok({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'Kept answer' } });
+            yield ok({ type: 'content_block_stop', index: 1 });
+            yield ok({ ...(events[4] as Extract<AnthropicMessagesStreamEventEx, { type: 'message_delta' }>), delta: { container: null, stop_reason: 'tool_use', stop_details: null, stop_sequence: null } });
+            yield ok(events[5]!);
+          })());
+          return { response: operationOk({ status: 200, headers: [] }, stream) };
+        },
+      },
+    }, async () => {
+      const kept = await resume([ask], { type: 'none' });
+      expect(JSON.parse(kept)).toMatchObject({
+        stop_reason: 'end_turn',
+        content: expect.arrayContaining([expect.objectContaining({ type: 'text', text: 'Kept answer' })]),
+      });
+      expect(kept).not.toContain('web_search');
     });
   });
 
@@ -892,8 +1006,7 @@ describe('chat/anthropic-messages pipeline', () => {
     const baseEnv = createTestPipelineEnv();
     const dump = new DumpAccumulator(
       makeTestApiKey({ dumpRetentionSeconds: 3600 }),
-      { method: 'POST', path: '/v1/messages', headers: [], bodyByteLength: 2, streamError: null },
-      new Uint8Array([123, 125]),
+      { method: 'POST', path: '/v1/messages', headers: [] },
       Date.now(),
       { repo: baseEnv.repo, dumpStore: baseEnv.bindings.dumpStore, dumpBroker: baseEnv.bindings.dumpBroker },
     );

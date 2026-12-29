@@ -11,6 +11,9 @@ import type {
   CanonicalOpenAIResponsesInputItem,
   OpenAIResponsesOutputItemEx,
 } from '@floway-dev/protocols/openai-responses';
+import { MemoryFileStore } from '@floway-dev/test-utils';
+
+const fileStore = new MemoryFileStore();
 
 const policy = {
   apiKeyId: 'key_ws',
@@ -20,7 +23,7 @@ const policy = {
 
 // With retention disabled the connection-local backing is the only state.
 const openStore = (session: OpenAIResponsesWebSocketSession) =>
-  session.createStore({} as Repo, policy, Date.now(), false);
+  session.createStore({} as Repo, policy, Date.now(), false, fileStore);
 
 const message = (id: string, text: string): OpenAIResponsesOutputItemEx => ({
   type: 'message',
@@ -67,12 +70,12 @@ describe('WebSocket connection-local response state', () => {
       contentHasher: { ...policy.contentHasher, assertSameItem },
     };
 
-    const store = session.createStore({} as Repo, spyPolicy, Date.now(), false);
+    const store = session.createStore({} as Repo, spyPolicy, Date.now(), false, fileStore);
     const id = await store.persistOutputItem(message('msg_1', 'a1'));
     await store.commitSnapshot('resp_1', 'append', [id]);
     expect(assertSameItem).not.toHaveBeenCalled();
 
-    const next = session.createStore({} as Repo, spyPolicy, Date.now(), false);
+    const next = session.createStore({} as Repo, spyPolicy, Date.now(), false, fileStore);
     expect((await next.loadSnapshot('resp_1'))?.itemIds).toEqual([id]);
     next.stageInputItems([
       { type: 'message', id: 'in_1', role: 'user', content: 'q2' } as CanonicalOpenAIResponsesInputItem,
@@ -119,7 +122,7 @@ describe('WebSocket connection-local response state', () => {
       contentHasher: createOpenAIResponsesContentHasher(secret),
     };
 
-    const turn1 = createOpenAIResponsesHttpStore(repo, httpPolicy, Date.now(), true);
+    const turn1 = createOpenAIResponsesHttpStore(repo, httpPolicy, Date.now(), true, fileStore);
     turn1.stageInputItems([{ type: 'message', role: 'user', content: 'q1' }] as CanonicalOpenAIResponsesInputItem[]);
     const out1 = await turn1.persistOutputItem(message('msg_1', 'a1'));
     await turn1.commitSnapshot('resp_1', 'append', [out1]);
@@ -129,7 +132,7 @@ describe('WebSocket connection-local response state', () => {
     const insertSnapshotSpy = vi.spyOn(repo.openaiResponsesSnapshots, 'insert');
 
     // Same UTC day: loadSnapshot performs zero durable writes; commitSnapshot inserts only the new input.
-    const turn2 = createOpenAIResponsesHttpStore(repo, httpPolicy, Date.now(), true);
+    const turn2 = createOpenAIResponsesHttpStore(repo, httpPolicy, Date.now(), true, fileStore);
     expect((await turn2.loadSnapshot('resp_1'))?.itemIds).toHaveLength(2);
     expect(insertItemsSpy).not.toHaveBeenCalled();
     expect(refreshItemsSpy).not.toHaveBeenCalled();
@@ -150,7 +153,7 @@ describe('WebSocket connection-local response state', () => {
     refreshItemsSpy.mockClear();
     insertSnapshotSpy.mockClear();
 
-    const turn3 = createOpenAIResponsesHttpStore(repo, httpPolicy, Date.now(), true);
+    const turn3 = createOpenAIResponsesHttpStore(repo, httpPolicy, Date.now(), true, fileStore);
     const loaded = await turn3.loadSnapshot('resp_2');
     expect(loaded?.itemIds).toHaveLength(4);
     expect(loaded?.refreshedAt).toBe(quantizeOpenAIResponsesRefreshedAt(day2));
@@ -189,12 +192,12 @@ describe('WebSocket connection-local response state', () => {
       contentHasher: { ...baseHasher, assertSameItem },
     };
 
-    const ephemeralTurn = session.createStore(repo, durablePolicy, Date.now(), false);
+    const ephemeralTurn = session.createStore(repo, durablePolicy, Date.now(), false, fileStore);
     const out1 = await ephemeralTurn.persistOutputItem(message('msg_local_1', 'ephemeral'));
     await ephemeralTurn.commitSnapshot('resp_local_1', 'append', [out1]);
     expect(await repo.openaiResponsesSnapshots.lookup('key_ws_durable', 'resp_local_1', 0)).toBeNull();
 
-    const durableTurn = session.createStore(repo, durablePolicy, Date.now(), true);
+    const durableTurn = session.createStore(repo, durablePolicy, Date.now(), true, fileStore);
     expect((await durableTurn.loadSnapshot('resp_local_1'))?.itemIds).toEqual([out1]);
     // Local backing was not redundantly re-inserted, while durable received the backfill.
     expect(assertSameItem).not.toHaveBeenCalled();
@@ -249,11 +252,11 @@ describe('WebSocket connection-local response state', () => {
     const session = createOpenAIResponsesWebSocketSession();
     await runTurn(session, { input: 'q1', output: message('msg_1', 'a1'), responseId: 'resp_1' });
 
-    const other = session.createStore({} as Repo, { ...policy, apiKeyId: 'key_other' }, Date.now(), false);
+    const other = session.createStore({} as Repo, { ...policy, apiKeyId: 'key_other' }, Date.now(), false, fileStore);
     await other.persistOutputItem(message('msg_other', 'a'));
     await other.commitSnapshot('resp_other', 'append', ['msg_other']);
 
     expect(await isRetained(session, 'resp_1')).toBe(true);
-    expect(await session.createStore({} as Repo, { ...policy, apiKeyId: 'key_other' }, Date.now(), false).loadSnapshot('resp_other')).not.toBeNull();
+    expect(await session.createStore({} as Repo, { ...policy, apiKeyId: 'key_other' }, Date.now(), false, fileStore).loadSnapshot('resp_other')).not.toBeNull();
   });
 });
