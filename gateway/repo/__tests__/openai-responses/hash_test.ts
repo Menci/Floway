@@ -119,3 +119,48 @@ test('hashes LazyText values identically to their flat loaded strings via raw UT
   ]);
   expect(() => hasher.hashValue({ text: missingHashLazy })).toThrow();
 });
+
+test('assertSameItem skips rehashing identical payload references while still rejecting metadata and payload collisions', () => {
+  const hasher = createOpenAIResponsesContentHasher(SECRET_A);
+  const unhashableLazy = createLazyText([
+    {
+      kind: 'blob',
+      blob: {
+        fileKey: 'blob-unhashed',
+        encoding: 'utf8',
+        rawByteLength: 4,
+        textByteLength: 4,
+        jsonEscapedByteLength: 4,
+        sha256: '22'.repeat(32),
+      },
+    },
+  ]);
+  const sharedPayload = { item: { type: 'message', content: unhashableLazy } };
+  const baseRow = {
+    id: 'msg_1',
+    apiKeyId: 'key_1',
+    payload: sharedPayload,
+    itemHash: 'v3:item-hash',
+    refreshedAt: 1_000,
+  };
+
+  // Same payload object reference (e.g. shallow copy with updated refreshedAt) skips hashing.
+  expect(() => hasher.assertSameItem(baseRow, { ...baseRow, refreshedAt: 2_000 })).not.toThrow();
+  expect(() => hasher.assertSameItem(baseRow, { ...baseRow, id: 'msg_2' })).toThrow('item id collision');
+  expect(() => hasher.assertSameItem(baseRow, { ...baseRow, apiKeyId: 'key_2' })).toThrow('item id collision');
+  expect(() => hasher.assertSameItem(baseRow, { ...baseRow, itemHash: 'v3:other' })).toThrow('item id collision');
+
+  const normalItem = { type: 'message', id: 'msg_2', content: 'hello' };
+  const left = {
+    id: 'msg_2',
+    apiKeyId: 'key_1',
+    payload: { item: normalItem },
+    itemHash: hasher.hashValue(normalItem),
+    refreshedAt: 1_000,
+  };
+  expect(() => hasher.assertSameItem(left, { ...left, payload: { item: { ...normalItem } } })).not.toThrow();
+  expect(() => hasher.assertSameItem(left, {
+    ...left,
+    payload: { item: { ...normalItem, content: 'changed' } },
+  })).toThrow('item id collision');
+});
