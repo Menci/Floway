@@ -373,4 +373,34 @@ describe('createJsonSpillStreamParser', () => {
       thresholdBytes: 64,
     })).rejects.toThrow('R2 boom');
   });
+
+  test('decodes split escape sequences, surrogate pairs across chunk boundaries, leading BOM, and coalesced escaped UTF-8 blobs faithfully', async () => {
+    const fileStore = new SpyMemoryFileStore();
+    let blobCount = 0;
+
+    // Craft raw JSON strings whose escape sequences and surrogate pairs fall on
+    // every possible carry split (1-byte chunks exercise 1..11-char carry paths,
+    // including `\uD83D` | `\uDE00`, `\uD83D\` | `uDE00`, `\uD83D\uDE0` | `0`,
+    // `\"`, `\\"`, `\\\u0041`, and a literal leading U+FEFF).
+    const escapedBody = 'Line "quoted" \\ backslash \t tab 中文😀\n'.repeat(30);
+    const rawJson = `{"bom":"\uFEFF${'x'.repeat(20)}","tricky":"a\\"b\\\\c\\\\\\"d\\\\\\u0041e\\uD83D\\uDE00f\\uD83D\\\\g\\uD83D","spilled":${JSON.stringify(`\uFEFF${escapedBody}`)}}`;
+    const expected = JSON.parse(rawJson) as Record<string, string>;
+
+    for (const chunkSize of [1, 2, 5, 13, 64]) {
+      const parsed = await parseInChunks(rawJson, chunkSize, {
+        fileStore,
+        allocateFileKey: encoding => `blobs/${blobCount++}.${encoding === 'base64-binary' ? 'bin' : 'txt'}`,
+        spillSchema: { fields: { spilled: true } },
+        thresholdBytes: 128,
+      }) as { bom: string; tricky: string; spilled: LazyText };
+
+      expect(parsed.bom).toBe(expected.bom);
+      expect(parsed.tricky).toBe(expected.tricky);
+      expect(isLazyText(parsed.spilled)).toBe(true);
+      expect(await unspillLazyText(parsed.spilled, fileStore)).toBe(expected.spilled);
+
+      const wire = textDecoder.decode(await readReplayableBody(jsonReplayableBody(parsed, fileStore)));
+      expect(JSON.parse(wire)).toEqual(expected);
+    }
+  });
 });

@@ -25,10 +25,20 @@ import {
 } from '@floway-dev/platform';
 
 const DEFAULT_JSON_SPILL_THRESHOLD_BYTES = 128 * 1024;
-const JSON_STRING_SPECIAL = /["\\\u0000-\u001f]/g;
+const RAW_JSON_STRING_NEEDS_PARSE = /[\\\u0000-\u001f]/;
+const NEEDS_JSON_ESCAPE_PATTERN = /[\\"\u0000-\u001f]/;
+const NON_ASCII_PATTERN = /[^\x00-\x7f]/;
+const SHORT_BASE64_DATA_PATTERN = /^[A-Za-z0-9+/]{0,3}$/;
+const FOUR_HEX_DIGITS_PATTERN = /^[0-9a-fA-F]{4}$/;
 // Must be a multiple of 4 so Base64 write slices align on 4-char quanta (48 KiB decoded).
 const SPILL_WRITE_SLICE_CHARS = 64 * 1024;
+const UTF8_COALESCE_CHARS = 32 * 1024;
+
+const EMPTY_BYTES = new Uint8Array(0);
 const textEncoder = new TextEncoder();
+// Preserve leading U+FEFF verbatim when copying strings through UTF-8 to detach
+// V8 SlicedString parent pointers.
+const utf8DetachDecoder = new TextDecoder('utf-8', { ignoreBOM: true });
 
 // V8's `SlicedString::kMinLength`: shorter slices are copied directly rather
 // than pinning a parent string.
@@ -40,6 +50,9 @@ const V8_SLICED_STRING_MIN_LENGTH = 13;
 const detachString = (text: string): string => {
   const len = text.length;
   if (len < V8_SLICED_STRING_MIN_LENGTH) return text;
+  if (text.isWellFormed()) {
+    return utf8DetachDecoder.decode(textEncoder.encode(text));
+  }
   let out = '';
   for (let offset = 0; offset < len; offset += 8192) {
     const end = Math.min(len, offset + 8192);
@@ -52,8 +65,12 @@ const detachString = (text: string): string => {
   return out;
 };
 
-const joinDetachedParts = (parts: readonly string[]): string =>
-  parts.length === 0 ? '' : parts.length === 1 ? detachString(parts[0]!) : parts.join('');
+const joinDetachedParts = (parts: readonly string[], singleAlreadyDetached: boolean): string =>
+  parts.length === 0
+    ? ''
+    : parts.length === 1
+      ? (singleAlreadyDetached ? parts[0]! : detachString(parts[0]!))
+      : parts.join('');
 
 export class JsonStreamParseError extends Error {
   constructor(message: string, options?: { readonly cause?: unknown }) {
@@ -82,21 +99,86 @@ const isWhitespace = (code: number): boolean =>
 
 const isDigit = (code: number): boolean => code >= 0x30 && code <= 0x39;
 
-const hexDigitValue = (code: number): number => {
-  if (code >= 0x30 && code <= 0x39) return code - 0x30;
-  if (code >= 0x41 && code <= 0x46) return code - 0x37;
-  if (code >= 0x61 && code <= 0x66) return code - 0x57;
+const countPrecedingBackslashes = (text: string, index: number, floor: number): number => {
+  let count = 0;
+  for (let i = index - 1; i >= floor && text.charCodeAt(i) === 0x5c; i -= 1) {
+    count += 1;
+  }
+  return count;
+};
+
+const findClosingQuote = (text: string, start: number): number => {
+  let pos = start;
+  while (pos < text.length) {
+    const quote = text.indexOf('"', pos);
+    if (quote === -1) return -1;
+    if ((countPrecedingBackslashes(text, quote, start) & 1) === 0) {
+      return quote;
+    }
+    pos = quote + 1;
+  }
   return -1;
 };
 
-const isBase64DataChar = (code: number): boolean =>
-  (code >= 0x41 && code <= 0x5a)
-  || (code >= 0x61 && code <= 0x7a)
-  || (code >= 0x30 && code <= 0x39)
-  || code === 0x2b
-  || code === 0x2f;
+// Finds the longest prefix of an unterminated raw JSON string chunk safe to
+// decode independently: holds trailing incomplete escapes (`\`, `\u`..`\uXXX`)
+// and any trailing high-surrogate escape (`\uD800`..`\uDBFF`) so a surrogate
+// pair split across chunks decodes intact.
+const safeStringChunkCut = (text: string, start: number): number => {
+  let cut = text.length;
+  if ((countPrecedingBackslashes(text, cut, start) & 1) === 1) {
+    cut -= 1;
+  } else {
+    const minIncomplete = Math.max(start, cut - 5);
+    const bs = text.lastIndexOf('\\', cut - 1);
+    if (
+      bs >= minIncomplete
+      && bs + 1 < cut
+      && text.charCodeAt(bs + 1) === 0x75
+      && (countPrecedingBackslashes(text, bs, start) & 1) === 0
+    ) {
+      cut = bs;
+    }
+  }
+
+  if (
+    cut - start >= 6
+    && text.charCodeAt(cut - 6) === 0x5c
+    && text.charCodeAt(cut - 5) === 0x75
+    && (countPrecedingBackslashes(text, cut - 6, start) & 1) === 0
+  ) {
+    const hex = text.slice(cut - 4, cut);
+    if (FOUR_HEX_DIGITS_PATTERN.test(hex)) {
+      const code = Number.parseInt(hex, 16);
+      if (code >= 0xd800 && code <= 0xdbff) {
+        cut -= 6;
+      }
+    }
+  }
+
+  return cut;
+};
+
+const decodeRawJsonStringSlice = (
+  work: string,
+  start: number,
+  end: number,
+  hasEnclosingQuotes: boolean,
+): { readonly text: string; readonly detached: boolean } => {
+  const raw = work.slice(start, end);
+  if (!RAW_JSON_STRING_NEEDS_PARSE.test(raw)) {
+    return { text: raw, detached: false };
+  }
+  try {
+    const jsonLiteral = hasEnclosingQuotes ? work.slice(start - 1, end + 1) : `"${raw}"`;
+    return { text: JSON.parse(jsonLiteral) as string, detached: true };
+  } catch (cause) {
+    throw new JsonStreamParseError('Invalid JSON string escape or control character', { cause });
+  }
+};
 
 const utf8ByteLengthOfWellFormed = (text: string): number => {
+  if (!NON_ASCII_PATTERN.test(text)) return text.length;
   let bytes = 0;
   const len = text.length;
   for (let i = 0; i < len; i += 1) {
@@ -120,28 +202,33 @@ const utf8ByteLengthOfWellFormed = (text: string): number => {
   return bytes;
 };
 
-const isValidCanonicalBase64Prefix = (value: string): boolean => {
-  const len = value.length;
-  for (let i = 0; i < len; i += 1) {
-    const code = value.charCodeAt(i);
-    if (isBase64DataChar(code)) continue;
-    if (code !== 0x3d) return false;
-    const mod = i & 3;
-    if (mod === 2) {
-      if (i === len - 1) {
-        return decodeCanonicalBase64(`${value.slice(i - 2)}=`) !== null;
-      }
-      if (i === len - 2 && value.charCodeAt(i + 1) === 0x3d) {
-        return decodeCanonicalBase64(value.slice(i - 2)) !== null;
-      }
-      return false;
-    }
-    if (mod === 3 && i === len - 1) {
-      return decodeCanonicalBase64(value.slice(i - 3)) !== null;
-    }
-    return false;
+const isValidShortBase64Carry = (carry: string): boolean =>
+  SHORT_BASE64_DATA_PATTERN.test(carry)
+  || (carry.length === 3 && carry.charCodeAt(2) === 0x3d && decodeCanonicalBase64(`${carry}=`) !== null);
+
+interface DecodedBase64Prefix {
+  readonly aligned: string;
+  readonly decoded: Uint8Array;
+  readonly carry: string;
+  readonly sawPadding: boolean;
+}
+
+const tryDecodeCanonicalBase64Prefix = (value: string): DecodedBase64Prefix | null => {
+  const alignedLen = value.length & ~3;
+  if (alignedLen === 0) {
+    return isValidShortBase64Carry(value)
+      ? { aligned: '', decoded: EMPTY_BYTES, carry: value, sawPadding: false }
+      : null;
   }
-  return true;
+  const aligned = alignedLen === value.length ? value : value.slice(0, alignedLen);
+  const decoded = decodeCanonicalBase64(aligned);
+  if (decoded === null) return null;
+  const sawPadding = aligned.charCodeAt(alignedLen - 1) === 0x3d;
+  const carry = alignedLen === value.length ? '' : value.slice(alignedLen);
+  if (carry.length > 0 && (sawPadding || !isValidShortBase64Carry(carry))) {
+    return null;
+  }
+  return { aligned, decoded, carry, sawPadding };
 };
 
 interface ActiveSpillBlob {
@@ -153,6 +240,8 @@ interface ActiveSpillBlob {
   jsonEscapedByteLength: number;
   b64Carry: string;
   b64SawPadding: boolean;
+  utf8PendingParts: string[];
+  utf8PendingChars: number;
 }
 
 // Finalizes the active prefix blob on late non-canonical Base64 characters or
@@ -162,7 +251,9 @@ class StringValueSpiller {
   private mode: 'buffering' | 'buffering-utf8' | 'utf8' | 'base64' = 'buffering';
   private completedChunks: LazyTextChunk[] = [];
   private bufferParts: string[] = [];
+  private bufferSingleDetached = false;
   private bufferChars = 0;
+  private hasNonAscii = false;
   private exactCounting = false;
   private bufferedUtf8Bytes = 0;
   private activeBlob: ActiveSpillBlob | null = null;
@@ -174,7 +265,9 @@ class StringValueSpiller {
 
   private clearBuffer(): void {
     this.bufferParts = [];
+    this.bufferSingleDetached = false;
     this.bufferChars = 0;
+    this.hasNonAscii = false;
     this.exactCounting = false;
     this.bufferedUtf8Bytes = 0;
   }
@@ -185,24 +278,42 @@ class StringValueSpiller {
     return text;
   }
 
-  private pushInlineChunk(text: string): void {
+  private pushInlineChunk(text: string, detached = false): void {
     if (text.length === 0) return;
-    this.completedChunks.push({ kind: 'inline', text: detachString(text) });
+    this.completedChunks.push({ kind: 'inline', text: detached ? text : detachString(text) });
   }
 
   private finishInlineTail(): TextValue {
-    const tail = joinDetachedParts(this.bufferParts);
+    const tail = joinDetachedParts(this.bufferParts, this.bufferSingleDetached);
     this.clearBuffer();
     if (this.completedChunks.length === 0) {
       return tail;
     }
-    this.pushInlineChunk(tail);
+    this.pushInlineChunk(tail, true);
     return createLazyText(this.completedChunks);
   }
 
-  private appendBuffer(text: string): void {
+  private appendBuffer(text: string, detached: boolean): void {
+    if (this.bufferParts.length === 0) {
+      this.bufferSingleDetached = detached;
+    } else {
+      this.bufferSingleDetached = false;
+    }
     this.bufferParts.push(text);
     this.bufferChars += text.length;
+
+    // Each UTF-16 code unit encodes to at least 1 UTF-8 byte, so reaching
+    // `thresholdBytes` in characters guarantees the byte threshold is met
+    // without scanning pure-ASCII payloads.
+    if (this.bufferChars >= this.thresholdBytes) {
+      this.exactCounting = true;
+      this.bufferedUtf8Bytes = this.bufferChars;
+      return;
+    }
+    if (!this.hasNonAscii && NON_ASCII_PATTERN.test(text)) {
+      this.hasNonAscii = true;
+    }
+    if (!this.hasNonAscii) return;
     if (this.exactCounting) {
       this.bufferedUtf8Bytes += utf8ByteLengthOfWellFormed(text);
     } else if (this.bufferChars * 3 >= this.thresholdBytes) {
@@ -213,9 +324,9 @@ class StringValueSpiller {
     }
   }
 
-  async pushText(text: string): Promise<void> {
+  async pushText(text: string, detached = false): Promise<void> {
     if (this.mode === 'buffering' || this.mode === 'buffering-utf8') {
-      this.appendBuffer(text);
+      this.appendBuffer(text, detached);
       if (this.exactCounting && this.bufferedUtf8Bytes >= this.thresholdBytes) {
         if (this.mode === 'buffering') {
           await this.maybeBeginInitialSpill();
@@ -236,15 +347,16 @@ class StringValueSpiller {
 
   async pushLoneSurrogate(unit: string): Promise<void> {
     if (this.mode === 'buffering' || this.mode === 'buffering-utf8') {
-      this.pushInlineChunk(this.takeBufferedText());
-      this.pushInlineChunk(unit);
+      const buffered = this.takeBufferedText();
+      this.pushInlineChunk(buffered);
+      this.pushInlineChunk(unit, true);
       this.mode = 'buffering-utf8';
       return;
     }
 
     if (this.mode === 'utf8') {
       await this.closeActiveBlob();
-      this.pushInlineChunk(unit);
+      this.pushInlineChunk(unit, true);
       this.mode = 'buffering-utf8';
       return;
     }
@@ -252,7 +364,7 @@ class StringValueSpiller {
     const carry = this.activeBlob!.b64Carry;
     await this.closeActiveBlob();
     this.pushInlineChunk(carry);
-    this.pushInlineChunk(unit);
+    this.pushInlineChunk(unit, true);
     this.mode = 'buffering-utf8';
   }
 
@@ -293,6 +405,19 @@ class StringValueSpiller {
     }
   }
 
+  private async startBase64SpillWithDecodedPrefix(first: DecodedBase64Prefix): Promise<void> {
+    await this.startBlobSpill('base64-binary');
+    const active = this.activeBlob!;
+    if (first.aligned.length > 0) {
+      active.textHasher?.updateUtf8(first.aligned);
+      active.rawByteLength += first.decoded.byteLength;
+      active.textByteLength += first.aligned.length;
+      await active.writer.write(first.decoded);
+    }
+    active.b64Carry = first.carry;
+    active.b64SawPadding = first.sawPadding;
+  }
+
   private async maybeBeginInitialSpill(): Promise<void> {
     const prefix = this.bufferParts.length === 1 ? this.bufferParts[0]! : this.bufferParts.join('');
     const minBase64Chars = Math.max(4, this.thresholdBytes);
@@ -302,22 +427,24 @@ class StringValueSpiller {
       if (comma === -1) {
         if (prefix.length < MAX_INLINE_DATA_URL_HEADER_CHARS) {
           this.bufferParts = [prefix];
+          this.bufferSingleDetached = false;
           return;
         }
       } else if (comma + 1 <= MAX_INLINE_DATA_URL_HEADER_CHARS) {
         const dataUrl = matchInlineDataUrlPrefix(prefix);
         if (dataUrl !== null) {
+          const decodedRest = tryDecodeCanonicalBase64Prefix(dataUrl.rest);
           if (dataUrl.rest.length < minBase64Chars) {
-            if (isValidCanonicalBase64Prefix(dataUrl.rest)) {
+            if (decodedRest !== null) {
               this.bufferParts = [prefix];
+              this.bufferSingleDetached = false;
               return;
             }
           } else {
             this.clearBuffer();
             this.pushInlineChunk(dataUrl.header);
-            if (isValidCanonicalBase64Prefix(dataUrl.rest)) {
-              await this.startBlobSpill('base64-binary');
-              await this.writeBase64Chunk(dataUrl.rest);
+            if (decodedRest !== null) {
+              await this.startBase64SpillWithDecodedPrefix(decodedRest);
             } else {
               await this.startBlobSpill('utf8');
               await this.writeUtf8Chunk(dataUrl.rest);
@@ -329,10 +456,12 @@ class StringValueSpiller {
     }
 
     this.clearBuffer();
-    if (prefix.length >= minBase64Chars && isValidCanonicalBase64Prefix(prefix)) {
-      await this.startBlobSpill('base64-binary');
-      await this.writeBase64Chunk(prefix);
-      return;
+    if (prefix.length >= minBase64Chars) {
+      const decodedPrefix = tryDecodeCanonicalBase64Prefix(prefix);
+      if (decodedPrefix !== null) {
+        await this.startBase64SpillWithDecodedPrefix(decodedPrefix);
+        return;
+      }
     }
 
     await this.startUtf8SpillWithOptionalPrefix(prefix);
@@ -369,12 +498,17 @@ class StringValueSpiller {
       jsonEscapedByteLength: 0,
       b64Carry: '',
       b64SawPadding: false,
+      utf8PendingParts: [],
+      utf8PendingChars: 0,
     };
     this.mode = encoding === 'base64-binary' ? 'base64' : 'utf8';
   }
 
   private async closeActiveBlob(): Promise<void> {
     const active = this.activeBlob!;
+    if (active.encoding === 'utf8' && active.utf8PendingChars > 0) {
+      await this.flushPendingUtf8(active);
+    }
     this.activeBlob = null;
     await active.writer.finish();
     const textHash = active.textHasher?.digest();
@@ -391,8 +525,7 @@ class StringValueSpiller {
     this.completedChunks.push({ kind: 'blob', blob });
   }
 
-  private async writeUtf8Chunk(text: string): Promise<void> {
-    const active = this.activeBlob!;
+  private async emitUtf8TextToBlob(active: ActiveSpillBlob, text: string): Promise<void> {
     for (let offset = 0; offset < text.length;) {
       const end = sliceEndOutsideSurrogatePair(text, offset, SPILL_WRITE_SLICE_CHARS);
       const slice = offset === 0 && end === text.length ? text : text.slice(offset, end);
@@ -401,8 +534,32 @@ class StringValueSpiller {
       active.textHasher?.updateBytes(bytes);
       active.rawByteLength += bytes.byteLength;
       active.textByteLength += bytes.byteLength;
-      active.jsonEscapedByteLength += jsonEscapedUtf8ByteLength(bytes);
+      active.jsonEscapedByteLength += NEEDS_JSON_ESCAPE_PATTERN.test(slice)
+        ? jsonEscapedUtf8ByteLength(bytes)
+        : bytes.byteLength;
       await active.writer.write(bytes);
+    }
+  }
+
+  private async flushPendingUtf8(active: ActiveSpillBlob): Promise<void> {
+    const parts = active.utf8PendingParts;
+    active.utf8PendingParts = [];
+    active.utf8PendingChars = 0;
+    if (parts.length === 0) return;
+    const text = parts.length === 1 ? parts[0]! : parts.join('');
+    await this.emitUtf8TextToBlob(active, text);
+  }
+
+  private async writeUtf8Chunk(text: string): Promise<void> {
+    const active = this.activeBlob!;
+    if (active.utf8PendingChars === 0 && text.length >= UTF8_COALESCE_CHARS) {
+      await this.emitUtf8TextToBlob(active, text);
+      return;
+    }
+    active.utf8PendingParts.push(text);
+    active.utf8PendingChars += text.length;
+    if (active.utf8PendingChars >= UTF8_COALESCE_CHARS) {
+      await this.flushPendingUtf8(active);
     }
   }
 
@@ -449,7 +606,7 @@ class StringValueSpiller {
 
     const rem = offset < combined.length ? combined.slice(offset) : '';
     if (rem.length === 0) return;
-    if (!isValidCanonicalBase64Prefix(rem)) {
+    if (!isValidShortBase64Carry(rem)) {
       await this.closeBase64AndResumeUtf8(rem);
       return;
     }
@@ -489,10 +646,43 @@ type NumberState =
   | 'exp-start'
   | 'exp-digits';
 
-type StringSubState = 'normal' | 'escape' | 'unicode';
-
 const isAcceptingNumberState = (state: NumberState): boolean =>
   state === 'int-zero' || state === 'int-digits' || state === 'frac-digits' || state === 'exp-digits';
+
+const pushDecodedToSpiller = async (
+  spiller: StringValueSpiller,
+  decoded: string,
+  detached: boolean,
+): Promise<void> => {
+  if (decoded.length === 0) return;
+  if (decoded.isWellFormed()) {
+    await spiller.pushText(decoded, detached);
+    return;
+  }
+  let runStart = 0;
+  for (let i = 0; i < decoded.length; i += 1) {
+    const code = decoded.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      if (i + 1 < decoded.length) {
+        const next = decoded.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          i += 1;
+          continue;
+        }
+      }
+      if (i > runStart) await spiller.pushText(decoded.slice(runStart, i));
+      await spiller.pushLoneSurrogate(decoded[i]!);
+      runStart = i + 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      if (i > runStart) await spiller.pushText(decoded.slice(runStart, i));
+      await spiller.pushLoneSurrogate(decoded[i]!);
+      runStart = i + 1;
+    }
+  }
+  if (runStart < decoded.length) {
+    await spiller.pushText(decoded.slice(runStart));
+  }
+};
 
 export const createJsonSpillStreamParser = (
   options: JsonSpillStreamParserOptions,
@@ -507,11 +697,9 @@ export const createJsonSpillStreamParser = (
   let structuralState: StructuralState = 'value';
 
   let stringRole: 'key' | 'value' = 'value';
-  let stringSubState: StringSubState = 'normal';
-  let unicodeHexCount = 0;
-  let unicodeHexValue = 0;
-  let pendingHighSurrogate: number | null = null;
+  let stringRawCarry = '';
   let inlineParts: string[] = [];
+  let inlineSingleDetached = false;
   let activeSpiller: StringValueSpiller | null = null;
 
   let numberState: NumberState = 'int-zero';
@@ -522,7 +710,9 @@ export const createJsonSpillStreamParser = (
   let literalValue: boolean | null = null;
 
   const abort = async (reason?: unknown): Promise<void> => {
+    stringRawCarry = '';
     inlineParts = [];
+    inlineSingleDetached = false;
     const spiller = activeSpiller;
     activeSpiller = null;
     if (spiller !== null) {
@@ -577,44 +767,29 @@ export const createJsonSpillStreamParser = (
   const startString = (role: 'key' | 'value'): void => {
     tokenMode = 'string';
     stringRole = role;
-    stringSubState = 'normal';
-    unicodeHexCount = 0;
-    unicodeHexValue = 0;
-    pendingHighSurrogate = null;
+    stringRawCarry = '';
     inlineParts = [];
+    inlineSingleDetached = false;
     activeSpiller = role === 'value' && canSpillStringAtSchema(currentValueSpillSchema())
       ? new StringValueSpiller(thresholdBytes, options)
       : null;
   };
 
-  const appendStringText = async (text: string): Promise<void> => {
-    if (activeSpiller !== null) {
-      await activeSpiller.pushText(text);
+  const appendInlineStringText = (text: string, detached: boolean): void => {
+    if (text.length === 0) return;
+    if (inlineParts.length === 0) {
+      inlineSingleDetached = detached;
     } else {
-      inlineParts.push(text);
+      inlineSingleDetached = false;
     }
-  };
-
-  const appendLoneSurrogate = async (unit: string): Promise<void> => {
-    if (activeSpiller !== null) {
-      await activeSpiller.pushLoneSurrogate(unit);
-    } else {
-      inlineParts.push(unit);
-    }
-  };
-
-  const flushPendingHighSurrogate = async (): Promise<void> => {
-    if (pendingHighSurrogate === null) return;
-    const lone = String.fromCharCode(pendingHighSurrogate);
-    pendingHighSurrogate = null;
-    await appendLoneSurrogate(lone);
+    inlineParts.push(text);
   };
 
   const finishString = async (): Promise<void> => {
-    await flushPendingHighSurrogate();
     if (stringRole === 'key') {
-      const key = joinDetachedParts(inlineParts);
+      const key = joinDetachedParts(inlineParts, inlineSingleDetached);
       inlineParts = [];
+      inlineSingleDetached = false;
       tokenMode = 'structural';
       const frame = containers[containers.length - 1]!;
       if (frame.kind !== 'object') {
@@ -630,8 +805,9 @@ export const createJsonSpillStreamParser = (
       value = await activeSpiller.finish();
       activeSpiller = null;
     } else {
-      value = joinDetachedParts(inlineParts);
+      value = joinDetachedParts(inlineParts, inlineSingleDetached);
       inlineParts = [];
+      inlineSingleDetached = false;
     }
     tokenMode = 'structural';
     completeValue(value);
@@ -645,92 +821,39 @@ export const createJsonSpillStreamParser = (
   };
 
   const processStringChunk = async (chunk: string, startPos: number): Promise<number> => {
-    let pos = startPos;
-    const len = chunk.length;
+    const carryLen = stringRawCarry.length;
+    const work = carryLen > 0 ? stringRawCarry + chunk.slice(startPos) : chunk;
+    const workStart = carryLen > 0 ? 0 : startPos;
+    stringRawCarry = '';
 
-    while (pos < len) {
-      if (stringSubState === 'normal') {
-        JSON_STRING_SPECIAL.lastIndex = pos;
-        const match = JSON_STRING_SPECIAL.exec(chunk);
-        if (match === null) {
-          await flushPendingHighSurrogate();
-          const slice = pos === 0 ? chunk : chunk.slice(pos);
-          await appendStringText(slice);
-          return len;
-        }
-        const hit = match.index;
-        if (hit > pos) {
-          await flushPendingHighSurrogate();
-          await appendStringText(chunk.slice(pos, hit));
-        }
-        const code = chunk.charCodeAt(hit);
-        if (code === 0x22) {
-          await finishString();
-          return hit + 1;
-        }
-        if (code === 0x5c) {
-          stringSubState = 'escape';
-          pos = hit + 1;
-          continue;
-        }
-        invalidJson(`Unescaped control character U+${code.toString(16).padStart(4, '0')} in JSON string`);
-      }
-
-      if (stringSubState === 'escape') {
-        const code = chunk.charCodeAt(pos);
-        pos += 1;
-        if (code === 0x75) {
-          stringSubState = 'unicode';
-          unicodeHexCount = 0;
-          unicodeHexValue = 0;
-          continue;
-        }
-        let escaped: string;
-        switch (code) {
-        case 0x22: escaped = '"'; break;
-        case 0x5c: escaped = '\\'; break;
-        case 0x2f: escaped = '/'; break;
-        case 0x62: escaped = '\b'; break;
-        case 0x66: escaped = '\f'; break;
-        case 0x6e: escaped = '\n'; break;
-        case 0x72: escaped = '\r'; break;
-        case 0x74: escaped = '\t'; break;
-        default:
-          invalidJson(`Invalid JSON string escape \\${String.fromCharCode(code)}`);
-        }
-        await flushPendingHighSurrogate();
-        await appendStringText(escaped);
-        stringSubState = 'normal';
-        continue;
-      }
-
-      const digit = hexDigitValue(chunk.charCodeAt(pos));
-      if (digit === -1) invalidJson('Invalid \\uXXXX escape in JSON string');
-      unicodeHexValue = (unicodeHexValue << 4) | digit;
-      unicodeHexCount += 1;
-      pos += 1;
-      if (unicodeHexCount === 4) {
-        const unit = unicodeHexValue;
-        stringSubState = 'normal';
-        if (unit >= 0xd800 && unit <= 0xdbff) {
-          await flushPendingHighSurrogate();
-          pendingHighSurrogate = unit;
-        } else if (unit >= 0xdc00 && unit <= 0xdfff) {
-          if (pendingHighSurrogate !== null) {
-            const pair = String.fromCharCode(pendingHighSurrogate, unit);
-            pendingHighSurrogate = null;
-            await appendStringText(pair);
-          } else {
-            await appendLoneSurrogate(String.fromCharCode(unit));
-          }
+    const endQuote = findClosingQuote(work, workStart);
+    if (endQuote !== -1) {
+      if (endQuote > workStart) {
+        const hasEnclosingQuotes = carryLen === 0 && startPos > 0 && chunk.charCodeAt(startPos - 1) === 0x22;
+        const { text, detached } = decodeRawJsonStringSlice(work, workStart, endQuote, hasEnclosingQuotes);
+        if (activeSpiller !== null) {
+          await pushDecodedToSpiller(activeSpiller, text, detached);
         } else {
-          await flushPendingHighSurrogate();
-          await appendStringText(String.fromCharCode(unit));
+          appendInlineStringText(text, detached);
         }
       }
+      await finishString();
+      return carryLen > 0 ? startPos + (endQuote - carryLen) + 1 : endQuote + 1;
     }
 
-    return len;
+    const cut = safeStringChunkCut(work, workStart);
+    if (cut > workStart) {
+      const { text, detached } = decodeRawJsonStringSlice(work, workStart, cut, false);
+      if (activeSpiller !== null) {
+        await pushDecodedToSpiller(activeSpiller, text, detached);
+      } else {
+        appendInlineStringText(text, detached);
+      }
+    }
+    if (cut < work.length) {
+      stringRawCarry = work.slice(cut);
+    }
+    return chunk.length;
   };
 
   const processNumberChunk = (chunk: string, startPos: number): number => {
