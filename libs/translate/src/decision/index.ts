@@ -1,16 +1,24 @@
 import {
   encodeBase64,
   isJsonObject,
+  isLazyText,
+  isTextValue,
+  lazy,
   parseJSONWithRawNumbers,
   parseJsonNumber,
   readFiniteJsonNumber,
+  readLazyBase64Prefix,
+  readLazyBinaryBytes,
+  type LazyTextBlobStore,
   type MaybeRaw,
+  type TextValue,
 } from '@floway-dev/json-shared';
 import {
   isJsonMediaType,
   isLazyUploadedFile,
   mediaTypeEssence,
   type HttpMultipartPart,
+  type LazyUploadedFile,
 } from '@floway-dev/protocols/common';
 import type { DecisionProtocol } from '@floway-dev/protocols/decision';
 
@@ -36,7 +44,7 @@ interface DecisionJsonPart {
 // Inline bytes name their media type, which a data URL and a System One asset
 // both need. Each dialect's own hint for how much detail to spend on a medium
 // stays in `raw`, since no two dialects define the same one.
-type DecisionMediaSource = { data: string; mimeType: string } | { uri: string };
+type DecisionMediaSource = { data: TextValue; mimeType: string } | { uri: string };
 
 interface DecisionMediaPart {
   type: 'image' | 'audio' | 'video' | 'document';
@@ -284,7 +292,7 @@ const buildSystemOneAssetIndex = (assets: unknown): SystemOneAssetIndex => {
     for (const [reference, asset] of Object.entries(assets)) {
       if (reference.length === 0 || !isJsonObject(asset) || (asset.type !== undefined && asset.type !== 'image')) continue;
       const format = typeof asset.format === 'string' ? asset.format : 'png';
-      const data = typeof asset.data_base64 === 'string' ? asset.data_base64 : '';
+      const data = isTextValue(asset.data_base64) ? asset.data_base64 : '';
       byRef.set(reference, { type: 'image', source: { data, mimeType: `image/${format === 'jpg' ? 'jpeg' : format}` } });
     }
   }
@@ -370,7 +378,7 @@ const collectAssetImages = (value: unknown, index: SystemOneAssetIndex): Decisio
 };
 
 type SystemOneImageAssetResult =
-  | { readonly ok: true; readonly format: 'png' | 'jpeg'; readonly dataBase64: string }
+  | { readonly ok: true; readonly format: 'png' | 'jpeg'; readonly dataBase64: TextValue }
   | { readonly ok: false; readonly reason: string };
 
 // System One accepts `png`, `jpg`, and `jpeg`; emit `jpeg` so both TypeSafe
@@ -394,7 +402,13 @@ const systemOneAsset = (part: DecisionMediaPart, index: number): SystemOneImageA
   if (format === undefined) {
     return { ok: false, reason: `image ${index} must be png or jpg to reach a System One target` };
   }
-  return { ok: true, format, dataBase64: part.source.data.replace(/\s+/g, '') };
+  return {
+    ok: true,
+    format,
+    dataBase64: isLazyText(part.source.data)
+      ? part.source.data
+      : part.source.data.replace(/\s+/g, ''),
+  };
 };
 
 // --- OpenAI content parts -> canonical parts ------------------------------
@@ -612,7 +626,10 @@ const parseSystemOneRequest = (value: Record<string, unknown>): CanonicalDecisio
   };
 };
 
-const readMultipartRequestJson = (part: HttpMultipartPart): Record<string, unknown> => {
+const readMultipartRequestJson = async (
+  part: HttpMultipartPart,
+  fileStore: LazyTextBlobStore | undefined,
+): Promise<Record<string, unknown>> => {
   if (part.contentType !== undefined && !isJsonMediaType(part.contentType)) {
     throw new Error('System One multipart "request" part must have content type application/json');
   }
@@ -620,11 +637,11 @@ const readMultipartRequestJson = (part: HttpMultipartPart): Record<string, unkno
   if (typeof part.value === 'string') {
     text = part.value;
   } else {
-    if (isLazyUploadedFile(part.value)) {
-      throw new Error('System One multipart "request" part must carry eager bytes');
-    }
+    const bytes = isLazyUploadedFile(part.value)
+      ? await readLazyBinaryBytes(part.value.lazyBase64, fileStore)
+      : part.value.bytes;
     try {
-      text = systemOneFatalUtf8Decoder.decode(part.value.bytes);
+      text = systemOneFatalUtf8Decoder.decode(bytes);
     } catch {
       throw new Error('System One multipart "request" part must be valid UTF-8 JSON');
     }
@@ -639,27 +656,37 @@ const readMultipartRequestJson = (part: HttpMultipartPart): Record<string, unkno
   return parsed;
 };
 
-const readMultipartImageBytes = (part: HttpMultipartPart): Uint8Array => {
+type SystemOneMultipartImagePart =
+  | { readonly kind: 'eager'; readonly bytes: Uint8Array }
+  | { readonly kind: 'lazy'; readonly file: LazyUploadedFile };
+
+const readMultipartImagePart = (part: HttpMultipartPart): SystemOneMultipartImagePart => {
   if (part.contentType !== undefined) {
     const essence = mediaTypeEssence(part.contentType);
     if (essence === null || !SYSTEMONE_MULTIPART_IMAGE_CONTENT_TYPES.has(essence)) {
       throw new Error(`System One multipart part ${JSON.stringify(part.name)} has unsupported content type ${JSON.stringify(part.contentType)}`);
     }
   }
-  if (typeof part.value === 'string') return systemOneTextEncoder.encode(part.value);
-  if (isLazyUploadedFile(part.value)) {
-    throw new Error(`System One multipart part ${JSON.stringify(part.name)} must carry eager bytes`);
+  if (typeof part.value === 'string') {
+    return { kind: 'eager', bytes: systemOneTextEncoder.encode(part.value) };
   }
-  return part.value.bytes;
+  if (isLazyUploadedFile(part.value)) {
+    return { kind: 'lazy', file: part.value };
+  }
+  return { kind: 'eager', bytes: part.value.bytes };
 };
 
 // Parses a TypeSafe System One `multipart/form-data` request (first part named
 // `request` holding JSON, followed by unique image parts bound 1-to-1 to
-// `assets[ref].part`) and materializes `part` assets into `data_base64` so both
-// JSON-only System One upstreams and cross-dialect targets receive the images.
+// `assets[ref].part`) and lowers `part` assets into `data_base64` (eager
+// base64 strings or streaming `LazyText` references) so both JSON-only System
+// One upstreams and cross-dialect targets receive the images.
 // https://docs.typesafe.ai/images#over-http
 // https://api.typesafe.ai/openapi.json
-export const parseSystemOneMultipartRequest = (parts: readonly HttpMultipartPart[]): ParsedDecisionRequest => {
+export const parseSystemOneMultipartRequest = async (
+  parts: readonly HttpMultipartPart[],
+  fileStore?: LazyTextBlobStore,
+): Promise<ParsedDecisionRequest> => {
   const first = parts[0];
   if (first === undefined) {
     throw new Error('System One multipart request must include a first part named "request"');
@@ -668,8 +695,8 @@ export const parseSystemOneMultipartRequest = (parts: readonly HttpMultipartPart
     throw new Error('System One multipart request first part must be named "request"');
   }
 
-  const body = readMultipartRequestJson(first);
-  const imageParts = new Map<string, Uint8Array>();
+  const body = await readMultipartRequestJson(first, fileStore);
+  const imageParts = new Map<string, SystemOneMultipartImagePart>();
   for (let index = 1; index < parts.length; index += 1) {
     const part = parts[index]!;
     if (part.name.length === 0) {
@@ -681,7 +708,7 @@ export const parseSystemOneMultipartRequest = (parts: readonly HttpMultipartPart
     if (imageParts.has(part.name)) {
       throw new Error(`System One multipart part name ${JSON.stringify(part.name)} is duplicated`);
     }
-    imageParts.set(part.name, readMultipartImageBytes(part));
+    imageParts.set(part.name, readMultipartImagePart(part));
   }
 
   if (body.assets === undefined) {
@@ -711,8 +738,8 @@ export const parseSystemOneMultipartRequest = (parts: readonly HttpMultipartPart
     if (entry.format !== undefined && entry.format !== 'png' && entry.format !== 'jpg' && entry.format !== 'jpeg') {
       throw new Error(`assets.${reference}.format must be one of png, jpg, jpeg`);
     }
-    const bytes = imageParts.get(entry.part);
-    if (bytes === undefined) {
+    const image = imageParts.get(entry.part);
+    if (image === undefined) {
       throw new Error(`assets.${reference} references missing multipart part ${JSON.stringify(entry.part)}`);
     }
     if (claimedParts.has(entry.part)) {
@@ -720,7 +747,10 @@ export const parseSystemOneMultipartRequest = (parts: readonly HttpMultipartPart
     }
     claimedParts.add(entry.part);
 
-    const detectedFormat = detectSystemOneImageFormat(bytes);
+    const headerBytes = image.kind === 'eager'
+      ? image.bytes
+      : await readLazyBase64Prefix(image.file.lazyBase64, PNG_SIGNATURE.length, fileStore);
+    const detectedFormat = detectSystemOneImageFormat(headerBytes);
     if (detectedFormat === undefined) {
       throw new Error(`System One multipart part ${JSON.stringify(entry.part)} must be a PNG or JPEG image`);
     }
@@ -728,7 +758,7 @@ export const parseSystemOneMultipartRequest = (parts: readonly HttpMultipartPart
     normalizedAssetEntries.push([reference, {
       type: 'image',
       format: detectedFormat,
-      data_base64: encodeBase64(bytes),
+      data_base64: image.kind === 'eager' ? encodeBase64(image.bytes) : image.file.lazyBase64,
     }]);
   }
 
@@ -1062,10 +1092,12 @@ const openAIMediaIncompatibility = (part: DecisionMediaPart, index: number): str
   return null;
 };
 
-const openAIImageUrl = (part: DecisionMediaPart, index: number): string => {
+const openAIImageUrl = (part: DecisionMediaPart, index: number): TextValue => {
   const incompatibility = openAIMediaIncompatibility(part, index);
   if (incompatibility !== null) throw new Error(incompatibility);
-  return 'data' in part.source ? `data:${part.source.mimeType};base64,${part.source.data}` : part.source.uri;
+  return 'data' in part.source
+    ? lazy`data:${part.source.mimeType};base64,${part.source.data}`
+    : part.source.uri;
 };
 
 const openAIContentParts = (parts: readonly DecisionContentPart[]): readonly Record<string, unknown>[] =>

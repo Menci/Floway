@@ -14,32 +14,32 @@ import {
   type FileStoreByteRange,
 } from '@floway-dev/platform';
 
-// Body gate keeps smaller bodies on in-memory `parseJSONWithRawNumbers()` with
-// zero storage I/O; leaf threshold targets large embedded media/attachments while
-// keeping ordinary text and tool outputs inline. Every spilled leaf in one HTTP
-// request or WebSocket turn streams sequentially into a single pack object so
+// Body gate keeps smaller bodies in memory with zero storage I/O; leaf
+// threshold targets large embedded media, text, and multipart file uploads
+// while keeping ordinary fields inline. Every spilled leaf in one HTTP request
+// or WebSocket turn streams sequentially into a single pack object so
 // multi-blob payloads incur one staging row and one storage object write.
-export const INBOUND_JSON_OFFLOAD_BODY_THRESHOLD_BYTES = 4 * 1024 * 1024;
-const INBOUND_JSON_OFFLOAD_LEAF_THRESHOLD_BYTES = 128 * 1024;
-const INBOUND_JSON_PACK_FILE_ROOT = 'inbound-json-packs/v1/';
-const INBOUND_JSON_PACK_VIRTUAL_ROOT = `${INBOUND_JSON_PACK_FILE_ROOT}virtual/`;
+export const INBOUND_OFFLOAD_BODY_THRESHOLD_BYTES = 4 * 1024 * 1024;
+export const INBOUND_OFFLOAD_LEAF_THRESHOLD_BYTES = 128 * 1024;
+const INBOUND_PACK_FILE_ROOT = 'inbound-packs/v1/';
+const INBOUND_PACK_VIRTUAL_ROOT = `${INBOUND_PACK_FILE_ROOT}virtual/`;
 
 // WebSocket packs remain usable across multi-turn connections for 3 hours,
 // while `spilled_files.collect_after` waits 4 hours so any turn admitted right
 // before the 3-hour cutoff retains a full 1-hour drain buffer (matching HTTP's
 // `SPILLED_FILE_STAGE_GRACE_MS`) before scheduled GC can reap the pack.
-export const WEBSOCKET_INBOUND_JSON_PACK_MAX_AGE_MS = 3 * 60 * 60 * 1000;
-export const WEBSOCKET_INBOUND_JSON_PACK_STAGE_GRACE_MS =
-  WEBSOCKET_INBOUND_JSON_PACK_MAX_AGE_MS + SPILLED_FILE_STAGE_GRACE_MS;
+export const WEBSOCKET_INBOUND_PACK_MAX_AGE_MS = 3 * 60 * 60 * 1000;
+export const WEBSOCKET_INBOUND_PACK_STAGE_GRACE_MS =
+  WEBSOCKET_INBOUND_PACK_MAX_AGE_MS + SPILLED_FILE_STAGE_GRACE_MS;
 
 const textEncoder = new TextEncoder();
 
-export const isInboundJsonOffloadEnabled = async (repo: Repo): Promise<boolean> => {
+export const isInboundOffloadEnabled = async (repo: Repo): Promise<boolean> => {
   const settings = await repo.siteSettings.get();
   return settings.offloadLargeRequestFields ?? defaultOffloadLargeRequestFields(getRuntimeKind());
 };
 
-export class InboundJsonOffloadSession {
+export class InboundOffloadSession {
   readonly packId = crypto.randomUUID();
   private readonly virtualPrefix: string;
   private sequence = 0;
@@ -52,7 +52,7 @@ export class InboundJsonOffloadSession {
     private readonly underlyingFileStore: FileStore,
     private readonly stageGraceMs: number = SPILLED_FILE_STAGE_GRACE_MS,
   ) {
-    this.virtualPrefix = `${INBOUND_JSON_PACK_VIRTUAL_ROOT}${this.packId}/`;
+    this.virtualPrefix = `${INBOUND_PACK_VIRTUAL_ROOT}${this.packId}/`;
     this.fileStore = new PackFileStore({
       underlying: underlyingFileStore,
       virtualKeyPrefix: this.virtualPrefix,
@@ -62,7 +62,7 @@ export class InboundJsonOffloadSession {
 
   private async allocatePackFileKey(): Promise<string> {
     const apiKeyHash = await sha256Hex(textEncoder.encode(this.apiKeyId));
-    const fileKey = `${INBOUND_JSON_PACK_FILE_ROOT}${apiKeyHash}/${this.packId}.pack`;
+    const fileKey = `${INBOUND_PACK_FILE_ROOT}${apiKeyHash}/${this.packId}.pack`;
     const now = Date.now();
     await this.repo.spilledFiles.stageInboundPack(
       fileKey,
@@ -114,7 +114,7 @@ export class InboundJsonOffloadSession {
 }
 
 export const createInboundJsonSpillParser = (options: {
-  readonly session: InboundJsonOffloadSession;
+  readonly session: InboundOffloadSession;
   readonly spillSchema: JsonSpillSchema;
   readonly auth: GatewayAuth;
   readonly signal: AbortSignal;
@@ -123,19 +123,19 @@ export const createInboundJsonSpillParser = (options: {
   allocateFileKey: encoding => options.session.allocateVirtualKey(encoding),
   spillSchema: options.spillSchema,
   createTextHasher: () => responsesContentHasherFor(options.auth).createBlobTextHasher(),
-  thresholdBytes: INBOUND_JSON_OFFLOAD_LEAF_THRESHOLD_BYTES,
+  thresholdBytes: INBOUND_OFFLOAD_LEAF_THRESHOLD_BYTES,
   signal: options.signal,
 });
 
 const packIdFromVirtualKey = (key: string): string | null => {
-  if (!key.startsWith(INBOUND_JSON_PACK_VIRTUAL_ROOT)) return null;
-  const slashIndex = key.indexOf('/', INBOUND_JSON_PACK_VIRTUAL_ROOT.length);
+  if (!key.startsWith(INBOUND_PACK_VIRTUAL_ROOT)) return null;
+  const slashIndex = key.indexOf('/', INBOUND_PACK_VIRTUAL_ROOT.length);
   if (slashIndex === -1) return null;
-  return key.slice(INBOUND_JSON_PACK_VIRTUAL_ROOT.length, slashIndex);
+  return key.slice(INBOUND_PACK_VIRTUAL_ROOT.length, slashIndex);
 };
 
 interface RegisteredInboundPack {
-  readonly session: InboundJsonOffloadSession;
+  readonly session: InboundOffloadSession;
   readonly usableUntil: number;
 }
 
@@ -192,14 +192,14 @@ export class ConnectionInboundPackPool {
     return this.packs.size;
   }
 
-  register(session: InboundJsonOffloadSession): void {
+  register(session: InboundOffloadSession): void {
     const stagedAt = session.getStagedAt();
     if (session.getPackFileKey() === null || stagedAt === null) {
       throw new Error(`ConnectionInboundPackPool: cannot register uncommitted pack (${session.packId})`);
     }
     this.packs.set(session.packId, {
       session,
-      usableUntil: stagedAt + WEBSOCKET_INBOUND_JSON_PACK_MAX_AGE_MS,
+      usableUntil: stagedAt + WEBSOCKET_INBOUND_PACK_MAX_AGE_MS,
     });
   }
 
@@ -231,7 +231,7 @@ export class ConnectionInboundPackPool {
   }
 
   async discardPacks(packIds: readonly string[], reason?: unknown): Promise<void> {
-    const sessions: InboundJsonOffloadSession[] = [];
+    const sessions: InboundOffloadSession[] = [];
     for (const packId of packIds) {
       this.retiring.delete(packId);
       const entry = this.packs.get(packId);

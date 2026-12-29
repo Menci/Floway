@@ -761,7 +761,7 @@ describe('parseHttpRequestBody', () => {
   });
 });
 
-describe('inbound large-request JSON offloading', () => {
+describe('inbound large-request offloading', () => {
   class TrackingFileStore extends MemoryFileStore {
     private readonly liveKeys = new Set<string>();
 
@@ -1149,5 +1149,262 @@ describe('inbound large-request JSON offloading', () => {
     await expect(putStreamSpy.mock.results[0]!.value).rejects.toThrow();
     expect(deleteKeysSpy).toHaveBeenCalledWith([stagedPackKey]);
     expect(await env.repo.spilledFiles.claimCollectible('verify', Date.now() + 3_600_000, Date.now() + 3_600_000, 10)).toEqual([]);
+  });
+
+  it('offloads >= 4 MiB multipart file parts into one pack with single-pass dump capture, skips siteSettings below 4 MiB, and cleans up staged packs on truncation', async () => {
+    const boundary = 'mp-offload-boundary';
+    const buildMultipartBytes = (parts: readonly {
+      readonly name: string;
+      readonly filename?: string;
+      readonly contentType?: string;
+      readonly body: Uint8Array | string;
+    }[], close = true): Uint8Array => {
+      const chunks: Uint8Array[] = [];
+      for (const part of parts) {
+        const disp = part.filename === undefined
+          ? `name="${part.name}"`
+          : `name="${part.name}"; filename="${part.filename}"`;
+        const ct = part.contentType === undefined ? '' : `Content-Type: ${part.contentType}\r\n`;
+        chunks.push(textEncoder.encode(`--${boundary}\r\nContent-Disposition: form-data; ${disp}\r\n${ct}\r\n`));
+        chunks.push(typeof part.body === 'string' ? textEncoder.encode(part.body) : part.body);
+        chunks.push(textEncoder.encode('\r\n'));
+      }
+      if (close) chunks.push(textEncoder.encode(`--${boundary}--\r\n`));
+      const total = chunks.reduce((sum, c) => sum + c.byteLength, 0);
+      const out = new Uint8Array(total);
+      let off = 0;
+      for (const c of chunks) {
+        out.set(c, off);
+        off += c.byteLength;
+      }
+      return out;
+    };
+
+    const fileA = new Uint8Array(2_300_000);
+    for (let i = 0; i < fileA.byteLength; i++) fileA[i] = (i * 19 + 7) & 0xff;
+    const fileB = new Uint8Array(2_100_000);
+    for (let i = 0; i < fileB.byteLength; i++) fileB[i] = (i * 31 + 13) & 0xff;
+    const smallFile = new Uint8Array(200_000);
+    for (let i = 0; i < smallFile.byteLength; i++) smallFile[i] = i & 0xff;
+
+    // 1. Below 4 MiB multipart skips siteSettings lookup and stays eager.
+    {
+      const env = createTestPipelineEnv({ fileStore: new MemoryFileStore() });
+      const siteSettingsSpy = vi.spyOn(env.repo.siteSettings, 'get');
+      const bg: Promise<unknown>[] = [];
+      initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
+
+      let observedBody: InboundHttpRequestBody | null = null;
+      const entry = compile(compose({
+        name: 'test:mp-under-threshold',
+        spaces: [gatewaySpace],
+        request: INBOUND_HTTP_REQUEST,
+        response: INBOUND_HTTP_RESPONSE,
+        stages: [defineTerminal({
+          name: 'test:mp-under-threshold',
+          request: { 'inbound.http.body': required<InboundHttpRequestBody>() },
+          response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
+          execute: async req => {
+            observedBody = req['inbound.http.body'];
+            return {
+              'inbound.http.response': inboundHttpResponseValue(
+                { status: 200, headers: [['content-type', 'application/json']] },
+                { kind: 'json', value: { ok: true } },
+              ),
+            };
+          },
+        })],
+      }));
+      const app = mountAuthedTestRoute(
+        c => servePipelineHttp(c, { entry, renderHostError: renderOpenAIHostError }),
+        makeTestApiKey({ dumpRetentionSeconds: null }),
+      );
+      initRuntimeKind('cloudflare');
+
+      const smallBody = buildMultipartBytes([
+        { name: 'model', body: 'whisper-1' },
+        { name: 'file', filename: 'small.wav', contentType: 'audio/wav', body: smallFile },
+      ]);
+      const req = new Request('http://localhost/v1/test', {
+        method: 'POST',
+        headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
+        body: smallBody as Uint8Array<ArrayBuffer>,
+      });
+      Object.defineProperty(req, 'cf', { value: { colo: 'SJC' } });
+      expect((await app.request(req)).status).toBe(200);
+      await Promise.allSettled(bg);
+      expect(siteSettingsSpy).not.toHaveBeenCalled();
+      if (observedBody === null || (observedBody as InboundHttpRequestBody).kind !== 'multipart') {
+        throw new Error('expected multipart');
+      }
+      const partVal = (observedBody as Extract<InboundHttpRequestBody, { kind: 'multipart' }>).parts[1]!.value;
+      expect(typeof partVal !== 'string' && !isLazyUploadedFile(partVal)).toBe(true);
+    }
+
+    // 2. >= 4 MiB multipart (declared Content-Length and chunked) packs multiple large files into 1 pack, streams dump, and respects node/cloudflare defaults + overrides.
+    const largeMultipart = buildMultipartBytes([
+      { name: 'model', body: 'gpt-image-1' },
+      { name: 'image[]', filename: 'a.bin', contentType: 'application/octet-stream', body: fileA },
+      { name: 'image[]', filename: 'b.bin', contentType: 'application/octet-stream', body: fileB },
+    ]);
+
+    const runLarge = async (runtime: 'node' | 'cloudflare', setting: boolean | null, chunked: boolean) => {
+      const files = new TrackingFileStore();
+      const putStreamSpy = vi.spyOn(files, 'putStream');
+      const env = createTestPipelineEnv({ fileStore: files });
+      await env.repo.siteSettings.save({ siteName: null, offloadLargeRequestFields: setting });
+      const bg: Promise<unknown>[] = [];
+      initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
+
+      let lazyFlags: boolean[] = [];
+      let restoredFiles: Uint8Array[] = [];
+      const entry = compile(compose({
+        name: 'test:mp-offload',
+        spaces: [gatewaySpace],
+        request: INBOUND_HTTP_REQUEST,
+        response: INBOUND_HTTP_RESPONSE,
+        stages: [defineTerminal({
+          name: 'test:mp-offload',
+          services: service<GatewayServices>(),
+          request: { 'inbound.http.body': required<InboundHttpRequestBody>() },
+          response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
+          execute: async (req, scope) => {
+            if (req['inbound.http.body'].kind !== 'multipart') throw new Error('expected multipart');
+            lazyFlags = [];
+            restoredFiles = [];
+            for (const part of req['inbound.http.body'].parts) {
+              if (typeof part.value === 'string') continue;
+              const isLazy = isLazyUploadedFile(part.value);
+              lazyFlags.push(isLazy);
+              if (isLazy) {
+                const only = part.value.lazyBase64.chunks[0]!;
+                if (only.kind !== 'blob') throw new Error('expected blob');
+                restoredFiles.push((await scope.services.fileStore.get(only.blob.fileKey))!);
+              } else {
+                restoredFiles.push(part.value.bytes);
+              }
+            }
+            return {
+              'inbound.http.response': inboundHttpResponseValue(
+                { status: 200, headers: [['content-type', 'application/json']] },
+                { kind: 'json', value: { ok: true } },
+              ),
+            };
+          },
+        })],
+      }));
+      const app = mountAuthedTestRoute(
+        c => servePipelineHttp(c, { entry, renderHostError: renderOpenAIHostError }),
+        makeTestApiKey({ dumpRetentionSeconds: 3600 }),
+      );
+      initRuntimeKind(runtime);
+
+      const bodyInit = chunked
+        ? new ReadableStream<Uint8Array>({
+            start(controller) {
+              const step = 256 * 1024;
+              for (let off = 0; off < largeMultipart.byteLength; off += step) {
+                controller.enqueue(largeMultipart.subarray(off, Math.min(off + step, largeMultipart.byteLength)));
+              }
+              controller.close();
+            },
+          })
+        : largeMultipart as Uint8Array<ArrayBuffer>;
+      const req = new Request('http://localhost/v1/test', {
+        method: 'POST',
+        headers: {
+          'content-type': `multipart/form-data; boundary=${boundary}`,
+          ...(chunked ? {} : { 'content-length': String(largeMultipart.byteLength) }),
+        },
+        body: bodyInit,
+        ...(chunked ? { duplex: 'half' } : {}),
+      } as RequestInit);
+      if (runtime === 'cloudflare') {
+        Object.defineProperty(req, 'cf', { value: { colo: 'SJC' } });
+      }
+      expect((await app.request(req)).status).toBe(200);
+      await Promise.allSettled(bg);
+      return {
+        lazyFlags,
+        restoredFiles,
+        packWrites: putStreamSpy.mock.calls.length,
+        remainingFileKeys: files.keys(),
+        dumpRequestBytes: env.dumpStubs.stored[0]?.record.meta.requestBytes,
+      };
+    };
+
+    const cfDefault = await runLarge('cloudflare', null, false);
+    expect(cfDefault.lazyFlags).toEqual([true, true]);
+    expect(cfDefault.packWrites).toBe(1);
+    expect(cfDefault.restoredFiles).toEqual([fileA, fileB]);
+    expect(cfDefault.remainingFileKeys).toEqual([]);
+    expect(cfDefault.dumpRequestBytes).toBe(largeMultipart.byteLength);
+
+    const nodeDefault = await runLarge('node', null, false);
+    expect(nodeDefault.lazyFlags).toEqual([false, false]);
+    expect(nodeDefault.packWrites).toBe(0);
+    expect(nodeDefault.restoredFiles).toEqual([fileA, fileB]);
+
+    const nodeChunkedEnabled = await runLarge('node', true, true);
+    expect(nodeChunkedEnabled.lazyFlags).toEqual([true, true]);
+    expect(nodeChunkedEnabled.packWrites).toBe(1);
+    expect(nodeChunkedEnabled.restoredFiles).toEqual([fileA, fileB]);
+    expect(nodeChunkedEnabled.remainingFileKeys).toEqual([]);
+
+    // 3. Truncated >= 4 MiB multipart after spilling cleans up staged pack immediately.
+    {
+      const files = new TrackingFileStore();
+      const env = createTestPipelineEnv({ fileStore: files });
+      await env.repo.siteSettings.save({ siteName: null, offloadLargeRequestFields: true });
+      const stageSpy = vi.spyOn(env.repo.spilledFiles, 'stageInboundPack');
+      const deleteKeysSpy = vi.spyOn(files, 'deleteKeys');
+      const bg: Promise<unknown>[] = [];
+      initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
+
+      let observedBody: InboundHttpRequestBody | null = null;
+      const entry = compile(compose({
+        name: 'test:mp-truncated',
+        spaces: [gatewaySpace],
+        request: INBOUND_HTTP_REQUEST,
+        response: INBOUND_HTTP_RESPONSE,
+        stages: [defineTerminal({
+          name: 'test:mp-truncated',
+          request: { 'inbound.http.body': required<InboundHttpRequestBody>() },
+          response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
+          execute: async req => {
+            observedBody = req['inbound.http.body'];
+            return {
+              'inbound.http.response': inboundHttpResponseValue(
+                { status: 400, headers: [['content-type', 'application/json']] },
+                { kind: 'json', value: { error: 'invalid multipart' } },
+              ),
+            };
+          },
+        })],
+      }));
+      const app = mountAuthedTestRoute(
+        c => servePipelineHttp(c, { entry, renderHostError: renderOpenAIHostError }),
+        makeTestApiKey({ dumpRetentionSeconds: null }),
+      );
+      const truncated = buildMultipartBytes([
+        { name: 'file', filename: 'a.bin', contentType: 'application/octet-stream', body: fileA },
+        { name: 'file2', filename: 'b.bin', contentType: 'application/octet-stream', body: fileB },
+      ], false);
+      const res = await app.request('http://localhost/v1/test', {
+        method: 'POST',
+        headers: {
+          'content-type': `multipart/form-data; boundary=${boundary}`,
+          'content-length': String(truncated.byteLength),
+        },
+        body: truncated as Uint8Array<ArrayBuffer>,
+      });
+      expect(res.status).toBe(400);
+      await Promise.allSettled(bg);
+      expect(observedBody).toEqual({ kind: 'invalid-multipart' });
+      expect(stageSpy).toHaveBeenCalledTimes(1);
+      expect(deleteKeysSpy).toHaveBeenCalledWith([stageSpy.mock.calls[0]![0]]);
+      expect(files.keys()).toEqual([]);
+      expect(await env.repo.spilledFiles.claimCollectible('verify', Date.now() + 3_600_000, Date.now() + 3_600_000, 10)).toEqual([]);
+    }
   });
 });

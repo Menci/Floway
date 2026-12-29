@@ -11,6 +11,9 @@ import {
   isTextValue,
   isTextValueNonEmpty,
   lazy,
+  LazyTextBlobError,
+  readLazyBase64Prefix,
+  readLazyBinaryBytes,
   unspillAllLazyText,
   unspillLazyFields,
   unspillLazyText,
@@ -19,6 +22,7 @@ import {
   strictBinaryLazyBase64DecodedByteLength,
   type ExternalBlobRef,
   type LazyText,
+  type LazyTextBlobByteRange,
   type LazyTextBlobStore,
   type UnspilledText,
   type TextValue,
@@ -396,5 +400,55 @@ describe('LazyText pure-data rope', () => {
       { kind: 'inline', text: 'AA A' },
       { kind: 'blob', blob: sixBytes.blob },
     ]) as LazyText)).toBeNull();
+  });
+
+  it('reads base64 prefixes via ranged blob gets, reads binary blobs without re-encoding, and wraps store errors in LazyTextBlobError', async () => {
+    const raw = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4, 5, 6, 7, 8]);
+    const binBlob: ExternalBlobRef = {
+      fileKey: 'bin/img',
+      encoding: 'base64-binary',
+      rawByteLength: raw.byteLength,
+      textByteLength: Math.ceil(raw.byteLength / 3) * 4,
+      jsonEscapedByteLength: Math.ceil(raw.byteLength / 3) * 4,
+    };
+    const utf8B64 = makeUtf8Blob('utf8/b64', encodeBase64(raw.subarray(3)));
+    const blobs = new Map<string, Uint8Array>([
+      [binBlob.fileKey, raw],
+      [utf8B64.blob.fileKey, utf8B64.bytes],
+    ]);
+
+    const calls: Array<{ readonly key: string; readonly range: LazyTextBlobByteRange | undefined }> = [];
+    const store: LazyTextBlobStore = {
+      async get(key, range) {
+        calls.push({ key, range });
+        if (key === 'boom') throw new Error('storage down');
+        const value = blobs.get(key) ?? null;
+        if (value === null || range === undefined) return value;
+        return value.subarray(range.offset, range.offset + range.length);
+      },
+      async getStream() {
+        return null;
+      },
+    };
+
+    const single = createLazyText([{ kind: 'blob', blob: binBlob }]) as LazyText;
+    expect(await readLazyBase64Prefix(single, 8, store)).toEqual(raw.subarray(0, 8));
+    expect(calls).toEqual([{ key: 'bin/img', range: { offset: 0, length: 8 } }]);
+
+    expect(await readLazyBinaryBytes(single, store)).toEqual(raw);
+
+    // Mixed inline + utf8 blob prefix decodes across chunk boundaries via ranged read.
+    const mixed = createLazyText([
+      { kind: 'inline', text: encodeBase64(raw.subarray(0, 3)) },
+      { kind: 'blob', blob: utf8B64.blob },
+    ]) as LazyText;
+    expect(await readLazyBase64Prefix(mixed, 8, store)).toEqual(raw.subarray(0, 8));
+
+    // Missing blob, missing store, and storage rejection all throw LazyTextBlobError.
+    const missing = createLazyText([{ kind: 'blob', blob: { ...binBlob, fileKey: 'missing' } }]) as LazyText;
+    await expect(readLazyBase64Prefix(missing, 8, store)).rejects.toBeInstanceOf(LazyTextBlobError);
+    await expect(readLazyBase64Prefix(single, 8, undefined)).rejects.toBeInstanceOf(LazyTextBlobError);
+    const boom = createLazyText([{ kind: 'blob', blob: { ...binBlob, fileKey: 'boom' } }]) as LazyText;
+    await expect(readLazyBinaryBytes(boom, store)).rejects.toBeInstanceOf(LazyTextBlobError);
   });
 });
