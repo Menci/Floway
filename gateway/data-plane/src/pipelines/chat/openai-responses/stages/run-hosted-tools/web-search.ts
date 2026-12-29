@@ -23,7 +23,6 @@ import { getCompiledDataPlane } from '../../../../compiled.ts';
 import { openaiResponsesTargetPicker } from '../../lib/shape.ts';
 import type {
   HostedToolHistoryExpansion,
-  HostedToolDispatcher,
   HostedToolOutputItem,
   HostedToolProducerContext,
   HostedToolRegistration,
@@ -56,6 +55,8 @@ import {
   type OpenAIResponsesWebSearchTool,
 } from '@floway-dev/protocols/openai-responses';
 import { formatBufferedBodySnippet, type OperationError } from '@floway-dev/upstream';
+
+type HostedToolDispatcher = NonNullable<Extract<ReturnType<HostedToolRegistration>, { type: 'active' }>['hosted']>['dispatcher'];
 
 // https://github.com/openai/openai-python/blob/e75766769547601a25ed83b666c4d0fd046881f0/src/openai/types/responses/web_search_tool.py
 // https://github.com/openai/openai-python/blob/e75766769547601a25ed83b666c4d0fd046881f0/src/openai/types/responses/web_search_preview_tool.py
