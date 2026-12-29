@@ -76,7 +76,7 @@ export type EmptyRecord = Record<never, never>;
 // Internal slice key remapping (`$${K}`) isolates structural read/write slice
 // assignability from `Object.prototype` members (`toString`, `valueOf`, etc.)
 // so spaces containing prototype-named keys never collide with empty slices.
-export type KeySlice<T> = { readonly [K in keyof T as `$${K & string}`]?: T[K] };
+export type KeySlice<T> = Simplify<{ readonly [K in keyof T as `$${K & string}`]?: T[K] }>;
 
 export type RequiredSpecKeys<T, Spec extends KeySpec<T>> = {
   [K in keyof Spec & keyof T]-?: [Spec[K]] extends [typeof required] ? K : never;
@@ -113,7 +113,7 @@ export type ServiceProvidesOf<D> =
     : never;
 
 export type ServiceWriteSlice<P> =
-  [P] extends [never] ? EmptyRecord : KeySlice<P>;
+  [P] extends [never] ? Record<never, never> : KeySlice<P>;
 
 export type ServiceWriteKeys<P> =
   [P] extends [never] ? never : keyof P & string;
@@ -232,7 +232,7 @@ export interface Step<
   out ResWrite,
   out ResKeys extends string,
   in SRead,
-  out SWrite = EmptyRecord,
+  out SWrite = Record<never, never>,
   out SWriteKeys extends string = never,
 > {
   readonly name: string;
@@ -252,7 +252,7 @@ export interface Tail<
   out ResWrite,
   out ResKeys extends string,
   in SRead,
-  out SWrite = EmptyRecord,
+  out SWrite = Record<never, never>,
   out SWriteKeys extends string = never,
 > {
   readonly name: string;
@@ -280,7 +280,7 @@ class StepHandle<
   out ResWrite,
   out ResKeys extends string,
   in SRead,
-  out SWrite = EmptyRecord,
+  out SWrite = Record<never, never>,
   out SWriteKeys extends string = never,
 > implements Step<ReqRead, ReqWrite, ReqKeys, ResRead, ResWrite, ResKeys, SRead, SWrite, SWriteKeys> {
   declare readonly [STEP_BRAND]: (reqRead: ReqRead, resRead: ResRead, services: SRead) => [
@@ -304,7 +304,7 @@ class TailHandle<
   out ResWrite,
   out ResKeys extends string,
   in SRead,
-  out SWrite = EmptyRecord,
+  out SWrite = Record<never, never>,
   out SWriteKeys extends string = never,
 > implements Tail<ReqRead, ReqKeys, ResWrite, ResKeys, SRead, SWrite, SWriteKeys> {
   declare readonly [TAIL_BRAND]: (reqRead: ReqRead, services: SRead) => [
@@ -353,7 +353,7 @@ export const createStepHandle = <
   ResWrite,
   ResKeys extends string,
   SRead,
-  SWrite = EmptyRecord,
+  SWrite = Record<never, never>,
   SWriteKeys extends string = never,
 >(name: string): Step<ReqRead, ReqWrite, ReqKeys, ResRead, ResWrite, ResKeys, SRead, SWrite, SWriteKeys> =>
   new StepHandle(name);
@@ -364,7 +364,7 @@ export const createTailHandle = <
   ResWrite,
   ResKeys extends string,
   SRead,
-  SWrite = EmptyRecord,
+  SWrite = Record<never, never>,
   SWriteKeys extends string = never,
 >(name: string): Tail<ReqRead, ReqKeys, ResWrite, ResKeys, SRead, SWrite, SWriteKeys> =>
   new TailHandle(name);

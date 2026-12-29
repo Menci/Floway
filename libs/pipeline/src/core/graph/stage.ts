@@ -61,7 +61,7 @@ const bindBranchTargets = <
   ResWrite,
   ResKeys extends string,
   S,
-  SWrite = EmptyRecord,
+  SWrite = Record<never, never>,
   SWriteKeys extends string = never,
 >(
   branch: BranchInternal,

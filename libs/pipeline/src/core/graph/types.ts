@@ -108,7 +108,7 @@ export interface StaticBranch<
   out OwnResKeys extends string,
   in S,
   Edges extends Readonly<Record<string, BranchEdgeDecl>>,
-  out SWrite = EmptyRecord,
+  out SWrite = Record<never, never>,
   out SWriteKeys extends string = never,
 > {
   readonly name: string;
@@ -150,7 +150,7 @@ export interface DynamicBranch<
   out OwnResKeys extends string,
   in S,
   Edge extends BranchEdgeDecl,
-  out SWrite = EmptyRecord,
+  out SWrite = Record<never, never>,
   out SWriteKeys extends string = never,
 > {
   readonly name: string;
