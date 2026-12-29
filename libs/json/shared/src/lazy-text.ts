@@ -22,6 +22,8 @@ export type LazyTextChunk =
 export interface LazyText {
   readonly [LAZY_TEXT_BRAND]: true;
   readonly chunks: readonly LazyTextChunk[];
+  readonly toString?: never;
+  readonly valueOf?: never;
 }
 
 export type TextValue = string | LazyText;
@@ -78,6 +80,25 @@ export const isLazyText = (value: unknown): value is LazyText =>
 export const isTextValue = (value: unknown): value is TextValue =>
   typeof value === 'string' || isLazyText(value);
 
+// Shared null-prototype for every `LazyText` leaf so accidental native
+// `JSON.stringify`, `Response.json`, or implicit string coercion fails loudly
+// with zero overhead on non-lazy objects (V8 stays on its native fast path).
+const LAZY_TEXT_PROTO = Object.freeze(Object.defineProperties(Object.create(null) as object, {
+  toJSON: {
+    value(): never {
+      throw new TypeError('Cannot serialize LazyText with JSON.stringify; unspill or serialize via createLazyJsonBody');
+    },
+  },
+  [Symbol.toPrimitive]: {
+    value(): never {
+      throw new TypeError('Cannot coerce LazyText to a primitive; unspill it first');
+    },
+  },
+  [Symbol.toStringTag]: {
+    value: 'LazyText',
+  },
+}));
+
 export const createLazyText = (chunks: readonly LazyTextChunk[]): TextValue => {
   const normalized: LazyTextChunk[] = [];
   let hasBlob = false;
@@ -109,10 +130,15 @@ export const createLazyText = (chunks: readonly LazyTextChunk[]): TextValue => {
     return first?.kind === 'inline' ? first.text : '';
   }
 
-  return Object.freeze({
-    [LAZY_TEXT_BRAND]: true as const,
-    chunks: Object.freeze(normalized),
-  });
+  const value = Object.create(LAZY_TEXT_PROTO) as {
+    [LAZY_TEXT_BRAND]: true;
+    chunks: readonly LazyTextChunk[];
+    toString?: never;
+    valueOf?: never;
+  };
+  value[LAZY_TEXT_BRAND] = true;
+  value.chunks = Object.freeze(normalized);
+  return Object.freeze(value);
 };
 
 export const concatTextValues = (...parts: readonly TextValue[]): TextValue => {

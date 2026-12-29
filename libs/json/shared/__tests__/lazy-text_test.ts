@@ -109,6 +109,13 @@ describe('LazyText pure-data rope', () => {
     expect(isTextValue(lazy)).toBe(true);
     expect(isJsonObject(lazy)).toBe(false);
     expect(isTextValueNonEmpty(lazy)).toBe(true);
+    expect(Object.keys(lazy as LazyText)).toEqual(['chunks']);
+    expect(Object.prototype.toString.call(lazy)).toBe('[object LazyText]');
+    expect(() => JSON.stringify(lazy)).toThrow(TypeError);
+    expect(() => JSON.stringify({ nested: [lazy] })).toThrow(TypeError);
+    expect(() => Response.json({ nested: lazy })).toThrow(TypeError);
+    expect(() => String(lazy)).toThrow(TypeError);
+    expect(() => `${lazy as unknown as string}`).toThrow(TypeError);
     expect((lazy as LazyText).chunks).toEqual([
       { kind: 'inline', text: 'ab' },
       { kind: 'blob', blob },

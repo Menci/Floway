@@ -25,6 +25,7 @@ import { partitionOpenAIResponsesTurns, type OpenAIResponsesConversationTurn } f
 import { rejectProgramCaller, rejectProgrammaticOpenAIResponsesPayload } from './programmatic-tooling.ts';
 import type { OpenAIResponsesSourceAssistantTurn } from './round-trip.ts';
 import {
+  isJsonObject,
   isLazyText,
   isTextValue,
   isTextValueNonEmpty,
@@ -103,8 +104,19 @@ const toolResultContent = (output: TextValue | readonly OpenAIResponsesInputCont
       return { type: 'text' as const, text: part.text };
     });
 
+const redactLazyTextForDisplay = (value: unknown): unknown => {
+  if (isLazyText(value)) return '<lazy-text>';
+  if (Array.isArray(value)) return value.map(redactLazyTextForDisplay);
+  if (!isJsonObject(value)) return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    out[key] = redactLazyTextForDisplay(entry);
+  }
+  return out;
+};
+
 const unsupportedItem = (item: CanonicalOpenAIResponsesInputItem<TextValue>): never => {
-  const rendered = JSON.stringify(item, (_key, value: unknown) => (isLazyText(value) ? '<lazy-text>' : value));
+  const rendered = JSON.stringify(redactLazyTextForDisplay(item));
   throw new TranslateInputException(`Invalid input item: ${rendered}`);
 };
 
