@@ -2079,7 +2079,8 @@ const en = {
             success: 'Passkey removed',
           },
           unavailable: {
-            missingOrigin: 'Passkeys require an External URL in Site settings before they can be registered.',
+            label: 'Unavailable',
+            missingOrigin: 'Passkeys require an External URL in Site settings before they can be used.',
             ipOrigin: 'Passkeys require a domain name or localhost as External URL. IP addresses are not supported.',
             originMismatch: 'Passkeys are bound to {{origin}}. Open Floway at that address to add a passkey.',
             unsupportedBrowser: 'This browser does not support passkeys.',

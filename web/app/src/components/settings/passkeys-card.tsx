@@ -21,6 +21,7 @@ import {
 } from '../../auth/passkey';
 import { useTranslation } from '../../i18n/translation';
 import { useAuthStore } from '../../stores/auth-store';
+import { useBootstrapStore } from '../../stores/bootstrap-store';
 import { PASSKEY_NAME_MAX_LENGTH } from '@floway-dev/gateway-contracts';
 import { useLocale } from '@floway-dev/web-i18n';
 import { dateTime, shortDate } from '@floway-dev/web-lib';
@@ -246,14 +247,18 @@ function RenamePasskeyDialog({
 
 export function AccountPasskeysCard({
   initialData,
+  isAdmin,
   loadError,
 }: {
   initialData: PasskeyListResponse | null;
+  isAdmin: boolean;
   loadError: string | null;
 }) {
   const { t } = useTranslation();
   const toasts = useOutcomeToasts();
   const replacePasskeyCount = useAuthStore(state => state.replacePasskeyCount);
+  const bootstrapRuntime = useBootstrapStore(state => state.runtime);
+  const bootstrapPasskey = useBootstrapStore(state => state.passkey);
 
   const [prevInitialData, setPrevInitialData] = useState(initialData);
   const [passkeys, setPasskeys] = useState<PasskeyRecord[]>(() => initialData?.passkeys ?? []);
@@ -275,13 +280,19 @@ export function AccountPasskeysCard({
   }, [initialData]);
 
   const originState = initialData?.originState ?? null;
+  const sitePasskeysUnconfigured = originState !== null
+    ? !originState.ready
+    : bootstrapRuntime !== null && bootstrapPasskey === null;
+  if (!isAdmin && sitePasskeysUnconfigured) {
+    return null;
+  }
+
   const browserSupported = isPasskeySupportedInBrowser();
   const originMismatch = originState?.ready === true
     && typeof window !== 'undefined'
     && window.location.origin !== originState.origin;
 
   const unavailableReason: string | null = (() => {
-    if (!browserSupported) return t('settings.account.passkeys.unavailable.unsupportedBrowser');
     if (originState === null) return null;
     if (!originState.ready) {
       return originState.reason === 'ip-address'
@@ -291,11 +302,13 @@ export function AccountPasskeysCard({
     if (originMismatch) {
       return t('settings.account.passkeys.unavailable.originMismatch', { origin: originState.origin });
     }
+    if (!browserSupported) return t('settings.account.passkeys.unavailable.unsupportedBrowser');
     return null;
   })();
 
   const hasPasskeys = passkeys.length > 0;
-  const canRegister = loadError === null && unavailableReason === null && originState?.ready === true;
+  const isUnavailable = unavailableReason !== null;
+  const canRegister = loadError === null && !isUnavailable && originState?.ready === true;
 
   const handleAdded = (created: PasskeyRecord) => {
     const next = [...passkeys, created];
@@ -331,7 +344,11 @@ export function AccountPasskeysCard({
   return (
     <>
       <SettingsExpander
-        action={hasPasskeys ? (
+        action={isUnavailable ? (
+          <Text className="text-fui-fg2" size={300}>
+            {t('settings.account.passkeys.unavailable.label')}
+          </Text>
+        ) : hasPasskeys ? (
           <Text className="text-fui-fg2" size={300}>
             {t('settings.account.passkeys.count', { count: passkeys.length })}
           </Text>
@@ -344,15 +361,13 @@ export function AccountPasskeysCard({
           </Button>
         )}
         contentFlush
-        description={!hasPasskeys && unavailableReason !== null
-          ? unavailableReason
-          : t('settings.account.passkeys.description')}
-        expandable={hasPasskeys}
+        description={t('settings.account.passkeys.description')}
+        expandable={hasPasskeys || isUnavailable}
         header={t('settings.account.passkeys.title')}
         icon={<PersonPasskey24Regular />}
         revealOn={revealAfterAdd}
       >
-        {unavailableReason && (
+        {unavailableReason !== null && (
           <div className="px-4 py-3">
             <OutcomeMessageBar intent="warning">{unavailableReason}</OutcomeMessageBar>
           </div>
@@ -384,17 +399,19 @@ export function AccountPasskeysCard({
             key={passkey.id}
           />
         ))}
-        <SettingsExpanderItem
-          action={
-            <Button
-              disabled={!canRegister}
-              onClick={() => addDialog.open()}
-            >
-              {t('settings.account.passkeys.add')}
-            </Button>
-          }
-          header={t('settings.account.passkeys.addRowTitle')}
-        />
+        {!isUnavailable && (
+          <SettingsExpanderItem
+            action={
+              <Button
+                disabled={!canRegister}
+                onClick={() => addDialog.open()}
+              >
+                {t('settings.account.passkeys.add')}
+              </Button>
+            }
+            header={t('settings.account.passkeys.addRowTitle')}
+          />
+        )}
       </SettingsExpander>
 
       {!hasPasskeys && loadError && <OutcomeMessageBar>{loadError}</OutcomeMessageBar>}

@@ -2047,7 +2047,8 @@ const zhHansCN = {
             success: '通行密钥已移除',
           },
           unavailable: {
-            missingOrigin: '添加通行密钥前，需先由管理员在“站点设置”中配置外部访问地址。',
+            label: '不可用',
+            missingOrigin: '使用通行密钥前，需先在“站点设置”中配置外部访问地址。',
             ipOrigin: '通行密钥要求外部访问地址为域名或 localhost，不支持 IP 地址。',
             originMismatch: '当前站点的通行密钥绑定在 {{origin}}，请前往该地址管理通行密钥。',
             unsupportedBrowser: '当前浏览器不支持通行密钥。',

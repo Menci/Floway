@@ -169,6 +169,7 @@ export default function DashboardSettings({ loaderData }: Route.ComponentProps) 
               />
               <AccountPasskeysCard
                 initialData={loaderData.passkeys}
+                isAdmin={user.isAdmin}
                 loadError={loaderData.passkeysError}
               />
             </>
