@@ -191,8 +191,7 @@ test('DumpAccumulator shares spilled upstream response blob with translated upst
 
   const dump = new DumpAccumulator(
     { id: 'key_x' },
-    { method: 'POST', path: '/v1/messages', headers: [['content-type', 'application/json']], bodyByteLength: 2, streamError: null },
-    utf8('{}'),
+    { method: 'POST', path: '/v1/messages', headers: [['content-type', 'application/json']] },
     Date.UTC(2026, 5, 1, 12, 0, 0),
     { repo, dumpStore: store, dumpBroker: { async publish() {}, async closeChannel() {}, subscribe: () => (async function*() {})() } },
   );

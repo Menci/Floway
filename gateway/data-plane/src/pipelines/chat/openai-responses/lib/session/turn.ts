@@ -101,6 +101,7 @@ export const resolveSessionInput = async <
         statePolicy,
         services.startedAt,
         originalPayload.store ?? undefined,
+        services.fileStore,
       )
     : createOpenAIResponsesHttpStore(
         services.gatewayRepo,

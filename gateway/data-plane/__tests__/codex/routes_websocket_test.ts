@@ -104,7 +104,9 @@ it('chains previous_response_id on the Codex OpenAI Responses WebSocket', async 
       const firstTerminal = waitForMessages(client, messages => messages.some(isTerminalResponseEvent));
       client.send(JSON.stringify({
         type: 'response.create',
-        response: { model: 'gpt-direct-responses', input: 'codex first', store: false },
+        model: 'gpt-direct-responses',
+        input: 'codex first',
+        store: false,
       }));
       const firstResponseId = terminalResponseId(await firstTerminal);
       expect(firstResponseId).not.toBe('resp_codex_ws_1');
@@ -112,12 +114,10 @@ it('chains previous_response_id on the Codex OpenAI Responses WebSocket', async 
       const secondTerminal = waitForMessages(client, messages => messages.some(isTerminalResponseEvent));
       client.send(JSON.stringify({
         type: 'response.create',
-        response: {
-          model: 'gpt-direct-responses',
-          previous_response_id: firstResponseId,
-          input: 'codex second',
-          store: false,
-        },
+        model: 'gpt-direct-responses',
+        previous_response_id: firstResponseId,
+        input: 'codex second',
+        store: false,
       }));
       const secondResponseId = terminalResponseId(await secondTerminal);
       expect(secondResponseId).not.toBe('resp_codex_ws_2');

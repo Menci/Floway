@@ -1,7 +1,4 @@
-import {
-  createWebSocketSessionStage,
-  webSocketMessageText,
-} from '../../../../common/index.ts';
+import { createWebSocketSessionStage } from '../../../../common/index.ts';
 import {
   createOpenAIResponsesResponseId,
   OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
@@ -12,8 +9,8 @@ import {
   type OpenAIResponsesWebSocketSession,
 } from '../../lib/session/store.ts';
 import {
-  parseInterruptControlMessage,
   serverErrorEnvelope,
+  tryParseInterruptControlMessage,
   type OpenAIResponsesWebSocketClientEvent,
 } from '../lib/protocol.ts';
 import {
@@ -21,6 +18,7 @@ import {
   type ActiveOpenAIResponsesTurnState,
 } from '../lib/stream.ts';
 import { runOpenAIResponsesWebSocketTurn } from '../lib/turn.ts';
+import type { WebSocketMessage } from '@floway-dev/http';
 
 // Owns strictly WebSocket connection multiplexing, `response.interrupt`
 // routing, and per-turn framing; payload canonicalization, session storage,
@@ -80,7 +78,7 @@ export const openaiResponsesWebSocketSessionStage = createWebSocketSessionStage(
 
     return {
       onMessage: message => {
-        const control = parseInterruptControlMessage(webSocketMessageText(message));
+        const control = tryParseInterruptControlMessage(message);
         if (control !== undefined) {
           const task = handleInterruptMessage(control)
             .catch(error => {
@@ -91,9 +89,15 @@ export const openaiResponsesWebSocketSessionStage = createWebSocketSessionStage(
           return;
         }
 
+        // Hold the raw frame in a mutable cell so the turn queue closure
+        // releases it as soon as `runOpenAIResponsesWebSocketTurn` consumes it.
+        let pendingMessage: WebSocketMessage | null = message;
         turnQueue = turnQueue
           .then(async () => {
-            if (ctx.scope.signal.aborted) return;
+            if (ctx.scope.signal.aborted) {
+              pendingMessage = null;
+              return;
+            }
             const turn: ActiveOpenAIResponsesTurnState = {
               responseId: createOpenAIResponsesResponseId(),
               created: false,
@@ -105,10 +109,15 @@ export const openaiResponsesWebSocketSessionStage = createWebSocketSessionStage(
               await runOpenAIResponsesWebSocketTurn({
                 ctx,
                 wsSession,
-                rawMessage: message,
+                consumeMessage: () => {
+                  const next = pendingMessage!;
+                  pendingMessage = null;
+                  return next;
+                },
                 turn,
               });
             } finally {
+              pendingMessage = null;
               if (activeTurn === turn) activeTurn = undefined;
               if (turn.terminal) terminalResponseIds.add(turn.responseId);
             }

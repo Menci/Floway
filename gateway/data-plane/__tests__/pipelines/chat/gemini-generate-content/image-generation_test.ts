@@ -390,10 +390,7 @@ describe('chat/gemini-generate-content image generation routing', () => {
           method: 'POST',
           path: '/v1beta/models/gpt-image-2.5-flare:generateContent',
           headers: [['content-type', 'application/json']],
-          bodyByteLength: 2,
-          streamError: null,
         },
-        new Uint8Array([123, 125]),
         Date.now(),
         { repo: env.repo, dumpStore: env.bindings.dumpStore, dumpBroker: env.bindings.dumpBroker },
       );

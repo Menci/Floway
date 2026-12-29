@@ -26,8 +26,6 @@ const makeSnapshot = () => ({
   method: 'POST',
   path: '/v1/chat/completions',
   headers: [['content-type', 'application/json']] as Array<[string, string]>,
-  bodyByteLength: 2,
-  streamError: null,
 });
 
 const makeUpstreamRecord = (id: string, name: string): DumpUpstreamRef => ({
@@ -61,7 +59,6 @@ test('DumpAccumulator stamps TTFT only when writeCaptured marks the response str
   const dump = new DumpAccumulator(
     buildApiKey(),
     makeSnapshot(),
-    new Uint8Array([123, 125]),
     Date.now(),
     { repo: makeUpstreamLookup(), dumpStore: stubs.store, dumpBroker: stubs.broker },
   );
@@ -86,7 +83,6 @@ test('DumpAccumulator leaves TTFT absent on a non-streaming response even when u
   const dump = new DumpAccumulator(
     buildApiKey(),
     makeSnapshot(),
-    new Uint8Array([123, 125]),
     Date.now(),
     { repo: makeUpstreamLookup(), dumpStore: stubs.store, dumpBroker: stubs.broker },
   );
@@ -113,7 +109,6 @@ test('DumpAccumulator accumulates multi-turn success tokens and retains the firs
   const dump = new DumpAccumulator(
     buildApiKey(),
     makeSnapshot(),
-    new Uint8Array([123, 125]),
     Date.now(),
     { repo, dumpStore: stubs.store, dumpBroker: stubs.broker },
   );
@@ -161,7 +156,6 @@ test('DumpAccumulator selects the last exchange matching winning upstreamId for 
   const dump = new DumpAccumulator(
     buildApiKey(),
     makeSnapshot(),
-    new Uint8Array([123, 125]),
     Date.now(),
     { repo, dumpStore: stubs.store, dumpBroker: stubs.broker },
   );
@@ -199,7 +193,6 @@ test('DumpAccumulator awaits streaming httpCapture request bodies before persist
   const dump = new DumpAccumulator(
     buildApiKey(),
     makeSnapshot(),
-    new Uint8Array([123, 125]),
     Date.now(),
     { repo: makeUpstreamLookup(), dumpStore: stubs.store, dumpBroker: stubs.broker },
   );
