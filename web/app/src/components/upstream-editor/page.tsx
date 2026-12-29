@@ -22,6 +22,7 @@ import {
   modelsEditable,
   updateBody,
   valuesFromRecord,
+  waitForSavedModelCatalog,
   type ModelListingFailure,
   type UpstreamEditorLoaderData,
   type UpstreamEditorValues,
@@ -114,7 +115,9 @@ export function UpstreamEditorPage({ data }: { data: UpstreamEditorLoaderData })
   // blocker is re-registered against the now-clean form before this runs.
   useEffect(() => {
     if (createdUpstreamId === null) return;
-    void navigate(`/dashboard/providers/upstreams/${encodeURIComponent(createdUpstreamId)}`, rewrite);
+    void navigate(`/dashboard/providers/upstreams/${encodeURIComponent(createdUpstreamId)}`, {
+      ...rewrite, state: { ...rewrite.state, createdUpstreamId },
+    });
   }, [createdUpstreamId, navigate, rewrite]);
 
   // Releasing the blocker commits the route change, which would unmount this
@@ -146,9 +149,14 @@ export function UpstreamEditorPage({ data }: { data: UpstreamEditorLoaderData })
     || (manualOverridesShadowAuto && manualModelsDirty);
   const oauth = isOAuthUpstream(record);
   const fetchDialog = useDialogInvocation<void>();
-  const { refresh: refreshModels, cancel: cancelModelsRefresh, refreshing: modelsLoading } = useRefresh(useCallback(async (signal: AbortSignal) => {
+  const {
+    refresh: refreshModels, refreshInBackground: waitForModels, cancel: cancelModelsRefresh,
+    refreshing, backgroundRefreshing,
+  } = useRefresh(useCallback(async (signal: AbortSignal, { background }: { background: boolean }) => {
     setModelsError(null);
-    const catalog = await fetchSavedModelCatalog(recordRef.current, signal);
+    const catalog = background
+      ? await waitForSavedModelCatalog(recordRef.current.id, signal)
+      : await fetchSavedModelCatalog(recordRef.current, signal);
     if (signal.aborted) return;
     setModelsError(catalog.modelsError);
     if (catalog.discovered !== null) {
@@ -157,9 +165,8 @@ export function UpstreamEditorPage({ data }: { data: UpstreamEditorLoaderData })
     if (catalog.modelsCache) updateRecord({ ...recordRef.current, modelsCache: catalog.modelsCache } as UpstreamRecord);
   }, [updateRecord]));
 
-  // After creating an upstream (or opening one whose initial background refresh
-  // has not populated the catalog yet), trigger one fetch on mount so the
-  // models table fills without requiring a manual reload.
+  // A cold record opened directly may have no job running at all.
+  const justCreated = rewrite.state?.createdUpstreamId === data.record.id;
   const initialAutoFetchSettled = useRef(false);
   useEffect(() => {
     if (initialAutoFetchSettled.current) return;
@@ -172,13 +179,14 @@ export function UpstreamEditorPage({ data }: { data: UpstreamEditorLoaderData })
       || !canFetchModelCatalog(data.record, data.record.config)
     ) return;
     let active = true;
-    void refreshModels().then(() => {
+    const load = justCreated && data.record.enabled ? waitForModels : refreshModels;
+    void load().then(() => {
       if (active) initialAutoFetchSettled.current = true;
     });
     return () => {
       active = false;
     };
-  }, [data.discovered, data.mode, data.record, editLevel, refreshModels]);
+  }, [data.discovered, data.mode, data.record, editLevel, justCreated, refreshModels, waitForModels]);
 
   const requestModels = () => {
     if (saving || !isPersisted(record)) return;
@@ -248,7 +256,8 @@ export function UpstreamEditorPage({ data }: { data: UpstreamEditorLoaderData })
       } else {
         setSaving(false);
         if ((invalidatesDiscovered || options?.fetchAfterSave) && canFetchModelCatalog(saved, saved.config)) {
-          void refreshModels();
+          if (saved.enabled && saved.modelsCache.fetchedAt === null && saved.modelsCache.lastError === null) void waitForModels();
+          else void refreshModels();
         }
       }
     }, errors => {
@@ -287,7 +296,7 @@ export function UpstreamEditorPage({ data }: { data: UpstreamEditorLoaderData })
     record={record}
     runtime={data.runtime}
   />;
-  const workspace = <UpstreamWorkspace configPane={singleColumn ? configSidebar : undefined} editLevel={editLevel} record={record} discovered={discovered ?? []} modelsLoading={modelsLoading} modelsError={modelsError} modelsYamlDraft={modelsYamlDraft} onModelsYamlDraftChange={setModelsYamlDraft} onRefreshModels={requestModels} />;
+  const workspace = <UpstreamWorkspace configPane={singleColumn ? configSidebar : undefined} editLevel={editLevel} record={record} discovered={discovered ?? []} modelsLoading={refreshing || backgroundRefreshing} modelsError={modelsError} modelsYamlDraft={modelsYamlDraft} onModelsYamlDraftChange={setModelsYamlDraft} onRefreshModels={requestModels} />;
 
   return <FormProvider {...form}>
     {/* A column rather than a row template: the error bar is only sometimes
