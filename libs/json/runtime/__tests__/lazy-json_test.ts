@@ -13,7 +13,6 @@ import {
   parseJSONWithRawNumbers,
   unspillAllLazyText,
   type ExternalBlobRef,
-  type LazyTextBlobRange,
   type LazyTextBlobStore,
 } from '@floway-dev/json-shared';
 
@@ -80,20 +79,14 @@ const makeChunkedBlobStore = (
   chunkSize = 7,
 ): {
   readonly store: LazyTextBlobStore;
-  readonly getSpy: ReturnType<typeof vi.fn<(key: string, range?: LazyTextBlobRange) => Promise<Uint8Array | null>>>;
-  readonly getStreamSpy: ReturnType<typeof vi.fn<(key: string, range?: LazyTextBlobRange) => Promise<ReadableStream<Uint8Array> | null>>>;
+  readonly getSpy: ReturnType<typeof vi.fn<(key: string) => Promise<Uint8Array | null>>>;
+  readonly getStreamSpy: ReturnType<typeof vi.fn<(key: string) => Promise<ReadableStream<Uint8Array> | null>>>;
 } => {
   const map = new Map(entries);
-  const getSpy = vi.fn(async (key: string, range?: LazyTextBlobRange) => {
+  const getSpy = vi.fn(async (key: string) => map.get(key)?.slice() ?? null);
+  const getStreamSpy = vi.fn(async (key: string) => {
     const bytes = map.get(key);
-    if (bytes === undefined) return null;
-    return range === undefined ? bytes.slice() : bytes.slice(range.offset, range.offset + range.length);
-  });
-  const getStreamSpy = vi.fn(async (key: string, range?: LazyTextBlobRange) => {
-    const bytes = map.get(key);
-    if (bytes === undefined) return null;
-    const slice = range === undefined ? bytes : bytes.subarray(range.offset, range.offset + range.length);
-    return chunkedStream(slice, chunkSize);
+    return bytes === undefined ? null : chunkedStream(bytes, chunkSize);
   });
   return {
     store: { get: getSpy, getStream: getStreamSpy },
@@ -648,60 +641,5 @@ describe('streaming LazyText JSON ReplayableBody', () => {
       makeChunkedBlobStore([['b-ok', tamperedB64]], 2).store,
       'hash mismatch',
     );
-  });
-
-  test('coalesces contiguous pack slices into one ranged getStream and splits non-contiguous or reordered slices', async () => {
-    const part0 = await makeBase64Blob('req.pack', new Uint8Array([1, 2, 3, 4, 5]));
-    const part1 = await makeUtf8Blob('req.pack', 'middle "quoted"\nline');
-    const part2 = await makeBase64Blob('req.pack', new Uint8Array([9, 8, 7, 6]));
-
-    const pack = new Uint8Array(part0.raw.byteLength + part1.bytes.byteLength + part2.raw.byteLength);
-    pack.set(part0.raw, 0);
-    pack.set(part1.bytes, part0.raw.byteLength);
-    pack.set(part2.raw, part0.raw.byteLength + part1.bytes.byteLength);
-
-    const b0: ExternalBlobRef = { ...part0.blob, byteOffset: 0 };
-    const b1: ExternalBlobRef = { ...part1.blob, byteOffset: part0.raw.byteLength };
-    const b2: ExternalBlobRef = { ...part2.blob, byteOffset: part0.raw.byteLength + part1.bytes.byteLength };
-
-    // Contiguous pack slices coalesce into one ranged getStream across chunk splits.
-    const contiguousStore = makeChunkedBlobStore([['req.pack', pack]], 4);
-    const contiguousBody = jsonReplayableBody({
-      a: createLazyText([{ kind: 'blob', blob: b0 }]),
-      b: createLazyText([{ kind: 'blob', blob: b1 }]),
-      c: createLazyText([{ kind: 'blob', blob: b2 }]),
-    }, contiguousStore.store);
-    const contiguousWire = textDecoder.decode(await readReplayableBody(contiguousBody));
-    expect(contiguousWire).toBe(JSON.stringify({
-      a: part0.base64,
-      b: 'middle "quoted"\nline',
-      c: part2.base64,
-    }));
-    expect(contiguousStore.getStreamSpy).toHaveBeenCalledTimes(1);
-    expect(contiguousStore.getStreamSpy).toHaveBeenCalledWith('req.pack', { offset: 0, length: pack.byteLength });
-
-    // Dropping the middle slice creates a gap -> two ranged getStream calls.
-    const gappedStore = makeChunkedBlobStore([['req.pack', pack]], 4);
-    const gappedBody = jsonReplayableBody({
-      a: createLazyText([{ kind: 'blob', blob: b0 }]),
-      c: createLazyText([{ kind: 'blob', blob: b2 }]),
-    }, gappedStore.store);
-    expect(textDecoder.decode(await readReplayableBody(gappedBody))).toBe(JSON.stringify({
-      a: part0.base64,
-      c: part2.base64,
-    }));
-    expect(gappedStore.getStreamSpy).toHaveBeenCalledTimes(2);
-    expect(gappedStore.getStreamSpy).toHaveBeenNthCalledWith(1, 'req.pack', { offset: 0, length: b0.rawByteLength });
-    expect(gappedStore.getStreamSpy).toHaveBeenNthCalledWith(2, 'req.pack', { offset: b2.byteOffset!, length: b2.rawByteLength });
-
-    // Tampering with the first slice inside a coalesced run fails with hash mismatch.
-    const tamperedPack = pack.slice();
-    tamperedPack[2] ^= 0x80;
-    const tamperedStore = makeChunkedBlobStore([['req.pack', tamperedPack]], 4);
-    const tamperedBody = jsonReplayableBody({
-      a: createLazyText([{ kind: 'blob', blob: b0 }]),
-      b: createLazyText([{ kind: 'blob', blob: b1 }]),
-    }, tamperedStore.store);
-    await expect(readReplayableBody(tamperedBody)).rejects.toThrow('hash mismatch');
   });
 });

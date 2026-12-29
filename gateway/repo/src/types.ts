@@ -25,6 +25,7 @@ import type {
   WebSearchUsageAction,
   WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
+import type { FileStore } from '@floway-dev/platform';
 import type {
   ModelKind,
   ModelPrefixConfig,
@@ -578,6 +579,7 @@ export interface OpenAIResponsesItemsRepo {
   insertMany(
     items: readonly StoredOpenAIResponsesItem[],
     earliestVisibleCutoff: number,
+    sourceFileStore?: FileStore,
   ): Promise<void>;
   refreshMany(
     items: readonly StoredOpenAIResponsesItem[],

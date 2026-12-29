@@ -262,6 +262,7 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
   async insertMany(
     items: readonly StoredOpenAIResponsesItem[],
     earliestVisibleCutoff: number,
+    sourceFileStore?: FileStore,
   ): Promise<void> {
     if (items.length === 0) return;
     // Compare against stored v3 `item_hash` and `payload_hash` metadata instead
@@ -284,6 +285,7 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
     const pending = unique.filter(entry => !existing.has(scopedOpenAIResponsesKey(entry.item.apiKeyId, entry.item.id)));
     let persisted = new Map<string, OpenAIResponsesItemMetadataRow>();
     if (pending.length > 0) {
+      const readerStore = sourceFileStore ?? this.fileStore;
       const prepared = await mapSequentially(pending, async ({ item, hasher, payloadHash }) => ({
         item,
         payload: await prepareStoredOpenAIResponsesPayload(
@@ -291,12 +293,14 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
           item.apiKeyId,
           item.payload,
           hasher,
-          this.fileStore,
+          readerStore,
         ),
         payloadHash,
       }));
       await this.stageFiles(prepared);
-      for (const entry of prepared) await writePreparedStoredOpenAIResponsesPayload(entry.payload, this.fileStore);
+      for (const entry of prepared) {
+        await writePreparedStoredOpenAIResponsesPayload(entry.payload, this.fileStore, readerStore);
+      }
 
       const statements: SqlPreparedStatement[] = [];
       for (let index = 0; index < prepared.length; index += OPENAI_RESPONSES_INSERT_CHUNK_SIZE) {

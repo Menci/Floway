@@ -15,6 +15,7 @@ import type {
   StoredOpenAIResponsesSnapshot,
 } from '@floway-dev/gateway-repo';
 import type { TextValue } from '@floway-dev/json-shared';
+import type { FileStore } from '@floway-dev/platform';
 import type {
   CanonicalOpenAIResponsesInputItem,
   CanonicalOpenAIResponsesPayload,
@@ -343,6 +344,7 @@ class RepoOpenAIResponsesStatefulBacking implements OpenAIResponsesStatefulBacki
     private readonly repo: Repo,
     requestStartedAt: number,
     retentionSeconds: number,
+    private readonly sourceFileStore?: FileStore,
   ) {
     this.earliestVisibleCutoff = openaiResponsesStateCutoff(requestStartedAt, retentionSeconds);
   }
@@ -358,7 +360,7 @@ class RepoOpenAIResponsesStatefulBacking implements OpenAIResponsesStatefulBacki
   }
 
   async insertItems(items: readonly StoredOpenAIResponsesItem[]): Promise<void> {
-    await this.repo.openaiResponsesItems.insertMany(items, this.earliestVisibleCutoff);
+    await this.repo.openaiResponsesItems.insertMany(items, this.earliestVisibleCutoff, this.sourceFileStore);
   }
 
   async refreshItems(items: readonly StoredOpenAIResponsesItem[], refreshedAt: number): Promise<void> {
@@ -503,10 +505,11 @@ const createDurableBacking = (
   repo: Repo,
   policy: OpenAIResponsesStatePolicy,
   requestStartedAt: number,
+  sourceFileStore?: FileStore,
 ): RepoOpenAIResponsesStatefulBacking | null =>
   policy.retentionSeconds === 0
     ? null
-    : new RepoOpenAIResponsesStatefulBacking(repo, requestStartedAt, policy.retentionSeconds);
+    : new RepoOpenAIResponsesStatefulBacking(repo, requestStartedAt, policy.retentionSeconds, sourceFileStore);
 
 export const httpSessionWritesState = (
   retentionSeconds: number,
@@ -518,8 +521,9 @@ export const createOpenAIResponsesHttpStore = (
   policy: OpenAIResponsesStatePolicy,
   requestStartedAt: number,
   store: boolean | undefined,
+  sourceFileStore?: FileStore,
 ): OpenAIResponsesStatefulStore => {
-  const durable = createDurableBacking(repo, policy, requestStartedAt);
+  const durable = createDurableBacking(repo, policy, requestStartedAt, sourceFileStore);
   return new LayeredOpenAIResponsesStatefulStore({
     apiKeyId: policy.apiKeyId,
     contentHasher: policy.contentHasher,

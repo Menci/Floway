@@ -17,6 +17,7 @@ export {
   type FileStore,
   type FileStoreByteRange,
 } from './file-store.ts';
+export { PackFileStore, type PackFileStoreOptions } from './pack-file-store.ts';
 export { createGunzipTransform, createGzipTransform, gunzipBytes, gzipBytes } from './gzip.ts';
 export { getImageCacheStore, IMAGE_CACHE_POLICY, initImageCacheStore, type ImageCachePolicy, type ImageCacheStore } from './image-cache-store.ts';
 export {

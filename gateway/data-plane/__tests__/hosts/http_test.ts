@@ -888,9 +888,10 @@ describe('inbound large-request JSON offloading', () => {
         response: INBOUND_HTTP_RESPONSE,
         stages: [defineTerminal({
           name: 'test:offload-check',
+          services: service<GatewayServices>(),
           request: { 'inbound.http.body': required<InboundHttpRequestBody>() },
           response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
-          execute: async req => {
+          execute: async (req, scope) => {
             if (req['inbound.http.body'].kind !== 'json') throw new Error('expected json');
             const value = req['inbound.http.body'].value as {
               input: [
@@ -903,7 +904,7 @@ describe('inbound large-request JSON offloading', () => {
             sawLazyImage = isLazyText(img);
             sawLazyText = isLazyText(txt);
             encryptedType = typeof value.input[1].encrypted_content;
-            restoredPayload = await unspillAllLazyText(value, files);
+            restoredPayload = await unspillAllLazyText(value, scope.services.fileStore);
             return {
               'inbound.http.response': inboundHttpResponseValue(
                 { status: 200, headers: [['content-type', 'application/json']] },
@@ -1004,6 +1005,7 @@ describe('inbound large-request JSON offloading', () => {
     let releaseBackground!: () => void;
     const backgroundGate = new Promise<void>(resolve => { releaseBackground = resolve; });
     let capturedLazy: LazyText | null = null;
+    let capturedFileStore: GatewayServices['fileStore'] | null = null;
     let backgroundReadMatched = false;
 
     const entry = compile(compose({
@@ -1013,14 +1015,16 @@ describe('inbound large-request JSON offloading', () => {
       response: INBOUND_HTTP_RESPONSE,
       stages: [defineTerminal({
         name: 'test:offload-sse',
+        services: service<GatewayServices>(),
         request: { 'inbound.http.body': required<InboundHttpRequestBody>() },
         response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
         execute: async (req, scope): Promise<InboundHttpResponse> => {
           const val = (req['inbound.http.body'] as { kind: 'json'; value: { input: [{ content: [{ image_url: LazyText }] }] } }).value;
           capturedLazy = val.input[0].content[0].image_url;
+          capturedFileStore = scope.services.fileStore;
           scope.detach(async () => {
             await backgroundGate;
-            const restored = await unspillAllLazyText(capturedLazy, files);
+            const restored = await unspillAllLazyText(capturedLazy, scope.services.fileStore);
             backgroundReadMatched = restored === dataUrl;
           });
           const stream = createStream(scope, () => (async function* () {
@@ -1053,7 +1057,7 @@ describe('inbound large-request JSON offloading', () => {
     expect(new TextDecoder().decode(first.value)).toBe('data: first\n\n');
 
     expect(files.keys()).toHaveLength(1);
-    expect(await unspillAllLazyText(capturedLazy, files)).toBe(dataUrl);
+    expect(await unspillAllLazyText(capturedLazy, capturedFileStore!)).toBe(dataUrl);
 
     releaseSecondChunk();
     const second = await reader.read();

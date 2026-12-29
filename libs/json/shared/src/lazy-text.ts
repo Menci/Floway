@@ -6,10 +6,6 @@ export type ExternalBlobEncoding = 'utf8' | 'base64-binary';
 
 export interface ExternalBlobRef {
   readonly fileKey: string;
-  // Byte offset inside a multi-blob pack object. Omitted for standalone
-  // single-blob files so readers perform whole-object reads and detect any
-  // unexpected trailing bytes.
-  readonly byteOffset?: number;
   readonly encoding: ExternalBlobEncoding;
   readonly rawByteLength: number;
   readonly textByteLength: number;
@@ -19,16 +15,6 @@ export interface ExternalBlobRef {
   readonly sha256: string;
   readonly textHash?: string;
 }
-
-export interface LazyTextBlobRange {
-  readonly offset: number;
-  readonly length: number;
-}
-
-export const externalBlobRange = (blob: ExternalBlobRef): LazyTextBlobRange | undefined =>
-  blob.byteOffset === undefined
-    ? undefined
-    : { offset: blob.byteOffset, length: blob.rawByteLength };
 
 export type LazyTextChunk =
   | { readonly kind: 'inline'; readonly text: string }
@@ -55,8 +41,8 @@ export type UnspilledText<T> =
             : T;
 
 export interface LazyTextBlobStore {
-  get(key: string, range?: LazyTextBlobRange): Promise<Uint8Array | null>;
-  getStream(key: string, range?: LazyTextBlobRange): Promise<ReadableStream<Uint8Array> | null>;
+  get(key: string): Promise<Uint8Array | null>;
+  getStream(key: string): Promise<ReadableStream<Uint8Array> | null>;
 }
 
 export interface ExternalBlobTextHasher {
@@ -388,10 +374,7 @@ const readVerifiedBlobString = async (
   blob: ExternalBlobRef,
   blobStore: LazyTextBlobStore,
 ): Promise<string> => {
-  const range = externalBlobRange(blob);
-  const bytes = range === undefined
-    ? await blobStore.get(blob.fileKey)
-    : await blobStore.get(blob.fileKey, range);
+  const bytes = await blobStore.get(blob.fileKey);
   if (bytes === null) {
     throw new Error(`External lazy-text blob missing: ${blob.fileKey}`);
   }
@@ -421,7 +404,7 @@ const readCachedBlobString = (
   blobStore: LazyTextBlobStore | undefined,
   cache: Map<string, Promise<string>>,
 ): Promise<string> => {
-  const cacheKey = `${blob.fileKey}\0${blob.byteOffset ?? ''}\0${blob.encoding}\0${blob.rawByteLength}\0${blob.textByteLength}\0${blob.sha256}`;
+  const cacheKey = `${blob.fileKey}\0${blob.encoding}\0${blob.rawByteLength}\0${blob.textByteLength}\0${blob.sha256}`;
   let pending = cache.get(cacheKey);
   if (pending === undefined) {
     pending = readVerifiedBlobString(blob, requireBlobStore(blobStore));

@@ -38,7 +38,7 @@ import {
   JsonStreamParseError,
   type JsonSpillStreamParser,
 } from '@floway-dev/json';
-import { parseJSONWithRawNumbers } from '@floway-dev/json-shared';
+import { parseJSONWithRawNumbers, type ExternalBlobEncoding } from '@floway-dev/json-shared';
 import {
   createHostScope,
   filterHeaders,
@@ -49,6 +49,7 @@ import {
 } from '@floway-dev/pipeline';
 import {
   getRuntimeKind,
+  PackFileStore,
   sha256Hex,
   type BackgroundScheduler,
   type FileStore,
@@ -141,16 +142,24 @@ const parseDeclaredContentLength = (header: string | null): number | null => {
 
 class InboundJsonOffloadSession {
   private readonly requestId = crypto.randomUUID();
-  private packKey: string | null = null;
+  private readonly virtualPrefix: string;
+  private sequence = 0;
+  readonly fileStore: PackFileStore;
 
   constructor(
     private readonly apiKeyId: string,
     private readonly repo: Repo,
-    private readonly fileStore: FileStore,
-  ) {}
+    private readonly underlyingFileStore: FileStore,
+  ) {
+    this.virtualPrefix = `${INBOUND_JSON_BLOB_FILE_ROOT}virtual/${this.requestId}/`;
+    this.fileStore = new PackFileStore({
+      underlying: underlyingFileStore,
+      virtualKeyPrefix: this.virtualPrefix,
+      allocatePackFileKey: () => this.allocatePackFileKey(),
+    });
+  }
 
-  async allocatePackFileKey(): Promise<string> {
-    if (this.packKey !== null) return this.packKey;
+  private async allocatePackFileKey(): Promise<string> {
     const apiKeyHash = await sha256Hex(textEncoder.encode(this.apiKeyId));
     const fileKey = `${INBOUND_JSON_BLOB_FILE_ROOT}${apiKeyHash}/${this.requestId}.pack`;
     await this.repo.spilledFiles.stageInboundBlob(
@@ -159,25 +168,36 @@ class InboundJsonOffloadSession {
       this.requestId,
       Date.now() + SPILLED_FILE_STAGE_GRACE_MS,
     );
-    this.packKey = fileKey;
     return fileKey;
   }
 
-  hasStagedPack(): boolean {
-    return this.packKey !== null;
+  allocateVirtualKey(encoding: ExternalBlobEncoding): string {
+    const seq = this.sequence;
+    this.sequence += 1;
+    const ext = encoding === 'base64-binary' ? 'bin' : 'txt';
+    return `${this.virtualPrefix}${seq}.${ext}`;
+  }
+
+  async commit(): Promise<boolean> {
+    return (await this.fileStore.commit()) !== null;
+  }
+
+  async abort(reason?: unknown): Promise<void> {
+    await this.fileStore.abort(reason);
   }
 
   async discard(): Promise<void> {
-    const fileKey = this.packKey;
-    if (fileKey === null) return;
+    await this.fileStore.close();
+    const packKey = this.fileStore.getPackFileKey();
+    if (packKey === null) return;
     const token = crypto.randomUUID();
     const claimed = await this.repo.spilledFiles.claimStagedInboundBlob(
       token,
-      fileKey,
+      packKey,
       Date.now(),
     );
     if (!claimed) return;
-    await this.fileStore.deleteKeys([fileKey]);
+    await this.underlyingFileStore.deleteKeys([packKey]);
     await this.repo.spilledFiles.acknowledge(token);
   }
 }
@@ -202,6 +222,7 @@ const isOffloadingEnabled = async (repo: Repo): Promise<boolean> => {
 const cleanupOffloadState = async (state: NonMultipartReadState, reason?: unknown): Promise<void> => {
   if (state.kind !== 'offload') return;
   await state.parser.abort(reason);
+  await state.session.abort(reason);
   await state.session.discard().catch(error => {
     console.error('[inbound-offload] staged discard failed:', error);
   });
@@ -259,8 +280,8 @@ const readAndParseNonMultipartHttpBody = async (
   const createOffloadState = (): OffloadReadState => {
     const session = new InboundJsonOffloadSession(auth.apiKey.id, repo, fileStore);
     const parser = createJsonSpillStreamParser({
-      fileStore,
-      allocatePackFileKey: () => session.allocatePackFileKey(),
+      fileStore: session.fileStore,
+      allocateFileKey: async encoding => session.allocateVirtualKey(encoding),
       createTextHasher: () => responsesContentHasherFor(auth).createBlobTextHasher(),
       thresholdBytes: INBOUND_JSON_OFFLOAD_LEAF_THRESHOLD_BYTES,
       nonSpilledKeys: INBOUND_JSON_NON_SPILLED_KEYS,
@@ -357,9 +378,10 @@ const readAndParseNonMultipartHttpBody = async (
 
   try {
     const parsed = await state.parser.finish();
+    const hasPack = await state.session.commit();
     return {
       body: { kind: 'json', value: parsed },
-      offload: state.session.hasStagedPack() ? state.session : null,
+      offload: hasPack ? state.session : null,
     };
   } catch (err) {
     await cleanupOffloadState(state, err);
@@ -646,7 +668,7 @@ const launchInboundHttpCall = async (
       auth,
       startedAt,
       runtimeLocation,
-      bindings,
+      bindings: offload === null ? bindings : { ...bindings, fileStore: offload.fileStore },
       dump,
       ...(withUpstreamKind !== undefined ? { withUpstreamKind } : {}),
     });

@@ -9,7 +9,6 @@ import {
   decodeForgivingBase64,
   encodeBase64,
   encodeBase64url,
-  externalBlobRange,
   extractInlineUrlPrefix,
   isLazyText,
   isRawNumber,
@@ -365,14 +364,12 @@ export const prepareStoredOpenAIResponsesPayload = async (
 };
 
 const copyVerifiedBlob = async (
-  fileStore: FileStore,
+  sourceFileStore: FileStore,
+  targetFileStore: FileStore,
   source: ExternalBlobRef,
   targetKey: string,
 ): Promise<void> => {
-  const range = externalBlobRange(source);
-  const stream = range === undefined
-    ? await fileStore.getStream(source.fileKey)
-    : await fileStore.getStream(source.fileKey, range);
+  const stream = await sourceFileStore.getStream(source.fileKey);
   if (stream === null) {
     throw new Error(`External lazy-text blob missing while re-staging: ${source.fileKey}`);
   }
@@ -381,12 +378,13 @@ const copyVerifiedBlob = async (
     byteLength: source.rawByteLength,
     sha256: source.sha256,
   });
-  await fileStore.putStream(targetKey, verified);
+  await targetFileStore.putStream(targetKey, verified);
 };
 
 export const writePreparedStoredOpenAIResponsesPayload = async (
   prepared: PreparedStoredOpenAIResponsesPayload,
   fileStore: FileStore = getFileStore(),
+  sourceFileStore: FileStore = fileStore,
 ): Promise<void> => {
   await Promise.all([
     ...(prepared.file === null ? [] : [fileStore.put(prepared.file.key, prepared.file.body)]),
@@ -395,10 +393,11 @@ export const writePreparedStoredOpenAIResponsesPayload = async (
       .map(blob => fileStore.put(blob.fileKey, blob.body)),
   ]);
   // Stream-copy existing external blobs sequentially so persisting a turn with
-  // many large offloaded fields stays bounded to one blob stream in memory.
+  // many large offloaded fields stays bounded to one blob stream in memory and
+  // reuses sequential pack reads through `sourceFileStore`.
   for (const blob of prepared.blobs) {
     if (blob.kind === 'copy') {
-      await copyVerifiedBlob(fileStore, blob.source, blob.fileKey);
+      await copyVerifiedBlob(sourceFileStore, fileStore, blob.source, blob.fileKey);
     }
   }
 };

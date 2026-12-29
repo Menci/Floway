@@ -11,7 +11,7 @@ import {
 import type { ApiKey, Repo, StoredOpenAIResponsesItem } from '@floway-dev/gateway-repo';
 import { createSqliteTestDb, InMemoryRepo, prepareStoredOpenAIResponsesPayload } from '@floway-dev/gateway-repo/testing';
 import { createLazyText, encodeBase64, isLazyText, unspillAllLazyText } from '@floway-dev/json-shared';
-import { gzipBytes, initFileStore, sha256Hex } from '@floway-dev/platform';
+import { gzipBytes, initFileStore, PackFileStore, sha256Hex } from '@floway-dev/platform';
 import { MemoryFileStore } from '@floway-dev/test-utils';
 
 const RETENTION_SECONDS = 24 * 60 * 60;
@@ -486,7 +486,7 @@ test('SQL hydration retries with every current item identity column after a repl
   expect(await repo.openaiResponsesItems.lookupMany(replacement.apiKeyId, [replacement.id], 0)).toEqual([replacement]);
 });
 
-test('SQL stream-copies ranged inbound pack slices into standalone persistent blobs and reclaims staged pack files', async () => {
+test('SQL stream-copies PackFileStore slices sequentially into standalone persistent blobs and reclaims staged pack files', async () => {
   const db = await createSqliteTestDb();
   const files = new MemoryFileStore();
   const repo = new SqlRepo(db, files);
@@ -499,15 +499,18 @@ test('SQL stream-copies ranged inbound pack slices into standalone persistent bl
 
   const imgBytes1 = new Uint8Array(40 * 1024).map((_, i) => (i * 13 + 7) & 0xff);
   const imgBytes2 = new Uint8Array(40 * 1024).map((_, i) => (i * 19 + 3) & 0xff);
-  const packBytes = new Uint8Array(imgBytes1.byteLength + imgBytes2.byteLength);
-  packBytes.set(imgBytes1, 0);
-  packBytes.set(imgBytes2, imgBytes1.byteLength);
-
   const packKey = 'inbound-json-blobs/v1/key-a/req-1.pack';
-  await files.put(packKey, packBytes);
-  await repo.spilledFiles.stageInboundBlob(packKey, 'key-a', 'req-1', now + 60_000);
+  const packStore = new PackFileStore({
+    underlying: files,
+    virtualKeyPrefix: 'inbound-json-blobs/v1/virtual/req-1/',
+    allocatePackFileKey: async () => {
+      await repo.spilledFiles.stageInboundBlob(packKey, 'key-a', 'req-1', now + 60_000);
+      return packKey;
+    },
+  });
 
-  const makePackSliceLeaf = async (byteOffset: number, rawBytes: Uint8Array) => {
+  const makePackSliceLeaf = async (virtualKey: string, rawBytes: Uint8Array) => {
+    await packStore.put(virtualKey, rawBytes);
     const b64 = encodeBase64(rawBytes);
     const b64Bytes = new TextEncoder().encode(b64);
     const hasher = TEST_HASHER.createBlobTextHasher();
@@ -517,8 +520,7 @@ test('SQL stream-copies ranged inbound pack slices into standalone persistent bl
       {
         kind: 'blob',
         blob: {
-          fileKey: packKey,
-          byteOffset,
+          fileKey: virtualKey,
           encoding: 'base64-binary',
           rawByteLength: rawBytes.byteLength,
           textByteLength: b64Bytes.byteLength,
@@ -531,8 +533,9 @@ test('SQL stream-copies ranged inbound pack slices into standalone persistent bl
     return { lazy, flat: `data:image/png;base64,${b64}` };
   };
 
-  const slice1 = await makePackSliceLeaf(0, imgBytes1);
-  const slice2 = await makePackSliceLeaf(imgBytes1.byteLength, imgBytes2);
+  const slice1 = await makePackSliceLeaf('inbound-json-blobs/v1/virtual/req-1/0.bin', imgBytes1);
+  const slice2 = await makePackSliceLeaf('inbound-json-blobs/v1/virtual/req-1/1.bin', imgBytes2);
+  expect(await packStore.commit()).toBe(packKey);
 
   const getSpy = vi.spyOn(files, 'get');
   const getStreamSpy = vi.spyOn(files, 'getStream');
@@ -555,14 +558,15 @@ test('SQL stream-copies ranged inbound pack slices into standalone persistent bl
     payload: itemPayload,
     itemHash: TEST_HASHER.hashValue(itemPayload.item),
     refreshedAt: now,
-  }], 0);
+  }], 0, packStore);
 
-  // Copies stream via ranged getStream() -> putStream() without buffering via get().
+  // Copies stream sequentially through PackFileStore: 0 get(), 1 underlying getStream() for both slices, 2 putStream().
   expect(getSpy).toHaveBeenCalledTimes(0);
-  expect(getStreamSpy).toHaveBeenCalledTimes(2);
+  expect(getStreamSpy).toHaveBeenCalledTimes(1);
   expect(putStreamSpy).toHaveBeenCalledTimes(2);
 
-  // Request teardown claims and deletes the temporary pack while persistent copies stay intact.
+  // Request teardown closes the overlay and deletes the temporary pack while persistent copies stay intact.
+  await packStore.close();
   const token = 'claim-req-1';
   expect(await repo.spilledFiles.claimStagedInboundBlob(token, packKey, now)).toBe(true);
   await files.deleteKeys([packKey]);

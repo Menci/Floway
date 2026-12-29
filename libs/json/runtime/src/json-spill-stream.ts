@@ -57,7 +57,7 @@ export class JsonStreamParseError extends Error {
 
 export interface JsonSpillStreamParserOptions {
   readonly fileStore: FileStore;
-  readonly allocatePackFileKey: () => Promise<string>;
+  readonly allocateFileKey: (encoding: ExternalBlobEncoding) => Promise<string>;
   readonly createTextHasher?: () => ExternalBlobTextHasher;
   readonly thresholdBytes?: number;
   readonly nonSpilledKeys?: ReadonlySet<string>;
@@ -198,49 +198,9 @@ const openSpillStreamWriter = (
   };
 };
 
-// Streams every spilled slice in a parsed JSON document sequentially into one
-// lazily opened pack object so multi-blob requests pay one staging write and
-// bounded multipart upload round-trips instead of one write per field.
-class SpillPackWriter {
-  private writer: SpillStreamWriter | null = null;
-  private bytesWritten = 0;
-
-  constructor(private readonly options: JsonSpillStreamParserOptions) {}
-
-  async beginSlice(): Promise<{ readonly fileKey: string; readonly byteOffset: number }> {
-    if (this.writer === null) {
-      const fileKey = await this.options.allocatePackFileKey();
-      this.writer = openSpillStreamWriter(this.options.fileStore, fileKey);
-    }
-    return { fileKey: this.writer.fileKey, byteOffset: this.bytesWritten };
-  }
-
-  async write(chunk: Uint8Array): Promise<void> {
-    if (chunk.byteLength === 0) return;
-    await this.writer!.write(chunk);
-    this.bytesWritten += chunk.byteLength;
-  }
-
-  async finish(): Promise<void> {
-    const active = this.writer;
-    this.writer = null;
-    if (active !== null) {
-      await active.finish();
-    }
-  }
-
-  async abort(reason?: unknown): Promise<void> {
-    const active = this.writer;
-    this.writer = null;
-    if (active !== null) {
-      await active.abort(reason);
-    }
-  }
-}
-
-// Finalizes the active prefix slice on late non-canonical Base64 characters or
+// Finalizes the active prefix blob on late non-canonical Base64 characters or
 // lone UTF-16 surrogates and appends the remainder as subsequent `LazyText`
-// rope chunks into the same pack stream with zero storage read-back.
+// rope chunks with zero storage read-back.
 class StringValueSpiller {
   private mode: 'buffering' | 'buffering-utf8' | 'inline' | 'utf8' | 'base64' = 'buffering';
   private completedChunks: LazyTextChunk[] = [];
@@ -249,8 +209,7 @@ class StringValueSpiller {
   private exactCounting = false;
   private bufferedUtf8Bytes = 0;
 
-  private activeFileKey: string | null = null;
-  private activeByteOffset = 0;
+  private writer: SpillStreamWriter | null = null;
   private sha256Hasher: Sha256Hasher | null = null;
   private textHasher: ExternalBlobTextHasher | null = null;
   private rawByteLength = 0;
@@ -262,7 +221,6 @@ class StringValueSpiller {
   constructor(
     eligible: boolean,
     private readonly thresholdBytes: number,
-    private readonly pack: SpillPackWriter,
     private readonly options: JsonSpillStreamParserOptions,
   ) {
     if (!eligible) {
@@ -353,13 +311,13 @@ class StringValueSpiller {
     }
 
     if (this.mode === 'utf8') {
-      this.closeActiveBlob('utf8');
+      await this.closeActiveBlob('utf8');
       this.pushInlineChunk(unit);
       this.mode = 'buffering-utf8';
       return;
     }
 
-    this.closeActiveBlob('base64-binary');
+    await this.closeActiveBlob('base64-binary');
     const carry = this.b64Carry;
     this.b64Carry = '';
     this.b64SawPadding = false;
@@ -384,18 +342,18 @@ class StringValueSpiller {
           await this.startBlobSpill('utf8');
           await this.writeUtf8Chunk(tail);
         }
-        this.closeActiveBlob('utf8');
+        await this.closeActiveBlob('utf8');
         return createLazyText(this.completedChunks);
       }
       return this.finishInlineTail();
     }
 
     if (this.mode === 'utf8') {
-      this.closeActiveBlob('utf8');
+      await this.closeActiveBlob('utf8');
       return createLazyText(this.completedChunks);
     }
 
-    this.closeActiveBlob('base64-binary');
+    await this.closeActiveBlob('base64-binary');
     if (this.b64Carry.length > 0) {
       const trailing = this.b64Carry;
       this.b64Carry = '';
@@ -405,10 +363,14 @@ class StringValueSpiller {
     return createLazyText(this.completedChunks);
   }
 
-  clear(): void {
-    this.activeFileKey = null;
+  async abort(reason?: unknown): Promise<void> {
+    const active = this.writer;
+    this.writer = null;
     this.bufferParts = [];
     this.completedChunks = [];
+    if (active !== null) {
+      await active.abort(reason);
+    }
   }
 
   private async maybeBeginInitialSpill(): Promise<void> {
@@ -478,9 +440,8 @@ class StringValueSpiller {
   }
 
   private async startBlobSpill(encoding: ExternalBlobEncoding): Promise<void> {
-    const slice = await this.pack.beginSlice();
-    this.activeFileKey = slice.fileKey;
-    this.activeByteOffset = slice.byteOffset;
+    const fileKey = await this.options.allocateFileKey(encoding);
+    this.writer = openSpillStreamWriter(this.options.fileStore, fileKey);
     this.sha256Hasher = createSha256Hasher();
     this.textHasher = this.options.createTextHasher?.() ?? null;
     this.rawByteLength = 0;
@@ -491,13 +452,13 @@ class StringValueSpiller {
     this.mode = encoding === 'base64-binary' ? 'base64' : 'utf8';
   }
 
-  private closeActiveBlob(encoding: ExternalBlobEncoding): void {
-    const fileKey = this.activeFileKey!;
-    this.activeFileKey = null;
+  private async closeActiveBlob(encoding: ExternalBlobEncoding): Promise<void> {
+    const active = this.writer!;
+    this.writer = null;
+    await active.finish();
     const textHash = this.textHasher?.digest();
     const blob: ExternalBlobRef = {
-      fileKey,
-      byteOffset: this.activeByteOffset,
+      fileKey: active.fileKey,
       encoding,
       rawByteLength: this.rawByteLength,
       textByteLength: this.textByteLength,
@@ -511,6 +472,7 @@ class StringValueSpiller {
   }
 
   private async writeUtf8Chunk(text: string): Promise<void> {
+    const writer = this.writer!;
     for (let offset = 0; offset < text.length;) {
       const end = sliceEndOutsideSurrogatePair(text, offset, SPILL_WRITE_SLICE_CHARS);
       const slice = offset === 0 && end === text.length ? text : text.slice(offset, end);
@@ -521,12 +483,12 @@ class StringValueSpiller {
       this.rawByteLength += bytes.byteLength;
       this.textByteLength += bytes.byteLength;
       this.jsonEscapedByteLength += jsonEscapedUtf8ByteLength(bytes);
-      await this.pack.write(bytes);
+      await writer.write(bytes);
     }
   }
 
   private async closeBase64AndResumeUtf8(remainder: string): Promise<void> {
-    this.closeActiveBlob('base64-binary');
+    await this.closeActiveBlob('base64-binary');
     this.b64Carry = '';
     this.b64SawPadding = false;
     this.mode = 'buffering-utf8';
@@ -541,6 +503,7 @@ class StringValueSpiller {
 
     const combined = this.b64Carry.length > 0 ? this.b64Carry + text : text;
     this.b64Carry = '';
+    const writer = this.writer!;
 
     let offset = 0;
     while (offset + 4 <= combined.length) {
@@ -556,7 +519,7 @@ class StringValueSpiller {
       this.textHasher?.updateUtf8(segment);
       this.rawByteLength += decoded.byteLength;
       this.textByteLength += segment.length;
-      await this.pack.write(decoded);
+      await writer.write(decoded);
       offset += sliceLen;
 
       if (segment.charCodeAt(segment.length - 1) === 0x3d) {
@@ -621,7 +584,6 @@ export const createJsonSpillStreamParser = (
   const thresholdBytes = options.thresholdBytes ?? DEFAULT_JSON_SPILL_THRESHOLD_BYTES;
   const nonSpilledKeys = options.nonSpilledKeys;
   const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
-  const pack = new SpillPackWriter(options);
 
   const containers: ContainerFrame[] = [];
   let rootValue: unknown = undefined;
@@ -647,9 +609,8 @@ export const createJsonSpillStreamParser = (
     const spiller = activeSpiller;
     activeSpiller = null;
     if (spiller !== null) {
-      spiller.clear();
+      await spiller.abort(reason);
     }
-    await pack.abort(reason);
   };
 
   const checkAborted = async (): Promise<void> => {
@@ -705,7 +666,6 @@ export const createJsonSpillStreamParser = (
     activeSpiller = new StringValueSpiller(
       role === 'value' && !isCurrentValueNonSpilled(),
       thresholdBytes,
-      pack,
       options,
     );
   };
@@ -1145,7 +1105,6 @@ export const createJsonSpillStreamParser = (
         if (structuralState !== 'eof') {
           invalidJson('Unexpected end of JSON input');
         }
-        await pack.finish();
         return rootValue;
       } catch (error) {
         await abort(error);
