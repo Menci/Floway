@@ -79,10 +79,10 @@ test('keeps the same links through a collapse, so that their labels fade instead
   expect(screen.getByRole('link', { name: 'Upstreams' })).toBe(link);
 });
 
-test('renders the footer account avatar at 20px to match the painted ink of 24-cut sidebar icons', () => {
+test('renders the footer account avatar at 22px inside the 24px icon slot', () => {
   renderSidebar(false, false);
   const accountLink = screen.getByRole('link', { name: 'operator' });
   const avatar = accountLink.querySelector<HTMLElement>('.fui-Avatar');
   expect(avatar).not.toBeNull();
-  expect(avatar!.style.getPropertyValue('--floway-person-picture-size')).toBe('20px');
+  expect(avatar!.style.getPropertyValue('--floway-person-picture-size')).toBe('22px');
 });
