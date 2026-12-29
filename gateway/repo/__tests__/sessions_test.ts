@@ -21,7 +21,7 @@ describe.each(backends)('SessionsRepo (%s)', (_label, makeRepo) => {
 
   test('getByIdAndTouch returns the session and bumps last_seen_at', async () => {
     const repo = await makeRepo();
-    const session = await repo.sessions.create(1);
+    const session = await repo.sessions.create(1, null);
     await new Promise(resolve => setTimeout(resolve, 5));
     const touched = await repo.sessions.getByIdAndTouch(session.id);
     expect(touched).not.toBeNull();
@@ -36,7 +36,7 @@ describe.each(backends)('SessionsRepo (%s)', (_label, makeRepo) => {
     const [ended, open, endless] = [
       await repo.sessions.create(1, now),
       await repo.sessions.create(1, '2026-06-01T00:00:00.001Z'),
-      await repo.sessions.create(1),
+      await repo.sessions.create(1, null),
     ];
     const returned = async () => (await Promise.all([ended, open, endless].map(session => repo.sessions.getByIdAndTouch(session.id)))).map(session => session?.expiresAt);
     expect(await returned()).toEqual([undefined, '2026-06-01T00:00:00.001Z', null]);

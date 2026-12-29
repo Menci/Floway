@@ -7,8 +7,7 @@ import { z } from 'zod';
 import { api, callApi } from '../../api/client';
 import type { ControlPlaneUser } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
-import { UserGroupsField } from '../groups/field';
-import type { DirectoryGroupOption } from './directory';
+import { GroupsCombobox, type GroupOption } from '../groups/field';
 import { DialogShell, Input, OutcomeMessageBar, useOutcomeToasts, SettingsCard, SettingsSwitch, TruncationTooltip, useDiscardGuard } from '@floway-dev/web-ui';
 import {
   Button,
@@ -28,12 +27,12 @@ interface UserFormValues {
   email: string;
   password: string;
   isAdmin: boolean;
-  groupIds: string[];
+  groupIds: number[];
 }
 
 interface UserDialogCommonProps {
   actorId: number;
-  groups: readonly DirectoryGroupOption[];
+  groups: readonly GroupOption[];
   onOpenChange: (open: boolean) => void;
   open: boolean;
   onSaved: (userId?: number) => Promise<void>;
@@ -60,7 +59,7 @@ export function UserDialog(props: UserDialogProps) {
       }, 'directory.users.validation.email'),
       password: z.string().max(1024, 'directory.users.validation.passwordMax'),
       isAdmin: z.boolean(),
-      groupIds: z.array(z.string()),
+      groupIds: z.array(z.number()),
     }).superRefine((value, ctx) => {
       if (mode === 'create' && !value.password) {
         ctx.addIssue({ code: 'custom', message: 'directory.users.validation.passwordRequired', path: ['password'] });
@@ -95,7 +94,7 @@ export function UserDialog(props: UserDialogProps) {
               email,
               password: form.password,
               isAdmin: form.isAdmin,
-              groupIds: form.groupIds.map(Number),
+              groupIds: form.groupIds,
             },
           }))
         : await callApi(() => api.api.users[':id'].$patch({
@@ -103,7 +102,7 @@ export function UserDialog(props: UserDialogProps) {
               username,
               email,
               ...(!adminLocked ? { isAdmin: form.isAdmin } : {}),
-              groupIds: form.groupIds.map(Number),
+              groupIds: form.groupIds,
             },
           }));
       if (result.error) {
@@ -164,7 +163,27 @@ export function UserDialog(props: UserDialogProps) {
           </Field>
         )}
       />
-      <Controller control={control} name="groupIds" render={({ field }) => <UserGroupsField disabled={saving} groups={props.groups} onChange={field.onChange} value={field.value} />} />
+      <Controller
+        control={control}
+        name="groupIds"
+        render={({ field }) => {
+          const groupsLabel = t('directory.users.table.groups');
+          return (
+            <Field label={groupsLabel}>
+              <GroupsCombobox
+                allSelectedMessage={t('directory.groups.allJoined')}
+                disabled={saving}
+                groups={props.groups}
+                label={groupsLabel}
+                onChange={field.onChange}
+                placeholder={t('directory.groups.searchJoin')}
+                removeLabel={name => t('directory.groups.actions.leave', { name })}
+                value={field.value}
+              />
+            </Field>
+          );
+        }}
+      />
       {mode === 'create' && (
         <Controller
           control={control}
@@ -219,6 +238,6 @@ const userFormDefaults = (user: ControlPlaneUser | null, groupIds: readonly numb
     email: user?.email ?? '',
     password: '',
     isAdmin: user?.isAdmin ?? false,
-    groupIds: groupIds.map(String),
+    groupIds: [...groupIds],
   };
 };

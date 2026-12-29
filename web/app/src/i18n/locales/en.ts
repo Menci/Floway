@@ -63,7 +63,6 @@ const en = {
       singleSignOn: {
         action: 'Sign in with {{provider}}',
         divider: 'or',
-        completing: 'Completing sign-in…',
         failure: {
           cancelled: 'Sign-in was canceled or denied by the identity provider.',
           expired: 'This sign-in request expired. Try signing in again.',
@@ -1539,6 +1538,7 @@ const en = {
         },
         removed: {
           title: 'Blocked single sign-on accounts',
+          infoLabel: 'About blocked single sign-on accounts',
           description: 'Deleted single sign-on users stay blocked so they cannot automatically create a new account by signing in again.',
           formerUsername: 'Former username',
           providerUsername: 'Single sign-on account',
@@ -2019,7 +2019,6 @@ const en = {
         },
         singleSignOn: {
           title: 'Single sign-on',
-          descriptionNamed: 'Your account signs in through {{provider}}; password changes are managed by your identity provider',
           description: 'Your account signs in through single sign-on and does not use a Floway password',
         },
         passwordUpdated: 'Password updated. Other devices have been signed out.',
@@ -2070,6 +2069,8 @@ const en = {
         defaultGroupsEmptyWarning: 'No default groups selected: new single sign-on users will not be able to use any upstream until they join a group or are granted access in Permissions.',
         unavailableGroup: 'Group #{{id}} (deleted)',
         chooseGroups: 'Search and add groups',
+        allGroupsSelected: 'Every group is selected',
+        removeGroup: 'Remove {{name}}',
         sessionTtlHours: 'Session duration (hours)',
         sessionTtlHoursHint: 'How long single sign-on sessions stay active before requiring sign-in again',
         test: 'Test discovery',

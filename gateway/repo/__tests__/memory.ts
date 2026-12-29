@@ -175,11 +175,7 @@ const SEED_ADMIN_USER: User = {
 const foldAscii = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
 class MemoryUsersRepo implements UsersRepo {
-  constructor(
-    private groups: GroupsRepo,
-    private sessions: MemorySessionsRepo,
-    private externalIdentities: () => MemoryExternalIdentitiesRepo,
-  ) {}
+  constructor(private groups: GroupsRepo) {}
   private users: User[] = [{ ...SEED_ADMIN_USER }];
 
   snapshot(): User[] {
@@ -249,25 +245,8 @@ class MemoryUsersRepo implements UsersRepo {
     return true;
   }
 
-  async restore({ mode, users, externalIdentities }: UsersRestoreInput): Promise<void> {
-    const previousUsers = this.users;
-    const identities = this.externalIdentities();
-    const previousIdentities = identities.snapshot();
-    try {
-      if (mode === 'replace') {
-        this.users = [];
-        identities.reset([]);
-      } else {
-        this.users = [...this.users];
-      }
-      for (const user of users) await this.save(user);
-      identities.restore(externalIdentities);
-    } catch (error) {
-      this.users = previousUsers;
-      identities.reset(previousIdentities);
-      throw error;
-    }
-    if (mode === 'replace') await this.sessions.deleteAll();
+  replaceAll(users: User[]): void {
+    this.users = users.map(u => ({ ...u }));
   }
 }
 
@@ -631,7 +610,7 @@ class MemorySessionsRepo implements SessionsRepo {
     return Promise.resolve({ ...this.sessions[i] });
   }
 
-  create(userId: number, expiresAt: string | null = null): Promise<Session> {
+  create(userId: number, expiresAt: string | null): Promise<Session> {
     const now = new Date().toISOString();
     const session: Session = { id: generateSessionToken(), userId, createdAt: now, lastSeenAt: now, expiresAt };
     this.sessions.push(session);
@@ -2695,10 +2674,28 @@ export class InMemoryRepo implements Repo {
     return Promise.resolve({ users, groups, memberships });
   }
 
+  async restoreUsers({ mode, users, externalIdentities }: UsersRestoreInput): Promise<void> {
+    const previousUsers = await this.users.listIncludingDeleted();
+    const previousIdentities = this.externalIdentities.snapshot();
+    try {
+      if (mode === 'replace') {
+        this.users.replaceAll([]);
+        this.externalIdentities.reset([]);
+      }
+      for (const user of users) await this.users.save(user);
+      this.externalIdentities.restore(externalIdentities);
+    } catch (error) {
+      this.users.replaceAll(previousUsers);
+      this.externalIdentities.reset(previousIdentities);
+      throw error;
+    }
+    if (mode === 'replace') await this.sessions.deleteAll();
+  }
+
   constructor() {
     this.groups = new MemoryGroupsRepo();
     this.sessions = new MemorySessionsRepo();
-    this.users = new MemoryUsersRepo(this.groups, this.sessions, () => this.externalIdentities);
+    this.users = new MemoryUsersRepo(this.groups);
     this.accessRecords = new MemoryAccessRecordsRepo();
     this.userPreferences = new MemoryUserPreferencesRepo();
     this.expirationSweeps = new MemoryExpirationSweepsRepo();

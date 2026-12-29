@@ -1,3 +1,4 @@
+import { parseStoredJson } from './stored-json.ts';
 import type {
   ExternalIdentitiesRepo,
   ExternalIdentity,
@@ -6,7 +7,7 @@ import type {
   RemovedExternalUser,
 } from './types.ts';
 import { isJsonObject } from '@floway-dev/json-shared';
-import type { SqlDatabase, SqlPreparedStatement } from '@floway-dev/platform';
+import type { SqlDatabase, SqlPreparedStatement, SqlResult } from '@floway-dev/platform';
 
 interface ExternalIdentityRow {
   issuer: string;
@@ -20,16 +21,21 @@ interface ExternalIdentityRow {
 const EXTERNAL_IDENTITY_COLUMNS = 'issuer, subject, user_id, provider_username, id_token_claims_json, created_at';
 
 const parseIdTokenClaims = (raw: string, issuer: string, subject: string): Record<string, unknown> => {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch (cause) {
-    throw new Error(`id_token_claims_json is malformed for (${issuer}, ${subject})`, { cause });
-  }
+  const parsed = parseStoredJson<unknown>(raw, `id_token_claims_json is malformed for (${issuer}, ${subject})`);
   if (!isJsonObject(parsed)) {
     throw new Error(`id_token_claims_json must be a JSON object for (${issuer}, ${subject})`);
   }
   return parsed;
+};
+
+const isConstraintError = (error: unknown): error is Error =>
+  error instanceof Error && /\bconstraint failed\b/i.test(error.message);
+
+const requireChanges = (result: SqlResult, label: string): number => {
+  if (result.meta.changes === undefined) {
+    throw new Error(`SQLite driver omitted meta.changes for ${label}`);
+  }
+  return result.meta.changes;
 };
 
 const toExternalIdentity = (row: ExternalIdentityRow): ExternalIdentity => ({
@@ -134,16 +140,23 @@ export class SqlExternalIdentitiesRepo implements ExternalIdentitiesRepo {
           ).bind(groupId, createdAt, issuer, subject)),
       ]);
     } catch (error) {
-      if (await this.find(issuer, subject)) return 'identity-exists';
-      for (const groupId of groupIds) {
-        const group = await this.db.prepare('SELECT id FROM groups WHERE id = ? AND deleted_at IS NULL').bind(groupId).first();
-        if (!group) return 'group-missing';
+      if (!isConstraintError(error)) throw error;
+      const { message } = error;
+      if (/external_identities\.issuer,\s*external_identities\.subject/i.test(message)) {
+        return 'identity-exists';
       }
-      const taken = await this.db.prepare('SELECT id FROM users WHERE username = ? AND deleted_at IS NULL').bind(username).first();
-      if (taken) return 'username-taken';
-      if (email !== null) {
-        const emailTaken = await this.db.prepare('SELECT id FROM users WHERE email = ? AND deleted_at IS NULL').bind(email).first();
-        if (emailTaken) return 'email-taken';
+      if (/group_members\.group_id/i.test(message)) {
+        return 'group-missing';
+      }
+      if (/idx_users_(?:username|email)_active|users\.(?:username|email)/i.test(message)) {
+        if (await this.db.prepare('SELECT 1 FROM external_identities WHERE issuer = ? AND subject = ?').bind(issuer, subject).first()) {
+          return 'identity-exists';
+        }
+        for (const groupId of groupIds) {
+          const group = await this.db.prepare('SELECT id FROM groups WHERE id = ? AND deleted_at IS NULL').bind(groupId).first();
+          if (!group) return 'group-missing';
+        }
+        return /email/i.test(message) ? 'email-taken' : 'username-taken';
       }
       throw error;
     }
@@ -158,6 +171,6 @@ export class SqlExternalIdentitiesRepo implements ExternalIdentitiesRepo {
       )
       .bind(userId)
       .run();
-    return (result.meta.changes ?? 0) > 0;
+    return requireChanges(result, 'externalIdentities.releaseRemoved') > 0;
   }
 }

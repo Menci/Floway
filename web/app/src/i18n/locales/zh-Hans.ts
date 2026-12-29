@@ -62,7 +62,6 @@ const zhHansCN = {
       singleSignOn: {
         action: '使用 {{provider}} 登录',
         divider: '或',
-        completing: '正在完成登录…',
         failure: {
           cancelled: '单点登录已取消，或访问被身份提供商拒绝。',
           expired: '本次登录请求已过期，请重新登录。',
@@ -1528,6 +1527,7 @@ const zhHansCN = {
         },
         removed: {
           title: '已禁止登录的单点登录账号',
+          infoLabel: '已禁止登录的单点登录账号说明',
           description: '单点登录用户被删除后默认保留登录限制，防止其再次通过单点登录自动创建新账号。',
           formerUsername: '原用户名',
           providerUsername: '单点登录账号',
@@ -1993,7 +1993,6 @@ const zhHansCN = {
         },
         singleSignOn: {
           title: '单点登录',
-          descriptionNamed: '当前账号通过 {{provider}} 登录，密码由身份提供商管理',
           description: '当前账号通过单点登录认证，不使用 Floway 密码',
         },
         passwordUpdated: '密码已更新，其他设备已退出登录。',
@@ -2044,6 +2043,8 @@ const zhHansCN = {
         defaultGroupsEmptyWarning: '未选择默认用户组：新通过单点登录创建的用户将无法使用任何上游，需将其加入用户组或在“权限”中单独授权。',
         unavailableGroup: '用户组 #{{id}}（已删除）',
         chooseGroups: '搜索并添加用户组',
+        allGroupsSelected: '已选择全部用户组',
+        removeGroup: '移除 {{name}}',
         sessionTtlHours: '会话有效期（小时）',
         sessionTtlHoursHint: '单点登录会话保持有效的时长，到期后需重新认证',
         test: '测试发现文档',

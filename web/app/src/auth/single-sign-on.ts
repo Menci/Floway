@@ -17,7 +17,6 @@ const FAILURE_MESSAGES = {
   misconfigured: 'auth.singleSignOn.failure.misconfigured',
 } as const satisfies Record<FailureCode, TranslationKey>;
 
-/** The sign-in page's address for a failed completion. */
 export const singleSignOnFailurePath = ({ raw }: CompletionError): string => {
   // A proxy's error page or a transport failure carries no code.
   const code = typeof raw === 'object' && raw !== null && 'code' in raw ? raw.code : 'unknown';

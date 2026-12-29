@@ -11,8 +11,8 @@ import { getSiteSettings, putSiteSettings } from '../api/site-settings';
 import { codexPreviewFromModelsResult, type CodexModelsPreview } from '../components/client-settings/codex-auto-approval-card';
 import { ClientSettingsSection } from '../components/client-settings/section';
 import { ClientSettingsSectionHeader } from '../components/client-settings/section-header';
+import type { GroupOption } from '../components/groups/field';
 import { SingleSignOnSection } from '../components/single-sign-on/section';
-import type { DirectoryGroupOption } from '../components/users/directory';
 import { useTranslation } from '../i18n/translation';
 import { useBootstrapStore } from '../stores/bootstrap-store';
 import type { Route } from './+types/dashboard-admin-site-settings';
@@ -33,7 +33,7 @@ interface LoaderData {
   error: string | null;
   globalClientSettings: ClientSettingsOverrides | null;
   clientSettingsError: string | null;
-  singleSignOn: { settings: SingleSignOnSettings; groups: DirectoryGroupOption[] } | null;
+  singleSignOn: { settings: SingleSignOnSettings; groups: GroupOption[] } | null;
   singleSignOnError: string | null;
   codexPreview?: CodexModelsPreview | undefined;
 }

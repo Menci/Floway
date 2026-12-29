@@ -1,45 +1,44 @@
+import type { ControlPlaneGroup } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
-import type { DirectoryGroupOption } from '../users/directory';
 import { GroupIdentity } from './identity';
 import { FieldClearIcon, TagCombobox } from '@floway-dev/web-ui';
-import { Field, Tag, Text } from '@floway-dev/web-winui';
+import { Tag, Text } from '@floway-dev/web-winui';
+
+export type GroupOption = Pick<ControlPlaneGroup, 'id' | 'name' | 'hue'> & { memberCount: number };
 
 export function GroupsCombobox({
+  allSelectedMessage,
   disabled,
   groups,
   label,
   onChange,
   placeholder,
+  removeLabel,
   unavailableLabel,
   value,
 }: {
+  allSelectedMessage: string;
   disabled: boolean;
-  groups: readonly DirectoryGroupOption[];
+  groups: readonly GroupOption[];
   label: string;
-  onChange: (ids: string[]) => void;
-  placeholder?: string | undefined;
-  unavailableLabel?: ((id: string) => string) | undefined;
-  value: string[];
+  onChange: (ids: number[]) => void;
+  placeholder: string;
+  removeLabel: (name: string) => string;
+  unavailableLabel?: ((id: number) => string) | undefined;
+  value: readonly number[];
 }) {
   const { t } = useTranslation();
   const byId = new Map(groups.map(group => [String(group.id), group]));
-  const unavailableOptions = unavailableLabel === undefined
-    ? []
-    : value
-        .filter(id => !byId.has(id))
-        .map(id => ({ value: id, label: unavailableLabel(id) }));
-  const options = [
-    ...groups.map(group => ({ value: String(group.id), label: group.name })),
-    ...unavailableOptions,
-  ];
-  const selectedActiveCount = value.filter(id => byId.has(id)).length;
+  const options = groups.map(group => ({ value: String(group.id), label: group.name }));
+  const selectedValues = value.map(String);
+  const selectedActiveCount = selectedValues.filter(id => byId.has(id)).length;
   return <TagCombobox
     disabled={disabled}
-    emptyMessage={t(groups.length === 0 ? 'directory.groups.empty' : selectedActiveCount === groups.length ? 'directory.groups.allJoined' : 'directory.groups.noMatches')}
+    emptyMessage={groups.length === 0 ? t('directory.groups.empty') : selectedActiveCount === groups.length ? allSelectedMessage : t('directory.groups.noMatches')}
     label={label}
-    onChange={onChange}
+    onChange={ids => onChange(ids.map(Number))}
     options={options}
-    placeholder={placeholder ?? t('directory.groups.searchJoin')}
+    placeholder={placeholder}
     renderOption={option => {
       const group = byId.get(option.value)!;
       return <span className="flex flex-1 items-center justify-between gap-3 min-w-0">
@@ -48,28 +47,29 @@ export function GroupsCombobox({
       </span>;
     }}
     renderTag={option => {
-      const group = byId.get(option.value);
+      const group = byId.get(option.value)!;
       return <Tag
         appearance="outline"
         className="floway-identity-token max-w-full"
         disabled={disabled}
-        dismissIcon={{ 'aria-label': t('directory.groups.actions.leave', { name: option.label }), children: <FieldClearIcon /> }}
+        dismissIcon={{ 'aria-label': removeLabel(option.label), children: <FieldClearIcon /> }}
         key={option.value}
         size="small"
         value={option.value}
-      >{group ? <GroupIdentity group={group} /> : <Text block className="text-fui-fg3" size={200} truncate wrap={false}>{option.label}</Text>}</Tag>;
+      ><GroupIdentity group={group} /></Tag>;
     }}
-    value={value}
+    renderUnknownTag={id => {
+      const name = unavailableLabel?.(Number(id)) ?? id;
+      return <Tag
+        appearance="outline"
+        className="floway-identity-token max-w-full"
+        disabled={disabled}
+        dismissIcon={{ 'aria-label': removeLabel(name), children: <FieldClearIcon /> }}
+        key={id}
+        size="small"
+        value={id}
+      ><Text block className="text-fui-fg3" size={200} truncate wrap={false}>{name}</Text></Tag>;
+    }}
+    value={selectedValues}
   />;
-}
-
-export function UserGroupsField({ disabled, groups, onChange, value }: {
-  disabled: boolean;
-  groups: readonly DirectoryGroupOption[];
-  onChange: (ids: string[]) => void;
-  value: string[];
-}) {
-  const { t } = useTranslation();
-  const label = t('directory.users.table.groups');
-  return <Field label={label}><GroupsCombobox disabled={disabled} groups={groups} label={label} onChange={onChange} value={value} /></Field>;
 }

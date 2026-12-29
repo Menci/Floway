@@ -1,11 +1,11 @@
 import { SignInFailure } from '../auth/oidc/failure.ts';
 import { fetchProviderMetadata } from '../auth/oidc/provider.ts';
-import type { singleSignOnBody, singleSignOnTestBody } from '../schemas.ts';
+import type { singleSignOnSettingsSchema, singleSignOnTestBody } from '../schemas.ts';
 import { getRepo } from '@floway-dev/gateway-repo';
 import type { AuthedContext, CtxWithJson } from '@floway-dev/gateway-runtime';
 
-// Covers what the provider publishes about itself. It accepts or refuses the
-// client ID and secret only during a sign-in.
+// The identity provider verifies client ID and secret only during a sign-in, so
+// preflight validation checks only discovery metadata.
 const providerError = async (issuer: string): Promise<string | null> => {
   try {
     await fetchProviderMetadata(new URL(issuer));
@@ -18,7 +18,7 @@ const providerError = async (issuer: string): Promise<string | null> => {
 
 export const getSingleSignOn = async (c: AuthedContext) => c.json(await getRepo().singleSignOn.get());
 
-export const putSingleSignOn = async (c: CtxWithJson<typeof singleSignOnBody>) => {
+export const putSingleSignOn = async (c: CtxWithJson<typeof singleSignOnSettingsSchema>) => {
   const settings = c.req.valid('json');
   const repo = getRepo();
   if (settings.enabled) {

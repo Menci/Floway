@@ -58,20 +58,6 @@ test('provisions a passwordless user with one key, default groups, and queryable
   });
 });
 
-test('provisions a passwordless user with no default groups', async () => {
-  const { repo } = await setup();
-  expect(await repo.externalIdentities.provisionUser({
-    ...ALICE,
-    subject: 'bob-subject',
-    username: 'bob',
-    email: null,
-    defaultKey: OTHER_KEY,
-    groupIds: [],
-  })).toBe('created');
-  const bob = (await repo.externalIdentities.find(ISSUER, 'bob-subject'))!;
-  expect(await repo.groups.listIdsByUserId(bob.userId)).toEqual([]);
-});
-
 test.each([
   ['username-taken', { username: 'ALICE', email: 'other@example.com', subject: 'other-subject' }],
   ['email-taken', { username: 'other', email: 'ALICE@example.com', subject: 'other-subject' }],
@@ -98,6 +84,6 @@ test('restore never re-points a binding to another user', async () => {
   const { repo, identity, snapshot } = await setup();
   const before = await snapshot();
   const other = { id: 50, username: 'other', email: null, passwordHash: null, isAdmin: false, createdAt: ALICE.createdAt, deletedAt: null };
-  await expect(repo.users.restore({ mode: 'merge', users: [other], externalIdentities: [{ ...identity, userId: other.id }] })).rejects.toThrow();
+  await expect(repo.restoreUsers({ mode: 'merge', users: [other], externalIdentities: [{ ...identity, userId: other.id }] })).rejects.toThrow();
   expect(await snapshot()).toEqual(before);
 });

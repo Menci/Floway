@@ -21,11 +21,14 @@ CREATE TABLE external_identities (
 ALTER TABLE sessions ADD COLUMN expires_at TEXT;
 CREATE INDEX idx_sessions_expires ON sessions(expires_at) WHERE expires_at IS NOT NULL;
 
--- Kept apart from site_settings, which is readable without a session.
+-- Kept apart from site_settings because this table stores the OIDC client secret;
+-- public /api/bootstrap projects only the sign-in button offer while full config
+-- stays behind admin-only /api/single-sign-on.
 --
--- default_group_ids_json holds a JSON array of active group IDs with no foreign
--- key reference for the same reason as user_id above; the gateway refuses to
--- delete any referenced group while sign-in is enabled.
+-- default_group_ids_json holds a JSON array of positive integer group IDs.
+-- Referential integrity is enforced by the gateway while enabled = 1: enabling
+-- sign-in requires every referenced group to be active, and deleting a
+-- referenced group is refused while sign-in is enabled.
 CREATE TABLE single_sign_on_settings (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),

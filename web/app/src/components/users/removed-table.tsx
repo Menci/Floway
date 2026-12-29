@@ -1,6 +1,6 @@
 import { LockOpenRegular } from '@fluentui/react-icons';
 
-import type { ControlPlaneUserDirectory } from '../../api/types';
+import type { RemovedExternalUser } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
 import { UserIdentity } from './identity';
 import { USER_DIRECTORY_TABLE_WIDTHS } from './table';
@@ -9,8 +9,6 @@ import { dateTime, shortDate } from '@floway-dev/web-lib';
 import { TableActions, TableActionsHeader, TableColumns, TooltipIconButton, TruncationTooltip } from '@floway-dev/web-ui';
 import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
 import { Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow, Text, Tooltip } from '@floway-dev/web-winui';
-
-export type RemovedExternalUser = ControlPlaneUserDirectory['removedExternalUsers'][number];
 
 export function RemovedUsersTable({ disabled, onRelease, users }: {
   disabled: boolean;

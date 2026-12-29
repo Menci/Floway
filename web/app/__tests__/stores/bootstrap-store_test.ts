@@ -41,7 +41,7 @@ it('reads bootstrap metadata once per page load and caches siteName, runtime, an
 });
 
 it('still reads the sign-in options after a name was saved without a read, and refresh reloads updated offers', async () => {
-  const singleSignOn = { provider_name: 'Authentik', start_url: 'https://floway.example/auth/oidc/start' };
+  const singleSignOn = { providerName: 'Authentik', startUrl: 'https://floway.example/auth/oidc/start' };
   const runtime = { kind: 'node' as const, runtimeLocation: 'LOCAL' };
   const fetch = vi.fn()
     .mockResolvedValueOnce(Response.json({ site_name: 'Team Gateway', runtime, single_sign_on: null }))

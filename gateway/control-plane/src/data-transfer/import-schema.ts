@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { emailSchema, singleSignOnBody, USERNAME_PATTERN } from '../schemas.ts';
+import { emailSchema, singleSignOnSettingsSchema, USERNAME_PATTERN } from '../schemas.ts';
 import { isRecord } from '../shared/field-validators.ts';
 import { PASSWORD_HASH_SCHEME } from '../shared/passwords.ts';
 import { parseUpstreamIdsValue } from '../shared/upstream-ids.ts';
@@ -310,8 +310,8 @@ const userSchema = z.object({
   createdAt: nonEmptyStringSchema('createdAt'),
 });
 
-// issuer and subject are compared byte for byte at sign-in, so they are carried
-// verbatim rather than trimmed like the operator-entered fields around them.
+// Keep issuer and subject untrimmed via nonEmptyStringWithError: sign-in
+// matches them byte for byte against ID token claims.
 const externalIdentitySchema = z.object({
   issuer: nonEmptyStringWithError('issuer must be a non-empty string'),
   subject: nonEmptyStringWithError('subject must be a non-empty string'),
@@ -782,12 +782,11 @@ export const parseImportData = async (
     return { type: 'invalid', error: `invalid siteSettings: ${messageFor(cause)}` };
   }
 
-  let singleSignOn: SingleSignOnSettings;
-  try {
-    singleSignOn = parseValue(singleSignOnBody, value.singleSignOn);
-  } catch (cause) {
-    return { type: 'invalid', error: `invalid singleSignOn: ${messageFor(cause)}` };
+  const parsedSingleSignOn = singleSignOnSettingsSchema.safeParse(value.singleSignOn);
+  if (!parsedSingleSignOn.success) {
+    return { type: 'invalid', error: `invalid singleSignOn: ${parsedSingleSignOn.error.issues[0]!.message}` };
   }
+  const singleSignOn = parsedSingleSignOn.data;
   if (singleSignOn.enabled) {
     const activeGroupIds = new Set(groups.records.filter(group => group.deletedAt === null).map(group => group.id));
     const missingGroupIds = singleSignOn.defaultGroupIds.filter(id => !activeGroupIds.has(id));

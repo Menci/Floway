@@ -1,3 +1,5 @@
+import type { Context } from 'hono';
+
 import type { oidcCompleteBody } from '../../schemas.ts';
 import { openSession } from '../session.ts';
 import { signInProviderAccount } from './account.ts';
@@ -6,7 +8,9 @@ import { SignInFailure, type SignInFailureCode } from './failure.ts';
 import { beginAuthorization, completeAuthorization } from './provider.ts';
 import { storeTransaction, takeTransaction } from './transaction.ts';
 import type { User } from '@floway-dev/gateway-repo';
-import { backgroundSchedulerFromContext, type AuthedContext, type CtxWithJson } from '@floway-dev/gateway-runtime';
+import { backgroundSchedulerFromContext, type CtxWithJson } from '@floway-dev/gateway-runtime';
+
+export const OIDC_START_PATH = '/auth/oidc/start';
 
 // 401 is absent on purpose: the dashboard treats it as its own session ending.
 const FAILURE_RESPONSES = {
@@ -18,14 +22,13 @@ const FAILURE_RESPONSES = {
   misconfigured: { status: 500, error: 'Single sign-on is not configured correctly.' },
 } as const satisfies Record<SignInFailureCode, { status: number; error: string }>;
 
-// Ending an attempt early or late is ordinary use; the rest needs an operator.
 const reportFailure = (failure: SignInFailure): void => {
   if (failure.code !== 'cancelled' && failure.code !== 'expired') console.error('[oidc]', failure.code, failure.message);
 };
 
-const notEnabled = (c: AuthedContext) => c.json({ error: 'Single sign-on is not enabled.' }, 404);
+const notEnabled = (c: Context) => c.json({ error: 'Single sign-on is not enabled.' }, 404);
 
-export const startOidcSignIn = async (c: AuthedContext) => {
+export const startOidcSignIn = async (c: Context) => {
   c.header('Cache-Control', 'no-store');
   const config = await loadOidcConfig();
   if (config === null) return notEnabled(c);
@@ -37,13 +40,13 @@ export const startOidcSignIn = async (c: AuthedContext) => {
     if (!(error instanceof SignInFailure)) throw error;
     reportFailure(error);
     // This is a page navigation, so the sign-in page reports the failure.
-    return c.redirect(`${config.origin}/?sso_error=${error.code}`);
+    return c.redirect(`${config.publicOrigin}/?sso_error=${error.code}`);
   }
 };
 
-const resolveCallbackUser = async (c: AuthedContext, config: OidcConfig, callback: URLSearchParams): Promise<User> => {
-  if (c.req.header('origin') !== config.origin) {
-    throw new SignInFailure('rejected', `sign-in completion must come from ${config.origin}`);
+const resolveCallbackUser = async (c: Context, config: OidcConfig, callback: URLSearchParams): Promise<User> => {
+  if (c.req.header('origin') !== config.publicOrigin) {
+    throw new SignInFailure('rejected', `sign-in completion must come from ${config.publicOrigin}`);
   }
   const state = callback.get('state');
   const transaction = state === null ? null : await takeTransaction(c, config, state);

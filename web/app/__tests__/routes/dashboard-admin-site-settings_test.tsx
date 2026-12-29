@@ -101,7 +101,7 @@ it('saves global client settings overrides via PUT /api/client-settings/global',
 });
 
 it('fills in single sign-on, shows why saving was refused, and offers it on the sign-in page once saved', async () => {
-  const offer = { provider_name: 'Authentik', start_url: `${window.location.origin}/auth/oidc/start` };
+  const offer = { providerName: 'Authentik', startUrl: `${window.location.origin}/auth/oidc/start` };
   const saved: unknown[] = [];
   vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method !== 'PUT') return Response.json({ site_name: null, runtime: { kind: 'node', runtimeLocation: 'LOCAL' }, single_sign_on: offer });

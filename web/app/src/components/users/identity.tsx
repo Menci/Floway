@@ -8,7 +8,6 @@ import { Tooltip } from '@floway-dev/web-winui';
 export function UserIdentity({ email, isAdmin, providerUsername, username }: {
   email?: string | null | undefined;
   isAdmin: boolean;
-  /** The name at the identity provider, for a list that says how its users sign in. */
   providerUsername?: string | undefined;
   username: string;
 }) {

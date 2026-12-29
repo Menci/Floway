@@ -1,7 +1,7 @@
 import type { changeOwnPasswordBody, createUserBody, updateOwnEmailBody, updateOwnPreferencesBody, updateUserBody } from '../schemas.ts';
 import { generateApiKeyToken } from '../shared/api-key-tokens.ts';
 import { hashPassword, verifyPassword } from '../shared/passwords.ts';
-import { userToAdminWire, userToDirectoryWire } from './wire.ts';
+import { userToAccountWithGroupsWire, userToDirectoryWire } from './wire.ts';
 import { defaultUserPreferences, type UserPreferences } from '@floway-dev/gateway-contracts';
 import { notifyDisabledBestEffort } from '@floway-dev/gateway-dump';
 import { generateServerSecret, getRepo, SEED_ADMIN_USER_ID, type ApiKey, type User } from '@floway-dev/gateway-repo';
@@ -29,7 +29,7 @@ export const listUsers = async (c: AuthedContext) => {
     repo.userPreferences.listAll(),
   ]);
   const preferencesByUser = new Map(preferenceRows.map(row => [row.userId, row.preferences]));
-  return c.json(users.map(user => userToAdminWire(user, groupIdsByUser.get(user.id)!, preferencesByUser.get(user.id) ?? defaultUserPreferences)));
+  return c.json(users.map(user => userToAccountWithGroupsWire(user, groupIdsByUser.get(user.id)!, preferencesByUser.get(user.id) ?? defaultUserPreferences)));
 };
 
 export const getUserDirectory = async (c: AuthedContext) => {
@@ -96,7 +96,7 @@ export const createUser = async (c: CtxWithJson<typeof createUserBody>) => {
   if (body.groupIds !== undefined) await repo.groups.replaceUserGroups(user.id, body.groupIds);
 
   return c.json({
-    user: userToAdminWire(user, await repo.groups.listIdsByUserId(user.id), await repo.userPreferences.get(user.id)),
+    user: userToAccountWithGroupsWire(user, await repo.groups.listIdsByUserId(user.id), await repo.userPreferences.get(user.id)),
   }, 201);
 };
 
@@ -141,7 +141,7 @@ export const updateUser = async (c: CtxWithJson<typeof updateUserBody>) => {
     else await repo.sessions.deleteByUserId(id);
   }
 
-  return c.json(userToAdminWire(next, await repo.groups.listIdsByUserId(id), await repo.userPreferences.get(id)));
+  return c.json(userToAccountWithGroupsWire(next, await repo.groups.listIdsByUserId(id), await repo.userPreferences.get(id)));
 };
 
 export const deleteUser = async (c: AuthedContext) => {
@@ -171,8 +171,8 @@ export const deleteUser = async (c: AuthedContext) => {
 
 // Lets a deleted user's provider account sign in again. It then becomes a new
 // user: the deleted one, their API keys, and their usage stay as they are.
-export const releaseRemovedUser = async (c: AuthedContext) => {
-  const id = parseUserId(c.req.param('id')!);
+export const releaseRemovedUser = async (c: AuthedContext<'/users/:id/external-identity'>) => {
+  const id = parseUserId(c.req.param('id'));
   if (id === null) return c.json({ error: 'Invalid user ID' }, 400);
   if (!await getRepo().externalIdentities.releaseRemoved(id)) {
     return c.json({ error: 'No deleted user with a single sign-on account has this ID.' }, 404);
@@ -219,10 +219,10 @@ export const changeOwnPassword = async (c: CtxWithJson<typeof changeOwnPasswordB
   const { currentPassword, newPassword } = c.req.valid('json');
   const repo = getRepo();
 
-  // 400, not 401: these are domain validation errors on the request payload,
-  // not authentication failures. The dashboard's auth client treats 401 as
-  // "session expired" and silently signs the user out, which is wrong here —
-  // the actor's session is fine, they just typed the wrong current password.
+  // 400, not 401: the caller's session is valid, and these reject an ineligible
+  // account (SSO-bound or passwordless) or an incorrect current password rather
+  // than an authentication failure. The dashboard's auth client treats 401 as
+  // "session expired" and signs the user out.
   if (await repo.externalIdentities.getByUserId(user.id)) return c.json({ error: EXTERNAL_PASSWORD_ERROR }, 400);
   if (user.passwordHash === null) {
     return c.json({ error: 'This account has no password set; ask an admin to reset it.' }, 400);

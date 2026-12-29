@@ -1,14 +1,10 @@
-import { Info16Regular } from '@fluentui/react-icons';
-
 import { Trans, useTranslation } from '../../i18n/translation';
 import {
   CLIENT_SETTINGS_OVERRIDE_SCOPES,
   type ClientSettingsOverrideScope,
 } from '@floway-dev/gateway-contracts';
-import { SectionHeader, SETTINGS_SECTION_HEADER_CLASS } from '@floway-dev/web-ui';
-import { Button, Text, Tooltip, makeStyles, mergeClasses } from '@floway-dev/web-winui';
-
-const TOOLTIP_POSITIONING = { position: 'after', align: 'top' } as const;
+import { InfoTooltipButton, SectionHeader, SETTINGS_SECTION_HEADER_CLASS } from '@floway-dev/web-ui';
+import { Text, makeStyles } from '@floway-dev/web-winui';
 
 const useStyles = makeStyles({
   headingRow: {
@@ -16,10 +12,6 @@ const useStyles = makeStyles({
     columnGap: '4px',
     display: 'inline-flex',
     minWidth: 0,
-  },
-  infoButton: {
-    flexShrink: 0,
-    marginBlock: '-2px',
   },
   tooltipBody: {
     display: 'grid',
@@ -72,28 +64,16 @@ export function ClientSettingsSectionHeader({ scope }: { scope: ClientSettingsOv
     <div className={SETTINGS_SECTION_HEADER_CLASS}>
       <div className={styles.headingRow}>
         <SectionHeader level={4} title={t(`settings.client.titles.${scope}`)} />
-        <Tooltip
-          content={{
-            // WinUI ToolTipMaxWidth is 320px (.fui-Tooltip__content.fui-Tooltip__content),
-            // which wraps each entry line awkwardly in both Chinese and English; widen
-            // to 520px so each scope path fits on one line on desktop while staying
-            // bounded on narrow viewports.
-            // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/ToolTip_themeresources.xaml#L51
-            className: '!max-w-[min(520px,calc(100vw-32px))]',
-            children: <ClientSettingsScopeTooltip scope={scope} />,
-          }}
-          positioning={TOOLTIP_POSITIONING}
-          relationship="description"
-        >
-          <Button
-            appearance="subtle"
-            aria-label={t('settings.client.scopesInfo.label')}
-            className={mergeClasses(styles.infoButton, '!text-[var(--winui-text-fill-secondary)]')}
-            icon={<Info16Regular />}
-            size="small"
-            type="button"
-          />
-        </Tooltip>
+        {/* WinUI ToolTipMaxWidth is 320px (.fui-Tooltip__content.fui-Tooltip__content),
+            which wraps each entry line awkwardly in both Chinese and English; widen
+            to 520px so each scope path fits on one line on desktop while staying
+            bounded on narrow viewports.
+            https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/ToolTip_themeresources.xaml#L51 */}
+        <InfoTooltipButton
+          content={<ClientSettingsScopeTooltip scope={scope} />}
+          contentClassName="!max-w-[min(520px,calc(100vw-32px))]"
+          label={t('settings.client.scopesInfo.label')}
+        />
       </div>
     </div>
   );

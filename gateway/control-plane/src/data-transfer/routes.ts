@@ -309,8 +309,9 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
 
       // D1 does not expose a transaction spanning these repositories. Complete
       // validation therefore happens before this delete wave; a storage failure
-      // after it begins can still leave a partially restored deployment. Users,
-      // their external identities, and sessions are replaced together below.
+      // after it begins can still leave a partially restored deployment. Users
+      // and their external identities are replaced, and sessions are cleared,
+      // in one atomic batch inside `restoreUsers` below.
       const deletes: Promise<unknown>[] = [
         repo.apiKeys.deleteAll(),
         repo.usage.deleteAll(),
@@ -330,7 +331,7 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
     }
 
     // Users precede their API keys, and proxies precede upstream fallback refs.
-    await repo.users.restore({ mode, users, externalIdentities });
+    await repo.restoreUsers({ mode, users, externalIdentities });
     for (const { userId, preferences } of userPreferences) await repo.userPreferences.save(userId, preferences);
     await repo.groups.restore(groups);
     for (const record of accessRecords) await repo.accessRecords.save(record);

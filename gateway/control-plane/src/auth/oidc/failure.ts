@@ -6,9 +6,10 @@ export type SignInFailureCode =
   | 'account_removed'
   | 'misconfigured';
 
-// A sign-in that ended for a known reason. The browser receives nothing but
-// `code`, and the operator's log nothing but `code` and `message`: the errors in
-// `cause` hold tokens and claims.
+// A known OIDC failure. User sign-in responses expose only `code` (redirect or
+// static error copy), operator logs and admin discovery diagnostics read
+// `message`, and `cause` is never logged or returned because oauth4webapi
+// errors can hold tokens, authorization codes, and ID token claims.
 export class SignInFailure extends Error {
   override readonly name = 'SignInFailure';
 

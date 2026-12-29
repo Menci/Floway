@@ -3,13 +3,11 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import type { CookieOptions } from 'hono/utils/cookie';
 
 import type { OidcConfig } from './config.ts';
-import { decodeForgivingBase64url, encodeBase64url, encodeHex } from '@floway-dev/json-shared';
-
-// The values one sign-in attempt must present again on return, sealed in a
-// cookie so that only the browser that started the attempt can finish it.
+import { decodeCanonicalBase64url, encodeBase64url, encodeHex } from '@floway-dev/json-shared';
 
 const TTL_SECONDS = 10 * 60;
 const IV_BYTES = 12;
+const GCM_TAG_BYTES = 16;
 
 export interface SignInTransaction {
   readonly state: string;
@@ -52,7 +50,7 @@ const cookieOptions = (config: OidcConfig): CookieOptions => ({
   path: '/',
   httpOnly: true,
   sameSite: 'Strict',
-  ...(config.origin.startsWith('https:') ? { secure: true, prefix: 'host' as const } : {}),
+  ...(config.publicOrigin.startsWith('https:') ? { secure: true, prefix: 'host' as const } : {}),
 });
 
 export const storeTransaction = async (c: Context, config: OidcConfig, transaction: SignInTransaction): Promise<void> => {
@@ -76,16 +74,20 @@ export const takeTransaction = async (c: Context, config: OidcConfig, state: str
   if (value === undefined) return null;
   deleteCookie(c, name, options);
 
+  const bytes = decodeCanonicalBase64url(value);
+  if (bytes === null || bytes.length < IV_BYTES + GCM_TAG_BYTES) return null;
+  const key = await sealingKey(config);
+
   let plaintext: ArrayBuffer;
   try {
-    const bytes = decodeForgivingBase64url(value);
     plaintext = await crypto.subtle.decrypt(
       { name: 'AES-GCM', iv: bytes.subarray(0, IV_BYTES) },
-      await sealingKey(config),
+      key,
       bytes.subarray(IV_BYTES),
     );
-  } catch {
-    return null;
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'OperationError') return null;
+    throw error;
   }
   const { expiresAt, ...transaction } = JSON.parse(new TextDecoder().decode(plaintext)) as SealedTransaction;
   return transaction.state === state && Date.now() < expiresAt ? transaction : null;

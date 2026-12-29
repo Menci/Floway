@@ -86,9 +86,10 @@ export interface User {
   id: number;
   username: string;
   email: string | null;
-  // null = the row is not a credential — sign-in is only possible via
-  // the blank-username /auth/login path (ADMIN_KEY match, or the
-  // dev-only passwordless shortcut when ADMIN_KEY is unset).
+  // null = no local password — the user signs in either through a bound
+  // ExternalIdentity (OpenID Connect) or, for the seed admin, via the
+  // blank-username /auth/login path (ADMIN_KEY match, or the dev-only
+  // passwordless shortcut when ADMIN_KEY is unset).
   passwordHash: string | null;
   isAdmin: boolean;
   createdAt: string;
@@ -227,12 +228,6 @@ export interface UsersRepo {
   // so duplicate-identity races surface instead of silently overwriting state.
   save(user: User, groupIds?: readonly number[]): Promise<void>;
   softDelete(id: number): Promise<boolean>;
-  // Writes imported users and their external identities as one atomic unit.
-  // User ids are reallocated from MAX(id), so a binding that outlived its user
-  // row, or a sign-in landing between the two writes, would hand one person's
-  // account to another. `replace` also clears existing users, bindings, and
-  // sessions inside the same unit.
-  restore(input: UsersRestoreInput): Promise<void>;
 }
 
 export interface UsersRestoreInput {
@@ -307,7 +302,7 @@ export interface AccessRecordsRepo {
 export interface SessionsRepo {
   // Null for a session that has ended, too; `deleteExpired` removes those.
   getByIdAndTouch(id: string): Promise<Session | null>;
-  create(userId: number, expiresAt?: string | null): Promise<Session>;
+  create(userId: number, expiresAt: string | null): Promise<Session>;
   deleteExpired(now: string): Promise<number>;
   deleteById(id: string): Promise<boolean>;
   deleteByUserId(userId: number): Promise<number>;
@@ -372,8 +367,9 @@ export interface SiteSettingsRepo {
   save(settings: SiteSettings): Promise<void>;
 }
 
-// Sign-in through an OpenID Connect provider. Settings are only ever stored as
-// enabled when they are complete; the rest may be blank until then.
+// Sign-in through an OpenID Connect provider. Configuration fields are validated
+// as complete only when `enabled` is true; disabled settings may hold blank or
+// incomplete drafts.
 export interface SingleSignOnSettings {
   enabled: boolean;
   providerName: string;
@@ -382,7 +378,6 @@ export interface SingleSignOnSettings {
   clientSecret: string;
   publicOrigin: string;
   scopes: string;
-  // The groups every new user joins on their first sign-in.
   defaultGroupIds: number[];
   sessionTtlHours: number;
 }
@@ -796,6 +791,12 @@ export interface PluginsRepo {
 export interface Repo {
   // Active users, groups and their memberships must share one read snapshot.
   readUserDirectory(): Promise<UserDirectory>;
+  // Writes imported users and their external identities as one atomic unit.
+  // User ids are reallocated from MAX(id), so a binding that outlived its user
+  // row, or a sign-in landing between the two writes, would hand one person's
+  // account to another. `replace` also clears existing users, bindings, and
+  // sessions inside the same unit.
+  restoreUsers(input: UsersRestoreInput): Promise<void>;
   upstreamMetrics: UpstreamMetricsRepo;
   apiKeys: ApiKeyRepo;
   users: UsersRepo;

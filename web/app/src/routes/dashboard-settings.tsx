@@ -14,7 +14,6 @@ import { ClientSettingsSectionHeader } from '../components/client-settings/secti
 import { setLanguage } from '../i18n';
 import { useTranslation } from '../i18n/translation';
 import { useAuthStore } from '../stores/auth-store';
-import { useBootstrapStore } from '../stores/bootstrap-store';
 import { useUserPreferences } from '../stores/use-preferences';
 import type { Route } from './+types/dashboard-settings';
 import { useDashboardOutletContext } from './dashboard-context';
@@ -95,9 +94,7 @@ export async function clientAction({
 export default function DashboardSettings({ loaderData }: Route.ComponentProps) {
   const { t } = useTranslation();
   const [passwordOpen, setPasswordOpen] = useState(false);
-  // An account bound to an identity provider has no password of its own.
-  const hasPassword = !useDashboardOutletContext().user.hasExternalIdentity;
-  const providerName = useBootstrapStore(state => state.singleSignOn?.provider_name ?? null);
+  const { hasExternalIdentity } = useDashboardOutletContext().user;
 
   return (
     <section className={`dashboard-page ${SETTINGS_COLUMN_MAX_WIDTH_CLASS}`}>
@@ -111,20 +108,18 @@ export default function DashboardSettings({ loaderData }: Route.ComponentProps) 
         <PreferencesSection />
 
         <div className={SETTINGS_SECTION_HEADER_CLASS}><SectionHeader level={4} title={t('settings.account.security')} /></div>
-        {hasPassword ? (
+        {hasExternalIdentity ? (
+          <SettingsCard
+            description={t('settings.account.singleSignOn.description')}
+            header={t('settings.account.singleSignOn.title')}
+            icon={<CloudLink24Regular />}
+          />
+        ) : (
           <SettingsCard
             description={t('settings.account.password.description')}
             header={t('settings.account.password.title')}
             icon={<LockClosed24Regular />}
             onClick={() => setPasswordOpen(true)}
-          />
-        ) : (
-          <SettingsCard
-            description={providerName !== null
-              ? t('settings.account.singleSignOn.descriptionNamed', { provider: providerName })
-              : t('settings.account.singleSignOn.description')}
-            header={t('settings.account.singleSignOn.title')}
-            icon={<CloudLink24Regular />}
           />
         )}
 
@@ -148,7 +143,7 @@ export default function DashboardSettings({ loaderData }: Route.ComponentProps) 
         <DeveloperSection />
       </div>
 
-      {hasPassword && <PasswordDialog onOpenChange={setPasswordOpen} open={passwordOpen} />}
+      {!hasExternalIdentity && <PasswordDialog onOpenChange={setPasswordOpen} open={passwordOpen} />}
     </section>
   );
 }

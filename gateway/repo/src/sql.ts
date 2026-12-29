@@ -13,6 +13,7 @@ import { parseServerSecret } from './server-secret.ts';
 import { generateSessionToken } from './session-tokens.ts';
 import { SqlSpilledFilesRepo } from './spilled-files-sql.ts';
 import { runStatements } from './sql-batch.ts';
+import { parseStoredJson } from './stored-json.ts';
 import type {
   AccessRecordsRepo,
   ApiKey,
@@ -416,17 +417,6 @@ class SqlUsersRepo implements UsersRepo {
       .run();
     return (result.meta.changes ?? 0) > 0;
   }
-
-  async restore({ mode, users, externalIdentities }: UsersRestoreInput): Promise<void> {
-    if (!this.db.batch) throw new Error('users.restore requires atomic SQL batch support');
-    await this.db.batch([
-      ...(mode === 'replace'
-        ? ['sessions', 'external_identities', 'users'].map(table => this.db.prepare(`DELETE FROM ${table}`))
-        : []),
-      ...users.map(user => saveUserStatement(this.db, user)),
-      ...externalIdentities.map(identity => restoreExternalIdentityStatement(this.db, identity)),
-    ]);
-  }
 }
 
 interface GroupRow {
@@ -793,7 +783,7 @@ class SqlSessionsRepo implements SessionsRepo {
     return { id: row.id, userId: row.user_id, createdAt: row.created_at, lastSeenAt: now, expiresAt: row.expires_at };
   }
 
-  async create(userId: number, expiresAt: string | null = null): Promise<Session> {
+  async create(userId: number, expiresAt: string | null): Promise<Session> {
     const id = generateSessionToken();
     const now = new Date().toISOString();
     await this.db
@@ -805,7 +795,10 @@ class SqlSessionsRepo implements SessionsRepo {
 
   async deleteExpired(now: string): Promise<number> {
     const result = await this.db.prepare('DELETE FROM sessions WHERE expires_at <= ?').bind(now).run();
-    return result.meta.changes ?? 0;
+    if (result.meta.changes === undefined) {
+      throw new Error('SQLite driver omitted meta.changes for sessions.deleteExpired');
+    }
+    return result.meta.changes;
   }
 
   async deleteById(id: string): Promise<boolean> {
@@ -1311,12 +1304,7 @@ class SqlSiteSettingsRepo implements SiteSettingsRepo {
 }
 
 const parseDefaultGroupIds = (raw: string): number[] => {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch (cause) {
-    throw new Error('single_sign_on_settings.default_group_ids_json is malformed', { cause });
-  }
+  const parsed = parseStoredJson<unknown>(raw, 'single_sign_on_settings.default_group_ids_json is malformed');
   if (!Array.isArray(parsed) || !parsed.every(id => typeof id === 'number' && Number.isInteger(id) && id > 0)) {
     throw new Error('single_sign_on_settings.default_group_ids_json must be a JSON array of positive integers');
   }
@@ -2050,6 +2038,17 @@ export class SqlRepo implements Repo {
       } else memberships.push(...JSON.parse(row.record) as GroupMembership[]);
     }
     return { users, groups, memberships };
+  }
+
+  async restoreUsers({ mode, users, externalIdentities }: UsersRestoreInput): Promise<void> {
+    if (!this.db.batch) throw new Error('restoreUsers requires atomic SQL batch support');
+    await this.db.batch([
+      ...(mode === 'replace'
+        ? ['sessions', 'external_identities', 'users'].map(table => this.db.prepare(`DELETE FROM ${table}`))
+        : []),
+      ...users.map(user => saveUserStatement(this.db, user)),
+      ...externalIdentities.map(identity => restoreExternalIdentityStatement(this.db, identity)),
+    ]);
   }
 
   constructor(private readonly db: SqlDatabase, fileStore?: FileStore) {

@@ -82,7 +82,6 @@ const USER_BOB: User = {
   deletedAt: null,
 };
 
-// The same user as an account of the identity provider, which has no password.
 const BOUND_BOB: User = { ...USER_BOB, passwordHash: null };
 
 const BOB_IDENTITY: ExternalIdentity = {
@@ -378,13 +377,15 @@ describe.each([
 
 describe('external identity imports', () => {
   const setupBound = async (repo: Repo) => {
-    await repo.users.restore({ mode: 'merge', users: [SEED_ADMIN, BOUND_BOB], externalIdentities: [BOB_IDENTITY] });
+    await repo.restoreUsers({ mode: 'merge', users: [SEED_ADMIN, BOUND_BOB], externalIdentities: [BOB_IDENTITY] });
     return setup(repo);
   };
 
-  test('a replace import drops a binding the backup does not carry, so its reallocated user id stays unbound', async () => {
+  test('a replace import drops sessions and bindings the backup does not carry, so its reallocated user id stays unbound', async () => {
     const { app, repo } = await setupBound(new SqlRepo(await createSqliteTestDb()));
+    const session = await repo.sessions.create(BOUND_BOB.id, null);
     expect((await doImport(app, 'replace', latestImportData())).status).toBe(200);
+    expect(await repo.sessions.getByIdAndTouch(session.id)).toBeNull();
     const successor = await repo.users.createNewUser({ ...USER_BOB, username: 'carol' });
     expect(successor.id).toBe(BOUND_BOB.id);
     expect(await repo.externalIdentities.getByUserId(successor.id)).toBeNull();
@@ -392,7 +393,7 @@ describe('external identity imports', () => {
 
   test('a replace import that cannot be written keeps the existing users, bindings, and sessions', async () => {
     const { app, repo } = await setupBound(new SqlRepo(await createSqliteTestDb()));
-    const session = await repo.sessions.create(BOUND_BOB.id);
+    const session = await repo.sessions.create(BOUND_BOB.id, null);
     app.onError((_error, c) => c.json({ error: 'write failed' }, 500));
     const sameName = [SEED_ADMIN, { ...USER_BOB, id: 5, email: null }, { ...USER_BOB, id: 6, email: null }];
     expect((await doImport(app, 'replace', latestImportData({ users: sameName }))).status).toBe(500);
@@ -884,34 +885,6 @@ test('import replace wipes proxy_upstream_backoffs alongside the proxies it cool
   assertEquals(await repo.proxyBackoffs.listAll(), []);
 });
 
-test('replace-mode import clears sessions before writing users', async () => {
-  const { app, repo } = setup();
-  await repo.users.save(SEED_ADMIN);
-  await repo.users.save(USER_BOB);
-  await repo.sessions.create(SEED_ADMIN.id);
-  await repo.sessions.create(USER_BOB.id);
-
-  const result = await doImport(app, 'replace', {
-    ...EMPTY_ACCESS_TRANSFER,
-    users: [SEED_ADMIN, USER_BOB],
-    apiKeys: [],
-    upstreams: [],
-    usage: [],
-    searchUsage: [],
-    upstreamMetrics: [],
-    performanceIncluded: false,
-    searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
-    siteSettings: { siteName: null },
-    singleSignOn: SINGLE_SIGN_ON_OFF,
-  }, EXPORT_VERSION);
-
-  assertEquals(result.status, 200);
-  // No public listAll on sessions; create a fresh session and check the
-  // deletion happened by directly calling deleteByUserId — both should report 0.
-  assertEquals(await repo.sessions.deleteByUserId(SEED_ADMIN.id), 0);
-  assertEquals(await repo.sessions.deleteByUserId(USER_BOB.id), 0);
-});
-
 test('replace import refuses payload missing user 1', async () => {
   const { app } = setup();
   const result = await doImport(app, 'replace', {
@@ -935,7 +908,7 @@ test('a full export re-imports verbatim — the export→import round trip is cl
   const { app, repo } = setup();
   const boundUser = { ...BOUND_BOB, id: 3, username: 'dave', email: 'dave@example.com' };
   const boundIdentity = { ...BOB_IDENTITY, userId: boundUser.id };
-  await repo.users.restore({ mode: 'merge', users: [SEED_ADMIN, USER_BOB, boundUser], externalIdentities: [boundIdentity] });
+  await repo.restoreUsers({ mode: 'merge', users: [SEED_ADMIN, USER_BOB, boundUser], externalIdentities: [boundIdentity] });
   await repo.apiKeys.save(KEY_A);
   await repo.apiKeys.save({ ...KEY_B, userId: USER_BOB.id, enabled: false });
   await saveUpstreamForTest(repo.upstreams, COPILOT_UPSTREAM);

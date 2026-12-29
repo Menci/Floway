@@ -7,8 +7,7 @@ import { createAccessRecord, deleteAccessRecord, getPermissionsData, listAccessR
 import { fullUpstreamActionError } from './access-control/upstream-edit.ts';
 import { AGENT_SETUP_ROUTE_PATH, agentSetupControlRoutes } from './agent-setup.ts';
 import { createKey, deleteKey, listKeys, rotateKey, updateKey } from './api-keys/routes.ts';
-import { OIDC_START_PATH } from './auth/oidc/config.ts';
-import { completeOidcSignIn, startOidcSignIn } from './auth/oidc/routes.ts';
+import { completeOidcSignIn, OIDC_START_PATH, startOidcSignIn } from './auth/oidc/routes.ts';
 import { authLogin, authLogout, authMe } from './auth/routes.ts';
 import { getBootstrap } from './bootstrap/routes.ts';
 import { getClientSettings, putGlobalClientSettings, putOwnClientSettings } from './client-settings/routes.ts';
@@ -20,7 +19,7 @@ import { controlPlaneModels } from './models/routes.ts';
 import { performanceOverview } from './performance/routes.ts';
 import { createPluginRoutes, createPluginSdkRoutes, PLUGINS_API_BASE_PATH } from './plugins/routes.ts';
 import { createProxy, deleteProxy, listAllBackoffs, listProxies, listProxyBackoffs, listProxyOptions, resetProxyBackoffs, testProxy, updateProxy } from './proxies/routes.ts';
-import { accessRecordBody, upstreamMetricsQuery, upstreamOptionsQuery, authLoginBody, changeOwnPasswordBody, clientSettingsOverridesBody, updateOwnEmailBody, updateOwnPreferencesBody, createAliasBody, createGroupBody, createKeyBody, createProxyBody, createUserBody, exportQuery, importBody, modelsQuery, oidcCompleteBody, performanceQuery, proxyOptionsQuery, resetBackoffBody, reorderAccessRecordsBody, reorderUpstreamsBody, resolveAccessBody, rotateKeyBody, singleSignOnBody, singleSignOnTestBody, siteSettingsBody, testProxyBody, tokenUsageOverviewQuery, tokenUsageQuery, updateAliasBody, updateGroupBody, updateKeyBody, updateProxyBody, updateUpstreamBody, updateUserBody, webSearchConfigSchema, webSearchUsageQuery } from './schemas.ts';
+import { accessRecordBody, upstreamMetricsQuery, upstreamOptionsQuery, authLoginBody, changeOwnPasswordBody, clientSettingsOverridesBody, updateOwnEmailBody, updateOwnPreferencesBody, createAliasBody, createGroupBody, createKeyBody, createProxyBody, createUserBody, exportQuery, importBody, modelsQuery, oidcCompleteBody, performanceQuery, proxyOptionsQuery, resetBackoffBody, reorderAccessRecordsBody, reorderUpstreamsBody, resolveAccessBody, rotateKeyBody, singleSignOnSettingsSchema, singleSignOnTestBody, siteSettingsBody, testProxyBody, tokenUsageOverviewQuery, tokenUsageQuery, updateAliasBody, updateGroupBody, updateKeyBody, updateProxyBody, updateUpstreamBody, updateUserBody, webSearchConfigSchema, webSearchUsageQuery } from './schemas.ts';
 import { getWebSearchConfigRoute, putWebSearchConfigRoute, testWebSearchConfigRoute } from './search-config/routes.ts';
 import { webSearchUsage } from './search-usage/routes.ts';
 import { saveUpstream } from './shared/save-upstreams.ts';
@@ -231,7 +230,8 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
     .post('/auth/login', zValidator('json', authLoginBody), authLogin)
     .get(OIDC_START_PATH, startOidcSignIn)
     .post('/auth/oidc/complete', zValidator('json', oidcCompleteBody), completeOidcSignIn)
-    // Public read: fetched once at dashboard boot before authentication.
+    // Public read: fetched at dashboard boot before authentication and
+    // refreshed when single sign-on settings change.
     .get('/api/bootstrap', getBootstrap)
     // Public read: self-hosted Plugin SDK bundle, skill guide, and metadata
     // carry only open-source host declarations so coding agents and developers
@@ -326,7 +326,7 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
       .get('/site-settings', getSiteSettings)
       .put('/site-settings', zValidator('json', siteSettingsBody), putSiteSettings)
       .get('/single-sign-on', getSingleSignOn)
-      .put('/single-sign-on', zValidator('json', singleSignOnBody), putSingleSignOn)
+      .put('/single-sign-on', zValidator('json', singleSignOnSettingsSchema), putSingleSignOn)
       .post('/single-sign-on/test', zValidator('json', singleSignOnTestBody), testSingleSignOn)
       .put('/client-settings/global', zValidator('json', clientSettingsOverridesBody), putGlobalClientSettings)
       .get('/search-config', getWebSearchConfigRoute)

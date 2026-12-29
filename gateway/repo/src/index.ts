@@ -50,7 +50,6 @@ export type {
   ExpirationDomain,
   ExpirationSweepCompletion,
   ExternalIdentity,
-  ExternalUserProvisionResult,
   Group,
   ModelAliasesRepo,
   ModelAliasRecord,

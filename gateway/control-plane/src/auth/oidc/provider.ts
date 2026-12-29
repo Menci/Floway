@@ -5,7 +5,6 @@ import type { OidcConfig } from './config.ts';
 import { SignInFailure, type SignInFailureCode } from './failure.ts';
 import type { SignInTransaction } from './transaction.ts';
 import { getFetch, type BackgroundScheduler } from '@floway-dev/platform';
-import { createOAuthFlightRegistry } from '@floway-dev/upstream';
 
 const REQUEST_TIMEOUT_MS = 10_000;
 const DISCOVERY_TTL_MS = 5 * 60 * 1000;
@@ -14,9 +13,7 @@ const nonEmptyClaim = (value: unknown): string | null =>
   typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
 
 const validEmailClaim = (value: unknown): string | null => {
-  const claim = nonEmptyClaim(value);
-  if (claim === null) return null;
-  const parsed = emailSchema.safeParse(claim);
+  const parsed = emailSchema.safeParse(value);
   return parsed.success ? parsed.data : null;
 };
 
@@ -28,8 +25,8 @@ export interface ProviderAccount {
   readonly idTokenClaims: Record<string, unknown>;
 }
 
-// The provider's own words where it gave any, and otherwise the messages along
-// the chain. A SyntaxError ends it because its message quotes the response.
+// Stops walking the cause chain at SyntaxError because its message quotes the
+// raw response body.
 const describe = (error: unknown): string => {
   if (error instanceof oauth.AuthorizationResponseError || error instanceof oauth.ResponseBodyError) {
     return `${error.message} ${JSON.stringify({ error: error.error, error_description: error.error_description })}`;
@@ -49,11 +46,11 @@ const providerFailure = (code: SignInFailureCode, error: unknown): SignInFailure
 // told apart from answering wrongly in one place.
 const providerFetch = async (
   url: string,
-  { body, signal, ...init }: oauth.CustomFetchOptions<string, URLSearchParams | undefined>,
+  { body, ...init }: oauth.CustomFetchOptions<string, URLSearchParams | undefined>,
 ): Promise<Response> => {
   let response: Response;
   try {
-    response = await getFetch()(url, { ...init, body: body ?? null, signal: signal ?? null });
+    response = await getFetch()(url, { ...init, body: body ?? null });
   } catch (error) {
     throw new SignInFailure('provider_unavailable', `request to ${new URL(url).origin} failed: ${describe(error)}`, { cause: error });
   }
@@ -71,9 +68,16 @@ const requestOptions = (issuer: URL) => ({
   [oauth.allowInsecureRequests]: issuer.protocol === 'http:',
 });
 
-// Reads what the provider publishes about itself, and refuses a provider that no
-// sign-in could complete with.
-export const fetchProviderMetadata = async (issuer: URL): Promise<oauth.AuthorizationServer> => {
+type ValidatedAuthorizationServer = oauth.AuthorizationServer & {
+  readonly authorization_endpoint: string;
+  readonly token_endpoint: string;
+  readonly jwks_uri: string;
+};
+
+const isAllowedEndpointProtocol = (url: URL, issuer: URL): boolean =>
+  url.protocol === 'https:' || (url.protocol === 'http:' && issuer.protocol === 'http:');
+
+export const fetchProviderMetadata = async (issuer: URL): Promise<ValidatedAuthorizationServer> => {
   let server: oauth.AuthorizationServer;
   try {
     server = await oauth.processDiscoveryResponse(issuer, await oauth.discoveryRequest(issuer, requestOptions(issuer)));
@@ -81,39 +85,53 @@ export const fetchProviderMetadata = async (issuer: URL): Promise<oauth.Authoriz
     throw providerFailure('misconfigured', error);
   }
   for (const endpoint of ['authorization_endpoint', 'token_endpoint', 'jwks_uri'] as const) {
-    if (server[endpoint] === undefined) throw new SignInFailure('misconfigured', `the provider's metadata names no ${endpoint}`);
+    const raw: unknown = server[endpoint];
+    if (raw === undefined) throw new SignInFailure('misconfigured', `the provider's metadata names no ${endpoint}`);
+    if (typeof raw !== 'string' || !URL.canParse(raw) || !isAllowedEndpointProtocol(new URL(raw), issuer)) {
+      throw new SignInFailure('misconfigured', `the provider's metadata has an invalid ${endpoint}`);
+    }
   }
   // These sign with the client secret, or not at all, so the provider publishes
   // nothing to verify an ID token against.
   // https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation
-  const algorithms = server.id_token_signing_alg_values_supported;
-  if (algorithms?.every(algorithm => algorithm.startsWith('HS') || algorithm === 'none')) {
-    throw new SignInFailure('misconfigured', `the provider signs ID tokens only with ${algorithms.join(', ')}; choose an RSA or EC signing key for this client`);
+  const algorithms: unknown = server.id_token_signing_alg_values_supported;
+  if (algorithms !== undefined) {
+    if (!Array.isArray(algorithms) || algorithms.length === 0 || !algorithms.every((algorithm): algorithm is string => typeof algorithm === 'string')) {
+      throw new SignInFailure('misconfigured', "the provider's metadata has an invalid id_token_signing_alg_values_supported");
+    }
+    if (algorithms.every(algorithm => algorithm.startsWith('HS') || algorithm === 'none')) {
+      throw new SignInFailure('misconfigured', `the provider signs ID tokens only with ${algorithms.join(', ')}; choose an RSA or EC signing key for this client`);
+    }
   }
-  return server;
+  return server as ValidatedAuthorizationServer;
 };
 
-// The provider's metadata, kept in this process. oauth4webapi caches a
-// provider's signing keys against this very object, so handing out the same one
-// is also what spares a sign-in the key request. It reads the keys again by
-// itself when one is missing, so a failed sign-in gives no reason to start over.
+// oauth4webapi caches a provider's signing keys in a WeakMap keyed by this
+// AuthorizationServer object, so reusing the same instance avoids extra JWKS
+// fetches. On a key miss it refetches JWKS once the cached set is 60s old, so
+// sign-in failures leave this cache entry intact.
 // https://github.com/panva/oauth4webapi/blob/v3.8.9/src/index.ts#L3273
-let discovered: { readonly issuer: string; readonly server: oauth.AuthorizationServer; readonly expiresAt: number } | null = null;
+let discovered: { readonly issuer: string; readonly server: ValidatedAuthorizationServer; readonly expiresAt: number } | null = null;
 
-const discoveries = createOAuthFlightRegistry();
+const inFlightDiscoveries = new Map<string, Promise<ValidatedAuthorizationServer>>();
 
-const discover = async (config: OidcConfig, schedule: BackgroundScheduler): Promise<oauth.AuthorizationServer> => {
+const discover = async (config: OidcConfig, schedule: BackgroundScheduler): Promise<ValidatedAuthorizationServer> => {
   const issuer = config.issuer.href;
   if (discovered?.issuer === issuer && Date.now() < discovered.expiresAt) return discovered.server;
-  return await discoveries.runSingleFlight({
-    key: issuer,
-    detach: worker => schedule(Promise.resolve(worker())),
-    execute: async () => {
+  let flight = inFlightDiscoveries.get(issuer);
+  if (flight === undefined) {
+    const started = (async () => {
       const server = await fetchProviderMetadata(config.issuer);
       discovered = { issuer, server, expiresAt: Date.now() + DISCOVERY_TTL_MS };
       return server;
-    },
-  });
+    })();
+    flight = started.finally(() => {
+      if (inFlightDiscoveries.get(issuer) === flight) inFlightDiscoveries.delete(issuer);
+    });
+    inFlightDiscoveries.set(issuer, flight);
+    schedule(flight.then(() => {}, () => {}));
+  }
+  return await flight;
 };
 
 export const beginAuthorization = async (
@@ -126,7 +144,7 @@ export const beginAuthorization = async (
     nonce: oauth.generateRandomNonce(),
     codeVerifier: oauth.generateRandomCodeVerifier(),
   };
-  const url = new URL(server.authorization_endpoint!);
+  const url = new URL(server.authorization_endpoint);
   const parameters = {
     client_id: config.clientId,
     redirect_uri: config.redirectUri,
@@ -157,7 +175,6 @@ const tokenFailureCode = (error: unknown): SignInFailureCode => {
   // A provider answers 401 with a challenge when it refuses the client itself.
   if (error instanceof oauth.WWWAuthenticateChallengeError) return 'misconfigured';
   if (!(error instanceof oauth.ResponseBodyError)) return 'rejected';
-  // The code was already redeemed or has lapsed.
   return error.error === 'invalid_grant' ? 'expired' : 'misconfigured';
 };
 

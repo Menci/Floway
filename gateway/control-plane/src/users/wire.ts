@@ -1,7 +1,7 @@
 import type { UserPreferences } from '@floway-dev/gateway-contracts';
 import type { ExternalIdentity, User } from '@floway-dev/gateway-repo';
 
-export interface SessionCapabilities {
+interface SessionCapabilities {
   canViewPermissions: boolean;
   canViewUpstreams: boolean;
 }
@@ -34,9 +34,10 @@ const userToAccountWire = (user: User, preferences: UserPreferences) => ({
 });
 
 // Directory rows describe an account, not the caller's capabilities, so they
-// carry no session surface flags. The provider username is usually an email
-// address, so it appears only here, behind the administrator gate, and not in
-// the account shape that permission delegates also read.
+// carry no session surface flags. Upstream IdP binding metadata
+// (`providerUsername`, independent of the user's Floway email) stays on this
+// admin-only directory wire shape instead of `userToAccountWire`, which
+// permission delegates also read via `/api/permissions`.
 export const userToDirectoryWire = (
   user: User,
   preferences: UserPreferences,
@@ -46,7 +47,7 @@ export const userToDirectoryWire = (
   externalIdentity: externalIdentity === null ? null : { providerUsername: externalIdentity.providerUsername },
 });
 
-export const userToAdminWire = (
+export const userToAccountWithGroupsWire = (
   user: User,
   groupIds: readonly number[],
   preferences: UserPreferences,

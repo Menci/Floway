@@ -91,6 +91,8 @@ export function LoginForm() {
     return () => window.removeEventListener('pageshow', onPageShow);
   }, []);
 
+  const isBusy = isSubmitting || isRedirecting;
+
   const updateField = (field: keyof LoginFormValues, value: string) => {
     const next = { ...values, [field]: value };
     setValues(next);
@@ -99,13 +101,13 @@ export function LoginForm() {
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    // The submit button stays focusable while busy (disabledFocusable),
+    // so the form's own submission path stays open.
+    if (isBusy) return;
     setSubmitted(true);
     const nextErrors = validateLoginForm(values);
     setErrors(nextErrors);
     if (nextErrors.username || nextErrors.password) return;
-    // The submit button stays focusable while in flight (disabledFocusable),
-    // so the form's own submission path stays open.
-    if (isSubmitting) return;
     if (singleSignOnError !== null) clearSingleSignOnError();
     void fetcher.submit(
       {
@@ -151,7 +153,7 @@ export function LoginForm() {
             autoCapitalize="none"
             autoComplete="username"
             autoFocus
-            disabled={isSubmitting || isRedirecting}
+            disabled={isBusy}
             name="username"
             onChange={(_, data) => updateField('username', data.value)}
             spellCheck={false}
@@ -166,7 +168,7 @@ export function LoginForm() {
         >
           <Input
             autoComplete="current-password"
-            disabled={isSubmitting || isRedirecting}
+            disabled={isBusy}
             name="password"
             onChange={(_, data) => updateField('password', data.value)}
             type="password"
@@ -178,7 +180,7 @@ export function LoginForm() {
         <Button
           appearance="primary"
           className={`mt-3.5 w-full ${CONTROL_ROW_CLASS}`}
-          disabledFocusable={isSubmitting || isRedirecting}
+          disabledFocusable={isBusy}
           type="submit"
         >
           {t('auth.login.submit')}
@@ -208,18 +210,12 @@ export function LoginForm() {
           <Button
             as="a"
             className={`w-full ${CONTROL_ROW_CLASS}`}
-            disabledFocusable={isSubmitting || isRedirecting}
-            href={singleSignOn.start_url}
+            disabledFocusable={isBusy}
+            href={singleSignOn.startUrl}
             icon={isRedirecting ? <Spinner size="tiny" /> : <CloudLink20Regular />}
-            onClick={event => {
-              if (isSubmitting || isRedirecting) {
-                event.preventDefault();
-                return;
-              }
-              setIsRedirecting(true);
-            }}
+            onClick={() => setIsRedirecting(true)}
           >
-            {t('auth.singleSignOn.action', { provider: singleSignOn.provider_name })}
+            {t('auth.singleSignOn.action', { provider: singleSignOn.providerName })}
           </Button>
         </>
       )}

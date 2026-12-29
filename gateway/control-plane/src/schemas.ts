@@ -21,13 +21,19 @@ import { accessPrincipalSchema, accessRecordInputSchema, accessTargetScopeSchema
 import {
   ANTHROPIC_MESSAGES_CACHE_TTL_VALUES,
   CUSTOM_API_KEY_MAX_LENGTH,
+  hasOpenIdScope,
   isMetricsBucketGranularity,
   isValidCodexAutoApprovalPattern,
   KEY_SOURCES,
   normalizeClientSettingsOverrides,
+  normalizeSingleSignOnOrigin,
   OPENAI_RESPONSES_RETENTION_MAX_SECONDS,
   OPENAI_RESPONSES_RETENTION_MIN_SECONDS,
   OPENAI_RESPONSES_RETENTION_STEP_SECONDS,
+  parseSignInUrl,
+  parseSingleSignOnPublicOrigin,
+  SINGLE_SIGN_ON_PROVIDER_NAME_MAX_LENGTH,
+  SINGLE_SIGN_ON_SESSION_MAX_HOURS,
   RETENTION_MAX_SECONDS,
   STREAM_ITEM_SERIALIZATION_VALUES,
   SUPPORTED_LANGUAGES,
@@ -491,15 +497,13 @@ export const siteSettingsBody = z.object({
 
 // --- single sign-on ---
 
-const SESSION_MAX_HOURS = 365 * 24;
-const SESSION_HOURS_ERROR = `Session length must be a whole number of hours, at most ${SESSION_MAX_HOURS}`;
-const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
+const SESSION_HOURS_ERROR = `Session length must be a whole number of hours, at most ${SINGLE_SIGN_ON_SESSION_MAX_HOURS}`;
 
 const signInUrlError = (name: string, value: string): string | null => {
-  if (!URL.canParse(value)) return `${name} must be an absolute URL`;
-  const { protocol, hostname } = new URL(value);
-  if (protocol === 'https:' || (protocol === 'http:' && LOOPBACK_HOSTS.includes(hostname))) return null;
-  return `${name} must use https, except on a loopback address`;
+  const parsed = parseSignInUrl(value);
+  if (parsed.error === 'invalid') return `${name} must be an absolute URL`;
+  if (parsed.error === 'https-required') return `${name} must use https, except on a loopback address`;
+  return null;
 };
 
 const singleSignOnError = (settings: SingleSignOnSettings): string | null => {
@@ -512,25 +516,29 @@ const singleSignOnError = (settings: SingleSignOnSettings): string | null => {
   };
   const missing = Object.entries(required).filter(([, value]) => value === '').map(([name]) => name);
   if (missing.length > 0) return `Single sign-on cannot be turned on without: ${missing.join(', ')}`;
-  const urlError = signInUrlError('Issuer URL', settings.issuer) ?? signInUrlError('Public address', settings.publicOrigin);
-  if (urlError !== null) return urlError;
-  const { origin } = new URL(settings.publicOrigin);
-  if (settings.publicOrigin !== origin) return `Public address must be an origin without a path, such as ${origin}`;
-  return settings.scopes.split(/\s+/).includes('openid') ? null : 'Scopes must include openid';
+  const issuerError = signInUrlError('Issuer URL', settings.issuer);
+  if (issuerError !== null) return issuerError;
+  const parsedOrigin = parseSingleSignOnPublicOrigin(settings.publicOrigin);
+  if (parsedOrigin.error === 'invalid') return 'Public address must be an absolute URL';
+  if (parsedOrigin.error === 'https-required') return 'Public address must use https, except on a loopback address';
+  if (parsedOrigin.error === 'origin-only') {
+    return `Public address must be an origin without a path, such as ${new URL(settings.publicOrigin).origin}`;
+  }
+  return hasOpenIdScope(settings.scopes) ? null : 'Scopes must include openid';
 };
 
-// Settings that are off are kept as typed, so they can be left half filled in;
-// turning them on takes a complete set.
-export const singleSignOnBody = z.object({
+// Completeness, URL/origin, and openid-scope checks apply only when enabled so
+// operators can save an incomplete draft while single sign-on is off.
+export const singleSignOnSettingsSchema = z.object({
   enabled: z.boolean(),
-  providerName: z.string().trim().max(64, { error: 'Provider name must be at most 64 characters' }),
+  providerName: z.string().trim().max(SINGLE_SIGN_ON_PROVIDER_NAME_MAX_LENGTH, { error: `Provider name must be at most ${SINGLE_SIGN_ON_PROVIDER_NAME_MAX_LENGTH} characters` }),
   issuer: z.string().trim(),
   clientId: z.string().trim(),
   clientSecret: z.string().trim(),
-  publicOrigin: z.string().trim().transform(value => value.replace(/\/$/, '')),
+  publicOrigin: z.string().transform(normalizeSingleSignOnOrigin),
   scopes: z.string().trim(),
   defaultGroupIds: z.array(z.int().positive()).refine(ids => new Set(ids).size === ids.length, { message: 'Default groups contain duplicates' }),
-  sessionTtlHours: z.int({ error: SESSION_HOURS_ERROR }).min(1, { error: SESSION_HOURS_ERROR }).max(SESSION_MAX_HOURS, { error: SESSION_HOURS_ERROR }),
+  sessionTtlHours: z.int({ error: SESSION_HOURS_ERROR }).min(1, { error: SESSION_HOURS_ERROR }).max(SINGLE_SIGN_ON_SESSION_MAX_HOURS, { error: SESSION_HOURS_ERROR }),
 }).strict().superRefine((settings, ctx) => {
   const message = settings.enabled ? singleSignOnError(settings) : null;
   if (message !== null) ctx.addIssue({ code: 'custom', message });

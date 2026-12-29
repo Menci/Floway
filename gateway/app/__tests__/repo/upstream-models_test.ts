@@ -413,7 +413,7 @@ test('scoped non-admin /v1/models pre-prunes upstreams, honors model rules, pres
     enabled: true,
   });
 
-  const scopedSession = await repo.sessions.create(scopedKey.userId);
+  const scopedSession = await repo.sessions.create(scopedKey.userId, null);
   await repo.accessRecords.deleteByPrincipal({ kind: 'user', id: scopedKey.userId });
 
   await repo.accessRecords.save({

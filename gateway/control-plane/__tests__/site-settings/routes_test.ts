@@ -70,7 +70,7 @@ test('GET /api/site-settings requires admin credentials', async () => {
     createdAt: '2026-01-01T00:00:00.000Z',
     deletedAt: null,
   });
-  const memberSession = await repo.sessions.create(2);
+  const memberSession = await repo.sessions.create(2, null);
 
   assertEquals((await getSiteSettings()).status, 401);
   assertEquals((await getSiteSettings({ 'x-floway-session': memberSession.id })).status, 403);

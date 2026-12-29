@@ -329,7 +329,7 @@ export const createAppTestHarness = <App extends RequestableApp>(config: {
       await repo.webSearchConfig.save(options.webSearchConfig);
     }
 
-    const adminSession = (await repo.sessions.create(1)).id;
+    const adminSession = (await repo.sessions.create(1, null)).id;
 
     return { repo, adminKey: adminKey ?? '', adminSession, apiKey, upstream: upstream ?? buildMockUpstreamRecord() };
   };

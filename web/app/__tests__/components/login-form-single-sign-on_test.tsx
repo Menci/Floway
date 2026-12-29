@@ -16,7 +16,7 @@ it('links to the provider only when one is configured', () => {
   expect(screen.queryByRole('link')).toBeNull();
   unmount();
 
-  useBootstrapStore.setState({ singleSignOn: { provider_name: 'Authentik', start_url: 'https://floway.example/auth/oidc/start' } });
+  useBootstrapStore.setState({ singleSignOn: { providerName: 'Authentik', startUrl: 'https://floway.example/auth/oidc/start' } });
   renderForm();
   const action = screen.getByText(i18n.t('auth.singleSignOn.action', { provider: 'Authentik' })).closest('a');
   expect(action?.getAttribute('href')).toBe('https://floway.example/auth/oidc/start');
