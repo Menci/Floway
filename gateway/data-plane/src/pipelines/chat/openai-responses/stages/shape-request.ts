@@ -4,7 +4,6 @@ import {
   applyOpenAIResponsesRoleCompatibility,
   forceOpenAIResponsesStoreFalse,
   normalizeOpenAIResponsesEmptyToolsToolChoice,
-  normalizeOpenAIResponsesVendorDeepSeek,
   normalizeOpenAIResponsesVendorQwen,
   nullOpenAIResponsesUnresolvedFunctionCallNamespace,
   stripOpenAIResponsesPromptCacheKey,
@@ -48,7 +47,6 @@ export const shapeOpenAIResponsesRequestStage = defineStep({
     }
     payload = nullOpenAIResponsesUnresolvedFunctionCallNamespace(payload, options);
     payload = applyOpenAIResponsesRoleCompatibility(payload, options);
-    payload = normalizeOpenAIResponsesVendorDeepSeek(payload, options);
     payload = normalizeOpenAIResponsesVendorQwen(payload, options);
     if (req.action === 'compact') {
       if ('store' in payload || 'stream' in payload) {
