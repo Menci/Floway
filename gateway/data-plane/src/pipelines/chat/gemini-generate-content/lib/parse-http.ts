@@ -1,5 +1,5 @@
+import type { InboundHttpRequestBody } from '../../../common/index.ts';
 import { isJsonObject } from '@floway-dev/json-shared';
-import { type HttpRequestBody } from '@floway-dev/protocols/common';
 
 // The Gemini generateContent wire API encodes both the model id and the action
 // in one path segment (e.g. `/v1beta/models/gemini-2.5-pro:streamGenerateContent`,
@@ -49,7 +49,7 @@ export const parseGeminiGenerateContentUrl = (urlString: string) => {
   };
 };
 
-export const parseGeminiJsonObjectBody = (rawBody: HttpRequestBody) => {
+export const parseGeminiJsonObjectBody = (rawBody: InboundHttpRequestBody) => {
   if (rawBody.kind !== 'json') {
     return { ok: false as const, message: 'Gemini generateContent request body must be valid JSON.' };
   }

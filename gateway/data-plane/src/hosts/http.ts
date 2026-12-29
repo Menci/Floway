@@ -10,6 +10,7 @@ import {
   type GatewayServices,
   type HostErrorRenderer,
   type InboundHttpRequest,
+  type InboundHttpRequestBody,
   type InboundHttpResponse,
 } from '../pipelines/common/index.ts';
 import { parseMultipartZeroCopy } from './multipart.ts';
@@ -40,14 +41,12 @@ import {
   isMultipartFormDataMediaType,
   serializeSseFrame,
   type HttpMultipartPart,
-  type HttpRequestBody,
   type UploadedFile,
 } from '@floway-dev/protocols/common';
 import { UpstreamContractError } from '@floway-dev/upstream';
 
 const textEncoder = new TextEncoder();
 const fatalUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
-const forgivingUtf8Decoder = new TextDecoder();
 
 const formatStreamError = (err: unknown): string => {
   const msg = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').trim();
@@ -57,53 +56,45 @@ const formatStreamError = (err: unknown): string => {
 const createTextBodyDecoder = () => {
   const parts: string[] = [];
   const fatal = new TextDecoder('utf-8', { fatal: true });
-  let forgiving: TextDecoder | null = null;
+  let validUtf8 = true;
   return {
     push(chunk: Uint8Array): void {
-      if (chunk.byteLength === 0) return;
-      if (forgiving === null) {
-        try {
-          const decoded = fatal.decode(chunk, { stream: true });
-          if (decoded.length > 0) parts.push(decoded);
-          return;
-        } catch {
-          forgiving = new TextDecoder('utf-8', { ignoreBOM: parts.length > 0 });
-        }
+      if (!validUtf8 || chunk.byteLength === 0) return;
+      try {
+        const decoded = fatal.decode(chunk, { stream: true });
+        if (decoded.length > 0) parts.push(decoded);
+      } catch {
+        validUtf8 = false;
+        parts.length = 0;
       }
-      const decoded = forgiving.decode(chunk, { stream: true });
-      if (decoded.length > 0) parts.push(decoded);
     },
     finish(): { readonly text: string; readonly validUtf8: boolean } {
-      if (forgiving === null) {
-        try {
-          const tail = fatal.decode();
-          if (tail.length > 0) parts.push(tail);
-        } catch {
-          forgiving = new TextDecoder('utf-8', { ignoreBOM: parts.length > 0 });
-          parts.push('\uFFFD');
-        }
-      } else {
-        const tail = forgiving.decode();
+      if (!validUtf8) return { text: '', validUtf8: false };
+      try {
+        const tail = fatal.decode();
         if (tail.length > 0) parts.push(tail);
+      } catch {
+        parts.length = 0;
+        return { text: '', validUtf8: false };
       }
       const text = parts.join('');
       parts.length = 0;
-      return { text, validUtf8: forgiving === null };
+      return { text, validUtf8: true };
     },
   };
 };
 
-const parseDecodedTextBody = (text: string, validUtf8: boolean): HttpRequestBody => {
-  if (!validUtf8) return { kind: 'text', text };
+const parseDecodedTextBody = (text: string, validUtf8: boolean): InboundHttpRequestBody => {
+  if (!validUtf8) return { kind: 'invalid-json' };
   const trimmed = text.trim();
   if (trimmed.length > 0) {
     try {
       return { kind: 'json', value: parseJSONWithRawNumbers(trimmed) };
     } catch {
-      // Malformed JSON falls through to text so endpoints emit protocol-native 400 errors.
+      // Malformed JSON falls through to invalid-json so endpoints emit protocol-native 400 errors.
     }
   }
-  return { kind: 'text', text };
+  return { kind: 'invalid-json' };
 };
 
 // Reads a full inbound HTTP body into a Uint8Array (used for multipart
@@ -124,7 +115,7 @@ const readRequestBody = async (c: Context): Promise<{ bytes: Uint8Array; readonl
 const readAndParseInboundHttpBody = async (
   c: Context,
   dump: DumpAccumulator | null,
-): Promise<HttpRequestBody> => {
+): Promise<InboundHttpRequestBody> => {
   if (c.req.raw.body === null) return { kind: 'none' };
 
   const contentType = c.req.raw.headers.get('content-type');
@@ -173,7 +164,7 @@ const fileToUploadedFile = async (file: File): Promise<UploadedFile> => ({
 export const parseHttpRequestBody = async (
   bytes: Uint8Array | null,
   contentType?: string | null,
-): Promise<HttpRequestBody> => {
+): Promise<InboundHttpRequestBody> => {
   if (bytes === null || bytes.byteLength === 0) return { kind: 'none' };
 
   if (contentType !== undefined && contentType !== null && isMultipartFormDataMediaType(contentType)) {
@@ -198,17 +189,17 @@ export const parseHttpRequestBody = async (
         }
         return { kind: 'multipart', parts };
       } catch {
-        return { kind: 'text', text: forgivingUtf8Decoder.decode(bytes) };
+        return { kind: 'invalid-multipart' };
       }
     }
-    return { kind: 'text', text: forgivingUtf8Decoder.decode(bytes) };
+    return { kind: 'invalid-multipart' };
   }
 
   let text: string;
   try {
     text = fatalUtf8Decoder.decode(bytes);
   } catch {
-    return { kind: 'text', text: forgivingUtf8Decoder.decode(bytes) };
+    return { kind: 'invalid-json' };
   }
 
   return parseDecodedTextBody(text, true);

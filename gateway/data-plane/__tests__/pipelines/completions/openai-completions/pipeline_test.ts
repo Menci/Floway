@@ -4,6 +4,7 @@ import {
   serializeBufferedHttpResponseBody,
   type CompiledGatewayHttpRoute,
   type GatewayServices,
+  type InboundHttpRequestBody,
 } from '../../../../src/pipelines/common/index.ts';
 import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
 import {
@@ -26,7 +27,7 @@ import {
   type LogEntry,
   type Result,
 } from '@floway-dev/pipeline';
-import { serializeSseFrame, type HttpRequestBody } from '@floway-dev/protocols/common';
+import { serializeSseFrame } from '@floway-dev/protocols/common';
 import type {
   OpenAICompletionsPayload,
   OpenAICompletionsStreamEventEx,
@@ -80,7 +81,7 @@ const runHttpEntry = async (
   services: GatewayServices,
   request: {
     readonly headers?: HttpHeaders;
-    readonly body: HttpRequestBody;
+    readonly body: InboundHttpRequestBody;
   },
   options: { readonly logs?: LogEntry[] } = {},
 ) => {
@@ -143,7 +144,7 @@ describe('completions/openai-completions flat pipeline', () => {
       },
     }, async () => {
       const invalidJson = await runHttpEntry(getCompiledDataPlane().httpRoutes.openaiCompletions, env.services, {
-        body: { kind: 'text', text: 'not-json' },
+        body: { kind: 'invalid-json' },
       });
       expect(invalidJson.status).toBe(400);
 

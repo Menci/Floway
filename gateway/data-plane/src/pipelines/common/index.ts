@@ -86,6 +86,7 @@ export {
   type GatewayServices,
   type GatewayWebSocketServices,
   type InboundHttpRequest,
+  type InboundHttpRequestBody,
   type InboundHttpResponse,
   type InboundHttpResponseValue,
   type InboundProtocolResponse,

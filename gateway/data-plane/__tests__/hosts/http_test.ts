@@ -16,6 +16,7 @@ import {
   type GatewayServices,
   type InboundHttpResponse,
   type InboundHttpResponseValue,
+  type InboundHttpRequestBody,
 } from '../../src/pipelines/common/index.ts';
 import { renderOpenAIHostError } from '../../src/pipelines/common/lib/openai-errors.ts';
 import { createTestPipelineEnv, makeTestApiKey, makeTestUser } from '../pipelines/common/test-fixtures.ts';
@@ -42,7 +43,6 @@ import {
   isLazyUploadedFile,
   sseFrame,
   sseRawFrame,
-  type HttpRequestBody,
 } from '@floway-dev/protocols/common';
 
 const textEncoder = new TextEncoder();
@@ -83,7 +83,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     const bg: Promise<unknown>[] = [];
     initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
     let observedHeaders: HttpHeaders = [];
-    let observedBody: HttpRequestBody | null = null;
+    let observedBody: InboundHttpRequestBody | null = null;
 
     const entry = compile(compose({
       name: 'test:echo',
@@ -95,7 +95,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
         services: service<GatewayServices>(),
         request: {
           'inbound.http.headers': required<HttpHeaders>(),
-          'inbound.http.body': required<HttpRequestBody>(),
+          'inbound.http.body': required<InboundHttpRequestBody>(),
         },
         response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
         execute: async (req, scope): Promise<InboundHttpResponse> => {
@@ -531,17 +531,19 @@ describe('parseHttpRequestBody', () => {
     expect(textDecoder.decode(serializeBufferedHttpResponseBody(jsonParsed)!)).toBe('{"big":9007199254740993,"ok":true}');
 
     expect(await parseHttpRequestBody(textEncoder.encode('{broken'), 'application/json')).toEqual({
-      kind: 'text',
-      text: '{broken',
+      kind: 'invalid-json',
+    });
+
+    expect(await parseHttpRequestBody(textEncoder.encode('   \n\t '), 'application/json')).toEqual({
+      kind: 'invalid-json',
     });
 
     expect(await parseHttpRequestBody(new Uint8Array([0xff, 0xfe, 0x41]))).toEqual({
-      kind: 'text',
-      text: '\ufffd\ufffdA',
+      kind: 'invalid-json',
     });
   });
 
-  it('parses multipart/form-data parts preserving repeated fields and uploaded file bytes, falling back to text when malformed', async () => {
+  it('parses multipart/form-data parts preserving repeated fields and uploaded file bytes, reporting invalid-multipart when malformed', async () => {
     const form = new FormData();
     form.append('model', 'whisper-1');
     form.append('tag[]', 'a');
@@ -612,7 +614,7 @@ describe('parseHttpRequestBody', () => {
       textEncoder.encode('not-a-multipart-body'),
       'multipart/form-data; boundary=missing-boundary',
     );
-    expect(malformed).toEqual({ kind: 'text', text: 'not-a-multipart-body' });
+    expect(malformed).toEqual({ kind: 'invalid-multipart' });
 
     // Non-filename JSON & binary parts and explicit vs omitted Content-Type on file parts.
     const pngBytes = new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
@@ -674,7 +676,7 @@ describe('parseHttpRequestBody', () => {
       },
     };
     const apiKey = makeTestApiKey({ dumpRetentionSeconds: 3600 });
-    let observedParsed: HttpRequestBody | null = null;
+    let observedParsed: InboundHttpRequestBody | null = null;
     let holdAbort!: () => void;
     const abortGate = new Promise<void>(resolve => { holdAbort = resolve; });
 
@@ -686,7 +688,7 @@ describe('parseHttpRequestBody', () => {
       stages: [defineTerminal({
         name: 'test:stream-ingress',
         services: service<GatewayServices>(),
-        request: { 'inbound.http.body': required<HttpRequestBody>() },
+        request: { 'inbound.http.body': required<InboundHttpRequestBody>() },
         response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
         execute: async (req, scope): Promise<InboundHttpResponse> => {
           observedParsed = req['inbound.http.body'];

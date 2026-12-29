@@ -1,5 +1,6 @@
+import type { InboundHttpRequestBody } from '../../../../common/index.ts';
 import { isJsonObject } from '@floway-dev/json-shared';
-import { isBase64ImageDataUrl, type HttpRequestBody } from '@floway-dev/protocols/common';
+import { isBase64ImageDataUrl } from '@floway-dev/protocols/common';
 import type {
   OpenAIImageEditReference,
   OpenAIImagesEditsRequest,
@@ -28,7 +29,7 @@ export type ParsedOpenAIImagesEdit =
   | { readonly type: 'ok'; readonly model: string; readonly request: OpenAIImagesEditsRequest }
   | { readonly type: 'invalid'; readonly message: string };
 
-export const parseJsonOpenAIImagesEdit = (rawBody: HttpRequestBody): ParsedOpenAIImagesEdit => {
+export const parseJsonOpenAIImagesEdit = (rawBody: InboundHttpRequestBody): ParsedOpenAIImagesEdit => {
   if (rawBody.kind !== 'json') {
     return { type: 'invalid', message: 'OpenAI Images Edits request body must be valid JSON.' };
   }
@@ -67,7 +68,7 @@ export const parseJsonOpenAIImagesEdit = (rawBody: HttpRequestBody): ParsedOpenA
 };
 
 export const parseMultipartOpenAIImagesEdit = (
-  rawBody: HttpRequestBody,
+  rawBody: InboundHttpRequestBody,
 ): ParsedOpenAIImagesEdit => {
   if (rawBody.kind !== 'multipart') {
     return { type: 'invalid', message: 'OpenAI Images Edits request body must be valid multipart/form-data.' };
