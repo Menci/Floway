@@ -43,7 +43,7 @@ const en = {
       validation: {
         passwordRequired: 'Enter a password to continue.',
         passwordMax: 'Password must be 1024 characters or fewer.',
-        usernamePattern: 'Username must be 64 characters or fewer and use only letters, numbers, underscores, dots, or hyphens.',
+        loginIdentifier: 'Enter a valid email address or username.',
       },
     },
     ui: uiEn,
@@ -52,10 +52,10 @@ const en = {
     upstreamWeb: upstreamWebEn,
     upstreamVendors: upstreamVendorsEn,
     auth: {
-      adminKeyHint: 'Sign in as the default administrator with a blank username and <adminKey>ADMIN_KEY</adminKey> as the password.',
+      adminKeyHint: 'Leave the email or username blank and use <adminKey>ADMIN_KEY</adminKey> as the password to sign in as the default administrator.',
       login: {
         title: 'Sign in',
-        username: 'Username',
+        identifier: 'Email or username',
         password: 'Password',
         submit: 'Sign in',
         genericError: 'Unable to sign in. Check the gateway and try again.',
@@ -229,7 +229,7 @@ const en = {
             vendorDialect: {
               label: 'Vendor API dialect',
               description: 'Adapt vendor-specific OpenAI-compatible request and response fields',
-              details: 'Only needed for non-standard OpenAI-compatible APIs.\n**DeepSeek**: translates `reasoning_effort: "none"` (Chat Completions) and `reasoning.effort: "none"` (Responses) to `thinking: { type: "disabled" }`; on Chat Completions only, also maps reasoning fields to/from `reasoning_content` and downgrades `json_schema` to `json_object`.\n**Alibaba Cloud Model Studio** (Qwen): translates `reasoning_effort: "none"` and `reasoning.effort: "none"` to `enable_thinking: false`.\n**Mistral** (Chat Completions only): removes unsupported request fields to prevent `422 extra_forbidden` and fills `max_tokens` from `max_completion_tokens` when unset.',
+              details: 'Only needed for non-standard OpenAI-compatible APIs.\n**DeepSeek** (Chat Completions only): translates `reasoning_effort: "none"` to `thinking: { type: "disabled" }`, maps reasoning fields to and from `reasoning_content`, and converts `json_schema` to `json_object`.\n**Alibaba Cloud Model Studio** (Qwen): translates `reasoning_effort: "none"` and `reasoning.effort: "none"` to `enable_thinking: false`.\n**Mistral** (Chat Completions only): removes unsupported request fields to prevent `422 extra_forbidden` and fills `max_tokens` from `max_completion_tokens` when unset.',
               values: {
                 standard: 'Standard OpenAI',
                 deepseek: 'DeepSeek',
@@ -650,6 +650,7 @@ const en = {
         manual: 'Manual',
         add: 'Add',
         refresh: 'Refresh models',
+        cacheWaitTimeout: 'Models are still loading. Try refreshing in a moment.',
         cacheNever: 'Never fetched',
         cacheFetchedNow: 'Fetched just now',
         cacheFetched: 'Fetched {{time}}',
@@ -1526,6 +1527,7 @@ const en = {
         table: {
           label: 'Floway users',
           username: 'Username',
+          email: 'Email',
           created: 'Created',
           groups: 'Groups',
         },
@@ -1554,6 +1556,8 @@ const en = {
         form: {
           username: 'Username',
           usernameHint: 'Letters, numbers, dots, hyphens, or underscores. Up to 64 characters.',
+          email: 'Email',
+          emailPlaceholder: 'name@example.com',
           password: 'Initial password',
           newPassword: 'New password',
           confirmPassword: 'Confirm new password',
@@ -1566,6 +1570,7 @@ const en = {
         },
         validation: {
           username: 'Use 1-64 letters, numbers, dots, hyphens, or underscores.',
+          email: 'Enter a valid email address.',
           passwordRequired: 'A password is required.',
           passwordMax: 'Password must be 1024 characters or fewer.',
           passwordMismatch: 'Passwords do not match.',
@@ -1975,9 +1980,18 @@ const en = {
     settings: {
       account: {
         title: 'Settings',
+        profile: 'Profile',
         appearance: 'Appearance',
         security: 'Security',
         developer: 'Developer',
+        email: {
+          title: 'Email',
+          description: 'Optional. Used to sign in and display your avatar via WeAvatar.',
+          placeholder: 'name@example.com',
+          save: 'Save',
+          updated: 'Email updated',
+          invalid: 'Enter a valid email address.',
+        },
         preferences: {
           quotaDisplay: {
             title: 'Quota display',

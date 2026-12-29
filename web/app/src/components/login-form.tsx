@@ -9,7 +9,10 @@ import { FlowayLogo } from './logo';
 import { Input, CONTROL_ROW_CLASS, OutcomeMessageBar, Panel } from '@floway-dev/web-ui';
 import { Button, Field, Spinner } from '@floway-dev/web-winui';
 
-const USERNAME_PATTERN = /^[a-zA-Z0-9_.-]{0,64}$/;
+const USERNAME_PATTERN = /^[a-zA-Z0-9_.-]{1,64}$/;
+const EMAIL_MAX_LENGTH = 254;
+// Mirrors Zod's default `z.email()` pattern without pulling `zod` into the login bundle.
+const EMAIL_PATTERN = /^(?:[A-Za-z0-9_'+-]+\.)*[A-Za-z0-9_'+-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z]{2,}$/;
 const MAX_PASSWORD_LENGTH = 1024;
 
 export interface LoginFormValues {
@@ -24,12 +27,18 @@ export interface LoginFormErrors {
 
 export const validateLoginForm = (values: LoginFormValues): LoginFormErrors => {
   const errors: LoginFormErrors = {};
-  if (!USERNAME_PATTERN.test(values.username)) {
-    errors.username = 'common.validation.usernamePattern';
+  const identifier = values.username.trim();
+  if (identifier !== '') {
+    const valid = identifier.includes('@')
+      ? identifier.length <= EMAIL_MAX_LENGTH && EMAIL_PATTERN.test(identifier)
+      : USERNAME_PATTERN.test(identifier);
+    if (!valid) {
+      errors.username = 'common.validation.loginIdentifier';
+    }
   }
   if (values.password.length > MAX_PASSWORD_LENGTH) {
     errors.password = 'common.validation.passwordMax';
-  } else if (values.username.trim() && !values.password) {
+  } else if (identifier && !values.password) {
     errors.password = 'common.validation.passwordRequired';
   }
   return errors;
@@ -134,16 +143,18 @@ export function LoginForm() {
         onSubmit={handleSubmit}
       >
         <Field
-          label={t('auth.login.username')}
+          label={t('auth.login.identifier')}
           validationMessage={usernameError ? t(usernameError) : undefined}
           validationState={usernameError ? 'error' : 'none'}
         >
           <Input
+            autoCapitalize="none"
             autoComplete="username"
             autoFocus
             disabled={isSubmitting || isRedirecting}
             name="username"
             onChange={(_, data) => updateField('username', data.value)}
+            spellCheck={false}
             value={values.username}
           />
         </Field>

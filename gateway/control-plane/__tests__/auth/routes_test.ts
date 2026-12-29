@@ -31,25 +31,79 @@ test('/auth/login rejects an empty ADMIN_KEY mismatch with 401 rather than a sch
   assertEquals(response.status, 401);
 });
 
-test('/auth/login matches the username case-insensitively', async () => {
+test('/auth/login matches the username or email case-insensitively and rejects invalid or deleted emails', async () => {
   const { repo } = await setupAppTest();
   await repo.users.save({
     id: 2,
     username: 'Alice',
+    email: 'alice@example.com',
     passwordHash: await hashPassword('hunter2'),
     isAdmin: false,
     createdAt: '2026-01-01T00:00:00.000Z',
     deletedAt: null,
   });
+  await repo.users.save({
+    id: 3,
+    username: 'deleted-user',
+    email: 'deleted@example.com',
+    passwordHash: await hashPassword('hunter2'),
+    isAdmin: false,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    deletedAt: '2026-01-02T00:00:00.000Z',
+  });
 
-  const response = await requestApp('/auth/login', {
+  const byUsername = await requestApp('/auth/login', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ username: 'ALICE', password: 'hunter2' }),
   });
-  assertEquals(response.status, 200);
-  const body = (await response.json()) as { user: { id: number } };
-  assertEquals(body.user.id, 2);
+  assertEquals(byUsername.status, 200);
+  assertEquals(((await byUsername.json()) as { user: { id: number } }).user.id, 2);
+
+  const byEmail = await requestApp('/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ username: '  ALICE@Example.COM  ', password: 'hunter2' }),
+  });
+  assertEquals(byEmail.status, 200);
+  assertEquals(((await byEmail.json()) as { user: { id: number; email: string } }).user, {
+    id: 2,
+    username: 'Alice',
+    email: 'alice@example.com',
+    isAdmin: false,
+    hasExternalIdentity: false,
+    canViewPermissions: false,
+    canViewUpstreams: false,
+    preferences: {
+      quotaDisplay: 'remaining',
+      language: null,
+      uiTextEditor: false,
+      mergeModelVariants: false,
+      foldSmallSeries: false,
+    },
+  });
+
+  const wrongPassword = await requestApp('/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ username: 'alice@example.com', password: 'wrong' }),
+  });
+  assertEquals(wrongPassword.status, 401);
+  assertEquals(await wrongPassword.json(), { error: 'Invalid email, username, or password' });
+
+  const deletedEmail = await requestApp('/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ username: 'deleted@example.com', password: 'hunter2' }),
+  });
+  assertEquals(deletedEmail.status, 401);
+
+  const malformedEmail = await requestApp('/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ username: 'alice@', password: 'hunter2' }),
+  });
+  assertEquals(malformedEmail.status, 400);
 });
 
 test('/auth/logout deletes the current session only', async () => {

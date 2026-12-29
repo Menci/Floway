@@ -5,6 +5,7 @@ import { defaultUserPreferences } from '@floway-dev/gateway-contracts';
 export const testSessionUser = (overrides: Partial<AuthUser> = {}): AuthUser => ({
   id: 1,
   username: 'admin',
+  email: null,
   isAdmin: true,
   canViewPermissions: true,
   canViewUpstreams: true,

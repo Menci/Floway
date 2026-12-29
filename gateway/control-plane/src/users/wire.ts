@@ -17,6 +17,7 @@ export const userToSessionWire = (
 ) => ({
   id: user.id,
   username: user.username,
+  email: user.email,
   isAdmin: user.isAdmin,
   preferences,
   hasExternalIdentity,
@@ -26,6 +27,7 @@ export const userToSessionWire = (
 const userToAccountWire = (user: User, preferences: UserPreferences) => ({
   id: user.id,
   username: user.username,
+  email: user.email,
   isAdmin: user.isAdmin,
   preferences,
   createdAt: user.createdAt,

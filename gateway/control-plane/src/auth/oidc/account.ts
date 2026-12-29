@@ -44,6 +44,7 @@ export const signInProviderAccount = async (account: ProviderAccount, defaultGro
   if (existing) return await boundUser(existing, providerUsername, idTokenClaims, true);
 
   const base = baseUsername(account.preferredUsername);
+  let email = account.email;
   for (let attempt = 1; attempt <= MAX_USERNAME_ATTEMPTS; attempt++) {
     const result = await externalIdentities.provisionUser({
       issuer,
@@ -51,6 +52,7 @@ export const signInProviderAccount = async (account: ProviderAccount, defaultGro
       providerUsername,
       idTokenClaims,
       username: numberedUsername(base, attempt),
+      email,
       defaultKey: {
         id: crypto.randomUUID(),
         name: 'Default',
@@ -61,6 +63,14 @@ export const signInProviderAccount = async (account: ProviderAccount, defaultGro
       createdAt: new Date().toISOString(),
     });
     if (result === 'username-taken') continue;
+    // Another active account already owns this email; drop the email rather
+    // than blocking sign-in or linking accounts by email, and keep the same
+    // username candidate.
+    if (result === 'email-taken') {
+      email = null;
+      attempt--;
+      continue;
+    }
     if (result === 'group-missing') {
       throw new SignInFailure('misconfigured', `a default group (${defaultGroupIds.join(', ')}) was deleted`);
     }

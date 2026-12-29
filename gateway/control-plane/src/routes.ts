@@ -19,7 +19,7 @@ import { controlPlaneModels } from './models/routes.ts';
 import { performanceOverview } from './performance/routes.ts';
 import { createPluginRoutes, createPluginSdkRoutes, PLUGINS_API_BASE_PATH } from './plugins/routes.ts';
 import { createProxy, deleteProxy, listAllBackoffs, listProxies, listProxyBackoffs, listProxyOptions, resetProxyBackoffs, testProxy, updateProxy } from './proxies/routes.ts';
-import { accessRecordBody, upstreamMetricsQuery, upstreamOptionsQuery, authLoginBody, changeOwnPasswordBody, clientSettingsOverridesBody, updateOwnPreferencesBody, createAliasBody, createGroupBody, createKeyBody, createProxyBody, createUserBody, exportQuery, importBody, modelsQuery, oidcCompleteBody, performanceQuery, proxyOptionsQuery, resetBackoffBody, reorderAccessRecordsBody, reorderUpstreamsBody, resolveAccessBody, rotateKeyBody, singleSignOnBody, singleSignOnTestBody, siteSettingsBody, testProxyBody, tokenUsageOverviewQuery, tokenUsageQuery, updateAliasBody, updateGroupBody, updateKeyBody, updateProxyBody, updateUpstreamBody, updateUserBody, webSearchConfigSchema, webSearchUsageQuery } from './schemas.ts';
+import { accessRecordBody, upstreamMetricsQuery, upstreamOptionsQuery, authLoginBody, changeOwnPasswordBody, clientSettingsOverridesBody, updateOwnEmailBody, updateOwnPreferencesBody, createAliasBody, createGroupBody, createKeyBody, createProxyBody, createUserBody, exportQuery, importBody, modelsQuery, oidcCompleteBody, performanceQuery, proxyOptionsQuery, resetBackoffBody, reorderAccessRecordsBody, reorderUpstreamsBody, resolveAccessBody, rotateKeyBody, singleSignOnBody, singleSignOnTestBody, siteSettingsBody, testProxyBody, tokenUsageOverviewQuery, tokenUsageQuery, updateAliasBody, updateGroupBody, updateKeyBody, updateProxyBody, updateUpstreamBody, updateUserBody, webSearchConfigSchema, webSearchUsageQuery } from './schemas.ts';
 import { getWebSearchConfigRoute, putWebSearchConfigRoute, testWebSearchConfigRoute } from './search-config/routes.ts';
 import { webSearchUsage } from './search-usage/routes.ts';
 import { saveUpstream } from './shared/save-upstreams.ts';
@@ -30,7 +30,7 @@ import { tokenUsage } from './token-usage/routes.ts';
 import { upstreamMetrics } from './upstream-metrics/routes.ts';
 import { createFetchSavedModels } from './upstreams/models.ts';
 import { createUpstreamRouteHandlers } from './upstreams/routes.ts';
-import { changeOwnPassword, createUser, deleteUser, getUserDirectory, listUsers, releaseRemovedUser, updateOwnPreferences, updateUser } from './users/routes.ts';
+import { changeOwnPassword, createUser, deleteUser, getUserDirectory, listUsers, releaseRemovedUser, updateOwnEmail, updateOwnPreferences, updateUser } from './users/routes.ts';
 import type { PluginManager } from '@floway-dev/gateway-plugins';
 import { getRepo } from '@floway-dev/gateway-repo';
 import {
@@ -282,6 +282,7 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
     // Self-service password change is session-only (the current-password check
     // pairs with a logged-in dashboard session); admins reset other users'
     // passwords through PATCH /api/users/:id below, which is admin-gated.
+    .patch('/api/users/me/email', zValidator('json', updateOwnEmailBody), updateOwnEmail)
     .patch('/api/users/me/password', zValidator('json', changeOwnPasswordBody), changeOwnPassword)
     .patch('/api/users/me/preferences', zValidator('json', updateOwnPreferencesBody), updateOwnPreferences)
     .put('/api/users/me/client-settings', zValidator('json', clientSettingsOverridesBody), putOwnClientSettings)

@@ -12,6 +12,7 @@ const ALICE: ExternalUserProvision = {
   providerUsername: 'alice@example.com',
   idTokenClaims: ALICE_CLAIMS,
   username: 'alice',
+  email: 'alice@example.com',
   defaultKey: { id: 'key-1', name: 'Default', key: 'sk-test-1', serverSecret: '1'.repeat(64) },
   groupIds: [1, 2],
   createdAt: '2026-12-28T00:00:00.000Z',
@@ -38,7 +39,7 @@ const setup = async () => {
 test('provisions a passwordless user with one key, default groups, and queryable ID token claims', async () => {
   const { db, repo, groups, identity } = await setup();
   expect(await repo.singleSignOn.get()).toMatchObject({ scopes: 'openid profile email', defaultGroupIds: [] });
-  expect(await repo.users.getById(identity.userId)).toMatchObject({ username: 'alice', passwordHash: null, isAdmin: false });
+  expect(await repo.users.getById(identity.userId)).toMatchObject({ username: 'alice', email: 'alice@example.com', passwordHash: null, isAdmin: false });
   expect(await repo.apiKeys.listByUserId(identity.userId)).toMatchObject([{ id: 'key-1', enabled: true }]);
   expect(await repo.groups.listMemberIds(groups[0].id)).toEqual([identity.userId]);
   expect(await repo.groups.listMemberIds(groups[1].id)).toEqual([identity.userId]);
@@ -63,6 +64,7 @@ test('provisions a passwordless user with no default groups', async () => {
     ...ALICE,
     subject: 'bob-subject',
     username: 'bob',
+    email: null,
     defaultKey: OTHER_KEY,
     groupIds: [],
   })).toBe('created');
@@ -71,9 +73,10 @@ test('provisions a passwordless user with no default groups', async () => {
 });
 
 test.each([
-  ['username-taken', { username: 'ALICE', subject: 'other-subject' }],
-  ['group-missing', { groupIds: [1, 99], subject: 'other-subject', username: 'other' }],
-  ['identity-exists', { username: 'other' }],
+  ['username-taken', { username: 'ALICE', email: 'other@example.com', subject: 'other-subject' }],
+  ['email-taken', { username: 'other', email: 'ALICE@example.com', subject: 'other-subject' }],
+  ['group-missing', { groupIds: [1, 99], subject: 'other-subject', username: 'other', email: 'other@example.com' }],
+  ['identity-exists', { username: 'other', email: 'other@example.com' }],
 ] as const)('reports %s without writing anything', async (expected, overrides) => {
   const { repo, snapshot } = await setup();
   const before = await snapshot();
@@ -86,7 +89,7 @@ test('only the binding of a deleted user is listed as removed and can be release
   expect(await repo.externalIdentities.releaseRemoved(identity.userId)).toBe(false);
   expect(await repo.externalIdentities.listRemovedUsers()).toEqual([]);
   await repo.users.softDelete(identity.userId);
-  expect(await repo.externalIdentities.listRemovedUsers()).toEqual([{ id: identity.userId, username: 'alice', providerUsername: 'alice@example.com', deletedAt: expect.any(String) }]);
+  expect(await repo.externalIdentities.listRemovedUsers()).toEqual([{ id: identity.userId, username: 'alice', email: 'alice@example.com', providerUsername: 'alice@example.com', deletedAt: expect.any(String) }]);
   expect(await repo.externalIdentities.releaseRemoved(identity.userId)).toBe(true);
   expect(await repo.externalIdentities.provisionUser({ ...ALICE, defaultKey: OTHER_KEY })).toBe('created');
 });
@@ -94,7 +97,7 @@ test('only the binding of a deleted user is listed as removed and can be release
 test('restore never re-points a binding to another user', async () => {
   const { repo, identity, snapshot } = await setup();
   const before = await snapshot();
-  const other = { id: 50, username: 'other', passwordHash: null, isAdmin: false, createdAt: ALICE.createdAt, deletedAt: null };
+  const other = { id: 50, username: 'other', email: null, passwordHash: null, isAdmin: false, createdAt: ALICE.createdAt, deletedAt: null };
   await expect(repo.users.restore({ mode: 'merge', users: [other], externalIdentities: [{ ...identity, userId: other.id }] })).rejects.toThrow();
   expect(await snapshot()).toEqual(before);
 });

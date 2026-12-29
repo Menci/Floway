@@ -90,6 +90,7 @@ test('session token for a deleted user is invalidated', async () => {
   await repo.users.save({
     id: 2,
     username: 'alice',
+    email: null,
     passwordHash: 'pbkdf2-sha256$600000$YQ==$YQ==',
     isAdmin: false,
     createdAt: '2026-01-01T00:00:00.000Z',
@@ -115,6 +116,7 @@ test('API key whose owner was deleted is rejected as invalid_api_key even when d
   await repo.users.save({
     id: 2,
     username: 'alice',
+    email: null,
     passwordHash: null,
     isAdmin: false,
     createdAt: '2026-01-01T00:00:00.000Z',

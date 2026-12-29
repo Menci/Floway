@@ -73,7 +73,7 @@ export class SqlExternalIdentitiesRepo implements ExternalIdentitiesRepo {
   async listRemovedUsers(): Promise<RemovedExternalUser[]> {
     const { results } = await this.db
       .prepare(
-        `SELECT users.id, users.username, provider_username AS providerUsername, users.deleted_at AS deletedAt
+        `SELECT users.id, users.username, users.email, provider_username AS providerUsername, users.deleted_at AS deletedAt
          FROM external_identities JOIN users ON users.id = external_identities.user_id
          WHERE users.deleted_at IS NOT NULL ORDER BY users.id`,
       )
@@ -106,7 +106,7 @@ export class SqlExternalIdentitiesRepo implements ExternalIdentitiesRepo {
 
   async provisionUser(input: ExternalUserProvision): Promise<ExternalUserProvisionResult> {
     if (!this.db.batch) throw new Error('externalIdentities.provisionUser requires atomic SQL batch support');
-    const { issuer, subject, providerUsername, idTokenClaims, username, defaultKey, groupIds, createdAt } = input;
+    const { issuer, subject, providerUsername, idTokenClaims, username, email, defaultKey, groupIds, createdAt } = input;
     // Every statement after the first resolves the new user through a value the
     // batch itself wrote, and each precondition is a constraint, so a losing
     // race or a missing group aborts the whole batch instead of leaving a
@@ -114,9 +114,9 @@ export class SqlExternalIdentitiesRepo implements ExternalIdentitiesRepo {
     try {
       await this.db.batch([
         this.db.prepare(
-          `INSERT INTO users (id, username, password_hash, is_admin, created_at, deleted_at)
-           SELECT COALESCE(MAX(id), 0) + 1, ?, NULL, 0, ?, NULL FROM users`,
-        ).bind(username, createdAt),
+          `INSERT INTO users (id, username, email, password_hash, is_admin, created_at, deleted_at)
+           SELECT COALESCE(MAX(id), 0) + 1, ?, ?, NULL, 0, ?, NULL FROM users`,
+        ).bind(username, email, createdAt),
         this.db.prepare(
           `INSERT INTO external_identities (${EXTERNAL_IDENTITY_COLUMNS})
            SELECT ?, ?, id, ?, ?, ? FROM users WHERE username = ? AND deleted_at IS NULL`,
@@ -141,6 +141,10 @@ export class SqlExternalIdentitiesRepo implements ExternalIdentitiesRepo {
       }
       const taken = await this.db.prepare('SELECT id FROM users WHERE username = ? AND deleted_at IS NULL').bind(username).first();
       if (taken) return 'username-taken';
+      if (email !== null) {
+        const emailTaken = await this.db.prepare('SELECT id FROM users WHERE email = ? AND deleted_at IS NULL').bind(email).first();
+        if (emailTaken) return 'email-taken';
+      }
       throw error;
     }
     return 'created';

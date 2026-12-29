@@ -85,6 +85,7 @@ export interface ApiKey {
 export interface User {
   id: number;
   username: string;
+  email: string | null;
   // null = the row is not a credential — sign-in is only possible via
   // the blank-username /auth/login path (ADMIN_KEY match, or the
   // dev-only passwordless shortcut when ADMIN_KEY is unset).
@@ -127,6 +128,7 @@ export interface ExternalIdentity {
 export interface RemovedExternalUser {
   id: number;
   username: string;
+  email: string | null;
   providerUsername: string;
   deletedAt: string;
 }
@@ -137,12 +139,13 @@ export interface ExternalUserProvision {
   providerUsername: string;
   idTokenClaims: Record<string, unknown>;
   username: string;
+  email: string | null;
   defaultKey: Pick<ApiKey, 'id' | 'name' | 'key' | 'serverSecret'>;
   groupIds: readonly number[];
   createdAt: string;
 }
 
-export type ExternalUserProvisionResult = 'created' | 'identity-exists' | 'username-taken' | 'group-missing';
+export type ExternalUserProvisionResult = 'created' | 'identity-exists' | 'username-taken' | 'email-taken' | 'group-missing';
 
 export interface UsageOverviewQueryOptions {
   actorUserId: number;
@@ -215,12 +218,13 @@ export interface UsersRepo {
   listIncludingDeleted(): Promise<User[]>;
   getById(id: number): Promise<User | null>;
   findByUsername(username: string): Promise<User | null>;
+  findByEmail(email: string): Promise<User | null>;
   // Atomic insert that allocates id = MAX(id) + 1 in a single statement so two
   // concurrent admin creates can't compute the same id and silently overwrite
   // each other.
   createNewUser(template: Omit<User, 'id'>): Promise<User>;
-  // Throws when the username is already taken by another active row, so
-  // duplicate-username races surface instead of silently overwriting state.
+  // Throws when the username or email is already taken by another active row,
+  // so duplicate-identity races surface instead of silently overwriting state.
   save(user: User, groupIds?: readonly number[]): Promise<void>;
   softDelete(id: number): Promise<boolean>;
   // Writes imported users and their external identities as one atomic unit.

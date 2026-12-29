@@ -65,6 +65,7 @@ const SINGLE_SIGN_ON_OFF: SingleSignOnSettings = {
 const SEED_ADMIN: User = {
   id: 1,
   username: 'admin',
+  email: null,
   passwordHash: null,
   isAdmin: true,
   createdAt: '2026-01-01T00:00:00.000Z',
@@ -74,6 +75,7 @@ const SEED_ADMIN: User = {
 const USER_BOB: User = {
   id: 2,
   username: 'bob',
+  email: 'bob@example.com',
   passwordHash: 'pbkdf2-sha256$600000$c2FsdA==$aGFzaA==',
   isAdmin: false,
   createdAt: '2026-02-01T00:00:00.000Z',
@@ -345,6 +347,33 @@ describe.each([
     expect((await doExport(app)).data).toEqual(before);
   });
 
+  test('rejects duplicate active user emails before any replace or merge writes', async () => {
+    const { app, repo } = setup(await makeRepo());
+    await repo.users.save(USER_BOB);
+    const before = (await doExport(app)).data;
+
+    const intraPayload = await doImport(app, 'replace', latestImportData({
+      users: [
+        SEED_ADMIN,
+        USER_BOB,
+        { ...USER_BOB, id: 3, username: 'carol', email: 'BOB@example.com' },
+      ],
+    }));
+    expect(intraPayload.status).toBe(400);
+    expect(intraPayload.body.error).toContain('active user emails conflict');
+    expect((await doExport(app)).data).toEqual(before);
+
+    const mergeConflict = await doImport(app, 'merge', latestImportData({
+      users: [
+        SEED_ADMIN,
+        { ...USER_BOB, id: 3, username: 'carol', email: 'bob@example.com' },
+      ],
+    }));
+    expect(mergeConflict.status).toBe(400);
+    expect(mergeConflict.body.error).toContain('active user emails conflict');
+    expect((await doExport(app)).data).toEqual(before);
+  });
+
 });
 
 describe('external identity imports', () => {
@@ -365,7 +394,7 @@ describe('external identity imports', () => {
     const { app, repo } = await setupBound(new SqlRepo(await createSqliteTestDb()));
     const session = await repo.sessions.create(BOUND_BOB.id);
     app.onError((_error, c) => c.json({ error: 'write failed' }, 500));
-    const sameName = [SEED_ADMIN, { ...USER_BOB, id: 5 }, { ...USER_BOB, id: 6 }];
+    const sameName = [SEED_ADMIN, { ...USER_BOB, id: 5, email: null }, { ...USER_BOB, id: 6, email: null }];
     expect((await doImport(app, 'replace', latestImportData({ users: sameName }))).status).toBe(500);
     expect(await repo.users.getById(BOUND_BOB.id)).toEqual(BOUND_BOB);
     expect(await repo.externalIdentities.listAll()).toEqual([BOB_IDENTITY]);
@@ -374,7 +403,7 @@ describe('external identity imports', () => {
 
   test('a merge accepts a matching binding and adds a new one', async () => {
     const { app, repo } = await setupBound(new InMemoryRepo());
-    const dave = { ...BOUND_BOB, id: 7, username: 'dave' };
+    const dave = { ...BOUND_BOB, id: 7, username: 'dave', email: 'dave@example.com' };
     const externalIdentities = [BOB_IDENTITY, { ...BOB_IDENTITY, subject: 'dave-subject', userId: dave.id }];
     expect((await doImport(app, 'merge', latestImportData({ users: [SEED_ADMIN, BOUND_BOB, dave], externalIdentities }))).status).toBe(200);
     expect(await repo.externalIdentities.listAll()).toEqual(externalIdentities);
@@ -874,7 +903,7 @@ test('replace-mode import clears sessions before writing users', async () => {
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
     siteSettings: { siteName: null },
     singleSignOn: SINGLE_SIGN_ON_OFF,
-  });
+  }, EXPORT_VERSION);
 
   assertEquals(result.status, 200);
   // No public listAll on sessions; create a fresh session and check the
@@ -897,14 +926,14 @@ test('replace import refuses payload missing user 1', async () => {
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
     siteSettings: { siteName: null },
     singleSignOn: SINGLE_SIGN_ON_OFF,
-  });
+  }, EXPORT_VERSION);
   assertEquals(result.status, 400);
   expect(result.body.error).toContain('user 1');
 });
 
 test('a full export re-imports verbatim — the export→import round trip is closed', async () => {
   const { app, repo } = setup();
-  const boundUser = { ...BOUND_BOB, id: 3, username: 'dave' };
+  const boundUser = { ...BOUND_BOB, id: 3, username: 'dave', email: 'dave@example.com' };
   const boundIdentity = { ...BOB_IDENTITY, userId: boundUser.id };
   await repo.users.restore({ mode: 'merge', users: [SEED_ADMIN, USER_BOB, boundUser], externalIdentities: [boundIdentity] });
   await repo.apiKeys.save(KEY_A);
@@ -943,7 +972,7 @@ test('a full export re-imports verbatim — the export→import round trip is cl
   // Replace-import the export's own `data`, verbatim. If the export emits any
   // shape the import parser rejects, this 400s — the round trip is the
   // invariant, so this test fails the moment the two sides drift.
-  const result = await doImport(app, 'replace', exported.data);
+  const result = await doImport(app, 'replace', exported.data, EXPORT_VERSION);
   assertEquals(result.status, 200);
   assertEquals(result.body.imported, { users: 3, externalIdentities: 1, userPreferences: 0, groups: 0, accessRecords: 0, apiKeys: 2, upstreams: 3, proxies: 0, usage: 2, searchUsage: 2, upstreamMetrics: 0, performance: 2 });
 

@@ -13,6 +13,7 @@ import {
   TableActionsHeader,
   TableColumns,
   TooltipIconButton,
+  TruncationTooltip,
 } from '@floway-dev/web-ui';
 import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
 import {
@@ -22,10 +23,11 @@ import {
   TableHeader,
   TableHeaderCell,
   TableRow,
+  Text,
   Tooltip,
 } from '@floway-dev/web-winui';
 
-export const USER_DIRECTORY_TABLE_WIDTHS: (string | null)[] = ['24%', '160px', null, TABLE_ACTIONS_WIDTH];
+export const USER_DIRECTORY_TABLE_WIDTHS: (string | null)[] = ['20%', '24%', '140px', null, TABLE_ACTIONS_WIDTH];
 
 export function UsersTable({
   actorId,
@@ -55,11 +57,12 @@ export function UsersTable({
 
   return (
     <ScrollArea axes="horizontal" className="min-w-0">
-      <Table aria-label={t('directory.users.table.label')} className="min-w-[820px]" style={{ tableLayout: 'auto' }}>
+      <Table aria-label={t('directory.users.table.label')} className="min-w-[920px]" style={{ tableLayout: 'auto' }}>
         <TableColumns widths={USER_DIRECTORY_TABLE_WIDTHS} />
         <TableHeader>
           <TableRow>
             <TableHeaderCell>{t('directory.users.table.username')}</TableHeaderCell>
+            <TableHeaderCell>{t('directory.users.table.email')}</TableHeaderCell>
             <TableHeaderCell className="whitespace-nowrap">{t('directory.users.table.created')}</TableHeaderCell>
             <TableHeaderCell>{t('directory.users.table.groups')}</TableHeaderCell>
             <TableActionsHeader />
@@ -84,8 +87,17 @@ export function UsersTable({
                     onClick={() => onEdit(user)}
                     type="button"
                   >
-                    <UserIdentity isAdmin={user.isAdmin} providerUsername={providerUsername} username={user.username} />
+                    <UserIdentity email={user.email} isAdmin={user.isAdmin} providerUsername={providerUsername} username={user.username} />
                   </button>
+                </TableCell>
+                <TableCell className="overflow-x-clip">
+                  {user.email !== null ? (
+                    <TruncationTooltip content={user.email} relationship="label">
+                      {ref => <Text block ref={ref} truncate wrap={false}>{user.email}</Text>}
+                    </TruncationTooltip>
+                  ) : (
+                    <Text className="text-fui-fg3">—</Text>
+                  )}
                 </TableCell>
                 <TableCell className="whitespace-nowrap">
                   <Tooltip content={dateTime(user.createdAt, locale)} relationship="description">

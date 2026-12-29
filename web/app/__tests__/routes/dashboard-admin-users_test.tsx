@@ -13,7 +13,7 @@ const groups: ControlPlaneGroup[] = [
   { id: 1, name: 'Platform', hue: 210, createdAt: '2026-10-01T00:00:00Z', deletedAt: null },
   { id: 2, name: 'Research', hue: 150, createdAt: '2026-10-01T00:00:00Z', deletedAt: null },
 ];
-const user: ControlPlaneUser = { id: 1, username: 'frank', isAdmin: true, externalIdentity: null, createdAt: '2026-10-01T00:00:00Z', preferences: { ...defaultUserPreferences } };
+const user: ControlPlaneUser = { id: 1, username: 'frank', email: 'frank@example.com', isAdmin: true, externalIdentity: null, createdAt: '2026-10-01T00:00:00Z', preferences: { ...defaultUserPreferences } };
 const memberships = [
   { groupId: 1, userId: 1, createdAt: '2026-10-10T09:30:00Z' },
   { groupId: 2, userId: 1, createdAt: '2026-10-12T10:00:00Z' },
@@ -90,7 +90,9 @@ test('keeps account dates visible and locks every editor during refresh', async 
   vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise(resolve => { finish = resolve; }));
   renderPage();
   const name = await screen.findByRole<HTMLButtonElement>('button', { name: 'frank' });
+  expect(screen.getByRole('columnheader', { name: 'Email' })).toBeTruthy();
   expect(screen.getByRole('columnheader', { name: 'Created' })).toBeTruthy();
+  expect(screen.getByText('frank@example.com')).toBeTruthy();
   expect(screen.queryByRole('columnheader', { name: 'Role' })).toBeNull();
   expect(name.getAttribute('aria-description')).toBe(i18n.t('directory.users.role.admin'));
   const table = screen.getByRole('table');
@@ -124,7 +126,7 @@ test('keeps an open user editor paired with the group metadata it was opened wit
 });
 
 test('names and finds the provider account of a single sign-on user, and withholds the password reset', async () => {
-  loaderData.directory = { ...directory, users: [user, { ...user, id: 2, username: 'grace', isAdmin: false, externalIdentity: { providerUsername: 'grace@example.com' } }] };
+  loaderData.directory = { ...directory, users: [user, { ...user, id: 2, username: 'grace', email: null, isAdmin: false, externalIdentity: { providerUsername: 'grace@example.com' } }] };
   renderPage();
 
   const name = await screen.findByRole('button', { name: 'grace' });
@@ -139,12 +141,22 @@ test('names and finds the provider account of a single sign-on user, and withhol
 
 test('releases the provider account of a deleted user after a confirmation', async () => {
   const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => Response.json(String(input).endsWith('/api/user-directory') ? directory : { ok: true }));
-  loaderData.directory = { ...directory, removedExternalUsers: [{ id: 7, username: 'heidi', providerUsername: 'heidi@example.com', deletedAt: '2026-10-20T00:00:00Z' }] };
+  loaderData.directory = { ...directory, removedExternalUsers: [{ id: 7, username: 'heidi', email: 'heidi@example.com', providerUsername: 'heidi-sso', deletedAt: '2026-10-20T00:00:00Z' }] };
   renderPage();
 
-  fireEvent.click(await screen.findByRole('button', { name: i18n.t('directory.users.removed.releaseNamed', { name: 'heidi' }) }));
+  expect(await screen.findByText('heidi@example.com')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('directory.users.removed.releaseNamed', { name: 'heidi' }) }));
   expect(fetch).not.toHaveBeenCalled();
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: i18n.t('directory.users.removed.release') })); });
   expect(String(fetch.mock.calls[0]![0])).toMatch(/\/api\/users\/7\/external-identity$/);
-  await waitFor(() => expect(screen.queryByText('heidi@example.com')).toBeNull());
+  await waitFor(() => expect(screen.queryByText('heidi-sso')).toBeNull());
+});
+
+test('searches users by email as well as username', async () => {
+  renderPage();
+  await screen.findByRole('button', { name: 'frank' });
+  fireEvent.change(screen.getByRole('textbox', { name: i18n.t('directory.users.search') }), { target: { value: 'frank@example' } });
+  expect(screen.getByRole('button', { name: 'frank' })).toBeTruthy();
+  fireEvent.change(screen.getByRole('textbox', { name: i18n.t('directory.users.search') }), { target: { value: 'nobody@example' } });
+  expect(screen.getByText(i18n.t('directory.users.noMatches'))).toBeTruthy();
 });

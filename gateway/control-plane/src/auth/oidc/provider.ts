@@ -1,5 +1,6 @@
 import * as oauth from 'oauth4webapi';
 
+import { emailSchema } from '../../schemas.ts';
 import type { OidcConfig } from './config.ts';
 import { SignInFailure, type SignInFailureCode } from './failure.ts';
 import type { SignInTransaction } from './transaction.ts';
@@ -12,10 +13,18 @@ const DISCOVERY_TTL_MS = 5 * 60 * 1000;
 const nonEmptyClaim = (value: unknown): string | null =>
   typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
 
+const validEmailClaim = (value: unknown): string | null => {
+  const claim = nonEmptyClaim(value);
+  if (claim === null) return null;
+  const parsed = emailSchema.safeParse(claim);
+  return parsed.success ? parsed.data : null;
+};
+
 export interface ProviderAccount {
   readonly issuer: string;
   readonly subject: string;
   readonly preferredUsername: string | null;
+  readonly email: string | null;
   readonly idTokenClaims: Record<string, unknown>;
 }
 
@@ -192,6 +201,7 @@ export const completeAuthorization = async (
     issuer: claims.iss,
     subject: claims.sub,
     preferredUsername: nonEmptyClaim(claims.preferred_username) ?? nonEmptyClaim(claims.email),
+    email: validEmailClaim(claims.email) ?? validEmailClaim(claims.preferred_username),
     idTokenClaims: claims,
   };
 };

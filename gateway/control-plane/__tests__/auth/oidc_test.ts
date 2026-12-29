@@ -103,7 +103,7 @@ const setup = async (settings: Partial<SingleSignOnSettings> = {}) => {
       headers: { 'content-type': 'application/json', origin: ORIGIN, ...headers },
       body: JSON.stringify({ callback: `?${new URLSearchParams(callback)}` }),
     });
-    return { status: response.status, cookies: response.headers.getSetCookie(), body: await response.json() as { token: string; code?: string; user: { id: number; username: string; hasExternalIdentity: boolean } } };
+    return { status: response.status, cookies: response.headers.getSetCookie(), body: await response.json() as { token: string; code?: string; user: { id: number; username: string; email: string | null; hasExternalIdentity: boolean } } };
   };
   const signIn = async (misbehavior: Misbehavior = {}) => {
     const { state, cookie } = await start();
@@ -141,17 +141,17 @@ test.each([
 test('the first sign-in creates an ordinary user in the default groups, and later ones return to it', async () => {
   const { repo, group, secondaryGroup, signIn } = await setup({ sessionTtlHours: 2 });
   vi.useFakeTimers({ now: new Date('2026-06-01T00:00:00Z'), toFake: ['Date'] });
-  const first = await signIn({ claims: { email: 'alice@example.com' } });
+  const first = await signIn({ claims: { email: '  Alice@Example.COM  ' } });
   const { id } = first.body.user;
   expect(first.cookies).toEqual([expect.stringMatching(/^__Host-floway_sign_in_[^=]+=;.*Max-Age=0/)]);
-  expect(first.body.user).toMatchObject({ username: 'alice', isAdmin: false, hasExternalIdentity: true });
+  expect(first.body.user).toMatchObject({ username: 'alice', email: 'alice@example.com', isAdmin: false, hasExternalIdentity: true });
   expect((await repo.sessions.getByIdAndTouch(first.body.token))!.expiresAt).toBe('2026-06-01T02:00:00.000Z');
   expect(await repo.groups.listIdsByUserId(id)).toEqual([group.id, secondaryGroup.id]);
   const initialIdentity = (await repo.externalIdentities.getByUserId(id))!;
-  expect(initialIdentity.idTokenClaims).toMatchObject({ iss: issuer, sub: 'alice-subject', preferred_username: 'alice', email: 'alice@example.com' });
+  expect(initialIdentity.idTokenClaims).toMatchObject({ iss: issuer, sub: 'alice-subject', preferred_username: 'alice', email: '  Alice@Example.COM  ' });
   expect(JSON.stringify(initialIdentity)).not.toContain(ACCESS_TOKEN);
 
-  expect((await signIn({ claims: { preferred_username: 'renamed', email: 'renamed@example.com' } })).body.user).toMatchObject({ id, username: 'alice' });
+  expect((await signIn({ claims: { preferred_username: 'renamed', email: 'renamed@example.com' } })).body.user).toMatchObject({ id, username: 'alice', email: 'alice@example.com' });
   expect(await repo.externalIdentities.getByUserId(id)).toMatchObject({
     providerUsername: 'renamed',
     idTokenClaims: expect.objectContaining({ preferred_username: 'renamed', email: 'renamed@example.com' }),
@@ -181,8 +181,27 @@ test.each([['alice@example.com', 'alice-example.com'], ['张三', 'sso-user'], [
 test('falls back to email when preferred_username is absent', async () => {
   const { repo, signIn } = await setup();
   const signedIn = await signIn({ claims: { preferred_username: undefined, email: 'alice@example.com' } });
-  expect(signedIn.body.user.username).toBe('alice-example.com');
+  expect(signedIn.body.user).toMatchObject({ username: 'alice-example.com', email: 'alice@example.com' });
   expect(await repo.externalIdentities.getByUserId(signedIn.body.user.id)).toMatchObject({ providerUsername: 'alice@example.com' });
+});
+
+test('extracts email from email claim first, falls back to valid preferred_username, and drops conflicting or invalid emails', async () => {
+  const { repo, signIn } = await setup();
+
+  const fromPreferred = await signIn({ claims: { sub: 'sub-upn', preferred_username: 'UPN@Contoso.com', email: 'not-an-email' } });
+  expect(fromPreferred.body.user).toMatchObject({ username: 'UPN-Contoso.com', email: 'upn@contoso.com' });
+
+  const emailPreferredOverUpn = await signIn({ claims: { sub: 'sub-both', preferred_username: 'upn@contoso.onmicrosoft.com', email: 'real@company.com' } });
+  expect(emailPreferredOverUpn.body.user).toMatchObject({ username: 'upn-contoso.onmicrosoft.com', email: 'real@company.com' });
+
+  const nonEmail = await signIn({ claims: { sub: 'sub-plain', preferred_username: 'plain-user', email: 'not-an-email' } });
+  expect(nonEmail.body.user).toMatchObject({ username: 'plain-user', email: null });
+
+  const admin = (await repo.users.getById(1))!;
+  await repo.users.save({ ...admin, email: 'taken@example.com' });
+  const colliding = await signIn({ claims: { sub: 'sub-taken', preferred_username: 'fresh-user', email: 'TAKEN@example.com' } });
+  expect(colliding.body.user).toMatchObject({ username: 'fresh-user', email: null });
+  expect((await repo.users.getById(1))!.email).toBe('taken@example.com');
 });
 
 test('a deleted user is refused until an administrator releases the account, and then starts over', async () => {

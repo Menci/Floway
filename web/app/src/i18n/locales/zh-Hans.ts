@@ -42,7 +42,7 @@ const zhHansCN = {
       validation: {
         passwordRequired: '请输入密码后继续。',
         passwordMax: '密码不能超过 1024 个字符。',
-        usernamePattern: '用户名不能超过 64 个字符，且只能包含字母、数字、下划线、点或连字符。',
+        loginIdentifier: '请输入有效的邮箱地址或用户名。',
       },
     },
     ui: uiZhHans,
@@ -51,10 +51,10 @@ const zhHansCN = {
     upstreamWeb: upstreamWebZhHans,
     upstreamVendors: upstreamVendorsZhHans,
     auth: {
-      adminKeyHint: '使用空用户名和 <adminKey>ADMIN_KEY</adminKey> 作为密码来登录默认管理员。',
+      adminKeyHint: '将邮箱或用户名留空，并使用 <adminKey>ADMIN_KEY</adminKey> 作为密码，即可登录默认管理员。',
       login: {
         title: '登录',
-        username: '用户名',
+        identifier: '邮箱或用户名',
         password: '密码',
         submit: '登录',
         genericError: '无法登录。请检查网关连接后重试。',
@@ -225,7 +225,7 @@ const zhHansCN = {
             vendorDialect: {
               label: '厂商兼容模式',
               description: '适配特定厂商的非标准 OpenAI 兼容字段',
-              details: '仅在接入以下非标准 OpenAI 兼容 API 时切换。\n**DeepSeek**：将 `reasoning_effort: "none"`（Chat Completions）和 `reasoning.effort: "none"`（Responses）转为 `thinking: { type: "disabled" }`；仅在 Chat Completions 下，同步转换思考字段与 `reasoning_content`，并将 `json_schema` 转为 `json_object`。\n**阿里云百炼**（Qwen）：将 `reasoning_effort: "none"` 和 `reasoning.effort: "none"` 转为 `enable_thinking: false`。\n**Mistral**（仅 Chat Completions）：剔除不支持的字段以避免 `422 extra_forbidden`，未设 `max_tokens` 时用 `max_completion_tokens` 补全。',
+              details: '仅在接入以下非标准 OpenAI 兼容 API 时切换。\n**DeepSeek**（仅 Chat Completions）：将 `reasoning_effort: "none"` 转为 `thinking: { type: "disabled" }`，同步转换思考字段与 `reasoning_content`，并将 `json_schema` 转为 `json_object`。\n**阿里云百炼**（Qwen）：将 `reasoning_effort: "none"` 和 `reasoning.effort: "none"` 转为 `enable_thinking: false`。\n**Mistral**（仅 Chat Completions）：剔除不支持的字段以避免 `422 extra_forbidden`，未设 `max_tokens` 时用 `max_completion_tokens` 补全。',
               values: {
                 standard: '标准 OpenAI',
                 deepseek: 'DeepSeek',
@@ -644,6 +644,7 @@ const zhHansCN = {
         manual: '手动',
         add: '添加',
         refresh: '刷新模型',
+        cacheWaitTimeout: '模型列表尚未加载完成，请稍后手动刷新。',
         cacheNever: '从未获取',
         cacheFetchedNow: '刚刚获取',
         cacheFetched: '获取于 {{time}}',
@@ -1515,6 +1516,7 @@ const zhHansCN = {
         table: {
           label: 'Floway 用户',
           username: '用户名',
+          email: '邮箱',
           created: '创建时间',
           groups: '用户组',
         },
@@ -1543,6 +1545,8 @@ const zhHansCN = {
         form: {
           username: '用户名',
           usernameHint: '可使用字母、数字、点、连字符或下划线，最多 64 个字符。',
+          email: '邮箱',
+          emailPlaceholder: 'name@example.com',
           password: '初始密码',
           newPassword: '新密码',
           confirmPassword: '确认新密码',
@@ -1555,6 +1559,7 @@ const zhHansCN = {
         },
         validation: {
           username: '用户名须为 1-64 位字母、数字、点、连字符或下划线。',
+          email: '请输入有效的邮箱地址。',
           passwordRequired: '必须填写密码。',
           passwordMax: '密码不能超过 1024 个字符。',
           passwordMismatch: '两次输入的密码不一致。',
@@ -1949,9 +1954,18 @@ const zhHansCN = {
     settings: {
       account: {
         title: '设置',
+        profile: '个人资料',
         appearance: '外观',
         security: '安全',
         developer: '开发者',
+        email: {
+          title: '邮箱',
+          description: '可选。可用于登录并通过 WeAvatar 展示你的头像。',
+          placeholder: 'name@example.com',
+          save: '保存',
+          updated: '邮箱已更新',
+          invalid: '请输入有效的邮箱地址。',
+        },
         preferences: {
           quotaDisplay: {
             title: '额度展示',

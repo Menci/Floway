@@ -20,7 +20,7 @@ export function PrincipalIdentity({ data, principal }: { data: ScopeExpressionDa
     return group ? <GroupIdentity group={group} /> : <span className="floway-identity text-fui-fg2"><PeopleRegular />{t('permissions.scope.unknown', { id: String(principal.id) })}</span>;
   }
   const user = data.users.find(user => user.id === principal.id);
-  return user ? <UserIdentity isAdmin={user.isAdmin} username={user.username} /> : <span className="floway-identity text-fui-fg2"><PersonRegular />{t('permissions.scope.unknown', { id: String(principal.id) })}</span>;
+  return user ? <UserIdentity email={user.email} isAdmin={user.isAdmin} username={user.username} /> : <span className="floway-identity text-fui-fg2"><PersonRegular />{t('permissions.scope.unknown', { id: String(principal.id) })}</span>;
 }
 
 export function PrincipalPicker({ clearable = false, data, disabled = false, includeAll = false, label, onChange, value }: {
@@ -45,7 +45,7 @@ export function PrincipalPicker({ clearable = false, data, disabled = false, inc
     : present ? principalName(value, data) : t('permissions.scope.unknown', { id: String(value.id) });
   const selectedGroup = value?.kind === 'group' ? data.groups.find(group => group.id === value.id) : undefined;
   const selectedUser = value?.kind === 'user' ? data.users.find(user => user.id === value.id) : undefined;
-  const selectedAvatar = selectedGroup ? <GroupAvatar group={selectedGroup} /> : selectedUser ? <UserAvatar username={selectedUser.username} /> : null;
+  const selectedAvatar = selectedGroup ? <GroupAvatar group={selectedGroup} /> : selectedUser ? <UserAvatar email={selectedUser.email} username={selectedUser.username} /> : null;
   const renderRoot: SlotRenderFunction<ComponentProps<'div'>> = (Component, props) => <Component {...props}>
     {value !== null && present && <span aria-hidden className="floway-principal-picker-avatar">{selectedAvatar}</span>}
     {props.children}

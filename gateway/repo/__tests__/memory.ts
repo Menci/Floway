@@ -163,17 +163,16 @@ import {
 const SEED_ADMIN_USER: User = {
   id: SEED_ADMIN_USER_ID,
   username: 'admin',
+  email: null,
   passwordHash: null,
   isAdmin: true,
   createdAt: new Date(0).toISOString(),
   deletedAt: null,
 };
 
-// Mirror the SQL `username TEXT COLLATE NOCASE` collation: usernames match
-// case-insensitively for both lookup and uniqueness. `USERNAME_PATTERN`
-// restricts usernames to ASCII, so a plain `toLowerCase()` fold is exactly
-// SQLite's NOCASE.
-const usernamesMatch = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+// Mirror the SQL `COLLATE NOCASE` collation on username and email: lookups and
+// uniqueness match case-insensitively.
+const foldAscii = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
 class MemoryUsersRepo implements UsersRepo {
   constructor(
@@ -201,13 +200,24 @@ class MemoryUsersRepo implements UsersRepo {
   }
 
   findByUsername(username: string): Promise<User | null> {
-    const u = this.users.find(u => usernamesMatch(u.username, username) && u.deletedAt === null);
+    const u = this.users.find(u => foldAscii(u.username, username) && u.deletedAt === null);
+    return Promise.resolve(u ? { ...u } : null);
+  }
+
+  findByEmail(email: string): Promise<User | null> {
+    const u = this.users.find(u => u.email !== null && foldAscii(u.email, email) && u.deletedAt === null);
     return Promise.resolve(u ? { ...u } : null);
   }
 
   createNewUser(template: Omit<User, 'id'>): Promise<User> {
-    const collision = this.users.find(u => usernamesMatch(u.username, template.username) && u.deletedAt === null);
-    if (collision) throw new Error(`username taken: ${template.username}`);
+    if (template.deletedAt === null) {
+      if (this.users.some(u => foldAscii(u.username, template.username) && u.deletedAt === null)) {
+        throw new Error(`username taken: ${template.username}`);
+      }
+      if (template.email !== null && this.users.some(u => u.email !== null && foldAscii(u.email, template.email!) && u.deletedAt === null)) {
+        throw new Error(`email taken: ${template.email}`);
+      }
+    }
     const id = this.users.reduce((max, u) => Math.max(max, u.id), 0) + 1;
     const user: User = { ...template, id };
     this.users.push(user);
@@ -215,11 +225,17 @@ class MemoryUsersRepo implements UsersRepo {
   }
 
   async save(user: User, groupIds?: readonly number[]): Promise<void> {
-    // Match SQL's partial unique index `WHERE deleted_at IS NULL`: a clash is
+    // Match SQL's partial unique indexes `WHERE deleted_at IS NULL`: a clash is
     // only meaningful when the new row is also active. A soft-deleted import
-    // can carry a username already in use by an active row without colliding.
-    const collision = this.users.find(u => usernamesMatch(u.username, user.username) && u.deletedAt === null && u.id !== user.id);
-    if (collision && user.deletedAt === null) throw new Error(`username taken: ${user.username}`);
+    // can carry a username or email already in use by an active row without colliding.
+    if (user.deletedAt === null) {
+      if (this.users.some(u => foldAscii(u.username, user.username) && u.deletedAt === null && u.id !== user.id)) {
+        throw new Error(`username taken: ${user.username}`);
+      }
+      if (user.email !== null && this.users.some(u => u.email !== null && foldAscii(u.email, user.email!) && u.deletedAt === null && u.id !== user.id)) {
+        throw new Error(`email taken: ${user.email}`);
+      }
+    }
     const i = this.users.findIndex(u => u.id === user.id);
     if (i >= 0) this.users[i] = { ...user };
     else this.users.push({ ...user });
@@ -312,18 +328,19 @@ class MemoryExternalIdentitiesRepo implements ExternalIdentitiesRepo {
     const users = new Map((await this.users.listIncludingDeleted()).map(user => [user.id, user]));
     return (await this.listAll()).flatMap(({ userId, providerUsername }) => {
       const user = users.get(userId);
-      return user?.deletedAt ? [{ id: userId, username: user.username, providerUsername, deletedAt: user.deletedAt }] : [];
+      return user?.deletedAt ? [{ id: userId, username: user.username, email: user.email, providerUsername, deletedAt: user.deletedAt }] : [];
     });
   }
 
   async provisionUser(input: ExternalUserProvision): Promise<ExternalUserProvisionResult> {
-    const { issuer, subject, providerUsername, idTokenClaims, username, defaultKey, groupIds, createdAt } = input;
+    const { issuer, subject, providerUsername, idTokenClaims, username, email, defaultKey, groupIds, createdAt } = input;
     if (await this.find(issuer, subject)) return 'identity-exists';
     for (const groupId of groupIds) {
       if (!await this.groups.getById(groupId)) return 'group-missing';
     }
     if (await this.users.findByUsername(username)) return 'username-taken';
-    const user = await this.users.createNewUser({ username, passwordHash: null, isAdmin: false, createdAt, deletedAt: null });
+    if (email !== null && await this.users.findByEmail(email)) return 'email-taken';
+    const user = await this.users.createNewUser({ username, email, passwordHash: null, isAdmin: false, createdAt, deletedAt: null });
     this.identities.push({ issuer, subject, userId: user.id, providerUsername, idTokenClaims: structuredClone(idTokenClaims), createdAt });
     await this.apiKeys.save({ ...defaultKey, userId: user.id, createdAt, enabled: true, upstreamIds: null, deletedAt: null, dumpRetentionSeconds: null });
     for (const groupId of groupIds) {
