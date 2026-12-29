@@ -69,6 +69,24 @@ export interface ExternalBlobTextHasher {
 // prefixes cannot retain unbounded memory.
 export const MAX_INLINE_DATA_URL_HEADER_CHARS = 256;
 
+const MAX_SAFE_UTF8_PREFIX_CHARS = Math.floor((Number.MAX_SAFE_INTEGER - 1) / 3);
+
+export const sliceEndOutsideSurrogatePair = (
+  text: string,
+  offset: number,
+  maxChars: number,
+): number => {
+  let end = Math.min(text.length, offset + maxChars);
+  if (end < text.length) {
+    const lastCode = text.charCodeAt(end - 1);
+    const nextCode = text.charCodeAt(end);
+    if (lastCode >= 0xd800 && lastCode <= 0xdbff && nextCode >= 0xdc00 && nextCode <= 0xdfff) {
+      end += 1;
+    }
+  }
+  return end;
+};
+
 const URL_SCHEME_PREFIX = /^[A-Za-z][A-Za-z0-9+.-]{0,63}:(?:\/\/)?/;
 
 export interface InlineDataUrlMatch<TRest extends TextValue = TextValue> {
@@ -447,6 +465,88 @@ const requireBlobStore = (blobStore: LazyTextBlobStore | undefined): LazyTextBlo
     throw new LazyTextBlobError('Cannot unspill LazyText without a fileStore');
   }
   return blobStore;
+};
+
+// Reads at least `min(value.length, maxChars)` leading UTF-16 code units from a
+// `TextValue` using ranged blob reads without unspilling full external blobs,
+// extending by 1 code unit when `maxChars` falls inside a UTF-16 surrogate pair
+// so callers never receive a synthetic lone surrogate.
+//
+// Future `dropPrefix` note: current hot-path prefix consumers (canonical `data:`
+// URLs) split their headers inline at spill time, so `ExternalBlobRef` does not
+// carry a byte offset yet. If a future consumer needs to inspect a spilled blob
+// with `readLazyTextPrefix` and then strip that prefix without unspilling the
+// remainder, implement a `dropPrefix` primitive backed by an optional
+// `rawByteOffset` on `ExternalBlobRef`: forward byte ranges through
+// `readBlobBytes`, streaming JSON (`lazy-json.ts`), multipart streaming, and
+// blob copy paths; update `utf8` `jsonEscapedByteLength` in O(1) by subtracting
+// `jsonEscapedUtf8ByteLength` of the already-read dropped prefix bytes; align
+// `base64-binary` offsets to 3-byte / 4-char quanta (emitting 1-3 unaligned
+// leading chars inline); and drop or algebraically update `PolyHash` `textHash`.
+export const readLazyTextPrefix = async (
+  value: TextValue,
+  maxChars: number,
+  fileStore: LazyTextBlobStore | undefined,
+): Promise<string> => {
+  if (!Number.isSafeInteger(maxChars) || maxChars < 0) {
+    throw new RangeError(`Invalid maxChars for readLazyTextPrefix: ${maxChars}`);
+  }
+  if (maxChars === 0) return '';
+  if (typeof value === 'string') {
+    return value.length <= maxChars ? value : value.slice(0, sliceEndOutsideSurrogatePair(value, 0, maxChars));
+  }
+
+  let collected = '';
+  let store: LazyTextBlobStore | undefined;
+  for (const chunk of value.chunks) {
+    const remaining = maxChars - collected.length;
+    if (remaining <= 0) break;
+
+    if (chunk.kind === 'inline') {
+      const end = sliceEndOutsideSurrogatePair(chunk.text, 0, remaining);
+      collected += end === chunk.text.length ? chunk.text : chunk.text.slice(0, end);
+      continue;
+    }
+
+    const { blob } = chunk;
+    if (blob.rawByteLength === 0) continue;
+    store ??= requireBlobStore(fileStore);
+
+    if (blob.encoding === 'base64-binary') {
+      const rawNeeded = remaining >= blob.textByteLength
+        ? blob.rawByteLength
+        : Math.min(Math.ceil(remaining / 4) * 3, blob.rawByteLength);
+      const prefixBytes = await readBlobBytes(blob, store, { offset: 0, length: rawNeeded });
+      if (prefixBytes.byteLength < rawNeeded) {
+        throw new LazyTextBlobError(
+          `External lazy-text blob truncated: ${blob.fileKey} (expected at least ${rawNeeded} bytes, got ${prefixBytes.byteLength})`,
+        );
+      }
+      const encoded = encodeBase64(prefixBytes);
+      collected += encoded.length <= remaining ? encoded : encoded.slice(0, remaining);
+      continue;
+    }
+
+    // At most 3 UTF-8 bytes encode 1 BMP code unit and 4 bytes encode a 2-unit
+    // surrogate pair, so `3 * remaining + 1` bytes always contain at least
+    // `remaining` UTF-16 code units of complete UTF-8 code points even when up
+    // to 3 trailing bytes belong to an incomplete final 4-byte sequence.
+    const requestBytes = remaining > MAX_SAFE_UTF8_PREFIX_CHARS
+      ? blob.rawByteLength
+      : Math.min(remaining * 3 + 1, blob.rawByteLength);
+    const prefixBytes = await readBlobBytes(blob, store, { offset: 0, length: requestBytes });
+    if (prefixBytes.byteLength < requestBytes) {
+      throw new LazyTextBlobError(
+        `External lazy-text blob truncated: ${blob.fileKey} (expected at least ${requestBytes} bytes, got ${prefixBytes.byteLength})`,
+      );
+    }
+    const decoded = prefixBytes.byteLength >= blob.rawByteLength
+      ? fatalUtf8Decoder.decode(prefixBytes)
+      : new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(prefixBytes, { stream: true });
+    const end = sliceEndOutsideSurrogatePair(decoded, 0, remaining);
+    collected += end === decoded.length ? decoded : decoded.slice(0, end);
+  }
+  return collected;
 };
 
 // Reads at most `maxDecodedBytes` decoded binary bytes from the head of a

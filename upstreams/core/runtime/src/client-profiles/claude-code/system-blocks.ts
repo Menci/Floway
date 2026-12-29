@@ -102,6 +102,10 @@ const FINGERPRINT_SALT_ASCII = '59cf53e54c78';
 // Byte indices into the first user-role text; see FINGERPRINT_SALT_ASCII source.
 const FINGERPRINT_INDICES = [4, 7, 20] as const;
 const MAX_FINGERPRINT_INDEX = Math.max(...FINGERPRINT_INDICES);
+// Every UTF-16 code unit encodes to at least 1 UTF-8 byte, so reading
+// `MAX_FINGERPRINT_INDEX + 1` code units via `readLazyTextPrefix` (which keeps
+// surrogate pairs intact) yields identical UTF-8 bytes at all fingerprint indices.
+export const FINGERPRINT_PREFIX_CHARS = MAX_FINGERPRINT_INDEX + 1;
 
 const encoder = new TextEncoder();
 
@@ -132,7 +136,7 @@ const leadingFingerprintBytes = (
   const inline = inlineFingerprintBytes(extractFirstUserText(body));
   if (inline !== null) return inline;
   if (firstUserTextOverride !== undefined) return encoder.encode(firstUserTextOverride);
-  throw new Error('Cannot compute Claude Code version fingerprint from spilled LazyText; unspill before calling');
+  throw new Error('Cannot compute Claude Code version fingerprint from spilled LazyText; pass a resolved prefix before calling');
 };
 
 // SHA-256(salt + body-derived 3 bytes + version), first 3 hex chars. The
@@ -233,7 +237,7 @@ export const trimCallerCacheBreakpoints = (
     messages,
   };
 };
-export const firstUserFingerprintNeedsUnspill = (text: TextValue): text is LazyText =>
+export const firstUserFingerprintNeedsPrefix = (text: TextValue): text is LazyText =>
   isLazyText(text) && inlineFingerprintBytes(text) === null;
 
 // Billing-attribution block we drop at `system[0]` on the re-mimicry path.

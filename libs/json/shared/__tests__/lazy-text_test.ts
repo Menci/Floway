@@ -14,6 +14,7 @@ import {
   LazyTextBlobError,
   readLazyBase64Bytes,
   readLazyBase64PrefixBytes,
+  readLazyTextPrefix,
   unspillAllLazyText,
   unspillLazyFields,
   unspillLazyText,
@@ -449,5 +450,130 @@ describe('LazyText pure-data rope', () => {
     await expect(readLazyBase64PrefixBytes(single, 8, undefined)).rejects.toBeInstanceOf(LazyTextBlobError);
     const boom = createLazyText([{ kind: 'blob', blob: { ...binBlob, fileKey: 'boom' } }]) as LazyText;
     await expect(readLazyBase64Bytes(boom, store)).rejects.toBeInstanceOf(LazyTextBlobError);
+  });
+
+  it('reads text prefixes via ranged blob gets across utf8 and base64-binary chunks without splitting surrogate pairs', async () => {
+    const emojiBoundaryText = `${'a'.repeat(20)}😀${'x'.repeat(120)}`;
+    const cjkText = '你好世界这是一段很长的中文提示词用于测试多字节前缀读取';
+    const bomText = '\uFEFFleading-bom-payload';
+    const splitBoundaryText = 'a😀bcdefgh';
+    const leadingEmojiText = '😀bcdefgh';
+    const rawBin = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4, 5, 6, 7, 8]);
+    const shortBin = new Uint8Array([0xde, 0xad]);
+
+    const emojiEntry = makeUtf8Blob('utf8/emoji', emojiBoundaryText);
+    const cjkEntry = makeUtf8Blob('utf8/cjk', cjkText);
+    const bomEntry = makeUtf8Blob('utf8/bom', bomText);
+    const splitEntry = makeUtf8Blob('utf8/split', splitBoundaryText);
+    const leadingEmojiEntry = makeUtf8Blob('utf8/lead-emoji', leadingEmojiText);
+    const emptyEntry = makeUtf8Blob('utf8/empty', '');
+    const binEntry = makeBase64Blob('bin/raw', rawBin);
+    const shortBinEntry = makeBase64Blob('bin/short', shortBin);
+    const invalidPrefixBytes = new Uint8Array([0x61, 0xff, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67]);
+    const truncatedEofUtf8Bytes = new Uint8Array([0x61, 0xe4, 0xb8]);
+
+    const blobs = new Map<string, Uint8Array>([
+      [emojiEntry.blob.fileKey, emojiEntry.bytes],
+      [cjkEntry.blob.fileKey, cjkEntry.bytes],
+      [bomEntry.blob.fileKey, bomEntry.bytes],
+      [splitEntry.blob.fileKey, splitEntry.bytes],
+      [leadingEmojiEntry.blob.fileKey, leadingEmojiEntry.bytes],
+      [emptyEntry.blob.fileKey, emptyEntry.bytes],
+      [binEntry.blob.fileKey, rawBin],
+      [shortBinEntry.blob.fileKey, shortBin],
+      ['utf8/invalid', invalidPrefixBytes],
+      ['utf8/eof-trunc', truncatedEofUtf8Bytes],
+      ['utf8/short-read', new Uint8Array([0x61, 0x62])],
+    ]);
+
+    const calls: Array<{ readonly key: string; readonly range: LazyTextBlobByteRange | undefined }> = [];
+    const store: LazyTextBlobStore = {
+      async get(key, range) {
+        calls.push({ key, range });
+        if (key === 'boom') throw new Error('storage down');
+        const value = blobs.get(key) ?? null;
+        if (value === null || range === undefined) return value;
+        return value.subarray(range.offset, range.offset + range.length);
+      },
+      async getStream() {
+        return null;
+      },
+    };
+
+    // Plain strings and inline-satisfied LazyText never touch fileStore.
+    expect(await readLazyTextPrefix('hello', 0, undefined)).toBe('');
+    expect(await readLazyTextPrefix('hello', 10, undefined)).toBe('hello');
+    expect(await readLazyTextPrefix(emojiBoundaryText, 21, undefined)).toBe(`${'a'.repeat(20)}😀`);
+    const inlinePrefixed = createLazyText([
+      { kind: 'inline', text: `${'x'.repeat(20)}😀rest` },
+      { kind: 'blob', blob: emojiEntry.blob },
+    ]) as LazyText;
+    expect(await readLazyTextPrefix(inlinePrefixed, 0, undefined)).toBe('');
+    expect(await readLazyTextPrefix(inlinePrefixed, 21, undefined)).toBe(`${'x'.repeat(20)}😀`);
+    expect(calls).toEqual([]);
+
+    // Invalid maxChars fail fast.
+    for (const bad of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      await expect(readLazyTextPrefix('hello', bad, undefined)).rejects.toThrow(RangeError);
+    }
+
+    // UTF-8 blob ranged reads: keeps surrogate pair intact across boundary so UTF-8 byte 20 matches full text.
+    const lazyEmoji = createLazyText([{ kind: 'blob', blob: emojiEntry.blob }]) as LazyText;
+    const emojiPrefix = await readLazyTextPrefix(lazyEmoji, 21, store);
+    expect(emojiPrefix).toBe(`${'a'.repeat(20)}😀`);
+    expect(textEncoder.encode(emojiPrefix)[20]).toBe(textEncoder.encode(emojiBoundaryText)[20]);
+    expect(calls.at(-1)).toEqual({ key: 'utf8/emoji', range: { offset: 0, length: 64 } });
+
+    // 3-byte CJK chars fit within a single 3*maxChars+1 ranged read.
+    const lazyCjk = createLazyText([{ kind: 'blob', blob: cjkEntry.blob }]) as LazyText;
+    expect(await readLazyTextPrefix(lazyCjk, 7, store)).toBe(cjkText.slice(0, 7));
+    expect(calls.at(-1)).toEqual({ key: 'utf8/cjk', range: { offset: 0, length: 22 } });
+
+    // Cut landing inside a trailing incomplete 4-byte UTF-8 sequence still decodes cleanly.
+    expect(await readLazyTextPrefix(createLazyText([{ kind: 'blob', blob: splitEntry.blob }]), 1, store)).toBe('a');
+    expect(calls.at(-1)).toEqual({ key: 'utf8/split', range: { offset: 0, length: 4 } });
+    expect(await readLazyTextPrefix(createLazyText([{ kind: 'blob', blob: leadingEmojiEntry.blob }]), 1, store)).toBe('😀');
+    expect(calls.at(-1)).toEqual({ key: 'utf8/lead-emoji', range: { offset: 0, length: 4 } });
+
+    // Leading UTF-8 BOM is preserved verbatim.
+    expect(await readLazyTextPrefix(createLazyText([{ kind: 'blob', blob: bomEntry.blob }]), 8, store)).toBe(bomText.slice(0, 8));
+
+    // base64-binary ranged reads align to 3-byte quanta without emitting spurious padding.
+    const lazyBin = createLazyText([{ kind: 'blob', blob: binEntry.blob }]) as LazyText;
+    expect(await readLazyTextPrefix(lazyBin, 5, store)).toBe(binEntry.base64.slice(0, 5));
+    expect(calls.at(-1)).toEqual({ key: 'bin/raw', range: { offset: 0, length: 6 } });
+
+    const lazyShortBin = createLazyText([{ kind: 'blob', blob: shortBinEntry.blob }]) as LazyText;
+    expect(await readLazyTextPrefix(lazyShortBin, 3, store)).toBe(shortBinEntry.base64.slice(0, 3));
+    expect(await readLazyTextPrefix(lazyShortBin, 10, store)).toBe(shortBinEntry.base64);
+
+    // Multi-chunk rope skips 0-byte blobs and reads only the exact remainder from subsequent chunks.
+    calls.length = 0;
+    const mixed = createLazyText([
+      { kind: 'inline', text: 'data:image/png;base64,' },
+      { kind: 'blob', blob: emptyEntry.blob },
+      { kind: 'blob', blob: binEntry.blob },
+    ]) as LazyText;
+    expect(await readLazyTextPrefix(mixed, 27, store)).toBe(`data:image/png;base64,${binEntry.base64.slice(0, 5)}`);
+    expect(calls).toEqual([{ key: 'bin/raw', range: { offset: 0, length: 6 } }]);
+
+    // Error propagation: missing fileStore, missing blob, store error, truncated blob, invalid UTF-8.
+    await expect(readLazyTextPrefix(lazyEmoji, 5, undefined)).rejects.toBeInstanceOf(LazyTextBlobError);
+    await expect(readLazyTextPrefix(createLazyText([{ kind: 'blob', blob: { ...emojiEntry.blob, fileKey: 'missing' } }]), 5, store))
+      .rejects.toBeInstanceOf(LazyTextBlobError);
+    await expect(readLazyTextPrefix(createLazyText([{ kind: 'blob', blob: { ...emojiEntry.blob, fileKey: 'boom' } }]), 5, store))
+      .rejects.toBeInstanceOf(LazyTextBlobError);
+    await expect(readLazyTextPrefix(createLazyText([{
+      kind: 'blob',
+      blob: { ...emojiEntry.blob, fileKey: 'utf8/short-read', rawByteLength: 100, textByteLength: 100, jsonEscapedByteLength: 100 },
+    }]), 5, store)).rejects.toBeInstanceOf(LazyTextBlobError);
+    await expect(readLazyTextPrefix(createLazyText([{
+      kind: 'blob',
+      blob: { fileKey: 'utf8/invalid', encoding: 'utf8', rawByteLength: invalidPrefixBytes.byteLength, textByteLength: invalidPrefixBytes.byteLength, jsonEscapedByteLength: invalidPrefixBytes.byteLength },
+    }]), 2, store)).rejects.toThrow(TypeError);
+    await expect(readLazyTextPrefix(createLazyText([{
+      kind: 'blob',
+      blob: { fileKey: 'utf8/eof-trunc', encoding: 'utf8', rawByteLength: truncatedEofUtf8Bytes.byteLength, textByteLength: truncatedEofUtf8Bytes.byteLength, jsonEscapedByteLength: truncatedEofUtf8Bytes.byteLength },
+    }]), 5, store)).rejects.toThrow(TypeError);
   });
 });

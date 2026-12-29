@@ -31,5 +31,4 @@ export {
   jsonEscapedStringUtf8ByteLength,
   jsonEscapedUtf8ByteLength,
   replaceJsonValue,
-  sliceEndOutsideSurrogatePair,
 } from './json-encode.ts';
