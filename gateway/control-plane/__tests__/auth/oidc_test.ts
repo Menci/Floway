@@ -177,6 +177,13 @@ test.each([['alice@example.com', 'alice-example.com'], ['张三', 'sso-user'], [
   expect((await signIn({ claims: { preferred_username: preferred } })).body.user.username).toBe(username);
 });
 
+test('falls back to email when preferred_username is absent', async () => {
+  const { repo, signIn } = await setup();
+  const signedIn = await signIn({ claims: { preferred_username: undefined, email: 'alice@example.com' } });
+  expect(signedIn.body.user.username).toBe('alice-example.com');
+  expect(await repo.externalIdentities.getByUserId(signedIn.body.user.id)).toMatchObject({ providerUsername: 'alice@example.com' });
+});
+
 test('a deleted user is refused until an administrator releases the account, and then starts over', async () => {
   const { adminSession, signIn } = await setup();
   const { id } = (await signIn()).body.user;

@@ -9,6 +9,9 @@ import { createOAuthFlightRegistry } from '@floway-dev/upstream';
 const REQUEST_TIMEOUT_MS = 10_000;
 const DISCOVERY_TTL_MS = 5 * 60 * 1000;
 
+const nonEmptyClaim = (value: unknown): string | null =>
+  typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
+
 export interface ProviderAccount {
   readonly issuer: string;
   readonly subject: string;
@@ -185,11 +188,10 @@ export const completeAuthorization = async (
     throw providerFailure(tokenFailureCode(error), error);
   }
   if (claims.sub === '') throw new SignInFailure('rejected', 'the ID token has an empty subject');
-  const { preferred_username: username } = claims;
   return {
     issuer: claims.iss,
     subject: claims.sub,
-    preferredUsername: typeof username === 'string' && username.trim() !== '' ? username.trim() : null,
+    preferredUsername: nonEmptyClaim(claims.preferred_username) ?? nonEmptyClaim(claims.email),
     idTokenClaims: claims,
   };
 };
