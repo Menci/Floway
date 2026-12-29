@@ -19,6 +19,7 @@ import {
   OutcomeMessageBar,
   RouteLink,
   SecretInput,
+  SETTINGS_CONTROL_WIDTH_CLASS,
   SettingsExpander,
   SettingsExpanderItem,
   SettingsSwitch,
@@ -30,8 +31,6 @@ import {
   useOutcomeToasts,
 } from '@floway-dev/web-ui';
 import { Button, Field, Spinner, Text } from '@floway-dev/web-winui';
-
-const CONTROL_SLOT_CLASS = 'w-[360px] max-w-full';
 
 type ValidationErrors = Partial<Record<Exclude<keyof SingleSignOnSettings, 'enabled'>, string>> & {
   sitePublicOrigin?: string;
@@ -207,189 +206,171 @@ export function SingleSignOnSection({ groups, initialSettings, sitePublicOrigin 
         toggledOn={draft.enabled}
       >
         <SettingsExpanderItem
-          action={<div className={CONTROL_SLOT_CLASS}>
-            <div className={`flex items-center justify-between gap-2 min-w-0 rounded-[var(--winui-control-corner-radius)] border border-solid border-[var(--winui-control-stroke-default)] bg-[var(--winui-subtle-fill-secondary)] pl-3 pr-1 ${CONTROL_ROW_CLASS}`}>
-              {redirectUri !== null ? (
-                <>
-                  <TruncationTooltip content={redirectUri} relationship="label">
-                    {ref => <Text block className="winui-focus-rect text-fui-fg2 select-all min-w-0" font="monospace" ref={ref} size={200} tabIndex={0} truncate wrap={false}>{redirectUri}</Text>}
-                  </TruncationTooltip>
-                  <TooltipIconButton
-                    className="flex-none"
-                    icon={copyOutcomeIcon(outcomeFor())}
-                    label={copyLabel(outcomeFor(), t('ui.copy.action'))}
-                    onClick={() => copy(redirectUri)}
-                  />
-                </>
-              ) : (
-                <Text className="text-fui-fg3" size={200}>{t('settings.singleSignOn.redirectUriPending')}</Text>
-              )}
+          action={redirectUri !== null ? (
+            <div className={SETTINGS_CONTROL_WIDTH_CLASS}>
+              <div className={`flex items-center justify-between gap-2 min-w-0 rounded-[var(--winui-control-corner-radius)] border border-solid border-[var(--winui-control-stroke-default)] bg-[var(--winui-subtle-fill-secondary)] pl-3 pr-1 ${CONTROL_ROW_CLASS}`}>
+                <TruncationTooltip content={redirectUri} relationship="label">
+                  {ref => <Text block className="winui-focus-rect text-fui-fg2 select-all min-w-0" font="monospace" ref={ref} size={200} tabIndex={0} truncate wrap={false}>{redirectUri}</Text>}
+                </TruncationTooltip>
+                <TooltipIconButton
+                  className="flex-none"
+                  icon={copyOutcomeIcon(outcomeFor())}
+                  label={copyLabel(outcomeFor(), t('ui.copy.action'))}
+                  onClick={() => copy(redirectUri)}
+                />
+              </div>
             </div>
-            {validationErrors.sitePublicOrigin && (
-              <Text block className={`mt-1 ${dangerTextClass}`} size={200}>
-                {validationErrors.sitePublicOrigin}
-              </Text>
-            )}
-          </div>}
-          description={t('settings.singleSignOn.redirectUriHint')}
+          ) : (
+            <Text className="text-fui-fg3" size={300}>{t('settings.singleSignOn.redirectUriUnset')}</Text>
+          )}
+          description={validationErrors.sitePublicOrigin ? (
+            <Text className={dangerTextClass} size={200}>{validationErrors.sitePublicOrigin}</Text>
+          ) : redirectUri === null ? (
+            t('settings.singleSignOn.redirectUriPending')
+          ) : (
+            t('settings.singleSignOn.redirectUriHint')
+          )}
           header={t('settings.singleSignOn.redirectUri')}
         />
 
         <SettingsExpanderItem
-          action={<div className={CONTROL_SLOT_CLASS}>
-            <Field
-              validationMessage={validationErrors.providerName}
-              validationState={validationErrors.providerName ? 'error' : 'none'}
-            >
-              <Input
-                aria-label={t('settings.singleSignOn.providerName')}
-                autoComplete="off"
-                disabled={busy}
-                maxLength={SINGLE_SIGN_ON_PROVIDER_NAME_MAX_LENGTH}
-                onChange={(_, data) => patch({ providerName: data.value })}
-                placeholder={t('settings.singleSignOn.providerNamePlaceholder')}
-                value={draft.providerName}
-              />
-            </Field>
-          </div>}
+          action={<Field
+            validationMessage={validationErrors.providerName}
+            validationState={validationErrors.providerName ? 'error' : 'none'}
+          >
+            <Input
+              aria-label={t('settings.singleSignOn.providerName')}
+              autoComplete="off"
+              disabled={busy}
+              maxLength={SINGLE_SIGN_ON_PROVIDER_NAME_MAX_LENGTH}
+              onChange={(_, data) => patch({ providerName: data.value })}
+              placeholder={t('settings.singleSignOn.providerNamePlaceholder')}
+              value={draft.providerName}
+            />
+          </Field>}
           description={t('settings.singleSignOn.providerNameHint')}
           header={t('settings.singleSignOn.providerName')}
         />
 
         <SettingsExpanderItem
-          action={<div className={CONTROL_SLOT_CLASS}>
-            <Field
-              validationMessage={effectiveIssuerError}
-              validationState={effectiveIssuerError ? 'error' : 'none'}
-            >
-              <Input
-                aria-label={t('settings.singleSignOn.issuer')}
-                autoComplete="off"
-                disabled={busy}
-                onChange={(_, data) => patch({ issuer: data.value })}
-                placeholder={t('settings.singleSignOn.issuerPlaceholder')}
-                spellCheck={false}
-                value={draft.issuer}
-              />
-            </Field>
-          </div>}
+          action={<Field
+            validationMessage={effectiveIssuerError}
+            validationState={effectiveIssuerError ? 'error' : 'none'}
+          >
+            <Input
+              aria-label={t('settings.singleSignOn.issuer')}
+              autoComplete="off"
+              disabled={busy}
+              onChange={(_, data) => patch({ issuer: data.value })}
+              placeholder={t('settings.singleSignOn.issuerPlaceholder')}
+              spellCheck={false}
+              value={draft.issuer}
+            />
+          </Field>}
           description={t('settings.singleSignOn.issuerHint')}
           header={t('settings.singleSignOn.issuer')}
         />
 
         <SettingsExpanderItem
-          action={<div className={CONTROL_SLOT_CLASS}>
-            <Field
-              validationMessage={validationErrors.clientId}
-              validationState={validationErrors.clientId ? 'error' : 'none'}
-            >
-              <Input
-                aria-label={t('settings.singleSignOn.clientId')}
-                autoComplete="off"
-                disabled={busy}
-                onChange={(_, data) => patch({ clientId: data.value })}
-                spellCheck={false}
-                value={draft.clientId}
-              />
-            </Field>
-          </div>}
+          action={<Field
+            validationMessage={validationErrors.clientId}
+            validationState={validationErrors.clientId ? 'error' : 'none'}
+          >
+            <Input
+              aria-label={t('settings.singleSignOn.clientId')}
+              autoComplete="off"
+              disabled={busy}
+              onChange={(_, data) => patch({ clientId: data.value })}
+              spellCheck={false}
+              value={draft.clientId}
+            />
+          </Field>}
           header={t('settings.singleSignOn.clientId')}
         />
 
         <SettingsExpanderItem
-          action={<div className={CONTROL_SLOT_CLASS}>
-            <Field
-              validationMessage={validationErrors.clientSecret}
-              validationState={validationErrors.clientSecret ? 'error' : 'none'}
-            >
-              <SecretInput
-                aria-label={t('settings.singleSignOn.clientSecret')}
-                autoComplete="new-password"
-                contentAfter={<TooltipIconButton
-                  disabled={busy}
-                  icon={secretVisible ? <EyeOffRegular /> : <EyeRegular />}
-                  label={t(secretVisible ? 'settings.singleSignOn.hideSecret' : 'settings.singleSignOn.showSecret')}
-                  onClick={() => setSecretVisible(value => !value)}
-                />}
+          action={<Field
+            validationMessage={validationErrors.clientSecret}
+            validationState={validationErrors.clientSecret ? 'error' : 'none'}
+          >
+            <SecretInput
+              aria-label={t('settings.singleSignOn.clientSecret')}
+              autoComplete="new-password"
+              contentAfter={<TooltipIconButton
                 disabled={busy}
-                onChange={(_, data) => patch({ clientSecret: data.value })}
-                revealed={secretVisible}
-                value={draft.clientSecret}
-              />
-            </Field>
-          </div>}
+                icon={secretVisible ? <EyeOffRegular /> : <EyeRegular />}
+                label={t(secretVisible ? 'settings.singleSignOn.hideSecret' : 'settings.singleSignOn.showSecret')}
+                onClick={() => setSecretVisible(value => !value)}
+              />}
+              disabled={busy}
+              onChange={(_, data) => patch({ clientSecret: data.value })}
+              revealed={secretVisible}
+              value={draft.clientSecret}
+            />
+          </Field>}
           header={t('settings.singleSignOn.clientSecret')}
         />
 
         <SettingsExpanderItem
-          action={<div className={CONTROL_SLOT_CLASS}>
-            <Field
-              validationMessage={validationErrors.scopes}
-              validationState={validationErrors.scopes ? 'error' : 'none'}
-            >
-              <Input
-                aria-label={t('settings.singleSignOn.scopes')}
-                autoComplete="off"
-                disabled={busy}
-                onChange={(_, data) => patch({ scopes: data.value })}
-                placeholder={t('settings.singleSignOn.scopesPlaceholder')}
-                spellCheck={false}
-                value={draft.scopes}
-              />
-            </Field>
-          </div>}
+          action={<Field
+            validationMessage={validationErrors.scopes}
+            validationState={validationErrors.scopes ? 'error' : 'none'}
+          >
+            <Input
+              aria-label={t('settings.singleSignOn.scopes')}
+              autoComplete="off"
+              disabled={busy}
+              onChange={(_, data) => patch({ scopes: data.value })}
+              placeholder={t('settings.singleSignOn.scopesPlaceholder')}
+              spellCheck={false}
+              value={draft.scopes}
+            />
+          </Field>}
           description={t('settings.singleSignOn.scopesHint')}
           header={t('settings.singleSignOn.scopes')}
         />
 
         <SettingsExpanderItem
-          action={<div className={CONTROL_SLOT_CLASS}>
-            <Field
-              validationMessage={validationErrors.defaultGroupIds}
-              validationState={validationErrors.defaultGroupIds ? 'error' : 'none'}
-            >
-              <GroupsCombobox
-                allSelectedMessage={t('settings.singleSignOn.allGroupsSelected')}
-                disabled={busy || (groups.length === 0 && draft.defaultGroupIds.length === 0)}
-                groups={groups}
-                label={t('settings.singleSignOn.defaultGroups')}
-                onChange={ids => patch({ defaultGroupIds: ids })}
-                placeholder={t('settings.singleSignOn.chooseGroups')}
-                removeLabel={name => t('settings.singleSignOn.removeGroup', { name })}
-                unavailableLabel={id => t('settings.singleSignOn.unavailableGroup', { id: String(id) })}
-                value={draft.defaultGroupIds}
-              />
-            </Field>
-            {draft.defaultGroupIds.length === 0 && (
-              <Text block className="mt-1 text-fui-fg2" size={200}>
-                {t('settings.singleSignOn.defaultGroupsEmptyWarning')}
-              </Text>
-            )}
-          </div>}
+          action={<Field
+            validationMessage={validationErrors.defaultGroupIds}
+            validationState={validationErrors.defaultGroupIds ? 'error' : 'none'}
+          >
+            <GroupsCombobox
+              allSelectedMessage={t('settings.singleSignOn.allGroupsSelected')}
+              disabled={busy || (groups.length === 0 && draft.defaultGroupIds.length === 0)}
+              groups={groups}
+              label={t('settings.singleSignOn.defaultGroups')}
+              onChange={ids => patch({ defaultGroupIds: ids })}
+              placeholder={t('settings.singleSignOn.chooseGroups')}
+              removeLabel={name => t('settings.singleSignOn.removeGroup', { name })}
+              unavailableLabel={id => t('settings.singleSignOn.unavailableGroup', { id: String(id) })}
+              value={draft.defaultGroupIds}
+            />
+          </Field>}
           description={groups.length === 0
             ? <Trans i18nKey="settings.singleSignOn.defaultGroupsEmptyHint" components={[<RouteLink key="groups" to="/dashboard/admin/users?tab=groups" />]} />
-            : t('settings.singleSignOn.defaultGroupsHint')}
+            : draft.defaultGroupIds.length === 0
+              ? t('settings.singleSignOn.defaultGroupsEmptyWarning')
+              : t('settings.singleSignOn.defaultGroupsHint')}
           header={t('settings.singleSignOn.defaultGroups')}
         />
 
         <SettingsExpanderItem
-          action={<div className={CONTROL_SLOT_CLASS}>
-            <Field
-              validationMessage={validationErrors.sessionTtlHours}
-              validationState={validationErrors.sessionTtlHours ? 'error' : 'none'}
-            >
-              <Input
-                aria-label={t('settings.singleSignOn.sessionTtlHours')}
-                disabled={busy}
-                inputMode="numeric"
-                max={SINGLE_SIGN_ON_SESSION_MAX_HOURS}
-                min={1}
-                onChange={(_, data) => setSessionTtlInput(data.value)}
-                type="number"
-                value={sessionTtlInput}
-              />
-            </Field>
-          </div>}
+          action={<Field
+            validationMessage={validationErrors.sessionTtlHours}
+            validationState={validationErrors.sessionTtlHours ? 'error' : 'none'}
+          >
+            <Input
+              aria-label={t('settings.singleSignOn.sessionTtlHours')}
+              disabled={busy}
+              inputMode="numeric"
+              max={SINGLE_SIGN_ON_SESSION_MAX_HOURS}
+              min={1}
+              onChange={(_, data) => setSessionTtlInput(data.value)}
+              type="number"
+              value={sessionTtlInput}
+            />
+          </Field>}
           description={t('settings.singleSignOn.sessionTtlHoursHint')}
           header={t('settings.singleSignOn.sessionTtlHours')}
         />

@@ -12,7 +12,7 @@ import { listOwnPasskeys, type PasskeyListResponse } from '../api/passkeys';
 import { codexPreviewFromModelsResult, type CodexModelsPreview } from '../components/client-settings/codex-auto-approval-card';
 import { ClientSettingsSection } from '../components/client-settings/section';
 import { ClientSettingsSectionHeader } from '../components/client-settings/section-header';
-import { AccountPasskeysSlot } from '../components/settings/passkeys-section';
+import { AccountPasskeysCard } from '../components/settings/passkeys-card';
 import { UserAvatar } from '../components/users/avatar';
 import { setLanguage } from '../i18n';
 import { useTranslation } from '../i18n/translation';
@@ -58,11 +58,8 @@ const useStyles = makeStyles({
     minWidth: 0,
     textTransform: 'uppercase',
   },
-  // Read-only value text stays transparent to pointer hit-testing so hovering
-  // or clicking over the value activates the clickable SettingsCard row itself.
   emailReadout: {
     maxWidth: 'min(280px, 100%)',
-    pointerEvents: 'none',
   },
 });
 
@@ -170,22 +167,13 @@ export default function DashboardSettings({ loaderData }: Route.ComponentProps) 
                 icon={<LockClosed24Regular />}
                 onClick={() => setPasswordOpen(true)}
               />
-              <AccountPasskeysSlot
+              <AccountPasskeysCard
                 initialData={loaderData.passkeys}
                 loadError={loaderData.passkeysError}
-                placement="account-cards"
               />
             </>
           )}
         </div>
-
-        {!user.hasExternalIdentity && (
-          <AccountPasskeysSlot
-            initialData={loaderData.passkeys}
-            loadError={loaderData.passkeysError}
-            placement="standalone-section"
-          />
-        )}
 
         <div className={SETTINGS_SECTION_HEADER_CLASS}><SectionHeader level={4} title={t('settings.account.appearance')} /></div>
         <PreferencesSection />
@@ -330,8 +318,8 @@ function EmailDialog({
       onOpenChange={(_, data) => { if (!data.open && !saving) close(); }}
       onSubmit={() => void handleSubmit(submit)()}
       open={open}
-      surfaceClassName="!w-[min(430px,calc(100vw-48px))]"
       title={<DialogTitle>{t('settings.account.email.editTitle')}</DialogTitle>}
+      width="compact"
     >
       <Controller
         control={control}
@@ -536,8 +524,8 @@ function PasswordDialog({ onOpenChange, open }: { onOpenChange: (open: boolean) 
     onOpenChange={(_, data) => { if (!data.open && !saving) onOpenChange(false); }}
     onSubmit={() => void handleSubmit(submit)()}
     open={open}
-    surfaceClassName="!w-[min(430px,calc(100vw-48px))]"
     title={<DialogTitle>{t('settings.account.password.title')}</DialogTitle>}
+    width="compact"
   >
     <Controller
       control={control}

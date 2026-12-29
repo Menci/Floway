@@ -204,58 +204,59 @@ export default function DashboardAdminSiteSettings({ loaderData }: Route.Compone
           ? <OutcomeMessageBar>{loaderData.error}</OutcomeMessageBar>
           : <form className="grid gap-1" onSubmit={event => void handleSubmit(submit)(event)}>
               <SettingsCard
-                action={<div className="w-[var(--floway-select-min-width,var(--winui-combo-box-min-width))] max-w-full">
-                  <Controller
-                    control={control}
-                    name="siteName"
-                    render={({ field }) => (
-                      <Field
-                        validationMessage={errors.siteName?.message ? t(errors.siteName.message, { max: SITE_NAME_MAX_LENGTH }) : undefined}
-                        validationState={errors.siteName ? 'error' : 'none'}
-                      >
-                        <Input
-                          {...field}
-                          aria-label={t('settings.site.name')}
-                          disabled={saving}
-                          maxLength={SITE_NAME_MAX_LENGTH}
-                          placeholder={t('settings.site.namePlaceholder')}
-                        />
-                      </Field>
-                    )}
-                  />
-                </div>}
+                action={<Controller
+                  control={control}
+                  name="siteName"
+                  render={({ field }) => (
+                    <Field
+                      validationMessage={errors.siteName?.message ? t(errors.siteName.message, { max: SITE_NAME_MAX_LENGTH }) : undefined}
+                      validationState={errors.siteName ? 'error' : 'none'}
+                    >
+                      <Input
+                        {...field}
+                        aria-label={t('settings.site.name')}
+                        disabled={saving}
+                        maxLength={SITE_NAME_MAX_LENGTH}
+                        placeholder={t('settings.site.namePlaceholder')}
+                      />
+                    </Field>
+                  )}
+                />}
                 description={t('settings.site.nameHint')}
                 header={t('settings.site.name')}
                 icon={<TextEditStyle24Regular />}
               />
 
               <SettingsCard
-                action={<div className="w-[360px] max-w-full">
-                  <Controller
-                    control={control}
-                    name="publicOrigin"
-                    render={({ field }) => (
-                      <Field
-                        hint={showIpPasskeyHint ? t('settings.site.publicOriginIpPasskeyHint') : undefined}
-                        validationMessage={publicOriginValidationMessage}
-                        validationState={publicOriginValidationMessage ? 'error' : 'none'}
-                      >
-                        <Input
-                          {...field}
-                          aria-label={t('settings.site.publicOrigin')}
-                          autoComplete="off"
-                          disabled={saving}
-                          placeholder={t('settings.site.publicOriginPlaceholder')}
-                          spellCheck={false}
-                        />
-                      </Field>
-                    )}
-                  />
-                </div>}
+                action={<Controller
+                  control={control}
+                  name="publicOrigin"
+                  render={({ field }) => (
+                    <Field
+                      validationMessage={publicOriginValidationMessage}
+                      validationState={publicOriginValidationMessage ? 'error' : 'none'}
+                    >
+                      <Input
+                        {...field}
+                        aria-label={t('settings.site.publicOrigin')}
+                        autoComplete="off"
+                        disabled={saving}
+                        placeholder={t('settings.site.publicOriginPlaceholder')}
+                        spellCheck={false}
+                      />
+                    </Field>
+                  )}
+                />}
                 description={t('settings.site.publicOriginHint')}
                 header={t('settings.site.publicOrigin')}
                 icon={<Globe24Regular />}
               />
+
+              {showIpPasskeyHint && (
+                <OutcomeMessageBar intent="warning">
+                  {t('settings.site.publicOriginIpPasskeyHint')}
+                </OutcomeMessageBar>
+              )}
 
               <SettingsCard
                 action={<Controller

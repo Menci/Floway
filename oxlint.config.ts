@@ -904,6 +904,7 @@ export default defineConfig({
       ],
       rules: {
         'floway/no-middle-dot': 'error',
+        'floway/settings-row-contract': 'error',
       },
     },
     {

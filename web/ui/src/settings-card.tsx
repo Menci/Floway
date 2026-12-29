@@ -41,6 +41,11 @@ export const SETTINGS_CARD_TRIGGER_PROPS: Readonly<{ readonly [TRIGGER_MARKER]: 
   [TRIGGER_MARKER]: '',
 });
 
+// Applies the settings row's canonical control width to compound custom action
+// boxes (for example a read-only copyable value box or a field with a trailing
+// hint) without hardcoding pixel widths at call sites.
+export const SETTINGS_CONTROL_WIDTH_CLASS = '!w-[var(--floway-settings-control-width,var(--winui-combo-box-min-width))] max-w-full';
+
 // SettingsCardWrapThreshold 476 and SettingsCardWrapNoIconThreshold 286. The
 // toolkit's ControlSizeTrigger activates on `MinWidth <= ActualWidth <
 // MaxWidth`, so range syntax keeps the two states the disjoint pair the
@@ -240,39 +245,78 @@ const useStyles = makeStyles({
     textAlign: 'start',
     width: '100%',
   },
-  // A floor under a select, whose width otherwise tracks the value it currently
-  // shows, leaving a column of rows with no edge to line up on. Only a select
-  // reads the variable; ./fluent-form-controls.tsx declares it.
-  //
-  // One component, one floor: a card and an expander are the same row, and
-  // whether a row happens to be expandable says nothing about the control the
-  // floor sizes. The API keys retention row is the case that settles it -- the
-  // same row renders as a card or as an expander depending on its own value and
-  // on whether the key exists yet, so a floor scoped to one form would move
-  // that row's width for a reason unrelated to what the row says.
-  //
-  // It applies at every width, as SettingsCardContentMinWidth does -- the
-  // narrow states give the control a line of its own, which is where the room
-  // comes from. The 200 is ours, not the toolkit's 120.
+  // One shared control measure for trailing inputs and selects in a settings
+  // row so adjacent rows line up along one edge. Selects use it as a min-width
+  // so long option labels never clip; text inputs (and fields wrapping them)
+  // have no intrinsic content width and take it as their width, capped at 100%
+  // so wrapped narrow rows stay inside the card. The 200px measure is ours,
+  // matching CommunityToolkit's trailing control column while holding both
+  // cards and expanders to one edge.
   // https://github.com/CommunityToolkit/Windows/blob/c076d3dd722e43204ffbeb16057090f8498c8166/components/SettingsControls/src/SettingsCard/SettingsCard.xaml#L146-L170
-  //
-  // Wrapped, the control takes the row below and starts at the icon column.
-  // The order keeps an expander's chevron up on the header line: flex fills its
-  // lines in order-modified order, so a 100%-wide control would otherwise carry
-  // the chevron down with it.
   // https://github.com/CommunityToolkit/Windows/blob/c076d3dd722e43204ffbeb16057090f8498c8166/components/SettingsControls/src/SettingsCard/SettingsCard.xaml#L313-L345
   // https://github.com/CommunityToolkit/Windows/blob/c076d3dd722e43204ffbeb16057090f8498c8166/components/SettingsControls/src/SettingsCard/SettingsCard.xaml#L453-L458
   action: {
-    '--floway-select-min-width': '200px',
+    '--floway-settings-control-width': '200px',
+    '--floway-select-min-width': 'var(--floway-settings-control-width)',
+    // Trailing controls stay at their natural width on desktop so long header
+    // descriptions never crush buttons onto two lines before the 476px wrap.
+    flexShrink: 0,
     // Above the disclosure's stretched target, so the control it holds keeps its
     // own clicks rather than opening the row.
     position: 'relative',
     zIndex: 1,
+    '& > .fui-Button': {
+      whiteSpace: 'nowrap',
+    },
+    '& .fui-Input': {
+      maxWidth: '100%',
+      width: 'var(--floway-settings-control-width)',
+    },
+    '& .fui-TagPickerControl': {
+      boxSizing: 'border-box',
+      maxWidth: '100%',
+      width: 'var(--floway-settings-control-width)',
+    },
+    '& > .fui-Field:has(.fui-Input)': {
+      maxWidth: '100%',
+      width: 'var(--floway-settings-control-width)',
+    },
+    '& > .fui-Field:has(.fui-Input) .fui-Input': {
+      width: '100%',
+    },
+    '& > .fui-Field:has(.fui-Combobox)': {
+      maxWidth: '100%',
+      width: 'var(--floway-settings-control-width)',
+    },
+    '& > .fui-Field:has(.fui-Combobox) .fui-Combobox': {
+      width: '100%',
+    },
+    '& > .fui-Field:has(.fui-TagPickerControl)': {
+      maxWidth: '100%',
+      width: 'var(--floway-settings-control-width)',
+    },
+    '& > .fui-Field:has(.fui-TagPickerControl) .fui-TagPickerControl': {
+      width: '100%',
+    },
     [WRAPPED]: {
+      '--floway-settings-control-width': '100%',
       flexBasis: `calc(100% - ${ICON_COLUMN_VAR})`,
+      flexShrink: 1,
       marginInlineStart: ICON_COLUMN_VAR,
       minWidth: 0,
       order: 1,
+      '& > .fui-Dropdown': { width: '100%' },
+      '& > .fui-Combobox': { width: '100%' },
+      '& > .fui-Field': { width: '100%' },
+    },
+  },
+  // On clickable rows and expandable headers, read-only action text lets hover
+  // and clicks pass straight through to the stretched disclosure underneath
+  // while real controls retain their own pointer target.
+  actionPassthrough: {
+    pointerEvents: 'none',
+    '& :is(a, button, input, select, textarea, [tabindex], [role="button"], [role="combobox"], [role="switch"], [role="checkbox"], .fui-Switch, .fui-Input, .fui-Dropdown, .fui-Combobox)': {
+      pointerEvents: 'auto',
     },
   },
   expanderNoIcon: {
@@ -571,7 +615,7 @@ export function SettingsCard({
           type="button"
         />}
       <CardText description={description} header={header} icon={icon} iconClassName={iconClassName} />
-      {action !== undefined && <span className={styles.action} {...{ [ACTION_MARKER]: '' }}>{action}</span>}
+      {action !== undefined && <span className={mergeClasses(styles.action, isClickable && styles.actionPassthrough)} {...{ [ACTION_MARKER]: '' }}>{action}</span>}
       {showActionIcon && <span aria-hidden className={styles.actionIcon}>
         {actionIcon ?? <DefaultActionChevron />}
       </span>}
@@ -813,7 +857,7 @@ export function SettingsExpander({
         type="button"
       />}
       <CardText description={description} header={header} icon={icon} id={headerId} />
-      {action !== undefined && <span className={mergeClasses(styles.action, expandable && styles.expanderAction)} {...{ [ACTION_MARKER]: '' }}>{action}</span>}
+      {action !== undefined && <span className={mergeClasses(styles.action, expandable && styles.expanderAction, expandable && styles.actionPassthrough)} {...{ [ACTION_MARKER]: '' }}>{action}</span>}
       {expandable && <span aria-hidden className={styles.chevron}>
         <svg className={mergeClasses(styles.chevronGlyph, isOpen && styles.chevronOpen)} width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
           <path d="M3.15 5.65c.2-.2.5-.2.7 0L8 9.79l4.15-4.14a.5.5 0 0 1 .7.7l-4.5 4.5a.5.5 0 0 1-.7 0l-4.5-4.5a.5.5 0 0 1 0-.7Z" />

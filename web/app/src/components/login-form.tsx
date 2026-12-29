@@ -10,7 +10,6 @@ import {
 import { SINGLE_SIGN_ON_ERROR_PARAM, singleSignOnFailureMessage } from '../auth/single-sign-on';
 import { Trans, useTranslation } from '../i18n/translation';
 import { useBootstrapStore } from '../stores/bootstrap-store';
-import { usePasskeyUiVariantStore } from '../stores/passkey-ui-variant-store';
 import { FlowayLogo } from './logo';
 import { Input, CONTROL_ROW_CLASS, OutcomeMessageBar, Panel } from '@floway-dev/web-ui';
 import { Button, Field, Spinner } from '@floway-dev/web-winui';
@@ -65,7 +64,6 @@ export function LoginForm() {
   const singleSignOn = useBootstrapStore(state => state.singleSignOn);
   const passkey = useBootstrapStore(state => state.passkey);
   const publicOrigin = useBootstrapStore(state => state.publicOrigin);
-  const loginVariant = usePasskeyUiVariantStore(state => state.login);
   const [searchParams, setSearchParams] = useSearchParams();
   const singleSignOnError = searchParams.get(SINGLE_SIGN_ON_ERROR_PARAM);
   const clearSingleSignOnError = () => setSearchParams(current => {
@@ -181,19 +179,7 @@ export function LoginForm() {
   const usernameError = errors.username;
   const passwordMessage = errors.password ?? credentialError ?? null;
   const showPasskey = passkey !== null;
-  const showDivider = singleSignOn !== null || (showPasskey && loginVariant === 'divider-group');
-
-  const passkeyButton = (labelKey: 'auth.passkey.action' | 'auth.passkey.shortAction', className: string) => (
-    <Button
-      className={className}
-      disabledFocusable={isBusy}
-      icon={isPasskeyPending ? <Spinner size="tiny" /> : <PersonPasskey20Regular />}
-      onClick={() => void handlePasskeySignIn()}
-      type="button"
-    >
-      {t(labelKey)}
-    </Button>
-  );
+  const showAlternativeSignIn = singleSignOn !== null || showPasskey;
 
   return (
     <Panel className="relative w-[min(440px,100%)]">
@@ -255,40 +241,14 @@ export function LoginForm() {
           />
         </Field>
 
-        {showPasskey && loginVariant === 'inline-pair' ? (
-          <div className="mt-3.5 grid grid-cols-[auto_1fr] gap-2 max-[360px]:grid-cols-1">
-            {passkeyButton('auth.passkey.shortAction', CONTROL_ROW_CLASS)}
-            <Button
-              appearance="primary"
-              className={`w-full ${CONTROL_ROW_CLASS}`}
-              disabledFocusable={isBusy}
-              type="submit"
-            >
-              {t('auth.login.submit')}
-            </Button>
-          </div>
-        ) : showPasskey && loginVariant === 'below-submit' ? (
-          <div className="mt-3.5 grid gap-2">
-            <Button
-              appearance="primary"
-              className={`w-full ${CONTROL_ROW_CLASS}`}
-              disabledFocusable={isBusy}
-              type="submit"
-            >
-              {t('auth.login.submit')}
-            </Button>
-            {passkeyButton('auth.passkey.action', `w-full ${CONTROL_ROW_CLASS}`)}
-          </div>
-        ) : (
-          <Button
-            appearance="primary"
-            className={`mt-3.5 w-full ${CONTROL_ROW_CLASS}`}
-            disabledFocusable={isBusy}
-            type="submit"
-          >
-            {t('auth.login.submit')}
-          </Button>
-        )}
+        <Button
+          appearance="primary"
+          className={`mt-3.5 w-full ${CONTROL_ROW_CLASS}`}
+          disabledFocusable={isBusy}
+          type="submit"
+        >
+          {t('auth.login.submit')}
+        </Button>
 
         <p className="m-0 text-center text-fui-base200 leading-[var(--lineHeightBase300)] text-fui-fg2">
           <Trans
@@ -302,7 +262,7 @@ export function LoginForm() {
         </p>
       </form>
 
-      {showDivider && (
+      {showAlternativeSignIn && (
         <>
           <div className="my-1 flex items-center gap-3" role="separator">
             <span className="flex-1 border-t border-t-solid border-fui-divider" />
@@ -310,7 +270,17 @@ export function LoginForm() {
             <span className="flex-1 border-t border-t-solid border-fui-divider" />
           </div>
           <div className="grid gap-2">
-            {showPasskey && loginVariant === 'divider-group' && passkeyButton('auth.passkey.action', `w-full ${CONTROL_ROW_CLASS}`)}
+            {showPasskey && (
+              <Button
+                className={`w-full ${CONTROL_ROW_CLASS}`}
+                disabledFocusable={isBusy}
+                icon={isPasskeyPending ? <Spinner size="tiny" /> : <PersonPasskey20Regular />}
+                onClick={() => void handlePasskeySignIn()}
+                type="button"
+              >
+                {t('auth.passkey.action')}
+              </Button>
+            )}
             {singleSignOn && (
               /* A document navigation: the gateway answers it with a redirect to
                  the identity provider. */

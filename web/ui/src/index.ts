@@ -99,6 +99,7 @@ export { SecretInput } from './secret-input';
 export { SectionHeader } from './section-header';
 export {
   SETTINGS_CARD_TRIGGER_PROPS,
+  SETTINGS_CONTROL_WIDTH_CLASS,
   SettingsCard,
   SettingsExpander,
   SettingsExpanderItem,

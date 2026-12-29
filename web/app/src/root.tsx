@@ -12,7 +12,6 @@ import { DocumentTitleSync } from './components/document-title-sync';
 import { GradientBackground } from './components/gradient-background';
 import { LanguageSync } from './components/language-sync';
 import { NavigationProgress } from './components/navigation-progress';
-import { PasskeyPreviewSwitcher } from './components/passkey-preview-switcher';
 import { i18nReady } from './i18n';
 import { useTranslation } from './i18n/translation';
 import { useBootstrapStore } from './stores/bootstrap-store';
@@ -104,7 +103,6 @@ export default function App() {
       <NavigationProgress />
       <DocumentTitleSync />
       <Outlet />
-      <PasskeyPreviewSwitcher />
     </>
   );
 }

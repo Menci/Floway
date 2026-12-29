@@ -135,15 +135,6 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
     await refresh();
   };
 
-  const openRemovePasskeys = (target: ControlPlaneUser) => openConfirm({
-    actionLabel: t('directory.users.passkeys.removeConfirmAction'),
-    execute: () => callApi(() => api.api.users[':id'].$patch({ param: { id: String(target.id) }, json: { removePasskeys: true } })),
-    message: t('directory.users.passkeys.removeConfirmMessage', { count: target.passkeyCount, username: target.username }),
-    pendingToast: t('directory.users.toast.removePasskeys.pending', { username: target.username }),
-    successToast: t('directory.users.toast.removePasskeys.success', { username: target.username }),
-    title: t('directory.users.passkeys.removeConfirmTitle', { username: target.username }),
-  });
-
   const openDeleteUser = (target: ControlPlaneUser) => openConfirm({
     actionLabel: t('directory.users.actions.delete'),
     execute: () => callApi(() => api.api.users[':id'].$delete({ param: { id: String(target.id) } })),
@@ -257,7 +248,6 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
           filtered={needle !== ''}
           onDelete={openDeleteUser}
           onEdit={user => editorDialog.open({ kind: 'edit', user, groupIds: directoryIndex!.groupsByUser.get(user.id)!.map(group => group.id), groups: directoryIndex!.groupOptions })}
-          onRemovePasskeys={openRemovePasskeys}
           onResetPassword={passwordDialog.open}
           users={visibleUsers!}
           groupsByUser={directoryIndex!.groupsByUser}

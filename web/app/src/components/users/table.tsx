@@ -1,8 +1,7 @@
-import { DeleteRegular, EditRegular, KeyRegular, PersonPasskeyRegular } from '@fluentui/react-icons';
+import { DeleteRegular, EditRegular, KeyRegular } from '@fluentui/react-icons';
 
 import type { ControlPlaneGroup, ControlPlaneUser } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
-import { usePasskeyUiVariantStore } from '../../stores/passkey-ui-variant-store';
 import { GroupMemberships } from '../groups/memberships';
 import { UserIdentity } from './identity';
 import { useLocale } from '@floway-dev/web-i18n';
@@ -36,7 +35,6 @@ export function UsersTable({
   filtered = false,
   onDelete,
   onEdit,
-  onRemovePasskeys,
   onResetPassword,
   users,
   groupsByUser,
@@ -46,14 +44,12 @@ export function UsersTable({
   filtered?: boolean | undefined;
   onDelete: (user: ControlPlaneUser) => void;
   onEdit: (user: ControlPlaneUser) => void;
-  onRemovePasskeys: (user: ControlPlaneUser) => void;
   onResetPassword: (user: ControlPlaneUser) => void;
   users: ControlPlaneUser[];
   groupsByUser: ReadonlyMap<number, readonly ControlPlaneGroup[]>;
 }) {
   const { t } = useTranslation();
   const locale = useLocale();
-  const adminVariant = usePasskeyUiVariantStore(state => state.admin);
 
   if (users.length === 0) {
     return <ResourceListEmptyState>{t(filtered ? 'directory.users.noMatches' : 'directory.users.empty')}</ResourceListEmptyState>;
@@ -79,7 +75,6 @@ export function UsersTable({
             const traits = [
               ...(user.isAdmin ? [t('directory.users.role.admin')] : []),
               ...(providerUsername === undefined ? [] : [t('directory.users.singleSignOn.description', { username: providerUsername })]),
-              ...(user.passkeyCount > 0 ? [t('directory.users.passkeys.count', { count: user.passkeyCount })] : []),
             ];
             return (
               <TableRow key={user.id}>
@@ -92,7 +87,7 @@ export function UsersTable({
                     onClick={() => onEdit(user)}
                     type="button"
                   >
-                    <UserIdentity email={user.email} isAdmin={user.isAdmin} passkeyCount={user.passkeyCount} providerUsername={providerUsername} username={user.username} />
+                    <UserIdentity email={user.email} isAdmin={user.isAdmin} providerUsername={providerUsername} username={user.username} />
                   </button>
                 </TableCell>
                 <TableCell className="overflow-x-clip">
@@ -112,17 +107,10 @@ export function UsersTable({
                 <TableCell><GroupMemberships groups={groupsByUser.get(user.id)!} /></TableCell>
                 <TableCell>
                   <TableActions>
-                    {user.externalIdentity === null && adminVariant === 'table-action' && user.passkeyCount > 0 && <TooltipIconButton
-                      danger
-                      disabled={disabled}
-                      icon={<PersonPasskeyRegular />}
-                      label={t('directory.users.actions.removePasskeysNamed', { name: user.username })}
-                      onClick={() => onRemovePasskeys(user)}
-                    />}
                     {user.externalIdentity === null && <TooltipIconButton
                       disabled={disabled}
                       icon={<KeyRegular />}
-                      label={t(adminVariant === 'table-action' ? 'directory.users.actions.resetPasswordNamed' : 'directory.users.actions.manageCredentialsNamed', { name: user.username })}
+                      label={t('directory.users.actions.manageCredentialsNamed', { name: user.username })}
                       onClick={() => onResetPassword(user)}
                     />}
                     <TooltipIconButton
