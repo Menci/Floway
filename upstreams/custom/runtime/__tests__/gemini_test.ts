@@ -191,26 +191,32 @@ describe('custom Gemini support', () => {
     });
   });
 
-  test('the catalog parser reads Gemini models and keeps only generateContent-capable entries', async () => {
+  test('the catalog parser reads Gemini models from /v1beta/models by default and keeps only generateContent-capable entries', async () => {
     const record = buildUpstream();
     const fetchRecord: UpstreamRecord = {
       ...record,
       config: { ...(record.config as Record<string, unknown>), modelsFetch: { enabled: true, authStyle: 'x-goog-api-key' } },
     };
+    let observedUrl: string | null = null;
+    let observedKey: string | null = null;
 
     await withMockedFetch(
-      () => new Response(JSON.stringify({
-        models: [
-          {
-            name: 'models/gemini-3-flash',
-            displayName: 'Gemini 3 Flash',
-            inputTokenLimit: 1048576,
-            outputTokenLimit: 65536,
-            supportedGenerationMethods: ['generateContent', 'countTokens'],
-          },
-          { name: 'models/text-embedding-004', supportedGenerationMethods: ['embedContent'] },
-        ],
-      }), { status: 200, headers: { 'content-type': 'application/json' } }),
+      observed => {
+        observedUrl = observed.url;
+        observedKey = observed.headers.get('x-goog-api-key');
+        return new Response(JSON.stringify({
+          models: [
+            {
+              name: 'models/gemini-3-flash',
+              displayName: 'Gemini 3 Flash',
+              inputTokenLimit: 1048576,
+              outputTokenLimit: 65536,
+              supportedGenerationMethods: ['generateContent', 'countTokens'],
+            },
+            { name: 'models/text-embedding-004', supportedGenerationMethods: ['embedContent'] },
+          ],
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      },
       async () => {
         const models = await customUpstreamRegistration.getModels(fetchRecord, {
           fetcher: directFetcher,
@@ -222,6 +228,9 @@ describe('custom Gemini support', () => {
         expect(models[0]!.endpoints).toEqual({ geminiGenerateContent: {} });
       },
     );
+
+    expect(observedUrl).toBe('https://generativelanguage.googleapis.com/v1beta/models');
+    expect(observedKey).toBe('AIza-test');
   });
 
   test('the catalog fetch follows nextPageToken until the Gemini listing is complete', async () => {

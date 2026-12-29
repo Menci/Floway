@@ -295,7 +295,7 @@ export function UpstreamEditorPage({ data }: { data: UpstreamEditorLoaderData })
         is not. */}
     {/* One column grows with its content and the page scrolls it: held to the
         viewport, the panes became two short windows each scrolling alone. */}
-    <div className="flex flex-col gap-[14px] h-full min-h-0 max-[1050px]:h-auto">
+    <div className="flex flex-col gap-4 h-full min-h-0 max-[1050px]:h-auto">
       <PageHeader
         actions={headerActions}
         breadcrumbAriaLabel={t('upstreams.breadcrumbLabel')}

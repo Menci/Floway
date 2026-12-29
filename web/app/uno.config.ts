@@ -216,7 +216,7 @@ export default defineConfig({
     // leaves its single column at `auto`, which grows to the widest child's
     // min-content — one long message bar then pushes the whole page past the
     // viewport. The explicit track floors that column at zero.
-    'dashboard-page': 'grid gap-[18px] min-w-0 grid-cols-[minmax(0,1fr)]',
+    'dashboard-page': 'grid gap-4 min-w-0 grid-cols-[minmax(0,1fr)]',
   },
   // The PostCSS integration reads these globs itself and never sees the module
   // graph, so a class only ships if a file here spells it out. It also applies

@@ -131,6 +131,8 @@ describe('the stylesheet layers', () => {
     expect(result.css).toContain('.tabular-nums{font-variant-numeric:tabular-nums;}');
     expect(result.css).toContain('.proportional-nums{font-variant-numeric:proportional-nums;}');
     expect(result.css).toContain('.rotate-180{transform:rotate(180deg);}');
+    // Inline-only `.truncate` clips horizontally without slicing tall glyphs vertically.
+    expect(result.css).toContain('.truncate{overflow-x:clip;overflow-y:visible;text-overflow:ellipsis;white-space:nowrap;}');
     // `.font-mono` belongs to winuiCss rather than UnoCSS.
     expect(result.css).not.toContain('.font-mono{');
     expect(() => assertMonospaceCss('global.css', result.css)).not.toThrow();

@@ -12,6 +12,7 @@ import {
   PageHeader,
   PageLeavingFrameContext,
   Panel,
+  SETTINGS_COLUMN_MAX_WIDTH_CLASS,
 } from '@floway-dev/web-ui';
 
 export async function clientLoader() {
@@ -39,9 +40,10 @@ export default function DashboardAdminPluginsDetail({ params }: Route.ComponentP
 
   if (plugins === null) {
     return (
-      <section className="grid gap-3 min-w-0 max-w-[960px]">
+      <section className={`dashboard-page ${SETTINGS_COLUMN_MAX_WIDTH_CLASS}`}>
         <PageHeader
           breadcrumbAriaLabel={t('plugins.breadcrumbLabel')}
+          className={SETTINGS_COLUMN_MAX_WIDTH_CLASS}
           segments={[
             { label: t('plugins.title'), to: '/dashboard/admin/plugins' },
             { label: t('plugins.detail.documentTitle') },
@@ -59,7 +61,7 @@ export default function DashboardAdminPluginsDetail({ params }: Route.ComponentP
   }
 
   return (
-    <section className="grid gap-3 min-w-0 max-w-[960px]">
+    <section className={`dashboard-page ${SETTINGS_COLUMN_MAX_WIDTH_CLASS}`}>
       {error && <OutcomeMessageBar>{error}</OutcomeMessageBar>}
       <PluginDetailPage
         key={activePlugin.id}

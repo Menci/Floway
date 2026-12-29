@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 
-import { readChunks, readStreamBytes } from '../src/stream.ts';
+import { iterableToStream, readChunks, readStreamBytes } from '../src/stream.ts';
 import { chooseBodyEncoding, renderBody, renderOpenBody } from '../src/wire.ts';
 import type { DumpBody } from '@floway-dev/gateway-contracts';
 
@@ -74,4 +74,134 @@ test('renders a body larger than one slice in bounded chunks', async () => {
   for await (const chunk of renderBody('utf8', readChunks(streamFrom([big])()))) sizes.push(chunk.byteLength);
   expect(Math.max(...sizes)).toBeLessThanOrEqual(2 * 48 * 1024 + 64);
   expect(sizes.length).toBeGreaterThan(5);
+});
+
+test('cancelling renderOpenBody during chooseBodyEncoding closes the first stream and never opens a second', async () => {
+  let openCount = 0;
+  let openHandles = 0;
+  let releaseFirstChunk!: () => void;
+  const firstChunkPaused = new Promise<void>(resolve => { releaseFirstChunk = resolve; });
+  let firstReadEntered!: () => void;
+  const onFirstRead = new Promise<void>(resolve => { firstReadEntered = resolve; });
+
+  const open = (): ReadableStream<Uint8Array> => {
+    openCount += 1;
+    openHandles += 1;
+    let closed = false;
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      openHandles -= 1;
+    };
+    let pulled = false;
+    return new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        if (!pulled) {
+          pulled = true;
+          firstReadEntered();
+          await firstChunkPaused;
+          controller.enqueue(new TextEncoder().encode('hello'));
+          return;
+        }
+        close();
+        controller.close();
+      },
+      cancel() {
+        close();
+      },
+    });
+  };
+
+  const wire = iterableToStream(signal => renderOpenBody(open, 'application/json', signal));
+  const reader = wire.getReader();
+  const readPromise = reader.read();
+  await onFirstRead;
+
+  const cancelPromise = reader.cancel('record switched');
+  releaseFirstChunk();
+  await Promise.all([readPromise, cancelPromise]);
+  reader.releaseLock();
+
+  expect(openCount).toBe(1);
+  expect(openHandles).toBe(0);
+});
+
+test('returning renderOpenBody on its opening prefix yield never opens the second stream', async () => {
+  let openCount = 0;
+  let openHandles = 0;
+  const payload = new TextEncoder().encode('{"ok":true}');
+
+  const open = (): ReadableStream<Uint8Array> => {
+    openCount += 1;
+    openHandles += 1;
+    let closed = false;
+    let sent = false;
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      openHandles -= 1;
+    };
+    return new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (!sent) {
+          sent = true;
+          controller.enqueue(payload);
+          return;
+        }
+        close();
+        controller.close();
+      },
+      cancel() {
+        close();
+      },
+    });
+  };
+
+  const gen = renderOpenBody(open, 'application/json');
+  const first = await gen.next();
+  expect(first.done).toBe(false);
+  expect(new TextDecoder().decode(first.value)).toBe('{"encoding":"utf8","data":"');
+  await gen.return(undefined);
+
+  expect(openCount).toBe(1);
+  expect(openHandles).toBe(0);
+});
+
+test('cancelling while an async body open is pending cancels the late-resolving stream', async () => {
+  let openHandles = 0;
+  let onOpenCalled!: () => void;
+  const openCalled = new Promise<void>(resolve => { onOpenCalled = resolve; });
+  let resolveOpen!: (stream: ReadableStream<Uint8Array>) => void;
+  const open = () => {
+    onOpenCalled();
+    return new Promise<ReadableStream<Uint8Array>>(resolve => {
+      resolveOpen = resolve;
+    });
+  };
+
+  const wire = iterableToStream(signal => renderOpenBody(open, 'application/octet-stream', signal));
+  const reader = wire.getReader();
+  // Binary content-type skips chooseBodyEncoding, yields the prefix first, and
+  // enters `open()` on the second read.
+  const prefix = await reader.read();
+  expect(prefix.done).toBe(false);
+
+  const pendingRead = reader.read();
+  await openCalled;
+  const cancelPromise = reader.cancel('aborted mid-open');
+
+  openHandles += 1;
+  let closed = false;
+  resolveOpen(new ReadableStream<Uint8Array>({
+    cancel() {
+      if (!closed) {
+        closed = true;
+        openHandles -= 1;
+      }
+    },
+  }));
+
+  await Promise.all([pendingRead, cancelPromise]);
+  reader.releaseLock();
+  expect(openHandles).toBe(0);
 });

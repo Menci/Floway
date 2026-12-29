@@ -15,6 +15,8 @@ const en = {
         label: 'Dashboard navigation',
         open: 'Open navigation',
         close: 'Close navigation',
+        collapse: 'Collapse sidebar',
+        expand: 'Expand sidebar',
         skip: 'Skip to main content',
         groups: {
           providers: 'Providers',
@@ -1955,7 +1957,6 @@ const en = {
             title: 'UI text editor',
             description: 'Hold {{key}} and click interface text to preview edits locally and export translation JSON',
           },
-          save: 'Save preferences',
           saved: 'Preferences saved',
         },
         currentPassword: 'Current password',

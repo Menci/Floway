@@ -14,6 +14,8 @@ const zhHansCN = {
         label: '控制台导航',
         open: '打开导航',
         close: '关闭导航',
+        collapse: '折叠侧栏',
+        expand: '展开侧栏',
         skip: '跳到主要内容',
         groups: {
           providers: '接入',
@@ -1929,7 +1931,6 @@ const zhHansCN = {
             title: '文案编辑模式',
             description: '按住 {{key}} 并点击界面文案，在本地预览修改并导出翻译 JSON',
           },
-          save: '保存偏好',
           saved: '偏好已保存',
         },
         currentPassword: '当前密码',

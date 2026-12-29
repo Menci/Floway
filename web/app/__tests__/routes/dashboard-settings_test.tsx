@@ -51,29 +51,23 @@ beforeEach(async () => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('preference form', () => {
-  it('saves the draft only after the operator submits it', async () => {
+  it('persists appearance preferences immediately on selection without a save button', async () => {
     const fetch = vi.fn(async () => Response.json({ preferences: { ...defaultUserPreferences, quotaDisplay: 'used', foldSmallSeries: true } }));
     vi.stubGlobal('fetch', fetch);
     renderPage();
 
-    const save = screen.getByRole('button', { name: 'Save preferences' });
-    // The button stays operable with nothing to save; pressing it sends no request.
-    expect(save.getAttribute('aria-disabled')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Save preferences/i })).toBeNull();
 
     fireEvent.click(screen.getByRole('combobox', { name: 'Quota display' }));
     fireEvent.click(await screen.findByRole('option', { name: 'Usage' }));
-    // The draft has not reached the session yet: the rest of the dashboard still reads the saved value.
-    expect(useAuthStore.getState().session!.user.preferences.quotaDisplay).toBe('remaining');
-    expect(fetch).not.toHaveBeenCalled();
 
-    fireEvent.click(save);
     await waitFor(() => expect(useAuthStore.getState().session!.user.preferences).toEqual({ ...defaultUserPreferences, quotaDisplay: 'used', foldSmallSeries: true }));
 
     const request = fetch.mock.calls[0] as unknown as [string, RequestInit];
     const url = new URL(request[0], 'http://localhost');
     expect(url.pathname).toBe('/api/users/me/preferences');
     expect(request[1].method).toBe('PATCH');
-    expect(JSON.parse(String(request[1].body))).toEqual({ quotaDisplay: 'used', language: null });
+    expect(JSON.parse(String(request[1].body))).toEqual({ quotaDisplay: 'used' });
     expect(reload).not.toHaveBeenCalled();
   });
 
@@ -135,7 +129,6 @@ describe('preference form', () => {
 
     fireEvent.click(screen.getByRole('combobox', { name: 'Quota display' }));
     fireEvent.click(await screen.findByRole('option', { name: 'Usage' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Save preferences' }));
 
     await waitFor(() => expect(screen.getByText('Unavailable')).toBeTruthy());
     expect(useAuthStore.getState().session!.user.preferences.quotaDisplay).toBe('remaining');

@@ -63,14 +63,21 @@ export const CONTROL_ROW_CLASS = '!min-h-[34px]';
 // second column keeps the 8px of the form grid the list sits in.
 export const CHECKBOX_LIST_CLASS = 'gap-x-2 gap-y-1';
 
+// Single-column settings cap: 1000px matches Community Toolkit's SettingsPage
+// example, PowerToys, Windows Terminal Settings, and Windows 11 Settings'
+// EntityItemPageTemplateWidthCap. Floway keeps single-column pages left-aligned
+// rather than centering on ultra-wide viewports so PageHeader titles stay
+// anchored when switching between settings pages and full-width workspaces.
+// https://github.com/CommunityToolkit/Windows/blob/c076d3dd722e43204ffbeb16057090f8498c8166/components/SettingsControls/samples/SettingsPageExample.xaml#L29-L31
+// https://github.com/microsoft/PowerToys/blob/166f1ea31c01e825ffdf6fc790072bd3e0107937/src/modules/cmdpal/Microsoft.CmdPal.UI/Settings/SettingsWindow.xaml#L228
+// https://github.com/microsoft/terminal/blob/105bb39c99541ebe0e3a52ba4e8815b6d2bac2b9/src/cascadia/TerminalSettingsEditor/MainPage.xaml#L84
+export const SETTINGS_COLUMN_MAX_WIDTH_CLASS = 'max-w-[1000px]';
+
 // WinUI Gallery's settings page, transcribed: a 4px card spacing and a
 // BodyStrong section heading whose 30px above / 6px below is what separates one
 // group of cards from the next.
 // https://github.com/microsoft/WinUI-Gallery/blob/f4dc3eb367f4bcecac1793829d9a221e924e5bfb/WinUIGallery/Pages/SettingsPage.xaml#L9-L21
-// https://github.com/microsoft/WinUI-Gallery/blob/f4dc3eb367f4bcecac1793829d9a221e924e5bfb/WinUIGallery/Pages/SettingsPage.xaml#L36-L41
-//
-// The measure is the dashboard's, not the gallery's 1064: every single-column
-// form page here uses 960, and these rows hold nothing wider than a dropdown.
+// https://github.com/CommunityToolkit/Windows/blob/c076d3dd722e43204ffbeb16057090f8498c8166/components/SettingsControls/samples/SettingsPageExample.xaml#L14-L24
 export const SETTINGS_PAGE_CLASS = 'grid gap-1 min-w-0';
 // A section heading inside SETTINGS_PAGE_CLASS; the margins are its own so the
 // grid gap above it stays the card-to-card step.

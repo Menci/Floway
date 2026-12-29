@@ -164,3 +164,51 @@ test('GET /api/dump/keys/:keyId/records/:recordId streams the stored record as J
   const missing = await requestApp(`/api/dump/keys/${apiKey.id}/records/unknown`, request);
   assertEquals(missing.status, 404);
 });
+
+test('HEAD /api/dump/keys/:keyId/records/:recordId cancels the wire stream before discarding the body', async () => {
+  const { repo, apiKey } = await setupAppTest();
+  await repo.apiKeys.save({ ...apiKey, dumpRetentionSeconds: 3600 });
+  const stubs = installDumpStubs(initDumpStore, initDumpBroker);
+  let cancelled = false;
+  initDumpStore({
+    ...stubs.store,
+    openWireStream: async () => new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(new TextEncoder().encode('{}'));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    }),
+  });
+
+  const response = await requestApp(`/api/dump/keys/${apiKey.id}/records/01HZZ0000000000000000000A1`, {
+    method: 'HEAD',
+    headers: { 'x-api-key': apiKey.key },
+  });
+  assertEquals(response.status, 200);
+  assertEquals(response.body, null);
+  assertEquals(cancelled, true);
+});
+
+test('HEAD /api/dump/keys/:keyId/stream cancels the SSE body and aborts the broker subscription', async () => {
+  const { repo, apiKey } = await setupAppTest();
+  await repo.apiKeys.save({ ...apiKey, dumpRetentionSeconds: 3600 });
+  const stubs = installDumpStubs(initDumpStore, initDumpBroker);
+  let subscriptionAborted = false;
+  initDumpBroker({
+    ...stubs.broker,
+    subscribe(keyId, signal) {
+      signal.addEventListener('abort', () => { subscriptionAborted = true; }, { once: true });
+      return stubs.broker.subscribe(keyId, signal);
+    },
+  });
+
+  const response = await requestApp(`/api/dump/keys/${apiKey.id}/stream`, {
+    method: 'HEAD',
+    headers: { 'x-api-key': apiKey.key },
+  });
+  assertEquals(response.status, 200);
+  assertEquals(response.body, null);
+  assertEquals(subscriptionAborted, true);
+});

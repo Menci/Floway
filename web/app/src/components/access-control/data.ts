@@ -1,6 +1,7 @@
 import { abortOptions, api, callApi } from '../../api/client';
 import { mapResult, mergeResults } from '../../api/partial-results';
 import type { AccessRecord, ControlPlaneModel, PermissionsDirectory, UpstreamOption } from '../../api/types';
+import { ensureUpstreamKindsResolved } from '../../upstreams';
 
 export interface PermissionsData {
   records: AccessRecord[] | null;
@@ -23,5 +24,12 @@ export const loadPermissionsData = async (current: Omit<PermissionsData, 'error'
     upstreams: mapResult(permissions, body => body.upstreams),
     models: mapResult(models, body => body.data),
   });
+  if (!signal?.aborted) {
+    const kinds = [
+      ...(merged.values.upstreams ?? []).map(upstream => upstream.kind),
+      ...(merged.values.models ?? []).flatMap(model => model.upstreams.map(upstream => upstream.kind)),
+    ];
+    await ensureUpstreamKindsResolved(kinds);
+  }
   return { ...merged.values, error: merged.error };
 };

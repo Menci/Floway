@@ -8,10 +8,12 @@ import { encodeBase64 } from '@floway-dev/json-shared';
 import { isTextualMediaType } from '@floway-dev/protocols/common';
 
 const textEncoder = new TextEncoder();
+const utf8Decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 // A multiple of 3, so every slice but the last encodes to unpadded base64 that
 // concatenates into the base64 of the whole body.
 const SLICE_BYTES = 48 * 1024;
+const VALIDATE_SLICE_BYTES = 64 * 1024;
 
 export const contentTypeOf = (headers: ReadonlyArray<readonly [string, string]>): string =>
   headers.find(([name]) => name.toLowerCase() === 'content-type')?.[1] ?? '';
@@ -23,25 +25,75 @@ export const redactSensitiveHeaders = (headers: ReadonlyArray<readonly [string, 
 
 type BodySource = () => ReadableStream<Uint8Array> | Promise<ReadableStream<Uint8Array>>;
 
-// Wire encoding decision: textual content-types try UTF-8 first and fall
-// back to base64 when the bytes do not decode cleanly (a content-type
-// that lied about being text). The body is only inspected, never retained.
-export const chooseBodyEncoding = async (open: BodySource, contentType: string): Promise<DumpBody['encoding']> => {
-  if (!isTextualMediaType(contentType)) return 'base64';
-  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-  for await (const chunk of readChunks(await open())) {
-    try {
-      decoder.decode(chunk, { stream: true });
-    } catch {
-      return 'base64';
-    }
+export async function* openBodyChunks(open: BodySource, signal?: AbortSignal): AsyncGenerator<Uint8Array> {
+  if (signal?.aborted) return;
+  const stream = await open();
+  if (signal?.aborted) {
+    await stream.cancel().catch(() => {});
+    return;
   }
-  try {
-    decoder.decode();
-    return 'utf8';
-  } catch {
-    return 'base64';
+  yield* readChunks(stream, signal);
+}
+
+// Incremental UTF-8 validator matching wire encoding rules: textual
+// content-types try UTF-8 first and fall back to base64 when bytes do not
+// decode cleanly.
+export const createBodyEncodingTracker = (contentType: string) => {
+  const textual = isTextualMediaType(contentType);
+  let validUtf8 = textual;
+  const decoder = textual ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }) : null;
+  return {
+    get isValidUtf8(): boolean {
+      return validUtf8;
+    },
+    push(chunk: Uint8Array): void {
+      if (!validUtf8 || chunk.byteLength === 0) return;
+      try {
+        decoder!.decode(chunk, { stream: true });
+      } catch {
+        validUtf8 = false;
+      }
+    },
+    finish(): DumpBody['encoding'] {
+      if (!validUtf8) return 'base64';
+      try {
+        decoder!.decode();
+        return 'utf8';
+      } catch {
+        validUtf8 = false;
+        return 'base64';
+      }
+    },
+  };
+};
+
+export const detectBytesEncoding = (bytes: Uint8Array, contentType: string): DumpBody['encoding'] => {
+  const tracker = createBodyEncodingTracker(contentType);
+  for (let offset = 0; offset < bytes.byteLength; offset += VALIDATE_SLICE_BYTES) {
+    tracker.push(bytes.subarray(offset, Math.min(offset + VALIDATE_SLICE_BYTES, bytes.byteLength)));
+    if (!tracker.isValidUtf8) break;
   }
+  return tracker.finish();
+};
+
+export const encodeInlineDumpBody = (bytes: Uint8Array, encoding: DumpBody['encoding']): DumpBody => ({
+  encoding,
+  data: encoding === 'utf8' ? utf8Decoder.decode(bytes) : encodeBase64(bytes),
+});
+
+// Wire encoding decision over a streamable body: only inspects chunks, never retains.
+export const chooseBodyEncoding = async (
+  open: BodySource,
+  contentType: string,
+  signal?: AbortSignal,
+): Promise<DumpBody['encoding']> => {
+  const tracker = createBodyEncodingTracker(contentType);
+  if (!tracker.isValidUtf8) return 'base64';
+  for await (const chunk of openBodyChunks(open, signal)) {
+    tracker.push(chunk);
+    if (!tracker.isValidUtf8) return 'base64';
+  }
+  return signal?.aborted ? 'base64' : tracker.finish();
 };
 
 async function* encodeUtf8Data(chunks: AsyncIterable<Uint8Array>): AsyncGenerator<Uint8Array> {
@@ -85,8 +137,16 @@ export async function* renderBody(
 }
 
 // Streams the JSON text of a `DumpBody` for a body that can be opened twice:
-// once to pick the encoding and once to render it.
-export async function* renderOpenBody(open: BodySource, contentType: string): AsyncGenerator<Uint8Array> {
-  const encoding = await chooseBodyEncoding(open, contentType);
-  yield* renderBody(encoding, readChunks(await open()));
+// once to pick the encoding and once to render it. Opening the second handle
+// inside `openBodyChunks` defers acquisition past `renderBody`'s opening prefix
+// yield so cancelling during `chooseBodyEncoding` never leaves an unstepped
+// stream holding an open file handle.
+export async function* renderOpenBody(
+  open: BodySource,
+  contentType: string,
+  signal?: AbortSignal,
+): AsyncGenerator<Uint8Array> {
+  const encoding = await chooseBodyEncoding(open, contentType, signal);
+  if (signal?.aborted) return;
+  yield* renderBody(encoding, openBodyChunks(open, signal));
 }

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { PermissionsData } from '../../src/components/access-control/data';
 import { PermissionsWorkspace } from '../../src/components/access-control/workspace';
 import { i18n } from '../../src/i18n';
+import { resetWebPluginsForTesting } from '../../src/plugins/loader';
 import DashboardAdminPermissions, { clientLoader, shouldRevalidate } from '../../src/routes/dashboard-admin-permissions';
 import { useAuthStore } from '../../src/stores/auth-store';
 import { defaultUserPreferences } from '@floway-dev/gateway-contracts';
@@ -31,14 +32,17 @@ const initial: PermissionsData = {
 };
 
 beforeEach(() => {
+  resetWebPluginsForTesting();
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const path = new URL(String(input), 'http://localhost').pathname;
     if (path === '/api/permissions') return Response.json({ records: initial.records, directory: initial.directory, upstreams: initial.upstreams });
     if (path === '/api/models') return Response.json({ data: initial.models });
+    if (path === '/api/plugins/web-runtime') return Response.json({ plugins: [] });
     throw new Error(`Unexpected request: ${path}`);
   }));
 });
 afterEach(() => {
+  resetWebPluginsForTesting();
   useAuthStore.getState().clear();
   vi.unstubAllGlobals();
 });

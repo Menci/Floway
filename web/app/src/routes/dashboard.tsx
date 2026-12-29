@@ -13,8 +13,8 @@ import type { AuthUser } from '../api/auth';
 import { FlowayLogo } from '../components/logo';
 import { pageFrameTransitionClass, usePageFrames } from '../components/page-frames';
 import { Sidebar } from '../components/sidebar/nav';
+import { usePaneSlide } from '../components/sidebar/pane-slide';
 import { useTranslation } from '../i18n/translation';
-import { ensureWebPluginsSynced } from '../plugins/loader';
 import '../upstreams';
 import { useAuthStore } from '../stores/auth-store';
 import type { Route } from './+types/dashboard';
@@ -40,6 +40,26 @@ import {
   PAGE_ENTER_MS,
   PAGE_ENTER_OFFSET_PX,
 } from '@floway-dev/web-winui';
+
+const SIDEBAR_COLLAPSED_STORAGE_KEY = 'floway.sidebar.collapsed';
+
+const readStoredSidebarCollapsed = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+};
+
+const writeStoredSidebarCollapsed = (collapsed: boolean): void => {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, collapsed ? 'true' : 'false');
+  } catch {
+    // Without storage the choice lasts as long as the page.
+  }
+};
 
 const subpageDepth = (pathname: string, rootPath: string): number => {
   const normalizedRoot = rootPath.replace(/\/+$/, '');
@@ -70,13 +90,10 @@ export const resolveDashboardTransition = ({
 
 export async function clientLoader() {
   requireDashboardSession();
-  const pluginsPromise = ensureWebPluginsSynced();
   const user = await useAuthStore.getState().refresh();
   if (user) {
-    await pluginsPromise;
     return null;
   }
-  pluginsPromise.catch(() => {});
   const error = useAuthStore.getState().error;
   if (error) throw new Error(error.message, { cause: error });
   throw redirect('/');
@@ -95,7 +112,14 @@ export default function Dashboard({}: Route.ComponentProps) {
 function DashboardShell({ user }: { user: AuthUser }) {
   const { t } = useTranslation();
   const [navigationOpen, setNavigationOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(readStoredSidebarCollapsed);
   const [headerHost, setHeaderHost] = useState<HTMLDivElement | null>(null);
+  const paneSlide = usePaneSlide(sidebarCollapsed);
+  const toggleSidebarCollapsed = () => {
+    paneSlide.rememberShown();
+    setSidebarCollapsed(!sidebarCollapsed);
+    writeStoredSidebarCollapsed(!sidebarCollapsed);
+  };
   const headerHostContext = useMemo<PageHeaderHost>(() => ({ host: headerHost }), [headerHost]);
   // The entrance is started on the element, not declared in the sheet;
   // ../winui/page-transition.css.ts says why. React state and a deliberate
@@ -178,22 +202,31 @@ function DashboardShell({ user }: { user: AuthUser }) {
         >
           {t('app.navigation.skip')}
         </a>
-        <div className="grid grid-cols-[clamp(240px,18vw,290px)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] h-[100dvh] min-h-0 max-[900px]:grid-cols-1 max-[900px]:grid-rows-[58px_minmax(0,1fr)]">
-          <div className="min-h-0 max-[900px]:hidden">
-            <Sidebar user={user} />
+        <div className="grid grid-cols-[auto_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] h-[100dvh] min-h-0 overflow-hidden max-[900px]:grid-cols-1 max-[900px]:grid-rows-[48px_minmax(0,1fr)]">
+          {/* Open pane caps at 300px matching Windows 11 Settings' OpenPaneLength.
+              Collapsed rail is 72px: the 40px icon slot (8px leading + 24px icon
+              + 8px trailing) inside 16px list padding on each side, keeping icons
+              anchored horizontally across collapse and expand. */}
+          <div className={`relative min-h-0 max-[900px]:hidden [--floway-sidebar-width:clamp(260px,20vw,300px)] ${sidebarCollapsed ? 'w-[72px]' : 'w-[var(--floway-sidebar-width)]'}`}>
+            <div className="absolute inset-y-0 start-0 w-full overflow-hidden [contain:strict]" ref={paneSlide.paneRef}>
+              <Sidebar collapsed={sidebarCollapsed} onToggleCollapse={toggleSidebarCollapsed} user={user} />
+            </div>
           </div>
-          <header className="hidden max-[900px]:flex items-center gap-3 border-b border-b-solid border-fui-divider px-4">
+          {/* Windows 11 Settings narrow top bar: 48px minimum height with no
+              bottom divider stroke in light or dark themes. */}
+          <header className="hidden max-[900px]:flex items-center gap-3 px-4">
             <Button
               appearance="subtle"
               aria-label={t('app.navigation.open')}
               icon={<NavigationRegular />}
               onClick={() => setNavigationOpen(true)}
             />
-            <FlowayLogo />
+            <FlowayLogo compact />
           </header>
-          <div className="flex flex-col min-h-0 overflow-hidden">
+          <div className="flex flex-col min-h-0 overflow-hidden" data-dashboard-content="" ref={paneSlide.contentRef}>
             <div
-              className="flex-none p-[19px_var(--floway-page-inset)_15px] max-[680px]:p-[13px_16px_13px] empty:hidden"
+              className="flex-none p-[24px_var(--floway-page-inset)_20px_var(--floway-page-inset-start)] max-[680px]:p-[16px_16px_12px] empty:hidden"
+              data-dashboard-header=""
               ref={setHeaderHost}
             />
             <div className="grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] flex-1 min-h-0 overflow-hidden">
@@ -271,6 +304,6 @@ function DashboardPageScroller({ children, workspace }: { children: ReactNode; w
     noTabIndex
     ref={viewportRef}
   >
-    <div className={`${workspace ? SCROLLPORT_FILL_CLASS : ''} p-[3px_var(--floway-page-inset)_var(--floway-page-inset)] max-[680px]:p-[3px_16px_16px]`}>{children}</div>
+    <div className={`${workspace ? SCROLLPORT_FILL_CLASS : ''} p-[3px_var(--floway-page-inset)_36px_var(--floway-page-inset-start)] max-[680px]:p-[3px_16px_24px]`} data-dashboard-scroll-inner="">{children}</div>
   </ScrollArea>;
 }

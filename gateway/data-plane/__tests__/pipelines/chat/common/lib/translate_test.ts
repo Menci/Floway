@@ -710,8 +710,8 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
     expect(stored.meta.targetApi).toBe('openaiResponses');
     expect(stored.response.upstream?.status).toBe(400);
     expect(stored.response.upstream?.body.type).toBe('bytes');
-    if (stored.response.upstream?.body.type === 'bytes') {
-      expect(new TextDecoder().decode(stored.response.upstream.body.body)).toContain('winning attempt');
+    if (stored.response.upstream?.body.type === 'bytes' && stored.response.upstream.body.body.kind === 'bytes') {
+      expect(new TextDecoder().decode(stored.response.upstream.body.body.bytes)).toContain('winning attempt');
     }
   });
 });

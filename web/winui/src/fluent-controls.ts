@@ -5,6 +5,7 @@ import {
   Checkbox as FluentCheckbox,
   Tab as FluentTab,
   TabList as FluentTabList,
+  TableCellLayout as FluentTableCellLayout,
   TableRow as FluentTableRow,
   Tag as FluentTag,
   Textarea as FluentTextarea,
@@ -21,6 +22,7 @@ import {
   stampAppearance,
   stampAppearanceAndTextSize,
   stampTextSize,
+  stampTruncate,
   tagPrimaryTextSlot,
   wrapAccordionHeader,
   wrapAvatar,
@@ -39,6 +41,7 @@ export const Badge = /*#__PURE__*/ stampTextSize(
 export const Checkbox = /*#__PURE__*/ wrapCheckbox(FluentCheckbox);
 export const Tab = /*#__PURE__*/ trimComponentLabel(FluentTab);
 export const TabList = /*#__PURE__*/ stampAppearance(FluentTabList, 'transparent', rootIsPrimary);
+export const TableCellLayout = /*#__PURE__*/ stampTruncate(FluentTableCellLayout);
 export const TableRow = /*#__PURE__*/ stampAppearance(FluentTableRow, 'none', rootIsPrimary);
 export const Tag = /*#__PURE__*/ stampTextSize(FluentTag, 'medium', tagPrimaryTextSlot, mapTagSize);
 export const Textarea = /*#__PURE__*/ stampAppearanceAndTextSize(

@@ -13,7 +13,14 @@ export const CHATGPT_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   openaiChatCompletionsCustomTools: 'native',
   openaiResponsesCompaction: 'shim',
   openaiResponsesWebSearch: 'native',
-  openaiResponsesImageGeneration: 'native',
+  // ChatGPT's `/codex/responses` backend does not serve the Responses hosted
+  // `image_generation` tool; Codex dispatches image generation through
+  // standalone `/codex/images/*` endpoints. Default to Floway's shim so
+  // hosted `image_generation` requests route through the image pipeline
+  // (including ChatGPT's own `gpt-image-2`).
+  // https://github.com/openai/codex/blob/8eb11e410dab255ba2cb9ab4545b73e4805a3e1a/codex-rs/core/src/tools/spec_plan.rs#L986-L1016
+  // https://github.com/openai/codex/blob/8eb11e410dab255ba2cb9ab4545b73e4805a3e1a/codex-rs/ext/image-generation/src/backend.rs#L81-L120
+  openaiResponsesImageGeneration: 'shim',
   openaiResponsesCollaboration: 'shim',
   openaiResponsesCustomTools: 'native',
   openaiResponsesAgentMessages: 'native',

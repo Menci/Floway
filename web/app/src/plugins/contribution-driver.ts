@@ -32,6 +32,8 @@ export interface WebPluginContributionDriver {
     bundle: Readonly<Record<string, unknown>>,
     overwrite: boolean,
   ) => void;
+  readonly hasContributions: (entry: PluginWebRuntimeEntry) => boolean;
+  readonly declaresAnyId: (entry: PluginWebRuntimeEntry, ids: ReadonlySet<string>) => boolean;
   readonly findMissingIds: (ids: readonly string[]) => readonly string[];
   readonly registerUnknownDegradedFallback: (id: string) => void;
   readonly resetForTesting: () => void;

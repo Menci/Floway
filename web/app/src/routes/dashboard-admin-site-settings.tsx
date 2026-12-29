@@ -15,7 +15,7 @@ import { useSiteSettingsStore } from '../stores/site-settings-store';
 import type { Route } from './+types/dashboard-admin-site-settings';
 import { requireDashboardAdmin } from './guards';
 import { resolveClientSettings, type ClientSettingsOverrides } from '@floway-dev/gateway-contracts';
-import { PageHeader, Input, SETTINGS_PAGE_CLASS, SETTINGS_SECTION_HEADER_CLASS, OutcomeMessageBar, useOutcomeToasts, SectionHeader, SettingsCard } from '@floway-dev/web-ui';
+import { PageHeader, Input, SETTINGS_COLUMN_MAX_WIDTH_CLASS, SETTINGS_PAGE_CLASS, SETTINGS_SECTION_HEADER_CLASS, OutcomeMessageBar, useOutcomeToasts, SectionHeader, SettingsCard } from '@floway-dev/web-ui';
 import { Button, Field } from '@floway-dev/web-winui';
 
 // The gateway's siteSettingsBody and the site_settings column both enforce this
@@ -98,8 +98,8 @@ export default function DashboardAdminSiteSettings({ loaderData }: Route.Compone
   };
 
   return (
-    <section className="dashboard-page max-w-[960px]">
-      <PageHeader title={t('settings.site.title')} />
+    <section className={`dashboard-page ${SETTINGS_COLUMN_MAX_WIDTH_CLASS}`}>
+      <PageHeader className={SETTINGS_COLUMN_MAX_WIDTH_CLASS} title={t('settings.site.title')} />
 
       <div className={SETTINGS_PAGE_CLASS}>
         <div className={SETTINGS_SECTION_HEADER_CLASS}><SectionHeader level={4} title={t('settings.site.general')} /></div>

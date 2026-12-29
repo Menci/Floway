@@ -34,6 +34,7 @@ import {
   OutcomeMessageBar,
   PageHeader,
   RouteLink,
+  SETTINGS_COLUMN_MAX_WIDTH_CLASS,
   SETTINGS_PAGE_CLASS,
   SETTINGS_SECTION_HEADER_CLASS,
   SearchableMenuFlyout,
@@ -137,9 +138,10 @@ export function PluginDetailPage({
   };
 
   return (
-    <div className="grid gap-3 min-w-0">
+    <div className="grid gap-4 min-w-0">
       <PageHeader
         breadcrumbAriaLabel={t('plugins.breadcrumbLabel')}
+        className={SETTINGS_COLUMN_MAX_WIDTH_CLASS}
         segments={[
           { label: t('plugins.title'), to: '/dashboard/admin/plugins' },
           {

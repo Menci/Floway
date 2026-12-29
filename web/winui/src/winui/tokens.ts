@@ -82,6 +82,8 @@ import {
   SLIDE_EXIT_OFFSET_PX,
   SLIDE_LEAVE_EASING,
   SLIDE_LEAVE_MS,
+  SPLIT_VIEW_INLINE_EASING,
+  SPLIT_VIEW_INLINE_MS,
 } from './motion';
 
 export const winuiTokenCss = `
@@ -633,6 +635,8 @@ export const winuiTokenCss = `
   --winui-slide-enter-easing: ${SLIDE_ENTER_EASING};
   --winui-slide-exit-offset: ${SLIDE_EXIT_OFFSET_PX}px;
   --winui-slide-enter-offset: ${SLIDE_ENTER_OFFSET_PX}px;
+  --winui-split-view-inline-duration: ${SPLIT_VIEW_INLINE_MS}ms;
+  --winui-split-view-inline-easing: ${SPLIT_VIEW_INLINE_EASING};
 }
 
 /* The duration every motion clamps to when the OS asks for reduced motion.

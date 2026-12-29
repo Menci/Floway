@@ -20,7 +20,7 @@ import { requireDashboardSession } from './guards';
 import { resolveClientSettings, type UserPreferences } from '@floway-dev/gateway-contracts';
 import { QUOTA_DISPLAYS, type QuotaDisplay } from '@floway-dev/upstream-shared';
 import { browserLanguage, languageNames, normalizeLanguage, supportedLanguages } from '@floway-dev/web-i18n';
-import { PageHeader, DialogShell, Dropdown, Input, SETTINGS_PAGE_CLASS, SETTINGS_SECTION_HEADER_CLASS, LocalLanguageZiIcon, OutcomeMessageBar, useOutcomeToasts, SectionHeader, SettingsCard, SettingsSwitch } from '@floway-dev/web-ui';
+import { PageHeader, DialogShell, Dropdown, Input, SETTINGS_COLUMN_MAX_WIDTH_CLASS, SETTINGS_PAGE_CLASS, SETTINGS_SECTION_HEADER_CLASS, LocalLanguageZiIcon, OutcomeMessageBar, useOutcomeToasts, SectionHeader, SettingsCard, SettingsSwitch } from '@floway-dev/web-ui';
 import { getAltKeyLabel, syncUiTextEditorPreference } from '@floway-dev/web-ui-text-editor';
 import {
   Button,
@@ -95,8 +95,8 @@ export default function DashboardSettings({ loaderData }: Route.ComponentProps) 
   const [passwordOpen, setPasswordOpen] = useState(false);
 
   return (
-    <section className="dashboard-page max-w-[960px]">
-      <PageHeader title={t('settings.account.title')} />
+    <section className={`dashboard-page ${SETTINGS_COLUMN_MAX_WIDTH_CLASS}`}>
+      <PageHeader className={SETTINGS_COLUMN_MAX_WIDTH_CLASS} title={t('settings.account.title')} />
 
       <div className={SETTINGS_PAGE_CLASS}>
         <div className={SETTINGS_SECTION_HEADER_CLASS}><SectionHeader level={4} title={t('settings.account.appearance')} /></div>
@@ -135,35 +135,22 @@ export default function DashboardSettings({ loaderData }: Route.ComponentProps) 
   );
 }
 
-type AppearancePreferences = Pick<UserPreferences, 'quotaDisplay' | 'language'>;
-
-const pickAppearancePreferences = ({ quotaDisplay, language }: UserPreferences): AppearancePreferences => ({
-  quotaDisplay,
-  language,
-});
-
-// SettingsCard rows carry the choice; the save is one action for the group, as
-// WinUI's SettingsPage does, and its outcome is reported through the toast that
-// every other save on this dashboard uses.
+// Lightweight appearance preferences persist immediately on selection, matching
+// Windows 11 Settings guidelines and DeveloperSection below.
+// https://github.com/MicrosoftDocs/windows-dev-docs/blob/9faccce8e799865138ad3d9833c2e553cefeebbc/hub/apps/design/app-settings/guidelines-for-app-settings.md
 function PreferencesSection() {
   const { t } = useTranslation();
   const toasts = useOutcomeToasts();
   const saved = useUserPreferences();
   const replacePreferences = useAuthStore(state => state.replacePreferences);
-  const [draft, setDraft] = useState<AppearancePreferences>(() => pickAppearancePreferences(saved));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const dirty = draft.quotaDisplay !== saved.quotaDisplay || draft.language !== saved.language;
-
-  const save = async () => {
-    // Nothing to send, so the button answers a press without a request rather
-    // than standing disabled: a disabled primary action at the foot of a
-    // settings group reads as a broken control, not as "nothing changed".
-    if (saving || !dirty) return;
+  const persist = async (patch: Partial<Pick<UserPreferences, 'quotaDisplay' | 'language'>>) => {
+    if (saving) return;
     setSaving(true);
     setError(null);
-    const result = await updateOwnPreferences(draft);
+    const result = await updateOwnPreferences(patch);
     setSaving(false);
     if (result.error) {
       setError(result.error.message);
@@ -171,9 +158,10 @@ function PreferencesSection() {
     }
     const next = result.data.preferences;
     replacePreferences(next);
-    setDraft(pickAppearancePreferences(next));
-    if (next.language !== null) await setLanguage(next.language);
-    else await setLanguage(browserLanguage());
+    if ('language' in patch) {
+      if (next.language !== null) await setLanguage(next.language);
+      else await setLanguage(browserLanguage());
+    }
     toasts.succeed(t('settings.account.preferences.saved'));
   };
 
@@ -181,22 +169,25 @@ function PreferencesSection() {
     remaining: t('settings.account.preferences.quotaDisplay.remaining'),
     used: t('settings.account.preferences.quotaDisplay.used'),
   };
-  const languageLabel = draft.language === null ? t('settings.account.preferences.language.browser') : languageNames[draft.language];
+  const languageLabel = saved.language === null ? t('settings.account.preferences.language.browser') : languageNames[saved.language];
 
   return <>
     <div className="grid gap-1">
       <SettingsCard
         action={<Dropdown
           aria-label={t('settings.account.preferences.quotaDisplay.title')}
+          disabled={saving}
           onOptionSelect={(_, data) => {
             // `Dropdown` still opens its list for an option it reports as
             // undefined, so the guard is what keeps an unknown selection from
-            // reaching the draft as `null`.
+            // reaching the request as `null`.
             if (data.optionValue === undefined) return;
-            setDraft(current => ({ ...current, quotaDisplay: data.optionValue as QuotaDisplay }));
+            const nextQuota = data.optionValue as QuotaDisplay;
+            if (nextQuota === saved.quotaDisplay) return;
+            void persist({ quotaDisplay: nextQuota });
           }}
-          selectedOptions={[draft.quotaDisplay]}
-          value={quotaLabels[draft.quotaDisplay]}
+          selectedOptions={[saved.quotaDisplay]}
+          value={quotaLabels[saved.quotaDisplay]}
         >
           {QUOTA_DISPLAYS.map(value => <Option key={value} text={quotaLabels[value]} value={value}>{quotaLabels[value]}</Option>)}
         </Dropdown>}
@@ -208,14 +199,14 @@ function PreferencesSection() {
       <SettingsCard
         action={<Dropdown
           aria-label={t('common.language')}
+          disabled={saving}
           onOptionSelect={(_, data) => {
             if (data.optionValue === undefined) return;
-            setDraft(current => ({
-              ...current,
-              language: data.optionValue === 'browser' ? null : normalizeLanguage(data.optionValue),
-            }));
+            const nextLanguage = data.optionValue === 'browser' ? null : normalizeLanguage(data.optionValue);
+            if (nextLanguage === saved.language) return;
+            void persist({ language: nextLanguage });
           }}
-          selectedOptions={[draft.language ?? 'browser']}
+          selectedOptions={[saved.language ?? 'browser']}
           value={languageLabel}
         >
           <Option text={t('settings.account.preferences.language.browser')} value="browser">{t('settings.account.preferences.language.browser')}</Option>
@@ -227,12 +218,6 @@ function PreferencesSection() {
     </div>
 
     {error && <OutcomeMessageBar onDismiss={() => setError(null)}>{error}</OutcomeMessageBar>}
-
-    <div className="flex justify-start mt-3">
-      <Button appearance="primary" disabledFocusable={saving} onClick={() => void save()}>
-        {t('settings.account.preferences.save')}
-      </Button>
-    </div>
   </>;
 }
 

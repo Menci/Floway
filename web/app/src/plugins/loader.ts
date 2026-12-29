@@ -70,6 +70,9 @@ const defaultEvaluateWebPluginModule: WebPluginEvaluator = async source => {
 let activeEvaluator: WebPluginEvaluator = defaultEvaluateWebPluginModule;
 let hostImportPromise: Promise<HostImportFn> | null = null;
 const trackedPlugins = new Map<string, TrackedPluginRecord>();
+let cachedManifest: readonly PluginWebRuntimeEntry[] | null = null;
+let inFlightManifestFetch: Promise<readonly PluginWebRuntimeEntry[] | null> | null = null;
+const inFlightPluginSettles = new Map<string, Promise<WebPluginClientEntryState>>();
 let languageListenerAttached = false;
 let inFlightSync: Promise<void> | null = null;
 let queuedSync: Promise<void> | null = null;
@@ -396,106 +399,173 @@ const isSameClientEntry = (
   && left.serverStatus === right.serverStatus
   && arePluginDiagnosticsEqual(left.diagnostics, right.diagnostics);
 
-const runSyncWebPlugins = async (): Promise<void> => {
-  ensureLanguageListener();
-
-  const result = await callApi(() => api.api.plugins['web-runtime'].$get());
-  if (result.error) {
-    const syncError = result.error.message || (result.error.status > 0 ? `HTTP ${result.error.status}` : 'Unknown error');
-    console.error('[plugins] failed to sync web plugins:', result.error.cause ?? result.error);
-    commitWebPluginClientState({ syncError });
-    return;
-  }
-
-  const payload = result.data;
-  if (!Array.isArray(payload?.plugins)) {
-    const syncError = 'Invalid /api/plugins/web-runtime response payload';
-    console.error('[plugins] failed to sync web plugins:', syncError);
-    commitWebPluginClientState({ syncError });
-    return;
-  }
-
-  const previousClientPlugins = getWebPluginClientState().plugins;
-  const nextIds = new Set(payload.plugins.map(entry => entry.id));
-  let pluginsChanged = false;
-
+const reconcileRemovedPlugins = (entries: readonly PluginWebRuntimeEntry[]): void => {
+  const nextIds = new Set(entries.map(entry => entry.id));
   for (const pluginId of [...trackedPlugins.keys()]) {
     if (nextIds.has(pluginId)) continue;
     clearPluginRuntime(pluginId);
     trackedPlugins.delete(pluginId);
   }
 
-  // Also clear any orphaned client-state entries (e.g. recorded before sync).
+  const previousClientPlugins = getWebPluginClientState().plugins;
+  let removedFromClientState = false;
   for (const pluginId of Object.keys(previousClientPlugins)) {
     if (!nextIds.has(pluginId)) {
-      pluginsChanged = true;
+      removedFromClientState = true;
       break;
     }
   }
-
-  const resolvedEntries = await Promise.all(
-    payload.plugins.map(async (entry): Promise<WebPluginClientEntryState> => {
-      if (!isLoadableWebEntry(entry)) {
-        const previous = trackedPlugins.get(entry.id);
-        const unchangedIncompatible =
-          previous?.status === 'incompatible'
-          && previous.sha256 === entry.sha256
-          && previous.serverStatus === entry.serverStatus
-          && arePluginDiagnosticsEqual(previous.diagnostics, entry.diagnostics);
-
-        const clientEntry: WebPluginClientEntryState = {
-          pluginId: entry.id,
-          sha256: entry.sha256,
-          status: 'incompatible',
-          serverStatus: entry.serverStatus,
-          diagnostics: entry.diagnostics,
-        };
-        if (!unchangedIncompatible) {
-          clearPluginRuntime(entry.id);
-          commitWebPluginClientState({
-            plugins: {
-              ...getWebPluginClientState().plugins,
-              [entry.id]: clientEntry,
-            },
-          });
-          for (const driver of contributionDrivers) {
-            driver.markDegraded(entry.id, entry, entry.diagnostics);
-          }
-          trackedPlugins.set(entry.id, {
-            status: 'incompatible',
-            sha256: entry.sha256,
-            serverStatus: entry.serverStatus,
-            diagnostics: entry.diagnostics,
-          });
-        }
-
-        return clientEntry;
+  if (removedFromClientState) {
+    const nextClientPlugins: Record<string, WebPluginClientEntryState> = {};
+    for (const [pluginId, clientEntry] of Object.entries(previousClientPlugins)) {
+      if (nextIds.has(pluginId)) {
+        nextClientPlugins[pluginId] = clientEntry;
       }
+    }
+    commitWebPluginClientState({ plugins: nextClientPlugins });
+  }
+};
 
-      if (!needsRuntimeLoad(entry)) {
-        await ensureTrackedPluginLocale(entry.id, i18n.language);
+const fetchWebRuntimeManifest = (): Promise<readonly PluginWebRuntimeEntry[] | null> => {
+  if (inFlightManifestFetch !== null) return inFlightManifestFetch;
 
-        const latestClientEntry = getWebPluginClientState().plugins[entry.id];
-        const mergedDiagnostics = mergePluginDiagnostics(
-          entry.diagnostics,
-          latestClientEntry.diagnostics,
-        );
-        const preservedStatus: WebPluginClientStatus =
-          latestClientEntry.status === 'failed' ? 'failed' : 'loaded';
+  ensureLanguageListener();
+  const task = (async (): Promise<readonly PluginWebRuntimeEntry[] | null> => {
+    const result = await callApi(() => api.api.plugins['web-runtime'].$get());
+    if (result.error) {
+      const syncError = result.error.message || (result.error.status > 0 ? `HTTP ${result.error.status}` : 'Unknown error');
+      console.error('[plugins] failed to sync web plugins:', result.error.cause ?? result.error);
+      commitWebPluginClientState({ syncError });
+      return null;
+    }
 
-        return {
-          pluginId: entry.id,
-          sha256: entry.sha256,
-          status: preservedStatus,
-          serverStatus: entry.serverStatus,
-          diagnostics: mergedDiagnostics,
-        };
+    const payload = result.data;
+    if (!Array.isArray(payload?.plugins)) {
+      const syncError = 'Invalid /api/plugins/web-runtime response payload';
+      console.error('[plugins] failed to sync web plugins:', syncError);
+      commitWebPluginClientState({ syncError });
+      return null;
+    }
+
+    cachedManifest = payload.plugins;
+    reconcileRemovedPlugins(payload.plugins);
+    commitWebPluginClientState({ syncError: null });
+    return payload.plugins;
+  })().finally(() => {
+    if (inFlightManifestFetch === task) {
+      inFlightManifestFetch = null;
+    }
+  });
+
+  inFlightManifestFetch = task;
+  return task;
+};
+
+const ensureManifestLoaded = async (
+  forceRefresh: boolean,
+): Promise<{ readonly entries: readonly PluginWebRuntimeEntry[] | null; readonly refreshed: boolean }> => {
+  if (!forceRefresh && cachedManifest !== null) {
+    return { entries: cachedManifest, refreshed: false };
+  }
+  return { entries: await fetchWebRuntimeManifest(), refreshed: true };
+};
+
+const settleWebRuntimeEntryNow = async (
+  entry: PluginWebRuntimeEntry,
+): Promise<WebPluginClientEntryState> => {
+  if (!isLoadableWebEntry(entry)) {
+    const previous = trackedPlugins.get(entry.id);
+    const unchangedIncompatible =
+      previous?.status === 'incompatible'
+      && previous.sha256 === entry.sha256
+      && previous.serverStatus === entry.serverStatus
+      && arePluginDiagnosticsEqual(previous.diagnostics, entry.diagnostics);
+
+    const clientEntry: WebPluginClientEntryState = {
+      pluginId: entry.id,
+      sha256: entry.sha256,
+      status: 'incompatible',
+      serverStatus: entry.serverStatus,
+      diagnostics: entry.diagnostics,
+    };
+    if (!unchangedIncompatible) {
+      clearPluginRuntime(entry.id);
+      commitWebPluginClientState({
+        plugins: {
+          ...getWebPluginClientState().plugins,
+          [entry.id]: clientEntry,
+        },
+      });
+      for (const driver of contributionDrivers) {
+        driver.markDegraded(entry.id, entry, entry.diagnostics);
       }
+      trackedPlugins.set(entry.id, {
+        status: 'incompatible',
+        sha256: entry.sha256,
+        serverStatus: entry.serverStatus,
+        diagnostics: entry.diagnostics,
+      });
+    }
 
-      return await loadSingleWebPlugin(entry);
-    }),
-  );
+    return clientEntry;
+  }
 
+  if (!needsRuntimeLoad(entry)) {
+    await ensureTrackedPluginLocale(entry.id, i18n.language);
+
+    const latestClientEntry = getWebPluginClientState().plugins[entry.id];
+    const mergedDiagnostics = mergePluginDiagnostics(
+      entry.diagnostics,
+      latestClientEntry.diagnostics,
+    );
+    const preservedStatus: WebPluginClientStatus =
+      latestClientEntry.status === 'failed' ? 'failed' : 'loaded';
+
+    const resolved: WebPluginClientEntryState = {
+      pluginId: entry.id,
+      sha256: entry.sha256,
+      status: preservedStatus,
+      serverStatus: entry.serverStatus,
+      diagnostics: mergedDiagnostics,
+    };
+    if (!isSameClientEntry(latestClientEntry, resolved)) {
+      commitWebPluginClientState({
+        plugins: {
+          ...getWebPluginClientState().plugins,
+          [entry.id]: resolved,
+        },
+      });
+    }
+    return resolved;
+  }
+
+  return await loadSingleWebPlugin(entry);
+};
+
+const settleWebRuntimeEntry = (
+  entry: PluginWebRuntimeEntry,
+): Promise<WebPluginClientEntryState> => {
+  const existing = inFlightPluginSettles.get(entry.id);
+  if (existing !== undefined) {
+    return existing.then(() => settleWebRuntimeEntry(entry));
+  }
+  const task = settleWebRuntimeEntryNow(entry).finally(() => {
+    if (inFlightPluginSettles.get(entry.id) === task) {
+      inFlightPluginSettles.delete(entry.id);
+    }
+  });
+  inFlightPluginSettles.set(entry.id, task);
+  return task;
+};
+
+const runSyncWebPlugins = async (): Promise<void> => {
+  const entries = await fetchWebRuntimeManifest();
+  if (entries === null) return;
+
+  const previousClientPlugins = getWebPluginClientState().plugins;
+  const resolvedEntries = await Promise.all(entries.map(settleWebRuntimeEntry));
+
+  let pluginsChanged = Object.keys(previousClientPlugins).length !== resolvedEntries.length;
   const nextClientPlugins: Record<string, WebPluginClientEntryState> = {};
   for (const clientEntry of resolvedEntries) {
     nextClientPlugins[clientEntry.pluginId] = clientEntry;
@@ -546,22 +616,59 @@ export const ensureWebPluginsSynced = (): Promise<void> => {
   return inFlightSync ?? syncWebPlugins();
 };
 
-export const ensureContributionsResolved = async (
-  driverType: string,
-  ids: readonly string[],
-): Promise<void> => {
+const requireContributionDriver = (driverType: string): WebPluginContributionDriver => {
   const driver = contributionDrivers.find(candidate => candidate.type === driverType);
   if (driver === undefined) {
     throw new Error(`Web plugin contribution driver "${driverType}" is not registered.`);
   }
+  return driver;
+};
 
-  const missing = driver.findMissingIds(ids);
-  if (missing.length === 0) return;
+export const ensureAllContributionsLoaded = async (driverType: string): Promise<void> => {
+  const driver = requireContributionDriver(driverType);
+  const { entries } = await ensureManifestLoaded(false);
+  if (entries === null) return;
+  const matching = entries.filter(entry => driver.hasContributions(entry));
+  await Promise.all(matching.map(settleWebRuntimeEntry));
+};
 
-  await (inFlightSync ?? syncWebPlugins());
+export interface EnsureContributionsOptions {
+  readonly registerUnknownFallback?: boolean;
+  readonly isSatisfied?: (id: string) => boolean;
+}
 
-  for (const id of driver.findMissingIds(missing)) {
-    driver.registerUnknownDegradedFallback(id);
+export const ensureContributionsResolved = async (
+  driverType: string,
+  ids: readonly string[],
+  options?: EnsureContributionsOptions,
+): Promise<void> => {
+  const driver = requireContributionDriver(driverType);
+  const requested = new Set(ids);
+  if (requested.size === 0) return;
+
+  const registerUnknownFallback = options?.registerUnknownFallback ?? true;
+  const isSatisfied = options?.isSatisfied ?? ((id: string) => driver.findMissingIds([id]).length === 0);
+
+  const initial = await ensureManifestLoaded(false);
+  if (initial.entries !== null) {
+    const matching = initial.entries.filter(entry => driver.declaresAnyId(entry, requested));
+    await Promise.all(matching.map(settleWebRuntimeEntry));
+  }
+
+  const unresolved = [...requested].filter(id => !isSatisfied(id));
+  if (unresolved.length > 0 && !initial.refreshed) {
+    const fresh = await ensureManifestLoaded(true);
+    if (fresh.entries !== null) {
+      const unresolvedSet = new Set(unresolved);
+      const freshMatching = fresh.entries.filter(entry => driver.declaresAnyId(entry, unresolvedSet));
+      await Promise.all(freshMatching.map(settleWebRuntimeEntry));
+    }
+  }
+
+  if (registerUnknownFallback) {
+    for (const id of driver.findMissingIds([...requested])) {
+      driver.registerUnknownDegradedFallback(id);
+    }
   }
 };
 
@@ -575,6 +682,9 @@ export const resetWebPluginsForTesting = (): void => {
     removePluginStyles(pluginId);
   }
   trackedPlugins.clear();
+  cachedManifest = null;
+  inFlightManifestFetch = null;
+  inFlightPluginSettles.clear();
   for (const driver of contributionDrivers) {
     driver.resetForTesting();
   }
