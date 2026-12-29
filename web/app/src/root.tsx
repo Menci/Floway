@@ -14,7 +14,7 @@ import { LanguageSync } from './components/language-sync';
 import { NavigationProgress } from './components/navigation-progress';
 import { i18nReady } from './i18n';
 import { useTranslation } from './i18n/translation';
-import { useSiteSettingsStore } from './stores/site-settings-store';
+import { useBootstrapStore } from './stores/bootstrap-store';
 import { defaultLanguage, htmlLanguageFor } from '@floway-dev/web-i18n';
 import { AppLoadingScreen } from '@floway-dev/web-ui';
 import { UiTextEditorHost } from '@floway-dev/web-ui-text-editor';
@@ -51,12 +51,12 @@ export const links: Route.LinksFunction = () => [
   { rel: 'preload', as: 'font', type: 'font/ttf', href: SEGOE_UI_VARIABLE_MIRROR_URL, crossOrigin: 'anonymous' },
 ];
 
-// Both the active locale catalog and the site name are fetched before the first
-// route renders, in parallel so the boot screen pays a single round-trip.
+// Both the active locale catalog and bootstrap metadata are fetched before the
+// first route renders, in parallel so the boot screen pays a single round-trip.
 export async function clientLoader() {
   const results = await Promise.allSettled([
     i18nReady,
-    useSiteSettingsStore.getState().load(),
+    useBootstrapStore.getState().load(),
   ]);
   for (const result of results) {
     if (result.status === 'rejected') throw result.reason;

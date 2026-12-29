@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { clientLoader } from '../../src/routes/dashboard-monitor-performance';
 import { useAuthStore } from '../../src/stores/auth-store';
+import { useBootstrapStore } from '../../src/stores/bootstrap-store';
 import { defaultUserPreferences } from '@floway-dev/gateway-contracts';
 import { stubLocalStorage } from '@floway-dev/web-lib/testing';
 
@@ -9,6 +10,7 @@ stubLocalStorage();
 
 afterEach(() => {
   useAuthStore.getState().clear();
+  useBootstrapStore.setState({ siteName: null, runtime: null });
   vi.unstubAllGlobals();
 });
 
@@ -17,7 +19,7 @@ afterEach(() => {
 const gatewayForOperator = (input: RequestInfo | URL) => {
   const { pathname: path, searchParams } = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://localhost');
   if (path === '/api/upstreams') return Promise.resolve(Response.json({ error: 'Admin privileges required' }, { status: 403 }));
-  if (path === '/api/runtime-info') return Promise.resolve(Response.json({ kind: 'node', runtimeLocation: 'LOCAL' }));
+  if (path === '/api/bootstrap') return Promise.resolve(Response.json({ site_name: null, runtime: { kind: 'node', runtimeLocation: 'LOCAL' } }));
   return Promise.resolve(Response.json({
     reset: true, start: searchParams.get('start'), end: searchParams.get('end'), cursor: searchParams.get('start'),
     buckets: [], edges: { ttft_ms: [], tpot_us: [] }, scope: { actorId: 2, ownedKeyIds: [], visibility: { userIds: [2], upstreamIds: ['up-1'] } },
@@ -54,7 +56,7 @@ describe('where the performance page reads upstream names from', () => {
     useAuthStore.getState().primeFromLogin({ token: 'operator-session', user: { id: 2, username: 'operator', email: null, isAdmin: false, canViewPermissions: true, canViewUpstreams: true, preferences: { ...defaultUserPreferences } } });
     const fetch = vi.fn((input: RequestInfo | URL) => {
       const path = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://localhost').pathname;
-      return path === '/api/runtime-info'
+      return path === '/api/bootstrap'
         ? Promise.resolve(Response.json({ error: 'Unavailable' }, { status: 500 }))
         : gatewayForOperator(input);
     });

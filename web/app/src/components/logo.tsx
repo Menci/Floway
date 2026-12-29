@@ -1,10 +1,10 @@
 import flowayLogoUrl from '../assets/floway-blue.svg?no-inline';
 import { useTranslation } from '../i18n/translation';
-import { useSiteSettingsStore } from '../stores/site-settings-store';
+import { useBootstrapStore } from '../stores/bootstrap-store';
 
 export function FlowayLogo({ compact = false }: { compact?: boolean | undefined }) {
   const { t } = useTranslation();
-  const siteName = useSiteSettingsStore(state => state.siteName);
+  const siteName = useBootstrapStore(state => state.siteName);
 
   return (
     // The wordmark takes the primary text fill in both themes, as its WinUI

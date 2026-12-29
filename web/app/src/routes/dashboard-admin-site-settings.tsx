@@ -11,7 +11,7 @@ import { codexPreviewFromModelsResult, type CodexModelsPreview } from '../compon
 import { ClientSettingsSection } from '../components/client-settings/section';
 import { ClientSettingsSectionHeader } from '../components/client-settings/section-header';
 import { useTranslation } from '../i18n/translation';
-import { useSiteSettingsStore } from '../stores/site-settings-store';
+import { useBootstrapStore } from '../stores/bootstrap-store';
 import type { Route } from './+types/dashboard-admin-site-settings';
 import { requireDashboardAdmin } from './guards';
 import { resolveClientSettings, type ClientSettingsOverrides } from '@floway-dev/gateway-contracts';
@@ -60,7 +60,7 @@ type SiteNameFormValues = z.infer<typeof siteNameSchema>;
 export default function DashboardAdminSiteSettings({ loaderData }: Route.ComponentProps) {
   const { t } = useTranslation();
   const toasts = useOutcomeToasts();
-  const setSiteName = useSiteSettingsStore(state => state.setSiteName);
+  const setSiteName = useBootstrapStore(state => state.setSiteName);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const {
