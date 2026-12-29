@@ -51,7 +51,6 @@ const zhHansCN = {
     upstreamWeb: upstreamWebZhHans,
     upstreamVendors: upstreamVendorsZhHans,
     auth: {
-      adminKeyHint: '将邮箱或用户名留空，并使用 <adminKey>ADMIN_KEY</adminKey> 作为密码，即可登录默认管理员。',
       login: {
         title: '登录',
         identifier: '邮箱或用户名',

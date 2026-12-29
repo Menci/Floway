@@ -8,7 +8,7 @@ import {
   signInWithPasskey,
 } from '../auth/passkey';
 import { SINGLE_SIGN_ON_ERROR_PARAM, singleSignOnFailureMessage } from '../auth/single-sign-on';
-import { Trans, useTranslation } from '../i18n/translation';
+import { useTranslation } from '../i18n/translation';
 import { useBootstrapStore } from '../stores/bootstrap-store';
 import { FlowayLogo } from './logo';
 import { Input, CONTROL_ROW_CLASS, OutcomeMessageBar, Panel } from '@floway-dev/web-ui';
@@ -247,17 +247,6 @@ export function LoginForm() {
         >
           {t('auth.login.submit')}
         </Button>
-
-        <p className="m-0 text-center text-fui-base200 leading-[var(--lineHeightBase300)] text-fui-fg2">
-          <Trans
-            i18nKey="auth.adminKeyHint"
-            components={{
-              adminKey: (
-                <code />
-              ),
-            }}
-          />
-        </p>
       </form>
 
       {showAlternativeSignIn && (

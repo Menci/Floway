@@ -47,7 +47,7 @@ The HTTP listen address has changed to a single port at `0.0.0.0:8788`.
    systemctl --user restart floway
    ```
 
-5. Floway should be available at `http://localhost:8788`.
+5. Floway should be available at `http://localhost:8788`. Leave the email or username blank and use the `ADMIN_KEY` value configured in step 3 as the password to sign in as the default administrator.
 
 ## Root installation
 
@@ -70,4 +70,4 @@ The HTTP listen address has changed to a single port at `0.0.0.0:8788`.
    sudo systemctl restart floway
    ```
 
-5. Floway should be available at `http://localhost:8788`.
+5. Floway should be available at `http://localhost:8788`. Leave the email or username blank and use the `ADMIN_KEY` value configured in step 3 as the password to sign in as the default administrator.
