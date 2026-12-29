@@ -18,7 +18,6 @@ export {
   type BufferedHttpBody,
   type HttpMultipartPart,
   type HttpRequestBody,
-  type InboundHttpRequestBody,
   type LazyUploadedFile,
   type UploadedFile,
 } from './request-body.ts';

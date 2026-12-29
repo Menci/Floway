@@ -24,6 +24,68 @@ export interface FileStore {
   deleteKeys(keys: readonly string[]): Promise<void>;
 }
 
+export interface FileStoreWriteStream {
+  readonly fileKey: string;
+  write(chunk: Uint8Array): Promise<void>;
+  finish(): Promise<void>;
+  abort(reason?: unknown): Promise<void>;
+}
+
+export const openFileStoreWriteStream = (
+  fileStore: FileStore,
+  fileKey: string,
+): FileStoreWriteStream => {
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>(
+    undefined,
+    { highWaterMark: 1 },
+    { highWaterMark: 0 },
+  );
+  const writer = writable.getWriter();
+
+  const putPromise = fileStore.putStream(fileKey, readable).catch(error => {
+    // Unblock any pending `writer.write()` if a FileStore rejected before
+    // reading or cancelling `readable`.
+    void writer.abort(error).catch(() => {});
+    throw error;
+  });
+  void putPromise.catch(() => {});
+
+  return {
+    fileKey,
+    async write(chunk: Uint8Array): Promise<void> {
+      if (chunk.byteLength === 0) return;
+      try {
+        await writer.write(chunk);
+      } catch (error) {
+        await putPromise;
+        throw error;
+      }
+    },
+    async finish(): Promise<void> {
+      try {
+        let closeError: { readonly value: unknown } | null = null;
+        try {
+          await writer.close();
+        } catch (error) {
+          closeError = { value: error };
+        }
+        await putPromise;
+        if (closeError !== null) throw closeError.value;
+      } finally {
+        writer.releaseLock();
+      }
+    },
+    async abort(reason?: unknown): Promise<void> {
+      try {
+        await writer.abort(reason).catch(() => {});
+        await putPromise.catch(() => {});
+      } finally {
+        writer.releaseLock();
+      }
+    },
+  };
+};
+
 let fileStore: FileStore | null = null;
 
 export const initFileStore = (store: FileStore): void => {

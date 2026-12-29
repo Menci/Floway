@@ -44,14 +44,22 @@ import { runGeminiGenerateContentHostedToolsStage } from './stages/run-hosted-to
 import { stampGeminiGenerateContentAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import { suppressGeminiGenerateContentThoughtsStage } from './stages/suppress-thoughts.ts';
 import { geminiGenerateContentTarget } from './target.ts';
-import { encodeBase64url } from '@floway-dev/json-shared';
+import { encodeBase64url, type JsonSpillSchema } from '@floway-dev/json-shared';
 import { compose, required } from '@floway-dev/pipeline';
 import {
-  GEMINI_GENERATE_CONTENT_ROUTE_SPILL_SCHEMA,
+  GEMINI_COUNT_TOKENS_PAYLOAD_SPILL_SCHEMA,
+  GEMINI_GENERATE_CONTENT_PAYLOAD_SPILL_SCHEMA,
   isGeminiGenerateContentErrorEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 import { hasChatEndpoint, hasImageEndpoint } from '@floway-dev/upstream-shared';
+
+const GEMINI_GENERATE_CONTENT_ROUTE_SPILL_SCHEMA = {
+  fields: {
+    ...GEMINI_GENERATE_CONTENT_PAYLOAD_SPILL_SCHEMA.fields,
+    generateContentRequest: GEMINI_COUNT_TOKENS_PAYLOAD_SPILL_SCHEMA.fields.generateContentRequest,
+  },
+} as const satisfies JsonSpillSchema;
 
 const geminiGenerateContentGeneratePipeline = compose({
   name: 'gateway:gemini-generate-content',

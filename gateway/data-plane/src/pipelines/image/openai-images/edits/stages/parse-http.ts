@@ -2,6 +2,7 @@ import {
   jsonErrorHttpResponse,
   type GatewayServices,
   type InboundHttpResponseValue,
+  type InboundHttpRequestBody,
 } from '../../../../common/index.ts';
 import {
   parseJsonOpenAIImagesEdit,
@@ -19,7 +20,6 @@ import {
   isJsonMediaType,
   isMultipartFormDataMediaType,
   openaiErrorBody,
-  type InboundHttpRequestBody,
 } from '@floway-dev/protocols/common';
 import type { OpenAIImagesEditsRequest } from '@floway-dev/protocols/openai-images';
 

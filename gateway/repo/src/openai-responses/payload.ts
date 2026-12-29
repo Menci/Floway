@@ -1,7 +1,7 @@
 import type { StoredOpenAIResponsesItemPayload } from '../types.ts';
 import {
   validateStoredOpenAIResponsesBlobHash,
-  type OpenAIResponsesSpillHasher,
+  type OpenAIResponsesContentHasher,
 } from './hash.ts';
 import {
   canSpillStringAtSchema,
@@ -86,7 +86,7 @@ export type PreparedStoredOpenAIResponsesBlob =
     readonly kind: 'copy';
     readonly blobIndex: number;
     readonly fileKey: string;
-    readonly source: ExternalBlobRef;
+    readonly sourceFileKey: string;
   };
 
 export interface PreparedStoredOpenAIResponsesPayload {
@@ -99,8 +99,8 @@ export interface PreparedStoredOpenAIResponsesPayload {
 interface SpillContext {
   readonly apiKeyHash: string;
   readonly itemScopeHash: string;
-  readonly spillHasher: OpenAIResponsesSpillHasher;
-  readonly fileStore: FileStore;
+  readonly contentHasher: OpenAIResponsesContentHasher;
+  readonly sourceFileStore: FileStore;
   readonly blobs: PreparedStoredOpenAIResponsesBlob[];
 }
 
@@ -134,7 +134,9 @@ const spillBase64Bytes = (
   base64: string,
   bytes: Uint8Array,
 ): SerializedBlobChunk => {
-  const textHash = ctx.spillHasher.digestText(base64);
+  const hasher = ctx.contentHasher.createBlobTextHasher();
+  hasher.updateUtf8(base64);
+  const textHash = hasher.digest();
   const fileKey = makeBlobFileKey(ctx, 'base64-binary');
   ctx.blobs.push({ kind: 'upload', blobIndex: ctx.blobs.length, fileKey, body: bytes });
   return {
@@ -151,7 +153,9 @@ const spillUtf8Text = (
   ctx: SpillContext,
   utf8Bytes: Uint8Array,
 ): SerializedBlobChunk => {
-  const textHash = ctx.spillHasher.digestBytes(utf8Bytes);
+  const hasher = ctx.contentHasher.createBlobTextHasher();
+  hasher.updateBytes(utf8Bytes);
+  const textHash = hasher.digest();
   const fileKey = makeBlobFileKey(ctx, 'utf8');
   ctx.blobs.push({ kind: 'upload', blobIndex: ctx.blobs.length, fileKey, body: utf8Bytes });
   return {
@@ -208,15 +212,10 @@ const trySpillStringToChunks = (
   return [blob];
 };
 
-const encodeLazyText = async (
+const encodeLazyText = (
   lazy: LazyText,
   ctx: SpillContext,
-  allowSpill: boolean,
-): Promise<unknown> => {
-  if (!allowSpill) {
-    return await unspillLazyText(lazy, ctx.fileStore);
-  }
-
+): unknown => {
   const encodedChunks: SerializedLazyTextChunk[] = [];
   for (const chunk of lazy.chunks) {
     if (chunk.kind === 'inline') {
@@ -234,7 +233,7 @@ const encodeLazyText = async (
       throw new Error(`External lazy-text blob missing textHash while re-staging: ${existing.fileKey}`);
     }
     const newFileKey = makeBlobFileKey(ctx, existing.encoding);
-    ctx.blobs.push({ kind: 'copy', blobIndex: ctx.blobs.length, fileKey: newFileKey, source: existing });
+    ctx.blobs.push({ kind: 'copy', blobIndex: ctx.blobs.length, fileKey: newFileKey, sourceFileKey: existing.fileKey });
     appendSerializedChunk(encodedChunks, {
       k: newFileKey,
       e: existing.encoding,
@@ -259,7 +258,8 @@ const encodeItemValue = async (
     return spilled === null ? value : { [LAZY_TEXT_SENTINEL_KEY]: spilled };
   }
   if (isLazyText(value)) {
-    return await encodeLazyText(value, ctx, canSpillStringAtSchema(schema));
+    if (!canSpillStringAtSchema(schema)) return await unspillLazyText(value, ctx.sourceFileStore);
+    return encodeLazyText(value, ctx);
   }
   if (value === null || typeof value !== 'object' || isRawNumber(value)) {
     return value;
@@ -295,8 +295,8 @@ export const prepareStoredOpenAIResponsesPayload = async (
   id: string,
   apiKeyId: string,
   payload: StoredOpenAIResponsesItemPayload,
-  spillHasher: OpenAIResponsesSpillHasher,
-  fileStore: FileStore = getFileStore(),
+  contentHasher: OpenAIResponsesContentHasher,
+  sourceFileStore: FileStore = getFileStore(),
 ): Promise<PreparedStoredOpenAIResponsesPayload> => {
   const [apiKeyHash, itemScopeHash] = await Promise.all([
     sha256Hex(encoder.encode(apiKeyId)),
@@ -307,8 +307,8 @@ export const prepareStoredOpenAIResponsesPayload = async (
   const ctx: SpillContext = {
     apiKeyHash,
     itemScopeHash,
-    spillHasher,
-    fileStore,
+    contentHasher,
+    sourceFileStore,
     blobs: [],
   };
 
@@ -351,19 +351,6 @@ export const prepareStoredOpenAIResponsesPayload = async (
   };
 };
 
-const copyBlob = async (
-  sourceFileStore: FileStore,
-  targetFileStore: FileStore,
-  source: ExternalBlobRef,
-  targetKey: string,
-): Promise<void> => {
-  const stream = await sourceFileStore.getStream(source.fileKey);
-  if (stream === null) {
-    throw new Error(`External lazy-text blob missing while re-staging: ${source.fileKey}`);
-  }
-  await targetFileStore.putStream(targetKey, stream);
-};
-
 export const writePreparedStoredOpenAIResponsesPayload = async (
   prepared: PreparedStoredOpenAIResponsesPayload,
   fileStore: FileStore = getFileStore(),
@@ -379,9 +366,12 @@ export const writePreparedStoredOpenAIResponsesPayload = async (
   // many large offloaded fields stays bounded to one blob stream in memory and
   // reuses sequential pack reads through `sourceFileStore`.
   for (const blob of prepared.blobs) {
-    if (blob.kind === 'copy') {
-      await copyBlob(sourceFileStore, fileStore, blob.source, blob.fileKey);
+    if (blob.kind !== 'copy') continue;
+    const stream = await sourceFileStore.getStream(blob.sourceFileKey);
+    if (stream === null) {
+      throw new Error(`External lazy-text blob missing while re-staging: ${blob.sourceFileKey}`);
     }
+    await fileStore.putStream(blob.fileKey, stream);
   }
 };
 

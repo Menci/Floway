@@ -1,5 +1,5 @@
+import type { InboundHttpRequestBody } from '../../../common/index.ts';
 import { isJsonObject } from '@floway-dev/json-shared';
-import { type InboundHttpRequestBody } from '@floway-dev/protocols/common';
 
 // The Gemini generateContent wire API encodes both the model id and the action
 // in one path segment (e.g. `/v1beta/models/gemini-2.5-pro:streamGenerateContent`,

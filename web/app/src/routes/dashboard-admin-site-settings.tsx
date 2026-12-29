@@ -66,7 +66,7 @@ const siteSettingsFormSchema = z.object({
   siteName: z
     .string()
     .max(SITE_NAME_MAX_LENGTH, 'settings.site.validation.tooLong'),
-  offloadLargeRequestFields: z.enum(['default', 'on', 'off']),
+  offloadLargeRequestFields: z.boolean().nullable(),
 });
 
 type SiteSettingsFormValues = z.infer<typeof siteSettingsFormSchema>;
@@ -87,14 +87,14 @@ export default function DashboardAdminSiteSettings({ loaderData }: Route.Compone
     resolver: zodResolver(siteSettingsFormSchema),
     defaultValues: {
       siteName: loaderData.siteName ?? '',
-      offloadLargeRequestFields: offloadChoiceFor(loaderData.offloadLargeRequestFields),
+      offloadLargeRequestFields: loaderData.offloadLargeRequestFields,
     },
   });
 
   useEffect(() => {
     reset({
       siteName: loaderData.siteName ?? '',
-      offloadLargeRequestFields: offloadChoiceFor(loaderData.offloadLargeRequestFields),
+      offloadLargeRequestFields: loaderData.offloadLargeRequestFields,
     });
   }, [loaderData.siteName, loaderData.offloadLargeRequestFields, reset]);
 
@@ -111,7 +111,7 @@ export default function DashboardAdminSiteSettings({ loaderData }: Route.Compone
     const trimmed = values.siteName.trim();
     const result = await putSiteSettings({
       site_name: trimmed === '' ? null : trimmed,
-      offload_large_request_fields: offloadSettingFor(values.offloadLargeRequestFields),
+      offload_large_request_fields: values.offloadLargeRequestFields,
     });
     setSaving(false);
     if (result.error) {
@@ -126,7 +126,7 @@ export default function DashboardAdminSiteSettings({ loaderData }: Route.Compone
     setSiteName(result.data.site_name);
     reset({
       siteName: result.data.site_name ?? '',
-      offloadLargeRequestFields: offloadChoiceFor(result.data.offload_large_request_fields),
+      offloadLargeRequestFields: result.data.offload_large_request_fields,
     });
     toasts.succeed(t('settings.site.updated'));
   };
@@ -172,24 +172,27 @@ export default function DashboardAdminSiteSettings({ loaderData }: Route.Compone
                 action={<Controller
                   control={control}
                   name="offloadLargeRequestFields"
-                  render={({ field }) => (
-                    <Dropdown
-                      aria-label={t('settings.site.offloadLargeRequestFields.title')}
-                      disabled={saving}
-                      listWidth="content"
-                      onOptionSelect={(_, data) => {
-                        if (data.optionValue === undefined) return;
-                        field.onChange(data.optionValue as OffloadChoice);
-                      }}
-                      positioning={DROPDOWN_POSITIONING}
-                      selectedOptions={[field.value]}
-                      value={offloadLabels[field.value]}
-                    >
-                      <Option text={offloadLabels.default} value="default">{offloadLabels.default}</Option>
-                      <Option text={offloadLabels.on} value="on">{offloadLabels.on}</Option>
-                      <Option text={offloadLabels.off} value="off">{offloadLabels.off}</Option>
-                    </Dropdown>
-                  )}
+                  render={({ field }) => {
+                    const choice = offloadChoiceFor(field.value);
+                    return (
+                      <Dropdown
+                        aria-label={t('settings.site.offloadLargeRequestFields.title')}
+                        disabled={saving}
+                        listWidth="content"
+                        onOptionSelect={(_, data) => {
+                          if (data.optionValue === undefined) return;
+                          field.onChange(offloadSettingFor(data.optionValue as OffloadChoice));
+                        }}
+                        positioning={DROPDOWN_POSITIONING}
+                        selectedOptions={[choice]}
+                        value={offloadLabels[choice]}
+                      >
+                        <Option text={offloadLabels.default} value="default">{offloadLabels.default}</Option>
+                        <Option text={offloadLabels.on} value="on">{offloadLabels.on}</Option>
+                        <Option text={offloadLabels.off} value="off">{offloadLabels.off}</Option>
+                      </Dropdown>
+                    );
+                  }}
                 />}
                 description={t('settings.site.offloadLargeRequestFields.description')}
                 header={t('settings.site.offloadLargeRequestFields.title')}

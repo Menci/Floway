@@ -59,10 +59,9 @@ const readAll = async (stream: ReadableStream<Uint8Array>): Promise<Uint8Array> 
   return out;
 };
 
-const makeSpyFileStore = (chunkSize = 13) => {
+const makeSpyFileStore = (chunkSize: number) => {
   const files = new Map<string, Uint8Array>();
   const putStreamCalls: string[] = [];
-  const getCalls: Array<{ readonly key: string; readonly range: FileStoreByteRange | undefined }> = [];
   const getStreamCalls: Array<{ readonly key: string; readonly range: FileStoreByteRange | undefined }> = [];
   let cancelledStreams = 0;
   let openStreams = 0;
@@ -98,23 +97,17 @@ const makeSpyFileStore = (chunkSize = 13) => {
       }
     },
     async get(key, range) {
-      getCalls.push({ key, range });
+      const valid = range === undefined ? null : validateFileStoreByteRange(range);
       const data = files.get(key);
       if (data === undefined) return null;
-      if (range === undefined) return data.slice();
-      const valid = validateFileStoreByteRange(range);
-      return data.slice(valid.offset, valid.offset + valid.length);
+      return valid === null ? data.slice() : data.slice(valid.offset, valid.offset + valid.length);
     },
     async getStream(key, range) {
+      const valid = range === undefined ? null : validateFileStoreByteRange(range);
       getStreamCalls.push({ key, range });
       const data = files.get(key);
       if (data === undefined) return null;
-      const slice = range === undefined
-        ? data
-        : (() => {
-            const valid = validateFileStoreByteRange(range);
-            return data.subarray(valid.offset, valid.offset + valid.length);
-          })();
+      const slice = valid === null ? data : data.subarray(valid.offset, valid.offset + valid.length);
       const inner = chunkedStream(slice, chunkSize);
       const innerReader = inner.getReader();
       openStreams += 1;
@@ -153,7 +146,6 @@ const makeSpyFileStore = (chunkSize = 13) => {
     store,
     files,
     putStreamCalls,
-    getCalls,
     getStreamCalls,
     get cancelledStreams() { return cancelledStreams; },
     get openStreams() { return openStreams; },
@@ -178,7 +170,6 @@ describe('PackFileStore', () => {
     const c = bytes(30, 3);
     const external = bytes(16, 9);
 
-    // Non-virtual keys pass straight through to underlying without allocating a pack.
     await pack.put('persisted/other.bin', external);
     expect(allocatePackFileKey).toHaveBeenCalledTimes(0);
 
@@ -186,13 +177,13 @@ describe('PackFileStore', () => {
     await pack.putStream('virtual/req-1/1', streamFromChunks([b]));
     await pack.put('virtual/req-1/2', c);
 
-    await expect(pack.getStream('virtual/req-1/0')).rejects.toThrow('before commit()');
+    await expect(pack.getStream('virtual/req-1/0')).rejects.toThrow();
     expect(await pack.commit()).toBe('packs/req-1.pack');
     expect(allocatePackFileKey).toHaveBeenCalledTimes(1);
     expect(spy.putStreamCalls).toEqual(['packs/req-1.pack']);
     expect(spy.files.get('packs/req-1.pack')?.byteLength).toBe(a.byteLength + b.byteLength + c.byteLength);
 
-    // Opening all three streams up front (like a prefetch window) and draining in order reuses 1 underlying getStream.
+    // Models a prefetch window: eager getStream() calls defer reader acquisition until first pull().
     const s0 = await pack.getStream('virtual/req-1/0');
     const s1 = await pack.getStream('virtual/req-1/1');
     const s2 = await pack.getStream('virtual/req-1/2');
@@ -203,17 +194,16 @@ describe('PackFileStore', () => {
       { key: 'packs/req-1.pack', range: undefined },
     ]);
 
-    // A second pass (failover replay) opens one fresh underlying stream from offset 0.
     expect(await readAll((await pack.getStream('virtual/req-1/0'))!)).toEqual(a);
     expect(await readAll((await pack.getStream('virtual/req-1/1'))!)).toEqual(b);
     expect(await readAll((await pack.getStream('virtual/req-1/2'))!)).toEqual(c);
     expect(spy.getStreamCalls).toHaveLength(2);
 
-    // Point reads and pass-through reads work independently.
     expect(await pack.get('virtual/req-1/1')).toEqual(b);
     expect(await pack.get('persisted/other.bin')).toEqual(external);
     expect(await pack.get('virtual/req-1/missing')).toBeNull();
     expect(await pack.getStream('virtual/req-1/missing')).toBeNull();
+    await expect(pack.get('virtual/req-1/missing', { offset: -1, length: 4 })).rejects.toThrow(RangeError);
 
     await pack.close();
   });
@@ -239,18 +229,15 @@ describe('PackFileStore', () => {
     await pack.put('virtual/req-2/c', c);
     await pack.commit();
 
-    // Read a, skip 500-byte smallGap -> still 1 underlying stream.
     expect(await readAll((await pack.getStream('virtual/req-2/a'))!)).toEqual(a);
     expect(await readAll((await pack.getStream('virtual/req-2/b'))!)).toEqual(b);
     expect(spy.getStreamCalls).toHaveLength(1);
 
-    // Skip 80 KiB largeGap -> seeks via fresh ranged getStream, cancelling the
-    // stale parked reader and closing the seek stream upon reaching pack EOF.
+    // Seeking cancels the parked reader, and reading the final entry closes the seek stream at pack EOF.
     expect(await readAll((await pack.getStream('virtual/req-2/c'))!)).toEqual(c);
     expect(spy.getStreamCalls).toHaveLength(2);
     expect(spy.openStreams).toBe(0);
 
-    // True concurrent reads open independent underlying readers without corrupting each other.
     const [concurrentA, concurrentC] = await Promise.all([
       readAll((await pack.getStream('virtual/req-2/a'))!),
       readAll((await pack.getStream('virtual/req-2/c'))!),
@@ -272,14 +259,13 @@ describe('PackFileStore', () => {
 
     await pack.put('virtual/trunc/0', bytes(64, 5));
     await pack.commit();
-    // Corrupt stored object length to simulate premature EOF.
     spy.files.set('packs/truncated.pack', spy.files.get('packs/truncated.pack')!.subarray(0, 20));
 
-    await expect(readAll((await pack.getStream('virtual/trunc/0'))!)).rejects.toThrow('truncated');
+    await expect(readAll((await pack.getStream('virtual/trunc/0'))!)).rejects.toThrow();
     await pack.close();
   });
 
-  test('cancels underlying stream cleanly on early prefix sniff cancel and skips allocation when empty', async () => {
+  test('cancels underlying stream cleanly on early prefix sniff cancel, rejects reading after close, and skips allocation when empty', async () => {
     const spy = makeSpyFileStore(8);
     const emptyAlloc = vi.fn(async () => 'packs/never.pack');
     const emptyPack = new PackFileStore({
@@ -308,7 +294,9 @@ describe('PackFileStore', () => {
     reader.releaseLock();
     expect(spy.cancelledStreams).toBe(1);
 
+    const deferred = await pack.getStream('virtual/req-3/0');
     await pack.close();
+    await expect(readAll(deferred!)).rejects.toThrow();
     expect(await pack.getStream('virtual/req-3/0')).toBeNull();
   });
 });

@@ -2,12 +2,12 @@ import {
   jsonErrorHttpResponse,
   type GatewayServices,
   type InboundHttpResponseValue,
+  type InboundHttpRequestBody,
 } from '../../../common/index.ts';
 import { geminiRpcErrorPayload } from '../../../common/lib/gemini-errors.ts';
 import { parseGeminiJsonObjectBody } from '../lib/parse-http.ts';
 import type { TextValue } from '@floway-dev/json-shared';
 import { defineStep, required, service } from '@floway-dev/pipeline';
-import type { InboundHttpRequestBody } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 
 export const parseGeminiGenerateContentHttpStage = defineStep({

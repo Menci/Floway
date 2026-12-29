@@ -4,7 +4,7 @@ import type { SqlDatabase } from '@floway-dev/platform';
 export class SqlSpilledFilesRepo implements SpilledFilesRepo {
   constructor(private readonly db: SqlDatabase) {}
 
-  async stageInboundBlob(
+  async stageInboundPack(
     fileKey: string,
     apiKeyId: string,
     requestId: string,
@@ -13,19 +13,19 @@ export class SqlSpilledFilesRepo implements SpilledFilesRepo {
     await this.db
       .prepare(
         `INSERT INTO spilled_files (file_key, owner_kind, owner_key, state, collect_after)
-         VALUES (?, 'inbound-json-blob', json_array(?, ?), 'staged', ?)`,
+         VALUES (?, 'inbound-json-pack', json_array(?, ?), 'staged', ?)`,
       )
       .bind(fileKey, apiKeyId, requestId, collectAfter)
       .run();
   }
 
-  async claimStagedInboundBlob(token: string, fileKey: string, now: number): Promise<boolean> {
+  async claimStagedInboundPack(token: string, fileKey: string, now: number): Promise<boolean> {
     const row = await this.db
       .prepare(
         `UPDATE spilled_files
          SET claim_token = ?, claimed_at = ?
          WHERE file_key = ?
-           AND owner_kind = 'inbound-json-blob'
+           AND owner_kind = 'inbound-json-pack'
            AND state = 'staged'
            AND claim_token IS NULL
          RETURNING file_key`,

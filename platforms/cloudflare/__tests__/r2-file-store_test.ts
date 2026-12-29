@@ -63,6 +63,10 @@ class FakeR2Bucket implements R2BucketLike {
     return {};
   }
 
+  head(key: string): Promise<unknown> {
+    return Promise.resolve(this.store.has(key) ? { key } : null);
+  }
+
   getCalls: Array<{ readonly key: string; readonly options: R2GetOptionsLike | undefined }> = [];
 
   get(key: string, options?: R2GetOptionsLike): Promise<R2ObjectBodyLike | null> {
@@ -271,9 +275,10 @@ test('R2FileStore get and getStream forward byte ranges and handle zero-length a
     { key: 'pack/req.pack', options: { range: { offset: 12, length: 35 } } },
   ]);
 
+  await store.put('pack/empty.pack', new Uint8Array(0));
   assertEquals(await store.get('pack/req.pack', { offset: 20, length: 0 }), new Uint8Array(0));
   assertEquals(
-    await readStream((await store.getStream('pack/req.pack', { offset: 20, length: 0 }))!),
+    await readStream((await store.getStream('pack/empty.pack', { offset: 0, length: 0 }))!),
     new Uint8Array(0),
   );
   assertEquals(await store.get('pack/missing.pack', { offset: 0, length: 10 }), null);

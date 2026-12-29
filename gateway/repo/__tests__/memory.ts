@@ -1737,7 +1737,6 @@ class MemoryOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
     private readonly apiKeys: ApiKeyRepo,
     private readonly clientSettings: ClientSettingsRepo,
     private readonly expirationSweeps: ExpirationSweepsRepo,
-    private readonly spilledFiles: MemorySpilledFilesRepo,
   ) {}
 
   listStoredApiKeyIds(): string[] {
@@ -1816,9 +1815,7 @@ class MemoryOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
       const key = scopedOpenAIResponsesKey(item.apiKeyId, item.id);
       if (!previous.has(key)) previous.set(key, this.store.has(key) ? cloneStoredOpenAIResponsesItem(this.store.get(key)!) : undefined);
     }
-    for (const [key, item] of pending) {
-      this.store.set(key, cloneStoredOpenAIResponsesItem(item));
-    }
+    for (const [key, item] of pending) this.store.set(key, cloneStoredOpenAIResponsesItem(item));
     for (const item of quantizedItems) {
       const stored = this.store.get(scopedOpenAIResponsesKey(item.apiKeyId, item.id))!;
       if (stored.refreshedAt < item.refreshedAt) stored.refreshedAt = item.refreshedAt;
@@ -1976,17 +1973,14 @@ class MemoryOpenAIResponsesSnapshotsRepo implements OpenAIResponsesSnapshotsRepo
 
 class MemorySpilledFilesRepo implements SpilledFilesRepo {
   private readonly files = new Map<string, {
-    ownerKind: string;
-    apiKeyId: string | null;
-    state: 'staged' | 'owned' | 'retired';
-    collectAfter: number | null;
+    collectAfter: number;
     claimToken: string | null;
     claimedAt: number | null;
   }>();
 
-  stageInboundBlob(
+  stageInboundPack(
     fileKey: string,
-    apiKeyId: string,
+    _apiKeyId: string,
     _requestId: string,
     collectAfter: number,
   ): Promise<void> {
@@ -1994,9 +1988,6 @@ class MemorySpilledFilesRepo implements SpilledFilesRepo {
       return Promise.reject(new Error(`Duplicate spilled file key: ${fileKey}`));
     }
     this.files.set(fileKey, {
-      ownerKind: 'inbound-json-blob',
-      apiKeyId,
-      state: 'staged',
       collectAfter,
       claimToken: null,
       claimedAt: null,
@@ -2004,12 +1995,9 @@ class MemorySpilledFilesRepo implements SpilledFilesRepo {
     return Promise.resolve();
   }
 
-  claimStagedInboundBlob(token: string, fileKey: string, now: number): Promise<boolean> {
+  claimStagedInboundPack(token: string, fileKey: string, now: number): Promise<boolean> {
     const file = this.files.get(fileKey);
-    if (file === undefined) return Promise.resolve(false);
-    if (file.ownerKind !== 'inbound-json-blob' || file.state !== 'staged' || file.claimToken !== null) {
-      return Promise.resolve(false);
-    }
+    if (file === undefined || file.claimToken !== null) return Promise.resolve(false);
     file.claimToken = token;
     file.claimedAt = now;
     return Promise.resolve(true);
@@ -2018,10 +2006,7 @@ class MemorySpilledFilesRepo implements SpilledFilesRepo {
   claimCollectible(token: string, now: number, staleClaimedBefore: number, limit: number): Promise<string[]> {
     const keys = [...this.files]
       .filter(([, file]) =>
-        file.state !== 'owned'
-        && file.collectAfter !== null
-        && file.collectAfter <= now
-        && (file.claimToken === null || file.claimedAt! < staleClaimedBefore))
+        file.collectAfter <= now && (file.claimToken === null || file.claimedAt! < staleClaimedBefore))
       .map(([fileKey]) => fileKey)
       .sort()
       .slice(0, limit);
@@ -2617,11 +2602,10 @@ export class InMemoryRepo implements Repo {
     this.proxies = proxies;
     this.proxyBackoffs = new MemoryProxyBackoffRepo(backoffRows, proxies, upstreams);
     this.modelAliases = new MemoryModelAliasesRepo();
-    const spilledFiles = new MemorySpilledFilesRepo();
-    this.spilledFiles = spilledFiles;
-    this.openaiResponsesItems = new MemoryOpenAIResponsesItemsRepo(this.apiKeys, this.clientSettings, this.expirationSweeps, spilledFiles);
+    this.openaiResponsesItems = new MemoryOpenAIResponsesItemsRepo(this.apiKeys, this.clientSettings, this.expirationSweeps);
     this.openaiResponsesSnapshots = new MemoryOpenAIResponsesSnapshotsRepo(this.apiKeys, this.clientSettings, this.expirationSweeps);
     this.upstreamResponsesState = new MemoryUpstreamResponsesStateRepo();
+    this.spilledFiles = new MemorySpilledFilesRepo();
     this.agentSetup = new MemoryAgentSetupRepo();
     this.plugins = new MemoryPluginsRepo();
   }

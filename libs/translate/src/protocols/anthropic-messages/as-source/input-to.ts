@@ -19,7 +19,7 @@ import type {
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { partitionAnthropicMessagesTurns, type AnthropicMessagesConversationTurn } from './conversation-turns.ts';
 import type { AnthropicMessagesSourceAssistantTurn } from './round-trip.ts';
-import { containsLazyText, isTextValue, isTextValueNonEmpty, type TextValue } from '@floway-dev/json-shared';
+import { isTextValue, isTextValueNonEmpty, type TextValue } from '@floway-dev/json-shared';
 import type {
   AnthropicMessagesAssistantInputContentBlock,
   AnthropicMessagesClientTool,
@@ -118,9 +118,6 @@ const toolResultPart = (block: AnthropicMessagesToolResultBlock<TextValue>['cont
   };
   for (const part of block) {
     if (part.type === 'search_result') {
-      if (containsLazyText(part)) {
-        throw new TypeError('Anthropic search_result block contains spilled LazyText; unspill before reading');
-      }
       searchResults.push(part);
       continue;
     }

@@ -32,11 +32,6 @@ export type HttpRequestBody =
   | { readonly kind: 'multipart'; readonly parts: readonly HttpMultipartPart[] }
   | { readonly kind: 'none' };
 
-export type InboundHttpRequestBody =
-  | HttpRequestBody
-  | { readonly kind: 'invalid-json' }
-  | { readonly kind: 'invalid-multipart' };
-
 export type BufferedHttpBody =
   | { readonly kind: 'json'; readonly value: unknown }
   | { readonly kind: 'text'; readonly text: string }

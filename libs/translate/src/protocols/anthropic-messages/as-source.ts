@@ -4,69 +4,45 @@ import { writeAnthropicMessagesEvents } from './as-source/events.ts';
 import { readAnthropicMessagesRequest } from './as-source/input-to.ts';
 import { collectAnthropicMessagesReplayContents, findAnthropicMessagesSidecarOccurrences, verifyAnthropicMessagesTurnDigest } from './as-source/round-trip.ts';
 import {
-  containsLazyText,
   unspillAllLazyText,
   type LazyTextBlobStore,
   type TextValue,
 } from '@floway-dev/json-shared';
 import type {
-  AnthropicMessagesMessage,
   AnthropicMessagesPayload,
   AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
 
-const unspillSearchResultBlocksInMessage = async (
-  message: AnthropicMessagesMessage<TextValue>,
-  fileStore: LazyTextBlobStore | undefined,
-  blobCache: Map<string, Promise<string>>,
-): Promise<AnthropicMessagesMessage<TextValue>> => {
-  if (!Array.isArray(message.content)) return message;
-  let changed = false;
-  const nextContent = await Promise.all(message.content.map(async block => {
-    if (block.type === 'search_result' && containsLazyText(block)) {
-      changed = true;
-      return await unspillAllLazyText(block, fileStore, blobCache);
-    }
-    if (block.type === 'tool_result' && Array.isArray(block.content)) {
-      let innerChanged = false;
-      const nextInner = await Promise.all(block.content.map(async inner => {
-        if (inner.type === 'search_result' && containsLazyText(inner)) {
-          innerChanged = true;
-          return await unspillAllLazyText(inner, fileStore, blobCache);
-        }
-        return inner;
-      }));
-      if (innerChanged) {
-        changed = true;
-        return { ...block, content: nextInner };
-      }
-    }
-    return block;
-  }));
-  return changed ? { ...message, content: nextContent } as AnthropicMessagesMessage<TextValue> : message;
-};
-
-// Cross-protocol translation serializes Anthropic `search_result` blocks via
-// `JSON.stringify`, so only `search_result` blocks containing spilled
-// `LazyText` are unspilled beforehand while all other `LazyText` blocks stay lazy.
-const prepareAnthropicMessagesPayload = async (
+// `readAnthropicMessagesRequest` serializes `search_result` blocks via
+// `JSON.stringify`, so spilled `LazyText` inside them must be unspilled first.
+const unspillAnthropicMessagesLazyPayload = async (
   payload: AnthropicMessagesPayload<TextValue>,
   fileStore: LazyTextBlobStore | undefined,
 ): Promise<AnthropicMessagesPayload<TextValue>> => {
-  if (!Array.isArray(payload.messages)) return payload;
-  const hasSpilledSearchResult = payload.messages.some(message => (
-    Array.isArray(message.content) && message.content.some(block => (
-      (block.type === 'search_result' && containsLazyText(block))
-      || (block.type === 'tool_result' && Array.isArray(block.content)
-        && block.content.some(inner => inner.type === 'search_result' && containsLazyText(inner)))
-    ))
-  ));
-  if (!hasSpilledSearchResult) return payload;
-  const blobCache = new Map<string, Promise<string>>();
-  const messages = await Promise.all(
-    payload.messages.map(message => unspillSearchResultBlocksInMessage(message, fileStore, blobCache)),
-  );
-  return { ...payload, messages };
+  let blobCache: Map<string, Promise<string>> | undefined;
+  let messagesChanged = false;
+  const messages = await Promise.all(payload.messages.map(async message => {
+    if (message.role !== 'user' || !Array.isArray(message.content)) return message;
+    let contentChanged = false;
+    const content = await Promise.all(message.content.map(async block => {
+      if (block.type !== 'tool_result' || !Array.isArray(block.content)) return block;
+      let innerChanged = false;
+      const inner = await Promise.all(block.content.map(async part => {
+        if (part.type !== 'search_result') return part;
+        blobCache ??= new Map<string, Promise<string>>();
+        const unspilled = await unspillAllLazyText(part, fileStore, blobCache);
+        if (unspilled !== part) innerChanged = true;
+        return unspilled;
+      }));
+      if (!innerChanged) return block;
+      contentChanged = true;
+      return { ...block, content: inner };
+    }));
+    if (!contentChanged) return message;
+    messagesChanged = true;
+    return { ...message, content };
+  }));
+  return messagesChanged ? { ...payload, messages } : payload;
 };
 
 /** Messages sidecars ride in redacted_thinking blocks and authenticate the native run of assistant messages. */
@@ -74,7 +50,7 @@ export const anthropicMessagesSourceProtocol: SourceProtocol<
   'anthropicMessages', AnthropicMessagesPayload<TextValue>, AnthropicMessagesStreamEventEx
 > = {
   name: 'anthropicMessages',
-  preparePayload: prepareAnthropicMessagesPayload,
+  unspillLazyPayload: unspillAnthropicMessagesLazyPayload,
   read: readAnthropicMessagesRequest,
   sidecarRecognition: {
     inspect: findAnthropicMessagesSidecarOccurrences,

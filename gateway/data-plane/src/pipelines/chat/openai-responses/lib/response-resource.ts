@@ -1,8 +1,5 @@
 import {
-  containsLazyText,
-  isLazyText,
   unspillAllLazyText,
-  unspillLazyText,
   type LazyTextBlobStore,
   type TextValue,
 } from '@floway-dev/json-shared';
@@ -77,20 +74,10 @@ export type ResponseResourceRequestDefaults = Omit<CanonicalOpenAIResponsesPaylo
 
 export const extractResponseResourceRequestDefaults = async (
   request: CanonicalOpenAIResponsesPayload<TextValue>,
-  fileStore?: LazyTextBlobStore,
+  fileStore: LazyTextBlobStore,
 ): Promise<ResponseResourceRequestDefaults> => {
-  const { input: _input, instructions, tools, ...rest } = request;
-  const resolvedInstructions = isLazyText(instructions)
-    ? await unspillLazyText(instructions, fileStore)
-    : instructions;
-  const resolvedTools = tools != null && containsLazyText(tools)
-    ? await unspillAllLazyText(tools, fileStore)
-    : tools as OpenAIResponsesTool[] | null | undefined;
-  return {
-    ...rest,
-    ...(resolvedInstructions === undefined ? {} : { instructions: resolvedInstructions }),
-    ...(resolvedTools === undefined ? {} : { tools: resolvedTools }),
-  };
+  const { input: _input, ...rest } = request;
+  return await unspillAllLazyText(rest, fileStore);
 };
 
 export interface ResponseResourceSources {

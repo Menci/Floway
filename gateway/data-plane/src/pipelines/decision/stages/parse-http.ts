@@ -2,10 +2,11 @@ import {
   jsonErrorHttpResponse,
   type GatewayServices,
   type InboundHttpResponseValue,
+  type InboundHttpRequestBody,
 } from '../../common/index.ts';
 import { decisionErrorBody } from '../lib/errors.ts';
 import { defineStep, getHeader, required, service, type HttpHeaders } from '@floway-dev/pipeline';
-import { isMultipartFormDataMediaType, type InboundHttpRequestBody } from '@floway-dev/protocols/common';
+import { isMultipartFormDataMediaType } from '@floway-dev/protocols/common';
 import type { DecisionProtocol } from '@floway-dev/protocols/decision';
 import {
   parseDecisionRequest,

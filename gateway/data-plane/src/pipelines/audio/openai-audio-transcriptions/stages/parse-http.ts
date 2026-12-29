@@ -2,6 +2,7 @@ import {
   jsonErrorHttpResponse,
   type GatewayServices,
   type InboundHttpResponseValue,
+  type InboundHttpRequestBody,
 } from '../../../common/index.ts';
 import {
   defineStep,
@@ -13,7 +14,6 @@ import {
 import {
   isMultipartFormDataMediaType,
   openaiErrorBody,
-  type InboundHttpRequestBody,
 } from '@floway-dev/protocols/common';
 import type { OpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
 

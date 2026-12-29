@@ -2,11 +2,11 @@ import {
   jsonErrorHttpResponse,
   type GatewayServices,
   type InboundHttpResponseValue,
+  type InboundHttpRequestBody,
 } from '../../../common/index.ts';
 import { parseOpenAIResponsesJsonBody } from '../lib/parse-http.ts';
 import type { TextValue } from '@floway-dev/json-shared';
 import { defineStep, required, service } from '@floway-dev/pipeline';
-import type { InboundHttpRequestBody } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import type { OpenAIResponsesAction } from '@floway-dev/upstream';
 

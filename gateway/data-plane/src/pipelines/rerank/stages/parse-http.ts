@@ -2,12 +2,10 @@ import {
   jsonErrorHttpResponse,
   type GatewayServices,
   type InboundHttpResponseValue,
+  type InboundHttpRequestBody,
 } from '../../common/index.ts';
 import { rerankProtocolErrorBody } from '../lib/errors.ts';
 import { defineStep, required, service } from '@floway-dev/pipeline';
-import type {
-  InboundHttpRequestBody,
-} from '@floway-dev/protocols/common';
 import type { RerankSourceProtocol } from '@floway-dev/protocols/rerank';
 import {
   parseRerankRequest,

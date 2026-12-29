@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { useBootstrapStore } from '../../src/stores/bootstrap-store';
 
-const reset = () => useBootstrapStore.setState({ siteName: null, runtime: null, loaded: false });
+const reset = () => useBootstrapStore.setState({ siteName: null, runtime: null });
 
 beforeEach(reset);
 afterEach(() => vi.unstubAllGlobals());
@@ -15,7 +15,6 @@ it('leaves the built-in branding in place when the read fails', async () => {
   expect(result.error?.message).toBe('unavailable');
   expect(useBootstrapStore.getState().siteName).toBeNull();
   expect(useBootstrapStore.getState().runtime).toBeNull();
-  expect(useBootstrapStore.getState().loaded).toBe(false);
 });
 
 it('reads bootstrap metadata once per page load and caches siteName and runtime', async () => {

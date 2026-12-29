@@ -50,9 +50,8 @@ export interface ExternalBlobTextHasher {
   digest(): string;
 }
 
-// Upper bound on buffered inline `data:<mime>;base64,` headers before falling
-// back to plain UTF-8 spilling so malformed headerless `data:` strings cannot
-// hold unbounded memory.
+// Caps buffered or inline `data:` headers so unterminated or oversized `data:`
+// prefixes cannot retain unbounded memory.
 export const MAX_INLINE_DATA_URL_HEADER_CHARS = 256;
 
 const URL_SCHEME_PREFIX = /^[A-Za-z][A-Za-z0-9+.-]{0,63}:(?:\/\/)?/;

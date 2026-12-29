@@ -149,7 +149,6 @@ export {
 } from './sensitive-headers.ts';
 export {
   defaultOffloadLargeRequestFields,
-  resolveOffloadLargeRequestFields,
 } from './site-settings.ts';
 export type {
   MonitoringOverviewScope,

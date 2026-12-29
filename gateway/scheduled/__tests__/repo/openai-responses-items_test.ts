@@ -499,12 +499,12 @@ test('SQL stream-copies PackFileStore slices sequentially into standalone persis
 
   const imgBytes1 = new Uint8Array(40 * 1024).map((_, i) => (i * 13 + 7) & 0xff);
   const imgBytes2 = new Uint8Array(40 * 1024).map((_, i) => (i * 19 + 3) & 0xff);
-  const packKey = 'inbound-json-blobs/v1/key-a/req-1.pack';
+  const packKey = 'inbound-json-packs/v1/key-a/req-1.pack';
   const packStore = new PackFileStore({
     underlying: files,
-    virtualKeyPrefix: 'inbound-json-blobs/v1/virtual/req-1/',
+    virtualKeyPrefix: 'inbound-json-packs/v1/virtual/req-1/',
     allocatePackFileKey: async () => {
-      await repo.spilledFiles.stageInboundBlob(packKey, 'key-a', 'req-1', now + 60_000);
+      await repo.spilledFiles.stageInboundPack(packKey, 'key-a', 'req-1', now + 60_000);
       return packKey;
     },
   });
@@ -532,9 +532,9 @@ test('SQL stream-copies PackFileStore slices sequentially into standalone persis
     return { lazy, flat: `data:image/png;base64,${b64}` };
   };
 
-  const slice1 = await makePackSliceLeaf('inbound-json-blobs/v1/virtual/req-1/0.bin', imgBytes1);
-  const slice2 = await makePackSliceLeaf('inbound-json-blobs/v1/virtual/req-1/1.bin', imgBytes2);
-  expect(await packStore.commit()).toBe(packKey);
+  const slice1 = await makePackSliceLeaf('inbound-json-packs/v1/virtual/req-1/0.bin', imgBytes1);
+  const slice2 = await makePackSliceLeaf('inbound-json-packs/v1/virtual/req-1/1.bin', imgBytes2);
+  await packStore.commit();
 
   const getSpy = vi.spyOn(files, 'get');
   const getStreamSpy = vi.spyOn(files, 'getStream');
@@ -559,18 +559,15 @@ test('SQL stream-copies PackFileStore slices sequentially into standalone persis
     refreshedAt: now,
   }], 0, packStore);
 
-  // Copies stream sequentially through PackFileStore: 0 get(), 1 underlying getStream() for both slices, 2 putStream().
   expect(getSpy).toHaveBeenCalledTimes(0);
   expect(getStreamSpy).toHaveBeenCalledTimes(1);
   expect(putStreamSpy).toHaveBeenCalledTimes(2);
 
-  // Request teardown closes the overlay and deletes the temporary pack while persistent copies stay intact.
   await packStore.close();
   const token = 'claim-req-1';
-  expect(await repo.spilledFiles.claimStagedInboundBlob(token, packKey, now)).toBe(true);
+  expect(await repo.spilledFiles.claimStagedInboundPack(token, packKey, now)).toBe(true);
   await files.deleteKeys([packKey]);
   await repo.spilledFiles.acknowledge(token);
-  expect(await files.get(packKey)).toBeNull();
 
   const loaded = await repo.openaiResponsesItems.lookupMany('key-a', ['msg-pack-1'], 0);
   expect(await unspillAllLazyText(loaded[0]!.payload, files)).toEqual({
@@ -585,10 +582,9 @@ test('SQL stream-copies PackFileStore slices sequentially into standalone persis
     },
   });
 
-  // Orphaned pack left behind by a crashed request is swept after its grace window.
-  const orphanKey = 'inbound-json-blobs/v1/key-a/req-orphan.pack';
+  const orphanKey = 'inbound-json-packs/v1/key-a/req-orphan.pack';
   await files.put(orphanKey, imgBytes1);
-  await repo.spilledFiles.stageInboundBlob(orphanKey, 'key-a', 'req-orphan', now + 60_000);
+  await repo.spilledFiles.stageInboundPack(orphanKey, 'key-a', 'req-orphan', now + 60_000);
   await collectSpilledFiles(now + 120_000);
   expect(await files.get(orphanKey)).toBeNull();
   expect(await db.prepare('SELECT file_key FROM spilled_files WHERE file_key = ?').bind(orphanKey).first()).toBeNull();

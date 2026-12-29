@@ -16,6 +16,7 @@ import {
   type GatewayServices,
   type InboundHttpResponse,
   type InboundHttpResponseValue,
+  type InboundHttpRequestBody,
 } from '../../src/pipelines/common/index.ts';
 import { renderOpenAIHostError } from '../../src/pipelines/common/lib/openai-errors.ts';
 import { createTestPipelineEnv, makeTestApiKey, makeTestUser } from '../pipelines/common/test-fixtures.ts';
@@ -48,7 +49,6 @@ import {
   isLazyUploadedFile,
   sseFrame,
   sseRawFrame,
-  type InboundHttpRequestBody,
 } from '@floway-dev/protocols/common';
 import { OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA } from '@floway-dev/protocols/openai-responses';
 import { MemoryFileStore } from '@floway-dev/test-utils';
@@ -815,11 +815,9 @@ describe('inbound large-request JSON offloading', () => {
     return { payload, json, dataUrl, largeText, largeEncrypted };
   };
 
-  it('skips siteSettings lookup and FileStore writes for bodies below 4 MiB', async () => {
-    const files = new TrackingFileStore();
-    const env = createTestPipelineEnv({ fileStore: files });
+  it('skips siteSettings lookup for bodies below 4 MiB even when a schema-eligible field exceeds 128 KiB', async () => {
+    const env = createTestPipelineEnv({ fileStore: new MemoryFileStore() });
     const siteSettingsSpy = vi.spyOn(env.repo.siteSettings, 'get');
-    const putStreamSpy = vi.spyOn(files, 'putStream');
     const bg: Promise<unknown>[] = [];
     initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
 
@@ -859,7 +857,7 @@ describe('inbound large-request JSON offloading', () => {
     const req = new Request('http://localhost/v1/test', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ text: smallLargeField }),
+      body: JSON.stringify({ instructions: smallLargeField }),
     });
     Object.defineProperty(req, 'cf', { value: { colo: 'SJC' } });
     const res = await app.request(req);
@@ -867,8 +865,7 @@ describe('inbound large-request JSON offloading', () => {
     await Promise.allSettled(bg);
 
     expect(siteSettingsSpy).not.toHaveBeenCalled();
-    expect(putStreamSpy).not.toHaveBeenCalled();
-    expect(observedBody).toEqual({ kind: 'json', value: { text: smallLargeField } });
+    expect(observedBody).toEqual({ kind: 'json', value: { instructions: smallLargeField } });
   });
 
   it('respects runtime defaults, route spillSchema, and site_settings overrides for >= 4 MiB requests, keeping non-spilled keys inline and cleaning up staged blobs', async () => {
@@ -1102,6 +1099,9 @@ describe('inbound large-request JSON offloading', () => {
     const files = new TrackingFileStore();
     const env = createTestPipelineEnv({ fileStore: files });
     await env.repo.siteSettings.save({ siteName: null, offloadLargeRequestFields: true });
+    const stageSpy = vi.spyOn(env.repo.spilledFiles, 'stageInboundPack');
+    const putStreamSpy = vi.spyOn(files, 'putStream');
+    const deleteKeysSpy = vi.spyOn(files, 'deleteKeys');
     const bg: Promise<unknown>[] = [];
     initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
 
@@ -1144,6 +1144,11 @@ describe('inbound large-request JSON offloading', () => {
     expect(res.status).toBe(400);
     await Promise.allSettled(bg);
     expect(observedBody).toEqual({ kind: 'invalid-json' });
-    expect(files.keys()).toEqual([]);
+    expect(stageSpy).toHaveBeenCalledTimes(1);
+    const stagedPackKey = stageSpy.mock.calls[0]![0];
+    expect(putStreamSpy).toHaveBeenCalledTimes(1);
+    await expect(putStreamSpy.mock.results[0]!.value).rejects.toThrow();
+    expect(deleteKeysSpy).toHaveBeenCalledWith([stagedPackKey]);
+    expect(await env.repo.spilledFiles.claimCollectible('verify', Date.now() + 3_600_000, Date.now() + 3_600_000, 10)).toEqual([]);
   });
 });

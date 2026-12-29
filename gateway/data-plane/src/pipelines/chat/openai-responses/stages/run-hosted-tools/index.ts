@@ -15,7 +15,6 @@ import { sumOpenAIResponsesUsage, type OpenAIResponsesUsage } from '../../lib/us
 import { imageGenerationHostedTool } from './image-generation.ts';
 import { webSearchHostedTool } from './web-search.ts';
 import {
-  containsLazyText,
   isJsonObject,
   parseJSONWithRawNumbers,
   readSafeJsonInteger,
@@ -162,7 +161,7 @@ type HostedToolDispatcher = (args: HostedToolDispatchArgs) => HostedToolResultSl
 
 interface HostedToolDispatchSpec {
   readonly hostedTypes: readonly string[];
-  recognizeHostedTool<TText extends TextValue>(raw: OpenAIResponsesTool<TText>): OpenAIResponsesHostedTool<TText> | undefined;
+  recognizeHostedTool(raw: OpenAIResponsesTool<TextValue>): OpenAIResponsesHostedTool<TextValue> | undefined;
   buildFunctionTool(canonical: OpenAIResponsesHostedTool<TextValue>, toolName: string): OpenAIResponsesFunctionTool;
   readonly dispatcher: HostedToolDispatcher;
 }
@@ -386,13 +385,13 @@ const historicalClientCallableUsesName = (
     && item.name === name;
 });
 
-const rewriteToolsForHostedShim = <TText extends TextValue>(
-  tools: readonly OpenAIResponsesTool<TText>[],
+const rewriteToolsForHostedShim = (
+  tools: readonly OpenAIResponsesTool<TextValue>[],
   hosted: HostedToolDispatchSpec,
   toolName: string,
-): { readonly rewritten: OpenAIResponsesTool<TText>[]; readonly canonicalHostedTool: OpenAIResponsesHostedTool<TText> } => {
-  const rewritten: OpenAIResponsesTool<TText>[] = [];
-  let canonicalHostedTool: OpenAIResponsesHostedTool<TText> | undefined;
+): { readonly rewritten: OpenAIResponsesTool<TextValue>[]; readonly canonicalHostedTool: OpenAIResponsesHostedTool<TextValue> } => {
+  const rewritten: OpenAIResponsesTool<TextValue>[] = [];
+  let canonicalHostedTool: OpenAIResponsesHostedTool<TextValue> | undefined;
   let replacementIndex = -1;
   for (const raw of tools) {
     const canonical = hosted.recognizeHostedTool(raw);
@@ -423,10 +422,10 @@ const rewriteHostedDeclarations = (
 } => {
   let matchedAny = false;
   let canonicalTopLevelHostedTool: OpenAIResponsesHostedTool<TextValue> | undefined;
-  const rewrite = <TText extends TextValue>(
-    tools: OpenAIResponsesTool<TText>[],
-    onCanonical?: (canonical: OpenAIResponsesHostedTool<TText>) => void,
-  ): OpenAIResponsesTool<TText>[] => {
+  const rewrite = (
+    tools: OpenAIResponsesTool<TextValue>[],
+    onCanonical?: (canonical: OpenAIResponsesHostedTool<TextValue>) => void,
+  ): OpenAIResponsesTool<TextValue>[] => {
     if (!tools.some(tool => hosted.recognizeHostedTool(tool) !== undefined)) return tools;
     const result = rewriteToolsForHostedShim(tools, hosted, toolName);
     matchedAny = true;
@@ -1291,10 +1290,7 @@ const prepareHostedToolsRequest = async (
     let canonicalHostedTool: OpenAIResponsesHostedTool | undefined;
     if (hosted !== undefined) {
       const rewrite = rewriteHostedDeclarations(workingPayload, hosted, toolName);
-      canonicalHostedTool = rewrite.canonicalTopLevelHostedTool !== undefined
-        && containsLazyText(rewrite.canonicalTopLevelHostedTool)
-        ? await unspillAllLazyText(rewrite.canonicalTopLevelHostedTool, scope.services.fileStore)
-        : rewrite.canonicalTopLevelHostedTool as OpenAIResponsesHostedTool | undefined;
+      canonicalHostedTool = await unspillAllLazyText(rewrite.canonicalTopLevelHostedTool, scope.services.fileStore);
       workingPayload = rewrite.payload;
     }
     const originalToolChoice = helperFunctionChoice?.original ?? hostedToolChoiceToRestore(choice, hosted, toolName);

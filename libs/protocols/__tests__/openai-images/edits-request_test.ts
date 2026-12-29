@@ -95,7 +95,7 @@ test('serializeOpenAIImagesEditsRequest uses singular image for one upload and i
   });
 });
 
-test('serializeOpenAIImagesEditsRequest and JsonPayload preserve lazy base64 blobs without unspilling', async () => {
+test('serializeOpenAIImagesEditsRequest and JsonPayload preserve lazy base64 blobs without unspilling', () => {
   const raw = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x11, 0x22, 0x33]);
   const b64 = encodeBase64(raw);
   const binaryBlob: ExternalBlobRef = {

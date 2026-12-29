@@ -118,6 +118,7 @@ const openLazyMultipartStream = (
             { cause },
           );
         }
+        if (cancelled) return;
         if (step.done) {
           finished = true;
           if (bytesRead !== blob.rawByteLength) {
@@ -127,7 +128,6 @@ const openLazyMultipartStream = (
           }
           break;
         }
-        if (cancelled) return;
         const chunk = step.value;
         if (chunk.byteLength === 0) continue;
         bytesRead += chunk.byteLength;

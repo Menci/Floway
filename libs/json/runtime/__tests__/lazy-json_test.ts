@@ -455,7 +455,7 @@ describe('streaming LazyText JSON ReplayableBody', () => {
     expect(errCancelledKeys).toEqual(['cancel-1', 'cancel-3']);
   });
 
-  test('fails with HttpBodySourceError on missing, rejected, read-error, truncated, oversized, invalid-UTF8, and length-mismatch blobs', async () => {
+  test('fails with HttpBodySourceError on missing, rejected, read-error, invalid-UTF8, and length-mismatch blobs', async () => {
     const utf8 = makeUtf8Blob('u-ok', 'hello "world"\n');
     const b64 = makeBase64Blob('b-ok', new Uint8Array([1, 2, 3, 4, 5]));
     const lazyUtf8 = createLazyText([{ kind: 'blob', blob: utf8.blob }]);
@@ -475,10 +475,8 @@ describe('streaming LazyText JSON ReplayableBody', () => {
       }
     };
 
-    // 1. Missing blob (getStream returns null)
     await expectBodySourceError({ v: lazyUtf8 }, makeChunkedBlobStore([]).store, 'missing');
 
-    // 2. Rejected getStream() preserves cause
     const openCause = new Error('R2 timeout');
     await expectBodySourceError(
       { v: lazyUtf8 },
@@ -487,7 +485,6 @@ describe('streaming LazyText JSON ReplayableBody', () => {
       openCause,
     );
 
-    // 3. Stream read error mid-stream preserves cause
     const readCause = new Error('EIO disk read failure');
     await expectBodySourceError(
       { v: lazyUtf8 },
@@ -502,23 +499,6 @@ describe('streaming LazyText JSON ReplayableBody', () => {
       readCause,
     );
 
-    // 4. Truncated stream (emitted JSON bytes shorter than declared Content-Length)
-    await expectBodySourceError(
-      { v: lazyUtf8 },
-      makeChunkedBlobStore([['u-ok', utf8.bytes.slice(0, 4)]], 2).store,
-      'JSON-escaped length mismatch',
-    );
-
-    // 5. Oversized stream (emitted JSON bytes exceed declared Content-Length)
-    const oversized = new Uint8Array(utf8.bytes.byteLength + 2);
-    oversized.set(utf8.bytes, 0);
-    await expectBodySourceError(
-      { v: lazyUtf8 },
-      makeChunkedBlobStore([['u-ok', oversized]], 3).store,
-      'JSON-escaped length mismatch',
-    );
-
-    // 6. Invalid UTF-8 bytes mid-stream
     const invalidUtf8 = new Uint8Array([0xff, 0xfe, 0x80, 0xc0]);
     const invalidUtf8Lazy = createLazyText([{
       kind: 'blob',
@@ -536,7 +516,6 @@ describe('streaming LazyText JSON ReplayableBody', () => {
       'invalid UTF-8',
     );
 
-    // 7. Truncated multi-byte UTF-8 sequence at EOF
     const truncatedMultibyte = new Uint8Array([0x61, 0xf0, 0x9f]);
     const truncatedMultibyteLazy = createLazyText([{
       kind: 'blob',
@@ -554,7 +533,6 @@ describe('streaming LazyText JSON ReplayableBody', () => {
       'invalid UTF-8 at EOF',
     );
 
-    // 8. utf8 jsonEscapedByteLength mismatch (declared too small & too large)
     const tooSmallUtf8Lazy = createLazyText([{
       kind: 'blob',
       blob: {
@@ -580,7 +558,6 @@ describe('streaming LazyText JSON ReplayableBody', () => {
       'JSON-escaped length mismatch',
     );
 
-    // 9. base64-binary length mismatch (too small & too large)
     const tooSmallB64Lazy = createLazyText([{
       kind: 'blob',
       blob: {

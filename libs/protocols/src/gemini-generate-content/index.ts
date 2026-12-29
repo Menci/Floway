@@ -165,7 +165,6 @@ export { geminiGenerateContentPartKind, hasGeminiGenerateContentPartData, type G
 export {
   GEMINI_COUNT_TOKENS_PAYLOAD_SPILL_SCHEMA,
   GEMINI_GENERATE_CONTENT_PAYLOAD_SPILL_SCHEMA,
-  GEMINI_GENERATE_CONTENT_ROUTE_SPILL_SCHEMA,
 } from './spill-schema.ts';
 export {
   geminiGenerateContentWantsImageOutput,

@@ -118,10 +118,10 @@ const KNOWN_TOOL_FIELDS = new Set([
 const outputFormatMime = (outputFormat: string | null | undefined): string =>
   (outputFormat === 'jpeg' ? 'image/jpeg' : outputFormat === 'webp' ? 'image/webp' : 'image/png');
 
-const isHostedImageGenerationTool = <TText extends TextValue>(tool: OpenAIResponsesTool<TText>): tool is OpenAIResponsesImageGenerationTool<TText> =>
+const isHostedImageGenerationTool = (tool: OpenAIResponsesTool<TextValue>): tool is OpenAIResponsesImageGenerationTool<TextValue> =>
   tool.type === 'image_generation';
 
-const recognizeImageGenerationTool = <TText extends TextValue>(raw: OpenAIResponsesTool<TText>): OpenAIResponsesImageGenerationTool<TText> | undefined =>
+const recognizeImageGenerationTool = (raw: OpenAIResponsesTool<TextValue>): OpenAIResponsesImageGenerationTool<TextValue> | undefined =>
   (isHostedImageGenerationTool(raw) ? raw : undefined);
 
 interface EagerImageSource {
@@ -242,8 +242,11 @@ const prepareEditSources = async (
     if (keyPromise === undefined) {
       const singleBlob = source.kind === 'lazy' ? singleBinaryBlob(source.lazyBase64) : null;
       if (singleBlob !== null) {
+        if (singleBlob.textHash === undefined) {
+          throw new Error(`External lazy-text image blob missing textHash: ${singleBlob.fileKey}`);
+        }
         keyPromise = Promise.resolve({
-          key: `${effectiveMime}\u0000blob:${singleBlob.textHash ?? singleBlob.fileKey}`,
+          key: `${effectiveMime}\u0000blob:${singleBlob.textHash}`,
           singleBlob,
         });
       } else {

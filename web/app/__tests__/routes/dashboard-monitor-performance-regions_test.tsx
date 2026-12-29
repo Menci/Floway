@@ -17,7 +17,7 @@ stubLocalStorage();
 afterEach(() => {
   cleanup();
   useAuthStore.getState().clear();
-  useBootstrapStore.setState({ siteName: null, runtime: null, loaded: false });
+  useBootstrapStore.setState({ siteName: null, runtime: null });
   vi.unstubAllGlobals();
 });
 

@@ -5,8 +5,3 @@ import type { RuntimeKind } from './runtime-info.ts';
 // have ample heap and avoid unnecessary local disk I/O by default.
 export const defaultOffloadLargeRequestFields = (runtimeKind: RuntimeKind): boolean =>
   runtimeKind === 'cloudflare';
-
-export const resolveOffloadLargeRequestFields = (
-  setting: boolean | null,
-  runtimeKind: RuntimeKind,
-): boolean => setting ?? defaultOffloadLargeRequestFields(runtimeKind);

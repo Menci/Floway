@@ -1,11 +1,14 @@
 import {
+  openFileStoreWriteStream,
   validateFileStoreByteRange,
   type FileStore,
   type FileStoreByteRange,
+  type FileStoreWriteStream,
 } from './file-store.ts';
 
 // Forward byte gaps up to this size are drained from the already-open pack
-// stream rather than issuing a fresh ranged `getStream()` against remote storage.
+// stream rather than issuing a fresh ranged `getStream()` against the
+// underlying FileStore.
 const PACK_SEQUENTIAL_SKIP_LIMIT_BYTES = 64 * 1024;
 
 export interface PackFileStoreOptions {
@@ -14,76 +17,11 @@ export interface PackFileStoreOptions {
   readonly virtualKeyPrefix: string;
 }
 
-interface PackEntry {
-  readonly offset: number;
-  readonly length: number;
-}
-
-interface PackWriteStream {
-  readonly fileKey: string;
-  write(chunk: Uint8Array): Promise<void>;
-  finish(): Promise<void>;
-  abort(reason?: unknown): Promise<void>;
-}
-
 interface ActivePackReader {
   readonly reader: ReadableStreamDefaultReader<Uint8Array>;
   carry: Uint8Array | null;
   cursor: number;
 }
-
-const openPackWriteStream = (
-  underlying: FileStore,
-  fileKey: string,
-): PackWriteStream => {
-  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>(
-    undefined,
-    { highWaterMark: 1 },
-    { highWaterMark: 0 },
-  );
-  const writer = writable.getWriter();
-
-  const putPromise = underlying.putStream(fileKey, readable).catch(error => {
-    void writer.abort(error).catch(() => {});
-    throw error;
-  });
-  void putPromise.catch(() => {});
-
-  return {
-    fileKey,
-    async write(chunk: Uint8Array): Promise<void> {
-      if (chunk.byteLength === 0) return;
-      try {
-        await writer.write(chunk);
-      } catch (error) {
-        await putPromise;
-        throw error;
-      }
-    },
-    async finish(): Promise<void> {
-      try {
-        let closeError: { readonly value: unknown } | null = null;
-        try {
-          await writer.close();
-        } catch (error) {
-          closeError = { value: error };
-        }
-        await putPromise;
-        if (closeError !== null) throw closeError.value;
-      } finally {
-        writer.releaseLock();
-      }
-    },
-    async abort(reason?: unknown): Promise<void> {
-      try {
-        await writer.abort(reason).catch(() => {});
-        await putPromise.catch(() => {});
-      } finally {
-        writer.releaseLock();
-      }
-    },
-  };
-};
 
 const cancelReaderQuietly = async (
   reader: ReadableStreamDefaultReader<Uint8Array>,
@@ -92,25 +30,21 @@ const cancelReaderQuietly = async (
   try {
     await reader.cancel(reason);
   } catch {
-    // Underlying stream may already be closed or errored.
+    // Best-effort teardown: ignore cancel rejections from errored or failing streams.
   } finally {
     reader.releaseLock();
   }
 };
 
 const resolveEntryRange = (
-  entry: PackEntry,
-  range: FileStoreByteRange | undefined,
+  entry: FileStoreByteRange,
+  valid: FileStoreByteRange | undefined,
 ): FileStoreByteRange => {
-  if (range === undefined) {
-    return { offset: entry.offset, length: entry.length };
-  }
-  const valid = validateFileStoreByteRange(range);
+  if (valid === undefined) return entry;
   if (valid.offset >= entry.length) {
     return { offset: entry.offset + entry.length, length: 0 };
   }
-  const clampedLength = Math.min(valid.length, entry.length - valid.offset);
-  return { offset: entry.offset + valid.offset, length: clampedLength };
+  return { offset: entry.offset + valid.offset, length: Math.min(valid.length, entry.length - valid.offset) };
 };
 
 // Request-scoped `FileStore` overlay that packs every write under
@@ -118,17 +52,15 @@ const resolveEntryRange = (
 // forwarding all other keys directly to `underlying`.
 //
 // Sequential `getStream()` calls over packed entries share a parked cursor
-// reader so reading dozens or hundreds of entries in order issues a single
-// underlying `getStream()` without leaking single-file vs packed-file layout
-// to callers.
+// reader so in-order reads issue a single underlying `getStream()`.
 export class PackFileStore implements FileStore {
   private readonly underlying: FileStore;
   private readonly allocatePackFileKey: () => Promise<string>;
   private readonly virtualKeyPrefix: string;
 
-  private readonly index = new Map<string, PackEntry>();
+  private readonly index = new Map<string, FileStoreByteRange>();
   private phase: 'writing' | 'readable' | 'closed' = 'writing';
-  private packWriter: PackWriteStream | null = null;
+  private packWriter: FileStoreWriteStream | null = null;
   private packKey: string | null = null;
   private bytesWritten = 0;
   private totalPackBytes = 0;
@@ -148,12 +80,50 @@ export class PackFileStore implements FileStore {
     return key.startsWith(this.virtualKeyPrefix);
   }
 
-  private async ensurePackWriter(): Promise<PackWriteStream> {
+  private async ensurePackWriter(): Promise<FileStoreWriteStream> {
     if (this.packWriter !== null) return this.packWriter;
     const key = await this.allocatePackFileKey();
     this.packKey = key;
-    this.packWriter = openPackWriteStream(this.underlying, key);
+    this.packWriter = openFileStoreWriteStream(this.underlying, key);
     return this.packWriter;
+  }
+
+  private async writeVirtualEntry(
+    key: string,
+    writeBody: (ensureWriter: () => Promise<FileStoreWriteStream>) => Promise<void>,
+  ): Promise<void> {
+    if (this.phase !== 'writing') {
+      throw new Error(`PackFileStore: cannot write virtual key after ${this.phase} (${key})`);
+    }
+    if (this.writingSlice) {
+      throw new Error(`PackFileStore: concurrent writes to pack are not supported (${key})`);
+    }
+    if (this.index.has(key)) {
+      throw new Error(`PackFileStore: duplicate virtual key (${key})`);
+    }
+
+    this.writingSlice = true;
+    try {
+      const startOffset = this.bytesWritten;
+      await writeBody(() => this.ensurePackWriter());
+      this.index.set(key, { offset: startOffset, length: this.bytesWritten - startOffset });
+    } finally {
+      this.writingSlice = false;
+    }
+  }
+
+  private resolveVirtualRead(
+    key: string,
+    range: FileStoreByteRange | undefined,
+  ): { readonly packKey: string; readonly resolved: FileStoreByteRange } | null {
+    if (this.phase === 'writing') {
+      throw new Error(`PackFileStore: cannot read virtual key before commit() (${key})`);
+    }
+    const valid = range === undefined ? undefined : validateFileStoreByteRange(range);
+    if (this.phase === 'closed' || this.packKey === null) return null;
+    const entry = this.index.get(key);
+    if (entry === undefined) return null;
+    return { packKey: this.packKey, resolved: resolveEntryRange(entry, valid) };
   }
 
   getPackFileKey(): string | null {
@@ -165,28 +135,13 @@ export class PackFileStore implements FileStore {
       await this.underlying.put(key, body);
       return;
     }
-    if (this.phase !== 'writing') {
-      throw new Error(`PackFileStore: cannot write virtual key after ${this.phase} (${key})`);
-    }
-    if (this.writingSlice) {
-      throw new Error(`PackFileStore: concurrent writes to pack are not supported (${key})`);
-    }
-    if (this.index.has(key)) {
-      throw new Error(`PackFileStore: duplicate virtual key (${key})`);
-    }
-
-    this.writingSlice = true;
-    try {
-      const writer = await this.ensurePackWriter();
-      const offset = this.bytesWritten;
+    await this.writeVirtualEntry(key, async ensureWriter => {
+      const writer = await ensureWriter();
       if (body.byteLength > 0) {
         await writer.write(body);
         this.bytesWritten += body.byteLength;
       }
-      this.index.set(key, { offset, length: body.byteLength });
-    } finally {
-      this.writingSlice = false;
-    }
+    });
   }
 
   async putStream(key: string, body: ReadableStream<Uint8Array>): Promise<void> {
@@ -194,43 +149,31 @@ export class PackFileStore implements FileStore {
       await this.underlying.putStream(key, body);
       return;
     }
-    if (this.phase !== 'writing') {
-      throw new Error(`PackFileStore: cannot write virtual key after ${this.phase} (${key})`);
-    }
-    if (this.writingSlice) {
-      throw new Error(`PackFileStore: concurrent writes to pack are not supported (${key})`);
-    }
-    if (this.index.has(key)) {
-      throw new Error(`PackFileStore: duplicate virtual key (${key})`);
-    }
-
-    this.writingSlice = true;
-    const reader = body.getReader();
-    try {
-      const writer = await this.ensurePackWriter();
-      const startOffset = this.bytesWritten;
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        if (!(value instanceof Uint8Array)) {
-          throw new TypeError('PackFileStore: putStream yielded a non-Uint8Array chunk');
-        }
-        if (value.byteLength === 0) continue;
-        await writer.write(value);
-        this.bytesWritten += value.byteLength;
-      }
-      this.index.set(key, { offset: startOffset, length: this.bytesWritten - startOffset });
-    } catch (error) {
+    await this.writeVirtualEntry(key, async ensureWriter => {
+      const reader = body.getReader();
       try {
-        await reader.cancel(error);
-      } catch {
-        // Preserve the causal upload or stream error.
+        const writer = await ensureWriter();
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (!(value instanceof Uint8Array)) {
+            throw new TypeError('PackFileStore: putStream yielded a non-Uint8Array chunk');
+          }
+          if (value.byteLength === 0) continue;
+          await writer.write(value);
+          this.bytesWritten += value.byteLength;
+        }
+      } catch (error) {
+        try {
+          await reader.cancel(error);
+        } catch {
+          // Preserve the causal upload or stream error.
+        }
+        throw error;
+      } finally {
+        reader.releaseLock();
       }
-      throw error;
-    } finally {
-      reader.releaseLock();
-      this.writingSlice = false;
-    }
+    });
   }
 
   async commit(): Promise<string | null> {
@@ -252,7 +195,7 @@ export class PackFileStore implements FileStore {
     return this.packKey;
   }
 
-  async abort(reason?: unknown): Promise<void> {
+  async close(reason?: unknown): Promise<void> {
     this.phase = 'closed';
     const writer = this.packWriter;
     this.packWriter = null;
@@ -264,26 +207,16 @@ export class PackFileStore implements FileStore {
     ]);
   }
 
-  async close(): Promise<void> {
-    await this.abort();
-  }
-
   async get(key: string, range?: FileStoreByteRange): Promise<Uint8Array | null> {
     if (!this.isVirtualKey(key)) {
       return range === undefined
         ? await this.underlying.get(key)
         : await this.underlying.get(key, range);
     }
-    if (this.phase === 'writing') {
-      throw new Error(`PackFileStore: cannot read virtual key before commit() (${key})`);
-    }
-    if (this.phase === 'closed' || this.packKey === null) return null;
-    const entry = this.index.get(key);
-    if (entry === undefined) return null;
-
-    const resolved = resolveEntryRange(entry, range);
-    if (resolved.length === 0) return new Uint8Array(0);
-    return await this.underlying.get(this.packKey, resolved);
+    const target = this.resolveVirtualRead(key, range);
+    if (target === null) return null;
+    if (target.resolved.length === 0) return new Uint8Array(0);
+    return await this.underlying.get(target.packKey, target.resolved);
   }
 
   async getStream(key: string, range?: FileStoreByteRange): Promise<ReadableStream<Uint8Array> | null> {
@@ -292,15 +225,9 @@ export class PackFileStore implements FileStore {
         ? await this.underlying.getStream(key)
         : await this.underlying.getStream(key, range);
     }
-    if (this.phase === 'writing') {
-      throw new Error(`PackFileStore: cannot read virtual key before commit() (${key})`);
-    }
-    if (this.phase === 'closed' || this.packKey === null) return null;
-    const entry = this.index.get(key);
-    if (entry === undefined) return null;
-
-    const resolved = resolveEntryRange(entry, range);
-    if (resolved.length === 0) {
+    const target = this.resolveVirtualRead(key, range);
+    if (target === null) return null;
+    if (target.resolved.length === 0) {
       return new ReadableStream<Uint8Array>({
         start(controller) {
           controller.close();
@@ -308,66 +235,79 @@ export class PackFileStore implements FileStore {
       });
     }
 
-    const packKey = this.packKey;
+    const { packKey, resolved } = target;
     const targetOffset = resolved.offset;
     let remaining = resolved.length;
     let active: ActivePackReader | null = null;
     let cancelled = false;
 
-    const acquireReader = async (): Promise<ActivePackReader | null> => {
+    const releaseActive = async (reason?: unknown): Promise<void> => {
+      if (active === null) return;
+      const toCancel = active;
+      active = null;
+      await cancelReaderQuietly(toCancel.reader, reason);
+    };
+
+    const readFromActive = async (
+      maxBytes: number,
+      truncationDetail: string,
+    ): Promise<Uint8Array | null> => {
+      for (;;) {
+        const readerState = active!;
+        let chunk: Uint8Array;
+        if (readerState.carry !== null) {
+          chunk = readerState.carry;
+          readerState.carry = null;
+        } else {
+          const step = await readerState.reader.read();
+          if (cancelled) return null;
+          if (step.done) {
+            readerState.reader.releaseLock();
+            active = null;
+            throw new Error(`PackFileStore: underlying pack object truncated ${truncationDetail} (${packKey})`);
+          }
+          if (step.value.byteLength === 0) continue;
+          chunk = step.value;
+        }
+        const take = Math.min(chunk.byteLength, maxBytes);
+        if (chunk.byteLength > take) {
+          readerState.carry = chunk.subarray(take);
+          chunk = chunk.subarray(0, take);
+        }
+        readerState.cursor += take;
+        return chunk;
+      }
+    };
+
+    const acquireReader = async (): Promise<boolean> => {
       const parked = this.parked;
       if (parked !== null) {
         if (parked.cursor === targetOffset) {
           this.parked = null;
-          return parked;
+          active = parked;
+          return true;
         }
         if (
           targetOffset > parked.cursor
           && targetOffset - parked.cursor <= PACK_SEQUENTIAL_SKIP_LIMIT_BYTES
         ) {
           this.parked = null;
+          active = parked;
           let toSkip = targetOffset - parked.cursor;
           while (toSkip > 0) {
-            if (parked.carry !== null) {
-              if (parked.carry.byteLength > toSkip) {
-                parked.carry = parked.carry.subarray(toSkip);
-                parked.cursor += toSkip;
-                toSkip = 0;
-              } else {
-                const len = parked.carry.byteLength;
-                parked.carry = null;
-                parked.cursor += len;
-                toSkip -= len;
-              }
-              continue;
-            }
-            const step = await parked.reader.read();
-            if (cancelled) {
-              await cancelReaderQuietly(parked.reader);
-              return null;
-            }
-            if (step.done) {
-              parked.reader.releaseLock();
-              throw new Error(`PackFileStore: underlying pack object truncated while skipping (${packKey})`);
-            }
-            const chunk = step.value;
-            if (chunk.byteLength === 0) continue;
-            if (chunk.byteLength > toSkip) {
-              parked.carry = chunk.subarray(toSkip);
-              parked.cursor += toSkip;
-              toSkip = 0;
-            } else {
-              parked.cursor += chunk.byteLength;
-              toSkip -= chunk.byteLength;
-            }
+            const skipped = await readFromActive(toSkip, 'while skipping');
+            if (skipped === null) return false;
+            toSkip -= skipped.byteLength;
           }
-          return parked;
+          return true;
         }
         this.parked = null;
         await cancelReaderQuietly(parked.reader);
       }
 
-      if (this.phase !== 'readable') return null;
+      if (this.phase !== 'readable') {
+        throw new Error(`PackFileStore: pack closed before reading (${packKey})`);
+      }
       const stream = targetOffset === 0
         ? await this.underlying.getStream(packKey)
         : await this.underlying.getStream(packKey, {
@@ -378,16 +318,17 @@ export class PackFileStore implements FileStore {
         if (stream !== null) {
           await stream.cancel().catch(() => {});
         }
-        return null;
+        return false;
       }
       if (stream === null) {
         throw new Error(`PackFileStore: underlying pack object missing: ${packKey}`);
       }
-      return {
+      active = {
         reader: stream.getReader(),
         carry: null,
         cursor: targetOffset,
       };
+      return true;
     };
 
     return new ReadableStream<Uint8Array>({
@@ -395,77 +336,31 @@ export class PackFileStore implements FileStore {
         if (cancelled) return;
         try {
           if (active === null) {
-            active = await acquireReader();
+            if (!(await acquireReader())) return;
             if (cancelled) {
-              if (active !== null) {
-                const toCancel = active;
-                active = null;
-                await cancelReaderQuietly(toCancel.reader);
-              }
-              return;
-            }
-            if (active === null) {
-              controller.close();
+              await releaseActive();
               return;
             }
           }
 
-          for (;;) {
-            let chunk: Uint8Array;
-            if (active.carry !== null) {
-              chunk = active.carry;
-              active.carry = null;
-            } else {
-              const step = await active.reader.read();
-              if (cancelled) {
-                if (active !== null) {
-                  const toCancel = active;
-                  active = null;
-                  await cancelReaderQuietly(toCancel.reader);
-                }
-                return;
-              }
-              if (step.done) {
-                active.reader.releaseLock();
-                active = null;
-                throw new Error(`PackFileStore: underlying pack object truncated before expected end (${packKey})`);
-              }
-              if (step.value.byteLength === 0) continue;
-              chunk = step.value;
-            }
-
-            const take = Math.min(chunk.byteLength, remaining);
-            if (chunk.byteLength > take) {
-              active.carry = chunk.subarray(take);
-              chunk = chunk.subarray(0, take);
-            }
-            active.cursor += take;
-            remaining -= take;
-            controller.enqueue(chunk);
-            if (remaining === 0) {
-              const finished = active;
-              active = null;
-              await this.parkOrClose(finished);
-              controller.close();
-            }
-            return;
+          const chunk = await readFromActive(remaining, 'before expected end');
+          if (chunk === null) return;
+          remaining -= chunk.byteLength;
+          controller.enqueue(chunk);
+          if (remaining === 0) {
+            const finished = active!;
+            active = null;
+            await this.parkOrClose(finished);
+            controller.close();
           }
         } catch (error) {
-          if (active !== null) {
-            const toCancel = active;
-            active = null;
-            await cancelReaderQuietly(toCancel.reader, error);
-          }
+          await releaseActive(error);
           if (!cancelled) throw error;
         }
       },
       cancel: async reason => {
         cancelled = true;
-        if (active !== null) {
-          const toCancel = active;
-          active = null;
-          await cancelReaderQuietly(toCancel.reader, reason);
-        }
+        await releaseActive(reason);
       },
     }, { highWaterMark: 0 });
   }

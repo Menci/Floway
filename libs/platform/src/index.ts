@@ -13,9 +13,11 @@ export { createEncodedResponse, getHttpContentEncoders, initHttpContentEncoders,
 export {
   getFileStore,
   initFileStore,
+  openFileStoreWriteStream,
   validateFileStoreByteRange,
   type FileStore,
   type FileStoreByteRange,
+  type FileStoreWriteStream,
 } from './file-store.ts';
 export { PackFileStore, type PackFileStoreOptions } from './pack-file-store.ts';
 export { createGunzipTransform, createGzipTransform, gunzipBytes, gzipBytes } from './gzip.ts';

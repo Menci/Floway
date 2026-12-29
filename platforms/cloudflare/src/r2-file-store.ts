@@ -23,17 +23,16 @@ export interface R2MultipartUploadLike {
   abort(): Promise<void>;
 }
 
-export interface R2RangeLike {
-  readonly offset: number;
-  readonly length: number;
-}
-
 export interface R2GetOptionsLike {
-  readonly range?: R2RangeLike;
+  readonly range?: {
+    readonly offset: number;
+    readonly length: number;
+  };
 }
 
 export interface R2BucketLike {
   put(key: string, value: ReadableStream | ArrayBuffer | ArrayBufferView | string | null): Promise<unknown>;
+  head(key: string): Promise<unknown>;
   get(key: string, options?: R2GetOptionsLike): Promise<R2ObjectBodyLike | null>;
   delete(keys: string | string[]): Promise<void>;
   createMultipartUpload(key: string): Promise<R2MultipartUploadLike>;
@@ -146,40 +145,38 @@ export class R2FileStore implements FileStore {
     }
   }
 
-  async get(key: string, range?: FileStoreByteRange): Promise<Uint8Array | null> {
+  private async fetchObject(
+    key: string,
+    range: FileStoreByteRange | undefined,
+  ): Promise<R2ObjectBodyLike | 'empty' | null> {
     if (range === undefined) {
-      const object = await this.bucket.get(key);
-      return object ? new Uint8Array(await object.arrayBuffer()) : null;
+      return await this.bucket.get(key);
     }
     const valid = validateFileStoreByteRange(range);
     if (valid.length === 0) {
-      const probe = await this.bucket.get(key, { range: { offset: 0, length: 1 } });
-      if (probe === null) return null;
-      await probe.body.cancel().catch(() => {});
-      return new Uint8Array(0);
+      return (await this.bucket.head(key)) === null ? null : 'empty';
     }
-    const object = await this.bucket.get(key, { range: { offset: valid.offset, length: valid.length } });
-    return object ? new Uint8Array(await object.arrayBuffer()) : null;
+    return await this.bucket.get(key, { range: { offset: valid.offset, length: valid.length } });
+  }
+
+  async get(key: string, range?: FileStoreByteRange): Promise<Uint8Array | null> {
+    const object = await this.fetchObject(key, range);
+    if (object === null) return null;
+    if (object === 'empty') return new Uint8Array(0);
+    return new Uint8Array(await object.arrayBuffer());
   }
 
   async getStream(key: string, range?: FileStoreByteRange): Promise<ReadableStream<Uint8Array> | null> {
-    if (range === undefined) {
-      const object = await this.bucket.get(key);
-      return object ? object.body : null;
-    }
-    const valid = validateFileStoreByteRange(range);
-    if (valid.length === 0) {
-      const probe = await this.bucket.get(key, { range: { offset: 0, length: 1 } });
-      if (probe === null) return null;
-      await probe.body.cancel().catch(() => {});
+    const object = await this.fetchObject(key, range);
+    if (object === null) return null;
+    if (object === 'empty') {
       return new ReadableStream<Uint8Array>({
         start(controller) {
           controller.close();
         },
       });
     }
-    const object = await this.bucket.get(key, { range: { offset: valid.offset, length: valid.length } });
-    return object ? object.body : null;
+    return object.body;
   }
 
   async deleteKeys(keys: readonly string[]): Promise<void> {

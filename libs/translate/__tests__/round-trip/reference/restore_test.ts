@@ -35,7 +35,7 @@ const makeLazyFixture = () => {
     },
   };
   let nextId = 0;
-  const utf8Lazy = async (text: string): Promise<TextValue> => {
+  const utf8Lazy = (text: string): TextValue => {
     const fileKey = `blobs/restore-${++nextId}.txt`;
     const bytes = encoder.encode(text);
     const jsonEscapedByteLength = encoder.encode(JSON.stringify(text)).byteLength - 2;
@@ -119,8 +119,8 @@ describe('restoreAssistantTurn', () => {
     const fixture = makeLazyFixture();
     const unspilledText = '[01234567]';
     const unspilledJson = '{"answer":"lazy"}';
-    const rawWhole = await fixture.utf8Lazy(unspilledText);
-    const rawJson = await fixture.utf8Lazy(unspilledJson);
+    const rawWhole = fixture.utf8Lazy(unspilledText);
+    const rawJson = fixture.utf8Lazy(unspilledJson);
     const hashes = [await hashRoundTripContent(unspilledText), await hashRoundTripContent(unspilledJson)];
 
     const wholeBlock = { type: 'text' as const, text: new ContentReference('text', [0]), citations: null };
@@ -148,7 +148,7 @@ describe('restoreAssistantTurn', () => {
   it('keeps non-whitelisted wire slots (arguments, audioTranscription) as plain strings across protocols and reuses shared blobCache', async () => {
     const fixture = makeLazyFixture();
     const unspilled = '{"query":"lazy"}';
-    const rawLazy = await fixture.utf8Lazy(unspilled);
+    const rawLazy = fixture.utf8Lazy(unspilled);
     const hash = await hashRoundTripContent(unspilled);
 
     const blobCache = new Map<string, Promise<string>>();

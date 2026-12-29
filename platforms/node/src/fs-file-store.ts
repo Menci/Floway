@@ -91,6 +91,15 @@ export class FsFileStore implements FileStore {
     }
   }
 
+  private async openForRead(key: string): Promise<FileHandle | null> {
+    try {
+      return await open(this.pathFor(key), 'r');
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw e;
+    }
+  }
+
   async get(key: string, range?: FileStoreByteRange): Promise<Uint8Array | null> {
     if (range === undefined) {
       try {
@@ -102,16 +111,10 @@ export class FsFileStore implements FileStore {
     }
 
     const valid = validateFileStoreByteRange(range);
-    let handle: FileHandle;
-    try {
-      handle = await open(this.pathFor(key), 'r');
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
-      throw e;
-    }
+    const handle = await this.openForRead(key);
+    if (handle === null) return null;
 
     try {
-      if (valid.length === 0) return new Uint8Array(0);
       const out = new Uint8Array(valid.length);
       let filled = 0;
       while (filled < valid.length) {
@@ -127,13 +130,8 @@ export class FsFileStore implements FileStore {
 
   async getStream(key: string, range?: FileStoreByteRange): Promise<ReadableStream<Uint8Array> | null> {
     const valid = range === undefined ? null : validateFileStoreByteRange(range);
-    let handle: FileHandle;
-    try {
-      handle = await open(this.pathFor(key), 'r');
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
-      throw e;
-    }
+    const handle = await this.openForRead(key);
+    if (handle === null) return null;
 
     if (valid?.length === 0) {
       await handle.close();
@@ -160,19 +158,19 @@ export class FsFileStore implements FileStore {
       return closePromise;
     };
 
+    const finishStream = async (controller: ReadableStreamDefaultController<Uint8Array>): Promise<void> => {
+      try {
+        await closeHandle();
+      } catch (error) {
+        if (!cancelled) controller.error(error);
+        return;
+      }
+      if (!cancelled) controller.close();
+    };
+
     return new ReadableStream<Uint8Array>({
       async pull(controller) {
         if (cancelled) return;
-        if (remaining <= 0) {
-          try {
-            await closeHandle();
-          } catch (error) {
-            if (!cancelled) controller.error(error);
-            return;
-          }
-          if (!cancelled) controller.close();
-          return;
-        }
         const chunkSize = Math.min(READ_CHUNK_SIZE, remaining);
         const buffer = new Uint8Array(chunkSize);
         const readPromise = handle.read(buffer, 0, buffer.byteLength, position);
@@ -189,18 +187,15 @@ export class FsFileStore implements FileStore {
         if (activeRead === readPromise) activeRead = null;
         if (cancelled) return;
         if (bytesRead === 0) {
-          try {
-            await closeHandle();
-          } catch (error) {
-            if (!cancelled) controller.error(error);
-            return;
-          }
-          if (!cancelled) controller.close();
+          await finishStream(controller);
           return;
         }
         position += bytesRead;
         remaining -= bytesRead;
         controller.enqueue(bytesRead === buffer.byteLength ? buffer : buffer.slice(0, bytesRead));
+        if (remaining === 0) {
+          await finishStream(controller);
+        }
       },
       async cancel() {
         cancelled = true;

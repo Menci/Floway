@@ -2,10 +2,11 @@ import {
   jsonErrorHttpResponse,
   type GatewayServices,
   type InboundHttpResponseValue,
+  type InboundHttpRequestBody,
 } from '../../../common/index.ts';
 import { isJsonObject } from '@floway-dev/json-shared';
 import { defineStep, required, service } from '@floway-dev/pipeline';
-import { openaiErrorBody, type InboundHttpRequestBody } from '@floway-dev/protocols/common';
+import { openaiErrorBody } from '@floway-dev/protocols/common';
 import type { OpenAICompletionsPayload } from '@floway-dev/protocols/openai-completions';
 
 export const parseOpenAICompletionsHttpStage = defineStep({

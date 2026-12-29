@@ -8,7 +8,7 @@ import { useBootstrapStore } from '../../src/stores/bootstrap-store';
 import { OutcomeToastProvider } from '@floway-dev/web-ui';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
-beforeEach(() => useBootstrapStore.setState({ siteName: null, runtime: null, loaded: false }));
+beforeEach(() => useBootstrapStore.setState({ siteName: null, runtime: null }));
 afterEach(() => vi.unstubAllGlobals());
 
 const renderPage = (

@@ -640,13 +640,13 @@ export interface UpstreamResponsesStateRepo extends UpstreamResponsesStateBacken
 }
 
 export interface SpilledFilesRepo {
-  stageInboundBlob(
+  stageInboundPack(
     fileKey: string,
     apiKeyId: string,
     requestId: string,
     collectAfter: number,
   ): Promise<void>;
-  claimStagedInboundBlob(token: string, fileKey: string, now: number): Promise<boolean>;
+  claimStagedInboundPack(token: string, fileKey: string, now: number): Promise<boolean>;
   claimCollectible(token: string, now: number, staleClaimedBefore: number, limit: number): Promise<string[]>;
   acknowledge(token: string): Promise<number>;
 }

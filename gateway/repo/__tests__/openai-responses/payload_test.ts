@@ -1,6 +1,6 @@
 import { expect, test, vi } from 'vitest';
 
-import { createInternalOpenAIResponsesHasher } from '../../src/openai-responses/hash.ts';
+import { createOpenAIResponsesContentHasher } from '../../src/openai-responses/hash.ts';
 import {
   BLOB_SPILL_THRESHOLD_BYTES,
   parseStoredOpenAIResponsesPayload,
@@ -16,7 +16,7 @@ import {
 import { initFileStore } from '@floway-dev/platform';
 import { MemoryFileStore } from '@floway-dev/test-utils';
 
-const SPILL_HASHER = createInternalOpenAIResponsesHasher('33'.repeat(32));
+const CONTENT_HASHER = createOpenAIResponsesContentHasher('33'.repeat(32));
 
 const makeLargeBase64 = (rawBytes: number, seed: number): string => {
   const bytes = new Uint8Array(rawBytes);
@@ -48,7 +48,7 @@ test('ignores non-v3 OpenAI Responses payloads by returning null', async () => {
   await expect(parseStoredOpenAIResponsesPayload('msg_legacy_v2', legacyV2Descriptor, null)).resolves.toBeNull();
 });
 
-test('spills large canonical base64 data URLs, raw base64, and well-formed UTF-8 into lazy blobs while keeping excluded keys and lone surrogates inline', async () => {
+test('spills large canonical base64 data URLs, raw base64, and well-formed UTF-8 into lazy blobs while keeping schema-disallowed keys and lone surrogates inline', async () => {
   const files = new MemoryFileStore();
   initFileStore(files);
   const getSpy = vi.spyOn(files, 'get');
@@ -58,7 +58,6 @@ test('spills large canonical base64 data URLs, raw base64, and well-formed UTF-8
   const rawB64 = makeLargeBase64(30 * 1024, 3);
   const largeUtf8 = `Start "quote" \\ \u0000\u0007\b\t\n\u000b\f\r\u001f中文😀${'hello-utf8-text\n'.repeat(3_000)}`;
   const largeArguments = JSON.stringify({ patch: 'p'.repeat(BLOB_SPILL_THRESHOLD_BYTES + 1024) });
-  const largeEncrypted = 'e'.repeat(BLOB_SPILL_THRESHOLD_BYTES + 1024);
   const largeLoneSurrogate = `\ud800${'z'.repeat(BLOB_SPILL_THRESHOLD_BYTES + 1024)}`;
 
   const original = {
@@ -67,8 +66,6 @@ test('spills large canonical base64 data URLs, raw base64, and well-formed UTF-8
       id: 'msg_multi_blob',
       role: 'user',
       arguments: largeArguments,
-      encrypted_content: largeEncrypted,
-      fingerprint: largeEncrypted,
       literalSentinel: { $flowayLazyText: 'not-a-lazy-text' },
       content: [
         { type: 'input_image', image_url: img1 },
@@ -80,7 +77,7 @@ test('spills large canonical base64 data URLs, raw base64, and well-formed UTF-8
     },
   };
 
-  const prepared = await prepareStoredOpenAIResponsesPayload('msg_multi_blob', 'key-a', original, SPILL_HASHER, files);
+  const prepared = await prepareStoredOpenAIResponsesPayload('msg_multi_blob', 'key-a', original, CONTENT_HASHER, files);
   expect(prepared.file).toBeNull();
   expect(prepared.blobs).toHaveLength(4);
   await writePreparedStoredOpenAIResponsesPayload(prepared, files);
@@ -92,15 +89,11 @@ test('spills large canonical base64 data URLs, raw base64, and well-formed UTF-8
 
   const item = parsed!.item as {
     arguments: unknown;
-    encrypted_content: unknown;
-    fingerprint: unknown;
     literalSentinel: unknown;
     content: Array<Record<string, unknown>>;
   };
   expect(typeof item.arguments).toBe('string');
   expect(item.arguments).toBe(largeArguments);
-  expect(typeof item.encrypted_content).toBe('string');
-  expect(typeof item.fingerprint).toBe('string');
   expect(typeof item.content[4]!.text).toBe('string');
   expect(item.content[4]!.text).toBe(largeLoneSurrogate);
   expect(item.literalSentinel).toEqual({ $flowayLazyText: 'not-a-lazy-text' });
@@ -114,11 +107,14 @@ test('spills large canonical base64 data URLs, raw base64, and well-formed UTF-8
   const utf8Chunk = (item.content[3]!.text as LazyText).chunks[0];
   expect(utf8Chunk?.kind).toBe('blob');
   if (utf8Chunk?.kind === 'blob') {
+    const utf8Bytes = new TextEncoder().encode(largeUtf8);
+    const utf8Hasher = CONTENT_HASHER.createBlobTextHasher();
+    utf8Hasher.updateBytes(utf8Bytes);
     expect(utf8Chunk.blob.jsonEscapedByteLength).toBe(
       new TextEncoder().encode(JSON.stringify(largeUtf8).slice(1, -1)).byteLength,
     );
-    expect(utf8Chunk.blob.textByteLength).toBe(new TextEncoder().encode(largeUtf8).byteLength);
-    expect(utf8Chunk.blob.textHash).toBe(SPILL_HASHER.digestBytes(new TextEncoder().encode(largeUtf8)));
+    expect(utf8Chunk.blob.textByteLength).toBe(utf8Bytes.byteLength);
+    expect(utf8Chunk.blob.textHash).toBe(utf8Hasher.digest());
   }
 
   const loaded = await unspillAllLazyText(parsed!, files);
@@ -126,7 +122,7 @@ test('spills large canonical base64 data URLs, raw base64, and well-formed UTF-8
   expect(getSpy).toHaveBeenCalledTimes(4);
 
   // Re-staging a LazyText payload allocates fresh owned blob keys for the new item.
-  const restaged = await prepareStoredOpenAIResponsesPayload('msg_copied', 'key-a', parsed!, SPILL_HASHER, files);
+  const restaged = await prepareStoredOpenAIResponsesPayload('msg_copied', 'key-a', parsed!, CONTENT_HASHER, files);
   expect(restaged.blobs).toHaveLength(4);
   for (let i = 0; i < 4; i++) {
     expect(restaged.blobs[i]!.fileKey).not.toBe(prepared.blobs[i]!.fileKey);
@@ -142,7 +138,7 @@ test('large structural skeletons still spill to an external skeleton file with i
   initFileStore(globalFiles);
 
   const original = { item: makeLargeIncompressibleSkeleton() };
-  const prepared = await prepareStoredOpenAIResponsesPayload('msg_skeleton', 'key-a', original, SPILL_HASHER, requestFiles);
+  const prepared = await prepareStoredOpenAIResponsesPayload('msg_skeleton', 'key-a', original, CONTENT_HASHER, requestFiles);
   if (prepared.file === null) throw new Error('expected large skeleton to spill');
   expect(prepared.blobs).toHaveLength(0);
   expect(prepared.payloadJson).not.toContain(prepared.file.key);
@@ -187,7 +183,7 @@ test('preserves short data URL headers and URL schemes inline when spilling larg
     },
   };
 
-  const prepared = await prepareStoredOpenAIResponsesPayload('msg_url_prefixes', 'key-b', original, SPILL_HASHER, files);
+  const prepared = await prepareStoredOpenAIResponsesPayload('msg_url_prefixes', 'key-b', original, CONTENT_HASHER, files);
   expect(prepared.blobs).toHaveLength(4);
   await writePreparedStoredOpenAIResponsesPayload(prepared, files);
 

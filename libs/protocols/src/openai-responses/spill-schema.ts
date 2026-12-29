@@ -9,7 +9,7 @@ const OPENAI_RESPONSES_CONTENT_PART_FIELDS = {
   audio_url: true,
 } as const satisfies Readonly<Record<string, JsonSpillSchema>>;
 
-export const OPENAI_RESPONSES_TOOL_SPILL_SCHEMA = {
+const OPENAI_RESPONSES_TOOL_SPILL_SCHEMA = {
   fields: {
     input_image_mask: {
       fields: {

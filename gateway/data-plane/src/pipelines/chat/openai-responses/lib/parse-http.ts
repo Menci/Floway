@@ -1,6 +1,6 @@
+import type { InboundHttpRequestBody } from '../../../common/index.ts';
 import { openaiResponsesInputErrorBody } from './errors.ts';
 import { isJsonObject } from '@floway-dev/json-shared';
-import { type InboundHttpRequestBody } from '@floway-dev/protocols/common';
 import { canonicalizeOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 
 // Validates a pre-parsed inbound HTTP OpenAI Responses JSON body and

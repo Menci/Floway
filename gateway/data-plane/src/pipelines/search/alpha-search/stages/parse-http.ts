@@ -4,12 +4,12 @@ import {
   jsonErrorHttpResponse,
   type GatewayServices,
   type InboundHttpResponseValue,
+  type InboundHttpRequestBody,
 } from '../../../common/index.ts';
 import { readSafeJsonInteger, type MaybeRaw } from '@floway-dev/json-shared';
 import { defineStep, required, service } from '@floway-dev/pipeline';
 import {
   openaiErrorBody,
-  type InboundHttpRequestBody,
 } from '@floway-dev/protocols/common';
 import {
   OPENAI_ALPHA_SEARCH_CONTEXT_SIZES,

@@ -636,7 +636,6 @@ test('Anthropic -> OpenAI Responses unspills only spilled search_result blocks w
   const flatTrip = await requireTrip(routeAnthropicMessagesViaOpenAIResponses(flatPayload, { sidecarCodec }));
   const lazyTrip = await requireTrip(routeAnthropicMessagesViaOpenAIResponses(payload, { sidecarCodec, fileStore: fixture.store }));
 
-  // Only the spilled search_result snippet is read; user text and sibling tool text stay lazy.
   expect(fixture.getSpy).toHaveBeenCalledTimes(1);
   const userMsg = lazyTrip.target.input[0] as { content: unknown };
   const toolOut = lazyTrip.target.input[2] as { output: Array<{ text: unknown }> };

@@ -6,8 +6,6 @@ import {
   derivePolyHashKey,
   finalizePolyHashHex,
   formatPolyHashDigestHex,
-  hashBytes,
-  hashUtf8String,
   parsePolyHashDigestHex,
   type PolyHashDigest,
   type PolyHashKey,
@@ -34,13 +32,6 @@ export interface OpenAIResponsesContentHasher {
   assertSameItem(expected: StoredOpenAIResponsesItem, actual: StoredOpenAIResponsesItem): void;
   createBlobTextHasher(): ExternalBlobTextHasher;
 }
-
-export interface OpenAIResponsesSpillHasher {
-  digestText(text: string): string;
-  digestBytes(bytes: Uint8Array): string;
-}
-
-export interface InternalOpenAIResponsesHasher extends OpenAIResponsesContentHasher, OpenAIResponsesSpillHasher {}
 
 const toCheckpoint = (digest: PolyHashDigest): IncrementalHashCheckpoint =>
   digest as unknown as IncrementalHashCheckpoint;
@@ -87,9 +78,9 @@ export const validateStoredOpenAIResponsesBlobHash = (
   parsePolyHashDigestHex(hex, textByteLength);
 };
 
-export const createInternalOpenAIResponsesHasher = (
+export const createOpenAIResponsesContentHasher = (
   serverSecret: string,
-): InternalOpenAIResponsesHasher => {
+): OpenAIResponsesContentHasher => {
   const key = derivePolyHashKey(
     deriveServerSecretSubkey(serverSecret, 'responses-content'),
     RESPONSES_POLY_HASH_DOMAIN,
@@ -137,23 +128,5 @@ export const createInternalOpenAIResponsesHasher = (
     hashValue,
     assertSameItem,
     createBlobTextHasher,
-    digestText(text: string): string {
-      return formatPolyHashDigestHex(hashUtf8String(key, text));
-    },
-    digestBytes(bytes: Uint8Array): string {
-      return formatPolyHashDigestHex(hashBytes(key, bytes));
-    },
-  };
-};
-
-export const createOpenAIResponsesContentHasher = (
-  serverSecret: string,
-): OpenAIResponsesContentHasher => {
-  const internal = createInternalOpenAIResponsesHasher(serverSecret);
-  return {
-    incrementalHasher: internal.incrementalHasher,
-    hashValue: internal.hashValue,
-    assertSameItem: internal.assertSameItem,
-    createBlobTextHasher: internal.createBlobTextHasher,
   };
 };

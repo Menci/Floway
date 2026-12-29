@@ -7,7 +7,6 @@ import type {
 import type {
   GEMINI_COUNT_TOKENS_PAYLOAD_SPILL_SCHEMA,
   GEMINI_GENERATE_CONTENT_PAYLOAD_SPILL_SCHEMA,
-  GEMINI_GENERATE_CONTENT_ROUTE_SPILL_SCHEMA,
   GeminiCountTokensPayload,
   GeminiGenerateContentPayload,
 } from '../src/gemini-generate-content/index.ts';
@@ -29,9 +28,31 @@ import {
 } from '../src/openai-responses/index.ts';
 import {
   createLazyText,
-  type ApplySpillSchema,
   type TextValue,
 } from '@floway-dev/json-shared';
+
+type ApplySpillObjectFields<T extends object, Fields> = {
+  [K in keyof T]: K extends keyof Fields ? ApplySpillSchema<T[K], Fields[K]> : T[K];
+};
+
+type ApplySpillContainer<T, Schema> = T extends readonly (infer Element)[]
+  ? Schema extends { readonly items: infer ItemSchema } ? Array<ApplySpillSchema<Element, ItemSchema>> : T
+  : T extends object
+    ? Schema extends { readonly fields: infer Fields } ? ApplySpillObjectFields<T, Fields> : T
+    : T;
+
+// Type-level mirror of `JsonSpillSchema`: widens every string slot reachable by
+// `Schema` to `TextValue` while leaving all other slots untouched. Pair two
+// `expectTypeOf` checks (`ApplySpillSchema<Payload<string>, typeof SCHEMA>` vs
+// `Payload<TextValue>` in both directions) to prove soundness and completeness
+// at compile time.
+type ApplySpillSchema<T, Schema> = T extends null | undefined
+  ? T
+  : Schema extends true
+    ? (T extends string ? T | TextValue : T)
+    : Schema extends { readonly text: true }
+      ? (T extends string ? T | TextValue : ApplySpillContainer<T, Schema>)
+      : ApplySpillContainer<T, Schema>;
 
 describe('protocol JsonSpillSchema bijective type alignment', () => {
   test('OpenAI Responses item and payload schemas match <TText> in both directions', () => {
@@ -75,11 +96,6 @@ describe('protocol JsonSpillSchema bijective type alignment', () => {
       .toExtend<GeminiCountTokensPayload<TextValue>>();
     expectTypeOf<GeminiCountTokensPayload<TextValue>>()
       .toExtend<ApplySpillSchema<GeminiCountTokensPayload, typeof GEMINI_COUNT_TOKENS_PAYLOAD_SPILL_SCHEMA>>();
-
-    expectTypeOf<ApplySpillSchema<GeminiGenerateContentPayload, typeof GEMINI_GENERATE_CONTENT_ROUTE_SPILL_SCHEMA>>()
-      .toExtend<GeminiGenerateContentPayload<TextValue>>();
-    expectTypeOf<ApplySpillSchema<GeminiCountTokensPayload, typeof GEMINI_GENERATE_CONTENT_ROUTE_SPILL_SCHEMA>>()
-      .toExtend<GeminiCountTokensPayload<TextValue>>();
   });
 
   test('OpenAI Images Edits JSON schema matches OpenAIImageEditReference in both directions', () => {

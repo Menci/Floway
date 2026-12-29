@@ -56,16 +56,3 @@ export const GEMINI_COUNT_TOKENS_PAYLOAD_SPILL_SCHEMA = {
     generateContentRequest: GEMINI_GENERATE_CONTENT_PAYLOAD_SPILL_SCHEMA,
   },
 } as const satisfies JsonSpillSchema;
-
-// Shared Gemini HTTP route serves both `:generateContent` /
-// `:streamGenerateContent` (`contents`, `systemInstruction`) and
-// `:countTokens` (`contents`, `generateContentRequest`).
-export const GEMINI_GENERATE_CONTENT_ROUTE_SPILL_SCHEMA = {
-  fields: {
-    contents: {
-      items: GEMINI_CONTENT_SPILL_SCHEMA,
-    },
-    systemInstruction: GEMINI_CONTENT_SPILL_SCHEMA,
-    generateContentRequest: GEMINI_GENERATE_CONTENT_PAYLOAD_SPILL_SCHEMA,
-  },
-} as const satisfies JsonSpillSchema;

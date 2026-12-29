@@ -51,21 +51,20 @@ export class MemoryFileStore implements FileStore {
     }
   }
 
-  async get(key: string, range?: FileStoreByteRange): Promise<Uint8Array | null> {
+  private readSlice(key: string, range: FileStoreByteRange | undefined): Uint8Array | null {
+    const valid = range === undefined ? null : validateFileStoreByteRange(range);
     const data = this.files.get(key);
     if (!data) return null;
-    if (range === undefined) return data.slice();
-    const valid = validateFileStoreByteRange(range);
-    return data.slice(valid.offset, valid.offset + valid.length);
+    return valid === null ? data.slice() : data.slice(valid.offset, valid.offset + valid.length);
+  }
+
+  async get(key: string, range?: FileStoreByteRange): Promise<Uint8Array | null> {
+    return this.readSlice(key, range);
   }
 
   async getStream(key: string, range?: FileStoreByteRange): Promise<ReadableStream<Uint8Array> | null> {
-    const data = this.files.get(key);
-    if (!data) return null;
-    const valid = range === undefined ? null : validateFileStoreByteRange(range);
-    let snapshot: Uint8Array | null = valid === null
-      ? data.slice()
-      : data.slice(valid.offset, valid.offset + valid.length);
+    let snapshot = this.readSlice(key, range);
+    if (snapshot === null) return null;
     return new ReadableStream<Uint8Array>({
       pull(controller) {
         if (snapshot !== null && snapshot.byteLength > 0) {

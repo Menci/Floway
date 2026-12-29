@@ -183,20 +183,19 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
     }
 
     const cachedRuntime = useBootstrapStore.getState().runtime;
-    const discovery = cachedRuntime === null
-      ? await Promise.all([
-          performanceLoader.load(query, query.groupBy, requestedAt),
-          useBootstrapStore.getState().load({ signal }),
-        ]).then(([overviewResult, bootstrapResult]) => ({ overviewResult, bootstrapResult }))
-      : null;
-    if (signal.aborted) return failed();
     let nextRegionAvailable: boolean;
+    let initialOverviewResult: Awaited<ReturnType<typeof performanceLoader.load>> | null = null;
     if (cachedRuntime === null) {
-      if (discovery === null) throw new Error('Runtime capability discovery was not started');
-      if (discovery.bootstrapResult.error) {
-        return failed(discovery.overviewResult.error ?? discovery.bootstrapResult.error);
+      const [overviewResult, bootstrapResult] = await Promise.all([
+        performanceLoader.load(query, query.groupBy, requestedAt),
+        useBootstrapStore.getState().load(signal),
+      ]);
+      if (signal.aborted) return failed();
+      if (bootstrapResult.error) {
+        return failed(overviewResult.error ?? bootstrapResult.error);
       }
-      nextRegionAvailable = discovery.bootstrapResult.data.runtime.kind === 'cloudflare';
+      nextRegionAvailable = bootstrapResult.data.runtime.kind === 'cloudflare';
+      initialOverviewResult = overviewResult;
     } else {
       nextRegionAvailable = cachedRuntime.kind === 'cloudflare';
     }
@@ -211,14 +210,9 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
           range: query.range,
         }
       : query;
-    let result;
-    if (normalization.changed) {
-      result = await performanceLoader.load(committedQuery, committedQuery.groupBy, requestedAt);
-    } else if (discovery !== null) {
-      result = discovery.overviewResult;
-    } else {
-      result = await performanceLoader.load(committedQuery, committedQuery.groupBy, requestedAt);
-    }
+    const result = !normalization.changed && initialOverviewResult !== null
+      ? initialOverviewResult
+      : await performanceLoader.load(committedQuery, committedQuery.groupBy, requestedAt);
     if (signal.aborted) return failed();
     if (result.error) {
       if (!normalization.changed) {

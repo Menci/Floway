@@ -68,11 +68,11 @@ type WithAnthropicBlockText<TBlock, TText extends TextValue> =
         : TBlock extends { readonly type: 'document'; readonly source: infer TSource }
           ? Omit<TBlock, 'source'> & { source: WithAnthropicSourceText<TSource, TText> }
           : TBlock extends { readonly type: 'tool_result' | 'mcp_tool_result'; readonly content?: string | readonly (infer TItem)[] }
-            ? Omit<TBlock, 'content'> & { content?: TText | WithAnthropicBlockText<TItem, TText>[] }
+            ? { [K in keyof TBlock]: K extends 'content' ? TText | WithAnthropicBlockText<TItem, TText>[] : TBlock[K] }
             : TBlock extends { readonly type: 'search_result'; readonly content: readonly (infer TItem)[] }
-              ? Omit<TBlock, 'content'> & { content: WithAnthropicBlockText<TItem, TText>[] }
+              ? { [K in keyof TBlock]: K extends 'content' ? WithAnthropicBlockText<TItem, TText>[] : TBlock[K] }
               : TBlock extends { readonly type: 'compaction'; readonly content?: string | null }
-                ? Omit<TBlock, 'content'> & { content?: TText | null }
+                ? { [K in keyof TBlock]: K extends 'content' ? TText | null : TBlock[K] }
                 : TBlock;
 
 export type AnthropicMessagesTextBlock<TText extends TextValue = string> = WithAnthropicBlockText<OpenWire<Native.TextBlock>, TText>;

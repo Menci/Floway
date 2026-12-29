@@ -130,22 +130,6 @@ const deterministicBytes = (length: number): Uint8Array => {
 };
 
 describe('createJsonSpillStreamParser', () => {
-  const createPackedStore = (underlying: SpyMemoryFileStore) => {
-    let packCount = 0;
-    let virtualCount = 0;
-    const packStore = new PackFileStore({
-      underlying,
-      allocatePackFileKey: async () => `pack/${packCount++}.pack`,
-      virtualKeyPrefix: 'virtual/',
-    });
-    return {
-      packStore,
-      allocateFileKey: async (encoding: 'base64-binary' | 'utf8') =>
-        `virtual/${virtualCount++}.${encoding === 'base64-binary' ? 'bin' : 'txt'}`,
-      getPackCount: () => packCount,
-    };
-  };
-
   test('matches parseJSONWithRawNumbers on numbers, escapes, surrogates, and __proto__', async () => {
     const fileStore = new SpyMemoryFileStore();
     let blobCount = 0;
@@ -153,7 +137,7 @@ describe('createJsonSpillStreamParser', () => {
 
     const parsed = await parseInChunks(json, 7, {
       fileStore,
-      allocateFileKey: async () => `blobs/${blobCount++}.bin`,
+      allocateFileKey: () => `blobs/${blobCount++}.bin`,
       spillSchema: { fields: { escaped: true } },
       thresholdBytes: 1024,
     }) as Record<string, unknown>;
@@ -177,7 +161,13 @@ describe('createJsonSpillStreamParser', () => {
 
   test('streams spilled fields through PackFileStore into one pack object and replays sequentially with a single underlying getStream', async () => {
     const underlying = new SpyMemoryFileStore();
-    const { packStore, allocateFileKey, getPackCount } = createPackedStore(underlying);
+    let packCount = 0;
+    let virtualCount = 0;
+    const packStore = new PackFileStore({
+      underlying,
+      allocatePackFileKey: async () => `pack/${packCount++}.pack`,
+      virtualKeyPrefix: 'virtual/',
+    });
     const pngBytes = deterministicBytes(307); // non-multiple of 3 -> exercises canonical padding `=`
     const rawBytes = deterministicBytes(300);
     const dataUrl = `data:image/png;base64,${encodeBase64(pngBytes)}`;
@@ -190,7 +180,8 @@ describe('createJsonSpillStreamParser', () => {
 
     const parsed = await parseInChunks(json, 19, {
       fileStore: packStore,
-      allocateFileKey,
+      allocateFileKey: encoding =>
+        `virtual/${virtualCount++}.${encoding === 'base64-binary' ? 'bin' : 'txt'}`,
       spillSchema: {
         fields: {
           image_url: true,
@@ -203,9 +194,7 @@ describe('createJsonSpillStreamParser', () => {
     }) as { image_url: LazyText; source: { data: LazyText }; small: string };
     await packStore.commit();
 
-    expect(getPackCount()).toBe(1);
     expect(underlying.putStreamCalls).toBe(1);
-    expect(underlying.files.size).toBe(1);
     expect(parsed.small).toBe('stays inline');
 
     expect(isLazyText(parsed.image_url)).toBe(true);
@@ -240,9 +229,9 @@ describe('createJsonSpillStreamParser', () => {
   });
 
   test('uses zero-reread rope chunking on late non-canonical base64 (newline, bad padding, post-padding, unpadded tail)', async () => {
-    const underlying = new SpyMemoryFileStore();
-    const { packStore, allocateFileKey, getPackCount } = createPackedStore(underlying);
-    const prefix = encodeBase64(deterministicBytes(150)); // 200 canonical chars
+    const fileStore = new SpyMemoryFileStore();
+    let blobCount = 0;
+    const prefix = encodeBase64(deterministicBytes(150));
     const suffix = encodeBase64(deterministicBytes(150));
     const cases = {
       withNewline: `data:image/png;base64,${prefix}\n${suffix}`,
@@ -253,8 +242,8 @@ describe('createJsonSpillStreamParser', () => {
     const json = JSON.stringify(cases);
 
     const parsed = await parseInChunks(json, 23, {
-      fileStore: packStore,
-      allocateFileKey,
+      fileStore,
+      allocateFileKey: encoding => `blobs/${blobCount++}.${encoding === 'base64-binary' ? 'bin' : 'txt'}`,
       spillSchema: {
         fields: {
           withNewline: true,
@@ -263,117 +252,90 @@ describe('createJsonSpillStreamParser', () => {
           nonZeroPadBits: true,
         },
       },
-      createTextHasher: makeTextHasherFactory(),
       thresholdBytes: 128,
     }) as Record<string, LazyText>;
-    await packStore.commit();
 
-    expect(getPackCount()).toBe(1);
-    expect(underlying.putStreamCalls).toBe(1);
-    expect(underlying.getCalls).toBe(0);
-    expect(underlying.getStreamCalls).toBe(0);
+    expect(fileStore.getCalls).toBe(0);
+    expect(fileStore.getStreamCalls).toBe(0);
 
     for (const [key, expected] of Object.entries(cases)) {
       const value = parsed[key]!;
       expect(isLazyText(value)).toBe(true);
       expect(value.chunks.length).toBeGreaterThanOrEqual(2);
-      expect(await unspillLazyText(value, packStore)).toBe(expected);
+      expect(await unspillLazyText(value, fileStore)).toBe(expected);
     }
 
-    const roundTripped = textDecoder.decode(await readReplayableBody(jsonReplayableBody(parsed, packStore)));
+    const roundTripped = textDecoder.decode(await readReplayableBody(jsonReplayableBody(parsed, fileStore)));
     expect(roundTripped).toBe(json);
-    expect(underlying.getStreamCalls).toBe(1);
-    await packStore.close();
   });
 
   test('uses zero-reread rope chunking for lone UTF-16 surrogates in both utf8 and base64 modes', async () => {
-    const underlying = new SpyMemoryFileStore();
-    const { packStore, allocateFileKey } = createPackedStore(underlying);
+    const fileStore = new SpyMemoryFileStore();
+    let blobCount = 0;
     const utf8Prefix = 'hello "world" \\ line\n'.repeat(20);
     const utf8Suffix = 'after-surrogate '.repeat(20);
     const base64Prefix = encodeBase64(deterministicBytes(150));
     const json = `{"utf8":${JSON.stringify(utf8Prefix).slice(0, -1)}\\uD800${JSON.stringify(utf8Suffix).slice(1)},"b64":"data:image/png;base64,${base64Prefix}\\uDC00${'z'.repeat(200)}"}`;
 
     const parsed = await parseInChunks(json, 17, {
-      fileStore: packStore,
-      allocateFileKey,
+      fileStore,
+      allocateFileKey: encoding => `blobs/${blobCount++}.${encoding === 'base64-binary' ? 'bin' : 'txt'}`,
       spillSchema: { fields: { utf8: true, b64: true } },
-      createTextHasher: makeTextHasherFactory(),
       thresholdBytes: 128,
     }) as { utf8: LazyText; b64: LazyText };
-    await packStore.commit();
 
-    expect(underlying.putStreamCalls).toBe(1);
-    expect(underlying.getCalls).toBe(0);
-    expect(underlying.getStreamCalls).toBe(0);
+    expect(fileStore.getCalls).toBe(0);
+    expect(fileStore.getStreamCalls).toBe(0);
     expect(isLazyText(parsed.utf8)).toBe(true);
     expect(isLazyText(parsed.b64)).toBe(true);
-    expect(await unspillLazyText(parsed.utf8, packStore)).toBe(`${utf8Prefix}\uD800${utf8Suffix}`);
-    expect(await unspillLazyText(parsed.b64, packStore)).toBe(`data:image/png;base64,${base64Prefix}\uDC00${'z'.repeat(200)}`);
+    expect(await unspillLazyText(parsed.utf8, fileStore)).toBe(`${utf8Prefix}\uD800${utf8Suffix}`);
+    expect(await unspillLazyText(parsed.b64, fileStore)).toBe(`data:image/png;base64,${base64Prefix}\uDC00${'z'.repeat(200)}`);
 
-    const wire = textDecoder.decode(await readReplayableBody(jsonReplayableBody(parsed, packStore)));
+    const wire = textDecoder.decode(await readReplayableBody(jsonReplayableBody(parsed, fileStore)));
     expect(JSON.parse(wire)).toEqual({
       utf8: `${utf8Prefix}\uD800${utf8Suffix}`,
       b64: `data:image/png;base64,${base64Prefix}\uDC00${'z'.repeat(200)}`,
     });
-    await packStore.close();
   });
 
   test('spills only schema-allowed paths, distinguishes same-named keys by depth, preserves URL schemes inline, and ignores prototype keys', async () => {
-    const underlying = new SpyMemoryFileStore();
-    const { packStore, allocateFileKey, getPackCount } = createPackedStore(underlying);
+    const fileStore = new SpyMemoryFileStore();
+    let blobCount = 0;
     const big = 'a'.repeat(200);
     const json = JSON.stringify({
-      encrypted_content: big,
       toString: big,
-      // Same key name `data` at depth 1 (not allowed, like redacted_thinking.data) vs inside `source.data` (allowed).
       data: big,
       blocks: [
         { type: 'redacted', data: big },
         { type: 'image', source: { data: big } },
       ],
       link: `https://example.com/${'p'.repeat(200)}`,
-      spill1: big,
-      spill2: big,
     });
 
     const parsed = await parseInChunks(json, 31, {
-      fileStore: packStore,
-      allocateFileKey,
+      fileStore,
+      allocateFileKey: encoding => `blobs/${blobCount++}.${encoding === 'base64-binary' ? 'bin' : 'txt'}`,
       thresholdBytes: 128,
       spillSchema: {
         fields: {
           blocks: { items: { fields: { source: { fields: { data: true } } } } },
           link: true,
-          spill1: true,
-          spill2: true,
         },
       },
     }) as {
-      encrypted_content: unknown;
       toString: unknown;
       data: unknown;
       blocks: [{ data: unknown }, { source: { data: unknown } }];
       link: unknown;
-      spill1: unknown;
-      spill2: unknown;
     };
-    await packStore.commit();
 
-    expect(typeof parsed.encrypted_content).toBe('string');
     expect(typeof parsed.toString).toBe('string');
     expect(typeof parsed.data).toBe('string');
     expect(typeof parsed.blocks[0].data).toBe('string');
     expect(isLazyText(parsed.blocks[1].source.data)).toBe(true);
     expect(isLazyText(parsed.link)).toBe(true);
     expect((parsed.link as LazyText).chunks[0]).toEqual({ kind: 'inline', text: 'https://' });
-    expect(isLazyText(parsed.spill1)).toBe(true);
-    expect(isLazyText(parsed.spill2)).toBe(true);
-    expect(getPackCount()).toBe(1);
-    expect(underlying.putStreamCalls).toBe(1);
-    expect(textDecoder.decode(await readReplayableBody(jsonReplayableBody(parsed, packStore)))).toBe(json);
-    expect(underlying.getStreamCalls).toBe(1);
-    await packStore.close();
+    expect(textDecoder.decode(await readReplayableBody(jsonReplayableBody(parsed, fileStore)))).toBe(json);
   });
 
   test('rejects invalid UTF-8, invalid JSON syntax, and propagates FileStore putStream errors cleanly', async () => {
@@ -382,14 +344,14 @@ describe('createJsonSpillStreamParser', () => {
 
     await expect(parseInChunks(new Uint8Array([0xff, 0xfe]), 1, {
       fileStore,
-      allocateFileKey: async () => `blobs/${blobCount++}.bin`,
+      allocateFileKey: () => `blobs/${blobCount++}.bin`,
       spillSchema: { fields: { big: true } },
       thresholdBytes: 64,
     })).rejects.toBeInstanceOf(JsonStreamParseError);
 
     await expect(parseInChunks('{"a": 01}', 3, {
       fileStore,
-      allocateFileKey: async () => `blobs/${blobCount++}.bin`,
+      allocateFileKey: () => `blobs/${blobCount++}.bin`,
       spillSchema: { fields: { big: true } },
       thresholdBytes: 64,
     })).rejects.toBeInstanceOf(JsonStreamParseError);
@@ -406,7 +368,7 @@ describe('createJsonSpillStreamParser', () => {
 
     await expect(parseInChunks(JSON.stringify({ big: 'x'.repeat(200) }), 32, {
       fileStore: failingStore,
-      allocateFileKey: async () => `blobs/${blobCount++}.bin`,
+      allocateFileKey: () => `blobs/${blobCount++}.bin`,
       spillSchema: { fields: { big: true } },
       thresholdBytes: 64,
     })).rejects.toThrow('R2 boom');

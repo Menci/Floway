@@ -9,8 +9,8 @@ import type {
 } from '../types.ts';
 import { scopedOpenAIResponsesKey } from './clone.ts';
 import {
-  createInternalOpenAIResponsesHasher,
-  type InternalOpenAIResponsesHasher,
+  createOpenAIResponsesContentHasher,
+  type OpenAIResponsesContentHasher,
 } from './hash.ts';
 import {
   prepareStoredOpenAIResponsesPayload,
@@ -43,10 +43,10 @@ const mapSequentially = async <T, U>(values: readonly T[], mapper: (value: T) =>
 };
 
 const requireApiKeyHasher = (
-  hashers: ReadonlyMap<string, InternalOpenAIResponsesHasher>,
+  hashers: ReadonlyMap<string, OpenAIResponsesContentHasher>,
   item: Pick<StoredOpenAIResponsesItem, 'id' | 'apiKeyId'>,
   missingMessage: string,
-): InternalOpenAIResponsesHasher => {
+): OpenAIResponsesContentHasher => {
   const hasher = hashers.get(item.apiKeyId);
   if (hasher === undefined) throw new Error(missingMessage);
   return hasher;
@@ -54,7 +54,7 @@ const requireApiKeyHasher = (
 
 interface HashedOpenAIResponsesItem {
   item: StoredOpenAIResponsesItem;
-  readonly hasher: InternalOpenAIResponsesHasher;
+  readonly hasher: OpenAIResponsesContentHasher;
   readonly payloadHash: string;
 }
 
@@ -83,7 +83,7 @@ const assertMatchingItemMetadata = (
 
 const uniqueHashedOpenAIResponsesItems = (
   items: readonly StoredOpenAIResponsesItem[],
-  hashers: ReadonlyMap<string, InternalOpenAIResponsesHasher>,
+  hashers: ReadonlyMap<string, OpenAIResponsesContentHasher>,
   missingHasherMessage: (id: string) => string,
 ): HashedOpenAIResponsesItem[] => {
   const unique = new Map<string, HashedOpenAIResponsesItem>();
@@ -151,21 +151,21 @@ const EFFECTIVE_RESPONSES_RETENTION_SQL = `COALESCE(
 )`;
 
 export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
-  private readonly hasherBySecret = new Map<string, InternalOpenAIResponsesHasher>();
+  private readonly hasherBySecret = new Map<string, OpenAIResponsesContentHasher>();
 
   constructor(
     private readonly db: SqlDatabase,
     private readonly fileStore?: FileStore,
   ) {}
 
-  private getOrCreateHasher(serverSecret: string): InternalOpenAIResponsesHasher {
+  private getOrCreateHasher(serverSecret: string): OpenAIResponsesContentHasher {
     const cached = this.hasherBySecret.get(serverSecret);
     if (cached !== undefined) {
       this.hasherBySecret.delete(serverSecret);
       this.hasherBySecret.set(serverSecret, cached);
       return cached;
     }
-    const hasher = createInternalOpenAIResponsesHasher(serverSecret);
+    const hasher = createOpenAIResponsesContentHasher(serverSecret);
     if (this.hasherBySecret.size >= MAX_CACHED_HASHERS) {
       const oldestKey = this.hasherBySecret.keys().next().value;
       if (oldestKey !== undefined) this.hasherBySecret.delete(oldestKey);
@@ -240,7 +240,7 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
 
   private async loadHashersByApiKeyId(
     apiKeyIds: Iterable<string>,
-  ): Promise<Map<string, InternalOpenAIResponsesHasher>> {
+  ): Promise<Map<string, OpenAIResponsesContentHasher>> {
     const unique = [...new Set(apiKeyIds)];
     if (unique.length === 0) return new Map();
     const queries: Promise<SqlResult<{ id: string; server_secret: string }>>[] = [];
@@ -285,7 +285,7 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
     const pending = unique.filter(entry => !existing.has(scopedOpenAIResponsesKey(entry.item.apiKeyId, entry.item.id)));
     let persisted = new Map<string, OpenAIResponsesItemMetadataRow>();
     if (pending.length > 0) {
-      const readerStore = sourceFileStore ?? this.fileStore;
+      const sourceStore = sourceFileStore ?? this.fileStore;
       const prepared = await mapSequentially(pending, async ({ item, hasher, payloadHash }) => ({
         item,
         payload: await prepareStoredOpenAIResponsesPayload(
@@ -293,13 +293,13 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
           item.apiKeyId,
           item.payload,
           hasher,
-          readerStore,
+          sourceStore,
         ),
         payloadHash,
       }));
       await this.stageFiles(prepared);
       for (const entry of prepared) {
-        await writePreparedStoredOpenAIResponsesPayload(entry.payload, this.fileStore, readerStore);
+        await writePreparedStoredOpenAIResponsesPayload(entry.payload, this.fileStore, sourceStore);
       }
 
       const statements: SqlPreparedStatement[] = [];
