@@ -1,9 +1,6 @@
 import { expect, test } from 'vitest';
 
-import {
-  createInternalOpenAIResponsesHasher,
-  createOpenAIResponsesContentHasher,
-} from '../../src/openai-responses/hash.ts';
+import { createOpenAIResponsesContentHasher } from '../../src/openai-responses/hash.ts';
 import { createLazyText, encodeBase64, parseJSONWithRawNumbers } from '@floway-dev/json-shared';
 import { writeValueToHashStream } from '@floway-dev/protocols/openai-responses';
 
@@ -43,15 +40,19 @@ test('produces keyed v3 content hashes invariant to object key order and omitted
 });
 
 test('hashes LazyText values identically to their flat loaded strings via raw UTF-8 splicing in O(1) and rejects blobs without textHash', () => {
-  const hasher = createInternalOpenAIResponsesHasher(SECRET_A);
+  const hasher = createOpenAIResponsesContentHasher(SECRET_A);
   const rawBytes = new Uint8Array(64 * 1024);
   for (let i = 0; i < rawBytes.length; i++) rawBytes[i] = (i * 31) & 0xff;
   const b64 = encodeBase64(rawBytes);
-  const b64Hash = hasher.digestText(b64);
+  const b64Hasher = hasher.createBlobTextHasher();
+  b64Hasher.updateUtf8(b64);
+  const b64Hash = b64Hasher.digest();
 
   const utf8Body = `line 1 "quoted" \\ slash\n\u0000\u0007中文😀${'x'.repeat(40_000)}`;
   const utf8Bytes = new TextEncoder().encode(utf8Body);
-  const utf8Hash = hasher.digestBytes(utf8Bytes);
+  const utf8Hasher = hasher.createBlobTextHasher();
+  utf8Hasher.updateBytes(utf8Bytes);
+  const utf8Hash = utf8Hasher.digest();
 
   const lazyImageUrl = createLazyText([
     { kind: 'inline', text: 'data:image/png;base64,' },

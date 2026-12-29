@@ -107,6 +107,7 @@ export const resolveSessionInput = async <
         statePolicy,
         services.startedAt,
         originalPayload.store ?? undefined,
+        services.fileStore,
       );
 
   const expanded = await expandPreviousResponseId(originalPayload, store);

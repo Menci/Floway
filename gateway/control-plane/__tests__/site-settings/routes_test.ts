@@ -16,41 +16,69 @@ test('an admin reads and stores site settings while public /api/bootstrap projec
 
   assertEquals(
     await (await getSiteSettings({ 'x-floway-session': adminSession })).json(),
-    { site_name: null },
+    {
+      site_name: null,
+      offload_large_request_fields: null,
+      offload_large_request_fields_default: false,
+    },
   );
 
   const put = await requestApp('/api/site-settings', {
     method: 'PUT',
     headers: { 'content-type': 'application/json', 'x-floway-session': adminSession },
-    body: JSON.stringify({ site_name: '  Menci Gateway  ' }),
+    body: JSON.stringify({ site_name: '  Menci Gateway  ', offload_large_request_fields: true }),
   });
 
   assertEquals(put.status, 200);
-  assertEquals(await put.json(), { site_name: 'Menci Gateway' });
+  assertEquals(await put.json(), {
+    site_name: 'Menci Gateway',
+    offload_large_request_fields: true,
+    offload_large_request_fields_default: false,
+  });
   assertEquals(await (await getBootstrap()).json(), {
     site_name: 'Menci Gateway',
     runtime: { kind: 'node', runtimeLocation: 'LOCAL' },
   });
   assertEquals(
     await (await getSiteSettings({ 'x-floway-session': adminSession })).json(),
-    { site_name: 'Menci Gateway' },
+    {
+      site_name: 'Menci Gateway',
+      offload_large_request_fields: true,
+      offload_large_request_fields_default: false,
+    },
   );
 });
 
-test('clearing the name restores the built-in default', async () => {
+test('clearing the name and resetting offload restores runtime defaults across node and cloudflare', async () => {
   const { adminSession } = await setupAppTest();
-  initRuntimeKind('node');
-  const put = (siteName: string | null) => requestApp('/api/site-settings', {
-    method: 'PUT',
-    headers: { 'content-type': 'application/json', 'x-floway-session': adminSession },
-    body: JSON.stringify({ site_name: siteName }),
+  initRuntimeKind('cloudflare');
+
+  const put = (siteName: string | null, offloadLargeRequestFields: boolean | null) =>
+    requestApp('/api/site-settings', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', 'x-floway-session': adminSession },
+      body: JSON.stringify({
+        site_name: siteName,
+        offload_large_request_fields: offloadLargeRequestFields,
+      }),
+    });
+
+  const disabled = await put('Temp', false);
+  assertEquals(disabled.status, 200);
+  assertEquals(await disabled.json(), {
+    site_name: 'Temp',
+    offload_large_request_fields: false,
+    offload_large_request_fields_default: true,
   });
 
-  await put('Temp');
-  const cleared = await put('   ');
-
+  const cleared = await put('   ', null);
   assertEquals(cleared.status, 200);
-  assertEquals(await cleared.json(), { site_name: null });
+  assertEquals(await cleared.json(), {
+    site_name: null,
+    offload_large_request_fields: null,
+    offload_large_request_fields_default: true,
+  });
+  initRuntimeKind('node');
   assertEquals(await (await getBootstrap()).json(), {
     site_name: null,
     runtime: { kind: 'node', runtimeLocation: 'LOCAL' },

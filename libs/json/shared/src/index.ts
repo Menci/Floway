@@ -1,5 +1,6 @@
 export * from './base-encoding.ts';
 export * from './lazy-text.ts';
+export * from './spill-schema.ts';
 export {
   cloneJsonValue,
   isJsonNumber,
@@ -8,6 +9,7 @@ export {
   jsonInteger,
   jsonNumberText,
   parseJsonNumber,
+  parseJsonNumberToken,
   parseJSONWithRawNumbers,
   parsePartialJSONWithRawNumbers,
   rawJsonNumber,
@@ -25,5 +27,6 @@ export {
   encodeJsonBody,
   jsonByteChunks,
   jsonEscapedStringUtf8ByteLength,
+  jsonEscapedUtf8ByteLength,
   sliceEndOutsideSurrogatePair,
 } from './json-encode.ts';

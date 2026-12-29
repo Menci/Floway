@@ -23,7 +23,7 @@ const validBackup = (overrides: Record<string, unknown> = {}) => JSON.stringify(
     upstreamMetrics: [],
     performanceIncluded: false,
     searchConfig: null,
-    siteSettings: { siteName: null },
+    siteSettings: { siteName: null, offloadLargeRequestFields: null },
     clientSettings: [],
   },
   ...overrides,
@@ -80,7 +80,7 @@ describe('backup and restore operation surfaces', () => {
         performance: [],
         performanceIncluded: false,
         searchConfig: null,
-        siteSettings: { siteName: null },
+        siteSettings: { siteName: null, offloadLargeRequestFields: null },
         clientSettings: [],
       },
     }));

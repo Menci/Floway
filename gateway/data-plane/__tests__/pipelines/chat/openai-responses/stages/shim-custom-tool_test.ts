@@ -56,6 +56,10 @@ const execCustomTool = (): OpenAIResponsesCustomTool => ({
   format: { type: 'grammar', syntax: 'lark', definition: 'start: /[\\s\\S]+/' },
 });
 
+const plainTools = (
+  tools: CanonicalOpenAIResponsesPayload<TextValue>['tools'],
+): OpenAIResponsesTool[] => (tools ?? []) as OpenAIResponsesTool[];
+
 const baseResponse = (
   overrides: Partial<OpenAIResponsesResultEx> = {},
 ): OpenAIResponsesResultEx => ({
@@ -215,7 +219,7 @@ test('lowers custom declarations, history, and tool_choice and restores streamin
         status: 'completed',
       };
       return [
-        { type: 'response.created', sequence_number: 0, response: baseResponse({ status: 'in_progress', tools: payload.tools ?? [], ...(payload.tool_choice === undefined ? {} : { tool_choice: payload.tool_choice }) }) },
+        { type: 'response.created', sequence_number: 0, response: baseResponse({ status: 'in_progress', tools: plainTools(payload.tools), ...(payload.tool_choice === undefined ? {} : { tool_choice: payload.tool_choice }) }) },
         { type: 'response.output_item.added', sequence_number: 1, output_index: 0, item: { ...execCall, arguments: '', status: 'in_progress' } },
         { type: 'response.function_call_arguments.delta', sequence_number: 2, output_index: 0, item_id: 'fc_exec1', delta: '{"input":"console.' },
         { type: 'response.function_call_arguments.delta', sequence_number: 3, output_index: 0, item_id: 'fc_exec1', delta: 'log(\\"hi\\")"}' },
@@ -225,7 +229,7 @@ test('lowers custom declarations, history, and tool_choice and restores streamin
         { type: 'response.function_call_arguments.delta', sequence_number: 7, output_index: 1, item_id: 'fc_read1', delta: readCall.arguments },
         { type: 'response.function_call_arguments.done', sequence_number: 8, output_index: 1, item_id: 'fc_read1', name: 'read_file', arguments: readCall.arguments },
         { type: 'response.output_item.done', sequence_number: 9, output_index: 1, item: readCall },
-        { type: 'response.completed', sequence_number: 10, response: baseResponse({ output: [execCall, readCall], tools: payload.tools ?? [], ...(payload.tool_choice === undefined ? {} : { tool_choice: payload.tool_choice }) }) },
+        { type: 'response.completed', sequence_number: 10, response: baseResponse({ output: [execCall, readCall], tools: plainTools(payload.tools), ...(payload.tool_choice === undefined ? {} : { tool_choice: payload.tool_choice }) }) },
       ];
     },
   });
@@ -390,7 +394,7 @@ test('handles namespaced custom tools, additional_tools, allowed_tools selectors
                 ],
               },
             ],
-            tools: payload.tools ?? [],
+            tools: plainTools(payload.tools),
             ...(payload.tool_choice === undefined ? {} : { tool_choice: payload.tool_choice }),
           }),
         },
@@ -474,7 +478,7 @@ test('disambiguates same-name function and custom tools in the same scope withou
         type: 'function_call', id: 'fc_2', call_id: 'call_cu', name: 'exec_2', arguments: '{"input":"echo hi"}', status: 'completed',
       };
       return [
-        { type: 'response.completed', response: baseResponse({ output: [fnCall, customCall], tools: payload.tools ?? [], ...(payload.tool_choice === undefined ? {} : { tool_choice: payload.tool_choice }) }) },
+        { type: 'response.completed', response: baseResponse({ output: [fnCall, customCall], tools: plainTools(payload.tools), ...(payload.tool_choice === undefined ? {} : { tool_choice: payload.tool_choice }) }) },
       ];
     },
   });
@@ -585,7 +589,7 @@ test('keeps custom tool lowering consistent across multi-turn hosted-tool loops'
   const httpRes = await withStubResponses({
     onGenerate: async ({ payload }) => {
       turn++;
-      seenTurnTools.push(structuredClone(payload.tools ?? []));
+      seenTurnTools.push(structuredClone(plainTools(payload.tools)));
       if (turn === 1) {
         const searchToolName = (payload.tools ?? []).find(
           (tool): tool is { type: 'function'; name: string } => tool.type === 'function' && tool.name.startsWith('web_search'),
@@ -602,11 +606,11 @@ test('keeps custom tool lowering consistent across multi-turn hosted-tool loops'
           response: {
             kind: 'events',
             events: [
-              ok({ type: 'response.created', sequence_number: 0, response: baseResponse({ status: 'in_progress', tools: payload.tools ?? [] }) }),
+              ok({ type: 'response.created', sequence_number: 0, response: baseResponse({ status: 'in_progress', tools: plainTools(payload.tools) }) }),
               ok({ type: 'response.output_item.added', sequence_number: 1, output_index: 0, item: { ...searchCall, arguments: '', status: 'in_progress' } }),
               ok({ type: 'response.function_call_arguments.done', sequence_number: 2, output_index: 0, item_id: 'fc_ws', name: searchToolName, arguments: searchCall.arguments }),
               ok({ type: 'response.output_item.done', sequence_number: 3, output_index: 0, item: searchCall }),
-              ok({ type: 'response.completed', sequence_number: 4, response: baseResponse({ output: [searchCall], tools: payload.tools ?? [] }) }),
+              ok({ type: 'response.completed', sequence_number: 4, response: baseResponse({ output: [searchCall], tools: plainTools(payload.tools) }) }),
             ],
           },
         };
@@ -623,12 +627,12 @@ test('keeps custom tool lowering consistent across multi-turn hosted-tool loops'
         response: {
           kind: 'events',
           events: [
-            ok({ type: 'response.created', sequence_number: 0, response: baseResponse({ status: 'in_progress', tools: payload.tools ?? [] }) }),
+            ok({ type: 'response.created', sequence_number: 0, response: baseResponse({ status: 'in_progress', tools: plainTools(payload.tools) }) }),
             ok({ type: 'response.output_item.added', sequence_number: 1, output_index: 0, item: { ...execCall, arguments: '', status: 'in_progress' } }),
             ok({ type: 'response.function_call_arguments.delta', sequence_number: 2, output_index: 0, item_id: 'fc_exec', delta: execCall.arguments }),
             ok({ type: 'response.function_call_arguments.done', sequence_number: 3, output_index: 0, item_id: 'fc_exec', name: 'exec', arguments: execCall.arguments }),
             ok({ type: 'response.output_item.done', sequence_number: 4, output_index: 0, item: execCall }),
-            ok({ type: 'response.completed', sequence_number: 5, response: baseResponse({ output: [execCall], tools: payload.tools ?? [] }) }),
+            ok({ type: 'response.completed', sequence_number: 5, response: baseResponse({ output: [execCall], tools: plainTools(payload.tools) }) }),
           ],
         },
       };

@@ -1,24 +1,37 @@
 import type { StoredOpenAIResponsesItemPayload } from '../types.ts';
 import {
   validateStoredOpenAIResponsesBlobHash,
-  type OpenAIResponsesSpillHasher,
+  type OpenAIResponsesContentHasher,
 } from './hash.ts';
 import {
+  canSpillStringAtSchema,
   createLazyText,
   decodeCanonicalBase64,
   decodeForgivingBase64,
   encodeBase64,
   encodeBase64url,
+  extractInlineUrlPrefix,
   isLazyText,
   isRawNumber,
-  unspillLazyText,
+  jsonEscapedUtf8ByteLength,
   matchInlineDataUrlPrefix,
+  spillSchemaForArrayItem,
+  spillSchemaForObjectField,
+  unspillLazyText,
   type ExternalBlobEncoding,
   type ExternalBlobRef,
+  type JsonSpillSchema,
   type LazyText,
   type LazyTextChunk,
 } from '@floway-dev/json-shared';
-import { getFileStore, gunzipBytes, gzipBytes, sha256Hex, type FileStore } from '@floway-dev/platform';
+import {
+  getFileStore,
+  gunzipBytes,
+  gzipBytes,
+  sha256Hex,
+  type FileStore,
+} from '@floway-dev/platform';
+import { OPENAI_RESPONSES_ITEM_SPILL_SCHEMA } from '@floway-dev/protocols/openai-responses';
 
 export const BLOB_SPILL_THRESHOLD_BYTES = 32 * 1024;
 
@@ -26,21 +39,11 @@ export const BLOB_SPILL_THRESHOLD_BYTES = 32 * 1024;
 // strings spill as external blobs; this cap only triggers when the remaining
 // inline descriptor exceeds the limit.
 const INLINE_PAYLOAD_LIMIT_BYTES = 64 * 1024;
-const MAX_INLINE_DATA_URL_HEADER_CHARS = 256;
-const URL_SCHEME_PREFIX = /^[A-Za-z][A-Za-z0-9+.-]{0,63}:(?:\/\/)?/;
 const OPENAI_RESPONSES_ITEMS_FILE_ROOT = 'responses-items/v3/objects/';
 const OPENAI_RESPONSES_ITEM_BLOBS_FILE_ROOT = 'responses-items/v3/blobs/';
 const LAZY_TEXT_SENTINEL_KEY = '$flowayLazyText';
 const ESCAPED_OBJECT_SENTINEL_KEY = '$flowayEscaped';
 const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/;
-
-// Keys kept inline because downstream stages parse or unwrap them synchronously
-// (`function_call.arguments` semantic JSON, opaque affinity carriers).
-const NON_SPILLED_KEYS: ReadonlySet<string> = new Set([
-  'arguments',
-  'encrypted_content',
-  'fingerprint',
-]);
 
 type StoredOpenAIResponsesPayloadJson =
   | {
@@ -72,11 +75,19 @@ type SerializedLazyTextChunk = string | SerializedBlobChunk;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-export interface PreparedStoredOpenAIResponsesBlob {
-  readonly blobIndex: number;
-  readonly fileKey: string;
-  readonly body: Uint8Array;
-}
+export type PreparedStoredOpenAIResponsesBlob =
+  | {
+    readonly kind: 'upload';
+    readonly blobIndex: number;
+    readonly fileKey: string;
+    readonly body: Uint8Array;
+  }
+  | {
+    readonly kind: 'copy';
+    readonly blobIndex: number;
+    readonly fileKey: string;
+    readonly sourceFileKey: string;
+  };
 
 export interface PreparedStoredOpenAIResponsesPayload {
   readonly payloadJson: string;
@@ -88,8 +99,8 @@ export interface PreparedStoredOpenAIResponsesPayload {
 interface SpillContext {
   readonly apiKeyHash: string;
   readonly itemScopeHash: string;
-  readonly spillHasher: OpenAIResponsesSpillHasher;
-  readonly fileStore: FileStore;
+  readonly contentHasher: OpenAIResponsesContentHasher;
+  readonly sourceFileStore: FileStore;
   readonly blobs: PreparedStoredOpenAIResponsesBlob[];
 }
 
@@ -118,31 +129,16 @@ const appendSerializedChunk = (
   out.push(chunk);
 };
 
-// Computes exact JSON-escaped UTF-8 byte length of well-formed UTF-8 bytes for
-// streaming HTTP `Content-Length` framing (`lazy-json.ts`). Per ECMA-262
-// QuoteJSONString, only ASCII bytes `"` (0x22), `\` (0x5c), and control bytes
-// `< 0x20` expand; UTF-8 multi-byte sequences never contain bytes `< 0x80`.
-const jsonEscapedUtf8ByteLength = (utf8Bytes: Uint8Array): number => {
-  let extra = 0;
-  for (let i = 0; i < utf8Bytes.byteLength; i++) {
-    const b = utf8Bytes[i]!;
-    if (b < 0x20) {
-      extra += (b === 0x08 || b === 0x09 || b === 0x0a || b === 0x0c || b === 0x0d) ? 1 : 5;
-    } else if (b === 0x22 || b === 0x5c) {
-      extra += 1;
-    }
-  }
-  return utf8Bytes.byteLength + extra;
-};
-
 const spillBase64Bytes = (
   ctx: SpillContext,
   base64: string,
   bytes: Uint8Array,
 ): SerializedBlobChunk => {
-  const textHash = ctx.spillHasher.digestText(base64);
+  const hasher = ctx.contentHasher.createBlobTextHasher();
+  hasher.updateUtf8(base64);
+  const textHash = hasher.digest();
   const fileKey = makeBlobFileKey(ctx, 'base64-binary');
-  ctx.blobs.push({ blobIndex: ctx.blobs.length, fileKey, body: bytes });
+  ctx.blobs.push({ kind: 'upload', blobIndex: ctx.blobs.length, fileKey, body: bytes });
   return {
     k: fileKey,
     e: 'base64-binary',
@@ -157,9 +153,11 @@ const spillUtf8Text = (
   ctx: SpillContext,
   utf8Bytes: Uint8Array,
 ): SerializedBlobChunk => {
-  const textHash = ctx.spillHasher.digestBytes(utf8Bytes);
+  const hasher = ctx.contentHasher.createBlobTextHasher();
+  hasher.updateBytes(utf8Bytes);
+  const textHash = hasher.digest();
   const fileKey = makeBlobFileKey(ctx, 'utf8');
-  ctx.blobs.push({ blobIndex: ctx.blobs.length, fileKey, body: utf8Bytes });
+  ctx.blobs.push({ kind: 'upload', blobIndex: ctx.blobs.length, fileKey, body: utf8Bytes });
   return {
     k: fileKey,
     e: 'utf8',
@@ -168,18 +166,6 @@ const spillUtf8Text = (
     jb: jsonEscapedUtf8ByteLength(utf8Bytes),
     ph: textHash,
   };
-};
-
-const extractInlineUrlPrefix = (value: string): string | null => {
-  if (value.length >= 5 && value.slice(0, 5).toLowerCase() === 'data:') {
-    const comma = value.indexOf(',');
-    if (comma !== -1 && comma < MAX_INLINE_DATA_URL_HEADER_CHARS) {
-      return value.slice(0, comma + 1);
-    }
-    return value.slice(0, 5);
-  }
-  const schemeMatch = URL_SCHEME_PREFIX.exec(value);
-  return schemeMatch === null ? null : schemeMatch[0];
 };
 
 const trySpillStringToChunks = (
@@ -226,15 +212,10 @@ const trySpillStringToChunks = (
   return [blob];
 };
 
-const encodeLazyText = async (
+const encodeLazyText = (
   lazy: LazyText,
   ctx: SpillContext,
-  allowSpill: boolean,
-): Promise<unknown> => {
-  if (!allowSpill) {
-    return await unspillLazyText(lazy, ctx.fileStore);
-  }
-
+): unknown => {
   const encodedChunks: SerializedLazyTextChunk[] = [];
   for (const chunk of lazy.chunks) {
     if (chunk.kind === 'inline') {
@@ -248,15 +229,11 @@ const encodeLazyText = async (
     }
 
     const existing = chunk.blob;
-    const bytes = await ctx.fileStore.get(existing.fileKey);
-    if (bytes === null) {
-      throw new Error(`External lazy-text blob missing while re-staging: ${existing.fileKey}`);
-    }
     if (existing.textHash === undefined) {
       throw new Error(`External lazy-text blob missing textHash while re-staging: ${existing.fileKey}`);
     }
     const newFileKey = makeBlobFileKey(ctx, existing.encoding);
-    ctx.blobs.push({ blobIndex: ctx.blobs.length, fileKey: newFileKey, body: bytes });
+    ctx.blobs.push({ kind: 'copy', blobIndex: ctx.blobs.length, fileKey: newFileKey, sourceFileKey: existing.fileKey });
     appendSerializedChunk(encodedChunks, {
       k: newFileKey,
       e: existing.encoding,
@@ -273,23 +250,25 @@ const encodeLazyText = async (
 const encodeItemValue = async (
   value: unknown,
   ctx: SpillContext,
-  allowSpill: boolean,
+  schema: JsonSpillSchema | undefined,
 ): Promise<unknown> => {
   if (typeof value === 'string') {
-    if (!allowSpill) return value;
+    if (!canSpillStringAtSchema(schema)) return value;
     const spilled = trySpillStringToChunks(value, ctx);
     return spilled === null ? value : { [LAZY_TEXT_SENTINEL_KEY]: spilled };
   }
   if (isLazyText(value)) {
-    return await encodeLazyText(value, ctx, allowSpill);
+    if (!canSpillStringAtSchema(schema)) return await unspillLazyText(value, ctx.sourceFileStore);
+    return encodeLazyText(value, ctx);
   }
   if (value === null || typeof value !== 'object' || isRawNumber(value)) {
     return value;
   }
   if (Array.isArray(value)) {
+    const itemSchema = spillSchemaForArrayItem(schema);
     const out: unknown[] = [];
     for (const entry of value) {
-      out.push(await encodeItemValue(entry, ctx, allowSpill));
+      out.push(await encodeItemValue(entry, ctx, itemSchema));
     }
     return out;
   }
@@ -300,8 +279,7 @@ const encodeItemValue = async (
   for (const key of keys) {
     const entry = record[key];
     if (entry === undefined) continue;
-    const childAllowSpill = allowSpill && !NON_SPILLED_KEYS.has(key);
-    out[key] = await encodeItemValue(entry, ctx, childAllowSpill);
+    out[key] = await encodeItemValue(entry, ctx, spillSchemaForObjectField(schema, key));
   }
   const outKeys = Object.keys(out);
   if (
@@ -317,8 +295,8 @@ export const prepareStoredOpenAIResponsesPayload = async (
   id: string,
   apiKeyId: string,
   payload: StoredOpenAIResponsesItemPayload,
-  spillHasher: OpenAIResponsesSpillHasher,
-  fileStore: FileStore = getFileStore(),
+  contentHasher: OpenAIResponsesContentHasher,
+  sourceFileStore: FileStore = getFileStore(),
 ): Promise<PreparedStoredOpenAIResponsesPayload> => {
   const [apiKeyHash, itemScopeHash] = await Promise.all([
     sha256Hex(encoder.encode(apiKeyId)),
@@ -329,12 +307,12 @@ export const prepareStoredOpenAIResponsesPayload = async (
   const ctx: SpillContext = {
     apiKeyHash,
     itemScopeHash,
-    spillHasher,
-    fileStore,
+    contentHasher,
+    sourceFileStore,
     blobs: [],
   };
 
-  const encodedItem = await encodeItemValue(payload.item, ctx, true);
+  const encodedItem = await encodeItemValue(payload.item, ctx, OPENAI_RESPONSES_ITEM_SPILL_SCHEMA);
   const rawBytes = encoder.encode(JSON.stringify({ item: encodedItem }));
   const gzippedBytes = await gzipBytes(rawBytes);
   const skeletonSha256 = await sha256Hex(gzippedBytes);
@@ -376,11 +354,25 @@ export const prepareStoredOpenAIResponsesPayload = async (
 export const writePreparedStoredOpenAIResponsesPayload = async (
   prepared: PreparedStoredOpenAIResponsesPayload,
   fileStore: FileStore = getFileStore(),
+  sourceFileStore: FileStore = fileStore,
 ): Promise<void> => {
   await Promise.all([
     ...(prepared.file === null ? [] : [fileStore.put(prepared.file.key, prepared.file.body)]),
-    ...prepared.blobs.map(blob => fileStore.put(blob.fileKey, blob.body)),
+    ...prepared.blobs
+      .filter((blob): blob is Extract<PreparedStoredOpenAIResponsesBlob, { kind: 'upload' }> => blob.kind === 'upload')
+      .map(blob => fileStore.put(blob.fileKey, blob.body)),
   ]);
+  // Stream-copy existing external blobs sequentially so persisting a turn with
+  // many large offloaded fields stays bounded to one blob stream in memory and
+  // reuses sequential pack reads through `sourceFileStore`.
+  for (const blob of prepared.blobs) {
+    if (blob.kind !== 'copy') continue;
+    const stream = await sourceFileStore.getStream(blob.sourceFileKey);
+    if (stream === null) {
+      throw new Error(`External lazy-text blob missing while re-staging: ${blob.sourceFileKey}`);
+    }
+    await fileStore.putStream(blob.fileKey, stream);
+  }
 };
 
 export const parseStoredOpenAIResponsesPayload = async (
@@ -395,24 +387,12 @@ export const parseStoredOpenAIResponsesPayload = async (
   if (descriptor.storage === 'inline') {
     if (fileKey !== null) throw new Error(`Inline OpenAI Responses payload unexpectedly owns a file for id=${id}`);
     const bytes = decodeForgivingBase64(descriptor.payload);
-    const actualHash = await sha256Hex(bytes);
-    if (actualHash !== descriptor.sha256) {
-      throw new Error(`Stored OpenAI Responses inline payload hash mismatch for id=${id}`);
-    }
     return parseSkeletonPayloadJson(id, await ungzipToString(bytes));
   }
 
   if (fileKey === null) throw new Error(`Stored OpenAI Responses payload file key missing for id=${id}`);
   const body = await fileStore.get(fileKey);
   if (body === null) throw new Error(`Stored OpenAI Responses payload file missing for id=${id}`);
-  if (body.byteLength !== descriptor.byteLength) {
-    throw new Error(`Stored OpenAI Responses payload file size mismatch for id=${id}`);
-  }
-  const actualHash = await sha256Hex(body);
-  if (actualHash !== descriptor.sha256) {
-    throw new Error(`Stored OpenAI Responses payload file hash mismatch for id=${id}`);
-  }
-
   return parseSkeletonPayloadJson(id, await ungzipToString(body));
 };
 

@@ -115,6 +115,7 @@ export const validateUpstreamPipelineForDataPlane = (
 const compileHttpRoute = (route: GatewayHttpRoute): CompiledGatewayHttpRoute => ({
   entry: compile(route.pipeline),
   renderHostError: route.renderHostError,
+  ...(route.spillSchema === undefined ? {} : { spillSchema: route.spillSchema }),
 });
 
 const compileAllDataPlanePipelines = () => ({

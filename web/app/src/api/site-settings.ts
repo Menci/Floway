@@ -7,5 +7,8 @@ export type SiteSettings = InferResponseType<(typeof api.api)['site-settings']['
 export const getSiteSettings = (): Promise<ApiResult<SiteSettings>> =>
   callApi(() => api.api['site-settings'].$get());
 
-export const putSiteSettings = (body: { site_name: string | null }): Promise<ApiResult<SiteSettings>> =>
+export const putSiteSettings = (body: {
+  site_name: string | null;
+  offload_large_request_fields: boolean | null;
+}): Promise<ApiResult<SiteSettings>> =>
   callApi(() => api.api['site-settings'].$put({ json: body }));
