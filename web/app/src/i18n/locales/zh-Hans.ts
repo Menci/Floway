@@ -42,7 +42,7 @@ const zhHansCN = {
       validation: {
         passwordRequired: '请输入密码后继续。',
         passwordMax: '密码不能超过 1024 个字符。',
-        usernamePattern: '用户名不能超过 64 个字符，且只能包含字母、数字、下划线、点或连字符。',
+        loginIdentifier: '请输入有效的邮箱地址或用户名。',
       },
     },
     ui: uiZhHans,
@@ -51,10 +51,10 @@ const zhHansCN = {
     upstreamWeb: upstreamWebZhHans,
     upstreamVendors: upstreamVendorsZhHans,
     auth: {
-      adminKeyHint: '使用空用户名和 <adminKey>ADMIN_KEY</adminKey> 作为密码来登录默认管理员。',
+      adminKeyHint: '将邮箱或用户名留空，并使用 <adminKey>ADMIN_KEY</adminKey> 作为密码，即可登录默认管理员。',
       login: {
         title: '登录',
-        username: '用户名',
+        identifier: '邮箱或用户名',
         password: '密码',
         submit: '登录',
         genericError: '无法登录。请检查网关连接后重试。',
@@ -1926,7 +1926,7 @@ const zhHansCN = {
         developer: '开发者',
         email: {
           title: '邮箱',
-          description: '可选。将通过 WeAvatar 展示你的头像。',
+          description: '可选。可用于登录并通过 WeAvatar 展示你的头像。',
           placeholder: 'name@example.com',
           save: '保存',
           updated: '邮箱已更新',

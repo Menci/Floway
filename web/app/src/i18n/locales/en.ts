@@ -43,7 +43,7 @@ const en = {
       validation: {
         passwordRequired: 'Enter a password to continue.',
         passwordMax: 'Password must be 1024 characters or fewer.',
-        usernamePattern: 'Username must be 64 characters or fewer and use only letters, numbers, underscores, dots, or hyphens.',
+        loginIdentifier: 'Enter a valid email address or username.',
       },
     },
     ui: uiEn,
@@ -52,10 +52,10 @@ const en = {
     upstreamWeb: upstreamWebEn,
     upstreamVendors: upstreamVendorsEn,
     auth: {
-      adminKeyHint: 'Sign in as the default administrator with a blank username and <adminKey>ADMIN_KEY</adminKey> as the password.',
+      adminKeyHint: 'Leave the email or username blank and use <adminKey>ADMIN_KEY</adminKey> as the password to sign in as the default administrator.',
       login: {
         title: 'Sign in',
-        username: 'Username',
+        identifier: 'Email or username',
         password: 'Password',
         submit: 'Sign in',
         genericError: 'Unable to sign in. Check the gateway and try again.',
@@ -1952,7 +1952,7 @@ const en = {
         developer: 'Developer',
         email: {
           title: 'Email',
-          description: 'Optional. Used to display your avatar via WeAvatar.',
+          description: 'Optional. Used to sign in and display your avatar via WeAvatar.',
           placeholder: 'name@example.com',
           save: 'Save',
           updated: 'Email updated',

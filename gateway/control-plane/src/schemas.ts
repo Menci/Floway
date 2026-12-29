@@ -46,23 +46,7 @@ import {
 } from '@floway-dev/upstream-control-plane';
 import { MODEL_KINDS, QUOTA_DISPLAYS, UPSTREAM_KIND_PATTERN } from '@floway-dev/upstream-shared';
 
-// --- auth ---
-
-// Cap PBKDF2 input length: 1024 bytes — well above any real passphrase. The
-// CPU cost dependency on length is sub-linear past SHA-256's 64-byte block
-// (oversize keys are pre-hashed once before the iteration loop), but the
-// JSON-parse + zod + pre-hash work is still worth bounding.
-const passwordSchema = z.string().min(1).max(1024);
-
-// Both fields are allowed empty so the blank-username login path (ADMIN_KEY
-// match, or the dev-only passwordless shortcut when ADMIN_KEY is unset)
-// passes validation; the login handler dispatches on the empty values.
-export const authLoginBody = z.object({
-  username: z.string().regex(/^[a-zA-Z0-9_.\-]{0,64}$/, 'username must be 0-64 chars of [A-Za-z0-9_.-] (empty for ADMIN_KEY login)'),
-  password: z.string().max(1024),
-});
-
-// --- users ---
+// --- auth & users ---
 
 export const USERNAME_PATTERN = /^[a-zA-Z0-9_.\-]{1,64}$/;
 export const EMAIL_MAX_LENGTH = 254;
@@ -73,6 +57,30 @@ export const emailSchema = z.string({ error: 'email must be a valid email addres
   .toLowerCase()
   .max(EMAIL_MAX_LENGTH, { error: `email must be at most ${EMAIL_MAX_LENGTH} characters` })
   .pipe(z.email({ error: 'email must be a valid email address' }));
+
+// Cap PBKDF2 input length: 1024 bytes — well above any real passphrase. The
+// CPU cost dependency on length is sub-linear past SHA-256's 64-byte block
+// (oversize keys are pre-hashed once before the iteration loop), but the
+// JSON-parse + zod + pre-hash work is still worth bounding.
+const passwordSchema = z.string().min(1).max(1024);
+
+// Both fields are allowed empty so the blank-identifier login path (ADMIN_KEY
+// match, or the dev-only passwordless shortcut when ADMIN_KEY is unset)
+// passes validation; the login handler dispatches on empty vs `@` (disjoint
+// from USERNAME_PATTERN).
+const loginIdentifierSchema = z.string()
+  .trim()
+  .refine(
+    value => value === ''
+      || USERNAME_PATTERN.test(value)
+      || (value.includes('@') && emailSchema.safeParse(value).success),
+    'username must be a valid email address, 1-64 chars of [A-Za-z0-9_.-], or empty for ADMIN_KEY login',
+  );
+
+export const authLoginBody = z.object({
+  username: loginIdentifierSchema,
+  password: z.string().max(1024),
+});
 
 export const createUserBody = z.object({
   username: usernameSchema,
