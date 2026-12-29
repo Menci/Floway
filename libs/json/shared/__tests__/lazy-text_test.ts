@@ -6,7 +6,6 @@ import {
   containsLazyText,
   createLazyText,
   encodeBase64,
-  encodeHex,
   isJsonObject,
   isLazyText,
   isTextValue,
@@ -27,16 +26,10 @@ import {
 
 const textEncoder = new TextEncoder();
 
-const sha256Hex = async (bytes: Uint8Array): Promise<string> => {
-  const copy = new Uint8Array(bytes);
-  const digest = await crypto.subtle.digest('SHA-256', copy);
-  return encodeHex(new Uint8Array(digest));
-};
-
 const jsonEscapedByteLength = (text: string): number =>
   textEncoder.encode(JSON.stringify(text).slice(1, -1)).byteLength;
 
-const makeUtf8Blob = async (fileKey: string, text: string): Promise<{ blob: ExternalBlobRef; bytes: Uint8Array }> => {
+const makeUtf8Blob = (fileKey: string, text: string): { blob: ExternalBlobRef; bytes: Uint8Array } => {
   const bytes = textEncoder.encode(text);
   return {
     bytes,
@@ -46,12 +39,11 @@ const makeUtf8Blob = async (fileKey: string, text: string): Promise<{ blob: Exte
       rawByteLength: bytes.byteLength,
       textByteLength: bytes.byteLength,
       jsonEscapedByteLength: jsonEscapedByteLength(text),
-      sha256: await sha256Hex(bytes),
     },
   };
 };
 
-const makeBase64Blob = async (fileKey: string, raw: Uint8Array): Promise<{ blob: ExternalBlobRef; base64: string }> => {
+const makeBase64Blob = (fileKey: string, raw: Uint8Array): { blob: ExternalBlobRef; base64: string } => {
   const base64 = encodeBase64(raw);
   return {
     base64,
@@ -61,7 +53,6 @@ const makeBase64Blob = async (fileKey: string, raw: Uint8Array): Promise<{ blob:
       rawByteLength: raw.byteLength,
       textByteLength: base64.length,
       jsonEscapedByteLength: base64.length,
-      sha256: await sha256Hex(raw),
     },
   };
 };
@@ -103,7 +94,7 @@ describe('LazyText pure-data rope', () => {
       { kind: 'inline', text: 'lo' },
     ])).toBe('hello');
 
-    const { blob } = await makeUtf8Blob('blob-1', 'world');
+    const { blob } = makeUtf8Blob('blob-1', 'world');
     const lazy = createLazyText([
       { kind: 'inline', text: '' },
       { kind: 'inline', text: 'a' },
@@ -132,7 +123,7 @@ describe('LazyText pure-data rope', () => {
     expect(lazy`prefix-${'mid'}-suffix`).toBe('prefix-mid-suffix');
     expect(isLazyText(lazy`prefix-${'mid'}-suffix`)).toBe(false);
 
-    const { blob } = await makeUtf8Blob('blob-concat', 'payload');
+    const { blob } = makeUtf8Blob('blob-concat', 'payload');
     const middle = createLazyText([{ kind: 'blob', blob }]) as LazyText;
     const wrapped = concatTextValues('<external_tool>', middle, '</external_tool>');
     const templated = lazy`<external_tool>${middle}</external_tool>`;
@@ -153,7 +144,7 @@ describe('LazyText pure-data rope', () => {
 
   it('matches inline base64 data URL prefixes without loading blob payloads', async () => {
     const raw = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01, 0x02]);
-    const { blob } = await makeBase64Blob('img-1', raw);
+    const { blob } = makeBase64Blob('img-1', raw);
     const dataUrl = createLazyText([
       { kind: 'inline', text: 'data:image/png;base64,' },
       { kind: 'blob', blob },
@@ -174,8 +165,8 @@ describe('LazyText pure-data rope', () => {
     const pngBytes = new Uint8Array(96);
     for (let i = 0; i < pngBytes.length; i++) pngBytes[i] = i & 0xff;
 
-    const utf8Entry = await makeUtf8Blob('k-utf8', utf8Text);
-    const b64Entry = await makeBase64Blob('k-b64', pngBytes);
+    const utf8Entry = makeUtf8Blob('k-utf8', utf8Text);
+    const b64Entry = makeBase64Blob('k-b64', pngBytes);
     const lazyUtf8 = createLazyText([
       { kind: 'inline', text: '<tag>' },
       { kind: 'blob', blob: utf8Entry.blob },
@@ -237,14 +228,6 @@ describe('LazyText pure-data rope', () => {
     const emptyStore = makeStore([]).store;
     await expect(unspillLazyText(lazyUtf8, emptyStore)).rejects.toThrow('missing');
 
-    const truncatedStore = makeStore([['k-utf8', utf8Entry.bytes.subarray(0, 3)]]).store;
-    await expect(unspillLazyText(lazyUtf8, truncatedStore)).rejects.toThrow('size mismatch');
-
-    const corrupted = new Uint8Array(utf8Entry.bytes);
-    corrupted[0] ^= 0xff;
-    const corruptStore = makeStore([['k-utf8', corrupted]]).store;
-    await expect(unspillLazyText(lazyUtf8, corruptStore)).rejects.toThrow('hash mismatch');
-
     const invalidUtf8Bytes = new Uint8Array([0xff, 0xfe, 0x80, 0xc0]);
     const invalidUtf8Lazy = createLazyText([{
       kind: 'blob',
@@ -254,7 +237,6 @@ describe('LazyText pure-data rope', () => {
         rawByteLength: invalidUtf8Bytes.byteLength,
         textByteLength: invalidUtf8Bytes.byteLength,
         jsonEscapedByteLength: invalidUtf8Bytes.byteLength,
-        sha256: await sha256Hex(invalidUtf8Bytes),
       },
     }]) as LazyText;
     const invalidUtf8Store = makeStore([['k-invalid-utf8', invalidUtf8Bytes]]).store;
@@ -263,8 +245,8 @@ describe('LazyText pure-data rope', () => {
 
   it('unspills only matched fields and subtrees via unspillLazyFields while preserving unmatched LazyText and untouched references', async () => {
     const imgBytes = new Uint8Array([1, 2, 3, 4, 5, 6]);
-    const textEntry = await makeUtf8Blob('k-text', 'keep-lazy');
-    const imgEntry = await makeBase64Blob('k-img', imgBytes);
+    const textEntry = makeUtf8Blob('k-text', 'keep-lazy');
+    const imgEntry = makeBase64Blob('k-img', imgBytes);
     const lazyText = createLazyText([{ kind: 'blob', blob: textEntry.blob }]) as LazyText;
     const lazyImg = lazy`data:image/png;base64,${createLazyText([{ kind: 'blob', blob: imgEntry.blob }])}` as LazyText;
 
@@ -320,17 +302,17 @@ describe('LazyText pure-data rope', () => {
     for (const byteLen of [0, 1, 2, 3]) {
       const raw = new Uint8Array(byteLen);
       for (let i = 0; i < byteLen; i += 1) raw[i] = (i * 7 + 3) & 0xff;
-      const { blob } = await makeBase64Blob(`len-${byteLen}`, raw);
+      const { blob } = makeBase64Blob(`len-${byteLen}`, raw);
       const lazy = createLazyText([{ kind: 'blob', blob }]) as LazyText;
       expect(canonicalBase64DecodedByteLength(lazy)).toBe(byteLen);
       expect(strictBinaryLazyBase64DecodedByteLength(lazy)).toBe(byteLen);
     }
 
-    const zeroBytes = await makeBase64Blob('b-0', new Uint8Array(0));
-    const sixBytes = await makeBase64Blob('b-6', new Uint8Array([1, 2, 3, 4, 5, 6]));
-    const twoBytes = await makeBase64Blob('b-2', new Uint8Array([7, 8]));
-    const oneByte = await makeBase64Blob('b-1', new Uint8Array([9]));
-    const utf8Chunk = await makeUtf8Blob('u-4', 'AAAA');
+    const zeroBytes = makeBase64Blob('b-0', new Uint8Array(0));
+    const sixBytes = makeBase64Blob('b-6', new Uint8Array([1, 2, 3, 4, 5, 6]));
+    const twoBytes = makeBase64Blob('b-2', new Uint8Array([7, 8]));
+    const oneByte = makeBase64Blob('b-1', new Uint8Array([9]));
+    const utf8Chunk = makeUtf8Blob('u-4', 'AAAA');
 
     // Multi-chunk with base64-binary tail or inline tail.
     expect(canonicalBase64DecodedByteLength(createLazyText([

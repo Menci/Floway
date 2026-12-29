@@ -10,7 +10,6 @@ import {
   type LazyText,
   type LazyTextBlobStore,
 } from '@floway-dev/json-shared';
-import { VerifiedBlobError, verifyBlobStream } from '@floway-dev/platform';
 
 const LAZY_JSON_PREFETCH_WINDOW = 4;
 
@@ -407,7 +406,7 @@ const openJsonStream = (
     return cleanupPromise;
   };
 
-  const emitVerifiedBlobBytes = (blobState: ActiveBlobState, bytes: Uint8Array): void => {
+  const emitBlobBytes = (blobState: ActiveBlobState, bytes: Uint8Array): void => {
     blobState.emittedBytes += bytes.byteLength;
     const { blob } = blobState;
     if (blob.encoding === 'base64-binary') {
@@ -506,7 +505,6 @@ const openJsonStream = (
               step = await blobState.reader.read();
             } catch (cause) {
               if (closed) return;
-              if (cause instanceof VerifiedBlobError) throw cause;
               throw new HttpBodySourceError(
                 `Failed reading external lazy-text blob stream ${blobState.blob.fileKey}`,
                 { cause },
@@ -526,7 +524,7 @@ const openJsonStream = (
             const chunk = step.value;
             if (blobState.blob.encoding === 'base64-binary') {
               emitBase64Chunk(blobState, chunk, bytes => {
-                emitVerifiedBlobBytes(blobState, bytes);
+                emitBlobBytes(blobState, bytes);
               });
             } else {
               let decoded: string;
@@ -540,7 +538,7 @@ const openJsonStream = (
               }
               if (decoded.length > 0) {
                 emitJsonStringContentBytes(decoded, bytes => {
-                  emitVerifiedBlobBytes(blobState, bytes);
+                  emitBlobBytes(blobState, bytes);
                 });
               }
             }
@@ -583,11 +581,7 @@ const openJsonStream = (
 
           let reader: ReadableStreamDefaultReader<Uint8Array>;
           try {
-            reader = verifyBlobStream(outcome.stream, {
-              fileKey: segment.blob.fileKey,
-              byteLength: segment.blob.rawByteLength,
-              sha256: segment.blob.sha256,
-            }).getReader();
+            reader = outcome.stream.getReader();
           } catch (cause) {
             throw new HttpBodySourceError(
               `Failed to acquire reader for external lazy-text blob stream ${segment.blob.fileKey}`,

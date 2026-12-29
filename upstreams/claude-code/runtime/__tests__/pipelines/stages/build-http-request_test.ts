@@ -6,7 +6,6 @@ import {
 } from '../../../src/pipelines/stages/build-http-request.ts';
 import {
   createLazyText,
-  encodeHex,
   isLazyText,
   unspillAllLazyText,
   type LazyTextBlobStore,
@@ -243,8 +242,6 @@ describe('claudeCodeAnthropicMessagesBuildHttpRequestStage', () => {
     const systemText = 'You are an expert reviewer operating inside a lazy-text translated session.';
     const userBytes = encoder.encode(userText);
     const systemBytes = encoder.encode(systemText);
-    const userSha = encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', userBytes)));
-    const systemSha = encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', systemBytes)));
 
     const blobs = new Map<string, Uint8Array>([
       ['blobs/cc-user.txt', userBytes],
@@ -273,7 +270,6 @@ describe('claudeCodeAnthropicMessagesBuildHttpRequestStage', () => {
         rawByteLength: userBytes.byteLength,
         textByteLength: userBytes.byteLength,
         jsonEscapedByteLength: userBytes.byteLength,
-        sha256: userSha,
       },
     }]);
     const lazySystem = createLazyText([{
@@ -284,7 +280,6 @@ describe('claudeCodeAnthropicMessagesBuildHttpRequestStage', () => {
         rawByteLength: systemBytes.byteLength,
         textByteLength: systemBytes.byteLength,
         jsonEscapedByteLength: systemBytes.byteLength,
-        sha256: systemSha,
       },
     }]);
 

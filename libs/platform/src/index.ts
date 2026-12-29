@@ -36,4 +36,3 @@ export {
 } from './socket-dial.ts';
 export type { SqlBindValue, SqlDatabase, SqlPreparedStatement, SqlResult } from './sql-database.ts';
 export { initTimingSafeEqual, timingSafeEqual, type TimingSafeEqual } from './timing-safe-equal.ts';
-export { VerifiedBlobError, verifyBlobStream } from './verified-blob.ts';

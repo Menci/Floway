@@ -21,7 +21,6 @@ test('isBase64ImageDataUrl inspects inline LazyText data URL prefixes without lo
     rawByteLength: 3,
     textByteLength: 4,
     jsonEscapedByteLength: 4,
-    sha256: '0'.repeat(64),
   };
   const lazyPayload = createLazyText([{ kind: 'blob', blob }]);
 

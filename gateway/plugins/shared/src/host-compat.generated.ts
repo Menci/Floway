@@ -157,9 +157,8 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       unwrapSecret: '3807435a11',
     },
     '@floway-dev/platform': {
-      '*': '5c506fcbc9',
+      '*': 'b5a4cf3522',
       IMAGE_CACHE_POLICY: 'e5cf87b8de',
-      VerifiedBlobError: 'eaa1af432b',
       WEBP_QUALITY: 'b760e2b913',
       createEncodedResponse: '2f4391cf16',
       createGunzipTransform: '68c807513d',
@@ -193,7 +192,6 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       sleep: '87bd0c8029',
       throwAbort: '495a193952',
       timingSafeEqual: '4fcaf5a3b8',
-      verifyBlobStream: 'd1d05d3bd5',
     },
     '@floway-dev/pricing': {
       '*': '5e3df361a4',

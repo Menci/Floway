@@ -512,7 +512,6 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
         rawByteLength: 10,
         textByteLength: 10,
         jsonEscapedByteLength: 10,
-        sha256: 'd'.repeat(64),
       },
     }]);
     const lazyRewritten = applyOpenAIResponsesRoleCompatibility<TextValue>({
