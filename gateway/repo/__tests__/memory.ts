@@ -1130,7 +1130,7 @@ class MemoryPerformanceRepo implements PerformanceRepo {
 }
 
 class MemorySiteSettingsRepo implements SiteSettingsRepo {
-  private settings: SiteSettings = { siteName: null };
+  private settings: SiteSettings = { siteName: null, offloadLargeRequestFields: null };
 
   get(): Promise<SiteSettings> {
     return Promise.resolve({ ...this.settings });
@@ -1994,6 +1994,31 @@ class MemorySpilledFilesRepo implements SpilledFilesRepo {
     claimedAt: number | null;
   }>();
 
+  stageInboundPack(
+    fileKey: string,
+    _apiKeyId: string,
+    _requestId: string,
+    collectAfter: number,
+  ): Promise<void> {
+    if (this.files.has(fileKey)) {
+      return Promise.reject(new Error(`Duplicate spilled file key: ${fileKey}`));
+    }
+    this.files.set(fileKey, {
+      collectAfter,
+      claimToken: null,
+      claimedAt: null,
+    });
+    return Promise.resolve();
+  }
+
+  claimStagedInboundPack(token: string, fileKey: string, now: number): Promise<boolean> {
+    const file = this.files.get(fileKey);
+    if (file === undefined || file.claimToken !== null) return Promise.resolve(false);
+    file.claimToken = token;
+    file.claimedAt = now;
+    return Promise.resolve(true);
+  }
+
   claimCollectible(token: string, now: number, staleClaimedBefore: number, limit: number): Promise<string[]> {
     const keys = [...this.files]
       .filter(([, file]) =>
@@ -2018,7 +2043,6 @@ class MemorySpilledFilesRepo implements SpilledFilesRepo {
     }
     return Promise.resolve(changes);
   }
-
 }
 
 interface MemoryExpirationSweepRow extends ExpirationSweepClaim {

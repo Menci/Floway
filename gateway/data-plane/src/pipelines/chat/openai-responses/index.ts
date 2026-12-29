@@ -26,6 +26,7 @@ import { manageOpenAIResponsesHttpSessionStage } from './stages/manage-session.t
 import { parseOpenAIResponsesCompactHttpStage } from './stages/parse-compact-http.ts';
 import { parseOpenAIResponsesHttpStage } from './stages/parse-http.ts';
 import { compose } from '@floway-dev/pipeline';
+import { OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA } from '@floway-dev/protocols/openai-responses';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
 export const openaiResponsesRoute = defineHttpRoute(
@@ -53,6 +54,7 @@ export const openaiResponsesRoute = defineHttpRoute(
     ],
   }),
   renderOpenAIHostError,
+  OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA,
 );
 
 export const openaiResponsesCompactRoute = defineHttpRoute(
@@ -75,4 +77,5 @@ export const openaiResponsesCompactRoute = defineHttpRoute(
     ],
   }),
   renderOpenAIHostError,
+  OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA,
 );

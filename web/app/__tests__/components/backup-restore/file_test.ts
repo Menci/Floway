@@ -15,7 +15,7 @@ const data = {
   upstreamMetrics: [],
   performanceIncluded: false,
   searchConfig: null,
-  siteSettings: { siteName: null },
+  siteSettings: { siteName: null, offloadLargeRequestFields: null },
   clientSettings: [],
 };
 

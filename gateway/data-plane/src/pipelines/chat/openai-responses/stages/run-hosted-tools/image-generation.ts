@@ -118,10 +118,10 @@ const KNOWN_TOOL_FIELDS = new Set([
 const outputFormatMime = (outputFormat: string | null | undefined): string =>
   (outputFormat === 'jpeg' ? 'image/jpeg' : outputFormat === 'webp' ? 'image/webp' : 'image/png');
 
-const isHostedImageGenerationTool = <TText extends TextValue>(tool: OpenAIResponsesTool<TText>): tool is OpenAIResponsesImageGenerationTool<TText> =>
+const isHostedImageGenerationTool = (tool: OpenAIResponsesTool<TextValue>): tool is OpenAIResponsesImageGenerationTool<TextValue> =>
   tool.type === 'image_generation';
 
-const recognizeImageGenerationTool = <TText extends TextValue>(raw: OpenAIResponsesTool<TText>): OpenAIResponsesImageGenerationTool<TText> | undefined =>
+const recognizeImageGenerationTool = (raw: OpenAIResponsesTool<TextValue>): OpenAIResponsesImageGenerationTool<TextValue> | undefined =>
   (isHostedImageGenerationTool(raw) ? raw : undefined);
 
 interface EagerImageSource {

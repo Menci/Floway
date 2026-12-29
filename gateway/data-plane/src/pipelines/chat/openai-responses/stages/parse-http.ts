@@ -5,6 +5,7 @@ import {
   type InboundHttpRequestBody,
 } from '../../../common/index.ts';
 import { parseOpenAIResponsesJsonBody } from '../lib/parse-http.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import { defineStep, required, service } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import type { OpenAIResponsesAction } from '@floway-dev/upstream';
@@ -21,7 +22,7 @@ export const parseOpenAIResponsesHttpStage = defineStep({
     consumes: ['inbound.http.url', 'inbound.http.method', 'inbound.http.body'],
     provides: {
       modelId: required<string>(),
-      payload: required<CanonicalOpenAIResponsesPayload>(),
+      payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
       stream: required<boolean>(),
       action: required<OpenAIResponsesAction>(),
     },

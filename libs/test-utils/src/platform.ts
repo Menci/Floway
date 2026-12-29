@@ -1,4 +1,9 @@
-import type { FileStore, ImageProcessor } from '@floway-dev/platform';
+import {
+  validateFileStoreByteRange,
+  type FileStore,
+  type FileStoreByteRange,
+  type ImageProcessor,
+} from '@floway-dev/platform';
 
 const concatChunks = (chunks: readonly Uint8Array[], totalBytes: number): Uint8Array => {
   if (totalBytes === 0) return new Uint8Array(0);
@@ -46,14 +51,20 @@ export class MemoryFileStore implements FileStore {
     }
   }
 
-  async get(key: string): Promise<Uint8Array | null> {
-    return this.files.get(key)?.slice() ?? null;
-  }
-
-  async getStream(key: string): Promise<ReadableStream<Uint8Array> | null> {
+  private readSlice(key: string, range: FileStoreByteRange | undefined): Uint8Array | null {
+    const valid = range === undefined ? null : validateFileStoreByteRange(range);
     const data = this.files.get(key);
     if (!data) return null;
-    let snapshot: Uint8Array | null = data.slice();
+    return valid === null ? data.slice() : data.slice(valid.offset, valid.offset + valid.length);
+  }
+
+  async get(key: string, range?: FileStoreByteRange): Promise<Uint8Array | null> {
+    return this.readSlice(key, range);
+  }
+
+  async getStream(key: string, range?: FileStoreByteRange): Promise<ReadableStream<Uint8Array> | null> {
+    let snapshot = this.readSlice(key, range);
+    if (snapshot === null) return null;
     return new ReadableStream<Uint8Array>({
       pull(controller) {
         if (snapshot !== null && snapshot.byteLength > 0) {

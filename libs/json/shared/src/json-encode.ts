@@ -60,6 +60,21 @@ export const jsonEscapedStringUtf8ByteLength = (text: string): number => {
   return bytes;
 };
 
+// Valid UTF-8 contains no lone surrogates and no bytes < 0x80 inside multi-byte
+// sequences, so per ECMA-262 QuoteJSONString only `"`, `\`, and `< 0x20` expand.
+export const jsonEscapedUtf8ByteLength = (utf8Bytes: Uint8Array): number => {
+  let extra = 0;
+  for (let i = 0; i < utf8Bytes.byteLength; i += 1) {
+    const b = utf8Bytes[i]!;
+    if (b < 0x20) {
+      extra += (b === 0x08 || b === 0x09 || b === 0x0a || b === 0x0c || b === 0x0d) ? 1 : 5;
+    } else if (b === 0x22 || b === 0x5c) {
+      extra += 1;
+    }
+  }
+  return utf8Bytes.byteLength + extra;
+};
+
 const encodeEscapedSlice = (slice: string): Uint8Array => {
   const escaped = NEEDS_JSON_ESCAPE_PATTERN.test(slice)
     ? JSON.stringify(slice).slice(1, -1)
