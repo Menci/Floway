@@ -51,6 +51,7 @@ export const STUB_UPSTREAM_OPTIONS: UpstreamOptionValues = {
   geminiGenerateContentWebSearch: 'native',
   inlineSystem: 'keep',
   instructionRole: 'preserve',
+  onClientDisconnect: 'cancel',
   openaiChatCompletionsCustomTools: 'native',
   openaiResponsesAgentMessages: 'native',
   openaiResponsesCollaboration: 'native',

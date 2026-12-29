@@ -246,6 +246,15 @@ const zhHansCN = {
               description: '转发 OpenAI 请求前删除顶层 `prompt_cache_key` 字段',
               details: '在转发 OpenAI Chat Completions 与 Responses 请求前删除顶层 `prompt_cache_key` 字段。\n当上游因不识别该字段而拒绝请求时（例如 Azure 上的 DeepSeek 部署）开启。',
             },
+            onClientDisconnect: {
+              label: '客户端断开时',
+              description: '客户端断连后取消或继续完成当前上游请求',
+              details: '控制客户端断开连接（或 Responses WebSocket 的 `response.interrupt` 降级为硬打断）时对当前在途上游调用的处理方式。\n**取消** 会立即中止上游调用，仅记录断连前已收到的用量。\n**继续完成** 会在后台继续读完当前单次上游调用（最长 10 分钟）以保存完整用量与请求记录，但绝不发起重试、故障转移或后续托管工具轮次。在 Cloudflare Workers 上，后台保活受平台 30 秒 `waitUntil` 时限约束。',
+              values: {
+                cancel: '取消',
+                complete: '继续完成',
+              },
+            },
             instructionRole: {
               label: '指令消息角色',
               description: '保留或转换请求中的 `system` 与 `developer` 指令角色',

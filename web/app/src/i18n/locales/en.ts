@@ -250,6 +250,15 @@ const en = {
               description: 'Remove top-level `prompt_cache_key` before forwarding OpenAI requests',
               details: 'Removes `prompt_cache_key` from outgoing OpenAI Chat Completions and Responses requests.\nEnable this if the upstream rejects unknown prompt-caching fields (for example, DeepSeek deployments on Azure).',
             },
+            onClientDisconnect: {
+              label: 'On client disconnect',
+              description: 'Cancel or complete in-flight upstream requests on disconnect',
+              details: 'Controls what happens to the active upstream call when the client disconnects (or sends a Responses WebSocket `response.interrupt` that falls back to hard cancellation).\n**Cancel** stops the upstream call immediately and records only usage already received.\n**Complete** drains the current upstream call in the background (up to 10 minutes) to save final usage and recorded requests, without starting retries, failovers, or additional hosted-tool turns. On Cloudflare Workers, background completion is limited by the platform’s 30-second `waitUntil` budget.',
+              values: {
+                cancel: 'Cancel',
+                complete: 'Complete',
+              },
+            },
             instructionRole: {
               label: 'Instruction message role',
               description: 'Keep or convert `system` and `developer` instructions to another role',

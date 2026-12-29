@@ -24,6 +24,7 @@ const EMPTY_OPTION_DEFAULTS: UpstreamOptionDefaults = {
   geminiGenerateContentWebSearch: 'native',
   inlineSystem: 'keep',
   instructionRole: 'preserve',
+  onClientDisconnect: 'cancel',
   openaiChatCompletionsCustomTools: 'native',
   openaiResponsesAgentMessages: 'native',
   openaiResponsesCollaboration: 'native',
