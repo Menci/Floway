@@ -10,6 +10,7 @@ export {
   actionSearchQueries,
   assertLocalWebSearchSupport,
   CONTEXT_SIZE_TO_MAX_RESULTS,
+  createSearchAction,
   DEFAULT_SEARCH_CONTEXT_SIZE,
   executeOperationToIr,
   executeOperationToText,

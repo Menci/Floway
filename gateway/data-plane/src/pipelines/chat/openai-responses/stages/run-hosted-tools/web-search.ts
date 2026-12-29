@@ -15,6 +15,7 @@ import {
   actionSearchQueries,
   assertLocalWebSearchSupport,
   CONTEXT_SIZE_TO_MAX_RESULTS,
+  createSearchAction,
   DEFAULT_SEARCH_CONTEXT_SIZE,
   executeOperationToIr,
   isSearchContextSize,
@@ -466,7 +467,7 @@ const derivePlannedWebSearchAction = (
       const queries = parsed.ops
         .filter((op): op is Extract<WebSearchOperation, { kind: 'search' }> => op.kind === 'search')
         .map(op => op.query);
-      return { type: 'search', query: queries.join(' | '), queries };
+      return createSearchAction(queries);
     }
     if (first.kind === 'open') {
       return first.url.length > 0 ? { type: 'open_page', url: first.url } : { type: 'open_page' };
@@ -475,7 +476,7 @@ const derivePlannedWebSearchAction = (
       return { type: 'find_in_page', url: first.url, pattern: first.pattern };
     }
   }
-  return { type: 'search', query: Object.keys(commands).join(', ') };
+  return createSearchAction([Object.keys(commands).join(', ')]);
 };
 
 const parseAlphaUpstreamError = (
@@ -694,7 +695,7 @@ const planShimSlot = (args: {
         resolve: async () => ({
           kind: 'ok',
           ir: unsupportedLocalWebSearchFeatureIr(
-            { type: 'search', query: Object.keys(commands).join(', ') },
+            createSearchAction([Object.keys(commands).join(', ')]),
             error.message,
           ),
         }),

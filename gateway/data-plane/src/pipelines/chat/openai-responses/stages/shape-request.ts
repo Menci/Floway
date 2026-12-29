@@ -1,6 +1,7 @@
 import { applyRulesToOpenAIResponses } from '../../common/index.ts';
 import { normalizeAssistantInputText } from '../lib/items.ts';
 import {
+  adaptDeepSeekWebSearch,
   applyOpenAIResponsesRoleCompatibility,
   forceOpenAIResponsesStoreFalse,
   normalizeOpenAIResponsesEmptyToolsToolChoice,
@@ -54,6 +55,7 @@ export const shapeOpenAIResponsesRequestStage = defineStep({
         payload = compactPayload;
       }
     } else {
+      payload = adaptDeepSeekWebSearch(payload, options);
       payload = forceOpenAIResponsesStoreFalse(payload, options);
     }
     return await scope.next(payload === req.payload ? req : { ...req, payload });

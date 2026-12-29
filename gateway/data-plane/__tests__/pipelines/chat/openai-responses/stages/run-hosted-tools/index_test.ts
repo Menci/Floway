@@ -230,6 +230,35 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     expect(completed.response.usage.output_tokens).toBe(17);
   });
 
+  it('includes both query fields when a local search command is unsupported', async () => {
+    const env = createTestPipelineEnv();
+    await env.repo.webSearchConfig.save(makeWebSearchConfig(false));
+    await seedUpstreamModel(env.repo, {
+      model: { options: stubUpstreamOptions({ openaiResponsesWebSearch: 'shim' }) },
+    });
+    let round = 0;
+    const { response, bodyText } = await withStubResponses({
+      onGenerate: async () => {
+        const events = round++ === 0
+          ? makeFunctionCallTurnEvents({
+              model: 'gpt-test', callId: 'call_search', itemId: 'fc_search', name: 'web_search',
+              argumentsJson: JSON.stringify({ unsupported_command: [{ q: 'example' }] }),
+            })
+          : makeSimpleResponseEvents();
+        return { response: { kind: 'events', events: events.map(event => ok(event)) } };
+      },
+    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+      body: { model: 'gpt-test', input: 'Search', tools: [{ type: 'web_search' }], include: ['web_search_call.results'] },
+    }));
+    expect(response.status, bodyText).toBe(200);
+    expect(JSON.parse(bodyText).output).toContainEqual(expect.objectContaining({
+      type: 'web_search_call',
+      status: 'completed',
+      action: { type: 'search', query: 'unsupported_command', queries: ['unsupported_command'] },
+      results: [expect.objectContaining({ title: 'Unsupported search feature' })],
+    }));
+  });
+
   it('dispatches web_search passthrough via producer.run(alphaSearch) with subRequestServices (dump === null)', async () => {
     const env = createTestPipelineEnv();
     await env.repo.webSearchConfig.save(makeWebSearchConfig(true));

@@ -2,8 +2,12 @@ import { chatTargetPicker } from '../../common/index.ts';
 import { isTextValueNonEmpty, type TextValue } from '@floway-dev/json-shared';
 import {
   collectOpenAIResponsesTools,
+  mapOpenAIResponsesTools,
+  WEB_SEARCH_HOSTED_TYPE_NAMES,
   type CanonicalOpenAIResponsesInputItem,
   type CanonicalOpenAIResponsesPayload,
+  type OpenAIResponsesTool,
+  type OpenAIResponsesToolChoice,
 } from '@floway-dev/protocols/openai-responses';
 import type { UpstreamOptionValues } from '@floway-dev/upstream';
 
@@ -127,6 +131,33 @@ export const stripOpenAIResponsesPromptCacheKey = <TText extends TextValue = str
   if (payload.prompt_cache_key === undefined) return payload;
   const { prompt_cache_key: _stripped, ...restPayload } = payload;
   return restPayload;
+};
+
+const hostedSearchTypes: ReadonlySet<string> = new Set(WEB_SEARCH_HOSTED_TYPE_NAMES);
+
+// DeepSeek rejects user_location. Keep other options and let it validate forced choices.
+// https://api-docs.deepseek.com/zh-cn/guides/web_tools#declare-tools
+const deepSeekSearchTool = (tool: Record<string, unknown>): Record<string, unknown> => {
+  if (typeof tool.type !== 'string' || !hostedSearchTypes.has(tool.type)) return tool;
+  const { user_location: _location, ...rest } = tool;
+  return { ...rest, type: 'deepseek_web_search' };
+};
+
+export const adaptDeepSeekWebSearch = <TText extends TextValue>(
+  payload: CanonicalOpenAIResponsesPayload<TText>,
+  options: UpstreamOptionValues,
+): CanonicalOpenAIResponsesPayload<TText> => {
+  if (options.vendorDialect !== 'deepseek' || options.openaiResponsesWebSearch !== 'native') return payload;
+  if (!collectOpenAIResponsesTools(payload).some(tool => hostedSearchTypes.has(tool.type))) return payload;
+
+  const mapped = mapOpenAIResponsesTools(payload, <T extends TextValue>(tool: OpenAIResponsesTool<T>) =>
+    deepSeekSearchTool(tool) as OpenAIResponsesTool<T>);
+  const choice = payload.tool_choice;
+  if (choice == null || typeof choice === 'string') return mapped;
+  const toolChoice = choice.type === 'allowed_tools'
+    ? { ...choice, tools: choice.tools.map(deepSeekSearchTool) }
+    : deepSeekSearchTool(choice) as OpenAIResponsesToolChoice;
+  return { ...mapped, tool_choice: toolChoice };
 };
 
 // https://www.alibabacloud.com/help/en/model-studio/deep-thinking

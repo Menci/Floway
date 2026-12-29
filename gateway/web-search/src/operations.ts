@@ -365,21 +365,21 @@ const searchIr = (
   sources?: { type: 'url'; url: string }[],
 ): WebSearchCallIR => searchIrFromQueries([query], results, sources);
 
-// Builds a single wsc for one or more search queries. Multi-query actions
-// are protocol-native (`{type:'search', queries:[...]}`); the singular
-// `query` field is emitted alongside for SDKs that only know the legacy
-// single-string shape — see `actionSearchQueries`.
+// Emit both spellings for clients that replay only one of them.
+// https://github.com/openai/codex/blob/8eb11e410dab255ba2cb9ab4545b73e4805a3e1a/codex-rs/protocol/src/models.rs#L2224-L2232
+export const createSearchAction = (queries: string[], sources?: { type: 'url'; url: string }[]) => ({
+  type: 'search' as const,
+  query: queries.join(' | '),
+  queries,
+  ...(sources !== undefined ? { sources } : {}),
+});
+
 const searchIrFromQueries = (
   queries: string[],
   results: OpenAIResponsesWebSearchTextResult[],
   sources?: { type: 'url'; url: string }[],
 ): WebSearchCallIR => ({
-  action: {
-    type: 'search',
-    query: queries.join(' | '),
-    queries,
-    ...(sources !== undefined ? { sources } : {}),
-  },
+  action: createSearchAction(queries, sources),
   results,
 });
 
@@ -412,7 +412,7 @@ export const schemaErrorIr = (
   title: string,
   snippet: string,
 ): WebSearchCallIR => ({
-  action: { type: 'search', query: queryLabel, queries: [queryLabel] },
+  action: createSearchAction([queryLabel]),
   results: [{ type: 'text_result', url: '', title, snippet }],
 });
 
