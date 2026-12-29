@@ -3,7 +3,7 @@ import { useState, type FormEvent } from 'react';
 
 import { putSingleSignOn, testSingleSignOn, type SingleSignOnSettings } from '../../api/single-sign-on';
 import { Trans, useTranslation } from '../../i18n/translation';
-import { useSiteSettingsStore } from '../../stores/site-settings-store';
+import { useBootstrapStore } from '../../stores/bootstrap-store';
 import { GroupsCombobox } from '../groups/field';
 import type { DirectoryGroupOption } from '../users/directory';
 import {
@@ -149,7 +149,7 @@ export function SingleSignOnSection({ groups, initialSettings }: {
   const toasts = useOutcomeToasts();
   const { copy, outcomeFor } = useCopyToClipboard();
   const copyLabel = useCopyLabel();
-  const refreshSiteSettings = useSiteSettingsStore(state => state.refresh);
+  const refreshBootstrap = useBootstrapStore(state => state.refresh);
 
   const [prevInitial, setPrevInitial] = useState(initialSettings);
   const [draft, setDraft] = useState<SingleSignOnSettings>(() => initialDraftFor(initialSettings));
@@ -225,7 +225,7 @@ export function SingleSignOnSection({ groups, initialSettings }: {
     setSubmitted(false);
     toasts.succeed(t('settings.singleSignOn.saved'));
     // Signing out leads to the sign-in page without loading the app again.
-    await refreshSiteSettings();
+    await refreshBootstrap();
   };
 
   const test = async () => {

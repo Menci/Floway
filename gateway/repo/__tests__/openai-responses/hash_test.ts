@@ -63,7 +63,6 @@ test('hashes LazyText values identically to their flat loaded strings via raw UT
         rawByteLength: rawBytes.byteLength,
         textByteLength: b64.length,
         jsonEscapedByteLength: b64.length,
-        sha256: '00'.repeat(32),
         textHash: b64Hash,
       },
     },
@@ -78,7 +77,6 @@ test('hashes LazyText values identically to their flat loaded strings via raw UT
         rawByteLength: utf8Bytes.byteLength,
         textByteLength: utf8Bytes.byteLength,
         jsonEscapedByteLength: new TextEncoder().encode(JSON.stringify(utf8Body).slice(1, -1)).byteLength,
-        sha256: '11'.repeat(32),
         textHash: utf8Hash,
       },
     },
@@ -113,7 +111,6 @@ test('hashes LazyText values identically to their flat loaded strings via raw UT
         rawByteLength: 4,
         textByteLength: 4,
         jsonEscapedByteLength: 4,
-        sha256: '22'.repeat(32),
       },
     },
   ]);
@@ -131,7 +128,6 @@ test('assertSameItem skips rehashing identical payload references while still re
         rawByteLength: 4,
         textByteLength: 4,
         jsonEscapedByteLength: 4,
-        sha256: '22'.repeat(32),
       },
     },
   ]);

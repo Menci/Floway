@@ -21,7 +21,6 @@ import { WebSocketUpgradeRejectedError } from '@floway-dev/http';
 import {
   createLazyText,
   encodeBase64,
-  encodeHex,
   type LazyTextBlobStore,
   type TextValue,
 } from '@floway-dev/json-shared';
@@ -664,7 +663,6 @@ describe('ChatGPT composed pipelines — openaiResponses (generate & compact)', 
   test('streams LazyText blobs end-to-end without calling fileStore.get across Standard and Lite models', async () => {
     const audioBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x00, 0x01, 0x02, 0x03, 0xfe, 0xff]);
     const audioBase64 = encodeBase64(audioBytes);
-    const audioSha = encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', audioBytes)));
     const fileStore = new MemoryFileStore();
     await fileStore.put('blob-audio-1', audioBytes);
     const getSpy = vi.spyOn(fileStore, 'get');
@@ -679,7 +677,6 @@ describe('ChatGPT composed pipelines — openaiResponses (generate & compact)', 
           rawByteLength: audioBytes.byteLength,
           textByteLength: audioBase64.length,
           jsonEscapedByteLength: audioBase64.length,
-          sha256: audioSha,
           textHash: 'audio-digest',
         },
       },

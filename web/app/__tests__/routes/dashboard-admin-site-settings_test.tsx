@@ -4,11 +4,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { i18n } from '../../src/i18n';
 import DashboardAdminSiteSettings from '../../src/routes/dashboard-admin-site-settings';
-import { useSiteSettingsStore } from '../../src/stores/site-settings-store';
+import { useBootstrapStore } from '../../src/stores/bootstrap-store';
 import { OutcomeToastProvider } from '@floway-dev/web-ui';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
-beforeEach(() => useSiteSettingsStore.setState({ siteName: null, singleSignOn: null, loaded: false }));
+beforeEach(() => useBootstrapStore.setState({ siteName: null, runtime: null, singleSignOn: null }));
 afterEach(() => vi.unstubAllGlobals());
 
 const SINGLE_SIGN_ON_OFF = {
@@ -61,7 +61,7 @@ it('renders the stored name and saves a trimmed replacement into the shared stor
   fireEvent.change(input, { target: { value: '  Team Gateway  ' } });
   await act(async () => { screen.getByRole('button', { name: 'Save' }).click(); });
 
-  await waitFor(() => expect(useSiteSettingsStore.getState().siteName).toBe('Team Gateway'));
+  await waitFor(() => expect(useBootstrapStore.getState().siteName).toBe('Team Gateway'));
   expect(new URL(requests[0]!.url, 'http://localhost').pathname).toBe('/api/site-settings');
   expect(JSON.parse(String(requests[0]!.init?.body))).toEqual({ site_name: 'Team Gateway' });
 });
@@ -74,7 +74,7 @@ it('reports a failed save instead of clearing the field', async () => {
 
   expect(await screen.findByText('Unavailable')).toBeTruthy();
   expect(view.container.querySelector('input')!.value).toBe('Old Name');
-  expect(useSiteSettingsStore.getState().siteName).toBeNull();
+  expect(useBootstrapStore.getState().siteName).toBeNull();
 });
 
 it('saves global client settings overrides via PUT /api/client-settings/global', async () => {
@@ -104,7 +104,7 @@ it('fills in single sign-on, shows why saving was refused, and offers it on the 
   const offer = { provider_name: 'Authentik', start_url: `${window.location.origin}/auth/oidc/start` };
   const saved: unknown[] = [];
   vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
-    if (init?.method !== 'PUT') return Response.json({ site_name: null, single_sign_on: offer });
+    if (init?.method !== 'PUT') return Response.json({ site_name: null, runtime: { kind: 'node', runtimeLocation: 'LOCAL' }, single_sign_on: offer });
     const body: unknown = JSON.parse(String(init.body));
     saved.push(body);
     return saved.length === 1 ? Response.json({ error: 'The provider is down' }, { status: 400 }) : Response.json(body);
@@ -128,9 +128,9 @@ it('fills in single sign-on, shows why saving was refused, and offers it on the 
   const save = () => fireEvent.click(saveButton());
   save();
   expect(await screen.findByText('The provider is down')).toBeTruthy();
-  expect(useSiteSettingsStore.getState().singleSignOn).toBeNull();
+  expect(useBootstrapStore.getState().singleSignOn).toBeNull();
   save();
-  await waitFor(() => expect(useSiteSettingsStore.getState().singleSignOn).toEqual(offer));
+  await waitFor(() => expect(useBootstrapStore.getState().singleSignOn).toEqual(offer));
   expect(saved[1]).toEqual({
     ...SINGLE_SIGN_ON_OFF, enabled: true, providerName: 'Authentik', issuer: 'https://sso.example.com/', clientId: 'floway', clientSecret: 'client-secret',
     publicOrigin: window.location.origin, defaultGroupIds: [3, 5],

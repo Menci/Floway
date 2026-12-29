@@ -287,7 +287,7 @@ test('provider metadata is read once every five minutes, also by simultaneous an
 
 test('the sign-in page is offered the provider only while single sign-on is on', async () => {
   const { repo } = await setup();
-  const offer = async () => (await (await requestApp('/api/site-settings', {})).json()).single_sign_on;
+  const offer = async () => (await (await requestApp('/api/bootstrap', {})).json()).single_sign_on;
   expect(await offer()).toEqual({ provider_name: 'Authentik', start_url: `${ORIGIN}/auth/oidc/start` });
   await repo.singleSignOn.save({ ...await repo.singleSignOn.get(), enabled: false });
   expect(await offer()).toBeNull();

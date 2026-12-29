@@ -14,7 +14,6 @@ import {
 import {
   createLazyText,
   encodeBase64,
-  encodeHex,
   isLazyText,
   type LazyTextBlobStore,
   type TextValue,
@@ -315,7 +314,6 @@ test('stripEagerInputStreaming strips eager_input_streaming from tools copy-on-w
 test('compressAnthropicInlineImages unspills LazyText base64 images via fileStore and applyTopLevelCacheControl wraps LazyText message content', async () => {
   const rawBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
   const base64 = encodeBase64(rawBytes);
-  const digest = encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', rawBytes)));
   const fileKey = 'blobs/anthropic-img.bin';
   const fileStore: LazyTextBlobStore = {
     get: async key => (key === fileKey ? rawBytes : null),
@@ -336,7 +334,6 @@ test('compressAnthropicInlineImages unspills LazyText base64 images via fileStor
       rawByteLength: rawBytes.byteLength,
       textByteLength: base64.length,
       jsonEscapedByteLength: base64.length,
-      sha256: digest,
     },
   }]);
 
@@ -368,7 +365,6 @@ test('compressAnthropicInlineImages unspills LazyText base64 images via fileStor
       rawByteLength: 5,
       textByteLength: 5,
       jsonEscapedByteLength: 5,
-      sha256: 'c'.repeat(64),
     },
   }]);
   const ported = applyTopLevelCacheControl({

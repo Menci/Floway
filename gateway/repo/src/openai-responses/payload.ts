@@ -64,7 +64,6 @@ interface SerializedBlobChunk {
   readonly rb: number;
   readonly tb: number;
   readonly jb: number;
-  readonly s: string;
   readonly ph: string;
 }
 
@@ -96,11 +95,10 @@ interface SpillContext {
 
 const makeBlobFileKey = (
   ctx: SpillContext,
-  sha256: string,
   encoding: ExternalBlobEncoding,
 ): string => {
   const ext = encoding === 'base64-binary' ? 'bin' : 'txt';
-  return `${OPENAI_RESPONSES_ITEM_BLOBS_FILE_ROOT}${ctx.apiKeyHash}/${ctx.itemScopeHash}/${sha256}-${randomFileSuffix()}.${ext}`;
+  return `${OPENAI_RESPONSES_ITEM_BLOBS_FILE_ROOT}${ctx.apiKeyHash}/${ctx.itemScopeHash}/${randomFileSuffix()}.${ext}`;
 };
 
 const appendSerializedChunk = (
@@ -137,14 +135,13 @@ const jsonEscapedUtf8ByteLength = (utf8Bytes: Uint8Array): number => {
   return utf8Bytes.byteLength + extra;
 };
 
-const spillBase64Bytes = async (
+const spillBase64Bytes = (
   ctx: SpillContext,
   base64: string,
   bytes: Uint8Array,
-): Promise<SerializedBlobChunk> => {
-  const sha256 = await sha256Hex(bytes);
+): SerializedBlobChunk => {
   const textHash = ctx.spillHasher.digestText(base64);
-  const fileKey = makeBlobFileKey(ctx, sha256, 'base64-binary');
+  const fileKey = makeBlobFileKey(ctx, 'base64-binary');
   ctx.blobs.push({ blobIndex: ctx.blobs.length, fileKey, body: bytes });
   return {
     k: fileKey,
@@ -152,18 +149,16 @@ const spillBase64Bytes = async (
     rb: bytes.byteLength,
     tb: base64.length,
     jb: base64.length,
-    s: sha256,
     ph: textHash,
   };
 };
 
-const spillUtf8Text = async (
+const spillUtf8Text = (
   ctx: SpillContext,
   utf8Bytes: Uint8Array,
-): Promise<SerializedBlobChunk> => {
-  const sha256 = await sha256Hex(utf8Bytes);
+): SerializedBlobChunk => {
   const textHash = ctx.spillHasher.digestBytes(utf8Bytes);
-  const fileKey = makeBlobFileKey(ctx, sha256, 'utf8');
+  const fileKey = makeBlobFileKey(ctx, 'utf8');
   ctx.blobs.push({ blobIndex: ctx.blobs.length, fileKey, body: utf8Bytes });
   return {
     k: fileKey,
@@ -171,7 +166,6 @@ const spillUtf8Text = async (
     rb: utf8Bytes.byteLength,
     tb: utf8Bytes.byteLength,
     jb: jsonEscapedUtf8ByteLength(utf8Bytes),
-    s: sha256,
     ph: textHash,
   };
 };
@@ -188,10 +182,10 @@ const extractInlineUrlPrefix = (value: string): string | null => {
   return schemeMatch === null ? null : schemeMatch[0];
 };
 
-const trySpillStringToChunks = async (
+const trySpillStringToChunks = (
   value: string,
   ctx: SpillContext,
-): Promise<SerializedLazyTextChunk[] | null> => {
+): SerializedLazyTextChunk[] | null => {
   // Fast lower-bound guard: each UTF-16 code unit encodes to at most 3 UTF-8 bytes.
   if (value.length * 3 < BLOB_SPILL_THRESHOLD_BYTES) return null;
 
@@ -199,7 +193,7 @@ const trySpillStringToChunks = async (
   if (dataUrl !== null && typeof dataUrl.rest === 'string' && dataUrl.rest.length >= BLOB_SPILL_THRESHOLD_BYTES) {
     const decoded = decodeCanonicalBase64(dataUrl.rest);
     if (decoded !== null) {
-      const blob = await spillBase64Bytes(ctx, dataUrl.rest, decoded);
+      const blob = spillBase64Bytes(ctx, dataUrl.rest, decoded);
       return [dataUrl.header, blob];
     }
   }
@@ -207,7 +201,7 @@ const trySpillStringToChunks = async (
   if (value.length >= BLOB_SPILL_THRESHOLD_BYTES) {
     const decoded = decodeCanonicalBase64(value);
     if (decoded !== null) {
-      const blob = await spillBase64Bytes(ctx, value, decoded);
+      const blob = spillBase64Bytes(ctx, value, decoded);
       return [blob];
     }
   }
@@ -224,11 +218,11 @@ const trySpillStringToChunks = async (
   if (prefix !== null && prefix.length < value.length) {
     const tail = value.slice(prefix.length);
     const tailUtf8 = encoder.encode(tail);
-    const blob = await spillUtf8Text(ctx, tailUtf8);
+    const blob = spillUtf8Text(ctx, tailUtf8);
     return [prefix, blob];
   }
 
-  const blob = await spillUtf8Text(ctx, utf8Bytes);
+  const blob = spillUtf8Text(ctx, utf8Bytes);
   return [blob];
 };
 
@@ -244,7 +238,7 @@ const encodeLazyText = async (
   const encodedChunks: SerializedLazyTextChunk[] = [];
   for (const chunk of lazy.chunks) {
     if (chunk.kind === 'inline') {
-      const spilled = await trySpillStringToChunks(chunk.text, ctx);
+      const spilled = trySpillStringToChunks(chunk.text, ctx);
       if (spilled !== null) {
         for (const entry of spilled) appendSerializedChunk(encodedChunks, entry);
       } else {
@@ -258,19 +252,10 @@ const encodeLazyText = async (
     if (bytes === null) {
       throw new Error(`External lazy-text blob missing while re-staging: ${existing.fileKey}`);
     }
-    if (bytes.byteLength !== existing.rawByteLength) {
-      throw new Error(
-        `External lazy-text blob size mismatch while re-staging ${existing.fileKey}: expected ${existing.rawByteLength}, got ${bytes.byteLength}`,
-      );
-    }
-    const actualSha256 = await sha256Hex(bytes);
-    if (actualSha256 !== existing.sha256) {
-      throw new Error(`External lazy-text blob hash mismatch while re-staging: ${existing.fileKey}`);
-    }
     if (existing.textHash === undefined) {
       throw new Error(`External lazy-text blob missing textHash while re-staging: ${existing.fileKey}`);
     }
-    const newFileKey = makeBlobFileKey(ctx, existing.sha256, existing.encoding);
+    const newFileKey = makeBlobFileKey(ctx, existing.encoding);
     ctx.blobs.push({ blobIndex: ctx.blobs.length, fileKey: newFileKey, body: bytes });
     appendSerializedChunk(encodedChunks, {
       k: newFileKey,
@@ -278,7 +263,6 @@ const encodeLazyText = async (
       rb: existing.rawByteLength,
       tb: existing.textByteLength,
       jb: existing.jsonEscapedByteLength,
-      s: existing.sha256,
       ph: existing.textHash,
     });
   }
@@ -293,7 +277,7 @@ const encodeItemValue = async (
 ): Promise<unknown> => {
   if (typeof value === 'string') {
     if (!allowSpill) return value;
-    const spilled = await trySpillStringToChunks(value, ctx);
+    const spilled = trySpillStringToChunks(value, ctx);
     return spilled === null ? value : { [LAZY_TEXT_SENTINEL_KEY]: spilled };
   }
   if (isLazyText(value)) {
@@ -436,7 +420,7 @@ const parseBlobRef = (id: string, value: unknown): ExternalBlobRef => {
   if (!isRecord(value)) {
     throw new Error(`Invalid lazy-text blob entry in OpenAI Responses payload for id=${id}`);
   }
-  const { k, e, rb, tb, jb, s, ph } = value;
+  const { k, e, rb, tb, jb, ph } = value;
   if (
     typeof k !== 'string'
     || k.length === 0
@@ -450,8 +434,6 @@ const parseBlobRef = (id: string, value: unknown): ExternalBlobRef => {
     || typeof jb !== 'number'
     || !Number.isSafeInteger(jb)
     || jb < 0
-    || typeof s !== 'string'
-    || !SHA256_HEX_PATTERN.test(s)
     || typeof ph !== 'string'
   ) {
     throw new Error(`Invalid lazy-text blob metadata in OpenAI Responses payload for id=${id}`);
@@ -473,7 +455,6 @@ const parseBlobRef = (id: string, value: unknown): ExternalBlobRef => {
     rawByteLength: rb,
     textByteLength: tb,
     jsonEscapedByteLength: jb,
-    sha256: s,
     textHash: ph,
   };
 };

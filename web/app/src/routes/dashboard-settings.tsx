@@ -14,7 +14,7 @@ import { ClientSettingsSectionHeader } from '../components/client-settings/secti
 import { setLanguage } from '../i18n';
 import { useTranslation } from '../i18n/translation';
 import { useAuthStore } from '../stores/auth-store';
-import { useSiteSettingsStore } from '../stores/site-settings-store';
+import { useBootstrapStore } from '../stores/bootstrap-store';
 import { useUserPreferences } from '../stores/use-preferences';
 import type { Route } from './+types/dashboard-settings';
 import { useDashboardOutletContext } from './dashboard-context';
@@ -97,7 +97,7 @@ export default function DashboardSettings({ loaderData }: Route.ComponentProps) 
   const [passwordOpen, setPasswordOpen] = useState(false);
   // An account bound to an identity provider has no password of its own.
   const hasPassword = !useDashboardOutletContext().user.hasExternalIdentity;
-  const providerName = useSiteSettingsStore(state => state.singleSignOn?.provider_name ?? null);
+  const providerName = useBootstrapStore(state => state.singleSignOn?.provider_name ?? null);
 
   return (
     <section className={`dashboard-page ${SETTINGS_COLUMN_MAX_WIDTH_CLASS}`}>

@@ -4,10 +4,10 @@ import { beforeEach, expect, it } from 'vitest';
 
 import { LoginForm } from '../../src/components/login-form';
 import { i18n } from '../../src/i18n';
-import { useSiteSettingsStore } from '../../src/stores/site-settings-store';
+import { useBootstrapStore } from '../../src/stores/bootstrap-store';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
-beforeEach(() => useSiteSettingsStore.setState({ siteName: null, singleSignOn: null, loaded: true }));
+beforeEach(() => useBootstrapStore.setState({ siteName: null, runtime: null, singleSignOn: null }));
 
 const renderForm = (entry = '/') => renderInApp(<RouterProvider router={createMemoryRouter([{ path: '/', element: <LoginForm /> }], { initialEntries: [entry] })} />);
 
@@ -16,7 +16,7 @@ it('links to the provider only when one is configured', () => {
   expect(screen.queryByRole('link')).toBeNull();
   unmount();
 
-  useSiteSettingsStore.setState({ singleSignOn: { provider_name: 'Authentik', start_url: 'https://floway.example/auth/oidc/start' } });
+  useBootstrapStore.setState({ singleSignOn: { provider_name: 'Authentik', start_url: 'https://floway.example/auth/oidc/start' } });
   renderForm();
   const action = screen.getByText(i18n.t('auth.singleSignOn.action', { provider: 'Authentik' })).closest('a');
   expect(action?.getAttribute('href')).toBe('https://floway.example/auth/oidc/start');

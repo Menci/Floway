@@ -4,7 +4,7 @@ import { useFetcher, useSearchParams } from 'react-router';
 
 import { SINGLE_SIGN_ON_ERROR_PARAM, singleSignOnFailureMessage } from '../auth/single-sign-on';
 import { Trans, useTranslation } from '../i18n/translation';
-import { useSiteSettingsStore } from '../stores/site-settings-store';
+import { useBootstrapStore } from '../stores/bootstrap-store';
 import { FlowayLogo } from './logo';
 import { Input, CONTROL_ROW_CLASS, OutcomeMessageBar, Panel } from '@floway-dev/web-ui';
 import { Button, Field, Spinner } from '@floway-dev/web-winui';
@@ -55,7 +55,7 @@ export interface LoginActionData {
 export function LoginForm() {
   const { t } = useTranslation();
   const fetcher = useFetcher<LoginActionData>();
-  const singleSignOn = useSiteSettingsStore(state => state.singleSignOn);
+  const singleSignOn = useBootstrapStore(state => state.singleSignOn);
   const [searchParams, setSearchParams] = useSearchParams();
   const singleSignOnError = searchParams.get(SINGLE_SIGN_ON_ERROR_PARAM);
   const clearSingleSignOnError = () => setSearchParams(current => {
