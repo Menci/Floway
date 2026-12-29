@@ -149,7 +149,9 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
   const groups = directory?.groups ?? null;
   const loaded = users !== null && groups !== null;
   const needle = query.trim().toLowerCase();
-  const visibleUsers = users?.filter(user => user.username.toLowerCase().includes(needle));
+  const visibleUsers = users?.filter(user =>
+    user.username.toLowerCase().includes(needle)
+    || user.email?.toLowerCase().includes(needle) === true);
   const visibleGroups = groups?.filter(group => group.name.toLowerCase().includes(needle));
   const activeGroupId = visibleGroups?.find(group => group.id === selectedGroupId)?.id ?? visibleGroups?.[0]?.id;
   useEffect(() => {
@@ -220,6 +222,7 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
         {tab === 'users' ? <ResourceListPanel><UsersTable
           actorId={actor.id}
           disabled={busy}
+          filtered={needle !== ''}
           onDelete={openDeleteDialog}
           onEdit={user => editorDialog.open({ kind: 'edit', user, groupIds: directoryIndex!.groupsByUser.get(user.id)!.map(group => group.id), groups: directoryIndex!.groupOptions })}
           onResetPassword={passwordDialog.open}

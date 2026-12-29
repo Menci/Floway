@@ -43,7 +43,7 @@ const en = {
       validation: {
         passwordRequired: 'Enter a password to continue.',
         passwordMax: 'Password must be 1024 characters or fewer.',
-        usernamePattern: 'Username must be 64 characters or fewer and use only letters, numbers, underscores, dots, or hyphens.',
+        loginIdentifier: 'Enter a valid email address or username.',
       },
     },
     ui: uiEn,
@@ -52,10 +52,10 @@ const en = {
     upstreamWeb: upstreamWebEn,
     upstreamVendors: upstreamVendorsEn,
     auth: {
-      adminKeyHint: 'Sign in as the default administrator with a blank username and <adminKey>ADMIN_KEY</adminKey> as the password.',
+      adminKeyHint: 'Leave the email or username blank and use <adminKey>ADMIN_KEY</adminKey> as the password to sign in as the default administrator.',
       login: {
         title: 'Sign in',
-        username: 'Username',
+        identifier: 'Email or username',
         password: 'Password',
         submit: 'Sign in',
         genericError: 'Unable to sign in. Check the gateway and try again.',
@@ -1479,6 +1479,7 @@ const en = {
           groups: 'Groups',
         },
         empty: 'No users found',
+        noMatches: 'No matching users',
         actions: {
           create: 'New user',
           editNamed: 'Edit user {{name}}',
@@ -1509,6 +1510,7 @@ const en = {
         table: {
           label: 'Floway users',
           username: 'Username',
+          email: 'Email',
           created: 'Created',
           groups: 'Groups',
         },
@@ -1523,6 +1525,8 @@ const en = {
         form: {
           username: 'Username',
           usernameHint: 'Letters, numbers, dots, hyphens, or underscores. Up to 64 characters.',
+          email: 'Email',
+          emailPlaceholder: 'name@example.com',
           password: 'Initial password',
           newPassword: 'New password',
           confirmPassword: 'Confirm new password',
@@ -1533,6 +1537,7 @@ const en = {
         },
         validation: {
           username: 'Use 1-64 letters, numbers, dots, hyphens, or underscores.',
+          email: 'Enter a valid email address.',
           passwordRequired: 'A password is required.',
           passwordMax: 'Password must be 1024 characters or fewer.',
           passwordMismatch: 'Passwords do not match.',
@@ -1941,9 +1946,18 @@ const en = {
     settings: {
       account: {
         title: 'Settings',
+        profile: 'Profile',
         appearance: 'Appearance',
         security: 'Security',
         developer: 'Developer',
+        email: {
+          title: 'Email',
+          description: 'Optional. Used to sign in and display your avatar via WeAvatar.',
+          placeholder: 'name@example.com',
+          save: 'Save',
+          updated: 'Email updated',
+          invalid: 'Enter a valid email address.',
+        },
         preferences: {
           quotaDisplay: {
             title: 'Quota display',

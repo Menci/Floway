@@ -19,8 +19,12 @@ import {
   MessageBarBody,
 } from '@floway-dev/web-winui';
 
+const EMAIL_MAX_LENGTH = 254;
+const emailFormat = z.email();
+
 interface UserFormValues {
   username: string;
+  email: string;
   password: string;
   isAdmin: boolean;
   groupIds: string[];
@@ -49,6 +53,10 @@ export function UserDialog(props: UserDialogProps) {
   const schema = useMemo(
     () => z.object({
       username: z.string().regex(/^[a-zA-Z0-9_.-]{1,64}$/, 'directory.users.validation.username'),
+      email: z.string().refine(value => {
+        const trimmed = value.trim();
+        return trimmed === '' || (trimmed.length <= EMAIL_MAX_LENGTH && emailFormat.safeParse(trimmed).success);
+      }, 'directory.users.validation.email'),
       password: z.string().max(1024, 'directory.users.validation.passwordMax'),
       isAdmin: z.boolean(),
       groupIds: z.array(z.string()),
@@ -76,11 +84,14 @@ export function UserDialog(props: UserDialogProps) {
     setError(null);
     try {
       const username = form.username.trim();
+      const trimmedEmail = form.email.trim().toLowerCase();
+      const email = trimmedEmail === '' ? null : trimmedEmail;
       const handle = toasts.start(t(`directory.users.toast.${mode}.pending`, { username }));
       const result = props.mode === 'create'
         ? await callApi(() => api.api.users.$post({
             json: {
               username,
+              email,
               password: form.password,
               isAdmin: form.isAdmin,
               groupIds: form.groupIds.map(Number),
@@ -89,6 +100,7 @@ export function UserDialog(props: UserDialogProps) {
         : await callApi(() => api.api.users[':id'].$patch({
             param: { id: String(props.user.id) }, json: {
               username,
+              email,
               ...(!adminLocked ? { isAdmin: form.isAdmin } : {}),
               groupIds: form.groupIds.map(Number),
             },
@@ -138,6 +150,19 @@ export function UserDialog(props: UserDialogProps) {
           </Field>
         )}
       />
+      <Controller
+        control={control}
+        name="email"
+        render={({ field }) => (
+          <Field
+            label={t('directory.users.form.email')}
+            validationMessage={errors.email?.message ? t(errors.email.message) : undefined}
+            validationState={errors.email ? 'error' : 'none'}
+          >
+            <Input {...field} autoComplete="off" disabled={saving} placeholder={t('directory.users.form.emailPlaceholder')} spellCheck={false} type="email" />
+          </Field>
+        )}
+      />
       <Controller control={control} name="groupIds" render={({ field }) => <UserGroupsField disabled={saving} groups={props.groups} onChange={field.onChange} value={field.value} />} />
       {mode === 'create' && (
         <Controller
@@ -180,6 +205,7 @@ export function UserDialog(props: UserDialogProps) {
 const userFormDefaults = (user: ControlPlaneUser | null, groupIds: readonly number[]): UserFormValues => {
   return {
     username: user?.username ?? '',
+    email: user?.email ?? '',
     password: '',
     isAdmin: user?.isAdmin ?? false,
     groupIds: groupIds.map(String),

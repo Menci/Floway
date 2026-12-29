@@ -1,4 +1,4 @@
-import type { changeOwnPasswordBody, createUserBody, updateOwnPreferencesBody, updateUserBody } from '../schemas.ts';
+import type { changeOwnPasswordBody, createUserBody, updateOwnEmailBody, updateOwnPreferencesBody, updateUserBody } from '../schemas.ts';
 import { generateApiKeyToken } from '../shared/api-key-tokens.ts';
 import { hashPassword, verifyPassword } from '../shared/passwords.ts';
 import { userToAdminWire, userToDirectoryWire } from './wire.ts';
@@ -52,8 +52,13 @@ export const createUser = async (c: CtxWithJson<typeof createUserBody>) => {
   if (await repo.users.findByUsername(body.username)) {
     return c.json({ error: 'That username is already taken (usernames are case-insensitive).' }, 400);
   }
+  const email = body.email ?? null;
+  if (email !== null && await repo.users.findByEmail(email)) {
+    return c.json({ error: 'That email address is already in use.' }, 400);
+  }
   const user = await repo.users.createNewUser({
     username: body.username,
+    email,
     passwordHash: await hashPassword(body.password),
     isAdmin: body.isAdmin ?? false,
     createdAt: new Date().toISOString(),
@@ -102,8 +107,13 @@ export const updateUser = async (c: CtxWithJson<typeof updateUserBody>) => {
     const dup = await repo.users.findByUsername(body.username);
     if (dup && dup.id !== id) return c.json({ error: 'That username is already taken (usernames are case-insensitive).' }, 400);
   }
+  if (body.email !== undefined && body.email !== null && body.email !== existing.email) {
+    const dupEmail = await repo.users.findByEmail(body.email);
+    if (dupEmail && dupEmail.id !== id) return c.json({ error: 'That email address is already in use.' }, 400);
+  }
   const overrides: Partial<User> = {};
   if (body.username !== undefined) overrides.username = body.username;
+  if (body.email !== undefined) overrides.email = body.email;
   if (body.password !== undefined) overrides.passwordHash = await hashPassword(body.password);
   if (body.isAdmin !== undefined) overrides.isAdmin = body.isAdmin;
   const next: User = { ...existing, ...overrides };
@@ -141,6 +151,23 @@ export const deleteUser = async (c: AuthedContext) => {
   const ok = await repo.users.softDelete(id);
   if (!ok) return c.json({ error: 'User not found' }, 404);
   return c.json({ ok: true });
+};
+
+export const updateOwnEmail = async (c: CtxWithJson<typeof updateOwnEmailBody>) => {
+  if (authMethodFromContext(c) === 'api-key') {
+    return c.json({ error: 'Updating your email requires a signed-in dashboard session or admin key' }, 401);
+  }
+  const user = userFromContext(c);
+  const { email } = c.req.valid('json');
+  const repo = getRepo();
+  if (email !== null && email !== user.email) {
+    const dup = await repo.users.findByEmail(email);
+    if (dup && dup.id !== user.id) {
+      return c.json({ error: 'That email address is already in use.' }, 400);
+    }
+  }
+  await repo.users.save({ ...user, email });
+  return c.json({ email });
 };
 
 export const updateOwnPreferences = async (c: CtxWithJson<typeof updateOwnPreferencesBody>) => {

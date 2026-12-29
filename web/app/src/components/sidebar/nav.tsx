@@ -13,6 +13,7 @@ import type { AuthUser } from '../../api/auth';
 import { useTranslation } from '../../i18n/translation';
 import { useAuthStore } from '../../stores/auth-store';
 import { FlowayLogo } from '../logo';
+import { UserAvatar } from '../users/avatar';
 import { accountPage, dashboardPages, navGroups } from './pages';
 import { pageNavigation } from '@floway-dev/web-lib';
 import { ConfirmDialog, useDialogInvocation } from '@floway-dev/web-ui';
@@ -259,8 +260,6 @@ function RailTooltip({ children, collapsed, label }: { children: ReactElement; c
   </Tooltip>;
 }
 
-const AccountIcon = accountPage.icon;
-
 export function Sidebar({
   collapsed = false,
   onNavigate,
@@ -421,7 +420,7 @@ export function Sidebar({
           <NavSelectionIndicator containerRef={footerRef} inset={NAV_INDICATOR_INSET} otherListIs="above" selectedValue={selectedValue} />
           <SidebarLink
             collapsed={collapsed}
-            icon={<AccountIcon idPrefix={iconIdPrefix} />}
+            icon={<UserAvatar email={user.email} username={user.username} />}
             label={user.username}
             onNavigate={onNavigate}
             pending={pendingValue === accountPage.to}

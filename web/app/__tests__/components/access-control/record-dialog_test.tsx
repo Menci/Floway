@@ -17,8 +17,8 @@ vi.mock('@floway-dev/web-ui/json-editor', () => {
 
 const data: ScopeExpressionData = {
   users: [
-    { id: 1, username: 'admin', isAdmin: true, createdAt: '', preferences: { ...defaultUserPreferences }, groupIds: [] },
-    { id: 2, username: 'alice', isAdmin: false, createdAt: '', preferences: { ...defaultUserPreferences }, groupIds: [3] },
+    { id: 1, username: 'admin', email: null, isAdmin: true, createdAt: '', preferences: { ...defaultUserPreferences }, groupIds: [] },
+    { id: 2, username: 'alice', email: null, isAdmin: false, createdAt: '', preferences: { ...defaultUserPreferences }, groupIds: [3] },
   ],
   groups: [{ hue: 120, id: 3, name: 'operators', createdAt: '', deletedAt: null, memberIds: [2] }],
   upstreams: [{ id: 'up_a', name: 'Copilot', kind: 'copilot', enabled: true, hue: 210, modelCount: 0 }],

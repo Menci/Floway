@@ -22,8 +22,8 @@ import { useAuthStore } from '../../src/stores/auth-store';
 import { defaultUserPreferences } from '@floway-dev/gateway-contracts';
 import { stubLocalStorage } from '@floway-dev/web-lib/testing';
 
-const oldUser = { id: 1, username: 'old', isAdmin: true, canViewPermissions: true, canViewUpstreams: true, preferences: { ...defaultUserPreferences } };
-const newUser = { id: 2, username: 'new', isAdmin: true, canViewPermissions: true, canViewUpstreams: true, preferences: { ...defaultUserPreferences } };
+const oldUser = { id: 1, username: 'old', email: null, isAdmin: true, canViewPermissions: true, canViewUpstreams: true, preferences: { ...defaultUserPreferences } };
+const newUser = { id: 2, username: 'new', email: null, isAdmin: true, canViewPermissions: true, canViewUpstreams: true, preferences: { ...defaultUserPreferences } };
 
 describe('auth store request ownership', () => {
   stubLocalStorage();

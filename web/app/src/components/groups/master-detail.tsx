@@ -122,7 +122,7 @@ function GroupDetails({ disabled, group: selected, members, onDelete, onEdit, on
           <TableActionsHeader />
         </TableRow></TableHeader>
         <TableBody>{members.map(({ user, createdAt: joinedAt }) => <TableRow className="h-11" key={user.id}>
-          <TableCell className="!pl-[var(--floway-panel-inset)]"><UserIdentity isAdmin={user.isAdmin} username={user.username} /></TableCell>
+          <TableCell className="!pl-[var(--floway-panel-inset)]"><UserIdentity email={user.email} isAdmin={user.isAdmin} username={user.username} /></TableCell>
           <TableCell className="whitespace-nowrap tabular-nums"><Tooltip content={dateTime(joinedAt, locale)} relationship="description"><time className="winui-focus-rect floway-control-label whitespace-nowrap" dateTime={joinedAt} tabIndex={0}>{shortDate(joinedAt, locale)}</time></Tooltip></TableCell>
           <TableCell><ConfirmFlyout
             actionLabel={t('directory.groups.remove.confirm')}
@@ -148,7 +148,10 @@ function AddMember({ disabled, group, onAdd, users }: {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const visible = users.filter(user => user.username.toLowerCase().includes(query.trim().toLowerCase()));
+  const needle = query.trim().toLowerCase();
+  const visible = users.filter(user =>
+    user.username.toLowerCase().includes(needle)
+    || user.email?.toLowerCase().includes(needle) === true);
   return <Popover onOpenChange={(_, data) => { setOpen(data.open); setQuery(''); }} open={open} positioning={{ position: 'below', align: 'end' }} trapFocus>
     <PopoverTrigger disableButtonEnhancement><Button disabled={disabled} icon={<PersonAddRegular />}>{t('directory.groups.actions.add')}</Button></PopoverTrigger>
     <PopoverSurface aria-label={group.name} className="w-[min(320px,calc(100vw-32px))] !p-2 grid gap-1">
@@ -156,7 +159,7 @@ function AddMember({ disabled, group, onAdd, users }: {
       <ScrollArea axes="vertical" className="max-h-[260px]">
         {visible.length === 0 && <Text className="text-fui-fg2 px-2 py-2" role="status">{t(users.length === 0 ? 'directory.groups.members.allAdded' : 'directory.groups.members.noMatches')}</Text>}
         <List aria-label={t('directory.groups.fields.members')} navigationMode="items">
-          {visible.map(user => <ListItem aria-description={user.isAdmin ? t('directory.users.role.admin') : undefined} aria-label={user.username} aria-disabled={disabled} key={user.id} onAction={() => { if (!disabled) { setOpen(false); void onAdd(user); } }} value={user.id}><UserIdentity isAdmin={user.isAdmin} username={user.username} /></ListItem>)}
+          {visible.map(user => <ListItem aria-description={user.isAdmin ? t('directory.users.role.admin') : undefined} aria-label={user.username} aria-disabled={disabled} key={user.id} onAction={() => { if (!disabled) { setOpen(false); void onAdd(user); } }} value={user.id}><UserIdentity email={user.email} isAdmin={user.isAdmin} username={user.username} /></ListItem>)}
         </List>
       </ScrollArea>
     </PopoverSurface>

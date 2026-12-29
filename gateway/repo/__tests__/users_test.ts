@@ -8,6 +8,7 @@ import { createSqliteTestDb } from './test-sqlite.ts';
 const sampleUser = (over: Partial<User> = {}): User => ({
   id: 0,
   username: 'alice',
+  email: null,
   passwordHash: 'pbkdf2-sha256$600000$YQ==$YQ==',
   isAdmin: false,
   createdAt: '2026-06-07T00:00:00.000Z',
@@ -50,5 +51,19 @@ describe.each(backends)('UsersRepo (%s)', (_label, makeRepo) => {
     const repo = await makeRepo();
     await repo.users.save(sampleUser({ id: 2, username: 'alice' }));
     await expect(repo.users.save(sampleUser({ id: 3, username: 'Alice' }))).rejects.toThrow();
+  });
+
+  test('active email is unique case-insensitively, nullable for multiple users, and reusable after softDelete', async () => {
+    const repo = await makeRepo();
+    await repo.users.save(sampleUser({ id: 2, username: 'alice', email: 'alice@example.com' }));
+    await repo.users.save(sampleUser({ id: 3, username: 'bob', email: null }));
+    await repo.users.save(sampleUser({ id: 4, username: 'carol', email: null }));
+    expect((await repo.users.findByEmail('ALICE@example.com'))?.id).toBe(2);
+    await expect(repo.users.save(sampleUser({ id: 5, username: 'dave', email: 'Alice@Example.com' }))).rejects.toThrow();
+
+    await repo.users.softDelete(2);
+    expect(await repo.users.findByEmail('alice@example.com')).toBeNull();
+    await repo.users.save(sampleUser({ id: 5, username: 'dave', email: 'alice@example.com' }));
+    expect((await repo.users.findByEmail('alice@example.com'))?.id).toBe(5);
   });
 });

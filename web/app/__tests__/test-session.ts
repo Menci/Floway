@@ -9,6 +9,7 @@ export const primeDefaultSession = (): void => {
     user: {
       id: 1,
       username: 'admin',
+      email: null,
       isAdmin: true,
       canViewPermissions: true,
       canViewUpstreams: true,
