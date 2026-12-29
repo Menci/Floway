@@ -388,7 +388,10 @@ const readVerifiedBlobString = async (
   blob: ExternalBlobRef,
   blobStore: LazyTextBlobStore,
 ): Promise<string> => {
-  const bytes = await blobStore.get(blob.fileKey, externalBlobRange(blob));
+  const range = externalBlobRange(blob);
+  const bytes = range === undefined
+    ? await blobStore.get(blob.fileKey)
+    : await blobStore.get(blob.fileKey, range);
   if (bytes === null) {
     throw new Error(`External lazy-text blob missing: ${blob.fileKey}`);
   }
