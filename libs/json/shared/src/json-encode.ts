@@ -1,5 +1,5 @@
 import { isRawJson } from './json.ts';
-import { isLazyText } from './lazy-text.ts';
+import { isLazyText, sliceEndOutsideSurrogatePair } from './lazy-text.ts';
 
 const textEncoder = new TextEncoder();
 
@@ -8,22 +8,6 @@ const textEncoder = new TextEncoder();
 const NEEDS_JSON_ESCAPE_PATTERN = /[\\"\u0000-\u001f\ud800-\udfff]/;
 const LITERAL_FLUSH_CHARS = 16 * 1024;
 const JSON_STRING_SLICE_CHARS = 32 * 1024;
-
-export const sliceEndOutsideSurrogatePair = (
-  text: string,
-  offset: number,
-  maxChars: number,
-): number => {
-  let end = Math.min(text.length, offset + maxChars);
-  if (end < text.length) {
-    const lastCode = text.charCodeAt(end - 1);
-    const nextCode = text.charCodeAt(end);
-    if (lastCode >= 0xd800 && lastCode <= 0xdbff && nextCode >= 0xdc00 && nextCode <= 0xdfff) {
-      end += 1;
-    }
-  }
-  return end;
-};
 
 // Computes the exact UTF-8 byte length of ECMA-262 QuoteJSONString content
 // (excluding surrounding quotes) in one allocation-free pass.

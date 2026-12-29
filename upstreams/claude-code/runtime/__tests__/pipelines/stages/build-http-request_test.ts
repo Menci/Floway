@@ -239,22 +239,30 @@ describe('claudeCodeAnthropicMessagesBuildHttpRequestStage', () => {
   test('mimicry derives identical session_id and cc_version fingerprint for LazyText user and system prompts while keeping outbound LazyText intact', async () => {
     const encoder = new TextEncoder();
     const userText = 'Explain why Turn 1 and Turn 2 must derive identical Claude Code session fingerprints.';
+    const emojiUserText = `${'a'.repeat(20)}😀 multi-byte user prompt exceeding the fingerprint prefix window.`;
     const systemText = 'You are an expert reviewer operating inside a lazy-text translated session.';
     const userBytes = encoder.encode(userText);
+    const emojiUserBytes = encoder.encode(emojiUserText);
     const systemBytes = encoder.encode(systemText);
 
     const blobs = new Map<string, Uint8Array>([
       ['blobs/cc-user.txt', userBytes],
+      ['blobs/cc-emoji-user.txt', emojiUserBytes],
       ['blobs/cc-system.txt', systemBytes],
     ]);
     const fileStore: LazyTextBlobStore = {
-      get: async key => blobs.get(key) ?? null,
-      getStream: async key => {
+      get: async (key, range) => {
+        const bytes = blobs.get(key) ?? null;
+        if (bytes === null || range === undefined) return bytes;
+        return bytes.subarray(range.offset, range.offset + range.length);
+      },
+      getStream: async (key, range) => {
         const bytes = blobs.get(key);
         if (bytes === undefined) return null;
+        const slice = range === undefined ? bytes : bytes.subarray(range.offset, range.offset + range.length);
         return new ReadableStream<Uint8Array>({
           start(controller) {
-            controller.enqueue(bytes);
+            controller.enqueue(slice);
             controller.close();
           },
         });
@@ -270,6 +278,16 @@ describe('claudeCodeAnthropicMessagesBuildHttpRequestStage', () => {
         rawByteLength: userBytes.byteLength,
         textByteLength: userBytes.byteLength,
         jsonEscapedByteLength: userBytes.byteLength,
+      },
+    }]);
+    const lazyEmojiUser = createLazyText([{
+      kind: 'blob',
+      blob: {
+        fileKey: 'blobs/cc-emoji-user.txt',
+        encoding: 'utf8',
+        rawByteLength: emojiUserBytes.byteLength,
+        textByteLength: emojiUserBytes.byteLength,
+        jsonEscapedByteLength: emojiUserBytes.byteLength,
       },
     }]);
     const lazySystem = createLazyText([{
@@ -352,5 +370,54 @@ describe('claudeCodeAnthropicMessagesBuildHttpRequestStage', () => {
     expect(lazyNoSysValue.system).toEqual(flatNoSysValue.system);
     expect(isLazyText((lazyNoSysValue.messages as Array<{ content: unknown }>)[0]!.content)).toBe(true);
     expect(await unspillAllLazyText(lazyNoSysValue, fileStore)).toEqual(flatNoSysValue);
+
+    // When metadata.user_id is already present and system is empty, only a bounded prefix
+    // is read for the cc_version fingerprint instead of unspilling the full user blob.
+    const existingUserId = JSON.stringify({
+      device_id: 'd'.repeat(64),
+      account_uuid: '',
+      session_id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+    });
+    getSpy.mockClear();
+    const flatWithUserId = await runBuild({
+      payload: {
+        max_tokens: 128,
+        metadata: { user_id: existingUserId },
+        messages: [{ role: 'user', content: emojiUserText }],
+      },
+    });
+    const lazyWithUserId = await runBuild({
+      fileStore,
+      payload: {
+        max_tokens: 128,
+        metadata: { user_id: existingUserId },
+        messages: [{ role: 'user', content: lazyEmojiUser }],
+      },
+    });
+    expect(getSpy).toHaveBeenCalledTimes(1);
+    expect(getSpy).toHaveBeenCalledWith('blobs/cc-emoji-user.txt', { offset: 0, length: 64 });
+    const flatWithUserIdValue = (flatWithUserId.body as { readonly kind: 'json'; readonly value: Record<string, unknown> }).value;
+    const lazyWithUserIdValue = (lazyWithUserId.body as { readonly kind: 'json'; readonly value: Record<string, unknown> }).value;
+    expect(lazyWithUserIdValue.system).toEqual(flatWithUserIdValue.system);
+    expect(isLazyText((lazyWithUserIdValue.messages as Array<{ content: unknown }>)[0]!.content)).toBe(true);
+
+    // When billing attribution is stripped and metadata.user_id is present, no blob read occurs.
+    getSpy.mockClear();
+    const strippedModel = stubUpstreamModel({
+      id: 'claude-sonnet-4-5',
+      upstreamModelId: 'claude-sonnet-4-5-20250929',
+      endpoints: { anthropicMessages: {} },
+      options: { ...sonnetModel.options, anthropicMessagesStripBillingAttribution: true },
+    });
+    await runBuild({
+      model: strippedModel,
+      fileStore,
+      payload: {
+        max_tokens: 128,
+        metadata: { user_id: existingUserId },
+        messages: [{ role: 'user', content: lazyEmojiUser }],
+      },
+    });
+    expect(getSpy).not.toHaveBeenCalled();
   });
 });

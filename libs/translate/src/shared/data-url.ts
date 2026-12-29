@@ -56,6 +56,11 @@ const stringOfBytes = (bytes: readonly number[]): string => {
   return value;
 };
 
+// Canonical base64 data URLs split their headers inline at spill time, so
+// `tryParseLazyDataURL` strips the header synchronously in memory. If a future
+// path needs to strip non-inline prefixes from spilled blobs without unspilling
+// the remainder, combine `readLazyTextPrefix` with a `dropPrefix` primitive on
+// `LazyText`.
 const tryParseLazyDataURL = (url: LazyText): ParsedDataURL | null => {
   const first = url.chunks[0];
   if (first?.kind !== 'inline') return null;
