@@ -1175,7 +1175,7 @@ describe('inbound large-request offloading', () => {
       const files = new TrackingFileStore();
       const putStreamSpy = vi.spyOn(files, 'putStream');
       const env = createTestPipelineEnv({ fileStore: files });
-      await env.repo.siteSettings.save({ siteName: null, offloadLargeRequestFields: setting });
+      await env.repo.siteSettings.save({ siteName: null, publicOrigin: null, offloadLargeRequestFields: setting });
       const bg: Promise<unknown>[] = [];
       initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
 
@@ -1278,7 +1278,7 @@ describe('inbound large-request offloading', () => {
     {
       const files = new TrackingFileStore();
       const env = createTestPipelineEnv({ fileStore: files });
-      await env.repo.siteSettings.save({ siteName: null, offloadLargeRequestFields: true });
+      await env.repo.siteSettings.save({ siteName: null, publicOrigin: null, offloadLargeRequestFields: true });
       const stageSpy = vi.spyOn(env.repo.spilledFiles, 'stageInboundPack');
       const deleteKeysSpy = vi.spyOn(files, 'deleteKeys');
       const bg: Promise<unknown>[] = [];
