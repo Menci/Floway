@@ -83,6 +83,21 @@ export const View = () => (
 `,
       },
       {
+        label: 'composite cluster on left side of || fallback in SettingsExpander action',
+        filePath: appFile,
+        expected: 'expanderCompositeAction',
+        code: `
+export const View = ({ hasPasskeys }: { hasPasskeys: boolean }) => (
+  <SettingsExpander
+    action={(hasPasskeys && <div><Text>2</Text><Button>Add</Button></div>) || <Button>Add</Button>}
+    header="Passkeys"
+  >
+    <div />
+  </SettingsExpander>
+);
+`,
+      },
+      {
         label: 'direct StatusBadge inside SettingsExpanderItem description',
         filePath: appFile,
         expected: 'statusBadgeInDescription',
@@ -114,18 +129,6 @@ export const View = () => (
     ];
 
     const allowedCases: Array<LintCase & { readonly label: string }> = [
-      {
-        label: 'Input directly inside SettingsCard action with no wrapper width',
-        filePath: appFile,
-        code: `
-export const View = () => (
-  <SettingsCard
-    action={<Field><Input /></Field>}
-    header="External URL"
-  />
-);
-`,
-      },
       {
         label: 'exported SETTINGS_CONTROL_WIDTH_CLASS for custom non-input box',
         filePath: appFile,

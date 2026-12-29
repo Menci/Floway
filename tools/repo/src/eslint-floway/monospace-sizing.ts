@@ -2,7 +2,7 @@
 // all web source files (Griffel makeStyles, inline styles, JSX className/props,
 // CSS-in-TS template strings, and Monaco editor configuration).
 
-import { propertyName, type AstNode, type RuleContext } from './types.ts';
+import { collectClassTokens, jsxElementName, propertyName, unwrapTsExpr, visitSubtree, type AstNode, type RuleContext } from './types.ts';
 
 const MONO_FONT_VALUE_RE = /fontFamilyMonospace|monospaceStack|\b(?:ui-)?monospace\b|\b(?:Meslo|Consolas|Menlo|SFMono|Courier)\b/i;
 const RAW_CSS_MONO_RE = /(?:^|[;{]\s*)(?:font-family|font)\s*:[^;\n}]*(?:fontFamilyMonospace|\b(?:ui-)?monospace\b|\b(?:Meslo|Consolas|Menlo|SFMono|Courier)\b)/i;
@@ -12,12 +12,8 @@ const OBSOLETE_MONO_SIZE_CLASSES = new Set(['mono-size-xs', 'mono-size-100']);
 const MONO_HTML_TAGS = new Set(['code', 'kbd', 'samp', 'pre']);
 const MONO_HELPER_NAMES = new Set(['monoTextStyle', 'monoEditorFont']);
 
-const jsxElementName = (node: AstNode): string | null => {
-  if (node.type === 'JSXIdentifier' && typeof node.name === 'string') return node.name;
-  return null;
-};
-
-const containsMonoFontRef = (node: AstNode | null | undefined): boolean => {
+const containsMonoFontRef = (expr: AstNode | null | undefined): boolean => {
+  const node = unwrapTsExpr(expr);
   if (!node) return false;
   switch (node.type) {
   case 'Literal':
@@ -28,7 +24,7 @@ const containsMonoFontRef = (node: AstNode | null | undefined): boolean => {
     return quasis.some(q => {
       const value = q.value as { raw?: string; cooked?: string } | undefined;
       return MONO_FONT_VALUE_RE.test(value?.cooked ?? value?.raw ?? '');
-    }) || expressions.some(expr => containsMonoFontRef(expr));
+    }) || expressions.some(sub => containsMonoFontRef(sub));
   }
   case 'Identifier':
     return typeof node.name === 'string' && MONO_FONT_VALUE_RE.test(node.name);
@@ -42,79 +38,12 @@ const containsMonoFontRef = (node: AstNode | null | undefined): boolean => {
   case 'BinaryExpression':
     return containsMonoFontRef(node.left as AstNode | undefined)
       || containsMonoFontRef(node.right as AstNode | undefined);
-  case 'TSAsExpression':
-  case 'TSSatisfiesExpression':
-  case 'TSNonNullExpression':
-    return containsMonoFontRef(node.expression as AstNode | undefined);
   default:
     return false;
   }
 };
 
 const stripCssComments = (text: string): string => text.replace(/\/\*[\s\S]*?\*\//g, '');
-
-const collectClassTokens = (
-  node: AstNode | null | undefined,
-  constStrings: ReadonlyMap<string, readonly string[]>,
-  out: string[],
-): void => {
-  if (!node) return;
-  switch (node.type) {
-  case 'Literal':
-    if (typeof node.value === 'string') {
-      for (const token of node.value.trim().split(/\s+/)) {
-        if (token) out.push(token);
-      }
-    }
-    return;
-  case 'TemplateLiteral': {
-    const quasis = (node.quasis as AstNode[] | undefined) ?? [];
-    const expressions = (node.expressions as AstNode[] | undefined) ?? [];
-    for (const q of quasis) {
-      const value = q.value as { raw?: string; cooked?: string } | undefined;
-      const text = value?.cooked ?? value?.raw ?? '';
-      for (const token of text.trim().split(/\s+/)) {
-        if (token) out.push(token);
-      }
-    }
-    for (const expr of expressions) collectClassTokens(expr, constStrings, out);
-    return;
-  }
-  case 'JSXExpressionContainer':
-    collectClassTokens(node.expression as AstNode | undefined, constStrings, out);
-    return;
-  case 'Identifier':
-    if (typeof node.name === 'string') {
-      const resolved = constStrings.get(node.name);
-      if (resolved) out.push(...resolved);
-    }
-    return;
-  case 'ConditionalExpression':
-    collectClassTokens(node.consequent as AstNode | undefined, constStrings, out);
-    collectClassTokens(node.alternate as AstNode | undefined, constStrings, out);
-    return;
-  case 'LogicalExpression':
-  case 'BinaryExpression':
-    collectClassTokens(node.left as AstNode | undefined, constStrings, out);
-    collectClassTokens(node.right as AstNode | undefined, constStrings, out);
-    return;
-  case 'ArrayExpression':
-    for (const el of (node.elements as Array<AstNode | null> | undefined) ?? []) {
-      collectClassTokens(el, constStrings, out);
-    }
-    return;
-  case 'CallExpression':
-    for (const arg of (node.arguments as AstNode[] | undefined) ?? []) {
-      collectClassTokens(arg, constStrings, out);
-    }
-    return;
-  case 'TSAsExpression':
-  case 'TSSatisfiesExpression':
-  case 'TSNonNullExpression':
-    collectClassTokens(node.expression as AstNode | undefined, constStrings, out);
-    return;
-  }
-};
 
 const isMonospaceFontAttr = (attr: AstNode): boolean => {
   const value = attr.value as AstNode | null | undefined;
@@ -143,26 +72,6 @@ const hasExplicitSizeProp = (opening: AstNode): boolean => {
       && (attr.name as AstNode | undefined)?.type === 'JSXIdentifier'
       && (attr.name as AstNode).name === 'size',
   );
-};
-
-const walkJsxForUnsizedText = (node: AstNode | null | undefined, onHit: (opening: AstNode) => void): void => {
-  if (!node || typeof node !== 'object') return;
-  if (node.type === 'JSXOpeningElement') {
-    const name = jsxElementName(node.name as AstNode);
-    if (name === 'Text' && !hasExplicitSizeProp(node)) onHit(node);
-  }
-  for (const [key, value] of Object.entries(node)) {
-    if (key === 'parent') continue;
-    if (Array.isArray(value)) {
-      for (const item of value) {
-        if (item && typeof item === 'object' && 'type' in item) {
-          walkJsxForUnsizedText(item as AstNode, onHit);
-        }
-      }
-    } else if (value && typeof value === 'object' && 'type' in value) {
-      walkJsxForUnsizedText(value as AstNode, onHit);
-    }
-  }
 };
 
 const isSpreadOfMonoHelper = (prop: AstNode): boolean => {
@@ -349,8 +258,10 @@ export const monospaceSizingRule = {
         }
 
         if (descriptionAttr) {
-          walkJsxForUnsizedText(descriptionAttr.value as AstNode | undefined, textOpening => {
-            context.report({ node: textOpening, messageId: 'unsizedTableCellDescriptionText' });
+          visitSubtree(descriptionAttr.value as AstNode | undefined, child => {
+            if (child.type === 'JSXOpeningElement' && jsxElementName(child.name as AstNode) === 'Text' && !hasExplicitSizeProp(child)) {
+              context.report({ node: child, messageId: 'unsizedTableCellDescriptionText' });
+            }
           });
         }
       },

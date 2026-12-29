@@ -148,7 +148,7 @@ export default function DashboardAdminSiteSettings({ loaderData }: Route.Compone
   }, [loaderData.siteName, loaderData.publicOrigin, loaderData.offloadLargeRequestFields, reset]);
 
   const draftPublicOrigin = useWatch({ control, name: 'publicOrigin' });
-  const draftPasskeyOrigin = describePasskeyOrigin(normalizePublicOrigin(draftPublicOrigin) || null);
+  const draftPasskeyOrigin = describePasskeyOrigin(draftPublicOrigin);
   const showIpPasskeyHint = !errors.publicOrigin && !draftPasskeyOrigin.ready && draftPasskeyOrigin.reason === 'ip-address';
 
   const offloadLabels: Record<OffloadChoice, string> = {
@@ -186,8 +186,9 @@ export default function DashboardAdminSiteSettings({ loaderData }: Route.Compone
   const publicOriginValidationMessage = (() => {
     const key = errors.publicOrigin?.message;
     if (!key) return undefined;
-    if (key === 'settings.site.validation.originNoPath' && URL.canParse(draftPublicOrigin.trim())) {
-      return t(key, { origin: new URL(draftPublicOrigin.trim()).origin });
+    if (key === 'settings.site.validation.originNoPath') {
+      const trimmed = draftPublicOrigin.trim();
+      return URL.canParse(trimmed) ? t(key, { origin: new URL(trimmed).origin }) : undefined;
     }
     return t(key);
   })();

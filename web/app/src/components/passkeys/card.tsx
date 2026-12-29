@@ -21,8 +21,6 @@ import {
   syncPasskeySignal,
 } from '../../auth/passkey';
 import { useTranslation } from '../../i18n/translation';
-import { useAuthStore } from '../../stores/auth-store';
-import { useBootstrapStore } from '../../stores/bootstrap-store';
 import { PASSKEY_NAME_MAX_LENGTH } from '@floway-dev/gateway-contracts';
 import { useLocale } from '@floway-dev/web-i18n';
 import { dateTime, relativeTime, shortDate, useNow } from '@floway-dev/web-lib';
@@ -112,11 +110,11 @@ function PasskeyMetadata({
 
 function AddPasskeyDialog({
   open,
-  onOpenChange,
+  onClose,
   onAdded,
 }: {
   open: boolean;
-  onOpenChange: (open: boolean) => void;
+  onClose: () => void;
   onAdded: (passkey: PasskeyRecord) => void;
 }) {
   const { t } = useTranslation();
@@ -140,19 +138,19 @@ function AddPasskeyDialog({
     setSubmitting(false);
     if (result.status === 'cancelled') return;
     if (result.status === 'error') {
-      setError(result.messageKey ? t(result.messageKey) : (result.message ?? t('settings.account.passkeys.errors.failed')));
+      setError('messageKey' in result ? t(result.messageKey) : result.message);
       return;
     }
     onAdded(result.passkey);
     toasts.succeed(t('settings.account.passkeys.addDialog.success'));
-    onOpenChange(false);
+    onClose();
   };
 
   return (
     <DialogShell
       actions={
         <DialogActions>
-          <Button disabled={submitting} onClick={() => onOpenChange(false)}>{t('ui.cancel')}</Button>
+          <Button disabled={submitting} onClick={onClose}>{t('ui.cancel')}</Button>
           <Button
             appearance="primary"
             disabledFocusable={submitting}
@@ -163,7 +161,7 @@ function AddPasskeyDialog({
           </Button>
         </DialogActions>
       }
-      onOpenChange={(_, data) => { if (!data.open && !submitting) onOpenChange(false); }}
+      onOpenChange={(_, data) => { if (!data.open && !submitting) onClose(); }}
       onSubmit={() => void handleSubmit(submit)()}
       open={open}
       title={<DialogTitle>{t('settings.account.passkeys.addDialog.title')}</DialogTitle>}
@@ -267,7 +265,7 @@ function RenamePasskeyDialog({
   );
 }
 
-export function AccountPasskeysCard({
+export function PasskeysCard({
   initialData,
   isAdmin,
   loadError,
@@ -279,9 +277,6 @@ export function AccountPasskeysCard({
   const { t } = useTranslation();
   const toasts = useOutcomeToasts();
   const now = useNow(RELATIVE_TIME_TICK_MS);
-  const replacePasskeyCount = useAuthStore(state => state.replacePasskeyCount);
-  const bootstrapRuntime = useBootstrapStore(state => state.runtime);
-  const bootstrapPasskey = useBootstrapStore(state => state.passkey);
 
   const [prevInitialData, setPrevInitialData] = useState(initialData);
   const [passkeys, setPasskeys] = useState<PasskeyRecord[]>(() => initialData?.passkeys ?? []);
@@ -297,24 +292,15 @@ export function AccountPasskeysCard({
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (initialData?.signal) {
-      void syncPasskeySignal(initialData.signal);
-    }
+    void syncPasskeySignal(initialData?.signal);
   }, [initialData]);
 
   const originState = initialData?.originState ?? null;
-  const sitePasskeysUnconfigured = originState !== null
-    ? !originState.ready
-    : bootstrapRuntime !== null && bootstrapPasskey === null;
-  if (!isAdmin && sitePasskeysUnconfigured) {
+  if (!isAdmin && originState !== null && !originState.ready) {
     return null;
   }
 
   const browserSupported = isPasskeySupportedInBrowser();
-  const originMismatch = originState?.ready === true
-    && typeof window !== 'undefined'
-    && window.location.origin !== originState.origin;
-
   const unavailableReason: string | null = (() => {
     if (originState === null) return null;
     if (!originState.ready) {
@@ -322,7 +308,7 @@ export function AccountPasskeysCard({
         ? t('settings.account.passkeys.unavailable.ipOrigin')
         : t('settings.account.passkeys.unavailable.missingOrigin');
     }
-    if (originMismatch) {
+    if (window.location.origin !== originState.origin) {
       return t('settings.account.passkeys.unavailable.originMismatch', { origin: originState.origin });
     }
     if (!browserSupported) return t('settings.account.passkeys.unavailable.unsupportedBrowser');
@@ -353,12 +339,10 @@ export function AccountPasskeysCard({
   }
 
   const hasPasskeys = passkeys.length > 0;
-  const canRegister = loadError === null && originState?.ready === true;
+  const canRegister = loadError === null;
 
   const handleAdded = (created: PasskeyRecord) => {
-    const next = [...passkeys, created];
-    setPasskeys(next);
-    replacePasskeyCount(next.length);
+    setPasskeys(current => [...current, created]);
     setRevealAfterAdd(true);
   };
 
@@ -366,9 +350,7 @@ export function AccountPasskeysCard({
     setPasskeys(current => current.map(item => item.id === updated.id ? updated : item));
   };
 
-  const handleConfirmDelete = async () => {
-    const target = deleteDialog.invocation?.value;
-    if (!target || busyDelete) return;
+  const handleConfirmDelete = async (target: PasskeyRecord) => {
     setBusyDelete(true);
     setDeleteError(null);
     const result = await deleteOwnPasskey(target.id);
@@ -380,7 +362,6 @@ export function AccountPasskeysCard({
     void syncPasskeySignal(result.data.signal);
     const next = passkeys.filter(item => item.id !== target.id);
     setPasskeys(next);
-    replacePasskeyCount(next.length);
     if (next.length === 0) setRevealAfterAdd(false);
     toasts.succeed(t('settings.account.passkeys.deleteDialog.success'));
     deleteDialog.close();
@@ -454,7 +435,7 @@ export function AccountPasskeysCard({
         <AddPasskeyDialog
           key={addDialog.invocation.key}
           onAdded={handleAdded}
-          onOpenChange={open => { if (!open) addDialog.close(); }}
+          onClose={addDialog.close}
           open={addDialog.isOpen}
         />
       )}
@@ -475,10 +456,10 @@ export function AccountPasskeysCard({
           error={deleteError}
           key={deleteDialog.invocation.key}
           message={t('settings.account.passkeys.deleteDialog.message', { name: deleteDialog.invocation.value.name })}
-          onConfirm={() => void handleConfirmDelete()}
+          onConfirm={() => void handleConfirmDelete(deleteDialog.invocation!.value)}
           onDismissError={() => setDeleteError(null)}
           onOpenChange={open => {
-            if (!open && !busyDelete) {
+            if (!open) {
               deleteDialog.close();
               setDeleteError(null);
             }

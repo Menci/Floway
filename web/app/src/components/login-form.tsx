@@ -101,10 +101,8 @@ export function LoginForm() {
     return () => window.removeEventListener('pageshow', onPageShow);
   }, []);
 
-  // Start passive Conditional UI autofill when passkeys are active on this origin.
   useEffect(() => {
-    if (passkey === null || publicOrigin === null) return;
-    if (typeof window === 'undefined' || window.location.origin !== publicOrigin) return;
+    if (passkey === null || window.location.origin !== publicOrigin) return;
     let active = true;
     void (async () => {
       if (!(await isPasskeyAutofillSupported()) || !active) return;
@@ -113,12 +111,12 @@ export function LoginForm() {
       if (result.status === 'ok') {
         void navigate('/dashboard/playground', { replace: true });
       } else if (result.status === 'error') {
-        setPasskeyError(result.messageKey ? t(result.messageKey) : (result.message ?? t('auth.passkey.failed')));
+        setPasskeyError('messageKey' in result ? t(result.messageKey) : result.message);
       }
     })();
     return () => {
       active = false;
-      void abortPendingPasskeyCeremony();
+      abortPendingPasskeyCeremony();
     };
   }, [navigate, passkey, publicOrigin, t]);
 
@@ -157,19 +155,19 @@ export function LoginForm() {
     setCredentialError(null);
     setPasskeyError(null);
 
-    if (publicOrigin !== null && typeof window !== 'undefined' && window.location.origin !== publicOrigin) {
+    if (publicOrigin !== null && window.location.origin !== publicOrigin) {
       setPasskeyError(t('auth.passkey.originMismatch', { origin: publicOrigin }));
       return;
     }
 
     setIsPasskeyPending(true);
     try {
-      await abortPendingPasskeyCeremony();
+      abortPendingPasskeyCeremony();
       const result = await signInWithPasskey({ useBrowserAutofill: false });
       if (result.status === 'ok') {
         void navigate('/dashboard/playground', { replace: true });
       } else if (result.status === 'error') {
-        setPasskeyError(result.messageKey ? t(result.messageKey) : (result.message ?? t('auth.passkey.failed')));
+        setPasskeyError('messageKey' in result ? t(result.messageKey) : result.message);
       }
     } finally {
       setIsPasskeyPending(false);
@@ -229,7 +227,7 @@ export function LoginForm() {
         <Field
           label={t('auth.login.password')}
           validationMessage={passwordMessage === null ? undefined : t(passwordMessage)}
-          validationState={passwordMessage === null ? 'error' : 'none'}
+          validationState={passwordMessage === null ? 'none' : 'error'}
         >
           <Input
             autoComplete="current-password"
@@ -266,7 +264,7 @@ export function LoginForm() {
         <>
           <div className="my-1 flex items-center gap-3" role="separator">
             <span className="flex-1 border-t border-t-solid border-fui-divider" />
-            <span className="text-fui-base200 text-fui-fg3">{t('auth.singleSignOn.divider')}</span>
+            <span className="text-fui-base200 text-fui-fg3">{t('auth.login.divider')}</span>
             <span className="flex-1 border-t border-t-solid border-fui-divider" />
           </div>
           <div className="grid gap-2">

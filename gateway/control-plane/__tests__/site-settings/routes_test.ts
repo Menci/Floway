@@ -91,6 +91,8 @@ test('clearing the name and resetting offload restores runtime defaults across n
     offload_large_request_fields: null,
     offload_large_request_fields_default: true,
   });
+  assertEquals((await put(null, '/', null)).status, 400);
+  assertEquals((await put(null, 'https://floway.example.com//', null)).status, 400);
   initRuntimeKind('node');
   assertEquals(await (await getBootstrap()).json(), {
     site_name: null,

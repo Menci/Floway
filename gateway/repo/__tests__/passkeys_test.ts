@@ -78,12 +78,9 @@ test.each([
   await repo.passkeyChallenges.create(authChallenge);
   await repo.passkeyChallenges.create(regChallenge);
 
-  // Wrong kind does not consume.
   expect(await repo.passkeyChallenges.take('chal-1', 'registration', '2026-12-29T00:02:00.000Z')).toBeNull();
-  // Valid take consumes atomically once.
   expect(await repo.passkeyChallenges.take('chal-1', 'authentication', '2026-12-29T00:02:00.000Z')).toEqual(authChallenge);
   expect(await repo.passkeyChallenges.take('chal-1', 'authentication', '2026-12-29T00:02:00.000Z')).toBeNull();
-  // Expired take returns null and removes the stale row.
   expect(await repo.passkeyChallenges.take('chal-reg', 'registration', '2026-12-29T00:02:00.000Z')).toBeNull();
 
   await repo.passkeyChallenges.create(sampleChallenge({ id: 'chal-exp', expiresAt: '2026-12-29T00:00:30.000Z' }));

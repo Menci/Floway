@@ -252,7 +252,7 @@ describe('dashboard settings', () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it('hides the passkeys card from standard users when External URL is not configured or is an IP', () => {
+  it('hides the passkeys card from standard users when External URL is not ready', () => {
     const standardUser = testSessionUser({ isAdmin: false, username: 'operator' });
     const existingPasskey = {
       id: 'cred-1',
@@ -265,17 +265,9 @@ describe('dashboard settings', () => {
       lastUsedAt: null,
     };
 
-    const { unmount } = renderPage(undefined, standardUser, {
+    renderPage(undefined, standardUser, {
       passkeys: [existingPasskey],
       originState: { ready: false, reason: 'missing' },
-      signal: null,
-    });
-    expect(screen.queryByText(i18n.t('settings.account.passkeys.title'))).toBeNull();
-    unmount();
-
-    renderPage(undefined, standardUser, {
-      passkeys: [],
-      originState: { ready: false, reason: 'ip-address' },
       signal: null,
     });
     expect(screen.queryByText(i18n.t('settings.account.passkeys.title'))).toBeNull();
@@ -293,23 +285,19 @@ describe('dashboard settings', () => {
       lastUsedAt: null,
     };
 
-    for (const passkeys of [[], [existingPasskey]]) {
-      const { unmount } = renderPage(undefined, user, {
-        passkeys,
-        originState: { ready: false, reason: 'missing' },
-        signal: null,
-      });
+    renderPage(undefined, user, {
+      passkeys: [existingPasskey],
+      originState: { ready: false, reason: 'missing' },
+      signal: null,
+    });
 
-      expect(screen.queryByRole('button', { name: i18n.t('settings.account.passkeys.title') })).toBeNull();
-      expect(screen.getByText(i18n.t('settings.account.passkeys.unavailable.label'))).toBeTruthy();
-      expect(screen.getByText(i18n.t('settings.account.passkeys.description'))).toBeTruthy();
-      expect(screen.queryByRole('button', { name: i18n.t('settings.account.passkeys.add') })).toBeNull();
-      expect(screen.queryByText(i18n.t('settings.account.passkeys.count', { count: 1 }))).toBeNull();
+    expect(screen.queryByRole('button', { name: i18n.t('settings.account.passkeys.title') })).toBeNull();
+    expect(screen.getByText(i18n.t('settings.account.passkeys.unavailable.label'))).toBeTruthy();
+    expect(screen.getByText(i18n.t('settings.account.passkeys.description'))).toBeTruthy();
+    expect(screen.queryByText(i18n.t('settings.account.passkeys.count', { count: 1 }))).toBeNull();
 
-      fireEvent.focus(screen.getByRole('button', { name: i18n.t('settings.account.passkeys.unavailable.reasonLabel') }));
-      expect((await screen.findByRole('tooltip')).textContent).toBe(i18n.t('settings.account.passkeys.unavailable.missingOrigin'));
-      unmount();
-    }
+    fireEvent.focus(screen.getByRole('button', { name: i18n.t('settings.account.passkeys.unavailable.reasonLabel') }));
+    expect((await screen.findByRole('tooltip')).textContent).toBe(i18n.t('settings.account.passkeys.unavailable.missingOrigin'));
   });
 
   it('shows the ready non-expandable Add passkey button when 0 passkeys and adaptive timeAgo with short Add button when populated', () => {

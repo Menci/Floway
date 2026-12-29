@@ -47,8 +47,8 @@ export const SETTINGS_CARD_TRIGGER_PROPS: Readonly<{ readonly [TRIGGER_MARKER]: 
 export const SETTINGS_CONTROL_WIDTH_CLASS = '!w-[var(--floway-settings-control-width,var(--winui-combo-box-min-width))] max-w-full';
 
 // Caps wide read-only action readouts (for example a copyable callback URI)
-// to a responsive desktop bound inside `SettingsCard` / `SettingsExpanderItem`
-// while expanding to full width once the row wraps below 476px.
+// to a responsive desktop bound inside a settings row, lifting the cap to full
+// width once the row wraps.
 export const SETTINGS_READOUT_MAX_WIDTH_CLASS = 'max-w-[var(--floway-settings-readout-max-width,100%)]';
 
 // SettingsCardWrapThreshold 476 and SettingsCardWrapNoIconThreshold 286. The
@@ -250,13 +250,19 @@ const useStyles = makeStyles({
     textAlign: 'start',
     width: '100%',
   },
-  // One shared control measure for trailing inputs and selects in a settings
-  // row so adjacent rows line up along one edge. Selects use it as a min-width
-  // so long option labels never clip; text inputs (and fields wrapping them)
-  // have no intrinsic content width and take it as their width, capped at 100%
-  // so wrapped narrow rows stay inside the card. The 200px measure is ours,
-  // matching CommunityToolkit's trailing control column while holding both
-  // cards and expanders to one edge.
+  // One shared control measure for trailing inputs, pickers, and selects in a
+  // settings row so adjacent rows line up along one edge. Bare Dropdown and
+  // Combobox controls read `--floway-select-min-width` as a min-width so long
+  // option labels can grow past it; text inputs, tag pickers, and Field-wrapped
+  // inputs, comboboxes, and tag pickers take `--floway-settings-control-width`
+  // as a fixed width (capped at 100% so a narrow container never overflows).
+  // The 200px measure departs from CommunityToolkit's 120px
+  // SettingsCardContentMinWidth while preserving its aligned trailing control
+  // column across both cards and expanders.
+  //
+  // Under WRAPPED, the action slot moves onto the row below at the icon column
+  // and switches its control width to 100%; `order: 1` keeps an expander's
+  // chevron on the header line.
   // https://github.com/CommunityToolkit/Windows/blob/c076d3dd722e43204ffbeb16057090f8498c8166/components/SettingsControls/src/SettingsCard/SettingsCard.xaml#L146-L170
   // https://github.com/CommunityToolkit/Windows/blob/c076d3dd722e43204ffbeb16057090f8498c8166/components/SettingsControls/src/SettingsCard/SettingsCard.xaml#L313-L345
   // https://github.com/CommunityToolkit/Windows/blob/c076d3dd722e43204ffbeb16057090f8498c8166/components/SettingsControls/src/SettingsCard/SettingsCard.xaml#L453-L458
@@ -264,8 +270,8 @@ const useStyles = makeStyles({
     '--floway-settings-control-width': '200px',
     '--floway-settings-readout-max-width': 'min(440px, 48cqi)',
     '--floway-select-min-width': 'var(--floway-settings-control-width)',
-    // Trailing controls stay at their natural width on desktop so long header
-    // descriptions never crush buttons onto two lines before the 476px wrap.
+    // Trailing controls keep their natural width before the row wraps so long
+    // header descriptions never crush buttons onto two lines.
     flexShrink: 0,
     // Above the disclosure's stretched target, so the control it holds keeps its
     // own clicks rather than opening the row.

@@ -3,8 +3,6 @@ import {
   generateRegistrationOptions,
   verifyAuthenticationResponse,
   verifyRegistrationResponse,
-  type AuthenticationResponseJSON,
-  type RegistrationResponseJSON,
 } from '@simplewebauthn/server';
 import type { Context } from 'hono';
 
@@ -17,7 +15,7 @@ import { openSession } from '../session.ts';
 import { describePasskeyOrigin, type PasskeyOriginState } from '@floway-dev/gateway-contracts';
 import { getRepo, type Passkey } from '@floway-dev/gateway-repo';
 import {
-  sessionIdFromContext,
+  authMethodFromContext,
   userFromContext,
   type AuthedContext,
   type CtxWithJson,
@@ -29,31 +27,10 @@ const DEFAULT_PASSKEY_NAME = 'Passkey';
 const EXTERNAL_PASSKEY_ERROR = 'This account signs in through single sign-on and cannot use passkeys.';
 const SESSION_REQUIRED_ERROR = 'Managing passkeys requires a signed-in dashboard session.';
 
-export interface PasskeyWire {
-  id: string;
-  name: string;
-  deviceType: Passkey['deviceType'];
-  backedUp: boolean;
-  transports: string[];
-  aaguid: string;
-  createdAt: string;
-  lastUsedAt: string | null;
-}
-
-export interface PasskeySignalState {
-  rpId: string;
-  userId: string;
-  userName: string;
-  allAcceptedCredentialIds: string[];
-}
-
 const encodePasskeyUserId = (userId: number): Uint8Array<ArrayBuffer> =>
   new TextEncoder().encode(String(userId));
 
-const encodePasskeyUserIdBase64url = (userId: number): string =>
-  encodeBase64url(encodePasskeyUserId(userId));
-
-const toPasskeyWire = (passkey: Passkey): PasskeyWire => ({
+const toPasskeyWire = (passkey: Passkey) => ({
   id: passkey.id,
   name: passkey.name,
   deviceType: passkey.deviceType,
@@ -74,11 +51,11 @@ const buildSignalState = (
   userId: number,
   userName: string,
   passkeys: readonly Passkey[],
-): PasskeySignalState | null =>
+) =>
   originState.ready
     ? {
         rpId: originState.rpId,
-        userId: encodePasskeyUserIdBase64url(userId),
+        userId: encodeBase64url(encodePasskeyUserId(userId)),
         userName,
         allAcceptedCredentialIds: passkeys.map(passkey => passkey.id),
       }
@@ -91,8 +68,6 @@ const loadOriginState = async () => {
     originState: describePasskeyOrigin(siteSettings.publicOrigin),
   };
 };
-
-// --- Public sign-in routes ---
 
 export const startPasskeyLogin = async (c: Context) => {
   c.header('Cache-Control', 'no-store');
@@ -142,8 +117,7 @@ export const finishPasskeyLogin = async (c: CtxWithJson<typeof passkeyLoginFinis
     return c.json({ error: 'This passkey sign-in attempt has expired. Try again.', code: 'expired' as const }, 400);
   }
 
-  const credentialId = typeof response.id === 'string' ? response.id : '';
-  const passkey = credentialId === '' ? null : await repo.passkeys.getById(credentialId);
+  const passkey = await repo.passkeys.getById(response.id);
   if (passkey === null) {
     return c.json({
       error: 'This passkey is no longer recognized by Floway.',
@@ -161,13 +135,6 @@ export const finishPasskeyLogin = async (c: CtxWithJson<typeof passkeyLoginFinis
     }, 400);
   }
 
-  if (await repo.externalIdentities.getByUserId(user.id) !== null) {
-    return c.json({
-      error: EXTERNAL_PASSKEY_ERROR,
-      code: 'external_account' as const,
-    }, 403);
-  }
-
   const publicKeyBytes = decodeCanonicalBase64url(passkey.publicKey);
   if (publicKeyBytes === null) {
     throw new Error(`Stored passkey ${passkey.id} has malformed publicKey`);
@@ -176,7 +143,7 @@ export const finishPasskeyLogin = async (c: CtxWithJson<typeof passkeyLoginFinis
   let verification: Awaited<ReturnType<typeof verifyAuthenticationResponse>>;
   try {
     verification = await verifyAuthenticationResponse({
-      response: response as unknown as AuthenticationResponseJSON,
+      response,
       expectedChallenge: challenge.challenge,
       expectedOrigin: originState.origin,
       expectedRPID: originState.rpId,
@@ -220,10 +187,8 @@ export const finishPasskeyLogin = async (c: CtxWithJson<typeof passkeyLoginFinis
   });
 };
 
-// --- Authenticated self-service routes ---
-
 export const listOwnPasskeys = async (c: AuthedContext) => {
-  if (!sessionIdFromContext(c)) {
+  if (authMethodFromContext(c) !== 'session') {
     return c.json({ error: SESSION_REQUIRED_ERROR }, 401);
   }
   const user = userFromContext(c);
@@ -241,7 +206,7 @@ export const listOwnPasskeys = async (c: AuthedContext) => {
 
 export const startPasskeyRegistration = async (c: AuthedContext) => {
   c.header('Cache-Control', 'no-store');
-  if (!sessionIdFromContext(c)) {
+  if (authMethodFromContext(c) !== 'session') {
     return c.json({ error: SESSION_REQUIRED_ERROR }, 401);
   }
   const user = userFromContext(c);
@@ -292,7 +257,7 @@ export const startPasskeyRegistration = async (c: AuthedContext) => {
 
 export const finishPasskeyRegistration = async (c: CtxWithJson<typeof passkeyRegisterFinishBody>) => {
   c.header('Cache-Control', 'no-store');
-  if (!sessionIdFromContext(c)) {
+  if (authMethodFromContext(c) !== 'session') {
     return c.json({ error: SESSION_REQUIRED_ERROR }, 401);
   }
   const user = userFromContext(c);
@@ -321,7 +286,7 @@ export const finishPasskeyRegistration = async (c: CtxWithJson<typeof passkeyReg
   let verification: Awaited<ReturnType<typeof verifyRegistrationResponse>>;
   try {
     verification = await verifyRegistrationResponse({
-      response: response as unknown as RegistrationResponseJSON,
+      response,
       expectedChallenge: challenge.challenge,
       expectedOrigin: originState.origin,
       expectedRPID: originState.rpId,
@@ -331,7 +296,7 @@ export const finishPasskeyRegistration = async (c: CtxWithJson<typeof passkeyReg
     return c.json({ error: 'Passkey registration verification failed. Try again.' }, 400);
   }
 
-  if (!verification.verified || !verification.registrationInfo) {
+  if (!verification.verified) {
     return c.json({ error: 'Passkey registration verification failed. Try again.' }, 400);
   }
 
@@ -340,11 +305,10 @@ export const finishPasskeyRegistration = async (c: CtxWithJson<typeof passkeyReg
     return c.json({ error: 'This passkey is already registered.' }, 409);
   }
 
-  const trimmedName = name?.trim() ?? '';
   const passkey: Passkey = {
     id: credential.id,
     userId: user.id,
-    name: trimmedName === '' ? DEFAULT_PASSKEY_NAME : trimmedName,
+    name: name ?? DEFAULT_PASSKEY_NAME,
     publicKey: encodeBase64url(credential.publicKey),
     counter: credential.counter,
     deviceType: credentialDeviceType,
@@ -364,7 +328,7 @@ export const finishPasskeyRegistration = async (c: CtxWithJson<typeof passkeyReg
 };
 
 export const renameOwnPasskey = async (c: CtxWithJson<typeof renamePasskeyBody>) => {
-  if (!sessionIdFromContext(c)) {
+  if (authMethodFromContext(c) !== 'session') {
     return c.json({ error: SESSION_REQUIRED_ERROR }, 401);
   }
   const user = userFromContext(c);
@@ -376,7 +340,7 @@ export const renameOwnPasskey = async (c: CtxWithJson<typeof renamePasskeyBody>)
 };
 
 export const deleteOwnPasskey = async (c: AuthedContext) => {
-  if (!sessionIdFromContext(c)) {
+  if (authMethodFromContext(c) !== 'session') {
     return c.json({ error: SESSION_REQUIRED_ERROR }, 401);
   }
   const user = userFromContext(c);

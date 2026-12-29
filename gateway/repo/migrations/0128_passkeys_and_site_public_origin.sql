@@ -12,8 +12,6 @@ SET public_origin = (
 )
 WHERE id = 1;
 
--- Rebuilt rather than ALTER TABLE ... DROP COLUMN because D1 rejects
--- DROP COLUMN on older-format tables.
 CREATE TABLE single_sign_on_settings_next (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),

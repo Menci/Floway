@@ -10,7 +10,6 @@ export const testSessionUser = (overrides: Partial<AuthUser> = {}): AuthUser => 
   canViewPermissions: true,
   canViewUpstreams: true,
   hasExternalIdentity: false,
-  passkeyCount: 0,
   preferences: { ...defaultUserPreferences },
   ...overrides,
 });

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { emailSchema, passkeyNameSchema, publicOriginError, singleSignOnSettingsSchema, USERNAME_PATTERN } from '../schemas.ts';
+import { emailSchema, passkeyNameSchema, publicOriginSchema, singleSignOnSettingsSchema, USERNAME_PATTERN } from '../schemas.ts';
 import { isRecord } from '../shared/field-validators.ts';
 import { PASSWORD_HASH_SCHEME } from '../shared/passwords.ts';
 import { parseUpstreamIdsValue } from '../shared/upstream-ids.ts';
@@ -10,7 +10,6 @@ import type { WithUpstreamKind } from '@floway-dev/gateway-catalog';
 import {
   CLIENT_SETTINGS_OVERRIDE_SCOPES,
   isWebSearchBackendName,
-  normalizePublicOrigin,
   parseClientSettingsOverrides,
   parsePerformanceOperation,
   parseUserPreferences,
@@ -587,15 +586,7 @@ const passkeySchema = z.object({
 // re-import of an export byte-identical.
 const siteSettingsSchema = z.object({
   siteName: z.string().max(64).nullable().transform(value => value == null || value.trim() === '' ? null : value.trim()),
-  publicOrigin: z.string().nullable().transform(value => {
-    if (value === null) return null;
-    const normalized = normalizePublicOrigin(value);
-    return normalized === '' ? null : normalized;
-  }).superRefine((value, ctx) => {
-    if (value === null) return;
-    const message = publicOriginError(value);
-    if (message !== null) ctx.addIssue({ code: 'custom', message });
-  }),
+  publicOrigin: publicOriginSchema,
   offloadLargeRequestFields: z.boolean().nullable(),
 }).strict();
 

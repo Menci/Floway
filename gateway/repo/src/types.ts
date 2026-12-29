@@ -276,7 +276,6 @@ export interface PasskeyChallengesRepo {
   take(id: string, kind: PasskeyChallengeKind, now: string): Promise<PasskeyChallenge | null>;
   deleteByUserId(userId: number): Promise<number>;
   deleteExpired(now: string): Promise<number>;
-  deleteAll(): Promise<void>;
 }
 
 export interface UsersRestoreInput {

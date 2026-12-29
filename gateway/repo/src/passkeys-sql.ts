@@ -6,7 +6,7 @@ import type {
   PasskeyChallengesRepo,
   PasskeysRepo,
 } from './types.ts';
-import { PASSKEY_DEVICE_TYPES, type PasskeyDeviceType } from '@floway-dev/gateway-contracts';
+import type { PasskeyDeviceType } from '@floway-dev/gateway-contracts';
 import type { SqlDatabase, SqlPreparedStatement, SqlResult } from '@floway-dev/platform';
 
 interface PasskeyRow {
@@ -15,7 +15,7 @@ interface PasskeyRow {
   name: string;
   public_key: string;
   counter: number;
-  device_type: string;
+  device_type: PasskeyDeviceType;
   backed_up: number;
   transports_json: string;
   aaguid: string;
@@ -36,7 +36,6 @@ interface PasskeyChallengeRow {
 
 const PASSKEY_COLUMNS = 'id, user_id, name, public_key, counter, device_type, backed_up, transports_json, aaguid, created_at, last_used_at';
 const PASSKEY_CHALLENGE_COLUMNS = 'id, kind, user_id, challenge, rp_id, origin, expires_at, created_at';
-const VALID_DEVICE_TYPES = new Set<string>(PASSKEY_DEVICE_TYPES);
 
 const requireChanges = (result: SqlResult, label: string): number => {
   if (result.meta.changes === undefined) {
@@ -53,20 +52,13 @@ const parseTransports = (raw: string, id: string): string[] => {
   return parsed;
 };
 
-const parseDeviceType = (raw: string, id: string): PasskeyDeviceType => {
-  if (!VALID_DEVICE_TYPES.has(raw)) {
-    throw new Error(`passkeys.device_type is invalid for ${id}: ${raw}`);
-  }
-  return raw as PasskeyDeviceType;
-};
-
 const toPasskey = (row: PasskeyRow): Passkey => ({
   id: row.id,
   userId: row.user_id,
   name: row.name,
   publicKey: row.public_key,
   counter: row.counter,
-  deviceType: parseDeviceType(row.device_type, row.id),
+  deviceType: row.device_type,
   backedUp: row.backed_up === 1,
   transports: parseTransports(row.transports_json, row.id),
   aaguid: row.aaguid,
@@ -250,9 +242,5 @@ export class SqlPasskeyChallengesRepo implements PasskeyChallengesRepo {
       .bind(now)
       .run();
     return requireChanges(result, 'passkeyChallenges.deleteExpired');
-  }
-
-  async deleteAll(): Promise<void> {
-    await this.db.prepare('DELETE FROM passkey_challenges').run();
   }
 }

@@ -9,9 +9,9 @@ import type { ControlPlaneGroup, ControlPlaneUser, ControlPlaneUserDirectory, Re
 import { GroupDialog } from '../components/groups/dialog';
 import type { GroupOption } from '../components/groups/field';
 import { GroupsMasterDetail } from '../components/groups/master-detail';
+import { CredentialsDialog } from '../components/users/credentials-dialog';
 import { UserDialog } from '../components/users/dialog';
 import { indexUserDirectory } from '../components/users/directory';
-import { PasswordDialog } from '../components/users/password-dialog';
 import { RemovedUsersTable } from '../components/users/removed-table';
 import { UsersTable } from '../components/users/table';
 import { useTranslation } from '../i18n/translation';
@@ -87,7 +87,7 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
     return params;
   });
   const editorDialog = useDialogInvocation<({ kind: 'create' } | { kind: 'edit'; user: ControlPlaneUser; groupIds: readonly number[] }) & { groups: readonly GroupOption[] }>();
-  const passwordDialog = useDialogInvocation<ControlPlaneUser>();
+  const credentialsDialog = useDialogInvocation<ControlPlaneUser>();
   const confirmDialog = useDialogInvocation<ConfirmedAction>();
   const groupDialog = useDialogInvocation<{ group?: ControlPlaneGroup }>();
 
@@ -248,7 +248,7 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
           filtered={needle !== ''}
           onDelete={openDeleteUser}
           onEdit={user => editorDialog.open({ kind: 'edit', user, groupIds: directoryIndex!.groupsByUser.get(user.id)!.map(group => group.id), groups: directoryIndex!.groupOptions })}
-          onResetPassword={passwordDialog.open}
+          onManageCredentials={credentialsDialog.open}
           users={visibleUsers!}
           groupsByUser={directoryIndex!.groupsByUser}
         /></ResourceListPanel> : needle && visibleGroups!.length === 0 ? <Panel><EmptyStateLine>{t('directory.groups.noMatches')}</EmptyStateLine></Panel> : <GroupsMasterDetail
@@ -309,12 +309,12 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
           onSaved={async id => { await refresh(); setSelectedGroupId(id); }}
           open={groupDialog.isOpen}
         />}
-        {passwordDialog.invocation && <PasswordDialog
-          open={passwordDialog.isOpen}
-          key={passwordDialog.invocation.key}
-          onOpenChange={open => { if (!open) passwordDialog.close(); }}
+        {credentialsDialog.invocation && <CredentialsDialog
+          open={credentialsDialog.isOpen}
+          key={credentialsDialog.invocation.key}
+          onOpenChange={open => { if (!open) credentialsDialog.close(); }}
           onSaved={refresh}
-          user={passwordDialog.invocation.value}
+          user={credentialsDialog.invocation.value}
         />}
         {confirmDialog.invocation && <ConfirmDialog
           actionIntent={confirmDialog.invocation.value.actionIntent}

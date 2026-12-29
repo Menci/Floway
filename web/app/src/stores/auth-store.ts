@@ -26,8 +26,6 @@ interface AuthStore {
   replaceEmail: (email: string | null) => void;
   /** Writes preferences the server has already accepted into the cached user. */
   replacePreferences: (preferences: UserPreferences) => void;
-  /** Writes the passkey count the server has already accepted into the cached user. */
-  replacePasskeyCount: (passkeyCount: number) => void;
 }
 
 let sessionRequest: {
@@ -124,12 +122,6 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
     const { session } = get();
     if (session === null) return;
     set({ session: { ...session, user: { ...session.user, preferences } } });
-  },
-
-  replacePasskeyCount: passkeyCount => {
-    const { session } = get();
-    if (session === null) return;
-    set({ session: { ...session, user: { ...session.user, passkeyCount } } });
   },
 }));
 

@@ -57,11 +57,11 @@ const zhHansCN = {
         identifier: '邮箱或用户名',
         password: '密码',
         submit: '登录',
+        divider: '或',
         genericError: '无法登录。请检查网关连接后重试。',
       },
       singleSignOn: {
         action: '使用 {{provider}} 登录',
-        divider: '或',
         failure: {
           cancelled: '单点登录已取消，或访问被身份提供商拒绝。',
           expired: '本次登录请求已过期，请重新登录。',
@@ -2060,7 +2060,6 @@ const zhHansCN = {
             nameMax: '最多输入 {{max}} 个字符。',
           },
           errors: {
-            unsupported: '当前浏览器不支持通行密钥。',
             alreadyRegistered: '此验证器已绑定到当前账号。',
             failed: '注册通行密钥失败，请重试。',
           },

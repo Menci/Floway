@@ -58,11 +58,11 @@ const en = {
         identifier: 'Email or username',
         password: 'Password',
         submit: 'Sign in',
+        divider: 'or',
         genericError: 'Unable to sign in. Check the gateway and try again.',
       },
       singleSignOn: {
         action: 'Sign in with {{provider}}',
-        divider: 'or',
         failure: {
           cancelled: 'Sign-in was canceled or denied by the identity provider.',
           expired: 'This sign-in request expired. Try signing in again.',
@@ -2092,7 +2092,6 @@ const en = {
             nameMax: 'Enter at most {{max}} characters.',
           },
           errors: {
-            unsupported: 'This browser does not support passkeys.',
             alreadyRegistered: 'This authenticator is already registered to your account.',
             failed: 'Could not register passkey. Try again.',
           },

@@ -72,7 +72,6 @@ test('/auth/login matches the username or email case-insensitively and rejects i
     email: 'alice@example.com',
     isAdmin: false,
     hasExternalIdentity: false,
-    passkeyCount: 0,
     canViewPermissions: false,
     canViewUpstreams: false,
     preferences: {

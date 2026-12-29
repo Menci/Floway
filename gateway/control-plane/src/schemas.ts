@@ -15,8 +15,10 @@
 // error messages. Repository model-aware writes own catalog versions and
 // invalidation. The schemas here describe the shape the dashboard sends.
 
+import type { AuthenticationResponseJSON } from '@simplewebauthn/server';
 import { z } from 'zod';
 
+import { isRecord } from './shared/field-validators.ts';
 import { accessPrincipalSchema, accessRecordInputSchema, accessTargetScopeSchema } from '@floway-dev/gateway-access-control';
 import {
   ANTHROPIC_MESSAGES_CACHE_TTL_VALUES,
@@ -26,13 +28,13 @@ import {
   isValidCodexAutoApprovalPattern,
   KEY_SOURCES,
   normalizeClientSettingsOverrides,
-  normalizePublicOrigin,
   OPENAI_RESPONSES_RETENTION_MAX_SECONDS,
   OPENAI_RESPONSES_RETENTION_MIN_SECONDS,
   OPENAI_RESPONSES_RETENTION_STEP_SECONDS,
   parsePublicOrigin,
   parseSignInUrl,
   PASSKEY_NAME_MAX_LENGTH,
+  type PublicOriginError,
   SINGLE_SIGN_ON_PROVIDER_NAME_MAX_LENGTH,
   SINGLE_SIGN_ON_SESSION_MAX_HOURS,
   RETENTION_MAX_SECONDS,
@@ -98,9 +100,46 @@ export const passkeyNameSchema = z.string()
   .min(1, { error: 'Passkey name is required' })
   .max(PASSKEY_NAME_MAX_LENGTH, { error: `Passkey name must be at most ${PASSKEY_NAME_MAX_LENGTH} characters` });
 
+const authenticatorAttachmentSchema = z.enum(['platform', 'cross-platform']);
+
+const clientExtensionResultsSchema = z.custom<AuthenticationResponseJSON['clientExtensionResults']>(
+  isRecord,
+  { error: 'clientExtensionResults must be an object' },
+);
+
+const authenticationResponseSchema = z.object({
+  id: z.string().min(1),
+  rawId: z.string().min(1),
+  type: z.literal('public-key'),
+  authenticatorAttachment: authenticatorAttachmentSchema.exactOptional(),
+  clientExtensionResults: clientExtensionResultsSchema,
+  response: z.object({
+    clientDataJSON: z.string().min(1),
+    authenticatorData: z.string().min(1),
+    signature: z.string().min(1),
+    userHandle: z.string().exactOptional(),
+  }),
+});
+
+const registrationResponseSchema = z.object({
+  id: z.string().min(1),
+  rawId: z.string().min(1),
+  type: z.literal('public-key'),
+  authenticatorAttachment: authenticatorAttachmentSchema.exactOptional(),
+  clientExtensionResults: clientExtensionResultsSchema,
+  response: z.object({
+    clientDataJSON: z.string().min(1),
+    attestationObject: z.string().min(1),
+    authenticatorData: z.string().exactOptional(),
+    transports: z.array(z.string()).exactOptional(),
+    publicKeyAlgorithm: z.number().exactOptional(),
+    publicKey: z.string().exactOptional(),
+  }),
+});
+
 export const passkeyLoginFinishBody = z.object({
   challengeId: z.string().min(1).max(128),
-  response: z.record(z.string(), z.unknown()),
+  response: authenticationResponseSchema,
 });
 
 export const passkeyRegisterFinishBody = z.object({
@@ -108,8 +147,9 @@ export const passkeyRegisterFinishBody = z.object({
   name: z.string()
     .trim()
     .max(PASSKEY_NAME_MAX_LENGTH, { error: `Passkey name must be at most ${PASSKEY_NAME_MAX_LENGTH} characters` })
-    .optional(),
-  response: z.record(z.string(), z.unknown()),
+    .transform(value => (value === '' ? undefined : value))
+    .exactOptional(),
+  response: registrationResponseSchema,
 });
 
 export const renamePasskeyBody = z.object({
@@ -511,15 +551,21 @@ export const updateAliasBody = aliasBodyCore.superRefine(aliasBodyRulesRefinemen
 
 export const SITE_NAME_MAX_LENGTH = 64;
 
-export const publicOriginError = (raw: string): string | null => {
-  const parsed = parsePublicOrigin(raw);
-  if (parsed.error === 'invalid') return 'External URL must be an absolute URL';
-  if (parsed.error === 'https-required') return 'External URL must use https, except on a loopback address';
-  if (parsed.error === 'origin-only') {
-    return `External URL must be an origin without a path, such as ${new URL(raw.trim()).origin}`;
-  }
-  return null;
+const formatPublicOriginError = (error: PublicOriginError, raw: string): string => {
+  if (error === 'invalid') return 'External URL must be an absolute URL';
+  if (error === 'https-required') return 'External URL must use https, except on a loopback address';
+  return `External URL must be an origin without a path, such as ${new URL(raw.trim()).origin}`;
 };
+
+export const publicOriginSchema = z.string().nullable().transform((value, ctx) => {
+  if (value === null || value.trim() === '') return null;
+  const parsed = parsePublicOrigin(value);
+  if (parsed.error !== null) {
+    ctx.addIssue({ code: 'custom', message: formatPublicOriginError(parsed.error, value) });
+    return z.NEVER;
+  }
+  return parsed.origin;
+});
 
 // An absent or blank name is the operator clearing the override; the built-in
 // default lives in the dashboard, not in the database.
@@ -528,18 +574,7 @@ export const siteSettingsBody = z.object({
     .max(SITE_NAME_MAX_LENGTH, { error: `site_name must be at most ${SITE_NAME_MAX_LENGTH} characters` })
     .nullish()
     .transform(value => value == null || value.trim() === '' ? null : value.trim()),
-  public_origin: z.string()
-    .nullish()
-    .transform(value => {
-      if (value == null) return null;
-      const normalized = normalizePublicOrigin(value);
-      return normalized === '' ? null : normalized;
-    })
-    .superRefine((value, ctx) => {
-      if (value === null) return;
-      const message = publicOriginError(value);
-      if (message !== null) ctx.addIssue({ code: 'custom', message });
-    }),
+  public_origin: publicOriginSchema,
   offload_large_request_fields: z.boolean().nullable(),
 });
 

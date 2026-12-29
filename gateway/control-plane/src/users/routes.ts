@@ -51,7 +51,7 @@ export const getUserDirectory = async (c: AuthedContext) => {
       user,
       preferencesByUser.get(user.id) ?? defaultUserPreferences,
       externalIdentityByUser.get(user.id) ?? null,
-      passkeyCountByUser.get(user.id) ?? 0,
+      passkeyCountByUser.get(user.id)!,
     )),
     groups: directory.groups,
     memberships: directory.memberships,

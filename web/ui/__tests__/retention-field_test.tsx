@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { uiEn } from '../src/locales/en';
 import { RetentionField, type RetentionValue } from '../src/retention-field';
+import { SETTINGS_CONTROL_WIDTH_CLASS } from '../src/settings-card';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
 const SECONDS_PER_DAY = 86_400;
@@ -15,8 +16,6 @@ const DUMP_PRESETS = [
   { seconds: 24 * 3600 },
   { seconds: 7 * 86400 },
 ] as const;
-
-const ROW_MEASURE_CLASS = '!w-[var(--floway-select-min-width,var(--winui-combo-box-min-width))]';
 
 type FieldProps = Parameters<typeof RetentionField>[0];
 
@@ -126,7 +125,10 @@ describe('retention field', () => {
     type(input, '9'.repeat(282));
 
     expect(input.hasAttribute('size')).toBe(false);
-    expect(input.closest('.fui-Combobox')?.classList.contains(ROW_MEASURE_CLASS)).toBe(true);
+    const combobox = input.closest('.fui-Combobox')!;
+    for (const token of SETTINGS_CONTROL_WIDTH_CLASS.split(/\s+/)) {
+      expect(combobox.classList.contains(token)).toBe(true);
+    }
   });
 
   // The placeholder here is a hint, so the faceplate's own placeholder fill

@@ -179,13 +179,15 @@ export {
 } from './metrics.ts';
 export {
   describePasskeyOrigin,
-  normalizePublicOrigin,
-  parsePublicOrigin,
-  parseSignInUrl,
   PASSKEY_DEVICE_TYPES,
   PASSKEY_NAME_MAX_LENGTH,
   type PasskeyDeviceType,
   type PasskeyOriginState,
+} from './passkeys.ts';
+export {
+  normalizePublicOrigin,
+  parsePublicOrigin,
+  parseSignInUrl,
   type PublicOriginError,
   type SignInUrlError,
 } from './public-origin.ts';

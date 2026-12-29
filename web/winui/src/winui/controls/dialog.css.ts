@@ -26,9 +26,8 @@ export const dialogCss = `
   overflow: hidden;
 }
 
-.floway-dialog-shell--compact.floway-dialog-shell--compact {
+.floway-dialog-shell--compact {
   --floway-dialog-max-width: min(430px, calc(100vw - 48px));
-  width: min(430px, calc(100vw - 48px));
 }
 
 /* 720px is our own measure for the widest editing forms -- the alias, API key

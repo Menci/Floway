@@ -5,19 +5,17 @@ import { getRepo, type User } from '@floway-dev/gateway-repo';
 
 export const describeSessionUser = async (user: User) => {
   const repo = getRepo();
-  const [canViewPermissionsValue, canViewUpstreamsValue, preferences, externalIdentity, passkeys] = await Promise.all([
+  const [canViewPermissionsValue, canViewUpstreamsValue, preferences, externalIdentity] = await Promise.all([
     canViewPermissions(user),
     canViewUpstreams(user),
     repo.userPreferences.get(user.id),
     repo.externalIdentities.getByUserId(user.id),
-    repo.passkeys.listByUserId(user.id),
   ]);
   return userToSessionWire(
     user,
     { canViewPermissions: canViewPermissionsValue, canViewUpstreams: canViewUpstreamsValue },
     preferences,
     externalIdentity !== null,
-    passkeys.length,
   );
 };
 

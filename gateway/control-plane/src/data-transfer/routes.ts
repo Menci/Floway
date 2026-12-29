@@ -137,14 +137,9 @@ const validateExternalIdentityMerge = (
 const validatePasskeyMerge = (
   passkeys: readonly Passkey[],
   existingPasskeys: readonly Passkey[],
-  existingIdentities: readonly ExternalIdentity[],
 ): string | null => {
   const existingById = new Map(existingPasskeys.map(passkey => [passkey.id, passkey]));
-  const existingExternalUserIds = new Set(existingIdentities.map(identity => identity.userId));
   for (const imported of passkeys) {
-    if (existingExternalUserIds.has(imported.userId)) {
-      return `user ${imported.userId} is bound to an external identity in this deployment and cannot have passkeys`;
-    }
     const existing = existingById.get(imported.id);
     if (existing !== undefined && existing.userId !== imported.userId) {
       return `passkey ${imported.id} already belongs to user ${existing.userId} in this deployment`;
@@ -296,7 +291,7 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
       ]);
       const identityError = validateExternalIdentityMerge(users, externalIdentities, existingUsers, existingIdentities);
       if (identityError) return c.json({ error: `invalid externalIdentities: ${identityError}` }, 400);
-      const passkeyError = validatePasskeyMerge(passkeys, existingPasskeys, existingIdentities);
+      const passkeyError = validatePasskeyMerge(passkeys, existingPasskeys);
       if (passkeyError) return c.json({ error: `invalid passkeys: ${passkeyError}` }, 400);
     }
     const importedUserIds = new Set(users.map(user => user.id));

@@ -35,7 +35,7 @@ export function UsersTable({
   filtered = false,
   onDelete,
   onEdit,
-  onResetPassword,
+  onManageCredentials,
   users,
   groupsByUser,
 }: {
@@ -44,7 +44,7 @@ export function UsersTable({
   filtered?: boolean | undefined;
   onDelete: (user: ControlPlaneUser) => void;
   onEdit: (user: ControlPlaneUser) => void;
-  onResetPassword: (user: ControlPlaneUser) => void;
+  onManageCredentials: (user: ControlPlaneUser) => void;
   users: ControlPlaneUser[];
   groupsByUser: ReadonlyMap<number, readonly ControlPlaneGroup[]>;
 }) {
@@ -111,7 +111,7 @@ export function UsersTable({
                       disabled={disabled}
                       icon={<KeyRegular />}
                       label={t('directory.users.actions.manageCredentialsNamed', { name: user.username })}
-                      onClick={() => onResetPassword(user)}
+                      onClick={() => onManageCredentials(user)}
                     />}
                     <TooltipIconButton
                       disabled={disabled}

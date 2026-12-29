@@ -14,7 +14,6 @@ export const userToSessionWire = (
   capabilities: SessionCapabilities,
   preferences: UserPreferences,
   hasExternalIdentity: boolean,
-  passkeyCount: number,
 ) => ({
   id: user.id,
   username: user.username,
@@ -22,7 +21,6 @@ export const userToSessionWire = (
   isAdmin: user.isAdmin,
   preferences,
   hasExternalIdentity,
-  passkeyCount,
   ...capabilities,
 });
 

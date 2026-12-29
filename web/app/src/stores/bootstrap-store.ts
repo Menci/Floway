@@ -13,7 +13,6 @@ interface BootstrapStore {
   passkey: BootstrapInfo['passkey'];
   // null = not read yet, or the deployment offers no single sign-on.
   singleSignOn: BootstrapInfo['single_sign_on'];
-  setSiteName: (siteName: string | null) => void;
   load: (signal?: AbortSignal) => Promise<ApiResult<BootstrapInfo>>;
   refresh: () => Promise<ApiResult<BootstrapInfo>>;
 }
@@ -40,8 +39,6 @@ export const useBootstrapStore = create<BootstrapStore>((set, get) => {
     runtime: null,
     passkey: null,
     singleSignOn: null,
-
-    setSiteName: siteName => set({ siteName }),
 
     // Boot calls this without surfacing errors so a transient failure leaves the
     // built-in wordmark in place; pages that depend on `runtime` inspect the

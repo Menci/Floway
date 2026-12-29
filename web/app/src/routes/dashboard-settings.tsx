@@ -12,7 +12,7 @@ import { listOwnPasskeys, type PasskeyListResponse } from '../api/passkeys';
 import { codexPreviewFromModelsResult, type CodexModelsPreview } from '../components/client-settings/codex-auto-approval-card';
 import { ClientSettingsSection } from '../components/client-settings/section';
 import { ClientSettingsSectionHeader } from '../components/client-settings/section-header';
-import { AccountPasskeysCard } from '../components/settings/passkeys-card';
+import { PasskeysCard } from '../components/passkeys/card';
 import { UserAvatar } from '../components/users/avatar';
 import { setLanguage } from '../i18n';
 import { useTranslation } from '../i18n/translation';
@@ -167,7 +167,7 @@ export default function DashboardSettings({ loaderData }: Route.ComponentProps) 
                 icon={<LockClosed24Regular />}
                 onClick={() => setPasswordOpen(true)}
               />
-              <AccountPasskeysCard
+              <PasskeysCard
                 initialData={loaderData.passkeys}
                 isAdmin={user.isAdmin}
                 loadError={loaderData.passkeysError}

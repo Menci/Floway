@@ -5,38 +5,36 @@ import {
   finishPasskeyRegistration,
   startPasskeyLogin,
   startPasskeyRegistration,
-  type PasskeyLoginFinishResponse,
   type PasskeyRecord,
   type PasskeySignal,
 } from '../api/passkeys';
+import type { TranslationKey } from '../i18n/translation';
 import { useAuthStore } from '../stores/auth-store';
 
 type SimpleWebAuthnBrowser = typeof import('@simplewebauthn/browser');
 
-let browserModulePromise: Promise<SimpleWebAuthnBrowser> | null = null;
-const loadBrowserModule = (): Promise<SimpleWebAuthnBrowser> => {
-  browserModulePromise ??= import('@simplewebauthn/browser');
-  return browserModulePromise;
+let loadedBrowserModule: SimpleWebAuthnBrowser | null = null;
+const loadBrowserModule = async (): Promise<SimpleWebAuthnBrowser> => {
+  loadedBrowserModule ??= await import('@simplewebauthn/browser');
+  return loadedBrowserModule;
 };
 
 export const isPasskeySupportedInBrowser = (): boolean =>
-  typeof window !== 'undefined' && typeof globalThis.PublicKeyCredential !== 'undefined';
+  typeof window !== 'undefined' && typeof globalThis.PublicKeyCredential === 'function';
 
 export const isPasskeyAutofillSupported = async (): Promise<boolean> => {
   if (!isPasskeySupportedInBrowser()) return false;
   const mod = await loadBrowserModule();
-  if (!mod.browserSupportsWebAuthn()) return false;
   return await mod.browserSupportsWebAuthnAutofill();
 };
 
-export const abortPendingPasskeyCeremony = async (): Promise<void> => {
-  if (!isPasskeySupportedInBrowser()) return;
-  const mod = await loadBrowserModule();
-  mod.WebAuthnAbortService.cancelCeremony();
+export const abortPendingPasskeyCeremony = (): void => {
+  loadedBrowserModule?.WebAuthnAbortService.cancelCeremony();
 };
 
-// Signal API calls are best-effort synchronization hints to passkey providers
-// (supported on Chrome/Edge 132+ and Safari 26+; unsupported on Firefox).
+// Signal API calls are best-effort synchronization hints to passkey providers;
+// unsupported browsers reject inside sendSignal(), so rejections are settled silently.
+// https://www.w3.org/TR/webauthn-3/#sctn-signal-methods
 export const syncPasskeySignal = async (signal: PasskeySignal | null | undefined): Promise<void> => {
   if (!signal || !isPasskeySupportedInBrowser()) return;
   const mod = await loadBrowserModule();
@@ -57,42 +55,26 @@ export const syncPasskeySignal = async (signal: PasskeySignal | null | undefined
   ]);
 };
 
-export const syncUnknownPasskeySignal = async (rpId: string, credentialId: string): Promise<void> => {
-  if (!isPasskeySupportedInBrowser()) return;
-  const mod = await loadBrowserModule();
-  await Promise.allSettled([
-    mod.sendSignal({
-      signalName: 'unknownCredential',
-      rpID: rpId,
-      credentialID: credentialId,
-    }),
-  ]);
-};
+const isCancellationError = (error: unknown, mod: SimpleWebAuthnBrowser): boolean =>
+  error instanceof mod.WebAuthnError
+  && (error.code === 'ERROR_CEREMONY_ABORTED' || error.name === 'NotAllowedError');
 
-const isCancellationError = (error: unknown, mod: SimpleWebAuthnBrowser): boolean => {
-  if (error instanceof mod.WebAuthnError) {
-    return error.code === 'ERROR_CEREMONY_ABORTED'
-      || error.name === 'NotAllowedError'
-      || error.name === 'AbortError';
-  }
-  return error instanceof DOMException && (error.name === 'NotAllowedError' || error.name === 'AbortError');
-};
+type PasskeyCeremonyError<TKey extends TranslationKey> =
+  | { readonly status: 'error'; readonly messageKey: TKey }
+  | { readonly status: 'error'; readonly message: string };
 
-export type PasskeySignInResult =
-  | { readonly status: 'ok'; readonly data: PasskeyLoginFinishResponse }
+type PasskeySignInResult =
+  | { readonly status: 'ok' }
   | { readonly status: 'cancelled' }
-  | { readonly status: 'error'; readonly messageKey?: string | undefined; readonly message?: string | undefined };
+  | PasskeyCeremonyError<'auth.passkey.unsupported' | 'auth.passkey.failed'>;
 
-export const signInWithPasskey = async (options?: {
-  useBrowserAutofill?: boolean | undefined;
+export const signInWithPasskey = async (options: {
+  useBrowserAutofill: boolean;
 }): Promise<PasskeySignInResult> => {
   if (!isPasskeySupportedInBrowser()) {
     return { status: 'error', messageKey: 'auth.passkey.unsupported' };
   }
   const mod = await loadBrowserModule();
-  if (!mod.browserSupportsWebAuthn()) {
-    return { status: 'error', messageKey: 'auth.passkey.unsupported' };
-  }
 
   const start = await startPasskeyLogin();
   if (start.error) {
@@ -103,7 +85,7 @@ export const signInWithPasskey = async (options?: {
   try {
     credential = await mod.startAuthentication({
       optionsJSON: start.data.options as unknown as PublicKeyCredentialRequestOptionsJSON,
-      useBrowserAutofill: options?.useBrowserAutofill ?? false,
+      useBrowserAutofill: options.useBrowserAutofill,
     });
   } catch (error) {
     if (isCancellationError(error, mod)) return { status: 'cancelled' };
@@ -112,34 +94,37 @@ export const signInWithPasskey = async (options?: {
 
   const finish = await finishPasskeyLogin({
     challengeId: start.data.challengeId,
-    response: credential as unknown as Record<string, unknown>,
+    response: credential,
   });
   if (finish.error) {
-    const body = finish.error.raw as { code?: unknown; rpId?: unknown } | undefined;
-    if (body?.code === 'unknown_credential' && typeof body.rpId === 'string') {
-      void syncUnknownPasskeySignal(body.rpId, credential.id);
+    const raw = finish.error.raw;
+    if (typeof raw === 'object' && raw !== null && 'code' in raw && raw.code === 'unknown_credential') {
+      void Promise.allSettled([
+        mod.sendSignal({
+          signalName: 'unknownCredential',
+          rpID: raw.rpId,
+          credentialID: credential.id,
+        }),
+      ]);
     }
     return { status: 'error', message: finish.error.message };
   }
 
   useAuthStore.getState().primeFromLogin(finish.data);
   void syncPasskeySignal(finish.data.signal);
-  return { status: 'ok', data: finish.data };
+  return { status: 'ok' };
 };
 
-export type PasskeyRegisterResult =
-  | { readonly status: 'ok'; readonly passkey: PasskeyRecord; readonly signal: PasskeySignal | null }
+type PasskeyRegisterResult =
+  | { readonly status: 'ok'; readonly passkey: PasskeyRecord }
   | { readonly status: 'cancelled' }
-  | { readonly status: 'error'; readonly messageKey?: string | undefined; readonly message?: string | undefined };
+  | PasskeyCeremonyError<
+    | 'settings.account.passkeys.errors.alreadyRegistered'
+    | 'settings.account.passkeys.errors.failed'
+  >;
 
 export const registerPasskey = async (name: string): Promise<PasskeyRegisterResult> => {
-  if (!isPasskeySupportedInBrowser()) {
-    return { status: 'error', messageKey: 'settings.account.passkeys.errors.unsupported' };
-  }
   const mod = await loadBrowserModule();
-  if (!mod.browserSupportsWebAuthn()) {
-    return { status: 'error', messageKey: 'settings.account.passkeys.errors.unsupported' };
-  }
 
   const start = await startPasskeyRegistration();
   if (start.error) {
@@ -163,12 +148,12 @@ export const registerPasskey = async (name: string): Promise<PasskeyRegisterResu
   const finish = await finishPasskeyRegistration({
     challengeId: start.data.challengeId,
     ...(trimmed === '' ? {} : { name: trimmed }),
-    response: attestation as unknown as Record<string, unknown>,
+    response: attestation,
   });
   if (finish.error) {
     return { status: 'error', message: finish.error.message };
   }
 
   void syncPasskeySignal(finish.data.signal);
-  return { status: 'ok', passkey: finish.data.passkey, signal: finish.data.signal };
+  return { status: 'ok', passkey: finish.data.passkey };
 };

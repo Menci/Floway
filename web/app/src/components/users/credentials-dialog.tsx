@@ -35,7 +35,7 @@ const passwordSchema = z.object({
   path: ['confirmation'],
 });
 
-export function PasswordDialog({ onOpenChange, open, onSaved, user }: {
+export function CredentialsDialog({ onOpenChange, open, onSaved, user }: {
   onOpenChange: (open: boolean) => void;
   open: boolean;
   onSaved: () => Promise<void>;
@@ -127,7 +127,7 @@ export function PasswordDialog({ onOpenChange, open, onSaved, user }: {
           onOpenChange(false);
         }}
         onOpenChange={nextOpen => {
-          if (!nextOpen && !removingPasskeys) {
+          if (!nextOpen) {
             setConfirmRemoveOpen(false);
             setRemoveError(null);
           }

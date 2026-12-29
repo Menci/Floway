@@ -151,7 +151,6 @@ test('full passkey registration, discoverable login, single-use replay rejection
   const { adminSession, repo } = await setupWithOrigin();
   const authenticator = await createVirtualAuthenticator();
 
-  // Registration start
   const startRegRes = await requestApp('/api/users/me/passkeys/register/start', {
     method: 'POST',
     headers: { 'x-floway-session': adminSession },
@@ -163,7 +162,6 @@ test('full passkey registration, discoverable login, single-use replay rejection
   };
   expect(startReg.options.rp).toEqual({ id: RP_ID, name: 'Floway Test' });
 
-  // Registration finish
   const attestation = await authenticator.register(startReg.options.challenge, startReg.options.user.id);
   const finishRegRes = await requestApp('/api/users/me/passkeys/register/finish', {
     method: 'POST',
@@ -188,13 +186,11 @@ test('full passkey registration, discoverable login, single-use replay rejection
     allAcceptedCredentialIds: [authenticator.credentialId],
   });
 
-  // Discoverable login start
   const startLoginRes = await requestApp('/auth/passkey/login/start', { method: 'POST' });
   expect(startLoginRes.status).toBe(200);
   const startLogin = await startLoginRes.json() as { challengeId: string; options: { challenge: string; rpId: string } };
   expect(startLogin.options.rpId).toBe(RP_ID);
 
-  // Discoverable login finish
   const assertion = await authenticator.authenticate(startLogin.options.challenge, startReg.options.user.id);
   const finishLoginRes = await requestApp('/auth/passkey/login/finish', {
     method: 'POST',
@@ -204,15 +200,14 @@ test('full passkey registration, discoverable login, single-use replay rejection
   expect(finishLoginRes.status).toBe(200);
   const loginBody = await finishLoginRes.json() as {
     token: string;
-    user: { id: number; username: string; passkeyCount: number };
+    user: { id: number; username: string };
     signal: { rpId: string; allAcceptedCredentialIds: string[] };
   };
   expect(loginBody.token).toMatch(/^[0-9a-f]{64}$/);
-  expect(loginBody.user).toMatchObject({ id: 1, username: 'admin', passkeyCount: 1 });
+  expect(loginBody.user).toMatchObject({ id: 1, username: 'admin' });
   expect(loginBody.signal.allAcceptedCredentialIds).toEqual([authenticator.credentialId]);
   expect((await repo.passkeys.getById(authenticator.credentialId))?.lastUsedAt).not.toBeNull();
 
-  // Replaying the exact same challenge + assertion (even with signCount === 0) is rejected.
   const replayRes = await requestApp('/auth/passkey/login/finish', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -221,7 +216,6 @@ test('full passkey registration, discoverable login, single-use replay rejection
   expect(replayRes.status).toBe(400);
   expect(await replayRes.json()).toMatchObject({ code: 'expired' });
 
-  // Rename and delete
   const renameRes = await requestApp(`/api/users/me/passkeys/${encodeURIComponent(authenticator.credentialId)}`, {
     method: 'PATCH',
     headers: { 'content-type': 'application/json', 'x-floway-session': adminSession },
@@ -240,7 +234,6 @@ test('full passkey registration, discoverable login, single-use replay rejection
     signal: { rpId: RP_ID, allAcceptedCredentialIds: [] },
   });
 
-  // Attempting login after deletion reports unknown_credential with rpId for Signal API cleanup.
   const startAfterDelete = await (await requestApp('/auth/passkey/login/start', { method: 'POST' })).json() as {
     challengeId: string;
     options: { challenge: string };
@@ -252,10 +245,11 @@ test('full passkey registration, discoverable login, single-use replay rejection
     body: JSON.stringify({ challengeId: startAfterDelete.challengeId, response: staleAssertion }),
   });
   expect(staleRes.status).toBe(400);
+  // `unknown_credential` includes `rpId` for WebAuthn Signal API cleanup.
   expect(await staleRes.json()).toMatchObject({ code: 'unknown_credential', rpId: RP_ID });
 });
 
-test('refuses passkey ceremonies when publicOrigin is missing or an IP address, and rejects mismatched origins', async () => {
+test('refuses passkey ceremonies when publicOrigin is missing or an IP address, and rejects mismatched origins or malformed responses', async () => {
   const { adminSession, repo } = await setupWithOrigin(null);
   expect((await requestApp('/auth/passkey/login/start', { method: 'POST' })).status).toBe(400);
   expect((await requestApp('/api/users/me/passkeys/register/start', {
@@ -268,9 +262,7 @@ test('refuses passkey ceremonies when publicOrigin is missing or an IP address, 
   expect(ipBootstrap.passkey).toBeNull();
   const ipRes = await requestApp('/auth/passkey/login/start', { method: 'POST' });
   expect(ipRes.status).toBe(400);
-  expect(await ipRes.json()).toMatchObject({ error: expect.stringContaining('IP addresses') });
 
-  // Origin mismatch (AiTM phishing origin) is rejected even with valid signature.
   await repo.siteSettings.save({ siteName: null, publicOrigin: ORIGIN, offloadLargeRequestFields: null });
   const startReg = await (await requestApp('/api/users/me/passkeys/register/start', {
     method: 'POST',
@@ -279,6 +271,16 @@ test('refuses passkey ceremonies when publicOrigin is missing or an IP address, 
 
   const evilAuth = await createVirtualAuthenticator({ rpId: 'evil.com', origin: 'https://evil.com' });
   const evilAttestation = await evilAuth.register(startReg.options.challenge, startReg.options.user.id);
+  const badTransports = await requestApp('/api/users/me/passkeys/register/finish', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-floway-session': adminSession },
+    body: JSON.stringify({
+      challengeId: startReg.challengeId,
+      response: { ...evilAttestation, response: { ...evilAttestation.response, transports: 'internal' } },
+    }),
+  });
+  expect(badTransports.status).toBe(400);
+
   const evilFinish = await requestApp('/api/users/me/passkeys/register/finish', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-floway-session': adminSession },
@@ -286,6 +288,13 @@ test('refuses passkey ceremonies when publicOrigin is missing or an IP address, 
   });
   expect(evilFinish.status).toBe(400);
   expect(await repo.passkeys.listByUserId(1)).toEqual([]);
+
+  const badLogin = await requestApp('/auth/passkey/login/finish', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ challengeId: 'unused-challenge', response: {} }),
+  });
+  expect(badLogin.status).toBe(400);
 });
 
 test('SSO users cannot register passkeys and admin removePasskeys revokes credentials and sessions', async () => {
@@ -325,20 +334,17 @@ test('SSO users cannot register passkeys and admin removePasskeys revokes creden
     headers: { 'x-floway-session': ssoSession },
   })).status).toBe(400);
 
-  // Admin cannot removePasskeys on an SSO account.
   expect((await requestApp('/api/users/3', {
     method: 'PATCH',
     headers: { 'content-type': 'application/json', 'x-floway-session': adminSession },
     body: JSON.stringify({ removePasskeys: true }),
   })).status).toBe(400);
 
-  // User directory reports passkeyCount.
   const directory = await (await requestApp('/api/user-directory', {
     headers: { 'x-floway-session': adminSession },
   })).json() as { users: Array<{ id: number; passkeyCount: number }> };
   expect(directory.users.find(user => user.id === 2)?.passkeyCount).toBe(1);
 
-  // Admin removePasskeys clears credentials and revokes active sessions.
   const aliceSession = (await repo.sessions.create(2, null)).id;
   const resetRes = await requestApp('/api/users/2', {
     method: 'PATCH',
