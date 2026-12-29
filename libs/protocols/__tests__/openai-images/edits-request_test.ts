@@ -8,7 +8,6 @@ import {
 import {
   createLazyText,
   encodeBase64,
-  encodeHex,
   isLazyText,
   rawJsonNumber,
   type ExternalBlobRef,
@@ -96,17 +95,15 @@ test('serializeOpenAIImagesEditsRequest uses singular image for one upload and i
   });
 });
 
-test('serializeOpenAIImagesEditsRequest and JsonPayload preserve lazy base64 blobs without unspilling', async () => {
+test('serializeOpenAIImagesEditsRequest and JsonPayload preserve lazy base64 blobs without unspilling', () => {
   const raw = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x11, 0x22, 0x33]);
   const b64 = encodeBase64(raw);
-  const sha256 = encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', raw)));
   const binaryBlob: ExternalBlobRef = {
     fileKey: 'blobs/img-lazy.bin',
     encoding: 'base64-binary',
     rawByteLength: raw.byteLength,
     textByteLength: b64.length,
     jsonEscapedByteLength: b64.length,
-    sha256,
   };
   const lazyB64 = createLazyText([{ kind: 'blob', blob: binaryBlob }]) as LazyText;
   const lazyFile: UploadedFile = {
@@ -172,7 +169,6 @@ test('serializeOpenAIImagesEditsRequest and JsonPayload preserve lazy base64 blo
     rawByteLength: utf8Bytes.byteLength,
     textByteLength: utf8Bytes.byteLength,
     jsonEscapedByteLength: utf8Bytes.byteLength,
-    sha256: encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', utf8Bytes))),
   };
   const fallbackCases: LazyText[] = [
     createLazyText([
