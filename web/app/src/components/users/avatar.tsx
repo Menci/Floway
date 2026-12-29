@@ -13,7 +13,7 @@ const failedAvatarUrls = new Set<string>();
 // https://github.com/microsoft/fluentui/blob/4aa1084999a8c1ac7245724ad6c76210fe80acf6/packages/react-components/react-avatar/library/src/components/Avatar/useAvatar.tsx#L35-L39
 export function UserAvatar({ email, size = 24, username }: {
   email?: string | null | undefined;
-  size?: 24 | 32 | undefined;
+  size?: 20 | 24 | 32 | undefined;
   username: string;
 }) {
   const normalized = email?.trim() ?? '';

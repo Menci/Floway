@@ -52,9 +52,18 @@ const useStyles = makeStyles({
     paddingLeft: '8px',
     paddingRight: '14px',
     paddingTop: '6px',
+    // Fluent's sharedNavStyles writes invalid `align-items: top` on the grid
+    // icon slot, which browsers drop to `normal` (top-aligned), and leaves
+    // flex-shrink at 1 so the 14px trailing padding squeezes the slot to 20px
+    // in the 40px collapsed rail; keep the 24px slot rigid and centered so
+    // full-bleed 20px icons like the account avatar stay at 2..22px in both
+    // expanded and collapsed states.
     '& > span:first-of-type': {
+      alignItems: 'center',
+      flexShrink: 0,
       fontSize: '24px',
       height: '24px',
+      justifyItems: 'center',
       width: '24px',
     },
     '& svg': {
@@ -418,9 +427,11 @@ export function Sidebar({
       <NavDrawerFooter className="!bg-transparent !gap-y-1 !px-4 !py-3">
         <div className="grid gap-y-1 relative w-full" data-sidebar-list-clip="" ref={footerRef}>
           <NavSelectionIndicator containerRef={footerRef} inset={NAV_INDICATOR_INSET} otherListIs="above" selectedValue={selectedValue} />
+          {/* Full-bleed 20px disc matches the ~20px painted ink of the 24-cut
+              sidebar icons inside the centered 24px slot. */}
           <SidebarLink
             collapsed={collapsed}
-            icon={<UserAvatar email={user.email} username={user.username} />}
+            icon={<UserAvatar email={user.email} size={20} username={user.username} />}
             label={user.username}
             onNavigate={onNavigate}
             pending={pendingValue === accountPage.to}
