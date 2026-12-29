@@ -6,6 +6,7 @@ import type {
   UpstreamRecord,
 } from '../../api/types';
 import { i18n } from '../../i18n';
+import { useBootstrapStore } from '../../stores/bootstrap-store';
 import { upstreamWebRegistry } from '../../upstreams';
 import type { UpstreamEditLevel } from '@floway-dev/gateway-access-control';
 import type { RuntimeInfo } from '@floway-dev/gateway-contracts';
@@ -80,17 +81,17 @@ export const upstreamDefaultNameFor = (kind: UpstreamKind): string => {
 // Proxy names are part of an upstream's readable configuration, so every
 // editor loads them; only changing the fallback list needs Full.
 export const loadEditorAux = async (upstreamId?: string): Promise<EditorAuxData> => {
-  const runtimePromise = callApi(() => api.api['runtime-info'].$get());
+  const bootstrapPromise = useBootstrapStore.getState().load();
   const result = upstreamId === undefined
     ? await callApi(() => api.api.proxies.$get())
     : await callApi(() => api.api['proxy-options'].$get({ query: { upstream_id: upstreamId } }));
   if (result.error) throw new Error(result.error.message);
   const proxies = result.data.map(proxy => ({ id: proxy.id, name: proxy.name }));
-  const runtime = await runtimePromise;
-  if (runtime.error) throw new Error(runtime.error.message);
+  const bootstrap = await bootstrapPromise;
+  if (bootstrap.error) throw new Error(bootstrap.error.message);
   return {
     proxies,
-    runtime: runtime.data,
+    runtime: bootstrap.data.runtime,
   };
 };
 

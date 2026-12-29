@@ -486,7 +486,7 @@ test('SQL hydration retries with every current item identity column after a repl
   expect(await repo.openaiResponsesItems.lookupMany(replacement.apiKeyId, [replacement.id], 0)).toEqual([replacement]);
 });
 
-test('SQL adopts same-tenant staged inbound-json-blob leaves zero-copy, copies on second reference or foreign tenant, and reclaims unadopted blobs', async () => {
+test('SQL stream-copies ranged inbound pack slices into standalone persistent blobs and reclaims staged pack files', async () => {
   const db = await createSqliteTestDb();
   const files = new MemoryFileStore();
   const repo = new SqlRepo(db, files);
@@ -496,33 +496,29 @@ test('SQL adopts same-tenant staged inbound-json-blob leaves zero-copy, copies o
   vi.useFakeTimers();
   vi.setSystemTime(now);
   await saveKeyWithRetention(repo, 2 * RETENTION_SECONDS);
-  await saveKeyWithRetention(repo, 2 * RETENTION_SECONDS, {
-    id: 'key-b',
-    key: 'raw-key-b',
-    serverSecret: '22'.repeat(32),
-  });
 
-  const hasherB = createOpenAIResponsesContentHasher('22'.repeat(32));
+  const imgBytes1 = new Uint8Array(40 * 1024).map((_, i) => (i * 13 + 7) & 0xff);
+  const imgBytes2 = new Uint8Array(40 * 1024).map((_, i) => (i * 19 + 3) & 0xff);
+  const packBytes = new Uint8Array(imgBytes1.byteLength + imgBytes2.byteLength);
+  packBytes.set(imgBytes1, 0);
+  packBytes.set(imgBytes2, imgBytes1.byteLength);
 
-  const makeInboundBlobLeaf = async (
-    ownerApiKeyId: string,
-    contentHasher: ReturnType<typeof createOpenAIResponsesContentHasher>,
-    seq: number,
-    rawBytes: Uint8Array,
-  ) => {
-    const fileKey = `inbound-json-blobs/v1/${ownerApiKeyId}/req-1/${seq}.bin`;
+  const packKey = 'inbound-json-blobs/v1/key-a/req-1.pack';
+  await files.put(packKey, packBytes);
+  await repo.spilledFiles.stageInboundBlob(packKey, 'key-a', 'req-1', now + 60_000);
+
+  const makePackSliceLeaf = async (byteOffset: number, rawBytes: Uint8Array) => {
     const b64 = encodeBase64(rawBytes);
     const b64Bytes = new TextEncoder().encode(b64);
-    const hasher = contentHasher.createBlobTextHasher();
+    const hasher = TEST_HASHER.createBlobTextHasher();
     hasher.updateBytes(b64Bytes);
-    await files.put(fileKey, rawBytes);
-    await repo.spilledFiles.stageInboundBlob(fileKey, ownerApiKeyId, 'req-1', seq, now + 60_000);
     const lazy = createLazyText([
       { kind: 'inline', text: 'data:image/png;base64,' },
       {
         kind: 'blob',
         blob: {
-          fileKey,
+          fileKey: packKey,
+          byteOffset,
           encoding: 'base64-binary',
           rawByteLength: rawBytes.byteLength,
           textByteLength: b64Bytes.byteLength,
@@ -532,105 +528,65 @@ test('SQL adopts same-tenant staged inbound-json-blob leaves zero-copy, copies o
         },
       },
     ]);
-    return { fileKey, lazy, flat: `data:image/png;base64,${b64}` };
+    return { lazy, flat: `data:image/png;base64,${b64}` };
   };
 
-  const imgBytes1 = new Uint8Array(40 * 1024).map((_, i) => (i * 13 + 7) & 0xff);
-  const imgBytes2 = new Uint8Array(40 * 1024).map((_, i) => (i * 19 + 3) & 0xff);
-  const blob1 = await makeInboundBlobLeaf('key-a', TEST_HASHER, 0, imgBytes1);
-  const blobUnadopted = await makeInboundBlobLeaf('key-a', TEST_HASHER, 1, imgBytes2);
+  const slice1 = await makePackSliceLeaf(0, imgBytes1);
+  const slice2 = await makePackSliceLeaf(imgBytes1.byteLength, imgBytes2);
 
   const getSpy = vi.spyOn(files, 'get');
-  const putSpy = vi.spyOn(files, 'put');
+  const getStreamSpy = vi.spyOn(files, 'getStream');
+  const putStreamSpy = vi.spyOn(files, 'putStream');
 
-  const item1Payload = {
+  const itemPayload = {
     item: {
       type: 'message',
-      id: 'msg-adopt-1',
+      id: 'msg-pack-1',
       role: 'user',
-      content: [{ type: 'input_image', image_url: blob1.lazy }],
+      content: [
+        { type: 'input_image', image_url: slice1.lazy },
+        { type: 'input_image', image_url: slice2.lazy },
+      ],
     },
   };
   await repo.openaiResponsesItems.insertMany([{
-    id: 'msg-adopt-1',
+    id: 'msg-pack-1',
     apiKeyId: 'key-a',
-    payload: item1Payload,
-    itemHash: TEST_HASHER.hashValue(item1Payload.item),
+    payload: itemPayload,
+    itemHash: TEST_HASHER.hashValue(itemPayload.item),
     refreshedAt: now,
   }], 0);
 
+  // Copies stream via ranged getStream() -> putStream() without buffering via get().
   expect(getSpy).toHaveBeenCalledTimes(0);
-  expect(putSpy).toHaveBeenCalledTimes(0);
+  expect(getStreamSpy).toHaveBeenCalledTimes(2);
+  expect(putStreamSpy).toHaveBeenCalledTimes(2);
 
-  const adoptedRow = await db.prepare(
-    'SELECT owner_kind, owner_key, state FROM spilled_files WHERE file_key = ?',
-  ).bind(blob1.fileKey).first<{ owner_kind: string; owner_key: string; state: string }>();
-  expect(adoptedRow).toEqual({
-    owner_kind: 'responses-item-blob',
-    owner_key: JSON.stringify(['key-a', 'msg-adopt-1', 0]),
-    state: 'owned',
-  });
-
+  // Request teardown claims and deletes the temporary pack while persistent copies stay intact.
   const token = 'claim-req-1';
-  const claimed = await repo.spilledFiles.claimStagedInboundBlobs(token, [blob1.fileKey, blobUnadopted.fileKey], now);
-  expect(claimed).toEqual([blobUnadopted.fileKey]);
-  await files.deleteKeys(claimed);
+  expect(await repo.spilledFiles.claimStagedInboundBlob(token, packKey, now)).toBe(true);
+  await files.deleteKeys([packKey]);
   await repo.spilledFiles.acknowledge(token);
-  expect(await files.get(blobUnadopted.fileKey)).toBeNull();
-  expect(await files.get(blob1.fileKey)).not.toBeNull();
+  expect(await files.get(packKey)).toBeNull();
 
-  const item2Payload = {
-    item: {
-      type: 'message',
-      id: 'msg-adopt-2',
-      role: 'user',
-      content: [{ type: 'input_image', image_url: blob1.lazy }],
-    },
-  };
-  await repo.openaiResponsesItems.insertMany([{
-    id: 'msg-adopt-2',
-    apiKeyId: 'key-a',
-    payload: item2Payload,
-    itemHash: TEST_HASHER.hashValue(item2Payload.item),
-    refreshedAt: now,
-  }], 0);
-
-  const item2Blob = await db.prepare(
-    "SELECT file_key FROM responses_item_blobs WHERE api_key_id = 'key-a' AND item_id = 'msg-adopt-2'",
-  ).first<{ file_key: string }>();
-  expect(item2Blob?.file_key).toBeDefined();
-  expect(item2Blob!.file_key).not.toBe(blob1.fileKey);
-
-  const blobCross = await makeInboundBlobLeaf('key-a', hasherB, 2, imgBytes2);
-  const foreignPayload = {
-    item: {
-      type: 'message',
-      id: 'msg-foreign-copy',
-      role: 'user',
-      content: [{ type: 'input_image', image_url: blobCross.lazy }],
-    },
-  };
-  await repo.openaiResponsesItems.insertMany([{
-    id: 'msg-foreign-copy',
-    apiKeyId: 'key-b',
-    payload: foreignPayload,
-    itemHash: hasherB.hashValue(foreignPayload.item),
-    refreshedAt: now,
-  }], 0);
-  expect((await db.prepare('SELECT owner_kind, state FROM spilled_files WHERE file_key = ?').bind(blobCross.fileKey).first<{ owner_kind: string; state: string }>()))
-    .toEqual({ owner_kind: 'inbound-json-blob', state: 'staged' });
-
-  await collectSpilledFiles(now + 120_000);
-  expect(await files.get(blobCross.fileKey)).toBeNull();
-  expect(await db.prepare('SELECT file_key FROM spilled_files WHERE file_key = ?').bind(blobCross.fileKey).first()).toBeNull();
-
-  const loaded = await repo.openaiResponsesItems.lookupMany('key-a', ['msg-adopt-1'], 0);
+  const loaded = await repo.openaiResponsesItems.lookupMany('key-a', ['msg-pack-1'], 0);
   expect(await unspillAllLazyText(loaded[0]!.payload, files)).toEqual({
     item: {
       type: 'message',
-      id: 'msg-adopt-1',
+      id: 'msg-pack-1',
       role: 'user',
-      content: [{ type: 'input_image', image_url: blob1.flat }],
+      content: [
+        { type: 'input_image', image_url: slice1.flat },
+        { type: 'input_image', image_url: slice2.flat },
+      ],
     },
   });
+
+  // Orphaned pack left behind by a crashed request is swept after its grace window.
+  const orphanKey = 'inbound-json-blobs/v1/key-a/req-orphan.pack';
+  await files.put(orphanKey, imgBytes1);
+  await repo.spilledFiles.stageInboundBlob(orphanKey, 'key-a', 'req-orphan', now + 60_000);
+  await collectSpilledFiles(now + 120_000);
+  expect(await files.get(orphanKey)).toBeNull();
+  expect(await db.prepare('SELECT file_key FROM spilled_files WHERE file_key = ?').bind(orphanKey).first()).toBeNull();
 });

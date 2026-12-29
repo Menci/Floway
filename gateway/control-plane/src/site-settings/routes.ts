@@ -4,15 +4,7 @@ import { getRepo } from '@floway-dev/gateway-repo';
 import type { AuthedContext, CtxWithJson } from '@floway-dev/gateway-runtime';
 import { getRuntimeKind } from '@floway-dev/platform';
 
-// Public by design: the sign-in page and its document title carry the site name
-// before any credential exists, so this read returns only `site_name` outside
-// the admin gate that owns `getAdminSiteSettings` and `putSiteSettings`.
 export const getSiteSettings = async (c: AuthedContext) => {
-  const settings = await getRepo().siteSettings.get();
-  return c.json({ site_name: settings.siteName });
-};
-
-export const getAdminSiteSettings = async (c: AuthedContext) => {
   const settings = await getRepo().siteSettings.get();
   return c.json({
     site_name: settings.siteName,

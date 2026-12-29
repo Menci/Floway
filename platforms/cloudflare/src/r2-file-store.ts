@@ -1,4 +1,8 @@
-import type { FileStore } from '@floway-dev/platform';
+import {
+  validateFileStoreByteRange,
+  type FileStore,
+  type FileStoreByteRange,
+} from '@floway-dev/platform';
 
 export interface R2ObjectBodyLike {
   readonly body: ReadableStream<Uint8Array>;
@@ -19,9 +23,18 @@ export interface R2MultipartUploadLike {
   abort(): Promise<void>;
 }
 
+export interface R2RangeLike {
+  readonly offset: number;
+  readonly length: number;
+}
+
+export interface R2GetOptionsLike {
+  readonly range?: R2RangeLike;
+}
+
 export interface R2BucketLike {
   put(key: string, value: ReadableStream | ArrayBuffer | ArrayBufferView | string | null): Promise<unknown>;
-  get(key: string): Promise<R2ObjectBodyLike | null>;
+  get(key: string, options?: R2GetOptionsLike): Promise<R2ObjectBodyLike | null>;
   delete(keys: string | string[]): Promise<void>;
   createMultipartUpload(key: string): Promise<R2MultipartUploadLike>;
 }
@@ -133,13 +146,39 @@ export class R2FileStore implements FileStore {
     }
   }
 
-  async get(key: string): Promise<Uint8Array | null> {
-    const object = await this.bucket.get(key);
+  async get(key: string, range?: FileStoreByteRange): Promise<Uint8Array | null> {
+    if (range === undefined) {
+      const object = await this.bucket.get(key);
+      return object ? new Uint8Array(await object.arrayBuffer()) : null;
+    }
+    const valid = validateFileStoreByteRange(range);
+    if (valid.length === 0) {
+      const probe = await this.bucket.get(key, { range: { offset: 0, length: 1 } });
+      if (probe === null) return null;
+      await probe.body.cancel().catch(() => {});
+      return new Uint8Array(0);
+    }
+    const object = await this.bucket.get(key, { range: { offset: valid.offset, length: valid.length } });
     return object ? new Uint8Array(await object.arrayBuffer()) : null;
   }
 
-  async getStream(key: string): Promise<ReadableStream<Uint8Array> | null> {
-    const object = await this.bucket.get(key);
+  async getStream(key: string, range?: FileStoreByteRange): Promise<ReadableStream<Uint8Array> | null> {
+    if (range === undefined) {
+      const object = await this.bucket.get(key);
+      return object ? object.body : null;
+    }
+    const valid = validateFileStoreByteRange(range);
+    if (valid.length === 0) {
+      const probe = await this.bucket.get(key, { range: { offset: 0, length: 1 } });
+      if (probe === null) return null;
+      await probe.body.cancel().catch(() => {});
+      return new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.close();
+        },
+      });
+    }
+    const object = await this.bucket.get(key, { range: { offset: valid.offset, length: valid.length } });
     return object ? object.body : null;
   }
 

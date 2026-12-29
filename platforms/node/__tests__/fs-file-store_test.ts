@@ -133,3 +133,26 @@ test('putStream removes partial file on source failure and rejects a locked stre
     existingReader.releaseLock();
   }
 }));
+
+test('get and getStream honor byte ranges across chunk boundaries and handle empty/missing ranges', () => withTempRoot(async root => {
+  const store = new FsFileStore(root);
+  const payload = new Uint8Array(150 * 1024);
+  for (let i = 0; i < payload.byteLength; i += 1) payload[i] = (i * 29 + 3) & 0xff;
+  await store.put('pack/req.pack', payload);
+
+  const offset = 30 * 1024 + 17;
+  const length = 80 * 1024 + 5;
+  const expected = payload.slice(offset, offset + length);
+
+  assertEquals(await store.get('pack/req.pack', { offset, length }), expected);
+  const stream = await store.getStream('pack/req.pack', { offset, length });
+  expect(stream).not.toBeNull();
+  assertEquals(await readAll(stream!), expected);
+
+  assertEquals(await store.get('pack/req.pack', { offset: 10, length: 0 }), new Uint8Array(0));
+  assertEquals(await readAll((await store.getStream('pack/req.pack', { offset: 10, length: 0 }))!), new Uint8Array(0));
+  assertEquals(await store.get('pack/missing.pack', { offset: 0, length: 10 }), null);
+  assertEquals(await store.getStream('pack/missing.pack', { offset: 0, length: 10 }), null);
+  await expect(store.get('pack/req.pack', { offset: -1, length: 5 })).rejects.toThrow(RangeError);
+  await expect(store.getStream('pack/req.pack', { offset: 0, length: -1 })).rejects.toThrow(RangeError);
+}));

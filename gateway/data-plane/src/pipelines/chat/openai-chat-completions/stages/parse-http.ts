@@ -7,7 +7,7 @@ import { isJsonObject } from '@floway-dev/json-shared';
 import { defineStep, required, service } from '@floway-dev/pipeline';
 import {
   openaiErrorBody,
-  type HttpRequestBody,
+  type InboundHttpRequestBody,
   type OpenAIErrorExtra,
 } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
@@ -24,7 +24,7 @@ export const parseOpenAIChatCompletionsHttpStage = defineStep({
     needs: {
       'inbound.http.url': required<string>(),
       'inbound.http.method': required<string>(),
-      'inbound.http.body': required<HttpRequestBody>(),
+      'inbound.http.body': required<InboundHttpRequestBody>(),
     },
     consumes: ['inbound.http.url', 'inbound.http.method', 'inbound.http.body'],
     provides: {

@@ -8,34 +8,31 @@ export class SqlSpilledFilesRepo implements SpilledFilesRepo {
     fileKey: string,
     apiKeyId: string,
     requestId: string,
-    sequence: number,
     collectAfter: number,
   ): Promise<void> {
     await this.db
       .prepare(
         `INSERT INTO spilled_files (file_key, owner_kind, owner_key, state, collect_after)
-         VALUES (?, 'inbound-json-blob', json_array(?, ?, CAST(? AS INTEGER)), 'staged', ?)`,
+         VALUES (?, 'inbound-json-blob', json_array(?, ?), 'staged', ?)`,
       )
-      .bind(fileKey, apiKeyId, requestId, sequence, collectAfter)
+      .bind(fileKey, apiKeyId, requestId, collectAfter)
       .run();
   }
 
-  async claimStagedInboundBlobs(token: string, fileKeys: readonly string[], now: number): Promise<string[]> {
-    const unique = [...new Set(fileKeys)];
-    if (unique.length === 0) return [];
-    const { results } = await this.db
+  async claimStagedInboundBlob(token: string, fileKey: string, now: number): Promise<boolean> {
+    const row = await this.db
       .prepare(
         `UPDATE spilled_files
          SET claim_token = ?, claimed_at = ?
-         WHERE file_key IN (SELECT value FROM json_each(?))
+         WHERE file_key = ?
            AND owner_kind = 'inbound-json-blob'
            AND state = 'staged'
            AND claim_token IS NULL
          RETURNING file_key`,
       )
-      .bind(token, now, JSON.stringify(unique))
-      .all<{ file_key: string }>();
-    return results.map(row => row.file_key).toSorted();
+      .bind(token, now, fileKey)
+      .first<{ file_key: string }>();
+    return row !== null;
   }
 
   async claimCollectible(token: string, now: number, staleClaimedBefore: number, limit: number): Promise<string[]> {

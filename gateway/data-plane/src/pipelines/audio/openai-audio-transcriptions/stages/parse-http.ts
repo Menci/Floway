@@ -13,7 +13,7 @@ import {
 import {
   isMultipartFormDataMediaType,
   openaiErrorBody,
-  type HttpRequestBody,
+  type InboundHttpRequestBody,
 } from '@floway-dev/protocols/common';
 import type { OpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
 
@@ -27,7 +27,7 @@ export const parseOpenAIAudioTranscriptionsHttpStage = defineStep({
       'inbound.http.url': required<string>(),
       'inbound.http.method': required<string>(),
       'inbound.http.headers': required<HttpHeaders>(),
-      'inbound.http.body': required<HttpRequestBody>(),
+      'inbound.http.body': required<InboundHttpRequestBody>(),
     },
     consumes: ['inbound.http.url', 'inbound.http.method', 'inbound.http.body'],
     provides: {

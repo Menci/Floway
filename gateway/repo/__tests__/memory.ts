@@ -130,7 +130,6 @@ import {
   type WebSearchConfig,
   type WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
-import { isLazyText } from '@floway-dev/json-shared';
 import {
   addDecimalStrings,
   type BillingMetric,
@@ -1818,7 +1817,6 @@ class MemoryOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
       if (!previous.has(key)) previous.set(key, this.store.has(key) ? cloneStoredOpenAIResponsesItem(this.store.get(key)!) : undefined);
     }
     for (const [key, item] of pending) {
-      this.spilledFiles.adoptInboundBlobsInValue(item.payload.item, item.apiKeyId);
       this.store.set(key, cloneStoredOpenAIResponsesItem(item));
     }
     for (const item of quantizedItems) {
@@ -1990,7 +1988,6 @@ class MemorySpilledFilesRepo implements SpilledFilesRepo {
     fileKey: string,
     apiKeyId: string,
     _requestId: string,
-    _sequence: number,
     collectAfter: number,
   ): Promise<void> {
     if (this.files.has(fileKey)) {
@@ -2007,44 +2004,15 @@ class MemorySpilledFilesRepo implements SpilledFilesRepo {
     return Promise.resolve();
   }
 
-  claimStagedInboundBlobs(token: string, fileKeys: readonly string[], now: number): Promise<string[]> {
-    const claimed: string[] = [];
-    for (const key of new Set(fileKeys)) {
-      const file = this.files.get(key);
-      if (file === undefined) continue;
-      if (file.ownerKind !== 'inbound-json-blob' || file.state !== 'staged' || file.claimToken !== null) continue;
-      file.claimToken = token;
-      file.claimedAt = now;
-      claimed.push(key);
+  claimStagedInboundBlob(token: string, fileKey: string, now: number): Promise<boolean> {
+    const file = this.files.get(fileKey);
+    if (file === undefined) return Promise.resolve(false);
+    if (file.ownerKind !== 'inbound-json-blob' || file.state !== 'staged' || file.claimToken !== null) {
+      return Promise.resolve(false);
     }
-    return Promise.resolve(claimed.toSorted());
-  }
-
-  adoptInboundBlobsInValue(value: unknown, apiKeyId: string): void {
-    if (isLazyText(value)) {
-      for (const chunk of value.chunks) {
-        if (chunk.kind !== 'blob') continue;
-        const file = this.files.get(chunk.blob.fileKey);
-        if (
-          file?.ownerKind === 'inbound-json-blob'
-          && file.apiKeyId === apiKeyId
-          && file.state === 'staged'
-          && file.claimToken === null
-        ) {
-          file.ownerKind = 'responses-item-blob';
-          file.state = 'owned';
-          file.collectAfter = null;
-        }
-      }
-      return;
-    }
-    if (Array.isArray(value)) {
-      for (const entry of value) this.adoptInboundBlobsInValue(entry, apiKeyId);
-      return;
-    }
-    if (value !== null && typeof value === 'object') {
-      for (const entry of Object.values(value)) this.adoptInboundBlobsInValue(entry, apiKeyId);
-    }
+    file.claimToken = token;
+    file.claimedAt = now;
+    return Promise.resolve(true);
   }
 
   claimCollectible(token: string, now: number, staleClaimedBefore: number, limit: number): Promise<string[]> {

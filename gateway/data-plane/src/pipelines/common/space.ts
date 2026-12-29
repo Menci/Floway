@@ -12,7 +12,7 @@ import {
 } from '@floway-dev/pipeline';
 import type {
   BufferedHttpBody,
-  HttpRequestBody,
+  InboundHttpRequestBody,
   SseWritableFrame,
 } from '@floway-dev/protocols/common';
 import type {
@@ -55,7 +55,7 @@ export interface InboundHttpRequest {
   'inbound.http.url': string;
   'inbound.http.method': string;
   'inbound.http.headers': HttpHeaders;
-  'inbound.http.body': HttpRequestBody;
+  'inbound.http.body': InboundHttpRequestBody;
 }
 
 type InboundHttpFramedBody =

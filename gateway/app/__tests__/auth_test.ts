@@ -8,8 +8,12 @@ test('public control-plane routes bypass auth while protected methods and unknow
   await setupAppTest();
 
   assertEquals((await requestApp('/api/health', {})).status, 200);
-  assertEquals((await requestApp('/api/site-settings', {})).status, 200);
+  assertEquals((await requestApp('/api/bootstrap', {})).status, 200);
   assertEquals((await requestApp('/favicon.ico', {})).status, 204);
+
+  const getSettings = await requestApp('/api/site-settings', {});
+  assertEquals(getSettings.status, 401);
+  expect(await getSettings.json()).toEqual({ error: 'Unauthorized' });
 
   const putSettings = await requestApp('/api/site-settings', {
     method: 'PUT',

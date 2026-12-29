@@ -4,18 +4,18 @@ import { requestApp, setupAppTest } from '../test-utils/app.ts';
 import { initRuntimeKind } from '@floway-dev/platform';
 import { assertEquals } from '@floway-dev/test-utils';
 
-const getPublicSettings = (headers: Record<string, string> = {}) =>
+const getBootstrap = (headers: Record<string, string> = {}) =>
+  requestApp('/api/bootstrap', { headers });
+
+const getSiteSettings = (headers: Record<string, string> = {}) =>
   requestApp('/api/site-settings', { headers });
 
-const getAdminSettings = (headers: Record<string, string> = {}) =>
-  requestApp('/api/admin/site-settings', { headers });
-
-test('an admin stores site settings while public read exposes only site_name', async () => {
+test('an admin reads and stores site settings while public /api/bootstrap projects site_name and runtime', async () => {
   const { adminSession } = await setupAppTest();
   initRuntimeKind('node');
 
   assertEquals(
-    await (await getAdminSettings({ 'x-floway-session': adminSession })).json(),
+    await (await getSiteSettings({ 'x-floway-session': adminSession })).json(),
     {
       site_name: null,
       offload_large_request_fields: null,
@@ -35,9 +35,12 @@ test('an admin stores site settings while public read exposes only site_name', a
     offload_large_request_fields: true,
     offload_large_request_fields_default: false,
   });
-  assertEquals(await (await getPublicSettings()).json(), { site_name: 'Menci Gateway' });
+  assertEquals(await (await getBootstrap()).json(), {
+    site_name: 'Menci Gateway',
+    runtime: { kind: 'node', runtimeLocation: 'LOCAL' },
+  });
   assertEquals(
-    await (await getAdminSettings({ 'x-floway-session': adminSession })).json(),
+    await (await getSiteSettings({ 'x-floway-session': adminSession })).json(),
     {
       site_name: 'Menci Gateway',
       offload_large_request_fields: true,
@@ -75,11 +78,14 @@ test('clearing the name and resetting offload restores runtime defaults across n
     offload_large_request_fields: null,
     offload_large_request_fields_default: true,
   });
-  assertEquals(await (await getPublicSettings()).json(), { site_name: null });
   initRuntimeKind('node');
+  assertEquals(await (await getBootstrap()).json(), {
+    site_name: null,
+    runtime: { kind: 'node', runtimeLocation: 'LOCAL' },
+  });
 });
 
-test('GET /api/admin/site-settings requires admin credentials', async () => {
+test('GET /api/site-settings requires admin credentials', async () => {
   const { repo } = await setupAppTest();
   await repo.users.save({
     id: 2,
@@ -91,6 +97,6 @@ test('GET /api/admin/site-settings requires admin credentials', async () => {
   });
   const memberSession = await repo.sessions.create(2);
 
-  assertEquals((await getAdminSettings()).status, 401);
-  assertEquals((await getAdminSettings({ 'x-floway-session': memberSession.id })).status, 403);
+  assertEquals((await getSiteSettings()).status, 401);
+  assertEquals((await getSiteSettings({ 'x-floway-session': memberSession.id })).status, 403);
 });

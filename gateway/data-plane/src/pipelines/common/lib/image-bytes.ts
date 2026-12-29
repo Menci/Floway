@@ -3,6 +3,7 @@ import {
   decodeForgivingBase64,
   encodeBase64,
   encodeHex,
+  externalBlobRange,
   unspillLazyText,
   type ExternalBlobRef,
   type LazyText,
@@ -67,7 +68,10 @@ const readBlobPrefix = async (
 ): Promise<Uint8Array> => {
   const targetBytes = Math.min(maxBytes, blob.rawByteLength);
   if (targetBytes <= 0) return new Uint8Array(0);
-  const stream = await fileStore.getStream(blob.fileKey);
+  const range = blob.byteOffset === undefined
+    ? undefined
+    : { offset: blob.byteOffset, length: targetBytes };
+  const stream = await fileStore.getStream(blob.fileKey, range);
   if (stream === null) {
     throw new Error(`External lazy-text blob missing: ${blob.fileKey}`);
   }
@@ -146,7 +150,7 @@ export const readVerifiedBinaryBlobBytes = async (
   blob: ExternalBlobRef,
   fileStore: LazyTextBlobStore,
 ): Promise<Uint8Array<ArrayBuffer>> => {
-  const bytes = await fileStore.get(blob.fileKey);
+  const bytes = await fileStore.get(blob.fileKey, externalBlobRange(blob));
   if (bytes === null) {
     throw new Error(`External lazy-text blob missing: ${blob.fileKey}`);
   }

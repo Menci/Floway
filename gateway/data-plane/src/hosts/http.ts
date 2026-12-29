@@ -38,7 +38,7 @@ import {
   JsonStreamParseError,
   type JsonSpillStreamParser,
 } from '@floway-dev/json';
-import { parseJSONWithRawNumbers, type ExternalBlobEncoding } from '@floway-dev/json-shared';
+import { parseJSONWithRawNumbers } from '@floway-dev/json-shared';
 import {
   createHostScope,
   filterHeaders,
@@ -57,21 +57,18 @@ import {
   isMultipartFormDataMediaType,
   serializeSseFrame,
   type HttpMultipartPart,
-  type HttpRequestBody,
+  type InboundHttpRequestBody,
   type UploadedFile,
 } from '@floway-dev/protocols/common';
 import { UpstreamContractError } from '@floway-dev/upstream';
 
 // Body gate keeps ordinary pure-text traffic on native `JSON.parse()` with zero
 // storage I/O; leaf threshold targets large embedded media/attachments while
-// keeping ordinary text and tool outputs inline; blob cap bounds worst-case
-// per-request storage/DB subrequests (D1 staging + R2 put + egress R2 get +
-// optional D1 adoption + batched delete) safely below Cloudflare Workers Free's
-// 1,000 internal-service subrequest limit (Paid defaults to 10,000).
-// https://developers.cloudflare.com/workers/platform/limits/#subrequests
+// keeping ordinary text and tool outputs inline. Every spilled leaf in one
+// request streams sequentially into a single pack object so multi-blob payloads
+// incur one staging write and bounded multipart upload round-trips.
 const INBOUND_JSON_OFFLOAD_BODY_THRESHOLD_BYTES = 4 * 1024 * 1024;
 const INBOUND_JSON_OFFLOAD_LEAF_THRESHOLD_BYTES = 128 * 1024;
-const INBOUND_JSON_OFFLOAD_MAX_BLOBS = 200;
 const INBOUND_JSON_BLOB_FILE_ROOT = 'inbound-json-blobs/v1/';
 
 // Keys kept inline during inbound HTTP JSON offloading across all protocols
@@ -85,7 +82,6 @@ const INBOUND_JSON_NON_SPILLED_KEYS: ReadonlySet<string> = new Set([
 
 const textEncoder = new TextEncoder();
 const fatalUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
-const forgivingUtf8Decoder = new TextDecoder();
 
 const formatStreamError = (err: unknown): string => {
   const msg = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').trim();
@@ -95,55 +91,44 @@ const formatStreamError = (err: unknown): string => {
 const createTextBodyDecoder = () => {
   const parts: string[] = [];
   const fatal = new TextDecoder('utf-8', { fatal: true });
-  let forgiving: TextDecoder | null = null;
   return {
-    push(chunk: Uint8Array): void {
-      if (chunk.byteLength === 0) return;
-      if (forgiving === null) {
-        try {
-          const decoded = fatal.decode(chunk, { stream: true });
-          if (decoded.length > 0) parts.push(decoded);
-          return;
-        } catch {
-          forgiving = new TextDecoder('utf-8', { ignoreBOM: parts.length > 0 });
-        }
+    push(chunk: Uint8Array): boolean {
+      if (chunk.byteLength === 0) return true;
+      try {
+        const decoded = fatal.decode(chunk, { stream: true });
+        if (decoded.length > 0) parts.push(decoded);
+        return true;
+      } catch {
+        parts.length = 0;
+        return false;
       }
-      const decoded = forgiving.decode(chunk, { stream: true });
-      if (decoded.length > 0) parts.push(decoded);
     },
-    finish(): { readonly text: string; readonly validUtf8: boolean } {
-      if (forgiving === null) {
-        try {
-          const tail = fatal.decode();
-          if (tail.length > 0) parts.push(tail);
-        } catch {
-          forgiving = new TextDecoder('utf-8', { ignoreBOM: parts.length > 0 });
-          parts.push('\uFFFD');
-        }
-      } else {
-        const tail = forgiving.decode();
+    finish(): string | null {
+      try {
+        const tail = fatal.decode();
         if (tail.length > 0) parts.push(tail);
+      } catch {
+        parts.length = 0;
+        return null;
       }
       const text = parts.join('');
       parts.length = 0;
-      return { text, validUtf8: forgiving === null };
+      return text;
     },
   };
 };
 
 type TextBodyDecoder = ReturnType<typeof createTextBodyDecoder>;
 
-const parseDecodedTextBody = (text: string, validUtf8: boolean): HttpRequestBody => {
-  if (!validUtf8) return { kind: 'text', text };
+const parseDecodedTextBody = (text: string | null): InboundHttpRequestBody => {
+  if (text === null) return { kind: 'invalid-json' };
   const trimmed = text.trim();
-  if (trimmed.length > 0) {
-    try {
-      return { kind: 'json', value: parseJSONWithRawNumbers(trimmed) };
-    } catch {
-      // Malformed JSON falls through to text so endpoints emit protocol-native 400 errors.
-    }
+  if (trimmed.length === 0) return { kind: 'invalid-json' };
+  try {
+    return { kind: 'json', value: parseJSONWithRawNumbers(trimmed) };
+  } catch {
+    return { kind: 'invalid-json' };
   }
-  return { kind: 'text', text };
 };
 
 const parseDeclaredContentLength = (header: string | null): number | null => {
@@ -156,9 +141,7 @@ const parseDeclaredContentLength = (header: string | null): number | null => {
 
 class InboundJsonOffloadSession {
   private readonly requestId = crypto.randomUUID();
-  private apiKeyHashPromise: Promise<string> | null = null;
-  private sequence = 0;
-  private readonly stagedKeys: string[] = [];
+  private packKey: string | null = null;
 
   constructor(
     private readonly apiKeyId: string,
@@ -166,42 +149,35 @@ class InboundJsonOffloadSession {
     private readonly fileStore: FileStore,
   ) {}
 
-  private getApiKeyHash(): Promise<string> {
-    this.apiKeyHashPromise ??= sha256Hex(textEncoder.encode(this.apiKeyId));
-    return this.apiKeyHashPromise;
-  }
-
-  async allocateFileKey(encoding: ExternalBlobEncoding): Promise<string> {
-    const seq = this.sequence;
-    this.sequence += 1;
-    const apiKeyHash = await this.getApiKeyHash();
-    const ext = encoding === 'base64-binary' ? 'bin' : 'txt';
-    const fileKey = `${INBOUND_JSON_BLOB_FILE_ROOT}${apiKeyHash}/${this.requestId}/${seq}.${ext}`;
+  async allocatePackFileKey(): Promise<string> {
+    if (this.packKey !== null) return this.packKey;
+    const apiKeyHash = await sha256Hex(textEncoder.encode(this.apiKeyId));
+    const fileKey = `${INBOUND_JSON_BLOB_FILE_ROOT}${apiKeyHash}/${this.requestId}.pack`;
     await this.repo.spilledFiles.stageInboundBlob(
       fileKey,
       this.apiKeyId,
       this.requestId,
-      seq,
       Date.now() + SPILLED_FILE_STAGE_GRACE_MS,
     );
-    this.stagedKeys.push(fileKey);
+    this.packKey = fileKey;
     return fileKey;
   }
 
-  hasStagedKeys(): boolean {
-    return this.stagedKeys.length > 0;
+  hasStagedPack(): boolean {
+    return this.packKey !== null;
   }
 
   async discard(): Promise<void> {
-    if (this.stagedKeys.length === 0) return;
+    const fileKey = this.packKey;
+    if (fileKey === null) return;
     const token = crypto.randomUUID();
-    const claimed = await this.repo.spilledFiles.claimStagedInboundBlobs(
+    const claimed = await this.repo.spilledFiles.claimStagedInboundBlob(
       token,
-      this.stagedKeys,
+      fileKey,
       Date.now(),
     );
-    if (claimed.length === 0) return;
-    await this.fileStore.deleteKeys(claimed);
+    if (!claimed) return;
+    await this.fileStore.deleteKeys([fileKey]);
     await this.repo.spilledFiles.acknowledge(token);
   }
 }
@@ -231,12 +207,15 @@ const cleanupOffloadState = async (state: NonMultipartReadState, reason?: unknow
   });
 };
 
-const drainChunksIntoTextDecoder = (chunks: Array<Uint8Array | undefined>): TextBodyDecoder => {
+const drainChunksIntoTextDecoder = (chunks: Array<Uint8Array | undefined>): TextBodyDecoder | null => {
   const decoder = createTextBodyDecoder();
   for (let i = 0; i < chunks.length; i += 1) {
     const chunk = chunks[i];
     chunks[i] = undefined;
-    if (chunk !== undefined) decoder.push(chunk);
+    if (chunk !== undefined && !decoder.push(chunk)) {
+      chunks.length = 0;
+      return null;
+    }
   }
   chunks.length = 0;
   return decoder;
@@ -274,17 +253,16 @@ const readAndParseNonMultipartHttpBody = async (
   repo: Repo,
   fileStore: FileStore,
 ): Promise<{
-  readonly body: HttpRequestBody;
+  readonly body: InboundHttpRequestBody;
   readonly offload: InboundJsonOffloadSession | null;
 }> => {
   const createOffloadState = (): OffloadReadState => {
     const session = new InboundJsonOffloadSession(auth.apiKey.id, repo, fileStore);
     const parser = createJsonSpillStreamParser({
       fileStore,
-      allocateFileKey: encoding => session.allocateFileKey(encoding),
+      allocatePackFileKey: () => session.allocatePackFileKey(),
       createTextHasher: () => responsesContentHasherFor(auth).createBlobTextHasher(),
       thresholdBytes: INBOUND_JSON_OFFLOAD_LEAF_THRESHOLD_BYTES,
-      maxBlobs: INBOUND_JSON_OFFLOAD_MAX_BLOBS,
       nonSpilledKeys: INBOUND_JSON_NON_SPILLED_KEYS,
       signal,
     });
@@ -336,11 +314,14 @@ const readAndParseNonMultipartHttpBody = async (
               if (offloadState.kind === 'invalid-json') break;
             }
           } else {
-            state = { kind: 'inline', decoder: drainChunksIntoTextDecoder(chunks) };
+            const decoder = drainChunksIntoTextDecoder(chunks);
+            state = decoder === null ? { kind: 'invalid-json' } : { kind: 'inline', decoder };
           }
         }
       } else if (state.kind === 'inline') {
-        state.decoder.push(value);
+        if (!state.decoder.push(value)) {
+          state = { kind: 'invalid-json' };
+        }
       } else if (state.kind === 'offload') {
         state = await feedOffloadChunk(state, value);
       }
@@ -362,29 +343,28 @@ const readAndParseNonMultipartHttpBody = async (
   }
 
   if (state.kind === 'pending') {
-    const { text, validUtf8 } = drainChunksIntoTextDecoder(state.chunks).finish();
-    return { body: parseDecodedTextBody(text, validUtf8), offload: null };
+    const decoder = drainChunksIntoTextDecoder(state.chunks);
+    return { body: parseDecodedTextBody(decoder === null ? null : decoder.finish()), offload: null };
   }
 
   if (state.kind === 'inline') {
-    const { text, validUtf8 } = state.decoder.finish();
-    return { body: parseDecodedTextBody(text, validUtf8), offload: null };
+    return { body: parseDecodedTextBody(state.decoder.finish()), offload: null };
   }
 
   if (state.kind === 'invalid-json') {
-    return { body: { kind: 'text', text: '' }, offload: null };
+    return { body: { kind: 'invalid-json' }, offload: null };
   }
 
   try {
     const parsed = await state.parser.finish();
     return {
       body: { kind: 'json', value: parsed },
-      offload: state.session.hasStagedKeys() ? state.session : null,
+      offload: state.session.hasStagedPack() ? state.session : null,
     };
   } catch (err) {
     await cleanupOffloadState(state, err);
     if (err instanceof JsonStreamParseError) {
-      return { body: { kind: 'text', text: '' }, offload: null };
+      return { body: { kind: 'invalid-json' }, offload: null };
     }
     throw err;
   }
@@ -408,7 +388,7 @@ const readAndParseInboundHttpBody = async (
   auth: GatewayAuth,
   bindings: ReturnType<typeof gatewayRuntimeBindingsFromContext>,
 ): Promise<{
-  readonly body: HttpRequestBody;
+  readonly body: InboundHttpRequestBody;
   readonly offload: InboundJsonOffloadSession | null;
 }> => {
   const rawBody = c.req.raw.body;
@@ -442,7 +422,7 @@ const fileToUploadedFile = async (file: File): Promise<UploadedFile> => ({
 export const parseHttpRequestBody = async (
   bytes: Uint8Array | null,
   contentType?: string | null,
-): Promise<HttpRequestBody> => {
+): Promise<InboundHttpRequestBody> => {
   if (bytes === null || bytes.byteLength === 0) return { kind: 'none' };
 
   if (contentType !== undefined && contentType !== null && isMultipartFormDataMediaType(contentType)) {
@@ -467,20 +447,20 @@ export const parseHttpRequestBody = async (
         }
         return { kind: 'multipart', parts };
       } catch {
-        return { kind: 'text', text: forgivingUtf8Decoder.decode(bytes) };
+        return { kind: 'invalid-multipart' };
       }
     }
-    return { kind: 'text', text: forgivingUtf8Decoder.decode(bytes) };
+    return { kind: 'invalid-multipart' };
   }
 
   let text: string;
   try {
     text = fatalUtf8Decoder.decode(bytes);
   } catch {
-    return { kind: 'text', text: forgivingUtf8Decoder.decode(bytes) };
+    return { kind: 'invalid-json' };
   }
 
-  return parseDecodedTextBody(text, true);
+  return parseDecodedTextBody(text);
 };
 
 const FLOWAY_AUTH_HEADERS = [

@@ -10,7 +10,13 @@ export {
   type HttpContentDecoders,
 } from './fetch.ts';
 export { createEncodedResponse, getHttpContentEncoders, initHttpContentEncoders, type HttpContentEncoder, type HttpContentEncoders } from './http-content-encoders.ts';
-export { getFileStore, initFileStore, type FileStore } from './file-store.ts';
+export {
+  getFileStore,
+  initFileStore,
+  validateFileStoreByteRange,
+  type FileStore,
+  type FileStoreByteRange,
+} from './file-store.ts';
 export { createGunzipTransform, createGzipTransform, gunzipBytes, gzipBytes } from './gzip.ts';
 export { getImageCacheStore, IMAGE_CACHE_POLICY, initImageCacheStore, type ImageCachePolicy, type ImageCacheStore } from './image-cache-store.ts';
 export {

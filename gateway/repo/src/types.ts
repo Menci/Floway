@@ -642,10 +642,9 @@ export interface SpilledFilesRepo {
     fileKey: string,
     apiKeyId: string,
     requestId: string,
-    sequence: number,
     collectAfter: number,
   ): Promise<void>;
-  claimStagedInboundBlobs(token: string, fileKeys: readonly string[], now: number): Promise<string[]>;
+  claimStagedInboundBlob(token: string, fileKey: string, now: number): Promise<boolean>;
   claimCollectible(token: string, now: number, staleClaimedBefore: number, limit: number): Promise<string[]>;
   acknowledge(token: string): Promise<number>;
 }

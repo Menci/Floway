@@ -48,7 +48,7 @@ import {
   isLazyUploadedFile,
   sseFrame,
   sseRawFrame,
-  type HttpRequestBody,
+  type InboundHttpRequestBody,
 } from '@floway-dev/protocols/common';
 import { MemoryFileStore } from '@floway-dev/test-utils';
 
@@ -91,7 +91,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     const bg: Promise<unknown>[] = [];
     initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
     let observedHeaders: HttpHeaders = [];
-    let observedBody: HttpRequestBody | null = null;
+    let observedBody: InboundHttpRequestBody | null = null;
 
     const entry = compile(compose({
       name: 'test:echo',
@@ -103,7 +103,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
         services: service<GatewayServices>(),
         request: {
           'inbound.http.headers': required<HttpHeaders>(),
-          'inbound.http.body': required<HttpRequestBody>(),
+          'inbound.http.body': required<InboundHttpRequestBody>(),
         },
         response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
         execute: async (req, scope): Promise<InboundHttpResponse> => {
@@ -539,17 +539,19 @@ describe('parseHttpRequestBody', () => {
     expect(textDecoder.decode(serializeBufferedHttpResponseBody(jsonParsed)!)).toBe('{"big":9007199254740993,"ok":true}');
 
     expect(await parseHttpRequestBody(textEncoder.encode('{broken'), 'application/json')).toEqual({
-      kind: 'text',
-      text: '{broken',
+      kind: 'invalid-json',
+    });
+
+    expect(await parseHttpRequestBody(textEncoder.encode('   \n\t '), 'application/json')).toEqual({
+      kind: 'invalid-json',
     });
 
     expect(await parseHttpRequestBody(new Uint8Array([0xff, 0xfe, 0x41]))).toEqual({
-      kind: 'text',
-      text: '\ufffd\ufffdA',
+      kind: 'invalid-json',
     });
   });
 
-  it('parses multipart/form-data parts preserving repeated fields and uploaded file bytes, falling back to text when malformed', async () => {
+  it('parses multipart/form-data parts preserving repeated fields and uploaded file bytes, reporting invalid-multipart when malformed', async () => {
     const form = new FormData();
     form.append('model', 'whisper-1');
     form.append('tag[]', 'a');
@@ -620,7 +622,7 @@ describe('parseHttpRequestBody', () => {
       textEncoder.encode('not-a-multipart-body'),
       'multipart/form-data; boundary=missing-boundary',
     );
-    expect(malformed).toEqual({ kind: 'text', text: 'not-a-multipart-body' });
+    expect(malformed).toEqual({ kind: 'invalid-multipart' });
 
     // Non-filename JSON & binary parts and explicit vs omitted Content-Type on file parts.
     const pngBytes = new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
@@ -682,7 +684,7 @@ describe('parseHttpRequestBody', () => {
       },
     };
     const apiKey = makeTestApiKey({ dumpRetentionSeconds: 3600 });
-    let observedParsed: HttpRequestBody | null = null;
+    let observedParsed: InboundHttpRequestBody | null = null;
     let holdAbort!: () => void;
     const abortGate = new Promise<void>(resolve => { holdAbort = resolve; });
 
@@ -694,7 +696,7 @@ describe('parseHttpRequestBody', () => {
       stages: [defineTerminal({
         name: 'test:stream-ingress',
         services: service<GatewayServices>(),
-        request: { 'inbound.http.body': required<HttpRequestBody>() },
+        request: { 'inbound.http.body': required<InboundHttpRequestBody>() },
         response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
         execute: async (req, scope): Promise<InboundHttpResponse> => {
           observedParsed = req['inbound.http.body'];
@@ -820,7 +822,7 @@ describe('inbound large-request JSON offloading', () => {
     const bg: Promise<unknown>[] = [];
     initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
 
-    let observedBody: HttpRequestBody | null = null;
+    let observedBody: InboundHttpRequestBody | null = null;
     const entry = compile(compose({
       name: 'test:under-threshold',
       spaces: [gatewaySpace],
@@ -828,7 +830,7 @@ describe('inbound large-request JSON offloading', () => {
       response: INBOUND_HTTP_RESPONSE,
       stages: [defineTerminal({
         name: 'test:under-threshold',
-        request: { 'inbound.http.body': required<HttpRequestBody>() },
+        request: { 'inbound.http.body': required<InboundHttpRequestBody>() },
         response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
         execute: async req => {
           observedBody = req['inbound.http.body'];
@@ -886,7 +888,7 @@ describe('inbound large-request JSON offloading', () => {
         response: INBOUND_HTTP_RESPONSE,
         stages: [defineTerminal({
           name: 'test:offload-check',
-          request: { 'inbound.http.body': required<HttpRequestBody>() },
+          request: { 'inbound.http.body': required<InboundHttpRequestBody>() },
           response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
           execute: async req => {
             if (req['inbound.http.body'].kind !== 'json') throw new Error('expected json');
@@ -1011,7 +1013,7 @@ describe('inbound large-request JSON offloading', () => {
       response: INBOUND_HTTP_RESPONSE,
       stages: [defineTerminal({
         name: 'test:offload-sse',
-        request: { 'inbound.http.body': required<HttpRequestBody>() },
+        request: { 'inbound.http.body': required<InboundHttpRequestBody>() },
         response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
         execute: async (req, scope): Promise<InboundHttpResponse> => {
           const val = (req['inbound.http.body'] as { kind: 'json'; value: { input: [{ content: [{ image_url: LazyText }] }] } }).value;
@@ -1050,7 +1052,7 @@ describe('inbound large-request JSON offloading', () => {
     const first = await reader.read();
     expect(new TextDecoder().decode(first.value)).toBe('data: first\n\n');
 
-    expect(files.keys().length).toBeGreaterThan(0);
+    expect(files.keys()).toHaveLength(1);
     expect(await unspillAllLazyText(capturedLazy, files)).toBe(dataUrl);
 
     releaseSecondChunk();
@@ -1059,7 +1061,7 @@ describe('inbound large-request JSON offloading', () => {
     expect((await reader.read()).done).toBe(true);
 
     await new Promise(resolve => setTimeout(resolve, 10));
-    expect(files.keys().length).toBeGreaterThan(0);
+    expect(files.keys()).toHaveLength(1);
 
     releaseBackground();
     await Promise.allSettled(bg);
@@ -1067,7 +1069,7 @@ describe('inbound large-request JSON offloading', () => {
     expect(files.keys()).toEqual([]);
   });
 
-  it('cleans up staged blobs immediately when a >= 4 MiB JSON body fails syntax validation mid-stream', async () => {
+  it('cleans up staged pack immediately when a >= 4 MiB JSON body fails syntax validation mid-stream', async () => {
     const { json } = makeLargeMultimodalPayload();
     const brokenJson = `${json.slice(0, -10)}<<<not-json`;
     const files = new TrackingFileStore();
@@ -1076,7 +1078,7 @@ describe('inbound large-request JSON offloading', () => {
     const bg: Promise<unknown>[] = [];
     initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
 
-    let observedBody: HttpRequestBody | null = null;
+    let observedBody: InboundHttpRequestBody | null = null;
     const entry = compile(compose({
       name: 'test:offload-broken-json',
       spaces: [gatewaySpace],
@@ -1084,7 +1086,7 @@ describe('inbound large-request JSON offloading', () => {
       response: INBOUND_HTTP_RESPONSE,
       stages: [defineTerminal({
         name: 'test:offload-broken-json',
-        request: { 'inbound.http.body': required<HttpRequestBody>() },
+        request: { 'inbound.http.body': required<InboundHttpRequestBody>() },
         response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
         execute: async req => {
           observedBody = req['inbound.http.body'];
@@ -1110,7 +1112,7 @@ describe('inbound large-request JSON offloading', () => {
     });
     expect(res.status).toBe(400);
     await Promise.allSettled(bg);
-    expect(observedBody).toEqual({ kind: 'text', text: '' });
+    expect(observedBody).toEqual({ kind: 'invalid-json' });
     expect(files.keys()).toEqual([]);
   });
 });

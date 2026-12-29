@@ -82,7 +82,7 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       wsUpgradeAndFrame: '7a8e435d0c',
     },
     '@floway-dev/json-shared': {
-      '*': '62f5af2269',
+      '*': '445a37fdbe',
       MAX_INLINE_DATA_URL_HEADER_CHARS: 'e082ecbbe9',
       canonicalBase64DecodedByteLength: '944487205d',
       cloneJsonValue: '33f8d0dd8a',
@@ -99,6 +99,7 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       encodeBase64url: '0ccada57be',
       encodeHex: '0ccada57be',
       encodeJsonBody: '7f54922d64',
+      externalBlobRange: '6193eed01a',
       extractInlineUrlPrefix: '947afd5128',
       isJsonNumber: '32b595e323',
       isJsonObject: 'bc1036a82d',
@@ -162,7 +163,7 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       unwrapSecret: '3807435a11',
     },
     '@floway-dev/platform': {
-      '*': 'b02c9d0545',
+      '*': 'b673dc6343',
       IMAGE_CACHE_POLICY: 'e5cf87b8de',
       VerifiedBlobError: 'eaa1af432b',
       WEBP_QUALITY: 'b760e2b913',
@@ -199,6 +200,7 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       sleep: '87bd0c8029',
       throwAbort: '495a193952',
       timingSafeEqual: '4fcaf5a3b8',
+      validateFileStoreByteRange: 'aeb0c2154f',
       verifyBlobStream: 'd1d05d3bd5',
     },
     '@floway-dev/pricing': {

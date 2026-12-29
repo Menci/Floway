@@ -8,9 +8,10 @@ import {
   sliceEndOutsideSurrogatePair,
   type ExternalBlobRef,
   type LazyText,
+  type LazyTextBlobRange,
   type LazyTextBlobStore,
 } from '@floway-dev/json-shared';
-import { VerifiedBlobError, verifyBlobStream } from '@floway-dev/platform';
+import { createSha256Hasher, VerifiedBlobError, type Sha256Hasher } from '@floway-dev/platform';
 
 const LAZY_JSON_PREFETCH_WINDOW = 4;
 
@@ -31,9 +32,15 @@ type JsonPlanSegment =
   | { readonly kind: 'inline-string-content'; readonly text: string }
   | { readonly kind: 'blob'; readonly blob: ExternalBlobRef };
 
+interface BlobReadRun {
+  readonly fileKey: string;
+  range: LazyTextBlobRange | undefined;
+  readonly blobs: ExternalBlobRef[];
+}
+
 interface LazyJsonPlan {
   readonly segments: readonly JsonPlanSegment[];
-  readonly blobRefs: readonly ExternalBlobRef[];
+  readonly blobRuns: readonly BlobReadRun[];
   readonly contentLength: number;
 }
 
@@ -66,6 +73,16 @@ const validateBlobRefLengths = (blob: ExternalBlobRef): void => {
   if (!Number.isSafeInteger(blob.rawByteLength) || blob.rawByteLength < 0) {
     throw new RangeError(`Invalid ExternalBlobRef rawByteLength for ${blob.fileKey}: ${blob.rawByteLength}`);
   }
+  if (
+    blob.byteOffset !== undefined
+    && (
+      !Number.isSafeInteger(blob.byteOffset)
+      || blob.byteOffset < 0
+      || !Number.isSafeInteger(blob.byteOffset + blob.rawByteLength)
+    )
+  ) {
+    throw new RangeError(`Invalid ExternalBlobRef byteOffset for ${blob.fileKey}: ${blob.byteOffset}`);
+  }
   if (!Number.isSafeInteger(blob.textByteLength) || blob.textByteLength < 0) {
     throw new RangeError(`Invalid ExternalBlobRef textByteLength for ${blob.fileKey}: ${blob.textByteLength}`);
   }
@@ -76,10 +93,37 @@ const validateBlobRefLengths = (blob: ExternalBlobRef): void => {
 
 const compileLazyJsonPlan = (rootValue: unknown): LazyJsonPlan => {
   const segments: JsonPlanSegment[] = [];
-  const blobRefs: ExternalBlobRef[] = [];
+  const blobRuns: BlobReadRun[] = [];
   const activeStack = new Set<object>();
   let contentLength = 0;
   let literalBuffer = '';
+
+  const appendBlobToRuns = (blob: ExternalBlobRef): void => {
+    if (blob.byteOffset === undefined) {
+      blobRuns.push({ fileKey: blob.fileKey, range: undefined, blobs: [blob] });
+      return;
+    }
+    const previous = blobRuns[blobRuns.length - 1];
+    if (
+      previous !== undefined
+      && previous.fileKey === blob.fileKey
+      && previous.range !== undefined
+      && previous.range.offset + previous.range.length === blob.byteOffset
+      && Number.isSafeInteger(previous.range.length + blob.rawByteLength)
+    ) {
+      previous.range = {
+        offset: previous.range.offset,
+        length: previous.range.length + blob.rawByteLength,
+      };
+      previous.blobs.push(blob);
+      return;
+    }
+    blobRuns.push({
+      fileKey: blob.fileKey,
+      range: { offset: blob.byteOffset, length: blob.rawByteLength },
+      blobs: [blob],
+    });
+  };
 
   const addLength = (delta: number): void => {
     const next = contentLength + delta;
@@ -125,7 +169,7 @@ const compileLazyJsonPlan = (rootValue: unknown): LazyJsonPlan => {
         validateBlobRefLengths(blob);
         flushLiteral();
         addLength(blob.jsonEscapedByteLength);
-        blobRefs.push(blob);
+        appendBlobToRuns(blob);
         segments.push({ kind: 'blob', blob });
       }
     }
@@ -204,7 +248,7 @@ const compileLazyJsonPlan = (rootValue: unknown): LazyJsonPlan => {
   visitReplaced(replaceJsonValue(rootValue, ''));
   flushLiteral();
 
-  return { segments, blobRefs, contentLength };
+  return { segments, blobRuns, contentLength };
 };
 
 type PrefetchOutcome =
@@ -212,13 +256,22 @@ type PrefetchOutcome =
   | { readonly ok: false; readonly error: unknown };
 
 interface PrefetchSlot {
+  readonly run: BlobReadRun;
   readonly promise: Promise<PrefetchOutcome>;
   readonly settled: PrefetchOutcome | null;
 }
 
+interface ActiveBlobRun {
+  readonly run: BlobReadRun;
+  readonly reader: ReadableStreamDefaultReader<Uint8Array>;
+  blobIndex: number;
+  carry: Uint8Array | null;
+}
+
 interface ActiveBlobState {
   readonly blob: ExternalBlobRef;
-  readonly reader: ReadableStreamDefaultReader<Uint8Array>;
+  readonly hasher: Sha256Hasher;
+  rawBytesRead: number;
   emittedBytes: number;
   readonly utf8Decoder: TextDecoder | null;
   readonly base64Remainder: Uint8Array | null;
@@ -314,10 +367,11 @@ const openJsonStream = (
   const pendingChunks: Array<Uint8Array | undefined> = [];
   let pendingHead = 0;
 
-  let nextPrefetchIndex = 0;
+  let nextPrefetchRunIndex = 0;
   let activeWindowCount = 0;
   const prefetchQueue: PrefetchSlot[] = [];
 
+  let activeRun: ActiveBlobRun | null = null;
   let activeBlob: ActiveBlobState | null = null;
   let activeInlineString: ActiveInlineStringState | null = null;
 
@@ -340,14 +394,17 @@ const openJsonStream = (
   // Attaches settlement handlers immediately so early prefetch rejections never
   // surface as unhandled promise rejections and late-resolving streams cancel
   // themselves if the outer stream closed while `getStream()` was in flight.
-  const startPrefetchSlot = (blob: ExternalBlobRef): PrefetchSlot => {
+  const startPrefetchSlot = (run: BlobReadRun): PrefetchSlot => {
     let settled: PrefetchOutcome | null = null;
     let rawPromise: Promise<ReadableStream<Uint8Array> | null>;
     try {
-      rawPromise = fileStore!.getStream(blob.fileKey);
+      rawPromise = run.range === undefined
+        ? fileStore!.getStream(run.fileKey)
+        : fileStore!.getStream(run.fileKey, run.range);
     } catch (error) {
       settled = { ok: false, error };
       return {
+        run,
         promise: Promise.resolve(settled),
         get settled() { return settled; },
       };
@@ -368,17 +425,18 @@ const openJsonStream = (
       },
     );
     return {
+      run,
       promise,
       get settled() { return settled; },
     };
   };
 
   const refillPrefetch = (): void => {
-    while (!closed && nextPrefetchIndex < plan.blobRefs.length && activeWindowCount < LAZY_JSON_PREFETCH_WINDOW) {
-      const blob = plan.blobRefs[nextPrefetchIndex]!;
-      nextPrefetchIndex += 1;
+    while (!closed && nextPrefetchRunIndex < plan.blobRuns.length && activeWindowCount < LAZY_JSON_PREFETCH_WINDOW) {
+      const run = plan.blobRuns[nextPrefetchRunIndex]!;
+      nextPrefetchRunIndex += 1;
       activeWindowCount += 1;
-      prefetchQueue.push(startPrefetchSlot(blob));
+      prefetchQueue.push(startPrefetchSlot(run));
     }
   };
 
@@ -389,11 +447,12 @@ const openJsonStream = (
     pendingChunks.length = 0;
     pendingHead = 0;
     activeInlineString = null;
+    activeBlob = null;
 
     const tasks: Promise<void>[] = [];
-    if (activeBlob !== null) {
-      const reader = activeBlob.reader;
-      activeBlob = null;
+    if (activeRun !== null) {
+      const reader = activeRun.reader;
+      activeRun = null;
       tasks.push(cancelReaderQuietly(reader, reason));
     }
     while (prefetchQueue.length > 0) {
@@ -471,6 +530,48 @@ const openJsonStream = (
     for (const chunk of tailChunks) enqueuePending(chunk);
   };
 
+  const feedBlobBytes = (blobState: ActiveBlobState, chunk: Uint8Array): void => {
+    if (chunk.byteLength === 0) return;
+    blobState.rawBytesRead += chunk.byteLength;
+    blobState.hasher.update(chunk);
+    if (blobState.blob.encoding === 'base64-binary') {
+      emitBase64Chunk(blobState, chunk, bytes => {
+        emitVerifiedBlobBytes(blobState, bytes);
+      });
+      return;
+    }
+    let decoded: string;
+    try {
+      decoded = blobState.utf8Decoder!.decode(chunk, { stream: true });
+    } catch (cause) {
+      throw new HttpBodySourceError(
+        `External lazy-text blob contains invalid UTF-8: ${blobState.blob.fileKey}`,
+        { cause },
+      );
+    }
+    if (decoded.length > 0) {
+      emitJsonStringContentBytes(decoded, bytes => {
+        emitVerifiedBlobBytes(blobState, bytes);
+      });
+    }
+  };
+
+  const readRunChunk = async (
+    runState: ActiveBlobRun,
+    fileKey: string,
+  ): Promise<ReadableStreamReadResult<Uint8Array>> => {
+    try {
+      return await runState.reader.read();
+    } catch (cause) {
+      if (closed) return { done: true, value: undefined };
+      if (cause instanceof VerifiedBlobError) throw cause;
+      throw new HttpBodySourceError(
+        `Failed reading external lazy-text blob stream ${fileKey}`,
+        { cause },
+      );
+    }
+  };
+
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
       if (closed) return;
@@ -501,49 +602,78 @@ const openJsonStream = (
 
           if (activeBlob !== null) {
             const blobState = activeBlob;
-            let step: ReadableStreamReadResult<Uint8Array>;
-            try {
-              step = await blobState.reader.read();
-            } catch (cause) {
-              if (closed) return;
-              if (cause instanceof VerifiedBlobError) throw cause;
-              throw new HttpBodySourceError(
-                `Failed reading external lazy-text blob stream ${blobState.blob.fileKey}`,
-                { cause },
-              );
-            }
-            if (closed) return;
+            const runState = activeRun!;
+            const { blob } = blobState;
+            const remaining = blob.rawByteLength - blobState.rawBytesRead;
 
-            if (step.done) {
-              activeBlob = null;
-              blobState.reader.releaseLock();
-              activeWindowCount -= 1;
-              finalizeActiveBlob(blobState);
-              refillPrefetch();
+            if (remaining > 0) {
+              let chunk: Uint8Array;
+              if (runState.carry !== null) {
+                chunk = runState.carry;
+                runState.carry = null;
+              } else {
+                const step = await readRunChunk(runState, blob.fileKey);
+                if (closed) return;
+                if (step.done) {
+                  throw new VerifiedBlobError(
+                    `Blob size mismatch for ${blob.fileKey}: expected ${blob.rawByteLength}, got ${blobState.rawBytesRead}`,
+                  );
+                }
+                if (!(step.value instanceof Uint8Array)) {
+                  throw new VerifiedBlobError(
+                    `Blob stream yielded a non-Uint8Array chunk: ${blob.fileKey}`,
+                  );
+                }
+                if (step.value.byteLength === 0) continue;
+                chunk = step.value;
+              }
+
+              if (chunk.byteLength > remaining) {
+                runState.carry = chunk.subarray(remaining);
+                feedBlobBytes(blobState, chunk.subarray(0, remaining));
+              } else {
+                feedBlobBytes(blobState, chunk);
+              }
               continue;
             }
 
-            const chunk = step.value;
-            if (blobState.blob.encoding === 'base64-binary') {
-              emitBase64Chunk(blobState, chunk, bytes => {
-                emitVerifiedBlobBytes(blobState, bytes);
-              });
-            } else {
-              let decoded: string;
-              try {
-                decoded = blobState.utf8Decoder!.decode(chunk, { stream: true });
-              } catch (cause) {
-                throw new HttpBodySourceError(
-                  `External lazy-text blob contains invalid UTF-8: ${blobState.blob.fileKey}`,
-                  { cause },
+            const isLastInRun = runState.blobIndex === runState.run.blobs.length - 1;
+            if (isLastInRun) {
+              if (runState.carry !== null && runState.carry.byteLength > 0) {
+                throw new VerifiedBlobError(
+                  `Blob size mismatch for ${blob.fileKey}: exceeded expected ${blob.rawByteLength} bytes`,
                 );
               }
-              if (decoded.length > 0) {
-                emitJsonStringContentBytes(decoded, bytes => {
-                  emitVerifiedBlobBytes(blobState, bytes);
-                });
+              for (;;) {
+                const step = await readRunChunk(runState, blob.fileKey);
+                if (closed) return;
+                if (step.done) break;
+                if (!(step.value instanceof Uint8Array)) {
+                  throw new VerifiedBlobError(
+                    `Blob stream yielded a non-Uint8Array chunk: ${blob.fileKey}`,
+                  );
+                }
+                if (step.value.byteLength > 0) {
+                  throw new VerifiedBlobError(
+                    `Blob size mismatch for ${blob.fileKey}: exceeded expected ${blob.rawByteLength} bytes`,
+                  );
+                }
               }
+              activeRun = null;
+              runState.reader.releaseLock();
+              activeWindowCount -= 1;
+              refillPrefetch();
+            } else {
+              runState.blobIndex += 1;
             }
+
+            const actualSha256 = blobState.hasher.digestHex();
+            if (actualSha256 !== blob.sha256) {
+              throw new VerifiedBlobError(`Blob hash mismatch for ${blob.fileKey}`);
+            }
+
+            activeBlob = null;
+            finalizeActiveBlob(blobState);
             continue;
           }
 
@@ -566,38 +696,44 @@ const openJsonStream = (
             continue;
           }
 
-          const slot = prefetchQueue[0]!;
-          const outcome = await slot.promise;
-          if (closed) return;
-          prefetchQueue.shift();
+          if (activeRun === null) {
+            const slot = prefetchQueue[0]!;
+            const outcome = await slot.promise;
+            if (closed) return;
+            prefetchQueue.shift();
 
-          if (!outcome.ok) {
-            throw new HttpBodySourceError(
-              `Failed to open external lazy-text blob stream ${segment.blob.fileKey}`,
-              { cause: outcome.error },
-            );
-          }
-          if (outcome.stream === null) {
-            throw new HttpBodySourceError(`External lazy-text blob missing: ${segment.blob.fileKey}`);
-          }
+            if (!outcome.ok) {
+              throw new HttpBodySourceError(
+                `Failed to open external lazy-text blob stream ${segment.blob.fileKey}`,
+                { cause: outcome.error },
+              );
+            }
+            if (outcome.stream === null) {
+              throw new HttpBodySourceError(`External lazy-text blob missing: ${segment.blob.fileKey}`);
+            }
 
-          let reader: ReadableStreamDefaultReader<Uint8Array>;
-          try {
-            reader = verifyBlobStream(outcome.stream, {
-              fileKey: segment.blob.fileKey,
-              byteLength: segment.blob.rawByteLength,
-              sha256: segment.blob.sha256,
-            }).getReader();
-          } catch (cause) {
-            throw new HttpBodySourceError(
-              `Failed to acquire reader for external lazy-text blob stream ${segment.blob.fileKey}`,
-              { cause },
-            );
+            let reader: ReadableStreamDefaultReader<Uint8Array>;
+            try {
+              reader = outcome.stream.getReader();
+            } catch (cause) {
+              throw new HttpBodySourceError(
+                `Failed to acquire reader for external lazy-text blob stream ${segment.blob.fileKey}`,
+                { cause },
+              );
+            }
+
+            activeRun = {
+              run: slot.run,
+              reader,
+              blobIndex: 0,
+              carry: null,
+            };
           }
 
           activeBlob = {
             blob: segment.blob,
-            reader,
+            hasher: createSha256Hasher(),
+            rawBytesRead: 0,
             emittedBytes: 0,
             // Preserve leading U+FEFF verbatim to invert `TextEncoder.encode()` and match `jsonEscapedByteLength`.
             utf8Decoder: segment.blob.encoding === 'utf8'
@@ -632,7 +768,7 @@ export const jsonReplayableBody = (
   fileStore?: LazyTextBlobStore,
 ): ReplayableBody => {
   const plan = compileLazyJsonPlan(value);
-  if (plan.blobRefs.length > 0 && fileStore === undefined) {
+  if (plan.blobRuns.length > 0 && fileStore === undefined) {
     throw new Error('Cannot serialize LazyText JSON body without a fileStore');
   }
   return {

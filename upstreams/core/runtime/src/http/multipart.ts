@@ -11,6 +11,7 @@ import {
   decodeCanonicalBase64,
   encodeBase64,
   encodeHex,
+  externalBlobRange,
   type ExternalBlobRef,
   type LazyText,
   type LazyTextBlobStore,
@@ -74,7 +75,10 @@ const openLazyMultipartStream = (
   ): AsyncGenerator<Uint8Array> {
     let stream: ReadableStream<Uint8Array> | null;
     try {
-      stream = await fileStore.getStream(blob.fileKey);
+      const range = externalBlobRange(blob);
+      stream = range === undefined
+        ? await fileStore.getStream(blob.fileKey)
+        : await fileStore.getStream(blob.fileKey, range);
     } catch (cause) {
       if (cancelled) return;
       throw new HttpBodySourceError(

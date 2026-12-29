@@ -9,6 +9,7 @@ import {
   decodeForgivingBase64,
   encodeBase64,
   encodeBase64url,
+  externalBlobRange,
   extractInlineUrlPrefix,
   isLazyText,
   isRawNumber,
@@ -20,7 +21,14 @@ import {
   type LazyText,
   type LazyTextChunk,
 } from '@floway-dev/json-shared';
-import { getFileStore, gunzipBytes, gzipBytes, sha256Hex, type FileStore } from '@floway-dev/platform';
+import {
+  getFileStore,
+  gunzipBytes,
+  gzipBytes,
+  sha256Hex,
+  verifyBlobStream,
+  type FileStore,
+} from '@floway-dev/platform';
 
 export const BLOB_SPILL_THRESHOLD_BYTES = 32 * 1024;
 
@@ -82,12 +90,11 @@ export type PreparedStoredOpenAIResponsesBlob =
     readonly body: Uint8Array;
   }
   | {
-    readonly kind: 'adopted';
+    readonly kind: 'copy';
     readonly blobIndex: number;
     readonly fileKey: string;
+    readonly source: ExternalBlobRef;
   };
-
-export type InboundBlobAdopter = (fileKey: string, blobIndex: number) => Promise<boolean>;
 
 export interface PreparedStoredOpenAIResponsesPayload {
   readonly payloadJson: string;
@@ -101,7 +108,6 @@ interface SpillContext {
   readonly itemScopeHash: string;
   readonly spillHasher: OpenAIResponsesSpillHasher;
   readonly fileStore: FileStore;
-  readonly tryAdoptInboundBlob?: InboundBlobAdopter | undefined;
   readonly blobs: PreparedStoredOpenAIResponsesBlob[];
 }
 
@@ -239,38 +245,8 @@ const encodeLazyText = async (
     if (existing.textHash === undefined) {
       throw new Error(`External lazy-text blob missing textHash while re-staging: ${existing.fileKey}`);
     }
-    if (ctx.tryAdoptInboundBlob !== undefined) {
-      const blobIndex = ctx.blobs.length;
-      if (await ctx.tryAdoptInboundBlob(existing.fileKey, blobIndex)) {
-        ctx.blobs.push({ kind: 'adopted', blobIndex, fileKey: existing.fileKey });
-        appendSerializedChunk(encodedChunks, {
-          k: existing.fileKey,
-          e: existing.encoding,
-          rb: existing.rawByteLength,
-          tb: existing.textByteLength,
-          jb: existing.jsonEscapedByteLength,
-          s: existing.sha256,
-          ph: existing.textHash,
-        });
-        continue;
-      }
-    }
-
-    const bytes = await ctx.fileStore.get(existing.fileKey);
-    if (bytes === null) {
-      throw new Error(`External lazy-text blob missing while re-staging: ${existing.fileKey}`);
-    }
-    if (bytes.byteLength !== existing.rawByteLength) {
-      throw new Error(
-        `External lazy-text blob size mismatch while re-staging ${existing.fileKey}: expected ${existing.rawByteLength}, got ${bytes.byteLength}`,
-      );
-    }
-    const actualSha256 = await sha256Hex(bytes);
-    if (actualSha256 !== existing.sha256) {
-      throw new Error(`External lazy-text blob hash mismatch while re-staging: ${existing.fileKey}`);
-    }
     const newFileKey = makeBlobFileKey(ctx, existing.sha256, existing.encoding);
-    ctx.blobs.push({ kind: 'upload', blobIndex: ctx.blobs.length, fileKey: newFileKey, body: bytes });
+    ctx.blobs.push({ kind: 'copy', blobIndex: ctx.blobs.length, fileKey: newFileKey, source: existing });
     appendSerializedChunk(encodedChunks, {
       k: newFileKey,
       e: existing.encoding,
@@ -334,7 +310,6 @@ export const prepareStoredOpenAIResponsesPayload = async (
   payload: StoredOpenAIResponsesItemPayload,
   spillHasher: OpenAIResponsesSpillHasher,
   fileStore: FileStore = getFileStore(),
-  tryAdoptInboundBlob?: InboundBlobAdopter,
 ): Promise<PreparedStoredOpenAIResponsesPayload> => {
   const [apiKeyHash, itemScopeHash] = await Promise.all([
     sha256Hex(encoder.encode(apiKeyId)),
@@ -347,7 +322,6 @@ export const prepareStoredOpenAIResponsesPayload = async (
     itemScopeHash,
     spillHasher,
     fileStore,
-    tryAdoptInboundBlob,
     blobs: [],
   };
 
@@ -390,6 +364,26 @@ export const prepareStoredOpenAIResponsesPayload = async (
   };
 };
 
+const copyVerifiedBlob = async (
+  fileStore: FileStore,
+  source: ExternalBlobRef,
+  targetKey: string,
+): Promise<void> => {
+  const range = externalBlobRange(source);
+  const stream = range === undefined
+    ? await fileStore.getStream(source.fileKey)
+    : await fileStore.getStream(source.fileKey, range);
+  if (stream === null) {
+    throw new Error(`External lazy-text blob missing while re-staging: ${source.fileKey}`);
+  }
+  const verified = verifyBlobStream(stream, {
+    fileKey: source.fileKey,
+    byteLength: source.rawByteLength,
+    sha256: source.sha256,
+  });
+  await fileStore.putStream(targetKey, verified);
+};
+
 export const writePreparedStoredOpenAIResponsesPayload = async (
   prepared: PreparedStoredOpenAIResponsesPayload,
   fileStore: FileStore = getFileStore(),
@@ -400,6 +394,13 @@ export const writePreparedStoredOpenAIResponsesPayload = async (
       .filter((blob): blob is Extract<PreparedStoredOpenAIResponsesBlob, { kind: 'upload' }> => blob.kind === 'upload')
       .map(blob => fileStore.put(blob.fileKey, blob.body)),
   ]);
+  // Stream-copy existing external blobs sequentially so persisting a turn with
+  // many large offloaded fields stays bounded to one blob stream in memory.
+  for (const blob of prepared.blobs) {
+    if (blob.kind === 'copy') {
+      await copyVerifiedBlob(fileStore, blob.source, blob.fileKey);
+    }
+  }
 };
 
 export const parseStoredOpenAIResponsesPayload = async (
