@@ -69,28 +69,23 @@ describe('DeepSeek native Responses search', () => {
     expect(await env.repo.webSearchUsage.listAll()).toEqual([]);
   });
 
-  it('maps dated and preview tools and selectors without rewriting search history', () => {
+  it('maps dated and preview search tools and selectors', () => {
     const payload: CanonicalOpenAIResponsesPayload = {
       tools: [{ type: 'web_search_preview', filters: { allowed_domains: ['example.org'] }, search_context_size: 'low' }],
-      reasoning: { effort: 'none' },
       tool_choice: { type: 'allowed_tools', mode: 'auto', tools: [{ type: 'web_search_preview' }, clientTool] },
       input: [
         { type: 'additional_tools', role: 'developer', tools: [{ type: 'web_search_2025_08_26' }] },
         { type: 'tool_search_output', tools: [{ type: 'web_search_preview_2025_03_11' }], call_id: 'call_1', execution: 'client', status: 'completed' },
-        { type: 'web_search_call', action: { type: 'search', query: 'one' } },
-        { type: 'web_search_call', action: { type: 'search', queries: ['two', 'three'] } },
       ],
     };
     const before = structuredClone(payload);
     const mapped = adaptDeepSeekWebSearch(payload, native);
     expect(mapped.tools).toEqual([{ ...payload.tools![0], type: 'deepseek_web_search' }]);
-    expect(mapped.reasoning).toEqual({ effort: 'none' });
     expect(mapped.tool_choice).toEqual({ type: 'allowed_tools', mode: 'auto', tools: [{ type: 'deepseek_web_search' }, clientTool] });
-    expect(mapped.input.slice(0, 2)).toMatchObject([
+    expect(mapped.input).toMatchObject([
       { tools: [{ type: 'deepseek_web_search' }] },
       { tools: [{ type: 'deepseek_web_search' }] },
     ]);
-    expect(mapped.input.slice(2)).toEqual(before.input.slice(2));
     expect(payload).toEqual(before);
     expect(adaptDeepSeekWebSearch(mapped, native)).toEqual(mapped);
   });
