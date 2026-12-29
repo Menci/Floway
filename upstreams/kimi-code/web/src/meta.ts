@@ -9,7 +9,7 @@ import {
   withApiKeyField,
   type UpstreamWebRegistration,
 } from '@floway-dev/upstream-web';
-import { shortDate } from '@floway-dev/web-lib';
+import { adaptiveTimeParts } from '@floway-dev/web-lib';
 
 const KIMI_CODE_METRIC_LABEL_KEYS = [
   'monitoring.upstreams.series.monthlyRemaining',
@@ -31,14 +31,17 @@ export const kimiCodeWebMeta = {
     return account ? kimiCodeAccountName(account) : t(`upstreamVendors.kimi-code.editor.regions.${record.config.region}`);
   },
   formatPlanLabel: kimiCodePlanLabel,
-  buildSignals: (record, { locale, quotaDisplay, t }) => {
+  buildSignals: (record, { locale, now, quotaDisplay, t }) => {
     const observation = record.state?.usageProbe?.observation ?? null;
     if (observation === null) return [];
     return readKimiCodeWindows(readKimiCodeUsage(observation.data)).map(window => {
       // The monthly window reports a reset time but not its duration, so display
-      // its end date without inventing a length.
+      // its reset timing without inventing a length.
       const label = window.id === 'monthly'
-        ? t('upstreamWeb.signals.until', { date: shortDate(window.resetsAt, locale) })
+        ? (() => {
+            const parts = adaptiveTimeParts(window.resetsAt, locale, { now, direction: 'any' });
+            return parts.isRelative ? parts.text : t('upstreamWeb.signals.until', { date: parts.text });
+          })()
         : windowLengthLabel(KIMI_CODE_WINDOW_SECONDS[window.id] / 60, locale);
       return {
         key: window.id,

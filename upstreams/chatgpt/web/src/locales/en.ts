@@ -19,8 +19,9 @@ export const chatgptWebEn = {
     expiryUnknownAccessOnly: 'Expiry unknown; usable until the upstream rejects it',
     noSnapshot: 'No quota data yet. Recorded automatically on the first request.',
     observed: 'Updated {{time}}',
+    rateLimitedRelative: 'Rate-limited (resets {{time}})',
     rateLimitedUntil: 'Rate-limited until {{time}}',
-    resetsAt: 'Resets at {{time}}',
+    resetsAt: 'Resets {{time}}',
     stateUpdated: 'Credential updated {{time}}',
     unknownAccountId: 'Account ID unknown',
     unknownEmail: 'Email unknown',
@@ -87,6 +88,7 @@ export const chatgptWebEn = {
     },
     status: {
       heavy: 'Heavy usage ({{percent, number}}%)',
+      rateLimitedRelative: 'Rate-limited (resets {{time}})',
       rateLimited: 'Rate-limited until {{time}}',
       'account-id-mismatch': 'Account credential missing; re-import to recover',
       'session-terminated': 'Session terminated; re-import to recover',

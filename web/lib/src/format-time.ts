@@ -69,3 +69,47 @@ export const relativeTime = (
   const rounded = Math.round(deltaSeconds / perUnit);
   return isChinese(locale) ? spaceChineseUnit(formatter, rounded, unit) : formatter.format(rounded, unit);
 };
+
+export interface AdaptiveTimeOptions {
+  readonly now: number;
+  // `'past'` clamps `now` to at least the timestamp so newly created instants
+  // read "now" rather than flashing "in N seconds" between quantized clock ticks.
+  readonly direction?: 'past' | 'any' | undefined;
+  readonly style?: Intl.RelativeTimeFormatStyle | undefined;
+}
+
+export interface AdaptiveTimeParts {
+  readonly text: string;
+  readonly isRelative: boolean;
+}
+
+export const adaptiveTimeParts = (
+  value: string | number,
+  locale: string,
+  { now, direction = 'past', style = 'long' }: AdaptiveTimeOptions,
+): AdaptiveTimeParts => {
+  const timestamp = toDate(value).getTime();
+  const effectiveNow = direction === 'past' && Number.isFinite(timestamp)
+    ? Math.max(now, timestamp)
+    : now;
+  const rel = relativeTime(value, locale, { now: effectiveNow, style });
+  if (rel !== null) return { text: rel, isRelative: true };
+  return { text: shortDate(value, locale), isRelative: false };
+};
+
+export const adaptiveTime = (
+  value: string | number,
+  locale: string,
+  options: AdaptiveTimeOptions,
+): string => adaptiveTimeParts(value, locale, options).text;
+
+// Formats an inclusive calendar billing or activity window (`from` to `until`)
+// as two short dates without exposing raw `shortDate` for point-in-time instants.
+export const shortDateRange = (
+  from: string | number,
+  until: string | number,
+  locale: string,
+): { readonly from: string; readonly until: string } => ({
+  from: shortDate(from, locale),
+  until: shortDate(until, locale),
+});

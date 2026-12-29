@@ -7,8 +7,8 @@ import type { OllamaControlPlaneRoutes } from '@floway-dev/upstream-ollama-contr
 import { readOllamaAccountUsage } from '@floway-dev/upstream-ollama-shared';
 import { createUpstreamApiClient, QuotaProgressRow, UpstreamKindIcon, useQuotaDisplay } from '@floway-dev/upstream-web';
 import { useLocale } from '@floway-dev/web-i18n';
-import { callApi, dateTime } from '@floway-dev/web-lib';
-import { OutcomeMessageBar, ResourceListActions, SECTION_STACK_CLASS, SectionHeader, StatusBadge, useRefresh } from '@floway-dev/web-ui';
+import { callApi } from '@floway-dev/web-lib';
+import { AdaptiveTime, OutcomeMessageBar, ResourceListActions, SECTION_STACK_CLASS, SectionHeader, StatusBadge, useRefresh } from '@floway-dev/web-ui';
 import { InfoLabel, Text } from '@floway-dev/web-winui';
 
 const ollamaApi = createUpstreamApiClient<OllamaControlPlaneRoutes>('ollama');
@@ -75,7 +75,13 @@ export function OllamaUsageCard({ probeRecord, readOnly = false, record }: {
       </div>
       <div className="flex flex-wrap justify-between gap-x-3">
         <Text size={200} className="text-fui-fg3 tabular-nums">{t('upstreamVendors.ollama.editor.usage.allowance', { amount: activityCostText(usage.included.allowanceUsd) })}</Text>
-        <Text size={200} className="text-fui-fg3">{t('upstreamVendors.ollama.editor.usage.resets', { time: dateTime(usage.included.until, locale) })}</Text>
+        <Text size={200} className="text-fui-fg3">
+          <AdaptiveTime
+            direction="any"
+            format={({ text }) => t('upstreamVendors.ollama.editor.usage.resets', { time: text })}
+            value={usage.included.until}
+          />
+        </Text>
       </div>
     </div>}
 
@@ -84,7 +90,13 @@ export function OllamaUsageCard({ probeRecord, readOnly = false, record }: {
       label={t(`upstreamVendors.ollama.editor.usage.window.${usageWindow.key}`)}
       percent={usageWindow.percent}
       quotaDisplay={quotaDisplay}
-      footer={<Text size={200} className="text-fui-fg3 tabular-nums">{t('upstreamVendors.ollama.editor.usage.resets', { time: dateTime(usageWindow.resetsAt, locale) })}</Text>}
+      footer={<Text size={200} className="text-fui-fg3 tabular-nums">
+        <AdaptiveTime
+          direction="any"
+          format={({ text }) => t('upstreamVendors.ollama.editor.usage.resets', { time: text })}
+          value={usageWindow.resetsAt}
+        />
+      </Text>}
     />)}
 
     {usage !== null && <div className="flex justify-between gap-3">
@@ -97,7 +109,12 @@ export function OllamaUsageCard({ probeRecord, readOnly = false, record }: {
       <Text className="tabular-nums">{activityCostText(usage.activity.usageUsd)}</Text>
     </div>}
 
-    {observation !== null && <Text size={200} align="end" className="text-fui-fg3">{t('upstreamVendors.ollama.editor.usage.observed', { time: dateTime(observation.fetchedAt, locale) })}</Text>}
+    {observation !== null && <Text size={200} align="end" className="text-fui-fg3">
+      <AdaptiveTime
+        format={({ text }) => t('upstreamVendors.ollama.editor.usage.observed', { time: text })}
+        value={observation.fetchedAt}
+      />
+    </Text>}
 
     {!observation && !loading && <Text size={200} className="text-fui-fg3">{t('upstreamVendors.ollama.editor.usage.empty')}</Text>}
 

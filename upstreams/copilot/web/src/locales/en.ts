@@ -14,7 +14,7 @@ export const copilotWebEn = {
       remainingPercent: '{{percent, number}}% remaining',
       unlimited: 'Unlimited',
       unavailable: 'Not included in this plan',
-      resets: 'Resets on {{date}}',
+      resets: 'Resets {{date}}',
       observed: 'Updated {{time}}',
       empty: 'No quota data yet. Recorded automatically on the first request, or click Refresh to fetch it now.',
     },

@@ -4,11 +4,9 @@ import type { RemovedExternalUser } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
 import { UserIdentity } from './identity';
 import { USER_DIRECTORY_TABLE_WIDTHS } from './table';
-import { useLocale } from '@floway-dev/web-i18n';
-import { dateTime, shortDate } from '@floway-dev/web-lib';
-import { TableActions, TableActionsHeader, TableColumns, TooltipIconButton, TruncationTooltip } from '@floway-dev/web-ui';
+import { AdaptiveTime, TableActions, TableActionsHeader, TableColumns, TooltipIconButton, TruncationTooltip } from '@floway-dev/web-ui';
 import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
-import { Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow, Text, Tooltip } from '@floway-dev/web-winui';
+import { Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow, Text } from '@floway-dev/web-winui';
 
 export function RemovedUsersTable({ disabled, onRelease, users }: {
   disabled: boolean;
@@ -16,7 +14,6 @@ export function RemovedUsersTable({ disabled, onRelease, users }: {
   users: readonly RemovedExternalUser[];
 }) {
   const { t } = useTranslation();
-  const locale = useLocale();
 
   return (
     <ScrollArea axes="horizontal" className="min-w-0">
@@ -45,9 +42,7 @@ export function RemovedUsersTable({ disabled, onRelease, users }: {
                 )}
               </TableCell>
               <TableCell className="whitespace-nowrap">
-                <Tooltip content={dateTime(user.deletedAt, locale)} relationship="description">
-                  <time className="winui-focus-rect floway-control-label whitespace-nowrap" dateTime={user.deletedAt} tabIndex={0}>{shortDate(user.deletedAt, locale)}</time>
-                </Tooltip>
+                <AdaptiveTime className="floway-control-label whitespace-nowrap" value={user.deletedAt} />
               </TableCell>
               <TableCell className="break-all">{user.providerUsername}</TableCell>
               <TableCell>

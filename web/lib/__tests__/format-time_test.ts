@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { formatDate, formatDateParts, relativeTime } from '../src/format-time';
+import {
+  adaptiveTime,
+  adaptiveTimeParts,
+  formatDate,
+  formatDateParts,
+  relativeTime,
+  shortDate,
+  shortDateRange,
+} from '../src/format-time';
 
 const INSTANT_EPOCH = Date.parse('2024-01-15T12:00:00.000Z');
 
@@ -22,6 +30,40 @@ describe('relative timestamps', () => {
     expect(at(-2_592_000)).toBeNull();
     expect(at(2_591_999)).toBe('in 30 days');
     expect(at(2_592_000)).toBeNull();
+  });
+});
+
+describe('adaptive timestamps', () => {
+  it('clamps slightly future timestamps to now under direction past and formats future under direction any', () => {
+    const slightlyAhead = INSTANT_EPOCH + 15_000;
+    expect(adaptiveTimeParts(slightlyAhead, 'en', { now: INSTANT_EPOCH })).toEqual({ text: 'now', isRelative: true });
+    expect(adaptiveTimeParts(slightlyAhead, 'en', { now: INSTANT_EPOCH, direction: 'any' })).toEqual({
+      text: 'in 15 seconds',
+      isRelative: true,
+    });
+  });
+
+  it('switches from relative phrasing to shortDate once 30 days have elapsed', () => {
+    const recent = INSTANT_EPOCH - 7_200_000;
+    const old = INSTANT_EPOCH - 40 * 86_400_000;
+    expect(adaptiveTime(recent, 'en', { now: INSTANT_EPOCH })).toBe('2 hours ago');
+    expect(adaptiveTimeParts(old, 'en', { now: INSTANT_EPOCH })).toEqual({
+      text: shortDate(old, 'en'),
+      isRelative: false,
+    });
+    expect(adaptiveTimeParts(INSTANT_EPOCH + 40 * 86_400_000, 'en', { now: INSTANT_EPOCH, direction: 'any' })).toEqual({
+      text: shortDate(INSTANT_EPOCH + 40 * 86_400_000, 'en'),
+      isRelative: false,
+    });
+  });
+
+  it('formats calendar windows via shortDateRange', () => {
+    const from = '2026-01-01T00:00:00.000Z';
+    const until = '2026-02-01T00:00:00.000Z';
+    expect(shortDateRange(from, until, 'en')).toEqual({
+      from: shortDate(from, 'en'),
+      until: shortDate(until, 'en'),
+    });
   });
 });
 

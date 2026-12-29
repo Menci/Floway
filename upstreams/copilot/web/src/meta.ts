@@ -7,7 +7,7 @@ import {
   shownPercent,
   type UpstreamWebRegistration,
 } from '@floway-dev/upstream-web';
-import { shortDate } from '@floway-dev/web-lib';
+import { adaptiveTimeParts } from '@floway-dev/web-lib';
 
 const COPILOT_METRIC_LABEL_KEYS = [
   'upstreamVendors.copilot.monitoringSeries.chat.allowance',
@@ -36,12 +36,16 @@ export const copilotWebMeta = {
     ? `${record.config.githubHost}/${record.config.user.login}`
     : t('upstreamVendors.copilot.summary'),
   formatPlanLabel: copilotPlanLabel,
-  buildSignals: (record, { locale, quotaDisplay, t }) => {
+  buildSignals: (record, { locale, now, quotaDisplay, t }) => {
     const quota = copilotQuota(record);
     if (quota === null) return [];
+    const resetLabel = quota.reset_at == null ? null : (() => {
+      const parts = adaptiveTimeParts(quota.reset_at, locale, { now, direction: 'any' });
+      return parts.isRelative ? parts.text : t('upstreamWeb.signals.until', { date: parts.text });
+    })();
     // Only what is capped: the editor card stands a row in for a seat with nothing
     // metered, but a row of readings has nothing to read there. A seat's buckets
-    // all reset together, so the date says more here than the bucket's own name
+    // all reset together, so the reset timing says more here than the bucket's own name
     // would; the name stays in the tooltip. The id is an open string GitHub owns
     // and is never rewritten into a table of ours.
     return readBuckets(quota)
@@ -50,7 +54,7 @@ export const copilotWebMeta = {
         key: bucket.id,
         percent: bucket.usedPercent,
         value: shownPercent(t, bucket.usedPercent, quotaDisplay),
-        label: quota.reset_at == null ? null : t('upstreamWeb.signals.until', { date: shortDate(quota.reset_at, locale) }),
+        label: resetLabel,
         detail: meterDetail(t, copilotQuotaName(t, bucket.id, 'allowance'), bucket.usedPercent, quotaDisplay, quota.reset_at ?? null, quota.observed_at, locale),
       }));
   },

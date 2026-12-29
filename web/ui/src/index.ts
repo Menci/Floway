@@ -1,3 +1,4 @@
+export { ADAPTIVE_TIME_REFRESH_MS, AdaptiveTime, type AdaptiveTimeProps } from './adaptive-time';
 export { avatarColorForHue } from './avatar-hue';
 export { BackNavigationButton } from './back-navigation-button';
 export { useBadgeHue } from './badge-hue';

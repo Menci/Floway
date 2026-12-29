@@ -1,13 +1,12 @@
 import { CheckmarkCircleRegular, ScanTypeRegular } from '@fluentui/react-icons';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useFormContext, useWatch } from 'react-hook-form';
 
 import { chatgptApi, type ChatGPTRecord } from './account';
 import { useTranslation } from './translation';
 import { OAuthCallbackImport, type UpstreamEditorValues } from '@floway-dev/upstream-web';
-import { useLocale } from '@floway-dev/web-i18n';
-import { callApi, dateTime, errorMessage } from '@floway-dev/web-lib';
-import { Input, OutcomeMessageBar, SecretInput, StatusBadge, Textarea } from '@floway-dev/web-ui';
+import { callApi, errorMessage } from '@floway-dev/web-lib';
+import { AdaptiveTime, Input, OutcomeMessageBar, SecretInput, StatusBadge, Textarea } from '@floway-dev/web-ui';
 import {
   Button,
   Field,
@@ -67,7 +66,6 @@ export function ChatGPTImportForm({ buildPreviewRecord, hasAccount, onImported, 
   record: ChatGPTRecord;
 }) {
   const { t } = useTranslation();
-  const locale = useLocale();
   const { getValues } = useFormContext<UpstreamEditorValues>();
   const values = useWatch<UpstreamEditorValues>() as UpstreamEditorValues;
   const preview = buildPreviewRecord ?? ((formValues: UpstreamEditorValues) => defaultPreviewRecord(record, formValues));
@@ -156,9 +154,14 @@ export function ChatGPTImportForm({ buildPreviewRecord, hasAccount, onImported, 
     setPreviewedJson(null); setCandidates([]); setSelected(null);
   };
 
-  const candidateExpiry = (candidate: PreviewCandidate): string => candidate.expiresAt === null
+  const candidateExpiry = (candidate: PreviewCandidate): ReactNode => candidate.expiresAt === null
     ? t('upstreamVendors.chatgpt.editor.expiryUnknown')
-    : t('upstreamVendors.chatgpt.editor.expires', { time: dateTime(new Date(candidate.expiresAt).toISOString(), locale) });
+    : <AdaptiveTime
+        direction="any"
+        focusable={false}
+        format={({ text }) => t('upstreamVendors.chatgpt.editor.expires', { time: text })}
+        value={candidate.expiresAt}
+      />;
 
   return <>
     <TabList aria-label={t('upstreamWeb.editor.oauth.importMethod')} selectedValue={tab} onTabSelect={(_, data) => { setTab(String(data.value)); setError(null); }}>
