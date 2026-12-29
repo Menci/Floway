@@ -78,11 +78,7 @@ const GOOGLE_SEARCH_WEB_TOOL_TYPES: readonly string[] = [GOOGLE_SEARCH_WEB_TOOL_
 const GOOGLE_SEARCH_IMAGE_TOOL_TYPES: readonly string[] = [GOOGLE_SEARCH_IMAGE_TOOL_TYPE];
 
 interface GoogleSearchConfig {
-  readonly blockedDomains?: readonly string[];
-  readonly publishedAfter?: string;
-  readonly publishedBefore?: string;
-  readonly language?: string;
-  readonly coordinates?: { readonly latitude: number; readonly longitude: number };
+  readonly filters: SearchFilters;
   readonly webSearch: boolean;
   readonly imageSearch: boolean;
 }
@@ -226,31 +222,22 @@ const validateAndExtractGoogleSearchConfig = (
     : undefined;
   const latitude = readFiniteJsonNumber(retrievalConfig?.latLng?.latitude);
   const longitude = readFiniteJsonNumber(retrievalConfig?.latLng?.longitude);
-  const coordinates = latitude !== undefined && longitude !== undefined
-    ? { latitude, longitude }
-    : undefined;
 
   return {
     ok: true,
     config: {
-      ...(blockedDomains !== undefined && blockedDomains.length > 0 ? { blockedDomains } : {}),
-      ...(publishedAfter !== undefined ? { publishedAfter } : {}),
-      ...(publishedBefore !== undefined ? { publishedBefore } : {}),
-      ...(language !== undefined ? { language } : {}),
-      ...(coordinates !== undefined ? { coordinates } : {}),
       webSearch,
       imageSearch,
+      filters: {
+        ...(blockedDomains?.length ? { blockedDomains } : {}),
+        ...(publishedAfter !== undefined ? { publishedAfter } : {}),
+        ...(publishedBefore !== undefined ? { publishedBefore } : {}),
+        ...(language !== undefined ? { language } : {}),
+        ...(latitude !== undefined && longitude !== undefined ? { userLocation: { coordinates: { latitude, longitude } } } : {}),
+      },
     },
   };
 };
-
-const searchFiltersFromConfig = (config: GoogleSearchConfig): SearchFilters => ({
-  ...(config.blockedDomains !== undefined ? { blockedDomains: [...config.blockedDomains] } : {}),
-  ...(config.publishedAfter !== undefined ? { publishedAfter: config.publishedAfter } : {}),
-  ...(config.publishedBefore !== undefined ? { publishedBefore: config.publishedBefore } : {}),
-  ...(config.language !== undefined ? { language: config.language } : {}),
-  ...(config.coordinates !== undefined ? { userLocation: { coordinates: config.coordinates } } : {}),
-});
 
 // https://github.com/asgeirtj/system_prompts_leaks/blob/a0abff29b629311822fc2b2cfd47cb3434ed2096/Google/gemini-3.1-pro-api.md#L13-L35
 const buildWebSearchFunctionDeclaration = (toolName: string): GeminiGenerateContentFunctionDeclaration => ({
@@ -401,12 +388,10 @@ const createSearchDispatcher = (options: {
   readonly toolType: typeof GOOGLE_SEARCH_WEB_TOOL_TYPE | typeof GOOGLE_SEARCH_IMAGE_TOOL_TYPE;
   readonly slotIdPrefix: 'gs' | 'gi';
   readonly limitErrorMessage: string;
-  readonly config: GoogleSearchConfig;
   readonly collector: ReturnType<typeof createQueryGroundingCollector>;
   readonly executeEnabled: (args: {
     readonly queries: readonly string[];
     readonly turnIndex: number;
-    readonly filters: SearchFilters;
     readonly session: SearchSession;
     readonly producer: StageScope<GatewayServices>;
   }) => Promise<{
@@ -451,7 +436,6 @@ const createSearchDispatcher = (options: {
 
     const { queries } = parsed;
     const toolCallArgs = { queries: [...queries] };
-    const filters = searchFiltersFromConfig(options.config);
 
     const run = settleHostedToolExecution(
       async () => {
@@ -461,7 +445,6 @@ const createSearchDispatcher = (options: {
           const outcome = await options.executeEnabled({
             queries,
             turnIndex,
-            filters,
             session,
             producer,
           });
@@ -506,7 +489,7 @@ const expandGoogleImageSearchHistoryInvocation = createHostedToolHistoryExpander
   missingHistoryNotice: 'Prior Google Image Search results were not preserved in conversation history. Call google_image_search again if you need them.',
 });
 
-const buildWebHostedTool = (config: GoogleSearchConfig): PreparedHostedTool => {
+const buildWebHostedTool = (filters: SearchFilters): PreparedHostedTool => {
   const collector = createQueryGroundingCollector('webSearchQueries');
   return {
     baseToolName: WEB_SHIM_TOOL_NAME,
@@ -520,9 +503,8 @@ const buildWebHostedTool = (config: GoogleSearchConfig): PreparedHostedTool => {
         toolType: GOOGLE_SEARCH_WEB_TOOL_TYPE,
         slotIdPrefix: 'gs',
         limitErrorMessage: `Web search iteration limit (${HOSTED_TOOL_ITERATION_CAP}) reached. Summarize what you have already found and answer the user directly.`,
-        config,
         collector,
-        executeEnabled: async ({ queries, turnIndex, filters, session, producer }) => {
+        executeEnabled: async ({ queries, turnIndex, session, producer }) => {
           const { outcomes } = await session.execute({
             operations: queries.map((query, id) => ({ kind: 'search', query, id } as const)),
             filters,
@@ -539,7 +521,7 @@ const buildWebHostedTool = (config: GoogleSearchConfig): PreparedHostedTool => {
   };
 };
 
-const buildImageHostedTool = (config: GoogleSearchConfig): PreparedHostedTool => {
+const buildImageHostedTool = (filters: SearchFilters): PreparedHostedTool => {
   const collector = createQueryGroundingCollector('imageSearchQueries');
   let fetchImage: ExternalImageFetcher | null = null;
   return {
@@ -554,9 +536,8 @@ const buildImageHostedTool = (config: GoogleSearchConfig): PreparedHostedTool =>
         toolType: GOOGLE_SEARCH_IMAGE_TOOL_TYPE,
         slotIdPrefix: 'gi',
         limitErrorMessage: `Image search iteration limit (${HOSTED_TOOL_ITERATION_CAP}) reached. Answer using the images already retrieved.`,
-        config,
         collector,
-        executeEnabled: async ({ queries, filters, session, producer }) => {
+        executeEnabled: async ({ queries, session, producer }) => {
           const { outcomes } = await session.execute({
             operations: queries.map((query, id) => ({ kind: 'image-search', query, id } as const)),
             filters,
@@ -676,7 +657,7 @@ export const googleSearchHostedTool: HostedToolRegistration = ({ payload, model,
   const prepared: PreparedHostedTool[] = [];
 
   if (config?.webSearch) {
-    prepared.push(buildWebHostedTool(config));
+    prepared.push(buildWebHostedTool(config.filters));
   } else if (hasServerToolInvocationHistory(payload, GOOGLE_SEARCH_WEB_TOOL_TYPES)) {
     prepared.push({
       baseToolName: WEB_SHIM_TOOL_NAME,
@@ -685,7 +666,7 @@ export const googleSearchHostedTool: HostedToolRegistration = ({ payload, model,
   }
 
   if (config?.imageSearch) {
-    prepared.push(buildImageHostedTool(config));
+    prepared.push(buildImageHostedTool(config.filters));
   } else if (hasServerToolInvocationHistory(payload, GOOGLE_SEARCH_IMAGE_TOOL_TYPES)) {
     prepared.push({
       baseToolName: IMAGE_SHIM_TOOL_NAME,

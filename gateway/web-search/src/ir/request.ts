@@ -1,6 +1,4 @@
-// IDs are local to a single execution and survive batching, URL reuse and
-// reordered backend responses. Tool call IDs belong to the calling protocol.
-export type SearchOperation =
+export type QueryOperation =
   | {
     readonly kind: 'search';
     readonly id: number;
@@ -8,9 +6,15 @@ export type SearchOperation =
     readonly domains?: readonly string[];
     readonly recencyDays?: number;
   }
-  | { readonly kind: 'image-search'; readonly id: number; readonly query: string }
+  | { readonly kind: 'image-search'; readonly id: number; readonly query: string };
+
+export type PageOperation =
   | { readonly kind: 'open'; readonly id: number; readonly url: string }
   | { readonly kind: 'find'; readonly id: number; readonly url: string; readonly pattern: string };
+
+// IDs are local to a single execution and survive batching, URL reuse and
+// reordered backend responses. Tool call IDs belong to the calling protocol.
+export type SearchOperation = QueryOperation | PageOperation;
 
 interface SearchLocation {
   readonly city?: string;

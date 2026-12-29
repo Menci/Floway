@@ -624,14 +624,10 @@ const runWebSearchStopHandler = async function* (
       filters: state.filters,
     }, signal);
     const outcome = result.outcomes[0]!;
-    if (outcome.status !== 'skipped') {
-      shimState.executedSearchCount += 1;
-    }
-    if (outcome.status === 'failed') {
-      const code = outcome.error.code;
-      return webSearchErrorContent(code === 'missing_page' ? 'unavailable' : code);
-    }
-    return outcome.status === 'skipped' ? [] : outcome.value.hits.map(buildNativeWebSearchResultBlock);
+    if (outcome.status === 'skipped') return [];
+    shimState.executedSearchCount += 1;
+    if (outcome.status === 'failed') return webSearchErrorContent(outcome.error.code);
+    return outcome.value.hits.map(buildNativeWebSearchResultBlock);
   })().catch((error: unknown) => {
     if (signal.aborted) return undefined;
     throw error;

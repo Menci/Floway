@@ -72,15 +72,16 @@ const matchesPath = (pathname: string, parts: readonly string[]): boolean => {
   return false;
 };
 
-export const resolveDomains = (filters: SearchFilters, queryDomains?: readonly string[]) => {
+// Parse tool rules once per execution. A query may narrow the host list, but
+// its scope must not affect sibling queries or explicit page operations.
+export const createDomainResolver = (filters: SearchFilters) => {
   const allowed = parseRules(filters.allowedDomains);
   const blocked = parseRules(filters.blockedDomains);
-  const scoped = queryDomains === undefined ? undefined : normalizeDomainList(queryDomains);
-  const allowedDomains = intersect(allowed && [...new Set(allowed.map(rule => rule.host))], scoped);
+  const allowedHosts = allowed && [...new Set(allowed.map(rule => rule.host))];
   // Excluding an entire host for a path-only exclusion would drop valid results.
   const blockedDomains = blocked?.filter(rule => !rule.path).map(rule => rule.host);
 
-  const allows = (value: string | URL, destinationHost?: string | null): boolean => {
+  const matchesUrl = (value: string | URL, destinationHost?: string | null, scoped?: readonly string[]): boolean => {
     if (destinationHost === null) return false;
     let url: URL;
     try {
@@ -102,6 +103,18 @@ export const resolveDomains = (filters: SearchFilters, queryDomains?: readonly s
       && (allowed === undefined || allowed.some(rule => !rule.path && within(destinationHost, rule.host)));
   };
 
-  const restricted = allowedDomains !== undefined || (blocked?.length ?? 0) > 0;
-  return { allowedDomains, blockedDomains, allows, restricted };
+  const resolve = (queryHosts?: string[]) => {
+    const allowedDomains = intersect(allowedHosts, queryHosts);
+    return {
+      allowedDomains,
+      blockedDomains,
+      allows: (value: string | URL, destinationHost?: string | null) => matchesUrl(value, destinationHost, queryHosts),
+      restricted: allowedDomains !== undefined || (blocked?.length ?? 0) > 0,
+    };
+  };
+  const base = resolve();
+  return (domains?: readonly string[]) => domains === undefined ? base : resolve(normalizeDomainList(domains));
 };
+
+export const resolveDomains = (filters: SearchFilters, queryDomains?: readonly string[]) =>
+  createDomainResolver(filters)(queryDomains);

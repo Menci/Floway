@@ -91,7 +91,7 @@ test('filters operations before consulting the backend even when other operation
   expect(await repo.webSearchUsage.listAll()).toEqual([]);
 });
 
-test('narrows domain hints in either direction and checks every hit before returning it', async () => {
+test('narrows domain hints and filters hits independently for each query in a batch', async () => {
   const hints: (readonly string[] | undefined)[] = [];
   const urls = [
     'https://docs.example.com/a', 'https://docs.other.test/b', 'https://same.test/c',
@@ -107,15 +107,20 @@ test('narrows domain hints in either direction and checks every hit before retur
     operations: [
       { kind: 'search', id: 1, query: 'docs', domains: ['docs.example.com', 'other.test', 'SAME.test'] },
       { kind: 'search', id: 2, query: 'elsewhere', domains: ['notexample.com'] },
+      { kind: 'search', id: 3, query: 'all allowed sites' },
     ],
     filters: { allowedDomains: ['Example.COM', 'docs.other.test', 'same.test'], blockedDomains: ['bad.docs.example.com'] },
   }, new AbortController().signal);
-  expect(hints.map(list => list?.toSorted())).toEqual([['docs.example.com', 'docs.other.test', 'same.test']]);
+  expect(hints.map(list => list?.toSorted())).toEqual([
+    ['docs.example.com', 'docs.other.test', 'same.test'],
+    ['docs.other.test', 'example.com', 'same.test'],
+  ]);
   expect(outcomes).toMatchObject([
     { status: 'ok', value: { hits: urls.slice(0, 3).map(url => ({ url })) } },
     { status: 'skipped' },
+    { status: 'ok', value: { hits: urls.slice(0, 4).map(url => ({ url })) } },
   ]);
-  expect(await repo.webSearchUsage.listAll()).toMatchObject([{ requests: 1 }]);
+  expect(await repo.webSearchUsage.listAll()).toMatchObject([{ requests: 2 }]);
 });
 
 test('treats an empty block-list as unrestricted and enforces path segment boundaries', async () => {
