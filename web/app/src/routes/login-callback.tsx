@@ -3,8 +3,10 @@ import { replace } from 'react-router';
 import { completeSingleSignOn } from '../api/auth';
 import { getSessionToken } from '../auth/session';
 import { singleSignOnFailurePath } from '../auth/single-sign-on';
+import { useTranslation } from '../i18n/translation';
 import { useAuthStore } from '../stores/auth-store';
 import type { Route } from './+types/login-callback';
+import { AppLoadingScreen } from '@floway-dev/web-ui';
 
 const SIGNED_IN_LANDING = '/dashboard/playground';
 
@@ -22,5 +24,6 @@ export async function clientLoader({ request }: Route.ClientLoaderArgs) {
 }
 
 export default function LoginCallback() {
-  return null;
+  const { t } = useTranslation();
+  return <AppLoadingScreen label={t('auth.singleSignOn.completing')} />;
 }

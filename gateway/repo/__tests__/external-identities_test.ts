@@ -13,7 +13,7 @@ const ALICE: ExternalUserProvision = {
   idTokenClaims: ALICE_CLAIMS,
   username: 'alice',
   defaultKey: { id: 'key-1', name: 'Default', key: 'sk-test-1', serverSecret: '1'.repeat(64) },
-  groupId: 1,
+  groupIds: [1, 2],
   createdAt: '2026-12-28T00:00:00.000Z',
 };
 const OTHER_KEY = { id: 'key-2', name: 'Default', key: 'sk-test-2', serverSecret: '2'.repeat(64) };
@@ -21,19 +21,27 @@ const OTHER_KEY = { id: 'key-2', name: 'Default', key: 'sk-test-2', serverSecret
 const setup = async () => {
   const db = await createSqliteTestDb();
   const repo = new SqlRepo(db);
-  const group = await repo.groups.create('Members', 120);
+  const members = await repo.groups.create('Members', 120);
+  const engineering = await repo.groups.create('Engineering', 210);
   expect(await repo.externalIdentities.provisionUser(ALICE)).toBe('created');
   const identity = (await repo.externalIdentities.find(ISSUER, ALICE.subject))!;
-  const snapshot = async () => [await repo.users.listIncludingDeleted(), await repo.externalIdentities.listAll(), await repo.apiKeys.list(), await repo.groups.listMemberIds(group.id)];
-  return { db, repo, group, identity, snapshot };
+  const snapshot = async () => [
+    await repo.users.listIncludingDeleted(),
+    await repo.externalIdentities.listAll(),
+    await repo.apiKeys.list(),
+    await repo.groups.listMemberIds(members.id),
+    await repo.groups.listMemberIds(engineering.id),
+  ];
+  return { db, repo, groups: [members, engineering] as const, identity, snapshot };
 };
 
-test('provisions a passwordless user with one key, the default group, and queryable ID token claims', async () => {
-  const { db, repo, group, identity } = await setup();
-  expect((await repo.singleSignOn.get()).scopes).toBe('openid profile email');
+test('provisions a passwordless user with one key, default groups, and queryable ID token claims', async () => {
+  const { db, repo, groups, identity } = await setup();
+  expect(await repo.singleSignOn.get()).toMatchObject({ scopes: 'openid profile email', defaultGroupIds: [] });
   expect(await repo.users.getById(identity.userId)).toMatchObject({ username: 'alice', passwordHash: null, isAdmin: false });
   expect(await repo.apiKeys.listByUserId(identity.userId)).toMatchObject([{ id: 'key-1', enabled: true }]);
-  expect(await repo.groups.listMemberIds(group.id)).toEqual([identity.userId]);
+  expect(await repo.groups.listMemberIds(groups[0].id)).toEqual([identity.userId]);
+  expect(await repo.groups.listMemberIds(groups[1].id)).toEqual([identity.userId]);
   expect(identity.idTokenClaims).toEqual(ALICE_CLAIMS);
   const extracted = await db
     .prepare("SELECT json_extract(id_token_claims_json, '$.email') AS email FROM external_identities WHERE user_id = ?")
@@ -49,9 +57,22 @@ test('provisions a passwordless user with one key, the default group, and querya
   });
 });
 
+test('provisions a passwordless user with no default groups', async () => {
+  const { repo } = await setup();
+  expect(await repo.externalIdentities.provisionUser({
+    ...ALICE,
+    subject: 'bob-subject',
+    username: 'bob',
+    defaultKey: OTHER_KEY,
+    groupIds: [],
+  })).toBe('created');
+  const bob = (await repo.externalIdentities.find(ISSUER, 'bob-subject'))!;
+  expect(await repo.groups.listIdsByUserId(bob.userId)).toEqual([]);
+});
+
 test.each([
   ['username-taken', { username: 'ALICE', subject: 'other-subject' }],
-  ['group-missing', { groupId: 2, subject: 'other-subject', username: 'other' }],
+  ['group-missing', { groupIds: [1, 99], subject: 'other-subject', username: 'other' }],
   ['identity-exists', { username: 'other' }],
 ] as const)('reports %s without writing anything', async (expected, overrides) => {
   const { repo, snapshot } = await setup();

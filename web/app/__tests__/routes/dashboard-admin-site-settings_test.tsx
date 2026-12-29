@@ -12,7 +12,7 @@ beforeEach(() => useSiteSettingsStore.setState({ siteName: null, singleSignOn: n
 afterEach(() => vi.unstubAllGlobals());
 
 const SINGLE_SIGN_ON_OFF = {
-  enabled: false, providerName: 'SSO', issuer: '', clientId: '', clientSecret: '', publicOrigin: '', scopes: 'openid profile email', defaultGroupId: null, sessionTtlHours: 168,
+  enabled: false, providerName: 'SSO', issuer: '', clientId: '', clientSecret: '', publicOrigin: '', scopes: 'openid profile email', defaultGroupIds: [] as number[], sessionTtlHours: 168,
 };
 
 const renderPage = (siteName: string | null) => {
@@ -21,7 +21,13 @@ const renderPage = (siteName: string | null) => {
     error: null,
     globalClientSettings: {},
     clientSettingsError: null,
-    singleSignOn: { settings: SINGLE_SIGN_ON_OFF, groups: [{ id: 3, name: 'Members' }] },
+    singleSignOn: {
+      settings: SINGLE_SIGN_ON_OFF,
+      groups: [
+        { id: 3, name: 'Members', hue: 120, memberCount: 2 },
+        { id: 5, name: 'Engineering', hue: 210, memberCount: 1 },
+      ],
+    },
     singleSignOnError: null,
   };
   return renderInApp(<RouterProvider router={createMemoryRouter([
@@ -106,26 +112,27 @@ it('fills in single sign-on, shows why saving was refused, and offers it on the 
   renderPage(null);
   const field = (name: string) => screen.getByLabelText<HTMLInputElement>(i18n.t(`settings.singleSignOn.${name}`));
   const type = (name: string, value: string) => fireEvent.change(field(name), { target: { value } });
-  const saveButton = () => screen.queryByRole('button', { name: i18n.t('settings.singleSignOn.save') });
-  expect(saveButton()).toBeNull();
+  const saveButton = () => screen.getByRole('button', { name: i18n.t('settings.singleSignOn.save') });
   fireEvent.click(screen.getByRole('switch', { name: i18n.t('settings.singleSignOn.title') }));
-  await waitFor(() => expect(field('redirectUri').value).toBe(`${window.location.origin}/login/callback`));
+  await waitFor(() => expect(screen.getByText(`${window.location.origin}/login/callback`)).toBeTruthy());
   type('providerName', 'Authentik');
   type('issuer', 'https://sso.example.com/');
   type('clientId', 'floway');
   type('clientSecret', 'client-secret');
-  fireEvent.click(field('defaultGroup'));
-  fireEvent.click(await screen.findByRole('option', { name: 'Members' }));
+  const groupsCombo = screen.getByRole('combobox', { name: i18n.t('settings.singleSignOn.defaultGroups') });
+  fireEvent.click(groupsCombo);
+  fireEvent.click(await screen.findByRole('option', { name: /Members/ }));
+  fireEvent.click(groupsCombo);
+  fireEvent.click(await screen.findByRole('option', { name: /Engineering/ }));
 
-  const save = () => fireEvent.click(saveButton()!);
+  const save = () => fireEvent.click(saveButton());
   save();
   expect(await screen.findByText('The provider is down')).toBeTruthy();
   expect(useSiteSettingsStore.getState().singleSignOn).toBeNull();
   save();
   await waitFor(() => expect(useSiteSettingsStore.getState().singleSignOn).toEqual(offer));
-  expect(saveButton()).toBeNull();
   expect(saved[1]).toEqual({
     ...SINGLE_SIGN_ON_OFF, enabled: true, providerName: 'Authentik', issuer: 'https://sso.example.com/', clientId: 'floway', clientSecret: 'client-secret',
-    publicOrigin: window.location.origin, defaultGroupId: 3,
+    publicOrigin: window.location.origin, defaultGroupIds: [3, 5],
   });
 });

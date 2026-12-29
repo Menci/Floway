@@ -18,7 +18,8 @@ const metadata = {
 const setup = async () => {
   initFetch(async () => Response.json(metadata));
   const { repo, adminSession } = await setupAppTest();
-  const group = await repo.groups.create('Members', 120);
+  const members = await repo.groups.create('Members', 120);
+  const engineering = await repo.groups.create('Engineering', 210);
   const settings = {
     enabled: true,
     providerName: 'Authentik',
@@ -27,7 +28,7 @@ const setup = async () => {
     clientSecret: 'client-secret',
     publicOrigin: 'https://floway.example.com',
     scopes: 'openid profile email',
-    defaultGroupId: group.id as number | null,
+    defaultGroupIds: [members.id, engineering.id],
     sessionTtlHours: 168,
   };
   const request = async (method: string, path: string, body?: unknown) => {
@@ -38,35 +39,40 @@ const setup = async () => {
     });
     return { status: response.status, body: await response.json() as Record<string, unknown> };
   };
-  return { settings, request, save: (changes: Partial<typeof settings>) => request('PUT', '/single-sign-on', { ...settings, ...changes }) };
+  return { members, engineering, settings, request, save: (changes: Partial<typeof settings>) => request('PUT', '/single-sign-on', { ...settings, ...changes }) };
 };
 
 test('settings are kept half filled in while off, and stored trimmed once they are complete', async () => {
   const { settings, request, save } = await setup();
-  expect((await save({ enabled: false, issuer: '', defaultGroupId: null })).status).toBe(200);
+  expect((await save({ enabled: false, issuer: '', defaultGroupIds: [] })).status).toBe(200);
+  expect((await save({ enabled: true, defaultGroupIds: [] })).status).toBe(200);
   expect((await save({ issuer: ` ${ISSUER} `, publicOrigin: 'https://floway.example.com/' })).status).toBe(200);
   expect((await request('GET', '/single-sign-on')).body).toEqual(settings);
 });
 
 test.each([
-  [{ issuer: '', defaultGroupId: null }, 'Issuer URL, Default group'],
+  [{ issuer: '', clientId: '' }, 'Issuer URL, Client ID'],
   [{ issuer: 'http://sso.example.com/' }, 'Issuer URL must use https'],
   [{ publicOrigin: 'https://floway.example.com/login/callback' }, 'such as https://floway.example.com'],
   [{ scopes: 'profile' }, 'Scopes must include openid'],
   [{ sessionTtlHours: 0 }, 'Session length'],
-  [{ defaultGroupId: 99 }, 'default group no longer exists'],
+  [{ defaultGroupIds: [1, 1] }, 'duplicates'],
+  [{ defaultGroupIds: [1, 99] }, 'default groups no longer exist'],
 ])('single sign-on is not turned on with %o', async (changes, error) => {
   const { request, save } = await setup();
   expect(await save(changes)).toMatchObject({ status: 400, body: { error: expect.stringContaining(error) } });
   expect((await request('GET', '/single-sign-on')).body.enabled).toBe(false);
 });
 
-test('the default group cannot be deleted until single sign-on stops using it', async () => {
-  const { settings, request, save } = await setup();
+test('default groups cannot be deleted until single sign-on stops using them', async () => {
+  const { members, engineering, request, save } = await setup();
   await save({});
-  expect((await request('DELETE', `/groups/${settings.defaultGroupId}`)).status).toBe(409);
+  expect((await request('DELETE', `/groups/${members.id}`)).status).toBe(409);
+  expect((await request('DELETE', `/groups/${engineering.id}`)).status).toBe(409);
+  await save({ defaultGroupIds: [members.id] });
+  expect((await request('DELETE', `/groups/${engineering.id}`)).status).toBe(200);
   await save({ enabled: false });
-  expect((await request('DELETE', `/groups/${settings.defaultGroupId}`)).status).toBe(200);
+  expect((await request('DELETE', `/groups/${members.id}`)).status).toBe(200);
 });
 
 test.each<[string, () => Response, string]>([

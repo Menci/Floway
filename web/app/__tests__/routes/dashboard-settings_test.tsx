@@ -79,10 +79,11 @@ describe('preference form', () => {
     ]);
   });
 
-  it('offers no password change to an account that signs in through its provider', () => {
+  it('shows single sign-on info instead of password change for an externally authenticated account', () => {
     renderPage(undefined, { ...user, hasExternalIdentity: true });
 
     expect(screen.queryByText(i18n.t('settings.account.password.title'))).toBeNull();
+    expect(screen.getByText(i18n.t('settings.account.singleSignOn.title'))).toBeTruthy();
   });
 
   it('saves user client settings overrides via PUT /api/users/me/client-settings', async () => {

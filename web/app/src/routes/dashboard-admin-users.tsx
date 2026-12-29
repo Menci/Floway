@@ -244,6 +244,7 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
         {tab === 'users' ? <ResourceListPanel><UsersTable
           actorId={actor.id}
           disabled={busy}
+          filtered={needle !== ''}
           onDelete={openDeleteDialog}
           onEdit={user => editorDialog.open({ kind: 'edit', user, groupIds: directoryIndex!.groupsByUser.get(user.id)!.map(group => group.id), groups: directoryIndex!.groupOptions })}
           onResetPassword={passwordDialog.open}
@@ -263,7 +264,13 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
         />}
 
         {tab === 'users' && visibleRemovedUsers.length > 0 && <>
-          <SectionHeader level={4} title={t('directory.users.removed.title')} />
+          <div className="mt-2">
+            <SectionHeader
+              description={t('directory.users.removed.description')}
+              level={4}
+              title={t('directory.users.removed.title')}
+            />
+          </div>
           <ResourceListPanel><RemovedUsersTable
             disabled={busy}
             onRelease={target => { setReleaseError(null); releaseDialog.open(target); }}
@@ -326,7 +333,10 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
           busy={releasing}
           error={releaseError}
           key={releaseDialog.invocation.key}
-          message={t('directory.users.removed.message', { username: releaseDialog.invocation.value.username })}
+          message={t('directory.users.removed.message', {
+            providerUsername: releaseDialog.invocation.value.providerUsername,
+            username: releaseDialog.invocation.value.username,
+          })}
           onConfirm={() => void releaseUser(releaseDialog.invocation!.value)}
           onDismissError={() => setReleaseError(null)}
           onOpenChange={open => { if (!open) releaseDialog.close(); }}

@@ -21,7 +21,7 @@ export interface OidcConfig {
   // another name of the same server would strand the callback without it.
   readonly startUrl: string;
   readonly scopes: string;
-  readonly defaultGroupId: number;
+  readonly defaultGroupIds: readonly number[];
   // How long a dashboard session opened through the provider lasts. The provider
   // is only consulted at sign-in, so this bounds how long someone it no longer
   // admits keeps dashboard access.
@@ -30,7 +30,7 @@ export interface OidcConfig {
 
 // Null when single sign-on is off.
 export const loadOidcConfig = async (): Promise<OidcConfig | null> => {
-  const { enabled, providerName, issuer, clientId, clientSecret, publicOrigin, scopes, defaultGroupId, sessionTtlHours } = await getRepo().singleSignOn.get();
+  const { enabled, providerName, issuer, clientId, clientSecret, publicOrigin, scopes, defaultGroupIds, sessionTtlHours } = await getRepo().singleSignOn.get();
   if (!enabled) return null;
   return {
     providerName,
@@ -41,7 +41,7 @@ export const loadOidcConfig = async (): Promise<OidcConfig | null> => {
     origin: publicOrigin,
     startUrl: `${publicOrigin}${OIDC_START_PATH}`,
     scopes,
-    defaultGroupId: defaultGroupId!,
+    defaultGroupIds,
     sessionTtlMs: sessionTtlHours * HOUR_MS,
   };
 };

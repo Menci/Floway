@@ -1,4 +1,4 @@
-import { DataUsage24Regular, Edit24Regular, LockClosed24Regular } from '@fluentui/react-icons';
+import { DataUsage24Regular, Edit24Regular, LockClosed24Regular, ShieldGlobe24Regular } from '@fluentui/react-icons';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useEffect, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
@@ -14,6 +14,7 @@ import { ClientSettingsSectionHeader } from '../components/client-settings/secti
 import { setLanguage } from '../i18n';
 import { useTranslation } from '../i18n/translation';
 import { useAuthStore } from '../stores/auth-store';
+import { useSiteSettingsStore } from '../stores/site-settings-store';
 import { useUserPreferences } from '../stores/use-preferences';
 import type { Route } from './+types/dashboard-settings';
 import { useDashboardOutletContext } from './dashboard-context';
@@ -96,6 +97,7 @@ export default function DashboardSettings({ loaderData }: Route.ComponentProps) 
   const [passwordOpen, setPasswordOpen] = useState(false);
   // An account bound to an identity provider has no password of its own.
   const hasPassword = !useDashboardOutletContext().user.hasExternalIdentity;
+  const providerName = useSiteSettingsStore(state => state.singleSignOn?.provider_name ?? null);
 
   return (
     <section className={`dashboard-page ${SETTINGS_COLUMN_MAX_WIDTH_CLASS}`}>
@@ -105,15 +107,23 @@ export default function DashboardSettings({ loaderData }: Route.ComponentProps) 
         <div className={SETTINGS_SECTION_HEADER_CLASS}><SectionHeader level={4} title={t('settings.account.appearance')} /></div>
         <PreferencesSection />
 
-        {hasPassword && <>
-          <div className={SETTINGS_SECTION_HEADER_CLASS}><SectionHeader level={4} title={t('settings.account.security')} /></div>
+        <div className={SETTINGS_SECTION_HEADER_CLASS}><SectionHeader level={4} title={t('settings.account.security')} /></div>
+        {hasPassword ? (
           <SettingsCard
             description={t('settings.account.password.description')}
             header={t('settings.account.password.title')}
             icon={<LockClosed24Regular />}
             onClick={() => setPasswordOpen(true)}
           />
-        </>}
+        ) : (
+          <SettingsCard
+            description={providerName !== null
+              ? t('settings.account.singleSignOn.descriptionNamed', { provider: providerName })
+              : t('settings.account.singleSignOn.description')}
+            header={t('settings.account.singleSignOn.title')}
+            icon={<ShieldGlobe24Regular />}
+          />
+        )}
 
         <ClientSettingsSectionHeader scope="user" />
         {loaderData.clientSettingsError

@@ -489,9 +489,8 @@ const singleSignOnError = (settings: SingleSignOnSettings): string | null => {
     'Client ID': settings.clientId,
     'Client secret': settings.clientSecret,
     'Public address': settings.publicOrigin,
-    'Default group': settings.defaultGroupId,
   };
-  const missing = Object.entries(required).filter(([, value]) => value === '' || value === null).map(([name]) => name);
+  const missing = Object.entries(required).filter(([, value]) => value === '').map(([name]) => name);
   if (missing.length > 0) return `Single sign-on cannot be turned on without: ${missing.join(', ')}`;
   const urlError = signInUrlError('Issuer URL', settings.issuer) ?? signInUrlError('Public address', settings.publicOrigin);
   if (urlError !== null) return urlError;
@@ -510,7 +509,7 @@ export const singleSignOnBody = z.object({
   clientSecret: z.string().trim(),
   publicOrigin: z.string().trim().transform(value => value.replace(/\/$/, '')),
   scopes: z.string().trim(),
-  defaultGroupId: z.int().positive().nullable(),
+  defaultGroupIds: z.array(z.int().positive()).refine(ids => new Set(ids).size === ids.length, { message: 'Default groups contain duplicates' }),
   sessionTtlHours: z.int({ error: SESSION_HOURS_ERROR }).min(1, { error: SESSION_HOURS_ERROR }).max(SESSION_MAX_HOURS, { error: SESSION_HOURS_ERROR }),
 }).strict().superRefine((settings, ctx) => {
   const message = settings.enabled ? singleSignOnError(settings) : null;

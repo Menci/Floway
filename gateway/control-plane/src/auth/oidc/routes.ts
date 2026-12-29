@@ -49,7 +49,7 @@ const resolveCallbackUser = async (c: AuthedContext, config: OidcConfig, callbac
   const transaction = state === null ? null : await takeTransaction(c, config, state);
   if (transaction === null) throw new SignInFailure('expired', 'no sign-in attempt matches this callback');
   const account = await completeAuthorization(config, callback, transaction, backgroundSchedulerFromContext(c));
-  return await signInProviderAccount(account, config.defaultGroupId);
+  return await signInProviderAccount(account, config.defaultGroupIds);
 };
 
 export const completeOidcSignIn = async (c: CtxWithJson<typeof oidcCompleteBody>) => {

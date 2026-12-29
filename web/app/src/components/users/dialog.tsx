@@ -1,4 +1,4 @@
-import { PersonRibbon24Regular } from '@fluentui/react-icons';
+import { PersonRibbon24Regular, ShieldGlobe24Regular } from '@fluentui/react-icons';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useCallback, useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
@@ -9,7 +9,7 @@ import type { ControlPlaneUser } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
 import { UserGroupsField } from '../groups/field';
 import type { DirectoryGroupOption } from './directory';
-import { DialogShell, Input, OutcomeMessageBar, useOutcomeToasts, SettingsCard, SettingsSwitch, useDiscardGuard } from '@floway-dev/web-ui';
+import { DialogShell, Input, OutcomeMessageBar, useOutcomeToasts, SettingsCard, SettingsSwitch, TruncationTooltip, useDiscardGuard } from '@floway-dev/web-ui';
 import {
   Button,
   DialogActions,
@@ -17,6 +17,7 @@ import {
   Field,
   MessageBar,
   MessageBarBody,
+  Text,
 } from '@floway-dev/web-winui';
 
 interface UserFormValues {
@@ -152,6 +153,16 @@ export function UserDialog(props: UserDialogProps) {
               <Input {...field} autoComplete="new-password" disabled={saving} type="password" />
             </Field>
           )}
+        />
+      )}
+      {props.mode === 'edit' && props.user.externalIdentity !== null && (
+        <SettingsCard
+          action={<TruncationTooltip content={props.user.externalIdentity.providerUsername} relationship="label">
+            {ref => <Text block className="text-fui-fg2 max-w-[220px]" font="monospace" ref={ref} size={200} truncate wrap={false}>{props.user.externalIdentity!.providerUsername}</Text>}
+          </TruncationTooltip>}
+          description={t('directory.users.form.singleSignOnDescription')}
+          header={t('directory.users.form.singleSignOn')}
+          icon={<ShieldGlobe24Regular />}
         />
       )}
       <SettingsCard

@@ -8,11 +8,11 @@ import { api, callApi } from '../api/client';
 import { getClientSettings, putGlobalClientSettings } from '../api/client-settings';
 import { getSingleSignOn, type SingleSignOnSettings } from '../api/single-sign-on';
 import { getSiteSettings, putSiteSettings } from '../api/site-settings';
-import type { ControlPlaneGroup } from '../api/types';
 import { codexPreviewFromModelsResult, type CodexModelsPreview } from '../components/client-settings/codex-auto-approval-card';
 import { ClientSettingsSection } from '../components/client-settings/section';
 import { ClientSettingsSectionHeader } from '../components/client-settings/section-header';
 import { SingleSignOnSection } from '../components/single-sign-on/section';
+import type { DirectoryGroupOption } from '../components/users/directory';
 import { useTranslation } from '../i18n/translation';
 import { useSiteSettingsStore } from '../stores/site-settings-store';
 import type { Route } from './+types/dashboard-admin-site-settings';
@@ -33,7 +33,7 @@ interface LoaderData {
   error: string | null;
   globalClientSettings: ClientSettingsOverrides | null;
   clientSettingsError: string | null;
-  singleSignOn: { settings: SingleSignOnSettings; groups: Array<Pick<ControlPlaneGroup, 'id' | 'name'>> } | null;
+  singleSignOn: { settings: SingleSignOnSettings; groups: DirectoryGroupOption[] } | null;
   singleSignOnError: string | null;
   codexPreview?: CodexModelsPreview | undefined;
 }
@@ -52,7 +52,15 @@ export async function clientLoader(): Promise<LoaderData> {
     error: siteResult.error ? siteResult.error.message : null,
     globalClientSettings: clientSettingsResult.error ? null : clientSettingsResult.data.global,
     clientSettingsError: clientSettingsResult.error ? clientSettingsResult.error.message : null,
-    singleSignOn: singleSignOnResult.error || groupsResult.error ? null : { settings: singleSignOnResult.data, groups: groupsResult.data },
+    singleSignOn: singleSignOnResult.error || groupsResult.error ? null : {
+      settings: singleSignOnResult.data,
+      groups: groupsResult.data.map(group => ({
+        id: group.id,
+        name: group.name,
+        hue: group.hue,
+        memberCount: group.memberIds.length,
+      })),
+    },
     singleSignOnError: singleSignOnResult.error?.message ?? groupsResult.error?.message ?? null,
     codexPreview: codexPreviewFromModelsResult(modelsResult),
   };

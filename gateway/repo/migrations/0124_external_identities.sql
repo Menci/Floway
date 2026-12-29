@@ -23,8 +23,9 @@ CREATE INDEX idx_sessions_expires ON sessions(expires_at) WHERE expires_at IS NO
 
 -- Kept apart from site_settings, which is readable without a session.
 --
--- default_group_id carries no REFERENCES clause for the same reason as user_id
--- above; the gateway refuses to delete the group while sign-in is enabled.
+-- default_group_ids_json holds a JSON array of active group IDs with no foreign
+-- key reference for the same reason as user_id above; the gateway refuses to
+-- delete any referenced group while sign-in is enabled.
 CREATE TABLE single_sign_on_settings (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
@@ -34,10 +35,10 @@ CREATE TABLE single_sign_on_settings (
   client_secret TEXT NOT NULL,
   public_origin TEXT NOT NULL,
   scopes TEXT NOT NULL,
-  default_group_id INTEGER,
+  default_group_ids_json TEXT NOT NULL,
   session_ttl_hours INTEGER NOT NULL,
   updated_at TEXT NOT NULL
 );
 
-INSERT INTO single_sign_on_settings (id, enabled, provider_name, issuer, client_id, client_secret, public_origin, scopes, default_group_id, session_ttl_hours, updated_at)
-VALUES (1, 0, 'SSO', '', '', '', '', 'openid profile email', NULL, 168, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+INSERT INTO single_sign_on_settings (id, enabled, provider_name, issuer, client_id, client_secret, public_origin, scopes, default_group_ids_json, session_ttl_hours, updated_at)
+VALUES (1, 0, 'SSO', '', '', '', '', 'openid profile email', '[]', 168, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));

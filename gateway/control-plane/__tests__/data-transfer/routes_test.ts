@@ -59,7 +59,7 @@ const KEY_B: ApiKey = {
 };
 
 const SINGLE_SIGN_ON_OFF: SingleSignOnSettings = {
-  enabled: false, providerName: 'SSO', issuer: '', clientId: '', clientSecret: '', publicOrigin: '', scopes: 'openid profile email', defaultGroupId: null, sessionTtlHours: 168,
+  enabled: false, providerName: 'SSO', issuer: '', clientId: '', clientSecret: '', publicOrigin: '', scopes: 'openid profile email', defaultGroupIds: [], sessionTtlHours: 168,
 };
 
 const SEED_ADMIN: User = {
@@ -401,12 +401,13 @@ describe('external identity imports', () => {
   });
 });
 
-test('single sign-on settings move with a backup, but not without their default group', async () => {
+test('single sign-on settings move with a backup, but not without their default groups', async () => {
   const { app, repo } = setup(new SqlRepo(await createSqliteTestDb()));
-  const group = await repo.groups.create('Members', 120);
+  const members = await repo.groups.create('Members', 120);
+  const engineering = await repo.groups.create('Engineering', 210);
   const singleSignOn = {
     enabled: true, providerName: 'Authentik', issuer: 'https://sso.example.com/', clientId: 'floway-client', clientSecret: 'client-secret',
-    publicOrigin: 'https://floway.example.com', scopes: 'openid', defaultGroupId: group.id, sessionTtlHours: 12,
+    publicOrigin: 'https://floway.example.com', scopes: 'openid', defaultGroupIds: [members.id, engineering.id], sessionTtlHours: 12,
   };
   await repo.singleSignOn.save(singleSignOn);
   const { data } = await doExport(app);

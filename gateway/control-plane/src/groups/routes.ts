@@ -64,8 +64,8 @@ export const deleteGroup = async (c: AuthedContext) => {
   const repo = getRepo();
   if (!await repo.groups.getById(id)) return c.json({ error: 'Group not found' }, 404);
   const singleSignOn = await repo.singleSignOn.get();
-  if (singleSignOn.enabled && singleSignOn.defaultGroupId === id) {
-    return c.json({ error: 'Users who sign in through single sign-on join this group. Choose another default group in Site settings first.' }, 409);
+  if (singleSignOn.enabled && singleSignOn.defaultGroupIds.includes(id)) {
+    return c.json({ error: 'Users who sign in through single sign-on join this group. Remove it from default groups in Site settings first.' }, 409);
   }
   await repo.accessRecords.deleteByPrincipal({ kind: 'group', id });
   await repo.groups.softDelete(id);

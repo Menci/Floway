@@ -317,15 +317,18 @@ class MemoryExternalIdentitiesRepo implements ExternalIdentitiesRepo {
   }
 
   async provisionUser(input: ExternalUserProvision): Promise<ExternalUserProvisionResult> {
-    const { issuer, subject, providerUsername, idTokenClaims, username, defaultKey, groupId, createdAt } = input;
+    const { issuer, subject, providerUsername, idTokenClaims, username, defaultKey, groupIds, createdAt } = input;
     if (await this.find(issuer, subject)) return 'identity-exists';
-    const group = await this.groups.getById(groupId);
-    if (!group) return 'group-missing';
+    for (const groupId of groupIds) {
+      if (!await this.groups.getById(groupId)) return 'group-missing';
+    }
     if (await this.users.findByUsername(username)) return 'username-taken';
     const user = await this.users.createNewUser({ username, passwordHash: null, isAdmin: false, createdAt, deletedAt: null });
     this.identities.push({ issuer, subject, userId: user.id, providerUsername, idTokenClaims: structuredClone(idTokenClaims), createdAt });
     await this.apiKeys.save({ ...defaultKey, userId: user.id, createdAt, enabled: true, upstreamIds: null, deletedAt: null, dumpRetentionSeconds: null });
-    await this.groups.setMember(group.id, user.id, true);
+    for (const groupId of groupIds) {
+      await this.groups.setMember(groupId, user.id, true);
+    }
     return 'created';
   }
 
@@ -1331,15 +1334,15 @@ class MemoryClientSettingsRepo implements ClientSettingsRepo {
 
 class MemorySingleSignOnRepo implements SingleSignOnRepo {
   private settings: SingleSignOnSettings = {
-    enabled: false, providerName: 'SSO', issuer: '', clientId: '', clientSecret: '', publicOrigin: '', scopes: 'openid profile email', defaultGroupId: null, sessionTtlHours: 168,
+    enabled: false, providerName: 'SSO', issuer: '', clientId: '', clientSecret: '', publicOrigin: '', scopes: 'openid profile email', defaultGroupIds: [], sessionTtlHours: 168,
   };
 
   get(): Promise<SingleSignOnSettings> {
-    return Promise.resolve({ ...this.settings });
+    return Promise.resolve({ ...this.settings, defaultGroupIds: [...this.settings.defaultGroupIds] });
   }
 
   save(settings: SingleSignOnSettings): Promise<void> {
-    this.settings = { ...settings };
+    this.settings = { ...settings, defaultGroupIds: [...settings.defaultGroupIds] };
     return Promise.resolve();
   }
 }

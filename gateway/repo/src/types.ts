@@ -138,7 +138,7 @@ export interface ExternalUserProvision {
   idTokenClaims: Record<string, unknown>;
   username: string;
   defaultKey: Pick<ApiKey, 'id' | 'name' | 'key' | 'serverSecret'>;
-  groupId: number;
+  groupIds: readonly number[];
   createdAt: string;
 }
 
@@ -378,8 +378,8 @@ export interface SingleSignOnSettings {
   clientSecret: string;
   publicOrigin: string;
   scopes: string;
-  // The group every new user joins.
-  defaultGroupId: number | null;
+  // The groups every new user joins on their first sign-in.
+  defaultGroupIds: number[];
   sessionTtlHours: number;
 }
 

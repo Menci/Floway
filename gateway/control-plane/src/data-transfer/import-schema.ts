@@ -787,8 +787,12 @@ export const parseImportData = async (
   } catch (cause) {
     return { type: 'invalid', error: `invalid singleSignOn: ${messageFor(cause)}` };
   }
-  if (singleSignOn.enabled && !groups.records.some(group => group.id === singleSignOn.defaultGroupId && group.deletedAt === null)) {
-    return { type: 'invalid', error: `invalid singleSignOn: default group ${singleSignOn.defaultGroupId} does not match any active group in the payload` };
+  if (singleSignOn.enabled) {
+    const activeGroupIds = new Set(groups.records.filter(group => group.deletedAt === null).map(group => group.id));
+    const missingGroupIds = singleSignOn.defaultGroupIds.filter(id => !activeGroupIds.has(id));
+    if (missingGroupIds.length > 0) {
+      return { type: 'invalid', error: `invalid singleSignOn: default groups ${missingGroupIds.join(', ')} do not match any active group in the payload` };
+    }
   }
 
   if (typeof value.performanceIncluded !== 'boolean') {

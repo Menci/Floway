@@ -45,6 +45,7 @@ interface Misbehavior {
 const setup = async (settings: Partial<SingleSignOnSettings> = {}) => {
   const { repo, adminSession } = await setupAppTest();
   const group = await repo.groups.create('Members', 120);
+  const secondaryGroup = await repo.groups.create('Engineering', 210);
   await repo.singleSignOn.save({
     enabled: true,
     providerName: 'Authentik',
@@ -53,7 +54,7 @@ const setup = async (settings: Partial<SingleSignOnSettings> = {}) => {
     clientSecret: CLIENT_SECRET,
     publicOrigin: ORIGIN,
     scopes: 'openid profile email',
-    defaultGroupId: group.id,
+    defaultGroupIds: [group.id, secondaryGroup.id],
     sessionTtlHours: 168,
     ...settings,
   });
@@ -111,7 +112,7 @@ const setup = async (settings: Partial<SingleSignOnSettings> = {}) => {
     provider = {};
     return result;
   };
-  return { repo, adminSession, group, requested, start, complete, signIn, misbehave: (next: Misbehavior) => { provider = next; }, authorization: () => authorization };
+  return { repo, adminSession, group, secondaryGroup, requested, start, complete, signIn, misbehave: (next: Misbehavior) => { provider = next; }, authorization: () => authorization };
 };
 
 test.each([
@@ -137,15 +138,15 @@ test.each([
   expect(cookie!.split('; ').slice(1).toSorted()).toEqual(attributes);
 });
 
-test('the first sign-in creates an ordinary user in the default group, and later ones return to it', async () => {
-  const { repo, group, signIn } = await setup({ sessionTtlHours: 2 });
+test('the first sign-in creates an ordinary user in the default groups, and later ones return to it', async () => {
+  const { repo, group, secondaryGroup, signIn } = await setup({ sessionTtlHours: 2 });
   vi.useFakeTimers({ now: new Date('2026-06-01T00:00:00Z'), toFake: ['Date'] });
   const first = await signIn({ claims: { email: 'alice@example.com' } });
   const { id } = first.body.user;
   expect(first.cookies).toEqual([expect.stringMatching(/^__Host-floway_sign_in_[^=]+=;.*Max-Age=0/)]);
   expect(first.body.user).toMatchObject({ username: 'alice', isAdmin: false, hasExternalIdentity: true });
   expect((await repo.sessions.getByIdAndTouch(first.body.token))!.expiresAt).toBe('2026-06-01T02:00:00.000Z');
-  expect(await repo.groups.listIdsByUserId(id)).toEqual([group.id]);
+  expect(await repo.groups.listIdsByUserId(id)).toEqual([group.id, secondaryGroup.id]);
   const initialIdentity = (await repo.externalIdentities.getByUserId(id))!;
   expect(initialIdentity.idTokenClaims).toMatchObject({ iss: issuer, sub: 'alice-subject', preferred_username: 'alice', email: 'alice@example.com' });
   expect(JSON.stringify(initialIdentity)).not.toContain(ACCESS_TOKEN);

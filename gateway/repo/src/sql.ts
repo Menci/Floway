@@ -1298,14 +1298,27 @@ class SqlSiteSettingsRepo implements SiteSettingsRepo {
   }
 }
 
+const parseDefaultGroupIds = (raw: string): number[] => {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (cause) {
+    throw new Error('single_sign_on_settings.default_group_ids_json is malformed', { cause });
+  }
+  if (!Array.isArray(parsed) || !parsed.every(id => typeof id === 'number' && Number.isInteger(id) && id > 0)) {
+    throw new Error('single_sign_on_settings.default_group_ids_json must be a JSON array of positive integers');
+  }
+  return parsed;
+};
+
 class SqlSingleSignOnRepo implements SingleSignOnRepo {
   constructor(private db: SqlDatabase) {}
 
   async get(): Promise<SingleSignOnSettings> {
     const row = await this.db
-      .prepare(`SELECT enabled, provider_name, issuer, client_id, client_secret, public_origin, scopes, default_group_id, session_ttl_hours
+      .prepare(`SELECT enabled, provider_name, issuer, client_id, client_secret, public_origin, scopes, default_group_ids_json, session_ttl_hours
          FROM single_sign_on_settings WHERE id = 1`)
-      .first<{ enabled: number; provider_name: string; issuer: string; client_id: string; client_secret: string; public_origin: string; scopes: string; default_group_id: number | null; session_ttl_hours: number }>();
+      .first<{ enabled: number; provider_name: string; issuer: string; client_id: string; client_secret: string; public_origin: string; scopes: string; default_group_ids_json: string; session_ttl_hours: number }>();
     if (!row) throw new Error('single_sign_on_settings singleton row missing');
     return {
       enabled: row.enabled === 1,
@@ -1315,7 +1328,7 @@ class SqlSingleSignOnRepo implements SingleSignOnRepo {
       clientSecret: row.client_secret,
       publicOrigin: row.public_origin,
       scopes: row.scopes,
-      defaultGroupId: row.default_group_id,
+      defaultGroupIds: parseDefaultGroupIds(row.default_group_ids_json),
       sessionTtlHours: row.session_ttl_hours,
     };
   }
@@ -1324,11 +1337,11 @@ class SqlSingleSignOnRepo implements SingleSignOnRepo {
     await this.db
       .prepare(`UPDATE single_sign_on_settings
          SET enabled = ?, provider_name = ?, issuer = ?, client_id = ?, client_secret = ?, public_origin = ?, scopes = ?,
-             default_group_id = ?, session_ttl_hours = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             default_group_ids_json = ?, session_ttl_hours = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
          WHERE id = 1`)
       .bind(
         settings.enabled ? 1 : 0, settings.providerName, settings.issuer, settings.clientId, settings.clientSecret, settings.publicOrigin, settings.scopes,
-        settings.defaultGroupId, settings.sessionTtlHours,
+        JSON.stringify(settings.defaultGroupIds), settings.sessionTtlHours,
       )
       .run();
   }
