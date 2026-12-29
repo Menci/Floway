@@ -198,7 +198,7 @@ export function LoginForm() {
 
       {singleSignOn && (
         <>
-          <div className="my-5 flex items-center gap-3" role="separator">
+          <div className="my-1 flex items-center gap-3" role="separator">
             <span className="flex-1 border-t border-t-solid border-fui-divider" />
             <span className="text-fui-base200 text-fui-fg3">{t('auth.singleSignOn.divider')}</span>
             <span className="flex-1 border-t border-t-solid border-fui-divider" />

@@ -1,4 +1,4 @@
-import { AddRegular, SearchRegular } from '@fluentui/react-icons';
+import { AddRegular, Info16Regular, SearchRegular } from '@fluentui/react-icons';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import type { ShouldRevalidateFunctionArgs } from 'react-router';
@@ -18,8 +18,8 @@ import { useAuthStore } from '../stores/auth-store';
 import type { Route } from './+types/dashboard-admin-users';
 import { useDashboardOutletContext } from './dashboard-context';
 import { requireDashboardAdmin } from './guards';
-import { ConfirmDialog, PageHeader, EmptyStateLine, Input, OutcomeMessageBar, useOutcomeToasts, Panel, ResourceListActions, ResourceListPanel, SectionHeader, useDialogInvocation, useRefresh } from '@floway-dev/web-ui';
-import { Button, Tab, TabList, Text } from '@floway-dev/web-winui';
+import { ConfirmDialog, PageHeader, EmptyStateLine, Input, OutcomeMessageBar, useOutcomeToasts, Panel, ResourceListActions, ResourceListPanel, SECTION_STACK_CLASS, SectionHeader, useDialogInvocation, useRefresh } from '@floway-dev/web-ui';
+import { Button, Tab, TabList, Text, Tooltip } from '@floway-dev/web-winui';
 
 // `null` is a failed fetch, not an empty deployment: a gateway always has a user.
 interface LoaderData {
@@ -265,20 +265,32 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
           onEdit={group => groupDialog.open({ group })}
         />}
 
-        {tab === 'users' && visibleRemovedUsers.length > 0 && <>
-          <div className="mt-2">
-            <SectionHeader
-              description={t('directory.users.removed.description')}
-              level={4}
-              title={t('directory.users.removed.title')}
-            />
-          </div>
-          <ResourceListPanel><RemovedUsersTable
-            disabled={busy}
-            onRelease={target => { setReleaseError(null); releaseDialog.open(target); }}
-            users={visibleRemovedUsers}
-          /></ResourceListPanel>
-        </>}
+        {tab === 'users' && visibleRemovedUsers.length > 0 && (
+          <section className={`mt-4 ${SECTION_STACK_CLASS} min-w-0`}>
+            <div className="inline-flex items-center gap-1 min-w-0">
+              <SectionHeader level={4} title={t('directory.users.removed.title')} />
+              <Tooltip
+                content={t('directory.users.removed.description')}
+                positioning={{ position: 'after', align: 'top' }}
+                relationship="description"
+              >
+                <Button
+                  appearance="subtle"
+                  aria-label={t('directory.users.removed.title')}
+                  className="!-my-0.5 !text-[var(--winui-text-fill-secondary)] flex-none"
+                  icon={<Info16Regular />}
+                  size="small"
+                  type="button"
+                />
+              </Tooltip>
+            </div>
+            <ResourceListPanel><RemovedUsersTable
+              disabled={busy}
+              onRelease={target => { setReleaseError(null); releaseDialog.open(target); }}
+              users={visibleRemovedUsers}
+            /></ResourceListPanel>
+          </section>
+        )}
 
         {editorDialog.invocation?.value.kind === 'create' && <UserDialog
           open={editorDialog.isOpen}
