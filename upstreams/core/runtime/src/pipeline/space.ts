@@ -1,3 +1,4 @@
+import type { AttemptRetentionControl } from '../attempt-retention.ts';
 import type { GracefulInterruptControl } from '../graceful-interrupt.ts';
 import type {
   HttpCapture,
@@ -41,6 +42,7 @@ export interface UpstreamServices {
   readonly http: UpstreamHttpService;
   readonly ws?: UpstreamWebSocketService;
   readonly gracefulInterrupt?: GracefulInterruptControl;
+  readonly attemptRetention?: AttemptRetentionControl;
   readonly repo: UpstreamRuntimeRepo;
   readonly responsesSession?: UpstreamResponsesSessionStore;
   readonly fileStore?: LazyTextBlobStore;

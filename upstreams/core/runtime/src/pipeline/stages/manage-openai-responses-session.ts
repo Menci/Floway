@@ -7,7 +7,7 @@ import type {
   UpstreamResponsesSessionRecord,
   UpstreamResponsesSessionStore,
 } from '../../responses-session.ts';
-import { operationOk } from '../error.ts';
+import { abortedError, operationOk } from '../error.ts';
 import {
   advanceUpstreamResponsesPrefixStateMany,
   classifyOpenAIResponsesPreviousResponseMismatch,
@@ -37,6 +37,7 @@ import {
   defineBranch,
   required,
   service,
+  type Err,
   type PickTypedSpec,
   type StageScope,
   type Stream,
@@ -242,6 +243,14 @@ const wrapUpstreamSessionStream = (
           yield item;
           return;
         }
+        // Once the foreground client has disconnected or hard-interrupted this
+        // turn, the client will never observe the remaining tail, so skip L1/L2
+        // session mutations to avoid corrupting a concurrent turn on the same
+        // key or persisting unreachable prefixes.
+        if (producer.services.attemptRetention?.foregroundAborted) {
+          yield item;
+          continue;
+        }
         if (!persisted && item.value.type === 'response.completed') {
           persisted = true;
           const chain = buildCompletedPrefixChain(prefixHasher, writeContext, item.value.response);
@@ -398,6 +407,11 @@ const sliceDeltaPayload = (
 //      non-mismatch `4xx` return immediately to failover.
 //   4. Stateless HTTP (when Path 3 fails with `previous_response_id` mismatch
 //      or `5xx`, or when no non-invalidated durable L2 exists).
+//
+// Once `scope.signal.aborted` flips (including when a failed wire attempt
+// disarms retention after foreground disconnect), the branch returns without
+// retries or fallbacks; when `attemptRetention.foregroundAborted` is true
+// during a retained 2xx drain, the branch skips L1/L2 session mutations.
 export const createManageOpenAIResponsesSessionBranch = <
   const ExtraNeeds extends TypedKeySpec = Record<never, never>,
 >(
@@ -447,6 +461,9 @@ export const createManageOpenAIResponsesSessionBranch = <
     to: {
       ws: wsArmContract,
       http: httpArmContract,
+    },
+    shortCircuit: {
+      response: required<Err<ProtocolOperationError<'openaiResponses'>>>(),
     },
     execute: async (req, scope) => {
       const reqRecord = req as Record<string, unknown>;
@@ -612,16 +629,31 @@ export const createManageOpenAIResponsesSessionBranch = <
       let suppressSessionWrite = false;
 
       type BranchOutput = Awaited<ReturnType<typeof scope.to.http>>;
-      interface AttemptResult {
-        readonly res: BranchOutput;
-        readonly ws: UpstreamWebSocketService | null;
-        readonly matchedHit: UpstreamResponsesPrefixCandidate | null;
-      }
+      type BranchShortCircuit = { readonly response: Err<ProtocolOperationError<'openaiResponses'>> };
+      type AttemptResult =
+        | { readonly kind: 'aborted'; readonly res: BranchShortCircuit }
+        | {
+          readonly kind: 'result';
+          readonly res: BranchOutput;
+          readonly ws: UpstreamWebSocketService | null;
+          readonly matchedHit: UpstreamResponsesPrefixCandidate | null;
+        };
       type WsAttemptOutcome =
         | { readonly kind: 'done'; readonly outcome: AttemptResult }
         | { readonly kind: 'fresh_ws' }
         | { readonly kind: 'http_fallback' };
       let outcome: AttemptResult | null = null;
+
+      const abortedAttempt = (): AttemptResult => ({
+        kind: 'aborted',
+        res: { response: abortedError(scope.signal) },
+      });
+
+      const resultAttempt = (
+        res: BranchOutput,
+        ws: UpstreamWebSocketService | null = null,
+        matchedHit: UpstreamResponsesPrefixCandidate | null = null,
+      ): AttemptResult => ({ kind: 'result', res, ws, matchedHit });
 
       const withContinuation = (continuation: ContinuationCandidate | null): Record<string, unknown> => (
         continuation === null
@@ -646,25 +678,34 @@ export const createManageOpenAIResponsesSessionBranch = <
 
       const runHttpFallbackLadder = async (retryOn5xx: boolean): Promise<AttemptResult> => {
         const l2 = await resolveL2Continuation();
+        if (scope.signal.aborted) {
+          return abortedAttempt();
+        }
         if (l2 !== null && !invalidatedResponseIds.has(l2.responseId)) {
           const statefulCall = callHttp(withContinuation(l2));
           const statefulRes = await statefulCall;
           if (statefulRes.response.ok) {
-            return { res: statefulRes, ws: null, matchedHit: l2.hit };
+            return resultAttempt(statefulRes, null, l2.hit);
+          }
+          if (scope.signal.aborted) {
+            return resultAttempt(statefulRes);
           }
           const error = statefulRes.response.error;
           const mismatch = classifyOpenAIResponsesPreviousResponseMismatch(error);
           if (mismatch !== 'none') {
             scope.cancel(statefulCall);
             await invalidateContinuation(l2, mismatch);
+            if (scope.signal.aborted) {
+              return abortedAttempt();
+            }
           } else if (retryOn5xx && isHttpServerError(error)) {
             scope.cancel(statefulCall);
           } else {
             // Non-retryable errors (aborted, transport, HTTP 429, and non-mismatch client 4xx) return directly.
-            return { res: statefulRes, ws: null, matchedHit: null };
+            return resultAttempt(statefulRes);
           }
         }
-        return { res: await callHttp(req), ws: null, matchedHit: null };
+        return resultAttempt(await callHttp(req));
       };
 
       const runWsAttempt = async (
@@ -677,8 +718,11 @@ export const createManageOpenAIResponsesSessionBranch = <
         if (attemptRes.response.ok) {
           return {
             kind: 'done',
-            outcome: { res: attemptRes, ws, matchedHit: continuation?.hit ?? null },
+            outcome: resultAttempt(attemptRes, ws, continuation?.hit ?? null),
           };
+        }
+        if (scope.signal.aborted) {
+          return { kind: 'done', outcome: resultAttempt(attemptRes) };
         }
         const cls = classifyWsAttemptError(attemptRes.response.error, continuation);
         switch (cls.kind) {
@@ -686,20 +730,29 @@ export const createManageOpenAIResponsesSessionBranch = <
         case 'rate_limit':
         case 'client_4xx':
           if (allowFreshWs && continuation !== null) ws.clearState(connectionKey);
-          return { kind: 'done', outcome: { res: attemptRes, ws: null, matchedHit: null } };
+          return { kind: 'done', outcome: resultAttempt(attemptRes) };
         case 'previous_response_mismatch':
           scope.cancel(attemptCall);
           await invalidateContinuation(cls.continuation, cls.mismatch);
+          if (scope.signal.aborted) {
+            return { kind: 'done', outcome: abortedAttempt() };
+          }
           return await runWsAttempt(ws, null, allowFreshWs);
         case 'connection_limit':
         case 'stale_connection':
           scope.cancel(attemptCall);
           await ws.discardActive(connectionKey, cls.kind);
+          if (scope.signal.aborted) {
+            return { kind: 'done', outcome: abortedAttempt() };
+          }
           return allowFreshWs ? { kind: 'fresh_ws' } : { kind: 'http_fallback' };
         case 'handshake_rejected':
           scope.cancel(attemptCall);
           await ws.discardActive(connectionKey, cls.kind);
           ws.markHttpFallbackCooldown(connectionKey, WS_HANDSHAKE_FALLBACK_COOLDOWN_MS);
+          if (scope.signal.aborted) {
+            return { kind: 'done', outcome: abortedAttempt() };
+          }
           return { kind: 'http_fallback' };
         case 'message_too_large':
           scope.cancel(attemptCall);
@@ -708,6 +761,9 @@ export const createManageOpenAIResponsesSessionBranch = <
         case 'ws_transport_fallback':
           scope.cancel(attemptCall);
           await ws.discardActive(connectionKey, cls.kind);
+          if (scope.signal.aborted) {
+            return { kind: 'done', outcome: abortedAttempt() };
+          }
           return { kind: 'http_fallback' };
         }
       };
@@ -735,23 +791,35 @@ export const createManageOpenAIResponsesSessionBranch = <
         outcome = await runHttpFallbackLadder(wsEnabled);
       } else {
         const initialContinuation = await resolveInitialWsContinuation(wsService);
-        const attempt1 = await runWsAttempt(wsService, initialContinuation, true);
-        if (attempt1.kind === 'done') {
-          outcome = attempt1.outcome;
-        } else if (attempt1.kind === 'fresh_ws') {
-          const l2 = await resolveL2Continuation();
-          const freshContinuation = l2 !== null && !invalidatedResponseIds.has(l2.responseId) ? l2 : null;
-          const attempt2 = await runWsAttempt(wsService, freshContinuation, false);
-          if (attempt2.kind === 'done') {
-            outcome = attempt2.outcome;
+        if (scope.signal.aborted) {
+          outcome = abortedAttempt();
+        } else {
+          const attempt1 = await runWsAttempt(wsService, initialContinuation, true);
+          if (attempt1.kind === 'done') {
+            outcome = attempt1.outcome;
+          } else if (attempt1.kind === 'fresh_ws') {
+            const l2 = await resolveL2Continuation();
+            if (scope.signal.aborted) {
+              outcome = abortedAttempt();
+            } else {
+              const freshContinuation = l2 !== null && !invalidatedResponseIds.has(l2.responseId) ? l2 : null;
+              const attempt2 = await runWsAttempt(wsService, freshContinuation, false);
+              if (attempt2.kind === 'done') {
+                outcome = attempt2.outcome;
+              }
+            }
           }
-        }
 
-        outcome ??= await runHttpFallbackLadder(true);
+          outcome ??= await runHttpFallbackLadder(true);
+        }
+      }
+
+      if (outcome.kind === 'aborted') {
+        return outcome.res;
       }
 
       const { res: finalRes, ws: chosenWs, matchedHit } = outcome;
-      if (!finalRes.response.ok) {
+      if (!finalRes.response.ok || scope.services.attemptRetention?.foregroundAborted) {
         return finalRes;
       }
 
