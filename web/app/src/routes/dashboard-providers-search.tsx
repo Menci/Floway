@@ -364,7 +364,7 @@ function SearchSettings({ config, models, upstreams }: {
           disabledFocusable={saving}
           onClick={() => void handleSave()}
         >
-          {t('search.save')}
+          {t('ui.save')}
         </Button>
         <Button
           disabled={draft.backend === 'disabled'}

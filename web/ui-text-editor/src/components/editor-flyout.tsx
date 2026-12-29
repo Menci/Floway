@@ -506,7 +506,7 @@ export function EditorFlyout({ anchorRect, candidates, escapeHandlerRef, initial
             disabled={!hasAnyDiffOrNote && !existingEntry}
             onClick={handleSave}
           >
-            {t('uiTextEditor.save')}
+            {t('ui.save')}
           </Button>
         </div>
       </div>

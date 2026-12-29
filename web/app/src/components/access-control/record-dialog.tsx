@@ -156,7 +156,7 @@ export function AccessRecordDialog({ data, principalData, records, initialPrinci
   return <>{discardConfirmation}<DialogShell
     actions={<DialogActions>
       <Button disabled={saving} onClick={requestClose}>{t('ui.cancel')}</Button>
-      <Button appearance="primary" disabledFocusable={saving} type="submit">{t('permissions.actions.save')}</Button>
+      <Button appearance="primary" disabledFocusable={saving} type="submit">{t('ui.save')}</Button>
     </DialogActions>}
     onOpenChange={(_, event) => !event.open && !saving && requestClose()}
     onSubmit={() => void handleSubmit(save)()}

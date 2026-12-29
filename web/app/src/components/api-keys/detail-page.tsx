@@ -452,7 +452,7 @@ export function ApiKeyDetailPage({
           disabledFocusable={saving}
           type="submit"
         >
-          {isCreate ? t('apiKeys.actions.create') : t('apiKeys.actions.save')}
+          {isCreate ? t('apiKeys.actions.create') : t('ui.save')}
         </Button>
         <Button
           appearance="primary"

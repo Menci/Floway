@@ -126,7 +126,7 @@ export function UserDialog(props: UserDialogProps) {
         <DialogActions>
           <Button disabled={saving} onClick={requestClose}>{t('ui.cancel')}</Button>
           <Button appearance="primary" disabledFocusable={saving} type="submit">
-            {mode === 'create' ? t('directory.users.actions.create') : t('directory.users.actions.save')}
+            {mode === 'create' ? t('directory.users.actions.create') : t('ui.save')}
           </Button>
         </DialogActions>
       }

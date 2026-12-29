@@ -74,7 +74,7 @@ const renderPage = (entry: string) => {
 };
 
 const tab = (key: string) => screen.getByRole('tab', { name: i18n.t(key) });
-const saveButton = () => screen.queryByRole('button', { name: i18n.t('upstreams.editor.actions.save') });
+const saveButton = () => screen.queryByRole('button', { name: i18n.t('ui.save') });
 
 describe('single-column upstream editor', () => {
   // Every width query matches: one column, and the model list instead of the table.

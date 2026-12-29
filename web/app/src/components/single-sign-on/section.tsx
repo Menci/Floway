@@ -199,7 +199,7 @@ export function SingleSignOnSection({ groups, initialSettings, sitePublicOrigin 
   };
 
   return (
-    <form className="grid gap-1" noValidate onSubmit={event => void save(event)}>
+    <form aria-label={t('settings.singleSignOn.section')} className="grid gap-1" noValidate onSubmit={event => void save(event)}>
       <SettingsExpander
         action={<SettingsSwitch
           checked={draft.enabled}
@@ -411,7 +411,7 @@ export function SingleSignOnSection({ groups, initialSettings, sitePublicOrigin 
 
       <div className="flex flex-wrap items-center gap-2 mt-3">
         <Button appearance="primary" disabledFocusable={busy} type="submit">
-          {t('settings.singleSignOn.save')}
+          {t('ui.save')}
         </Button>
         <Button
           disabled={draft.issuer.trim() === ''}

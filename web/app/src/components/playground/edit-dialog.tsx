@@ -32,7 +32,7 @@ export function PlaygroundEditDialog({ imageEnabled, message, onOpenChange, onSa
       actions={<DialogActions>
         <Button onClick={requestClose}>{t('ui.cancel')}</Button>
         <Button appearance="primary" disabled={!text.trim() && !imageUrl.trim()} type="submit">
-          {t('playground.actions.save')}
+          {t('ui.save')}
         </Button>
       </DialogActions>}
       onOpenChange={(_, data) => { if (!data.open) requestClose(); }}

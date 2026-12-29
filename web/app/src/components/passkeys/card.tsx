@@ -221,7 +221,7 @@ function RenamePasskeyDialog({
         <DialogActions>
           <Button disabled={saving} onClick={onClose}>{t('ui.cancel')}</Button>
           <Button appearance="primary" disabledFocusable={saving} type="submit">
-            {t('settings.account.passkeys.renameDialog.save')}
+            {t('ui.save')}
           </Button>
         </DialogActions>
       }

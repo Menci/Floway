@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, Outlet, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -97,7 +97,8 @@ it('renders the stored name and saves a trimmed replacement and offload mode int
   fireEvent.click(await screen.findByRole('option', { name: i18n.t('ui.on') }));
 
   fireEvent.change(input, { target: { value: '  Team Gateway  ' } });
-  await act(async () => { screen.getByRole('button', { name: 'Save' }).click(); });
+  const generalForm = screen.getByRole('form', { name: i18n.t('settings.site.general') });
+  await act(async () => { within(generalForm).getByRole('button', { name: i18n.t('ui.save') }).click(); });
 
   await waitFor(() => expect(useBootstrapStore.getState().siteName).toBe('Team Gateway'));
   expect(await screen.findByText(i18n.t('settings.site.updated'))).toBeTruthy();
@@ -143,7 +144,8 @@ it('shows Off (Default) on Node runtime and allows saving Off and Default back t
     value: i18n.t('ui.off'),
   });
   fireEvent.click(await screen.findByRole('option', { name: defaultOffLabel }));
-  await act(async () => { screen.getByRole('button', { name: 'Save' }).click(); });
+  const generalForm = screen.getByRole('form', { name: i18n.t('settings.site.general') });
+  await act(async () => { within(generalForm).getByRole('button', { name: i18n.t('ui.save') }).click(); });
 
   await waitFor(() => expect(requests.some(request => new URL(request.url, 'http://localhost').pathname === '/api/site-settings')).toBe(true));
   expect(JSON.parse(String(requests[0]!.init?.body))).toEqual({
@@ -157,7 +159,8 @@ it('reports a failed save instead of clearing the field', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: 'Unavailable' }, { status: 500 })));
   const view = renderPage('Old Name');
 
-  await act(async () => { screen.getByRole('button', { name: 'Save' }).click(); });
+  const generalForm = screen.getByRole('form', { name: i18n.t('settings.site.general') });
+  await act(async () => { within(generalForm).getByRole('button', { name: i18n.t('ui.save') }).click(); });
 
   expect(await screen.findByText('Unavailable')).toBeTruthy();
   expect(view.container.querySelector('input')!.value).toBe('Old Name');
@@ -177,8 +180,9 @@ it('saves global client settings overrides via PUT /api/client-settings/global',
 
   fireEvent.click(screen.getByRole('combobox', { name: i18n.t('settings.client.randomizeUpstreams.title') }));
   fireEvent.click(await screen.findByRole('option', { name: i18n.t('ui.on') }));
+  const clientRegion = screen.getByRole('region', { name: i18n.t('settings.client.titles.global') });
   await act(async () => {
-    screen.getByRole('button', { name: i18n.t('settings.client.save') }).click();
+    within(clientRegion).getByRole('button', { name: i18n.t('ui.save') }).click();
   });
 
   await waitFor(() => expect(requests).toHaveLength(1));
@@ -199,7 +203,8 @@ it('fills in single sign-on, shows why saving was refused, and offers it on the 
   renderPage(null, { publicOrigin: window.location.origin });
   const field = (name: string) => screen.getByLabelText<HTMLInputElement>(i18n.t(`settings.singleSignOn.${name}`));
   const type = (name: string, value: string) => fireEvent.change(field(name), { target: { value } });
-  const saveButton = () => screen.getByRole('button', { name: i18n.t('settings.singleSignOn.save') });
+  const ssoForm = screen.getByRole('form', { name: i18n.t('settings.singleSignOn.section') });
+  const saveButton = () => within(ssoForm).getByRole('button', { name: i18n.t('ui.save') });
   fireEvent.click(screen.getByRole('switch', { name: i18n.t('settings.singleSignOn.title') }));
   await waitFor(() => expect(screen.getByText(`${window.location.origin}/login/callback`)).toBeTruthy());
   type('providerName', 'Authentik');
