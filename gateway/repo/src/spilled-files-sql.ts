@@ -13,7 +13,7 @@ export class SqlSpilledFilesRepo implements SpilledFilesRepo {
     await this.db
       .prepare(
         `INSERT INTO spilled_files (file_key, owner_kind, owner_key, state, collect_after)
-         VALUES (?, 'inbound-json-pack', json_array(?, ?), 'staged', ?)`,
+         VALUES (?, 'inbound-pack', json_array(?, ?), 'staged', ?)`,
       )
       .bind(fileKey, apiKeyId, requestId, collectAfter)
       .run();
@@ -25,7 +25,7 @@ export class SqlSpilledFilesRepo implements SpilledFilesRepo {
         `UPDATE spilled_files
          SET claim_token = ?, claimed_at = ?
          WHERE file_key = ?
-           AND owner_kind = 'inbound-json-pack'
+           AND owner_kind = 'inbound-pack'
            AND state = 'staged'
            AND claim_token IS NULL
          RETURNING file_key`,

@@ -15,11 +15,11 @@ import { stripFlowayAuthHeaders, webHeaderPairs } from './http.ts';
 import {
   ConnectionInboundPackPool,
   createInboundJsonSpillParser,
-  INBOUND_JSON_OFFLOAD_BODY_THRESHOLD_BYTES,
-  InboundJsonOffloadSession,
-  isInboundJsonOffloadEnabled,
-  WEBSOCKET_INBOUND_JSON_PACK_STAGE_GRACE_MS,
-} from './lib/inbound-json-offload.ts';
+  INBOUND_OFFLOAD_BODY_THRESHOLD_BYTES,
+  InboundOffloadSession,
+  isInboundOffloadEnabled,
+  WEBSOCKET_INBOUND_PACK_STAGE_GRACE_MS,
+} from './lib/inbound-offload.ts';
 import { createOnDemandDialFactory } from '@floway-dev/gateway-dial';
 import { DumpAccumulator } from '@floway-dev/gateway-dump';
 import {
@@ -271,10 +271,10 @@ export const servePipelineWebSocket = async (
           );
 
       const shouldOffload = spillSchema !== undefined
-        && webSocketMessageUtf8ReachesThreshold(message, INBOUND_JSON_OFFLOAD_BODY_THRESHOLD_BYTES)
-        && await isInboundJsonOffloadEnabled(bindings.repo);
+        && webSocketMessageUtf8ReachesThreshold(message, INBOUND_OFFLOAD_BODY_THRESHOLD_BYTES)
+        && await isInboundOffloadEnabled(bindings.repo);
 
-      let offload: InboundJsonOffloadSession | null = null;
+      let offload: InboundOffloadSession | null = null;
       let parser: ReturnType<typeof createInboundJsonSpillParser> | null = null;
       const requestDump = dump?.beginRequestBody('application/json') ?? null;
       let requestDumpFinished = false;
@@ -294,11 +294,11 @@ export const servePipelineWebSocket = async (
 
       try {
         if (shouldOffload) {
-          offload = new InboundJsonOffloadSession(
+          offload = new InboundOffloadSession(
             auth.apiKey.id,
             bindings.repo,
             bindings.fileStore,
-            WEBSOCKET_INBOUND_JSON_PACK_STAGE_GRACE_MS,
+            WEBSOCKET_INBOUND_PACK_STAGE_GRACE_MS,
           );
           parser = createInboundJsonSpillParser({
             session: offload,

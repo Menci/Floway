@@ -6,12 +6,8 @@ import {
   editSupportedMime,
   IMAGE_HEADER_SNIFF_BYTES,
   isAbortedOperationStreamError,
-  readBinaryBlobBytes,
-  readLazyImageHeaderPrefix,
-  singleBinaryBlob,
   sniffImageMimeFromPrefix,
   toOwnedBytes,
-  unspillLazyImageBytes,
   type EditMime,
   type ExternalImageFetcher,
   type ExternalImageFetchResult,
@@ -38,6 +34,8 @@ import {
   isTextValueNonEmpty,
   lazy,
   matchInlineDataUrlPrefix,
+  readLazyBase64Bytes,
+  readLazyBase64PrefixBytes,
   readSafeJsonInteger,
   strictBinaryLazyBase64DecodedByteLength,
   unspillLazyFields,
@@ -193,9 +191,15 @@ const lazySourceKey = (lazy: LazyText): string =>
       ? `i:${chunk.text}`
       : `b:${chunk.blob.fileKey}\0${chunk.blob.encoding}\0${chunk.blob.rawByteLength}`)).join('\u0001');
 
+const singleBinaryBlob = (lazy: LazyText): ExternalBlobRef | null => {
+  if (lazy.chunks.length !== 1) return null;
+  const only = lazy.chunks[0]!;
+  return only.kind === 'blob' && only.blob.encoding === 'base64-binary' ? only.blob : null;
+};
+
 type ResolvedTranscodeKey =
   | { readonly key: string; readonly bytes: Uint8Array<ArrayBuffer> }
-  | { readonly key: string; readonly singleBlob: ExternalBlobRef };
+  | { readonly key: string; readonly lazyBase64: LazyText };
 
 const prepareEditSources = async (
   sources: readonly ImageSource[],
@@ -210,7 +214,7 @@ const prepareEditSources = async (
     const id = lazySourceKey(lazy);
     let pending = sniffedByLazyKey.get(id);
     if (pending === undefined) {
-      pending = readLazyImageHeaderPrefix(lazy, IMAGE_HEADER_SNIFF_BYTES, fileStore)
+      pending = readLazyBase64PrefixBytes(lazy, IMAGE_HEADER_SNIFF_BYTES, fileStore)
         .then(prefix => sniffImageMimeFromPrefix(prefix));
       sniffedByLazyKey.set(id, pending);
     }
@@ -241,19 +245,19 @@ const prepareEditSources = async (
     let keyPromise = keyBySource.get(source);
     if (keyPromise === undefined) {
       const singleBlob = source.kind === 'lazy' ? singleBinaryBlob(source.lazyBase64) : null;
-      if (singleBlob !== null) {
+      if (singleBlob !== null && source.kind === 'lazy') {
         if (singleBlob.textHash === undefined) {
           throw new Error(`External lazy-text image blob missing textHash: ${singleBlob.fileKey}`);
         }
         keyPromise = Promise.resolve({
           key: `${effectiveMime}\u0000blob:${singleBlob.textHash}`,
-          singleBlob,
+          lazyBase64: source.lazyBase64,
         });
       } else {
         keyPromise = (async () => {
           const bytes = source.kind === 'eager'
             ? source.bytes
-            : await unspillLazyImageBytes(source.lazyBase64, fileStore);
+            : toOwnedBytes(await readLazyBase64Bytes(source.lazyBase64, fileStore));
           const digest = encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
           return { key: `${effectiveMime}\u0000${digest}`, bytes };
         })();
@@ -268,7 +272,7 @@ const prepareEditSources = async (
       prepared = (async () => {
         const bytes = 'bytes' in resolved
           ? resolved.bytes
-          : await readBinaryBlobBytes(resolved.singleBlob, fileStore);
+          : await readLazyBase64Bytes(resolved.lazyBase64, fileStore);
         const encoded = await imageProcessor.compressToWebp(bytes, null);
         return {
           kind: 'eager' as const,

@@ -2,10 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   ConnectionInboundPackPool,
-  InboundJsonOffloadSession,
-  WEBSOCKET_INBOUND_JSON_PACK_MAX_AGE_MS,
-  WEBSOCKET_INBOUND_JSON_PACK_STAGE_GRACE_MS,
-} from '../../../src/hosts/lib/inbound-json-offload.ts';
+  InboundOffloadSession,
+  WEBSOCKET_INBOUND_PACK_MAX_AGE_MS,
+  WEBSOCKET_INBOUND_PACK_STAGE_GRACE_MS,
+} from '../../../src/hosts/lib/inbound-offload.ts';
 import { createTestPipelineEnv, makeTestApiKey } from '../../pipelines/common/test-fixtures.ts';
 
 afterEach(() => {
@@ -24,22 +24,22 @@ describe('ConnectionInboundPackPool', () => {
 
     await env.fileStore.put('durable/blob.txt', new TextEncoder().encode('durable'));
 
-    const s1 = new InboundJsonOffloadSession(
+    const s1 = new InboundOffloadSession(
       apiKey.id,
       env.repo,
       env.fileStore,
-      WEBSOCKET_INBOUND_JSON_PACK_STAGE_GRACE_MS,
+      WEBSOCKET_INBOUND_PACK_STAGE_GRACE_MS,
     );
     const v1 = s1.allocateVirtualKey('utf8');
     await s1.fileStore.put(v1, new TextEncoder().encode('pack-1-data'));
     expect(await s1.commit()).toBe(true);
     pool.register(s1);
 
-    const s2 = new InboundJsonOffloadSession(
+    const s2 = new InboundOffloadSession(
       apiKey.id,
       env.repo,
       env.fileStore,
-      WEBSOCKET_INBOUND_JSON_PACK_STAGE_GRACE_MS,
+      WEBSOCKET_INBOUND_PACK_STAGE_GRACE_MS,
     );
     const v2 = s2.allocateVirtualKey('utf8');
     await s2.fileStore.put(v2, new TextEncoder().encode('pack-2-data'));
@@ -52,10 +52,10 @@ describe('ConnectionInboundPackPool', () => {
     expect(new TextDecoder().decode((await pool.fileStore.get(v2))!)).toBe('pack-2-data');
     expect(new TextDecoder().decode((await pool.fileStore.get('durable/blob.txt'))!)).toBe('durable');
 
-    expect(pool.hasExpiredPack(new Set([v1, 'durable/blob.txt']), t0 + WEBSOCKET_INBOUND_JSON_PACK_MAX_AGE_MS - 1)).toBe(false);
-    expect(pool.hasExpiredPack(new Set([v1]), t0 + WEBSOCKET_INBOUND_JSON_PACK_MAX_AGE_MS)).toBe(true);
-    expect(pool.hasExpiredPack(new Set(['durable/blob.txt']), t0 + WEBSOCKET_INBOUND_JSON_PACK_MAX_AGE_MS)).toBe(false);
-    expect(await env.repo.spilledFiles.claimCollectible('before-grace', t0 + WEBSOCKET_INBOUND_JSON_PACK_STAGE_GRACE_MS - 1, t0, 10)).toEqual([]);
+    expect(pool.hasExpiredPack(new Set([v1, 'durable/blob.txt']), t0 + WEBSOCKET_INBOUND_PACK_MAX_AGE_MS - 1)).toBe(false);
+    expect(pool.hasExpiredPack(new Set([v1]), t0 + WEBSOCKET_INBOUND_PACK_MAX_AGE_MS)).toBe(true);
+    expect(pool.hasExpiredPack(new Set(['durable/blob.txt']), t0 + WEBSOCKET_INBOUND_PACK_MAX_AGE_MS)).toBe(false);
+    expect(await env.repo.spilledFiles.claimCollectible('before-grace', t0 + WEBSOCKET_INBOUND_PACK_STAGE_GRACE_MS - 1, t0, 10)).toEqual([]);
 
     const toDiscard = pool.retireUnreferencedPackIds(new Set([v2]));
     expect(toDiscard).toEqual([s1.packId]);
@@ -68,6 +68,6 @@ describe('ConnectionInboundPackPool', () => {
 
     await pool.discardAll();
     expect(await env.fileStore.get(pack2Key)).toBeNull();
-    expect(await env.repo.spilledFiles.claimCollectible('verify', t0 + 2 * WEBSOCKET_INBOUND_JSON_PACK_STAGE_GRACE_MS, t0, 10)).toEqual([]);
+    expect(await env.repo.spilledFiles.claimCollectible('verify', t0 + 2 * WEBSOCKET_INBOUND_PACK_STAGE_GRACE_MS, t0, 10)).toEqual([]);
   });
 });

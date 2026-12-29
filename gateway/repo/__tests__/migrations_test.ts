@@ -676,3 +676,39 @@ test('migration 0122 discards reasoning.mandatory, migrates "none" effort to can
     db.close();
   }
 });
+
+test('migration 0127 renames inbound-json-pack rows to inbound-pack while leaving other owner kinds untouched', async () => {
+  const db = await createSqlJsDatabase();
+  try {
+    for (const [filename, sql] of migrationSqlByFilename) {
+      if (filename === '0127_rename_inbound_pack_owner_kind.sql') break;
+      db.run(sql);
+    }
+
+    db.run(
+      `INSERT INTO spilled_files (file_key, owner_kind, owner_key, state, collect_after)
+       VALUES
+         ('inbound-json-packs/v1/key-a/req-1.pack', 'inbound-json-pack', json_array('key-a', 'req-1'), 'staged', 9999999999999),
+         ('responses/v1/key-a/item-1.json', 'responses-item', json_array('key-a', 'item-1'), 'staged', 9999999999999)`,
+    );
+
+    db.run(migrationSqlByFilename.find(([filename]) => filename === '0127_rename_inbound_pack_owner_kind.sql')![1]);
+
+    const [rows] = db.exec('SELECT file_key, owner_kind FROM spilled_files ORDER BY file_key');
+    assertEquals(rows!.values, [
+      ['inbound-json-packs/v1/key-a/req-1.pack', 'inbound-pack'],
+      ['responses/v1/key-a/item-1.json', 'responses-item'],
+    ]);
+
+    const repo = new SqlRepo(wrapSqlJsDatabase(db));
+    assertEquals(
+      await repo.spilledFiles.claimStagedInboundPack('claim-migrated', 'inbound-json-packs/v1/key-a/req-1.pack', 1000),
+      true,
+    );
+    await repo.spilledFiles.stageInboundPack('inbound-packs/v1/key-a/req-2.pack', 'key-a', 'req-2', 9999999999999);
+    const [staged] = db.exec("SELECT owner_kind FROM spilled_files WHERE file_key = 'inbound-packs/v1/key-a/req-2.pack'");
+    assertEquals(staged!.values, [['inbound-pack']]);
+  } finally {
+    db.close();
+  }
+});
