@@ -3,22 +3,34 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import type { ShouldRevalidateFunctionArgs } from 'react-router';
 
-import { abortOptions, api, callApi } from '../api/client';
+import { abortOptions, api, callApi, type ApiResult } from '../api/client';
 import { mergeResults } from '../api/partial-results';
-import type { ControlPlaneGroup, ControlPlaneUser, ControlPlaneUserDirectory } from '../api/types';
+import type { ControlPlaneGroup, ControlPlaneUser, ControlPlaneUserDirectory, RemovedExternalUser } from '../api/types';
 import { GroupDialog } from '../components/groups/dialog';
+import type { GroupOption } from '../components/groups/field';
 import { GroupsMasterDetail } from '../components/groups/master-detail';
 import { UserDialog } from '../components/users/dialog';
-import { indexUserDirectory, type DirectoryGroupOption } from '../components/users/directory';
+import { indexUserDirectory } from '../components/users/directory';
 import { PasswordDialog } from '../components/users/password-dialog';
+import { RemovedUsersTable } from '../components/users/removed-table';
 import { UsersTable } from '../components/users/table';
 import { useTranslation } from '../i18n/translation';
 import { useAuthStore } from '../stores/auth-store';
 import type { Route } from './+types/dashboard-admin-users';
 import { useDashboardOutletContext } from './dashboard-context';
 import { requireDashboardAdmin } from './guards';
-import { ConfirmDialog, PageHeader, EmptyStateLine, Input, OutcomeMessageBar, useOutcomeToasts, Panel, ResourceListActions, ResourceListPanel, useDialogInvocation, useRefresh } from '@floway-dev/web-ui';
+import { ConfirmDialog, PageHeader, EmptyStateLine, InfoTooltipButton, Input, OutcomeMessageBar, useOutcomeToasts, Panel, ResourceListActions, ResourceListPanel, SECTION_STACK_CLASS, SectionHeader, useDialogInvocation, useRefresh } from '@floway-dev/web-ui';
 import { Button, Tab, TabList, Text } from '@floway-dev/web-winui';
+
+interface ConfirmedAction {
+  actionIntent?: 'danger' | 'primary';
+  actionLabel: string;
+  execute: () => Promise<ApiResult<unknown>>;
+  message: string;
+  pendingToast: string;
+  successToast: string;
+  title: string;
+}
 
 // `null` is a failed fetch, not an empty deployment: a gateway always has a user.
 interface LoaderData {
@@ -74,21 +86,18 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
     params.set('group', String(id));
     return params;
   });
-  const editorDialog = useDialogInvocation<({ kind: 'create' } | { kind: 'edit'; user: ControlPlaneUser; groupIds: readonly number[] }) & { groups: readonly DirectoryGroupOption[] }>();
+  const editorDialog = useDialogInvocation<({ kind: 'create' } | { kind: 'edit'; user: ControlPlaneUser; groupIds: readonly number[] }) & { groups: readonly GroupOption[] }>();
   const passwordDialog = useDialogInvocation<ControlPlaneUser>();
-  const deleteDialog = useDialogInvocation<ControlPlaneUser>();
+  const confirmDialog = useDialogInvocation<ConfirmedAction>();
   const groupDialog = useDialogInvocation<{ group?: ControlPlaneGroup }>();
-  const deleteGroupDialog = useDialogInvocation<ControlPlaneGroup>();
 
-  // The error belongs to its attempt, so opening another user's dialog clears it.
-  const openDeleteDialog = (target: ControlPlaneUser) => {
-    setDeleteError(null);
-    deleteDialog.open(target);
+  // The error belongs to its attempt, so opening another confirmation clears it.
+  const openConfirm = (action: ConfirmedAction) => {
+    setConfirmError(null);
+    confirmDialog.open(action);
   };
-  const [deleting, setDeleting] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [deletingGroup, setDeletingGroup] = useState(false);
-  const [deleteGroupError, setDeleteGroupError] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
 
   const reload = useCallback(async (signal: AbortSignal) => {
     const next = await loadPageData(data, signal);
@@ -97,7 +106,7 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
     setPageError(next.error);
   }, [data]);
   const { refresh, refreshing } = useRefresh(reload);
-  const busy = refreshing || deleting || deletingGroup || changingMember;
+  const busy = refreshing || confirming || changingMember;
 
   const afterSaved = async (savedId?: number) => {
     await refresh();
@@ -110,38 +119,49 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
     }
   };
 
-  const deleteUser = async (target: ControlPlaneUser) => {
-    setDeleting(true);
-    setDeleteError(null);
-    const handle = toasts.start(t('directory.users.toast.delete.pending', { username: target.username }));
-    const result = await callApi(() =>
-      api.api.users[':id'].$delete({ param: { id: String(target.id) } }));
-    setDeleting(false);
+  const runConfirm = async (action: ConfirmedAction) => {
+    setConfirming(true);
+    setConfirmError(null);
+    const handle = toasts.start(action.pendingToast);
+    const result = await action.execute();
+    setConfirming(false);
     if (result.error) {
       handle.settle();
-      setDeleteError(result.error.message);
+      setConfirmError(result.error.message);
       return;
     }
-    deleteDialog.close();
-    handle.succeed(t('directory.users.toast.delete.success', { username: target.username }));
+    confirmDialog.close();
+    handle.succeed(action.successToast);
     await refresh();
   };
 
-  const deleteGroup = async (target: ControlPlaneGroup) => {
-    setDeletingGroup(true);
-    setDeleteGroupError(null);
-    const handle = toasts.start(t('directory.groups.toast.delete.pending', { name: target.name }));
-    const result = await callApi(() => api.api.groups[':id'].$delete({ param: { id: String(target.id) } }));
-    setDeletingGroup(false);
-    if (result.error) {
-      handle.settle();
-      setDeleteGroupError(result.error.message);
-      return;
-    }
-    deleteGroupDialog.close();
-    handle.succeed(t('directory.groups.toast.delete.success', { name: target.name }));
-    await refresh();
-  };
+  const openDeleteUser = (target: ControlPlaneUser) => openConfirm({
+    actionLabel: t('directory.users.actions.delete'),
+    execute: () => callApi(() => api.api.users[':id'].$delete({ param: { id: String(target.id) } })),
+    message: t(target.externalIdentity === null ? 'directory.users.delete.message' : 'directory.users.delete.singleSignOnMessage', { username: target.username }),
+    pendingToast: t('directory.users.toast.delete.pending', { username: target.username }),
+    successToast: t('directory.users.toast.delete.success', { username: target.username }),
+    title: t('directory.users.delete.title'),
+  });
+
+  const openReleaseUser = (target: RemovedExternalUser) => openConfirm({
+    actionIntent: 'primary',
+    actionLabel: t('directory.users.removed.release'),
+    execute: () => callApi(() => api.api.users[':id']['external-identity'].$delete({ param: { id: String(target.id) } })),
+    message: t('directory.users.removed.message', { providerUsername: target.providerUsername, username: target.username }),
+    pendingToast: t('directory.users.toast.release.pending', { username: target.username }),
+    successToast: t('directory.users.toast.release.success', { username: target.username }),
+    title: t('directory.users.removed.releaseTitle'),
+  });
+
+  const openDeleteGroup = (target: ControlPlaneGroup) => openConfirm({
+    actionLabel: t('directory.groups.actions.delete'),
+    execute: () => callApi(() => api.api.groups[':id'].$delete({ param: { id: String(target.id) } })),
+    message: t('directory.groups.delete.message', { name: target.name }),
+    pendingToast: t('directory.groups.toast.delete.pending', { name: target.name }),
+    successToast: t('directory.groups.toast.delete.success', { name: target.name }),
+    title: t('directory.groups.delete.title'),
+  });
 
   const { directory } = data;
   const directoryIndex = useMemo(() => directory === null ? null : indexUserDirectory(directory), [directory]);
@@ -149,9 +169,12 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
   const groups = directory?.groups ?? null;
   const loaded = users !== null && groups !== null;
   const needle = query.trim().toLowerCase();
-  const visibleUsers = users?.filter(user =>
-    user.username.toLowerCase().includes(needle)
-    || user.email?.toLowerCase().includes(needle) === true);
+  const matchesUser = (username: string, email: string | null, providerUsername = '') =>
+    username.toLowerCase().includes(needle)
+    || email?.toLowerCase().includes(needle) === true
+    || providerUsername.toLowerCase().includes(needle);
+  const visibleUsers = users?.filter(user => matchesUser(user.username, user.email, user.externalIdentity?.providerUsername));
+  const visibleRemovedUsers = directory?.removedExternalUsers.filter(user => matchesUser(user.username, user.email, user.providerUsername));
   const visibleGroups = groups?.filter(group => group.name.toLowerCase().includes(needle));
   const activeGroupId = visibleGroups?.find(group => group.id === selectedGroupId)?.id ?? visibleGroups?.[0]?.id;
   useEffect(() => {
@@ -187,7 +210,7 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
     <section aria-busy={busy} className="dashboard-page">
       <PageHeader
         actions={<ResourceListActions
-          disabled={deleting || deletingGroup || changingMember}
+          disabled={confirming || changingMember}
           onRefresh={() => void refresh()}
           refreshLabel={t('directory.users.actions.refresh')}
           refreshing={refreshing}
@@ -223,7 +246,7 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
           actorId={actor.id}
           disabled={busy}
           filtered={needle !== ''}
-          onDelete={openDeleteDialog}
+          onDelete={openDeleteUser}
           onEdit={user => editorDialog.open({ kind: 'edit', user, groupIds: directoryIndex!.groupsByUser.get(user.id)!.map(group => group.id), groups: directoryIndex!.groupOptions })}
           onResetPassword={passwordDialog.open}
           users={visibleUsers!}
@@ -237,9 +260,26 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
           onSelect={setSelectedGroupId}
           onCreate={() => groupDialog.open({})}
           onMemberChange={changeMember}
-          onDelete={group => { setDeleteGroupError(null); deleteGroupDialog.open(group); }}
+          onDelete={openDeleteGroup}
           onEdit={group => groupDialog.open({ group })}
         />}
+
+        {tab === 'users' && visibleRemovedUsers!.length > 0 && (
+          <section className={`mt-4 ${SECTION_STACK_CLASS} min-w-0`}>
+            <div className="inline-flex items-center gap-1 min-w-0">
+              <SectionHeader level={4} title={t('directory.users.removed.title')} />
+              <InfoTooltipButton
+                content={t('directory.users.removed.description')}
+                label={t('directory.users.removed.infoLabel')}
+              />
+            </div>
+            <ResourceListPanel><RemovedUsersTable
+              disabled={busy}
+              onRelease={openReleaseUser}
+              users={visibleRemovedUsers!}
+            /></ResourceListPanel>
+          </section>
+        )}
 
         {editorDialog.invocation?.value.kind === 'create' && <UserDialog
           open={editorDialog.isOpen}
@@ -276,30 +316,18 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
           onSaved={refresh}
           user={passwordDialog.invocation.value}
         />}
-        {deleteDialog.invocation && <ConfirmDialog
-          open={deleteDialog.isOpen}
-          actionLabel={t('directory.users.actions.delete')}
-          busy={deleting}
-          error={deleteError}
-          key={deleteDialog.invocation.key}
-          message={t('directory.users.delete.message', {
-            username: deleteDialog.invocation.value.username,
-          })}
-          onConfirm={() => void deleteUser(deleteDialog.invocation!.value)}
-          onDismissError={() => setDeleteError(null)}
-          onOpenChange={open => { if (!open) deleteDialog.close(); }}
-          title={t('directory.users.delete.title')}
-        />}
-        {deleteGroupDialog.invocation && <ConfirmDialog
-          actionLabel={t('directory.groups.actions.delete')}
-          busy={deletingGroup}
-          error={deleteGroupError}
-          message={t('directory.groups.delete.message', { name: deleteGroupDialog.invocation.value.name })}
-          onConfirm={() => void deleteGroup(deleteGroupDialog.invocation!.value)}
-          onDismissError={() => setDeleteGroupError(null)}
-          onOpenChange={open => { if (!open) deleteGroupDialog.close(); }}
-          open={deleteGroupDialog.isOpen}
-          title={t('directory.groups.delete.title')}
+        {confirmDialog.invocation && <ConfirmDialog
+          actionIntent={confirmDialog.invocation.value.actionIntent}
+          actionLabel={confirmDialog.invocation.value.actionLabel}
+          busy={confirming}
+          error={confirmError}
+          key={confirmDialog.invocation.key}
+          message={confirmDialog.invocation.value.message}
+          onConfirm={() => void runConfirm(confirmDialog.invocation!.value)}
+          onDismissError={() => setConfirmError(null)}
+          onOpenChange={open => { if (!open) confirmDialog.close(); }}
+          open={confirmDialog.isOpen}
+          title={confirmDialog.invocation.value.title}
         />}
       </>}
     </section>

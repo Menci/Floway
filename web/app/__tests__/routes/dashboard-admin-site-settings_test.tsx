@@ -8,8 +8,12 @@ import { useBootstrapStore } from '../../src/stores/bootstrap-store';
 import { OutcomeToastProvider } from '@floway-dev/web-ui';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
-beforeEach(() => useBootstrapStore.setState({ siteName: null, runtime: null }));
+beforeEach(() => useBootstrapStore.setState({ siteName: null, runtime: null, singleSignOn: null }));
 afterEach(() => vi.unstubAllGlobals());
+
+const SINGLE_SIGN_ON_OFF = {
+  enabled: false, providerName: 'SSO', issuer: '', clientId: '', clientSecret: '', publicOrigin: '', scopes: 'openid profile email', defaultGroupIds: [] as number[], sessionTtlHours: 168,
+};
 
 const renderPage = (
   siteName: string | null,
@@ -25,6 +29,14 @@ const renderPage = (
     error: null,
     globalClientSettings: {},
     clientSettingsError: null,
+    singleSignOn: {
+      settings: SINGLE_SIGN_ON_OFF,
+      groups: [
+        { id: 3, name: 'Members', hue: 120, memberCount: 2 },
+        { id: 5, name: 'Engineering', hue: 210, memberCount: 1 },
+      ],
+    },
+    singleSignOnError: null,
   };
   return renderInApp(<RouterProvider router={createMemoryRouter([
     {
@@ -147,4 +159,41 @@ it('saves global client settings overrides via PUT /api/client-settings/global',
   expect(new URL(requests[0]!.url, 'http://localhost').pathname).toBe('/api/client-settings/global');
   expect(requests[0]!.init?.method).toBe('PUT');
   expect(JSON.parse(String(requests[0]!.init?.body))).toEqual({ randomizeUpstreams: true });
+});
+
+it('fills in single sign-on, shows why saving was refused, and offers it on the sign-in page once saved', async () => {
+  const offer = { providerName: 'Authentik', startUrl: `${window.location.origin}/auth/oidc/start` };
+  const saved: unknown[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method !== 'PUT') return Response.json({ site_name: null, runtime: { kind: 'node', runtimeLocation: 'LOCAL' }, single_sign_on: offer });
+    const body: unknown = JSON.parse(String(init.body));
+    saved.push(body);
+    return saved.length === 1 ? Response.json({ error: 'The provider is down' }, { status: 400 }) : Response.json(body);
+  }));
+  renderPage(null);
+  const field = (name: string) => screen.getByLabelText<HTMLInputElement>(i18n.t(`settings.singleSignOn.${name}`));
+  const type = (name: string, value: string) => fireEvent.change(field(name), { target: { value } });
+  const saveButton = () => screen.getByRole('button', { name: i18n.t('settings.singleSignOn.save') });
+  fireEvent.click(screen.getByRole('switch', { name: i18n.t('settings.singleSignOn.title') }));
+  await waitFor(() => expect(screen.getByText(`${window.location.origin}/login/callback`)).toBeTruthy());
+  type('providerName', 'Authentik');
+  type('issuer', 'https://sso.example.com/');
+  type('clientId', 'floway');
+  type('clientSecret', 'client-secret');
+  const groupsCombo = screen.getByRole('combobox', { name: i18n.t('settings.singleSignOn.defaultGroups') });
+  fireEvent.click(groupsCombo);
+  fireEvent.click(await screen.findByRole('option', { name: /Members/ }));
+  fireEvent.click(groupsCombo);
+  fireEvent.click(await screen.findByRole('option', { name: /Engineering/ }));
+
+  const save = () => fireEvent.click(saveButton());
+  save();
+  expect(await screen.findByText('The provider is down')).toBeTruthy();
+  expect(useBootstrapStore.getState().singleSignOn).toBeNull();
+  save();
+  await waitFor(() => expect(useBootstrapStore.getState().singleSignOn).toEqual(offer));
+  expect(saved[1]).toEqual({
+    ...SINGLE_SIGN_ON_OFF, enabled: true, providerName: 'Authentik', issuer: 'https://sso.example.com/', clientId: 'floway', clientSecret: 'client-secret',
+    publicOrigin: window.location.origin, defaultGroupIds: [3, 5],
+  });
 });

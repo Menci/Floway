@@ -17,7 +17,7 @@ stubLocalStorage();
 afterEach(() => {
   cleanup();
   useAuthStore.getState().clear();
-  useBootstrapStore.setState({ siteName: null, runtime: null });
+  useBootstrapStore.setState({ siteName: null, runtime: null, singleSignOn: null });
   vi.unstubAllGlobals();
 });
 
@@ -93,7 +93,7 @@ describe('Performance Region dimensions', () => {
       const path = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://localhost').pathname;
       if (path === '/api/bootstrap') {
         bootstrapRequests += 1;
-        return Response.json({ site_name: null, runtime: { kind: 'node', runtimeLocation: 'LOCAL' } });
+        return Response.json({ site_name: null, runtime: { kind: 'node', runtimeLocation: 'LOCAL' }, single_sign_on: null });
       }
       if (path === '/api/performance/overview') {
         overviewRequests += 1;

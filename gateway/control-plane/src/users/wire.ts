@@ -1,7 +1,7 @@
 import type { UserPreferences } from '@floway-dev/gateway-contracts';
-import type { User } from '@floway-dev/gateway-repo';
+import type { ExternalIdentity, User } from '@floway-dev/gateway-repo';
 
-export interface SessionCapabilities {
+interface SessionCapabilities {
   canViewPermissions: boolean;
   canViewUpstreams: boolean;
 }
@@ -13,18 +13,18 @@ export const userToSessionWire = (
   user: User,
   capabilities: SessionCapabilities,
   preferences: UserPreferences,
+  hasExternalIdentity: boolean,
 ) => ({
   id: user.id,
   username: user.username,
   email: user.email,
   isAdmin: user.isAdmin,
   preferences,
+  hasExternalIdentity,
   ...capabilities,
 });
 
-// Directory rows describe an account, not the caller's capabilities, so they
-// carry no session surface flags.
-export const userToDirectoryWire = (user: User, preferences: UserPreferences) => ({
+const userToAccountWire = (user: User, preferences: UserPreferences) => ({
   id: user.id,
   username: user.username,
   email: user.email,
@@ -33,11 +33,25 @@ export const userToDirectoryWire = (user: User, preferences: UserPreferences) =>
   createdAt: user.createdAt,
 });
 
-export const userToAdminWire = (
+// Directory rows describe an account, not the caller's capabilities, so they
+// carry no session surface flags. Upstream IdP binding metadata
+// (`providerUsername`, independent of the user's Floway email) stays on this
+// admin-only directory wire shape instead of `userToAccountWire`, which
+// permission delegates also read via `/api/permissions`.
+export const userToDirectoryWire = (
+  user: User,
+  preferences: UserPreferences,
+  externalIdentity: ExternalIdentity | null,
+) => ({
+  ...userToAccountWire(user, preferences),
+  externalIdentity: externalIdentity === null ? null : { providerUsername: externalIdentity.providerUsername },
+});
+
+export const userToAccountWithGroupsWire = (
   user: User,
   groupIds: readonly number[],
   preferences: UserPreferences,
 ) => ({
-  ...userToDirectoryWire(user, preferences),
+  ...userToAccountWire(user, preferences),
   groupIds,
 });

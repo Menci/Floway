@@ -56,7 +56,7 @@ test('admin password reset on another user revokes that user\'s sessions', async
     createdAt: '2026-01-01T00:00:00.000Z',
     deletedAt: null,
   });
-  const bobSession = await repo.sessions.create(3);
+  const bobSession = await repo.sessions.create(3, null);
 
   const response = await adminPatch(adminSession, 3, { password: 'reset-pw' });
   assertEquals(response.status, 200);
@@ -68,7 +68,7 @@ test('DELETE /api/users/:id cascades to api_keys (soft) + sessions', async () =>
   const created = await adminPost(adminSession, { username: 'alice', password: 'pw' });
   const { user } = (await created.json()) as { user: { id: number } };
   const [defaultKey] = await repo.apiKeys.listByUserId(user.id);
-  await repo.sessions.create(user.id);
+  await repo.sessions.create(user.id, null);
 
   const response = await adminDelete(adminSession, user.id);
   assertEquals(response.status, 200);
@@ -90,8 +90,8 @@ test('PATCH /api/users/me/password requires session and a correct current passwo
     createdAt: '2026-01-01T00:00:00.000Z',
     deletedAt: null,
   });
-  const sessionA = await repo.sessions.create(3);
-  const sessionB = await repo.sessions.create(3);
+  const sessionA = await repo.sessions.create(3, null);
+  const sessionB = await repo.sessions.create(3, null);
 
   // Wrong current password is rejected.
   const wrongRes = await requestApp('/api/users/me/password', {
@@ -114,6 +114,59 @@ test('PATCH /api/users/me/password requires session and a correct current passwo
   // The new password works on subsequent logins.
   const updated = await repo.users.getById(3);
   expect(updated?.passwordHash).not.toBeNull();
+});
+
+const setupBoundUser = async () => {
+  const { adminSession, repo } = await setupAppTest();
+  await repo.restoreUsers({
+    mode: 'merge',
+    users: [{ id: 3, username: 'bob', email: null, passwordHash: null, isAdmin: false, createdAt: '2026-01-01T00:00:00.000Z', deletedAt: null }],
+    externalIdentities: [{
+      issuer: 'https://sso.example.com/',
+      subject: 'bob-subject',
+      userId: 3,
+      providerUsername: 'bob@example.com',
+      idTokenClaims: { iss: 'https://sso.example.com/', sub: 'bob-subject', preferred_username: 'bob@example.com', email: 'bob@example.com', department: 'secret-dept' },
+      createdAt: '2026-01-01T00:00:00.000Z',
+    }],
+  });
+  const headers = { 'x-floway-session': adminSession };
+  const directory = async () => await (await requestApp('/api/user-directory', { headers })).json() as { users: Array<{ id: number }>; removedExternalUsers: unknown[] };
+  return { adminSession, repo, headers, directory };
+};
+
+test('neither an administrator nor the user can give an externally bound account a password', async () => {
+  const { adminSession, repo } = await setupBoundUser();
+  assertEquals((await adminPatch(adminSession, 3, { password: 'reset-pw' })).status, 400);
+  const own = await requestApp('/api/users/me/password', {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json', 'x-floway-session': (await repo.sessions.create(3, null)).id },
+    body: JSON.stringify({ currentPassword: 'anything', newPassword: 'new-pw' }),
+  });
+  assertEquals(own.status, 400);
+  assertEquals((await adminPatch(adminSession, 3, { username: 'robert' })).status, 200);
+  expect(await repo.users.getById(3)).toMatchObject({ username: 'robert', passwordHash: null });
+});
+
+test('the provider username reaches the administrator directory without raw claims or permission workspace leakage', async () => {
+  const { headers, directory } = await setupBoundUser();
+  const body = await directory();
+  expect(body.users.find(user => user.id === 3)).toMatchObject({ externalIdentity: { providerUsername: 'bob@example.com' } });
+  expect(JSON.stringify(body)).not.toContain('secret-dept');
+  expect(await (await requestApp('/api/permissions', { headers })).text()).not.toContain('bob@example.com');
+});
+
+test('a deleted single sign-on user is listed until an administrator releases the account', async () => {
+  const { adminSession, repo, headers, directory } = await setupBoundUser();
+  const release = (session: string) => requestApp('/api/users/3/external-identity', { method: 'DELETE', headers: { 'x-floway-session': session } });
+  assertEquals((await release(adminSession)).status, 404);
+
+  await requestApp('/api/users/3', { method: 'DELETE', headers });
+  expect((await directory()).removedExternalUsers).toEqual([{ id: 3, username: 'bob', email: null, providerUsername: 'bob@example.com', deletedAt: expect.any(String) }]);
+
+  assertEquals((await release((await repo.sessions.create(2, null)).id)).status, 403);
+  assertEquals((await release(adminSession)).status, 200);
+  expect((await directory()).removedExternalUsers).toEqual([]);
 });
 
 const patchPreferences = (sessionId: string, body: unknown) => requestApp('/api/users/me/preferences', {

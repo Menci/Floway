@@ -71,6 +71,7 @@ test('/auth/login matches the username or email case-insensitively and rejects i
     username: 'Alice',
     email: 'alice@example.com',
     isAdmin: false,
+    hasExternalIdentity: false,
     canViewPermissions: false,
     canViewUpstreams: false,
     preferences: {
@@ -107,8 +108,8 @@ test('/auth/login matches the username or email case-insensitively and rejects i
 
 test('/auth/logout deletes the current session only', async () => {
   const { repo } = await setupAppTest();
-  const sessionA = await repo.sessions.create(1);
-  const sessionB = await repo.sessions.create(1);
+  const sessionA = await repo.sessions.create(1, null);
+  const sessionB = await repo.sessions.create(1, null);
 
   const response = await requestApp('/auth/logout', {
     method: 'POST',

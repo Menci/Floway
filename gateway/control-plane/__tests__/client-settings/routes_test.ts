@@ -5,7 +5,7 @@ import { assertEquals } from '@floway-dev/test-utils';
 
 test('admin writes global client settings and non-admin reads global alongside own overrides', async () => {
   const { repo, adminSession, apiKey } = await setupAppTest();
-  const userSession = (await repo.sessions.create(apiKey.userId)).id;
+  const userSession = (await repo.sessions.create(apiKey.userId, null)).id;
 
   const forbidden = await requestApp('/api/client-settings/global', {
     method: 'PUT',
@@ -96,7 +96,7 @@ test('admin writes global client settings and non-admin reads global alongside o
 
 test('PUT /api/users/me/client-settings allows admin key, rejects API key, and rejects invalid payloads', async () => {
   const { adminKey, repo, apiKey } = await setupAppTest();
-  const userSession = (await repo.sessions.create(apiKey.userId)).id;
+  const userSession = (await repo.sessions.create(apiKey.userId, null)).id;
 
   const withApiKey = await requestApp('/api/users/me/client-settings', {
     method: 'PUT',

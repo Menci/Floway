@@ -1,5 +1,5 @@
 import type { accessRecordBody, reorderAccessRecordsBody, resolveAccessBody } from '../schemas.ts';
-import { userToAdminWire } from '../users/wire.ts';
+import { userToAccountWithGroupsWire } from '../users/wire.ts';
 import {
   canViewPrincipal,
   hasPermissionViewTarget,
@@ -60,7 +60,7 @@ const projectPermissionDirectory = async (context: PermissionViewContext, record
   const preferenceRows = await getRepo().userPreferences.listAll();
   const preferencesByUser = new Map(preferenceRows.map(row => [row.userId, row.preferences]));
   return {
-    users: context.directory.users.filter(user => renderUserIds.has(user.id)).map(user => userToAdminWire(
+    users: context.directory.users.filter(user => renderUserIds.has(user.id)).map(user => userToAccountWithGroupsWire(
       user,
       groupIdsByUser.get(user.id)!,
       preferencesByUser.get(user.id) ?? defaultUserPreferences,

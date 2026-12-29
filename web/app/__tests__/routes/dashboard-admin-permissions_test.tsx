@@ -9,6 +9,7 @@ import { i18n } from '../../src/i18n';
 import { resetWebPluginsForTesting } from '../../src/plugins/loader';
 import DashboardAdminPermissions, { clientLoader, shouldRevalidate } from '../../src/routes/dashboard-admin-permissions';
 import { useAuthStore } from '../../src/stores/auth-store';
+import { testSessionUser } from '../test-session';
 import { defaultUserPreferences } from '@floway-dev/gateway-contracts';
 import { OutcomeToastProvider } from '@floway-dev/web-ui';
 import { renderInApp } from '@floway-dev/web-winui/testing';
@@ -76,7 +77,7 @@ test('an operator sees every authorized principal in a read-only view', async ()
 test('the permissions loader redirects an operator without Permission.View', async () => {
   useAuthStore.getState().primeFromLogin({
     token: 'operator-session',
-    user: { id: 2, username: 'alice', email: null, isAdmin: false, canViewPermissions: false, canViewUpstreams: false, preferences: { ...defaultUserPreferences } },
+    user: testSessionUser({ id: 2, username: 'alice', isAdmin: false, canViewPermissions: false, canViewUpstreams: false }),
   });
   await expect(clientLoader()).rejects.toMatchObject({ status: 302 });
 });

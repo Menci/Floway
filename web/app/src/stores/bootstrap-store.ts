@@ -9,8 +9,11 @@ interface BootstrapStore {
   // built-in wordmark, so the store never invents a name of its own.
   siteName: string | null;
   runtime: RuntimeInfo | null;
+  // null = not read yet, or the deployment offers no single sign-on.
+  singleSignOn: BootstrapInfo['single_sign_on'];
   setSiteName: (siteName: string | null) => void;
   load: (signal?: AbortSignal) => Promise<ApiResult<BootstrapInfo>>;
+  refresh: () => Promise<ApiResult<BootstrapInfo>>;
 }
 
 let pending: Promise<ApiResult<BootstrapInfo>> | null = null;
@@ -21,6 +24,7 @@ export const useBootstrapStore = create<BootstrapStore>((set, get) => {
       set({
         siteName: result.data.site_name,
         runtime: result.data.runtime,
+        singleSignOn: result.data.single_sign_on,
       });
     }
     return result;
@@ -29,6 +33,7 @@ export const useBootstrapStore = create<BootstrapStore>((set, get) => {
   return {
     siteName: null,
     runtime: null,
+    singleSignOn: null,
 
     setSiteName: siteName => set({ siteName }),
 
@@ -38,7 +43,7 @@ export const useBootstrapStore = create<BootstrapStore>((set, get) => {
     load: async signal => {
       const state = get();
       if (state.runtime !== null) {
-        return { data: { site_name: state.siteName, runtime: state.runtime } };
+        return { data: { site_name: state.siteName, runtime: state.runtime, single_sign_on: state.singleSignOn } };
       }
       if (signal !== undefined) {
         return commit(await getBootstrap(signal));
@@ -48,5 +53,7 @@ export const useBootstrapStore = create<BootstrapStore>((set, get) => {
         .finally(() => { pending = null; });
       return await pending;
     },
+
+    refresh: async () => commit(await getBootstrap()),
   };
 });

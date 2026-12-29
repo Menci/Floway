@@ -3,14 +3,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { clientLoader } from '../../src/routes/dashboard-monitor-performance';
 import { useAuthStore } from '../../src/stores/auth-store';
 import { useBootstrapStore } from '../../src/stores/bootstrap-store';
-import { defaultUserPreferences } from '@floway-dev/gateway-contracts';
+import { testSessionUser } from '../test-session';
 import { stubLocalStorage } from '@floway-dev/web-lib/testing';
 
 stubLocalStorage();
 
 afterEach(() => {
   useAuthStore.getState().clear();
-  useBootstrapStore.setState({ siteName: null, runtime: null });
+  useBootstrapStore.setState({ siteName: null, runtime: null, singleSignOn: null });
   vi.unstubAllGlobals();
 });
 
@@ -19,7 +19,7 @@ afterEach(() => {
 const gatewayForOperator = (input: RequestInfo | URL) => {
   const { pathname: path, searchParams } = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://localhost');
   if (path === '/api/upstreams') return Promise.resolve(Response.json({ error: 'Admin privileges required' }, { status: 403 }));
-  if (path === '/api/bootstrap') return Promise.resolve(Response.json({ site_name: null, runtime: { kind: 'node', runtimeLocation: 'LOCAL' } }));
+  if (path === '/api/bootstrap') return Promise.resolve(Response.json({ site_name: null, runtime: { kind: 'node', runtimeLocation: 'LOCAL' }, single_sign_on: null }));
   return Promise.resolve(Response.json({
     reset: true, start: searchParams.get('start'), end: searchParams.get('end'), cursor: searchParams.get('start'),
     buckets: [], edges: { ttft_ms: [], tpot_us: [] }, scope: { actorId: 2, ownedKeyIds: [], visibility: { userIds: [2], upstreamIds: ['up-1'] } },
@@ -30,7 +30,7 @@ const gatewayForOperator = (input: RequestInfo | URL) => {
 
 describe('where the performance page reads upstream names from', () => {
   it('names an upstream for an operator, whose session may not read the admin upstream list', async () => {
-    useAuthStore.getState().primeFromLogin({ token: 'operator-session', user: { id: 2, username: 'operator', email: null, isAdmin: false, canViewPermissions: true, canViewUpstreams: true, preferences: { ...defaultUserPreferences } } });
+    useAuthStore.getState().primeFromLogin({ token: 'operator-session', user: testSessionUser({ id: 2, username: 'operator', isAdmin: false }) });
     vi.stubGlobal('fetch', vi.fn(gatewayForOperator));
 
     const data = await clientLoader({ request: new Request('http://localhost/dashboard/monitor/performance') } as never);
@@ -40,7 +40,7 @@ describe('where the performance page reads upstream names from', () => {
   });
 
   it('re-reads a Node overview after removing stale Region URL state', async () => {
-    useAuthStore.getState().primeFromLogin({ token: 'operator-session', user: { id: 2, username: 'operator', email: null, isAdmin: false, canViewPermissions: true, canViewUpstreams: true, preferences: { ...defaultUserPreferences } } });
+    useAuthStore.getState().primeFromLogin({ token: 'operator-session', user: testSessionUser({ id: 2, username: 'operator', isAdmin: false }) });
     const fetch = vi.fn(gatewayForOperator);
     vi.stubGlobal('fetch', fetch);
 
@@ -53,7 +53,7 @@ describe('where the performance page reads upstream names from', () => {
   });
 
   it('preserves Region state when runtime capability cannot be determined', async () => {
-    useAuthStore.getState().primeFromLogin({ token: 'operator-session', user: { id: 2, username: 'operator', email: null, isAdmin: false, canViewPermissions: true, canViewUpstreams: true, preferences: { ...defaultUserPreferences } } });
+    useAuthStore.getState().primeFromLogin({ token: 'operator-session', user: testSessionUser({ id: 2, username: 'operator', isAdmin: false }) });
     const fetch = vi.fn((input: RequestInfo | URL) => {
       const path = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://localhost').pathname;
       return path === '/api/bootstrap'

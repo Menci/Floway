@@ -1,10 +1,13 @@
-import { useState, type FormEvent } from 'react';
-import { useFetcher } from 'react-router';
+import { CloudLink20Regular } from '@fluentui/react-icons';
+import { useEffect, useState, type FormEvent } from 'react';
+import { useFetcher, useSearchParams } from 'react-router';
 
+import { SINGLE_SIGN_ON_ERROR_PARAM, singleSignOnFailureMessage } from '../auth/single-sign-on';
 import { Trans, useTranslation } from '../i18n/translation';
+import { useBootstrapStore } from '../stores/bootstrap-store';
 import { FlowayLogo } from './logo';
 import { Input, CONTROL_ROW_CLASS, OutcomeMessageBar, Panel } from '@floway-dev/web-ui';
-import { Button, Field } from '@floway-dev/web-winui';
+import { Button, Field, Spinner } from '@floway-dev/web-winui';
 
 const USERNAME_PATTERN = /^[a-zA-Z0-9_.-]{1,64}$/;
 const EMAIL_MAX_LENGTH = 254;
@@ -52,6 +55,14 @@ export interface LoginActionData {
 export function LoginForm() {
   const { t } = useTranslation();
   const fetcher = useFetcher<LoginActionData>();
+  const singleSignOn = useBootstrapStore(state => state.singleSignOn);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const singleSignOnError = searchParams.get(SINGLE_SIGN_ON_ERROR_PARAM);
+  const clearSingleSignOnError = () => setSearchParams(current => {
+    const params = new URLSearchParams(current);
+    params.delete(SINGLE_SIGN_ON_ERROR_PARAM);
+    return params;
+  }, { replace: true });
   const isSubmitting = fetcher.state !== 'idle';
   // The fetcher keeps its last response for as long as it lives, so a bar read
   // straight off it has no state a dismiss could clear. Each response is taken
@@ -70,6 +81,17 @@ export function LoginForm() {
   const [values, setValues] = useState<LoginFormValues>({ username: '', password: '' });
   const [errors, setErrors] = useState<LoginFormErrors>({});
   const [submitted, setSubmitted] = useState(false);
+  const [isRedirecting, setIsRedirecting] = useState(false);
+
+  // Restoring the sign-in page from bfcache after backing out of the provider
+  // should clear the in-flight redirect spinner.
+  useEffect(() => {
+    const onPageShow = () => setIsRedirecting(false);
+    window.addEventListener('pageshow', onPageShow);
+    return () => window.removeEventListener('pageshow', onPageShow);
+  }, []);
+
+  const isBusy = isSubmitting || isRedirecting;
 
   const updateField = (field: keyof LoginFormValues, value: string) => {
     const next = { ...values, [field]: value };
@@ -79,13 +101,14 @@ export function LoginForm() {
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    // The submit button stays focusable while busy (disabledFocusable),
+    // so the form's own submission path stays open.
+    if (isBusy) return;
     setSubmitted(true);
     const nextErrors = validateLoginForm(values);
     setErrors(nextErrors);
     if (nextErrors.username || nextErrors.password) return;
-    // The submit button stays focusable while in flight (disabledFocusable),
-    // so the form's own submission path stays open.
-    if (isSubmitting) return;
+    if (singleSignOnError !== null) clearSingleSignOnError();
     void fetcher.submit(
       {
         username: values.username.trim(),
@@ -104,6 +127,17 @@ export function LoginForm() {
         <FlowayLogo />
       </header>
 
+      {serverError && (
+        <OutcomeMessageBar className="mt-4" onDismiss={() => setServerError(null)}>
+          {t(serverError)}
+        </OutcomeMessageBar>
+      )}
+      {singleSignOnError !== null && (
+        <OutcomeMessageBar className="mt-4" onDismiss={clearSingleSignOnError}>
+          {t(singleSignOnFailureMessage(singleSignOnError))}
+        </OutcomeMessageBar>
+      )}
+
       {/* The first Field carries 12px of its own above its label, so no gap is
           stated from the mark to it -- stating 12 here would read as 24. */}
       <form
@@ -119,7 +153,7 @@ export function LoginForm() {
             autoCapitalize="none"
             autoComplete="username"
             autoFocus
-            disabled={isSubmitting}
+            disabled={isBusy}
             name="username"
             onChange={(_, data) => updateField('username', data.value)}
             spellCheck={false}
@@ -134,7 +168,7 @@ export function LoginForm() {
         >
           <Input
             autoComplete="current-password"
-            disabled={isSubmitting}
+            disabled={isBusy}
             name="password"
             onChange={(_, data) => updateField('password', data.value)}
             type="password"
@@ -142,11 +176,11 @@ export function LoginForm() {
           />
         </Field>
 
-        {/* Full width so the submit sits flush under the fields above it. */}
+        {/* Full width so the button sits flush under the fields above it. */}
         <Button
           appearance="primary"
           className={`mt-3.5 w-full ${CONTROL_ROW_CLASS}`}
-          disabledFocusable={isSubmitting}
+          disabledFocusable={isBusy}
           type="submit"
         >
           {t('auth.login.submit')}
@@ -164,10 +198,26 @@ export function LoginForm() {
         </p>
       </form>
 
-      {serverError && (
-        <OutcomeMessageBar className="mt-[18px]" onDismiss={() => setServerError(null)}>
-          {t(serverError)}
-        </OutcomeMessageBar>
+      {singleSignOn && (
+        <>
+          <div className="my-1 flex items-center gap-3" role="separator">
+            <span className="flex-1 border-t border-t-solid border-fui-divider" />
+            <span className="text-fui-base200 text-fui-fg3">{t('auth.singleSignOn.divider')}</span>
+            <span className="flex-1 border-t border-t-solid border-fui-divider" />
+          </div>
+          {/* A document navigation: the gateway answers it with a redirect to
+              the identity provider. */}
+          <Button
+            as="a"
+            className={`w-full ${CONTROL_ROW_CLASS}`}
+            disabledFocusable={isBusy}
+            href={singleSignOn.startUrl}
+            icon={isRedirecting ? <Spinner size="tiny" /> : <CloudLink20Regular />}
+            onClick={() => setIsRedirecting(true)}
+          >
+            {t('auth.singleSignOn.action', { provider: singleSignOn.providerName })}
+          </Button>
+        </>
       )}
     </Panel>
   );

@@ -38,6 +38,7 @@ test('an admin reads and stores site settings while public /api/bootstrap projec
   assertEquals(await (await getBootstrap()).json(), {
     site_name: 'Menci Gateway',
     runtime: { kind: 'node', runtimeLocation: 'LOCAL' },
+    single_sign_on: null,
   });
   assertEquals(
     await (await getSiteSettings({ 'x-floway-session': adminSession })).json(),
@@ -82,6 +83,7 @@ test('clearing the name and resetting offload restores runtime defaults across n
   assertEquals(await (await getBootstrap()).json(), {
     site_name: null,
     runtime: { kind: 'node', runtimeLocation: 'LOCAL' },
+    single_sign_on: null,
   });
 });
 
@@ -96,7 +98,7 @@ test('GET /api/site-settings requires admin credentials', async () => {
     createdAt: '2026-01-01T00:00:00.000Z',
     deletedAt: null,
   });
-  const memberSession = await repo.sessions.create(2);
+  const memberSession = await repo.sessions.create(2, null);
 
   assertEquals((await getSiteSettings()).status, 401);
   assertEquals((await getSiteSettings({ 'x-floway-session': memberSession.id })).status, 403);

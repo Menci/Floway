@@ -1,10 +1,11 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
-import { createMemoryRouter, RouterProvider } from 'react-router';
+import { createMemoryRouter, Outlet, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { i18n, setLanguage } from '../../src/i18n';
 import DashboardSettings from '../../src/routes/dashboard-settings';
 import { useAuthStore } from '../../src/stores/auth-store';
+import { testSessionUser } from '../test-session';
 import { type ClientSettingsOverrides, defaultUserPreferences } from '@floway-dev/gateway-contracts';
 import { stubLocalStorage } from '@floway-dev/web-lib/testing';
 import { OutcomeToastProvider } from '@floway-dev/web-ui';
@@ -13,26 +14,20 @@ import { renderInApp } from '@floway-dev/web-winui/testing';
 
 stubLocalStorage();
 
-const user = {
-  id: 1,
-  username: 'admin',
-  email: 'admin@example.com' as string | null,
-  isAdmin: true,
-  canViewPermissions: true,
-  canViewUpstreams: true,
-  preferences: { ...defaultUserPreferences, foldSmallSeries: true },
-};
+const user = testSessionUser({ email: 'admin@example.com', preferences: { ...defaultUserPreferences, foldSmallSeries: true } });
 
 const renderPage = (
   clientSettings: { global: ClientSettingsOverrides; user: ClientSettingsOverrides } = { global: {}, user: {} },
+  account = user,
 ) => {
   const loaderData = { clientSettings, clientSettingsError: null };
   return renderInApp(<RouterProvider router={createMemoryRouter([
     {
-      path: '/dashboard/settings',
-      element: <OutcomeToastProvider>
-        <DashboardSettings loaderData={loaderData} matches={[] as never} params={{}} />
-      </OutcomeToastProvider>,
+      element: <OutcomeToastProvider><Outlet context={{ user: account }} /></OutcomeToastProvider>,
+      children: [{
+        path: '/dashboard/settings',
+        element: <DashboardSettings loaderData={loaderData} matches={[] as never} params={{}} />,
+      }],
     },
   ], { initialEntries: ['/dashboard/settings'] })} />);
 };
@@ -83,6 +78,13 @@ describe('preference form', () => {
       i18n.t('settings.client.titles.user'),
       i18n.t('settings.account.developer'),
     ]);
+  });
+
+  it('shows single sign-on info instead of password change for an externally authenticated account', () => {
+    renderPage(undefined, { ...user, hasExternalIdentity: true });
+
+    expect(screen.queryByText(i18n.t('settings.account.password.title'))).toBeNull();
+    expect(screen.getByText(i18n.t('settings.account.singleSignOn.title'))).toBeTruthy();
   });
 
   it('saves own email via PATCH /api/users/me/email and updates the auth store', async () => {

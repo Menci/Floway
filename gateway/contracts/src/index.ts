@@ -177,6 +177,15 @@ export {
   type PerformanceMetricsContext,
   type MeteredModelIdentity,
 } from './metrics.ts';
+export {
+  hasOpenIdScope,
+  normalizeSingleSignOnOrigin,
+  parseSignInUrl,
+  parseSingleSignOnPublicOrigin,
+  SINGLE_SIGN_ON_PROVIDER_NAME_MAX_LENGTH,
+  SINGLE_SIGN_ON_SESSION_MAX_HOURS,
+  type SignInUrlError,
+} from './single-sign-on.ts';
 export type { UpstreamMetricRecord } from './upstream-metric-types.ts';
 export {
   type DisplayUsageByUserRecord,

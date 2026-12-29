@@ -16,6 +16,10 @@ export const getCurrentSession = (): Promise<ApiResult<MeResponse>> =>
 export const login = (body: { username: string; password: string }): Promise<ApiResult<LoginResponse>> =>
   callApi(() => api.auth.login.$post({ json: body }));
 
+/** `callback` is the query string the identity provider returned the browser with. */
+export const completeSingleSignOn = (callback: string) =>
+  callApi(() => api.auth.oidc.complete.$post({ json: { callback } }));
+
 export const changeOwnPassword = (body: { currentPassword: string; newPassword: string }): Promise<ApiResult<ChangeOwnPasswordResponse>> =>
   callApi(() => api.api.users.me.password.$patch({ json: body }));
 

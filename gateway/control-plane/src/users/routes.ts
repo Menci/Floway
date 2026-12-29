@@ -1,11 +1,13 @@
 import type { changeOwnPasswordBody, createUserBody, updateOwnEmailBody, updateOwnPreferencesBody, updateUserBody } from '../schemas.ts';
 import { generateApiKeyToken } from '../shared/api-key-tokens.ts';
 import { hashPassword, verifyPassword } from '../shared/passwords.ts';
-import { userToAdminWire, userToDirectoryWire } from './wire.ts';
+import { userToAccountWithGroupsWire, userToDirectoryWire } from './wire.ts';
 import { defaultUserPreferences, type UserPreferences } from '@floway-dev/gateway-contracts';
 import { notifyDisabledBestEffort } from '@floway-dev/gateway-dump';
 import { generateServerSecret, getRepo, SEED_ADMIN_USER_ID, type ApiKey, type User } from '@floway-dev/gateway-repo';
 import { authMethodFromContext, sessionIdFromContext, userFromContext, type AuthedContext, type CtxWithJson } from '@floway-dev/gateway-runtime';
+
+const EXTERNAL_PASSWORD_ERROR = 'This account signs in through single sign-on and cannot have a password.';
 
 const parseUserId = (raw: string): number | null => {
   const n = Number(raw);
@@ -27,19 +29,30 @@ export const listUsers = async (c: AuthedContext) => {
     repo.userPreferences.listAll(),
   ]);
   const preferencesByUser = new Map(preferenceRows.map(row => [row.userId, row.preferences]));
-  return c.json(users.map(user => userToAdminWire(user, groupIdsByUser.get(user.id)!, preferencesByUser.get(user.id) ?? defaultUserPreferences)));
+  return c.json(users.map(user => userToAccountWithGroupsWire(user, groupIdsByUser.get(user.id)!, preferencesByUser.get(user.id) ?? defaultUserPreferences)));
 };
 
 export const getUserDirectory = async (c: AuthedContext) => {
   const repo = getRepo();
-  const [directory, preferenceRows] = await Promise.all([repo.readUserDirectory(), repo.userPreferences.listAll()]);
+  const [directory, preferenceRows, externalIdentities, removedExternalUsers] = await Promise.all([
+    repo.readUserDirectory(),
+    repo.userPreferences.listAll(),
+    repo.externalIdentities.listAll(),
+    repo.externalIdentities.listRemovedUsers(),
+  ]);
   const preferencesByUser = new Map(preferenceRows.map(row => [row.userId, row.preferences]));
+  const externalIdentityByUser = new Map(externalIdentities.map(identity => [identity.userId, identity]));
   const groupIdsByUser = new Map(directory.users.map(user => [user.id, [] as number[]]));
   for (const membership of directory.memberships) groupIdsByUser.get(membership.userId)!.push(membership.groupId);
   return c.json({
-    users: directory.users.map(user => userToDirectoryWire(user, preferencesByUser.get(user.id) ?? defaultUserPreferences)),
+    users: directory.users.map(user => userToDirectoryWire(
+      user,
+      preferencesByUser.get(user.id) ?? defaultUserPreferences,
+      externalIdentityByUser.get(user.id) ?? null,
+    )),
     groups: directory.groups,
     memberships: directory.memberships,
+    removedExternalUsers,
   });
 };
 
@@ -83,7 +96,7 @@ export const createUser = async (c: CtxWithJson<typeof createUserBody>) => {
   if (body.groupIds !== undefined) await repo.groups.replaceUserGroups(user.id, body.groupIds);
 
   return c.json({
-    user: userToAdminWire(user, await repo.groups.listIdsByUserId(user.id), await repo.userPreferences.get(user.id)),
+    user: userToAccountWithGroupsWire(user, await repo.groups.listIdsByUserId(user.id), await repo.userPreferences.get(user.id)),
   }, 201);
 };
 
@@ -111,6 +124,9 @@ export const updateUser = async (c: CtxWithJson<typeof updateUserBody>) => {
     const dupEmail = await repo.users.findByEmail(body.email);
     if (dupEmail && dupEmail.id !== id) return c.json({ error: 'That email address is already in use.' }, 400);
   }
+  if (body.password !== undefined && await repo.externalIdentities.getByUserId(id)) {
+    return c.json({ error: EXTERNAL_PASSWORD_ERROR }, 400);
+  }
   const overrides: Partial<User> = {};
   if (body.username !== undefined) overrides.username = body.username;
   if (body.email !== undefined) overrides.email = body.email;
@@ -125,7 +141,7 @@ export const updateUser = async (c: CtxWithJson<typeof updateUserBody>) => {
     else await repo.sessions.deleteByUserId(id);
   }
 
-  return c.json(userToAdminWire(next, await repo.groups.listIdsByUserId(id), await repo.userPreferences.get(id)));
+  return c.json(userToAccountWithGroupsWire(next, await repo.groups.listIdsByUserId(id), await repo.userPreferences.get(id)));
 };
 
 export const deleteUser = async (c: AuthedContext) => {
@@ -150,6 +166,17 @@ export const deleteUser = async (c: AuthedContext) => {
   await repo.accessRecords.deleteByPrincipal({ kind: 'user', id });
   const ok = await repo.users.softDelete(id);
   if (!ok) return c.json({ error: 'User not found' }, 404);
+  return c.json({ ok: true });
+};
+
+// Lets a deleted user's provider account sign in again. It then becomes a new
+// user: the deleted one, their API keys, and their usage stay as they are.
+export const releaseRemovedUser = async (c: AuthedContext<'/users/:id/external-identity'>) => {
+  const id = parseUserId(c.req.param('id'));
+  if (id === null) return c.json({ error: 'Invalid user ID' }, 400);
+  if (!await getRepo().externalIdentities.releaseRemoved(id)) {
+    return c.json({ error: 'No deleted user with a single sign-on account has this ID.' }, 404);
+  }
   return c.json({ ok: true });
 };
 
@@ -192,10 +219,11 @@ export const changeOwnPassword = async (c: CtxWithJson<typeof changeOwnPasswordB
   const { currentPassword, newPassword } = c.req.valid('json');
   const repo = getRepo();
 
-  // 400, not 401: these are domain validation errors on the request payload,
-  // not authentication failures. The dashboard's auth client treats 401 as
-  // "session expired" and silently signs the user out, which is wrong here —
-  // the actor's session is fine, they just typed the wrong current password.
+  // 400, not 401: the caller's session is valid, and these reject an ineligible
+  // account (SSO-bound or passwordless) or an incorrect current password rather
+  // than an authentication failure. The dashboard's auth client treats 401 as
+  // "session expired" and signs the user out.
+  if (await repo.externalIdentities.getByUserId(user.id)) return c.json({ error: EXTERNAL_PASSWORD_ERROR }, 400);
   if (user.passwordHash === null) {
     return c.json({ error: 'This account has no password set; ask an admin to reset it.' }, 400);
   }

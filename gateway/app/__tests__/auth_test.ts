@@ -48,7 +48,7 @@ test('ADMIN_KEY presented as x-api-key is rejected with login hint in route prot
 
 test('session token grants control-plane access but is rejected on data-plane in protocol envelope', async () => {
   const { repo } = await setupAppTest();
-  const session = await repo.sessions.create(1);
+  const session = await repo.sessions.create(1, null);
 
   const okResponse = await requestApp('/api/keys', { headers: { 'x-floway-session': session.id } });
   assertEquals(okResponse.status, 200);
@@ -78,7 +78,7 @@ test('session token for a deleted user is invalidated', async () => {
     createdAt: '2026-01-01T00:00:00.000Z',
     deletedAt: null,
   });
-  const session = await repo.sessions.create(2);
+  const session = await repo.sessions.create(2, null);
   await repo.users.softDelete(2);
 
   const response = await requestApp('/api/keys', { headers: { 'x-floway-session': session.id } });
