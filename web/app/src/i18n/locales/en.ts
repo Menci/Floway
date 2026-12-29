@@ -52,7 +52,6 @@ const en = {
     upstreamWeb: upstreamWebEn,
     upstreamVendors: upstreamVendorsEn,
     auth: {
-      adminKeyHint: 'Leave the email or username blank and use <adminKey>ADMIN_KEY</adminKey> as the password to sign in as the default administrator.',
       login: {
         title: 'Sign in',
         identifier: 'Email or username',
