@@ -12,6 +12,7 @@ import {
   defineStep,
   defineTerminal,
   required,
+  service,
 } from '../../../src/index.ts';
 
 describe('Floway child calls, failover, cancellation, and leaks', () => {
@@ -573,5 +574,111 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
     const forgotten = hostLeak.run(compiled, { bug: 'clean' }, {});
     await forgotten;
     expect(() => hostLeak.close()).toThrow(/uncancelled run/);
+  });
+
+  it('supports per-call { signal, services } overrides on next() and run() while preserving explicit cancel(call) and external listener cleanup', async () => {
+    interface OverrideServices {
+      readonly tag: string;
+      readonly preserved: number;
+    }
+    const space = defineSpace<
+      { mode: 'parent-abort' | 'explicit-cancel' | 'external-abort' },
+      { tag: string; preserved: number; childAborted: boolean },
+      OverrideServices
+    >();
+
+    let releaseLeaf!: () => void;
+    let leafGate = new Promise<void>(resolve => { releaseLeaf = resolve; });
+    let capturedLeafSignal: AbortSignal | null = null;
+
+    const leaf = defineTerminal({
+      name: 'override-leaf',
+      services: service<OverrideServices>(),
+      request: { mode: required<'parent-abort' | 'explicit-cancel' | 'external-abort'>() },
+      response: { tag: required<string>(), preserved: required<number>(), childAborted: required<boolean>() },
+      execute: async (_req, scope) => {
+        capturedLeafSignal = scope.signal;
+        await leafGate;
+        return { tag: scope.services.tag, preserved: scope.services.preserved, childAborted: scope.signal.aborted };
+      },
+    });
+
+    const externalController = new AbortController();
+    const bridge = defineStep({
+      name: 'override-bridge',
+      services: {
+        needs: service<Pick<OverrideServices, 'tag'>>(),
+        provides: service<Pick<OverrideServices, 'tag'>>(),
+      },
+      request: { needs: { mode: required<'parent-abort' | 'explicit-cancel' | 'external-abort'>() } },
+      response: { needs: { tag: required<string>(), preserved: required<number>(), childAborted: required<boolean>() } },
+      shortCircuit: { tag: required<string>(), preserved: required<number>(), childAborted: required<boolean>() },
+      execute: async (req, scope) => {
+        const child = scope.next(req, {
+          signal: externalController.signal,
+          services: { tag: `${scope.services.tag}:derived` },
+        });
+        if (req.mode === 'explicit-cancel') {
+          scope.cancel(child);
+          expect(capturedLeafSignal!.aborted).toBe(true);
+          releaseLeaf();
+          return { tag: 'cancelled', preserved: 0, childAborted: true };
+        }
+        return await child;
+      },
+    });
+
+    const compiled = compile(compose({
+      name: 'call-overrides',
+      spaces: [space],
+      request: { mode: required },
+      response: { tag: required, preserved: required, childAborted: required },
+      stages: [bridge, leaf],
+    }));
+
+    // 1. Parent abort does NOT abort child launched with independent external signal,
+    //    and derived services shallow-merge while preserving sibling fields.
+    const parent1 = new AbortController();
+    const host1 = createHostScope({ signal: parent1.signal, waitUntil: () => {} });
+    const call1 = host1.run(compiled, { mode: 'parent-abort' }, { tag: 'root', preserved: 42 });
+    parent1.abort(new Error('parent-left'));
+    expect(capturedLeafSignal!.aborted).toBe(false);
+    releaseLeaf();
+    expect(await call1).toEqual({ tag: 'root:derived', preserved: 42, childAborted: false });
+    host1.cancel(call1);
+    host1.close();
+
+    // 2. Explicit scope.cancel(child) still aborts the external-signal child.
+    leafGate = new Promise<void>(resolve => { releaseLeaf = resolve; });
+    const host2 = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
+    const call2 = host2.run(compiled, { mode: 'explicit-cancel' }, { tag: 'root', preserved: 42 });
+    expect(await call2).toEqual({ tag: 'cancelled', preserved: 0, childAborted: true });
+    host2.cancel(call2);
+    host2.close();
+    await host2.drainBackground();
+
+    // 3. Aborting the external signal propagates reason into host.run(..., { signal }).
+    const runExternal = new AbortController();
+    const runParent = new AbortController();
+    leafGate = new Promise<void>(resolve => { releaseLeaf = resolve; });
+    const leafOnly = compile(compose({
+      name: 'run-signal-override',
+      spaces: [space],
+      request: { mode: required },
+      response: { tag: required, preserved: required, childAborted: required },
+      stages: [leaf],
+    }));
+    const host3 = createHostScope({ signal: runParent.signal, waitUntil: () => {} });
+    const call3 = host3.run(leafOnly, { mode: 'external-abort' }, { tag: 'direct', preserved: 7 }, { signal: runExternal.signal });
+    runParent.abort(new Error('host-parent-ignored'));
+    expect(capturedLeafSignal!.aborted).toBe(false);
+    const extReason = new Error('external-timeout');
+    runExternal.abort(extReason);
+    expect(capturedLeafSignal!.aborted).toBe(true);
+    expect(capturedLeafSignal!.reason).toBe(extReason);
+    releaseLeaf();
+    expect(await call3).toEqual({ tag: 'direct', preserved: 7, childAborted: true });
+    host3.cancel(call3);
+    host3.close();
   });
 });

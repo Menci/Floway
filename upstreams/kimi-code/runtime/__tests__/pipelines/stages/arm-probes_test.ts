@@ -156,10 +156,15 @@ describe('Kimi Code arm-probes stage', () => {
         },
         repo,
       });
+      const noopDetachedScope = {
+        open: () => { throw new Error('unused'); },
+        discard: () => {},
+        cancel: () => {},
+      };
       detachKimiCodeProbes(
         toUpstreamSnapshot({ ...record(), version }),
         fixtureConfig,
-        { detach: worker => { tasks.push(Promise.resolve().then(() => worker(services, noopLogger))); } },
+        { detach: worker => { tasks.push(Promise.resolve().then(() => worker(services, noopLogger, noopDetachedScope))); } },
         forceUsage,
       );
       await Promise.all(tasks);

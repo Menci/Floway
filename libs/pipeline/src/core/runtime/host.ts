@@ -22,7 +22,15 @@ import type {
   ResourceSetupContext,
   ResourceSetupResult,
 } from '../resource.ts';
-import type { CoreHostScopeOptions, HostScope, Scope } from '../scope.ts';
+import type {
+  CallOptions,
+  CoreHostScopeOptions,
+  DetachedScope,
+  DetachOptions,
+  HostScope,
+  RunCallOptions,
+  Scope,
+} from '../scope.ts';
 import type { CompiledPipeline, NormalizedSpec } from '../spec.ts';
 import { assertExactSpec, assertHandoff } from './assertions.ts';
 import {
@@ -31,6 +39,7 @@ import {
   cancelCallRecord,
   checkChildNormalExit,
   cleanupScopeAbnormalExit,
+  createCustodyState,
   createRootCancelNode,
   createScopeState,
   detachRootCancelNode,
@@ -40,13 +49,21 @@ import {
   hasUnfulfilledResource,
   launchChildCall,
   prepareOutbound,
+  releaseCancelNode,
   releaseContinuation,
   retainCancelNode,
   settleOwnedResourcesOnExit,
   takeActiveCallEntries,
   transferCallOwnership,
 } from './custody.ts';
-import type { BackgroundSubmitter, CallRecord, CancelNode, ScopeState, StageResult } from './custody.ts';
+import type {
+  BackgroundSubmitter,
+  CallRecord,
+  CancelNode,
+  CustodyState,
+  ScopeState,
+  StageResult,
+} from './custody.ts';
 
 interface ContinuationContext {
   readonly pipeline: PipelineInternal;
@@ -113,6 +130,93 @@ interface ScopeResourceBinding {
 
 const scopeResourceBindings = new WeakMap<object, ScopeResourceBinding>();
 
+interface MovedCustodyBatch {
+  readonly resources: readonly ResourceInternal[];
+  readonly calls: ReadonlyArray<{ readonly call: Promise<unknown>; readonly record: CallRecord }>;
+}
+
+const collectMovedCustody = (
+  state: CustodyState,
+  moveResources: readonly Resource<unknown>[] | undefined,
+  moveCalls: readonly Promise<unknown>[] | undefined,
+  opName: string,
+): MovedCustodyBatch => {
+  const resources: ResourceInternal[] = [];
+  const seenResources = new Set<ResourceInternal>();
+  if (moveResources !== undefined) {
+    for (const item of moveResources) {
+      const internal = getResourceInternal(item);
+      if (internal === undefined) throw new Error(`Invalid Resource passed to ${opName} moveResources`);
+      if (internal.owner !== state || internal.state !== 'unopened' || seenResources.has(internal)) {
+        throw new Error('Cannot move Resource: holder does not own unopened custody');
+      }
+      seenResources.add(internal);
+      resources.push(internal);
+    }
+  }
+
+  const calls: Array<{ readonly call: Promise<unknown>; readonly record: CallRecord }> = [];
+  if (moveCalls !== undefined && moveCalls.length > 0) {
+    const seenCalls = new Set<Promise<unknown>>();
+    for (const call of moveCalls) {
+      if (seenCalls.has(call)) {
+        throw new Error(`Cannot move call: duplicate call passed to ${opName} moveCalls`);
+      }
+      const record = getActiveCall(state, call);
+      if (record === undefined) {
+        throw new Error(`Invalid or already-cancelled call passed to ${opName} moveCalls`);
+      }
+      if (record.state === 'fulfilled' && record.transferredResources !== null) {
+        for (const resource of record.transferredResources) {
+          if (resource.owner !== state || resource.state !== 'unopened' || seenResources.has(resource)) {
+            throw new Error('Cannot move call: holder does not own unopened custody of its returned resources');
+          }
+          seenResources.add(resource);
+        }
+      }
+      seenCalls.add(call);
+      calls.push({ call, record });
+    }
+  }
+
+  return { resources, calls };
+};
+
+const applyMovedCustody = (
+  fromOwner: CustodyState,
+  toOwner: CustodyState,
+  batch: MovedCustodyBatch,
+): void => {
+  for (const internal of batch.resources) transferResourceOwnership(fromOwner, toOwner, internal);
+  for (const { call, record } of batch.calls) transferCallOwnership(fromOwner, toOwner, call, record);
+};
+
+// Package-internal Layer 1 -> Layer 2 SPI for unpulled resource disposal after
+// caller teardown hooks run. Cancels active moved calls before discarding
+// unopened moved resources so moved call subtrees abort synchronously before
+// any resource `dispose()` runs, while leaving resources opened by the hook
+// intact so `control.finish()` flags custody leaks.
+export const cleanupRemainingMovedCustody = (
+  scope: Scope,
+  movedCalls: readonly Promise<unknown>[],
+  movedResources: readonly Resource<unknown>[],
+): void => {
+  const binding = scopeResourceBindings.get(scope);
+  if (binding === undefined) throw new Error('Invalid Scope passed to cleanupRemainingMovedCustody');
+  const { state } = binding;
+  for (const movedCall of movedCalls) {
+    const record = getActiveCall(state, movedCall);
+    if (record !== undefined) cancelCallRecord(state, movedCall, record);
+  }
+  for (const movedResource of movedResources) {
+    const internal = getResourceInternal(movedResource);
+    if (internal === undefined) throw new Error('Invalid Resource passed to cleanupRemainingMovedCustody');
+    if (internal.owner === state && internal.state === 'unopened') {
+      discardResource(state, internal, true);
+    }
+  }
+};
+
 // Package-internal Layer 1 -> Layer 2 SPI for constructing `Resource<T>`
 // handles. Keeping raw resource creation off `Scope` and the public entrypoint
 // restricts external callers to vetted Layer 2 primitives.
@@ -126,57 +230,35 @@ export const createScopedResource = <T, TScope extends Scope>(
   const { state, buildChildScope } = binding;
   assertScopeOpen(state, 'createScopedResource');
 
-  const toMoveResources: ResourceInternal[] = [];
-  const seenResources = new Set<ResourceInternal>();
-  if (init.moveResources !== undefined) {
-    for (const item of init.moveResources) {
-      const internal = getResourceInternal(item);
-      if (internal === undefined) throw new Error('Invalid Resource passed to createScopedResource moveResources');
-      if (internal.owner !== state || internal.state !== 'unopened' || seenResources.has(internal)) {
-        throw new Error('Cannot move Resource: holder does not own unopened custody');
-      }
-      seenResources.add(internal);
-      toMoveResources.push(internal);
-    }
-  }
-
-  const toMoveCalls: Array<{ readonly call: Promise<unknown>; readonly record: CallRecord }> = [];
-  if (init.moveCalls !== undefined && init.moveCalls.length > 0) {
-    const seenCalls = new Set<Promise<unknown>>();
-    for (const call of init.moveCalls) {
-      if (seenCalls.has(call)) {
-        throw new Error('Cannot move call: duplicate call passed to createScopedResource moveCalls');
-      }
-      const record = getActiveCall(state, call);
-      if (record === undefined) {
-        throw new Error('Invalid or already-cancelled call passed to createScopedResource moveCalls');
-      }
-      if (record.state === 'fulfilled' && record.transferredResources !== null) {
-        for (const resource of record.transferredResources) {
-          if (resource.owner !== state || resource.state !== 'unopened' || seenResources.has(resource)) {
-            throw new Error('Cannot move call: holder does not own unopened custody of its returned resources');
-          }
-          seenResources.add(resource);
-        }
-      }
-      seenCalls.add(call);
-      toMoveCalls.push({ call, record });
-    }
-  }
+  const batch = collectMovedCustody(state, init.moveResources, init.moveCalls, 'createScopedResource');
 
   retainCancelNode(state.cancelNode);
-  const childState = createScopeState(state.assertions, state.cancelNode, state.submitBackground, state.onLog, true);
+  let cancelLeaseHeld = true;
+  const releaseChildCancelLease = (): void => {
+    if (!cancelLeaseHeld) return;
+    cancelLeaseHeld = false;
+    releaseCancelNode(state.cancelNode);
+  };
+  const childState = createScopeState(state.assertions, state.cancelNode, state.submitBackground, state.onLog);
   const childScope = buildChildScope(childState) as ResourceChildScopeOf<TScope>;
   const lifecycle: ChildScopeLifecycle = {
-    checkNormalExit: () => checkChildNormalExit(childState),
-    cleanupAbnormalExit: () => cleanupScopeAbnormalExit(childState),
+    checkNormalExit: () => {
+      try {
+        checkChildNormalExit(childState, 'Resource scope exited');
+      } finally {
+        releaseChildCancelLease();
+      }
+    },
+    cleanupAbnormalExit: () => {
+      cleanupScopeAbnormalExit(childState);
+      releaseChildCancelLease();
+    },
   };
-  for (const internal of toMoveResources) transferResourceOwnership(state, childState, internal);
-  for (const { call, record } of toMoveCalls) transferCallOwnership(state, childState, call, record);
+  applyMovedCustody(state, childState, batch);
   return createResource(state, init.setup, childScope, lifecycle);
 };
 
-const makeScopeOperations = (state: ScopeState): Omit<Scope, 'signal'> => ({
+const makeCustodyOperations = (state: CustodyState): Pick<Scope, 'open' | 'discard' | 'cancel'> => ({
   open: <T>(resource: Resource<T>): T => {
     assertScopeOpen(state, 'open');
     return openResource(state, resource);
@@ -197,9 +279,13 @@ const makeScopeOperations = (state: ScopeState): Omit<Scope, 'signal'> => ({
     }
     cancelCallRecord(state, call, record);
   },
-  run: (pipeline, request, services) => {
+});
+
+const makeScopeOperations = (state: ScopeState): Omit<Scope, 'signal'> => ({
+  ...makeCustodyOperations(state),
+  run: (pipeline, request, services, options?: RunCallOptions) => {
     assertScopeOpen(state, 'run');
-    return startCompiledRun(state, pipeline, request, services);
+    return startCompiledRun(state, pipeline, request, services, options);
   },
 });
 
@@ -235,11 +321,27 @@ const buildStageScope = (
     get log(): Logger {
       return getStageLog();
     },
-    detach: (worker: (services: unknown, log: Logger) => void | Promise<void>): void => {
+    detach: (
+      worker: (services: unknown, log: Logger, detached: DetachedScope) => void | Promise<void>,
+      options?: DetachOptions,
+    ): void => {
       assertScopeOpen(state, 'detach');
+      const batch = collectMovedCustody(state, options?.moveResources, options?.moveCalls, 'detach');
+      const detachedState = createCustodyState(state.assertions, state.submitBackground);
+      const detachedScope = makeCustodyOperations(detachedState);
       let armed = false;
-      const work = Promise.resolve().then(() => (armed ? worker(runContext.services, getStageLog()) : undefined));
+      const work = Promise.resolve().then(async () => {
+        if (!armed) return;
+        try {
+          await worker(runContext.services, getStageLog(), detachedScope);
+          checkChildNormalExit(detachedState, 'Detached worker exited');
+        } catch (error) {
+          cleanupScopeAbnormalExit(detachedState);
+          throw error;
+        }
+      });
       state.submitBackground(work, 'detached-worker');
+      applyMovedCustody(state, detachedState, batch);
       armed = true;
     },
   };
@@ -258,13 +360,26 @@ const buildStageScope = (
       resConsumes: readonly string[],
       targetPipeline: PipelineInternal,
       targetStageIndex: number,
-    ) => (nextReq: Record<string, unknown>): Promise<Record<string, unknown>> => {
+    ) => (nextReq: Record<string, unknown>, options?: CallOptions<Record<string, unknown>>): Promise<Record<string, unknown>> => {
       assertScopeOpen(state, label);
       if (state.assertions) {
         assertHandoff(nextReq, continuation.checkedRequest!, reqProvides, reqConsumes, `stage "${continuation.stage.name}" ${label}()`);
       }
       const entry = resolvePipelineEntry(targetPipeline, targetStageIndex, nextReq, callKind === 'branch');
       const discovered = prepareOutbound(state, entry.req);
+      let childRunContext = runContext;
+      if (options?.services !== undefined) {
+        if (!continuation.stage.allowsServiceProvides) {
+          throw new Error(`Stage "${continuation.stage.name}" ${label}() cannot override services without declaring services.provides`);
+        }
+        childRunContext = {
+          compiled: runContext.compiled,
+          services: {
+            ...(runContext.services as Record<string, unknown>),
+            ...options.services,
+          },
+        };
+      }
       return launchChildCall(state, callKind, resProvides, resConsumes, childCancelNode => executeStage(
         entry.pipeline,
         entry.stageIndex,
@@ -272,8 +387,8 @@ const buildStageScope = (
         discovered,
         state,
         childCancelNode,
-        runContext,
-      ));
+        childRunContext,
+      ), undefined, options?.signal);
     };
 
     if (continuation.stage.kind === 'step') {
@@ -289,7 +404,10 @@ const buildStageScope = (
       );
     } else {
       const targetMap = runContext.compiled.resolvedTargets.get(continuation.pipeline)!;
-      const toObj: Record<string, (req: Record<string, unknown>) => Promise<Record<string, unknown>>> = {};
+      const toObj: Record<
+        string,
+        (req: Record<string, unknown>, options?: CallOptions<Record<string, unknown>>) => Promise<Record<string, unknown>>
+      > = {};
       for (const [targetKey, targetPipeline] of targetMap) {
         const edge: NormalizedBranchEdge = edgeForTarget(continuation.stage.edges, targetKey);
         toObj[targetKey] = bindCall(
@@ -402,6 +520,7 @@ const startCompiledRun = <Req, Res, S>(
   pipeline: CompiledPipeline<Req, Res, S>,
   request: Req,
   services: S,
+  options?: RunCallOptions,
 ): Promise<Res> => {
   const compiled = getInternal(compiledInternals, pipeline);
   if (compiled === undefined) throw new Error('run() expects a CompiledPipeline created by compile');
@@ -427,6 +546,7 @@ const startCompiledRun = <Req, Res, S>(
       runContext,
     ),
     compiled.pipeline.response,
+    options?.signal,
   ) as Promise<Res>;
 };
 
