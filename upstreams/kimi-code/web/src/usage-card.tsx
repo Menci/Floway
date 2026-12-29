@@ -6,9 +6,8 @@ import { useTranslation } from './translation';
 import type { KimiCodeControlPlaneRoutes } from '@floway-dev/upstream-kimi-code-control-plane';
 import { readKimiCodeUsage } from '@floway-dev/upstream-kimi-code-shared';
 import { createUpstreamApiClient, QuotaProgressRow, UpstreamKindIcon, useQuotaDisplay } from '@floway-dev/upstream-web';
-import { useLocale } from '@floway-dev/web-i18n';
-import { callApi, dateTime } from '@floway-dev/web-lib';
-import { OutcomeMessageBar, ResourceListActions, SECTION_STACK_CLASS, SectionHeader, StatusBadge, useRefresh } from '@floway-dev/web-ui';
+import { callApi } from '@floway-dev/web-lib';
+import { AdaptiveTime, OutcomeMessageBar, ResourceListActions, SECTION_STACK_CLASS, SectionHeader, StatusBadge, useRefresh } from '@floway-dev/web-ui';
 import { Text } from '@floway-dev/web-winui';
 
 const kimiCodeApi = createUpstreamApiClient<KimiCodeControlPlaneRoutes>('kimi-code');
@@ -21,7 +20,6 @@ export function KimiCodeUsageCard({ probeRecord, readOnly = false, record }: {
 }) {
   const { t } = useTranslation();
   const quotaDisplay = useQuotaDisplay();
-  const locale = useLocale();
   const [refreshed, setRefreshed] = useState<KimiCodeUsageRefresh | null>(null);
   const [error, setError] = useState<string | null>(null);
   const stored = record.state?.usageProbe ?? null;
@@ -63,12 +61,23 @@ export function KimiCodeUsageCard({ probeRecord, readOnly = false, record }: {
       label={t(`upstreamVendors.kimi-code.editor.usage.window.${window.id}`)}
       percent={window.percent}
       quotaDisplay={quotaDisplay}
-      footer={<Text size={200} className="text-fui-fg3 tabular-nums">{t('upstreamVendors.kimi-code.editor.usage.resets', { time: dateTime(window.resetsAt, locale) })}</Text>}
+      footer={<Text size={200} className="text-fui-fg3 tabular-nums">
+        <AdaptiveTime
+          direction="any"
+          format={({ text }) => t('upstreamVendors.kimi-code.editor.usage.resets', { time: text })}
+          value={window.resetsAt}
+        />
+      </Text>}
     />)}
     {usage?.monthlyCodeUsedRatio != null && <Text size={200} className="text-fui-fg2">
       {t('upstreamVendors.kimi-code.editor.usage.monthlyCodeShare', { percent: Math.round(usage.monthlyCodeUsedRatio * 1000) / 10 })}
     </Text>}
-    {observation !== null && <Text size={200} align="end" className="text-fui-fg3">{t('upstreamVendors.kimi-code.editor.usage.updated', { time: dateTime(observation.fetchedAt, locale) })}</Text>}
+    {observation !== null && <Text size={200} align="end" className="text-fui-fg3">
+      <AdaptiveTime
+        format={({ text }) => t('upstreamVendors.kimi-code.editor.usage.updated', { time: text })}
+        value={observation.fetchedAt}
+      />
+    </Text>}
     {observation === null && !loading && <Text size={200} className="text-fui-fg3">{t('upstreamVendors.kimi-code.editor.usage.empty')}</Text>}
     {backgroundError !== null && <OutcomeMessageBar intent="warning">
       {t('upstreamVendors.kimi-code.editor.usage.backgroundFailed', { message: backgroundError })}

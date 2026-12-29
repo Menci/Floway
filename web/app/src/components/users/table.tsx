@@ -4,9 +4,8 @@ import type { ControlPlaneGroup, ControlPlaneUser } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
 import { GroupMemberships } from '../groups/memberships';
 import { UserIdentity } from './identity';
-import { useLocale } from '@floway-dev/web-i18n';
-import { dateTime, shortDate } from '@floway-dev/web-lib';
 import {
+  AdaptiveTime,
   ResourceListEmptyState,
   TABLE_ACTIONS_WIDTH,
   TableActions,
@@ -24,7 +23,6 @@ import {
   TableHeaderCell,
   TableRow,
   Text,
-  Tooltip,
 } from '@floway-dev/web-winui';
 
 export const USER_DIRECTORY_TABLE_WIDTHS: (string | null)[] = ['20%', '24%', '140px', null, TABLE_ACTIONS_WIDTH];
@@ -49,7 +47,6 @@ export function UsersTable({
   groupsByUser: ReadonlyMap<number, readonly ControlPlaneGroup[]>;
 }) {
   const { t } = useTranslation();
-  const locale = useLocale();
 
   if (users.length === 0) {
     return <ResourceListEmptyState>{t(filtered ? 'directory.users.noMatches' : 'directory.users.empty')}</ResourceListEmptyState>;
@@ -100,9 +97,7 @@ export function UsersTable({
                   )}
                 </TableCell>
                 <TableCell className="whitespace-nowrap">
-                  <Tooltip content={dateTime(user.createdAt, locale)} relationship="description">
-                    <time className="winui-focus-rect floway-control-label whitespace-nowrap" dateTime={user.createdAt} tabIndex={0}>{shortDate(user.createdAt, locale)}</time>
-                  </Tooltip>
+                  <AdaptiveTime className="floway-control-label whitespace-nowrap" value={user.createdAt} />
                 </TableCell>
                 <TableCell><GroupMemberships groups={groupsByUser.get(user.id)!} /></TableCell>
                 <TableCell>

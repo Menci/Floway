@@ -64,10 +64,12 @@ export const avatarCss = `
   color: var(--winui-text-fill-primary);
 }
 
-/* Neutral PersonPicture initials scale with the picture. Explicit identity
-   colors retain Fluent Web's typography along with its palette.
-   https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/PersonPicture/PersonPicture.cpp#L593-L601 */
-.fui-Avatar[data-winui-avatar-color='neutral'] .fui-Avatar__initials.fui-Avatar__initials {
+/* Scale initials proportionally with the avatar diameter across both neutral
+   PersonPicture discs and colorful identity avatars; Fluent Web's stepped
+   tokens cap 96px avatars at 20px.
+   https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/PersonPicture/PersonPicture.cpp#L593-L601
+   https://github.com/microsoft/fluentui/blob/4aa1084999a8c1ac7245724ad6c76210fe80acf6/packages/react-components/react-avatar/library/src/components/Avatar/useAvatarStyles.styles.ts#L112-L117 */
+.fui-Avatar .fui-Avatar__initials.fui-Avatar__initials {
   font-size: max(1px, calc(var(--floway-person-picture-size) * 0.42));
 }
 

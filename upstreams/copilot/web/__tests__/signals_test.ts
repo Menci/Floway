@@ -61,6 +61,15 @@ describe('Copilot signals', () => {
     expect(lines[0]).toContain('71%');
     expect(lines[1]).toContain('Sep 1, 2026, 12:00:00 AM');
     expect(lines[2]).toContain('Jul 28, 2026, 11:00:00 AM');
+
+    const soonRecord = copilotRecord({
+      observed_at: OBSERVED,
+      reset_at: '2026-08-02T12:00:00.000Z',
+      quotas: {
+        premium_interactions: { entitlement: 300, quota_remaining: 213, percent_remaining: 71, overage_count: 0, overage_permitted: true, unlimited: false },
+      },
+    });
+    expect(rowOf(soonRecord)).toBe('Copilot | 71% in 5 days');
   });
 
   it('reads the same reading as remaining by default and as used on request', () => {
