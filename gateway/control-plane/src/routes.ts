@@ -8,6 +8,7 @@ import { fullUpstreamActionError } from './access-control/upstream-edit.ts';
 import { AGENT_SETUP_ROUTE_PATH, agentSetupControlRoutes } from './agent-setup.ts';
 import { createKey, deleteKey, listKeys, rotateKey, updateKey } from './api-keys/routes.ts';
 import { authLogin, authLogout, authMe } from './auth/routes.ts';
+import { getBootstrap } from './bootstrap/routes.ts';
 import { getClientSettings, putGlobalClientSettings, putOwnClientSettings } from './client-settings/routes.ts';
 import { createDataTransferRoutes } from './data-transfer/routes.ts';
 import { dumpRoutes } from './dump.ts';
@@ -35,7 +36,6 @@ import {
   type AuthVars,
   controlPlaneAuthMiddleware,
   gatewayRuntimeBindingsFromContext,
-  getRuntimeInfo,
   internalErrorResponse,
   userFromContext,
   zValidator,
@@ -226,8 +226,8 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
     .get('/api/health', c => c.json({ status: 'ok', service: 'floway' }))
     .get('/favicon.ico', () => new Response(null, { status: 204 }))
     .post('/auth/login', zValidator('json', authLoginBody), authLogin)
-    // Public read: the sign-in page renders the site name before authentication.
-    .get('/api/site-settings', getSiteSettings)
+    // Public read: fetched once at dashboard boot before authentication.
+    .get('/api/bootstrap', getBootstrap)
     // Public read: self-hosted Plugin SDK bundle, skill guide, and metadata
     // carry only open-source host declarations so coding agents and developers
     // can fetch `skill.md` and download `@floway-dev/plugin-sdk` without credentials.
@@ -239,7 +239,6 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
     .use('/auth/*', controlPlaneAuthMiddleware)
     .post('/auth/logout', authLogout)
     .get('/auth/me', authMe)
-    .get('/api/runtime-info', c => c.json(getRuntimeInfo(c.req.raw)))
     .route(PLUGINS_API_BASE_PATH, createPluginRoutes(pluginManager))
     .get('/api/client-settings', getClientSettings)
     .get('/api/keys', listKeys)
@@ -318,6 +317,7 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
       .post('/aliases', zValidator('json', createAliasBody), createAlias)
       .put('/aliases/:id', zValidator('json', updateAliasBody), updateAlias)
       .delete('/aliases/:id', deleteAlias)
+      .get('/site-settings', getSiteSettings)
       .put('/site-settings', zValidator('json', siteSettingsBody), putSiteSettings)
       .put('/client-settings/global', zValidator('json', clientSettingsOverridesBody), putGlobalClientSettings)
       .get('/search-config', getWebSearchConfigRoute)
