@@ -129,18 +129,6 @@ export const stripOpenAIResponsesPromptCacheKey = <TText extends TextValue = str
   return restPayload;
 };
 
-// https://api-docs.deepseek.com/zh-cn/guides/thinking_mode
-export const normalizeOpenAIResponsesVendorDeepSeek = <TText extends TextValue = string>(
-  payload: CanonicalOpenAIResponsesPayload<TText>,
-  options: UpstreamOptionValues,
-): CanonicalOpenAIResponsesPayload<TText> => {
-  if (options.vendorDialect !== 'deepseek') return payload;
-  if (payload.reasoning?.effort !== 'none') return payload;
-  const { reasoning: _stripped, ...restPayload } = payload;
-  const next = { ...restPayload, thinking: { type: 'disabled' } };
-  return next;
-};
-
 // https://www.alibabacloud.com/help/en/model-studio/deep-thinking
 export const normalizeOpenAIResponsesVendorQwen = <TText extends TextValue = string>(
   payload: CanonicalOpenAIResponsesPayload<TText>,
