@@ -48,13 +48,21 @@ describe('UserAvatar', () => {
     expect(view.container.querySelector('img')).toBeNull();
     expect(view.container.textContent).toContain('A');
 
-    // Remounting with the same 404 URL stays on the initials fallback.
-    const remount = renderInApp(<UserAvatar email={missingEmail} username="alice" />);
+    // Remounting with the same email at another size or casing stays on the initials fallback.
+    const remount = renderInApp(<UserAvatar email={missingEmail.toUpperCase()} size={92} username="alice" />);
     expect(remount.container.querySelector('img')).toBeNull();
 
     // Switching to another email attempts loading the new avatar URL.
     const nextEmail = 'fresh-email-after-miss@example.com';
     view.rerender(<UserAvatar email={nextEmail} username="alice" />);
     expect(view.container.querySelector('img')?.getAttribute('src')).toBe(weavatarUrl(nextEmail, 24));
+  });
+
+  it('supports the 92px Windows 11 account header size with a 2x avatar URL', () => {
+    const email = 'hero-92-size@example.com';
+    const { container } = renderInApp(<UserAvatar email={email} size={92} username="alice" />);
+    const avatar = container.querySelector<HTMLElement>('.fui-Avatar');
+    expect(avatar?.style.getPropertyValue('--floway-person-picture-size')).toBe('92px');
+    expect(container.querySelector('img')?.getAttribute('src')).toBe(weavatarUrl(email, 92));
   });
 });
