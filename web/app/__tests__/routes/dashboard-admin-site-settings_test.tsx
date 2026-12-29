@@ -15,9 +15,17 @@ const SINGLE_SIGN_ON_OFF = {
   enabled: false, providerName: 'SSO', issuer: '', clientId: '', clientSecret: '', publicOrigin: '', scopes: 'openid profile email', defaultGroupIds: [] as number[], sessionTtlHours: 168,
 };
 
-const renderPage = (siteName: string | null) => {
+const renderPage = (
+  siteName: string | null,
+  options?: {
+    offloadLargeRequestFields?: boolean | null;
+    offloadLargeRequestFieldsDefault?: boolean;
+  },
+) => {
   const loaderData = {
     siteName,
+    offloadLargeRequestFields: options?.offloadLargeRequestFields ?? null,
+    offloadLargeRequestFieldsDefault: options?.offloadLargeRequestFieldsDefault ?? false,
     error: null,
     globalClientSettings: {},
     clientSettingsError: null,
@@ -46,24 +54,77 @@ const renderPage = (siteName: string | null) => {
   ], { initialEntries: ['/'] })} />);
 };
 
-it('renders the stored name and saves a trimmed replacement into the shared store', async () => {
+it('renders the stored name and saves a trimmed replacement and offload mode into the shared store', async () => {
   const requests: Array<{ url: string; init: RequestInit | undefined }> = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     requests.push({ url: String(input), init });
-    return Response.json({ site_name: 'Team Gateway' });
+    return Response.json({
+      site_name: 'Team Gateway',
+      offload_large_request_fields: true,
+      offload_large_request_fields_default: true,
+    });
   }));
-  const view = renderPage('Old Name');
+  const view = renderPage('Old Name', {
+    offloadLargeRequestFields: null,
+    offloadLargeRequestFieldsDefault: true,
+  });
 
   const input = view.container.querySelector('input')!;
   expect(input.value).toBe('Old Name');
   expect(input.placeholder).toBe('Floway');
 
+  const offloadCombo = screen.getByRole('combobox', {
+    name: i18n.t('settings.site.offloadLargeRequestFields.title'),
+  });
+  expect(offloadCombo.textContent).toBe(
+    i18n.t('settings.site.defaultValue', { value: i18n.t('ui.on') }),
+  );
+  fireEvent.click(offloadCombo);
+  fireEvent.click(await screen.findByRole('option', { name: i18n.t('ui.on') }));
+
   fireEvent.change(input, { target: { value: '  Team Gateway  ' } });
   await act(async () => { screen.getByRole('button', { name: 'Save' }).click(); });
 
   await waitFor(() => expect(useBootstrapStore.getState().siteName).toBe('Team Gateway'));
+  expect(await screen.findByText(i18n.t('settings.site.updated'))).toBeTruthy();
   expect(new URL(requests[0]!.url, 'http://localhost').pathname).toBe('/api/site-settings');
-  expect(JSON.parse(String(requests[0]!.init?.body))).toEqual({ site_name: 'Team Gateway' });
+  expect(JSON.parse(String(requests[0]!.init?.body))).toEqual({
+    site_name: 'Team Gateway',
+    offload_large_request_fields: true,
+  });
+});
+
+it('shows Off (Default) on Node runtime and allows saving Off and Default back to null', async () => {
+  const requests: Array<{ url: string; init: RequestInit | undefined }> = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    requests.push({ url: String(input), init });
+    const parsed = JSON.parse(String(init?.body)) as { site_name: string | null; offload_large_request_fields: boolean | null };
+    return Response.json({
+      ...parsed,
+      offload_large_request_fields_default: false,
+    });
+  }));
+  renderPage(null, {
+    offloadLargeRequestFields: false,
+    offloadLargeRequestFieldsDefault: false,
+  });
+
+  const offloadCombo = screen.getByRole('combobox', {
+    name: i18n.t('settings.site.offloadLargeRequestFields.title'),
+  });
+  expect(offloadCombo.textContent).toBe(i18n.t('ui.off'));
+  fireEvent.click(offloadCombo);
+  const defaultOffLabel = i18n.t('settings.site.defaultValue', {
+    value: i18n.t('ui.off'),
+  });
+  fireEvent.click(await screen.findByRole('option', { name: defaultOffLabel }));
+  await act(async () => { screen.getByRole('button', { name: 'Save' }).click(); });
+
+  await waitFor(() => expect(requests).toHaveLength(1));
+  expect(JSON.parse(String(requests[0]!.init?.body))).toEqual({
+    site_name: null,
+    offload_large_request_fields: null,
+  });
 });
 
 it('reports a failed save instead of clearing the field', async () => {

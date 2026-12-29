@@ -570,6 +570,7 @@ const upstreamMetricsSchema = parsedBy((value): UpstreamMetricRecord => {
 // re-import of an export byte-identical.
 const siteSettingsSchema = z.object({
   siteName: z.string().max(64).nullable().transform(value => value == null || value.trim() === '' ? null : value.trim()),
+  offloadLargeRequestFields: z.boolean().nullable(),
 }).strict();
 
 const parseUpstreamsCollection = async (

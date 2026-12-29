@@ -3,6 +3,7 @@ import { expect, test } from 'vitest';
 import {
   R2FileStore,
   type R2BucketLike,
+  type R2GetOptionsLike,
   type R2MultipartUploadLike,
   type R2ObjectBodyLike,
   type R2UploadedPartLike,
@@ -62,10 +63,20 @@ class FakeR2Bucket implements R2BucketLike {
     return {};
   }
 
-  get(key: string): Promise<R2ObjectBodyLike | null> {
+  head(key: string): Promise<unknown> {
+    return Promise.resolve(this.store.has(key) ? { key } : null);
+  }
+
+  getCalls: Array<{ readonly key: string; readonly options: R2GetOptionsLike | undefined }> = [];
+
+  get(key: string, options?: R2GetOptionsLike): Promise<R2ObjectBodyLike | null> {
+    this.getCalls.push({ key, options });
     const body = this.store.get(key);
     if (!body) return Promise.resolve(null);
-    const snapshot = body.slice();
+    const range = options?.range;
+    const snapshot = range === undefined
+      ? body.slice()
+      : body.slice(range.offset, range.offset + range.length);
     return Promise.resolve({
       body: streamFromChunks(snapshot.byteLength > 0 ? [snapshot] : []),
       arrayBuffer: () => Promise.resolve(snapshot.buffer),
@@ -244,4 +255,33 @@ test('R2FileStore putStream aborts multipart upload and rethrows on source or up
   ).rejects.toBe(partErr);
   expect(bucket.multiparts[1]?.aborted).toBe(true);
   expect(bucket.multiparts[1]?.completed).toBe(false);
+});
+
+test('R2FileStore get and getStream forward byte ranges and handle zero-length and invalid ranges', async () => {
+  const bucket = new FakeR2Bucket();
+  const store = new R2FileStore(bucket);
+  const payload = new Uint8Array(100);
+  for (let i = 0; i < payload.byteLength; i += 1) payload[i] = i;
+  await store.put('pack/req.pack', payload);
+
+  const expected = payload.slice(12, 47);
+  assertEquals(await store.get('pack/req.pack', { offset: 12, length: 35 }), expected);
+  assertEquals(
+    await readStream((await store.getStream('pack/req.pack', { offset: 12, length: 35 }))!),
+    expected,
+  );
+  expect(bucket.getCalls.slice(-2)).toEqual([
+    { key: 'pack/req.pack', options: { range: { offset: 12, length: 35 } } },
+    { key: 'pack/req.pack', options: { range: { offset: 12, length: 35 } } },
+  ]);
+
+  await store.put('pack/empty.pack', new Uint8Array(0));
+  assertEquals(await store.get('pack/req.pack', { offset: 20, length: 0 }), new Uint8Array(0));
+  assertEquals(
+    await readStream((await store.getStream('pack/empty.pack', { offset: 0, length: 0 }))!),
+    new Uint8Array(0),
+  );
+  assertEquals(await store.get('pack/missing.pack', { offset: 0, length: 10 }), null);
+  assertEquals(await store.getStream('pack/missing.pack', { offset: 0, length: 0 }), null);
+  await expect(store.get('pack/req.pack', { offset: -1, length: 5 })).rejects.toThrow(RangeError);
 });

@@ -311,7 +311,7 @@ const latestImportData = (overrides: Record<string, unknown> = {}) => ({
   upstreamMetrics: [],
   performanceIncluded: false,
   searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
-  siteSettings: { siteName: null },
+  siteSettings: { siteName: null, offloadLargeRequestFields: null },
   singleSignOn: SINGLE_SIGN_ON_OFF,
   clientSettings: [],
   ...overrides,
@@ -512,7 +512,7 @@ test('import replace writes upstreams and clears replaced collections', async ()
       jina: { apiKey: '' },
       passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
     },
-    siteSettings: { siteName: null },
+    siteSettings: { siteName: null, offloadLargeRequestFields: null },
     singleSignOn: SINGLE_SIGN_ON_OFF,
   });
 
@@ -674,7 +674,7 @@ test('import rejects invalid records before clearing existing data', async () =>
     upstreamMetrics: [],
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
-    siteSettings: { siteName: null },
+    siteSettings: { siteName: null, offloadLargeRequestFields: null },
     singleSignOn: SINGLE_SIGN_ON_OFF,
   });
   const badUsage = await doImport(app, 'replace', {
@@ -687,7 +687,7 @@ test('import rejects invalid records before clearing existing data', async () =>
     upstreamMetrics: [],
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
-    siteSettings: { siteName: null },
+    siteSettings: { siteName: null, offloadLargeRequestFields: null },
     singleSignOn: SINGLE_SIGN_ON_OFF,
   });
   const badUpstream = await doImport(app, 'replace', {
@@ -700,7 +700,7 @@ test('import rejects invalid records before clearing existing data', async () =>
     upstreamMetrics: [],
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
-    siteSettings: { siteName: null },
+    siteSettings: { siteName: null, offloadLargeRequestFields: null },
     singleSignOn: SINGLE_SIGN_ON_OFF,
   });
   const invalidKind = await doImport(app, 'replace', {
@@ -713,7 +713,7 @@ test('import rejects invalid records before clearing existing data', async () =>
     upstreamMetrics: [],
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
-    siteSettings: { siteName: null },
+    siteSettings: { siteName: null, offloadLargeRequestFields: null },
     singleSignOn: SINGLE_SIGN_ON_OFF,
   });
   const badOptions = await doImport(app, 'replace', {
@@ -726,7 +726,7 @@ test('import rejects invalid records before clearing existing data', async () =>
     upstreamMetrics: [],
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
-    siteSettings: { siteName: null },
+    siteSettings: { siteName: null, offloadLargeRequestFields: null },
     singleSignOn: SINGLE_SIGN_ON_OFF,
   });
   const legacyFlags = await doImport(app, 'replace', {
@@ -739,7 +739,7 @@ test('import rejects invalid records before clearing existing data', async () =>
     upstreamMetrics: [],
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
-    siteSettings: { siteName: null },
+    siteSettings: { siteName: null, offloadLargeRequestFields: null },
     singleSignOn: SINGLE_SIGN_ON_OFF,
   });
   const badWebSearchUsage = await doImport(app, 'replace', {
@@ -752,7 +752,7 @@ test('import rejects invalid records before clearing existing data', async () =>
     upstreamMetrics: [],
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
-    siteSettings: { siteName: null },
+    siteSettings: { siteName: null, offloadLargeRequestFields: null },
     singleSignOn: SINGLE_SIGN_ON_OFF,
   });
 
@@ -897,7 +897,7 @@ test('replace import refuses payload missing user 1', async () => {
     upstreamMetrics: [],
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
-    siteSettings: { siteName: null },
+    siteSettings: { siteName: null, offloadLargeRequestFields: null },
     singleSignOn: SINGLE_SIGN_ON_OFF,
   }, EXPORT_VERSION);
   assertEquals(result.status, 400);
@@ -928,6 +928,7 @@ test('a full export re-imports verbatim — the export→import round trip is cl
     passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
   };
   await repo.webSearchConfig.save(config);
+  await repo.siteSettings.save({ siteName: 'Acme Gateway', offloadLargeRequestFields: true });
   await repo.clientSettings.save('global', 'global', {
     earlyStreamResponse: { mode: 'per-protocol', protocols: { openaiResponses: true } },
     streamItemSerialization: 'always',
@@ -962,6 +963,7 @@ test('a full export re-imports verbatim — the export→import round trip is cl
   assertEquals((await repo.usage.listAll()).find(u => u.keyId === restoredKeyA.id && u.hour === USAGE_1.hour), { ...USAGE_1, keyId: restoredKeyA.id });
   assertEquals((await repo.performance.listAll()).find(p => p.keyId === restoredKeyA.id && p.hour === PERFORMANCE_1.hour), { ...PERFORMANCE_1, keyId: restoredKeyA.id });
   assertEquals(await repo.webSearchConfig.get(), config);
+  assertEquals(await repo.siteSettings.get(), { siteName: 'Acme Gateway', offloadLargeRequestFields: true });
   assertEquals(await repo.clientSettings.getEffectiveLayers(USER_BOB.id, KEY_A.id), {
     global: {
       earlyStreamResponse: { mode: 'per-protocol', protocols: { openaiResponses: true } },

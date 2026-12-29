@@ -4,10 +4,7 @@ import {
 } from '../../../../responses-lite.ts';
 import type { ChatGPTResponsesRequestContext } from '../../../common/lib/codex-request.ts';
 import {
-  containsLazyText,
-  isLazyText,
   unspillAllLazyText,
-  unspillLazyText,
   type TextValue,
 } from '@floway-dev/json-shared';
 import {
@@ -56,24 +53,16 @@ export const chatgptOpenAIResponsesLiteMembraneStage = defineStep({
       return await scope.next(req);
     }
 
-    let payload = req.payload;
-    if (isLazyText(payload.instructions) || containsLazyText(payload.tools)) {
-      const [instructions, tools] = await Promise.all([
-        isLazyText(payload.instructions)
-          ? unspillLazyText(payload.instructions, scope.services.fileStore)
-          : Promise.resolve(payload.instructions),
-        containsLazyText(payload.tools)
-          ? unspillAllLazyText(payload.tools, scope.services.fileStore)
-          : Promise.resolve(payload.tools),
-      ]);
-      payload = {
-        ...payload,
-        ...(instructions === undefined ? {} : { instructions }),
-        ...(tools === undefined ? {} : { tools }),
-      };
-    }
-
-    const encoded = encodeChatGPTResponsesLiteRequest(payload, context.identity.threadId);
+    const { instructions: rawInstructions, tools: rawTools, ...restPayload } = req.payload;
+    const [instructions, tools] = await Promise.all([
+      unspillAllLazyText(rawInstructions, scope.services.fileStore),
+      unspillAllLazyText(rawTools, scope.services.fileStore),
+    ]);
+    const encoded = encodeChatGPTResponsesLiteRequest({
+      ...restPayload,
+      ...(instructions === undefined ? {} : { instructions }),
+      ...(tools === undefined ? {} : { tools }),
+    }, context.identity.threadId);
     const res = await scope.next({
       ...req,
       payload: encoded.body,

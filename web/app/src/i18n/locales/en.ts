@@ -2034,8 +2034,13 @@ const en = {
         name: 'Site name',
         nameHint: 'Shown next to the logo and in the browser title. Leave blank to use Floway.',
         namePlaceholder: 'Floway',
+        defaultValue: '{{value}} (Default)',
+        offloadLargeRequestFields: {
+          title: 'Offload large request fields',
+          description: 'Stream large fields (e.g. Base64 media) through file storage to prevent OOM with extra storage I/O',
+        },
         save: 'Save',
-        updated: 'Site name updated',
+        updated: 'Site settings saved',
         validation: {
           tooLong: 'Enter at most {{max}} characters.',
         },

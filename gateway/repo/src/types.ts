@@ -25,6 +25,7 @@ import type {
   WebSearchUsageAction,
   WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
+import type { FileStore } from '@floway-dev/platform';
 import type {
   ModelKind,
   ModelPrefixConfig,
@@ -360,6 +361,8 @@ export interface SiteSettings {
   // null = this deployment has not chosen a name; the dashboard renders its
   // built-in default and keeps tracking it across releases.
   siteName: string | null;
+  // null = follow runtime default (`defaultOffloadLargeRequestFields`).
+  offloadLargeRequestFields: boolean | null;
 }
 
 export interface SiteSettingsRepo {
@@ -657,6 +660,7 @@ export interface OpenAIResponsesItemsRepo {
   insertMany(
     items: readonly StoredOpenAIResponsesItem[],
     earliestVisibleCutoff: number,
+    sourceFileStore?: FileStore,
   ): Promise<void>;
   refreshMany(
     items: readonly StoredOpenAIResponsesItem[],
@@ -717,6 +721,13 @@ export interface UpstreamResponsesStateRepo extends UpstreamResponsesStateBacken
 }
 
 export interface SpilledFilesRepo {
+  stageInboundPack(
+    fileKey: string,
+    apiKeyId: string,
+    requestId: string,
+    collectAfter: number,
+  ): Promise<void>;
+  claimStagedInboundPack(token: string, fileKey: string, now: number): Promise<boolean>;
   claimCollectible(token: string, now: number, staleClaimedBefore: number, limit: number): Promise<string[]>;
   acknowledge(token: string): Promise<number>;
 }

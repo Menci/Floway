@@ -2,7 +2,11 @@ import { mkdirSync } from 'node:fs';
 import { mkdir, open, readFile, rm, writeFile, type FileHandle } from 'node:fs/promises';
 import { dirname, isAbsolute, resolve, sep } from 'node:path';
 
-import type { FileStore } from '@floway-dev/platform';
+import {
+  validateFileStoreByteRange,
+  type FileStore,
+  type FileStoreByteRange,
+} from '@floway-dev/platform';
 
 const READ_CHUNK_SIZE = 64 * 1024;
 
@@ -87,24 +91,59 @@ export class FsFileStore implements FileStore {
     }
   }
 
-  async get(key: string): Promise<Uint8Array | null> {
+  private async openForRead(key: string): Promise<FileHandle | null> {
     try {
-      return new Uint8Array(await readFile(this.pathFor(key)));
+      return await open(this.pathFor(key), 'r');
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
       throw e;
     }
   }
 
-  async getStream(key: string): Promise<ReadableStream<Uint8Array> | null> {
-    let handle: FileHandle;
-    try {
-      handle = await open(this.pathFor(key), 'r');
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
-      throw e;
+  async get(key: string, range?: FileStoreByteRange): Promise<Uint8Array | null> {
+    if (range === undefined) {
+      try {
+        return new Uint8Array(await readFile(this.pathFor(key)));
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
+        throw e;
+      }
     }
 
+    const valid = validateFileStoreByteRange(range);
+    const handle = await this.openForRead(key);
+    if (handle === null) return null;
+
+    try {
+      const out = new Uint8Array(valid.length);
+      let filled = 0;
+      while (filled < valid.length) {
+        const { bytesRead } = await handle.read(out, filled, valid.length - filled, valid.offset + filled);
+        if (bytesRead === 0) break;
+        filled += bytesRead;
+      }
+      return filled === valid.length ? out : out.slice(0, filled);
+    } finally {
+      await handle.close();
+    }
+  }
+
+  async getStream(key: string, range?: FileStoreByteRange): Promise<ReadableStream<Uint8Array> | null> {
+    const valid = range === undefined ? null : validateFileStoreByteRange(range);
+    const handle = await this.openForRead(key);
+    if (handle === null) return null;
+
+    if (valid?.length === 0) {
+      await handle.close();
+      return new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.close();
+        },
+      });
+    }
+
+    let position = valid?.offset ?? 0;
+    let remaining = valid?.length ?? Infinity;
     let cancelled = false;
     let activeRead: Promise<unknown> | null = null;
     let closePromise: Promise<void> | null = null;
@@ -119,11 +158,22 @@ export class FsFileStore implements FileStore {
       return closePromise;
     };
 
+    const finishStream = async (controller: ReadableStreamDefaultController<Uint8Array>): Promise<void> => {
+      try {
+        await closeHandle();
+      } catch (error) {
+        if (!cancelled) controller.error(error);
+        return;
+      }
+      if (!cancelled) controller.close();
+    };
+
     return new ReadableStream<Uint8Array>({
       async pull(controller) {
         if (cancelled) return;
-        const buffer = new Uint8Array(READ_CHUNK_SIZE);
-        const readPromise = handle.read(buffer, 0, buffer.byteLength, null);
+        const chunkSize = Math.min(READ_CHUNK_SIZE, remaining);
+        const buffer = new Uint8Array(chunkSize);
+        const readPromise = handle.read(buffer, 0, buffer.byteLength, position);
         activeRead = readPromise;
         let bytesRead: number;
         try {
@@ -137,16 +187,15 @@ export class FsFileStore implements FileStore {
         if (activeRead === readPromise) activeRead = null;
         if (cancelled) return;
         if (bytesRead === 0) {
-          try {
-            await closeHandle();
-          } catch (error) {
-            if (!cancelled) controller.error(error);
-            return;
-          }
-          if (!cancelled) controller.close();
+          await finishStream(controller);
           return;
         }
+        position += bytesRead;
+        remaining -= bytesRead;
         controller.enqueue(bytesRead === buffer.byteLength ? buffer : buffer.slice(0, bytesRead));
+        if (remaining === 0) {
+          await finishStream(controller);
+        }
       },
       async cancel() {
         cancelled = true;

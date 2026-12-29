@@ -2,11 +2,12 @@ import {
   jsonErrorHttpResponse,
   type GatewayServices,
   type InboundHttpResponseValue,
+  type InboundHttpRequestBody,
 } from '../../../common/index.ts';
 import { geminiRpcErrorPayload } from '../../../common/lib/gemini-errors.ts';
 import { parseGeminiJsonObjectBody } from '../lib/parse-http.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import { defineStep, required, service } from '@floway-dev/pipeline';
-import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 
 export const parseGeminiGenerateContentHttpStage = defineStep({
@@ -14,11 +15,11 @@ export const parseGeminiGenerateContentHttpStage = defineStep({
   services: service<GatewayServices>(),
   request: {
     needs: {
-      'inbound.http.body': required<HttpRequestBody>(),
+      'inbound.http.body': required<InboundHttpRequestBody>(),
     },
     consumes: ['inbound.http.body'],
     provides: {
-      payload: required<GeminiGenerateContentPayload>(),
+      payload: required<GeminiGenerateContentPayload<TextValue>>(),
     },
   },
   shortCircuit: {
@@ -37,7 +38,7 @@ export const parseGeminiGenerateContentHttpStage = defineStep({
     const { model: _ignoredModel, ...payloadBody } = bodyParsed.value;
     return await scope.next({
       ...rest,
-      payload: payloadBody as unknown as GeminiGenerateContentPayload,
+      payload: payloadBody as unknown as GeminiGenerateContentPayload<TextValue>,
     });
   },
 });

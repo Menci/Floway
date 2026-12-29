@@ -2008,8 +2008,13 @@ const zhHansCN = {
         name: '站点名称',
         nameHint: '显示在图标旁和浏览器标题中。留空则默认显示 Floway。',
         namePlaceholder: 'Floway',
+        defaultValue: '{{value}}（默认）',
+        offloadLargeRequestFields: {
+          title: '暂存大请求字段',
+          description: '将大型字段（如 Base64 媒体）流式暂存至文件存储以防止 OOM，会增加存储 I/O 开销',
+        },
         save: '保存',
-        updated: '站点名称已更新',
+        updated: '站点设置已保存',
         validation: {
           tooLong: '最多输入 {{max}} 个字符。',
         },

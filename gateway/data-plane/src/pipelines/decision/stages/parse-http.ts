@@ -2,10 +2,11 @@ import {
   jsonErrorHttpResponse,
   type GatewayServices,
   type InboundHttpResponseValue,
+  type InboundHttpRequestBody,
 } from '../../common/index.ts';
 import { decisionErrorBody } from '../lib/errors.ts';
 import { defineStep, getHeader, required, service, type HttpHeaders } from '@floway-dev/pipeline';
-import { isMultipartFormDataMediaType, type HttpRequestBody } from '@floway-dev/protocols/common';
+import { isMultipartFormDataMediaType } from '@floway-dev/protocols/common';
 import type { DecisionProtocol } from '@floway-dev/protocols/decision';
 import {
   parseDecisionRequest,
@@ -23,7 +24,7 @@ export const createParseDecisionHttpStage = (sourceProtocol: DecisionProtocol) =
         'inbound.http.url': required<string>(),
         'inbound.http.method': required<string>(),
         'inbound.http.headers': required<HttpHeaders>(),
-        'inbound.http.body': required<HttpRequestBody>(),
+        'inbound.http.body': required<InboundHttpRequestBody>(),
       },
       consumes: ['inbound.http.url', 'inbound.http.method', 'inbound.http.body'],
       provides: {

@@ -22,6 +22,8 @@ export type LazyTextChunk =
 export interface LazyText {
   readonly [LAZY_TEXT_BRAND]: true;
   readonly chunks: readonly LazyTextChunk[];
+  readonly toString?: never;
+  readonly valueOf?: never;
 }
 
 export type TextValue = string | LazyText;
@@ -44,6 +46,18 @@ export interface LazyTextBlobStore {
   getStream(key: string): Promise<ReadableStream<Uint8Array> | null>;
 }
 
+export interface ExternalBlobTextHasher {
+  updateUtf8(text: string): void;
+  updateBytes(bytes: Uint8Array): void;
+  digest(): string;
+}
+
+// Caps buffered or inline `data:` headers so unterminated or oversized `data:`
+// prefixes cannot retain unbounded memory.
+export const MAX_INLINE_DATA_URL_HEADER_CHARS = 256;
+
+const URL_SCHEME_PREFIX = /^[A-Za-z][A-Za-z0-9+.-]{0,63}:(?:\/\/)?/;
+
 export interface InlineDataUrlMatch<TRest extends TextValue = TextValue> {
   readonly header: string;
   readonly mimeType: string;
@@ -65,6 +79,25 @@ export const isLazyText = (value: unknown): value is LazyText =>
 
 export const isTextValue = (value: unknown): value is TextValue =>
   typeof value === 'string' || isLazyText(value);
+
+// Shared null-prototype for every `LazyText` leaf so accidental native
+// `JSON.stringify`, `Response.json`, or implicit string coercion fails loudly
+// with zero overhead on non-lazy objects (V8 stays on its native fast path).
+const LAZY_TEXT_PROTO = Object.freeze(Object.defineProperties(Object.create(null) as object, {
+  toJSON: {
+    value(): never {
+      throw new TypeError('Cannot serialize LazyText with JSON.stringify; unspill or serialize via createLazyJsonBody');
+    },
+  },
+  [Symbol.toPrimitive]: {
+    value(): never {
+      throw new TypeError('Cannot coerce LazyText to a primitive; unspill it first');
+    },
+  },
+  [Symbol.toStringTag]: {
+    value: 'LazyText',
+  },
+}));
 
 export const createLazyText = (chunks: readonly LazyTextChunk[]): TextValue => {
   const normalized: LazyTextChunk[] = [];
@@ -97,10 +130,15 @@ export const createLazyText = (chunks: readonly LazyTextChunk[]): TextValue => {
     return first?.kind === 'inline' ? first.text : '';
   }
 
-  return Object.freeze({
-    [LAZY_TEXT_BRAND]: true as const,
-    chunks: Object.freeze(normalized),
-  });
+  const value = Object.create(LAZY_TEXT_PROTO) as {
+    [LAZY_TEXT_BRAND]: true;
+    chunks: readonly LazyTextChunk[];
+    toString?: never;
+    valueOf?: never;
+  };
+  value[LAZY_TEXT_BRAND] = true;
+  value.chunks = Object.freeze(normalized);
+  return Object.freeze(value);
 };
 
 export const concatTextValues = (...parts: readonly TextValue[]): TextValue => {
@@ -319,6 +357,18 @@ export function matchInlineDataUrlPrefix(value: TextValue): InlineDataUrlMatch |
     rest,
   };
 }
+
+export const extractInlineUrlPrefix = (value: string): string | null => {
+  if (value.length >= 5 && value.slice(0, 5).toLowerCase() === 'data:') {
+    const comma = value.indexOf(',');
+    if (comma !== -1 && comma < MAX_INLINE_DATA_URL_HEADER_CHARS) {
+      return value.slice(0, comma + 1);
+    }
+    return value.slice(0, 5);
+  }
+  const schemeMatch = URL_SCHEME_PREFIX.exec(value);
+  return schemeMatch === null ? null : schemeMatch[0];
+};
 
 export const containsLazyText = (value: unknown): boolean => {
   if (value === null || typeof value !== 'object') return false;

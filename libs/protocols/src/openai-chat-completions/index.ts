@@ -204,3 +204,4 @@ export { createOpenAIChatCompletionsEventAccumulator, isOpenAIChatCompletionsTer
 export { openaiChatCompletionsProtocolFrameToSSEFrame } from './to-sse.ts';
 
 export { toOpenAIChatCompletionsInputAssistantMessage } from './history.ts';
+export { OPENAI_CHAT_COMPLETIONS_PAYLOAD_SPILL_SCHEMA } from './spill-schema.ts';

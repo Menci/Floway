@@ -65,7 +65,7 @@ describe('sendHttp', () => {
         ['x-multi', 'first'],
         ['x-multi', 'second'],
       ],
-      body: { kind: 'text', text: 'payload-bytes' },
+      body: { kind: 'json', value: { payload: 'bytes' } },
     }, {
       fetcher: async (url, init) => {
         seenUrl = url;
@@ -97,8 +97,9 @@ describe('sendHttp', () => {
       ['authorization', 'Bearer super-secret-token'],
       ['x-multi', 'first'],
       ['x-multi', 'second'],
+      ['content-type', 'application/json'],
     ]);
-    expect(seenBody).toEqual(textEncoder.encode('payload-bytes'));
+    expect(seenBody).toEqual(textEncoder.encode('{"payload":"bytes"}'));
     expect(sent.head.status).toBe(201);
     expect(getHeaders(sent.head.headers, 'set-cookie')).toEqual(['a=1; Path=/', 'b=2; Path=/']);
 
@@ -110,8 +111,9 @@ describe('sendHttp', () => {
     expect(captureSpy.request!.headers.slice(1)).toEqual([
       ['x-multi', 'first'],
       ['x-multi', 'second'],
+      ['content-type', 'application/json'],
     ]);
-    expect(captureSpy.request!.body).toEqual(textEncoder.encode('payload-bytes'));
+    expect(new Uint8Array(await new Response(captureSpy.request!.body as ReadableStream<Uint8Array>).arrayBuffer())).toEqual(textEncoder.encode('{"payload":"bytes"}'));
 
     expect(await new Response(sent.body).text()).toBe('{"ok":true}');
     expect(captureSpy.events).toEqual(['start', 'response:201']);
