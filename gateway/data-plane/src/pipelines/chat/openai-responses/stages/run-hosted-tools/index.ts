@@ -40,6 +40,7 @@ import {
   createRandomOpenAIResponsesItemId,
   isOpenAIResponsesAssistantInputItem,
   isOpenAIResponsesTerminalEvent,
+  WEB_SEARCH_HOSTED_TYPE_NAMES,
   type CanonicalOpenAIResponsesInputItem,
   type CanonicalOpenAIResponsesPayload,
   type OpenAIResponsesErrorBodyEx,
@@ -91,6 +92,7 @@ interface MergeState {
   lastSeenModel: string | null;
   synthesizedResponseId: string;
   upstreamResponseSnapshot: OpenAIResponsesResultEx | undefined;
+  firstTurnEchoedTools: OpenAIResponsesResultEx['tools'];
   firstTurnEchoedToolChoice: OpenAIResponsesToolChoice | null | undefined;
   firstTurnEchoedMaxToolCalls: OpenAIResponsesResultEx['max_tool_calls'];
 }
@@ -214,6 +216,8 @@ interface TurnSummary {
   readonly dispatchedSlots: DispatchedHostedToolSlot[];
   readonly sawServerToolCall: boolean;
   readonly sawClientToolCall: boolean;
+  readonly sawRejectedHostedCall: boolean;
+  readonly sawAnswerOutput: boolean;
   readonly turnUsage: OpenAIResponsesUsage | undefined;
   readonly terminalStatus: UpstreamTerminal;
 }
@@ -226,6 +230,7 @@ const createMergeState = (): MergeState => ({
   lastSeenModel: null,
   synthesizedResponseId: `resp_shim_${crypto.randomUUID().replace(/-/g, '')}`,
   upstreamResponseSnapshot: undefined,
+  firstTurnEchoedTools: undefined,
   firstTurnEchoedToolChoice: undefined,
   firstTurnEchoedMaxToolCalls: undefined,
 });
@@ -273,6 +278,76 @@ const hostedToolChoiceToRestore = (
     return choice.mode === 'required' && selector.type === 'function' && selector.name === toolName;
   });
   return selectsHostedTool ? choice : undefined;
+};
+
+// Native declarations and their output items share the hosted call budget.
+// Client-side tool search and local shell commands run outside the provider.
+// https://developers.openai.com/api/reference/python/resources/responses/methods/create
+const isNativeHostedToolOrCall = (item: { type?: unknown; execution?: unknown; environment?: unknown }): boolean => {
+  switch (item.type) {
+  case 'file_search':
+  case 'file_search_call':
+  case 'web_search_call':
+  case 'image_generation':
+  case 'image_generation_call':
+  case 'code_interpreter':
+  case 'code_interpreter_call':
+  case 'mcp':
+  case 'mcp_call':
+    return true;
+  case 'tool_search':
+  case 'tool_search_call':
+    return item.execution !== 'client';
+  case 'shell':
+  case 'shell_call':
+    return isJsonObject(item.environment) && item.environment.type !== 'local';
+  default:
+    return WEB_SEARCH_HOSTED_TYPE_NAMES.some(type => type === item.type);
+  }
+};
+
+const reserveHostedCall = (state: HostedToolLoopState): boolean => {
+  if (state.remainingToolCalls === undefined) return true;
+  if (state.remainingToolCalls <= 0) return false;
+  state.remainingToolCalls -= 1;
+  return true;
+};
+
+// Check the rewritten name since client declarations can displace a helper.
+// https://developers.openai.com/api/docs/guides/function-calling
+const allowsHostedCall = (choice: OpenAIResponsesToolChoice | null | undefined, name: string): boolean => {
+  if (choice == null || typeof choice === 'string') return choice !== 'none';
+  if (choice.type === 'function') return choice.name === name;
+  return choice.type === 'allowed_tools' && Array.isArray(choice.tools) && choice.tools.some(selector =>
+    selector?.type === 'function' && selector.name === name);
+};
+
+// max_tool_calls counts built-in calls. Preserve the caller's client functions
+// and allowed subset when the last slot is spent, including input declarations.
+// https://developers.openai.com/api/reference/python/resources/responses/methods/create
+const afterHostedBudget = (
+  payload: CanonicalOpenAIResponsesPayload<TextValue>,
+  dispatchers: ReadonlyMap<string, HostedToolDispatcher>,
+): CanonicalOpenAIResponsesPayload<TextValue> => {
+  const keep = (tool: { type?: unknown; name?: unknown; namespace?: unknown }): boolean =>
+    tool.type === 'function'
+      ? tool.namespace !== undefined || typeof tool.name !== 'string' || !dispatchers.has(tool.name)
+      : !isNativeHostedToolOrCall(tool);
+  const { max_tool_calls: _max, tool_choice: choice, ...rest } = payload;
+  const tools = payload.tools?.filter(keep);
+  const input = payload.input.map(item => {
+    if (item.type !== 'additional_tools' && item.type !== 'tool_search_output') return item;
+    const remaining = item.tools.filter(keep);
+    return remaining.length === item.tools.length ? item : { ...item, tools: remaining };
+  });
+  const remaining = { ...rest, input, ...(tools === undefined ? {} : { tools }) };
+  if (typeof choice === 'object' && choice?.type === 'allowed_tools') {
+    const allowed = choice.tools.filter(keep);
+    return { ...remaining, tool_choice: allowed.length === 0 ? 'none' : { ...choice, mode: 'auto', tools: allowed } };
+  }
+  const hasClientTools = (tools?.length ?? 0) > 0 || input.some(item =>
+    (item.type === 'additional_tools' || item.type === 'tool_search_output') && item.tools.length > 0);
+  return { ...remaining, tool_choice: hasClientTools ? 'auto' : 'none' };
 };
 
 const isForcedServerToolChoice = (
@@ -472,7 +547,7 @@ const syntheticPrologueResponse = (
     throw new Error('Server-tool shim cannot synthesize an OpenAI Responses prologue envelope before an upstream response snapshot is captured.');
   }
   const snapshot = state.upstreamResponseSnapshot;
-  const restoredTools = restoreEchoedTools(snapshot.tools, active);
+  const restoredTools = restoreEchoedTools(state.firstTurnEchoedTools ?? snapshot.tools, active);
   const restoredToolChoice = restoreEchoedToolChoice(snapshot.tool_choice, active);
   return {
     ...snapshot,
@@ -517,6 +592,7 @@ const captureUpstreamSnapshot = (
 ): void => {
   merge.upstreamResponseSnapshot = response;
   if (isFirstTurn) {
+    merge.firstTurnEchoedTools ??= response.tools;
     merge.firstTurnEchoedToolChoice = response.tool_choice;
     merge.firstTurnEchoedMaxToolCalls = response.max_tool_calls;
   }
@@ -757,12 +833,15 @@ const consumeTurnStreaming = async function* (args: {
   readonly loopState: HostedToolLoopState;
   readonly active: readonly ActiveHostedTool[];
   readonly currentInput: readonly CanonicalOpenAIResponsesInputItem<TextValue>[];
+  readonly toolChoice: OpenAIResponsesToolChoice | null | undefined;
   readonly producerCtx: HostedToolProducerContext;
 }): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>, TurnSummary> {
   const { reader, merge, isFirstTurn, dispatchers, loopState, active, currentInput, producerCtx } = args;
   const dispatchedSlots: DispatchedHostedToolSlot[] = [];
   let sawServerToolCall = false;
   let sawClientToolCall = false;
+  let sawRejectedHostedCall = false;
+  let sawAnswerOutput = false;
   let turnUsage: OpenAIResponsesUsage | undefined;
   let terminalStatus: UpstreamTerminal | undefined;
   let errorEvent: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> | undefined;
@@ -771,7 +850,6 @@ const consumeTurnStreaming = async function* (args: {
   const openItemIds = new Map<number, string>();
   const interceptedByUpstreamIndex = new Map<number, {
     readonly addedItem: OpenAIResponsesOutputFunctionCallEx;
-    readonly reservedOutputIndex: number;
     readonly bufferedEvents: OpenAIResponsesStreamEventEx[];
   }>();
 
@@ -795,6 +873,8 @@ const consumeTurnStreaming = async function* (args: {
         dispatchedSlots,
         sawServerToolCall,
         sawClientToolCall,
+        sawRejectedHostedCall,
+        sawAnswerOutput,
         turnUsage,
         terminalStatus: { kind: 'stream-error', error: item.error },
       };
@@ -843,16 +923,17 @@ const consumeTurnStreaming = async function* (args: {
     if (event.type === 'response.output_item.added') {
       const upstreamIndex = requireNonNegativeSafeJsonInteger(event.output_index, 'OpenAI Responses output_index');
       const addedItem = event.item;
+      if (isNativeHostedToolOrCall(addedItem)) reserveHostedCall(loopState);
       if (addedItem.type === 'function_call' && dispatchers.has(addedItem.name)) {
         interceptedByUpstreamIndex.set(upstreamIndex, {
           addedItem,
-          reservedOutputIndex: merge.outputIndex++,
           bufferedEvents: [],
         });
         continue;
       }
 
       if (addedItem.type === 'function_call' || addedItem.type === 'custom_tool_call') sawClientToolCall = true;
+      if (addedItem.type !== 'reasoning') sawAnswerOutput = true;
 
       const downstreamIndex = merge.outputIndex++;
       openItems.set(upstreamIndex, downstreamIndex);
@@ -885,14 +966,16 @@ const consumeTurnStreaming = async function* (args: {
         ) {
           throw new Error('Upstream changed a server-tool function identity before closing its call.');
         }
+        interceptedByUpstreamIndex.delete(upstreamIndex);
         const finalDispatcher = event.item.namespace === undefined ? dispatchers.get(event.item.name) : undefined;
         if (finalDispatcher === undefined) {
-          const downstreamIndex = intercepted.reservedOutputIndex;
+          const downstreamIndex = merge.outputIndex++;
           const itemId = intercepted.addedItem.id ?? event.item.id;
           const doneItem = itemId === undefined ? event.item : { ...event.item, id: itemId };
           openItems.set(upstreamIndex, downstreamIndex);
           if (itemId !== undefined) openItemIds.set(upstreamIndex, itemId);
           sawClientToolCall = true;
+          sawAnswerOutput = true;
           yield stamp({
             type: 'response.output_item.added',
             output_index: downstreamIndex,
@@ -904,7 +987,12 @@ const consumeTurnStreaming = async function* (args: {
           }
           yield stamp({ type: 'response.output_item.done', output_index: downstreamIndex, item: doneItem });
           merge.accumulatedOutput.set(downstreamIndex, doneItem);
-          interceptedByUpstreamIndex.delete(upstreamIndex);
+          continue;
+        }
+        // Several calls may arrive in one batch. Reserve before dispatch so a
+        // rejected call neither starts work nor consumes a stream output index.
+        if (!allowsHostedCall(args.toolChoice, event.item.name) || !reserveHostedCall(loopState)) {
+          sawRejectedHostedCall = true;
           continue;
         }
         const call: InterceptedFunctionCall = {
@@ -913,10 +1001,8 @@ const consumeTurnStreaming = async function* (args: {
         };
         const slots = finalDispatcher({ intercepted: call, loopState, currentInput, producerCtx });
         sawServerToolCall = true;
-        interceptedByUpstreamIndex.delete(upstreamIndex);
-        if (loopState.remainingToolCalls !== undefined) loopState.remainingToolCalls -= 1;
-        for (const [slotIndex, slot] of slots.entries()) {
-          const carrierIndex = slotIndex === 0 ? intercepted.reservedOutputIndex : merge.outputIndex++;
+        for (const slot of slots) {
+          const carrierIndex = merge.outputIndex++;
           const outputIndex = merge.outputIndex++;
           const carrierId = createRandomOpenAIResponsesItemId('reasoning');
           dispatchedSlots.push({ intercepted: call, slot, outputIndex, carrierIndex, carrierId });
@@ -989,6 +1075,8 @@ const consumeTurnStreaming = async function* (args: {
       dispatchedSlots,
       sawServerToolCall,
       sawClientToolCall,
+      sawRejectedHostedCall,
+      sawAnswerOutput,
       turnUsage,
       terminalStatus: { kind: 'stream-error', error: abortedStreamErrorFromSignal(producerCtx.producer.signal) },
     };
@@ -1043,7 +1131,15 @@ const consumeTurnStreaming = async function* (args: {
     };
   }
 
-  return { dispatchedSlots, sawServerToolCall, sawClientToolCall, turnUsage, terminalStatus };
+  return {
+    dispatchedSlots,
+    sawServerToolCall,
+    sawClientToolCall,
+    sawRejectedHostedCall,
+    sawAnswerOutput,
+    turnUsage,
+    terminalStatus,
+  };
 };
 
 const errorEventFromOperationError = (
@@ -1129,7 +1225,7 @@ const synthesizeTerminalEnvelope = (
   const usage = state.accumulatedUsage;
   const frame = SYNTHESIZED_TERMINAL_FRAME[kind.kind];
   const snapshot = state.upstreamResponseSnapshot;
-  const restoredTools = restoreEchoedTools(snapshot.tools, active);
+  const restoredTools = restoreEchoedTools(state.firstTurnEchoedTools ?? snapshot.tools, active);
   const restoredToolChoice = restoreEchoedToolChoice(state.firstTurnEchoedToolChoice, active);
   const restoredMaxToolCalls = state.firstTurnEchoedMaxToolCalls;
   const { tool_choice: _ignoredToolChoice, max_tool_calls: _ignoredMaxToolCalls, ...baseSnapshot } = snapshot;
@@ -1446,6 +1542,7 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
                 loopState,
                 active,
                 currentInput: currentPayload.input,
+                toolChoice: currentPayload.tool_choice,
                 producerCtx,
               });
             } finally {
@@ -1525,6 +1622,21 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
             }
 
             if (!turn.sawServerToolCall && !turn.sawClientToolCall) {
+              if (turn.sawRejectedHostedCall && !turn.sawAnswerOutput) {
+                const failure: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> = {
+                  type: 'error',
+                  code: 'server_error',
+                  message: 'Upstream model only invoked disallowed hosted tools and produced no answer.',
+                  param: null,
+                  sequence_number: merge.sequenceNumber++,
+                };
+                yield ok(failure);
+                yield synthesizeTerminalEnvelope(merge, {
+                  kind: 'failed',
+                  error: responseErrorFromEvent(failure),
+                }, active);
+                return;
+              }
               yield synthesizeTerminalEnvelope(merge, { kind: 'completed' }, active);
               return;
             }
@@ -1543,11 +1655,7 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
 
             let nextPayload: CanonicalOpenAIResponsesPayload<TextValue>;
             if (loopState.remainingToolCalls !== undefined && loopState.remainingToolCalls <= 0) {
-              // OpenResponses enforces `minimum: 1` on `max_tool_calls`; omit
-              // it and signal exhaustion with `tool_choice: 'none'`.
-              // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/public/openapi/openapi.json#L1282-L1293
-              const { max_tool_calls: _omittedMax, ...withoutMax } = currentPayload;
-              nextPayload = { ...withoutMax, input: nextExpandedInput, tool_choice: 'none' };
+              nextPayload = afterHostedBudget({ ...currentPayload, input: nextExpandedInput }, dispatchers);
             } else {
               const { max_tool_calls: _priorMax, ...withoutMax } = currentPayload;
               // https://developers.openai.com/api/reference/resources/responses/methods/create
