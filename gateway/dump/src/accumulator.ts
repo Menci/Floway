@@ -182,16 +182,6 @@ export class DumpAccumulator {
     };
   }
 
-  // Captures a buffered inbound request (such as multipart), awaiting spill
-  // completion before the caller parses it while isolating dump-sink failures.
-  async captureRequestBytes(bytes: Uint8Array, contentType: string, streamError: string | null): Promise<void> {
-    this.requestByteLength = bytes.byteLength;
-    this.requestStreamError = streamError;
-    const capture = settleHandled(this.session.captureRequestBytes(bytes, contentType));
-    this.capturedRequestBody = capture;
-    await capture.catch(() => {});
-  }
-
   // Retires and deletes any staged files belonging to this request when it
   // terminates without calling `writeCaptured` (e.g. client abort before
   // response headers).

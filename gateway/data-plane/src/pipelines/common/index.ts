@@ -29,11 +29,7 @@ export {
   editFileExt,
   editSupportedMime,
   IMAGE_HEADER_SNIFF_BYTES,
-  readBinaryBlobBytes,
-  readLazyImageHeaderPrefix,
-  singleBinaryBlob,
   sniffImageMimeFromPrefix,
-  unspillLazyImageBytes,
   type EditMime,
 } from './lib/image-bytes.ts';
 export {

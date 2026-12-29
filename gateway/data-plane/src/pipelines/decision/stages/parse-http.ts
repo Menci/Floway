@@ -5,6 +5,7 @@ import {
   type InboundHttpRequestBody,
 } from '../../common/index.ts';
 import { decisionErrorBody } from '../lib/errors.ts';
+import { LazyTextBlobError } from '@floway-dev/json-shared';
 import { defineStep, getHeader, required, service, type HttpHeaders } from '@floway-dev/pipeline';
 import { isMultipartFormDataMediaType } from '@floway-dev/protocols/common';
 import type { DecisionProtocol } from '@floway-dev/protocols/decision';
@@ -44,7 +45,7 @@ export const createParseDecisionHttpStage = (sourceProtocol: DecisionProtocol) =
           if (body.kind !== 'multipart') {
             throw new Error('System One multipart/form-data request body is malformed');
           }
-          parsedRequest = parseSystemOneMultipartRequest(body.parts);
+          parsedRequest = await parseSystemOneMultipartRequest(body.parts, scope.services.fileStore);
         } else {
           if (body.kind !== 'json') {
             throw new Error('Decision request body must be valid JSON');
@@ -52,6 +53,7 @@ export const createParseDecisionHttpStage = (sourceProtocol: DecisionProtocol) =
           parsedRequest = parseDecisionRequest(sourceProtocol, body.value);
         }
       } catch (error) {
+        if (error instanceof LazyTextBlobError) throw error;
         scope.services.dump?.error('gateway');
         const message = error instanceof Error ? error.message : String(error);
         return jsonErrorHttpResponse(400, decisionErrorBody(sourceProtocol, 400, message));
