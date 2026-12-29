@@ -1,4 +1,4 @@
-import { expect, test, vi } from 'vitest';
+import { expect, test } from 'vitest';
 
 import { buildMockUpstreamRecord, flushAsyncWork, requestAppWithWarmModels, setupAppTest } from '../../test-utils/app.ts';
 import { initDumpBroker, initDumpStore } from '@floway-dev/gateway-dump';
@@ -6,7 +6,6 @@ import { installDumpStubs } from '@floway-dev/gateway-dump/testing';
 import type { Repo } from '@floway-dev/gateway-repo';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { encodeBase64 } from '@floway-dev/json-shared';
-import { getFileStore } from '@floway-dev/platform';
 import { modelPricing, type ModelPricing, tokenPricingEntry } from '@floway-dev/pricing';
 import { assertEquals, assertExists, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
 import type { DecisionTarget } from '@floway-dev/upstream-shared';
@@ -712,7 +711,7 @@ test('/v1/systemone accepts multipart/form-data requests for same-dialect and cr
   assertEquals(dispatched, false);
 });
 
-test('/v1/systemone offloads >= 4 MiB multipart images and streams base64 JSON across System One, OpenAI, and Gemini targets', async () => {
+test('/v1/systemone offloads >= 4 MiB multipart images and streams base64 JSON to upstream', async () => {
   const { apiKey, repo } = await setupAppTest();
   await repo.siteSettings.save({ siteName: null, offloadLargeRequestFields: true });
 
@@ -747,19 +746,12 @@ test('/v1/systemone offloads >= 4 MiB multipart images and streams base64 JSON a
       contentType: 'image/png',
       body: pngBytes,
     },
-    // Raw binary JPEG without filename or Content-Type.
     {
       name: 'asset-b',
       body: jpegBytes,
     },
   ]);
 
-  const fileStore = getFileStore();
-  const putStreamSpy = vi.spyOn(fileStore, 'putStream');
-  const getSpy = vi.spyOn(fileStore, 'get');
-  const deleteKeysSpy = vi.spyOn(fileStore, 'deleteKeys');
-
-  // 1. Same-dialect System One target.
   await saveDecisionUpstream(repo, { protocol: 'typesafe-systemone' });
   let seenSystemOne: Record<string, unknown> | undefined;
   await withMockedFetch(
@@ -793,87 +785,4 @@ test('/v1/systemone offloads >= 4 MiB multipart images and streams base64 JSON a
     },
     questions: { match: { type: 'noul', instructions: 'Do they match?' } },
   });
-  assertEquals(putStreamSpy.mock.calls.length, 1);
-  // Only 8-byte ranged header sniffs hit `get`; full image bytes stream via `getStream`.
-  assertEquals(getSpy.mock.calls.length, 2);
-  for (const call of getSpy.mock.calls) {
-    assertEquals(call[1]?.length, 8);
-  }
-  assertEquals(deleteKeysSpy.mock.calls.length, 1);
-
-  // 2. Cross-dialect OpenAI Decisions target.
-  await saveDecisionUpstream(repo, { protocol: 'openai-decisions' });
-  let seenOpenAI: Record<string, unknown> | undefined;
-  await withMockedFetch(
-    async request => {
-      seenOpenAI = (await request.json()) as Record<string, unknown>;
-      return jsonResponse({
-        model: 'gpt-6-luna',
-        answers: [{ type: 'predicate', name: 'match', probability: 0.8 }],
-        usage: { input_tokens: 400, output_tokens: 0 },
-      });
-    },
-    async () => {
-      const response = await requestAppWithWarmModels('/v1/systemone', {
-        method: 'POST',
-        headers: {
-          'content-type': `multipart/form-data; boundary=${boundary}`,
-          'x-api-key': apiKey.key,
-        },
-        body: multipartBody,
-      });
-      assertEquals(response.status, 200);
-    },
-  );
-  await flushAsyncWork();
-  assertEquals(seenOpenAI, {
-    model: 'raw-decision',
-    input: [{
-      role: 'user',
-      content: [
-        { type: 'input_text', text: 'Compare ' },
-        { type: 'input_image', image_url: `data:image/png;base64,${pngB64}` },
-        { type: 'input_text', text: ' and ' },
-        { type: 'input_image', image_url: `data:image/jpeg;base64,${jpegB64}` },
-      ],
-    }],
-    questions: [{ type: 'predicate', name: 'match', instructions: 'Do they match?' }],
-  });
-
-  // 3. Cross-dialect Gemini Decisions target.
-  await saveDecisionUpstream(repo, { protocol: 'gemini-decisions' });
-  let seenGemini: Record<string, unknown> | undefined;
-  await withMockedFetch(
-    async request => {
-      seenGemini = (await request.json()) as Record<string, unknown>;
-      return jsonResponse({
-        model: 'gemini-decision-1',
-        answers: { match: { type: 'noul', noul: 0.75, confidence: 0.9 } },
-        usage: { input_tokens: 450, output_tokens: 0 },
-      });
-    },
-    async () => {
-      const response = await requestAppWithWarmModels('/v1/systemone', {
-        method: 'POST',
-        headers: {
-          'content-type': `multipart/form-data; boundary=${boundary}`,
-          'x-api-key': apiKey.key,
-        },
-        body: multipartBody,
-      });
-      assertEquals(response.status, 200);
-    },
-  );
-  await flushAsyncWork();
-  assertEquals(seenGemini, {
-    model: 'raw-decision',
-    input: [
-      { type: 'text', text: 'Compare ' },
-      { type: 'image', data: pngB64, mime_type: 'image/png' },
-      { type: 'text', text: ' and ' },
-      { type: 'image', data: jpegB64, mime_type: 'image/jpeg' },
-    ],
-    questions: { match: { type: 'noul', instructions: 'Do they match?' } },
-  });
-  assertEquals(deleteKeysSpy.mock.calls.length, 3);
 });

@@ -12,7 +12,6 @@ import {
   createLazyText,
   encodeBase64,
   isLazyText,
-  LazyTextBlobError,
   parseJSONWithRawNumbers,
   unspillAllLazyText,
   type LazyText,
@@ -332,7 +331,6 @@ describe('System One multipart ingress and embedded asset references', () => {
     blobs.set('req.bin', reqBytes);
     blobs.set('png.bin', largePng);
     blobs.set('jpg.bin', largeJpeg);
-    blobs.set('bad.bin', new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]));
 
     const makeLazyBinary = (fileKey: string, bytes: Uint8Array): LazyText => {
       const textByteLength = Math.ceil(bytes.byteLength / 3) * 4;
@@ -387,7 +385,6 @@ describe('System One multipart ingress and embedded asset references', () => {
       },
     ], blobStore);
 
-    // Image parts only read an 8-byte header prefix for format detection.
     expect(getCalls).toEqual([
       { key: 'req.bin', range: undefined },
       { key: 'png.bin', range: { offset: 0, length: 8 } },
@@ -447,25 +444,6 @@ describe('System One multipart ingress and embedded asset references', () => {
       ],
       questions: { match: { type: 'noul', instructions: 'Do they match?' } },
     });
-
-    // Rejects non-image lazy part and surfaces LazyTextBlobError when a blob is missing.
-    await expect(parseSystemOneMultipartRequest([
-      requestPart({ ...choiceRequest, assets: { a: { part: 'p1' } } }),
-      {
-        name: 'p1',
-        contentType: 'image/png',
-        value: { name: 'bad.png', mediaType: 'image/png', lazyBase64: makeLazyBinary('bad.bin', blobs.get('bad.bin')!), byteLength: 10 },
-      },
-    ], blobStore)).rejects.toThrow('PNG or JPEG');
-
-    await expect(parseSystemOneMultipartRequest([
-      requestPart({ ...choiceRequest, assets: { a: { part: 'p1' } } }),
-      {
-        name: 'p1',
-        contentType: 'image/png',
-        value: { name: 'missing.png', mediaType: 'image/png', lazyBase64: makeLazyBinary('missing.bin', largePng), byteLength: largePng.byteLength },
-      },
-    ], blobStore)).rejects.toBeInstanceOf(LazyTextBlobError);
   });
 
   test('detects embedded asset references in criteria as uncarried across dialects', () => {

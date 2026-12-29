@@ -414,9 +414,7 @@ const readBlobBytes = async (
   if (bytes === null) {
     throw new LazyTextBlobError(`External lazy-text blob missing: ${blob.fileKey}`);
   }
-  return range !== undefined && bytes.byteLength > range.length
-    ? bytes.subarray(0, range.length)
-    : bytes;
+  return bytes;
 };
 
 const readBlobString = async (
@@ -453,12 +451,11 @@ const requireBlobStore = (blobStore: LazyTextBlobStore | undefined): LazyTextBlo
 // Reads at most `maxDecodedBytes` decoded binary bytes from the head of a
 // base64-valued `LazyText` using ranged blob reads so format sniffing avoids
 // full-object transfers.
-export const readLazyBase64Prefix = async (
+export const readLazyBase64PrefixBytes = async (
   lazyBase64: LazyText,
   maxDecodedBytes: number,
   fileStore: LazyTextBlobStore | undefined,
 ): Promise<Uint8Array> => {
-  if (maxDecodedBytes <= 0) return new Uint8Array(0);
   const store = requireBlobStore(fileStore);
 
   const first = lazyBase64.chunks[0];
@@ -468,7 +465,6 @@ export const readLazyBase64Prefix = async (
     && (lazyBase64.chunks.length === 1 || first.blob.rawByteLength >= maxDecodedBytes)
   ) {
     const length = Math.min(maxDecodedBytes, first.blob.rawByteLength);
-    if (length === 0) return new Uint8Array(0);
     return await readBlobBytes(first.blob, store, { offset: 0, length });
   }
 
@@ -483,25 +479,19 @@ export const readLazyBase64Prefix = async (
     }
     if (chunk.blob.encoding === 'base64-binary') {
       const length = Math.min(Math.ceil(remainingChars / 4) * 3, chunk.blob.rawByteLength);
-      if (length === 0) continue;
       const prefixBytes = await readBlobBytes(chunk.blob, store, { offset: 0, length });
       collected += encodeBase64(prefixBytes).slice(0, remainingChars);
       continue;
     }
     const length = Math.min(remainingChars, chunk.blob.rawByteLength);
-    if (length === 0) continue;
     const prefixBytes = await readBlobBytes(chunk.blob, store, { offset: 0, length });
-    collected += fatalUtf8Decoder.decode(prefixBytes).slice(0, remainingChars);
+    collected += fatalUtf8Decoder.decode(prefixBytes);
   }
   const alignedLen = collected.length - (collected.length % 4);
-  if (alignedLen === 0) return new Uint8Array(0);
-  const decoded = decodeForgivingBase64(collected.slice(0, alignedLen));
-  return decoded.subarray(0, Math.min(maxDecodedBytes, decoded.byteLength));
+  return decodeForgivingBase64(collected.slice(0, alignedLen)).subarray(0, maxDecodedBytes);
 };
 
-// Reads the raw binary payload of a base64-valued `LazyText`, bypassing base64
-// encode/decode round-trips when the value is backed by a single binary blob.
-export const readLazyBinaryBytes = async (
+export const readLazyBase64Bytes = async (
   lazyBase64: LazyText,
   fileStore: LazyTextBlobStore | undefined,
 ): Promise<Uint8Array> => {

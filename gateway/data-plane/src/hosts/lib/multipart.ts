@@ -1,17 +1,14 @@
 // Streaming RFC 7578 / WHATWG multipart/form-data parser with optional
-// external-blob offloading for large file and binary parts. Operates
-// incrementally across arbitrary chunk boundaries so multi-megabyte uploads
-// never buffer the full request body in memory.
+// external-blob offloading for large file and binary parts.
 // https://www.rfc-editor.org/rfc/rfc7578
 // https://fetch.spec.whatwg.org/#body-mixin
 
-import { INBOUND_OFFLOAD_LEAF_THRESHOLD_BYTES } from './inbound-offload.ts';
 import { signalAbortReason } from '@floway-dev/http';
 import {
   createLazyText,
-  isLazyText,
   type ExternalBlobEncoding,
   type ExternalBlobRef,
+  type LazyText,
 } from '@floway-dev/json-shared';
 import {
   openFileStoreWriteStream,
@@ -77,20 +74,16 @@ export class MultipartParseError extends Error {
   }
 }
 
-export interface MultipartOffloadOptions {
+interface MultipartOffloadOptions {
   readonly fileStore: FileStore;
   readonly allocateFileKey: (encoding: ExternalBlobEncoding) => string | Promise<string>;
-  readonly thresholdBytes?: number;
+  readonly thresholdBytes: number;
 }
 
-export interface MultipartStreamParserOptions {
+interface MultipartStreamParserOptions {
   readonly contentType: string;
   readonly offload?: MultipartOffloadOptions;
   readonly signal?: AbortSignal;
-  // Detaches small inline byte slices so small parts never pin large network
-  // chunks on the heap. Defaults to true; single-buffer callers set false to
-  // retain zero-copy subarray views over an already-owned buffer.
-  readonly detachInlineSlices?: boolean;
 }
 
 export interface MultipartStreamParser {
@@ -114,7 +107,7 @@ const decodeDispositionValue = (raw: string): string =>
   raw.replace(/%0D/gi, '\r').replace(/%0A/gi, '\n').replace(/%22/gi, '"');
 
 // RFC 8187 §3.2.1 `ext-value = charset "'" [ language ] "'" value-chars`,
-// restricted to UTF-8 matching RFC 8187 §3.2 and WHATWG/undici FormData.
+// restricted to UTF-8 matching RFC 8187 §3.2.1 and undici's FormData parser.
 // https://www.rfc-editor.org/rfc/rfc8187#section-3.2.1
 const decodeRfc8187ExtValue = (raw: string): string | null => {
   const firstQuote = raw.indexOf("'");
@@ -199,7 +192,9 @@ const parseContentDisposition = (
     }
   }
 
-  // RFC 6266 §4.3: extended parameters take precedence over regular ones.
+  // RFC 8187 §4.2 (and RFC 6266 §4.3 for `filename*`): extended parameters
+  // take precedence over regular ones.
+  // https://www.rfc-editor.org/rfc/rfc8187#section-4.2
   // https://www.rfc-editor.org/rfc/rfc6266#section-4.3
   const finalName = extName ?? name;
   if (finalName === undefined) return null;
@@ -242,10 +237,9 @@ const retainSlice = (slice: Uint8Array, detach: boolean): Uint8Array =>
 const concatPartChunks = (
   chunks: readonly Uint8Array[],
   totalBytes: number,
-  detach: boolean,
 ): Uint8Array => {
   if (totalBytes === 0) return EMPTY_BYTES;
-  if (chunks.length === 1) return retainSlice(chunks[0]!, detach);
+  if (chunks.length === 1) return chunks[0]!;
   const out = new Uint8Array(totalBytes);
   let offset = 0;
   for (const chunk of chunks) {
@@ -275,7 +269,7 @@ const buildLazyUploadedFile = (
   fileKey: string,
   rawByteLength: number,
 ): LazyUploadedFile => {
-  const textByteLength = rawByteLength === 0 ? 0 : Math.ceil(rawByteLength / 3) * 4;
+  const textByteLength = Math.ceil(rawByteLength / 3) * 4;
   const blob: ExternalBlobRef = {
     fileKey,
     encoding: 'base64-binary',
@@ -283,14 +277,10 @@ const buildLazyUploadedFile = (
     textByteLength,
     jsonEscapedByteLength: textByteLength,
   };
-  const lazyBase64 = createLazyText([{ kind: 'blob', blob }]);
-  if (!isLazyText(lazyBase64)) {
-    throw new Error(`Expected LazyText for offloaded multipart blob: ${fileKey}`);
-  }
   return {
     name: uploadName,
     mediaType,
-    lazyBase64,
+    lazyBase64: createLazyText([{ kind: 'blob', blob }]) as LazyText,
     byteLength: rawByteLength,
   };
 };
@@ -309,7 +299,6 @@ class PartAccumulator {
     filename: string | undefined,
     private readonly contentType: string | undefined,
     private readonly offload: MultipartOffloadOptions | undefined,
-    private readonly thresholdBytes: number,
     private readonly detachInlineSlices: boolean,
   ) {
     if (filename !== undefined) {
@@ -341,14 +330,12 @@ class PartAccumulator {
     for (const chunk of buffered) {
       await writer.write(chunk);
     }
-    if (trailingSlice !== undefined && trailingSlice.byteLength > 0) {
+    if (trailingSlice !== undefined) {
       await writer.write(trailingSlice);
     }
   }
 
   async push(slice: Uint8Array): Promise<void> {
-    if (slice.byteLength === 0) return;
-
     if (this.mode === 'spilled') {
       this.byteLength += slice.byteLength;
       await this.activeWriter!.write(slice);
@@ -372,7 +359,7 @@ class PartAccumulator {
     }
 
     this.byteLength += slice.byteLength;
-    if (this.offload !== undefined && this.byteLength >= this.thresholdBytes) {
+    if (this.offload !== undefined && this.byteLength >= this.offload.thresholdBytes) {
       await this.beginSpill(slice);
       return;
     }
@@ -400,7 +387,7 @@ class PartAccumulator {
         };
       }
       this.mode = 'binary';
-      if (this.offload !== undefined && this.byteLength >= this.thresholdBytes) {
+      if (this.offload !== undefined && this.byteLength >= this.offload.thresholdBytes) {
         await this.beginSpill();
       }
     }
@@ -429,7 +416,7 @@ class PartAccumulator {
       value: {
         name: this.uploadName,
         mediaType: this.mediaType,
-        bytes: concatPartChunks(chunks, this.byteLength, this.detachInlineSlices),
+        bytes: concatPartChunks(chunks, this.byteLength),
       },
     };
   }
@@ -445,8 +432,9 @@ class PartAccumulator {
   }
 }
 
-export const createMultipartStreamParser = (
+const buildMultipartStreamParser = (
   options: MultipartStreamParserOptions,
+  detachInlineSlices: boolean,
 ): MultipartStreamParser => {
   const boundary = extractMultipartBoundary(options.contentType);
   if (boundary === null) {
@@ -454,8 +442,6 @@ export const createMultipartStreamParser = (
   }
   const delimiter = textEncoder.encode(`--${boundary}`);
   const delimiterLen = delimiter.byteLength;
-  const thresholdBytes = options.offload?.thresholdBytes ?? INBOUND_OFFLOAD_LEAF_THRESHOLD_BYTES;
-  const detachInlineSlices = options.detachInlineSlices ?? true;
 
   let state: 'preamble' | 'headers' | 'body' | 'epilogue' = 'preamble';
   let atStreamStart = true;
@@ -601,14 +587,12 @@ export const createMultipartStreamParser = (
             disposition.filename,
             partContentType,
             options.offload,
-            thresholdBytes,
             detachInlineSlices,
           );
           state = 'body';
           continue;
         }
 
-        // state === 'body'
         let scanPos = cursor;
         let partClosed = false;
         while (!partClosed) {
@@ -671,15 +655,16 @@ export const createMultipartStreamParser = (
   };
 };
 
+export const createMultipartStreamParser = (
+  options: MultipartStreamParserOptions,
+): MultipartStreamParser => buildMultipartStreamParser(options, true);
+
 export const parseMultipartBytes = async (
   bytes: Uint8Array,
   contentType: string,
 ): Promise<readonly HttpMultipartPart[] | null> => {
   try {
-    const parser = createMultipartStreamParser({
-      contentType,
-      detachInlineSlices: false,
-    });
+    const parser = buildMultipartStreamParser({ contentType }, false);
     await parser.feed(bytes);
     return await parser.finish();
   } catch (err) {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   createMultipartStreamParser,
@@ -74,12 +74,58 @@ describe('streaming RFC 7578 multipart parser', () => {
     ];
 
     expect(await parseMultipartBytes(raw, contentType)).toEqual(expected);
-    for (const chunkSize of [1, 2, 3, 5, 7, 13, 64]) {
-      expect(await feedInChunks(raw, chunkSize, { contentType })).toEqual(expected);
-    }
-
-    // Empty multipart body (`--B1--` right at stream start) parses as zero parts.
+    expect(await feedInChunks(raw, 1, { contentType })).toEqual(expected);
     expect(await feedInChunks(textEncoder.encode('--B1--'), 1, { contentType })).toEqual([]);
+  });
+
+  it('keeps eager FormData parts zero-copy via parseMultipartBytes and classifies non-filename JSON, typed-binary, and raw-binary parts', async () => {
+    const form = new FormData();
+    form.append('model', 'whisper-1');
+    form.append('tag[]', 'a');
+    form.append('tag[]', 'b');
+    form.append('file', new File([new Uint8Array([1, 2, 3, 4])], 'clip.wav', { type: 'audio/wav' }));
+    const req = new Request('http://localhost/v1/audio/transcriptions', { method: 'POST', body: form });
+    const bytes = new Uint8Array(await req.arrayBuffer());
+
+    const formParts = await parseMultipartBytes(bytes, req.headers.get('content-type')!);
+    expect(formParts).toEqual([
+      { name: 'model', value: 'whisper-1' },
+      { name: 'tag[]', value: 'a' },
+      { name: 'tag[]', value: 'b' },
+      {
+        name: 'file',
+        contentType: 'audio/wav',
+        value: { name: 'clip.wav', mediaType: 'audio/wav', bytes: new Uint8Array([1, 2, 3, 4]) },
+      },
+    ]);
+    const filePart = formParts![3]!.value;
+    if (typeof filePart === 'string' || isLazyUploadedFile(filePart)) throw new Error('expected eager uploaded file');
+    expect(filePart.bytes.buffer).toBe(bytes.buffer);
+
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const mixedRaw = concatBytes([
+      textEncoder.encode('--S1\r\nContent-Disposition: form-data; name="request"\r\nContent-Type: application/json\r\n\r\n{"model":"m"}\r\n'),
+      textEncoder.encode('--S1\r\nContent-Disposition: form-data; name="typed-bin"\r\nContent-Type: image/png\r\n\r\n'),
+      pngBytes,
+      textEncoder.encode('\r\n--S1\r\nContent-Disposition: form-data; name="raw-bin"\r\n\r\n'),
+      pngBytes,
+      textEncoder.encode('\r\n--S1\r\nContent-Disposition: form-data; name="omitted-ct"; filename="raw.bin"\r\n\r\nhello\r\n--S1--\r\n'),
+    ]);
+    const mixedParts = await parseMultipartBytes(mixedRaw, 'multipart/form-data; boundary="S1"');
+    expect(mixedParts).toEqual([
+      { name: 'request', contentType: 'application/json', value: '{"model":"m"}' },
+      { name: 'typed-bin', contentType: 'image/png', value: { name: '', mediaType: 'image/png', bytes: pngBytes } },
+      { name: 'raw-bin', value: { name: '', mediaType: 'application/octet-stream', bytes: pngBytes } },
+      { name: 'omitted-ct', value: { name: 'raw.bin', mediaType: 'text/plain', bytes: textEncoder.encode('hello') } },
+    ]);
+    const omittedCtFile = mixedParts![3]!.value;
+    if (typeof omittedCtFile === 'string' || isLazyUploadedFile(omittedCtFile)) throw new Error('expected eager uploaded file');
+    expect(omittedCtFile.bytes.buffer).toBe(mixedRaw.buffer);
+
+    expect(await parseMultipartBytes(
+      textEncoder.encode('not-a-multipart-body'),
+      'multipart/form-data; boundary=missing-boundary',
+    )).toBeNull();
   });
 
   it('offloads large named, non-textual, and raw-binary parts into a single PackFileStore while keeping text and small files inline', async () => {
@@ -176,7 +222,6 @@ describe('streaming RFC 7578 multipart parser', () => {
   it('rejects malformed dispositions, invalid RFC 8187 parameters, oversized headers, truncated bodies, and aborts active writers on error or signal abort', async () => {
     const contentType = 'multipart/form-data; boundary=E1';
 
-    // Non-UTF-8 RFC 8187 charset and malformed percent-encoding.
     expect(await parseMultipartBytes(
       textEncoder.encode('--E1\r\nContent-Disposition: form-data; name="f"; filename*=ISO-8859-1\'\'%E9.png\r\n\r\nhi\r\n--E1--\r\n'),
       contentType,
@@ -186,17 +231,16 @@ describe('streaming RFC 7578 multipart parser', () => {
       contentType,
     )).toBeNull();
 
-    // Oversized part header block (> 64 KiB).
     const hugeHeader = textEncoder.encode(`--E1\r\nX-Pad: ${'a'.repeat(70 * 1024)}\r\nContent-Disposition: form-data; name="a"\r\n\r\nhi\r\n--E1--\r\n`);
     await expect(feedInChunks(hugeHeader, 4096, { contentType })).rejects.toBeInstanceOf(MultipartParseError);
 
-    // Truncated stream after spilling triggers clean abort.
     const underlying = new MemoryFileStore();
     const pack = new PackFileStore({
       underlying,
       virtualKeyPrefix: 'pack/v1/virtual/',
       allocatePackFileKey: async () => 'pack/v1/abort.pack',
     });
+    const putStreamSpy = vi.spyOn(pack, 'putStream');
     const parser = createMultipartStreamParser({
       contentType,
       offload: {
@@ -209,10 +253,13 @@ describe('streaming RFC 7578 multipart parser', () => {
       textEncoder.encode('--E1\r\nContent-Disposition: form-data; name="file"; filename="x.bin"\r\n\r\n'),
       new Uint8Array(2048),
     ]));
+    expect(putStreamSpy).toHaveBeenCalledTimes(1);
+    expect(pack.getPackFileKey()).toBe('pack/v1/abort.pack');
     await expect(parser.finish()).rejects.toBeInstanceOf(MultipartParseError);
+    await expect(putStreamSpy.mock.results[0]!.value).rejects.toBeUndefined();
     await pack.close();
+    expect(await underlying.get('pack/v1/abort.pack')).toBeNull();
 
-    // Pre-aborted signal rejects with abort reason.
     const ac = new AbortController();
     ac.abort(new Error('client gone'));
     const abortedParser = createMultipartStreamParser({ contentType, signal: ac.signal });

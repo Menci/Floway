@@ -2,7 +2,6 @@ import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
-  parseHttpRequestBody,
   servePipelineHttp,
   stripFlowayAuthHeaders,
 } from '../../src/hosts/http.ts';
@@ -520,136 +519,60 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     await Promise.allSettled(bg);
     expect(env.dumpStubs.stored[0]?.record.meta.error).toMatchObject({ kind: 'failed', reason: 'broken pipe' });
   });
-});
 
-describe('parseHttpRequestBody', () => {
-  const textEncoder = new TextEncoder();
-  const textDecoder = new TextDecoder();
+  it('parses empty, raw-number JSON, malformed JSON, invalid UTF-8, and malformed multipart inbound HTTP bodies', async () => {
+    createTestPipelineEnv();
+    const textDecoder = new TextDecoder();
+    const observedBodies: InboundHttpRequestBody[] = [];
 
-  it('parses empty, JSON (preserving raw numbers), malformed JSON, and invalid UTF-8 request bodies', async () => {
-    expect(await parseHttpRequestBody(null)).toEqual({ kind: 'none' });
-    expect(await parseHttpRequestBody(new Uint8Array(0))).toEqual({ kind: 'none' });
-
-    const jsonParsed = await parseHttpRequestBody(
-      textEncoder.encode('{"big":9007199254740993,"ok":true}'),
-      'application/json',
+    const entry = compile(compose({
+      name: 'test:inbound-body-kinds',
+      spaces: [gatewaySpace],
+      request: INBOUND_HTTP_REQUEST,
+      response: INBOUND_HTTP_RESPONSE,
+      stages: [defineTerminal({
+        name: 'test:inbound-body-kinds',
+        request: { 'inbound.http.body': required<InboundHttpRequestBody>() },
+        response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
+        execute: async req => {
+          observedBodies.push(req['inbound.http.body']);
+          return {
+            'inbound.http.response': inboundHttpResponseValue(
+              { status: 200, headers: [['content-type', 'application/json']] },
+              { kind: 'json', value: { ok: true } },
+            ),
+          };
+        },
+      })],
+    }));
+    const app = mountAuthedTestRoute(
+      c => servePipelineHttp(c, { entry, renderHostError: renderOpenAIHostError }),
+      makeTestApiKey({ dumpRetentionSeconds: null }),
     );
+
+    const post = async (body: BodyInit | null, contentType?: string) => {
+      const res = await app.request('http://localhost/v1/test', {
+        method: 'POST',
+        ...(contentType === undefined ? {} : { headers: { 'content-type': contentType } }),
+        ...(body === null ? {} : { body }),
+      });
+      expect(res.status).toBe(200);
+      return observedBodies.at(-1)!;
+    };
+
+    expect(await post(null)).toEqual({ kind: 'none' });
+    expect(await post(new Uint8Array(0))).toEqual({ kind: 'none' });
+
+    const jsonParsed = await post('{"big":9007199254740993,"ok":true}', 'application/json');
     expect(jsonParsed.kind).toBe('json');
     if (jsonParsed.kind !== 'json') throw new Error('expected json body');
     expect(textDecoder.decode(serializeBufferedHttpResponseBody(jsonParsed)!)).toBe('{"big":9007199254740993,"ok":true}');
 
-    expect(await parseHttpRequestBody(textEncoder.encode('{broken'), 'application/json')).toEqual({
-      kind: 'invalid-json',
-    });
-
-    expect(await parseHttpRequestBody(textEncoder.encode('   \n\t '), 'application/json')).toEqual({
-      kind: 'invalid-json',
-    });
-
-    expect(await parseHttpRequestBody(new Uint8Array([0xff, 0xfe, 0x41]))).toEqual({
-      kind: 'invalid-json',
-    });
-  });
-
-  it('parses multipart/form-data parts preserving repeated fields and uploaded file bytes, reporting invalid-multipart when malformed', async () => {
-    const form = new FormData();
-    form.append('model', 'whisper-1');
-    form.append('tag[]', 'a');
-    form.append('tag[]', 'b');
-    form.append('file', new File([new Uint8Array([1, 2, 3, 4])], 'clip.wav', { type: 'audio/wav' }));
-    const req = new Request('http://localhost/v1/audio/transcriptions', { method: 'POST', body: form });
-    const bytes = new Uint8Array(await req.arrayBuffer());
-    const contentType = req.headers.get('content-type');
-
-    const parsed = await parseHttpRequestBody(bytes, contentType);
-    expect(parsed).toEqual({
-      kind: 'multipart',
-      parts: [
-        { name: 'model', value: 'whisper-1' },
-        { name: 'tag[]', value: 'a' },
-        { name: 'tag[]', value: 'b' },
-        {
-          name: 'file',
-          contentType: 'audio/wav',
-          value: {
-            name: 'clip.wav',
-            mediaType: 'audio/wav',
-            bytes: new Uint8Array([1, 2, 3, 4]),
-          },
-        },
-      ],
-    });
-    if (parsed.kind !== 'multipart') throw new Error('expected multipart');
-    const filePart = parsed.parts[3]!.value;
-    if (typeof filePart === 'string' || isLazyUploadedFile(filePart)) throw new Error('expected eager uploaded file');
-    // Uploaded file bytes share the inbound ArrayBuffer zero-copy via subarray.
-    expect(filePart.bytes.buffer).toBe(bytes.buffer);
-
-    // Quoted boundary, binary CRLF payload, empty field, and omitted part Content-Type.
-    const rawMultipart = textEncoder.encode(
-      '--B1\r\n'
-      + 'Content-Disposition: form-data; name="empty"\r\n\r\n'
-      + '\r\n--B1\r\n'
-      + 'Content-Disposition: form-data; name="bin"; filename="raw.bin"\r\n\r\n'
-      + 'line1\r\n--B1notend\r\nline2'
-      + '\r\n--B1--\r\n',
-    );
-    const customParsed = await parseHttpRequestBody(rawMultipart, 'multipart/form-data; boundary="B1"');
-    expect(customParsed).toEqual({
-      kind: 'multipart',
-      parts: [
-        { name: 'empty', value: '' },
-        {
-          name: 'bin',
-          value: {
-            name: 'raw.bin',
-            mediaType: 'text/plain',
-            bytes: textEncoder.encode('line1\r\n--B1notend\r\nline2'),
-          },
-        },
-      ],
-    });
-    if (
-      customParsed.kind !== 'multipart'
-      || typeof customParsed.parts[1]!.value === 'string'
-      || isLazyUploadedFile(customParsed.parts[1]!.value)
-    ) {
-      throw new Error('expected eager uploaded file');
-    }
-    expect(customParsed.parts[1]!.value.bytes.buffer).toBe(rawMultipart.buffer);
-
-    const malformed = await parseHttpRequestBody(
-      textEncoder.encode('not-a-multipart-body'),
-      'multipart/form-data; boundary=missing-boundary',
-    );
-    expect(malformed).toEqual({ kind: 'invalid-multipart' });
-
-    // Non-filename JSON & binary parts and explicit vs omitted Content-Type on file parts.
-    const pngBytes = new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
-    const chunks = [
-      textEncoder.encode('--S1\r\nContent-Disposition: form-data; name="request"\r\nContent-Type: application/json\r\n\r\n{"model":"m"}\r\n'),
-      textEncoder.encode('--S1\r\nContent-Disposition: form-data; name="typed-bin"\r\nContent-Type: image/png\r\n\r\n'),
-      pngBytes,
-      textEncoder.encode('\r\n--S1\r\nContent-Disposition: form-data; name="raw-bin"\r\n\r\n'),
-      pngBytes,
-      textEncoder.encode('\r\n--S1\r\nContent-Disposition: form-data; name="plain-file"; filename="a.txt"\r\nContent-Type: text/plain\r\n\r\nhi\r\n--S1--\r\n'),
-    ];
-    const totalLen = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);
-    const systemOneRaw = new Uint8Array(totalLen);
-    let offset = 0;
-    for (const chunk of chunks) {
-      systemOneRaw.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
-    const systemOneParsed = await parseHttpRequestBody(systemOneRaw, 'multipart/form-data; boundary=S1');
-    expect(systemOneParsed).toEqual({
-      kind: 'multipart',
-      parts: [
-        { name: 'request', contentType: 'application/json', value: '{"model":"m"}' },
-        { name: 'typed-bin', contentType: 'image/png', value: { name: '', mediaType: 'image/png', bytes: pngBytes } },
-        { name: 'raw-bin', value: { name: '', mediaType: 'application/octet-stream', bytes: pngBytes } },
-        { name: 'plain-file', contentType: 'text/plain', value: { name: 'a.txt', mediaType: 'text/plain', bytes: textEncoder.encode('hi') } },
-      ],
+    expect(await post('{broken', 'application/json')).toEqual({ kind: 'invalid-json' });
+    expect(await post('   \n\t ', 'application/json')).toEqual({ kind: 'invalid-json' });
+    expect(await post(new Uint8Array([0xff, 0xfe, 0x41]))).toEqual({ kind: 'invalid-json' });
+    expect(await post('not-a-multipart-body', 'multipart/form-data; boundary=missing-boundary')).toEqual({
+      kind: 'invalid-multipart',
     });
   });
 
@@ -1241,7 +1164,7 @@ describe('inbound large-request offloading', () => {
       expect(typeof partVal !== 'string' && !isLazyUploadedFile(partVal)).toBe(true);
     }
 
-    // 2. >= 4 MiB multipart (declared Content-Length and chunked) packs multiple large files into 1 pack, streams dump, and respects node/cloudflare defaults + overrides.
+    // 2. >= 4 MiB multipart offloads into one pack across runtime defaults, siteSettings override, and chunked transfer.
     const largeMultipart = buildMultipartBytes([
       { name: 'model', body: 'gpt-image-1' },
       { name: 'image[]', filename: 'a.bin', contentType: 'application/octet-stream', body: fileA },

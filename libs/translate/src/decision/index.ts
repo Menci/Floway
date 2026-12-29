@@ -7,8 +7,8 @@ import {
   parseJSONWithRawNumbers,
   parseJsonNumber,
   readFiniteJsonNumber,
-  readLazyBase64Prefix,
-  readLazyBinaryBytes,
+  readLazyBase64Bytes,
+  readLazyBase64PrefixBytes,
   type LazyTextBlobStore,
   type MaybeRaw,
   type TextValue,
@@ -638,7 +638,7 @@ const readMultipartRequestJson = async (
     text = part.value;
   } else {
     const bytes = isLazyUploadedFile(part.value)
-      ? await readLazyBinaryBytes(part.value.lazyBase64, fileStore)
+      ? await readLazyBase64Bytes(part.value.lazyBase64, fileStore)
       : part.value.bytes;
     try {
       text = systemOneFatalUtf8Decoder.decode(bytes);
@@ -749,7 +749,7 @@ export const parseSystemOneMultipartRequest = async (
 
     const headerBytes = image.kind === 'eager'
       ? image.bytes
-      : await readLazyBase64Prefix(image.file.lazyBase64, PNG_SIGNATURE.length, fileStore);
+      : await readLazyBase64PrefixBytes(image.file.lazyBase64, PNG_SIGNATURE.length, fileStore);
     const detectedFormat = detectSystemOneImageFormat(headerBytes);
     if (detectedFormat === undefined) {
       throw new Error(`System One multipart part ${JSON.stringify(entry.part)} must be a PNG or JPEG image`);

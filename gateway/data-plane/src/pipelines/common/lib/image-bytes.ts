@@ -1,13 +1,3 @@
-import { toOwnedBytes } from './http-response.ts';
-import {
-  LazyTextBlobError,
-  readLazyBase64Prefix,
-  readLazyBinaryBytes,
-  type ExternalBlobRef,
-  type LazyText,
-  type LazyTextBlobStore,
-} from '@floway-dev/json-shared';
-
 export type EditMime = 'image/png' | 'image/jpeg' | 'image/webp';
 
 const EDIT_MIME_ALIASES: Readonly<Record<string, EditMime>> = {
@@ -52,31 +42,3 @@ export const sniffImageMimeFromPrefix = (bytes: Uint8Array): string | null => {
   ) return 'image/webp';
   return null;
 };
-
-export const singleBinaryBlob = (lazy: LazyText): ExternalBlobRef | null => {
-  if (lazy.chunks.length !== 1) return null;
-  const only = lazy.chunks[0]!;
-  return only.kind === 'blob' && only.blob.encoding === 'base64-binary' ? only.blob : null;
-};
-
-export const readLazyImageHeaderPrefix = async (
-  lazyBase64: LazyText,
-  maxDecodedBytes: number,
-  fileStore: LazyTextBlobStore,
-): Promise<Uint8Array> => await readLazyBase64Prefix(lazyBase64, maxDecodedBytes, fileStore);
-
-export const readBinaryBlobBytes = async (
-  blob: ExternalBlobRef,
-  fileStore: LazyTextBlobStore,
-): Promise<Uint8Array<ArrayBuffer>> => {
-  const bytes = await fileStore.get(blob.fileKey);
-  if (bytes === null) {
-    throw new LazyTextBlobError(`External lazy-text blob missing: ${blob.fileKey}`);
-  }
-  return toOwnedBytes(bytes);
-};
-
-export const unspillLazyImageBytes = async (
-  lazyBase64: LazyText,
-  fileStore: LazyTextBlobStore,
-): Promise<Uint8Array<ArrayBuffer>> => toOwnedBytes(await readLazyBinaryBytes(lazyBase64, fileStore));

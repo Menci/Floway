@@ -1,4 +1,8 @@
 import { responsesContentHasherFor, type GatewayAuth } from '../../pipelines/common/index.ts';
+import {
+  createMultipartStreamParser,
+  type MultipartStreamParser,
+} from './multipart.ts';
 import { defaultOffloadLargeRequestFields } from '@floway-dev/gateway-contracts';
 import { SPILLED_FILE_STAGE_GRACE_MS, type Repo } from '@floway-dev/gateway-repo';
 import {
@@ -20,7 +24,7 @@ import {
 // or WebSocket turn streams sequentially into a single pack object so
 // multi-blob payloads incur one staging row and one storage object write.
 export const INBOUND_OFFLOAD_BODY_THRESHOLD_BYTES = 4 * 1024 * 1024;
-export const INBOUND_OFFLOAD_LEAF_THRESHOLD_BYTES = 128 * 1024;
+const INBOUND_OFFLOAD_LEAF_THRESHOLD_BYTES = 128 * 1024;
 const INBOUND_PACK_FILE_ROOT = 'inbound-packs/v1/';
 const INBOUND_PACK_VIRTUAL_ROOT = `${INBOUND_PACK_FILE_ROOT}virtual/`;
 
@@ -125,6 +129,20 @@ export const createInboundJsonSpillParser = (options: {
   createTextHasher: () => responsesContentHasherFor(options.auth).createBlobTextHasher(),
   thresholdBytes: INBOUND_OFFLOAD_LEAF_THRESHOLD_BYTES,
   signal: options.signal,
+});
+
+export const createInboundMultipartStreamParser = (options: {
+  readonly session: InboundOffloadSession;
+  readonly contentType: string;
+  readonly signal: AbortSignal;
+}): MultipartStreamParser => createMultipartStreamParser({
+  contentType: options.contentType,
+  signal: options.signal,
+  offload: {
+    fileStore: options.session.fileStore,
+    allocateFileKey: encoding => options.session.allocateVirtualKey(encoding),
+    thresholdBytes: INBOUND_OFFLOAD_LEAF_THRESHOLD_BYTES,
+  },
 });
 
 const packIdFromVirtualKey = (key: string): string | null => {

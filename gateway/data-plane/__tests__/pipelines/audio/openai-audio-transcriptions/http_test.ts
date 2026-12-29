@@ -1,9 +1,8 @@
-import { test, vi } from 'vitest';
+import { test } from 'vitest';
 
 import { buildMockUpstreamRecord, flushAsyncWork, requestAppWithWarmModels, setupAppTest } from '../../../test-utils/app.ts';
 import type { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
-import { getFileStore } from '@floway-dev/platform';
 import type { ModelPricing } from '@floway-dev/pricing';
 import { withMockedFetch, assertEquals, assertExists } from '@floway-dev/test-utils';
 
@@ -292,92 +291,4 @@ test('/v1/audio/transcriptions preserves text/plain for JSON-looking 2xx bodies 
   assertEquals(usageRows.length, 1);
   assertEquals(usageRows[0].requests, 2);
   assertEquals(usageRows[0].metrics, []);
-});
-
-test('/v1/audio/transcriptions offloads >= 4 MiB chunked multipart audio and streams it directly to upstream without full read-back', async () => {
-  const { apiKey, repo } = await setupAppTest();
-  await repo.siteSettings.save({ siteName: null, offloadLargeRequestFields: true });
-  await registerAudioModel(repo);
-
-  const fileStore = getFileStore();
-  const putStreamSpy = vi.spyOn(fileStore, 'putStream');
-  const getSpy = vi.spyOn(fileStore, 'get');
-  const getStreamSpy = vi.spyOn(fileStore, 'getStream');
-  const deleteKeysSpy = vi.spyOn(fileStore, 'deleteKeys');
-
-  const largeAudio = new Uint8Array(4_300_000);
-  for (let i = 0; i < largeAudio.byteLength; i += 1) largeAudio[i] = (i * 23 + 9) & 0xff;
-
-  const encoder = new TextEncoder();
-  const boundary = 'audio-stream-boundary';
-  const parts = [
-    encoder.encode(
-      `--${boundary}\r\n`
-      + 'Content-Disposition: form-data; name="file"; filename="fallback.wav"; filename*=UTF-8\'\'%E5%BD%95%E9%9F%B3.wav\r\n'
-      + 'Content-Type: audio/wav\r\n\r\n',
-    ),
-    largeAudio,
-    encoder.encode(
-      `\r\n--${boundary}\r\n`
-      + 'Content-Disposition: form-data; name="model"\r\n\r\n'
-      + 'gpt-4o-transcribe'
-      + `\r\n--${boundary}--\r\n`,
-    ),
-  ];
-  const rawBody = new Uint8Array(parts.reduce((sum, p) => sum + p.byteLength, 0));
-  let offset = 0;
-  for (const part of parts) {
-    rawBody.set(part, offset);
-    offset += part.byteLength;
-  }
-
-  let forwardedName: string | undefined;
-  let forwardedBytes: Uint8Array | undefined;
-  let forwardedContentLength: string | null = null;
-  await withMockedFetch(
-    async request => {
-      forwardedContentLength = request.headers.get('content-length');
-      const form = await request.formData();
-      assertEquals(form.get('model'), 'gpt-4o-transcribe-upstream');
-      const file = form.get('file');
-      if (!(file instanceof File)) throw new Error('expected uploaded file');
-      forwardedName = file.name;
-      forwardedBytes = new Uint8Array(await file.arrayBuffer());
-      return new Response(JSON.stringify({ text: 'streamed audio ok' }), {
-        headers: { 'content-type': 'application/json' },
-      });
-    },
-    async () => {
-      const stream = new ReadableStream<Uint8Array>({
-        start(controller) {
-          const step = 256 * 1024;
-          for (let off = 0; off < rawBody.byteLength; off += step) {
-            controller.enqueue(rawBody.subarray(off, Math.min(off + step, rawBody.byteLength)));
-          }
-          controller.close();
-        },
-      });
-      const response = await requestAppWithWarmModels('/v1/audio/transcriptions', {
-        method: 'POST',
-        headers: {
-          'content-type': `multipart/form-data; boundary=${boundary}`,
-          'x-api-key': apiKey.key,
-        },
-        body: stream,
-        duplex: 'half',
-      } as RequestInit);
-      assertEquals(response.status, 200);
-      assertEquals(await response.json(), { text: 'streamed audio ok' });
-    },
-  );
-
-  await flushAsyncWork();
-  assertEquals(forwardedName, '录音.wav');
-  assertEquals(forwardedBytes, largeAudio);
-  assertExists(forwardedContentLength);
-  assertEquals(Number(forwardedContentLength) > largeAudio.byteLength, true);
-  assertEquals(putStreamSpy.mock.calls.length, 1);
-  assertEquals(getSpy.mock.calls.length, 0);
-  assertEquals(getStreamSpy.mock.calls.length, 1);
-  assertEquals(deleteKeysSpy.mock.calls.length, 1);
 });

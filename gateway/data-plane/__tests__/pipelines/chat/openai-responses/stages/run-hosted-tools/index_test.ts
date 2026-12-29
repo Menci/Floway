@@ -1421,24 +1421,19 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       refreshedAt,
     });
 
-    // Track full vs ranged `fileStore.get()` calls to prove header sniffing
-    // reads only a 12-byte range without loading full images.
     const fullGetKeys: string[] = [];
     const rangedGetCalls: Array<{ readonly key: string; readonly offset: number; readonly length: number }> = [];
     const baseGet = files.get.bind(files);
-    const getSpy = vi.fn(async (key: string, range?: { readonly offset: number; readonly length: number }) => {
-      if (range === undefined) fullGetKeys.push(key);
-      else rangedGetCalls.push({ key, offset: range.offset, length: range.length });
-      return range === undefined ? await baseGet(key) : await baseGet(key, range);
-    });
-    const getStreamSpy = vi.fn(async (key: string, range?: { readonly offset: number; readonly length: number }) =>
-      range === undefined ? await files.getStream(key) : await files.getStream(key, range));
     const trackedFiles = {
       put: files.put.bind(files),
       putStream: files.putStream.bind(files),
       deleteKeys: files.deleteKeys.bind(files),
-      get: getSpy,
-      getStream: getStreamSpy,
+      get: async (key: string, range?: { readonly offset: number; readonly length: number }) => {
+        if (range === undefined) fullGetKeys.push(key);
+        else rangedGetCalls.push({ key, offset: range.offset, length: range.length });
+        return range === undefined ? await baseGet(key) : await baseGet(key, range);
+      },
+      getStream: files.getStream.bind(files),
     };
 
     const transcodeSpy = vi.fn(async (input: Uint8Array) => {
@@ -1464,8 +1459,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       };
     };
 
-    // 1. Supported spilled PNG + JPEG + WEBP sources: 0 full-image `fileStore.get` calls,
-    // 12-byte ranged header sniff, streaming multipart upload, AND LazyText preservation for ChatGPT JSON.
+    // 1. Supported spilled PNG, JPEG, and WEBP sources stay lazy across multipart and ChatGPT JSON edits.
     let capturedEditRequest: OpenAIImagesEditsRequest | undefined;
     let sniffRecordsSnapshot: Array<{ readonly key: string; readonly offset: number; readonly length: number }> = [];
     let streamedFormFiles: { name: string; type: string; bytes: Uint8Array }[] = [];
@@ -1562,12 +1556,11 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       action: 'edit',
       result: encodeBase64(new Uint8Array([1, 2, 3])),
     });
-    // Only 1 full `fileStore.get` call in the entire request: `revised_prompt` (0 for PNG/JPEG/WEBP!).
+    // The single full read is `ig_hist_jpeg`'s spilled `revised_prompt`.
     expect(fullGetKeys).toHaveLength(1);
     expect(transcodeSpy).toHaveBeenCalledTimes(0);
 
-    // Header-prefix sniffing deduplicated the duplicate PNG (3 unique blobs: PNG, JPEG, WEBP)
-    // and issued a 12-byte ranged read for each.
+    // Duplicate `msg_png` collapses to 3 unique blob sniffs (PNG, JPEG, WEBP).
     expect(sniffRecordsSnapshot).toHaveLength(3);
     for (const sniff of sniffRecordsSnapshot) {
       expect(sniff.offset).toBe(0);
@@ -1614,8 +1607,6 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
 
     // 2. Spilled unsupported GIF source: header sniff detects GIF, unspills & transcodes ONCE
     // for duplicate references, and uploads eager image/webp bytes.
-    getSpy.mockClear();
-    getStreamSpy.mockClear();
     fullGetKeys.length = 0;
     rangedGetCalls.length = 0;
     transcodeSpy.mockClear();
@@ -1666,7 +1657,6 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     }));
 
     expect(gifRes.response.status, gifRes.bodyText).toBe(200);
-    // Duplicate GIF references collapsed to 1 ranged prefix sniff + 1 full read + 1 transcode.
     expect(rangedGetCalls).toHaveLength(1);
     expect(rangedGetCalls[0]).toMatchObject({ offset: 0, length: 12 });
     expect(fullGetKeys).toHaveLength(1);
@@ -1742,7 +1732,6 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     });
 
     // 3a. Spilled lazy input_image_mask stays lazy with 0 full fileStore.get calls and 1 ranged header sniff.
-    getSpy.mockClear();
     fullGetKeys.length = 0;
     rangedGetCalls.length = 0;
     transcodeSpy.mockClear();
@@ -1822,7 +1811,6 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
 
     // 3c. Mislabeled `data:image/png;base64,<GIF>` overrides MIME via header sniff and transcodes to WebP;
     // line-wrapped utf8-spilled PNG takes unspill fallback and uploads as eager PNG.
-    getSpy.mockClear();
     fullGetKeys.length = 0;
     rangedGetCalls.length = 0;
     transcodeSpy.mockClear();

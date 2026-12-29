@@ -12,8 +12,8 @@ import {
   isTextValueNonEmpty,
   lazy,
   LazyTextBlobError,
-  readLazyBase64Prefix,
-  readLazyBinaryBytes,
+  readLazyBase64Bytes,
+  readLazyBase64PrefixBytes,
   unspillAllLazyText,
   unspillLazyFields,
   unspillLazyText,
@@ -432,23 +432,22 @@ describe('LazyText pure-data rope', () => {
     };
 
     const single = createLazyText([{ kind: 'blob', blob: binBlob }]) as LazyText;
-    expect(await readLazyBase64Prefix(single, 8, store)).toEqual(raw.subarray(0, 8));
+    expect(await readLazyBase64PrefixBytes(single, 8, store)).toEqual(raw.subarray(0, 8));
     expect(calls).toEqual([{ key: 'bin/img', range: { offset: 0, length: 8 } }]);
 
-    expect(await readLazyBinaryBytes(single, store)).toEqual(raw);
+    expect(await readLazyBase64Bytes(single, store)).toEqual(raw);
 
-    // Mixed inline + utf8 blob prefix decodes across chunk boundaries via ranged read.
     const mixed = createLazyText([
       { kind: 'inline', text: encodeBase64(raw.subarray(0, 3)) },
       { kind: 'blob', blob: utf8B64.blob },
     ]) as LazyText;
-    expect(await readLazyBase64Prefix(mixed, 8, store)).toEqual(raw.subarray(0, 8));
+    expect(await readLazyBase64PrefixBytes(mixed, 8, store)).toEqual(raw.subarray(0, 8));
+    expect(calls.at(-1)).toEqual({ key: 'utf8/b64', range: { offset: 0, length: 8 } });
 
-    // Missing blob, missing store, and storage rejection all throw LazyTextBlobError.
     const missing = createLazyText([{ kind: 'blob', blob: { ...binBlob, fileKey: 'missing' } }]) as LazyText;
-    await expect(readLazyBase64Prefix(missing, 8, store)).rejects.toBeInstanceOf(LazyTextBlobError);
-    await expect(readLazyBase64Prefix(single, 8, undefined)).rejects.toBeInstanceOf(LazyTextBlobError);
+    await expect(readLazyBase64PrefixBytes(missing, 8, store)).rejects.toBeInstanceOf(LazyTextBlobError);
+    await expect(readLazyBase64PrefixBytes(single, 8, undefined)).rejects.toBeInstanceOf(LazyTextBlobError);
     const boom = createLazyText([{ kind: 'blob', blob: { ...binBlob, fileKey: 'boom' } }]) as LazyText;
-    await expect(readLazyBinaryBytes(boom, store)).rejects.toBeInstanceOf(LazyTextBlobError);
+    await expect(readLazyBase64Bytes(boom, store)).rejects.toBeInstanceOf(LazyTextBlobError);
   });
 });
