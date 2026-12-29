@@ -9,7 +9,6 @@ import { restoreAssistantTurn } from '../../../src/round-trip/reference/restore.
 import { ContentReference } from '../../../src/round-trip/reference/types.ts';
 import {
   createLazyText,
-  encodeHex,
   isLazyText,
   unspillAllLazyText,
   type LazyTextBlobStore,
@@ -49,7 +48,6 @@ const makeLazyFixture = () => {
         rawByteLength: bytes.byteLength,
         textByteLength: bytes.byteLength,
         jsonEscapedByteLength,
-        sha256: encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))),
       },
     }]);
   };

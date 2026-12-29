@@ -525,7 +525,6 @@ test('SQL stream-copies PackFileStore slices sequentially into standalone persis
           rawByteLength: rawBytes.byteLength,
           textByteLength: b64Bytes.byteLength,
           jsonEscapedByteLength: b64Bytes.byteLength,
-          sha256: await sha256Hex(rawBytes),
           textHash: hasher.digest(),
         },
       },

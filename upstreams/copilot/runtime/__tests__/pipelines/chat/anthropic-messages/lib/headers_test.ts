@@ -176,7 +176,6 @@ test('deriveAnthropicMessagesWireHeaders handles LazyText message content and sy
       rawByteLength: 12,
       textByteLength: 12,
       jsonEscapedByteLength: 12,
-      sha256: 'd'.repeat(64),
     },
   }]);
 

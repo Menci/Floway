@@ -2,7 +2,6 @@ import { toOwnedBytes } from './http-response.ts';
 import {
   decodeForgivingBase64,
   encodeBase64,
-  encodeHex,
   unspillLazyText,
   type ExternalBlobRef,
   type LazyText,
@@ -98,11 +97,6 @@ const readBlobPrefix = async (
     }
     reader.releaseLock();
   }
-  if (done && filled < targetBytes) {
-    throw new Error(
-      `External lazy-text blob size mismatch for ${blob.fileKey}: expected ${blob.rawByteLength}, got ${filled}`,
-    );
-  }
   return out.subarray(0, filled);
 };
 
@@ -142,7 +136,7 @@ export const readLazyImageHeaderPrefix = async (
   return decoded.subarray(0, Math.min(maxDecodedBytes, decoded.byteLength));
 };
 
-export const readVerifiedBinaryBlobBytes = async (
+export const readBinaryBlobBytes = async (
   blob: ExternalBlobRef,
   fileStore: LazyTextBlobStore,
 ): Promise<Uint8Array<ArrayBuffer>> => {
@@ -150,17 +144,7 @@ export const readVerifiedBinaryBlobBytes = async (
   if (bytes === null) {
     throw new Error(`External lazy-text blob missing: ${blob.fileKey}`);
   }
-  if (bytes.byteLength !== blob.rawByteLength) {
-    throw new Error(
-      `External lazy-text blob size mismatch for ${blob.fileKey}: expected ${blob.rawByteLength}, got ${bytes.byteLength}`,
-    );
-  }
-  const owned = toOwnedBytes(bytes);
-  const actualSha256 = encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', owned)));
-  if (actualSha256 !== blob.sha256) {
-    throw new Error(`External lazy-text blob hash mismatch for ${blob.fileKey}`);
-  }
-  return owned;
+  return toOwnedBytes(bytes);
 };
 
 export const unspillLazyImageBytes = async (
@@ -169,7 +153,7 @@ export const unspillLazyImageBytes = async (
 ): Promise<Uint8Array<ArrayBuffer>> => {
   const singleBlob = singleBinaryBlob(lazyBase64);
   if (singleBlob !== null) {
-    return await readVerifiedBinaryBlobBytes(singleBlob, fileStore);
+    return await readBinaryBlobBytes(singleBlob, fileStore);
   }
   const base64 = await unspillLazyText(lazyBase64, fileStore);
   return toOwnedBytes(decodeForgivingBase64(base64));

@@ -1074,7 +1074,6 @@ describe('createManageOpenAIResponsesSessionBranch (HTTP session mode)', () => {
       rawByteLength: pngBytes.byteLength,
       textByteLength: pngBase64.length,
       jsonEscapedByteLength: pngBase64.length,
-      sha256: 'aa'.repeat(32),
       textHash: pngBase64,
     };
 
@@ -1086,7 +1085,6 @@ describe('createManageOpenAIResponsesSessionBranch (HTTP session mode)', () => {
       rawByteLength: utf8BytesLen,
       textByteLength: utf8BytesLen,
       jsonEscapedByteLength: new TextEncoder().encode(JSON.stringify(utf8Text).slice(1, -1)).byteLength,
-      sha256: 'bb'.repeat(32),
       textHash: utf8Text,
     };
 

@@ -407,7 +407,6 @@ describe('chat/openai-chat-completions pipeline', () => {
         rawByteLength: 8,
         textByteLength: 8,
         jsonEscapedByteLength: 8,
-        sha256: 'b'.repeat(64),
       },
     }]);
     const deepseekLazyOut = normalizeVendorDeepSeekOutbound({

@@ -6,8 +6,8 @@ import {
   editSupportedMime,
   IMAGE_HEADER_SNIFF_BYTES,
   isAbortedOperationStreamError,
+  readBinaryBlobBytes,
   readLazyImageHeaderPrefix,
-  readVerifiedBinaryBlobBytes,
   singleBinaryBlob,
   sniffImageMimeFromPrefix,
   toOwnedBytes,
@@ -191,7 +191,7 @@ const lazySourceKey = (lazy: LazyText): string =>
   lazy.chunks.map(chunk =>
     (chunk.kind === 'inline'
       ? `i:${chunk.text}`
-      : `b:${chunk.blob.fileKey}\0${chunk.blob.encoding}\0${chunk.blob.rawByteLength}\0${chunk.blob.sha256}`)).join('\u0001');
+      : `b:${chunk.blob.fileKey}\0${chunk.blob.encoding}\0${chunk.blob.rawByteLength}`)).join('\u0001');
 
 type ResolvedTranscodeKey =
   | { readonly key: string; readonly bytes: Uint8Array<ArrayBuffer> }
@@ -243,7 +243,7 @@ const prepareEditSources = async (
       const singleBlob = source.kind === 'lazy' ? singleBinaryBlob(source.lazyBase64) : null;
       if (singleBlob !== null) {
         keyPromise = Promise.resolve({
-          key: `${effectiveMime}\u0000${singleBlob.sha256}`,
+          key: `${effectiveMime}\u0000blob:${singleBlob.textHash ?? singleBlob.fileKey}`,
           singleBlob,
         });
       } else {
@@ -265,7 +265,7 @@ const prepareEditSources = async (
       prepared = (async () => {
         const bytes = 'bytes' in resolved
           ? resolved.bytes
-          : await readVerifiedBinaryBlobBytes(resolved.singleBlob, fileStore);
+          : await readBinaryBlobBytes(resolved.singleBlob, fileStore);
         const encoded = await imageProcessor.compressToWebp(bytes, null);
         return {
           kind: 'eager' as const,

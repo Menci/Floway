@@ -10,7 +10,7 @@ import {
   isReplayableBody,
   readReplayableBody,
 } from '@floway-dev/http';
-import { createLazyText, encodeHex, type LazyTextBlobStore } from '@floway-dev/json-shared';
+import { createLazyText, type LazyTextBlobStore } from '@floway-dev/json-shared';
 import { getHeaders, isSecret, secret } from '@floway-dev/pipeline';
 
 const textEncoder = new TextEncoder();
@@ -616,7 +616,6 @@ describe('sendHttp', () => {
   test('streams LazyText JSON bodies via fileStore.getStream with 0 get() calls and throws without fileStore', async () => {
     const rawText = 'lazy outbound json text';
     const bytes = textEncoder.encode(rawText);
-    const sha256 = encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
     const lazy = createLazyText([{
       kind: 'blob',
       blob: {
@@ -625,7 +624,6 @@ describe('sendHttp', () => {
         rawByteLength: bytes.byteLength,
         textByteLength: bytes.byteLength,
         jsonEscapedByteLength: bytes.byteLength,
-        sha256,
       },
     }]);
 
@@ -686,7 +684,6 @@ describe('sendHttp', () => {
 
   test('panics with unwrapped HttpBodySourceError (never HttpTransportFailure) and aborts capture on missing blob or Undici-wrapped body source error', async () => {
     const bytes = textEncoder.encode('missing-blob-payload');
-    const sha256 = encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
     const lazy = createLazyText([{
       kind: 'blob',
       blob: {
@@ -695,7 +692,6 @@ describe('sendHttp', () => {
         rawByteLength: bytes.byteLength,
         textByteLength: bytes.byteLength,
         jsonEscapedByteLength: bytes.byteLength,
-        sha256,
       },
     }]);
 

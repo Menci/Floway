@@ -14,11 +14,7 @@ import {
   type LazyTextChunk,
   type TextValue,
 } from '@floway-dev/json-shared';
-import {
-  createSha256Hasher,
-  type FileStore,
-  type Sha256Hasher,
-} from '@floway-dev/platform';
+import type { FileStore } from '@floway-dev/platform';
 
 const DEFAULT_JSON_SPILL_THRESHOLD_BYTES = 128 * 1024;
 const JSON_STRING_SPECIAL = /["\\\u0000-\u001f]/g;
@@ -210,7 +206,6 @@ class StringValueSpiller {
   private bufferedUtf8Bytes = 0;
 
   private writer: SpillStreamWriter | null = null;
-  private sha256Hasher: Sha256Hasher | null = null;
   private textHasher: ExternalBlobTextHasher | null = null;
   private rawByteLength = 0;
   private textByteLength = 0;
@@ -442,7 +437,6 @@ class StringValueSpiller {
   private async startBlobSpill(encoding: ExternalBlobEncoding): Promise<void> {
     const fileKey = await this.options.allocateFileKey(encoding);
     this.writer = openSpillStreamWriter(this.options.fileStore, fileKey);
-    this.sha256Hasher = createSha256Hasher();
     this.textHasher = this.options.createTextHasher?.() ?? null;
     this.rawByteLength = 0;
     this.textByteLength = 0;
@@ -463,10 +457,8 @@ class StringValueSpiller {
       rawByteLength: this.rawByteLength,
       textByteLength: this.textByteLength,
       jsonEscapedByteLength: encoding === 'base64-binary' ? this.textByteLength : this.jsonEscapedByteLength,
-      sha256: this.sha256Hasher!.digestHex(),
       ...(textHash === undefined ? {} : { textHash }),
     };
-    this.sha256Hasher = null;
     this.textHasher = null;
     this.completedChunks.push({ kind: 'blob', blob });
   }
@@ -478,7 +470,6 @@ class StringValueSpiller {
       const slice = offset === 0 && end === text.length ? text : text.slice(offset, end);
       offset = end;
       const bytes = textEncoder.encode(slice);
-      this.sha256Hasher!.update(bytes);
       this.textHasher?.updateBytes(bytes);
       this.rawByteLength += bytes.byteLength;
       this.textByteLength += bytes.byteLength;
@@ -515,7 +506,6 @@ class StringValueSpiller {
         await this.closeBase64AndResumeUtf8(combined.slice(offset));
         return;
       }
-      this.sha256Hasher!.update(decoded);
       this.textHasher?.updateUtf8(segment);
       this.rawByteLength += decoded.byteLength;
       this.textByteLength += segment.length;

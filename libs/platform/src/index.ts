@@ -30,7 +30,7 @@ export {
   type SizeCaps,
 } from './image-processor.ts';
 export { getRuntimeKind, initRuntimeKind } from './runtime-kind.ts';
-export { createSha256Hasher, sha256Hex, type Sha256Hasher } from './sha256.ts';
+export { sha256Hex } from './sha256.ts';
 export { sleep } from './sleep.ts';
 export {
   getSocketDial,
@@ -43,4 +43,3 @@ export {
 } from './socket-dial.ts';
 export type { SqlBindValue, SqlDatabase, SqlPreparedStatement, SqlResult } from './sql-database.ts';
 export { initTimingSafeEqual, timingSafeEqual, type TimingSafeEqual } from './timing-safe-equal.ts';
-export { VerifiedBlobError, verifyBlobStream } from './verified-blob.ts';

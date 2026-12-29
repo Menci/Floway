@@ -15,7 +15,6 @@ import {
   type LazyText,
   type LazyTextBlobStore,
 } from '@floway-dev/json-shared';
-import { VerifiedBlobError, verifyBlobStream } from '@floway-dev/platform';
 import { isLazyUploadedFile, type HttpMultipartPart } from '@floway-dev/protocols/common';
 
 const textEncoder = new TextEncoder();
@@ -69,7 +68,7 @@ const openLazyMultipartStream = (
     }
   };
 
-  const streamVerifiedRawBlob = async function* (
+  const streamRawBlob = async function* (
     blob: ExternalBlobRef,
   ): AsyncGenerator<Uint8Array> {
     let stream: ReadableStream<Uint8Array> | null;
@@ -97,11 +96,7 @@ const openLazyMultipartStream = (
     }
     let reader: ReadableStreamDefaultReader<Uint8Array>;
     try {
-      reader = verifyBlobStream(stream, {
-        fileKey: blob.fileKey,
-        byteLength: blob.rawByteLength,
-        sha256: blob.sha256,
-      }).getReader();
+      reader = stream.getReader();
     } catch (cause) {
       throw new HttpBodySourceError(
         `Failed to acquire reader for external lazy-text blob stream ${blob.fileKey}`,
@@ -110,6 +105,7 @@ const openLazyMultipartStream = (
     }
     activeReader = reader;
     let finished = false;
+    let bytesRead = 0;
     try {
       for (;;) {
         let step: ReadableStreamReadResult<Uint8Array>;
@@ -117,7 +113,6 @@ const openLazyMultipartStream = (
           step = await reader.read();
         } catch (cause) {
           if (cancelled) return;
-          if (cause instanceof VerifiedBlobError) throw cause;
           throw new HttpBodySourceError(
             `Failed reading external lazy-text blob stream ${blob.fileKey}`,
             { cause },
@@ -125,10 +120,23 @@ const openLazyMultipartStream = (
         }
         if (step.done) {
           finished = true;
+          if (bytesRead !== blob.rawByteLength) {
+            throw new HttpBodySourceError(
+              `External lazy-text blob size mismatch for ${blob.fileKey}: expected ${blob.rawByteLength}, got ${bytesRead}`,
+            );
+          }
           break;
         }
         if (cancelled) return;
-        yield step.value;
+        const chunk = step.value;
+        if (chunk.byteLength === 0) continue;
+        bytesRead += chunk.byteLength;
+        if (bytesRead > blob.rawByteLength) {
+          throw new HttpBodySourceError(
+            `External lazy-text blob size mismatch for ${blob.fileKey}: exceeded expected ${blob.rawByteLength} bytes`,
+          );
+        }
+        yield chunk;
       }
     } finally {
       if (activeReader === reader) {
@@ -214,7 +222,7 @@ const openLazyMultipartStream = (
       if (blob.encoding === 'utf8') {
         // Preserve leading U+FEFF so a UTF-8 BOM is rejected by canonical Base64 validation.
         const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-        for await (const rawChunk of streamVerifiedRawBlob(blob)) {
+        for await (const rawChunk of streamRawBlob(blob)) {
           let text: string;
           try {
             text = decoder.decode(rawChunk, { stream: true });
@@ -244,7 +252,7 @@ const openLazyMultipartStream = (
       // multiples so padding is emitted only at the blob's final bytes.
       let binaryCarry = new Uint8Array(0);
       let encodedChars = 0;
-      for await (const rawChunk of streamVerifiedRawBlob(blob)) {
+      for await (const rawChunk of streamRawBlob(blob)) {
         let combined: Uint8Array;
         if (binaryCarry.byteLength === 0) {
           combined = rawChunk;
@@ -292,7 +300,7 @@ const openLazyMultipartStream = (
       if (segment.kind === 'bytes') {
         yield segment.bytes;
       } else if (segment.kind === 'direct-binary-blob') {
-        yield* streamVerifiedRawBlob(segment.blob);
+        yield* streamRawBlob(segment.blob);
       } else {
         yield* streamLazyBase64(segment.lazy, segment.byteLength);
       }

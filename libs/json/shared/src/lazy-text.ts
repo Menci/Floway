@@ -1,4 +1,4 @@
-import { encodeBase64, encodeHex } from './base-encoding.ts';
+import { encodeBase64 } from './base-encoding.ts';
 
 const LAZY_TEXT_BRAND: unique symbol = Symbol('floway.lazyText');
 
@@ -12,7 +12,6 @@ export interface ExternalBlobRef {
   // Precomputed JSON-escaped UTF-8 byte length used by streaming HTTP JSON
   // egress to emit exact `Content-Length` without reading external blobs.
   readonly jsonEscapedByteLength: number;
-  readonly sha256: string;
   readonly textHash?: string;
 }
 
@@ -71,14 +70,6 @@ const jsonWithRawCheck = JSON as typeof JSON & { isRawJSON?: (value: unknown) =>
 
 const isOpaqueLeafObject = (value: object): boolean =>
   jsonWithRawCheck.isRawJSON?.(value) === true || ArrayBuffer.isView(value);
-
-const sha256Hex = async (bytes: Uint8Array): Promise<string> => {
-  const view = bytes.buffer instanceof ArrayBuffer
-    ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-    : new Uint8Array(bytes);
-  const digest = await crypto.subtle.digest('SHA-256', view);
-  return encodeHex(new Uint8Array(digest));
-};
 
 export const isLazyText = (value: unknown): value is LazyText =>
   typeof value === 'object'
@@ -370,7 +361,7 @@ export const containsLazyText = (value: unknown): boolean => {
   return false;
 };
 
-const readVerifiedBlobString = async (
+const readBlobString = async (
   blob: ExternalBlobRef,
   blobStore: LazyTextBlobStore,
 ): Promise<string> => {
@@ -378,25 +369,9 @@ const readVerifiedBlobString = async (
   if (bytes === null) {
     throw new Error(`External lazy-text blob missing: ${blob.fileKey}`);
   }
-  if (bytes.byteLength !== blob.rawByteLength) {
-    throw new Error(
-      `External lazy-text blob size mismatch for ${blob.fileKey}: expected ${blob.rawByteLength}, got ${bytes.byteLength}`,
-    );
-  }
-  const actualSha256 = await sha256Hex(bytes);
-  if (actualSha256 !== blob.sha256) {
-    throw new Error(`External lazy-text blob hash mismatch for ${blob.fileKey}`);
-  }
-  if (blob.encoding === 'base64-binary') {
-    const encoded = encodeBase64(bytes);
-    if (encoded.length !== blob.textByteLength) {
-      throw new Error(
-        `External lazy-text base64 length mismatch for ${blob.fileKey}: expected ${blob.textByteLength}, got ${encoded.length}`,
-      );
-    }
-    return encoded;
-  }
-  return fatalUtf8Decoder.decode(bytes);
+  return blob.encoding === 'base64-binary'
+    ? encodeBase64(bytes)
+    : fatalUtf8Decoder.decode(bytes);
 };
 
 const readCachedBlobString = (
@@ -404,10 +379,10 @@ const readCachedBlobString = (
   blobStore: LazyTextBlobStore | undefined,
   cache: Map<string, Promise<string>>,
 ): Promise<string> => {
-  const cacheKey = `${blob.fileKey}\0${blob.encoding}\0${blob.rawByteLength}\0${blob.textByteLength}\0${blob.sha256}`;
+  const cacheKey = `${blob.fileKey}\0${blob.encoding}`;
   let pending = cache.get(cacheKey);
   if (pending === undefined) {
-    pending = readVerifiedBlobString(blob, requireBlobStore(blobStore));
+    pending = readBlobString(blob, requireBlobStore(blobStore));
     cache.set(cacheKey, pending);
   }
   return pending;

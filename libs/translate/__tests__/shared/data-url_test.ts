@@ -16,7 +16,6 @@ const fakeBlob = (encoding: 'utf8' | 'base64-binary' = 'base64-binary') => ({
   rawByteLength: 3,
   textByteLength: 4,
   jsonEscapedByteLength: 4,
-  sha256: 'a'.repeat(64),
 });
 
 test('decodes base64 and percent-encoded data URLs including case-insensitive schemes and empty media types', () => {

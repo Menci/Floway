@@ -915,7 +915,6 @@ describe('chat/anthropic-messages pipeline', () => {
         rawByteLength: 10,
         textByteLength: 10,
         jsonEscapedByteLength: 10,
-        sha256: 'a'.repeat(64),
       },
     }]);
     const lazyResult = applyAnthropicRoleCompatibility<TextValue>(

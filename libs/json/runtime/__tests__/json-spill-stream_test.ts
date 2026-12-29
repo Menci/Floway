@@ -17,7 +17,7 @@ import {
   type LazyText,
   type MaybeRaw,
 } from '@floway-dev/json-shared';
-import { createSha256Hasher, PackFileStore, type FileStore, type FileStoreByteRange } from '@floway-dev/platform';
+import { PackFileStore, type FileStore, type FileStoreByteRange } from '@floway-dev/platform';
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
@@ -85,17 +85,25 @@ class SpyMemoryFileStore implements FileStore {
   }
 }
 
+const fnv1aUpdate = (state: bigint, bytes: Uint8Array): bigint => {
+  let h = state;
+  for (let i = 0; i < bytes.byteLength; i += 1) {
+    h = BigInt.asUintN(64, (h ^ BigInt(bytes[i]!)) * 0x100000001b3n);
+  }
+  return h;
+};
+
 const makeTextHasherFactory = (): (() => ExternalBlobTextHasher) => () => {
-  const hasher = createSha256Hasher();
+  let state = 0xcbf29ce484222325n;
   return {
     updateUtf8(text: string): void {
-      hasher.update(textEncoder.encode(text));
+      state = fnv1aUpdate(state, textEncoder.encode(text));
     },
     updateBytes(bytes: Uint8Array): void {
-      hasher.update(bytes);
+      state = fnv1aUpdate(state, bytes);
     },
     digest(): string {
-      return `sha256:${hasher.digestHex()}`;
+      return `fnv1a:${state.toString(16).padStart(16, '0')}`;
     },
   };
 };
@@ -203,11 +211,9 @@ describe('createJsonSpillStreamParser', () => {
       expect(imgChunk.blob.rawByteLength).toBe(pngBytes.byteLength);
       expect(imgChunk.blob.textByteLength).toBe(encodeBase64(pngBytes).length);
       expect(imgChunk.blob.jsonEscapedByteLength).toBe(encodeBase64(pngBytes).length);
-      expect(imgChunk.blob.textHash).toBe(`sha256:${(() => {
-        const h = createSha256Hasher();
-        h.update(textEncoder.encode(encodeBase64(pngBytes)));
-        return h.digestHex();
-      })()}`);
+      expect(imgChunk.blob.textHash).toBe(
+        `fnv1a:${fnv1aUpdate(0xcbf29ce484222325n, textEncoder.encode(encodeBase64(pngBytes))).toString(16).padStart(16, '0')}`,
+      );
     }
 
     expect(isLazyText(parsed.source.data)).toBe(true);

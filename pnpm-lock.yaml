@@ -859,9 +859,6 @@ importers:
       '@floway-dev/http':
         specifier: workspace:*
         version: link:../http
-      '@noble/hashes':
-        specifier: ^2.5.0
-        version: 2.5.0
       '@scure/base':
         specifier: ^2.5.1
         version: 2.5.1

@@ -119,7 +119,6 @@ describe('writeValueToHashStream', () => {
       rawByteLength: bodyBytes.byteLength,
       textByteLength: bodyBytes.byteLength,
       jsonEscapedByteLength: bodyBytes.byteLength + 10,
-      sha256: 'aa'.repeat(32),
     };
     const lazyValue = createLazyText([
       { kind: 'inline', text: 'prefix-\x07-\ud800-' },
@@ -142,7 +141,6 @@ describe('writeValueToHashStream', () => {
         rawByteLength: 0,
         textByteLength: -1,
         jsonEscapedByteLength: 0,
-        sha256: '00'.repeat(32),
       },
     }]);
     expect(() => encodeFramedBytes(badNegative)).toThrow(RangeError);
@@ -157,7 +155,6 @@ describe('writeValueToHashStream', () => {
           rawByteLength: Number.MAX_SAFE_INTEGER,
           textByteLength: Number.MAX_SAFE_INTEGER,
           jsonEscapedByteLength: Number.MAX_SAFE_INTEGER,
-          sha256: '00'.repeat(32),
         },
       },
     ]);
