@@ -5,6 +5,7 @@ export {
   cloneJsonValue,
   isJsonNumber,
   isJsonObject,
+  isRawJson,
   isRawNumber,
   jsonInteger,
   jsonNumberText,
@@ -21,6 +22,7 @@ export {
   type JsonObject,
   type MaybeRaw,
   type RawJsonNumber,
+  type RawJsonValue,
 } from './json.ts';
 export {
   emitJsonStringContentBytes,
@@ -28,5 +30,6 @@ export {
   jsonByteChunks,
   jsonEscapedStringUtf8ByteLength,
   jsonEscapedUtf8ByteLength,
+  replaceJsonValue,
   sliceEndOutsideSurrogatePair,
 } from './json-encode.ts';

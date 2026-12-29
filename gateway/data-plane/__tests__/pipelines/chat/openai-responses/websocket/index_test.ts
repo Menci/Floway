@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { WEBSOCKET_INBOUND_JSON_PACK_STAGE_GRACE_MS } from '../../../../../src/hosts/lib/inbound-json-offload.ts';
+import { WEBSOCKET_INBOUND_PACK_STAGE_GRACE_MS } from '../../../../../src/hosts/lib/inbound-offload.ts';
 import { servePipelineWebSocket } from '../../../../../src/hosts/websocket.ts';
 import {
   OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
@@ -1060,7 +1060,7 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
       });
       await ws.waitFor(() => ws.sent.filter(m => m.type === 'response.completed').length === 2);
 
-      const activePackKeys = () => files.keys().filter(k => k.startsWith('inbound-json-packs/'));
+      const activePackKeys = () => files.keys().filter(k => k.startsWith('inbound-packs/'));
       expect(activePackKeys()).toHaveLength(2);
 
       ws.sendClient({
@@ -1149,7 +1149,7 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
       const resp1Id = (ws1.sent.find(m => m.type === 'response.completed') as { response: { id: string } }).response.id;
       await ws1.close();
 
-      expect(files.keys().filter(k => k.startsWith('inbound-json-packs/'))).toEqual([]);
+      expect(files.keys().filter(k => k.startsWith('inbound-packs/'))).toEqual([]);
 
       const ws2 = await openFakeWebSocket({ env });
       ws2.sendClient({
@@ -1240,13 +1240,13 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
       await ws.waitFor(() => ws.sent.some(m => m.type === 'response.completed'));
       const resp1Id = (ws.sent.find(m => m.type === 'response.completed') as { response: { id: string } }).response.id;
 
-      const afterGrace = t0 + WEBSOCKET_INBOUND_JSON_PACK_STAGE_GRACE_MS + 1_000;
+      const afterGrace = t0 + WEBSOCKET_INBOUND_PACK_STAGE_GRACE_MS + 1_000;
       vi.setSystemTime(afterGrace);
       const claimed = await env.repo.spilledFiles.claimCollectible('gc-expired', afterGrace, t0, 10);
       expect(claimed).toHaveLength(1);
       await files.deleteKeys(claimed);
       await env.repo.spilledFiles.acknowledge('gc-expired');
-      expect(files.keys().filter(k => k.startsWith('inbound-json-packs/'))).toEqual([]);
+      expect(files.keys().filter(k => k.startsWith('inbound-packs/'))).toEqual([]);
 
       ws.sendClient({
         type: 'response.create',

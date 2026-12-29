@@ -1,4 +1,5 @@
-import { isRawNumber } from './json.ts';
+import { isRawJson } from './json.ts';
+import { isLazyText } from './lazy-text.ts';
 
 const textEncoder = new TextEncoder();
 
@@ -102,24 +103,57 @@ export const emitJsonStringContentBytes = (
   }
 };
 
-const replaceJsonValue = (raw: unknown, key: string): unknown => {
+const hasPrimitiveSlot = (accessor: (this: unknown) => unknown, value: object): boolean => {
+  try {
+    accessor.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+// Unboxes primitive wrapper objects per ECMA-262 SerializeJSONProperty step 4
+// (`[[NumberData]]` -> ToNumber, `[[StringData]]` -> ToString,
+// `[[BooleanData]]` and `[[BigIntData]]` -> direct slot read) across realms
+// and subclasses while keeping plain objects and arrays off the try/catch path.
+const unboxJsonPrimitive = (value: object): unknown => {
+  if (Array.isArray(value)) return value;
+  const proto: unknown = Object.getPrototypeOf(value);
+  if (proto === Object.prototype || proto === null) {
+    return value;
+  }
+  if (hasPrimitiveSlot(Number.prototype.valueOf, value)) return Number(value);
+  if (hasPrimitiveSlot(String.prototype.valueOf, value)) return String(value);
+  try {
+    return Boolean.prototype.valueOf.call(value);
+  } catch {
+    // Not a Boolean wrapper object.
+  }
+  try {
+    return BigInt.prototype.valueOf.call(value);
+  } catch {
+    // Not a BigInt wrapper object.
+  }
+  return value;
+};
+
+export const replaceJsonValue = (raw: unknown, key: string): unknown => {
   let value = raw;
   if (
-    value !== null
-    && value !== undefined
-    && !isRawNumber(value)
-    && typeof (value as { toJSON?: unknown }).toJSON === 'function'
+    ((typeof value === 'object' && value !== null) || typeof value === 'bigint')
+    && !isLazyText(value)
+    && !isRawJson(value)
   ) {
-    value = (value as { toJSON: (propertyKey: string) => unknown }).toJSON(key);
+    const toJSON = (value as { toJSON?: unknown }).toJSON;
+    if (typeof toJSON === 'function') {
+      value = (toJSON as (this: unknown, propertyKey: string) => unknown).call(value, key);
+    }
   }
   if (typeof value === 'function' || typeof value === 'symbol') {
     return undefined;
   }
-  if (typeof value === 'object' && value !== null && !isRawNumber(value)) {
-    const ctor = (value as { constructor?: unknown }).constructor;
-    if (ctor === String || ctor === Number || ctor === Boolean) {
-      return value.valueOf();
-    }
+  if (typeof value === 'object' && value !== null && !isLazyText(value) && !isRawJson(value)) {
+    return unboxJsonPrimitive(value);
   }
   return value;
 };
@@ -178,7 +212,7 @@ export function* jsonByteChunks(rootValue: unknown): Generator<Uint8Array> {
   };
 
   const emitValue = function* (value: unknown): Generator<Uint8Array> {
-    if (isRawNumber(value)) {
+    if (isRawJson(value)) {
       buffer += value.rawJSON;
       if (buffer.length >= LITERAL_FLUSH_CHARS) yield* flush();
       return;

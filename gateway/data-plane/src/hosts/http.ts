@@ -4,7 +4,6 @@ import {
   createGatewayServices,
   filterResponseHeaders,
   serializeBufferedHttpResponseBody,
-  toOwnedBytes,
   type DataPlaneWithUpstreamKind,
   type GatewayAuth,
   type GatewayServices,
@@ -15,11 +14,17 @@ import {
 } from '../pipelines/common/index.ts';
 import {
   createInboundJsonSpillParser,
-  INBOUND_JSON_OFFLOAD_BODY_THRESHOLD_BYTES,
-  InboundJsonOffloadSession,
-  isInboundJsonOffloadEnabled,
-} from './lib/inbound-json-offload.ts';
-import { parseMultipartZeroCopy } from './lib/multipart.ts';
+  createInboundMultipartStreamParser,
+  INBOUND_OFFLOAD_BODY_THRESHOLD_BYTES,
+  InboundOffloadSession,
+  isInboundOffloadEnabled,
+} from './lib/inbound-offload.ts';
+import {
+  createMultipartStreamParser,
+  extractMultipartBoundary,
+  MultipartParseError,
+  parseMultipartBytes,
+} from './lib/multipart.ts';
 import { DumpAccumulator } from '@floway-dev/gateway-dump';
 import type { Repo } from '@floway-dev/gateway-repo';
 import {
@@ -34,10 +39,7 @@ import {
   type AuthedContext,
   type AuthFailure,
 } from '@floway-dev/gateway-runtime';
-import {
-  JsonStreamParseError,
-  type JsonSpillStreamParser,
-} from '@floway-dev/json';
+import { JsonStreamParseError } from '@floway-dev/json';
 import {
   parseJSONWithRawNumbers,
   type JsonSpillSchema,
@@ -57,13 +59,10 @@ import type {
 import {
   isMultipartFormDataMediaType,
   serializeSseFrame,
-  type HttpMultipartPart,
-  type UploadedFile,
 } from '@floway-dev/protocols/common';
 import { UpstreamContractError } from '@floway-dev/upstream';
 
 const textEncoder = new TextEncoder();
-const fatalUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
 
 const formatStreamError = (err: unknown): string => {
   const msg = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').trim();
@@ -121,22 +120,38 @@ const parseDeclaredContentLength = (header: string | null): number | null => {
   return Number.isSafeInteger(value) ? value : null;
 };
 
-type OffloadReadState = {
-  readonly kind: 'offload';
-  readonly session: InboundJsonOffloadSession;
-  readonly parser: JsonSpillStreamParser;
+type InboundBodyReadResult = {
+  readonly body: InboundHttpRequestBody;
+  readonly offload: InboundOffloadSession | null;
 };
 
-type NonMultipartReadState =
-  | { readonly kind: 'pending'; readonly spillSchema: JsonSpillSchema; chunks: Uint8Array[] }
-  | { readonly kind: 'inline'; readonly decoder: TextBodyDecoder }
-  | OffloadReadState
-  | { readonly kind: 'invalid-json' };
+type StreamedBodyConsumer = {
+  readonly session: InboundOffloadSession | null;
+  feed(chunk: Uint8Array): Promise<boolean>;
+  finish(): Promise<InboundBodyReadResult>;
+  abort(reason?: unknown): Promise<void>;
+};
 
-const cleanupOffloadState = async (state: NonMultipartReadState, reason?: unknown): Promise<void> => {
-  if (state.kind !== 'offload') return;
-  await state.parser.abort(reason);
-  await state.session.discard(reason);
+type StreamedBodyReadState =
+  | { readonly kind: 'pending'; chunks: Uint8Array[] }
+  | { readonly kind: 'active'; readonly consumer: StreamedBodyConsumer }
+  | { readonly kind: 'invalid' };
+
+interface StreamedBodyFormat {
+  readonly initialMode: 'pending' | 'inline' | 'invalid';
+  readonly invalidBody: InboundHttpRequestBody;
+  createInline(): StreamedBodyConsumer;
+  createOffload(): StreamedBodyConsumer;
+  finishPending(chunks: Uint8Array[], totalBytes: number): Promise<InboundHttpRequestBody>;
+}
+
+const cleanupStreamedConsumer = async (
+  consumer: StreamedBodyConsumer,
+  reason?: unknown,
+): Promise<void> => {
+  if (consumer.session === null) return;
+  await consumer.abort(reason);
+  await consumer.session.discard(reason);
 };
 
 const drainChunksIntoTextDecoder = (chunks: Uint8Array[]): TextBodyDecoder | null => {
@@ -151,62 +166,78 @@ const drainChunksIntoTextDecoder = (chunks: Uint8Array[]): TextBodyDecoder | nul
   return decoder;
 };
 
-const feedOffloadChunk = async (
-  offloadState: OffloadReadState,
-  chunk: Uint8Array,
-): Promise<boolean> => {
-  try {
-    await offloadState.parser.feed(chunk);
-    return true;
-  } catch (err) {
-    if (err instanceof JsonStreamParseError) {
-      await cleanupOffloadState(offloadState, err);
-      return false;
-    }
-    throw err;
-  }
+const createOffloadParserConsumer = <TResult>(options: {
+  readonly session: InboundOffloadSession;
+  readonly parser: {
+    feed(chunk: Uint8Array): Promise<void>;
+    finish(): Promise<TResult>;
+    abort(reason?: unknown): Promise<void>;
+  };
+  readonly isParseError: (err: unknown) => boolean;
+  readonly wrapResult: (result: TResult) => InboundHttpRequestBody;
+  readonly invalidBody: InboundHttpRequestBody;
+}): StreamedBodyConsumer => {
+  const { session, parser, isParseError, wrapResult, invalidBody } = options;
+  const cleanup = async (reason?: unknown): Promise<void> => {
+    await parser.abort(reason);
+    await session.discard(reason);
+  };
+  return {
+    session,
+    async feed(chunk: Uint8Array): Promise<boolean> {
+      try {
+        await parser.feed(chunk);
+        return true;
+      } catch (err) {
+        if (isParseError(err)) {
+          await cleanup(err);
+          return false;
+        }
+        throw err;
+      }
+    },
+    async finish(): Promise<InboundBodyReadResult> {
+      try {
+        const result = await parser.finish();
+        const hasPack = await session.commit();
+        return { body: wrapResult(result), offload: hasPack ? session : null };
+      } catch (err) {
+        await cleanup(err);
+        if (isParseError(err)) return { body: invalidBody, offload: null };
+        throw err;
+      }
+    },
+    abort: reason => parser.abort(reason),
+  };
 };
 
-// Reads a non-multipart body in one pass alongside streaming dump capture.
-// Routes without `spillSchema` decode inline immediately; routes with
-// `spillSchema` hold raw chunks in `pending` until
-// `INBOUND_JSON_OFFLOAD_BODY_THRESHOLD_BYTES` is declared or received, so
-// smaller bodies skip the `site_settings` lookup while larger chunked bodies
-// can replay those chunks into `createInboundJsonSpillParser`.
-const readAndParseNonMultipartHttpBody = async (
+// Reads an inbound HTTP body in one pass alongside streaming dump capture.
+// Formats starting in `pending` buffer raw chunks until
+// `INBOUND_OFFLOAD_BODY_THRESHOLD_BYTES` is declared or received, so smaller
+// bodies skip the `site_settings` lookup while larger bodies stream through an
+// inline or offloaded parser.
+const readAndParseStreamedHttpBody = async (
   rawBody: ReadableStream<Uint8Array>,
   declaredLength: number | null,
-  signal: AbortSignal,
   contentType: string,
   dump: DumpAccumulator | null,
-  auth: GatewayAuth,
   repo: Repo,
-  fileStore: FileStore,
-  spillSchema: JsonSpillSchema | undefined,
-): Promise<{
-  readonly body: InboundHttpRequestBody;
-  readonly offload: InboundJsonOffloadSession | null;
-}> => {
-  const createOffloadState = (schema: JsonSpillSchema): OffloadReadState => {
-    const session = new InboundJsonOffloadSession(auth.apiKey.id, repo, fileStore);
-    const parser = createInboundJsonSpillParser({
-      session,
-      spillSchema: schema,
-      auth,
-      signal,
-    });
-    return { kind: 'offload', session, parser };
-  };
-
-  let state: NonMultipartReadState;
-  if (spillSchema === undefined) {
-    state = { kind: 'inline', decoder: createTextBodyDecoder() };
-  } else if (declaredLength !== null && declaredLength >= INBOUND_JSON_OFFLOAD_BODY_THRESHOLD_BYTES) {
-    state = (await isInboundJsonOffloadEnabled(repo))
-      ? createOffloadState(spillSchema)
-      : { kind: 'inline', decoder: createTextBodyDecoder() };
+  format: StreamedBodyFormat,
+): Promise<InboundBodyReadResult> => {
+  let state: StreamedBodyReadState;
+  if (format.initialMode === 'invalid') {
+    state = { kind: 'invalid' };
+  } else if (format.initialMode === 'inline') {
+    state = { kind: 'active', consumer: format.createInline() };
+  } else if (declaredLength !== null && declaredLength >= INBOUND_OFFLOAD_BODY_THRESHOLD_BYTES) {
+    state = {
+      kind: 'active',
+      consumer: (await isInboundOffloadEnabled(repo))
+        ? format.createOffload()
+        : format.createInline(),
+    };
   } else {
-    state = { kind: 'pending', spillSchema, chunks: [] };
+    state = { kind: 'pending', chunks: [] };
   }
   let bodyByteLength = 0;
 
@@ -218,7 +249,7 @@ const readAndParseNonMultipartHttpBody = async (
       try {
         step = await reader.read();
       } catch (err) {
-        await cleanupOffloadState(state, err);
+        if (state.kind === 'active') await cleanupStreamedConsumer(state.consumer, err);
         await requestDump?.fail(err, formatStreamError(err));
         return { body: { kind: 'none' }, offload: null };
       }
@@ -231,91 +262,150 @@ const readAndParseNonMultipartHttpBody = async (
 
       if (state.kind === 'pending') {
         state.chunks.push(value);
-        if (bodyByteLength >= INBOUND_JSON_OFFLOAD_BODY_THRESHOLD_BYTES) {
+        if (bodyByteLength >= INBOUND_OFFLOAD_BODY_THRESHOLD_BYTES) {
           const chunks = state.chunks;
           state.chunks = [];
-          if (await isInboundJsonOffloadEnabled(repo)) {
-            const offloadState = createOffloadState(state.spillSchema);
-            state = offloadState;
-            chunks.reverse();
-            while (chunks.length > 0) {
-              if (!(await feedOffloadChunk(offloadState, chunks.pop()!))) {
-                chunks.length = 0;
-                state = { kind: 'invalid-json' };
-                break;
-              }
+          const consumer = (await isInboundOffloadEnabled(repo))
+            ? format.createOffload()
+            : format.createInline();
+          state = { kind: 'active', consumer };
+          chunks.reverse();
+          while (chunks.length > 0) {
+            if (!(await consumer.feed(chunks.pop()!))) {
+              chunks.length = 0;
+              state = { kind: 'invalid' };
+              break;
             }
-          } else {
-            const decoder = drainChunksIntoTextDecoder(chunks);
-            state = decoder === null ? { kind: 'invalid-json' } : { kind: 'inline', decoder };
           }
         }
-      } else if (state.kind === 'inline') {
-        if (!state.decoder.push(value)) {
-          state = { kind: 'invalid-json' };
-        }
-      } else if (state.kind === 'offload') {
-        if (!(await feedOffloadChunk(state, value))) {
-          state = { kind: 'invalid-json' };
+      } else if (state.kind === 'active') {
+        if (!(await state.consumer.feed(value))) {
+          state = { kind: 'invalid' };
         }
       }
     }
   } catch (err) {
-    await cleanupOffloadState(state, err);
+    if (state.kind === 'active') await cleanupStreamedConsumer(state.consumer, err);
     await requestDump?.fail(err, formatStreamError(err));
     throw err;
   } finally {
     reader.releaseLock();
   }
 
-  // Finish dump upload before joining decoded text (`pending`/`inline`) or
-  // finalizing the offload parser so dump compression buffers are released first.
+  // Finish dump upload before joining/parsing `pending` chunks, joining inline
+  // text, or finalizing the stream parser and pack commit so dump compression
+  // buffers are released first.
   await requestDump?.finish(bodyByteLength);
 
   if (bodyByteLength === 0) {
+    if (state.kind === 'active') await cleanupStreamedConsumer(state.consumer);
     return { body: { kind: 'none' }, offload: null };
   }
 
   if (state.kind === 'pending') {
-    const decoder = drainChunksIntoTextDecoder(state.chunks);
-    return { body: parseDecodedTextBody(decoder === null ? null : decoder.finish()), offload: null };
+    const chunks = state.chunks;
+    state.chunks = [];
+    return { body: await format.finishPending(chunks, bodyByteLength), offload: null };
   }
 
-  if (state.kind === 'inline') {
-    return { body: parseDecodedTextBody(state.decoder.finish()), offload: null };
+  if (state.kind === 'invalid') {
+    return { body: format.invalidBody, offload: null };
   }
 
-  if (state.kind === 'invalid-json') {
-    return { body: { kind: 'invalid-json' }, offload: null };
-  }
+  return await state.consumer.finish();
+};
 
-  try {
-    const parsed = await state.parser.finish();
-    const hasPack = await state.session.commit();
+const createJsonBodyFormat = (
+  signal: AbortSignal,
+  auth: GatewayAuth,
+  repo: Repo,
+  fileStore: FileStore,
+  spillSchema: JsonSpillSchema | undefined,
+): StreamedBodyFormat => ({
+  initialMode: spillSchema === undefined ? 'inline' : 'pending',
+  invalidBody: { kind: 'invalid-json' },
+  createInline: () => {
+    const decoder = createTextBodyDecoder();
     return {
-      body: { kind: 'json', value: parsed },
-      offload: hasPack ? state.session : null,
+      session: null,
+      feed: async chunk => decoder.push(chunk),
+      finish: async () => ({ body: parseDecodedTextBody(decoder.finish()), offload: null }),
+      abort: async () => {},
     };
-  } catch (err) {
-    await cleanupOffloadState(state, err);
-    if (err instanceof JsonStreamParseError) {
-      return { body: { kind: 'invalid-json' }, offload: null };
-    }
-    throw err;
-  }
-};
+  },
+  createOffload: () => {
+    const session = new InboundOffloadSession(auth.apiKey.id, repo, fileStore);
+    const parser = createInboundJsonSpillParser({
+      session,
+      spillSchema: spillSchema!,
+      auth,
+      signal,
+    });
+    return createOffloadParserConsumer({
+      session,
+      parser,
+      isParseError: err => err instanceof JsonStreamParseError,
+      wrapResult: value => ({ kind: 'json', value }),
+      invalidBody: { kind: 'invalid-json' },
+    });
+  },
+  finishPending: async chunks => {
+    const decoder = drainChunksIntoTextDecoder(chunks);
+    return parseDecodedTextBody(decoder === null ? null : decoder.finish());
+  },
+});
 
-// Reads a full inbound HTTP body into a Uint8Array (used for multipart
-// payloads that require contiguous boundary scanning). `streamError` surfaces
-// a client mid-upload abort as a non-null message for dump metadata.
-const readRequestBody = async (c: Context): Promise<{ bytes: Uint8Array; readonly streamError: string | null }> => {
-  if (c.req.raw.body === null) return { bytes: new Uint8Array(), streamError: null };
-  try {
-    return { bytes: new Uint8Array(await c.req.raw.arrayBuffer()), streamError: null };
-  } catch (err) {
-    return { bytes: new Uint8Array(), streamError: formatStreamError(err) };
-  }
-};
+const createMultipartBodyFormat = (
+  signal: AbortSignal,
+  contentType: string,
+  auth: GatewayAuth,
+  repo: Repo,
+  fileStore: FileStore,
+): StreamedBodyFormat => ({
+  initialMode: extractMultipartBoundary(contentType) === null ? 'invalid' : 'pending',
+  invalidBody: { kind: 'invalid-multipart' },
+  createInline: () => {
+    const parser = createMultipartStreamParser({ contentType, signal });
+    return {
+      session: null,
+      async feed(chunk: Uint8Array): Promise<boolean> {
+        try {
+          await parser.feed(chunk);
+          return true;
+        } catch (err) {
+          if (err instanceof MultipartParseError) return false;
+          throw err;
+        }
+      },
+      async finish(): Promise<InboundBodyReadResult> {
+        try {
+          return { body: { kind: 'multipart', parts: await parser.finish() }, offload: null };
+        } catch (err) {
+          if (err instanceof MultipartParseError) {
+            return { body: { kind: 'invalid-multipart' }, offload: null };
+          }
+          throw err;
+        }
+      },
+      abort: async () => {},
+    };
+  },
+  createOffload: () => {
+    const session = new InboundOffloadSession(auth.apiKey.id, repo, fileStore);
+    const parser = createInboundMultipartStreamParser({ session, contentType, signal });
+    return createOffloadParserConsumer({
+      session,
+      parser,
+      isParseError: err => err instanceof MultipartParseError,
+      wrapResult: parts => ({ kind: 'multipart', parts }),
+      invalidBody: { kind: 'invalid-multipart' },
+    });
+  },
+  finishPending: async (chunks, totalBytes) => {
+    const parts = await parseMultipartBytes(concatChunks(chunks, totalBytes), contentType);
+    return parts === null ? { kind: 'invalid-multipart' } : { kind: 'multipart', parts };
+  },
+});
 
 const readAndParseInboundHttpBody = async (
   c: Context,
@@ -323,81 +413,25 @@ const readAndParseInboundHttpBody = async (
   auth: GatewayAuth,
   bindings: ReturnType<typeof gatewayRuntimeBindingsFromContext>,
   spillSchema: JsonSpillSchema | undefined,
-): Promise<{
-  readonly body: InboundHttpRequestBody;
-  readonly offload: InboundJsonOffloadSession | null;
-}> => {
+): Promise<InboundBodyReadResult> => {
   const rawBody = c.req.raw.body;
   if (rawBody === null) return { body: { kind: 'none' }, offload: null };
 
+  const declaredLength = parseDeclaredContentLength(c.req.raw.headers.get('content-length'));
   const contentType = c.req.raw.headers.get('content-type');
-  if (contentType !== null && isMultipartFormDataMediaType(contentType)) {
-    const { bytes, streamError } = await readRequestBody(c);
-    await dump?.captureRequestBytes(bytes, contentType, streamError);
-    return { body: await parseHttpRequestBody(bytes, contentType), offload: null };
-  }
+  const isMultipart = contentType !== null && isMultipartFormDataMediaType(contentType);
+  const format = isMultipart
+    ? createMultipartBodyFormat(c.req.raw.signal, contentType, auth, bindings.repo, bindings.fileStore)
+    : createJsonBodyFormat(c.req.raw.signal, auth, bindings.repo, bindings.fileStore, spillSchema);
 
-  return await readAndParseNonMultipartHttpBody(
+  return await readAndParseStreamedHttpBody(
     rawBody,
-    parseDeclaredContentLength(c.req.raw.headers.get('content-length')),
-    c.req.raw.signal,
+    declaredLength,
     contentType ?? '',
     dump,
-    auth,
     bindings.repo,
-    bindings.fileStore,
-    spillSchema,
+    format,
   );
-};
-
-const fileToUploadedFile = async (file: File): Promise<UploadedFile> => ({
-  name: file.name,
-  mediaType: file.type,
-  bytes: new Uint8Array(await file.arrayBuffer()),
-});
-
-export const parseHttpRequestBody = async (
-  bytes: Uint8Array | null,
-  contentType?: string | null,
-): Promise<InboundHttpRequestBody> => {
-  if (bytes === null || bytes.byteLength === 0) return { kind: 'none' };
-
-  if (contentType !== undefined && contentType !== null && isMultipartFormDataMediaType(contentType)) {
-    const fast = parseMultipartZeroCopy(bytes, contentType);
-    if (fast.kind === 'ok') return { kind: 'multipart', parts: fast.parts };
-    if (fast.kind === 'fallback') {
-      try {
-        const form = await new Response(toOwnedBytes(bytes), {
-          headers: { 'content-type': contentType },
-        }).formData();
-        const parts: HttpMultipartPart[] = [];
-        for (const [name, value] of form.entries()) {
-          if (value instanceof File) {
-            parts.push({
-              name,
-              ...(value.type ? { contentType: value.type } : {}),
-              value: await fileToUploadedFile(value),
-            });
-          } else {
-            parts.push({ name, value });
-          }
-        }
-        return { kind: 'multipart', parts };
-      } catch {
-        return { kind: 'invalid-multipart' };
-      }
-    }
-    return { kind: 'invalid-multipart' };
-  }
-
-  let text: string;
-  try {
-    text = fatalUtf8Decoder.decode(bytes);
-  } catch {
-    return { kind: 'invalid-json' };
-  }
-
-  return parseDecodedTextBody(text);
 };
 
 const FLOWAY_AUTH_HEADERS = [
@@ -468,7 +502,7 @@ type DumpWriteSnapshot = Parameters<DumpAccumulator['writeCaptured']>[0];
 
 const schedulePostRequestWork = (
   runDump: (() => Promise<void>) | null,
-  offload: InboundJsonOffloadSession | null,
+  offload: InboundOffloadSession | null,
   drainHost: () => Promise<void>,
   waitUntil: BackgroundScheduler,
 ): void => {
@@ -491,7 +525,7 @@ const schedulePostRequestWork = (
 const submitPostRequestWrite = (
   dump: DumpAccumulator | null,
   buildSnapshot: () => DumpWriteSnapshot,
-  offload: InboundJsonOffloadSession | null,
+  offload: InboundOffloadSession | null,
   drainHost: () => Promise<void>,
   waitUntil: BackgroundScheduler,
 ): void => {
@@ -511,7 +545,7 @@ const submitPostRequestWrite = (
 
 const submitPostRequestDiscard = (
   dump: DumpAccumulator | null,
-  offload: InboundJsonOffloadSession | null,
+  offload: InboundOffloadSession | null,
   drainHost: () => Promise<void>,
   waitUntil: BackgroundScheduler,
 ): void => {
@@ -540,11 +574,12 @@ const launchInboundHttpCall = async (
 ): Promise<{
   readonly call: Promise<InboundHttpResponse>;
   readonly dump: DumpAccumulator | null;
-  readonly offload: InboundJsonOffloadSession | null;
+  readonly offload: InboundOffloadSession | null;
 }> => {
-  // Inbound body reading, dump staging, and JSON parsing stay inside this inner
+  // Inbound body reading, dump staging, and body parsing stay inside this inner
   // frame so `servePipelineHttp` retains only `{ call, dump, offload }` across
-  // `await call`, keeping raw strings and parsed payloads eligible for GC immediately.
+  // `await call`, keeping raw buffers, strings, and parsed payloads eligible for
+  // GC immediately.
   const dump = auth.apiKey.dumpRetentionSeconds === null
     ? null
     : new DumpAccumulator(
@@ -562,7 +597,7 @@ const launchInboundHttpCall = async (
         },
       );
 
-  let offload: InboundJsonOffloadSession | null = null;
+  let offload: InboundOffloadSession | null = null;
   try {
     const read = await readAndParseInboundHttpBody(c, dump, auth, bindings, spillSchema);
     offload = read.offload;
@@ -629,7 +664,7 @@ export const servePipelineHttp = async (
 
   let call: Promise<InboundHttpResponse> | null = null;
   let dump: DumpAccumulator | null = null;
-  let offload: InboundJsonOffloadSession | null = null;
+  let offload: InboundOffloadSession | null = null;
   let res: InboundHttpResponse;
   try {
     ({ call, dump, offload } = await launchInboundHttpCall(

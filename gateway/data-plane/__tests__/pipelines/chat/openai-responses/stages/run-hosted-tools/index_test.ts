@@ -1089,45 +1089,19 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       refreshedAt,
     });
 
-    // Track every 4 KiB chunk pull and cancellation on getStream() to prove header sniffing
-    // reads only the minimal prefix chunk and cancels immediately.
-    interface StreamReadRecord {
-      readonly key: string;
-      chunksPulled: number;
-      cancelled: boolean;
-    }
-    const streamReads: StreamReadRecord[] = [];
+    const fullGetKeys: string[] = [];
+    const rangedGetCalls: Array<{ readonly key: string; readonly offset: number; readonly length: number }> = [];
     const baseGet = files.get.bind(files);
-    const getSpy = vi.fn(async (key: string) => await baseGet(key));
-    const getStreamSpy = vi.fn(async (key: string): Promise<ReadableStream<Uint8Array> | null> => {
-      const full = await baseGet(key);
-      if (full === null) return null;
-      const record: StreamReadRecord = { key, chunksPulled: 0, cancelled: false };
-      streamReads.push(record);
-      let offset = 0;
-      const chunkSize = 4 * 1024;
-      return new ReadableStream<Uint8Array>({
-        pull(controller) {
-          if (offset >= full.byteLength) {
-            controller.close();
-            return;
-          }
-          record.chunksPulled += 1;
-          const end = Math.min(full.byteLength, offset + chunkSize);
-          controller.enqueue(full.subarray(offset, end));
-          offset = end;
-        },
-        cancel() {
-          record.cancelled = true;
-        },
-      }, { highWaterMark: 0 });
-    });
     const trackedFiles = {
       put: files.put.bind(files),
       putStream: files.putStream.bind(files),
       deleteKeys: files.deleteKeys.bind(files),
-      get: getSpy,
-      getStream: getStreamSpy,
+      get: async (key: string, range?: { readonly offset: number; readonly length: number }) => {
+        if (range === undefined) fullGetKeys.push(key);
+        else rangedGetCalls.push({ key, offset: range.offset, length: range.length });
+        return range === undefined ? await baseGet(key) : await baseGet(key, range);
+      },
+      getStream: files.getStream.bind(files),
     };
 
     const transcodeSpy = vi.fn(async (input: Uint8Array) => {
@@ -1153,10 +1127,9 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       };
     };
 
-    // 1. Supported spilled PNG + JPEG + WEBP sources: 0 image `fileStore.get` calls,
-    // prefix-only header sniff, streaming multipart upload, AND LazyText preservation for ChatGPT JSON.
+    // 1. Supported spilled PNG, JPEG, and WEBP sources stay lazy across multipart and ChatGPT JSON edits.
     let capturedEditRequest: OpenAIImagesEditsRequest | undefined;
-    let sniffRecordsSnapshot: StreamReadRecord[] = [];
+    let sniffRecordsSnapshot: Array<{ readonly key: string; readonly offset: number; readonly length: number }> = [];
     let streamedFormFiles: { name: string; type: string; bytes: Uint8Array }[] = [];
     let chatgptJsonPayload: Record<string, unknown> | undefined;
     let round = 0;
@@ -1186,7 +1159,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       },
       onImageEdits: async ({ model, payload }, scope) => {
         capturedEditRequest = payload;
-        sniffRecordsSnapshot = streamReads.map(r => ({ ...r }));
+        sniffRecordsSnapshot = rangedGetCalls.map(r => ({ ...r }));
 
         // Verify ChatGPT JSON path preserves LazyText ropes without calling fileStore.get.
         chatgptJsonPayload = serializeOpenAIImagesEditsJsonPayload(payload, model.id);
@@ -1251,16 +1224,15 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       action: 'edit',
       result: encodeBase64(new Uint8Array([1, 2, 3])),
     });
-    // Only 1 `fileStore.get` call in the entire request: `revised_prompt` (0 for PNG/JPEG/WEBP!).
-    expect(getSpy).toHaveBeenCalledTimes(1);
+    // The single full read is `ig_hist_jpeg`'s spilled `revised_prompt`.
+    expect(fullGetKeys).toHaveLength(1);
     expect(transcodeSpy).toHaveBeenCalledTimes(0);
 
-    // Header-prefix sniffing deduplicated the duplicate PNG (3 unique blobs: PNG, JPEG, WEBP)
-    // and cancelled each stream after reading only 1 chunk (4 KiB out of 40 KiB).
+    // Duplicate `msg_png` collapses to 3 unique blob sniffs (PNG, JPEG, WEBP).
     expect(sniffRecordsSnapshot).toHaveLength(3);
     for (const sniff of sniffRecordsSnapshot) {
-      expect(sniff.chunksPulled).toBe(1);
-      expect(sniff.cancelled).toBe(true);
+      expect(sniff.offset).toBe(0);
+      expect(sniff.length).toBe(12);
     }
 
     // All 4 upload sources in the OpenAIImagesEditsRequest stayed lazy with sniffed MIME types.
@@ -1303,9 +1275,8 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
 
     // 2. Spilled unsupported GIF source: header sniff detects GIF, unspills & transcodes ONCE
     // for duplicate references, and uploads eager image/webp bytes.
-    getSpy.mockClear();
-    getStreamSpy.mockClear();
-    streamReads.length = 0;
+    fullGetKeys.length = 0;
+    rangedGetCalls.length = 0;
     transcodeSpy.mockClear();
     let gifEditRequest: OpenAIImagesEditsRequest | undefined;
     let gifRound = 0;
@@ -1354,11 +1325,9 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     }));
 
     expect(gifRes.response.status, gifRes.bodyText).toBe(200);
-    // Duplicate GIF references collapsed to 1 prefix sniff + 1 full read + 1 transcode.
-    expect(streamReads).toHaveLength(1);
-    expect(streamReads[0]!.chunksPulled).toBe(1);
-    expect(streamReads[0]!.cancelled).toBe(true);
-    expect(getSpy).toHaveBeenCalledTimes(1);
+    expect(rangedGetCalls).toHaveLength(1);
+    expect(rangedGetCalls[0]).toMatchObject({ offset: 0, length: 12 });
+    expect(fullGetKeys).toHaveLength(1);
     expect(transcodeSpy).toHaveBeenCalledTimes(1);
     expect(transcodeSpy.mock.calls[0]![0]).toEqual(gifBytes);
     expect(gifEditRequest?.images).toHaveLength(2);
@@ -1430,9 +1399,9 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       refreshedAt,
     });
 
-    // 3a. Spilled lazy input_image_mask stays lazy with 0 fileStore.get calls and 1-chunk header sniff.
-    getSpy.mockClear();
-    streamReads.length = 0;
+    // 3a. Spilled lazy input_image_mask stays lazy with 0 full fileStore.get calls and 1 ranged header sniff.
+    fullGetKeys.length = 0;
+    rangedGetCalls.length = 0;
     transcodeSpy.mockClear();
     let maskEditRequest: OpenAIImagesEditsRequest | undefined;
     let maskRound = 0;
@@ -1479,10 +1448,9 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       },
     }));
     expect(maskRes.response.status, maskRes.bodyText).toBe(200);
-    expect(getSpy).toHaveBeenCalledTimes(0);
-    expect(streamReads).toHaveLength(1);
-    expect(streamReads[0]!.chunksPulled).toBe(1);
-    expect(streamReads[0]!.cancelled).toBe(true);
+    expect(fullGetKeys).toHaveLength(0);
+    expect(rangedGetCalls).toHaveLength(1);
+    expect(rangedGetCalls[0]).toMatchObject({ offset: 0, length: 12 });
     expect(maskEditRequest?.mask?.type).toBe('upload');
     if (maskEditRequest?.mask?.type === 'upload') {
       expect(isLazyUploadedFile(maskEditRequest.mask.file)).toBe(true);
@@ -1511,8 +1479,8 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
 
     // 3c. Mislabeled `data:image/png;base64,<GIF>` overrides MIME via header sniff and transcodes to WebP;
     // line-wrapped utf8-spilled PNG takes unspill fallback and uploads as eager PNG.
-    getSpy.mockClear();
-    streamReads.length = 0;
+    fullGetKeys.length = 0;
+    rangedGetCalls.length = 0;
     transcodeSpy.mockClear();
     let mixedEditRequest: OpenAIImagesEditsRequest | undefined;
     let mixedRound = 0;
@@ -1560,11 +1528,10 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       },
     }));
     expect(mixedRes.response.status, mixedRes.bodyText).toBe(200);
-    // 1 get for utf8-spilled line-wrapped PNG during registration + 1 get for mislabeled GIF transcode.
-    expect(getSpy).toHaveBeenCalledTimes(2);
-    expect(streamReads).toHaveLength(1);
-    expect(streamReads[0]!.chunksPulled).toBe(1);
-    expect(streamReads[0]!.cancelled).toBe(true);
+    // 1 full get for utf8-spilled line-wrapped PNG during registration + 1 full get for mislabeled GIF transcode.
+    expect(fullGetKeys).toHaveLength(2);
+    expect(rangedGetCalls).toHaveLength(1);
+    expect(rangedGetCalls[0]).toMatchObject({ offset: 0, length: 12 });
     expect(transcodeSpy).toHaveBeenCalledTimes(1);
     expect(transcodeSpy.mock.calls[0]![0]).toEqual(gifBytes);
     expect(mixedEditRequest?.images).toHaveLength(2);
