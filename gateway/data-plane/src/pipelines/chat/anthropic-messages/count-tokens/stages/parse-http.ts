@@ -5,6 +5,7 @@ import {
   type InboundHttpRequestBody,
 } from '../../../../common/index.ts';
 import { parseAnthropicMessagesHttpBody } from '../../lib/parse-http.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   defineStep,
   required,
@@ -27,7 +28,7 @@ export const parseAnthropicMessagesCountTokensHttpStage = defineStep({
     provides: {
       'inbound.http.headers': required<HttpHeaders>(),
       modelId: required<string>(),
-      payload: required<AnthropicMessagesPayload>(),
+      payload: required<AnthropicMessagesPayload<TextValue>>(),
       anthropicBeta: required<readonly string[]>(),
     },
   },

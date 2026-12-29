@@ -1,6 +1,6 @@
 import type { InboundHttpRequestBody } from '../../../common/index.ts';
 import { anthropicMessagesErrorBody } from './errors.ts';
-import { isJsonObject } from '@floway-dev/json-shared';
+import { isJsonObject, type TextValue } from '@floway-dev/json-shared';
 import {
   deleteHeader,
   getHeaders,
@@ -68,7 +68,7 @@ export const parseAnthropicMessagesHttpBody = (
   const anthropicBeta = parseAnthropicBetaHeader(
     rawBetas.length === 0 ? null : rawBetas.join(','),
   );
-  const payload = bodyWithoutModel as unknown as AnthropicMessagesPayload;
+  const payload = bodyWithoutModel as unknown as AnthropicMessagesPayload<TextValue>;
 
   return {
     ok: true as const,

@@ -40,7 +40,10 @@ import {
 } from './stages/route-target.ts';
 import type { TextValue } from '@floway-dev/json-shared';
 import { compose, defineStep, required } from '@floway-dev/pipeline';
-import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
+import {
+  ANTHROPIC_MESSAGES_PAYLOAD_SPILL_SCHEMA,
+  type AnthropicMessagesPayload,
+} from '@floway-dev/protocols/anthropic-messages';
 import {
   protocolOpSpaces,
   type ProtocolOperationResult,
@@ -118,4 +121,5 @@ export const anthropicMessagesCountTokensRoute = defineHttpRoute(
     ],
   }),
   renderAnthropicMessagesHostError,
+  ANTHROPIC_MESSAGES_PAYLOAD_SPILL_SCHEMA,
 );

@@ -1,5 +1,23 @@
 import { describe, expect, expectTypeOf, test } from 'vitest';
 
+import type {
+  ANTHROPIC_MESSAGES_PAYLOAD_SPILL_SCHEMA,
+  AnthropicMessagesPayload,
+} from '../src/anthropic-messages/index.ts';
+import type {
+  GEMINI_COUNT_TOKENS_PAYLOAD_SPILL_SCHEMA,
+  GEMINI_GENERATE_CONTENT_PAYLOAD_SPILL_SCHEMA,
+  GeminiCountTokensPayload,
+  GeminiGenerateContentPayload,
+} from '../src/gemini-generate-content/index.ts';
+import type {
+  OPENAI_CHAT_COMPLETIONS_PAYLOAD_SPILL_SCHEMA,
+  OpenAIChatCompletionsPayloadEx,
+} from '../src/openai-chat-completions/index.ts';
+import type {
+  OPENAI_IMAGES_EDITS_PAYLOAD_SPILL_SCHEMA,
+  OpenAIImageEditReference,
+} from '../src/openai-images/index.ts';
 import {
   canonicalizeOpenAIResponsesPayload,
   type OPENAI_RESPONSES_ITEM_SPILL_SCHEMA,
@@ -52,6 +70,44 @@ describe('protocol JsonSpillSchema bijective type alignment', () => {
       .toExtend<OpenAIResponsesRequestPayloadEx<TextValue>>();
     expectTypeOf<OpenAIResponsesRequestPayloadEx<TextValue>>()
       .toExtend<ApplySpillSchema<OpenAIResponsesRequestPayloadEx, typeof OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA>>();
+  });
+
+  test('Anthropic Messages schema matches <TText> in both directions', () => {
+    expectTypeOf<ApplySpillSchema<AnthropicMessagesPayload, typeof ANTHROPIC_MESSAGES_PAYLOAD_SPILL_SCHEMA>>()
+      .toExtend<AnthropicMessagesPayload<TextValue>>();
+    expectTypeOf<AnthropicMessagesPayload<TextValue>>()
+      .toExtend<ApplySpillSchema<AnthropicMessagesPayload, typeof ANTHROPIC_MESSAGES_PAYLOAD_SPILL_SCHEMA>>();
+  });
+
+  test('OpenAI Chat Completions schema matches <TText> in both directions', () => {
+    expectTypeOf<ApplySpillSchema<OpenAIChatCompletionsPayloadEx, typeof OPENAI_CHAT_COMPLETIONS_PAYLOAD_SPILL_SCHEMA>>()
+      .toExtend<OpenAIChatCompletionsPayloadEx<TextValue>>();
+    expectTypeOf<OpenAIChatCompletionsPayloadEx<TextValue>>()
+      .toExtend<ApplySpillSchema<OpenAIChatCompletionsPayloadEx, typeof OPENAI_CHAT_COMPLETIONS_PAYLOAD_SPILL_SCHEMA>>();
+  });
+
+  test('Gemini Generate Content and CountTokens schemas match <TText> in both directions', () => {
+    expectTypeOf<ApplySpillSchema<GeminiGenerateContentPayload, typeof GEMINI_GENERATE_CONTENT_PAYLOAD_SPILL_SCHEMA>>()
+      .toExtend<GeminiGenerateContentPayload<TextValue>>();
+    expectTypeOf<GeminiGenerateContentPayload<TextValue>>()
+      .toExtend<ApplySpillSchema<GeminiGenerateContentPayload, typeof GEMINI_GENERATE_CONTENT_PAYLOAD_SPILL_SCHEMA>>();
+
+    expectTypeOf<ApplySpillSchema<GeminiCountTokensPayload, typeof GEMINI_COUNT_TOKENS_PAYLOAD_SPILL_SCHEMA>>()
+      .toExtend<GeminiCountTokensPayload<TextValue>>();
+    expectTypeOf<GeminiCountTokensPayload<TextValue>>()
+      .toExtend<ApplySpillSchema<GeminiCountTokensPayload, typeof GEMINI_COUNT_TOKENS_PAYLOAD_SPILL_SCHEMA>>();
+  });
+
+  test('OpenAI Images Edits JSON schema matches OpenAIImageEditReference in both directions', () => {
+    interface OpenAIImagesEditsJsonWire<TText extends TextValue = string> {
+      model: string;
+      images: OpenAIImageEditReference<TText>[];
+      mask?: OpenAIImageEditReference<TText>;
+    }
+    expectTypeOf<ApplySpillSchema<OpenAIImagesEditsJsonWire, typeof OPENAI_IMAGES_EDITS_PAYLOAD_SPILL_SCHEMA>>()
+      .toExtend<OpenAIImagesEditsJsonWire<TextValue>>();
+    expectTypeOf<OpenAIImagesEditsJsonWire<TextValue>>()
+      .toExtend<ApplySpillSchema<OpenAIImagesEditsJsonWire, typeof OPENAI_IMAGES_EDITS_PAYLOAD_SPILL_SCHEMA>>();
   });
 });
 

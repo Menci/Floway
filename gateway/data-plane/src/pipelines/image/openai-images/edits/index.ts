@@ -24,6 +24,7 @@ import {
 import { openaiImagesEditsTarget } from '../target.ts';
 import { parseOpenAIImagesEditsHttpStage } from './stages/parse-http.ts';
 import { compose } from '@floway-dev/pipeline';
+import { OPENAI_IMAGES_EDITS_PAYLOAD_SPILL_SCHEMA } from '@floway-dev/protocols/openai-images';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
 const editWantsStream = (stream: unknown): boolean =>
@@ -69,4 +70,5 @@ export const openaiImagesEditsRoute = defineHttpRoute(
     ],
   }),
   renderOpenAIHostError,
+  OPENAI_IMAGES_EDITS_PAYLOAD_SPILL_SCHEMA,
 );

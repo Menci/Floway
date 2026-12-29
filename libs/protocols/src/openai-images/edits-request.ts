@@ -30,12 +30,12 @@ interface UploadedOpenAIImagesEditsSource {
 
 interface InlineOpenAIImagesEditsSource {
   readonly type: 'inline';
-  readonly reference: OpenAIImageEditReference & { image_url: TextValue };
+  readonly reference: OpenAIImageEditReference<TextValue> & { image_url: TextValue };
 }
 
 interface ReferencedOpenAIImagesEditsSource {
   readonly type: 'reference';
-  readonly reference: OpenAIImageEditReference;
+  readonly reference: OpenAIImageEditReference<TextValue>;
 }
 
 export type OpenAIImagesEditsSource =
@@ -78,7 +78,7 @@ const toUploadedFile = (source: OpenAIImagesEditsSource, index: number): Uploade
   return { name: `image-${index}`, mediaType: parsed.mimeType, bytes };
 };
 
-const jsonReference = (source: OpenAIImagesEditsSource): OpenAIImageEditReference => {
+const jsonReference = (source: OpenAIImagesEditsSource): OpenAIImageEditReference<TextValue> => {
   if (source.type === 'inline' || source.type === 'reference') return source.reference;
   if (isLazyUploadedFile(source.file)) {
     return {
