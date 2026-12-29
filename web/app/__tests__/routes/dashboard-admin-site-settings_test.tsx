@@ -82,7 +82,7 @@ it('renders the stored name and saves a trimmed replacement and offload mode int
   });
 });
 
-it('shows Default (Off) on Node runtime and allows saving Off and Default back to null', async () => {
+it('shows Off (Default) on Node runtime and allows saving Off and Default back to null', async () => {
   const requests: Array<{ url: string; init: RequestInit | undefined }> = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     requests.push({ url: String(input), init });

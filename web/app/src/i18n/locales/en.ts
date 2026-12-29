@@ -1996,7 +1996,7 @@ const en = {
         name: 'Site name',
         nameHint: 'Shown next to the logo and in the browser title. Leave blank to use Floway.',
         namePlaceholder: 'Floway',
-        defaultValue: 'Default ({{value}})',
+        defaultValue: '{{value}} (Default)',
         offloadLargeRequestFields: {
           title: 'Offload large request fields',
           description: 'For JSON requests of 4 MB or larger, stream large fields such as Base64 media through file storage to keep memory usage low; prevents out-of-memory errors with extra storage I/O',

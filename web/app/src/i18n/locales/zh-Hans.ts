@@ -1970,7 +1970,7 @@ const zhHansCN = {
         name: '站点名称',
         nameHint: '显示在图标旁和浏览器标题中。留空则默认显示 Floway。',
         namePlaceholder: 'Floway',
-        defaultValue: '默认（{{value}}）',
+        defaultValue: '{{value}}（默认）',
         offloadLargeRequestFields: {
           title: '暂存大请求字段',
           description: '对达到 4 MB 的 JSON 请求，将大型字段（如 Base64 媒体或文档）流式暂存至文件存储以降低内存占用；可避免内存溢出，但会增加存储读写开销',
