@@ -110,11 +110,34 @@ references below plus the verified Windows 11 25H2 baseline table recorded here:
    - `microsoft/devhome` (`d52734ce0e33a82af3313d24c3c2979c37b68bab`) — matches
      pinned `BreadcrumbBar` and flush-left empty/list states. *Diverges*: keeps
      stock `NavigationViewContentGridBorderThickness="1,1,0,0"`.
+3. **Public live-tree and unmodified-screenshot Windows 11 `SystemSettings.exe` references** —
+   useful for verifying closed-source `SystemSettings.exe` XAML element paths and
+   unmodified pixel proportions without a Windows 11 host:
+   - `ramensoftware/windows-11-settings-styling-guide` (`16addbe6852a7bcc1864b8933260bd0169862a46`) —
+     community catalog of live `SystemSettings.exe` visual-tree target paths
+     (`RootPage`, `CategoryPage`, `L2Page`, `UserProfileControl`, `EntityItem`,
+     `SettingsListView`) plus unmodified baseline screenshots (for example
+     `Themes/Densy/screenshot_before.png`). Read only the documented target paths
+     and baseline screenshots; never copy theme override styles.
+   - `ramensoftware/windhawk-mods` (`mods/hide-microsoft-account.wh.cpp`,
+     `8029cbff698152ca2183ac58000b1b526e6ed63e`, and its companion screenshot
+     `akilluminati47/hide-microsoft-account` `c96807bc51f30f902b725a790806f45c333f8f06`
+     `screenshot.png`) — documents `SystemSettings.exe`'s live account identity
+     elements (`TextBlock`, WinUI 2 `PersonPicture`, `UserImageGrid`,
+     `ProfileImageEllipse`) across the sidebar card, Home, Accounts, and Your info
+     pages, together with a 100%-DPI dark-mode Accounts header capture.
+   - `git-ecosystem/git-credential-manager` (`bfddd8255306701382e1e232471073aff997d10b`,
+     `docs/img/broker-msadisconnect-win11.png` and
+     `docs/img/broker-manageaccounts-win11.png`) — official Microsoft-maintained
+     150%-DPI light-mode captures of unmodified Windows 11 `Accounts > Your info`
+     and `Accounts > Your accounts` pages showing header-to-card rhythm and
+     typography hierarchy.
 
 ### Windows 11 Settings vs stock WinUI 3 anti-inversion table
 
 Verified against Windows 11 25H2 (Build 26200) `Windows.UI.SettingsAppThreshold.pri`
 (`RootPage.xbf`, `L2Page.xbf`, `CategoryPage.xbf`, `SettingsPageHost.xbf`,
+`HeroUserControl.xbf`, `Templates2.xbf`, `AccountsPicturePageViewModel2.xbf`,
 `Styles2.xbf`, `CardViewStyles.xbf`, `Colors.xbf`) and `SystemSettings.dll`.
 Consult this table before proposing options or auditing shell UI so stock
 `NavigationView` defaults are never presented as Windows 11 Settings (and
@@ -129,6 +152,7 @@ Windows 11 Settings traits are never mislabelled as Floway departures):
 | Single-column `MaxWidth` & alignment | `1000px` (`EntityItemPageTemplateWidthCap=1000`) on content and `BreadcrumbBar` header; centered past `1350px` | Unconstrained or `1064px` (`WinUI-Gallery`) | `1000px` on content and `PageHeader`, **left-aligned** (Floway product decision so header titles stay anchored across settings pages and full-width workspaces) |
 | Corner radius hierarchy | Outer container cards (`CardView`, summary tiles) `8px`; settings rows & expanders `4px` (`OverlayCornerRadius` vs `ControlCornerRadius`) | Inline controls `4px`; no container card control | `Panel` (`.fui-Card`) `8px`; `SettingsCard` / `SettingsExpander` `4px` |
 | Expander chevron & sub-rows | `44px` trailing `ChevronColumn` (`4px` gap + `32px` chevron + `8px` margin) on both header and child rows; iconless child rows align to header text | Same `44px` trailing padding in Community Toolkit `SettingsExpander` | `44px` trailing gutter (`4px` action margin + `32px` chevron + `8px` padding); iconless expanders drop the icon column indent |
+| Accounts / Your info profile header | Frameless on Mica canvas (`HeroUserControl.xbf` `Margin="0,0,0,14"` + `VisualGrid Margin="0,12,16,12"` + `Templates2.xbf`): `92px` circular avatar (`UserAccountEllipseDimension=92`, `MaxHeight=96`) + `16px` gap + vertically centered 0-spacing plain-text stack (`18/24` Regular `PrimaryTextBrush` name with `UppercaseConverter`, `14/20` Regular `SecondaryTextBrush` email, `14/20` Regular `SecondaryTextBrush` `Administrator` with no icon) | No built-in account hero control | Matches Windows 11 Settings geometry (`92px` avatar, `16px` gap, `18/24` + `14/20` plain-text stack); omits the email line when unset and always renders the role line (`Administrator` / `Standard user`) |
 | Narrow/mobile top bar | `AppTitleBar.MinHeight = 48px`, `SeparatorBrush = #00FFFFFF` (no bottom divider in light/dark) | Top bar with divider depending on app chrome | `48px` height, no bottom divider |
 
 When presenting design options to the operator, label each option accurately by

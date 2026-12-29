@@ -1521,6 +1521,7 @@ const zhHansCN = {
         },
         role: {
           admin: '管理员',
+          standard: '标准用户',
         },
         singleSignOn: {
           description: '单点登录账号：{{username}}',
@@ -1954,14 +1955,17 @@ const zhHansCN = {
     settings: {
       account: {
         title: '设置',
-        profile: '个人资料',
+        account: '账号',
         appearance: '外观',
-        security: '安全',
         developer: '开发者',
         email: {
           title: '邮箱',
-          description: '可选。可用于登录并通过 WeAvatar 展示你的头像。',
+          editTitle: '修改邮箱',
+          description: '用于登录和显示头像',
+          descriptionSso: '用于显示头像',
+          notSet: '未设置',
           placeholder: 'name@example.com',
+          removeHint: '留空保存可移除邮箱。',
           save: '保存',
           updated: '邮箱已更新',
           invalid: '请输入有效的邮箱地址。',

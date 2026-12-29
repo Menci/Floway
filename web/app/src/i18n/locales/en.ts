@@ -1532,6 +1532,7 @@ const en = {
         },
         role: {
           admin: 'Administrator',
+          standard: 'Standard user',
         },
         singleSignOn: {
           description: 'Single sign-on account: {{username}}',
@@ -1980,14 +1981,17 @@ const en = {
     settings: {
       account: {
         title: 'Settings',
-        profile: 'Profile',
+        account: 'Account',
         appearance: 'Appearance',
-        security: 'Security',
         developer: 'Developer',
         email: {
           title: 'Email',
-          description: 'Optional. Used to sign in and display your avatar via WeAvatar.',
+          editTitle: 'Edit email',
+          description: 'Used to sign in and display your avatar',
+          descriptionSso: 'Used to display your avatar',
+          notSet: 'Not set',
           placeholder: 'name@example.com',
+          removeHint: 'Leave blank to remove.',
           save: 'Save',
           updated: 'Email updated',
           invalid: 'Enter a valid email address.',
