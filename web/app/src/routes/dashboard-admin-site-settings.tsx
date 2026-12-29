@@ -31,8 +31,18 @@ type OffloadChoice = 'default' | 'on' | 'off';
 const offloadChoiceFor = (value: boolean | null): OffloadChoice =>
   value === null ? 'default' : value ? 'on' : 'off';
 
-const offloadSettingFor = (choice: OffloadChoice): boolean | null =>
-  choice === 'default' ? null : choice === 'on';
+const offloadSettingFor = (choice: string): boolean | null => {
+  switch (choice) {
+  case 'default':
+    return null;
+  case 'on':
+    return true;
+  case 'off':
+    return false;
+  default:
+    throw new RangeError(`Unexpected offload choice: ${choice}`);
+  }
+};
 
 interface LoaderData {
   siteName: string | null;
@@ -181,7 +191,7 @@ export default function DashboardAdminSiteSettings({ loaderData }: Route.Compone
                         listWidth="content"
                         onOptionSelect={(_, data) => {
                           if (data.optionValue === undefined) return;
-                          field.onChange(offloadSettingFor(data.optionValue as OffloadChoice));
+                          field.onChange(offloadSettingFor(data.optionValue));
                         }}
                         positioning={DROPDOWN_POSITIONING}
                         selectedOptions={[choice]}
