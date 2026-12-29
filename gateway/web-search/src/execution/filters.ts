@@ -23,6 +23,17 @@ interface DomainRule {
   readonly path: readonly string[] | undefined;
 }
 
+// Compare UTF-8 paths in URL form. Decode only unreserved bytes so %2F and
+// %2A never become a path separator or a wildcard.
+// https://www.rfc-editor.org/rfc/rfc3987#section-3.1
+// https://www.rfc-editor.org/rfc/rfc3986#section-6.2.2.2
+const normalizePath = (path: string): string =>
+  path.replace(/%[\da-f]{2}|[^\x21-\x7e]+/gi, part => {
+    if (!part.startsWith('%')) return encodeURIComponent(part.toWellFormed());
+    const char = String.fromCharCode(Number.parseInt(part.slice(1), 16));
+    return /[\w.~-]/.test(char) ? char : part.toUpperCase();
+  });
+
 const parseRules = (entries: readonly string[] | undefined): DomainRule[] | undefined => {
   if (entries === undefined || entries.length === 0) return undefined;
   return entries.flatMap(entry => {
@@ -30,7 +41,7 @@ const parseRules = (entries: readonly string[] | undefined): DomainRule[] | unde
     const slash = value.indexOf('/');
     const host = normalizeDomainEntry(slash < 0 ? value : value.slice(0, slash));
     if (host === null) return [];
-    const path = slash < 0 ? undefined : value.slice(slash).split('*');
+    const path = slash < 0 ? undefined : normalizePath(value.slice(slash)).split('*');
     // Both "/" and "/*" cover every path, even when only the target host is known.
     return [{ host, path: path?.join('') === '/' ? undefined : path }];
   });
@@ -78,8 +89,9 @@ export const resolveDomains = (filters: SearchFilters, queryDomains?: readonly s
       return false;
     }
     const host = url.hostname.replace(/\.$/, '');
+    const pathname = normalizePath(url.pathname);
     const matches = (rule: DomainRule) =>
-      within(host, rule.host) && (!rule.path || matchesPath(url.pathname, rule.path));
+      within(host, rule.host) && (!rule.path || matchesPath(pathname, rule.path));
     if (host === '' || blocked?.some(matches)) return false;
     if (scoped && !scoped.some(domain => within(destinationHost ?? host, domain))) return false;
     if (destinationHost === undefined) return allowed === undefined || allowed.some(matches);

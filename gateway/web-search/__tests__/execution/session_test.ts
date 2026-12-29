@@ -125,6 +125,12 @@ test('treats empty domain lists as unrestricted and enforces path segment bounda
     'https://example.com/docs-evil/secret',
     'https://example.com/a/byz/b',
     'https://example.com/a/x/byz',
+    'https://example.com/%e6%96%87%e6%a1%a3/指南',
+    'https://example.com/文档库',
+    'https://example.com/%64ocs',
+    'https://example.com/docs/%70rivate',
+    'https://example.com/docs%2Fguide',
+    'https://example.com/docs/%2a',
   ];
   const { session } = sessionFor({
     search: async () => ({ type: 'ok', results: urls.map(url => ({ title: url, url, content: [] })) }),
@@ -137,7 +143,10 @@ test('treats empty domain lists as unrestricted and enforces path segment bounda
   expect(unrestricted.outcomes).toMatchObject([{ status: 'ok', value: { hits: urls.map(url => ({ url })) } }]);
   const scoped = await session.execute({
     operations: [{ kind: 'search', id: 2, query: 'docs' }],
-    filters: { allowedDomains: ['example.com/docs', 'example.com/a/*/b'] },
+    filters: {
+      allowedDomains: ['example.com/docs', 'example.com/a/*/b', 'example.com/文档'],
+      blockedDomains: ['example.com/docs/private', 'example.com/docs/%2A'],
+    },
   }, signal);
   expect(scoped.outcomes).toMatchObject([{
     status: 'ok',
@@ -146,6 +155,8 @@ test('treats empty domain lists as unrestricted and enforces path segment bounda
         { url: 'https://example.com/docs' },
         { url: 'https://example.com/docs/guide' },
         { url: 'https://example.com/a/byz/b' },
+        { url: 'https://example.com/%e6%96%87%e6%a1%a3/指南' },
+        { url: 'https://example.com/%64ocs' },
       ],
     },
   }]);
