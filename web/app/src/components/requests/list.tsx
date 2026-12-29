@@ -20,8 +20,9 @@ import { RequestFilters } from './filters';
 import { errorLabel, requestSeverity, totalTokens } from './format';
 import { sortApiKeysByName, type DumpMetadata } from '@floway-dev/gateway-contracts';
 import { useLocale } from '@floway-dev/web-i18n';
-import { formatDuration, formatBytes, formatCompactCount, dateTime, relativeTime, shortDate, NO_READING, useMediaQuery, useNow } from '@floway-dev/web-lib';
+import { formatDuration, formatBytes, formatCompactCount, NO_READING, useMediaQuery } from '@floway-dev/web-lib';
 import {
+  AdaptiveTime,
   EmptyState,
   Checkbox,
   Dropdown,
@@ -199,7 +200,6 @@ interface RowProps {
   exportIds: Set<string>;
   onToggleExport: (id: string) => void;
   addressOfRecord: (recordId: string) => string;
-  now: number;
   onSelect: (recordId: string) => void;
   records: DumpMetadata[];
   selectedId: string | null;
@@ -214,7 +214,6 @@ interface RequestRowContentProps {
   focusable: boolean;
   index: number;
   isLast: boolean;
-  now: number;
   onSelect: (recordId: string) => void;
   onToggleExport: (id: string) => void;
   record: DumpMetadata;
@@ -239,7 +238,6 @@ const areRowContentPropsEqual = (prev: RequestRowContentProps, next: RequestRowC
   && prev.isLast === next.isLast
   && prev.selected === next.selected
   && prev.index === next.index
-  && prev.now === next.now
   && prev.record === next.record
   && prev.addressOfRecord === next.addressOfRecord
   && prev.onSelect === next.onSelect
@@ -253,7 +251,6 @@ function RequestRow({
   exportIds,
   exportable,
   index,
-  now,
   onSelect,
   onToggleExport,
   records,
@@ -273,7 +270,6 @@ function RequestRow({
       focusable={selected || (selectedId === null && index === 0)}
       index={index}
       isLast={index === records.length - 1}
-      now={now}
       onSelect={onSelect}
       onToggleExport={onToggleExport}
       record={record}
@@ -292,7 +288,6 @@ const RequestRowContent = memo(function RequestRowContent({
   focusable,
   index,
   isLast,
-  now,
   onSelect,
   onToggleExport,
   record,
@@ -340,15 +335,13 @@ const RequestRowContent = memo(function RequestRowContent({
           <Text size={300} className="min-w-0 font-mono" truncate wrap={false}>
             {record.model ?? t('requests.unknownModel')}
           </Text>
-          {/* These triggers stay unfocusable: the row is an `option` under a
-            roving tabindex, and a focusable descendant breaks that stop. */}
-          <Tooltip content={dateTime(record.startedAt, locale)} relationship="description">
-            <Text size={200} className="ml-auto shrink-0 text-fui-fg3">
-              {/* The narrow style, alone in the app: a trailing column in a dense
-                virtualized row has to fit "4m ago" beside the model name. */}
-              {relativeTime(record.startedAt, locale, { now, style: 'narrow' }) ?? shortDate(record.startedAt, locale)}
-            </Text>
-          </Tooltip>
+          {/* This trigger stays unfocusable: the row is an `option` under a
+            roving tabindex, and a focusable descendant breaks that stop.
+            The narrow style keeps a dense virtualized row compact ("4m ago")
+            beside the model name. */}
+          <Text size={200} className="ml-auto shrink-0 text-fui-fg3">
+            <AdaptiveTime focusable={false} intervalMs={30_000} style="narrow" value={record.startedAt} />
+          </Text>
         </div>
         <div className="flex items-center gap-2 min-w-0">
           <Tooltip content={`${record.method} ${record.path}`} relationship="description">
@@ -409,7 +402,6 @@ export function RequestListPanel(props: RequestListProps) {
   const onToggleExport = useCallback((id: string) => setExportIds(current => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; }), []);
   const [listRef, setListRef] = useState<ListImperativeAPI | null>(null);
   const { hostProps } = useScrollAreaHost({ axes: 'vertical', noTabIndex: true, viewport: listRef?.element ?? null });
-  const now = useNow(30_000);
   const compact = useMediaQuery(COMPACT_QUERY);
   const [toolsOpen, setToolsOpen] = useState(false);
   const toolsShown = !compact || toolsOpen || !props.onFilterChange;
@@ -437,12 +429,11 @@ export function RequestListPanel(props: RequestListProps) {
     compact, exportable,
     exportIds, onToggleExport,
     addressOfRecord: props.addressOfRecord,
-    now,
     onSelect: onRecordChange,
     records,
     selectedId: props.selectedRecordId,
     selectByIndex,
-  }), [compact, exportable, exportIds, onToggleExport, now, onRecordChange, props.addressOfRecord, records, props.selectedRecordId, selectByIndex]);
+  }), [compact, exportable, exportIds, onToggleExport, onRecordChange, props.addressOfRecord, records, props.selectedRecordId, selectByIndex]);
 
   return (
     <div className="h-full min-h-0 flex flex-col">

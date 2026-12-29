@@ -23,7 +23,7 @@ import {
 import { EditorIconButton, useUiTextEditorPortal } from './editor-icon-button';
 import { useEditorTranslation } from './use-editor-t';
 import { supportedLanguages } from '@floway-dev/web-i18n';
-import { dateTime, relativeTime, shortDate, useNow } from '@floway-dev/web-lib';
+import { adaptiveTime, dateTime, useNow } from '@floway-dev/web-lib';
 import { copyToClipboard, useCopyToClipboard } from '@floway-dev/web-ui';
 import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
 import {
@@ -700,10 +700,9 @@ export function EditsPanel({
           {historySessions.map(session => {
             const archivedMs = Date.parse(session.archivedAt);
             const validDate = !Number.isNaN(archivedMs);
-            const rel = validDate
-              ? relativeTime(session.archivedAt, locale, { now: Math.max(now, archivedMs) })
+            const timeLabel = validDate
+              ? adaptiveTime(session.archivedAt, locale, { now })
               : session.archivedAt;
-            const timeLabel = rel ?? shortDate(session.archivedAt, locale);
             const titleText = validDate ? dateTime(session.archivedAt, locale) : session.archivedAt;
             return (
               <div

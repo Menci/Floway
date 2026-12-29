@@ -25,7 +25,7 @@ import { modelValidationIssues } from './model-validation';
 import { UpstreamOptionsEditor } from './options';
 import type { UpstreamModelConfig } from '@floway-dev/upstream-shared';
 import { useLocale } from '@floway-dev/web-i18n';
-import { dateTime, relativeTime, useEntryRewrite, useMediaQuery, useNow } from '@floway-dev/web-lib';
+import { adaptiveTime, dateTime, useEntryRewrite, useMediaQuery, useNow } from '@floway-dev/web-lib';
 import {
   BackNavigationButton,
   ConfirmDialog,
@@ -588,7 +588,7 @@ function ModelsCacheStatus({ cache }: { cache: UpstreamRecord['modelsCache'] }) 
     : now - cache.fetchedAt < 10_000
       ? t('models.editor.cacheFetchedNow')
       : t('models.editor.cacheFetched', {
-          time: relativeTime(cache.fetchedAt, locale, { now }) ?? dateTime(cache.fetchedAt, locale),
+          time: adaptiveTime(cache.fetchedAt, locale, { now }),
         });
   const detail = lastError
     ? t('models.editor.cacheErrorDetail', { message: modelErrorExcerpt(lastError.message, MODEL_ERROR_EDITOR_LENGTH), time: dateTime(lastError.at, locale) })

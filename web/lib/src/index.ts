@@ -48,6 +48,8 @@ export {
   formatTokenRateFromTpot,
 } from './format-number';
 export {
+  adaptiveTime,
+  adaptiveTimeParts,
   dateTime,
   formatDate,
   numericDate,
@@ -55,6 +57,9 @@ export {
   numericTime,
   relativeTime,
   shortDate,
+  shortDateRange,
+  type AdaptiveTimeOptions,
+  type AdaptiveTimeParts,
 } from './format-time';
 export {
   hexToOklchHue,
