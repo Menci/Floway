@@ -1999,7 +1999,7 @@ const en = {
         defaultValue: '{{value}} (Default)',
         offloadLargeRequestFields: {
           title: 'Offload large request fields',
-          description: 'For JSON requests of 4 MB or larger, stream large fields such as Base64 media through file storage to keep memory usage low; prevents out-of-memory errors with extra storage I/O',
+          description: 'Stream large fields (e.g. Base64 media) through file storage to prevent OOM with extra storage I/O',
         },
         save: 'Save',
         updated: 'Site settings saved',
