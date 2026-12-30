@@ -302,6 +302,17 @@ const en = {
               description: 'Set `tool_choice` to none whenever `tools` is an empty array',
               details: 'Some upstreams reject requests that send an empty `tools: []` array without disabling `tool_choice`.\nWhen enabled, Floway sets `tool_choice` to none whenever the tool list is empty (Anthropic Messages, OpenAI Chat Completions, OpenAI Responses, and Gemini).',
             },
+            openaiChatCompletionsTargetProtocol: {
+              label: 'Target protocol',
+              description: 'Target protocol used when translating requests for models without this endpoint',
+              details: 'Models with native OpenAI Chat Completions always route natively.\nWhen a model does not declare OpenAI Chat Completions, choose which enabled upstream protocol receives translated requests (falls back to Floway’s default preference if the selected protocol is unavailable on a model).',
+              values: {
+                auto: 'Auto',
+                anthropicMessages: 'Anthropic Messages',
+                openaiResponses: 'OpenAI Responses',
+                geminiGenerateContent: 'Gemini GenerateContent',
+              },
+            },
             openaiChatCompletionsMaxTokensParam: {
               label: 'Output limit field name',
               description: 'Parameter name used for the output token limit when forwarding upstream',
@@ -351,6 +362,17 @@ const en = {
               values: {
                 native: 'Native',
                 shim: 'Floway handled',
+              },
+            },
+            openaiResponsesTargetProtocol: {
+              label: 'Target protocol',
+              description: 'Target protocol used when translating requests for models without this endpoint',
+              details: 'Models with native OpenAI Responses always route natively.\nWhen a model does not declare OpenAI Responses, choose which enabled upstream protocol receives translated requests (falls back to Floway’s default preference if the selected protocol is unavailable on a model).',
+              values: {
+                auto: 'Auto',
+                anthropicMessages: 'Anthropic Messages',
+                openaiChatCompletions: 'OpenAI Chat Completions',
+                geminiGenerateContent: 'Gemini GenerateContent',
               },
             },
             openaiResponsesDisableThinkingStyle: {
@@ -450,6 +472,17 @@ const en = {
                 highest: 'Highest thinking effort',
               },
             },
+            anthropicMessagesTargetProtocol: {
+              label: 'Target protocol',
+              description: 'Target protocol used when translating requests for models without this endpoint',
+              details: 'Models with native Anthropic Messages always route natively.\nWhen a model does not declare Anthropic Messages, choose which enabled upstream protocol receives translated requests (falls back to Floway’s default preference if the selected protocol is unavailable on a model).',
+              values: {
+                auto: 'Auto',
+                openaiResponses: 'OpenAI Responses',
+                openaiChatCompletions: 'OpenAI Chat Completions',
+                geminiGenerateContent: 'Gemini GenerateContent',
+              },
+            },
             anthropicMessagesWebSearch: {
               label: 'Web search',
               description: 'Let the upstream run web search tools or run them via Floway’s search backend',
@@ -472,6 +505,17 @@ const en = {
               label: 'Remove Claude Code billing attribution',
               description: 'Strip Claude Code billing headers and beta flag from Anthropic requests',
               details: 'Claude Code adds `x-anthropic-billing-header` lines and `cch=<hex>` markers to `system`, plus the `claude-code-20250219` `anthropic-beta` flag, so Anthropic bills requests against a Claude Code subscription.\nKeep this **on** for every upstream other than a Claude Code subscription (including Anthropic API keys): elsewhere these markers break prompt caching, and on Anthropic API-key accounts they cause “credit balance is too low” errors because Max/Team monthly API credits do not cover Claude Code billing.\nKeep this **off** for Claude Code subscription upstreams so requests count against the subscription quota.',
+            },
+            geminiGenerateContentTargetProtocol: {
+              label: 'Target protocol',
+              description: 'Target protocol used when translating chat requests for models without this endpoint',
+              details: 'Models with native Gemini GenerateContent always route natively.\nWhen a model does not declare Gemini GenerateContent, choose which enabled upstream protocol receives translated chat requests (falls back to Floway’s default preference if the selected protocol is unavailable on a model).',
+              values: {
+                auto: 'Auto',
+                openaiChatCompletions: 'OpenAI Chat Completions',
+                anthropicMessages: 'Anthropic Messages',
+                openaiResponses: 'OpenAI Responses',
+              },
             },
             geminiGenerateContentWebSearch: {
               label: 'Google Search grounding',

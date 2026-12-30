@@ -25,7 +25,7 @@ const geminiGenerateContentChatTargetPicker = chatTargetPicker([
   'openaiChatCompletions',
   'anthropicMessages',
   'openaiResponses',
-]);
+], 'geminiGenerateContentTargetProtocol');
 
 const geminiImageGenerationTargetPicker = imageTargetPicker(
   'geminiGenerateContent',
@@ -56,7 +56,7 @@ const findGeminiGenerateContentTarget = (
   }
   if (!modelSupportsTextOutput(model)) return null;
   return geminiGenerateContentChatTargetPicker.canServe(model.endpoints)
-    ? geminiGenerateContentChatTargetPicker.pick(model.endpoints)
+    ? geminiGenerateContentChatTargetPicker.pick(model)
     : null;
 };
 

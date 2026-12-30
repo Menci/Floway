@@ -12,7 +12,7 @@ export const openaiChatCompletionsTargetPicker = chatTargetPicker([
   'anthropicMessages',
   'openaiResponses',
   'geminiGenerateContent',
-]);
+], 'openaiChatCompletionsTargetProtocol');
 
 // ── Target request shaping (shared by native and translated requests) ─────────
 

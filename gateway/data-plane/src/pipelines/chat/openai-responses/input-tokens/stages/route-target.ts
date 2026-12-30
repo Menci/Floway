@@ -39,7 +39,7 @@ export const openaiResponsesInputTokensTargetPicker = countTokensTargetPicker([
   'openaiResponses',
   'anthropicMessages',
   'geminiGenerateContent',
-]);
+], 'openaiResponsesTargetProtocol');
 
 const invalidCountResponseError = (message: string) =>
   openaiResponsesInputErrorBody({ message, param: null, errorType: 'server_error' });
@@ -81,7 +81,7 @@ export const routeOpenAIResponsesInputTokensTargetStage = defineBranch({
     },
   },
   execute: async (req, scope) => {
-    const targetApi = openaiResponsesInputTokensTargetPicker.pick(req.upstream.kind, req.model.endpoints);
+    const targetApi = openaiResponsesInputTokensTargetPicker.pick(req.upstream.kind, req.model);
 
     if (targetApi === 'openaiResponses') {
       return await scope.to.self(req);

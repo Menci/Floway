@@ -9,6 +9,7 @@ import {
   type ModelKind,
   type UpstreamOptionGroupId,
   type UpstreamOptionId,
+  type UpstreamOptionOverrides,
 } from '@floway-dev/upstream-shared';
 
 export interface ModelOptionProfile {
@@ -32,12 +33,62 @@ export const ENDPOINT_PROTOCOL_ORDER: readonly ModelEndpointKey[] = [
   'decision',
 ];
 
-const CHAT_ENDPOINTS: readonly ModelEndpointKey[] = [
+export type ChatEndpointKey =
+  | 'openaiChatCompletions'
+  | 'openaiResponses'
+  | 'anthropicMessages'
+  | 'geminiGenerateContent';
+
+const CHAT_ENDPOINTS: readonly ChatEndpointKey[] = [
   'openaiChatCompletions',
   'openaiResponses',
   'anthropicMessages',
   'geminiGenerateContent',
 ];
+
+export type TargetProtocolOptionId =
+  | 'openaiChatCompletionsTargetProtocol'
+  | 'openaiResponsesTargetProtocol'
+  | 'anthropicMessagesTargetProtocol'
+  | 'geminiGenerateContentTargetProtocol';
+
+interface TargetProtocolRouteSpec {
+  readonly optionId: TargetProtocolOptionId;
+  readonly source: ChatEndpointKey;
+  /** Native protocol first, followed by data-plane default translation preference order. */
+  readonly defaultOrder: readonly [ChatEndpointKey, ...ChatEndpointKey[]];
+}
+
+// Mirrors the target pickers in `gateway/data-plane/src/pipelines/chat/*/lib/shape.ts`.
+export const TARGET_PROTOCOL_ROUTES: readonly TargetProtocolRouteSpec[] = [
+  {
+    optionId: 'openaiChatCompletionsTargetProtocol',
+    source: 'openaiChatCompletions',
+    defaultOrder: ['openaiChatCompletions', 'anthropicMessages', 'openaiResponses', 'geminiGenerateContent'],
+  },
+  {
+    optionId: 'openaiResponsesTargetProtocol',
+    source: 'openaiResponses',
+    defaultOrder: ['openaiResponses', 'anthropicMessages', 'openaiChatCompletions', 'geminiGenerateContent'],
+  },
+  {
+    optionId: 'anthropicMessagesTargetProtocol',
+    source: 'anthropicMessages',
+    defaultOrder: ['anthropicMessages', 'openaiResponses', 'openaiChatCompletions', 'geminiGenerateContent'],
+  },
+  {
+    optionId: 'geminiGenerateContentTargetProtocol',
+    source: 'geminiGenerateContent',
+    defaultOrder: ['geminiGenerateContent', 'openaiChatCompletions', 'anthropicMessages', 'openaiResponses'],
+  },
+];
+
+const TARGET_PROTOCOL_OPTION_ID_SET: ReadonlySet<string> = new Set(
+  TARGET_PROTOCOL_ROUTES.map(route => route.optionId),
+);
+
+export const isTargetProtocolOptionId = (id: UpstreamOptionId): id is TargetProtocolOptionId =>
+  TARGET_PROTOCOL_OPTION_ID_SET.has(id);
 
 // Mirrors data-plane candidate filters: these four endpoints reject models
 // without text output, whereas `geminiGenerateContent` also serves image-only
@@ -53,12 +104,15 @@ const TEXT_ONLY_ENDPOINTS: ReadonlySet<ModelEndpointKey> = new Set([
  * - `common`: belongs to `general` or `messagesAndTools`; shown when at least
  *   one endpoint in `applicableEndpoints` (or any endpoint when omitted) is
  *   natively active on a model.
+ * - `route-target`: target protocol routing selector on an endpoint group;
+ *   shown only when the endpoint is non-native on a model AND at least two
+ *   alternate targets are enabled.
  * - `target`: belongs to an endpoint group; shown only when that endpoint is
  *   natively active on a model.
  * - `source`: belongs to an endpoint group; shown whenever that endpoint can
  *   receive incoming requests for the model (natively or via translation).
  */
-export type OptionVisibilityRole = 'common' | 'target' | 'source';
+export type OptionVisibilityRole = 'common' | 'route-target' | 'target' | 'source';
 
 export interface OptionVisibilityMeta {
   readonly role: OptionVisibilityRole;
@@ -100,6 +154,7 @@ export const UPSTREAM_OPTION_VISIBILITY: Readonly<Record<UpstreamOptionId, Optio
   },
 
   // OpenAI Chat Completions
+  openaiChatCompletionsTargetProtocol: { role: 'route-target', requiresTextOutput: true },
   openaiChatCompletionsMaxTokensParam: { role: 'target', requiresTextOutput: true },
   openaiChatCompletionsDisableThinkingStyle: { role: 'target', requiresTextOutput: true },
   openaiChatCompletionsContinuousUsageStats: { role: 'target', requiresTextOutput: true },
@@ -108,6 +163,7 @@ export const UPSTREAM_OPTION_VISIBILITY: Readonly<Record<UpstreamOptionId, Optio
   openaiChatCompletionsCustomTools: { role: 'target', requiresTextOutput: true },
 
   // OpenAI Responses
+  openaiResponsesTargetProtocol: { role: 'route-target', requiresTextOutput: true },
   openaiResponsesPersistentEffort: { role: 'source', requiresTextOutput: true },
   openaiResponsesStore: { role: 'target', requiresTextOutput: true },
   openaiResponsesDisableThinkingStyle: { role: 'target', requiresTextOutput: true },
@@ -121,17 +177,26 @@ export const UPSTREAM_OPTION_VISIBILITY: Readonly<Record<UpstreamOptionId, Optio
   openaiResponsesNullUnresolvedFunctionCallNamespace: { role: 'target', requiresTextOutput: true },
 
   // Anthropic Messages
+  anthropicMessagesTargetProtocol: { role: 'route-target', requiresTextOutput: true },
   anthropicMessagesWebSearch: { role: 'target', requiresTextOutput: true },
   anthropicMessagesSafeguards: { role: 'target', requiresTextOutput: true },
   anthropicMessagesStripBillingAttribution: { role: 'source', requiresTextOutput: true },
 
   // Gemini GenerateContent
+  geminiGenerateContentTargetProtocol: { role: 'route-target', requiresTextOutput: true },
   geminiGenerateContentWebSearch: { role: 'target' },
   geminiGenerateContentUrlContext: { role: 'target' },
 };
 
+export interface TargetProtocolRouteInfo {
+  readonly selectableTargets: readonly ChatEndpointKey[];
+  readonly inheritedTarget: ChatEndpointKey | null;
+  readonly inheritedSource: 'default' | 'upstream';
+}
+
 export interface UpstreamOptionVisibility {
   readonly visibleOptionIds: ReadonlySet<UpstreamOptionId>;
+  readonly targetRoutes: Readonly<Partial<Record<TargetProtocolOptionId, TargetProtocolRouteInfo>>>;
   readonly showChatCompletionsPresets: boolean;
 }
 
@@ -150,9 +215,15 @@ const isProtocolGroup = (group: UpstreamOptionGroupId): group is Exclude<Upstrea
 
 export const computeOptionVisibility = (
   profiles: readonly ModelOptionProfile[],
+  scope: 'upstream' | 'model' = 'upstream',
+  parentOverrides?: UpstreamOptionOverrides,
 ): UpstreamOptionVisibility => {
   const visibleOptionIds = new Set<UpstreamOptionId>();
   let showChatCompletionsPresets = false;
+
+  const selectableTargetSets = new Map<TargetProtocolOptionId, Set<ChatEndpointKey>>();
+  const inheritedTargetSets = new Map<TargetProtocolOptionId, Set<ChatEndpointKey>>();
+  const inheritedSourceByRoute = new Map<TargetProtocolOptionId, 'default' | 'upstream'>();
 
   for (const profile of profiles) {
     const supportsText = modelSupportsTextOutput(profile);
@@ -164,6 +235,40 @@ export const computeOptionVisibility = (
     }
     if (hasActiveChat) {
       for (const chatKey of CHAT_ENDPOINTS) activeIncomingEndpoints.add(chatKey);
+
+      for (const route of TARGET_PROTOCOL_ROUTES) {
+        if (isEndpointNativelyActive(profile, route.source, supportsText)) continue;
+        const availableTargets = route.defaultOrder.filter(
+          candidate => candidate !== route.source && isEndpointNativelyActive(profile, candidate, supportsText),
+        );
+        // Only expose a routing selector when at least two alternate targets exist.
+        if (availableTargets.length < 2) continue;
+
+        const defaultTarget = availableTargets[0]!;
+        const rawUpstream = scope === 'model' ? parentOverrides?.[route.optionId] : undefined;
+        const validUpstream = rawUpstream !== undefined && rawUpstream !== 'auto' && availableTargets.includes(rawUpstream)
+          ? rawUpstream
+          : undefined;
+
+        visibleOptionIds.add(route.optionId);
+        let targetSet = selectableTargetSets.get(route.optionId);
+        if (!targetSet) {
+          targetSet = new Set();
+          selectableTargetSets.set(route.optionId, targetSet);
+        }
+        for (const candidate of availableTargets) targetSet.add(candidate);
+
+        const inheritedTarget = scope === 'model' ? (validUpstream ?? defaultTarget) : defaultTarget;
+        let inheritedSet = inheritedTargetSets.get(route.optionId);
+        if (!inheritedSet) {
+          inheritedSet = new Set();
+          inheritedTargetSets.set(route.optionId, inheritedSet);
+        }
+        inheritedSet.add(inheritedTarget);
+        if (scope === 'model' && validUpstream !== undefined) {
+          inheritedSourceByRoute.set(route.optionId, 'upstream');
+        }
+      }
     }
 
     if (isEndpointNativelyActive(profile, 'openaiChatCompletions', supportsText)) {
@@ -173,6 +278,8 @@ export const computeOptionVisibility = (
     for (const id of UPSTREAM_OPTION_IDS) {
       const meta = UPSTREAM_OPTION_VISIBILITY[id];
       const group = UPSTREAM_OPTION_SPECS[id].group;
+
+      if (meta.role === 'route-target') continue;
 
       if (meta.role === 'common') {
         if (meta.requiresTextOutput === true && !supportsText) continue;
@@ -208,5 +315,22 @@ export const computeOptionVisibility = (
     }
   }
 
-  return { visibleOptionIds, showChatCompletionsPresets };
+  const targetRoutes: Partial<Record<TargetProtocolOptionId, TargetProtocolRouteInfo>> = {};
+  for (const route of TARGET_PROTOCOL_ROUTES) {
+    const allowedSet = selectableTargetSets.get(route.optionId);
+    if (!allowedSet || allowedSet.size < 2) {
+      visibleOptionIds.delete(route.optionId);
+      continue;
+    }
+    const selectableTargets = CHAT_ENDPOINTS.filter(ep => allowedSet.has(ep));
+    const inheritedSet = inheritedTargetSets.get(route.optionId);
+    const inheritedTarget = inheritedSet?.size === 1 ? ([...inheritedSet][0] ?? null) : null;
+    targetRoutes[route.optionId] = {
+      selectableTargets,
+      inheritedTarget,
+      inheritedSource: inheritedSourceByRoute.get(route.optionId) ?? 'default',
+    };
+  }
+
+  return { visibleOptionIds, targetRoutes, showChatCompletionsPresets };
 };

@@ -41,7 +41,7 @@ export const geminiGenerateContentCountTokensTargetPicker = countTokensTargetPic
   'geminiGenerateContent',
   'anthropicMessages',
   'openaiResponses',
-]);
+], 'geminiGenerateContentTargetProtocol');
 
 const invalidCountResponseError = (message: string) => geminiRpcErrorPayload(502, message);
 
@@ -81,7 +81,7 @@ export const routeGeminiGenerateContentCountTokensTargetStage = defineBranch({
     },
   },
   execute: async (req, scope) => {
-    const targetApi = geminiGenerateContentCountTokensTargetPicker.pick(req.upstream.kind, req.model.endpoints);
+    const targetApi = geminiGenerateContentCountTokensTargetPicker.pick(req.upstream.kind, req.model);
 
     if (targetApi === 'geminiGenerateContent') {
       return await scope.to.self(req);

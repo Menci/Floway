@@ -13,7 +13,7 @@ export const anthropicMessagesGenerateTargetPicker = chatTargetPicker([
   'openaiResponses',
   'openaiChatCompletions',
   'geminiGenerateContent',
-]);
+], 'anthropicMessagesTargetProtocol');
 
 const BILLING_HEADER_LINE_RE = /x-anthropic-billing-header[^\n]*/g;
 const CCH_HASH_RE = /cch=[0-9a-f]{5,};?/gi;

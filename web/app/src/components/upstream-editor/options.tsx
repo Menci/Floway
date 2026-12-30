@@ -1,5 +1,6 @@
 import {
   ArrowMinimizeVertical24Regular,
+  ArrowRouting24Regular,
   Bot24Regular,
   BoxArrowUp24Regular,
   BoxDismiss24Regular,
@@ -33,6 +34,7 @@ import {
 } from './options-presets';
 import {
   computeOptionVisibility,
+  isTargetProtocolOptionId,
   type ModelOptionProfile,
 } from './options-visibility';
 import {
@@ -537,12 +539,14 @@ const OPTION_ICONS: Record<UpstreamOptionId, ComponentType> = {
   instructionRole: PersonSwap24Regular,
   inlineSystem: ChatSettings24Regular,
   emptyToolsToolChoiceNone: BoxDismiss24Regular,
+  openaiChatCompletionsTargetProtocol: ArrowRouting24Regular,
   openaiChatCompletionsMaxTokensParam: NumberSymbol24Regular,
   openaiChatCompletionsDisableThinkingStyle: BrainCircuit24Regular,
   openaiChatCompletionsContinuousUsageStats: Calculator24Regular,
   openaiChatCompletionsJsonSchemaFallback: Code24Regular,
   openaiChatCompletionsStrictFieldWhitelist: ShieldTask24Regular,
   openaiChatCompletionsCustomTools: WrenchScrewdriver24Regular,
+  openaiResponsesTargetProtocol: ArrowRouting24Regular,
   openaiResponsesDisableThinkingStyle: BrainCircuit24Regular,
   openaiResponsesCompaction: ArrowMinimizeVertical24Regular,
   openaiResponsesWebSearch: GlobeSearch24Regular,
@@ -554,9 +558,11 @@ const OPTION_ICONS: Record<UpstreamOptionId, ComponentType> = {
   openaiResponsesNullUnresolvedFunctionCallNamespace: BracesVariable24Regular,
   openaiResponsesStore: Database24Regular,
   openaiResponsesPersistentEffort: Timer24Regular,
+  anthropicMessagesTargetProtocol: ArrowRouting24Regular,
   anthropicMessagesWebSearch: GlobeSearch24Regular,
   anthropicMessagesSafeguards: ShieldTask24Regular,
   anthropicMessagesStripBillingAttribution: Receipt24Regular,
+  geminiGenerateContentTargetProtocol: ArrowRouting24Regular,
   geminiGenerateContentWebSearch: GlobeSearch24Regular,
   geminiGenerateContentUrlContext: Link24Regular,
 };
@@ -629,7 +635,11 @@ export function UpstreamOptionsEditor({
     return resolved;
   }, [defaults, inherited]);
 
-  const visibility = useMemo(() => computeOptionVisibility(modelProfiles), [modelProfiles]);
+  const scope: 'upstream' | 'model' = inherited === undefined ? 'upstream' : 'model';
+  const visibility = useMemo(
+    () => computeOptionVisibility(modelProfiles, scope, inherited),
+    [inherited, modelProfiles, scope],
+  );
 
   const visibleOverrideCount = useMemo(() => {
     let count = 0;
@@ -721,10 +731,36 @@ export function UpstreamOptionsEditor({
               ]))
             : undefined;
 
-          return (
-            <SettingsCard
-              key={optionId}
-              action={
+          const routeInfo = isTargetProtocolOptionId(optionId) ? visibility.targetRoutes[optionId] : undefined;
+          const control = routeInfo !== undefined
+            ? (() => {
+                const inheritValueLabel = routeInfo.inheritedTarget !== null
+                  ? (enumLabels?.[routeInfo.inheritedTarget] ?? routeInfo.inheritedTarget)
+                  : (enumLabels?.auto ?? 'auto');
+                const inheritLabel = formatInheritedOptionLabel(inheritValueLabel, routeInfo.inheritedSource, t);
+                const rawOverride = value[optionId] as string | undefined;
+                const options: Array<{ value: string; label: string }> = routeInfo.selectableTargets.map(target => ({
+                  value: target,
+                  label: enumLabels?.[target] ?? target,
+                }));
+                if (rawOverride !== undefined && !routeInfo.selectableTargets.includes(rawOverride as never)) {
+                  options.unshift({
+                    value: rawOverride,
+                    label: enumLabels?.[rawOverride] ?? rawOverride,
+                  });
+                }
+                return (
+                  <OverridableEnumControl
+                    ariaLabel={ariaLabel}
+                    inheritLabel={inheritLabel}
+                    onChange={next => setOption(optionId, next as UpstreamOptionValues[typeof optionId] | undefined)}
+                    options={options}
+                    readOnly={readOnly}
+                    value={rawOverride}
+                  />
+                );
+              })()
+            : (
                 <UpstreamOptionControl
                   ariaLabel={ariaLabel}
                   enumLabels={enumLabels}
@@ -735,7 +771,12 @@ export function UpstreamOptionsEditor({
                   suggestions={optionId === 'openaiResponsesPersistentEffort' ? modelEfforts : undefined}
                   value={value[optionId]}
                 />
-              }
+              );
+
+          return (
+            <SettingsCard
+              key={optionId}
+              action={control}
               description={<InlineMarkdown>{description}</InlineMarkdown>}
               header={<OptionHeader details={details} label={label} />}
               icon={<OptionIcon />}

@@ -411,5 +411,21 @@ describe('synthesizeCatalogEntry', () => {
       ]);
       expect(prePersistentClient.supported_reasoning_levels?.some(level => level.effort === 'persistent')).toBe(false);
     });
+
+    test('honors openaiResponsesTargetProtocol when deciding Codex audio input support', () => {
+      const generation = { modalities: { input: ['text', 'audio'] as ('text' | 'audio')[], output: ['text'] as ('text')[] } };
+      const endpoints = { anthropicMessages: {}, openaiChatCompletions: {} };
+      const model = { ...base, endpoints, generation };
+
+      const defaultRoute = synthesizeCatalogEntry(model, undefined, { audioInput: true }, undefined, [
+        { endpoints, generation, openaiResponsesTargetProtocol: 'auto' },
+      ]);
+      expect(defaultRoute.input_modalities).not.toContain('audio');
+
+      const overriddenToChat = synthesizeCatalogEntry(model, undefined, { audioInput: true }, undefined, [
+        { endpoints, generation, openaiResponsesTargetProtocol: 'openaiChatCompletions' },
+      ]);
+      expect(overriddenToChat.input_modalities).toContain('audio');
+    });
   });
 });

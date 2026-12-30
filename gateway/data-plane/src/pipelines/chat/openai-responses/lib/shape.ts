@@ -14,7 +14,7 @@ export const openaiResponsesTargetPicker = chatTargetPicker([
   'anthropicMessages',
   'openaiChatCompletions',
   'geminiGenerateContent',
-]);
+], 'openaiResponsesTargetProtocol');
 
 export const applyOpenAIResponsesRoleCompatibility = <TText extends TextValue = string>(
   payload: CanonicalOpenAIResponsesPayload<TText>,

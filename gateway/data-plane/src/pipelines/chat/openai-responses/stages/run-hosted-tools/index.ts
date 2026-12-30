@@ -1444,7 +1444,7 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
     response: required<ProtocolOperationResult<'openaiResponses'>>(),
   },
   execute: async (req, scope) => {
-    const targetApi = openaiResponsesTargetPicker.pick(req.model.endpoints);
+    const targetApi = openaiResponsesTargetPicker.pick(req.model);
     const prepared = await prepareOpenAIResponsesHostedToolsRequest(req.payload, req.model, scope, targetApi);
     if (prepared.kind === 'inactive') return await scope.next(req);
     if (prepared.kind === 'error') {

@@ -298,6 +298,17 @@ const zhHansCN = {
               description: '当 `tools` 为空数组时自动将 `tool_choice` 设为不使用工具',
               details: '部分上游不接受空的 `tools: []` 与默认 `tool_choice` 同时出现。\n开启后，只要请求的 `tools` 为空，Floway 就会在转发前将 `tool_choice` 设为不使用工具（支持 Anthropic Messages、OpenAI Chat Completions、OpenAI Responses 和 Gemini）。',
             },
+            openaiChatCompletionsTargetProtocol: {
+              label: '目标协议',
+              description: '模型未启用此协议时，选择翻译后发往的目标协议',
+              details: '模型本身支持原生 OpenAI Chat Completions 时始终直连原生协议。\n未启用时，选择由哪个已启用的上游协议承接翻译后的请求；若所选协议在某个模型上不可用，会自动回落到 Floway 默认顺序。',
+              values: {
+                auto: '自动',
+                anthropicMessages: 'Anthropic Messages',
+                openaiResponses: 'OpenAI Responses',
+                geminiGenerateContent: 'Gemini GenerateContent',
+              },
+            },
             openaiChatCompletionsMaxTokensParam: {
               label: '输出上限字段名',
               description: '发往上游时使用的输出 Token 上限参数名',
@@ -347,6 +358,17 @@ const zhHansCN = {
               values: {
                 native: '上游原生',
                 shim: 'Floway 实现',
+              },
+            },
+            openaiResponsesTargetProtocol: {
+              label: '目标协议',
+              description: '模型未启用此协议时，选择翻译后发往的目标协议',
+              details: '模型本身支持原生 OpenAI Responses 时始终直连原生协议。\n未启用时，选择由哪个已启用的上游协议承接翻译后的请求；若所选协议在某个模型上不可用，会自动回落到 Floway 默认顺序。',
+              values: {
+                auto: '自动',
+                anthropicMessages: 'Anthropic Messages',
+                openaiChatCompletions: 'OpenAI Chat Completions',
+                geminiGenerateContent: 'Gemini GenerateContent',
               },
             },
             openaiResponsesDisableThinkingStyle: {
@@ -446,6 +468,17 @@ const zhHansCN = {
                 highest: '最高思考强度',
               },
             },
+            anthropicMessagesTargetProtocol: {
+              label: '目标协议',
+              description: '模型未启用此协议时，选择翻译后发往的目标协议',
+              details: '模型本身支持原生 Anthropic Messages 时始终直连原生协议。\n未启用时，选择由哪个已启用的上游协议承接翻译后的请求；若所选协议在某个模型上不可用，会自动回落到 Floway 默认顺序。',
+              values: {
+                auto: '自动',
+                openaiResponses: 'OpenAI Responses',
+                openaiChatCompletions: 'OpenAI Chat Completions',
+                geminiGenerateContent: 'Gemini GenerateContent',
+              },
+            },
             anthropicMessagesWebSearch: {
               label: '网页搜索',
               description: '由上游原生执行网页搜索工具，或交由 Floway 搜索后端执行',
@@ -468,6 +501,17 @@ const zhHansCN = {
               label: '移除 Claude Code 计费标记',
               description: '从 Anthropic 请求中移除 Claude Code 计费头与 beta 标记',
               details: 'Claude Code 会在 `system` 中添加 `x-anthropic-billing-header` 行和 `cch=<hex>` 标记，并附带 `claude-code-20250219` beta 标记，用于让 Anthropic 按 Claude Code 订阅计费。\n除 **Claude Code 订阅** 以外的所有上游（包括使用 API 密钥的 Anthropic API）都应保持 **开启** ：在其他上游中这些标记会破坏前缀缓存；在 Anthropic API 密钥账号上还会导致请求报“credit balance is too low”（因为 Max / Team 附带的每月 API 额度不覆盖 Claude Code 计费）。\n**Claude Code 订阅** 上游必须保持 **关闭** ，否则请求不会计入订阅额度。',
+            },
+            geminiGenerateContentTargetProtocol: {
+              label: '目标协议',
+              description: '模型未启用此协议时，选择对话请求翻译后发往的目标协议',
+              details: '模型本身支持原生 Gemini GenerateContent 时始终直连原生协议。\n未启用时，选择由哪个已启用的上游协议承接翻译后的对话请求；若所选协议在某个模型上不可用，会自动回落到 Floway 默认顺序。',
+              values: {
+                auto: '自动',
+                openaiChatCompletions: 'OpenAI Chat Completions',
+                anthropicMessages: 'Anthropic Messages',
+                openaiResponses: 'OpenAI Responses',
+              },
             },
             geminiGenerateContentWebSearch: {
               label: 'Google 搜索联网',

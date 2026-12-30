@@ -3,7 +3,6 @@ import {
   Combobox as FluentCombobox,
   Dialog as FluentDialog,
   DialogSurface as FluentDialogSurface,
-  Dropdown as FluentDropdown,
   Menu as FluentMenu,
   MenuItem as FluentMenuItem,
   MenuItemCheckbox as FluentMenuItemCheckbox,
@@ -14,6 +13,10 @@ import {
   Popover as FluentPopover,
   PopoverSurface as FluentPopoverSurface,
   ProgressBar as FluentProgressBar,
+  renderDropdown_unstable as fluentRenderDropdown_unstable,
+  useComboboxContextValues as fluentUseComboboxContextValues,
+  useDropdownStyles_unstable as fluentUseDropdownStyles_unstable,
+  useDropdown_unstable as fluentUseDropdown_unstable,
 } from '@fluentui/react-components';
 
 import { mapControlSize, rootAndPrimary, stampAppearanceAndTextSize } from './winui/appearance';
@@ -29,7 +32,7 @@ import {
   wrapPopoverSurfaceDismiss,
   wrapProgressBarMotion,
 } from './winui/presence';
-import { trimComponentLabel } from './winui/text-trim';
+import { createSingleLineDropdown, trimComponentLabel } from './winui/text-trim';
 
 export const AccordionPanel = /*#__PURE__*/ wrapAccordionPanelMotion(FluentAccordionPanel);
 export const Combobox = /*#__PURE__*/ wrapOpenSurfaceFreeze(
@@ -39,8 +42,15 @@ export const Dialog = /*#__PURE__*/ wrapOpenSurfaceFreeze(
   /*#__PURE__*/ wrapDialogMotion(FluentDialog),
 );
 export const DialogSurface = /*#__PURE__*/ wrapDialogSurfaceMotion(FluentDialogSurface);
+const SingleLineDropdown = /*#__PURE__*/ createSingleLineDropdown({
+  useDropdown: fluentUseDropdown_unstable,
+  useContextValues: fluentUseComboboxContextValues,
+  useStyles: fluentUseDropdownStyles_unstable,
+  render: fluentRenderDropdown_unstable,
+});
+
 export const Dropdown = /*#__PURE__*/ wrapOpenSurfaceFreeze(
-  /*#__PURE__*/ stampAppearanceAndTextSize(FluentDropdown, 'outline', rootAndPrimary, 'medium', mapControlSize),
+  /*#__PURE__*/ stampAppearanceAndTextSize(SingleLineDropdown, 'outline', rootAndPrimary, 'medium', mapControlSize),
 );
 export const Menu = /*#__PURE__*/ wrapOpenSurfaceFreeze(
   /*#__PURE__*/ wrapMenuMotion(FluentMenu),

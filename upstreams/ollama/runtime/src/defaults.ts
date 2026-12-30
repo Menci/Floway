@@ -7,6 +7,7 @@ export const OLLAMA_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   instructionRole: 'preserve',
   inlineSystem: 'keep',
   emptyToolsToolChoiceNone: false,
+  openaiChatCompletionsTargetProtocol: 'auto',
   openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
   openaiChatCompletionsDisableThinkingStyle: 'effort-none',
   openaiChatCompletionsContinuousUsageStats: false,
@@ -15,6 +16,7 @@ export const OLLAMA_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   // Ollama does not support OpenAI `type: "custom"` tools on either
   // Chat Completions or Responses.
   openaiChatCompletionsCustomTools: 'shim',
+  openaiResponsesTargetProtocol: 'auto',
   openaiResponsesDisableThinkingStyle: 'effort-none',
   openaiResponsesCompaction: 'shim',
   openaiResponsesWebSearch: 'shim',
@@ -29,9 +31,11 @@ export const OLLAMA_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   // There is no point to request stateful mode from Ollama.
   openaiResponsesStore: 'force-false',
   openaiResponsesPersistentEffort: { preset: 'off' },
+  anthropicMessagesTargetProtocol: 'auto',
   anthropicMessagesWebSearch: 'shim',
   anthropicMessagesSafeguards: 'shim',
   anthropicMessagesStripBillingAttribution: true,
+  geminiGenerateContentTargetProtocol: 'auto',
   geminiGenerateContentWebSearch: 'shim',
   geminiGenerateContentUrlContext: 'shim',
 };

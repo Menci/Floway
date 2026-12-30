@@ -5,6 +5,7 @@ import { expect, test } from 'vitest';
 import { chatTargetPicker } from '@floway-dev/gateway-data-plane/testing';
 import { decodeUpstreamConfig, decodeUpstreamManualModel, migrationSqlByFilename } from '@floway-dev/gateway-repo/testing';
 import { endpointsField, modelsField, type UpstreamModelConfig } from '@floway-dev/upstream';
+import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
 
 const MIGRATION = '0083_canonical_protocol_names.sql';
 
@@ -98,7 +99,10 @@ test('the canonical endpoint-key migration keeps every configured endpoint routa
     'wire-g': ['rerank'],
   });
 
-  const picker = chatTargetPicker(['openaiResponses', 'anthropicMessages', 'openaiChatCompletions']);
+  const picker = chatTargetPicker(
+    ['openaiResponses', 'anthropicMessages', 'openaiChatCompletions'],
+    'openaiResponsesTargetProtocol',
+  );
   expect(picker.canServe({ openaiResponses: {} })).toBe(true);
-  expect(picker.pick({ openaiResponses: {} })).toBe('openaiResponses');
+  expect(picker.pick({ endpoints: { openaiResponses: {} }, options: stubUpstreamOptions() })).toBe('openaiResponses');
 });

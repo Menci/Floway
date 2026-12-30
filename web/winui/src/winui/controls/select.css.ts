@@ -244,17 +244,25 @@ export const selectCss = `
 
 /* WinUI states the leading inset twice -- 12px for the read-only presenter,
    11px for the editable TextBox -- so Dropdown and Combobox each take their own
-   number. WinUI's trailing 38px belongs to a TextBox spanning both template
-   columns; Fluent gives the input a column of its own, so the glyph's margin
-   carries the whole trailing inset and the icon's hit-area extension is
-   re-anchored to it.
+   number. Column 1 is 38px wide with a right-aligned 12px chevron carrying a
+   14px trailing margin, leaving a 12px gap (38 - 14 - 12) between the value
+   presenter and the chevron. ContentPresenter is single-line (NoWrap), so long
+   values ellipsize cleanly inside constrained widths instead of wrapping.
    https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/ComboBox/ComboBox_themeresources.xaml#L341
    https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/ComboBox/ComboBox_themeresources.xaml#L342
-   https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/ComboBox/ComboBox_themeresources.xaml#L580
-   https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/ComboBox/ComboBox_themeresources.xaml#L582 */
+   https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/ComboBox/ComboBox_themeresources.xaml#L566-L583 */
 .fui-Dropdown__button.fui-Dropdown__button {
+  column-gap: 12px;
+  grid-template-columns: minmax(0, 1fr) auto;
   padding-block: 5px 7px;
   padding-inline: 12px 0;
+}
+
+.floway-dropdown-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .fui-Combobox.fui-Combobox {

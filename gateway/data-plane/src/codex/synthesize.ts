@@ -122,6 +122,7 @@ interface CodexModelSource {
   // borrow efforts from a snapshot if all of those choices were local.
   supportsDisabledReasoning?: boolean | undefined;
   persistentEffort?: UpstreamOptionValues['openaiResponsesPersistentEffort'] | undefined;
+  openaiResponsesTargetProtocol?: UpstreamOptionValues['openaiResponsesTargetProtocol'] | undefined;
 }
 
 // OpenAI Responses routes that accept Codex `input_audio` either natively or
@@ -133,9 +134,15 @@ const CODEX_AUDIO_TARGET_APIS = new Set<ChatTargetApi>([
   'geminiGenerateContent',
 ]);
 
-const supportsCodexAudioRoute = (endpoints: UpstreamModel['endpoints']): boolean =>
+const supportsCodexAudioRoute = (
+  endpoints: UpstreamModel['endpoints'],
+  targetProtocol: UpstreamOptionValues['openaiResponsesTargetProtocol'] = 'auto',
+): boolean =>
   openaiResponsesTargetPicker.canServe(endpoints)
-  && CODEX_AUDIO_TARGET_APIS.has(openaiResponsesTargetPicker.pick(endpoints));
+  && CODEX_AUDIO_TARGET_APIS.has(openaiResponsesTargetPicker.pick({
+    endpoints,
+    options: { openaiResponsesTargetProtocol: targetProtocol } as UpstreamOptionValues,
+  }));
 
 const isNativePersistentSource = (upstream: CodexModelSource): boolean =>
   upstream.endpoints.openaiResponses !== undefined && (
@@ -262,7 +269,10 @@ export const synthesizeCatalogEntry = (
   // Aliases own their announced modalities and original-detail setting.
   const directModels = model.aliasedFrom === undefined ? chatUpstreamModels : undefined;
   const routeSupportsAudio = chatUpstreamModels.length > 0
-    ? chatUpstreamModels.every(upstreamModel => supportsCodexAudioRoute(upstreamModel.endpoints))
+    ? chatUpstreamModels.every(upstreamModel => supportsCodexAudioRoute(
+        upstreamModel.endpoints,
+        upstreamModel.openaiResponsesTargetProtocol,
+      ))
     : supportsCodexAudioRoute(model.endpoints);
   const supportsAudio = capabilities.audioInput === true
     && routeSupportsAudio

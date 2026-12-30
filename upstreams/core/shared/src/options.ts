@@ -91,6 +91,11 @@ export const UPSTREAM_OPTION_SPECS = {
   },
 
   // OpenAI Chat Completions
+  openaiChatCompletionsTargetProtocol: {
+    kind: 'enum',
+    values: ['auto', 'anthropicMessages', 'openaiResponses', 'geminiGenerateContent'] as const,
+    group: 'openaiChatCompletions',
+  },
   openaiChatCompletionsMaxTokensParam: {
     kind: 'enum',
     values: ['max_completion_tokens', 'max_tokens'] as const,
@@ -122,6 +127,11 @@ export const UPSTREAM_OPTION_SPECS = {
   },
 
   // OpenAI Responses
+  openaiResponsesTargetProtocol: {
+    kind: 'enum',
+    values: ['auto', 'anthropicMessages', 'openaiChatCompletions', 'geminiGenerateContent'] as const,
+    group: 'openaiResponses',
+  },
   openaiResponsesDisableThinkingStyle: {
     kind: 'enum',
     values: ['effort-none', 'enable-thinking-false'] as const,
@@ -179,6 +189,11 @@ export const UPSTREAM_OPTION_SPECS = {
   },
 
   // Anthropic Messages
+  anthropicMessagesTargetProtocol: {
+    kind: 'enum',
+    values: ['auto', 'openaiResponses', 'openaiChatCompletions', 'geminiGenerateContent'] as const,
+    group: 'anthropicMessages',
+  },
   anthropicMessagesWebSearch: {
     kind: 'enum',
     values: ['native', 'shim'] as const,
@@ -195,6 +210,11 @@ export const UPSTREAM_OPTION_SPECS = {
   },
 
   // Gemini GenerateContent
+  geminiGenerateContentTargetProtocol: {
+    kind: 'enum',
+    values: ['auto', 'openaiChatCompletions', 'anthropicMessages', 'openaiResponses'] as const,
+    group: 'geminiGenerateContent',
+  },
   geminiGenerateContentWebSearch: {
     kind: 'enum',
     values: ['native', 'shim'] as const,
