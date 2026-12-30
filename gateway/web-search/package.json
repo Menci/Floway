@@ -20,8 +20,7 @@
     "@floway-dev/gateway-contracts": "workspace:*",
     "@floway-dev/gateway-repo": "workspace:*",
     "@floway-dev/json-shared": "workspace:*",
-    "@floway-dev/platform": "workspace:*",
-    "@floway-dev/protocols": "workspace:*"
+    "@floway-dev/platform": "workspace:*"
   },
   "devDependencies": {
     "@floway-dev/gateway-runtime": "workspace:*",

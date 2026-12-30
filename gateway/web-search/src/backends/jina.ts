@@ -1,22 +1,21 @@
 import { extractUrlHostname, normalizeDomainList } from '../domain-normalize.ts';
+import type { SearchHit, SearchImage } from '../ir/result.ts';
 import {
   DEFAULT_WEB_SEARCH_RESULT_COUNT,
-  type WebSearchFetchPageRequest,
-  type WebSearchFetchPageResult,
   type WebSearchBackend,
+  type WebSearchBackendErrorResult,
   type WebSearchBackendRequest,
   type WebSearchBackendResult,
+  type WebSearchFetchPageRequest,
+  type WebSearchFetchPageResult,
   type WebSearchImageBackendResult,
-  type WebSearchImageResult,
 } from '../types.ts';
 import {
   extractWebSearchBackendErrorMessage,
   fetchWithRetry,
-  httpStatusToErrorCode,
-  resolveFetchPageMaxBytes,
+  httpFailure,
   toWebSearchTextBlocks,
   validateWebSearchQuery,
-  type WebSearchBackendErrorResult,
 } from './shared.ts';
 import { truncateUtf8 } from './truncate.ts';
 import { isJsonObject } from '@floway-dev/json-shared';
@@ -71,7 +70,7 @@ const toJinaLanguage = (language: string | undefined): string | undefined => {
   return JINA_WORLD_LANGUAGES.has(primary) ? primary : undefined;
 };
 
-const normalizeImageSearchResult = (value: unknown): WebSearchImageResult | null => {
+const normalizeImageSearchResult = (value: unknown): SearchImage | null => {
   if (!isJsonObject(value) || typeof value.imageUrl !== 'string' || value.imageUrl.trim().length === 0) {
     return null;
   }
@@ -120,30 +119,23 @@ const isAssertionEmptyResults = (envelope: JinaEnvelope): boolean =>
 // literal `", "` separator (comma + space). Anything else collapses to a
 // single bogus hostname server-side; see `serper-search.ts:209` in
 // jina-ai/reader.
-const buildSiteHeader = (allowedDomains?: string[]): string | undefined => {
+const buildSiteHeader = (allowedDomains?: readonly string[]): string | undefined => {
   const normalized = normalizeDomainList(allowedDomains);
   return normalized.length > 0 ? normalized.join(', ') : undefined;
 };
 
-const normalizeSearchResult = (value: unknown): Extract<WebSearchBackendResult, { type: 'ok' }>['results'][number] | null => {
+const normalizeSearchResult = (value: unknown): SearchHit | null => {
   if (!isJsonObject(value) || typeof value.title !== 'string' || typeof value.url !== 'string') {
     return null;
   }
-  // `content` is the readability-extracted markdown (when present, capped to
-  // JINA_SEARCH_MAX_TOKENS_PER_RESULT by `X-Max-Tokens`); `description` is
-  // the SERP-level snippet that Jina always returns. Prefer the former, fall
-  // back to the latter — matches what Tavily and Microsoft Web IQ hand
-  // back as result-level `content`.
-  const text = typeof value.content === 'string'
-    ? value.content
-    : typeof value.description === 'string'
-      ? value.description
-      : '';
+  // Jina fills absent page content with '' and keeps the search snippet in description.
+  // https://github.com/jina-ai/reader/blob/a9c8d46c1e4f8a2f4a4fe19e0f154c115d2aa974/src/api/searcher.ts#L789-L815
+  const content = toWebSearchTextBlocks(value.content);
   return {
-    source: value.url,
+    url: value.url,
     title: value.title,
     ...(typeof value.publishedTime === 'string' && value.publishedTime.trim().length > 0 ? { pageAge: value.publishedTime } : {}),
-    content: toWebSearchTextBlocks(text),
+    content: content.length > 0 ? content : toWebSearchTextBlocks(value.description),
   };
 };
 
@@ -161,8 +153,8 @@ const extractReaderPage = (envelope: JinaEnvelope, requestedUrl: string): { url:
 };
 
 type ReadOutcome =
-  | { kind: 'ok'; url: string; title?: string; content: string }
-  | { kind: 'fail'; url: string; httpStatus: number; message: string };
+  | { kind: 'ok'; requestedUrl: string; url: string; title?: string; content: string }
+  | { kind: 'fail'; url: string; httpStatus?: number; message: string };
 
 const readOneUrl = async (httpFetch: typeof fetch, apiKey: string, url: string, signal?: AbortSignal): Promise<ReadOutcome> => {
   try {
@@ -196,12 +188,9 @@ const readOneUrl = async (httpFetch: typeof fetch, apiKey: string, url: string, 
       return { kind: 'fail', url, httpStatus: response.status, message: envelope.message ?? 'Jina reader returned no content.' };
     }
 
-    return { kind: 'ok', ...page };
+    return { kind: 'ok', requestedUrl: url, ...page };
   } catch (error) {
-    // httpStatus=0 signals a transport-level failure (network, abort, etc.)
-    // so the batch collapsing rule downstream can distinguish "Jina is
-    // unreachable" from "one URL was rejected".
-    return { kind: 'fail', url, httpStatus: 0, message: error instanceof Error ? error.message : String(error) };
+    return { kind: 'fail', url, message: error instanceof Error ? error.message : String(error) };
   }
 };
 
@@ -242,6 +231,9 @@ export const createJinaWebSearchBackend = (apiKey: string, deps?: { fetch?: type
       accept: 'application/json',
       'x-max-tokens': String(JINA_SEARCH_MAX_TOKENS_PER_RESULT),
     };
+    // Use the search index's snippets without visiting result pages.
+    // https://jina.ai/news/snippet-selection-and-url-ranking-in-deepsearch-deepresearch/
+    if (request.indexOnly) headers['x-respond-with'] = 'no-content';
     const siteHeader = buildSiteHeader(request.allowedDomains);
     if (siteHeader !== undefined) {
       headers['x-site'] = siteHeader;
@@ -264,16 +256,17 @@ export const createJinaWebSearchBackend = (apiKey: string, deps?: { fetch?: type
         }
         return {
           type: 'error',
-          errorCode: httpStatusToErrorCode(response.status),
-          message: envelope?.message ?? `Jina search failed (HTTP ${response.status}).`,
+          error: httpFailure(response.status, envelope?.message ?? `Jina search failed (HTTP ${response.status}).`),
         };
       }
 
       if (envelope === null || !Array.isArray(envelope.data)) {
         return {
           type: 'error',
-          errorCode: 'unavailable',
-          message: 'Jina search returned an unexpected payload shape; check provider status.',
+          error: {
+            code: 'unavailable',
+            message: 'Jina search returned an unexpected payload shape; check provider status.',
+          },
         };
       }
 
@@ -281,8 +274,10 @@ export const createJinaWebSearchBackend = (apiKey: string, deps?: { fetch?: type
     } catch (error) {
       return {
         type: 'error',
-        errorCode: 'unavailable',
-        message: error instanceof Error ? error.message : 'Jina search failed.',
+        error: {
+          code: 'unavailable',
+          message: error instanceof Error ? error.message : 'Jina search failed.',
+        },
       };
     }
   };
@@ -331,21 +326,24 @@ export const createJinaWebSearchBackend = (apiKey: string, deps?: { fetch?: type
     // Whole-batch transport / 5xx failure collapses into one envelope —
     // mirrors Microsoft Web IQ's policy. Per-URL 4xx stays granular so
     // a single bad target doesn't poison the rest of the batch.
-    const allHardFail = outcomes.every(outcome => outcome.kind === 'fail' && (outcome.httpStatus === 0 || outcome.httpStatus >= 500));
+    const allHardFail = outcomes.every(outcome => outcome.kind === 'fail' && (outcome.httpStatus === undefined || outcome.httpStatus >= 500));
     if (allHardFail) {
       const first = outcomes[0] as Extract<ReadOutcome, { kind: 'fail' }>;
-      return { type: 'error', errorCode: 'unavailable', message: first.message };
+      return {
+        type: 'error',
+        error: { code: 'unavailable', message: first.message },
+      };
     }
 
-    const maxBytes = resolveFetchPageMaxBytes(request.maxBytes);
     const pages: Extract<WebSearchFetchPageResult, { type: 'ok' }>['pages'] = [];
     const failures: Extract<WebSearchFetchPageResult, { type: 'ok' }>['failures'] = [];
 
     for (const outcome of outcomes) {
       if (outcome.kind === 'ok') {
-        const truncated = truncateUtf8(outcome.content, maxBytes);
+        const truncated = truncateUtf8(outcome.content, request.maxBytes);
         pages.push({
           url: outcome.url,
+          requestedUrl: outcome.requestedUrl,
           ...(outcome.title !== undefined ? { title: outcome.title } : {}),
           content: truncated.content,
           truncated: truncated.truncated,
@@ -356,8 +354,9 @@ export const createJinaWebSearchBackend = (apiKey: string, deps?: { fetch?: type
 
       failures.push({
         url: outcome.url,
-        errorCode: httpStatusToErrorCode(outcome.httpStatus),
-        message: outcome.message,
+        error: outcome.httpStatus === undefined
+          ? { code: 'unavailable', message: outcome.message }
+          : httpFailure(outcome.httpStatus, outcome.message),
       });
     }
 

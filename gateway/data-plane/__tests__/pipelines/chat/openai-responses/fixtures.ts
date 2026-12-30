@@ -34,6 +34,7 @@ import type {
 } from '@floway-dev/protocols/openai-images';
 import {
   openaiResponsesCompactionToEvents,
+  openaiResponsesResultToEvents,
   type CanonicalOpenAIResponsesPayload,
   type OpenAIResponsesCompactionResultEx,
   type OpenAIResponsesOutputItemEx,
@@ -164,6 +165,25 @@ export interface StubResponsesHandlers {
     scope: StageScope<GatewayServices>,
   ) => Promise<OperationResponse<'alphaSearch'>>;
 }
+
+export const makeFunctionCallTurnEvents = (args: {
+  readonly model: string;
+  readonly callId: string;
+  readonly itemId: string;
+  readonly name: string;
+  readonly argumentsJson: string;
+  readonly usage?: OpenAIResponsesResultEx['usage'];
+}): readonly OpenAIResponsesStreamEventEx[] => {
+  return openaiResponsesResultToEvents({
+    id: 'resp_turn_1', object: 'response', model: args.model, status: 'completed',
+    error: null, incomplete_details: null,
+    output: [{
+      type: 'function_call', id: args.itemId, call_id: args.callId, name: args.name,
+      arguments: args.argumentsJson, status: 'completed',
+    }],
+    usage: args.usage ?? { input_tokens: 15, output_tokens: 6, total_tokens: 21 },
+  }).map(frame => frame.event);
+};
 
 export const makeSimpleResponseEvents = (options: {
   readonly responseId?: string;

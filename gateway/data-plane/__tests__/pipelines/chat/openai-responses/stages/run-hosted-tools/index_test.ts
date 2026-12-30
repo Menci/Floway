@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { createGatewayServices } from '../../../../../../src/pipelines/common/services.ts';
 import { getCompiledDataPlane } from '../../../../../../src/pipelines/compiled.ts';
 import {
   createTestPipelineEnv,
@@ -9,16 +8,17 @@ import {
 } from '../../../../common/test-fixtures.ts';
 import {
   invokeHttpEntry,
+  makeFunctionCallTurnEvents,
   makeSimpleResponseEvents,
   parseSseEvents,
   seedUpstreamModel,
+  type StubResponsesHandlers,
   withStubResponses,
 } from '../../fixtures.ts';
 import { resolveClientSettings } from '@floway-dev/gateway-contracts';
 import { createOpenAIResponsesContentHasher, quantizeOpenAIResponsesRefreshedAt, SqlRepo } from '@floway-dev/gateway-repo';
 import { createSqliteTestDb } from '@floway-dev/gateway-repo/testing';
-import { createLocalWebSearchService } from '@floway-dev/gateway-web-search';
-import type { WebSearchConfig } from '@floway-dev/gateway-web-search';
+import { DEFAULT_WEB_SEARCH_CONFIG } from '@floway-dev/gateway-web-search/testing';
 import { isReplayableBody, readReplayableBody } from '@floway-dev/http';
 import { encodeBase64, isLazyText, type LazyText, type TextValue } from '@floway-dev/json-shared';
 import { createHostScope, createStream, err, ok, type Result } from '@floway-dev/pipeline';
@@ -34,7 +34,6 @@ import {
   type CanonicalOpenAIResponsesPayload,
   type OpenAIResponsesOutputItemEx,
   type OpenAIResponsesResultEx,
-  type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import { jsonResponse, MemoryFileStore, runPipeline, withMockedFetch } from '@floway-dev/test-utils';
 import {
@@ -49,85 +48,6 @@ import {
   stubUpstreamSnapshot,
 } from '@floway-dev/upstream/testing';
 
-const makeFunctionCallTurnEvents = (args: {
-  readonly model: string;
-  readonly callId: string;
-  readonly itemId: string;
-  readonly name: string;
-  readonly argumentsJson: string;
-  readonly usage?: OpenAIResponsesResultEx['usage'];
-}): readonly OpenAIResponsesStreamEventEx[] => {
-  const fnItem: OpenAIResponsesOutputItemEx = {
-    type: 'function_call',
-    id: args.itemId,
-    call_id: args.callId,
-    name: args.name,
-    arguments: args.argumentsJson,
-    status: 'completed',
-  };
-  const base: OpenAIResponsesResultEx = {
-    id: 'resp_turn_1',
-    object: 'response',
-    model: args.model,
-    status: 'in_progress',
-    output: [],
-    error: null,
-    incomplete_details: null,
-  };
-  return [
-    { type: 'response.created', sequence_number: 0, response: base },
-    { type: 'response.in_progress', sequence_number: 1, response: base },
-    {
-      type: 'response.output_item.added',
-      sequence_number: 2,
-      output_index: 0,
-      item: { ...fnItem, status: 'in_progress', arguments: '' },
-    },
-    {
-      type: 'response.function_call_arguments.delta',
-      sequence_number: 3,
-      item_id: args.itemId,
-      output_index: 0,
-      delta: args.argumentsJson,
-    },
-    {
-      type: 'response.function_call_arguments.done',
-      sequence_number: 4,
-      item_id: args.itemId,
-      output_index: 0,
-      arguments: args.argumentsJson,
-    },
-    {
-      type: 'response.output_item.done',
-      sequence_number: 5,
-      output_index: 0,
-      item: fnItem,
-    },
-    {
-      type: 'response.completed',
-      sequence_number: 6,
-      response: {
-        ...base,
-        status: 'completed',
-        output: [fnItem],
-        usage: args.usage ?? { input_tokens: 15, output_tokens: 6, total_tokens: 21 },
-      },
-    },
-  ];
-};
-
-const makeWebSearchConfig = (passthroughOpenAiSearch = false): WebSearchConfig => ({
-  backend: 'tavily',
-  tavily: { apiKey: 'tvly-test' },
-  microsoftWebIq: { apiKey: '' },
-  jina: { apiKey: '' },
-  passthroughOpenAiSearch: {
-    enabled: passthroughOpenAiSearch,
-    upstreamId: passthroughOpenAiSearch ? 'up_test_1' : '',
-    model: passthroughOpenAiSearch ? 'gpt-alpha' : '',
-  },
-});
-
 const withMockedTavily = async <T>(
   onSearch: (query: string) => void,
   run: () => Promise<T>,
@@ -140,13 +60,41 @@ const withMockedTavily = async <T>(
         {
           title: 'Floway Docs',
           url: 'https://example.test/floway',
-          content: 'Floway clean-room pipeline runtime.',
+          content: `Result for ${body.query}`,
         },
       ],
     });
   }
   throw new Error(`Unexpected fetch ${request.url}`);
 }, run);
+
+const searchEnv = async (passthrough = false) => {
+  const env = createTestPipelineEnv();
+  const model = passthrough ? 'gpt-alpha' : 'gpt-search';
+  await env.repo.webSearchConfig.save({
+    ...DEFAULT_WEB_SEARCH_CONFIG,
+    backend: 'tavily',
+    tavily: { apiKey: 'tvly-test' },
+    ...(passthrough ? { passthroughOpenAiSearch: { enabled: true, upstreamId: 'up_test_1', model } } : {}),
+  });
+  await seedUpstreamModel(env.repo, { model: { id: model, options: stubUpstreamOptions({ openaiResponsesWebSearch: 'shim' }) } });
+  return { env, model };
+};
+
+const searchTurns = (argumentsJson: string) => {
+  const inputs: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
+  const onGenerate: StubResponsesHandlers['onGenerate'] = async ({ payload, model }) => {
+    inputs.push(payload);
+    const events = inputs.length === 1
+      ? makeFunctionCallTurnEvents({
+          model: model.id, callId: 'call_search', itemId: 'fc_search', name: 'web_search', argumentsJson,
+          usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 },
+        })
+      : makeSimpleResponseEvents({ model: model.id, usage: { input_tokens: 30, output_tokens: 12, total_tokens: 42 } });
+    return { response: { kind: 'events', events: events.map(event => ok(event)) } };
+  };
+  return { inputs, onGenerate };
+};
 
 describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', () => {
   it.each([
@@ -165,12 +113,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       accepted: true,
     },
   ])('enforces the shared hosted budget and tool choice for $scenario', async ({ choice, accepted, nativeSearch }) => {
-    const env = createTestPipelineEnv();
-    await env.repo.webSearchConfig.save(makeWebSearchConfig(false));
-    const model = 'gpt-search';
-    await seedUpstreamModel(env.repo, {
-      model: { id: model, options: stubUpstreamOptions({ openaiResponsesWebSearch: 'shim' }) },
-    });
+    const { env, model } = await searchEnv();
     const queries: string[] = [];
     const rounds: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
     const calendar = { type: 'function', name: 'calendar', parameters: { type: 'object', properties: {} } };
@@ -222,12 +165,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
   });
 
   it('fails explicitly over SSE when an exhausted follow-up emits only reasoning and rejected hosted searches', async () => {
-    const env = createTestPipelineEnv();
-    await env.repo.webSearchConfig.save(makeWebSearchConfig(false));
-    const model = 'gpt-search';
-    await seedUpstreamModel(env.repo, {
-      model: { id: model, options: stubUpstreamOptions({ openaiResponsesWebSearch: 'shim' }) },
-    });
+    const { env, model } = await searchEnv();
     let round = 0;
     const { response, bodyText } = await withStubResponses({
       onGenerate: async () => {
@@ -258,147 +196,89 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     expect(terminal.error?.code).toBe('server_error');
   });
 
-  it('runs local web_search via services.localWebSearch outside scope.run, folds round 2 via producer.next, and enforces max_tool_calls exhaustion', async () => {
-    const env = createTestPipelineEnv();
-    await env.repo.webSearchConfig.save(makeWebSearchConfig(false));
-    await seedUpstreamModel(env.repo, {
-      model: {
-        id: 'gpt-search',
-        options: stubUpstreamOptions({ openaiResponsesWebSearch: 'shim' }),
-      },
-    });
-
-    const localSearchQueries: string[] = [];
-    const seenRounds: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
-    let alphaCalls = 0;
-
-    const { response, bodyText } = await withStubResponses({
-      onGenerate: async ({ payload }) => {
-        seenRounds.push(payload);
-        if (seenRounds.length === 1) {
-          return {
-            response: {
-              kind: 'events',
-              events: makeFunctionCallTurnEvents({
-                model: 'gpt-search',
-                callId: 'call_ws_1',
-                itemId: 'fc_ws_1',
-                name: 'web_search',
-                argumentsJson: JSON.stringify({ search_query: [{ q: 'floway architecture' }] }),
-                usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 },
-              }).map(e => ok(e)),
-            },
-          };
-        }
-        return {
-          response: {
-            kind: 'events',
-            events: makeSimpleResponseEvents({
-              model: 'gpt-search',
-              text: 'Floway uses a clean-room pipeline.',
-              usage: { input_tokens: 30, output_tokens: 12, total_tokens: 42 },
-            }).map(e => ok(e)),
-          },
-        };
-      },
-      onAlphaSearch: async () => {
-        alphaCalls += 1;
-        return {
-          response: operationOk({ status: 200, headers: [['content-type', 'application/json']] }, { kind: 'json', value: { output: '' } }),
-        };
-      },
-    }, async () => await withMockedTavily(
-      q => { localSearchQueries.push(q); },
-      async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+  it('streams local results without sources and sums both model calls', async () => {
+    const { env, model } = await searchEnv();
+    const { inputs, onGenerate } = searchTurns(JSON.stringify({ search_query: [{ q: 'Floway' }] }));
+    const { response, bodyText } = await withStubResponses({ onGenerate }, async () =>
+      await withMockedTavily(() => {}, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
         body: {
-          model: 'gpt-search',
-          stream: true,
-          max_tool_calls: 1,
-          tools: [{ type: 'web_search' }],
-          input: 'What is Floway architecture?',
+          model, stream: true, input: 'Search', tools: [{ type: 'web_search' }],
+          max_tool_calls: 1, include: ['web_search_call.results'],
         },
-      }),
-    ));
-
+      })));
     expect(response.status, bodyText).toBe(200);
-    expect(localSearchQueries).toEqual(['floway architecture']);
-    expect(alphaCalls).toBe(0);
-    expect(seenRounds).toHaveLength(2);
-    // Round 2 exhausted max_tool_calls: omits max_tool_calls and sets tool_choice='none'.
-    expect(seenRounds[1]!.max_tool_calls).toBeUndefined();
-    expect(seenRounds[1]!.tool_choice).toBe('none');
-
+    expect(inputs[1]?.tool_choice).toBe('none');
+    expect(inputs[1]?.max_tool_calls).toBeUndefined();
     const frames = parseSseEvents(bodyText);
     expect(frames.some(f => f.event === 'response.web_search_call.completed')).toBe(true);
-    const completedFrame = frames.find(f => f.event === 'response.completed');
-    expect(completedFrame).toBeDefined();
-    const completed = JSON.parse(completedFrame!.data) as {
-      response: {
-        output: { type: string }[];
-        usage: { input_tokens: number; output_tokens: number };
-      };
-    };
-    expect(completed.response.output.some(item => item.type === 'web_search_call')).toBe(true);
-    expect(completed.response.output.some(item => item.type === 'message')).toBe(true);
-    expect(completed.response.usage.input_tokens).toBe(40);
-    expect(completed.response.usage.output_tokens).toBe(17);
+    const terminal = frames.find(f => f.event === 'response.completed')!;
+    const { response: result } = JSON.parse(terminal.data) as { response: OpenAIResponsesResultEx };
+    expect(result.usage).toMatchObject({ input_tokens: 40, output_tokens: 17 });
+    const call = result.output.find(item => item.type === 'web_search_call');
+    expect(call?.results).toMatchObject([{ url: 'https://example.test/floway' }]);
+    expect(call?.action).not.toHaveProperty('sources');
+    expect(result.output.at(-1)?.type).toBe('message');
   });
 
-  it('dispatches web_search passthrough via producer.run(alphaSearch) with subRequestServices (dump === null)', async () => {
-    const env = createTestPipelineEnv();
-    await env.repo.webSearchConfig.save(makeWebSearchConfig(true));
-    await seedUpstreamModel(env.repo, {
-      model: {
-        id: 'gpt-alpha',
-        options: stubUpstreamOptions({ openaiResponsesWebSearch: 'shim' }),
-      },
-    });
+  it('returns only sources while preserving both query results through feedback and signed replay', async () => {
+    const { env, model } = await searchEnv();
+    const argumentsJson = JSON.stringify({ search_query: [{ q: 'one' }, { q: 'two', recency: 7 }] });
+    const { inputs, onGenerate } = searchTurns(argumentsJson);
+    await withStubResponses({ onGenerate }, async () => await withMockedTavily(() => {}, async () => {
+      const route = getCompiledDataPlane().httpRoutes.openaiResponses;
+      const { response, bodyText } = await invokeHttpEntry(route, env, {
+        body: { model, input: 'Search', tools: [{ type: 'web_search' }], max_tool_calls: 1, include: ['web_search_call.action.sources'] },
+      });
+      expect(response.status, bodyText).toBe(200);
+      const { output } = JSON.parse(bodyText) as OpenAIResponsesResultEx;
+      const call = output.find(item => item.type === 'web_search_call')!;
+      const source = { type: 'url', url: 'https://example.test/floway' };
+      expect(call.action).toEqual({ type: 'search', query: 'one | two', queries: ['one', 'two'], sources: [source, source] });
+      expect(call).not.toHaveProperty('results');
+      const carrier = output[output.indexOf(call) - 1];
+      expect(carrier).toMatchObject({ type: 'reasoning', encrypted_content: expect.any(String) });
+      vi.spyOn(env.repo.webSearchConfig, 'get').mockRejectedValue(new Error('Replay must not read search settings'));
+      const replay = await invokeHttpEntry(route, env, {
+        body: { model, input: [carrier, call, { role: 'user', content: 'Continue' }] },
+      });
+      expect(replay.response.status, replay.bodyText).toBe(200);
+    }));
+    const feedback = inputs[1]!.input.find(item => item.type === 'function_call_output')!;
+    expect(feedback.output).toMatch(/Result for one.*Result for two/s);
+    expect(inputs[2]?.input).toContainEqual(expect.objectContaining({ type: 'function_call', call_id: 'call_search', arguments: argumentsJson }));
+    expect(inputs[2]?.input).toContainEqual(expect.objectContaining({ type: 'function_call_output', call_id: 'call_search', output: feedback.output }));
+    expect(await env.repo.webSearchUsage.listAll()).toMatchObject([{ action: 'search', requests: 2 }]);
+  });
 
-    const observedSubRequestDumps: unknown[] = [];
-    let round = 0;
+  it.each([
+    { commands: { search_query: [{ q: 'alpha query' }] }, forward: true },
+    { commands: { image_query: [{ q: 'photo' }], open: null }, forward: true },
+    { commands: { image_query: [], extension: { query: 'future' } }, forward: true },
+    { commands: { image_query: [], open: null, response_length: 'short' }, forward: false },
+  ])('runs Alpha only for non-empty search commands and returns feedback for $commands', async ({ commands, forward }) => {
+    const { env, model } = await searchEnv(true);
+    const { inputs, onGenerate } = searchTurns(JSON.stringify(commands));
+    const readConfig = vi.spyOn(env.repo.webSearchConfig, 'get');
+    const forwarded: unknown[] = [];
     const { response, bodyText } = await withStubResponses({
-      onGenerate: async () => {
-        round += 1;
-        if (round === 1) {
-          return {
-            response: {
-              kind: 'events',
-              events: makeFunctionCallTurnEvents({
-                model: 'gpt-alpha',
-                callId: 'call_alpha_1',
-                itemId: 'fc_alpha_1',
-                name: 'web_search',
-                argumentsJson: JSON.stringify({ search_query: [{ q: 'alpha query' }] }),
-              }).map(e => ok(e)),
-            },
-          };
-        }
+      onGenerate,
+      onAlphaSearch: async (req, scope) => {
+        forwarded.push(req.payload.commands);
+        expect(scope.services.dump).toBeNull();
         return {
-          response: {
-            kind: 'events',
-            events: makeSimpleResponseEvents({ model: 'gpt-alpha', text: 'Alpha answer' }).map(e => ok(e)),
-          },
-        };
-      },
-      onAlphaSearch: async (_req, scope) => {
-        observedSubRequestDumps.push(scope.services.dump);
-        return {
-          response: operationOk({ status: 200, headers: [['content-type', 'application/json']] }, { kind: 'json', value: { output: 'Alpha Hit: https://alpha.test' } }),
+          response: operationOk({ status: 200, headers: [['content-type', 'application/json']] }, { kind: 'json', value: { output: 'Alpha Hit' } }),
         };
       },
     }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
-      body: {
-        model: 'gpt-alpha',
-        stream: false,
-        tools: [{ type: 'web_search' }],
-        input: 'Search via alpha',
-      },
+      body: { model, tools: [{ type: 'web_search' }], input: 'Search' },
     }));
-
     expect(response.status, bodyText).toBe(200);
-    expect(observedSubRequestDumps).toEqual([null]);
-    const parsed = JSON.parse(bodyText) as { output: { type: string }[] };
-    expect(parsed.output.some(i => i.type === 'web_search_call')).toBe(true);
+    expect(forwarded).toEqual(forward ? [commands] : []);
+    if (!forward) expect(readConfig).not.toHaveBeenCalled();
+    expect(inputs[1]?.input).toContainEqual(expect.objectContaining({
+      type: 'function_call_output', output: forward ? 'Alpha Hit' : expect.stringContaining('Malformed arguments'),
+    }));
+    expect(await env.repo.webSearchUsage.listAll()).toEqual([]);
   });
 
   it('dispatches image_generation via producer.run(imageGenerations) with subRequestServices (dump === null) and folds output into round 2', async () => {
@@ -579,57 +459,29 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     expect(imageUsageRows[0]!.metrics.find(m => m.metric === 'output_tokens')?.quantity).toBe('40');
   });
 
-  it('propagates a second-round producer.next child panic cleanly as a stream panic while cancelling the child call', async () => {
-    const env = createTestPipelineEnv();
-    await env.repo.webSearchConfig.save(makeWebSearchConfig(false));
-    await seedUpstreamModel(env.repo, {
-      model: {
-        id: 'gpt-panic-r2',
-        options: stubUpstreamOptions({ openaiResponsesWebSearch: 'shim' }),
-      },
-    });
-
-    let round = 0;
+  it.each(['panic', 'transport'] as const)('closes a search follow-up stream cleanly on a model %s failure', async failure => {
+    const { env, model } = await searchEnv();
+    const { inputs, onGenerate } = searchTurns(JSON.stringify({ search_query: [{ q: 'Floway' }] }));
+    const cause = new Error(`follow-up ${failure}`);
     const { response, bodyText } = await withStubResponses({
-      onGenerate: async () => {
-        round += 1;
-        if (round === 1) {
-          return {
-            response: {
-              kind: 'events',
-              events: makeFunctionCallTurnEvents({
-                model: 'gpt-panic-r2',
-                callId: 'call_ws_panic',
-                itemId: 'fc_ws_panic',
-                name: 'web_search',
-                argumentsJson: JSON.stringify({ search_query: [{ q: 'trigger round 2 crash' }] }),
-              }).map(e => ok(e)),
-            },
-          };
-        }
-        throw new Error('round 2 upstream panic boom');
+      onGenerate: async (req, scope) => {
+        if (inputs.length === 0) return await onGenerate(req, scope);
+        if (failure === 'panic') throw cause;
+        return { response: { kind: 'error', error: transportError(cause).error } };
       },
-    }, async () => await withMockedTavily(
-      () => {},
-      async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
-        body: {
-          model: 'gpt-panic-r2',
-          stream: true,
-          tools: [{ type: 'web_search' }],
-          input: 'Trigger panic on round 2',
-        },
-      }),
-    ));
+    }, async () => await withMockedTavily(() => {}, async () =>
+      await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+        body: { model, stream: true, input: 'Search', tools: [{ type: 'web_search' }] },
+      })));
 
-    // Headers already flushed after round 1 emitted response.created; encode-protocol-response catches the
-    // propagated stream panic cleanly (no uncancelled child call error!) and emits error + response.failed + [DONE].
+    // The first round has already flushed the HTTP headers.
     expect(response.status).toBe(200);
     const frames = parseSseEvents(bodyText);
-    const errFrame = frames.find(f => f.event === 'error');
-    expect(errFrame).toBeDefined();
-    expect(errFrame!.data).toContain('round 2 upstream panic boom');
-    expect(errFrame!.data).not.toContain('uncancelled');
+    const error = frames.find(f => f.event === 'error')?.data;
+    expect(error).toContain(cause.message);
+    expect(error).not.toContain('uncancelled');
     expect(frames.some(f => f.event === 'response.failed')).toBe(true);
+    expect(frames.some(f => f.event === 'response.completed')).toBe(false);
     expect(frames.at(-1)?.data).toBe('[DONE]');
   });
 
@@ -949,254 +801,70 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
         head: { status: 500, headers: [['content-type', 'text/plain']] as const },
         body: { kind: 'text' as const, text: 'alpha search backend 500' },
       }),
-      expectedDetail: 'OpenAI search upstream returned HTTP 500: alpha search backend 500',
+      expectedDetail: 'alpha search backend 500',
     },
   ])('converges web_search alpha-search sub-request $label into a failed web_search_call and lets round 2 recover', async scenario => {
-    const env = createTestPipelineEnv();
-    await env.repo.webSearchConfig.save(makeWebSearchConfig(true));
-    await seedUpstreamModel(env.repo, {
-      model: {
-        id: 'gpt-alpha',
-        options: stubUpstreamOptions({ openaiResponsesWebSearch: 'shim' }),
-      },
-    });
-
-    const seenRounds: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
+    const { env, model } = await searchEnv(true);
+    const { inputs, onGenerate } = searchTurns(JSON.stringify({ search_query: [{ q: 'Floway' }] }));
     const { response, bodyText } = await withStubResponses({
-      onGenerate: async ({ payload }) => {
-        seenRounds.push(payload);
-        if (seenRounds.length === 1) {
-          return {
-            response: {
-              kind: 'events',
-              events: makeFunctionCallTurnEvents({
-                model: 'gpt-alpha',
-                callId: 'call_alpha_fail',
-                itemId: 'fc_alpha_fail',
-                name: 'web_search',
-                argumentsJson: JSON.stringify({ search_query: [{ q: 'alpha fail query' }] }),
-              }).map(e => ok(e)),
-            },
-          };
-        }
-        return {
-          response: {
-            kind: 'events',
-            events: makeSimpleResponseEvents({
-              model: 'gpt-alpha',
-              text: 'Web search failed; answering from existing knowledge.',
-            }).map(e => ok(e)),
-          },
-        };
-      },
-      onAlphaSearch: async () => ({
-        response: scenario.failAlpha(),
-      }),
+      onGenerate,
+      onAlphaSearch: async () => ({ response: scenario.failAlpha() }),
     }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
-      body: {
-        model: 'gpt-alpha',
-        stream: true,
-        tools: [{ type: 'web_search' }],
-        input: 'Search via alpha with failure',
-      },
+      body: { model, stream: true, tools: [{ type: 'web_search' }], input: 'Search' },
     }));
-
     expect(response.status, bodyText).toBe(200);
-    expect(seenRounds).toHaveLength(2);
-    const fnOutput = seenRounds[1]!.input.find(
-      item => item.type === 'function_call_output' && item.call_id === 'call_alpha_fail',
-    );
-    expect(fnOutput).toBeDefined();
-    expect(fnOutput!.type === 'function_call_output' ? fnOutput!.output : '').toBe(
-      `Error: web_search failed: ${scenario.expectedDetail}`,
-    );
-
+    expect(inputs[1]?.input).toContainEqual(expect.objectContaining({
+      type: 'function_call_output', call_id: 'call_search', output: expect.stringContaining(scenario.expectedDetail),
+    }));
     const frames = parseSseEvents(bodyText);
     expect(frames.some(f => f.event === 'response.web_search_call.completed')).toBe(true);
-    const completedFrame = frames.find(f => f.event === 'response.completed');
-    expect(completedFrame).toBeDefined();
-    const completed = JSON.parse(completedFrame!.data) as {
-      response: {
-        output: { type: string; status?: string; action?: unknown }[];
-      };
-    };
-    expect(completed.response.output.find(item => item.type === 'web_search_call')).toMatchObject({
-      status: 'failed',
-      action: { type: 'search', query: 'alpha fail query', queries: ['alpha fail query'] },
+    const terminal = frames.find(f => f.event === 'response.completed')!;
+    const { response: result } = JSON.parse(terminal.data) as { response: OpenAIResponsesResultEx };
+    expect(result.output.find(item => item.type === 'web_search_call')).toMatchObject({
+      status: 'failed', action: { type: 'search', query: 'Floway' },
     });
-    expect(completed.response.output.some(item => item.type === 'message')).toBe(true);
+    expect(result.output.at(-1)?.type).toBe('message');
   });
 
-  it('converges local web_search backend throw into a failed web_search_call and lets round 2 recover', async () => {
-    const env = createTestPipelineEnv();
-    await env.repo.webSearchConfig.save(makeWebSearchConfig(false));
-    await seedUpstreamModel(env.repo, {
-      model: {
-        id: 'gpt-local-ws-throw',
-        options: stubUpstreamOptions({ openaiResponsesWebSearch: 'shim' }),
-      },
+  it('marks a thrown search failure with its action and lets the model recover', async () => {
+    const { env, model } = await searchEnv();
+    const { inputs, onGenerate } = searchTurns(JSON.stringify({ search_query: [{ q: 'Floway' }] }));
+    vi.spyOn(env.services.localWebSearch, 'createSession').mockReturnValue({
+      execute: async () => { throw new Error('search backend crashed'); },
     });
-
-    const baseLocalWebSearch = createLocalWebSearchService({ repo: env.bindings.repo });
-    const failingServices = createGatewayServices({
-      auth: env.services.auth,
-      startedAt: env.services.startedAt,
-      runtimeLocation: env.services.runtimeLocation,
-      bindings: env.bindings,
-      dump: null,
-      clientSignal: env.services.clientSignal,
-      onAfterDrain: env.services.onAfterDrain,
-      localWebSearch: {
-        ...baseLocalWebSearch,
-        createSession: opts => ({
-          ...baseLocalWebSearch.createSession(opts),
-          getBackend: async () => {
-            throw new Error('local web search backend crashed');
-          },
-        }),
-      },
-    });
-
-    const seenRounds: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
-    const bg: Promise<unknown>[] = [];
-    const host = createHostScope({
-      signal: new AbortController().signal,
-      waitUntil: p => { bg.push(p); },
-    });
-
+    const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
     try {
-      const httpRes = await withStubResponses({
-        onGenerate: async ({ payload }) => {
-          seenRounds.push(payload);
-          if (seenRounds.length === 1) {
-            return {
-              response: {
-                kind: 'events',
-                events: makeFunctionCallTurnEvents({
-                  model: 'gpt-local-ws-throw',
-                  callId: 'call_ws_local_throw',
-                  itemId: 'fc_ws_local_throw',
-                  name: 'web_search',
-                  argumentsJson: JSON.stringify({ search_query: [{ q: 'local crash query' }] }),
-                }).map(e => ok(e)),
-              },
-            };
-          }
-          return {
-            response: {
-              kind: 'events',
-              events: makeSimpleResponseEvents({
-                model: 'gpt-local-ws-throw',
-                text: 'Local search backend failed; recovering gracefully.',
-              }).map(e => ok(e)),
-            },
-          };
-        },
-      }, async () => {
+      const result = await withStubResponses({ onGenerate }, async () => {
         const call = host.run(getCompiledDataPlane().httpRoutes.openaiResponses.entry, {
           'inbound.http.url': 'https://gateway.test/v1/responses',
           'inbound.http.method': 'POST',
           'inbound.http.headers': [['content-type', 'application/json']],
           'inbound.http.raw': rawHttpBodyFromInboundBody(host, {
             kind: 'json',
-            value: {
-              model: 'gpt-local-ws-throw',
-              stream: false,
-              tools: [{ type: 'web_search' }],
-              input: 'Run local search with backend crash',
-            },
+            value: { model, input: 'Search', tools: [{ type: 'web_search' }] },
           }),
-        }, failingServices);
+        }, env.services);
         try {
           return await call;
         } finally {
           host.cancel(call);
         }
       });
-      await Promise.all(bg);
-
-      const { head, body } = httpRes['inbound.http.response'];
+      await host.drainBackground();
+      const { head, body } = result['inbound.http.response'];
       expect(head.status).toBe(200);
-      expect(body.kind).toBe('json');
-      const parsed = (body.kind === 'json' ? body.value : {}) as {
-        output: { type: string; status?: string; action?: unknown }[];
-      };
-
-      expect(seenRounds).toHaveLength(2);
-      const fnOutput = seenRounds[1]!.input.find(
-        item => item.type === 'function_call_output' && item.call_id === 'call_ws_local_throw',
-      );
-      expect(fnOutput).toBeDefined();
-      expect(fnOutput!.type === 'function_call_output' ? fnOutput!.output : '').toBe(
-        'Error: web_search failed: local web search backend crashed',
-      );
-
-      expect(parsed.output.find(item => item.type === 'web_search_call')).toMatchObject({
-        status: 'failed',
-        action: { type: 'search', query: 'local crash query', queries: ['local crash query'] },
+      if (body.kind !== 'json') throw new Error('Expected a JSON response');
+      const { output } = body.value as OpenAIResponsesResultEx;
+      expect(output.find(item => item.type === 'web_search_call')).toMatchObject({
+        status: 'failed', action: { type: 'search', query: 'Floway' },
       });
-      expect(parsed.output.some(item => item.type === 'message')).toBe(true);
+      expect(output.at(-1)?.type).toBe('message');
+      expect(inputs[1]?.input).toContainEqual(expect.objectContaining({
+        type: 'function_call_output', call_id: 'call_search', output: expect.stringContaining('search backend crashed'),
+      }));
     } finally {
       host.close();
     }
-  });
-
-  it('propagates a second-round producer.next transport failure as a stream panic without swallowing it', async () => {
-    const env = createTestPipelineEnv();
-    await env.repo.webSearchConfig.save(makeWebSearchConfig(false));
-    await seedUpstreamModel(env.repo, {
-      model: {
-        id: 'gpt-transport-r2',
-        options: stubUpstreamOptions({ openaiResponsesWebSearch: 'shim' }),
-      },
-    });
-
-    let round = 0;
-    const { response, bodyText } = await withStubResponses({
-      onGenerate: async () => {
-        round += 1;
-        if (round === 1) {
-          return {
-            response: {
-              kind: 'events',
-              events: makeFunctionCallTurnEvents({
-                model: 'gpt-transport-r2',
-                callId: 'call_ws_r2_transport',
-                itemId: 'fc_ws_r2_transport',
-                name: 'web_search',
-                argumentsJson: JSON.stringify({ search_query: [{ q: 'trigger round 2 transport failure' }] }),
-              }).map(e => ok(e)),
-            },
-          };
-        }
-        return {
-          response: {
-            kind: 'error',
-            error: transportError(new Error('round 2 upstream transport reset')).error,
-          },
-        };
-      },
-    }, async () => await withMockedTavily(
-      () => {},
-      async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
-        body: {
-          model: 'gpt-transport-r2',
-          stream: true,
-          tools: [{ type: 'web_search' }],
-          input: 'Trigger transport failure on round 2',
-        },
-      }),
-    ));
-
-    expect(response.status).toBe(200);
-    const frames = parseSseEvents(bodyText);
-    const errFrame = frames.find(f => f.event === 'error');
-    expect(errFrame).toBeDefined();
-    expect(errFrame!.data).toContain('round 2 upstream transport reset');
-    expect(errFrame!.data).not.toContain('uncancelled');
-    expect(frames.some(f => f.event === 'response.failed')).toBe(true);
-    expect(frames.some(f => f.event === 'response.completed')).toBe(false);
-    expect(frames.at(-1)?.data).toBe('[DONE]');
   });
 
   it('deduplicates shared LazyText blobs across image_generation edit sources and unspills LazyText revised_prompt', async () => {

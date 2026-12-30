@@ -64,6 +64,7 @@ export {
   type StreamUsageAccumulator,
 } from './lib/metering.ts';
 export { type SseStreamHandlers } from './lib/sse-stream.ts';
+export { truncatePreservingCodePoints } from './lib/text.ts';
 export { translateUpstreamError } from './lib/translate-error.ts';
 export { bridgeTranslatedStream } from './lib/translate-stream.ts';
 export {

@@ -1,16 +1,16 @@
-import type { WebSearchFetchPageRequest, WebSearchFetchPageResult, WebSearchBackend, WebSearchBackendName } from './types.ts';
+import type { WebSearchBackend, WebSearchBackendName, WebSearchFetchPageRequest, WebSearchFetchPageResult } from './types.ts';
 import { recordWebSearchUsage } from './usage.ts';
 import type { Repo } from '@floway-dev/gateway-repo';
 
 export const fetchPageAndRecordUsage = async (args: {
-  backend: WebSearchBackend;
+  fetchPage: WebSearchBackend['fetchPage'];
   backendName: WebSearchBackendName;
   keyId: string;
   request: WebSearchFetchPageRequest;
   repo?: Repo;
 }): Promise<WebSearchFetchPageResult> => {
   try {
-    return await args.backend.fetchPage(args.request);
+    return await args.fetchPage(args.request);
   } finally {
     // Usage recording must never mask the backend result; log and swallow
     // recording failures.
