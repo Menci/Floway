@@ -14,7 +14,7 @@ Whitelisted host modules are explicitly classified into two levels (`HOST_SERVER
 
 - **`src/sdk/`** — plugin SDK core (independent of monorepo layout):
   - `config.ts`: `defineFlowayPlugin` and `floway.plugin.ts` validation composed from `pluginMetadataFields`.
-  - `context.ts`: `UpstreamPluginContext` (extending `PluginServerContext`, which provides `kv` and `files`) and `UpstreamWebPluginContext` (extending `PluginBaseContext`), each adding `registerUpstream`.
+  - `context.ts`: `UpstreamPluginContext` and `CustomModelMetadataPluginContext` (extending `PluginServerContext`, which provides `kv` and `files`), `CustomModelMetadataProvider`, `CustomModelMetadataContext`, and `UpstreamWebPluginContext` (extending `PluginBaseContext`).
   - `factory-bundle-plugin.ts`: internal Vite 8 / Rolldown plugin (`createPluginFactoryBundler`) that bundles a plugin side (`server` or `web`) into a self-contained ES2022 factory module (`export default (__flowayImport) => ({ setup });`), externalizes only whitelisted host specifiers, rejects platform builtins (`node:*`, `cloudflare:*`, `bun:*`, `deno:*`, `workerd:*`) and non-whitelisted host packages/subpaths, and audits emitted JS with `auditEntryModuleSource`.
   - `builder.ts`: `buildPluginArchive` (`floway.plugin.ts` config builder), UnoCSS scoped styling (omitting empty `web/style.css`), base64 SVG inlining, locale JSON compilation, manifest-ID-based stale `.flwplg` cleanup, and timezone-deterministic `fflate` ZIP packaging.
   - `checker.ts`: `checkPluginArchive` delegating archive unpacking and structural audit to `unpackAndAuditPluginArchive`, evaluating host ABI compatibility with disjoint `archiveError` and `diagnostics`, and `./dist/*.flwplg` auto-discovery.
@@ -76,8 +76,13 @@ import {
   runSdkCli,
   updatePluginSdk,
   uploadPluginArchive,
+  type CustomAuthStyle,
+  type CustomModelMetadataContext,
+  type CustomModelMetadataPluginContext,
+  type CustomModelMetadataProvider,
   type PluginArchiveCheckResult,
   type PluginBaseContext,
+  type PluginCustomModelMetadataContributionEntry,
   type PluginFileEntry,
   type PluginFileMetadata,
   type PluginFileStore,

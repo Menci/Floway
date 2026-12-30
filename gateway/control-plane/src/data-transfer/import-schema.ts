@@ -6,7 +6,7 @@ import { PASSWORD_HASH_SCHEME } from '../shared/passwords.ts';
 import { parseUpstreamIdsValue } from '../shared/upstream-ids.ts';
 import { accessRecordInputSchema } from '@floway-dev/gateway-access-control';
 import type { AccessRecordInput } from '@floway-dev/gateway-access-control';
-import type { WithUpstreamKind } from '@floway-dev/gateway-catalog';
+import type { WithPluginLease } from '@floway-dev/gateway-catalog';
 import {
   CLIENT_SETTINGS_OVERRIDE_SCOPES,
   isWebSearchBackendName,
@@ -593,10 +593,10 @@ const siteSettingsSchema = z.object({
 const parseUpstreamsCollection = async (
   value: unknown,
   registry: UpstreamControlPlaneRegistry,
-  withUpstreamKind?: WithUpstreamKind,
+  withPluginLease?: WithPluginLease,
 ): Promise<{ type: 'ok'; records: ImportedUpstream[] } | { type: 'invalid'; error: string }> => {
   const schema = createUpstreamWireSchema(registry);
-  if (withUpstreamKind === undefined) {
+  if (withPluginLease === undefined) {
     return parseCollection('upstreams', schema, value, { arrayError: 'upstreams must be an array' });
   }
 
@@ -632,7 +632,7 @@ const parseUpstreamsCollection = async (
     if (kind === null) {
       parseGroup();
     } else {
-      await withUpstreamKind(kind, async () => {
+      await withPluginLease({ upstreams: [kind] }, async () => {
         parseGroup();
       });
     }
@@ -650,7 +650,7 @@ const parseUpstreamsCollection = async (
 export const parseImportData = async (
   value: unknown,
   registry: UpstreamControlPlaneRegistry,
-  withUpstreamKind?: WithUpstreamKind,
+  withPluginLease?: WithPluginLease,
 ): Promise<ImportDataParseResult> => {
   if (!isRecord(value)) return { type: 'invalid', error: 'data is required' };
 
@@ -769,7 +769,7 @@ export const parseImportData = async (
 
   const usage = parseCollection('usage', usageSchema, value.usage, { arrayError: 'usage must be an array' });
   if (usage.type === 'invalid') return usage;
-  const upstreams = await parseUpstreamsCollection(value.upstreams, registry, withUpstreamKind);
+  const upstreams = await parseUpstreamsCollection(value.upstreams, registry, withPluginLease);
   if (upstreams.type === 'invalid') return upstreams;
   const upstreamIds = new Map<string, number>();
   for (let index = 0; index < upstreams.records.length; index++) {

@@ -344,6 +344,9 @@ importers:
       '@floway-dev/upstream-copilot-control-plane':
         specifier: workspace:*
         version: link:../../upstreams/copilot/control-plane
+      '@floway-dev/upstream-custom':
+        specifier: workspace:*
+        version: link:../../upstreams/custom/runtime
       '@floway-dev/upstream-custom-control-plane':
         specifier: workspace:*
         version: link:../../upstreams/custom/control-plane
@@ -1110,6 +1113,9 @@ importers:
       '@floway-dev/gateway-plugins-shared':
         specifier: workspace:*
         version: link:../../gateway/plugins/shared
+      '@floway-dev/upstream-custom':
+        specifier: workspace:*
+        version: link:../../upstreams/custom/runtime
       '@floway-dev/web-winui':
         specifier: workspace:*
         version: link:../../web/winui
@@ -1764,6 +1770,12 @@ importers:
 
   upstreams/custom/control-plane:
     dependencies:
+      '@floway-dev/gateway-repo':
+        specifier: workspace:*
+        version: link:../../../gateway/repo
+      '@floway-dev/gateway-runtime':
+        specifier: workspace:*
+        version: link:../../../gateway/runtime
       '@floway-dev/upstream':
         specifier: workspace:*
         version: link:../../core/runtime
@@ -1773,9 +1785,15 @@ importers:
       '@floway-dev/upstream-custom':
         specifier: workspace:*
         version: link:../runtime
+      '@floway-dev/upstream-custom-shared':
+        specifier: workspace:*
+        version: link:../shared
       '@floway-dev/upstream-shared':
         specifier: workspace:*
         version: link:../../core/shared
+      hono:
+        specifier: ^5.0.3
+        version: 5.0.3
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -1834,6 +1852,9 @@ importers:
       '@floway-dev/web-i18n':
         specifier: workspace:*
         version: link:../../../web/i18n
+      '@floway-dev/web-lib':
+        specifier: workspace:*
+        version: link:../../../web/lib
       '@floway-dev/web-ui':
         specifier: workspace:*
         version: link:../../../web/ui

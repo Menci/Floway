@@ -9,6 +9,7 @@ export const customWebZhHans = {
       fetchModels: '从上游获取模型列表',
       fetchModelsAuthStyle: '模型列表认证方式',
       catalogPath: '模型目录路径',
+      metadataProviders: '模型元数据提供者',
       clientProfile: '模拟客户端',
       defaultEndpoints: '默认生成端点',
       pathOverrides: '路径覆盖',
@@ -18,6 +19,8 @@ export const customWebZhHans = {
     auth: {
       bearer: 'Bearer 认证',
     },
+    metadataProvidersDisambiguated: '{{displayName}}（{{id}}）',
+    metadataProvidersUnavailable: '{{id}}（不可用）',
     pathOverridesHint: '留空时使用对应的默认 /v1 路径。',
     clientProfileNone: '不模拟',
     clientProfileClaudeCode: 'Claude Code',

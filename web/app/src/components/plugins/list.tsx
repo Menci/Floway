@@ -10,8 +10,10 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from '../../i18n/translation';
 import { useWebPluginClientState, type WebPluginClientStatus } from '../../plugins/client-state';
 import {
+  dedupePluginUsageRefs,
   describePluginIssue,
   pluginProvidesText,
+  pluginUsageResourceKey,
 } from './format';
 import { usePluginSharedStyles } from './styles';
 import type { PluginRuntimeReport } from '@floway-dev/gateway-plugins-shared';
@@ -293,6 +295,7 @@ function PluginMetaTooltip({
   const styles = useStyles();
   const issue = describePluginIssue(plugin, clientStatus, t);
   const provides = pluginProvidesText(plugin);
+  const uniqueUsage = dedupePluginUsageRefs(plugin.inUse);
   const author = plugin.manifest?.author?.trim() ?? '';
   const description = plugin.manifest?.description?.trim() ?? '';
 
@@ -326,12 +329,12 @@ function PluginMetaTooltip({
           <Text size={200}>{provides}</Text>
         </div>
       )}
-      {plugin.inUse.length > 0 && (
+      {uniqueUsage.length > 0 && (
         <div className={styles.tooltipSection}>
           <Text size={200} weight="semibold">{t('plugins.detail.usedBy')}</Text>
           <div className={styles.tooltipList}>
-            {plugin.inUse.map(ref => (
-              <Text key={`${ref.contributionType}:${ref.resourceId}`} size={200}>{ref.resourceName}</Text>
+            {uniqueUsage.map(ref => (
+              <Text key={pluginUsageResourceKey(ref)} size={200}>{ref.resourceName}</Text>
             ))}
           </div>
         </div>

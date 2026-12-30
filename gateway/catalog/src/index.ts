@@ -27,8 +27,10 @@ export {
   refreshModelsExplicit,
   scheduleUpstreamModelsRefresh,
   upstreamRequiresNetworkForModels,
+  withModelsRefreshPluginLease,
   type DueModelsRefreshCandidate,
-  type WithUpstreamKind,
+  type PluginLeaseRequirements,
+  type WithPluginLease,
 } from './upstreams/models-refresh.ts';
 export {
   enumerateModelCandidates,

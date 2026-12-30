@@ -28,6 +28,9 @@ export {
   type FlowayPluginWebConfig,
 } from './config.ts';
 export type {
+  CustomModelMetadataContext,
+  CustomModelMetadataPluginContext,
+  CustomModelMetadataProvider,
   UpstreamPluginContext,
   UpstreamWebPluginContext,
 } from './context.ts';
@@ -64,6 +67,7 @@ export {
   type HostModuleLevel,
   type PluginBaseContext,
   type PluginContributions,
+  type PluginCustomModelMetadataContributionEntry,
   type PluginDiagnosticCode,
   type PluginDiagnosticItem,
   type PluginDiagnosticSeverity,
@@ -90,3 +94,4 @@ export {
   type PluginUsageRef,
   type PluginWebStatus,
 } from '@floway-dev/gateway-plugins-shared';
+export type { CustomAuthStyle } from '@floway-dev/upstream-custom';

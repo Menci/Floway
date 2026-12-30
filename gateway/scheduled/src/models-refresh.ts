@@ -2,7 +2,7 @@ import {
   listDueModelsRefresh,
   refreshAllUpstreamModels,
   refreshModels,
-  type WithUpstreamKind,
+  type WithPluginLease,
 } from '@floway-dev/gateway-catalog';
 import { getRepo } from '@floway-dev/gateway-repo';
 import type { BackgroundScheduler } from '@floway-dev/platform';
@@ -10,10 +10,10 @@ import type { BackgroundScheduler } from '@floway-dev/platform';
 export const scheduleModelsCacheRefreshes = async (
   runtimeLocation: string | null,
   scheduler: BackgroundScheduler,
-  withUpstreamKind?: WithUpstreamKind,
+  withPluginLease?: WithPluginLease,
 ): Promise<void> => {
-  if (withUpstreamKind !== undefined) {
-    scheduler(refreshAllUpstreamModels(runtimeLocation, withUpstreamKind));
+  if (withPluginLease !== undefined) {
+    scheduler(refreshAllUpstreamModels(runtimeLocation, withPluginLease));
     return;
   }
   const candidates = await listDueModelsRefresh(getRepo(), Date.now());

@@ -584,4 +584,50 @@ describe('DashboardAdminPlugins', () => {
 
     await waitFor(() => expect(screen.getByText('File read aborted by OS')).toBeTruthy());
   });
+
+  it('lists customModelMetadata contributions in Provides and deduplicates repeated upstream usage links', () => {
+    const plugin = makeReport({
+      id: 'acme.meta',
+      name: 'Acme Metadata',
+      webStatus: 'not-provided',
+      manifest: {
+        schemaVersion: PLUGIN_MANIFEST_SCHEMA_VERSION,
+        id: 'acme.meta',
+        name: 'Acme Metadata',
+        version: '1.0.0',
+        hostCompat: { hostContractEpoch: HOST_CONTRACT_EPOCH },
+        contributions: {
+          customModelMetadata: [
+            { id: 'acme.meta:pricing', displayName: 'Acme Pricing' },
+            { id: 'acme.meta:limits', displayName: 'Acme Limits' },
+          ],
+        },
+        server: { entry: 'server/index.mjs' },
+      },
+      inUse: [
+        {
+          contributionType: 'customModelMetadata',
+          contributionId: 'acme.meta:pricing',
+          resourceId: 'up_custom_1',
+          resourceName: 'OpenRouter Custom',
+        },
+        {
+          contributionType: 'customModelMetadata',
+          contributionId: 'acme.meta:limits',
+          resourceId: 'up_custom_1',
+          resourceName: 'OpenRouter Custom',
+        },
+      ],
+    });
+
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    renderPluginsApp({ plugins: [plugin], error: null }, '/dashboard/admin/plugins/acme.meta');
+
+    expect(screen.getByText('Acme Pricing, Acme Limits')).toBeTruthy();
+    const links = screen.getAllByRole('link', { name: 'OpenRouter Custom' });
+    expect(links).toHaveLength(1);
+    expect(links[0]!.getAttribute('href')).toBe('/dashboard/providers/upstreams/up_custom_1');
+    expect(screen.getByText(i18n.t('plugins.detail.uninstallUsedBy', { upstreams: 'OpenRouter Custom' }))).toBeTruthy();
+    expect(consoleErrorSpy).not.toHaveBeenCalled();
+  });
 });

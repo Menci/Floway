@@ -17,11 +17,38 @@ import {
   type UpstreamKind,
   type UpstreamModel,
   type UpstreamModelConfig,
+  type UpstreamRecord,
 } from '@floway-dev/upstream';
 
 export { upstreamRequiresNetworkForModels };
 
-export type WithUpstreamKind = <T>(kind: string, fn: () => Promise<T>) => Promise<T>;
+export type PluginLeaseRequirements = Readonly<Record<string, readonly string[]>>;
+
+export type WithPluginLease = <T>(
+  requirements: PluginLeaseRequirements,
+  fn: () => Promise<T>,
+) => Promise<T>;
+
+export const withModelsRefreshPluginLease = async <T>(
+  record: Pick<UpstreamRecord, 'kind' | 'config'>,
+  withPluginLease: WithPluginLease | undefined,
+  fn: () => Promise<T>,
+): Promise<T> => {
+  if (withPluginLease === undefined) return await fn();
+  const loadedReg = upstreamRegistry.find(record.kind);
+  if (loadedReg !== undefined) {
+    const extra = loadedReg.modelRefreshPluginRequirements?.(record);
+    return await withPluginLease(
+      extra !== undefined ? { ...extra, upstreams: [record.kind] } : { upstreams: [record.kind] },
+      fn,
+    );
+  }
+  return await withPluginLease({ upstreams: [record.kind] }, async () => {
+    const extra = upstreamRegistry.find(record.kind)?.modelRefreshPluginRequirements?.(record);
+    if (extra === undefined) return await fn();
+    return await withPluginLease(extra, fn);
+  });
+};
 
 const MODELS_REFRESH_BACKOFF_DELAYS_MS = [60_000, 5 * 60_000, 30 * 60_000, 2 * 60 * 60_000] as const;
 
@@ -61,11 +88,11 @@ const groupRowsByKind = <T extends { readonly kind: UpstreamKind }>(
 export const listDueModelsRefresh = async (
   repo: Pick<Repo, 'upstreams'>,
   nowMs = Date.now(),
-  withUpstreamKind?: WithUpstreamKind,
+  withPluginLease?: WithPluginLease,
 ): Promise<DueModelsRefreshCandidate[]> => {
   const rows = await repo.upstreams.listEnabledModelsCacheRows();
   const due: DueModelsRefreshCandidate[] = [];
-  if (withUpstreamKind === undefined) {
+  if (withPluginLease === undefined) {
     for (const row of rows) {
       if (!isRowDueForModelsRefresh(row, nowMs)) continue;
       due.push({ id: row.id, kind: row.kind, version: row.version });
@@ -74,7 +101,7 @@ export const listDueModelsRefresh = async (
   }
 
   for (const [kind, kindRows] of groupRowsByKind(rows)) {
-    await withUpstreamKind(kind, async () => {
+    await withPluginLease({ upstreams: [kind] }, async () => {
       for (const row of kindRows) {
         if (!isRowDueForModelsRefresh(row, nowMs)) continue;
         due.push({ id: row.id, kind: row.kind, version: row.version });
@@ -292,7 +319,7 @@ export const refreshModelsExplicit = (
 
 export const refreshAllUpstreamModels = async (
   runtimeLocation: string | null,
-  withUpstreamKind?: WithUpstreamKind,
+  withPluginLease?: WithPluginLease,
   nowMs = Date.now(),
 ): Promise<void> => {
   const repo = getRepo();
@@ -304,7 +331,7 @@ export const refreshAllUpstreamModels = async (
     }
   };
 
-  if (withUpstreamKind === undefined) {
+  if (withPluginLease === undefined) {
     const candidates = await listDueModelsRefresh(repo, nowMs);
     await Promise.all(candidates.map(candidate => runOne(candidate.id, candidate.version)));
     return;
@@ -312,9 +339,13 @@ export const refreshAllUpstreamModels = async (
 
   const rows = await repo.upstreams.listEnabledModelsCacheRows();
   for (const [kind, kindRows] of groupRowsByKind(rows)) {
-    await withUpstreamKind(kind, async () => {
+    await withPluginLease({ upstreams: [kind] }, async () => {
       const due = kindRows.filter(row => isRowDueForModelsRefresh(row, nowMs));
-      await Promise.all(due.map(row => runOne(row.id, row.version)));
+      await Promise.all(due.map(row => {
+        const extra = upstreamRegistry.find(row.kind)?.modelRefreshPluginRequirements?.(row);
+        if (extra === undefined) return runOne(row.id, row.version);
+        return withPluginLease(extra, () => runOne(row.id, row.version));
+      }));
     });
   }
 };
@@ -323,12 +354,12 @@ export const scheduleUpstreamModelsRefresh = (
   record: Pick<StoredUpstreamRecord, 'id' | 'kind' | 'enabled' | 'version' | 'config'>,
   runtimeLocation: string | null,
   scheduler: BackgroundScheduler,
-  withUpstreamKind?: WithUpstreamKind,
+  withPluginLease?: WithPluginLease,
 ): void => {
   if (!record.enabled || upstreamRegistry.find(record.kind) === undefined || !upstreamRequiresNetworkForModels(record)) return;
   const run = () => refreshModels({ upstreamId: record.id, version: record.version }, runtimeLocation);
   scheduler(
-    (withUpstreamKind === undefined ? run() : withUpstreamKind(record.kind, run))
+    withModelsRefreshPluginLease(record, withPluginLease, run)
       .catch(error => console.error(`[models-refresh] background refresh failed for ${record.id}`, error)),
   );
 };

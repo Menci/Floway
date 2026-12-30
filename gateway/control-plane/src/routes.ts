@@ -231,8 +231,8 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
   const typedUpstreamActionRoutes = createDynamicUpstreamActionRoutes(registry, pluginManager, {
     saveUpstream: change => saveUpstream(
       change,
-      (kind, fn) => pluginManager.withPluginLease(
-        { upstreams: [kind] },
+      (requirements, fn) => pluginManager.withPluginLease(
+        requirements,
         () => ({ repo: getRepo(), fileStore: getFileStore() }),
         fn,
       ),

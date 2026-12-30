@@ -54,6 +54,7 @@ export const customWebMeta = {
       ...withRegisteredKey('endpoint', structuredClone(record.config.modelsFetch)),
       authStyle: record.config.modelsFetch.authStyle,
     },
+    metadataProviders: [...(record.config.metadataProviders ?? [])],
   }),
   normalizeSubmitConfig: config => {
     const next = trimApiKeyConfig(config);
@@ -67,6 +68,9 @@ export const customWebMeta = {
         .filter(([, value]) => value.length > 0);
       if (entries.length) next.pathOverrides = Object.fromEntries(entries);
       else delete next.pathOverrides;
+    }
+    if (Array.isArray(next.metadataProviders)) {
+      next.metadataProviders = [...new Set(next.metadataProviders.filter(id => typeof id === 'string' && id.trim().length > 0))];
     }
     next.openaiResponsesRetentionSeconds = parsedRetention(
       next.openaiResponsesRetentionSeconds as Exclude<RetentionValue, null>,

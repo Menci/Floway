@@ -89,7 +89,7 @@ describe('models refresh scheduling', () => {
     expect(due.map(item => item.id)).toEqual(['up_known']);
   });
 
-  test('listDueModelsRefresh leases kinds sequentially when withUpstreamKind is provided', async () => {
+  test('listDueModelsRefresh leases kinds sequentially when withPluginLease is provided', async () => {
     const repo = new InMemoryRepo();
     await saveUpstreamForTest(repo.upstreams, { ...record, id: 'up_lazy_a', kind: 'lazy-a', sortOrder: 0 });
     await saveUpstreamForTest(repo.upstreams, { ...record, id: 'up_lazy_b', kind: 'lazy-b', sortOrder: 1 });
@@ -98,14 +98,17 @@ describe('models refresh scheduling', () => {
     const leasedOrder: string[] = [];
     let maxConcurrent = 0;
 
-    const due = await listDueModelsRefresh(repo, 1_800_000_000_000, async (kind, fn) => {
-      leasedOrder.push(kind);
-      active.add(kind);
+    const due = await listDueModelsRefresh(repo, 1_800_000_000_000, async (requirements, fn) => {
+      const kinds = requirements.upstreams ?? [];
+      for (const kind of kinds) {
+        leasedOrder.push(kind);
+        active.add(kind);
+      }
       maxConcurrent = Math.max(maxConcurrent, active.size);
       try {
         return await fn();
       } finally {
-        active.delete(kind);
+        for (const kind of kinds) active.delete(kind);
       }
     });
 

@@ -15,6 +15,7 @@ import { saveUpstream } from '../shared/save-upstreams.ts';
 import { serializeUpstreamForExport } from '../upstreams/serialize.ts';
 import { parseImportData, type ImportedUpstream, type SerializedProxy } from './import-schema.ts';
 import type { AccessRecordInput } from '@floway-dev/gateway-access-control';
+import type { PluginLeaseRequirements, WithPluginLease } from '@floway-dev/gateway-catalog';
 import type {
   UpstreamMetricRecord,
   PerformanceMetricsRecord,
@@ -186,8 +187,9 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
       fn,
     );
 
-  const withKindForContext = (c: Context) =>
-    <T>(kind: string, fn: () => Promise<T>): Promise<T> => withKindLease(c, kind, fn);
+  const withLeaseForContext = (c: Context): WithPluginLease =>
+    <T>(requirements: PluginLeaseRequirements, fn: () => Promise<T>): Promise<T> =>
+      pluginManager.withPluginLease(requirements, () => gatewayRuntimeBindingsFromContext(c), fn);
 
   const exportData = async (c: CtxWithQuery<typeof exportQuery>) => {
     const repo = getRepo();
@@ -272,8 +274,8 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
 
   const importData = async (c: CtxWithJson<typeof importBody>) => {
     const { mode, data: rawData } = c.req.valid('json');
-    const withUpstreamKind = withKindForContext(c);
-    const parsed = await parseImportData(rawData, registry, withUpstreamKind);
+    const withPluginLease = withLeaseForContext(c);
+    const parsed = await parseImportData(rawData, registry, withPluginLease);
     if (parsed.type === 'invalid') return c.json({ error: parsed.error }, 400);
     const { users, externalIdentities, passkeys, userPreferences, groups, accessRecords, apiKeys, upstreams, proxies, usage, searchUsage, upstreamMetrics, performance, performanceIncluded, searchConfig, siteSettings, singleSignOn, clientSettings } = parsed.data;
 
@@ -397,7 +399,7 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
             next: entry.record,
             ...(entry.manualModels !== undefined ? { manualModels: entry.manualModels } : {}),
             refreshContext,
-          }, withUpstreamKind);
+          }, withPluginLease);
         }
       });
     }

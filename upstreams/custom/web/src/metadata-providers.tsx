@@ -1,0 +1,118 @@
+import { useEffect, useId, useState } from 'react';
+import { useFormContext, useWatch } from 'react-hook-form';
+
+import { useTranslation } from './translation';
+import type {
+  CustomControlPlaneRoutes,
+  CustomDashboardUpstreamRecord,
+  CustomModelMetadataProviderOption,
+} from '@floway-dev/upstream-custom-control-plane';
+import {
+  createUpstreamApiClient,
+  type UpstreamEditorValues,
+} from '@floway-dev/upstream-web';
+import { callApi } from '@floway-dev/web-lib';
+import {
+  Checkbox,
+  CHECKBOX_LIST_CLASS,
+  OutcomeMessageBar,
+  SECTION_STACK_CLASS,
+} from '@floway-dev/web-ui';
+import { Text } from '@floway-dev/web-winui';
+
+const customApi = createUpstreamApiClient<CustomControlPlaneRoutes>('custom');
+
+type CustomValues = UpstreamEditorValues<CustomDashboardUpstreamRecord['config'], CustomDashboardUpstreamRecord['state']>;
+
+export function CustomMetadataProvidersField({ readOnly }: { readOnly: boolean }) {
+  const { t } = useTranslation();
+  const labelId = useId();
+  const { control, getValues, setValue } = useFormContext<CustomValues>();
+  const watchedIds = useWatch({ control, name: 'config.metadataProviders' });
+  const selectedIds = watchedIds ?? [];
+
+  const [available, setAvailable] = useState<readonly CustomModelMetadataProviderOption[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void callApi(() => customApi['metadata-providers'].$get(undefined, { init: { signal: controller.signal } }))
+      .then(result => {
+        if (controller.signal.aborted) return;
+        if (result.error) {
+          setLoadError(result.error.message);
+          return;
+        }
+        setAvailable(result.data.providers);
+        setLoadError(null);
+        setLoaded(true);
+      });
+    return () => controller.abort();
+  }, []);
+
+  const availableIds = new Set(available.map(option => option.id));
+  const orphanedIds = selectedIds.filter(id => !availableIds.has(id));
+
+  if (loadError === null && (!loaded || (available.length === 0 && orphanedIds.length === 0))) {
+    return null;
+  }
+
+  const displayNameCounts = new Map<string, number>();
+  for (const option of available) {
+    displayNameCounts.set(option.displayName, (displayNameCounts.get(option.displayName) ?? 0) + 1);
+  }
+
+  const toggleProvider = (providerId: string, checked: boolean) => {
+    if (readOnly) return;
+    const current = getValues('config.metadataProviders') ?? [];
+    const next = checked
+      ? (current.includes(providerId) ? current : [...current, providerId])
+      : current.filter(existing => existing !== providerId);
+    setValue('config.metadataProviders', next, { shouldDirty: true });
+  };
+
+  return (
+    <div aria-labelledby={labelId} className={`${SECTION_STACK_CLASS} grid-cols-[minmax(0,1fr)] min-w-0`} role="group">
+      <Text className="floway-control-label" id={labelId}>
+        {t('upstreamVendors.custom.editor.fields.metadataProviders')}
+      </Text>
+      {loadError !== null && <OutcomeMessageBar layout="multiline">{loadError}</OutcomeMessageBar>}
+      {(available.length > 0 || orphanedIds.length > 0) && (
+        <div className={`grid grid-cols-[minmax(0,1fr)] min-w-0 ${CHECKBOX_LIST_CLASS}`}>
+          {available.map(option => {
+            const text = (displayNameCounts.get(option.displayName) ?? 0) > 1
+              ? t('upstreamVendors.custom.editor.metadataProvidersDisambiguated', {
+                  displayName: option.displayName,
+                  id: option.id,
+                })
+              : option.displayName;
+            return (
+              <Checkbox
+                key={option.id}
+                checked={selectedIds.includes(option.id)}
+                className="max-w-full min-w-0"
+                label={{ className: 'min-w-0 [overflow-wrap:anywhere]', children: text }}
+                readOnly={readOnly}
+                onChange={(_, data) => toggleProvider(option.id, data.checked === true)}
+              />
+            );
+          })}
+          {orphanedIds.map(id => (
+            <Checkbox
+              key={id}
+              checked
+              className="max-w-full min-w-0"
+              label={{
+                className: 'min-w-0 [overflow-wrap:anywhere]',
+                children: loaded ? t('upstreamVendors.custom.editor.metadataProvidersUnavailable', { id }) : id,
+              }}
+              readOnly={readOnly}
+              onChange={(_, data) => toggleProvider(id, data.checked === true)}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

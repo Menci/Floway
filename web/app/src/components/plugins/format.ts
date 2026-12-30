@@ -1,6 +1,6 @@
 import type { TFunction } from '../../i18n/translation';
 import type { WebPluginClientStatus } from '../../plugins/client-state';
-import type { PluginRuntimeReport } from '@floway-dev/gateway-plugins-shared';
+import type { PluginRuntimeReport, PluginUsageRef } from '@floway-dev/gateway-plugins-shared';
 
 type PluginIssueKind =
   | 'incompatible'
@@ -68,4 +68,28 @@ export const describePluginIssue = (
 };
 
 export const pluginProvidesText = (plugin: PluginRuntimeReport): string =>
-  (plugin.manifest?.contributions.upstreams ?? []).map(upstream => upstream.displayName).join(', ');
+  [
+    ...(plugin.manifest?.contributions.upstreams ?? []).map(upstream => upstream.displayName),
+    ...(plugin.manifest?.contributions.customModelMetadata ?? []).map(provider => provider.displayName),
+  ].join(', ');
+
+export const isUpstreamPluginUsageRef = (ref: PluginUsageRef): boolean =>
+  ref.contributionType === 'upstream' || ref.contributionType === 'customModelMetadata';
+
+export const pluginUsageResourceKey = (ref: PluginUsageRef): string =>
+  isUpstreamPluginUsageRef(ref) ? `upstream:${ref.resourceId}` : `${ref.contributionType}:${ref.resourceId}`;
+
+// A single upstream can reference multiple contributions from the same plugin
+// (for example, two customModelMetadata providers); collapse repeated resource
+// entries for display and React keys while keeping raw `plugin.inUse` intact.
+export const dedupePluginUsageRefs = (refs: readonly PluginUsageRef[]): readonly PluginUsageRef[] => {
+  const seen = new Set<string>();
+  const unique: PluginUsageRef[] = [];
+  for (const ref of refs) {
+    const key = pluginUsageResourceKey(ref);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(ref);
+  }
+  return unique;
+};

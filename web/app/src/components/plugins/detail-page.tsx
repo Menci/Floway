@@ -18,9 +18,12 @@ import {
 } from './actions';
 import { usePluginsDataStore } from './data-store';
 import {
+  dedupePluginUsageRefs,
   describePluginIssue,
+  isUpstreamPluginUsageRef,
   pluginIssueTone,
   pluginProvidesText,
+  pluginUsageResourceKey,
 } from './format';
 import { PluginIssuesExpander } from './issues-expander';
 import { usePluginSharedStyles } from './styles';
@@ -49,8 +52,9 @@ import { InlineMarkdown } from '@floway-dev/web-ui/markdown';
 import { MessageBar, MessageBarBody, MessageBarTitle, Text } from '@floway-dev/web-winui';
 
 const pluginUsedBySummary = (plugin: PluginRuntimeReport, t: TFunction): string | null => {
-  if (plugin.inUse.length === 0) return null;
-  const names = plugin.inUse.map(ref => ref.resourceName);
+  const uniqueUsage = dedupePluginUsageRefs(plugin.inUse);
+  if (uniqueUsage.length === 0) return null;
+  const names = uniqueUsage.map(ref => ref.resourceName);
   return names.length <= 2
     ? names.join(', ')
     : t('plugins.list.usedBySummary', {
@@ -86,8 +90,9 @@ export function PluginDetailPage({
   const issue = describePluginIssue(plugin, clientEntry?.status, t);
   const diagnostics = mergePluginDiagnostics(plugin.diagnostics, clientEntry?.diagnostics ?? []);
   const provides = pluginProvidesText(plugin);
+  const uniqueUsage = dedupePluginUsageRefs(plugin.inUse);
   const usedBy = pluginUsedBySummary(plugin, t);
-  const inUse = plugin.inUse.length > 0;
+  const inUse = uniqueUsage.length > 0;
   const author = plugin.manifest?.author?.trim() ?? '';
   const description = plugin.manifest?.description?.trim() ?? '';
 
@@ -231,26 +236,27 @@ export function PluginDetailPage({
           )}
           <SettingsExpanderItem
             action={
-              plugin.inUse.length === 0 ? (
+              uniqueUsage.length === 0 ? (
                 <Text className="text-fui-fg3" size={300}>{t('plugins.detail.usedByNone')}</Text>
               ) : (
                 <div className="flex flex-wrap justify-end gap-x-3 gap-y-1">
-                  {plugin.inUse.map(ref => (
-                    ref.contributionType === 'upstream'
+                  {uniqueUsage.map(ref => {
+                    const key = pluginUsageResourceKey(ref);
+                    return isUpstreamPluginUsageRef(ref)
                       ? (
                           <RouteLink
-                            key={`${ref.contributionType}:${ref.resourceId}`}
+                            key={key}
                             to={`/dashboard/providers/upstreams/${encodeURIComponent(ref.resourceId)}`}
                           >
                             {ref.resourceName}
                           </RouteLink>
                         )
                       : (
-                          <Text className="text-fui-fg2" key={`${ref.contributionType}:${ref.resourceId}`} size={300}>
+                          <Text className="text-fui-fg2" key={key} size={300}>
                             {ref.resourceName}
                           </Text>
-                        )
-                  ))}
+                        );
+                  })}
                 </div>
               )
             }

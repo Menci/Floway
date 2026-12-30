@@ -71,11 +71,14 @@ export default {
     const { db, fileStore } = createCloudflareRequestRuntime(env);
     const repo = new SqlRepo(db, fileStore);
     initRepo(repo);
-    const withUpstreamKind = <T>(kind: string, fn: () => Promise<T>): Promise<T> =>
-      pluginManager.withPluginLease({ upstreams: [kind] }, () => ({ repo, fileStore }), fn);
+    const withPluginLease = <T>(
+      requirements: Readonly<Record<string, readonly string[]>>,
+      fn: () => Promise<T>,
+    ): Promise<T> =>
+      pluginManager.withPluginLease(requirements, () => ({ repo, fileStore }), fn);
     ctx.waitUntil((async () => {
       const runtimeLocation = await resolveScheduledRuntimeLocation();
-      await runScheduledMaintenance(runtimeLocation, promise => ctx.waitUntil(promise), withUpstreamKind);
+      await runScheduledMaintenance(runtimeLocation, promise => ctx.waitUntil(promise), withPluginLease);
     })());
   },
 };

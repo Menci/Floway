@@ -16,6 +16,7 @@ export const HOST_CONTRACT_EPOCH = 2 as const;
 export const PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 export const PLUGIN_CONTRIBUTION_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
 const PLUGIN_UPSTREAM_KIND_PATTERN = /^(?:[a-z0-9][a-z0-9._-]{0,63}:)?[a-z0-9][a-z0-9-]*$/;
+const PLUGIN_NAMESPACED_CONTRIBUTION_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}:[a-z0-9][a-z0-9-]*$/;
 
 export const formatNamespacedContributionId = (pluginId: string, slug: string): string =>
   `${pluginId}:${slug}`;
@@ -59,12 +60,27 @@ export const pluginUpstreamContributionSchema = z.object({
   overridesBuiltin: z.boolean().exactOptional(),
 }).strict();
 
+export const pluginCustomModelMetadataContributionSchema = z.object({
+  id: z.string().regex(
+    PLUGIN_NAMESPACED_CONTRIBUTION_ID_PATTERN,
+    'Custom model metadata provider id must be "<pluginId>:<slug>"',
+  ),
+  displayName: z.string().trim().min(1),
+}).strict();
+
 const pluginContributionsSchema = z.object({
   upstreams: z.array(pluginUpstreamContributionSchema).exactOptional(),
-}).strict().refine(
-  contributions => contributions.upstreams === undefined || hasUniqueKeys(contributions.upstreams, upstream => upstream.kind),
-  { message: 'contributions.upstreams contains duplicate upstream kinds' },
-);
+  customModelMetadata: z.array(pluginCustomModelMetadataContributionSchema).exactOptional(),
+}).strict()
+  .refine(
+    contributions => contributions.upstreams === undefined || hasUniqueKeys(contributions.upstreams, upstream => upstream.kind),
+    { message: 'contributions.upstreams contains duplicate upstream kinds' },
+  )
+  .refine(
+    contributions => contributions.customModelMetadata === undefined
+      || hasUniqueKeys(contributions.customModelMetadata, provider => provider.id),
+    { message: 'contributions.customModelMetadata contains duplicate provider ids' },
+  );
 
 export const validatePluginContributionsOwnership = (
   pluginId: string,
@@ -88,6 +104,16 @@ export const validatePluginContributionsOwnership = (
         code: 'custom',
         path: ['contributions', 'upstreams', index, 'kind'],
         message: `Upstream kind "${upstream.kind}" must be namespaced as "${pluginId}:<slug>" (or set overridesBuiltin: true to replace a built-in upstream).`,
+      });
+    }
+  }
+
+  for (const [index, provider] of (contributions.customModelMetadata ?? []).entries()) {
+    if (!isOwnedNamespacedContributionId(pluginId, provider.id)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['contributions', 'customModelMetadata', index, 'id'],
+        message: `Custom model metadata provider id "${provider.id}" must be namespaced as "${pluginId}:<slug>".`,
       });
     }
   }
@@ -134,8 +160,13 @@ export interface PluginUpstreamContribution {
   readonly displayName: string;
   readonly overridesBuiltin?: boolean;
 }
+export interface PluginCustomModelMetadataContributionEntry {
+  readonly id: string;
+  readonly displayName: string;
+}
 export interface PluginContributions {
   readonly upstreams?: readonly PluginUpstreamContribution[];
+  readonly customModelMetadata?: readonly PluginCustomModelMetadataContributionEntry[];
 }
 export type PluginHostCompat = {
   readonly hostContractEpoch: number;

@@ -201,6 +201,59 @@ describe('parsePluginManifest', () => {
     })).toThrow();
   });
 
+  test('validates contributions.customModelMetadata syntax, ownership, uniqueness, trimmed displayName, and strict keys', () => {
+    const parsed = parsePluginManifest({
+      ...validManifest(),
+      contributions: {
+        customModelMetadata: [
+          { id: 'acme.custom-upstream:pricing', displayName: '  Acme Pricing  ' },
+          { id: 'acme.custom-upstream:limits', displayName: 'Acme Limits' },
+        ],
+      },
+    });
+    expect(parsed.contributions.customModelMetadata).toEqual([
+      { id: 'acme.custom-upstream:pricing', displayName: 'Acme Pricing' },
+      { id: 'acme.custom-upstream:limits', displayName: 'Acme Limits' },
+    ]);
+
+    // Bare slug (not namespaced)
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: { customModelMetadata: [{ id: 'pricing', displayName: 'Pricing' }] },
+    })).toThrow();
+
+    // Foreign namespace ownership
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: { customModelMetadata: [{ id: 'other.plugin:pricing', displayName: 'Pricing' }] },
+    })).toThrow();
+
+    // Duplicate provider IDs
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: {
+        customModelMetadata: [
+          { id: 'acme.custom-upstream:pricing', displayName: 'One' },
+          { id: 'acme.custom-upstream:pricing', displayName: 'Two' },
+        ],
+      },
+    })).toThrow();
+
+    // Whitespace-only displayName
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: { customModelMetadata: [{ id: 'acme.custom-upstream:pricing', displayName: '   ' }] },
+    })).toThrow();
+
+    // Unknown extra field rejected by .strict()
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: {
+        customModelMetadata: [{ id: 'acme.custom-upstream:pricing', displayName: 'Pricing', extra: true }],
+      },
+    })).toThrow();
+  });
+
   test('composes pluginMetadataFields cleanly and rejects unknown contribution keys', () => {
     const customSchema = z.object({ ...pluginMetadataFields }).strict();
     const parsed = customSchema.parse({

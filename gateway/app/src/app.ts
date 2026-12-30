@@ -1,3 +1,4 @@
+import { CustomModelMetadataPluginDriver } from './plugins/custom-model-metadata-driver.ts';
 import { HOST_SERVER_IMPORT } from './plugins/host-modules.ts';
 import { UpstreamPluginDriver } from './plugins/upstream-driver.ts';
 import { BUILTIN_UPSTREAM_REGISTRATIONS } from './upstreams/index.ts';
@@ -28,7 +29,10 @@ export interface CreateAppOptions {
 export const createApp = (options?: CreateAppOptions) => {
   const registry = createUpstreamControlPlaneRegistry(BUILTIN_UPSTREAM_REGISTRATIONS);
   const pluginManager = new PluginManager(
-    [new UpstreamPluginDriver(registry)],
+    [
+      new UpstreamPluginDriver(registry),
+      new CustomModelMetadataPluginDriver(),
+    ],
     {
       ...options?.pluginManagerOptions,
       hostImport: HOST_SERVER_IMPORT,

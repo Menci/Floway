@@ -15,6 +15,7 @@ import {
   serializeUpstreamFull,
   serializeUpstreamRedacted,
 } from './serialize.ts';
+import type { PluginLeaseRequirements, WithPluginLease } from '@floway-dev/gateway-catalog';
 import type { PluginManager } from '@floway-dev/gateway-plugins';
 import { getRepo } from '@floway-dev/gateway-repo';
 import type { StoredUpstreamMeta, StoredUpstreamRecord } from '@floway-dev/gateway-repo';
@@ -237,8 +238,9 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
       fn,
     );
 
-  const withKindForContext = (c: Context) =>
-    <T>(kind: string, fn: () => Promise<T>): Promise<T> => withKindLease(c, kind, fn);
+  const withLeaseForContext = (c: Context): WithPluginLease =>
+    <T>(requirements: PluginLeaseRequirements, fn: () => Promise<T>): Promise<T> =>
+      pluginManager.withPluginLease(requirements, () => gatewayRuntimeBindingsFromContext(c), fn);
 
   const serializeForResponse = async <Response>(
     record: StoredUpstreamRecord,
@@ -544,7 +546,7 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
           runtimeLocation: getRuntimeLocation(c.req.raw),
           scheduler: backgroundSchedulerFromContext(c),
         },
-        withUpstreamKind: withKindForContext(c),
+        withPluginLease: withLeaseForContext(c),
       });
       const counts = await getRepo().upstreamModels.countActiveByUpstream([saved.id]);
       return c.json(
@@ -671,7 +673,7 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
           runtimeLocation: getRuntimeLocation(c.req.raw),
           scheduler: backgroundSchedulerFromContext(c),
         },
-      }, withKindForContext(c));
+      }, withLeaseForContext(c));
       const [access, counts] = await Promise.all([
         resolveUpstreamAccesses(subject, [id]).then(map => map.get(id)!),
         repo.upstreamModels.countActiveByUpstream([id]),

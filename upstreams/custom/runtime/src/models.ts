@@ -3,6 +3,12 @@ import { CUSTOM_DEFAULT_OPTIONS } from './defaults.ts';
 import type { CustomModelsResponse, CustomRawModel } from './fetch-models.ts';
 import { inferEndpointsFromModelId } from './infer-endpoints.ts';
 import {
+  customModelMetadataRegistry,
+  type CustomModelMetadataContext,
+  type RegisteredCustomModelMetadataProvider,
+} from './metadata-providers.ts';
+import {
+  modelsField,
   publicModelId,
   resolveEffectiveOptions,
   type UpstreamModel,
@@ -174,4 +180,181 @@ export const projectCustomModels = (
   // the manual copy is the only one emitted for that id.
   const filtered: CustomModelsResponse = { data: response.data.filter(raw => !overriddenIds.has(raw.id)) };
   return [...effectiveManualModels, ...finalizeCustomModels(filtered, configuredEndpoints, upstreamOptions)];
+};
+
+interface EnrichingAutoModel {
+  model: UpstreamModelConfig;
+  rawItem: unknown;
+  readonly created?: number;
+  readonly owned_by?: string;
+}
+
+const rawModelCreatedSeconds = (rawModel: CustomRawModel): number | undefined => {
+  if (rawModel.created !== undefined) return rawModel.created;
+  if (rawModel.created_at !== undefined) {
+    const ms = Date.parse(rawModel.created_at);
+    if (!Number.isNaN(ms)) return Math.floor(ms / 1000);
+  }
+  return undefined;
+};
+
+const rawModelToEnrichingEntry = (
+  rawModel: CustomRawModel,
+  rawItem: unknown,
+  configuredEndpoints: ModelEndpoints,
+): EnrichingAutoModel | null => {
+  if (!rawModel.id) return null;
+  if (rawModel.kind === 'rerank' || rawModel.kind === 'decision') return null;
+  const endpoints = autoModelEndpoints(rawModel, configuredEndpoints);
+  const kind = kindForEndpoints(endpoints);
+  const generation = autoModelGeneration(kind, rawModel, endpoints);
+  const display = rawModel.display_name ?? rawModel.name;
+  const created = rawModelCreatedSeconds(rawModel);
+  const model: UpstreamModelConfig = {
+    kind,
+    endpoints,
+    upstreamModelId: rawModel.id,
+    ...(display !== undefined ? { display_name: display } : {}),
+    ...(rawModel.limits !== undefined ? { limits: { ...rawModel.limits } } : {}),
+    ...(rawModel.pricing !== undefined ? { pricing: rawModel.pricing } : {}),
+    ...(generation !== undefined ? { generation } : {}),
+    ...(rawModel.opaqueBlobCompatibilityScope !== undefined
+      ? { opaqueBlobCompatibilityScope: rawModel.opaqueBlobCompatibilityScope }
+      : {}),
+  };
+  return {
+    model,
+    rawItem,
+    ...(created !== undefined ? { created } : {}),
+    ...(rawModel.owned_by !== undefined ? { owned_by: rawModel.owned_by } : {}),
+  };
+};
+
+const validateProviderModelConfigs = (
+  value: unknown,
+  providerId: string,
+  hook: 'parseRawModel' | 'enrichModels',
+): UpstreamModelConfig[] => {
+  if (!Array.isArray(value)) {
+    throw new Error(
+      `Custom model metadata provider "${providerId}" ${hook}() must return an array of UpstreamModelConfig`,
+    );
+  }
+  return modelsField(value, `custom metadata provider "${providerId}" ${hook}()`);
+};
+
+const resolveConfiguredMetadataProviders = (
+  providerIds: readonly string[],
+): RegisteredCustomModelMetadataProvider[] =>
+  providerIds.map(providerId => {
+    const registered = customModelMetadataRegistry.find(providerId);
+    if (registered === undefined) {
+      throw new Error(
+        `Custom model metadata provider "${providerId}" is not loaded (its owning plugin may be disabled or unavailable).`,
+      );
+    }
+    return registered;
+  });
+
+const projectEnrichedAutoModel = (
+  entry: EnrichingAutoModel,
+  record: UpstreamRecord,
+  profile: typeof CLAUDE_CODE_CLIENT_PROFILE_OPTIONS | undefined,
+  upstreamOptions: UpstreamOptionValues,
+): UpstreamModel => {
+  const { model } = entry;
+  const kind = kindForEndpoints(model.endpoints);
+  const hasOptionOverrides = model.optionOverrides !== undefined && Object.keys(model.optionOverrides).length > 0;
+  const options = hasOptionOverrides
+    ? resolveEffectiveOptions(CUSTOM_DEFAULT_OPTIONS, [profile, record.optionOverrides, model.optionOverrides])
+    : upstreamOptions;
+  return {
+    id: publicModelId(model),
+    upstreamModelId: model.upstreamModelId,
+    limits: { ...(model.limits ?? {}) },
+    kind,
+    endpoints: model.endpoints,
+    upstreamData: model.upstreamModelId,
+    options,
+    opaqueBlobCompatibilityScope: model.opaqueBlobCompatibilityScope ?? { bindToUpstream: true },
+    ...(model.display_name !== undefined ? { display_name: model.display_name } : {}),
+    ...(entry.owned_by !== undefined ? { owned_by: entry.owned_by } : {}),
+    ...(entry.created !== undefined ? { created: entry.created } : {}),
+    ...(model.pricing !== undefined ? { pricing: model.pricing } : {}),
+    ...(kind === 'generation' && model.generation !== undefined ? { generation: model.generation } : {}),
+    ...(model.rerankTarget !== undefined ? { rerankTarget: model.rerankTarget } : {}),
+    ...(model.decisionTarget !== undefined ? { decisionTarget: model.decisionTarget } : {}),
+    ...(hasOptionOverrides ? { optionOverrides: model.optionOverrides } : {}),
+  };
+};
+
+export const projectCustomModelsWithMetadataProviders = async (
+  record: UpstreamRecord,
+  manualModels: readonly UpstreamModelConfig[],
+  response?: CustomModelsResponse,
+  options?: { readonly signal?: AbortSignal },
+): Promise<UpstreamModel[]> => {
+  const { config } = assertCustomUpstreamRecord(record);
+  const providerIds = config.metadataProviders;
+  if (!config.modelsFetch.enabled || response === undefined || providerIds === undefined || providerIds.length === 0) {
+    return projectCustomModels(record, manualModels, response);
+  }
+
+  const resolvedProviders = resolveConfiguredMetadataProviders(providerIds);
+  const profile = config.clientProfile === 'claude-code' ? CLAUDE_CODE_CLIENT_PROFILE_OPTIONS : undefined;
+  const upstreamOptions = resolveEffectiveOptions(CUSTOM_DEFAULT_OPTIONS, [profile, record.optionOverrides]);
+  const effectiveManualModels = projectCustomManualModels(record, manualModels);
+  const overriddenIds = new Set(manualModels.map(m => m.upstreamModelId));
+
+  let entries: EnrichingAutoModel[] = [];
+  for (let index = 0; index < response.data.length; index++) {
+    const rawModel = response.data[index]!;
+    if (overriddenIds.has(rawModel.id)) continue;
+    const entry = rawModelToEnrichingEntry(rawModel, response.rawItems?.[index], config.endpoints);
+    if (entry !== null) entries.push(entry);
+  }
+
+  for (const { provider, storage } of resolvedProviders) {
+    const ctx: CustomModelMetadataContext = {
+      upstreamId: record.id,
+      baseUrl: config.baseUrl,
+      authStyle: config.modelsFetch.authStyle,
+      kv: storage.kv,
+      files: storage.files,
+      ...(options?.signal !== undefined ? { signal: options.signal } : {}),
+    };
+
+    if (provider.parseRawModel !== undefined) {
+      for (const entry of entries) {
+        const updated = await provider.parseRawModel(entry.rawItem, structuredClone(entry.model), ctx);
+        if (updated !== undefined) {
+          const [validated] = validateProviderModelConfigs([updated], provider.id, 'parseRawModel');
+          entry.model = validated!;
+        }
+      }
+    }
+
+    if (provider.enrichModels !== undefined) {
+      const enriched = await provider.enrichModels(
+        entries.map(entry => structuredClone(entry.model)),
+        ctx,
+      );
+      const validatedModels = validateProviderModelConfigs(enriched, provider.id, 'enrichModels');
+      const previousByUpstreamId = new Map(entries.map(entry => [entry.model.upstreamModelId, entry]));
+      entries = validatedModels.map(model => {
+        const previous = previousByUpstreamId.get(model.upstreamModelId);
+        return {
+          model,
+          rawItem: previous?.rawItem,
+          ...(previous?.created !== undefined ? { created: previous.created } : {}),
+          ...(previous?.owned_by !== undefined ? { owned_by: previous.owned_by } : {}),
+        };
+      });
+    }
+  }
+
+  const enrichedAutoModels = entries
+    .filter(entry => !overriddenIds.has(entry.model.upstreamModelId))
+    .map(entry => projectEnrichedAutoModel(entry, record, profile, upstreamOptions));
+  return [...effectiveManualModels, ...enrichedAutoModels];
 };

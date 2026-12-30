@@ -304,4 +304,78 @@ describe('buildPluginArchive & checkPluginArchive', () => {
       rmSync(root, { recursive: true, force: true });
     }
   }, 30_000);
+
+  test('validates and builds server-only customModelMetadata contribution plugins', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'floway-builder-custom-meta-'));
+    try {
+      mkdirSync(join(root, 'src/server'), { recursive: true });
+      writeFileSync(
+        join(root, 'src/server/index.ts'),
+        [
+          "import type { CustomModelMetadataPluginContext } from '@floway-dev/plugin-sdk';",
+          'export const setup = (ctx: CustomModelMetadataPluginContext) => {',
+          '  ctx.registerCustomModelMetadata({',
+          "    id: 'acme.meta:pricing',",
+          "    displayName: 'Acme Pricing',",
+          '    enrichModels: models => models,',
+          '  });',
+          '};',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+
+      writeFileSync(
+        join(root, 'floway.plugin.ts'),
+        [
+          "import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';",
+          'export default defineFlowayPlugin({',
+          "  id: 'acme.meta',",
+          "  name: 'Acme Metadata',",
+          "  version: '0.1.0',",
+          '  contributions: {',
+          "    customModelMetadata: [{ id: 'foreign.plugin:pricing', displayName: 'Bad' }],",
+          '  },',
+          "  server: { entry: './src/server/index.ts' },",
+          '});',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+      await expect(buildPluginArchive({
+        configPath: join(root, 'floway.plugin.ts'),
+        writeArchive: false,
+      })).rejects.toThrow();
+
+      writeFileSync(
+        join(root, 'floway.plugin.ts'),
+        [
+          "import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';",
+          'export default defineFlowayPlugin({',
+          "  id: 'acme.meta',",
+          "  name: 'Acme Metadata',",
+          "  version: '0.1.0',",
+          '  contributions: {',
+          "    customModelMetadata: [{ id: 'acme.meta:pricing', displayName: 'Acme Pricing' }],",
+          '  },',
+          "  server: { entry: './src/server/index.ts' },",
+          '});',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+      const built = await buildPluginArchive({
+        configPath: join(root, 'floway.plugin.ts'),
+        writeArchive: false,
+      });
+      expect(built.manifest.contributions.customModelMetadata).toEqual([
+        { id: 'acme.meta:pricing', displayName: 'Acme Pricing' },
+      ]);
+      const checked = await checkPluginArchive(built.archiveBytes);
+      expect(checked.ok).toBe(true);
+      expect(checked.diagnostics).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

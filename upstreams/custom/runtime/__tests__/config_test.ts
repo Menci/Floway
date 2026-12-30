@@ -154,3 +154,34 @@ test('openaiResponsesWebSocket defaults to false and validates boolean type', ()
     Error,
   );
 });
+
+test('metadataProviders normalizes empty values to undefined, preserves order, and rejects invalid or duplicate IDs', () => {
+  const withProviders = (metadataProviders: unknown) => ({
+    ...(baseRecord.config as Record<string, unknown>),
+    metadataProviders,
+  });
+
+  expect(assertCustomUpstreamRecord(baseRecord).config.metadataProviders).toBeUndefined();
+  expect(assertCustomUpstreamRecord({ ...baseRecord, config: withProviders(null) }).config.metadataProviders).toBeUndefined();
+  expect(assertCustomUpstreamRecord({ ...baseRecord, config: withProviders([]) }).config.metadataProviders).toBeUndefined();
+  expect(
+    assertCustomUpstreamRecord({
+      ...baseRecord,
+      config: withProviders(['acme.meta:second', 'acme.meta:first']),
+    }).config.metadataProviders,
+  ).toEqual(['acme.meta:second', 'acme.meta:first']);
+
+  for (const invalid of [
+    'acme.meta:first',
+    ['bare-slug'],
+    [''],
+    ['acme.meta:dup', 'acme.meta:dup'],
+    ['Bad_Plugin:slug'],
+    [123],
+  ]) {
+    assertThrows(
+      () => assertCustomUpstreamRecord({ ...baseRecord, config: withProviders(invalid) }),
+      Error,
+    );
+  }
+});

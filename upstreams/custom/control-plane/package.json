@@ -13,10 +13,14 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@floway-dev/gateway-repo": "workspace:*",
+    "@floway-dev/gateway-runtime": "workspace:*",
     "@floway-dev/upstream": "workspace:*",
     "@floway-dev/upstream-control-plane": "workspace:*",
-    "@floway-dev/upstream-shared": "workspace:*",
     "@floway-dev/upstream-custom": "workspace:*",
+    "@floway-dev/upstream-custom-shared": "workspace:*",
+    "@floway-dev/upstream-shared": "workspace:*",
+    "hono": "^5.0.3",
     "zod": "^4.6.7"
   }
 }

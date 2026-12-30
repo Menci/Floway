@@ -25,6 +25,7 @@ import {
   CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS,
   customIngressHeaderNameIssue,
   isCustomIngressHeaderValue,
+  isValidCustomMetadataProviderId,
   type CustomAuthStyle,
 } from '@floway-dev/upstream-custom-shared';
 import { CLIENT_PROFILES, isClientProfile, type ClientProfile, type ModelEndpoints } from '@floway-dev/upstream-shared';
@@ -94,6 +95,9 @@ export interface CustomUpstreamConfig {
   clientProfile?: ClientProfile;
   ingressHeadersRules: CustomIngressHeaderRule[];
   modelsFetch: CustomModelsFetch;
+  // Ordered list of plugin-provided custom model metadata provider IDs
+  // (`<pluginId>:<slug>`). Omitted when empty.
+  metadataProviders?: string[];
   // Seconds this upstream promises to retain stored Responses API items for
   // durable `previous_response_id` chaining. Zero disables durable/HTTP
   // chaining (live WebSocket turns still chain connection-locally when
@@ -249,11 +253,37 @@ const clientProfileField = (value: unknown): ClientProfile => {
   return value;
 };
 
+const metadataProvidersField = (value: unknown): string[] | undefined => {
+  if (!Array.isArray(value)) {
+    throw new Error('Malformed custom upstream config: metadataProviders must be an array');
+  }
+  const seen = new Set<string>();
+  const providers: string[] = [];
+  for (let index = 0; index < value.length; index++) {
+    const raw = value[index];
+    if (!isValidCustomMetadataProviderId(raw)) {
+      throw new Error(
+        `Malformed custom upstream config: metadataProviders[${index}] must be a valid namespaced provider id (<pluginId>:<slug>)`,
+      );
+    }
+    if (seen.has(raw)) {
+      throw new Error(`Malformed custom upstream config: metadataProviders contains duplicate entry ${raw}`);
+    }
+    seen.add(raw);
+    providers.push(raw);
+  }
+  return providers.length > 0 ? providers : undefined;
+};
+
 export const validateCustomManualModels = (value: unknown): UpstreamModelConfig[] =>
   modelsField(value ?? [], 'custom');
 
 export const parseCustomUpstreamConfig = (config: unknown): CustomUpstreamConfig => {
   if (!isRecord(config)) throw new Error('Malformed custom upstream config: config must be an object');
+
+  const metadataProviders = config.metadataProviders !== undefined && config.metadataProviders !== null
+    ? metadataProvidersField(config.metadataProviders)
+    : undefined;
 
   return {
     apiKey: apiKeyField(config.apiKey),
@@ -263,6 +293,7 @@ export const parseCustomUpstreamConfig = (config: unknown): CustomUpstreamConfig
     ...(config.clientProfile !== undefined && config.clientProfile !== null ? { clientProfile: clientProfileField(config.clientProfile) } : {}),
     ingressHeadersRules: ingressHeadersRulesField(config.ingressHeadersRules),
     modelsFetch: modelsFetchField(config.modelsFetch),
+    ...(metadataProviders !== undefined ? { metadataProviders } : {}),
     openaiResponsesRetentionSeconds: openaiResponsesRetentionSecondsField(config.openaiResponsesRetentionSeconds),
     openaiResponsesWebSocket: openaiResponsesWebSocketField(config.openaiResponsesWebSocket),
   };

@@ -1,11 +1,14 @@
 import { expect, test } from 'vitest';
 
 import { customControlPlaneRegistration } from '../src/index.ts';
+import { initRepo } from '@floway-dev/gateway-repo';
+import { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
 import type { UpstreamRecord } from '@floway-dev/upstream';
 import {
   createUpstreamControlPlaneRegistry,
   validateCreateUpstreamBody,
   type BlueprintUpstreamRecordBase,
+  type UpstreamControlPlaneRouteDeps,
 } from '@floway-dev/upstream-control-plane';
 
 const timestamp = '2026-04-29T00:00:00.000Z';
@@ -94,4 +97,104 @@ test('Custom registration validates, serializes, and defaults openaiResponsesWeb
   const stored = buildCustomRecord(normalized as Record<string, unknown>);
   const redacted = customControlPlaneRegistration.serializeRedacted(serializeBase(stored), stored, []);
   expect(redacted.config.openaiResponsesWebSocket).toBe(true);
+});
+
+test('Custom registration validates, patches, serializes, and blueprints metadataProviders', () => {
+  const registry = createUpstreamControlPlaneRegistry([customControlPlaneRegistration]);
+  expect(validateCreateUpstreamBody(registry, createBody({ metadataProviders: ['acme.meta:a', 'acme.meta:a'] })).ok).toBe(false);
+  expect(validateCreateUpstreamBody(registry, createBody({ metadataProviders: [''] })).ok).toBe(false);
+
+  const parsed = validateCreateUpstreamBody(registry, createBody({ metadataProviders: ['acme.meta:a', 'acme.meta:b'] }));
+  expect(parsed.ok).toBe(true);
+  if (!parsed.ok) return;
+  const normalized = customControlPlaneRegistration.normalizeConfig(buildCustomRecord(parsed.data.config as Record<string, unknown>));
+  const stored = buildCustomRecord(normalized as Record<string, unknown>);
+
+  expect(customControlPlaneRegistration.serializeRedacted(serializeBase(stored), stored, []).config.metadataProviders).toEqual([
+    'acme.meta:a',
+    'acme.meta:b',
+  ]);
+  expect(customControlPlaneRegistration.serializeFull(serializeBase(stored), stored, []).config.metadataProviders).toEqual([
+    'acme.meta:a',
+    'acme.meta:b',
+  ]);
+  expect('metadataProviders' in customControlPlaneRegistration.serializeBlueprint(blueprintBase()).config).toBe(false);
+
+  // mergeConfigPatch preserves when omitted and clears on null or []
+  const kept = customControlPlaneRegistration.mergeConfigPatch!(stored, { baseUrl: 'https://next.example.com' });
+  expect((kept as { metadataProviders?: string[] }).metadataProviders).toEqual(['acme.meta:a', 'acme.meta:b']);
+
+  const clearedByNull = customControlPlaneRegistration.mergeConfigPatch!(stored, { metadataProviders: null });
+  expect('metadataProviders' in (clearedByNull as Record<string, unknown>)).toBe(false);
+
+  const clearedByEmpty = customControlPlaneRegistration.mergeConfigPatch!(stored, { metadataProviders: [] });
+  expect('metadataProviders' in (clearedByEmpty as Record<string, unknown>)).toBe(false);
+});
+
+test('GET /metadata-providers returns enabled healthy plugins declared metadata providers from repo', async () => {
+  const repo = new InMemoryRepo();
+  initRepo(repo);
+
+  const insertPlugin = async (
+    id: string,
+    manifest: Record<string, unknown>,
+    overrides: Partial<{ enabled: boolean; archiveIncompatible: boolean; serverStatus: 'active' | 'incompatible' | 'failed' | null }> = {},
+  ) => {
+    await repo.plugins.insert({
+      id,
+      name: id,
+      version: '1.0.0',
+      sha256: 'a'.repeat(64),
+      archiveKey: `plugins/${id}/a.flwplg`,
+      manifestJson: JSON.stringify(manifest),
+      enabled: overrides.enabled ?? true,
+      archiveIncompatible: overrides.archiveIncompatible ?? false,
+      archiveDiagnosticsJson: null,
+      serverStatus: overrides.serverStatus === undefined ? null : overrides.serverStatus,
+      serverDiagnosticsJson: null,
+      serverCompatFingerprint: null,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    });
+  };
+
+  await insertPlugin('acme.standby', {
+    schemaVersion: 2,
+    id: 'acme.standby',
+    server: { entry: 'server/index.mjs' },
+    contributions: {
+      customModelMetadata: [
+        { id: 'acme.standby:pricing', displayName: 'Acme Pricing' },
+      ],
+    },
+  });
+  await insertPlugin('acme.disabled', {
+    schemaVersion: 2,
+    id: 'acme.disabled',
+    server: { entry: 'server/index.mjs' },
+    contributions: {
+      customModelMetadata: [{ id: 'acme.disabled:off', displayName: 'Disabled Provider' }],
+    },
+  }, { enabled: false });
+  await insertPlugin('acme.failed', {
+    schemaVersion: 2,
+    id: 'acme.failed',
+    server: { entry: 'server/index.mjs' },
+    contributions: {
+      customModelMetadata: [{ id: 'acme.failed:broken', displayName: 'Broken Provider' }],
+    },
+  }, { serverStatus: 'failed' });
+
+  const deps: UpstreamControlPlaneRouteDeps = {
+    fullUpstreamActionError: () => Promise.resolve(null),
+    saveUpstream: () => Promise.reject(new Error('unused')),
+  };
+  const routes = customControlPlaneRegistration.createRoutes!(deps);
+  const res = await routes.request('/metadata-providers');
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({
+    providers: [
+      { id: 'acme.standby:pricing', displayName: 'Acme Pricing', pluginId: 'acme.standby' },
+    ],
+  });
 });
