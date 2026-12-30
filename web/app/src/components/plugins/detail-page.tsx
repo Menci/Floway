@@ -23,6 +23,7 @@ import {
   pluginProvidesText,
 } from './format';
 import { PluginIssuesExpander } from './issues-expander';
+import { PluginPanelSection } from './panel-section';
 import { usePluginSharedStyles } from './styles';
 import {
   mergePluginDiagnostics,
@@ -259,6 +260,14 @@ export function PluginDetailPage({
         </SettingsExpander>
 
         <PluginIssuesExpander diagnostics={diagnostics} />
+
+        {plugin.enabled && plugin.manifest?.contributions.panel !== undefined && (
+          <PluginPanelSection
+            panelTitle={plugin.manifest.contributions.panel.title ?? t('plugins.detail.sectionPanel')}
+            pluginId={plugin.id}
+            pluginSha256={plugin.sha256}
+          />
+        )}
 
         <div className={SETTINGS_SECTION_HEADER_CLASS}>
           <SectionHeader level={4} title={t('plugins.detail.sectionActions')} />

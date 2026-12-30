@@ -13,6 +13,7 @@ import type {
   WebPluginContributionDriver,
   WebPluginContributionSetupSession,
 } from './contribution-driver';
+import { panelDriver } from './panel-driver';
 import {
   arePluginDiagnosticsEqual,
   instantiatePluginFactory,
@@ -57,6 +58,8 @@ export const registerWebPluginContributionDriver = (
   if (contributionDrivers.some(existing => existing.type === driver.type)) return;
   contributionDrivers.push(driver);
 };
+
+registerWebPluginContributionDriver(panelDriver);
 
 const defaultEvaluateWebPluginModule: WebPluginEvaluator = async source => {
   const blobUrl = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
@@ -671,6 +674,9 @@ export const ensureContributionsResolved = async (
     }
   }
 };
+
+export const ensurePluginPanelResolved = (pluginId: string): Promise<void> =>
+  ensureContributionsResolved('panel', [pluginId]);
 
 export const setWebPluginEvaluatorForTesting = (evaluator: WebPluginEvaluator): void => {
   activeEvaluator = evaluator;

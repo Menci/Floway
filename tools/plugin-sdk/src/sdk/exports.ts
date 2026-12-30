@@ -28,6 +28,14 @@ export {
   type FlowayPluginWebConfig,
 } from './config.ts';
 export type {
+  ControlRoutesPluginContext,
+  PanelWebPluginContext,
+  PluginControlRoutesAppLike,
+  PluginControlRoutesFactory,
+  PluginPanelComponent,
+  PluginPanelFetch,
+  PluginPanelProps,
+  PluginPanelTranslator,
   UpstreamPluginContext,
   UpstreamWebPluginContext,
 } from './context.ts';
@@ -64,6 +72,10 @@ export {
   type HostModuleLevel,
   type PluginBaseContext,
   type PluginContributions,
+  type PluginContributionsInput,
+  type PluginControlRoutesAuth,
+  type PluginControlRoutesContribution,
+  type PluginControlRoutesContributionInput,
   type PluginDiagnosticCode,
   type PluginDiagnosticItem,
   type PluginDiagnosticSeverity,
@@ -79,6 +91,7 @@ export {
   type PluginManifest,
   type PluginModule,
   type PluginOverallStatus,
+  type PluginPanelContribution,
   type PluginRuntimeReport,
   type PluginSdkMeta,
   type PluginServerContext,

@@ -1,5 +1,4 @@
-import { Hono, type Context, type ExecutionContext, type Next } from 'hono';
-import { HTTPException } from 'hono/http-exception';
+import { Hono, type Next } from 'hono';
 import { validator } from 'hono/validator';
 import type { z } from 'zod';
 
@@ -26,11 +25,17 @@ import { createGroup, deleteGroup, listGroups, setGroupMember, updateGroup } fro
 import { createAlias, deleteAlias, listAliases, updateAlias } from './model-aliases/routes.ts';
 import { controlPlaneModels } from './models/routes.ts';
 import { performanceOverview } from './performance/routes.ts';
+import type { PluginControlRoutesRegistry } from './plugins/control-routes-driver.ts';
 import { createPluginRoutes, createPluginSdkRoutes, PLUGINS_API_BASE_PATH } from './plugins/routes.ts';
 import { createProxy, deleteProxy, listAllBackoffs, listProxies, listProxyBackoffs, listProxyOptions, resetProxyBackoffs, testProxy, updateProxy } from './proxies/routes.ts';
 import { accessRecordBody, upstreamMetricsQuery, upstreamOptionsQuery, authLoginBody, changeOwnPasswordBody, clientSettingsOverridesBody, updateOwnEmailBody, updateOwnPreferencesBody, createAliasBody, createGroupBody, createKeyBody, createProxyBody, createUserBody, exportQuery, importBody, modelsQuery, oidcCompleteBody, passkeyLoginFinishBody, passkeyRegisterFinishBody, performanceQuery, proxyOptionsQuery, renamePasskeyBody, resetBackoffBody, reorderAccessRecordsBody, reorderUpstreamsBody, resolveAccessBody, rotateKeyBody, singleSignOnSettingsSchema, singleSignOnTestBody, siteSettingsBody, testProxyBody, tokenUsageOverviewQuery, tokenUsageQuery, updateAliasBody, updateGroupBody, updateKeyBody, updateProxyBody, updateUpstreamBody, updateUserBody, webSearchConfigSchema, webSearchUsageQuery } from './schemas.ts';
 import { getWebSearchConfigRoute, putWebSearchConfigRoute, testWebSearchConfigRoute } from './search-config/routes.ts';
 import { webSearchUsage } from './search-usage/routes.ts';
+import {
+  controlPlaneOnError,
+  createDynamicSubAppDispatcher,
+  type DynamicSubAppEntry,
+} from './shared/dynamic-subapp.ts';
 import { saveUpstream } from './shared/save-upstreams.ts';
 import { getSingleSignOn, putSingleSignOn, testSingleSignOn } from './single-sign-on/routes.ts';
 import { getSiteSettings, putSiteSettings } from './site-settings/routes.ts';
@@ -47,7 +52,6 @@ import {
   type AuthVars,
   controlPlaneAuthMiddleware,
   gatewayRuntimeBindingsFromContext,
-  internalErrorResponse,
   userFromContext,
   zValidator,
 } from '@floway-dev/gateway-runtime';
@@ -64,10 +68,7 @@ import { isValidUpstreamKind } from '@floway-dev/upstream-shared';
 
 const UPSTREAMS_API_BASE_PATH = '/api/upstreams';
 
-export const controlPlaneOnError = (error: Error, c: Context) =>
-  error instanceof HTTPException
-    ? c.json({ error: error.message }, error.status)
-    : internalErrorResponse(error, c);
+export { controlPlaneOnError };
 
 const adminOnlyMiddleware = async (c: AuthedContext, next: Next) => {
   if (!userFromContext(c).isAdmin) {
@@ -75,11 +76,6 @@ const adminOnlyMiddleware = async (c: AuthedContext, next: Next) => {
   }
   await next();
 };
-
-interface CachedUpstreamActionApp {
-  readonly inner: Hono<{ Variables: AuthVars }>;
-  readonly subApp: Hono<{ Variables: AuthVars }>;
-}
 
 const upstreamKindActionSubPath = (pathname: string): string | null => {
   const prefix = `${UPSTREAMS_API_BASE_PATH}/`;
@@ -97,14 +93,14 @@ const createDynamicUpstreamActionRoutes = <Registrations extends readonly AnyUps
   pluginManager: PluginManager,
   routeDeps: UpstreamControlPlaneRouteDeps,
 ) => {
-  const actionRouteCache = new Map<string, CachedUpstreamActionApp>();
-  const forwardedAuthVars = new WeakMap<Request, AuthVars>();
+  const actionRouteCache = new Map<string, DynamicSubAppEntry<Hono<{ Variables: AuthVars }>>>();
+  const dispatcher = createDynamicSubAppDispatcher();
 
   registry.subscribe(() => {
     actionRouteCache.clear();
   });
 
-  const getOrCreateUpstreamActionApp = (kind: string): CachedUpstreamActionApp | null => {
+  const getOrCreateUpstreamActionApp = (kind: string): DynamicSubAppEntry<Hono<{ Variables: AuthVars }>> | null => {
     const registration = registry.find(kind);
     if (registration?.createRoutes === undefined) return null;
 
@@ -112,26 +108,12 @@ const createDynamicUpstreamActionRoutes = <Registrations extends readonly AnyUps
     if (cached !== undefined) return cached;
 
     const inner = registration.createRoutes(routeDeps);
-    const subApp = new Hono<{ Variables: AuthVars }>()
-      .onError(controlPlaneOnError)
-      .use('*', async (subC, next) => {
-        const vars = forwardedAuthVars.get(subC.req.raw);
-        if (vars === undefined) {
-          throw new Error('Missing forwarded AuthVars for dynamic upstream action request');
-        }
-        subC.set('apiKey', vars.apiKey);
-        subC.set('user', vars.user);
-        subC.set('sessionId', vars.sessionId);
-        subC.set('authMethod', vars.authMethod);
-        subC.set('clientSettings', vars.clientSettings);
-        await next();
-      })
-      // Mount under a `:kind` parameter rather than a literal kind string so
-      // namespaced plugin kinds containing `:` (e.g. `acme.foo:bar`) are never
-      // parsed as Hono route parameter syntax.
-      .route(`${UPSTREAMS_API_BASE_PATH}/:kind`, inner);
-
-    const entry: CachedUpstreamActionApp = { inner, subApp };
+    // Mount under a `:kind` parameter rather than a literal kind string so
+    // namespaced plugin kinds containing `:` (e.g. `acme.foo:bar`) are never
+    // parsed as Hono route parameter syntax.
+    const entry = dispatcher.wrapSubApp(inner, {
+      mountPath: `${UPSTREAMS_API_BASE_PATH}/:kind`,
+    });
     actionRouteCache.set(kind, entry);
     return entry;
   };
@@ -157,26 +139,7 @@ const createDynamicUpstreamActionRoutes = <Registrations extends readonly AnyUps
           const hasMatchedRoute = matches.some(([[, route]]) => route.method !== 'ALL' || route.path !== '/*');
           if (!hasMatchedRoute) return null;
 
-          let executionCtx: ExecutionContext | undefined;
-          try {
-            executionCtx = c.executionCtx;
-          } catch {
-            executionCtx = undefined;
-          }
-
-          forwardedAuthVars.set(c.req.raw, {
-            apiKey: c.get('apiKey'),
-            user: c.get('user'),
-            sessionId: c.get('sessionId'),
-            authMethod: c.get('authMethod'),
-            clientSettings: c.get('clientSettings'),
-          });
-
-          try {
-            return await entry.subApp.fetch(c.req.raw, c.env, executionCtx);
-          } finally {
-            forwardedAuthVars.delete(c.req.raw);
-          }
+          return await dispatcher.dispatch(c, entry.subApp);
         },
       );
 
@@ -198,6 +161,7 @@ const createDynamicUpstreamActionRoutes = <Registrations extends readonly AnyUps
 export const createControlPlaneRoutes = <const Registrations extends readonly AnyUpstreamControlPlaneRegistration[]>(
   registry: UpstreamControlPlaneRegistry<Registrations>,
   pluginManager: PluginManager,
+  controlRoutesRegistry: PluginControlRoutesRegistry,
 ) => {
   const dynamicCreateUpstreamBodyValidator = validator(
     'json',
@@ -262,7 +226,7 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
     .use('/auth/*', controlPlaneAuthMiddleware)
     .post('/auth/logout', authLogout)
     .get('/auth/me', authMe)
-    .route(PLUGINS_API_BASE_PATH, createPluginRoutes(pluginManager))
+    .route(PLUGINS_API_BASE_PATH, createPluginRoutes(pluginManager, controlRoutesRegistry))
     .get('/api/client-settings', getClientSettings)
     .get('/api/keys', listKeys)
     .post('/api/keys', zValidator('json', createKeyBody), createKey)

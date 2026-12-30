@@ -9,6 +9,8 @@ import {
   parseOwnedContributionSlug,
   parsePluginManifest,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
+  pluginControlRoutesBasePath,
+  pluginLocaleNamespace,
   pluginMetadataFields,
   readUnsupportedManifestSchemaVersion,
 } from '../src/index.ts';
@@ -199,6 +201,73 @@ describe('parsePluginManifest', () => {
       ...validManifest(),
       server: { entry: 'web/locales/en.json' },
     })).toThrow();
+  });
+
+  test('validates contributions.controlRoutes and contributions.panel schemas and side-entry invariants', () => {
+    const defaultedAuth = parsePluginManifest({
+      ...validManifest(),
+      contributions: {
+        controlRoutes: {},
+        panel: { title: '  Quota Sync  ' },
+      },
+    });
+    expect(defaultedAuth.contributions.controlRoutes).toEqual({ auth: 'admin' });
+    expect(defaultedAuth.contributions.panel).toEqual({ title: 'Quota Sync' });
+
+    const authedAndUntitled = parsePluginManifest({
+      ...validManifest(),
+      contributions: {
+        controlRoutes: { auth: 'authenticated' },
+        panel: {},
+      },
+    });
+    expect(authedAndUntitled.contributions.controlRoutes).toEqual({ auth: 'authenticated' });
+    expect(authedAndUntitled.contributions.panel).toEqual({});
+
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: { controlRoutes: { auth: 'public' } },
+    })).toThrow();
+
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: { controlRoutes: { auth: 'none' } },
+    })).toThrow();
+
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: { controlRoutes: { auth: 'admin', extra: true } },
+    })).toThrow();
+
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: { panel: { title: '' } },
+    })).toThrow();
+
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: { panel: { title: '   ' } },
+    })).toThrow();
+
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: { panel: { title: 'Ok', extra: true } },
+    })).toThrow();
+
+    const { server: _s, ...webOnlyBase } = validManifest();
+    expect(() => parsePluginManifest({
+      ...webOnlyBase,
+      contributions: { controlRoutes: {} },
+    })).toThrow(/server entry/);
+
+    const { web: _w, ...serverOnlyBase } = validManifest();
+    expect(() => parsePluginManifest({
+      ...serverOnlyBase,
+      contributions: { panel: {} },
+    })).toThrow(/web entry/);
+
+    expect(pluginLocaleNamespace('acme.custom-upstream')).toBe('plugin:acme.custom-upstream');
+    expect(pluginControlRoutesBasePath('acme.custom-upstream')).toBe('/api/plugins/acme.custom-upstream/ext');
   });
 
   test('composes pluginMetadataFields cleanly and rejects unknown contribution keys', () => {

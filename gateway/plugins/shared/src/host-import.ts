@@ -22,6 +22,18 @@ export interface PluginBaseContext {
   readonly pluginId: string;
 }
 
+export type PluginPanelTranslator = (
+  key: string,
+  values?: Record<string, unknown> | string,
+) => string;
+
+export interface PluginPanelProps<TFetch = unknown> {
+  readonly pluginId: string;
+  readonly apiBase: string;
+  readonly fetch: TFetch;
+  readonly t: PluginPanelTranslator;
+}
+
 export interface PluginServerContext extends PluginBaseContext {
   readonly kv: PluginKvStore;
   readonly files: PluginFileStore;

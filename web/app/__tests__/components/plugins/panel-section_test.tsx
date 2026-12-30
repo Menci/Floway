@@ -1,0 +1,333 @@
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { createMemoryRouter, Outlet, RouterProvider } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { usePluginsDataStore } from '../../../src/components/plugins/data-store';
+import { i18n } from '../../../src/i18n';
+import { getWebPluginClientState } from '../../../src/plugins/client-state';
+import {
+  resetWebPluginsForTesting,
+  setWebPluginEvaluatorForTesting,
+} from '../../../src/plugins/loader';
+import DashboardAdminPluginsDetail from '../../../src/routes/dashboard-admin-plugins-detail';
+import { primeDefaultSession } from '../../test-session';
+import {
+  HOST_CONTRACT_EPOCH,
+  PLUGIN_MANIFEST_SCHEMA_VERSION,
+  type PluginRuntimeReport,
+  type PluginWebRuntimeResponse,
+} from '@floway-dev/gateway-plugins-shared';
+import { stubLocalStorage } from '@floway-dev/web-lib/testing';
+import { OutcomeToastProvider } from '@floway-dev/web-ui';
+import { renderInApp } from '@floway-dev/web-winui/testing';
+
+stubLocalStorage();
+
+const evaluateEsmDataUrl = async (source: string): Promise<Record<string, unknown>> => {
+  const encoded = Buffer.from(source, 'utf8').toString('base64');
+  return (await import(/* @vite-ignore */ `data:text/javascript;base64,${encoded}`)) as Record<string, unknown>;
+};
+
+const makeReport = (overrides: Partial<PluginRuntimeReport> = {}): PluginRuntimeReport => {
+  const id = overrides.id ?? 'acme.panel';
+  return {
+    id,
+    name: 'Acme Panel Plugin',
+    version: '1.0.0',
+    sha256: 'sha-panel-1',
+    enabled: true,
+    createdAt: '2026-12-01T00:00:00Z',
+    updatedAt: '2026-12-01T00:00:00Z',
+    manifest: {
+      schemaVersion: PLUGIN_MANIFEST_SCHEMA_VERSION,
+      id,
+      name: 'Acme Panel Plugin',
+      version: '1.0.0',
+      hostCompat: { hostContractEpoch: HOST_CONTRACT_EPOCH },
+      contributions: {
+        panel: { title: 'Custom Panel Title' },
+        controlRoutes: { auth: 'admin' },
+      },
+      server: { entry: 'server/index.mjs' },
+      web: { entry: 'web/index.mjs' },
+    },
+    serverStatus: 'active',
+    webStatus: 'compatible',
+    status: 'active',
+    inUse: [],
+    diagnostics: [],
+    ...overrides,
+  };
+};
+
+const renderDetailPage = (plugin: PluginRuntimeReport) => {
+  usePluginsDataStore.getState().setSnapshot({
+    plugins: [plugin],
+    sdkMeta: null,
+    error: null,
+    sdkError: null,
+  });
+
+  return renderInApp(
+    <RouterProvider
+      router={createMemoryRouter([
+        {
+          path: '/dashboard/admin/plugins/:pluginId',
+          Component: () => (
+            <OutcomeToastProvider>
+              <DashboardAdminPluginsDetail
+                loaderData={null}
+                matches={[] as never}
+                params={{ pluginId: plugin.id }}
+              />
+              <Outlet />
+            </OutcomeToastProvider>
+          ),
+        },
+      ], { initialEntries: [`/dashboard/admin/plugins/${plugin.id}`] })}
+    />,
+  );
+};
+
+beforeEach(() => {
+  primeDefaultSession();
+  resetWebPluginsForTesting();
+  setWebPluginEvaluatorForTesting(evaluateEsmDataUrl);
+  usePluginsDataStore.getState().resetForTesting();
+});
+
+afterEach(() => {
+  cleanup();
+  resetWebPluginsForTesting();
+  usePluginsDataStore.getState().resetForTesting();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe('PluginDetailPage panel section', () => {
+  it('mounts an enabled plugin panel with custom title, passes authenticated fetch + apiBase + scoped t, and uses default title when omitted', async () => {
+    const extRequests: Array<{ url: string; session: string | null }> = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost').pathname;
+      if (url === '/api/plugins/web-runtime') {
+        return Response.json({
+          plugins: [{
+            id: 'acme.panel',
+            name: 'Acme Panel Plugin',
+            version: '1.0.0',
+            sha256: 'sha-panel-1',
+            status: 'compatible',
+            serverStatus: 'active',
+            contributions: { panel: { title: 'Custom Panel Title' } },
+            entryUrl: '/api/plugins/acme.panel/sha-panel-1/assets/web/index.mjs',
+            styleUrls: [],
+            localeUrls: { en: '/api/plugins/acme.panel/sha-panel-1/assets/web/locales/en.json' },
+            diagnostics: [],
+          }],
+        } satisfies PluginWebRuntimeResponse);
+      }
+      if (url === '/api/plugins/acme.panel/sha-panel-1/assets/web/locales/en.json') {
+        return Response.json({ action: 'Ping Backend' });
+      }
+      if (url === '/api/plugins/acme.panel/sha-panel-1/assets/web/index.mjs') {
+        return new Response(`
+          export default (__flowayImport) => {
+            const react = __flowayImport('react');
+            return {
+              setup(ctx) {
+                ctx.registerPanel(({ pluginId, apiBase, fetch, t }) => {
+                  const [result, setResult] = react.useState('idle');
+                  return react.createElement('div', { 'data-testid': 'live-panel' },
+                    react.createElement('span', { 'data-testid': 'panel-meta' }, pluginId + '::' + apiBase),
+                    react.createElement('button', {
+                      type: 'button',
+                      onClick: async () => {
+                        const res = await fetch(apiBase + '/ping');
+                        const data = await res.json();
+                        setResult(data.reply);
+                      },
+                    }, t('action')),
+                    react.createElement('span', { 'data-testid': 'panel-result' }, result),
+                  );
+                });
+              },
+            };
+          };
+        `);
+      }
+      if (url === '/api/plugins/acme.panel/ext/ping') {
+        const headers = new Headers(init?.headers);
+        extRequests.push({ url, session: headers.get('x-floway-session') });
+        return Response.json({ reply: 'pong-from-ext' });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }));
+
+    const plugin = makeReport();
+    renderDetailPage(plugin);
+
+    expect(screen.getByRole('heading', { level: 4, name: 'Custom Panel Title' })).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId('live-panel')).toBeTruthy());
+    expect(screen.getByTestId('panel-meta').textContent).toBe('acme.panel::/api/plugins/acme.panel/ext');
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Ping Backend' }));
+    });
+    await waitFor(() => expect(screen.getByTestId('panel-result').textContent).toBe('pong-from-ext'));
+    expect(extRequests).toEqual([{ url: '/api/plugins/acme.panel/ext/ping', session: expect.any(String) }]);
+
+    // Omitting panel.title falls back to the localized default heading.
+    cleanup();
+    const untitled = makeReport({
+      manifest: {
+        ...plugin.manifest!,
+        contributions: { panel: {} },
+      },
+    });
+    renderDetailPage(untitled);
+    expect(screen.getByRole('heading', { level: 4, name: i18n.t('plugins.detail.sectionPanel') })).toBeTruthy();
+  });
+
+  it('catches runtime errors inside the panel via PluginErrorBoundary without crashing sibling detail controls or duplicating Issues expander', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost').pathname;
+      if (url === '/api/plugins/web-runtime') {
+        return Response.json({
+          plugins: [{
+            id: 'acme.crash-panel',
+            name: 'Acme Crash Panel',
+            version: '1.0.0',
+            sha256: 'sha-crash-1',
+            status: 'compatible',
+            serverStatus: 'active',
+            contributions: { panel: { title: 'Broken Panel' } },
+            entryUrl: '/api/plugins/acme.crash-panel/sha-crash-1/assets/web/index.mjs',
+            styleUrls: [],
+            localeUrls: {},
+            diagnostics: [],
+          }],
+        } satisfies PluginWebRuntimeResponse);
+      }
+      if (url === '/api/plugins/acme.crash-panel/sha-crash-1/assets/web/index.mjs') {
+        return new Response(`
+          export default () => ({
+            setup(ctx) {
+              ctx.registerPanel(() => {
+                throw new Error('panel render exploded');
+              });
+            },
+          });
+        `);
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }));
+
+    const plugin = makeReport({
+      id: 'acme.crash-panel',
+      name: 'Acme Crash Panel',
+      sha256: 'sha-crash-1',
+      manifest: {
+        schemaVersion: PLUGIN_MANIFEST_SCHEMA_VERSION,
+        id: 'acme.crash-panel',
+        name: 'Acme Crash Panel',
+        version: '1.0.0',
+        hostCompat: { hostContractEpoch: HOST_CONTRACT_EPOCH },
+        contributions: { panel: { title: 'Broken Panel' } },
+        web: { entry: 'web/index.mjs' },
+      },
+    });
+
+    renderDetailPage(plugin);
+
+    await waitFor(() => expect(screen.getByText(i18n.t('plugins.errorBoundary.title'))).toBeTruthy());
+    expect(screen.getByText(i18n.t('plugins.errorBoundary.descriptionNoPreview'))).toBeTruthy();
+    // Sibling detail-page controls stay intact and the page-level Issues expander surfaces the crash once.
+    expect(screen.getByText(i18n.t('plugins.actions.download'))).toBeTruthy();
+    expect(screen.getAllByText(i18n.t('plugins.detail.issues'))).toHaveLength(1);
+    expect(screen.getByText('panel render exploded')).toBeTruthy();
+    expect(
+      getWebPluginClientState().plugins['acme.crash-panel']?.diagnostics.some(d => d.code === 'WEB_RENDER_CRASH'),
+    ).toBe(true);
+  });
+
+  it('renders a clear degraded warning when the panel web bundle is incompatible and omits the panel section when disabled or undeclared', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost').pathname;
+      if (url === '/api/plugins/web-runtime') {
+        return Response.json({
+          plugins: [{
+            id: 'acme.degraded',
+            name: 'Acme Degraded',
+            version: '1.0.0',
+            sha256: 'sha-deg-1',
+            status: 'incompatible',
+            serverStatus: 'active',
+            contributions: { panel: { title: 'Degraded Panel' } },
+            entryUrl: null,
+            styleUrls: [],
+            localeUrls: {},
+            diagnostics: [{
+              side: 'web',
+              severity: 'error',
+              code: 'MISSING_HOST_SYMBOL',
+              packageName: '@floway-dev/web-ui',
+              symbolName: 'RemovedWidget',
+              message: 'Missing RemovedWidget',
+            }],
+          }],
+        } satisfies PluginWebRuntimeResponse);
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }));
+
+    const degraded = makeReport({
+      id: 'acme.degraded',
+      name: 'Acme Degraded',
+      sha256: 'sha-deg-1',
+      status: 'partial',
+      webStatus: 'incompatible',
+      manifest: {
+        schemaVersion: PLUGIN_MANIFEST_SCHEMA_VERSION,
+        id: 'acme.degraded',
+        name: 'Acme Degraded',
+        version: '1.0.0',
+        hostCompat: { hostContractEpoch: HOST_CONTRACT_EPOCH },
+        contributions: { panel: { title: 'Degraded Panel' } },
+        web: { entry: 'web/index.mjs' },
+      },
+    });
+    renderDetailPage(degraded);
+
+    await waitFor(() => expect(screen.getByText(i18n.t('plugins.detail.panelUnavailableTitle'))).toBeTruthy());
+    expect(screen.getByText(i18n.t('plugins.detail.panelUnavailableDescription'))).toBeTruthy();
+
+    // Disabled plugin omits panel section completely (and makes zero fetches).
+    cleanup();
+    const fetchSpy = vi.fn(() => {
+      throw new Error('fetch should not be called');
+    });
+    vi.stubGlobal('fetch', fetchSpy);
+    renderDetailPage(makeReport({ enabled: false, status: 'disabled', serverStatus: 'disabled', webStatus: 'disabled' }));
+    expect(screen.queryByRole('heading', { level: 4, name: 'Custom Panel Title' })).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Plugin without contributions.panel omits panel section completely.
+    cleanup();
+    const noPanel = makeReport({
+      manifest: {
+        schemaVersion: PLUGIN_MANIFEST_SCHEMA_VERSION,
+        id: 'acme.no-panel',
+        name: 'Acme No Panel',
+        version: '1.0.0',
+        hostCompat: { hostContractEpoch: HOST_CONTRACT_EPOCH },
+        contributions: {},
+        server: { entry: 'server/index.mjs' },
+      },
+    });
+    renderDetailPage(noPanel);
+    expect(screen.queryByRole('heading', { level: 4, name: i18n.t('plugins.detail.sectionPanel') })).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});

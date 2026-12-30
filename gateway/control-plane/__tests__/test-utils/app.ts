@@ -1,4 +1,8 @@
-import { createControlPlaneApp } from '../../src/index.ts';
+import {
+  ControlRoutesPluginDriver,
+  createControlPlaneApp,
+  createPluginControlRoutesRegistry,
+} from '../../src/index.ts';
 import {
   serializeUpstreamBlueprint,
   serializeUpstreamFull,
@@ -140,8 +144,12 @@ const createTestUpstreamPluginDriver = (
 const TEST_UPSTREAM_REGISTRATIONS = createMockControlPlaneRegistrations();
 
 export const testUpstreamRegistry = createUpstreamControlPlaneRegistry(TEST_UPSTREAM_REGISTRATIONS);
+export const testControlRoutesRegistry = createPluginControlRoutesRegistry();
 export const testPluginManager = new PluginManager(
-  [createTestUpstreamPluginDriver(testUpstreamRegistry)],
+  [
+    createTestUpstreamPluginDriver(testUpstreamRegistry),
+    new ControlRoutesPluginDriver(testControlRoutesRegistry),
+  ],
   { hostImport: createHostImport({}) },
 );
 
@@ -162,11 +170,12 @@ export const blueprintUpstreamRecord = (kind: UpstreamKind) =>
   serializeUpstreamBlueprint(testUpstreamRegistry, kind);
 
 const harness = createAppTestHarness({
-  app: createControlPlaneApp(testUpstreamRegistry, testPluginManager),
+  app: createControlPlaneApp(testUpstreamRegistry, testPluginManager, testControlRoutesRegistry),
   installDefaultMocks: false,
   onReset: () => {
     installTestUpstreamRegistrations();
     testPluginManager.resetForTesting();
+    testControlRoutesRegistry.clear();
   },
   refreshUpstreamModels: refreshModels,
 });

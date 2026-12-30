@@ -1959,6 +1959,9 @@ const en = {
         usedBy: 'Used by',
         usedByNone: 'None',
         issues: 'Issues',
+        sectionPanel: 'Panel',
+        panelUnavailableTitle: 'Panel unavailable',
+        panelUnavailableDescription: 'This plugin could not load its panel on this Floway version.',
         sectionActions: 'Actions',
         downloadDescription: 'Save the installed `.flwplg` archive',
         uninstallUsedBy: 'Used by {{upstreams}}',
@@ -2002,6 +2005,7 @@ const en = {
       errorBoundary: {
         title: 'Plugin UI failed to render',
         description: 'This plugin failed to render its configuration view. Saved configuration is shown read-only below.',
+        descriptionNoPreview: 'This plugin encountered an error while rendering this section.',
       },
       syncError: {
         title: 'Plugin UI sync failed',

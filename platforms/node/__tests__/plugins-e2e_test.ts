@@ -1,6 +1,6 @@
 import '@floway-dev/gateway-runtime/testing/setup';
 
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -12,7 +12,10 @@ import {
   initPluginServerLoader,
   resetPluginServerLoaderForTesting,
 } from '@floway-dev/gateway-plugins';
-import type { PluginRuntimeReport } from '@floway-dev/gateway-plugins-shared';
+import type {
+  PluginRuntimeReport,
+  PluginWebRuntimeResponse,
+} from '@floway-dev/gateway-plugins-shared';
 import {
   createAppTestHarness,
   MOCKED_FETCH_EGRESS,
@@ -553,5 +556,165 @@ describe('Node plugin system end-to-end', () => {
       { count: '2', prev: 'count=1;prev=none' },
       { count: '1', prev: 'none' },
     ]);
+  });
+
+  test('compiles and executes a standard-tier plugin declaring controlRoutes + panel backed by ctx.kv end-to-end', { timeout: 30_000 }, async () => {
+    const cacheDir = await makeTempDir('floway-e2e-ext-cache-');
+    const pluginDir = await makeTempDir('floway-e2e-ext-src-');
+
+    initPluginServerLoader(createNodePluginServerLoader(cacheDir));
+    const { repo, adminKey, adminSession } = await harness.setupAppTest({ upstream: null });
+    const nonAdminSession = (await repo.sessions.create(2, null)).id;
+
+    await mkdir(join(pluginDir, 'src/server'), { recursive: true });
+    await mkdir(join(pluginDir, 'src/web/locales'), { recursive: true });
+
+    await writeFile(
+      join(pluginDir, 'floway.plugin.ts'),
+      [
+        "import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';",
+        'export default defineFlowayPlugin({',
+        "  id: 'acme.counter-panel',",
+        "  name: 'Acme Counter',",
+        "  version: '1.0.0',",
+        "  description: 'Counter panel backed by KV storage',",
+        '  contributions: {',
+        '    controlRoutes: {},',
+        "    panel: { title: 'Counter' },",
+        '  },',
+        "  server: { entry: './src/server/index.ts' },",
+        '  web: {',
+        "    entry: './src/web/index.tsx',",
+        '    locales: {',
+        "      en: './src/web/locales/en.ts',",
+        "      'zh-Hans': './src/web/locales/zh-Hans.ts',",
+        '    },',
+        '  },',
+        '});',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+
+    await writeFile(
+      join(pluginDir, 'src/server/index.ts'),
+      [
+        "import { Hono } from 'hono';",
+        "import type { ControlRoutesPluginContext } from '@floway-dev/plugin-sdk';",
+        '',
+        'export const setup = (ctx: ControlRoutesPluginContext): void => {',
+        '  ctx.registerControlRoutes(() =>',
+        '    new Hono()',
+        "      .get('/', async c => {",
+        "        const entry = await ctx.kv.get<number>('counter');",
+        '        return c.json({ count: entry?.value ?? 0 });',
+        '      })',
+        "      .post('/increment', async c => {",
+        '        const body = await c.req.json<{ delta?: number }>().catch(() => ({}));',
+        '        const count = await ctx.kv.increment(\'counter\', body.delta ?? 1);',
+        '        return c.json({ count });',
+        '      })',
+        "      .delete('/counter', async c => {",
+        "        const deleted = await ctx.kv.delete('counter');",
+        '        return c.json({ deleted });',
+        '      }),',
+        '  );',
+        '};',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+
+    await writeFile(
+      join(pluginDir, 'src/web/locales/en.ts'),
+      "export default { countLabel: 'Current count' } as const;\n",
+      'utf8',
+    );
+    await writeFile(
+      join(pluginDir, 'src/web/locales/zh-Hans.ts'),
+      "export default { countLabel: '当前计数' } as const;\n",
+      'utf8',
+    );
+    await writeFile(
+      join(pluginDir, 'src/web/index.tsx'),
+      [
+        "import type { PanelWebPluginContext, PluginPanelProps } from '@floway-dev/plugin-sdk';",
+        '',
+        'function CounterPanel({ pluginId, apiBase, t }: PluginPanelProps) {',
+        '  return <div data-plugin-id={pluginId} data-api-base={apiBase}>{t(\'countLabel\')}</div>;',
+        '}',
+        '',
+        'export const setup = (ctx: PanelWebPluginContext): void => {',
+        '  ctx.registerPanel(CounterPanel);',
+        '};',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+
+    const built = await buildPluginArchive({
+      configPath: join(pluginDir, 'floway.plugin.ts'),
+      writeArchive: false,
+    });
+    expect(built.manifest.contributions.controlRoutes).toEqual({ auth: 'admin' });
+    expect(built.manifest.contributions.panel).toEqual({ title: 'Counter' });
+
+    const installRes = await uploadPluginOctetStream(adminKey, built.archiveBytes);
+    expect(installRes.status).toBe(201);
+    const report = await installRes.json() as PluginRuntimeReport;
+    expect(report.status).toBe('active');
+    expect(report.serverStatus).toBe('active');
+    expect(report.webStatus).toBe('compatible');
+    expect(report.diagnostics).toEqual([]);
+
+    // Non-admin rejected with 403 on default-admin controlRoutes.
+    expect((await harness.requestApp('/api/plugins/acme.counter-panel/ext', {
+      headers: { 'x-floway-session': nonAdminSession },
+    })).status).toBe(403);
+
+    // KV persists across sequential extension route requests.
+    const initialRes = await harness.requestApp('/api/plugins/acme.counter-panel/ext', {
+      headers: { 'x-floway-session': adminSession },
+    });
+    expect(initialRes.status).toBe(200);
+    expect(await initialRes.json()).toEqual({ count: 0 });
+
+    const inc1 = await harness.requestApp('/api/plugins/acme.counter-panel/ext/increment', {
+      method: 'POST',
+      headers: { 'x-floway-session': adminSession, 'content-type': 'application/json' },
+      body: JSON.stringify({ delta: 3 }),
+    });
+    expect(inc1.status).toBe(200);
+    expect(await inc1.json()).toEqual({ count: 3 });
+
+    const inc2 = await harness.requestApp('/api/plugins/acme.counter-panel/ext/increment', {
+      method: 'POST',
+      headers: { 'x-floway-admin-key': adminKey, 'content-type': 'application/json' },
+      body: JSON.stringify({ delta: 4 }),
+    });
+    expect(inc2.status).toBe(200);
+    expect(await inc2.json()).toEqual({ count: 7 });
+
+    const readAfter = await harness.requestApp('/api/plugins/acme.counter-panel/ext/', {
+      headers: { 'x-floway-session': adminSession },
+    });
+    expect(readAfter.status).toBe(200);
+    expect(await readAfter.json()).toEqual({ count: 7 });
+
+    const webRuntimeRes = await harness.requestApp('/api/plugins/web-runtime', {
+      headers: { 'x-floway-session': adminSession },
+    });
+    expect(webRuntimeRes.status).toBe(200);
+    const webRuntime = await webRuntimeRes.json() as PluginWebRuntimeResponse;
+    const webEntry = webRuntime.plugins.find(p => p.id === 'acme.counter-panel');
+    expect(webEntry?.contributions.panel).toEqual({ title: 'Counter' });
+    expect(webEntry?.contributions.controlRoutes).toEqual({ auth: 'admin' });
+    expect(webEntry?.entryUrl).toBeTruthy();
+
+    const bundleRes = await harness.requestApp(webEntry!.entryUrl!, {
+      headers: { 'x-floway-session': adminSession },
+    });
+    expect(bundleRes.status).toBe(200);
+    expect(await bundleRes.text()).toContain('registerPanel');
   });
 });

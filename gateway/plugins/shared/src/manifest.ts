@@ -20,6 +20,11 @@ const PLUGIN_UPSTREAM_KIND_PATTERN = /^(?:[a-z0-9][a-z0-9._-]{0,63}:)?[a-z0-9][a
 export const formatNamespacedContributionId = (pluginId: string, slug: string): string =>
   `${pluginId}:${slug}`;
 
+export const pluginLocaleNamespace = (pluginId: string): string => `plugin:${pluginId}`;
+
+export const pluginControlRoutesBasePath = (pluginId: string): string =>
+  `/api/plugins/${encodeURIComponent(pluginId)}/ext`;
+
 export const parseOwnedContributionSlug = (pluginId: string, contributionId: string): string | null => {
   const prefix = `${pluginId}:`;
   if (!contributionId.startsWith(prefix)) return null;
@@ -59,12 +64,48 @@ export const pluginUpstreamContributionSchema = z.object({
   overridesBuiltin: z.boolean().exactOptional(),
 }).strict();
 
+export const pluginControlRoutesAuthSchema = z.enum(['admin', 'authenticated']);
+
+export const pluginControlRoutesContributionSchema = z.object({
+  auth: pluginControlRoutesAuthSchema.default('admin'),
+}).strict();
+
+export const pluginPanelContributionSchema = z.object({
+  title: z.string().trim().min(1).exactOptional(),
+}).strict();
+
 const pluginContributionsSchema = z.object({
   upstreams: z.array(pluginUpstreamContributionSchema).exactOptional(),
+  controlRoutes: pluginControlRoutesContributionSchema.exactOptional(),
+  panel: pluginPanelContributionSchema.exactOptional(),
 }).strict().refine(
   contributions => contributions.upstreams === undefined || hasUniqueKeys(contributions.upstreams, upstream => upstream.kind),
   { message: 'contributions.upstreams contains duplicate upstream kinds' },
 );
+
+export const validatePluginContributionsSideEntries = (
+  entry: {
+    readonly contributions: PluginContributions;
+    readonly server?: unknown;
+    readonly web?: unknown;
+  },
+  ctx: z.RefinementCtx,
+): void => {
+  if (entry.contributions.controlRoutes !== undefined && entry.server === undefined) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['contributions', 'controlRoutes'],
+      message: 'contributions.controlRoutes requires a server entry.',
+    });
+  }
+  if (entry.contributions.panel !== undefined && entry.web === undefined) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['contributions', 'panel'],
+      message: 'contributions.panel requires a web entry.',
+    });
+  }
+};
 
 export const validatePluginContributionsOwnership = (
   pluginId: string,
@@ -134,8 +175,25 @@ export interface PluginUpstreamContribution {
   readonly displayName: string;
   readonly overridesBuiltin?: boolean;
 }
+export type PluginControlRoutesAuth = 'admin' | 'authenticated';
+export interface PluginControlRoutesContribution {
+  readonly auth: PluginControlRoutesAuth;
+}
+export interface PluginControlRoutesContributionInput {
+  readonly auth?: PluginControlRoutesAuth;
+}
+export interface PluginPanelContribution {
+  readonly title?: string;
+}
 export interface PluginContributions {
   readonly upstreams?: readonly PluginUpstreamContribution[];
+  readonly controlRoutes?: PluginControlRoutesContribution;
+  readonly panel?: PluginPanelContribution;
+}
+export interface PluginContributionsInput {
+  readonly upstreams?: readonly PluginUpstreamContribution[];
+  readonly controlRoutes?: PluginControlRoutesContributionInput;
+  readonly panel?: PluginPanelContribution;
 }
 export type PluginHostCompat = {
   readonly hostContractEpoch: number;
@@ -180,6 +238,7 @@ export const pluginManifestSchema = z.object({
 }).strict()
   .superRefine((manifest, ctx) => {
     validatePluginContributionsOwnership(manifest.id, manifest.contributions, ctx);
+    validatePluginContributionsSideEntries(manifest, ctx);
   })
   .refine(
     manifest => manifest.server !== undefined || manifest.web !== undefined,

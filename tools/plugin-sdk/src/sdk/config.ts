@@ -4,7 +4,9 @@ import {
   getHostModuleLevel,
   pluginMetadataFields,
   validatePluginContributionsOwnership,
+  validatePluginContributionsSideEntries,
   type PluginContributions,
+  type PluginContributionsInput,
   type PluginInternalHostModules,
   type PluginSide,
 } from '@floway-dev/gateway-plugins-shared';
@@ -26,10 +28,14 @@ export interface FlowayPluginConfig {
   readonly description?: string;
   readonly author?: string;
   readonly homepage?: string;
-  readonly contributions: PluginContributions;
+  readonly contributions: PluginContributionsInput;
   readonly internalHostModules?: PluginInternalHostModules;
   readonly server?: FlowayPluginServerConfig;
   readonly web?: FlowayPluginWebConfig;
+}
+
+export interface ParsedFlowayPluginConfig extends Omit<FlowayPluginConfig, 'contributions'> {
+  readonly contributions: PluginContributions;
 }
 
 const flowayPluginServerConfigSchema = z.object({
@@ -91,6 +97,7 @@ const flowayPluginConfigSchema = z.object({
 }).strict()
   .superRefine((config, ctx) => {
     validatePluginContributionsOwnership(config.id, config.contributions, ctx);
+    validatePluginContributionsSideEntries(config, ctx);
     validateInternalHostModuleDeclarations(config, ctx);
   })
   .refine(
@@ -100,5 +107,5 @@ const flowayPluginConfigSchema = z.object({
 
 export const defineFlowayPlugin = <const T extends FlowayPluginConfig>(config: T): T => config;
 
-export const parseFlowayPluginConfig = (raw: unknown): FlowayPluginConfig =>
+export const parseFlowayPluginConfig = (raw: unknown): ParsedFlowayPluginConfig =>
   flowayPluginConfigSchema.parse(raw);

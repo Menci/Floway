@@ -2,6 +2,14 @@ import { Hono, type Context, type Next } from 'hono';
 import { z } from 'zod';
 
 import {
+  createDynamicSubAppDispatcher,
+  type DynamicSubAppEntry,
+} from '../shared/dynamic-subapp.ts';
+import type {
+  PluginControlRoutesApp,
+  PluginControlRoutesRegistry,
+} from './control-routes-driver.ts';
+import {
   PluginOperationError,
   type PluginManager,
   type PluginOperationErrorCode,
@@ -9,6 +17,7 @@ import {
 import {
   isValidPluginSdkTarballFilename,
   parsePluginSdkMeta,
+  PLUGIN_ID_PATTERN,
 } from '@floway-dev/gateway-plugins-shared';
 import {
   authMethodFromContext,
@@ -28,14 +37,38 @@ const PLUGIN_OP_ERROR_STATUS: Readonly<Record<PluginOperationErrorCode, 400 | 40
   conflict: 409,
 };
 
-const adminDirectAuthMiddleware = async (c: AuthedContext, next: Next) => {
+const adminDirectAuthError = (c: AuthedContext): string | null => {
   if (!userFromContext(c).isAdmin) {
-    return c.json({ error: 'Admin privileges required' }, 403);
+    return 'Admin privileges required';
   }
   if (authMethodFromContext(c) === 'api-key') {
-    return c.json({ error: 'Direct admin authentication (session or x-floway-admin-key) is required' }, 403);
+    return 'Direct admin authentication (session or x-floway-admin-key) is required';
   }
+  return null;
+};
+
+const adminDirectAuthMiddleware = async (c: AuthedContext, next: Next) => {
+  const error = adminDirectAuthError(c);
+  if (error !== null) return c.json({ error }, 403);
   await next();
+};
+
+const stripPluginExtPath = (request: Request): string => {
+  const pathname = new URL(request.url).pathname;
+  const prefix = `${PLUGINS_API_BASE_PATH}/`;
+  if (!pathname.startsWith(prefix)) {
+    throw new Error(`Unexpected plugin extension request path: "${pathname}"`);
+  }
+  const idSlash = pathname.indexOf('/', prefix.length);
+  if (idSlash === -1) {
+    throw new Error(`Unexpected plugin extension request path: "${pathname}"`);
+  }
+  const afterId = pathname.slice(idSlash);
+  if (afterId === '/ext' || afterId === '/ext/') return '/';
+  if (!afterId.startsWith('/ext/')) {
+    throw new Error(`Unexpected plugin extension request path: "${pathname}"`);
+  }
+  return afterId.slice('/ext'.length);
 };
 
 const contentTypeForAssetPath = (assetPath: string): string => {
@@ -206,13 +239,80 @@ export const createPluginSdkRoutes = () =>
 
 // Mounted at `/api/plugins` behind `controlPlaneAuthMiddleware`.
 // Web runtime discovery and plugin web asset reads are open to every authenticated
-// user; plugin management operations require direct admin authentication.
-export const createPluginRoutes = (pluginManager: PluginManager) =>
-  new Hono<{ Variables: AuthVars }>()
+// user; plugin extension routes enforce their declared `controlRoutes.auth`
+// policy before activating the plugin; plugin management operations require
+// direct admin authentication.
+export const createPluginRoutes = (
+  pluginManager: PluginManager,
+  controlRoutesRegistry: PluginControlRoutesRegistry,
+) => {
+  const extRouteCache = new Map<string, DynamicSubAppEntry<PluginControlRoutesApp>>();
+  const dispatcher = createDynamicSubAppDispatcher();
+
+  controlRoutesRegistry.subscribe(() => {
+    extRouteCache.clear();
+  });
+
+  const getOrCreatePluginExtApp = (pluginId: string): DynamicSubAppEntry<PluginControlRoutesApp> | null => {
+    const factory = controlRoutesRegistry.get(pluginId);
+    if (factory === undefined) return null;
+
+    const cached = extRouteCache.get(pluginId);
+    if (cached !== undefined) return cached;
+
+    const entry = dispatcher.wrapSubApp(factory(), {
+      mountPath: '/',
+      getPath: stripPluginExtPath,
+    });
+    extRouteCache.set(pluginId, entry);
+    return entry;
+  };
+
+  const handlePluginExtRequest = async (c: AuthedContext<'/:id/ext' | '/:id/ext/*'>) => {
+    const pluginId = c.req.param('id');
+    if (!PLUGIN_ID_PATTERN.test(pluginId)) {
+      return c.json({ error: 'Plugin control routes not found.' }, 404);
+    }
+
+    const bindings = gatewayRuntimeBindingsFromContext(c);
+    // Check stored enablement, declared contribution, and auth policy BEFORE
+    // acquiring a plugin lease so unauthorized callers cannot force lazy plugin
+    // activation on Workers.
+    const manifest = await pluginManager.getEnabledManifest(pluginId, bindings.repo);
+    const controlRoutes = manifest?.contributions.controlRoutes;
+    if (controlRoutes === undefined) {
+      return c.json({ error: 'Plugin control routes not found.' }, 404);
+    }
+
+    if (controlRoutes.auth === 'admin') {
+      const authError = adminDirectAuthError(c);
+      if (authError !== null) {
+        return c.json({ error: authError }, 403);
+      }
+    }
+
+    return await pluginManager.withPluginLease(
+      { controlRoutes: [pluginId] },
+      () => bindings,
+      async () => {
+        const entry = getOrCreatePluginExtApp(pluginId);
+        if (entry === null) {
+          return c.json({ error: `Plugin "${pluginId}" control routes are unavailable.` }, 503);
+        }
+        return await dispatcher.dispatch(c, entry.subApp);
+      },
+    );
+  };
+
+  return new Hono<{ Variables: AuthVars }>()
     .get('/web-runtime', async c => {
       const { repo } = gatewayRuntimeBindingsFromContext(c);
       return c.json(await pluginManager.getWebRuntimeResponse(repo, buildPluginWebAssetUrl), 200);
     })
+    // Mount extension routes ahead of `/:id/:sha256/assets/*` so a plugin path
+    // like `/api/plugins/:id/ext/assets/foo` is never captured as `:sha256 = "ext"`.
+    .all('/:id/ext', handlePluginExtRequest)
+    .all('/:id/ext/*', handlePluginExtRequest)
     .get('/:id/:sha256/assets/*', async c => {
       const id = c.req.param('id');
       const sha256 = c.req.param('sha256');
@@ -288,3 +388,4 @@ export const createPluginRoutes = (pluginManager: PluginManager) =>
         return c.json({ ok: true }, 200);
       });
     });
+};
