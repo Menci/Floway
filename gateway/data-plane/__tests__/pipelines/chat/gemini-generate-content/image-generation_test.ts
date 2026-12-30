@@ -11,6 +11,7 @@ import {
   createTestPipelineEnv,
   makeTestApiKey,
   makeTestUpstreamModel,
+  rawHttpBodyFromInboundBody,
   withUpstreamHandlers,
 } from '../../common/test-fixtures.ts';
 import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-catalog';
@@ -104,7 +105,7 @@ const runHttpEntry = async (
     'inbound.http.url': request.url,
     'inbound.http.method': 'POST',
     'inbound.http.headers': request.headers ?? [['content-type', 'application/json']],
-    'inbound.http.body': request.body,
+    'inbound.http.raw': rawHttpBodyFromInboundBody(host, request.body),
   }, services);
 
   const res = await call;

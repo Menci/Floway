@@ -1,6 +1,7 @@
 import {
   applyTranslationDumpStage,
   createInboundEarlyStreamStage,
+  createReadHttpRequestStage,
   createResolveCandidatesStage,
   createStampResponseIdStage,
   defineHttpRoute,
@@ -61,6 +62,7 @@ export const openaiChatCompletionsRoute = defineHttpRoute(
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
+      createReadHttpRequestStage(OPENAI_CHAT_COMPLETIONS_PAYLOAD_SPILL_SCHEMA),
       parseOpenAIChatCompletionsHttpStage,
       encodeHttpStage,
       encodeOpenAIChatCompletionsResponseStage,
@@ -97,5 +99,4 @@ export const openaiChatCompletionsRoute = defineHttpRoute(
     ],
   }),
   renderOpenAIHostError,
-  OPENAI_CHAT_COMPLETIONS_PAYLOAD_SPILL_SCHEMA,
 );

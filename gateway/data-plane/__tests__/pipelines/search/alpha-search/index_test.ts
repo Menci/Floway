@@ -1,7 +1,12 @@
 import { expect, test } from 'vitest';
 
 import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
-import { createTestPipelineEnv, makeTestUpstreamModel, withUpstreamHandlers } from '../../common/test-fixtures.ts';
+import {
+  createTestPipelineEnv,
+  makeTestUpstreamModel,
+  rawHttpBodyFromInboundBody,
+  withUpstreamHandlers,
+} from '../../common/test-fixtures.ts';
 import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-catalog';
 import { buildMockUpstreamRecord } from '@floway-dev/gateway-runtime/testing';
 import { DEFAULT_WEB_SEARCH_CONFIG } from '@floway-dev/gateway-web-search/testing';
@@ -62,8 +67,11 @@ test('Alpha exposes dial timing only to sub-requests and never bills model usage
       const call = host.run(httpRoutes.alphaSearch.entry, {
         'inbound.http.url': 'http://localhost/alpha/search',
         'inbound.http.method': 'POST',
-        'inbound.http.headers': headers,
-        'inbound.http.body': { kind: 'json', value: { id: 'http', model: 'caller-model', commands } },
+        'inbound.http.headers': [...headers, ['content-type', 'application/json']],
+        'inbound.http.raw': rawHttpBodyFromInboundBody(host, {
+          kind: 'json',
+          value: { id: 'http', model: 'caller-model', commands },
+        }),
       }, services);
       try {
         const result = await call;

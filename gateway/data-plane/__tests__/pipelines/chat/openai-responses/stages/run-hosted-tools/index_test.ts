@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { getCompiledDataPlane } from '../../../../../../src/pipelines/compiled.ts';
-import { createTestPipelineEnv, makeTestApiKey } from '../../../../common/test-fixtures.ts';
+import {
+  createTestPipelineEnv,
+  makeTestApiKey,
+  rawHttpBodyFromInboundBody,
+} from '../../../../common/test-fixtures.ts';
 import {
   invokeHttpEntry,
   makeFunctionCallTurnEvents,
@@ -835,7 +839,10 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
           'inbound.http.url': 'https://gateway.test/v1/responses',
           'inbound.http.method': 'POST',
           'inbound.http.headers': [['content-type', 'application/json']],
-          'inbound.http.body': { kind: 'json', value: { model, input: 'Search', tools: [{ type: 'web_search' }] } },
+          'inbound.http.raw': rawHttpBodyFromInboundBody(host, {
+            kind: 'json',
+            value: { model, input: 'Search', tools: [{ type: 'web_search' }] },
+          }),
         }, env.services);
         try {
           return await call;
