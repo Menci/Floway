@@ -27,7 +27,10 @@ export {
   type FlowayPluginServerConfig,
   type FlowayPluginWebConfig,
 } from './config.ts';
-export type { UpstreamPluginContext } from './context.ts';
+export type {
+  UpstreamPluginContext,
+  UpstreamWebPluginContext,
+} from './context.ts';
 export {
   buildAdminAuthHeaders,
   loadFlowayAdminConfig,
@@ -64,15 +67,25 @@ export {
   type PluginDiagnosticCode,
   type PluginDiagnosticItem,
   type PluginDiagnosticSeverity,
+  type PluginFileEntry,
+  type PluginFileMetadata,
+  type PluginFilePutOptions,
+  type PluginFileStore,
   type PluginHostCompat,
   type PluginInternalHostModules,
+  type PluginKvConditionalWriteResult,
+  type PluginKvEntry,
+  type PluginKvStore,
   type PluginManifest,
   type PluginModule,
   type PluginOverallStatus,
   type PluginRuntimeReport,
   type PluginSdkMeta,
+  type PluginServerContext,
   type PluginServerStatus,
   type PluginSide,
+  type PluginStorageListOptions,
+  type PluginStorageTtlOptions,
   type PluginUpstreamContribution,
   type PluginUsageRef,
   type PluginWebStatus,

@@ -48,7 +48,11 @@ import type {
   PerformanceRepo,
   PerformanceOverviewQueryOptions,
   PerformanceSliceQuery,
+  PluginKvConditionalWriteResult,
   PluginsRepo,
+  PluginStorageDeleteFileResult,
+  PluginStorageListOptions,
+  PluginStorageRepo,
   ProxyBackoffRepo,
   ProxyDialBackoffPolicy,
   ProxyRecord,
@@ -74,6 +78,8 @@ import type {
   StoredOpenAIResponsesItem,
   StoredOpenAIResponsesSnapshot,
   StoredPluginEvaluation,
+  StoredPluginFileEntry,
+  StoredPluginKvEntry,
   StoredPluginRecord,
   StoredUpstreamMeta,
   StoredUpstreamRecord,
@@ -2399,6 +2405,277 @@ class MemoryPluginsRepo implements PluginsRepo {
   }
 }
 
+const memoryUtf8Encoder = new TextEncoder();
+
+const compareUtf8Bytes = (left: string, right: string): number => {
+  const a = memoryUtf8Encoder.encode(left);
+  const b = memoryUtf8Encoder.encode(right);
+  const len = Math.min(a.length, b.length);
+  for (let i = 0; i < len; i += 1) {
+    if (a[i]! !== b[i]!) return a[i]! - b[i]!;
+  }
+  return a.length - b.length;
+};
+
+class MemoryPluginStorageRepo implements PluginStorageRepo {
+  private readonly kv = new Map<string, Map<string, StoredPluginKvEntry>>();
+  private readonly files = new Map<string, Map<string, StoredPluginFileEntry>>();
+
+  private getOrCreateKvMap(pluginId: string): Map<string, StoredPluginKvEntry> {
+    let map = this.kv.get(pluginId);
+    if (map === undefined) {
+      map = new Map();
+      this.kv.set(pluginId, map);
+    }
+    return map;
+  }
+
+  private getOrCreateFilesMap(pluginId: string): Map<string, StoredPluginFileEntry> {
+    let map = this.files.get(pluginId);
+    if (map === undefined) {
+      map = new Map();
+      this.files.set(pluginId, map);
+    }
+    return map;
+  }
+
+  kvGet(pluginId: string, key: string, nowMs: number): Promise<StoredPluginKvEntry | null> {
+    const entry = this.kv.get(pluginId)?.get(key);
+    if (entry === undefined) return Promise.resolve(null);
+    if (entry.expiresAt !== null && entry.expiresAt <= nowMs) return Promise.resolve(null);
+    return Promise.resolve({ ...entry });
+  }
+
+  kvSet(
+    pluginId: string,
+    key: string,
+    valueJson: string,
+    expiresAt: number | null,
+    nowMs: number,
+  ): Promise<number> {
+    const map = this.getOrCreateKvMap(pluginId);
+    const existing = map.get(key);
+    const expired = existing === undefined || (existing.expiresAt !== null && existing.expiresAt <= nowMs);
+    const version = expired ? 1 : existing.version + 1;
+    map.set(key, { key, valueJson, version, expiresAt, updatedAt: nowMs });
+    return Promise.resolve(version);
+  }
+
+  kvSetIfAbsent(
+    pluginId: string,
+    key: string,
+    valueJson: string,
+    expiresAt: number | null,
+    nowMs: number,
+  ): Promise<PluginKvConditionalWriteResult> {
+    const map = this.getOrCreateKvMap(pluginId);
+    const existing = map.get(key);
+    if (existing !== undefined && (existing.expiresAt === null || existing.expiresAt > nowMs)) {
+      return Promise.resolve({ ok: false });
+    }
+    map.set(key, { key, valueJson, version: 1, expiresAt, updatedAt: nowMs });
+    return Promise.resolve({ ok: true, version: 1 });
+  }
+
+  kvCompareAndSet(
+    pluginId: string,
+    key: string,
+    expectedVersion: number,
+    valueJson: string,
+    expiresAt: number | null,
+    nowMs: number,
+  ): Promise<PluginKvConditionalWriteResult> {
+    const map = this.kv.get(pluginId);
+    const existing = map?.get(key);
+    if (
+      existing === undefined
+      || existing.version !== expectedVersion
+      || (existing.expiresAt !== null && existing.expiresAt <= nowMs)
+    ) {
+      return Promise.resolve({ ok: false });
+    }
+    const version = existing.version + 1;
+    map!.set(key, { key, valueJson, version, expiresAt, updatedAt: nowMs });
+    return Promise.resolve({ ok: true, version });
+  }
+
+  kvIncrement(
+    pluginId: string,
+    key: string,
+    delta: number,
+    expiresAt: number | null,
+    nowMs: number,
+  ): Promise<number> {
+    if (!Number.isFinite(delta)) {
+      return Promise.reject(new RangeError('Plugin KV increment delta must be a finite number'));
+    }
+    const map = this.getOrCreateKvMap(pluginId);
+    const existing = map.get(key);
+    const expired = existing === undefined || (existing.expiresAt !== null && existing.expiresAt <= nowMs);
+    if (expired) {
+      const next = delta === 0 ? 0 : delta;
+      map.set(key, {
+        key,
+        valueJson: JSON.stringify(next),
+        version: 1,
+        expiresAt,
+        updatedAt: nowMs,
+      });
+      return Promise.resolve(next);
+    }
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(existing.valueJson);
+    } catch (cause) {
+      return Promise.reject(new TypeError(
+        `KV entry "${key}" cannot be incremented because its current value is not a finite number or overflowed`,
+        { cause },
+      ));
+    }
+    if (typeof parsed !== 'number' || !Number.isFinite(parsed)) {
+      return Promise.reject(new TypeError(
+        `KV entry "${key}" cannot be incremented because its current value is not a finite number or overflowed`,
+      ));
+    }
+    const sum = parsed + delta;
+    if (!Number.isFinite(sum)) {
+      return Promise.reject(new TypeError(
+        `KV entry "${key}" cannot be incremented because its current value is not a finite number or overflowed`,
+      ));
+    }
+    const next = sum === 0 ? 0 : sum;
+    map.set(key, {
+      key,
+      valueJson: JSON.stringify(next),
+      version: existing.version + 1,
+      expiresAt: expiresAt ?? existing.expiresAt,
+      updatedAt: nowMs,
+    });
+    return Promise.resolve(next);
+  }
+
+  kvDelete(pluginId: string, key: string, nowMs: number): Promise<boolean> {
+    const map = this.kv.get(pluginId);
+    const existing = map?.get(key);
+    if (existing === undefined) return Promise.resolve(false);
+    map!.delete(key);
+    return Promise.resolve(existing.expiresAt === null || existing.expiresAt > nowMs);
+  }
+
+  kvList(
+    pluginId: string,
+    options: PluginStorageListOptions,
+    nowMs: number,
+  ): Promise<StoredPluginKvEntry[]> {
+    const map = this.kv.get(pluginId);
+    if (map === undefined) return Promise.resolve([]);
+    const prefix = options.prefix ?? '';
+    const entries = [...map.values()]
+      .filter(entry => (entry.expiresAt === null || entry.expiresAt > nowMs)
+        && (prefix.length === 0 || entry.key.startsWith(prefix)))
+      .sort((a, b) => compareUtf8Bytes(a.key, b.key))
+      .map(entry => ({ ...entry }));
+    return Promise.resolve(options.limit !== undefined ? entries.slice(0, options.limit) : entries);
+  }
+
+  kvDeleteExpired(nowMs: number, limit?: number): Promise<number> {
+    const expired: Array<{ pluginId: string; key: string; expiresAt: number }> = [];
+    for (const [pluginId, map] of this.kv) {
+      for (const entry of map.values()) {
+        if (entry.expiresAt !== null && entry.expiresAt <= nowMs) {
+          expired.push({ pluginId, key: entry.key, expiresAt: entry.expiresAt });
+        }
+      }
+    }
+    expired.sort(
+      (a, b) => a.expiresAt - b.expiresAt
+        || compareUtf8Bytes(a.pluginId, b.pluginId)
+        || compareUtf8Bytes(a.key, b.key),
+    );
+    const targets = limit !== undefined ? expired.slice(0, limit) : expired;
+    for (const target of targets) {
+      this.kv.get(target.pluginId)?.delete(target.key);
+    }
+    return Promise.resolve(targets.length);
+  }
+
+  fileGet(pluginId: string, key: string, nowMs: number): Promise<StoredPluginFileEntry | null> {
+    const entry = this.files.get(pluginId)?.get(key);
+    if (entry === undefined) return Promise.resolve(null);
+    if (entry.expiresAt !== null && entry.expiresAt <= nowMs) return Promise.resolve(null);
+    return Promise.resolve({ ...entry });
+  }
+
+  filePut(pluginId: string, entry: StoredPluginFileEntry): Promise<void> {
+    this.getOrCreateFilesMap(pluginId).set(entry.key, { ...entry });
+    return Promise.resolve();
+  }
+
+  fileDelete(pluginId: string, key: string, nowMs: number): Promise<PluginStorageDeleteFileResult> {
+    const map = this.files.get(pluginId);
+    const existing = map?.get(key);
+    if (existing === undefined) {
+      return Promise.resolve({ deleted: false, storageKey: null });
+    }
+    map!.delete(key);
+    return Promise.resolve({
+      deleted: existing.expiresAt === null || existing.expiresAt > nowMs,
+      storageKey: existing.storageKey,
+    });
+  }
+
+  fileList(
+    pluginId: string,
+    options: PluginStorageListOptions,
+    nowMs: number,
+  ): Promise<StoredPluginFileEntry[]> {
+    const map = this.files.get(pluginId);
+    if (map === undefined) return Promise.resolve([]);
+    const prefix = options.prefix ?? '';
+    const entries = [...map.values()]
+      .filter(entry => (entry.expiresAt === null || entry.expiresAt > nowMs)
+        && (prefix.length === 0 || entry.key.startsWith(prefix)))
+      .sort((a, b) => compareUtf8Bytes(a.key, b.key))
+      .map(entry => ({ ...entry }));
+    return Promise.resolve(options.limit !== undefined ? entries.slice(0, options.limit) : entries);
+  }
+
+  fileTakeExpired(nowMs: number, limit: number): Promise<string[]> {
+    const expired: Array<{ pluginId: string; key: string; storageKey: string; expiresAt: number }> = [];
+    for (const [pluginId, map] of this.files) {
+      for (const entry of map.values()) {
+        if (entry.expiresAt !== null && entry.expiresAt <= nowMs) {
+          expired.push({
+            pluginId,
+            key: entry.key,
+            storageKey: entry.storageKey,
+            expiresAt: entry.expiresAt,
+          });
+        }
+      }
+    }
+    expired.sort(
+      (a, b) => a.expiresAt - b.expiresAt
+        || compareUtf8Bytes(a.pluginId, b.pluginId)
+        || compareUtf8Bytes(a.key, b.key),
+    );
+    const targets = expired.slice(0, limit);
+    for (const target of targets) {
+      this.files.get(target.pluginId)?.delete(target.key);
+    }
+    return Promise.resolve(targets.map(target => target.storageKey));
+  }
+
+  deleteAllForPlugin(pluginId: string): Promise<string[]> {
+    this.kv.delete(pluginId);
+    const fileMap = this.files.get(pluginId);
+    const storageKeys = fileMap !== undefined ? [...fileMap.values()].map(entry => entry.storageKey) : [];
+    this.files.delete(pluginId);
+    return Promise.resolve(storageKeys);
+  }
+}
+
 class MemoryExpirationSweepsRepo implements ExpirationSweepsRepo {
   private readonly rows = new Map<string, MemoryExpirationSweepRow>();
 
@@ -2840,6 +3117,7 @@ export class InMemoryRepo implements Repo {
   scheduledMaintenance: ScheduledMaintenanceRepo;
   agentSetup: AgentSetupRepository;
   plugins: PluginsRepo;
+  pluginStorage: PluginStorageRepo;
 
   readUserDirectory(): Promise<UserDirectory> {
     const users = this.users.snapshot();
@@ -2920,5 +3198,6 @@ export class InMemoryRepo implements Repo {
     this.spilledFiles = new MemorySpilledFilesRepo();
     this.agentSetup = new MemoryAgentSetupRepo();
     this.plugins = new MemoryPluginsRepo();
+    this.pluginStorage = new MemoryPluginStorageRepo();
   }
 }

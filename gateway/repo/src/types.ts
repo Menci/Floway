@@ -849,6 +849,87 @@ export interface PluginsRepo {
   deleteById(id: string): Promise<boolean>;
 }
 
+export interface StoredPluginKvEntry {
+  readonly key: string;
+  readonly valueJson: string;
+  readonly version: number;
+  readonly expiresAt: number | null;
+  readonly updatedAt: number;
+}
+
+export interface StoredPluginFileEntry {
+  readonly key: string;
+  readonly storageKey: string;
+  readonly contentType: string;
+  readonly sizeBytes: number;
+  readonly expiresAt: number | null;
+  readonly updatedAt: number;
+}
+
+export interface PluginStorageListOptions {
+  readonly prefix?: string;
+  readonly limit?: number;
+}
+
+export type PluginKvConditionalWriteResult =
+  | { readonly ok: true; readonly version: number }
+  | { readonly ok: false };
+
+export interface PluginStorageDeleteFileResult {
+  readonly deleted: boolean;
+  readonly storageKey: string | null;
+}
+
+export interface PluginStorageRepo {
+  kvGet(pluginId: string, key: string, nowMs: number): Promise<StoredPluginKvEntry | null>;
+  kvSet(
+    pluginId: string,
+    key: string,
+    valueJson: string,
+    expiresAt: number | null,
+    nowMs: number,
+  ): Promise<number>;
+  kvSetIfAbsent(
+    pluginId: string,
+    key: string,
+    valueJson: string,
+    expiresAt: number | null,
+    nowMs: number,
+  ): Promise<PluginKvConditionalWriteResult>;
+  kvCompareAndSet(
+    pluginId: string,
+    key: string,
+    expectedVersion: number,
+    valueJson: string,
+    expiresAt: number | null,
+    nowMs: number,
+  ): Promise<PluginKvConditionalWriteResult>;
+  kvIncrement(
+    pluginId: string,
+    key: string,
+    delta: number,
+    expiresAt: number | null,
+    nowMs: number,
+  ): Promise<number>;
+  kvDelete(pluginId: string, key: string, nowMs: number): Promise<boolean>;
+  kvList(
+    pluginId: string,
+    options: PluginStorageListOptions,
+    nowMs: number,
+  ): Promise<StoredPluginKvEntry[]>;
+  kvDeleteExpired(nowMs: number, limit?: number): Promise<number>;
+  fileGet(pluginId: string, key: string, nowMs: number): Promise<StoredPluginFileEntry | null>;
+  filePut(pluginId: string, entry: StoredPluginFileEntry): Promise<void>;
+  fileDelete(pluginId: string, key: string, nowMs: number): Promise<PluginStorageDeleteFileResult>;
+  fileList(
+    pluginId: string,
+    options: PluginStorageListOptions,
+    nowMs: number,
+  ): Promise<StoredPluginFileEntry[]>;
+  fileTakeExpired(nowMs: number, limit: number): Promise<string[]>;
+  deleteAllForPlugin(pluginId: string): Promise<string[]>;
+}
+
 export interface Repo {
   // Active users, groups and their memberships must share one read snapshot.
   readUserDirectory(): Promise<UserDirectory>;
@@ -888,4 +969,5 @@ export interface Repo {
   scheduledMaintenance: ScheduledMaintenanceRepo;
   agentSetup: AgentSetupRepository;
   plugins: PluginsRepo;
+  pluginStorage: PluginStorageRepo;
 }

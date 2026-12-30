@@ -20,14 +20,16 @@ import {
   HOST_CONTRACT_EPOCH,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
   type HostCompatTable,
-  type PluginBaseContext,
   type PluginManifest,
+  type PluginServerContext,
   type PluginUsageRef,
 } from '@floway-dev/gateway-plugins-shared';
+import { initRepo } from '@floway-dev/gateway-repo';
 import { InMemoryRepo, saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
+import { initFileStore, sha256Hex } from '@floway-dev/platform';
 import { MemoryFileStore } from '@floway-dev/test-utils';
 
-interface FakePluginContext extends PluginBaseContext {
+interface FakePluginContext extends PluginServerContext {
   readonly registerItem: (kind: string) => void;
 }
 
@@ -217,7 +219,7 @@ const makeManifest = (overrides: Partial<PluginManifest> = {}): PluginManifest =
 };
 
 const createInMemoryLoader = (
-  handlers: Readonly<Record<string, (ctx: FakePluginContext) => void>>,
+  handlers: Readonly<Record<string, (ctx: FakePluginContext) => void | Promise<void>>>,
   evictSpy?: (pluginId: string, sha256: string) => void,
 ): PluginServerLoader => ({
   loadServerModule({ pluginId, source }) {
@@ -231,7 +233,7 @@ const createInMemoryLoader = (
     const handler = handlers[pluginId];
     return Promise.resolve({
       setup(ctx) {
-        handler?.(ctx as FakePluginContext);
+        return handler?.(ctx as FakePluginContext);
       },
     });
   },
@@ -926,5 +928,79 @@ describe('PluginManager', () => {
       deleteFailSpy.mockRestore();
       consoleSpy.mockRestore();
     }
+  });
+
+  test('attaches preflight-blocked storage during validateArchive, live scoped storage on activation, and cascades KV/file cleanup on uninstall', async () => {
+    initRepo(repo);
+    initFileStore(fileStore);
+
+    let capturedAlpha: FakePluginContext | null = null;
+    let capturedBeta: FakePluginContext | null = null;
+    initPluginServerLoader(createInMemoryLoader({
+      'alpha-storage': ctx => {
+        capturedAlpha = ctx;
+        ctx.registerItem('alpha-storage:alpha');
+      },
+      'beta-storage': ctx => {
+        capturedBeta = ctx;
+        ctx.registerItem('beta-storage:beta');
+      },
+      'eager-io-plugin': async ctx => {
+        ctx.registerItem('eager-io-plugin:eager');
+        await ctx.kv.set('side-effect', true);
+      },
+    }, evictSpy));
+
+    const alphaArchive = packArchive(makeManifest({
+      id: 'alpha-storage',
+      contributions: { upstreams: [{ kind: 'alpha-storage:alpha', displayName: 'Alpha' }] },
+    }));
+    const betaArchive = packArchive(makeManifest({
+      id: 'beta-storage',
+      contributions: { upstreams: [{ kind: 'beta-storage:beta', displayName: 'Beta' }] },
+    }));
+    const eagerIoArchive = packArchive(makeManifest({
+      id: 'eager-io-plugin',
+      contributions: { upstreams: [{ kind: 'eager-io-plugin:eager', displayName: 'Eager' }] },
+    }));
+
+    // Dry-run validateArchive supplies full-shaped storage handles (allowing closure capture)
+    // while rejecting eager storage I/O so unapplied archives cannot read or mutate live state.
+    const validateOk = await manager.validateArchive(alphaArchive, repo);
+    expect(validateOk.serverStatus).toBe('active');
+    expect(capturedAlpha).not.toBeNull();
+    await expect(capturedAlpha!.kv.get('any')).rejects.toThrow(/cannot invoke ctx\.kv during dry-run preflight/);
+    await expect(capturedAlpha!.files.get('any')).rejects.toThrow(/cannot invoke ctx\.files during dry-run preflight/);
+
+    const validateBlocked = await manager.validateArchive(eagerIoArchive, repo);
+    expect(validateBlocked.serverStatus).toBe('failed');
+    expect(validateBlocked.diagnostics).toContainEqual(expect.objectContaining({
+      code: 'SETUP_THROW',
+      detail: expect.stringContaining('cannot invoke ctx.kv during dry-run preflight'),
+    }));
+    expect(await repo.pluginStorage.kvList('eager-io-plugin', {}, Date.now())).toEqual([]);
+
+    // Live activation provides real dynamic scoped stores.
+    await manager.installOrUpdate(alphaArchive, repo, fileStore);
+    await manager.installOrUpdate(betaArchive, repo, fileStore);
+    await capturedAlpha!.kv.set('session', { ok: true });
+    await capturedAlpha!.files.put('artifact.bin', new Uint8Array([1, 2, 3]));
+    await capturedBeta!.kv.set('session', { ok: 'beta' });
+    await capturedBeta!.files.put('artifact.bin', new Uint8Array([4, 5, 6]));
+
+    const alphaBlobKey = `plugins-data/alpha-storage/${await sha256Hex(new TextEncoder().encode('artifact.bin'))}`;
+    const betaBlobKey = `plugins-data/beta-storage/${await sha256Hex(new TextEncoder().encode('artifact.bin'))}`;
+    expect(await fileStore.get(alphaBlobKey)).toEqual(new Uint8Array([1, 2, 3]));
+    expect(await fileStore.get(betaBlobKey)).toEqual(new Uint8Array([4, 5, 6]));
+
+    // Uninstalling alpha-storage removes its KV rows, file rows, and FileStore blobs without touching beta-storage.
+    await manager.uninstall('alpha-storage', repo, fileStore);
+    expect(await repo.pluginStorage.kvList('alpha-storage', {}, 0)).toEqual([]);
+    expect(await repo.pluginStorage.fileList('alpha-storage', {}, 0)).toEqual([]);
+    expect(await fileStore.get(alphaBlobKey)).toBeNull();
+
+    expect((await capturedBeta!.kv.get('session'))?.value).toEqual({ ok: 'beta' });
+    expect((await capturedBeta!.files.get('artifact.bin'))?.data).toEqual(new Uint8Array([4, 5, 6]));
+    expect(await fileStore.get(betaBlobKey)).toEqual(new Uint8Array([4, 5, 6]));
   });
 });

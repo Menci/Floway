@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { createNodePluginServerLoader } from '../src/plugin-server-loader.ts';
 import { createApp } from '@floway-dev/gateway';
@@ -17,6 +17,7 @@ import {
   createAppTestHarness,
   MOCKED_FETCH_EGRESS,
 } from '@floway-dev/gateway-runtime/testing';
+import { getFileStore, sha256Hex } from '@floway-dev/platform';
 import {
   buildPluginArchive,
   initPluginProject,
@@ -74,6 +75,7 @@ const uploadPluginOctetStream = (
   });
 
 afterEach(async () => {
+  vi.useRealTimers();
   pluginManager.resetForTesting();
   resetPluginServerLoaderForTesting();
   while (tempDirs.length > 0) {
@@ -375,5 +377,209 @@ describe('Node plugin system end-to-end', () => {
         resourceId: createdUpstream.id,
       }),
     ]);
+  });
+
+  test('executes a compiled plugin using ctx.kv and ctx.files with TTL end-to-end and cascades cleanup on uninstall', { timeout: 30_000 }, async () => {
+    const cacheDir = await makeTempDir('floway-e2e-storage-cache-');
+    const workspaceRoot = await makeTempDir('floway-e2e-storage-src-');
+    const pluginDir = join(workspaceRoot, 'acme-storage');
+
+    initPluginServerLoader(createNodePluginServerLoader(cacheDir));
+    const { adminKey, apiKey, repo } = await harness.setupAppTest({ upstream: null });
+
+    initPluginProject(pluginDir, {
+      id: 'acme.storage-e2e',
+      kind: 'acme-storage',
+      displayName: 'Acme Storage E2E',
+    });
+
+    // Compose a dedicated async pipeline stage ahead of createBuildHttpRequestStage
+    // that reads/writes ctx.kv (increment + TTL) and ctx.files (get/put + TTL)
+    // while keeping setup(ctx) pure so dry-run validateArchive passes cleanly.
+    const serverPath = join(pluginDir, 'src/server/index.ts');
+    const originalServerSrc = await readFile(serverPath, 'utf8');
+    const patchedServerSrc = originalServerSrc
+      .replace(
+        "import { compose } from '@floway-dev/pipeline';",
+        "import { compose, defineSpace, defineStep, required } from '@floway-dev/pipeline';",
+      )
+      .replace(
+        'const pipelines = {',
+        [
+          'let storageCtx: Pick<UpstreamPluginContext<AnyUpstreamControlPlaneRegistration>, \'kv\' | \'files\'> | null = null;',
+          '',
+          'const storageSpace = defineSpace<{',
+          '  \'storage.count\': number;',
+          '  \'storage.prev\': string;',
+          '}>();',
+          '',
+          'const recordStorageStage = defineStep({',
+          '  name: \'acme-storage:record-storage\',',
+          '  request: {',
+          '    needs: {},',
+          '    provides: {',
+          '      \'storage.count\': required<number>(),',
+          '      \'storage.prev\': required<string>(),',
+          '    },',
+          '  },',
+          '  execute: async (req, scope) => {',
+          '    const count = await storageCtx!.kv.increment(\'req-count\', 1, { ttlMs: 5_000 });',
+          '    const existingFile = await storageCtx!.files.get(\'last-body.txt\');',
+          '    const prev = existingFile ? new TextDecoder().decode(existingFile.data) : \'none\';',
+          '    await storageCtx!.files.put(\'last-body.txt\', `count=${count};prev=${prev}`, { ttlMs: 5_000 });',
+          '    return await scope.next({ ...req, \'storage.count\': count, \'storage.prev\': prev });',
+          '  },',
+          '});',
+          '',
+          'const pipelines = {',
+        ].join('\n'),
+      )
+      .replace(
+        'spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],',
+        'spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions, storageSpace],',
+      )
+      .replace(
+        '    stages: [\n      createBuildHttpRequestStage(\'openaiChatCompletions\', {\n        name: `acme.storage-e2e:acme-storage:${PROTOCOL_OPS.openaiChatCompletions.slug}:build-http-request`,\n        build: ({ upstream, model, payload }) => {',
+        [
+          '    stages: [',
+          '      recordStorageStage,',
+          '      createBuildHttpRequestStage(\'openaiChatCompletions\', {',
+          '        name: `acme.storage-e2e:acme-storage:${PROTOCOL_OPS.openaiChatCompletions.slug}:build-http-request`,',
+          '        needs: {',
+          '          \'storage.count\': required<number>(),',
+          '          \'storage.prev\': required<string>(),',
+          '        },',
+          '        consumes: [\'storage.count\', \'storage.prev\'] as const,',
+          '        build: ({ upstream, model, payload, \'storage.count\': count, \'storage.prev\': prev }) => {',
+        ].join('\n'),
+      )
+      .replace(
+        'headers: buildHeaders(config),',
+        'headers: [...buildHeaders(config), [\'x-plugin-count\', String(count)], [\'x-plugin-prev\', prev]],',
+      )
+      .replace(
+        'export const setup = (ctx: UpstreamPluginContext<AnyUpstreamControlPlaneRegistration>): void => {\n  ctx.registerUpstream(controlPlaneRegistration);\n};',
+        [
+          'export const setup = (ctx: UpstreamPluginContext<AnyUpstreamControlPlaneRegistration>): void => {',
+          '  storageCtx = { kv: ctx.kv, files: ctx.files };',
+          '  ctx.registerUpstream(controlPlaneRegistration);',
+          '};',
+        ].join('\n'),
+      );
+    expect(patchedServerSrc).toContain('recordStorageStage');
+    expect(patchedServerSrc).toContain('x-plugin-count');
+    await writeFile(serverPath, patchedServerSrc, 'utf8');
+
+    const built = await buildPluginArchive({
+      configPath: join(pluginDir, 'floway.plugin.ts'),
+      writeArchive: false,
+    });
+
+    // Dry-run validation passes because setup(ctx) only captures ctx.kv/ctx.files.
+    const validateRes = await uploadPluginOctetStream(adminKey, built.archiveBytes, '/api/plugins/validate');
+    expect(validateRes.status).toBe(200);
+    const validateReport = await validateRes.json() as PluginRuntimeReport;
+    expect(validateReport.status).toBe('active');
+
+    const installRes = await uploadPluginOctetStream(adminKey, built.archiveBytes);
+    expect(installRes.status).toBe(201);
+    const installReport = await installRes.json() as PluginRuntimeReport;
+    expect(installReport.status).toBe('active');
+
+    const createUpstreamRes = await harness.requestApp('/api/upstreams', {
+      method: 'POST',
+      headers: {
+        'x-floway-admin-key': adminKey,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        kind: 'acme.storage-e2e:acme-storage',
+        name: 'Acme Storage Account',
+        hue: 190,
+        enabled: true,
+        proxy_fallback_list: MOCKED_FETCH_EGRESS,
+        config: {
+          baseUrl: 'https://acme-storage.example.com/v1',
+          apiKey: 'sk-acme-storage',
+        },
+        manual_models: [
+          {
+            upstreamModelId: 'storage-chat-1',
+            endpoints: { openaiChatCompletions: {} },
+          },
+        ],
+      }),
+    });
+    expect(createUpstreamRes.status).toBe(201);
+    const createdUpstream = await createUpstreamRes.json() as { id: string };
+
+    const seenHeaders: Array<{ count: string | null; prev: string | null }> = [];
+    const baseTime = Date.UTC(2026, 11, 30, 12, 0, 0);
+    vi.useFakeTimers({ now: baseTime });
+
+    await withMockedFetch(async request => {
+      seenHeaders.push({
+        count: request.headers.get('x-plugin-count'),
+        prev: request.headers.get('x-plugin-prev'),
+      });
+      return sseResponse([
+        {
+          data: {
+            id: 'chatcmpl-storage',
+            object: 'chat.completion.chunk',
+            created: 1_700_000_000,
+            model: 'storage-chat-1',
+            choices: [{ index: 0, delta: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+          },
+        },
+        { data: '[DONE]' },
+      ]);
+    }, async () => {
+      const sendChat = () =>
+        harness.requestApp('/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${apiKey.key}`,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({
+            model: 'storage-chat-1',
+            stream: true,
+            messages: [{ role: 'user', content: 'ping' }],
+          }),
+        });
+
+      expect((await sendChat()).status).toBe(200);
+      expect((await sendChat()).status).toBe(200);
+
+      // Advance past the 5_000 ms TTL so both KV counter and file expire.
+      vi.advanceTimersByTime(5_000);
+      expect((await sendChat()).status).toBe(200);
+    });
+
+    expect(seenHeaders).toEqual([
+      { count: '1', prev: 'none' },
+      { count: '2', prev: 'count=1;prev=none' },
+      { count: '1', prev: 'none' },
+    ]);
+
+    const blobKey = `plugins-data/acme.storage-e2e/${await sha256Hex(new TextEncoder().encode('last-body.txt'))}`;
+    expect(await getFileStore().get(blobKey)).not.toBeNull();
+
+    // Remove referencing upstream, then uninstall plugin and verify cascade cleanup of KV + files + blob.
+    const deleteUpstreamRes = await harness.requestApp(`/api/upstreams/${encodeURIComponent(createdUpstream.id)}`, {
+      method: 'DELETE',
+      headers: { 'x-floway-admin-key': adminKey },
+    });
+    expect(deleteUpstreamRes.status).toBe(200);
+
+    const uninstallRes = await harness.requestApp('/api/plugins/acme.storage-e2e', {
+      method: 'DELETE',
+      headers: { 'x-floway-admin-key': adminKey },
+    });
+    expect(uninstallRes.status).toBe(200);
+    expect(await repo.pluginStorage.kvList('acme.storage-e2e', {}, 0)).toEqual([]);
+    expect(await repo.pluginStorage.fileList('acme.storage-e2e', {}, 0)).toEqual([]);
+    expect(await getFileStore().get(blobKey)).toBeNull();
   });
 });

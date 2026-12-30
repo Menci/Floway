@@ -69,3 +69,15 @@ export {
   parsePluginSdkMeta,
   type PluginSdkMeta,
 } from './sdk-meta.ts';
+export type {
+  PluginFileEntry,
+  PluginFileMetadata,
+  PluginFilePutOptions,
+  PluginFileStore,
+  PluginKvConditionalWriteResult,
+  PluginKvEntry,
+  PluginKvStore,
+  PluginServerContext,
+  PluginStorageListOptions,
+  PluginStorageTtlOptions,
+} from './storage.ts';

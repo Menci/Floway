@@ -18,6 +18,12 @@ import {
   type ReportMetadata,
 } from './report.ts';
 import { getPluginServerLoader } from './server-loader.ts';
+import {
+  createPluginFileStore,
+  createPluginKvStore,
+  createPreflightBlockedFileStore,
+  createPreflightBlockedKvStore,
+} from './storage.ts';
 import { PluginWebAssetCache } from './web-assets.ts';
 import {
   collectDeclaredWebAssetPaths,
@@ -29,10 +35,10 @@ import {
   PLUGIN_ARCHIVE_EXTENSION,
   type HostCompatTable,
   type HostImportFn,
-  type PluginBaseContext,
   type PluginDiagnosticItem,
   type PluginManifest,
   type PluginRuntimeReport,
+  type PluginServerContext,
   type PluginUsageRef,
   type PluginWebRuntimeEntry,
   type PluginWebRuntimeResponse,
@@ -512,7 +518,8 @@ export class PluginManager {
       this.reports.delete(pluginId);
       this.webAssetCache.evictPlugin(pluginId);
       await loader.evictServerModule(existing.id, existing.sha256);
-      await fileStore.deleteKeys([existing.archiveKey]);
+      const storageKeys = await repo.pluginStorage.deleteAllForPlugin(pluginId);
+      await fileStore.deleteKeys([existing.archiveKey, ...storageKeys]);
     });
   }
 
@@ -1131,6 +1138,7 @@ export class PluginManager {
   private async prepareServerSetupSessions(
     pluginId: string,
     archive: UnpackedPluginArchive,
+    mode: 'preflight' | 'activate',
   ): Promise<PreparedServerSetup> {
     if (archive.serverSource === undefined) {
       return { ok: false, serverStatus: 'not-provided', diagnostics: [] };
@@ -1171,7 +1179,17 @@ export class PluginManager {
     }
 
     const sessions: DriverSetupSession[] = [];
-    const ctx: PluginBaseContext & Record<string, unknown> = { pluginId };
+    const ctx: PluginServerContext & Record<string, unknown> = mode === 'activate'
+      ? {
+          pluginId,
+          kv: createPluginKvStore(pluginId),
+          files: createPluginFileStore(pluginId),
+        }
+      : {
+          pluginId,
+          kv: createPreflightBlockedKvStore(pluginId),
+          files: createPreflightBlockedFileStore(pluginId),
+        };
     for (const driver of this.drivers) {
       const session = driver.createSetupSession(pluginId, manifest);
       session.attachContext(ctx);
@@ -1243,7 +1261,7 @@ export class PluginManager {
   }> {
     const { manifest } = archive;
     const webEval = evaluateWebStatus(true, manifest, this.hostCompatTable);
-    const prepared = await this.prepareServerSetupSessions(meta.id, archive);
+    const prepared = await this.prepareServerSetupSessions(meta.id, archive, 'preflight');
 
     let serverStatus: StoredPluginServerStatus;
     let hasPartialErrors = false;
@@ -1287,7 +1305,7 @@ export class PluginManager {
   }> {
     const { manifest } = archive;
     const webEval = evaluateWebStatus(true, manifest, this.hostCompatTable);
-    const prepared = await this.prepareServerSetupSessions(record.id, archive);
+    const prepared = await this.prepareServerSetupSessions(record.id, archive, 'activate');
 
     let outcome: ServerEvaluationOutcome;
     if (!prepared.ok) {
