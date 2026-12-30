@@ -2,14 +2,14 @@ import type { SearchOperation } from '@floway-dev/gateway-web-search';
 import { isJsonObject, readSafeJsonInteger, type JsonObject } from '@floway-dev/json-shared';
 import { isOpenAIAlphaSearchResponseLength } from '@floway-dev/protocols/openai-alpha-search';
 
-export type OpenAISearchOperation = Extract<SearchOperation, { kind: 'search' | 'open' | 'find' }>;
+export type OpenAISearchOperation = SearchOperation;
 
 export type OpenAISearchCommand =
   | OpenAISearchOperation
   | {
     readonly kind: 'invalid';
     readonly attempted: OpenAISearchOperation;
-    readonly title: 'Invalid ref_id' | 'Missing argument';
+    readonly title: 'Invalid ref_id' | 'Missing argument' | 'Invalid argument';
     readonly message: string;
   }
   | { readonly kind: 'wrong-type'; readonly subProperty: string; readonly message: string };
@@ -23,9 +23,9 @@ export interface ParsedOpenAISearchCommands {
 }
 
 export const isOpenAISearchOperation = (command: OpenAISearchCommand): command is OpenAISearchOperation =>
-  command.kind === 'search' || command.kind === 'open' || command.kind === 'find';
+  command.kind !== 'wrong-type' && command.kind !== 'invalid';
 
-const isUrl = (s: string): boolean => {
+export const isSearchUrl = (s: string): boolean => {
   let parsed: URL;
   try {
     parsed = new URL(s);
@@ -48,8 +48,10 @@ const wrongTypeError = (subProperty: string, actualType: string): string =>
 
 // Declaration order also fixes the output order for mixed Alpha commands.
 // https://github.com/openai/codex/blob/2f19a57704fb7b1db032bc38cf995034254eaebb/codex-rs/codex-api/src/search.rs#L31-L213
+const QUERY_FIELDS = new Set(['q', 'recency', 'domains']);
 const COMMAND_FIELDS = new Map([
-  ['search_query', new Set(['q', 'recency', 'domains'])],
+  ['search_query', QUERY_FIELDS],
+  ['image_query', QUERY_FIELDS],
   ['open', new Set(['ref_id'])],
   ['find', new Set(['ref_id', 'pattern'])],
 ]);
@@ -90,20 +92,32 @@ export const parseOpenAISearchCommands = (args: Record<string, unknown>): Parsed
         }
       }
       const id = commands.length;
-      if (key === 'search_query') {
+      if (key === 'search_query' || key === 'image_query') {
         const query = stringField(record, 'q');
+        const kind = key === 'image_query' ? 'image-search' : 'search';
         if (record === undefined || query === '') {
-          commands.push({ kind: 'invalid', attempted: { kind: 'search', id, query }, title: 'Missing argument', message: missingArgError('q') });
+          commands.push({ kind: 'invalid', attempted: { kind, id, query }, title: 'Missing argument', message: missingArgError('q') });
           continue;
         }
         const { domains, recency } = record;
-        const allowed = Array.isArray(domains) ? domains.filter((domain): domain is string => typeof domain === 'string') : [];
+        const allowed = Array.isArray(domains) ? domains.filter((domain): domain is string => typeof domain === 'string') : undefined;
         const recencyDays = readSafeJsonInteger(recency);
+        if (kind === 'image-search') {
+          const invalidDomains = domains != null && (!Array.isArray(domains) || allowed?.length !== domains.length);
+          const invalidRecency = recency != null && (recencyDays === undefined || recencyDays < 0);
+          if (invalidDomains || invalidRecency) {
+            commands.push({
+              kind: 'invalid', attempted: { kind, id, query }, title: 'Invalid argument',
+              message: invalidDomains ? 'Error: domains must be an array of strings.' : 'Error: recency must be a non-negative safe integer.',
+            });
+            continue;
+          }
+        }
         commands.push({
-          kind: 'search',
+          kind,
           id,
           query,
-          ...(allowed.length === 0 ? {} : { domains: allowed }),
+          ...(allowed === undefined || (kind === 'search' && allowed.length === 0) ? {} : { domains: allowed }),
           ...(recencyDays !== undefined && recencyDays >= 0 ? { recencyDays } : {}),
         });
         continue;
@@ -112,7 +126,7 @@ export const parseOpenAISearchCommands = (args: Record<string, unknown>): Parsed
       const op: OpenAISearchOperation = key === 'open' ? { kind: 'open', id, url } : { kind: 'find', id, url, pattern: stringField(record, 'pattern') };
       if (url === '') {
         commands.push({ kind: 'invalid', attempted: op, title: 'Missing argument', message: missingArgError('ref_id') });
-      } else if (!isUrl(url)) {
+      } else if (!isSearchUrl(url)) {
         commands.push({ kind: 'invalid', attempted: op, title: 'Invalid ref_id', message: refIdError(url) });
       } else if (op.kind === 'find' && op.pattern === '') {
         commands.push({ kind: 'invalid', attempted: op, title: 'Missing argument', message: missingArgError('pattern') });

@@ -1,4 +1,5 @@
 import type { SearchRequestIR } from '@floway-dev/gateway-web-search';
+import { readSafeJsonInteger, type MaybeRaw } from '@floway-dev/json-shared';
 import {
   isOpenAIAlphaSearchResponseLength,
   type OpenAIAlphaSearchContextSize,
@@ -37,6 +38,7 @@ const maxResultsForResponseLength = (length: OpenAIAlphaSearchResponseLength): n
 
 interface OpenAISearchSettingsInput {
   readonly search_context_size?: OpenAIAlphaSearchContextSize | null | undefined;
+  readonly image_settings?: { readonly max_results?: MaybeRaw<number> } | null | undefined;
   readonly user_location?: {
     readonly city?: string | null | undefined;
     readonly region?: string | null | undefined;
@@ -55,6 +57,7 @@ export const openAISearchRequestOptions = (
   responseLength: unknown,
 ): Required<Pick<SearchRequestIR, 'filters' | 'limits'>> => {
   const size = settings?.search_context_size ?? DEFAULT_SEARCH_CONTEXT_SIZE;
+  const maxImageResults = readSafeJsonInteger(settings?.image_settings?.max_results);
   const loc = settings?.user_location;
   const access = settings?.external_web_access;
   const indexOnly = access === false || access === 'cached' || access === 'indexed';
@@ -75,6 +78,7 @@ export const openAISearchRequestOptions = (
       ...(indexOnly ? { indexOnly: true } : {}),
     },
     limits: {
+      ...(maxImageResults === undefined ? {} : { maxImageResults }),
       maxResults: isOpenAIAlphaSearchResponseLength(responseLength)
         ? maxResultsForResponseLength(responseLength)
         : CONTEXT_SIZE_TO_MAX_RESULTS[size],
