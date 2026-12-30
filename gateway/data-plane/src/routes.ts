@@ -6,8 +6,13 @@ import { isGeminiClient, serveGeminiModelInfo, serveModels } from './models/http
 import type { DataPlaneWithUpstreamKind, HostErrorRenderer } from './pipelines/common/index.ts';
 import { renderGeminiHostError } from './pipelines/common/lib/gemini-errors.ts';
 import { renderOpenAIHostError } from './pipelines/common/lib/openai-errors.ts';
-import { getCompiledDataPlane, type CompiledDataPlane } from './pipelines/compiled.ts';
+import {
+  getCompiledHttpRoute,
+  getCompiledWebSocketPipeline,
+  getHttpRouteHostErrorRenderer,
+} from './pipelines/compiled.ts';
 import { PUBLIC_DATA_PLANE_ROUTES, type PublicDataPlaneRoute } from '@floway-dev/gateway-contracts';
+import type { DataPlanePipelineRouteKey } from '@floway-dev/gateway-plugins-shared';
 import {
   gatewayRuntimeBindingsFromContext,
   type AuthedContext,
@@ -16,8 +21,6 @@ import {
 } from '@floway-dev/gateway-runtime';
 
 const geminiGenerateContentHostError = renderGeminiHostError(() => 500);
-
-type CompiledHttpRouteKey = keyof CompiledDataPlane['httpRoutes'];
 
 export type DataPlaneWithPluginLease = <T>(
   requirements: Readonly<Record<string, readonly string[]>>,
@@ -46,10 +49,6 @@ export const mountDataPlane = (
       gatewayRuntimeBindingsFromContext(c),
       () => handler(c),
     );
-  // Eagerly compile at mount time so invalid pipeline graphs surface on startup,
-  // while handlers read `getCompiledDataPlane()` dynamically so atomic
-  // `rebuildCompiledDataPlane()` swaps take effect on mounted routes.
-  getCompiledDataPlane();
 
   const mountRoute = (
     route: PublicDataPlaneRoute,
@@ -60,16 +59,31 @@ export const mountDataPlane = (
     for (const path of route.paths) app.on(route.method, path, auth, handler);
   };
 
+  // Resolve routes per request (after `withPluginLease` activates any lazy
+  // plugins) so mounting stays lazy and exact-dependency per-route caches
+  // reflect registry updates automatically.
   const mountPipelineHttp = (
     route: PublicDataPlaneRoute,
-    routeKey: CompiledHttpRouteKey,
+    routeKey: DataPlanePipelineRouteKey,
   ) => {
-    const resolveRenderHostError = () => getCompiledDataPlane().httpRoutes[routeKey].renderHostError;
+    const resolveRenderHostError = () => getHttpRouteHostErrorRenderer(routeKey);
     mountRoute(route, resolveRenderHostError, c => {
-      const compiledRoute = getCompiledDataPlane().httpRoutes[routeKey];
-      return servePipelineHttp(
-        c,
-        withUpstreamKind === undefined ? compiledRoute : { ...compiledRoute, withUpstreamKind },
+      const serve = () => {
+        const compiledRoute = getCompiledHttpRoute(routeKey, {
+          dynamicUpstreamDispatch: withUpstreamKind !== undefined,
+        });
+        return servePipelineHttp(
+          c,
+          withUpstreamKind === undefined ? compiledRoute : { ...compiledRoute, withUpstreamKind },
+        );
+      };
+      if (withPluginLease === undefined) {
+        return serve();
+      }
+      return withPluginLease(
+        { pipelineStages: [routeKey] },
+        gatewayRuntimeBindingsFromContext(c),
+        serve,
       );
     });
   };
@@ -79,7 +93,7 @@ export const mountDataPlane = (
     isGeminiClient(c.req.raw.headers) ? geminiGenerateContentHostError : renderOpenAIHostError;
 
   const openaiResponsesWebSocketHandler = (c: AuthedContext) => servePipelineWebSocket(c, {
-    entry: getCompiledDataPlane().openaiResponsesWebSocket,
+    entry: getCompiledWebSocketPipeline(),
     ...(withUpstreamKind !== undefined ? { withUpstreamKind } : {}),
   });
 

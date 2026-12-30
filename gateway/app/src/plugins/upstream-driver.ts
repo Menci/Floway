@@ -1,10 +1,7 @@
 import { z } from 'zod';
 
 import { createUpstreamBlueprintBase } from '@floway-dev/gateway-control-plane';
-import {
-  rebuildCompiledDataPlane,
-  validateUpstreamPipelineForDataPlane,
-} from '@floway-dev/gateway-data-plane';
+import { validateUpstreamPipelineForDataPlane } from '@floway-dev/gateway-data-plane';
 import type {
   ContributionActivationSummary,
   ContributionSetupSession,
@@ -444,9 +441,7 @@ export class UpstreamPluginDriver implements PluginContributionDriver<Pick<Repo,
     return runtimeChanged || cpChanged;
   }
 
-  commitChanges(): void {
-    rebuildCompiledDataPlane();
-  }
+  commitChanges(): void {}
 
   async resolveMatchingPluginIds(
     records: readonly PluginManifestEntry[],

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { servePipelineHttp } from '../../../../src/hosts/http.ts';
 import { openaiAudioSpeechUsageOptions } from '../../../../src/pipelines/audio/openai-audio-speech/lib/usage.ts';
-import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
+import { getCompiledHttpRoute } from '../../../../src/pipelines/compiled.ts';
 import { mountDataPlane } from '../../../../src/routes.ts';
 import {
   createTestPipelineEnv,
@@ -112,7 +112,7 @@ const mountSpeechApp = (
     c.set('clientSettings', env.services.auth.clientSettings);
     await next();
   });
-  const entry = getCompiledDataPlane().httpRoutes.openaiAudioSpeech;
+  const entry = getCompiledHttpRoute('openaiAudioSpeech');
   app.post('/v1/audio/speech', c => servePipelineHttp(c, entry));
   return app;
 };

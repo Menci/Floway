@@ -186,7 +186,9 @@ export const readInboundHttpResponseText = async (
   body: InboundHttpResponseBody,
 ): Promise<string> => {
   if (body === null) return '';
-  if (!isStream(body)) return new TextDecoder().decode(body);
+  if (!isStream(body)) {
+    return body instanceof Uint8Array ? new TextDecoder().decode(body) : JSON.stringify(body);
+  }
   const decoder = new TextDecoder();
   const parts: string[] = [];
   for await (const item of host.open(body)) {

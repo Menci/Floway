@@ -1,6 +1,7 @@
 import { createApp } from '../../src/app.ts';
 import { BUILTIN_UPSTREAM_REGISTRATIONS } from '../../src/upstreams/index.ts';
 import { refreshModels } from '@floway-dev/gateway-catalog';
+import { pipelineStageRegistry } from '@floway-dev/gateway-data-plane';
 import {
   resetCompiledDataPlaneForTesting,
   resetModelsCatalogRegistryForTesting,
@@ -41,6 +42,7 @@ const harness = createAppTestHarness({
   installDefaultMocks: false,
   onReset: () => {
     pluginManager.resetForTesting();
+    pipelineStageRegistry.clearAllForTesting();
     customModelMetadataRegistry.resetForTesting();
     upstreamRegistry.replaceAllForTesting(BUILTIN_UPSTREAM_REGISTRATIONS.map(registration => registration.runtime));
     resetCompiledDataPlaneForTesting();

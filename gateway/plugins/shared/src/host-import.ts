@@ -63,6 +63,7 @@ export const instantiatePluginFactory = <TContext extends PluginBaseContext = Pl
 };
 
 export const HOST_SERVER_MODULE_LEVELS = {
+  '@floway-dev/gateway-data-plane/pipeline-stages': 'standard',
   '@floway-dev/gateway-repo': 'internal',
   '@floway-dev/gateway-runtime': 'internal',
   '@floway-dev/http': 'internal',

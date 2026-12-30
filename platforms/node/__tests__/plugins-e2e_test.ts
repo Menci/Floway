@@ -25,12 +25,18 @@ import { runScheduledMaintenance } from '@floway-dev/gateway-scheduled';
 import { getFileStore } from '@floway-dev/platform';
 import {
   buildPluginArchive,
+  checkPluginArchive,
   initPluginProject,
 } from '@floway-dev/plugin-sdk';
 import {
   buildBuiltinPluginArchive,
   discoverBuiltinUpstreamVendors,
 } from '@floway-dev/plugin-sdk/repo';
+import {
+  ACME_REQUEST_GUARD_HEADERS,
+  ACME_REQUEST_GUARD_PLUGIN_ID,
+  writeAcmeRequestGuardPlugin,
+} from '@floway-dev/plugin-sdk/testing';
 import { withMockedFetch } from '@floway-dev/test-utils';
 import { upstreamRegistry } from '@floway-dev/upstream';
 
@@ -382,6 +388,319 @@ describe('Node plugin system end-to-end', () => {
         resourceId: createdUpstream.id,
       }),
     ]);
+  });
+
+  test('builds, validates, installs, and executes real acme.request-guard pipeline-stage archive across OpenAI SSE, Gemini SSE, custom ingressHeadersRules, failover, and disable/uninstall', { timeout: 30_000 }, async () => {
+    const cacheDir = await makeTempDir('floway-e2e-request-guard-cache-');
+    const workspaceRoot = await makeTempDir('floway-e2e-request-guard-src-');
+    const pluginDir = join(workspaceRoot, 'acme-request-guard');
+
+    initPluginServerLoader(createNodePluginServerLoader(cacheDir));
+    const { adminKey, apiKey } = await harness.setupAppTest({ upstream: null });
+
+    const configPath = await writeAcmeRequestGuardPlugin(pluginDir);
+    const built = await buildPluginArchive({ configPath, writeArchive: false });
+    expect(built.manifest.id).toBe(ACME_REQUEST_GUARD_PLUGIN_ID);
+    expect(built.manifest.contributions.pipelineStages).toHaveLength(4);
+
+    const checked = await checkPluginArchive(built.archiveBytes);
+    expect(checked.ok, JSON.stringify(checked.diagnostics)).toBe(true);
+    expect(checked.diagnostics).toEqual([]);
+
+    const validateRes = await uploadPluginOctetStream(adminKey, built.archiveBytes, '/api/plugins/validate');
+    expect(validateRes.status).toBe(200);
+    const validateReport = await validateRes.json() as PluginRuntimeReport;
+    expect(validateReport.serverStatus).toBe('active');
+    expect(validateReport.diagnostics).toEqual([]);
+
+    const installRes = await uploadPluginOctetStream(adminKey, built.archiveBytes);
+    expect(installRes.status).toBe(201);
+    const installReport = await installRes.json() as PluginRuntimeReport;
+    expect(installReport.status).toBe('active');
+    expect(installReport.serverStatus).toBe('active');
+    expect(installReport.diagnostics).toEqual([]);
+
+    const createCustomUpstream = async (name: string, baseUrl: string): Promise<string> => {
+      const res = await harness.requestApp('/api/upstreams', {
+        method: 'POST',
+        headers: {
+          'x-floway-admin-key': adminKey,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          kind: 'custom',
+          name,
+          hue: 200,
+          enabled: true,
+          proxy_fallback_list: MOCKED_FETCH_EGRESS,
+          config: {
+            baseUrl,
+            apiKey: `sk-${name.toLowerCase().replaceAll(' ', '-')}`,
+            endpoints: {
+              openaiChatCompletions: {},
+              geminiGenerateContent: {},
+            },
+            ingressHeadersRules: [
+              { key: ACME_REQUEST_GUARD_HEADERS.traceId, value: null },
+              { key: ACME_REQUEST_GUARD_HEADERS.selectedUpstream, value: null },
+            ],
+            modelsFetch: { enabled: false, authStyle: 'bearer' },
+          },
+          manual_models: [
+            {
+              upstreamModelId: 'gpt-guard-test',
+              endpoints: { openaiChatCompletions: {} },
+            },
+            {
+              upstreamModelId: 'gemini-guard-test',
+              endpoints: { geminiGenerateContent: {} },
+            },
+          ],
+        }),
+      });
+      expect(res.status, await res.clone().text()).toBe(201);
+      return ((await res.json()) as { id: string }).id;
+    };
+
+    const primaryId = await createCustomUpstream('Guard Primary', 'https://guard-primary.example.com');
+    const secondaryId = await createCustomUpstream('Guard Secondary', 'https://guard-secondary.example.com');
+
+    interface RecordedOutboundCall {
+      readonly url: string;
+      readonly traceId: string | null;
+      readonly selectedUpstream: string | null;
+      readonly unlisted: string | null;
+    }
+
+    const outboundCalls: RecordedOutboundCall[] = [];
+    let failPrimary = false;
+
+    const recordCall = (request: Request): string => {
+      const { url, headers } = request;
+      outboundCalls.push({
+        url,
+        traceId: headers.get(ACME_REQUEST_GUARD_HEADERS.traceId),
+        selectedUpstream: headers.get(ACME_REQUEST_GUARD_HEADERS.selectedUpstream),
+        unlisted: headers.get('x-unlisted-header'),
+      });
+      return url;
+    };
+
+    await withMockedFetch(async request => {
+      const url = recordCall(request);
+      if (url === 'https://guard-primary.example.com/v1/chat/completions') {
+        if (failPrimary) {
+          return Response.json(
+            { error: { message: 'Primary temporarily unavailable', type: 'server_error' } },
+            { status: 503 },
+          );
+        }
+        return sseResponse([
+          {
+            data: {
+              id: 'chatcmpl-primary',
+              object: 'chat.completion.chunk',
+              created: 1_700_000_000,
+              model: 'gpt-guard-test',
+              choices: [{ index: 0, delta: { role: 'assistant', content: 'hello from primary' }, finish_reason: 'stop' }],
+            },
+          },
+          { data: '[DONE]' },
+        ]);
+      }
+      if (url === 'https://guard-secondary.example.com/v1/chat/completions') {
+        return sseResponse([
+          {
+            data: {
+              id: 'chatcmpl-secondary',
+              object: 'chat.completion.chunk',
+              created: 1_700_000_000,
+              model: 'gpt-guard-test',
+              choices: [{ index: 0, delta: { role: 'assistant', content: 'hello from secondary' }, finish_reason: 'stop' }],
+            },
+          },
+          { data: '[DONE]' },
+        ]);
+      }
+      if (url.startsWith('https://guard-primary.example.com/v1beta/models/gemini-guard-test:streamGenerateContent')) {
+        return sseResponse([
+          {
+            data: {
+              candidates: [{
+                content: { role: 'model', parts: [{ text: 'hello gemini sse' }] },
+                finishReason: 'STOP',
+              }],
+            },
+          },
+        ]);
+      }
+      throw new Error(`Unexpected outbound fetch: ${url}`);
+    }, async () => {
+      const sseChatRes = await harness.requestApp('/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${apiKey.key}`,
+          'content-type': 'application/json',
+          [ACME_REQUEST_GUARD_HEADERS.traceId]: 'trace-openai-sse',
+          'x-unlisted-header': 'should-be-stripped',
+        },
+        body: JSON.stringify({
+          model: 'gpt-guard-test',
+          stream: true,
+          messages: [{ role: 'user', content: 'ping' }],
+        }),
+      });
+      const sseChatBody = await sseChatRes.text();
+      expect(sseChatRes.status, sseChatBody).toBe(200);
+      expect(sseChatRes.headers.get('content-type')).toContain('text/event-stream');
+      expect(sseChatRes.headers.get(ACME_REQUEST_GUARD_HEADERS.attemptTag)).toBe(`${primaryId};trace=trace-openai-sse`);
+      expect(sseChatBody).toContain('hello from primary');
+      expect(outboundCalls.at(-1)).toEqual({
+        url: 'https://guard-primary.example.com/v1/chat/completions',
+        traceId: 'trace-openai-sse',
+        selectedUpstream: primaryId,
+        unlisted: null,
+      });
+
+      const callsBeforePrefer = outboundCalls.length;
+      const preferRes = await harness.requestApp('/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${apiKey.key}`,
+          'content-type': 'application/json',
+          [ACME_REQUEST_GUARD_HEADERS.traceId]: 'trace-prefer',
+          [ACME_REQUEST_GUARD_HEADERS.preferUpstream]: secondaryId,
+        },
+        body: JSON.stringify({
+          model: 'gpt-guard-test',
+          stream: true,
+          messages: [{ role: 'user', content: 'prefer secondary' }],
+        }),
+      });
+      const preferBody = await preferRes.text();
+      expect(preferRes.status, preferBody).toBe(200);
+      expect(preferRes.headers.get(ACME_REQUEST_GUARD_HEADERS.attemptTag)).toBe(`${secondaryId};trace=trace-prefer`);
+      expect(preferBody).toContain('hello from secondary');
+      expect(outboundCalls.slice(callsBeforePrefer)).toEqual([{
+        url: 'https://guard-secondary.example.com/v1/chat/completions',
+        traceId: 'trace-prefer',
+        selectedUpstream: secondaryId,
+        unlisted: null,
+      }]);
+
+      failPrimary = true;
+      const callsBeforeFailover = outboundCalls.length;
+      const failoverRes = await harness.requestApp('/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${apiKey.key}`,
+          'content-type': 'application/json',
+          [ACME_REQUEST_GUARD_HEADERS.traceId]: 'trace-failover',
+        },
+        body: JSON.stringify({
+          model: 'gpt-guard-test',
+          stream: true,
+          messages: [{ role: 'user', content: 'trigger failover' }],
+        }),
+      });
+      failPrimary = false;
+      const failoverBody = await failoverRes.text();
+      expect(failoverRes.status, failoverBody).toBe(200);
+      expect(failoverRes.headers.get(ACME_REQUEST_GUARD_HEADERS.attemptTag)).toBe(`${secondaryId};trace=trace-failover`);
+      expect(failoverBody).toContain('hello from secondary');
+      expect(outboundCalls.slice(callsBeforeFailover).map(c => c.selectedUpstream)).toEqual([primaryId, secondaryId]);
+
+      const geminiSseRes = await harness.requestApp('/v1beta/models/gemini-guard-test:streamGenerateContent?alt=sse', {
+        method: 'POST',
+        headers: {
+          'x-goog-api-key': apiKey.key,
+          'content-type': 'application/json',
+          [ACME_REQUEST_GUARD_HEADERS.traceId]: 'trace-gemini-sse',
+        },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: 'hello gemini' }] }],
+        }),
+      });
+      const geminiSseBody = await geminiSseRes.text();
+      expect(geminiSseRes.status, geminiSseBody).toBe(200);
+      expect(geminiSseRes.headers.get('content-type')).toContain('text/event-stream');
+      expect(geminiSseRes.headers.get(ACME_REQUEST_GUARD_HEADERS.attemptTag)).toBe(`${primaryId};trace=trace-gemini-sse`);
+      expect(geminiSseBody).toContain('hello gemini sse');
+
+      const disableRes = await harness.requestApp(`/api/plugins/${encodeURIComponent(ACME_REQUEST_GUARD_PLUGIN_ID)}`, {
+        method: 'PATCH',
+        headers: {
+          'x-floway-admin-key': adminKey,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ enabled: false }),
+      });
+      expect(disableRes.status).toBe(200);
+
+      const afterDisableRes = await harness.requestApp('/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${apiKey.key}`,
+          'content-type': 'application/json',
+          [ACME_REQUEST_GUARD_HEADERS.block]: 'true',
+        },
+        body: JSON.stringify({
+          model: 'gpt-guard-test',
+          stream: true,
+          messages: [{ role: 'user', content: 'after disable' }],
+        }),
+      });
+      expect(afterDisableRes.status).toBe(200);
+      expect(afterDisableRes.headers.get(ACME_REQUEST_GUARD_HEADERS.attemptTag)).toBeNull();
+      expect(await afterDisableRes.text()).toContain('hello from primary');
+
+      const reenableRes = await harness.requestApp(`/api/plugins/${encodeURIComponent(ACME_REQUEST_GUARD_PLUGIN_ID)}`, {
+        method: 'PATCH',
+        headers: {
+          'x-floway-admin-key': adminKey,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ enabled: true }),
+      });
+      expect(reenableRes.status).toBe(200);
+
+      const blockedAgainRes = await harness.requestApp('/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${apiKey.key}`,
+          'content-type': 'application/json',
+          [ACME_REQUEST_GUARD_HEADERS.block]: 'true',
+        },
+        body: JSON.stringify({
+          model: 'gpt-guard-test',
+          messages: [{ role: 'user', content: 'blocked again' }],
+        }),
+      });
+      expect(blockedAgainRes.status).toBe(403);
+
+      const uninstallRes = await harness.requestApp(`/api/plugins/${encodeURIComponent(ACME_REQUEST_GUARD_PLUGIN_ID)}`, {
+        method: 'DELETE',
+        headers: { 'x-floway-admin-key': adminKey },
+      });
+      expect(uninstallRes.status).toBe(200);
+
+      const afterUninstallRes = await harness.requestApp('/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${apiKey.key}`,
+          'content-type': 'application/json',
+          [ACME_REQUEST_GUARD_HEADERS.block]: 'true',
+        },
+        body: JSON.stringify({
+          model: 'gpt-guard-test',
+          stream: true,
+          messages: [{ role: 'user', content: 'after uninstall' }],
+        }),
+      });
+      expect(afterUninstallRes.status).toBe(200);
+      expect(afterUninstallRes.headers.get(ACME_REQUEST_GUARD_HEADERS.attemptTag)).toBeNull();
+      expect(await afterUninstallRes.text()).toContain('hello from primary');
+    });
   });
 
   test('builds, uploads, executes, disables, re-enables, and uninstalls real server-only acme.catalog-curator .flwplg', { timeout: 30_000 }, async () => {

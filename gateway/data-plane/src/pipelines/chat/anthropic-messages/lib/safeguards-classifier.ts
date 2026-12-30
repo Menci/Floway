@@ -1,5 +1,5 @@
 import { bufferedBodyText, type GatewayServices } from '../../../common/index.ts';
-import { getCompiledDataPlane } from '../../../compiled.ts';
+import { getCompiledSubRequest } from '../../../compiled.ts';
 import { DANGEROUS_TOOL_USE_SAFEGUARD_TYPE } from './safeguards-transcript.ts';
 import { loadModelListingCatalog, mergeAliasesIntoModels } from '@floway-dev/gateway-catalog';
 import { matchModelPatterns } from '@floway-dev/gateway-contracts';
@@ -387,7 +387,9 @@ const evaluateWithDecisionModel = async (
   toolUses: readonly ToolUseUnderReview[],
   timeoutMs: number,
 ): Promise<ClassifierAttemptOutcome> => {
-  const decisionPipeline = getCompiledDataPlane().subRequests.decision;
+  const decisionPipeline = getCompiledSubRequest('decision', {
+    dynamicUpstreamDispatch: producer.services.withUpstreamKind !== undefined,
+  });
   const verdicts: Record<string, SafeguardToolUseVerdict> = {};
 
   for (let start = 0; start < toolUses.length; start += SAFEGUARDS_DECISION_BATCH_SIZE) {
@@ -468,7 +470,9 @@ const evaluateWithChatModel = async (
   toolUses: readonly ToolUseUnderReview[],
   timeoutMs: number,
 ): Promise<ClassifierAttemptOutcome> => {
-  const chatPipeline = getCompiledDataPlane().subRequests.openaiChatCompletions;
+  const chatPipeline = getCompiledSubRequest('openaiChatCompletions', {
+    dynamicUpstreamDispatch: producer.services.withUpstreamKind !== undefined,
+  });
   const userContent = buildClassifierContent(classifierContextJson, transcript, toolUses);
 
   // Omit `max_tokens` so OpenAI reasoning models and thinking-enabled aliases

@@ -37,9 +37,11 @@ export type {
 } from './lease.ts';
 export {
   collectDeclaredWebAssetPaths,
+  DATA_PLANE_PIPELINE_ROUTE_KEYS,
   formatPluginArchiveFilename,
   HOST_CONTRACT_EPOCH,
   parsePluginManifest,
+  PIPELINE_STAGE_ANCHORS,
   PLUGIN_ARCHIVE_EXTENSION,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
   pluginManifestSchema,
@@ -47,6 +49,8 @@ export {
   pluginUpstreamContributionSchema,
   readUnsupportedManifestSchemaVersion,
   validatePluginContributions,
+  type DataPlanePipelineRouteKey,
+  type PipelineStageAnchor,
   type PluginContributions,
   type PluginContributionsInput,
   type PluginControlRoutesAuthPolicy,
@@ -59,6 +63,7 @@ export {
   type PluginModelsCatalogContributionEntry,
   type PluginModelsCatalogContributions,
   type PluginPanelContribution,
+  type PluginPipelineStageContribution,
   type PluginScheduledJobContribution,
   type PluginServerEntry,
   type PluginUpstreamContribution,

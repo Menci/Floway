@@ -5,7 +5,7 @@ import {
   type GatewayServices,
   type InboundHttpRequestBody,
 } from '../../../../src/pipelines/common/index.ts';
-import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
+import { getCompiledHttpRoute } from '../../../../src/pipelines/compiled.ts';
 import {
   createTestPipelineEnv,
   makeTestApiKey,
@@ -148,7 +148,7 @@ describe('chat/gemini-generate-content image generation routing', () => {
         },
       },
     }, async () => {
-      const res = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+      const res = await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
         url: 'http://localhost/v1beta/models/gpt-image-2.5-flare:generateContent',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'A pixel art sunset over Tokyo' }] }],
@@ -217,7 +217,7 @@ describe('chat/gemini-generate-content image generation routing', () => {
         },
       },
     }, async () => {
-      const res = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+      const res = await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
         url: 'http://localhost/v1beta/models/gpt-image-2.5-flare:generateContent',
         body: jsonBody({
           contents: [{
@@ -310,7 +310,7 @@ describe('chat/gemini-generate-content image generation routing', () => {
         },
       },
     }, async () => {
-      const failoverRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+      const failoverRes = await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
         url: 'http://localhost/v1beta/models/gemini-3.1-flash-image:generateContent',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'Draw a mountain' }] }],
@@ -320,7 +320,7 @@ describe('chat/gemini-generate-content image generation routing', () => {
       expect(failoverRes.status).toBe(200);
       expect(dialed).toEqual(['gemini:up_gem_native', 'images:up_img_fallback']);
 
-      const textOnlyRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+      const textOnlyRes = await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
         url: 'http://localhost/v1beta/models/text-only-chat:generateContent',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'Draw a cat' }] }],
@@ -330,7 +330,7 @@ describe('chat/gemini-generate-content image generation routing', () => {
       expect(textOnlyRes.status).toBe(400);
       expect(JSON.parse(textOnlyRes.bodyText)).toMatchObject({ error: { code: 400, status: 'INVALID_ARGUMENT' } });
 
-      const imageWithoutModality = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+      const imageWithoutModality = await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
         url: 'http://localhost/v1beta/models/image-only-model:generateContent',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'Hello' }] }],
@@ -384,7 +384,7 @@ describe('chat/gemini-generate-content image generation routing', () => {
         Date.now(),
         { repo: env.repo, dumpStore: env.bindings.dumpStore, dumpBroker: env.bindings.dumpBroker },
       );
-      const errRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, { ...env.services, dump }, {
+      const errRes = await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), { ...env.services, dump }, {
         url: 'http://localhost/v1beta/models/gpt-image-2.5-flare:generateContent',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'blocked' }] }],
@@ -416,7 +416,7 @@ describe('chat/gemini-generate-content image generation routing', () => {
       expect(env.dumpStubs.stored[0]?.record.response.upstream?.status).toBe(400);
 
       fail = false;
-      const sseRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+      const sseRes = await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
         url: 'http://localhost/v1beta/models/gpt-image-2.5-flare:streamGenerateContent?alt=sse',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'a lighthouse' }] }],
@@ -472,7 +472,7 @@ describe('chat/gemini-generate-content image generation routing', () => {
         },
       },
     }, async () => {
-      const res = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+      const res = await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
         url: 'http://localhost/v1beta/models/gemini-3.1-flash-image:generateContent',
         body: jsonBody({
           contents: [{
@@ -525,7 +525,7 @@ describe('chat/gemini-generate-content image generation routing', () => {
         },
       },
     }, async () => {
-      const okRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+      const okRes = await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
         url: 'http://localhost/v1beta/models/gpt-image-2.5-flare:generateContent',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'A sunset' }] }],
@@ -548,7 +548,7 @@ describe('chat/gemini-generate-content image generation routing', () => {
         output_compression: 85,
       }]);
 
-      const badSizeRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+      const badSizeRes = await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
         url: 'http://localhost/v1beta/models/gpt-image-2.5-flare:generateContent',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'A sunset' }] }],
@@ -595,7 +595,7 @@ describe('chat/gemini-generate-content image generation routing', () => {
         },
       },
     }, async () => {
-      const textOnlyGemini = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+      const textOnlyGemini = await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
         url: 'http://localhost/v1beta/models/nano-banana-3:generateContent',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'Just chat' }] }],
@@ -609,32 +609,32 @@ describe('chat/gemini-generate-content image generation routing', () => {
         },
       });
 
-      const chatCompletions = await runHttpEntry(getCompiledDataPlane().httpRoutes.openaiChatCompletions, env.services, {
+      const chatCompletions = await runHttpEntry(getCompiledHttpRoute('openaiChatCompletions'), env.services, {
         url: 'http://localhost/v1/chat/completions',
         body: jsonBody({ model: 'nano-banana-3', messages: [{ role: 'user', content: 'Hello' }] }),
       });
       expect(chatCompletions.status).toBe(400);
 
-      const responses = await runHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env.services, {
+      const responses = await runHttpEntry(getCompiledHttpRoute('openaiResponses'), env.services, {
         url: 'http://localhost/v1/responses',
         body: jsonBody({ model: 'nano-banana-3', input: 'Hello' }),
       });
       expect(responses.status).toBe(400);
 
-      const messages = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+      const messages = await runHttpEntry(getCompiledHttpRoute('anthropicMessages'), env.services, {
         url: 'http://localhost/v1/messages',
         body: jsonBody({ model: 'nano-banana-3', max_tokens: 16, messages: [{ role: 'user', content: 'Hello' }] }),
       });
       expect(messages.status).toBe(400);
 
-      const countTokens = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessagesCountTokens, env.services, {
+      const countTokens = await runHttpEntry(getCompiledHttpRoute('anthropicMessagesCountTokens'), env.services, {
         url: 'http://localhost/v1/messages/count_tokens',
         body: jsonBody({ model: 'nano-banana-3', messages: [{ role: 'user', content: 'Hello' }] }),
       });
       expect(countTokens.status).toBe(400);
       expect(calls).toBe(0);
 
-      const imageGemini = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+      const imageGemini = await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
         url: 'http://localhost/v1beta/models/nano-banana-3:generateContent',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'Draw a banana' }] }],
@@ -681,13 +681,13 @@ describe('chat/gemini-generate-content image generation routing', () => {
         },
       },
     }, async () => {
-      const textRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+      const textRes = await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
         url: 'http://localhost/v1beta/models/mixed-model:generateContent',
         body: jsonBody({ contents: [{ role: 'user', parts: [{ text: 'Hello' }] }] }),
       });
       expect(textRes.status).toBe(200);
 
-      const imageRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+      const imageRes = await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
         url: 'http://localhost/v1beta/models/mixed-model:generateContent',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'Draw a star' }] }],
@@ -769,7 +769,7 @@ describe('chat/gemini-generate-content image generation routing', () => {
       },
     }, async () => {
       // 1. Scalar empty data: [] fails synchronously with 502 and triggers failover to the second candidate.
-      const failoverRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+      const failoverRes = await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
         url: 'http://localhost/v1beta/models/gpt-image-failover:generateContent',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'Draw a cloud' }] }],
@@ -781,7 +781,7 @@ describe('chat/gemini-generate-content image generation routing', () => {
 
       // 2. OpenAI streaming in-band content_policy_violation translates to Gemini 400 INVALID_ARGUMENT.
       scenario = 'sse-policy-error';
-      const ssePolicyRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+      const ssePolicyRes = await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
         url: 'http://localhost/v1beta/models/gpt-image-failover:generateContent',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'blocked' }] }],
@@ -799,7 +799,7 @@ describe('chat/gemini-generate-content image generation routing', () => {
 
       // 3. Non-standard raw JSON upstream error preserves original HTTP status, headers, and JSON body verbatim.
       scenario = 'raw-json-422';
-      const raw422Res = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+      const raw422Res = await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
         url: 'http://localhost/v1beta/models/gpt-image-failover:generateContent',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'custom error' }] }],

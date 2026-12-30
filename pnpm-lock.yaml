@@ -536,6 +536,9 @@ importers:
       '@floway-dev/gateway-dump':
         specifier: workspace:*
         version: link:../dump
+      '@floway-dev/gateway-plugins-shared':
+        specifier: workspace:*
+        version: link:../plugins/shared
       '@floway-dev/gateway-repo':
         specifier: workspace:*
         version: link:../repo

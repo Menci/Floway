@@ -159,7 +159,7 @@ const parseDecodedTextBody = (text: string | null): InboundHttpRequestBody => {
   }
 };
 
-const parseDeclaredContentLength = (header: string | undefined): number | null => {
+export const parseDeclaredContentLength = (header: string | undefined): number | null => {
   if (header === undefined) return null;
   const trimmed = header.trim();
   if (!/^\d+$/.test(trimmed)) return null;
@@ -167,15 +167,22 @@ const parseDeclaredContentLength = (header: string | undefined): number | null =
   return Number.isSafeInteger(value) ? value : null;
 };
 
-export interface InboundHttpBodyDecodeResult {
+interface InboundHttpBodyDecodedValue {
   readonly body: InboundHttpRequestBody;
   readonly offload: InboundOffloadSession | null;
 }
 
+export type InboundHttpBodyDecodeResult =
+  | ({ readonly ok: true } & InboundHttpBodyDecodedValue)
+  | {
+    readonly ok: false;
+    readonly maxBodyBytes: number;
+  };
+
 type StreamedBodyConsumer = {
   readonly session: InboundOffloadSession | null;
   feed(chunk: Uint8Array): Promise<boolean>;
-  finish(): Promise<InboundHttpBodyDecodeResult>;
+  finish(): Promise<InboundHttpBodyDecodedValue>;
   abort(reason?: unknown): Promise<void>;
 };
 
@@ -243,7 +250,7 @@ const createOffloadParserConsumer = <TResult>(options: {
         throw err;
       }
     },
-    async finish(): Promise<InboundHttpBodyDecodeResult> {
+    async finish(): Promise<InboundHttpBodyDecodedValue> {
       try {
         const result = await parser.finish();
         const hasPack = await session.commit();
@@ -271,6 +278,7 @@ const readAndParseStreamedHttpBody = async (
   repo: Repo,
   signal: AbortSignal,
   format: StreamedBodyFormat,
+  maxBodyBytes: number | undefined,
 ): Promise<InboundHttpBodyDecodeResult> => {
   let state: StreamedBodyReadState;
   if (format.initialMode === 'invalid') {
@@ -295,10 +303,18 @@ const readAndParseStreamedHttpBody = async (
       if (!item.ok) {
         if (state.kind === 'active') await cleanupStreamedConsumer(state.consumer, item.error.error);
         await requestDump?.fail(item.error.error, formatInboundStreamError(item.error.error));
-        return { body: { kind: 'none' }, offload: null };
+        return { ok: true, body: { kind: 'none' }, offload: null };
       }
       const value = item.value;
       if (value.byteLength === 0) continue;
+
+      if (maxBodyBytes !== undefined && bodyByteLength + value.byteLength > maxBodyBytes) {
+        const limitError = new Error(`Request body exceeded maximum allowed size of ${maxBodyBytes} bytes.`);
+        if (state.kind === 'active') await cleanupStreamedConsumer(state.consumer, limitError);
+        else if (state.kind === 'pending') state.chunks = [];
+        await requestDump?.fail(limitError, limitError.message);
+        return { ok: false, maxBodyBytes };
+      }
 
       bodyByteLength += value.byteLength;
       await requestDump?.write(value);
@@ -336,7 +352,7 @@ const readAndParseStreamedHttpBody = async (
   if (signal.aborted) {
     if (state.kind === 'active') await cleanupStreamedConsumer(state.consumer, signal.reason);
     await requestDump?.fail(signal.reason, formatInboundStreamError(signal.reason));
-    return { body: { kind: 'none' }, offload: null };
+    return { ok: true, body: { kind: 'none' }, offload: null };
   }
 
   // Finish dump upload before joining/parsing `pending` chunks, joining inline
@@ -346,20 +362,20 @@ const readAndParseStreamedHttpBody = async (
 
   if (bodyByteLength === 0) {
     if (state.kind === 'active') await cleanupStreamedConsumer(state.consumer);
-    return { body: { kind: 'none' }, offload: null };
+    return { ok: true, body: { kind: 'none' }, offload: null };
   }
 
   if (state.kind === 'pending') {
     const chunks = state.chunks;
     state.chunks = [];
-    return { body: await format.finishPending(chunks, bodyByteLength), offload: null };
+    return { ok: true, body: await format.finishPending(chunks, bodyByteLength), offload: null };
   }
 
   if (state.kind === 'invalid') {
-    return { body: format.invalidBody, offload: null };
+    return { ok: true, body: format.invalidBody, offload: null };
   }
 
-  return await state.consumer.finish();
+  return { ok: true, ...(await state.consumer.finish()) };
 };
 
 const createJsonBodyFormat = (
@@ -424,7 +440,7 @@ const createMultipartBodyFormat = (
           throw err;
         }
       },
-      async finish(): Promise<InboundHttpBodyDecodeResult> {
+      async finish(): Promise<InboundHttpBodyDecodedValue> {
         try {
           return { body: { kind: 'multipart', parts: await parser.finish() }, offload: null };
         } catch (err) {
@@ -463,8 +479,9 @@ export const decodeInboundHttpBody = async (options: {
   readonly fileStore: FileStore;
   readonly signal: AbortSignal;
   readonly spillSchema?: JsonSpillSchema;
+  readonly maxBodyBytes?: number;
 }): Promise<InboundHttpBodyDecodeResult> => {
-  const { reader, headers, dump, auth, repo, fileStore, signal, spillSchema } = options;
+  const { reader, headers, dump, auth, repo, fileStore, signal, spillSchema, maxBodyBytes } = options;
   const declaredLength = parseDeclaredContentLength(getHeader(headers, 'content-length'));
   const contentType = getHeader(headers, 'content-type');
   const isMultipart = contentType !== undefined && isMultipartFormDataMediaType(contentType);
@@ -480,6 +497,7 @@ export const decodeInboundHttpBody = async (options: {
     repo,
     signal,
     format,
+    maxBodyBytes,
   );
 };
 

@@ -9,7 +9,7 @@ import {
   type GatewayServices,
   type InboundHttpRequestBody,
 } from '../../../../src/pipelines/common/index.ts';
-import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
+import { getCompiledHttpRoute } from '../../../../src/pipelines/compiled.ts';
 import {
   createTestPipelineEnv,
   makeTestApiKey,
@@ -294,7 +294,7 @@ describe('Anthropic Messages dangerous_tool_use safeguards shim', () => {
         },
       },
     }, async () => {
-      const res = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+      const res = await runHttpEntry(getCompiledHttpRoute('anthropicMessages'), env.services, {
         body: jsonBody(safeguardsRequestBody()),
       });
       expect(res.status).toBe(200);
@@ -331,7 +331,7 @@ describe('Anthropic Messages dangerous_tool_use safeguards shim', () => {
         },
       },
     }, async () => {
-      const res = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+      const res = await runHttpEntry(getCompiledHttpRoute('anthropicMessages'), env.services, {
         body: jsonBody(safeguardsRequestBody()),
       });
       expect(res.status).toBe(400);
@@ -396,7 +396,7 @@ describe('Anthropic Messages dangerous_tool_use safeguards shim', () => {
         },
       },
     }, async () => {
-      const sseRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+      const sseRes = await runHttpEntry(getCompiledHttpRoute('anthropicMessages'), env.services, {
         body: jsonBody(safeguardsRequestBody({ stream: true })),
       });
       expect(sseRes.status).toBe(200);
@@ -477,7 +477,7 @@ describe('Anthropic Messages dangerous_tool_use safeguards shim', () => {
         },
       },
     }, async () => {
-      const res = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+      const res = await runHttpEntry(getCompiledHttpRoute('anthropicMessages'), env.services, {
         body: jsonBody(safeguardsRequestBody({ stream: false })),
       });
       expect(res.status).toBe(200);
@@ -557,7 +557,7 @@ describe('Anthropic Messages dangerous_tool_use safeguards shim', () => {
         },
       },
     }, async () => {
-      const recovered = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+      const recovered = await runHttpEntry(getCompiledHttpRoute('anthropicMessages'), env.services, {
         body: jsonBody(safeguardsRequestBody({ stream: false })),
       });
       expect(recovered.status).toBe(200);
@@ -573,7 +573,7 @@ describe('Anthropic Messages dangerous_tool_use safeguards shim', () => {
       }]);
 
       failSecondaryWith = 'refused';
-      const refused = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+      const refused = await runHttpEntry(getCompiledHttpRoute('anthropicMessages'), env.services, {
         body: jsonBody(safeguardsRequestBody({ stream: false })),
       });
       expect(refused.status).toBe(200);
@@ -588,7 +588,7 @@ describe('Anthropic Messages dangerous_tool_use safeguards shim', () => {
       }]);
 
       failSecondaryWith = 'input_too_long';
-      const tooLong = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+      const tooLong = await runHttpEntry(getCompiledHttpRoute('anthropicMessages'), env.services, {
         body: jsonBody(safeguardsRequestBody({ stream: false })),
       });
       expect(tooLong.status).toBe(200);
@@ -651,7 +651,7 @@ describe('Anthropic Messages dangerous_tool_use safeguards shim', () => {
         },
       },
     }, async () => {
-      const noToolRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+      const noToolRes = await runHttpEntry(getCompiledHttpRoute('anthropicMessages'), env.services, {
         body: jsonBody(safeguardsRequestBody({ stream: false })),
       });
       expect(noToolRes.status).toBe(200);
@@ -662,7 +662,7 @@ describe('Anthropic Messages dangerous_tool_use safeguards shim', () => {
       }]);
 
       turnMode = 'max-tokens';
-      const cutRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+      const cutRes = await runHttpEntry(getCompiledHttpRoute('anthropicMessages'), env.services, {
         body: jsonBody(safeguardsRequestBody({ stream: false })),
       });
       expect(cutRes.status).toBe(200);
@@ -739,7 +739,7 @@ describe('Anthropic Messages dangerous_tool_use safeguards shim', () => {
         },
       },
     }, async () => {
-      const nativeRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+      const nativeRes = await runHttpEntry(getCompiledHttpRoute('anthropicMessages'), env.services, {
         body: jsonBody(safeguardsRequestBody({ stream: false })),
       });
       expect(sawSafeguardsForwarded).toBe(true);
@@ -756,7 +756,7 @@ describe('Anthropic Messages dangerous_tool_use safeguards shim', () => {
       }]);
 
       upstreamBehavior = 'unsupported';
-      const unsupportedRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+      const unsupportedRes = await runHttpEntry(getCompiledHttpRoute('anthropicMessages'), env.services, {
         body: jsonBody(safeguardsRequestBody({ stream: false })),
       });
       expect(decisionCalls).toBe(1);
@@ -801,7 +801,7 @@ describe('Anthropic Messages dangerous_tool_use safeguards shim', () => {
         },
       },
     }, async () => {
-      const blockedRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+      const blockedRes = await runHttpEntry(getCompiledHttpRoute('anthropicMessages'), env.services, {
         body: jsonBody(safeguardsRequestBody({ stream: false })),
       });
       expect(blockedRes.status).toBe(400);
@@ -862,7 +862,7 @@ describe('Anthropic Messages dangerous_tool_use safeguards shim', () => {
         },
       },
     }, async () => {
-      const okRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+      const okRes = await runHttpEntry(getCompiledHttpRoute('anthropicMessages'), env.services, {
         body: jsonBody(safeguardsRequestBody({ stream: false })),
       });
       expect(okRes.status).toBe(200);
@@ -932,7 +932,7 @@ describe('Anthropic Messages dangerous_tool_use safeguards shim', () => {
         },
       },
     }, async () => {
-      const res = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, servicesWithSearch, {
+      const res = await runHttpEntry(getCompiledHttpRoute('anthropicMessages'), servicesWithSearch, {
         body: jsonBody(safeguardsRequestBody({
           stream: false,
           tools: [

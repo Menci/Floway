@@ -80,7 +80,7 @@ export const openaiChatCompletionsSubRequestPipeline = compose({
 });
 
 export const openaiChatCompletionsRoute = defineHttpRoute(
-  compose({
+  anchors => compose({
     name: 'gateway:openai-chat-completions',
     spaces: [
       gatewaySpace,
@@ -90,8 +90,10 @@ export const openaiChatCompletionsRoute = defineHttpRoute(
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
+      ...anchors.beforeReadBody,
       createReadHttpRequestStage(OPENAI_CHAT_COMPLETIONS_PAYLOAD_SPILL_SCHEMA),
       parseOpenAIChatCompletionsHttpStage,
+      ...anchors.afterParse,
       encodeOpenAIChatCompletionsResponseStage,
       createInboundEarlyStreamStage('openaiChatCompletions', {
         toErrorEvent: operationErrorToOpenAIErrorEvent,
@@ -106,8 +108,10 @@ export const openaiChatCompletionsRoute = defineHttpRoute(
         unwrap: (payload, scope) => unwrapOpenAIChatCompletionsAffinity(payload, affinityCodecFor(scope.services.auth)),
         routingUnavailableError: openaiChatCompletionsRoutingUnavailableError,
       }),
+      ...anchors.afterRouting,
       applyTranslationDumpStage,
       runFailoverStage,
+      ...anchors.perAttempt,
       createProjectAffinityIngressStage('openaiChatCompletions', {
         project: projectOpenAIChatCompletionsAffinityIngress,
       }),

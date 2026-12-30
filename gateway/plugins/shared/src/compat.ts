@@ -88,6 +88,18 @@ const HOST_CONTRIBUTION_CONTRACT_TYPES: Readonly<
     },
     web: {},
   },
+  pipelineStages: {
+    server: {
+      '@floway-dev/gateway-data-plane/pipeline-stages': [
+        'GatewayRequest',
+        'GatewayServices',
+        'InboundHttpResponse',
+        'InboundProtocolResponse',
+        'PluginPipelineStep',
+      ],
+    },
+    web: {},
+  },
   scheduledJobs: {
     server: {
       '@floway-dev/gateway-plugins-shared': [
@@ -132,6 +144,8 @@ const isContributionDeclared = (
     return contributions.customModelMetadata !== undefined;
   case 'modelsCatalog':
     return contributions.modelsCatalog !== undefined;
+  case 'pipelineStages':
+    return (contributions.pipelineStages?.length ?? 0) > 0;
   case 'scheduledJobs':
     return (contributions.scheduledJobs?.length ?? 0) > 0;
   case 'controlRoutes':

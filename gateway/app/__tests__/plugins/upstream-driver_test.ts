@@ -4,8 +4,10 @@ import { z } from 'zod';
 
 import { UpstreamPluginDriver } from '../../src/plugins/upstream-driver.ts';
 import {
-  getCompiledDataPlane,
+  getCompiledHttpRoute,
+  getDataPlaneCompileStatsForTesting,
   resetCompiledDataPlaneForTesting,
+  resetDataPlaneCompileStatsForTesting,
 } from '@floway-dev/gateway-data-plane/testing';
 import {
   HOST_CONTRACT_EPOCH,
@@ -179,9 +181,11 @@ describe('UpstreamPluginDriver', () => {
     driver = new UpstreamPluginDriver(cpRegistry);
   });
 
-  test('preflights without mutating registries, activates a new plugin upstream kind, and reports overlayChanged accurately on deactivate', () => {
+  test('preflights without mutating registries, activates a new plugin upstream kind, recompiles only affected ops, and reports overlayChanged accurately on deactivate', () => {
     const reg = makePluginRegistration({ kind: 'acme-plugin:acme', withRoute: true });
     const manifest = makeManifest([{ kind: 'acme-plugin:acme', displayName: 'Acme' }]);
+    const chatBefore = getCompiledHttpRoute('openaiChatCompletions');
+    const rerankBefore = getCompiledHttpRoute('cohereV1Rerank');
 
     const preflight = runDriverSession(driver, 'acme-plugin', manifest, [reg], 'preflight');
     expect(preflight.hasDeclaredContributions).toBe(true);
@@ -191,6 +195,9 @@ describe('UpstreamPluginDriver', () => {
     expect(preflight.diagnostics).toEqual([]);
     expect(upstreamRegistry.has('acme-plugin:acme')).toBe(false);
     expect(cpRegistry.has('acme-plugin:acme')).toBe(false);
+    resetDataPlaneCompileStatsForTesting();
+    expect(getCompiledHttpRoute('openaiChatCompletions')).toBe(chatBefore);
+    expect(getDataPlaneCompileStatsForTesting().total).toBe(0);
 
     const result = runDriverSession(driver, 'acme-plugin', manifest, [reg], 'activate');
     expect(result.hasActiveContributions).toBe(true);
@@ -202,14 +209,36 @@ describe('UpstreamPluginDriver', () => {
     expect(cpRegistry.has('acme-plugin:acme')).toBe(true);
     expect(cpRegistry.getPluginOwner('acme-plugin:acme')).toBe('acme-plugin');
 
-    const compiledBefore = getCompiledDataPlane();
     driver.commitChanges();
-    expect(getCompiledDataPlane()).not.toBe(compiledBefore);
+    resetDataPlaneCompileStatsForTesting();
+    const chatAfter = getCompiledHttpRoute('openaiChatCompletions');
+    expect(chatAfter).not.toBe(chatBefore);
+    expect(getDataPlaneCompileStatsForTesting().total).toBe(1);
 
     expect(driver.deactivate('acme-plugin')).toBe(true);
     expect(driver.deactivate('acme-plugin')).toBe(false);
     expect(upstreamRegistry.has('acme-plugin:acme')).toBe(false);
     expect(cpRegistry.has('acme-plugin:acme')).toBe(false);
+
+    const chatStable = getCompiledHttpRoute('openaiChatCompletions');
+    const rerankOnlyReg = makePluginRegistration({
+      kind: 'rerank-plugin:rerank',
+      pipelines: { rerank: createMockHttpPipelines('rerank-plugin').rerank! },
+    });
+    const rerankOnlyManifest = makeManifest(
+      [{ kind: 'rerank-plugin:rerank', displayName: 'Rerank Only' }],
+      'rerank-plugin',
+    );
+    const rerankActivated = runDriverSession(driver, 'rerank-plugin', rerankOnlyManifest, [rerankOnlyReg], 'activate');
+    expect(rerankActivated.hasActiveContributions).toBe(true);
+    expect(rerankActivated.hasErrors).toBe(false);
+
+    resetDataPlaneCompileStatsForTesting();
+    expect(getCompiledHttpRoute('openaiChatCompletions')).toBe(chatStable);
+    expect(getDataPlaneCompileStatsForTesting().total).toBe(0);
+    expect(getCompiledHttpRoute('cohereV1Rerank')).not.toBe(rerankBefore);
+    expect(getDataPlaneCompileStatsForTesting().total).toBe(1);
+    expect(driver.deactivate('rerank-plugin')).toBe(true);
   });
 
   test('validates catalogMode, createBodyFields schema constructibility, duplicate kinds, and data-plane edge compatibility', () => {
