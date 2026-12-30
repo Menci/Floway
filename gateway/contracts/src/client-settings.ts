@@ -12,6 +12,7 @@ export const STREAMING_HTTP_PROTOCOLS = [
   'anthropicMessages',
   'geminiGenerateContent',
   'openaiCompletions',
+  'openaiAudioSpeech',
   'openaiAudioTranscriptions',
 ] as const;
 

@@ -13,4 +13,6 @@ export const PATH_OVERRIDE_OPTIONS = [
   { path: '/alpha/search', label: 'OpenAI Search', defaultPath: '/v1/alpha/search' },
   { path: '/images/generations', label: 'OpenAI Images Generations', defaultPath: '/v1/images/generations' },
   { path: '/images/edits', label: 'OpenAI Images Edits', defaultPath: '/v1/images/edits' },
+  { path: '/audio/speech', label: 'OpenAI Audio Speech', defaultPath: '/v1/audio/speech' },
+  { path: '/audio/transcriptions', label: 'OpenAI Audio Transcriptions', defaultPath: '/v1/audio/transcriptions' },
 ] as const;

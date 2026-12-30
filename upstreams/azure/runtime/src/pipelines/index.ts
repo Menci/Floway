@@ -264,6 +264,28 @@ export const azurePipelines = {
     ],
   }),
 
+  openaiAudioSpeech: compose({
+    name: `azure:${PROTOCOL_OPS.openaiAudioSpeech.slug}`,
+    spaces: [upstreamSpace, protocolOpSpaces.openaiAudioSpeech],
+    request: UPSTREAM_REQUEST,
+    response: OPERATION_RESPONSE,
+    stages: [
+      buildAzureHttpRequest('openaiAudioSpeech', ({ model, payload }, config) => ({
+        // Azure OpenAI v1 exposes POST /openai/v1/audio/speech directly with
+        // the deployment id in the JSON `model` field and supports both raw
+        // audio and `stream_format: 'sse'`.
+        // https://github.com/Azure/azure-rest-api-specs/blob/fd8d35ac5f44a6102549eaa3f9f2a2c3f74b130e/specification/ai-foundry/data-plane/Foundry/src/openai/audio/routes.generated.tsp#L13-L48
+        // https://github.com/Azure/azure-rest-api-specs/blob/fd8d35ac5f44a6102549eaa3f9f2a2c3f74b130e/specification/ai-foundry/data-plane/Foundry/src/openai/audio/routes.meta.tsp#L11-L147
+        url: azureOpenAiV1Url(config.endpoint, '/audio/speech'),
+        method: 'POST',
+        headers: openAIHeaders(config),
+        body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
+      })),
+      createDecodeProtocolResponseStage('openaiAudioSpeech'),
+      sendHttpStage,
+    ],
+  }),
+
   openaiAudioTranscriptions: compose({
     name: `azure:${PROTOCOL_OPS.openaiAudioTranscriptions.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiAudioTranscriptions],

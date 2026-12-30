@@ -10,6 +10,7 @@ import {
 import { protocolError, rawError, transportError, type OperationError } from './error.ts';
 import { isJsonObject, readSafeJsonInteger, type TextValue } from '@floway-dev/json-shared';
 import {
+  createStream,
   getHeader,
   ok,
   type Result,
@@ -43,7 +44,11 @@ import {
 } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIAlphaSearchPayload } from '@floway-dev/protocols/openai-alpha-search';
 import {
+  decodeOpenAIAudioSpeechBytesStream,
+  decodeOpenAIAudioSpeechStream,
   decodeOpenAIAudioTranscriptionsStream,
+  type OpenAIAudioSpeechPayload,
+  type OpenAIAudioSpeechStreamItem,
   type OpenAIAudioTranscriptionRequest,
   type OpenAIAudioTranscriptionStreamItem,
 } from '@floway-dev/protocols/openai-audio';
@@ -171,6 +176,11 @@ export interface ProtocolOpMap {
   readonly openaiImagesEdits: {
     readonly request: { payload: OpenAIImagesEditsRequest };
     readonly response: Stream<OpenAIImagesStreamItem, OperationStreamError> | OpenAIImagesResultEx;
+    readonly error: OpenAIErrorBodyEx;
+  };
+  readonly openaiAudioSpeech: {
+    readonly request: { payload: OpenAIAudioSpeechPayload };
+    readonly response: Stream<OpenAIAudioSpeechStreamItem, OperationStreamError>;
     readonly error: OpenAIErrorBodyEx;
   };
   readonly openaiAudioTranscriptions: {
@@ -414,6 +424,24 @@ export const PROTOCOL_OPS: ProtocolOpSpecs = Object.freeze<ProtocolOpSpecs>({
     slug: 'openai-images-edits',
     decodeStream: () => (frames, signal) => decodeOpenAIImagesStream(frames, { signal }),
     decodeScalar: decodeJsonObject<OpenAIImagesResultEx>,
+    decodeError: decodeOpenAIError,
+  },
+  openaiAudioSpeech: {
+    slug: 'openai-audio-speech',
+    decodeStream: () => (frames, signal) => decodeOpenAIAudioSpeechStream(frames, { signal }),
+    decodeRawStream: ({ scope, body }) => {
+      if (body === null) {
+        return ok(createStream(scope, () => (async function* () {})()));
+      }
+      return ok(createStream(scope, producer => (async function* () {
+        const reader = producer.open(body);
+        try {
+          yield* decodeOpenAIAudioSpeechBytesStream(reader, { signal: producer.signal });
+        } finally {
+          reader.discard();
+        }
+      })(), { moveResources: [body] }));
+    },
     decodeError: decodeOpenAIError,
   },
   openaiAudioTranscriptions: {

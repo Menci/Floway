@@ -184,6 +184,7 @@ const buildProtocolResponseEncoder = <
           scope,
           body as Stream<Uint8Array, OperationStreamError>,
           streamOption.panicLogMessage,
+          bytes => bytes,
         );
         return inboundHttpResponseValue(
           { status: head.status, headers: filterResponseHeaders(rawHeaders) },

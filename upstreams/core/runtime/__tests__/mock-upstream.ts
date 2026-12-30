@@ -378,6 +378,23 @@ export const createMockHttpPipelines = (namePrefix = 'mock'): UpstreamPipelineMa
     ],
   }),
 
+  openaiAudioSpeech: compose({
+    name: `${namePrefix}:${PROTOCOL_OPS.openaiAudioSpeech.slug}`,
+    spaces: [upstreamSpace, protocolOpSpaces.openaiAudioSpeech],
+    request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
+    response: OPERATION_RESPONSE,
+    stages: [
+      buildMockHttpRequest('openaiAudioSpeech', ({ model, payload }, config) => ({
+        url: joinBaseAndPath(config.baseUrl, '/audio/speech'),
+        method: 'POST',
+        headers: mockHeaders(config),
+        body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
+      })),
+      createDecodeProtocolResponseStage('openaiAudioSpeech'),
+      sendHttpStage,
+    ],
+  }),
+
   openaiAudioTranscriptions: compose({
     name: `${namePrefix}:${PROTOCOL_OPS.openaiAudioTranscriptions.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiAudioTranscriptions],
