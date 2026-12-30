@@ -5,7 +5,11 @@ import { CustomIngressHeaderRules } from './ingress-header-rules';
 import { PATH_OVERRIDE_OPTIONS } from './path-override-options';
 import { useTranslation } from './translation';
 import type { CustomDashboardUpstreamRecord } from '@floway-dev/upstream-custom-control-plane';
-import { CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS } from '@floway-dev/upstream-custom-shared';
+import {
+  CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS,
+  defaultCustomModelsFetchEndpoint,
+} from '@floway-dev/upstream-custom-shared';
+import { CLIENT_PROFILES } from '@floway-dev/upstream-shared';
 import {
   ApiKeySecretField,
   EditorSection,
@@ -16,6 +20,7 @@ import {
 } from '@floway-dev/upstream-web';
 import {
   CHECKBOX_LIST_CLASS,
+  Dropdown,
   infoLabelSlot,
   Input,
   RetentionDurationControl,
@@ -32,6 +37,9 @@ import {
   MenuList,
   MenuPopover,
   MenuTrigger,
+  MessageBar,
+  MessageBarBody,
+  Option,
 } from '@floway-dev/web-winui';
 
 const CUSTOM_OPENAI_RESPONSES_RETENTION_PRESETS = [
@@ -69,6 +77,8 @@ export function CustomConfig({ readOnly }: UpstreamConfigSectionProps<CustomDash
     }
   };
   const modelsFetchAuthStyle = useWatch({ control, name: 'config.modelsFetch.authStyle' });
+  const clientProfile = useWatch({ control, name: 'config.clientProfile' });
+  const endpoints = useWatch({ control, name: 'config.endpoints' });
   return (
     <div className="grid gap-4">
       <Field label={t('upstreamWeb.editor.fields.baseUrl')}>
@@ -90,6 +100,18 @@ export function CustomConfig({ readOnly }: UpstreamConfigSectionProps<CustomDash
         />
       </Field>
       <ApiKeySecretField readOnly={readOnly} />
+      <Field label={t('upstreamVendors.custom.editor.fields.clientProfile')}>
+        <Controller control={control} name="config.clientProfile" render={({ field }) => (
+          <Dropdown aria-label={t('upstreamVendors.custom.editor.fields.clientProfile')} readOnly={readOnly} selectedOptions={[field.value ?? '']} value={field.value === 'claude-code' ? t('upstreamVendors.custom.editor.clientProfileClaudeCode') : t('upstreamVendors.custom.editor.clientProfileNone')} onOptionSelect={(_, data) => {
+            if (data.optionValue === '') field.onChange(null);
+            else if (CLIENT_PROFILES.some(profile => profile === data.optionValue)) field.onChange(data.optionValue);
+          }}>
+            <Option value="">{t('upstreamVendors.custom.editor.clientProfileNone')}</Option>
+            <Option value="claude-code">{t('upstreamVendors.custom.editor.clientProfileClaudeCode')}</Option>
+          </Dropdown>
+        )} />
+      </Field>
+      {clientProfile === 'claude-code' && endpoints.anthropicMessages === undefined && <MessageBar intent="warning"><MessageBarBody>{t('upstreamVendors.custom.editor.clientProfileEndpointWarning')}</MessageBarBody></MessageBar>}
       <Controller control={control} name="config.modelsFetch.enabled" render={({ field }) => (
         <Switch
           checked={field.value}
@@ -135,7 +157,7 @@ export function CustomConfig({ readOnly }: UpstreamConfigSectionProps<CustomDash
             )} />
           </span>,
         }}>
-          <Controller control={control} name="config.modelsFetch.endpoint" render={({ field }) => <Input className="font-mono" name={field.name} onBlur={field.onBlur} onChange={(_, data) => field.onChange(data.value)} placeholder={modelsFetchAuthStyle === 'x-goog-api-key' ? '/v1beta/models' : '/v1/models'} readOnly={readOnly} ref={field.ref} value={field.value ?? ''} />} />
+          <Controller control={control} name="config.modelsFetch.endpoint" render={({ field }) => <Input className="font-mono" name={field.name} onBlur={field.onBlur} onChange={(_, data) => field.onChange(data.value)} placeholder={defaultCustomModelsFetchEndpoint(modelsFetchAuthStyle)} readOnly={readOnly} ref={field.ref} value={field.value ?? ''} />} />
         </Field>
       )}
       <Controller

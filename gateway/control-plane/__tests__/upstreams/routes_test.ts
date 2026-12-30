@@ -404,3 +404,42 @@ test('DELETE /api/upstreams cascades to that upstream\'s proxy backoff rows', as
   assertEquals(remaining.length, 1);
   assertEquals(remaining[0]!.upstreamId, kept.id);
 });
+
+test('non-fetching upstreams omit fetchedAt in dashboard modelsCache projections', async () => {
+  const { repo, adminSession } = await setupAppTest({ upstream: null });
+  const manualModel = {
+    upstreamModelId: 'qwen3-32b',
+    publicModelId: 'qwen3-32b',
+    kind: 'generation',
+    endpoints: { openaiChatCompletions: {} },
+  };
+
+  const customResp = await requestApp('/api/upstreams', authed(adminSession, createBody({
+    name: 'Manual Custom',
+    config: {
+      ...mockConfig,
+      modelsFetch: { enabled: false, authStyle: 'bearer' },
+    },
+    manual_models: [manualModel],
+  })));
+  assertEquals(customResp.status, 201);
+  const custom = (await customResp.json()) as JsonObject;
+  assertEquals(custom.modelsCache, { fetchedAt: null, lastError: null, modelCount: 1 });
+  assertEquals(typeof (await getRecord(repo, custom.id)).modelsCache.fetchedAt, 'number');
+
+  const customDetailResp = await requestApp(`/api/upstreams/${custom.id}`, authed(adminSession));
+  assertEquals(customDetailResp.status, 200);
+  const customDetail = (await customDetailResp.json()) as JsonObject;
+  assertEquals(customDetail.modelsCache, { fetchedAt: null, lastError: null, modelCount: 1 });
+  assertEquals(customDetail.cachedModels, []);
+
+  const azureResp = await requestApp('/api/upstreams', authed(adminSession, createBody({
+    kind: 'azure',
+    name: 'Manual Azure',
+    manual_models: [manualModel],
+  })));
+  assertEquals(azureResp.status, 201);
+  const azure = (await azureResp.json()) as JsonObject;
+  assertEquals(azure.modelsCache, { fetchedAt: null, lastError: null, modelCount: 1 });
+  assertEquals(typeof (await getRecord(repo, azure.id)).modelsCache.fetchedAt, 'number');
+});

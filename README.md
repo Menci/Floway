@@ -24,8 +24,8 @@ cd Floway
 ADMIN_KEY='replace-with-a-secret' docker compose -f docker/docker-compose.yml up --build -d
 ```
 
-Open <http://localhost:8788>, leave the username blank, and sign in with
-`ADMIN_KEY`. Data persists in the `floway-data` volume.
+Floway listens on <http://localhost:8788>, and data persists in the
+`floway-data` volume.
 
 ### Podman/systemd
 
@@ -33,6 +33,9 @@ Ask your agent or follow the [deployment guide](docker/systemd/README.md) yourse
 to run Floway as a systemd service with Podman.
 
 ## Usage
+
+Leave the email or username blank and use `ADMIN_KEY` as the password to sign in
+as the default administrator.
 
 Add an upstream under **Providers → Upstreams**, then create a key under
 **Services → API keys**. Use the API key in your client code or configure your
@@ -44,6 +47,10 @@ agents to use Floway as a provider through **Agent Setup**.
 pnpm install
 pnpm run dev:node
 ```
+
+Open <http://127.0.0.1:8788>. When `ADMIN_KEY` is unset in local development,
+leave both the email or username and password blank to sign in as the default
+administrator.
 
 ## License
 

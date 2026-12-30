@@ -63,7 +63,7 @@ const piCost = (model: PublicModel): PiModel['cost'] => {
 const piReasoning = (modelId: string, reasoning: GenerationModelInfo['reasoning'], maxTokens: number): Pick<PiModel, 'reasoning' | 'thinkingLevelMap' | 'thinkingBudgets' | 'effortOverrides' | 'payloadRemovals' | 'compat'> => {
   const supported = reasoning?.effort?.supported ?? [];
   const hasBudget = reasoning?.budget_tokens !== undefined;
-  const enabled = supported.length > 0 || hasBudget || reasoning?.adaptive === true || reasoning?.mandatory === true;
+  const enabled = supported.length > 0 || hasBudget || reasoning?.adaptive === true;
   const mapped = piThinkingLevelMap(reasoning, modelId);
   if (!mapped.supported) throw new Error(mapped.message);
   const thinkingLevelMap = mapped.map;

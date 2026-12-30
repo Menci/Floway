@@ -1,5 +1,6 @@
 // Run an HTTP/1.1 request over an already-established duplex byte stream.
 
+import { runAbortable } from './abort.ts';
 import { concat, utf8Bytes } from './bytes.ts';
 import { HttpProtocolError } from './errors.ts';
 import { TCHAR, validateFieldValueBytes, validateRequestTargetBytes } from './grammar.ts';
@@ -58,6 +59,8 @@ export const fetchOnStream = async (
   request: HttpRequest,
   prefix?: Uint8Array,
   contentDecoders?: HttpContentDecoders,
+  // Covers the exchange up to the response head. The body belongs to its reader.
+  signal?: AbortSignal,
 ): Promise<Response> => {
   // RFC 9110 §6.4.1: a HEAD response carries no body even when
   // Content-Length is set. Detecting that here is a one-line carve-out,
@@ -145,16 +148,18 @@ export const fetchOnStream = async (
 
   const writer = stream.writable.getWriter();
   try {
-    if (prefix && prefix.byteLength > 0) {
-      await writer.write(concat(prefix, headBytes));
-    } else {
-      await writer.write(headBytes);
-    }
-    if (request.body instanceof Uint8Array) {
-      await writeBytes(writer, request.body);
-    } else if (request.body !== undefined) {
-      await writeStreamBody(writer, request.body);
-    }
+    await runAbortable(signal, reason => stream.readable.cancel(reason), async () => {
+      if (prefix && prefix.byteLength > 0) {
+        await writer.write(concat(prefix, headBytes));
+      } else {
+        await writer.write(headBytes);
+      }
+      if (request.body instanceof Uint8Array) {
+        await writeBytes(writer, request.body);
+      } else if (request.body !== undefined) {
+        await writeStreamBody(writer, request.body);
+      }
+    });
   } finally {
     // Release on every exit so a write rejection doesn't pin the lock —
     // Web Streams errors the stream on rejection but does NOT release the
@@ -163,5 +168,5 @@ export const fetchOnStream = async (
     writer.releaseLock();
   }
 
-  return toWebResponse(await parseHttpResponse(stream.readable), contentDecoders);
+  return toWebResponse(await parseHttpResponse(stream.readable, signal), contentDecoders);
 };

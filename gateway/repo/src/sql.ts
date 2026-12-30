@@ -1,4 +1,5 @@
 import { SqlExpirationSweepsRepo } from './expiration-sweeps-sql.ts';
+import { restoreExternalIdentityStatement, SqlExternalIdentitiesRepo } from './external-identities-sql.ts';
 import { decodeAliasTargets, decodeAnnouncedMetadata, encodeAliasTargets, encodeAnnouncedMetadata } from './model-alias-codecs.ts';
 import { bucketForTtftMs, bucketForTpotUs } from './monitoring/performance-histogram.ts';
 import { querySqlPerformanceOverview } from './monitoring/performance-overview-sql.ts';
@@ -6,18 +7,21 @@ import { querySqlPerformanceSlices } from './monitoring/performance-slices-sql.t
 import { querySqlUsageOverview } from './monitoring/usage-overview-sql.ts';
 import { SqlOpenAIResponsesItemsRepo, SqlOpenAIResponsesSnapshotsRepo } from './openai-responses/state-sql.ts';
 import { SqlUpstreamResponsesStateRepo } from './openai-responses/upstream-state-sql.ts';
+import { restorePasskeyStatement, SqlPasskeyChallengesRepo, SqlPasskeysRepo } from './passkeys-sql.ts';
 import { SqlPluginsRepo } from './plugins-sql.ts';
 import { SqlScheduledMaintenanceRepo } from './scheduled-maintenance-sql.ts';
 import { parseServerSecret } from './server-secret.ts';
 import { generateSessionToken } from './session-tokens.ts';
 import { SqlSpilledFilesRepo } from './spilled-files-sql.ts';
 import { runStatements } from './sql-batch.ts';
+import { parseStoredJson } from './stored-json.ts';
 import type {
   AccessRecordsRepo,
   ApiKey,
   ApiKeyRepo,
   ApiKeyUpdate,
   ExpirationSweepsRepo,
+  ExternalIdentitiesRepo,
   Group,
   GroupMembership,
   GroupWithMembers,
@@ -27,6 +31,8 @@ import type {
   ClientSettingsRepo,
   ModelAliasesRepo,
   ModelAliasRecord,
+  PasskeyChallengesRepo,
+  PasskeysRepo,
   PerformanceOverviewQueryOptions,
   PerformanceSliceQuery,
   PerformanceRepo,
@@ -40,6 +46,8 @@ import type {
   OpenAIResponsesSnapshotsRepo,
   ScheduledMaintenanceRepo,
   SpilledFilesRepo,
+  SingleSignOnRepo,
+  SingleSignOnSettings,
   SiteSettings,
   SiteSettingsRepo,
   WebSearchConfigRepo,
@@ -55,6 +63,7 @@ import type {
   UserDirectory,
   UserPreferencesRepo,
   UsersRepo,
+  UsersRestoreInput,
 } from './types.ts';
 import { SqlUpstreamMetricsRepo } from './upstreams/metrics-sql.ts';
 import { SqlUpstreamModelsRepo, SqlUpstreamRepo } from './upstreams/models-sql.ts';
@@ -306,22 +315,34 @@ class SqlApiKeyRepo implements ApiKeyRepo {
 interface UserRow {
   id: number;
   username: string;
+  email: string | null;
   password_hash: string | null;
   is_admin: number;
   created_at: string;
   deleted_at: string | null;
 }
 
-const USER_COLUMNS = 'id, username, password_hash, is_admin, created_at, deleted_at';
+const USER_COLUMNS = 'id, username, email, password_hash, is_admin, created_at, deleted_at';
 
 const toUser = (row: UserRow): User => ({
   id: row.id,
   username: row.username,
+  email: row.email,
   passwordHash: row.password_hash,
   isAdmin: row.is_admin === 1,
   createdAt: row.created_at,
   deletedAt: row.deleted_at,
 });
+
+const saveUserStatement = (db: SqlDatabase, user: User) => db.prepare(
+  `INSERT INTO users (${USER_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?)
+   ON CONFLICT (id) DO UPDATE SET
+     username = excluded.username,
+     email = excluded.email,
+     password_hash = excluded.password_hash,
+     is_admin = excluded.is_admin,
+     deleted_at = excluded.deleted_at`,
+).bind(user.id, user.username, user.email, user.passwordHash, user.isAdmin ? 1 : 0, user.createdAt, user.deletedAt);
 
 class SqlUsersRepo implements UsersRepo {
   constructor(private db: SqlDatabase) {}
@@ -356,18 +377,27 @@ class SqlUsersRepo implements UsersRepo {
     return row ? toUser(row) : null;
   }
 
+  async findByEmail(email: string): Promise<User | null> {
+    const row = await this.db
+      .prepare(`SELECT ${USER_COLUMNS} FROM users WHERE email = ? AND deleted_at IS NULL`)
+      .bind(email)
+      .first<UserRow>();
+    return row ? toUser(row) : null;
+  }
+
   async createNewUser(template: Omit<User, 'id'>): Promise<User> {
     // INSERT ... SELECT computes id = MAX(id) + 1 in one statement, so
     // concurrent admin creates serialize on D1's per-database write lock and
     // pick distinct ids.
     const row = await this.db
       .prepare(
-        `INSERT INTO users (id, username, password_hash, is_admin, created_at, deleted_at)
-         SELECT COALESCE(MAX(id), 0) + 1, ?, ?, ?, ?, ? FROM users
+        `INSERT INTO users (id, username, email, password_hash, is_admin, created_at, deleted_at)
+         SELECT COALESCE(MAX(id), 0) + 1, ?, ?, ?, ?, ?, ? FROM users
          RETURNING id`,
       )
       .bind(
         template.username,
+        template.email,
         template.passwordHash,
         template.isAdmin ? 1 : 0,
         template.createdAt,
@@ -379,23 +409,7 @@ class SqlUsersRepo implements UsersRepo {
   }
 
   async save(user: User, groupIds?: readonly number[]): Promise<void> {
-    const save = this.db
-      .prepare(
-        `INSERT INTO users (${USER_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT (id) DO UPDATE SET
-           username = excluded.username,
-           password_hash = excluded.password_hash,
-           is_admin = excluded.is_admin,
-           deleted_at = excluded.deleted_at`,
-      )
-      .bind(
-        user.id,
-        user.username,
-        user.passwordHash,
-        user.isAdmin ? 1 : 0,
-        user.createdAt,
-        user.deletedAt,
-      );
+    const save = saveUserStatement(this.db, user);
     await runStatements(this.db, [save, ...(groupIds === undefined ? [] : userGroupStatements(this.db, user.id, groupIds))]);
   }
 
@@ -405,10 +419,6 @@ class SqlUsersRepo implements UsersRepo {
       .bind(new Date().toISOString(), id)
       .run();
     return (result.meta.changes ?? 0) > 0;
-  }
-
-  async deleteAll(): Promise<void> {
-    await this.db.prepare('DELETE FROM users').run();
   }
 }
 
@@ -757,32 +767,41 @@ interface SessionRow {
   user_id: number;
   created_at: string;
   last_seen_at: string;
+  expires_at: string | null;
 }
 
-const SESSION_COLUMNS = 'id, user_id, created_at, last_seen_at';
+const SESSION_COLUMNS = 'id, user_id, created_at, last_seen_at, expires_at';
 
 class SqlSessionsRepo implements SessionsRepo {
   constructor(private db: SqlDatabase) {}
 
   async getByIdAndTouch(id: string): Promise<Session | null> {
+    const now = new Date().toISOString();
     const row = await this.db
-      .prepare(`SELECT ${SESSION_COLUMNS} FROM sessions WHERE id = ?`)
-      .bind(id)
+      .prepare(`SELECT ${SESSION_COLUMNS} FROM sessions WHERE id = ? AND (expires_at IS NULL OR expires_at > ?)`)
+      .bind(id, now)
       .first<SessionRow>();
     if (!row) return null;
-    const now = new Date().toISOString();
     await this.db.prepare('UPDATE sessions SET last_seen_at = ? WHERE id = ?').bind(now, id).run();
-    return { id: row.id, userId: row.user_id, createdAt: row.created_at, lastSeenAt: now };
+    return { id: row.id, userId: row.user_id, createdAt: row.created_at, lastSeenAt: now, expiresAt: row.expires_at };
   }
 
-  async create(userId: number): Promise<Session> {
+  async create(userId: number, expiresAt: string | null): Promise<Session> {
     const id = generateSessionToken();
     const now = new Date().toISOString();
     await this.db
-      .prepare(`INSERT INTO sessions (${SESSION_COLUMNS}) VALUES (?, ?, ?, ?)`)
-      .bind(id, userId, now, now)
+      .prepare(`INSERT INTO sessions (${SESSION_COLUMNS}) VALUES (?, ?, ?, ?, ?)`)
+      .bind(id, userId, now, now, expiresAt)
       .run();
-    return { id, userId, createdAt: now, lastSeenAt: now };
+    return { id, userId, createdAt: now, lastSeenAt: now, expiresAt };
+  }
+
+  async deleteExpired(now: string): Promise<number> {
+    const result = await this.db.prepare('DELETE FROM sessions WHERE expires_at <= ?').bind(now).run();
+    if (result.meta.changes === undefined) {
+      throw new Error('SQLite driver omitted meta.changes for sessions.deleteExpired');
+    }
+    return result.meta.changes;
   }
 
   async deleteById(id: string): Promise<boolean> {
@@ -801,10 +820,6 @@ class SqlSessionsRepo implements SessionsRepo {
       .bind(userId, exceptId)
       .run();
     return result.meta.changes ?? 0;
-  }
-
-  async deleteAll(): Promise<void> {
-    await this.db.prepare('DELETE FROM sessions').run();
   }
 }
 
@@ -1275,18 +1290,71 @@ class SqlSiteSettingsRepo implements SiteSettingsRepo {
 
   async get(): Promise<SiteSettings> {
     const row = await this.db
-      .prepare('SELECT site_name FROM site_settings WHERE id = 1')
-      .first<{ site_name: string | null }>();
+      .prepare('SELECT site_name, public_origin, offload_large_request_fields FROM site_settings WHERE id = 1')
+      .first<{ site_name: string | null; public_origin: string | null; offload_large_request_fields: number | null }>();
     if (!row) throw new Error('site_settings singleton row missing');
-    return { siteName: row.site_name };
+    return {
+      siteName: row.site_name,
+      publicOrigin: row.public_origin,
+      offloadLargeRequestFields: row.offload_large_request_fields === null
+        ? null
+        : row.offload_large_request_fields === 1,
+    };
   }
 
   async save(settings: SiteSettings): Promise<void> {
     await this.db
       .prepare(`UPDATE site_settings
-         SET site_name = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         SET site_name = ?, public_origin = ?, offload_large_request_fields = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
          WHERE id = 1`)
-      .bind(settings.siteName)
+      .bind(
+        settings.siteName,
+        settings.publicOrigin,
+        settings.offloadLargeRequestFields === null ? null : (settings.offloadLargeRequestFields ? 1 : 0),
+      )
+      .run();
+  }
+}
+
+const parseDefaultGroupIds = (raw: string): number[] => {
+  const parsed = parseStoredJson<unknown>(raw, 'single_sign_on_settings.default_group_ids_json is malformed');
+  if (!Array.isArray(parsed) || !parsed.every(id => typeof id === 'number' && Number.isInteger(id) && id > 0)) {
+    throw new Error('single_sign_on_settings.default_group_ids_json must be a JSON array of positive integers');
+  }
+  return parsed;
+};
+
+class SqlSingleSignOnRepo implements SingleSignOnRepo {
+  constructor(private db: SqlDatabase) {}
+
+  async get(): Promise<SingleSignOnSettings> {
+    const row = await this.db
+      .prepare(`SELECT enabled, provider_name, issuer, client_id, client_secret, scopes, default_group_ids_json, session_ttl_hours
+         FROM single_sign_on_settings WHERE id = 1`)
+      .first<{ enabled: number; provider_name: string; issuer: string; client_id: string; client_secret: string; scopes: string; default_group_ids_json: string; session_ttl_hours: number }>();
+    if (!row) throw new Error('single_sign_on_settings singleton row missing');
+    return {
+      enabled: row.enabled === 1,
+      providerName: row.provider_name,
+      issuer: row.issuer,
+      clientId: row.client_id,
+      clientSecret: row.client_secret,
+      scopes: row.scopes,
+      defaultGroupIds: parseDefaultGroupIds(row.default_group_ids_json),
+      sessionTtlHours: row.session_ttl_hours,
+    };
+  }
+
+  async save(settings: SingleSignOnSettings): Promise<void> {
+    await this.db
+      .prepare(`UPDATE single_sign_on_settings
+         SET enabled = ?, provider_name = ?, issuer = ?, client_id = ?, client_secret = ?, scopes = ?,
+             default_group_ids_json = ?, session_ttl_hours = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE id = 1`)
+      .bind(
+        settings.enabled ? 1 : 0, settings.providerName, settings.issuer, settings.clientId, settings.clientSecret, settings.scopes,
+        JSON.stringify(settings.defaultGroupIds), settings.sessionTtlHours,
+      )
       .run();
   }
 }
@@ -1919,6 +1987,9 @@ class SqlAgentSetupRepo implements AgentSetupRepository {
 export class SqlRepo implements Repo {
   upstreamMetrics: SqlUpstreamMetricsRepo;
   users: UsersRepo;
+  externalIdentities: ExternalIdentitiesRepo;
+  passkeys: PasskeysRepo;
+  passkeyChallenges: PasskeyChallengesRepo;
   userPreferences: UserPreferencesRepo;
   groups: GroupsRepo;
   accessRecords: AccessRecordsRepo;
@@ -1928,6 +1999,7 @@ export class SqlRepo implements Repo {
   webSearchUsage: WebSearchUsageRepo;
   performance: PerformanceRepo;
   siteSettings: SiteSettingsRepo;
+  singleSignOn: SingleSignOnRepo;
   clientSettings: ClientSettingsRepo;
   webSearchConfig: WebSearchConfigRepo;
   upstreams: UpstreamRepo;
@@ -1949,7 +2021,7 @@ export class SqlRepo implements Repo {
     // snapshot, including when another request creates or deletes a group.
     const { results } = await this.db.prepare(`
       SELECT 'user' AS kind, id, json_object(
-        'id', id, 'username', username, 'password_hash', password_hash,
+        'id', id, 'username', username, 'email', email, 'password_hash', password_hash,
         'is_admin', is_admin,
         'created_at', created_at, 'deleted_at', deleted_at
       ) AS record FROM users WHERE deleted_at IS NULL
@@ -1982,9 +2054,24 @@ export class SqlRepo implements Repo {
     return { users, groups, memberships };
   }
 
+  async restoreUsers({ mode, users, externalIdentities, passkeys }: UsersRestoreInput): Promise<void> {
+    if (!this.db.batch) throw new Error('restoreUsers requires atomic SQL batch support');
+    await this.db.batch([
+      ...(mode === 'replace'
+        ? ['passkey_challenges', 'passkeys', 'sessions', 'external_identities', 'users'].map(table => this.db.prepare(`DELETE FROM ${table}`))
+        : []),
+      ...users.map(user => saveUserStatement(this.db, user)),
+      ...externalIdentities.map(identity => restoreExternalIdentityStatement(this.db, identity)),
+      ...passkeys.map(passkey => restorePasskeyStatement(this.db, passkey)),
+    ]);
+  }
+
   constructor(private readonly db: SqlDatabase, fileStore?: FileStore) {
     this.upstreamMetrics = new SqlUpstreamMetricsRepo(db);
     this.users = new SqlUsersRepo(db);
+    this.externalIdentities = new SqlExternalIdentitiesRepo(db);
+    this.passkeys = new SqlPasskeysRepo(db);
+    this.passkeyChallenges = new SqlPasskeyChallengesRepo(db);
     this.userPreferences = new SqlUserPreferencesRepo(db);
     this.groups = new SqlGroupsRepo(db);
     this.accessRecords = new SqlAccessRecordsRepo(db);
@@ -1994,6 +2081,7 @@ export class SqlRepo implements Repo {
     this.webSearchUsage = new SqlWebSearchUsageRepo(db);
     this.performance = new SqlPerformanceRepo(db);
     this.siteSettings = new SqlSiteSettingsRepo(db);
+    this.singleSignOn = new SqlSingleSignOnRepo(db);
     this.clientSettings = new SqlClientSettingsRepo(db);
     this.webSearchConfig = new SqlWebSearchConfigRepo(db);
     this.upstreams = new SqlUpstreamRepo(db);

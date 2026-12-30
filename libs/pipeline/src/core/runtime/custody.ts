@@ -45,7 +45,13 @@ const pruneCancelNode = (node: CancelNode): void => {
     if (current.leases > 0 || current.controller !== null) return;
     if (current.children !== null && current.children.size > 0) return;
     const parent: CancelNode | null = current.parent;
-    if (parent === null) return;
+    if (parent === null) {
+      if (current.externalSignal !== null && current.externalListener !== null) {
+        current.externalSignal.removeEventListener('abort', current.externalListener);
+        current.externalListener = null;
+      }
+      return;
+    }
     parent.children?.delete(current);
     current.parent = null;
     current = parent;
@@ -57,9 +63,11 @@ export const abortCancelNode = (node: CancelNode, hasReason: boolean, reason: un
   node.aborted = true;
   node.hasReason = hasReason;
   node.reason = reason;
-  if (node.parent !== null) {
-    node.parent.children?.delete(node);
+  const parent = node.parent;
+  if (parent !== null) {
+    parent.children?.delete(node);
     node.parent = null;
+    pruneCancelNode(parent);
   }
   if (node.controller !== null) {
     if (hasReason) node.controller.abort(reason);
@@ -155,7 +163,7 @@ export interface CallRecord {
   readonly cancelNode: CancelNode;
   readonly resProvides: NormalizedSpec | null;
   readonly resConsumes: readonly string[] | null;
-  owner: ScopeState;
+  owner: CustodyState;
   state: 'pending' | 'fulfilled' | 'rejected';
   cancelled: boolean;
   // Populated only when `assertions` is enabled for open-set handoff verification.
@@ -165,49 +173,56 @@ export interface CallRecord {
   cancelReject: ((reason: unknown) => void) | null;
 }
 
-export interface ScopeState extends ResourceOwner {
+export interface CustodyState extends ResourceOwner {
   readonly assertions: boolean;
-  readonly cancelNode: CancelNode;
   readonly submitBackground: BackgroundSubmitter;
-  readonly onLog: LogSink | undefined;
   // Single-call inline slot avoids allocating a `Map` on linear single-hop stages;
   // overflows into `activeCallsMap` only when a second concurrent call is active.
   singleCallPromise: Promise<unknown> | null;
   singleCallRecord: CallRecord | null;
   activeCallsMap: Map<Promise<unknown>, CallRecord> | null;
   closed: boolean;
-  hasCancelLease: boolean;
+}
+
+export interface ScopeState extends CustodyState {
+  readonly cancelNode: CancelNode;
+  readonly onLog: LogSink | undefined;
 }
 
 const EMPTY_RESOURCES: ReadonlySet<ResourceInternal> = new Set();
+
+export const createCustodyState = (
+  assertions: boolean,
+  submitBackground: BackgroundSubmitter,
+): CustodyState => ({
+  assertions,
+  assertValue: assertions ? freezeValue : null,
+  submitBackground,
+  submitDispose: promise => submitBackground(promise, 'resource-dispose'),
+  ownedResources: null,
+  singleCallPromise: null,
+  singleCallRecord: null,
+  activeCallsMap: null,
+  closed: false,
+});
 
 export const createScopeState = (
   assertions: boolean,
   cancelNode: CancelNode,
   submitBackground: BackgroundSubmitter,
   onLog: LogSink | undefined,
-  hasCancelLease = false,
 ): ScopeState => ({
-  assertions,
-  assertValue: assertions ? freezeValue : null,
+  ...createCustodyState(assertions, submitBackground),
   cancelNode,
-  submitBackground,
-  submitDispose: promise => submitBackground(promise, 'resource-dispose'),
   onLog,
-  ownedResources: null,
-  singleCallPromise: null,
-  singleCallRecord: null,
-  activeCallsMap: null,
-  closed: false,
-  hasCancelLease,
 });
 
-export const getActiveCall = (state: ScopeState, promise: Promise<unknown>): CallRecord | undefined => {
+export const getActiveCall = (state: CustodyState, promise: Promise<unknown>): CallRecord | undefined => {
   if (state.activeCallsMap !== null) return state.activeCallsMap.get(promise);
   return state.singleCallPromise === promise ? (state.singleCallRecord ?? undefined) : undefined;
 };
 
-const addActiveCall = (state: ScopeState, promise: Promise<unknown>, record: CallRecord): void => {
+const addActiveCall = (state: CustodyState, promise: Promise<unknown>, record: CallRecord): void => {
   if (state.activeCallsMap !== null) {
     state.activeCallsMap.set(promise, record);
     return;
@@ -225,7 +240,7 @@ const addActiveCall = (state: ScopeState, promise: Promise<unknown>, record: Cal
   state.activeCallsMap = map;
 };
 
-const deleteActiveCall = (state: ScopeState, promise: Promise<unknown>): void => {
+const deleteActiveCall = (state: CustodyState, promise: Promise<unknown>): void => {
   if (state.activeCallsMap !== null) {
     state.activeCallsMap.delete(promise);
     return;
@@ -236,18 +251,18 @@ const deleteActiveCall = (state: ScopeState, promise: Promise<unknown>): void =>
   }
 };
 
-export const activeCallCount = (state: ScopeState): number => {
+export const activeCallCount = (state: CustodyState): number => {
   if (state.activeCallsMap !== null) return state.activeCallsMap.size;
   return state.singleCallPromise === null ? 0 : 1;
 };
 
-export const takeActiveCallEntries = (state: ScopeState): Array<[Promise<unknown>, CallRecord]> => {
+export const takeActiveCallEntries = (state: CustodyState): Array<[Promise<unknown>, CallRecord]> => {
   if (state.activeCallsMap !== null) return [...state.activeCallsMap.entries()];
   if (state.singleCallPromise !== null) return [[state.singleCallPromise, state.singleCallRecord!]];
   return [];
 };
 
-export const assertScopeOpen = (state: ScopeState, op: string): void => {
+export const assertScopeOpen = (state: CustodyState, op: string): void => {
   if (state.closed) throw new Error(`Cannot call ${op} on an exited or closed scope`);
 };
 
@@ -290,8 +305,17 @@ export const prepareOutbound = (owner: ScopeState, values: Record<string, unknow
   return discovered;
 };
 
-export const discardResources = (owner: ScopeState, resources: Iterable<ResourceInternal>): void => {
+export const discardResources = (owner: CustodyState, resources: Iterable<ResourceInternal>): void => {
   for (const resource of resources) discardResource(owner, resource, false);
+};
+
+const createExternalChildCancelNode = (externalSignal: AbortSignal): CancelNode => {
+  const root = createRootCancelNode(externalSignal);
+  // Zero lease on the wrapper root so `pruneCancelNode` detaches the external
+  // `abort` listener once `root.children` empties (on `abortCancelNode`, or on
+  // `releaseCancelNode` when no node in the child subtree materialized `controller`).
+  root.leases = 0;
+  return createChildCancelNode(root);
 };
 
 export const launchChildCall = (
@@ -301,8 +325,11 @@ export const launchChildCall = (
   resConsumes: readonly string[] | null,
   executeChild: (childCancelNode: CancelNode) => Promise<StageResult>,
   validateRootResponseSpec?: NormalizedSpec,
+  externalSignal?: AbortSignal,
 ): Promise<Record<string, unknown>> => {
-  const childCancelNode = createChildCancelNode(caller.cancelNode);
+  const childCancelNode = externalSignal !== undefined
+    ? createExternalChildCancelNode(externalSignal)
+    : createChildCancelNode(caller.cancelNode);
 
   let resolveCall!: (value: Record<string, unknown>) => void;
   let rejectCall!: (reason: unknown) => void;
@@ -369,8 +396,8 @@ export const launchChildCall = (
 };
 
 export const transferCallOwnership = (
-  fromOwner: ScopeState,
-  toOwner: ScopeState,
+  fromOwner: CustodyState,
+  toOwner: CustodyState,
   promise: Promise<unknown>,
   record: CallRecord,
 ): void => {
@@ -389,7 +416,7 @@ export const transferCallOwnership = (
 // any transferred resources and severs the dependency edge so background
 // teardown panics route to `waitUntil` + `onBackgroundError` (`'cancelled-call'`),
 // keeping winning sibling attempts and callers isolated.
-export const cancelCallRecord = (owner: ScopeState, promise: Promise<unknown>, record: CallRecord): void => {
+export const cancelCallRecord = (owner: CustodyState, promise: Promise<unknown>, record: CallRecord): void => {
   deleteActiveCall(owner, promise);
   abortCancelNode(record.cancelNode, false, undefined);
   record.cancelled = true;
@@ -418,7 +445,7 @@ export const releaseContinuation = (owner: ScopeState, promise: Promise<unknown>
 };
 
 export const hasUnfulfilledResource = (
-  state: ScopeState,
+  state: CustodyState,
   excluded?: ReadonlySet<ResourceInternal>,
 ): boolean => {
   if (state.ownedResources === null) return false;
@@ -430,7 +457,7 @@ export const hasUnfulfilledResource = (
 };
 
 export const settleOwnedResourcesOnExit = (
-  state: ScopeState,
+  state: CustodyState,
   errorPrefix: string,
   excluded?: ReadonlySet<ResourceInternal>,
 ): void => {
@@ -444,33 +471,25 @@ export const settleOwnedResourcesOnExit = (
   }
 };
 
-const releaseOwnCancelLease = (state: ScopeState): void => {
-  if (!state.hasCancelLease) return;
-  state.hasCancelLease = false;
-  releaseCancelNode(state.cancelNode);
-};
-
 // Abort active child calls BEFORE discarding owned resources so leaf I/O
 // producers observe `signal.aborted === true` synchronously before any
 // resource `dispose()` runs.
-export const cleanupScopeAbnormalExit = (state: ScopeState): void => {
+export const cleanupScopeAbnormalExit = (state: CustodyState): void => {
   state.closed = true;
   for (const [promise, record] of takeActiveCallEntries(state)) cancelCallRecord(state, promise, record);
   if (state.ownedResources !== null && state.ownedResources.size > 0) {
     discardResources(state, [...state.ownedResources]);
   }
-  releaseOwnCancelLease(state);
 };
 
-export const checkChildNormalExit = (state: ScopeState): void => {
+export const checkChildNormalExit = (
+  state: CustodyState,
+  errorPrefix: string,
+): void => {
   state.closed = true;
-  try {
-    const remaining = activeCallCount(state);
-    if (remaining > 0) {
-      throw new Error(`Resource scope exited with ${remaining} uncancelled child call(s)`);
-    }
-    settleOwnedResourcesOnExit(state, 'Resource scope exited');
-  } finally {
-    releaseOwnCancelLease(state);
+  const remaining = activeCallCount(state);
+  if (remaining > 0) {
+    throw new Error(`${errorPrefix} with ${remaining} uncancelled child call(s)`);
   }
+  settleOwnedResourcesOnExit(state, errorPrefix);
 };

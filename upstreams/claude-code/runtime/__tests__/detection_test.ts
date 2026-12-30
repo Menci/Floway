@@ -1,11 +1,8 @@
 import { describe, expect, test } from 'vitest';
 
-import {
-  detectClaudeCodeTerminalSentinel,
-  isClaudeCodeShapedRequest,
-  parseMetadataUserID,
-} from '../src/detection.ts';
+import { detectClaudeCodeTerminalSentinel } from '../src/terminal-sentinel.ts';
 import type { AnthropicMessagesPayload, AnthropicMessagesTextBlockParam } from '@floway-dev/protocols/anthropic-messages';
+import { isClaudeCodeShapedRequest, parseMetadataUserID } from '@floway-dev/upstream/client-profiles';
 
 const validUserIdLegacy
   = 'user_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'

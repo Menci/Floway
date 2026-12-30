@@ -1,7 +1,7 @@
 import { v5 as uuidV5 } from 'uuid';
 
 import {
-  isLazyText,
+  isJsonObject,
   type TextValue,
 } from '@floway-dev/json-shared';
 import type {
@@ -12,6 +12,12 @@ import type {
   OpenAIResponsesStreamEventEx,
   OpenAIResponsesTool,
 } from '@floway-dev/protocols/openai-responses';
+
+export type ChatGPTResponsesLiteInput<TText extends TextValue = string> =
+  Omit<CanonicalOpenAIResponsesPayload<TText>, 'instructions' | 'tools'> & {
+    instructions?: string | null;
+    tools?: OpenAIResponsesTool[] | null;
+  };
 
 export interface ChatGPTResponsesLiteRequest<TText extends TextValue = string> {
   body: CanonicalOpenAIResponsesPayload<TText>;
@@ -33,20 +39,17 @@ const BASE_INSTRUCTIONS_CONTENT_KIND = 'model.base_instructions';
 // https://www.rfc-editor.org/rfc/rfc9562.html#name-namespace-id-usage-and-allo
 const UUID_NAMESPACE_OID = '6ba7b812-9dad-11d1-80b4-00c04fd430c8';
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
 const isCallableTool = (
   value: unknown,
 ): value is Extract<OpenAIResponsesTool, { type: 'function' | 'custom' }> =>
-  isRecord(value)
+  isJsonObject(value)
   && (value.type === 'function' || value.type === 'custom')
   && typeof value.name === 'string';
 
 const isNamespaceTool = (
   value: unknown,
 ): value is Extract<OpenAIResponsesTool, { type: 'namespace' }> =>
-  isRecord(value)
+  isJsonObject(value)
   && value.type === 'namespace'
   && typeof value.name === 'string'
   && typeof value.description === 'string'
@@ -55,7 +58,7 @@ const isNamespaceTool = (
 const isAdditionalToolsItem = (
   value: unknown,
 ): value is OpenAIResponsesInputAdditionalToolsItem =>
-  isRecord(value)
+  isJsonObject(value)
   && value.type === 'additional_tools'
   && value.role === 'developer'
   && Array.isArray(value.tools)
@@ -147,21 +150,19 @@ const removeLiteImageDetail = <TText extends TextValue>(
 };
 
 const extractMovedFields = <TText extends TextValue>(
-  body: CanonicalOpenAIResponsesPayload<TText>,
+  body: ChatGPTResponsesLiteInput<TText>,
 ): ChatGPTResponsesLiteRequest<TText>['movedFields'] => ({
-  ...(Array.isArray(body.tools) ? { tools: body.tools as OpenAIResponsesTool[] } : {}),
+  ...(Array.isArray(body.tools) ? { tools: body.tools } : {}),
   ...(typeof body.instructions === 'string' && body.instructions.length > 0 ? { instructions: body.instructions } : {}),
 });
 
 export const encodeChatGPTResponsesLiteRequest = <TText extends TextValue = string>(
-  body: CanonicalOpenAIResponsesPayload<TText>,
+  body: ChatGPTResponsesLiteInput<TText>,
   threadId: string,
 ): ChatGPTResponsesLiteRequest<TText> => {
-  if (isLazyText(body.instructions)) {
-    throw new TypeError('Responses Lite requires unspilled instructions before encoding');
-  }
-  const next: CanonicalOpenAIResponsesPayload<TText> = { ...body };
-  const topLevelTools = Array.isArray(body.tools) ? body.tools as OpenAIResponsesTool[] : [];
+  const { instructions: bodyInstructions, tools: bodyTools, ...restBody } = body;
+  const next: CanonicalOpenAIResponsesPayload<TText> = { ...restBody };
+  const topLevelTools = Array.isArray(bodyTools) ? bodyTools : [];
   const input: CanonicalOpenAIResponsesInputItem<TText>[] = [...body.input];
   const threadNamespace = uuidV5(threadId, UUID_NAMESPACE_OID);
 
@@ -170,21 +171,17 @@ export const encodeChatGPTResponsesLiteRequest = <TText extends TextValue = stri
   // or an empty prefix when neither top-level tools nor any positional
   // `additional_tools` item is present.
   // https://developers.openai.com/api/docs/guides/tools-tool-search#add-tools-at-a-specific-point-in-the-input
-  const needsToolsPrefix = Array.isArray(body.tools) || !body.input.some(isAdditionalToolsItem);
+  const needsToolsPrefix = Array.isArray(bodyTools) || !body.input.some(isAdditionalToolsItem);
   if (needsToolsPrefix) {
     input.unshift(makeAdditionalToolsItem(toolsForLite(topLevelTools), threadNamespace) as CanonicalOpenAIResponsesInputItem<TText>);
   }
-  if (Array.isArray(body.tools) || body.tools === null) delete next.tools;
 
-  if (typeof body.instructions === 'string' && body.instructions.length > 0) {
+  if (typeof bodyInstructions === 'string' && bodyInstructions.length > 0) {
     input.splice(
       needsToolsPrefix ? 1 : 0,
       0,
-      makeBaseInstructionsMessage(body.instructions, threadNamespace) as CanonicalOpenAIResponsesInputItem<TText>,
+      makeBaseInstructionsMessage(bodyInstructions, threadNamespace) as CanonicalOpenAIResponsesInputItem<TText>,
     );
-    delete next.instructions;
-  } else if (body.instructions === undefined || body.instructions === null || body.instructions === '') {
-    delete next.instructions;
   }
 
   next.input = input.map(removeLiteImageDetail);
@@ -193,7 +190,7 @@ export const encodeChatGPTResponsesLiteRequest = <TText extends TextValue = stri
   // https://github.com/openai/codex/blob/b1e72963c3b71a9265a551e54beff078384efed9/codex-rs/core/src/client.rs#L876-L1000
   next.parallel_tool_calls = false;
   next.reasoning = {
-    ...(isRecord(body.reasoning) ? body.reasoning : {}),
+    ...(isJsonObject(body.reasoning) ? body.reasoning : {}),
     context: 'all_turns',
   };
   return {

@@ -1,5 +1,6 @@
 import { openaiResponsesInputError } from './errors.ts';
-import type { TextValue } from '@floway-dev/json-shared';
+import { openaiResponsesTargetPicker } from './shape.ts';
+import { isJsonObject, readSafeJsonInteger, type TextValue } from '@floway-dev/json-shared';
 import type {
   CanonicalOpenAIResponsesInputItem,
   CanonicalOpenAIResponsesPayload,
@@ -10,7 +11,7 @@ import type {
   OpenAIResponsesTool,
   OpenAIResponsesToolChoice,
 } from '@floway-dev/protocols/openai-responses';
-import type { UpstreamOptionValues } from '@floway-dev/upstream';
+import type { UpstreamModel } from '@floway-dev/upstream';
 
 const CLIENT_NAMESPACE = 'collaboration';
 // Shared ordinary namespace spelling used by deployed Codex gateways.
@@ -19,9 +20,6 @@ const UPSTREAM_NAMESPACE = 'collaboration-optimize';
 // Codex dispatches these message actions locally when the marker is empty.
 // https://github.com/openai/codex/blob/c4f42d161ae44a8d696ee9fb595709661979d187/codex-rs/core/src/tools/router.rs#L31-L55
 const MESSAGE_ACTIONS = new Set(['spawn_agent', 'send_message', 'followup_task']);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const toolInventories = (
   payload: CanonicalOpenAIResponsesPayload<TextValue>,
@@ -74,9 +72,9 @@ const upstreamNamespace = (occupied: ReadonlySet<string>): string => {
 };
 
 const stripMessageEncryption = <T extends OpenAIResponsesTool>(tool: T): T => {
-  if (tool.type !== 'function' || !MESSAGE_ACTIONS.has(tool.name) || !isRecord(tool.parameters)) return tool;
+  if (tool.type !== 'function' || !MESSAGE_ACTIONS.has(tool.name) || !isJsonObject(tool.parameters)) return tool;
   const properties = tool.parameters.properties;
-  if (!isRecord(properties) || !isRecord(properties.message)) return tool;
+  if (!isJsonObject(properties) || !isJsonObject(properties.message)) return tool;
   const { encrypted: _encrypted, ...message } = properties.message;
   return {
     ...tool,
@@ -128,7 +126,7 @@ const rewriteToolChoice = (
   names: ReadonlySet<string>,
   flatNames: ReadonlySet<string>,
 ): OpenAIResponsesToolChoice | null => {
-  if (!isRecord(toolChoice)) return toolChoice;
+  if (!isJsonObject(toolChoice)) return toolChoice;
   const rewrite = (value: Record<string, unknown>): Record<string, unknown> => {
     if (value.type === 'namespace' && value.name === fromNamespace) return { ...value, name: toNamespace };
     if (value.type !== 'function' && value.type !== 'custom') return value;
@@ -143,7 +141,7 @@ const rewriteToolChoice = (
   };
   const rewritten = rewrite(toolChoice);
   return (Array.isArray(rewritten.tools)
-    ? { ...rewritten, tools: rewritten.tools.map(tool => (isRecord(tool) ? rewrite(tool) : tool)) }
+    ? { ...rewritten, tools: rewritten.tools.map(tool => (isJsonObject(tool) ? rewrite(tool) : tool)) }
     : rewritten) as OpenAIResponsesToolChoice;
 };
 
@@ -246,7 +244,11 @@ interface CollaborationCarrierFields {
 }
 
 // https://github.com/lidge-jun/opencodex/blob/e45692f8d8e4dedfb4e9b0217fc245080fb2fba8/src/responses/plaintext-v2-agent-messages.ts#L827-L902
-export const createClientEventRestorer = (targetNamespace: string, names: ReadonlySet<string>) => {
+export const createClientEventRestorer = (targetNamespace: string, declaredNames: ReadonlySet<string>) => {
+  // Translation has already resolved each call's namespace. Only native
+  // Responses upstreams may echo qualified names like namespace__tool.
+  const translated = targetNamespace === CLIENT_NAMESPACE;
+  const names = translated ? new Set<string>() : declaredNames;
   type Binding = { name?: string; namespace?: string; encrypted: boolean; keys: Set<string> };
   const bindings = new Map<string, Binding>();
   const IDENTITY_TYPES = new Set(['function_call', 'response.function_call_arguments.done']);
@@ -255,7 +257,7 @@ export const createClientEventRestorer = (targetNamespace: string, names: Readon
     identity: Pick<CollaborationCarrierFields, 'namespace' | 'name'>,
   ): { readonly namespace?: string | null; readonly name?: string } => {
     const name = identity.name;
-    if (typeof name !== 'string') return identity;
+    if (translated || typeof name !== 'string') return identity;
     if (identity.namespace !== undefined && identity.namespace !== null) return identity;
     for (const separator of ['__', '.']) {
       const at = name.lastIndexOf(separator);
@@ -314,14 +316,16 @@ export const createClientEventRestorer = (targetNamespace: string, names: Readon
 
   return (event: OpenAIResponsesStreamEventEx): OpenAIResponsesStreamEventEx => {
     if (event.type === 'response.output_item.added' || event.type === 'response.output_item.done') {
+      const outputIndex = readSafeJsonInteger(event.output_index);
       const item: OpenAIResponsesOutputItemEx = event.item.type === 'function_call'
-        ? bind<OpenAIResponsesOutputFunctionCallEx>(event.item, event.output_index)
+        ? bind<OpenAIResponsesOutputFunctionCallEx>(event.item, outputIndex)
         : event.item;
       return { ...event, item: clientItem(item, targetNamespace, names) };
     }
     if (event.type === 'response.function_call_arguments.delta' || event.type === 'response.function_call_arguments.done') {
-      const bound: typeof event & CollaborationCarrierFields = bind(event, event.output_index);
-      const identity = bindings.get(`id:${event.item_id}`) ?? bindings.get(`index:${event.output_index}`);
+      const outputIndex = readSafeJsonInteger(event.output_index);
+      const bound: typeof event & CollaborationCarrierFields = bind(event, outputIndex);
+      const identity = bindings.get(`id:${event.item_id}`) ?? (outputIndex === undefined ? undefined : bindings.get(`index:${outputIndex}`));
       if (identity?.namespace !== targetNamespace) return event;
       const restored = {
         ...bound,
@@ -356,9 +360,17 @@ export const createClientEventRestorer = (targetNamespace: string, names: Readon
 
 export const rewriteCollaborationShimPayload = <TText extends TextValue = string>(
   payload: CanonicalOpenAIResponsesPayload<TText>,
-  options: UpstreamOptionValues,
+  model: UpstreamModel,
 ) => {
-  if (options.openaiResponsesCollaboration !== 'shim') {
+  const targetApi = openaiResponsesTargetPicker.pick(model.endpoints);
+  // Non-Responses targets (Chat Completions, Anthropic Messages, Gemini) cannot
+  // execute OpenAI's encrypted `collaboration` protocol, and `@floway-dev/translate`
+  // does not emit `encrypted_function_args`. Codex only dispatches a `collaboration`
+  // message action as plaintext when `encrypted_function_args` is explicitly `[]`
+  // (omitting it routes into the encrypted path), so translated targets always
+  // engage the shim regardless of `model.options.openaiResponsesCollaboration`.
+  // https://github.com/openai/codex/blob/57b32ed83238b3c8fdad56b4049dc4e7534ce341/codex-rs/core/src/tools/router.rs#L75-L92
+  if (targetApi === 'openaiResponses' && model.options.openaiResponsesCollaboration !== 'shim') {
     return { kind: 'unchanged' as const };
   }
   if (!hasCollaborationNamespace(payload)) {
@@ -383,7 +395,13 @@ export const rewriteCollaborationShimPayload = <TText extends TextValue = string
     }
   }
 
-  const targetNamespace = upstreamNamespace(namespaceNames(payload));
+  // Only a native OpenAI Responses upstream reserves the `collaboration`
+  // namespace for encrypted execution. Translation already flattens tool names
+  // and restores their original namespaces on return, so keeping
+  // `CLIENT_NAMESPACE` preserves stable translated names.
+  const targetNamespace = targetApi === 'openaiResponses'
+    ? upstreamNamespace(namespaceNames(payload))
+    : CLIENT_NAMESPACE;
   const projectedInput: CanonicalOpenAIResponsesInputItem<TText>[] = [];
   for (const item of payload.input) {
     const projected = projectRequestItem(item, targetNamespace, names, flatNames);

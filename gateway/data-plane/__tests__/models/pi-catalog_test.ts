@@ -32,11 +32,11 @@ describe('Pi model catalog', () => {
     ], 'https://gateway.example/v1', 'floway').models).toEqual([]);
   });
 
-  test('publishes only advertised named efforts and hides mandatory reasoning off', () => {
-    const mapped = catalogModel({ generation: { reasoning: { effort: { supported: ['low', 'medium', 'high'], default: 'medium' }, mandatory: true } } });
+  test('publishes only advertised named efforts and derives off from can_disable', () => {
+    const mapped = catalogModel({ generation: { reasoning: { effort: { supported: ['low', 'medium', 'high'], default: 'medium' } } } });
     expect(mapped.thinkingLevelMap).toEqual({ off: null, minimal: null, low: 'low', medium: 'medium', high: 'high', xhigh: null, max: null });
     expect(mapped.reasoning).toBe(true);
-    const disabled = catalogModel({ generation: { reasoning: { effort: { supported: ['none', 'high', 'max'], default: 'high' } } } });
+    const disabled = catalogModel({ generation: { reasoning: { effort: { supported: ['high', 'max'], default: 'high' }, can_disable: true } } });
     expect(disabled.thinkingLevelMap.off).toBe('none');
     expect(disabled.thinkingLevelMap.max).toBe('max');
   });
@@ -54,17 +54,17 @@ describe('Pi model catalog', () => {
   });
 
   test('selects native Anthropic for budget models and bounds every selectable budget', () => {
-    const mapped = catalogModel({ generation: { reasoning: { budget_tokens: { min: 4096, max: 10000 } } } });
+    const mapped = catalogModel({ generation: { reasoning: { budget_tokens: { min: 4096, max: 10000 }, can_disable: true } } });
     expect(mapped.api).toBe('anthropic-messages');
     expect(mapped.thinkingBudgets).toEqual({ minimal: 4096, low: 4096, medium: 8192, high: 10000 });
     expect(mapped.thinkingLevelMap.off).toBe('off');
-    const adaptive = catalogModel({ generation: { reasoning: { adaptive: true } } });
+    const adaptive = catalogModel({ generation: { reasoning: { adaptive: true, can_disable: true } } });
     expect(adaptive.api).toBe('anthropic-messages');
     expect(adaptive.compat).toEqual({ forceAdaptiveThinking: true });
     expect(adaptive.thinkingLevelMap).toEqual({ off: 'off', minimal: null, low: null, medium: null, high: 'high', xhigh: null, max: null });
     expect(adaptive.payloadRemovals).toEqual([['output_config', 'effort']]);
-    const mandatory = catalogModel({ generation: { reasoning: { adaptive: true, mandatory: true } } });
-    expect(mandatory.thinkingLevelMap.off).toBe(null);
+    const nonDisableable = catalogModel({ generation: { reasoning: { adaptive: true } } });
+    expect(nonDisableable.thinkingLevelMap.off).toBe(null);
   });
 
   test('rejects a budget that cannot fit the native answer ceiling', () => {

@@ -2,7 +2,6 @@ import { expect, test } from 'vitest';
 
 import { DumpAccumulator, type DumpUpstreamLookup } from '../src/accumulator.ts';
 import { initDumpBroker, initDumpStore } from '../src/registry.ts';
-import { readStreamBytes } from '../src/stream.ts';
 import { installDumpStubs } from './test-fixtures.ts';
 import type { DumpUpstreamRef } from '@floway-dev/gateway-contracts';
 
@@ -27,8 +26,6 @@ const makeSnapshot = () => ({
   method: 'POST',
   path: '/v1/chat/completions',
   headers: [['content-type', 'application/json']] as Array<[string, string]>,
-  bodyByteLength: 2,
-  streamError: null,
 });
 
 const makeUpstreamRecord = (id: string, name: string): DumpUpstreamRef => ({
@@ -62,7 +59,6 @@ test('DumpAccumulator stamps TTFT only when writeCaptured marks the response str
   const dump = new DumpAccumulator(
     buildApiKey(),
     makeSnapshot(),
-    new Uint8Array([123, 125]),
     Date.now(),
     { repo: makeUpstreamLookup(), dumpStore: stubs.store, dumpBroker: stubs.broker },
   );
@@ -87,7 +83,6 @@ test('DumpAccumulator leaves TTFT absent on a non-streaming response even when u
   const dump = new DumpAccumulator(
     buildApiKey(),
     makeSnapshot(),
-    new Uint8Array([123, 125]),
     Date.now(),
     { repo: makeUpstreamLookup(), dumpStore: stubs.store, dumpBroker: stubs.broker },
   );
@@ -114,7 +109,6 @@ test('DumpAccumulator accumulates multi-turn success tokens and retains the firs
   const dump = new DumpAccumulator(
     buildApiKey(),
     makeSnapshot(),
-    new Uint8Array([123, 125]),
     Date.now(),
     { repo, dumpStore: stubs.store, dumpBroker: stubs.broker },
   );
@@ -162,7 +156,6 @@ test('DumpAccumulator selects the last exchange matching winning upstreamId for 
   const dump = new DumpAccumulator(
     buildApiKey(),
     makeSnapshot(),
-    new Uint8Array([123, 125]),
     Date.now(),
     { repo, dumpStore: stubs.store, dumpBroker: stubs.broker },
   );
@@ -190,8 +183,8 @@ test('DumpAccumulator selects the last exchange matching winning upstreamId for 
   expect(record.response.upstream?.status).toBe(200);
   expect(record.response.upstream?.headers).toEqual([['content-type', 'application/json'], ['x-turn', '2']]);
   expect(record.response.upstream?.body.type).toBe('bytes');
-  if (record.response.upstream?.body.type === 'bytes') {
-    expect(textDecoder.decode(record.response.upstream.body.body)).toBe('{"winner":"turn2"}');
+  if (record.response.upstream?.body.type === 'bytes' && record.response.upstream.body.body.kind === 'bytes') {
+    expect(textDecoder.decode(record.response.upstream.body.body.bytes)).toBe('{"winner":"turn2"}');
   }
 });
 
@@ -200,7 +193,6 @@ test('DumpAccumulator awaits streaming httpCapture request bodies before persist
   const dump = new DumpAccumulator(
     buildApiKey(),
     makeSnapshot(),
-    new Uint8Array([123, 125]),
     Date.now(),
     { repo: makeUpstreamLookup(), dumpStore: stubs.store, dumpBroker: stubs.broker },
   );
@@ -247,5 +239,57 @@ test('DumpAccumulator awaits streaming httpCapture request bodies before persist
 
   expect(stubs.stored).toHaveLength(1);
   const capturedBody = stubs.stored[0]!.record.capture?.exchanges[0]?.request.body;
-  expect(textDecoder.decode(await readStreamBytes(capturedBody!.open()))).toBe('{"part":1,"part":2}');
+  expect(capturedBody?.kind).toBe('bytes');
+  if (capturedBody?.kind === 'bytes') {
+    expect(textDecoder.decode(capturedBody.bytes)).toBe('{"part":1,"part":2}');
+  }
+});
+
+test('DumpAccumulator records clientDisconnected while preserving explicit pipeline errors', async () => {
+  const stubs = installDumpStubs(initDumpStore, initDumpBroker);
+  const repo = makeUpstreamLookup([]);
+
+  const retainedOk = new DumpAccumulator(
+    buildApiKey(),
+    makeSnapshot(),
+    Date.now(),
+    { repo, dumpStore: stubs.store, dumpBroker: stubs.broker },
+  );
+  retainedOk.markClientDisconnected();
+
+  await retainedOk.writeCaptured({
+    status: 200,
+    headers: [],
+    rawCaptured: false,
+    streamed: false,
+    bytes: new Uint8Array(),
+    payloadBytes: 0,
+    streamError: null,
+  });
+
+  const retainedWithUpstreamError = new DumpAccumulator(
+    buildApiKey(),
+    makeSnapshot(),
+    Date.now(),
+    { repo, dumpStore: stubs.store, dumpBroker: stubs.broker },
+  );
+  retainedWithUpstreamError.markClientDisconnected();
+  retainedWithUpstreamError.error('upstream', 'up_1');
+
+  await retainedWithUpstreamError.writeCaptured({
+    status: 499,
+    headers: [],
+    rawCaptured: false,
+    streamed: false,
+    bytes: new Uint8Array(),
+    payloadBytes: 0,
+    streamError: null,
+  });
+
+  expect(stubs.stored).toHaveLength(2);
+  expect(stubs.stored[0]!.record.meta.clientDisconnected).toBe(true);
+  expect(stubs.stored[0]!.record.meta.error).toBeNull();
+
+  expect(stubs.stored[1]!.record.meta.clientDisconnected).toBe(true);
+  expect(stubs.stored[1]!.record.meta.error).toEqual({ kind: 'upstream' });
 });

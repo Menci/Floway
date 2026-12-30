@@ -14,6 +14,7 @@ import {
   PageHeader,
   PageLeavingFrameContext,
   Panel,
+  SETTINGS_COLUMN_MAX_WIDTH_CLASS,
 } from '@floway-dev/web-ui';
 
 interface DetailEntry {
@@ -67,9 +68,10 @@ export default function DashboardServicesApiKeysDetail({ params }: Route.Compone
   }
 
   if (upstreams === null || models === null || keys === null || clientSettings === null) {
-    return <section className="grid gap-3 min-w-0 max-w-[960px]">
+    return <section className={`dashboard-page ${SETTINGS_COLUMN_MAX_WIDTH_CLASS}`}>
       <PageHeader
         breadcrumbAriaLabel={t('apiKeys.breadcrumbLabel')}
+        className={SETTINGS_COLUMN_MAX_WIDTH_CLASS}
         segments={[
           { label: t('apiKeys.title'), to: '/dashboard/services/api-keys' },
           { label: t(entry.mode === 'create' ? 'apiKeys.detail.documentTitleNew' : 'apiKeys.detail.documentTitleEdit') },
@@ -89,7 +91,7 @@ export default function DashboardServicesApiKeysDetail({ params }: Route.Compone
     user: clientSettings.user,
   });
 
-  return <section className="grid gap-3 min-w-0 max-w-[960px]">
+  return <section className={`dashboard-page ${SETTINGS_COLUMN_MAX_WIDTH_CLASS}`}>
     {error && <OutcomeMessageBar>{error}</OutcomeMessageBar>}
     <ApiKeyDetailPage
       initialKey={entry.initialKey}

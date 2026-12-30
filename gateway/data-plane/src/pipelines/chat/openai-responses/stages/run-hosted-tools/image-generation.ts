@@ -6,12 +6,8 @@ import {
   editSupportedMime,
   IMAGE_HEADER_SNIFF_BYTES,
   isAbortedOperationStreamError,
-  readLazyImageHeaderPrefix,
-  readVerifiedBinaryBlobBytes,
-  singleBinaryBlob,
   sniffImageMimeFromPrefix,
   toOwnedBytes,
-  unspillLazyImageBytes,
   type EditMime,
   type ExternalImageFetcher,
   type ExternalImageFetchResult,
@@ -38,6 +34,9 @@ import {
   isTextValueNonEmpty,
   lazy,
   matchInlineDataUrlPrefix,
+  readLazyBase64Bytes,
+  readLazyBase64PrefixBytes,
+  readSafeJsonInteger,
   strictBinaryLazyBase64DecodedByteLength,
   unspillLazyFields,
   type ExternalBlobRef,
@@ -117,10 +116,10 @@ const KNOWN_TOOL_FIELDS = new Set([
 const outputFormatMime = (outputFormat: string | null | undefined): string =>
   (outputFormat === 'jpeg' ? 'image/jpeg' : outputFormat === 'webp' ? 'image/webp' : 'image/png');
 
-const isHostedImageGenerationTool = <TText extends TextValue>(tool: OpenAIResponsesTool<TText>): tool is OpenAIResponsesImageGenerationTool<TText> =>
+const isHostedImageGenerationTool = (tool: OpenAIResponsesTool<TextValue>): tool is OpenAIResponsesImageGenerationTool<TextValue> =>
   tool.type === 'image_generation';
 
-const recognizeImageGenerationTool = <TText extends TextValue>(raw: OpenAIResponsesTool<TText>): OpenAIResponsesImageGenerationTool<TText> | undefined =>
+const recognizeImageGenerationTool = (raw: OpenAIResponsesTool<TextValue>): OpenAIResponsesImageGenerationTool<TextValue> | undefined =>
   (isHostedImageGenerationTool(raw) ? raw : undefined);
 
 interface EagerImageSource {
@@ -190,11 +189,17 @@ const lazySourceKey = (lazy: LazyText): string =>
   lazy.chunks.map(chunk =>
     (chunk.kind === 'inline'
       ? `i:${chunk.text}`
-      : `b:${chunk.blob.fileKey}\0${chunk.blob.encoding}\0${chunk.blob.rawByteLength}\0${chunk.blob.sha256}`)).join('\u0001');
+      : `b:${chunk.blob.fileKey}\0${chunk.blob.encoding}\0${chunk.blob.rawByteLength}`)).join('\u0001');
+
+const singleBinaryBlob = (lazy: LazyText): ExternalBlobRef | null => {
+  if (lazy.chunks.length !== 1) return null;
+  const only = lazy.chunks[0]!;
+  return only.kind === 'blob' && only.blob.encoding === 'base64-binary' ? only.blob : null;
+};
 
 type ResolvedTranscodeKey =
   | { readonly key: string; readonly bytes: Uint8Array<ArrayBuffer> }
-  | { readonly key: string; readonly singleBlob: ExternalBlobRef };
+  | { readonly key: string; readonly lazyBase64: LazyText };
 
 const prepareEditSources = async (
   sources: readonly ImageSource[],
@@ -209,7 +214,7 @@ const prepareEditSources = async (
     const id = lazySourceKey(lazy);
     let pending = sniffedByLazyKey.get(id);
     if (pending === undefined) {
-      pending = readLazyImageHeaderPrefix(lazy, IMAGE_HEADER_SNIFF_BYTES, fileStore)
+      pending = readLazyBase64PrefixBytes(lazy, IMAGE_HEADER_SNIFF_BYTES, fileStore)
         .then(prefix => sniffImageMimeFromPrefix(prefix));
       sniffedByLazyKey.set(id, pending);
     }
@@ -240,16 +245,19 @@ const prepareEditSources = async (
     let keyPromise = keyBySource.get(source);
     if (keyPromise === undefined) {
       const singleBlob = source.kind === 'lazy' ? singleBinaryBlob(source.lazyBase64) : null;
-      if (singleBlob !== null) {
+      if (singleBlob !== null && source.kind === 'lazy') {
+        if (singleBlob.textHash === undefined) {
+          throw new Error(`External lazy-text image blob missing textHash: ${singleBlob.fileKey}`);
+        }
         keyPromise = Promise.resolve({
-          key: `${effectiveMime}\u0000${singleBlob.sha256}`,
-          singleBlob,
+          key: `${effectiveMime}\u0000blob:${singleBlob.textHash}`,
+          lazyBase64: source.lazyBase64,
         });
       } else {
         keyPromise = (async () => {
           const bytes = source.kind === 'eager'
             ? source.bytes
-            : await unspillLazyImageBytes(source.lazyBase64, fileStore);
+            : toOwnedBytes(await readLazyBase64Bytes(source.lazyBase64, fileStore));
           const digest = encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
           return { key: `${effectiveMime}\u0000${digest}`, bytes };
         })();
@@ -264,7 +272,7 @@ const prepareEditSources = async (
       prepared = (async () => {
         const bytes = 'bytes' in resolved
           ? resolved.bytes
-          : await readVerifiedBinaryBlobBytes(resolved.singleBlob, fileStore);
+          : await readLazyBase64Bytes(resolved.lazyBase64, fileStore);
         const encoded = await imageProcessor.compressToWebp(bytes, null);
         return {
           kind: 'eager' as const,
@@ -500,14 +508,32 @@ const invalidValue = (param: string, value: unknown, allowed: Iterable<string>):
   code: 'invalid_value',
 });
 
-const integerInRange = (value: unknown, param: string, min: number, max: number): PrepareConfigError | null => {
-  if (value === undefined || value === null) return null;
-  if (typeof value !== 'number' || !Number.isInteger(value)) {
-    return { message: `Invalid value: ${JSON.stringify(value)}. Expected an integer in [${min}, ${max}].`, param, code: 'invalid_value' };
+type IntegerInRangeResult =
+  | { readonly ok: true; readonly value: number | undefined }
+  | { readonly ok: false; readonly error: PrepareConfigError };
+
+const integerInRange = (value: unknown, param: string, min: number, max: number): IntegerInRangeResult => {
+  if (value === undefined || value === null) return { ok: true, value: undefined };
+  const parsed = readSafeJsonInteger(value);
+  if (parsed === undefined) {
+    return {
+      ok: false,
+      error: { message: `Invalid value: ${JSON.stringify(value)}. Expected an integer in [${min}, ${max}].`, param, code: 'invalid_value' },
+    };
   }
-  if (value < min) return { message: `Invalid value: ${value}. Expected an integer >= ${min}.`, param, code: 'integer_below_min_value' };
-  if (value > max) return { message: `Invalid value: ${value}. Expected an integer <= ${max}.`, param, code: 'integer_above_max_value' };
-  return null;
+  if (parsed < min) {
+    return {
+      ok: false,
+      error: { message: `Invalid value: ${parsed}. Expected an integer >= ${min}.`, param, code: 'integer_below_min_value' },
+    };
+  }
+  if (parsed > max) {
+    return {
+      ok: false,
+      error: { message: `Invalid value: ${parsed}. Expected an integer <= ${max}.`, param, code: 'integer_above_max_value' },
+    };
+  }
+  return { ok: true, value: parsed };
 };
 
 // https://developers.openai.com/api/docs/guides/tools-image-generation
@@ -561,10 +587,10 @@ const validateHostedImageGenerationEntry = (
   if (inputFidelity !== undefined && inputFidelity !== null && (typeof inputFidelity !== 'string' || !ALLOWED_INPUT_FIDELITY.has(inputFidelity))) {
     return { ok: false, error: invalidValue(path('input_fidelity'), inputFidelity, ALLOWED_INPUT_FIDELITY) };
   }
-  const compressionError = integerInRange(tool.output_compression, path('output_compression'), 0, 100);
-  if (compressionError !== null) return { ok: false, error: compressionError };
-  const partialError = integerInRange(tool.partial_images, path('partial_images'), 0, 3);
-  if (partialError !== null) return { ok: false, error: partialError };
+  const compression = integerInRange(tool.output_compression, path('output_compression'), 0, 100);
+  if (!compression.ok) return compression;
+  const partialImages = integerInRange(tool.partial_images, path('partial_images'), 0, 3);
+  if (!partialImages.ok) return partialImages;
 
   // https://github.com/openai/openai-openapi/blob/5162af98d3147432c14680df789e8e12d4891e6b/openapi.yaml#L51524-L51539
   const maskField = tool.input_image_mask;
@@ -626,8 +652,8 @@ const validateHostedImageGenerationEntry = (
       ...(typeof outputFormat === 'string' ? { output_format: outputFormat as 'png' | 'jpeg' } : {}),
       ...(typeof background === 'string' ? { background: background as NonNullable<ImageGenerationConfig['background']> } : {}),
       ...(typeof moderation === 'string' ? { moderation: moderation as 'auto' | 'low' } : {}),
-      ...(typeof tool.output_compression === 'number' ? { output_compression: tool.output_compression } : {}),
-      ...(typeof tool.partial_images === 'number' ? { partial_images: tool.partial_images } : {}),
+      ...(compression.value !== undefined ? { output_compression: compression.value } : {}),
+      ...(partialImages.value !== undefined ? { partial_images: partialImages.value } : {}),
       ...(typeof inputFidelity === 'string' ? { input_fidelity: inputFidelity as 'high' | 'low' } : {}),
       ...(mask !== undefined ? { mask } : {}),
       action: (typeof action === 'string' ? action : 'auto') as ImageGenerationConfig['action'],
@@ -1273,7 +1299,7 @@ const consumeImageStream = async function* (
       if (isOpenAIImagesPartialImageEvent(event)) {
         yield {
           type: 'response.image_generation_call.partial_image',
-          partial_image_index: typeof event.partial_image_index === 'number' ? event.partial_image_index : 0,
+          partial_image_index: readSafeJsonInteger(event.partial_image_index) ?? 0,
           partial_image_b64: typeof event.b64_json === 'string' ? event.b64_json : '',
           ...extractEcho(event),
         };

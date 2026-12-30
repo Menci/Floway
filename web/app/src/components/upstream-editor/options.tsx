@@ -14,6 +14,7 @@ import {
   PeopleTeam24Regular,
   PersonSwap24Regular,
   PlugConnectedSettings24Regular,
+  PlugDisconnected24Regular,
   Receipt24Regular,
   Timer24Regular,
   WrenchScrewdriver24Regular,
@@ -43,6 +44,7 @@ import {
   Input,
   LISTBOX_POSITIONING,
   SectionHeader,
+  SETTINGS_CONTROL_WIDTH_CLASS,
   SETTINGS_PAGE_CLASS,
   SETTINGS_SECTION_HEADER_CLASS,
   SettingsCard,
@@ -55,7 +57,6 @@ const DROPDOWN_POSITIONING = { ...LISTBOX_POSITIONING, align: 'end' } as const;
 const INHERIT_OPTION_VALUE = '__inherit__';
 const PRESET_OPTION_PREFIX = '__preset__:';
 const SUGGESTION_OPTION_PREFIX = '__suggestion__:';
-const ROW_MEASURE_CLASS = '!w-[var(--floway-select-min-width,var(--winui-combo-box-min-width))]';
 const PRESET_LABEL_STYLE = {
   '--floway-select-placeholder': 'var(--winui-text-fill-primary)',
 } as CSSProperties;
@@ -270,7 +271,7 @@ function OverridablePresetComboboxControl({
         aria-invalid={invalid || undefined}
         aria-label={ariaLabel}
         autoComplete="off"
-        className={mergeClasses(ROW_MEASURE_CLASS, showingCustomText && 'font-mono')}
+        className={mergeClasses(SETTINGS_CONTROL_WIDTH_CLASS, showingCustomText && 'font-mono')}
         freeform
         listWidth="content"
         onBlur={() => {
@@ -391,7 +392,6 @@ function OverridableInputControl({
         aria-describedby={invalid ? errorId : undefined}
         aria-invalid={invalid || undefined}
         aria-label={ariaLabel}
-        className="!w-[200px] max-w-full"
         inputMode={spec.kind === 'number' ? 'decimal' : undefined}
         onChange={(_, data) => handleChange(data.value)}
         placeholder={inheritLabel}
@@ -519,6 +519,7 @@ const OPTION_ICONS: Record<UpstreamOptionId, ComponentType> = {
   vendorDialect: PlugConnectedSettings24Regular,
   usageCachedTokensAccounting: Calculator24Regular,
   stripPromptCacheKey: KeyReset24Regular,
+  onClientDisconnect: PlugDisconnected24Regular,
   instructionRole: PersonSwap24Regular,
   inlineSystem: ChatSettings24Regular,
   emptyToolsToolChoiceNone: BoxDismiss24Regular,

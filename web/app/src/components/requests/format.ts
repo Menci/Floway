@@ -3,9 +3,13 @@ import type { DumpErrorMeta, DumpMetadata } from '@floway-dev/gateway-contracts'
 
 export type RequestSeverity = 'success' | 'warning' | 'error';
 
-export const requestSeverity = (status: number | null, error: DumpErrorMeta | null): RequestSeverity => {
+export const requestSeverity = (
+  status: number | null,
+  error: DumpErrorMeta | null,
+  clientDisconnected = false,
+): RequestSeverity => {
   if (status === null || error !== null || status >= 500) return 'error';
-  if (status >= 400) return 'warning';
+  if (status >= 400 || clientDisconnected) return 'warning';
   return 'success';
 };
 

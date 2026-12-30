@@ -18,6 +18,16 @@ export const PANE_SLIDE_MS = 350;
 export const PANE_SLIDE_OUT_MS = 120;
 export const PANE_SLIDE_EASING = 'cubic-bezier(0.1, 0.9, 0.2, 1)';
 
+// SplitView's inline CompactInline transitions (ClosedCompactLeft <->
+// OpenInlineLeft) and NavigationViewItemHeader's collapse/reveal animation
+// share 200ms and the (0, 0.35, 0.15, 1) spline in both directions.
+// https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/SplitView/SplitView_themeresources.xaml#L10-L12
+// https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/SplitView/SplitView_themeresources.xaml#L355-L405
+// https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/NavigationView/NavigationView.xaml#L514-L545
+// https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/NavigationView/NavigationView.cpp#L4982-L4994
+export const SPLIT_VIEW_INLINE_MS = 200;
+export const SPLIT_VIEW_INLINE_EASING = 'cubic-bezier(0, 0.35, 0.15, 1)';
+
 // Expander's own open and close, which are neither the control durations above
 // nor symmetric with each other.
 // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/Expander/Expander.xaml#L33-L90

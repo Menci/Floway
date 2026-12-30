@@ -42,7 +42,7 @@ export const completeOpenAIResponsesResourceStage = defineStep({
     // `scope.next` so `req.payload.input` stays eligible for GC across I/O and
     // streaming.
     const resourceSources: ResponseResourceSources = {
-      request: extractResponseResourceRequestDefaults(req.payload),
+      request: await extractResponseResourceRequestDefaults(req.payload, scope.services.fileStore),
       createdAt: Math.floor(scope.services.startedAt / 1000),
       stored: httpSessionWritesState(
         scope.services.auth.clientSettings.openaiResponsesRetentionSeconds.value,

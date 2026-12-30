@@ -6,7 +6,11 @@
 // slot remains forward-compatible with a native-compaction upstream's own
 // opaque content.
 
-import { decodeForgivingBase64url, encodeBase64url } from '@floway-dev/json-shared';
+import {
+  decodeForgivingBase64url,
+  encodeBase64url,
+  parseJSONWithRawNumbers,
+} from '@floway-dev/json-shared';
 
 const base64UrlToBytes = (value: string): Uint8Array | null => {
   try {
@@ -23,7 +27,7 @@ export const decodeBase64UrlJson = (value: string): unknown | null => {
   const bytes = base64UrlToBytes(value);
   if (!bytes) return null;
   try {
-    return JSON.parse(new TextDecoder().decode(bytes));
+    return parseJSONWithRawNumbers(new TextDecoder().decode(bytes));
   } catch {
     return null;
   }

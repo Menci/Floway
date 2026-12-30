@@ -15,6 +15,7 @@ import { useLocation, useNavigate } from 'react-router';
 
 import { abortOptions, api, callApi } from '../api/client';
 import type { ListedUpstreamRecord } from '../api/types';
+import { fetchesRemoteCatalog } from '../components/upstream-editor/data';
 import { UpstreamMetricsRow, loadUpstreamMetricsPanel, type UpstreamMetricsData, type UpstreamMetricsQuery } from '../components/upstreams/metrics';
 import { MODEL_ERROR_TOOLTIP_LENGTH, modelErrorExcerpt } from '../components/upstreams/model-error';
 import { UpstreamSignals } from '../components/upstreams/signals';
@@ -22,6 +23,7 @@ import { UpstreamBadge } from '../components/upstreams/upstream-kind-badge';
 import { createUsageOverviewLoader } from '../components/usage/data';
 import { useTranslation } from '../i18n/translation';
 import {
+  ensureAllUpstreamPluginsLoaded,
   ensureUpstreamKindsResolved,
   localizedUpstreamKindLabel,
   useCreatableUpstreamRegistrations,
@@ -164,8 +166,14 @@ interface ReorderPlan {
 const upstreamEditorPath = (record: ListedUpstreamRecord) => `/dashboard/providers/upstreams/${encodeURIComponent(record.id)}`;
 const upstreamCopyPath = (record: ListedUpstreamRecord) => `/dashboard/providers/upstreams/${encodeURIComponent(record.id)}/copy`;
 
-const loadPageData = async (signal?: AbortSignal): Promise<LoaderData> => {
-  const upstreamsResult = await callApi(() => api.api.upstreams.$get(undefined, abortOptions(signal)));
+const loadPageData = async (
+  signal?: AbortSignal,
+  options?: { readonly includeCreatablePlugins?: boolean },
+): Promise<LoaderData> => {
+  const [upstreamsResult] = await Promise.all([
+    callApi(() => api.api.upstreams.$get(undefined, abortOptions(signal))),
+    options?.includeCreatablePlugins === true ? ensureAllUpstreamPluginsLoaded() : Promise.resolve(),
+  ]);
   const upstreams = upstreamsResult.data?.sort(compareUpstreams) ?? null;
   if (upstreams !== null) {
     await ensureUpstreamKindsResolved(upstreams.map(record => record.kind));
@@ -179,8 +187,8 @@ const loadPageData = async (signal?: AbortSignal): Promise<LoaderData> => {
 export const handle = dashboardSubpageHandle('/dashboard/providers/upstreams');
 
 export async function clientLoader(): Promise<LoaderData> {
-  await requireDashboardUser();
-  return await loadPageData();
+  const user = await requireDashboardUser();
+  return await loadPageData(undefined, { includeCreatablePlugins: user.isAdmin });
 }
 
 // The page strips the missing-upstream flag from the search after announcing
@@ -525,12 +533,7 @@ function UpstreamDetailsCell({ record }: { record: ListedUpstreamRecord }) {
     // Fluent stacks the two lines with no gap at all, which leaves the second
     // reading as a wrapped continuation of the first rather than as its own
     // line. One step of the vertical ramp separates them.
-    //
-    // The same step below, because `truncate` has Fluent clip the layout's
-    // content box, and each ring on that line is set on the cap height of the
-    // text beside it -- which carries the ring under the baseline by more than
-    // the font's own descent, and into the clip.
-    description={{ children: <UpstreamSignals record={record} />, className: 'py-[var(--spacingVerticalXXS)]' }}
+    description={{ children: <UpstreamSignals record={record} />, className: 'pt-[var(--spacingVerticalXXS)]' }}
     truncate
   >
     <TruncationTooltip content={summary} relationship="label">
@@ -586,7 +589,7 @@ function UpstreamsTable({
   return (
     <ScrollArea axes="horizontal" className="min-w-0">
       <Table aria-label={t('upstreams.table.title')} className={mergeClasses('min-w-[900px]', styles.narrowTable)}>
-        <TableColumns widths={['96px', '200px', null, '140px', '90px', TABLE_ACTIONS_WITH_LEADING_WIDTH]} />
+        <TableColumns widths={['96px', '200px', null, '160px', '90px', TABLE_ACTIONS_WITH_LEADING_WIDTH]} />
         <TableHeader>
           <TableRow>
             <TableHeaderCell>{t('upstreams.table.priority')}</TableHeaderCell>
@@ -706,10 +709,10 @@ function UpstreamSegment({
             <ReorderHandle {...reorder.handleProps(segment.movable ? index : -1)} label={t('upstreams.actions.reorder', { name: record.name })} />
           </div>
         </TableCell>
-        <TableCell className="overflow-hidden">
+        <TableCell className="overflow-x-clip">
           <UpstreamBadge label={record.name} to={canView || canEdit ? upstreamEditorPath(record) : undefined} upstream={record} />
         </TableCell>
-        <TableCell className="overflow-hidden"><UpstreamDetailsCell record={record} /></TableCell>
+        <TableCell className="overflow-x-clip py-2"><UpstreamDetailsCell record={record} /></TableCell>
         <TableCell><ModelStatus count={record.modelsCache.modelCount} record={record} /></TableCell>
         <TableCentredCell>
           <Switch aria-label={t('upstreams.actions.toggle', { name: record.name })} checked={pendingEnabled?.id === record.id ? pendingEnabled.enabled : record.enabled}
@@ -741,26 +744,42 @@ function ModelStatus({
 }) {
   const { t } = useTranslation();
   const locale = useLocale();
+  // Subscribe to plugin overlay updates so `fetchesRemoteCatalog` re-evaluates
+  // when an upstream plugin registers or degrades at runtime.
+  useUpstreamWebRegistration(record.kind);
   const pluginUnavailable = record.pluginUnavailable === true;
-  const healthy = !pluginUnavailable && count !== null && count > 0 && !record.modelsCache.lastError;
-  const warningLabel = record.modelsCache.lastError
-    ? t('upstreams.cache.failed')
-    : record.modelsCache.fetchedAt === null
-      ? t('upstreams.cache.empty')
-      : t('upstreams.models.unavailable');
-  const statusDetail = pluginUnavailable
-    ? t('plugins.degraded.upstreamTooltip')
+  const fetchesRemote = fetchesRemoteCatalog(record, record.config);
+  const healthy = !pluginUnavailable && count !== null && count > 0 && (!fetchesRemote || !record.modelsCache.lastError);
+  const warningLabel = !fetchesRemote
+    ? t('upstreams.cache.manualEmpty')
     : record.modelsCache.lastError
-      ? t('upstreams.cache.failedDetail', {
-          message: modelErrorExcerpt(record.modelsCache.lastError.message, MODEL_ERROR_TOOLTIP_LENGTH),
-          time: dateTime(record.modelsCache.lastError.at, locale),
-        })
-      : record.modelsCache.fetchedAt !== null
-        ? t('upstreams.cache.readyDetail', { time: dateTime(record.modelsCache.fetchedAt, locale) })
-        : t('upstreams.cache.emptyDetail');
+      ? t('upstreams.cache.failed')
+      : record.modelsCache.fetchedAt === null
+        ? t('upstreams.cache.empty')
+        : t('upstreams.models.unavailable');
+  const statusDetail = (() => {
+    if (pluginUnavailable) return t('plugins.degraded.upstreamTooltip');
+    if (!fetchesRemote) {
+      return count !== null && count > 0
+        ? t('upstreams.cache.manualReadyDetail')
+        : t('upstreams.cache.manualEmptyDetail');
+    }
+    if (record.modelsCache.lastError) {
+      return t('upstreams.cache.failedDetail', {
+        message: modelErrorExcerpt(record.modelsCache.lastError.message, MODEL_ERROR_TOOLTIP_LENGTH),
+        time: dateTime(record.modelsCache.lastError.at, locale),
+      });
+    }
+    if (record.modelsCache.fetchedAt !== null) {
+      return t('upstreams.cache.readyDetail', { time: dateTime(record.modelsCache.fetchedAt, locale) });
+    }
+    return t('upstreams.cache.emptyDetail');
+  })();
   // A disabled upstream's cache freshness is a statement about the past, so the
   // tooltip says the upstream is off before it says when it last refreshed.
-  const detail = record.enabled ? statusDetail : t('upstreams.cache.disabledDetail', { detail: statusDetail });
+  const detail = record.enabled
+    ? statusDetail
+    : t(fetchesRemote ? 'upstreams.cache.disabledDetail' : 'upstreams.cache.manualDisabledDetail', { detail: statusDetail });
 
   const icon = !record.enabled
     ? <ProhibitedRegular className="block flex-none text-fui-fg2" fontSize={18} aria-label={t('upstreams.cache.disabled')} />
@@ -784,7 +803,7 @@ function ModelStatus({
     <Tooltip content={detail} relationship="description">
       <span className="winui-focus-rect inline-flex items-center gap-1.5 min-w-0 w-fit max-w-full" tabIndex={0}>
         {icon}
-        <Text size={300} className={labelClassName} wrap={false}>
+        <Text size={300} className={labelClassName} truncate wrap={false}>
           {label}
         </Text>
       </span>

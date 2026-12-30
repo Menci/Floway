@@ -3,6 +3,7 @@ import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import { List, useDynamicRowHeight, type ListImperativeAPI, type RowComponentProps } from 'react-window';
 
 import { useTranslation } from '../../i18n/translation';
+import type { RenderedEventsResult } from './record-detail-engine';
 import { renderStreamEvents, streamEventsCopyText, type CollectKind, type RenderedStreamEvent } from './stream-render';
 import type { DumpStreamEvent } from '@floway-dev/gateway-contracts';
 import {
@@ -59,7 +60,11 @@ function EventRow({ index, style, ariaAttributes, events, collapsed, toggle, wra
   </div>;
 }
 
-export function EventList({ events, kind, toolbarStart }: { events: DumpStreamEvent[]; kind: CollectKind | null; toolbarStart: ReactNode }) {
+type EventListProps =
+  | { events: DumpStreamEvent[]; kind: CollectKind | null; preRendered?: undefined; toolbarStart: ReactNode }
+  | { events?: undefined; kind?: undefined; preRendered: RenderedEventsResult; toolbarStart: ReactNode };
+
+export function EventList({ events, kind, preRendered, toolbarStart }: EventListProps) {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -70,7 +75,11 @@ export function EventList({ events, kind, toolbarStart }: { events: DumpStreamEv
   const { hostProps } = useScrollAreaHost({ axes: 'vertical', noTabIndex: true, viewport: list?.element ?? null });
   const { copy, outcomeFor } = useCopyToClipboard();
   const copyLabel = useCopyLabel();
-  const rendered = useMemo(() => renderStreamEvents(kind, events).map((event, index) => ({ ...event, index })), [events, kind]);
+  const rendered = useMemo(
+    () => (preRendered !== undefined ? preRendered.events : renderStreamEvents(kind, events)).map((event, index) => ({ ...event, index })),
+    [events, kind, preRendered],
+  );
+  const totalCount = rendered.length;
   const filtered = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
     return needle ? rendered.filter(event => `${event.index + 1} ${event.event ?? ''} ${event.text}`.toLocaleLowerCase().includes(needle)) : rendered;
@@ -92,7 +101,11 @@ export function EventList({ events, kind, toolbarStart }: { events: DumpStreamEv
       <div className="min-w-0">{toolbarStart}</div>
       <div className="ml-auto flex items-center gap-2 shrink-0">
         <TooltipIconButton icon={<SearchRegular />} label={t('requests.findEvents')} onClick={() => { setSearchOpen(true); requestAnimationFrame(() => inputRef.current?.focus()); }} />
-        <TooltipIconButton icon={copyOutcomeIcon(outcomeFor())} label={copyLabel(outcomeFor(), t('ui.copy.action'))} onClick={() => copy(streamEventsCopyText(kind, events))} />
+        <TooltipIconButton
+          icon={copyOutcomeIcon(outcomeFor())}
+          label={copyLabel(outcomeFor(), t('ui.copy.action'))}
+          onClick={() => copy(preRendered !== undefined ? preRendered.copyText : streamEventsCopyText(kind, events))}
+        />
         <Menu checkedValues={{ wrap: wrap ? ['on'] : [] }} onCheckedValueChange={(_, data) => setWrap(data.checkedItems.includes('on'))}>
           <MenuTrigger disableButtonEnhancement><Button appearance="subtle" size="small" icon={<MoreHorizontalRegular />} aria-label={t('requests.eventOptions')} /></MenuTrigger>
           <MenuPopover><MenuList>
@@ -105,12 +118,12 @@ export function EventList({ events, kind, toolbarStart }: { events: DumpStreamEv
     </div>
     {searchOpen && <div className={`${PANEL_BAND_CLASS} flex items-center gap-2 shrink-0`}>
       <Input ref={inputRef} className="flex-1" aria-label={t('requests.findEvents')} placeholder={t('requests.findEvents')} value={query} onChange={(_, data) => changeQuery(data.value)} />
-      <Text size={200} className="text-fui-fg3 tabular-nums">{filtered.length} / {events.length}</Text>
+      <Text size={200} className="text-fui-fg3 tabular-nums">{filtered.length} / {totalCount}</Text>
       <TooltipIconButton icon={<DismissRegular />} label={t('ui.dismiss')} onClick={() => { setSearchOpen(false); changeQuery(''); }} />
     </div>}
     {filtered.length === 0 ? <EmptyStateLine className="p-4">{t('requests.noEventMatches')}</EmptyStateLine> : <div {...hostProps} className={mergeClasses(hostProps.className, 'flex-1 min-h-0')}>
       <List
-        aria-label={t('requests.events', { count: events.length })}
+        aria-label={t('requests.events', { count: totalCount })}
         listRef={setList}
         rowComponent={EventRow}
         rowCount={filtered.length}

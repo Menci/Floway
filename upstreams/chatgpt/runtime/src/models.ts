@@ -196,15 +196,20 @@ export const chatgptRawToUpstreamModel = (raw: ChatGPTRawModel, options: Upstrea
   if (efforts.length > 0 && requestedDefault !== undefined && !efforts.includes(requestedDefault)) {
     throw new Error(`ChatGPT model ${raw.id}: default_reasoning_level not in supported_reasoning_levels`);
   }
-  // Codex resolves Ultra and Persistent locally. Only list efforts that
-  // other clients can select directly in a Responses request.
+  // Codex resolves Ultra and Persistent locally, and Floway declares disabling
+  // support via `can_disable` on the reasoning block.
   // https://github.com/openai/codex/blob/rust-v0.177.0/codex-rs/protocol/src/openai_models/reasoning_effort.rs#L9-L39
-  const supported = efforts.filter(effort => effort !== 'ultra' && effort !== 'persistent');
+  const canDisable = efforts.includes('none');
+  const hasClientOnlyPreset = efforts.includes('ultra') || efforts.includes('persistent');
+  const supported = efforts.filter(effort => effort !== 'ultra' && effort !== 'persistent' && effort !== 'none');
   if (supported.length > 0) {
     const effortDefault = requestedDefault !== undefined && supported.includes(requestedDefault)
       ? requestedDefault
       : supported.includes('medium') ? 'medium' : supported[0]!;
-    generation.reasoning = { effort: { supported, default: effortDefault } };
+    generation.reasoning = {
+      effort: { supported, default: effortDefault },
+      ...(canDisable ? { can_disable: true } : {}),
+    };
   }
   return {
     id: raw.id,
@@ -218,10 +223,10 @@ export const chatgptRawToUpstreamModel = (raw: ChatGPTRawModel, options: Upstrea
     endpoints: { openaiResponses: {} },
     upstreamData: {
       useResponsesLite: raw.use_responses_lite ?? false,
-      // Persistent resolves to "disabled". An Ultra-only list explicitly
-      // declares no wire efforts, unlike a missing list.
+      // Persistent resolves to "disabled". An Ultra-only or none-only list
+      // explicitly declares no wire efforts, unlike a missing list.
       // https://github.com/openai/codex/blob/rust-v0.177.0/codex-rs/protocol/src/openai_models/reasoning_effort.rs#L36-L37
-      ...(supported.length < efforts.length ? { supportsDisabledReasoning: efforts.includes('persistent') } : {}),
+      ...(hasClientOnlyPreset || (canDisable && supported.length === 0) ? { supportsDisabledReasoning: efforts.includes('persistent') } : {}),
     } satisfies ChatGPTUpstreamData,
     options,
     opaqueBlobCompatibilityScope: { bindToUpstream: true, key: 'openai' },

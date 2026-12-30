@@ -1,6 +1,7 @@
 // Custom-upstream /models response parser. Permissively accepts the shapes our
 // `custom` provider needs to interoperate with:
-//   1. OpenAI:       { object: 'list', data: [{ id, object?, owned_by?, created? }] }
+//   1. OpenAI:       { object: 'list', data: [{ id, object?, owned_by?, created? }],
+//                      has_more?, first_id?, last_id? }
 //   2. Anthropic:    { data: [{ type: 'model', id, display_name?, created_at? }],
 //                      has_more, first_id, last_id }     (no top-level `object`)
 //   3. OpenAI/Anthropic superset with optional display_name, created_at,
@@ -11,11 +12,13 @@
 //
 // A model is admitted if it has a string `id` (Gemini spells it inside
 // `name`); everything else is best-effort metadata. The container is admitted
-// if `data` or `models` is an array. Gemini pages its listing, so the fetch
-// follows `nextPageToken` until the catalog is complete.
+// if `data` or `models` is an array. Paginated listings follow Gemini's
+// `nextPageToken` (`pageToken`), Anthropic's `has_more` + `last_id`
+// (`after_id`), and OpenAI's `has_more` + `last_id` / trailing item `id`
+// (`after`) until the catalog is complete.
 
-import type { CustomUpstreamConfig } from './config.ts';
-import { customFetchModels } from './fetch.ts';
+import type { CustomAuthStyle, CustomUpstreamConfig } from './config.ts';
+import { customFetchModels, type CustomModelsPageCursor } from './fetch.ts';
 import type { Fetcher } from '@floway-dev/http';
 import {
   BILLING_METRICS,
@@ -27,7 +30,13 @@ import {
   type PricingSelector,
   validateModelPricing,
 } from '@floway-dev/pricing';
-import { fetchUpstreamModels, generationField, type GenerationModelInfo, opaqueBlobCompatibilityScopeField } from '@floway-dev/upstream';
+import {
+  fetchUpstreamModels,
+  generationField,
+  type GenerationModelInfo,
+  opaqueBlobCompatibilityScopeField,
+  UpstreamModelsUnavailableError,
+} from '@floway-dev/upstream';
 import type { ModelKind, OpaqueBlobCompatibilityScope } from '@floway-dev/upstream-shared';
 
 export interface CustomRawModel {
@@ -171,11 +180,31 @@ const parseGeminiModel = (value: unknown): CustomRawModel | null => {
   return model;
 };
 
+// Bound pagination so a misbehaving upstream cannot keep the catalog refresh
+// looping indefinitely. Even at Anthropic's default page size of 20 models,
+// 100 pages accommodates 2,000 models.
+const MAX_MODELS_PAGES = 100;
+
 interface CustomModelsPage extends CustomModelsResponse {
-  nextPageToken?: string;
+  nextCursor?: CustomModelsPageCursor;
 }
 
-const parseCustomModelsPage = (value: unknown): CustomModelsPage | null => {
+// OpenAI list envelopes declare `object: "list"` and paginate with `after`;
+// Anthropic `/v1/models` omits `object` and paginates with `after_id`.
+// https://docs.anthropic.com/en/api/models-list
+// https://github.com/anthropics/anthropic-sdk-typescript/blob/36669d1d1fb1e2fc17c687b97b3cf6291d5ee919/src/core/pagination.ts#L172-L217
+// https://platform.openai.com/docs/api-reference/models/list
+// https://github.com/openai/openai-node/blob/cfaf336ad1288a2bd5f656a32d595926f117fa05/src/core/pagination.ts#L160-L248
+const cursorParamForDataPage = (
+  value: Record<string, unknown>,
+  authStyle: CustomAuthStyle,
+): 'after_id' | 'after' => {
+  if (value.object === 'list') return 'after';
+  if (authStyle === 'x-api-key' || 'first_id' in value || 'last_id' in value) return 'after_id';
+  return 'after';
+};
+
+const parseCustomModelsPage = (value: unknown, authStyle: CustomAuthStyle): CustomModelsPage | null => {
   if (!isRecord(value)) return null;
   if (Array.isArray(value.models)) {
     const data: CustomRawModel[] = [];
@@ -187,7 +216,9 @@ const parseCustomModelsPage = (value: unknown): CustomModelsPage | null => {
     // marks a continuation with `nextPageToken`.
     // https://ai.google.dev/api/models#method:-models.list
     const nextPageToken = optionalStringField(value.nextPageToken);
-    return nextPageToken === undefined ? { data } : { data, nextPageToken };
+    return nextPageToken === undefined
+      ? { data }
+      : { data, nextCursor: { param: 'pageToken', value: nextPageToken } };
   }
   if (!Array.isArray(value.data)) return null;
   const data: CustomRawModel[] = [];
@@ -195,19 +226,51 @@ const parseCustomModelsPage = (value: unknown): CustomModelsPage | null => {
     const model = parseRawModel(item);
     if (model) data.push(model);
   }
-  return { data };
+  if (value.has_more !== true || value.data.length === 0) return { data };
+  const cursorValue = optionalStringField(value.last_id) ?? data.at(-1)?.id;
+  if (cursorValue === undefined) return { data };
+  return {
+    data,
+    nextCursor: { param: cursorParamForDataPage(value, authStyle), value: cursorValue },
+  };
 };
 
 export const fetchCustomModels = async (config: CustomUpstreamConfig, fetcher: Fetcher): Promise<CustomModelsResponse> => {
   const data: CustomRawModel[] = [];
-  let pageToken: string | undefined;
+  const seenModelIds = new Set<string>();
+  const seenCursors = new Set<string>();
+  let cursor: CustomModelsPageCursor | undefined;
+  let pagesFetched = 0;
+
   do {
+    if (pagesFetched >= MAX_MODELS_PAGES) {
+      throw new UpstreamModelsUnavailableError(
+        null,
+        new Error(`Upstream /models pagination exceeded ${MAX_MODELS_PAGES} pages`),
+      );
+    }
+    pagesFetched += 1;
     const page = await fetchUpstreamModels(
-      () => customFetchModels(config, { method: 'GET' }, fetcher, pageToken),
-      parseCustomModelsPage,
+      () => customFetchModels(config, { method: 'GET' }, fetcher, cursor),
+      value => parseCustomModelsPage(value, config.modelsFetch.authStyle),
     );
-    data.push(...page.data);
-    pageToken = page.nextPageToken;
-  } while (pageToken !== undefined);
+    for (const model of page.data) {
+      if (seenModelIds.has(model.id)) continue;
+      seenModelIds.add(model.id);
+      data.push(model);
+    }
+    cursor = page.nextCursor;
+    if (cursor !== undefined) {
+      const cursorKey = `${cursor.param}\0${cursor.value}`;
+      if (seenCursors.has(cursorKey)) {
+        throw new UpstreamModelsUnavailableError(
+          null,
+          new Error(`Upstream /models pagination repeated cursor ${cursor.param}=${cursor.value}`),
+        );
+      }
+      seenCursors.add(cursorKey);
+    }
+  } while (cursor !== undefined);
+
   return { data };
 };

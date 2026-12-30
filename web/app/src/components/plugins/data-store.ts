@@ -81,12 +81,12 @@ export const usePluginsDataStore = create<PluginsDataStore>(set => ({
 
 export const loadPluginsSection = async (): Promise<PluginsSectionData> => {
   usePluginsDataStore.getState().resetPicker();
-  // Reconcile the browser runtime with server state whenever an operator enters
-  // the Plugins section so out-of-band API or multi-tab changes are reflected.
-  void syncWebPlugins();
+  // Reconcile the browser runtime with server state before committing the
+  // Plugins section so diagnostics and client status are complete on first paint.
   const [pluginsResult, sdkResult] = await Promise.all([
     callApi(() => api.api.plugins.$get()),
     callApi(() => api.api.plugins.sdk['meta.json'].$get()),
+    syncWebPlugins(),
   ]);
   const sdkMeta = sdkResult.error ? null : sdkResult.data;
   const sdkError = sdkResult.error !== undefined && sdkResult.error.status !== 404

@@ -211,15 +211,26 @@ ${selectionPill('2px')}
   --colorNeutralForeground2BrandSelected: var(--winui-text-fill-disabled);
 }
 
-/* Section header. NavigationViewItemHeaderTextStyle is 14 SemiBold, which is
-   BodyStrong; Fluent sets caption1Strong's 12 instead, a size the WinUI ramp
-   pairs with the regular weight and never with a strong one.
+/* Section header. NavigationViewItemHeaderTextStyle is 14 SemiBold (BodyStrong)
+   and WinUI gives NavigationViewItemHeader a 40px height aligned closer to the
+   items it introduces (14px above, 6px below) rather than Fluent's symmetric
+   8px block margin.
    https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/NavigationView/NavigationView_themeresources.xaml#L47
+   https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/NavigationView/NavigationView_themeresources.xaml#L230
    https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/NavigationView/NavigationView_themeresources.xaml#L1081-L1083 */
 .fui-NavSectionHeader.fui-NavSectionHeader {
+  align-items: flex-end;
+  box-sizing: border-box;
   color: var(--winui-text-fill-secondary);
+  display: flex;
   font-size: var(--fontSizeBase300);
+  height: 40px;
   line-height: var(--lineHeightBase300);
+  margin: 0;
+  padding-bottom: 6px;
+  padding-inline-end: 12px;
+  padding-inline-start: var(--floway-nav-section-header-inset, 12px);
+  padding-top: 14px;
 }
 
 /* The hairline separating the footer from the scrolling item list. Naming

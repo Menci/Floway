@@ -82,7 +82,7 @@ export function PerformanceTable({
   }), [groupBy, labelByGroup, labels, percentile, rows, sort]);
   const sortDirection = (key: PerformanceTableSortKey) => sort.key === key ? sort.direction : undefined;
 
-  return <section className="grid gap-2.5 min-w-0">
+  return <section className="grid gap-2 min-w-0">
     <ScrollArea axes="horizontal" className="rounded-[var(--winui-overlay-corner-radius,8px)] min-w-0"><Table aria-label={t(`monitoring.performance.groupBy.${groupBy}`)} size="small" className="min-w-[570px]">
       {/* Sizing the four measure columns to their widest label leaves the rest
           to the name, the only column whose content has no bound. */}
@@ -93,9 +93,9 @@ export function PerformanceTable({
         const members = membersByGroup?.get(row.group);
         return <TableRow key={row.group}><TableCell>{members !== undefined
           ? <Tooltip content={<SeriesIncludesText names={members} />} relationship="description">
-              <span className="winui-focus-rect block overflow-hidden text-ellipsis whitespace-nowrap" tabIndex={0}>{displayName}</span>
+              <span className="winui-focus-rect block truncate" tabIndex={0}>{displayName}</span>
             </Tooltip>
-          : <TruncationTooltip content={row.group} relationship="description">{measureRef => <span className="winui-focus-rect block overflow-hidden text-ellipsis whitespace-nowrap" ref={measureRef} tabIndex={0}>{displayName}</span>}</TruncationTooltip>
+          : <TruncationTooltip content={row.group} relationship="description">{measureRef => <span className="winui-focus-rect block truncate" ref={measureRef} tabIndex={0}>{displayName}</span>}</TruncationTooltip>
         }</TableCell><TableTrailingCell>{formatCount(row.requests, locale)}</TableTrailingCell><TableTrailingCell>{formatCount(row.errors, locale)}</TableTrailingCell><TableTrailingCell>{formatPerformanceLatency(row, percentile, locale)}</TableTrailingCell><TableTrailingCell>{formatPerformanceSpeed(row, percentile)}</TableTrailingCell></TableRow>;
       }) : <TableRow><TableCell colSpan={5}><EmptyStateLine>{t('monitoring.performance.empty')}</EmptyStateLine></TableCell></TableRow>}</TableBody>
     </Table></ScrollArea>

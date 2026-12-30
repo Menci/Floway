@@ -1,4 +1,5 @@
-import { isRawNumber } from './json.ts';
+import { isRawJson } from './json.ts';
+import { isLazyText, sliceEndOutsideSurrogatePair } from './lazy-text.ts';
 
 const textEncoder = new TextEncoder();
 
@@ -7,22 +8,6 @@ const textEncoder = new TextEncoder();
 const NEEDS_JSON_ESCAPE_PATTERN = /[\\"\u0000-\u001f\ud800-\udfff]/;
 const LITERAL_FLUSH_CHARS = 16 * 1024;
 const JSON_STRING_SLICE_CHARS = 32 * 1024;
-
-export const sliceEndOutsideSurrogatePair = (
-  text: string,
-  offset: number,
-  maxChars: number,
-): number => {
-  let end = Math.min(text.length, offset + maxChars);
-  if (end < text.length) {
-    const lastCode = text.charCodeAt(end - 1);
-    const nextCode = text.charCodeAt(end);
-    if (lastCode >= 0xd800 && lastCode <= 0xdbff && nextCode >= 0xdc00 && nextCode <= 0xdfff) {
-      end += 1;
-    }
-  }
-  return end;
-};
 
 // Computes the exact UTF-8 byte length of ECMA-262 QuoteJSONString content
 // (excluding surrounding quotes) in one allocation-free pass.
@@ -60,6 +45,21 @@ export const jsonEscapedStringUtf8ByteLength = (text: string): number => {
   return bytes;
 };
 
+// Valid UTF-8 contains no lone surrogates and no bytes < 0x80 inside multi-byte
+// sequences, so per ECMA-262 QuoteJSONString only `"`, `\`, and `< 0x20` expand.
+export const jsonEscapedUtf8ByteLength = (utf8Bytes: Uint8Array): number => {
+  let extra = 0;
+  for (let i = 0; i < utf8Bytes.byteLength; i += 1) {
+    const b = utf8Bytes[i]!;
+    if (b < 0x20) {
+      extra += (b === 0x08 || b === 0x09 || b === 0x0a || b === 0x0c || b === 0x0d) ? 1 : 5;
+    } else if (b === 0x22 || b === 0x5c) {
+      extra += 1;
+    }
+  }
+  return utf8Bytes.byteLength + extra;
+};
+
 const encodeEscapedSlice = (slice: string): Uint8Array => {
   const escaped = NEEDS_JSON_ESCAPE_PATTERN.test(slice)
     ? JSON.stringify(slice).slice(1, -1)
@@ -87,24 +87,57 @@ export const emitJsonStringContentBytes = (
   }
 };
 
-const replaceJsonValue = (raw: unknown, key: string): unknown => {
+const hasPrimitiveSlot = (accessor: (this: unknown) => unknown, value: object): boolean => {
+  try {
+    accessor.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+// Unboxes primitive wrapper objects per ECMA-262 SerializeJSONProperty step 4
+// (`[[NumberData]]` -> ToNumber, `[[StringData]]` -> ToString,
+// `[[BooleanData]]` and `[[BigIntData]]` -> direct slot read) across realms
+// and subclasses while keeping plain objects and arrays off the try/catch path.
+const unboxJsonPrimitive = (value: object): unknown => {
+  if (Array.isArray(value)) return value;
+  const proto: unknown = Object.getPrototypeOf(value);
+  if (proto === Object.prototype || proto === null) {
+    return value;
+  }
+  if (hasPrimitiveSlot(Number.prototype.valueOf, value)) return Number(value);
+  if (hasPrimitiveSlot(String.prototype.valueOf, value)) return String(value);
+  try {
+    return Boolean.prototype.valueOf.call(value);
+  } catch {
+    // Not a Boolean wrapper object.
+  }
+  try {
+    return BigInt.prototype.valueOf.call(value);
+  } catch {
+    // Not a BigInt wrapper object.
+  }
+  return value;
+};
+
+export const replaceJsonValue = (raw: unknown, key: string): unknown => {
   let value = raw;
   if (
-    value !== null
-    && value !== undefined
-    && !isRawNumber(value)
-    && typeof (value as { toJSON?: unknown }).toJSON === 'function'
+    ((typeof value === 'object' && value !== null) || typeof value === 'bigint')
+    && !isLazyText(value)
+    && !isRawJson(value)
   ) {
-    value = (value as { toJSON: (propertyKey: string) => unknown }).toJSON(key);
+    const toJSON = (value as { toJSON?: unknown }).toJSON;
+    if (typeof toJSON === 'function') {
+      value = (toJSON as (this: unknown, propertyKey: string) => unknown).call(value, key);
+    }
   }
   if (typeof value === 'function' || typeof value === 'symbol') {
     return undefined;
   }
-  if (typeof value === 'object' && value !== null && !isRawNumber(value)) {
-    const ctor = (value as { constructor?: unknown }).constructor;
-    if (ctor === String || ctor === Number || ctor === Boolean) {
-      return value.valueOf();
-    }
+  if (typeof value === 'object' && value !== null && !isLazyText(value) && !isRawJson(value)) {
+    return unboxJsonPrimitive(value);
   }
   return value;
 };
@@ -163,8 +196,8 @@ export function* jsonByteChunks(rootValue: unknown): Generator<Uint8Array> {
   };
 
   const emitValue = function* (value: unknown): Generator<Uint8Array> {
-    if (isRawNumber(value)) {
-      buffer += (value as { readonly rawJSON: string }).rawJSON;
+    if (isRawJson(value)) {
+      buffer += value.rawJSON;
       if (buffer.length >= LITERAL_FLUSH_CHARS) yield* flush();
       return;
     }

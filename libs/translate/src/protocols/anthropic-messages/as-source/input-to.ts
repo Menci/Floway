@@ -108,7 +108,7 @@ const toolResultPart = (block: AnthropicMessagesToolResultBlock<TextValue>['cont
   if (block === undefined) return [];
   if (isTextValue(block)) return [{ type: 'text', text: block }];
   const parts: IRInputToolResultContentPart[] = [];
-  const searchResults: AnthropicMessagesSearchResultBlock[] = [];
+  const searchResults: AnthropicMessagesSearchResultBlock<TextValue>[] = [];
   // Only consecutive search results share an array, so text and images retain
   // their positions while an all-search result still becomes one JSON value.
   const flushSearchResults = (): void => {

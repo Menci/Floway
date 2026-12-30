@@ -120,7 +120,7 @@ export function AliasDialog({ aliases, mode, models, onOpenChange, open, onSaved
       : copySource
         ? t('models.aliases.dialog.copyTitle', { name: copySource.name })
         : t('models.aliases.dialog.createTitle')}</DialogTitle>}
-    actions={<DialogActions><Button disabled={saving} onClick={requestClose}>{t('ui.cancel')}</Button><Button appearance="primary" disabledFocusable={saving} type="submit">{t('models.aliases.actions.save')}</Button></DialogActions>}
+    actions={<DialogActions><Button disabled={saving} onClick={requestClose}>{t('ui.cancel')}</Button><Button appearance="primary" disabledFocusable={saving} type="submit">{t('ui.save')}</Button></DialogActions>}
   >
     <div className={`${TWO_COLUMN_FORM_CLASS} gap-3`}>
       <Controller control={control} name="name" render={({ field }) => <Field label={t('models.aliases.form.name')} validationMessage={errors.name?.message ? t(errors.name.message) : undefined} validationState={errors.name ? 'error' : 'none'}><Input {...field} className="font-mono" disabled={saving} placeholder={t('models.aliases.form.namePlaceholder')} /></Field>} />

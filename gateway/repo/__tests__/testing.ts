@@ -1,4 +1,4 @@
-import { createInternalOpenAIResponsesHasher } from '../src/openai-responses/hash.ts';
+import { createOpenAIResponsesContentHasher } from '../src/openai-responses/hash.ts';
 import {
   prepareStoredOpenAIResponsesPayload as prepareStoredOpenAIResponsesPayloadWithHasher,
   type PreparedStoredOpenAIResponsesPayload,
@@ -28,12 +28,12 @@ export const prepareStoredOpenAIResponsesPayload = async (
   apiKeyId: string,
   payload: StoredOpenAIResponsesItemPayload,
   serverSecret: string,
-  fileStore?: FileStore,
+  sourceFileStore?: FileStore,
 ): Promise<PreparedStoredOpenAIResponsesPayload> =>
   await prepareStoredOpenAIResponsesPayloadWithHasher(
     id,
     apiKeyId,
     payload,
-    createInternalOpenAIResponsesHasher(serverSecret),
-    fileStore,
+    createOpenAIResponsesContentHasher(serverSecret),
+    sourceFileStore,
   );

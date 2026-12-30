@@ -25,11 +25,12 @@ import {
   type OpenAIImagesGenerationsPayload,
   type OpenAIImagesStreamItem,
 } from '@floway-dev/protocols/openai-images';
-import type {
-  CanonicalOpenAIResponsesPayload,
-  OpenAIResponsesOutputItemEx,
-  OpenAIResponsesResultEx,
-  OpenAIResponsesStreamEventEx,
+import {
+  openaiResponsesResultToEvents,
+  type CanonicalOpenAIResponsesPayload,
+  type OpenAIResponsesOutputItemEx,
+  type OpenAIResponsesResultEx,
+  type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import { jsonResponse, MemoryFileStore, runPipeline, withMockedFetch } from '@floway-dev/test-utils';
 import {
@@ -144,6 +145,115 @@ const withMockedTavily = async <T>(
 }, run);
 
 describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', () => {
+  it.each([
+    { scenario: 'auto', choice: 'auto', accepted: true },
+    { scenario: 'a native call already used the budget', choice: 'auto', nativeSearch: true, accepted: false },
+    { scenario: 'no tools', choice: 'none', accepted: false },
+    { scenario: 'forced client function', choice: { type: 'function', name: 'calendar' }, accepted: false },
+    {
+      scenario: 'client-only subset',
+      choice: { type: 'allowed_tools', mode: 'auto', tools: [{ type: 'function', name: 'calendar' }] },
+      accepted: false,
+    },
+    {
+      scenario: 'mixed required subset',
+      choice: { type: 'allowed_tools', mode: 'required', tools: [{ type: 'web_search' }, { type: 'function', name: 'calendar' }] },
+      accepted: true,
+    },
+  ])('enforces the shared hosted budget and tool choice for $scenario', async ({ choice, accepted, nativeSearch }) => {
+    const env = createTestPipelineEnv();
+    await env.repo.webSearchConfig.save(makeWebSearchConfig(false));
+    const model = 'gpt-search';
+    await seedUpstreamModel(env.repo, {
+      model: { id: model, options: stubUpstreamOptions({ openaiResponsesWebSearch: 'shim' }) },
+    });
+    const queries: string[] = [];
+    const rounds: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
+    const calendar = { type: 'function', name: 'calendar', parameters: { type: 'object', properties: {} } };
+    const { response, bodyText } = await withStubResponses({
+      onGenerate: async ({ payload }) => {
+        rounds.push(payload);
+        const output: OpenAIResponsesOutputItemEx[] = (rounds.length === 1 ? ['first', 'second'] : ['late', 'calendar']).map(q => ({
+          type: 'function_call', id: `fc_${q}`, call_id: `call_${q}`, status: 'completed',
+          name: q === 'calendar' ? 'calendar' : 'web_search',
+          arguments: q === 'calendar' ? '{}' : JSON.stringify({ search_query: [{ q }] }),
+        }));
+        if (nativeSearch && rounds.length === 1) {
+          output.unshift({ type: 'file_search_call', id: 'fs_1', status: 'completed', queries: ['local docs'] });
+        }
+        const events = openaiResponsesResultToEvents({
+          object: 'response', id: `resp_${rounds.length}`, status: 'completed', model, output,
+          error: null, incomplete_details: null, usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 },
+        });
+        return { response: { kind: 'events', events: events.map(frame => ok(frame.event)) } };
+      },
+    }, async () => await withMockedTavily(q => { queries.push(q); }, async () =>
+      await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+        body: {
+          model, input: 'Search', max_tool_calls: 1, tool_choice: choice,
+          tools: [{ type: 'web_search' }, { type: 'file_search', vector_store_ids: ['vs_test'] }, calendar],
+        },
+      })));
+    expect(queries).toEqual(accepted ? ['first'] : []);
+    expect(rounds).toHaveLength(accepted ? 2 : 1);
+    expect(await env.repo.webSearchUsage.listAll()).toMatchObject(accepted ? [{ requests: 1 }] : []);
+    if (!accepted && !nativeSearch) {
+      expect(response.status, bodyText).toBe(500);
+      expect(JSON.parse(bodyText)).toMatchObject({ type: 'error', code: 'server_error' });
+      return;
+    }
+    expect(response.status, bodyText).toBe(200);
+    const { output } = JSON.parse(bodyText) as OpenAIResponsesResultEx;
+    const searches = output.filter(item => item.type === 'web_search_call');
+    expect(searches).toHaveLength(accepted ? 1 : 0);
+    if (nativeSearch) expect(output).toContainEqual(expect.objectContaining({ type: 'file_search_call' }));
+    if (accepted) {
+      expect(searches[0]).not.toHaveProperty('results');
+      expect(searches[0]?.action).not.toHaveProperty('sources');
+      expect(rounds[1]?.tools).toMatchObject([calendar]);
+      expect(rounds[1]?.tool_choice).toEqual(typeof choice === 'string' ? 'auto'
+        : { type: 'allowed_tools', mode: 'auto', tools: [{ type: 'function', name: 'calendar' }] });
+      expect(output.at(-1)).toMatchObject({ type: 'function_call', name: 'calendar' });
+    }
+  });
+
+  it('fails explicitly over SSE when an exhausted follow-up emits only reasoning and rejected hosted searches', async () => {
+    const env = createTestPipelineEnv();
+    await env.repo.webSearchConfig.save(makeWebSearchConfig(false));
+    const model = 'gpt-search';
+    await seedUpstreamModel(env.repo, {
+      model: { id: model, options: stubUpstreamOptions({ openaiResponsesWebSearch: 'shim' }) },
+    });
+    let round = 0;
+    const { response, bodyText } = await withStubResponses({
+      onGenerate: async () => {
+        round += 1;
+        const output: OpenAIResponsesOutputItemEx[] = [
+          { type: 'reasoning', id: `rs_${round}`, summary: [] },
+          {
+            type: 'function_call', id: `fc_${round}`, call_id: `call_${round}`, status: 'completed',
+            name: 'web_search', arguments: JSON.stringify({ search_query: [{ q: `q${round}` }] }),
+          },
+        ];
+        const events = openaiResponsesResultToEvents({
+          object: 'response', id: `resp_${round}`, status: 'completed', model, output,
+          error: null, incomplete_details: null, usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 },
+        });
+        return { response: { kind: 'events', events: events.map(frame => ok(frame.event)) } };
+      },
+    }, async () => await withMockedTavily(() => {}, async () =>
+      await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+        body: { model, stream: true, input: 'Search', tools: [{ type: 'web_search' }], max_tool_calls: 1 },
+      })));
+    expect(round).toBe(2);
+    expect(response.status, bodyText).toBe(200);
+    const frames = parseSseEvents(bodyText);
+    expect(frames.some(f => f.event === 'error')).toBe(true);
+    const terminal = (JSON.parse(frames.find(f => f.event === 'response.failed')!.data) as { response: OpenAIResponsesResultEx }).response;
+    expect(terminal.status).toBe('failed');
+    expect(terminal.error?.code).toBe('server_error');
+  });
+
   it('runs local web_search via services.localWebSearch outside scope.run, folds round 2 via producer.next, and enforces max_tool_calls exhaustion', async () => {
     const env = createTestPipelineEnv();
     await env.repo.webSearchConfig.save(makeWebSearchConfig(false));
@@ -930,6 +1040,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       runtimeLocation: env.services.runtimeLocation,
       bindings: env.bindings,
       dump: null,
+      clientSignal: env.services.clientSignal,
       localWebSearch: {
         ...baseLocalWebSearch,
         createSession: opts => ({
@@ -1311,45 +1422,19 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       refreshedAt,
     });
 
-    // Track every 4 KiB chunk pull and cancellation on getStream() to prove header sniffing
-    // reads only the minimal prefix chunk and cancels immediately.
-    interface StreamReadRecord {
-      readonly key: string;
-      chunksPulled: number;
-      cancelled: boolean;
-    }
-    const streamReads: StreamReadRecord[] = [];
+    const fullGetKeys: string[] = [];
+    const rangedGetCalls: Array<{ readonly key: string; readonly offset: number; readonly length: number }> = [];
     const baseGet = files.get.bind(files);
-    const getSpy = vi.fn(async (key: string) => await baseGet(key));
-    const getStreamSpy = vi.fn(async (key: string): Promise<ReadableStream<Uint8Array> | null> => {
-      const full = await baseGet(key);
-      if (full === null) return null;
-      const record: StreamReadRecord = { key, chunksPulled: 0, cancelled: false };
-      streamReads.push(record);
-      let offset = 0;
-      const chunkSize = 4 * 1024;
-      return new ReadableStream<Uint8Array>({
-        pull(controller) {
-          if (offset >= full.byteLength) {
-            controller.close();
-            return;
-          }
-          record.chunksPulled += 1;
-          const end = Math.min(full.byteLength, offset + chunkSize);
-          controller.enqueue(full.subarray(offset, end));
-          offset = end;
-        },
-        cancel() {
-          record.cancelled = true;
-        },
-      }, { highWaterMark: 0 });
-    });
     const trackedFiles = {
       put: files.put.bind(files),
       putStream: files.putStream.bind(files),
       deleteKeys: files.deleteKeys.bind(files),
-      get: getSpy,
-      getStream: getStreamSpy,
+      get: async (key: string, range?: { readonly offset: number; readonly length: number }) => {
+        if (range === undefined) fullGetKeys.push(key);
+        else rangedGetCalls.push({ key, offset: range.offset, length: range.length });
+        return range === undefined ? await baseGet(key) : await baseGet(key, range);
+      },
+      getStream: files.getStream.bind(files),
     };
 
     const transcodeSpy = vi.fn(async (input: Uint8Array) => {
@@ -1375,10 +1460,9 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       };
     };
 
-    // 1. Supported spilled PNG + JPEG + WEBP sources: 0 image `fileStore.get` calls,
-    // prefix-only header sniff, streaming multipart upload, AND LazyText preservation for ChatGPT JSON.
+    // 1. Supported spilled PNG, JPEG, and WEBP sources stay lazy across multipart and ChatGPT JSON edits.
     let capturedEditRequest: OpenAIImagesEditsRequest | undefined;
-    let sniffRecordsSnapshot: StreamReadRecord[] = [];
+    let sniffRecordsSnapshot: Array<{ readonly key: string; readonly offset: number; readonly length: number }> = [];
     let streamedFormFiles: { name: string; type: string; bytes: Uint8Array }[] = [];
     let chatgptJsonPayload: Record<string, unknown> | undefined;
     let round = 0;
@@ -1408,7 +1492,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       },
       onImageEdits: async ({ model, payload }, scope) => {
         capturedEditRequest = payload;
-        sniffRecordsSnapshot = streamReads.map(r => ({ ...r }));
+        sniffRecordsSnapshot = rangedGetCalls.map(r => ({ ...r }));
 
         // Verify ChatGPT JSON path preserves LazyText ropes without calling fileStore.get.
         chatgptJsonPayload = serializeOpenAIImagesEditsJsonPayload(payload, model.id);
@@ -1473,16 +1557,15 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       action: 'edit',
       result: encodeBase64(new Uint8Array([1, 2, 3])),
     });
-    // Only 1 `fileStore.get` call in the entire request: `revised_prompt` (0 for PNG/JPEG/WEBP!).
-    expect(getSpy).toHaveBeenCalledTimes(1);
+    // The single full read is `ig_hist_jpeg`'s spilled `revised_prompt`.
+    expect(fullGetKeys).toHaveLength(1);
     expect(transcodeSpy).toHaveBeenCalledTimes(0);
 
-    // Header-prefix sniffing deduplicated the duplicate PNG (3 unique blobs: PNG, JPEG, WEBP)
-    // and cancelled each stream after reading only 1 chunk (4 KiB out of 40 KiB).
+    // Duplicate `msg_png` collapses to 3 unique blob sniffs (PNG, JPEG, WEBP).
     expect(sniffRecordsSnapshot).toHaveLength(3);
     for (const sniff of sniffRecordsSnapshot) {
-      expect(sniff.chunksPulled).toBe(1);
-      expect(sniff.cancelled).toBe(true);
+      expect(sniff.offset).toBe(0);
+      expect(sniff.length).toBe(12);
     }
 
     // All 4 upload sources in the OpenAIImagesEditsRequest stayed lazy with sniffed MIME types.
@@ -1525,9 +1608,8 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
 
     // 2. Spilled unsupported GIF source: header sniff detects GIF, unspills & transcodes ONCE
     // for duplicate references, and uploads eager image/webp bytes.
-    getSpy.mockClear();
-    getStreamSpy.mockClear();
-    streamReads.length = 0;
+    fullGetKeys.length = 0;
+    rangedGetCalls.length = 0;
     transcodeSpy.mockClear();
     let gifEditRequest: OpenAIImagesEditsRequest | undefined;
     let gifRound = 0;
@@ -1576,11 +1658,9 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     }));
 
     expect(gifRes.response.status, gifRes.bodyText).toBe(200);
-    // Duplicate GIF references collapsed to 1 prefix sniff + 1 full read + 1 transcode.
-    expect(streamReads).toHaveLength(1);
-    expect(streamReads[0]!.chunksPulled).toBe(1);
-    expect(streamReads[0]!.cancelled).toBe(true);
-    expect(getSpy).toHaveBeenCalledTimes(1);
+    expect(rangedGetCalls).toHaveLength(1);
+    expect(rangedGetCalls[0]).toMatchObject({ offset: 0, length: 12 });
+    expect(fullGetKeys).toHaveLength(1);
     expect(transcodeSpy).toHaveBeenCalledTimes(1);
     expect(transcodeSpy.mock.calls[0]![0]).toEqual(gifBytes);
     expect(gifEditRequest?.images).toHaveLength(2);
@@ -1652,9 +1732,9 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       refreshedAt,
     });
 
-    // 3a. Spilled lazy input_image_mask stays lazy with 0 fileStore.get calls and 1-chunk header sniff.
-    getSpy.mockClear();
-    streamReads.length = 0;
+    // 3a. Spilled lazy input_image_mask stays lazy with 0 full fileStore.get calls and 1 ranged header sniff.
+    fullGetKeys.length = 0;
+    rangedGetCalls.length = 0;
     transcodeSpy.mockClear();
     let maskEditRequest: OpenAIImagesEditsRequest | undefined;
     let maskRound = 0;
@@ -1701,10 +1781,9 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       },
     }));
     expect(maskRes.response.status, maskRes.bodyText).toBe(200);
-    expect(getSpy).toHaveBeenCalledTimes(0);
-    expect(streamReads).toHaveLength(1);
-    expect(streamReads[0]!.chunksPulled).toBe(1);
-    expect(streamReads[0]!.cancelled).toBe(true);
+    expect(fullGetKeys).toHaveLength(0);
+    expect(rangedGetCalls).toHaveLength(1);
+    expect(rangedGetCalls[0]).toMatchObject({ offset: 0, length: 12 });
     expect(maskEditRequest?.mask?.type).toBe('upload');
     if (maskEditRequest?.mask?.type === 'upload') {
       expect(isLazyUploadedFile(maskEditRequest.mask.file)).toBe(true);
@@ -1733,8 +1812,8 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
 
     // 3c. Mislabeled `data:image/png;base64,<GIF>` overrides MIME via header sniff and transcodes to WebP;
     // line-wrapped utf8-spilled PNG takes unspill fallback and uploads as eager PNG.
-    getSpy.mockClear();
-    streamReads.length = 0;
+    fullGetKeys.length = 0;
+    rangedGetCalls.length = 0;
     transcodeSpy.mockClear();
     let mixedEditRequest: OpenAIImagesEditsRequest | undefined;
     let mixedRound = 0;
@@ -1782,11 +1861,10 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       },
     }));
     expect(mixedRes.response.status, mixedRes.bodyText).toBe(200);
-    // 1 get for utf8-spilled line-wrapped PNG during registration + 1 get for mislabeled GIF transcode.
-    expect(getSpy).toHaveBeenCalledTimes(2);
-    expect(streamReads).toHaveLength(1);
-    expect(streamReads[0]!.chunksPulled).toBe(1);
-    expect(streamReads[0]!.cancelled).toBe(true);
+    // 1 full get for utf8-spilled line-wrapped PNG during registration + 1 full get for mislabeled GIF transcode.
+    expect(fullGetKeys).toHaveLength(2);
+    expect(rangedGetCalls).toHaveLength(1);
+    expect(rangedGetCalls[0]).toMatchObject({ offset: 0, length: 12 });
     expect(transcodeSpy).toHaveBeenCalledTimes(1);
     expect(transcodeSpy.mock.calls[0]![0]).toEqual(gifBytes);
     expect(mixedEditRequest?.images).toHaveLength(2);

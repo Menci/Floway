@@ -2,12 +2,12 @@ import {
   jsonErrorHttpResponse,
   type GatewayServices,
   type InboundHttpResponseValue,
+  type InboundHttpRequestBody,
 } from '../../../common/index.ts';
-import { isJsonObject } from '@floway-dev/json-shared';
+import { isJsonObject, type TextValue } from '@floway-dev/json-shared';
 import { defineStep, required, service } from '@floway-dev/pipeline';
 import {
   openaiErrorBody,
-  type HttpRequestBody,
   type OpenAIErrorExtra,
 } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
@@ -24,14 +24,14 @@ export const parseOpenAIChatCompletionsHttpStage = defineStep({
     needs: {
       'inbound.http.url': required<string>(),
       'inbound.http.method': required<string>(),
-      'inbound.http.body': required<HttpRequestBody>(),
+      'inbound.http.body': required<InboundHttpRequestBody>(),
     },
     consumes: ['inbound.http.url', 'inbound.http.method', 'inbound.http.body'],
     provides: {
       stream: required<boolean>(),
       includeUsage: required<boolean>(),
       modelId: required<string>(),
-      payload: required<OpenAIChatCompletionsPayloadEx>(),
+      payload: required<OpenAIChatCompletionsPayloadEx<TextValue>>(),
     },
   },
   shortCircuit: {
@@ -75,7 +75,7 @@ export const parseOpenAIChatCompletionsHttpStage = defineStep({
     }
 
     const { model: modelId, ...bodyWithoutModel } = parsed;
-    const payload = bodyWithoutModel as unknown as OpenAIChatCompletionsPayloadEx;
+    const payload = bodyWithoutModel as unknown as OpenAIChatCompletionsPayloadEx<TextValue>;
 
     return await scope.next({
       ...rest,

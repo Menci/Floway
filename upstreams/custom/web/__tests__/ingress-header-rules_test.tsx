@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { customWebRegistration } from '../src';
 import { refineCustomIngressHeaderRules } from '../src/ingress-header-rules-validation';
 import { customWebEn } from '../src/locales/en';
+import { customWebZhHans } from '../src/locales/zh-Hans';
 import type { CustomDashboardUpstreamRecord } from '@floway-dev/upstream-custom-control-plane';
 import type { UpstreamEditorValues } from '@floway-dev/upstream-web';
 import { createUpstreamWebTestRecord, createUpstreamWebTestTranslator } from '@floway-dev/upstream-web/testing';
@@ -44,8 +45,9 @@ const defaultValuesFor = (upstream: CustomDashboardUpstreamRecord): CustomFormVa
   manualModels: structuredClone(upstream.manual_models),
 });
 
-function Harness({ ingressHeadersRules = [] }: { ingressHeadersRules?: { key: string; value: string | null }[] }) {
+function Harness({ ingressHeadersRules = [], clientProfile }: { ingressHeadersRules?: { key: string; value: string | null }[]; clientProfile?: 'claude-code' }) {
   const upstream = record(ingressHeadersRules);
+  if (clientProfile) upstream.config.clientProfile = clientProfile;
   const schema = z.custom<CustomFormValues>().superRefine((values, context) => {
     refineCustomIngressHeaderRules(values.config.ingressHeadersRules, context);
   });
@@ -66,6 +68,7 @@ function Harness({ ingressHeadersRules = [] }: { ingressHeadersRules?: { key: st
     />
     <button onClick={() => void form.handleSubmit(() => {})()}>Save probe</button>
     <output data-testid="rules">{JSON.stringify(config.ingressHeadersRules)}</output>
+    <output data-testid="profile">{JSON.stringify(config.clientProfile ?? null)}</output>
   </FormProvider>;
 }
 
@@ -76,6 +79,21 @@ const valueOf = (element: HTMLElement) => (element as HTMLInputElement).value;
 const placeholderOf = (element: HTMLElement) => (element as HTMLInputElement).placeholder;
 
 describe('Custom ingress header rules', () => {
+  it('labels client emulation consistently in English and Chinese', () => {
+    expect(customWebEn.editor.fields.clientProfile).toBe('Client to emulate');
+    expect(customWebEn.editor.clientProfileNone).toBe('None');
+    expect(customWebZhHans.editor.fields.clientProfile).toBe('模拟客户端');
+    expect(customWebZhHans.editor.clientProfileNone).toBe('不模拟');
+  });
+
+  it('selects the Claude Code profile and warns when Anthropic Messages is absent', () => {
+    renderInApp(<Harness />);
+    fireEvent.click(screen.getByRole('combobox', { name: customWebEn.editor.fields.clientProfile }));
+    fireEvent.click(screen.getByRole('option', { name: customWebEn.editor.clientProfileClaudeCode }));
+    expect(screen.getByTestId('profile').textContent).toBe('"claude-code"');
+    expect(screen.getByText(customWebEn.editor.clientProfileEndpointWarning)).toBeTruthy();
+  });
+
   it('maps both presets and custom freeform input without confusing a preset-looking literal', () => {
     renderInApp(<Harness ingressHeadersRules={[{ key: 'x-route', value: 'initial' }]} />);
     let behavior = screen.getByLabelText(label('valueForRow', 1));

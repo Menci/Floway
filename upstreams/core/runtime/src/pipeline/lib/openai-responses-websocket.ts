@@ -2,7 +2,12 @@ import {
   type HttpResponseHead,
 } from '../../http/types.ts';
 import type { HttpHeaderLines } from '@floway-dev/http';
-import { isJsonObject } from '@floway-dev/json-shared';
+import {
+  isJsonObject,
+  isRawNumber,
+  parseJSONWithRawNumbers,
+  readSafeJsonInteger,
+} from '@floway-dev/json-shared';
 import {
   err,
   ok,
@@ -40,6 +45,8 @@ const extractJsonRecordHeaders = (value: unknown): [string, string][] => {
   for (const [key, raw] of Object.entries(value)) {
     if (typeof raw === 'string') {
       out.push([key, raw]);
+    } else if (isRawNumber(raw)) {
+      out.push([key, raw.rawJSON]);
     } else if (typeof raw === 'number' || typeof raw === 'boolean') {
       out.push([key, String(raw)]);
     } else if (Array.isArray(raw)) {
@@ -76,12 +83,8 @@ export const parsePreStreamErrorHead = (
       ? parsed.code
       : null;
 
-  const rawStatus = typeof parsed.status === 'number'
-    ? parsed.status
-    : typeof parsed.status_code === 'number'
-      ? parsed.status_code
-      : null;
-  const status = rawStatus !== null && Number.isInteger(rawStatus) && rawStatus >= 400 && rawStatus <= 599
+  const rawStatus = readSafeJsonInteger(parsed.status) ?? readSafeJsonInteger(parsed.status_code) ?? null;
+  const status = rawStatus !== null && rawStatus >= 400 && rawStatus <= 599
     ? rawStatus
     : (inferErrorStatusFromCode(code) ?? 500);
 
@@ -108,7 +111,7 @@ export const parseJsonObjectFrame = (
 ): Result<Record<string, unknown>, { readonly message: string; readonly cause?: unknown }> => {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(text) as unknown;
+    parsed = parseJSONWithRawNumbers(text);
   } catch (error) {
     return err({
       message: `Malformed upstream OpenAI Responses WebSocket JSON: ${text}`,

@@ -31,11 +31,9 @@ import {
 // the tree takes and which states a wider step than these two do.
 const PANEL_SECTION_STACK_CLASS = '!grid !gap-2';
 
-// WinUI separates one settings section from the next by 30 of header margin
-// over a 4 stack spacing, and leaves only 6 + 4 under the header, so the two
-// distances cannot both be a container gap: the groups take the larger one.
-// https://github.com/microsoft/WinUI-Gallery/blob/f4dc3eb367f4bcecac1793829d9a221e924e5bfb/WinUIGallery/Pages/SettingsPage.xaml#L10-L21
-const ENDPOINT_GROUP_GAP = 'grid gap-[34px]';
+// 32px matches Windows 11 Settings' EntityItemGroupSpacing between sections on
+// the 8px grid.
+const ENDPOINT_GROUP_GAP = 'grid gap-8';
 
 export function ApiDocsContent() {
   const { t } = useTranslation();

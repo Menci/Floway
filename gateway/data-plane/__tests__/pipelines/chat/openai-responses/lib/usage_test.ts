@@ -1,8 +1,9 @@
 import { test } from 'vitest';
 
 import { billableUsageFromOpenAIResponsesResult, sumOpenAIResponsesUsage, type OpenAIResponsesUsage } from '../../../../../src/pipelines/chat/openai-responses/lib/usage.ts';
+import { rawJsonNumber } from '@floway-dev/json-shared';
 import type { OpenAIResponsesResultEx } from '@floway-dev/protocols/openai-responses';
-import { assertEquals } from '@floway-dev/test-utils';
+import { assertEquals, assertThrows } from '@floway-dev/test-utils';
 
 const result = (usage: OpenAIResponsesResultEx['usage'], serviceTier?: string): OpenAIResponsesResultEx => ({
   id: 'resp_1', object: 'response', model: 'm', output: [], status: 'completed',
@@ -81,5 +82,30 @@ test('sumOpenAIResponsesUsage passes single-turn usage through verbatim and sums
       { input_tokens: 15, output_tokens: 25, total_tokens: 40 },
     ),
     { input_tokens: 25, output_tokens: 45, total_tokens: 70 },
+  );
+
+  // Omitting total_tokens on either turn omits total_tokens from the combined result.
+  assertEquals(
+    sumOpenAIResponsesUsage(
+      { input_tokens: 10, output_tokens: 20 },
+      { input_tokens: 15, output_tokens: 25, total_tokens: 40 },
+    ),
+    { input_tokens: 25, output_tokens: 45 },
+  );
+
+  assertThrows(
+    () => sumOpenAIResponsesUsage(
+      { input_tokens: rawJsonNumber('1e400'), output_tokens: 1 },
+      { input_tokens: 1, output_tokens: 1 },
+    ),
+    RangeError,
+  );
+  assertThrows(
+    () => billableUsageFromOpenAIResponsesResult(result({
+      input_tokens: 10,
+      output_tokens: 1,
+      input_tokens_details: { cached_tokens: rawJsonNumber('9007199254740991.4') },
+    })),
+    RangeError,
   );
 });

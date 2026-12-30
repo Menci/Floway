@@ -8,7 +8,16 @@ import {
   renderDecisionResponse,
   serializeDecisionRequest,
 } from '../../src/decision/index.ts';
-import { encodeBase64, parseJSONWithRawNumbers } from '@floway-dev/json-shared';
+import {
+  createLazyText,
+  encodeBase64,
+  isLazyText,
+  parseJSONWithRawNumbers,
+  unspillAllLazyText,
+  type LazyText,
+  type LazyTextBlobByteRange,
+  type LazyTextBlobStore,
+} from '@floway-dev/json-shared';
 import type { HttpMultipartPart } from '@floway-dev/protocols/common';
 
 const choiceRequest = {
@@ -235,8 +244,8 @@ describe('System One multipart ingress and embedded asset references', () => {
     value: JSON.stringify(body),
   });
 
-  test('materializes multipart image parts into base64 assets and lifts embedded references across dialects', () => {
-    const parsed = parseSystemOneMultipartRequest([
+  test('materializes multipart image parts into base64 assets and lifts embedded references across dialects', async () => {
+    const parsed = await parseSystemOneMultipartRequest([
       requestPart({
         model: 'microsoft-decision-1-1',
         state: 'Compare <image:door> with <image:badge>.',
@@ -298,6 +307,145 @@ describe('System One multipart ingress and embedded asset references', () => {
     });
   });
 
+  test('sniffs LazyUploadedFile image headers via ranged reads and preserves LazyText across all decision dialects', async () => {
+    const blobs = new Map<string, Uint8Array>();
+    const largePng = new Uint8Array(256);
+    largePng.set(PNG_BYTES, 0);
+    for (let i = PNG_BYTES.byteLength; i < largePng.byteLength; i += 1) largePng[i] = i & 0xff;
+    const largeJpeg = new Uint8Array(256);
+    largeJpeg.set(JPEG_BYTES, 0);
+    for (let i = JPEG_BYTES.byteLength; i < largeJpeg.byteLength; i += 1) largeJpeg[i] = (i * 7) & 0xff;
+
+    const reqBytes = new TextEncoder().encode(JSON.stringify({
+      model: 'microsoft-decision-1-1',
+      state: 'Compare <image:door> with <image:badge>.',
+      assets: {
+        '<image:door>': { type: 'image', part: 'asset-0' },
+        '<image:badge>': { type: 'image', part: 'asset-1' },
+      },
+      questions: {
+        match: { type: 'noul', instructions: 'Do they match?' },
+      },
+    }));
+
+    blobs.set('req.bin', reqBytes);
+    blobs.set('png.bin', largePng);
+    blobs.set('jpg.bin', largeJpeg);
+
+    const makeLazyBinary = (fileKey: string, bytes: Uint8Array): LazyText => {
+      const textByteLength = Math.ceil(bytes.byteLength / 3) * 4;
+      const value = createLazyText([{
+        kind: 'blob',
+        blob: {
+          fileKey,
+          encoding: 'base64-binary',
+          rawByteLength: bytes.byteLength,
+          textByteLength,
+          jsonEscapedByteLength: textByteLength,
+        },
+      }]);
+      if (!isLazyText(value)) throw new Error('expected LazyText');
+      return value;
+    };
+
+    const getCalls: Array<{ readonly key: string; readonly range: LazyTextBlobByteRange | undefined }> = [];
+    const blobStore: LazyTextBlobStore = {
+      async get(key, range) {
+        getCalls.push({ key, range });
+        const raw = blobs.get(key) ?? null;
+        if (raw === null || range === undefined) return raw;
+        return raw.subarray(range.offset, range.offset + range.length);
+      },
+      async getStream(key) {
+        const raw = blobs.get(key) ?? null;
+        if (raw === null) return null;
+        return new ReadableStream({
+          start(controller) {
+            controller.enqueue(raw);
+            controller.close();
+          },
+        });
+      },
+    };
+
+    const parsed = await parseSystemOneMultipartRequest([
+      {
+        name: 'request',
+        contentType: 'application/json',
+        value: { name: 'request.json', mediaType: 'application/json', lazyBase64: makeLazyBinary('req.bin', reqBytes), byteLength: reqBytes.byteLength },
+      },
+      {
+        name: 'asset-0',
+        contentType: 'image/png',
+        value: { name: 'door.png', mediaType: 'image/png', lazyBase64: makeLazyBinary('png.bin', largePng), byteLength: largePng.byteLength },
+      },
+      {
+        name: 'asset-1',
+        value: { name: '', mediaType: 'application/octet-stream', lazyBase64: makeLazyBinary('jpg.bin', largeJpeg), byteLength: largeJpeg.byteLength },
+      },
+    ], blobStore);
+
+    expect(getCalls).toEqual([
+      { key: 'req.bin', range: undefined },
+      { key: 'png.bin', range: { offset: 0, length: 8 } },
+      { key: 'jpg.bin', range: { offset: 0, length: 8 } },
+    ]);
+
+    const sysWire = serializeDecisionRequest('typesafe-systemone', 'raw-ms', parsed.request) as {
+      assets: Record<string, { data_base64: unknown }>;
+    };
+    expect(isLazyText(sysWire.assets['<image:door>']!.data_base64)).toBe(true);
+    expect(isLazyText(sysWire.assets['<image:badge>']!.data_base64)).toBe(true);
+    expect(await unspillAllLazyText(sysWire, blobStore)).toEqual({
+      model: 'raw-ms',
+      state: 'Compare <image:door> with <image:badge>.',
+      assets: {
+        '<image:door>': { type: 'image', format: 'png', data_base64: encodeBase64(largePng) },
+        '<image:badge>': { type: 'image', format: 'jpeg', data_base64: encodeBase64(largeJpeg) },
+      },
+      questions: {
+        match: { type: 'noul', instructions: 'Do they match?' },
+      },
+    });
+
+    const openaiWire = serializeDecisionRequest('openai-decisions', 'gpt-6-luna', parsed.request) as {
+      input: [{ content: Array<{ type: string; image_url?: unknown }> }];
+    };
+    expect(isLazyText(openaiWire.input[0].content[1]!.image_url)).toBe(true);
+    expect(isLazyText(openaiWire.input[0].content[3]!.image_url)).toBe(true);
+    expect(await unspillAllLazyText(openaiWire, blobStore)).toEqual({
+      model: 'gpt-6-luna',
+      input: [{
+        role: 'user',
+        content: [
+          { type: 'input_text', text: 'Compare ' },
+          { type: 'input_image', image_url: `data:image/png;base64,${encodeBase64(largePng)}` },
+          { type: 'input_text', text: ' with ' },
+          { type: 'input_image', image_url: `data:image/jpeg;base64,${encodeBase64(largeJpeg)}` },
+          { type: 'input_text', text: '.' },
+        ],
+      }],
+      questions: [{ type: 'predicate', name: 'match', instructions: 'Do they match?' }],
+    });
+
+    const geminiWire = serializeDecisionRequest('gemini-decisions', 'gemini-decision-1', parsed.request) as {
+      input: Array<{ type: string; data?: unknown }>;
+    };
+    expect(isLazyText(geminiWire.input[1]!.data)).toBe(true);
+    expect(isLazyText(geminiWire.input[3]!.data)).toBe(true);
+    expect(await unspillAllLazyText(geminiWire, blobStore)).toEqual({
+      model: 'gemini-decision-1',
+      input: [
+        { type: 'text', text: 'Compare ' },
+        { type: 'image', data: encodeBase64(largePng), mime_type: 'image/png' },
+        { type: 'text', text: ' with ' },
+        { type: 'image', data: encodeBase64(largeJpeg), mime_type: 'image/jpeg' },
+        { type: 'text', text: '.' },
+      ],
+      questions: { match: { type: 'noul', instructions: 'Do they match?' } },
+    });
+  });
+
   test('detects embedded asset references in criteria as uncarried across dialects', () => {
     const parsed = parseDecisionRequest('typesafe-systemone', {
       model: 'm',
@@ -315,7 +463,7 @@ describe('System One multipart ingress and embedded asset references', () => {
     expect(decisionRequestIncompatibility('openai-decisions', parsed.request)).toContain('references the image asset "[ref]"');
   });
 
-  test('enforces System One multipart rules and rejects part references on plain JSON requests', () => {
+  test('enforces System One multipart rules and rejects part references on plain JSON requests', async () => {
     // Plain JSON request cannot reference a multipart part.
     expect(() => parseDecisionRequest('typesafe-systemone', {
       ...choiceRequest,
@@ -323,47 +471,47 @@ describe('System One multipart ingress and embedded asset references', () => {
     })).toThrow('requires a multipart/form-data request');
 
     // Request-only multipart without assets is valid.
-    expect(parseSystemOneMultipartRequest([requestPart(choiceRequest, 'application/json')]).model).toBe('microsoft-decision-1');
+    expect((await parseSystemOneMultipartRequest([requestPart(choiceRequest, 'application/json')])).model).toBe('microsoft-decision-1');
 
     // Empty or wrong first part name, or non-JSON request part content type.
-    expect(() => parseSystemOneMultipartRequest([])).toThrow('first part named "request"');
-    expect(() => parseSystemOneMultipartRequest([
+    await expect(parseSystemOneMultipartRequest([])).rejects.toThrow('first part named "request"');
+    await expect(parseSystemOneMultipartRequest([
       { name: 'asset-0', contentType: 'image/png', value: { name: 'a.png', mediaType: 'image/png', bytes: PNG_BYTES } },
       requestPart(choiceRequest, 'application/json'),
-    ])).toThrow('first part must be named "request"');
-    expect(() => parseSystemOneMultipartRequest([requestPart(choiceRequest, 'text/plain')])).toThrow('application/json');
+    ])).rejects.toThrow('first part must be named "request"');
+    await expect(parseSystemOneMultipartRequest([requestPart(choiceRequest, 'text/plain')])).rejects.toThrow('application/json');
 
     // Duplicate part name, reserved name, disallowed explicit content type, and non-image bytes.
-    expect(() => parseSystemOneMultipartRequest([
+    await expect(parseSystemOneMultipartRequest([
       requestPart({ ...choiceRequest, assets: { a: { part: 'p1' } } }),
       { name: 'p1', contentType: 'image/png', value: { name: 'a.png', mediaType: 'image/png', bytes: PNG_BYTES } },
       { name: 'p1', contentType: 'image/png', value: { name: 'b.png', mediaType: 'image/png', bytes: PNG_BYTES } },
-    ])).toThrow('duplicated');
-    expect(() => parseSystemOneMultipartRequest([
+    ])).rejects.toThrow('duplicated');
+    await expect(parseSystemOneMultipartRequest([
       requestPart(choiceRequest),
       { name: 'request', contentType: 'image/png', value: { name: 'a.png', mediaType: 'image/png', bytes: PNG_BYTES } },
-    ])).toThrow('reserved');
-    expect(() => parseSystemOneMultipartRequest([
+    ])).rejects.toThrow('reserved');
+    await expect(parseSystemOneMultipartRequest([
       requestPart({ ...choiceRequest, assets: { a: { part: 'p1' } } }),
       { name: 'p1', contentType: 'text/plain', value: { name: 'a.png', mediaType: 'text/plain', bytes: PNG_BYTES } },
-    ])).toThrow('unsupported content type');
-    expect(() => parseSystemOneMultipartRequest([
+    ])).rejects.toThrow('unsupported content type');
+    await expect(parseSystemOneMultipartRequest([
       requestPart({ ...choiceRequest, assets: { a: { part: 'p1' } } }),
       { name: 'p1', contentType: 'image/png', value: { name: 'a.png', mediaType: 'image/png', bytes: new Uint8Array([1, 2, 3, 4]) } },
-    ])).toThrow('PNG or JPEG');
+    ])).rejects.toThrow('PNG or JPEG');
 
     // Missing, unused, and doubly-claimed parts.
-    expect(() => parseSystemOneMultipartRequest([
+    await expect(parseSystemOneMultipartRequest([
       requestPart({ ...choiceRequest, assets: { a: { part: 'missing' } } }),
-    ])).toThrow('missing multipart part');
-    expect(() => parseSystemOneMultipartRequest([
+    ])).rejects.toThrow('missing multipart part');
+    await expect(parseSystemOneMultipartRequest([
       requestPart(choiceRequest),
       { name: 'orphan', contentType: 'image/png', value: { name: 'a.png', mediaType: 'image/png', bytes: PNG_BYTES } },
-    ])).toThrow('not referenced by any asset');
-    expect(() => parseSystemOneMultipartRequest([
+    ])).rejects.toThrow('not referenced by any asset');
+    await expect(parseSystemOneMultipartRequest([
       requestPart({ ...choiceRequest, assets: { a: { part: 'p1' }, b: { part: 'p1' } } }),
       { name: 'p1', contentType: 'image/png', value: { name: 'a.png', mediaType: 'image/png', bytes: PNG_BYTES } },
-    ])).toThrow('more than one asset');
+    ])).rejects.toThrow('more than one asset');
   });
 });
 

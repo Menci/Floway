@@ -23,6 +23,10 @@ describe('generation and capabilities', () => {
     expect(generationOptions('openaiChatCompletions', 'high')).toEqual({ reasoning_effort: 'high' });
     expect(generationOptions('anthropicMessages', 'max', 100))
       .toEqual({ max_tokens: 100, thinking: { type: 'enabled' }, output_config: { effort: 'max' } });
+    expect(generationOptions('anthropicMessages', 'none', 100))
+      .toEqual({ max_tokens: 100, thinking: { type: 'disabled' } });
+    expect(generationOptions('geminiGenerateContent', 'none'))
+      .toEqual({ generationConfig: { thinkingConfig: { thinkingBudget: 0 } } });
   });
 
   it('offers playground APIs only for text-chat generation models and reads image input from generation metadata', () => {

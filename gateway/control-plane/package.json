@@ -17,8 +17,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@floway-dev/gateway-agent-setup": "workspace:*",
     "@floway-dev/gateway-access-control": "workspace:*",
+    "@floway-dev/gateway-agent-setup": "workspace:*",
     "@floway-dev/gateway-catalog": "workspace:*",
     "@floway-dev/gateway-contracts": "workspace:*",
     "@floway-dev/gateway-dump": "workspace:*",
@@ -36,8 +36,10 @@
     "@floway-dev/upstream": "workspace:*",
     "@floway-dev/upstream-control-plane": "workspace:*",
     "@floway-dev/upstream-shared": "workspace:*",
+    "@simplewebauthn/server": "^14.2.1",
     "hono": "^5.0.3",
     "nanoid": "^6.0.2",
+    "oauth4webapi": "^3.8.9",
     "zod": "^4.6.7"
   },
   "devDependencies": {

@@ -1,23 +1,9 @@
 import type { StoredOpenAIResponsesItem, StoredOpenAIResponsesSnapshot } from '../types.ts';
-import { isLazyText, isRawNumber } from '@floway-dev/json-shared';
-
-// Deep-clones JSON object/array structure while sharing immutable `LazyText`
-// and `JSON.rawJSON` leaves by reference (`structuredClone` strips Symbol
-// brands and throws `DataCloneError` on `JSON.rawJSON`).
-const cloneJsonWithLazyText = <T>(value: T): T => {
-  if (value === null || typeof value !== 'object') return value;
-  if (isLazyText(value) || isRawNumber(value)) return value;
-  if (Array.isArray(value)) return value.map(cloneJsonWithLazyText) as T;
-  const out: Record<string, unknown> = {};
-  for (const key of Object.keys(value)) {
-    out[key] = cloneJsonWithLazyText((value as Record<string, unknown>)[key]);
-  }
-  return out as T;
-};
+import { cloneJsonValue } from '@floway-dev/json-shared';
 
 export const cloneStoredOpenAIResponsesItem = (item: StoredOpenAIResponsesItem): StoredOpenAIResponsesItem => ({
   ...item,
-  payload: cloneJsonWithLazyText(item.payload),
+  payload: cloneJsonValue(item.payload),
 });
 
 export const cloneStoredOpenAIResponsesSnapshot = (snapshot: StoredOpenAIResponsesSnapshot): StoredOpenAIResponsesSnapshot => ({

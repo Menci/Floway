@@ -7,10 +7,11 @@ import {
   type HttpHeaders,
 } from '@floway-dev/pipeline';
 import type { UpstreamSnapshot } from '@floway-dev/upstream';
+import { CLAUDE_CODE_INBOUND_HEADER_ALLOWLIST } from '@floway-dev/upstream/client-profiles';
 
 // Evaluates operator ingress header rules in declared order, emitting
 // configured literals and allowlisted inbound headers as initial outbound headers.
-export const customFilterInboundHeadersStage = defineStep({
+const filterInboundHeadersStage = (anthropicMessages: boolean) => defineStep({
   name: 'custom:filter-inbound-headers',
   request: {
     needs: {
@@ -26,6 +27,16 @@ export const customFilterInboundHeadersStage = defineStep({
     const config = parseCustomConfigFromSnapshot(req.upstream);
     const { 'inbound.http.headers': inboundHeaders, ...rest } = req;
     const outboundHeaders: HttpHeaderEntry[] = [];
+    const ruleKeys = new Set(config.ingressHeadersRules.map(rule => rule.key.toLowerCase()));
+    if (anthropicMessages && config.clientProfile === 'claude-code') {
+      for (const [name, value] of inboundHeaders) {
+        const lower = name.toLowerCase();
+        if (ruleKeys.has(lower)) continue;
+        if (CLAUDE_CODE_INBOUND_HEADER_ALLOWLIST.some(allowed => typeof allowed === 'string' ? allowed === lower : allowed.test(lower))) {
+          outboundHeaders.push([name, value]);
+        }
+      }
+    }
     for (const rule of config.ingressHeadersRules) {
       const key = rule.key.toLowerCase();
       if (rule.value !== null) {
@@ -42,3 +53,6 @@ export const customFilterInboundHeadersStage = defineStep({
     });
   },
 });
+
+export const customFilterInboundHeadersStage = filterInboundHeadersStage(false);
+export const customAnthropicMessagesFilterInboundHeadersStage = filterInboundHeadersStage(true);

@@ -108,3 +108,25 @@ test('allowed_tools retains both native callable kinds', async () => {
   });
   assertEquals(result.tool_choice, { type: 'allowed_tools', mode: 'required', tools: [{ type: 'function', name: 'lookup' }, { type: 'custom', name: 'edit' }] });
 });
+
+test('buildTargetPayload maps Chat Completions input_audio to OpenAI Responses audio data URLs', async () => {
+  const result = await buildWithTestSidecar({
+    messages: [{
+      role: 'user',
+      content: [
+        { type: 'text', text: 'Transcribe these' },
+        { type: 'input_audio', input_audio: { data: 'd2F2', format: 'wav' } },
+        { type: 'input_audio', input_audio: { data: 'bXAz', format: 'mp3' } },
+      ],
+    }],
+  });
+  assertEquals(result.input, [{
+    type: 'message',
+    role: 'user',
+    content: [
+      { type: 'input_text', text: 'Transcribe these' },
+      { type: 'input_audio', audio_url: 'data:audio/wav;base64,d2F2' },
+      { type: 'input_audio', audio_url: 'data:audio/mp3;base64,bXAz' },
+    ],
+  }]);
+});

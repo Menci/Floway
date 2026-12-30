@@ -20,9 +20,9 @@ const rowTitleClass = 'winui-focus-rect text-fui-fg1 no-underline hover:underlin
 // second editor competing over the same record rather than a second view of
 // anything. What earns an anchor is a view a reader would want beside another.
 //
-// The leading is stated because truncation brings `overflow: hidden` with it,
-// and a button's own line box is tight enough to clip a descender. The sibling
-// cell that truncates a model id states the same step for the same reason.
+// Inline-only `truncate` (`overflow-x: clip; overflow-y: visible`) produces an
+// ellipsis without slicing descenders or CJK glyphs vertically; the explicit
+// leading keeps the focus rect aligned with the body text step.
 // Fluent clones a Tooltip's trigger element, so any prop this button drops --
 // the ref, the pointer and focus handlers, the aria attribute tying the two
 // together -- leaves the tooltip with nothing to open on.

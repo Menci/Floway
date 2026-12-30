@@ -33,6 +33,7 @@ import * as translateImages from '@floway-dev/translate/images';
 import * as translateLowering from '@floway-dev/translate/lowering';
 import * as translateRerank from '@floway-dev/translate/rerank';
 import * as upstream from '@floway-dev/upstream';
+import * as upstreamClientProfiles from '@floway-dev/upstream/client-profiles';
 import * as upstreamControlPlane from '@floway-dev/upstream-control-plane';
 import * as upstreamShared from '@floway-dev/upstream-shared';
 
@@ -62,6 +63,7 @@ const HOST_SERVER_MODULES = freezeHostModules<HostServerModuleSpecifier>({
   '@floway-dev/translate/lowering': translateLowering,
   '@floway-dev/translate/rerank': translateRerank,
   '@floway-dev/upstream': upstream,
+  '@floway-dev/upstream/client-profiles': upstreamClientProfiles,
   '@floway-dev/upstream-control-plane': upstreamControlPlane,
   '@floway-dev/upstream-shared': upstreamShared,
   hono,

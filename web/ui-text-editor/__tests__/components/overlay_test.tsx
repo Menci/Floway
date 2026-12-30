@@ -102,7 +102,7 @@ describe('UiTextEditorOverlay', () => {
     const { container } = renderInApp(
       <>
         <p data-testid="multi-key">
-          {`${wrapWithKeyMarkers('Cancel', 'ui.cancel')} ${wrapWithKeyMarkers('Save', 'uiTextEditor.save')}`}
+          {`${wrapWithKeyMarkers('Cancel', 'ui.cancel')} ${wrapWithKeyMarkers('Save', 'ui.save')}`}
         </p>
         <UiTextEditorOverlay />
       </>,
@@ -133,7 +133,7 @@ describe('UiTextEditorOverlay', () => {
     await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
     expect(screen.getByRole('dialog', { name: 'Edit' })).toBeTruthy();
 
-    const trigger = screen.getByRole('button', { name: 'uiTextEditor.save' });
+    const trigger = screen.getByRole('button', { name: 'ui.save' });
     fireEvent.click(trigger);
     const otherOption = screen.getByRole('option', { name: /ui\.cancel/ });
     fireEvent.click(otherOption);

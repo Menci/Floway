@@ -114,18 +114,57 @@ describe('synthesizeCatalogEntry', () => {
     expect(entry.input_modalities).toEqual(['text']);
   });
 
-  test('does not advertise Codex audio on a translated route', () => {
-    const entry = synthesizeCatalogEntry({ ...base, endpoints: { anthropicMessages: {} }, generation: { modalities: { input: ['text', 'audio'], output: ['text'] } } }, undefined, { audioInput: true });
-    expect(entry.input_modalities).toEqual(['text']);
+  test('advertises Codex audio on native Responses and audio-capable translated routes, and withholds it on Anthropic Messages', () => {
+    const generation: NonNullable<UpstreamModel['generation']> = { modalities: { input: ['text', 'image', 'audio'], output: ['text'] } };
+    for (const endpoints of [
+      { openaiResponses: {} },
+      { geminiGenerateContent: {} },
+      { openaiChatCompletions: {} },
+      { openaiResponses: {}, anthropicMessages: {} },
+    ] as const) {
+      const entry = synthesizeCatalogEntry({ ...base, endpoints, generation }, undefined, { audioInput: true });
+      expect(entry.input_modalities).toEqual(['text', 'image', 'audio']);
+    }
+    for (const endpoints of [
+      { anthropicMessages: {} },
+      { anthropicMessages: {}, geminiGenerateContent: {} },
+    ] as const) {
+      const entry = synthesizeCatalogEntry({ ...base, endpoints, generation }, undefined, { audioInput: true });
+      expect(entry.input_modalities).toEqual(['text', 'image']);
+    }
   });
 
-  test('audio requires native Responses and audio input on every chat fallback', () => {
+  test('audio requires an audio-capable route on every candidate and declared audio input on every direct chat fallback', () => {
     const generation: NonNullable<UpstreamModel['generation']> = { modalities: { input: ['text', 'audio'], output: ['text'] } };
     const primary = stubUpstreamModel({ endpoints: { openaiResponses: {} }, generation });
-    const listed = (fallback: UpstreamModel) => synthesizeCatalogEntry({ ...base, endpoints: primary.endpoints, generation }, undefined, { audioInput: true }, undefined, [primary, fallback]).input_modalities;
+    const gemini = stubUpstreamModel({ endpoints: { geminiGenerateContent: {} }, generation });
+    const anthropic = stubUpstreamModel({ endpoints: { anthropicMessages: {} }, generation });
+    const listed = (fallback: UpstreamModel) => synthesizeCatalogEntry(
+      { ...base, endpoints: { ...primary.endpoints, ...fallback.endpoints }, generation },
+      undefined,
+      { audioInput: true },
+      undefined,
+      [primary, fallback],
+    ).input_modalities;
     expect(listed(primary)).toEqual(['text', 'audio']);
-    expect(listed({ ...primary, endpoints: { anthropicMessages: {} } })).toEqual(['text']);
-    expect(listed({ ...primary, generation: { modalities: { input: ['text'], output: ['text'] } } })).toEqual(['text']);
+    expect(listed(gemini)).toEqual(['text', 'audio']);
+    expect(listed(anthropic)).toEqual(['text']);
+    expect(listed({ ...gemini, generation: { modalities: { input: ['text'], output: ['text'] } } })).toEqual(['text']);
+
+    const aliased = (contributions: readonly UpstreamModel[]) => synthesizeCatalogEntry(
+      {
+        ...base,
+        endpoints: Object.assign({}, ...contributions.map(model => model.endpoints)),
+        generation,
+        aliasedFrom: { selection: 'first-available', targets: [] },
+      },
+      undefined,
+      { audioInput: true },
+      undefined,
+      contributions,
+    ).input_modalities;
+    expect(aliased([gemini])).toEqual(['text', 'audio']);
+    expect(aliased([gemini, anthropic])).toEqual(['text']);
   });
 
   test('rejects original detail when one of several providers does not state it', () => {
@@ -144,30 +183,27 @@ describe('synthesizeCatalogEntry', () => {
     }
   });
 
-  test.each(['max', 'xhigh'])('adds Ultra and maps it to the last thinking preset %s', effort => {
+  test.each(['max', 'xhigh'])('adds Ultra and maps it to the last thinking preset %s while exposing none from can_disable', effort => {
     const entry = synthesizeCatalogEntry({
       ...base,
-      generation: { reasoning: { effort: { supported: ['low', effort, 'none'], default: 'low' } } },
+      generation: { reasoning: { effort: { supported: ['low', effort], default: 'low' }, can_disable: true } },
     }, undefined, ultraCapabilities);
     expect(entry.supported_reasoning_levels).toEqual([
+      { effort: 'none', description: '' },
       { effort: 'low', description: '' },
       { effort, description: '' },
-      { effort: 'none', description: '' },
       ultraCapabilities.ultraReasoningLevel,
     ]);
     expect(entry.multi_agent_version).toBe('v2');
     expect(entry.multi_agent_reasoning_effort).toBe(effort);
   });
 
-  test.each([
-    ['none-only models', 'none', ultraCapabilities],
-    ['clients without confirmed Ultra support', 'xhigh', {}],
-  ] as const)('preserves the advertised presets for %s', (_scenario, effort, capabilities) => {
+  test('preserves advertised presets for clients without confirmed Ultra support', () => {
     const entry = synthesizeCatalogEntry({
       ...base,
-      generation: { reasoning: { effort: { supported: [effort], default: effort } } },
-    }, undefined, capabilities);
-    expect(entry.supported_reasoning_levels).toEqual([{ effort, description: '' }]);
+      generation: { reasoning: { effort: { supported: ['xhigh'], default: 'xhigh' } } },
+    }, undefined, {});
+    expect(entry.supported_reasoning_levels).toEqual([{ effort: 'xhigh', description: '' }]);
     expect(entry.multi_agent_reasoning_effort).toBeUndefined();
   });
 

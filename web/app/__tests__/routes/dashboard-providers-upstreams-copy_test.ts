@@ -59,6 +59,7 @@ test('delegates copy cloning to the owning registration and resets identity, hue
   mocks.get.mockResolvedValue({ data: source, error: null });
   mocks.list.mockResolvedValue({ data: [source], error: null });
   mocks.loadAux.mockResolvedValue({ proxies: [], runtime: { kind: 'node', runtimeLocation: 'TEST' } });
+  mocks.webRuntime.mockResolvedValue({ data: { plugins: [] }, error: null });
 
   const loaded = await withMockUpstreamWebRegistrations([registration], () =>
     clientLoader({ params: { id: source.id } } as Parameters<typeof clientLoader>[0]));
@@ -91,6 +92,7 @@ test('redirects to upstreams list when copying an upstream whose plugin is unava
   mocks.get.mockResolvedValue({ data: source, error: null });
   mocks.list.mockResolvedValue({ data: [source], error: null });
   mocks.loadAux.mockResolvedValue({ proxies: [], runtime: { kind: 'node', runtimeLocation: 'TEST' } });
+  mocks.webRuntime.mockResolvedValue({ data: { plugins: [] }, error: null });
 
   let thrown: unknown = null;
   try {
@@ -127,6 +129,7 @@ test('redirects to upstreams list when source kind is not creatable after syncin
   mocks.get.mockResolvedValue({ data: source, error: null });
   mocks.list.mockResolvedValue({ data: [source], error: null });
   mocks.loadAux.mockResolvedValue({ proxies: [], runtime: { kind: 'node', runtimeLocation: 'TEST' } });
+  mocks.webRuntime.mockResolvedValue({ data: { plugins: [] }, error: null });
   mocks.webRuntime.mockResolvedValue({ data: { plugins: [] }, error: null });
 
   let thrown: unknown = null;

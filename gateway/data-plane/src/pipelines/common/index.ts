@@ -29,11 +29,7 @@ export {
   editFileExt,
   editSupportedMime,
   IMAGE_HEADER_SNIFF_BYTES,
-  readLazyImageHeaderPrefix,
-  readVerifiedBinaryBlobBytes,
-  singleBinaryBlob,
   sniffImageMimeFromPrefix,
-  unspillLazyImageBytes,
   type EditMime,
 } from './lib/image-bytes.ts';
 export {
@@ -66,7 +62,9 @@ export { bridgeTranslatedStream } from './lib/translate-stream.ts';
 export {
   createGatewayServices,
   responsesContentHasherFor,
+  type BeginWebSocketJsonTurnResult,
   type DataPlaneWithUpstreamKind,
+  type ExecuteWebSocketTurn,
   type ReauthenticateResult,
 } from './services.ts';
 export {
@@ -86,6 +84,7 @@ export {
   type GatewayServices,
   type GatewayWebSocketServices,
   type InboundHttpRequest,
+  type InboundHttpRequestBody,
   type InboundHttpResponse,
   type InboundHttpResponseValue,
   type InboundProtocolResponse,
@@ -121,6 +120,7 @@ export {
   createEncodeProtocolResponseStage,
 } from './stages/encode-protocol-response.ts';
 export { createRecordMeteringStage } from './stages/record-metering.ts';
+export { createRetainOnClientDisconnectStage } from './stages/retain-on-client-disconnect.ts';
 export { createResolveCandidatesStage } from './stages/resolve-candidates.ts';
 export { runFailoverStage } from './stages/run-failover.ts';
 export {
@@ -129,7 +129,6 @@ export {
 } from './stages/stamp-response-id.ts';
 export {
   createWebSocketSessionStage,
-  webSocketMessageBytes,
   webSocketMessageText,
   wsTextMessage,
   type WebSocketSessionContext,

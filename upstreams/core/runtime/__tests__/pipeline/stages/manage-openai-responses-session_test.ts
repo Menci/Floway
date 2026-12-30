@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
+import {
+  createAttemptRetentionController,
+  type AttemptRetentionControl,
+} from '../../../src/attempt-retention.ts';
 import {
   operationOk,
   protocolError,
@@ -1074,7 +1078,6 @@ describe('createManageOpenAIResponsesSessionBranch (HTTP session mode)', () => {
       rawByteLength: pngBytes.byteLength,
       textByteLength: pngBase64.length,
       jsonEscapedByteLength: pngBase64.length,
-      sha256: 'aa'.repeat(32),
       textHash: pngBase64,
     };
 
@@ -1086,7 +1089,6 @@ describe('createManageOpenAIResponsesSessionBranch (HTTP session mode)', () => {
       rawByteLength: utf8BytesLen,
       textByteLength: utf8BytesLen,
       jsonEscapedByteLength: new TextEncoder().encode(JSON.stringify(utf8Text).slice(1, -1)).byteLength,
-      sha256: 'bb'.repeat(32),
       textHash: utf8Text,
     };
 
@@ -1324,7 +1326,13 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
     const invoke = async (
       payload: CanonicalOpenAIResponsesPayload,
       store: UpstreamResponsesSessionStore,
-      invokeOpts: { readonly withWsService?: boolean; readonly action?: OpenAIResponsesAction } = {},
+      invokeOpts: {
+        readonly withWsService?: boolean;
+        readonly action?: OpenAIResponsesAction;
+        readonly signal?: AbortSignal;
+        readonly attemptRetention?: AttemptRetentionControl;
+        readonly onEvent?: (event: OpenAIResponsesStreamEventEx) => void;
+      } = {},
     ) => {
       const collected: Result<OpenAIResponsesStreamEventEx, OperationStreamError>[] = [];
       let outcome!: ProtocolOperationResult<'openaiResponses'>;
@@ -1334,13 +1342,16 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
         stubUpstreamServices({
           responsesSession: store,
           ...(invokeOpts.withWsService !== false ? { ws: egress.service } : {}),
+          ...(invokeOpts.attemptRetention !== undefined ? { attemptRetention: invokeOpts.attemptRetention } : {}),
         }),
         {
+          ...(invokeOpts.signal !== undefined ? { signal: invokeOpts.signal } : {}),
           onResponse: async (res, host) => {
             outcome = res.response;
             if (res.response.ok) {
               for await (const item of host.open(res.response.value.body)) {
                 collected.push(item);
+                if (item.ok) invokeOpts.onEvent?.(item.value);
               }
             }
           },
@@ -1898,5 +1909,96 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
       'resp_u_1',
       null,
     ]);
+  });
+
+  it('skips WS fallback retries once signal aborts on disarm and skips L1/L2 session mutations once foregroundAborted is true', async () => {
+    const store = createMemorySessionStore();
+    const retryClient = new AbortController();
+    const retryRetention = createAttemptRetentionController({
+      scopeSignal: retryClient.signal,
+      clientSignal: retryClient.signal,
+      drainTimeoutMs: 10_000,
+    });
+    retryRetention.control.arm();
+    const retryHarness = makeBranchHarness({
+      retentionSeconds: 3600,
+      onWs: () => {
+        retryClient.abort(new Error('client left during ws attempt'));
+        retryRetention.control.disarm();
+        return {
+          kind: 'error',
+          error: protocolError(503, { error: { message: 'upstream unavailable' } }).error,
+        };
+      },
+      onHttp: () => { throw new Error('HTTP fallback must not start after disarm abort'); },
+    });
+
+    const retryResult = await retryHarness.invoke(
+      { input: [{ type: 'message', role: 'user', content: 'A' }] },
+      store,
+      { signal: retryRetention.signal, attemptRetention: retryRetention.control },
+    );
+    retryRetention.dispose();
+    expect(retryResult.outcome.ok).toBe(false);
+    expect(retryHarness.calls).toHaveLength(1);
+    expect(retryHarness.egress.discards).toEqual([]);
+
+    const midStreamClient = new AbortController();
+    const midStreamRetention = createAttemptRetentionController({
+      scopeSignal: midStreamClient.signal,
+      clientSignal: midStreamClient.signal,
+      drainTimeoutMs: 10_000,
+    });
+    midStreamRetention.control.arm();
+    const drainHarness = makeBranchHarness({
+      retentionSeconds: 3600,
+      onWs: () => ({
+        kind: 'events',
+        events: makeEvents({ responseId: 'resp_drained', output: [assistantText('m_d', 'Drained tail')] }),
+      }),
+      onHttp: () => { throw new Error('HTTP must not be called'); },
+    });
+    const drainResult = await drainHarness.invoke(
+      { input: [{ type: 'message', role: 'user', content: 'B' }] },
+      store,
+      {
+        signal: midStreamRetention.signal,
+        attemptRetention: midStreamRetention.control,
+        onEvent: event => {
+          if (event.type === 'response.created') {
+            midStreamClient.abort(new Error('client left mid-stream'));
+          }
+        },
+      },
+    );
+    midStreamRetention.dispose();
+    expect(drainResult.outcome.ok).toBe(true);
+    expect(drainHarness.egress.currentLocal()).toBeNull();
+    expect(store.rows.size).toBe(0);
+
+    const postCancelAbort = new AbortController();
+    const postCancelHarness = makeBranchHarness({
+      retentionSeconds: 3600,
+      onWs: () => ({
+        kind: 'error',
+        error: protocolError(503, { error: { message: 'upstream unavailable' } }).error,
+      }),
+      onHttp: () => { throw new Error('HTTP fallback must not start after post-cancel abort'); },
+    });
+    const origDiscard = postCancelHarness.egress.service.discardActive.bind(postCancelHarness.egress.service);
+    vi.spyOn(postCancelHarness.egress.service, 'discardActive').mockImplementation(async (key, reason) => {
+      await origDiscard(key, reason);
+      postCancelAbort.abort(new Error('aborted during discard'));
+    });
+    const postCancelResult = await postCancelHarness.invoke(
+      { input: [{ type: 'message', role: 'user', content: 'C' }] },
+      store,
+      { signal: postCancelAbort.signal },
+    );
+    expect(postCancelResult.outcome.ok).toBe(false);
+    if (!postCancelResult.outcome.ok) {
+      expect(postCancelResult.outcome.error.kind).toBe('aborted');
+    }
+    expect(postCancelHarness.calls).toHaveLength(1);
   });
 });

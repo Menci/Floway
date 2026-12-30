@@ -34,6 +34,7 @@ export interface StepInternal {
   readonly request: DirectionEdge;
   readonly response: DirectionEdge;
   readonly shortCircuit: NormalizedSpec | null;
+  readonly allowsServiceProvides: boolean;
   readonly execute: StageExecuteFn;
 }
 
@@ -53,6 +54,7 @@ export interface BranchInternal {
   readonly name: string;
   readonly request: NormalizedSpec;
   readonly shortCircuit: NormalizedSpec | null;
+  readonly allowsServiceProvides: boolean;
   readonly edges: BranchEdgesInternal;
   readonly execute: StageExecuteFn;
 }
@@ -108,6 +110,29 @@ export const validateServiceMarker = (rawServices: unknown, context: string): vo
   if (rawServices !== undefined && rawServices !== SERVICE_MARKER) {
     throw new Error(`Invalid services marker in ${context}; call service<S>()`);
   }
+};
+
+export const normalizeStageServices = (
+  rawServices: unknown,
+  context: string,
+): { readonly allowsProvides: boolean } => {
+  if (rawServices === undefined || rawServices === SERVICE_MARKER) {
+    return { allowsProvides: false };
+  }
+  if (typeof rawServices !== 'object' || rawServices === null || Array.isArray(rawServices)) {
+    throw new Error(`Invalid services marker in ${context}; call service<S>() or pass { needs?, provides? }`);
+  }
+  const record = rawServices as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (key !== 'needs' && key !== 'provides') {
+      throw new Error(`Unknown key "${key}" in ${context}; expected "needs" and/or "provides"`);
+    }
+    const marker = record[key];
+    if (marker !== undefined && marker !== SERVICE_MARKER) {
+      throw new Error(`Invalid services.${key} marker in ${context}; call service<S>()`);
+    }
+  }
+  return { allowsProvides: record.provides === SERVICE_MARKER };
 };
 
 export const normalizeComposeSpec = (raw: Record<string, unknown> | undefined, context: string): NormalizedSpec => {

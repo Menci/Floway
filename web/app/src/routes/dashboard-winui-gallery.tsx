@@ -145,19 +145,19 @@ function ButtonSection() {
   return <Section id="button" title="Button">
     {buttonAppearances.map(appearance => <Row key={appearance} label={sentenceCase(appearance)}>
       <StateLabel state="rest">
-        <Button appearance={appearance}>Save upstream</Button>
+        <Button appearance={appearance}>Save</Button>
       </StateLabel>
       <StateLabel state="with icon">
-        <Button appearance={appearance} icon={<SaveRegular />}>Save upstream</Button>
+        <Button appearance={appearance} icon={<SaveRegular />}>Save</Button>
       </StateLabel>
       <StateLabel state="icon only">
         <Button appearance={appearance} aria-label="Refresh models" icon={<ArrowClockwiseRegular />} />
       </StateLabel>
       <StateLabel state="disabled">
-        <Button appearance={appearance} disabled>Save upstream</Button>
+        <Button appearance={appearance} disabled>Save</Button>
       </StateLabel>
       <StateLabel state="disabled, focusable">
-        <Button appearance={appearance} disabledFocusable>Save upstream</Button>
+        <Button appearance={appearance} disabledFocusable>Save</Button>
       </StateLabel>
     </Row>)}
     <Row label="Toggle button - checked and unchecked">

@@ -40,7 +40,8 @@ export interface CloudflareEnv {
 // KV memoises the results, and EXECUTION_DO hosts WebSocket fan-out for live dump
 // streams. Any missing required binding means wrangler.jsonc drifted from the code,
 // so initialization fails fast before an absent binding triggers a mid-request 503.
-// `ASSETS` remains optional because it only serves bundled plugin SDK files.
+// `ASSETS` remains optional for test harnesses that omit static assets; in
+// production it serves the SPA shell fallback and bundled plugin SDK files.
 const REQUIRED_BINDINGS = ['DB', 'FILES', 'IMAGES', 'KV', 'EXECUTION_DO'] as const;
 
 const cloudflareExternalResourceFetcher = createCloudflareExternalResourceFetcher();

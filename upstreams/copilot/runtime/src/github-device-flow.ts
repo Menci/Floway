@@ -1,6 +1,6 @@
 import * as oauth from 'oauth4webapi';
 
-import { githubHeaders, USER_AGENT } from './auth.ts';
+import { githubUserHeaders, USER_AGENT } from './auth.ts';
 import type { CopilotUpstreamUser } from './config.ts';
 import { githubApiOrigin, githubWebOrigin } from './github-host.ts';
 import type { Fetcher } from '@floway-dev/http';
@@ -116,7 +116,7 @@ export const pollGitHubDeviceFlow = async (githubHost: string, deviceCode: strin
 
 export const fetchGitHubUser = async (githubHost: string, githubToken: string, fetcher: Fetcher) => {
   const userResp = await fetcher(`${githubApiOrigin(githubHost)}/user`, {
-    headers: githubHeaders(githubToken),
+    headers: githubUserHeaders(githubToken),
   });
 
   if (!userResp.ok) throw new Error(`GitHub user lookup failed: ${userResp.status} ${await userResp.text()}`);

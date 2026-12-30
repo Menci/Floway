@@ -172,11 +172,68 @@ describe('createOutboundWebSocketSlot', () => {
       bindings: env.bindings,
       dump: null,
       outboundWebSocket: slot,
+      clientSignal: env.services.clientSignal,
     });
 
     expect(parent.ws).toBe(slot.service);
     expect(parent.evictMismatchedOutboundWebSocket).toBe(slot.evictMismatched);
     expect(parent.subRequestServices().ws).toBeUndefined();
     expect(parent.subRequestServices().evictMismatchedOutboundWebSocket).toBeUndefined();
+  });
+
+  it('detaches the active socket so closeAll and subsequent turns do not touch it while discard and close callback remain idempotent', async () => {
+    const created: ReturnType<typeof makeMockConnection>[] = [];
+    const slot = createOutboundWebSocketSlot({
+      webSocketDialer: () => async () => {
+        const conn = makeMockConnection(`conn_${created.length + 1}`);
+        created.push(conn);
+        return conn.connection;
+      },
+    });
+    const upA = stubUpstreamSnapshot({ id: 'up_a', version: 1 });
+    const signal = new AbortController().signal;
+
+    expect(slot.detachActive()).toBeNull();
+
+    const h1 = await slot.service.acquire({
+      upstream: upA,
+      op: 'openaiResponses',
+      connectionKey: 'key_a',
+      url: 'wss://a.example/v1/responses',
+      headers: [],
+      signal,
+    });
+    const gen1 = slot.service.activeGeneration('key_a')!;
+    slot.service.setState(gen1, { responseId: 'resp_1' });
+
+    const closeDetached = slot.detachActive();
+    expect(closeDetached).not.toBeNull();
+    expect(slot.detachActive()).toBeNull();
+    expect(created[0]!.connection.isOpen).toBe(true);
+    expect(slot.service.activeGeneration('key_a')).toBeNull();
+    expect(slot.service.peekState('key_a')).toBeNull();
+
+    const h2 = await slot.service.acquire({
+      upstream: upA,
+      op: 'openaiResponses',
+      connectionKey: 'key_a',
+      url: 'wss://a.example/v1/responses',
+      headers: [],
+      signal,
+    });
+    expect(h2.reused).toBe(false);
+    expect(created).toHaveLength(2);
+    expect(created[0]!.connection.isOpen).toBe(true);
+    expect(created[1]!.connection.isOpen).toBe(true);
+
+    await slot.closeAll();
+    expect(created[1]!.connection.isOpen).toBe(false);
+    expect(created[0]!.connection.isOpen).toBe(true);
+
+    await h1.discard('drain timeout');
+    expect(created[0]!.connection.isOpen).toBe(false);
+    expect(created[0]!.closeCalls()).toBe(1);
+    await closeDetached!();
+    expect(created[0]!.closeCalls()).toBe(1);
   });
 });

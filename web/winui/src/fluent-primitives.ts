@@ -42,7 +42,6 @@ export {
   Table,
   TableBody,
   TableCell,
-  TableCellLayout,
   TableHeader,
   TableHeaderCell,
   TagPicker,

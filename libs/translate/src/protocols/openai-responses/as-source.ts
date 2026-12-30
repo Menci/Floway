@@ -5,7 +5,10 @@ import { readOpenAIResponsesRequest } from './as-source/input-to.ts';
 import { createRandomOpenAIResponsesResponseId } from './as-source/response-id.ts';
 import { collectOpenAIResponsesReplayContents, findOpenAIResponsesSidecarOccurrences, verifyOpenAIResponsesTurnDigest } from './as-source/round-trip.ts';
 import type { TextValue } from '@floway-dev/json-shared';
-import type { CanonicalOpenAIResponsesPayload, OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
+import type {
+  CanonicalOpenAIResponsesPayload,
+  OpenAIResponsesStreamEventEx,
+} from '@floway-dev/protocols/openai-responses';
 
 /** Preserve grouped callable identity as namespace and name for source event restoration. */
 export const openaiResponsesSourceProtocol: SourceProtocol<
@@ -25,10 +28,13 @@ export const openaiResponsesSourceProtocol: SourceProtocol<
     // payload states as the client wrote them: the IR holds a normalized form
     // and the upstream states none of this at all.
     const { tools, tool_choice: toolChoice } = payload;
+    const echoedTools = tools?.filter(
+      tool => tool.type === 'function' || tool.type === 'custom' || tool.type === 'namespace',
+    );
     return writeOpenAIResponsesEvents(records, {
       id: responseId,
       roundTrip,
-      ...(tools == null || tools.length === 0 ? {} : { echoedTools: tools }),
+      ...(echoedTools == null || echoedTools.length === 0 ? {} : { echoedTools }),
       ...(toolChoice == null ? {} : { echoedToolChoice: toolChoice }),
     });
   },

@@ -108,7 +108,7 @@ describe('remapPersistentReasoningEffort', () => {
   test('maps highest preset to the last thinking effort (matching Ultra) and falls back cleanly when absent', () => {
     const ordered = stubUpstreamModel({
       endpoints: { geminiGenerateContent: {} },
-      generation: { reasoning: { effort: { supported: ['low', 'high', 'max', 'xhigh', 'none', 'ultra'], default: 'low' } } },
+      generation: { reasoning: { effort: { supported: ['low', 'high', 'max', 'xhigh', 'ultra'], default: 'low' }, can_disable: true } },
       options: withPersistentOption({ preset: 'highest' }),
     });
     expect(remapPersistentReasoningEffort(persistentPayload(), 'custom', ordered).reasoning).toEqual({
@@ -117,7 +117,7 @@ describe('remapPersistentReasoningEffort', () => {
 
     const customTail = stubUpstreamModel({
       endpoints: { openaiChatCompletions: {} },
-      generation: { reasoning: { effort: { supported: ['low', 'high', 'vendor-max', 'none'], default: 'low' } } },
+      generation: { reasoning: { effort: { supported: ['low', 'high', 'vendor-max'], default: 'low' }, can_disable: true } },
       options: withPersistentOption({ preset: 'highest' }),
     });
     expect(remapPersistentReasoningEffort(persistentPayload(), 'custom', customTail).reasoning).toEqual({

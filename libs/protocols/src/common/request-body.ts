@@ -30,7 +30,6 @@ export interface HttpMultipartPart {
 export type HttpRequestBody =
   | { readonly kind: 'json'; readonly value: unknown }
   | { readonly kind: 'multipart'; readonly parts: readonly HttpMultipartPart[] }
-  | { readonly kind: 'text'; readonly text: string }
   | { readonly kind: 'none' };
 
 export type BufferedHttpBody =

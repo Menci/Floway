@@ -1,4 +1,4 @@
-import type { TextValue } from '@floway-dev/json-shared';
+import { readSafeJsonInteger, type TextValue } from '@floway-dev/json-shared';
 import {
   createStream,
   defineStep,
@@ -41,7 +41,7 @@ const soleUserPromptOf = (payload: AnthropicMessagesPayload<TextValue>): string 
 };
 
 const isClaudeCodeProbe = (payload: AnthropicMessagesPayload<TextValue>, headers: HttpHeaders): boolean => {
-  if (payload.max_tokens !== 1) return false;
+  if (readSafeJsonInteger(payload.max_tokens) !== 1) return false;
   if (payload.tools !== undefined) return false;
   const userAgent = getHeader(headers, 'user-agent');
   if (userAgent === undefined) return false;

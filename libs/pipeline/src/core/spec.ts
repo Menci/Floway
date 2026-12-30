@@ -40,6 +40,13 @@ export interface ServiceMarker<S> extends AnyServiceMarker {
   readonly [SLOT_TYPE]: (services: S) => S;
 }
 
+export interface ServiceEdgeDecl {
+  readonly needs?: AnyServiceMarker;
+  readonly provides?: AnyServiceMarker;
+}
+
+export type StageServiceDecl = AnyServiceMarker | ServiceEdgeDecl;
+
 export const REQUIRED_SLOT = Object.freeze({ [SLOT_KIND]: 'required' as const });
 export const OPTIONAL_SLOT = Object.freeze({ [SLOT_KIND]: 'optional' as const });
 export const SERVICE_MARKER = Object.freeze({ [SERVICE_BRAND]: true as const });
@@ -69,7 +76,7 @@ export type EmptyRecord = Record<never, never>;
 // Internal slice key remapping (`$${K}`) isolates structural read/write slice
 // assignability from `Object.prototype` members (`toString`, `valueOf`, etc.)
 // so spaces containing prototype-named keys never collide with empty slices.
-export type KeySlice<T> = { readonly [K in keyof T as `$${K & string}`]?: T[K] };
+export type KeySlice<T> = Simplify<{ readonly [K in keyof T as `$${K & string}`]?: T[K] }>;
 
 export type RequiredSpecKeys<T, Spec extends KeySpec<T>> = {
   [K in keyof Spec & keyof T]-?: [Spec[K]] extends [typeof required] ? K : never;
@@ -92,6 +99,36 @@ type SlotValue<Slot> =
       : never;
 
 export type ServiceOf<M> = M extends ServiceMarker<infer S> ? S : unknown;
+
+export type ServiceNeedsOf<D> =
+  D extends ServiceMarker<infer S>
+    ? S
+    : D extends { readonly needs: ServiceMarker<infer S> }
+      ? S
+      : unknown;
+
+export type ServiceProvidesOf<D> =
+  D extends { readonly provides: ServiceMarker<infer P> }
+    ? P
+    : never;
+
+export type ServiceWriteSlice<P> =
+  [P] extends [never] ? Record<never, never> : KeySlice<P>;
+
+export type ServiceWriteKeys<P> =
+  [P] extends [never] ? never : keyof P & string;
+
+type IsValidServiceProvides<P> =
+  [unknown] extends [P]
+    ? false
+    : [P] extends [object]
+        ? ([keyof P & string] extends [never] ? false : true)
+        : false;
+
+export type ValidServiceDecl<D> =
+  D extends { readonly provides: ServiceMarker<infer P> }
+    ? (IsValidServiceProvides<P> extends true ? unknown : { readonly provides: never })
+    : unknown;
 
 export type RequiredTypedKeys<Spec> = {
   [K in keyof Spec]-?: Spec[K] extends RequiredSlot<any> ? K : never;
@@ -182,9 +219,11 @@ export interface CompiledPipeline<in out Req, out Res, in S> {
 export type PipelineTarget<Req, Res, S> = Pipeline<Req, Res, S> | (() => Pipeline<Req, Res, S>);
 
 // Stages carry only the exact key slices they read (`in`), write (`out`), and
-// touch (`out` key unions) alongside their contravariant service contract
-// (`in S`). `compose()` validates every stage's read/write slices against
-// the composed Space dictionary with exact directional soundness.
+// touch (`out` key unions) alongside their contravariant service requirement
+// (`in SRead`) and optional covariant service-override write slice
+// (`out SWrite`, `out SWriteKeys`). `compose()` validates every stage's
+// read/write slices against the composed Space dictionary with exact
+// directional soundness.
 export interface Step<
   in ReqRead,
   out ReqWrite,
@@ -192,10 +231,19 @@ export interface Step<
   in ResRead,
   out ResWrite,
   out ResKeys extends string,
-  in S,
+  in SRead,
+  out SWrite = Record<never, never>,
+  out SWriteKeys extends string = never,
 > {
   readonly name: string;
-  readonly [STEP_BRAND]: (reqRead: ReqRead, resRead: ResRead, services: S) => [ReqWrite, ReqKeys, ResWrite, ResKeys];
+  readonly [STEP_BRAND]: (reqRead: ReqRead, resRead: ResRead, services: SRead) => [
+    ReqWrite,
+    ReqKeys,
+    ResWrite,
+    ResKeys,
+    SWrite,
+    SWriteKeys,
+  ];
 }
 
 export interface Tail<
@@ -203,10 +251,18 @@ export interface Tail<
   out ReqKeys extends string,
   out ResWrite,
   out ResKeys extends string,
-  in S,
+  in SRead,
+  out SWrite = Record<never, never>,
+  out SWriteKeys extends string = never,
 > {
   readonly name: string;
-  readonly [TAIL_BRAND]: (reqRead: ReqRead, services: S) => [ReqKeys, ResWrite, ResKeys];
+  readonly [TAIL_BRAND]: (reqRead: ReqRead, services: SRead) => [
+    ReqKeys,
+    ResWrite,
+    ResKeys,
+    SWrite,
+    SWriteKeys,
+  ];
 }
 
 class SpaceHandle<Req, Res, S> implements Space<Req, Res, S> {
@@ -223,9 +279,18 @@ class StepHandle<
   in ResRead,
   out ResWrite,
   out ResKeys extends string,
-  in S,
-> implements Step<ReqRead, ReqWrite, ReqKeys, ResRead, ResWrite, ResKeys, S> {
-  declare readonly [STEP_BRAND]: (reqRead: ReqRead, resRead: ResRead, services: S) => [ReqWrite, ReqKeys, ResWrite, ResKeys];
+  in SRead,
+  out SWrite = Record<never, never>,
+  out SWriteKeys extends string = never,
+> implements Step<ReqRead, ReqWrite, ReqKeys, ResRead, ResWrite, ResKeys, SRead, SWrite, SWriteKeys> {
+  declare readonly [STEP_BRAND]: (reqRead: ReqRead, resRead: ResRead, services: SRead) => [
+    ReqWrite,
+    ReqKeys,
+    ResWrite,
+    ResKeys,
+    SWrite,
+    SWriteKeys,
+  ];
   readonly name: string;
   constructor(name: string) {
     this.name = name;
@@ -238,9 +303,17 @@ class TailHandle<
   out ReqKeys extends string,
   out ResWrite,
   out ResKeys extends string,
-  in S,
-> implements Tail<ReqRead, ReqKeys, ResWrite, ResKeys, S> {
-  declare readonly [TAIL_BRAND]: (reqRead: ReqRead, services: S) => [ReqKeys, ResWrite, ResKeys];
+  in SRead,
+  out SWrite = Record<never, never>,
+  out SWriteKeys extends string = never,
+> implements Tail<ReqRead, ReqKeys, ResWrite, ResKeys, SRead, SWrite, SWriteKeys> {
+  declare readonly [TAIL_BRAND]: (reqRead: ReqRead, services: SRead) => [
+    ReqKeys,
+    ResWrite,
+    ResKeys,
+    SWrite,
+    SWriteKeys,
+  ];
   readonly name: string;
   constructor(name: string) {
     this.name = name;
@@ -279,8 +352,10 @@ export const createStepHandle = <
   ResRead,
   ResWrite,
   ResKeys extends string,
-  S,
->(name: string): Step<ReqRead, ReqWrite, ReqKeys, ResRead, ResWrite, ResKeys, S> =>
+  SRead,
+  SWrite = Record<never, never>,
+  SWriteKeys extends string = never,
+>(name: string): Step<ReqRead, ReqWrite, ReqKeys, ResRead, ResWrite, ResKeys, SRead, SWrite, SWriteKeys> =>
   new StepHandle(name);
 
 export const createTailHandle = <
@@ -288,8 +363,10 @@ export const createTailHandle = <
   ReqKeys extends string,
   ResWrite,
   ResKeys extends string,
-  S,
->(name: string): Tail<ReqRead, ReqKeys, ResWrite, ResKeys, S> =>
+  SRead,
+  SWrite = Record<never, never>,
+  SWriteKeys extends string = never,
+>(name: string): Tail<ReqRead, ReqKeys, ResWrite, ResKeys, SRead, SWrite, SWriteKeys> =>
   new TailHandle(name);
 
 export const createPipelineHandle = <Req, Res, S>(name: string): Pipeline<Req, Res, S> =>

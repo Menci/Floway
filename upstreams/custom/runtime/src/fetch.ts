@@ -1,6 +1,7 @@
 import type { CustomPathOverrideKey, CustomUpstreamConfig } from './config.ts';
 import type { Fetcher, FetchInit } from '@floway-dev/http';
 import { joinBaseAndPath } from '@floway-dev/upstream';
+import { defaultCustomModelsFetchEndpoint } from '@floway-dev/upstream-custom-shared';
 
 // https://docs.anthropic.com/en/api/versioning
 export const ANTHROPIC_VERSION = '2023-06-01';
@@ -75,22 +76,37 @@ const replaceHeaderLine = (lines: [string, string][], name: string, value: strin
   lines.push(...kept, [name, value]);
 };
 
+export interface CustomModelsPageCursor {
+  readonly param: 'pageToken' | 'after_id' | 'after';
+  readonly value: string;
+}
+
+const withModelsCursor = (basePath: string, cursor: CustomModelsPageCursor): string => {
+  const queryIndex = basePath.indexOf('?');
+  if (queryIndex === -1) {
+    return `${basePath}?${cursor.param}=${encodeURIComponent(cursor.value)}`;
+  }
+  const pathname = basePath.slice(0, queryIndex);
+  const params = new URLSearchParams(basePath.slice(queryIndex + 1));
+  params.set(cursor.param, cursor.value);
+  return `${pathname}?${params.toString()}`;
+};
+
 // /models lives on its own fetch toggle (see config.modelsFetch), not in
 // pathOverrides. It uses the fetch-specific auth style because the endpoint
 // itself carries no protocol identity.
-// `pageToken` continues a paginated catalog; only Gemini's listing pages.
+// `cursor` continues a paginated catalog with the listing's query parameter:
+// Gemini `pageToken`, Anthropic `after_id`, or OpenAI `after`.
 export const customFetchModels = async (
   config: CustomUpstreamConfig,
   init: FetchInit,
   fetcher: Fetcher,
-  pageToken?: string,
+  cursor?: CustomModelsPageCursor,
 ): Promise<Response> => {
-  const basePath = config.modelsFetch.endpoint ?? '/v1/models';
-  const path = pageToken === undefined
-    ? basePath
-    : `${basePath}${basePath.includes('?') ? '&' : '?'}pageToken=${encodeURIComponent(pageToken)}`;
-  const headers: [string, string][] = init.headers ? [...new Headers(init.headers)] : [];
   const { authStyle } = config.modelsFetch;
+  const basePath = config.modelsFetch.endpoint ?? defaultCustomModelsFetchEndpoint(authStyle);
+  const path = cursor === undefined ? basePath : withModelsCursor(basePath, cursor);
+  const headers: [string, string][] = init.headers ? [...new Headers(init.headers)] : [];
   if (config.apiKey !== '' && authStyle === 'x-api-key') {
     replaceHeaderLine(headers, 'x-api-key', config.apiKey);
     if (!hasHeaderLine(headers, 'anthropic-version')) headers.push(['anthropic-version', ANTHROPIC_VERSION]);

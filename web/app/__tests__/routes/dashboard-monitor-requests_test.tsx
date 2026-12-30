@@ -4,6 +4,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ApiKey } from '../../src/api/types';
 import { flowayTokenStorageKey } from '../../src/auth/session';
+import {
+  EMPTY_RECORD_DETAIL,
+  resetRecordDetailClientForTesting,
+} from '../../src/components/requests/record-detail-client';
 import DashboardMonitorRequests, { shouldRevalidate } from '../../src/routes/dashboard-monitor-requests';
 import { record as dumpMeta, stubEventSource } from '../components/requests/dump-stream-stub';
 import type { DumpRecord } from '@floway-dev/gateway-contracts';
@@ -19,12 +23,9 @@ vi.mock('@floway-dev/web-ui/body-editor', () => ({
 // list carrying an error. Null would be a fetch that never landed a list at
 // all, which the page reports differently.
 const loaderData = {
-  collected: null,
-  upstreamCollected: null,
+  ...EMPTY_RECORD_DETAIL,
   error: 'HTTP 500',
   keys: [],
-  record: null,
-  recordError: null,
   records: [],
   recordsError: null,
   selectedKeyId: null,
@@ -67,6 +68,7 @@ const fullRecord = (id: string, bodyText: string): DumpRecord => ({
 });
 
 afterEach(() => {
+  resetRecordDetailClientForTesting();
   vi.unstubAllGlobals();
 });
 
@@ -114,13 +116,10 @@ describe('requests page', () => {
     }));
 
     const loaderRuns = vi.fn(() => ({
-      collected: null,
-      upstreamCollected: null,
+      ...EMPTY_RECORD_DETAIL,
       error: null,
       keys: [apiKey],
       loadedRecordId: null,
-      record: null,
-      recordError: null,
       records: [dumpMeta('rec-1'), dumpMeta('rec-2')],
       recordsError: null,
       selectedKeyId: 'key-1',

@@ -15,7 +15,7 @@ const {
 
 describe('UI text editor markers', () => {
   it('wraps and extracts exact offsets for concatenated strings', () => {
-    const first = wrapWithKeyMarkers('Save', 'uiTextEditor.save');
+    const first = wrapWithKeyMarkers('Save', 'ui.save');
     const second = wrapWithKeyMarkers('Cancel', 'ui.cancel');
     const combined = `${first} / ${second}`;
 
@@ -23,7 +23,7 @@ describe('UI text editor markers', () => {
     expect(extracted.hadMarkers).toBe(true);
     expect(extracted.text).toBe('Save / Cancel');
     expect(extracted.segments).toEqual([
-      { key: 'uiTextEditor.save', start: 0, end: 4 },
+      { key: 'ui.save', start: 0, end: 4 },
       { key: 'ui.cancel', start: 7, end: 13 },
     ]);
   });

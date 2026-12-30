@@ -1,8 +1,9 @@
-// Per-API-key request-dump types. Three shapes split by lifecycle:
+// Per-API-key request-dump types. Two shapes split by lifecycle:
 //
-//   - the write shape (`DumpWrite*`) carries a request body prepared while the
-//     upstream is running and captured bodies behind re-openable streams, so
-//     persistence never needs the original bytes in one buffer;
+//   - the write shape (`DumpWrite*`) carries small raw byte buffers in memory
+//     or large bodies already streamed through gzip into staged FileStore
+//     objects (`DumpRequestBody` for the inbound request slot and
+//     `DumpBlobBody` for multi-blob capture entries);
 //   - the wire shape (`Dump*`, with `body: DumpBody`) is the JSON-friendly
 //     view the control plane streams to the dashboard.
 //
@@ -46,42 +47,66 @@ export type DumpStreamEvent = z.infer<typeof dumpStreamEventSchema>;
 
 // --- Write shape (in-process, never serialized) ---
 
-// A captured body: raw bytes behind a stream that can be opened more than
-// once, so persistence can inspect and then copy it without materializing it.
-export interface DumpWriteBody {
-  readonly byteLength: number;
-  readonly open: () => ReadableStream<Uint8Array>;
-}
+// Inbound request dump body: small raw bytes in memory or a large body already
+// streamed through gzip into a staged `dump-request` FileStore object.
+export type DumpRequestBody =
+  | {
+    readonly kind: 'bytes';
+    readonly bytes: Uint8Array;
+    readonly encoding?: DumpBody['encoding'];
+  }
+  | {
+    readonly kind: 'spilled';
+    readonly fileKey: string;
+    readonly byteLength: number;
+    readonly encoding: DumpBody['encoding'];
+  };
+
+// Captured exchange or response dump body: small raw bytes in memory or a
+// large body streamed through gzip into a staged `dump-blob` owned via
+// `dump_record_blobs`.
+export type DumpBlobBody =
+  | {
+    readonly kind: 'bytes';
+    readonly bytes: Uint8Array;
+    readonly encoding?: DumpBody['encoding'];
+  }
+  | {
+    readonly kind: 'spilled';
+    readonly fileKey: string;
+    readonly blobIndex: number;
+    readonly byteLength: number;
+    readonly encoding: DumpBody['encoding'];
+  };
 
 type DumpCaptureExchange = DumpCapture['exchanges'][number];
 type DumpCaptureResponse = NonNullable<DumpCaptureExchange['response']>;
 
 export type DumpWriteExchange = Omit<DumpCaptureExchange, 'request' | 'response'> & {
-  request: Omit<DumpCaptureExchange['request'], 'body'> & { body: DumpWriteBody };
-  response: (Omit<DumpCaptureResponse, 'body'> & { body: DumpWriteBody }) | null;
+  request: Omit<DumpCaptureExchange['request'], 'body'> & { body: DumpBlobBody };
+  response: (Omit<DumpCaptureResponse, 'body'> & { body: DumpBlobBody }) | null;
 };
 
 export interface DumpWriteCapture {
   exchanges: DumpWriteExchange[];
-  response?: Omit<NonNullable<DumpCapture['response']>, 'body'> & { body: DumpWriteBody };
+  response?: Omit<NonNullable<DumpCapture['response']>, 'body'> & { body: DumpBlobBody };
 }
-
-export type PreparedDumpRequestBody = {
-  readonly encoding: 'identity' | 'gzip';
-  readonly bytes: Uint8Array;
-  readonly decodedByteLength: number;
-};
 
 interface DumpWriteRequest {
   method: string;
   path: string;
   headers: Array<[string, string]>;
-  body: PreparedDumpRequestBody;
+  body: DumpRequestBody;
 }
 
 export type StoredDumpResponseBody =
   | { type: 'stream'; events: DumpStreamEvent[] }
   | { type: 'bytes'; body: Uint8Array }
+  | { type: 'none' };
+
+export type StoredDumpUpstreamBody =
+  | { type: 'stream'; events: DumpStreamEvent[] }
+  | { type: 'bytes'; body: DumpBlobBody }
   | { type: 'none' };
 
 // The pre-translation (target-protocol) view of what the upstream returned.
@@ -91,7 +116,7 @@ export type StoredDumpResponseBody =
 export interface StoredDumpUpstreamResponse {
   status: number | null;
   headers: Array<[string, string]>;
-  body: StoredDumpResponseBody;
+  body: StoredDumpUpstreamBody;
 }
 
 export interface StoredDumpResponse {

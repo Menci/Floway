@@ -1,9 +1,24 @@
-import { encodeBase64, parseJSONWithRawNumbers, parseJsonNumber, readFiniteJsonNumber, type JsonNumber } from '@floway-dev/json-shared';
+import {
+  encodeBase64,
+  isJsonObject,
+  isLazyText,
+  isTextValue,
+  lazy,
+  parseJSONWithRawNumbers,
+  parseJsonNumber,
+  readFiniteJsonNumber,
+  readLazyBase64Bytes,
+  readLazyBase64PrefixBytes,
+  type LazyTextBlobStore,
+  type MaybeRaw,
+  type TextValue,
+} from '@floway-dev/json-shared';
 import {
   isJsonMediaType,
   isLazyUploadedFile,
   mediaTypeEssence,
   type HttpMultipartPart,
+  type LazyUploadedFile,
 } from '@floway-dev/protocols/common';
 import type { DecisionProtocol } from '@floway-dev/protocols/decision';
 
@@ -29,7 +44,7 @@ interface DecisionJsonPart {
 // Inline bytes name their media type, which a data URL and a System One asset
 // both need. Each dialect's own hint for how much detail to spend on a medium
 // stays in `raw`, since no two dialects define the same one.
-type DecisionMediaSource = { data: string; mimeType: string } | { uri: string };
+type DecisionMediaSource = { data: TextValue; mimeType: string } | { uri: string };
 
 interface DecisionMediaPart {
   type: 'image' | 'audio' | 'video' | 'document';
@@ -141,7 +156,7 @@ interface DecisionNoulAnswer {
   type: 'noul';
   name: string;
   // Probability that the answer is yes. Noul has no separate confidence.
-  noul: JsonNumber;
+  noul: MaybeRaw<number>;
 }
 
 interface DecisionChoiceAnswer {
@@ -149,23 +164,23 @@ interface DecisionChoiceAnswer {
   name: string;
   choice: string | boolean;
   // Every dialect marks these required on a Choice answer.
-  confidence: JsonNumber;
+  confidence: MaybeRaw<number>;
   // One entry per supplied option, summing to 1.
-  probabilities: readonly { value: string | boolean; probability: JsonNumber }[];
+  probabilities: readonly { value: string | boolean; probability: MaybeRaw<number> }[];
 }
 
 interface DecisionScoreAnswer {
   type: 'score';
   name: string;
-  score: JsonNumber;
+  score: MaybeRaw<number>;
   // Every dialect marks these required on a Score answer.
-  confidence: JsonNumber;
+  confidence: MaybeRaw<number>;
   // Level label keyed by level number. Every System One and Gemini answer
   // carries it; the OpenAI shape inlines each label instead.
   // System One echoes each level's criteria value verbatim, so a structured
   // criteria comes back structured.
   legend?: Record<string, DecisionEntry>;
-  probabilities: readonly { value: number; label?: string; probability: JsonNumber }[];
+  probabilities: readonly { value: number; label?: string; probability: MaybeRaw<number> }[];
 }
 
 // The model declined one question. The OpenAI dialect defines this answer; the
@@ -209,9 +224,6 @@ export interface ParsedDecisionRequest {
   request: CanonicalDecisionRequest;
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
 const requiredString = (value: unknown, field: string): string => {
   if (typeof value !== 'string' || value.length === 0) throw new Error(`${field} must be a non-empty string`);
   return value;
@@ -219,7 +231,7 @@ const requiredString = (value: unknown, field: string): string => {
 
 // Answer numbers keep their source token when the upstream body was parsed with
 // `parseJSONWithRawNumbers`, so a probability re-serializes byte for byte.
-const finiteNumber = (value: unknown, field: string): JsonNumber => parseJsonNumber(value, field);
+const finiteNumber = (value: unknown, field: string): MaybeRaw<number> => parseJsonNumber(value, field);
 
 // OpenAI requires 2–255 choices and 2–10 levels; System One's schema permits a
 // single option or level, and these stricter bounds are applied to both.
@@ -276,11 +288,11 @@ interface SystemOneAssetIndex {
 
 const buildSystemOneAssetIndex = (assets: unknown): SystemOneAssetIndex => {
   const byRef = new Map<string, DecisionMediaPart>();
-  if (isRecord(assets)) {
+  if (isJsonObject(assets)) {
     for (const [reference, asset] of Object.entries(assets)) {
-      if (reference.length === 0 || !isRecord(asset) || (asset.type !== undefined && asset.type !== 'image')) continue;
+      if (reference.length === 0 || !isJsonObject(asset) || (asset.type !== undefined && asset.type !== 'image')) continue;
       const format = typeof asset.format === 'string' ? asset.format : 'png';
-      const data = typeof asset.data_base64 === 'string' ? asset.data_base64 : '';
+      const data = isTextValue(asset.data_base64) ? asset.data_base64 : '';
       byRef.set(reference, { type: 'image', source: { data, mimeType: `image/${format === 'jpg' ? 'jpeg' : format}` } });
     }
   }
@@ -350,7 +362,7 @@ const walkAssetImages = (
     return;
   }
   if (Array.isArray(value)) { for (const item of value) walkAssetImages(item, index, visit); return; }
-  if (isRecord(value)) { for (const item of Object.values(value)) walkAssetImages(item, index, visit); }
+  if (isJsonObject(value)) { for (const item of Object.values(value)) walkAssetImages(item, index, visit); }
 };
 
 // One image per distinct reference.
@@ -366,7 +378,7 @@ const collectAssetImages = (value: unknown, index: SystemOneAssetIndex): Decisio
 };
 
 type SystemOneImageAssetResult =
-  | { readonly ok: true; readonly format: 'png' | 'jpeg'; readonly dataBase64: string }
+  | { readonly ok: true; readonly format: 'png' | 'jpeg'; readonly dataBase64: TextValue }
   | { readonly ok: false; readonly reason: string };
 
 // System One accepts `png`, `jpg`, and `jpeg`; emit `jpeg` so both TypeSafe
@@ -390,7 +402,13 @@ const systemOneAsset = (part: DecisionMediaPart, index: number): SystemOneImageA
   if (format === undefined) {
     return { ok: false, reason: `image ${index} must be png or jpg to reach a System One target` };
   }
-  return { ok: true, format, dataBase64: part.source.data.replace(/\s+/g, '') };
+  return {
+    ok: true,
+    format,
+    dataBase64: isLazyText(part.source.data)
+      ? part.source.data
+      : part.source.data.replace(/\s+/g, ''),
+  };
 };
 
 // --- OpenAI content parts -> canonical parts ------------------------------
@@ -412,7 +430,7 @@ const openAIImageSource = (imageUrl: string, field: string): DecisionMediaSource
 };
 
 const openAIContentPart = (part: unknown, field: string): DecisionContentPart => {
-  if (!isRecord(part)) throw new Error(`${field} must be an object`);
+  if (!isJsonObject(part)) throw new Error(`${field} must be an object`);
   if (part.type === 'input_text') return { type: 'text', text: requiredString(part.text, `${field}.text`) };
   if (part.type === 'input_image') {
     const detail = part.detail ?? undefined;
@@ -420,7 +438,7 @@ const openAIContentPart = (part: unknown, field: string): DecisionContentPart =>
     return { type: 'image', source: openAIImageSource(requiredString(part.image_url, `${field}.image_url`), `${field}.image_url`) };
   }
   if (part.type === 'input_json') {
-    if (!isRecord(part.data) && !Array.isArray(part.data)) throw new Error(`${field}.data must be an object or an array`);
+    if (!isJsonObject(part.data) && !Array.isArray(part.data)) throw new Error(`${field}.data must be an object or an array`);
     return { type: 'json', data: part.data as Record<string, unknown> | readonly unknown[] };
   }
   throw new Error(`${field}.type ${JSON.stringify(part.type)} is not supported`);
@@ -442,7 +460,7 @@ const openAIInputState = (input: unknown): DecisionState => {
   if (!Array.isArray(input) || input.length === 0) throw new Error('input must be a string or a non-empty array');
   const parts: DecisionContentPart[] = [];
   for (const [index, item] of input.entries()) {
-    if (!isRecord(item)) throw new Error(`input[${index}] must be an object`);
+    if (!isJsonObject(item)) throw new Error(`input[${index}] must be an object`);
     if (!OPENAI_MESSAGE_ROLES.has(String(item.role))) throw new Error(`input[${index}].role is not supported`);
     const content = openAIContent(item.content, `input[${index}].content`);
     if (typeof content === 'string') parts.push({ type: 'text', text: content });
@@ -471,7 +489,7 @@ const typesafeSystemOneInstructions = (value: unknown, field: string, assetIndex
     const parts = splitSystemOneTextWithAssets(value, assetIndex);
     return { instructions: parts === null ? { kind: 'text', value } : { kind: 'parts', parts } };
   }
-  if (isRecord(value) || Array.isArray(value)) return { instructions: { kind: 'json', value } };
+  if (isJsonObject(value) || Array.isArray(value)) return { instructions: { kind: 'json', value } };
   throw new Error(`${field} must be a string, an object, an array, or null`);
 };
 
@@ -483,7 +501,7 @@ const typesafeSystemOneState = (state: unknown, assetIndex: SystemOneAssetIndex)
     const parts = splitSystemOneTextWithAssets(state, assetIndex);
     return parts === null ? { kind: 'text', value: state } : { kind: 'parts', parts };
   }
-  if (isRecord(state) || Array.isArray(state)) {
+  if (isJsonObject(state) || Array.isArray(state)) {
     const images = collectAssetImages(state, assetIndex);
     return { kind: 'json', value: state as Record<string, unknown> | readonly unknown[], ...(images.length === 0 ? {} : { images }) };
   }
@@ -494,13 +512,13 @@ const typesafeSystemOneNoul = (name: string, value: Record<string, unknown>, ass
   const instructions = typesafeSystemOneInstructions(value.instructions, `questions.${name}.instructions`, assetIndex);
   // `null` is the SDK's explicit "no criteria", equivalent to omitting it.
   if (value.criteria === undefined || value.criteria === null) return { type: 'noul', name, ...instructions };
-  if (!isRecord(value.criteria)) throw new Error(`questions.${name}.criteria must be an object`);
+  if (!isJsonObject(value.criteria)) throw new Error(`questions.${name}.criteria must be an object`);
   const trueCriterion = value.criteria.true;
   const falseCriterion = value.criteria.false;
-  if (trueCriterion !== undefined && typeof trueCriterion !== 'string' && !isRecord(trueCriterion) && !Array.isArray(trueCriterion)) {
+  if (trueCriterion !== undefined && typeof trueCriterion !== 'string' && !isJsonObject(trueCriterion) && !Array.isArray(trueCriterion)) {
     throw new Error(`questions.${name}.criteria.true must be a string, an object, or an array`);
   }
-  if (falseCriterion !== undefined && typeof falseCriterion !== 'string' && !isRecord(falseCriterion) && !Array.isArray(falseCriterion)) {
+  if (falseCriterion !== undefined && typeof falseCriterion !== 'string' && !isJsonObject(falseCriterion) && !Array.isArray(falseCriterion)) {
     throw new Error(`questions.${name}.criteria.false must be a string, an object, or an array`);
   }
   return {
@@ -516,10 +534,10 @@ const typesafeSystemOneNoul = (name: string, value: Record<string, unknown>, ass
 
 const typesafeSystemOneChoice = (name: string, value: Record<string, unknown>, assetIndex: SystemOneAssetIndex): DecisionChoiceQuestion => {
   const instructions = typesafeSystemOneInstructions(value.instructions, `questions.${name}.instructions`, assetIndex);
-  if (!isRecord(value.criteria)) throw new Error(`questions.${name}.criteria must be an object`);
+  if (!isJsonObject(value.criteria)) throw new Error(`questions.${name}.criteria must be an object`);
   const options: DecisionChoiceOption[] = Object.entries(value.criteria).map(([option, description]) => {
     if (description === null) return { value: option };
-    if (typeof description !== 'string' && !isRecord(description) && !Array.isArray(description)) {
+    if (typeof description !== 'string' && !isJsonObject(description) && !Array.isArray(description)) {
       throw new Error(`questions.${name}.criteria.${option} must be a string, an object, an array, or null`);
     }
     return { value: option, description: description as DecisionDescription };
@@ -537,7 +555,7 @@ const typesafeSystemOneScore = (name: string, value: Record<string, unknown>, as
     throw new Error(`questions.${name}.criteria must have ${SCORE_LEVEL_MIN}-${SCORE_LEVEL_MAX} levels`);
   }
   const levels: DecisionScoreLevel[] = value.criteria.map((level, index) => {
-    if (typeof level !== 'string' && !isRecord(level) && !Array.isArray(level)) {
+    if (typeof level !== 'string' && !isJsonObject(level) && !Array.isArray(level)) {
       throw new Error(`questions.${name}.criteria[${index}] must be a string, an object, or an array`);
     }
     return { label: level as DecisionDescription };
@@ -546,7 +564,7 @@ const typesafeSystemOneScore = (name: string, value: Record<string, unknown>, as
 };
 
 const parseSystemOneQuestion = (name: string, value: unknown, assetIndex: SystemOneAssetIndex): DecisionQuestion => {
-  if (!isRecord(value)) throw new Error(`questions.${name} must be an object`);
+  if (!isJsonObject(value)) throw new Error(`questions.${name} must be an object`);
   if (value.type === 'noul') return typesafeSystemOneNoul(name, value, assetIndex);
   if (value.type === 'choice') return typesafeSystemOneChoice(name, value, assetIndex);
   if (value.type === 'score') return typesafeSystemOneScore(name, value, assetIndex);
@@ -575,10 +593,10 @@ const questionAssetReferences = (question: DecisionQuestion, assetIndex: SystemO
 
 const validateSystemOneJsonAssets = (assets: unknown): void => {
   if (assets === undefined) return;
-  if (!isRecord(assets)) throw new Error('assets must be an object keyed by reference');
+  if (!isJsonObject(assets)) throw new Error('assets must be an object keyed by reference');
   for (const [reference, entry] of Object.entries(assets)) {
     if (reference.trim().length === 0) throw new Error('assets reference key must be a non-empty string');
-    if (!isRecord(entry)) throw new Error(`assets.${reference} must be an object`);
+    if (!isJsonObject(entry)) throw new Error(`assets.${reference} must be an object`);
     if (entry.type !== undefined && entry.type !== 'image') {
       throw new Error(`assets.${reference}.type must be "image"`);
     }
@@ -595,7 +613,7 @@ const parseSystemOneRequest = (value: Record<string, unknown>): CanonicalDecisio
   if (value.state === undefined) throw new Error('state is required');
   const assetIndex = buildSystemOneAssetIndex(value.assets);
   const state = typesafeSystemOneState(value.state, assetIndex);
-  if (!isRecord(value.questions)) throw new Error('questions must be an object keyed by question name');
+  if (!isJsonObject(value.questions)) throw new Error('questions must be an object keyed by question name');
   const questions = Object.entries(value.questions).map(([name, entry]) => parseSystemOneQuestion(name, entry, assetIndex));
   if (questions.length === 0) throw new Error('questions must contain at least one question');
   const uncarried = questions.flatMap(question => [...questionAssetReferences(question, assetIndex)].map(reference => ({ question: question.name, reference })));
@@ -608,7 +626,10 @@ const parseSystemOneRequest = (value: Record<string, unknown>): CanonicalDecisio
   };
 };
 
-const readMultipartRequestJson = (part: HttpMultipartPart): Record<string, unknown> => {
+const readMultipartRequestJson = async (
+  part: HttpMultipartPart,
+  fileStore: LazyTextBlobStore | undefined,
+): Promise<Record<string, unknown>> => {
   if (part.contentType !== undefined && !isJsonMediaType(part.contentType)) {
     throw new Error('System One multipart "request" part must have content type application/json');
   }
@@ -616,11 +637,11 @@ const readMultipartRequestJson = (part: HttpMultipartPart): Record<string, unkno
   if (typeof part.value === 'string') {
     text = part.value;
   } else {
-    if (isLazyUploadedFile(part.value)) {
-      throw new Error('System One multipart "request" part must carry eager bytes');
-    }
+    const bytes = isLazyUploadedFile(part.value)
+      ? await readLazyBase64Bytes(part.value.lazyBase64, fileStore)
+      : part.value.bytes;
     try {
-      text = systemOneFatalUtf8Decoder.decode(part.value.bytes);
+      text = systemOneFatalUtf8Decoder.decode(bytes);
     } catch {
       throw new Error('System One multipart "request" part must be valid UTF-8 JSON');
     }
@@ -631,31 +652,41 @@ const readMultipartRequestJson = (part: HttpMultipartPart): Record<string, unkno
   } catch {
     throw new Error('System One multipart "request" part must be valid JSON');
   }
-  if (!isRecord(parsed)) throw new Error('Decision request body must be an object');
+  if (!isJsonObject(parsed)) throw new Error('Decision request body must be an object');
   return parsed;
 };
 
-const readMultipartImageBytes = (part: HttpMultipartPart): Uint8Array => {
+type SystemOneMultipartImagePart =
+  | { readonly kind: 'eager'; readonly bytes: Uint8Array }
+  | { readonly kind: 'lazy'; readonly file: LazyUploadedFile };
+
+const readMultipartImagePart = (part: HttpMultipartPart): SystemOneMultipartImagePart => {
   if (part.contentType !== undefined) {
     const essence = mediaTypeEssence(part.contentType);
     if (essence === null || !SYSTEMONE_MULTIPART_IMAGE_CONTENT_TYPES.has(essence)) {
       throw new Error(`System One multipart part ${JSON.stringify(part.name)} has unsupported content type ${JSON.stringify(part.contentType)}`);
     }
   }
-  if (typeof part.value === 'string') return systemOneTextEncoder.encode(part.value);
-  if (isLazyUploadedFile(part.value)) {
-    throw new Error(`System One multipart part ${JSON.stringify(part.name)} must carry eager bytes`);
+  if (typeof part.value === 'string') {
+    return { kind: 'eager', bytes: systemOneTextEncoder.encode(part.value) };
   }
-  return part.value.bytes;
+  if (isLazyUploadedFile(part.value)) {
+    return { kind: 'lazy', file: part.value };
+  }
+  return { kind: 'eager', bytes: part.value.bytes };
 };
 
 // Parses a TypeSafe System One `multipart/form-data` request (first part named
 // `request` holding JSON, followed by unique image parts bound 1-to-1 to
-// `assets[ref].part`) and materializes `part` assets into `data_base64` so both
-// JSON-only System One upstreams and cross-dialect targets receive the images.
+// `assets[ref].part`) and lowers `part` assets into `data_base64` (eager
+// base64 strings or streaming `LazyText` references) so both JSON-only System
+// One upstreams and cross-dialect targets receive the images.
 // https://docs.typesafe.ai/images#over-http
 // https://api.typesafe.ai/openapi.json
-export const parseSystemOneMultipartRequest = (parts: readonly HttpMultipartPart[]): ParsedDecisionRequest => {
+export const parseSystemOneMultipartRequest = async (
+  parts: readonly HttpMultipartPart[],
+  fileStore?: LazyTextBlobStore,
+): Promise<ParsedDecisionRequest> => {
   const first = parts[0];
   if (first === undefined) {
     throw new Error('System One multipart request must include a first part named "request"');
@@ -664,8 +695,8 @@ export const parseSystemOneMultipartRequest = (parts: readonly HttpMultipartPart
     throw new Error('System One multipart request first part must be named "request"');
   }
 
-  const body = readMultipartRequestJson(first);
-  const imageParts = new Map<string, Uint8Array>();
+  const body = await readMultipartRequestJson(first, fileStore);
+  const imageParts = new Map<string, SystemOneMultipartImagePart>();
   for (let index = 1; index < parts.length; index += 1) {
     const part = parts[index]!;
     if (part.name.length === 0) {
@@ -677,7 +708,7 @@ export const parseSystemOneMultipartRequest = (parts: readonly HttpMultipartPart
     if (imageParts.has(part.name)) {
       throw new Error(`System One multipart part name ${JSON.stringify(part.name)} is duplicated`);
     }
-    imageParts.set(part.name, readMultipartImageBytes(part));
+    imageParts.set(part.name, readMultipartImagePart(part));
   }
 
   if (body.assets === undefined) {
@@ -687,13 +718,13 @@ export const parseSystemOneMultipartRequest = (parts: readonly HttpMultipartPart
     }
     return parseDecisionRequest('typesafe-systemone', body);
   }
-  if (!isRecord(body.assets)) throw new Error('assets must be an object keyed by reference');
+  if (!isJsonObject(body.assets)) throw new Error('assets must be an object keyed by reference');
 
   const claimedParts = new Set<string>();
   const normalizedAssetEntries: [string, unknown][] = [];
   for (const [reference, entry] of Object.entries(body.assets)) {
     if (reference.trim().length === 0) throw new Error('assets reference key must be a non-empty string');
-    if (!isRecord(entry)) throw new Error(`assets.${reference} must be an object`);
+    if (!isJsonObject(entry)) throw new Error(`assets.${reference} must be an object`);
     if (entry.type !== undefined && entry.type !== 'image') {
       throw new Error(`assets.${reference}.type must be "image"`);
     }
@@ -707,8 +738,8 @@ export const parseSystemOneMultipartRequest = (parts: readonly HttpMultipartPart
     if (entry.format !== undefined && entry.format !== 'png' && entry.format !== 'jpg' && entry.format !== 'jpeg') {
       throw new Error(`assets.${reference}.format must be one of png, jpg, jpeg`);
     }
-    const bytes = imageParts.get(entry.part);
-    if (bytes === undefined) {
+    const image = imageParts.get(entry.part);
+    if (image === undefined) {
       throw new Error(`assets.${reference} references missing multipart part ${JSON.stringify(entry.part)}`);
     }
     if (claimedParts.has(entry.part)) {
@@ -716,7 +747,10 @@ export const parseSystemOneMultipartRequest = (parts: readonly HttpMultipartPart
     }
     claimedParts.add(entry.part);
 
-    const detectedFormat = detectSystemOneImageFormat(bytes);
+    const headerBytes = image.kind === 'eager'
+      ? image.bytes
+      : await readLazyBase64PrefixBytes(image.file.lazyBase64, PNG_SIGNATURE.length, fileStore);
+    const detectedFormat = detectSystemOneImageFormat(headerBytes);
     if (detectedFormat === undefined) {
       throw new Error(`System One multipart part ${JSON.stringify(entry.part)} must be a PNG or JPEG image`);
     }
@@ -724,7 +758,7 @@ export const parseSystemOneMultipartRequest = (parts: readonly HttpMultipartPart
     normalizedAssetEntries.push([reference, {
       type: 'image',
       format: detectedFormat,
-      data_base64: encodeBase64(bytes),
+      data_base64: image.kind === 'eager' ? encodeBase64(image.bytes) : image.file.lazyBase64,
     }]);
   }
 
@@ -757,7 +791,7 @@ const bounded = <T>(items: T[], field: string, min: number, max: number): readon
 // Choice values are typed in this dialect; a string and a boolean that read the
 // same are distinct options.
 const openAIChoiceOption = (value: unknown, field: string): DecisionChoiceOption => {
-  if (!isRecord(value)) throw new Error(`${field} must be an object`);
+  if (!isJsonObject(value)) throw new Error(`${field} must be an object`);
   const option = value.value;
   if (typeof option !== 'string' && typeof option !== 'boolean') throw new Error(`${field}.value must be a string or boolean`);
   if (value.description !== undefined && typeof value.description !== 'string') throw new Error(`${field}.description must be a string`);
@@ -765,14 +799,14 @@ const openAIChoiceOption = (value: unknown, field: string): DecisionChoiceOption
 };
 
 const openAILevel = (value: unknown, field: string): DecisionScoreLevel => {
-  if (!isRecord(value)) throw new Error(`${field} must be an object`);
+  if (!isJsonObject(value)) throw new Error(`${field} must be an object`);
   const label = requiredString(value.label, `${field}.label`);
   if (value.description !== undefined && typeof value.description !== 'string') throw new Error(`${field}.description must be a string`);
   return value.description === undefined ? { label } : { label, description: value.description };
 };
 
 const openAIQuestion = (value: unknown, index: number): DecisionQuestion => {
-  if (!isRecord(value)) throw new Error(`questions[${index}] must be an object`);
+  if (!isJsonObject(value)) throw new Error(`questions[${index}] must be an object`);
   const name = requiredString(value.name, `questions[${index}].name`);
   const content = openAIContent(value.instructions, `questions[${index}].instructions`);
   const instructions: DecisionInstructions = typeof content === 'string' ? { kind: 'text', value: content } : { kind: 'parts', parts: content };
@@ -830,7 +864,7 @@ const optionalString = (value: unknown, field: string): string | undefined => {
 };
 
 const geminiTextBlock = (block: unknown, field: string): string => {
-  if (!isRecord(block) || block.type !== 'text' || typeof block.text !== 'string') {
+  if (!isJsonObject(block) || block.type !== 'text' || typeof block.text !== 'string') {
     throw new Error(`${field} must be a text content block`);
   }
   return block.text;
@@ -857,14 +891,14 @@ const geminiInputState = (input: unknown): DecisionState => {
     return { kind: 'text', value: input };
   }
   if (!Array.isArray(input)) {
-    if (!isRecord(input)) throw new Error('input must be a string, a content block, or an array of content blocks');
+    if (!isJsonObject(input)) throw new Error('input must be a string, a content block, or an array of content blocks');
     return geminiInputState([input]);
   }
   if (input.length === 0) throw new Error('input must not be empty');
   const parts: DecisionContentPart[] = [];
   for (const [index, block] of input.entries()) {
     const field = `input[${index}]`;
-    if (!isRecord(block)) throw new Error(`${field} must be a content block`);
+    if (!isJsonObject(block)) throw new Error(`${field} must be a content block`);
     if (block.type !== 'text') {
       parts.push(geminiMediaPart(block, field));
       continue;
@@ -894,7 +928,7 @@ const geminiInstructions = (value: unknown, field: string): string => {
 
 const geminiNoulCriteria = (value: unknown, field: string): DecisionNoulQuestion['criteria'] => {
   if (value === undefined) return undefined;
-  if (!isRecord(value)) throw new Error(`${field} must be an object`);
+  if (!isJsonObject(value)) throw new Error(`${field} must be an object`);
   const trueDescription = optionalString(value.true_description, `${field}.true_description`);
   const falseDescription = optionalString(value.false_description, `${field}.false_description`);
   if (trueDescription === undefined && falseDescription === undefined) return undefined;
@@ -905,7 +939,7 @@ const geminiNoulCriteria = (value: unknown, field: string): DecisionNoulQuestion
 };
 
 const geminiChoiceOptions = (value: unknown, field: string): readonly DecisionChoiceOption[] => {
-  if (!isRecord(value)) throw new Error(`${field} must be an object`);
+  if (!isJsonObject(value)) throw new Error(`${field} must be an object`);
   const options = Object.entries(value).map(([key, description]): DecisionChoiceOption => {
     if (!isGeminiOptionKey(key)) throw new Error(`${field} key ${JSON.stringify(key)} is not a Gemini option ID`);
     if (typeof description !== 'string') throw new Error(`${field}.${key} must be a string`);
@@ -927,7 +961,7 @@ const geminiScoreLevels = (value: unknown, field: string): readonly DecisionScor
 
 const geminiQuestion = (name: string, value: unknown): DecisionQuestion => {
   if (!GEMINI_QUESTION_KEY.test(name)) throw new Error(`questions key ${JSON.stringify(name)} must be 1-64 characters of A-Z, a-z, 0-9, _ or -`);
-  if (!isRecord(value)) throw new Error(`questions.${name} must be an object`);
+  if (!isJsonObject(value)) throw new Error(`questions.${name} must be an object`);
   const instructions: DecisionInstructions = { kind: 'text', value: geminiInstructions(value.instructions, `questions.${name}.instructions`) };
   if (value.type === 'noul') {
     const criteria = geminiNoulCriteria(value.criteria, `questions.${name}.criteria`);
@@ -947,7 +981,7 @@ const parseGeminiDecisionsRequest = (value: Record<string, unknown>): CanonicalD
   if (unknownFields.length > 0) throw new Error(`Gemini Decisions does not support ${unknownFields.join(', ')}`);
   if (value.input === undefined) throw new Error('input is required');
   const state = geminiInputState(value.input);
-  if (!isRecord(value.questions)) throw new Error('questions must be an object keyed by question name');
+  if (!isJsonObject(value.questions)) throw new Error('questions must be an object keyed by question name');
   const questions = Object.entries(value.questions).map(([name, entry]) => geminiQuestion(name, entry));
   if (questions.length === 0) throw new Error('questions must contain at least one question');
   if (questions.length > GEMINI_QUESTION_MAX) throw new Error(`questions must contain at most ${GEMINI_QUESTION_MAX} questions`);
@@ -955,7 +989,7 @@ const parseGeminiDecisionsRequest = (value: Record<string, unknown>): CanonicalD
 };
 
 export const parseDecisionRequest = (protocol: DecisionProtocol, value: unknown): ParsedDecisionRequest => {
-  if (!isRecord(value)) throw new Error('Decision request body must be an object');
+  if (!isJsonObject(value)) throw new Error('Decision request body must be an object');
   const model = requiredString(value.model, 'model');
   switch (protocol) {
   case 'typesafe-systemone': return { model, request: parseSystemOneRequest(value) };
@@ -1058,10 +1092,12 @@ const openAIMediaIncompatibility = (part: DecisionMediaPart, index: number): str
   return null;
 };
 
-const openAIImageUrl = (part: DecisionMediaPart, index: number): string => {
+const openAIImageUrl = (part: DecisionMediaPart, index: number): TextValue => {
   const incompatibility = openAIMediaIncompatibility(part, index);
   if (incompatibility !== null) throw new Error(incompatibility);
-  return 'data' in part.source ? `data:${part.source.mimeType};base64,${part.source.data}` : part.source.uri;
+  return 'data' in part.source
+    ? lazy`data:${part.source.mimeType};base64,${part.source.data}`
+    : part.source.uri;
 };
 
 const openAIContentParts = (parts: readonly DecisionContentPart[]): readonly Record<string, unknown>[] =>
@@ -1333,15 +1369,15 @@ export const serializeDecisionRequest = (protocol: DecisionProtocol, model: stri
 
 // `Object.fromEntries` defines each key as its own property, so a key such as
 // `__proto__` survives instead of reaching the inherited setter.
-const requiredNumberRecord = (value: unknown, field: string): Record<string, JsonNumber> => {
-  if (!isRecord(value)) throw new Error(`${field} must be an object`);
+const requiredNumberRecord = (value: unknown, field: string): Record<string, MaybeRaw<number>> => {
+  if (!isJsonObject(value)) throw new Error(`${field} must be an object`);
   return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, finiteNumber(entry, `${field}.${key}`)]));
 };
 
 // Every legend entry is kept: System One echoes the criteria value it was
 // given, which may be a string, an object, or an array.
 const entryRecord = (value: unknown): Record<string, DecisionEntry> | undefined =>
-  isRecord(value) ? value as Record<string, DecisionEntry> : undefined;
+  isJsonObject(value) ? value as Record<string, DecisionEntry> : undefined;
 
 const legendEntry = (legend: Record<string, DecisionEntry> | undefined, level: string): DecisionEntry | undefined =>
   legend !== undefined && Object.hasOwn(legend, level) ? legend[level] : undefined;
@@ -1355,7 +1391,7 @@ const legendEntry = (legend: Record<string, DecisionEntry> | undefined, level: s
 // shape inlines each label instead.
 // https://aistudio.google.com/api-reference/decisions#Resource:Answer
 const mapAnswer = (name: string, value: unknown, protocol: 'typesafe-systemone' | 'gemini-decisions'): DecisionAnswer => {
-  if (!isRecord(value)) throw new Error(`answers.${name} must be an object`);
+  if (!isJsonObject(value)) throw new Error(`answers.${name} must be an object`);
   if (value.type === 'noul') {
     if (protocol === 'gemini-decisions') finiteNumber(value.confidence, `answers.${name}.confidence`);
     return { type: 'noul', name, noul: finiteNumber(value.noul, `answers.${name}.noul`) };
@@ -1399,7 +1435,7 @@ const mapAnswer = (name: string, value: unknown, protocol: 'typesafe-systemone' 
 };
 
 const parseSystemOneResponse = (body: Record<string, unknown>, usage: DecisionUsage): CanonicalDecisionResponse => {
-  if (!isRecord(body.answers)) throw new Error('answers must be an object keyed by question name');
+  if (!isJsonObject(body.answers)) throw new Error('answers must be an object keyed by question name');
   return {
     raw: body,
     ...(typeof body.model === 'string' ? { model: body.model } : {}),
@@ -1412,10 +1448,10 @@ const parseSystemOneResponse = (body: Record<string, unknown>, usage: DecisionUs
 // `prompt_feedback.block_reason` and no answers.
 // https://aistudio.google.com/api-reference/decisions#Resource:PromptFeedback
 const parseGeminiDecisionsResponse = (body: Record<string, unknown>, usage: DecisionUsage): CanonicalDecisionResponse => {
-  const feedback = isRecord(body.prompt_feedback) ? body.prompt_feedback : undefined;
+  const feedback = isJsonObject(body.prompt_feedback) ? body.prompt_feedback : undefined;
   const blockReason = optionalString(feedback?.block_reason, 'prompt_feedback.block_reason');
   if (blockReason !== undefined) {
-    if (body.answers !== undefined && (!isRecord(body.answers) || Object.keys(body.answers).length > 0)) {
+    if (body.answers !== undefined && (!isJsonObject(body.answers) || Object.keys(body.answers).length > 0)) {
       throw new Error('answers must be empty when prompt_feedback.block_reason is set');
     }
     const blockMessage = optionalString(feedback?.block_reason_message, 'prompt_feedback.block_reason_message');
@@ -1426,7 +1462,7 @@ const parseGeminiDecisionsResponse = (body: Record<string, unknown>, usage: Deci
       usage,
     };
   }
-  if (!isRecord(body.answers)) throw new Error('answers must be an object keyed by question name');
+  if (!isJsonObject(body.answers)) throw new Error('answers must be an object keyed by question name');
   return {
     raw: body,
     answers: Object.entries(body.answers).map(([name, entry]) => mapAnswer(name, entry, 'gemini-decisions')),
@@ -1437,24 +1473,25 @@ const parseGeminiDecisionsResponse = (body: Record<string, unknown>, usage: Deci
 // OpenAI marks `probabilities` required on Choice and Score answers, so a
 // non-array is a broken response. A missing entry value type is likewise an
 // upstream contract violation, not the absence of detail.
-const openAITypedProbabilities = (value: unknown, field: string): readonly { value: string | boolean; probability: JsonNumber }[] => {
+const openAITypedProbabilities = (value: unknown, field: string): readonly { value: string | boolean; probability: MaybeRaw<number> }[] => {
   if (!Array.isArray(value)) throw new Error(`${field} must be an array`);
   return value.map((entry, index) => {
-    if (!isRecord(entry)) throw new Error(`${field}[${index}] must be an object`);
+    if (!isJsonObject(entry)) throw new Error(`${field}[${index}] must be an object`);
     const raw = entry.value;
     if (typeof raw !== 'string' && typeof raw !== 'boolean') throw new Error(`${field}[${index}].value must be a string or boolean`);
     return { value: raw, probability: finiteNumber(entry.probability, `${field}[${index}].probability`) };
   });
 };
 
-const openAIScoreProbabilities = (value: unknown, field: string): readonly { value: number; label?: string; probability: JsonNumber }[] => {
+const openAIScoreProbabilities = (value: unknown, field: string): readonly { value: number; label?: string; probability: MaybeRaw<number> }[] => {
   if (!Array.isArray(value)) throw new Error(`${field} must be an array`);
   return value.map((entry, index) => {
-    if (!isRecord(entry)) throw new Error(`${field}[${index}] must be an object`);
-    if (typeof entry.value !== 'number') throw new Error(`${field}[${index}].value must be a number`);
+    if (!isJsonObject(entry)) throw new Error(`${field}[${index}] must be an object`);
+    const scoreValue = readFiniteJsonNumber(entry.value);
+    if (scoreValue === undefined) throw new Error(`${field}[${index}].value must be a number`);
     if (entry.label !== undefined && typeof entry.label !== 'string') throw new Error(`${field}[${index}].label must be a string`);
     return {
-      value: entry.value,
+      value: scoreValue,
       ...(entry.label === undefined ? {} : { label: entry.label }),
       probability: finiteNumber(entry.probability, `${field}[${index}].probability`),
     };
@@ -1464,7 +1501,7 @@ const openAIScoreProbabilities = (value: unknown, field: string): readonly { val
 const parseOpenAIDecisionsResponse = (body: Record<string, unknown>, usage: DecisionUsage): CanonicalDecisionResponse => {
   if (!Array.isArray(body.answers)) throw new Error('answers must be an array');
   const answers: DecisionAnswer[] = body.answers.map((entry, index) => {
-    if (!isRecord(entry)) throw new Error(`answers[${index}] must be an object`);
+    if (!isJsonObject(entry)) throw new Error(`answers[${index}] must be an object`);
     const name = requiredString(entry.name, 'answers[].name');
     // A refusal answers only its own question; the others still resolve, so it
     // is carried through as its own answer rather than failing the response. It
@@ -1518,7 +1555,7 @@ const parseOpenAIDecisionsResponse = (body: Record<string, unknown>, usage: Deci
 // https://developers.openai.com/api/reference/resources/decisions/methods/create
 // https://aistudio.google.com/api-reference/decisions#Resource:CreateDecisionResponse
 const parseDecisionUsage = (protocol: DecisionProtocol, body: Record<string, unknown>): DecisionUsage => {
-  if (!isRecord(body.usage)) return {};
+  if (!isJsonObject(body.usage)) return {};
   const { usage } = body;
   if (protocol === 'gemini-decisions') {
     const inputTokens = readFiniteJsonNumber(usage.total_input_tokens);
@@ -1532,7 +1569,7 @@ const parseDecisionUsage = (protocol: DecisionProtocol, body: Record<string, unk
   }
   const inputTokens = readFiniteJsonNumber(usage.input_tokens);
   const outputTokens = readFiniteJsonNumber(usage.output_tokens);
-  const inputDetails = isRecord(usage.input_tokens_details) ? usage.input_tokens_details : undefined;
+  const inputDetails = isJsonObject(usage.input_tokens_details) ? usage.input_tokens_details : undefined;
   const cachedTokens = readFiniteJsonNumber(inputDetails?.cached_tokens);
   const cacheWriteTokens = readFiniteJsonNumber(inputDetails?.cache_write_tokens);
   return {

@@ -1,5 +1,6 @@
-import { isJsonObject } from '@floway-dev/json-shared';
-import { isBase64ImageDataUrl, type HttpRequestBody } from '@floway-dev/protocols/common';
+import type { InboundHttpRequestBody } from '../../../../common/index.ts';
+import { isJsonObject, isTextValue, type TextValue } from '@floway-dev/json-shared';
+import { isBase64ImageDataUrl } from '@floway-dev/protocols/common';
 import type {
   OpenAIImageEditReference,
   OpenAIImagesEditsRequest,
@@ -12,14 +13,14 @@ const openaiImageEditSource = (value: unknown, path: string): OpenAIImagesEditsS
   }
   const reference = value as { image_url?: unknown; file_id?: unknown };
   const { image_url: imageUrl, file_id: fileId } = reference;
-  if (typeof imageUrl === 'string' && fileId === undefined) {
-    const imageReference = reference as OpenAIImageEditReference & { image_url: string };
+  if (isTextValue(imageUrl) && fileId === undefined) {
+    const imageReference = reference as OpenAIImageEditReference<TextValue> & { image_url: TextValue };
     return isBase64ImageDataUrl(imageUrl)
       ? { type: 'inline', reference: imageReference }
       : { type: 'reference', reference: imageReference };
   }
   if (typeof fileId === 'string' && imageUrl === undefined) {
-    return { type: 'reference', reference: reference as OpenAIImageEditReference };
+    return { type: 'reference', reference: reference as OpenAIImageEditReference<TextValue> };
   }
   return `${path} must contain exactly one string field: image_url or file_id.`;
 };
@@ -28,7 +29,7 @@ export type ParsedOpenAIImagesEdit =
   | { readonly type: 'ok'; readonly model: string; readonly request: OpenAIImagesEditsRequest }
   | { readonly type: 'invalid'; readonly message: string };
 
-export const parseJsonOpenAIImagesEdit = (rawBody: HttpRequestBody): ParsedOpenAIImagesEdit => {
+export const parseJsonOpenAIImagesEdit = (rawBody: InboundHttpRequestBody): ParsedOpenAIImagesEdit => {
   if (rawBody.kind !== 'json') {
     return { type: 'invalid', message: 'OpenAI Images Edits request body must be valid JSON.' };
   }
@@ -67,7 +68,7 @@ export const parseJsonOpenAIImagesEdit = (rawBody: HttpRequestBody): ParsedOpenA
 };
 
 export const parseMultipartOpenAIImagesEdit = (
-  rawBody: HttpRequestBody,
+  rawBody: InboundHttpRequestBody,
 ): ParsedOpenAIImagesEdit => {
   if (rawBody.kind !== 'multipart') {
     return { type: 'invalid', message: 'OpenAI Images Edits request body must be valid multipart/form-data.' };

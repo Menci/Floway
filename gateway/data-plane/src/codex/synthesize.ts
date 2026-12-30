@@ -2,6 +2,8 @@
 // opaque fields. Floway's catalog model metadata controls identity, priced
 // service tiers, modalities, reasoning presets, and context limits.
 
+import type { ChatTargetApi } from '../pipelines/chat/common/index.ts';
+import { openaiResponsesTargetPicker } from '../pipelines/chat/openai-responses/lib/shape.ts';
 import {
   bundledPersistentProfile,
   meetsCodexMinimum,
@@ -122,6 +124,19 @@ interface CodexModelSource {
   persistentEffort?: UpstreamOptionValues['openaiResponsesPersistentEffort'] | undefined;
 }
 
+// OpenAI Responses routes that accept Codex `input_audio` either natively or
+// through cross-protocol request translation (Anthropic Messages has no audio
+// input surface and rejects it).
+const CODEX_AUDIO_TARGET_APIS = new Set<ChatTargetApi>([
+  'openaiResponses',
+  'openaiChatCompletions',
+  'geminiGenerateContent',
+]);
+
+const supportsCodexAudioRoute = (endpoints: UpstreamModel['endpoints']): boolean =>
+  openaiResponsesTargetPicker.canServe(endpoints)
+  && CODEX_AUDIO_TARGET_APIS.has(openaiResponsesTargetPicker.pick(endpoints));
+
 const isNativePersistentSource = (upstream: CodexModelSource): boolean =>
   upstream.endpoints.openaiResponses !== undefined && (
     upstream.supportsDisabledReasoning === true
@@ -146,12 +161,16 @@ const applyReasoning = (
   { clientVersion, ultraReasoningLevel, persistentProfile }: CodexCatalogCapabilities,
   compatible: boolean,
 ): CodexPersistentProfile | undefined => {
-  const registry = model.generation?.reasoning?.effort;
+  const reasoning = model.generation?.reasoning;
+  const registry = reasoning?.effort;
   // Alias metadata already accounts for fixed efforts and target intersections.
   // A slug match cannot restore a choice that the alias or upstream omitted.
   const inheritLevels = model.aliasedFrom === undefined && !upstreams.some(upstream => upstream.supportsDisabledReasoning !== undefined);
   const levels = registry !== undefined
-    ? registry.supported.map(effort => ({ effort, description: '' }))
+    ? [
+        ...(reasoning?.can_disable === true ? [{ effort: 'none', description: '' }] : []),
+        ...registry.supported.map(effort => ({ effort, description: '' })),
+      ]
     : inheritLevels ? entry.supported_reasoning_levels ?? [] : [];
   // https://github.com/openai/codex/blob/rust-v0.177.0/codex-rs/protocol/src/openai_models/reasoning_effort.rs#L9-L39
   const wire = levels.filter(({ effort }) => effort !== 'ultra' && effort !== 'persistent');
@@ -242,8 +261,13 @@ export const synthesizeCatalogEntry = (
 
   // Aliases own their announced modalities and original-detail setting.
   const directModels = model.aliasedFrom === undefined ? chatUpstreamModels : undefined;
-  const supportsAudio = capabilities.audioInput && model.endpoints.openaiResponses !== undefined && model.generation?.modalities?.input.includes('audio')
-    && (directModels?.every(upstreamModel => upstreamModel.endpoints.openaiResponses !== undefined && upstreamModel.generation?.modalities?.input.includes('audio')) ?? true);
+  const routeSupportsAudio = chatUpstreamModels.length > 0
+    ? chatUpstreamModels.every(upstreamModel => supportsCodexAudioRoute(upstreamModel.endpoints))
+    : supportsCodexAudioRoute(model.endpoints);
+  const supportsAudio = capabilities.audioInput === true
+    && routeSupportsAudio
+    && model.generation?.modalities?.input.includes('audio') === true
+    && (directModels?.every(upstreamModel => upstreamModel.generation?.modalities?.input.includes('audio') === true) ?? true);
   const inputModalities = (model.generation?.modalities?.input ?? source.input_modalities ?? BASELINE.input_modalities)
     .filter(m => m !== 'audio' || supportsAudio);
   const hasImage = inputModalities.includes('image');

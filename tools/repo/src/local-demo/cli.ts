@@ -71,7 +71,7 @@ export const workerdConfig = (root: string): unknown => ({
     directory: join(root, 'web', 'app', 'dist', 'client'),
     binding: 'ASSETS',
     html_handling: 'auto-trailing-slash',
-    not_found_handling: 'single-page-application',
+    not_found_handling: 'none',
     run_worker_first: [
       '/api/*',
       '/auth',

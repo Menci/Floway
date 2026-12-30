@@ -1,4 +1,5 @@
 import { checkWhitespaceOverflow } from '../../common/lib/whitespace-overflow.ts';
+import { requireNonNegativeSafeJsonInteger } from '@floway-dev/json-shared';
 import {
   defineStep,
   required,
@@ -28,7 +29,9 @@ const isWhitespaceExceeded = (
       const args = toolCall.function?.arguments;
       if (!args) continue;
 
-      const key = `${choice.index}:${toolCall.index}`;
+      const choiceKey = requireNonNegativeSafeJsonInteger(choice.index, 'Chat Completions choice index');
+      const toolKey = requireNonNegativeSafeJsonInteger(toolCall.index, 'Chat Completions tool call index');
+      const key = `${choiceKey}:${toolKey}`;
       const current = whitespaceByToolCall.get(key) ?? 0;
       const { count, exceeded } = checkWhitespaceOverflow(args, current);
       whitespaceByToolCall.set(key, count);

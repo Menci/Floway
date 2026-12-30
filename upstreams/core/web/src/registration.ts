@@ -24,6 +24,7 @@ import {
   type UpstreamMetricDisplaySeries,
   type UpstreamMetricSample,
   type UpstreamModelConfig,
+  type UpstreamOptionDefaults,
 } from '@floway-dev/upstream-shared';
 
 export type UpstreamKindIconSpec =
@@ -69,6 +70,7 @@ export interface UpstreamWebRegistration<
   readonly buildSignals?: (record: TRecord, ctx: UpstreamSignalBuildContext) => UpstreamSignal[];
   readonly canFetchModelCatalog?: (config: TConfig) => boolean;
   readonly autoFetchEnabled?: (config: TConfig) => boolean;
+  readonly optionDefaultsForConfig?: (config: TConfig, defaults: UpstreamOptionDefaults) => UpstreamOptionDefaults;
   readonly manualOverridesShadowAuto?: (config: TConfig) => boolean;
   readonly usageRefreshRequirement?: (config: TConfig, state: TState) => UpstreamUsageRefreshRequirement;
   readonly cloneForCopy: (source: TRecord, base: CopyableUpstreamBase) => TRecord;

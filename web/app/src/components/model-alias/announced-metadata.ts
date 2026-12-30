@@ -21,6 +21,10 @@ const effectiveGeneration = (
   if (rules.reasoning.effort !== undefined) delete reasoning.effort;
   if (rules.reasoning.budget_tokens !== undefined) delete reasoning.budget_tokens;
   if (rules.reasoning.adaptive === true) delete reasoning.adaptive;
+  if (reasoning.effort === undefined && reasoning.budget_tokens === undefined && reasoning.adaptive !== true) {
+    const { reasoning: _dropped, ...rest } = generation;
+    return Object.keys(rest).length ? rest : undefined;
+  }
   return { ...generation, reasoning };
 };
 
@@ -53,11 +57,11 @@ const intersectGeneration = (generations: readonly GenerationModelInfo[]): Gener
         if (min <= max) reasoning.budget_tokens = { min, max };
       }
     }
-    for (const field of ['adaptive', 'mandatory'] as const) {
-      const [value, ...others] = new Set(blocks.map(block => block[field]));
-      if (value !== undefined && others.length === 0) reasoning[field] = value;
+    if (blocks.every(block => block.adaptive === true)) reasoning.adaptive = true;
+    if (Object.keys(reasoning).length) {
+      if (blocks.every(block => block.can_disable === true)) reasoning.can_disable = true;
+      result.reasoning = reasoning;
     }
-    if (Object.keys(reasoning).length) result.reasoning = reasoning;
   }
   return Object.keys(result).length ? result : undefined;
 };

@@ -21,6 +21,7 @@ export const uiEn = {
   },
   on: 'On',
   off: 'Off',
+  save: 'Save',
   cancel: 'Cancel',
   dismiss: 'Dismiss',
   noOptions: 'No options',

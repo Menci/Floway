@@ -1,26 +1,30 @@
-import { DataUsage24Regular, Edit24Regular, LockClosed24Regular } from '@fluentui/react-icons';
+import { CloudLink24Regular, DataUsage24Regular, Edit24Regular, LockClosed24Regular, Mail24Regular } from '@fluentui/react-icons';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useEffect, useState } from 'react';
-import { Controller, useForm } from 'react-hook-form';
+import { Controller, useForm, useWatch } from 'react-hook-form';
 import { useFetcher } from 'react-router';
 import { z } from 'zod';
 
-import { changeOwnPassword, updateOwnPreferences } from '../api/auth';
+import { changeOwnPassword, updateOwnEmail, updateOwnPreferences, type AuthUser } from '../api/auth';
 import { api, callApi } from '../api/client';
 import { getClientSettings, putOwnClientSettings, type ClientSettingsSnapshot } from '../api/client-settings';
+import { listOwnPasskeys, type PasskeyListResponse } from '../api/passkeys';
 import { codexPreviewFromModelsResult, type CodexModelsPreview } from '../components/client-settings/codex-auto-approval-card';
 import { ClientSettingsSection } from '../components/client-settings/section';
 import { ClientSettingsSectionHeader } from '../components/client-settings/section-header';
+import { PasskeysCard } from '../components/passkeys/card';
+import { UserAvatar } from '../components/users/avatar';
 import { setLanguage } from '../i18n';
 import { useTranslation } from '../i18n/translation';
 import { useAuthStore } from '../stores/auth-store';
 import { useUserPreferences } from '../stores/use-preferences';
 import type { Route } from './+types/dashboard-settings';
+import { useDashboardOutletContext } from './dashboard-context';
 import { requireDashboardSession } from './guards';
 import { resolveClientSettings, type UserPreferences } from '@floway-dev/gateway-contracts';
 import { QUOTA_DISPLAYS, type QuotaDisplay } from '@floway-dev/upstream-shared';
 import { browserLanguage, languageNames, normalizeLanguage, supportedLanguages } from '@floway-dev/web-i18n';
-import { PageHeader, DialogShell, Dropdown, Input, SETTINGS_PAGE_CLASS, SETTINGS_SECTION_HEADER_CLASS, LocalLanguageZiIcon, OutcomeMessageBar, useOutcomeToasts, SectionHeader, SettingsCard, SettingsSwitch } from '@floway-dev/web-ui';
+import { PageHeader, DialogShell, Dropdown, Input, SETTINGS_COLUMN_MAX_WIDTH_CLASS, SETTINGS_PAGE_CLASS, SETTINGS_READOUT_MAX_WIDTH_CLASS, SETTINGS_SECTION_HEADER_CLASS, LocalLanguageZiIcon, OutcomeMessageBar, useOutcomeToasts, SectionHeader, SettingsCard, SettingsSwitch } from '@floway-dev/web-ui';
 import { getAltKeyLabel, syncUiTextEditorPreference } from '@floway-dev/web-ui-text-editor';
 import {
   Button,
@@ -29,23 +33,46 @@ import {
   Field,
   Option,
   Text,
+  makeStyles,
 } from '@floway-dev/web-winui';
 
 interface LoaderData {
   clientSettings: ClientSettingsSnapshot | null;
   clientSettingsError: string | null;
+  passkeys: PasskeyListResponse | null;
+  passkeysError: string | null;
   codexPreview?: CodexModelsPreview | undefined;
 }
 
+const useStyles = makeStyles({
+  // Windows 11 25H2 (Build 26200) Templates2.xbf EntityItemLargeUserTileTemplate:
+  // UserNameTextBlock uses CaptionTextBlockStyle (Normal weight) with explicit
+  // FontSize 18, LineHeight 24, PrimaryTextBrush, single-line ellipsis, and
+  // UppercaseConverter. Fluent's Text size ramp skips 18px (stepping 16 -> 20).
+  heroName: {
+    fontSize: '18px',
+    fontWeight: 400,
+    lineHeight: '24px',
+    margin: 0,
+    minWidth: 0,
+    textTransform: 'uppercase',
+  },
+});
+
 export async function clientLoader(): Promise<LoaderData> {
   requireDashboardSession();
-  const [result, modelsResult] = await Promise.all([
+  const [result, modelsResult, passkeysResult] = await Promise.all([
     getClientSettings(),
     callApi(() => api.api.models.$get({ query: {} })),
+    listOwnPasskeys(),
   ]);
-  return result.error
-    ? { clientSettings: null, clientSettingsError: result.error.message, codexPreview: codexPreviewFromModelsResult(modelsResult) }
-    : { clientSettings: result.data, clientSettingsError: null, codexPreview: codexPreviewFromModelsResult(modelsResult) };
+  return {
+    clientSettings: result.error ? null : result.data,
+    clientSettingsError: result.error ? result.error.message : null,
+    passkeys: passkeysResult.error ? null : passkeysResult.data,
+    passkeysError: passkeysResult.error ? passkeysResult.error.message : null,
+    codexPreview: codexPreviewFromModelsResult(modelsResult),
+  };
 }
 
 const passwordSchema = z
@@ -92,23 +119,60 @@ export async function clientAction({
 
 export default function DashboardSettings({ loaderData }: Route.ComponentProps) {
   const { t } = useTranslation();
+  const [emailOpen, setEmailOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const user = useDashboardOutletContext().user;
 
   return (
-    <section className="dashboard-page max-w-[960px]">
-      <PageHeader title={t('settings.account.title')} />
+    <section className={`dashboard-page ${SETTINGS_COLUMN_MAX_WIDTH_CLASS}`}>
+      <PageHeader className={SETTINGS_COLUMN_MAX_WIDTH_CLASS} title={t('settings.account.title')} />
 
       <div className={SETTINGS_PAGE_CLASS}>
+        <AccountProfileHero user={user} />
+
+        <div className={SETTINGS_SECTION_HEADER_CLASS}><SectionHeader level={4} title={t('settings.account.account')} /></div>
+        <div className="grid gap-1">
+          <SettingsCard
+            action={
+              <Text
+                block
+                className={`${SETTINGS_READOUT_MAX_WIDTH_CLASS} ${user.email !== null ? 'text-fui-fg2' : 'text-fui-fg3'}`}
+                truncate
+                wrap={false}
+              >
+                {user.email ?? t('settings.account.email.notSet')}
+              </Text>
+            }
+            description={t(user.hasExternalIdentity ? 'settings.account.email.descriptionSso' : 'settings.account.email.description')}
+            header={t('settings.account.email.title')}
+            icon={<Mail24Regular />}
+            onClick={() => setEmailOpen(true)}
+          />
+          {user.hasExternalIdentity ? (
+            <SettingsCard
+              description={t('settings.account.singleSignOn.description')}
+              header={t('settings.account.singleSignOn.title')}
+              icon={<CloudLink24Regular />}
+            />
+          ) : (
+            <>
+              <SettingsCard
+                description={t('settings.account.password.description')}
+                header={t('settings.account.password.title')}
+                icon={<LockClosed24Regular />}
+                onClick={() => setPasswordOpen(true)}
+              />
+              <PasskeysCard
+                initialData={loaderData.passkeys}
+                isAdmin={user.isAdmin}
+                loadError={loaderData.passkeysError}
+              />
+            </>
+          )}
+        </div>
+
         <div className={SETTINGS_SECTION_HEADER_CLASS}><SectionHeader level={4} title={t('settings.account.appearance')} /></div>
         <PreferencesSection />
-
-        <div className={SETTINGS_SECTION_HEADER_CLASS}><SectionHeader level={4} title={t('settings.account.security')} /></div>
-        <SettingsCard
-          description={t('settings.account.password.description')}
-          header={t('settings.account.password.title')}
-          icon={<LockClosed24Regular />}
-          onClick={() => setPasswordOpen(true)}
-        />
 
         <ClientSettingsSectionHeader scope="user" />
         {loaderData.clientSettingsError
@@ -130,40 +194,172 @@ export default function DashboardSettings({ loaderData }: Route.ComponentProps) 
         <DeveloperSection />
       </div>
 
-      <PasswordDialog onOpenChange={setPasswordOpen} open={passwordOpen} />
+      <EmailDialog email={user.email} onOpenChange={setEmailOpen} open={emailOpen} />
+      {!user.hasExternalIdentity && <PasswordDialog onOpenChange={setPasswordOpen} open={passwordOpen} />}
     </section>
   );
 }
 
-type AppearancePreferences = Pick<UserPreferences, 'quotaDisplay' | 'language'>;
+// Windows 11 25H2 (Build 26200) HeroUserControl.xbf (`VisualGrid` Margin 0,12,16,12)
+// and Templates2.xbf (`EntityItemUserAccountImageTemplate` 92px disc +
+// `EntityItemLargeUserTileTemplate` vertically centered 0-spacing stack).
+// Floway omits the email line when unset and always renders the role line.
+function AccountProfileHero({ user }: { user: AuthUser }) {
+  const { t } = useTranslation();
+  const styles = useStyles();
+  const roleKey = user.isAdmin ? 'directory.users.role.admin' : 'directory.users.role.standard';
 
-const pickAppearancePreferences = ({ quotaDisplay, language }: UserPreferences): AppearancePreferences => ({
-  quotaDisplay,
-  language,
+  return (
+    <div className="flex items-center gap-4 py-3 min-w-0">
+      <div className="flex-none">
+        <UserAvatar email={user.email} size={92} username={user.username} />
+      </div>
+      <div className="grid min-w-0">
+        <Text as="h2" className={styles.heroName} truncate wrap={false}>
+          {user.username}
+        </Text>
+        {user.email !== null && (
+          <Text block className="text-fui-fg2" size={300} truncate wrap={false}>
+            {user.email}
+          </Text>
+        )}
+        <Text block className="text-fui-fg2" size={300}>
+          {t(roleKey)}
+        </Text>
+      </div>
+    </div>
+  );
+}
+
+const EMAIL_MAX_LENGTH = 254;
+const emailFormat = z.email();
+
+const normalizeEmail = (raw: string): string | null => {
+  const trimmed = raw.trim().toLowerCase();
+  return trimmed === '' ? null : trimmed;
+};
+
+const emailFormSchema = z.object({
+  email: z.string().refine(value => {
+    const trimmed = value.trim();
+    return trimmed === '' || (trimmed.length <= EMAIL_MAX_LENGTH && emailFormat.safeParse(trimmed).success);
+  }, 'settings.account.email.invalid'),
 });
 
-// SettingsCard rows carry the choice; the save is one action for the group, as
-// WinUI's SettingsPage does, and its outcome is reported through the toast that
-// every other save on this dashboard uses.
+type EmailFormValues = z.infer<typeof emailFormSchema>;
+
+function EmailDialog({
+  email,
+  onOpenChange,
+  open,
+}: {
+  email: string | null;
+  onOpenChange: (open: boolean) => void;
+  open: boolean;
+}) {
+  const { t } = useTranslation();
+  const toasts = useOutcomeToasts();
+  const replaceEmail = useAuthStore(state => state.replaceEmail);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const {
+    control,
+    handleSubmit,
+    reset,
+    formState: { errors },
+  } = useForm<EmailFormValues>({
+    resolver: zodResolver(emailFormSchema),
+    defaultValues: { email: email ?? '' },
+  });
+
+  useEffect(() => {
+    reset({ email: email ?? '' });
+  }, [email, reset]);
+
+  const rawEmail = useWatch({ control, name: 'email' });
+  const dirty = normalizeEmail(rawEmail) !== email;
+
+  const close = () => {
+    setSaveError(null);
+    reset({ email: email ?? '' });
+    onOpenChange(false);
+  };
+
+  const submit = async (values: EmailFormValues) => {
+    if (saving || !dirty) return;
+    setSaving(true);
+    setSaveError(null);
+    const result = await updateOwnEmail({ email: normalizeEmail(values.email) });
+    setSaving(false);
+    if (result.error) {
+      setSaveError(result.error.message);
+      return;
+    }
+    replaceEmail(result.data.email);
+    reset({ email: result.data.email ?? '' });
+    toasts.succeed(t('settings.account.email.updated'));
+    onOpenChange(false);
+  };
+
+  return (
+    <DialogShell
+      actions={
+        <DialogActions>
+          <Button disabled={saving} onClick={close}>{t('ui.cancel')}</Button>
+          <Button appearance="primary" disabled={!dirty} disabledFocusable={saving} type="submit">
+            {t('ui.save')}
+          </Button>
+        </DialogActions>
+      }
+      onOpenChange={(_, data) => { if (!data.open && !saving) close(); }}
+      onSubmit={() => void handleSubmit(submit)()}
+      open={open}
+      title={<DialogTitle>{t('settings.account.email.editTitle')}</DialogTitle>}
+      width="compact"
+    >
+      <Controller
+        control={control}
+        name="email"
+        render={({ field }) => (
+          <Field
+            hint={errors.email ? undefined : t('settings.account.email.removeHint')}
+            label={t('settings.account.email.title')}
+            validationMessage={errors.email?.message ? t(errors.email.message) : undefined}
+            validationState={errors.email ? 'error' : 'none'}
+          >
+            <Input
+              {...field}
+              autoComplete="email"
+              disabled={saving}
+              placeholder={t('settings.account.email.placeholder')}
+              spellCheck={false}
+              type="email"
+            />
+          </Field>
+        )}
+      />
+
+      {saveError && <OutcomeMessageBar onDismiss={() => setSaveError(null)}>{saveError}</OutcomeMessageBar>}
+    </DialogShell>
+  );
+}
+
+// Lightweight appearance preferences persist immediately on selection, matching
+// Windows 11 Settings guidelines and DeveloperSection below.
+// https://github.com/MicrosoftDocs/windows-dev-docs/blob/9faccce8e799865138ad3d9833c2e553cefeebbc/hub/apps/design/app-settings/guidelines-for-app-settings.md
 function PreferencesSection() {
   const { t } = useTranslation();
   const toasts = useOutcomeToasts();
   const saved = useUserPreferences();
   const replacePreferences = useAuthStore(state => state.replacePreferences);
-  const [draft, setDraft] = useState<AppearancePreferences>(() => pickAppearancePreferences(saved));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const dirty = draft.quotaDisplay !== saved.quotaDisplay || draft.language !== saved.language;
-
-  const save = async () => {
-    // Nothing to send, so the button answers a press without a request rather
-    // than standing disabled: a disabled primary action at the foot of a
-    // settings group reads as a broken control, not as "nothing changed".
-    if (saving || !dirty) return;
+  const persist = async (patch: Partial<Pick<UserPreferences, 'quotaDisplay' | 'language'>>) => {
+    if (saving) return;
     setSaving(true);
     setError(null);
-    const result = await updateOwnPreferences(draft);
+    const result = await updateOwnPreferences(patch);
     setSaving(false);
     if (result.error) {
       setError(result.error.message);
@@ -171,9 +367,10 @@ function PreferencesSection() {
     }
     const next = result.data.preferences;
     replacePreferences(next);
-    setDraft(pickAppearancePreferences(next));
-    if (next.language !== null) await setLanguage(next.language);
-    else await setLanguage(browserLanguage());
+    if ('language' in patch) {
+      if (next.language !== null) await setLanguage(next.language);
+      else await setLanguage(browserLanguage());
+    }
     toasts.succeed(t('settings.account.preferences.saved'));
   };
 
@@ -181,22 +378,25 @@ function PreferencesSection() {
     remaining: t('settings.account.preferences.quotaDisplay.remaining'),
     used: t('settings.account.preferences.quotaDisplay.used'),
   };
-  const languageLabel = draft.language === null ? t('settings.account.preferences.language.browser') : languageNames[draft.language];
+  const languageLabel = saved.language === null ? t('settings.account.preferences.language.browser') : languageNames[saved.language];
 
   return <>
     <div className="grid gap-1">
       <SettingsCard
         action={<Dropdown
           aria-label={t('settings.account.preferences.quotaDisplay.title')}
+          disabled={saving}
           onOptionSelect={(_, data) => {
             // `Dropdown` still opens its list for an option it reports as
             // undefined, so the guard is what keeps an unknown selection from
-            // reaching the draft as `null`.
+            // reaching the request as `null`.
             if (data.optionValue === undefined) return;
-            setDraft(current => ({ ...current, quotaDisplay: data.optionValue as QuotaDisplay }));
+            const nextQuota = data.optionValue as QuotaDisplay;
+            if (nextQuota === saved.quotaDisplay) return;
+            void persist({ quotaDisplay: nextQuota });
           }}
-          selectedOptions={[draft.quotaDisplay]}
-          value={quotaLabels[draft.quotaDisplay]}
+          selectedOptions={[saved.quotaDisplay]}
+          value={quotaLabels[saved.quotaDisplay]}
         >
           {QUOTA_DISPLAYS.map(value => <Option key={value} text={quotaLabels[value]} value={value}>{quotaLabels[value]}</Option>)}
         </Dropdown>}
@@ -208,14 +408,14 @@ function PreferencesSection() {
       <SettingsCard
         action={<Dropdown
           aria-label={t('common.language')}
+          disabled={saving}
           onOptionSelect={(_, data) => {
             if (data.optionValue === undefined) return;
-            setDraft(current => ({
-              ...current,
-              language: data.optionValue === 'browser' ? null : normalizeLanguage(data.optionValue),
-            }));
+            const nextLanguage = data.optionValue === 'browser' ? null : normalizeLanguage(data.optionValue);
+            if (nextLanguage === saved.language) return;
+            void persist({ language: nextLanguage });
           }}
-          selectedOptions={[draft.language ?? 'browser']}
+          selectedOptions={[saved.language ?? 'browser']}
           value={languageLabel}
         >
           <Option text={t('settings.account.preferences.language.browser')} value="browser">{t('settings.account.preferences.language.browser')}</Option>
@@ -227,12 +427,6 @@ function PreferencesSection() {
     </div>
 
     {error && <OutcomeMessageBar onDismiss={() => setError(null)}>{error}</OutcomeMessageBar>}
-
-    <div className="flex justify-start mt-3">
-      <Button appearance="primary" disabledFocusable={saving} onClick={() => void save()}>
-        {t('settings.account.preferences.save')}
-      </Button>
-    </div>
   </>;
 }
 
@@ -326,8 +520,8 @@ function PasswordDialog({ onOpenChange, open }: { onOpenChange: (open: boolean) 
     onOpenChange={(_, data) => { if (!data.open && !saving) onOpenChange(false); }}
     onSubmit={() => void handleSubmit(submit)()}
     open={open}
-    surfaceClassName="!w-[min(430px,calc(100vw-48px))]"
     title={<DialogTitle>{t('settings.account.password.title')}</DialogTitle>}
+    width="compact"
   >
     <Controller
       control={control}

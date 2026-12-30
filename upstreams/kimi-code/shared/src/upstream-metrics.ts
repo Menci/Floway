@@ -5,7 +5,7 @@ export const kimiCodeMetrics = (data: unknown): UpstreamMetrics => readKimiCodeU
   name: 'quota.used_percent', labels: { window: window.id }, value: window.usedRatio * 100,
 }));
 
-// https://github.com/MoonshotAI/kimi-code/blob/fec742878d73678082b304c887e4fb1564088c54/apps/kimi-code/src/utils/usage/usage-format.ts#L92-L114
+// https://github.com/MoonshotAI/kimi-code/blob/2a856a0d412cf1e5f31007547616c42418565efb/apps/kimi-code/src/utils/usage/usage-format.ts#L55-L69
 const WINDOW_DISPLAYS: Record<KimiCodeQuotaWindow['id'], { used: NonNullable<UpstreamMetricDisplay['labelKey']>; remaining: NonNullable<UpstreamMetricDisplay['labelKey']> }> = {
   five_hour: { used: 'monitoring.upstreams.series.usage', remaining: 'monitoring.upstreams.series.remaining' },
   monthly: { used: 'monitoring.upstreams.series.monthlyUsage', remaining: 'monitoring.upstreams.series.monthlyRemaining' },

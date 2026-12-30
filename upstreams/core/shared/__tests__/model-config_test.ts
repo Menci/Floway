@@ -14,7 +14,7 @@ test('pricingField rejects malformed entries and duplicate coordinates', () => {
 });
 
 describe('generationField', () => {
-  // Unlike reasoning.adaptive / reasoning.mandatory, `false` here is the
+  // Unlike reasoning.adaptive / reasoning.can_disable, `false` here is the
   // upstream stating it rejects detail 'original', not the absence of a
   // statement.
   test('preserves image_detail_original: false rather than stripping it', () => {
@@ -25,6 +25,21 @@ describe('generationField', () => {
   test('rejects an effort default outside the supported list', () => {
     expect(() => generationField({ reasoning: { effort: { supported: ['low', 'high'], default: 'medium' } } }, 'm.generation'))
       .toThrow();
+  });
+
+  test('models disabling via can_disable and rejects "none" effort or standalone can_disable', () => {
+    expect(generationField({
+      reasoning: { effort: { supported: ['low', 'high'], default: 'high' }, can_disable: true },
+    }, 'm.generation')).toEqual({
+      reasoning: { effort: { supported: ['low', 'high'], default: 'high' }, can_disable: true },
+    });
+    expect(generationField({
+      reasoning: { adaptive: true, can_disable: false },
+    }, 'm.generation')).toEqual({
+      reasoning: { adaptive: true },
+    });
+    expect(() => generationField({ reasoning: { can_disable: true } }, 'm.generation')).toThrow();
+    expect(() => generationField({ reasoning: { effort: { supported: ['none', 'low'], default: 'low' } } }, 'm.generation')).toThrow();
   });
 
   test.each(['audio', 'image'])('preserves %s-only input in manual configuration', modality => {

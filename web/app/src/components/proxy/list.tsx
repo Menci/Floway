@@ -61,7 +61,7 @@ export function ProxyList({
 
             return (
               <TableRow key={proxy.id}>
-                <TableCell className="overflow-hidden">
+                <TableCell className="overflow-x-clip">
                   <div className="flex items-center gap-2 min-w-0">
                     <KindChip kind={kind} />
                     <TruncationTooltip content={proxy.name} relationship="label">
@@ -69,7 +69,7 @@ export function ProxyList({
                     </TruncationTooltip>
                   </div>
                 </TableCell>
-                <TableCell className="overflow-hidden">
+                <TableCell className="overflow-x-clip">
                   <TruncationTooltip content={address} relationship="label">
                     {measureRef => <Text block className="winui-focus-rect text-fui-fg2" ref={measureRef} tabIndex={0} truncate wrap={false}>
                       {address}

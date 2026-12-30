@@ -13,6 +13,7 @@ import {
 import {
   createLazyText,
   isLazyText,
+  rawJsonNumber,
   type LazyTextBlobStore,
   type TextValue,
 } from '@floway-dev/json-shared';
@@ -186,7 +187,6 @@ describe('chatgptOpenAIResponsesDeriveContextStage', () => {
           rawByteLength: byteLength,
           textByteLength: byteLength,
           jsonEscapedByteLength: byteLength,
-          sha256: 'unused',
           textHash,
         },
       },
@@ -219,5 +219,18 @@ describe('chatgptOpenAIResponsesDeriveContextStage', () => {
 
     await expect(runDeriveContext({ model: standardModel, payload, headers: [], withoutHasher: true }))
       .rejects.toThrow('requires the caller-scoped responses session hasher');
+  });
+
+  test('ignores RawJsonNumber client_metadata without leaking rawJSON keys', async () => {
+    const { context } = await runDeriveContext({
+      model: standardModel,
+      payload: {
+        input: [{ type: 'message', role: 'user', content: 'hi' }],
+        client_metadata: rawJsonNumber('1.0'),
+      } as unknown as CanonicalOpenAIResponsesPayload,
+      headers: [],
+    });
+
+    expect(context.clientMetadata).toEqual({});
   });
 });

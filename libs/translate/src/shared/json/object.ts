@@ -1,8 +1,7 @@
 import type { IRJSONObject } from '../../ir/common/json.ts';
-import { rawJSON } from './raw-json.ts';
-import { isJsonObject, parseJSONWithRawNumbers } from '@floway-dev/json-shared';
+import { isJsonObject, isRawNumber, parseJSONWithRawNumbers } from '@floway-dev/json-shared';
 
-export const isPlainJSONObject = (value: unknown): value is IRJSONObject => isJsonObject(value) && !rawJSON.isRawJSON(value);
+export const isPlainJSONObject = (value: unknown): value is IRJSONObject => isJsonObject(value);
 
 export const requireJSONObject = (value: unknown): IRJSONObject => {
   if (!isPlainJSONObject(value)) throw new TypeError('Expected a JSON object');
@@ -26,7 +25,7 @@ export const isCompleteJSONObject = (text: string): boolean => {
 
 export const sameJSONValue = (left: unknown, right: unknown): boolean => {
   if (left === right) return true;
-  if (rawJSON.isRawJSON(left) || rawJSON.isRawJSON(right)) return JSON.stringify(left) === JSON.stringify(right);
+  if (isRawNumber(left) || isRawNumber(right)) return JSON.stringify(left) === JSON.stringify(right);
   if (Array.isArray(left)) return Array.isArray(right) && left.length === right.length && left.every((value, index) => sameJSONValue(value, right[index]));
   if (!isPlainJSONObject(left) || !isPlainJSONObject(right)) return false;
   const keys = Object.keys(left);

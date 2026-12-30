@@ -8,7 +8,7 @@ import { handle as upstreamsEditHandle } from '../../src/routes/dashboard-provid
 import { handle as upstreamsNewHandle } from '../../src/routes/dashboard-providers-upstreams-new';
 import { isDashboardWorkspaceHandle, readDashboardSubpageRoot } from '../../src/routes/dashboard-route-handle';
 import { useAuthStore } from '../../src/stores/auth-store';
-import { defaultUserPreferences } from '@floway-dev/gateway-contracts';
+import { testSessionUser } from '../test-session';
 import { stubLocalStorage } from '@floway-dev/web-lib/testing';
 
 stubLocalStorage();
@@ -19,25 +19,28 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-test('dashboard navigation refreshes capability fields from auth/me', async () => {
+test('dashboard navigation refreshes capability fields from auth/me without eagerly syncing web plugins', async () => {
   useAuthStore.getState().primeFromLogin({
     token: 'session',
-    user: { id: 2, username: 'alice', isAdmin: false, canViewPermissions: false, canViewUpstreams: false, preferences: { ...defaultUserPreferences } },
+    user: testSessionUser({ id: 2, username: 'alice', isAdmin: false, canViewPermissions: false, canViewUpstreams: false }),
   });
+  const requestedPaths: string[] = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const pathname = new URL(String(input), 'http://localhost').pathname;
-    if (pathname === '/api/plugins/web-runtime') {
-      return Response.json({ plugins: [] });
+    requestedPaths.push(pathname);
+    if (pathname === '/auth/me') {
+      return Response.json({
+        user: testSessionUser({ id: 2, username: 'alice', isAdmin: false }),
+        viaApiKey: false,
+        apiKey: null,
+      });
     }
-    return Response.json({
-      user: { id: 2, username: 'alice', isAdmin: false, canViewPermissions: true, canViewUpstreams: true, preferences: { ...defaultUserPreferences } },
-      viaApiKey: false,
-      apiKey: null,
-    });
+    throw new Error(`Unexpected dashboard layout fetch: ${pathname}`);
   }));
 
   await clientLoader();
   expect(useAuthStore.getState().session?.user.canViewUpstreams).toBe(true);
+  expect(requestedPaths).toEqual(['/auth/me']);
 });
 
 test('dashboard auth refreshes on pathname navigation but not query-only navigation', () => {

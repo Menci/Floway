@@ -4,6 +4,7 @@ import {
   serializeBufferedHttpResponseBody,
   type CompiledGatewayHttpRoute,
   type GatewayServices,
+  type InboundHttpRequestBody,
 } from '../../../../src/pipelines/common/index.ts';
 import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
 import {
@@ -25,7 +26,7 @@ import {
   type HttpHeaders,
   type Result,
 } from '@floway-dev/pipeline';
-import { serializeSseFrame, type HttpRequestBody } from '@floway-dev/protocols/common';
+import { serializeSseFrame } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentResult,
   GeminiGenerateContentStreamEvent,
@@ -42,7 +43,7 @@ import {
 } from '@floway-dev/upstream';
 
 const textDecoder = new TextDecoder();
-const jsonBody = (value: unknown): HttpRequestBody => ({ kind: 'json', value });
+const jsonBody = (value: unknown): InboundHttpRequestBody => ({ kind: 'json', value });
 
 // Minimal 8-byte PNG header + payload bytes for magic-byte sniffing.
 const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01, 0x02, 0x03]);
@@ -91,7 +92,7 @@ const runHttpEntry = async (
   request: {
     readonly url: string;
     readonly headers?: HttpHeaders;
-    readonly body: HttpRequestBody;
+    readonly body: InboundHttpRequestBody;
   },
 ) => {
   const bg: Promise<unknown>[] = [];
@@ -389,10 +390,7 @@ describe('chat/gemini-generate-content image generation routing', () => {
           method: 'POST',
           path: '/v1beta/models/gpt-image-2.5-flare:generateContent',
           headers: [['content-type', 'application/json']],
-          bodyByteLength: 2,
-          streamError: null,
         },
-        new Uint8Array([123, 125]),
         Date.now(),
         { repo: env.repo, dumpStore: env.bindings.dumpStore, dumpBroker: env.bindings.dumpBroker },
       );

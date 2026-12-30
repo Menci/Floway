@@ -5,6 +5,7 @@ import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
 import {
   invokeHttpEntry,
   makeSimpleResponseEvents,
+  parseSseEvents,
   seedUpstreamModel,
   withStubResponses,
 } from './fixtures.ts';
@@ -340,7 +341,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
     });
   });
 
-  it('does not rewrite the collaboration namespace when translating to a non-Responses target', async () => {
+  it('preserves the Chat tool name and marks translated collaboration calls as plaintext', async () => {
     const env = createTestPipelineEnv();
     await seedUpstreamModel(env.repo, {
       model: {
@@ -350,17 +351,30 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
       },
     });
 
+    const args = '{"task_name":"peer","message":"hello peer"}';
+    const chatName = 'collaboration_spawn_agent';
+    const flatName = 'collaboration__spawn_agent';
     const capturedTools: unknown[] = [];
     const res = await withStubResponses({
       onChatCompletions: async ({ payload }) => {
-        capturedTools.push(payload.tools);
+        capturedTools.push(payload.tools?.[0]);
         return [
           {
             id: 'chatcmpl_collab_1',
             object: 'chat.completion.chunk' as const,
             created: 1,
             model: 'gpt-collab-chat-target',
-            choices: [{ index: 0, delta: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+            choices: [{
+              index: 0,
+              delta: {
+                role: 'assistant',
+                tool_calls: [
+                  { index: 0, id: 'call_1', type: 'function', function: { name: chatName, arguments: args } },
+                  { index: 1, id: 'call_2', type: 'function', function: { name: flatName, arguments: '{}' } },
+                ],
+              },
+              finish_reason: 'tool_calls',
+            }],
           },
           {
             id: 'chatcmpl_collab_1',
@@ -375,6 +389,127 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
     }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
       body: {
         model: 'gpt-collab-chat-target',
+        stream: true,
+        tools: [{
+          type: 'namespace',
+          name: 'collaboration',
+          description: 'Agent collaboration',
+          tools: [{
+            type: 'function',
+            name: 'spawn_agent',
+            description: 'Spawn an agent',
+            parameters: {
+              type: 'object',
+              properties: { task_name: { type: 'string' }, message: { type: 'string', encrypted: true } },
+            },
+          }],
+        }, { type: 'function', name: flatName, parameters: { type: 'object' } }],
+        input: 'Tell peer hello',
+      },
+    }));
+
+    expect(res.response.status, res.bodyText).toBe(200);
+    const events = parseSseEvents(res.bodyText)
+      .filter(frame => frame.data !== '[DONE]')
+      .map(frame => JSON.parse(frame.data) as OpenAIResponsesStreamEventEx);
+    const call = { namespace: 'collaboration', name: 'spawn_agent', encrypted_function_args: [] };
+    const added = events.find(e => e.type === 'response.output_item.added' && e.item.type === 'function_call');
+    const done = events.find(e => e.type === 'response.output_item.done' && e.item.type === 'function_call');
+    const completed = events.find(e => e.type === 'response.completed');
+    const calls = completed?.response.output.filter(item => item.type === 'function_call');
+
+    expect(capturedTools).toMatchObject([{ type: 'function', function: { name: chatName } }]);
+    expect(capturedTools[0]).not.toHaveProperty('function.parameters.properties.message.encrypted');
+    expect(added).toMatchObject({ item: call });
+    expect(events.find(e => e.type === 'response.function_call_arguments.done')).toMatchObject({
+      arguments: args, encrypted_function_args: [],
+    });
+    expect(done).toMatchObject({ item: { ...call, arguments: args } });
+    expect(calls).toMatchObject([{ ...call, arguments: args }, { name: flatName, arguments: '{}' }]);
+    expect(calls?.[1]).not.toHaveProperty('encrypted_function_args');
+  });
+
+  it('forces the collaboration shim on translated targets even when openaiResponsesCollaboration is native', async () => {
+    const env = createTestPipelineEnv();
+    await seedUpstreamModel(env.repo, {
+      upstreamId: 'up_chat_native_opt',
+      model: {
+        id: 'gpt-collab-chat-native-opt',
+        endpoints: { openaiChatCompletions: {} },
+        options: stubUpstreamOptions({ openaiResponsesCollaboration: 'native' }),
+      },
+    });
+
+    const args = '{"task_name":"peer","message":"hello peer"}';
+    const capturedTools: unknown[] = [];
+    const plaintextRes = await withStubResponses({
+      onChatCompletions: async ({ payload }) => {
+        capturedTools.push(payload.tools?.[0]);
+        return [
+          {
+            id: 'chatcmpl_collab_native_1',
+            object: 'chat.completion.chunk' as const,
+            created: 1,
+            model: 'gpt-collab-chat-native-opt',
+            choices: [{
+              index: 0,
+              delta: {
+                role: 'assistant',
+                tool_calls: [
+                  { index: 0, id: 'call_1', type: 'function', function: { name: 'collaboration_spawn_agent', arguments: args } },
+                ],
+              },
+              finish_reason: 'tool_calls',
+            }],
+          },
+          {
+            id: 'chatcmpl_collab_native_1',
+            object: 'chat.completion.chunk' as const,
+            created: 1,
+            model: 'gpt-collab-chat-native-opt',
+            choices: [],
+            usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
+          },
+        ];
+      },
+    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+      body: {
+        model: 'gpt-collab-chat-native-opt',
+        stream: false,
+        tools: [{
+          type: 'namespace',
+          name: 'collaboration',
+          description: 'Agent collaboration',
+          tools: [{
+            type: 'function',
+            name: 'spawn_agent',
+            description: 'Spawn an agent',
+            parameters: {
+              type: 'object',
+              properties: { task_name: { type: 'string' }, message: { type: 'string', encrypted: true } },
+            },
+          }],
+        }],
+        input: 'Spawn peer',
+      },
+    }));
+
+    expect(plaintextRes.response.status, plaintextRes.bodyText).toBe(200);
+    expect(capturedTools[0]).not.toHaveProperty('function.parameters.properties.message.encrypted');
+    const parsed = JSON.parse(plaintextRes.bodyText) as { output: Record<string, unknown>[] };
+    expect(parsed.output.find(item => item.type === 'function_call')).toMatchObject({
+      namespace: 'collaboration',
+      name: 'spawn_agent',
+      arguments: args,
+      encrypted_function_args: [],
+    });
+
+    // Encrypted history still rejects fail-closed on a translated target even
+    // when configured as `'native'`, so failover can reach a native Responses
+    // candidate or surface HTTP 400 when none exists.
+    const encryptedRes = await withStubResponses({}, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+      body: {
+        model: 'gpt-collab-chat-native-opt',
         stream: false,
         tools: [{
           type: 'namespace',
@@ -384,19 +519,27 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
             type: 'function',
             name: 'send_message',
             description: 'Send a message',
-            parameters: {
-              type: 'object',
-              properties: { message: { type: 'string' } },
-            },
+            parameters: { type: 'object', properties: { message: { type: 'string', encrypted: true } } },
           }],
         }],
-        input: 'Tell peer hello',
+        input: [{
+          type: 'function_call',
+          id: 'fc_1',
+          call_id: 'call_1',
+          namespace: 'collaboration',
+          name: 'send_message',
+          arguments: '{"message":"ciphertext"}',
+          encrypted_function_args: ['message'],
+        }],
       },
     }));
 
-    expect(res.response.status, res.bodyText).toBe(200);
-    expect(capturedTools).toHaveLength(1);
-    expect(JSON.stringify(capturedTools[0])).toContain('collaboration');
-    expect(JSON.stringify(capturedTools[0])).not.toContain('collaboration-optimize');
+    expect(encryptedRes.response.status).toBe(400);
+    expect(JSON.parse(encryptedRes.bodyText)).toMatchObject({
+      error: {
+        type: 'invalid_request_error',
+        code: 'encrypted_collaboration_history_unsupported',
+      },
+    });
   });
 });

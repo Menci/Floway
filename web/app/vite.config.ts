@@ -489,7 +489,7 @@ export default defineConfig({
                     if (/\/src\/(?:i18n\/)?locales\/[^/]+\.ts$/.test(normalized)) return false;
                     return (
                       /\/node_modules\/(?:\.pnpm\/)?(?:hono|zustand)(?:@|\/)/.test(normalized)
-                      || /\/web\/app\/src\/(?:auth\/|api\/(?:auth|auth-fetch|client|site-settings)|stores\/(?:auth-store|site-settings-store)|i18n\/(?:index|resources|translation)|components\/(?:gradient-background|language-sync|logo|sidebar\/page-labels)|routes\/(?:guards|revalidation|dashboard-context|dashboard-route-handle))\./.test(normalized)
+                      || /\/web\/app\/src\/(?:auth\/|api\/(?:auth|auth-fetch|client|bootstrap)|stores\/(?:auth-store|bootstrap-store)|i18n\/(?:index|resources|translation)|components\/(?:gradient-background|language-sync|logo|sidebar\/page-labels)|routes\/(?:guards|revalidation|dashboard-context|dashboard-route-handle))\./.test(normalized)
                       || /\/web\/i18n\/src\/(?!index\.ts$).+/.test(normalized)
                       || normalized.includes('/web/ui/src/layout.')
                       || normalized.includes('/web/winui/src/winui/empty-theme.')

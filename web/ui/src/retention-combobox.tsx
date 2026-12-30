@@ -11,6 +11,7 @@ import {
   type FormatDuration,
   type MaskedRetentionOptions,
 } from './retention-mask';
+import { SETTINGS_CONTROL_WIDTH_CLASS } from './settings-card';
 import { useTranslation } from './translation';
 import { Option } from '@floway-dev/web-winui';
 
@@ -55,12 +56,6 @@ const choiceFor = (value: RetentionComboboxValue, presets: readonly RetentionPre
   return presets.some(preset => preset.seconds === value) ? `seconds:${value}` : 'custom';
 };
 
-// The row's selects take their measure from this floor -- ./settings-card.tsx
-// states it on every action -- and this control holds the same one, so a column
-// of rows lines up whatever the value says. A freeform value has no natural
-// length: text past the measure scrolls inside the control.
-const ROW_MEASURE_CLASS = '!w-[var(--floway-select-min-width,var(--winui-combo-box-min-width))]';
-
 // The inherited label is the value the row resolves to rather than a hint, so
 // it takes the fill the field gives its own text. The seam is the select
 // faceplate's, which keeps WinUI's pressed and disabled placeholder steps.
@@ -90,7 +85,7 @@ type RetentionComboboxProps = {
 export function RetentionCombobox({
   align = 'end',
   ariaDescribedBy,
-  className = ROW_MEASURE_CLASS,
+  className = SETTINGS_CONTROL_WIDTH_CLASS,
   defaultUnit,
   disabled,
   inheritLabel,

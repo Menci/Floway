@@ -83,7 +83,7 @@ export function AgentSetupCard({
   const effectiveView = usesExtension ? 'setup' : view;
   const showLeaseLiveness = effectiveView === 'setup' && setup.lease !== null && !setup.terminated;
 
-  return <div className="grid gap-[14px] min-w-0">
+  return <div className="grid gap-4 min-w-0">
     <SectionHeader level={2} title={t('apiKeys.configuration.title')} actions={
       !usesExtension && (
         <TabList aria-label={t('apiKeys.agentSetup.accessMethod')} onTabSelect={(_, data) => setView(data.value === 'snippets' ? 'snippets' : 'setup')} selectedValue={view} size="small">
@@ -204,7 +204,11 @@ function AgentConfigurationFields({ agent, configuration, models, onChange }: {
   const codexModel = configuration.codex.model
     ? models.find(model => model.id === configuration.codex.model)
     : rankAgentSetupModels(models, { family: 'codex' })[0];
-  const effortOptions = codexModel?.generation?.reasoning?.effort?.supported ?? [];
+  const codexReasoning = codexModel?.generation?.reasoning;
+  const effortOptions = [
+    ...(codexReasoning?.can_disable === true ? ['none'] : []),
+    ...(codexReasoning?.effort?.supported ?? []),
+  ];
   const patchPi = (patch: Partial<AgentSetupConfiguration['pi']>) => onChange(current => ({ ...current, pi: { ...current.pi, ...patch } }));
 
   if (agent === 'pi' || agent === 'omp') {

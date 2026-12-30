@@ -22,6 +22,7 @@ export type PermissionsUser = PermissionsDirectory['users'][number];
 export type PermissionsGroup = PermissionsDirectory['groups'][number];
 export type ControlPlaneUser = ControlPlaneUserDirectory['users'][number];
 export type ControlPlaneGroup = ControlPlaneUserDirectory['groups'][number];
+export type RemovedExternalUser = ControlPlaneUserDirectory['removedExternalUsers'][number];
 export type UpstreamOption = InferResponseType<typeof api.api['upstream-options']['$get'], 200>[number];
 
 export type ControlPlaneModel = InferResponseType<typeof api.api.models.$get, 200>['data'][number];

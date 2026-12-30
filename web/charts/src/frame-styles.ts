@@ -25,9 +25,9 @@ export const chartCalloutSurfaceStyle = {
   boxShadow: 'var(--shadow16)',
 } as const;
 
-// Fluent renders a chart's hover callout as an absolutely positioned popover
-// inside the chart's own root rather than through a portal, and treats the
-// nearest clipping ancestor as the popover's overflow boundary.
+// Fluent renders the callout of a focused point as an absolutely positioned
+// popover inside the chart's own root rather than through a portal, and treats
+// the nearest clipping ancestor as the popover's overflow boundary.
 export const useChartFrame = makeStyles({
   root: {
     overflow: 'visible',
@@ -49,6 +49,15 @@ export const useChartFrame = makeStyles({
     '& .fui-PopoverSurface:not(:has(table))': { display: 'none' },
     '& .fui-PopoverSurface': {
       ...chartCalloutStyle,
+    },
+    // The marker of ./point-markers.tsx, over its inline size and opacity, filled
+    // with the surface as Fluent fills its own active point.
+    // https://github.com/microsoft/fluentui/blob/4aa1084999a8c1ac7245724ad6c76210fe80acf6/packages/charts/react-charts/library/src/components/AreaChart/AreaChart.tsx#L643-L652
+    '& circle[data-chart-point-active]': {
+      fill: 'var(--colorNeutralBackground1)',
+      opacity: '1 !important',
+      r: '2px !important',
+      strokeWidth: '1.5px !important',
     },
   },
 });

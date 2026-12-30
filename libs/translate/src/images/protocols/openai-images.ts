@@ -19,7 +19,7 @@ import {
   type ImageOutputFormat,
   type ImageResponseFormat,
 } from '../canonical.ts';
-import { isJsonObject } from '@floway-dev/json-shared';
+import { isJsonObject, readFiniteJsonNumber, readSafeJsonInteger } from '@floway-dev/json-shared';
 import {
   doneFrame,
   eventFrame,
@@ -76,12 +76,8 @@ const parseOptionalInteger = (
   allowString: boolean,
 ): number | undefined => {
   if (raw === undefined) return undefined;
-  if (typeof raw === 'number') {
-    if (!Number.isInteger(raw)) {
-      throw new TranslateInputException(`${field} must be an integer.`, { param: field });
-    }
-    return raw;
-  }
+  const parsedNumber = readSafeJsonInteger(raw);
+  if (parsedNumber !== undefined) return parsedNumber;
   if (allowString && typeof raw === 'string' && /^-?\d+$/.test(raw.trim())) {
     const parsed = Number(raw.trim());
     if (Number.isSafeInteger(parsed)) return parsed;
@@ -296,14 +292,21 @@ const canonicalUsageFromOpenAI = (
   usage: OpenAIImagesUsageEx | undefined,
 ): CanonicalImageUsage | undefined => {
   if (usage === undefined) return undefined;
+  const inputTokens = readFiniteJsonNumber(usage.input_tokens);
+  const outputTokens = readFiniteJsonNumber(usage.output_tokens);
+  const totalTokens = readFiniteJsonNumber(usage.total_tokens);
+  const inputTextTokens = readFiniteJsonNumber(usage.input_tokens_details?.text_tokens);
+  const inputImageTokens = readFiniteJsonNumber(usage.input_tokens_details?.image_tokens);
+  const outputTextTokens = readFiniteJsonNumber(usage.output_tokens_details?.text_tokens);
+  const outputImageTokens = readFiniteJsonNumber(usage.output_tokens_details?.image_tokens);
   const out: CanonicalImageUsage = {
-    ...(typeof usage.input_tokens === 'number' ? { inputTokens: usage.input_tokens } : {}),
-    ...(typeof usage.output_tokens === 'number' ? { outputTokens: usage.output_tokens } : {}),
-    ...(typeof usage.total_tokens === 'number' ? { totalTokens: usage.total_tokens } : {}),
-    ...(typeof usage.input_tokens_details?.text_tokens === 'number' ? { inputTextTokens: usage.input_tokens_details.text_tokens } : {}),
-    ...(typeof usage.input_tokens_details?.image_tokens === 'number' ? { inputImageTokens: usage.input_tokens_details.image_tokens } : {}),
-    ...(typeof usage.output_tokens_details?.text_tokens === 'number' ? { outputTextTokens: usage.output_tokens_details.text_tokens } : {}),
-    ...(typeof usage.output_tokens_details?.image_tokens === 'number' ? { outputImageTokens: usage.output_tokens_details.image_tokens } : {}),
+    ...(inputTokens !== undefined ? { inputTokens } : {}),
+    ...(outputTokens !== undefined ? { outputTokens } : {}),
+    ...(totalTokens !== undefined ? { totalTokens } : {}),
+    ...(inputTextTokens !== undefined ? { inputTextTokens } : {}),
+    ...(inputImageTokens !== undefined ? { inputImageTokens } : {}),
+    ...(outputTextTokens !== undefined ? { outputTextTokens } : {}),
+    ...(outputImageTokens !== undefined ? { outputImageTokens } : {}),
   };
   return Object.keys(out).length > 0 ? out : undefined;
 };
@@ -354,7 +357,7 @@ export const readOpenAIImagesEvents = async function* (
       if (typeof event.b64_json === 'string' && event.b64_json.length > 0) {
         yield {
           type: 'partial-image',
-          index: typeof event.partial_image_index === 'number' ? event.partial_image_index : 0,
+          index: readSafeJsonInteger(event.partial_image_index) ?? 0,
           image: {
             mimeType: outputFormatToMime(typeof event.output_format === 'string' ? event.output_format : undefined),
             b64Json: event.b64_json,

@@ -25,6 +25,7 @@ export interface UpstreamGetModelsOptions {
 export interface UpstreamRegistration {
   readonly kind: UpstreamKind;
   readonly defaultOptions: UpstreamOptionDefaults;
+  readonly optionDefaultsForRecord?: (record: Pick<UpstreamRecord, 'config'>) => UpstreamOptionDefaults;
   readonly catalogMode: UpstreamCatalogMode;
   readonly requiresNetworkForModels?: (record: Pick<UpstreamRecord, 'kind' | 'config'>) => boolean;
   readonly sameRemoteConnection?: (previous: UpstreamRecord, next: UpstreamRecord) => boolean;

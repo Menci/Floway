@@ -1,12 +1,11 @@
 import { LineChart, type CustomizedCalloutData } from '@fluentui/react-charts';
-import { useCallback, useMemo, type ReactElement, type ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 
 import { useTranslation } from '../../i18n/translation';
 import type { PerformancePlot, PerformanceChartPointDetails } from './plot';
-import { ChartSection, type ChartSectionOther, type ChartSeries, ChartCalloutTable, chartTickValues, formatAxisDate, formatCalloutTitle, useChartFrame, ChartHost, FluentChartPointMarkers, visibleSeriesData } from '@floway-dev/web-charts';
+import { ChartSection, type ChartSectionOther, type ChartSeries, ChartCalloutTable, chartTickValues, formatAxisDate, formatCalloutTitle, useChartFrame, ChartHost, FluentChartPlot, visibleSeriesData } from '@floway-dev/web-charts';
 import { useLocale } from '@floway-dev/web-i18n';
 import { formatDuration, formatTokenRate } from '@floway-dev/web-lib';
-import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
 import { makeStyles } from '@floway-dev/web-winui';
 
 const chartMargins = { top: 16, right: 20, bottom: 42, left: 64 } as const;
@@ -19,17 +18,11 @@ const labelledOnLogAxis = (value: number): boolean => {
   return LABELLED_LOG_MANTISSAS.some(candidate => Math.abs(mantissa - candidate) < 0.01);
 };
 // The per-series highlight circle would contradict the callout table, so it
-// loses its paint rather than its box: Fluent anchors the callout to that
-// circle's bounding rect, which `display` would collapse onto the origin. The
-// Static markers are sized by the shared point-marker adapter; the pointer is
-// answered at an x position rather than at one series' point.
-//
-// The x axis draws its ticks at the plot's full height so they double as
-// gridlines, so hit testing has to pass through them or a pointer crossing one
-// leaves the series beneath unanswered.
+// loses its paint rather than its box: Fluent anchors the callout of a focused
+// point to that circle's bounding rect, which `display` would collapse onto the
+// origin.
 const usePerformanceChartStyles = makeStyles({
   root: {
-    '& .fui-cart__xAxis line': { pointerEvents: 'none' },
     '& circle[id*="staticHighlightCircle"]': { visibility: 'hidden' },
   },
 });
@@ -76,61 +69,54 @@ function PerformanceChart({ chart, hidden }: { chart: PerformancePlot; hidden: S
   const values = visibleData.lineChartData?.flatMap(series => series.data.map(point => point.y).filter((value): value is number => typeof value === 'number' && value > 0)) ?? [];
   const yRange = values.length ? { yMaxValue: Math.max(...values), yMinValue: Math.min(...values) } : {};
   const labelByTime = useMemo(() => new Map(chart.buckets.map(bucket => [bucket.date.getTime(), bucket.label])), [chart.buckets]);
-  const callout = useCallback((props?: CustomizedCalloutData): ReactElement | null => !props?.values.length
-    ? null
-    : <PerformanceChartCallout
-        data={props}
-        details={chart.details.get(props.x instanceof Date ? props.x.getTime() : Number(props.x))}
-        entryByLegend={entryByLegend}
-        title={formatCalloutTitle(props.x, labelByTime, locale)}
-      />, [chart.details, entryByLegend, labelByTime, locale]);
+  // The chart keeps its focus state across a range or metric switch and can ask
+  // for a callout carrying legends from the replaced dataset; such a row is
+  // dropped rather than substituted.
+  const callout = (time: number, values: ReadonlyArray<{ legend: string; y: number; color: string }>) => {
+    const rows = values
+      .filter(item => item.y > 0)
+      .toSorted((left, right) => right.y - left.y)
+      .flatMap(item => {
+        const entry = entryByLegend.get(item.legend);
+        return entry ? [{ color: item.color, entry }] : [];
+      });
+    return rows.length === 0 ? null : <PerformanceChartCallout details={chart.details.get(time)} rows={rows} title={formatCalloutTitle(new Date(time), labelByTime, locale)} />;
+  };
+  const focusCallout = (data?: CustomizedCalloutData) => data
+    ? callout(data.x instanceof Date ? data.x.getTime() : Number(data.x), data.values)
+    : null;
+  const pointerCallout = (time: number) => callout(time, visibleData.lineChartData?.flatMap(series => {
+    const point = series.data.find(candidate => candidate.x instanceof Date && candidate.x.getTime() === time);
+    return point ? [{ legend: series.legend, y: Number(point.y), color: series.color! }] : [];
+  }) ?? []);
 
   return <ChartHost className={chartStyles.root} emptyText={t('monitoring.performance.empty')} hasData={Boolean(visibleData.lineChartData?.length)}>
-    {({ element, size }) => <>
-      <LineChart styles={chartRootStyles} customDateTimeFormatter={formatAxisDate} data={visibleData} enablePerfOptimization height={size.height} hideLegend margins={chartMargins} onRenderCalloutPerStack={callout} tickValues={chartTickValues(chart.buckets).map(bucket => bucket.date)} width={size.width} xAxistickSize={-Math.max(0, size.height - chartMargins.top - chartMargins.bottom)} yAxisTickFormat={(value: number) => labelledOnLogAxis(value) ? formatter(value) : ''} {...yRange} yScaleType="log" />
-      <FluentChartPointMarkers data={visibleData} element={element} form="line" />
-    </>}
+    {({ element, size }) => <FluentChartPlot data={visibleData} element={element} end={chart.buckets.at(-1)!.date.getTime()} form="line" margins={chartMargins} renderCallout={pointerCallout} size={size} start={chart.buckets[0]!.date.getTime()}>
+      <LineChart styles={chartRootStyles} customDateTimeFormatter={formatAxisDate} data={visibleData} enablePerfOptimization height={size.height} hideLegend margins={chartMargins} onRenderCalloutPerStack={focusCallout} tickValues={chartTickValues(chart.buckets).map(bucket => bucket.date)} width={size.width} xAxistickSize={-Math.max(0, size.height - chartMargins.top - chartMargins.bottom)} yAxisTickFormat={(value: number) => labelledOnLogAxis(value) ? formatter(value) : ''} {...yRange} yScaleType="log" />
+    </FluentChartPlot>}
   </ChartHost>;
 }
 
-function PerformanceChartCallout({ data, details, entryByLegend, title }: {
-  data: CustomizedCalloutData;
+function PerformanceChartCallout({ details, rows, title }: {
   details: ReadonlyMap<string, PerformanceChartPointDetails> | undefined;
-  entryByLegend: ReadonlyMap<string, ChartSeries>;
+  rows: ReadonlyArray<{ color: string; entry: ChartSeries }>;
   title: string;
 }) {
   const { t } = useTranslation();
   const locale = useLocale();
-  // The chart keeps its hover state across a range or metric switch and can ask
-  // for a callout carrying legends from the replaced dataset; such a row is
-  // dropped rather than substituted.
-  const rows = data.values
-    .filter(item => item.y > 0)
-    .toSorted((left, right) => right.y - left.y)
-    .flatMap(item => {
-      const entry = entryByLegend.get(item.legend);
-      if (!entry) return [];
-      const point = details?.get(entry.id);
-      return [{
-        color: item.color,
-        key: entry.id,
-        label: entry.label,
-        values: [formatDuration(point?.ttft ?? null, locale), formatTokenRate(point?.outputSpeed ?? null)],
-      }];
-    });
-
-  if (rows.length === 0) return null;
-
   return (
-    <ScrollArea axes="horizontal" className="max-w-[min(420px,calc(100vw-48px))] min-w-[300px]" contentClassName="grid gap-1">
+    <div className="grid max-w-[min(420px,calc(100vw-48px))] min-w-[300px] gap-1 overflow-hidden">
       <ChartCalloutTable
         columns={[
           { key: 'ttft', label: t('monitoring.performance.metric.ttft') },
           { key: 'outputSpeed', label: t('monitoring.performance.metric.outputSpeed') },
         ]}
-        rows={rows}
+        rows={rows.map(({ color, entry }) => {
+          const point = details?.get(entry.id);
+          return { color, key: entry.id, label: entry.label, values: [formatDuration(point?.ttft ?? null, locale), formatTokenRate(point?.outputSpeed ?? null)] };
+        })}
         title={title}
       />
-    </ScrollArea>
+    </div>
   );
 }

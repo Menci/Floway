@@ -2,7 +2,7 @@ import { InfoRegular } from '@fluentui/react-icons';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
-import { api, callApi, type GlobalError } from '../api/client';
+import type { GlobalError } from '../api/client';
 import { dashboardChartBuckets, sameDashboardRange } from '../components/monitoring/dashboard-time';
 import { MonitoringFilterFields, MonitoringGroupByField, type MonitoringDimension } from '../components/monitoring/dimension-controls';
 import { MonitoringDisplayOptionsMenu } from '../components/monitoring/display-options-menu';
@@ -40,6 +40,7 @@ import {
 import { buildPerformanceChart } from '../components/performance/plot';
 import { PerformanceTable } from '../components/performance/table';
 import { useTranslation } from '../i18n/translation';
+import { useBootstrapStore } from '../stores/bootstrap-store';
 import { useUserPreferences } from '../stores/use-preferences';
 import type { Route } from './+types/dashboard-monitor-performance';
 import { requireDashboardUser } from './guards';
@@ -103,11 +104,11 @@ export async function clientLoader({ request }: Route.ClientLoaderArgs): Promise
   const requestedState = { ...parsed, ...scoped, range };
   if (error) return { currentUserId: String(user.id), error, loadedAt, overview: null, regionAvailable: null, state: requestedState };
   const performanceLoader = createPerformanceLoader();
-  const [initialOverview, runtime] = await Promise.all([
+  const [initialOverview, bootstrap] = await Promise.all([
     performanceLoader.load(requestedState, requestedState.groupBy, loadedAt),
-    callApi(() => api.api['runtime-info'].$get()),
+    useBootstrapStore.getState().load(),
   ]);
-  const regionAvailable = runtime.error ? null : runtime.data.kind === 'cloudflare';
+  const regionAvailable = bootstrap.error ? null : bootstrap.data.runtime.kind === 'cloudflare';
   const normalization = regionAvailable === null
     ? { changed: false, state: requestedState }
     : normalizePerformanceDimensionsForRuntime(requestedState, regionAvailable);
@@ -120,7 +121,7 @@ export async function clientLoader({ request }: Route.ClientLoaderArgs): Promise
     : await performanceLoader.load(normalization.state, normalization.state.groupBy, loadedAt);
   return {
     currentUserId: String(user.id),
-    error: overview.error ?? runtime.error ?? null,
+    error: overview.error ?? bootstrap.error ?? null,
     loadedAt,
     overview: overview.data === undefined ? null : performanceOverviewForDisplay(overview.data),
     dataset: overview.data,
@@ -160,7 +161,6 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
   const [error, setError] = useState<GlobalError | null>(loaderData.error);
   const [ranking, setRanking] = useState<RankingRead>();
   const [rankingFailure, setRankingFailure] = useState<RankingRead & { error: GlobalError }>();
-  const pendingRegionAvailableRef = useRef<boolean | null>(null);
   const pageWindow = useRef<{ query: PerformanceQuery; requestedAt: number } | undefined>(undefined);
   const locale = useLocale();
   const { foldSmallSeries, mergeModelVariants } = useUserPreferences();
@@ -191,23 +191,22 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
       return window.query;
     }
 
-    const discovery = pendingRegionAvailableRef.current === null
-      ? await Promise.all([
-          performanceLoader.load(window.query, query.groupBy, requestedAt),
-          callApi(() => api.api['runtime-info'].$get({}, { init: { signal } })),
-        ]).then(([overviewResult, runtimeResult]) => ({ overviewResult, runtimeResult }))
-      : null;
-    if (signal.aborted) return failed();
+    const cachedRuntime = useBootstrapStore.getState().runtime;
     let nextRegionAvailable: boolean;
-    if (pendingRegionAvailableRef.current === null) {
-      if (discovery === null) throw new Error('Runtime capability discovery was not started');
-      if (discovery.runtimeResult.error) {
-        return failed(discovery.overviewResult.error ?? discovery.runtimeResult.error);
+    let initialOverviewResult: Awaited<ReturnType<typeof performanceLoader.load>> | null = null;
+    if (cachedRuntime === null) {
+      const [overviewResult, bootstrapResult] = await Promise.all([
+        performanceLoader.load(window.query, query.groupBy, requestedAt),
+        useBootstrapStore.getState().load(signal),
+      ]);
+      if (signal.aborted) return failed();
+      if (bootstrapResult.error) {
+        return failed(overviewResult.error ?? bootstrapResult.error);
       }
-      nextRegionAvailable = discovery.runtimeResult.data.kind === 'cloudflare';
-      pendingRegionAvailableRef.current = nextRegionAvailable;
+      nextRegionAvailable = bootstrapResult.data.runtime.kind === 'cloudflare';
+      initialOverviewResult = overviewResult;
     } else {
-      nextRegionAvailable = pendingRegionAvailableRef.current;
+      nextRegionAvailable = cachedRuntime.kind === 'cloudflare';
     }
     const normalization = normalizePerformanceDimensionsForRuntime({
       ...window.query,
@@ -220,22 +219,16 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
           range,
         }
       : window.query;
-    let result;
-    if (normalization.changed) {
-      result = await performanceLoader.load(committedQuery, committedQuery.groupBy, requestedAt);
-    } else {
-      if (discovery === null) throw new Error('Overview was not loaded with runtime capability discovery');
-      result = discovery.overviewResult;
-    }
+    const result = !normalization.changed && initialOverviewResult !== null
+      ? initialOverviewResult
+      : await performanceLoader.load(committedQuery, committedQuery.groupBy, requestedAt);
     if (signal.aborted) return failed();
     if (result.error) {
       if (!normalization.changed) {
-        pendingRegionAvailableRef.current = null;
         setRegionAvailable(nextRegionAvailable);
       }
       return failed(result.error);
     }
-    pendingRegionAvailableRef.current = null;
     setRegionAvailable(nextRegionAvailable);
     setBreakdownGroup(current => normalizePerformanceBreakdownForRuntime(current, nextRegionAvailable));
     setPendingBreakdown(current => current === undefined ? undefined : normalizePerformanceBreakdownForRuntime(current, nextRegionAvailable));
@@ -472,7 +465,7 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
               selectedLabel={count => t('monitoring.performance.filters.selected', { count })}
             />
           </div>
-          <div className="grid gap-2.5 grid-cols-8 max-[1150px]:grid-cols-4 max-[620px]:grid-cols-2">
+          <div className="grid gap-3 grid-cols-8 max-[1150px]:grid-cols-4 max-[620px]:grid-cols-2">
             {summaryCards.map(([label, value]) => <div className="grid gap-1 min-w-0 px-2 py-1" key={label}>
               <Text size={200} weight="semibold" className="text-fui-fg2">{t(`monitoring.performance.summary.${label}`)}</Text>
               <Text size={500} weight="semibold" className="tabular-nums [overflow-wrap:anywhere]">{value}</Text>

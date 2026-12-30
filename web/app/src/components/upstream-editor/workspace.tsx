@@ -1,12 +1,11 @@
 import {
   AddRegular,
-  ArrowClockwiseRegular,
   CheckmarkCircleRegular,
   ChevronRightRegular,
   CodeRegular,
   DeleteRegular,
   EditRegular,
-  WarningRegular,
+  SearchRegular,
 } from '@fluentui/react-icons';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -18,23 +17,27 @@ import { useTranslation } from '../../i18n/translation';
 import { useRequiredUpstreamWebRegistration } from '../../upstreams';
 import { MODEL_ERROR_EDITOR_LENGTH, modelErrorExcerpt } from '../upstreams/model-error';
 import type { ModelListingFailure, ModelRow, UpstreamEditLevel, UpstreamEditorValues } from './data';
-import { canFetchModelCatalog, hasLocalManualCatalog, isPluginConfigReadOnly, manualModelsSupported, modelsEditable, publicModelId } from './data';
+import { canFetchModelCatalog, fetchesRemoteCatalog, isPersisted, isPluginConfigReadOnly, manualModelsSupported, modelsEditable, publicModelId } from './data';
 import { shapeForKind } from './endpoints';
 import { ModelDetail } from './model-detail';
 import { modelValidationIssues } from './model-validation';
 import { UpstreamOptionsEditor } from './options';
 import type { UpstreamModelConfig } from '@floway-dev/upstream-shared';
 import { useLocale } from '@floway-dev/web-i18n';
-import { dateTime, relativeTime, useEntryRewrite, useMediaQuery, useNow } from '@floway-dev/web-lib';
+import { dateTime, useEntryRewrite, useMediaQuery } from '@floway-dev/web-lib';
 import {
+  AdaptiveTime,
   BackNavigationButton,
   ConfirmDialog,
   ContentLoadingScreen,
+  CONTROL_ROW_CLASS,
   copyOutcomeIcon,
   EmptyStateLine,
   Input,
   OutcomeMessageBar,
   Panel,
+  ResourceListActions,
+  ResourceListEmptyState,
   ResourceListPanel,
   RowTitleButton,
   SectionHeader,
@@ -59,7 +62,6 @@ import {
   Button,
   List,
   ListItem,
-  Spinner,
   Tab,
   TabList,
   Table,
@@ -69,7 +71,6 @@ import {
   TableHeaderCell,
   TableRow,
   Text,
-  Tooltip,
 } from '@floway-dev/web-winui';
 
 type ModelView = 'list' | 'detail' | 'yaml';
@@ -170,7 +171,9 @@ export function UpstreamWorkspace({
   const { t } = useTranslation();
   const registration = useRequiredUpstreamWebRegistration(record.kind);
   const dangerText = useDangerTextClass();
-  const { formState: { errors, submitCount }, getValues } = useFormContext<UpstreamEditorValues>();
+  const { control, formState: { errors, submitCount }, getValues } = useFormContext<UpstreamEditorValues>();
+  const editedConfig = useWatch({ control, name: 'config' });
+  const optionDefaults = record.option_defaults === null ? null : (registration.optionDefaultsForConfig?.(editedConfig, record.option_defaults) ?? record.option_defaults);
   const [params, setParams] = useSearchParams();
   const rewrite = useEntryRewrite();
   // The YAML text is a projection of the manual models — serialized on the way
@@ -289,7 +292,7 @@ export function UpstreamWorkspace({
                 {tab === 'models' ? <div className="grid gap-4">
                   {errors.manualModels?.message && <Text className={dangerText} role="alert" size={200}>{t(errors.manualModels.message)}</Text>}
                   {modelsWorkspace}
-                </div> : <Controller name="optionOverrides" render={({ field }) => <UpstreamOptionsEditor defaults={record.option_defaults} readOnly={editLevel !== 'full'} value={field.value} onChange={field.onChange} />} />}
+                </div> : <Controller name="optionOverrides" render={({ field }) => <UpstreamOptionsEditor defaults={optionDefaults} readOnly={editLevel !== 'full'} value={field.value} onChange={field.onChange} />} />}
               </div>}
         </ScrollArea>}
   </section>;
@@ -323,6 +326,7 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
   yamlDraft: ModelsYamlDraft | null;
 }) {
   const { t } = useTranslation();
+  const locale = useLocale();
   const { control, setValue } = useFormContext<UpstreamEditorValues>();
   const { append, fields, remove, replace } = useFieldArray({ control, name: 'manualModels' });
   const manual = useWatch({ control, name: 'manualModels' });
@@ -338,8 +342,12 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
   const listLayout = useMediaQuery(MODEL_LIST_QUERY);
   const narrowItem = useNarrowListItemClass();
   const registration = useRequiredUpstreamWebRegistration(record.kind);
+  const optionDefaults = record.option_defaults === null ? null : (registration.optionDefaultsForConfig?.(config, record.option_defaults) ?? record.option_defaults);
   const autoFetchCheck = registration.autoFetchEnabled;
   const autoFetchEnabled = isPluginConfigReadOnly(record) || autoFetchCheck === undefined ? true : autoFetchCheck(config);
+  const showRemoteStatus = fetchesRemoteCatalog(record, config);
+  const savedFetchesRemote = fetchesRemoteCatalog(record, record.config);
+  const persisted = isPersisted(record);
   const canFetch = canFetchModelCatalog(record, config);
   const rows = useMemo<ModelRow[]>(() => {
     const visibleDiscovered = autoFetchEnabled ? discovered : [];
@@ -458,7 +466,7 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
         description={t('models.editor.yamlHint')}
         level={2}
         title={t('models.editor.yamlTitle')}
-        actions={<Button className="!min-w-[160px]" icon={<CheckmarkCircleRegular />} onClick={() => void applyAndLeave()}>
+        actions={<Button icon={<CheckmarkCircleRegular />} onClick={() => void applyAndLeave()}>
           {t('models.editor.editWithUi')}
         </Button>}
       />
@@ -477,50 +485,109 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
       shouldDirty: true,
       shouldTouch: true,
     });
-  }} record={record} upstreamOptions={upstreamOptions} />{deleteConfirmation}</>;
+  }} record={record} upstreamOptions={upstreamOptions} optionDefaults={optionDefaults} />{deleteConfirmation}</>;
 
-  return <><div className="grid grid-cols-[minmax(0,1fr)] gap-4 min-w-0">
-    <SectionHeader
-      description={t('models.editor.summary', { total: rows.length, manual: manual.length, auto: rows.length - manual.length })}
-      level={2}
-      title={t('models.editor.title')}
-      actions={<>
-        {editableModels && !readOnly && <Button appearance="primary" icon={<AddRegular />} onClick={addModel}>{t('models.editor.add')}</Button>}
-        {editableModels && !readOnly && <Button className="!min-w-[160px]" icon={<CodeRegular />} onClick={() => onViewChange('yaml')}>{t('models.editor.editAsYaml')}</Button>}
-        {!hasLocalManualCatalog(record) && <>
-          <ModelsCacheStatus cache={record.modelsCache} />
-          <Button disabled={!canFetch || !editableModels} disabledFocusable={modelsLoading} icon={modelsLoading ? <Spinner size="tiny" /> : <ArrowClockwiseRegular />} onClick={onRefreshModels}>{t('models.editor.refresh')}</Button>
-        </>}
-      </>}
-    />
-    {modelsError && <OutcomeMessageBar intent="warning">
+  const isFiltered = search.trim() !== '';
+  const showRefresh = editableModels && showRemoteStatus && persisted;
+  const showManualActions = editableModels && !readOnly;
+  const refreshLabel = t(readOnly ? 'models.editor.refresh' : 'models.editor.refreshAuto');
+  const persistedError = showRemoteStatus && persisted && savedFetchesRemote ? record.modelsCache.lastError : null;
+  const activeError = showRemoteStatus && persisted ? modelsError : null;
+  const emptyListText = t(isFiltered ? 'models.editor.noMatches' : 'models.editor.empty');
+  const autoCount = rows.length - manual.length;
+  const summary = (() => {
+    if (isFiltered) return t('models.editor.summaryFiltered', { shown: filtered.length, count: rows.length });
+    if (readOnly) return t('models.editor.summaryCount', { count: rows.length });
+    if (!showRemoteStatus) return t('models.editor.summaryManual', { count: rows.length });
+    return t('models.editor.summaryHybrid', { count: rows.length, manual: manual.length, auto: autoCount });
+  })();
+
+  const syncStatus = (() => {
+    if (!showRemoteStatus) return null;
+    if (!persisted || !savedFetchesRemote) {
+      return <Text size={200}>{t(readOnly ? 'models.editor.syncPendingSave' : 'models.editor.syncAutoPendingSave')}</Text>;
+    }
+    const fetchedAt = record.modelsCache.fetchedAt;
+    if (fetchedAt === null) {
+      return <Text size={200}>{t(readOnly ? 'models.editor.syncNever' : 'models.editor.syncAutoNever')}</Text>;
+    }
+    return <Text className="tabular-nums" size={200}>
+      <AdaptiveTime
+        format={({ text }, now) => (
+          now - fetchedAt < 10_000
+            ? t(readOnly ? 'models.editor.syncNow' : 'models.editor.syncAutoNow')
+            : t(readOnly ? 'models.editor.syncAt' : 'models.editor.syncAutoAt', { time: text })
+        )}
+        intervalMs={10_000}
+        value={fetchedAt}
+      />
+    </Text>;
+  })();
+
+  return <><div className="grid grid-cols-[minmax(0,1fr)] gap-3 min-w-0">
+    <div className="flex flex-wrap items-center gap-2 min-w-0">
+      <Input
+        aria-label={t('models.editor.search')}
+        autoComplete="off"
+        className="flex-[1_1_200px]"
+        contentBefore={<SearchRegular />}
+        onChange={(_, data) => setSearch(data.value)}
+        placeholder={t('models.editor.search')}
+        spellCheck={false}
+        value={search}
+      />
+      {(showRefresh || showManualActions) && <div className="flex flex-wrap items-center gap-2 flex-none ml-auto max-w-full">
+        {showRefresh && <ResourceListActions
+          controlRow
+          disabled={!canFetch}
+          onRefresh={onRefreshModels}
+          refreshLabel={refreshLabel}
+          refreshing={modelsLoading}
+        />}
+        {showManualActions && <Button className={CONTROL_ROW_CLASS} icon={<CodeRegular />} onClick={() => onViewChange('yaml')}>{t('models.editor.editAsYaml')}</Button>}
+        {showManualActions && <Button appearance="primary" className={CONTROL_ROW_CLASS} icon={<AddRegular />} onClick={addModel}>{t('models.editor.add')}</Button>}
+      </div>}
+    </div>
+    {activeError !== null ? <OutcomeMessageBar intent="warning">
       <div className="flex min-w-0 flex-col gap-2 whitespace-normal">
         <div className="flex min-w-0 items-start justify-between gap-2">
-          <span className="min-w-0">{modelsError.upstreamResponse === null
-            ? t('models.editor.listingFailedWithDetail', { message: modelErrorExcerpt(modelsError.message, MODEL_ERROR_EDITOR_LENGTH) })
+          <span className="min-w-0">{activeError.upstreamResponse === null
+            ? t('models.editor.listingFailedWithDetail', { message: modelErrorExcerpt(activeError.message, MODEL_ERROR_EDITOR_LENGTH) })
             : t('models.editor.listingFailed')}</span>
           <TooltipIconButton
             className="flex-none"
             icon={copyOutcomeIcon(outcomeFor('models-error'))}
             label={copyLabel(outcomeFor('models-error'), t('models.editor.copyError'))}
-            onClick={() => copy(modelsError.message, 'models-error')}
+            onClick={() => copy(activeError.message, 'models-error')}
           />
         </div>
-        {modelsError.upstreamResponse !== null && <ScrollArea
+        {activeError.upstreamResponse !== null && <ScrollArea
           axes="vertical"
           className="flex flex-col max-h-48 min-w-0 rounded-[var(--winui-control-corner-radius)] border border-solid border-fui-stroke1 bg-fui-bg2 text-fui-base200 leading-[var(--lineHeightBase200)]"
           viewportClassName="flex-auto min-h-0"
         >
           <pre className="m-0 whitespace-pre-wrap break-all p-3">
-            {`HTTP ${modelsError.upstreamResponse.status}\n${modelsError.upstreamResponse.headers.map(([name, value]) => `${name}: ${value}`).join('\n')}\n\n${modelErrorExcerpt(modelsError.upstreamResponse.body, MODEL_ERROR_EDITOR_LENGTH)}`}
+            {`HTTP ${activeError.upstreamResponse.status}\n${activeError.upstreamResponse.headers.map(([name, value]) => `${name}: ${value}`).join('\n')}\n\n${modelErrorExcerpt(activeError.upstreamResponse.body, MODEL_ERROR_EDITOR_LENGTH)}`}
           </pre>
         </ScrollArea>}
       </div>
+    </OutcomeMessageBar> : persistedError !== null && <OutcomeMessageBar intent="warning">
+      <div className="flex min-w-0 items-start justify-between gap-2 whitespace-normal">
+        <span className="min-w-0">{t('models.editor.backgroundListingFailed', {
+          message: modelErrorExcerpt(persistedError.message, MODEL_ERROR_EDITOR_LENGTH),
+          time: dateTime(persistedError.at, locale),
+        })}</span>
+        <TooltipIconButton
+          className="flex-none"
+          icon={copyOutcomeIcon(outcomeFor('cache-error'))}
+          label={copyLabel(outcomeFor('cache-error'), t('models.editor.copyError'))}
+          onClick={() => copy(persistedError.message, 'cache-error')}
+        />
+      </div>
     </OutcomeMessageBar>}
-    <Input value={search} onChange={(_, data) => setSearch(data.value)} placeholder={t('models.editor.search')} />
     <ResourceListPanel rowHeight="56px">
       {listLayout ? filtered.length === 0
-        ? <EmptyStateLine>{t('models.editor.noMatches')}</EmptyStateLine>
+        ? <ResourceListEmptyState>{emptyListText}</ResourceListEmptyState>
         // The same rows in the same order as the table. The row opens its model,
         // which the table offers through the name and the edit action; the
         // controls inside keep their own clicks.
@@ -548,13 +615,13 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
             })}
           </List>
         : <ScrollArea axes="horizontal" className="min-w-0">
-            <Table aria-label={t('models.editor.title')} className="w-full min-w-[664px]">
-              <TableColumns widths={['80px', '25%', '88px', null, '80px', TABLE_ACTIONS_WIDTH]} />
+            <Table aria-label={t('models.editor.title')} className="w-full min-w-[688px]">
+              <TableColumns widths={['80px', '25%', '112px', null, '80px', TABLE_ACTIONS_WIDTH]} />
               <TableHeader><TableRow><TableCentredHeader>{t('models.editor.enabled')}</TableCentredHeader><TableHeaderCell>{t('models.editor.name')}</TableHeaderCell><TableCentredHeader>{t('models.editor.kind')}</TableCentredHeader><TableHeaderCell>{t('models.editor.id')}</TableHeaderCell><TableCentredHeader>{t('models.editor.source')}</TableCentredHeader><TableActionsHeader /></TableRow></TableHeader>
-              <TableBody>{filtered.length === 0 ? <TableRow><TableCell colSpan={6}><EmptyStateLine>{t('models.editor.noMatches')}</EmptyStateLine></TableCell></TableRow> : filtered.map(row => {
+              <TableBody>{filtered.length === 0 ? <TableRow><TableCell colSpan={6}><EmptyStateLine>{emptyListText}</EmptyStateLine></TableCell></TableRow> : filtered.map(row => {
                 const id = publicModelId(row.config); return <TableRow className="h-14" key={row.key}>
                   <TableCentredCell>{enabledSwitch(row, id)}</TableCentredCell>
-                  <TableCell className="overflow-hidden">
+                  <TableCell className="overflow-x-clip">
                     <TruncationTooltip content={row.config.display_name ?? id} relationship="label">
                       {measureRef => <RowTitleButton onClick={() => openRow(row)} ref={measureRef}>
                         {row.config.display_name ?? id}
@@ -562,7 +629,7 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
                     </TruncationTooltip>
                   </TableCell>
                   <TableCentredCell>{t(`models.editor.kindValue.${row.config.kind}`)}</TableCentredCell>
-                  <TableCell className="overflow-hidden"><span className="flex items-center gap-1 min-w-0 max-w-full"><TruncationTooltip content={id} relationship="label">{measureRef => <code className="winui-focus-rect block min-w-0 max-w-[calc(100%-36px)] truncate leading-[var(--lineHeightBase300)]" ref={measureRef} tabIndex={0}>{id}</code>}</TruncationTooltip><TooltipIconButton className="flex-none" icon={copyOutcomeIcon(outcomeFor(id))} label={copyLabel(outcomeFor(id), t('models.editor.copy'))} onClick={() => copy(id, id)} /></span></TableCell>
+                  <TableCell className="overflow-x-clip"><span className="flex items-center gap-1 min-w-0 max-w-full"><TruncationTooltip content={id} relationship="label">{measureRef => <code className="winui-focus-rect block min-w-0 max-w-[calc(100%-36px)] truncate leading-[var(--lineHeightBase300)]" ref={measureRef} tabIndex={0}>{id}</code>}</TruncationTooltip><TooltipIconButton className="flex-none" icon={copyOutcomeIcon(outcomeFor(id))} label={copyLabel(outcomeFor(id), t('models.editor.copy'))} onClick={() => copy(id, id)} /></span></TableCell>
                   <TableCentredCell>{sourceLabel(row)}</TableCentredCell>
                   <TableCell><TableActions><TooltipIconButton icon={<EditRegular />} label={t('models.editor.editNamed', { name: row.config.display_name ?? id })} onClick={() => openRow(row)} />{deleteButton(row, id)}</TableActions></TableCell>
                 </TableRow>;
@@ -570,37 +637,9 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
             </Table>
           </ScrollArea>}
     </ResourceListPanel>
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-1 text-fui-fg2">
+      <Text className="tabular-nums" size={200}>{summary}</Text>
+      {syncStatus}
+    </div>
   </div>{deleteConfirmation}</>;
-}
-
-function ModelsCacheStatus({ cache }: { cache: UpstreamRecord['modelsCache'] }) {
-  const { t } = useTranslation();
-  const locale = useLocale();
-  const now = useNow(10_000);
-  const { copy, outcomeFor } = useCopyToClipboard();
-  const copyLabel = useCopyLabel();
-  const lastError = cache.lastError;
-  const label = cache.fetchedAt === null
-    ? t('models.editor.cacheNever')
-    : now - cache.fetchedAt < 10_000
-      ? t('models.editor.cacheFetchedNow')
-      : t('models.editor.cacheFetched', {
-          time: relativeTime(cache.fetchedAt, locale, { now }) ?? dateTime(cache.fetchedAt, locale),
-        });
-  const detail = lastError
-    ? t('models.editor.cacheErrorDetail', { message: modelErrorExcerpt(lastError.message, MODEL_ERROR_EDITOR_LENGTH), time: dateTime(lastError.at, locale) })
-    : cache.fetchedAt === null ? label : dateTime(cache.fetchedAt, locale);
-  return <span className="inline-flex items-center gap-1">
-    <Tooltip content={detail} relationship="description">
-      <span className="winui-focus-rect inline-flex items-center gap-1 text-fui-fg2" tabIndex={0}>
-        {lastError && <WarningRegular />}
-        <Text size={200}>{lastError ? t('models.editor.cacheFailed') : label}</Text>
-      </span>
-    </Tooltip>
-    {lastError && <TooltipIconButton
-      icon={copyOutcomeIcon(outcomeFor('cache-error'))}
-      label={copyLabel(outcomeFor('cache-error'), t('models.editor.copyError'))}
-      onClick={() => copy(lastError.message, 'cache-error')}
-    />}
-  </span>;
 }

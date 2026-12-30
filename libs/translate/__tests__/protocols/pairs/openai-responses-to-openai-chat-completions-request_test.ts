@@ -1,10 +1,11 @@
 import { test } from 'vitest';
 
+import { TranslateInputException } from '../../../src/shared/input-error.ts';
 import { buildTargetPayloadFor, pairs } from '../../composition/helpers.ts';
 import { createTestSidecarCodec } from '../../round-trip/sidecar-codec.ts';
 import type { OpenAIChatCompletionsAssistantMessageEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { CanonicalOpenAIResponsesPayload, OpenAIResponsesToolChoice } from '@floway-dev/protocols/openai-responses';
-import { assertEquals } from '@floway-dev/test-utils';
+import { assertEquals, assertRejects } from '@floway-dev/test-utils';
 
 const buildWithTestSidecar = async (payload: CanonicalOpenAIResponsesPayload) => {
   const streamed = { ...payload, stream: true };
@@ -12,6 +13,68 @@ const buildWithTestSidecar = async (payload: CanonicalOpenAIResponsesPayload) =>
     target: await buildTargetPayloadFor(pairs.responsesToChat[0], pairs.responsesToChat[1], streamed, { sidecarCodec: createTestSidecarCodec() }),
   };
 };
+
+test('translates inline input_audio in user messages and tool outputs and rejects unsupported formats or URLs', async () => {
+  const { target } = await buildWithTestSidecar({
+    input: [
+      {
+        type: 'message',
+        role: 'user',
+        content: [
+          { type: 'input_text', text: 'Listen' },
+          { type: 'input_audio', audio_url: 'data:audio/wav;base64,d2F2' },
+          { type: 'input_audio', audio_url: 'data:audio/mpeg;base64,bXAz' },
+        ],
+      },
+      { type: 'function_call', call_id: 'call_rec', name: 'record', arguments: '{}' },
+      {
+        type: 'function_call_output',
+        call_id: 'call_rec',
+        output: [{ type: 'input_audio', audio_url: 'data:audio/wav;base64,Y2xpcA==' }],
+      },
+    ],
+  });
+  assertEquals(target.messages, [
+    {
+      role: 'user',
+      content: [
+        { type: 'text', text: 'Listen' },
+        { type: 'input_audio', input_audio: { data: 'd2F2', format: 'wav' } },
+        { type: 'input_audio', input_audio: { data: 'bXAz', format: 'mp3' } },
+      ],
+    },
+    {
+      role: 'assistant',
+      content: null,
+      tool_calls: [{ id: 'call_rec', type: 'function', function: { name: 'record', arguments: '{}' } }],
+    },
+    {
+      role: 'tool',
+      tool_call_id: 'call_rec',
+      content: 'Audio output is attached in the following user message.',
+    },
+    {
+      role: 'user',
+      content: [
+        { type: 'text', text: 'Audio output from tool call call_rec:' },
+        { type: 'input_audio', input_audio: { data: 'Y2xpcA==', format: 'wav' } },
+      ],
+    },
+  ]);
+
+  await assertRejects(
+    () => buildWithTestSidecar({
+      input: [{ type: 'message', role: 'user', content: [{ type: 'input_audio', audio_url: 'data:audio/ogg;base64,b2dn' }] }],
+    }),
+    TranslateInputException,
+  );
+  await assertRejects(
+    () => buildWithTestSidecar({
+      input: [{ type: 'message', role: 'user', content: [{ type: 'input_audio', audio_url: 'https://example.com/clip.wav' }] }],
+    }),
+    TranslateInputException,
+  );
+});
 
 test('preserves a refusal-only assistant turn between client turns', async () => {
   const { target } = await buildWithTestSidecar({

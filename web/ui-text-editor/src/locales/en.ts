@@ -26,7 +26,6 @@ export const uiTextEditorEn = {
   staleNotice: 'Source text changed',
   noteLabel: 'Note',
   notePlaceholder: 'Add context or feedback (optional)',
-  save: 'Save',
   delete: 'Delete',
   emptyHint: 'Hold {{key}} and click any text to start editing',
   moreEdits_one: '+{{count, number}} more',

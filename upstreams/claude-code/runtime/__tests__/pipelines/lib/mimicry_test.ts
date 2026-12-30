@@ -1,25 +1,39 @@
 import { parse, validate, version } from 'uuid';
 import { describe, expect, test } from 'vitest';
 
-import { parseMetadataUserID } from '../../../src/detection.ts';
-import { CLAUDE_CLI_VERSION } from '../../../src/headers.ts';
-import {
-  applyClaudeCodeMimicry,
-  backfillRequiredFields,
-  hoistUserSystemToMessages,
-  injectBillingBlock,
-  injectDefaultTemplate,
-  synthesizeMetadataUserId,
-} from '../../../src/pipelines/lib/mimicry.ts';
-import { DEFAULT_TEMPLATE_BLOCK, IDENTITY_BLOCK } from '../../../src/pipelines/lib/system-blocks.ts';
 import type {
   AnthropicMessagesClientTool,
   AnthropicMessagesPayload,
   AnthropicMessagesTextBlockParam,
 } from '@floway-dev/protocols/anthropic-messages';
+import {
+  applyClaudeCodeMimicry,
+  backfillRequiredFields,
+  CLAUDE_CLI_VERSION,
+  DEFAULT_TEMPLATE_BLOCK,
+  hoistUserSystemToMessages,
+  IDENTITY_BLOCK,
+  injectBillingBlock,
+  injectDefaultTemplate,
+  LEAN_TEMPLATE_BLOCK,
+  parseMetadataUserID,
+  synthesizeMetadataUserId,
+} from '@floway-dev/upstream/client-profiles';
 import { stubUpstreamModel } from '@floway-dev/upstream/testing';
 
 describe('Claude Code mimicry transforms', () => {
+  test('keeps injected Lean and identity breakpoints and the last two caller breakpoints', () => {
+    const cached = (text: string): AnthropicMessagesTextBlockParam => ({ type: 'text', text, cache_control: { type: 'ephemeral' } });
+    const out = injectDefaultTemplate({
+      max_tokens: 16,
+      system: [IDENTITY_BLOCK],
+      messages: [{ role: 'user', content: [cached('a'), cached('b'), cached('c'), cached('d')] }],
+    }, 'claude-fable-5-1');
+    if (!Array.isArray(out.system)) throw new Error('expected a system array');
+    expect(out.system).toEqual([IDENTITY_BLOCK, LEAN_TEMPLATE_BLOCK]);
+    const content = out.messages[0]!.content as AnthropicMessagesTextBlockParam[];
+    expect(content.map(block => block.cache_control)).toEqual([undefined, undefined, { type: 'ephemeral' }, { type: 'ephemeral' }]);
+  });
   test('backfillRequiredFields prefers model.limits.max_output_tokens and fills temperature=1', () => {
     const model = stubUpstreamModel({ endpoints: { anthropicMessages: {} }, limits: { max_output_tokens: 64000 } });
     const out = backfillRequiredFields(
@@ -138,7 +152,9 @@ describe('Claude Code mimicry transforms', () => {
     });
     if (!Array.isArray(atFour.system)) throw new Error('expected system array');
     expect(atFour.system[3]!.text).toBe(DEFAULT_TEMPLATE_BLOCK.text);
-    expect(atFour.system[3]!.cache_control).toBeUndefined();
+    expect(atFour.system[3]!.cache_control).toEqual({ type: 'ephemeral' });
+    expect(atFour.system[2]!.cache_control).toBeUndefined();
+    expect(atFour.tools?.[0]?.cache_control).toBeUndefined();
   });
 
   test('injectDefaultTemplate upgrades its cache_control TTL to 1h when a downstream message breakpoint uses 1h', () => {

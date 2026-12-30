@@ -6,6 +6,7 @@ import type { PerformanceOverviewView } from '../../src/components/performance/o
 import { i18n } from '../../src/i18n';
 import DashboardMonitorPerformance from '../../src/routes/dashboard-monitor-performance';
 import { useAuthStore } from '../../src/stores/auth-store';
+import { useBootstrapStore } from '../../src/stores/bootstrap-store';
 import { primeDefaultSession } from '../test-session';
 import { stubLocalStorage } from '@floway-dev/web-lib/testing';
 import { OutcomeToastProvider } from '@floway-dev/web-ui';
@@ -16,6 +17,7 @@ stubLocalStorage();
 afterEach(() => {
   cleanup();
   useAuthStore.getState().clear();
+  useBootstrapStore.setState({ siteName: null, runtime: null, singleSignOn: null });
   vi.unstubAllGlobals();
 });
 
@@ -86,12 +88,12 @@ describe('Performance Region dimensions', () => {
 
   it('stays unavailable when the normalized overview fails', async () => {
     let overviewRequests = 0;
-    let runtimeRequests = 0;
+    let bootstrapRequests = 0;
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const path = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://localhost').pathname;
-      if (path === '/api/runtime-info') {
-        runtimeRequests += 1;
-        return Response.json({ kind: 'node', runtimeLocation: 'LOCAL' });
+      if (path === '/api/bootstrap') {
+        bootstrapRequests += 1;
+        return Response.json({ site_name: null, runtime: { kind: 'node', runtimeLocation: 'LOCAL' }, single_sign_on: null });
       }
       if (path === '/api/performance/overview') {
         overviewRequests += 1;
@@ -115,6 +117,6 @@ describe('Performance Region dimensions', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Refresh performance' }));
     await waitFor(() => expect(overviewRequests).toBe(3));
-    expect(runtimeRequests).toBe(1);
+    expect(bootstrapRequests).toBe(1);
   });
 });

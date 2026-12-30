@@ -276,7 +276,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
     expect(json.output.some(item => item.type === 'compaction' && typeof item.encrypted_content === 'string')).toBe(true);
   });
 
-  it('rewrites plaintext collaboration input, hosted-tool replay, and vendor-deepseek shaping on native /v1/responses/compact', async () => {
+  it('rewrites collaboration and hosted-tool replay while preserving DeepSeek reasoning on native /v1/responses/compact', async () => {
     const env = createTestPipelineEnv();
     await seedUpstreamModel(env.repo, {
       model: {
@@ -340,12 +340,12 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
       });
       expect(accepted.response.status, accepted.bodyText).toBe(200);
       expect(seenCompactPayloads).toHaveLength(1);
-      const sent = seenCompactPayloads[0] as CanonicalOpenAIResponsesPayload & { thinking?: { type: string } };
+      const sent = seenCompactPayloads[0]!;
       expect(sent.input.some(i => i.type === 'function_call' && 'namespace' in i && i.namespace === 'collaboration-optimize')).toBe(true);
       expect(sent.input.some(i => i.type === 'web_search_call')).toBe(false);
       expect(sent.input.some(i => i.type === 'function_call_output')).toBe(true);
-      expect(sent.thinking).toEqual({ type: 'disabled' });
-      expect(sent.reasoning).toBeUndefined();
+      expect(sent).not.toHaveProperty('thinking');
+      expect(sent.reasoning).toEqual({ effort: 'none' });
     });
   });
 

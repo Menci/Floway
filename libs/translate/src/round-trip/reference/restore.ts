@@ -3,7 +3,6 @@ import { geminiGenerateContentLazyRestoreSchema } from '../../protocols/gemini-g
 import { openaiChatCompletionsLazyRestoreSchema } from '../../protocols/openai-chat-completions/as-target/assistant-turn.ts';
 import { openaiResponsesLazyRestoreSchema } from '../../protocols/openai-responses/as-target/assistant-turn.ts';
 import { parseJSONObject } from '../../shared/json/object.ts';
-import { rawJSON } from '../../shared/json/raw-json.ts';
 import { hashRoundTripContent } from '../hash.ts';
 import type { AssistantTurnProtocol, InputAssistantTurnByProtocol, InputAssistantTurnFor } from '../input-assistant-turn.ts';
 import { type ReferenceableInputAssistantTurnFor } from './assistant-turn-types.ts';
@@ -11,6 +10,7 @@ import { ContentReference, type ContentReferenceSegment, type LazyRestoreSchema,
 import {
   concatTextValues,
   encodeHex,
+  isRawNumber,
   isTextValue,
   unspillLazyText,
   type LazyTextBlobStore,
@@ -67,7 +67,7 @@ const restoreValue = (
   textsByHash: ReadonlyMap<string, IndexedReplayText>,
   schema: LazyRestoreSchema | undefined,
 ): RestoreResult<unknown> => {
-  if (rawJSON.isRawJSON(value) || value instanceof Uint8Array) return { ok: true, value };
+  if (isRawNumber(value) || value instanceof Uint8Array) return { ok: true, value };
   if (value instanceof ContentReference) {
     const allowLazy = schema === true || schema?.text === true;
     const text = referencedText(value.parts, referencedContentHashes, textsByHash, allowLazy && value.kind === 'text');

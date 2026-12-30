@@ -23,7 +23,7 @@ export const claudeCodeWebEn = {
       rejected: 'Rate-limited',
     },
     observed: 'Updated {{time}}',
-    resetsAt: 'Resets at {{time}}',
+    resetsAt: 'Resets {{time}}',
     overageAllowed: 'Overage allowed',
     disabledReason: 'Overage disabled: {{reason}}',
     fallbackUnavailable: 'No fallback model',

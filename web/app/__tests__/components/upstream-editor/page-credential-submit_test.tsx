@@ -78,7 +78,7 @@ beforeEach(() => {
 test('creating a ChatGPT upstream saves the imported credential', async () => {
   renderPage(blueprint, 'create');
   fireEvent.click(screen.getByRole('button', { name: 'Import credential' }));
-  fireEvent.click(screen.getByRole('button', { name: i18n.t('upstreams.editor.actions.save') }));
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('ui.save') }));
 
   await waitFor(() => expect(apiMocks.create).toHaveBeenCalledWith({
     json: expect.objectContaining({
@@ -93,7 +93,7 @@ test('creating a ChatGPT upstream saves the imported credential', async () => {
 test('editing a saved ChatGPT upstream still rejects unsaved credential changes', async () => {
   renderPage({ ...blueprint, id: 'up_chatgpt' }, 'edit');
   fireEvent.click(screen.getByRole('button', { name: 'Edit credential draft' }));
-  fireEvent.click(screen.getByRole('button', { name: i18n.t('upstreams.editor.actions.save') }));
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('ui.save') }));
 
   expect(await screen.findByText(i18n.t('upstreams.editor.fetchDirty.unsavedCredential'))).toBeTruthy();
   expect(apiMocks.patch).not.toHaveBeenCalled();

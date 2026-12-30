@@ -26,6 +26,7 @@ import {
   concatTextValues,
   isTextValue,
   isTextValueNonEmpty,
+  readFiniteJsonNumber,
   type TextValue,
 } from '@floway-dev/json-shared';
 import {
@@ -60,7 +61,7 @@ const inlinePart = (part: GeminiGenerateContentPart<TextValue>): IRInputUserCont
   switch (inlineData.kind) {
   case 'image': return { type: 'image', image: media };
   case 'pdf': return { type: 'file', file: media };
-  case 'audio': return { type: 'audio', audio: { media_type: inlineData.mimeType, data: inlineData.data } };
+  case 'audio': return { type: 'audio', audio: media };
   // Inline data outside known image/audio kinds becomes a file with its original MIME type.
   // The selected upstream owns acceptance.
   case 'other': return { type: 'file', file: media };
@@ -71,9 +72,10 @@ const functionResponsePart = (
   part: NonNullable<NonNullable<GeminiGenerateContentPart<TextValue>['functionResponse']>['parts']>[number],
 ): IRInputToolResultContentPart => {
   const media = { source_kind: 'base64' as const, media_type: part.inlineData.mimeType, data: part.inlineData.data };
-  return geminiGenerateContentInlineData({ inlineData: part.inlineData })?.kind === 'image'
-    ? { type: 'image', image: media }
-    : { type: 'file', file: media };
+  const kind = geminiGenerateContentInlineData({ inlineData: part.inlineData })?.kind;
+  if (kind === 'image') return { type: 'image', image: media };
+  if (kind === 'audio') return { type: 'audio', audio: media };
+  return { type: 'file', file: media };
 };
 
 const userParts = (content: GeminiGenerateContentContent<TextValue>): IRInputClientItem[] => {
@@ -288,6 +290,7 @@ const geminiGenerateContentSettingsToIR = (payload: GeminiGenerateContentPayload
   }
   const thinkingConfig = config?.thinkingConfig ?? undefined;
   const budget = thinkingConfig?.thinkingBudget ?? undefined;
+  const numericBudget = readFiniteJsonNumber(budget);
   // A level is what the caller stated, including an empty one: it is an open
   // string, and a target that accepts it forwards it verbatim. A budget is a
   // different quantity the caller may state instead, so it travels on its own
@@ -299,7 +302,7 @@ const geminiGenerateContentSettingsToIR = (payload: GeminiGenerateContentPayload
     throw new TranslateInputException('Unable to submit request because thinking_budget and thinking_level are not supported together.');
   }
   // A zero thinking budget maps to disabled reasoning.
-  const effort = statedLevel ?? (budget === 0 ? 'none' : undefined);
+  const effort = statedLevel ?? (numericBudget === 0 ? 'none' : undefined);
   const schema = config === undefined ? undefined : geminiResponseSchema(config);
   const outputFormat: IRInputOutputFormat | undefined = schema !== undefined
     ? { type: 'json_schema', schema, name: 'gemini_response' }
@@ -321,26 +324,21 @@ const geminiGenerateContentSettingsToIR = (payload: GeminiGenerateContentPayload
     ...(config?.frequencyPenalty == null ? {} : { frequency_penalty: config.frequencyPenalty }),
     ...(effort === undefined ? {} : { reasoning_effort: effort }),
     // A negative budget asks the model to choose its own and states no number.
-    ...(budget === undefined || budget <= 0 ? {} : { reasoning_budget: budget }),
-    ...(budget === undefined || budget >= 0 ? {} : { reasoning_budget_dynamic: true }),
+    ...(budget === undefined || numericBudget === undefined || numericBudget <= 0 ? {} : { reasoning_budget: budget }),
+    ...(numericBudget === undefined || numericBudget >= 0 ? {} : { reasoning_budget_dynamic: true }),
   };
 };
 
 const GEMINI_GENERATE_CONTENT_SUPPORTED_IMAGE_MIME_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'] as const;
 
-const GEMINI_GENERATE_CONTENT_AUDIO_MIME_TYPES = ['audio/wav', 'audio/mp3', 'audio/mpeg'] as const;
-
-type GeminiGenerateContentAudioMimeType = (typeof GEMINI_GENERATE_CONTENT_AUDIO_MIME_TYPES)[number];
-
-const isAudioMimeType = (value: string): value is GeminiGenerateContentAudioMimeType =>
-  (GEMINI_GENERATE_CONTENT_AUDIO_MIME_TYPES as readonly string[]).includes(value);
+const isAudioMimeType = (value: string): boolean => value.toLowerCase().startsWith('audio/');
 
 type GeminiGenerateContentSupportedImageMimeType = (typeof GEMINI_GENERATE_CONTENT_SUPPORTED_IMAGE_MIME_TYPES)[number];
 
 type GeminiGenerateContentInlineData =
   | { kind: 'image'; mimeType: GeminiGenerateContentSupportedImageMimeType; data: TextValue }
   | { kind: 'pdf'; mimeType: 'application/pdf'; data: TextValue }
-  | { kind: 'audio'; mimeType: GeminiGenerateContentAudioMimeType; data: TextValue }
+  | { kind: 'audio'; mimeType: string; data: TextValue }
   // Any other MIME type: carried as a file and left for the target to judge.
   | { kind: 'other'; mimeType: string; data: TextValue };
 

@@ -73,11 +73,16 @@ export const UPSTREAM_OPTION_SPECS = {
     kind: 'boolean',
     group: 'general',
   },
+  onClientDisconnect: {
+    kind: 'enum',
+    values: ['cancel', 'complete'] as const,
+    group: 'general',
+  },
 
   // Messages & Tools
   instructionRole: {
     kind: 'enum',
-    values: ['preserve', 'system', 'developer'] as const,
+    values: ['preserve', 'system', 'developer', 'user'] as const,
     group: 'messagesAndTools',
   },
   inlineSystem: {

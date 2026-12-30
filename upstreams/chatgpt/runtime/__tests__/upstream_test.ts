@@ -95,9 +95,11 @@ const oauthTokenResponse = (overrides: Partial<{ access_token: string; refresh_t
 }), { status: 200, headers: new Headers({ 'content-type': 'application/json' }) });
 
 describe('chatgptUpstreamRegistration', () => {
-  test('default options declare openaiResponsesStore: force-false to match /codex/responses requirement (Q1)', () => {
+  test('default options declare openaiResponsesStore: force-false and openaiResponsesImageGeneration: shim', () => {
     expect(CHATGPT_DEFAULT_OPTIONS.openaiResponsesStore).toBe('force-false');
     expect(chatgptUpstreamRegistration.defaultOptions.openaiResponsesStore).toBe('force-false');
+    expect(CHATGPT_DEFAULT_OPTIONS.openaiResponsesImageGeneration).toBe('shim');
+    expect(chatgptUpstreamRegistration.defaultOptions.openaiResponsesImageGeneration).toBe('shim');
   });
 
   test('getModels uses the cached access token when fresh and surfaces every catalog entry', async () => {
@@ -116,16 +118,20 @@ describe('chatgptUpstreamRegistration', () => {
     expect(models[0].options.openaiResponsesStore).toBe('force-false');
     expect(models[0].options.openaiResponsesWebSearch).toBe('native');
     expect(models[1].options.openaiResponsesWebSearch).toBe('shim');
+    expect(models[0].options.openaiResponsesImageGeneration).toBe('shim');
+    expect(models[1].options.openaiResponsesImageGeneration).toBe('shim');
   });
 
-  test.each(['native', 'shim'] as const)('respects an explicit %s web search mode on both Responses variants', async mode => {
+  test.each(['native', 'shim'] as const)('respects an explicit %s web search and image generation mode on both Responses variants', async mode => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(modelsResponse());
     const models = await chatgptUpstreamRegistration.getModels(
-      { ...baseRecord, optionOverrides: { openaiResponsesWebSearch: mode } },
+      { ...baseRecord, optionOverrides: { openaiResponsesWebSearch: mode, openaiResponsesImageGeneration: mode } },
       { fetcher: directFetcher, repo: runtimeRepo },
     );
     expect(models[0].options.openaiResponsesWebSearch).toBe(mode);
     expect(models[1].options.openaiResponsesWebSearch).toBe(mode);
+    expect(models[0].options.openaiResponsesImageGeneration).toBe(mode);
+    expect(models[1].options.openaiResponsesImageGeneration).toBe(mode);
   });
 
   test('getModels mints an access token when none is cached, then fetches the catalog', async () => {

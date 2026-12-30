@@ -70,6 +70,7 @@ describe('Codex model-provider routes', () => {
     interface MockCatalogItem {
       id: string;
       display_name: string;
+      endpoints?: UpstreamModel['endpoints'];
       limits?: UpstreamModel['limits'];
       generation?: UpstreamModel['generation'];
       pricing?: UpstreamModel['pricing'];
@@ -85,7 +86,7 @@ describe('Codex model-provider routes', () => {
           id: item.id,
           upstreamModelId: item.id,
           display_name: item.display_name,
-          endpoints: { openaiResponses: {} },
+          endpoints: item.endpoints ?? { openaiResponses: {} },
           limits: item.limits ?? {},
           ...(item.generation !== undefined ? { generation: item.generation } : {}),
           ...(item.pricing !== undefined ? { pricing: item.pricing } : {}),
@@ -109,6 +110,13 @@ describe('Codex model-provider routes', () => {
                   { selector: { serviceTier: 'ultrafast' }, rates: { input_tokens: '2' } },
                 ],
               },
+            },
+            {
+              id: 'gemini-audio-model',
+              display_name: 'Gemini Audio',
+              endpoints: { geminiGenerateContent: {} },
+              limits: { max_context_window_tokens: 1048576 },
+              generation: { modalities: { input: ['text', 'image', 'audio'], output: ['text'] } },
             },
             {
               id: 'video-only',
@@ -141,7 +149,9 @@ describe('Codex model-provider routes', () => {
         const catalog = await namespaced.json() as CodexModelsResponse;
         expect(await sharedCatalog.json()).toEqual(catalog);
         const old = await requestApp('/models', { headers: { authorization: `Bearer ${apiKey.key}`, 'user-agent': 'codex_cli_rs/0.144.0' } });
-        expect((await old.json() as CodexModelsResponse).models.find(m => m.slug === 'audio-model')).toMatchObject({ input_modalities: ['text'] });
+        const oldCatalog = await old.json() as CodexModelsResponse;
+        expect(oldCatalog.models.find(m => m.slug === 'audio-model')).toMatchObject({ input_modalities: ['text'] });
+        expect(oldCatalog.models.find(m => m.slug === 'gemini-audio-model')).toMatchObject({ input_modalities: ['text', 'image'] });
         expect(catalog.models.length).toBeGreaterThan(0);
         expect(catalog.models.every(model => model.auto_review_model_override === null)).toBe(true);
         for (const [rules, expected] of [[['codex-auto-review'], 'codex-auto-review'], [[], null], [['hidden-codex'], null], [['gpt-.*-luna', 'codex-auto-review'], 'gpt-5.6-luna']] as const) {
@@ -169,6 +179,11 @@ describe('Codex model-provider routes', () => {
       max_context_window: 64000,
       input_modalities: ['text', 'audio'],
       service_tiers: [{ id: 'ultrafast', name: 'ultrafast', description: '' }],
+    });
+    expect(bySlug['gemini-audio-model']).toMatchObject({
+      context_window: 1048576,
+      max_context_window: 1048576,
+      input_modalities: ['text', 'image', 'audio'],
     });
     expect(bySlug).not.toHaveProperty('video-only');
     expect(bySlug['gpt-6.1-sol']).toMatchObject({ context_window: 872000, max_context_window: 872000, auto_compact_token_limit: null });

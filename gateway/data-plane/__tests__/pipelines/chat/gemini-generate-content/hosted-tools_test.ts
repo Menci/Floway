@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   serializeBufferedHttpResponseBody,
   type GatewayServices,
+  type InboundHttpRequestBody,
 } from '../../../../src/pipelines/common/index.ts';
 import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
 import {
@@ -34,7 +35,7 @@ import {
 import type {
   AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
-import { serializeSseFrame, type HttpRequestBody } from '@floway-dev/protocols/common';
+import { serializeSseFrame } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentPayload,
   GeminiGenerateContentResult,
@@ -52,7 +53,7 @@ import {
 import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
 
 const textDecoder = new TextDecoder();
-const jsonBody = (value: unknown): HttpRequestBody => ({ kind: 'json', value });
+const jsonBody = (value: unknown): InboundHttpRequestBody => ({ kind: 'json', value });
 const PNG_1X1_BYTES = decodeCanonicalBase64(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
 )!;
@@ -124,7 +125,7 @@ const runGeminiHttpEntry = async (
   services: GatewayServices,
   request: {
     readonly url: string;
-    readonly body: HttpRequestBody;
+    readonly body: InboundHttpRequestBody;
     readonly signal?: AbortSignal;
   },
 ) => {
