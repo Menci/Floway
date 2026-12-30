@@ -1,9 +1,6 @@
 import {
   ArrowShuffle24Regular,
   ArrowSortDownLines24Regular,
-  ArrowSync24Regular,
-  BrainCircuit24Regular,
-  Code24Regular,
   Database24Regular,
   Flash24Regular,
   Pulse24Regular,
@@ -16,7 +13,7 @@ import { useCallback, useId, useMemo } from 'react';
 import type { ApiResult } from '../../api/client';
 import type { ControlPlaneModel } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
-import { ChatCompletionsClientPresetLink } from './chat-completions-presets';
+import { OpenAIChatCompletionsReasoningCard } from './chat-completions-reasoning-card';
 import type { ClientSettingsDraft, DraftOpenAIResponsesRetention } from './draft';
 import {
   ModelPatternListCard,
@@ -32,15 +29,11 @@ import {
   ANTHROPIC_MESSAGES_CACHE_TTL_VALUES,
   DEFAULT_CODEX_AUTO_APPROVAL_PATTERN,
   isOpenAIResponsesRetentionSeconds,
-  OPENAI_CHAT_COMPLETIONS_REASONING_TEXT_FIELD_VALUES,
-  OPENAI_CHAT_COMPLETIONS_ROUND_TRIP_SIDECAR_VALUES,
   OPENAI_RESPONSES_RETENTION_STEP_SECONDS,
   STREAM_ITEM_SERIALIZATION_VALUES,
   STREAMING_HTTP_PROTOCOLS,
   type AnthropicMessagesCacheTtl,
   type ClientSettingsOverrideScope,
-  type OpenAIChatCompletionsReasoningTextField,
-  type OpenAIChatCompletionsRoundTripSidecar,
   type ResolvedClientSettings,
   type ResolvedSettingValue,
   type StreamItemSerialization,
@@ -50,8 +43,6 @@ import { modelSupportsDecision, modelSupportsTextChat } from '@floway-dev/upstre
 import {
   OutcomeMessageBar,
   RetentionCombobox,
-  SectionHeader,
-  SETTINGS_SECTION_HEADER_CLASS,
   SettingsCard,
   TIGHT_STACK_CLASS,
   useDangerTextClass,
@@ -336,71 +327,11 @@ export function ClientSettingsCards({
         value={value.codexAutoApprovalModels}
       />
 
-      <div className={SETTINGS_SECTION_HEADER_CLASS}>
-        <SectionHeader
-          actions={
-            <ChatCompletionsClientPresetLink
-              disabled={disabled}
-              onChange={onChange}
-              parent={parent}
-              value={value}
-            />
-          }
-          level={4}
-          title={t('settings.client.protocols.openaiChatCompletions')}
-        />
-      </div>
-
-      <OverridableSelectCard<OpenAIChatCompletionsReasoningTextField>
-        description={t('settings.client.openaiChatCompletionsReasoningTextField.description')}
+      <OpenAIChatCompletionsReasoningCard
         disabled={disabled}
-        header={t('settings.client.openaiChatCompletionsReasoningTextField.title')}
-        icon={<BrainCircuit24Regular />}
-        labels={{
-          reasoning_text: 'reasoning_text',
-          reasoning_content: 'reasoning_content',
-          reasoning: 'reasoning',
-        }}
-        onChange={next => {
-          const { openaiChatCompletionsReasoningTextField: _prev, ...rest } = value;
-          onChange(next === undefined ? rest : { ...rest, openaiChatCompletionsReasoningTextField: next });
-        }}
-        options={OPENAI_CHAT_COMPLETIONS_REASONING_TEXT_FIELD_VALUES}
-        parent={parent.openaiChatCompletionsReasoningTextField}
-        value={value.openaiChatCompletionsReasoningTextField}
-      />
-
-      <OverridableSelectCard<OpenAIChatCompletionsRoundTripSidecar>
-        description={t('settings.client.openaiChatCompletionsRoundTripSidecar.description')}
-        disabled={disabled}
-        header={t('settings.client.openaiChatCompletionsRoundTripSidecar.title')}
-        icon={<Code24Regular />}
-        labels={{
-          reasoning_details: 'reasoning_details',
-          reasoning_opaque: 'reasoning_opaque',
-          thinking_blocks: 'thinking_blocks',
-          off: t('settings.client.openaiChatCompletionsRoundTripSidecar.options.off'),
-        }}
-        onChange={next => {
-          const { openaiChatCompletionsRoundTripSidecar: _prev, ...rest } = value;
-          onChange(next === undefined ? rest : { ...rest, openaiChatCompletionsRoundTripSidecar: next });
-        }}
-        options={OPENAI_CHAT_COMPLETIONS_ROUND_TRIP_SIDECAR_VALUES}
-        parent={parent.openaiChatCompletionsRoundTripSidecar}
-        value={value.openaiChatCompletionsRoundTripSidecar}
-      />
-
-      <OverridableBooleanCard
-        description={t('settings.client.openaiChatCompletionsNormalizeSameProtocolReasoning.description')}
-        disabled={disabled}
-        header={t('settings.client.openaiChatCompletionsNormalizeSameProtocolReasoning.title')}
-        icon={<ArrowSync24Regular />}
-        onChange={next => {
-          const { openaiChatCompletionsNormalizeSameProtocolReasoning: _prev, ...rest } = value;
-          onChange(next === undefined ? rest : { ...rest, openaiChatCompletionsNormalizeSameProtocolReasoning: next });
-        }}
-        parent={parent.openaiChatCompletionsNormalizeSameProtocolReasoning}
-        value={value.openaiChatCompletionsNormalizeSameProtocolReasoning}
+        onChange={onChange}
+        parent={parent}
+        value={value}
       />
     </div>
   );

@@ -100,9 +100,7 @@ describe('ClientSettingsCards', () => {
       i18n.t('settings.client.anthropicMessagesCacheTtl.title'),
       i18n.t('settings.client.anthropicMessagesSafeguards.title'),
       i18n.t('settings.client.codexAutoApproval.title'),
-      i18n.t('settings.client.openaiChatCompletionsReasoningTextField.title'),
-      i18n.t('settings.client.openaiChatCompletionsRoundTripSidecar.title'),
-      i18n.t('settings.client.openaiChatCompletionsNormalizeSameProtocolReasoning.title'),
+      i18n.t('settings.client.openaiChatCompletionsReasoning.title'),
     ]);
 
     expect(comboboxes[0]!.textContent).toContain('On (Global)');
@@ -114,9 +112,7 @@ describe('ClientSettingsCards', () => {
     expect(comboboxes[5]!.textContent).toContain('Off (Default)');
     expect(comboboxes[6]!.textContent).toContain('Off (Default)');
     expect(comboboxes[7]!.textContent).toContain('Auto (Default)');
-    expect(comboboxes[8]!.textContent).toContain('reasoning_text (Default)');
-    expect(comboboxes[9]!.textContent).toContain('reasoning_details (Default)');
-    expect(comboboxes[10]!.textContent).toContain('Off (Default)');
+    expect(comboboxes[8]!.textContent).toContain('OpenRouter / Cline (Default)');
 
     fireEvent.click(comboboxes[4]!);
     fireEvent.click(await screen.findByRole('option', { name: 'Off' }));
@@ -441,7 +437,7 @@ describe('ClientSettingsCards', () => {
     expect(statuses[1]).toBe('Matched: gpt-5.6-luna');
   });
 
-  it('supports overriding and reverting each OpenAI Chat Completions client setting individually', async () => {
+  it('expands OpenAI Chat Completions reasoning settings to override and revert each field individually', async () => {
     const { getDraft } = renderCards({
       parentLayers: {
         global: {
@@ -453,8 +449,17 @@ describe('ClientSettingsCards', () => {
       scope: 'key',
     });
 
+    const headerTitle = i18n.t('settings.client.openaiChatCompletionsReasoning.title');
+    const headerCombo = screen.getByRole('combobox', { name: headerTitle });
+    expect(headerCombo.textContent).toContain('Custom (Global)');
+
+    const disclosure = screen.getByRole('button', { name: headerTitle });
+    expect(disclosure.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(disclosure);
+    expect(disclosure.getAttribute('aria-expanded')).toBe('true');
+
     const fieldCombo = screen.getByRole('combobox', {
-      name: i18n.t('settings.client.openaiChatCompletionsReasoningTextField.title'),
+      name: i18n.t('settings.client.openaiChatCompletionsReasoning.textField.title'),
     });
     expect(fieldCombo.textContent).toContain('reasoning_content (Global)');
     fireEvent.click(fieldCombo);
@@ -467,12 +472,12 @@ describe('ClientSettingsCards', () => {
     expect(toClientSettingsOverrides(getDraft())).toEqual({});
 
     const sidecarCombo = screen.getByRole('combobox', {
-      name: i18n.t('settings.client.openaiChatCompletionsRoundTripSidecar.title'),
+      name: i18n.t('settings.client.openaiChatCompletionsReasoning.roundTripSidecar.title'),
     });
     expect(sidecarCombo.textContent).toContain('thinking_blocks (Global)');
     fireEvent.click(sidecarCombo);
     fireEvent.click(await screen.findByRole('option', {
-      name: i18n.t('settings.client.openaiChatCompletionsRoundTripSidecar.options.off'),
+      name: i18n.t('settings.client.openaiChatCompletionsReasoning.roundTripSidecar.options.off'),
     }));
     expect(toClientSettingsOverrides(getDraft())).toEqual({
       openaiChatCompletionsRoundTripSidecar: 'off',
@@ -482,7 +487,7 @@ describe('ClientSettingsCards', () => {
     expect(toClientSettingsOverrides(getDraft())).toEqual({});
 
     const normalizeCombo = screen.getByRole('combobox', {
-      name: i18n.t('settings.client.openaiChatCompletionsNormalizeSameProtocolReasoning.title'),
+      name: i18n.t('settings.client.openaiChatCompletionsReasoning.normalizeSameProtocol.title'),
     });
     expect(normalizeCombo.textContent).toContain('On (Global)');
     fireEvent.click(normalizeCombo);
@@ -495,62 +500,42 @@ describe('ClientSettingsCards', () => {
     expect(toClientSettingsOverrides(getDraft())).toEqual({});
   });
 
-  it('applies and clears OpenAI Chat Completions client presets without touching unrelated overrides', async () => {
-    let changeCount = 0;
-    let latestDraft: ClientSettingsDraft = { randomizeUpstreams: true };
-
-    function Host() {
-      const [draft, setDraft] = useState<ClientSettingsDraft>(() => ({ randomizeUpstreams: true }));
-      return (
-        <ClientSettingsCards
-          disabled={false}
-          onChange={next => {
-            changeCount += 1;
-            latestDraft = next;
-            setDraft(next);
-          }}
-          parent={resolveClientSettings({
-            global: { openaiChatCompletionsReasoningTextField: 'reasoning' },
-          })}
-          savedEffectiveOpenAIResponsesRetentionSeconds={null}
-          scope="key"
-          value={draft}
-        />
-      );
-    }
-
-    renderInApp(
-      <OutcomeToastProvider>
-        <Host />
-      </OutcomeToastProvider>,
-    );
-
-    const presetTrigger = screen.getByRole('button', {
-      name: i18n.t('settings.client.openaiChatCompletionsPresets.trigger'),
+  it('applies presets, reveals child fields on Custom, and clears overrides via the header dropdown without touching unrelated settings', async () => {
+    const { getDraft } = renderCards({
+      initial: { randomizeUpstreams: true },
+      parentLayers: {
+        global: { openaiChatCompletionsReasoningTextField: 'reasoning' },
+      },
+      scope: 'key',
     });
-    const deepseekLabel = i18n.t('settings.client.openaiChatCompletionsPresets.items.deepseek');
-    const clearLabel = i18n.t('settings.client.openaiChatCompletionsPresets.clear');
 
-    fireEvent.click(presetTrigger);
-    expect(screen.queryByRole('menuitem', { name: clearLabel })).toBeNull();
-    fireEvent.click(await screen.findByRole('menuitemradio', { name: deepseekLabel }));
+    const headerTitle = i18n.t('settings.client.openaiChatCompletionsReasoning.title');
+    const headerCombo = screen.getByRole('combobox', { name: headerTitle });
+    const disclosure = screen.getByRole('button', { name: headerTitle });
+    const deepseekLabel = i18n.t('settings.client.openaiChatCompletionsReasoning.presets.deepseek');
+    const customLabel = i18n.t('settings.client.openaiChatCompletionsReasoning.custom');
 
-    expect(changeCount).toBe(1);
-    expect(toClientSettingsOverrides(latestDraft)).toEqual({
+    expect(headerCombo.textContent).toContain('Custom (Global)');
+    expect(disclosure.getAttribute('aria-expanded')).toBe('false');
+
+    fireEvent.click(headerCombo);
+    fireEvent.click(await screen.findByRole('option', { name: customLabel }));
+    expect(disclosure.getAttribute('aria-expanded')).toBe('true');
+    expect(toClientSettingsOverrides(getDraft())).toEqual({ randomizeUpstreams: true });
+
+    fireEvent.click(headerCombo);
+    fireEvent.click(await screen.findByRole('option', { name: deepseekLabel }));
+    expect(headerCombo.textContent).toContain(deepseekLabel);
+    expect(toClientSettingsOverrides(getDraft())).toEqual({
       randomizeUpstreams: true,
       openaiChatCompletionsReasoningTextField: 'reasoning_content',
       openaiChatCompletionsRoundTripSidecar: 'reasoning_details',
       openaiChatCompletionsNormalizeSameProtocolReasoning: true,
     });
 
-    fireEvent.click(presetTrigger);
-    const activeItem = await screen.findByRole('menuitemradio', { name: deepseekLabel });
-    expect(activeItem.getAttribute('aria-checked')).toBe('true');
-    fireEvent.click(activeItem);
-    expect(changeCount).toBe(1);
-
-    fireEvent.click(presetTrigger);
-    fireEvent.click(await screen.findByRole('menuitem', { name: clearLabel }));
-    expect(toClientSettingsOverrides(latestDraft)).toEqual({ randomizeUpstreams: true });
+    fireEvent.click(headerCombo);
+    fireEvent.click(await screen.findByRole('option', { name: 'Custom (Global)' }));
+    expect(toClientSettingsOverrides(getDraft())).toEqual({ randomizeUpstreams: true });
+    expect(headerCombo.textContent).toContain('Custom (Global)');
   });
 });
