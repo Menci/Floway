@@ -589,7 +589,7 @@ describe('DashboardAdminPlugins', () => {
     await waitFor(() => expect(screen.getByText('File read aborted by OS')).toBeTruthy());
   });
 
-  it('lists localized customModelMetadata contributions in Provides and deduplicates repeated upstream usage links', async () => {
+  it('lists customModelMetadata in Provides and deduplicates repeated upstream usage links', async () => {
     const plugin = makeReport({
       id: 'acme.meta',
       name: 'Acme Metadata',
@@ -601,23 +601,20 @@ describe('DashboardAdminPlugins', () => {
         version: '1.0.0',
         hostCompat: { hostContractEpoch: HOST_CONTRACT_EPOCH },
         contributions: {
-          customModelMetadata: [
-            { id: 'acme.meta:pricing', displayName: { en: 'Acme Pricing', 'zh-Hans': 'Acme 定价' } },
-            { id: 'acme.meta:limits', displayName: 'Acme Limits' },
-          ],
+          customModelMetadata: {},
         },
         server: { entry: 'server/index.mjs' },
       },
       inUse: [
         {
-          contributionType: 'customModelMetadata',
-          contributionId: 'acme.meta:pricing',
+          contributionType: 'upstream',
+          contributionId: 'custom',
           resourceId: 'up_custom_1',
           resourceName: 'OpenRouter Custom',
         },
         {
           contributionType: 'customModelMetadata',
-          contributionId: 'acme.meta:limits',
+          contributionId: 'acme.meta',
           resourceId: 'up_custom_1',
           resourceName: 'OpenRouter Custom',
         },
@@ -626,7 +623,7 @@ describe('DashboardAdminPlugins', () => {
 
     renderPluginsApp({ plugins: [plugin], error: null }, '/dashboard/admin/plugins/acme.meta');
 
-    expect(screen.getByText('Acme Pricing, Acme Limits')).toBeTruthy();
+    expect(screen.getByText('Custom model metadata')).toBeTruthy();
     const links = screen.getAllByRole('link', { name: 'OpenRouter Custom' });
     expect(links).toHaveLength(1);
     expect(links[0]!.getAttribute('href')).toBe('/dashboard/providers/upstreams/up_custom_1');
@@ -635,6 +632,6 @@ describe('DashboardAdminPlugins', () => {
     await act(async () => {
       await setLanguage('zh-Hans');
     });
-    expect(screen.getByText('Acme 定价, Acme Limits')).toBeTruthy();
+    expect(screen.getByText('Custom 模型元数据')).toBeTruthy();
   });
 });

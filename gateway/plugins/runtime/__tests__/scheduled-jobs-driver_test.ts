@@ -7,12 +7,13 @@ import {
   initPluginServerLoader,
   resetPluginServerLoaderForTesting,
 } from '../src/server-loader.ts';
-import { createPluginStorage } from '../src/storage.ts';
 import {
   createHostImport,
   HOST_CONTRACT_EPOCH,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
   type PluginBaseContext,
+  type PluginFileStore,
+  type PluginKvStore,
   type PluginManifest,
   type PluginScheduledJobHandler,
   type PluginServerContext,
@@ -47,7 +48,8 @@ const runSession = (
   const session = driver.createSetupSession(pluginId, manifest);
   const ctx: PluginServerContext & Record<string, unknown> = {
     pluginId,
-    ...createPluginStorage(pluginId),
+    kv: {} as PluginKvStore,
+    files: {} as PluginFileStore,
   };
   session.attachContext(ctx);
   const register = ctx.registerScheduledJob as (id: unknown, handler: unknown) => void;

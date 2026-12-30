@@ -317,7 +317,7 @@ describe('buildPluginArchive & checkPluginArchive', () => {
         name: 'Acme Meta',
         version: '0.1.0',
         contributions: {
-          customModelMetadata: [{ id: 'acme.meta:pricing', displayName: 'Pricing' }],
+          customModelMetadata: {},
         },
         web: { entry: './src/web/index.tsx' },
       });
@@ -332,6 +332,39 @@ describe('buildPluginArchive & checkPluginArchive', () => {
       ],
     });
   });
+
+  test('rejects missing named setup export (export default { setup }) offline', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'floway-builder-setup-check-'));
+    try {
+      mkdirSync(join(root, 'src/server'), { recursive: true });
+      writeFileSync(
+        join(root, 'src/server/index.ts'),
+        'export default { setup() {} };\n',
+        'utf8',
+      );
+      writeFileSync(
+        join(root, 'floway.plugin.ts'),
+        [
+          "import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';",
+          'export default defineFlowayPlugin({',
+          "  id: 'acme.bad-setup',",
+          "  name: 'Acme Bad Setup',",
+          "  version: '0.1.0',",
+          '  contributions: {},',
+          "  server: { entry: './src/server/index.ts' },",
+          '});',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+      await expect(buildPluginArchive({
+        configPath: join(root, 'floway.plugin.ts'),
+        writeArchive: false,
+      })).rejects.toThrow();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 30_000);
 
   test('rejects floway.plugin.ts declaring contributions.scheduledJobs without a server entry', () => {
     expect(() => parseFlowayPluginConfig({

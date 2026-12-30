@@ -1976,6 +1976,9 @@ const en = {
         downloadDescription: 'Save the installed `.flwplg` archive',
         uninstallUsedBy: 'Used by {{upstreams}}',
       },
+      provides: {
+        customModelMetadata: 'Custom model metadata',
+      },
       diagnostics: {
         errorCount_one: '{{count, number}} error',
         errorCount_other: '{{count, number}} errors',

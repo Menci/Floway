@@ -1,11 +1,12 @@
 import { CustomModelMetadataPluginDriver } from './plugins/custom-model-metadata-driver.ts';
 import { HOST_SERVER_IMPORT } from './plugins/host-modules.ts';
+import { ModelsCatalogPluginDriver } from './plugins/models-catalog-driver.ts';
 import { UpstreamPluginDriver } from './plugins/upstream-driver.ts';
 import { BUILTIN_UPSTREAM_REGISTRATIONS } from './upstreams/index.ts';
 import { createControlPlaneApp } from '@floway-dev/gateway-control-plane';
 import {
   mountDataPlane,
-  type DataPlaneWithUpstreamKind,
+  type DataPlaneWithPluginLease,
 } from '@floway-dev/gateway-data-plane';
 import {
   PluginManager,
@@ -37,6 +38,7 @@ export const createApp = (options?: CreateAppOptions) => {
     [
       new UpstreamPluginDriver(registry),
       new CustomModelMetadataPluginDriver(),
+      new ModelsCatalogPluginDriver(),
       scheduledJobsDriver,
     ],
     {
@@ -45,11 +47,11 @@ export const createApp = (options?: CreateAppOptions) => {
     },
   );
   const app = createControlPlaneApp(registry, pluginManager);
-  const withUpstreamKind: DataPlaneWithUpstreamKind | undefined =
+  const withPluginLease: DataPlaneWithPluginLease | undefined =
     options?.pluginManagerOptions?.activationMode === 'lazy'
-      ? (kind, bindings, fn) => pluginManager.withPluginLease({ upstreams: [kind] }, () => bindings, fn)
+      ? (requirements, bindings, fn) => pluginManager.withPluginLease(requirements, () => bindings, fn)
       : undefined;
-  mountDataPlane(app, withUpstreamKind === undefined ? undefined : { withUpstreamKind });
+  mountDataPlane(app, withPluginLease === undefined ? undefined : { withPluginLease });
   const createPluginScheduledJobExecutor = (
     bindings: { readonly repo: Repo; readonly fileStore: FileStore },
   ): PluginScheduledJobExecutor =>

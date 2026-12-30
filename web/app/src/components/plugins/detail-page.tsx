@@ -94,7 +94,7 @@ export function PluginDetailPage({
   const issue = describePluginIssue(plugin, clientEntry?.status, t);
   const diagnostics = mergePluginDiagnostics(plugin.diagnostics, clientEntry?.diagnostics ?? []);
   const displayName = pluginDisplayName(plugin, i18n.language);
-  const provides = pluginProvidesText(plugin, i18n.language);
+  const provides = pluginProvidesText(plugin, i18n.language, t);
   const uniqueUsage = dedupePluginUsageRefs(plugin.inUse);
   const usedBy = pluginUsedBySummary(uniqueUsage, t);
   const inUse = uniqueUsage.length > 0;

@@ -359,8 +359,8 @@ test('POST /api/upstreams/:id/list-models returns 409 with modelsCache on Upstre
     return Promise.reject(
       new UpstreamPluginDependencyUnavailableError(
         'customModelMetadata',
-        'acme.meta:pricing',
-        'Custom model metadata provider "acme.meta:pricing" is not loaded.',
+        'acme.meta',
+        'Custom model metadata provider "acme.meta" is not loaded.',
       ),
     );
   });
@@ -375,7 +375,7 @@ test('POST /api/upstreams/:id/list-models returns 409 with modelsCache on Upstre
       error: string;
       modelsCache: { fetchedAt: number | null; lastError: { message: string; at: number } | null; modelCount: number | null };
     };
-    assertEquals(body.error, 'Custom model metadata provider "acme.meta:pricing" is not loaded.');
+    assertEquals(body.error, 'Custom model metadata provider "acme.meta" is not loaded.');
     assertEquals(body.modelsCache.lastError?.message, body.error);
     assertEquals((await repo.upstreams.getById(record.id))?.modelsCache.lastError?.message, body.error);
     assertEquals(capturedSignal instanceof AbortSignal, true);

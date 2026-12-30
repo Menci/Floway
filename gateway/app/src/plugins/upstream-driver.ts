@@ -9,7 +9,6 @@ import type {
   ContributionActivationSummary,
   ContributionSetupSession,
   ContributionUpdateValidationResult,
-  PluginContributionDescriptor,
   PluginContributionDriver,
   PluginManifestEntry,
 } from '@floway-dev/gateway-plugins';
@@ -45,7 +44,7 @@ const VALID_CATALOG_MODES: ReadonlySet<UpstreamCatalogMode> = new Set([
 
 const SMOKE_ROUTE_DEPS: UpstreamControlPlaneRouteDeps = {
   fullUpstreamActionError: () => Promise.reject(new Error('Route smoke test must not invoke fullUpstreamActionError during setup')),
-  listAvailableServerContributions: () => Promise.reject(new Error('Route smoke test must not invoke listAvailableServerContributions during setup')),
+  listPluginsWithContribution: () => Promise.reject(new Error('Route smoke test must not invoke listPluginsWithContribution during setup')),
   saveUpstream: () => Promise.reject(new Error('Route smoke test must not invoke saveUpstream during setup')),
 };
 
@@ -340,13 +339,6 @@ export class UpstreamPluginDriver implements PluginContributionDriver<Pick<Repo,
   readonly type = 'upstreams' as const;
 
   constructor(private readonly controlPlaneRegistry: UpstreamControlPlaneRegistry) {}
-
-  listDeclaredContributions(manifest: PluginManifest): readonly PluginContributionDescriptor[] {
-    return (manifest.contributions.upstreams ?? []).map(({ kind, displayName }) => ({
-      id: kind,
-      displayName,
-    }));
-  }
 
   async inspectUsage(
     manifests: ReadonlyMap<string, PluginManifest>,

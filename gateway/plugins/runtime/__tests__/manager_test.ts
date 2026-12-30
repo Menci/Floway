@@ -20,6 +20,7 @@ import {
   HOST_COMPAT_TABLE,
   HOST_CONTRACT_EPOCH,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
+  pluginManifestSchema,
   resolvePluginLocalizedText,
   type HostCompatTable,
   type PluginLeaseRequirements,
@@ -40,13 +41,6 @@ class FakeContributionDriver implements PluginContributionDriver {
   readonly type = 'upstreams' as const;
   readonly activeByKind = new Map<string, string>();
   readonly commitChanges = vi.fn<() => void>();
-
-  listDeclaredContributions(manifest: PluginManifest) {
-    return (manifest.contributions.upstreams ?? []).map(entry => ({
-      id: entry.kind,
-      displayName: entry.displayName,
-    }));
-  }
 
   async inspectUsage(
     manifests: ReadonlyMap<string, PluginManifest>,
@@ -940,6 +934,52 @@ describe('PluginManager', () => {
     }
   });
 
+  test('caches parsed stored manifests by (pluginId, sha256) across repeated lazy leases and invalidates on update', async () => {
+    const lazyDriver = new FakeContributionDriver();
+    const lazyManager = new PluginManager([lazyDriver], {
+      hostImport: EMPTY_HOST_IMPORT,
+      activationMode: 'lazy',
+    });
+
+    const v1Bytes = packArchive(makeManifest({ id: 'acme-plugin', version: '1.0.0' }));
+    await lazyManager.installOrUpdate(v1Bytes, repo, fileStore);
+
+    const safeParseSpy = vi.spyOn(pluginManifestSchema, 'safeParse');
+    try {
+      for (let i = 0; i < 3; i += 1) {
+        await lazyManager.withPluginLease(
+          { upstreams: ['acme-plugin:acme'] },
+          () => ({ repo, fileStore }),
+          async () => {
+            expect(lazyDriver.activeByKind.get('acme-plugin:acme')).toBe('acme-plugin');
+          },
+        );
+      }
+      // First lease parses twice: once for the stored manifest and once during cold-activation archive unpack.
+      expect(safeParseSpy).toHaveBeenCalledTimes(2);
+
+      const v2Bytes = packArchive(makeManifest({ id: 'acme-plugin', version: '2.0.0' }), {
+        'server/index.mjs': 'export default () => ({ setup() { /* v2 */ } });',
+      });
+      await lazyManager.installOrUpdate(v2Bytes, repo, fileStore);
+      safeParseSpy.mockClear();
+
+      for (let i = 0; i < 3; i += 1) {
+        await lazyManager.withPluginLease(
+          { upstreams: ['acme-plugin:acme'] },
+          () => ({ repo, fileStore }),
+          async () => {
+            expect(lazyDriver.activeByKind.get('acme-plugin:acme')).toBe('acme-plugin');
+          },
+        );
+      }
+      expect(safeParseSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      safeParseSpy.mockRestore();
+      lazyManager.resetForTesting();
+    }
+  });
+
   test('blocks storage I/O during both validateArchive and eager installOrUpdate setup(ctx), enables handles after activation, and cascades cleanup on uninstall', async () => {
     initRepo(repo);
     initFileStore(fileStore);
@@ -1027,7 +1067,7 @@ describe('PluginManager', () => {
     expect(await fileStore.get(alphaBlobKey)).toBeNull();
   });
 
-  test('listAvailableServerContributions reads stored reports lazily and reconciles live host compatibility', async () => {
+  test('listServerPluginsWithContribution reads stored reports lazily and reconciles live host compatibility', async () => {
     const customTable: HostCompatTable = {
       hostContractEpoch: HOST_CONTRACT_EPOCH,
       packages: {
@@ -1067,8 +1107,10 @@ describe('PluginManager', () => {
       });
     };
 
+    const standbyName = { en: 'Standby Plugin', 'zh-Hans': '待机插件' };
     await insertStored('standby-plugin', makeManifest({
       id: 'standby-plugin',
+      name: standbyName,
       contributions: { upstreams: [{ kind: 'standby-plugin:ok', displayName: 'Standby OK' }] },
       hostCompat: {
         hostContractEpoch: HOST_CONTRACT_EPOCH,
@@ -1096,9 +1138,9 @@ describe('PluginManager', () => {
       },
     }), { serverStatus: 'active' });
 
-    const available = await lazyManager.listAvailableServerContributions(repo, 'upstreams');
+    const available = await lazyManager.listServerPluginsWithContribution(repo, 'upstreams');
     expect(available).toEqual([
-      { id: 'standby-plugin:ok', displayName: 'Standby OK', pluginId: 'standby-plugin' },
+      { id: 'standby-plugin', name: standbyName },
     ]);
     expect(lazyManager.getActiveServerPluginIdsForTesting()).toEqual([]);
   });

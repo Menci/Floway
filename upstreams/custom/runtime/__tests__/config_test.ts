@@ -167,14 +167,15 @@ test('metadataProviders normalizes empty values to undefined, preserves order, a
   expect(
     assertCustomUpstreamRecord({
       ...baseRecord,
-      config: withProviders(['acme.meta:second', 'acme.meta:first']),
+      config: withProviders(['beta.meta', 'acme.meta']),
     }).config.metadataProviders,
-  ).toEqual(['acme.meta:second', 'acme.meta:first']);
+  ).toEqual(['beta.meta', 'acme.meta']);
 
   for (const invalid of [
-    'acme.meta:first',
-    ['bare-slug'],
-    ['acme.meta:dup', 'acme.meta:dup'],
+    'acme.meta',
+    ['Bad_Id'],
+    ['acme.meta:slug'],
+    ['acme.meta', 'acme.meta'],
   ]) {
     assertThrows(
       () => assertCustomUpstreamRecord({ ...baseRecord, config: withProviders(invalid) }),

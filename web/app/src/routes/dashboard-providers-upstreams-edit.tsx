@@ -19,9 +19,9 @@ export async function clientLoader({ params, request }: Route.ClientLoaderArgs) 
   }
   if (recordResult.error) throw new Error(recordResult.error.message);
   if (recordResult.data.editLevel === 'off' && !recordResult.data.view) throw redirect('/dashboard/providers/upstreams');
-  const [, , aux] = await Promise.all([
-    ensureUpstreamKindsResolved([recordResult.data.kind]),
-    preloadUpstreamKindEditor(recordResult.data.kind),
+  const [, aux] = await Promise.all([
+    ensureUpstreamKindsResolved([recordResult.data.kind])
+      .then(() => preloadUpstreamKindEditor(recordResult.data.kind, request.signal)),
     loadEditorAux(params.id),
   ]);
   return {

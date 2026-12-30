@@ -90,16 +90,15 @@ const buildZipArchive = (entries: Readonly<Record<string, string>>): Uint8Array 
 };
 
 const PLUGIN_ID = 'acme.catalog-meta';
-const PROVIDER_ID = `${PLUGIN_ID}:pricing`;
-const PROVIDER_DISPLAY_NAME = { en: 'Acme Pricing', 'zh-Hans': 'Acme 定价' };
+const PLUGIN_NAME = { en: 'Acme Catalog Meta', 'zh-Hans': 'Acme 目录元数据' };
 
 const makeMetaManifest = (): PluginManifest => ({
   schemaVersion: PLUGIN_MANIFEST_SCHEMA_VERSION,
   id: PLUGIN_ID,
-  name: 'Acme Catalog Meta',
+  name: PLUGIN_NAME,
   version: '1.0.0',
   hostCompat: { hostContractEpoch: HOST_CONTRACT_EPOCH },
-  contributions: { customModelMetadata: [{ id: PROVIDER_ID, displayName: PROVIDER_DISPLAY_NAME }] },
+  contributions: { customModelMetadata: {} },
   server: { entry: 'server/index.mjs' },
 });
 
@@ -110,7 +109,7 @@ const packMetaPlugin = (manifest: PluginManifest): Uint8Array =>
   });
 
 interface MetaPluginContext extends PluginServerContext {
-  readonly registerCustomModelMetadata: (id: string, enricher: CustomModelMetadataEnricher) => void;
+  readonly registerCustomModelMetadata: (enricher: CustomModelMetadataEnricher) => void;
 }
 
 const installMetaPluginLoader = (
@@ -138,7 +137,7 @@ describe('custom model metadata provider integration', () => {
   test('enforces auth and non-admin read access on /metadata-providers and returns 409 Conflict with modelsCache when the provider plugin is disabled', async () => {
     const { repo, adminSession } = await setupAppTest({ upstream: null });
     installMetaPluginLoader(ctx => {
-      ctx.registerCustomModelMetadata(PROVIDER_ID, entries => entries.map(entry => entry.model));
+      ctx.registerCustomModelMetadata(entries => entries.map(entry => entry.model));
     });
 
     expect((await requestApp('/api/upstreams/custom/metadata-providers', {})).status).toBe(401);
@@ -159,7 +158,7 @@ describe('custom model metadata provider integration', () => {
     });
     expect(listRes.status).toBe(200);
     expect(await listRes.json()).toEqual({
-      providers: [{ id: PROVIDER_ID, displayName: PROVIDER_DISPLAY_NAME, pluginId: PLUGIN_ID }],
+      providers: [{ id: PLUGIN_ID, name: PLUGIN_NAME }],
     });
 
     const createRes = await requestApp('/api/upstreams', {
@@ -179,14 +178,14 @@ describe('custom model metadata provider integration', () => {
           endpoints: { openaiChatCompletions: {} },
           ingressHeadersRules: [],
           modelsFetch: { enabled: true, authStyle: 'bearer' },
-          metadataProviders: [PROVIDER_ID],
+          metadataProviders: [PLUGIN_ID],
         },
         proxy_fallback_list: MOCKED_FETCH_EGRESS,
       }),
     });
     expect(createRes.status).toBe(201);
     const created = (await createRes.json()) as { id: string; config: { metadataProviders?: string[] } };
-    expect(created.config.metadataProviders).toEqual([PROVIDER_ID]);
+    expect(created.config.metadataProviders).toEqual([PLUGIN_ID]);
 
     const disableRes = await requestApp(`/api/plugins/${PLUGIN_ID}`, {
       method: 'PATCH',
@@ -234,7 +233,7 @@ describe('custom model metadata provider integration', () => {
     const { repo, adminSession } = await lazyHarness.setupAppTest({ upstream: null });
     const fileStore = getFileStore();
     installMetaPluginLoader(ctx => {
-      ctx.registerCustomModelMetadata(PROVIDER_ID, async (entries, metaCtx) => {
+      ctx.registerCustomModelMetadata(async (entries, metaCtx) => {
         expect(metaCtx.pluginId).toBe(PLUGIN_ID);
         const count = await metaCtx.kv.increment('refresh-count');
         return entries.map(({ model, rawItem }): UpstreamModelConfig => {
@@ -259,14 +258,14 @@ describe('custom model metadata provider integration', () => {
     });
     expect(installRes.status).toBe(201);
     expect(lazyManager.getActiveServerPluginIdsForTesting()).toEqual([]);
-    expect(customModelMetadataRegistry.find(PROVIDER_ID)).toBeUndefined();
+    expect(customModelMetadataRegistry.find(PLUGIN_ID)).toBeUndefined();
 
     const optionsRes = await lazyHarness.requestApp('/api/upstreams/custom/metadata-providers', {
       headers: { 'x-floway-session': adminSession },
     });
     expect(optionsRes.status).toBe(200);
     expect(await optionsRes.json()).toEqual({
-      providers: [{ id: PROVIDER_ID, displayName: PROVIDER_DISPLAY_NAME, pluginId: PLUGIN_ID }],
+      providers: [{ id: PLUGIN_ID, name: PLUGIN_NAME }],
     });
     expect(lazyManager.getActiveServerPluginIdsForTesting()).toEqual([]);
 
@@ -288,7 +287,7 @@ describe('custom model metadata provider integration', () => {
           endpoints: { openaiChatCompletions: {} },
           ingressHeadersRules: [],
           modelsFetch: { enabled: true, authStyle: 'bearer' },
-          metadataProviders: [PROVIDER_ID],
+          metadataProviders: [PLUGIN_ID],
         },
         proxy_fallback_list: MOCKED_FETCH_EGRESS,
       }),

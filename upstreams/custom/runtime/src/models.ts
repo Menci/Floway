@@ -356,7 +356,7 @@ export const projectCustomModelsWithMetadataProviders = async (
 
   for (let providerIndex = 0; providerIndex < resolvedProviders.length; providerIndex++) {
     effectiveSignal.throwIfAborted();
-    const { id, pluginId, enricher, storage } = resolvedProviders[providerIndex]!;
+    const { pluginId, enricher, storage } = resolvedProviders[providerIndex]!;
     const isLastProvider = providerIndex === resolvedProviders.length - 1;
     const ctx: CustomModelMetadataContext = {
       pluginId,
@@ -369,7 +369,7 @@ export const projectCustomModelsWithMetadataProviders = async (
     };
 
     const enriched = await invokeEnricher(enricher, entries, ctx, isLastProvider);
-    const validatedModels = validateEnrichedModels(enriched, id);
+    const validatedModels = validateEnrichedModels(enriched, pluginId);
     const previousByUpstreamId = new Map(entries.map(entry => [entry.model.upstreamModelId, entry]));
     entries = validatedModels.map(model => {
       const previous = previousByUpstreamId.get(model.upstreamModelId);

@@ -2,8 +2,6 @@ export {
   type ContributionActivationSummary,
   type ContributionSetupSession,
   type ContributionUpdateValidationResult,
-  type DeclaredServerContribution,
-  type PluginContributionDescriptor,
   type PluginContributionDriver,
   type PluginManifestEntry,
 } from './contribution-driver.ts';
@@ -12,6 +10,7 @@ export {
   PluginOperationError,
   type InstallOrUpdatePluginResult,
   type PluginActivationMode,
+  type PluginContributionSummary,
   type PluginManagerOptions,
   type PluginOperationErrorCode,
   type PluginWebAssetUrlBuilder,

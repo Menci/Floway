@@ -9,7 +9,7 @@ import {
   type BlueprintUpstreamRecordBase,
   type DashboardUpstreamRecordBase,
   type FullUpstreamActionErrorFn,
-  type ListAvailableServerContributionsFn,
+  type ListPluginsWithContributionFn,
   type SaveUpstreamFn,
   type SerializedUpstreamRecordBase,
   type UpstreamControlPlaneRouteDeps,
@@ -226,7 +226,7 @@ export const createVendorControlPlaneRouteTestApp = (
   registration: AnyUpstreamControlPlaneRegistration,
   options: {
     readonly fullUpstreamActionError?: FullUpstreamActionErrorFn;
-    readonly listAvailableServerContributions?: ListAvailableServerContributionsFn;
+    readonly listPluginsWithContribution?: ListPluginsWithContributionFn;
     readonly saveUpstream?: SaveUpstreamFn;
   } = {},
 ) => {
@@ -260,7 +260,7 @@ export const createVendorControlPlaneRouteTestApp = (
 
   const deps: UpstreamControlPlaneRouteDeps = {
     fullUpstreamActionError: options.fullUpstreamActionError ?? defaultFullUpstreamActionError,
-    listAvailableServerContributions: options.listAvailableServerContributions ?? (async () => []),
+    listPluginsWithContribution: options.listPluginsWithContribution ?? (async () => []),
     saveUpstream: options.saveUpstream ?? defaultSaveUpstream,
   };
 

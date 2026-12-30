@@ -1,6 +1,4 @@
 import type {
-  DeclaredServerContribution,
-  PluginContributionDescriptor,
   PluginDiagnosticItem,
   PluginLeaseRequirements,
   PluginManifest,
@@ -8,11 +6,6 @@ import type {
   PluginUsageRef,
 } from '@floway-dev/gateway-plugins-shared';
 import type { Repo } from '@floway-dev/gateway-repo';
-
-export type {
-  DeclaredServerContribution,
-  PluginContributionDescriptor,
-};
 
 export type ContributionUpdateValidationResult =
   | { readonly ok: true }
@@ -71,5 +64,4 @@ export interface PluginContributionDriver<TRepo = Repo> {
     repo: TRepo,
     requirements?: PluginLeaseRequirements,
   ): Promise<readonly string[]>;
-  listDeclaredContributions?(manifest: PluginManifest): readonly PluginContributionDescriptor[];
 }

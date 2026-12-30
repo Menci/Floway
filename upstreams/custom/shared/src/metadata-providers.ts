@@ -1,12 +1,12 @@
 import type { CustomAuthStyle } from './models-fetch.ts';
 import {
-  isNamespacedContributionId,
+  PLUGIN_ID_PATTERN,
   type PluginServerContext,
 } from '@floway-dev/plugin-contracts';
 import type { UpstreamModelConfig } from '@floway-dev/upstream-shared';
 
 export const isValidCustomModelMetadataProviderId = (value: unknown): value is string =>
-  typeof value === 'string' && isNamespacedContributionId(value);
+  typeof value === 'string' && PLUGIN_ID_PATTERN.test(value);
 
 /**
  * Execution context passed to a {@link CustomModelMetadataEnricher} during a
@@ -32,7 +32,7 @@ export interface CustomModelMetadataEntry {
 
 /**
  * Batch metadata enricher registered by a plugin for `custom` upstreams via
- * `ctx.registerCustomModelMetadata(id, enricher)`.
+ * `ctx.registerCustomModelMetadata(enricher)`.
  *
  * Attached enrichers run sequentially in `config.metadataProviders` order,
  * excluding manual model overrides. Each entry provides a clone of the current

@@ -81,12 +81,17 @@ export const pluginDescription = (plugin: PluginRuntimeReport, language: string)
     ? resolvePluginLocalizedText(plugin.manifest.description, language)
     : '';
 
-export const pluginProvidesText = (plugin: PluginRuntimeReport, language: string): string =>
+export const pluginProvidesText = (
+  plugin: PluginRuntimeReport,
+  language: string,
+  t: TFunction,
+): string =>
   [
     ...(plugin.manifest?.contributions.upstreams ?? []).map(upstream =>
       resolvePluginLocalizedText(upstream.displayName, language)),
-    ...(plugin.manifest?.contributions.customModelMetadata ?? []).map(provider =>
-      resolvePluginLocalizedText(provider.displayName, language)),
+    ...(plugin.manifest?.contributions.customModelMetadata !== undefined
+      ? [t('plugins.provides.customModelMetadata')]
+      : []),
   ].join(', ');
 
 export const sortPluginsByDisplayName = (

@@ -1,4 +1,8 @@
 import type {
+  ModelsCatalogFormatter,
+  ModelsCatalogTransform,
+} from '@floway-dev/gateway-data-plane/models-catalog';
+import type {
   PluginBaseContext,
   PluginScheduledJobHandler,
   PluginServerContext,
@@ -9,9 +13,14 @@ export interface UpstreamPluginContext<TRegistration = unknown> extends PluginSe
   readonly registerUpstream: (registration: TRegistration) => void;
 }
 
+export interface ModelsCatalogPluginContext extends PluginServerContext {
+  readonly registerModelsTransform: (id: string, transform: ModelsCatalogTransform) => void;
+  readonly registerModelsFormatter: (id: string, formatter: ModelsCatalogFormatter) => void;
+}
+
 export interface ServerPluginContext<TUpstreamRegistration = unknown>
-  extends UpstreamPluginContext<TUpstreamRegistration> {
-  readonly registerCustomModelMetadata: (id: string, enricher: CustomModelMetadataEnricher) => void;
+  extends UpstreamPluginContext<TUpstreamRegistration>, ModelsCatalogPluginContext {
+  readonly registerCustomModelMetadata: (enricher: CustomModelMetadataEnricher) => void;
   readonly registerScheduledJob: (id: string, handler: PluginScheduledJobHandler) => void;
 }
 

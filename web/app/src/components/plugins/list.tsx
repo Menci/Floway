@@ -301,7 +301,7 @@ function PluginMetaTooltip({
   const { t, i18n } = useTranslation();
   const styles = useStyles();
   const issue = describePluginIssue(plugin, clientStatus, t);
-  const provides = pluginProvidesText(plugin, i18n.language);
+  const provides = pluginProvidesText(plugin, i18n.language, t);
   const uniqueUsage = dedupePluginUsageRefs(plugin.inUse);
   const author = plugin.manifest?.author?.trim() ?? '';
   const description = pluginDescription(plugin, i18n.language);

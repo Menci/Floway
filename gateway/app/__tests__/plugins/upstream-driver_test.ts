@@ -145,6 +145,12 @@ interface TestUpstreamPluginContext {
   readonly registerUpstream: (registration: AnyUpstreamControlPlaneRegistration) => void;
 }
 
+const makeTestServerContext = (pluginId: string): PluginServerContext & Record<string, unknown> => ({
+  pluginId,
+  kv: {} as PluginKvStore,
+  files: {} as PluginFileStore,
+});
+
 const runDriverSession = (
   driver: UpstreamPluginDriver,
   pluginId: string,
@@ -153,11 +159,7 @@ const runDriverSession = (
   mode: 'preflight' | 'activate',
 ) => {
   const session = driver.createSetupSession(pluginId, manifest);
-  const ctx: PluginServerContext & Record<string, unknown> = {
-    pluginId,
-    kv: {} as PluginKvStore,
-    files: {} as PluginFileStore,
-  };
+  const ctx = makeTestServerContext(pluginId);
   session.attachContext(ctx);
   for (const reg of registrations) {
     (ctx as unknown as TestUpstreamPluginContext).registerUpstream(reg as AnyUpstreamControlPlaneRegistration);

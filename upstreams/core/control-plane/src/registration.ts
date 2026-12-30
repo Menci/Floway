@@ -6,7 +6,7 @@ import { upstreamBaseFields } from './schemas.ts';
 import type { StoredUpstreamRecord, User } from '@floway-dev/gateway-repo';
 import type { AuthVars } from '@floway-dev/gateway-runtime';
 import type { BackgroundScheduler } from '@floway-dev/platform';
-import type { DeclaredServerContribution } from '@floway-dev/plugin-contracts';
+import type { PluginLocalizedText } from '@floway-dev/plugin-contracts';
 import {
   type ProxyFallbackEntry,
   type UpstreamKind,
@@ -42,15 +42,18 @@ export type FullUpstreamActionErrorFn = (
   upstreamId: string,
 ) => Promise<{ status: 403 | 404; error: string } | null>;
 
-export type { DeclaredServerContribution };
+export interface PluginContributionSummary {
+  readonly id: string;
+  readonly name: PluginLocalizedText;
+}
 
-export type ListAvailableServerContributionsFn = (
+export type ListPluginsWithContributionFn = (
   contributionType: string,
-) => Promise<readonly DeclaredServerContribution[]>;
+) => Promise<readonly PluginContributionSummary[]>;
 
 export interface UpstreamControlPlaneRouteDeps {
   readonly fullUpstreamActionError: FullUpstreamActionErrorFn;
-  readonly listAvailableServerContributions: ListAvailableServerContributionsFn;
+  readonly listPluginsWithContribution: ListPluginsWithContributionFn;
   readonly saveUpstream: SaveUpstreamFn;
 }
 

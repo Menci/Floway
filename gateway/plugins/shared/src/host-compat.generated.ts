@@ -7,6 +7,19 @@ import { HOST_CONTRACT_EPOCH } from './manifest.ts';
 export const HOST_COMPAT_TABLE: HostCompatTable = {
   hostContractEpoch: HOST_CONTRACT_EPOCH,
   packages: {
+    '@floway-dev/gateway-data-plane/models-catalog': {
+      CatalogUpstreamMeta: 'a8218839c1',
+      ModelsCatalogApiKey: 'f930d5c454',
+      ModelsCatalogContribution: '85da22de20',
+      ModelsCatalogEntry: '393d2aa8eb',
+      ModelsCatalogFormatter: 'e843310c09',
+      ModelsCatalogRequestContext: '72e5945632',
+      ModelsCatalogTransform: '4bd680f156',
+      ModelsCatalogUser: '1198562973',
+      PublicModel: 'fcca6ff48b',
+      PublicModelAliasedFrom: '337452f086',
+      UpstreamModel: '936cfa56d7',
+    },
     '@floway-dev/gateway-plugins-shared': {
       PluginBaseContext: '4483b2ff05',
       PluginFileStore: 'ac17799b77',
@@ -584,7 +597,7 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       AnyUpstreamControlPlaneRegistration: 'faec132b89',
       BlueprintUpstreamRecordBase: 'fb8cb78646',
       SerializedUpstreamRecordBase: 'df23b7f8a7',
-      UpstreamControlPlaneRouteDeps: '8d56abae8c',
+      UpstreamControlPlaneRouteDeps: '17c48e6e7b',
       cloneValue: '33f8d0dd8a',
       createUpstreamControlPlaneRegistry: 'd0dc17b8cd',
       defineUpstreamControlPlaneRegistration: '4c5d08d564',
@@ -696,7 +709,7 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       SEVEN_DAY_WINDOW_MINUTES: '78e0158fa0',
       UpstreamConfigSectionProps: '2ced3fc575',
       UpstreamKindIcon: 'bbd555fe30',
-      UpstreamWebRegistration: 'e370828040',
+      UpstreamWebRegistration: '7f05115974',
       WALL_CLOCK_REFRESH_MS: '102b77fa85',
       blockedSignal: 'f6a7cf07c3',
       clearPkce: '3fc1b5e32a',

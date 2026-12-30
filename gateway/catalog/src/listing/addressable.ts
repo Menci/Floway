@@ -11,11 +11,10 @@ import {
   mergeIntoCatalog,
   sortByModelId,
   type CatalogAccumulator,
-  type CatalogUpstreamMeta,
   type InternalModel,
-  type ModelContribution,
 } from '../upstreams/catalog.ts';
 import { type AccessEvaluation, type AccessResolver, createAccessResolver, type ModelUsePlan } from '@floway-dev/gateway-access-control';
+import type { CatalogUpstreamMeta, ModelsCatalogContribution } from '@floway-dev/gateway-contracts';
 import { getRepo } from '@floway-dev/gateway-repo';
 import type {
   CatalogUpstreamRow,
@@ -41,7 +40,7 @@ export interface AddressableIdEntry {
   readonly upstreams: readonly CatalogUpstreamMeta[];
   // Per-upstream raw UpstreamModel contributions (preserving multi-kind rows
   // on the same upstream) for downstream consumers such as Codex synthesis.
-  readonly contributions: readonly ModelContribution[];
+  readonly contributions: readonly ModelsCatalogContribution[];
 }
 
 // Project the listed (real-catalog) `InternalModel`s out of an addressable

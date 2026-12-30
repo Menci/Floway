@@ -72,13 +72,33 @@ export const pluginUpstreamContributionSchema = z.object({
   overridesBuiltin: z.boolean().exactOptional(),
 }).strict();
 
-const pluginCustomModelMetadataContributionSchema = z.object({
+const pluginCustomModelMetadataContributionSchema = z.object({}).strict();
+
+const pluginModelsCatalogContributionEntrySchema = z.object({
   id: z.string().refine(
     isNamespacedContributionId,
-    { message: 'Custom model metadata provider id must be "<pluginId>:<slug>"' },
+    { message: 'Models catalog contribution id must be "<pluginId>:<slug>"' },
   ),
-  displayName: pluginLocalizedTextSchema,
+  order: z.number().int().exactOptional(),
 }).strict();
+
+const pluginModelsCatalogContributionsSchema = z.object({
+  transforms: z.array(pluginModelsCatalogContributionEntrySchema)
+    .min(1, 'contributions.modelsCatalog.transforms must contain at least one transform when provided')
+    .exactOptional(),
+  formatters: z.array(pluginModelsCatalogContributionEntrySchema)
+    .min(1, 'contributions.modelsCatalog.formatters must contain at least one formatter when provided')
+    .exactOptional(),
+}).strict().refine(
+  catalog => catalog.transforms !== undefined || catalog.formatters !== undefined,
+  { message: 'contributions.modelsCatalog must declare at least one transform or formatter' },
+).refine(
+  catalog => catalog.transforms === undefined || hasUniqueKeys(catalog.transforms, entry => entry.id),
+  { message: 'contributions.modelsCatalog.transforms contains duplicate transform ids' },
+).refine(
+  catalog => catalog.formatters === undefined || hasUniqueKeys(catalog.formatters, entry => entry.id),
+  { message: 'contributions.modelsCatalog.formatters contains duplicate formatter ids' },
+);
 
 const pluginScheduledJobContributionSchema = z.object({
   id: z.string().refine(
@@ -93,9 +113,8 @@ const pluginScheduledJobContributionSchema = z.object({
 
 const pluginContributionsSchema = z.object({
   upstreams: z.array(pluginUpstreamContributionSchema).exactOptional(),
-  customModelMetadata: z.array(pluginCustomModelMetadataContributionSchema)
-    .min(1, 'contributions.customModelMetadata must contain at least one entry when provided')
-    .exactOptional(),
+  customModelMetadata: pluginCustomModelMetadataContributionSchema.exactOptional(),
+  modelsCatalog: pluginModelsCatalogContributionsSchema.exactOptional(),
   scheduledJobs: z.array(pluginScheduledJobContributionSchema)
     .min(1, 'contributions.scheduledJobs must contain at least one job when provided')
     .exactOptional(),
@@ -108,16 +127,6 @@ const pluginContributionsSchema = z.object({
       code: 'custom',
       path: ['upstreams'],
       message: 'contributions.upstreams contains duplicate upstream kinds',
-    });
-  }
-  if (
-    contributions.customModelMetadata !== undefined
-    && !hasUniqueKeys(contributions.customModelMetadata, provider => provider.id)
-  ) {
-    ctx.addIssue({
-      code: 'custom',
-      path: ['customModelMetadata'],
-      message: 'contributions.customModelMetadata contains duplicate provider ids',
     });
   }
   if (
@@ -138,6 +147,13 @@ export const validatePluginContributions = (
   hasServerEntry: boolean,
   ctx: z.RefinementCtx,
 ): void => {
+  if (contributions.modelsCatalog !== undefined && !hasServerEntry) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['contributions', 'modelsCatalog'],
+      message: 'contributions.modelsCatalog requires a server entry',
+    });
+  }
   for (const [index, upstream] of (contributions.upstreams ?? []).entries()) {
     if (!PLUGIN_CONTRIBUTION_ID_PATTERN.test(upstream.kind)) continue;
     if (upstream.overridesBuiltin === true) {
@@ -159,24 +175,25 @@ export const validatePluginContributions = (
       });
     }
   }
+  for (const [section, label] of [['transforms', 'transform'], ['formatters', 'formatter']] as const) {
+    for (const [index, entry] of (contributions.modelsCatalog?.[section] ?? []).entries()) {
+      if (!isNamespacedContributionId(entry.id)) continue;
+      if (!isOwnedNamespacedContributionId(pluginId, entry.id)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['contributions', 'modelsCatalog', section, index, 'id'],
+          message: `Models catalog ${label} id "${entry.id}" must be namespaced as "${pluginId}:<slug>".`,
+        });
+      }
+    }
+  }
 
-  const customModelMetadata = contributions.customModelMetadata ?? [];
-  if (customModelMetadata.length > 0 && !hasServerEntry) {
+  if (contributions.customModelMetadata !== undefined && !hasServerEntry) {
     ctx.addIssue({
       code: 'custom',
       path: ['contributions', 'customModelMetadata'],
-      message: 'contributions.customModelMetadata requires a server entry.',
+      message: 'contributions.customModelMetadata requires a server entry',
     });
-  }
-  for (const [index, provider] of customModelMetadata.entries()) {
-    if (!isNamespacedContributionId(provider.id)) continue;
-    if (!isOwnedNamespacedContributionId(pluginId, provider.id)) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['contributions', 'customModelMetadata', index, 'id'],
-        message: `Custom model metadata provider id "${provider.id}" must be namespaced as "${pluginId}:<slug>".`,
-      });
-    }
   }
 
   const scheduledJobs = contributions.scheduledJobs ?? [];
@@ -240,9 +257,14 @@ export interface PluginUpstreamContribution {
   readonly displayName: PluginLocalizedText;
   readonly overridesBuiltin?: boolean;
 }
-export interface PluginCustomModelMetadataContribution {
+export type PluginCustomModelMetadataContribution = Readonly<Record<string, never>>;
+export interface PluginModelsCatalogContributionEntry {
   readonly id: string;
-  readonly displayName: PluginLocalizedText;
+  readonly order?: number;
+}
+export interface PluginModelsCatalogContributions {
+  readonly transforms?: readonly PluginModelsCatalogContributionEntry[];
+  readonly formatters?: readonly PluginModelsCatalogContributionEntry[];
 }
 export interface PluginScheduledJobContribution {
   /** Namespaced job identifier (`<pluginId>:<slug>`), matched during server `setup(ctx)`. */
@@ -252,7 +274,8 @@ export interface PluginScheduledJobContribution {
 }
 export interface PluginContributions {
   readonly upstreams?: readonly PluginUpstreamContribution[];
-  readonly customModelMetadata?: readonly PluginCustomModelMetadataContribution[];
+  readonly customModelMetadata?: PluginCustomModelMetadataContribution;
+  readonly modelsCatalog?: PluginModelsCatalogContributions;
   readonly scheduledJobs?: readonly PluginScheduledJobContribution[];
 }
 export type PluginHostCompat = {

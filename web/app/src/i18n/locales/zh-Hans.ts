@@ -1943,6 +1943,9 @@ const zhHansCN = {
         downloadDescription: '保存已安装的 `.flwplg` 插件包',
         uninstallUsedBy: '正被 {{upstreams}} 使用',
       },
+      provides: {
+        customModelMetadata: 'Custom 模型元数据',
+      },
       diagnostics: {
         errorCount_other: '{{count, number}} 个错误',
         warningCount_other: '{{count, number}} 个警告',

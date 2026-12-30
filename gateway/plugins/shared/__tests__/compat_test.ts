@@ -268,7 +268,7 @@ describe('host contract type registry & compatibility evaluation', () => {
     expect(withUpstreamsWeb['@floway-dev/upstream-web']?.has('UpstreamWebRegistration')).toBe(true);
 
     const withMetaServer = collectRequiredHostContractTypes('server', {
-      customModelMetadata: [{ id: 'acme.demo:pricing', displayName: 'Pricing' }],
+      customModelMetadata: {},
     });
     expect(Object.keys(withMetaServer).sort()).toEqual([
       '@floway-dev/gateway-plugins-shared',
@@ -281,9 +281,29 @@ describe('host contract type registry & compatibility evaluation', () => {
     ]);
 
     const withMetaWeb = collectRequiredHostContractTypes('web', {
-      customModelMetadata: [{ id: 'acme.demo:pricing', displayName: 'Pricing' }],
+      customModelMetadata: {},
     });
     expect(Object.keys(withMetaWeb)).toEqual(['@floway-dev/gateway-plugins-shared']);
+
+    const withModelsCatalogServer = collectRequiredHostContractTypes('server', {
+      modelsCatalog: { transforms: [{ id: 'acme.demo:hide-beta' }] },
+    });
+    expect(Object.keys(withModelsCatalogServer).sort()).toEqual([
+      '@floway-dev/gateway-data-plane/models-catalog',
+      '@floway-dev/gateway-plugins-shared',
+    ]);
+    expect(withModelsCatalogServer['@floway-dev/gateway-data-plane/models-catalog']?.has('ModelsCatalogTransform')).toBe(true);
+    expect(withModelsCatalogServer['@floway-dev/gateway-data-plane/models-catalog']?.has('PublicModelAliasedFrom')).toBe(true);
+
+    const withModelsCatalogFormatterServer = collectRequiredHostContractTypes('server', {
+      modelsCatalog: { formatters: [{ id: 'acme.demo:acme-feed' }] },
+    });
+    expect(withModelsCatalogFormatterServer['@floway-dev/gateway-data-plane/models-catalog']?.has('ModelsCatalogFormatter')).toBe(true);
+
+    const withModelsCatalogWeb = collectRequiredHostContractTypes('web', {
+      modelsCatalog: { transforms: [{ id: 'acme.demo:hide-beta' }] },
+    });
+    expect(Object.keys(withModelsCatalogWeb)).toEqual(['@floway-dev/gateway-plugins-shared']);
 
     const withScheduledJobsServer = collectRequiredHostContractTypes('server', {
       scheduledJobs: [{ id: 'acme.demo:tick', intervalMs: 60_000 }],

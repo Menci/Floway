@@ -7,8 +7,10 @@ export {
 } from './config.ts';
 export {
   customModelMetadataRegistry,
-  validateCustomModelMetadataRegistration,
-  type CustomModelMetadataRegistration,
+  validateCustomModelMetadataEnricher,
   type CustomModelMetadataStorageBindings,
 } from './metadata-providers.ts';
-export { CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS } from '@floway-dev/upstream-custom-shared';
+export {
+  CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS,
+  isValidCustomModelMetadataProviderId,
+} from '@floway-dev/upstream-custom-shared';

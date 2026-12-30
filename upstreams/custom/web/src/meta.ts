@@ -1,6 +1,7 @@
 import { ServerRegular } from '@fluentui/react-icons';
 
 import { refineCustomIngressHeaderRules } from './ingress-header-rules-validation';
+import { preloadCustomMetadataProviders } from './metadata-providers-store';
 import { PATH_OVERRIDE_OPTIONS } from './path-override-options';
 import type { CustomDashboardUpstreamRecord } from '@floway-dev/upstream-custom-control-plane';
 import { CUSTOM_DEFAULT_OPTIONS } from '@floway-dev/upstream-custom-shared';
@@ -30,6 +31,7 @@ export const customWebMeta = {
     ? { ...CUSTOM_DEFAULT_OPTIONS, ...CLAUDE_CODE_CLIENT_PROFILE_OPTIONS }
     : CUSTOM_DEFAULT_OPTIONS,
   manualOverridesShadowAuto: config => config.modelsFetch.enabled,
+  preloadEditor: ({ signal }) => preloadCustomMetadataProviders(signal),
   cloneForCopy: (source, base) => ({
     ...base,
     kind: 'custom',

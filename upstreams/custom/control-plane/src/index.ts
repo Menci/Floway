@@ -18,6 +18,7 @@ import {
   assertCustomUpstreamRecord,
   CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS,
   customUpstreamRegistration,
+  isValidCustomModelMetadataProviderId,
   validateCustomManualModels,
   type CustomUpstreamConfig as StoredCustomUpstreamConfig,
 } from '@floway-dev/upstream-custom';
@@ -63,7 +64,10 @@ const customConfigSchema = z.object({
     authStyle: z.enum(['bearer', 'x-api-key', 'x-goog-api-key']),
     endpoint: z.string().exactOptional(),
   }).exactOptional(),
-  metadataProviders: z.array(z.string().min(1))
+  metadataProviders: z.array(z.string().refine(
+    isValidCustomModelMetadataProviderId,
+    'metadataProviders entries must be valid plugin ids',
+  ))
     .refine(items => new Set(items).size === items.length, {
       message: 'metadataProviders must not contain duplicate entries',
     })
@@ -83,7 +87,7 @@ const customManualModelsSchema = z.array(upstreamModelSchema);
 const createCustomControlPlaneRoutes = (deps: UpstreamControlPlaneRouteDeps) =>
   new Hono<{ Variables: AuthVars }>()
     .get('/metadata-providers', async c => c.json({
-      providers: await deps.listAvailableServerContributions('customModelMetadata'),
+      providers: await deps.listPluginsWithContribution('customModelMetadata'),
     }));
 
 export const customControlPlaneRegistration = defineUpstreamControlPlaneRegistration<CustomDashboardUpstreamRecord>()({

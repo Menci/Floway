@@ -1,29 +1,23 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useFormContext, useWatch } from 'react-hook-form';
 
+import {
+  preloadCustomMetadataProviders,
+  resetCustomMetadataProvidersStoreForTesting,
+  useCustomMetadataProvidersStore,
+} from './metadata-providers-store';
 import { useTranslation } from './translation';
+import { resolvePluginLocalizedText } from '@floway-dev/plugin-contracts';
+import type { CustomDashboardUpstreamRecord } from '@floway-dev/upstream-custom-control-plane';
+import type { UpstreamEditorValues } from '@floway-dev/upstream-web';
 import {
-  resolvePluginLocalizedText,
-  type DeclaredServerContribution,
-} from '@floway-dev/plugin-contracts';
-import type {
-  CustomControlPlaneRoutes,
-  CustomDashboardUpstreamRecord,
-} from '@floway-dev/upstream-custom-control-plane';
-import {
-  createUpstreamApiClient,
-  type UpstreamEditorValues,
-} from '@floway-dev/upstream-web';
-import { callApi } from '@floway-dev/web-lib';
-import {
-  Checkbox,
-  CHECKBOX_LIST_CLASS,
+  MultiselectCombobox,
   OutcomeMessageBar,
-  SECTION_STACK_CLASS,
+  StatusBadge,
 } from '@floway-dev/web-ui';
-import { Text } from '@floway-dev/web-winui';
+import { Field, MessageBar, MessageBarBody } from '@floway-dev/web-winui';
 
-const customApi = createUpstreamApiClient<CustomControlPlaneRoutes>('custom');
+export { preloadCustomMetadataProviders, resetCustomMetadataProvidersStoreForTesting };
 
 type CustomMetadataFormConfig = Omit<CustomDashboardUpstreamRecord['config'], 'metadataProviders'> & {
   metadataProviders: string[];
@@ -31,125 +25,89 @@ type CustomMetadataFormConfig = Omit<CustomDashboardUpstreamRecord['config'], 'm
 
 type CustomValues = UpstreamEditorValues<CustomMetadataFormConfig, CustomDashboardUpstreamRecord['state']>;
 
-function CustomMetadataProvidersFieldContent({
-  readOnly,
-  selectedIds,
-  selectedOnly,
-}: {
-  readOnly: boolean;
-  selectedIds: readonly string[];
-  selectedOnly: boolean;
-}) {
-  const { t, i18n } = useTranslation();
-  const labelId = useId();
-  const { getValues, setValue } = useFormContext<CustomValues>();
-
-  const [available, setAvailable] = useState<readonly DeclaredServerContribution[]>([]);
-  const [loaded, setLoaded] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void callApi(() => customApi['metadata-providers'].$get(undefined, { init: { signal: controller.signal } }))
-      .then(result => {
-        if (controller.signal.aborted) return;
-        if (result.error) {
-          setLoadError(result.error.message);
-          return;
-        }
-        setAvailable(result.data.providers);
-        setLoaded(true);
-      });
-    return () => controller.abort();
-  }, []);
-
-  const availableIds = new Set(available.map(option => option.id));
-  const selectedIdSet = new Set(selectedIds);
-  const visibleAvailable = selectedOnly
-    ? available.filter(option => selectedIdSet.has(option.id))
-    : available;
-  const orphanedIds = selectedIds.filter(id => !availableIds.has(id));
-
-  if (loadError === null && (!loaded || (visibleAvailable.length === 0 && orphanedIds.length === 0))) {
-    return null;
-  }
-
-  const resolvedNames = new Map<string, string>();
-  const displayNameCounts = new Map<string, number>();
-  for (const option of available) {
-    const resolved = resolvePluginLocalizedText(option.displayName, i18n.language);
-    resolvedNames.set(option.id, resolved);
-    displayNameCounts.set(resolved, (displayNameCounts.get(resolved) ?? 0) + 1);
-  }
-
-  const toggleProvider = (providerId: string, checked: boolean) => {
-    const current = getValues('config.metadataProviders');
-    const next = checked
-      ? (current.includes(providerId) ? current : [...current, providerId])
-      : current.filter(existing => existing !== providerId);
-    setValue('config.metadataProviders', next, { shouldDirty: true });
-  };
-
-  return (
-    <div aria-labelledby={labelId} className={`${SECTION_STACK_CLASS} grid-cols-[minmax(0,1fr)] min-w-0`} role="group">
-      <Text className="floway-control-label" id={labelId}>
-        {t('upstreamVendors.custom.editor.fields.metadataProviders')}
-      </Text>
-      {loadError !== null && <OutcomeMessageBar>{loadError}</OutcomeMessageBar>}
-      {(visibleAvailable.length > 0 || orphanedIds.length > 0) && (
-        <div className={`grid grid-cols-[minmax(0,1fr)] min-w-0 ${CHECKBOX_LIST_CLASS}`}>
-          {visibleAvailable.map(option => {
-            const displayName = resolvedNames.get(option.id)!;
-            const text = displayNameCounts.get(displayName)! > 1
-              ? t('upstreamVendors.custom.editor.metadataProvidersDisambiguated', {
-                  displayName,
-                  id: option.id,
-                })
-              : displayName;
-            return (
-              <Checkbox
-                key={option.id}
-                checked={selectedIdSet.has(option.id)}
-                className="max-w-full min-w-0"
-                label={{ className: 'min-w-0 [overflow-wrap:anywhere]', children: text }}
-                readOnly={readOnly}
-                onChange={(_, data) => toggleProvider(option.id, data.checked === true)}
-              />
-            );
-          })}
-          {orphanedIds.map(id => (
-            <Checkbox
-              key={id}
-              checked
-              className="max-w-full min-w-0"
-              label={{
-                className: 'min-w-0 [overflow-wrap:anywhere]',
-                children: loaded ? t('upstreamVendors.custom.editor.metadataProvidersUnavailable', { id }) : id,
-              }}
-              readOnly={readOnly}
-              onChange={(_, data) => toggleProvider(id, data.checked === true)}
-            />
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 export function CustomMetadataProvidersField({ readOnly }: { readOnly: boolean }) {
-  const { control } = useFormContext<CustomValues>();
+  const { t, i18n } = useTranslation();
+  const { control, setValue } = useFormContext<CustomValues>();
   const fetchesCatalog = useWatch({ control, name: 'config.modelsFetch.enabled' });
   const selectedIds = useWatch({ control, name: 'config.metadataProviders' });
+  const store = useCustomMetadataProvidersStore();
 
-  if (!fetchesCatalog && selectedIds.length === 0) {
-    return null;
-  }
+  // Route `clientLoader`s preload this store before commit; this fallback only
+  // hydrates standalone component renders that bypass route preloading.
+  useEffect(() => {
+    if (store.status !== 'idle') return;
+    const controller = new AbortController();
+    void preloadCustomMetadataProviders(controller.signal);
+    return () => controller.abort();
+  }, [store.status]);
 
+  const { comboboxOptions, orphanedIds, unavailableIds } = useMemo(() => {
+    const selectedIdSet = new Set(selectedIds);
+    const availableIds = new Set(store.providers.map(provider => provider.id));
+    const sorted = store.providers
+      .map(provider => ({
+        value: provider.id,
+        label: resolvePluginLocalizedText(provider.name, i18n.language),
+      }))
+      .toSorted((left, right) =>
+        left.label.localeCompare(right.label, i18n.language)
+        || left.value.localeCompare(right.value));
+    const visibleOptions = fetchesCatalog
+      ? sorted
+      : sorted.filter(option => selectedIdSet.has(option.value));
+    const orphaned = store.status === 'loaded'
+      ? selectedIds.filter(id => !availableIds.has(id))
+      : [];
+    return {
+      comboboxOptions: visibleOptions,
+      orphanedIds: orphaned,
+      unavailableIds: new Set(orphaned),
+    };
+  }, [fetchesCatalog, i18n.language, selectedIds, store.providers, store.status]);
+
+  const visible = fetchesCatalog
+    ? store.providers.length > 0 || selectedIds.length > 0 || store.error !== null
+    : selectedIds.length > 0;
+  if (!visible) return null;
+
+  const fieldLabel = t('upstreamVendors.custom.editor.fields.metadataProviders');
   return (
-    <CustomMetadataProvidersFieldContent
-      readOnly={readOnly}
-      selectedIds={selectedIds}
-      selectedOnly={!fetchesCatalog}
-    />
+    <Field label={fieldLabel}>
+      <div className="grid gap-3">
+        {(comboboxOptions.length > 0 || selectedIds.length > 0) && (
+          <MultiselectCombobox
+            ariaLabel={fieldLabel}
+            onChange={next => setValue('config.metadataProviders', next, { shouldDirty: true })}
+            options={comboboxOptions}
+            placeholder={selectedIds.length === 0
+              ? t('upstreamVendors.custom.editor.metadataProvidersPlaceholder')
+              : t('upstreamVendors.custom.editor.metadataProvidersSelected', { count: selectedIds.length })}
+            readOnly={readOnly}
+            renderOption={({ value, label }) => (
+              <span className="flex items-center justify-between gap-3 min-w-0 w-full">
+                <span className="grid min-w-0">
+                  <span className="truncate">{label}</span>
+                  {label !== value && <span className="font-mono text-fui-fg2 truncate">{value}</span>}
+                </span>
+                {unavailableIds.has(value) && (
+                  <StatusBadge tone="warning">{t('upstreamVendors.custom.editor.metadataProvidersUnavailableBadge')}</StatusBadge>
+                )}
+              </span>
+            )}
+            value={selectedIds}
+          />
+        )}
+        {orphanedIds.length > 0 && (
+          <MessageBar intent="warning" layout="multiline">
+            <MessageBarBody>
+              {t('upstreamVendors.custom.editor.metadataProvidersUnavailableWarning', {
+                plugins: orphanedIds.join(', '),
+              })}
+            </MessageBarBody>
+          </MessageBar>
+        )}
+        {store.error !== null && <OutcomeMessageBar>{store.error}</OutcomeMessageBar>}
+      </div>
+    </Field>
   );
 }

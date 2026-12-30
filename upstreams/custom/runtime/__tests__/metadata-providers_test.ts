@@ -4,8 +4,7 @@ import { assertCustomUpstreamRecord } from '../src/config.ts';
 import { fetchCustomModels } from '../src/fetch-models.ts';
 import {
   customModelMetadataRegistry,
-  validateCustomModelMetadataRegistration,
-  type CustomModelMetadataRegistration,
+  validateCustomModelMetadataEnricher,
   type CustomModelMetadataStorageBindings,
 } from '../src/metadata-providers.ts';
 import { customUpstreamRegistration } from '../src/registration.ts';
@@ -79,31 +78,25 @@ afterEach(() => {
 });
 
 describe('customModelMetadataRegistry', () => {
-  test('validates registrations loudly and replaces overlays atomically', () => {
+  test('validates enrichers loudly and replaces plugin registrations atomically', () => {
     const storageA = createTestStorage();
 
-    expect(() => validateCustomModelMetadataRegistration('bare-id', () => [])).toThrow();
-    expect(() => validateCustomModelMetadataRegistration('acme.a:empty', 'not-a-fn')).toThrow();
+    expect(() => validateCustomModelMetadataEnricher('Bad_Id', () => [])).toThrow();
+    expect(() => validateCustomModelMetadataEnricher('acme.a', 'not-a-fn')).toThrow();
 
-    const p1: CustomModelMetadataRegistration = {
-      id: 'acme.a:p1',
-      enricher: entries => entries.map(entry => entry.model),
-    };
-    expect(customModelMetadataRegistry.setPluginOverlay('acme.a', [p1], storageA)).toBe(true);
-    expect(customModelMetadataRegistry.setPluginOverlay('acme.a', [p1], storageA)).toBe(false);
-    expect(customModelMetadataRegistry.find('acme.a:p1')?.pluginId).toBe('acme.a');
+    const enricher1: CustomModelMetadataEnricher = entries => entries.map(entry => entry.model);
+    expect(customModelMetadataRegistry.setPluginEnricher('acme.a', enricher1, storageA)).toBe(true);
+    expect(customModelMetadataRegistry.setPluginEnricher('acme.a', enricher1, storageA)).toBe(false);
+    expect(customModelMetadataRegistry.find('acme.a')?.pluginId).toBe('acme.a');
+    expect(customModelMetadataRegistry.find('acme.a')?.enricher).toBe(enricher1);
 
-    const p2: CustomModelMetadataRegistration = {
-      id: 'acme.a:p2',
-      enricher: entries => entries.map(entry => entry.model),
-    };
-    expect(customModelMetadataRegistry.setPluginOverlay('acme.a', [p2], storageA)).toBe(true);
-    expect(customModelMetadataRegistry.find('acme.a:p1')).toBeUndefined();
-    expect(customModelMetadataRegistry.find('acme.a:p2')).toBeDefined();
+    const enricher2: CustomModelMetadataEnricher = entries => entries.map(entry => entry.model);
+    expect(customModelMetadataRegistry.setPluginEnricher('acme.a', enricher2, storageA)).toBe(true);
+    expect(customModelMetadataRegistry.find('acme.a')?.enricher).toBe(enricher2);
 
-    expect(customModelMetadataRegistry.clearPluginOverlay('acme.a')).toBe(true);
-    expect(customModelMetadataRegistry.clearPluginOverlay('acme.a')).toBe(false);
-    expect(customModelMetadataRegistry.find('acme.a:p2')).toBeUndefined();
+    expect(customModelMetadataRegistry.clearPluginEnricher('acme.a')).toBe(true);
+    expect(customModelMetadataRegistry.clearPluginEnricher('acme.a')).toBe(false);
+    expect(customModelMetadataRegistry.find('acme.a')).toBeUndefined();
   });
 });
 
@@ -117,64 +110,58 @@ describe('custom upstream model metadata enrichment', () => {
 
     const trace: string[] = [];
 
-    customModelMetadataRegistry.setPluginOverlay('acme.raw', [{
-      id: 'acme.raw:vendor-fields',
-      enricher(entries, ctx) {
-        trace.push(`raw:${ctx.pluginId}:${ctx.upstreamId}:${ctx.authStyle}:${entries.map(e => e.model.upstreamModelId).join(',')}`);
-        expect(ctx.signal).toBe(controller.signal);
-        const mapped = entries.map(({ model, rawItem }) => {
-          const raw = rawItem as { vendor_context?: number; vendor_label?: string; mutated?: boolean };
-          // Mutating rawItem in a non-last enricher must not leak to the next enricher.
-          raw.mutated = true;
-          if (raw.vendor_context === undefined) {
-            return model;
-          }
-          return {
-            ...model,
-            display_name: raw.vendor_label ?? model.display_name,
-            limits: {
-              ...model.limits,
-              max_context_window_tokens: raw.vendor_context,
-            },
-            ...({ rawItem } as Record<string, unknown>),
-          } as UpstreamModelConfig;
-        });
-        return [
-          ...mapped,
-          {
-            kind: 'generation',
-            endpoints: { openaiChatCompletions: {} },
-            upstreamModelId: 'acme-synthetic',
-            display_name: 'Synthetic',
-          },
-        ];
-      },
-    }], storageA);
-
-    customModelMetadataRegistry.setPluginOverlay('acme.pricing', [{
-      id: 'acme.pricing:kv-rates',
-      async enricher(entries, ctx) {
-        trace.push(`enrich:${ctx.pluginId}:${entries.map(e => e.model.upstreamModelId).join(',')}`);
-        expect(ctx.baseUrl).toBe('https://custom.example.com');
-        expect(ctx.signal).toBe(controller.signal);
-        expect(ctx.signal.aborted).toBe(false);
-        const results: UpstreamModelConfig[] = [];
-        for (const { model, rawItem } of entries) {
-          if (model.upstreamModelId === 'acme-synthetic') {
-            expect(rawItem).toBeUndefined();
-          } else {
-            expect((rawItem as { mutated?: boolean }).mutated).toBeUndefined();
-          }
-          const cached = await ctx.kv.get<NonNullable<UpstreamModelConfig['pricing']>>(
-            `pricing:${model.upstreamModelId}`,
-          );
-          results.push(cached ? { ...model, pricing: cached.value } : model);
+    customModelMetadataRegistry.setPluginEnricher('acme.raw', (entries, ctx) => {
+      trace.push(`raw:${ctx.pluginId}:${ctx.upstreamId}:${ctx.authStyle}:${entries.map(e => e.model.upstreamModelId).join(',')}`);
+      expect(ctx.signal).toBe(controller.signal);
+      const mapped = entries.map(({ model, rawItem }) => {
+        const raw = rawItem as { vendor_context?: number; vendor_label?: string; mutated?: boolean };
+        // Mutating rawItem in a non-last enricher must not leak to the next enricher.
+        raw.mutated = true;
+        if (raw.vendor_context === undefined) {
+          return model;
         }
-        return results;
-      },
-    }], storageB);
+        return {
+          ...model,
+          display_name: raw.vendor_label ?? model.display_name,
+          limits: {
+            ...model.limits,
+            max_context_window_tokens: raw.vendor_context,
+          },
+          ...({ rawItem } as Record<string, unknown>),
+        } as UpstreamModelConfig;
+      });
+      return [
+        ...mapped,
+        {
+          kind: 'generation',
+          endpoints: { openaiChatCompletions: {} },
+          upstreamModelId: 'acme-synthetic',
+          display_name: 'Synthetic',
+        },
+      ];
+    }, storageA);
 
-    const record = makeCustomRecord(['acme.raw:vendor-fields', 'acme.pricing:kv-rates']);
+    customModelMetadataRegistry.setPluginEnricher('acme.pricing', async (entries, ctx) => {
+      trace.push(`enrich:${ctx.pluginId}:${entries.map(e => e.model.upstreamModelId).join(',')}`);
+      expect(ctx.baseUrl).toBe('https://custom.example.com');
+      expect(ctx.signal).toBe(controller.signal);
+      expect(ctx.signal.aborted).toBe(false);
+      const results: UpstreamModelConfig[] = [];
+      for (const { model, rawItem } of entries) {
+        if (model.upstreamModelId === 'acme-synthetic') {
+          expect(rawItem).toBeUndefined();
+        } else {
+          expect((rawItem as { mutated?: boolean }).mutated).toBeUndefined();
+        }
+        const cached = await ctx.kv.get<NonNullable<UpstreamModelConfig['pricing']>>(
+          `pricing:${model.upstreamModelId}`,
+        );
+        results.push(cached ? { ...model, pricing: cached.value } : model);
+      }
+      return results;
+    }, storageB);
+
+    const record = makeCustomRecord(['acme.raw', 'acme.pricing']);
     const manualModels: UpstreamModelConfig[] = [{
       kind: 'generation',
       endpoints: { openaiChatCompletions: {} },
@@ -235,18 +222,15 @@ describe('custom upstream model metadata enrichment', () => {
 
   test('always passes a real AbortSignal to enrichers and stops before invoking subsequent enrichers when aborted', async () => {
     let observedDefaultSignal: AbortSignal | undefined;
-    customModelMetadataRegistry.setPluginOverlay('acme.signal', [{
-      id: 'acme.signal:default',
-      enricher(entries, ctx) {
-        observedDefaultSignal = ctx.signal;
-        return entries.map(e => e.model);
-      },
-    }], createTestStorage());
+    customModelMetadataRegistry.setPluginEnricher('acme.signal', (entries, ctx) => {
+      observedDefaultSignal = ctx.signal;
+      return entries.map(e => e.model);
+    }, createTestStorage());
 
     await withMockedFetch(
       () => jsonResponse({ object: 'list', data: [{ id: 'gpt-4o' }] }),
       async () => {
-        await customUpstreamRegistration.getModels(makeCustomRecord(['acme.signal:default']), {
+        await customUpstreamRegistration.getModels(makeCustomRecord(['acme.signal']), {
           fetcher: directFetcher,
           repo: dummyRuntimeRepo,
         });
@@ -257,29 +241,21 @@ describe('custom upstream model metadata enrichment', () => {
 
     const abortController = new AbortController();
     let secondInvoked = false;
-    customModelMetadataRegistry.setPluginOverlay('acme.abort', [
-      {
-        id: 'acme.abort:first',
-        enricher(entries) {
-          abortController.abort(new Error('client disconnected'));
-          return entries.map(e => e.model);
-        },
-      },
-      {
-        id: 'acme.abort:second',
-        enricher(entries) {
-          secondInvoked = true;
-          return entries.map(e => e.model);
-        },
-      },
-    ], createTestStorage());
+    customModelMetadataRegistry.setPluginEnricher('acme.abort-first', entries => {
+      abortController.abort(new Error('client disconnected'));
+      return entries.map(e => e.model);
+    }, createTestStorage());
+    customModelMetadataRegistry.setPluginEnricher('acme.abort-second', entries => {
+      secondInvoked = true;
+      return entries.map(e => e.model);
+    }, createTestStorage());
 
     await withMockedFetch(
       () => jsonResponse({ object: 'list', data: [{ id: 'gpt-4o' }] }),
       async () => {
         await expect(
           customUpstreamRegistration.getModels(
-            makeCustomRecord(['acme.abort:first', 'acme.abort:second']),
+            makeCustomRecord(['acme.abort-first', 'acme.abort-second']),
             {
               fetcher: directFetcher,
               repo: dummyRuntimeRepo,
@@ -293,7 +269,7 @@ describe('custom upstream model metadata enrichment', () => {
   });
 
   test('throws UpstreamPluginDependencyUnavailableError before outbound /models fetch when a configured provider is missing and rejects malformed outputs', async () => {
-    const missingRecord = makeCustomRecord(['acme.missing:provider']);
+    const missingRecord = makeCustomRecord(['acme.missing']);
     let fetchCalls = 0;
     await withMockedFetch(
       () => {
@@ -311,12 +287,13 @@ describe('custom upstream model metadata enrichment', () => {
     );
     expect(fetchCalls).toBe(0);
 
-    customModelMetadataRegistry.setPluginOverlay('acme.bad', [{
-      id: 'acme.bad:return-non-array',
-      enricher: (() => 'not-an-array') as unknown as CustomModelMetadataEnricher,
-    }], createTestStorage());
+    customModelMetadataRegistry.setPluginEnricher(
+      'acme.bad',
+      (() => 'not-an-array') as unknown as CustomModelMetadataEnricher,
+      createTestStorage(),
+    );
 
-    const badRecord = makeCustomRecord(['acme.bad:return-non-array']);
+    const badRecord = makeCustomRecord(['acme.bad']);
     await withMockedFetch(
       () => jsonResponse({ object: 'list', data: [{ id: 'gpt-4o' }] }),
       async () => {
@@ -331,16 +308,17 @@ describe('custom upstream model metadata enrichment', () => {
   });
 
   test('rejects duplicate upstreamModelId or (publicModelId, kind) collisions', async () => {
-    customModelMetadataRegistry.setPluginOverlay('acme.dup', [{
-      id: 'acme.dup:alias-collision',
-      enricher: entries => entries.map(({ model }) => ({ ...model, publicModelId: 'shared-alias' })),
-    }], createTestStorage());
+    customModelMetadataRegistry.setPluginEnricher(
+      'acme.dup',
+      entries => entries.map(({ model }) => ({ ...model, publicModelId: 'shared-alias' })),
+      createTestStorage(),
+    );
 
     await withMockedFetch(
       () => jsonResponse({ object: 'list', data: [{ id: 'model-a' }, { id: 'model-b' }] }),
       async () => {
         await expect(
-          customUpstreamRegistration.getModels(makeCustomRecord(['acme.dup:alias-collision']), {
+          customUpstreamRegistration.getModels(makeCustomRecord(['acme.dup']), {
             fetcher: directFetcher,
             repo: dummyRuntimeRepo,
           }),
@@ -348,19 +326,20 @@ describe('custom upstream model metadata enrichment', () => {
       },
     );
 
-    customModelMetadataRegistry.setPluginOverlay('acme.dup-upstream', [{
-      id: 'acme.dup-upstream:dup',
-      enricher: entries => [
+    customModelMetadataRegistry.setPluginEnricher(
+      'acme.dup-upstream',
+      entries => [
         entries[0]!.model,
         { ...entries[0]!.model, publicModelId: 'other-public' },
       ],
-    }], createTestStorage());
+      createTestStorage(),
+    );
 
     await withMockedFetch(
       () => jsonResponse({ object: 'list', data: [{ id: 'model-a' }] }),
       async () => {
         await expect(
-          customUpstreamRegistration.getModels(makeCustomRecord(['acme.dup-upstream:dup']), {
+          customUpstreamRegistration.getModels(makeCustomRecord(['acme.dup-upstream']), {
             fetcher: directFetcher,
             repo: dummyRuntimeRepo,
           }),
@@ -370,12 +349,13 @@ describe('custom upstream model metadata enrichment', () => {
   });
 
   test('skips unroutable auto entries when config.endpoints is empty so identity metadata providers succeed', async () => {
-    customModelMetadataRegistry.setPluginOverlay('acme.identity', [{
-      id: 'acme.identity:noop',
-      enricher: entries => entries.map(entry => entry.model),
-    }], createTestStorage());
+    customModelMetadataRegistry.setPluginEnricher(
+      'acme.identity',
+      entries => entries.map(entry => entry.model),
+      createTestStorage(),
+    );
 
-    const emptyEndpointsRecord = makeCustomRecord(['acme.identity:noop'], {});
+    const emptyEndpointsRecord = makeCustomRecord(['acme.identity'], {});
     await withMockedFetch(
       () => jsonResponse({
         object: 'list',
@@ -396,7 +376,7 @@ describe('custom upstream model metadata enrichment', () => {
   });
 
   test('only captures rawItems in fetchCustomModels when captureRawItems is enabled', async () => {
-    const { config } = assertCustomUpstreamRecord(makeCustomRecord(['acme.meta:only-enrich']));
+    const { config } = assertCustomUpstreamRecord(makeCustomRecord(['acme.meta']));
     await withMockedFetch(
       () => jsonResponse({ object: 'list', data: [{ id: 'gpt-4o', secret_blob: 'huge' }] }),
       async () => {
@@ -410,21 +390,21 @@ describe('custom upstream model metadata enrichment', () => {
 
   test('tracks metadataProviders in sameRemoteConnection and modelRefreshPluginRequirements', () => {
     const base = makeCustomRecord();
-    const one = makeCustomRecord(['acme.meta:a']);
-    const two = makeCustomRecord(['acme.meta:a', 'acme.meta:b']);
-    const reordered = makeCustomRecord(['acme.meta:b', 'acme.meta:a']);
+    const one = makeCustomRecord(['acme.meta']);
+    const two = makeCustomRecord(['acme.meta', 'beta.meta']);
+    const reordered = makeCustomRecord(['beta.meta', 'acme.meta']);
 
     expect(customUpstreamRegistration.sameRemoteConnection?.(base, makeCustomRecord())).toBe(true);
-    expect(customUpstreamRegistration.sameRemoteConnection?.(one, makeCustomRecord(['acme.meta:a']))).toBe(true);
+    expect(customUpstreamRegistration.sameRemoteConnection?.(one, makeCustomRecord(['acme.meta']))).toBe(true);
     expect(customUpstreamRegistration.sameRemoteConnection?.(base, one)).toBe(false);
     expect(customUpstreamRegistration.sameRemoteConnection?.(two, reordered)).toBe(false);
 
     expect(customUpstreamRegistration.modelRefreshPluginRequirements?.(base)).toBeUndefined();
     expect(customUpstreamRegistration.modelRefreshPluginRequirements?.(two)).toEqual({
-      customModelMetadata: ['acme.meta:a', 'acme.meta:b'],
+      customModelMetadata: ['acme.meta', 'beta.meta'],
     });
 
-    const fetchDisabled = makeCustomRecord(['acme.meta:a']);
+    const fetchDisabled = makeCustomRecord(['acme.meta']);
     (fetchDisabled.config as { modelsFetch: { enabled: boolean } }).modelsFetch.enabled = false;
     expect(customUpstreamRegistration.modelRefreshPluginRequirements?.(fetchDisabled)).toBeUndefined();
   });

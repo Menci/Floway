@@ -96,7 +96,7 @@ export interface CustomUpstreamConfig {
   clientProfile?: ClientProfile;
   ingressHeadersRules: CustomIngressHeaderRule[];
   modelsFetch: CustomModelsFetch;
-  // Plugin provider IDs (`<pluginId>:<slug>`), run in order; omitted when empty.
+  // Plugin IDs declaring `contributions.customModelMetadata`, run in order; omitted when empty.
   metadataProviders?: string[];
   // Seconds this upstream promises to retain stored Responses API items for
   // durable `previous_response_id` chaining. Zero disables durable/HTTP
@@ -263,7 +263,7 @@ const metadataProvidersField = (value: unknown): string[] | undefined => {
     const raw = value[index];
     if (!isValidCustomModelMetadataProviderId(raw)) {
       throw new Error(
-        `Malformed custom upstream config: metadataProviders[${index}] must be a valid namespaced provider id (<pluginId>:<slug>)`,
+        `Malformed custom upstream config: metadataProviders[${index}] must be a valid plugin id`,
       );
     }
     if (seen.has(raw)) {

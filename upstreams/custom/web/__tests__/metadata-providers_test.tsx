@@ -1,9 +1,13 @@
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { FormProvider, useForm, useWatch } from 'react-hook-form';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { customWebRegistration } from '../src';
 import { customWebEn } from '../src/locales/en';
+import {
+  preloadCustomMetadataProviders,
+  resetCustomMetadataProvidersStoreForTesting,
+} from '../src/metadata-providers-store';
 import type { PluginLocalizedText } from '@floway-dev/plugin-contracts';
 import type { CustomDashboardUpstreamRecord } from '@floway-dev/upstream-custom-control-plane';
 import type { UpstreamEditorValues } from '@floway-dev/upstream-web';
@@ -76,14 +80,19 @@ function Harness({
 }
 
 const mockProvidersFetch = (
-  providers: readonly { id: string; displayName: PluginLocalizedText; pluginId: string }[],
+  providers: readonly { id: string; name: PluginLocalizedText }[],
 ) => vi.spyOn(globalThis, 'fetch').mockImplementation(() =>
   Promise.resolve(new Response(JSON.stringify({ providers }), {
     status: 200,
     headers: { 'content-type': 'application/json' },
   })));
 
+beforeEach(() => {
+  resetCustomMetadataProvidersStoreForTesting();
+});
+
 afterEach(async () => {
+  resetCustomMetadataProvidersStoreForTesting();
   vi.restoreAllMocks();
   if (i18n.language !== 'en') {
     await setLanguage('en');
@@ -91,120 +100,138 @@ afterEach(async () => {
 });
 
 describe('Custom model metadata providers selector', () => {
-  it('renders nothing when no metadata provider plugins are installed and config is empty', async () => {
+  it('renders synchronously on first paint from preloaded store without post-mount fetches', async () => {
+    const fetchSpy = mockProvidersFetch([
+      { id: 'acme.pricing', name: 'Acme Pricing' },
+    ]);
+    await customWebRegistration.preloadEditor!({});
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    renderInApp(<Harness />);
+    const combobox = screen.getByRole<HTMLInputElement>('combobox', {
+      name: customWebEn.editor.fields.metadataProviders,
+    });
+    expect(combobox.placeholder).toBe(customWebEn.editor.metadataProvidersPlaceholder);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('hydrates from idle fallback and hides the field when no plugins exist and config is empty', async () => {
     const fetchSpy = mockProvidersFetch([]);
     renderInApp(<Harness />);
     await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
-    expect(screen.queryByText(customWebEn.editor.fields.metadataProviders)).toBeNull();
+    expect(screen.queryByRole('combobox', { name: customWebEn.editor.fields.metadataProviders })).toBeNull();
   });
 
-  it('toggles available providers in selection order and disambiguates duplicate display names', async () => {
+  it('selects plugins in order, shows monospace plugin ID subtitle, and updates reactively across locales', async () => {
     mockProvidersFetch([
-      { id: 'acme.pricing:rates', displayName: 'Pricing Enricher', pluginId: 'acme.pricing' },
-      { id: 'beta.pricing:rates', displayName: 'Pricing Enricher', pluginId: 'beta.pricing' },
-      { id: 'acme.limits:ctx', displayName: 'Context Limits', pluginId: 'acme.limits' },
+      { id: 'acme.pricing', name: { en: 'Acme Pricing', 'zh-Hans': 'Acme 定价' } },
+      { id: 'acme.limits', name: { en: 'Context Limits', 'zh-Hans': '上下文限额' } },
+      { id: 'raw.id', name: 'raw.id' },
     ]);
+    await preloadCustomMetadataProviders();
 
     renderInApp(<Harness />);
-    const limitsCheckbox = await screen.findByRole('checkbox', { name: 'Context Limits' });
-    const acmeCheckbox = screen.getByRole('checkbox', { name: 'Pricing Enricher (acme.pricing:rates)' });
-    expect(screen.getByRole('checkbox', { name: 'Pricing Enricher (beta.pricing:rates)' })).toBeTruthy();
+    const combobox = screen.getByRole<HTMLInputElement>('combobox', {
+      name: customWebEn.editor.fields.metadataProviders,
+    });
+    fireEvent.click(combobox);
 
-    fireEvent.click(limitsCheckbox);
-    fireEvent.click(acmeCheckbox);
-    expect(screen.getByTestId('selected').textContent).toBe('["acme.limits:ctx","acme.pricing:rates"]');
+    const limitsOption = await screen.findByRole('menuitemcheckbox', { name: /Context Limits/ });
+    const pricingOption = screen.getByRole('menuitemcheckbox', { name: /Acme Pricing/ });
+    const rawIdOption = screen.getByRole('menuitemcheckbox', { name: 'raw.id' });
+
+    expect(within(limitsOption).getByText('acme.limits')).toBeTruthy();
+    expect(within(pricingOption).getByText('acme.pricing')).toBeTruthy();
+    expect(within(rawIdOption).getAllByText('raw.id')).toHaveLength(1);
+
+    fireEvent.click(limitsOption);
+    fireEvent.click(pricingOption);
+    expect(screen.getByTestId('selected').textContent).toBe('["acme.limits","acme.pricing"]');
     expect(screen.getByTestId('dirty').textContent).toBe('true');
-
-    fireEvent.click(limitsCheckbox);
-    expect(screen.getByTestId('selected').textContent).toBe('["acme.pricing:rates"]');
-  });
-
-  it('resolves PluginLocalizedText reactively across en and zh-Hans and recomputes disambiguation per locale', async () => {
-    mockProvidersFetch([
-      {
-        id: 'acme.rates:pricing',
-        displayName: { en: 'Acme Rates', 'zh-Hans': '模型计费' },
-        pluginId: 'acme.rates',
-      },
-      {
-        id: 'beta.billing:pricing',
-        displayName: { en: 'Beta Billing', 'zh-Hans': '模型计费' },
-        pluginId: 'beta.billing',
-      },
-      {
-        id: 'acme.limits:ctx',
-        displayName: { en: 'Context Limits', 'zh-Hans': '上下文限额' },
-        pluginId: 'acme.limits',
-      },
-    ]);
-
-    renderInApp(<Harness />);
-    expect(await screen.findByRole('checkbox', { name: 'Acme Rates' })).toBeTruthy();
-    expect(screen.getByRole('checkbox', { name: 'Beta Billing' })).toBeTruthy();
-    expect(screen.getByRole('checkbox', { name: 'Context Limits' })).toBeTruthy();
+    expect(combobox.placeholder).toBe('2 selected');
 
     await act(async () => {
       await setLanguage('zh-Hans');
     });
 
-    expect(screen.getByRole('checkbox', { name: '模型计费（acme.rates:pricing）' })).toBeTruthy();
-    expect(screen.getByRole('checkbox', { name: '模型计费（beta.billing:pricing）' })).toBeTruthy();
-    expect(screen.getByRole('checkbox', { name: '上下文限额' })).toBeTruthy();
+    expect(screen.getByRole<HTMLInputElement>('combobox', { name: '模型元数据插件' }).placeholder).toBe('已选 2 个');
+    expect(screen.getByRole('menuitemcheckbox', { name: /上下文限额/ })).toBeTruthy();
+    expect(screen.getByRole('menuitemcheckbox', { name: /Acme 定价/ })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: /上下文限额/ }));
+    expect(screen.getByTestId('selected').textContent).toBe('["acme.pricing"]');
+    expect(screen.getByRole<HTMLInputElement>('combobox', { name: '模型元数据插件' }).placeholder).toBe('已选 1 个');
   });
 
-  it('displays orphaned saved provider IDs so operators can uncheck them and honors readOnly', async () => {
+  it('flags unavailable saved plugin IDs with warning badge and message bar, honors readOnly, and lets editors remove them', async () => {
     mockProvidersFetch([
-      { id: 'acme.pricing:rates', displayName: 'Acme Pricing', pluginId: 'acme.pricing' },
+      { id: 'acme.pricing', name: 'Acme Pricing' },
     ]);
+    await preloadCustomMetadataProviders();
 
     const { unmount } = renderInApp(
-      <Harness metadataProviders={['acme.pricing:rates', 'acme.removed:legacy']} readOnly />,
+      <Harness metadataProviders={['acme.pricing', 'acme.removed']} readOnly />,
     );
-    const unavailableCheckbox = await screen.findByRole('checkbox', { name: 'acme.removed:legacy (unavailable)' });
-    expect((unavailableCheckbox as HTMLInputElement).checked).toBe(true);
-    expect(unavailableCheckbox.getAttribute('aria-readonly')).toBe('true');
+    expect(screen.getByText('Unavailable metadata plugins: acme.removed')).toBeTruthy();
 
-    fireEvent.click(unavailableCheckbox);
-    expect(screen.getByTestId('selected').textContent).toBe('["acme.pricing:rates","acme.removed:legacy"]');
+    const readOnlyCombo = screen.getByRole<HTMLInputElement>('combobox', {
+      name: customWebEn.editor.fields.metadataProviders,
+    });
+    expect(readOnlyCombo.readOnly).toBe(true);
+    fireEvent.click(readOnlyCombo);
+    const roUnavailable = await screen.findByRole('menuitemcheckbox', { name: /acme\.removed/ });
+    expect(within(roUnavailable).getByText(customWebEn.editor.metadataProvidersUnavailableBadge)).toBeTruthy();
+    expect(roUnavailable.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(roUnavailable);
+    expect(screen.getByTestId('selected').textContent).toBe('["acme.pricing","acme.removed"]');
     unmount();
 
-    renderInApp(<Harness metadataProviders={['acme.pricing:rates', 'acme.removed:legacy']} />);
-    const editableUnavailable = await screen.findByRole('checkbox', { name: 'acme.removed:legacy (unavailable)' });
+    renderInApp(<Harness metadataProviders={['acme.pricing', 'acme.removed']} />);
+    const editableCombo = screen.getByRole<HTMLInputElement>('combobox', {
+      name: customWebEn.editor.fields.metadataProviders,
+    });
+    fireEvent.click(editableCombo);
+    const editableUnavailable = await screen.findByRole('menuitemcheckbox', { name: /acme\.removed/ });
     fireEvent.click(editableUnavailable);
-    expect(screen.getByTestId('selected').textContent).toBe('["acme.pricing:rates"]');
-    expect(screen.queryByRole('checkbox', { name: 'acme.removed:legacy (unavailable)' })).toBeNull();
+    expect(screen.getByTestId('selected').textContent).toBe('["acme.pricing"]');
+    expect(screen.queryByText('Unavailable metadata plugins: acme.removed')).toBeNull();
   });
 
-  it('shows only saved providers as uncheckable when modelsFetch is disabled, and hides the section when none are saved', async () => {
-    const fetchSpy = mockProvidersFetch([
-      { id: 'acme.pricing:rates', displayName: 'Acme Pricing', pluginId: 'acme.pricing' },
-      { id: 'acme.limits:ctx', displayName: 'Context Window Limits', pluginId: 'acme.limits' },
+  it('hides the field when modelsFetch is disabled and none are saved, and restricts options to saved plugins otherwise', async () => {
+    mockProvidersFetch([
+      { id: 'acme.pricing', name: 'Acme Pricing' },
+      { id: 'acme.limits', name: 'Context Limits' },
     ]);
+    await preloadCustomMetadataProviders();
 
     const { unmount } = renderInApp(<Harness modelsFetchEnabled={false} />);
-    expect(screen.queryByText(customWebEn.editor.fields.metadataProviders)).toBeNull();
-    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(screen.queryByRole('combobox', { name: customWebEn.editor.fields.metadataProviders })).toBeNull();
     unmount();
 
-    renderInApp(<Harness metadataProviders={['acme.pricing:rates']} modelsFetchEnabled={false} />);
-    const checkbox = await screen.findByRole('checkbox', { name: 'Acme Pricing' });
-    expect((checkbox as HTMLInputElement).checked).toBe(true);
-    expect(screen.queryByRole('checkbox', { name: 'Context Window Limits' })).toBeNull();
+    renderInApp(<Harness metadataProviders={['acme.pricing']} modelsFetchEnabled={false} />);
+    const combobox = screen.getByRole<HTMLInputElement>('combobox', {
+      name: customWebEn.editor.fields.metadataProviders,
+    });
+    fireEvent.click(combobox);
+    const savedOption = await screen.findByRole('menuitemcheckbox', { name: /Acme Pricing/ });
+    expect(screen.queryByRole('menuitemcheckbox', { name: /Context Limits/ })).toBeNull();
 
-    fireEvent.click(checkbox);
+    fireEvent.click(savedOption);
     expect(screen.getByTestId('selected').textContent).toBe('[]');
     expect(screen.getByTestId('dirty').textContent).toBe('true');
-    expect(screen.queryByText(customWebEn.editor.fields.metadataProviders)).toBeNull();
+    expect(screen.queryByRole('combobox', { name: customWebEn.editor.fields.metadataProviders })).toBeNull();
   });
 
-  it('surfaces fetch errors loudly instead of silently hiding the section', async () => {
+  it('surfaces fetch errors loudly without falsely marking saved selections unavailable', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(() =>
       Promise.resolve(new Response(JSON.stringify({ error: 'Database offline' }), {
         status: 500,
         headers: { 'content-type': 'application/json' },
       })));
+    await preloadCustomMetadataProviders();
 
-    renderInApp(<Harness />);
-    expect(await screen.findByText('Database offline')).toBeTruthy();
+    renderInApp(<Harness metadataProviders={['acme.pricing']} />);
+    expect(screen.getByText('Database offline')).toBeTruthy();
+    expect(screen.queryByText(/Unavailable metadata plugins/)).toBeNull();
   });
 });

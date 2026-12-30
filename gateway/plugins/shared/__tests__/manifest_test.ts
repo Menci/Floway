@@ -201,48 +201,20 @@ describe('parsePluginManifest', () => {
     })).toThrow();
   });
 
-  test('validates contributions.customModelMetadata syntax, ownership, uniqueness, localized displayName, and strict keys', () => {
+  test('validates contributions.customModelMetadata strict object shape and server entry requirement', () => {
     const parsed = parsePluginManifest({
       ...validManifest(),
       contributions: {
-        customModelMetadata: [
-          { id: 'acme.custom-upstream:pricing', displayName: '  Acme Pricing  ' },
-          {
-            id: 'acme.custom-upstream:limits',
-            displayName: { en: 'Acme Limits', 'zh-Hans': 'Acme 限额' },
-          },
-        ],
+        customModelMetadata: {},
       },
     });
-    expect(parsed.contributions.customModelMetadata).toEqual([
-      { id: 'acme.custom-upstream:pricing', displayName: 'Acme Pricing' },
-      {
-        id: 'acme.custom-upstream:limits',
-        displayName: { en: 'Acme Limits', 'zh-Hans': 'Acme 限额' },
-      },
-    ]);
-
-    const bareIdResult = pluginManifestSchema.safeParse({
-      ...validManifest(),
-      contributions: { customModelMetadata: [{ id: 'pricing', displayName: 'Pricing' }] },
-    });
-    expect(bareIdResult.success).toBe(false);
-    if (!bareIdResult.success) {
-      expect(bareIdResult.error.issues).toHaveLength(1);
-      expect(bareIdResult.error.issues[0]?.path).toEqual(['contributions', 'customModelMetadata', 0, 'id']);
-    }
-
-    const emptyListResult = pluginManifestSchema.safeParse({
-      ...validManifest(),
-      contributions: { customModelMetadata: [] },
-    });
-    expect(emptyListResult.success).toBe(false);
+    expect(parsed.contributions.customModelMetadata).toEqual({});
 
     const { server: _omitServer, ...webOnlyBase } = validManifest();
     const webOnlyMetaResult = pluginManifestSchema.safeParse({
       ...webOnlyBase,
       contributions: {
-        customModelMetadata: [{ id: 'acme.custom-upstream:pricing', displayName: 'Pricing' }],
+        customModelMetadata: {},
       },
     });
     expect(webOnlyMetaResult.success).toBe(false);
@@ -251,26 +223,107 @@ describe('parsePluginManifest', () => {
       expect(webOnlyMetaResult.error.issues[0]?.path).toEqual(['contributions', 'customModelMetadata']);
     }
 
+    for (const invalid of [[], true, 'yes', { extra: true }]) {
+      expect(() => parsePluginManifest({
+        ...validManifest(),
+        contributions: {
+          customModelMetadata: invalid,
+        },
+      })).toThrow();
+    }
+  });
+
+  test('validates contributions.modelsCatalog ownership, uniqueness, order, and strict schema', () => {
+    const parsed = parsePluginManifest({
+      ...validManifest(),
+      contributions: {
+        modelsCatalog: {
+          transforms: [
+            { id: 'acme.custom-upstream:hide-beta', order: -10 },
+            { id: 'acme.custom-upstream:shared-slug' },
+          ],
+          formatters: [
+            { id: 'acme.custom-upstream:shared-slug', order: 5 },
+          ],
+        },
+      },
+    });
+    expect(parsed.contributions.modelsCatalog).toEqual({
+      transforms: [
+        { id: 'acme.custom-upstream:hide-beta', order: -10 },
+        { id: 'acme.custom-upstream:shared-slug' },
+      ],
+      formatters: [
+        { id: 'acme.custom-upstream:shared-slug', order: 5 },
+      ],
+    });
+
+    const bareTransformResult = pluginManifestSchema.safeParse({
+      ...validManifest(),
+      contributions: { modelsCatalog: { transforms: [{ id: 'bare-transform' }] } },
+    });
+    expect(bareTransformResult.success).toBe(false);
+    if (!bareTransformResult.success) {
+      expect(bareTransformResult.error.issues).toHaveLength(1);
+    }
     expect(() => parsePluginManifest({
       ...validManifest(),
-      contributions: { customModelMetadata: [{ id: 'other.plugin:pricing', displayName: 'Pricing' }] },
+      contributions: { modelsCatalog: { transforms: [{ id: 'other.plugin:hide-beta' }] } },
+    })).toThrow();
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: { modelsCatalog: { formatters: [{ id: 'other.plugin:hide-beta' }] } },
+    })).toThrow();
+
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: { modelsCatalog: {} },
+    })).toThrow();
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: { modelsCatalog: { transforms: [], formatters: [{ id: 'acme.custom-upstream:fmt' }] } },
+    })).toThrow();
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: { modelsCatalog: { transforms: [{ id: 'acme.custom-upstream:t' }], formatters: [] } },
+    })).toThrow();
+
+    const { server: _omittedServer, ...webOnlyManifest } = validManifest();
+    expect(() => parsePluginManifest({
+      ...webOnlyManifest,
+      contributions: { modelsCatalog: { transforms: [{ id: 'acme.custom-upstream:hide-beta' }] } },
     })).toThrow();
 
     expect(() => parsePluginManifest({
       ...validManifest(),
       contributions: {
-        customModelMetadata: [
-          { id: 'acme.custom-upstream:pricing', displayName: 'One' },
-          { id: 'acme.custom-upstream:pricing', displayName: 'Two' },
-        ],
+        modelsCatalog: {
+          transforms: [
+            { id: 'acme.custom-upstream:dup' },
+            { id: 'acme.custom-upstream:dup', order: 1 },
+          ],
+        },
+      },
+    })).toThrow();
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: {
+        modelsCatalog: {
+          formatters: [
+            { id: 'acme.custom-upstream:dup' },
+            { id: 'acme.custom-upstream:dup' },
+          ],
+        },
       },
     })).toThrow();
 
     expect(() => parsePluginManifest({
       ...validManifest(),
-      contributions: {
-        customModelMetadata: [{ id: 'acme.custom-upstream:pricing', displayName: 'Pricing', extra: true }],
-      },
+      contributions: { modelsCatalog: { transforms: [{ id: 'acme.custom-upstream:t', order: 1.5 }] } },
+    })).toThrow();
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: { modelsCatalog: { unknownKey: [] } },
     })).toThrow();
   });
 

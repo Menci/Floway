@@ -2,7 +2,6 @@ import type {
   ContributionActivationSummary,
   ContributionSetupSession,
   ContributionUpdateValidationResult,
-  PluginContributionDescriptor,
   PluginContributionDriver,
   PluginManifestEntry,
 } from '@floway-dev/gateway-plugins';
@@ -17,113 +16,91 @@ import type { Repo } from '@floway-dev/gateway-repo';
 import {
   assertCustomUpstreamRecord,
   customModelMetadataRegistry,
-  validateCustomModelMetadataRegistration,
-  type CustomModelMetadataRegistration,
+  validateCustomModelMetadataEnricher,
   type CustomModelMetadataStorageBindings,
 } from '@floway-dev/upstream-custom';
+import type { CustomModelMetadataEnricher } from '@floway-dev/upstream-custom-shared';
 
 const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-interface CapturedRegistration {
-  readonly id: unknown;
-  readonly enricher: unknown;
-}
-
 interface StagedCustomModelMetadata {
-  readonly healthyRegistrations: CustomModelMetadataRegistration[];
+  readonly healthyEnricher: CustomModelMetadataEnricher | null;
   readonly diagnostics: PluginDiagnosticItem[];
   readonly hasDeclaredContributions: boolean;
   readonly hasActiveContributions: boolean;
   readonly hasErrors: boolean;
 }
 
-const stageSingleRegistration = (
-  pluginId: string,
-  declaredIds: ReadonlySet<string>,
-  seenIds: Set<string>,
-  captured: CapturedRegistration,
-): { readonly registration?: CustomModelMetadataRegistration; readonly diagnostic?: PluginDiagnosticItem } => {
-  let registration: CustomModelMetadataRegistration;
-  try {
-    registration = validateCustomModelMetadataRegistration(captured.id, captured.enricher);
-  } catch (error) {
-    const candidateId = typeof captured.id === 'string' && captured.id.length > 0
-      ? captured.id
-      : undefined;
-    return {
-      diagnostic: {
-        side: 'server',
-        severity: 'error',
-        code: 'SETUP_THROW',
-        message: `Plugin "${pluginId}" registered an invalid custom model metadata provider: ${errorMessage(error)}`,
-        ...(candidateId !== undefined ? { detail: candidateId } : {}),
-      },
-    };
-  }
-
-  const { id } = registration;
-  if (!declaredIds.has(id)) {
-    return {
-      diagnostic: {
-        side: 'server',
-        severity: 'error',
-        code: 'SETUP_THROW',
-        message: `Plugin "${pluginId}" registered custom model metadata provider "${id}", which is not declared in manifest.json contributions.customModelMetadata.`,
-        detail: id,
-      },
-    };
-  }
-
-  if (seenIds.has(id)) {
-    return {
-      diagnostic: {
-        side: 'server',
-        severity: 'error',
-        code: 'SETUP_THROW',
-        message: `Plugin "${pluginId}" registered duplicate custom model metadata provider "${id}".`,
-        detail: id,
-      },
-    };
-  }
-  seenIds.add(id);
-
-  return { registration };
-};
-
-const stagePluginMetadataProviders = (
+const stagePluginMetadataEnricher = (
   pluginId: string,
   manifest: PluginManifest,
-  captured: readonly CapturedRegistration[],
+  captured: readonly unknown[],
 ): StagedCustomModelMetadata => {
-  const declaredProviders = manifest.contributions.customModelMetadata ?? [];
-  const declaredIds = new Set(declaredProviders.map(entry => entry.id));
-  const seenIds = new Set<string>();
-  const healthyRegistrations: CustomModelMetadataRegistration[] = [];
+  const declared = manifest.contributions.customModelMetadata !== undefined;
   const diagnostics: PluginDiagnosticItem[] = [];
+  let healthyEnricher: CustomModelMetadataEnricher | null = null;
 
-  for (const raw of captured) {
-    const staged = stageSingleRegistration(pluginId, declaredIds, seenIds, raw);
-    if (staged.diagnostic !== undefined) diagnostics.push(staged.diagnostic);
-    if (staged.registration !== undefined) healthyRegistrations.push(staged.registration);
-  }
-
-  for (const declared of declaredProviders) {
-    if (!seenIds.has(declared.id)) {
+  if (!declared) {
+    if (captured.length > 0) {
       diagnostics.push({
         side: 'server',
         severity: 'error',
         code: 'SETUP_THROW',
-        message: `Plugin "${pluginId}" declared custom model metadata provider "${declared.id}" in manifest.json but did not register it during setup().`,
-        detail: declared.id,
+        message: `Plugin "${pluginId}" called registerCustomModelMetadata() without declaring contributions.customModelMetadata in manifest.json.`,
+        detail: pluginId,
+      });
+    }
+    return {
+      healthyEnricher: null,
+      diagnostics,
+      hasDeclaredContributions: false,
+      hasActiveContributions: false,
+      hasErrors: diagnostics.length > 0,
+    };
+  }
+
+  if (captured.length === 0) {
+    diagnostics.push({
+      side: 'server',
+      severity: 'error',
+      code: 'SETUP_THROW',
+      message: `Plugin "${pluginId}" declared contributions.customModelMetadata in manifest.json but did not call registerCustomModelMetadata() during setup().`,
+      detail: pluginId,
+    });
+  }
+
+  let seenRegistration = false;
+  for (const rawEnricher of captured) {
+    if (seenRegistration) {
+      diagnostics.push({
+        side: 'server',
+        severity: 'error',
+        code: 'SETUP_THROW',
+        message: `Plugin "${pluginId}" called registerCustomModelMetadata() more than once during setup().`,
+        detail: pluginId,
+      });
+      continue;
+    }
+    seenRegistration = true;
+
+    try {
+      healthyEnricher = validateCustomModelMetadataEnricher(pluginId, rawEnricher);
+    } catch (error) {
+      diagnostics.push({
+        side: 'server',
+        severity: 'error',
+        code: 'SETUP_THROW',
+        message: `Plugin "${pluginId}" registered an invalid custom model metadata enricher: ${errorMessage(error)}`,
+        detail: pluginId,
       });
     }
   }
 
   return {
-    healthyRegistrations,
+    healthyEnricher,
     diagnostics,
-    hasDeclaredContributions: declaredProviders.length > 0,
-    hasActiveContributions: healthyRegistrations.length > 0,
+    hasDeclaredContributions: true,
+    hasActiveContributions: healthyEnricher !== null,
     hasErrors: diagnostics.some(item => item.severity === 'error'),
   };
 };
@@ -131,31 +108,26 @@ const stagePluginMetadataProviders = (
 export class CustomModelMetadataPluginDriver implements PluginContributionDriver<Pick<Repo, 'upstreams'>> {
   readonly type = 'customModelMetadata';
 
-  listDeclaredContributions(manifest: PluginManifest): readonly PluginContributionDescriptor[] {
-    return manifest.contributions.customModelMetadata ?? [];
-  }
-
   async inspectUsage(
     manifests: ReadonlyMap<string, PluginManifest>,
     repo: Pick<Repo, 'upstreams'>,
   ): Promise<ReadonlyMap<string, readonly PluginUsageRef[]>> {
     const usageByPluginId = new Map<string, PluginUsageRef[]>();
-    const pluginIdByProviderId = new Map<string, string>();
+    const declaredPluginIds = new Set<string>();
     for (const [pluginId, manifest] of manifests) {
       usageByPluginId.set(pluginId, []);
-      for (const entry of manifest.contributions.customModelMetadata ?? []) {
-        pluginIdByProviderId.set(entry.id, pluginId);
+      if (manifest.contributions.customModelMetadata !== undefined) {
+        declaredPluginIds.add(pluginId);
       }
     }
-    if (pluginIdByProviderId.size === 0) return usageByPluginId;
+    if (declaredPluginIds.size === 0) return usageByPluginId;
 
     const upstreams = await repo.upstreams.list();
     for (const upstream of upstreams) {
       if (upstream.kind !== 'custom') continue;
       for (const providerId of assertCustomUpstreamRecord(upstream).config.metadataProviders ?? []) {
-        const ownerPluginId = pluginIdByProviderId.get(providerId);
-        if (ownerPluginId === undefined) continue;
-        usageByPluginId.get(ownerPluginId)!.push({
+        if (!declaredPluginIds.has(providerId)) continue;
+        usageByPluginId.get(providerId)!.push({
           contributionType: this.type,
           contributionId: providerId,
           resourceId: upstream.id,
@@ -170,21 +142,18 @@ export class CustomModelMetadataPluginDriver implements PluginContributionDriver
     nextManifest: PluginManifest,
     usage: readonly PluginUsageRef[],
   ): ContributionUpdateValidationResult {
-    const nextIds = new Set((nextManifest.contributions.customModelMetadata ?? []).map(entry => entry.id));
-    const orphanedUsage = usage.filter(
-      ref => ref.contributionType === this.type && !nextIds.has(ref.contributionId),
-    );
+    if (nextManifest.contributions.customModelMetadata !== undefined) return { ok: true };
+    const orphanedUsage = usage.filter(ref => ref.contributionType === this.type);
     if (orphanedUsage.length === 0) return { ok: true };
-    const droppedIds = [...new Set(orphanedUsage.map(ref => ref.contributionId))];
     return {
       ok: false,
-      error: `Cannot update plugin: custom model metadata provider(s) ${droppedIds.join(', ')} are still in use.`,
+      error: 'Cannot update plugin: custom model metadata contribution is still in use.',
       inUse: orphanedUsage,
     };
   }
 
   createSetupSession(pluginId: string, manifest: PluginManifest): ContributionSetupSession {
-    const captured: CapturedRegistration[] = [];
+    const captured: unknown[] = [];
     let storage: CustomModelMetadataStorageBindings | null = null;
     return {
       attachContext: (ctx: PluginServerContext & Record<string, unknown>) => {
@@ -192,12 +161,12 @@ export class CustomModelMetadataPluginDriver implements PluginContributionDriver
           kv: ctx.kv,
           files: ctx.files,
         };
-        ctx.registerCustomModelMetadata = (id: unknown, enricher: unknown) => {
-          captured.push({ id, enricher });
+        ctx.registerCustomModelMetadata = (enricher: unknown) => {
+          captured.push(enricher);
         };
       },
       preflight: (): ContributionActivationSummary => {
-        const staged = stagePluginMetadataProviders(pluginId, manifest, captured);
+        const staged = stagePluginMetadataEnricher(pluginId, manifest, captured);
         return {
           hasDeclaredContributions: staged.hasDeclaredContributions,
           hasActiveContributions: staged.hasActiveContributions,
@@ -210,10 +179,10 @@ export class CustomModelMetadataPluginDriver implements PluginContributionDriver
         if (storage === null) {
           throw new Error(`Plugin "${pluginId}" setup session activated without attached storage context.`);
         }
-        const staged = stagePluginMetadataProviders(pluginId, manifest, captured);
-        const overlayChanged = customModelMetadataRegistry.setPluginOverlay(
+        const staged = stagePluginMetadataEnricher(pluginId, manifest, captured);
+        const overlayChanged = customModelMetadataRegistry.setPluginEnricher(
           pluginId,
-          staged.healthyRegistrations,
+          staged.healthyEnricher,
           storage,
         );
         return {
@@ -228,7 +197,7 @@ export class CustomModelMetadataPluginDriver implements PluginContributionDriver
   }
 
   deactivate(pluginId: string): boolean {
-    return customModelMetadataRegistry.clearPluginOverlay(pluginId);
+    return customModelMetadataRegistry.clearPluginEnricher(pluginId);
   }
 
   commitChanges(): void {
@@ -263,8 +232,7 @@ export class CustomModelMetadataPluginDriver implements PluginContributionDriver
 
     const matching: string[] = [];
     for (const record of records) {
-      const declared = record.manifest.contributions.customModelMetadata ?? [];
-      if (declared.some(entry => targetIds.has(entry.id))) {
+      if (record.manifest.contributions.customModelMetadata !== undefined && targetIds.has(record.id)) {
         matching.push(record.id);
       }
     }
