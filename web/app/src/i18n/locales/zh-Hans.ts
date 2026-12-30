@@ -290,7 +290,7 @@ const zhHansCN = {
             openaiChatCompletionsDisableThinkingStyle: {
               label: '关闭思考的参数写法',
               description: '客户端请求关闭思考时向上游发送的控制参数形式',
-              details: '标准 OpenAI 使用 `reasoning_effort: "none"`；DeepSeek 使用 `thinking: { type: "disabled" }`；阿里云百炼（Qwen）与常见 vLLM 模板使用 `enable_thinking: false`。',
+              details: '标准 OpenAI 使用 `reasoning_effort: "none"`；DeepSeek 使用 `thinking: { type: "disabled" }`；阿里云百炼（Qwen）使用 `enable_thinking: false`。',
               values: {
                 'effort-none': 'reasoning_effort: none',
                 'deepseek-thinking-disabled': 'thinking: disabled',
