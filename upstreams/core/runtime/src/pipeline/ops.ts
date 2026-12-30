@@ -13,6 +13,7 @@ import {
   getHeader,
   ok,
   type Result,
+  type Scope,
   type Stream,
 } from '@floway-dev/pipeline';
 import {
@@ -73,6 +74,7 @@ import {
   decodeOpenAIResponsesStream,
   type CanonicalOpenAIResponsesPayload,
   type OpenAIResponsesErrorBodyEx,
+  type OpenAIResponsesInputTokensResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import type { RerankErrorBody } from '@floway-dev/protocols/rerank';
@@ -118,6 +120,11 @@ export interface ProtocolOpMap {
       action: OpenAIResponsesAction;
     };
     readonly response: Stream<OpenAIResponsesStreamEventEx, OperationStreamError>;
+    readonly error: OpenAIResponsesErrorBodyEx;
+  };
+  readonly openaiResponsesInputTokens: {
+    readonly request: { payload: CanonicalOpenAIResponsesPayload<TextValue> };
+    readonly response: OpenAIResponsesInputTokensResultEx;
     readonly error: OpenAIResponsesErrorBodyEx;
   };
   readonly anthropicMessages: {
@@ -204,7 +211,7 @@ export type ProtocolStreamOp = {
 export type ProtocolError<Op extends ProtocolOp> = ProtocolOpMap[Op]['error'];
 export type ProtocolOperationError<Op extends ProtocolOp> = OperationError<ProtocolError<Op>>;
 
-export interface DecodeProtocolScalarContext<Op extends ProtocolOp> {
+export interface DecodeProtocolContext<Op extends ProtocolOp> {
   readonly req: {
     readonly model: UpstreamModel;
     readonly payload: ProtocolOpMap[Op]['request']['payload'];
@@ -213,28 +220,58 @@ export interface DecodeProtocolScalarContext<Op extends ProtocolOp> {
 }
 
 export type DecodeProtocolStreamFn<Op extends ProtocolOp> = (
-  context: DecodeProtocolScalarContext<Op>,
+  context: DecodeProtocolContext<Op>,
 ) => (
   frames: AsyncIterable<Result<SseReadableFrame, HttpTransportFailure>>,
   signal: AbortSignal,
 ) => AsyncIterable<Result<ProtocolStreamEvent<Op>, OperationStreamError>>;
 
+export interface DecodeProtocolRawStreamContext<Op extends ProtocolOp>
+  extends DecodeProtocolContext<Op> {
+  readonly scope: Scope;
+  readonly body: Stream<Uint8Array, HttpTransportFailure> | null;
+}
+
+export type DecodeProtocolRawStreamFn<Op extends ProtocolOp> = (
+  context: DecodeProtocolRawStreamContext<Op>,
+) => Promise<Result<ProtocolResponse<Op>, OperationError<never>>> | Result<ProtocolResponse<Op>, OperationError<never>>;
+
 export type DecodeProtocolScalarFn<Op extends ProtocolOp> = (
   body: BufferedHttpBody,
-  context: DecodeProtocolScalarContext<Op>,
+  context: DecodeProtocolContext<Op>,
 ) => Result<ProtocolScalarResponse<Op>, OperationError<never>>;
+
+type ProtocolOpBodyDecoders<Op extends ProtocolOp> =
+  [ProtocolStreamEvent<Op>] extends [never]
+    ? {
+        readonly decodeStream?: never;
+        readonly decodeRawStream?: never;
+        readonly decodeScalar: DecodeProtocolScalarFn<Op>;
+      }
+    : [ProtocolScalarResponse<Op>] extends [never]
+        ? [ProtocolStreamEvent<Op>] extends [Uint8Array]
+            ? {
+                readonly decodeStream?: DecodeProtocolStreamFn<Op>;
+                readonly decodeRawStream: DecodeProtocolRawStreamFn<Op>;
+                readonly decodeScalar?: never;
+              }
+            : {
+                readonly decodeStream: DecodeProtocolStreamFn<Op>;
+                readonly decodeRawStream?: DecodeProtocolRawStreamFn<Op>;
+                readonly decodeScalar?: never;
+              }
+        : {
+            readonly decodeStream: DecodeProtocolStreamFn<Op>;
+            readonly decodeRawStream?: never;
+            readonly decodeScalar: DecodeProtocolScalarFn<Op>;
+          };
 
 export type ProtocolOpSpec<Op extends ProtocolOp> = {
   readonly slug: string;
   readonly decodeError?: (
     body: BufferedHttpBody,
   ) => DecodedProtocolError<ProtocolError<Op>> | null;
-} & ([ProtocolStreamEvent<Op>] extends [never]
-  ? { readonly decodeStream?: never }
-  : { readonly decodeStream: DecodeProtocolStreamFn<Op> })
-  & ([ProtocolScalarResponse<Op>] extends [never]
-    ? { readonly decodeScalar?: never }
-    : { readonly decodeScalar: DecodeProtocolScalarFn<Op> });
+} & ProtocolOpBodyDecoders<Op>;
 
 const decodeJsonObject = <T>(
   body: BufferedHttpBody,
@@ -329,6 +366,11 @@ export const PROTOCOL_OPS: ProtocolOpSpecs = Object.freeze<ProtocolOpSpecs>({
   openaiResponses: {
     slug: 'openai-responses',
     decodeStream: () => (frames, signal) => decodeOpenAIResponsesStream(frames, { signal }),
+    decodeError: decodeOpenAIResponsesError,
+  },
+  openaiResponsesInputTokens: {
+    slug: 'openai-responses-input-tokens',
+    decodeScalar: decodeJsonObject<OpenAIResponsesInputTokensResultEx>,
     decodeError: decodeOpenAIResponsesError,
   },
   anthropicMessages: {

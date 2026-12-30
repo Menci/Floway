@@ -165,10 +165,13 @@ export const encodeWebSearchCitationPayload = (payload: ShimWebSearchCitationPay
 const decodeWebSearchCitationPayload = (value: string): ShimWebSearchCitationPayload | null =>
   parseShimWebSearchCitationPayload(decodeBase64UrlJson(value));
 
+// response_inclusion in the 20260318 revision only excludes nested searches
+// consumed by code execution. The shim emits direct calls.
+// https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool
 const isNativeWebSearchToolDefinition = (
   tool: AnthropicMessagesTool,
 ): tool is AnthropicMessagesNativeWebSearchTool =>
-  tool.type === 'web_search_20250305' || tool.type === 'web_search_20260209';
+  tool.type === 'web_search_20250305' || tool.type === 'web_search_20260209' || tool.type === 'web_search_20260318';
 
 const toUpstreamToolUseId = (toolUseId: string): string =>
   toolUseId.startsWith('srvtoolu_') ? `toolu_${toolUseId.slice('srvtoolu_'.length)}` : toolUseId;
@@ -560,7 +563,8 @@ type ActiveBlock =
     readonly upstreamToolUseId: string;
     readonly serverToolUseIndex: number;
     readonly resultIndex: number;
-    readonly inputJson: string;
+    readonly initialQuery: string | null;
+    readonly inputJson?: string;
   };
 
 interface ShimStreamingState {
@@ -602,6 +606,9 @@ const rewriteContentBlockDeltaCitations = (
   return event;
 };
 
+const searchQuery = (input: unknown): string | null =>
+  isJsonObject(input) && typeof input.query === 'string' ? input.query.trim() : null;
+
 const runWebSearchStopHandler = async function* (
   block: Extract<ActiveBlock, { kind: 'web-search-tool-use' }>,
   shimState: ShimStreamingState,
@@ -609,17 +616,17 @@ const runWebSearchStopHandler = async function* (
   session: SearchSession,
   signal: AbortSignal,
 ): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, OperationStreamError>> {
-  const parsedInput = (() => {
-    if (block.inputJson === '') return null;
+  // The SDK preserves start.input until an input_json_delta replaces it.
+  // https://github.com/anthropics/anthropic-sdk-typescript/blob/2979ed5cef4b2f059b95af23e08728c01e588f86/src/lib/MessageStream.ts#L578-L606
+  const query = (() => {
+    if (block.inputJson === undefined) return block.initialQuery;
     try {
-      const parsed = parseJSONWithRawNumbers(block.inputJson);
-      return isJsonObject(parsed) ? parsed : null;
+      return searchQuery(parseJSONWithRawNumbers(block.inputJson));
     } catch {
       return null;
     }
   })();
 
-  const query = parsedInput ? (typeof parsedInput.query === 'string' ? parsedInput.query.trim() : null) : null;
   shimState.interceptedSearches += 1;
 
   yield ok({
@@ -734,7 +741,7 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
             upstreamToolUseId: event.content_block.id,
             serverToolUseIndex: downstreamBase,
             resultIndex: downstreamBase + 1,
-            inputJson: '',
+            initialQuery: searchQuery(event.content_block.input),
           });
           activeWebSearchIndex = eventIndex;
           return;
@@ -771,7 +778,7 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
           if (event.delta.type === 'input_json_delta') {
             activeBlocks.set(eventIndex, {
               ...activeBlock,
-              inputJson: activeBlock.inputJson + event.delta.partial_json,
+              inputJson: (activeBlock.inputJson ?? '') + event.delta.partial_json,
             });
           }
           return;

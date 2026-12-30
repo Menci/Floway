@@ -11,6 +11,7 @@ import {
 } from '../src/options.ts';
 
 const SAMPLE_DEFAULTS: UpstreamOptionDefaults = {
+  anthropicMessagesSafeguards: 'shim',
   anthropicMessagesStripBillingAttribution: true,
   anthropicMessagesWebSearch: 'shim',
   emptyToolsToolChoiceNone: false,

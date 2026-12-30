@@ -2,6 +2,7 @@ import {
   createClientEventRestorer,
   rewriteCollaborationShimPayload,
 } from '../lib/collaboration-shim.ts';
+import { openaiResponsesTargetPicker } from '../lib/shape.ts';
 import type { TextValue } from '@floway-dev/json-shared';
 import {
   createStream,
@@ -51,7 +52,8 @@ export const shimOpenAIResponsesCollaborationStage = defineStep({
     response: required<ProtocolOperationResult<'openaiResponses'>>(),
   },
   execute: async (req, scope) => {
-    const rewritten = rewriteCollaborationShimPayload(req.payload, req.model);
+    const targetApi = openaiResponsesTargetPicker.pick(req.model.endpoints);
+    const rewritten = rewriteCollaborationShimPayload(req.payload, req.model, targetApi);
     if (rewritten.kind === 'unchanged') return await scope.next(req);
     if (rewritten.kind === 'error') {
       return { response: rewritten.error };

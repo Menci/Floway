@@ -5,7 +5,6 @@ import {
   createResolveCandidatesStage,
   createStampResponseIdStage,
   defineHttpRoute,
-  encodeHttpStage,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -37,6 +36,7 @@ import { collectAnthropicMessagesStreamStage } from './stages/collect-stream.ts'
 import { encodeAnthropicMessagesResponseStage } from './stages/encode-protocol-response.ts';
 import { parseAnthropicMessagesHttpStage } from './stages/parse-http.ts';
 import { routeAnthropicMessagesTargetStage } from './stages/route-target.ts';
+import { shimAnthropicMessagesSafeguardsStage } from './stages/shim-safeguards.ts';
 import { shimAnthropicMessagesWebSearchStage } from './stages/shim-web-search.ts';
 import { stampAnthropicMessagesAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import { stripAnthropicMessagesBillingAttributionStage } from './stages/strip-billing-attribution.ts';
@@ -60,7 +60,6 @@ export const anthropicMessagesRoute = defineHttpRoute(
     stages: [
       createReadHttpRequestStage(ANTHROPIC_MESSAGES_PAYLOAD_SPILL_SCHEMA),
       parseAnthropicMessagesHttpStage,
-      encodeHttpStage,
       encodeAnthropicMessagesResponseStage,
       createInboundEarlyStreamStage('anthropicMessages', {
         toErrorEvent: operationErrorToAnthropicMessagesErrorEvent,
@@ -92,6 +91,7 @@ export const anthropicMessagesRoute = defineHttpRoute(
       }),
       stampAnthropicMessagesAffinityEgressStage,
       answerClaudeCodeProbeStage,
+      shimAnthropicMessagesSafeguardsStage,
       shimAnthropicMessagesWebSearchStage,
       stripAnthropicMessagesBillingAttributionStage,
       routeAnthropicMessagesTargetStage.to({

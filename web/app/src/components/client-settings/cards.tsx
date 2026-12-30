@@ -1,9 +1,23 @@
-import { ArrowShuffle24Regular, ArrowSortDownLines24Regular, Database24Regular, Flash24Regular, Pulse24Regular, Timer24Regular } from '@fluentui/react-icons';
-import { useCallback, useId } from 'react';
+import {
+  ArrowShuffle24Regular,
+  ArrowSortDownLines24Regular,
+  Database24Regular,
+  Flash24Regular,
+  Pulse24Regular,
+  ShieldCheckmark24Regular,
+  ShieldTask24Regular,
+  Timer24Regular,
+} from '@fluentui/react-icons';
+import { useCallback, useId, useMemo } from 'react';
 
+import type { ApiResult } from '../../api/client';
+import type { ControlPlaneModel } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
-import { CodexAutoApprovalCard, type CodexModelsPreview } from './codex-auto-approval-card';
 import type { ClientSettingsDraft, DraftOpenAIResponsesRetention } from './draft';
+import {
+  ModelPatternListCard,
+  type ModelPatternPreview,
+} from './model-pattern-list-card';
 import {
   formatInheritedLabel,
   OverridableBooleanCard,
@@ -12,6 +26,7 @@ import {
 } from './overridable-controls';
 import {
   ANTHROPIC_MESSAGES_CACHE_TTL_VALUES,
+  DEFAULT_CODEX_AUTO_APPROVAL_PATTERN,
   isOpenAIResponsesRetentionSeconds,
   OPENAI_RESPONSES_RETENTION_STEP_SECONDS,
   STREAM_ITEM_SERIALIZATION_VALUES,
@@ -23,6 +38,7 @@ import {
   type StreamItemSerialization,
   type StreamingHttpProtocol,
 } from '@floway-dev/gateway-contracts';
+import { modelSupportsDecision, modelSupportsTextChat } from '@floway-dev/upstream-shared';
 import {
   OutcomeMessageBar,
   RetentionCombobox,
@@ -113,17 +129,51 @@ function OverridableOpenAIResponsesRetentionCard({
   );
 }
 
+export type ModelCatalogPreview =
+  | { readonly status: 'ready'; readonly models: readonly ControlPlaneModel[] }
+  | { readonly status: 'error'; readonly message: string };
+
+export const modelCatalogPreviewFromResult = (
+  result: ApiResult<{ data: readonly ControlPlaneModel[] }>,
+): ModelCatalogPreview =>
+  result.error
+    ? { status: 'error', message: result.error.message }
+    : { status: 'ready', models: result.data.data };
+
+const eligibleAnthropicMessagesSafeguardsModelIds = (
+  models: readonly ControlPlaneModel[],
+): readonly string[] =>
+  models
+    .filter(model => modelSupportsDecision(model) || modelSupportsTextChat(model))
+    .map(model => model.id);
+
+const eligibleCodexAutoApprovalModelIds = (
+  models: readonly ControlPlaneModel[],
+): readonly string[] =>
+  models
+    .filter(model => modelSupportsTextChat(model) && model.unlisted !== true)
+    .map(model => model.id);
+
+const projectModelsPreview = (
+  modelsPreview: ModelCatalogPreview | undefined,
+  selectModelIds: (models: readonly ControlPlaneModel[]) => readonly string[],
+): ModelPatternPreview | undefined => {
+  if (modelsPreview === undefined) return undefined;
+  if (modelsPreview.status === 'error') return modelsPreview;
+  return { status: 'ready', modelIds: selectModelIds(modelsPreview.models) };
+};
+
 export function ClientSettingsCards({
-  codexPreview,
   disabled,
+  modelsPreview,
   onChange,
   parent,
   savedEffectiveOpenAIResponsesRetentionSeconds,
   scope,
   value,
 }: {
-  codexPreview?: CodexModelsPreview | undefined;
   disabled: boolean;
+  modelsPreview?: ModelCatalogPreview | undefined;
   onChange: (next: ClientSettingsDraft) => void;
   parent: ResolvedClientSettings;
   savedEffectiveOpenAIResponsesRetentionSeconds: number | null;
@@ -134,6 +184,14 @@ export function ClientSettingsCards({
   const protocolLabel = useCallback(
     (protocol: StreamingHttpProtocol) => t(`settings.client.protocols.${protocol}`),
     [t],
+  );
+  const safeguardsPreview = useMemo(
+    () => projectModelsPreview(modelsPreview, eligibleAnthropicMessagesSafeguardsModelIds),
+    [modelsPreview],
+  );
+  const codexPreview = useMemo(
+    () => projectModelsPreview(modelsPreview, eligibleCodexAutoApprovalModelIds),
+    [modelsPreview],
   );
 
   return (
@@ -228,14 +286,43 @@ export function ClientSettingsCards({
         value={value.anthropicMessagesCacheTtl}
       />
 
-      <CodexAutoApprovalCard
+      <ModelPatternListCard
+        defaultSeed=""
+        description={t('settings.client.anthropicMessagesSafeguards.description')}
         disabled={disabled}
+        emptyLabel={t('settings.client.anthropicMessagesSafeguards.off')}
+        header={t('settings.client.anthropicMessagesSafeguards.title')}
+        icon={<ShieldTask24Regular />}
+        inheritedEmptyLabel={t('ui.off')}
+        matchMode="all"
+        noMatchLabel={t('settings.client.anthropicMessagesSafeguards.noMatch')}
+        onChange={next => {
+          const { anthropicMessagesSafeguardsModels: _prev, ...rest } = value;
+          onChange(next === undefined ? rest : { ...rest, anthropicMessagesSafeguardsModels: next });
+        }}
+        parent={parent.anthropicMessagesSafeguardsModels}
+        patternPlaceholder="claude-haiku-.*"
+        preview={safeguardsPreview}
+        rulesHint={t('settings.client.anthropicMessagesSafeguards.rulesHint')}
+        value={value.anthropicMessagesSafeguardsModels}
+      />
+
+      <ModelPatternListCard
+        defaultSeed={DEFAULT_CODEX_AUTO_APPROVAL_PATTERN}
+        description={t('settings.client.codexAutoApproval.description')}
+        disabled={disabled}
+        emptyLabel={t('settings.client.codexAutoApproval.auto')}
+        header={t('settings.client.codexAutoApproval.title')}
+        icon={<ShieldCheckmark24Regular />}
+        matchMode="first"
         onChange={next => {
           const { codexAutoApprovalModels: _prev, ...rest } = value;
           onChange(next === undefined ? rest : { ...rest, codexAutoApprovalModels: next });
         }}
         parent={parent.codexAutoApprovalModels}
+        patternPlaceholder="gpt-.*-luna"
         preview={codexPreview}
+        rulesHint={t('settings.client.codexAutoApproval.rulesHint')}
         value={value.codexAutoApprovalModels}
       />
     </div>

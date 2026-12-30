@@ -67,6 +67,7 @@ export const mountDataPlane = (
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiChatCompletions, 'openaiChatCompletions');
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiResponses, 'openaiResponses');
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiResponsesCompact, 'openaiResponsesCompact');
+  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiResponsesInputTokens, 'openaiResponsesInputTokens');
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.anthropicMessages, 'anthropicMessages');
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.anthropicMessagesCountTokens, 'anthropicMessagesCountTokens');
   mountRoute(PUBLIC_DATA_PLANE_ROUTES.openaiResponsesWebSocket, openaiHostError, openaiResponsesWebSocketHandler);

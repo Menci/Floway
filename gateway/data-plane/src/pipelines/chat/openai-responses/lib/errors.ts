@@ -46,9 +46,9 @@ export const openaiResponsesMissingModelError = (
   localApiError(404, `Model ${modelId} is not available on any configured upstream.`);
 
 export const openaiResponsesUnsupportedModelError = (
-  modelId: string,
-): Err<OperationError<OpenAIResponsesErrorBodyEx>> =>
-  localApiError(400, `Model ${modelId} does not support the /responses endpoint.`);
+  endpointPath: '/responses' | '/responses/input_tokens',
+): ((modelId: string) => Err<OperationError<OpenAIResponsesErrorBodyEx>>) =>
+  modelId => localApiError(400, `Model ${modelId} does not support the ${endpointPath} endpoint.`);
 
 export const openaiResponsesRoutingUnavailableError = (
   message: string,

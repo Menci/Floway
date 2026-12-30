@@ -36,6 +36,7 @@ const BASE_DEFAULTS: UpstreamOptionDefaults = {
   openaiResponsesStore: 'force-false',
   openaiResponsesPersistentEffort: { preset: 'off' },
   anthropicMessagesWebSearch: 'shim',
+  anthropicMessagesSafeguards: 'shim',
   anthropicMessagesStripBillingAttribution: true,
   geminiGenerateContentWebSearch: 'shim',
   geminiGenerateContentUrlContext: 'shim',

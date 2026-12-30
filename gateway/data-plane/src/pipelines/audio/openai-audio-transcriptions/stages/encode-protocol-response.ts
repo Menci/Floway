@@ -1,4 +1,7 @@
-import { createEncodeProtocolResponseStage } from '../../../common/index.ts';
+import {
+  createEncodeProtocolResponseStage,
+  SSE_COMMENT_KEEP_ALIVE_FRAME,
+} from '../../../common/index.ts';
 import {
   encodeOpenAISseFailure,
   wrapNonJsonApiError,
@@ -14,17 +17,21 @@ export const encodeOpenAIAudioTranscriptionsResponseStage = createEncodeProtocol
   name: 'gateway:openai-audio-transcriptions:encode-protocol-response',
   wrapNonJson: wrapNonJsonApiError,
   encodeScalar: (body: BufferedHttpBody) => body,
-  // Transcriptions SSE always opens with HTTP 200 regardless of upstream 2xx status.
-  sseStatus: 200,
-  createSseHandlers: () => ({
-    panicLogMessage: 'Mid-stream panic while encoding OpenAI Audio Transcriptions SSE',
-    onEvent: ({ frame, event }: OpenAIAudioTranscriptionStreamItem, producer) => {
-      producer.services.dump?.frame(eventFrame(event));
-      if (openaiErrorPayloadMessage(event) !== null) {
-        producer.services.dump?.failed('Upstream SSE reported an error');
-      }
-      return [frame];
-    },
-    onError: (error, producer) => [encodeOpenAISseFailure(error, producer.services.dump)],
-  }),
+  stream: {
+    kind: 'sse',
+    // Transcriptions SSE always opens with HTTP 200 regardless of upstream 2xx status.
+    status: 200,
+    keepAliveFrame: SSE_COMMENT_KEEP_ALIVE_FRAME,
+    createHandlers: () => ({
+      panicLogMessage: 'Mid-stream panic while encoding OpenAI Audio Transcriptions SSE',
+      onEvent: ({ frame, event }: OpenAIAudioTranscriptionStreamItem, producer) => {
+        producer.services.dump?.frame(eventFrame(event));
+        if (openaiErrorPayloadMessage(event) !== null) {
+          producer.services.dump?.failed('Upstream SSE reported an error');
+        }
+        return [frame];
+      },
+      onError: (error, producer) => [encodeOpenAISseFailure(error, producer.services.dump)],
+    }),
+  },
 });
