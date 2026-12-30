@@ -1138,7 +1138,7 @@ export class PluginManager {
   private async prepareServerSetupSessions(
     pluginId: string,
     archive: UnpackedPluginArchive,
-    mode: 'preflight' | 'activate',
+    storage: Pick<PluginServerContext, 'kv' | 'files'>,
   ): Promise<PreparedServerSetup> {
     if (archive.serverSource === undefined) {
       return { ok: false, serverStatus: 'not-provided', diagnostics: [] };
@@ -1179,17 +1179,7 @@ export class PluginManager {
     }
 
     const sessions: DriverSetupSession[] = [];
-    const ctx: PluginServerContext & Record<string, unknown> = mode === 'activate'
-      ? {
-          pluginId,
-          kv: createPluginKvStore(pluginId),
-          files: createPluginFileStore(pluginId),
-        }
-      : {
-          pluginId,
-          kv: createPreflightBlockedKvStore(pluginId),
-          files: createPreflightBlockedFileStore(pluginId),
-        };
+    const ctx: PluginServerContext & Record<string, unknown> = { pluginId, ...storage };
     for (const driver of this.drivers) {
       const session = driver.createSetupSession(pluginId, manifest);
       session.attachContext(ctx);
@@ -1261,7 +1251,10 @@ export class PluginManager {
   }> {
     const { manifest } = archive;
     const webEval = evaluateWebStatus(true, manifest, this.hostCompatTable);
-    const prepared = await this.prepareServerSetupSessions(meta.id, archive, 'preflight');
+    const prepared = await this.prepareServerSetupSessions(meta.id, archive, {
+      kv: createPreflightBlockedKvStore(meta.id),
+      files: createPreflightBlockedFileStore(meta.id),
+    });
 
     let serverStatus: StoredPluginServerStatus;
     let hasPartialErrors = false;
@@ -1305,7 +1298,10 @@ export class PluginManager {
   }> {
     const { manifest } = archive;
     const webEval = evaluateWebStatus(true, manifest, this.hostCompatTable);
-    const prepared = await this.prepareServerSetupSessions(record.id, archive, 'activate');
+    const prepared = await this.prepareServerSetupSessions(record.id, archive, {
+      kv: createPluginKvStore(record.id),
+      files: createPluginFileStore(record.id),
+    });
 
     let outcome: ServerEvaluationOutcome;
     if (!prepared.ok) {

@@ -1,5 +1,3 @@
-import type { PluginBaseContext } from './host-import.ts';
-
 export interface PluginStorageTtlOptions {
   /** Positive integer lifetime in milliseconds from the write timestamp. */
   readonly ttlMs?: number;
@@ -59,9 +57,4 @@ export interface PluginFileStore {
   put(key: string, data: Uint8Array | string, options?: PluginFilePutOptions): Promise<PluginFileMetadata>;
   delete(key: string): Promise<boolean>;
   list(options?: PluginStorageListOptions): Promise<PluginFileMetadata[]>;
-}
-
-export interface PluginServerContext extends PluginBaseContext {
-  readonly kv: PluginKvStore;
-  readonly files: PluginFileStore;
 }

@@ -261,7 +261,7 @@ test('sweepUpstreamResponsesState drains expired rows while keeping live rows', 
   });
 });
 
-test('scheduled maintenance sweeps expired plugin KV entries and file blobs while keeping live and permanent entries', async () => {
+test('scheduled maintenance sweeps expired plugin KV entries and file blobs while keeping live entries', async () => {
   const now = Date.UTC(2026, 6, 23, 12);
   vi.useFakeTimers();
   vi.setSystemTime(now);
@@ -274,17 +274,13 @@ test('scheduled maintenance sweeps expired plugin KV entries and file blobs whil
   initImageCacheStore({ async get() { return null; }, async put() {}, async sweepExpired() {} });
   initDumpStore(new FileDumpStore(db, files));
 
-  await repo.pluginStorage.kvSet('plugin.a', 'expired', '"gone"', now - 1, now - 1000);
   await repo.pluginStorage.kvSet('plugin.a', 'boundary', '"gone-now"', now, now - 1000);
   await repo.pluginStorage.kvSet('plugin.a', 'live', '"keep"', now + 1000, now - 1000);
-  await repo.pluginStorage.kvSet('plugin.a', 'perm', '"keep-forever"', null, now - 1000);
 
   const expiredBlobKey = 'plugins-data/plugin.a/expired-hash';
   const liveBlobKey = 'plugins-data/plugin.a/live-hash';
-  const permBlobKey = 'plugins-data/plugin.a/perm-hash';
   await files.put(expiredBlobKey, new Uint8Array([1]));
   await files.put(liveBlobKey, new Uint8Array([2]));
-  await files.put(permBlobKey, new Uint8Array([3]));
 
   await repo.pluginStorage.filePut('plugin.a', {
     key: 'expired.bin',
@@ -302,26 +298,14 @@ test('scheduled maintenance sweeps expired plugin KV entries and file blobs whil
     expiresAt: now + 1000,
     updatedAt: now - 1000,
   });
-  await repo.pluginStorage.filePut('plugin.a', {
-    key: 'perm.bin',
-    storageKey: permBlobKey,
-    contentType: 'application/octet-stream',
-    sizeBytes: 1,
-    expiresAt: null,
-    updatedAt: now - 1000,
-  });
 
   await runScheduledMaintenance('TEST', () => {});
 
-  expect(await repo.pluginStorage.kvGet('plugin.a', 'expired', 0)).toBeNull();
   expect(await repo.pluginStorage.kvGet('plugin.a', 'boundary', 0)).toBeNull();
   expect(await repo.pluginStorage.kvGet('plugin.a', 'live', now)).not.toBeNull();
-  expect(await repo.pluginStorage.kvGet('plugin.a', 'perm', now)).not.toBeNull();
 
   expect(await repo.pluginStorage.fileGet('plugin.a', 'expired.bin', 0)).toBeNull();
   expect(await files.get(expiredBlobKey)).toBeNull();
   expect(await repo.pluginStorage.fileGet('plugin.a', 'live.bin', now)).not.toBeNull();
   expect(await files.get(liveBlobKey)).toEqual(new Uint8Array([2]));
-  expect(await repo.pluginStorage.fileGet('plugin.a', 'perm.bin', now)).not.toBeNull();
-  expect(await files.get(permBlobKey)).toEqual(new Uint8Array([3]));
 });

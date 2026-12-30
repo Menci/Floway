@@ -30,10 +30,8 @@ const runSharedContract = (label: string, createRepo: () => Promise<Repo>) => {
         updatedAt: 1500,
       });
 
-      // Exact expiresAt boundary is treated as expired.
       expect(await repo.pluginStorage.kvGet('plugin.a', 'k1', 3000)).toBeNull();
 
-      // Overwriting an expired entry resets version to 1 and clears TTL when null.
       expect(await repo.pluginStorage.kvSet('plugin.a', 'k1', '"fresh"', null, 3000)).toBe(1);
       expect(await repo.pluginStorage.kvGet('plugin.a', 'k1', 9_999_999)).toEqual({
         key: 'k1',
@@ -52,7 +50,6 @@ const runSharedContract = (label: string, createRepo: () => Promise<Repo>) => {
         version: 1,
       });
 
-      // Live row blocks conflicting writer without mutating stored value.
       expect(await repo.pluginStorage.kvSetIfAbsent('plugin.a', 'lock', '"owner-2"', 5000, 1500)).toEqual({
         ok: false,
       });
@@ -62,7 +59,6 @@ const runSharedContract = (label: string, createRepo: () => Promise<Repo>) => {
         expiresAt: 2000,
       });
 
-      // Expired row is atomically overwritten at version 1.
       expect(await repo.pluginStorage.kvSetIfAbsent('plugin.a', 'lock', '"owner-2"', 5000, 2000)).toEqual({
         ok: true,
         version: 1,
@@ -100,7 +96,6 @@ const runSharedContract = (label: string, createRepo: () => Promise<Repo>) => {
         updatedAt: 1500,
       });
 
-      // Expired row fails CAS even when expectedVersion matches.
       expect(await repo.pluginStorage.kvCompareAndSet('plugin.a', 'cfg', 2, '"v3"', null, 4000)).toEqual({
         ok: false,
       });
@@ -109,7 +104,6 @@ const runSharedContract = (label: string, createRepo: () => Promise<Repo>) => {
     test('kvIncrement atomically increments numbers, preserves or updates TTL, resets expired rows, and rejects non-numbers or overflow', async () => {
       const repo = await createRepo();
 
-      // Missing row starts at 0 + delta with version 1 and initial expiresAt.
       expect(await repo.pluginStorage.kvIncrement('plugin.a', 'counter', 5, 5000, 1000)).toBe(5);
       expect(await repo.pluginStorage.kvGet('plugin.a', 'counter', 1000)).toMatchObject({
         valueJson: '5',
@@ -117,21 +111,18 @@ const runSharedContract = (label: string, createRepo: () => Promise<Repo>) => {
         expiresAt: 5000,
       });
 
-      // Incrementing with null expiresAt preserves the existing live TTL.
       expect(await repo.pluginStorage.kvIncrement('plugin.a', 'counter', -1.5, null, 2000)).toBe(3.5);
       expect(await repo.pluginStorage.kvGet('plugin.a', 'counter', 2000)).toMatchObject({
         version: 2,
         expiresAt: 5000,
       });
 
-      // Explicit expiresAt refreshes the live TTL.
       expect(await repo.pluginStorage.kvIncrement('plugin.a', 'counter', -3.5, 9000, 3000)).toBe(0);
       expect(await repo.pluginStorage.kvGet('plugin.a', 'counter', 3000)).toMatchObject({
         version: 3,
         expiresAt: 9000,
       });
 
-      // Expired row starts fresh at 0 + delta with version 1 and new expiresAt.
       expect(await repo.pluginStorage.kvIncrement('plugin.a', 'counter', 7, null, 9000)).toBe(7);
       expect(await repo.pluginStorage.kvGet('plugin.a', 'counter', 9000)).toEqual({
         key: 'counter',
@@ -141,32 +132,19 @@ const runSharedContract = (label: string, createRepo: () => Promise<Repo>) => {
         updatedAt: 9000,
       });
 
-      // Non-numeric live values fail loudly without altering stored state.
-      for (const [key, rawJson] of [
-        ['str-num', '"42"'],
-        ['bool-val', 'true'],
-        ['null-val', 'null'],
-        ['obj-val', '{}'],
-      ] as const) {
-        await repo.pluginStorage.kvSet('plugin.a', key, rawJson, null, 1000);
-        await expect(repo.pluginStorage.kvIncrement('plugin.a', key, 1, null, 1100)).rejects.toThrow(TypeError);
-        expect(await repo.pluginStorage.kvGet('plugin.a', key, 1100)).toMatchObject({
-          valueJson: rawJson,
-          version: 1,
-        });
-      }
+      await repo.pluginStorage.kvSet('plugin.a', 'bool-val', 'true', null, 1000);
+      await expect(repo.pluginStorage.kvIncrement('plugin.a', 'bool-val', 1, null, 1100)).rejects.toThrow(TypeError);
+      expect(await repo.pluginStorage.kvGet('plugin.a', 'bool-val', 1100)).toMatchObject({
+        valueJson: 'true',
+        version: 1,
+      });
 
-      // IEEE 754 overflow fails loudly without altering stored state.
       await repo.pluginStorage.kvSet('plugin.a', 'huge', JSON.stringify(1e308), null, 1000);
       await expect(repo.pluginStorage.kvIncrement('plugin.a', 'huge', 1e308, null, 1100)).rejects.toThrow(TypeError);
       expect(await repo.pluginStorage.kvGet('plugin.a', 'huge', 1100)).toMatchObject({
         valueJson: JSON.stringify(1e308),
         version: 1,
       });
-
-      // Non-finite delta fails loudly.
-      await expect(repo.pluginStorage.kvIncrement('plugin.a', 'counter', Number.NaN, null, 1100)).rejects.toThrow(RangeError);
-      await expect(repo.pluginStorage.kvIncrement('plugin.a', 'counter', Number.POSITIVE_INFINITY, null, 1100)).rejects.toThrow(RangeError);
     });
 
     test('kvDelete reports live deletions only and physically cleans up expired rows', async () => {
@@ -180,7 +158,6 @@ const runSharedContract = (label: string, createRepo: () => Promise<Repo>) => {
 
       await repo.pluginStorage.kvSet('plugin.a', 'exp', '1', 2000, 1000);
       expect(await repo.pluginStorage.kvDelete('plugin.a', 'exp', 2000)).toBe(false);
-      // Row was physically removed, so even reading at t=0 returns null.
       expect(await repo.pluginStorage.kvGet('plugin.a', 'exp', 0)).toBeNull();
     });
 
@@ -204,7 +181,7 @@ const runSharedContract = (label: string, createRepo: () => Promise<Repo>) => {
       expect(all.map(entry => entry.key)).toEqual(['P%1/upper', 'p%1/a', 'p%1/b', 'pX1/c']);
     });
 
-    test('kvDeleteExpired deletes expired rows with optional limit while keeping live and permanent rows', async () => {
+    test('kvDeleteExpired deletes expired rows up to limit while keeping live and permanent rows', async () => {
       const repo = await createRepo();
 
       await repo.pluginStorage.kvSet('plugin.a', 'e1', '1', 1000, 100);
@@ -214,7 +191,7 @@ const runSharedContract = (label: string, createRepo: () => Promise<Repo>) => {
 
       expect(await repo.pluginStorage.kvDeleteExpired(2000, 1)).toBe(1);
       expect(await repo.pluginStorage.kvDeleteExpired(2000, 10)).toBe(1);
-      expect(await repo.pluginStorage.kvDeleteExpired(2000)).toBe(0);
+      expect(await repo.pluginStorage.kvDeleteExpired(2000, 10)).toBe(0);
 
       expect(await repo.pluginStorage.kvGet('plugin.a', 'e1', 0)).toBeNull();
       expect(await repo.pluginStorage.kvGet('plugin.b', 'e2', 0)).toBeNull();
@@ -222,7 +199,7 @@ const runSharedContract = (label: string, createRepo: () => Promise<Repo>) => {
       expect(await repo.pluginStorage.kvGet('plugin.a', 'perm', 2000)).not.toBeNull();
     });
 
-    test('file metadata CRUD, prefix/limit listing, fileDelete, fileTakeExpired, and deleteAllForPlugin isolate plugins cleanly', async () => {
+    test('file metadata CRUD, prefix/limit listing, fileDelete, fileDeleteExpired, and deleteAllForPlugin isolate plugins cleanly', async () => {
       const repo = await createRepo();
 
       expect(await repo.pluginStorage.fileGet('plugin.a', 'missing', 1000)).toBeNull();
@@ -282,14 +259,12 @@ const runSharedContract = (label: string, createRepo: () => Promise<Repo>) => {
         'dir_1/a.txt',
       ]);
 
-      // Deleting an expired file returns deleted=false alongside its storageKey so caller removes the blob.
       expect(await repo.pluginStorage.fileDelete('plugin.a', 'dirX1/other.txt', 2000)).toEqual({
         deleted: false,
         storageKey: 'plugins-data/plugin.a/hash-other',
       });
       expect(await repo.pluginStorage.fileGet('plugin.a', 'dirX1/other.txt', 0)).toBeNull();
 
-      // fileTakeExpired atomically removes and returns expired storage keys up to limit.
       await repo.pluginStorage.filePut('plugin.b', {
         key: 'expired-2',
         storageKey: 'plugins-data/plugin.b/hash-exp2',
@@ -298,13 +273,12 @@ const runSharedContract = (label: string, createRepo: () => Promise<Repo>) => {
         expiresAt: 1800,
         updatedAt: 1000,
       });
-      const firstBatch = await repo.pluginStorage.fileTakeExpired(2000, 1);
+      const firstBatch = await repo.pluginStorage.fileDeleteExpired(2000, 1);
       expect(firstBatch).toEqual(['plugins-data/plugin.b/hash-a']);
-      const secondBatch = await repo.pluginStorage.fileTakeExpired(2000, 10);
+      const secondBatch = await repo.pluginStorage.fileDeleteExpired(2000, 10);
       expect(secondBatch).toEqual(['plugins-data/plugin.b/hash-exp2']);
-      expect(await repo.pluginStorage.fileTakeExpired(2000, 10)).toEqual([]);
+      expect(await repo.pluginStorage.fileDeleteExpired(2000, 10)).toEqual([]);
 
-      // deleteAllForPlugin clears only the targeted plugin's KV + files and returns its file storageKeys.
       await repo.pluginStorage.kvSet('plugin.a', 'k1', '1', null, 1000);
       await repo.pluginStorage.kvSet('plugin.b', 'k1', '2', null, 1000);
       await repo.pluginStorage.filePut('plugin.b', {

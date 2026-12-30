@@ -22,6 +22,7 @@ export {
   type HostWebModuleSpecifier,
   type PluginBaseContext,
   type PluginModule,
+  type PluginServerContext,
 } from './host-import.ts';
 export {
   collectDeclaredWebAssetPaths,
@@ -77,7 +78,6 @@ export type {
   PluginKvConditionalWriteResult,
   PluginKvEntry,
   PluginKvStore,
-  PluginServerContext,
   PluginStorageListOptions,
   PluginStorageTtlOptions,
 } from './storage.ts';

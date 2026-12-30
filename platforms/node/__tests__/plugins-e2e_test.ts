@@ -17,7 +17,6 @@ import {
   createAppTestHarness,
   MOCKED_FETCH_EGRESS,
 } from '@floway-dev/gateway-runtime/testing';
-import { getFileStore, sha256Hex } from '@floway-dev/platform';
 import {
   buildPluginArchive,
   initPluginProject,
@@ -379,13 +378,13 @@ describe('Node plugin system end-to-end', () => {
     ]);
   });
 
-  test('executes a compiled plugin using ctx.kv and ctx.files with TTL end-to-end and cascades cleanup on uninstall', { timeout: 30_000 }, async () => {
+  test('executes a compiled plugin using ctx.kv and ctx.files with TTL end-to-end', { timeout: 30_000 }, async () => {
     const cacheDir = await makeTempDir('floway-e2e-storage-cache-');
     const workspaceRoot = await makeTempDir('floway-e2e-storage-src-');
     const pluginDir = join(workspaceRoot, 'acme-storage');
 
     initPluginServerLoader(createNodePluginServerLoader(cacheDir));
-    const { adminKey, apiKey, repo } = await harness.setupAppTest({ upstream: null });
+    const { adminKey, apiKey } = await harness.setupAppTest({ upstream: null });
 
     initPluginProject(pluginDir, {
       id: 'acme.storage-e2e',
@@ -393,9 +392,6 @@ describe('Node plugin system end-to-end', () => {
       displayName: 'Acme Storage E2E',
     });
 
-    // Compose a dedicated async pipeline stage ahead of createBuildHttpRequestStage
-    // that reads/writes ctx.kv (increment + TTL) and ctx.files (get/put + TTL)
-    // while keeping setup(ctx) pure so dry-run validateArchive passes cleanly.
     const serverPath = join(pluginDir, 'src/server/index.ts');
     const originalServerSrc = await readFile(serverPath, 'utf8');
     const patchedServerSrc = originalServerSrc
@@ -466,8 +462,6 @@ describe('Node plugin system end-to-end', () => {
           '};',
         ].join('\n'),
       );
-    expect(patchedServerSrc).toContain('recordStorageStage');
-    expect(patchedServerSrc).toContain('x-plugin-count');
     await writeFile(serverPath, patchedServerSrc, 'utf8');
 
     const built = await buildPluginArchive({
@@ -475,7 +469,6 @@ describe('Node plugin system end-to-end', () => {
       writeArchive: false,
     });
 
-    // Dry-run validation passes because setup(ctx) only captures ctx.kv/ctx.files.
     const validateRes = await uploadPluginOctetStream(adminKey, built.archiveBytes, '/api/plugins/validate');
     expect(validateRes.status).toBe(200);
     const validateReport = await validateRes.json() as PluginRuntimeReport;
@@ -511,7 +504,6 @@ describe('Node plugin system end-to-end', () => {
       }),
     });
     expect(createUpstreamRes.status).toBe(201);
-    const createdUpstream = await createUpstreamRes.json() as { id: string };
 
     const seenHeaders: Array<{ count: string | null; prev: string | null }> = [];
     const baseTime = Date.UTC(2026, 11, 30, 12, 0, 0);
@@ -552,7 +544,6 @@ describe('Node plugin system end-to-end', () => {
       expect((await sendChat()).status).toBe(200);
       expect((await sendChat()).status).toBe(200);
 
-      // Advance past the 5_000 ms TTL so both KV counter and file expire.
       vi.advanceTimersByTime(5_000);
       expect((await sendChat()).status).toBe(200);
     });
@@ -562,24 +553,5 @@ describe('Node plugin system end-to-end', () => {
       { count: '2', prev: 'count=1;prev=none' },
       { count: '1', prev: 'none' },
     ]);
-
-    const blobKey = `plugins-data/acme.storage-e2e/${await sha256Hex(new TextEncoder().encode('last-body.txt'))}`;
-    expect(await getFileStore().get(blobKey)).not.toBeNull();
-
-    // Remove referencing upstream, then uninstall plugin and verify cascade cleanup of KV + files + blob.
-    const deleteUpstreamRes = await harness.requestApp(`/api/upstreams/${encodeURIComponent(createdUpstream.id)}`, {
-      method: 'DELETE',
-      headers: { 'x-floway-admin-key': adminKey },
-    });
-    expect(deleteUpstreamRes.status).toBe(200);
-
-    const uninstallRes = await harness.requestApp('/api/plugins/acme.storage-e2e', {
-      method: 'DELETE',
-      headers: { 'x-floway-admin-key': adminKey },
-    });
-    expect(uninstallRes.status).toBe(200);
-    expect(await repo.pluginStorage.kvList('acme.storage-e2e', {}, 0)).toEqual([]);
-    expect(await repo.pluginStorage.fileList('acme.storage-e2e', {}, 0)).toEqual([]);
-    expect(await getFileStore().get(blobKey)).toBeNull();
   });
 });

@@ -26,6 +26,10 @@ import type {
   WebSearchUsageAction,
   WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
+import type {
+  PluginKvConditionalWriteResult,
+  PluginStorageListOptions,
+} from '@floway-dev/gateway-plugins-shared';
 import type { FileStore } from '@floway-dev/platform';
 import type {
   ModelKind,
@@ -866,16 +870,7 @@ export interface StoredPluginFileEntry {
   readonly updatedAt: number;
 }
 
-export interface PluginStorageListOptions {
-  readonly prefix?: string;
-  readonly limit?: number;
-}
-
-export type PluginKvConditionalWriteResult =
-  | { readonly ok: true; readonly version: number }
-  | { readonly ok: false };
-
-export interface PluginStorageDeleteFileResult {
+export interface PluginFileDeleteResult {
   readonly deleted: boolean;
   readonly storageKey: string | null;
 }
@@ -917,16 +912,16 @@ export interface PluginStorageRepo {
     options: PluginStorageListOptions,
     nowMs: number,
   ): Promise<StoredPluginKvEntry[]>;
-  kvDeleteExpired(nowMs: number, limit?: number): Promise<number>;
+  kvDeleteExpired(nowMs: number, limit: number): Promise<number>;
   fileGet(pluginId: string, key: string, nowMs: number): Promise<StoredPluginFileEntry | null>;
   filePut(pluginId: string, entry: StoredPluginFileEntry): Promise<void>;
-  fileDelete(pluginId: string, key: string, nowMs: number): Promise<PluginStorageDeleteFileResult>;
+  fileDelete(pluginId: string, key: string, nowMs: number): Promise<PluginFileDeleteResult>;
   fileList(
     pluginId: string,
     options: PluginStorageListOptions,
     nowMs: number,
   ): Promise<StoredPluginFileEntry[]>;
-  fileTakeExpired(nowMs: number, limit: number): Promise<string[]>;
+  fileDeleteExpired(nowMs: number, limit: number): Promise<string[]>;
   deleteAllForPlugin(pluginId: string): Promise<string[]>;
 }
 

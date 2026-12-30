@@ -20,8 +20,3 @@ export {
   type PluginServerLoader,
   type PluginServerLoadInput,
 } from './server-loader.ts';
-export {
-  createPluginFileStore,
-  createPluginKvStore,
-  PLUGIN_STORAGE_MAX_KEY_LENGTH,
-} from './storage.ts';

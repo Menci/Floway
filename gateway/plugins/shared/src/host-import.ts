@@ -12,6 +12,7 @@
 //   `internalHostModules` in the plugin manifest.
 
 import type { PluginSide } from './report.ts';
+import type { PluginFileStore, PluginKvStore } from './storage.ts';
 
 export type HostModuleLevel = 'standard' | 'internal';
 
@@ -19,6 +20,11 @@ export type HostImportFn = (specifier: string) => Readonly<Record<string, unknow
 
 export interface PluginBaseContext {
   readonly pluginId: string;
+}
+
+export interface PluginServerContext extends PluginBaseContext {
+  readonly kv: PluginKvStore;
+  readonly files: PluginFileStore;
 }
 
 export interface PluginModule<TContext extends PluginBaseContext = PluginBaseContext> {

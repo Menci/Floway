@@ -1,7 +1,7 @@
--- Scoped key-value and file storage isolated per plugin_id with optional
--- Unix-millisecond TTL expiration. No FOREIGN KEY onto plugins so future
--- migrations that rebuild plugins cannot cascade unexpectedly; uninstall
--- cleans both tables explicitly.
+-- `expires_at` and `updated_at` are Unix milliseconds (`expires_at` NULL
+-- never expires). `plugin_id` carries no FOREIGN KEY onto `plugins` so
+-- table-rebuild migrations cannot fail or cascade; uninstall cleans both
+-- tables explicitly.
 CREATE TABLE plugin_kv (
   plugin_id TEXT NOT NULL CHECK (length(plugin_id) > 0),
   key TEXT NOT NULL CHECK (length(key) > 0),

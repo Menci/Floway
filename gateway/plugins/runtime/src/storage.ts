@@ -1,14 +1,13 @@
-import {
-  PLUGIN_ID_PATTERN,
-  type PluginFileEntry,
-  type PluginFileMetadata,
-  type PluginFilePutOptions,
-  type PluginFileStore,
-  type PluginKvConditionalWriteResult,
-  type PluginKvEntry,
-  type PluginKvStore,
-  type PluginStorageListOptions,
-  type PluginStorageTtlOptions,
+import type {
+  PluginFileEntry,
+  PluginFileMetadata,
+  PluginFilePutOptions,
+  PluginFileStore,
+  PluginKvConditionalWriteResult,
+  PluginKvEntry,
+  PluginKvStore,
+  PluginStorageListOptions,
+  PluginStorageTtlOptions,
 } from '@floway-dev/gateway-plugins-shared';
 import {
   getRepo,
@@ -20,12 +19,6 @@ import { getFileStore, sha256Hex } from '@floway-dev/platform';
 export const PLUGIN_STORAGE_MAX_KEY_LENGTH = 512;
 
 const utf8Encoder = new TextEncoder();
-
-const assertPluginId = (pluginId: string): void => {
-  if (typeof pluginId !== 'string' || !PLUGIN_ID_PATTERN.test(pluginId)) {
-    throw new TypeError(`Invalid plugin storage pluginId: "${String(pluginId)}"`);
-  }
-};
 
 const assertStorageKey = (key: string): void => {
   if (typeof key !== 'string') {
@@ -144,188 +137,179 @@ const resolveContentType = (
 const pluginFileStorageKey = async (pluginId: string, key: string): Promise<string> =>
   `plugins-data/${pluginId}/${await sha256Hex(utf8Encoder.encode(key))}`;
 
-// Each method resolves `getRepo()` dynamically on every invocation rather than
-// closing over a startup/setup Repo so Cloudflare Workers isolates always hit
-// the current request's live D1 binding.
-export const createPluginKvStore = (pluginId: string): PluginKvStore => {
-  assertPluginId(pluginId);
+// Each method resolves `getRepo()` on every invocation so Cloudflare Workers
+// isolates always hit the current request's live D1 binding.
+export const createPluginKvStore = (pluginId: string): PluginKvStore => ({
+  async get<T = unknown>(key: string): Promise<PluginKvEntry<T> | null> {
+    assertStorageKey(key);
+    const entry = await getRepo().pluginStorage.kvGet(pluginId, key, Date.now());
+    return entry ? parseKvEntry<T>(pluginId, entry) : null;
+  },
 
-  return {
-    async get<T = unknown>(key: string): Promise<PluginKvEntry<T> | null> {
-      assertStorageKey(key);
-      const entry = await getRepo().pluginStorage.kvGet(pluginId, key, Date.now());
-      return entry ? parseKvEntry<T>(pluginId, entry) : null;
-    },
+  async set(key: string, value: unknown, options?: PluginStorageTtlOptions): Promise<number> {
+    assertStorageKey(key);
+    const valueJson = serializeKvValue(value);
+    const nowMs = Date.now();
+    const expiresAt = resolveExpiresAt(options?.ttlMs, nowMs);
+    return await getRepo().pluginStorage.kvSet(pluginId, key, valueJson, expiresAt, nowMs);
+  },
 
-    async set(key: string, value: unknown, options?: PluginStorageTtlOptions): Promise<number> {
-      assertStorageKey(key);
-      const valueJson = serializeKvValue(value);
-      const nowMs = Date.now();
-      const expiresAt = resolveExpiresAt(options?.ttlMs, nowMs);
-      return await getRepo().pluginStorage.kvSet(pluginId, key, valueJson, expiresAt, nowMs);
-    },
+  async setIfAbsent(
+    key: string,
+    value: unknown,
+    options?: PluginStorageTtlOptions,
+  ): Promise<PluginKvConditionalWriteResult> {
+    assertStorageKey(key);
+    const valueJson = serializeKvValue(value);
+    const nowMs = Date.now();
+    const expiresAt = resolveExpiresAt(options?.ttlMs, nowMs);
+    return await getRepo().pluginStorage.kvSetIfAbsent(pluginId, key, valueJson, expiresAt, nowMs);
+  },
 
-    async setIfAbsent(
-      key: string,
-      value: unknown,
-      options?: PluginStorageTtlOptions,
-    ): Promise<PluginKvConditionalWriteResult> {
-      assertStorageKey(key);
-      const valueJson = serializeKvValue(value);
-      const nowMs = Date.now();
-      const expiresAt = resolveExpiresAt(options?.ttlMs, nowMs);
-      return await getRepo().pluginStorage.kvSetIfAbsent(pluginId, key, valueJson, expiresAt, nowMs);
-    },
+  async compareAndSet(
+    key: string,
+    expectedVersion: number,
+    value: unknown,
+    options?: PluginStorageTtlOptions,
+  ): Promise<PluginKvConditionalWriteResult> {
+    assertStorageKey(key);
+    if (typeof expectedVersion !== 'number') {
+      throw new TypeError('Plugin KV expectedVersion must be a positive integer');
+    }
+    if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
+      throw new RangeError('Plugin KV expectedVersion must be a positive integer');
+    }
+    const valueJson = serializeKvValue(value);
+    const nowMs = Date.now();
+    const expiresAt = resolveExpiresAt(options?.ttlMs, nowMs);
+    return await getRepo().pluginStorage.kvCompareAndSet(
+      pluginId,
+      key,
+      expectedVersion,
+      valueJson,
+      expiresAt,
+      nowMs,
+    );
+  },
 
-    async compareAndSet(
-      key: string,
-      expectedVersion: number,
-      value: unknown,
-      options?: PluginStorageTtlOptions,
-    ): Promise<PluginKvConditionalWriteResult> {
-      assertStorageKey(key);
-      if (typeof expectedVersion !== 'number') {
-        throw new TypeError('Plugin KV expectedVersion must be a positive integer');
-      }
-      if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
-        throw new RangeError('Plugin KV expectedVersion must be a positive integer');
-      }
-      const valueJson = serializeKvValue(value);
-      const nowMs = Date.now();
-      const expiresAt = resolveExpiresAt(options?.ttlMs, nowMs);
-      return await getRepo().pluginStorage.kvCompareAndSet(
-        pluginId,
+  async increment(
+    key: string,
+    delta = 1,
+    options?: PluginStorageTtlOptions,
+  ): Promise<number> {
+    assertStorageKey(key);
+    if (typeof delta !== 'number') {
+      throw new TypeError('Plugin KV increment delta must be a finite number');
+    }
+    if (!Number.isFinite(delta)) {
+      throw new RangeError('Plugin KV increment delta must be a finite number');
+    }
+    const nowMs = Date.now();
+    const expiresAt = resolveExpiresAt(options?.ttlMs, nowMs);
+    return await getRepo().pluginStorage.kvIncrement(pluginId, key, delta, expiresAt, nowMs);
+  },
+
+  async delete(key: string): Promise<boolean> {
+    assertStorageKey(key);
+    return await getRepo().pluginStorage.kvDelete(pluginId, key, Date.now());
+  },
+
+  async list<T = unknown>(options?: PluginStorageListOptions): Promise<PluginKvEntry<T>[]> {
+    const validated = validateListOptions(options);
+    const entries = await getRepo().pluginStorage.kvList(pluginId, validated, Date.now());
+    return entries.map(entry => parseKvEntry<T>(pluginId, entry));
+  },
+});
+
+// Resolve `getRepo()` (and `getFileStore()` for blob I/O) on every invocation
+// so Cloudflare Workers isolates always hit the current request's live D1 and
+// R2 bindings.
+export const createPluginFileStore = (pluginId: string): PluginFileStore => ({
+  async get(key: string): Promise<PluginFileEntry | null> {
+    assertStorageKey(key);
+    const repo = getRepo();
+    const fileStore = getFileStore();
+    const stored = await repo.pluginStorage.fileGet(pluginId, key, Date.now());
+    if (stored === null) return null;
+    const data = await fileStore.get(stored.storageKey);
+    if (data === null) return null;
+    return {
+      ...toFileMetadata(stored),
+      data,
+    };
+  },
+
+  async head(key: string): Promise<PluginFileMetadata | null> {
+    assertStorageKey(key);
+    const stored = await getRepo().pluginStorage.fileGet(pluginId, key, Date.now());
+    return stored ? toFileMetadata(stored) : null;
+  },
+
+  async put(
+    key: string,
+    data: Uint8Array | string,
+    options?: PluginFilePutOptions,
+  ): Promise<PluginFileMetadata> {
+    assertStorageKey(key);
+    const body = encodeFileData(data);
+    const contentType = resolveContentType(data, options?.contentType);
+    const nowMs = Date.now();
+    const expiresAt = resolveExpiresAt(options?.ttlMs, nowMs);
+    const storageKey = await pluginFileStorageKey(pluginId, key);
+
+    const repo = getRepo();
+    const fileStore = getFileStore();
+    await fileStore.put(storageKey, body);
+    try {
+      await repo.pluginStorage.filePut(pluginId, {
         key,
-        expectedVersion,
-        valueJson,
-        expiresAt,
-        nowMs,
-      );
-    },
-
-    async increment(
-      key: string,
-      delta = 1,
-      options?: PluginStorageTtlOptions,
-    ): Promise<number> {
-      assertStorageKey(key);
-      if (typeof delta !== 'number') {
-        throw new TypeError('Plugin KV increment delta must be a finite number');
-      }
-      if (!Number.isFinite(delta)) {
-        throw new RangeError('Plugin KV increment delta must be a finite number');
-      }
-      const nowMs = Date.now();
-      const expiresAt = resolveExpiresAt(options?.ttlMs, nowMs);
-      return await getRepo().pluginStorage.kvIncrement(pluginId, key, delta, expiresAt, nowMs);
-    },
-
-    async delete(key: string): Promise<boolean> {
-      assertStorageKey(key);
-      return await getRepo().pluginStorage.kvDelete(pluginId, key, Date.now());
-    },
-
-    async list<T = unknown>(options?: PluginStorageListOptions): Promise<PluginKvEntry<T>[]> {
-      const validated = validateListOptions(options);
-      const entries = await getRepo().pluginStorage.kvList(pluginId, validated, Date.now());
-      return entries.map(entry => parseKvEntry<T>(pluginId, entry));
-    },
-  };
-};
-
-// Each method resolves `getRepo()` and `getFileStore()` dynamically on every
-// invocation so Cloudflare Workers isolates always hit the current request's
-// live D1 and R2 bindings.
-export const createPluginFileStore = (pluginId: string): PluginFileStore => {
-  assertPluginId(pluginId);
-
-  return {
-    async get(key: string): Promise<PluginFileEntry | null> {
-      assertStorageKey(key);
-      const repo = getRepo();
-      const fileStore = getFileStore();
-      const stored = await repo.pluginStorage.fileGet(pluginId, key, Date.now());
-      if (stored === null) return null;
-      const data = await fileStore.get(stored.storageKey);
-      if (data === null) return null;
-      return {
-        ...toFileMetadata(stored),
-        data,
-      };
-    },
-
-    async head(key: string): Promise<PluginFileMetadata | null> {
-      assertStorageKey(key);
-      const stored = await getRepo().pluginStorage.fileGet(pluginId, key, Date.now());
-      return stored ? toFileMetadata(stored) : null;
-    },
-
-    async put(
-      key: string,
-      data: Uint8Array | string,
-      options?: PluginFilePutOptions,
-    ): Promise<PluginFileMetadata> {
-      assertStorageKey(key);
-      const body = encodeFileData(data);
-      const contentType = resolveContentType(data, options?.contentType);
-      const nowMs = Date.now();
-      const expiresAt = resolveExpiresAt(options?.ttlMs, nowMs);
-      const storageKey = await pluginFileStorageKey(pluginId, key);
-
-      const repo = getRepo();
-      const fileStore = getFileStore();
-      await fileStore.put(storageKey, body);
-      try {
-        await repo.pluginStorage.filePut(pluginId, {
-          key,
-          storageKey,
-          contentType,
-          sizeBytes: body.byteLength,
-          expiresAt,
-          updatedAt: nowMs,
-        });
-      } catch (error) {
-        try {
-          const committed = await repo.pluginStorage.fileGet(pluginId, key, 0);
-          if (committed?.storageKey !== storageKey) {
-            await fileStore.deleteKeys([storageKey]);
-          }
-        } catch (cleanupError) {
-          console.error(
-            `[plugins] failed to clean up uncommitted plugin file "${storageKey}":`,
-            cleanupError,
-          );
-        }
-        throw error;
-      }
-
-      return {
-        key,
+        storageKey,
         contentType,
         sizeBytes: body.byteLength,
         expiresAt,
         updatedAt: nowMs,
-      };
-    },
-
-    async delete(key: string): Promise<boolean> {
-      assertStorageKey(key);
-      const repo = getRepo();
-      const fileStore = getFileStore();
-      const result = await repo.pluginStorage.fileDelete(pluginId, key, Date.now());
-      if (result.storageKey !== null) {
-        await fileStore.deleteKeys([result.storageKey]);
+      });
+    } catch (error) {
+      try {
+        const committed = await repo.pluginStorage.fileGet(pluginId, key, 0);
+        if (committed?.storageKey !== storageKey) {
+          await fileStore.deleteKeys([storageKey]);
+        }
+      } catch (cleanupError) {
+        console.error(
+          `[plugins] failed to clean up uncommitted plugin file "${storageKey}":`,
+          cleanupError,
+        );
       }
-      return result.deleted;
-    },
+      throw error;
+    }
 
-    async list(options?: PluginStorageListOptions): Promise<PluginFileMetadata[]> {
-      const validated = validateListOptions(options);
-      const entries = await getRepo().pluginStorage.fileList(pluginId, validated, Date.now());
-      return entries.map(toFileMetadata);
-    },
-  };
-};
+    return {
+      key,
+      contentType,
+      sizeBytes: body.byteLength,
+      expiresAt,
+      updatedAt: nowMs,
+    };
+  },
+
+  async delete(key: string): Promise<boolean> {
+    assertStorageKey(key);
+    const repo = getRepo();
+    const fileStore = getFileStore();
+    const result = await repo.pluginStorage.fileDelete(pluginId, key, Date.now());
+    if (result.storageKey !== null) {
+      await fileStore.deleteKeys([result.storageKey]);
+    }
+    return result.deleted;
+  },
+
+  async list(options?: PluginStorageListOptions): Promise<PluginFileMetadata[]> {
+    const validated = validateListOptions(options);
+    const entries = await getRepo().pluginStorage.fileList(pluginId, validated, Date.now());
+    return entries.map(toFileMetadata);
+  },
+});
 
 // Dry-run preflight attaches full-shaped storage handles so setup(ctx) can
 // capture `ctx.kv` / `ctx.files` into closures, while rejecting any eager I/O

@@ -1,12 +1,14 @@
 import type {
-  PluginKvConditionalWriteResult,
-  PluginStorageDeleteFileResult,
-  PluginStorageListOptions,
+  PluginFileDeleteResult,
   PluginStorageRepo,
   StoredPluginFileEntry,
   StoredPluginKvEntry,
 } from './types.ts';
-import type { SqlBindValue, SqlDatabase, SqlResult } from '@floway-dev/platform';
+import type {
+  PluginKvConditionalWriteResult,
+  PluginStorageListOptions,
+} from '@floway-dev/gateway-plugins-shared';
+import type { SqlBindValue, SqlDatabase } from '@floway-dev/platform';
 
 interface PluginKvRow {
   key: string;
@@ -44,16 +46,6 @@ const toStoredFile = (row: PluginFileRow): StoredPluginFileEntry => ({
   expiresAt: row.expires_at,
   updatedAt: row.updated_at,
 });
-
-const requireChanges = (result: SqlResult, label: string): number => {
-  if (result.meta.changes === undefined) {
-    throw new Error(`SQLite driver omitted meta.changes for ${label}`);
-  }
-  return result.meta.changes;
-};
-
-const isKvIncrementTypeConstraintFailure = (error: unknown): boolean =>
-  error instanceof Error && error.message.includes('NOT NULL constraint failed: plugin_kv.value_json');
 
 const buildListQuery = (
   table: 'plugin_kv' | 'plugin_files',
@@ -184,73 +176,61 @@ export class SqlPluginStorageRepo implements PluginStorageRepo {
     expiresAt: number | null,
     nowMs: number,
   ): Promise<number> {
-    if (!Number.isFinite(delta)) {
-      throw new RangeError('Plugin KV increment delta must be a finite number');
-    }
-    const normalizedDelta = delta === 0 ? 0 : delta;
-    const initialJson = JSON.stringify(normalizedDelta);
+    const initialJson = JSON.stringify(delta);
 
-    // Resolving value_json to NULL when an existing live entry is not a finite
-    // JSON number (or overflows IEEE 754) trips the NOT NULL column constraint
-    // so the statement aborts atomically without modifying the stored row.
-    let row: { value_json: string } | null;
-    try {
-      row = await this.db
-        .prepare(
-          `INSERT INTO plugin_kv (plugin_id, key, value_json, version, expires_at, updated_at)
-           VALUES (?, ?, ?, 1, ?, ?)
-           ON CONFLICT (plugin_id, key) DO UPDATE SET
-             value_json = CASE
-               WHEN plugin_kv.expires_at IS NOT NULL AND plugin_kv.expires_at <= ?
-                 THEN excluded.value_json
-               WHEN json_valid(plugin_kv.value_json)
-                AND json_type(plugin_kv.value_json) IN ('integer', 'real')
-                 THEN CASE
-                   WHEN abs(CAST((json_extract(plugin_kv.value_json, '$') + ?) AS REAL)) < 9e999
-                     THEN json(json_extract(plugin_kv.value_json, '$') + ?)
-                   ELSE NULL
-                 END
-               ELSE NULL
-             END,
-             version = CASE
-               WHEN plugin_kv.expires_at IS NOT NULL AND plugin_kv.expires_at <= ? THEN 1
-               ELSE plugin_kv.version + 1
-             END,
-             expires_at = CASE
-               WHEN plugin_kv.expires_at IS NOT NULL AND plugin_kv.expires_at <= ? THEN excluded.expires_at
-               ELSE COALESCE(excluded.expires_at, plugin_kv.expires_at)
-             END,
-             updated_at = excluded.updated_at
-           RETURNING value_json`,
-        )
-        .bind(
-          pluginId,
-          key,
-          initialJson,
-          expiresAt,
-          nowMs,
-          nowMs,
-          normalizedDelta,
-          normalizedDelta,
-          nowMs,
-          nowMs,
-        )
-        .first<{ value_json: string }>();
-    } catch (error) {
-      if (isKvIncrementTypeConstraintFailure(error)) {
-        throw new TypeError(
-          `KV entry "${key}" cannot be incremented because its current value is not a finite number or overflowed`,
-          { cause: error },
-        );
-      }
-      throw error;
-    }
+    // Gating DO UPDATE with WHERE leaves live non-numeric or IEEE 754–overflowing
+    // rows unmodified and returns no row; `9e999` is SQLite `+Infinity` and
+    // `CAST(... AS REAL)` avoids `abs(INT64_MIN)` integer overflow.
+    const row = await this.db
+      .prepare(
+        `INSERT INTO plugin_kv (plugin_id, key, value_json, version, expires_at, updated_at)
+         VALUES (?, ?, ?, 1, ?, ?)
+         ON CONFLICT (plugin_id, key) DO UPDATE SET
+           value_json = CASE
+             WHEN plugin_kv.expires_at IS NOT NULL AND plugin_kv.expires_at <= ?
+               THEN excluded.value_json
+             ELSE json(json_extract(plugin_kv.value_json, '$') + ?)
+           END,
+           version = CASE
+             WHEN plugin_kv.expires_at IS NOT NULL AND plugin_kv.expires_at <= ? THEN 1
+             ELSE plugin_kv.version + 1
+           END,
+           expires_at = CASE
+             WHEN plugin_kv.expires_at IS NOT NULL AND plugin_kv.expires_at <= ? THEN excluded.expires_at
+             ELSE COALESCE(excluded.expires_at, plugin_kv.expires_at)
+           END,
+           updated_at = excluded.updated_at
+         WHERE (plugin_kv.expires_at IS NOT NULL AND plugin_kv.expires_at <= ?)
+            OR (
+              CASE
+                WHEN json_type(plugin_kv.value_json) IN ('integer', 'real')
+                  THEN abs(CAST((json_extract(plugin_kv.value_json, '$') + ?) AS REAL)) < 9e999
+                ELSE 0
+              END
+            )
+         RETURNING value_json`,
+      )
+      .bind(
+        pluginId,
+        key,
+        initialJson,
+        expiresAt,
+        nowMs,
+        nowMs,
+        delta,
+        nowMs,
+        nowMs,
+        nowMs,
+        delta,
+      )
+      .first<{ value_json: string }>();
 
     if (row === null) {
-      throw new Error(`pluginStorage.kvIncrement(${pluginId}, ${key}) returned no value`);
+      throw new TypeError(
+        `KV entry "${key}" cannot be incremented because its current value is not a finite number or overflowed`,
+      );
     }
-    const next = JSON.parse(row.value_json) as number;
-    return next === 0 ? 0 : next;
+    return JSON.parse(row.value_json) as number;
   }
 
   async kvDelete(pluginId: string, key: string, nowMs: number): Promise<boolean> {
@@ -275,28 +255,23 @@ export class SqlPluginStorageRepo implements PluginStorageRepo {
     return results.map(toStoredKv);
   }
 
-  async kvDeleteExpired(nowMs: number, limit?: number): Promise<number> {
-    if (limit !== undefined) {
-      const result = await this.db
-        .prepare(
-          `DELETE FROM plugin_kv
-           WHERE rowid IN (
-             SELECT rowid FROM plugin_kv
-             WHERE expires_at IS NOT NULL AND expires_at <= ?
-             ORDER BY expires_at, plugin_id, key
-             LIMIT ?
-           )`,
-        )
-        .bind(nowMs, limit)
-        .run();
-      return requireChanges(result, 'pluginStorage.kvDeleteExpired');
-    }
-
+  async kvDeleteExpired(nowMs: number, limit: number): Promise<number> {
     const result = await this.db
-      .prepare('DELETE FROM plugin_kv WHERE expires_at IS NOT NULL AND expires_at <= ?')
-      .bind(nowMs)
+      .prepare(
+        `DELETE FROM plugin_kv
+         WHERE rowid IN (
+           SELECT rowid FROM plugin_kv
+           WHERE expires_at IS NOT NULL AND expires_at <= ?
+           ORDER BY expires_at, plugin_id, key
+           LIMIT ?
+         )`,
+      )
+      .bind(nowMs, limit)
       .run();
-    return requireChanges(result, 'pluginStorage.kvDeleteExpired');
+    if (result.meta.changes === undefined) {
+      throw new Error('SQLite driver omitted meta.changes for pluginStorage.kvDeleteExpired');
+    }
+    return result.meta.changes;
   }
 
   async fileGet(pluginId: string, key: string, nowMs: number): Promise<StoredPluginFileEntry | null> {
@@ -337,7 +312,7 @@ export class SqlPluginStorageRepo implements PluginStorageRepo {
       .run();
   }
 
-  async fileDelete(pluginId: string, key: string, nowMs: number): Promise<PluginStorageDeleteFileResult> {
+  async fileDelete(pluginId: string, key: string, nowMs: number): Promise<PluginFileDeleteResult> {
     const row = await this.db
       .prepare(
         `DELETE FROM plugin_files
@@ -365,7 +340,7 @@ export class SqlPluginStorageRepo implements PluginStorageRepo {
     return results.map(toStoredFile);
   }
 
-  async fileTakeExpired(nowMs: number, limit: number): Promise<string[]> {
+  async fileDeleteExpired(nowMs: number, limit: number): Promise<string[]> {
     const { results } = await this.db
       .prepare(
         `DELETE FROM plugin_files
