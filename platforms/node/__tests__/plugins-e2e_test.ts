@@ -13,10 +13,12 @@ import {
   resetPluginServerLoaderForTesting,
 } from '@floway-dev/gateway-plugins';
 import type { PluginRuntimeReport } from '@floway-dev/gateway-plugins-shared';
+import { getRepo } from '@floway-dev/gateway-repo';
 import {
   createAppTestHarness,
   MOCKED_FETCH_EGRESS,
 } from '@floway-dev/gateway-runtime/testing';
+import { getFileStore } from '@floway-dev/platform';
 import {
   buildPluginArchive,
   initPluginProject,
@@ -378,7 +380,7 @@ describe('Node plugin system end-to-end', () => {
     ]);
   });
 
-  test('executes a compiled plugin using ctx.kv and ctx.files with TTL end-to-end', { timeout: 30_000 }, async () => {
+  test('executes a compiled plugin exercising full ctx.kv and ctx.files surface, TTL expiry, and uninstall cascade end-to-end', { timeout: 30_000 }, async () => {
     const cacheDir = await makeTempDir('floway-e2e-storage-cache-');
     const workspaceRoot = await makeTempDir('floway-e2e-storage-src-');
     const pluginDir = join(workspaceRoot, 'acme-storage');
@@ -405,8 +407,10 @@ describe('Node plugin system end-to-end', () => {
           'let storageCtx: Pick<UpstreamPluginContext<AnyUpstreamControlPlaneRegistration>, \'kv\' | \'files\'> | null = null;',
           '',
           'const storageSpace = defineSpace<{',
-          '  \'storage.count\': number;',
-          '  \'storage.prev\': string;',
+          '  \'storage.window\': number;',
+          '  \'storage.ledger\': string;',
+          '  \'storage.snapshot\': string;',
+          '  \'storage.deleted\': string;',
           '}>();',
           '',
           'const recordStorageStage = defineStep({',
@@ -414,16 +418,57 @@ describe('Node plugin system end-to-end', () => {
           '  request: {',
           '    needs: {},',
           '    provides: {',
-          '      \'storage.count\': required<number>(),',
-          '      \'storage.prev\': required<string>(),',
+          '      \'storage.window\': required<number>(),',
+          '      \'storage.ledger\': required<string>(),',
+          '      \'storage.snapshot\': required<string>(),',
+          '      \'storage.deleted\': required<string>(),',
           '    },',
           '  },',
           '  execute: async (req, scope) => {',
-          '    const count = await storageCtx!.kv.increment(\'req-count\', 1, { ttlMs: 5_000 });',
-          '    const existingFile = await storageCtx!.files.get(\'last-body.txt\');',
-          '    const prev = existingFile ? new TextDecoder().decode(existingFile.data) : \'none\';',
-          '    await storageCtx!.files.put(\'last-body.txt\', `count=${count};prev=${prev}`, { ttlMs: 5_000 });',
-          '    return await scope.next({ ...req, \'storage.count\': count, \'storage.prev\': prev });',
+          '    const { kv, files } = storageCtx!;',
+          '    const existingWindow = await kv.get<number>(\'window:main\');',
+          '    const windowCount = existingWindow === null',
+          '      ? await kv.increment(\'window:main\', 1, { ttlMs: 5_000 })',
+          '      : await kv.increment(\'window:main\', 1);',
+          '',
+          '    let ledgerSummary = \'\';',
+          '    const created = await kv.setIfAbsent(\'ledger:main\', { total: 1, lastWindow: windowCount });',
+          '    if (created.ok) {',
+          '      ledgerSummary = `v${created.version}:total=1`;',
+          '    } else {',
+          '      for (let attempt = 0; attempt < 4; attempt += 1) {',
+          '        const current = await kv.get<{ total: number; lastWindow: number }>(\'ledger:main\');',
+          '        if (current === null) continue;',
+          '        const next = { total: current.value.total + 1, lastWindow: windowCount };',
+          '        const updated = await kv.compareAndSet(\'ledger:main\', current.version, next);',
+          '        if (updated.ok) {',
+          '          ledgerSummary = `v${updated.version}:total=${next.total}`;',
+          '          break;',
+          '        }',
+          '      }',
+          '    }',
+          '    const listedLedgers = await kv.list<{ total: number }>({ prefix: \'ledger:\', limit: 10 });',
+          '    ledgerSummary = `${ledgerSummary}:list=${listedLedgers.length}`;',
+          '',
+          '    const prevHead = await files.head(\'snapshots/latest.json\');',
+          '    const prevFile = prevHead ? await files.get(\'snapshots/latest.json\') : null;',
+          '    const prevLabel = prevFile ? (JSON.parse(new TextDecoder().decode(prevFile.data)) as { count: number }).count : \'none\';',
+          '    await files.put(\'snapshots/latest.json\', JSON.stringify({ count: windowCount, prev: prevLabel }), {',
+          '      contentType: \'application/json\',',
+          '      ttlMs: 5_000,',
+          '    });',
+          '    const listedFiles = await files.list({ prefix: \'snapshots/\', limit: 10 });',
+          '    await files.put(\'temp/scratch.txt\', \'tmp\');',
+          '    const deletedFirst = await files.delete(\'temp/scratch.txt\');',
+          '    const deletedSecond = await files.delete(\'temp/scratch.txt\');',
+          '',
+          '    return await scope.next({',
+          '      ...req,',
+          '      \'storage.window\': windowCount,',
+          '      \'storage.ledger\': ledgerSummary,',
+          '      \'storage.snapshot\': `prev=${prevLabel};files=${listedFiles.length}`,',
+          '      \'storage.deleted\': `${deletedFirst},${deletedSecond}`,',
+          '    });',
           '  },',
           '});',
           '',
@@ -442,16 +487,18 @@ describe('Node plugin system end-to-end', () => {
           '      createBuildHttpRequestStage(\'openaiChatCompletions\', {',
           '        name: `acme.storage-e2e:acme-storage:${PROTOCOL_OPS.openaiChatCompletions.slug}:build-http-request`,',
           '        needs: {',
-          '          \'storage.count\': required<number>(),',
-          '          \'storage.prev\': required<string>(),',
+          '          \'storage.window\': required<number>(),',
+          '          \'storage.ledger\': required<string>(),',
+          '          \'storage.snapshot\': required<string>(),',
+          '          \'storage.deleted\': required<string>(),',
           '        },',
-          '        consumes: [\'storage.count\', \'storage.prev\'] as const,',
-          '        build: ({ upstream, model, payload, \'storage.count\': count, \'storage.prev\': prev }) => {',
+          '        consumes: [\'storage.window\', \'storage.ledger\', \'storage.snapshot\', \'storage.deleted\'] as const,',
+          '        build: ({ upstream, model, payload, \'storage.window\': count, \'storage.ledger\': ledger, \'storage.snapshot\': snapshot, \'storage.deleted\': deleted }) => {',
         ].join('\n'),
       )
       .replace(
         'headers: buildHeaders(config),',
-        'headers: [...buildHeaders(config), [\'x-plugin-count\', String(count)], [\'x-plugin-prev\', prev]],',
+        'headers: [...buildHeaders(config), [\'x-plugin-window\', String(count)], [\'x-plugin-ledger\', ledger], [\'x-plugin-snapshot\', snapshot], [\'x-plugin-deleted\', deleted]],',
       )
       .replace(
         'export const setup = (ctx: UpstreamPluginContext<AnyUpstreamControlPlaneRegistration>): void => {\n  ctx.registerUpstream(controlPlaneRegistration);\n};',
@@ -504,15 +551,23 @@ describe('Node plugin system end-to-end', () => {
       }),
     });
     expect(createUpstreamRes.status).toBe(201);
+    const createdUpstream = await createUpstreamRes.json() as { id: string };
 
-    const seenHeaders: Array<{ count: string | null; prev: string | null }> = [];
+    const seenHeaders: Array<{
+      window: string | null;
+      ledger: string | null;
+      snapshot: string | null;
+      deleted: string | null;
+    }> = [];
     const baseTime = Date.UTC(2026, 11, 30, 12, 0, 0);
     vi.useFakeTimers({ now: baseTime });
 
     await withMockedFetch(async request => {
       seenHeaders.push({
-        count: request.headers.get('x-plugin-count'),
-        prev: request.headers.get('x-plugin-prev'),
+        window: request.headers.get('x-plugin-window'),
+        ledger: request.headers.get('x-plugin-ledger'),
+        snapshot: request.headers.get('x-plugin-snapshot'),
+        deleted: request.headers.get('x-plugin-deleted'),
       });
       return sseResponse([
         {
@@ -542,16 +597,47 @@ describe('Node plugin system end-to-end', () => {
         });
 
       expect((await sendChat()).status).toBe(200);
+      vi.advanceTimersByTime(2_000);
       expect((await sendChat()).status).toBe(200);
 
+      // Fixed window expires 5s after the first hit (3s after the second hit),
+      // while the snapshot written at t=2s is still live until t=7s and the
+      // non-expiring ledger continues incrementing.
+      vi.advanceTimersByTime(3_000);
+      expect((await sendChat()).status).toBe(200);
+
+      // Advancing another 5s expires both the window and the snapshot.
       vi.advanceTimersByTime(5_000);
       expect((await sendChat()).status).toBe(200);
     });
 
     expect(seenHeaders).toEqual([
-      { count: '1', prev: 'none' },
-      { count: '2', prev: 'count=1;prev=none' },
-      { count: '1', prev: 'none' },
+      { window: '1', ledger: 'v1:total=1:list=1', snapshot: 'prev=none;files=1', deleted: 'true,false' },
+      { window: '2', ledger: 'v2:total=2:list=1', snapshot: 'prev=1;files=1', deleted: 'true,false' },
+      { window: '1', ledger: 'v3:total=3:list=1', snapshot: 'prev=2;files=1', deleted: 'true,false' },
+      { window: '1', ledger: 'v4:total=4:list=1', snapshot: 'prev=none;files=1', deleted: 'true,false' },
     ]);
+
+    const repo = getRepo();
+    const fileStore = getFileStore();
+    const storedBeforeDelete = await repo.pluginStorage.fileGet('acme.storage-e2e', 'snapshots/latest.json', Date.now());
+    expect(storedBeforeDelete).not.toBeNull();
+    expect(await fileStore.get(storedBeforeDelete!.storageKey)).not.toBeNull();
+
+    const deleteUpstreamRes = await harness.requestApp(`/api/upstreams/${encodeURIComponent(createdUpstream.id)}`, {
+      method: 'DELETE',
+      headers: { 'x-floway-admin-key': adminKey },
+    });
+    expect(deleteUpstreamRes.status).toBe(200);
+
+    const deletePluginRes = await harness.requestApp('/api/plugins/acme.storage-e2e', {
+      method: 'DELETE',
+      headers: { 'x-floway-admin-key': adminKey },
+    });
+    expect(deletePluginRes.status).toBe(200);
+
+    expect(await repo.pluginStorage.kvList('acme.storage-e2e', {}, 0)).toEqual([]);
+    expect(await repo.pluginStorage.fileList('acme.storage-e2e', {}, 0)).toEqual([]);
+    expect(await fileStore.get(storedBeforeDelete!.storageKey)).toBeNull();
   });
 });

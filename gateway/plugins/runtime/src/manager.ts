@@ -18,12 +18,7 @@ import {
   type ReportMetadata,
 } from './report.ts';
 import { getPluginServerLoader } from './server-loader.ts';
-import {
-  createPluginFileStore,
-  createPluginKvStore,
-  createPreflightBlockedFileStore,
-  createPreflightBlockedKvStore,
-} from './storage.ts';
+import { createSetupGatedPluginStorage } from './storage.ts';
 import { PluginWebAssetCache } from './web-assets.ts';
 import {
   collectDeclaredWebAssetPaths,
@@ -228,6 +223,7 @@ export class PluginManager {
 
       const results: PluginRuntimeReport[] = [];
       const activatedByDriver = new Map<PluginContributionDriver, string[]>();
+      const pendingStorageActivations = new Map<string, () => void>();
 
       for (const record of records) {
         const inUse = usageByPluginId.get(record.id) ?? [];
@@ -250,6 +246,9 @@ export class PluginManager {
         const activated = await this.activateStoredRecord(record, inUse, repo, fileStore, {
           deferCommit: true,
         });
+        if (activated.activateStorage !== null) {
+          pendingStorageActivations.set(record.id, activated.activateStorage);
+        }
         for (const driver of activated.dirtyDrivers) {
           dirtyDrivers.add(driver);
           let list = activatedByDriver.get(driver);
@@ -267,6 +266,11 @@ export class PluginManager {
       }
 
       await this.commitBatchedDrivers(dirtyDrivers, activatedByDriver, results, repo);
+      for (const [pluginId, activateStorage] of pendingStorageActivations) {
+        if (this.activeServerPlugins.has(pluginId)) {
+          activateStorage();
+        }
+      }
       return results;
     });
   }
@@ -728,6 +732,7 @@ export class PluginManager {
       }
 
       const matchedIds = [...matchedIdSet];
+      const pendingStorageActivations = new Map<string, () => void>();
       for (const pluginId of matchedIds) {
         const record = candidateRecords.get(pluginId);
         if (record === undefined) continue;
@@ -738,6 +743,9 @@ export class PluginManager {
         const activated = await this.activateStoredRecord(record, [], repo, fileStore, {
           deferCommit: true,
         });
+        if (activated.activateStorage !== null) {
+          pendingStorageActivations.set(pluginId, activated.activateStorage);
+        }
         for (const driver of activated.dirtyDrivers) dirtyDrivers.add(driver);
         this.reports.set(record.id, activated.report);
       }
@@ -748,6 +756,9 @@ export class PluginManager {
       }
       if (dirtyDrivers.size > 0) {
         this.commitDrivers(dirtyDrivers);
+      }
+      for (const pluginId of activeMatchedIds) {
+        pendingStorageActivations.get(pluginId)?.();
       }
       this.acquireActiveLease(activeMatchedIds);
       return activeMatchedIds;
@@ -1057,6 +1068,7 @@ export class PluginManager {
   ): Promise<{
     readonly report: PluginRuntimeReport;
     readonly dirtyDrivers: ReadonlySet<PluginContributionDriver>;
+    readonly activateStorage: (() => void) | null;
   }> {
     const archiveBytes = await fileStore.get(record.archiveKey);
     const parsedStored = parseStoredManifest(record.manifestJson);
@@ -1086,7 +1098,7 @@ export class PluginManager {
       if (!sameStoredEvaluation(record, evaluation)) {
         await repo.plugins.updateEvaluation(record.id, record.sha256, evaluation);
       }
-      return { report, dirtyDrivers };
+      return { report, dirtyDrivers, activateStorage: null };
     }
 
     const unpacked = await unpackAndAuditPluginArchive(archiveBytes);
@@ -1109,6 +1121,7 @@ export class PluginManager {
       return {
         report: buildArchiveIncompatibleReport(record, manifest, diagnostics, inUse),
         dirtyDrivers,
+        activateStorage: null,
       };
     }
 
@@ -1125,6 +1138,7 @@ export class PluginManager {
       return {
         report: toStandbyReport(record, evaluated.report, evaluated.hasPartialErrors),
         dirtyDrivers,
+        activateStorage: null,
       };
     }
 
@@ -1132,7 +1146,11 @@ export class PluginManager {
     if (!sameStoredEvaluation(record, evaluated.evaluation)) {
       await repo.plugins.updateEvaluation(record.id, record.sha256, evaluated.evaluation);
     }
-    return { report: evaluated.report, dirtyDrivers: evaluated.dirtyDrivers };
+    return {
+      report: evaluated.report,
+      dirtyDrivers: evaluated.dirtyDrivers,
+      activateStorage: evaluated.activateStorage,
+    };
   }
 
   private async prepareServerSetupSessions(
@@ -1179,7 +1197,11 @@ export class PluginManager {
     }
 
     const sessions: DriverSetupSession[] = [];
-    const ctx: PluginServerContext & Record<string, unknown> = { pluginId, ...storage };
+    const ctx: PluginServerContext & Record<string, unknown> = {
+      pluginId,
+      kv: storage.kv,
+      files: storage.files,
+    };
     for (const driver of this.drivers) {
       const session = driver.createSetupSession(pluginId, manifest);
       session.attachContext(ctx);
@@ -1251,10 +1273,8 @@ export class PluginManager {
   }> {
     const { manifest } = archive;
     const webEval = evaluateWebStatus(true, manifest, this.hostCompatTable);
-    const prepared = await this.prepareServerSetupSessions(meta.id, archive, {
-      kv: createPreflightBlockedKvStore(meta.id),
-      files: createPreflightBlockedFileStore(meta.id),
-    });
+    const gated = createSetupGatedPluginStorage(meta.id);
+    const prepared = await this.prepareServerSetupSessions(meta.id, archive, gated.storage);
 
     let serverStatus: StoredPluginServerStatus;
     let hasPartialErrors = false;
@@ -1295,13 +1315,12 @@ export class PluginManager {
     readonly report: PluginRuntimeReport;
     readonly evaluation: StoredPluginEvaluation;
     readonly dirtyDrivers: ReadonlySet<PluginContributionDriver>;
+    readonly activateStorage: (() => void) | null;
   }> {
     const { manifest } = archive;
     const webEval = evaluateWebStatus(true, manifest, this.hostCompatTable);
-    const prepared = await this.prepareServerSetupSessions(record.id, archive, {
-      kv: createPluginKvStore(record.id),
-      files: createPluginFileStore(record.id),
-    });
+    const gated = createSetupGatedPluginStorage(record.id);
+    const prepared = await this.prepareServerSetupSessions(record.id, archive, gated.storage);
 
     let outcome: ServerEvaluationOutcome;
     if (!prepared.ok) {
@@ -1348,6 +1367,15 @@ export class PluginManager {
       }
     }
 
+    let activateStorage: (() => void) | null = null;
+    if (outcome.serverStatus === 'active') {
+      if (deferCommit) {
+        activateStorage = gated.activate;
+      } else {
+        gated.activate();
+      }
+    }
+
     const report = buildReport(record, {
       manifest,
       serverStatus: outcome.serverStatus,
@@ -1367,6 +1395,7 @@ export class PluginManager {
       report,
       evaluation,
       dirtyDrivers: outcome.dirtyDrivers,
+      activateStorage,
     };
   }
 }

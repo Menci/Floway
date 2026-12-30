@@ -2265,6 +2265,19 @@ class MemorySpilledFilesRepo implements SpilledFilesRepo {
     claimedAt: number | null;
   }>();
 
+  retire(fileKey: string): void {
+    const existing = this.files.get(fileKey);
+    if (existing !== undefined) {
+      existing.collectAfter = 0;
+      return;
+    }
+    this.files.set(fileKey, {
+      collectAfter: 0,
+      claimToken: null,
+      claimedAt: null,
+    });
+  }
+
   stageInboundPack(
     fileKey: string,
     _apiKeyId: string,
@@ -2422,6 +2435,8 @@ const compareUtf8Bytes = (left: string, right: string): number => {
 class MemoryPluginStorageRepo implements PluginStorageRepo {
   private readonly kv = new Map<string, Map<string, StoredPluginKvEntry>>();
   private readonly files = new Map<string, Map<string, StoredPluginFileEntry>>();
+
+  constructor(private readonly spilledFiles: MemorySpilledFilesRepo) {}
 
   private getOrCreateBucket<T>(buckets: Map<string, Map<string, T>>, pluginId: string): Map<string, T> {
     let bucket = buckets.get(pluginId);
@@ -2613,7 +2628,12 @@ class MemoryPluginStorageRepo implements PluginStorageRepo {
   }
 
   filePut(pluginId: string, entry: StoredPluginFileEntry): Promise<void> {
-    this.getOrCreateBucket(this.files, pluginId).set(entry.key, { ...entry });
+    const bucket = this.getOrCreateBucket(this.files, pluginId);
+    const existing = bucket.get(entry.key);
+    bucket.set(entry.key, { ...entry });
+    if (existing !== undefined && existing.storageKey !== entry.storageKey) {
+      this.spilledFiles.retire(existing.storageKey);
+    }
     return Promise.resolve();
   }
 
@@ -2624,6 +2644,7 @@ class MemoryPluginStorageRepo implements PluginStorageRepo {
       return Promise.resolve({ deleted: false, storageKey: null });
     }
     bucket!.delete(key);
+    this.spilledFiles.retire(existing.storageKey);
     return Promise.resolve({
       deleted: existing.expiresAt === null || existing.expiresAt > nowMs,
       storageKey: existing.storageKey,
@@ -2639,13 +2660,20 @@ class MemoryPluginStorageRepo implements PluginStorageRepo {
   }
 
   fileDeleteExpired(nowMs: number, limit: number): Promise<string[]> {
-    return Promise.resolve(this.takeExpired(this.files, nowMs, limit).map(entry => entry.storageKey));
+    const expired = this.takeExpired(this.files, nowMs, limit);
+    for (const entry of expired) {
+      this.spilledFiles.retire(entry.storageKey);
+    }
+    return Promise.resolve(expired.map(entry => entry.storageKey));
   }
 
   deleteAllForPlugin(pluginId: string): Promise<string[]> {
     this.kv.delete(pluginId);
     const fileMap = this.files.get(pluginId);
     const storageKeys = fileMap !== undefined ? [...fileMap.values()].map(entry => entry.storageKey) : [];
+    for (const storageKey of storageKeys) {
+      this.spilledFiles.retire(storageKey);
+    }
     this.files.delete(pluginId);
     return Promise.resolve(storageKeys);
   }
@@ -3170,9 +3198,10 @@ export class InMemoryRepo implements Repo {
     this.openaiResponsesItems = new MemoryOpenAIResponsesItemsRepo(this.apiKeys, this.clientSettings, this.expirationSweeps);
     this.openaiResponsesSnapshots = new MemoryOpenAIResponsesSnapshotsRepo(this.apiKeys, this.clientSettings, this.expirationSweeps);
     this.upstreamResponsesState = new MemoryUpstreamResponsesStateRepo();
-    this.spilledFiles = new MemorySpilledFilesRepo();
+    const spilledFiles = new MemorySpilledFilesRepo();
+    this.spilledFiles = spilledFiles;
     this.agentSetup = new MemoryAgentSetupRepo();
     this.plugins = new MemoryPluginsRepo();
-    this.pluginStorage = new MemoryPluginStorageRepo();
+    this.pluginStorage = new MemoryPluginStorageRepo(spilledFiles);
   }
 }
