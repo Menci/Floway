@@ -2,11 +2,9 @@ import { describe, expect, test } from 'vitest';
 import { z } from 'zod';
 
 import {
-  formatNamespacedContributionId,
   HOST_CONTRACT_EPOCH,
   isValidPluginArchivePath,
   isValidPluginSdkAssetPath,
-  parseOwnedContributionSlug,
   parsePluginManifest,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
   pluginMetadataFields,
@@ -117,10 +115,6 @@ describe('parsePluginManifest', () => {
   });
 
   test('enforces namespaced contribution ownership, overridesBuiltin rules, and internalHostModules validation', () => {
-    expect(formatNamespacedContributionId('acme.custom-upstream', 'acme-ai')).toBe('acme.custom-upstream:acme-ai');
-    expect(parseOwnedContributionSlug('acme.custom-upstream', 'acme.custom-upstream:acme-ai')).toBe('acme-ai');
-    expect(parseOwnedContributionSlug('acme.custom-upstream', 'other.plugin:acme-ai')).toBeNull();
-
     expect(() => parsePluginManifest({
       ...validManifest(),
       contributions: { upstreams: [{ kind: 'acme-ai', displayName: 'Bare Kind' }] },

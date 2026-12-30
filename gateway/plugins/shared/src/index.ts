@@ -31,14 +31,10 @@ export {
 } from './localized-text.ts';
 export {
   collectDeclaredWebAssetPaths,
-  formatNamespacedContributionId,
   formatPluginArchiveFilename,
   HOST_CONTRACT_EPOCH,
-  parseOwnedContributionSlug,
   parsePluginManifest,
   PLUGIN_ARCHIVE_EXTENSION,
-  PLUGIN_CONTRIBUTION_SLUG_PATTERN,
-  PLUGIN_ID_PATTERN,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
   pluginManifestSchema,
   pluginMetadataFields,
@@ -53,6 +49,12 @@ export {
   type PluginUpstreamContribution,
   type PluginWebEntry,
 } from './manifest.ts';
+export {
+  formatNamespacedContributionId,
+  parseOwnedContributionSlug,
+  PLUGIN_CONTRIBUTION_SLUG_PATTERN,
+  PLUGIN_ID_PATTERN,
+} from '@floway-dev/plugin-contracts';
 export {
   arePluginDiagnosticsEqual,
   computePluginOverallStatus,
