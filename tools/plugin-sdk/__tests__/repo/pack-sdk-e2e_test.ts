@@ -231,11 +231,21 @@ describe('packSdkDistribution end-to-end workflow', () => {
       copyFileSync(packed1.tarballPath, join(pluginDir, localTarballRel));
       writeFileSync(join(pluginDir, 'package.json'), JSON.stringify({ name: 'bootstrap', private: true, type: 'module' }));
 
-      const run = async (cmd: string, args: readonly string[]): Promise<{ stdout: string; stderr: string }> =>
-        await execFileAsync(cmd, [...args], {
-          cwd: pluginDir,
-          encoding: 'utf8',
-        });
+      const run = async (cmd: string, args: readonly string[]): Promise<{ stdout: string; stderr: string }> => {
+        try {
+          return await execFileAsync(cmd, [...args], {
+            cwd: pluginDir,
+            encoding: 'utf8',
+          });
+        } catch (error) {
+          const execErr = error as { stdout?: string; stderr?: string; message?: string };
+          const details = [execErr.stdout?.trim(), execErr.stderr?.trim()].filter(Boolean).join('\n');
+          throw new Error(
+            details.length > 0 ? `${execErr.message ?? cmd}\n${details}` : (execErr.message ?? String(error)),
+            { cause: error },
+          );
+        }
+      };
 
       await run('pnpm', ['add', '-D', `file:${localTarballRel}`, `typescript@${INSTALLED_TS_VERSION}`, '--prefer-offline', '--ignore-scripts']);
 
@@ -392,6 +402,186 @@ describe('packSdkDistribution end-to-end workflow', () => {
         }),
       );
       await run('pnpm', ['exec', 'floway-plugin', 'upload', '--dry-run']);
+
+      const opsDir = join(pluginDir, 'ops-console');
+      mkdirSync(join(opsDir, 'src/server'), { recursive: true });
+      mkdirSync(join(opsDir, 'src/web/locales'), { recursive: true });
+      writeFileSync(
+        join(opsDir, 'tsconfig.json'),
+        JSON.stringify({
+          extends: '@floway-dev/plugin-sdk/tsconfig.json',
+          include: ['floway.plugin.ts', 'src'],
+        }, null, 2),
+        'utf8',
+      );
+      writeFileSync(
+        join(opsDir, 'floway.plugin.ts'),
+        [
+          "import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';",
+          '',
+          'export default defineFlowayPlugin({',
+          "  id: 'acme.ops-console',",
+          "  name: 'Ops Console',",
+          "  version: '0.1.0',",
+          "  description: 'Operational notes backed by scoped KV',",
+          '  contributions: {',
+          "    controlRoutes: { auth: 'admin' },",
+          "    panel: { title: { en: 'Ops Console', 'zh-Hans': '运维控制台' } },",
+          '  },',
+          "  server: { entry: './src/server/index.ts' },",
+          '  web: {',
+          "    entry: './src/web/index.tsx',",
+          '    locales: {',
+          "      en: './src/web/locales/en.ts',",
+          "      'zh-Hans': './src/web/locales/zh-Hans.ts',",
+          '    },',
+          '  },',
+          '});',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+      writeFileSync(
+        join(opsDir, 'src/server/index.ts'),
+        [
+          "import { Hono } from 'hono';",
+          "import type { PluginControlRoutesVars, ServerPluginContext } from '@floway-dev/plugin-sdk';",
+          '',
+          'export const createRoutes = (ctx: ServerPluginContext) =>',
+          '  new Hono<{ Variables: PluginControlRoutesVars }>()',
+          "    .get('/status', async c => {",
+          "      const { user, authMethod } = c.get('auth');",
+          "      const note = await ctx.kv.get<{ text: string }>('note');",
+          '      return c.json({ operator: user.username, authMethod, text: note?.value.text ?? \'\', version: note?.version ?? 0 });',
+          '    })',
+          "    .post('/note', async c => {",
+          '      const body = await c.req.json<{ text: string; expectedVersion?: number }>();',
+          '      const result = body.expectedVersion === undefined || body.expectedVersion === 0',
+          "        ? await ctx.kv.setIfAbsent('note', { text: body.text })",
+          "        : await ctx.kv.compareAndSet('note', body.expectedVersion, { text: body.text });",
+          "      if (!result.ok) return c.json({ error: 'Version conflict' }, 409);",
+          '      return c.json({ version: result.version });',
+          '    });',
+          '',
+          'export type OpsConsoleApp = ReturnType<typeof createRoutes>;',
+          '',
+          'export const setup = (ctx: ServerPluginContext): void => {',
+          '  ctx.registerControlRoutes(createRoutes(ctx));',
+          '};',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+      writeFileSync(
+        join(opsDir, 'src/web/locales/en.ts'),
+        [
+          'export default {',
+          "  cardTitle: 'Operations Note',",
+          "  versionSummary: 'Revision {{version, number}} by {{operator}}',",
+          "  save: 'Save',",
+          '} as const;',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+      writeFileSync(
+        join(opsDir, 'src/web/locales/zh-Hans.ts'),
+        [
+          'export default {',
+          "  cardTitle: '运维备注',",
+          "  versionSummary: '由 {{operator}} 保存的第 {{version, number}} 版',",
+          "  save: '保存',",
+          '} as const;',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+      writeFileSync(
+        join(opsDir, 'src/web/index.tsx'),
+        [
+          "import { hc } from 'hono/client';",
+          "import { useMemo, useState } from 'react';",
+          '',
+          "import type { PluginPanelLoadContext, PluginPanelProps, WebPluginContext } from '@floway-dev/plugin-sdk';",
+          "import { createTypedTranslation, pluginLocaleNamespace, type FlattenCatalog } from '@floway-dev/web-i18n';",
+          "import { SettingsCard } from '@floway-dev/web-ui';",
+          "import { Button } from '@floway-dev/web-winui';",
+          "import type { OpsConsoleApp } from '../server/index.ts';",
+          "import type localeEn from './locales/en.ts';",
+          '',
+          'interface OpsStatusData {',
+          '  readonly operator: string;',
+          '  readonly version: number;',
+          '}',
+          '',
+          'const { useTranslation } = createTypedTranslation<FlattenCatalog<typeof localeEn>>(',
+          "  pluginLocaleNamespace('acme.ops-console'),",
+          ');',
+          '',
+          'const loadOpsStatus = async ({ apiBase, fetch, signal }: PluginPanelLoadContext): Promise<OpsStatusData> => {',
+          '  const client = hc<OpsConsoleApp>(apiBase, { fetch });',
+          '  const res = await client.status.$get(undefined, { init: { signal } });',
+          '  if (!res.ok) throw new Error(`HTTP ${res.status}`);',
+          '  const data = await res.json();',
+          '  return { operator: data.operator, version: data.version };',
+          '};',
+          '',
+          'function OpsConsolePanel({ apiBase, fetch, initialData }: PluginPanelProps<OpsStatusData>) {',
+          '  const { t } = useTranslation();',
+          '  const client = useMemo(() => hc<OpsConsoleApp>(apiBase, { fetch }), [apiBase, fetch]);',
+          '  const [state, setState] = useState(initialData);',
+          '',
+          '  return (',
+          '    <>',
+          '      <SettingsCard',
+          '        action={',
+          "          <Button onClick={() => void client.note.$post(undefined, { init: { body: JSON.stringify({ text: 'ready', expectedVersion: state.version }), headers: { 'content-type': 'application/json' } } }).then(async res => {",
+          '            if (res.ok) {',
+          '              const updated = await res.json() as { version: number };',
+          '              setState(prev => ({ ...prev, version: updated.version }));',
+          '            }',
+          '          })}>',
+          "            {t('save')}",
+          '          </Button>',
+          '        }',
+          "        description={t('versionSummary', { operator: state.operator, version: state.version })}",
+          "        header={t('cardTitle')}",
+          '      />',
+          '    </>',
+          '  );',
+          '}',
+          '',
+          'export const setup = (ctx: WebPluginContext): void => {',
+          '  ctx.registerPanel({ load: loadOpsStatus, component: OpsConsolePanel });',
+          '};',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+
+      await run('pnpm', ['exec', 'tsc', '-p', './ops-console/tsconfig.json', '--noEmit']);
+      await run('pnpm', ['exec', 'floway-plugin', 'build', '--config', './ops-console/floway.plugin.ts', '--out', './ops-console/dist']);
+      await run('pnpm', ['exec', 'floway-plugin', 'check', './ops-console/dist/acme.ops-console-0.1.0.flwplg']);
+      const opsArchive = await checkPluginArchive(
+        new Uint8Array(readFileSync(join(opsDir, 'dist', 'acme.ops-console-0.1.0.flwplg'))),
+      );
+      expect(opsArchive.ok).toBe(true);
+      expect(opsArchive.manifest?.hostCompat.server?.['@floway-dev/gateway-plugins-shared']).toEqual(
+        expect.objectContaining({
+          PluginControlRoutesAuth: HOST_COMPAT_TABLE.packages['@floway-dev/gateway-plugins-shared']!.PluginControlRoutesAuth,
+          PluginControlRoutesAuthMethod: HOST_COMPAT_TABLE.packages['@floway-dev/gateway-plugins-shared']!.PluginControlRoutesAuthMethod,
+          PluginControlRoutesUser: HOST_COMPAT_TABLE.packages['@floway-dev/gateway-plugins-shared']!.PluginControlRoutesUser,
+          PluginControlRoutesVars: HOST_COMPAT_TABLE.packages['@floway-dev/gateway-plugins-shared']!.PluginControlRoutesVars,
+        }),
+      );
+      expect(opsArchive.manifest?.hostCompat.web?.['@floway-dev/gateway-plugins-shared']).toEqual(
+        expect.objectContaining({
+          PluginPanelFetch: HOST_COMPAT_TABLE.packages['@floway-dev/gateway-plugins-shared']!.PluginPanelFetch,
+          PluginPanelLoadContext: HOST_COMPAT_TABLE.packages['@floway-dev/gateway-plugins-shared']!.PluginPanelLoadContext,
+          PluginPanelLoader: HOST_COMPAT_TABLE.packages['@floway-dev/gateway-plugins-shared']!.PluginPanelLoader,
+          PluginPanelProps: HOST_COMPAT_TABLE.packages['@floway-dev/gateway-plugins-shared']!.PluginPanelProps,
+        }),
+      );
 
       // Unified idempotent upload: first call installs (201), second call updates (200) via the exact same command.
       const firstUpload = await run('pnpm', ['exec', 'floway-plugin', 'upload']);
@@ -659,5 +849,5 @@ describe('packSdkDistribution end-to-end workflow', () => {
     } finally {
       await new Promise<void>(resolveClose => server.close(() => resolveClose()));
     }
-  }, 120_000);
+  }, 180_000);
 });

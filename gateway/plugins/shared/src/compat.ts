@@ -87,6 +87,28 @@ const HOST_CONTRIBUTION_CONTRACT_TYPES: Readonly<
     },
     web: {},
   },
+  controlRoutes: {
+    server: {
+      '@floway-dev/gateway-plugins-shared': [
+        'PluginControlRoutesAuth',
+        'PluginControlRoutesAuthMethod',
+        'PluginControlRoutesUser',
+        'PluginControlRoutesVars',
+      ],
+    },
+    web: {},
+  },
+  panel: {
+    server: {},
+    web: {
+      '@floway-dev/gateway-plugins-shared': [
+        'PluginPanelFetch',
+        'PluginPanelLoadContext',
+        'PluginPanelLoader',
+        'PluginPanelProps',
+      ],
+    },
+  },
 };
 
 const isContributionDeclared = (
@@ -100,6 +122,10 @@ const isContributionDeclared = (
     return contributions.modelsCatalog !== undefined;
   case 'scheduledJobs':
     return (contributions.scheduledJobs?.length ?? 0) > 0;
+  case 'controlRoutes':
+    return contributions.controlRoutes !== undefined;
+  case 'panel':
+    return contributions.panel !== undefined;
   }
 };
 const mergeContractTypeMap = (

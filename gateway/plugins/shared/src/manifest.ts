@@ -72,6 +72,16 @@ export const pluginUpstreamContributionSchema = z.object({
   overridesBuiltin: z.boolean().exactOptional(),
 }).strict();
 
+const pluginControlRoutesAuthPolicySchema = z.enum(['admin', 'authenticated']);
+
+const pluginControlRoutesContributionSchema = z.object({
+  auth: pluginControlRoutesAuthPolicySchema.default('admin'),
+}).strict();
+
+const pluginPanelContributionSchema = z.object({
+  title: pluginLocalizedTextSchema.exactOptional(),
+}).strict();
+
 const pluginModelsCatalogContributionEntrySchema = z.object({
   id: z.string().refine(
     isNamespacedContributionId,
@@ -115,6 +125,8 @@ const pluginContributionsSchema = z.object({
   scheduledJobs: z.array(pluginScheduledJobContributionSchema)
     .min(1, 'contributions.scheduledJobs must contain at least one job when provided')
     .exactOptional(),
+  controlRoutes: pluginControlRoutesContributionSchema.exactOptional(),
+  panel: pluginPanelContributionSchema.exactOptional(),
 }).strict().superRefine((contributions, ctx) => {
   if (
     contributions.upstreams !== undefined
@@ -141,14 +153,28 @@ const pluginContributionsSchema = z.object({
 export const validatePluginContributions = (
   pluginId: string,
   contributions: PluginContributions,
-  hasServerEntry: boolean,
+  entries: { readonly hasServer: boolean; readonly hasWeb: boolean },
   ctx: z.RefinementCtx,
 ): void => {
-  if (contributions.modelsCatalog !== undefined && !hasServerEntry) {
+  if (contributions.modelsCatalog !== undefined && !entries.hasServer) {
     ctx.addIssue({
       code: 'custom',
       path: ['contributions', 'modelsCatalog'],
       message: 'contributions.modelsCatalog requires a server entry',
+    });
+  }
+  if (contributions.controlRoutes !== undefined && !entries.hasServer) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['contributions', 'controlRoutes'],
+      message: 'contributions.controlRoutes requires a server entry.',
+    });
+  }
+  if (contributions.panel !== undefined && !entries.hasWeb) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['contributions', 'panel'],
+      message: 'contributions.panel requires a web entry.',
     });
   }
   for (const [index, upstream] of (contributions.upstreams ?? []).entries()) {
@@ -185,7 +211,7 @@ export const validatePluginContributions = (
   }
 
   const scheduledJobs = contributions.scheduledJobs ?? [];
-  if (scheduledJobs.length > 0 && !hasServerEntry) {
+  if (scheduledJobs.length > 0 && !entries.hasServer) {
     ctx.addIssue({
       code: 'custom',
       path: ['contributions', 'scheduledJobs'],
@@ -245,6 +271,16 @@ export interface PluginUpstreamContribution {
   readonly displayName: PluginLocalizedText;
   readonly overridesBuiltin?: boolean;
 }
+export type PluginControlRoutesAuthPolicy = 'admin' | 'authenticated';
+export interface PluginControlRoutesContribution {
+  readonly auth: PluginControlRoutesAuthPolicy;
+}
+export interface PluginControlRoutesContributionInput {
+  readonly auth?: PluginControlRoutesAuthPolicy;
+}
+export interface PluginPanelContribution {
+  readonly title?: PluginLocalizedText;
+}
 export interface PluginModelsCatalogContributionEntry {
   readonly id: string;
   readonly order?: number;
@@ -263,6 +299,15 @@ export interface PluginContributions {
   readonly upstreams?: readonly PluginUpstreamContribution[];
   readonly modelsCatalog?: PluginModelsCatalogContributions;
   readonly scheduledJobs?: readonly PluginScheduledJobContribution[];
+  readonly controlRoutes?: PluginControlRoutesContribution;
+  readonly panel?: PluginPanelContribution;
+}
+export interface PluginContributionsInput {
+  readonly upstreams?: readonly PluginUpstreamContribution[];
+  readonly modelsCatalog?: PluginModelsCatalogContributions;
+  readonly scheduledJobs?: readonly PluginScheduledJobContribution[];
+  readonly controlRoutes?: PluginControlRoutesContributionInput;
+  readonly panel?: PluginPanelContribution;
 }
 export type PluginHostCompat = {
   readonly hostContractEpoch: number;
@@ -306,7 +351,12 @@ export const pluginManifestSchema = z.object({
   web: pluginWebEntrySchema.exactOptional(),
 }).strict()
   .superRefine((manifest, ctx) => {
-    validatePluginContributions(manifest.id, manifest.contributions, manifest.server !== undefined, ctx);
+    validatePluginContributions(
+      manifest.id,
+      manifest.contributions,
+      { hasServer: manifest.server !== undefined, hasWeb: manifest.web !== undefined },
+      ctx,
+    );
   })
   .refine(
     manifest => manifest.server !== undefined || manifest.web !== undefined,

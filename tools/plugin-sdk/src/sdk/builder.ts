@@ -8,7 +8,7 @@ import { build as viteBuild, runnerImport, type Plugin } from 'vite';
 import {
   describeInvalidInternalHostModule,
   parseFlowayPluginConfig,
-  type FlowayPluginConfig,
+  type ParsedFlowayPluginConfig,
 } from './config.ts';
 import {
   createPluginFactoryBundler,
@@ -626,7 +626,7 @@ const resolveConfigSpec = async (
     plugins: [PLUGIN_SDK_CONFIG_STUB_PLUGIN],
   });
 
-  const config: FlowayPluginConfig = parseFlowayPluginConfig(module.default);
+  const config: ParsedFlowayPluginConfig = parseFlowayPluginConfig(module.default);
 
   const serverSpec = config.server !== undefined
     ? {

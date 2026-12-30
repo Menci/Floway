@@ -43,6 +43,8 @@ interface PluginsDataStore extends PluginsSectionData, PluginPickerState {
   resetForTesting: () => void;
 }
 
+let pendingSectionLoad: Promise<PluginsSectionData> | null = null;
+
 // Shared across the list and detail subpages so drilling into or switching
 // plugins avoids refetches and keeps breadcrumb switcher filter/scroll intact.
 export const usePluginsDataStore = create<PluginsDataStore>(set => ({
@@ -73,28 +75,46 @@ export const usePluginsDataStore = create<PluginsDataStore>(set => ({
   setPickerQuery: pickerQuery => set({ pickerQuery, pickerScrollTop: 0, pickerHasScroll: false }),
   setPickerScrollTop: pickerScrollTop => set({ pickerScrollTop, pickerHasScroll: true }),
   resetPicker: () => set(emptyPickerState),
-  resetForTesting: () => set({ ...emptySectionData, ...emptyPickerState }),
+  resetForTesting: () => {
+    pendingSectionLoad = null;
+    set({ ...emptySectionData, ...emptyPickerState });
+  },
 }));
 
-export const loadPluginsSection = async (): Promise<PluginsSectionData> => {
-  usePluginsDataStore.getState().resetPicker();
-  // Reconcile the browser runtime with server state before committing the
-  // Plugins section so diagnostics and client status are complete on first paint.
-  const [pluginsResult, sdkResult] = await Promise.all([
-    callApi(() => api.api.plugins.$get()),
-    callApi(() => api.api.plugins.sdk['meta.json'].$get()),
-    syncWebPlugins(),
-  ]);
-  const sdkMeta = sdkResult.error ? null : sdkResult.data;
-  const sdkError = sdkResult.error !== undefined && sdkResult.error.status !== 404
-    ? sdkResult.error.message
-    : null;
-  const snapshot: PluginsSectionData = pluginsResult.error
-    ? { plugins: null, sdkMeta, error: pluginsResult.error.message, sdkError }
-    : { plugins: pluginsResult.data.plugins, sdkMeta, error: null, sdkError };
-  usePluginsDataStore.getState().setSnapshot(snapshot);
-  const { plugins, sdkMeta: storedSdkMeta, error, sdkError: storedSdkError } = usePluginsDataStore.getState();
-  return { plugins, sdkMeta: storedSdkMeta, error, sdkError: storedSdkError };
+export const loadPluginsSection = (): Promise<PluginsSectionData> => {
+  const task = (async (): Promise<PluginsSectionData> => {
+    usePluginsDataStore.getState().resetPicker();
+    // Reconcile the browser runtime with server state before committing the
+    // Plugins section so diagnostics and client status are complete on first paint.
+    const [pluginsResult, sdkResult] = await Promise.all([
+      callApi(() => api.api.plugins.$get()),
+      callApi(() => api.api.plugins.sdk['meta.json'].$get()),
+      syncWebPlugins(),
+    ]);
+    const sdkMeta = sdkResult.error ? null : sdkResult.data;
+    const sdkError = sdkResult.error !== undefined && sdkResult.error.status !== 404
+      ? sdkResult.error.message
+      : null;
+    const snapshot: PluginsSectionData = pluginsResult.error
+      ? { plugins: null, sdkMeta, error: pluginsResult.error.message, sdkError }
+      : { plugins: pluginsResult.data.plugins, sdkMeta, error: null, sdkError };
+    usePluginsDataStore.getState().setSnapshot(snapshot);
+    const { plugins, sdkMeta: storedSdkMeta, error, sdkError: storedSdkError } = usePluginsDataStore.getState();
+    return { plugins, sdkMeta: storedSdkMeta, error, sdkError: storedSdkError };
+  })().finally(() => {
+    if (pendingSectionLoad === task) {
+      pendingSectionLoad = null;
+    }
+  });
+  pendingSectionLoad = task;
+  return task;
+};
+
+export const awaitPendingPluginsSectionLoad = async (): Promise<void> => {
+  while (pendingSectionLoad !== null) {
+    const current = pendingSectionLoad;
+    await current;
+  }
 };
 
 export const reloadPlugins = async (): Promise<

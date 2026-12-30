@@ -1,6 +1,6 @@
 # `@floway-dev/plugin-sdk`
 
-SDK, host ABI fingerprint generator, offline archive verifier, scaffolder, self-hosted SDK packager, and Vite 8 / Rolldown `.flwplg` bundler for Floway plugins (upstream integrations, models catalog transforms/formatters, and scheduled jobs).
+SDK, host ABI fingerprint generator, offline archive verifier, scaffolder, self-hosted SDK packager, and Vite 8 / Rolldown `.flwplg` bundler for Floway plugins (upstream integrations, models catalog transforms/formatters, scheduled jobs, control-plane extension routes, and detail-page panels).
 
 ## Core Architectural Invariant
 
@@ -9,13 +9,14 @@ SDK, host ABI fingerprint generator, offline archive verifier, scaffolder, self-
 Whitelisted host modules are explicitly classified into two levels (`HOST_SERVER_MODULE_LEVELS` / `HOST_WEB_MODULE_LEVELS`): `standard` (recommended lower-friction surface — still without stability or backwards-compatibility guarantees) and `internal` (deeper host implementation modules that require explicit per-specifier opt-in via `internalHostModules` in `floway.plugin.ts`). Contributed third-party upstream kinds, models catalog IDs, and scheduled job IDs are namespaced as `<pluginId>:<slug>`; bare built-in upstream slugs require explicit `overridesBuiltin: true`.
 
 Every plugin entry (`src/server/index.ts`, `src/web/index.tsx`) must export a named `setup` function (`export const setup = ...`), not `export default { setup }`. `@floway-dev/plugin-sdk` runtime helpers (`defineFlowayPlugin`, etc.) are config-time only in `floway.plugin.ts`; plugin entry files under `src/server/*` and `src/web/*` must import only types (`import type { ... } from '@floway-dev/plugin-sdk'`).
+
 `@floway-dev/plugin-sdk` fingerprints every exported runtime symbol of whitelisted host modules and every declared plugin contract type (`HOST_COMPAT_TABLE` in `gateway/plugins/shared/src/host-compat.generated.ts`, plus the full TS ABI of whitelisted host modules in packaged `host-compat.json`), stamps each compiled `.flwplg` manifest with the exact hashes of both its imported runtime symbols and applicable base/contribution contract types, and lets both the CLI checker and the running Floway host surface precise symbol-level diagnostics when a plugin must be updated and rebuilt.
 
 ## Layout
 
 - **`src/sdk/`** — plugin SDK core (independent of monorepo layout):
   - `config.ts`: `defineFlowayPlugin` and `floway.plugin.ts` validation composed from `pluginMetadataFields`.
-  - `context.ts`: `ServerPluginContext` (extending `UpstreamPluginContext` and `ModelsCatalogPluginContext`, both extending `PluginServerContext`, plus `registerScheduledJob`) and `WebPluginContext` (extending `UpstreamWebPluginContext`, which extends `PluginBaseContext`). Scheduled job handlers receive `ScheduledJobRunContext` (extending `PluginServerContext` with `signal` and `runtimeLocation`).
+  - `context.ts`: `ServerPluginContext` (extending `UpstreamPluginContext` and `ModelsCatalogPluginContext`, both extending `PluginServerContext`, plus `registerScheduledJob` and `registerControlRoutes`) and `WebPluginContext` (extending `UpstreamWebPluginContext`, which extends `PluginBaseContext`, plus `registerPanel({ component, load? })`). Scheduled job handlers receive `ScheduledJobRunContext` (extending `PluginServerContext` with `signal` and `runtimeLocation`).
   - `factory-bundle-plugin.ts`: internal Vite 8 / Rolldown plugin (`createPluginFactoryBundler`) that bundles a plugin side (`server` or `web`) into a self-contained ES2022 factory module (`export default (__flowayImport) => ({ setup });`), externalizes only whitelisted host specifiers, rejects platform builtins (`node:*`, `cloudflare:*`, `bun:*`, `deno:*`, `workerd:*`) and non-whitelisted host packages/subpaths, captures exported names for `setup` validation, and audits emitted JS with `auditFactoryModuleSource`.
   - `builder.ts`: `buildPluginArchive` (`floway.plugin.ts` config builder), named `setup` export verification, UnoCSS scoped styling (omitting empty `web/style.css`), base64 SVG inlining, locale JSON compilation, manifest-ID-based stale `.flwplg` cleanup, and timezone-deterministic `fflate` ZIP packaging.
   - `checker.ts`: `checkPluginArchive` delegating archive unpacking and structural audit to `unpackAndAuditPluginArchive`, evaluating host ABI compatibility with disjoint `archiveError` and `diagnostics`, and `./dist/*.flwplg` auto-discovery.
@@ -153,6 +154,14 @@ import {
   type ModelsCatalogUser,
   type PluginArchiveCheckResult,
   type PluginBaseContext,
+  type PluginControlRoutesAppLike,
+  type PluginControlRoutesAuth,
+  type PluginControlRoutesAuthMethod,
+  type PluginControlRoutesAuthPolicy,
+  type PluginControlRoutesContribution,
+  type PluginControlRoutesContributionInput,
+  type PluginControlRoutesUser,
+  type PluginControlRoutesVars,
   type PluginFileByteRange,
   type PluginFileEntry,
   type PluginFileMetadata,
@@ -169,6 +178,13 @@ import {
   type PluginModelsCatalogContributionEntry,
   type PluginModelsCatalogContributions,
   type PluginModule,
+  type PluginPanelComponent,
+  type PluginPanelContribution,
+  type PluginPanelFetch,
+  type PluginPanelLoadContext,
+  type PluginPanelLoader,
+  type PluginPanelProps,
+  type PluginPanelRegistration,
   type PluginScheduledJobContribution,
   type PluginScheduledJobHandler,
   type PluginServerContext,

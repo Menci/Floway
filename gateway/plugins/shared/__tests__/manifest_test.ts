@@ -196,6 +196,62 @@ describe('parsePluginManifest', () => {
     })).toThrow();
   });
 
+  test('validates contributions.controlRoutes and contributions.panel schemas (including PluginLocalizedText title) and side-entry invariants', () => {
+    const defaultedAuthAndLocalizedPanel = parsePluginManifest({
+      ...validManifest(),
+      contributions: {
+        controlRoutes: {},
+        panel: { title: { en: '  Quota Sync  ', 'zh-Hans': '配额同步' } },
+      },
+    });
+    expect(defaultedAuthAndLocalizedPanel.contributions.controlRoutes).toEqual({ auth: 'admin' });
+    expect(defaultedAuthAndLocalizedPanel.contributions.panel).toEqual({
+      title: { en: 'Quota Sync', 'zh-Hans': '配额同步' },
+    });
+
+    const authedAndUntitled = parsePluginManifest({
+      ...validManifest(),
+      contributions: {
+        controlRoutes: { auth: 'authenticated' },
+        panel: {},
+      },
+    });
+    expect(authedAndUntitled.contributions.controlRoutes).toEqual({ auth: 'authenticated' });
+    expect(authedAndUntitled.contributions.panel).toEqual({});
+
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: { controlRoutes: { auth: 'public' } },
+    })).toThrow();
+
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: { controlRoutes: { auth: 'admin', extra: true } },
+    })).toThrow();
+
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: { panel: { title: '   ' } },
+    })).toThrow();
+
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: { panel: { title: 'Ok', extra: true } },
+    })).toThrow();
+
+    const { server: _s, ...webOnlyBase } = validManifest();
+    expect(() => parsePluginManifest({
+      ...webOnlyBase,
+      contributions: { controlRoutes: {} },
+    })).toThrow();
+
+    const { web: _w, ...serverOnlyBase } = validManifest();
+    expect(() => parsePluginManifest({
+      ...serverOnlyBase,
+      contributions: { panel: {} },
+    })).toThrow();
+  });
+
   test('validates contributions.modelsCatalog ownership, uniqueness, order, and strict schema', () => {
     const parsed = parsePluginManifest({
       ...validManifest(),

@@ -267,6 +267,25 @@ describe('host contract type registry & compatibility evaluation', () => {
     ]);
     expect(withUpstreamsWeb['@floway-dev/upstream-web']?.has('UpstreamWebRegistration')).toBe(true);
 
+    const withControlRoutesServer = collectRequiredHostContractTypes('server', {
+      controlRoutes: { auth: 'admin' },
+    });
+    expect(Object.keys(withControlRoutesServer)).toEqual(['@floway-dev/gateway-plugins-shared']);
+    expect(withControlRoutesServer['@floway-dev/gateway-plugins-shared']?.has('PluginControlRoutesVars')).toBe(true);
+    expect(withControlRoutesServer['@floway-dev/gateway-plugins-shared']?.has('PluginBaseContext')).toBe(true);
+
+    const withPanelWeb = collectRequiredHostContractTypes('web', {
+      panel: {},
+    });
+    expect(Object.keys(withPanelWeb)).toEqual(['@floway-dev/gateway-plugins-shared']);
+    expect(withPanelWeb['@floway-dev/gateway-plugins-shared']).toEqual(new Set([
+      ...minimalWeb['@floway-dev/gateway-plugins-shared']!,
+      'PluginPanelFetch',
+      'PluginPanelLoadContext',
+      'PluginPanelLoader',
+      'PluginPanelProps',
+    ]));
+
     const withModelsCatalogServer = collectRequiredHostContractTypes('server', {
       modelsCatalog: { transforms: [{ id: 'acme.demo:hide-beta' }] },
     });

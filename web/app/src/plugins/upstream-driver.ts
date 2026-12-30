@@ -172,6 +172,7 @@ export const createUpstreamContributionDriver = (
 
   const driver: WebPluginContributionDriver = {
     type: 'upstreams',
+    syncPolicy: 'eager',
 
     createSetupSession(pluginId, entry) {
       const declaredByKind = new Map(
