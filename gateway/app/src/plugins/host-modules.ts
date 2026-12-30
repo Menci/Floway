@@ -2,6 +2,7 @@ import * as hono from 'hono';
 import * as honoClient from 'hono/client';
 import * as zod from 'zod';
 
+import * as gatewayDataPlanePipelineStages from '@floway-dev/gateway-data-plane/pipeline-stages';
 import {
   createHostImport,
   freezeHostModules,
@@ -14,6 +15,7 @@ import * as http from '@floway-dev/http';
 import * as jsonShared from '@floway-dev/json-shared';
 import * as pipeline from '@floway-dev/pipeline';
 import * as platform from '@floway-dev/platform';
+import * as pluginContracts from '@floway-dev/plugin-contracts';
 import * as pricing from '@floway-dev/pricing';
 import * as protocolsAnthropicMessages from '@floway-dev/protocols/anthropic-messages';
 import * as protocolsCommon from '@floway-dev/protocols/common';
@@ -38,12 +40,14 @@ import * as upstreamControlPlane from '@floway-dev/upstream-control-plane';
 import * as upstreamShared from '@floway-dev/upstream-shared';
 
 const HOST_SERVER_MODULES = freezeHostModules<HostServerModuleSpecifier>({
+  '@floway-dev/gateway-data-plane/pipeline-stages': gatewayDataPlanePipelineStages,
   '@floway-dev/gateway-repo': gatewayRepo,
   '@floway-dev/gateway-runtime': gatewayRuntime,
   '@floway-dev/http': http,
   '@floway-dev/json-shared': jsonShared,
   '@floway-dev/pipeline': pipeline,
   '@floway-dev/platform': platform,
+  '@floway-dev/plugin-contracts': pluginContracts,
   '@floway-dev/pricing': pricing,
   '@floway-dev/protocols/anthropic-messages': protocolsAnthropicMessages,
   '@floway-dev/protocols/common': protocolsCommon,

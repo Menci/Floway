@@ -27,25 +27,19 @@ export const chatgptResetCreditIsUsable = (credit: ChatGPTRateLimitResetCredit, 
   && credit.status === 'available'
   && (credit.expires_at === null || new Date(credit.expires_at).getTime() > now);
 
-// `chatgpt_plan_type` is an untagged `Known | Unknown(String)` upstream, so the
-// raw value is preserved and a plan this table does not know is forwarded as it
-// arrived rather than dropped.
-// https://github.com/openai/codex/blob/936f5eb3ee223ab34dcb221fa7c5f9943c8092bd/codex-rs/protocol/src/auth.rs#L60
-//
-// Two entries read as contradictions and are not: OpenAI renamed ChatGPT Team
-// to ChatGPT Business without changing the wire identifier, and groups the
-// `business` identifier with its enterprise plans. Codex's own status line maps
-// them exactly this way, under a table test.
-// https://github.com/openai/codex/blob/936f5eb3ee223ab34dcb221fa7c5f9943c8092bd/codex-rs/tui/src/status/helpers.rs#L99
-// https://help.openai.com/en/articles/12111915-chatgpt-team-is-now-chatgpt-business
+// Codex status shows `team` as Business and `business` as Enterprise.
+// Preserve the raw plan identifier when the upstream introduces a new tier.
+// https://github.com/openai/codex/blob/e95ce115961057321db135be91ceaf8280c5e39d/codex-rs/protocol/src/auth.rs#L66-L87
+// https://github.com/openai/codex/blob/e95ce115961057321db135be91ceaf8280c5e39d/codex-rs/tui/src/subscription.rs#L11-L34
 const PLAN_NAMES: Record<string, string> = {
   free: 'Free',
   go: 'Go',
   plus: 'Plus',
-  pro: 'Pro',
-  prolite: 'Pro Lite',
+  prolite: 'Pro 100',
+  pro: 'Pro 200',
+  promax: 'Pro 500',
   team: 'Business',
-  self_serve_business_prolite: 'Business',
+  self_serve_business_prolite: 'Business Premium',
   self_serve_business_usage_based: 'Business',
   business: 'Enterprise',
   ent26: 'Enterprise',

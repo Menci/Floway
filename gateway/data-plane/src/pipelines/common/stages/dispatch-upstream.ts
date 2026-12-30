@@ -96,6 +96,36 @@ export const setDynamicUpstreamBranchResolver = (
 ): void => {
   dynamicBranchResolver = resolver;
 };
+
+export type BakedUpstreamOpTargets = ReadonlyMap<
+  ProtocolOp,
+  ReadonlyMap<string, UpstreamPipeline<any, UpstreamServices>>
+>;
+
+type BakedUpstreamOpObserver = (
+  op: ProtocolOp,
+  targets: Readonly<Record<string, UpstreamPipeline<any, UpstreamServices>>>,
+) => void;
+
+let bakedUpstreamOpObserver: BakedUpstreamOpObserver | null = null;
+
+// Captures every `(op -> targets)` snapshot baked into `scope.to` while a
+// synchronous `compile()` runs inside `compiled.ts`.
+export const captureBakedUpstreamOps = <T>(
+  fn: () => T,
+): { readonly result: T; readonly bakedOps: BakedUpstreamOpTargets } => {
+  const bakedOps = new Map<ProtocolOp, ReadonlyMap<string, UpstreamPipeline<any, UpstreamServices>>>();
+  const previous = bakedUpstreamOpObserver;
+  bakedUpstreamOpObserver = (op, targets) => {
+    bakedOps.set(op, new Map(Object.entries(targets)));
+  };
+  try {
+    return { result: fn(), bakedOps };
+  } finally {
+    bakedUpstreamOpObserver = previous;
+  }
+};
+
 const buildUpstreamTargetsForOp = <Op extends ProtocolOp>(
   op: Op,
 ): Readonly<Record<string, UpstreamPipeline<Op, UpstreamServices>>> => {
@@ -110,6 +140,7 @@ const buildUpstreamTargetsForOp = <Op extends ProtocolOp>(
       targets[registration.kind] = pipeline;
     }
   }
+  bakedUpstreamOpObserver?.(op, targets);
   return targets;
 };
 

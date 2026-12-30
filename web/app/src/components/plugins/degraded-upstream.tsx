@@ -1,11 +1,16 @@
 import { PuzzlePieceRegular } from '@fluentui/react-icons';
 
+import { i18n } from '../../i18n';
 import { useTranslation } from '../../i18n/translation';
 import { useWebPluginClientState } from '../../plugins/client-state';
 import { PluginConfigPreview } from './config-preview';
 import { PluginErrorBoundary } from './error-boundary';
 import { PluginIssuesExpander } from './issues-expander';
-import type { PluginDiagnosticItem } from '@floway-dev/gateway-plugins-shared';
+import {
+  resolvePluginLocalizedText,
+  type PluginDiagnosticItem,
+  type PluginLocalizedText,
+} from '@floway-dev/gateway-plugins-shared';
 import type { UpstreamKind } from '@floway-dev/upstream-shared';
 import type { AnyUpstreamWebRegistration, UpstreamConfigSectionProps } from '@floway-dev/upstream-web';
 import { SETTINGS_PAGE_CLASS } from '@floway-dev/web-ui';
@@ -19,10 +24,11 @@ function DegradedConfigView({
 }: {
   config: unknown;
   diagnostics: readonly PluginDiagnosticItem[];
-  displayName: string;
+  displayName: PluginLocalizedText;
   serverUnavailable: boolean;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n: activeI18n } = useTranslation();
+  const resolvedDisplayName = resolvePluginLocalizedText(displayName, activeI18n.language);
 
   return (
     <div className="grid gap-3">
@@ -31,7 +37,7 @@ function DegradedConfigView({
           <MessageBarTitle>
             {t(
               serverUnavailable ? 'plugins.degraded.bannerTitle' : 'plugins.degraded.uiUnavailableBannerTitle',
-              { name: displayName },
+              { name: resolvedDisplayName },
             )}
           </MessageBarTitle>
           {t(
@@ -51,7 +57,7 @@ function DegradedConfigView({
 
 export const createDegradedUpstreamWebRegistration = (
   kind: UpstreamKind,
-  displayName: string,
+  displayName: PluginLocalizedText,
   diagnostics: readonly PluginDiagnosticItem[],
 ): AnyUpstreamWebRegistration => {
   const ConfigSection = ({ record }: UpstreamConfigSectionProps) => (
@@ -66,8 +72,12 @@ export const createDegradedUpstreamWebRegistration = (
   return {
     kind,
     catalogMode: 'remote',
-    defaultName: displayName,
-    displayName,
+    get defaultName() {
+      return resolvePluginLocalizedText(displayName, i18n.language);
+    },
+    get displayName() {
+      return resolvePluginLocalizedText(displayName, i18n.language);
+    },
     icon: { kind: 'component', Component: PuzzlePieceRegular },
     canFetchModelCatalog: () => false,
     formatSummary: (_record, t) => t('plugins.degraded.uiUnavailableSummary'),
@@ -83,6 +93,7 @@ export const wrapPluginUpstreamRegistration = (
   pluginId: string,
   sha256: string,
   registration: AnyUpstreamWebRegistration,
+  declaredDisplayName: PluginLocalizedText,
 ): AnyUpstreamWebRegistration => {
   const InnerConfigSection = registration.ConfigSection;
   const WrappedConfigSection = (props: UpstreamConfigSectionProps) => {
@@ -92,7 +103,7 @@ export const wrapPluginUpstreamRegistration = (
         <DegradedConfigView
           config={props.record.config}
           diagnostics={clientEntry?.diagnostics ?? []}
-          displayName={registration.displayName}
+          displayName={declaredDisplayName}
           serverUnavailable
         />
       );
@@ -122,6 +133,9 @@ export const wrapPluginUpstreamRegistration = (
 
   return {
     ...registration,
+    get displayName() {
+      return resolvePluginLocalizedText(declaredDisplayName, i18n.language);
+    },
     ConfigSection: WrappedConfigSection,
     ...(WrappedApiPathsSection !== undefined ? { ApiPathsSection: WrappedApiPathsSection } : {}),
   };

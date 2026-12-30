@@ -9,11 +9,14 @@ import {
   recordWebPluginClientDiagnostic,
 } from '../../src/plugins/client-state';
 import {
+  ensureContributionsResolved,
   ensureWebPluginsSynced,
   resetWebPluginsForTesting,
   setWebPluginEvaluatorForTesting,
   syncWebPlugins,
 } from '../../src/plugins/loader';
+import { getPluginPanelEntryForTesting } from '../../src/plugins/panel-driver';
+import { clientLoader as detailClientLoader } from '../../src/routes/dashboard-admin-plugins-detail';
 import {
   ensureAllUpstreamPluginsLoaded,
   ensureUpstreamKindCreatable,
@@ -24,13 +27,17 @@ import {
   upstreamWebRegistry,
   useCreatableUpstreamRegistrations,
 } from '../../src/upstreams';
+import { primeDefaultSession } from '../test-session';
 import type {
   PluginWebRuntimeEntry,
   PluginWebRuntimeResponse,
 } from '@floway-dev/gateway-plugins-shared';
 import { upstreamVendorLocaleNamespace } from '@floway-dev/upstream-web';
-import { createTypedTranslation, useIssueText } from '@floway-dev/web-i18n';
+import { createTypedTranslation, pluginLocaleNamespace, useIssueText } from '@floway-dev/web-i18n';
+import { stubLocalStorage } from '@floway-dev/web-lib/testing';
 import { renderInApp } from '@floway-dev/web-winui/testing';
+
+stubLocalStorage();
 
 const evaluateEsmDataUrl = async (source: string): Promise<Record<string, unknown>> => {
   const encoded = Buffer.from(source, 'utf8').toString('base64');
@@ -40,8 +47,10 @@ const evaluateEsmDataUrl = async (source: string): Promise<Record<string, unknow
 const samplePluginFactory = (kind: string, displayName: string, summaryText: string): string => `
 export default function createPlugin(__flowayImport) {
   const react = __flowayImport('react');
+  const pluginContracts = __flowayImport('@floway-dev/plugin-contracts');
   const upstreamWeb = __flowayImport('@floway-dev/upstream-web');
   if (typeof react.createElement !== 'function') throw new Error('missing react');
+  if (typeof pluginContracts.resolvePluginLocalizedText !== 'function') throw new Error('missing pluginContracts');
   if (!upstreamWeb.upstreamWebRegistry) throw new Error('missing upstreamWebRegistry');
 
   return {
@@ -852,5 +861,279 @@ describe('syncWebPlugins', () => {
     expect(getWebPluginClientState().synced).toBe(true);
     expect(getWebPluginClientState().plugins[ACME_PLUGIN_ID]?.status).toBe('loaded');
     usePluginsDataStore.getState().resetForTesting();
+  });
+
+  it('skips eager fetches for unvisited panel-only plugins in loadPluginsSection, loads only the target panel on detail navigation, and reloads visited panels on sha256 upgrade', async () => {
+    primeDefaultSession();
+    usePluginsDataStore.getState().resetForTesting();
+
+    const makePanelRuntimeEntry = (id: string, sha256: string): PluginWebRuntimeEntry => ({
+      id,
+      name: id,
+      version: sha256.endsWith('2') ? '2.0.0' : '1.0.0',
+      sha256,
+      status: 'compatible',
+      serverStatus: 'active',
+      contributions: { panel: { title: id } },
+      entryUrl: `/api/plugins/${id}/${sha256}/assets/web/index.mjs`,
+      styleUrls: [`/api/plugins/${id}/${sha256}/assets/web/style.css`],
+      localeUrls: { en: `/api/plugins/${id}/${sha256}/assets/web/locales/en.json` },
+      diagnostics: [],
+    });
+
+    let runtimePlugins: PluginWebRuntimeEntry[] = [
+      makePanelRuntimeEntry('panel.alpha', 'sha-a-1'),
+      makePanelRuntimeEntry('panel.beta', 'sha-b-1'),
+    ];
+    const requestedUrls: string[] = [];
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost').pathname;
+      requestedUrls.push(url);
+      if (url === '/api/plugins') {
+        return Response.json({
+          plugins: runtimePlugins.map(entry => ({
+            id: entry.id,
+            name: entry.name,
+            version: entry.version,
+            sha256: entry.sha256,
+            enabled: true,
+            createdAt: '2026-12-01T00:00:00Z',
+            updatedAt: '2026-12-01T00:00:00Z',
+            manifest: {
+              schemaVersion: 2,
+              id: entry.id,
+              name: entry.name,
+              version: entry.version,
+              hostCompat: { hostContractEpoch: 2 },
+              contributions: entry.contributions,
+              web: { entry: 'web/index.mjs' },
+            },
+            serverStatus: 'active',
+            webStatus: 'compatible',
+            status: 'active',
+            inUse: [],
+            diagnostics: [],
+          })),
+        });
+      }
+      if (url === '/api/plugins/sdk/meta.json') return new Response('Not found', { status: 404 });
+      if (url === '/api/plugins/web-runtime') {
+        return Response.json({ plugins: runtimePlugins } satisfies PluginWebRuntimeResponse);
+      }
+      if (url.endsWith('/web/style.css')) {
+        return new Response(`.style-${url.includes('sha-a-2') ? 'v2' : 'v1'} {}`);
+      }
+      if (url.endsWith('/web/locales/en.json')) {
+        return Response.json({ title: url.includes('sha-a-2') ? 'Alpha v2' : 'Alpha v1' });
+      }
+      if (url.endsWith('/web/index.mjs')) {
+        return new Response(`
+          export default () => ({
+            setup(ctx) {
+              ctx.registerPanel({ component: () => null });
+            },
+          });
+        `);
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }));
+
+    await loadPluginsSection();
+    expect(requestedUrls.some(url => url.includes('/assets/'))).toBe(false);
+    expect(getPluginPanelEntryForTesting('panel.alpha')).toBeUndefined();
+    expect(getPluginPanelEntryForTesting('panel.beta')).toBeUndefined();
+
+    await detailClientLoader({
+      params: { pluginId: 'panel.alpha' },
+      request: new Request('http://localhost/dashboard/admin/plugins/panel.alpha'),
+    } as never);
+    expect(getPluginPanelEntryForTesting('panel.alpha')).toMatchObject({ status: 'ready', sha256: 'sha-a-1' });
+    expect(getPluginPanelEntryForTesting('panel.beta')).toBeUndefined();
+    expect(requestedUrls.some(url => url.includes('panel.beta/'))).toBe(false);
+
+    runtimePlugins = [
+      makePanelRuntimeEntry('panel.alpha', 'sha-a-2'),
+      makePanelRuntimeEntry('panel.beta', 'sha-b-2'),
+    ];
+    await syncWebPlugins();
+    expect(getPluginPanelEntryForTesting('panel.alpha')).toMatchObject({ status: 'ready', sha256: 'sha-a-2' });
+    expect(getPluginPanelEntryForTesting('panel.beta')).toBeUndefined();
+    expect(requestedUrls.some(url => url.includes('panel.beta/'))).toBe(false);
+
+    usePluginsDataStore.getState().resetForTesting();
+  });
+
+  it('aborts an in-flight panel load when disabled/uninstalled mid-load so late resolution does not resurrect panel, styles, or locales', async () => {
+    let releaseEntryFetch!: (response: Response) => void;
+    const entryFetchPromise = new Promise<Response>(resolve => {
+      releaseEntryFetch = resolve;
+    });
+    let observedSignal: AbortSignal | undefined;
+    let runtimePlugins: PluginWebRuntimeEntry[] = [{
+      id: 'acme.race',
+      name: 'Acme Race',
+      version: '1.0.0',
+      sha256: 'sha-race-1',
+      status: 'compatible',
+      serverStatus: 'active',
+      contributions: { panel: { title: 'Race Panel' } },
+      entryUrl: '/api/plugins/acme.race/sha-race-1/assets/web/index.mjs',
+      styleUrls: ['/api/plugins/acme.race/sha-race-1/assets/web/style.css'],
+      localeUrls: { en: '/api/plugins/acme.race/sha-race-1/assets/web/locales/en.json' },
+      diagnostics: [],
+    }];
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost').pathname;
+      if (url === '/api/plugins/web-runtime') {
+        return Response.json({ plugins: runtimePlugins } satisfies PluginWebRuntimeResponse);
+      }
+      if (url === '/api/plugins/acme.race/sha-race-1/assets/web/style.css') {
+        return new Response('.race-style { color: red; }');
+      }
+      if (url === '/api/plugins/acme.race/sha-race-1/assets/web/locales/en.json') {
+        return Response.json({ title: 'Race Title' });
+      }
+      if (url === '/api/plugins/acme.race/sha-race-1/assets/web/index.mjs') {
+        observedSignal = init?.signal ?? undefined;
+        return await entryFetchPromise;
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }));
+
+    const loadTask = ensureContributionsResolved('panel', ['acme.race']);
+    await waitFor(() => expect(observedSignal).toBeDefined());
+    expect(observedSignal?.aborted).toBe(false);
+
+    runtimePlugins = [];
+    await syncWebPlugins();
+    expect(observedSignal?.aborted).toBe(true);
+
+    releaseEntryFetch(new Response(`
+      export default () => ({
+        setup(ctx) {
+          ctx.registerPanel({ component: () => null });
+        },
+      });
+    `));
+    await loadTask;
+
+    expect(getPluginPanelEntryForTesting('acme.race')).toBeUndefined();
+    expect(getWebPluginClientState().plugins['acme.race']).toBeUndefined();
+    expect(document.head.querySelectorAll('style[data-floway-plugin="acme.race"]')).toHaveLength(0);
+    expect(i18n.hasResourceBundle('en', pluginLocaleNamespace('acme.race'))).toBe(false);
+  });
+
+  it('recovers a degraded unknown panel fallback when a subsequent syncWebPlugins sees the plugin enabled', async () => {
+    let runtimePlugins: PluginWebRuntimeEntry[] = [];
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost').pathname;
+      if (url === '/api/plugins/web-runtime') {
+        return Response.json({ plugins: runtimePlugins } satisfies PluginWebRuntimeResponse);
+      }
+      if (url === '/api/plugins/acme.toggled/sha-toggled-1/assets/web/index.mjs') {
+        return new Response(`
+          export default () => ({
+            setup(ctx) {
+              ctx.registerPanel({ component: () => null });
+            },
+          });
+        `);
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }));
+
+    await ensureContributionsResolved('panel', ['acme.toggled']);
+    expect(getPluginPanelEntryForTesting('acme.toggled')).toEqual({ status: 'degraded' });
+
+    runtimePlugins = [{
+      id: 'acme.toggled',
+      name: 'Acme Toggled',
+      version: '1.0.0',
+      sha256: 'sha-toggled-1',
+      status: 'compatible',
+      serverStatus: 'active',
+      contributions: { panel: { title: 'Toggled' } },
+      entryUrl: '/api/plugins/acme.toggled/sha-toggled-1/assets/web/index.mjs',
+      styleUrls: [],
+      localeUrls: {},
+      diagnostics: [],
+    }];
+    await syncWebPlugins();
+    expect(getPluginPanelEntryForTesting('acme.toggled')).toMatchObject({
+      status: 'ready',
+      sha256: 'sha-toggled-1',
+    });
+  });
+
+  it('awaits an in-flight manifest refresh in ensureContributionsResolved instead of serving stale cachedManifest', async () => {
+    let releaseSecondManifest!: (response: Response) => void;
+    const secondManifestPromise = new Promise<Response>(resolve => {
+      releaseSecondManifest = resolve;
+    });
+    let manifestCalls = 0;
+    const requestedEntries: string[] = [];
+
+    const makePanelManifestEntry = (sha256: string): PluginWebRuntimeEntry => ({
+      id: 'acme.refresh',
+      name: 'Acme Refresh',
+      version: sha256 === 'sha-v2' ? '2.0.0' : '1.0.0',
+      sha256,
+      status: 'compatible',
+      serverStatus: 'active',
+      contributions: { panel: { title: 'Refresh Panel' } },
+      entryUrl: `/api/plugins/acme.refresh/${sha256}/assets/web/index.mjs`,
+      styleUrls: [],
+      localeUrls: {},
+      diagnostics: [],
+    });
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost').pathname;
+      if (url === '/api/plugins/web-runtime') {
+        manifestCalls += 1;
+        if (manifestCalls === 1) {
+          return Response.json({ plugins: [makePanelManifestEntry('sha-v1')] } satisfies PluginWebRuntimeResponse);
+        }
+        return await secondManifestPromise;
+      }
+      if (url.endsWith('/assets/web/index.mjs')) {
+        requestedEntries.push(url);
+        return new Response(`
+          export default () => ({
+            setup(ctx) {
+              ctx.registerPanel({ component: () => null });
+            },
+          });
+        `);
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }));
+
+    // Populate cachedManifest with sha-v1 (on-demand panel stays unloaded).
+    await syncWebPlugins();
+    expect(requestedEntries).toEqual([]);
+
+    // Start a manifest refresh returning sha-v2; while it is in flight,
+    // ensureContributionsResolved must wait for it instead of loading sha-v1.
+    const refreshTask = syncWebPlugins();
+    await waitFor(() => expect(manifestCalls).toBe(2));
+
+    const resolveTask = ensureContributionsResolved('panel', ['acme.refresh']);
+    await Promise.resolve();
+    expect(requestedEntries).toEqual([]);
+
+    releaseSecondManifest(Response.json({
+      plugins: [makePanelManifestEntry('sha-v2')],
+    } satisfies PluginWebRuntimeResponse));
+    await Promise.all([refreshTask, resolveTask]);
+
+    expect(requestedEntries).toEqual(['/api/plugins/acme.refresh/sha-v2/assets/web/index.mjs']);
+    expect(getPluginPanelEntryForTesting('acme.refresh')).toMatchObject({
+      status: 'ready',
+      sha256: 'sha-v2',
+    });
   });
 });

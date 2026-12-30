@@ -9,7 +9,7 @@ import {
   usageEntryFromTokenUsage,
 } from '../../../src/pipelines/common/index.ts';
 import { setClientDisconnectDrainTimeoutMsForTesting } from '../../../src/pipelines/common/stages/retain-on-client-disconnect.ts';
-import { getCompiledDataPlane } from '../../../src/pipelines/compiled.ts';
+import { getCompiledHttpRoute } from '../../../src/pipelines/compiled.ts';
 import {
   app,
   buildMockUpstreamRecord,
@@ -653,7 +653,7 @@ describe('onClientDisconnect upstream option', () => {
       c.set('clientSettings', resolveClientSettings({}));
       await next();
     });
-    routeApp.post('/v1/responses', c => servePipelineHttp(c, getCompiledDataPlane().httpRoutes.openaiResponses));
+    routeApp.post('/v1/responses', c => servePipelineHttp(c, getCompiledHttpRoute('openaiResponses')));
 
     await withMockedFetch(async request => {
       if (new URL(request.url).hostname === 'api.tavily.com') {

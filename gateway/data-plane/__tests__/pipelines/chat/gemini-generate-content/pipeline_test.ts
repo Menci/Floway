@@ -8,7 +8,7 @@ import {
   type GatewayServices,
   type InboundHttpRequestBody,
 } from '../../../../src/pipelines/common/index.ts';
-import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
+import { getCompiledHttpRoute } from '../../../../src/pipelines/compiled.ts';
 import {
   createTestPipelineEnv,
   makeTestUpstreamModel,
@@ -164,7 +164,7 @@ describe('chat/gemini-generate-content pipeline', () => {
       },
     }, async () => {
       // Unknown action -> 404 Google RPC
-      const unknownRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+      const unknownRes = await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
         url: 'http://localhost/v1beta/models/gemini-2.5-pro:bogusAction',
         body: jsonBody({ contents: [] }),
       });
@@ -172,7 +172,7 @@ describe('chat/gemini-generate-content pipeline', () => {
       expect(JSON.parse(unknownRes.bodyText)).toMatchObject({ error: { code: 404, status: 'NOT_FOUND' } });
 
       // Malformed JSON -> 400 Google RPC
-      const badJsonRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+      const badJsonRes = await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
         url: 'http://localhost/v1beta/models/gemini-2.5-pro:generateContent',
         body: { kind: 'invalid-json' },
       });
@@ -180,17 +180,17 @@ describe('chat/gemini-generate-content pipeline', () => {
       expect(JSON.parse(badJsonRes.bodyText)).toMatchObject({ error: { code: 400, status: 'INVALID_ARGUMENT' } });
 
       // Pre-header panic response -> HTTP 500 Google RPC (AIP-193 INTERNAL) for both local and transport errors
-      const panicResp = getCompiledDataPlane().httpRoutes.geminiGenerateContent.renderHostError({ kind: 'panic', error: new Error('gemini pre-header panic') })['inbound.http.response'];
+      const panicResp = getCompiledHttpRoute('geminiGenerateContent').renderHostError({ kind: 'panic', error: new Error('gemini pre-header panic') })['inbound.http.response'];
       expect(panicResp.head.status).toBe(500);
       expect(panicResp.body).toBeInstanceOf(Uint8Array);
       expect(JSON.parse(new TextDecoder().decode(panicResp.body!))).toMatchObject({
         error: { code: 500, status: 'INTERNAL', message: 'gemini pre-header panic' },
       });
-      const transportPanicResp = getCompiledDataPlane().httpRoutes.geminiGenerateContent.renderHostError({ kind: 'panic', error: new HttpTransportError(new Error('dial reset')) })['inbound.http.response'];
+      const transportPanicResp = getCompiledHttpRoute('geminiGenerateContent').renderHostError({ kind: 'panic', error: new HttpTransportError(new Error('dial reset')) })['inbound.http.response'];
       expect(transportPanicResp.head.status).toBe(500);
 
       // models/ prefix tolerated on :generateContent + stray model stripped + usage metering (candidates + thoughts, cached split)
-      const genRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+      const genRes = await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
         url: 'http://localhost/v1beta/models/models/gemini-2.5-pro:generateContent',
         body: jsonBody({ model: 'stray-model', contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
       });
@@ -209,7 +209,7 @@ describe('chat/gemini-generate-content pipeline', () => {
       });
 
       // :streamGenerateContent?alt=sse emits data: frames with no [DONE]
-      const sseRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+      const sseRes = await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
         url: 'http://localhost/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse',
         body: jsonBody({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
       });
@@ -219,7 +219,7 @@ describe('chat/gemini-generate-content pipeline', () => {
       expect(sseRes.bodyText).not.toContain('[DONE]');
 
       // :countTokens via action router (strips nested model, non-billable: aggregated requests stays at 2 from generate + stream)
-      const countRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+      const countRes = await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
         url: 'http://localhost/v1beta/models/gemini-2.5-pro:countTokens',
         body: jsonBody({ generateContentRequest: { model: 'models/gemini-2.5-pro', contents: [{ role: 'user', parts: [{ text: 'count me' }] }] } }),
       });
@@ -288,7 +288,7 @@ describe('chat/gemini-generate-content pipeline', () => {
         },
       },
     }, async () => {
-      const turn1 = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+      const turn1 = await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
         url: 'http://localhost/v1beta/models/gemini-2.5-pro:generateContent',
         body: jsonBody({ contents: [{ role: 'user', parts: [{ text: 'turn 1' }] }] }),
       });
@@ -302,7 +302,7 @@ describe('chat/gemini-generate-content pipeline', () => {
       dialed.length = 0;
       vi.useFakeTimers();
       try {
-        const turn2Promise = runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+        const turn2Promise = runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
           url: 'http://localhost/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse',
           body: jsonBody({
             contents: [
@@ -380,7 +380,7 @@ describe('chat/gemini-generate-content pipeline', () => {
           }
         },
       },
-    }, async () => await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+    }, async () => await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
       url: 'http://localhost/v1beta/models/gemini-2.5-pro:generateContent',
       body: jsonBody({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
     }));
@@ -415,7 +415,7 @@ describe('chat/gemini-generate-content pipeline', () => {
         },
       },
     }, async () => {
-      const truncRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+      const truncRes = await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
         url: 'http://localhost/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse',
         body: jsonBody({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
       });
@@ -424,7 +424,7 @@ describe('chat/gemini-generate-content pipeline', () => {
 
       mode = 'panic';
       const logs: LogEntry[] = [];
-      const panicRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+      const panicRes = await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
         url: 'http://localhost/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse',
         body: jsonBody({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
       }, { logs });
@@ -467,7 +467,7 @@ describe('chat/gemini-generate-content pipeline', () => {
       },
     }, async () => {
       // Unsupported tools (like codeExecution) are rejected at translation.
-      const unsupportedToolRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+      const unsupportedToolRes = await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
         url: 'http://localhost/v1beta/models/gpt-for-gem:generateContent',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'run python' }] }],
@@ -480,7 +480,7 @@ describe('chat/gemini-generate-content pipeline', () => {
       });
 
       // Unsupported parts (like fileData) are rejected at translation.
-      const unsupportedPartRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+      const unsupportedPartRes = await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
         url: 'http://localhost/v1beta/models/gpt-for-gem:generateContent',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'describe' }, { fileData: { fileUri: 'gs://bucket/a.png' } }] }],
@@ -492,7 +492,7 @@ describe('chat/gemini-generate-content pipeline', () => {
       });
 
       // safetySettings are tolerated and thought parts are suppressed unless includeThoughts is true.
-      const res = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+      const res = await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
         url: 'http://localhost/v1beta/models/gpt-for-gem:generateContent',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
@@ -525,7 +525,7 @@ describe('chat/gemini-generate-content pipeline', () => {
         },
       },
     }, async () => {
-      const res = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+      const res = await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
         url: 'http://localhost/v1beta/models/claude-for-gem:countTokens',
         body: jsonBody({
           model: 'models/claude-for-gem',
@@ -548,7 +548,7 @@ describe('chat/gemini-generate-content pipeline', () => {
       }
       expect(JSON.parse(res.bodyText)).toEqual({ totalTokens: 33 });
 
-      const badToolRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+      const badToolRes = await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
         url: 'http://localhost/v1beta/models/claude-for-gem:countTokens',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'count with codeExecution' }] }],
@@ -593,7 +593,7 @@ describe('chat/gemini-generate-content pipeline', () => {
       },
     }, async () => {
       // Native Gemini empty tools rewrites functionCallingConfig to NONE while preserving sibling toolConfig and generationConfig fields.
-      const emptyToolsRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+      const emptyToolsRes = await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
         url: 'http://localhost/v1beta/models/gemini-2.5-pro-shaped:generateContent',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'no tools' }] }],
@@ -635,7 +635,7 @@ describe('chat/gemini-generate-content pipeline', () => {
         },
       },
     }, async () => {
-      const res = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+      const res = await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
         url: 'http://localhost/v1beta/models/gpt-4o-coalesce:generateContent',
         body: jsonBody({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
       });
@@ -680,7 +680,7 @@ describe('chat/gemini-generate-content pipeline', () => {
         },
       },
     }, async () => {
-      const sseRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+      const sseRes = await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
         url: 'http://localhost/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse',
         body: jsonBody({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
       });
@@ -694,7 +694,7 @@ describe('chat/gemini-generate-content pipeline', () => {
       expect(sseIds[0]).not.toBe('upstream-gem-1');
       expect(new Set(sseIds).size).toBe(1);
 
-      const jsonRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+      const jsonRes = await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
         url: 'http://localhost/v1beta/models/gemini-2.5-pro:generateContent',
         body: jsonBody({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
       });
@@ -705,7 +705,7 @@ describe('chat/gemini-generate-content pipeline', () => {
       expect(parsedJson.responseId).not.toBe(sseIds[0]);
 
       mode = 'error';
-      const errRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+      const errRes = await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
         url: 'http://localhost/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse',
         body: jsonBody({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
       });
@@ -771,7 +771,7 @@ describe('chat/gemini-generate-content pipeline', () => {
           },
         },
       }, async () => {
-        const res = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+        const res = await runHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env.services, {
           url: 'http://localhost/v1beta/models/gemini-user-role:countTokens',
           body: jsonBody({
             generateContentRequest: {
@@ -806,7 +806,7 @@ describe('chat/gemini-generate-content pipeline', () => {
       yield ok(new TextEncoder().encode('{"contents":[]}'));
     })());
 
-    const call = host.run(getCompiledDataPlane().httpRoutes.geminiGenerateContent.entry, {
+    const call = host.run(getCompiledHttpRoute('geminiGenerateContent').entry, {
       'inbound.http.url': 'http://localhost/v1beta/models/gemini-2.5-pro:unknownAction',
       'inbound.http.method': 'POST',
       'inbound.http.headers': [['content-type', 'application/json']],

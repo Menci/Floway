@@ -26,9 +26,14 @@ export interface ReportMetadata {
   readonly updatedAt: string;
 }
 
+export interface ParsedStoredManifest {
+  readonly manifest: PluginManifest | null;
+  readonly diagnostics: readonly PluginDiagnosticItem[];
+}
+
 export const parseStoredManifest = (
   manifestJson: string,
-): { readonly manifest: PluginManifest | null; readonly diagnostics: readonly PluginDiagnosticItem[] } => {
+): ParsedStoredManifest => {
   const raw: unknown = JSON.parse(manifestJson);
 
   const unsupportedVersion = readUnsupportedManifestSchemaVersion(raw);
@@ -217,12 +222,12 @@ export const buildStoredReport = (
   record: StoredPluginRecord,
   hostCompatTable: HostCompatTable,
   inUse: readonly PluginUsageRef[],
+  parsedManifest: ParsedStoredManifest,
 ): PluginRuntimeReport => {
-  const parsed = parseStoredManifest(record.manifestJson);
-  const { manifest } = parsed;
+  const { manifest } = parsedManifest;
   if (manifest === null) {
     const persisted = parsePersistedDiagnostics(record.archiveDiagnosticsJson);
-    const diagnostics = persisted.length > 0 ? persisted : parsed.diagnostics;
+    const diagnostics = persisted.length > 0 ? persisted : parsedManifest.diagnostics;
     return buildArchiveIncompatibleReport(record, null, diagnostics, inUse);
   }
 

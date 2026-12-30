@@ -1,3 +1,9 @@
+import '@floway-dev/gateway-runtime/testing/setup';
+
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import Sval from 'sval';
 import { describe, expect, test } from 'vitest';
 
@@ -6,7 +12,22 @@ import {
   evaluateServerModuleExportWithSval,
   evaluateServerPluginWithSval,
 } from '../src/plugin-sval-loader.ts';
-import { createHostImport, type PluginBaseContext } from '@floway-dev/gateway-plugins-shared';
+import { createApp } from '@floway-dev/gateway';
+import {
+  initPluginServerLoader,
+  resetPluginServerLoaderForTesting,
+} from '@floway-dev/gateway-plugins';
+import { createHostImport, type PluginBaseContext, type PluginRuntimeReport } from '@floway-dev/gateway-plugins-shared';
+import {
+  createAppTestHarness,
+  MOCKED_FETCH_EGRESS,
+} from '@floway-dev/gateway-runtime/testing';
+import { buildPluginArchive } from '@floway-dev/plugin-sdk';
+import {
+  ACME_REQUEST_GUARD_HEADERS,
+  writeAcmeRequestGuardPlugin,
+} from '@floway-dev/plugin-sdk/testing';
+import { withMockedFetch } from '@floway-dev/test-utils';
 
 interface TestPluginContext extends PluginBaseContext {
   readonly registerUpstream: (registration: unknown) => void;
@@ -709,4 +730,116 @@ describe('plugin-sval-loader & patched sval@0.6.12 runtime', () => {
     });
     expect(typeof mod.setup).toBe('function');
   });
+
+  test('executes compiled acme.request-guard server/index.mjs inside sval with lazy activation and SSE streaming', async () => {
+    const pluginDir = await mkdtemp(join(tmpdir(), 'floway-sval-request-guard-'));
+    const { app, pluginManager } = createApp({
+      pluginManagerOptions: { activationMode: 'lazy' },
+    });
+    const harness = createAppTestHarness({
+      app,
+      installDefaultMocks: false,
+      onReset: () => {
+        pluginManager.resetForTesting();
+      },
+    });
+
+    try {
+      initPluginServerLoader(createSvalPluginServerLoader());
+      const { adminKey, apiKey } = await harness.setupAppTest({ upstream: null });
+
+      const configPath = await writeAcmeRequestGuardPlugin(pluginDir);
+      const built = await buildPluginArchive({ configPath, writeArchive: false });
+      const archiveBuffer = built.archiveBytes.buffer.slice(
+        built.archiveBytes.byteOffset,
+        built.archiveBytes.byteOffset + built.archiveBytes.byteLength,
+      ) as ArrayBuffer;
+
+      const installRes = await harness.requestApp('/api/plugins', {
+        method: 'POST',
+        headers: {
+          'x-floway-admin-key': adminKey,
+          'content-type': 'application/octet-stream',
+        },
+        body: archiveBuffer,
+      });
+      expect(installRes.status).toBe(201);
+      const report = await installRes.json() as PluginRuntimeReport;
+      expect(report.serverStatus).toBe('standby');
+      expect(report.diagnostics).toEqual([]);
+
+      const createUpstreamRes = await harness.requestApp('/api/upstreams', {
+        method: 'POST',
+        headers: {
+          'x-floway-admin-key': adminKey,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          kind: 'custom',
+          name: 'Sval Guard Upstream',
+          hue: 200,
+          enabled: true,
+          proxy_fallback_list: MOCKED_FETCH_EGRESS,
+          config: {
+            baseUrl: 'https://sval-guard.example.com',
+            apiKey: 'sk-sval',
+            endpoints: { openaiChatCompletions: {} },
+            ingressHeadersRules: [
+              { key: ACME_REQUEST_GUARD_HEADERS.traceId, value: null },
+              { key: ACME_REQUEST_GUARD_HEADERS.selectedUpstream, value: null },
+            ],
+            modelsFetch: { enabled: false, authStyle: 'bearer' },
+          },
+          manual_models: [
+            { upstreamModelId: 'gpt-sval', endpoints: { openaiChatCompletions: {} } },
+          ],
+        }),
+      });
+      expect(createUpstreamRes.status).toBe(201);
+      const { id: upstreamId } = await createUpstreamRes.json() as { id: string };
+
+      let seenTraceId: string | null = null;
+      await withMockedFetch(async request => {
+        expect(request.url).toBe('https://sval-guard.example.com/v1/chat/completions');
+        seenTraceId = request.headers.get(ACME_REQUEST_GUARD_HEADERS.traceId);
+        const sse = [
+          `data: ${JSON.stringify({
+            id: 'chatcmpl-sval',
+            object: 'chat.completion.chunk',
+            created: 1_700_000_000,
+            model: 'gpt-sval',
+            choices: [{ index: 0, delta: { role: 'assistant', content: 'hello from sval' }, finish_reason: 'stop' }],
+          })}\n\n`,
+          'data: [DONE]\n\n',
+        ].join('');
+        return new Response(sse, {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream; charset=utf-8' },
+        });
+      }, async () => {
+        const sseRes = await harness.requestApp('/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${apiKey.key}`,
+            'content-type': 'application/json',
+            [ACME_REQUEST_GUARD_HEADERS.traceId]: 'sval-trace-1',
+          },
+          body: JSON.stringify({
+            model: 'gpt-sval',
+            stream: true,
+            messages: [{ role: 'user', content: 'ping sval' }],
+          }),
+        });
+        const sseText = await sseRes.text();
+        expect(sseRes.status, sseText).toBe(200);
+        expect(sseRes.headers.get(ACME_REQUEST_GUARD_HEADERS.attemptTag)).toBe(`${upstreamId};trace=sval-trace-1`);
+        expect(sseText).toContain('hello from sval');
+        expect(seenTraceId).toBe('sval-trace-1');
+      });
+    } finally {
+      pluginManager.resetForTesting();
+      resetPluginServerLoaderForTesting();
+      await rm(pluginDir, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

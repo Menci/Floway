@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { getCompiledDataPlane, resetCompiledDataPlaneForTesting } from '../../../../src/pipelines/compiled.ts';
+import { getCompiledHttpRoute, resetCompiledDataPlaneForTesting } from '../../../../src/pipelines/compiled.ts';
 import { mountDataPlane } from '../../../../src/routes.ts';
 import {
   createTestPipelineEnv,
@@ -213,7 +213,7 @@ describe('OpenAI Responses /v1/responses/input_tokens', () => {
         },
       }),
     }, async () => {
-      const seedTurn = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+      const seedTurn = await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
         body: { model: 'gpt-session-count', stream: false, store: true, input: 'Initial question' },
       });
       expect(seedTurn.response.status, seedTurn.bodyText).toBe(200);
@@ -234,7 +234,7 @@ describe('OpenAI Responses /v1/responses/input_tokens', () => {
         },
       },
     }, async () => {
-      const countRes = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponsesInputTokens, env, {
+      const countRes = await invokeHttpEntry(getCompiledHttpRoute('openaiResponsesInputTokens'), env, {
         path: '/v1/responses/input_tokens',
         body: {
           model: 'gpt-session-count',
@@ -246,7 +246,7 @@ describe('OpenAI Responses /v1/responses/input_tokens', () => {
       expect(countRes.response.status, countRes.bodyText).toBe(200);
       expect(JSON.parse(countRes.bodyText)).toEqual({ object: 'response.input_tokens', input_tokens: 58 });
 
-      const missingPrevRes = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponsesInputTokens, env, {
+      const missingPrevRes = await invokeHttpEntry(getCompiledHttpRoute('openaiResponsesInputTokens'), env, {
         path: '/v1/responses/input_tokens',
         body: { model: 'gpt-session-count', previous_response_id: 'resp_missing_999', input: 'hi' },
       });
@@ -311,14 +311,14 @@ describe('OpenAI Responses /v1/responses/input_tokens', () => {
           },
         },
       }, async () => {
-        const failoverRes = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponsesInputTokens, env, {
+        const failoverRes = await invokeHttpEntry(getCompiledHttpRoute('openaiResponsesInputTokens'), env, {
           path: '/v1/responses/input_tokens',
           body: { model: 'shared-gpt', input: 'hello' },
         });
         expect(failoverRes.response.status, failoverRes.bodyText).toBe(200);
         expect(JSON.parse(failoverRes.bodyText)).toEqual({ object: 'response.input_tokens', input_tokens: 19 });
 
-        const dualRes = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponsesInputTokens, env, {
+        const dualRes = await invokeHttpEntry(getCompiledHttpRoute('openaiResponsesInputTokens'), env, {
           path: '/v1/responses/input_tokens',
           body: { model: 'dual-model', input: 'hello' },
         });
@@ -374,7 +374,7 @@ describe('OpenAI Responses /v1/responses/input_tokens', () => {
         },
       },
     }, async () => {
-      const respToAnth = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponsesInputTokens, env, {
+      const respToAnth = await invokeHttpEntry(getCompiledHttpRoute('openaiResponsesInputTokens'), env, {
         path: '/v1/responses/input_tokens',
         body: {
           model: 'claude-only',
@@ -400,7 +400,7 @@ describe('OpenAI Responses /v1/responses/input_tokens', () => {
       expect(respToAnth.response.status, respToAnth.bodyText).toBe(200);
       expect(JSON.parse(respToAnth.bodyText)).toEqual({ object: 'response.input_tokens', input_tokens: 41 });
 
-      const respToGem = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponsesInputTokens, env, {
+      const respToGem = await invokeHttpEntry(getCompiledHttpRoute('openaiResponsesInputTokens'), env, {
         path: '/v1/responses/input_tokens',
         body: {
           model: 'gemini-only',
@@ -411,7 +411,7 @@ describe('OpenAI Responses /v1/responses/input_tokens', () => {
       expect(respToGem.response.status, respToGem.bodyText).toBe(200);
       expect(JSON.parse(respToGem.bodyText)).toEqual({ object: 'response.input_tokens', input_tokens: 67 });
 
-      const anthToResp = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessagesCountTokens, env, {
+      const anthToResp = await invokeHttpEntry(getCompiledHttpRoute('anthropicMessagesCountTokens'), env, {
         path: '/v1/messages/count_tokens',
         body: {
           model: 'responses-only',
@@ -423,7 +423,7 @@ describe('OpenAI Responses /v1/responses/input_tokens', () => {
       expect(anthToResp.response.status, anthToResp.bodyText).toBe(200);
       expect(JSON.parse(anthToResp.bodyText)).toEqual({ input_tokens: 92 });
 
-      const gemToResp = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env, {
+      const gemToResp = await invokeHttpEntry(getCompiledHttpRoute('geminiGenerateContent'), env, {
         path: '/v1beta/models/responses-only:countTokens',
         body: {
           systemInstruction: { parts: [{ text: 'Gemini sys' }] },
@@ -476,7 +476,7 @@ describe('OpenAI Responses /v1/responses/input_tokens', () => {
         }),
       },
     }, async () => {
-      const badJson = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponsesInputTokens, env, {
+      const badJson = await invokeHttpEntry(getCompiledHttpRoute('openaiResponsesInputTokens'), env, {
         path: '/v1/responses/input_tokens',
         body: null,
         rawBody: '{not json',
@@ -484,14 +484,14 @@ describe('OpenAI Responses /v1/responses/input_tokens', () => {
       expect(badJson.response.status).toBe(400);
       expect(JSON.parse(badJson.bodyText)).toMatchObject({ error: { type: 'invalid_request_error' } });
 
-      const unsupported = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponsesInputTokens, env, {
+      const unsupported = await invokeHttpEntry(getCompiledHttpRoute('openaiResponsesInputTokens'), env, {
         path: '/v1/responses/input_tokens',
         body: { model: 'embed-only', input: 'hello' },
       });
       expect(unsupported.response.status).toBe(400);
       expect(JSON.parse(unsupported.bodyText)).toMatchObject({ error: { type: 'invalid_request_error' } });
 
-      const nonJsonErr = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponsesInputTokens, env, {
+      const nonJsonErr = await invokeHttpEntry(getCompiledHttpRoute('openaiResponsesInputTokens'), env, {
         path: '/v1/responses/input_tokens',
         body: { model: 'gpt-err', input: 'hello' },
       });
@@ -500,7 +500,7 @@ describe('OpenAI Responses /v1/responses/input_tokens', () => {
         error: { message: expect.stringContaining('upstream gateway unavailable') },
       });
 
-      const badTranslated = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponsesInputTokens, env, {
+      const badTranslated = await invokeHttpEntry(getCompiledHttpRoute('openaiResponsesInputTokens'), env, {
         path: '/v1/responses/input_tokens',
         body: { model: 'gem-bad', input: 'hello' },
       });

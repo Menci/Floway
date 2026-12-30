@@ -210,6 +210,7 @@ export const putChatGPTQuota = async (
   upstreamId: string,
   accountId: string | null,
   snapshot: ChatGPTQuotaSnapshot,
+  metricLimit?: string,
 ): Promise<void> => {
   const fetchedAt = Date.parse(snapshot.observed_at);
   await repo.upstreams.saveState(upstreamId, current => {
@@ -221,7 +222,7 @@ export const putChatGPTQuota = async (
       quotaSnapshot: { ...account.quotaSnapshot ?? {}, [chatgptQuotaActiveLimitKey(snapshot)]: { fetchedAt, data: snapshot } },
     }));
   });
-  await recordUpstreamMetrics(repo, upstreamId, chatgptMetrics(snapshot), fetchedAt);
+  await recordUpstreamMetrics(repo, upstreamId, chatgptMetrics(snapshot, metricLimit), fetchedAt);
 };
 
 // A successful earned reset invalidates every locally observed window. Do not

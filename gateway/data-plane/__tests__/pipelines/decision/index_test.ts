@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { servePipelineHttp } from '../../../src/hosts/http.ts';
-import { getCompiledDataPlane } from '../../../src/pipelines/compiled.ts';
+import { getCompiledHttpRoute } from '../../../src/pipelines/compiled.ts';
 import {
   createTestPipelineEnv,
   makeTestApiKey,
@@ -91,7 +91,7 @@ const mountDecisionApp = (
   initEnv(() => undefined);
   initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
   initGatewayRuntimeBindingsResolver(() => env.bindings);
-  const decision = getCompiledDataPlane().httpRoutes[DECISION_ROUTE_KEYS[sourceProtocol]];
+  const decision = getCompiledHttpRoute(DECISION_ROUTE_KEYS[sourceProtocol]);
   const apiKey = makeTestApiKey({ dumpRetentionSeconds: 3600 });
   const app = new Hono<{ Variables: AuthVars }>();
   app.use('*', async (c, next) => {

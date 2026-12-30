@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
+import { getCompiledHttpRoute } from '../../../../src/pipelines/compiled.ts';
 import {
   createTestPipelineEnv,
   makeTestApiKey,
@@ -116,13 +116,13 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
         ...(prev !== undefined ? { previousResponseId: prev } : {}),
       });
     }, async () => {
-      const s1 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, envA, {
+      const s1 = await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), envA, {
         body: { model: 'gpt-test', stream: false, input: 'Shared prompt' },
       });
       expect(s1.response.status, s1.bodyText).toBe(200);
       expect(wireBodies[0]!.previous_response_id).toBeUndefined();
 
-      const s2 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, envA, {
+      const s2 = await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), envA, {
         body: {
           model: 'gpt-test',
           stream: false,
@@ -138,7 +138,7 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
       expect(wireBodies[1]!.previous_response_id).toBe('resp_up_1');
       expect((JSON.parse(s2.bodyText) as { previous_response_id: string | null }).previous_response_id).toBeNull();
 
-      const keyBTurn = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, envB, {
+      const keyBTurn = await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), envB, {
         body: {
           model: 'gpt-test',
           stream: false,
@@ -152,11 +152,11 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
       expect(keyBTurn.response.status, keyBTurn.bodyText).toBe(200);
       expect(wireBodies[2]!.previous_response_id).toBeUndefined();
 
-      const g1 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, envA, {
+      const g1 = await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), envA, {
         body: { model: 'gpt-test', stream: false, store: true, input: 'Stateful 1' },
       });
       const g1Id = (JSON.parse(g1.bodyText) as { id: string }).id;
-      const g2 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, envA, {
+      const g2 = await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), envA, {
         body: { model: 'gpt-test', stream: false, store: true, previous_response_id: g1Id, input: 'Stateful 2' },
       });
       expect(g2.response.status, g2.bodyText).toBe(200);
@@ -184,11 +184,11 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
       responseId: 'resp_identical',
       output: [textMessage('msg_identical', 'Identical reply')],
     }), async () => {
-      const rA = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, envSecretA, {
+      const rA = await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), envSecretA, {
         body: { model: 'gpt-test', stream: false, input: 'Identical prompt' },
       });
       expect(rA.response.status, rA.bodyText).toBe(200);
-      const rB = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, envSecretB, {
+      const rB = await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), envSecretB, {
         body: { model: 'gpt-test', stream: false, input: 'Identical prompt' },
       });
       expect(rB.response.status, rB.bodyText).toBe(200);
@@ -226,12 +226,12 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
         output: [textMessage(`msg_${n}`, `Wire reply ${n}`)],
       });
     }, async () => {
-      const t1 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+      const t1 = await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), makeEnv(), {
         body: { model: 'gpt-test', stream: false, input: 'Wire Q1' },
       });
       expect(t1.response.status, t1.bodyText).toBe(200);
 
-      const t2 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+      const t2 = await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), makeEnv(), {
         body: {
           model: 'gpt-test',
           stream: false,
@@ -246,7 +246,7 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
       expect(wireBodies[1]!.previous_response_id).toBe('resp_wire_1');
 
       const envTurn3 = makeEnv();
-      const t3 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, envTurn3, {
+      const t3 = await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), envTurn3, {
         body: {
           model: 'gpt-test',
           stream: false,
@@ -273,7 +273,7 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
       expect(dumped.capture?.exchanges?.[0]?.response?.status).toBe(400);
       expect(dumped.capture?.exchanges?.[1]?.response?.status).toBe(200);
 
-      const branchAfterCascade = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+      const branchAfterCascade = await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), makeEnv(), {
         body: {
           model: 'gpt-test',
           stream: false,
@@ -330,14 +330,14 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
         output: [textMessage(`msg_up_${n}`, `Turn reply ${n}`)],
       });
     }, async () => {
-      const t1 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+      const t1 = await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
         body: { model: 'gpt-test', stream: false, store: true, input: 'Long history' },
       });
       expect(t1.response.status, t1.bodyText).toBe(200);
       const t1Body = JSON.parse(t1.bodyText) as { id: string; output: OpenAIResponsesOutputItemEx[] };
       expect(t1Body.output[0]!.type).toBe('compaction');
 
-      const t2 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+      const t2 = await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
         body: {
           model: 'gpt-test',
           stream: false,
@@ -350,7 +350,7 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
       expect(wireBodies[1]!.previous_response_id).toBe('resp_compact_1');
       expect(wireBodies[1]!.input).toEqual([{ type: 'message', role: 'user', content: 'After compaction' }]);
 
-      const chat1 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiChatCompletions, env, {
+      const chat1 = await invokeHttpEntry(getCompiledHttpRoute('openaiChatCompletions'), env, {
         path: '/v1/chat/completions',
         body: {
           model: 'gpt-test',
@@ -361,7 +361,7 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
       expect(chat1.response.status, chat1.bodyText).toBe(200);
       expect(wireBodies[2]!.previous_response_id).toBeUndefined();
 
-      const chat2 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiChatCompletions, env, {
+      const chat2 = await invokeHttpEntry(getCompiledHttpRoute('openaiChatCompletions'), env, {
         path: '/v1/chat/completions',
         body: {
           model: 'gpt-test',
@@ -430,7 +430,7 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
       });
     }, async () => {
       // Turn 1: large image + large UTF-8 text stored via responses_items v3 blobs & chained upstream.
-      const t1 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+      const t1 = await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), makeEnv(), {
         body: {
           model: 'gpt-test',
           stream: false,
@@ -457,7 +457,7 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
       // Turn 2: Mode 2 stateful hit must perform ZERO FileStore reads!
       getSpy.mockClear();
       getStreamSpy.mockClear();
-      const t2 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+      const t2 = await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), makeEnv(), {
         body: {
           model: 'gpt-test',
           stream: false,
@@ -478,7 +478,7 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
       // streaming spilled blobs from FileStore via getStream and sending exact byte-identical full payload!
       getSpy.mockClear();
       getStreamSpy.mockClear();
-      const t3 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+      const t3 = await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), makeEnv(), {
         body: {
           model: 'gpt-test',
           stream: false,
@@ -625,14 +625,14 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
       }];
 
       for (const model of ['claude-only', 'gemini-only', 'chat-only'] as const) {
-        const t1 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+        const t1 = await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), makeEnv(), {
           body: { model, stream: false, store: true, input: turn1Input },
         });
         expect(t1.response.status, t1.bodyText).toBe(200);
         const t1Id = (JSON.parse(t1.bodyText) as { id: string }).id;
 
         getSpy.mockClear();
-        const t2 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+        const t2 = await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), makeEnv(), {
           body: { model, stream: false, store: true, previous_response_id: t1Id, input: 'Follow-up' },
         });
         expect(t2.response.status, t2.bodyText).toBe(200);
@@ -757,7 +757,7 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
       const getStreamSpy = vi.spyOn(files, 'getStream');
 
       for (const model of ['claude-xproto', 'gemini-xproto', 'gpt-chat-only'] as const) {
-        const t1 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+        const t1 = await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), makeEnv(), {
           body: { model, stream: false, store: true, input: turn1Input },
         });
         expect(t1.response.status, t1.bodyText).toBe(200);
@@ -765,7 +765,7 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
 
         getSpy.mockClear();
         getStreamSpy.mockClear();
-        const t2 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+        const t2 = await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), makeEnv(), {
           body: { model, stream: false, store: true, previous_response_id: t1Id, input: 'Follow-up across protocol' },
         });
         expect(t2.response.status, t2.bodyText).toBe(200);
@@ -853,7 +853,7 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
       });
     }, async () => {
       // Turn 1: spill largeText into FileStore via Candidate 1.
-      const t1 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+      const t1 = await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), makeEnv(), {
         body: {
           model: 'gpt-test',
           stream: false,
@@ -872,7 +872,7 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
 
       // Undici-wrapped `TypeError('fetch failed', { cause: HttpBodySourceError })` panics 500 without calling Candidate 2.
       calledHosts.length = 0;
-      const t2 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+      const t2 = await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), makeEnv(), {
         body: {
           model: 'gpt-test',
           stream: false,
@@ -964,7 +964,7 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
       const getStreamSpy = vi.spyOn(files, 'getStream');
 
       // Turn 1: spill large text + image alongside additional_tools carrying custom, collaboration, and ordinary namespace tools.
-      const t1 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+      const t1 = await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), makeEnv(), {
         body: {
           model: 'gpt-test',
           stream: false,
@@ -1018,7 +1018,7 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
       // while still hitting the cached post-shaping upstream prefix and sending only Turn 2's suffix.
       getSpy.mockClear();
       getStreamSpy.mockClear();
-      const t2 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+      const t2 = await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), makeEnv(), {
         body: {
           model: 'gpt-test',
           stream: false,
@@ -1064,7 +1064,7 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
       // and replays the consistent full history with streamed (never get()) spilled blobs.
       getSpy.mockClear();
       getStreamSpy.mockClear();
-      const t3 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+      const t3 = await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), makeEnv(), {
         body: {
           model: 'gpt-test',
           stream: false,
