@@ -1,24 +1,39 @@
 import type {
-  InboundHttpResponse,
+  GatewayServices,
+  InboundHttpBufferedResponse,
+  InboundHttpBufferedResponseValue,
+  InboundHttpResponseBody,
   InboundHttpResponseValue,
 } from '../space.ts';
-import { filterResponseHeaders } from './errors.ts';
+import {
+  abortedFailure,
+  abortedOperationStreamReason,
+  filterResponseHeaders,
+  isAbortedOperationStreamError,
+  operationStreamErrorToError,
+} from './errors.ts';
 import { encodeJsonBody } from '@floway-dev/json-shared';
 import {
   carryResources,
+  createStream,
+  err,
   getHeader,
+  isStream,
+  ok,
   setHeader,
   type HttpHeaders,
+  type Result,
+  type StageScope,
+  type Stream,
 } from '@floway-dev/pipeline';
 import {
   isJsonMediaType,
   type BufferedHttpBody,
-  type SseWritableFrame,
 } from '@floway-dev/protocols/common';
 import type {
-  AbortedFailure,
-  HttpResponseBody,
   HttpResponseHead,
+  HttpTransportFailure,
+  OperationStreamError,
 } from '@floway-dev/upstream';
 
 const textEncoder = new TextEncoder();
@@ -34,34 +49,55 @@ export const toOwnedBytes = (bytes: Uint8Array): Uint8Array<ArrayBuffer> => {
 
 export const serializeBufferedHttpResponseBody = (
   body: BufferedHttpBody,
-): Uint8Array<ArrayBuffer> | null => {
+): Uint8Array | null => {
   switch (body.kind) {
   case 'none':
     return null;
   case 'json':
-    return toOwnedBytes(encodeJsonBody(body.value));
+    return encodeJsonBody(body.value);
   case 'text':
-    return toOwnedBytes(textEncoder.encode(body.text));
+    return textEncoder.encode(body.text);
   case 'bytes':
-    return toOwnedBytes(body.bytes);
+    return body.bytes;
   }
 };
 
 // Top-level Space value constructor for inbound HTTP responses, attaching
-// linear resource custody directly on the Space slot object for SSE streams.
+// linear resource custody directly on the Space slot object for byte streams.
 export const inboundHttpResponseValue = (
   head: HttpResponseHead,
-  body: HttpResponseBody<SseWritableFrame, AbortedFailure>,
+  body: InboundHttpResponseBody,
 ): InboundHttpResponseValue =>
-  body.kind === 'sse'
-    ? carryResources({ head, body }, body.stream)
+  isStream(body)
+    ? carryResources({ head, body }, body)
     : { head, body };
+
+const jsonResponseHeaders = (headers: HttpHeaders): HttpHeaders => {
+  const filtered = filterResponseHeaders(headers);
+  const contentType = getHeader(filtered, 'content-type') ?? null;
+  return contentType !== null && isJsonMediaType(contentType)
+    ? filtered
+    : setHeader(filtered, 'content-type', 'application/json');
+};
+
+export const encodeBufferedHttpResponseValue = (
+  head: HttpResponseHead,
+  body: BufferedHttpBody,
+): InboundHttpBufferedResponseValue => ({
+  head: {
+    status: head.status,
+    headers: body.kind === 'json'
+      ? jsonResponseHeaders(head.headers)
+      : filterResponseHeaders(head.headers),
+  },
+  body: serializeBufferedHttpResponseBody(body),
+});
 
 export const jsonErrorHttpResponse = (
   status: number,
   body: unknown,
   headers: HttpHeaders = [],
-): InboundHttpResponse => ({
+): InboundHttpBufferedResponse => ({
   'inbound.http.response': {
     head: {
       status,
@@ -71,13 +107,13 @@ export const jsonErrorHttpResponse = (
         'application/json',
       ),
     },
-    body: { kind: 'json', value: body },
+    body: encodeJsonBody(body),
   },
 });
 
-export const sseResponseHeaders = (head: Pick<HttpResponseHead, 'headers'>): HttpHeaders => setHeader(
+export const sseResponseHeaders = (headers: HttpHeaders): HttpHeaders => setHeader(
   setHeader(
-    filterResponseHeaders(head.headers, { stripContentType: true }),
+    filterResponseHeaders(headers, { stripContentType: true }),
     'content-type',
     'text/event-stream; charset=utf-8',
   ),
@@ -85,10 +121,46 @@ export const sseResponseHeaders = (head: Pick<HttpResponseHead, 'headers'>): Htt
   'no-cache',
 );
 
-export const jsonResponseHeaders = (head: HttpResponseHead): HttpHeaders => {
-  const filtered = filterResponseHeaders(head.headers);
-  const contentType = getHeader(filtered, 'content-type') ?? null;
-  return contentType !== null && isJsonMediaType(contentType)
-    ? filtered
-    : setHeader(filtered, 'content-type', 'application/json');
-};
+export const encodeRawByteStream = <TItem>(
+  scope: StageScope<GatewayServices>,
+  stream: Stream<TItem, OperationStreamError>,
+  panicLogMessage: string,
+  toBytes: (item: TItem) => Uint8Array,
+): Stream<Uint8Array, HttpTransportFailure> =>
+  createStream(
+    scope,
+    producer =>
+      (async function* (): AsyncGenerator<Result<Uint8Array, HttpTransportFailure>> {
+        const reader = producer.open(stream);
+        const signal = producer.signal;
+
+        try {
+          for await (const item of reader) {
+            if (signal.aborted) {
+              yield err(abortedFailure(signal.reason));
+              return;
+            }
+            if (!item.ok) {
+              if (isAbortedOperationStreamError(item.error)) {
+                yield err(abortedFailure(abortedOperationStreamReason(item.error)));
+                return;
+              }
+              yield err({
+                kind: 'transport',
+                error: operationStreamErrorToError(item.error),
+              });
+              return;
+            }
+            yield ok(toBytes(item.value));
+          }
+        } catch (panic) {
+          if (!signal.aborted) {
+            producer.log.error(panicLogMessage, panic);
+          }
+          throw panic;
+        } finally {
+          reader.discard();
+        }
+      })(),
+    { moveResources: [stream] },
+  );

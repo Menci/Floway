@@ -60,7 +60,7 @@ export interface GenerationAliasRules {
 }
 
 // Rule overlay payload. Today only generation-kind aliases carry rules —
-// embedding, rerank, transcription, and decision targets pass `{}`, which
+// embedding, rerank, transcription, speech, and decision targets pass `{}`, which
 // already satisfies `GenerationAliasRules` because every field is optional.
 // The type is a single alias rather than a union so consumers can read
 // `rules.reasoning?.effort` directly without an unchecked cast.

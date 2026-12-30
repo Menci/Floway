@@ -5,7 +5,6 @@ import {
   createResolveCandidatesStage,
   createStampResponseIdStage,
   defineHttpRoute,
-  encodeHttpStage,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -67,7 +66,6 @@ const geminiGenerateContentGeneratePipeline = compose({
   stages: [
     createReadHttpRequestStage(GEMINI_GENERATE_CONTENT_PAYLOAD_SPILL_SCHEMA),
     parseGeminiGenerateContentHttpStage,
-    encodeHttpStage,
     encodeGeminiGenerateContentResponseStage,
     createInboundEarlyStreamStage('geminiGenerateContent', {
       toErrorEvent: operationErrorToGeminiGenerateContentErrorEvent,

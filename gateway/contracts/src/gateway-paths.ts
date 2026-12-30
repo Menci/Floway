@@ -38,6 +38,7 @@ export const GATEWAY_EXACT_PATHS = [
   '/models',
   '/images/generations',
   '/images/edits',
+  '/audio/speech',
 ] as const;
 
 const GATEWAY_EXACT_PATH_SET: ReadonlySet<string> = new Set(GATEWAY_EXACT_PATHS);
@@ -68,4 +69,5 @@ export const VITE_PROXIED_GATEWAY_PATHS = [
   '/models',
   '/images/generations',
   '/images/edits',
+  '/audio/speech',
 ] as const;

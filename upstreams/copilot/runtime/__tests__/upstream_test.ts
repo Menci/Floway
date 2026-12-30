@@ -707,7 +707,7 @@ test('Copilot plugin rewrites context-window errors to 400 protocol errors while
         if (error.kind !== 'protocol') throw new Error('expected protocol error');
         assertEquals(error.head.status, 400);
         assertEquals(getHeader(error.head.headers, 'x-request-id'), expected.traceId);
-        // Framing headers pass through untouched; gateway encode-http owns them.
+        // Framing headers pass through untouched; gateway encode-protocol-response owns them.
         assertEquals(getHeader(error.head.headers, 'content-length'), expected.contentLength);
         assertEquals(getHeader(error.head.headers, 'content-encoding'), expected.contentEncoding);
         assertEquals(error.error, {

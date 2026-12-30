@@ -47,8 +47,9 @@ export interface PublicModel {
   // and Gemini GenerateContent translate image generation/editing between each
   // other when image output is supported. `openaiCompletions` is direct-only
   // and also requires text output; the remaining direct-only keys
-  // (`openaiEmbeddings`, `rerank`, `openaiAudioTranscriptions`, `decision`) are
-  // callable exactly where they appear.
+  // (`openaiEmbeddings`, `rerank`, `openaiAudioSpeech`,
+  // `openaiAudioTranscriptions`, `decision`) are callable exactly where they
+  // appear.
   endpoints: ModelEndpoints;
   pricing?: ModelPricing;
   generation?: GenerationModelInfo;

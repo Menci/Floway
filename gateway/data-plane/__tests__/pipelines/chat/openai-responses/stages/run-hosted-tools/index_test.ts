@@ -853,8 +853,8 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       await host.drainBackground();
       const { head, body } = result['inbound.http.response'];
       expect(head.status).toBe(200);
-      if (body.kind !== 'json') throw new Error('Expected a JSON response');
-      const { output } = body.value as OpenAIResponsesResultEx;
+      if (!(body instanceof Uint8Array)) throw new Error('Expected a buffered JSON response');
+      const { output } = JSON.parse(new TextDecoder().decode(body)) as OpenAIResponsesResultEx;
       expect(output.find(item => item.type === 'web_search_call')).toMatchObject({
         status: 'failed', action: { type: 'search', query: 'Floway' },
       });

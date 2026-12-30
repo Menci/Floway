@@ -6,7 +6,6 @@ import {
   createResolveCandidatesStage,
   createRetainOnClientDisconnectStage,
   defineHttpRoute,
-  encodeHttpStage,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -46,7 +45,6 @@ export const openaiEmbeddingsRoute = defineHttpRoute(
     stages: [
       readHttpRequestStage,
       parseOpenAIEmbeddingsHttpStage,
-      encodeHttpStage,
       encodeOpenAIEmbeddingsResponseStage,
       createResolveCandidatesStage({
         kind: 'embedding',

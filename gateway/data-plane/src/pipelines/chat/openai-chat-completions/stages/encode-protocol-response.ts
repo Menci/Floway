@@ -1,4 +1,7 @@
-import { createEncodeInboundProtocolResponseStage } from '../../../common/index.ts';
+import {
+  createEncodeInboundProtocolResponseStage,
+  SSE_COMMENT_KEEP_ALIVE_FRAME,
+} from '../../../common/index.ts';
 import {
   encodeOpenAISseFailure,
   wrapNonJsonApiError,
@@ -23,28 +26,32 @@ export const encodeOpenAIChatCompletionsResponseStage = createEncodeInboundProto
   needs: { includeUsage: required<boolean>() },
   consumes: ['includeUsage'],
   wrapNonJson: wrapNonJsonApiError,
-  createSseHandlers: ({ includeUsage }) => {
-    let sawErrorEvent = false;
-    return {
-      panicLogMessage: 'Mid-stream panic while encoding OpenAI Chat Completions SSE response',
-      onEvent: (event: OpenAIChatCompletionsStreamEventEx, producer) => {
-        const frame = eventFrame(event);
-        producer.services.dump?.frame(frame);
-        if (isOpenAIChatCompletionsErrorEvent(event)) {
-          sawErrorEvent = true;
-          producer.services.dump?.failed('Upstream SSE reported an error');
-        }
-        const sse = openaiChatCompletionsProtocolFrameToSSEFrame(frame, {
-          includeUsageChunk: includeUsage,
-        });
-        return sse === null ? [] : [sse];
-      },
-      onEof: producer => {
-        if (sawErrorEvent) return [];
-        producer.services.dump?.frame(doneFrame());
-        return [DONE_FRAME];
-      },
-      onError: (error, producer) => [encodeOpenAISseFailure(error, producer.services.dump)],
-    };
+  stream: {
+    kind: 'sse',
+    keepAliveFrame: SSE_COMMENT_KEEP_ALIVE_FRAME,
+    createHandlers: ({ includeUsage }) => {
+      let sawErrorEvent = false;
+      return {
+        panicLogMessage: 'Mid-stream panic while encoding OpenAI Chat Completions SSE response',
+        onEvent: (event: OpenAIChatCompletionsStreamEventEx, producer) => {
+          const frame = eventFrame(event);
+          producer.services.dump?.frame(frame);
+          if (isOpenAIChatCompletionsErrorEvent(event)) {
+            sawErrorEvent = true;
+            producer.services.dump?.failed('Upstream SSE reported an error');
+          }
+          const sse = openaiChatCompletionsProtocolFrameToSSEFrame(frame, {
+            includeUsageChunk: includeUsage,
+          });
+          return sse === null ? [] : [sse];
+        },
+        onEof: producer => {
+          if (sawErrorEvent) return [];
+          producer.services.dump?.frame(doneFrame());
+          return [DONE_FRAME];
+        },
+        onError: (error, producer) => [encodeOpenAISseFailure(error, producer.services.dump)],
+      };
+    },
   },
 });

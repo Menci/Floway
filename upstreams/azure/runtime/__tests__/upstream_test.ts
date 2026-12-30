@@ -113,11 +113,12 @@ const runAzurePipeline = async <Op extends AzureOp>(
 };
 
 describe('azureUpstreamRegistration', () => {
-  test('exposes all 10 Azure pipelines on azureUpstreamRegistration.pipelines', () => {
+  test('exposes all 11 Azure pipelines on azureUpstreamRegistration.pipelines', () => {
     expect(Object.keys(azureUpstreamRegistration.pipelines).sort()).toEqual([
       'anthropicMessages',
       'anthropicMessagesCountTokens',
       'decision',
+      'openaiAudioSpeech',
       'openaiAudioTranscriptions',
       'openaiChatCompletions',
       'openaiCompletions',
@@ -658,6 +659,78 @@ describe('azureUpstreamRegistration', () => {
       },
     );
     expect(events).toEqual(['transcript.text.delta', 'transcript.text.done']);
+  });
+
+  test('openaiAudioSpeech posts JSON with deployment model to /openai/v1/audio/speech and streams audio or SSE', async () => {
+    const record = azureRecord();
+    const [model] = await azureUpstreamRegistration.getModels(record, {
+      fetcher: directFetcher,
+      repo: stubUpstreamRuntimeRepo(),
+      manualModels: [{
+        upstreamModelId: 'gpt-4o-mini-tts-deploy',
+        kind: 'speech',
+        endpoints: { openaiAudioSpeech: {} },
+      }],
+    });
+    expect(model?.kind).toBe('speech');
+
+    let observedUrl = '';
+    let observedBody: unknown;
+    const rawChunks: Uint8Array[] = [];
+    await runAzurePipeline(
+      'openaiAudioSpeech',
+      {
+        upstream: toUpstreamSnapshot(record),
+        model: model!,
+        payload: { input: 'Hello Azure', voice: 'alloy', response_format: 'mp3' },
+      },
+      async (url, init) => {
+        observedUrl = url;
+        observedBody = JSON.parse(await new Response(await readBodyInit(init.body)).text());
+        return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200, headers: { 'content-type': 'audio/mpeg' } });
+      },
+      async (res, host) => {
+        expect(res.response.ok && isStream(res.response.value.body)).toBe(true);
+        if (!res.response.ok) return;
+        for await (const item of host.open(res.response.value.body)) {
+          expect(item.ok).toBe(true);
+          if (item.ok && item.value.kind === 'audio') rawChunks.push(item.value.chunk);
+        }
+      },
+    );
+    expect(observedUrl).toBe('https://example.openai.azure.com/openai/v1/audio/speech');
+    expect(observedBody).toEqual({
+      model: 'gpt-4o-mini-tts-deploy',
+      input: 'Hello Azure',
+      voice: 'alloy',
+      response_format: 'mp3',
+    });
+    expect(rawChunks).toEqual([new Uint8Array([1, 2, 3, 4])]);
+
+    const sseEvents: string[] = [];
+    await runAzurePipeline(
+      'openaiAudioSpeech',
+      {
+        upstream: toUpstreamSnapshot(record),
+        model: model!,
+        payload: { input: 'Hello SSE', voice: 'alloy', stream_format: 'sse' },
+      },
+      async () => sseResponse(
+        'event: speech.audio.delta\ndata: {"type":"speech.audio.delta","audio":"AAAA"}\n\n'
+        + 'event: speech.audio.done\ndata: {"type":"speech.audio.done","usage":{"input_tokens":5,"output_tokens":20,"total_tokens":25}}\n\n',
+      ),
+      async (res, host) => {
+        expect(res.response.ok && isStream(res.response.value.body)).toBe(true);
+        if (!res.response.ok) return;
+        for await (const item of host.open(res.response.value.body)) {
+          expect(item.ok).toBe(true);
+          if (item.ok && item.value.kind === 'sse' && 'type' in item.value.event && typeof item.value.event.type === 'string') {
+            sseEvents.push(item.value.event.type);
+          }
+        }
+      },
+    );
+    expect(sseEvents).toEqual(['speech.audio.delta', 'speech.audio.done']);
   });
 
   test('decision decodes canonical System One response preserving raw numbers against the resource root', async () => {

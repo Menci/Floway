@@ -40,10 +40,12 @@ export type HttpTransportFailure =
   | { readonly kind: 'aborted'; readonly reason?: unknown }
   | { readonly kind: 'transport'; readonly error: Error };
 
+export type AbortedFailure = Extract<HttpTransportFailure, { readonly kind: 'aborted' }>;
+
 export const abortedHttpTransportFailure = (
   signal?: AbortSignal,
   fallbackReason?: unknown,
-): Extract<HttpTransportFailure, { readonly kind: 'aborted' }> => {
+): AbortedFailure => {
   const reason = signal?.aborted ? signal.reason : fallbackReason;
   return reason === undefined
     ? { kind: 'aborted' }

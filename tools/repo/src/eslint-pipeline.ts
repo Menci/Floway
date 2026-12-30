@@ -175,13 +175,13 @@ const PROTOCOL_OP_IDENTIFIERS: ReadonlySet<string> = new Set([
   'openaiEmbeddings',
   'openaiImagesGenerations',
   'openaiImagesEdits',
+  'openaiAudioSpeech',
   'openaiAudioTranscriptions',
   'rerank',
   'decision',
   'alphaSearch',
 
   // Additional protocol op names
-  'openaiAudioSpeech',
   'openaiAudioTranslations',
   'openaiResponsesCompact',
   'cohereRerank',
