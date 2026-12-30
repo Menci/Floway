@@ -6,13 +6,17 @@ import type {
   StagedPluginLocaleEntry,
   WebPluginContributionDriver,
 } from './contribution-driver';
+import {
+  ensureContributionsResolved,
+  registerWebPluginContributionDriver,
+} from './loader';
 import type {
   PluginDiagnosticItem,
   PluginPanelProps,
 } from '@floway-dev/gateway-plugins-shared';
 import { pluginLocaleNamespace, refreshTranslations } from '@floway-dev/web-i18n';
 
-export type PluginPanelComponent = ComponentType<PluginPanelProps>;
+type PluginPanelComponent = ComponentType<PluginPanelProps>;
 
 type PluginPanelEntry =
   | {
@@ -80,8 +84,25 @@ export const usePluginPanelEntry = (pluginId: string): PluginPanelEntry | undefi
   return useSyncExternalStore(subscribePluginPanels, getSnapshot, getSnapshot);
 };
 
-export const panelDriver: WebPluginContributionDriver = {
+export const ensurePluginPanelResolved = (
+  pluginId: string,
+  options?: {
+    readonly expectedSha256?: string;
+    readonly registerUnknownFallback?: boolean;
+  },
+): Promise<void> =>
+  ensureContributionsResolved('panel', [pluginId], {
+    ...(options?.registerUnknownFallback !== undefined
+      ? { registerUnknownFallback: options.registerUnknownFallback }
+      : {}),
+    ...(options?.expectedSha256 !== undefined
+      ? { expectedPluginSha256: { [pluginId]: options.expectedSha256 } }
+      : {}),
+  });
+
+const panelDriver: WebPluginContributionDriver = {
   type: 'panel',
+  syncPolicy: 'on-demand',
 
   createSetupSession(pluginId, entry) {
     const declaredPanel = entry.contributions.panel !== undefined;
@@ -195,3 +216,5 @@ export const panelDriver: WebPluginContributionDriver = {
     }
   },
 };
+
+registerWebPluginContributionDriver(panelDriver);

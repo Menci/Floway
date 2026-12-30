@@ -4,7 +4,7 @@ import { Navigate } from 'react-router';
 import { usePluginsDataStore } from '../components/plugins/data-store';
 import { PluginDetailPage } from '../components/plugins/detail-page';
 import { useTranslation } from '../i18n/translation';
-import { ensurePluginPanelResolved } from '../plugins/loader';
+import { ensurePluginPanelResolved } from '../plugins/panel-driver';
 import type { Route } from './+types/dashboard-admin-plugins-detail';
 import { requireDashboardAdmin } from './guards';
 import {

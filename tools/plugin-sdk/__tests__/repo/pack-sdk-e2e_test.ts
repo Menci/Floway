@@ -427,7 +427,7 @@ describe('packSdkDistribution end-to-end workflow', () => {
           "  description: 'Operational notes backed by scoped KV',",
           '  contributions: {',
           "    controlRoutes: { auth: 'admin' },",
-          "    panel: { title: 'Ops Console' },",
+          "    panel: { title: { en: 'Ops Console', 'zh-Hans': '运维控制台' } },",
           '  },',
           "  server: { entry: './src/server/index.ts' },",
           '  web: {',
@@ -446,9 +446,9 @@ describe('packSdkDistribution end-to-end workflow', () => {
         join(opsDir, 'src/server/index.ts'),
         [
           "import { Hono } from 'hono';",
-          "import type { ControlRoutesPluginContext, PluginControlRoutesVars } from '@floway-dev/plugin-sdk';",
+          "import type { PluginControlRoutesVars, ServerPluginContext } from '@floway-dev/plugin-sdk';",
           '',
-          'export const createRoutes = (ctx: ControlRoutesPluginContext) =>',
+          'export const createRoutes = (ctx: ServerPluginContext) =>',
           '  new Hono<{ Variables: PluginControlRoutesVars }>()',
           "    .get('/status', async c => {",
           "      const { user, authMethod } = c.get('auth');",
@@ -466,8 +466,8 @@ describe('packSdkDistribution end-to-end workflow', () => {
           '',
           'export type OpsConsoleApp = ReturnType<typeof createRoutes>;',
           '',
-          'export const setup = (ctx: ControlRoutesPluginContext): void => {',
-          '  ctx.registerControlRoutes(() => createRoutes(ctx));',
+          'export const setup = (ctx: ServerPluginContext): void => {',
+          '  ctx.registerControlRoutes(createRoutes(ctx));',
           '};',
           '',
         ].join('\n'),
@@ -503,7 +503,7 @@ describe('packSdkDistribution end-to-end workflow', () => {
           "import { hc } from 'hono/client';",
           "import { useEffect, useMemo, useState } from 'react';",
           '',
-          "import type { PanelWebPluginContext, PluginPanelProps } from '@floway-dev/plugin-sdk';",
+          "import type { PluginPanelProps, WebPluginContext } from '@floway-dev/plugin-sdk';",
           "import { createTypedTranslation, pluginLocaleNamespace, type FlattenCatalog } from '@floway-dev/web-i18n';",
           "import { SettingsCard } from '@floway-dev/web-ui';",
           "import { Button } from '@floway-dev/web-winui';",
@@ -543,7 +543,7 @@ describe('packSdkDistribution end-to-end workflow', () => {
           '  );',
           '}',
           '',
-          'export const setup = (ctx: PanelWebPluginContext): void => {',
+          'export const setup = (ctx: WebPluginContext): void => {',
           '  ctx.registerPanel(OpsConsolePanel);',
           '};',
           '',
@@ -554,6 +554,24 @@ describe('packSdkDistribution end-to-end workflow', () => {
       await run('pnpm', ['exec', 'tsc', '-p', './ops-console/tsconfig.json', '--noEmit']);
       await run('pnpm', ['exec', 'floway-plugin', 'build', '--config', './ops-console/floway.plugin.ts', '--out', './ops-console/dist']);
       await run('pnpm', ['exec', 'floway-plugin', 'check', './ops-console/dist/acme.ops-console-0.1.0.flwplg']);
+      const opsArchive = await checkPluginArchive(
+        new Uint8Array(readFileSync(join(opsDir, 'dist', 'acme.ops-console-0.1.0.flwplg'))),
+      );
+      expect(opsArchive.ok).toBe(true);
+      expect(opsArchive.manifest?.hostCompat.server?.['@floway-dev/gateway-plugins-shared']).toEqual(
+        expect.objectContaining({
+          PluginControlRoutesAuth: HOST_COMPAT_TABLE.packages['@floway-dev/gateway-plugins-shared']!.PluginControlRoutesAuth,
+          PluginControlRoutesAuthMethod: HOST_COMPAT_TABLE.packages['@floway-dev/gateway-plugins-shared']!.PluginControlRoutesAuthMethod,
+          PluginControlRoutesUser: HOST_COMPAT_TABLE.packages['@floway-dev/gateway-plugins-shared']!.PluginControlRoutesUser,
+          PluginControlRoutesVars: HOST_COMPAT_TABLE.packages['@floway-dev/gateway-plugins-shared']!.PluginControlRoutesVars,
+        }),
+      );
+      expect(opsArchive.manifest?.hostCompat.web?.['@floway-dev/gateway-plugins-shared']).toEqual(
+        expect.objectContaining({
+          PluginPanelFetch: HOST_COMPAT_TABLE.packages['@floway-dev/gateway-plugins-shared']!.PluginPanelFetch,
+          PluginPanelProps: HOST_COMPAT_TABLE.packages['@floway-dev/gateway-plugins-shared']!.PluginPanelProps,
+        }),
+      );
 
       // Unified idempotent upload: first call installs (201), second call updates (200) via the exact same command.
       const firstUpload = await run('pnpm', ['exec', 'floway-plugin', 'upload']);

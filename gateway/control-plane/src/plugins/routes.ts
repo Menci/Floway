@@ -7,8 +7,8 @@ import {
   type DynamicSubAppDispatcher,
 } from '../shared/dynamic-subapp.ts';
 import type {
+  ControlRoutesPluginDriver,
   PluginControlRoutesApp,
-  PluginControlRoutesRegistry,
 } from './control-routes-driver.ts';
 import { isSensitiveHeader } from '@floway-dev/gateway-contracts';
 import {
@@ -57,31 +57,23 @@ const adminDirectAuthMiddleware = async (c: AuthedContext, next: Next) => {
   await next();
 };
 
-const stripPluginExtPath = (request: Request): string => {
+const stripPluginControlRoutesPath = (request: Request): string => {
   const pathname = getPath(request);
   const idSlash = pathname.indexOf('/', `${PLUGINS_API_BASE_PATH}/`.length);
   const subPath = pathname.slice(idSlash + '/ext'.length);
   return subPath.length === 0 ? '/' : subPath;
 };
 
-const FLOWAY_DIRECT_AUTH_HEADERS: ReadonlySet<string> = new Set([
-  'x-floway-session',
-  'x-floway-admin-key',
-]);
-
-const isStrippedPluginExtHeader = (name: string): boolean =>
-  isSensitiveHeader(name) || FLOWAY_DIRECT_AUTH_HEADERS.has(name.toLowerCase());
-
 type StreamingRequestInit = RequestInit & { duplex?: 'half' };
 
-const sanitizePluginExtRequest = (raw: Request): Request => {
+const sanitizePluginControlRoutesRequest = (raw: Request): Request => {
   const url = new URL(raw.url);
   if (url.searchParams.has('key')) {
     url.searchParams.delete('key');
   }
   const headers = new Headers();
   raw.headers.forEach((value, name) => {
-    if (!isStrippedPluginExtHeader(name)) {
+    if (!isSensitiveHeader(name)) {
       headers.append(name, value);
     }
   });
@@ -280,15 +272,14 @@ export const createPluginSdkRoutes = () =>
 // Mounted at `/api/plugins` behind `controlPlaneAuthMiddleware`.
 // Web runtime discovery and plugin web asset reads are open to every authenticated
 // user; plugin extension routes enforce their declared `controlRoutes.auth`
-// policy before activating the plugin; plugin management operations require
-// direct admin authentication.
+// policy; plugin management operations require direct admin authentication.
 export const createPluginRoutes = (
   pluginManager: PluginManager,
-  controlRoutesRegistry: PluginControlRoutesRegistry,
+  controlRoutesDriver: ControlRoutesPluginDriver,
 ) => {
   const wrappedSubApps = new WeakMap<PluginControlRoutesApp, DynamicSubAppDispatcher<PluginControlRoutesVars>>();
 
-  const getOrWrapPluginExtDispatcher = (
+  const getOrWrapPluginControlRoutesDispatcher = (
     app: PluginControlRoutesApp,
   ): DynamicSubAppDispatcher<PluginControlRoutesVars> => {
     const cached = wrappedSubApps.get(app);
@@ -296,13 +287,13 @@ export const createPluginRoutes = (
 
     const dispatch = wrapDynamicSubApp<PluginControlRoutesVars>(app, {
       mountPath: '/',
-      getPath: stripPluginExtPath,
+      getPath: stripPluginControlRoutesPath,
     });
     wrappedSubApps.set(app, dispatch);
     return dispatch;
   };
 
-  const handlePluginExtRequest = async (c: AuthedContext<'/:id/ext' | '/:id/ext/*'>) => {
+  const handlePluginControlRoutesRequest = async (c: AuthedContext<'/:id/ext' | '/:id/ext/*'>) => {
     const pluginId = c.req.param('id');
     if (!PLUGIN_ID_PATTERN.test(pluginId)) {
       return c.json({ error: 'Plugin control routes not found.' }, 404);
@@ -329,7 +320,7 @@ export const createPluginRoutes = (
       { controlRoutes: [pluginId] },
       () => bindings,
       async () => {
-        const entry = controlRoutesRegistry.get(pluginId);
+        const entry = controlRoutesDriver.get(pluginId);
         if (entry === undefined) {
           return c.json({ error: `Plugin "${pluginId}" control routes are unavailable.` }, 503);
         }
@@ -342,8 +333,8 @@ export const createPluginRoutes = (
             return c.json({ error: authError }, 403);
           }
         }
-        const dispatch = getOrWrapPluginExtDispatcher(entry.app);
-        const sanitizedReq = sanitizePluginExtRequest(c.req.raw);
+        const dispatch = getOrWrapPluginControlRoutesDispatcher(entry.app);
+        const sanitizedReq = sanitizePluginControlRoutesRequest(c.req.raw);
         return await dispatch(c, { auth: buildPluginControlRoutesAuth(c) }, sanitizedReq);
       },
     );
@@ -356,8 +347,8 @@ export const createPluginRoutes = (
     })
     // Mount extension routes ahead of `/:id/:sha256/assets/*` so a plugin path
     // like `/api/plugins/:id/ext/assets/foo` is never captured as `:sha256 = "ext"`.
-    .all('/:id/ext', handlePluginExtRequest)
-    .all('/:id/ext/*', handlePluginExtRequest)
+    .all('/:id/ext', handlePluginControlRoutesRequest)
+    .all('/:id/ext/*', handlePluginControlRoutesRequest)
     .get('/:id/:sha256/assets/*', async c => {
       const id = c.req.param('id');
       const sha256 = c.req.param('sha256');

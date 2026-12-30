@@ -13,7 +13,6 @@ import type {
   WebPluginContributionDriver,
   WebPluginContributionSetupSession,
 } from './contribution-driver';
-import { panelDriver } from './panel-driver';
 import {
   arePluginDiagnosticsEqual,
   instantiatePluginFactory,
@@ -62,8 +61,6 @@ export const registerWebPluginContributionDriver = (
   contributionDrivers.push(driver);
 };
 
-registerWebPluginContributionDriver(panelDriver);
-
 const defaultEvaluateWebPluginModule: WebPluginEvaluator = async source => {
   const blobUrl = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
   try {
@@ -77,6 +74,7 @@ let activeEvaluator: WebPluginEvaluator = defaultEvaluateWebPluginModule;
 let hostImportPromise: Promise<HostImportFn> | null = null;
 const trackedPlugins = new Map<string, TrackedPluginRecord>();
 const activeLoadControllers = new Map<string, AbortController>();
+const unknownFallbackIdsByDriver = new Map<string, Set<string>>();
 let cachedManifest: readonly PluginWebRuntimeEntry[] | null = null;
 let inFlightManifestFetch: Promise<readonly PluginWebRuntimeEntry[] | null> | null = null;
 const inFlightPluginSettles = new Map<string, Promise<WebPluginClientEntryState | null>>();
@@ -261,8 +259,41 @@ const sameStringRecord = (
 const isLoadableWebEntry = (entry: PluginWebRuntimeEntry): entry is LoadableWebRuntimeEntry =>
   (entry.status === 'compatible' || entry.status === 'warning') && entry.entryUrl !== null;
 
-const isPanelOnlyEntry = (entry: PluginWebRuntimeEntry): boolean =>
-  entry.contributions.panel !== undefined && (entry.contributions.upstreams?.length ?? 0) === 0;
+const hasOnlyOnDemandContributions = (entry: PluginWebRuntimeEntry): boolean => {
+  const activeDrivers = contributionDrivers.filter(driver => driver.hasContributions(entry));
+  return activeDrivers.length > 0 && activeDrivers.every(driver => driver.syncPolicy === 'on-demand');
+};
+
+const recordUnknownFallbackId = (driverType: string, id: string): void => {
+  let pending = unknownFallbackIdsByDriver.get(driverType);
+  if (pending === undefined) {
+    pending = new Set<string>();
+    unknownFallbackIdsByDriver.set(driverType, pending);
+  }
+  pending.add(id);
+};
+
+const pruneUnknownFallbackIdsForEntry = (entry: PluginWebRuntimeEntry): void => {
+  for (const driver of contributionDrivers) {
+    const pending = unknownFallbackIdsByDriver.get(driver.type);
+    if (pending === undefined) continue;
+    for (const id of [...pending]) {
+      if (driver.declaresAnyId(entry, new Set([id]))) {
+        pending.delete(id);
+      }
+    }
+    if (pending.size === 0) {
+      unknownFallbackIdsByDriver.delete(driver.type);
+    }
+  }
+};
+
+const hasPendingUnknownFallback = (entry: PluginWebRuntimeEntry): boolean =>
+  contributionDrivers.some(driver => {
+    if (driver.syncPolicy !== 'on-demand') return false;
+    const pending = unknownFallbackIdsByDriver.get(driver.type);
+    return pending !== undefined && driver.declaresAnyId(entry, pending);
+  });
 
 const needsRuntimeLoad = (entry: LoadableWebRuntimeEntry): boolean => {
   const previous = trackedPlugins.get(entry.id);
@@ -374,7 +405,6 @@ const loadSingleWebPlugin = async (
   } catch (error) {
     if (abortController.signal.aborted) return null;
 
-    abortController.abort();
     clearPluginRuntime(entry.id);
 
     const normalized = error instanceof Error ? error : new Error(String(error));
@@ -502,6 +532,8 @@ const ensureManifestLoaded = async (
 const settleWebRuntimeEntryNow = async (
   entry: PluginWebRuntimeEntry,
 ): Promise<WebPluginClientEntryState | null> => {
+  pruneUnknownFallbackIdsForEntry(entry);
+
   if (!isLoadableWebEntry(entry)) {
     const previous = trackedPlugins.get(entry.id);
     const unchangedIncompatible =
@@ -588,9 +620,7 @@ const settleWebRuntimeEntry = (
 };
 
 const removeClientStatePlugin = (pluginId: string): void => {
-  const current = getWebPluginClientState().plugins;
-  if (!Object.hasOwn(current, pluginId)) return;
-  const { [pluginId]: _removed, ...rest } = current;
+  const { [pluginId]: _removed, ...rest } = getWebPluginClientState().plugins;
   commitWebPluginClientState({ plugins: rest });
 };
 
@@ -600,7 +630,7 @@ const runSyncWebPlugins = async (): Promise<void> => {
 
   const resolvedEntries = await Promise.all(
     entries.map(async entry => {
-      if (!isLoadableWebEntry(entry) || !isPanelOnlyEntry(entry)) {
+      if (!isLoadableWebEntry(entry) || !hasOnlyOnDemandContributions(entry)) {
         return await settleWebRuntimeEntry(entry);
       }
 
@@ -610,7 +640,9 @@ const runSyncWebPlugins = async (): Promise<void> => {
 
       const previous = trackedPlugins.get(entry.id);
       if (previous === undefined) {
-        return null;
+        return hasPendingUnknownFallback(entry)
+          ? await settleWebRuntimeEntry(entry)
+          : null;
       }
 
       if (previous.status === 'incompatible') {
@@ -713,7 +745,7 @@ export const ensureAllContributionsLoaded = async (driverType: string): Promise<
 export interface EnsureContributionsOptions {
   readonly registerUnknownFallback?: boolean;
   readonly isSatisfied?: (id: string) => boolean;
-  readonly expectedSha256?: Readonly<Record<string, string>>;
+  readonly expectedPluginSha256?: Readonly<Record<string, string>>;
 }
 
 export const ensureContributionsResolved = async (
@@ -727,61 +759,62 @@ export const ensureContributionsResolved = async (
 
   const registerUnknownFallback = options?.registerUnknownFallback ?? true;
   const isSatisfied = options?.isSatisfied ?? ((id: string) => driver.findMissingIds([id]).length === 0);
-  const expectedSha256 = options?.expectedSha256;
-  const manifestMatchesExpectedSha256 = (entries: readonly PluginWebRuntimeEntry[]): boolean => {
-    if (expectedSha256 === undefined) return true;
+  const expectedPluginSha256 = options?.expectedPluginSha256;
+  const manifestMatchesExpectedPluginSha256 = (entries: readonly PluginWebRuntimeEntry[]): boolean => {
+    if (expectedPluginSha256 === undefined) return true;
     const shaById = new Map(entries.map(entry => [entry.id, entry.sha256]));
-    return Object.entries(expectedSha256).every(([pluginId, sha256]) => shaById.get(pluginId) === sha256);
+    return Object.entries(expectedPluginSha256).every(([pluginId, sha256]) => shaById.get(pluginId) === sha256);
+  };
+
+  const abortedEntries: PluginWebRuntimeEntry[] = [];
+  const settleMatching = async (
+    entries: readonly PluginWebRuntimeEntry[],
+    targetIds: ReadonlySet<string>,
+  ): Promise<void> => {
+    const matching = entries.filter(entry => driver.declaresAnyId(entry, targetIds));
+    await Promise.all(
+      matching.map(async entry => {
+        if ((await settleWebRuntimeEntry(entry)) === null) {
+          abortedEntries.push(entry);
+        }
+      }),
+    );
+  };
+  const wasAborted = (id: string): boolean => {
+    if (abortedEntries.length === 0) return false;
+    const single = new Set([id]);
+    return abortedEntries.some(entry => driver.declaresAnyId(entry, single));
   };
 
   let manifest = await ensureManifestLoaded(false);
   if (
     manifest.entries !== null
     && !manifest.refreshed
-    && !manifestMatchesExpectedSha256(manifest.entries)
+    && !manifestMatchesExpectedPluginSha256(manifest.entries)
   ) {
     manifest = await ensureManifestLoaded(true);
   }
 
   if (manifest.entries !== null) {
-    const matching = manifest.entries.filter(entry => driver.declaresAnyId(entry, requested));
-    await Promise.all(matching.map(settleWebRuntimeEntry));
+    await settleMatching(manifest.entries, requested);
   }
 
-  const unresolved = [...requested].filter(id => !isSatisfied(id));
+  const unresolved = [...requested].filter(id => !isSatisfied(id) && !wasAborted(id));
   if (unresolved.length > 0 && !manifest.refreshed) {
     const fresh = await ensureManifestLoaded(true);
     if (fresh.entries !== null) {
-      const unresolvedSet = new Set(unresolved);
-      const freshMatching = fresh.entries.filter(entry => driver.declaresAnyId(entry, unresolvedSet));
-      await Promise.all(freshMatching.map(settleWebRuntimeEntry));
+      await settleMatching(fresh.entries, new Set(unresolved));
     }
   }
 
   if (registerUnknownFallback) {
     for (const id of driver.findMissingIds([...requested])) {
+      if (wasAborted(id)) continue;
       driver.registerUnknownDegradedFallback(id);
+      recordUnknownFallbackId(driver.type, id);
     }
   }
 };
-
-export interface EnsurePluginPanelOptions {
-  readonly expectedSha256?: string;
-  readonly registerUnknownFallback?: boolean;
-}
-
-export const ensurePluginPanelResolved = (
-  pluginId: string,
-  options?: EnsurePluginPanelOptions,
-): Promise<void> =>
-  ensureContributionsResolved('panel', [pluginId], {
-    ...(options?.registerUnknownFallback !== undefined
-      ? { registerUnknownFallback: options.registerUnknownFallback }
-      : {}),
-    ...(options?.expectedSha256 !== undefined
-      ? { expectedSha256: { [pluginId]: options.expectedSha256 } }
-      : {}),
-  });
 
 export const setWebPluginEvaluatorForTesting = (evaluator: WebPluginEvaluator): void => {
   activeEvaluator = evaluator;
@@ -792,6 +825,7 @@ export const resetWebPluginsForTesting = (): void => {
     controller.abort();
   }
   activeLoadControllers.clear();
+  unknownFallbackIdsByDriver.clear();
   for (const [pluginId, tracked] of trackedPlugins) {
     if (tracked.status === 'loaded') tracked.abortController.abort();
     removePluginStyles(pluginId);

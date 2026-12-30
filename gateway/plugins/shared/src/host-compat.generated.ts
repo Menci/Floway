@@ -9,9 +9,15 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
   packages: {
     '@floway-dev/gateway-plugins-shared': {
       PluginBaseContext: '4483b2ff05',
+      PluginControlRoutesAuth: 'c9a029ac2f',
+      PluginControlRoutesAuthMethod: 'e5451eb1b9',
+      PluginControlRoutesUser: 'a1ca4f9a6d',
+      PluginControlRoutesVars: 'f6beb5b449',
       PluginFileStore: 'ac17799b77',
       PluginKvStore: 'a7918e1ad9',
       PluginModule: '2befe5819c',
+      PluginPanelFetch: 'c4c1c4a36d',
+      PluginPanelProps: '50a7f8fe83',
       PluginServerContext: '3961545f29',
     },
     '@floway-dev/gateway-repo': {
@@ -728,7 +734,7 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       trimCallerCacheBreakpoints: 'c2d3ac426e',
     },
     '@floway-dev/web-i18n': {
-      '*': '77e5e1e464',
+      '*': '524435dbf9',
       browserLanguage: '92a2e77388',
       createTypedTranslation: '551f664f5c',
       defaultLanguage: '2b1166c2ad',
@@ -747,7 +753,6 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       supportedLanguages: '5b46120f9e',
       useIssueText: '7432da5b02',
       useLocale: '4769768782',
-      useNamespaceTranslation: '756c233051',
     },
     '@floway-dev/web-lib': {
       '*': '3361b95c0e',

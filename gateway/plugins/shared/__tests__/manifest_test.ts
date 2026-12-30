@@ -196,16 +196,18 @@ describe('parsePluginManifest', () => {
     })).toThrow();
   });
 
-  test('validates contributions.controlRoutes and contributions.panel schemas and side-entry invariants', () => {
-    const defaultedAuth = parsePluginManifest({
+  test('validates contributions.controlRoutes and contributions.panel schemas (including PluginLocalizedText title) and side-entry invariants', () => {
+    const defaultedAuthAndLocalizedPanel = parsePluginManifest({
       ...validManifest(),
       contributions: {
         controlRoutes: {},
-        panel: { title: '  Quota Sync  ' },
+        panel: { title: { en: '  Quota Sync  ', 'zh-Hans': '配额同步' } },
       },
     });
-    expect(defaultedAuth.contributions.controlRoutes).toEqual({ auth: 'admin' });
-    expect(defaultedAuth.contributions.panel).toEqual({ title: 'Quota Sync' });
+    expect(defaultedAuthAndLocalizedPanel.contributions.controlRoutes).toEqual({ auth: 'admin' });
+    expect(defaultedAuthAndLocalizedPanel.contributions.panel).toEqual({
+      title: { en: 'Quota Sync', 'zh-Hans': '配额同步' },
+    });
 
     const authedAndUntitled = parsePluginManifest({
       ...validManifest(),

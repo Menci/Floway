@@ -60,6 +60,26 @@ const HOST_CONTRIBUTION_CONTRACT_TYPES: Readonly<
       ],
     },
   },
+  controlRoutes: {
+    server: {
+      '@floway-dev/gateway-plugins-shared': [
+        'PluginControlRoutesAuth',
+        'PluginControlRoutesAuthMethod',
+        'PluginControlRoutesUser',
+        'PluginControlRoutesVars',
+      ],
+    },
+    web: {},
+  },
+  panel: {
+    server: {},
+    web: {
+      '@floway-dev/gateway-plugins-shared': [
+        'PluginPanelFetch',
+        'PluginPanelProps',
+      ],
+    },
+  },
 };
 
 const mergeContractTypeMap = (
@@ -89,6 +109,9 @@ export const collectDeclaredHostContractTypes = (
   return result;
 };
 
+const isContributionDeclared = (declared: PluginContributions[PluginContributionKey]): boolean =>
+  declared !== undefined && (!Array.isArray(declared) || declared.length > 0);
+
 export const collectRequiredHostContractTypes = (
   side: PluginSide,
   contributions: PluginContributions,
@@ -96,8 +119,7 @@ export const collectRequiredHostContractTypes = (
   const result: Record<string, Set<string>> = {};
   mergeContractTypeMap(result, HOST_BASE_CONTRACT_TYPES[side]);
   for (const key of Object.keys(HOST_CONTRIBUTION_CONTRACT_TYPES) as PluginContributionKey[]) {
-    const declared = contributions[key];
-    if (declared !== undefined && declared.length > 0) {
+    if (isContributionDeclared(contributions[key])) {
       mergeContractTypeMap(result, HOST_CONTRIBUTION_CONTRACT_TYPES[key][side]);
     }
   }

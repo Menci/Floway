@@ -3,9 +3,9 @@ import { cors } from 'hono/cors';
 import { logger } from 'hono/logger';
 
 import { AGENT_SETUP_ROUTE_PATH, agentSetupPublicRoutes } from './agent-setup.ts';
-import type { PluginControlRoutesRegistry } from './plugins/control-routes-driver.ts';
+import type { ControlRoutesPluginDriver } from './plugins/control-routes-driver.ts';
 import { createControlPlaneRoutes } from './routes.ts';
-import { controlPlaneOnError } from './shared/dynamic-subapp.ts';
+import { controlPlaneOnError } from './shared/on-error.ts';
 import type { PluginManager } from '@floway-dev/gateway-plugins';
 import type { AuthVars } from '@floway-dev/gateway-runtime';
 import type {
@@ -13,11 +13,7 @@ import type {
   UpstreamControlPlaneRegistry,
 } from '@floway-dev/upstream-control-plane';
 
-export {
-  ControlRoutesPluginDriver,
-  createPluginControlRoutesRegistry,
-  type PluginControlRoutesRegistry,
-} from './plugins/control-routes-driver.ts';
+export { ControlRoutesPluginDriver } from './plugins/control-routes-driver.ts';
 export { createUpstreamBlueprintBase } from './upstreams/serialize.ts';
 
 // Builds the control-plane Hono instance as a single chained expression so its
@@ -26,7 +22,7 @@ export { createUpstreamBlueprintBase } from './upstreams/serialize.ts';
 export const createControlPlaneApp = <const Registrations extends readonly AnyUpstreamControlPlaneRegistration[]>(
   registry: UpstreamControlPlaneRegistry<Registrations>,
   pluginManager: PluginManager,
-  controlRoutesRegistry: PluginControlRoutesRegistry,
+  controlRoutesDriver: ControlRoutesPluginDriver,
 ) =>
   new Hono<{ Variables: AuthVars }>()
     .onError(controlPlaneOnError)
@@ -53,4 +49,4 @@ export const createControlPlaneApp = <const Registrations extends readonly AnyUp
     .route(AGENT_SETUP_ROUTE_PATH, agentSetupPublicRoutes)
     .use('*', logger())
     .use('*', cors())
-    .route('/', createControlPlaneRoutes(registry, pluginManager, controlRoutesRegistry));
+    .route('/', createControlPlaneRoutes(registry, pluginManager, controlRoutesDriver));

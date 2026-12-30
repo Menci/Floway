@@ -9,6 +9,8 @@ describe('header redaction', () => {
     expect(isSensitiveHeader('Proxy-Authorization')).toBe(true);
     expect(isSensitiveHeader('Set-Cookie')).toBe(true);
     expect(isSensitiveHeader('X-Api-Key')).toBe(true);
+    expect(isSensitiveHeader('X-Floway-Admin-Key')).toBe(true);
+    expect(isSensitiveHeader('X-Floway-Session')).toBe(true);
     expect(isSensitiveHeader('X-Goog-Api-Key')).toBe(true);
     expect(isSensitiveHeader('api-key')).toBe(true);
   });

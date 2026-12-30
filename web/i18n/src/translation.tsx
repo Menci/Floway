@@ -174,15 +174,3 @@ export const createTypedTranslation = <Texts extends Record<string, string>>(
 };
 
 export const pluginLocaleNamespace = (pluginId: string): string => `plugin:${pluginId}`;
-
-export type NamespaceTFunction = (
-  key: string,
-  values?: Record<string, unknown> | string,
-) => string;
-
-export const useNamespaceTranslation = (
-  ns: string,
-): { readonly t: NamespaceTFunction; readonly i18n: I18n } => {
-  const { t, i18n } = useI18nextTranslation(ns);
-  return { t: t as unknown as NamespaceTFunction, i18n };
-};

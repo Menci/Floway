@@ -57,18 +57,18 @@ pnpm install --ignore-scripts
     - `put(key, data, options?)`, `putStream(key, body, options?)` (streams directly without buffering, counting `sizeBytes` on the fly and cleaning up orphaned blobs on stream abort or write failure), `head(key)` (metadata only), `delete(key)`.
     - `get(key, { range? })` and `getStream(key, { range? })` (streaming without buffering, returning `{ ...metadata, body }`): optional `range: { offset, length }` reads a byte slice while `sizeBytes` always reports the full stored file size.
   - Capture `ctx.kv` / `ctx.files` in `setup(ctx)` and invoke them inside runtime handlers, routes, or scheduled tasks: setup-time storage I/O is rejected in both dry-run preflight and live activation. Avoid calling `ctx.kv` or `ctx.files` inside per-chunk streaming loops; read or write storage once at request setup or stream completion. Expired entries are lazily hidden on read and periodically swept; uninstalling the plugin cascades removal of all its KV entries and stored files.
-- **Control-plane extension routes (`contributions.controlRoutes`)**: server plugins can expose custom authenticated HTTP APIs under `/api/plugins/<pluginId>/ext` and `/api/plugins/<pluginId>/ext/*` by declaring `contributions.controlRoutes` (`{ auth?: 'admin' | 'authenticated' }`, defaulting to `'admin'` — unauthenticated routes are not supported; requires a `server` entry) and calling `ctx.registerControlRoutes(() => createRoutes(ctx))` once during `setup(ctx)` (`ControlRoutesPluginContext`).
+- **Control-plane extension routes (`contributions.controlRoutes`)**: server plugins can expose custom authenticated HTTP APIs under `/api/plugins/<pluginId>/ext` and `/api/plugins/<pluginId>/ext/*` by declaring `contributions.controlRoutes` (`{ auth?: 'admin' | 'authenticated' }`, defaulting to `'admin'` — unauthenticated routes are not supported; requires a `server` entry) and calling `ctx.registerControlRoutes(createRoutes(ctx))` once during `setup(ctx)` (`ServerPluginContext`).
   - Type caller identity at the **standard tier** (zero `internalHostModules` needed) with `new Hono<{ Variables: PluginControlRoutesVars }>()` from `@floway-dev/plugin-sdk`: `c.get('auth')` returns frozen `{ user: { id, username, email, isAdmin }, authMethod, apiKeyId }`.
   - Floway isolates extension sub-apps: `c.env` is `undefined`, raw Floway/credential headers (`x-floway-session`, `x-floway-admin-key`, `authorization`, `proxy-authorization`, `x-api-key`, `x-goog-api-key`, `api-key`, `cookie`, `set-cookie`) and the `?key=` query param are stripped before dispatch, and raw `AuthVars` slots (`user`, `apiKey`, `sessionId`, `authMethod`, `clientSettings`) are not forwarded.
   - Host auth runs BEFORE lazy plugin activation: `'admin'` requires direct admin auth (dashboard session or `x-floway-admin-key`, rejecting non-admins and API-key-authenticated admins with `403`); `'authenticated'` allows any authenticated control-plane user. Base path `/api/plugins/<pluginId>/ext` is stripped so `/` matches both `/ext` and `/ext/`, and `/items` matches `/ext/items`.
   - Error JSON convention: return `c.json({ error: 'message' }, status)` so error payloads match `@floway-dev/web-lib`'s `errorMessageFromPayload`; unhandled `Error` throws produce a 500 `internal_error` JSON envelope.
-- **Detail-page UI panel (`contributions.panel`)**: web plugins can render a custom section on their plugin detail page (`/dashboard/admin/plugins/<pluginId>`) by declaring `contributions.panel` (`{ title?: string }`; requires a `web` entry) and calling `ctx.registerPanel(Component)` once during `setup(ctx)` (`PanelWebPluginContext`).
-  - The host passes narrow `PluginPanelProps`: `{ pluginId, apiBase, fetch, t }`, where `apiBase` is `/api/plugins/<encodedPluginId>/ext`.
+- **Detail-page UI panel (`contributions.panel`)**: web plugins can render a custom section on their plugin detail page (`/dashboard/admin/plugins/<pluginId>`) by declaring `contributions.panel` (`{ title?: PluginLocalizedText }`; requires a `web` entry) and calling `ctx.registerPanel(Component)` once during `setup(ctx)` (`WebPluginContext`).
+  - The host passes narrow `PluginPanelProps`: `{ pluginId, apiBase, fetch }`, where `apiBase` is `/api/plugins/<encodedPluginId>/ext`.
   - `props.fetch` is restricted to same-origin requests under `apiBase` (throwing on cross-origin or out-of-scope URLs), attaches `x-floway-session`, preserves `Request` headers, and does **not** log the operator out if a plugin endpoint returns `401`.
   - **Layout contract**: the host renders `<SectionHeader level={4} title={...} />` and mounts the panel component directly inside `<div className={SETTINGS_PAGE_CLASS}>` wrapped only in `PluginErrorBoundary` + React's `Suspense` (zero extra DOM wrappers). Return a fragment (`<>...</>`) of `SettingsCard`, `SettingsExpander`, or `Panel` blocks directly.
   - **Typed RPC & i18n**: use `hc<AppType>(apiBase, { fetch })` from `hono/client` for end-to-end typed requests, and bind `createTypedTranslation<FlattenCatalog<typeof localeEn>>(pluginLocaleNamespace(pluginId))` from `@floway-dev/web-i18n` for compile-time key/interpolation validation (prevents `alwaysFormat: true` runtime throws when numeric placeholders are unformatted).
 - **Web UI & i18n**: use `@floway-dev/web-winui` (`fluentComponents`) and `@floway-dev/web-ui`. UnoCSS generates `web/style.css` automatically, `.svg` imports inline automatically, and `src/web/locales/{en,zh-Hans}.ts` must stay structurally aligned. For namespaced upstream kinds (`<pluginId>:<slug>`), bind translations to the dedicated namespace via `createTypedTranslation<FlattenCatalog<typeof localeEn>>(upstreamVendorLocaleNamespace(kind))` and read local keys such as `t('editor.baseUrl')`.
-- **Localized manifest text (`PluginLocalizedText`) & short description**: `name`, `description`, and `contributions.upstreams[].displayName` in `floway.plugin.ts` accept either a non-empty plain string or an inline BCP-47 locale map (`{ en: '...', 'zh-Hans': '...' }`, requiring a non-empty `en` fallback). Prefer `{ en, 'zh-Hans' }` maps for descriptive UI copy (especially `description` and translated plugin or upstream labels), while plain strings remain ideal for proper nouns and brand names. Keep `description` very short (half a line to one line) because Floway renders `version | author | description` inline on each plugin card.
+- **Localized manifest text (`PluginLocalizedText`) & short description**: `name`, `description`, `contributions.upstreams[].displayName`, and `contributions.panel.title` in `floway.plugin.ts` accept either a non-empty plain string or an inline BCP-47 locale map (`{ en: '...', 'zh-Hans': '...' }`, requiring a non-empty `en` fallback). Prefer `{ en, 'zh-Hans' }` maps for descriptive UI copy (especially `description`, translated plugin/upstream labels, and panel section titles), while plain strings remain ideal for proper nouns and brand names. Keep `description` very short (half a line to one line) because Floway renders `version | author | description` inline on each plugin card.
 
 ## Minimal `controlRoutes` + `panel` Example
 
@@ -80,10 +80,13 @@ export default defineFlowayPlugin({
   id: 'acme.ops-console',
   name: 'Ops Console',
   version: '0.1.0',
-  description: 'Operational notes backed by scoped KV',
+  description: {
+    en: 'Operational notes backed by scoped KV',
+    'zh-Hans': '基于隔离 KV 的运维备注面板',
+  },
   contributions: {
     controlRoutes: { auth: 'admin' },
-    panel: { title: 'Ops Console' },
+    panel: { title: { en: 'Ops Console', 'zh-Hans': '运维控制台' } },
   },
   server: { entry: './src/server/index.ts' },
   web: {
@@ -96,9 +99,9 @@ export default defineFlowayPlugin({
 ```ts
 // src/server/index.ts
 import { Hono } from 'hono';
-import type { ControlRoutesPluginContext, PluginControlRoutesVars } from '@floway-dev/plugin-sdk';
+import type { PluginControlRoutesVars, ServerPluginContext } from '@floway-dev/plugin-sdk';
 
-export const createRoutes = (ctx: ControlRoutesPluginContext) =>
+export const createRoutes = (ctx: ServerPluginContext) =>
   new Hono<{ Variables: PluginControlRoutesVars }>()
     .get('/status', async c => {
       const { user, authMethod } = c.get('auth');
@@ -113,8 +116,8 @@ export const createRoutes = (ctx: ControlRoutesPluginContext) =>
 
 export type OpsConsoleApp = ReturnType<typeof createRoutes>;
 
-export const setup = (ctx: ControlRoutesPluginContext): void => {
-  ctx.registerControlRoutes(() => createRoutes(ctx));
+export const setup = (ctx: ServerPluginContext): void => {
+  ctx.registerControlRoutes(createRoutes(ctx));
 };
 ```
 
@@ -131,7 +134,7 @@ export default {
 import { hc } from 'hono/client';
 import { useEffect, useMemo, useState } from 'react';
 
-import type { PanelWebPluginContext, PluginPanelProps } from '@floway-dev/plugin-sdk';
+import type { PluginPanelProps, WebPluginContext } from '@floway-dev/plugin-sdk';
 import { createTypedTranslation, pluginLocaleNamespace, type FlattenCatalog } from '@floway-dev/web-i18n';
 import { SettingsCard } from '@floway-dev/web-ui';
 import { Button } from '@floway-dev/web-winui';
@@ -170,7 +173,7 @@ function OpsConsolePanel({ apiBase, fetch }: PluginPanelProps) {
   );
 }
 
-export const setup = (ctx: PanelWebPluginContext): void => {
+export const setup = (ctx: WebPluginContext): void => {
   ctx.registerPanel(OpsConsolePanel);
 };
 ```

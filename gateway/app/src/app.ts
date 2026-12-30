@@ -4,7 +4,6 @@ import { BUILTIN_UPSTREAM_REGISTRATIONS } from './upstreams/index.ts';
 import {
   ControlRoutesPluginDriver,
   createControlPlaneApp,
-  createPluginControlRoutesRegistry,
 } from '@floway-dev/gateway-control-plane';
 import {
   mountDataPlane,
@@ -31,18 +30,18 @@ export interface CreateAppOptions {
 // through the Hono RPC client.
 export const createApp = (options?: CreateAppOptions) => {
   const registry = createUpstreamControlPlaneRegistry(BUILTIN_UPSTREAM_REGISTRATIONS);
-  const controlRoutesRegistry = createPluginControlRoutesRegistry();
+  const controlRoutesDriver = new ControlRoutesPluginDriver();
   const pluginManager = new PluginManager(
     [
       new UpstreamPluginDriver(registry),
-      new ControlRoutesPluginDriver(controlRoutesRegistry),
+      controlRoutesDriver,
     ],
     {
       ...options?.pluginManagerOptions,
       hostImport: HOST_SERVER_IMPORT,
     },
   );
-  const app = createControlPlaneApp(registry, pluginManager, controlRoutesRegistry);
+  const app = createControlPlaneApp(registry, pluginManager, controlRoutesDriver);
   const withUpstreamKind: DataPlaneWithUpstreamKind | undefined =
     options?.pluginManagerOptions?.activationMode === 'lazy'
       ? (kind, bindings, fn) => pluginManager.withPluginLease({ upstreams: [kind] }, () => bindings, fn)

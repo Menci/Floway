@@ -17,38 +17,11 @@ import type {
 // Widen Hono's Env, Schema, and BasePath generics so plugins using plain
 // `new Hono()` and plugins typing `PluginControlRoutesVars` are both accepted.
 export type PluginControlRoutesApp = Hono<any, any, any>;
-export type PluginControlRoutesFactory = () => PluginControlRoutesApp;
 
 export interface PluginControlRoutesEntry {
   readonly app: PluginControlRoutesApp;
   readonly auth: PluginControlRoutesAuthPolicy;
 }
-
-export interface PluginControlRoutesRegistry {
-  get(pluginId: string): PluginControlRoutesEntry | undefined;
-  set(pluginId: string, entry: PluginControlRoutesEntry): boolean;
-  delete(pluginId: string): boolean;
-}
-
-const errorMessage = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
-
-export const createPluginControlRoutesRegistry = (): PluginControlRoutesRegistry => {
-  const entries = new Map<string, PluginControlRoutesEntry>();
-
-  return {
-    get: pluginId => entries.get(pluginId),
-    set(pluginId, entry) {
-      const existing = entries.get(pluginId);
-      if (existing !== undefined && existing.app === entry.app && existing.auth === entry.auth) {
-        return false;
-      }
-      entries.set(pluginId, entry);
-      return true;
-    },
-    delete: pluginId => entries.delete(pluginId),
-  };
-};
 
 const isHonoInstance = (value: unknown): value is PluginControlRoutesApp =>
   typeof value === 'object'
@@ -56,39 +29,18 @@ const isHonoInstance = (value: unknown): value is PluginControlRoutesApp =>
   && typeof (value as { fetch?: unknown }).fetch === 'function'
   && Array.isArray((value as { routes?: unknown }).routes);
 
-type StagedControlRoutesResult =
-  | { readonly entry: PluginControlRoutesEntry | null; readonly diagnostics: readonly PluginDiagnosticItem[] };
-
-const instantiateControlRoutesApp = (
-  pluginId: string,
-  factory: PluginControlRoutesFactory,
-  auth: PluginControlRoutesAuthPolicy,
-): StagedControlRoutesResult => {
-  try {
-    const app = factory();
-    if (!isHonoInstance(app)) {
-      throw new Error('registerControlRoutes() factory must return a Hono instance');
-    }
-    return { entry: { app, auth }, diagnostics: [] };
-  } catch (error) {
-    const detail = errorMessage(error);
-    return {
-      entry: null,
-      diagnostics: [{
-        side: 'server',
-        severity: 'error',
-        code: 'CONTRIBUTION_ACTIVATION_FAILED',
-        message: `Plugin "${pluginId}" control routes failed initialization: ${detail}`,
-        detail,
-      }],
-    };
-  }
-};
+interface StagedControlRoutesResult {
+  readonly entry: PluginControlRoutesEntry | null;
+  readonly diagnostics: readonly PluginDiagnosticItem[];
+}
 
 export class ControlRoutesPluginDriver implements PluginContributionDriver<unknown> {
   readonly type = 'controlRoutes' as const;
+  private readonly entries = new Map<string, PluginControlRoutesEntry>();
 
-  constructor(private readonly registry: PluginControlRoutesRegistry) {}
+  get(pluginId: string): PluginControlRoutesEntry | undefined {
+    return this.entries.get(pluginId);
+  }
 
   inspectUsage(
     manifests: ReadonlyMap<string, PluginManifest>,
@@ -107,15 +59,15 @@ export class ControlRoutesPluginDriver implements PluginContributionDriver<unkno
   createSetupSession(pluginId: string, manifest: PluginManifest): ContributionSetupSession {
     const declaredConfig = manifest.contributions.controlRoutes;
     const declared = declaredConfig !== undefined;
-    let factory: PluginControlRoutesFactory | null = null;
-    const registry = this.registry;
+    let registeredApp: PluginControlRoutesApp | null = null;
+    const entries = this.entries;
 
     const stage = (): StagedControlRoutesResult => {
       if (!declared) {
         return { entry: null, diagnostics: [] };
       }
 
-      if (factory === null) {
+      if (registeredApp === null) {
         return {
           entry: null,
           diagnostics: [{
@@ -128,7 +80,10 @@ export class ControlRoutesPluginDriver implements PluginContributionDriver<unkno
         };
       }
 
-      return instantiateControlRoutesApp(pluginId, factory, declaredConfig.auth);
+      return {
+        entry: { app: registeredApp, auth: declaredConfig.auth },
+        diagnostics: [],
+      };
     };
 
     const toSummary = (
@@ -144,38 +99,46 @@ export class ControlRoutesPluginDriver implements PluginContributionDriver<unkno
 
     return {
       attachContext(ctx) {
-        ctx.registerControlRoutes = (nextFactory: PluginControlRoutesFactory) => {
+        ctx.registerControlRoutes = (app: PluginControlRoutesApp) => {
           if (!declared) {
             throw new Error(
               `Plugin "${pluginId}" called registerControlRoutes() without declaring contributions.controlRoutes in manifest.json.`,
             );
           }
-          if (factory !== null) {
+          if (registeredApp !== null) {
             throw new Error(
               `Plugin "${pluginId}" called registerControlRoutes() more than once during setup().`,
             );
           }
-          if (typeof nextFactory !== 'function') {
+          if (!isHonoInstance(app)) {
             throw new Error(
-              `Plugin "${pluginId}" registerControlRoutes() expects a factory function returning a Hono instance.`,
+              `Plugin "${pluginId}" registerControlRoutes() expects a Hono instance.`,
             );
           }
-          factory = nextFactory;
+          registeredApp = app;
         };
       },
       preflight: () => toSummary(stage(), false),
       activate() {
         const staged = stage();
-        const overlayChanged = staged.entry !== null
-          ? registry.set(pluginId, staged.entry)
-          : registry.delete(pluginId);
+        let overlayChanged: boolean;
+        if (staged.entry !== null) {
+          const existing = entries.get(pluginId);
+          overlayChanged =
+            existing === undefined
+            || existing.app !== staged.entry.app
+            || existing.auth !== staged.entry.auth;
+          entries.set(pluginId, staged.entry);
+        } else {
+          overlayChanged = entries.delete(pluginId);
+        }
         return toSummary(staged, overlayChanged);
       },
     };
   }
 
   deactivate(pluginId: string): boolean {
-    return this.registry.delete(pluginId);
+    return this.entries.delete(pluginId);
   }
 
   commitChanges(): void {}

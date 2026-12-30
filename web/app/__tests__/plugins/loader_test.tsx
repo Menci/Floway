@@ -997,7 +997,7 @@ describe('syncWebPlugins', () => {
       throw new Error(`Unexpected fetch: ${url}`);
     }));
 
-    const loadTask = ensureContributionsResolved('panel', ['acme.race'], { registerUnknownFallback: false });
+    const loadTask = ensureContributionsResolved('panel', ['acme.race']);
     await waitFor(() => expect(observedSignal).toBeDefined());
     expect(observedSignal?.aborted).toBe(false);
 
@@ -1018,5 +1018,48 @@ describe('syncWebPlugins', () => {
     expect(getWebPluginClientState().plugins['acme.race']).toBeUndefined();
     expect(document.head.querySelectorAll('style[data-floway-plugin="acme.race"]')).toHaveLength(0);
     expect(i18n.hasResourceBundle('en', pluginLocaleNamespace('acme.race'))).toBe(false);
+  });
+
+  it('recovers a degraded unknown panel fallback when a subsequent syncWebPlugins sees the plugin enabled', async () => {
+    let runtimePlugins: PluginWebRuntimeEntry[] = [];
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost').pathname;
+      if (url === '/api/plugins/web-runtime') {
+        return Response.json({ plugins: runtimePlugins } satisfies PluginWebRuntimeResponse);
+      }
+      if (url === '/api/plugins/acme.toggled/sha-toggled-1/assets/web/index.mjs') {
+        return new Response(`
+          export default () => ({
+            setup(ctx) {
+              ctx.registerPanel(() => null);
+            },
+          });
+        `);
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }));
+
+    await ensureContributionsResolved('panel', ['acme.toggled']);
+    expect(getPluginPanelEntryForTesting('acme.toggled')).toEqual({ status: 'degraded' });
+
+    runtimePlugins = [{
+      id: 'acme.toggled',
+      name: 'Acme Toggled',
+      version: '1.0.0',
+      sha256: 'sha-toggled-1',
+      status: 'compatible',
+      serverStatus: 'active',
+      contributions: { panel: { title: 'Toggled' } },
+      entryUrl: '/api/plugins/acme.toggled/sha-toggled-1/assets/web/index.mjs',
+      styleUrls: [],
+      localeUrls: {},
+      diagnostics: [],
+    }];
+    await syncWebPlugins();
+    expect(getPluginPanelEntryForTesting('acme.toggled')).toMatchObject({
+      status: 'ready',
+      sha256: 'sha-toggled-1',
+    });
   });
 });

@@ -59,7 +59,6 @@ export {
 export type {
   PluginPanelFetch,
   PluginPanelProps,
-  PluginPanelTranslator,
 } from './panel.ts';
 export {
   arePluginDiagnosticsEqual,

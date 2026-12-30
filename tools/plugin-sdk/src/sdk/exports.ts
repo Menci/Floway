@@ -107,7 +107,6 @@ export {
   type PluginPanelContribution,
   type PluginPanelFetch,
   type PluginPanelProps,
-  type PluginPanelTranslator,
   type PluginRuntimeReport,
   type PluginSdkMeta,
   type PluginServerContext,

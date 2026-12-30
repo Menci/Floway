@@ -21,11 +21,9 @@ export { shellLoadingLabel } from './shell';
 export {
   createTypedTranslation,
   pluginLocaleNamespace,
-  useNamespaceTranslation,
   type CatalogTFunction,
   type CatalogTransProps,
   type CatalogTranslationKey,
   type FlattenCatalog,
-  type NamespaceTFunction,
 } from './translation';
 export { useLocale } from './use-locale';

@@ -108,7 +108,6 @@ import {
   type PluginPanelContribution,
   type PluginPanelFetch,
   type PluginPanelProps,
-  type PluginPanelTranslator,
   type PluginServerContext,
   type PluginStorageListOptions,
   type PluginStorageListPage,

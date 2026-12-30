@@ -30,6 +30,7 @@ import { PluginPanelSection } from './panel-section';
 import { usePluginSharedStyles } from './styles';
 import {
   mergePluginDiagnostics,
+  resolvePluginLocalizedText,
   type PluginRuntimeReport,
 } from '@floway-dev/gateway-plugins-shared';
 import { pageNavigation, slideBackNavigation } from '@floway-dev/web-lib';
@@ -268,7 +269,11 @@ export function PluginDetailPage({
 
         {plugin.enabled && plugin.manifest?.contributions.panel !== undefined && (
           <PluginPanelSection
-            panelTitle={plugin.manifest.contributions.panel.title ?? t('plugins.detail.sectionPanel')}
+            panelTitle={
+              plugin.manifest.contributions.panel.title !== undefined
+                ? resolvePluginLocalizedText(plugin.manifest.contributions.panel.title, i18n.language)
+                : t('plugins.detail.sectionPanel')
+            }
             pluginId={plugin.id}
             pluginSha256={plugin.sha256}
           />

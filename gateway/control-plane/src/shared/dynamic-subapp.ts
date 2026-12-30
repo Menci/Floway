@@ -1,12 +1,6 @@
 import { Hono, type Context, type ExecutionContext } from 'hono';
-import { HTTPException } from 'hono/http-exception';
 
-import { internalErrorResponse } from '@floway-dev/gateway-runtime';
-
-export const controlPlaneOnError = (error: Error, c: Context) =>
-  error instanceof HTTPException
-    ? c.json({ error: error.message }, error.status)
-    : internalErrorResponse(error, c);
+import { controlPlaneOnError } from './on-error.ts';
 
 interface WrapDynamicSubAppOptions {
   readonly mountPath: string;
@@ -30,11 +24,7 @@ export const wrapDynamicSubApp = <TVars extends object>(
   )
     .onError(controlPlaneOnError)
     .use('*', async (subC, next) => {
-      const vars = forwardedVars.get(subC.req.raw);
-      if (vars === undefined) {
-        throw new Error('Missing forwarded variables for dynamic sub-app request');
-      }
-      for (const [key, value] of Object.entries(vars)) {
+      for (const [key, value] of Object.entries(forwardedVars.get(subC.req.raw)!)) {
         subC.set(key, value);
       }
       await next();

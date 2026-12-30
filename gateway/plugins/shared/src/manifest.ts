@@ -78,7 +78,7 @@ const pluginControlRoutesContributionSchema = z.object({
 }).strict();
 
 const pluginPanelContributionSchema = z.object({
-  title: z.string().trim().min(1).exactOptional(),
+  title: pluginLocalizedTextSchema.exactOptional(),
 }).strict();
 
 const pluginContributionsSchema = z.object({
@@ -190,7 +190,7 @@ export interface PluginControlRoutesContributionInput {
   readonly auth?: PluginControlRoutesAuthPolicy;
 }
 export interface PluginPanelContribution {
-  readonly title?: string;
+  readonly title?: PluginLocalizedText;
 }
 export interface PluginContributions {
   readonly upstreams?: readonly PluginUpstreamContribution[];

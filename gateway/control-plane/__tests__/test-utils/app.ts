@@ -1,7 +1,6 @@
 import {
   ControlRoutesPluginDriver,
   createControlPlaneApp,
-  createPluginControlRoutesRegistry,
 } from '../../src/index.ts';
 import {
   serializeUpstreamBlueprint,
@@ -144,11 +143,11 @@ const createTestUpstreamPluginDriver = (
 const TEST_UPSTREAM_REGISTRATIONS = createMockControlPlaneRegistrations();
 
 export const testUpstreamRegistry = createUpstreamControlPlaneRegistry(TEST_UPSTREAM_REGISTRATIONS);
-const testControlRoutesRegistry = createPluginControlRoutesRegistry();
+const testControlRoutesDriver = new ControlRoutesPluginDriver();
 export const testPluginManager = new PluginManager(
   [
     createTestUpstreamPluginDriver(testUpstreamRegistry),
-    new ControlRoutesPluginDriver(testControlRoutesRegistry),
+    testControlRoutesDriver,
   ],
   { hostImport: createHostImport({}) },
 );
@@ -172,7 +171,7 @@ export const blueprintUpstreamRecord = (kind: UpstreamKind) =>
 export const testControlPlaneApp = createControlPlaneApp(
   testUpstreamRegistry,
   testPluginManager,
-  testControlRoutesRegistry,
+  testControlRoutesDriver,
 );
 
 const harness = createAppTestHarness({

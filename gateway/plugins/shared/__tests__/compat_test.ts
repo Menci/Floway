@@ -267,6 +267,20 @@ describe('host contract type registry & compatibility evaluation', () => {
     ]);
     expect(withUpstreamsWeb['@floway-dev/upstream-web']?.has('UpstreamWebRegistration')).toBe(true);
 
+    const withControlRoutesServer = collectRequiredHostContractTypes('server', {
+      controlRoutes: { auth: 'admin' },
+    });
+    expect(Object.keys(withControlRoutesServer)).toEqual(['@floway-dev/gateway-plugins-shared']);
+    expect(withControlRoutesServer['@floway-dev/gateway-plugins-shared']?.has('PluginControlRoutesVars')).toBe(true);
+    expect(withControlRoutesServer['@floway-dev/gateway-plugins-shared']?.has('PluginBaseContext')).toBe(true);
+
+    const withPanelWeb = collectRequiredHostContractTypes('web', {
+      panel: {},
+    });
+    expect(Object.keys(withPanelWeb)).toEqual(['@floway-dev/gateway-plugins-shared']);
+    expect(withPanelWeb['@floway-dev/gateway-plugins-shared']?.has('PluginPanelProps')).toBe(true);
+    expect(withPanelWeb['@floway-dev/gateway-plugins-shared']?.has('PluginBaseContext')).toBe(true);
+
     for (const side of ['server', 'web'] as const) {
       for (const specifier of Object.keys(collectDeclaredHostContractTypes(side))) {
         expect(isInternalHostModule(side, specifier)).toBe(false);

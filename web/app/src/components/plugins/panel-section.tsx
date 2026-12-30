@@ -2,14 +2,12 @@ import { Suspense, useEffect, useMemo } from 'react';
 
 import { flowaySessionHeader, getSessionToken } from '../../auth/session';
 import { useTranslation } from '../../i18n/translation';
-import { ensurePluginPanelResolved } from '../../plugins/loader';
 import {
+  ensurePluginPanelResolved,
   usePluginPanelEntry,
-  type PluginPanelComponent,
 } from '../../plugins/panel-driver';
 import { PluginErrorBoundary } from './error-boundary';
 import type { PluginPanelFetch } from '@floway-dev/gateway-plugins-shared';
-import { pluginLocaleNamespace, useNamespaceTranslation } from '@floway-dev/web-i18n';
 import {
   ContentLoadingScreen,
   SETTINGS_SECTION_HEADER_CLASS,
@@ -50,27 +48,6 @@ const createPluginPanelFetch = (apiBase: string): PluginPanelFetch =>
 
 export { createPluginPanelFetch as createPluginPanelFetchForTesting };
 
-function PluginPanelHost({
-  Component,
-  pluginId,
-}: {
-  readonly Component: PluginPanelComponent;
-  readonly pluginId: string;
-}) {
-  const { t } = useNamespaceTranslation(pluginLocaleNamespace(pluginId));
-  const apiBase = pluginControlRoutesBasePath(pluginId);
-  const panelFetch = useMemo(() => createPluginPanelFetch(apiBase), [apiBase]);
-
-  return (
-    <Component
-      apiBase={apiBase}
-      fetch={panelFetch}
-      pluginId={pluginId}
-      t={t}
-    />
-  );
-}
-
 export function PluginPanelSection({
   panelTitle,
   pluginId,
@@ -82,6 +59,8 @@ export function PluginPanelSection({
 }) {
   const { t } = useTranslation();
   const panelEntry = usePluginPanelEntry(pluginId);
+  const apiBase = pluginControlRoutesBasePath(pluginId);
+  const panelFetch = useMemo(() => createPluginPanelFetch(apiBase), [apiBase]);
 
   useEffect(() => {
     void ensurePluginPanelResolved(pluginId, { expectedSha256: pluginSha256 });
@@ -109,8 +88,9 @@ export function PluginPanelSection({
           showIssues={false}
         >
           <Suspense fallback={<ContentLoadingScreen label={t('common.loading')} />}>
-            <PluginPanelHost
-              Component={panelEntry.Component}
+            <panelEntry.Component
+              apiBase={apiBase}
+              fetch={panelFetch}
               pluginId={pluginId}
             />
           </Suspense>

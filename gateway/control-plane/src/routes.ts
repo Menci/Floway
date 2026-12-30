@@ -25,7 +25,7 @@ import { createGroup, deleteGroup, listGroups, setGroupMember, updateGroup } fro
 import { createAlias, deleteAlias, listAliases, updateAlias } from './model-aliases/routes.ts';
 import { controlPlaneModels } from './models/routes.ts';
 import { performanceOverview } from './performance/routes.ts';
-import type { PluginControlRoutesRegistry } from './plugins/control-routes-driver.ts';
+import type { ControlRoutesPluginDriver } from './plugins/control-routes-driver.ts';
 import { createPluginRoutes, createPluginSdkRoutes, PLUGINS_API_BASE_PATH } from './plugins/routes.ts';
 import { createProxy, deleteProxy, listAllBackoffs, listProxies, listProxyBackoffs, listProxyOptions, resetProxyBackoffs, testProxy, updateProxy } from './proxies/routes.ts';
 import { accessRecordBody, upstreamMetricsQuery, upstreamOptionsQuery, authLoginBody, changeOwnPasswordBody, clientSettingsOverridesBody, updateOwnEmailBody, updateOwnPreferencesBody, createAliasBody, createGroupBody, createKeyBody, createProxyBody, createUserBody, exportQuery, importBody, modelsQuery, oidcCompleteBody, passkeyLoginFinishBody, passkeyRegisterFinishBody, performanceQuery, proxyOptionsQuery, renamePasskeyBody, resetBackoffBody, reorderAccessRecordsBody, reorderUpstreamsBody, resolveAccessBody, rotateKeyBody, singleSignOnSettingsSchema, singleSignOnTestBody, siteSettingsBody, testProxyBody, tokenUsageOverviewQuery, tokenUsageQuery, updateAliasBody, updateGroupBody, updateKeyBody, updateProxyBody, updateUpstreamBody, updateUserBody, webSearchConfigSchema, webSearchUsageQuery } from './schemas.ts';
@@ -164,15 +164,13 @@ const createDynamicUpstreamActionRoutes = <Registrations extends readonly AnyUps
   >;
 };
 
-// Builds the control-plane route tree for the injected upstream and plugin
-// control-route registries and plugin manager. `Registrations` supplies the
-// static Hono RPC route schema for core paths and `/api/upstreams/<kind>/*`
-// sub-apps while runtime dispatch resolves active built-in and plugin
-// registrations from `registry`.
+// `Registrations` supplies the static Hono RPC schema for upstream routes and
+// `/api/upstreams/<kind>/*` sub-apps while runtime dispatch resolves active
+// built-in and plugin routes dynamically from `registry` and `controlRoutesDriver`.
 export const createControlPlaneRoutes = <const Registrations extends readonly AnyUpstreamControlPlaneRegistration[]>(
   registry: UpstreamControlPlaneRegistry<Registrations>,
   pluginManager: PluginManager,
-  controlRoutesRegistry: PluginControlRoutesRegistry,
+  controlRoutesDriver: ControlRoutesPluginDriver,
 ) => {
   const dynamicCreateUpstreamBodyValidator = validator(
     'json',
@@ -237,7 +235,7 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
     .use('/auth/*', controlPlaneAuthMiddleware)
     .post('/auth/logout', authLogout)
     .get('/auth/me', authMe)
-    .route(PLUGINS_API_BASE_PATH, createPluginRoutes(pluginManager, controlRoutesRegistry))
+    .route(PLUGINS_API_BASE_PATH, createPluginRoutes(pluginManager, controlRoutesDriver))
     .get('/api/client-settings', getClientSettings)
     .get('/api/keys', listKeys)
     .post('/api/keys', zValidator('json', createKeyBody), createKey)

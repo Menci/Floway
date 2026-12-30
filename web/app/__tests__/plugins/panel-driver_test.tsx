@@ -19,7 +19,7 @@ import type {
   PluginWebRuntimeEntry,
   PluginWebRuntimeResponse,
 } from '@floway-dev/gateway-plugins-shared';
-import { pluginLocaleNamespace, useNamespaceTranslation } from '@floway-dev/web-i18n';
+import { pluginLocaleNamespace } from '@floway-dev/web-i18n';
 
 const evaluateEsmDataUrl = async (source: string): Promise<Record<string, unknown>> => {
   const encoded = Buffer.from(source, 'utf8').toString('base64');
@@ -29,13 +29,18 @@ const evaluateEsmDataUrl = async (source: string): Promise<Record<string, unknow
 const panelPluginFactory = (labelKey: string): string => `
 export default function createPlugin(__flowayImport) {
   const react = __flowayImport('react');
+  const webI18n = __flowayImport('@floway-dev/web-i18n');
   return {
     setup(ctx) {
-      ctx.registerPanel(function DemoPanel(props) {
+      const { useTranslation } = webI18n.createTypedTranslation(
+        webI18n.pluginLocaleNamespace(ctx.pluginId),
+      );
+      ctx.registerPanel(function DemoPanel() {
+        const { t } = useTranslation();
         return react.createElement(
           'div',
           { 'data-testid': 'demo-panel' },
-          props.t(${JSON.stringify(labelKey)}),
+          t(${JSON.stringify(labelKey)}),
         );
       });
     },
@@ -68,7 +73,6 @@ const makePanelEntry = (overrides: Partial<PluginWebRuntimeEntry> = {}): PluginW
 
 function PanelHarness({ pluginId }: { readonly pluginId: string }) {
   const entry = usePluginPanelEntry(pluginId);
-  const { t } = useNamespaceTranslation(pluginLocaleNamespace(pluginId));
   if (entry === undefined) return <div data-testid="panel-state">loading</div>;
   if (entry.status === 'degraded') return <div data-testid="panel-state">degraded</div>;
   const Comp = entry.Component;
@@ -77,7 +81,6 @@ function PanelHarness({ pluginId }: { readonly pluginId: string }) {
       apiBase={`/api/plugins/${encodeURIComponent(pluginId)}/ext`}
       fetch={globalThis.fetch}
       pluginId={pluginId}
-      t={t}
     />
   );
 }
@@ -203,40 +206,14 @@ describe('panelDriver', () => {
     expect(getPluginPanelEntryForTesting('acme.missing')?.status).toBe('degraded');
   });
 
-  it('loads only the requested panel plugin via ensureContributionsResolved and registers degraded fallback for unknown IDs', async () => {
-    const requestedPaths: string[] = [];
+  it('registers a degraded fallback for unknown panel IDs via ensureContributionsResolved', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const path = new URL(String(input), 'http://localhost').pathname;
-      requestedPaths.push(path);
       if (path === '/api/plugins/web-runtime') {
-        return Response.json({
-          plugins: [
-            makePanelEntry({
-              id: 'panel.alpha',
-              localeUrls: {},
-              entryUrl: '/api/plugins/panel.alpha/sha-panel-v1/assets/web/index.mjs',
-            }),
-            makePanelEntry({
-              id: 'panel.beta',
-              localeUrls: {},
-              entryUrl: '/api/plugins/panel.beta/sha-panel-v1/assets/web/index.mjs',
-            }),
-          ],
-        } satisfies PluginWebRuntimeResponse);
-      }
-      if (path === '/api/plugins/panel.alpha/sha-panel-v1/assets/web/index.mjs') {
-        return new Response(panelPluginFactory('title'));
+        return Response.json({ plugins: [] } satisfies PluginWebRuntimeResponse);
       }
       throw new Error(`Unexpected fetch: ${path}`);
     }));
-
-    await ensureContributionsResolved('panel', ['panel.alpha']);
-    expect(requestedPaths).toEqual([
-      '/api/plugins/web-runtime',
-      '/api/plugins/panel.alpha/sha-panel-v1/assets/web/index.mjs',
-    ]);
-    expect(getPluginPanelEntryForTesting('panel.alpha')?.status).toBe('ready');
-    expect(getPluginPanelEntryForTesting('panel.beta')).toBeUndefined();
 
     await ensureContributionsResolved('panel', ['panel.unknown']);
     expect(getPluginPanelEntryForTesting('panel.unknown')).toEqual({

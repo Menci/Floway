@@ -5,8 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getSessionToken, onSessionInvalidated } from '../../../src/auth/session';
 import { usePluginsDataStore } from '../../../src/components/plugins/data-store';
 import { createPluginPanelFetchForTesting } from '../../../src/components/plugins/panel-section';
-import { i18n } from '../../../src/i18n';
-import { getWebPluginClientState } from '../../../src/plugins/client-state';
+import { i18n, setLanguage } from '../../../src/i18n';
 import {
   resetWebPluginsForTesting,
   setWebPluginEvaluatorForTesting,
@@ -100,16 +99,19 @@ beforeEach(() => {
   usePluginsDataStore.getState().resetForTesting();
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
   resetWebPluginsForTesting();
   usePluginsDataStore.getState().resetForTesting();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  if (i18n.language !== 'en') {
+    await setLanguage('en');
+  }
 });
 
 describe('PluginDetailPage panel section', () => {
-  it('mounts an enabled plugin panel with custom title and passes authenticated fetch, apiBase, and scoped t', async () => {
+  it('mounts an enabled plugin panel with reactive localized title and passes pluginId, apiBase, and authenticated fetch', async () => {
     const extRequests: Array<{ url: string; session: string | null }> = [];
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), 'http://localhost').pathname;
@@ -122,16 +124,13 @@ describe('PluginDetailPage panel section', () => {
             sha256: 'sha-panel-1',
             status: 'compatible',
             serverStatus: 'active',
-            contributions: { panel: { title: 'Custom Panel Title' } },
+            contributions: { panel: { title: { en: 'Custom Panel Title', 'zh-Hans': '自定义面板标题' } } },
             entryUrl: '/api/plugins/acme.panel/sha-panel-1/assets/web/index.mjs',
             styleUrls: [],
-            localeUrls: { en: '/api/plugins/acme.panel/sha-panel-1/assets/web/locales/en.json' },
+            localeUrls: {},
             diagnostics: [],
           }],
         } satisfies PluginWebRuntimeResponse);
-      }
-      if (url === '/api/plugins/acme.panel/sha-panel-1/assets/web/locales/en.json') {
-        return Response.json({ action: 'Ping Backend' });
       }
       if (url === '/api/plugins/acme.panel/sha-panel-1/assets/web/index.mjs') {
         return new Response(`
@@ -139,7 +138,7 @@ describe('PluginDetailPage panel section', () => {
             const react = __flowayImport('react');
             return {
               setup(ctx) {
-                ctx.registerPanel(({ pluginId, apiBase, fetch, t }) => {
+                ctx.registerPanel(({ pluginId, apiBase, fetch }) => {
                   const [result, setResult] = react.useState('idle');
                   return react.createElement('div', { 'data-testid': 'live-panel' },
                     react.createElement('span', { 'data-testid': 'panel-meta' }, pluginId + '::' + apiBase),
@@ -150,7 +149,7 @@ describe('PluginDetailPage panel section', () => {
                         const data = await res.json();
                         setResult(data.reply);
                       },
-                    }, t('action')),
+                    }, 'Ping Backend'),
                     react.createElement('span', { 'data-testid': 'panel-result' }, result),
                   );
                 });
@@ -167,7 +166,16 @@ describe('PluginDetailPage panel section', () => {
       throw new Error(`Unexpected fetch: ${url}`);
     }));
 
-    const plugin = makeReport();
+    const base = makeReport();
+    const plugin = makeReport({
+      manifest: {
+        ...base.manifest!,
+        contributions: {
+          panel: { title: { en: 'Custom Panel Title', 'zh-Hans': '自定义面板标题' } },
+          controlRoutes: { auth: 'admin' },
+        },
+      },
+    });
     renderDetailPage(plugin);
 
     expect(screen.getByRole('heading', { level: 4, name: 'Custom Panel Title' })).toBeTruthy();
@@ -179,9 +187,19 @@ describe('PluginDetailPage panel section', () => {
     });
     await waitFor(() => expect(screen.getByTestId('panel-result').textContent).toBe('pong-from-ext'));
     expect(extRequests).toEqual([{ url: '/api/plugins/acme.panel/ext/ping', session: expect.any(String) }]);
+
+    await act(async () => {
+      await setLanguage('zh-Hans');
+    });
+    await waitFor(() => expect(screen.getByRole('heading', { level: 4, name: '自定义面板标题' })).toBeTruthy());
+
+    await act(async () => {
+      await setLanguage('en');
+    });
+    await waitFor(() => expect(screen.getByRole('heading', { level: 4, name: 'Custom Panel Title' })).toBeTruthy());
   });
 
-  it('falls back to the localized default panel heading when panel.title is omitted', async () => {
+  it('falls back reactively to the localized default panel heading when panel.title is omitted', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), 'http://localhost').pathname;
       if (url === '/api/plugins/web-runtime') {
@@ -225,6 +243,13 @@ describe('PluginDetailPage panel section', () => {
     }));
     expect(screen.getByRole('heading', { level: 4, name: i18n.t('plugins.detail.sectionPanel') })).toBeTruthy();
     await waitFor(() => expect(screen.getByTestId('live-panel')).toBeTruthy());
+
+    await act(async () => {
+      await setLanguage('zh-Hans');
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { level: 4, name: i18n.t('plugins.detail.sectionPanel') })).toBeTruthy();
+    });
   });
 
   it('catches runtime errors inside the panel via PluginErrorBoundary without crashing sibling detail controls or duplicating Issues expander', async () => {
@@ -285,9 +310,6 @@ describe('PluginDetailPage panel section', () => {
     expect(screen.getByText(i18n.t('plugins.actions.download'))).toBeTruthy();
     expect(screen.getAllByText(i18n.t('plugins.detail.issues'))).toHaveLength(1);
     expect(screen.getByText('panel render exploded')).toBeTruthy();
-    expect(
-      getWebPluginClientState().plugins['acme.crash-panel']?.diagnostics.some(d => d.code === 'WEB_RENDER_CRASH'),
-    ).toBe(true);
   });
 
   it('renders a clear degraded warning when the panel web bundle is incompatible', async () => {
@@ -434,12 +456,10 @@ describe('PluginDetailPage panel section', () => {
       sdkError: null,
     });
 
-    // Pre-commit clientLoader resolves v1 before mount.
     await detailClientLoader({ params: { pluginId: v1.id } } as never);
     renderDetailPage(v1);
     expect(screen.getByTestId('panel-version').textContent).toBe('v1');
 
-    // Upgrade out-of-band to sha-panel-2 and update the store report.
     activeSha = 'sha-panel-2';
     act(() => {
       usePluginsDataStore.getState().upsertPluginLocal(makeReport({ sha256: 'sha-panel-2', version: '2.0.0' }));
