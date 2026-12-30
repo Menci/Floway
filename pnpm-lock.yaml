@@ -690,6 +690,9 @@ importers:
       '@floway-dev/gateway-contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@floway-dev/gateway-plugins-shared':
+        specifier: workspace:*
+        version: link:../plugins/shared
       '@floway-dev/json-shared':
         specifier: workspace:*
         version: link:../../libs/json/shared

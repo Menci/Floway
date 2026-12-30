@@ -8,15 +8,18 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
   hostContractEpoch: HOST_CONTRACT_EPOCH,
   packages: {
     '@floway-dev/gateway-plugins-shared': {
-      PluginBaseContext: 'fe5641e12b',
+      PluginBaseContext: '4483b2ff05',
+      PluginFileStore: 'ac17799b77',
+      PluginKvStore: 'a7918e1ad9',
       PluginModule: '2befe5819c',
+      PluginServerContext: '3961545f29',
     },
     '@floway-dev/gateway-repo': {
-      '*': '9b874a6fe4',
+      '*': 'd6c9437221',
       OPENAI_RESPONSES_REFRESH_GRANULARITY_MS: '78e0158fa0',
       SEED_ADMIN_USER_ID: '669cb29fef',
       SPILLED_FILE_STAGE_GRACE_MS: '78e0158fa0',
-      SqlRepo: '69769c6e70',
+      SqlRepo: 'b9d4313348',
       cloneStoredOpenAIResponsesItem: 'a12d211787',
       cloneStoredOpenAIResponsesSnapshot: '08b319654a',
       compareOpenAIResponsesItemsByFreshness: 'd4d7bae316',

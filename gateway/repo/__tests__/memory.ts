@@ -12,6 +12,7 @@ import {
   type OpenAIResponsesContentHasher,
 } from '../src/openai-responses/hash.ts';
 import { quantizeOpenAIResponsesRefreshedAt, OPENAI_RESPONSES_REFRESH_GRANULARITY_MS, openaiResponsesStateCutoff } from '../src/openai-responses/retention.ts';
+import { compareUtf8Bytes } from '../src/plugin-storage-sql.ts';
 import { SEED_ADMIN_USER_ID } from '../src/seed-admin.ts';
 import { generateSessionToken } from '../src/session-tokens.ts';
 import { proxyDialBackoffMaxShift } from '../src/sql.ts';
@@ -48,7 +49,11 @@ import type {
   PerformanceRepo,
   PerformanceOverviewQueryOptions,
   PerformanceSliceQuery,
+  PluginFileDeleteResult,
+  PluginKvIncrementTtl,
+  PluginStorageListQuery,
   PluginsRepo,
+  PluginStorageRepo,
   ProxyBackoffRepo,
   ProxyDialBackoffPolicy,
   ProxyRecord,
@@ -74,6 +79,8 @@ import type {
   StoredOpenAIResponsesItem,
   StoredOpenAIResponsesSnapshot,
   StoredPluginEvaluation,
+  StoredPluginFileEntry,
+  StoredPluginKvEntry,
   StoredPluginRecord,
   StoredUpstreamMeta,
   StoredUpstreamRecord,
@@ -143,6 +150,10 @@ import {
   type WebSearchConfig,
   type WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
+import type {
+  PluginKvConditionalWriteResult,
+  PluginStorageListPage,
+} from '@floway-dev/gateway-plugins-shared';
 import {
   addDecimalStrings,
   type BillingMetric,
@@ -2257,6 +2268,17 @@ class MemorySpilledFilesRepo implements SpilledFilesRepo {
     claimedAt: number | null;
   }>();
 
+  retire(fileKey: string): void {
+    if (this.files.has(fileKey)) {
+      throw new Error(`UNIQUE constraint failed: spilled_files.file_key (${fileKey})`);
+    }
+    this.files.set(fileKey, {
+      collectAfter: 0,
+      claimToken: null,
+      claimedAt: null,
+    });
+  }
+
   stageInboundPack(
     fileKey: string,
     _apiKeyId: string,
@@ -2396,6 +2418,266 @@ class MemoryPluginsRepo implements PluginsRepo {
 
   deleteById(id: string): Promise<boolean> {
     return Promise.resolve(this.store.delete(id));
+  }
+}
+
+class MemoryPluginStorageRepo implements PluginStorageRepo {
+  private readonly kv = new Map<string, Map<string, StoredPluginKvEntry>>();
+  private readonly files = new Map<string, Map<string, StoredPluginFileEntry>>();
+
+  constructor(private readonly spilledFiles: MemorySpilledFilesRepo) {}
+
+  private getOrCreateBucket<T>(buckets: Map<string, Map<string, T>>, pluginId: string): Map<string, T> {
+    let bucket = buckets.get(pluginId);
+    if (bucket === undefined) {
+      bucket = new Map();
+      buckets.set(pluginId, bucket);
+    }
+    return bucket;
+  }
+
+  private getLiveEntry<T extends { readonly expiresAt: number | null }>(
+    buckets: Map<string, Map<string, T>>,
+    pluginId: string,
+    key: string,
+    nowMs: number,
+  ): T | null {
+    const entry = buckets.get(pluginId)?.get(key);
+    if (entry === undefined) return null;
+    if (entry.expiresAt !== null && entry.expiresAt <= nowMs) return null;
+    return { ...entry };
+  }
+
+  private listEntries<T extends { readonly key: string; readonly expiresAt: number | null }>(
+    buckets: Map<string, Map<string, T>>,
+    pluginId: string,
+    options: PluginStorageListQuery,
+    nowMs: number,
+  ): PluginStorageListPage<T> {
+    const bucket = buckets.get(pluginId);
+    if (bucket === undefined) return { items: [], nextCursor: null };
+    const prefix = options.prefix !== undefined && options.prefix.length > 0
+      ? options.prefix.toWellFormed()
+      : '';
+    const cursor = options.cursor;
+    const entries = [...bucket.values()]
+      .filter(entry => (entry.expiresAt === null || entry.expiresAt > nowMs)
+        && (prefix.length === 0 || entry.key.toWellFormed().startsWith(prefix))
+        && (cursor === undefined || compareUtf8Bytes(entry.key, cursor) > 0))
+      .sort((a, b) => compareUtf8Bytes(a.key, b.key))
+      .map(entry => ({ ...entry }));
+    const hasMore = entries.length > options.limit;
+    const items = hasMore ? entries.slice(0, options.limit) : entries;
+    return {
+      items,
+      nextCursor: hasMore ? items[options.limit - 1]!.key : null,
+    };
+  }
+
+  private takeExpired<T extends { readonly key: string; readonly expiresAt: number | null }>(
+    buckets: Map<string, Map<string, T>>,
+    nowMs: number,
+    limit: number,
+  ): T[] {
+    const expired: Array<{ pluginId: string; entry: T; expiresAt: number }> = [];
+    for (const [pluginId, bucket] of buckets) {
+      for (const entry of bucket.values()) {
+        if (entry.expiresAt !== null && entry.expiresAt <= nowMs) {
+          expired.push({ pluginId, entry, expiresAt: entry.expiresAt });
+        }
+      }
+    }
+    expired.sort(
+      (a, b) => a.expiresAt - b.expiresAt
+        || compareUtf8Bytes(a.pluginId, b.pluginId)
+        || compareUtf8Bytes(a.entry.key, b.entry.key),
+    );
+    const targets = expired.slice(0, limit);
+    for (const target of targets) {
+      buckets.get(target.pluginId)?.delete(target.entry.key);
+    }
+    return targets.map(target => target.entry);
+  }
+
+  kvGet(pluginId: string, key: string, nowMs: number): Promise<StoredPluginKvEntry | null> {
+    return Promise.resolve(this.getLiveEntry(this.kv, pluginId, key, nowMs));
+  }
+
+  kvSet(
+    pluginId: string,
+    key: string,
+    valueJson: string,
+    expiresAt: number | null,
+    nowMs: number,
+  ): Promise<number> {
+    const bucket = this.getOrCreateBucket(this.kv, pluginId);
+    const existing = bucket.get(key);
+    const expired = existing === undefined || (existing.expiresAt !== null && existing.expiresAt <= nowMs);
+    const version = expired ? 1 : existing.version + 1;
+    bucket.set(key, { key, valueJson, version, expiresAt, updatedAt: nowMs });
+    return Promise.resolve(version);
+  }
+
+  kvSetIfAbsent(
+    pluginId: string,
+    key: string,
+    valueJson: string,
+    expiresAt: number | null,
+    nowMs: number,
+  ): Promise<PluginKvConditionalWriteResult> {
+    const bucket = this.getOrCreateBucket(this.kv, pluginId);
+    const existing = bucket.get(key);
+    if (existing !== undefined && (existing.expiresAt === null || existing.expiresAt > nowMs)) {
+      return Promise.resolve({ ok: false });
+    }
+    bucket.set(key, { key, valueJson, version: 1, expiresAt, updatedAt: nowMs });
+    return Promise.resolve({ ok: true, version: 1 });
+  }
+
+  kvCompareAndSet(
+    pluginId: string,
+    key: string,
+    expectedVersion: number,
+    valueJson: string,
+    expiresAt: number | null | undefined,
+    nowMs: number,
+  ): Promise<PluginKvConditionalWriteResult> {
+    const bucket = this.kv.get(pluginId);
+    const existing = bucket?.get(key);
+    if (
+      existing === undefined
+      || existing.version !== expectedVersion
+      || (existing.expiresAt !== null && existing.expiresAt <= nowMs)
+    ) {
+      return Promise.resolve({ ok: false });
+    }
+    const version = existing.version + 1;
+    const nextExpiresAt = expiresAt === undefined ? existing.expiresAt : expiresAt;
+    bucket!.set(key, { key, valueJson, version, expiresAt: nextExpiresAt, updatedAt: nowMs });
+    return Promise.resolve({ ok: true, version });
+  }
+
+  kvIncrement(
+    pluginId: string,
+    key: string,
+    delta: number,
+    ttl: PluginKvIncrementTtl | null,
+    nowMs: number,
+  ): Promise<number> {
+    const bucket = this.getOrCreateBucket(this.kv, pluginId);
+    const existing = bucket.get(key);
+    const expired = existing === undefined || (existing.expiresAt !== null && existing.expiresAt <= nowMs);
+    if (expired) {
+      const next = delta === 0 ? 0 : delta;
+      bucket.set(key, {
+        key,
+        valueJson: JSON.stringify(next),
+        version: 1,
+        expiresAt: ttl?.expiresAt ?? null,
+        updatedAt: nowMs,
+      });
+      return Promise.resolve(next);
+    }
+
+    const parsed: unknown = JSON.parse(existing.valueJson);
+    if (typeof parsed !== 'number' || !Number.isFinite(parsed)) {
+      return Promise.reject(new TypeError(
+        `KV entry "${key}" cannot be incremented because its current value is not a finite number or overflowed`,
+      ));
+    }
+    const sum = parsed + delta;
+    if (!Number.isFinite(sum)) {
+      return Promise.reject(new TypeError(
+        `KV entry "${key}" cannot be incremented because its current value is not a finite number or overflowed`,
+      ));
+    }
+    const next = sum === 0 ? 0 : sum;
+    const nextExpiresAt = ttl?.mode === 'reset'
+      ? ttl.expiresAt
+      : existing.expiresAt;
+    bucket.set(key, {
+      key,
+      valueJson: JSON.stringify(next),
+      version: existing.version + 1,
+      expiresAt: nextExpiresAt,
+      updatedAt: nowMs,
+    });
+    return Promise.resolve(next);
+  }
+
+  kvDelete(pluginId: string, key: string, nowMs: number): Promise<boolean> {
+    const bucket = this.kv.get(pluginId);
+    const existing = bucket?.get(key);
+    if (existing === undefined) return Promise.resolve(false);
+    bucket!.delete(key);
+    return Promise.resolve(existing.expiresAt === null || existing.expiresAt > nowMs);
+  }
+
+  kvList(
+    pluginId: string,
+    options: PluginStorageListQuery,
+    nowMs: number,
+  ): Promise<PluginStorageListPage<StoredPluginKvEntry>> {
+    return Promise.resolve(this.listEntries(this.kv, pluginId, options, nowMs));
+  }
+
+  kvDeleteExpired(nowMs: number, limit: number): Promise<number> {
+    return Promise.resolve(this.takeExpired(this.kv, nowMs, limit).length);
+  }
+
+  fileGet(pluginId: string, key: string, nowMs: number): Promise<StoredPluginFileEntry | null> {
+    return Promise.resolve(this.getLiveEntry(this.files, pluginId, key, nowMs));
+  }
+
+  filePut(pluginId: string, entry: StoredPluginFileEntry): Promise<void> {
+    const bucket = this.getOrCreateBucket(this.files, pluginId);
+    const existing = bucket.get(entry.key);
+    bucket.set(entry.key, { ...entry });
+    if (existing !== undefined && existing.storageKey !== entry.storageKey) {
+      this.spilledFiles.retire(existing.storageKey);
+    }
+    return Promise.resolve();
+  }
+
+  fileDelete(pluginId: string, key: string, nowMs: number): Promise<PluginFileDeleteResult> {
+    const bucket = this.files.get(pluginId);
+    const existing = bucket?.get(key);
+    if (existing === undefined) {
+      return Promise.resolve({ deleted: false, storageKey: null });
+    }
+    bucket!.delete(key);
+    this.spilledFiles.retire(existing.storageKey);
+    return Promise.resolve({
+      deleted: existing.expiresAt === null || existing.expiresAt > nowMs,
+      storageKey: existing.storageKey,
+    });
+  }
+
+  fileList(
+    pluginId: string,
+    options: PluginStorageListQuery,
+    nowMs: number,
+  ): Promise<PluginStorageListPage<StoredPluginFileEntry>> {
+    return Promise.resolve(this.listEntries(this.files, pluginId, options, nowMs));
+  }
+
+  fileDeleteExpired(nowMs: number, limit: number): Promise<string[]> {
+    const expired = this.takeExpired(this.files, nowMs, limit);
+    for (const entry of expired) {
+      this.spilledFiles.retire(entry.storageKey);
+    }
+    return Promise.resolve(expired.map(entry => entry.storageKey));
+  }
+
+  deleteAllForPlugin(pluginId: string): Promise<string[]> {
+    this.kv.delete(pluginId);
+    const fileMap = this.files.get(pluginId);
+    const storageKeys = fileMap !== undefined ? [...fileMap.values()].map(entry => entry.storageKey) : [];
+    for (const storageKey of storageKeys) {
+      this.spilledFiles.retire(storageKey);
+    }
+    this.files.delete(pluginId);
+    return Promise.resolve(storageKeys);
   }
 }
 
@@ -2840,6 +3122,7 @@ export class InMemoryRepo implements Repo {
   scheduledMaintenance: ScheduledMaintenanceRepo;
   agentSetup: AgentSetupRepository;
   plugins: PluginsRepo;
+  pluginStorage: PluginStorageRepo;
 
   readUserDirectory(): Promise<UserDirectory> {
     const users = this.users.snapshot();
@@ -2917,8 +3200,10 @@ export class InMemoryRepo implements Repo {
     this.openaiResponsesItems = new MemoryOpenAIResponsesItemsRepo(this.apiKeys, this.clientSettings, this.expirationSweeps);
     this.openaiResponsesSnapshots = new MemoryOpenAIResponsesSnapshotsRepo(this.apiKeys, this.clientSettings, this.expirationSweeps);
     this.upstreamResponsesState = new MemoryUpstreamResponsesStateRepo();
-    this.spilledFiles = new MemorySpilledFilesRepo();
+    const spilledFiles = new MemorySpilledFilesRepo();
+    this.spilledFiles = spilledFiles;
     this.agentSetup = new MemoryAgentSetupRepo();
     this.plugins = new MemoryPluginsRepo();
+    this.pluginStorage = new MemoryPluginStorageRepo(spilledFiles);
   }
 }

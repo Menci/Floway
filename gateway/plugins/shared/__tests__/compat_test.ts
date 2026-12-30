@@ -231,6 +231,16 @@ describe('host contract type registry & compatibility evaluation', () => {
     expect(Object.keys(minimalServer)).toEqual(['@floway-dev/gateway-plugins-shared']);
     expect([...minimalServer['@floway-dev/gateway-plugins-shared']!].sort()).toEqual([
       'PluginBaseContext',
+      'PluginFileStore',
+      'PluginKvStore',
+      'PluginModule',
+      'PluginServerContext',
+    ]);
+
+    const minimalWeb = collectRequiredHostContractTypes('web', {});
+    expect(Object.keys(minimalWeb)).toEqual(['@floway-dev/gateway-plugins-shared']);
+    expect([...minimalWeb['@floway-dev/gateway-plugins-shared']!].sort()).toEqual([
+      'PluginBaseContext',
       'PluginModule',
     ]);
 

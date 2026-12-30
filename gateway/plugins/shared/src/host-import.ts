@@ -12,14 +12,11 @@
 //   `internalHostModules` in the plugin manifest.
 
 import type { PluginSide } from './report.ts';
+import type { PluginBaseContext } from '@floway-dev/plugin-contracts';
 
 export type HostModuleLevel = 'standard' | 'internal';
 
 export type HostImportFn = (specifier: string) => Readonly<Record<string, unknown>>;
-
-export interface PluginBaseContext {
-  readonly pluginId: string;
-}
 
 export interface PluginModule<TContext extends PluginBaseContext = PluginBaseContext> {
   readonly setup: (ctx: TContext) => void | Promise<void>;

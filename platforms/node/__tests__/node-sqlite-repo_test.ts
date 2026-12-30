@@ -1,8 +1,9 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 
 import { applyMigrations } from '../src/migrate.ts';
 import { createNodeSqliteDatabase } from '../src/node-sqlite-database.ts';
 import { SqlRepo } from '@floway-dev/gateway-repo';
+import type { SqlBindValue, SqlDatabase } from '@floway-dev/platform';
 import { assertEquals } from '@floway-dev/test-utils';
 import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
 
@@ -15,10 +16,10 @@ import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
 // instance sees them while leaving no file to unlink — node:sqlite holds the
 // handle open for the process lifetime, which makes tempfile cleanup fail on
 // Windows.
-const withRepo = async (fn: (repo: SqlRepo) => Promise<void>): Promise<void> => {
+const withRepo = async (fn: (repo: SqlRepo, db: SqlDatabase) => Promise<void>): Promise<void> => {
   const db = createNodeSqliteDatabase(':memory:');
   await applyMigrations(db);
-  await fn(new SqlRepo(db));
+  await fn(new SqlRepo(db), db);
 };
 
 const seedKey = (repo: SqlRepo): Promise<void> => repo.apiKeys.save({
@@ -152,4 +153,58 @@ test('repository JSON codecs round-trip upstream, alias, and OpenAI Responses st
   assertEquals(cachedModels[0]?.model.options.vendorDialect, 'qwen');
   assertEquals((await repo.modelAliases.getById('alias_node'))?.announcedMetadata, { limits: { max_output_tokens: 4096 } });
   assertEquals((await repo.openaiResponsesSnapshots.lookup('key_node', 'resp_node', 0))?.itemIds, ['msg-a', 'msg-b']);
+}));
+
+test('pluginStorage preserves exact large integers and lone-surrogate prefixes on node:sqlite, and uses indexes without temp B-trees', () => withRepo(async (repo, db) => {
+  // Exact SQLite integer arithmetic above 10^15 where binding JS numbers as REAL
+  // would truncate via json(REAL) %!.15g formatting.
+  await repo.pluginStorage.kvSet('plugin.node', 'big-max', String(Number.MAX_SAFE_INTEGER - 1), null, 1000);
+  expect(await repo.pluginStorage.kvIncrement('plugin.node', 'big-max', 1, null, 1100)).toBe(Number.MAX_SAFE_INTEGER);
+
+  await repo.pluginStorage.kvSet('plugin.node', 'a\uFFFD/lone', '6', null, 1000);
+  expect((await repo.pluginStorage.kvList('plugin.node', { prefix: 'a\uD800', limit: 50 }, 1000)).items.map(e => e.key)).toEqual(['a\uFFFD/lone']);
+
+  const explainProductionQuery = async (runQuery: () => Promise<unknown>): Promise<string> => {
+    const captured: Array<{ readonly sql: string; readonly params: readonly SqlBindValue[] }> = [];
+    const origPrepare = db.prepare.bind(db);
+    const spy = vi.spyOn(db, 'prepare').mockImplementation(sql => {
+      const stmt = origPrepare(sql);
+      return {
+        bind(...values: SqlBindValue[]) {
+          captured.push({ sql, params: values });
+          return stmt.bind(...values);
+        },
+        first: () => stmt.first(),
+        all: () => stmt.all(),
+        run: () => stmt.run(),
+      };
+    });
+    try {
+      await runQuery();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(captured).toHaveLength(1);
+    const { sql, params } = captured[0]!;
+    const plan = await db.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(...params).all<{ detail: string }>();
+    return plan.results.map(r => r.detail).join('\n');
+  };
+
+  const listPrefixCursorDetails = await explainProductionQuery(() =>
+    repo.pluginStorage.kvList('plugin.node', { prefix: 'p%1/', cursor: 'p%1/a', limit: 50 }, 1000));
+  expect(listPrefixCursorDetails).toMatch(/SEARCH plugin_kv USING INDEX .+ \(plugin_id=\? AND key>\? AND key<\?\)/);
+  expect(listPrefixCursorDetails).not.toMatch(/TEMP B-TREE/i);
+
+  const listCursorDetails = await explainProductionQuery(() =>
+    repo.pluginStorage.kvList('plugin.node', { cursor: 'p%1/a', limit: 50 }, 1000));
+  expect(listCursorDetails).toMatch(/SEARCH plugin_kv USING INDEX .+ \(plugin_id=\? AND key>\?\)/);
+  expect(listCursorDetails).not.toMatch(/TEMP B-TREE/i);
+
+  const kvSweepDetails = await explainProductionQuery(() => repo.pluginStorage.kvDeleteExpired(5000, 500));
+  expect(kvSweepDetails).toMatch(/COVERING INDEX idx_plugin_kv_expires_at/);
+  expect(kvSweepDetails).not.toMatch(/TEMP B-TREE/i);
+
+  const fileSweepDetails = await explainProductionQuery(() => repo.pluginStorage.fileDeleteExpired(5000, 500));
+  expect(fileSweepDetails).toMatch(/COVERING INDEX idx_plugin_files_expires_at/);
+  expect(fileSweepDetails).not.toMatch(/TEMP B-TREE/i);
 }));

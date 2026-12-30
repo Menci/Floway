@@ -260,3 +260,52 @@ test('sweepUpstreamResponsesState drains expired rows while keeping live rows', 
     expiresAt: 10_000,
   });
 });
+
+test('scheduled maintenance sweeps expired plugin KV entries and file blobs while keeping live entries', async () => {
+  const now = Date.UTC(2026, 6, 23, 12);
+  vi.useFakeTimers();
+  vi.setSystemTime(now);
+
+  const db = await createSqliteTestDb();
+  const repo = new SqlRepo(db);
+  initRepo(repo);
+  const files = new MemoryFileStore();
+  initFileStore(files);
+  initImageCacheStore({ async get() { return null; }, async put() {}, async sweepExpired() {} });
+  initDumpStore(new FileDumpStore(db, files));
+
+  await repo.pluginStorage.kvSet('plugin.a', 'boundary', '"gone-now"', now, now - 1000);
+  await repo.pluginStorage.kvSet('plugin.a', 'live', '"keep"', now + 1000, now - 1000);
+
+  const expiredBlobKey = 'plugins-data/plugin.a/expired-hash';
+  const liveBlobKey = 'plugins-data/plugin.a/live-hash';
+  await files.put(expiredBlobKey, new Uint8Array([1]));
+  await files.put(liveBlobKey, new Uint8Array([2]));
+
+  await repo.pluginStorage.filePut('plugin.a', {
+    key: 'expired.bin',
+    storageKey: expiredBlobKey,
+    contentType: 'application/octet-stream',
+    sizeBytes: 1,
+    expiresAt: now,
+    updatedAt: now - 1000,
+  });
+  await repo.pluginStorage.filePut('plugin.a', {
+    key: 'live.bin',
+    storageKey: liveBlobKey,
+    contentType: 'application/octet-stream',
+    sizeBytes: 1,
+    expiresAt: now + 1000,
+    updatedAt: now - 1000,
+  });
+
+  await runScheduledMaintenance('TEST', () => {});
+
+  expect(await repo.pluginStorage.kvGet('plugin.a', 'boundary', 0)).toBeNull();
+  expect(await repo.pluginStorage.kvGet('plugin.a', 'live', now)).not.toBeNull();
+
+  expect(await repo.pluginStorage.fileGet('plugin.a', 'expired.bin', 0)).toBeNull();
+  expect(await files.get(expiredBlobKey)).toBeNull();
+  expect(await repo.pluginStorage.fileGet('plugin.a', 'live.bin', now)).not.toBeNull();
+  expect(await files.get(liveBlobKey)).toEqual(new Uint8Array([2]));
+});

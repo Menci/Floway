@@ -20,14 +20,16 @@ import {
   HOST_CONTRACT_EPOCH,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
   type HostCompatTable,
-  type PluginBaseContext,
   type PluginManifest,
+  type PluginServerContext,
   type PluginUsageRef,
 } from '@floway-dev/gateway-plugins-shared';
+import { initRepo } from '@floway-dev/gateway-repo';
 import { InMemoryRepo, saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
+import { initFileStore } from '@floway-dev/platform';
 import { MemoryFileStore } from '@floway-dev/test-utils';
 
-interface FakePluginContext extends PluginBaseContext {
+interface FakePluginContext extends PluginServerContext {
   readonly registerItem: (kind: string) => void;
 }
 
@@ -217,7 +219,7 @@ const makeManifest = (overrides: Partial<PluginManifest> = {}): PluginManifest =
 };
 
 const createInMemoryLoader = (
-  handlers: Readonly<Record<string, (ctx: FakePluginContext) => void>>,
+  handlers: Readonly<Record<string, (ctx: FakePluginContext) => void | Promise<void>>>,
   evictSpy?: (pluginId: string, sha256: string) => void,
 ): PluginServerLoader => ({
   loadServerModule({ pluginId, source }) {
@@ -231,7 +233,7 @@ const createInMemoryLoader = (
     const handler = handlers[pluginId];
     return Promise.resolve({
       setup(ctx) {
-        handler?.(ctx as FakePluginContext);
+        return handler?.(ctx as FakePluginContext);
       },
     });
   },
@@ -926,5 +928,92 @@ describe('PluginManager', () => {
       deleteFailSpy.mockRestore();
       consoleSpy.mockRestore();
     }
+  });
+
+  test('blocks storage I/O during both validateArchive and eager installOrUpdate setup(ctx), enables handles after activation, and cascades cleanup on uninstall', async () => {
+    initRepo(repo);
+    initFileStore(fileStore);
+
+    let capturedAlpha: FakePluginContext | null = null;
+    let capturedFailed: FakePluginContext | null = null;
+    initPluginServerLoader(createInMemoryLoader({
+      'alpha-storage': ctx => {
+        capturedAlpha = ctx;
+        ctx.registerItem('alpha-storage:alpha');
+      },
+      'eager-io-plugin': async ctx => {
+        capturedFailed = ctx;
+        ctx.registerItem('eager-io-plugin:eager');
+        await ctx.kv.set('side-effect', true);
+      },
+    }, evictSpy));
+
+    const alphaArchive = packArchive(makeManifest({
+      id: 'alpha-storage',
+      contributions: { upstreams: [{ kind: 'alpha-storage:alpha', displayName: 'Alpha' }] },
+    }));
+    const eagerIoArchive = packArchive(makeManifest({
+      id: 'eager-io-plugin',
+      contributions: { upstreams: [{ kind: 'eager-io-plugin:eager', displayName: 'Eager' }] },
+    }));
+
+    const validateOk = await manager.validateArchive(alphaArchive, repo);
+    expect(validateOk.serverStatus).toBe('active');
+    expect(capturedAlpha).not.toBeNull();
+    await expect(capturedAlpha!.kv.get('any')).rejects.toThrow(Error);
+    await expect(capturedAlpha!.files.get('any')).rejects.toThrow(Error);
+
+    const validateBlocked = await manager.validateArchive(eagerIoArchive, repo);
+    expect(validateBlocked.serverStatus).toBe('failed');
+    expect(validateBlocked.diagnostics).toContainEqual(expect.objectContaining({
+      code: 'SETUP_THROW',
+    }));
+    expect(await repo.pluginStorage.kvList('eager-io-plugin', { limit: 100 }, Date.now())).toEqual({
+      items: [],
+      nextCursor: null,
+    });
+
+    const installBlocked = await manager.installOrUpdate(eagerIoArchive, repo, fileStore);
+    expect(installBlocked.report.serverStatus).toBe('failed');
+    expect(installBlocked.report.diagnostics).toContainEqual(expect.objectContaining({
+      code: 'SETUP_THROW',
+    }));
+    expect(await repo.pluginStorage.kvList('eager-io-plugin', { limit: 100 }, Date.now())).toEqual({
+      items: [],
+      nextCursor: null,
+    });
+    await expect(capturedFailed!.kv.set('late-side-effect', true)).rejects.toThrow(Error);
+    await expect(capturedFailed!.files.put('late.txt', 'nope')).rejects.toThrow(Error);
+
+    await manager.installOrUpdate(alphaArchive, repo, fileStore);
+    await capturedAlpha!.kv.set('session', { ok: true });
+    await capturedAlpha!.files.put('artifact.bin', new Uint8Array([1, 2, 3]));
+
+    const alphaStoredFile = await repo.pluginStorage.fileGet('alpha-storage', 'artifact.bin', Date.now());
+    expect(alphaStoredFile).not.toBeNull();
+    const alphaBlobKey = alphaStoredFile!.storageKey;
+    expect(await fileStore.get(alphaBlobKey)).toEqual(new Uint8Array([1, 2, 3]));
+
+    const rollbackDriver = new FakeContributionDriver();
+    rollbackDriver.commitChanges.mockImplementationOnce(() => {
+      throw new Error('boot commit conflict');
+    });
+    const rollbackManager = new PluginManager([rollbackDriver], { hostImport: EMPTY_HOST_IMPORT });
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      capturedAlpha = null;
+      const bootReports = await rollbackManager.loadAllEnabled(repo, fileStore);
+      expect(bootReports.find(r => r.id === 'alpha-storage')?.serverStatus).toBe('failed');
+      expect(capturedAlpha).not.toBeNull();
+      await expect(capturedAlpha!.kv.get('session')).rejects.toThrow(Error);
+      await expect(capturedAlpha!.files.get('artifact.bin')).rejects.toThrow(Error);
+    } finally {
+      consoleSpy.mockRestore();
+    }
+
+    await manager.uninstall('alpha-storage', repo, fileStore);
+    expect(await repo.pluginStorage.kvList('alpha-storage', { limit: 100 }, 0)).toEqual({ items: [], nextCursor: null });
+    expect(await repo.pluginStorage.fileList('alpha-storage', { limit: 100 }, 0)).toEqual({ items: [], nextCursor: null });
+    expect(await fileStore.get(alphaBlobKey)).toBeNull();
   });
 });

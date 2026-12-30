@@ -23,7 +23,13 @@ type PluginContributionKey = keyof PluginContributions;
 // `manifest.hostCompat`.
 const HOST_BASE_CONTRACT_TYPES: SideHostContractTypes = {
   server: {
-    '@floway-dev/gateway-plugins-shared': ['PluginBaseContext', 'PluginModule'],
+    '@floway-dev/gateway-plugins-shared': [
+      'PluginBaseContext',
+      'PluginFileStore',
+      'PluginKvStore',
+      'PluginModule',
+      'PluginServerContext',
+    ],
   },
   web: {
     '@floway-dev/gateway-plugins-shared': ['PluginBaseContext', 'PluginModule'],
