@@ -26,6 +26,12 @@ export {
   type PluginModule,
 } from './host-import.ts';
 export {
+  pluginLocalizedTextSchema,
+  resolvePluginLocalizedText,
+  type PluginLocalizedText,
+  type PluginLocalizedTextMap,
+} from './localized-text.ts';
+export {
   collectDeclaredWebAssetPaths,
   formatNamespacedContributionId,
   formatPluginArchiveFilename,

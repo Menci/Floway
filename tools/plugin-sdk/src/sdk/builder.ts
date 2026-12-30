@@ -28,6 +28,7 @@ import {
   type HostCompatTable,
   type PluginContributions,
   type PluginInternalHostModules,
+  type PluginLocalizedText,
   type PluginManifest,
   type PluginSide,
 } from '@floway-dev/gateway-plugins-shared';
@@ -414,9 +415,9 @@ const removeStalePluginArchives = (
 
 export interface PluginBuildSpec {
   readonly id: string;
-  readonly name: string;
+  readonly name: PluginLocalizedText;
   readonly version: string;
-  readonly description?: string;
+  readonly description?: PluginLocalizedText;
   readonly author?: string;
   readonly homepage?: string;
   readonly contributions: PluginContributions;

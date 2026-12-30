@@ -1,17 +1,15 @@
-import { DeleteRegular, Info16Regular, ShieldCheckmark24Regular } from '@fluentui/react-icons';
-import { useRef, useState } from 'react';
+import { DeleteRegular, Info16Regular } from '@fluentui/react-icons';
+import { Fragment, type ReactNode, useRef, useState } from 'react';
 
-import type { ApiResult } from '../../api/client';
-import type { ControlPlaneModel } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
 import { formatInheritedLabel } from './overridable-controls';
 import {
-  DEFAULT_CODEX_AUTO_APPROVAL_PATTERN,
-  isValidCodexAutoApprovalPattern,
-  matchCodexAutoApprovalModel,
+  isValidModelPattern,
+  matchModelPattern,
+  matchModelPatterns,
+  type ModelPatternMatch,
   type ResolvedSettingValue,
 } from '@floway-dev/gateway-contracts';
-import { modelSupportsTextChat } from '@floway-dev/upstream-shared';
 import {
   Dropdown,
   LISTBOX_POSITIONING,
@@ -34,6 +32,7 @@ import {
 } from '@floway-dev/web-winui';
 
 const DROPDOWN_POSITIONING = { ...LISTBOX_POSITIONING, align: 'end' } as const;
+const MAX_VISIBLE_MATCHED_SLUGS = 3;
 
 const useStyles = makeStyles({
   body: {
@@ -59,7 +58,7 @@ const useStyles = makeStyles({
   // vertical center of the 34px RegexInput box so validation messages below do
   // not shift the pill off the input line.
   // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/ListViewItem_themeresources.xaml#L57-L60
-  winnerPill: {
+  activePill: {
     backgroundColor: 'var(--winui-accent-fill-default)',
     borderRadius: '1.5px',
     height: '16px',
@@ -86,7 +85,7 @@ const useStyles = makeStyles({
     width: '48px',
   },
   statusLine: {
-    alignItems: 'center',
+    alignItems: 'flex-start',
     columnGap: '4px',
     display: 'flex',
     marginTop: '2px',
@@ -98,6 +97,7 @@ const useStyles = makeStyles({
   },
   caption: {
     color: 'var(--winui-text-fill-secondary)',
+    marginTop: '4px',
     overflowWrap: 'anywhere',
   },
   matchedSlug: {
@@ -105,48 +105,56 @@ const useStyles = makeStyles({
   },
 });
 
-export type CodexApprovalMode = 'inherit' | 'auto' | 'custom';
+type PatternListMode = 'inherit' | 'empty' | 'custom';
 
-export const codexApprovalModeFor = (value: readonly string[] | undefined): CodexApprovalMode => {
+const patternListModeFor = (value: readonly string[] | undefined): PatternListMode => {
   if (value === undefined) return 'inherit';
-  if (value.length === 0) return 'auto';
+  if (value.length === 0) return 'empty';
   return 'custom';
 };
 
 const areRuleListsEqual = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((pattern, index) => pattern === b[index]);
 
-export type CodexModelsPreview =
+export type ModelPatternPreview =
   | { readonly status: 'ready'; readonly modelIds: readonly string[] }
   | { readonly status: 'error'; readonly message: string };
 
-export const codexPreviewFromModelsResult = (
-  result: ApiResult<{ data: readonly ControlPlaneModel[] }>,
-): CodexModelsPreview =>
-  result.error
-    ? { status: 'error', message: result.error.message }
-    : {
-        status: 'ready',
-        modelIds: result.data.data
-          .filter(model => modelSupportsTextChat(model) && model.unlisted !== true)
-          .map(model => model.id),
-      };
-
-export interface CodexAutoApprovalCardProps {
+interface ModelPatternListCardProps {
+  defaultSeed: string;
+  description: string;
   disabled?: boolean | undefined;
+  emptyLabel: string;
+  header: string;
+  icon: ReactNode;
+  inheritedEmptyLabel?: string | undefined;
+  matchMode: 'first' | 'all';
+  noMatchLabel?: string | undefined;
   onChange: (next: readonly string[] | undefined) => void;
   parent: ResolvedSettingValue<readonly string[]>;
-  preview?: CodexModelsPreview | undefined;
+  patternPlaceholder: string;
+  preview?: ModelPatternPreview | undefined;
+  rulesHint: string;
   value: readonly string[] | undefined;
 }
 
-export function CodexAutoApprovalCard({
+export function ModelPatternListCard({
+  defaultSeed,
+  description,
   disabled = false,
+  emptyLabel,
+  header,
+  icon,
+  inheritedEmptyLabel,
+  matchMode,
+  noMatchLabel,
   onChange,
   parent,
+  patternPlaceholder,
   preview,
+  rulesHint,
   value,
-}: CodexAutoApprovalCardProps) {
+}: ModelPatternListCardProps) {
   const styles = useStyles();
   const { t } = useTranslation();
   // Tracks whether Custom was chosen deliberately (via the mode dropdown or a
@@ -162,9 +170,9 @@ export function CodexAutoApprovalCard({
     setExplicitCustom(false);
   }
 
-  const mode = codexApprovalModeFor(value);
+  const mode = patternListModeFor(value);
   const effectiveRules = value ?? parent.value;
-  const hasInvalid = value?.some(pattern => !isValidCodexAutoApprovalPattern(pattern)) ?? false;
+  const hasInvalid = value?.some(pattern => !isValidModelPattern(pattern)) ?? false;
 
   const [rowIds, setRowIds] = useState<number[]>(() => effectiveRules.map((_, index) => index + 1));
   const [trailingKey, setTrailingKey] = useState<number>(() => effectiveRules.length + 1);
@@ -199,29 +207,34 @@ export function CodexAutoApprovalCard({
     },
   });
 
-  const matched = !hasInvalid && preview?.status === 'ready'
-    ? matchCodexAutoApprovalModel(preview.modelIds, effectiveRules)
-    : null;
+  const matchedEntries: readonly ModelPatternMatch[] = !hasInvalid && preview?.status === 'ready'
+    ? matchMode === 'first'
+      ? (() => {
+          const single = matchModelPattern(preview.modelIds, effectiveRules);
+          return single === null ? [] : [single];
+        })()
+      : matchModelPatterns(preview.modelIds, effectiveRules)
+    : [];
+  const activePatternIndexes = new Set(matchedEntries.map(entry => entry.patternIndex));
 
-  const parentModeLabel = parent.value.length === 0
-    ? t('settings.client.codexAutoApproval.auto')
-    : t('settings.client.codexAutoApproval.custom');
+  const customLabel = t('settings.client.modelPatterns.custom');
+  const parentModeLabel = parent.value.length === 0 ? (inheritedEmptyLabel ?? emptyLabel) : customLabel;
   const inheritLabel = formatInheritedLabel(parentModeLabel, parent.source, t);
 
-  const labels: Record<CodexApprovalMode, string> = {
+  const labels: Record<PatternListMode, string> = {
     inherit: inheritLabel,
-    auto: t('settings.client.codexAutoApproval.auto'),
-    custom: t('settings.client.codexAutoApproval.custom'),
+    empty: emptyLabel,
+    custom: customLabel,
   };
 
-  const handleModeSelect = (selected: CodexApprovalMode) => {
+  const handleModeSelect = (selected: PatternListMode) => {
     setTouched(new Set());
     if (selected === 'inherit') {
       setExplicitCustom(false);
       onChange(undefined);
       return;
     }
-    if (selected === 'auto') {
+    if (selected === 'empty') {
       setExplicitCustom(false);
       onChange([]);
       return;
@@ -230,7 +243,7 @@ export function CodexAutoApprovalCard({
     if (value !== undefined && value.length > 0) return;
     const seeded = value === undefined && parent.value.length > 0
       ? [...parent.value]
-      : [DEFAULT_CODEX_AUTO_APPROVAL_PATTERN];
+      : [defaultSeed];
     setRowIds(seeded.map(() => allocateRowKey()));
     setTrailingKey(allocateRowKey());
     onChange(seeded);
@@ -278,9 +291,6 @@ export function CodexAutoApprovalCard({
     queueMicrotask(() => inputRefs.current[nextFocus]?.focus());
   };
 
-  const header = t('settings.client.codexAutoApproval.title');
-  const description = t('settings.client.codexAutoApproval.description');
-
   const action = (
     <Dropdown
       aria-label={header}
@@ -288,14 +298,14 @@ export function CodexAutoApprovalCard({
       listWidth="content"
       onOptionSelect={(_, data) => {
         if (data.optionValue === undefined) return;
-        handleModeSelect(data.optionValue as CodexApprovalMode);
+        handleModeSelect(data.optionValue as PatternListMode);
       }}
       positioning={DROPDOWN_POSITIONING}
       selectedOptions={[mode]}
       value={labels[mode]}
     >
       <Option text={labels.inherit} value="inherit">{labels.inherit}</Option>
-      <Option text={labels.auto} value="auto">{labels.auto}</Option>
+      <Option text={labels.empty} value="empty">{labels.empty}</Option>
       <Option
         onClick={() => setExplicitCustom(true)}
         text={labels.custom}
@@ -307,7 +317,6 @@ export function CodexAutoApprovalCard({
   );
 
   const expandable = mode === 'custom' || (mode === 'inherit' && parent.value.length > 0);
-
   const showTrailingRow = effectiveRules.length === 0
     || effectiveRules[effectiveRules.length - 1]!.trim() !== '';
   const actionsWidthClass = effectiveRules.length > 1
@@ -318,28 +327,40 @@ export function CodexAutoApprovalCard({
     if (preview?.status === 'error') {
       return (
         <Text className={styles.caption} role="status" size={200}>
-          {t('settings.client.codexAutoApproval.previewUnavailable')}
+          {t('settings.client.modelPatterns.previewUnavailable')}
         </Text>
       );
     }
     if (preview?.status !== 'ready' || hasInvalid) {
       return (
         <Text className={styles.caption} role="status" size={200}>
-          {t('settings.client.codexAutoApproval.matched')} —
+          {t(matchMode === 'all'
+            ? 'settings.client.modelPatterns.fallbackPending'
+            : 'settings.client.modelPatterns.matchedPending')}
         </Text>
       );
     }
-    if (matched === null) {
+    if (matchedEntries.length === 0) {
       return (
         <Text className={styles.caption} role="status" size={200}>
-          {t('settings.client.codexAutoApproval.noMatch')}
+          {noMatchLabel ?? t('settings.client.modelPatterns.noMatch')}
         </Text>
       );
     }
+    const visible = matchedEntries.slice(0, MAX_VISIBLE_MATCHED_SLUGS);
+    const overflow = matchedEntries.length - visible.length;
     return (
       <Text className={styles.caption} role="status" size={200}>
-        {t('settings.client.codexAutoApproval.matched')}{' '}
-        <code className={styles.matchedSlug}>{matched.slug}</code>
+        {t(matchMode === 'all'
+          ? 'settings.client.modelPatterns.fallbackPrefix'
+          : 'settings.client.modelPatterns.matchedPrefix')}
+        {visible.map((entry, idx) => (
+          <Fragment key={entry.modelId}>
+            {idx > 0 && <span className="font-mono">, </span>}
+            <code className={styles.matchedSlug}>{entry.modelId}</code>
+          </Fragment>
+        ))}
+        {overflow > 0 && t('settings.client.modelPatterns.matchedOverflow', { count: overflow })}
       </Text>
     );
   };
@@ -350,7 +371,7 @@ export function CodexAutoApprovalCard({
       description={description}
       expandable={expandable}
       header={header}
-      icon={<ShieldCheckmark24Regular />}
+      icon={icon}
       revealOn={mode === 'custom' || hasInvalid}
     >
       {expandable && (
@@ -360,7 +381,7 @@ export function CodexAutoApprovalCard({
           )}
 
           <ol
-            aria-label={t('settings.client.codexAutoApproval.rules')}
+            aria-label={t('settings.client.modelPatterns.rules')}
             {...reorder.listProps(styles.list)}
           >
             {[
@@ -377,10 +398,10 @@ export function CodexAutoApprovalCard({
                   <li className={styles.row} key={entry.key}>
                     <Field className={styles.ruleField}>
                       <RegexInput
-                        aria-label={t('settings.client.codexAutoApproval.rule', { number: effectiveRules.length + 1 })}
+                        aria-label={t('settings.client.modelPatterns.rule', { number: effectiveRules.length + 1 })}
                         disabled={disabled}
                         onChange={handleTrailingChange}
-                        placeholder={t('settings.client.codexAutoApproval.addRulePlaceholder')}
+                        placeholder={t('settings.client.modelPatterns.addRulePlaceholder')}
                         value=""
                       />
                     </Field>
@@ -389,9 +410,9 @@ export function CodexAutoApprovalCard({
                 );
               }
               const { index, pattern } = entry;
-              const valid = isValidCodexAutoApprovalPattern(pattern);
+              const valid = isValidModelPattern(pattern);
               const showError = value !== undefined && !valid && (touched.has(index) || pattern !== '');
-              const isWinner = matched?.patternIndex === index;
+              const isActive = activePatternIndexes.has(index);
               return (
                 <li
                   {...reorder.itemProps(index, styles.row)}
@@ -401,20 +422,20 @@ export function CodexAutoApprovalCard({
                     className={styles.ruleField}
                     validationMessage={showError
                       ? t(pattern.trim() === ''
-                          ? 'settings.client.codexAutoApproval.required'
-                          : 'settings.client.codexAutoApproval.invalidRegex')
+                          ? 'settings.client.modelPatterns.required'
+                          : 'settings.client.modelPatterns.invalidRegex')
                       : undefined}
                     validationState={showError ? 'error' : 'none'}
                   >
                     <RegexInput
-                      aria-label={t('settings.client.codexAutoApproval.rule', { number: index + 1 })}
+                      aria-label={t('settings.client.modelPatterns.rule', { number: index + 1 })}
                       disabled={disabled}
                       inputRef={node => {
                         inputRefs.current[index] = node;
                       }}
                       onBlur={() => setTouched(prev => new Set(prev).add(index))}
                       onChange={nextPattern => updateRule(index, nextPattern)}
-                      placeholder="gpt-.*-luna"
+                      placeholder={patternPlaceholder}
                       value={pattern}
                     />
                   </Field>
@@ -422,28 +443,28 @@ export function CodexAutoApprovalCard({
                     {effectiveRules.length > 1 && (
                       <ReorderHandle
                         {...reorder.handleProps(index)}
-                        label={t('settings.client.codexAutoApproval.reorderRule', { number: index + 1 })}
+                        label={t('settings.client.modelPatterns.reorderRule', { number: index + 1 })}
                       />
                     )}
                     <TooltipIconButton
                       danger
                       disabled={disabled || effectiveRules.length <= 1}
                       icon={<DeleteRegular />}
-                      label={t('settings.client.codexAutoApproval.removeRule', { number: index + 1 })}
+                      label={t('settings.client.modelPatterns.removeRule', { number: index + 1 })}
                       onClick={() => removeRule(index)}
                     />
                   </div>
-                  {isWinner && <span aria-hidden className={styles.winnerPill} />}
+                  {isActive && <span aria-hidden className={styles.activePill} />}
                 </li>
               );
             })}
           </ol>
 
           <div className={styles.statusLine}>
-            <Tooltip content={t('settings.client.codexAutoApproval.rulesHint')} relationship="description">
+            <Tooltip content={rulesHint} relationship="description">
               <Button
                 appearance="subtle"
-                aria-label={t('settings.client.codexAutoApproval.rulesHintLabel')}
+                aria-label={t('settings.client.modelPatterns.rulesHintLabel')}
                 className={styles.infoButton}
                 icon={<Info16Regular />}
                 size="small"
