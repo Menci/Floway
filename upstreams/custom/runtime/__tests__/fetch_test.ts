@@ -163,6 +163,16 @@ describe('custom transport URLs and auth styles', () => {
       },
     );
     await runCustomPipeline(
+      'openaiResponsesInputTokens',
+      {
+        'inbound.http.headers': [],
+        upstream: snapshot,
+        model,
+        payload: { input: [] },
+      },
+      fetcher,
+    );
+    await runCustomPipeline(
       'alphaSearch',
       {
         'inbound.http.headers': [],
@@ -192,6 +202,7 @@ describe('custom transport URLs and auth styles', () => {
       'https://custom.example.com/api/v1/messages/',
       'https://custom.example.com/api/v1/messages/count_tokens',
       'https://custom.example.com/api/v1/responses/compact',
+      'https://custom.example.com/api/v1/responses/input_tokens',
       'https://custom.example.com/api/search',
       'https://custom.example.com/v1/chat/completions',
     ]);

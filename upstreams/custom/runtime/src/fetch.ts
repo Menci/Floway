@@ -8,9 +8,9 @@ export const ANTHROPIC_VERSION = '2023-06-01';
 
 // Each endpoint key names a canonical path fragment. Most resolve to
 // `/v1<key>`; pathOverrides (see config.ts) replace the whole path one-for-one.
-// The messages count-tokens and responses compact endpoints append a suffix to
-// their parent's resolved path so an override of the parent ripples down to
-// both.
+// The messages count-tokens, responses compact, and responses input-tokens
+// endpoints append a suffix to their parent's resolved path so an override of
+// the parent ripples down to them.
 // `/v1beta/models` is the one path whose default is not `/v1<key>`: Gemini's
 // per-model actions hang off the model-collection root, and `v1beta` is the
 // version every current SDK defaults to. It governs generation only; the

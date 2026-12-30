@@ -14,7 +14,6 @@ import {
 } from '../../../../common/index.ts';
 import { getCompiledDataPlane } from '../../../../compiled.ts';
 import { openaiResponsesStreamErrorMessage } from '../../lib/errors.ts';
-import { openaiResponsesTargetPicker } from '../../lib/shape.ts';
 import type {
   HostedToolHistoryExpansion,
   HostedToolLifecycleEvent,
@@ -1495,8 +1494,7 @@ const expandImageGenerationCall = (
   };
 };
 
-export const imageGenerationHostedTool: HostedToolRegistration = async ({ payload, model, scope }) => {
-  const targetApi = openaiResponsesTargetPicker.pick(model.endpoints);
+export const imageGenerationHostedTool: HostedToolRegistration = async ({ payload, model, scope, targetApi }) => {
   if (targetApi === 'openaiResponses' && model.options.openaiResponsesImageGeneration !== 'shim') {
     return { type: 'inactive' };
   }

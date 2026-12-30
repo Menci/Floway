@@ -132,13 +132,11 @@ interface DecisionScoreQuestion {
 type DecisionQuestion = DecisionNoulQuestion | DecisionChoiceQuestion | DecisionScoreQuestion;
 
 export interface CanonicalDecisionRequest {
-  // The ingress dialect the client spoke. A request forwards to a target on the
-  // same dialect opaquely; across dialects it is serialized from the canonical
-  // fields below.
-  sourceProtocol: DecisionProtocol;
-  // The wire body as received, so a same-protocol forward can preserve vendor
-  // extensions the canonical form does not model.
-  raw: Record<string, unknown>;
+  // The ingress dialect the client spoke. Present for HTTP requests so a
+  // same-dialect forward preserves vendor extensions verbatim; omitted for
+  // internal sub-requests, which serialize from the canonical fields below.
+  sourceProtocol?: DecisionProtocol;
+  raw?: Record<string, unknown>;
   state: DecisionState;
   questions: readonly DecisionQuestion[];
   // System One lets an image be referenced from anywhere text can go, and only
@@ -1279,7 +1277,7 @@ export const decisionRequestIncompatibility = (
   targetProtocol: DecisionProtocol,
   request: CanonicalDecisionRequest,
 ): string | null => {
-  if (targetProtocol === request.sourceProtocol) return null;
+  if (request.sourceProtocol !== undefined && targetProtocol === request.sourceProtocol) return null;
   const uncarried = request.uncarriedAssetReferences?.[0];
   if (uncarried !== undefined) {
     return `question ${uncarried.question} references the image asset ${JSON.stringify(uncarried.reference)}, which only System One can express`;
@@ -1356,7 +1354,9 @@ export const decisionRequestIncompatibility = (
 export const serializeDecisionRequest = (protocol: DecisionProtocol, model: string, request: CanonicalDecisionRequest): Record<string, unknown> => {
   const incompatibility = decisionRequestIncompatibility(protocol, request);
   if (incompatibility !== null) throw new Error(incompatibility);
-  if (protocol === request.sourceProtocol) return { ...request.raw, model };
+  if (request.sourceProtocol !== undefined && protocol === request.sourceProtocol && request.raw !== undefined) {
+    return { ...request.raw, model };
+  }
   switch (protocol) {
   case 'typesafe-systemone': return serializeSystemOne(model, request);
   case 'openai-decisions': return serializeOpenAIDecisions(model, request);

@@ -188,8 +188,17 @@ const validateAndExtractGoogleSearchConfig = (
         if (!isJsonObject(gs.searchTypes)) {
           return { ok: false, message: `tools[${toolIndex}].googleSearch.searchTypes must be an object.` };
         }
-        const hasWeb = gs.searchTypes.webSearch !== undefined;
-        const hasImage = gs.searchTypes.imageSearch !== undefined;
+        // These flags are optional messages. ProtoJSON null leaves a field unset.
+        // https://ai.google.dev/api/generate-content#SearchTypes
+        // https://protobuf.dev/programming-guides/json/#null-values
+        for (const key of ['webSearch', 'imageSearch']) {
+          const value = gs.searchTypes[key];
+          if (value != null && !isJsonObject(value)) {
+            return { ok: false, message: `tools[${toolIndex}].googleSearch.searchTypes.${key} must be an object.` };
+          }
+        }
+        const hasWeb = gs.searchTypes.webSearch != null;
+        const hasImage = gs.searchTypes.imageSearch != null;
         if (hasWeb || hasImage) {
           webSearch = hasWeb;
           imageSearch = hasImage;

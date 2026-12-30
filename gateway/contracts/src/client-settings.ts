@@ -39,7 +39,7 @@ export const OPENAI_RESPONSES_RETENTION_MAX_SECONDS = 10 * 365 * OPENAI_RESPONSE
 // https://github.com/openai/codex/blob/rust-v0.177.0/codex-rs/model-provider/src/provider.rs#L99
 export const DEFAULT_CODEX_AUTO_APPROVAL_PATTERN = 'codex-auto-review';
 
-export const isValidCodexAutoApprovalPattern = (pattern: string): boolean => {
+export const isValidModelPattern = (pattern: string): boolean => {
   if (pattern.trim() === '') return false;
   try {
     new RegExp(pattern);
@@ -50,28 +50,41 @@ export const isValidCodexAutoApprovalPattern = (pattern: string): boolean => {
   }
 };
 
-export interface CodexAutoApprovalMatch {
+export interface ModelPatternMatch {
   readonly patternIndex: number;
-  readonly slug: string;
+  readonly modelId: string;
 }
 
-export const matchCodexAutoApprovalModel = (
-  slugs: readonly string[],
+export const matchModelPattern = (
+  modelIds: readonly string[],
   patterns: readonly string[],
-): CodexAutoApprovalMatch | null => {
+): ModelPatternMatch | null => {
   for (let patternIndex = 0; patternIndex < patterns.length; patternIndex++) {
     const pattern = patterns[patternIndex]!;
     const fullMatch = new RegExp(`^(?:${pattern})$`);
-    const slug = slugs.find(candidate => fullMatch.test(candidate));
-    if (slug !== undefined) return { patternIndex, slug };
+    const modelId = modelIds.find(candidate => fullMatch.test(candidate));
+    if (modelId !== undefined) return { patternIndex, modelId };
   }
   return null;
 };
 
-export const selectCodexAutoApprovalModel = (
-  slugs: readonly string[],
+export const matchModelPatterns = (
+  modelIds: readonly string[],
   patterns: readonly string[],
-): string | null => matchCodexAutoApprovalModel(slugs, patterns)?.slug ?? null;
+): ModelPatternMatch[] => {
+  const seen = new Set<string>();
+  const matches: ModelPatternMatch[] = [];
+  for (let patternIndex = 0; patternIndex < patterns.length; patternIndex++) {
+    const pattern = patterns[patternIndex]!;
+    const fullMatch = new RegExp(`^(?:${pattern})$`);
+    for (const modelId of modelIds) {
+      if (seen.has(modelId) || !fullMatch.test(modelId)) continue;
+      seen.add(modelId);
+      matches.push({ patternIndex, modelId });
+    }
+  }
+  return matches;
+};
 
 export const isOpenAIResponsesRetentionSeconds = (value: unknown): value is number =>
   typeof value === 'number'
@@ -116,6 +129,7 @@ export interface ClientSettingsOverrides {
   readonly streamItemSerialization?: StreamItemSerialization;
   readonly openaiResponsesPingKeepAlive?: boolean;
   readonly anthropicMessagesCacheTtl?: AnthropicMessagesCacheTtl;
+  readonly anthropicMessagesSafeguardsModels?: readonly string[];
   readonly codexAutoApprovalModels?: readonly string[];
 }
 
@@ -126,6 +140,7 @@ const DEFAULT_CLIENT_SETTINGS = {
   streamItemSerialization: 'auto',
   openaiResponsesPingKeepAlive: false,
   anthropicMessagesCacheTtl: 'off',
+  anthropicMessagesSafeguardsModels: [] as readonly string[],
   codexAutoApprovalModels: [] as readonly string[],
 } as const;
 
@@ -136,6 +151,7 @@ export interface ResolvedClientSettings {
   readonly streamItemSerialization: ResolvedSettingValue<StreamItemSerialization>;
   readonly openaiResponsesPingKeepAlive: ResolvedSettingValue<boolean>;
   readonly anthropicMessagesCacheTtl: ResolvedSettingValue<AnthropicMessagesCacheTtl>;
+  readonly anthropicMessagesSafeguardsModels: ResolvedSettingValue<readonly string[]>;
   readonly codexAutoApprovalModels: ResolvedSettingValue<readonly string[]>;
 }
 
@@ -241,10 +257,28 @@ export const normalizeClientSettingsOverrides = (
     ...(overrides.anthropicMessagesCacheTtl !== undefined
       ? { anthropicMessagesCacheTtl: overrides.anthropicMessagesCacheTtl }
       : {}),
+    ...(overrides.anthropicMessagesSafeguardsModels !== undefined
+      ? { anthropicMessagesSafeguardsModels: [...overrides.anthropicMessagesSafeguardsModels] }
+      : {}),
     ...(overrides.codexAutoApprovalModels !== undefined
       ? { codexAutoApprovalModels: [...overrides.codexAutoApprovalModels] }
       : {}),
   };
+};
+
+const parseModelPatternList = (value: unknown, field: string): readonly string[] => {
+  if (!Array.isArray(value)) {
+    throw new TypeError(`clientSettings.${field} must be an array`);
+  }
+  const parsedPatterns: string[] = [];
+  for (let index = 0; index < value.length; index++) {
+    const pattern: unknown = value[index];
+    if (typeof pattern !== 'string' || !isValidModelPattern(pattern)) {
+      throw new TypeError(`clientSettings.${field}[${index}] must be a non-empty regular expression`);
+    }
+    parsedPatterns.push(pattern);
+  }
+  return parsedPatterns;
 };
 
 const parseEarlyStreamResponseOverride = (value: unknown): EarlyStreamResponseOverride | undefined => {
@@ -335,21 +369,12 @@ export const parseClientSettingsOverrides = (value: unknown): ClientSettingsOver
     }
     anthropicMessagesCacheTtl = value.anthropicMessagesCacheTtl;
   }
-  let codexAutoApprovalModels: readonly string[] | undefined;
-  if (value.codexAutoApprovalModels !== undefined) {
-    if (!Array.isArray(value.codexAutoApprovalModels)) {
-      throw new TypeError('clientSettings.codexAutoApprovalModels must be an array');
-    }
-    const parsedPatterns: string[] = [];
-    for (let index = 0; index < value.codexAutoApprovalModels.length; index++) {
-      const pattern: unknown = value.codexAutoApprovalModels[index];
-      if (typeof pattern !== 'string' || !isValidCodexAutoApprovalPattern(pattern)) {
-        throw new TypeError(`clientSettings.codexAutoApprovalModels[${index}] must be a non-empty regular expression`);
-      }
-      parsedPatterns.push(pattern);
-    }
-    codexAutoApprovalModels = parsedPatterns;
-  }
+  const anthropicMessagesSafeguardsModels = value.anthropicMessagesSafeguardsModels === undefined
+    ? undefined
+    : parseModelPatternList(value.anthropicMessagesSafeguardsModels, 'anthropicMessagesSafeguardsModels');
+  const codexAutoApprovalModels = value.codexAutoApprovalModels === undefined
+    ? undefined
+    : parseModelPatternList(value.codexAutoApprovalModels, 'codexAutoApprovalModels');
   return {
     ...(randomizeUpstreams !== undefined ? { randomizeUpstreams } : {}),
     ...(openaiResponsesRetentionSeconds !== undefined ? { openaiResponsesRetentionSeconds } : {}),
@@ -357,6 +382,7 @@ export const parseClientSettingsOverrides = (value: unknown): ClientSettingsOver
     ...(streamItemSerialization !== undefined ? { streamItemSerialization } : {}),
     ...(openaiResponsesPingKeepAlive !== undefined ? { openaiResponsesPingKeepAlive } : {}),
     ...(anthropicMessagesCacheTtl !== undefined ? { anthropicMessagesCacheTtl } : {}),
+    ...(anthropicMessagesSafeguardsModels !== undefined ? { anthropicMessagesSafeguardsModels } : {}),
     ...(codexAutoApprovalModels !== undefined ? { codexAutoApprovalModels } : {}),
   };
 };
@@ -428,6 +454,14 @@ export const resolveClientSettings = (layers: ClientSettingsLayers): ResolvedCli
       { scope: 'global', override: layers.global?.anthropicMessagesCacheTtl },
       { scope: 'user', override: layers.user?.anthropicMessagesCacheTtl },
       { scope: 'key', override: layers.key?.anthropicMessagesCacheTtl },
+    ],
+  ),
+  anthropicMessagesSafeguardsModels: resolveScalarOverridable(
+    DEFAULT_CLIENT_SETTINGS.anthropicMessagesSafeguardsModels,
+    [
+      { scope: 'global', override: layers.global?.anthropicMessagesSafeguardsModels },
+      { scope: 'user', override: layers.user?.anthropicMessagesSafeguardsModels },
+      { scope: 'key', override: layers.key?.anthropicMessagesSafeguardsModels },
     ],
   ),
   codexAutoApprovalModels: resolveScalarOverridable(

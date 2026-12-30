@@ -6,6 +6,8 @@ import {
   createStampResponseIdStage,
   defineHttpRoute,
   encodeHttpStage,
+  GATEWAY_CORE_REQUEST,
+  GATEWAY_CORE_RESPONSE,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -52,6 +54,34 @@ import { modelSupportsTextOutput } from '@floway-dev/upstream-shared';
 // Protocol-private request metadata for `stream_options.include_usage`.
 const openaiStreamUsageSpace = defineSpace<{ includeUsage: boolean }, Record<never, never>>();
 
+const resolveOpenAIChatCompletionsCandidatesStage = createResolveCandidatesStage({
+  kind: 'generation',
+  supports: candidate => modelSupportsTextOutput(candidate.model) && openaiChatCompletionsTargetPicker.canServe(candidate.model.endpoints),
+  missingModelError: openaiChatCompletionsMissingModelError,
+  unsupportedModelError: openaiChatCompletionsUnsupportedModelError,
+});
+
+const routeOpenAIChatCompletionsTargets = routeOpenAIChatCompletionsTargetStage.to({
+  self: openaiChatCompletionsTarget,
+  webSearch: openaiResponsesDispatchTail,
+  anthropicMessages: anthropicMessagesTarget,
+  openaiResponses: openaiResponsesTarget,
+  geminiGenerateContent: geminiGenerateContentTarget,
+});
+
+export const openaiChatCompletionsSubRequestPipeline = compose({
+  name: 'gateway:openai-chat-completions:sub-request',
+  spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
+  request: GATEWAY_CORE_REQUEST,
+  response: GATEWAY_CORE_RESPONSE,
+  stages: [
+    resolveOpenAIChatCompletionsCandidatesStage,
+    applyTranslationDumpStage,
+    runFailoverStage,
+    routeOpenAIChatCompletionsTargets,
+  ],
+});
+
 export const openaiChatCompletionsRoute = defineHttpRoute(
   compose({
     name: 'gateway:openai-chat-completions',
@@ -75,12 +105,7 @@ export const openaiChatCompletionsRoute = defineHttpRoute(
         generateId: () => `chatcmpl-${encodeHex(crypto.getRandomValues(new Uint8Array(16)))}`,
         stampEvent: (event, id) => (isOpenAIChatCompletionsErrorEvent(event) ? event : { ...event, id }),
       }),
-      createResolveCandidatesStage({
-        kind: 'generation',
-        supports: candidate => modelSupportsTextOutput(candidate.model) && openaiChatCompletionsTargetPicker.canServe(candidate.model.endpoints),
-        missingModelError: openaiChatCompletionsMissingModelError,
-        unsupportedModelError: openaiChatCompletionsUnsupportedModelError,
-      }),
+      resolveOpenAIChatCompletionsCandidatesStage,
       createUnwrapAffinityStage('openaiChatCompletions', {
         unwrap: (payload, scope) => unwrapOpenAIChatCompletionsAffinity(payload, affinityCodecFor(scope.services.auth)),
         routingUnavailableError: openaiChatCompletionsRoutingUnavailableError,
@@ -91,13 +116,7 @@ export const openaiChatCompletionsRoute = defineHttpRoute(
         project: projectOpenAIChatCompletionsAffinityIngress,
       }),
       stampOpenAIChatCompletionsAffinityEgressStage,
-      routeOpenAIChatCompletionsTargetStage.to({
-        self: openaiChatCompletionsTarget,
-        webSearch: openaiResponsesDispatchTail,
-        anthropicMessages: anthropicMessagesTarget,
-        openaiResponses: openaiResponsesTarget,
-        geminiGenerateContent: geminiGenerateContentTarget,
-      }),
+      routeOpenAIChatCompletionsTargets,
     ],
   }),
   renderOpenAIHostError,
