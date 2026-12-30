@@ -10,13 +10,17 @@ import { promisify } from 'node:util';
 
 import { afterEach, describe, expect, test } from 'vitest';
 
-import { checkPluginArchive } from '../../src/index.ts';
+import { checkPluginArchive, resolvePluginLocalizedText } from '../../src/index.ts';
 import { packSdkDistribution } from '../../src/repo/index.ts';
 import {
   HOST_COMPAT_TABLE,
   HOST_SERVER_MODULE_SPECIFIERS,
   HOST_WEB_MODULE_SPECIFIERS,
   isValidPluginSdkTarballFilename,
+  PLUGIN_KV_MAX_VALUE_BYTES,
+  PLUGIN_STORAGE_DEFAULT_LIST_LIMIT,
+  PLUGIN_STORAGE_MAX_KEY_LENGTH,
+  PLUGIN_STORAGE_MAX_LIST_LIMIT,
   type HostCompatTable,
 } from '@floway-dev/gateway-plugins-shared';
 
@@ -191,7 +195,7 @@ describe('packSdkDistribution end-to-end workflow', () => {
         }
         sendJson(res, statusCode, {
           id: manifest.id,
-          name: manifest.name,
+          name: resolvePluginLocalizedText(manifest.name, 'en'),
           version: manifest.version,
           sha256,
           enabled: true,
@@ -279,9 +283,115 @@ describe('packSdkDistribution end-to-end workflow', () => {
         'utf8',
       );
 
+      // Verify type-only stateful storage & unified context SDK surface compiles under strict TS and bundles into server/index.mjs.
+      writeFileSync(
+        join(pluginDir, 'src/server/storage-probe.ts'),
+        [
+          'import type {',
+          '  PluginFileByteRange,',
+          '  PluginFilePutOptions,',
+          '  PluginFileReadOptions,',
+          '  PluginFileStore,',
+          '  PluginFileStreamEntry,',
+          '  PluginKvCompareAndSetOptions,',
+          '  PluginKvConditionalWriteResult,',
+          '  PluginKvIncrementOptions,',
+          '  PluginKvStore,',
+          '  PluginServerContext,',
+          '  PluginStorageListOptions,',
+          '  PluginStorageListPage,',
+          '  ServerPluginContext,',
+          '  UpstreamPluginContext,',
+          '  WebPluginContext,',
+          "} from '@floway-dev/plugin-sdk';",
+          '',
+          'export type _WebContextCheck = WebPluginContext<unknown>;',
+          '',
+          'export const runStatefulStorageProbe = async (',
+          '  ctx: ServerPluginContext<unknown> | PluginServerContext | UpstreamPluginContext<unknown>,',
+          '): Promise<{ readonly count: number; readonly ledgerVersion: number; readonly snapshotCount: number }> => {',
+          '  const kv: PluginKvStore = ctx.kv;',
+          '  const files: PluginFileStore = ctx.files;',
+          '  const incOpts: PluginKvIncrementOptions = { ttlMs: 60_000, ttlMode: \'create-only\' };',
+          '  const casOpts: PluginKvCompareAndSetOptions = { ttlMs: null };',
+          '  const listOpts: PluginStorageListOptions = { prefix: \'snapshots/\', cursor: \'snapshots/0\', limit: 10 };',
+          '  const putOpts: PluginFilePutOptions = { contentType: \'application/json\', ttlMs: 60_000 };',
+          '  const range: PluginFileByteRange = { offset: 0, length: 4 };',
+          '  const readOpts: PluginFileReadOptions = { range };',
+          '  const count = await kv.increment(\'window:default\', 1, incOpts);',
+          '  let writeResult: PluginKvConditionalWriteResult = await kv.setIfAbsent(\'ledger:default\', { count });',
+          '  if (!writeResult.ok) {',
+          '    const existing = await kv.get<{ count: number }>(\'ledger:default\');',
+          '    if (existing !== null) {',
+          '      writeResult = await kv.compareAndSet(\'ledger:default\', existing.version, { count }, casOpts);',
+          '    }',
+          '  }',
+          '  await files.putStream(\'snapshots/latest.json\', new ReadableStream<Uint8Array>({',
+          '    start(controller) {',
+          '      controller.enqueue(new TextEncoder().encode(JSON.stringify({ count })));',
+          '      controller.close();',
+          '    },',
+          '  }), putOpts);',
+          '  await files.head(\'snapshots/latest.json\');',
+          '  await files.get(\'snapshots/latest.json\', readOpts);',
+          '  const streamed: PluginFileStreamEntry | null = await files.getStream(\'snapshots/latest.json\', readOpts);',
+          '  if (streamed !== null) await streamed.body.cancel();',
+          '  const snapshots: PluginStorageListPage<{ readonly key: string }> = await files.list(listOpts);',
+          '  return {',
+          '    count,',
+          '    ledgerVersion: writeResult.ok ? writeResult.version : 0,',
+          '    snapshotCount: snapshots.items.length,',
+          '  };',
+          '};',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+      const serverEntryPath = join(pluginDir, 'src/server/index.ts');
+      const serverEntrySrc = readFileSync(serverEntryPath, 'utf8');
+      writeFileSync(
+        serverEntryPath,
+        `import { runStatefulStorageProbe } from './storage-probe.ts';\n${serverEntrySrc.replace(
+          'export const setup = (ctx: ServerPluginContext<AnyUpstreamControlPlaneRegistration>): void => {\n  ctx.registerUpstream(controlPlaneRegistration);\n};',
+          [
+            'let probeRunner: (() => Promise<unknown>) | null = null;',
+            '',
+            'export const setup = (ctx: ServerPluginContext<AnyUpstreamControlPlaneRegistration>): void => {',
+            '  probeRunner = () => runStatefulStorageProbe(ctx);',
+            '  void probeRunner;',
+            '  ctx.registerUpstream(controlPlaneRegistration);',
+            '};',
+          ].join('\n'),
+        )}`,
+        'utf8',
+      );
+
+      const sdkConstCheck = await run('node', [
+        '-e',
+        "import('@floway-dev/plugin-sdk').then(m => console.log(JSON.stringify([m.PLUGIN_STORAGE_MAX_KEY_LENGTH, m.PLUGIN_STORAGE_DEFAULT_LIST_LIMIT, m.PLUGIN_STORAGE_MAX_LIST_LIMIT, m.PLUGIN_KV_MAX_VALUE_BYTES])))",
+      ]);
+      expect(JSON.parse(sdkConstCheck.stdout.trim())).toEqual([
+        PLUGIN_STORAGE_MAX_KEY_LENGTH,
+        PLUGIN_STORAGE_DEFAULT_LIST_LIMIT,
+        PLUGIN_STORAGE_MAX_LIST_LIMIT,
+        PLUGIN_KV_MAX_VALUE_BYTES,
+      ]);
+
       await run('pnpm', ['exec', 'tsc', '--noEmit']);
       await run('pnpm', ['exec', 'floway-plugin', 'build']);
       await run('pnpm', ['exec', 'floway-plugin', 'check']);
+      const builtArchivePath = join(pluginDir, 'dist', 'acme.e2e-0.1.0.flwplg');
+      const checkedArchive = await checkPluginArchive(new Uint8Array(readFileSync(builtArchivePath)));
+      expect(checkedArchive.ok).toBe(true);
+      expect(checkedArchive.manifest?.hostCompat.server?.['@floway-dev/gateway-plugins-shared']).toEqual(
+        expect.objectContaining({
+          PluginBaseContext: HOST_COMPAT_TABLE.packages['@floway-dev/gateway-plugins-shared']!.PluginBaseContext,
+          PluginFileStore: HOST_COMPAT_TABLE.packages['@floway-dev/gateway-plugins-shared']!.PluginFileStore,
+          PluginKvStore: HOST_COMPAT_TABLE.packages['@floway-dev/gateway-plugins-shared']!.PluginKvStore,
+          PluginModule: HOST_COMPAT_TABLE.packages['@floway-dev/gateway-plugins-shared']!.PluginModule,
+          PluginServerContext: HOST_COMPAT_TABLE.packages['@floway-dev/gateway-plugins-shared']!.PluginServerContext,
+        }),
+      );
       await run('pnpm', ['exec', 'floway-plugin', 'upload', '--dry-run']);
 
       // Unified idempotent upload: first call installs (201), second call updates (200) via the exact same command.
@@ -307,7 +417,79 @@ describe('packSdkDistribution end-to-end workflow', () => {
         `file:./.floway/${packed3.meta.filename}`,
       );
 
-      expect(serverRequests).toContain('POST /api/plugins/validate');
+      const cronDir = join(pluginDir, 'cron-plugin');
+      mkdirSync(join(cronDir, 'src/server'), { recursive: true });
+      writeFileSync(
+        join(cronDir, 'tsconfig.json'),
+        JSON.stringify({
+          extends: '@floway-dev/plugin-sdk/tsconfig.json',
+          include: ['floway.plugin.ts', 'src'],
+        }, null, 2),
+        'utf8',
+      );
+      writeFileSync(
+        join(cronDir, 'floway.plugin.ts'),
+        [
+          "import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';",
+          '',
+          'export default defineFlowayPlugin({',
+          "  id: 'acme.snapshot-cron',",
+          "  name: 'Acme Snapshot Cron',",
+          "  version: '0.1.0',",
+          "  description: 'Rolls up pending KV events into JSON digests.',",
+          '  contributions: {',
+          '    scheduledJobs: [',
+          "      { id: 'acme.snapshot-cron:rollup-digest', intervalMs: 600_000 },",
+          '    ],',
+          '  },',
+          "  server: { entry: './src/server/index.ts' },",
+          '});',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+      writeFileSync(
+        join(cronDir, 'src/server/index.ts'),
+        [
+          "import { z } from 'zod';",
+          "import type { ScheduledJobRunContext, ServerPluginContext } from '@floway-dev/plugin-sdk';",
+          '',
+          'const eventSchema = z.object({ weight: z.number().finite() });',
+          '',
+          'const runRollup = async (runCtx: ScheduledJobRunContext): Promise<void> => {',
+          '  if (runCtx.signal.aborted) return;',
+          "  const { items: entries } = await runCtx.kv.list({ prefix: 'pending:' });",
+          '  let totalWeight = 0;',
+          '  for (const entry of entries) {',
+          '    const parsed = eventSchema.safeParse(entry.value);',
+          '    if (parsed.success) totalWeight += parsed.data.weight;',
+          '    await runCtx.kv.delete(entry.key);',
+          '  }',
+          "  const runs = await runCtx.kv.increment('stats:runs', 1);",
+          "  await runCtx.files.put('digests/latest.json', JSON.stringify({",
+          '    pluginId: runCtx.pluginId,',
+          '    runs,',
+          '    totalWeight,',
+          '    location: runCtx.runtimeLocation,',
+          "  }), { contentType: 'application/json', ttlMs: 86_400_000 });",
+          '};',
+          '',
+          'export const setup = (ctx: ServerPluginContext): void => {',
+          "  ctx.registerScheduledJob('acme.snapshot-cron:rollup-digest', runRollup);",
+          '};',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+
+      await run('pnpm', ['exec', 'tsc', '-p', 'cron-plugin/tsconfig.json', '--noEmit']);
+      await run('pnpm', ['exec', 'floway-plugin', 'build', '--config', 'cron-plugin/floway.plugin.ts', '--out', 'cron-plugin/dist']);
+      const cronArchive = 'cron-plugin/dist/acme.snapshot-cron-0.1.0.flwplg';
+      await run('pnpm', ['exec', 'floway-plugin', 'check', cronArchive]);
+      const cronDryRun = await run('pnpm', ['exec', 'floway-plugin', 'upload', cronArchive, '--dry-run']);
+      expect(cronDryRun.stdout).toContain('acme.snapshot-cron');
+
+      expect(serverRequests.filter(req => req === 'POST /api/plugins/validate')).toHaveLength(2);
       expect(serverRequests.filter(req => req === 'POST /api/plugins')).toHaveLength(2);
     } finally {
       await new Promise<void>(resolveClose => server.close(() => resolveClose()));

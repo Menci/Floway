@@ -349,6 +349,24 @@ export const customPipelines = {
     ],
   }),
 
+  openaiAudioSpeech: compose({
+    name: `custom:${PROTOCOL_OPS.openaiAudioSpeech.slug}`,
+    spaces: [upstreamSpace, protocolOpSpaces.openaiAudioSpeech],
+    request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
+    response: OPERATION_RESPONSE,
+    stages: [
+      customFilterInboundHeadersStage,
+      buildCustomHttpRequest('openaiAudioSpeech', ({ model, payload, headers }, config) => ({
+        url: joinBaseAndPath(config.baseUrl, pathOverrideFor(config, '/audio/speech')),
+        method: 'POST',
+        headers: applyCustomProtocolHeaders(config, 'bearer', headers),
+        body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
+      })),
+      createDecodeProtocolResponseStage('openaiAudioSpeech'),
+      sendHttpStage,
+    ],
+  }),
+
   openaiAudioTranscriptions: compose({
     name: `custom:${PROTOCOL_OPS.openaiAudioTranscriptions.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiAudioTranscriptions],

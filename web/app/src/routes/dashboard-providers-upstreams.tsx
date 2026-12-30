@@ -23,6 +23,7 @@ import { UpstreamBadge } from '../components/upstreams/upstream-kind-badge';
 import { createUsageOverviewLoader } from '../components/usage/data';
 import { useTranslation } from '../i18n/translation';
 import {
+  createUpstreamTranslator,
   ensureAllUpstreamPluginsLoaded,
   ensureUpstreamKindsResolved,
   localizedUpstreamKindDescription,
@@ -36,7 +37,7 @@ import { dashboardSubpageHandle } from './dashboard-route-handle';
 import { requireDashboardUser } from './guards';
 import { revalidateOnPathnameChange } from './revalidation';
 import { usageUpstreamDimensionValue } from '@floway-dev/gateway-contracts';
-import { UpstreamKindIcon, type UpstreamTranslator } from '@floway-dev/upstream-web';
+import { UpstreamKindIcon } from '@floway-dev/upstream-web';
 import { useLocale } from '@floway-dev/web-i18n';
 import { dateTime, useEntryRewrite } from '@floway-dev/web-lib';
 import {
@@ -187,8 +188,8 @@ const loadPageData = async (
 
 export const handle = dashboardSubpageHandle('/dashboard/providers/upstreams');
 
-export async function clientLoader(): Promise<LoaderData> {
-  const user = await requireDashboardUser();
+export async function clientLoader({ request }: Route.ClientLoaderArgs): Promise<LoaderData> {
+  const user = await requireDashboardUser(request);
   return await loadPageData(undefined, { includeCreatablePlugins: user.isAdmin });
 }
 
@@ -526,7 +527,7 @@ function UpstreamDetailsCell({ record }: { record: ListedUpstreamRecord }) {
   const registration = useUpstreamWebRegistration(record.kind);
   const summary = record.pluginUnavailable === true
     ? t('plugins.degraded.upstreamSummary')
-    : registration?.formatSummary(record, t as unknown as UpstreamTranslator) ?? '';
+    : registration?.formatSummary(record, createUpstreamTranslator(record.kind, t)) ?? '';
 
   // No width of its own: the column is what states it, and a cap here would
   // ellipsise a line the column had room for.

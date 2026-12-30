@@ -40,8 +40,10 @@ const evaluateEsmDataUrl = async (source: string): Promise<Record<string, unknow
 const samplePluginFactory = (kind: string, displayName: string, summaryText: string): string => `
 export default function createPlugin(__flowayImport) {
   const react = __flowayImport('react');
+  const pluginContracts = __flowayImport('@floway-dev/plugin-contracts');
   const upstreamWeb = __flowayImport('@floway-dev/upstream-web');
   if (typeof react.createElement !== 'function') throw new Error('missing react');
+  if (typeof pluginContracts.resolvePluginLocalizedText !== 'function') throw new Error('missing pluginContracts');
   if (!upstreamWeb.upstreamWebRegistry) throw new Error('missing upstreamWebRegistry');
 
   return {

@@ -189,6 +189,28 @@ export const ollamaPipelines = {
     ],
   }),
 
+  // Stock Ollama mounts POST /v1/audio/speech for models declaring
+  // `model.CapabilitySpeech`, streaming audio bytes directly.
+  // https://github.com/ollama/ollama/blob/16d307bab08134bb7c56d7b13aee7c225b4172b7/server/routes.go#L2518-L2521
+  // https://github.com/ollama/ollama/blob/16d307bab08134bb7c56d7b13aee7c225b4172b7/server/speech.go#L27-L120
+  openaiAudioSpeech: compose({
+    name: `ollama:${PROTOCOL_OPS.openaiAudioSpeech.slug}`,
+    spaces: [upstreamSpace, protocolOpSpaces.openaiAudioSpeech],
+    request: UPSTREAM_REQUEST,
+    response: OPERATION_RESPONSE,
+    stages: [
+      buildOllamaHttpRequest('openaiAudioSpeech', ({ model, payload }, config) => ({
+        url: joinBaseAndPath(config.baseUrl, '/v1/audio/speech'),
+        method: 'POST',
+        headers: ollamaHeaders(config),
+        body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
+      })),
+      ollamaArmProbesStage,
+      createDecodeProtocolResponseStage('openaiAudioSpeech'),
+      sendHttpStage,
+    ],
+  }),
+
   // Stock Ollama mounts this OpenAI-compatible route, parses its multipart body,
   // and adapts the audio into an internal chat request.
   // https://github.com/ollama/ollama/blob/573386c35eac76124ffce571f4b0fefa0a7fe13c/server/routes.go#L1916-L1922

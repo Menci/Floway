@@ -1,5 +1,6 @@
 import type {
   PluginDiagnosticItem,
+  PluginLeaseRequirements,
   PluginManifest,
   PluginUsageRef,
 } from '@floway-dev/gateway-plugins-shared';
@@ -48,9 +49,18 @@ export interface PluginContributionDriver<TRepo = Repo> {
   ): ContributionSetupSession;
   deactivate(pluginId: string): boolean;
   commitChanges(): void;
+  onPluginUpdated?(
+    pluginId: string,
+    nextManifest: PluginManifest,
+    repo: TRepo,
+  ): Promise<void>;
+  onPluginUninstalled?(
+    pluginId: string,
+    repo: TRepo,
+  ): Promise<void>;
   resolveMatchingPluginIds(
     records: readonly PluginManifestEntry[],
     repo: TRepo,
-    requirements?: Readonly<Record<string, readonly string[]>>,
+    requirements?: PluginLeaseRequirements,
   ): Promise<readonly string[]>;
 }

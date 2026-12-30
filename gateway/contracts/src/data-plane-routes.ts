@@ -21,6 +21,7 @@ export const PUBLIC_DATA_PLANE_ROUTES = {
   openaiCompletions: { method: 'POST', paths: ['/v1/completions', '/completions'] },
   openaiImagesGenerations: { method: 'POST', paths: ['/v1/images/generations', '/images/generations'] },
   openaiImagesEdits: { method: 'POST', paths: ['/v1/images/edits', '/images/edits'] },
+  openaiAudioSpeech: { method: 'POST', paths: ['/v1/audio/speech', '/audio/speech'] },
   openaiAudioTranscriptions: { method: 'POST', paths: ['/v1/audio/transcriptions'] },
   cohereV1Rerank: { method: 'POST', paths: ['/v1/rerank'] },
   cohereV2Rerank: { method: 'POST', paths: ['/v2/rerank'] },

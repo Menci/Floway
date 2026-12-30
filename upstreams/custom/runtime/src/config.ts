@@ -1,7 +1,7 @@
 // Configurable custom upstream — any third-party provider that serves one or
-// more supported generation, embedding, transcription, rerank, or decision
-// protocols under a single base URL with a static credential. The outbound
-// protocol chooses the credential header: OpenAI-compatible calls use
+// more supported generation, embedding, transcription, speech, rerank, or
+// decision protocols under a single base URL with a static credential. The
+// outbound protocol chooses the credential header: OpenAI-compatible calls use
 // `Authorization: Bearer <key>`, Anthropic Messages calls use
 // `x-api-key: <key>` plus `anthropic-version`, and Gemini generateContent calls
 // use `x-goog-api-key`. An empty key sends no credential and lets local or
@@ -47,6 +47,7 @@ const CUSTOM_PATH_OVERRIDE_KEYS = [
   '/alpha/search',
   '/images/generations',
   '/images/edits',
+  '/audio/speech',
   '/audio/transcriptions',
 ] as const;
 

@@ -30,8 +30,9 @@ measuring and read the pixels.
 ## UI delivery and critic gate
 
 DOM assertions and console-error checks do not catch layout misalignment,
-inconsistent control widths, ungrounded WinUI anti-patterns, or speculative UI
-additions. Every UI change must pass three checks before stopping:
+inconsistent control widths, post-load flashes, ungrounded WinUI anti-patterns,
+or speculative UI additions. Every UI change must pass four checks before
+stopping:
 
 1. **Read the pixels**: Capture real screenshots from the running instance for
    every added or modified page, dialog, and state (including populated and
@@ -41,7 +42,17 @@ additions. Every UI change must pass three checks before stopping:
    width, dialog internals share clean left/right columns on the 4px/8px grid,
    and no custom markup duplicates an existing `web/ui` primitive such as
    `SettingsCard` or `DialogShell`.
-2. **UI change ledger**: Account for every added or modified visible element in
+2. **No post-load flash or secondary loading**: Once a route has committed and
+   rendered, the page must not flash a secondary loading screen
+   (`ContentLoadingScreen` or spinner), flash an empty/placeholder input or
+   section value before real data populates, or shift layout from a post-mount
+   `useEffect` fetch. Preload required initial data before route commit (in
+   `clientLoader`) or before committing an in-page state reveal (for example
+   preloading a newly enabled section during the action's busy state), and
+   verify zero secondary progressbar/empty-to-populated flashes in a running
+   browser (via `MutationObserver` or per-frame observation across initial
+   navigation and state toggles).
+3. **UI change ledger**: Account for every added or modified visible element in
    `git diff`:
    - **Necessity**: Name the explicit user requirement or indispensable user
      flow step that requires the element. Elements added only by analogy (for
@@ -50,7 +61,7 @@ additions. Every UI change must pass three checks before stopping:
      `CommunityToolkit/Windows`) or Tier 2 (Windows 11 Settings / PowerToys /
      `windows-dev-docs` / existing isomorphic Floway surface) precedent. If no
      precedent exists, label it `Floway custom` and get human confirmation.
-3. **Independent read-only critic subagent**: Launch a read-only subagent with
+4. **Independent read-only critic subagent**: Launch a read-only subagent with
    the user's original request, the UI `git diff`, the rendered PNG
    screenshots, and this file (`web/app/AGENTS.md`). The critic must:
    - Challenge **every added or modified UI element not explicitly requested by
@@ -59,7 +70,8 @@ additions. Every UI change must pass three checks before stopping:
    - Flag any WinUI anti-pattern or uncited departure (including multi-control
      `SettingsExpander` header clusters, `StatusBadge` pills in settings row
      descriptions, call-site pixel widths, and hand-built replicas of
-     `SettingsCard`).
+     `SettingsCard`), as well as any post-mount `useEffect` fetch or secondary
+     loading fallback that flashes empty or loading UI after route load.
    - Inspect the rendered screenshots directly for alignment, rhythm, clipping,
      and contrast defects. Resolve every valid finding before stopping.
 

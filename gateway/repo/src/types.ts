@@ -26,6 +26,12 @@ import type {
   WebSearchUsageAction,
   WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
+import type {
+  PluginKvConditionalWriteResult,
+  PluginKvIncrementTtlMode,
+  PluginStorageListOptions,
+  PluginStorageListPage,
+} from '@floway-dev/gateway-plugins-shared';
 import type { FileStore } from '@floway-dev/platform';
 import type {
   ModelKind,
@@ -849,6 +855,116 @@ export interface PluginsRepo {
   deleteById(id: string): Promise<boolean>;
 }
 
+export interface StoredPluginKvEntry {
+  readonly key: string;
+  readonly valueJson: string;
+  readonly version: number;
+  readonly expiresAt: number | null;
+  readonly updatedAt: number;
+}
+
+export interface StoredPluginFileEntry {
+  readonly key: string;
+  readonly storageKey: string;
+  readonly contentType: string;
+  readonly sizeBytes: number;
+  readonly expiresAt: number | null;
+  readonly updatedAt: number;
+}
+
+export interface PluginFileDeleteResult {
+  readonly deleted: boolean;
+  readonly storageKey: string | null;
+}
+
+export interface PluginKvIncrementTtl {
+  readonly expiresAt: number;
+  readonly mode: PluginKvIncrementTtlMode;
+}
+
+export interface PluginStorageListQuery extends PluginStorageListOptions {
+  readonly limit: number;
+}
+
+export interface PluginStorageRepo {
+  kvGet(pluginId: string, key: string, nowMs: number): Promise<StoredPluginKvEntry | null>;
+  kvSet(
+    pluginId: string,
+    key: string,
+    valueJson: string,
+    expiresAt: number | null,
+    nowMs: number,
+  ): Promise<number>;
+  kvSetIfAbsent(
+    pluginId: string,
+    key: string,
+    valueJson: string,
+    expiresAt: number | null,
+    nowMs: number,
+  ): Promise<PluginKvConditionalWriteResult>;
+  kvCompareAndSet(
+    pluginId: string,
+    key: string,
+    expectedVersion: number,
+    valueJson: string,
+    expiresAt: number | null | undefined,
+    nowMs: number,
+  ): Promise<PluginKvConditionalWriteResult>;
+  kvIncrement(
+    pluginId: string,
+    key: string,
+    delta: number,
+    ttl: PluginKvIncrementTtl | null,
+    nowMs: number,
+  ): Promise<number>;
+  kvDelete(pluginId: string, key: string, nowMs: number): Promise<boolean>;
+  kvList(
+    pluginId: string,
+    options: PluginStorageListQuery,
+    nowMs: number,
+  ): Promise<PluginStorageListPage<StoredPluginKvEntry>>;
+  kvDeleteExpired(nowMs: number, limit: number): Promise<number>;
+  fileGet(pluginId: string, key: string, nowMs: number): Promise<StoredPluginFileEntry | null>;
+  filePut(pluginId: string, entry: StoredPluginFileEntry): Promise<void>;
+  fileDelete(pluginId: string, key: string, nowMs: number): Promise<PluginFileDeleteResult>;
+  fileList(
+    pluginId: string,
+    options: PluginStorageListQuery,
+    nowMs: number,
+  ): Promise<PluginStorageListPage<StoredPluginFileEntry>>;
+  fileDeleteExpired(nowMs: number, limit: number): Promise<string[]>;
+  deleteAllForPlugin(pluginId: string): Promise<string[]>;
+}
+
+export interface StoredPluginScheduledJob {
+  readonly pluginId: string;
+  readonly jobId: string;
+  readonly lastRunAt: number | null;
+  readonly lockedUntil: number | null;
+  readonly lastError: string | null;
+}
+
+export interface PluginScheduledJobsRepo {
+  tryClaim(
+    pluginId: string,
+    jobId: string,
+    lockToken: string,
+    nowMs: number,
+    lockUntilMs: number,
+    intervalMs: number,
+  ): Promise<boolean>;
+  markFinished(
+    pluginId: string,
+    jobId: string,
+    lockToken: string,
+    finishedAtMs: number,
+    lastError: string | null,
+  ): Promise<void>;
+  listAll(): Promise<StoredPluginScheduledJob[]>;
+  deleteStaleJobs(pluginId: string, activeJobIds: readonly string[]): Promise<void>;
+  deleteAllForPlugin(pluginId: string): Promise<void>;
+}
+
 export interface Repo {
   // Active users, groups and their memberships must share one read snapshot.
   readUserDirectory(): Promise<UserDirectory>;
@@ -888,4 +1004,6 @@ export interface Repo {
   scheduledMaintenance: ScheduledMaintenanceRepo;
   agentSetup: AgentSetupRepository;
   plugins: PluginsRepo;
+  pluginScheduledJobs: PluginScheduledJobsRepo;
+  pluginStorage: PluginStorageRepo;
 }

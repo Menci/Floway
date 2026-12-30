@@ -105,6 +105,7 @@ export const protocolOpSpaces: ProtocolOpSpaceMap = Object.freeze({
   openaiEmbeddings: defineSpace<ProtocolOpSpaceRequest<'openaiEmbeddings'>, ProtocolOpResponseSlot<'openaiEmbeddings'>>(),
   openaiImagesGenerations: defineSpace<ProtocolOpSpaceRequest<'openaiImagesGenerations'>, ProtocolOpResponseSlot<'openaiImagesGenerations'>>(),
   openaiImagesEdits: defineSpace<ProtocolOpSpaceRequest<'openaiImagesEdits'>, ProtocolOpResponseSlot<'openaiImagesEdits'>>(),
+  openaiAudioSpeech: defineSpace<ProtocolOpSpaceRequest<'openaiAudioSpeech'>, ProtocolOpResponseSlot<'openaiAudioSpeech'>>(),
   openaiAudioTranscriptions: defineSpace<ProtocolOpSpaceRequest<'openaiAudioTranscriptions'>, ProtocolOpResponseSlot<'openaiAudioTranscriptions'>>(),
   rerank: defineSpace<ProtocolOpSpaceRequest<'rerank'>, ProtocolOpResponseSlot<'rerank'>>(),
   decision: defineSpace<ProtocolOpSpaceRequest<'decision'>, ProtocolOpResponseSlot<'decision'>>(),

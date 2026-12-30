@@ -121,10 +121,11 @@ export const sseResponseHeaders = (headers: HttpHeaders): HttpHeaders => setHead
   'no-cache',
 );
 
-export const encodeRawByteStream = (
+export const encodeRawByteStream = <TItem>(
   scope: StageScope<GatewayServices>,
-  stream: Stream<Uint8Array, OperationStreamError>,
+  stream: Stream<TItem, OperationStreamError>,
   panicLogMessage: string,
+  toBytes: (item: TItem) => Uint8Array,
 ): Stream<Uint8Array, HttpTransportFailure> =>
   createStream(
     scope,
@@ -150,7 +151,7 @@ export const encodeRawByteStream = (
               });
               return;
             }
-            yield ok(item.value);
+            yield ok(toBytes(item.value));
           }
         } catch (panic) {
           if (!signal.aborted) {
