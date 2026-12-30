@@ -261,7 +261,7 @@ const zhHansCN = {
             usageReasoningTokensAccounting: {
               label: '思考 Token 计费方式',
               description: '指定上游返回的 `reasoning_tokens` 是否已包含在输出 Token 中',
-              details: '标准 OpenAI 会把 `reasoning_tokens` 算在 `completion_tokens` / `output_tokens` 内，部分兼容上游会将其单独上报。\n选择 **自动** 时会依据 `total_tokens` 自动判断；当 `total_tokens` 缺失或不一致时，可显式选择 **包含在输出内** 或 **独立于输出** 。',
+              details: '标准 OpenAI 会把 `reasoning_tokens` 算在 `completion_tokens` / `output_tokens` 内，部分兼容上游会将其单独上报。\n选择 **自动** 时会依据 `total_tokens` 自动判断；当 `total_tokens` 缺失或不一致时，可显式选择 **包含在输出内** 或 **独立于输出**。',
               values: {
                 auto: '自动',
                 inclusive: '包含在输出内',
@@ -275,7 +275,7 @@ const zhHansCN = {
             },
             forceBreakPrefixCache: {
               label: '主动破坏前缀缓存',
-              description: '在请求前缀注入随机内容，避免不同会话命中上游共享缓存',
+              description: '在每次请求开头注入随机标记，避免命中上游前缀缓存',
               details: '适用于共享账号池或需要避免跨租户提示词缓存串扰的场景。\n开启后每次请求的输入前缀都会变化，不再享受上游前缀缓存折扣。',
             },
             onClientDisconnect: {
@@ -310,7 +310,7 @@ const zhHansCN = {
             },
             mergeConsecutiveSameRole: {
               label: '合并连续同角色消息',
-              description: '发送前合并相邻的同角色消息，适配严格交替的对话模板',
+              description: '转发前合并相邻的同角色消息，适配要求角色严格交替的上游',
               details: 'Mistral 以及部分 vLLM / llama.cpp 模板要求 `user` 与 `assistant` 严格交替出现，开启后会自动合并相邻的同角色消息。',
             },
             emptyToolsToolChoiceNone: {
@@ -319,9 +319,12 @@ const zhHansCN = {
               details: '部分上游不接受空的 `tools: []` 与默认 `tool_choice` 同时出现。\n开启后，只要请求的 `tools` 为空，Floway 就会在转发前将 `tool_choice` 设为不使用工具（支持 Anthropic Messages、OpenAI Chat Completions、OpenAI Responses 和 Gemini）。',
             },
             minMaxTokens: {
-              label: '最低输出上限',
+              label: '最低输出 Token 上限',
               description: '请求显式指定的输出 Token 上限低于此值时自动提高至该值',
-              details: '部分思考模型在 `max_tokens` 过小（例如低于思考预算）时会直接返回 400 错误；未指定上限的请求保持原样。\n留空表示继承上级设置，输入 `0` 可关闭继承的下限。',
+              details: {
+                upstream: '部分思考模型在输出上限过小（例如低于思考预算）时会返回 HTTP 400；未显式指定输出上限的请求保持原样。\n留空使用默认值，填 `0` 表示不设下限。',
+                model: '部分思考模型在输出上限过小（例如低于思考预算）时会返回 HTTP 400；未显式指定输出上限的请求保持原样。\n留空表示继承当前上游设置，填 `0` 可对此模型关闭下限。',
+              },
               zeroLabel: '不限制',
             },
             budgetToEffortThresholds: {
@@ -339,11 +342,11 @@ const zhHansCN = {
                 },
                 mediumMax: {
                   label: 'medium 强度上限',
-                  description: '介于 `low` 上限与此值之间时映射为 `medium`',
+                  description: '大于 `low` 上限且不超过此值时映射为 `medium`',
                 },
                 highMax: {
                   label: 'high 强度上限',
-                  description: '介于 `medium` 上限与此值之间时映射为 `high`，超出此值映射为 `xhigh`',
+                  description: '大于 `medium` 上限且不超过此值时映射为 `high`，超出此值映射为 `xhigh`',
                 },
               },
             },

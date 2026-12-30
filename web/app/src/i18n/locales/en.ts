@@ -264,12 +264,12 @@ const en = {
             },
             usageReasoningTokensAccounting: {
               label: 'Reasoning token accounting',
-              description: 'Whether upstream `reasoning_tokens` is already counted inside output tokens',
-              details: 'Standard OpenAI endpoints include `reasoning_tokens` inside `completion_tokens` / `output_tokens`, while some compatible upstreams report them separately.\n**Auto** detects exclusive reporting from `total_tokens`; choose **Included in output** or **Separate from output** when `total_tokens` is missing or inconsistent.',
+              description: 'Whether upstream output token counts include or exclude `reasoning_tokens`',
+              details: 'Standard OpenAI endpoints include `reasoning_tokens` inside `completion_tokens` / `output_tokens`, while some compatible upstreams report them separately.\n**Auto** detects exclusive reporting from `total_tokens`; choose **Included in output** or **Excluded from output** when `total_tokens` is missing or inconsistent.',
               values: {
                 auto: 'Auto',
                 inclusive: 'Included in output',
-                exclusive: 'Separate from output',
+                exclusive: 'Excluded from output',
               },
             },
             stripPromptCacheKey: {
@@ -325,7 +325,10 @@ const en = {
             minMaxTokens: {
               label: 'Minimum output token limit',
               description: 'Raise explicit output token limits lower than this floor before forwarding',
-              details: 'Some reasoning models return HTTP 400 when `max_tokens` is smaller than the thinking budget. Requests without an explicit limit are left unchanged.\nLeave empty to inherit the parent setting, or enter `0` to disable an inherited floor.',
+              details: {
+                upstream: 'Some reasoning models return HTTP 400 when the output token limit is smaller than the reasoning budget. Requests without an explicit limit are left unchanged.\nLeave blank to use the default, or enter `0` for no minimum.',
+                model: 'Some reasoning models return HTTP 400 when the output token limit is smaller than the reasoning budget. Requests without an explicit limit are left unchanged.\nLeave blank to inherit from the upstream, or enter `0` to disable the minimum for this model.',
+              },
               zeroLabel: 'No minimum',
             },
             budgetToEffortThresholds: {
@@ -334,8 +337,8 @@ const en = {
               details: 'Anthropic `thinking.budget_tokens` and Gemini `thinkingBudget` use integer token budgets, while OpenAI protocols use discrete effort levels (`low` / `medium` / `high` / `xhigh`).\nStandard thresholds map up to `2048` to `low`, up to `8192` to `medium`, up to `32768` to `high`, and higher budgets to `xhigh`.',
               defaultThresholds: 'Standard',
               customThresholds: 'Custom',
-              lowOrderError: 'Must be less than medium',
-              mediumOrderError: 'Must be less than high',
+              lowOrderError: 'Must be less than the medium maximum',
+              mediumOrderError: 'Must be less than the high maximum',
               fields: {
                 lowMax: {
                   label: 'Maximum budget for low effort',
@@ -343,11 +346,11 @@ const en = {
                 },
                 mediumMax: {
                   label: 'Maximum budget for medium effort',
-                  description: 'Budgets above `low` and up to this value map to `medium`',
+                  description: 'Budgets above the `low` maximum and up to this value map to `medium`',
                 },
                 highMax: {
                   label: 'Maximum budget for high effort',
-                  description: 'Budgets above `medium` and up to this value map to `high`; higher budgets map to `xhigh`',
+                  description: 'Budgets above the `medium` maximum and up to this value map to `high`; higher budgets map to `xhigh`',
                 },
               },
             },

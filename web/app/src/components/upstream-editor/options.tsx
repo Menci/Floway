@@ -692,7 +692,7 @@ export function UpstreamOptionsEditor({
       : t(`upstreams.editor.options.entries.${optionId}.description`);
 
   const optionDetails = (optionId: UpstreamOptionId): string =>
-    isTargetProtocolOptionId(optionId)
+    isTargetProtocolOptionId(optionId) || optionId === 'minMaxTokens'
       ? t(`upstreams.editor.options.entries.${optionId}.details.${scope}`)
       : t(`upstreams.editor.options.entries.${optionId}.details`);
 

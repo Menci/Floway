@@ -559,7 +559,9 @@ describe('UpstreamOptionControl input kinds', () => {
 
     // Violating lowMax < mediumMax displays one single boundary error on lowMax and does not commit invalid thresholds.
     fireEvent.change(lowInput, { target: { value: '9000' } });
-    expect(screen.getAllByRole('alert').map(el => el.textContent)).toEqual(['Must be less than medium']);
+    expect(screen.getAllByRole('alert').map(el => el.textContent)).toEqual([
+      i18n.t('upstreams.editor.options.entries.budgetToEffortThresholds.lowOrderError'),
+    ]);
     expect(onChangeSpy).toHaveBeenLastCalledWith({
       budgetToEffortThresholds: { lowMax: 1024, mediumMax: 8192, highMax: 32768 },
     });

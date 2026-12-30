@@ -159,7 +159,9 @@ describe('translation key usage', () => {
       const spec = UPSTREAM_OPTION_SPECS[id];
       const scopedFields = isTargetProtocolOptionId(id)
         ? [`${id}.description.upstream`, `${id}.description.model`, `${id}.details.upstream`, `${id}.details.model`]
-        : [`${id}.description`, `${id}.details`];
+        : id === 'minMaxTokens'
+          ? [`${id}.description`, `${id}.details.upstream`, `${id}.details.model`]
+          : [`${id}.description`, `${id}.details`];
       return [
         `${id}.label`,
         ...scopedFields,
