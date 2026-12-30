@@ -17,6 +17,7 @@ import {
   OPERATION_RESPONSE,
   PROTOCOL_OPS,
   protocolOpSpaces,
+  readBytesStreamHttpResponseStage,
   readHttpResponseStage,
   requireDecisionTarget,
   sendHttpStage,
@@ -192,6 +193,29 @@ export const ollamaPipelines = {
       createDecodeProtocolResponseStage('openaiEmbeddings'),
       ollamaArmProbesStage,
       readHttpResponseStage,
+      sendHttpStage,
+    ],
+  }),
+
+  // Stock Ollama mounts POST /v1/audio/speech for models declaring
+  // `model.CapabilitySpeech`, streaming audio bytes directly.
+  // https://github.com/ollama/ollama/blob/16d307bab08134bb7c56d7b13aee7c225b4172b7/server/routes.go#L2518-L2521
+  // https://github.com/ollama/ollama/blob/16d307bab08134bb7c56d7b13aee7c225b4172b7/server/speech.go#L27-L120
+  openaiAudioSpeech: compose({
+    name: `ollama:${PROTOCOL_OPS.openaiAudioSpeech.slug}`,
+    spaces: [upstreamSpace, protocolOpSpaces.openaiAudioSpeech],
+    request: UPSTREAM_REQUEST,
+    response: OPERATION_RESPONSE,
+    stages: [
+      buildOllamaHttpRequest('openaiAudioSpeech', ({ model, payload }, config) => ({
+        url: joinBaseAndPath(config.baseUrl, '/v1/audio/speech'),
+        method: 'POST',
+        headers: ollamaHeaders(config),
+        body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
+      })),
+      createDecodeProtocolResponseStage('openaiAudioSpeech'),
+      ollamaArmProbesStage,
+      readBytesStreamHttpResponseStage,
       sendHttpStage,
     ],
   }),

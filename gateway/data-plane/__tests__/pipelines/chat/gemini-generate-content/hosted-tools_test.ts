@@ -121,6 +121,8 @@ const runGeminiHttpEntry = async (
       if (item.ok) parts.push(serializeSseFrame(item.value));
     }
     bodyText = parts.join('');
+  } else if (body.kind === 'bytes-stream') {
+    throw new Error('Unexpected bytes-stream response');
   } else {
     bodyText = textDecoder.decode(serializeBufferedHttpResponseBody(body) ?? new Uint8Array(0));
   }

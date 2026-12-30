@@ -12,6 +12,7 @@ export type HttpResponseBody<
   TError = HttpTransportFailure,
 > =
   | { readonly kind: 'sse'; readonly stream: Stream<TFrame, TError> }
+  | { readonly kind: 'bytes-stream'; readonly stream: Stream<Uint8Array, TError> }
   | BufferedHttpBody;
 
 export interface OutboundHttpRawResponse {

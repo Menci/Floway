@@ -48,12 +48,12 @@ export const serializeBufferedHttpResponseBody = (
 };
 
 // Top-level Space value constructor for inbound HTTP responses, attaching
-// linear resource custody directly on the Space slot object for SSE streams.
+// linear resource custody directly on the Space slot object for streams.
 export const inboundHttpResponseValue = (
   head: HttpResponseHead,
   body: HttpResponseBody<SseWritableFrame, AbortedFailure>,
 ): InboundHttpResponseValue =>
-  body.kind === 'sse'
+  body.kind === 'sse' || body.kind === 'bytes-stream'
     ? carryResources({ head, body }, body.stream)
     : { head, body };
 

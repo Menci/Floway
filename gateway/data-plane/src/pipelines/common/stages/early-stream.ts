@@ -204,7 +204,7 @@ const createEarlyStreamRunner = <TEvent>(
     return {
       kind: 'committed',
       response: carryResources(
-        ok({ head: { status: 200, headers: [] }, body: stream }),
+        ok({ head: { status: 200, headers: [['content-type', 'text/event-stream']] }, body: stream }),
         stream,
       ),
     };

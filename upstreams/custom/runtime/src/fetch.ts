@@ -26,6 +26,7 @@ const DEFAULT_CUSTOM_PATHS: Readonly<Record<CustomPathOverrideKey, string>> = {
   '/alpha/search': '/v1/alpha/search',
   '/images/generations': '/v1/images/generations',
   '/images/edits': '/v1/images/edits',
+  '/audio/speech': '/v1/audio/speech',
   '/audio/transcriptions': '/v1/audio/transcriptions',
 };
 

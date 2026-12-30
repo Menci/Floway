@@ -42,7 +42,11 @@ import {
 } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIAlphaSearchPayload } from '@floway-dev/protocols/openai-alpha-search';
 import {
+  decodeOpenAIAudioSpeechBytesStream,
+  decodeOpenAIAudioSpeechStream,
   decodeOpenAIAudioTranscriptionsStream,
+  type OpenAIAudioSpeechPayload,
+  type OpenAIAudioSpeechStreamItem,
   type OpenAIAudioTranscriptionRequest,
   type OpenAIAudioTranscriptionStreamItem,
 } from '@floway-dev/protocols/openai-audio';
@@ -166,6 +170,11 @@ export interface ProtocolOpMap {
     readonly response: Stream<OpenAIImagesStreamItem, OperationStreamError> | OpenAIImagesResultEx;
     readonly error: OpenAIErrorBodyEx;
   };
+  readonly openaiAudioSpeech: {
+    readonly request: { payload: OpenAIAudioSpeechPayload };
+    readonly response: Stream<OpenAIAudioSpeechStreamItem, OperationStreamError>;
+    readonly error: OpenAIErrorBodyEx;
+  };
   readonly openaiAudioTranscriptions: {
     readonly request: { payload: OpenAIAudioTranscriptionRequest };
     readonly response: Stream<OpenAIAudioTranscriptionStreamItem, OperationStreamError> | BufferedHttpBody;
@@ -212,10 +221,10 @@ export interface DecodeProtocolScalarContext<Op extends ProtocolOp> {
   readonly head: HttpResponseHead;
 }
 
-export type DecodeProtocolStreamFn<Op extends ProtocolOp> = (
+export type DecodeProtocolStreamFn<Op extends ProtocolOp, TInput = SseReadableFrame> = (
   context: DecodeProtocolScalarContext<Op>,
 ) => (
-  frames: AsyncIterable<Result<SseReadableFrame, HttpTransportFailure>>,
+  items: AsyncIterable<Result<TInput, HttpTransportFailure>>,
   signal: AbortSignal,
 ) => AsyncIterable<Result<ProtocolStreamEvent<Op>, OperationStreamError>>;
 
@@ -230,8 +239,8 @@ export type ProtocolOpSpec<Op extends ProtocolOp> = {
     body: BufferedHttpBody,
   ) => DecodedProtocolError<ProtocolError<Op>> | null;
 } & ([ProtocolStreamEvent<Op>] extends [never]
-  ? { readonly decodeStream?: never }
-  : { readonly decodeStream: DecodeProtocolStreamFn<Op> })
+  ? { readonly decodeStream?: never; readonly decodeBytesStream?: never }
+  : { readonly decodeStream: DecodeProtocolStreamFn<Op>; readonly decodeBytesStream?: DecodeProtocolStreamFn<Op, Uint8Array> })
   & ([ProtocolScalarResponse<Op>] extends [never]
     ? { readonly decodeScalar?: never }
     : { readonly decodeScalar: DecodeProtocolScalarFn<Op> });
@@ -372,6 +381,12 @@ export const PROTOCOL_OPS: ProtocolOpSpecs = Object.freeze<ProtocolOpSpecs>({
     slug: 'openai-images-edits',
     decodeStream: () => (frames, signal) => decodeOpenAIImagesStream(frames, { signal }),
     decodeScalar: decodeJsonObject<OpenAIImagesResultEx>,
+    decodeError: decodeOpenAIError,
+  },
+  openaiAudioSpeech: {
+    slug: 'openai-audio-speech',
+    decodeStream: () => (frames, signal) => decodeOpenAIAudioSpeechStream(frames, { signal }),
+    decodeBytesStream: () => (chunks, signal) => decodeOpenAIAudioSpeechBytesStream(chunks, { signal }),
     decodeError: decodeOpenAIError,
   },
   openaiAudioTranscriptions: {

@@ -63,7 +63,7 @@ export {
   type MeteringUsageOptions,
   type StreamUsageAccumulator,
 } from './lib/metering.ts';
-export { type SseStreamHandlers } from './lib/sse-stream.ts';
+export { frameSseStream, type SseStreamHandlers } from './lib/sse-stream.ts';
 export { truncatePreservingCodePoints } from './lib/text.ts';
 export { translateUpstreamError } from './lib/translate-error.ts';
 export { bridgeTranslatedStream } from './lib/translate-stream.ts';
@@ -92,6 +92,7 @@ export {
   type GatewayServices,
   type GatewayWebSocketServices,
   type InboundHttpBodyReadError,
+  type InboundHttpFramedValue,
   type InboundHttpRawBody,
   type InboundHttpRequest,
   type InboundHttpRequestBody,

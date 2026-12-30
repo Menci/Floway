@@ -108,6 +108,8 @@ const runHttpEntry = async (
       if (item.ok) parts.push(serializeSseFrame(item.value));
     }
     bodyText = parts.join('');
+  } else if (body.kind === 'bytes-stream') {
+    throw new Error('Unexpected bytes-stream response');
   } else {
     const serialized = serializeBufferedHttpResponseBody(body);
     bodyText = serialized === null ? '' : textDecoder.decode(serialized);

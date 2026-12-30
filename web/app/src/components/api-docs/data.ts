@@ -54,6 +54,7 @@ export const apiDocsEndpoints = [
   endpoint('openaiEmbeddings', { group: 'media', name: 'openAiEmbeddings', docs: `${openAi}/embeddings/create` }),
   endpoint('openaiImagesGenerations', { group: 'media', name: 'openAiImageGeneration', docs: `${openAi}/images/create` }),
   endpoint('openaiImagesEdits', { group: 'media', name: 'openAiImageEdit', docs: `${openAi}/images/createEdit` }),
+  endpoint('openaiAudioSpeech', { group: 'media', name: 'openAiSpeech', docs: `${openAi}/audio/createSpeech` }),
   endpoint('openaiAudioTranscriptions', { group: 'media', name: 'openAiTranscription', docs: `${openAi}/audio/createTranscription` }),
 
   endpoint('cohereV1Rerank', { group: 'rerank', name: 'cohereV1Rerank', docs: 'https://docs.cohere.com/reference/rerank' }),

@@ -126,7 +126,10 @@ export { sendHttpStage } from './pipeline/stages/send-http.ts';
 export { createSendOpenAIResponsesWebSocketStage } from './pipeline/stages/send-openai-responses-websocket.ts';
 export type { WebSocketControlEventHandler } from './pipeline/stages/send-openai-responses-websocket.ts';
 
-export { readHttpResponseStage } from './pipeline/stages/read-http-response.ts';
+export {
+  readBytesStreamHttpResponseStage,
+  readHttpResponseStage,
+} from './pipeline/stages/read-http-response.ts';
 
 export {
   createDecodeOpenAIResponsesStage,

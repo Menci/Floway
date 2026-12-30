@@ -117,6 +117,7 @@ describe('client settings resolution', () => {
       anthropicMessages: { value: true, source: 'user' },
       geminiGenerateContent: { value: true, source: 'key' },
       openaiCompletions: { value: false, source: 'default' },
+      openaiAudioSpeech: { value: false, source: 'default' },
       openaiAudioTranscriptions: { value: false, source: 'default' },
     });
   });

@@ -79,6 +79,10 @@ type InboundHttpFramedBody =
     readonly kind: 'sse';
     readonly stream: Stream<SseWritableFrame, AbortedFailure>;
     readonly keepAliveFrame?: SseWritableFrame;
+  }
+  | {
+    readonly kind: 'bytes-stream';
+    readonly stream: Stream<Uint8Array, AbortedFailure>;
   };
 
 export interface InboundHttpFramedValue {

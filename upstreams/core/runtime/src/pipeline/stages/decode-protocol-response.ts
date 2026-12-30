@@ -17,6 +17,7 @@ import type { OutboundHttpFramedResponse } from '../http.ts';
 import {
   decodeProtocolErrorBody,
   PROTOCOL_OPS,
+  type DecodeProtocolScalarContext,
   type DecodeProtocolScalarFn,
   type DecodeProtocolStreamFn,
   type OpenAIResponsesAction,
@@ -38,6 +39,7 @@ import {
   required,
   service,
   type Result,
+  type Stream,
 } from '@floway-dev/pipeline';
 import { isEventStreamMediaType, type BufferedHttpBody } from '@floway-dev/protocols/common';
 import {
@@ -107,7 +109,7 @@ const emptyEventStreamContractError = (
 const unexpectedNonSseStreamContractError = (
   op: ProtocolOp,
   head: HttpResponseHead,
-  body: Exclude<OkFramedResponse['body'], { readonly kind: 'sse' }>,
+  body: BufferedHttpBody,
   contentType: string | null,
 ) => {
   const snippet = formatBufferedBodySnippet(body);
@@ -120,29 +122,26 @@ const unexpectedNonSseStreamContractError = (
   );
 };
 
-const decodeFramedSseStream = <Op extends ProtocolOp>(
+const unexpectedBytesStreamError = (op: ProtocolOp): Error =>
+  new Error(`Received bytes-stream response for operation "${op}", which does not support byte-stream decoding`);
+
+const decodeFramedStream = <Op extends ProtocolOp, TInput>(
   scope: Parameters<typeof createStream>[0],
-  sseStream: Extract<OkFramedResponse['body'], { readonly kind: 'sse' }>['stream'],
-  streamDecoder: DecodeProtocolStreamFn<Op>,
-  context: {
-    readonly req: {
-      readonly model: UpstreamModel;
-      readonly payload: ProtocolOpMap[Op]['request']['payload'];
-    };
-    readonly head: HttpResponseHead;
-  },
+  sourceStream: Stream<TInput, HttpTransportFailure>,
+  decoder: DecodeProtocolStreamFn<Op, TInput>,
+  context: DecodeProtocolScalarContext<Op>,
 ): ProtocolResponse<Op> => {
   // Prepare the stream decoder eagerly before creating the stream so the
   // streaming closure captures only scalar decoder options and releases `req`.
-  const decodeFrames = streamDecoder(context);
+  const decodeItems = decoder(context);
   return createStream(scope, producer => (async function* () {
-    const reader = producer.open(sseStream);
+    const reader = producer.open(sourceStream);
     try {
-      yield* decodeFrames(reader, producer.signal);
+      yield* decodeItems(reader, producer.signal);
     } finally {
       reader.discard();
     }
-  })(), { moveResources: [sseStream] }) as ProtocolResponse<Op>;
+  })(), { moveResources: [sourceStream] }) as ProtocolResponse<Op>;
 };
 
 const decodeStreamOnlyResponse = <Op extends ProtocolOp>(
@@ -158,7 +157,11 @@ const decodeStreamOnlyResponse = <Op extends ProtocolOp>(
   },
 ): ProtocolOperationResult<Op> => {
   if (body.kind === 'sse') {
-    return operationOk(head, decodeFramedSseStream(scope, body.stream, streamDecoder, { req, head }));
+    return operationOk(head, decodeFramedStream(scope, body.stream, streamDecoder, { req, head }));
+  }
+
+  if (body.kind === 'bytes-stream') {
+    throw unexpectedBytesStreamError(op);
   }
 
   if (body.kind === 'none' && isEventStreamMediaType(contentType)) {
@@ -175,6 +178,7 @@ export const createDecodeProtocolResponseStage = <Op extends Exclude<ProtocolOp,
   const spec = PROTOCOL_OPS[op];
   const stageName = options?.name ?? `upstream:${spec.slug}:decode-protocol-response`;
   const streamDecoder = (options?.stream ?? spec.decodeStream) as DecodeProtocolStreamFn<Op> | undefined;
+  const bytesStreamDecoder = spec.decodeBytesStream as DecodeProtocolStreamFn<Op, Uint8Array> | undefined;
   const scalarDecoder = spec.decodeScalar as DecodeProtocolScalarFn<Op> | undefined;
 
   return defineStep({
@@ -226,7 +230,18 @@ export const createDecodeProtocolResponseStage = <Op extends Exclude<ProtocolOp,
 
         return {
           ...rest,
-          response: operationOk(head, decodeFramedSseStream(scope, body.stream, streamDecoder, { req, head })),
+          response: operationOk(head, decodeFramedStream(scope, body.stream, streamDecoder, { req, head })),
+        };
+      }
+
+      if (body.kind === 'bytes-stream') {
+        if (bytesStreamDecoder === undefined) {
+          throw unexpectedBytesStreamError(op);
+        }
+
+        return {
+          ...rest,
+          response: operationOk(head, decodeFramedStream(scope, body.stream, bytesStreamDecoder, { req, head })),
         };
       }
 
@@ -234,6 +249,14 @@ export const createDecodeProtocolResponseStage = <Op extends Exclude<ProtocolOp,
         return {
           ...rest,
           response: emptyEventStreamContractError(head, contentType),
+        };
+      }
+
+      if (body.kind === 'none' && bytesStreamDecoder !== undefined) {
+        const emptyStream = createStream(scope, () => (async function* () {})()) as ProtocolResponse<Op>;
+        return {
+          ...rest,
+          response: operationOk(head, emptyStream),
         };
       }
 
@@ -325,6 +348,10 @@ export const createDecodeOpenAIResponsesStage = (
               head,
             ),
           };
+        }
+
+        if (body.kind === 'bytes-stream') {
+          throw unexpectedBytesStreamError('openaiResponses');
         }
 
         const decoded = customCompactDecoder !== undefined

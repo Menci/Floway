@@ -56,6 +56,16 @@ export const encodeHttpStage = defineStep({
       };
     }
 
+    if (body.kind === 'bytes-stream') {
+      return {
+        ...rest,
+        'inbound.http.response': inboundHttpResponseValue(
+          { status: head.status, headers: filterResponseHeaders(head.headers) },
+          body,
+        ),
+      };
+    }
+
     if (body.kind === 'json') {
       return {
         ...rest,
