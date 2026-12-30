@@ -125,11 +125,6 @@ export const UPSTREAM_OPTION_SPECS = {
     max: 1_000_000,
     group: 'messagesAndTools',
   },
-  assistantPrefill: {
-    kind: 'enum',
-    values: ['allow', 'strip', 'convert-to-user'] as const,
-    group: 'messagesAndTools',
-  },
   budgetToEffortThresholds: {
     kind: 'budgetThresholds',
     group: 'messagesAndTools',

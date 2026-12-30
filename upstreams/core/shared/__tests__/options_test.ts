@@ -16,7 +16,6 @@ const SAMPLE_DEFAULTS: UpstreamOptionDefaults = {
   anthropicMessagesStripBillingAttribution: true,
   anthropicMessagesTargetProtocol: 'auto',
   anthropicMessagesWebSearch: 'shim',
-  assistantPrefill: 'allow',
   budgetToEffortThresholds: DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS,
   emptyToolsToolChoiceNone: false,
   forceBreakPrefixCache: false,
@@ -114,10 +113,8 @@ describe('upstream options', () => {
     expect(parseOptionOverridesWire({
       minMaxTokens: 4096,
       usageReasoningTokensAccounting: 'exclusive',
-      assistantPrefill: 'convert-to-user',
       budgetToEffortThresholds: { highMax: 16000, lowMax: 1000, mediumMax: 4000 },
     })).toEqual({
-      assistantPrefill: 'convert-to-user',
       budgetToEffortThresholds: { lowMax: 1000, mediumMax: 4000, highMax: 16000 },
       minMaxTokens: 4096,
       usageReasoningTokensAccounting: 'exclusive',

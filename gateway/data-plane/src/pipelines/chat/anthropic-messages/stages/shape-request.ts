@@ -1,6 +1,5 @@
 import { applyRulesToAnthropicMessages } from '../../common/index.ts';
 import {
-  applyAnthropicAssistantPrefill,
   applyAnthropicForceBreakPrefixCache,
   applyAnthropicMergeConsecutiveSameRole,
   applyAnthropicMinMaxTokens,
@@ -38,7 +37,6 @@ export const shapeAnthropicMessagesRequestStage = defineStep({
     let payload = normalizeEmptyToolsToolChoice(req.payload, options);
     payload = applyAnthropicForceBreakPrefixCache(payload, options);
     payload = applyAnthropicRoleCompatibility(payload, options);
-    payload = applyAnthropicAssistantPrefill(payload, options);
     payload = applyAnthropicMergeConsecutiveSameRole(payload, options);
     if (req.candidate.rules !== undefined) {
       payload = applyRulesToAnthropicMessages(payload, req.candidate.rules);

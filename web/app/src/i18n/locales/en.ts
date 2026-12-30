@@ -328,16 +328,6 @@ const en = {
               details: 'Some reasoning models return HTTP 400 when `max_tokens` is smaller than the thinking budget. Requests without an explicit limit are left unchanged.\nLeave empty to inherit the parent setting, or enter `0` to disable an inherited floor.',
               zeroLabel: 'No minimum',
             },
-            assistantPrefill: {
-              label: 'Trailing assistant prefill',
-              description: 'How to handle conversations ending with an `assistant` message',
-              details: 'Some reasoning models reject trailing `assistant` prefills. Choose **Remove trailing message** to drop trailing non-tool-call assistant messages, or **Convert to user message** to rewrite them as `user` turns.',
-              values: {
-                allow: 'Keep as-is',
-                strip: 'Remove trailing message',
-                'convert-to-user': 'Convert to user message',
-              },
-            },
             budgetToEffortThresholds: {
               label: 'Thinking budget to effort mapping',
               description: 'Map integer thinking budgets to OpenAI reasoning effort when translating from Anthropic or Gemini',

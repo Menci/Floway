@@ -1,26 +1,22 @@
 import { describe, expect, test } from 'vitest';
 
 import {
-  applyAnthropicAssistantPrefill,
   applyAnthropicForceBreakPrefixCache,
   applyAnthropicMergeConsecutiveSameRole,
   applyAnthropicMinMaxTokens,
 } from '../../../../../src/pipelines/chat/anthropic-messages/lib/shape.ts';
 import {
-  applyGeminiGenerateContentAssistantPrefill,
   applyGeminiGenerateContentForceBreakPrefixCache,
   applyGeminiGenerateContentMergeConsecutiveSameRole,
   applyGeminiGenerateContentMinMaxTokens,
 } from '../../../../../src/pipelines/chat/gemini-generate-content/lib/shape.ts';
 import {
-  applyOpenAIChatAssistantPrefill,
   applyOpenAIChatForceBreakPrefixCache,
   applyOpenAIChatMergeConsecutiveSameRole,
   applyOpenAIChatMinMaxTokens,
 } from '../../../../../src/pipelines/chat/openai-chat-completions/lib/shape.ts';
 import { normalizeOpenAIChatUsageObject } from '../../../../../src/pipelines/chat/openai-chat-completions/lib/usage.ts';
 import {
-  applyOpenAIResponsesAssistantPrefill,
   applyOpenAIResponsesForceBreakPrefixCache,
   applyOpenAIResponsesMergeConsecutiveSameRole,
   applyOpenAIResponsesMinMaxTokens,
@@ -114,94 +110,6 @@ describe('common chat shaping across all four chat protocols', () => {
     );
     expect(gemOut.systemInstruction?.parts).toHaveLength(2);
     expect(CACHE_BUST_RE.test(String(gemOut.systemInstruction!.parts![0]!.text))).toBe(true);
-  });
-
-  test('assistantPrefill strips or converts trailing non-tool-call assistant messages across all four targets', () => {
-    const stripOpts = stubUpstreamOptions({ assistantPrefill: 'strip' });
-    const convertOpts = stubUpstreamOptions({ assistantPrefill: 'convert-to-user' });
-
-    // OpenAI Chat Completions
-    const chatBase: OpenAIChatCompletionsPayloadEx = {
-      messages: [
-        { role: 'user', content: 'hello' },
-        { role: 'assistant', content: 'prefill', reasoning_content: 'secret' },
-      ],
-    };
-    expect(applyOpenAIChatAssistantPrefill(chatBase, stripOpts).messages).toEqual([{ role: 'user', content: 'hello' }]);
-    expect(applyOpenAIChatAssistantPrefill(chatBase, convertOpts).messages).toEqual([
-      { role: 'user', content: 'hello' },
-      { role: 'user', content: 'prefill' },
-    ]);
-    // Trailing assistant with tool_calls is untouched.
-    const chatWithToolCall: OpenAIChatCompletionsPayloadEx = {
-      messages: [
-        { role: 'user', content: 'hello' },
-        { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'f', arguments: '{}' } }] },
-      ],
-    };
-    expect(applyOpenAIChatAssistantPrefill(chatWithToolCall, stripOpts)).toBe(chatWithToolCall);
-
-    // OpenAI Responses converts output_text -> input_text on user conversion.
-    const respBase: CanonicalOpenAIResponsesPayload = {
-      input: [
-        { type: 'message', role: 'user', content: 'hello' },
-        { type: 'message', role: 'assistant', id: 'msg_1', content: [{ type: 'output_text', text: 'prefill' }] },
-      ],
-    };
-    expect(applyOpenAIResponsesAssistantPrefill(respBase, stripOpts).input).toHaveLength(1);
-    expect(applyOpenAIResponsesAssistantPrefill(respBase, convertOpts).input[1]).toEqual({
-      type: 'message',
-      role: 'user',
-      content: [{ type: 'input_text', text: 'prefill' }],
-    });
-
-    // Anthropic Messages strips thinking blocks when converting assistant prefill to user, and preserves tool_use.
-    const anthBase: AnthropicMessagesPayload = {
-      max_tokens: 100,
-      messages: [
-        { role: 'user', content: 'hello' },
-        {
-          role: 'assistant',
-          content: [
-            { type: 'thinking', thinking: 'hmm', signature: 'sig' },
-            { type: 'text', text: 'prefill' },
-          ],
-        },
-      ],
-    };
-    expect(applyAnthropicAssistantPrefill(anthBase, stripOpts).messages).toHaveLength(1);
-    expect(applyAnthropicAssistantPrefill(anthBase, convertOpts).messages[1]).toEqual({
-      role: 'user',
-      content: [{ type: 'text', text: 'prefill' }],
-    });
-    const anthToolUse: AnthropicMessagesPayload = {
-      max_tokens: 100,
-      messages: [
-        { role: 'user', content: 'hello' },
-        { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'f', input: {} }] },
-      ],
-    };
-    expect(applyAnthropicAssistantPrefill(anthToolUse, stripOpts)).toBe(anthToolUse);
-
-    // Gemini GenerateContent strips thought parts on user conversion and preserves functionCall.
-    const gemBase: GeminiGenerateContentPayload = {
-      contents: [
-        { role: 'user', parts: [{ text: 'hello' }] },
-        { role: 'model', parts: [{ thought: true, text: 'thinking' }, { text: 'prefill' }] },
-      ],
-    };
-    expect(applyGeminiGenerateContentAssistantPrefill(gemBase, stripOpts).contents).toHaveLength(1);
-    expect(applyGeminiGenerateContentAssistantPrefill(gemBase, convertOpts).contents[1]).toEqual({
-      role: 'user',
-      parts: [{ text: 'prefill' }],
-    });
-    const gemCall: GeminiGenerateContentPayload = {
-      contents: [
-        { role: 'user', parts: [{ text: 'hello' }] },
-        { role: 'model', parts: [{ functionCall: { name: 'f', args: {} } }] },
-      ],
-    };
-    expect(applyGeminiGenerateContentAssistantPrefill(gemCall, stripOpts)).toBe(gemCall);
   });
 
   test('mergeConsecutiveSameRole merges adjacent same-role messages safely across all four targets', () => {

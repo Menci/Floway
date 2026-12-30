@@ -1,6 +1,5 @@
 import { applyRulesToGeminiGenerateContent } from '../../common/index.ts';
 import {
-  applyGeminiGenerateContentAssistantPrefill,
   applyGeminiGenerateContentForceBreakPrefixCache,
   applyGeminiGenerateContentMergeConsecutiveSameRole,
   applyGeminiGenerateContentMinMaxTokens,
@@ -38,7 +37,6 @@ export const shapeGeminiGenerateContentRequestStage = defineStep({
     let payload = normalizeGeminiGenerateContentEmptyToolsToolChoice(req.payload, options);
     payload = applyGeminiGenerateContentForceBreakPrefixCache(payload, options);
     payload = applyGeminiGenerateContentRoleCompatibility(payload, options);
-    payload = applyGeminiGenerateContentAssistantPrefill(payload, options);
     payload = applyGeminiGenerateContentMergeConsecutiveSameRole(payload, options);
     if (req.candidate.rules !== undefined) {
       payload = applyRulesToGeminiGenerateContent(payload, req.candidate.rules);

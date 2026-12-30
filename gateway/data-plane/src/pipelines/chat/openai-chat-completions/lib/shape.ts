@@ -10,8 +10,6 @@ import type {
   OpenAIChatCompletionsAssistantMessageEx,
   OpenAIChatCompletionsMessageEx,
   OpenAIChatCompletionsPayloadEx,
-  OpenAIChatCompletionsUserContentPart,
-  OpenAIChatCompletionsUserMessage,
 } from '@floway-dev/protocols/openai-chat-completions';
 import type { UpstreamOptionValues } from '@floway-dev/upstream';
 
@@ -86,47 +84,6 @@ const hasOpenAIChatAssistantToolCalls = <TText extends TextValue>(
   message: OpenAIChatCompletionsAssistantMessageEx<TText>,
 ): boolean =>
   (Array.isArray(message.tool_calls) && message.tool_calls.length > 0) || message.function_call != null;
-
-const openAIChatAssistantToUserMessage = <TText extends TextValue>(
-  message: OpenAIChatCompletionsAssistantMessageEx<TText>,
-): OpenAIChatCompletionsUserMessage<TText> => {
-  let content: TText | OpenAIChatCompletionsUserContentPart<TText>[];
-  if (Array.isArray(message.content)) {
-    content = message.content.map((part): OpenAIChatCompletionsUserContentPart<TText> =>
-      part.type === 'refusal' ? { type: 'text', text: part.refusal } : part);
-  } else if (isTextValue(message.content)) {
-    content = message.content;
-  } else if (isTextValue(message.refusal)) {
-    content = message.refusal;
-  } else {
-    content = '' as TText;
-  }
-  return {
-    role: 'user',
-    content,
-    ...(message.name !== undefined ? { name: message.name } : {}),
-  };
-};
-
-export const applyOpenAIChatAssistantPrefill = <TText extends TextValue = string>(
-  payload: OpenAIChatCompletionsPayloadEx<TText>,
-  options: UpstreamOptionValues,
-): OpenAIChatCompletionsPayloadEx<TText> => {
-  if (options.assistantPrefill === 'allow' || payload.messages.length === 0) return payload;
-  let splitIndex = payload.messages.length;
-  while (splitIndex > 0) {
-    const candidate = payload.messages[splitIndex - 1]!;
-    if (candidate.role !== 'assistant' || hasOpenAIChatAssistantToolCalls(candidate)) break;
-    splitIndex -= 1;
-  }
-  if (splitIndex === payload.messages.length) return payload;
-  if (options.assistantPrefill === 'strip') {
-    return { ...payload, messages: payload.messages.slice(0, splitIndex) };
-  }
-  const converted = payload.messages.slice(splitIndex).map(message =>
-    openAIChatAssistantToUserMessage(message as OpenAIChatCompletionsAssistantMessageEx<TText>));
-  return { ...payload, messages: [...payload.messages.slice(0, splitIndex), ...converted] };
-};
 
 const isMergeableOpenAIChatMessage = <TText extends TextValue>(
   message: OpenAIChatCompletionsMessageEx<TText>,

@@ -10,8 +10,6 @@ import {
   collectOpenAIResponsesTools,
   type CanonicalOpenAIResponsesInputItem,
   type CanonicalOpenAIResponsesPayload,
-  type OpenAIResponsesAssistantInputContent,
-  type OpenAIResponsesInputContent,
   type OpenAIResponsesInputMessage,
 } from '@floway-dev/protocols/openai-responses';
 import type { UpstreamOptionValues } from '@floway-dev/upstream';
@@ -29,44 +27,6 @@ export const applyOpenAIResponsesForceBreakPrefixCache = <TText extends TextValu
     ? prependCacheBustLine(payload.instructions)
     : formatCacheBustMarker() as TText;
   return { ...payload, instructions };
-};
-
-const openAIResponsesAssistantToUserMessage = <TText extends TextValue>(
-  item: Extract<OpenAIResponsesInputMessage<TText>, { role: 'assistant' }>,
-): OpenAIResponsesInputMessage<TText> => {
-  if (!Array.isArray(item.content)) {
-    return { type: 'message', role: 'user', content: item.content };
-  }
-  const content: OpenAIResponsesInputContent<TText>[] = item.content.map((block: OpenAIResponsesAssistantInputContent<TText>) => {
-    if (block.type === 'output_text' || block.type === 'input_text') {
-      return { type: 'input_text' as const, text: block.text };
-    }
-    if (block.type === 'refusal') {
-      return { type: 'input_text' as const, text: block.refusal };
-    }
-    return block as OpenAIResponsesInputContent<TText>;
-  });
-  return { type: 'message', role: 'user', content };
-};
-
-export const applyOpenAIResponsesAssistantPrefill = <TText extends TextValue = string>(
-  payload: CanonicalOpenAIResponsesPayload<TText>,
-  options: UpstreamOptionValues,
-): CanonicalOpenAIResponsesPayload<TText> => {
-  if (options.assistantPrefill === 'allow' || payload.input.length === 0) return payload;
-  let splitIndex = payload.input.length;
-  while (splitIndex > 0) {
-    const candidate = payload.input[splitIndex - 1]!;
-    if (candidate.type !== 'message' || candidate.role !== 'assistant') break;
-    splitIndex -= 1;
-  }
-  if (splitIndex === payload.input.length) return payload;
-  if (options.assistantPrefill === 'strip') {
-    return { ...payload, input: payload.input.slice(0, splitIndex) };
-  }
-  const converted = payload.input.slice(splitIndex).map(item =>
-    openAIResponsesAssistantToUserMessage(item as Extract<OpenAIResponsesInputMessage<TText>, { role: 'assistant' }>));
-  return { ...payload, input: [...payload.input.slice(0, splitIndex), ...converted] };
 };
 
 const toOpenAIResponsesContentArray = <TText extends TextValue>(

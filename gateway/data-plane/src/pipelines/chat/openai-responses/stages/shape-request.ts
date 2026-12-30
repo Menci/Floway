@@ -1,7 +1,6 @@
 import { applyRulesToOpenAIResponses } from '../../common/index.ts';
 import { normalizeAssistantInputText } from '../lib/items.ts';
 import {
-  applyOpenAIResponsesAssistantPrefill,
   applyOpenAIResponsesDisableThinkingStyle,
   applyOpenAIResponsesForceBreakPrefixCache,
   applyOpenAIResponsesMergeConsecutiveSameRole,
@@ -47,7 +46,6 @@ const shapeOpenAIResponsesPayload = (
   }
   payload = nullOpenAIResponsesUnresolvedFunctionCallNamespace(payload, options);
   payload = applyOpenAIResponsesRoleCompatibility(payload, options);
-  payload = applyOpenAIResponsesAssistantPrefill(payload, options);
   payload = applyOpenAIResponsesMergeConsecutiveSameRole(payload, options);
   payload = applyOpenAIResponsesMinMaxTokens(payload, options);
   payload = applyOpenAIResponsesDisableThinkingStyle(payload, options);

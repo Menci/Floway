@@ -136,11 +136,6 @@ const UPSTREAM_OPTION_VISIBILITY: UpstreamOptionVisibilityTable = {
     applicableEndpoints: CHAT_ENDPOINTS,
     requiresTextOutput: true,
   },
-  assistantPrefill: {
-    role: 'common',
-    applicableEndpoints: CHAT_ENDPOINTS,
-    requiresTextOutput: true,
-  },
   budgetToEffortThresholds: {
     role: 'common',
     requiredTranslationPairs: BUDGET_TO_EFFORT_PAIRS,

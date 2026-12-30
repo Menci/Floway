@@ -7,11 +7,9 @@ import {
 } from '../../common/index.ts';
 import { isTextValue, isTextValueNonEmpty, type TextValue } from '@floway-dev/json-shared';
 import type {
-  AnthropicMessagesAssistantMessage,
   AnthropicMessagesMessage,
   AnthropicMessagesPayload,
   AnthropicMessagesSystemMessage,
-  AnthropicMessagesUserMessage,
 } from '@floway-dev/protocols/anthropic-messages';
 import type { UpstreamOptionValues } from '@floway-dev/upstream';
 
@@ -141,47 +139,6 @@ export const applyAnthropicForceBreakPrefixCache = <TText extends TextValue = st
       ? prependCacheBustLine(payload.system)
       : formatCacheBustMarker() as TText,
   };
-};
-
-const hasAnthropicToolUse = <TText extends TextValue>(
-  message: AnthropicMessagesAssistantMessage<TText>,
-): boolean =>
-  Array.isArray(message.content)
-  && message.content.some(block =>
-    block.type === 'tool_use' || block.type === 'server_tool_use' || block.type === 'mcp_tool_use');
-
-const anthropicAssistantToUserMessage = <TText extends TextValue>(
-  message: AnthropicMessagesAssistantMessage<TText>,
-): AnthropicMessagesUserMessage<TText> | null => {
-  if (!Array.isArray(message.content)) {
-    return { role: 'user', content: message.content };
-  }
-  const kept = message.content.filter(block =>
-    block.type !== 'thinking' && block.type !== 'redacted_thinking');
-  return kept.length === 0 ? null : { role: 'user', content: kept };
-};
-
-export const applyAnthropicAssistantPrefill = <TText extends TextValue = string>(
-  payload: AnthropicMessagesPayload<TText>,
-  options: UpstreamOptionValues,
-): AnthropicMessagesPayload<TText> => {
-  if (options.assistantPrefill === 'allow' || payload.messages.length === 0) return payload;
-  let splitIndex = payload.messages.length;
-  while (splitIndex > 0) {
-    const candidate = payload.messages[splitIndex - 1]!;
-    if (candidate.role !== 'assistant' || hasAnthropicToolUse(candidate)) break;
-    splitIndex -= 1;
-  }
-  if (splitIndex === payload.messages.length) return payload;
-  if (options.assistantPrefill === 'strip') {
-    return { ...payload, messages: payload.messages.slice(0, splitIndex) };
-  }
-  const converted: AnthropicMessagesMessage<TText>[] = [];
-  for (const message of payload.messages.slice(splitIndex)) {
-    const userMessage = anthropicAssistantToUserMessage(message as AnthropicMessagesAssistantMessage<TText>);
-    if (userMessage !== null) converted.push(userMessage);
-  }
-  return { ...payload, messages: [...payload.messages.slice(0, splitIndex), ...converted] };
 };
 
 const toAnthropicBlocks = <TText extends TextValue>(

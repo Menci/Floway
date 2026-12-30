@@ -324,16 +324,6 @@ const zhHansCN = {
               details: '部分思考模型在 `max_tokens` 过小（例如低于思考预算）时会直接返回 400 错误；未指定上限的请求保持原样。\n留空表示继承上级设置，输入 `0` 可关闭继承的下限。',
               zeroLabel: '不限制',
             },
-            assistantPrefill: {
-              label: '末尾 assistant 预填充',
-              description: '控制消息列表以 `assistant` 结尾时的处理方式',
-              details: '部分新版思考模型不支持末尾 `assistant` 预填充，可选择直接移除末尾消息或改写为 `user` 消息。',
-              values: {
-                allow: '原样保留',
-                strip: '移除末尾消息',
-                'convert-to-user': '改写为 user 消息',
-              },
-            },
             budgetToEffortThresholds: {
               label: '思考预算与强度映射',
               description: 'Anthropic 或 Gemini 翻译至 OpenAI 协议时，将思考预算映射为思考强度',

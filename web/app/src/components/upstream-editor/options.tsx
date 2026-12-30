@@ -23,23 +23,14 @@ import {
   Receipt24Regular,
   SearchRegular,
   ShieldTask24Regular,
-  TextQuote24Regular,
   Timer24Regular,
   WrenchScrewdriver24Regular,
 } from '@fluentui/react-icons';
 import { type ComponentType, type CSSProperties, Fragment, type ReactNode, useId, useMemo, useState } from 'react';
 
 import { type TFunction, useTranslation } from '../../i18n/translation';
-<<<<<<< HEAD
 import { BudgetToEffortExpander } from './options-budget';
-import {
-  ChatCompletionsPresetLink,
-  VENDOR_PRESET_OPTION_IDS,
-  type VendorPresetValues,
-} from './options-presets';
-=======
 import { ChatCompletionsPresetLink } from './options-presets';
->>>>>>> feat/protocol-target-routing
 import {
   computeOptionVisibility,
   isTargetProtocolOptionId,
@@ -567,7 +558,6 @@ const OPTION_ICONS: Record<UpstreamOptionId, ComponentType> = {
   mergeConsecutiveSameRole: Merge24Regular,
   emptyToolsToolChoiceNone: BoxDismiss24Regular,
   minMaxTokens: NumberSymbol24Regular,
-  assistantPrefill: TextQuote24Regular,
   budgetToEffortThresholds: BrainCircuit24Regular,
   openaiChatCompletionsTargetProtocol: ArrowRouting24Regular,
   openaiChatCompletionsMaxTokensParam: NumberSymbol24Regular,

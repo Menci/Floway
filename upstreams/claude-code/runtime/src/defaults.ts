@@ -24,7 +24,6 @@ export const CLAUDE_CODE_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   mergeConsecutiveSameRole: false,
   emptyToolsToolChoiceNone: false,
   minMaxTokens: 0,
-  assistantPrefill: 'allow',
   budgetToEffortThresholds: DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS,
   openaiChatCompletionsTargetProtocol: 'auto',
   openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',

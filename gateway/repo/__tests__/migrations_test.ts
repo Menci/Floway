@@ -997,8 +997,7 @@ test('migration 0131 backfills common usage accounting and message shaping optio
       forceBreakPrefixCache: _b,
       mergeConsecutiveSameRole: _c,
       minMaxTokens: _d,
-      assistantPrefill: _e,
-      budgetToEffortThresholds: _f,
+      budgetToEffortThresholds: _e,
       ...pre0131Options
     } = STUB_UPSTREAM_OPTIONS;
 

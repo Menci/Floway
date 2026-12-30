@@ -120,35 +120,6 @@ export const applyGeminiGenerateContentForceBreakPrefixCache = <TText extends Te
   };
 };
 
-const hasGeminiToolCall = <TText extends TextValue>(
-  content: GeminiGenerateContentContent<TText>,
-): boolean =>
-  (content.parts ?? []).some(part =>
-    part.functionCall !== undefined || part.executableCode !== undefined || part.toolCall !== undefined);
-
-export const applyGeminiGenerateContentAssistantPrefill = <TText extends TextValue = string>(
-  payload: GeminiGenerateContentPayload<TText>,
-  options: UpstreamOptionValues,
-): GeminiGenerateContentPayload<TText> => {
-  if (options.assistantPrefill === 'allow' || payload.contents.length === 0) return payload;
-  let splitIndex = payload.contents.length;
-  while (splitIndex > 0) {
-    const candidate = payload.contents[splitIndex - 1]!;
-    if (candidate.role !== 'model' || hasGeminiToolCall(candidate)) break;
-    splitIndex -= 1;
-  }
-  if (splitIndex === payload.contents.length) return payload;
-  if (options.assistantPrefill === 'strip') {
-    return { ...payload, contents: payload.contents.slice(0, splitIndex) };
-  }
-  const converted: GeminiGenerateContentContent<TText>[] = [];
-  for (const content of payload.contents.slice(splitIndex)) {
-    const kept = (content.parts ?? []).filter(part => part.thought !== true);
-    if (kept.length > 0) converted.push({ role: 'user', parts: kept });
-  }
-  return { ...payload, contents: [...payload.contents.slice(0, splitIndex), ...converted] };
-};
-
 export const applyGeminiGenerateContentMergeConsecutiveSameRole = <TText extends TextValue = string>(
   payload: GeminiGenerateContentPayload<TText>,
   options: UpstreamOptionValues,
