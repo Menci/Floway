@@ -1,5 +1,7 @@
 export { isValidPluginArchivePath } from './archive-path.ts';
 export {
+  collectDeclaredHostContractTypes,
+  collectRequiredHostContractTypes,
   computeServerCompatFingerprint,
   evaluateHostCompatSide,
   type HostCompatTable,
@@ -24,6 +26,12 @@ export {
   type PluginModule,
   type PluginServerContext,
 } from './host-import.ts';
+export {
+  pluginLocalizedTextSchema,
+  resolvePluginLocalizedText,
+  type PluginLocalizedText,
+  type PluginLocalizedTextMap,
+} from './localized-text.ts';
 export {
   collectDeclaredWebAssetPaths,
   formatNamespacedContributionId,

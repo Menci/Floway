@@ -20,7 +20,6 @@ import {
   openAISearchRequestOptions,
 } from '../../../../common/lib/openai-search/settings.ts';
 import { getCompiledDataPlane } from '../../../../compiled.ts';
-import { openaiResponsesTargetPicker } from '../../lib/shape.ts';
 import type {
   HostedToolDispatcher,
   HostedToolHistoryExpansion,
@@ -781,8 +780,7 @@ const createSearchDispatcher = (
   };
 };
 
-export const webSearchHostedTool: HostedToolRegistration = ({ payload, model }) => {
-  const targetApi = openaiResponsesTargetPicker.pick(model.endpoints);
+export const webSearchHostedTool: HostedToolRegistration = ({ payload, model, targetApi }) => {
   if (targetApi === 'openaiResponses' && model.options.openaiResponsesWebSearch !== 'shim') {
     return { type: 'inactive' };
   }

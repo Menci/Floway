@@ -14,7 +14,7 @@ export type AnthropicMessagesThinkingDisplay = NonNullable<OpenWire<Beta.BetaThi
 
 export interface AnthropicMessagesPayload<TText extends TextValue = string> extends Omit<OpenWire<Native.MessageCreateParamsBase> & OpenWire<Beta.MessageCreateParamsBase>, 'model' | 'messages' | 'max_tokens' | 'system' | 'metadata' | 'stop_sequences' | 'stream' | 'temperature' | 'top_p' | 'top_k' | 'tools' | 'tool_choice' | 'thinking' | 'output_config' | 'service_tier' | 'speed'> {
   messages: AnthropicMessagesMessage<TText>[];
-  max_tokens: MaybeRaw<number>;
+  max_tokens?: MaybeRaw<number>;
   system?: TText | AnthropicMessagesTextBlockParam<TText>[];
   metadata?: { user_id?: string | null };
   stop_sequences?: string[];
@@ -202,19 +202,11 @@ export interface AnthropicMessagesResult extends Omit<OpenWire<Native.Message>, 
   usage: AnthropicMessagesUsage;
 }
 
-// Official response from POST /v1/messages/count_tokens.
-// https://platform.claude.com/docs/en/api/messages-count-tokens
-export interface AnthropicMessagesCountTokensResult {
-  input_tokens: MaybeRaw<number>;
-  [key: string]: unknown;
-}
-
-// GitHub Copilot's translated /v1/messages/count_tokens endpoint returns
-// `total_tokens` in place of Anthropic's `input_tokens`.
-export interface AnthropicMessagesCountTokensResultEx extends Omit<AnthropicMessagesCountTokensResult, 'input_tokens'> {
-  input_tokens?: MaybeRaw<number>;
-  total_tokens?: MaybeRaw<number>;
-}
+export {
+  toAnthropicMessagesCountTokensPayloadShape,
+  type AnthropicMessagesCountTokensResult,
+  type AnthropicMessagesCountTokensResultEx,
+} from './count-tokens.ts';
 
 export type AnthropicMessagesStreamEventEx =
   | AnthropicMessagesMessageStartEvent

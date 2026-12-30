@@ -17,9 +17,6 @@ interface PluginPickerState {
   pickerHasScroll: boolean;
 }
 
-const sortPluginsByName = (plugins: readonly PluginRuntimeReport[]): PluginRuntimeReport[] =>
-  [...plugins].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-
 const emptySectionData: PluginsSectionData = {
   plugins: null,
   sdkMeta: null,
@@ -53,7 +50,7 @@ export const usePluginsDataStore = create<PluginsDataStore>(set => ({
   ...emptyPickerState,
   setSnapshot: snapshot => set({
     ...snapshot,
-    plugins: snapshot.plugins ? sortPluginsByName(snapshot.plugins) : null,
+    plugins: snapshot.plugins ? [...snapshot.plugins] : null,
   }),
   setError: error => set({ error }),
   setSdkError: sdkError => set({ sdkError }),
@@ -63,12 +60,12 @@ export const usePluginsDataStore = create<PluginsDataStore>(set => ({
     const next = exists
       ? state.plugins.map(item => (item.id === plugin.id ? plugin : item))
       : [...state.plugins, plugin];
-    return { plugins: sortPluginsByName(next) };
+    return { plugins: next };
   }),
   patchPluginLocal: (id, patch) => set(state => ({
     plugins: state.plugins === null
       ? null
-      : sortPluginsByName(state.plugins.map(item => (item.id === id ? { ...item, ...patch } : item))),
+      : state.plugins.map(item => (item.id === id ? { ...item, ...patch } : item)),
   })),
   removePluginLocal: id => set(state => ({
     plugins: state.plugins?.filter(item => item.id !== id) ?? null,

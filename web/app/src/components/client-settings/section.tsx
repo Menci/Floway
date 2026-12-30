@@ -2,8 +2,7 @@ import { useState } from 'react';
 
 import type { ApiResult } from '../../api/client';
 import { useTranslation } from '../../i18n/translation';
-import { ClientSettingsCards } from './cards';
-import type { CodexModelsPreview } from './codex-auto-approval-card';
+import { ClientSettingsCards, type ModelCatalogPreview } from './cards';
 import {
   areClientSettingsOverridesEqual,
   hasInvalidClientSettingsDraft,
@@ -19,14 +18,14 @@ import { OutcomeMessageBar, useOutcomeToasts } from '@floway-dev/web-ui';
 import { Button } from '@floway-dev/web-winui';
 
 export function ClientSettingsSection({
-  codexPreview,
   initialSettings,
+  modelsPreview,
   onSave,
   parent,
   scope,
 }: {
-  codexPreview?: CodexModelsPreview | undefined;
   initialSettings: ClientSettingsOverrides;
+  modelsPreview?: ModelCatalogPreview | undefined;
   onSave: (settings: ClientSettingsOverrides) => Promise<ApiResult<ClientSettingsOverrides>>;
   parent: ResolvedClientSettings;
   scope: Exclude<ClientSettingsOverrideScope, 'key'>;
@@ -67,8 +66,8 @@ export function ClientSettingsSection({
   return (
     <div aria-label={t(`settings.client.titles.${scope}`)} className="grid gap-1 min-w-0" role="region">
       <ClientSettingsCards
-        codexPreview={codexPreview}
         disabled={saving}
+        modelsPreview={modelsPreview}
         onChange={setDraft}
         parent={parent}
         savedEffectiveOpenAIResponsesRetentionSeconds={savedEffectiveRetention}

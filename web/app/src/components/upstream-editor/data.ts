@@ -7,7 +7,7 @@ import type {
 } from '../../api/types';
 import { i18n } from '../../i18n';
 import { useBootstrapStore } from '../../stores/bootstrap-store';
-import { upstreamWebRegistry } from '../../upstreams';
+import { translateUpstreamKey, upstreamWebRegistry } from '../../upstreams';
 import type { UpstreamEditLevel } from '@floway-dev/gateway-access-control';
 import type { RuntimeInfo } from '@floway-dev/gateway-contracts';
 import {
@@ -75,7 +75,9 @@ export type UpstreamEditorValues = CoreUpstreamEditorValues<
 
 export const upstreamDefaultNameFor = (kind: UpstreamKind): string => {
   const registration = upstreamWebRegistry.get(kind);
-  return registration.defaultNameKey !== undefined ? i18n.t(registration.defaultNameKey) : registration.defaultName;
+  return registration.defaultNameKey !== undefined
+    ? translateUpstreamKey(kind, registration.defaultNameKey)
+    : registration.defaultName;
 };
 
 // Proxy names are part of an upstream's readable configuration, so every

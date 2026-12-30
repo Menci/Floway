@@ -3,10 +3,8 @@ import {
   type GatewayServices,
 } from '../../../../common/index.ts';
 import {
-  chatTargetPicker,
-  reshapeTranslatedCountTokens,
-  sidecarCodecFactoryFor,
-  SidecarDomain,
+  countTokensTargetPicker,
+  executeTranslatedCountTokens,
 } from '../../../common/index.ts';
 import {
   anthropicMessagesErrorBody,
@@ -23,21 +21,38 @@ import type {
   AnthropicMessagesPayload,
 } from '@floway-dev/protocols/anthropic-messages';
 import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
-import { routeAnthropicMessagesViaGeminiGenerateContent } from '@floway-dev/translate';
+import {
+  toOpenAIResponsesInputTokensPayloadShape,
+  type CanonicalOpenAIResponsesPayload,
+} from '@floway-dev/protocols/openai-responses';
+import {
+  routeAnthropicMessagesViaGeminiGenerateContent,
+  routeAnthropicMessagesViaOpenAIResponses,
+} from '@floway-dev/translate';
 import type {
   ProtocolOperationResult,
   UpstreamModel,
+  UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
-export const anthropicMessagesCountTokensTargetPicker = chatTargetPicker([
+export const anthropicMessagesCountTokensTargetPicker = countTokensTargetPicker([
   'anthropicMessages',
+  'openaiResponses',
   'geminiGenerateContent',
 ]);
+
+const invalidCountResponseError = (message: string) =>
+  anthropicMessagesErrorBody('api_error', message);
+
+const encodeAnthropicCountTokens = (input_tokens: number): AnthropicMessagesCountTokensResultEx => ({
+  input_tokens,
+});
 
 export const routeAnthropicMessagesCountTokensTargetStage = defineBranch({
   name: 'gateway:anthropic-messages-count-tokens:route-target',
   services: service<GatewayServices>(),
   request: {
+    upstream: required<UpstreamSnapshot>(),
     model: required<UpstreamModel>(),
     payload: required<AnthropicMessagesPayload<TextValue>>(),
   },
@@ -46,6 +61,12 @@ export const routeAnthropicMessagesCountTokensTargetStage = defineBranch({
   },
   to: {
     self: {},
+    openaiResponses: {
+      request: {
+        provides: { payload: required<CanonicalOpenAIResponsesPayload<TextValue>>() },
+      },
+      response: translatedResponseEdge<'anthropicMessagesCountTokens', 'openaiResponsesInputTokens'>(),
+    },
     geminiGenerateContent: {
       request: {
         provides: { payload: required<GeminiGenerateContentPayload<TextValue>>() },
@@ -54,37 +75,40 @@ export const routeAnthropicMessagesCountTokensTargetStage = defineBranch({
     },
   },
   execute: async (req, scope) => {
-    const targetApi = anthropicMessagesCountTokensTargetPicker.pick(req.model.endpoints);
+    const targetApi = anthropicMessagesCountTokensTargetPicker.pick(req.upstream.kind, req.model.endpoints);
 
     if (targetApi === 'anthropicMessages') {
       return await scope.to.self(req);
     }
 
-    const trip = await routeAnthropicMessagesViaGeminiGenerateContent(
-      { ...req.payload, stream: true },
-      {
-        sidecarCodec: sidecarCodecFactoryFor(scope.services.auth).codecFor(SidecarDomain.TranslatedAssistantTurn),
-        fallbackModel: req.model.id,
-      },
-    );
-    if (trip.type === 'input-error') {
-      return { response: anthropicMessagesInputError(trip) };
+    if (targetApi === 'openaiResponses') {
+      return await executeTranslatedCountTokens({
+        targetApi: 'openaiResponses',
+        model: req.model,
+        scope,
+        translate: options => routeAnthropicMessagesViaOpenAIResponses({ ...req.payload, stream: true }, options),
+        renderInputError: anthropicMessagesInputError,
+        callTarget: async target => await scope.to.openaiResponses({
+          ...req,
+          payload: toOpenAIResponsesInputTokensPayloadShape(target),
+        }),
+        invalidResponseError: invalidCountResponseError,
+        encodeCount: encodeAnthropicCountTokens,
+      });
     }
 
-    const targetRes = await scope.to.geminiGenerateContent({
-      ...req,
-      payload: trip.target,
-    });
-
-    const reshaped = reshapeTranslatedCountTokens(targetRes, {
+    return await executeTranslatedCountTokens({
       targetApi: 'geminiGenerateContent',
-      translateError: trip.error,
-      invalidResponseError: message => anthropicMessagesErrorBody('api_error', message),
-      encodeCount: (input_tokens): AnthropicMessagesCountTokensResultEx => ({ input_tokens }),
+      model: req.model,
+      scope,
+      translate: options => routeAnthropicMessagesViaGeminiGenerateContent({ ...req.payload, stream: true }, options),
+      renderInputError: anthropicMessagesInputError,
+      callTarget: async target => await scope.to.geminiGenerateContent({
+        ...req,
+        payload: target,
+      }),
+      invalidResponseError: invalidCountResponseError,
+      encodeCount: encodeAnthropicCountTokens,
     });
-    return {
-      ...targetRes,
-      ...reshaped,
-    };
   },
 });

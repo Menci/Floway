@@ -11,6 +11,22 @@ import {
   type UpstreamModel,
 } from '@floway-dev/upstream';
 
+const lowerCustomToolsForTarget = async (
+  req: {
+    readonly model: UpstreamModel;
+    readonly payload: CanonicalOpenAIResponsesPayload<TextValue>;
+  },
+  fileStore: GatewayServices['fileStore'],
+) => {
+  if (req.model.options.openaiResponsesCustomTools !== 'shim') return { kind: 'unchanged' as const };
+  const payload = await unspillLazyFields(
+    req.payload,
+    fileStore,
+    (parent, key) => parent.type === 'custom_tool_call' && key === 'input',
+  );
+  return lowerOpenAIResponsesCustomTools(payload);
+};
+
 export const shimOpenAIResponsesCustomToolStage = defineStep({
   name: 'gateway:openai-responses:shim-custom-tool',
   services: service<GatewayServices>(),
@@ -31,15 +47,7 @@ export const shimOpenAIResponsesCustomToolStage = defineStep({
     response: required<ProtocolOperationResult<'openaiResponses'>>(),
   },
   execute: async (req, scope) => {
-    if (req.model.options.openaiResponsesCustomTools !== 'shim') return await scope.next(req);
-
-    const payload = await unspillLazyFields(
-      req.payload,
-      scope.services.fileStore,
-      (parent, key) => parent.type === 'custom_tool_call' && key === 'input',
-    );
-
-    const rewritten = lowerOpenAIResponsesCustomTools(payload);
+    const rewritten = await lowerCustomToolsForTarget(req, scope.services.fileStore);
     if (rewritten.kind === 'unchanged') return await scope.next(req);
     if (rewritten.kind === 'error') {
       return {
@@ -58,5 +66,35 @@ export const shimOpenAIResponsesCustomToolStage = defineStep({
       ...res,
       response: operationOk(head, restoreLoweredStream(scope, stream, rewritten.createStreamRestorer())),
     };
+  },
+});
+
+export const shimOpenAIResponsesInputTokensCustomToolStage = defineStep({
+  name: 'gateway:openai-responses-input-tokens:shim-custom-tool',
+  services: service<GatewayServices>(),
+  request: {
+    needs: {
+      model: required<UpstreamModel>(),
+      payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
+    },
+    provides: {
+      payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
+    },
+  },
+  shortCircuit: {
+    response: required<ProtocolOperationResult<'openaiResponsesInputTokens'>>(),
+  },
+  execute: async (req, scope) => {
+    const rewritten = await lowerCustomToolsForTarget(req, scope.services.fileStore);
+    if (rewritten.kind === 'unchanged') return await scope.next(req);
+    if (rewritten.kind === 'error') {
+      return {
+        response: openaiResponsesInputError({ message: rewritten.message, param: rewritten.param }),
+      };
+    }
+    return await scope.next({
+      ...req,
+      payload: rewritten.payload,
+    });
   },
 });

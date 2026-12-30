@@ -5,6 +5,7 @@ import { resolveUpstreamMetricDisplays } from '../../../src/components/upstream-
 import { i18n, setLanguage } from '../../../src/i18n';
 import type { TFunction } from '../../../src/i18n/translation';
 import { normalizeUpstreamMetricIdentity, resolveUpstreamMetricDisplaySeries } from '@floway-dev/upstream-shared';
+import { upstreamVendorLocaleNamespace } from '@floway-dev/upstream-web';
 import {
   createMockUpstreamWebRegistration,
   withMockUpstreamWebRegistrations,
@@ -36,7 +37,7 @@ it('renders undecoded identities as unitless raw series when a registration prov
   });
 });
 
-it('localizes metric label keys declared by the owning registration and rejects undeclared keys', () => {
+it('localizes metric label keys declared by a built-in registration', () => {
   const sample = { ...normalizeUpstreamMetricIdentity('quota.remaining', {}), timestamp: 1_000, value: 25 };
   const validRegistration = createMockUpstreamWebRegistration('custom', {
     metricLabelKeys: ['monitoring.upstreams.series.remaining'],
@@ -56,13 +57,56 @@ it('localizes metric label keys declared by the owning registration and rejects 
     const resolved = resolveUpstreamMetricDisplays(upstream('custom'), [sample], t, { quotaDisplay: 'remaining' });
     expect(resolved[0]!.display.name).toBe('5-hour remaining');
   });
+});
 
-  const undeclaredRegistration = createMockUpstreamWebRegistration('custom', {
+it('resolves plugin-namespaced metricLabelKeys in the plugin vendor namespace, supports shared host keys, and isolates keys per registration', () => {
+  const pluginKind = 'acme.plugin:quota';
+  const otherPluginKind = 'other.plugin:quota';
+  const pluginNs = upstreamVendorLocaleNamespace(pluginKind);
+
+  i18n.addResourceBundle('en', pluginNs, {
+    monitoringSeries: {
+      tokensRemaining: '{{window}} {{tier}} tokens remaining',
+    },
+  }, true, true);
+
+  const vendorSample = { ...normalizeUpstreamMetricIdentity('quota.tokens', { tier: 'pro' }), timestamp: 1_000, value: 40 };
+  const sharedSample = { ...normalizeUpstreamMetricIdentity('quota.remaining', {}), timestamp: 1_000, value: 25 };
+
+  const pluginRegistration = createMockUpstreamWebRegistration(pluginKind, {
+    metricLabelKeys: ['monitoringSeries.tokensRemaining', 'monitoring.upstreams.series.remaining'],
+    resolveMetricDisplays: (samples, options) => resolveUpstreamMetricDisplaySeries(samples, options, identity => (
+      identity.name === 'quota.tokens'
+        ? {
+            name: 'tokens',
+            labelKey: 'monitoringSeries.tokensRemaining',
+            labelValues: { tier: String(identity.labels.tier) },
+            unit: 'count',
+            axisPriority: 1,
+            windowSeconds: 5 * 3_600,
+            emptyValue: null,
+            form: 'line',
+            toDisplayValue: value => value,
+          }
+        : {
+            name: 'remaining',
+            labelKey: 'monitoring.upstreams.series.remaining',
+            unit: 'percent',
+            axisPriority: 1,
+            windowSeconds: 5 * 3_600,
+            emptyValue: null,
+            form: 'line',
+            toDisplayValue: value => value,
+          }
+    )),
+  });
+
+  const otherRegistration = createMockUpstreamWebRegistration(otherPluginKind, {
     metricLabelKeys: [],
     resolveMetricDisplays: (samples, options) => resolveUpstreamMetricDisplaySeries(samples, options, () => ({
-      name: 'remaining',
-      labelKey: 'monitoring.upstreams.series.undeclared',
-      unit: 'percent',
+      name: 'tokens',
+      labelKey: 'monitoringSeries.tokensRemaining',
+      unit: 'count',
       axisPriority: 1,
       windowSeconds: null,
       emptyValue: null,
@@ -71,8 +115,18 @@ it('localizes metric label keys declared by the owning registration and rejects 
     })),
   });
 
-  withMockUpstreamWebRegistrations([undeclaredRegistration], () => {
-    expect(() => resolveUpstreamMetricDisplays(upstream('custom'), [sample], t, { quotaDisplay: 'remaining' }))
-      .toThrow('Unknown upstream metric label key: monitoring.upstreams.series.undeclared');
-  });
+  const windowLabel = t('monitoring.upstreams.windows.hours', { count: 5 });
+
+  try {
+    withMockUpstreamWebRegistrations([pluginRegistration, otherRegistration], () => {
+      const resolved = resolveUpstreamMetricDisplays(upstream(pluginKind), [vendorSample, sharedSample], t, { quotaDisplay: 'remaining' });
+      expect(resolved[0]!.display.name).toBe(`${windowLabel} pro tokens remaining`);
+      expect(resolved[1]!.display.name).toBe(t('monitoring.upstreams.series.remaining', { window: windowLabel }));
+
+      expect(() => resolveUpstreamMetricDisplays(upstream(otherPluginKind), [vendorSample], t, { quotaDisplay: 'remaining' }))
+        .toThrow(TypeError);
+    });
+  } finally {
+    i18n.removeResourceBundle('en', pluginNs);
+  }
 });

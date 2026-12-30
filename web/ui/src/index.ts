@@ -92,7 +92,7 @@ export type {
   MaskedRetentionOptions,
   MaskedRetentionValue,
 } from './retention-mask';
-export { RouteLink, useRouteAddress } from './route-link';
+export { RouteLink, documentAddress, isPlainPrimaryClick, useRouteAddress } from './route-link';
 export { RouteMenuItem } from './route-menu-item';
 export { RowTitleButton } from './row-title';
 export { SearchableMenuFlyout } from './searchable-menu-flyout';

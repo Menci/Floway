@@ -1,6 +1,9 @@
 import { expect, test } from 'vitest';
 
-import { canonicalizeOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
+import {
+  canonicalizeOpenAIResponsesPayload,
+  toOpenAIResponsesInputTokensPayloadShape,
+} from '@floway-dev/protocols/openai-responses';
 import { assertEquals } from '@floway-dev/test-utils';
 
 test('canonicalizes string and implicit-message wire inputs', () => {
@@ -114,4 +117,54 @@ test('unexpected getters retain their original error and evaluation order', () =
   const failure = new Error('unexpected getter failure', { cause: new Error('cause') });
   expect(() => canonicalizeOpenAIResponsesPayload({ get model() { throw failure; } })).toThrow(failure);
   expect(() => canonicalizeOpenAIResponsesPayload({ model: 'm', input: [null], get metadata() { throw failure; } })).toThrow(failure);
+});
+
+test('allowOmittedInput canonicalizes absent or null input to an empty array without relaxing default behavior', () => {
+  expect(canonicalizeOpenAIResponsesPayload({ model: 'gpt-test' })).toEqual({
+    error: { message: expect.any(String), param: 'input' },
+  });
+
+  for (const wire of [{ model: 'gpt-test' }, { model: 'gpt-test', input: null }]) {
+    assertEquals(canonicalizeOpenAIResponsesPayload(wire, { allowOmittedInput: true }), {
+      model: 'gpt-test',
+      payload: { input: [] },
+    });
+  }
+});
+
+test('toOpenAIResponsesInputTokensPayloadShape retains InputTokenCountParams fields and drops generate-only fields', () => {
+  const projected = toOpenAIResponsesInputTokensPayloadShape({
+    input: [{ type: 'message', role: 'user', content: 'hello' }],
+    instructions: 'Be brief.',
+    conversation: 'conv_1',
+    previous_response_id: 'resp_prev',
+    parallel_tool_calls: false,
+    personality: 'concise',
+    reasoning: { effort: 'high' },
+    text: { verbosity: 'low' },
+    tool_choice: 'auto',
+    tools: [{ type: 'function', name: 'lookup', parameters: { type: 'object' }, strict: null }],
+    truncation: 'auto',
+    stream: true,
+    store: false,
+    max_output_tokens: 1024,
+    temperature: 0.7,
+    service_tier: 'priority',
+    prompt_cache_key: 'cache_1',
+    metadata: { trace: '1' },
+  });
+
+  assertEquals(projected, {
+    input: [{ type: 'message', role: 'user', content: 'hello' }],
+    instructions: 'Be brief.',
+    conversation: 'conv_1',
+    previous_response_id: 'resp_prev',
+    parallel_tool_calls: false,
+    personality: 'concise',
+    reasoning: { effort: 'high' },
+    text: { verbosity: 'low' },
+    tool_choice: 'auto',
+    tools: [{ type: 'function', name: 'lookup', parameters: { type: 'object' }, strict: null }],
+    truncation: 'auto',
+  });
 });

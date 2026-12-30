@@ -672,6 +672,9 @@ importers:
 
   gateway/plugins/shared:
     dependencies:
+      '@floway-dev/upstream-shared':
+        specifier: workspace:*
+        version: link:../../../upstreams/core/shared
       zod:
         specifier: ^4.6.7
         version: 4.6.7
