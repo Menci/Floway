@@ -260,6 +260,12 @@ export const checkCommand: CliCommandSpec = {
         `Checked ${result.manifest.id}@${result.manifest.version} (${result.files.length} files, `
         + `${result.diagnostics.length} diagnostics, ${errorCount} errors)`,
       );
+      if ((result.manifest.internalHostModules?.server?.length ?? 0) > 0) {
+        streams.stdout(`  Internal host modules (server): ${result.manifest.internalHostModules!.server!.join(', ')}`);
+      }
+      if ((result.manifest.internalHostModules?.web?.length ?? 0) > 0) {
+        streams.stdout(`  Internal host modules (web): ${result.manifest.internalHostModules!.web!.join(', ')}`);
+      }
     }
     if (result.archiveError !== null) {
       streams.stderr(`  [ERROR] ${result.archiveError}`);

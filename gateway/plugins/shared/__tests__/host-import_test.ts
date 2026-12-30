@@ -2,7 +2,9 @@ import { describe, expect, test } from 'vitest';
 
 import {
   createHostImport,
+  getHostModuleLevel,
   instantiatePluginFactory,
+  isInternalHostModule,
   type PluginBaseContext,
   type PluginModule,
 } from '../src/index.ts';
@@ -10,6 +12,18 @@ import {
 interface CustomPluginContext extends PluginBaseContext {
   readonly register: (item: string) => void;
 }
+
+describe('host module exposure levels', () => {
+  test('classifies whitelisted server and web host modules and ignores prototype keys', () => {
+    expect(getHostModuleLevel('server', '@floway-dev/pipeline')).toBe('standard');
+    expect(getHostModuleLevel('web', '@floway-dev/web-lib')).toBe('standard');
+    expect(getHostModuleLevel('server', '@floway-dev/http')).toBe('internal');
+    expect(getHostModuleLevel('server', 'toString')).toBeNull();
+
+    expect(isInternalHostModule('server', '@floway-dev/http')).toBe(true);
+    expect(isInternalHostModule('server', '@floway-dev/pipeline')).toBe(false);
+  });
+});
 
 describe('createHostImport', () => {
   test('returns whitelisted module exports and rejects unknown or prototype-inherited keys', () => {

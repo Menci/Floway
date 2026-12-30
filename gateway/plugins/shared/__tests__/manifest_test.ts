@@ -2,9 +2,11 @@ import { describe, expect, test } from 'vitest';
 import { z } from 'zod';
 
 import {
+  formatNamespacedContributionId,
   HOST_CONTRACT_EPOCH,
   isValidPluginArchivePath,
   isValidPluginSdkAssetPath,
+  parseOwnedContributionSlug,
   parsePluginManifest,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
   pluginMetadataFields,
@@ -30,7 +32,7 @@ const validManifest = () => ({
   },
   contributions: {
     upstreams: [
-      { kind: 'acme-ai', displayName: 'Acme AI' },
+      { kind: 'acme.custom-upstream:acme-ai', displayName: 'Acme AI' },
     ],
   },
   server: {
@@ -82,16 +84,64 @@ describe('isValidPluginSdkAssetPath', () => {
 });
 
 describe('parsePluginManifest', () => {
-  test('parses valid dual-side, server-only, and web-only manifests', () => {
+  test('parses valid dual-side, server-only, web-only, internalHostModules, and overridesBuiltin manifests', () => {
     const full = parsePluginManifest(validManifest());
     expect(full.id).toBe('acme.custom-upstream');
-    expect(full.contributions.upstreams).toEqual([{ kind: 'acme-ai', displayName: 'Acme AI' }]);
+    expect(full.contributions.upstreams).toEqual([
+      { kind: 'acme.custom-upstream:acme-ai', displayName: 'Acme AI' },
+    ]);
 
     const { web: _web, ...serverOnlyRaw } = validManifest();
     expect(parsePluginManifest(serverOnlyRaw).server?.entry).toBe('server/index.mjs');
 
     const { server: _server, ...webOnlyRaw } = validManifest();
     expect(parsePluginManifest(webOnlyRaw).web?.entry).toBe('web/index.mjs');
+
+    const withInternalAndOverride = parsePluginManifest({
+      ...validManifest(),
+      internalHostModules: {
+        server: ['@floway-dev/http', '@floway-dev/gateway-repo'],
+      },
+      contributions: {
+        upstreams: [
+          { kind: 'acme.custom-upstream:acme-ai', displayName: 'Acme AI' },
+          { kind: 'copilot', displayName: 'Copilot Custom', overridesBuiltin: true },
+        ],
+      },
+    });
+    expect(withInternalAndOverride.internalHostModules?.server).toEqual([
+      '@floway-dev/http',
+      '@floway-dev/gateway-repo',
+    ]);
+    expect(withInternalAndOverride.contributions.upstreams?.[1]?.overridesBuiltin).toBe(true);
+  });
+
+  test('enforces namespaced contribution ownership, overridesBuiltin rules, and internalHostModules validation', () => {
+    expect(formatNamespacedContributionId('acme.custom-upstream', 'acme-ai')).toBe('acme.custom-upstream:acme-ai');
+    expect(parseOwnedContributionSlug('acme.custom-upstream', 'acme.custom-upstream:acme-ai')).toBe('acme-ai');
+    expect(parseOwnedContributionSlug('acme.custom-upstream', 'other.plugin:acme-ai')).toBeNull();
+
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: { upstreams: [{ kind: 'acme-ai', displayName: 'Bare Kind' }] },
+    })).toThrow();
+
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: {
+        upstreams: [{ kind: 'acme.custom-upstream:acme-ai', displayName: 'Bad Override', overridesBuiltin: true }],
+      },
+    })).toThrow();
+
+    // Manifest parsing validates internalHostModules syntax only; tier membership is enforced at SDK config/build time.
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      internalHostModules: { server: [''] },
+    })).toThrow();
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      internalHostModules: { server: ['@floway-dev/http', '@floway-dev/http'] },
+    })).toThrow();
   });
 
   test('rejects invalid schema versions, ids, upstream kinds, duplicate kinds, missing entries, unsafe paths, and non-http homepages', () => {
@@ -109,8 +159,8 @@ describe('parsePluginManifest', () => {
       ...validManifest(),
       contributions: {
         upstreams: [
-          { kind: 'acme-ai', displayName: 'One' },
-          { kind: 'acme-ai', displayName: 'Two' },
+          { kind: 'acme.custom-upstream:acme-ai', displayName: 'One' },
+          { kind: 'acme.custom-upstream:acme-ai', displayName: 'Two' },
         ],
       },
     })).toThrow();
@@ -157,7 +207,7 @@ describe('parsePluginManifest', () => {
       id: 'acme.custom-plugin',
       name: 'Acme',
       version: '0.1.0',
-      contributions: { upstreams: [{ kind: 'acme-ai', displayName: 'Acme AI' }] },
+      contributions: { upstreams: [{ kind: 'acme.custom-plugin:acme-ai', displayName: 'Acme AI' }] },
     });
     expect(parsed.id).toBe('acme.custom-plugin');
     expect(() => customSchema.parse({
@@ -176,7 +226,7 @@ describe('readUnsupportedManifestSchemaVersion', () => {
     expect(readUnsupportedManifestSchemaVersion({})).toBeNull();
     expect(readUnsupportedManifestSchemaVersion({ schemaVersion: PLUGIN_MANIFEST_SCHEMA_VERSION })).toBeNull();
     expect(readUnsupportedManifestSchemaVersion({ schemaVersion: null })).toBe('null');
-    expect(readUnsupportedManifestSchemaVersion({ schemaVersion: 2 })).toBe('2');
-    expect(readUnsupportedManifestSchemaVersion({ schemaVersion: '1' })).toBe('"1"');
+    expect(readUnsupportedManifestSchemaVersion({ schemaVersion: 1 })).toBe('1');
+    expect(readUnsupportedManifestSchemaVersion({ schemaVersion: '2' })).toBe('"2"');
   });
 });

@@ -1,4 +1,7 @@
-import type { HostCompatTable } from '@floway-dev/gateway-plugins-shared';
+import {
+  getHostModuleLevel,
+  type HostCompatTable,
+} from '@floway-dev/gateway-plugins-shared';
 
 export interface HostCompatSymbolRef {
   readonly packageName: string;
@@ -125,6 +128,11 @@ export const diffHostCompatTables = (
   };
 };
 
+const formatPackageLevelTag = (packageName: string): string => {
+  const level = getHostModuleLevel('server', packageName) ?? getHostModuleLevel('web', packageName);
+  return level !== null ? `[${level}] ` : '';
+};
+
 export const formatHostCompatDiff = (diff: HostCompatDiff): string => {
   if (!diff.hasAnyChanges) {
     return 'Host ABI diff: no symbol or contract changes.';
@@ -135,21 +143,21 @@ export const formatHostCompatDiff = (diff: HostCompatDiff): string => {
     lines.push(`  [BREAKING] Host contract epoch changed: ${diff.epochChanged.from} -> ${diff.epochChanged.to}`);
   }
   for (const pkg of diff.removedPackages) {
-    lines.push(`  [BREAKING] Removed host package: ${pkg}`);
+    lines.push(`  [BREAKING] ${formatPackageLevelTag(pkg)}Removed host package: ${pkg}`);
   }
   for (const item of diff.removedSymbols) {
-    lines.push(`  [BREAKING] Removed symbol: ${item.packageName}#${item.symbolName}`);
+    lines.push(`  [BREAKING] ${formatPackageLevelTag(item.packageName)}Removed symbol: ${item.packageName}#${item.symbolName}`);
   }
   for (const item of diff.changedSymbols) {
     lines.push(
-      `  [CHANGED]  Signature changed: ${item.packageName}#${item.symbolName} (${item.previousHash} -> ${item.nextHash})`,
+      `  [CHANGED]  ${formatPackageLevelTag(item.packageName)}Signature changed: ${item.packageName}#${item.symbolName} (${item.previousHash} -> ${item.nextHash})`,
     );
   }
   for (const pkg of diff.addedPackages) {
-    lines.push(`  [ADDED]    Host package: ${pkg}`);
+    lines.push(`  [ADDED]    ${formatPackageLevelTag(pkg)}Host package: ${pkg}`);
   }
   for (const item of diff.addedSymbols) {
-    lines.push(`  [ADDED]    Symbol: ${item.packageName}#${item.symbolName}`);
+    lines.push(`  [ADDED]    ${formatPackageLevelTag(item.packageName)}Symbol: ${item.packageName}#${item.symbolName}`);
   }
   return lines.join('\n');
 };

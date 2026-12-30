@@ -48,11 +48,11 @@ export const checkPluginArchive = async (
   const diagnostics: PluginDiagnosticItem[] = [];
 
   if (manifest.server !== undefined) {
-    diagnostics.push(...evaluateHostCompatSide('server', manifest.hostCompat, hostTable));
+    diagnostics.push(...evaluateHostCompatSide('server', manifest, hostTable));
   }
 
   if (manifest.web !== undefined) {
-    diagnostics.push(...evaluateHostCompatSide('web', manifest.hostCompat, hostTable));
+    diagnostics.push(...evaluateHostCompatSide('web', manifest, hostTable));
   }
 
   const hasError = diagnostics.some(diag => diag.severity === 'error');

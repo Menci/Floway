@@ -12,45 +12,53 @@ import { resetWebPluginsForTesting } from '../../src/plugins/loader';
 import DashboardAdminPlugins from '../../src/routes/dashboard-admin-plugins';
 import DashboardAdminPluginsDetail from '../../src/routes/dashboard-admin-plugins-detail';
 import { primeDefaultSession } from '../test-session';
-import type { PluginRuntimeReport, PluginSdkMeta } from '@floway-dev/gateway-plugins-shared';
+import {
+  HOST_CONTRACT_EPOCH,
+  PLUGIN_MANIFEST_SCHEMA_VERSION,
+  type PluginRuntimeReport,
+  type PluginSdkMeta,
+} from '@floway-dev/gateway-plugins-shared';
 import { stubLocalStorage } from '@floway-dev/web-lib/testing';
 import { OutcomeToastProvider } from '@floway-dev/web-ui';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
 stubLocalStorage();
 
-const makeReport = (overrides: Partial<PluginRuntimeReport> = {}): PluginRuntimeReport => ({
-  id: 'acme-plugin',
-  name: 'Acme Provider',
-  version: '1.2.0',
-  sha256: 'abc123',
-  enabled: true,
-  createdAt: '2026-12-01T00:00:00Z',
-  updatedAt: '2026-12-01T00:00:00Z',
-  manifest: {
-    schemaVersion: 1,
-    id: 'acme-plugin',
+const makeReport = (overrides: Partial<PluginRuntimeReport> = {}): PluginRuntimeReport => {
+  const id = overrides.id ?? 'acme-plugin';
+  return {
+    id,
     name: 'Acme Provider',
     version: '1.2.0',
-    description: 'Connects to Acme endpoints',
-    author: 'Acme Corp',
-    hostCompat: { hostContractEpoch: 1 },
-    contributions: { upstreams: [{ kind: 'acme', displayName: 'Acme AI' }] },
-  },
-  serverStatus: 'active',
-  webStatus: 'compatible',
-  status: 'active',
-  inUse: [],
-  diagnostics: [],
-  ...overrides,
-});
+    sha256: 'abc123',
+    enabled: true,
+    createdAt: '2026-12-01T00:00:00Z',
+    updatedAt: '2026-12-01T00:00:00Z',
+    manifest: {
+      schemaVersion: PLUGIN_MANIFEST_SCHEMA_VERSION,
+      id,
+      name: 'Acme Provider',
+      version: '1.2.0',
+      description: 'Connects to Acme endpoints',
+      author: 'Acme Corp',
+      hostCompat: { hostContractEpoch: HOST_CONTRACT_EPOCH },
+      contributions: { upstreams: [{ kind: `${id}:acme`, displayName: 'Acme AI' }] },
+    },
+    serverStatus: 'active',
+    webStatus: 'compatible',
+    status: 'active',
+    inUse: [],
+    diagnostics: [],
+    ...overrides,
+  };
+};
 
 const makeSdkMeta = (overrides: Partial<PluginSdkMeta> = {}): PluginSdkMeta => ({
   version: '0.1.0',
   commit: 'abcdef1234567890',
   sha256: 'a'.repeat(64),
   filename: 'floway-plugin-sdk-abcdef12-aaaaaaaa.tgz',
-  hostContractEpoch: 1,
+  hostContractEpoch: HOST_CONTRACT_EPOCH,
   generatedAt: '2026-12-18T00:00:00Z',
   sizeBytes: 145_408,
   ...overrides,

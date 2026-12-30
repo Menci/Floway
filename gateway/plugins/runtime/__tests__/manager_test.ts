@@ -193,25 +193,28 @@ const packArchive = (manifest: PluginManifest, extraFiles: Record<string, string
   return zipSync(files);
 };
 
-const makeManifest = (overrides: Partial<PluginManifest> = {}): PluginManifest => ({
-  schemaVersion: PLUGIN_MANIFEST_SCHEMA_VERSION,
-  id: 'acme-plugin',
-  name: 'Acme Plugin',
-  version: '1.0.0',
-  hostCompat: {
-    hostContractEpoch: HOST_CONTRACT_EPOCH,
-  },
-  contributions: {
-    upstreams: [{ kind: 'acme', displayName: 'Acme' }],
-  },
-  server: { entry: 'server/index.mjs' },
-  web: {
-    entry: 'web/index.mjs',
-    styles: ['web/styles.css'],
-    locales: { en: 'web/locales/en.json' },
-  },
-  ...overrides,
-});
+const makeManifest = (overrides: Partial<PluginManifest> = {}): PluginManifest => {
+  const id = overrides.id ?? 'acme-plugin';
+  return {
+    schemaVersion: PLUGIN_MANIFEST_SCHEMA_VERSION,
+    id,
+    name: 'Acme Plugin',
+    version: '1.0.0',
+    hostCompat: {
+      hostContractEpoch: HOST_CONTRACT_EPOCH,
+    },
+    contributions: {
+      upstreams: [{ kind: `${id}:acme`, displayName: 'Acme' }],
+    },
+    server: { entry: 'server/index.mjs' },
+    web: {
+      entry: 'web/index.mjs',
+      styles: ['web/styles.css'],
+      locales: { en: 'web/locales/en.json' },
+    },
+    ...overrides,
+  };
+};
 
 const createInMemoryLoader = (
   handlers: Readonly<Record<string, (ctx: FakePluginContext) => void>>,
@@ -254,12 +257,12 @@ describe('PluginManager', () => {
     fileStore = new MemoryFileStore();
     manager = new PluginManager([driver], { hostImport: EMPTY_HOST_IMPORT });
     initPluginServerLoader(createInMemoryLoader({
-      'acme-plugin': ctx => ctx.registerItem('acme'),
-      'beta-plugin': ctx => ctx.registerItem('beta'),
-      'gamma-plugin': ctx => ctx.registerItem('gamma'),
-      'delta-plugin': ctx => ctx.registerItem('delta'),
-      'healthy-plugin': ctx => ctx.registerItem('healthy'),
-      'dl-plugin': ctx => ctx.registerItem('acme'),
+      'acme-plugin': ctx => ctx.registerItem('acme-plugin:acme'),
+      'beta-plugin': ctx => ctx.registerItem('beta-plugin:beta'),
+      'gamma-plugin': ctx => ctx.registerItem('gamma-plugin:gamma'),
+      'delta-plugin': ctx => ctx.registerItem('delta-plugin:delta'),
+      'healthy-plugin': ctx => ctx.registerItem('healthy-plugin:healthy'),
+      'dl-plugin': ctx => ctx.registerItem('dl-plugin:acme'),
     }, evictSpy));
   });
 
@@ -276,7 +279,7 @@ describe('PluginManager', () => {
     expect(report.status).toBe('active');
     expect(report.serverStatus).toBe('active');
     expect(report.webStatus).toBe('compatible');
-    expect(driver.activeByKind.has('acme')).toBe(false);
+    expect(driver.activeByKind.has('acme-plugin:acme')).toBe(false);
     expect(await repo.plugins.list()).toEqual([]);
   });
 
@@ -286,13 +289,13 @@ describe('PluginManager', () => {
     resetPluginServerLoaderForTesting();
     await expect(manager.installOrUpdate(bytes, repo, fileStore)).rejects.toThrow(/PluginServerLoader not initialized/);
     initPluginServerLoader(createInMemoryLoader({
-      'acme-plugin': ctx => ctx.registerItem('acme'),
+      'acme-plugin': ctx => ctx.registerItem('acme-plugin:acme'),
     }, evictSpy));
 
     const first = await manager.installOrUpdate(bytes, repo, fileStore);
     expect(first.created).toBe(true);
     expect(first.report.status).toBe('active');
-    expect(driver.activeByKind.get('acme')).toBe('acme-plugin');
+    expect(driver.activeByKind.get('acme-plugin:acme')).toBe('acme-plugin');
 
     const second = await manager.installOrUpdate(bytes, repo, fileStore);
     expect(second.created).toBe(false);
@@ -361,7 +364,7 @@ describe('PluginManager', () => {
 
     await saveUpstreamForTest(repo.upstreams, {
       id: 'up_acme',
-      kind: 'acme',
+      kind: 'acme-plugin:acme',
       name: 'Acme Primary',
       enabled: true,
       usageRefreshIntervalMinutes: 0,
@@ -389,13 +392,13 @@ describe('PluginManager', () => {
 
     const dropKindV2 = packArchive(makeManifest({
       version: '2.0.0',
-      contributions: { upstreams: [{ kind: 'acme-next', displayName: 'Acme Next' }] },
+      contributions: { upstreams: [{ kind: 'acme-plugin:acme-next', displayName: 'Acme Next' }] },
     }));
     await expect(manager.installOrUpdate(dropKindV2, repo, fileStore)).rejects.toMatchObject({
       code: 'conflict',
       inUse: [{
         contributionType: 'upstream',
-        contributionId: 'acme',
+        contributionId: 'acme-plugin:acme',
         resourceId: 'up_acme',
         resourceName: 'Acme Primary',
       }],
@@ -414,15 +417,15 @@ describe('PluginManager', () => {
 
     const disabled = await manager.setEnabled('acme-plugin', false, repo, fileStore);
     expect(disabled.status).toBe('disabled');
-    expect(driver.activeByKind.has('acme')).toBe(false);
+    expect(driver.activeByKind.has('acme-plugin:acme')).toBe(false);
 
     const reenabled = await manager.setEnabled('acme-plugin', true, repo, fileStore);
     expect(reenabled.status).toBe('active');
-    expect(driver.activeByKind.get('acme')).toBe('acme-plugin');
+    expect(driver.activeByKind.get('acme-plugin:acme')).toBe('acme-plugin');
 
     await repo.upstreams.delete('up_acme');
     await manager.uninstall('acme-plugin', repo, fileStore);
-    expect(driver.activeByKind.has('acme')).toBe(false);
+    expect(driver.activeByKind.has('acme-plugin:acme')).toBe(false);
     expect(await repo.plugins.getById('acme-plugin')).toBeNull();
     expect(evictSpy).toHaveBeenCalledWith('acme-plugin', upgraded.sha256);
   });
@@ -491,7 +494,7 @@ describe('PluginManager', () => {
       archiveDiagnosticsJson: null,
       serverStatus: 'active',
       serverDiagnosticsJson: null,
-      serverCompatFingerprint: computeServerCompatFingerprint(manifest.hostCompat, HOST_COMPAT_TABLE),
+      serverCompatFingerprint: computeServerCompatFingerprint(manifest, HOST_COMPAT_TABLE),
       createdAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:00.000Z',
     });
@@ -512,7 +515,7 @@ describe('PluginManager', () => {
   test('loadAllEnabled isolates broken plugins, batches driver commits into a single commitChanges call, and persists server evaluations', async () => {
     const healthyManifest = makeManifest({
       id: 'healthy-plugin',
-      contributions: { upstreams: [{ kind: 'healthy', displayName: 'Healthy' }] },
+      contributions: { upstreams: [{ kind: 'healthy-plugin:healthy', displayName: 'Healthy' }] },
     });
     const healthyBytes = packArchive(healthyManifest);
     await fileStore.put('plugins/healthy-plugin/sha-healthy.flwplg', healthyBytes);
@@ -535,7 +538,7 @@ describe('PluginManager', () => {
 
     const acmeManifest = makeManifest({
       id: 'acme-plugin',
-      contributions: { upstreams: [{ kind: 'acme', displayName: 'Acme' }] },
+      contributions: { upstreams: [{ kind: 'acme-plugin:acme', displayName: 'Acme' }] },
     });
     const acmeBytes = packArchive(acmeManifest);
     await fileStore.put('plugins/acme-plugin/sha-acme.flwplg', acmeBytes);
@@ -558,7 +561,7 @@ describe('PluginManager', () => {
 
     const { web: _omittedWeb, ...baseCrashing } = makeManifest({
       id: 'crashing-plugin',
-      contributions: { upstreams: [{ kind: 'crasher', displayName: 'Crasher' }] },
+      contributions: { upstreams: [{ kind: 'crashing-plugin:crasher', displayName: 'Crasher' }] },
     });
     const crashingManifest: PluginManifest = baseCrashing;
     const crashingBytes = packArchive(crashingManifest, {
@@ -584,7 +587,7 @@ describe('PluginManager', () => {
 
     const disabledManifest = makeManifest({
       id: 'disabled-plugin',
-      contributions: { upstreams: [{ kind: 'dormant', displayName: 'Dormant' }] },
+      contributions: { upstreams: [{ kind: 'disabled-plugin:dormant', displayName: 'Dormant' }] },
     });
     await repo.plugins.insert({
       id: 'disabled-plugin',
@@ -612,24 +615,24 @@ describe('PluginManager', () => {
     const byId = new Map(reports.map(r => [r.id, r]));
     expect(byId.get('healthy-plugin')?.status).toBe('active');
     expect(byId.get('acme-plugin')?.status).toBe('active');
-    expect(driver.activeByKind.get('healthy')).toBe('healthy-plugin');
-    expect(driver.activeByKind.get('acme')).toBe('acme-plugin');
+    expect(driver.activeByKind.get('healthy-plugin:healthy')).toBe('healthy-plugin');
+    expect(driver.activeByKind.get('acme-plugin:acme')).toBe('acme-plugin');
 
     expect(byId.get('crashing-plugin')?.serverStatus).toBe('failed');
     expect(byId.get('crashing-plugin')?.diagnostics.some(d => d.code === 'SETUP_THROW')).toBe(true);
-    expect(driver.activeByKind.has('crasher')).toBe(false);
+    expect(driver.activeByKind.has('crashing-plugin:crasher')).toBe(false);
     expect((await repo.plugins.getById('crashing-plugin'))?.serverStatus).toBe('failed');
     expect((await repo.plugins.getById('healthy-plugin'))?.serverStatus).toBe('active');
 
     expect(byId.get('disabled-plugin')?.status).toBe('disabled');
-    expect(driver.activeByKind.has('dormant')).toBe(false);
+    expect(driver.activeByKind.has('disabled-plugin:dormant')).toBe(false);
   });
 
   test('withPluginLease fast-paths eager mode, protects concurrent in-flight leases across 4 plugins with maxActiveServerPlugins: 2, and evicts idle excess on release', async () => {
     // 1. Eager mode fast-path performs zero DB queries and never calls resolveBindings.
     const listPluginsSpy = vi.spyOn(repo.plugins, 'list');
     const resolveBindingsSpy = vi.fn(() => ({ repo, fileStore }));
-    const eagerResult = await manager.withPluginLease({ upstreams: ['acme'] }, resolveBindingsSpy, async () => 'eager-ok');
+    const eagerResult = await manager.withPluginLease({ upstreams: ['acme-plugin:acme'] }, resolveBindingsSpy, async () => 'eager-ok');
     expect(eagerResult).toBe('eager-ok');
     expect(listPluginsSpy).not.toHaveBeenCalled();
     expect(resolveBindingsSpy).not.toHaveBeenCalled();
@@ -643,10 +646,10 @@ describe('PluginManager', () => {
     );
 
     const pluginKinds = [
-      { id: 'acme-plugin', kind: 'acme', displayName: 'Acme' },
-      { id: 'beta-plugin', kind: 'beta', displayName: 'Beta' },
-      { id: 'gamma-plugin', kind: 'gamma', displayName: 'Gamma' },
-      { id: 'delta-plugin', kind: 'delta', displayName: 'Delta' },
+      { id: 'acme-plugin', kind: 'acme-plugin:acme', displayName: 'Acme' },
+      { id: 'beta-plugin', kind: 'beta-plugin:beta', displayName: 'Beta' },
+      { id: 'gamma-plugin', kind: 'gamma-plugin:gamma', displayName: 'Gamma' },
+      { id: 'delta-plugin', kind: 'delta-plugin:delta', displayName: 'Delta' },
     ] as const;
 
     for (const item of pluginKinds) {
@@ -663,7 +666,7 @@ describe('PluginManager', () => {
     await cappedManager.setEnabled('acme-plugin', false, repo, fileStore);
     const reenabled = await cappedManager.setEnabled('acme-plugin', true, repo, fileStore);
     expect(reenabled.serverStatus).toBe('standby');
-    expect(lazyDriver.activeByKind.has('acme')).toBe(false);
+    expect(lazyDriver.activeByKind.has('acme-plugin:acme')).toBe(false);
     expect((await repo.plugins.getById('acme-plugin'))?.serverStatus).toBe('active');
 
     // Hold concurrent leases on acme while requesting beta, gamma, delta:
@@ -674,26 +677,26 @@ describe('PluginManager', () => {
     let acmeAcquired!: () => void;
     const acmeReady = new Promise<void>(resolve => { acmeAcquired = resolve; });
 
-    const acmeTask = cappedManager.withPluginLease({ upstreams: ['acme'] }, () => ({ repo, fileStore }), async () => {
-      expect(lazyDriver.activeByKind.has('acme')).toBe(true);
+    const acmeTask = cappedManager.withPluginLease({ upstreams: ['acme-plugin:acme'] }, () => ({ repo, fileStore }), async () => {
+      expect(lazyDriver.activeByKind.has('acme-plugin:acme')).toBe(true);
       acmeAcquired();
       await acmeBarrier;
-      expect(lazyDriver.activeByKind.has('acme')).toBe(true);
+      expect(lazyDriver.activeByKind.has('acme-plugin:acme')).toBe(true);
       return 'acme-done';
     });
 
     await acmeReady;
 
     // Sequentially lease beta, gamma, delta while acme remains leased.
-    for (const kind of ['beta', 'gamma', 'delta'] as const) {
+    for (const kind of ['beta-plugin:beta', 'gamma-plugin:gamma', 'delta-plugin:delta'] as const) {
       await cappedManager.withPluginLease({ upstreams: [kind] }, () => ({ repo, fileStore }), async () => {
-        expect(lazyDriver.activeByKind.has('acme')).toBe(true);
+        expect(lazyDriver.activeByKind.has('acme-plugin:acme')).toBe(true);
         expect(lazyDriver.activeByKind.has(kind)).toBe(true);
       });
       // After each non-acme lease releases, active plugins never exceed maxActiveServerPlugins (2)
       // and acme stays protected.
       expect(cappedManager.getActiveServerPluginIdsForTesting().length).toBeLessThanOrEqual(2);
-      expect(lazyDriver.activeByKind.has('acme')).toBe(true);
+      expect(lazyDriver.activeByKind.has('acme-plugin:acme')).toBe(true);
     }
 
     // Now hold BOTH acme and beta while activating gamma (temporarily 3 active > max 2).
@@ -702,10 +705,10 @@ describe('PluginManager', () => {
     let betaAcquired!: () => void;
     const betaReady = new Promise<void>(resolve => { betaAcquired = resolve; });
 
-    const betaTask = cappedManager.withPluginLease({ upstreams: ['beta'] }, () => ({ repo, fileStore }), async () => {
+    const betaTask = cappedManager.withPluginLease({ upstreams: ['beta-plugin:beta'] }, () => ({ repo, fileStore }), async () => {
       betaAcquired();
       await betaBarrier;
-      expect(lazyDriver.activeByKind.has('beta')).toBe(true);
+      expect(lazyDriver.activeByKind.has('beta-plugin:beta')).toBe(true);
       return 'beta-done';
     });
     await betaReady;
@@ -715,10 +718,10 @@ describe('PluginManager', () => {
     let gammaAcquired!: () => void;
     const gammaReady = new Promise<void>(resolve => { gammaAcquired = resolve; });
 
-    const gammaTask = cappedManager.withPluginLease({ upstreams: ['gamma'] }, () => ({ repo, fileStore }), async () => {
+    const gammaTask = cappedManager.withPluginLease({ upstreams: ['gamma-plugin:gamma'] }, () => ({ repo, fileStore }), async () => {
       gammaAcquired();
       await gammaBarrier;
-      expect(lazyDriver.activeByKind.has('gamma')).toBe(true);
+      expect(lazyDriver.activeByKind.has('gamma-plugin:gamma')).toBe(true);
       return 'gamma-done';
     });
     await gammaReady;
@@ -737,7 +740,7 @@ describe('PluginManager', () => {
       'beta-plugin',
       'gamma-plugin',
     ]);
-    expect(lazyDriver.activeByKind.has('acme')).toBe(false);
+    expect(lazyDriver.activeByKind.has('acme-plugin:acme')).toBe(false);
     expect(lazyDriver.commitChanges.mock.calls.length).toBeGreaterThan(commitsBeforeRelease);
 
     releaseBeta();
@@ -761,7 +764,7 @@ describe('PluginManager', () => {
 
     await saveUpstreamForTest(repo.upstreams, {
       id: 'up_dl',
-      kind: 'acme',
+      kind: 'dl-plugin:acme',
       name: 'Acme In Use',
       enabled: true,
       usageRefreshIntervalMinutes: 0,
@@ -780,7 +783,7 @@ describe('PluginManager', () => {
     const droppedKindManifest = makeManifest({
       id: 'dl-plugin',
       version: '2.0.0',
-      contributions: { upstreams: [{ kind: 'other-kind', displayName: 'Other' }] },
+      contributions: { upstreams: [{ kind: 'dl-plugin:other-kind', displayName: 'Other' }] },
     });
     const droppedKindBytes = packArchive(droppedKindManifest);
     await expect(manager.validateArchive(droppedKindBytes, repo)).rejects.toMatchObject({ code: 'conflict' });
@@ -798,7 +801,7 @@ describe('PluginManager', () => {
 
     // 2. Host fileStore I/O error propagates out of withPluginLease.
     initPluginServerLoader(createInMemoryLoader({
-      'acme-plugin': ctx => ctx.registerItem('acme'),
+      'acme-plugin': ctx => ctx.registerItem('acme-plugin:acme'),
     }, evictSpy));
     const freshLazy = new PluginManager([new FakeContributionDriver()], {
       hostImport: EMPTY_HOST_IMPORT,
@@ -807,7 +810,7 @@ describe('PluginManager', () => {
     const getSpy = vi.spyOn(fileStore, 'get').mockRejectedValueOnce(new Error('EIO reading plugin archive'));
     try {
       await expect(
-        freshLazy.withPluginLease({ upstreams: ['acme'] }, () => ({ repo, fileStore }), async () => 'unreachable'),
+        freshLazy.withPluginLease({ upstreams: ['acme-plugin:acme'] }, () => ({ repo, fileStore }), async () => 'unreachable'),
       ).rejects.toThrow('EIO reading plugin archive');
     } finally {
       getSpy.mockRestore();
@@ -851,7 +854,7 @@ describe('PluginManager', () => {
         detail: 'route table conflict',
       }));
       expect(rollbackDriver.commitChanges).toHaveBeenCalledTimes(2);
-      expect(rollbackDriver.activeByKind.has('acme')).toBe(false);
+      expect(rollbackDriver.activeByKind.has('acme-plugin:acme')).toBe(false);
 
       const storedAfterRollback = await repo.plugins.getById(report.id);
       expect(storedAfterRollback?.serverStatus).toBe('failed');
@@ -871,7 +874,7 @@ describe('PluginManager', () => {
     const deactDriver = new FakeContributionDriver();
     const deactManager = new PluginManager([deactDriver], { hostImport: EMPTY_HOST_IMPORT });
     await deactManager.loadAllEnabled(repo, fileStore);
-    expect(deactDriver.activeByKind.get('acme')).toBe('acme-plugin');
+    expect(deactDriver.activeByKind.get('acme-plugin:acme')).toBe('acme-plugin');
 
     await repo.plugins.setEnabled(report.id, false, new Date().toISOString());
     deactDriver.commitChanges.mockClear();

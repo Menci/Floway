@@ -9,6 +9,8 @@ Plugins ALWAYS adapt to the host; the host may freely break plugin compatibility
 ## Rules
 
 - Keep all server and web code runtime-independent (Web Standard APIs + whitelisted Floway host modules only; never import `node:*` or `cloudflare:*`).
+- Prefer `standard` host modules whenever possible (`standard` is a lower-friction preference, not a stability guarantee). Only import `internal` host modules when required, declare each specifier explicitly under `internalHostModules` in `floway.plugin.ts`, and isolate `internal` calls in a dedicated adapter module.
+- Namespace contributed upstream kinds as `<pluginId>:<slug>` (only set `overridesBuiltin: true` with a bare built-in slug when intentionally replacing a built-in upstream).
 - Keep `description` in `floway.plugin.ts` very short (half a line to one line) because Floway displays `version | author | description` inline on each plugin card.
 - Keep `src/web/locales/en.ts` and `src/web/locales/zh-Hans.ts` structurally aligned.
 - Never commit `.env` (keep connection placeholders in `.env.example`).

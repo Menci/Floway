@@ -1,5 +1,8 @@
-import type { PluginHostCompat } from './manifest.ts';
+import { isInternalHostModule } from './host-import.ts';
+import type { PluginManifest } from './manifest.ts';
 import type { PluginDiagnosticItem, PluginSide } from './report.ts';
+
+export type PluginCompatInput = Pick<PluginManifest, 'hostCompat' | 'internalHostModules'>;
 
 export interface HostCompatTable {
   readonly hostContractEpoch: number;
@@ -23,16 +26,21 @@ const fnv1a32Hex = (input: string, seed: number): string => {
 };
 
 export const computeServerCompatFingerprint = (
-  manifestCompat: PluginHostCompat,
+  manifest: PluginCompatInput,
   hostTable: HostCompatTable,
 ): string => {
   const parts = [`epoch:${hostTable.hostContractEpoch}`];
-  const requiredPackages = manifestCompat.server;
+  const requiredPackages = manifest.hostCompat.server;
+  const declaredInternal = new Set(manifest.internalHostModules?.server ?? []);
   if (requiredPackages !== undefined) {
     for (const packageName of Object.keys(requiredPackages).sort()) {
       const hostSymbols = Object.hasOwn(hostTable.packages, packageName)
         ? hostTable.packages[packageName]
         : undefined;
+      const internalState = isInternalHostModule('server', packageName)
+        ? (declaredInternal.has(packageName) ? 'internal:declared' : 'internal:undeclared')
+        : 'standard';
+      parts.push(`level:${packageName.length}:${packageName}\x00${internalState}`);
       const symbolNames = Object.keys(requiredPackages[packageName]!).sort();
       if (symbolNames.length === 0) {
         const packageState = hostSymbols !== undefined ? '<present>' : '<missing-package>';
@@ -57,22 +65,25 @@ export const computeServerCompatFingerprint = (
 
 export const evaluateHostCompatSide = (
   side: PluginSide,
-  manifestCompat: PluginHostCompat,
+  manifest: PluginCompatInput,
   hostTable: HostCompatTable,
 ): readonly PluginDiagnosticItem[] => {
   const diagnostics: PluginDiagnosticItem[] = [];
+  const { hostCompat, internalHostModules } = manifest;
 
-  if (manifestCompat.hostContractEpoch !== hostTable.hostContractEpoch) {
+  if (hostCompat.hostContractEpoch !== hostTable.hostContractEpoch) {
     diagnostics.push({
       side,
       severity: 'error',
       code: 'CONTRACT_EPOCH_MISMATCH',
-      message: `Plugin targets host contract epoch ${manifestCompat.hostContractEpoch}, but host requires epoch ${hostTable.hostContractEpoch}.`,
+      message: `Plugin targets host contract epoch ${hostCompat.hostContractEpoch}, but host requires epoch ${hostTable.hostContractEpoch}.`,
     });
   }
 
-  const requiredPackages = manifestCompat[side];
+  const requiredPackages = hostCompat[side];
   if (requiredPackages === undefined) return diagnostics;
+
+  const declaredInternal = new Set(internalHostModules?.[side] ?? []);
 
   for (const [packageName, requiredSymbols] of Object.entries(requiredPackages)) {
     if (!Object.hasOwn(hostTable.packages, packageName)) {
@@ -84,6 +95,16 @@ export const evaluateHostCompatSide = (
         message: `Host does not expose required ${side} package "${packageName}".`,
       });
       continue;
+    }
+
+    if (isInternalHostModule(side, packageName) && !declaredInternal.has(packageName)) {
+      diagnostics.push({
+        side,
+        severity: 'error',
+        code: 'UNDECLARED_INTERNAL_HOST_MODULE',
+        packageName,
+        message: `Plugin imports internal ${side} host module "${packageName}" without declaring it in internalHostModules.${side}.`,
+      });
     }
 
     const hostSymbols = hostTable.packages[packageName]!;

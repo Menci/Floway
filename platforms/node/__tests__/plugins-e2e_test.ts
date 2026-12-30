@@ -306,7 +306,7 @@ describe('Node plugin system end-to-end', () => {
         'content-type': 'application/json',
       },
       body: JSON.stringify({
-        kind: 'acme-e2e',
+        kind: 'acme.e2e-upstream:acme-e2e',
         name: 'Acme E2E Account',
         hue: 160,
         enabled: true,
@@ -371,7 +371,7 @@ describe('Node plugin system end-to-end', () => {
     expect(upgradeReport.inUse).toEqual([
       expect.objectContaining({
         contributionType: 'upstream',
-        contributionId: 'acme-e2e',
+        contributionId: 'acme.e2e-upstream:acme-e2e',
         resourceId: createdUpstream.id,
       }),
     ]);

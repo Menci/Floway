@@ -240,4 +240,68 @@ describe('buildPluginArchive & checkPluginArchive', () => {
       }),
     ]);
   }, 30_000);
+
+  test('enforces bidirectional internalHostModules declarations at build time and check time', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'floway-builder-internal-tier-'));
+    try {
+      mkdirSync(join(root, 'src/server'), { recursive: true });
+      writeFileSync(
+        join(root, 'src/server/index.ts'),
+        "import { fetchOnStream } from '@floway-dev/http';\nexport const setup = () => fetchOnStream;\n",
+        'utf8',
+      );
+
+      const writeConfig = (internalHostModules?: string, extraImport = '') => {
+        writeFileSync(
+          join(root, 'floway.plugin.ts'),
+          [
+            `import { defineFlowayPlugin${extraImport} } from '@floway-dev/plugin-sdk';`,
+            ...(extraImport ? ['void HOST_SERVER_MODULE_LEVELS;'] : []),
+            'export default defineFlowayPlugin({',
+            "  id: 'acme.internal-tier',",
+            "  name: 'Acme Internal Tier',",
+            "  version: '0.1.0',",
+            ...(internalHostModules !== undefined ? [`  internalHostModules: ${internalHostModules},`] : []),
+            '  contributions: {},',
+            "  server: { entry: './src/server/index.ts' },",
+            '});',
+            '',
+          ].join('\n'),
+          'utf8',
+        );
+      };
+
+      writeConfig();
+      await expect(buildPluginArchive({
+        configPath: join(root, 'floway.plugin.ts'),
+        writeArchive: false,
+      })).rejects.toThrow();
+
+      writeConfig("{ server: ['@floway-dev/http', '@floway-dev/platform'] }");
+      await expect(buildPluginArchive({
+        configPath: join(root, 'floway.plugin.ts'),
+        writeArchive: false,
+      })).rejects.toThrow();
+
+      writeConfig("{ server: ['@floway-dev/http', '@floway-dev/pipeline'] }");
+      await expect(buildPluginArchive({
+        configPath: join(root, 'floway.plugin.ts'),
+        writeArchive: false,
+      })).rejects.toThrow();
+
+      writeConfig("{ server: ['@floway-dev/http'] }", ', HOST_SERVER_MODULE_LEVELS');
+      const built = await buildPluginArchive({
+        configPath: join(root, 'floway.plugin.ts'),
+        writeArchive: false,
+      });
+      expect(built.manifest.internalHostModules).toEqual({
+        server: ['@floway-dev/http'],
+      });
+      const checked = await checkPluginArchive(built.archiveBytes);
+      expect(checked.ok).toBe(true);
+      expect(checked.diagnostics).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

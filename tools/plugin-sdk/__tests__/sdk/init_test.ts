@@ -40,7 +40,7 @@ describe('initPluginProject & CLI', () => {
       });
 
       expect(result.pluginId).toBe('acme.oreilly-ai');
-      expect(result.upstreamKind).toBe('oreilly-ai');
+      expect(result.upstreamKind).toBe('acme.oreilly-ai:oreilly-ai');
       expect(result.displayName).toBe("O'Reilly AI");
 
       const expectedFiles = [
@@ -103,7 +103,7 @@ describe('initPluginProject & CLI', () => {
       expect(existsSync(built.archivePath)).toBe(true);
       expect(built.manifest.id).toBe('acme.oreilly-ai');
       expect(built.manifest.contributions.upstreams).toEqual([
-        { kind: 'oreilly-ai', displayName: "O'Reilly AI" },
+        { kind: 'acme.oreilly-ai:oreilly-ai', displayName: "O'Reilly AI" },
       ]);
 
       const checked = await checkPluginArchive(built.archiveBytes);
@@ -139,6 +139,16 @@ describe('initPluginProject & CLI', () => {
       expect(() => initPluginProject(join(root, 'bad-ver-1'), { version: '' })).toThrow(/Invalid version/);
       expect(() => initPluginProject(join(root, 'bad-ver-2'), { version: '../1.0.0' })).toThrow(/Invalid version/);
       expect(() => initPluginProject(join(root, 'bad-ver-3'), { version: '1.0 0' })).toThrow(/Invalid version/);
+      expect(() => initPluginProject(join(root, 'bad-prefix'), {
+        id: 'acme.my-plugin',
+        kind: 'other.plugin:foo',
+      })).toThrow();
+
+      const explicitNamespaced = initPluginProject(join(root, 'explicit-ns'), {
+        id: 'acme.my-plugin',
+        kind: 'acme.my-plugin:custom-slug',
+      });
+      expect(explicitNamespaced.upstreamKind).toBe('acme.my-plugin:custom-slug');
 
       process.env.FLOWAY_URL = 'http://127.0.0.1:9999';
       const wsDir = join(root, 'ws-plugin');
