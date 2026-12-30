@@ -1,6 +1,7 @@
 import { geminiGenerateContentTarget } from '../../../chat/gemini-generate-content/target.ts';
 import {
   applyTranslationDumpStage,
+  createReadHttpRequestStage,
   createResolveCandidatesStage,
   defineHttpRoute,
   encodeHttpStage,
@@ -63,6 +64,7 @@ export const openaiImagesEditsRoute = defineHttpRoute(
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
+      createReadHttpRequestStage(OPENAI_IMAGES_EDITS_PAYLOAD_SPILL_SCHEMA),
       parseOpenAIImagesEditsHttpStage,
       encodeHttpStage,
       createEncodeOpenAIImagesResponseStage('openaiImagesEdits'),
@@ -70,5 +72,4 @@ export const openaiImagesEditsRoute = defineHttpRoute(
     ],
   }),
   renderOpenAIHostError,
-  OPENAI_IMAGES_EDITS_PAYLOAD_SPILL_SCHEMA,
 );

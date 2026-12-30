@@ -173,6 +173,7 @@ describe('createOutboundWebSocketSlot', () => {
       dump: null,
       outboundWebSocket: slot,
       clientSignal: env.services.clientSignal,
+      onAfterDrain: env.services.onAfterDrain,
     });
 
     expect(parent.ws).toBe(slot.service);

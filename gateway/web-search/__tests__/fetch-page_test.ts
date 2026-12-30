@@ -1,18 +1,12 @@
 import { beforeEach, test } from 'vitest';
 
 import { fetchPageAndRecordUsage } from '../src/fetch-page.ts';
-import type { WebSearchFetchPageResult, WebSearchBackend } from '../src/types.ts';
+import type { WebSearchFetchPageResult } from '../src/types.ts';
 import { initRepo } from '@floway-dev/gateway-repo';
 import { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
 import { assertEquals, assertRejects } from '@floway-dev/test-utils';
 
 const okResult: WebSearchFetchPageResult = { type: 'ok', pages: [], failures: [] };
-
-const stubUpstream = (result: WebSearchFetchPageResult): WebSearchBackend => ({
-  search: () => Promise.reject(new Error('search should not be called from fetch-page test')),
-  searchImages: () => Promise.reject(new Error('searchImages should not be called from fetch-page test')),
-  fetchPage: () => Promise.resolve(result),
-});
 
 let repo: InMemoryRepo;
 
@@ -23,10 +17,10 @@ beforeEach(() => {
 
 test('fetchPageAndRecordUsage records once per URL (one row, requests=N) on a multi-URL batch', async () => {
   await fetchPageAndRecordUsage({
-    backend: stubUpstream(okResult),
+    fetchPage: () => Promise.resolve(okResult),
     backendName: 'tavily',
     keyId: 'k1',
-    request: { urls: ['https://a.com', 'https://b.com', 'https://c.com'] },
+    request: { urls: ['https://a.com', 'https://b.com', 'https://c.com'], maxBytes: 10_240 },
   });
 
   const records = await repo.webSearchUsage.listAll();
@@ -35,18 +29,12 @@ test('fetchPageAndRecordUsage records once per URL (one row, requests=N) on a mu
 });
 
 test('fetchPageAndRecordUsage rethrows AND records when provider call throws (try/finally semantics)', async () => {
-  const throwing: WebSearchBackend = {
-    search: () => Promise.reject(new Error('search should not be called from fetch-page test')),
-    searchImages: () => Promise.reject(new Error('searchImages should not be called from fetch-page test')),
-    fetchPage: () => Promise.reject(new Error('network down')),
-  };
-
   await assertRejects(
     () => fetchPageAndRecordUsage({
-      backend: throwing,
+      fetchPage: () => Promise.reject(new Error('network down')),
       backendName: 'tavily',
       keyId: 'k1',
-      request: { urls: ['https://a.com'] },
+      request: { urls: ['https://a.com'], maxBytes: 10_240 },
     }),
     Error,
     'network down',

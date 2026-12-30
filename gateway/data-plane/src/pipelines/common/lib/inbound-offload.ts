@@ -1,4 +1,4 @@
-import { responsesContentHasherFor, type GatewayAuth } from '../../pipelines/common/index.ts';
+import { responsesContentHasherFor, type GatewayAuth } from '../services.ts';
 import {
   createMultipartStreamParser,
   type MultipartStreamParser,

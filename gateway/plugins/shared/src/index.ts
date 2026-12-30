@@ -75,14 +75,15 @@ export type {
   PluginScheduledJobHandler,
   ScheduledJobRunContext,
 } from './scheduled-jobs.ts';
-export type {
-  PluginFileEntry,
-  PluginFileMetadata,
-  PluginFilePutOptions,
-  PluginFileStore,
-  PluginKvConditionalWriteResult,
-  PluginKvEntry,
-  PluginKvStore,
-  PluginStorageListOptions,
-  PluginStorageTtlOptions,
+export {
+  PLUGIN_STORAGE_MAX_KEY_LENGTH,
+  type PluginFileEntry,
+  type PluginFileMetadata,
+  type PluginFilePutOptions,
+  type PluginFileStore,
+  type PluginKvConditionalWriteResult,
+  type PluginKvEntry,
+  type PluginKvStore,
+  type PluginStorageListOptions,
+  type PluginStorageTtlOptions,
 } from './storage.ts';

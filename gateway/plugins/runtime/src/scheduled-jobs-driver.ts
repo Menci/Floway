@@ -6,7 +6,7 @@ import type {
   PluginManifestEntry,
 } from './contribution-driver.ts';
 import type { PluginManager } from './manager.ts';
-import { createPluginFileStore, createPluginKvStore } from './storage.ts';
+import { createPluginStorage } from './storage.ts';
 import type {
   PluginDiagnosticItem,
   PluginManifest,
@@ -224,8 +224,7 @@ export class ScheduledJobsPluginDriver implements PluginContributionDriver<Pick<
             pluginId,
             signal: invocation.signal,
             runtimeLocation: invocation.runtimeLocation,
-            kv: createPluginKvStore(pluginId),
-            files: createPluginFileStore(pluginId),
+            ...createPluginStorage(pluginId),
           });
         },
       );

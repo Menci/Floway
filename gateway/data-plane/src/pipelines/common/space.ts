@@ -48,6 +48,13 @@ export interface UpstreamTranslationMeta {
   };
 }
 
+export interface InboundHttpBodyReadError {
+  readonly kind: 'read_error';
+  readonly error: unknown;
+}
+
+export type InboundHttpRawBody = Stream<Uint8Array, InboundHttpBodyReadError> | null;
+
 export type InboundHttpRequestBody =
   | { readonly kind: 'none' }
   | { readonly kind: 'json'; readonly value: unknown }
@@ -55,14 +62,15 @@ export type InboundHttpRequestBody =
   | { readonly kind: 'multipart'; readonly parts: readonly HttpMultipartPart[] }
   | { readonly kind: 'invalid-multipart' };
 
-// Inbound client HTTP traffic and outbound remote HTTP traffic share symmetrical
-// 4-key request shapes (`url`/`method`/`headers`/`body`) and layered response
-// shapes (`inbound.http.{framed,response}` vs `outbound.http.{raw,framed}`).
+// Inbound HTTP entry boundary: `inbound.http.raw` carries the lazy request
+// byte stream that `read-http-request` consumes into `inbound.http.body`
+// before protocol-specific `parse-http` runs; responses layer
+// `inbound.http.{framed,response}` opposite `outbound.http.{raw,framed}`.
 export interface InboundHttpRequest {
   'inbound.http.url': string;
   'inbound.http.method': string;
   'inbound.http.headers': HttpHeaders;
-  'inbound.http.body': InboundHttpRequestBody;
+  'inbound.http.raw': InboundHttpRawBody;
 }
 
 type InboundHttpFramedBody =
@@ -109,6 +117,7 @@ export interface InboundWebSocketResponse {
 }
 
 export interface GatewayRequest extends InboundHttpRequest {
+  'inbound.http.body': InboundHttpRequestBody;
   stream: boolean;
   modelId: string;
   candidates: readonly GatewayModelCandidate[];
@@ -149,7 +158,7 @@ export const INBOUND_HTTP_REQUEST = {
   'inbound.http.url': required,
   'inbound.http.method': required,
   'inbound.http.headers': required,
-  'inbound.http.body': required,
+  'inbound.http.raw': required,
 } as const;
 
 export const INBOUND_HTTP_RESPONSE = {

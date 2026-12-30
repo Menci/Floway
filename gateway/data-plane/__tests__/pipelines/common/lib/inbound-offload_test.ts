@@ -5,8 +5,8 @@ import {
   InboundOffloadSession,
   WEBSOCKET_INBOUND_PACK_MAX_AGE_MS,
   WEBSOCKET_INBOUND_PACK_STAGE_GRACE_MS,
-} from '../../../src/hosts/lib/inbound-offload.ts';
-import { createTestPipelineEnv, makeTestApiKey } from '../../pipelines/common/test-fixtures.ts';
+} from '../../../../src/pipelines/common/lib/inbound-offload.ts';
+import { createTestPipelineEnv, makeTestApiKey } from '../test-fixtures.ts';
 
 afterEach(() => {
   vi.useRealTimers();

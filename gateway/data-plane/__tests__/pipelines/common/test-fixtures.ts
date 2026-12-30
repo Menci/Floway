@@ -1,4 +1,9 @@
 import { createGatewayServices, type GatewayAuth, type GatewayServices } from '../../../src/pipelines/common/services.ts';
+import type {
+  InboundHttpBodyReadError,
+  InboundHttpRawBody,
+  InboundHttpRequestBody,
+} from '../../../src/pipelines/common/space.ts';
 import {
   setDispatchUpstreamOverridesForTesting,
   type UpstreamDispatchTestHandler,
@@ -12,6 +17,7 @@ import { installDumpStubs, type DumpStubHandle } from '@floway-dev/gateway-dump/
 import type { ApiKey, Repo, User } from '@floway-dev/gateway-repo';
 import { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
 import { initGatewayRuntimeBindingsResolver, type GatewayRuntimeBindings } from '@floway-dev/gateway-runtime';
+import { createStream, ok, type Result, type Scope } from '@floway-dev/pipeline';
 import type { FileStore } from '@floway-dev/platform';
 import { createInMemoryImageProcessor, MemoryFileStore } from '@floway-dev/test-utils';
 import {
@@ -146,9 +152,33 @@ export function createTestPipelineEnv(options: TestPipelineEnvBaseOptions & { re
     bindings,
     dump: options.dump ?? null,
     clientSignal: new AbortController().signal,
+    onAfterDrain: () => {},
   });
   return { repo, fileStore, dumpStubs, bindings, services };
 }
+
+const textEncoder = new TextEncoder();
+
+export const rawHttpBodyFromInboundBody = (
+  scope: Scope,
+  body: InboundHttpRequestBody,
+): InboundHttpRawBody => {
+  if (body.kind === 'none') return null;
+  let bytes: Uint8Array;
+  if (body.kind === 'json') {
+    bytes = textEncoder.encode(JSON.stringify(body.value));
+  } else if (body.kind === 'invalid-json') {
+    bytes = textEncoder.encode('{invalid');
+  } else if (body.kind === 'invalid-multipart') {
+    bytes = textEncoder.encode('not-a-multipart-body');
+  } else {
+    throw new Error('rawHttpBodyFromInboundBody does not synthesize multipart payloads; pass HTTP bytes via servePipelineHttp');
+  }
+  return createStream<Result<Uint8Array, InboundHttpBodyReadError>>(scope, () =>
+    (async function* () {
+      yield ok(bytes);
+    })());
+};
 
 export const makeTestUpstreamRegistration = (
   kind: UpstreamRegistration['kind'],
