@@ -15,7 +15,7 @@ test('stored model codec round-trips a decision target and typed options', () =>
     limits: {},
     endpoints: { decision: {} },
     opaqueBlobCompatibilityScope: { bindToUpstream: true },
-    options: stubUpstreamOptions({ vendorDialect: 'qwen' }),
+    options: stubUpstreamOptions({ openaiChatCompletionsDisableThinkingStyle: 'qwen-enable-thinking-false' }),
     decisionTarget: { protocol: 'typesafe-systemone', path: '/providers/microsoft/v1/systemone' },
   };
   expect(decodeUpstreamModel(encodeUpstreamModel(model), 'up_azure')).toEqual(model);
@@ -35,7 +35,7 @@ test('encodeUpstreamModel is byte-deterministic across property/option orders an
   ]);
 
   const optionsA = stubUpstreamOptions({
-    vendorDialect: 'deepseek',
+    openaiChatCompletionsDisableThinkingStyle: 'deepseek-thinking-disabled',
     stripPromptCacheKey: true,
   });
   const optionsB = Object.fromEntries(Object.entries(optionsA).reverse()) as typeof optionsA;
@@ -52,13 +52,13 @@ test('encodeUpstreamModel is byte-deterministic across property/option orders an
     },
     opaqueBlobCompatibilityScope: { key: 'shared', bindToUpstream: false },
     options: optionsA,
-    optionOverrides: { vendorDialect: 'deepseek', stripPromptCacheKey: true },
+    optionOverrides: { openaiChatCompletionsDisableThinkingStyle: 'deepseek-thinking-disabled', stripPromptCacheKey: true },
     upstreamData: protoDataA,
   };
 
   const modelB: UpstreamModel = {
     upstreamData: protoDataB,
-    optionOverrides: { stripPromptCacheKey: true, vendorDialect: 'deepseek' },
+    optionOverrides: { stripPromptCacheKey: true, openaiChatCompletionsDisableThinkingStyle: 'deepseek-thinking-disabled' },
     options: optionsB,
     opaqueBlobCompatibilityScope: { bindToUpstream: false, key: 'shared' },
     generation: {
@@ -78,7 +78,7 @@ test('encodeUpstreamModel is byte-deterministic across property/option orders an
 
   const decoded = decodeUpstreamModel(encodedA, 'up_test');
   expect(decoded.options).toEqual(optionsA);
-  expect(decoded.optionOverrides).toEqual({ stripPromptCacheKey: true, vendorDialect: 'deepseek' });
+  expect(decoded.optionOverrides).toEqual({ openaiChatCompletionsDisableThinkingStyle: 'deepseek-thinking-disabled', stripPromptCacheKey: true });
   const upstreamData = decoded.upstreamData as Record<string, unknown>;
   expect(Object.hasOwn(upstreamData, '__proto__')).toBe(true);
   expect(upstreamData['__proto__']).toEqual({ nestedA: 2, nestedZ: 1 });

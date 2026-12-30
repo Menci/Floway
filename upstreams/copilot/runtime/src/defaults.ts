@@ -4,7 +4,6 @@ import type { UpstreamModel, UpstreamOptionDefaults, UpstreamOptionOverrides } f
 // defaults; per-Claude-model deltas live in `defaultOptionsForCopilotModel`
 // below.
 export const COPILOT_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
-  vendorDialect: 'standard',
   usageCachedTokensAccounting: 'auto',
   stripPromptCacheKey: false,
   onClientDisconnect: 'cancel',
@@ -13,9 +12,15 @@ export const COPILOT_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   // default. See `defaultOptionsForCopilotModel` for the empirical basis.
   inlineSystem: 'keep',
   emptyToolsToolChoiceNone: false,
+  openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
+  openaiChatCompletionsDisableThinkingStyle: 'effort-none',
+  openaiChatCompletionsContinuousUsageStats: false,
+  openaiChatCompletionsJsonSchemaFallback: 'native',
+  openaiChatCompletionsStrictFieldWhitelist: 'none',
   // Copilot's `/chat/completions` backend does not accept OpenAI `type: "custom"`
   // tools, while its `/responses` backend supports them natively.
   openaiChatCompletionsCustomTools: 'shim',
+  openaiResponsesDisableThinkingStyle: 'effort-none',
   openaiResponsesCompaction: 'shim',
   openaiResponsesWebSearch: 'shim',
   openaiResponsesImageGeneration: 'shim',

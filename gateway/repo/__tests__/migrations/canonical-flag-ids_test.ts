@@ -91,7 +91,9 @@ test('the canonical flag-id migration renames the four protocol ids and migrates
   expect(overrides).toEqual({
     openaiResponsesCompaction: 'shim',
     anthropicMessagesWebSearch: 'native',
-    vendorDialect: 'qwen',
+    openaiChatCompletionsMaxTokensParam: 'max_tokens',
+    openaiChatCompletionsDisableThinkingStyle: 'qwen-enable-thinking-false',
+    openaiResponsesDisableThinkingStyle: 'enable-thinking-false',
   });
   expect(modelOverrides('wire-a')).toEqual({
     openaiResponsesWebSearch: 'shim',
@@ -109,7 +111,9 @@ test('the canonical flag-id migration renames the four protocol ids and migrates
   );
   expect(resolved.openaiResponsesCompaction).toBe('shim');
   expect(resolved.anthropicMessagesWebSearch).toBe('native');
-  expect(resolved.vendorDialect).toBe('qwen');
+  expect(resolved.openaiChatCompletionsMaxTokensParam).toBe('max_tokens');
+  expect(resolved.openaiChatCompletionsDisableThinkingStyle).toBe('qwen-enable-thinking-false');
+  expect(resolved.openaiResponsesDisableThinkingStyle).toBe('enable-thinking-false');
   expect(resolved.openaiResponsesWebSearch).toBe('shim');
   expect(resolved.openaiResponsesImageGeneration).toBe('native');
   expect(resolved.usageCachedTokensAccounting).toBe('exclusive');

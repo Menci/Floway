@@ -59,7 +59,7 @@ test('POST /api/upstreams creates upstreams and redacts secrets', async () => {
   const { repo, adminSession } = await setupAppTest({ upstream: null });
 
   const resp = await requestApp('/api/upstreams', authed(adminSession, createBody({
-    option_overrides: { vendorDialect: 'qwen' },
+    option_overrides: { openaiChatCompletionsDisableThinkingStyle: 'qwen-enable-thinking-false' },
   })));
 
   assertEquals(resp.status, 201);
@@ -68,7 +68,7 @@ test('POST /api/upstreams creates upstreams and redacts secrets', async () => {
   assertEquals(created.config.apiKey, undefined);
   assertEquals(created.config.apiKeySet, true);
   assertEquals(created.config.baseUrl, 'https://mock-upstream.example.com');
-  assertEquals(created.option_overrides, { vendorDialect: 'qwen' });
+  assertEquals(created.option_overrides, { openaiChatCompletionsDisableThinkingStyle: 'qwen-enable-thinking-false' });
 
   const stored = await repo.upstreams.getById(created.id);
   assertEquals((stored?.config as Record<string, unknown>).apiKey, 'sk-test');

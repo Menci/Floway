@@ -14,14 +14,19 @@ import type { UpstreamOptionDefaults } from '@floway-dev/upstream';
 //   Anthropic reads to bill the request against the user's subscription.
 //   Stripping it here would route billing away from the user's plan.
 export const CLAUDE_CODE_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
-  vendorDialect: 'standard',
   usageCachedTokensAccounting: 'auto',
   stripPromptCacheKey: false,
   onClientDisconnect: 'cancel',
   instructionRole: 'preserve',
   inlineSystem: 'rewrite-disallowed',
   emptyToolsToolChoiceNone: false,
+  openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
+  openaiChatCompletionsDisableThinkingStyle: 'effort-none',
+  openaiChatCompletionsContinuousUsageStats: false,
+  openaiChatCompletionsJsonSchemaFallback: 'native',
+  openaiChatCompletionsStrictFieldWhitelist: 'none',
   openaiChatCompletionsCustomTools: 'native',
+  openaiResponsesDisableThinkingStyle: 'effort-none',
   openaiResponsesCompaction: 'shim',
   openaiResponsesWebSearch: 'native',
   openaiResponsesImageGeneration: 'native',

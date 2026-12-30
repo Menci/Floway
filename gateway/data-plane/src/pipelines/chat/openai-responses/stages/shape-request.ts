@@ -1,10 +1,10 @@
 import { applyRulesToOpenAIResponses } from '../../common/index.ts';
 import { normalizeAssistantInputText } from '../lib/items.ts';
 import {
+  applyOpenAIResponsesDisableThinkingStyle,
   applyOpenAIResponsesRoleCompatibility,
   forceOpenAIResponsesStoreFalse,
   normalizeOpenAIResponsesEmptyToolsToolChoice,
-  normalizeOpenAIResponsesVendorQwen,
   nullOpenAIResponsesUnresolvedFunctionCallNamespace,
   stripOpenAIResponsesPromptCacheKey,
 } from '../lib/shape.ts';
@@ -42,7 +42,7 @@ const shapeOpenAIResponsesPayload = (
   }
   payload = nullOpenAIResponsesUnresolvedFunctionCallNamespace(payload, options);
   payload = applyOpenAIResponsesRoleCompatibility(payload, options);
-  payload = normalizeOpenAIResponsesVendorQwen(payload, options);
+  payload = applyOpenAIResponsesDisableThinkingStyle(payload, options);
   if (mode === 'compact' || mode === 'input_tokens') {
     if ('store' in payload || 'stream' in payload) {
       const { store: _store, stream: _stream, ...stripped } = payload;

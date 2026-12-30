@@ -11,7 +11,7 @@ import {
   isOpenAIChatCompletionsFirstOutputToken,
 } from '../common/index.ts';
 import { openaiChatCompletionsUsageOptions } from './lib/usage.ts';
-import { normalizeOpenAIChatCompletionsStreamStage } from './stages/normalize-stream.ts';
+import { normalizeOpenAIChatCompletionsUsageStage } from './stages/normalize-usage.ts';
 import { shapeOpenAIChatCompletionsRequestStage } from './stages/shape-request.ts';
 import { shimOpenAIChatCompletionsCustomToolStage } from './stages/shim-custom-tool.ts';
 import { compose } from '@floway-dev/pipeline';
@@ -36,10 +36,10 @@ export const openaiChatCompletionsTarget = compose({
       usage: openaiChatCompletionsUsageOptions,
     }),
     // Final stateless gateway shaping pass (`model.options` + `candidate.rules` +
-    // vendor outbound normalizers); place client-policy/semantic request transforms
-    // before it and keep placement comments synchronized across the four chat targets.
+    // post-rules protocol wire normalizers); place client-policy/semantic request
+    // transforms before it and keep placement comments synchronized across the four chat targets.
     shapeOpenAIChatCompletionsRequestStage,
-    normalizeOpenAIChatCompletionsStreamStage,
+    normalizeOpenAIChatCompletionsUsageStage,
     createDispatchUpstreamStage('openaiChatCompletions', {
       unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiChatCompletions'),
     }),

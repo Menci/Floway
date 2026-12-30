@@ -1,7 +1,6 @@
 import type { UpstreamOptionDefaults } from '@floway-dev/upstream';
 
 export const CHATGPT_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
-  vendorDialect: 'standard',
   usageCachedTokensAccounting: 'auto',
   stripPromptCacheKey: false,
   onClientDisconnect: 'cancel',
@@ -11,7 +10,13 @@ export const CHATGPT_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   instructionRole: 'developer',
   inlineSystem: 'keep',
   emptyToolsToolChoiceNone: false,
+  openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
+  openaiChatCompletionsDisableThinkingStyle: 'effort-none',
+  openaiChatCompletionsContinuousUsageStats: false,
+  openaiChatCompletionsJsonSchemaFallback: 'native',
+  openaiChatCompletionsStrictFieldWhitelist: 'none',
   openaiChatCompletionsCustomTools: 'native',
+  openaiResponsesDisableThinkingStyle: 'effort-none',
   openaiResponsesCompaction: 'shim',
   openaiResponsesWebSearch: 'native',
   // ChatGPT's `/codex/responses` backend does not serve the Responses hosted

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  applyOpenAIChatDisableThinkingStyle,
   applyOpenAIChatRoleCompatibility,
-  normalizeVendorDeepSeekOutbound,
-  normalizeVendorMistralOutbound,
-  normalizeVendorQwenOutbound,
+  applyOpenAIChatStrictFieldWhitelist,
+  shapeOpenAIChatCompletionsRequestPayload,
 } from '../../../../src/pipelines/chat/openai-chat-completions/lib/shape.ts';
 import {
   type CompiledGatewayHttpRoute,
@@ -23,7 +23,7 @@ import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-catalog';
 import type { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
 import { saveUpstreamForTest, tokenCountsFromUsage } from '@floway-dev/gateway-repo/testing';
 import { HttpTransportError } from '@floway-dev/http';
-import { createLazyText, isLazyText, type TextValue } from '@floway-dev/json-shared';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   createHostScope,
   createStream,
@@ -148,7 +148,7 @@ describe('chat/openai-chat-completions pipeline', () => {
               model: 'gpt-5',
               choices: [{ index: 0, delta: { role: 'assistant', content: 'hi' }, finish_reason: null }],
             });
-            // Upstream attaches usage to a non-empty choice chunk; normalize-stream must split it onto choices:[].
+            // Upstream attaches usage to a non-empty choice chunk; normalize-usage must split it onto choices:[].
             yield ok({
               id: 'chatcmpl_1',
               object: 'chat.completion.chunk' as const,
@@ -354,69 +354,61 @@ describe('chat/openai-chat-completions pipeline', () => {
     });
   });
 
-  it('applies vendor normalizers (DeepSeek, Qwen, Mistral), role compatibility, prompt_cache_key strip, and affinity round-trip', async () => {
-    // Pure unit checks for Qwen & Mistral normalizers
-    const qwenOut = normalizeVendorQwenOutbound({
-      messages: [{ role: 'user', content: 'hi' }],
-      reasoning_effort: 'none',
-    }) as unknown as Record<string, unknown>;
+  it('applies atomic OpenAI Chat Completions protocol options, role compatibility, prompt_cache_key strip, and affinity round-trip', async () => {
+    const baseOptions = stubUpstreamOptions();
+
+    // continuous_usage_stats is opt-in and omitted by default
+    const defaultShaped = shapeOpenAIChatCompletionsRequestPayload(
+      { messages: [{ role: 'user', content: 'hi' }] },
+      baseOptions,
+    );
+    expect(defaultShaped.stream_options).toEqual({ include_usage: true });
+    const continuousShaped = shapeOpenAIChatCompletionsRequestPayload(
+      { messages: [{ role: 'user', content: 'hi' }] },
+      stubUpstreamOptions({ openaiChatCompletionsContinuousUsageStats: true }),
+    );
+    expect(continuousShaped.stream_options).toEqual({ include_usage: true, continuous_usage_stats: true });
+
+    // Disable thinking wire styles: effort-none (preserve), qwen-enable-thinking-false, deepseek-thinking-disabled
+    const effortPreserved = applyOpenAIChatDisableThinkingStyle(
+      { messages: [{ role: 'user', content: 'hi' }], reasoning_effort: 'none' },
+      baseOptions,
+    ) as unknown as Record<string, unknown>;
+    expect(effortPreserved.reasoning_effort).toBe('none');
+    expect(effortPreserved.enable_thinking).toBeUndefined();
+    expect(effortPreserved.thinking).toBeUndefined();
+
+    const qwenOut = applyOpenAIChatDisableThinkingStyle(
+      { messages: [{ role: 'user', content: 'hi' }], reasoning_effort: 'none' },
+      stubUpstreamOptions({ openaiChatCompletionsDisableThinkingStyle: 'qwen-enable-thinking-false' }),
+    ) as unknown as Record<string, unknown>;
     expect(qwenOut.reasoning_effort).toBeUndefined();
     expect(qwenOut.enable_thinking).toBe(false);
 
-    const mistralOut = normalizeVendorMistralOutbound({
-      messages: [{ role: 'user', content: 'hi' }],
-      max_completion_tokens: 512,
-      metadata: { user_id: 'secret' },
-      stream_options: { include_usage: true, continuous_usage_stats: true },
-    }) as unknown as Record<string, unknown>;
+    // Mistral strict field allowlist
+    const mistralOut = applyOpenAIChatStrictFieldWhitelist(
+      {
+        messages: [{ role: 'user', content: 'hi' }],
+        max_tokens: 512,
+        metadata: { user_id: 'secret' },
+        stream_options: { include_usage: true, continuous_usage_stats: true },
+      },
+      stubUpstreamOptions({ openaiChatCompletionsStrictFieldWhitelist: 'mistral' }),
+    ) as unknown as Record<string, unknown>;
     expect(mistralOut.max_tokens).toBe(512);
-    expect(mistralOut.max_completion_tokens).toBeUndefined();
     expect(mistralOut.metadata).toBeUndefined();
     expect(mistralOut.stream_options).toEqual({ include_usage: true });
 
-    const deepseekOut = normalizeVendorDeepSeekOutbound({
-      messages: [
-        { role: 'user', content: 'hi' },
-        { role: 'assistant', content: null, reasoning_text: 'thought', reasoning_opaque: 'drop-me' } as never,
-      ],
-      reasoning_effort: 'none',
-      response_format: { type: 'json_schema', json_schema: { name: 's', schema: {} } },
-    }) as unknown as Record<string, unknown>;
-    expect(deepseekOut.thinking).toEqual({ type: 'disabled' });
-    expect(deepseekOut.response_format).toEqual({ type: 'json_object' });
-    expect((deepseekOut.messages as Array<Record<string, unknown>>)[1]).toEqual({
-      role: 'assistant',
-      content: null,
-      reasoning_content: 'thought',
-    });
-
-    const lazyReasoning = createLazyText([{
-      kind: 'blob',
-      blob: {
-        fileKey: 'blobs/ds-reasoning.txt',
-        encoding: 'utf8',
-        rawByteLength: 8,
-        textByteLength: 8,
-        jsonEscapedByteLength: 8,
-      },
-    }]);
-    const deepseekLazyOut = normalizeVendorDeepSeekOutbound({
-      messages: [
-        { role: 'assistant', content: null, reasoning_text: lazyReasoning },
-      ],
-    });
-    const deepseekLazyMessage = deepseekLazyOut.messages[0];
-    if (deepseekLazyMessage?.role !== 'assistant') throw new Error('Expected assistant message');
-    expect(isLazyText(deepseekLazyMessage.reasoning_content)).toBe(true);
-
-    // Composed pipeline check: DeepSeek inbound reasoning_content -> reasoning_text + affinity round-trip + role compat + strip-prompt-cache-key
+    // Composed pipeline check: json_schema fallback before role compatibility, disable thinking, max_tokens, prompt_cache_key strip, and affinity round-trip
     const env = createTestPipelineEnv();
     await seedUpstream(env.repo, makeUpstreamRecord({ id: 'up_ds_a', sortOrder: 0 }), [
       makeTestUpstreamModel({
         id: 'deepseek-r1',
         endpoints: { openaiChatCompletions: {} },
         options: stubUpstreamOptions({
-          vendorDialect: 'deepseek',
+          openaiChatCompletionsMaxTokensParam: 'max_tokens',
+          openaiChatCompletionsDisableThinkingStyle: 'deepseek-thinking-disabled',
+          openaiChatCompletionsJsonSchemaFallback: 'downgrade-json-object',
           stripPromptCacheKey: true,
           instructionRole: 'system',
           inlineSystem: 'rewrite-all',
@@ -453,8 +445,11 @@ describe('chat/openai-chat-completions pipeline', () => {
     }, async () => await runHttpEntry(getCompiledHttpRoute('openaiChatCompletions'), env.services, {
       body: jsonBody({
         model: 'deepseek-r1',
+        max_tokens: null,
+        max_completion_tokens: 256,
         prompt_cache_key: 'should-strip',
         reasoning_effort: 'none',
+        response_format: { type: 'json_schema', json_schema: { name: 'out', schema: { type: 'object', properties: { ok: { type: 'boolean' } } } } },
         messages: [
           { role: 'developer', content: 'lead' },
           { role: 'user', content: 'hi' },
@@ -464,13 +459,18 @@ describe('chat/openai-chat-completions pipeline', () => {
     }));
     expect(turn1.status).toBe(200);
     expect((observed[0]?.payload as unknown as Record<string, unknown>).prompt_cache_key).toBeUndefined();
+    expect((observed[0]?.payload as unknown as Record<string, unknown>).reasoning_effort).toBeUndefined();
     expect((observed[0]?.payload as unknown as Record<string, unknown>).thinking).toEqual({ type: 'disabled' });
-    expect(observed[0]?.payload.messages.map(m => m.role)).toEqual(['system', 'user', 'user']);
+    expect((observed[0]?.payload as unknown as Record<string, unknown>).max_tokens).toBe(256);
+    expect((observed[0]?.payload as unknown as Record<string, unknown>).max_completion_tokens).toBeUndefined();
+    expect(observed[0]?.payload.response_format).toEqual({ type: 'json_object' });
+    expect(String(observed[0]?.payload.messages[0]?.content)).toContain('"ok"');
+    expect(observed[0]?.payload.messages.map(m => m.role)).toEqual(['system', 'system', 'user', 'user']);
 
     const turn1Body = JSON.parse(turn1.bodyText) as {
-      choices: Array<{ message: { reasoning_text?: string; reasoning_opaque?: string } }>;
+      choices: Array<{ message: { reasoning_content?: string; reasoning_opaque?: string } }>;
     };
-    expect(turn1Body.choices[0]?.message.reasoning_text).toBe('chain-of-thought');
+    expect(turn1Body.choices[0]?.message.reasoning_content).toBe('chain-of-thought');
     expect(turn1Body.choices[0]?.message.reasoning_opaque).toBeDefined();
     expect(turn1Body.choices[0]?.message.reasoning_opaque).not.toBe('op_1');
   });

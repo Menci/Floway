@@ -301,7 +301,7 @@ test('migration 0120 strips streamItemSerialization from upstreams, manual model
           'up_mixed', 'custom', 'Mixed', 1, 0, 0,
           '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 1,
           '{"baseUrl":"https://example.com","apiKey":"","endpoints":{"openaiChatCompletions":{}},"ingressHeadersRules":[],"modelsFetch":{"enabled":false,"authStyle":"bearer"}}',
-          NULL, '{"streamItemSerialization":"always","vendorDialect":"deepseek"}', '[]', '[]',
+          NULL, '{"streamItemSerialization":"always","instructionRole":"system"}', '[]', '[]',
           NULL, NULL, NULL,
           41, 1780000000000,
           NULL, NULL, 0,
@@ -329,7 +329,7 @@ test('migration 0120 strips streamItemSerialization from upstreams, manual model
           upstreamModelId: 'm-mixed',
           kind: 'generation',
           endpoints: { anthropicMessages: {} },
-          optionOverrides: { streamItemSerialization: 'always', vendorDialect: 'qwen' },
+          optionOverrides: { streamItemSerialization: 'always', stripPromptCacheKey: true },
         }),
         JSON.stringify({
           upstreamModelId: 'm-solo',
@@ -355,7 +355,7 @@ test('migration 0120 strips streamItemSerialization from upstreams, manual model
           endpoints: { anthropicMessages: {} },
           opaqueBlobCompatibilityScope: { bindToUpstream: true },
           options: legacyOptions,
-          optionOverrides: { streamItemSerialization: 'always', vendorDialect: 'qwen' },
+          optionOverrides: { streamItemSerialization: 'always', stripPromptCacheKey: true },
         }),
         JSON.stringify({
           id: 'm-solo',
@@ -376,12 +376,12 @@ test('migration 0120 strips streamItemSerialization from upstreams, manual model
 
     const mixedUpstream = await repo.upstreams.getById('up_mixed');
     const soloUpstream = await repo.upstreams.getById('up_solo');
-    assertEquals(mixedUpstream?.optionOverrides, { vendorDialect: 'deepseek' });
+    assertEquals(mixedUpstream?.optionOverrides, { instructionRole: 'system' });
     assertEquals(soloUpstream?.optionOverrides, {});
 
     const [mixedManual] = await repo.upstreamModels.listManualModels('up_mixed');
     const [soloManual] = await repo.upstreamModels.listManualModels('up_solo');
-    assertEquals(parseOptionOverridesWire(mixedManual!.optionOverrides), { vendorDialect: 'qwen' });
+    assertEquals(parseOptionOverridesWire(mixedManual!.optionOverrides), { stripPromptCacheKey: true });
     assertEquals(soloManual!.optionOverrides, undefined);
     const [rawSoloManual] = db.exec("SELECT config_json FROM upstream_manual_models WHERE upstream_id = 'up_solo'");
     assertEquals('optionOverrides' in JSON.parse(String(rawSoloManual!.values[0]![0])), false);
@@ -389,7 +389,7 @@ test('migration 0120 strips streamItemSerialization from upstreams, manual model
     const [mixedCached] = await repo.upstreamModels.listByUpstream('up_mixed');
     const [soloCached] = await repo.upstreamModels.listByUpstream('up_solo');
     assertEquals(mixedCached!.model.options, STUB_UPSTREAM_OPTIONS);
-    assertEquals(parseOptionOverridesWire(mixedCached!.model.optionOverrides), { vendorDialect: 'qwen' });
+    assertEquals(parseOptionOverridesWire(mixedCached!.model.optionOverrides), { stripPromptCacheKey: true });
     assertEquals(soloCached!.model.options, STUB_UPSTREAM_OPTIONS);
     assertEquals(soloCached!.model.optionOverrides, undefined);
     const [rawSoloCached] = db.exec("SELECT model_json FROM upstream_models WHERE upstream_id = 'up_solo'");
@@ -421,7 +421,7 @@ test('migration 0121 strips disableReasoningOnForcedToolChoice from upstreams, m
           'up_mixed', 'custom', 'Mixed', 1, 0, 0,
           '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 1,
           '{"baseUrl":"https://example.com","apiKey":"","endpoints":{"openaiChatCompletions":{}},"ingressHeadersRules":[],"modelsFetch":{"enabled":false,"authStyle":"bearer"}}',
-          NULL, '{"disableReasoningOnForcedToolChoice":true,"vendorDialect":"deepseek"}', '[]', '[]',
+          NULL, '{"disableReasoningOnForcedToolChoice":true,"instructionRole":"system"}', '[]', '[]',
           NULL, NULL, NULL,
           42, 1780000000000,
           NULL, NULL, 0,
@@ -449,7 +449,7 @@ test('migration 0121 strips disableReasoningOnForcedToolChoice from upstreams, m
           upstreamModelId: 'm-mixed',
           kind: 'generation',
           endpoints: { anthropicMessages: {} },
-          optionOverrides: { disableReasoningOnForcedToolChoice: true, vendorDialect: 'qwen' },
+          optionOverrides: { disableReasoningOnForcedToolChoice: true, stripPromptCacheKey: true },
         }),
         JSON.stringify({
           upstreamModelId: 'm-solo',
@@ -475,7 +475,7 @@ test('migration 0121 strips disableReasoningOnForcedToolChoice from upstreams, m
           endpoints: { anthropicMessages: {} },
           opaqueBlobCompatibilityScope: { bindToUpstream: true },
           options: legacyOptions,
-          optionOverrides: { disableReasoningOnForcedToolChoice: true, vendorDialect: 'qwen' },
+          optionOverrides: { disableReasoningOnForcedToolChoice: true, stripPromptCacheKey: true },
         }),
         JSON.stringify({
           id: 'm-solo',
@@ -496,12 +496,12 @@ test('migration 0121 strips disableReasoningOnForcedToolChoice from upstreams, m
 
     const mixedUpstream = await repo.upstreams.getById('up_mixed');
     const soloUpstream = await repo.upstreams.getById('up_solo');
-    assertEquals(mixedUpstream?.optionOverrides, { vendorDialect: 'deepseek' });
+    assertEquals(mixedUpstream?.optionOverrides, { instructionRole: 'system' });
     assertEquals(soloUpstream?.optionOverrides, {});
 
     const [mixedManual] = await repo.upstreamModels.listManualModels('up_mixed');
     const [soloManual] = await repo.upstreamModels.listManualModels('up_solo');
-    assertEquals(parseOptionOverridesWire(mixedManual!.optionOverrides), { vendorDialect: 'qwen' });
+    assertEquals(parseOptionOverridesWire(mixedManual!.optionOverrides), { stripPromptCacheKey: true });
     assertEquals(soloManual!.optionOverrides, undefined);
     const [rawSoloManual] = db.exec("SELECT config_json FROM upstream_manual_models WHERE upstream_id = 'up_solo'");
     assertEquals('optionOverrides' in JSON.parse(String(rawSoloManual!.values[0]![0])), false);
@@ -509,7 +509,7 @@ test('migration 0121 strips disableReasoningOnForcedToolChoice from upstreams, m
     const [mixedCached] = await repo.upstreamModels.listByUpstream('up_mixed');
     const [soloCached] = await repo.upstreamModels.listByUpstream('up_solo');
     assertEquals(mixedCached!.model.options, STUB_UPSTREAM_OPTIONS);
-    assertEquals(parseOptionOverridesWire(mixedCached!.model.optionOverrides), { vendorDialect: 'qwen' });
+    assertEquals(parseOptionOverridesWire(mixedCached!.model.optionOverrides), { stripPromptCacheKey: true });
     assertEquals(soloCached!.model.options, STUB_UPSTREAM_OPTIONS);
     assertEquals(soloCached!.model.optionOverrides, undefined);
     const [rawSoloCached] = db.exec("SELECT model_json FROM upstream_models WHERE upstream_id = 'up_solo'");
@@ -708,6 +708,201 @@ test('migration 0127 renames inbound-json-pack rows to inbound-pack while leavin
     await repo.spilledFiles.stageInboundPack('inbound-packs/v1/key-a/req-2.pack', 'key-a', 'req-2', 9999999999999);
     const [staged] = db.exec("SELECT owner_kind FROM spilled_files WHERE file_key = 'inbound-packs/v1/key-a/req-2.pack'");
     assertEquals(staged!.values, [['inbound-pack']]);
+  } finally {
+    db.close();
+  }
+});
+
+test('migration 0132 splits vendorDialect into atomic protocol options across upstreams, manual models, and cached upstream_models', async () => {
+  const db = await createSqlJsDatabase();
+  try {
+    for (const [filename, sql] of migrationSqlByFilename) {
+      if (filename === '0132_split_vendor_dialect.sql') break;
+      db.run(sql);
+    }
+
+    const baseCfg = '{"baseUrl":"https://example.com","apiKey":"","endpoints":{"openaiChatCompletions":{}},"ingressHeadersRules":[],"modelsFetch":{"enabled":false,"authStyle":"bearer"}}';
+    db.run(`
+      INSERT INTO upstreams (
+        id, kind, name, enabled, usage_refresh_interval_minutes, sort_order,
+        created_at, updated_at, version,
+        config_json, state_json, option_overrides, disabled_public_model_ids, proxy_fallback_list_json,
+        model_prefix, model_prefix_addressable, model_prefix_listed,
+        models_cache_revision, models_cache_fetched_at,
+        models_cache_error_message, models_cache_error_at, models_cache_failure_count,
+        hue
+      ) VALUES
+        (
+          'up_ds', 'custom', 'DeepSeek', 1, 0, 0,
+          '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 1,
+          '${baseCfg}', NULL, '{"vendorDialect":"deepseek","stripPromptCacheKey":true}', '[]', '[]',
+          NULL, NULL, NULL, 46, 1780000000000, NULL, NULL, 0, 210
+        ),
+        (
+          'up_qwen', 'custom', 'Qwen', 1, 0, 1,
+          '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 1,
+          '${baseCfg}', NULL, '{"vendorDialect":"qwen"}', '[]', '[]',
+          NULL, NULL, NULL, 46, 1780000000000, NULL, NULL, 0, 220
+        ),
+        (
+          'up_mistral', 'custom', 'Mistral', 1, 0, 2,
+          '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 1,
+          '${baseCfg}', NULL, '{"vendorDialect":"mistral"}', '[]', '[]',
+          NULL, NULL, NULL, 46, 1780000000000, NULL, NULL, 0, 230
+        )
+    `);
+
+    // Manual models: model-level 'standard' must explicitly override upstream 'deepseek';
+    // an unknown legacy value removes optionOverrides cleanly when it was the sole key.
+    db.run(
+      `INSERT INTO upstream_manual_models (upstream_id, position, upstream_model_id, public_model_id, kind, config_json)
+       VALUES
+         ('up_ds', 0, 'm-std', 'm-std', 'generation', ?),
+         ('up_ds', 1, 'm-qwen', 'm-qwen', 'generation', ?),
+         ('up_ds', 2, 'm-unknown', 'm-unknown', 'generation', ?)`,
+      [
+        JSON.stringify({
+          upstreamModelId: 'm-std',
+          kind: 'generation',
+          endpoints: { openaiChatCompletions: {} },
+          optionOverrides: { vendorDialect: 'standard' },
+        }),
+        JSON.stringify({
+          upstreamModelId: 'm-qwen',
+          kind: 'generation',
+          endpoints: { openaiChatCompletions: {} },
+          optionOverrides: { vendorDialect: 'qwen', instructionRole: 'system' },
+        }),
+        JSON.stringify({
+          upstreamModelId: 'm-unknown',
+          kind: 'generation',
+          endpoints: { openaiChatCompletions: {} },
+          optionOverrides: { vendorDialect: 'legacy-unknown' },
+        }),
+      ],
+    );
+
+    const {
+      openaiChatCompletionsMaxTokensParam: _a,
+      openaiChatCompletionsDisableThinkingStyle: _b,
+      openaiChatCompletionsContinuousUsageStats: _c,
+      openaiChatCompletionsJsonSchemaFallback: _d,
+      openaiChatCompletionsStrictFieldWhitelist: _e,
+      openaiResponsesDisableThinkingStyle: _f,
+      ...legacyBaseOptions
+    } = STUB_UPSTREAM_OPTIONS;
+
+    db.run(
+      `INSERT INTO upstream_models (upstream_id, model_id, upstream_model_id, kind, source, disabled, model_json)
+       VALUES
+         ('up_ds', 'm-ds', 'm-ds', 'generation', 'manual', 0, ?),
+         ('up_ds', 'm-std', 'm-std', 'generation', 'manual', 0, ?),
+         ('up_mistral', 'm-mis', 'm-mis', 'generation', 'manual', 0, ?)`,
+      [
+        JSON.stringify({
+          id: 'm-ds',
+          upstreamModelId: 'm-ds',
+          kind: 'generation',
+          limits: {},
+          endpoints: { openaiChatCompletions: {} },
+          opaqueBlobCompatibilityScope: { bindToUpstream: true },
+          options: { ...legacyBaseOptions, vendorDialect: 'deepseek' },
+        }),
+        JSON.stringify({
+          id: 'm-std',
+          upstreamModelId: 'm-std',
+          kind: 'generation',
+          limits: {},
+          endpoints: { openaiChatCompletions: {} },
+          opaqueBlobCompatibilityScope: { bindToUpstream: true },
+          options: { ...legacyBaseOptions, vendorDialect: 'standard' },
+          optionOverrides: { vendorDialect: 'standard' },
+        }),
+        JSON.stringify({
+          id: 'm-mis',
+          upstreamModelId: 'm-mis',
+          kind: 'generation',
+          limits: {},
+          endpoints: { openaiChatCompletions: {} },
+          opaqueBlobCompatibilityScope: { bindToUpstream: true },
+          options: { ...legacyBaseOptions, vendorDialect: 'mistral' },
+          optionOverrides: { vendorDialect: 'mistral' },
+        }),
+      ],
+    );
+
+    db.run(migrationSqlByFilename.find(([filename]) => filename === '0132_split_vendor_dialect.sql')![1]);
+
+    const repo = new SqlRepo(wrapSqlJsDatabase(db));
+
+    const dsUpstream = await repo.upstreams.getById('up_ds');
+    const qwenUpstream = await repo.upstreams.getById('up_qwen');
+    const mistralUpstream = await repo.upstreams.getById('up_mistral');
+    assertEquals(dsUpstream?.optionOverrides, {
+      stripPromptCacheKey: true,
+      openaiChatCompletionsMaxTokensParam: 'max_tokens',
+      openaiChatCompletionsDisableThinkingStyle: 'deepseek-thinking-disabled',
+      openaiChatCompletionsJsonSchemaFallback: 'downgrade-json-object',
+    });
+    assertEquals(qwenUpstream?.optionOverrides, {
+      openaiChatCompletionsMaxTokensParam: 'max_tokens',
+      openaiChatCompletionsDisableThinkingStyle: 'qwen-enable-thinking-false',
+      openaiResponsesDisableThinkingStyle: 'enable-thinking-false',
+    });
+    assertEquals(mistralUpstream?.optionOverrides, {
+      openaiChatCompletionsMaxTokensParam: 'max_tokens',
+      openaiChatCompletionsStrictFieldWhitelist: 'mistral',
+    });
+
+    const manualModels = await repo.upstreamModels.listManualModels('up_ds');
+    const manualById = new Map(manualModels.map(m => [m.upstreamModelId, m]));
+    assertEquals(parseOptionOverridesWire(manualById.get('m-std')!.optionOverrides), {
+      openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
+      openaiChatCompletionsDisableThinkingStyle: 'effort-none',
+      openaiChatCompletionsJsonSchemaFallback: 'native',
+      openaiChatCompletionsStrictFieldWhitelist: 'none',
+      openaiResponsesDisableThinkingStyle: 'effort-none',
+    });
+    assertEquals(parseOptionOverridesWire(manualById.get('m-qwen')!.optionOverrides), {
+      instructionRole: 'system',
+      openaiChatCompletionsMaxTokensParam: 'max_tokens',
+      openaiChatCompletionsDisableThinkingStyle: 'qwen-enable-thinking-false',
+      openaiResponsesDisableThinkingStyle: 'enable-thinking-false',
+    });
+    assertEquals(manualById.get('m-unknown')!.optionOverrides, undefined);
+    const [rawUnknownManual] = db.exec("SELECT config_json FROM upstream_manual_models WHERE upstream_id = 'up_ds' AND upstream_model_id = 'm-unknown'");
+    assertEquals('optionOverrides' in JSON.parse(String(rawUnknownManual!.values[0]![0])), false);
+
+    const dsCached = await repo.upstreamModels.listByUpstream('up_ds');
+    const dsCachedById = new Map(dsCached.map(e => [e.model.id, e.model]));
+    assertEquals(dsCachedById.get('m-ds')!.options, {
+      ...STUB_UPSTREAM_OPTIONS,
+      openaiChatCompletionsMaxTokensParam: 'max_tokens',
+      openaiChatCompletionsDisableThinkingStyle: 'deepseek-thinking-disabled',
+      openaiChatCompletionsContinuousUsageStats: false,
+      openaiChatCompletionsJsonSchemaFallback: 'downgrade-json-object',
+      openaiChatCompletionsStrictFieldWhitelist: 'none',
+      openaiResponsesDisableThinkingStyle: 'effort-none',
+    });
+    assertEquals(dsCachedById.get('m-std')!.options, STUB_UPSTREAM_OPTIONS);
+    assertEquals(parseOptionOverridesWire(dsCachedById.get('m-std')!.optionOverrides), {
+      openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
+      openaiChatCompletionsDisableThinkingStyle: 'effort-none',
+      openaiChatCompletionsJsonSchemaFallback: 'native',
+      openaiChatCompletionsStrictFieldWhitelist: 'none',
+      openaiResponsesDisableThinkingStyle: 'effort-none',
+    });
+
+    const [mistralCached] = await repo.upstreamModels.listByUpstream('up_mistral');
+    assertEquals(mistralCached!.model.options, {
+      ...STUB_UPSTREAM_OPTIONS,
+      openaiChatCompletionsMaxTokensParam: 'max_tokens',
+      openaiChatCompletionsStrictFieldWhitelist: 'mistral',
+    });
+    assertEquals(parseOptionOverridesWire(mistralCached!.model.optionOverrides), {
+      openaiChatCompletionsMaxTokensParam: 'max_tokens',
+      openaiChatCompletionsStrictFieldWhitelist: 'mistral',
+    });
   } finally {
     db.close();
   }

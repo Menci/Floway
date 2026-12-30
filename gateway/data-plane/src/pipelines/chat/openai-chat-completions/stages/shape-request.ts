@@ -1,9 +1,10 @@
 import { applyRulesToOpenAIChatCompletions } from '../../common/index.ts';
 import {
+  applyOpenAIChatDisableThinkingStyle,
+  applyOpenAIChatJsonSchemaFallback,
+  applyOpenAIChatMaxTokensParam,
   applyOpenAIChatRoleCompatibility,
-  normalizeVendorDeepSeekOutbound,
-  normalizeVendorMistralOutbound,
-  normalizeVendorQwenOutbound,
+  applyOpenAIChatStrictFieldWhitelist,
   shapeOpenAIChatCompletionsRequestPayload,
 } from '../lib/shape.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
@@ -14,7 +15,7 @@ import type { UpstreamModel } from '@floway-dev/upstream';
 
 // Target-side request shaping: stateless, infallible, and `services`-free
 // transforms driven by `stream_options.include_usage: true`,
-// `model.options` (including post-rules vendor outbound normalizers), and
+// `model.options` (including post-rules protocol wire normalizers), and
 // `candidate.rules`. Client-policy and semantic request transforms run before
 // this stage; upstream wire quirks stay in the owning upstream package.
 // Keep this boundary comment synchronized across all four chat
@@ -35,16 +36,14 @@ export const shapeOpenAIChatCompletionsRequestStage = defineStep({
   execute: async (req, scope) => {
     const options = req.model.options;
     let payload = shapeOpenAIChatCompletionsRequestPayload(req.payload, options);
+    payload = applyOpenAIChatJsonSchemaFallback(payload, options);
     payload = applyOpenAIChatRoleCompatibility(payload, options);
     if (req.candidate.rules !== undefined) {
       payload = applyRulesToOpenAIChatCompletions(payload, req.candidate.rules);
     }
-    switch (options.vendorDialect) {
-    case 'deepseek': payload = normalizeVendorDeepSeekOutbound(payload); break;
-    case 'qwen': payload = normalizeVendorQwenOutbound(payload); break;
-    case 'mistral': payload = normalizeVendorMistralOutbound(payload); break;
-    case 'standard': break;
-    }
+    payload = applyOpenAIChatDisableThinkingStyle(payload, options);
+    payload = applyOpenAIChatMaxTokensParam(payload, options);
+    payload = applyOpenAIChatStrictFieldWhitelist(payload, options);
     return await scope.next(payload === req.payload ? req : { ...req, payload });
   },
 });

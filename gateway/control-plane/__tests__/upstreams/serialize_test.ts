@@ -27,7 +27,7 @@ const baseRecord: UpstreamRecord = {
   sortOrder: 10,
   createdAt: timestamp,
   updatedAt: timestamp,
-  optionOverrides: { vendorDialect: 'deepseek' },
+  optionOverrides: { openaiChatCompletionsDisableThinkingStyle: 'deepseek-thinking-disabled' },
   disabledPublicModelIds: ['disabled-model'],
   proxyFallbackList: [{ id: 'direct_fetch' }],
   modelPrefix: null,
@@ -51,7 +51,7 @@ test('serializeUpstreamRedacted redacts config and state secrets and includes ma
   assertEquals('apiKey' in hybrid.config, false);
   assertEquals(hybrid.config.apiKeySet, true);
   assertEquals(hybrid.config.baseUrl, 'https://api.example.com');
-  assertEquals(hybrid.option_overrides, { vendorDialect: 'deepseek' });
+  assertEquals(hybrid.option_overrides, { openaiChatCompletionsDisableThinkingStyle: 'deepseek-thinking-disabled' });
   assertEquals(hybrid.option_defaults, STUB_UPSTREAM_OPTIONS);
   assertEquals(hybrid.manual_models, manualModels);
 
