@@ -35,7 +35,7 @@ const normalizePath = (path: string): string =>
   });
 
 const parseRules = (entries: readonly string[] | undefined): DomainRule[] | undefined => {
-  if (entries === undefined || entries.length === 0) return undefined;
+  if (entries === undefined) return undefined;
   return entries.flatMap(entry => {
     const value = entry.trim();
     const slash = value.indexOf('/');
@@ -79,7 +79,8 @@ export const createDomainResolver = (filters: SearchFilters) => {
   const blocked = parseRules(filters.blockedDomains);
   const allowedHosts = allowed && [...new Set(allowed.map(rule => rule.host))];
   // Excluding an entire host for a path-only exclusion would drop valid results.
-  const blockedDomains = blocked?.filter(rule => !rule.path).map(rule => rule.host);
+  const blockedHosts = blocked?.filter(rule => !rule.path).map(rule => rule.host);
+  const blockedDomains = blockedHosts?.length ? blockedHosts : undefined;
 
   const matchesUrl = (value: string | URL, destinationHost?: string | null, scoped?: readonly string[]): boolean => {
     if (destinationHost === null) return false;

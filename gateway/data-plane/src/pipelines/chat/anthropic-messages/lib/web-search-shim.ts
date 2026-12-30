@@ -117,8 +117,8 @@ const isWebSearchDomain = (entry: unknown): boolean => {
   return !/[\s\\?#]/.test(value) && normalizeDomainEntry(value.split('/', 1)[0]!) !== null;
 };
 
-const normalizeNonEmptyDomainList = (domains?: string[]): string[] | undefined =>
-  domains?.length ? [...new Set(domains.map(domain => domain.trim()))] : undefined;
+const normalizeDomainList = (domains?: string[]): string[] | undefined =>
+  domains === undefined ? undefined : [...new Set(domains.map(domain => domain.trim()))];
 
 const hasExactKeys = (value: Record<string, unknown>, keys: string[]): boolean => {
   const actualKeys = Object.keys(value);
@@ -440,10 +440,17 @@ const validateNativeWebSearchToolDefinitions = (
   }
   for (const field of ['allowed_domains', 'blocked_domains'] as const) {
     const domains = nativeTool[field];
-    if (domains != null && (!Array.isArray(domains) || !domains.every(isWebSearchDomain))) {
+    if (domains == null) continue;
+    if (!Array.isArray(domains) || !domains.every(isWebSearchDomain)) {
       return {
         type: 'invalid-request',
         message: `tools.${entry.index}.${nativeTool.type}.${field}: Expected a list of domains with optional paths.`,
+      };
+    }
+    if (domains.length === 0) {
+      return {
+        type: 'invalid-request',
+        message: `tools.${entry.index}.${nativeTool.type}.${field}: Empty list of domains is ambiguous. Provide at least one domain or null.`,
       };
     }
   }
@@ -470,8 +477,8 @@ const buildAnthropicMessagesWebSearchShimState = (
     return { mode: 'excluded', requestSearchResultOwnership };
   }
 
-  const allowedDomains = normalizeNonEmptyDomainList(nativeTool.allowed_domains ?? undefined);
-  const blockedDomains = normalizeNonEmptyDomainList(nativeTool.blocked_domains ?? undefined);
+  const allowedDomains = normalizeDomainList(nativeTool.allowed_domains ?? undefined);
+  const blockedDomains = normalizeDomainList(nativeTool.blocked_domains ?? undefined);
   const userLocation = nativeTool.user_location
     ? {
         ...(nativeTool.user_location.city != null ? { city: nativeTool.user_location.city } : {}),

@@ -654,6 +654,8 @@ describe('chat/anthropic-messages pipeline', () => {
   it.each([
     { max_uses: rawJsonNumber('1.0000000000000001') },
     { allowed_domains: 'example.com' },
+    { allowed_domains: [] },
+    { blocked_domains: [] },
     { blocked_domains: [23] },
     { allowed_domains: ['   '] },
     { blocked_domains: ['example.com', 'https://example.org'] },

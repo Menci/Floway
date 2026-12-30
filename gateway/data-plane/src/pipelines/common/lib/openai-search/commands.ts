@@ -1,4 +1,5 @@
 import type { SearchOperation } from '@floway-dev/gateway-web-search';
+import { readSafeJsonInteger } from '@floway-dev/json-shared';
 import { isOpenAIAlphaSearchResponseLength } from '@floway-dev/protocols/openai-alpha-search';
 
 export type OpenAISearchOperation = Extract<SearchOperation, { kind: 'search' | 'open' | 'find' }>;
@@ -97,12 +98,13 @@ export const parseOpenAISearchCommands = (args: Record<string, unknown>): Parsed
         }
         const { domains, recency } = entry as Record<string, unknown>;
         const allowed = Array.isArray(domains) ? domains.filter((domain): domain is string => typeof domain === 'string') : [];
+        const recencyDays = readSafeJsonInteger(recency);
         commands.push({
           kind: 'search',
           id,
           query,
           ...(allowed.length === 0 ? {} : { domains: allowed }),
-          ...(typeof recency === 'number' && Number.isInteger(recency) && recency >= 0 ? { recencyDays: recency } : {}),
+          ...(recencyDays !== undefined && recencyDays >= 0 ? { recencyDays } : {}),
         });
         continue;
       }

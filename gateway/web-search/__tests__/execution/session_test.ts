@@ -74,6 +74,16 @@ test('filters operations before consulting the backend even when other operation
     skip,
     { operationId: 3, status: 'skipped' },
   ]);
+  const emptyAllow = await session.execute({
+    filters: { allowedDomains: [] },
+    operations: [
+      { kind: 'search', id: 1, query: 'x' },
+      { kind: 'image-search', id: 2, query: 'x' },
+      { kind: 'open', id: 3, url: 'https://example.com/' },
+      { kind: 'find', id: 4, url: 'https://example.com/', pattern: 'x' },
+    ],
+  }, signal);
+  expect(emptyAllow.outcomes).toEqual([1, 2, 3, 4].map(operationId => ({ operationId, status: 'skipped' })));
   expect(getBackend).not.toHaveBeenCalled();
   const mixed = await session.execute({
     filters,
@@ -137,8 +147,12 @@ test('treats an empty block-list as unrestricted and enforces path segment bound
     'https://example.com/docs%2Fguide',
     'https://example.com/docs/%2a',
   ];
+  const seenBlocked: (readonly string[] | undefined)[] = [];
   const { session } = sessionFor({
-    search: async () => ({ type: 'ok', results: urls.map(url => ({ title: url, url, content: [] })) }),
+    search: async request => {
+      seenBlocked.push(request.blockedDomains);
+      return { type: 'ok', results: urls.map(url => ({ title: url, url, content: [] })) };
+    },
   });
   const signal = new AbortController().signal;
   const unrestricted = await session.execute({
@@ -153,6 +167,7 @@ test('treats an empty block-list as unrestricted and enforces path segment bound
       blockedDomains: ['example.com/docs/private', 'example.com/docs/%2A'],
     },
   }, signal);
+  expect(seenBlocked).toEqual([undefined, undefined]);
   expect(scoped.outcomes).toMatchObject([{
     status: 'ok',
     value: {

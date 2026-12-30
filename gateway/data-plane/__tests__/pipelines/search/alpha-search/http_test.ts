@@ -220,19 +220,19 @@ describe('/alpha/search data plane', () => {
       ]));
     });
 
-    it('skips queries for an empty allow-list while applying exclusions to explicit pages', async () => {
+    it('denies queries and explicit pages for an empty allow-list without dialing the backend', async () => {
       const url = 'https://example.com/doc';
       const { body, calls, usage } = await postLocal({
         settings: { filters: { allowed_domains: [], blocked_domains: ['blocked.test'] } },
         commands: {
           search_query: [{ q: 'docs' }],
-          open: [{ ref_id: url }, { ref_id: 'https://blocked.test/' }],
+          open: [{ ref_id: url }],
           find: [{ ref_id: url, pattern: 'body' }],
         },
       });
-      expect(calls).toMatchObject([{ urls: [url] }]);
-      expect(usage).toMatchObject([{ action: 'fetch_page', requests: 1 }]);
-      expect(body.output).toMatch(/docs.*\(no results\).*body of .*Blocked by tool filters.*\[body\]/s);
+      expect(calls).toEqual([]);
+      expect(usage).toEqual([]);
+      expect(body.output).toMatch(/docs.*\(no results\).*Blocked by tool filters.*Blocked by tool filters/s);
     });
 
     it('uses the search index and never dials or charges live-only extraction in cached mode', async () => {
@@ -261,9 +261,9 @@ describe('/alpha/search data plane', () => {
       expect(usage).toEqual([]);
     });
 
-    it('accepts an integer-valued JSON decimal for settings.image_settings.max_results', async () => {
-      const { calls } = await postLocal('{"settings":{"image_settings":{"max_results":2.0}},"commands":{"search_query":[{"q":"react"}]}}');
-      expect(calls).toMatchObject([{ query: 'react' }]);
+    it('accepts integer-valued JSON decimals for settings.image_settings.max_results and search_query.recency', async () => {
+      const { calls } = await postLocal('{"settings":{"image_settings":{"max_results":2.0}},"commands":{"search_query":[{"q":"react","recency":7.0}]}}');
+      expect(calls).toMatchObject([{ query: 'react', time_range: 'week' }]);
     });
   });
 });
