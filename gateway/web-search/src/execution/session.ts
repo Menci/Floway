@@ -87,9 +87,9 @@ const runQuery = async (
   options: SessionOptions,
   signal: AbortSignal,
 ): Promise<SearchOutcome<QueryOperation>> => {
-  const { allowedDomains, blockedDomains, allows, restricted } = resolveDomains(op.kind === 'search' ? op.domains : undefined);
+  const { allowedDomains, blockedDomains, allows, restricted } = resolveDomains(op.domains);
   // Backends interpret [] as unrestricted, whereas an empty allow-list denies all domains.
-  if (allowedDomains?.length === 0) {
+  if (allowedDomains?.length === 0 || (op.kind === 'image-search' && maxResults === 0)) {
     return { operationId: op.id, status: 'skipped' };
   }
   const active = await options.getBackend();
@@ -101,7 +101,7 @@ const runQuery = async (
     query: op.query,
     ...(allowedDomains === undefined ? {} : { allowedDomains }),
     ...(blockedDomains === undefined ? {} : { blockedDomains }),
-    ...(op.kind === 'search' && op.recencyDays !== undefined ? { recencyDays: op.recencyDays } : {}),
+    ...(op.recencyDays !== undefined ? { recencyDays: op.recencyDays } : {}),
     ...(maxResults === undefined ? {} : { maxResults }),
     signal,
   };
@@ -209,7 +209,8 @@ export const createSearchSession = (options: SessionOptions): SearchSession => {
     const pages = pageUrls.size === 0 ? undefined : await loadPages(filters, request.limits?.maxPageBytes, pageUrls, resolveDomains().allows, signal);
     const outcomes = await Promise.all(operations.map(async (op): Promise<SearchOutcome> => {
       if (op.kind === 'search' || op.kind === 'image-search') {
-        return await runQuery(op, filters, request.limits?.maxResults, resolveDomains, options, signal);
+        const limit = op.kind === 'image-search' ? request.limits?.maxImageResults : undefined;
+        return await runQuery(op, filters, limit ?? request.limits?.maxResults, resolveDomains, options, signal);
       }
       const fetched = pages!.get(op.url)!;
       if (fetched.status !== 'ok') return { operationId: op.id, ...fetched };

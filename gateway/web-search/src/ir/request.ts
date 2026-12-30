@@ -1,12 +1,9 @@
-export type QueryOperation =
-  | {
-    readonly kind: 'search';
-    readonly id: number;
-    readonly query: string;
-    readonly domains?: readonly string[];
-    readonly recencyDays?: number;
-  }
-  | { readonly kind: 'image-search'; readonly id: number; readonly query: string };
+export type QueryOperation = {
+  readonly id: number;
+  readonly query: string;
+  readonly domains?: readonly string[];
+  readonly recencyDays?: number;
+} & ({ readonly kind: 'search' } | { readonly kind: 'image-search' });
 
 export type PageOperation =
   | { readonly kind: 'open'; readonly id: number; readonly url: string }
@@ -38,6 +35,7 @@ export interface SearchFilters {
 
 interface SearchLimits {
   readonly maxResults?: number;
+  readonly maxImageResults?: number;
   readonly maxPageBytes?: number;
 }
 
