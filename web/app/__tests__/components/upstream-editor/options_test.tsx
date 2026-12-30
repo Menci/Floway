@@ -76,6 +76,7 @@ function StatefulOptionsEditor({
   modelProfiles = ALL_CHAT_PROFILES,
   onChangeSpy,
   readOnly = false,
+  scope = inherited === undefined ? 'upstream' : 'model',
 }: {
   defaults?: UpstreamOptionDefaults | null;
   inherited?: UpstreamOptionOverrides;
@@ -84,6 +85,7 @@ function StatefulOptionsEditor({
   modelProfiles?: readonly ModelOptionProfile[];
   onChangeSpy?: (next: UpstreamOptionOverrides) => void;
   readOnly?: boolean;
+  scope?: 'upstream' | 'model';
 }) {
   const [value, setValue] = useState<UpstreamOptionOverrides>(initialValue);
   return (
@@ -98,6 +100,7 @@ function StatefulOptionsEditor({
           onChangeSpy?.(next);
         }}
         readOnly={readOnly}
+        scope={scope}
         value={value}
       />
     </OutcomeToastProvider>
@@ -295,8 +298,9 @@ describe('UpstreamOptionsEditor', () => {
       />,
     );
 
-    const anthropicTarget = screen.getByRole('combobox', { name: 'Anthropic Messages: Target protocol' });
+    const anthropicTarget = screen.getByRole('combobox', { name: 'Anthropic Messages: Upstream protocol' });
     expect(anthropicTarget.textContent).toContain('OpenAI Chat Completions (Upstream)');
+    expect(screen.getAllByText(i18n.t('upstreams.editor.options.entries.anthropicMessagesTargetProtocol.description.model')).length).toBeGreaterThan(0);
 
     fireEvent.click(anthropicTarget);
     expect(screen.getAllByRole('option').map(o => o.textContent)).toEqual([
@@ -308,18 +312,20 @@ describe('UpstreamOptionsEditor', () => {
     expect(onChangeSpy).toHaveBeenLastCalledWith({ anthropicMessagesTargetProtocol: 'openaiResponses' });
   });
 
-  it('displays Auto (Default) at upstream scope when heterogeneous models disagree on default targets', () => {
+  it('displays Auto (Default) and upstream-scoped copy at upstream scope when heterogeneous models disagree on default targets', () => {
     renderInApp(
       <StatefulOptionsEditor
         modelProfiles={[
           { kind: 'generation', endpoints: { openaiChatCompletions: {}, openaiResponses: {} } },
           { kind: 'generation', endpoints: { openaiChatCompletions: {}, geminiGenerateContent: {} } },
         ]}
+        scope="upstream"
       />,
     );
 
-    const anthropicTarget = screen.getByRole('combobox', { name: 'Anthropic Messages: Target protocol' });
+    const anthropicTarget = screen.getByRole('combobox', { name: 'Anthropic Messages: Upstream protocol' });
     expect(anthropicTarget.textContent).toContain('Auto (Default)');
+    expect(screen.getAllByText(i18n.t('upstreams.editor.options.entries.anthropicMessagesTargetProtocol.description.upstream')).length).toBeGreaterThan(0);
   });
 });
 
