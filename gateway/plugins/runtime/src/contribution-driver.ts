@@ -1,5 +1,6 @@
 import type {
   PluginDiagnosticItem,
+  PluginLeaseRequirements,
   PluginManifest,
   PluginServerContext,
   PluginUsageRef,
@@ -61,6 +62,6 @@ export interface PluginContributionDriver<TRepo = Repo> {
   resolveMatchingPluginIds(
     records: readonly PluginManifestEntry[],
     repo: TRepo,
-    requirements?: Readonly<Record<string, readonly string[]>>,
+    requirements?: PluginLeaseRequirements,
   ): Promise<readonly string[]>;
 }

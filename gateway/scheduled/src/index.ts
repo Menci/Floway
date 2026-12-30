@@ -6,14 +6,14 @@ import { collectSpilledFiles } from './spilled-files.ts';
 import { unrefTimer } from './unref-timer.ts';
 import { sweepUpstreamResponsesState } from './upstream-responses-state.ts';
 import { runUpstreamScheduledTasks } from './upstreams.ts';
-import type { WithUpstreamKind } from '@floway-dev/gateway-catalog';
 import type { PluginScheduledJobExecutor } from '@floway-dev/gateway-plugins';
+import type { WithPluginLease } from '@floway-dev/gateway-plugins-shared';
 import type { ScheduledMaintenanceRepo } from '@floway-dev/gateway-repo';
 import { getRepo } from '@floway-dev/gateway-repo';
 import { getImageCacheStore, type BackgroundScheduler } from '@floway-dev/platform';
 
 export interface ScheduledMaintenanceOptions {
-  readonly withUpstreamKind?: WithUpstreamKind;
+  readonly withPluginLease?: WithPluginLease;
   readonly executePluginScheduledJob: PluginScheduledJobExecutor;
 }
 
@@ -108,8 +108,8 @@ export const runScheduledMaintenance = async (
     if (failures.length > 1) throw new AggregateError(failures, 'Scheduled maintenance failed');
   };
   await Promise.all([
-    runSweep('upstreams.tasks', () => runUpstreamScheduledTasks(runtimeLocation, options.withUpstreamKind)),
-    runSweep('models.refresh', () => scheduleModelsCacheRefreshes(runtimeLocation, backgroundScheduler, options.withUpstreamKind)),
+    runSweep('upstreams.tasks', () => runUpstreamScheduledTasks(runtimeLocation, options.withPluginLease)),
+    runSweep('models.refresh', () => scheduleModelsCacheRefreshes(runtimeLocation, backgroundScheduler, options.withPluginLease)),
     runSweep('plugins.jobs', () => runPluginScheduledJobs(runtimeLocation, options.executePluginScheduledJob)),
     storageMaintenance(),
   ]);

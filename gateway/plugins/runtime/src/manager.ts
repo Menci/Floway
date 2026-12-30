@@ -32,6 +32,7 @@ import {
   type HostCompatTable,
   type HostImportFn,
   type PluginDiagnosticItem,
+  type PluginLeaseRequirements,
   type PluginManifest,
   type PluginRuntimeReport,
   type PluginServerContext,
@@ -717,7 +718,7 @@ export class PluginManager {
   }
 
   async withPluginLease<T>(
-    requirements: Readonly<Record<string, readonly string[]>> | undefined,
+    requirements: PluginLeaseRequirements | undefined,
     resolveBindings: () => { readonly repo: Repo; readonly fileStore: FileStore },
     fn: () => Promise<T>,
   ): Promise<T> {

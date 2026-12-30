@@ -22,6 +22,7 @@ import {
   PLUGIN_MANIFEST_SCHEMA_VERSION,
   pluginManifestSchema,
   type HostCompatTable,
+  type PluginLeaseRequirements,
   type PluginManifest,
   type PluginServerContext,
   type PluginUsageRef,
@@ -148,7 +149,7 @@ class FakeContributionDriver implements PluginContributionDriver {
   async resolveMatchingPluginIds(
     records: readonly PluginManifestEntry[],
     repo: InMemoryRepo,
-    requirements?: Readonly<Record<string, readonly string[]>>,
+    requirements?: PluginLeaseRequirements,
   ): Promise<readonly string[]> {
     let targetKinds: ReadonlySet<string>;
     if (requirements !== undefined) {
