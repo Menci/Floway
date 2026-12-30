@@ -23,7 +23,7 @@ import {
   type AddressableIdEntry,
   type ModelListingRepo,
 } from '@floway-dev/gateway-catalog';
-import { selectCodexAutoApprovalModel } from '@floway-dev/gateway-contracts';
+import { matchModelPattern } from '@floway-dev/gateway-contracts';
 import type { User } from '@floway-dev/gateway-repo';
 import { modelSupportsTextChat } from '@floway-dev/upstream-shared';
 
@@ -97,7 +97,7 @@ export const assembleCodexCatalog = (
   }
   // Codex reads the parent model's override before applying its own defaults.
   // https://github.com/openai/codex/blob/rust-v0.177.0/codex-rs/ext/guardian-reviewer/src/model.rs#L41-L55
-  const autoApprovalModel = selectCodexAutoApprovalModel(models.map(model => model.slug), autoApprovalModels);
+  const autoApprovalModel = matchModelPattern(models.map(model => model.slug), autoApprovalModels)?.modelId ?? null;
   for (const model of models) model.auto_review_model_override = autoApprovalModel;
   return { models };
 };

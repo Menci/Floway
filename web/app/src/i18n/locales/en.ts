@@ -399,6 +399,15 @@ const en = {
                 shim: 'Floway handled',
               },
             },
+            anthropicMessagesSafeguards: {
+              label: 'Dangerous tool use safeguards',
+              description: 'Let the upstream evaluate dangerous tool calls or run Floway’s safeguards classifier',
+              details: '**Native** forwards Anthropic Messages `safeguards` requests and `dangerous-tool-use-*` beta flags to the upstream. When the client has configured classifier models and the upstream omits or declines safeguards, Floway falls back to those classifiers.\n**Floway handled** strips safeguards fields before forwarding and evaluates tool calls with the client’s configured classifier models. If the client has not configured any classifier models, requests pass through natively. Target endpoints other than Anthropic Messages always use **Floway handled**.',
+              values: {
+                native: 'Native',
+                shim: 'Floway handled',
+              },
+            },
             anthropicMessagesStripBillingAttribution: {
               label: 'Remove Claude Code billing attribution',
               description: 'Strip Claude Code billing headers and beta flag from Anthropic requests',
@@ -2264,23 +2273,31 @@ const en = {
             '1h': '1 hour',
           },
         },
-        codexAutoApproval: {
-          title: 'Codex auto-approval model',
-          description: 'Override the model Codex uses for automatic approval',
-          auto: 'Auto',
+        modelPatterns: {
           custom: 'Custom',
           matched: 'Matched:',
+          matchedOverflow: 'and {{count, number}} more',
           noMatch: 'No matching model',
           previewUnavailable: 'Catalog unavailable',
           rules: 'Matching rules',
           rule: 'Rule {{number, number}}',
           addRulePlaceholder: 'Add regex pattern',
           rulesHintLabel: 'About matching rules',
-          rulesHint: 'Regex patterns matched from top to bottom against available model IDs. The first match is sent to Codex; if none match, Codex chooses automatically.',
           reorderRule: 'Reorder rule {{number, number}}',
           removeRule: 'Remove rule {{number, number}}',
           required: 'Required',
           invalidRegex: 'Invalid regex',
+        },
+        anthropicMessagesSafeguards: {
+          title: 'Anthropic safeguards classifier models',
+          description: 'Ordered classifier models used when Floway evaluates Anthropic dangerous tool use safeguards',
+          rulesHint: 'Regex patterns matched from top to bottom against available decision and chat model IDs. Matching models are tried in order as a fallback chain; leave Off to pass safeguards through natively.',
+        },
+        codexAutoApproval: {
+          title: 'Codex auto-approval model',
+          description: 'Override the model Codex uses for automatic approval',
+          auto: 'Auto',
+          rulesHint: 'Regex patterns matched from top to bottom against available model IDs. The first match is sent to Codex; if none match, Codex chooses automatically.',
         },
         protocols: {
           openaiResponses: 'OpenAI Responses',

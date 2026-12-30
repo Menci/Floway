@@ -395,6 +395,15 @@ const zhHansCN = {
                 shim: 'Floway 实现',
               },
             },
+            anthropicMessagesSafeguards: {
+              label: '危险工具调用安全审查',
+              description: '由上游原生执行安全审查，或交由 Floway 安全分类器评估',
+              details: '**上游原生** 直接将 Anthropic Messages `safeguards` 字段与 `dangerous-tool-use-*` beta 标记转发给上游；若客户端配置了分类器模型且上游未返回或不支持审查结果，则回退到客户端配置的分类器。\n**Floway 实现** 剥离安全审查字段后再转发，并使用客户端配置的分类器模型评估工具调用；若客户端未配置任何分类器模型，则静默透传给上游。路由到非 Anthropic Messages 目标端点时，始终使用 **Floway 实现** 。',
+              values: {
+                native: '上游原生',
+                shim: 'Floway 实现',
+              },
+            },
             anthropicMessagesStripBillingAttribution: {
               label: '移除 Claude Code 计费标记',
               description: '从 Anthropic 请求中移除 Claude Code 计费头与 beta 标记',
@@ -2228,23 +2237,31 @@ const zhHansCN = {
             '1h': '1 小时',
           },
         },
-        codexAutoApproval: {
-          title: 'Codex 自动审批模型',
-          description: '覆盖 Codex 自动审批所使用的模型',
-          auto: '自动',
+        modelPatterns: {
           custom: '自定义',
           matched: '当前匹配：',
+          matchedOverflow: '及另外 {{count, number}} 个',
           noMatch: '无匹配模型',
           previewUnavailable: '目录不可用',
           rules: '匹配规则',
           rule: '规则 {{number, number}}',
           addRulePlaceholder: '添加正则规则',
           rulesHintLabel: '匹配规则说明',
-          rulesHint: '按从上到下顺序用正则匹配当前可用的模型 ID，首个命中项会发给 Codex；都没有命中时由 Codex 自动选择。',
           reorderRule: '调整规则 {{number, number}} 顺序',
           removeRule: '移除规则 {{number, number}}',
           required: '不能为空',
           invalidRegex: '无效正则',
+        },
+        anthropicMessagesSafeguards: {
+          title: 'Anthropic 安全审查分类器模型',
+          description: 'Floway 评估 Anthropic 危险工具调用安全审查时按顺序尝试的分类器模型',
+          rulesHint: '按从上到下顺序用正则匹配当前可用的决策与对话模型 ID，命中模型按顺序作为回退链尝试；设为关闭时将安全审查原样透传给上游。',
+        },
+        codexAutoApproval: {
+          title: 'Codex 自动审批模型',
+          description: '覆盖 Codex 自动审批所使用的模型',
+          auto: '自动',
+          rulesHint: '按从上到下顺序用正则匹配当前可用的模型 ID，首个命中项会发给 Codex；都没有命中时由 Codex 自动选择。',
         },
         protocols: {
           openaiResponses: 'OpenAI Responses',

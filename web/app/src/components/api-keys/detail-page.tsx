@@ -13,8 +13,7 @@ import { z } from 'zod';
 import { api, callApi } from '../../api/client';
 import type { ApiKey, ControlPlaneModel, UpstreamOption } from '../../api/types';
 import { type TFunction, useTranslation } from '../../i18n/translation';
-import { ClientSettingsCards } from '../client-settings/cards';
-import type { CodexModelsPreview } from '../client-settings/codex-auto-approval-card';
+import { ClientSettingsCards, type ModelCatalogPreview } from '../client-settings/cards';
 import {
   hasInvalidClientSettingsDraft,
   toClientSettingsOverrides,
@@ -28,7 +27,6 @@ import { reloadApiKeys, useApiKeysDataStore } from './data-store';
 import { KeyIcon } from './key-icons';
 import { RotateKeyDialog } from './rotate-dialog';
 import { sortApiKeysByName, type ResolvedClientSettings } from '@floway-dev/gateway-contracts';
-import { modelSupportsTextChat } from '@floway-dev/upstream-shared';
 import { canonicalJson, pageNavigation, slideBackNavigation, useEntryRewrite } from '@floway-dev/web-lib';
 import {
   ConfirmDialog,
@@ -147,15 +145,15 @@ export function ApiKeyDetailPage({
     defaultValues: keyFormDefaults(initialKey),
   });
   const values = useWatch({ control }) as KeyFormValues;
-  const scopedCodexPreview = useMemo<CodexModelsPreview>(() => ({
+  const scopedModelsPreview = useMemo<ModelCatalogPreview>(() => ({
     status: 'ready',
-    modelIds: reachableModels(
+    models: reachableModels(
       models,
       values.upstreamOverride ? values.upstreamIds : null,
-      model => modelSupportsTextChat(model) && model.unlisted !== true,
-    ).map(model => model.id),
+    ),
   }), [models, values.upstreamOverride, values.upstreamIds]);
-  const comparableClientSettings = hasInvalidClientSettingsDraft(clientSettings)
+  const hasInvalidClientSettings = hasInvalidClientSettingsDraft(clientSettings);
+  const comparableClientSettings = hasInvalidClientSettings
     ? clientSettings
     : toClientSettingsOverrides(clientSettings);
   const hasUnsavedChanges = canonicalJson({ values, clientSettings: comparableClientSettings }) !== baseline;
@@ -229,7 +227,7 @@ export function ApiKeyDetailPage({
   };
 
   const persist = async (submitted: KeyFormValues, returnAfterSave: boolean) => {
-    if (saving || hasInvalidClientSettingsDraft(clientSettings)) return;
+    if (saving || hasInvalidClientSettings) return;
     setSaving(true);
     setError(null);
     try {
@@ -427,8 +425,8 @@ export function ApiKeyDetailPage({
       <ClientSettingsSectionHeader scope="key" />
 
       <ClientSettingsCards
-        codexPreview={scopedCodexPreview}
         disabled={saving}
+        modelsPreview={scopedModelsPreview}
         onChange={setClientSettings}
         parent={parentClientSettings}
         savedEffectiveOpenAIResponsesRetentionSeconds={savedEffectiveOpenAIResponsesRetentionSeconds}
@@ -449,7 +447,7 @@ export function ApiKeyDetailPage({
         <Button
           appearance="secondary"
           disabled={!isCreate && !hasUnsavedChanges}
-          disabledFocusable={saving}
+          disabledFocusable={saving || hasInvalidClientSettings}
           type="submit"
         >
           {isCreate ? t('apiKeys.actions.create') : t('ui.save')}
@@ -457,7 +455,7 @@ export function ApiKeyDetailPage({
         <Button
           appearance="primary"
           disabled={!isCreate && !hasUnsavedChanges}
-          disabledFocusable={saving}
+          disabledFocusable={saving || hasInvalidClientSettings}
           onClick={() => submitForm(true)}
         >
           {isCreate ? t('apiKeys.actions.createAndReturn') : t('apiKeys.actions.saveAndReturn')}

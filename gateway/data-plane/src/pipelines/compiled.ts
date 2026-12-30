@@ -10,7 +10,10 @@ import {
   anthropicMessagesRoute,
 } from './chat/anthropic-messages/index.ts';
 import { geminiGenerateContentRoute } from './chat/gemini-generate-content/index.ts';
-import { openaiChatCompletionsRoute } from './chat/openai-chat-completions/index.ts';
+import {
+  openaiChatCompletionsRoute,
+  openaiChatCompletionsSubRequestPipeline,
+} from './chat/openai-chat-completions/index.ts';
 import {
   openaiResponsesCompactRoute,
   openaiResponsesRoute,
@@ -30,6 +33,7 @@ import {
 } from './common/index.ts';
 import { openaiCompletionsRoute } from './completions/openai-completions/index.ts';
 import {
+  decisionSubRequestPipeline,
   geminiDecisionsRoute,
   openAiDecisionsRoute,
   typesafeSystemOneRoute,
@@ -120,6 +124,8 @@ const compileHttpRoute = (route: GatewayHttpRoute): CompiledGatewayHttpRoute => 
 const compileAllDataPlanePipelines = () => ({
   subRequests: {
     alphaSearch: compile(alphaSearchSubRequestPipeline),
+    decision: compile(decisionSubRequestPipeline),
+    openaiChatCompletions: compile(openaiChatCompletionsSubRequestPipeline),
     openaiImagesEdits: compile(openaiImagesEditsSubRequestPipeline),
     openaiImagesGenerations: compile(openaiImagesGenerationsSubRequestPipeline),
   },

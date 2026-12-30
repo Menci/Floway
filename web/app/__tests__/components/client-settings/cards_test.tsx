@@ -2,11 +2,11 @@ import { fireEvent, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { ClientSettingsCards } from '../../../src/components/client-settings/cards';
 import {
-  codexPreviewFromModelsResult,
-  type CodexModelsPreview,
-} from '../../../src/components/client-settings/codex-auto-approval-card';
+  ClientSettingsCards,
+  modelCatalogPreviewFromResult,
+  type ModelCatalogPreview,
+} from '../../../src/components/client-settings/cards';
 import {
   hasInvalidClientSettingsDraft,
   toClientSettingsOverrides,
@@ -27,14 +27,14 @@ beforeEach(async () => {
 });
 
 const renderCards = ({
-  codexPreview,
   initial = {},
+  modelsPreview,
   parentLayers = {},
   savedEffectiveOpenAIResponsesRetentionSeconds = null,
   scope = 'key',
 }: {
-  codexPreview?: CodexModelsPreview;
   initial?: ClientSettingsOverrides;
+  modelsPreview?: ModelCatalogPreview;
   parentLayers?: ClientSettingsLayers;
   savedEffectiveOpenAIResponsesRetentionSeconds?: number | null;
   scope?: ClientSettingsOverrideScope;
@@ -45,8 +45,8 @@ const renderCards = ({
     const [draft, setDraft] = useState<ClientSettingsDraft>(() => ({ ...initial }));
     return (
       <ClientSettingsCards
-        codexPreview={codexPreview}
         disabled={false}
+        modelsPreview={modelsPreview}
         onChange={next => {
           latestDraft = next;
           setDraft(next);
@@ -93,6 +93,7 @@ describe('ClientSettingsCards', () => {
       i18n.t('settings.client.streamItemSerialization.title'),
       i18n.t('settings.client.openaiResponsesPingKeepAlive.title'),
       i18n.t('settings.client.anthropicMessagesCacheTtl.title'),
+      i18n.t('settings.client.anthropicMessagesSafeguards.title'),
       i18n.t('settings.client.codexAutoApproval.title'),
     ]);
 
@@ -103,7 +104,8 @@ describe('ClientSettingsCards', () => {
     expect(comboboxes[3]!.textContent).toContain('Auto (Default)');
     expect(comboboxes[4]!.textContent).toContain('On (Global)');
     expect(comboboxes[5]!.textContent).toContain('Off (Default)');
-    expect(comboboxes[6]!.textContent).toContain('Auto (Default)');
+    expect(comboboxes[6]!.textContent).toContain('Off (Default)');
+    expect(comboboxes[7]!.textContent).toContain('Auto (Default)');
 
     fireEvent.click(comboboxes[4]!);
     fireEvent.click(await screen.findByRole('option', { name: 'Off' }));
@@ -276,7 +278,10 @@ describe('ClientSettingsCards', () => {
 
   it('defaults to Auto, seeds codex-auto-review and auto-expands on Custom, and supports multi-level edits', async () => {
     const { getDraft } = renderCards({
-      codexPreview: { status: 'ready', modelIds: ['gpt-5.6-luna', 'codex-auto-review'] },
+      modelsPreview: {
+        status: 'ready',
+        models: [catalogModel('gpt-5.6-luna'), catalogModel('codex-auto-review')],
+      },
       parentLayers: {
         global: { codexAutoApprovalModels: ['codex-auto-review'] },
       },
@@ -298,7 +303,7 @@ describe('ClientSettingsCards', () => {
     fireEvent.change(trailing, { target: { value: '[' } });
     expect(screen.getByRole('textbox', { name: 'Rule 2' })).toBe(trailing);
     expect(hasInvalidClientSettingsDraft(getDraft())).toBe(true);
-    expect(screen.getByText(i18n.t('settings.client.codexAutoApproval.invalidRegex'))).toBeTruthy();
+    expect(screen.getByText(i18n.t('settings.client.modelPatterns.invalidRegex'))).toBeTruthy();
     expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Rule 3' }).value).toBe('');
 
     fireEvent.change(trailing, { target: { value: 'gpt-.*-luna' } });
@@ -327,13 +332,13 @@ describe('ClientSettingsCards', () => {
 
     // Explicitly selecting Custom from the dropdown pins the override even when edited back to the parent's list.
     fireEvent.click(modeSelect);
-    fireEvent.click(await screen.findByRole('option', { name: i18n.t('settings.client.codexAutoApproval.custom') }));
+    fireEvent.click(await screen.findByRole('option', { name: i18n.t('settings.client.modelPatterns.custom') }));
     expect(toClientSettingsOverrides(getDraft())).toEqual({ codexAutoApprovalModels: ['codex-auto-review'] });
-    expect(modeSelect.textContent).toBe(i18n.t('settings.client.codexAutoApproval.custom'));
+    expect(modeSelect.textContent).toBe(i18n.t('settings.client.modelPatterns.custom'));
     fireEvent.change(screen.getByRole('textbox', { name: 'Rule 1' }), { target: { value: 'gpt-.*-luna' } });
     fireEvent.change(screen.getByRole('textbox', { name: 'Rule 1' }), { target: { value: 'codex-auto-review' } });
     expect(toClientSettingsOverrides(getDraft())).toEqual({ codexAutoApprovalModels: ['codex-auto-review'] });
-    expect(modeSelect.textContent).toBe(i18n.t('settings.client.codexAutoApproval.custom'));
+    expect(modeSelect.textContent).toBe(i18n.t('settings.client.modelPatterns.custom'));
 
     // Switching to Auto stores [] and collapses to a plain SettingsCard.
     fireEvent.click(modeSelect);
@@ -343,30 +348,80 @@ describe('ClientSettingsCards', () => {
 
     // Switching from Auto to Custom seeds codex-auto-review, auto-expands, and shows the trailing blank row.
     fireEvent.click(screen.getByRole('combobox', { name: i18n.t('settings.client.codexAutoApproval.title') }));
-    fireEvent.click(await screen.findByRole('option', { name: i18n.t('settings.client.codexAutoApproval.custom') }));
+    fireEvent.click(await screen.findByRole('option', { name: i18n.t('settings.client.modelPatterns.custom') }));
     expect(toClientSettingsOverrides(getDraft())).toEqual({ codexAutoApprovalModels: ['codex-auto-review'] });
     const reopened = screen.getByRole('button', { name: i18n.t('settings.client.codexAutoApproval.title') });
     expect(reopened.getAttribute('aria-expanded')).toBe('true');
     expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Rule 1' }).value).toBe('codex-auto-review');
     expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Rule 2' }).value).toBe('');
-    expect(screen.getByRole('button', { name: i18n.t('settings.client.codexAutoApproval.rulesHintLabel') })).toBeTruthy();
+    expect(screen.getByRole('button', { name: i18n.t('settings.client.modelPatterns.rulesHintLabel') })).toBeTruthy();
   });
 
-  it('includes only listed text-chat generation models in the Codex auto-approval preview', () => {
-    expect(codexPreviewFromModelsResult({
+  it('supports Anthropic Messages safeguards classifier fallback list with blank Custom seed and multi-model preview', async () => {
+    const { getDraft } = renderCards({
+      modelsPreview: {
+        status: 'ready',
+        models: [
+          catalogModel('guard-decision', { kind: 'decision', endpoints: { decision: {} } }),
+          catalogModel('claude-haiku-4-5'),
+          catalogModel('claude-haiku-3-5'),
+          catalogModel('claude-sonnet-4-6'),
+          catalogModel('claude-opus-4-6'),
+        ],
+      },
+      scope: 'global',
+    });
+
+    const modeSelect = screen.getByRole('combobox', {
+      name: i18n.t('settings.client.anthropicMessagesSafeguards.title'),
+    });
+    fireEvent.click(modeSelect);
+    fireEvent.click(await screen.findByRole('option', { name: i18n.t('settings.client.modelPatterns.custom') }));
+    expect(hasInvalidClientSettingsDraft(getDraft())).toBe(true);
+    const rule1 = screen.getByRole<HTMLInputElement>('textbox', { name: 'Rule 1' });
+    expect(rule1.value).toBe('');
+    expect(screen.queryByRole('textbox', { name: 'Rule 2' })).toBeNull();
+
+    fireEvent.blur(rule1);
+    expect(screen.getByText(i18n.t('settings.client.modelPatterns.required'))).toBeTruthy();
+
+    fireEvent.change(rule1, { target: { value: 'guard-.*' } });
+    expect(hasInvalidClientSettingsDraft(getDraft())).toBe(false);
+
+    const rule2 = screen.getByRole<HTMLInputElement>('textbox', { name: 'Rule 2' });
+    fireEvent.change(rule2, { target: { value: 'claude-.*' } });
+    expect(toClientSettingsOverrides(getDraft())).toEqual({
+      anthropicMessagesSafeguardsModels: ['guard-.*', 'claude-.*'],
+    });
+    expect(screen.getByRole('status').textContent).toContain('guard-decision, claude-haiku-4-5, claude-haiku-3-5 and 2 more');
+  });
+
+  it('filters eligible catalog models separately for Codex auto-approval (listed chat only) and Anthropic safeguards (decision + chat including unlisted)', () => {
+    const modelsPreview = modelCatalogPreviewFromResult({
       data: {
         data: [
-          catalogModel('gpt-5.6-luna'),
+          catalogModel('guard-decision', { kind: 'decision', endpoints: { decision: {} } }),
+          catalogModel('unlisted-decision', { kind: 'decision', endpoints: { decision: {} }, unlisted: true }),
           catalogModel('unlisted-chat', { unlisted: true }),
           catalogModel('image-only-output', {
             endpoints: { geminiGenerateContent: {} },
             generation: { modalities: { input: ['text'], output: ['image'] } },
           }),
+          catalogModel('gpt-5.6-luna'),
         ],
       },
-    })).toEqual({
-      status: 'ready',
-      modelIds: ['gpt-5.6-luna'],
     });
+    renderCards({
+      initial: {
+        anthropicMessagesSafeguardsModels: ['.*'],
+        codexAutoApprovalModels: ['.*'],
+      },
+      modelsPreview,
+      scope: 'global',
+    });
+
+    const statuses = screen.getAllByRole('status').map(node => node.textContent);
+    expect(statuses[0]).toContain('guard-decision, unlisted-decision, unlisted-chat and 1 more');
+    expect(statuses[1]).toContain('gpt-5.6-luna');
   });
 });
