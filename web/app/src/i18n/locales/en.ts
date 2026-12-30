@@ -292,8 +292,8 @@ const en = {
               },
             },
             openaiChatCompletionsDisableThinkingStyle: {
-              label: 'Disable thinking parameter',
-              description: 'Parameter shape sent upstream when the client disables reasoning',
+              label: 'Disable reasoning parameter',
+              description: 'Parameter format sent upstream when a request disables reasoning',
               details: 'Standard OpenAI uses `reasoning_effort: "none"`; DeepSeek uses `thinking: { type: "disabled" }`; Alibaba Cloud Model Studio (Qwen) uses `enable_thinking: false`.',
               values: {
                 'effort-none': 'reasoning_effort: none',
@@ -308,7 +308,7 @@ const en = {
             },
             openaiChatCompletionsJsonSchemaFallback: {
               label: 'Structured output compatibility',
-              description: 'How to handle `json_schema` when the upstream does not support it natively',
+              description: 'Pass `json_schema` structured outputs through natively or downgrade them to `json_object`',
               details: 'Choosing **Downgrade to json_object** injects the JSON Schema requirement into a system instruction and rewrites `response_format` to `json_object`.',
               values: {
                 native: 'Native',
@@ -334,8 +334,8 @@ const en = {
               },
             },
             openaiResponsesDisableThinkingStyle: {
-              label: 'Disable thinking parameter',
-              description: 'Parameter shape sent upstream when a Responses request disables reasoning',
+              label: 'Disable reasoning parameter',
+              description: 'Parameter format sent upstream when a request disables reasoning',
               details: 'Standard OpenAI Responses uses `reasoning.effort: "none"`; Alibaba Cloud Model Studio (Qwen) uses `enable_thinking: false`.',
               values: {
                 'effort-none': 'reasoning.effort: none',
