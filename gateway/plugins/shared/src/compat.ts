@@ -60,6 +60,15 @@ const HOST_CONTRIBUTION_CONTRACT_TYPES: Readonly<
       ],
     },
   },
+  scheduledJobs: {
+    server: {
+      '@floway-dev/gateway-plugins-shared': [
+        'PluginScheduledJobHandler',
+        'ScheduledJobRunContext',
+      ],
+    },
+    web: {},
+  },
 };
 
 const mergeContractTypeMap = (

@@ -6,6 +6,7 @@ import { z } from 'zod';
 
 import { pluginArchivePathSchema } from './archive-path.ts';
 import {
+  isNamespacedContributionId,
   parseOwnedContributionSlug,
   parsePluginLocalizedText,
   PLUGIN_CONTRIBUTION_ID_PATTERN,
@@ -71,16 +72,49 @@ export const pluginUpstreamContributionSchema = z.object({
   overridesBuiltin: z.boolean().exactOptional(),
 }).strict();
 
+const pluginScheduledJobContributionSchema = z.object({
+  id: z.string().refine(
+    isNamespacedContributionId,
+    'Scheduled job id must be "<pluginId>:<slug>"',
+  ),
+  intervalMs: z.number().refine(
+    value => Number.isSafeInteger(value) && value >= 1,
+    'Scheduled job intervalMs must be a positive safe integer',
+  ),
+}).strict();
+
 const pluginContributionsSchema = z.object({
   upstreams: z.array(pluginUpstreamContributionSchema).exactOptional(),
-}).strict().refine(
-  contributions => contributions.upstreams === undefined || hasUniqueKeys(contributions.upstreams, upstream => upstream.kind),
-  { message: 'contributions.upstreams contains duplicate upstream kinds' },
-);
+  scheduledJobs: z.array(pluginScheduledJobContributionSchema)
+    .min(1, 'contributions.scheduledJobs must contain at least one job when provided')
+    .exactOptional(),
+}).strict().superRefine((contributions, ctx) => {
+  if (
+    contributions.upstreams !== undefined
+    && !hasUniqueKeys(contributions.upstreams, upstream => upstream.kind)
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['upstreams'],
+      message: 'contributions.upstreams contains duplicate upstream kinds',
+    });
+  }
+  if (
+    contributions.scheduledJobs !== undefined
+    && !hasUniqueKeys(contributions.scheduledJobs, job => job.id)
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['scheduledJobs'],
+      message: 'contributions.scheduledJobs contains duplicate job ids',
+    });
+  }
+});
 
-export const validatePluginContributionsOwnership = (
+export const validatePluginContributions = (
   pluginId: string,
   contributions: PluginContributions,
+  hasServerEntry: boolean,
   ctx: z.RefinementCtx,
 ): void => {
   for (const [index, upstream] of (contributions.upstreams ?? []).entries()) {
@@ -100,6 +134,25 @@ export const validatePluginContributionsOwnership = (
         code: 'custom',
         path: ['contributions', 'upstreams', index, 'kind'],
         message: `Upstream kind "${upstream.kind}" must be namespaced as "${pluginId}:<slug>" (or set overridesBuiltin: true to replace a built-in upstream).`,
+      });
+    }
+  }
+
+  const scheduledJobs = contributions.scheduledJobs ?? [];
+  if (scheduledJobs.length > 0 && !hasServerEntry) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['contributions', 'scheduledJobs'],
+      message: 'contributions.scheduledJobs requires a server entry',
+    });
+  }
+  for (const [index, job] of scheduledJobs.entries()) {
+    if (!isNamespacedContributionId(job.id)) continue;
+    if (!isOwnedNamespacedContributionId(pluginId, job.id)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['contributions', 'scheduledJobs', index, 'id'],
+        message: `Scheduled job id "${job.id}" must be namespaced as "${pluginId}:<slug>".`,
       });
     }
   }
@@ -146,8 +199,15 @@ export interface PluginUpstreamContribution {
   readonly displayName: PluginLocalizedText;
   readonly overridesBuiltin?: boolean;
 }
+export interface PluginScheduledJobContribution {
+  /** Namespaced job identifier (`<pluginId>:<slug>`), matched during server `setup(ctx)`. */
+  readonly id: string;
+  /** Minimum delay in milliseconds after a finished run before the next claim (positive safe integer). */
+  readonly intervalMs: number;
+}
 export interface PluginContributions {
   readonly upstreams?: readonly PluginUpstreamContribution[];
+  readonly scheduledJobs?: readonly PluginScheduledJobContribution[];
 }
 export type PluginHostCompat = {
   readonly hostContractEpoch: number;
@@ -191,7 +251,7 @@ export const pluginManifestSchema = z.object({
   web: pluginWebEntrySchema.exactOptional(),
 }).strict()
   .superRefine((manifest, ctx) => {
-    validatePluginContributionsOwnership(manifest.id, manifest.contributions, ctx);
+    validatePluginContributions(manifest.id, manifest.contributions, manifest.server !== undefined, ctx);
   })
   .refine(
     manifest => manifest.server !== undefined || manifest.web !== undefined,

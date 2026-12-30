@@ -3,7 +3,7 @@ import { z } from 'zod';
 import {
   getHostModuleLevel,
   pluginMetadataFields,
-  validatePluginContributionsOwnership,
+  validatePluginContributions,
   type PluginContributions,
   type PluginInternalHostModules,
   type PluginLocalizedText,
@@ -91,7 +91,7 @@ const flowayPluginConfigSchema = z.object({
   web: flowayPluginWebConfigSchema.exactOptional(),
 }).strict()
   .superRefine((config, ctx) => {
-    validatePluginContributionsOwnership(config.id, config.contributions, ctx);
+    validatePluginContributions(config.id, config.contributions, config.server !== undefined, ctx);
     validateInternalHostModuleDeclarations(config, ctx);
   })
   .refine(

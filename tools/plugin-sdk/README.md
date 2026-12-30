@@ -1,12 +1,12 @@
 # `@floway-dev/plugin-sdk`
 
-SDK, host ABI fingerprint generator, offline archive verifier, scaffolder, self-hosted SDK packager, and Vite 8 / Rolldown `.flwplg` bundler for Floway upstream plugins.
+SDK, host ABI fingerprint generator, offline archive verifier, scaffolder, self-hosted SDK packager, and Vite 8 / Rolldown `.flwplg` bundler for Floway plugins.
 
 ## Core Architectural Invariant
 
 > **Plugins ALWAYS adapt to the host; the host may freely break plugin compatibility at any time without backwards-compatibility shims.**
 
-Whitelisted host modules are explicitly classified into two levels (`HOST_SERVER_MODULE_LEVELS` / `HOST_WEB_MODULE_LEVELS`): `standard` (recommended lower-friction surface — still without stability or backwards-compatibility guarantees) and `internal` (deeper host implementation modules that require explicit per-specifier opt-in via `internalHostModules` in `floway.plugin.ts`). Contributed third-party upstream kinds are namespaced as `<pluginId>:<slug>`; bare built-in slugs require explicit `overridesBuiltin: true`.
+Whitelisted host modules are explicitly classified into two levels (`HOST_SERVER_MODULE_LEVELS` / `HOST_WEB_MODULE_LEVELS`): `standard` (recommended lower-friction surface — still without stability or backwards-compatibility guarantees) and `internal` (deeper host implementation modules that require explicit per-specifier opt-in via `internalHostModules` in `floway.plugin.ts`). Contributed third-party upstream kinds and scheduled job IDs are namespaced as `<pluginId>:<slug>`; bare built-in upstream slugs require explicit `overridesBuiltin: true`.
 
 `@floway-dev/plugin-sdk` fingerprints every exported runtime symbol of whitelisted host modules and every declared plugin contract type (`HOST_COMPAT_TABLE` in `gateway/plugins/shared/src/host-compat.generated.ts`, plus the full TS ABI of whitelisted host modules in packaged `host-compat.json`), stamps each compiled `.flwplg` manifest with the exact hashes of both its imported runtime symbols and applicable base/contribution contract types, and lets both the CLI checker and the running Floway host surface precise symbol-level diagnostics when a plugin must be updated and rebuilt.
 
@@ -14,7 +14,7 @@ Whitelisted host modules are explicitly classified into two levels (`HOST_SERVER
 
 - **`src/sdk/`** — plugin SDK core (independent of monorepo layout):
   - `config.ts`: `defineFlowayPlugin` and `floway.plugin.ts` validation composed from `pluginMetadataFields`.
-  - `context.ts`: `ServerPluginContext` and `WebPluginContext` (extending `UpstreamPluginContext` / `UpstreamWebPluginContext`, which extend `PluginServerContext` / `PluginBaseContext`).
+  - `context.ts`: `ServerPluginContext` (extending `UpstreamPluginContext` and `PluginServerContext` with `registerScheduledJob`) and `WebPluginContext` (extending `UpstreamWebPluginContext` and `PluginBaseContext`). Scheduled job handlers receive `ScheduledJobRunContext` (extending `PluginServerContext` with `signal` and `runtimeLocation`).
   - `factory-bundle-plugin.ts`: internal Vite 8 / Rolldown plugin (`createPluginFactoryBundler`) that bundles a plugin side (`server` or `web`) into a self-contained ES2022 factory module (`export default (__flowayImport) => ({ setup });`), externalizes only whitelisted host specifiers, rejects platform builtins (`node:*`, `cloudflare:*`, `bun:*`, `deno:*`, `workerd:*`) and non-whitelisted host packages/subpaths, and audits emitted JS with `auditEntryModuleSource`.
   - `builder.ts`: `buildPluginArchive` (`floway.plugin.ts` config builder), UnoCSS scoped styling (omitting empty `web/style.css`), base64 SVG inlining, locale JSON compilation, manifest-ID-based stale `.flwplg` cleanup, and timezone-deterministic `fflate` ZIP packaging.
   - `checker.ts`: `checkPluginArchive` delegating archive unpacking and structural audit to `unpackAndAuditPluginArchive`, evaluating host ABI compatibility with disjoint `archiveError` and `diagnostics`, and `./dist/*.flwplg` auto-discovery.
@@ -96,10 +96,13 @@ import {
   type PluginKvIncrementTtlMode,
   type PluginKvStore,
   type PluginModule,
+  type PluginScheduledJobContribution,
+  type PluginScheduledJobHandler,
   type PluginServerContext,
   type PluginStorageListOptions,
   type PluginStorageListPage,
   type PluginStorageTtlOptions,
+  type ScheduledJobRunContext,
   type ServerPluginContext,
   type UpstreamPluginContext,
   type UpstreamWebPluginContext,
