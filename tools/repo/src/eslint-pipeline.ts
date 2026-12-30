@@ -166,6 +166,7 @@ const PROTOCOL_OP_IDENTIFIERS: ReadonlySet<string> = new Set([
   // ProtocolOpMap keys (`upstreams/core/runtime/src/pipeline/ops.ts`)
   'openaiChatCompletions',
   'openaiResponses',
+  'openaiResponsesInputTokens',
   'anthropicMessages',
   'anthropicMessagesCountTokens',
   'geminiGenerateContent',
@@ -188,6 +189,7 @@ const PROTOCOL_OP_IDENTIFIERS: ReadonlySet<string> = new Set([
   // Protocol op slugs
   'openai-chat-completions',
   'openai-responses',
+  'openai-responses-input-tokens',
   'anthropic-messages',
   'anthropic-messages-count-tokens',
   'gemini-generate-content',

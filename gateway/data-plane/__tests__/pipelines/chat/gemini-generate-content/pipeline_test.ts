@@ -4,7 +4,6 @@ import { renderGeminiGenerateContentError } from '../../../../src/pipelines/chat
 import { applyGeminiGenerateContentRoleCompatibility } from '../../../../src/pipelines/chat/gemini-generate-content/lib/shape.ts';
 import {
   DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
-  serializeBufferedHttpResponseBody,
   type CompiledGatewayHttpRoute,
   type GatewayServices,
   type InboundHttpRequestBody,
@@ -14,6 +13,7 @@ import {
   createTestPipelineEnv,
   makeTestUpstreamModel,
   rawHttpBodyFromInboundBody,
+  readInboundHttpResponseText,
   withUpstreamHandlers,
 } from '../../common/test-fixtures.ts';
 import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-catalog';
@@ -22,6 +22,7 @@ import { saveUpstreamForTest, tokenCountsFromUsage } from '@floway-dev/gateway-r
 import { HttpTransportError } from '@floway-dev/http';
 import { createLazyText, isLazyText, type TextValue } from '@floway-dev/json-shared';
 import {
+  carryResources,
   compile,
   compose,
   createHostScope,
@@ -34,7 +35,7 @@ import {
   type LogEntry,
   type Result,
 } from '@floway-dev/pipeline';
-import { serializeSseFrame } from '@floway-dev/protocols/common';
+import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import type {
   GeminiGenerateContentPayload,
   GeminiGenerateContentStreamEvent,
@@ -49,12 +50,11 @@ import {
   upstreamSpace,
   type HttpTransportFailure,
   type OperationStreamError,
-  type OutboundHttpFramedResponse,
+  type OutboundHttpResponse,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
 
-const textDecoder = new TextDecoder();
 const jsonBody = (value: unknown): InboundHttpRequestBody => ({ kind: 'json', value });
 
 const makeUpstreamRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => ({
@@ -117,19 +117,8 @@ const runHttpEntry = async (
   }, services);
 
   const res = await call;
-  let bodyText: string;
   const { head, body } = res['inbound.http.response'];
-  if (body.kind === 'sse') {
-    const parts: string[] = [];
-    for await (const item of host.open(body.stream)) {
-      if (item.ok) parts.push(serializeSseFrame(item.value));
-    }
-    bodyText = parts.join('');
-  } else if (body.kind === 'bytes-stream') {
-    throw new Error('Unexpected bytes-stream response');
-  } else {
-    bodyText = textDecoder.decode(serializeBufferedHttpResponseBody(body) ?? new Uint8Array(0));
-  }
+  const bodyText = await readInboundHttpResponseText(host, body);
   host.cancel(call);
   host.close();
   await Promise.allSettled(bg);
@@ -193,11 +182,9 @@ describe('chat/gemini-generate-content pipeline', () => {
       // Pre-header panic response -> HTTP 500 Google RPC (AIP-193 INTERNAL) for both local and transport errors
       const panicResp = getCompiledDataPlane().httpRoutes.geminiGenerateContent.renderHostError({ kind: 'panic', error: new Error('gemini pre-header panic') })['inbound.http.response'];
       expect(panicResp.head.status).toBe(500);
-      expect(panicResp.body).toMatchObject({
-        kind: 'json',
-        value: {
-          error: { code: 500, status: 'INTERNAL', message: 'gemini pre-header panic' },
-        },
+      expect(panicResp.body).toBeInstanceOf(Uint8Array);
+      expect(JSON.parse(new TextDecoder().decode(panicResp.body!))).toMatchObject({
+        error: { code: 500, status: 'INTERNAL', message: 'gemini pre-header panic' },
       });
       const transportPanicResp = getCompiledDataPlane().httpRoutes.geminiGenerateContent.renderHostError({ kind: 'panic', error: new HttpTransportError(new Error('dial reset')) })['inbound.http.response'];
       expect(transportPanicResp.head.status).toBe(500);
@@ -354,21 +341,25 @@ describe('chat/gemini-generate-content pipeline', () => {
         defineTerminal({
           name: 'test:upstream:gemini-rpc-array-error:wire',
           response: {
-            'outbound.http.framed': required<Result<OutboundHttpFramedResponse, HttpTransportFailure>>(),
+            'outbound.http.response': required<Result<OutboundHttpResponse, HttpTransportFailure>>(),
           },
-          execute: async () => ({
-            'outbound.http.framed': ok({
-              kind: 'error-body' as const,
-              head: {
-                status: 400,
-                headers: [['content-type', 'application/json'], ['request-id', 'req_rpc_412']] as HttpHeaders,
-              },
-              body: {
-                kind: 'json' as const,
-                value: [{ error: { code: 412, status: 'FAILED_PRECONDITION', message: 'not ready' } }],
-              },
-            }),
-          }),
+          execute: async (_req, scope) => {
+            const payloadBytes = new TextEncoder().encode(
+              JSON.stringify([{ error: { code: 412, status: 'FAILED_PRECONDITION', message: 'not ready' } }]),
+            );
+            const body = createStream<Result<Uint8Array, HttpTransportFailure>>(scope, () => (async function* () {
+              yield ok(payloadBytes);
+            })());
+            return {
+              'outbound.http.response': carryResources(ok({
+                head: {
+                  status: 400,
+                  headers: [['content-type', 'application/json'], ['request-id', 'req_rpc_412']] as HttpHeaders,
+                },
+                body,
+              }), body),
+            };
+          },
         }),
       ],
     }));
@@ -522,12 +513,12 @@ describe('chat/gemini-generate-content pipeline', () => {
     ]);
 
     let observedAnthropicBeta: readonly string[] | undefined;
-    let observedSystem: unknown;
+    let observedAnthropicPayload: AnthropicMessagesPayload<TextValue> | undefined;
     await withUpstreamHandlers({
       custom: {
         anthropicMessagesCountTokens: async req => {
           observedAnthropicBeta = req.anthropicBeta;
-          observedSystem = req.payload.system;
+          observedAnthropicPayload = req.payload;
           return {
             response: operationOk({ status: 200, headers: [] }, { total_tokens: 33 }),
           };
@@ -539,12 +530,22 @@ describe('chat/gemini-generate-content pipeline', () => {
         body: jsonBody({
           model: 'models/claude-for-gem',
           systemInstruction: { parts: [{ text: 'You are terse.' }] },
+          generationConfig: {
+            maxOutputTokens: 256,
+            temperature: 0.5,
+            topP: 0.9,
+            topK: 40,
+            stopSequences: ['END'],
+          },
           contents: [{ role: 'user', parts: [{ text: 'count via anthropic' }] }],
         }),
       });
       expect(res.status).toBe(200);
       expect(observedAnthropicBeta).toEqual([]);
-      expect(observedSystem).toMatchObject([{ type: 'text', text: 'You are terse.' }]);
+      expect(observedAnthropicPayload?.system).toMatchObject([{ type: 'text', text: 'You are terse.' }]);
+      for (const forbidden of ['max_tokens', 'stream', 'temperature', 'top_p', 'top_k', 'stop_sequences'] as const) {
+        expect(forbidden in (observedAnthropicPayload ?? {})).toBe(false);
+      }
       expect(JSON.parse(res.bodyText)).toEqual({ totalTokens: 33 });
 
       const badToolRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {

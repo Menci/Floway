@@ -11,7 +11,6 @@ import {
   outputTokenQuantity,
   sumInputTokenQuantities,
   type DumpBlobBody,
-  type DumpBody,
   type DumpErrorMeta,
   type DumpMetadata,
   type DumpRecordId,
@@ -61,7 +60,6 @@ interface DumpResponseCaptureInput {
   readonly rawCaptured: boolean;
   readonly streamed?: boolean;
   readonly bytes: Uint8Array;
-  readonly encoding?: DumpBody['encoding'];
   readonly payloadBytes: number;
   readonly streamError: string | null;
 }
@@ -358,7 +356,6 @@ export class DumpAccumulator {
               body: {
                 kind: 'bytes',
                 bytes: response.bytes,
-                ...(response.encoding === undefined ? {} : { encoding: response.encoding }),
               },
               complete: response.streamError === null,
               error: response.streamError,

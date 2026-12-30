@@ -11,14 +11,11 @@ import {
   type Stream,
 } from '@floway-dev/pipeline';
 import type {
-  BufferedHttpBody,
   HttpMultipartPart,
-  SseWritableFrame,
 } from '@floway-dev/protocols/common';
 import type {
-  AbortedFailure,
-  HttpResponseBody,
   HttpResponseHead,
+  HttpTransportFailure,
   OperationError,
   OperationOk,
   OperationResponse,
@@ -64,8 +61,8 @@ export type InboundHttpRequestBody =
 
 // Inbound HTTP entry boundary: `inbound.http.raw` carries the lazy request
 // byte stream that `read-http-request` consumes into `inbound.http.body`
-// before protocol-specific `parse-http` runs; responses layer
-// `inbound.http.{framed,response}` opposite `outbound.http.{raw,framed}`.
+// before protocol-specific `parse-http` runs; `inbound.http.response` carries
+// the wire-byte response to the HTTP host opposite `outbound.http.response`.
 export interface InboundHttpRequest {
   'inbound.http.url': string;
   'inbound.http.method': string;
@@ -73,32 +70,29 @@ export interface InboundHttpRequest {
   'inbound.http.raw': InboundHttpRawBody;
 }
 
-type InboundHttpFramedBody =
-  | BufferedHttpBody
-  | {
-    readonly kind: 'sse';
-    readonly stream: Stream<SseWritableFrame, AbortedFailure>;
-    readonly keepAliveFrame?: SseWritableFrame;
-  }
-  | {
-    readonly kind: 'bytes-stream';
-    readonly stream: Stream<Uint8Array, AbortedFailure>;
-  };
-
-export interface InboundHttpFramedValue {
-  readonly head: HttpResponseHead;
-  readonly body: InboundHttpFramedBody;
-}
-
 export type InboundProtocolResponse = Result<OperationOk<unknown>, OperationError<unknown>>;
+
+export type InboundHttpResponseBody =
+  | Uint8Array
+  | Stream<Uint8Array, HttpTransportFailure>
+  | null;
 
 export interface InboundHttpResponseValue {
   readonly head: HttpResponseHead;
-  readonly body: HttpResponseBody<SseWritableFrame, AbortedFailure>;
+  readonly body: InboundHttpResponseBody;
 }
 
 export interface InboundHttpResponse {
   'inbound.http.response': InboundHttpResponseValue;
+}
+
+export interface InboundHttpBufferedResponseValue {
+  readonly head: HttpResponseHead;
+  readonly body: Uint8Array | null;
+}
+
+export interface InboundHttpBufferedResponse {
+  readonly 'inbound.http.response': InboundHttpBufferedResponseValue;
 }
 
 // Full-duplex WebSocket connection boundary: one upgrade maps to one pipeline
@@ -132,7 +126,6 @@ export interface GatewayRequest extends InboundHttpRequest {
 
 interface GatewayResponse extends InboundHttpResponse {
   'inbound.response': InboundProtocolResponse;
-  'inbound.http.framed': InboundHttpFramedValue;
   'inbound.http.earlyStreamCommitted': boolean;
   'outbound.dialStartedAt': number;
   upstreamTranslation: UpstreamTranslationMeta;

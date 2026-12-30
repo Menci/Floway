@@ -1,43 +1,109 @@
+import {
+  DEFAULT_BODY_SNIPPET_MAX_CHARS,
+  EMPTY_BODY_SNIPPET,
+  formatBodyTextSnippet,
+  parseBufferedHttpBody,
+} from '../http/body.ts';
 import type { HttpResponseHead, HttpTransportFailure } from '../http/types.ts';
-import type { Stream } from '@floway-dev/pipeline';
-import type { BufferedHttpBody, SseReadableFrame } from '@floway-dev/protocols/common';
+import {
+  err,
+  getHeader,
+  ok,
+  type Result,
+  type Scope,
+  type Stream,
+} from '@floway-dev/pipeline';
+import type { BufferedHttpBody } from '@floway-dev/protocols/common';
 
-export type AbortedFailure = Extract<HttpTransportFailure, { readonly kind: 'aborted' }>;
-
-// Pipeline-layer HTTP response bodies carrying linear `Stream` handles,
-// parameterized by both frame type and stream error type so inbound and
-// outbound contracts express their exact stream failure invariants.
-export type HttpResponseBody<
-  TFrame = SseReadableFrame,
-  TError = HttpTransportFailure,
-> =
-  | { readonly kind: 'sse'; readonly stream: Stream<TFrame, TError> }
-  | { readonly kind: 'bytes-stream'; readonly stream: Stream<Uint8Array, TError> }
-  | BufferedHttpBody;
-
-export interface OutboundHttpRawResponse {
+export interface OutboundHttpResponse {
   readonly head: HttpResponseHead;
   readonly body: Stream<Uint8Array, HttpTransportFailure> | null;
 }
 
-// Single-sum HTTP framing outcome emitted by `read-http-response` and consumed
-// by `decode-protocol-response`:
-// - `ok`: 2xx response head paired with an SSE or buffered body;
-// - `error-body`: non-2xx response head paired strictly with a buffered body;
-// - `body-error`: response head arrived, followed by a body-read failure.
-export type OutboundHttpFramedResponse =
-  | {
-    readonly kind: 'ok';
-    readonly head: HttpResponseHead;
-    readonly body: HttpResponseBody<SseReadableFrame, HttpTransportFailure>;
+const utf8Decoder = new TextDecoder();
+
+const concatByteChunks = (chunks: readonly Uint8Array[], totalBytes: number): Uint8Array => {
+  if (totalBytes === 0) return new Uint8Array(0);
+  if (chunks.length === 1) return chunks[0]!;
+  const out = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
   }
-  | {
-    readonly kind: 'error-body';
-    readonly head: HttpResponseHead;
-    readonly body: BufferedHttpBody;
+  return out;
+};
+
+export const readBufferedHttpResponseBody = async (
+  scope: Pick<Scope, 'open'>,
+  head: HttpResponseHead,
+  body: Stream<Uint8Array, HttpTransportFailure> | null,
+): Promise<Result<BufferedHttpBody, HttpTransportFailure>> => {
+  if (body === null) {
+    return ok({ kind: 'none' });
   }
-  | {
-    readonly kind: 'body-error';
-    readonly head: HttpResponseHead;
-    readonly error: HttpTransportFailure;
-  };
+
+  const reader = scope.open(body);
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    for await (const chunk of reader) {
+      if (!chunk.ok) {
+        return err(chunk.error);
+      }
+      if (chunk.value.byteLength > 0) {
+        chunks.push(chunk.value);
+        totalBytes += chunk.value.byteLength;
+      }
+    }
+  } finally {
+    reader.discard();
+  }
+
+  const contentType = getHeader(head.headers, 'content-type') ?? null;
+  return ok(parseBufferedHttpBody(concatByteChunks(chunks, totalBytes), contentType));
+};
+
+export const readBoundedHttpResponseSnippet = async (
+  scope: Pick<Scope, 'open'>,
+  body: Stream<Uint8Array, HttpTransportFailure> | null,
+  maxChars = DEFAULT_BODY_SNIPPET_MAX_CHARS,
+): Promise<Result<string, HttpTransportFailure>> => {
+  if (body === null) {
+    return ok(EMPTY_BODY_SNIPPET);
+  }
+
+  // 3-byte UTF-8 BOM + at most 3 UTF-8 bytes per UTF-16 code unit + 1 sentinel byte.
+  const maxBytes = maxChars * 3 + 4;
+  const reader = scope.open(body);
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  try {
+    for await (const chunk of reader) {
+      if (!chunk.ok) {
+        return err(chunk.error);
+      }
+      const value = chunk.value;
+      if (value.byteLength === 0) continue;
+
+      const remaining = maxBytes - totalBytes;
+      if (value.byteLength >= remaining) {
+        chunks.push(value.subarray(0, remaining));
+        totalBytes = maxBytes;
+        break;
+      }
+
+      chunks.push(value);
+      totalBytes += value.byteLength;
+    }
+  } finally {
+    reader.discard();
+  }
+
+  if (totalBytes === 0) {
+    return ok(EMPTY_BODY_SNIPPET);
+  }
+
+  return ok(formatBodyTextSnippet(utf8Decoder.decode(concatByteChunks(chunks, totalBytes)), maxChars));
+};

@@ -74,6 +74,45 @@ const requireMessageId = (item: OpenAIResponsesOutputItemEx): void => {
   }
 };
 
+const buildStatePolicy = (services: GatewayServices) => ({
+  apiKeyId: services.auth.apiKey.id,
+  retentionSeconds: services.auth.clientSettings.openaiResponsesRetentionSeconds.value,
+  contentHasher: responsesContentHasherFor(services.auth),
+});
+
+const hydrateSessionWithStore = async <
+  TPayload extends Pick<CanonicalOpenAIResponsesPayload<TextValue>, 'input' | 'previous_response_id' | 'store'>,
+>(
+  originalPayload: TPayload,
+  store: OpenAIResponsesStatefulStore,
+  services: GatewayServices,
+  inputItemsToStage: TPayload['input'],
+): Promise<
+  | { readonly ok: true; readonly hydratedPayload: TPayload }
+  | { readonly ok: false; readonly error: OpenAIResponsesSessionError }
+> => {
+  const expanded = await expandPreviousResponseId(originalPayload, store);
+  if (!expanded.ok) {
+    services.dump?.error('gateway');
+    return {
+      ok: false,
+      error: { kind: 'previous_response_not_found', previousResponseId: expanded.previousResponseId },
+    };
+  }
+
+  await store.loadInputItems(expanded.payload.input, inputItemsToStage);
+  const hydrated = hydrateOpenAIResponsesPayload(expanded.payload, store);
+  if (!hydrated.ok) {
+    services.dump?.error('gateway');
+    return {
+      ok: false,
+      error: { kind: 'item_not_found', itemId: hydrated.itemId },
+    };
+  }
+
+  return { ok: true, hydratedPayload: hydrated.payload };
+};
+
 export const resolveSessionInput = async <
   TPayload extends Pick<CanonicalOpenAIResponsesPayload<TextValue>, 'input' | 'previous_response_id' | 'store'>,
 >(
@@ -90,11 +129,7 @@ export const resolveSessionInput = async <
   }
   | { readonly ok: false; readonly error: OpenAIResponsesSessionError }
 > => {
-  const statePolicy = {
-    apiKeyId: services.auth.apiKey.id,
-    retentionSeconds: services.auth.clientSettings.openaiResponsesRetentionSeconds.value,
-    contentHasher: responsesContentHasherFor(services.auth),
-  };
+  const statePolicy = buildStatePolicy(services);
   const store = wsSession !== undefined
     ? wsSession.createStore(
         services.gatewayRepo,
@@ -111,24 +146,8 @@ export const resolveSessionInput = async <
         services.fileStore,
       );
 
-  const expanded = await expandPreviousResponseId(originalPayload, store);
-  if (!expanded.ok) {
-    services.dump?.error('gateway');
-    return {
-      ok: false,
-      error: { kind: 'previous_response_not_found', previousResponseId: expanded.previousResponseId },
-    };
-  }
-
-  await store.loadInputItems(expanded.payload.input, originalPayload.input);
-  const hydrated = hydrateOpenAIResponsesPayload(expanded.payload, store);
-  if (!hydrated.ok) {
-    services.dump?.error('gateway');
-    return {
-      ok: false,
-      error: { kind: 'item_not_found', itemId: hydrated.itemId },
-    };
-  }
+  const hydrated = await hydrateSessionWithStore(originalPayload, store, services, originalPayload.input);
+  if (!hydrated.ok) return hydrated;
 
   // Stage user-supplied items from the original payload (not the expanded
   // `item_reference` prefix) so the next snapshot appends only new user items.
@@ -138,9 +157,28 @@ export const resolveSessionInput = async <
     ok: true,
     session: {
       store,
-      hydratedPayload: hydrated.payload,
+      hydratedPayload: hydrated.hydratedPayload,
     },
   };
+};
+
+export const hydrateSessionInputReadOnly = async <
+  TPayload extends Pick<CanonicalOpenAIResponsesPayload<TextValue>, 'input' | 'previous_response_id' | 'store'>,
+>(
+  originalPayload: TPayload,
+  services: GatewayServices,
+): Promise<
+  | { readonly ok: true; readonly hydratedPayload: TPayload }
+  | { readonly ok: false; readonly error: OpenAIResponsesSessionError }
+> => {
+  const store = createOpenAIResponsesHttpStore(
+    services.gatewayRepo,
+    buildStatePolicy(services),
+    services.startedAt,
+    false,
+    services.fileStore,
+  );
+  return await hydrateSessionWithStore(originalPayload, store, services, []);
 };
 
 // Shared per-turn output item & snapshot committer used by both the HTTP

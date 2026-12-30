@@ -23,6 +23,7 @@ test('admin writes global client settings and non-admin reads global alongside o
       earlyStreamResponse: { mode: 'per-protocol', protocols: { openaiResponses: true } },
       streamItemSerialization: 'always',
       openaiResponsesPingKeepAlive: true,
+      anthropicMessagesSafeguardsModels: ['decision-guard', 'claude-haiku-.*'],
       codexAutoApprovalModels: ['gpt-.*-luna', 'codex-auto-review'],
     }),
   });
@@ -34,6 +35,7 @@ test('admin writes global client settings and non-admin reads global alongside o
       earlyStreamResponse: { mode: 'per-protocol', protocols: { openaiResponses: true } },
       streamItemSerialization: 'always',
       openaiResponsesPingKeepAlive: true,
+      anthropicMessagesSafeguardsModels: ['decision-guard', 'claude-haiku-.*'],
       codexAutoApprovalModels: ['gpt-.*-luna', 'codex-auto-review'],
     },
   });
@@ -47,6 +49,7 @@ test('admin writes global client settings and non-admin reads global alongside o
       earlyStreamResponse: { mode: 'per-protocol', protocols: { anthropicMessages: true } },
       streamItemSerialization: 'auto',
       openaiResponsesPingKeepAlive: false,
+      anthropicMessagesSafeguardsModels: [],
       codexAutoApprovalModels: [],
     }),
   });
@@ -58,6 +61,7 @@ test('admin writes global client settings and non-admin reads global alongside o
       earlyStreamResponse: { mode: 'per-protocol', protocols: { anthropicMessages: true } },
       streamItemSerialization: 'auto',
       openaiResponsesPingKeepAlive: false,
+      anthropicMessagesSafeguardsModels: [],
       codexAutoApprovalModels: [],
     },
   });
@@ -73,6 +77,7 @@ test('admin writes global client settings and non-admin reads global alongside o
       earlyStreamResponse: { mode: 'per-protocol', protocols: { openaiResponses: true } },
       streamItemSerialization: 'always',
       openaiResponsesPingKeepAlive: true,
+      anthropicMessagesSafeguardsModels: ['decision-guard', 'claude-haiku-.*'],
       codexAutoApprovalModels: ['gpt-.*-luna', 'codex-auto-review'],
     },
     user: {
@@ -81,6 +86,7 @@ test('admin writes global client settings and non-admin reads global alongside o
       earlyStreamResponse: { mode: 'per-protocol', protocols: { anthropicMessages: true } },
       streamItemSerialization: 'auto',
       openaiResponsesPingKeepAlive: false,
+      anthropicMessagesSafeguardsModels: [],
       codexAutoApprovalModels: [],
     },
   });
@@ -142,4 +148,10 @@ test('PUT /api/users/me/client-settings allows admin key, rejects API key, and r
     });
     expect(res.status).toBe(400);
   }
+  const invalidSafeguards = await requestApp('/api/users/me/client-settings', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json', 'x-floway-session': userSession },
+    body: JSON.stringify({ anthropicMessagesSafeguardsModels: ['('] }),
+  });
+  expect(invalidSafeguards.status).toBe(400);
 });

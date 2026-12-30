@@ -100,6 +100,8 @@ export interface OpenAIResponsesPayloadEx extends Omit<OpenAIResponsesPayload, '
   presence_penalty?: MaybeRaw<number> | null;
   // https://github.com/openai/openai-openapi/blob/db14b6e1712aaf5265cf5a6871adff7a9c61d31c/openapi.yaml#L32752-L32757
   frequency_penalty?: MaybeRaw<number> | null;
+  // https://github.com/openai/openai-node/blob/096a624208e32de2225483617753695bb11c5768/src/resources/responses/input-tokens.ts#L81-L86
+  personality?: string | null;
 }
 
 // Canonical inputs include documented provider extensions and normalized message discriminators.
@@ -1071,6 +1073,11 @@ export {
 } from './tools.ts';
 
 export { type CanonicalOpenAIResponsesCompactPayload, type OpenAIResponsesCompactionResultEx, type OpenAIResponsesStoredItem, type OpenAIResponsesCompactPayloadEx, toCompactPayloadShape, isOpenAIResponsesCompactionItem } from './compact.ts';
+export {
+  toOpenAIResponsesInputTokensPayloadShape,
+  type OpenAIResponsesInputTokensResult,
+  type OpenAIResponsesInputTokensResultEx,
+} from './input-tokens.ts';
 export { buildOpenAIResponsesWebSocketBody } from './websocket.ts';
 export { openaiResponsesCompactionToEvents, openaiResponsesResultToEvents } from './from-result.ts';
 export { imageGenerationCallLifecycleEvents } from './image-generation-lifecycle.ts';
@@ -1103,7 +1110,11 @@ export {
 } from './reassemble.ts';
 export { openaiResponsesProtocolFrameToSSEFrame } from './to-sse.ts';
 
-export { canonicalizeOpenAIResponsesPayload, isCodexAudioReference } from './canonicalize-payload.ts';
+export {
+  canonicalizeOpenAIResponsesPayload,
+  isCodexAudioReference,
+  type CanonicalizeOpenAIResponsesOptions,
+} from './canonicalize-payload.ts';
 export {
   OPENAI_RESPONSES_ITEM_SPILL_SCHEMA,
   OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA,

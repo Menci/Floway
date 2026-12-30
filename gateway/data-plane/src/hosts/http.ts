@@ -5,17 +5,17 @@ import {
   createAfterDrainRegistry,
   createGatewayServices,
   filterResponseHeaders,
-  serializeBufferedHttpResponseBody,
+  toOwnedBytes,
   type AfterDrainRegistry,
   type DataPlaneWithUpstreamKind,
   type GatewayAuth,
   type GatewayServices,
   type HostErrorRenderer,
   type InboundHttpBodyReadError,
+  type InboundHttpBufferedResponse,
   type InboundHttpRawBody,
   type InboundHttpRequest,
   type InboundHttpResponse,
-  type InboundHttpResponseValue,
 } from '../pipelines/common/index.ts';
 import { DumpAccumulator } from '@floway-dev/gateway-dump';
 import {
@@ -37,6 +37,7 @@ import {
   filterHeaders,
   headersFromWebHeaders,
   headersToPlainEntries,
+  isStream,
   ok,
   type CompiledPipeline,
   type HostScope,
@@ -44,10 +45,7 @@ import {
   type Result,
 } from '@floway-dev/pipeline';
 import type { BackgroundScheduler } from '@floway-dev/platform';
-import { serializeSseFrame } from '@floway-dev/protocols/common';
 import { UpstreamContractError } from '@floway-dev/upstream';
-
-const textEncoder = new TextEncoder();
 
 const FLOWAY_AUTH_HEADERS = [
   'authorization',
@@ -73,13 +71,10 @@ export const webHeaderPairs = (headers: Headers): Array<[string, string]> => {
 const allowsBody = (status: number): boolean =>
   status !== 204 && status !== 205 && status !== 304 && (status < 100 || status >= 200);
 
-export const renderBufferedInboundHttpResponse = (response: InboundHttpResponse): Response => {
+export const renderBufferedInboundHttpResponse = (response: InboundHttpBufferedResponse): Response => {
   const { head, body } = response['inbound.http.response'];
-  if (body.kind === 'sse' || body.kind === 'bytes-stream') {
-    throw new Error('renderHostError must return a buffered InboundHttpResponse');
-  }
   const headers = headersToPlainEntries(head.headers);
-  const allowedBytes = allowsBody(head.status) ? serializeBufferedHttpResponseBody(body) : null;
+  const allowedBytes = allowsBody(head.status) && body !== null ? toOwnedBytes(body) : null;
   return new Response(allowedBytes, {
     status: head.status,
     headers: new Headers(headers),
@@ -99,44 +94,6 @@ export const createDataPlaneAuthMiddleware = (
     return renderBufferedInboundHttpResponse(resolveRenderHostError(c)({ kind: 'authorization_failed', failure }));
   }
   await next();
-};
-
-type StreamChunkStep =
-  | { readonly kind: 'done' }
-  | { readonly kind: 'aborted' }
-  | { readonly kind: 'chunk'; readonly chunk: Uint8Array };
-
-interface ResponseChunkReader {
-  readonly next: () => Promise<StreamChunkStep>;
-  readonly discard: () => void;
-}
-
-const openResponseChunkReader = (
-  host: HostScope,
-  body: Extract<InboundHttpResponseValue['body'], { readonly kind: 'sse' | 'bytes-stream' }>,
-): ResponseChunkReader => {
-  if (body.kind === 'sse') {
-    const sse = host.open(body.stream);
-    return {
-      next: async () => {
-        const step = await sse.next();
-        if (step.done) return { kind: 'done' };
-        if (!step.value.ok) return { kind: 'aborted' };
-        return { kind: 'chunk', chunk: textEncoder.encode(serializeSseFrame(step.value.value)) };
-      },
-      discard: () => sse.discard(),
-    };
-  }
-  const bytes = host.open(body.stream);
-  return {
-    next: async () => {
-      const step = await bytes.next();
-      if (step.done) return { kind: 'done' };
-      if (!step.value.ok) return { kind: 'aborted' };
-      return { kind: 'chunk', chunk: step.value.value };
-    },
-    discard: () => bytes.discard(),
-  };
 };
 
 const createInboundRawBodyStream = (
@@ -362,9 +319,6 @@ export const servePipelineHttp = async (
 
     const panicRes = options.renderHostError({ kind: 'panic', error });
     const { head: panicHead, body: panicBody } = panicRes['inbound.http.response'];
-    if (panicBody.kind === 'sse' || panicBody.kind === 'bytes-stream') {
-      throw new Error('renderHostError must return a buffered InboundHttpResponse');
-    }
 
     const panicHeaders = headersToPlainEntries(panicHead.headers);
     if (error instanceof UpstreamContractError && error.headers !== undefined) {
@@ -372,8 +326,8 @@ export const servePipelineHttp = async (
         ...headersToPlainEntries(filterResponseHeaders(error.headers, { stripContentType: true })),
       );
     }
-    const allowedBytes = allowsBody(panicHead.status)
-      ? serializeBufferedHttpResponseBody(panicBody)
+    const allowedBytes = allowsBody(panicHead.status) && panicBody !== null
+      ? toOwnedBytes(panicBody)
       : null;
 
     if (dump !== null) {
@@ -401,7 +355,7 @@ export const servePipelineHttp = async (
   if (clientAbortController.signal.aborted) {
     cleanupInboundAbort();
     // Cancelling the call aborts its child signal and discards any transferred
-    // resources (including an unopened SSE stream) in abort-first order.
+    // resources (including an unopened byte stream) in abort-first order.
     host.cancel(call);
     host.close();
     submitPreHeadDisconnectPostWork();
@@ -413,12 +367,12 @@ export const servePipelineHttp = async (
   const wireLines = headersToPlainEntries(headers);
   const responseHeaders = new Headers(wireLines);
 
-  if (body.kind !== 'sse' && body.kind !== 'bytes-stream') {
+  if (!isStream(body)) {
     cleanupInboundAbort();
     host.cancel(call);
     host.close();
 
-    const allowedBytes = allowsBody(status) ? serializeBufferedHttpResponseBody(body) : null;
+    const allowedBytes = allowsBody(status) && body !== null ? toOwnedBytes(body) : null;
     submitPostRequestWrite(dump, () => {
       const capturedBytes = allowedBytes ?? new Uint8Array(0);
       return {
@@ -436,7 +390,7 @@ export const servePipelineHttp = async (
 
   if (!allowsBody(status)) {
     cleanupInboundAbort();
-    // Cancelling the call aborts its child signal before discarding `body.stream`.
+    // Cancelling the call aborts its child signal before discarding `body`.
     host.cancel(call);
     host.close();
     submitPostRequestWrite(dump, () => ({
@@ -451,8 +405,7 @@ export const servePipelineHttp = async (
     return new Response(null, { status, headers: responseHeaders });
   }
 
-  const isSse = body.kind === 'sse';
-  const chunkReader = openResponseChunkReader(host, body);
+  const reader = host.open(body);
   const capturedChunks: Uint8Array[] = [];
   let totalBytes = 0;
   let streamError: string | null = null;
@@ -476,7 +429,7 @@ export const servePipelineHttp = async (
     // Cancel the call before discarding the reader so every producer under its
     // child signal observes `signal.aborted === true` before drain-to-EOF runs.
     host.cancel(call);
-    chunkReader.discard();
+    reader.discard();
     host.close();
     submitPostRequestWrite(dump, () => ({
       status,
@@ -484,7 +437,6 @@ export const servePipelineHttp = async (
       rawCaptured: true,
       streamed: true,
       bytes: concatByteChunks(capturedChunks, totalBytes),
-      ...(isSse ? { encoding: 'utf8' as const } : {}),
       payloadBytes: totalBytes,
       streamError,
     }), afterDrain, () => host.drainBackground(), waitUntil);
@@ -507,27 +459,37 @@ export const servePipelineHttp = async (
     pull: async controller => {
       try {
         while (true) {
-          const step = await chunkReader.next();
+          const step = await reader.next();
           if (tornDown) return;
-          if (step.kind === 'done') {
+          if (step.done) {
             streamController = null;
             teardown();
             controller.close();
             return;
           }
-          if (step.kind === 'aborted') {
+          const item = step.value;
+          if (!item.ok) {
+            if (item.error.kind === 'transport') {
+              streamError = item.error.error.message;
+              dump?.failed(item.error.error);
+              streamController = null;
+              teardown();
+              controller.error(item.error.error);
+              return;
+            }
             streamError = 'Stream aborted';
             streamController = null;
             teardown();
             controller.close();
             return;
           }
-          if (step.chunk.byteLength === 0) continue;
+          const chunk = item.value;
+          if (chunk.byteLength === 0) continue;
           if (dump !== null) {
-            capturedChunks.push(step.chunk.slice());
-            totalBytes += step.chunk.byteLength;
+            capturedChunks.push(chunk.slice());
+            totalBytes += chunk.byteLength;
           }
-          controller.enqueue(step.chunk);
+          controller.enqueue(chunk);
           return;
         }
       } catch (error) {

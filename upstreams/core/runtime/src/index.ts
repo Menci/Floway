@@ -40,6 +40,7 @@ export {
 
 export { UpstreamContractError } from './http/types.ts';
 export type {
+  AbortedFailure,
   HttpCapture,
   HttpCaptureRecorder,
   HttpCaptureRequest,
@@ -98,6 +99,7 @@ export {
   abortedError,
   isUnauthorizedOperationResponse,
   operationOk,
+  operationResponseHead,
   protocolError,
   rawError,
   transportError,
@@ -108,10 +110,7 @@ export type {
 } from './pipeline/error.ts';
 
 export type {
-  AbortedFailure,
-  HttpResponseBody,
-  OutboundHttpFramedResponse,
-  OutboundHttpRawResponse,
+  OutboundHttpResponse,
 } from './pipeline/http.ts';
 
 export { attachAnthropicBetaHeaderStage } from './pipeline/stages/attach-anthropic-beta-header.ts';
@@ -127,11 +126,6 @@ export { createSendOpenAIResponsesWebSocketStage } from './pipeline/stages/send-
 export type { WebSocketControlEventHandler } from './pipeline/stages/send-openai-responses-websocket.ts';
 
 export {
-  readBytesStreamHttpResponseStage,
-  readHttpResponseStage,
-} from './pipeline/stages/read-http-response.ts';
-
-export {
   createDecodeOpenAIResponsesStage,
   createDecodeProtocolResponseStage,
 } from './pipeline/stages/decode-protocol-response.ts';
@@ -145,6 +139,7 @@ export type {
 
 export { PROTOCOL_OPS } from './pipeline/ops.ts';
 export type {
+  DecodeProtocolRawStreamFn,
   DecodeProtocolStreamFn,
   OpenAIResponsesAction,
   OperationStreamError,

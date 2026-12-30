@@ -7,7 +7,6 @@ import {
   normalizeVendorQwenOutbound,
 } from '../../../../src/pipelines/chat/openai-chat-completions/lib/shape.ts';
 import {
-  serializeBufferedHttpResponseBody,
   type CompiledGatewayHttpRoute,
   type GatewayServices,
   type InboundHttpRequestBody,
@@ -17,6 +16,7 @@ import {
   createTestPipelineEnv,
   makeTestUpstreamModel,
   rawHttpBodyFromInboundBody,
+  readInboundHttpResponseText,
   withUpstreamHandlers,
 } from '../../common/test-fixtures.ts';
 import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-catalog';
@@ -35,7 +35,6 @@ import {
 import type {
   AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
-import { serializeSseFrame } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentPayload,
   GeminiGenerateContentStreamEvent,
@@ -57,7 +56,6 @@ import {
 } from '@floway-dev/upstream';
 import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
 
-const textDecoder = new TextDecoder();
 const jsonBody = (value: unknown): InboundHttpRequestBody => ({ kind: 'json', value });
 
 const makeUpstreamRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => ({
@@ -118,19 +116,8 @@ const runHttpEntry = async (
   }, services);
 
   const res = await call;
-  let bodyText: string;
   const { head, body } = res['inbound.http.response'];
-  if (body.kind === 'sse') {
-    const parts: string[] = [];
-    for await (const item of host.open(body.stream)) {
-      if (item.ok) parts.push(serializeSseFrame(item.value));
-    }
-    bodyText = parts.join('');
-  } else if (body.kind === 'bytes-stream') {
-    throw new Error('Unexpected bytes-stream response');
-  } else {
-    bodyText = textDecoder.decode(serializeBufferedHttpResponseBody(body) ?? new Uint8Array(0));
-  }
+  const bodyText = await readInboundHttpResponseText(host, body);
   host.cancel(call);
   host.close();
   await Promise.allSettled(bg);

@@ -44,6 +44,7 @@ export const apiDocsEndpoints = [
   endpoint('openaiChatCompletions', { group: 'generation', name: 'openAiChat', docs: `${openAi}/chat/create` }),
   endpoint('openaiResponses', { group: 'generation', name: 'openAiResponses', docs: `${openAi}/responses/create` }),
   endpoint('openaiResponsesCompact', { group: 'generation', name: 'openAiCompact', docs: `${openAi}/responses/compact` }),
+  endpoint('openaiResponsesInputTokens', { group: 'generation', name: 'openAiResponsesInputTokens', docs: 'https://developers.openai.com/api/reference/resources/responses/subresources/input_tokens/methods/count' }),
   endpoint('openaiResponsesWebSocket', { group: 'generation', name: 'openAiResponsesWs', docs: 'https://developers.openai.com/api/docs/guides/websocket-mode' }),
   endpoint('anthropicMessages', { group: 'generation', name: 'anthropicMessages', docs: 'https://docs.anthropic.com/en/api/messages' }),
   endpoint('anthropicMessagesCountTokens', { group: 'generation', name: 'anthropicCount', docs: 'https://docs.anthropic.com/en/api/messages-count-tokens' }),

@@ -33,6 +33,7 @@ export const CLAUDE_CODE_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   openaiResponsesStore: 'preserve',
   openaiResponsesPersistentEffort: { preset: 'off' },
   anthropicMessagesWebSearch: 'native',
+  anthropicMessagesSafeguards: 'native',
   anthropicMessagesStripBillingAttribution: false,
   geminiGenerateContentWebSearch: 'native',
   geminiGenerateContentUrlContext: 'native',

@@ -6,7 +6,6 @@ import {
   createRetainOnClientDisconnectStage,
   createStampResponseIdStage,
   defineHttpRoute,
-  encodeHttpStage,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -81,7 +80,6 @@ export const openaiCompletionsRoute = defineHttpRoute(
     stages: [
       readHttpRequestStage,
       parseOpenAICompletionsHttpStage,
-      encodeHttpStage,
       encodeOpenAICompletionsResponseStage,
       createEarlyStreamStage('openaiCompletions', {
         toErrorEvent: operationErrorToOpenAIErrorEvent,

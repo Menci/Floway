@@ -15,6 +15,7 @@ import {
   stripCacheControlExtensions,
   stripEagerInputStreaming,
   stripKnownSpeed,
+  stripSafeguards,
 } from './lib/payload.ts';
 import { copilotAnthropicMessagesApplyIdentityStage } from './stages/apply-identity.ts';
 import { copilotAnthropicMessagesHandleSpeedStage } from './stages/handle-speed.ts';
@@ -30,7 +31,6 @@ import {
   attachAnthropicBetaHeaderStage,
   createDecodeProtocolResponseStage,
   protocolOpSpaces,
-  readHttpResponseStage,
   sendHttpStage,
   UPSTREAM_ANTHROPIC_REQUEST,
   PROTOCOL_OPS,
@@ -56,8 +56,10 @@ export const copilotAnthropicMessagesPipeline = compose({
     copilotAnthropicMessagesNormalizeBetaStage,
     copilotAuthenticateRequestStage,
     createCopilotBuildHttpRequestStage('anthropicMessages', ({ model, payload }) => {
-      const wireBody = stripEagerInputStreaming(
-        stripCacheControlExtensions(applyTopLevelCacheControl(stripKnownSpeed(payload).body)),
+      const wireBody = stripSafeguards(
+        stripEagerInputStreaming(
+          stripCacheControlExtensions(applyTopLevelCacheControl(stripKnownSpeed(payload).body)),
+        ),
       );
       return {
         path: '/v1/messages',
@@ -69,9 +71,8 @@ export const copilotAnthropicMessagesPipeline = compose({
     attachAnthropicBetaHeaderStage,
     copilotAnthropicMessagesApplyIdentityStage,
     copilotAnthropicMessagesRewriteContextErrorStage,
-    createDecodeProtocolResponseStage('anthropicMessages'),
     copilotCaptureQuotaStage,
-    readHttpResponseStage,
+    createDecodeProtocolResponseStage('anthropicMessages'),
     sendHttpStage,
   ],
 });
@@ -93,9 +94,8 @@ export const copilotAnthropicMessagesCountTokensPipeline = compose({
       body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
     })),
     attachAnthropicBetaHeaderStage,
-    createDecodeProtocolResponseStage('anthropicMessagesCountTokens'),
     copilotCaptureQuotaStage,
-    readHttpResponseStage,
+    createDecodeProtocolResponseStage('anthropicMessagesCountTokens'),
     sendHttpStage,
   ],
 });

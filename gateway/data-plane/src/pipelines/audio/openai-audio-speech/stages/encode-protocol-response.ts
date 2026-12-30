@@ -1,26 +1,30 @@
 import {
-  abortedOperationStreamReason,
-  frameSseStream,
-  isAbortedOperationStreamError,
-  operationStreamErrorToError,
+  filterResponseHeaders,
   renderOperationErrorResponse,
   type GatewayServices,
-  type InboundHttpFramedValue,
+  type InboundHttpResponseValue,
 } from '../../../common/index.ts';
+import {
+  encodeBufferedHttpResponseValue,
+  encodeRawByteStream,
+  inboundHttpResponseValue,
+  sseResponseHeaders,
+} from '../../../common/lib/http-response.ts';
 import {
   encodeOpenAISseFailure,
   wrapNonJsonApiError,
 } from '../../../common/lib/openai-errors.ts';
 import {
-  carryResources,
-  createStream,
+  encodeSseByteStream,
+  SSE_COMMENT_KEEP_ALIVE_FRAME,
+} from '../../../common/lib/sse-stream.ts';
+import {
   defineStep,
-  err,
   getHeader,
-  ok,
+  optional,
   required,
   service,
-  type Result,
+  setHeader,
 } from '@floway-dev/pipeline';
 import {
   eventFrame,
@@ -28,7 +32,7 @@ import {
   openaiErrorPayloadMessage,
 } from '@floway-dev/protocols/common';
 import type { OpenAIAudioSpeechStreamItem } from '@floway-dev/protocols/openai-audio';
-import type { AbortedFailure, ProtocolOperationResult } from '@floway-dev/upstream';
+import type { ProtocolOperationResult } from '@floway-dev/upstream';
 
 export const encodeOpenAIAudioSpeechResponseStage = defineStep({
   name: 'gateway:openai-audio-speech:encode-protocol-response',
@@ -36,28 +40,39 @@ export const encodeOpenAIAudioSpeechResponseStage = defineStep({
   response: {
     needs: {
       response: required<ProtocolOperationResult<'openaiAudioSpeech'>>(),
+      'inbound.http.earlyStreamCommitted': optional<boolean>(),
     },
-    consumes: ['response'],
+    consumes: ['response', 'inbound.http.earlyStreamCommitted'],
     provides: {
-      'inbound.http.framed': required<InboundHttpFramedValue>(),
+      'inbound.http.response': required<InboundHttpResponseValue>(),
     },
   },
   execute: async (req, scope) => {
-    const { response, ...rest } = await scope.next(req);
+    const {
+      response,
+      'inbound.http.earlyStreamCommitted': earlyStreamCommitted,
+      ...rest
+    } = await scope.next(req);
     if (!response.ok) {
+      const rendered = renderOperationErrorResponse(response.error, {
+        wrapNonJson: wrapNonJsonApiError,
+      });
       return {
         ...rest,
-        'inbound.http.framed': renderOperationErrorResponse(response.error, {
-          wrapNonJson: wrapNonJsonApiError,
-        }),
+        'inbound.http.response': encodeBufferedHttpResponseValue(rendered.head, rendered.body),
       };
     }
 
     const { head, body } = response.value;
-    const isSse = isEventStreamMediaType(getHeader(head.headers, 'content-type'));
+    const isSse = earlyStreamCommitted === true
+      || isEventStreamMediaType(getHeader(head.headers, 'content-type'));
 
     if (isSse) {
-      const sseStream = frameSseStream<OpenAIAudioSpeechStreamItem>(
+      const baseSseHeaders = sseResponseHeaders(head.headers);
+      const headers = earlyStreamCommitted === true
+        ? setHeader(baseSseHeaders, 'x-accel-buffering', 'no')
+        : baseSseHeaders;
+      const sseStream = encodeSseByteStream<OpenAIAudioSpeechStreamItem>(
         scope,
         body,
         () => ({
@@ -74,54 +89,31 @@ export const encodeOpenAIAudioSpeechResponseStage = defineStep({
           },
           onError: (error, producer) => [encodeOpenAISseFailure(error, producer.services.dump)],
         }),
+        SSE_COMMENT_KEEP_ALIVE_FRAME,
+        { flushOnStart: earlyStreamCommitted === true },
       );
       return {
         ...rest,
-        'inbound.http.framed': carryResources(
-          {
-            head,
-            body: { kind: 'sse' as const, stream: sseStream },
-          },
-          sseStream,
-        ),
+        'inbound.http.response': inboundHttpResponseValue({ status: head.status, headers }, sseStream),
       };
     }
 
-    const audioStream = createStream<Result<Uint8Array, AbortedFailure>, typeof scope>(
+    const audioStream = encodeRawByteStream(
       scope,
-      producer => (async function* () {
-        const reader = producer.open(body);
-        try {
-          for await (const item of reader) {
-            if (!item.ok) {
-              if (isAbortedOperationStreamError(item.error) || producer.signal.aborted) {
-                const reason = abortedOperationStreamReason(item.error) ?? producer.signal.reason;
-                yield err(reason === undefined ? { kind: 'aborted' } : { kind: 'aborted', reason });
-                return;
-              }
-              const failure = operationStreamErrorToError(item.error);
-              producer.services.dump?.failed(failure);
-              throw failure;
-            }
-            if (item.value.kind !== 'audio') {
-              throw new Error('Received SSE item on a raw OpenAI Audio Speech byte stream');
-            }
-            yield ok(item.value.chunk);
-          }
-        } finally {
-          reader.discard();
+      body,
+      'Mid-stream panic while encoding OpenAI Audio Speech audio stream',
+      item => {
+        if (item.kind !== 'audio') {
+          throw new Error('Received SSE item on a raw OpenAI Audio Speech byte stream');
         }
-      })(),
-      { moveResources: [body] },
+        return item.chunk;
+      },
     );
 
     return {
       ...rest,
-      'inbound.http.framed': carryResources(
-        {
-          head,
-          body: { kind: 'bytes-stream' as const, stream: audioStream },
-        },
+      'inbound.http.response': inboundHttpResponseValue(
+        { status: head.status, headers: filterResponseHeaders(head.headers) },
         audioStream,
       ),
     };

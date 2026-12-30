@@ -42,7 +42,6 @@ export {
 export {
   inboundHttpResponseValue,
   jsonErrorHttpResponse,
-  serializeBufferedHttpResponseBody,
   toOwnedBytes,
 } from './lib/http-response.ts';
 export {
@@ -63,7 +62,10 @@ export {
   type MeteringUsageOptions,
   type StreamUsageAccumulator,
 } from './lib/metering.ts';
-export { frameSseStream, type SseStreamHandlers } from './lib/sse-stream.ts';
+export {
+  SSE_COMMENT_KEEP_ALIVE_FRAME,
+  type SseStreamHandlers,
+} from './lib/sse-stream.ts';
 export { truncatePreservingCodePoints } from './lib/text.ts';
 export { translateUpstreamError } from './lib/translate-error.ts';
 export { bridgeTranslatedStream } from './lib/translate-stream.ts';
@@ -92,7 +94,7 @@ export {
   type GatewayServices,
   type GatewayWebSocketServices,
   type InboundHttpBodyReadError,
-  type InboundHttpFramedValue,
+  type InboundHttpBufferedResponse,
   type InboundHttpRawBody,
   type InboundHttpRequest,
   type InboundHttpRequestBody,
@@ -125,7 +127,6 @@ export {
   EARLY_STREAM_GRACE_PERIOD_MS,
   type EarlyStreamStageOptions,
 } from './stages/early-stream.ts';
-export { encodeHttpStage } from './stages/encode-http.ts';
 export {
   createEncodeInboundProtocolResponseStage,
   createEncodeProtocolResponseStage,

@@ -25,7 +25,6 @@ import {
   decodeJsonObjectFromBufferedBody,
   formatBufferedBodySnippet,
   protocolOpSpaces,
-  readHttpResponseStage,
   sendHttpStage,
   transportError,
   UpstreamContractError,
@@ -102,12 +101,11 @@ export const copilotOpenAIResponsesPipeline = compose({
       };
     }),
     copilotOpenAIResponsesGuardWhitespaceStage,
+    copilotCaptureQuotaStage,
     createDecodeOpenAIResponsesStage({
       name: `copilot:${PROTOCOL_OPS.openaiResponses.slug}:decode-protocol-response`,
       compact: decodeCopilotCompactionResult,
     }),
-    copilotCaptureQuotaStage,
-    readHttpResponseStage,
     sendHttpStage,
   ],
 });
