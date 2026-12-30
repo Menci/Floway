@@ -10,7 +10,6 @@ import {
   runFailoverStage,
   type GatewayServices,
 } from '../../../common/index.ts';
-import { renderOpenAIHostError } from '../../../common/lib/openai-errors.ts';
 import { anthropicMessagesCountTokensTarget } from '../../anthropic-messages/target.ts';
 import {
   affinityCodecFor,
@@ -28,6 +27,7 @@ import {
   openaiResponsesMissingModelError,
   openaiResponsesRoutingUnavailableError,
   openaiResponsesUnsupportedModelError,
+  renderOpenAIResponsesHostError,
   wrapNonJsonOpenAIResponsesError,
 } from '../lib/errors.ts';
 import {
@@ -191,5 +191,5 @@ export const openaiResponsesInputTokensRoute = defineHttpRoute(
       }),
     ],
   }),
-  renderOpenAIHostError,
+  renderOpenAIResponsesHostError,
 );

@@ -6,13 +6,15 @@ import {
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
 } from '../../common/index.ts';
-import { renderOpenAIHostError } from '../../common/lib/openai-errors.ts';
 import {
   openaiResponsesDispatchTail,
   openaiResponsesRoutingStages,
   serializeOpenAIResponsesStreamItemsStage,
 } from './dispatch.ts';
-import { operationErrorToOpenAIResponsesErrorEvent } from './lib/errors.ts';
+import {
+  operationErrorToOpenAIResponsesErrorEvent,
+  renderOpenAIResponsesHostError,
+} from './lib/errors.ts';
 import {
   collectOpenAIResponsesCompactStreamStage,
   collectOpenAIResponsesStreamStage,
@@ -53,7 +55,7 @@ export const openaiResponsesRoute = defineHttpRoute(
       openaiResponsesDispatchTail,
     ],
   }),
-  renderOpenAIHostError,
+  renderOpenAIResponsesHostError,
 );
 
 export { openaiResponsesInputTokensRoute } from './input-tokens/index.ts';
@@ -77,5 +79,5 @@ export const openaiResponsesCompactRoute = defineHttpRoute(
       openaiResponsesDispatchTail,
     ],
   }),
-  renderOpenAIHostError,
+  renderOpenAIResponsesHostError,
 );

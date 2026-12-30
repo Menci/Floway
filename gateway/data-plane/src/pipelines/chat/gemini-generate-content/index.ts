@@ -45,7 +45,7 @@ import { stampGeminiGenerateContentAffinityEgressStage } from './stages/stamp-af
 import { suppressGeminiGenerateContentThoughtsStage } from './stages/suppress-thoughts.ts';
 import { geminiGenerateContentTarget } from './target.ts';
 import { encodeBase64url } from '@floway-dev/json-shared';
-import { compose, required } from '@floway-dev/pipeline';
+import { compose, optional, required } from '@floway-dev/pipeline';
 import {
   GEMINI_GENERATE_CONTENT_PAYLOAD_SPILL_SCHEMA,
   isGeminiGenerateContentErrorEvent,
@@ -59,6 +59,7 @@ const geminiGenerateContentGeneratePipeline = compose({
   request: {
     'inbound.http.headers': required,
     'inbound.http.raw': required,
+    'inbound.http.maxBodyBytes': optional,
     modelId: required,
     stream: required,
   },

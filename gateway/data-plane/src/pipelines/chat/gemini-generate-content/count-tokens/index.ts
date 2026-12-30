@@ -30,7 +30,7 @@ import {
   geminiGenerateContentCountTokensTargetPicker,
   routeGeminiGenerateContentCountTokensTargetStage,
 } from './stages/route-target.ts';
-import { compose, required } from '@floway-dev/pipeline';
+import { compose, optional, required } from '@floway-dev/pipeline';
 import { GEMINI_COUNT_TOKENS_PAYLOAD_SPILL_SCHEMA } from '@floway-dev/protocols/gemini-generate-content';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
@@ -48,6 +48,7 @@ export const geminiGenerateContentCountTokensPipeline = compose({
   request: {
     'inbound.http.headers': required,
     'inbound.http.raw': required,
+    'inbound.http.maxBodyBytes': optional,
     modelId: required,
   },
   response: INBOUND_HTTP_RESPONSE,
