@@ -104,6 +104,7 @@ export const validatePluginContributionsOwnership = (
   ctx: z.RefinementCtx,
 ): void => {
   for (const [index, upstream] of (contributions.upstreams ?? []).entries()) {
+    if (!PLUGIN_UPSTREAM_KIND_PATTERN.test(upstream.kind)) continue;
     if (upstream.overridesBuiltin === true) {
       if (!PLUGIN_CONTRIBUTION_SLUG_PATTERN.test(upstream.kind)) {
         ctx.addIssue({
@@ -125,6 +126,7 @@ export const validatePluginContributionsOwnership = (
   }
 
   for (const [index, job] of (contributions.scheduledJobs ?? []).entries()) {
+    if (!PLUGIN_NAMESPACED_CONTRIBUTION_ID_PATTERN.test(job.id)) continue;
     if (!isOwnedNamespacedContributionId(pluginId, job.id)) {
       ctx.addIssue({
         code: 'custom',
@@ -176,9 +178,13 @@ export interface PluginUpstreamContribution {
   readonly displayName: string;
   readonly overridesBuiltin?: boolean;
 }
+/** Declaration for a plugin's interval-based scheduled job under `contributions.scheduledJobs`. */
 export interface PluginScheduledJobContributionEntry {
+  /** Namespaced job identifier (`<pluginId>:<slug>`), matched during server `setup(ctx)`. */
   readonly id: string;
+  /** Minimum delay in milliseconds after a finished run before the next claim (positive safe integer). */
   readonly intervalMs: number;
+  /** Optional non-empty description of the job (trimmed on parse). */
   readonly description?: string;
 }
 export interface PluginContributions {

@@ -81,7 +81,6 @@ export {
   type PluginModule,
   type PluginOverallStatus,
   type PluginRuntimeReport,
-  type PluginScheduledJobContext,
   type PluginScheduledJobContributionEntry,
   type PluginScheduledJobHandler,
   type PluginSdkMeta,
@@ -93,4 +92,5 @@ export {
   type PluginUpstreamContribution,
   type PluginUsageRef,
   type PluginWebStatus,
+  type ScheduledJobRunContext,
 } from '@floway-dev/gateway-plugins-shared';

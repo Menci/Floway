@@ -72,8 +72,8 @@ export {
   type PluginSdkMeta,
 } from './sdk-meta.ts';
 export type {
-  PluginScheduledJobContext,
   PluginScheduledJobHandler,
+  ScheduledJobRunContext,
 } from './scheduled-jobs.ts';
 export type {
   PluginFileEntry,

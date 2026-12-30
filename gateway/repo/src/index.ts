@@ -68,6 +68,7 @@ export type {
   StoredPluginFileEntry,
   StoredPluginKvEntry,
   StoredPluginRecord,
+  StoredPluginScheduledJob,
   StoredPluginServerStatus,
   StoredUpstreamMeta,
   StoredUpstreamRecord,

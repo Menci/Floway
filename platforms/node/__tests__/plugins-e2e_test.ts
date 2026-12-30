@@ -557,10 +557,10 @@ describe('Node plugin system end-to-end', () => {
     ]);
   });
 
-  test('executes a compiled plugin scheduled job through runScheduledMaintenance with KV and file persistence', { timeout: 30_000 }, async () => {
+  test('executes a compiled multi-job scheduled plugin (acme.snapshot-cron) across interval-gated ticks, update pruning, and uninstall cleanup', { timeout: 30_000 }, async () => {
     const cacheDir = await makeTempDir('floway-e2e-jobs-cache-');
     const workspaceRoot = await makeTempDir('floway-e2e-jobs-src-');
-    const pluginDir = join(workspaceRoot, 'acme-cron');
+    const pluginDir = join(workspaceRoot, 'acme-snapshot-cron');
 
     initPluginServerLoader(createNodePluginServerLoader(cacheDir));
     const { adminKey, repo } = await harness.setupAppTest({ upstream: null });
@@ -568,57 +568,193 @@ describe('Node plugin system end-to-end', () => {
 
     await mkdir(join(pluginDir, 'src/server'), { recursive: true });
     const configPath = join(pluginDir, 'floway.plugin.ts');
-    await writeFile(
-      configPath,
-      [
-        "import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';",
-        'export default defineFlowayPlugin({',
-        "  id: 'acme.cron-e2e',",
-        "  name: 'Acme Cron E2E',",
-        "  version: '0.1.0',",
-        '  contributions: {',
-        "    scheduledJobs: [{ id: 'acme.cron-e2e:heartbeat', intervalMs: 60_000, description: 'Record heartbeat counter' }],",
-        '  },',
-        "  server: { entry: './src/server/index.ts' },",
-        '});',
-        '',
-      ].join('\n'),
-      'utf8',
-    );
-    await writeFile(
-      join(pluginDir, 'src/server/index.ts'),
-      [
-        "import type { ScheduledJobsPluginContext } from '@floway-dev/plugin-sdk';",
-        '',
-        'export const setup = (ctx: ScheduledJobsPluginContext): void => {',
-        "  ctx.registerScheduledJob('acme.cron-e2e:heartbeat', async jobCtx => {",
-        "    const runs = await jobCtx.kv.increment('runs', 1);",
-        "    await jobCtx.files.put('heartbeat.txt', `${runs}:${jobCtx.runtimeLocation ?? 'none'}`);",
-        '  });',
-        '};',
-        '',
-      ].join('\n'),
-      'utf8',
-    );
+    const writePluginFiles = async (opts: { readonly version: string; readonly includePrune: boolean }): Promise<void> => {
+      const jobs = [
+        "{ id: 'acme.snapshot-cron:rollup-digest', intervalMs: 60_000, description: 'Roll up pending KV events into digests/latest.json' }",
+        ...(opts.includePrune
+          ? ["{ id: 'acme.snapshot-cron:prune-markers', intervalMs: 300_000, description: 'Prune archive markers past retention cap' }"]
+          : []),
+      ];
+      await writeFile(
+        configPath,
+        [
+          "import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';",
+          'export default defineFlowayPlugin({',
+          "  id: 'acme.snapshot-cron',",
+          "  name: 'Acme Snapshot Cron',",
+          `  version: '${opts.version}',`,
+          "  description: 'Rolls up pending KV events and prunes old archive markers.',",
+          '  contributions: {',
+          `    scheduledJobs: [${jobs.join(', ')}],`,
+          '  },',
+          "  server: { entry: './src/server/index.ts' },",
+          '});',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+      await writeFile(
+        join(pluginDir, 'src/server/index.ts'),
+        [
+          "import { z } from 'zod';",
+          "import type { ScheduledJobRunContext, ScheduledJobsPluginContext } from '@floway-dev/plugin-sdk';",
+          '',
+          'const pendingEventSchema = z.object({ category: z.string().min(1), count: z.number().int().positive() });',
+          '',
+          'const runRollupDigest = async (runCtx: ScheduledJobRunContext): Promise<void> => {',
+          '  if (runCtx.signal.aborted) return;',
+          "  const pending = await runCtx.kv.list({ prefix: 'pending:' });",
+          '  let totalWeight = 0;',
+          '  for (const entry of pending) {',
+          '    const parsed = pendingEventSchema.safeParse(entry.value);',
+          '    totalWeight += parsed.success ? parsed.data.count : 1;',
+          '    await runCtx.kv.delete(entry.key);',
+          '  }',
+          "  const rollupCount = await runCtx.kv.increment('stats:rollupCount', 1);",
+          "  await runCtx.files.put('digests/latest.json', JSON.stringify({",
+          '    pluginId: runCtx.pluginId,',
+          '    rollupCount,',
+          '    processedCount: pending.length,',
+          '    totalWeight,',
+          '    runtimeLocation: runCtx.runtimeLocation,',
+          '    aborted: runCtx.signal.aborted,',
+          "  }), { contentType: 'application/json', ttlMs: 86_400_000 });",
+          '  await runCtx.files.put(`archive/marker-${rollupCount}.json`, JSON.stringify({ rollupCount }), {',
+          "    contentType: 'application/json',",
+          '    ttlMs: 7 * 86_400_000,',
+          '  });',
+          "  await runCtx.kv.set('stats:lastDigestMeta', {",
+          '    pluginId: runCtx.pluginId,',
+          '    rollupCount,',
+          '    totalWeight,',
+          '    runtimeLocation: runCtx.runtimeLocation,',
+          '  });',
+          '};',
+          '',
+          'const runPruneMarkers = async (runCtx: ScheduledJobRunContext): Promise<void> => {',
+          '  if (runCtx.signal.aborted) return;',
+          "  const markers = await runCtx.files.list({ prefix: 'archive/' });",
+          '  const sorted = [...markers].sort((a, b) => (b.updatedAt - a.updatedAt) || b.key.localeCompare(a.key));',
+          '  let deleted = 0;',
+          '  for (const stale of sorted.slice(2)) {',
+          '    if (await runCtx.files.delete(stale.key)) deleted += 1;',
+          '  }',
+          "  await runCtx.kv.set('stats:lastPruneMeta', {",
+          '    pluginId: runCtx.pluginId,',
+          '    scanned: markers.length,',
+          '    deleted,',
+          '    runtimeLocation: runCtx.runtimeLocation,',
+          '  });',
+          '};',
+          '',
+          'export const setup = (ctx: ScheduledJobsPluginContext): void => {',
+          "  ctx.registerScheduledJob('acme.snapshot-cron:rollup-digest', runRollupDigest);",
+          ...(opts.includePrune
+            ? ["  ctx.registerScheduledJob('acme.snapshot-cron:prune-markers', runPruneMarkers);"]
+            : []),
+          '};',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+    };
 
-    const built = await buildPluginArchive({ configPath, writeArchive: false });
+    await writePluginFiles({ version: '0.1.0', includePrune: true });
+    const builtV1 = await buildPluginArchive({ configPath, writeArchive: false });
+    expect(builtV1.manifest.hostCompat.server?.zod?.z).toBeTruthy();
 
-    const validateRes = await uploadPluginOctetStream(adminKey, built.archiveBytes, '/api/plugins/validate');
+    await writePluginFiles({ version: '0.2.0', includePrune: false });
+    const builtV2 = await buildPluginArchive({ configPath, writeArchive: false });
+
+    const validateRes = await uploadPluginOctetStream(adminKey, builtV1.archiveBytes, '/api/plugins/validate');
     expect(validateRes.status).toBe(200);
     expect((await validateRes.json() as PluginRuntimeReport).status).toBe('active');
 
-    const installRes = await uploadPluginOctetStream(adminKey, built.archiveBytes);
+    const installRes = await uploadPluginOctetStream(adminKey, builtV1.archiveBytes);
     expect(installRes.status).toBe(201);
     const installReport = await installRes.json() as PluginRuntimeReport;
     expect(installReport.status).toBe('active');
     expect(installReport.serverStatus).toBe('active');
 
+    const baseTime = Date.UTC(2026, 11, 30, 14, 0, 0);
+    vi.useFakeTimers({ now: baseTime });
+
+    await repo.pluginStorage.kvSet('acme.snapshot-cron', 'pending:a', JSON.stringify({ category: 'chat', count: 3 }), null, baseTime - 10_000);
+    await repo.pluginStorage.kvSet('acme.snapshot-cron', 'pending:b', JSON.stringify({ category: 'embed', count: 2 }), null, baseTime - 5_000);
+    for (const [idx, key] of ['archive/000-old.json', 'archive/001-old.json'].entries()) {
+      const storageKey = `plugins/acme.snapshot-cron/files/${key}`;
+      await fileStore.put(storageKey, new TextEncoder().encode('{}'));
+      await repo.pluginStorage.filePut('acme.snapshot-cron', {
+        key,
+        storageKey,
+        contentType: 'application/json',
+        sizeBytes: 2,
+        expiresAt: baseTime + 86_400_000,
+        updatedAt: baseTime - (20_000 - idx * 5_000),
+      });
+    }
+
     const executePluginScheduledJob = createPluginScheduledJobExecutor({ repo, fileStore });
+
     await runScheduledMaintenance('NODE-1', () => {}, { executePluginScheduledJob });
 
-    const now = Date.now();
-    expect((await repo.pluginStorage.kvGet('acme.cron-e2e', 'runs', now))?.valueJson).toBe('1');
-    const storedFile = await repo.pluginStorage.fileGet('acme.cron-e2e', 'heartbeat.txt', now);
-    expect(new TextDecoder().decode((await fileStore.get(storedFile!.storageKey))!)).toBe('1:NODE-1');
+    expect(await repo.pluginStorage.kvList('acme.snapshot-cron', { prefix: 'pending:' }, baseTime)).toEqual([]);
+    expect((await repo.pluginStorage.kvGet('acme.snapshot-cron', 'stats:rollupCount', baseTime))?.valueJson).toBe('1');
+    expect(JSON.parse((await repo.pluginStorage.kvGet('acme.snapshot-cron', 'stats:lastDigestMeta', baseTime))!.valueJson)).toEqual({
+      pluginId: 'acme.snapshot-cron',
+      rollupCount: 1,
+      totalWeight: 5,
+      runtimeLocation: 'NODE-1',
+    });
+    expect(JSON.parse((await repo.pluginStorage.kvGet('acme.snapshot-cron', 'stats:lastPruneMeta', baseTime))!.valueJson)).toEqual({
+      pluginId: 'acme.snapshot-cron',
+      scanned: 3,
+      deleted: 1,
+      runtimeLocation: 'NODE-1',
+    });
+
+    const digestFile = await repo.pluginStorage.fileGet('acme.snapshot-cron', 'digests/latest.json', baseTime);
+    expect(digestFile).not.toBeNull();
+    expect(digestFile!.expiresAt).toBe(baseTime + 86_400_000);
+    expect(JSON.parse(new TextDecoder().decode((await fileStore.get(digestFile!.storageKey))!))).toEqual({
+      pluginId: 'acme.snapshot-cron',
+      rollupCount: 1,
+      processedCount: 2,
+      totalWeight: 5,
+      runtimeLocation: 'NODE-1',
+      aborted: false,
+    });
+    expect((await repo.pluginStorage.fileList('acme.snapshot-cron', { prefix: 'archive/' }, baseTime))).toHaveLength(2);
+
+    const tick2Time = baseTime + 60_000;
+    vi.setSystemTime(tick2Time);
+    await runScheduledMaintenance('NODE-2', () => {}, { executePluginScheduledJob });
+
+    expect((await repo.pluginStorage.kvGet('acme.snapshot-cron', 'stats:rollupCount', tick2Time))?.valueJson).toBe('2');
+    expect(JSON.parse((await repo.pluginStorage.kvGet('acme.snapshot-cron', 'stats:lastDigestMeta', tick2Time))!.valueJson)).toEqual({
+      pluginId: 'acme.snapshot-cron',
+      rollupCount: 2,
+      totalWeight: 0,
+      runtimeLocation: 'NODE-2',
+    });
+    expect((await repo.pluginScheduledJobs.get('acme.snapshot-cron', 'acme.snapshot-cron:rollup-digest'))?.lastRunAt).toBe(tick2Time);
+    expect((await repo.pluginScheduledJobs.get('acme.snapshot-cron', 'acme.snapshot-cron:prune-markers'))?.lastRunAt).toBe(baseTime);
+
+    const updateRes = await uploadPluginOctetStream(adminKey, builtV2.archiveBytes);
+    expect(updateRes.status).toBe(200);
+    expect((await repo.pluginScheduledJobs.listByPlugin('acme.snapshot-cron')).map(row => row.jobId)).toEqual([
+      'acme.snapshot-cron:rollup-digest',
+    ]);
+
+    const digestStorageKey = digestFile!.storageKey;
+    const uninstallRes = await harness.requestApp('/api/plugins/acme.snapshot-cron', {
+      method: 'DELETE',
+      headers: { 'x-floway-admin-key': adminKey },
+    });
+    expect(uninstallRes.status).toBe(200);
+    expect(await repo.pluginScheduledJobs.listByPlugin('acme.snapshot-cron')).toEqual([]);
+    expect(await repo.pluginStorage.kvList('acme.snapshot-cron', {}, tick2Time)).toEqual([]);
+    expect(await repo.pluginStorage.fileList('acme.snapshot-cron', {}, tick2Time)).toEqual([]);
+    expect(await fileStore.get(digestStorageKey)).toBeNull();
   });
 });

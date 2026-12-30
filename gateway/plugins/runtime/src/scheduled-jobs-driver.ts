@@ -221,6 +221,7 @@ export class ScheduledJobsPluginDriver implements PluginContributionDriver<Pick<
             );
           }
           await handler({
+            pluginId,
             signal: invocation.signal,
             runtimeLocation: invocation.runtimeLocation,
             kv: createPluginKvStore(pluginId),

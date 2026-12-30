@@ -9,6 +9,7 @@ import {
   parseOwnedContributionSlug,
   parsePluginManifest,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
+  pluginManifestSchema,
   pluginMetadataFields,
   readUnsupportedManifestSchemaVersion,
 } from '../src/index.ts';
@@ -248,14 +249,21 @@ describe('parsePluginManifest', () => {
       },
     ]);
 
-    expect(() => parsePluginManifest({
+    const bareIdResult = pluginManifestSchema.safeParse({
       ...serverOnlyBase,
       contributions: { scheduledJobs: [{ id: 'refresh-cache', intervalMs: 60_000 }] },
-    })).toThrow();
-    expect(() => parsePluginManifest({
+    });
+    expect(bareIdResult.success).toBe(false);
+    expect(bareIdResult.error?.issues).toHaveLength(1);
+    expect(bareIdResult.error?.issues[0]?.path).toEqual(['contributions', 'scheduledJobs', 0, 'id']);
+
+    const foreignIdResult = pluginManifestSchema.safeParse({
       ...serverOnlyBase,
       contributions: { scheduledJobs: [{ id: 'other.plugin:refresh-cache', intervalMs: 60_000 }] },
-    })).toThrow();
+    });
+    expect(foreignIdResult.success).toBe(false);
+    expect(foreignIdResult.error?.issues).toHaveLength(1);
+    expect(foreignIdResult.error?.issues[0]?.path).toEqual(['contributions', 'scheduledJobs', 0, 'id']);
 
     expect(() => parsePluginManifest({
       ...serverOnlyBase,

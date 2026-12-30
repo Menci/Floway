@@ -937,6 +937,7 @@ export interface PluginScheduledJobsRepo {
   tryClaim(
     pluginId: string,
     jobId: string,
+    lockToken: string,
     nowMs: number,
     lockUntilMs: number,
     intervalMs: number,
@@ -944,10 +945,12 @@ export interface PluginScheduledJobsRepo {
   markFinished(
     pluginId: string,
     jobId: string,
+    lockToken: string,
     finishedAtMs: number,
     lastError: string | null,
-  ): Promise<void>;
+  ): Promise<boolean>;
   get(pluginId: string, jobId: string): Promise<StoredPluginScheduledJob | null>;
+  listAll(): Promise<StoredPluginScheduledJob[]>;
   listByPlugin(pluginId: string): Promise<StoredPluginScheduledJob[]>;
   deleteStaleJobs(pluginId: string, activeJobIds: readonly string[]): Promise<void>;
   deleteAllForPlugin(pluginId: string): Promise<void>;

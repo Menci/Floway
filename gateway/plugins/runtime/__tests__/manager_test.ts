@@ -1019,10 +1019,10 @@ describe('PluginManager', () => {
     }, evictSpy));
 
     await jobsManager.installOrUpdate(v1Archive, repo, fileStore);
-    await repo.pluginScheduledJobs.tryClaim('acme-jobs', 'acme-jobs:keep', 1_000, 2_000, 60_000);
-    await repo.pluginScheduledJobs.markFinished('acme-jobs', 'acme-jobs:keep', 1_200, null);
-    await repo.pluginScheduledJobs.tryClaim('acme-jobs', 'acme-jobs:drop', 1_000, 2_000, 60_000);
-    await repo.pluginScheduledJobs.markFinished('acme-jobs', 'acme-jobs:drop', 1_300, null);
+    await repo.pluginScheduledJobs.tryClaim('acme-jobs', 'acme-jobs:keep', 'tok-keep', 1_000, 2_000, 60_000);
+    await repo.pluginScheduledJobs.markFinished('acme-jobs', 'acme-jobs:keep', 'tok-keep', 1_200, null);
+    await repo.pluginScheduledJobs.tryClaim('acme-jobs', 'acme-jobs:drop', 'tok-drop', 1_000, 2_000, 60_000);
+    await repo.pluginScheduledJobs.markFinished('acme-jobs', 'acme-jobs:drop', 'tok-drop', 1_300, null);
 
     initPluginServerLoader(createInMemoryLoader({
       'acme-jobs': ctx => {

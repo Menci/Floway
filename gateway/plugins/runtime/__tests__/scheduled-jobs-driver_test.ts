@@ -155,7 +155,7 @@ describe('ScheduledJobsPluginDriver', () => {
             reg('acme.cron:tick', async jobCtx => {
               const count = await jobCtx.kv.increment('ticks', 1);
               await jobCtx.files.put('tick.txt', `${count}`);
-              received.push(`${pluginId}:${jobCtx.runtimeLocation ?? 'none'}:${count}`);
+              received.push(`${jobCtx.pluginId}:${jobCtx.runtimeLocation ?? 'none'}:${count}`);
             });
           }
         },
