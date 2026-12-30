@@ -1,11 +1,10 @@
 import { truncatePreservingCodePoints } from '../text.ts';
-import { isSearchUrl, type OpenAISearchOperation } from './commands.ts';
-import {
-  comparablePageUrl,
-  type SearchImage,
-  type SearchMatch,
-  type SearchOutcome,
-  type SearchResultIR,
+import { searchUrlKey, type OpenAISearchOperation } from './commands.ts';
+import type {
+  SearchImage,
+  SearchMatch,
+  SearchOutcome,
+  SearchResultIR,
 } from '@floway-dev/gateway-web-search';
 
 // Per-snippet char cap on a search result's rendered text. Providers like
@@ -85,11 +84,12 @@ export const renderImageSearchOutcome = (
   if (outcome.status === 'ok') {
     if (outcome.value.kind !== 'image-search') throw new Error('Expected an image search outcome');
     for (const { imageUrl, sourceUrl, description } of outcome.value.images) {
-      if (!isSearchUrl(imageUrl)) continue;
-      const hasPage = sourceUrl && isSearchUrl(sourceUrl) && comparablePageUrl(sourceUrl) !== comparablePageUrl(imageUrl);
+      const image = searchUrlKey(imageUrl);
+      if (!image) continue;
+      const page = sourceUrl && searchUrlKey(sourceUrl);
       images.push({
         imageUrl,
-        ...(hasPage ? { sourceUrl } : {}),
+        ...(page && page !== image ? { sourceUrl } : {}),
         ...(caption && description ? { description: truncateString(description, MAX_SEARCH_SNIPPET_CHARS) } : {}),
       });
     }

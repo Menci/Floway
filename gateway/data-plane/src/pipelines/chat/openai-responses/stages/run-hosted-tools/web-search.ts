@@ -31,7 +31,6 @@ import type {
 import { shortId } from '@floway-dev/gateway-runtime';
 import {
   normalizeDomainEntry,
-  validateWebSearchQuery,
   type SearchRequestIR,
   type SearchResultIR,
   type SearchSession,
@@ -801,18 +800,9 @@ const createSearchDispatcher = (
       }
       const hasImages = fields.includes('image_query');
       if (hasImages && !fields.includes(undefined)) {
-        // The session executes queries independently. Validate the whole image
-        // batch first so a malformed query cannot charge for valid siblings.
-        for (const command of parsedCommands) {
-          if (!isOpenAISearchOperation(command)) return { kind: 'ok', data: projectResponsesSearch([command], { outcomes: [] }, false) };
-          if (command.kind !== 'search' && command.kind !== 'image-search') continue;
-          const validated = validateWebSearchQuery(command.query);
-          if (validated.type === 'error') {
-            const { error } = validated.result;
-            const label = command.kind === 'search' ? 'search_query' : 'image_query';
-            return { kind: 'ok', data: schemaDiagnostic(label, 'Invalid argument', error.message ?? error.code) };
-          }
-        }
+        // A malformed image batch must not charge for valid sibling queries.
+        const diagnostic = parsedCommands.find(command => !isOpenAISearchOperation(command));
+        if (diagnostic) return { kind: 'ok', data: projectResponsesSearch([diagnostic], { outcomes: [] }, false) };
       } else if (parsedCommands.length > 1 && !parsedCommands.every(op => op.kind === 'search')) {
         const guidance = hasImages
           ? 'Batch search_query and image_query together. Send each open or find entry in a separate call.'

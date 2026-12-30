@@ -25,16 +25,16 @@ export interface ParsedOpenAISearchCommands {
 export const isOpenAISearchOperation = (command: OpenAISearchCommand): command is OpenAISearchOperation =>
   command.kind === 'search' || command.kind === 'image-search' || command.kind === 'open' || command.kind === 'find';
 
-export const isSearchUrl = (s: string): boolean => {
-  let parsed: URL;
+// Compare HTTP resources without fragments while keeping the original wire URLs.
+export const searchUrlKey = (s: string): string | undefined => {
   try {
-    parsed = new URL(s);
+    const url = new URL(s);
+    if (url.hostname === '' || (url.protocol !== 'http:' && url.protocol !== 'https:')) return undefined;
+    url.hash = '';
+    return url.href;
   } catch {
-    return false;
+    return undefined;
   }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
-  if (parsed.hostname === '') return false;
-  return true;
 };
 
 const refIdError = (refId: string): string =>
@@ -137,7 +137,7 @@ export const parseOpenAISearchCommands = (args: Record<string, unknown>): Parsed
       const op: OpenAISearchOperation = key === 'open' ? { kind: 'open', id, url } : { kind: 'find', id, url, pattern: stringField(record, 'pattern') };
       if (url === '') {
         commands.push({ kind: 'invalid', attempted: op, title: 'Missing argument', message: missingArgError('ref_id') });
-      } else if (!isSearchUrl(url)) {
+      } else if (!searchUrlKey(url)) {
         commands.push({ kind: 'invalid', attempted: op, title: 'Invalid ref_id', message: refIdError(url) });
       } else if (op.kind === 'find' && op.pattern === '') {
         commands.push({ kind: 'invalid', attempted: op, title: 'Missing argument', message: missingArgError('pattern') });

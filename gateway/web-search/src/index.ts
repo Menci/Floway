@@ -1,6 +1,4 @@
-export { validateWebSearchQuery } from './backends/shared.ts';
 export { createSearchUrlFilter } from './execution/filters.ts';
-export { comparablePageUrl } from './execution/pages.ts';
 export type { SearchSession } from './execution/session.ts';
 export type { SearchFilters, SearchOperation, SearchRequestIR } from './ir/request.ts';
 export type {

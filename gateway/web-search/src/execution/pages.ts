@@ -10,7 +10,7 @@ type MatchedPage =
   | { readonly status: 'ok'; readonly page: SearchPage }
   | { readonly status: 'failed'; readonly scope: 'operation'; readonly error: SearchError };
 
-export const comparablePageUrl = (value: string): string => {
+const comparablePageUrl = (value: string): string => {
   try {
     const url = new URL(value);
     // Fragments are never sent to the server and providers routinely omit them
