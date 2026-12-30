@@ -41,18 +41,12 @@ AFTER UPDATE OF storage_key ON plugin_files
 WHEN OLD.storage_key != NEW.storage_key
 BEGIN
   INSERT INTO spilled_files (file_key, owner_kind, owner_key, state, collect_after)
-  VALUES (OLD.storage_key, 'plugin-file', json_array(OLD.plugin_id, OLD.key), 'retired', 0)
-  ON CONFLICT (file_key) DO UPDATE SET
-    state = 'retired',
-    collect_after = 0;
+  VALUES (OLD.storage_key, 'plugin-file', json_array(OLD.plugin_id, OLD.key), 'retired', 0);
 END;
 
 CREATE TRIGGER plugin_files_retire_deleted
 AFTER DELETE ON plugin_files
 BEGIN
   INSERT INTO spilled_files (file_key, owner_kind, owner_key, state, collect_after)
-  VALUES (OLD.storage_key, 'plugin-file', json_array(OLD.plugin_id, OLD.key), 'retired', 0)
-  ON CONFLICT (file_key) DO UPDATE SET
-    state = 'retired',
-    collect_after = 0;
+  VALUES (OLD.storage_key, 'plugin-file', json_array(OLD.plugin_id, OLD.key), 'retired', 0);
 END;

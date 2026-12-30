@@ -73,6 +73,7 @@ import {
   decodeOpenAIResponsesStream,
   type CanonicalOpenAIResponsesPayload,
   type OpenAIResponsesErrorBodyEx,
+  type OpenAIResponsesInputTokensResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import type { RerankErrorBody } from '@floway-dev/protocols/rerank';
@@ -118,6 +119,11 @@ export interface ProtocolOpMap {
       action: OpenAIResponsesAction;
     };
     readonly response: Stream<OpenAIResponsesStreamEventEx, OperationStreamError>;
+    readonly error: OpenAIResponsesErrorBodyEx;
+  };
+  readonly openaiResponsesInputTokens: {
+    readonly request: { payload: CanonicalOpenAIResponsesPayload<TextValue> };
+    readonly response: OpenAIResponsesInputTokensResultEx;
     readonly error: OpenAIResponsesErrorBodyEx;
   };
   readonly anthropicMessages: {
@@ -329,6 +335,11 @@ export const PROTOCOL_OPS: ProtocolOpSpecs = Object.freeze<ProtocolOpSpecs>({
   openaiResponses: {
     slug: 'openai-responses',
     decodeStream: () => (frames, signal) => decodeOpenAIResponsesStream(frames, { signal }),
+    decodeError: decodeOpenAIResponsesError,
+  },
+  openaiResponsesInputTokens: {
+    slug: 'openai-responses-input-tokens',
+    decodeScalar: decodeJsonObject<OpenAIResponsesInputTokensResultEx>,
     decodeError: decodeOpenAIResponsesError,
   },
   anthropicMessages: {

@@ -51,7 +51,7 @@ export const createApp = (options?: CreateAppOptions) => {
   const createPluginScheduledJobExecutor = (
     bindings: { readonly repo: Repo; readonly fileStore: FileStore },
   ): PluginScheduledJobExecutor =>
-    scheduledJobsDriver.createExecutor(pluginManager, () => bindings);
+    scheduledJobsDriver.createExecutor(pluginManager, bindings);
   // Require credentials before reporting 404 on unmatched paths so
   // unauthenticated probes cannot enumerate routes.
   app.all('*', controlPlaneAuthMiddleware, c => c.notFound());

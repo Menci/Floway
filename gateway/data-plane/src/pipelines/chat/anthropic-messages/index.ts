@@ -37,6 +37,7 @@ import { collectAnthropicMessagesStreamStage } from './stages/collect-stream.ts'
 import { encodeAnthropicMessagesResponseStage } from './stages/encode-protocol-response.ts';
 import { parseAnthropicMessagesHttpStage } from './stages/parse-http.ts';
 import { routeAnthropicMessagesTargetStage } from './stages/route-target.ts';
+import { shimAnthropicMessagesSafeguardsStage } from './stages/shim-safeguards.ts';
 import { shimAnthropicMessagesWebSearchStage } from './stages/shim-web-search.ts';
 import { stampAnthropicMessagesAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import { stripAnthropicMessagesBillingAttributionStage } from './stages/strip-billing-attribution.ts';
@@ -92,6 +93,7 @@ export const anthropicMessagesRoute = defineHttpRoute(
       }),
       stampAnthropicMessagesAffinityEgressStage,
       answerClaudeCodeProbeStage,
+      shimAnthropicMessagesSafeguardsStage,
       shimAnthropicMessagesWebSearchStage,
       stripAnthropicMessagesBillingAttributionStage,
       routeAnthropicMessagesTargetStage.to({

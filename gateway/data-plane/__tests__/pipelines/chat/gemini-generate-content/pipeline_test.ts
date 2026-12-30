@@ -34,6 +34,7 @@ import {
   type LogEntry,
   type Result,
 } from '@floway-dev/pipeline';
+import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import { serializeSseFrame } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentPayload,
@@ -520,12 +521,12 @@ describe('chat/gemini-generate-content pipeline', () => {
     ]);
 
     let observedAnthropicBeta: readonly string[] | undefined;
-    let observedSystem: unknown;
+    let observedAnthropicPayload: AnthropicMessagesPayload<TextValue> | undefined;
     await withUpstreamHandlers({
       custom: {
         anthropicMessagesCountTokens: async req => {
           observedAnthropicBeta = req.anthropicBeta;
-          observedSystem = req.payload.system;
+          observedAnthropicPayload = req.payload;
           return {
             response: operationOk({ status: 200, headers: [] }, { total_tokens: 33 }),
           };
@@ -537,12 +538,22 @@ describe('chat/gemini-generate-content pipeline', () => {
         body: jsonBody({
           model: 'models/claude-for-gem',
           systemInstruction: { parts: [{ text: 'You are terse.' }] },
+          generationConfig: {
+            maxOutputTokens: 256,
+            temperature: 0.5,
+            topP: 0.9,
+            topK: 40,
+            stopSequences: ['END'],
+          },
           contents: [{ role: 'user', parts: [{ text: 'count via anthropic' }] }],
         }),
       });
       expect(res.status).toBe(200);
       expect(observedAnthropicBeta).toEqual([]);
-      expect(observedSystem).toMatchObject([{ type: 'text', text: 'You are terse.' }]);
+      expect(observedAnthropicPayload?.system).toMatchObject([{ type: 'text', text: 'You are terse.' }]);
+      for (const forbidden of ['max_tokens', 'stream', 'temperature', 'top_p', 'top_k', 'stop_sequences'] as const) {
+        expect(forbidden in (observedAnthropicPayload ?? {})).toBe(false);
+      }
       expect(JSON.parse(res.bodyText)).toEqual({ totalTokens: 33 });
 
       const badToolRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {

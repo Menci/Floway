@@ -37,9 +37,8 @@ initGatewayRuntimeBindingsResolver(c => {
   return bindings;
 });
 
-// Lazy lease-scoped activation (upstream kinds and claimed scheduled jobs)
-// with bounded LRU caches keeps Workers isolates well within the 128 MB
-// per-isolate memory limit.
+// Lazy lease-scoped activation with bounded LRU caches keeps Workers
+// isolates well within the 128 MB per-isolate memory limit.
 // https://developers.cloudflare.com/workers/platform/limits/#memory
 const { app, pluginManager, createPluginScheduledJobExecutor } = createApp({
   pluginManagerOptions: {

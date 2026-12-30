@@ -8,6 +8,8 @@ import { isImportDeclaration, isNamespaceImport } from 'typescript/unstable/ast/
 import type { FileSystem } from 'typescript/unstable/fs';
 import {
   API,
+  isIntersectionType,
+  isObjectType,
   NodeBuilderFlags,
   SignatureKind,
   SymbolFlags,
@@ -22,15 +24,18 @@ import {
 } from 'typescript/unstable/sync';
 
 import {
+  collectDeclaredHostContractTypes,
   HOST_CONTRACT_EPOCH,
   HOST_SERVER_MODULE_SPECIFIERS,
   HOST_WEB_MODULE_SPECIFIERS,
+  isInternalHostModule,
   type HostCompatTable,
   type PluginSide,
 } from '@floway-dev/gateway-plugins-shared';
 
 const DEFAULT_REPO_ROOT = resolve(fileURLToPath(new URL('../../../..', import.meta.url)));
 const DEFAULT_OUTPUT_REL_PATH = 'gateway/plugins/shared/src/host-compat.generated.ts';
+const EMPTY_SYMBOL_SET: ReadonlySet<string> = new Set();
 
 const VALUE_TYPE_FLAGS =
   NodeBuilderFlags.NoTruncation
@@ -283,6 +288,10 @@ const appendStructuralTypeParts = (
   }
 };
 
+const shouldAppendAliasStructure = (checker: Checker, type: Type): boolean =>
+  (isObjectType(type) && !checker.isArrayType(type) && !checker.isTupleType(type))
+  || isIntersectionType(type);
+
 const hashSymbolSignature = (
   checker: Checker,
   exportSymbol: TsSymbol,
@@ -319,7 +328,10 @@ const hashSymbolSignature = (
     const declaredStr = checker.typeToString(declaredType, undefined, TYPE_ALIAS_FLAGS);
     parts.push(`type=${normalizeTypeWithRoots(declaredStr, repoRoots)}`);
 
-    if ((effective.flags & (SymbolFlags.Interface | SymbolFlags.Class)) !== 0) {
+    if (
+      (effective.flags & (SymbolFlags.Interface | SymbolFlags.Class)) !== 0
+      || ((effective.flags & SymbolFlags.TypeAlias) !== 0 && shouldAppendAliasStructure(checker, declaredType))
+    ) {
       appendStructuralTypeParts(checker, exportSymbol.name, declaredType, repoRoots, parts);
     }
   }
@@ -331,6 +343,8 @@ interface SideProbeSpec {
   readonly side: PluginSide;
   readonly baseDir: string;
   readonly specifiers: readonly string[];
+  readonly runtimeSpecifiers: readonly string[];
+  readonly runtimeSpecifierIndex: ReadonlyMap<string, number>;
 }
 
 const buildNamespaceProbeSource = (specifiers: readonly string[]): string => {
@@ -375,17 +389,62 @@ interface FingerprintedModule {
   readonly runtimeKeys: ReadonlySet<string>;
 }
 
-const fingerprintModuleExports = (params: {
+const sortHashMap = (symbolHashes: ReadonlyMap<string, string>): Readonly<Record<string, string>> => {
+  const sortedRecord: Record<string, string> = {};
+  for (const [name, hash] of [...symbolHashes.entries()].sort(([a], [b]) => compareCodeUnits(a, b))) {
+    sortedRecord[name] = hash;
+  }
+  return sortedRecord;
+};
+
+const assertDeclaredContractType = (
+  effective: TsSymbol,
+  symbolName: string,
+  specifier: string,
+): void => {
+  if ((effective.flags & SymbolFlags.Type) === 0) {
+    throw new Error(
+      `Declared contract type "${symbolName}" in "${specifier}" is not a TypeScript type export.`,
+    );
+  }
+};
+
+const assertAllContractTypesMatched = (
+  requiredTypeSymbols: ReadonlySet<string>,
+  matchedRequiredSymbols: ReadonlySet<string>,
+  specifier: string,
+): void => {
+  for (const requiredName of requiredTypeSymbols) {
+    if (!matchedRequiredSymbols.has(requiredName)) {
+      throw new Error(
+        `Declared contract type "${requiredName}" was not found in exports of "${specifier}".`,
+      );
+    }
+  }
+};
+
+const fingerprintRuntimeModuleExports = (params: {
   readonly checker: Checker;
   readonly moduleSym: TsSymbol;
+  readonly specifier: string;
   readonly repoRoots: readonly string[];
   readonly includeTypeOnly: boolean;
+  readonly requiredTypeSymbols?: ReadonlySet<string>;
   readonly syntheticDefaultCheck?: () => boolean;
 }): FingerprintedModule => {
-  const { checker, moduleSym, repoRoots, includeTypeOnly, syntheticDefaultCheck } = params;
+  const {
+    checker,
+    moduleSym,
+    specifier,
+    repoRoots,
+    includeTypeOnly,
+    requiredTypeSymbols = EMPTY_SYMBOL_SET,
+    syntheticDefaultCheck,
+  } = params;
   const exportedSymbols = checker.getExportsOfModule(moduleSym);
   const symbolHashes = new Map<string, string>();
   const runtimeSymbolHashes = new Map<string, string>();
+  const matchedRequiredSymbols = new Set<string>();
   let hasExplicitDefaultExport = false;
 
   for (const exp of exportedSymbols) {
@@ -393,7 +452,14 @@ const fingerprintModuleExports = (params: {
     if (exp.name === 'default') hasExplicitDefaultExport = true;
     const effective = resolveEffectiveSymbol(checker, exp);
     const isRuntimeValue = (effective.flags & SymbolFlags.Value) !== 0;
-    if (!includeTypeOnly && !isRuntimeValue) continue;
+    const isRequiredType = requiredTypeSymbols.has(exp.name);
+
+    if (isRequiredType) {
+      assertDeclaredContractType(effective, exp.name, specifier);
+      matchedRequiredSymbols.add(exp.name);
+    }
+
+    if (!isRuntimeValue && !includeTypeOnly && !isRequiredType) continue;
 
     const hash = hashSymbolSignature(checker, exp, effective, repoRoots);
     symbolHashes.set(exp.name, hash);
@@ -402,10 +468,12 @@ const fingerprintModuleExports = (params: {
     }
   }
 
-  // Namespace (`*`) fingerprint hashes runtime value exports only so
-  // standalone type-only export edits never trigger signature-drift warnings on
-  // compiled plugin bundles and `*` stays identical between runtime-only and
-  // full TS ABI tables.
+  assertAllContractTypesMatched(requiredTypeSymbols, matchedRequiredSymbols, specifier);
+
+  // Hash only runtime value exports for `*` so type-only export edits never
+  // trigger `*` signature-drift warnings on compiled plugin bundles and `*`
+  // stays identical between `HOST_COMPAT_TABLE` (`includeTypeOnly: false`)
+  // and packaged `host-compat.json` (`includeTypeOnly: true`).
   const sortedRuntimeEntries = [...runtimeSymbolHashes.entries()].sort(([a], [b]) => compareCodeUnits(a, b));
   const namespaceHash = shortSha256(
     sortedRuntimeEntries.map(([name, hash]) => `${name}=${hash}`).join('\n'),
@@ -419,13 +487,36 @@ const fingerprintModuleExports = (params: {
     runtimeSymbolHashes.set('default', syntheticDefaultHash);
   }
 
-  const sortedRecord: Record<string, string> = {};
-  for (const [name, hash] of [...symbolHashes.entries()].sort(([a], [b]) => compareCodeUnits(a, b))) {
-    sortedRecord[name] = hash;
-  }
   return {
-    record: sortedRecord,
+    record: sortHashMap(symbolHashes),
     runtimeKeys: new Set(runtimeSymbolHashes.keys()),
+  };
+};
+
+const fingerprintContractTypeExports = (params: {
+  readonly checker: Checker;
+  readonly moduleSym: TsSymbol;
+  readonly specifier: string;
+  readonly repoRoots: readonly string[];
+  readonly requiredTypeSymbols: ReadonlySet<string>;
+}): FingerprintedModule => {
+  const { checker, moduleSym, specifier, repoRoots, requiredTypeSymbols } = params;
+  const symbolHashes = new Map<string, string>();
+  const matchedRequiredSymbols = new Set<string>();
+
+  for (const exp of checker.getExportsOfModule(moduleSym)) {
+    if (!requiredTypeSymbols.has(exp.name)) continue;
+    const effective = resolveEffectiveSymbol(checker, exp);
+    assertDeclaredContractType(effective, exp.name, specifier);
+    matchedRequiredSymbols.add(exp.name);
+    symbolHashes.set(exp.name, hashSymbolSignature(checker, exp, effective, repoRoots));
+  }
+
+  assertAllContractTypesMatched(requiredTypeSymbols, matchedRequiredSymbols, specifier);
+
+  return {
+    record: sortHashMap(symbolHashes),
+    runtimeKeys: EMPTY_SYMBOL_SET,
   };
 };
 
@@ -532,6 +623,25 @@ export interface GenerateHostCompatOptions {
   readonly includeTypeOnly?: boolean;
 }
 
+const buildSideProbeSpec = (
+  side: PluginSide,
+  baseDir: string,
+  runtimeSpecifiers: readonly string[],
+  contractSpecifiers: readonly string[],
+): SideProbeSpec => {
+  const runtimeSpecifierIndex = new Map<string, number>();
+  for (let i = 0; i < runtimeSpecifiers.length; i++) {
+    runtimeSpecifierIndex.set(runtimeSpecifiers[i]!, i);
+  }
+  return {
+    side,
+    baseDir,
+    runtimeSpecifiers,
+    runtimeSpecifierIndex,
+    specifiers: [...new Set<string>([...runtimeSpecifiers, ...contractSpecifiers])].sort(compareCodeUnits),
+  };
+};
+
 export const generateHostCompatTable = (
   options: GenerateHostCompatOptions = {},
 ): HostCompatTable => {
@@ -539,19 +649,49 @@ export const generateHostCompatTable = (
   const repoRoots = createRepoRootPrefixes(repoRoot);
   const includeTypeOnly = options.includeTypeOnly ?? false;
 
+  const contractTypesBySide: Record<PluginSide, Readonly<Record<string, ReadonlySet<string>>>> = {
+    server: collectDeclaredHostContractTypes('server'),
+    web: collectDeclaredHostContractTypes('web'),
+  };
+
+  // Union declared contract types per specifier so shared packages probed on
+  // both sides fingerprint the exact same type symbols on server and web,
+  // keeping `HOST_COMPAT_TABLE` (`includeTypeOnly: false`) and packaged
+  // `host-compat.json` (`includeTypeOnly: true`) hashes identical.
+  const unionContractTypes = new Map<string, Set<string>>();
+  for (const side of ['server', 'web'] as const) {
+    for (const [specifier, symbols] of Object.entries(contractTypesBySide[side])) {
+      if (isInternalHostModule(side, specifier)) {
+        throw new Error(
+          `Declared ${side} contract type package "${specifier}" must not be an internal host module.`,
+        );
+      }
+      let set = unionContractTypes.get(specifier);
+      if (set === undefined) {
+        set = new Set<string>();
+        unionContractTypes.set(specifier, set);
+      }
+      for (const symbolName of symbols) {
+        set.add(symbolName);
+      }
+    }
+  }
+
   // Probe shared specifiers on both sides so web-side resolution errors and
   // server/web ABI drift are caught.
   const probes: readonly SideProbeSpec[] = [
-    {
-      side: 'server',
-      baseDir: resolve(repoRoot, 'gateway/app'),
-      specifiers: HOST_SERVER_MODULE_SPECIFIERS,
-    },
-    {
-      side: 'web',
-      baseDir: resolve(repoRoot, 'web/app'),
-      specifiers: HOST_WEB_MODULE_SPECIFIERS,
-    },
+    buildSideProbeSpec(
+      'server',
+      resolve(repoRoot, 'gateway/app'),
+      HOST_SERVER_MODULE_SPECIFIERS,
+      Object.keys(contractTypesBySide.server),
+    ),
+    buildSideProbeSpec(
+      'web',
+      resolve(repoRoot, 'web/app'),
+      HOST_WEB_MODULE_SPECIFIERS,
+      Object.keys(contractTypesBySide.web),
+    ),
   ];
 
   const virtualFiles: Record<string, string> = {};
@@ -571,7 +711,7 @@ export const generateHostCompatTable = (
     const tsconfigPath = resolve(probe.baseDir, tsconfigName);
 
     virtualFiles[nsProbePath] = buildNamespaceProbeSource(probe.specifiers);
-    virtualFiles[defProbePath] = buildDefaultProbeSource(probe.specifiers);
+    virtualFiles[defProbePath] = buildDefaultProbeSource(probe.runtimeSpecifiers);
     virtualFiles[tsconfigPath] = JSON.stringify({
       extends: './tsconfig.json',
       files: [nsProbeName, defProbeName],
@@ -619,14 +759,27 @@ export const generateHostCompatTable = (
         for (let i = 0; i < probe.specifiers.length; i++) {
           const specifier = probe.specifiers[i]!;
           const moduleSym = resolveNamespaceImportModuleSymbol(checker, nsFile, i, specifier);
+          const runtimeIndex = probe.runtimeSpecifierIndex.get(specifier);
+          const requiredTypeSymbols = unionContractTypes.get(specifier);
 
-          const result = fingerprintModuleExports({
-            checker,
-            moduleSym,
-            repoRoots,
-            includeTypeOnly,
-            syntheticDefaultCheck: () => supportsDefaultImport(checker, defFile, defDiagPositions, i, specifier),
-          });
+          const result = runtimeIndex !== undefined
+            ? fingerprintRuntimeModuleExports({
+                checker,
+                moduleSym,
+                specifier,
+                repoRoots,
+                includeTypeOnly,
+                ...(requiredTypeSymbols !== undefined ? { requiredTypeSymbols } : {}),
+                syntheticDefaultCheck: () =>
+                  supportsDefaultImport(checker, defFile, defDiagPositions, runtimeIndex, specifier),
+              })
+            : fingerprintContractTypeExports({
+                checker,
+                moduleSym,
+                specifier,
+                repoRoots,
+                requiredTypeSymbols: requiredTypeSymbols!,
+              });
 
           resultsBySide[probe.side].set(specifier, result);
         }
@@ -655,10 +808,15 @@ export const generateHostCompatTable = (
   };
 };
 
-export const fingerprintModuleSourceForTesting = (
+const withFixtureModuleSymbol = <T>(
   moduleSource: string,
-  options: { readonly includeTypeOnly?: boolean } = {},
-): Readonly<Record<string, string>> => {
+  fn: (ctx: {
+    readonly checker: Checker;
+    readonly moduleSym: TsSymbol;
+    readonly specifier: string;
+    readonly repoRoots: readonly string[];
+  }) => T,
+): T => {
   const baseDir = resolve(DEFAULT_REPO_ROOT, 'tools/plugin-sdk');
   const repoRoots = createRepoRootPrefixes(DEFAULT_REPO_ROOT);
   const modSpecifier = './__floway_compat_fixture_mod__.ts';
@@ -693,14 +851,41 @@ export const fingerprintModuleSourceForTesting = (
     const probeFile = project.program.getSourceFile(probePath);
     if (!probeFile) throw new Error('Failed to load fixture probe source file');
     const moduleSym = resolveNamespaceImportModuleSymbol(project.checker, probeFile, 0, modSpecifier);
-    return fingerprintModuleExports({
-      checker: project.checker,
-      moduleSym,
-      repoRoots,
-      includeTypeOnly: options.includeTypeOnly ?? false,
-    }).record;
+    return fn({ checker: project.checker, moduleSym, specifier: modSpecifier, repoRoots });
   });
 };
+
+export const fingerprintModuleSourceForTesting = (
+  moduleSource: string,
+  options: {
+    readonly includeTypeOnly?: boolean;
+    readonly requiredTypeSymbols?: readonly string[];
+  } = {},
+): Readonly<Record<string, string>> =>
+  withFixtureModuleSymbol(moduleSource, ({ checker, moduleSym, specifier, repoRoots }) =>
+    fingerprintRuntimeModuleExports({
+      checker,
+      moduleSym,
+      specifier,
+      repoRoots,
+      includeTypeOnly: options.includeTypeOnly ?? false,
+      ...(options.requiredTypeSymbols !== undefined
+        ? { requiredTypeSymbols: new Set(options.requiredTypeSymbols) }
+        : {}),
+    }).record);
+
+export const fingerprintContractTypesForTesting = (
+  moduleSource: string,
+  requiredTypeSymbols: readonly string[],
+): Readonly<Record<string, string>> =>
+  withFixtureModuleSymbol(moduleSource, ({ checker, moduleSym, specifier, repoRoots }) =>
+    fingerprintContractTypeExports({
+      checker,
+      moduleSym,
+      specifier,
+      repoRoots,
+      requiredTypeSymbols: new Set(requiredTypeSymbols),
+    }).record);
 
 const formatObjectKey = (key: string): string =>
   VALID_IDENTIFIER_PATTERN.test(key) ? key : `'${key.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'`;

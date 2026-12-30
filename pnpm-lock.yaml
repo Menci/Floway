@@ -672,6 +672,9 @@ importers:
 
   gateway/plugins/shared:
     dependencies:
+      '@floway-dev/plugin-contracts':
+        specifier: workspace:*
+        version: link:../../../libs/plugin-contracts
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -880,6 +883,8 @@ importers:
       image-size:
         specifier: ^2.3.0
         version: 2.3.0
+
+  libs/plugin-contracts: {}
 
   libs/poly-hash:
     dependencies:
@@ -1712,6 +1717,9 @@ importers:
 
   upstreams/core/shared:
     dependencies:
+      '@floway-dev/plugin-contracts':
+        specifier: workspace:*
+        version: link:../../../libs/plugin-contracts
       '@floway-dev/pricing':
         specifier: workspace:*
         version: link:../../../libs/pricing

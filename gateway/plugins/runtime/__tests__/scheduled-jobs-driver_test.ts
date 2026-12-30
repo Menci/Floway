@@ -23,7 +23,7 @@ import { MemoryFileStore } from '@floway-dev/test-utils';
 const EMPTY_HOST_IMPORT = createHostImport({});
 
 const makeManifest = (
-  scheduledJobs: Array<{ id: string; intervalMs: number; description?: string }>,
+  scheduledJobs: Array<{ id: string; intervalMs: number }>,
   id = 'acme.cron',
 ): PluginManifest => ({
   schemaVersion: PLUGIN_MANIFEST_SCHEMA_VERSION,
@@ -60,7 +60,7 @@ describe('ScheduledJobsPluginDriver', () => {
   test('preflights without mutating active handlers, activates handlers cleanly, and clears on deactivate', () => {
     const driver = new ScheduledJobsPluginDriver();
     const manifest = makeManifest([
-      { id: 'acme.cron:sync', intervalMs: 60_000, description: 'Sync state' },
+      { id: 'acme.cron:sync', intervalMs: 60_000 },
     ]);
     const handler: PluginScheduledJobHandler = () => {};
 
@@ -176,7 +176,7 @@ describe('ScheduledJobsPluginDriver', () => {
     await manager.installOrUpdate(archiveBytes, repo, fileStore);
     expect(manager.getActiveServerPluginIdsForTesting()).toEqual([]);
 
-    const execute = driver.createExecutor(manager, () => ({ repo, fileStore }));
+    const execute = driver.createExecutor(manager, { repo, fileStore });
     const invocation = {
       signal: new AbortController().signal,
       runtimeLocation: 'SJC',

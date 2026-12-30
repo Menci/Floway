@@ -56,32 +56,18 @@ export class SqlPluginScheduledJobsRepo implements PluginScheduledJobsRepo {
     lockToken: string,
     finishedAtMs: number,
     lastError: string | null,
-  ): Promise<boolean> {
-    const row = await this.db
+  ): Promise<void> {
+    await this.db
       .prepare(
         `UPDATE plugin_scheduled_jobs
          SET last_run_at = ?,
              locked_until = NULL,
              lock_token = NULL,
              last_error = ?
-         WHERE plugin_id = ? AND job_id = ? AND lock_token = ?
-         RETURNING job_id`,
+         WHERE plugin_id = ? AND job_id = ? AND lock_token = ?`,
       )
       .bind(finishedAtMs, lastError, pluginId, jobId, lockToken)
-      .first<{ job_id: string }>();
-    return row !== null;
-  }
-
-  async get(pluginId: string, jobId: string): Promise<StoredPluginScheduledJob | null> {
-    const row = await this.db
-      .prepare(
-        `SELECT ${JOB_COLUMNS}
-         FROM plugin_scheduled_jobs
-         WHERE plugin_id = ? AND job_id = ?`,
-      )
-      .bind(pluginId, jobId)
-      .first<PluginScheduledJobRow>();
-    return row ? toStoredJob(row) : null;
+      .run();
   }
 
   async listAll(): Promise<StoredPluginScheduledJob[]> {
@@ -91,19 +77,6 @@ export class SqlPluginScheduledJobsRepo implements PluginScheduledJobsRepo {
          FROM plugin_scheduled_jobs
          ORDER BY plugin_id ASC, job_id ASC`,
       )
-      .all<PluginScheduledJobRow>();
-    return results.map(toStoredJob);
-  }
-
-  async listByPlugin(pluginId: string): Promise<StoredPluginScheduledJob[]> {
-    const { results } = await this.db
-      .prepare(
-        `SELECT ${JOB_COLUMNS}
-         FROM plugin_scheduled_jobs
-         WHERE plugin_id = ?
-         ORDER BY job_id ASC`,
-      )
-      .bind(pluginId)
       .all<PluginScheduledJobRow>();
     return results.map(toStoredJob);
   }

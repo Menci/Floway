@@ -119,7 +119,7 @@ describe('Cloudflare Workers sval plugin runtime (real workerd)', () => {
               "  version: '0.1.0',",
               '  contributions: {',
               '    scheduledJobs: [',
-              "      { id: 'example.cron:heartbeat', intervalMs: 60_000, description: 'Workerd heartbeat' },",
+              "      { id: 'example.cron:heartbeat', intervalMs: 60_000 },",
               '    ],',
               '  },',
               "  server: { entry: './src/server/index.ts' },",
@@ -131,9 +131,9 @@ describe('Cloudflare Workers sval plugin runtime (real workerd)', () => {
           await writeFile(
             join(cronDir, 'src/server/index.ts'),
             [
-              "import type { ScheduledJobsPluginContext } from '@floway-dev/plugin-sdk';",
+              "import type { ServerPluginContext } from '@floway-dev/plugin-sdk';",
               '',
-              'export const setup = (ctx: ScheduledJobsPluginContext): void => {',
+              'export const setup = (ctx: ServerPluginContext): void => {',
               "  ctx.registerScheduledJob('example.cron:heartbeat', async jobCtx => {",
               "    const runs = await jobCtx.kv.increment('runs', 1);",
               "    await jobCtx.kv.set('lastLocation', jobCtx.runtimeLocation ?? 'none');",

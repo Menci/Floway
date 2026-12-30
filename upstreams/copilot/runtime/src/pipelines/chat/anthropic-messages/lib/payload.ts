@@ -396,6 +396,19 @@ export const stripEagerInputStreaming = (body: AnthropicMessagesPayload<TextValu
   return { ...body, tools: strippedTools };
 };
 
+// Live reports against GitHub Copilot's `/v1/messages` show its validator
+// rejects `safeguards` with `400 Extra inputs are not permitted`, matching
+// `normalizeCopilotAnthropicBeta` which drops the paired `dangerous-tool-use-*`
+// beta header.
+// https://github.com/BerriAI/litellm/issues/57184#issuecomment-7591610768
+// https://github.com/BerriAI/litellm/pull/56873
+// https://github.com/BerriAI/litellm/pull/57243
+export const stripSafeguards = (body: AnthropicMessagesPayload<TextValue>): AnthropicMessagesPayload<TextValue> => {
+  if (!Object.hasOwn(body, 'safeguards')) return body;
+  const { safeguards: _, ...rest } = body as AnthropicMessagesPayload<TextValue> & { safeguards?: unknown };
+  return rest;
+};
+
 const isContextWindowErrorText = (text: string): boolean =>
   text.includes('Request body is too large for model context window') || text.includes('context_length_exceeded');
 

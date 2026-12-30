@@ -303,7 +303,9 @@ export const subjectWorker = {
         activePlugins: pluginManager.getActiveServerPluginIdsForTesting(),
         runs: (await repo.pluginStorage.kvGet('example.cron', 'runs', Date.now()))?.valueJson ?? null,
         lastLocation: (await repo.pluginStorage.kvGet('example.cron', 'lastLocation', Date.now()))?.valueJson ?? null,
-        job: await repo.pluginScheduledJobs.get('example.cron', 'example.cron:heartbeat'),
+        job: (await repo.pluginScheduledJobs.listAll()).find(
+          row => row.pluginId === 'example.cron' && row.jobId === 'example.cron:heartbeat',
+        ) ?? null,
       });
     }
     if (url.pathname === '/__test/state') {

@@ -2,11 +2,9 @@ import { describe, expect, test } from 'vitest';
 import { z } from 'zod';
 
 import {
-  formatNamespacedContributionId,
   HOST_CONTRACT_EPOCH,
   isValidPluginArchivePath,
   isValidPluginSdkAssetPath,
-  parseOwnedContributionSlug,
   parsePluginManifest,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
   pluginManifestSchema,
@@ -118,10 +116,6 @@ describe('parsePluginManifest', () => {
   });
 
   test('enforces namespaced contribution ownership, overridesBuiltin rules, and internalHostModules validation', () => {
-    expect(formatNamespacedContributionId('acme.custom-upstream', 'acme-ai')).toBe('acme.custom-upstream:acme-ai');
-    expect(parseOwnedContributionSlug('acme.custom-upstream', 'acme.custom-upstream:acme-ai')).toBe('acme-ai');
-    expect(parseOwnedContributionSlug('acme.custom-upstream', 'other.plugin:acme-ai')).toBeNull();
-
     expect(() => parsePluginManifest({
       ...validManifest(),
       contributions: { upstreams: [{ kind: 'acme-ai', displayName: 'Bare Kind' }] },
@@ -202,6 +196,44 @@ describe('parsePluginManifest', () => {
     })).toThrow();
   });
 
+  test('accepts inline PluginLocalizedText maps on name, description, and upstream displayName and rejects invalid values', () => {
+    const localized = parsePluginManifest({
+      ...validManifest(),
+      name: { en: 'Acme Upstream', 'zh-Hans': 'Acme 上游插件' },
+      description: { en: 'Connects to Acme API', 'zh-Hans': '连接 Acme 接口' },
+      contributions: {
+        upstreams: [
+          {
+            kind: 'acme.custom-upstream:acme-ai',
+            displayName: { en: 'Acme AI', 'zh-Hans': 'Acme 智能' },
+          },
+        ],
+      },
+    });
+    expect(localized.name).toEqual({ en: 'Acme Upstream', 'zh-Hans': 'Acme 上游插件' });
+    expect(localized.description).toEqual({ en: 'Connects to Acme API', 'zh-Hans': '连接 Acme 接口' });
+    expect(localized.contributions.upstreams).toEqual([
+      {
+        kind: 'acme.custom-upstream:acme-ai',
+        displayName: { en: 'Acme AI', 'zh-Hans': 'Acme 智能' },
+      },
+    ]);
+
+    const invalid = pluginManifestSchema.safeParse({
+      ...validManifest(),
+      contributions: {
+        upstreams: [{ kind: 'acme.custom-upstream:acme-ai', displayName: { bad_tag: 'Bad' } }],
+      },
+    });
+    expect(invalid.success).toBe(false);
+    if (!invalid.success) {
+      expect(invalid.error.issues.map(issue => issue.path)).toEqual([
+        ['contributions', 'upstreams', 0, 'displayName', 'bad_tag'],
+        ['contributions', 'upstreams', 0, 'displayName', 'en'],
+      ]);
+    }
+  });
+
   test('composes pluginMetadataFields cleanly and rejects unknown contribution keys', () => {
     const customSchema = z.object({ ...pluginMetadataFields }).strict();
     const parsed = customSchema.parse({
@@ -219,7 +251,7 @@ describe('parsePluginManifest', () => {
     })).toThrow();
   });
 
-  test('validates contributions.scheduledJobs ownership, intervalMs, descriptions, uniqueness, strictness, and server entry requirement', () => {
+  test('validates contributions.scheduledJobs ownership, intervalMs, non-emptiness, uniqueness, strictness, and server entry requirement', () => {
     const { web: _web, ...serverOnlyBase } = validManifest();
     const parsed = parsePluginManifest({
       ...serverOnlyBase,
@@ -228,7 +260,6 @@ describe('parsePluginManifest', () => {
           {
             id: 'acme.custom-upstream:refresh-cache',
             intervalMs: 60_000,
-            description: '  Refresh cached tokens  ',
           },
           {
             id: 'acme.custom-upstream:prune',
@@ -241,13 +272,17 @@ describe('parsePluginManifest', () => {
       {
         id: 'acme.custom-upstream:refresh-cache',
         intervalMs: 60_000,
-        description: 'Refresh cached tokens',
       },
       {
         id: 'acme.custom-upstream:prune',
         intervalMs: 1,
       },
     ]);
+
+    expect(() => parsePluginManifest({
+      ...serverOnlyBase,
+      contributions: { scheduledJobs: [] },
+    })).toThrow();
 
     const bareIdResult = pluginManifestSchema.safeParse({
       ...serverOnlyBase,
@@ -287,13 +322,7 @@ describe('parsePluginManifest', () => {
     expect(() => parsePluginManifest({
       ...serverOnlyBase,
       contributions: {
-        scheduledJobs: [{ id: 'acme.custom-upstream:blank-desc', intervalMs: 1_000, description: '   ' }],
-      },
-    })).toThrow();
-    expect(() => parsePluginManifest({
-      ...serverOnlyBase,
-      contributions: {
-        scheduledJobs: [{ id: 'acme.custom-upstream:extra', intervalMs: 1_000, extra: true }],
+        scheduledJobs: [{ id: 'acme.custom-upstream:extra', intervalMs: 1_000, description: 'Not allowed' }],
       },
     })).toThrow();
 

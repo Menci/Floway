@@ -3,6 +3,7 @@ import { scheduleModelsCacheRefreshes } from './models-refresh.ts';
 import { runPluginScheduledJobs } from './plugin-jobs.ts';
 import { sweepExpiredPluginStorage } from './plugin-storage.ts';
 import { collectSpilledFiles } from './spilled-files.ts';
+import { unrefTimer } from './unref-timer.ts';
 import { sweepUpstreamResponsesState } from './upstream-responses-state.ts';
 import { runUpstreamScheduledTasks } from './upstreams.ts';
 import type { WithUpstreamKind } from '@floway-dev/gateway-catalog';
@@ -18,12 +19,6 @@ export interface ScheduledMaintenanceOptions {
 
 const MAINTENANCE_CLAIM_TIMEOUT_MS = 5 * 60 * 1000;
 const MAINTENANCE_HEARTBEAT_INTERVAL_MS = 60 * 1000;
-
-const unrefTimer = (timer: ReturnType<typeof setInterval>): void => {
-  if (typeof timer !== 'object' || timer === null || !('unref' in timer)) return;
-  const unref = timer.unref;
-  if (typeof unref === 'function') unref.call(timer);
-};
 
 const startMaintenanceHeartbeat = (maintenance: ScheduledMaintenanceRepo, token: string): {
   assertOwned(): Promise<void>;

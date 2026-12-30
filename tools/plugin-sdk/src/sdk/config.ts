@@ -3,9 +3,10 @@ import { z } from 'zod';
 import {
   getHostModuleLevel,
   pluginMetadataFields,
-  validatePluginContributionsOwnership,
+  validatePluginContributions,
   type PluginContributions,
   type PluginInternalHostModules,
+  type PluginLocalizedText,
   type PluginSide,
 } from '@floway-dev/gateway-plugins-shared';
 
@@ -20,10 +21,10 @@ export interface FlowayPluginWebConfig {
 
 export interface FlowayPluginConfig {
   readonly id: string;
-  readonly name: string;
+  readonly name: PluginLocalizedText;
   readonly version: string;
   /** Keep very short (half a line to one line); rendered inline on the plugin card. */
-  readonly description?: string;
+  readonly description?: PluginLocalizedText;
   readonly author?: string;
   readonly homepage?: string;
   readonly contributions: PluginContributions;
@@ -90,16 +91,12 @@ const flowayPluginConfigSchema = z.object({
   web: flowayPluginWebConfigSchema.exactOptional(),
 }).strict()
   .superRefine((config, ctx) => {
-    validatePluginContributionsOwnership(config.id, config.contributions, ctx);
+    validatePluginContributions(config.id, config.contributions, config.server !== undefined, ctx);
     validateInternalHostModuleDeclarations(config, ctx);
   })
   .refine(
     config => config.server !== undefined || config.web !== undefined,
     { message: 'Plugin config must declare at least one of server or web entry' },
-  )
-  .refine(
-    config => (config.contributions.scheduledJobs?.length ?? 0) === 0 || config.server !== undefined,
-    { message: 'Plugin config declaring contributions.scheduledJobs must also declare a server entry' },
   );
 
 export const defineFlowayPlugin = <const T extends FlowayPluginConfig>(config: T): T => config;

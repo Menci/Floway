@@ -58,6 +58,8 @@ export const openaiResponsesRoute = defineHttpRoute(
   renderOpenAIHostError,
 );
 
+export { openaiResponsesInputTokensRoute } from './input-tokens/index.ts';
+
 export const openaiResponsesCompactRoute = defineHttpRoute(
   compose({
     name: 'gateway:openai-responses-compact',

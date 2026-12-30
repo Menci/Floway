@@ -26,7 +26,7 @@ import { resolveClientSettings } from '@floway-dev/gateway-contracts';
 import { DumpAccumulator } from '@floway-dev/gateway-dump';
 import type { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
 import { saveUpstreamForTest, tokenCountsFromUsage } from '@floway-dev/gateway-repo/testing';
-import { createLocalWebSearchStub, type WebSearchBackendRequest } from '@floway-dev/gateway-web-search/testing';
+import { createLocalWebSearchStub, DEFAULT_WEB_SEARCH_CONFIG, type WebSearchBackendRequest } from '@floway-dev/gateway-web-search/testing';
 import { HttpTransportError } from '@floway-dev/http';
 import { createLazyText, isLazyText, rawJsonNumber, type TextValue } from '@floway-dev/json-shared';
 import {
@@ -43,6 +43,7 @@ import type {
 } from '@floway-dev/protocols/anthropic-messages';
 import { serializeSseFrame } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
+import { withMockedFetch } from '@floway-dev/test-utils';
 import {
   operationOk,
   type OperationStreamError,
@@ -550,6 +551,74 @@ describe('chat/anthropic-messages pipeline', () => {
         encrypted_content: encodeWebSearchResultPayload({ content: [{ type: 'text', text: 'Floway docs' }] }),
       }],
     });
+  });
+
+  // https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool
+  it.each([
+    { type: 'web_search_20250305', input: { query: '  Floway docs  ' }, deltas: [] },
+    { type: 'web_search_20260209', input: { query: 'draft' }, deltas: ['{"query":"Floway', ' docs"}'] },
+    { type: 'web_search_20260318', input: {}, deltas: ['{"query":"Floway docs"}'] },
+    { type: 'web_search_20260318', input: { query: 'draft' }, deltas: ['{"query":'], invalid: true },
+    { type: 'web_search_future', input: {}, deltas: ['{"query":"Floway docs"}'] },
+  ])('dispatches only valid Messages searches to Tavily for $type with deltas $deltas', async ({ type, input, deltas, invalid }) => {
+    const { env, model } = await searchEnv();
+    await env.repo.webSearchConfig.save({ ...DEFAULT_WEB_SEARCH_CONFIG, backend: 'tavily', tavily: { apiKey: 'tvly-test' } });
+    const tools = [{
+      name: 'web_search', type, allowed_domains: ['example.com/docs'],
+      ...(type === 'web_search_20260318' ? { response_inclusion: 'excluded' } : {}),
+    }];
+    const url = 'https://example.com/docs/intro';
+    const requests: Request[] = [];
+    let sentTools: unknown;
+    const response = await withMockedFetch(request => {
+      requests.push(request);
+      return Response.json({ results: [{ url, title: 'Floway', content: 'Guide' }] });
+    }, async () => await withUpstreamHandlers({
+      custom: {
+        anthropicMessages: async (req, scope) => {
+          sentTools = req.payload.tools;
+          const stream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+            const events = makeAnthropicEvents();
+            yield ok(events[0]!);
+            yield ok({ type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'toolu_1', name: 'web_search', input } });
+            for (const partial_json of deltas) yield ok({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json } });
+            yield ok({ type: 'content_block_stop', index: 0 });
+            for (const event of events.slice(-2)) yield ok(event);
+          })());
+          return { response: operationOk({ status: 200, headers: [] }, stream) };
+        },
+      },
+    }, async () => await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+      body: jsonBody({ model, max_tokens: 64, tools, messages: [{ role: 'user', content: 'Search' }] }),
+    })));
+    expect(response.status, response.bodyText).toBe(200);
+    const body = JSON.parse(response.bodyText);
+    if (type === 'web_search_future' || invalid) {
+      if (invalid) {
+        expect(body.content).toContainEqual(expect.objectContaining({
+          type: 'web_search_tool_result', content: { type: 'web_search_tool_result_error', error_code: 'invalid_tool_input' },
+        }));
+      } else expect(sentTools).toEqual(tools);
+      expect(requests).toEqual([]);
+      expect(await env.repo.webSearchUsage.listAll()).toEqual([]);
+      return;
+    }
+    expect(requests).toHaveLength(1);
+    const request = requests[0]!;
+    expect(request.url).toBe('https://api.tavily.com/search');
+    expect(request.method).toBe('POST');
+    expect(request.headers.get('authorization')).toBe('Bearer tvly-test');
+    expect(request.headers.get('content-type')).toBe('application/json');
+    expect(await request.json()).toEqual({ query: 'Floway docs', max_results: 10, include_domains: ['example.com'] });
+    expect(sentTools).toMatchObject([{ name: 'web_search', input_schema: { required: ['query'], properties: { query: { type: 'string' } } } }]);
+    expect(body.stop_reason).toBe('pause_turn');
+    expect(body.content).toMatchObject([
+      { type: 'redacted_thinking' },
+      { type: 'server_tool_use', id: 'srvtoolu_1', input: { query: 'Floway docs' } },
+      { type: 'web_search_tool_result', tool_use_id: 'srvtoolu_1', content: [{ type: 'web_search_result', url }] },
+    ]);
+    expect(body.usage.server_tool_use.web_search_requests).toBe(1);
+    expect(await env.repo.webSearchUsage.listAll()).toMatchObject([{ backend: 'tavily', action: 'search', requests: 1 }]);
   });
 
   it('counts skipped searches toward max_uses without reporting backend usage', async () => {

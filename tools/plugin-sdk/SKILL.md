@@ -46,11 +46,17 @@ pnpm install --ignore-scripts
   - **Prefer `standard` host modules first**: they represent the lower-friction plugin surface (`@floway-dev/pipeline`, `@floway-dev/protocols/*`, `@floway-dev/translate*`, `@floway-dev/upstream*`, `@floway-dev/pricing`, `@floway-dev/json-shared`, `@floway-dev/web-*`, `hono`, `zod`, `react`, etc.). **`standard` is NOT a stability or backwards-compatibility guarantee** — Floway core freely breaks any module without retaining legacy shims.
   - **Opt into `internal` host modules only when needed**: deeper host modules (`@floway-dev/gateway-repo`, `@floway-dev/gateway-runtime`, `@floway-dev/http`, `@floway-dev/platform`) churn more often with internal host refactors. To use any `internal` module, list every imported specifier explicitly in `internalHostModules.server` / `internalHostModules.web` in `floway.plugin.ts` (unused or undeclared `internal` entries fail `build`; undeclared `internal` imports also fail `check` and runtime loading), and isolate calls to `internal` modules behind a small adapter file in your plugin so future host updates are easy to adapt.
 - **Namespaced contribution IDs**: third-party upstream kinds and scheduled job IDs MUST be namespaced as `<pluginId>:<slug>` (for example, `acme.my-plugin:my-upstream` or `acme.my-plugin:sync`) so they never collide with future Floway built-ins or other plugins. For upstream kinds only, a bare built-in slug is allowed when intentionally replacing an existing built-in upstream, paired with `overridesBuiltin: true`.
-- **Scoped server storage (`ctx.kv` & `ctx.files`)**: server plugins receive per-plugin isolated `ctx.kv` (`PluginKvStore`) and `ctx.files` (`PluginFileStore`) on `ctx` (`PluginServerContext` / `UpstreamPluginContext` / `ScheduledJobsPluginContext`, and on `ScheduledJobRunContext` in job handlers); browser plugins receive `PluginBaseContext` / `UpstreamWebPluginContext` without storage.
-  - `ctx.kv` stores JSON-serializable values (`undefined`/functions/symbols throw `TypeError`; top-level `NaN`/`Infinity` throw `RangeError`) keyed by non-empty NUL-free strings (max 512 UTF-16 code units; `PLUGIN_STORAGE_MAX_KEY_LENGTH` is exported from `@floway-dev/plugin-sdk` for Node/SDK tooling and `import type` only, not runtime-imported in plugin bundles) with optimistic versioning (`version`) and optional `{ ttlMs }` (positive safe-integer ms with `now + ttlMs <= Number.MAX_SAFE_INTEGER`) via `get`, `set`, atomic `setIfAbsent` (treats expired-unswept keys as absent), `compareAndSet` (requires live entry matching `expectedVersion`), `increment` (defaults `delta = 1`; throws `TypeError` without mutating on non-numeric live value or overflow), `delete` (returns `true` only if a live entry existed), and `list({ prefix?, limit? })` (live entries sorted ascending by UTF-8 byte order with literal case-sensitive `prefix`). Omitting `ttlMs` clears any existing TTL on `set` and `compareAndSet`, while omitting `ttlMs` on `increment` preserves an existing live key's TTL (passing `{ ttlMs }` resets it).
-  - `ctx.files` stores binary (`Uint8Array`) or UTF-8 string blobs (same key and `list` rules) with optional `{ contentType?, ttlMs? }` (`contentType` defaults to `text/plain; charset=utf-8` for strings and `application/octet-stream` for `Uint8Array`; omitting `ttlMs` clears any existing TTL) via `put`, `get`, `head` (metadata only), `delete`, and `list({ prefix?, limit? })`.
+- **Scoped server storage (`ctx.kv` & `ctx.files`)**: server plugins receive per-plugin isolated `ctx.kv` (`PluginKvStore`) and `ctx.files` (`PluginFileStore`) on `ctx` (`ServerPluginContext` / `PluginServerContext` / `UpstreamPluginContext`, and on `ScheduledJobRunContext` in job handlers); browser plugins receive `WebPluginContext` / `PluginBaseContext` / `UpstreamWebPluginContext` without storage.
+  - `ctx.kv` stores JSON-serializable values (`undefined`/functions/symbols throw `TypeError`; top-level `NaN`/`Infinity` throw `RangeError`; serialized JSON capped at 1 MiB UTF-8 = `1_048_576` bytes, throwing `RangeError` if exceeded on `set`, `setIfAbsent`, and `compareAndSet`) keyed by non-empty NUL-free strings (max 512 UTF-16 code units; `PLUGIN_STORAGE_MAX_KEY_LENGTH`, `PLUGIN_STORAGE_DEFAULT_LIST_LIMIT`, `PLUGIN_STORAGE_MAX_LIST_LIMIT`, and `PLUGIN_KV_MAX_VALUE_BYTES` are exported from `@floway-dev/plugin-sdk` for Node/SDK tooling and `import type` only, not runtime-imported in plugin bundles) with optimistic versioning (`version`) and optional TTL (positive safe-integer `ttlMs` with `now + ttlMs <= Number.MAX_SAFE_INTEGER`):
+    - `get(key)` / `set(key, value, { ttlMs? })` (full overwrite: omitting `ttlMs` sets `expiresAt = null`) / atomic `setIfAbsent(key, value, { ttlMs? })` (treats expired-unswept keys as absent) / `delete(key)` (returns `true` only if a live entry existed).
+    - `compareAndSet(key, expectedVersion, value, { ttlMs?: number | null })`: requires a live entry matching `expectedVersion`; omitting `ttlMs` preserves the live entry's existing `expiresAt`, `{ ttlMs: null }` clears TTL (`expiresAt = null`), and a positive `ttlMs` resets `expiresAt = now + ttlMs`.
+    - `increment(key, delta = 1, { ttlMs?, ttlMode?: 'reset' | 'create-only' })`: throws `TypeError` without mutating on non-numeric live value or overflow, and throws `TypeError` if `ttlMode` is passed without `ttlMs`. Omitting `ttlMs` preserves a live key's TTL (`null` on create); passing `ttlMs` with `ttlMode` omitted or `'reset'` resets TTL on both new/recreated and live keys; `ttlMode: 'create-only'` sets `expiresAt = now + ttlMs` only when creating a missing key or recreating an expired key and preserves an existing live key's TTL (use for atomic fixed-window counters).
+    - `list({ prefix?, cursor?, limit? })`: returns `{ items, nextCursor }` sorted ascending by UTF-8 byte order (`BINARY`), with literal case-sensitive `prefix`, exclusive keyset `cursor` (`key > cursor`), and `limit` in `[1, 10_000]` (default `1_000`).
+  - `ctx.files` stores binary (`Uint8Array`), UTF-8 string, or streaming (`ReadableStream<Uint8Array>`) blobs (same key validation and keyset-paginated `list({ prefix?, cursor?, limit? }) -> { items, nextCursor }` rules) with optional `{ contentType?, ttlMs? }` (`contentType` defaults to `text/plain; charset=utf-8` for strings and `application/octet-stream` for `Uint8Array` or `ReadableStream`; omitting `ttlMs` clears any existing TTL):
+    - `put(key, data, options?)`, `putStream(key, body, options?)` (streams directly without buffering, counting `sizeBytes` on the fly and cleaning up orphaned blobs on stream abort or write failure), `head(key)` (metadata only), `delete(key)`.
+    - `get(key, { range? })` and `getStream(key, { range? })` (streaming without buffering, returning `{ ...metadata, body }`): optional `range: { offset, length }` reads a byte slice while `sizeBytes` always reports the full stored file size.
   - `runCtx.kv` / `runCtx.files` on `ScheduledJobRunContext` and `ctx.kv` / `ctx.files` in `setup(ctx)` access the exact same plugin-scoped stores: scheduled jobs receive them directly on `ScheduledJobRunContext`, whereas upstream handlers and routes capture them in `setup(ctx)` and invoke them inside runtime handlers or routes — setup-time storage I/O is rejected in both dry-run preflight and live activation. Avoid calling `ctx.kv` or `ctx.files` inside per-chunk streaming loops; read or write storage once at request setup or stream completion. Expired entries are lazily hidden on read and periodically swept; uninstalling the plugin cascades removal of all its KV entries and stored files.
-- **Scheduled jobs (`contributions.scheduledJobs`)**: declare interval-based background jobs under `contributions.scheduledJobs` as `{ id: '<pluginId>:<slug>', intervalMs, description? }` (requires a `server` entry; `web` is optional for server-only plugins; `intervalMs` must be a positive safe integer). Register every declared job inside the named `export const setup = (ctx: ScheduledJobsPluginContext): void => ...` export via `ctx.registerScheduledJob(id, handler)`. A plugin that contributes both upstreams and scheduled jobs can type `setup` with an intersection (`UpstreamPluginContext<...> & ScheduledJobsPluginContext`).
+- **Scheduled jobs (`contributions.scheduledJobs`)**: declare one or more interval-based background jobs under `contributions.scheduledJobs` as `{ id: '<pluginId>:<slug>', intervalMs }` (requires a `server` entry; `web` is optional for server-only plugins; `intervalMs` must be a positive safe integer). Register every declared job inside `export const setup = (ctx: ServerPluginContext): void => ...` (or `ServerPluginContext<AnyUpstreamControlPlaneRegistration>` when also contributing upstreams) via `ctx.registerScheduledJob(id, handler)`.
   - Import `@floway-dev/plugin-sdk` at runtime only in `floway.plugin.ts` (for `defineFlowayPlugin`); inside `src/server/**`, import `@floway-dev/plugin-sdk` strictly with `import type` (it is not a runtime host module).
   - Each `PluginScheduledJobHandler` receives `ScheduledJobRunContext` (extending `PluginServerContext`: `{ pluginId, kv, files, signal, runtimeLocation }`):
     - **Lock window & abort semantics**: the host claims each due job with a 5-minute lock window and a per-claim fencing token. Exceeding the 5-minute lock window aborts `signal`, settles that job's execution, records the lock-timeout error in `last_error`, and advances `last_run_at` whether the handler returns early on `signal.aborted` or throws, allowing remaining due jobs in the tick to proceed.
@@ -68,10 +74,13 @@ pnpm install --ignore-scripts
     id: 'acme.snapshot-cron',
     name: 'Acme Snapshot Cron',
     version: '0.1.0',
-    description: 'Periodically rolls up KV events into JSON digests.',
+    description: {
+      en: 'Periodically rolls up KV events into JSON digests.',
+      'zh-Hans': '定时将 KV 事件汇总为 JSON 摘要。',
+    },
     contributions: {
       scheduledJobs: [
-        { id: 'acme.snapshot-cron:rollup', intervalMs: 600_000, description: 'Roll up pending events' },
+        { id: 'acme.snapshot-cron:rollup', intervalMs: 600_000 },
       ],
     },
     server: { entry: './src/server/index.ts' },
@@ -80,7 +89,7 @@ pnpm install --ignore-scripts
 
   ```ts
   // src/server/index.ts
-  import type { ScheduledJobRunContext, ScheduledJobsPluginContext } from '@floway-dev/plugin-sdk';
+  import type { ScheduledJobRunContext, ServerPluginContext } from '@floway-dev/plugin-sdk';
 
   const runRollup = async (runCtx: ScheduledJobRunContext): Promise<void> => {
     if (runCtx.signal.aborted) return;
@@ -92,12 +101,12 @@ pnpm install --ignore-scripts
     }), { contentType: 'application/json', ttlMs: 86_400_000 });
   };
 
-  export const setup = (ctx: ScheduledJobsPluginContext): void => {
+  export const setup = (ctx: ServerPluginContext): void => {
     ctx.registerScheduledJob('acme.snapshot-cron:rollup', runRollup);
   };
   ```
 - **Web UI & i18n**: use `@floway-dev/web-winui` (`fluentComponents`) and `@floway-dev/web-ui`. UnoCSS generates `web/style.css` automatically, `.svg` imports inline automatically, and `src/web/locales/{en,zh-Hans}.ts` must stay structurally aligned. For namespaced upstream kinds (`<pluginId>:<slug>`), bind translations to the dedicated namespace via `createTypedTranslation<FlattenCatalog<typeof localeEn>>(upstreamVendorLocaleNamespace(kind))` and read local keys such as `t('editor.baseUrl')`.
-- **Short description**: keep `description` in `floway.plugin.ts` very short (half a line to one line) because Floway renders `version | author | description` inline on each plugin card.
+- **Localized manifest text (`PluginLocalizedText`) & short description**: `name`, `description`, and `contributions.upstreams[].displayName` in `floway.plugin.ts` accept either a non-empty plain string or an inline BCP-47 locale map (`{ en: '...', 'zh-Hans': '...' }`, requiring a non-empty `en` fallback). Prefer `{ en, 'zh-Hans' }` maps for descriptive UI copy (especially `description` and translated plugin or upstream labels), while plain strings remain ideal for proper nouns and brand names. Keep `description` very short (half a line to one line) because Floway renders `version | author | description` inline on each plugin card.
 
 ## CLI
 

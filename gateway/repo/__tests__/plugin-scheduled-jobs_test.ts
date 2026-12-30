@@ -5,15 +5,23 @@ import type { Repo } from '../src/types.ts';
 import { InMemoryRepo } from './memory.ts';
 import { createSqliteTestDb } from './test-sqlite.ts';
 
+const findJob = async (repo: Repo, pluginId: string, jobId: string) =>
+  (await repo.pluginScheduledJobs.listAll()).find(
+    row => row.pluginId === pluginId && row.jobId === jobId,
+  ) ?? null;
+
+const jobsForPlugin = async (repo: Repo, pluginId: string) =>
+  (await repo.pluginScheduledJobs.listAll()).filter(row => row.pluginId === pluginId);
+
 const runSharedContract = (label: string, createRepo: () => Promise<Repo>) => {
   describe(`PluginScheduledJobsRepo (${label})`, () => {
     test('tryClaim handles initial claim, lock protection, expired lock recovery, lock_token fencing, interval gating, and markFinished', async () => {
       const repo = await createRepo();
 
-      expect(await repo.pluginScheduledJobs.get('plugin.a', 'plugin.a:sync')).toBeNull();
+      expect(await findJob(repo, 'plugin.a', 'plugin.a:sync')).toBeNull();
 
       expect(await repo.pluginScheduledJobs.tryClaim('plugin.a', 'plugin.a:sync', 'tok-a1', 10_000, 20_000, 60_000)).toBe(true);
-      expect(await repo.pluginScheduledJobs.get('plugin.a', 'plugin.a:sync')).toEqual({
+      expect(await findJob(repo, 'plugin.a', 'plugin.a:sync')).toEqual({
         pluginId: 'plugin.a',
         jobId: 'plugin.a:sync',
         lastRunAt: null,
@@ -24,8 +32,8 @@ const runSharedContract = (label: string, createRepo: () => Promise<Repo>) => {
       expect(await repo.pluginScheduledJobs.tryClaim('plugin.a', 'plugin.a:sync', 'tok-b1', 19_999, 29_999, 60_000)).toBe(false);
 
       expect(await repo.pluginScheduledJobs.tryClaim('plugin.a', 'plugin.a:sync', 'tok-b2', 20_000, 30_000, 60_000)).toBe(true);
-      expect(await repo.pluginScheduledJobs.markFinished('plugin.a', 'plugin.a:sync', 'tok-a1', 20_100, 'stale worker A')).toBe(false);
-      expect(await repo.pluginScheduledJobs.get('plugin.a', 'plugin.a:sync')).toEqual({
+      await repo.pluginScheduledJobs.markFinished('plugin.a', 'plugin.a:sync', 'tok-a1', 20_100, 'stale worker A');
+      expect(await findJob(repo, 'plugin.a', 'plugin.a:sync')).toEqual({
         pluginId: 'plugin.a',
         jobId: 'plugin.a:sync',
         lastRunAt: null,
@@ -33,9 +41,9 @@ const runSharedContract = (label: string, createRepo: () => Promise<Repo>) => {
         lastError: null,
       });
 
-      expect(await repo.pluginScheduledJobs.markFinished('plugin.a', 'plugin.a:sync', 'tok-b2', 20_500, 'upstream 503')).toBe(true);
-      expect(await repo.pluginScheduledJobs.markFinished('plugin.a', 'plugin.a:sync', 'tok-b2', 20_600, null)).toBe(false);
-      expect(await repo.pluginScheduledJobs.get('plugin.a', 'plugin.a:sync')).toEqual({
+      await repo.pluginScheduledJobs.markFinished('plugin.a', 'plugin.a:sync', 'tok-b2', 20_500, 'upstream 503');
+      await repo.pluginScheduledJobs.markFinished('plugin.a', 'plugin.a:sync', 'tok-b2', 20_600, null);
+      expect(await findJob(repo, 'plugin.a', 'plugin.a:sync')).toEqual({
         pluginId: 'plugin.a',
         jobId: 'plugin.a:sync',
         lastRunAt: 20_500,
@@ -46,7 +54,7 @@ const runSharedContract = (label: string, createRepo: () => Promise<Repo>) => {
       expect(await repo.pluginScheduledJobs.tryClaim('plugin.a', 'plugin.a:sync', 'tok-c1', 80_499, 90_499, 60_000)).toBe(false);
 
       expect(await repo.pluginScheduledJobs.tryClaim('plugin.a', 'plugin.a:sync', 'tok-c2', 80_500, 90_500, 60_000)).toBe(true);
-      expect(await repo.pluginScheduledJobs.get('plugin.a', 'plugin.a:sync')).toEqual({
+      expect(await findJob(repo, 'plugin.a', 'plugin.a:sync')).toEqual({
         pluginId: 'plugin.a',
         jobId: 'plugin.a:sync',
         lastRunAt: 20_500,
@@ -54,8 +62,8 @@ const runSharedContract = (label: string, createRepo: () => Promise<Repo>) => {
         lastError: 'upstream 503',
       });
 
-      expect(await repo.pluginScheduledJobs.markFinished('plugin.a', 'plugin.a:sync', 'tok-c2', 80_750, null)).toBe(true);
-      expect(await repo.pluginScheduledJobs.get('plugin.a', 'plugin.a:sync')).toEqual({
+      await repo.pluginScheduledJobs.markFinished('plugin.a', 'plugin.a:sync', 'tok-c2', 80_750, null);
+      expect(await findJob(repo, 'plugin.a', 'plugin.a:sync')).toEqual({
         pluginId: 'plugin.a',
         jobId: 'plugin.a:sync',
         lastRunAt: 80_750,
@@ -63,11 +71,11 @@ const runSharedContract = (label: string, createRepo: () => Promise<Repo>) => {
         lastError: null,
       });
 
-      expect(await repo.pluginScheduledJobs.markFinished('plugin.a', 'plugin.a:missing', 'tok-missing', 90_000, null)).toBe(false);
-      expect(await repo.pluginScheduledJobs.get('plugin.a', 'plugin.a:missing')).toBeNull();
+      await repo.pluginScheduledJobs.markFinished('plugin.a', 'plugin.a:missing', 'tok-missing', 90_000, null);
+      expect(await findJob(repo, 'plugin.a', 'plugin.a:missing')).toBeNull();
     });
 
-    test('listAll and listByPlugin order deterministically and deleteStaleJobs / deleteAllForPlugin isolate plugins', async () => {
+    test('listAll orders deterministically and deleteStaleJobs / deleteAllForPlugin isolate plugins', async () => {
       const repo = await createRepo();
 
       await repo.pluginScheduledJobs.tryClaim('plugin.b', 'plugin.b:keep', 'tok-1', 1_000, 2_000, 10_000);
@@ -82,28 +90,21 @@ const runSharedContract = (label: string, createRepo: () => Promise<Repo>) => {
         'plugin.b/plugin.b:keep',
       ]);
 
-      expect((await repo.pluginScheduledJobs.listByPlugin('plugin.a')).map(row => row.jobId)).toEqual([
-        'plugin.a:a-job',
-        'plugin.a:m-job',
-        'plugin.a:z-job',
-      ]);
-
       await repo.pluginScheduledJobs.deleteStaleJobs('plugin.a', ['plugin.a:m-job']);
-      expect((await repo.pluginScheduledJobs.listByPlugin('plugin.a')).map(row => row.jobId)).toEqual([
+      expect((await jobsForPlugin(repo, 'plugin.a')).map(row => row.jobId)).toEqual([
         'plugin.a:m-job',
       ]);
-      expect((await repo.pluginScheduledJobs.listByPlugin('plugin.b')).map(row => row.jobId)).toEqual([
+      expect((await jobsForPlugin(repo, 'plugin.b')).map(row => row.jobId)).toEqual([
         'plugin.b:keep',
       ]);
 
       await repo.pluginScheduledJobs.deleteStaleJobs('plugin.a', []);
-      expect(await repo.pluginScheduledJobs.listByPlugin('plugin.a')).toEqual([]);
-      expect((await repo.pluginScheduledJobs.listByPlugin('plugin.b')).map(row => row.jobId)).toEqual([
+      expect(await jobsForPlugin(repo, 'plugin.a')).toEqual([]);
+      expect((await jobsForPlugin(repo, 'plugin.b')).map(row => row.jobId)).toEqual([
         'plugin.b:keep',
       ]);
 
       await repo.pluginScheduledJobs.deleteAllForPlugin('plugin.b');
-      expect(await repo.pluginScheduledJobs.listByPlugin('plugin.b')).toEqual([]);
       expect(await repo.pluginScheduledJobs.listAll()).toEqual([]);
     });
   });

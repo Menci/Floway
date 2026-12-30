@@ -113,7 +113,7 @@ const stagePluginScheduledJobs = (
 
 export class ScheduledJobsPluginDriver implements PluginContributionDriver<Pick<Repo, 'pluginScheduledJobs'>> {
   readonly type = 'scheduledJobs' as const;
-  private readonly jobsByPlugin = new Map<string, Map<string, PluginScheduledJobHandler>>();
+  private readonly jobsByPlugin = new Map<string, ReadonlyMap<string, PluginScheduledJobHandler>>();
 
   inspectUsage(
     manifests: ReadonlyMap<string, PluginManifest>,
@@ -190,7 +190,7 @@ export class ScheduledJobsPluginDriver implements PluginContributionDriver<Pick<
     requirements?: Readonly<Record<string, readonly string[]>>,
   ): Promise<readonly string[]> {
     const requested = requirements?.[this.type];
-    if (requested === undefined || requested.length === 0) {
+    if (requested === undefined) {
       return Promise.resolve([]);
     }
 
@@ -207,12 +207,12 @@ export class ScheduledJobsPluginDriver implements PluginContributionDriver<Pick<
 
   createExecutor(
     pluginManager: PluginManager,
-    resolveBindings: () => { readonly repo: Repo; readonly fileStore: FileStore },
+    bindings: { readonly repo: Repo; readonly fileStore: FileStore },
   ): PluginScheduledJobExecutor {
     return async (pluginId, jobId, invocation) => {
       await pluginManager.withPluginLease(
         { [this.type]: [jobId] },
-        resolveBindings,
+        () => bindings,
         async () => {
           const handler = this.jobsByPlugin.get(pluginId)?.get(jobId) ?? null;
           if (handler === null) {
@@ -242,7 +242,7 @@ export class ScheduledJobsPluginDriver implements PluginContributionDriver<Pick<
     if (jobs.size === 0) {
       return this.jobsByPlugin.delete(pluginId);
     }
-    this.jobsByPlugin.set(pluginId, new Map(jobs));
+    this.jobsByPlugin.set(pluginId, jobs);
     return true;
   }
 }

@@ -5,6 +5,15 @@
 import { z } from 'zod';
 
 import { pluginArchivePathSchema } from './archive-path.ts';
+import {
+  isNamespacedContributionId,
+  parseOwnedContributionSlug,
+  parsePluginLocalizedText,
+  PLUGIN_CONTRIBUTION_ID_PATTERN,
+  PLUGIN_CONTRIBUTION_SLUG_PATTERN,
+  PLUGIN_ID_PATTERN,
+  type PluginLocalizedText,
+} from '@floway-dev/plugin-contracts';
 
 export const PLUGIN_ARCHIVE_EXTENSION = '.flwplg' as const;
 export const formatPluginArchiveFilename = (pluginId: string, version: string): string => {
@@ -13,20 +22,6 @@ export const formatPluginArchiveFilename = (pluginId: string, version: string): 
 };
 export const PLUGIN_MANIFEST_SCHEMA_VERSION = 2 as const;
 export const HOST_CONTRACT_EPOCH = 2 as const;
-export const PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
-export const PLUGIN_CONTRIBUTION_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
-const PLUGIN_NAMESPACED_CONTRIBUTION_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}:[a-z0-9][a-z0-9-]*$/;
-const PLUGIN_UPSTREAM_KIND_PATTERN = /^(?:[a-z0-9][a-z0-9._-]{0,63}:)?[a-z0-9][a-z0-9-]*$/;
-
-export const formatNamespacedContributionId = (pluginId: string, slug: string): string =>
-  `${pluginId}:${slug}`;
-
-export const parseOwnedContributionSlug = (pluginId: string, contributionId: string): string | null => {
-  const prefix = `${pluginId}:`;
-  if (!contributionId.startsWith(prefix)) return null;
-  const slug = contributionId.slice(prefix.length);
-  return PLUGIN_CONTRIBUTION_SLUG_PATTERN.test(slug) ? slug : null;
-};
 
 const isOwnedNamespacedContributionId = (pluginId: string, contributionId: string): boolean =>
   parseOwnedContributionSlug(pluginId, contributionId) !== null;
@@ -51,30 +46,48 @@ const pluginInternalHostModulesSchema = z.object({
   web: uniqueNonEmptyStringsSchema.exactOptional(),
 }).strict();
 
+const pluginLocalizedTextSchema = z
+  .unknown()
+  .transform((raw, ctx): PluginLocalizedText => {
+    const parsed = parsePluginLocalizedText(raw);
+    if (!parsed.ok) {
+      for (const issue of parsed.issues) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [...issue.path],
+          message: issue.message,
+        });
+      }
+      return z.NEVER;
+    }
+    return parsed.value;
+  });
+
 export const pluginUpstreamContributionSchema = z.object({
   kind: z.string().regex(
-    PLUGIN_UPSTREAM_KIND_PATTERN,
+    PLUGIN_CONTRIBUTION_ID_PATTERN,
     'Upstream kind must be "<pluginId>:<slug>" or a bare built-in slug',
   ),
-  displayName: z.string().min(1),
+  displayName: pluginLocalizedTextSchema,
   overridesBuiltin: z.boolean().exactOptional(),
 }).strict();
 
 const pluginScheduledJobContributionSchema = z.object({
-  id: z.string().regex(
-    PLUGIN_NAMESPACED_CONTRIBUTION_ID_PATTERN,
+  id: z.string().refine(
+    isNamespacedContributionId,
     'Scheduled job id must be "<pluginId>:<slug>"',
   ),
   intervalMs: z.number().refine(
     value => Number.isSafeInteger(value) && value >= 1,
     'Scheduled job intervalMs must be a positive safe integer',
   ),
-  description: z.string().trim().min(1).exactOptional(),
 }).strict();
 
 const pluginContributionsSchema = z.object({
   upstreams: z.array(pluginUpstreamContributionSchema).exactOptional(),
-  scheduledJobs: z.array(pluginScheduledJobContributionSchema).exactOptional(),
+  scheduledJobs: z.array(pluginScheduledJobContributionSchema)
+    .min(1, 'contributions.scheduledJobs must contain at least one job when provided')
+    .exactOptional(),
 }).strict().superRefine((contributions, ctx) => {
   if (
     contributions.upstreams !== undefined
@@ -98,13 +111,13 @@ const pluginContributionsSchema = z.object({
   }
 });
 
-export const validatePluginContributionsOwnership = (
+export const validatePluginContributions = (
   pluginId: string,
   contributions: PluginContributions,
+  hasServerEntry: boolean,
   ctx: z.RefinementCtx,
 ): void => {
   for (const [index, upstream] of (contributions.upstreams ?? []).entries()) {
-    if (!PLUGIN_UPSTREAM_KIND_PATTERN.test(upstream.kind)) continue;
     if (upstream.overridesBuiltin === true) {
       if (!PLUGIN_CONTRIBUTION_SLUG_PATTERN.test(upstream.kind)) {
         ctx.addIssue({
@@ -125,8 +138,16 @@ export const validatePluginContributionsOwnership = (
     }
   }
 
-  for (const [index, job] of (contributions.scheduledJobs ?? []).entries()) {
-    if (!PLUGIN_NAMESPACED_CONTRIBUTION_ID_PATTERN.test(job.id)) continue;
+  const scheduledJobs = contributions.scheduledJobs ?? [];
+  if (scheduledJobs.length > 0 && !hasServerEntry) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['contributions', 'scheduledJobs'],
+      message: 'contributions.scheduledJobs requires a server entry',
+    });
+  }
+  for (const [index, job] of scheduledJobs.entries()) {
+    if (!isNamespacedContributionId(job.id)) continue;
     if (!isOwnedNamespacedContributionId(pluginId, job.id)) {
       ctx.addIssue({
         code: 'custom',
@@ -159,10 +180,10 @@ const pluginWebEntrySchema = z.object({
 }).strict();
 
 export const pluginMetadataFields = {
-  id: z.string().regex(PLUGIN_ID_PATTERN, 'Plugin id must match /^[a-z0-9][a-z0-9._-]{0,63}$/'),
-  name: z.string().min(1),
+  id: z.string().regex(PLUGIN_ID_PATTERN, `Plugin id must match ${PLUGIN_ID_PATTERN}`),
+  name: pluginLocalizedTextSchema,
   version: z.string().min(1),
-  description: z.string().exactOptional(),
+  description: pluginLocalizedTextSchema.exactOptional(),
   author: z.string().exactOptional(),
   homepage: z.url({ protocol: /^https?$/ }).exactOptional(),
   contributions: pluginContributionsSchema,
@@ -175,21 +196,18 @@ export interface PluginInternalHostModules {
 }
 export interface PluginUpstreamContribution {
   readonly kind: string;
-  readonly displayName: string;
+  readonly displayName: PluginLocalizedText;
   readonly overridesBuiltin?: boolean;
 }
-/** Declaration for a plugin's interval-based scheduled job under `contributions.scheduledJobs`. */
-export interface PluginScheduledJobContributionEntry {
+export interface PluginScheduledJobContribution {
   /** Namespaced job identifier (`<pluginId>:<slug>`), matched during server `setup(ctx)`. */
   readonly id: string;
   /** Minimum delay in milliseconds after a finished run before the next claim (positive safe integer). */
   readonly intervalMs: number;
-  /** Optional non-empty description of the job (trimmed on parse). */
-  readonly description?: string;
 }
 export interface PluginContributions {
   readonly upstreams?: readonly PluginUpstreamContribution[];
-  readonly scheduledJobs?: readonly PluginScheduledJobContributionEntry[];
+  readonly scheduledJobs?: readonly PluginScheduledJobContribution[];
 }
 export type PluginHostCompat = {
   readonly hostContractEpoch: number;
@@ -205,9 +223,9 @@ export type PluginWebEntry = {
 export type PluginManifest = {
   readonly schemaVersion: typeof PLUGIN_MANIFEST_SCHEMA_VERSION;
   readonly id: string;
-  readonly name: string;
+  readonly name: PluginLocalizedText;
   readonly version: string;
-  readonly description?: string;
+  readonly description?: PluginLocalizedText;
   readonly author?: string;
   readonly homepage?: string;
   readonly hostCompat: PluginHostCompat;
@@ -233,15 +251,11 @@ export const pluginManifestSchema = z.object({
   web: pluginWebEntrySchema.exactOptional(),
 }).strict()
   .superRefine((manifest, ctx) => {
-    validatePluginContributionsOwnership(manifest.id, manifest.contributions, ctx);
+    validatePluginContributions(manifest.id, manifest.contributions, manifest.server !== undefined, ctx);
   })
   .refine(
     manifest => manifest.server !== undefined || manifest.web !== undefined,
     { message: 'Plugin manifest must declare at least one of server or web entry' },
-  )
-  .refine(
-    manifest => (manifest.contributions.scheduledJobs?.length ?? 0) === 0 || manifest.server !== undefined,
-    { message: 'Plugin manifest declaring contributions.scheduledJobs must also declare a server entry' },
   )
   .refine(
     manifest => manifest.server === undefined || !collectDeclaredWebAssetPaths(manifest).includes(manifest.server.entry),

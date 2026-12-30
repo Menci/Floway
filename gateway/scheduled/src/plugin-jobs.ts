@@ -1,3 +1,4 @@
+import { unrefTimer } from './unref-timer.ts';
 import {
   parseStoredManifest,
   type PluginScheduledJobExecutor,
@@ -8,15 +9,7 @@ import {
   type StoredPluginScheduledJob,
 } from '@floway-dev/gateway-repo';
 
-export const PLUGIN_SCHEDULED_JOB_LOCK_DURATION_MS = 5 * 60 * 1000;
-
-const SCHEDULED_JOBS_MANIFEST_KEY = '"scheduledJobs"';
-
-const unrefTimer = (timer: ReturnType<typeof setTimeout>): void => {
-  if (typeof timer !== 'object' || timer === null || !('unref' in timer)) return;
-  const unref = timer.unref;
-  if (typeof unref === 'function') unref.call(timer);
-};
+const PLUGIN_SCHEDULED_JOB_LOCK_DURATION_MS = 5 * 60 * 1000;
 
 const formatJobError = (error: unknown): string => {
   if (error instanceof Error) {
@@ -98,10 +91,9 @@ export const runPluginScheduledJobs = async (
   }> = [];
   for (const record of plugins) {
     if (!record.enabled || record.archiveIncompatible) continue;
-    if (!record.manifestJson.includes(SCHEDULED_JOBS_MANIFEST_KEY)) continue;
     const { manifest } = parseStoredManifest(record.manifestJson);
     const jobs = manifest?.contributions.scheduledJobs;
-    if (jobs === undefined || jobs.length === 0) continue;
+    if (jobs === undefined) continue;
     candidates.push({ record, jobs });
   }
 

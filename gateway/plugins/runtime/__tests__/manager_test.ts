@@ -961,7 +961,6 @@ describe('PluginManager', () => {
     const validateOk = await manager.validateArchive(alphaArchive, repo);
     expect(validateOk.serverStatus).toBe('active');
     expect(capturedAlpha).not.toBeNull();
-    expect(Object.hasOwn(capturedAlpha!, 'activate')).toBe(false);
     await expect(capturedAlpha!.kv.get('any')).rejects.toThrow(Error);
     await expect(capturedAlpha!.files.get('any')).rejects.toThrow(Error);
 
@@ -970,14 +969,20 @@ describe('PluginManager', () => {
     expect(validateBlocked.diagnostics).toContainEqual(expect.objectContaining({
       code: 'SETUP_THROW',
     }));
-    expect(await repo.pluginStorage.kvList('eager-io-plugin', {}, Date.now())).toEqual([]);
+    expect(await repo.pluginStorage.kvList('eager-io-plugin', { limit: 100 }, Date.now())).toEqual({
+      items: [],
+      nextCursor: null,
+    });
 
     const installBlocked = await manager.installOrUpdate(eagerIoArchive, repo, fileStore);
     expect(installBlocked.report.serverStatus).toBe('failed');
     expect(installBlocked.report.diagnostics).toContainEqual(expect.objectContaining({
       code: 'SETUP_THROW',
     }));
-    expect(await repo.pluginStorage.kvList('eager-io-plugin', {}, Date.now())).toEqual([]);
+    expect(await repo.pluginStorage.kvList('eager-io-plugin', { limit: 100 }, Date.now())).toEqual({
+      items: [],
+      nextCursor: null,
+    });
     await expect(capturedFailed!.kv.set('late-side-effect', true)).rejects.toThrow(Error);
     await expect(capturedFailed!.files.put('late.txt', 'nope')).rejects.toThrow(Error);
 
@@ -990,7 +995,6 @@ describe('PluginManager', () => {
     const alphaBlobKey = alphaStoredFile!.storageKey;
     expect(await fileStore.get(alphaBlobKey)).toEqual(new Uint8Array([1, 2, 3]));
 
-    // Deferred boot commit rollback keeps captured storage handles closed.
     const rollbackDriver = new FakeContributionDriver();
     rollbackDriver.commitChanges.mockImplementationOnce(() => {
       throw new Error('boot commit conflict');
@@ -1009,8 +1013,8 @@ describe('PluginManager', () => {
     }
 
     await manager.uninstall('alpha-storage', repo, fileStore);
-    expect(await repo.pluginStorage.kvList('alpha-storage', {}, 0)).toEqual([]);
-    expect(await repo.pluginStorage.fileList('alpha-storage', {}, 0)).toEqual([]);
+    expect(await repo.pluginStorage.kvList('alpha-storage', { limit: 100 }, 0)).toEqual({ items: [], nextCursor: null });
+    expect(await repo.pluginStorage.fileList('alpha-storage', { limit: 100 }, 0)).toEqual({ items: [], nextCursor: null });
     expect(await fileStore.get(alphaBlobKey)).toBeNull();
   });
 
@@ -1065,7 +1069,7 @@ describe('PluginManager', () => {
     }, evictSpy));
 
     await jobsManager.installOrUpdate(v2Archive, repo, fileStore);
-    expect(await repo.pluginScheduledJobs.listByPlugin('acme-jobs')).toEqual([
+    expect((await repo.pluginScheduledJobs.listAll()).filter(row => row.pluginId === 'acme-jobs')).toEqual([
       {
         pluginId: 'acme-jobs',
         jobId: 'acme-jobs:keep',
@@ -1076,6 +1080,6 @@ describe('PluginManager', () => {
     ]);
 
     await jobsManager.uninstall('acme-jobs', repo, fileStore);
-    expect(await repo.pluginScheduledJobs.listByPlugin('acme-jobs')).toEqual([]);
+    expect((await repo.pluginScheduledJobs.listAll()).filter(row => row.pluginId === 'acme-jobs')).toEqual([]);
   });
 });

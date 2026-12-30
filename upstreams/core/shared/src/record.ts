@@ -1,6 +1,10 @@
 import type { ModelPrefixConfig } from './model-prefix.ts';
 import type { UpstreamOptionOverrides } from './options.ts';
 import type { ProxyFallbackEntry } from './proxy-fallback-list.ts';
+import {
+  isNamespacedContributionId,
+  PLUGIN_CONTRIBUTION_ID_PATTERN,
+} from '@floway-dev/plugin-contracts';
 
 // Open identifier for an upstream kind (bare built-in slug or `<pluginId>:<slug>`,
 // validated against `UPSTREAM_KIND_PATTERN`). Registrations supply their own
@@ -13,11 +17,10 @@ export type UpstreamKind = string;
 // - `'hybrid'`: operator manual models overlay remote discovery.
 export type UpstreamCatalogMode = 'remote' | 'local-manual' | 'hybrid';
 
-const NAMESPACED_UPSTREAM_KIND_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}:[a-z0-9][a-z0-9-]*$/;
-export const UPSTREAM_KIND_PATTERN = /^(?:[a-z0-9][a-z0-9._-]{0,63}:)?[a-z0-9][a-z0-9-]*$/;
+export const UPSTREAM_KIND_PATTERN = PLUGIN_CONTRIBUTION_ID_PATTERN;
 
 export const isNamespacedUpstreamKind = (kind: string): boolean =>
-  NAMESPACED_UPSTREAM_KIND_PATTERN.test(kind);
+  isNamespacedContributionId(kind);
 
 export const isValidUpstreamKind = (kind: string): boolean => UPSTREAM_KIND_PATTERN.test(kind);
 

@@ -12,6 +12,7 @@ import {
   type OpenAIResponsesContentHasher,
 } from '../src/openai-responses/hash.ts';
 import { quantizeOpenAIResponsesRefreshedAt, OPENAI_RESPONSES_REFRESH_GRANULARITY_MS, openaiResponsesStateCutoff } from '../src/openai-responses/retention.ts';
+import { compareUtf8Bytes } from '../src/plugin-storage-sql.ts';
 import { SEED_ADMIN_USER_ID } from '../src/seed-admin.ts';
 import { generateSessionToken } from '../src/session-tokens.ts';
 import { proxyDialBackoffMaxShift } from '../src/sql.ts';
@@ -49,7 +50,9 @@ import type {
   PerformanceOverviewQueryOptions,
   PerformanceSliceQuery,
   PluginFileDeleteResult,
+  PluginKvIncrementTtl,
   PluginScheduledJobsRepo,
+  PluginStorageListQuery,
   PluginsRepo,
   PluginStorageRepo,
   ProxyBackoffRepo,
@@ -151,7 +154,7 @@ import {
 } from '@floway-dev/gateway-contracts';
 import type {
   PluginKvConditionalWriteResult,
-  PluginStorageListOptions,
+  PluginStorageListPage,
 } from '@floway-dev/gateway-plugins-shared';
 import {
   addDecimalStrings,
@@ -2268,10 +2271,8 @@ class MemorySpilledFilesRepo implements SpilledFilesRepo {
   }>();
 
   retire(fileKey: string): void {
-    const existing = this.files.get(fileKey);
-    if (existing !== undefined) {
-      existing.collectAfter = 0;
-      return;
+    if (this.files.has(fileKey)) {
+      throw new Error(`UNIQUE constraint failed: spilled_files.file_key (${fileKey})`);
     }
     this.files.set(fileKey, {
       collectAfter: 0,
@@ -2422,18 +2423,6 @@ class MemoryPluginsRepo implements PluginsRepo {
   }
 }
 
-const memoryUtf8Encoder = new TextEncoder();
-
-const compareUtf8Bytes = (left: string, right: string): number => {
-  const a = memoryUtf8Encoder.encode(left);
-  const b = memoryUtf8Encoder.encode(right);
-  const len = Math.min(a.length, b.length);
-  for (let i = 0; i < len; i += 1) {
-    if (a[i]! !== b[i]!) return a[i]! - b[i]!;
-  }
-  return a.length - b.length;
-};
-
 class MemoryPluginStorageRepo implements PluginStorageRepo {
   private readonly kv = new Map<string, Map<string, StoredPluginKvEntry>>();
   private readonly files = new Map<string, Map<string, StoredPluginFileEntry>>();
@@ -2464,18 +2453,27 @@ class MemoryPluginStorageRepo implements PluginStorageRepo {
   private listEntries<T extends { readonly key: string; readonly expiresAt: number | null }>(
     buckets: Map<string, Map<string, T>>,
     pluginId: string,
-    options: PluginStorageListOptions,
+    options: PluginStorageListQuery,
     nowMs: number,
-  ): T[] {
+  ): PluginStorageListPage<T> {
     const bucket = buckets.get(pluginId);
-    if (bucket === undefined) return [];
-    const prefix = options.prefix ?? '';
+    if (bucket === undefined) return { items: [], nextCursor: null };
+    const prefix = options.prefix !== undefined && options.prefix.length > 0
+      ? options.prefix.toWellFormed()
+      : '';
+    const cursor = options.cursor;
     const entries = [...bucket.values()]
       .filter(entry => (entry.expiresAt === null || entry.expiresAt > nowMs)
-        && (prefix.length === 0 || entry.key.startsWith(prefix)))
+        && (prefix.length === 0 || entry.key.toWellFormed().startsWith(prefix))
+        && (cursor === undefined || compareUtf8Bytes(entry.key, cursor) > 0))
       .sort((a, b) => compareUtf8Bytes(a.key, b.key))
       .map(entry => ({ ...entry }));
-    return options.limit !== undefined ? entries.slice(0, options.limit) : entries;
+    const hasMore = entries.length > options.limit;
+    const items = hasMore ? entries.slice(0, options.limit) : entries;
+    return {
+      items,
+      nextCursor: hasMore ? items[options.limit - 1]!.key : null,
+    };
   }
 
   private takeExpired<T extends { readonly key: string; readonly expiresAt: number | null }>(
@@ -2543,7 +2541,7 @@ class MemoryPluginStorageRepo implements PluginStorageRepo {
     key: string,
     expectedVersion: number,
     valueJson: string,
-    expiresAt: number | null,
+    expiresAt: number | null | undefined,
     nowMs: number,
   ): Promise<PluginKvConditionalWriteResult> {
     const bucket = this.kv.get(pluginId);
@@ -2556,7 +2554,8 @@ class MemoryPluginStorageRepo implements PluginStorageRepo {
       return Promise.resolve({ ok: false });
     }
     const version = existing.version + 1;
-    bucket!.set(key, { key, valueJson, version, expiresAt, updatedAt: nowMs });
+    const nextExpiresAt = expiresAt === undefined ? existing.expiresAt : expiresAt;
+    bucket!.set(key, { key, valueJson, version, expiresAt: nextExpiresAt, updatedAt: nowMs });
     return Promise.resolve({ ok: true, version });
   }
 
@@ -2564,7 +2563,7 @@ class MemoryPluginStorageRepo implements PluginStorageRepo {
     pluginId: string,
     key: string,
     delta: number,
-    expiresAt: number | null,
+    ttl: PluginKvIncrementTtl | null,
     nowMs: number,
   ): Promise<number> {
     const bucket = this.getOrCreateBucket(this.kv, pluginId);
@@ -2576,7 +2575,7 @@ class MemoryPluginStorageRepo implements PluginStorageRepo {
         key,
         valueJson: JSON.stringify(next),
         version: 1,
-        expiresAt,
+        expiresAt: ttl?.expiresAt ?? null,
         updatedAt: nowMs,
       });
       return Promise.resolve(next);
@@ -2595,11 +2594,14 @@ class MemoryPluginStorageRepo implements PluginStorageRepo {
       ));
     }
     const next = sum === 0 ? 0 : sum;
+    const nextExpiresAt = ttl?.mode === 'reset'
+      ? ttl.expiresAt
+      : existing.expiresAt;
     bucket.set(key, {
       key,
       valueJson: JSON.stringify(next),
       version: existing.version + 1,
-      expiresAt: expiresAt ?? existing.expiresAt,
+      expiresAt: nextExpiresAt,
       updatedAt: nowMs,
     });
     return Promise.resolve(next);
@@ -2615,9 +2617,9 @@ class MemoryPluginStorageRepo implements PluginStorageRepo {
 
   kvList(
     pluginId: string,
-    options: PluginStorageListOptions,
+    options: PluginStorageListQuery,
     nowMs: number,
-  ): Promise<StoredPluginKvEntry[]> {
+  ): Promise<PluginStorageListPage<StoredPluginKvEntry>> {
     return Promise.resolve(this.listEntries(this.kv, pluginId, options, nowMs));
   }
 
@@ -2655,9 +2657,9 @@ class MemoryPluginStorageRepo implements PluginStorageRepo {
 
   fileList(
     pluginId: string,
-    options: PluginStorageListOptions,
+    options: PluginStorageListQuery,
     nowMs: number,
-  ): Promise<StoredPluginFileEntry[]> {
+  ): Promise<PluginStorageListPage<StoredPluginFileEntry>> {
     return Promise.resolve(this.listEntries(this.files, pluginId, options, nowMs));
   }
 
@@ -2737,11 +2739,11 @@ class MemoryPluginScheduledJobsRepo implements PluginScheduledJobsRepo {
     lockToken: string,
     finishedAtMs: number,
     lastError: string | null,
-  ): Promise<boolean> {
+  ): Promise<void> {
     const bucket = this.jobs.get(pluginId);
     const existing = bucket?.get(jobId);
     if (existing === undefined || existing.lockToken !== lockToken) {
-      return Promise.resolve(false);
+      return Promise.resolve();
     }
     bucket!.set(jobId, {
       ...existing,
@@ -2750,12 +2752,7 @@ class MemoryPluginScheduledJobsRepo implements PluginScheduledJobsRepo {
       lockToken: null,
       lastError,
     });
-    return Promise.resolve(true);
-  }
-
-  get(pluginId: string, jobId: string): Promise<StoredPluginScheduledJob | null> {
-    const existing = this.jobs.get(pluginId)?.get(jobId);
-    return Promise.resolve(existing ? toPublicScheduledJob(existing) : null);
+    return Promise.resolve();
   }
 
   listAll(): Promise<StoredPluginScheduledJob[]> {
@@ -2768,16 +2765,6 @@ class MemoryPluginScheduledJobsRepo implements PluginScheduledJobsRepo {
     return Promise.resolve(
       rows
         .sort((a, b) => compareUtf8Bytes(a.pluginId, b.pluginId) || compareUtf8Bytes(a.jobId, b.jobId))
-        .map(toPublicScheduledJob),
-    );
-  }
-
-  listByPlugin(pluginId: string): Promise<StoredPluginScheduledJob[]> {
-    const bucket = this.jobs.get(pluginId);
-    if (bucket === undefined) return Promise.resolve([]);
-    return Promise.resolve(
-      [...bucket.values()]
-        .sort((a, b) => compareUtf8Bytes(a.jobId, b.jobId))
         .map(toPublicScheduledJob),
     );
   }
