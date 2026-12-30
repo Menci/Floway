@@ -30,10 +30,12 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@floway-dev/plugin-contracts": "workspace:*",
     "@floway-dev/upstream-shared": "workspace:*",
     "@floway-dev/upstream-custom-shared": "workspace:*",
     "@floway-dev/upstream-web": "workspace:*",
     "@floway-dev/web-i18n": "workspace:*",
+    "@floway-dev/web-lib": "workspace:*",
     "@floway-dev/web-ui": "workspace:*",
     "@floway-dev/web-winui": "workspace:*",
     "@fluentui/react-icons": "^2.0.348",

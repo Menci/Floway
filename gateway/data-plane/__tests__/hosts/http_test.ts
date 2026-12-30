@@ -284,7 +284,14 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     const geminiPanicApp = mountAuthedTestRoute(c => servePipelineHttp(c, {
       entry: panicEntry,
       renderHostError: error => jsonErrorHttpResponse(500, {
-        error: { code: 500, message: error.kind === 'panic' ? String(error.error) : error.failure.message },
+        error: {
+          code: 500,
+          message: error.kind === 'panic'
+            ? String(error.error)
+            : error.kind === 'authorization_failed'
+              ? error.failure.message
+              : error.message,
+        },
       }),
     }));
     const geminiRes = await geminiPanicApp.request('http://localhost/v1/test', { method: 'POST', body: '{}' });

@@ -1,10 +1,15 @@
 import {
   bufferedBodyText,
+  jsonErrorHttpResponse,
   protocolError,
   renderOperationErrorResponse,
+  type HostErrorRenderer,
   type HttpOperationError,
 } from '../../../common/index.ts';
-import { localApiError } from '../../../common/lib/openai-errors.ts';
+import {
+  localApiError,
+  renderOpenAIHostError,
+} from '../../../common/lib/openai-errors.ts';
 import { isJsonObject } from '@floway-dev/json-shared';
 import type { Err } from '@floway-dev/pipeline';
 import { type OpenAIErrorBodyEx } from '@floway-dev/protocols/common';
@@ -68,6 +73,17 @@ export const wrapNonJsonOpenAIResponsesError = (text: string, status: number): O
       param: null,
     },
   };
+};
+
+export const renderOpenAIResponsesHostError: HostErrorRenderer = error => {
+  if (error.kind === 'gateway_error') {
+    return jsonErrorHttpResponse(
+      error.status,
+      wrapNonJsonOpenAIResponsesError(error.message, error.status),
+      error.headers,
+    );
+  }
+  return renderOpenAIHostError(error);
 };
 
 export const openaiResponsesStreamErrorMessage = (error: OperationStreamError): string => {

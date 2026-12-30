@@ -10,10 +10,17 @@ export {
   PluginOperationError,
   type InstallOrUpdatePluginResult,
   type PluginActivationMode,
+  type PluginContributionSummary,
   type PluginManagerOptions,
   type PluginOperationErrorCode,
   type PluginWebAssetUrlBuilder,
 } from './manager.ts';
+export { parseStoredManifest } from './report.ts';
+export {
+  ScheduledJobsPluginDriver,
+  type PluginScheduledJobExecutor,
+  type PluginScheduledJobInvocation,
+} from './scheduled-jobs-driver.ts';
 export {
   initPluginServerLoader,
   resetPluginServerLoaderForTesting,

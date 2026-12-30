@@ -713,11 +713,11 @@ test('migration 0127 renames inbound-json-pack rows to inbound-pack while leavin
   }
 });
 
-test('migration 0129 splits vendorDialect into atomic protocol options across upstreams, manual models, and cached upstream_models', async () => {
+test('migration 0132 splits vendorDialect into atomic protocol options across upstreams, manual models, and cached upstream_models', async () => {
   const db = await createSqlJsDatabase();
   try {
     for (const [filename, sql] of migrationSqlByFilename) {
-      if (filename === '0129_split_vendor_dialect.sql') break;
+      if (filename === '0132_split_vendor_dialect.sql') break;
       db.run(sql);
     }
 
@@ -831,7 +831,7 @@ test('migration 0129 splits vendorDialect into atomic protocol options across up
       ],
     );
 
-    db.run(migrationSqlByFilename.find(([filename]) => filename === '0129_split_vendor_dialect.sql')![1]);
+    db.run(migrationSqlByFilename.find(([filename]) => filename === '0132_split_vendor_dialect.sql')![1]);
 
     const repo = new SqlRepo(wrapSqlJsDatabase(db));
 

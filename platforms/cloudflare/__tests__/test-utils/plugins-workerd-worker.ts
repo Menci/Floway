@@ -15,11 +15,13 @@ import {
   initGatewayRuntimeBindingsResolver,
   type GatewayRuntimeBindings,
 } from '@floway-dev/gateway-runtime';
+import { runScheduledMaintenance } from '@floway-dev/gateway-scheduled';
 import {
   initEnv,
   initExternalResourceFetcher,
   initFetch,
   initFileStore,
+  initImageCacheStore,
   type FileStore,
 } from '@floway-dev/platform';
 import { MemoryFileStore } from '@floway-dev/test-utils';
@@ -83,6 +85,22 @@ export const upstreamWorker = {
       });
     }
     if (url.pathname.endsWith('/models')) {
+      if (url.hostname === 'acme-meta.workerd.test') {
+        return Response.json({
+          object: 'list',
+          data: [
+            {
+              id: 'acme/nova-pro',
+              acme_context_length: 200_000,
+              acme_modalities: ['text', 'image'],
+              acme_output_modalities: ['text'],
+            },
+            {
+              id: 'text-embedding-3-small',
+            },
+          ],
+        });
+      }
       return Response.json({
         object: 'list',
         data: [
@@ -195,6 +213,7 @@ instrumentPluginsRepo(repo);
 
 initRepo(repo);
 initFileStore(fileStore);
+initImageCacheStore({ async get() { return null; }, async put() {}, async sweepExpired() {} });
 initDumpBroker({
   publish: async () => {},
   async *subscribe() {},
@@ -221,7 +240,7 @@ const createBindings = (): GatewayRuntimeBindings => ({
 let bindings: GatewayRuntimeBindings = createBindings();
 initGatewayRuntimeBindingsResolver(() => bindings);
 
-const { app, pluginManager } = createApp({
+const { app, pluginManager, createPluginScheduledJobExecutor } = createApp({
   pluginManagerOptions: {
     activationMode: 'lazy',
     maxActiveServerPlugins: 2,
@@ -290,6 +309,21 @@ export const subjectWorker = {
       });
       return Response.json({ ok: true });
     }
+    if (url.pathname === '/__test/run-scheduled') {
+      const location = url.searchParams.get('location') ?? 'SJC';
+      const executePluginScheduledJob = createPluginScheduledJobExecutor({ repo, fileStore });
+      await runScheduledMaintenance(location, promise => ctx.waitUntil(promise), {
+        executePluginScheduledJob,
+      });
+      return Response.json({
+        activePlugins: pluginManager.getActiveServerPluginIdsForTesting(),
+        runs: (await repo.pluginStorage.kvGet('example.cron', 'runs', Date.now()))?.valueJson ?? null,
+        lastLocation: (await repo.pluginStorage.kvGet('example.cron', 'lastLocation', Date.now()))?.valueJson ?? null,
+        job: (await repo.pluginScheduledJobs.listAll()).find(
+          row => row.pluginId === 'example.cron' && row.jobId === 'example.cron:heartbeat',
+        ) ?? null,
+      });
+    }
     if (url.pathname === '/__test/state') {
       const kind = url.searchParams.get('kind');
       return Response.json({
@@ -354,7 +388,7 @@ const createApiKey = async (env: RunnerEnv, name: string): Promise<string> => {
   return body.key;
 };
 
-const THIRD_PARTY_ARCHIVE_KEYS = new Set(['acme', 'beta', 'gamma', 'delta', 'crasher']);
+const THIRD_PARTY_ARCHIVE_KEYS = new Set(['acme', 'beta', 'gamma', 'delta', 'crasher', 'vendorEnricher', 'opsConsole', 'cron']);
 
 const fetchSubject = async (
   env: RunnerEnv,
@@ -748,5 +782,174 @@ export const coldIsolatePluginReportsNeverFabricateActiveInWorkerd = {
     const upgradedById = new Map(afterUpgrade.data.plugins.map(p => [p.id, p]));
     assert.equal(upgradedById.get(healthyInstall.id)?.serverStatus, 'standby');
     assert.equal(upgradedById.get(crashInstall.id)?.serverStatus, 'failed');
+  },
+};
+
+export const customModelMetadataLazyAndKvPersistenceInWorkerd = {
+  async test(_ctrl: unknown, env: RunnerEnv): Promise<void> {
+    await fetchSubject(env, '/__test/reset-all');
+    const archives = loadArchiveMap(env);
+
+    const enricherReport = await uploadPlugin(env, archives.vendorEnricher!);
+    assert.equal(enricherReport.status, 'active');
+    assert.equal(enricherReport.serverStatus, 'standby');
+    assert.equal(enricherReport.webStatus, 'not-provided');
+
+    const providersRes = await fetchSubjectJson<{
+      providers: Array<{ id: string; name: unknown }>;
+    }>(env, '/api/upstreams/custom/metadata-providers', { headers: adminHeaders() });
+    assert.equal(providersRes.status, 200);
+    assert.deepEqual(providersRes.data.providers, [{
+      id: 'acme.vendor-enricher',
+      name: { en: 'Acme Vendor Enricher', 'zh-Hans': 'Acme 供应商元数据' },
+    }]);
+    let { data: state } = await fetchSubjectJson<{ activePlugins: string[] }>(env, '/__test/state');
+    assert.deepEqual(state.activePlugins, []);
+
+    const createRes = await fetchSubjectJson<{ id: string }>(env, '/api/upstreams', {
+      method: 'POST',
+      headers: adminHeaders({ 'content-type': 'application/json' }),
+      body: JSON.stringify({
+        kind: 'custom',
+        name: 'Workerd Metadata Custom',
+        hue: 210,
+        enabled: false,
+        proxy_fallback_list: [{ id: 'direct_fetch', enabled: true }],
+        config: {
+          baseUrl: 'https://acme-meta.workerd.test',
+          apiKey: 'sk-wd-meta',
+          endpoints: { openaiChatCompletions: {} },
+          ingressHeadersRules: [],
+          modelsFetch: { enabled: true, authStyle: 'bearer' },
+          metadataProviders: ['acme.vendor-enricher'],
+        },
+      }),
+    });
+    assert.equal(createRes.status, 201, createRes.text);
+    const upstreamId = createRes.data.id;
+
+    const firstList = await fetchSubjectJson<{
+      data: Array<Record<string, unknown>>;
+      modelsCache: { modelCount: number };
+    }>(env, `/api/upstreams/${upstreamId}/list-models`, {
+      method: 'POST',
+      headers: adminHeaders(),
+    });
+    assert.equal(firstList.status, 200, firstList.text);
+    assert.equal(firstList.data.modelsCache.modelCount, 2);
+    const firstById = new Map(firstList.data.data.map(m => [m.upstreamModelId as string, m]));
+    assert.deepEqual(firstById.get('acme/nova-pro')?.display_name, 'Acme Nova Pro (miss)');
+    assert.deepEqual(firstById.get('acme/nova-pro')?.limits, { max_context_window_tokens: 200_000 });
+    assert.deepEqual(firstById.get('acme/nova-pro')?.generation, {
+      modalities: { input: ['text', 'image'], output: ['text'] },
+    });
+    assert.deepEqual(firstById.get('acme/nova-pro')?.pricing, {
+      entries: [{ rates: { input_tokens: '0.0000025', output_tokens: '0.00001' } }],
+    });
+    assert.equal(firstById.get('text-embedding-3-small')?.kind, 'embedding');
+
+    ({ data: state } = await fetchSubjectJson<{ activePlugins: string[] }>(env, '/__test/state'));
+    assert.deepEqual(state.activePlugins, ['acme.vendor-enricher']);
+
+    // Installing floway.builtin.custom exercises the host-shared contribution registry from a bundled upstream override across a cold isolate reload.
+    const customOverride = await uploadPlugin(env, archives.custom!);
+    assert.equal(customOverride.status, 'active');
+
+    await fetchSubject(env, '/__test/simulate-cold-start');
+    ({ data: state } = await fetchSubjectJson<{ activePlugins: string[] }>(env, '/__test/state'));
+    assert.deepEqual(state.activePlugins, []);
+
+    const secondList = await fetchSubjectJson<{
+      data: Array<Record<string, unknown>>;
+    }>(env, `/api/upstreams/${upstreamId}/list-models`, {
+      method: 'POST',
+      headers: adminHeaders(),
+    });
+    assert.equal(secondList.status, 200, secondList.text);
+    const secondById = new Map(secondList.data.data.map(m => [m.upstreamModelId as string, m]));
+    assert.deepEqual(secondById.get('acme/nova-pro')?.display_name, 'Acme Nova Pro (hit)');
+    assert.deepEqual(secondById.get('acme/nova-pro')?.limits, { max_context_window_tokens: 200_000 });
+  },
+};
+
+export const controlRoutesSanitizedAndKvPersistsAcrossLruEvictionInWorkerd = {
+  async test(_ctrl: unknown, env: RunnerEnv): Promise<void> {
+    await fetchSubject(env, '/__test/reset-all');
+    const archives = loadArchiveMap(env);
+
+    const opsReport = await uploadPlugin(env, archives.opsConsole!);
+    assert.equal(opsReport.status, 'active');
+    assert.equal(opsReport.serverStatus, 'standby');
+    await uploadPlugin(env, archives.acme!);
+    await uploadPlugin(env, archives.beta!);
+
+    let { data: state } = await fetchSubjectJson<{ activePlugins: string[] }>(env, '/__test/state');
+    assert.deepEqual(state.activePlugins, []);
+
+    const created = await fetchSubjectJson<{ version: number }>(env, '/api/plugins/acme.ops-console/ext/note', {
+      method: 'POST',
+      headers: adminHeaders({ 'content-type': 'application/json' }),
+      body: JSON.stringify({ text: 'persisted-across-lru' }),
+    });
+    assert.equal(created.status, 201, created.text);
+    assert.equal(created.data.version, 1);
+
+    assert.equal((await fetchSubject(env, '/api/upstreams/blueprint?kind=example.acme:acme', { headers: adminHeaders() })).status, 200);
+    assert.equal((await fetchSubject(env, '/api/upstreams/blueprint?kind=example.beta:beta', { headers: adminHeaders() })).status, 200);
+    ({ data: state } = await fetchSubjectJson<{ activePlugins: string[] }>(env, '/__test/state'));
+    assert.equal(state.activePlugins.includes('acme.ops-console'), false, `expected LRU eviction: ${JSON.stringify(state.activePlugins)}`);
+
+    const readAfterEviction = await fetchSubjectJson<{
+      envIsUndefined: boolean;
+      operator: string;
+      adminKeyStripped: boolean;
+      traceId: string | null;
+      text: string;
+      version: number;
+    }>(
+      env,
+      '/api/plugins/acme.ops-console/ext/note',
+      { headers: adminHeaders({ 'x-trace-id': 'workerd-trace' }) },
+    );
+    assert.equal(readAfterEviction.status, 200, readAfterEviction.text);
+    assert.deepEqual(readAfterEviction.data, {
+      envIsUndefined: true,
+      operator: 'admin',
+      adminKeyStripped: true,
+      traceId: 'workerd-trace',
+      text: 'persisted-across-lru',
+      version: 1,
+    });
+    ({ data: state } = await fetchSubjectJson<{ activePlugins: string[] }>(env, '/__test/state'));
+    assert.equal(state.activePlugins.includes('acme.ops-console'), true);
+    assert.ok(state.activePlugins.length <= 2);
+  },
+};
+
+export const scheduledJobRunsViaLazyLeaseAndPersistsKvInWorkerd = {
+  async test(_ctrl: unknown, env: RunnerEnv): Promise<void> {
+    await fetchSubject(env, '/__test/reset-all');
+    const archives = loadArchiveMap(env);
+
+    const installed = await uploadPlugin(env, archives.cron!);
+    assert.equal(installed.status, 'active');
+    assert.equal(installed.serverStatus, 'standby');
+
+    const { data: state } = await fetchSubjectJson<{ activePlugins: string[] }>(env, '/__test/state');
+    assert.deepEqual(state.activePlugins, []);
+
+    const tick1 = await fetchSubjectJson<{
+      activePlugins: string[];
+      runs: string | null;
+      lastLocation: string | null;
+      job: { lastRunAt: number | null; lockedUntil: number | null; lastError: string | null } | null;
+    }>(env, '/__test/run-scheduled?location=SJC');
+    assert.equal(tick1.status, 200);
+    assert.deepEqual(tick1.data.activePlugins, ['example.cron']);
+    assert.equal(tick1.data.runs, '1');
+    assert.equal(tick1.data.lastLocation, '"SJC"');
+    assert.ok(tick1.data.job !== null && tick1.data.job.lastRunAt !== null);
+    assert.equal(tick1.data.job.lockedUntil, null);
+    assert.equal(tick1.data.job.lastError, null);
   },
 };

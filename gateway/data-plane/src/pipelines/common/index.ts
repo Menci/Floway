@@ -16,6 +16,7 @@ export {
   abortedOperationStreamReason,
   bufferedBodyText,
   filterResponseHeaders,
+  gatewayHttpError,
   isAbortedOperationStreamError,
   operationStreamErrorToError,
   panicHttpStatus,
@@ -63,6 +64,10 @@ export {
   type StreamUsageAccumulator,
 } from './lib/metering.ts';
 export {
+  EMPTY_ROUTE_PLUGIN_ANCHORS,
+  type RoutePluginAnchors,
+} from '../plugins/contracts.ts';
+export {
   SSE_COMMENT_KEEP_ALIVE_FRAME,
   type SseStreamHandlers,
 } from './lib/sse-stream.ts';
@@ -95,10 +100,12 @@ export {
   type GatewayWebSocketServices,
   type InboundHttpBodyReadError,
   type InboundHttpBufferedResponse,
+  type InboundHttpGatewayErrorBody,
   type InboundHttpRawBody,
   type InboundHttpRequest,
   type InboundHttpRequestBody,
   type InboundHttpResponse,
+  type InboundHttpResponseBody,
   type InboundHttpResponseValue,
   type InboundProtocolResponse,
   type InboundWebSocketRequest,
@@ -114,9 +121,11 @@ export {
   type StreamCollector,
 } from './stages/collect-stream.ts';
 export {
+  captureBakedUpstreamOps,
   createDispatchUpstreamStage,
   createUpstreamBranchDispatchStage,
   setDynamicUpstreamBranchResolver,
+  type BakedUpstreamOpTargets,
   type CompiledUpstreamBranch,
   type DynamicUpstreamBranchResolver,
   type UpstreamBranchRequest,

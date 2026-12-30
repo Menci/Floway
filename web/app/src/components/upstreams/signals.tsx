@@ -7,12 +7,11 @@
 import type { UpstreamRecord } from '../../api/types';
 import { type TFunction, useTranslation } from '../../i18n/translation';
 import { useUserPreferences } from '../../stores/use-preferences';
-import { localizedUpstreamKindLabel, upstreamWebRegistry, useUpstreamWebRegistration } from '../../upstreams';
+import { createUpstreamTranslator, localizedUpstreamKindLabel, upstreamWebRegistry, useUpstreamWebRegistration } from '../../upstreams';
 import type { QuotaDisplay } from '@floway-dev/upstream-shared';
 import {
   quotaRingTone,
   type UpstreamSignal,
-  type UpstreamTranslator,
   WALL_CLOCK_REFRESH_MS,
 } from '@floway-dev/upstream-web';
 import { useLocale } from '@floway-dev/web-i18n';
@@ -69,10 +68,9 @@ export const upstreamReadout = (
   quotaDisplay: QuotaDisplay,
 ): UpstreamReadout => {
   const registration = upstreamWebRegistry.find(record.kind);
-  const translator = t as unknown as UpstreamTranslator;
   return {
     plan: registration?.formatPlanLabel?.(record) ?? localizedUpstreamKindLabel(record.kind, t, registration),
-    signals: registration?.buildSignals?.(record, { t: translator, locale, now, quotaDisplay }) ?? [],
+    signals: registration?.buildSignals?.(record, { t: createUpstreamTranslator(record.kind, t), locale, now, quotaDisplay }) ?? [],
   };
 };
 

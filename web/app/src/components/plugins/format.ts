@@ -1,6 +1,10 @@
 import type { TFunction } from '../../i18n/translation';
 import type { WebPluginClientStatus } from '../../plugins/client-state';
-import type { PluginRuntimeReport } from '@floway-dev/gateway-plugins-shared';
+import {
+  resolvePluginLocalizedText,
+  type PluginRuntimeReport,
+  type PluginUsageRef,
+} from '@floway-dev/gateway-plugins-shared';
 
 type PluginIssueKind =
   | 'incompatible'
@@ -67,5 +71,59 @@ export const describePluginIssue = (
   };
 };
 
-export const pluginProvidesText = (plugin: PluginRuntimeReport): string =>
-  (plugin.manifest?.contributions.upstreams ?? []).map(upstream => upstream.displayName).join(', ');
+export const pluginDisplayName = (plugin: PluginRuntimeReport, language: string): string =>
+  plugin.manifest !== null
+    ? resolvePluginLocalizedText(plugin.manifest.name, language)
+    : plugin.name;
+
+export const pluginDescription = (plugin: PluginRuntimeReport, language: string): string =>
+  plugin.manifest?.description !== undefined
+    ? resolvePluginLocalizedText(plugin.manifest.description, language)
+    : '';
+
+export const pluginProvidesText = (
+  plugin: PluginRuntimeReport,
+  language: string,
+  t: TFunction,
+): string =>
+  [
+    ...(plugin.manifest?.contributions.upstreams ?? []).map(upstream =>
+      resolvePluginLocalizedText(upstream.displayName, language)),
+    ...(plugin.manifest?.contributions.customModelMetadata !== undefined
+      ? [t('plugins.provides.customModelMetadata')]
+      : []),
+  ].join(', ');
+
+export const sortPluginsByDisplayName = (
+  plugins: readonly PluginRuntimeReport[],
+  language: string,
+): PluginRuntimeReport[] =>
+  [...plugins].sort(
+    (a, b) =>
+      pluginDisplayName(a, language).localeCompare(pluginDisplayName(b, language), language)
+      || a.id.localeCompare(b.id),
+  );
+
+export interface PluginUsageDisplayItem {
+  readonly key: string;
+  readonly isUpstream: boolean;
+  readonly ref: PluginUsageRef;
+}
+
+const isUpstreamPluginUsageRef = (ref: PluginUsageRef): boolean =>
+  ref.contributionType === 'upstream' || ref.contributionType === 'customModelMetadata';
+
+// `plugin.inUse` records one entry per contribution, so a single upstream can
+// appear multiple times; dedupe by resource here for UI display and React keys.
+export const dedupePluginUsageRefs = (refs: readonly PluginUsageRef[]): readonly PluginUsageDisplayItem[] => {
+  const seen = new Set<string>();
+  const unique: PluginUsageDisplayItem[] = [];
+  for (const ref of refs) {
+    const isUpstream = isUpstreamPluginUsageRef(ref);
+    const key = isUpstream ? `upstream:${ref.resourceId}` : `${ref.contributionType}:${ref.resourceId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push({ key, isUpstream, ref });
+  }
+  return unique;
+};
