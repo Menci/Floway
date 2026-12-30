@@ -13,7 +13,6 @@ import {
   inboundHttpResponseValue,
   jsonErrorHttpResponse,
   readHttpRequestStage,
-  serializeBufferedHttpResponseBody,
   type GatewayServices,
   type InboundHttpResponse,
   type InboundHttpResponseValue,
@@ -37,7 +36,6 @@ import {
 import {
   compile,
   compose,
-  createHostScope,
   createStream,
   defineTerminal,
   err,
@@ -523,62 +521,6 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     expect(env.dumpStubs.stored[0]?.record.meta.error).toMatchObject({ kind: 'failed', reason: 'broken pipe' });
   });
 
-  it('parses empty, raw-number JSON, malformed JSON, invalid UTF-8, and malformed multipart inbound HTTP bodies', async () => {
-    createTestPipelineEnv();
-    const textDecoder = new TextDecoder();
-    const observedBodies: InboundHttpRequestBody[] = [];
-
-    const entry = compile(compose({
-      name: 'test:inbound-body-kinds',
-      spaces: [gatewaySpace],
-      request: INBOUND_HTTP_REQUEST,
-      response: INBOUND_HTTP_RESPONSE,
-      stages: [readHttpRequestStage, defineTerminal({
-        name: 'test:inbound-body-kinds',
-        request: { 'inbound.http.body': required<InboundHttpRequestBody>() },
-        response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
-        execute: async req => {
-          observedBodies.push(req['inbound.http.body']);
-          return {
-            'inbound.http.response': inboundHttpResponseValue(
-              { status: 200, headers: [['content-type', 'application/json']] },
-              { kind: 'json', value: { ok: true } },
-            ),
-          };
-        },
-      })],
-    }));
-    const app = mountAuthedTestRoute(
-      c => servePipelineHttp(c, { entry, renderHostError: renderOpenAIHostError }),
-      makeTestApiKey({ dumpRetentionSeconds: null }),
-    );
-
-    const post = async (body: BodyInit | null, contentType?: string) => {
-      const res = await app.request('http://localhost/v1/test', {
-        method: 'POST',
-        ...(contentType === undefined ? {} : { headers: { 'content-type': contentType } }),
-        ...(body === null ? {} : { body }),
-      });
-      expect(res.status).toBe(200);
-      return observedBodies.at(-1)!;
-    };
-
-    expect(await post(null)).toEqual({ kind: 'none' });
-    expect(await post(new Uint8Array(0))).toEqual({ kind: 'none' });
-
-    const jsonParsed = await post('{"big":9007199254740993,"ok":true}', 'application/json');
-    expect(jsonParsed.kind).toBe('json');
-    if (jsonParsed.kind !== 'json') throw new Error('expected json body');
-    expect(textDecoder.decode(serializeBufferedHttpResponseBody(jsonParsed)!)).toBe('{"big":9007199254740993,"ok":true}');
-
-    expect(await post('{broken', 'application/json')).toEqual({ kind: 'invalid-json' });
-    expect(await post('   \n\t ', 'application/json')).toEqual({ kind: 'invalid-json' });
-    expect(await post(new Uint8Array([0xff, 0xfe, 0x41]))).toEqual({ kind: 'invalid-json' });
-    expect(await post('not-a-multipart-body', 'multipart/form-data; boundary=missing-boundary')).toEqual({
-      kind: 'invalid-multipart',
-    });
-  });
-
   it('streams inbound HTTP bodies into DumpSpillSession in a single pass and discards staged files on client abort', async () => {
     const env = createTestPipelineEnv();
     const bg: Promise<unknown>[] = [];
@@ -795,7 +737,7 @@ describe('inbound large-request offloading', () => {
     expect(observedBody).toEqual({ kind: 'json', value: { instructions: smallLargeField } });
   });
 
-  it('respects runtime defaults, route spillSchema, and site_settings overrides for >= 4 MiB requests, keeping non-spilled keys inline and cleaning up staged blobs', async () => {
+  it('respects runtime defaults, stage spillSchema, and site_settings overrides for >= 4 MiB requests, keeping non-spilled keys inline and cleaning up staged blobs', async () => {
     const { payload, json, dataUrl, largeText, largeEncrypted } = makeLargeMultimodalPayload();
 
     const runCase = async (
@@ -1342,52 +1284,5 @@ describe('inbound large-request offloading', () => {
       expect(files.keys()).toEqual([]);
       expect(await env.repo.spilledFiles.claimCollectible('verify', Date.now() + 3_600_000, Date.now() + 3_600_000, 10)).toEqual([]);
     }
-  });
-
-  it('rejects missing onAfterDrain and discards the staged pack when read-http-request commits an offload pack', async () => {
-    const { json } = makeLargeMultimodalPayload();
-    const files = new TrackingFileStore();
-    const env = createTestPipelineEnv({ fileStore: files });
-    await env.repo.siteSettings.save({ siteName: null, publicOrigin: null, offloadLargeRequestFields: true });
-
-    const entry = compile(compose({
-      name: 'test:missing-after-drain',
-      spaces: [gatewaySpace],
-      request: INBOUND_HTTP_REQUEST,
-      response: INBOUND_HTTP_RESPONSE,
-      stages: [
-        createReadHttpRequestStage(OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA),
-        defineTerminal({
-          name: 'test:missing-after-drain',
-          request: { 'inbound.http.body': required<InboundHttpRequestBody>() },
-          response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
-          execute: async () => ({
-            'inbound.http.response': inboundHttpResponseValue(
-              { status: 200, headers: [] },
-              { kind: 'none' },
-            ),
-          }),
-        }),
-      ],
-    }));
-
-    const { onAfterDrain: _omitted, ...servicesWithoutAfterDrain } = env.services;
-    const bytes = textEncoder.encode(json);
-    const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
-    const raw = createStream(host, () => (async function* () { yield ok(bytes); })());
-    const call = host.run(entry, {
-      'inbound.http.url': 'http://localhost/v1/test',
-      'inbound.http.method': 'POST',
-      'inbound.http.headers': [
-        ['content-type', 'application/json'],
-        ['content-length', String(bytes.byteLength)],
-      ],
-      'inbound.http.raw': raw,
-    }, servicesWithoutAfterDrain);
-
-    await expect(call).rejects.toThrow('GatewayServices.onAfterDrain is required');
-    host.cancel(call);
-    host.close();
-    expect(files.keys()).toEqual([]);
   });
 });

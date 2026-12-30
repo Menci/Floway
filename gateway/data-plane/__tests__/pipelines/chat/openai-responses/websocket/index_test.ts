@@ -13,9 +13,9 @@ import {
 } from '../../../../../src/pipelines/chat/openai-responses/websocket/lib/protocol.ts';
 import {
   DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
-  WEBSOCKET_INBOUND_PACK_STAGE_GRACE_MS,
   wsTextMessage,
 } from '../../../../../src/pipelines/common/index.ts';
+import { WEBSOCKET_INBOUND_PACK_STAGE_GRACE_MS } from '../../../../../src/pipelines/common/lib/inbound-offload.ts';
 import { getCompiledDataPlane } from '../../../../../src/pipelines/compiled.ts';
 import { createTestPipelineEnv, makeTestApiKey, type TestPipelineEnv } from '../../../common/test-fixtures.ts';
 import {

@@ -2,22 +2,10 @@ export { createAfterDrainRegistry, type AfterDrainRegistry } from './lib/after-d
 export { createAsyncMessageQueue } from './lib/async-queue.ts';
 export {
   concatByteChunks,
-  decodeInboundHttpBody,
   decodeInboundWebSocketJson,
-  formatInboundStreamError,
   webSocketMessageText,
-  webSocketMessageUtf8Chunks,
-  webSocketMessageUtf8ReachesThreshold,
-  type DecodeInboundWebSocketJsonResult,
-  type InboundHttpBodyDecodeResult,
 } from './lib/inbound-decode.ts';
-export {
-  ConnectionInboundPackPool,
-  INBOUND_OFFLOAD_BODY_THRESHOLD_BYTES,
-  InboundOffloadSession,
-  WEBSOCKET_INBOUND_PACK_MAX_AGE_MS,
-  WEBSOCKET_INBOUND_PACK_STAGE_GRACE_MS,
-} from './lib/inbound-offload.ts';
+export { ConnectionInboundPackPool } from './lib/inbound-offload.ts';
 export { createOutboundWebSocketSlot } from './lib/outbound-websocket.ts';
 export {
   defineHttpRoute,

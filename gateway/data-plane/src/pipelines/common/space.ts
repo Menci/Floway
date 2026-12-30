@@ -51,7 +51,6 @@ export interface UpstreamTranslationMeta {
 export interface InboundHttpBodyReadError {
   readonly kind: 'read_error';
   readonly error: unknown;
-  readonly message: string;
 }
 
 export type InboundHttpRawBody = Stream<Uint8Array, InboundHttpBodyReadError> | null;
@@ -63,11 +62,10 @@ export type InboundHttpRequestBody =
   | { readonly kind: 'multipart'; readonly parts: readonly HttpMultipartPart[] }
   | { readonly kind: 'invalid-multipart' };
 
-// Inbound client HTTP traffic and outbound remote HTTP traffic share symmetrical
-// layered shapes (`inbound.http.{raw,body,framed,response}` vs
-// `outbound.http.{raw,framed}`). `hosts/http.ts` hands the lazy raw byte stream
-// into `inbound.http.raw`, which `read-http-request` consumes into
-// `inbound.http.body` before protocol-specific `parse-http` runs.
+// Inbound HTTP entry boundary: `inbound.http.raw` carries the lazy request
+// byte stream that `read-http-request` consumes into `inbound.http.body`
+// before protocol-specific `parse-http` runs; responses layer
+// `inbound.http.{framed,response}` opposite `outbound.http.{raw,framed}`.
 export interface InboundHttpRequest {
   'inbound.http.url': string;
   'inbound.http.method': string;

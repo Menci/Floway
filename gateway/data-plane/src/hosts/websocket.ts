@@ -108,10 +108,10 @@ export const servePipelineWebSocket = async (
     resolveSocketReady = resolve;
   });
 
-  // Only the proxy catalog and outbound WebSocket slot span turns on the host
-  // so turn-scoped services observe updated configuration. Rebuilding the
-  // on-demand dial factory on fresh dials keeps `proxyFallbackList` aligned
-  // with reloaded upstream snapshots while reusing the proxy catalog.
+  // Share the proxy catalog and outbound WebSocket slot across turns; build
+  // other turn services fresh in `openTurn` to observe updated configuration.
+  // Rebuilding the dial factory on fresh dials keeps `proxyFallbackList`
+  // aligned with reloaded upstream snapshots while reusing the proxy catalog.
   const connectionProxyCatalog = createOnDemandDialFactory({
     repo: bindings.repo,
     runtimeLocation,
@@ -232,12 +232,13 @@ export const servePipelineWebSocket = async (
         signal: turnAbortController.signal,
         waitUntil: () => {},
       });
+      const turnAfterDrain = createAfterDrainRegistry();
 
       const services = createGatewayServices({
         auth,
         startedAt,
         runtimeLocation,
-        bindings: fileStore === undefined ? bindings : { ...bindings, fileStore },
+        bindings: { ...bindings, fileStore },
         dump,
         sharedProxyCatalog: connectionProxyCatalog,
         outboundWebSocket: connectionOutboundWebSocket,
@@ -246,6 +247,7 @@ export const servePipelineWebSocket = async (
           clientDisconnectRetained = true;
           return connectionOutboundWebSocket.detachActive() ?? undefined;
         },
+        onAfterDrain: turnAfterDrain.register,
         gracefulInterrupt,
         ...(withUpstreamKind !== undefined ? { withUpstreamKind } : {}),
       });
@@ -283,10 +285,14 @@ export const servePipelineWebSocket = async (
         activeTurnDrains.add(drainPromise);
         const task = (async () => {
           await drainPromise;
-          await finalizeTurnDump(
-            dump,
-            finishOptions?.dumpStatus ?? (clientDisconnectRetained ? 499 : undefined),
-          );
+          try {
+            await finalizeTurnDump(
+              dump,
+              finishOptions?.dumpStatus ?? (clientDisconnectRetained ? 499 : undefined),
+            );
+          } finally {
+            await turnAfterDrain.runAll();
+          }
           if (finishOptions?.onAllTurnsDrained !== undefined) {
             while (activeTurnDrains.size > 0) {
               await Promise.allSettled([...activeTurnDrains]);

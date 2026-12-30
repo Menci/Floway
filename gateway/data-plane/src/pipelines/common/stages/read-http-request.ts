@@ -1,4 +1,7 @@
-import { decodeInboundHttpBody } from '../lib/inbound-decode.ts';
+import {
+  decodeInboundHttpBody,
+  type InboundHttpBodyDecodeResult,
+} from '../lib/inbound-decode.ts';
 import type {
   GatewayServices,
   InboundHttpRawBody,
@@ -19,9 +22,6 @@ const withPackFileStore = (svc: GatewayServices, fileStore: FileStore): GatewayS
   subRequestServices: () => withPackFileStore(svc.subRequestServices(), fileStore),
 });
 
-// Reads `inbound.http.raw` in a single pass alongside streaming dump capture,
-// decoding JSON or multipart bodies into `inbound.http.body` and offloading
-// large leaf fields into a request-scoped `PackFileStore` when enabled.
 export const createReadHttpRequestStage = (spillSchema?: JsonSpillSchema) =>
   defineStep({
     name: 'gateway:read-http-request',
@@ -49,7 +49,7 @@ export const createReadHttpRequestStage = (spillSchema?: JsonSpillSchema) =>
       }
 
       const reader = scope.open(raw);
-      let decoded: Awaited<ReturnType<typeof decodeInboundHttpBody>>;
+      let decoded: InboundHttpBodyDecodeResult;
       try {
         decoded = await decodeInboundHttpBody({
           reader,
@@ -73,12 +73,7 @@ export const createReadHttpRequestStage = (spillSchema?: JsonSpillSchema) =>
         });
       }
 
-      const onAfterDrain = scope.services.onAfterDrain;
-      if (onAfterDrain === undefined) {
-        await offload.discard();
-        throw new Error('GatewayServices.onAfterDrain is required when inbound request offloading is active');
-      }
-      onAfterDrain(() => offload.discard());
+      scope.services.onAfterDrain(() => offload.discard());
 
       const packFileStore = offload.fileStore;
       const parentSubRequestServices = scope.services.subRequestServices;

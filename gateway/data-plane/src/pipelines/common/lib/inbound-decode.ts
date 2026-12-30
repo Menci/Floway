@@ -27,7 +27,7 @@ const MESSAGE_UTF8_CHUNK_BYTES = 64 * 1024;
 const textEncoder = new TextEncoder();
 const utf8Decoder = new TextDecoder();
 
-export const formatInboundStreamError = (err: unknown): string => {
+const formatInboundStreamError = (err: unknown): string => {
   const msg = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').trim();
   return msg.length > 500 ? `${msg.slice(0, 497)}…` : msg;
 };
@@ -47,7 +47,7 @@ export const concatByteChunks = (chunks: readonly Uint8Array[], totalBytes: numb
 export const webSocketMessageText = (message: WebSocketMessage): string =>
   message.kind === 'text' ? message.text : utf8Decoder.decode(message.bytes);
 
-export const webSocketMessageUtf8ReachesThreshold = (
+const webSocketMessageUtf8ReachesThreshold = (
   message: WebSocketMessage,
   thresholdBytes: number,
 ): boolean => {
@@ -83,7 +83,7 @@ export const webSocketMessageUtf8ReachesThreshold = (
 // `Uint8Array`. Text encoding copies each chunk out of its reused scratch buffer
 // so consumers that retain chunks (such as inline dump buffers) never observe
 // aliasing; binary messages yield zero-copy `subarray` views of `message.bytes`.
-export function* webSocketMessageUtf8Chunks(
+function* webSocketMessageUtf8Chunks(
   message: WebSocketMessage,
   chunkBytes: number = MESSAGE_UTF8_CHUNK_BYTES,
 ): Generator<Uint8Array, void, void> {
@@ -294,7 +294,7 @@ const readAndParseStreamedHttpBody = async (
     for await (const item of reader) {
       if (!item.ok) {
         if (state.kind === 'active') await cleanupStreamedConsumer(state.consumer, item.error.error);
-        await requestDump?.fail(item.error.error, item.error.message);
+        await requestDump?.fail(item.error.error, formatInboundStreamError(item.error.error));
         return { body: { kind: 'none' }, offload: null };
       }
       const value = item.value;
@@ -483,7 +483,7 @@ export const decodeInboundHttpBody = async (options: {
   );
 };
 
-export type DecodeInboundWebSocketJsonResult =
+type InboundWebSocketJsonDecodeResult =
   | {
     readonly ok: true;
     readonly value: unknown;
@@ -496,16 +496,15 @@ export type DecodeInboundWebSocketJsonResult =
 
 export const decodeInboundWebSocketJson = async (options: {
   readonly message: WebSocketMessage;
-  readonly spillSchema?: JsonSpillSchema;
+  readonly spillSchema: JsonSpillSchema;
   readonly auth: GatewayAuth;
   readonly repo: Repo;
   readonly fileStore: FileStore;
   readonly dump: DumpAccumulator | null;
   readonly signal: AbortSignal;
-}): Promise<DecodeInboundWebSocketJsonResult> => {
+}): Promise<InboundWebSocketJsonDecodeResult> => {
   const { message, spillSchema, auth, repo, fileStore, dump, signal } = options;
-  const shouldOffload = spillSchema !== undefined
-    && webSocketMessageUtf8ReachesThreshold(message, INBOUND_OFFLOAD_BODY_THRESHOLD_BYTES)
+  const shouldOffload = webSocketMessageUtf8ReachesThreshold(message, INBOUND_OFFLOAD_BODY_THRESHOLD_BYTES)
     && await isInboundOffloadEnabled(repo);
 
   let offload: InboundOffloadSession | null = null;
@@ -577,4 +576,9 @@ export const decodeInboundWebSocketJson = async (options: {
     }
     throw error;
   }
+};
+
+export {
+  webSocketMessageUtf8Chunks as webSocketMessageUtf8ChunksForTesting,
+  webSocketMessageUtf8ReachesThreshold as webSocketMessageUtf8ReachesThresholdForTesting,
 };

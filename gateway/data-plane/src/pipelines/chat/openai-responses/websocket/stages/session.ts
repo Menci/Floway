@@ -23,9 +23,11 @@ import {
 import { runOpenAIResponsesWebSocketTurn } from '../lib/turn.ts';
 import type { WebSocketMessage } from '@floway-dev/http';
 
-// Owns strictly WebSocket connection multiplexing, `response.interrupt`
-// routing, and per-turn framing; payload canonicalization, session storage,
-// and target routing stay shared with HTTP in `../../lib/` and `../../dispatch.ts`.
+// Owns WebSocket connection multiplexing, `response.interrupt` routing,
+// per-turn framing/decoding, and the connection-scoped inbound offload pack
+// pool; payload canonicalization lives in `@floway-dev/protocols/openai-responses`,
+// while session storage and target routing stay shared with HTTP in
+// `../../lib/session/` and `../../dispatch.ts`.
 export const openaiResponsesWebSocketSessionStage = createWebSocketSessionStage({
   name: 'gateway:openai-responses-websocket:session',
   headers: [[OPENAI_RESPONSES_REASONING_INCLUDED_HEADER, OPENAI_RESPONSES_REASONING_INCLUDED_VALUE]],

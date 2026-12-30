@@ -1045,6 +1045,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       bindings: env.bindings,
       dump: null,
       clientSignal: env.services.clientSignal,
+      onAfterDrain: env.services.onAfterDrain,
       localWebSearch: {
         ...baseLocalWebSearch,
         createSession: opts => ({

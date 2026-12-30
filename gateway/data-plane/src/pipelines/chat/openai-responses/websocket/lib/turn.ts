@@ -222,12 +222,14 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
     dump?.failed(error);
     dumpStatus = status;
   } finally {
-    const toDiscard = packPool.size === 0
-      ? []
-      : packPool.retireUnreferencedPackIds(wsSession.collectReferencedBlobFileKeys());
-    turnHandle?.finish({
-      ...(dumpStatus !== undefined ? { dumpStatus } : {}),
-      ...(toDiscard.length > 0 ? { onAllTurnsDrained: () => packPool.discardPacks(toDiscard) } : {}),
-    });
+    if (turnHandle !== null) {
+      const toDiscard = packPool.size === 0
+        ? []
+        : packPool.retireUnreferencedPackIds(wsSession.collectReferencedBlobFileKeys());
+      turnHandle.finish({
+        ...(dumpStatus !== undefined ? { dumpStatus } : {}),
+        ...(toDiscard.length > 0 ? { onAllTurnsDrained: () => packPool.discardPacks(toDiscard) } : {}),
+      });
+    }
   }
 };

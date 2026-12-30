@@ -1,4 +1,3 @@
-import { createAfterDrainRegistry, type AfterDrainRegistry } from '../../../src/pipelines/common/lib/after-drain.ts';
 import { createGatewayServices, type GatewayAuth, type GatewayServices } from '../../../src/pipelines/common/services.ts';
 import type {
   InboundHttpBodyReadError,
@@ -119,7 +118,6 @@ export interface TestPipelineEnv<TRepo extends Repo = InMemoryRepo> {
   readonly dumpStubs: DumpStubHandle;
   readonly bindings: GatewayRuntimeBindings;
   readonly services: GatewayServices;
-  readonly afterDrain: AfterDrainRegistry;
 }
 
 interface TestPipelineEnvBaseOptions {
@@ -147,7 +145,6 @@ export function createTestPipelineEnv(options: TestPipelineEnvBaseOptions & { re
     dumpBroker: dumpStubs.broker,
   };
   initGatewayRuntimeBindingsResolver(() => bindings);
-  const afterDrain = createAfterDrainRegistry();
   const services = createGatewayServices({
     auth: makeTestAuth(options.auth),
     startedAt: 1_700_000_000_000,
@@ -155,9 +152,9 @@ export function createTestPipelineEnv(options: TestPipelineEnvBaseOptions & { re
     bindings,
     dump: options.dump ?? null,
     clientSignal: new AbortController().signal,
-    onAfterDrain: afterDrain.register,
+    onAfterDrain: () => {},
   });
-  return { repo, fileStore, dumpStubs, bindings, services, afterDrain };
+  return { repo, fileStore, dumpStubs, bindings, services };
 }
 
 const textEncoder = new TextEncoder();

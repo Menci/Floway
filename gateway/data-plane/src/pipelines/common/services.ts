@@ -90,7 +90,7 @@ export interface GatewayServices extends UpstreamServices {
   readonly dump: DumpAccumulator | null;
   readonly clientSignal: AbortSignal;
   readonly onClientDisconnectRetained?: () => (() => Promise<void>) | void;
-  readonly onAfterDrain?: (cleanup: () => Promise<void>) => void;
+  readonly onAfterDrain: (cleanup: () => Promise<void>) => void;
   readonly evictMismatchedOutboundWebSocket?: (target: OutboundWebSocketDispatchTarget) => Promise<void>;
   readonly externalResourceFetcher: ExternalResourceFetcher;
   readonly localWebSearch: LocalWebSearchService;
@@ -142,7 +142,7 @@ export interface GatewayWebSocketServices {
   readonly openTurn: (options: {
     readonly auth: GatewayAuth;
     readonly startedAt: number;
-    readonly fileStore?: FileStore;
+    readonly fileStore: FileStore;
     readonly gracefulInterrupt: GracefulInterruptControl;
   }) => WebSocketTurnHandle;
 }
@@ -161,7 +161,7 @@ export const createGatewayServices = (options: {
   };
   readonly clientSignal: AbortSignal;
   readonly onClientDisconnectRetained?: () => (() => Promise<void>) | void;
-  readonly onAfterDrain?: (cleanup: () => Promise<void>) => void;
+  readonly onAfterDrain: (cleanup: () => Promise<void>) => void;
   readonly gracefulInterrupt?: GracefulInterruptControl;
   readonly externalResourceFetcher?: ExternalResourceFetcher;
   readonly localWebSearch?: LocalWebSearchService;
@@ -198,7 +198,7 @@ export const createGatewayServices = (options: {
       ...(capture !== undefined ? { httpCapture: capture } : {}),
       sharedProxyCatalog: dialFactory.sharedProxyCatalog,
       clientSignal,
-      ...(options.onAfterDrain !== undefined ? { onAfterDrain: options.onAfterDrain } : {}),
+      onAfterDrain: options.onAfterDrain,
       externalResourceFetcher,
       localWebSearch,
       ...(options.withUpstreamKind !== undefined ? { withUpstreamKind: options.withUpstreamKind } : {}),
@@ -225,9 +225,7 @@ export const createGatewayServices = (options: {
     ...(options.onClientDisconnectRetained !== undefined
       ? { onClientDisconnectRetained: options.onClientDisconnectRetained }
       : {}),
-    ...(options.onAfterDrain !== undefined
-      ? { onAfterDrain: options.onAfterDrain }
-      : {}),
+    onAfterDrain: options.onAfterDrain,
     ...(options.gracefulInterrupt !== undefined ? { gracefulInterrupt: options.gracefulInterrupt } : {}),
     gatewayRepo: bindings.repo,
     fileStore: bindings.fileStore,

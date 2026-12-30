@@ -5,7 +5,6 @@ import {
   createAfterDrainRegistry,
   createGatewayServices,
   filterResponseHeaders,
-  formatInboundStreamError,
   serializeBufferedHttpResponseBody,
   type AfterDrainRegistry,
   type DataPlaneWithUpstreamKind,
@@ -128,7 +127,6 @@ const createInboundRawBodyStream = (
             yield err({
               kind: 'read_error',
               error,
-              message: formatInboundStreamError(error),
             });
             return;
           }
@@ -152,9 +150,8 @@ const schedulePostRequestWork = (
 ): void => {
   if (runDump === null && !afterDrain.hasPending()) return;
   const tracked = (async () => {
-    // Drain pending host background work (detached workers, async stream
-    // disposal, and cancelled calls) before finalizing dump archives and
-    // running registered after-drain teardowns.
+    // Detached workers, async stream disposal, and cancelled calls may still
+    // update the dump or use resources released by `afterDrain` until drained.
     await drainHost();
     try {
       await runDump?.();
