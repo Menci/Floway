@@ -31,8 +31,8 @@ interface LoaderData {
   error: string | null;
 }
 
-export async function clientLoader(): Promise<LoaderData> {
-  await requireDashboardAdmin();
+export async function clientLoader({ request }: Route.ClientLoaderArgs): Promise<LoaderData> {
+  await requireDashboardAdmin(request);
   const [configResult, upstreamsResult, modelsResult] = await Promise.all([
     callApi(() => api.api['search-config'].$get()),
     callApi(() => api.api.upstreams.$get()),

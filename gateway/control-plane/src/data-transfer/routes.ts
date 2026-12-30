@@ -8,9 +8,8 @@
 // credential-bearing proxy URIs. The endpoint is admin-only; handle the file
 // with the same care as a DB backup.
 
-import type { Context } from 'hono';
-
 import { EXPORT_VERSION, type exportQuery, type importBody } from '../schemas.ts';
+import { createContextPluginLease, withContextKindLease } from '../shared/plugin-lease.ts';
 import { saveUpstream } from '../shared/save-upstreams.ts';
 import { serializeUpstreamForExport } from '../upstreams/serialize.ts';
 import { parseImportData, type ImportedUpstream, type SerializedProxy } from './import-schema.ts';
@@ -27,7 +26,6 @@ import { groupNameKey, getRepo } from '@floway-dev/gateway-repo';
 import type { ApiKey, ClientSettingsRecord, ExternalIdentity, Group, Passkey, SingleSignOnSettings, SiteSettings, StoredUpstreamRecord, User, UserPreferencesRepo } from '@floway-dev/gateway-repo';
 import {
   backgroundSchedulerFromContext,
-  gatewayRuntimeBindingsFromContext,
   getRuntimeLocation,
   type CtxWithJson,
   type CtxWithQuery,
@@ -175,20 +173,6 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
   registry: UpstreamControlPlaneRegistry<Registrations>,
   pluginManager: PluginManager,
 ) => {
-  const withKindLease = <T>(
-    c: Context,
-    kind: string,
-    fn: () => Promise<T>,
-  ): Promise<T> =>
-    pluginManager.withPluginLease(
-      { upstreams: [kind] },
-      () => gatewayRuntimeBindingsFromContext(c),
-      fn,
-    );
-
-  const withKindForContext = (c: Context) =>
-    <T>(kind: string, fn: () => Promise<T>): Promise<T> => withKindLease(c, kind, fn);
-
   const exportData = async (c: CtxWithQuery<typeof exportQuery>) => {
     const repo = getRepo();
     const includePerformance = c.req.valid('query').include_performance === '1';
@@ -231,7 +215,7 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
 
     const serializedUpstreams = new Array<FullSerializedForUpstreams<Registrations>>(upstreams.length);
     for (const [kind, entries] of upstreamsByKind) {
-      await withKindLease(c, kind, async () => {
+      await withContextKindLease(pluginManager, c, kind, async () => {
         for (const { index, upstream } of entries) {
           serializedUpstreams[index] = serializeUpstreamForExport(
             registry,
@@ -272,8 +256,8 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
 
   const importData = async (c: CtxWithJson<typeof importBody>) => {
     const { mode, data: rawData } = c.req.valid('json');
-    const withUpstreamKind = withKindForContext(c);
-    const parsed = await parseImportData(rawData, registry, withUpstreamKind);
+    const withPluginLease = createContextPluginLease(pluginManager, c);
+    const parsed = await parseImportData(rawData, registry, withPluginLease);
     if (parsed.type === 'invalid') return c.json({ error: parsed.error }, 400);
     const { users, externalIdentities, passkeys, userPreferences, groups, accessRecords, apiKeys, upstreams, proxies, usage, searchUsage, upstreamMetrics, performance, performanceIncluded, searchConfig, siteSettings, singleSignOn, clientSettings } = parsed.data;
 
@@ -390,14 +374,14 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
       bucket.push(entry);
     }
     for (const [kind, entries] of upstreamsByKind) {
-      await withKindLease(c, kind, async () => {
+      await withPluginLease({ upstreams: [kind] }, async () => {
         for (const entry of entries) {
           await saveUpstream({
             previous: await repo.upstreams.getById(entry.record.id),
             next: entry.record,
             ...(entry.manualModels !== undefined ? { manualModels: entry.manualModels } : {}),
             refreshContext,
-          }, withUpstreamKind);
+          }, withPluginLease);
         }
       });
     }

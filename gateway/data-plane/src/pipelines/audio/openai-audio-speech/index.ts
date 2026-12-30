@@ -28,14 +28,16 @@ import { protocolOpSpaces } from '@floway-dev/upstream';
 const SOURCE_API = '/audio/speech';
 
 export const openaiAudioSpeechRoute = defineHttpRoute(
-  compose({
+  anchors => compose({
     name: 'gateway:openai-audio-speech',
     spaces: [gatewaySpace, protocolOpSpaces.openaiAudioSpeech],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
+      ...anchors.beforeReadBody,
       readHttpRequestStage,
       parseOpenAIAudioSpeechHttpStage,
+      ...anchors.afterParse,
       encodeOpenAIAudioSpeechResponseStage,
       createEarlyStreamStage('openaiAudioSpeech', {
         toErrorEvent: error => {
@@ -51,7 +53,9 @@ export const openaiAudioSpeechRoute = defineHttpRoute(
         unsupportedModelError: modelId =>
           localApiError(400, `Model ${modelId} does not support the ${SOURCE_API} endpoint.`),
       }),
+      ...anchors.afterRouting,
       runFailoverStage,
+      ...anchors.perAttempt,
       createRetainOnClientDisconnectStage('openaiAudioSpeech'),
       createRecordMeteringStage('openaiAudioSpeech', {
         operation: 'audio_speech',

@@ -1,10 +1,19 @@
 export { isValidPluginArchivePath } from './archive-path.ts';
 export {
+  collectDeclaredHostContractTypes,
+  collectRequiredHostContractTypes,
   computeServerCompatFingerprint,
   evaluateHostCompatSide,
+  hasDeclaredContribution,
   type HostCompatTable,
   type PluginCompatInput,
 } from './compat.ts';
+export type {
+  PluginControlRoutesAuth,
+  PluginControlRoutesAuthMethod,
+  PluginControlRoutesUser,
+  PluginControlRoutesVars,
+} from './control-routes.ts';
 export { HOST_COMPAT_TABLE } from './host-compat.generated.ts';
 export {
   createHostImport,
@@ -20,33 +29,52 @@ export {
   type HostModuleLevel,
   type HostServerModuleSpecifier,
   type HostWebModuleSpecifier,
-  type PluginBaseContext,
   type PluginModule,
 } from './host-import.ts';
+export type {
+  PluginLeaseRequirements,
+  WithPluginLease,
+} from './lease.ts';
 export {
   collectDeclaredWebAssetPaths,
-  formatNamespacedContributionId,
+  DATA_PLANE_PIPELINE_ROUTE_KEYS,
   formatPluginArchiveFilename,
   HOST_CONTRACT_EPOCH,
-  parseOwnedContributionSlug,
   parsePluginManifest,
+  PIPELINE_STAGE_ANCHORS,
   PLUGIN_ARCHIVE_EXTENSION,
-  PLUGIN_CONTRIBUTION_SLUG_PATTERN,
-  PLUGIN_ID_PATTERN,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
   pluginManifestSchema,
   pluginMetadataFields,
   pluginUpstreamContributionSchema,
   readUnsupportedManifestSchemaVersion,
-  validatePluginContributionsOwnership,
+  validatePluginContributions,
+  type DataPlanePipelineRouteKey,
+  type PipelineStageAnchor,
   type PluginContributions,
+  type PluginContributionsInput,
+  type PluginControlRoutesAuthPolicy,
+  type PluginControlRoutesContribution,
+  type PluginControlRoutesContributionInput,
+  type PluginCustomModelMetadataContribution,
   type PluginHostCompat,
   type PluginInternalHostModules,
   type PluginManifest,
+  type PluginModelsCatalogContributionEntry,
+  type PluginModelsCatalogContributions,
+  type PluginPanelContribution,
+  type PluginPipelineStageContribution,
+  type PluginScheduledJobContribution,
   type PluginServerEntry,
   type PluginUpstreamContribution,
   type PluginWebEntry,
 } from './manifest.ts';
+export type {
+  PluginPanelFetch,
+  PluginPanelLoadContext,
+  PluginPanelLoader,
+  PluginPanelProps,
+} from './panel.ts';
 export {
   arePluginDiagnosticsEqual,
   computePluginOverallStatus,
@@ -69,3 +97,39 @@ export {
   parsePluginSdkMeta,
   type PluginSdkMeta,
 } from './sdk-meta.ts';
+export type {
+  PluginScheduledJobHandler,
+  ScheduledJobRunContext,
+} from './scheduled-jobs.ts';
+export {
+  formatNamespacedContributionId,
+  parseOwnedContributionSlug,
+  parsePluginLocalizedText,
+  PLUGIN_CONTRIBUTION_SLUG_PATTERN,
+  PLUGIN_ID_PATTERN,
+  PLUGIN_KV_MAX_VALUE_BYTES,
+  PLUGIN_STORAGE_DEFAULT_LIST_LIMIT,
+  PLUGIN_STORAGE_MAX_KEY_LENGTH,
+  PLUGIN_STORAGE_MAX_LIST_LIMIT,
+  resolvePluginLocalizedText,
+  type PluginBaseContext,
+  type PluginFileByteRange,
+  type PluginFileEntry,
+  type PluginFileMetadata,
+  type PluginFilePutOptions,
+  type PluginFileReadOptions,
+  type PluginFileStore,
+  type PluginFileStreamEntry,
+  type PluginKvCompareAndSetOptions,
+  type PluginKvConditionalWriteResult,
+  type PluginKvEntry,
+  type PluginKvIncrementOptions,
+  type PluginKvIncrementTtlMode,
+  type PluginKvStore,
+  type PluginLocalizedText,
+  type PluginLocalizedTextMap,
+  type PluginServerContext,
+  type PluginStorageListOptions,
+  type PluginStorageListPage,
+  type PluginStorageTtlOptions,
+} from '@floway-dev/plugin-contracts';

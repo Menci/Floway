@@ -713,11 +713,11 @@ test('migration 0127 renames inbound-json-pack rows to inbound-pack while leavin
   }
 });
 
-test('migration 0129 splits vendorDialect into atomic protocol options across upstreams, manual models, and cached upstream_models', async () => {
+test('migration 0132 splits vendorDialect into atomic protocol options across upstreams, manual models, and cached upstream_models', async () => {
   const db = await createSqlJsDatabase();
   try {
     for (const [filename, sql] of migrationSqlByFilename) {
-      if (filename === '0129_split_vendor_dialect.sql') break;
+      if (filename === '0132_split_vendor_dialect.sql') break;
       db.run(sql);
     }
 
@@ -831,7 +831,7 @@ test('migration 0129 splits vendorDialect into atomic protocol options across up
       ],
     );
 
-    db.run(migrationSqlByFilename.find(([filename]) => filename === '0129_split_vendor_dialect.sql')![1]);
+    db.run(migrationSqlByFilename.find(([filename]) => filename === '0132_split_vendor_dialect.sql')![1]);
 
     const repo = new SqlRepo(wrapSqlJsDatabase(db));
 
@@ -907,12 +907,11 @@ test('migration 0129 splits vendorDialect into atomic protocol options across up
     db.close();
   }
 });
-
-test('migration 0130 backfills per-protocol target routing options on cached upstream_models', async () => {
+test('migration 0133 backfills per-protocol target routing options on cached upstream_models', async () => {
   const db = await createSqlJsDatabase();
   try {
     for (const [filename, sql] of migrationSqlByFilename) {
-      if (filename === '0130_add_protocol_target_options.sql') break;
+      if (filename === '0133_add_protocol_target_options.sql') break;
       db.run(sql);
     }
 
@@ -939,7 +938,7 @@ test('migration 0130 backfills per-protocol target routing options on cached ups
       openaiResponsesTargetProtocol: _b,
       anthropicMessagesTargetProtocol: _c,
       geminiGenerateContentTargetProtocol: _d,
-      ...pre0130Options
+      ...pre0133Options
     } = STUB_UPSTREAM_OPTIONS;
 
     db.run(
@@ -952,11 +951,11 @@ test('migration 0130 backfills per-protocol target routing options on cached ups
         limits: {},
         endpoints: { openaiChatCompletions: {} },
         opaqueBlobCompatibilityScope: { bindToUpstream: true },
-        options: pre0130Options,
+        options: pre0133Options,
       })],
     );
 
-    db.run(migrationSqlByFilename.find(([filename]) => filename === '0130_add_protocol_target_options.sql')![1]);
+    db.run(migrationSqlByFilename.find(([filename]) => filename === '0133_add_protocol_target_options.sql')![1]);
 
     const repo = new SqlRepo(wrapSqlJsDatabase(db));
     const [cached] = await repo.upstreamModels.listByUpstream('up_targets');

@@ -8,6 +8,7 @@ import {
 } from '../access-control/upstream-edit.ts';
 import type { reorderUpstreamsBody, updateUpstreamBody, upstreamOptionsQuery } from '../schemas.ts';
 import { isRecord } from '../shared/field-validators.ts';
+import { createContextPluginLease, withContextKindLease } from '../shared/plugin-lease.ts';
 import { appendUpstream, saveUpstream } from '../shared/save-upstreams.ts';
 import { loadCachedModelsForDashboard, modelsCacheStatus } from './models-cache-projection.ts';
 import {
@@ -24,7 +25,6 @@ import {
   type CtxWithJson,
   type CtxWithQuery,
   effectiveUpstreamIdsFromContext,
-  gatewayRuntimeBindingsFromContext,
   getRuntimeLocation,
   shortId,
   userFromContext,
@@ -226,20 +226,6 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
   type UpstreamResponse = RedactedResponse | FullResponse;
   type BlueprintResponse = BlueprintResponseForUpstreams<Registrations>;
 
-  const withKindLease = <T>(
-    c: Context,
-    kind: string,
-    fn: () => Promise<T>,
-  ): Promise<T> =>
-    pluginManager.withPluginLease(
-      { upstreams: [kind] },
-      () => gatewayRuntimeBindingsFromContext(c),
-      fn,
-    );
-
-  const withKindForContext = (c: Context) =>
-    <T>(kind: string, fn: () => Promise<T>): Promise<T> => withKindLease(c, kind, fn);
-
   const serializeForResponse = async <Response>(
     record: StoredUpstreamRecord,
     manualModels: readonly UpstreamModelConfig[],
@@ -344,7 +330,7 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
     const results = new Array<ListedItem>(visibleEntries.length);
 
     for (const [kind, kindEntries] of entriesByKind) {
-      await withKindLease(c, kind, async () => {
+      await withContextKindLease(pluginManager, c, kind, async () => {
         const includeManualModels = supportsManualModels(kind);
         await Promise.all(kindEntries.map(async ({ index, record, access }) => {
           const manualModels = includeManualModels ? (manualModelsByUpstream.get(record.id) ?? []) : [];
@@ -438,7 +424,7 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
     if (typeof kind !== 'string' || kind.length === 0) {
       return c.json({ error: `kind must be one of: ${registry.kinds().join(', ')}` }, 400);
     }
-    return await withKindLease(c, kind, async () => {
+    return await withContextKindLease(pluginManager, c, kind, async () => {
       if (registry.find(kind) === undefined) {
         return c.json({ error: `kind must be one of: ${registry.kinds().join(', ')}` }, 400);
       }
@@ -462,7 +448,7 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
       repo.upstreamModels.countActiveByUpstream([id]),
     ]);
     if (!record) return c.json({ error: 'Upstream not found' }, 404);
-    return await withKindLease(c, record.kind, async () => {
+    return await withContextKindLease(pluginManager, c, record.kind, async () => {
       const [manualModels, modelUse] = await Promise.all([
         supportsManualModels(record.kind) ? repo.upstreamModels.listManualModels(id) : Promise.resolve([]),
         inspectModelUse(c, subject, [record]).then(projection => projection === null || projection.get(record.id)!.allowed),
@@ -484,7 +470,7 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
 
   const createUpstream = async (c: CtxWithJson<CreateUpstreamBodySchema<Registrations>>) => {
     const body = c.req.valid('json') as unknown as CreateUpstreamBodyFields;
-    return await withKindLease(c, body.kind, async () => {
+    return await withContextKindLease(pluginManager, c, body.kind, async () => {
       const registration = registry.find(body.kind);
       if (registration === undefined) {
         return c.json({ error: `Plugin for upstream kind "${body.kind}" is unavailable` }, 409);
@@ -544,7 +530,7 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
           runtimeLocation: getRuntimeLocation(c.req.raw),
           scheduler: backgroundSchedulerFromContext(c),
         },
-        withUpstreamKind: withKindForContext(c),
+        withPluginLease: createContextPluginLease(pluginManager, c),
       });
       const counts = await getRepo().upstreamModels.countActiveByUpstream([saved.id]);
       return c.json(
@@ -570,7 +556,7 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
     if (!existing) return c.json({ error: 'Upstream not found' }, 404);
 
     const body = c.req.valid('json');
-    return await withKindLease(c, existing.kind, async () => {
+    return await withContextKindLease(pluginManager, c, existing.kind, async () => {
       const registration = registry.find(existing.kind);
       if (registration === undefined && (body.config !== undefined || body.manual_models !== undefined)) {
         return c.json(
@@ -671,7 +657,7 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
           runtimeLocation: getRuntimeLocation(c.req.raw),
           scheduler: backgroundSchedulerFromContext(c),
         },
-      }, withKindForContext(c));
+      }, createContextPluginLease(pluginManager, c));
       const [access, counts] = await Promise.all([
         resolveUpstreamAccesses(subject, [id]).then(map => map.get(id)!),
         repo.upstreamModels.countActiveByUpstream([id]),

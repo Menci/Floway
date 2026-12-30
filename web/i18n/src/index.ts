@@ -20,6 +20,7 @@ export {
 export { shellLoadingLabel } from './shell';
 export {
   createTypedTranslation,
+  pluginLocaleNamespace,
   type CatalogTFunction,
   type CatalogTransProps,
   type CatalogTranslationKey,

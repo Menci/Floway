@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { compose } from '@floway-dev/pipeline';
-import type { UpstreamPluginContext } from '@floway-dev/plugin-sdk';
+import type { ServerPluginContext } from '@floway-dev/plugin-sdk';
 import {
   createBuildHttpRequestStage,
   createDecodeProtocolResponseStage,
@@ -196,6 +196,6 @@ export const controlPlaneRegistration = defineUpstreamControlPlaneRegistration<{
   }),
 });
 
-export const setup = (ctx: UpstreamPluginContext<AnyUpstreamControlPlaneRegistration>): void => {
+export const setup = (ctx: ServerPluginContext<AnyUpstreamControlPlaneRegistration>): void => {
   ctx.registerUpstream(controlPlaneRegistration);
 };

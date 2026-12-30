@@ -10,7 +10,6 @@ import {
   runFailoverStage,
   type GatewayServices,
 } from '../../../common/index.ts';
-import { renderOpenAIHostError } from '../../../common/lib/openai-errors.ts';
 import { anthropicMessagesCountTokensTarget } from '../../anthropic-messages/target.ts';
 import {
   affinityCodecFor,
@@ -28,6 +27,7 @@ import {
   openaiResponsesMissingModelError,
   openaiResponsesRoutingUnavailableError,
   openaiResponsesUnsupportedModelError,
+  renderOpenAIResponsesHostError,
   wrapNonJsonOpenAIResponsesError,
 } from '../lib/errors.ts';
 import {
@@ -153,14 +153,16 @@ const shimOpenAIResponsesInputTokensCollaborationStage = defineStep({
 });
 
 export const openaiResponsesInputTokensRoute = defineHttpRoute(
-  compose({
+  anchors => compose({
     name: 'gateway:openai-responses-input-tokens',
     spaces: [gatewaySpace, protocolOpSpaces.openaiResponsesInputTokens],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
+      ...anchors.beforeReadBody,
       createReadHttpRequestStage(OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA),
       parseOpenAIResponsesInputTokensHttpStage,
+      ...anchors.afterParse,
       encodeOpenAIResponsesInputTokensResponseStage,
       hydrateOpenAIResponsesInputTokensSessionStage,
       createResolveCandidatesStage({
@@ -175,8 +177,10 @@ export const openaiResponsesInputTokensRoute = defineHttpRoute(
         unwrap: (payload, scope) => unwrapOpenAIResponsesAffinity(payload, affinityCodecFor(scope.services.auth)),
         routingUnavailableError: openaiResponsesRoutingUnavailableError,
       }),
+      ...anchors.afterRouting,
       applyTranslationDumpStage,
       runFailoverStage,
+      ...anchors.perAttempt,
       createProjectAffinityIngressStage('openaiResponsesInputTokens', {
         project: projectOpenAIResponsesAffinityIngress,
       }),
@@ -191,5 +195,5 @@ export const openaiResponsesInputTokensRoute = defineHttpRoute(
       }),
     ],
   }),
-  renderOpenAIHostError,
+  renderOpenAIResponsesHostError,
 );

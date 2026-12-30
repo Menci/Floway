@@ -22,7 +22,7 @@ const land = async (answer: Response) => {
 
 it('posts the provider response and opens the dashboard with the session', async () => {
   const user = testSessionUser({ hasExternalIdentity: true });
-  const { target, fetch } = await land(Response.json({ token: 'session', user }));
+  const { target, fetch } = await land(Response.json({ token: 'session', user, returnTo: null }));
 
   expect(target).toBe('/dashboard/playground');
   expect(getSessionToken()).toBe('session');
@@ -31,11 +31,28 @@ it('posts the provider response and opens the dashboard with the session', async
   expect(JSON.parse(String(init.body))).toEqual({ callback: '?code=c&state=s' });
 });
 
+it('returns to a validated returnTo target from the completed sign-in and ignores untrusted targets', async () => {
+  const user = testSessionUser({ hasExternalIdentity: true });
+  expect((await land(Response.json({
+    token: 'session',
+    user,
+    returnTo: '/dashboard/admin/users?tab=groups',
+  }))).target).toBe('/dashboard/admin/users?tab=groups');
+
+  useAuthStore.getState().clear();
+  expect((await land(Response.json({
+    token: 'session-2',
+    user,
+    returnTo: 'https://evil.example/dashboard',
+  }))).target).toBe('/dashboard/playground');
+});
+
 it.each([
-  ['account_removed', Response.json({ error: 'This account was removed.', code: 'account_removed' }, { status: 403 })],
-  ['unknown', new Response('<h1>Bad gateway</h1>', { status: 502 })],
-])('returns to the sign-in page with the failure %s', async (code, answer) => {
-  expect((await land(answer)).target).toBe(`/?sso_error=${code}`);
+  ['account_removed', Response.json({ error: 'This account was removed.', code: 'account_removed', returnTo: null }, { status: 403 }), '/?sso_error=account_removed'],
+  ['cancelled with returnTo', Response.json({ error: 'Cancelled', code: 'cancelled', returnTo: '/dashboard/settings' }, { status: 400 }), '/?sso_error=cancelled&return_to=%2Fdashboard%2Fsettings'],
+  ['unknown', new Response('<h1>Bad gateway</h1>', { status: 502 }), '/?sso_error=unknown'],
+])('returns to the sign-in page on %s', async (_label, answer, expectedTarget) => {
+  expect((await land(answer)).target).toBe(expectedTarget);
 });
 
 it('keeps an existing session when a spent response is replayed', async () => {

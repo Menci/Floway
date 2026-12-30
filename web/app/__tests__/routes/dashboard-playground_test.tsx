@@ -42,7 +42,7 @@ describe('playground API key ordering', () => {
       throw new Error(`Unexpected fetch: ${url.pathname}`);
     }));
 
-    const loaded = await clientLoader();
+    const loaded = await clientLoader({ request: new Request('http://localhost/dashboard/playground') } as never);
     expect(loaded.keys?.map(key => key.name)).toEqual(['alpha', 'Key-2', 'key-10', 'Zulu']);
 
     renderInApp(

@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
-import { getCompiledDataPlane } from '../../../../../src/pipelines/compiled.ts';
+import { getCompiledHttpRoute } from '../../../../../src/pipelines/compiled.ts';
 import { createTestPipelineEnv, makeTestApiKey } from '../../../common/test-fixtures.ts';
 import { invokeHttpEntry, seedUpstreamModel, withStubResponses } from '../../openai-responses/fixtures.ts';
 import { resolveClientSettings } from '@floway-dev/gateway-contracts';
@@ -29,7 +29,7 @@ test('returns 400 invalid_request_error without calling downstream on unrecogniz
       downstreamCalled = true;
       return [];
     },
-  }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiChatCompletions, env, {
+  }, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiChatCompletions'), env, {
     path: '/v1/chat/completions',
     body: {
       model: 'chat-shimmed',
@@ -83,7 +83,7 @@ test('translated Responses -> Chat Completions forwards native custom tools when
         }],
       }];
     },
-  }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+  }, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
     body: {
       model: 'chat-native-custom',
       stream: false,
@@ -135,7 +135,7 @@ test('translated Responses -> Chat Completions forwards native custom tools when
         }],
       }];
     },
-  }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+  }, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
     body: {
       model: 'chat-shimmed-custom',
       stream: false,
@@ -223,7 +223,7 @@ test('shimOpenAIChatCompletionsCustomToolStage unspills only LazyText custom.inp
       }];
     },
   }, async () => {
-    const t1 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+    const t1 = await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
       body: {
         model: 'chat-shimmed-lazy',
         stream: false,
@@ -236,7 +236,7 @@ test('shimOpenAIChatCompletionsCustomToolStage unspills only LazyText custom.inp
     const t1Id = (JSON.parse(t1.bodyText) as { id: string }).id;
 
     const getSpy = vi.spyOn(files, 'get');
-    const t2 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+    const t2 = await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
       body: {
         model: 'chat-shimmed-lazy',
         stream: false,

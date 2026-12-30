@@ -12,7 +12,7 @@ import {
   type GatewayServices,
   type InboundHttpRequestBody,
 } from '../../../../src/pipelines/common/index.ts';
-import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
+import { getCompiledHttpRoute } from '../../../../src/pipelines/compiled.ts';
 import {
   createTestPipelineEnv,
   makeTestApiKey,
@@ -251,18 +251,18 @@ describe('chat/anthropic-messages pipeline', () => {
         },
       },
     }, async () => {
-      const betaRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+      const betaRes = await runHttpEntry(getCompiledHttpRoute('anthropicMessages'), env.services, {
         body: jsonBody({ model: 'claude-sonnet-4', max_tokens: 16, anthropic_beta: ['foo'], messages: [{ role: 'user', content: 'hi' }] }),
       });
       expect(betaRes.status).toBe(400);
       expect(JSON.parse(betaRes.bodyText)).toMatchObject({ error: { type: 'invalid_request_error', param: 'anthropic_beta' } });
 
-      const invalidRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+      const invalidRes = await runHttpEntry(getCompiledHttpRoute('anthropicMessages'), env.services, {
         body: { kind: 'invalid-json' },
       });
       expect(invalidRes.status).toBe(400);
 
-      const okRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+      const okRes = await runHttpEntry(getCompiledHttpRoute('anthropicMessages'), env.services, {
         headers: [['content-type', 'application/json'], ['anthropic-beta', 'interleaved-thinking-2025-05-14, fast-mode-2026-02-01']],
         body: jsonBody({ model: 'claude-sonnet-4', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] }),
       });
@@ -288,7 +288,7 @@ describe('chat/anthropic-messages pipeline', () => {
           throw new Error('probe must never dial upstream');
         },
       },
-    }, async () => await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+    }, async () => await runHttpEntry(getCompiledHttpRoute('anthropicMessages'), env.services, {
       headers: [['content-type', 'application/json'], ['user-agent', 'claude-cli/2.1.226 (external, cli)']],
       body: jsonBody({
         model: 'claude-sonnet-4',
@@ -340,7 +340,7 @@ describe('chat/anthropic-messages pipeline', () => {
         },
       },
     }, async () => {
-      const okRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+      const okRes = await runHttpEntry(getCompiledHttpRoute('anthropicMessages'), env.services, {
         body: jsonBody({ model: 'claude-sonnet-4', max_tokens: 64, messages: [{ role: 'user', content: 'hi' }] }),
       });
       expect(okRes.status).toBe(200);
@@ -358,7 +358,7 @@ describe('chat/anthropic-messages pipeline', () => {
       expect(perfRows[0]?.errorsNoOutput).toBe(0);
 
       mode = 'in-stream-error';
-      const errRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+      const errRes = await runHttpEntry(getCompiledHttpRoute('anthropicMessages'), env.services, {
         body: jsonBody({ model: 'claude-sonnet-4', max_tokens: 64, messages: [{ role: 'user', content: 'hi' }] }),
       });
       expect(errRes.status).toBe(529);
@@ -400,7 +400,7 @@ describe('chat/anthropic-messages pipeline', () => {
       },
     }, async () => {
       const logs: LogEntry[] = [];
-      const panicRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+      const panicRes = await runHttpEntry(getCompiledHttpRoute('anthropicMessages'), env.services, {
         body: jsonBody({ model: 'claude-sonnet-4', max_tokens: 64, stream: true, messages: [{ role: 'user', content: 'hi' }] }),
       }, { logs });
       expect(panicRes.status).toBe(200);
@@ -410,21 +410,21 @@ describe('chat/anthropic-messages pipeline', () => {
       expect(logs.some(entry => entry.level === 'error')).toBe(true);
 
       scenario = 'truncated';
-      const truncRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+      const truncRes = await runHttpEntry(getCompiledHttpRoute('anthropicMessages'), env.services, {
         body: jsonBody({ model: 'claude-sonnet-4', max_tokens: 64, stream: true, messages: [{ role: 'user', content: 'hi' }] }),
       });
       expect(truncRes.status).toBe(200);
       expect(truncRes.bodyText).toContain('event: error');
       expect(truncRes.bodyText).toContain('message_stop');
 
-      const preHeaderPanic = getCompiledDataPlane().httpRoutes.anthropicMessages.renderHostError({ kind: 'panic', error: new Error('pre-header crash') })['inbound.http.response'];
+      const preHeaderPanic = getCompiledHttpRoute('anthropicMessages').renderHostError({ kind: 'panic', error: new Error('pre-header crash') })['inbound.http.response'];
       expect(preHeaderPanic.head.status).toBe(500);
       expect(preHeaderPanic.body).toBeInstanceOf(Uint8Array);
       expect(JSON.parse(new TextDecoder().decode(preHeaderPanic.body!))).toMatchObject({
         type: 'error',
         error: { message: 'pre-header crash' },
       });
-      const transportPanic = getCompiledDataPlane().httpRoutes.anthropicMessages.renderHostError({ kind: 'panic', error: new HttpTransportError(new Error('dial reset')) })['inbound.http.response'];
+      const transportPanic = getCompiledHttpRoute('anthropicMessages').renderHostError({ kind: 'panic', error: new HttpTransportError(new Error('dial reset')) })['inbound.http.response'];
       expect(transportPanic.head.status).toBe(502);
     });
   });
@@ -463,7 +463,7 @@ describe('chat/anthropic-messages pipeline', () => {
           return { response: operationOk({ status: 200, headers: [] }, stream) };
         },
       },
-    }, async () => await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, customServices, {
+    }, async () => await runHttpEntry(getCompiledHttpRoute('anthropicMessages'), customServices, {
       headers: [['content-type', 'application/json'], ['anthropic-beta', 'claude-code-20250219,fast-mode-2026-02-01']],
       body: jsonBody({
         model,
@@ -578,7 +578,7 @@ describe('chat/anthropic-messages pipeline', () => {
           return { response: operationOk({ status: 200, headers: [] }, stream) };
         },
       },
-    }, async () => await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+    }, async () => await runHttpEntry(getCompiledHttpRoute('anthropicMessages'), env.services, {
       body: jsonBody({ model, max_tokens: 64, tools, messages: [{ role: 'user', content: 'Search' }] }),
     })));
     expect(response.status, response.bodyText).toBe(200);
@@ -616,7 +616,7 @@ describe('chat/anthropic-messages pipeline', () => {
     const execute = vi.fn(async () => ({ outcomes: [{ operationId: 0, status: 'skipped' as const }] }));
     const localWebSearch = { ...createLocalWebSearchStub(env.repo, {}), createSession: () => ({ execute }) };
     const response = await withSearchCalls(['skipped', 'over budget'], () =>
-      runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, { ...env.services, localWebSearch }, {
+      runHttpEntry(getCompiledHttpRoute('anthropicMessages'), { ...env.services, localWebSearch }, {
         body: jsonBody({
           model, max_tokens: 64,
           tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 1 }],
@@ -655,7 +655,7 @@ describe('chat/anthropic-messages pipeline', () => {
       }),
     };
     await withSearchCalls(['slow', 'later'], async () => {
-      const pending = runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, services, {
+      const pending = runHttpEntry(getCompiledHttpRoute('anthropicMessages'), services, {
         body: jsonBody({
           model, stream: true, max_tokens: 64, tools: [{ type: 'web_search_20250305', name: 'web_search' }],
           messages: [{ role: 'user', content: 'search' }],
@@ -684,7 +684,7 @@ describe('chat/anthropic-messages pipeline', () => {
       }),
     };
     const response = await withSearchCalls(['empty', 'rate limited', ' ', 'over budget'], () =>
-      runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, services, {
+      runHttpEntry(getCompiledHttpRoute('anthropicMessages'), services, {
         body: jsonBody({
           model, max_tokens: 64,
           tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3 }],
@@ -723,7 +723,7 @@ describe('chat/anthropic-messages pipeline', () => {
     { allowed_domains: ['example.com'], blocked_domains: ['example.org'] },
   ])('rejects invalid web search tool settings %j', async settings => {
     const { env, model } = await searchEnv();
-    const response = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+    const response = await runHttpEntry(getCompiledHttpRoute('anthropicMessages'), env.services, {
       body: jsonBody({
         model,
         max_tokens: 64,
@@ -747,7 +747,7 @@ describe('chat/anthropic-messages pipeline', () => {
     const result = { type: 'web_search_tool_result', tool_use_id: call.id, content: [] };
     const previous = { role: 'assistant', content: [call, result] };
     const resume = async (messages: unknown[], tool_choice?: unknown) => {
-      const response = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, services, {
+      const response = await runHttpEntry(getCompiledHttpRoute('anthropicMessages'), services, {
         body: jsonBody({
           model,
           max_tokens: 64,
@@ -766,7 +766,7 @@ describe('chat/anthropic-messages pipeline', () => {
       const combined = { role: 'assistant', content: [call, result, { type: 'tool_use', id: 'toolu_c', name: 'calendar', input: {} }] };
       const calendar = { type: 'tool_result', tool_use_id: 'toolu_c', content: 'today' };
       expect(await resume([ask, combined, { role: 'user', content: [calendar] }])).toContain('max_uses_exceeded');
-      const excludedResponse = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, services, {
+      const excludedResponse = await runHttpEntry(getCompiledHttpRoute('anthropicMessages'), services, {
         body: jsonBody({
           model,
           max_tokens: 64,
@@ -834,14 +834,14 @@ describe('chat/anthropic-messages pipeline', () => {
         },
       },
     }, async () => {
-      const nativeRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessagesCountTokens, env.services, {
+      const nativeRes = await runHttpEntry(getCompiledHttpRoute('anthropicMessagesCountTokens'), env.services, {
         url: 'http://localhost/v1/messages/count_tokens',
         body: jsonBody({ model: 'claude-native', messages: [{ role: 'user', content: 'hello' }] }),
       });
       expect(nativeRes.status).toBe(200);
       expect(JSON.parse(nativeRes.bodyText)).toEqual({ input_tokens: 42 });
 
-      const translatedRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessagesCountTokens, env.services, {
+      const translatedRes = await runHttpEntry(getCompiledHttpRoute('anthropicMessagesCountTokens'), env.services, {
         url: 'http://localhost/v1/messages/count_tokens',
         body: jsonBody({
           model: 'gemini-only',
@@ -898,7 +898,7 @@ describe('chat/anthropic-messages pipeline', () => {
           };
         },
       },
-    }, async () => await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+    }, async () => await runHttpEntry(getCompiledHttpRoute('anthropicMessages'), env.services, {
       headers: [['content-type', 'application/json'], ['user-agent', 'ai-sdk-anthropic/4.0.71']],
       body: jsonBody({ model: 'gpt-via-anth', max_tokens: 64, messages: [{ role: 'user', content: 'hi' }] }),
     }));
@@ -953,7 +953,7 @@ describe('chat/anthropic-messages pipeline', () => {
         },
       },
     }, async () => {
-      const turn1 = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+      const turn1 = await runHttpEntry(getCompiledHttpRoute('anthropicMessages'), env.services, {
         body: jsonBody({ model: 'claude-sonnet-4', max_tokens: 64, messages: [{ role: 'user', content: 'turn 1' }] }),
       });
       expect(turn1.status).toBe(200);
@@ -963,7 +963,7 @@ describe('chat/anthropic-messages pipeline', () => {
       // Turn 2 carries affinity stamped for up_b: should dial up_b FIRST even though up_a has lower sortOrder.
       failFirst = false;
       dialed.length = 0;
-      const turn2 = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+      const turn2 = await runHttpEntry(getCompiledHttpRoute('anthropicMessages'), env.services, {
         body: jsonBody({
           model: 'claude-sonnet-4',
           max_tokens: 64,
@@ -1014,7 +1014,7 @@ describe('chat/anthropic-messages pipeline', () => {
     }, async () => {
       vi.useFakeTimers();
       try {
-        const resPromise = runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+        const resPromise = runHttpEntry(getCompiledHttpRoute('anthropicMessages'), env.services, {
           headers: [['content-type', 'application/json'], ['user-agent', 'ai-sdk-anthropic/4.0.71']],
           body: jsonBody({ model: 'claude-sonnet-4', max_tokens: 64, stream: true, messages: [{ role: 'user', content: 'hi' }] }),
         });
@@ -1066,7 +1066,7 @@ describe('chat/anthropic-messages pipeline', () => {
         },
       },
     }, async () => {
-      const res = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+      const res = await runHttpEntry(getCompiledHttpRoute('anthropicMessages'), env.services, {
         headers: [['content-type', 'application/json'], ['user-agent', 'custom-client/1.0']],
         body: jsonBody({ model: 'claude-sonnet-4', max_tokens: 64, stream: true, messages: [{ role: 'user', content: 'hi' }] }),
       });
@@ -1101,7 +1101,7 @@ describe('chat/anthropic-messages pipeline', () => {
         },
       },
     }, async () => {
-      const sseRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+      const sseRes = await runHttpEntry(getCompiledHttpRoute('anthropicMessages'), env.services, {
         body: jsonBody({ model: 'claude-sonnet-4', max_tokens: 16, stream: true, messages: [{ role: 'user', content: 'hi' }] }),
       });
       expect(sseRes.status).toBe(200);
@@ -1130,7 +1130,7 @@ describe('chat/anthropic-messages pipeline', () => {
       }
 
       const jsonEnv = createTestPipelineEnv({ repo: baseEnv.repo });
-      const jsonRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, jsonEnv.services, {
+      const jsonRes = await runHttpEntry(getCompiledHttpRoute('anthropicMessages'), jsonEnv.services, {
         body: jsonBody({ model: 'claude-sonnet-4', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] }),
       });
       expect(jsonRes.status).toBe(200);
@@ -1223,7 +1223,7 @@ describe('chat/anthropic-messages pipeline', () => {
         },
       },
     }, async () => {
-      const res = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+      const res = await runHttpEntry(getCompiledHttpRoute('anthropicMessages'), env.services, {
         body: jsonBody({
           model: 'claude-user-role',
           max_tokens: 16,

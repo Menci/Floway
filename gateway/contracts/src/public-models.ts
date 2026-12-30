@@ -6,7 +6,21 @@ import type {
   ModelKind,
   ModelLimits,
   OpaqueBlobCompatibilityScope,
+  UpstreamKind,
+  UpstreamModel,
 } from '@floway-dev/upstream-shared';
+
+export interface CatalogUpstreamMeta {
+  readonly id: string;
+  readonly kind: UpstreamKind;
+  readonly name: string;
+  readonly hue: number;
+}
+
+export interface ModelsCatalogContribution {
+  readonly upstream: CatalogUpstreamMeta;
+  readonly model: Readonly<UpstreamModel>;
+}
 
 // Alias provenance attached to a `/v1/models` entry that the gateway
 // synthesized from an operator-defined alias rather than fetched from an
@@ -67,6 +81,17 @@ export interface PublicModel {
   // intentionally `unlisted?: true` — boolean would add a wire byte to
   // every listed row for no caller benefit.
   unlisted?: true;
+}
+
+export interface ModelsCatalogEntry {
+  readonly model: Readonly<PublicModel>;
+  /**
+   * Backing per-upstream model contributions for this entry (for real models:
+   * every contributing upstream row; for aliases: the flattened contributions
+   * of narrowed caller-reachable targets; empty for synthetic rows added by a
+   * transform).
+   */
+  readonly contributions: readonly ModelsCatalogContribution[];
 }
 
 export interface PublicModelsResponse {
