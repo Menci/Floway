@@ -675,9 +675,6 @@ export const ensureContributionsResolved = async (
   }
 };
 
-export const ensurePluginPanelResolved = (pluginId: string): Promise<void> =>
-  ensureContributionsResolved('panel', [pluginId]);
-
 export const setWebPluginEvaluatorForTesting = (evaluator: WebPluginEvaluator): void => {
   activeEvaluator = evaluator;
 };

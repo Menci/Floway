@@ -4,7 +4,8 @@ import { logger } from 'hono/logger';
 
 import { AGENT_SETUP_ROUTE_PATH, agentSetupPublicRoutes } from './agent-setup.ts';
 import type { PluginControlRoutesRegistry } from './plugins/control-routes-driver.ts';
-import { controlPlaneOnError, createControlPlaneRoutes } from './routes.ts';
+import { createControlPlaneRoutes } from './routes.ts';
+import { controlPlaneOnError } from './shared/dynamic-subapp.ts';
 import type { PluginManager } from '@floway-dev/gateway-plugins';
 import type { AuthVars } from '@floway-dev/gateway-runtime';
 import type {
@@ -15,8 +16,6 @@ import type {
 export {
   ControlRoutesPluginDriver,
   createPluginControlRoutesRegistry,
-  type PluginControlRoutesApp,
-  type PluginControlRoutesFactory,
   type PluginControlRoutesRegistry,
 } from './plugins/control-routes-driver.ts';
 export { createUpstreamBlueprintBase } from './upstreams/serialize.ts';

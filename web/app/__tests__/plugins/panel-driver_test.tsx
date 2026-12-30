@@ -6,19 +6,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n, setLanguage } from '../../src/i18n';
 import { getWebPluginClientState } from '../../src/plugins/client-state';
 import {
-  ensurePluginPanelResolved,
+  ensureContributionsResolved,
   resetWebPluginsForTesting,
   setWebPluginEvaluatorForTesting,
   syncWebPlugins,
 } from '../../src/plugins/loader';
 import {
-  getPluginPanelEntry,
+  getPluginPanelEntryForTesting,
+  pluginLocaleNamespace,
   usePluginPanelEntry,
 } from '../../src/plugins/panel-driver';
-import {
-  pluginLocaleNamespace,
-  type PluginWebRuntimeEntry,
-  type PluginWebRuntimeResponse,
+import type {
+  PluginWebRuntimeEntry,
+  PluginWebRuntimeResponse,
 } from '@floway-dev/gateway-plugins-shared';
 import { useNamespaceTranslation } from '@floway-dev/web-i18n';
 
@@ -36,7 +36,7 @@ export default function createPlugin(__flowayImport) {
         return react.createElement(
           'div',
           { 'data-testid': 'demo-panel' },
-          props.pluginId + '|' + props.apiBase + '|' + props.t(${JSON.stringify(labelKey)}),
+          props.t(${JSON.stringify(labelKey)}),
         );
       });
     },
@@ -122,13 +122,11 @@ describe('panelDriver', () => {
     expect(screen.getByTestId('panel-state').textContent).toBe('loading');
 
     await act(async () => {
-      await ensurePluginPanelResolved('acme.panel');
+      await ensureContributionsResolved('panel', ['acme.panel']);
     });
 
     await waitFor(() => {
-      expect(screen.getByTestId('demo-panel').textContent).toBe(
-        'acme.panel|/api/plugins/acme.panel/ext|English Panel',
-      );
+      expect(screen.getByTestId('demo-panel').textContent).toBe('English Panel');
     });
     expect(i18n.hasResourceBundle('en', pluginLocaleNamespace('acme.panel'))).toBe(true);
 
@@ -137,9 +135,7 @@ describe('panelDriver', () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByTestId('demo-panel').textContent).toBe(
-        'acme.panel|/api/plugins/acme.panel/ext|中文面板',
-      );
+      expect(screen.getByTestId('demo-panel').textContent).toBe('中文面板');
     });
 
     await act(async () => {
@@ -151,7 +147,7 @@ describe('panelDriver', () => {
       await syncWebPlugins();
     });
 
-    expect(getPluginPanelEntry('acme.panel')).toBeUndefined();
+    expect(getPluginPanelEntryForTesting('acme.panel')).toBeUndefined();
     expect(i18n.hasResourceBundle('en', pluginLocaleNamespace('acme.panel'))).toBe(false);
     expect(i18n.hasResourceBundle('zh-Hans', pluginLocaleNamespace('acme.panel'))).toBe(false);
   });
@@ -197,17 +193,17 @@ describe('panelDriver', () => {
 
     expect(getWebPluginClientState().plugins['acme.undeclared']?.status).toBe('failed');
     expect(getWebPluginClientState().plugins['acme.undeclared']?.diagnostics.some(d => d.code === 'SETUP_THROW')).toBe(true);
-    expect(getPluginPanelEntry('acme.undeclared')).toBeUndefined();
+    expect(getPluginPanelEntryForTesting('acme.undeclared')).toBeUndefined();
 
     expect(getWebPluginClientState().plugins['acme.duplicate']?.status).toBe('failed');
-    expect(getPluginPanelEntry('acme.duplicate')?.status).toBe('degraded');
+    expect(getPluginPanelEntryForTesting('acme.duplicate')?.status).toBe('degraded');
 
     expect(getWebPluginClientState().plugins['acme.missing']?.status).toBe('failed');
     expect(getWebPluginClientState().plugins['acme.missing']?.diagnostics.some(d => d.code === 'SETUP_THROW')).toBe(true);
-    expect(getPluginPanelEntry('acme.missing')?.status).toBe('degraded');
+    expect(getPluginPanelEntryForTesting('acme.missing')?.status).toBe('degraded');
   });
 
-  it('loads only the requested panel plugin via ensurePluginPanelResolved and registers degraded fallback for unknown IDs', async () => {
+  it('loads only the requested panel plugin via ensureContributionsResolved and registers degraded fallback for unknown IDs', async () => {
     const requestedPaths: string[] = [];
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const path = new URL(String(input), 'http://localhost').pathname;
@@ -234,19 +230,17 @@ describe('panelDriver', () => {
       throw new Error(`Unexpected fetch: ${path}`);
     }));
 
-    await ensurePluginPanelResolved('panel.alpha');
+    await ensureContributionsResolved('panel', ['panel.alpha']);
     expect(requestedPaths).toEqual([
       '/api/plugins/web-runtime',
       '/api/plugins/panel.alpha/sha-panel-v1/assets/web/index.mjs',
     ]);
-    expect(getPluginPanelEntry('panel.alpha')?.status).toBe('ready');
-    expect(getPluginPanelEntry('panel.beta')).toBeUndefined();
+    expect(getPluginPanelEntryForTesting('panel.alpha')?.status).toBe('ready');
+    expect(getPluginPanelEntryForTesting('panel.beta')).toBeUndefined();
 
-    await ensurePluginPanelResolved('panel.unknown');
-    expect(getPluginPanelEntry('panel.unknown')).toEqual({
+    await ensureContributionsResolved('panel', ['panel.unknown']);
+    expect(getPluginPanelEntryForTesting('panel.unknown')).toEqual({
       status: 'degraded',
-      pluginId: 'panel.unknown',
-      diagnostics: [],
     });
   });
 });

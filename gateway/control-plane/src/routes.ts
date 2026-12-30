@@ -32,9 +32,8 @@ import { accessRecordBody, upstreamMetricsQuery, upstreamOptionsQuery, authLogin
 import { getWebSearchConfigRoute, putWebSearchConfigRoute, testWebSearchConfigRoute } from './search-config/routes.ts';
 import { webSearchUsage } from './search-usage/routes.ts';
 import {
-  controlPlaneOnError,
-  createDynamicSubAppDispatcher,
-  type DynamicSubAppEntry,
+  dispatchDynamicSubApp,
+  wrapDynamicSubApp,
 } from './shared/dynamic-subapp.ts';
 import { saveUpstream } from './shared/save-upstreams.ts';
 import { getSingleSignOn, putSingleSignOn, testSingleSignOn } from './single-sign-on/routes.ts';
@@ -68,8 +67,6 @@ import { isValidUpstreamKind } from '@floway-dev/upstream-shared';
 
 const UPSTREAMS_API_BASE_PATH = '/api/upstreams';
 
-export { controlPlaneOnError };
-
 const adminOnlyMiddleware = async (c: AuthedContext, next: Next) => {
   if (!userFromContext(c).isAdmin) {
     return c.json({ error: 'Admin privileges required' }, 403);
@@ -93,14 +90,16 @@ const createDynamicUpstreamActionRoutes = <Registrations extends readonly AnyUps
   pluginManager: PluginManager,
   routeDeps: UpstreamControlPlaneRouteDeps,
 ) => {
-  const actionRouteCache = new Map<string, DynamicSubAppEntry<Hono<{ Variables: AuthVars }>>>();
-  const dispatcher = createDynamicSubAppDispatcher();
+  const actionRouteCache = new Map<string, {
+    readonly inner: Hono<{ Variables: AuthVars }>;
+    readonly subApp: Hono<{ Variables: AuthVars }>;
+  }>();
 
   registry.subscribe(() => {
     actionRouteCache.clear();
   });
 
-  const getOrCreateUpstreamActionApp = (kind: string): DynamicSubAppEntry<Hono<{ Variables: AuthVars }>> | null => {
+  const getOrCreateUpstreamActionApp = (kind: string) => {
     const registration = registry.find(kind);
     if (registration?.createRoutes === undefined) return null;
 
@@ -111,9 +110,12 @@ const createDynamicUpstreamActionRoutes = <Registrations extends readonly AnyUps
     // Mount under a `:kind` parameter rather than a literal kind string so
     // namespaced plugin kinds containing `:` (e.g. `acme.foo:bar`) are never
     // parsed as Hono route parameter syntax.
-    const entry = dispatcher.wrapSubApp(inner, {
-      mountPath: `${UPSTREAMS_API_BASE_PATH}/:kind`,
-    });
+    const entry = {
+      inner,
+      subApp: wrapDynamicSubApp(inner, {
+        mountPath: `${UPSTREAMS_API_BASE_PATH}/:kind`,
+      }),
+    };
     actionRouteCache.set(kind, entry);
     return entry;
   };
@@ -139,7 +141,7 @@ const createDynamicUpstreamActionRoutes = <Registrations extends readonly AnyUps
           const hasMatchedRoute = matches.some(([[, route]]) => route.method !== 'ALL' || route.path !== '/*');
           if (!hasMatchedRoute) return null;
 
-          return await dispatcher.dispatch(c, entry.subApp);
+          return await dispatchDynamicSubApp(c, entry.subApp);
         },
       );
 
@@ -154,10 +156,11 @@ const createDynamicUpstreamActionRoutes = <Registrations extends readonly AnyUps
   >;
 };
 
-// Builds the control-plane route tree for an injected registry and plugin
-// manager. `Registrations` supplies the static Hono RPC route schema for core
-// paths and `/api/upstreams/<kind>/*` sub-apps while runtime dispatch resolves
-// active built-in and plugin registrations from `registry`.
+// Builds the control-plane route tree for the injected upstream and plugin
+// control-route registries and plugin manager. `Registrations` supplies the
+// static Hono RPC route schema for core paths and `/api/upstreams/<kind>/*`
+// sub-apps while runtime dispatch resolves active built-in and plugin
+// registrations from `registry`.
 export const createControlPlaneRoutes = <const Registrations extends readonly AnyUpstreamControlPlaneRegistration[]>(
   registry: UpstreamControlPlaneRegistry<Registrations>,
   pluginManager: PluginManager,

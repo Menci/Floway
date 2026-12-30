@@ -22,8 +22,6 @@ export {
   type HostWebModuleSpecifier,
   type PluginBaseContext,
   type PluginModule,
-  type PluginPanelProps,
-  type PluginPanelTranslator,
   type PluginServerContext,
 } from './host-import.ts';
 export {
@@ -37,13 +35,8 @@ export {
   PLUGIN_CONTRIBUTION_SLUG_PATTERN,
   PLUGIN_ID_PATTERN,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
-  pluginControlRoutesAuthSchema,
-  pluginControlRoutesBasePath,
-  pluginControlRoutesContributionSchema,
-  pluginLocaleNamespace,
   pluginManifestSchema,
   pluginMetadataFields,
-  pluginPanelContributionSchema,
   pluginUpstreamContributionSchema,
   readUnsupportedManifestSchemaVersion,
   validatePluginContributionsOwnership,
@@ -61,6 +54,11 @@ export {
   type PluginUpstreamContribution,
   type PluginWebEntry,
 } from './manifest.ts';
+export type {
+  PluginPanelFetch,
+  PluginPanelProps,
+  PluginPanelTranslator,
+} from './panel.ts';
 export {
   arePluginDiagnosticsEqual,
   computePluginOverallStatus,

@@ -105,7 +105,7 @@ afterEach(() => {
 });
 
 describe('PluginDetailPage panel section', () => {
-  it('mounts an enabled plugin panel with custom title, passes authenticated fetch + apiBase + scoped t, and uses default title when omitted', async () => {
+  it('mounts an enabled plugin panel with custom title and passes authenticated fetch, apiBase, and scoped t', async () => {
     const extRequests: Array<{ url: string; session: string | null }> = [];
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), 'http://localhost').pathname;
@@ -175,17 +175,52 @@ describe('PluginDetailPage panel section', () => {
     });
     await waitFor(() => expect(screen.getByTestId('panel-result').textContent).toBe('pong-from-ext'));
     expect(extRequests).toEqual([{ url: '/api/plugins/acme.panel/ext/ping', session: expect.any(String) }]);
+  });
 
-    // Omitting panel.title falls back to the localized default heading.
-    cleanup();
-    const untitled = makeReport({
+  it('falls back to the localized default panel heading when panel.title is omitted', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost').pathname;
+      if (url === '/api/plugins/web-runtime') {
+        return Response.json({
+          plugins: [{
+            id: 'acme.panel',
+            name: 'Acme Panel Plugin',
+            version: '1.0.0',
+            sha256: 'sha-panel-1',
+            status: 'compatible',
+            serverStatus: 'active',
+            contributions: { panel: {} },
+            entryUrl: '/api/plugins/acme.panel/sha-panel-1/assets/web/index.mjs',
+            styleUrls: [],
+            localeUrls: {},
+            diagnostics: [],
+          }],
+        } satisfies PluginWebRuntimeResponse);
+      }
+      if (url === '/api/plugins/acme.panel/sha-panel-1/assets/web/index.mjs') {
+        return new Response(`
+          export default (__flowayImport) => {
+            const react = __flowayImport('react');
+            return {
+              setup(ctx) {
+                ctx.registerPanel(() => react.createElement('div', { 'data-testid': 'live-panel' }, 'ok'));
+              },
+            };
+          };
+        `);
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }));
+
+    const base = makeReport();
+    renderDetailPage(makeReport({
       manifest: {
-        ...plugin.manifest!,
+        ...base.manifest!,
         contributions: { panel: {} },
       },
-    });
-    renderDetailPage(untitled);
+    }));
     expect(screen.getByRole('heading', { level: 4, name: i18n.t('plugins.detail.sectionPanel') })).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId('live-panel')).toBeTruthy());
   });
 
   it('catches runtime errors inside the panel via PluginErrorBoundary without crashing sibling detail controls or duplicating Issues expander', async () => {
@@ -243,7 +278,6 @@ describe('PluginDetailPage panel section', () => {
 
     await waitFor(() => expect(screen.getByText(i18n.t('plugins.errorBoundary.title'))).toBeTruthy());
     expect(screen.getByText(i18n.t('plugins.errorBoundary.descriptionNoPreview'))).toBeTruthy();
-    // Sibling detail-page controls stay intact and the page-level Issues expander surfaces the crash once.
     expect(screen.getByText(i18n.t('plugins.actions.download'))).toBeTruthy();
     expect(screen.getAllByText(i18n.t('plugins.detail.issues'))).toHaveLength(1);
     expect(screen.getByText('panel render exploded')).toBeTruthy();
@@ -252,7 +286,7 @@ describe('PluginDetailPage panel section', () => {
     ).toBe(true);
   });
 
-  it('renders a clear degraded warning when the panel web bundle is incompatible and omits the panel section when disabled or undeclared', async () => {
+  it('renders a clear degraded warning when the panel web bundle is incompatible', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), 'http://localhost').pathname;
       if (url === '/api/plugins/web-runtime') {
@@ -302,20 +336,28 @@ describe('PluginDetailPage panel section', () => {
 
     await waitFor(() => expect(screen.getByText(i18n.t('plugins.detail.panelUnavailableTitle'))).toBeTruthy());
     expect(screen.getByText(i18n.t('plugins.detail.panelUnavailableDescription'))).toBeTruthy();
+  });
 
-    // Disabled plugin omits panel section completely (and makes zero fetches).
-    cleanup();
+  it('omits the panel section and performs no fetches when the plugin is disabled or undeclared', async () => {
     const fetchSpy = vi.fn(() => {
       throw new Error('fetch should not be called');
     });
     vi.stubGlobal('fetch', fetchSpy);
+
     renderDetailPage(makeReport({ enabled: false, status: 'disabled', serverStatus: 'disabled', webStatus: 'disabled' }));
+    await act(async () => {});
     expect(screen.queryByRole('heading', { level: 4, name: 'Custom Panel Title' })).toBeNull();
     expect(fetchSpy).not.toHaveBeenCalled();
 
-    // Plugin without contributions.panel omits panel section completely.
     cleanup();
+    resetWebPluginsForTesting();
+    setWebPluginEvaluatorForTesting(evaluateEsmDataUrl);
+    fetchSpy.mockClear();
+
     const noPanel = makeReport({
+      id: 'acme.no-panel',
+      name: 'Acme No Panel',
+      webStatus: 'not-provided',
       manifest: {
         schemaVersion: PLUGIN_MANIFEST_SCHEMA_VERSION,
         id: 'acme.no-panel',
@@ -327,6 +369,7 @@ describe('PluginDetailPage panel section', () => {
       },
     });
     renderDetailPage(noPanel);
+    await act(async () => {});
     expect(screen.queryByRole('heading', { level: 4, name: i18n.t('plugins.detail.sectionPanel') })).toBeNull();
     expect(fetchSpy).not.toHaveBeenCalled();
   });

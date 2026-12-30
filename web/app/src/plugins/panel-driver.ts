@@ -1,35 +1,30 @@
 import { useCallback, useSyncExternalStore, type ComponentType } from 'react';
 
-import type { authFetch } from '../api/auth-fetch';
 import { i18n } from '../i18n';
 import { recordWebPluginClientDiagnostic } from './client-state';
 import type {
   StagedPluginLocaleEntry,
   WebPluginContributionDriver,
 } from './contribution-driver';
-import {
-  pluginLocaleNamespace,
-  type PluginDiagnosticItem,
-  type PluginPanelProps as SharedPluginPanelProps,
+import type {
+  PluginDiagnosticItem,
+  PluginPanelProps,
 } from '@floway-dev/gateway-plugins-shared';
 import { refreshTranslations } from '@floway-dev/web-i18n';
 
-export type PluginPanelFetch = typeof authFetch;
-export type PluginPanelProps = SharedPluginPanelProps<PluginPanelFetch>;
 export type PluginPanelComponent = ComponentType<PluginPanelProps>;
 
-export type PluginPanelEntry =
+export const pluginLocaleNamespace = (pluginId: string): string => `plugin:${pluginId}`;
+
+type PluginPanelEntry =
   | {
     readonly status: 'ready';
-    readonly pluginId: string;
     readonly sha256: string;
     readonly Component: PluginPanelComponent;
   }
-  | {
-    readonly status: 'degraded';
-    readonly pluginId: string;
-    readonly diagnostics: readonly PluginDiagnosticItem[];
-  };
+  | { readonly status: 'degraded' };
+
+const DEGRADED_PANEL_ENTRY: PluginPanelEntry = { status: 'degraded' };
 
 const entries = new Map<string, PluginPanelEntry>();
 const appliedLocalesByPlugin = new Map<string, Set<string>>();
@@ -43,21 +38,17 @@ const notifyListeners = (): void => {
 
 const clearPluginLocales = (pluginId: string, refresh = true): boolean => {
   const languages = appliedLocalesByPlugin.get(pluginId);
-  if (languages === undefined || languages.size === 0) return false;
+  if (languages === undefined) return false;
 
   const ns = pluginLocaleNamespace(pluginId);
-  let changed = false;
   for (const language of languages) {
-    if (i18n.hasResourceBundle(language, ns)) {
-      i18n.removeResourceBundle(language, ns);
-      changed = true;
-    }
+    i18n.removeResourceBundle(language, ns);
   }
   appliedLocalesByPlugin.delete(pluginId);
-  if (changed && refresh) {
+  if (refresh) {
     refreshTranslations();
   }
-  return changed;
+  return true;
 };
 
 const applyPluginLocale = (
@@ -76,21 +67,18 @@ const applyPluginLocale = (
   languages.add(language);
 };
 
-export const getPluginPanelEntry = (pluginId: string): PluginPanelEntry | undefined =>
+export const getPluginPanelEntryForTesting = (pluginId: string): PluginPanelEntry | undefined =>
   entries.get(pluginId);
 
-export const subscribePluginPanels = (listener: () => void): (() => void) => {
+const subscribePluginPanels = (listener: () => void): (() => void) => {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
   };
 };
 
-export const usePluginPanelEntry = (pluginId: string | null): PluginPanelEntry | undefined => {
-  const getSnapshot = useCallback(
-    () => (pluginId === null ? undefined : entries.get(pluginId)),
-    [pluginId],
-  );
+export const usePluginPanelEntry = (pluginId: string): PluginPanelEntry | undefined => {
+  const getSnapshot = useCallback(() => entries.get(pluginId), [pluginId]);
   return useSyncExternalStore(subscribePluginPanels, getSnapshot, getSnapshot);
 };
 
@@ -139,11 +127,7 @@ export const panelDriver: WebPluginContributionDriver = {
             detail: 'panel',
           };
           recordWebPluginClientDiagnostic(pluginId, diagnostic);
-          entries.set(pluginId, {
-            status: 'degraded',
-            pluginId,
-            diagnostics: [diagnostic],
-          });
+          entries.set(pluginId, DEGRADED_PANEL_ENTRY);
           notifyListeners();
           return;
         }
@@ -158,7 +142,6 @@ export const panelDriver: WebPluginContributionDriver = {
 
         entries.set(pluginId, {
           status: 'ready',
-          pluginId,
           sha256: entry.sha256,
           Component: registered,
         });
@@ -175,17 +158,9 @@ export const panelDriver: WebPluginContributionDriver = {
     }
   },
 
-  markDegraded(pluginId, entry, diagnostics) {
-    if (entry.contributions.panel === undefined) {
-      panelDriver.clearPlugin(pluginId);
-      return;
-    }
-    clearPluginLocales(pluginId);
-    entries.set(pluginId, {
-      status: 'degraded',
-      pluginId,
-      diagnostics,
-    });
+  markDegraded(pluginId, entry) {
+    if (entry.contributions.panel === undefined) return;
+    entries.set(pluginId, DEGRADED_PANEL_ENTRY);
     notifyListeners();
   },
 
@@ -207,14 +182,8 @@ export const panelDriver: WebPluginContributionDriver = {
   },
 
   registerUnknownDegradedFallback(id) {
-    if (!entries.has(id)) {
-      entries.set(id, {
-        status: 'degraded',
-        pluginId: id,
-        diagnostics: [],
-      });
-      notifyListeners();
-    }
+    entries.set(id, DEGRADED_PANEL_ENTRY);
+    notifyListeners();
   },
 
   resetForTesting() {
@@ -223,7 +192,6 @@ export const panelDriver: WebPluginContributionDriver = {
       clearPluginLocales(pluginId, false);
     }
     entries.clear();
-    appliedLocalesByPlugin.clear();
     if (hadEntries) {
       notifyListeners();
     }

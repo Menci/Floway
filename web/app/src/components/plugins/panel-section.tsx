@@ -2,16 +2,13 @@ import { Suspense, useEffect } from 'react';
 
 import { authFetch } from '../../api/auth-fetch';
 import { useTranslation } from '../../i18n/translation';
-import { ensurePluginPanelResolved } from '../../plugins/loader';
+import { ensureContributionsResolved } from '../../plugins/loader';
 import {
+  pluginLocaleNamespace,
   usePluginPanelEntry,
   type PluginPanelComponent,
 } from '../../plugins/panel-driver';
 import { PluginErrorBoundary } from './error-boundary';
-import {
-  pluginControlRoutesBasePath,
-  pluginLocaleNamespace,
-} from '@floway-dev/gateway-plugins-shared';
 import { useNamespaceTranslation } from '@floway-dev/web-i18n';
 import {
   ContentLoadingScreen,
@@ -19,6 +16,9 @@ import {
   SectionHeader,
 } from '@floway-dev/web-ui';
 import { MessageBar, MessageBarBody, MessageBarTitle } from '@floway-dev/web-winui';
+
+const pluginControlRoutesBasePath = (pluginId: string): string =>
+  `/api/plugins/${encodeURIComponent(pluginId)}/ext`;
 
 function PluginPanelHost({
   Component,
@@ -43,18 +43,16 @@ function PluginPanelHost({
 export function PluginPanelSection({
   panelTitle,
   pluginId,
-  pluginSha256,
 }: {
   readonly panelTitle: string;
   readonly pluginId: string;
-  readonly pluginSha256: string;
 }) {
   const { t } = useTranslation();
   const panelEntry = usePluginPanelEntry(pluginId);
 
   useEffect(() => {
-    void ensurePluginPanelResolved(pluginId);
-  }, [pluginId, pluginSha256]);
+    void ensureContributionsResolved('panel', [pluginId]);
+  }, [pluginId]);
 
   return (
     <>

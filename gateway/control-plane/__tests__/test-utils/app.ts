@@ -144,7 +144,7 @@ const createTestUpstreamPluginDriver = (
 const TEST_UPSTREAM_REGISTRATIONS = createMockControlPlaneRegistrations();
 
 export const testUpstreamRegistry = createUpstreamControlPlaneRegistry(TEST_UPSTREAM_REGISTRATIONS);
-export const testControlRoutesRegistry = createPluginControlRoutesRegistry();
+const testControlRoutesRegistry = createPluginControlRoutesRegistry();
 export const testPluginManager = new PluginManager(
   [
     createTestUpstreamPluginDriver(testUpstreamRegistry),
@@ -175,7 +175,6 @@ const harness = createAppTestHarness({
   onReset: () => {
     installTestUpstreamRegistrations();
     testPluginManager.resetForTesting();
-    testControlRoutesRegistry.clear();
   },
   refreshUpstreamModels: refreshModels,
 });

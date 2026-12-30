@@ -13,19 +13,16 @@ import type {
   PluginUsageRef,
 } from '@floway-dev/gateway-plugins-shared';
 
-// Accept any Hono sub-app regardless of Env / Schema / BasePath generics so
-// standard-tier plugins can return `new Hono().get(...)` without importing
-// `@floway-dev/gateway-runtime`, while internal-tier plugins returning
-// `new Hono<{ Variables: AuthVars }>()` are also accepted.
-export type PluginControlRoutesApp = Hono<any, any, any>;
+// Widen Hono's Env, Schema, and BasePath generics so plugins using plain
+// `new Hono()` (only `hono`) and plugins typing `AuthVars` from
+// `@floway-dev/gateway-runtime` are both accepted.
+type PluginControlRoutesApp = Hono<any, any, any>;
 export type PluginControlRoutesFactory = () => PluginControlRoutesApp;
 
 export interface PluginControlRoutesRegistry {
   get(pluginId: string): PluginControlRoutesFactory | undefined;
-  has(pluginId: string): boolean;
   set(pluginId: string, factory: PluginControlRoutesFactory): boolean;
   delete(pluginId: string): boolean;
-  clear(): boolean;
   subscribe(listener: () => void): () => void;
 }
 
@@ -44,7 +41,6 @@ export const createPluginControlRoutesRegistry = (): PluginControlRoutesRegistry
 
   return {
     get: pluginId => entries.get(pluginId),
-    has: pluginId => entries.has(pluginId),
     set(pluginId, factory) {
       if (entries.get(pluginId) === factory) return false;
       entries.set(pluginId, factory);
@@ -53,12 +49,6 @@ export const createPluginControlRoutesRegistry = (): PluginControlRoutesRegistry
     },
     delete(pluginId) {
       if (!entries.delete(pluginId)) return false;
-      notify();
-      return true;
-    },
-    clear() {
-      if (entries.size === 0) return false;
-      entries.clear();
       notify();
       return true;
     },
@@ -123,25 +113,17 @@ export class ControlRoutesPluginDriver implements PluginContributionDriver<unkno
     let factory: PluginControlRoutesFactory | null = null;
     const registry = this.registry;
 
-    const evaluate = (apply: boolean): ContributionActivationSummary => {
+    const stage = (): {
+      readonly validFactory: PluginControlRoutesFactory | null;
+      readonly diagnostics: readonly PluginDiagnosticItem[];
+    } => {
       if (!declared) {
-        const overlayChanged = apply ? registry.delete(pluginId) : false;
-        return {
-          hasDeclaredContributions: false,
-          hasActiveContributions: false,
-          hasErrors: false,
-          overlayChanged,
-          diagnostics: [],
-        };
+        return { validFactory: null, diagnostics: [] };
       }
 
       if (factory === null) {
-        const overlayChanged = apply ? registry.delete(pluginId) : false;
         return {
-          hasDeclaredContributions: true,
-          hasActiveContributions: false,
-          hasErrors: true,
-          overlayChanged,
+          validFactory: null,
           diagnostics: [{
             side: 'server',
             severity: 'error',
@@ -154,25 +136,22 @@ export class ControlRoutesPluginDriver implements PluginContributionDriver<unkno
 
       const validationDiag = validateControlRoutesFactory(pluginId, factory);
       if (validationDiag !== null) {
-        const overlayChanged = apply ? registry.delete(pluginId) : false;
-        return {
-          hasDeclaredContributions: true,
-          hasActiveContributions: false,
-          hasErrors: true,
-          overlayChanged,
-          diagnostics: [validationDiag],
-        };
+        return { validFactory: null, diagnostics: [validationDiag] };
       }
 
-      const overlayChanged = apply ? registry.set(pluginId, factory) : false;
-      return {
-        hasDeclaredContributions: true,
-        hasActiveContributions: true,
-        hasErrors: false,
-        overlayChanged,
-        diagnostics: [],
-      };
+      return { validFactory: factory, diagnostics: [] };
     };
+
+    const toSummary = (
+      staged: ReturnType<typeof stage>,
+      overlayChanged: boolean,
+    ): ContributionActivationSummary => ({
+      hasDeclaredContributions: declared,
+      hasActiveContributions: staged.validFactory !== null,
+      hasErrors: staged.diagnostics.length > 0,
+      overlayChanged,
+      diagnostics: staged.diagnostics,
+    });
 
     return {
       attachContext(ctx) {
@@ -195,8 +174,14 @@ export class ControlRoutesPluginDriver implements PluginContributionDriver<unkno
           factory = nextFactory;
         };
       },
-      preflight: () => evaluate(false),
-      activate: () => evaluate(true),
+      preflight: () => toSummary(stage(), false),
+      activate() {
+        const staged = stage();
+        const overlayChanged = staged.validFactory !== null
+          ? registry.set(pluginId, staged.validFactory)
+          : registry.delete(pluginId);
+        return toSummary(staged, overlayChanged);
+      },
     };
   }
 

@@ -20,11 +20,6 @@ const PLUGIN_UPSTREAM_KIND_PATTERN = /^(?:[a-z0-9][a-z0-9._-]{0,63}:)?[a-z0-9][a
 export const formatNamespacedContributionId = (pluginId: string, slug: string): string =>
   `${pluginId}:${slug}`;
 
-export const pluginLocaleNamespace = (pluginId: string): string => `plugin:${pluginId}`;
-
-export const pluginControlRoutesBasePath = (pluginId: string): string =>
-  `/api/plugins/${encodeURIComponent(pluginId)}/ext`;
-
 export const parseOwnedContributionSlug = (pluginId: string, contributionId: string): string | null => {
   const prefix = `${pluginId}:`;
   if (!contributionId.startsWith(prefix)) return null;
@@ -64,13 +59,13 @@ export const pluginUpstreamContributionSchema = z.object({
   overridesBuiltin: z.boolean().exactOptional(),
 }).strict();
 
-export const pluginControlRoutesAuthSchema = z.enum(['admin', 'authenticated']);
+const pluginControlRoutesAuthSchema = z.enum(['admin', 'authenticated']);
 
-export const pluginControlRoutesContributionSchema = z.object({
+const pluginControlRoutesContributionSchema = z.object({
   auth: pluginControlRoutesAuthSchema.default('admin'),
 }).strict();
 
-export const pluginPanelContributionSchema = z.object({
+const pluginPanelContributionSchema = z.object({
   title: z.string().trim().min(1).exactOptional(),
 }).strict();
 

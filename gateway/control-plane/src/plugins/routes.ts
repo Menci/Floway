@@ -1,14 +1,12 @@
 import { Hono, type Context, type Next } from 'hono';
+import { getPath } from 'hono/utils/url';
 import { z } from 'zod';
 
 import {
-  createDynamicSubAppDispatcher,
-  type DynamicSubAppEntry,
+  dispatchDynamicSubApp,
+  wrapDynamicSubApp,
 } from '../shared/dynamic-subapp.ts';
-import type {
-  PluginControlRoutesApp,
-  PluginControlRoutesRegistry,
-} from './control-routes-driver.ts';
+import type { PluginControlRoutesRegistry } from './control-routes-driver.ts';
 import {
   PluginOperationError,
   type PluginManager,
@@ -54,21 +52,10 @@ const adminDirectAuthMiddleware = async (c: AuthedContext, next: Next) => {
 };
 
 const stripPluginExtPath = (request: Request): string => {
-  const pathname = new URL(request.url).pathname;
-  const prefix = `${PLUGINS_API_BASE_PATH}/`;
-  if (!pathname.startsWith(prefix)) {
-    throw new Error(`Unexpected plugin extension request path: "${pathname}"`);
-  }
-  const idSlash = pathname.indexOf('/', prefix.length);
-  if (idSlash === -1) {
-    throw new Error(`Unexpected plugin extension request path: "${pathname}"`);
-  }
-  const afterId = pathname.slice(idSlash);
-  if (afterId === '/ext' || afterId === '/ext/') return '/';
-  if (!afterId.startsWith('/ext/')) {
-    throw new Error(`Unexpected plugin extension request path: "${pathname}"`);
-  }
-  return afterId.slice('/ext'.length);
+  const pathname = getPath(request);
+  const idSlash = pathname.indexOf('/', `${PLUGINS_API_BASE_PATH}/`.length);
+  const subPath = pathname.slice(idSlash + '/ext'.length);
+  return subPath.length === 0 ? '/' : subPath;
 };
 
 const contentTypeForAssetPath = (assetPath: string): string => {
@@ -246,26 +233,25 @@ export const createPluginRoutes = (
   pluginManager: PluginManager,
   controlRoutesRegistry: PluginControlRoutesRegistry,
 ) => {
-  const extRouteCache = new Map<string, DynamicSubAppEntry<PluginControlRoutesApp>>();
-  const dispatcher = createDynamicSubAppDispatcher();
+  const extRouteCache = new Map<string, Hono<{ Variables: AuthVars }>>();
 
   controlRoutesRegistry.subscribe(() => {
     extRouteCache.clear();
   });
 
-  const getOrCreatePluginExtApp = (pluginId: string): DynamicSubAppEntry<PluginControlRoutesApp> | null => {
+  const getOrCreatePluginExtApp = (pluginId: string): Hono<{ Variables: AuthVars }> | null => {
     const factory = controlRoutesRegistry.get(pluginId);
     if (factory === undefined) return null;
 
     const cached = extRouteCache.get(pluginId);
     if (cached !== undefined) return cached;
 
-    const entry = dispatcher.wrapSubApp(factory(), {
+    const subApp = wrapDynamicSubApp(factory(), {
       mountPath: '/',
       getPath: stripPluginExtPath,
     });
-    extRouteCache.set(pluginId, entry);
-    return entry;
+    extRouteCache.set(pluginId, subApp);
+    return subApp;
   };
 
   const handlePluginExtRequest = async (c: AuthedContext<'/:id/ext' | '/:id/ext/*'>) => {
@@ -295,11 +281,11 @@ export const createPluginRoutes = (
       { controlRoutes: [pluginId] },
       () => bindings,
       async () => {
-        const entry = getOrCreatePluginExtApp(pluginId);
-        if (entry === null) {
+        const subApp = getOrCreatePluginExtApp(pluginId);
+        if (subApp === null) {
           return c.json({ error: `Plugin "${pluginId}" control routes are unavailable.` }, 503);
         }
-        return await dispatcher.dispatch(c, entry.subApp);
+        return await dispatchDynamicSubApp(c, subApp);
       },
     );
   };

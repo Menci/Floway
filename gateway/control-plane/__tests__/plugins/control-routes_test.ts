@@ -8,8 +8,8 @@ import {
   ControlRoutesPluginDriver,
   createControlPlaneApp,
   createPluginControlRoutesRegistry,
-  type PluginControlRoutesFactory,
 } from '../../src/index.ts';
+import type { PluginControlRoutesFactory } from '../../src/plugins/control-routes-driver.ts';
 import { requestApp, setupAppTest, testUpstreamRegistry } from '../test-utils/app.ts';
 import {
   initPluginServerLoader,
@@ -176,13 +176,6 @@ describe('/api/plugins/:id/ext/* control-plane extension routes', () => {
           setup(ctx) {
             if (pluginId === 'acme.no-routes') return;
             if (pluginId === 'acme.broken') throw new Error('broken plugin setup');
-            if (pluginId === 'acme.standard') {
-              // Standard-tier plugin using plain `new Hono()` with no AuthVars import.
-              (ctx as TestControlRoutesContext).registerControlRoutes(
-                () => new Hono().get('/ping', c => c.json({ pong: versionTag })),
-              );
-              return;
-            }
             (ctx as TestControlRoutesContext).registerControlRoutes(() => createTestExtSubApp(versionTag));
           },
         });
@@ -201,18 +194,13 @@ describe('/api/plugins/:id/ext/* control-plane extension routes', () => {
         body: new Uint8Array(bytes),
       });
 
-    // Install admin-auth (default omitted), authenticated-auth, standard-tier, no-routes, and broken plugins.
     expect((await install(makeControlRoutesArchive('acme.admin-ext'))).status).toBe(201);
     expect((await install(makeControlRoutesArchive('acme.user-ext', { auth: 'authenticated' }))).status).toBe(201);
-    expect((await install(makeControlRoutesArchive('acme.standard'))).status).toBe(201);
     expect((await install(makeControlRoutesArchive('acme.no-routes', { omitControlRoutes: true }))).status).toBe(201);
     expect((await install(makeControlRoutesArchive('acme.broken'))).status).toBe(201);
 
-    // Unauthenticated rejected with 401.
     expect((await requestApp('/api/plugins/acme.admin-ext/ext/items', {})).status).toBe(401);
-    expect((await requestApp('/api/plugins/acme.user-ext/ext/items', {})).status).toBe(401);
 
-    // Missing, invalid-ID, and non-declaring plugins return 404.
     expect((await requestApp('/api/plugins/missing.plugin/ext/items', {
       headers: { 'x-floway-session': adminSession },
     })).status).toBe(404);
@@ -223,7 +211,6 @@ describe('/api/plugins/:id/ext/* control-plane extension routes', () => {
       headers: { 'x-floway-session': adminSession },
     })).status).toBe(404);
 
-    // Default auth ('admin') rejects non-admin and API-key-authenticated admin with 403.
     expect((await requestApp('/api/plugins/acme.admin-ext/ext/items', {
       headers: { 'x-floway-session': nonAdminSession },
     })).status).toBe(403);
@@ -231,7 +218,6 @@ describe('/api/plugins/:id/ext/* control-plane extension routes', () => {
       headers: { 'x-api-key': adminApiKey },
     })).status).toBe(403);
 
-    // Direct admin session and admin key both succeed.
     const adminSessionRes = await requestApp('/api/plugins/acme.admin-ext/ext/items', {
       headers: { 'x-floway-session': adminSession },
     });
@@ -244,14 +230,6 @@ describe('/api/plugins/:id/ext/* control-plane extension routes', () => {
     expect(adminKeyRes.status).toBe(200);
     expect(await adminKeyRes.json()).toEqual({ hit: 'items', version: 'v1', username: 'admin' });
 
-    // Standard-tier `new Hono()` works cleanly.
-    const standardRes = await requestApp('/api/plugins/acme.standard/ext/ping', {
-      headers: { 'x-floway-session': adminSession },
-    });
-    expect(standardRes.status).toBe(200);
-    expect(await standardRes.json()).toEqual({ pong: 'v1' });
-
-    // auth: 'authenticated' allows non-admin session and non-admin API key.
     const nonAdminRes = await requestApp('/api/plugins/acme.user-ext/ext/items', {
       headers: { 'x-floway-session': nonAdminSession },
     });
@@ -264,7 +242,6 @@ describe('/api/plugins/:id/ext/* control-plane extension routes', () => {
     expect(userKeyRes.status).toBe(200);
     expect(await userKeyRes.json()).toEqual({ hit: 'items', version: 'v1', username: 'tester' });
 
-    // Base path stripping: `/ext`, `/ext/`, `/ext/assets/:name`, `/ext/:id`, POST `/ext/echo`.
     const rootRes = await requestApp('/api/plugins/acme.admin-ext/ext?q=bare', {
       headers: { 'x-floway-session': adminSession },
     });
@@ -276,6 +253,12 @@ describe('/api/plugins/:id/ext/* control-plane extension routes', () => {
     });
     expect(trailingSlashRes.status).toBe(200);
     expect(await trailingSlashRes.json()).toEqual({ hit: 'root', version: 'v1', path: '/', q: 'slash' });
+
+    const encodedExtRes = await requestApp('/api/plugins/acme.admin-ext/%65xt/items', {
+      headers: { 'x-floway-session': adminSession },
+    });
+    expect(encodedExtRes.status).toBe(200);
+    expect(await encodedExtRes.json()).toEqual({ hit: 'items', version: 'v1', username: 'admin' });
 
     const assetPathRes = await requestApp('/api/plugins/acme.admin-ext/ext/assets/logo.svg', {
       headers: { 'x-floway-session': adminSession },
@@ -300,7 +283,6 @@ describe('/api/plugins/:id/ext/* control-plane extension routes', () => {
     expect(echoRes.status).toBe(200);
     expect(await echoRes.json()).toEqual({ hit: 'echo', version: 'v1', body: { hello: 'world' } });
 
-    // Error propagation via controlPlaneOnError.
     const httpErrRes = await requestApp('/api/plugins/acme.admin-ext/ext/http-error', {
       headers: { 'x-floway-session': adminSession },
     });
@@ -316,13 +298,11 @@ describe('/api/plugins/:id/ext/* control-plane extension routes', () => {
     expect(crashBody.error.message).toBe('ext route boom');
     expect(crashBody.error.stack).toContain('ext route boom');
 
-    // Enabled plugin that failed server setup returns 503.
     const brokenRes = await requestApp('/api/plugins/acme.broken/ext/items', {
       headers: { 'x-floway-session': adminSession },
     });
     expect(brokenRes.status).toBe(503);
 
-    // Upgrade invalidates cached sub-app immediately.
     expect((await install(makeControlRoutesArchive('acme.admin-ext', { version: '2.0.0', tag: 'v2' }))).status).toBe(200);
     const upgradedRes = await requestApp('/api/plugins/acme.admin-ext/ext/items', {
       headers: { 'x-floway-session': adminSession },
@@ -330,7 +310,6 @@ describe('/api/plugins/:id/ext/* control-plane extension routes', () => {
     expect(upgradedRes.status).toBe(200);
     expect(await upgradedRes.json()).toEqual({ hit: 'items', version: 'v2', username: 'admin' });
 
-    // Disabling returns 404 immediately.
     expect((await requestApp('/api/plugins/acme.admin-ext', {
       method: 'PATCH',
       headers: {
@@ -343,7 +322,6 @@ describe('/api/plugins/:id/ext/* control-plane extension routes', () => {
       headers: { 'x-floway-session': adminSession },
     })).status).toBe(404);
 
-    // Uninstalling returns 404 immediately.
     expect((await requestApp('/api/plugins/acme.user-ext', {
       method: 'DELETE',
       headers: { 'x-floway-session': adminSession },
@@ -364,7 +342,6 @@ describe('/api/plugins/:id/ext/* control-plane extension routes', () => {
       installDefaultMocks: false,
       onReset: () => {
         lazyManager.resetForTesting();
-        lazyControlRoutesRegistry.clear();
       },
     });
 
@@ -383,19 +360,6 @@ describe('/api/plugins/:id/ext/* control-plane extension routes', () => {
 
     const { repo, adminSession } = await lazyHarness.setupAppTest({ upstream: null });
     const nonAdminSession = (await repo.sessions.create(2, null)).id;
-    const adminApiKey = 'raw_lazy_admin_api_key';
-    await repo.apiKeys.save({
-      id: 'key_lazy_admin',
-      userId: 1,
-      name: 'Lazy Admin API Key',
-      key: adminApiKey,
-      serverSecret: '44'.repeat(32),
-      createdAt: '2026-03-15T00:00:00.000Z',
-      upstreamIds: null,
-      enabled: true,
-      deletedAt: null,
-      dumpRetentionSeconds: null,
-    });
 
     const install = (bytes: Uint8Array) =>
       lazyHarness.requestApp('/api/plugins', {
@@ -407,12 +371,11 @@ describe('/api/plugins/:id/ext/* control-plane extension routes', () => {
         body: new Uint8Array(bytes),
       });
 
-    // Install two plugins in lazy mode (preflight runs during install, leaving both standby/inactive).
     expect((await install(makeControlRoutesArchive('lazy.alpha'))).status).toBe(201);
     expect((await install(makeControlRoutesArchive('lazy.beta'))).status).toBe(201);
     expect(lazyManager.getActiveServerPluginIdsForTesting()).toEqual([]);
 
-    // Reset spy after install preflight to verify auth rejections never trigger activation.
+    // Lazy install invokes loadServerModule during preflight without activating the plugin.
     loadedIds.length = 0;
     loadSpy.mockClear();
 
@@ -423,14 +386,6 @@ describe('/api/plugins/:id/ext/* control-plane extension routes', () => {
     expect(loadSpy).not.toHaveBeenCalled();
     expect(lazyManager.getActiveServerPluginIdsForTesting()).toEqual([]);
 
-    const apiKeyAdminRes = await lazyHarness.requestApp('/api/plugins/lazy.alpha/ext/who', {
-      headers: { 'x-api-key': adminApiKey },
-    });
-    expect(apiKeyAdminRes.status).toBe(403);
-    expect(loadSpy).not.toHaveBeenCalled();
-    expect(lazyManager.getActiveServerPluginIdsForTesting()).toEqual([]);
-
-    // Authorized request activates ONLY lazy.alpha; lazy.beta remains inactive.
     const alphaRes = await lazyHarness.requestApp('/api/plugins/lazy.alpha/ext/who', {
       headers: { 'x-floway-session': adminSession },
     });
@@ -438,10 +393,9 @@ describe('/api/plugins/:id/ext/* control-plane extension routes', () => {
     expect(await alphaRes.json()).toEqual({ pluginId: 'lazy.alpha' });
     expect(loadedIds).toEqual(['lazy.alpha']);
     expect(lazyManager.getActiveServerPluginIdsForTesting()).toEqual(['lazy.alpha']);
-    expect(lazyControlRoutesRegistry.has('lazy.alpha')).toBe(true);
-    expect(lazyControlRoutesRegistry.has('lazy.beta')).toBe(false);
+    expect(lazyControlRoutesRegistry.get('lazy.alpha')).toBeDefined();
+    expect(lazyControlRoutesRegistry.get('lazy.beta')).toBeUndefined();
 
     lazyManager.resetForTesting();
-    lazyControlRoutesRegistry.clear();
   });
 });

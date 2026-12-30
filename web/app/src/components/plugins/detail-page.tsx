@@ -265,7 +265,6 @@ export function PluginDetailPage({
           <PluginPanelSection
             panelTitle={plugin.manifest.contributions.panel.title ?? t('plugins.detail.sectionPanel')}
             pluginId={plugin.id}
-            pluginSha256={plugin.sha256}
           />
         )}
 

@@ -1,7 +1,6 @@
 import type {
   PluginBaseContext,
-  PluginPanelProps as SharedPluginPanelProps,
-  PluginPanelTranslator,
+  PluginPanelProps,
   PluginServerContext,
 } from '@floway-dev/gateway-plugins-shared';
 
@@ -10,39 +9,24 @@ export interface PluginControlRoutesAppLike {
   readonly routes: readonly unknown[];
 }
 
-export type PluginControlRoutesFactory<
-  TApp extends PluginControlRoutesAppLike = PluginControlRoutesAppLike,
-> = () => TApp;
+export type PluginControlRoutesFactory = () => PluginControlRoutesAppLike;
 
-export interface ControlRoutesPluginContext<
-  TApp extends PluginControlRoutesAppLike = PluginControlRoutesAppLike,
-> extends PluginServerContext {
-  readonly registerControlRoutes: (factory: PluginControlRoutesFactory<TApp>) => void;
+export interface ControlRoutesPluginContext extends PluginServerContext {
+  readonly registerControlRoutes: (factory: PluginControlRoutesFactory) => void;
 }
 
 export interface UpstreamPluginContext<TRegistration> extends PluginServerContext {
   readonly registerUpstream: (registration: TRegistration) => void;
 }
 
-export type PluginPanelFetch = (
-  input: Request | URL | string,
-  init?: RequestInit,
-) => Promise<Response>;
+export type PluginPanelComponent =
+  | ((props: PluginPanelProps) => unknown)
+  | (new (props: PluginPanelProps) => unknown);
 
-export type PluginPanelProps = SharedPluginPanelProps<PluginPanelFetch>;
-
-export type PluginPanelComponent<TProps = PluginPanelProps> =
-  | ((props: TProps) => unknown)
-  | (new (props: TProps) => unknown);
-
-export interface PanelWebPluginContext<
-  TComponent = PluginPanelComponent<PluginPanelProps>,
-> extends PluginBaseContext {
-  readonly registerPanel: (component: TComponent) => void;
+export interface PanelWebPluginContext extends PluginBaseContext {
+  readonly registerPanel: (component: PluginPanelComponent) => void;
 }
 
 export interface UpstreamWebPluginContext<TRegistration> extends PluginBaseContext {
   readonly registerUpstream: (registration: TRegistration) => void;
 }
-
-export type { PluginPanelTranslator };
