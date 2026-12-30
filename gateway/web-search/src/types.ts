@@ -1,87 +1,40 @@
+import type { SearchBackendErrorCode, SearchError } from './ir/error.ts';
+import type { SearchFilters } from './ir/request.ts';
+import type { SearchHit, SearchImage } from './ir/result.ts';
 import type { WebSearchConfig, WebSearchBackendName } from '@floway-dev/gateway-contracts';
-import type { AnthropicMessagesWebSearchErrorCode } from '@floway-dev/protocols/anthropic-messages';
 
 export type { WebSearchConfig, WebSearchBackendName } from '@floway-dev/gateway-contracts';
 
 export const DEFAULT_WEB_SEARCH_RESULT_COUNT = 10;
 
-// Default per-page UTF-8 byte cap for `fetchPage` when `maxBytes` is omitted.
-// Applied uniformly across backends to keep model-visible page output bounded
-// regardless of upstream page size.
-export const DEFAULT_FETCH_PAGE_MAX_BYTES = 10_240;
-
-export type WebSearchBackendErrorCode = Exclude<AnthropicMessagesWebSearchErrorCode, 'max_uses_exceeded'>;
-
-export interface WebSearchBackendRequest {
-  query: string;
-  allowedDomains?: string[] | undefined;
-  blockedDomains?: string[] | undefined;
-  userLocation?: {
-    city?: string | undefined;
-    region?: string | undefined;
-    country?: string | undefined;
-    timezone?: string | undefined;
-    coordinates?: {
-      latitude: number;
-      longitude: number;
-    } | undefined;
-  } | undefined;
-  // BCP-47 language tag (e.g. 'en', 'en-US', 'zh-Hans') for localizing search
-  // results. Backends map to their native language format or omit when unsupported.
-  language?: string | undefined;
-  // When undefined, the provider applies its own default count. The OpenAI Responses
-  // shim populates this from the client tool's `search_context_size` field.
-  maxResults?: number | undefined;
-  // OpenAI Codex `SearchQuery.recency`: only results published or updated
-  // within this many days are relevant. Providers without a native date
-  // filter treat this as a ranking hint.
-  recencyDays?: number | undefined;
-  // Inclusive RFC 3339 / ISO 8601 date-time boundaries. Take precedence over
-  // `recencyDays` when provided; backends without native date-range support
-  // degrade by omitting them.
-  publishedAfter?: string | undefined;
-  publishedBefore?: string | undefined;
-  // Aborted when the downstream client disconnects. Providers MUST
-  // pass this through to the underlying HTTP fetch so a cancelled
-  // request stops generating upstream load instead of running to
-  // completion.
-  signal?: AbortSignal | undefined;
+interface RedirectDestination {
+  // Only set for a redirect link. null means the provider didn't identify the destination.
+  readonly destinationHost?: string | null;
 }
 
-export interface WebSearchImageResult {
-  imageUrl: string;
-  sourceUrl?: string;
-  title?: string;
-  domain?: string;
-  description?: string;
+export type WebSearchBackendHit = SearchHit & RedirectDestination;
+export type WebSearchBackendImage = SearchImage & RedirectDestination;
+
+export interface WebSearchBackendRequest extends SearchFilters {
+  readonly query: string;
+  // Defaults to `DEFAULT_WEB_SEARCH_RESULT_COUNT` when omitted.
+  readonly maxResults?: number;
+  // Backends may bucket recency into coarser provider ranges or omit unsupported date filters.
+  readonly recencyDays?: number;
+  readonly signal?: AbortSignal;
 }
+
+export type WebSearchBackendFailure = SearchError<SearchBackendErrorCode>;
+
+export type WebSearchBackendErrorResult = { readonly type: 'error'; readonly error: WebSearchBackendFailure };
 
 export type WebSearchBackendResult =
-  | {
-    type: 'ok';
-    results: Array<{
-      source: string;
-      title: string;
-      pageAge?: string;
-      content: Array<{ type: 'text'; text: string }>;
-    }>;
-  }
-  | {
-    type: 'error';
-    errorCode: WebSearchBackendErrorCode;
-    message?: string;
-  };
+  | { readonly type: 'ok'; readonly results: readonly WebSearchBackendHit[] }
+  | WebSearchBackendErrorResult;
 
 export type WebSearchImageBackendResult =
-  | {
-    type: 'ok';
-    images: WebSearchImageResult[];
-  }
-  | {
-    type: 'error';
-    errorCode: WebSearchBackendErrorCode;
-    message?: string;
-  };
+  | { readonly type: 'ok'; readonly images: readonly WebSearchBackendImage[] }
+  | WebSearchBackendErrorResult;
 
 export interface WebSearchPreviewResult {
   title: string;
@@ -92,8 +45,8 @@ export interface WebSearchPreviewResult {
 
 export interface WebSearchFetchPageRequest {
   urls: string[];
-  // Per-page UTF-8 byte cap; defaults to `DEFAULT_FETCH_PAGE_MAX_BYTES` when omitted.
-  maxBytes?: number | undefined;
+  // Positive integer UTF-8 byte cap normalized by SearchSession.
+  readonly maxBytes: number;
   // See WebSearchBackendRequest.signal — same semantics: providers
   // must thread this into their underlying fetch / sleep so a
   // disconnected client cancels in-flight upstream work.
@@ -105,27 +58,24 @@ export type WebSearchFetchPageResult =
     type: 'ok';
     pages: Array<{
       url: string;
+      // Set by fan-out backends that fetch each URL individually; batch APIs may report only final URLs.
+      requestedUrl?: string;
       title?: string;
       content: string;
       truncated: boolean;
       fullContentBytes: number;
     }>;
-    failures: Array<{
-      url: string;
-      errorCode: WebSearchBackendErrorCode;
-      message?: string;
-    }>;
+    failures: Array<{ readonly url: string; readonly error: WebSearchBackendFailure }>;
   }
-  | {
-    type: 'error';
-    errorCode: WebSearchBackendErrorCode;
-    message?: string;
-  };
+  | WebSearchBackendErrorResult;
 
+// Searches must honor `request.indexOnly`. Whole-page retrieval without a live
+// fallback requires explicit support via `fetchIndexedPage`.
 export interface WebSearchBackend {
   search(request: WebSearchBackendRequest): Promise<WebSearchBackendResult>;
   searchImages(request: WebSearchBackendRequest): Promise<WebSearchImageBackendResult>;
   fetchPage(request: WebSearchFetchPageRequest): Promise<WebSearchFetchPageResult>;
+  fetchIndexedPage?(request: WebSearchFetchPageRequest): Promise<WebSearchFetchPageResult>;
 }
 
 export type ConfiguredWebSearchBackend =

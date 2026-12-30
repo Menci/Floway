@@ -1,6 +1,7 @@
 import {
   applyTranslationDumpStage,
   createInboundEarlyStreamStage,
+  createReadHttpRequestStage,
   createResolveCandidatesStage,
   createStampResponseIdStage,
   defineHttpRoute,
@@ -44,34 +45,27 @@ import { runGeminiGenerateContentHostedToolsStage } from './stages/run-hosted-to
 import { stampGeminiGenerateContentAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import { suppressGeminiGenerateContentThoughtsStage } from './stages/suppress-thoughts.ts';
 import { geminiGenerateContentTarget } from './target.ts';
-import { encodeBase64url, type JsonSpillSchema } from '@floway-dev/json-shared';
+import { encodeBase64url } from '@floway-dev/json-shared';
 import { compose, required } from '@floway-dev/pipeline';
 import {
-  GEMINI_COUNT_TOKENS_PAYLOAD_SPILL_SCHEMA,
   GEMINI_GENERATE_CONTENT_PAYLOAD_SPILL_SCHEMA,
   isGeminiGenerateContentErrorEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 import { hasChatEndpoint, hasImageEndpoint } from '@floway-dev/upstream-shared';
 
-const GEMINI_GENERATE_CONTENT_ROUTE_SPILL_SCHEMA = {
-  fields: {
-    ...GEMINI_GENERATE_CONTENT_PAYLOAD_SPILL_SCHEMA.fields,
-    generateContentRequest: GEMINI_COUNT_TOKENS_PAYLOAD_SPILL_SCHEMA.fields.generateContentRequest,
-  },
-} as const satisfies JsonSpillSchema;
-
 const geminiGenerateContentGeneratePipeline = compose({
   name: 'gateway:gemini-generate-content',
   spaces: [gatewaySpace, protocolOpSpaces.geminiGenerateContent],
   request: {
     'inbound.http.headers': required,
-    'inbound.http.body': required,
+    'inbound.http.raw': required,
     modelId: required,
     stream: required,
   },
   response: INBOUND_HTTP_RESPONSE,
   stages: [
+    createReadHttpRequestStage(GEMINI_GENERATE_CONTENT_PAYLOAD_SPILL_SCHEMA),
     parseGeminiGenerateContentHttpStage,
     encodeHttpStage,
     encodeGeminiGenerateContentResponseStage,
@@ -129,5 +123,4 @@ export const geminiGenerateContentRoute = defineHttpRoute(
     ],
   }),
   renderGeminiHostError(() => 500),
-  GEMINI_GENERATE_CONTENT_ROUTE_SPILL_SCHEMA,
 );

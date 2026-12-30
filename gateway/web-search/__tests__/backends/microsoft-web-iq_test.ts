@@ -17,6 +17,7 @@ test('createMicrosoftWebIqWebSearchBackend calls v3 search/web with passage cont
             url: 'https://react.dev',
             content: 'Official React documentation',
             lastUpdatedAt: '2026-04-01T00:00:00Z',
+            crawledAt: '2026-04-02T00:00:00Z',
           },
         ],
       });
@@ -149,8 +150,10 @@ test('createMicrosoftWebIqWebSearchBackend returns too_many_requests after four 
 
         assertEquals(await resultPromise, {
           type: 'error',
-          errorCode: 'too_many_requests',
-          message: 'rate limited',
+          error: {
+            code: 'too_many_requests',
+            message: 'rate limited',
+          },
         });
         assertEquals(attemptTimes.length, 5);
         assertEquals(
@@ -182,8 +185,10 @@ test('createMicrosoftWebIqWebSearchBackend surfaces the envelope userMessage rat
       const provider = createMicrosoftWebIqWebSearchBackend('ms-test');
       assertEquals(await provider.search({ query: 'React documentation' }), {
         type: 'error',
-        errorCode: 'unavailable',
-        message: 'Invalid API key provided.',
+        error: {
+          code: 'unavailable',
+          message: 'Invalid API key provided.',
+        },
       });
     },
   );
@@ -197,7 +202,7 @@ test('Microsoft Web IQ fetchPage issues one /v3/browse call per URL in parallel'
       const body = JSON.parse(await incoming.text());
       callBodies.push(body);
       return jsonResponse({
-        url: body.url,
+        url: `${body.url}/final`,
         title: 'T',
         content: `body of ${body.url}`,
         crawledAt: '2026-05-24T00:00:00Z',
@@ -205,18 +210,15 @@ test('Microsoft Web IQ fetchPage issues one /v3/browse call per URL in parallel'
     },
     async () => {
       const provider = createMicrosoftWebIqWebSearchBackend('ms-test');
-      const result = await provider.fetchPage({ urls: ['https://a.com', 'https://b.com'] });
-
-      assertEquals(callBodies.length, 2);
-      const urlsCalled = callBodies.map(b => b.url).sort();
-      assertEquals(urlsCalled, ['https://a.com', 'https://b.com']);
+      const urls = ['https://a.com', 'https://b.com'];
+      const result = await provider.fetchPage({ urls, maxBytes: 10_240 });
+      assertEquals(callBodies.map(b => b.url).sort(), urls);
       if (result.type !== 'ok') throw new Error('expected ok');
-      assertEquals(result.pages.length, 2);
       assertEquals(result.failures, []);
-      const pagesByUrl = Object.fromEntries(result.pages.map(p => [p.url, p]));
-      assertEquals(pagesByUrl['https://a.com'].content, 'body of https://a.com');
-      assertEquals(pagesByUrl['https://a.com'].title, 'T');
-      assertEquals(pagesByUrl['https://a.com'].truncated, false);
+      const pages = Object.fromEntries(result.pages.map(page => [page.requestedUrl, page]));
+      for (const url of urls) {
+        expect(pages[url]).toMatchObject({ url: `${url}/final`, content: `body of ${url}`, title: 'T', truncated: false });
+      }
     },
   );
 });
@@ -226,9 +228,9 @@ test('Microsoft Web IQ fetchPage treats HTTP 202 as a per-URL failure (cold cach
     () => jsonResponse({ retryAfter: '30' }, 202),
     async () => {
       const provider = createMicrosoftWebIqWebSearchBackend('ms-test');
-      const result = await provider.fetchPage({ urls: ['https://cold.com'] });
+      const result = await provider.fetchPage({ urls: ['https://cold.com'], maxBytes: 10_240 });
       if (result.type !== 'ok') throw new Error('expected ok');
-      expect(result.failures).toMatchObject([{ url: 'https://cold.com', errorCode: 'unavailable' }]);
+      expect(result.failures).toMatchObject([{ url: 'https://cold.com', error: { code: 'unavailable' } }]);
       assertEquals(result.pages, []);
     },
   );

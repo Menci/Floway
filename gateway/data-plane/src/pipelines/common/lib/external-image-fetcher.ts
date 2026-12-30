@@ -8,7 +8,7 @@ const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 export type ExternalImageFetchResult =
   | { readonly type: 'success'; readonly finalUrl: URL; readonly status: number; readonly mediaType: string | null; readonly data: Uint8Array }
   | { readonly type: 'invalid-url' }
-  | { readonly type: 'invalid-redirect'; readonly status: number; readonly reason: 'missing-location' | 'invalid-location' | 'too-many-redirects' }
+  | { readonly type: 'invalid-redirect'; readonly status: number; readonly reason: 'missing-location' | 'invalid-location' | 'too-many-redirects' | 'blocked-location' }
   | { readonly type: 'http-error'; readonly status: number }
   | { readonly type: 'too-large'; readonly limitBytes: number }
   | { readonly type: 'empty-body' }
@@ -20,6 +20,7 @@ export type ExternalImageFetcher = (url: string, signal?: AbortSignal) => Promis
 export interface ExternalImageFetcherOptions {
   readonly maxBytes?: number;
   readonly timeoutMs?: number;
+  readonly allowRedirect?: (url: URL) => boolean;
 }
 
 const parseExternalUrl = (value: string, base?: URL): URL | null => {
@@ -83,8 +84,7 @@ const readBoundedBody = async (response: Response, maxBytes: number): Promise<Bo
 const fetchExternalImage = async (
   initialUrl: URL,
   resourceFetcher: ExternalResourceFetcher,
-  maxBytes: number,
-  timeoutMs: number,
+  { maxBytes = DEFAULT_MAX_IMAGE_BYTES, timeoutMs = DEFAULT_FETCH_TIMEOUT_MS, allowRedirect }: ExternalImageFetcherOptions,
   downstreamSignal?: AbortSignal,
 ): Promise<ExternalImageFetchResult> => {
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
@@ -121,6 +121,9 @@ const fetchExternalImage = async (
       if (location === null) return { type: 'invalid-redirect', status: response.status, reason: 'missing-location' };
       const redirected = parseExternalUrl(location, url);
       if (redirected === null) return { type: 'invalid-redirect', status: response.status, reason: 'invalid-location' };
+      if (allowRedirect && !allowRedirect(redirected)) {
+        return { type: 'invalid-redirect', status: response.status, reason: 'blocked-location' };
+      }
       url = redirected;
     }
   } catch (error) {
@@ -131,10 +134,8 @@ const fetchExternalImage = async (
 
 export const createExternalImageFetcher = (
   resourceFetcher?: ExternalResourceFetcher,
-  options?: ExternalImageFetcherOptions,
+  options: ExternalImageFetcherOptions = {},
 ): ExternalImageFetcher => {
-  const maxBytes = options?.maxBytes ?? DEFAULT_MAX_IMAGE_BYTES;
-  const timeoutMs = options?.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS;
   const requests = new Map<string, Promise<ExternalImageFetchResult>>();
   return (value, signal) => {
     signal?.throwIfAborted();
@@ -143,7 +144,7 @@ export const createExternalImageFetcher = (
     const cached = requests.get(url.href);
     if (cached !== undefined) return cached;
     const activeFetcher = resourceFetcher ?? getExternalResourceFetcher();
-    const request = fetchExternalImage(url, activeFetcher, maxBytes, timeoutMs, signal).catch(error => {
+    const request = fetchExternalImage(url, activeFetcher, options, signal).catch(error => {
       if (requests.get(url.href) === request) requests.delete(url.href);
       throw error;
     });

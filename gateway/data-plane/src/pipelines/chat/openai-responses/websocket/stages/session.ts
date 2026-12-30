@@ -1,4 +1,7 @@
-import { createWebSocketSessionStage } from '../../../../common/index.ts';
+import {
+  ConnectionInboundPackPool,
+  createWebSocketSessionStage,
+} from '../../../../common/index.ts';
 import {
   createOpenAIResponsesResponseId,
   OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
@@ -20,14 +23,18 @@ import {
 import { runOpenAIResponsesWebSocketTurn } from '../lib/turn.ts';
 import type { WebSocketMessage } from '@floway-dev/http';
 
-// Owns strictly WebSocket connection multiplexing, `response.interrupt`
-// routing, and per-turn framing; payload canonicalization, session storage,
-// and target routing stay shared with HTTP in `../../lib/` and `../../dispatch.ts`.
+// Owns WebSocket connection multiplexing, `response.interrupt` routing,
+// per-turn framing/decoding, and the connection-scoped inbound offload pack
+// pool; payload canonicalization lives in `@floway-dev/protocols/openai-responses`,
+// while session storage and target routing stay shared with HTTP in
+// `../../lib/session/` and `../../dispatch.ts`.
 export const openaiResponsesWebSocketSessionStage = createWebSocketSessionStage({
   name: 'gateway:openai-responses-websocket:session',
   headers: [[OPENAI_RESPONSES_REASONING_INCLUDED_HEADER, OPENAI_RESPONSES_REASONING_INCLUDED_VALUE]],
   createSession: ctx => {
     const wsSession: OpenAIResponsesWebSocketSession = createOpenAIResponsesWebSocketSession();
+    const packPool = new ConnectionInboundPackPool(ctx.scope.services.fileStore);
+    ctx.scope.services.onAfterDrain(() => packPool.discardAll());
     const terminalResponseIds = new Set<string>();
     const pendingControlTasks = new Set<Promise<void>>();
     let activeTurn: ActiveOpenAIResponsesTurnState | undefined;
@@ -109,6 +116,7 @@ export const openaiResponsesWebSocketSessionStage = createWebSocketSessionStage(
               await runOpenAIResponsesWebSocketTurn({
                 ctx,
                 wsSession,
+                packPool,
                 consumeMessage: () => {
                   const next = pendingMessage!;
                   pendingMessage = null;

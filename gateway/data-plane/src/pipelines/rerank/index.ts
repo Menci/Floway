@@ -11,6 +11,7 @@ import {
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
+  readHttpRequestStage,
   runFailoverStage,
 } from '../common/index.ts';
 import {
@@ -81,6 +82,7 @@ const createRerankRoute = (sourceProtocol: RerankSourceProtocol) => defineHttpRo
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
+      readHttpRequestStage,
       createParseRerankHttpStage(sourceProtocol),
       encodeHttpStage,
       createEncodeProtocolResponseStage({

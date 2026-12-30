@@ -16,6 +16,8 @@ import type { PluginFileStore, PluginKvStore } from './storage.ts';
 
 export type HostModuleLevel = 'standard' | 'internal';
 
+export type HostModuleLevel = 'standard' | 'internal';
+
 export type HostImportFn = (specifier: string) => Readonly<Record<string, unknown>>;
 
 export interface PluginBaseContext {
