@@ -22,6 +22,7 @@ import {
   createUnwrapAffinityStage,
 } from '../common/index.ts';
 import { geminiGenerateContentTarget } from '../gemini-generate-content/target.ts';
+import { openaiResponsesDispatchTail } from '../openai-responses/dispatch.ts';
 import { openaiResponsesTarget } from '../openai-responses/target.ts';
 import {
   projectOpenAIChatCompletionsAffinityIngress,
@@ -92,6 +93,7 @@ export const openaiChatCompletionsRoute = defineHttpRoute(
       stampOpenAIChatCompletionsAffinityEgressStage,
       routeOpenAIChatCompletionsTargetStage.to({
         self: openaiChatCompletionsTarget,
+        webSearch: openaiResponsesDispatchTail,
         anthropicMessages: anthropicMessagesTarget,
         openaiResponses: openaiResponsesTarget,
         geminiGenerateContent: geminiGenerateContentTarget,
