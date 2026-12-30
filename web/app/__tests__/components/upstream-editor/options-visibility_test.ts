@@ -38,11 +38,12 @@ describe('computeOptionVisibility', () => {
         geminiGenerateContent: {},
       },
     };
-    const defaultVis = computeOptionVisibility([anthropicAndGemini]);
+    const defaultVis = computeOptionVisibility([anthropicAndGemini], 'upstream');
     expect(defaultVis.visibleOptionIds.has('anthropicMessagesFallbackMaxTokens')).toBe(true);
 
     const reroutedVis = computeOptionVisibility(
       [anthropicAndGemini],
+      'upstream',
       undefined,
       {
         openaiChatCompletionsTargetProtocol: 'geminiGenerateContent',
