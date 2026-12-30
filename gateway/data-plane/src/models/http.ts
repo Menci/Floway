@@ -1,19 +1,41 @@
-// All model-list paths terminate here, `/v1beta/models` included: the request
-// path is deliberately absent from catalog selection. Codex, Claude Code, Pi,
-// OMP, TypeSafe, and Gemini identify their private discovery formats through
-// the client's own telemetry headers, while every other caller receives
-// Floway's public OpenAI/Anthropic superset.
+// All model-list paths terminate here, `/v1beta/models` included. Registered
+// plugin formatters match first against `ModelsCatalogRequestContext`; built-in
+// catalog formatters run at lower priority and ignore the request path,
+// identifying Gemini, Codex, Pi, OMP, TypeSafe, and Claude Code from client
+// telemetry headers before falling back to Floway's public OpenAI/Anthropic
+// superset.
 
 import { isCodexUserAgent } from '../codex/catalog.ts';
-import { loadCodexCatalog } from '../codex/models.ts';
+import { toCodexCatalog } from '../codex/models.ts';
 import { toInternalDebugError } from '../shared/internal-error.ts';
-import { serveGeminiModels } from './gemini.ts';
+import type {
+  ModelsCatalogApiKey,
+  ModelsCatalogEntry,
+  ModelsCatalogUser,
+} from './contracts.ts';
+import { isGeminiListedModel, toGeminiCatalog, toGeminiModel } from './gemini.ts';
 import { isOmpUserAgent, toOmpCatalog } from './omp-catalog.ts';
 import { isPiUserAgent, toPiCatalog } from './pi-catalog.ts';
-import { agentSetupProviderSchema, InvalidAgentSetupEndpointError, normalizeAgentSetupEndpoint } from '@floway-dev/gateway-agent-setup-shared';
-import { loadModels } from '@floway-dev/gateway-catalog';
-import type { PublicModelsResponse } from '@floway-dev/gateway-contracts';
 import {
+  applyModelsCatalogTransforms,
+  matchPluginModelsCatalogFormatter,
+  type ModelsCatalogRequestContextFactory,
+} from './registry.ts';
+import {
+  agentSetupProviderSchema,
+  InvalidAgentSetupEndpointError,
+  normalizeAgentSetupEndpoint,
+} from '@floway-dev/gateway-agent-setup-shared';
+import { loadModelsCatalog, type ModelListingRepo } from '@floway-dev/gateway-catalog';
+import {
+  isFlowayAuthHeader,
+  isSensitiveHeader,
+  type PublicModel,
+  type PublicModelsResponse,
+} from '@floway-dev/gateway-contracts';
+import type { User } from '@floway-dev/gateway-repo';
+import {
+  apiKeyFromContext,
   clientSettingsFromContext,
   effectiveUpstreamIdsFromContext,
   encodedJsonResponse,
@@ -21,6 +43,7 @@ import {
   userFromContext,
   type AuthedContext,
 } from '@floway-dev/gateway-runtime';
+import { googleRpcStatusForHttpStatus } from '@floway-dev/protocols/common';
 
 // Anthropic's official /v1/models shape — `{data, first_id, has_more,
 // last_id}` with `ModelInfo` rows — served to Claude Code CLI's `/model`
@@ -52,9 +75,9 @@ import {
 // https://code.claude.com/docs/en/llm-gateway-protocol#model-discovery
 // https://docs.claude.com/en/api/models-list
 // https://github.com/anthropics/anthropic-sdk-typescript/blob/main/src/resources/models.ts
-const toClaudeCodeCatalog = (response: PublicModelsResponse) => {
+const toClaudeCodeCatalog = (models: readonly PublicModel[]) => {
   const CREATED_AT_UNKNOWN = '1970-01-01T00:00:00Z';
-  const data = response.data.map(model => {
+  const data = models.map(model => {
     const max = model.limits.max_context_window_tokens;
     return {
       id: max !== undefined && max >= 1_000_000 ? `${model.id}[1m]` : model.id,
@@ -74,6 +97,8 @@ const toClaudeCodeCatalog = (response: PublicModelsResponse) => {
   };
 };
 
+// Model discovery uses claude-code/<version>; inference uses claude-cli/*.
+// Match the discovery UA when selecting Claude Code's catalog format.
 const isClaudeCodeUserAgent = (userAgent: string | undefined): boolean =>
   userAgent?.startsWith('claude-code/') ?? false;
 
@@ -87,8 +112,8 @@ const isClaudeCodeUserAgent = (userAgent: string | undefined): boolean =>
 // cannot be mistaken for a real release and is stable across fetches.
 // https://github.com/typesafe-ai/typesafe-sdk/blob/main/src/_schemas/models.py
 // https://github.com/typesafe-ai/typesafe-typescript/blob/main/src/types.ts
-const toTypeSafeCatalog = (response: PublicModelsResponse) => ({
-  models: response.data.map(model => ({
+const toTypeSafeCatalog = (models: readonly PublicModel[]) => ({
+  models: models.map(model => ({
     name: model.id,
     description: model.display_name,
     release_date: model.created_at?.slice(0, 10) ?? '1970-01-01',
@@ -112,63 +137,253 @@ const GEMINI_CLIENT_PATTERN = /(?:^|\s)(?:google-genai-sdk|genai-js|genai-py)\//
 export const isGeminiClient = (headers: Headers): boolean =>
   GEMINI_CLIENT_PATTERN.test(`${headers.get('user-agent') ?? ''} ${headers.get('x-goog-api-client') ?? ''}`);
 
-export const serveModels = async (c: AuthedContext): Promise<Response> => {
-  // Gemini SDKs parse `{ models: [{ name: 'models/…' }] }` and nothing else,
-  // so they get the Gemini projection of the same catalog every other caller
-  // reads through this route. The handler owns its own error envelopes, so it
-  // runs ahead of the OpenAI-shaped error paths below.
-  if (isGeminiClient(c.req.raw.headers)) return await serveGeminiModels(c);
-  try {
-    const userAgent = c.req.header('user-agent');
-    const suppliedEndpoint = (isPiUserAgent(userAgent) || isOmpUserAgent(userAgent)) ? c.req.query('endpoint') : undefined;
+const geminiError = (status: number, message: string): Response =>
+  Response.json(
+    { error: { code: status, message, status: googleRpcStatusForHttpStatus(status) } },
+    { status: status as 400 | 404 | 500 | 502 },
+  );
+
+const geminiModelLoadError = (error: unknown): Response =>
+  geminiError(502, error instanceof Error ? error.message : String(error));
+
+const toPublicModelsResponse = (models: readonly Readonly<PublicModel>[]): PublicModelsResponse => ({
+  object: 'list',
+  has_more: false,
+  first_id: models[0]?.id ?? null,
+  last_id: models[models.length - 1]?.id ?? null,
+  data: [...models],
+});
+
+const invalidRequestError = (message: string): Response =>
+  Response.json({ error: { message, type: 'invalid_request_error' } }, { status: 400 });
+
+const parseAgentSetupCatalogParams = (c: AuthedContext):
+  | { readonly ok: true; readonly configuredEndpoint: string | undefined; readonly provider: string }
+  | { readonly ok: false; readonly response: Response } => {
+  const suppliedEndpoint = c.req.query('endpoint');
+  let configuredEndpoint: string | undefined;
+  if (suppliedEndpoint !== undefined) {
     // We use the configured public endpoint so reverse-proxy Host rewrites
     // cannot redirect native inference to an internal origin.
-    const configuredEndpoint = suppliedEndpoint === undefined ? undefined : normalizeAgentSetupEndpoint(suppliedEndpoint);
-    const suppliedProvider = (isPiUserAgent(userAgent) || isOmpUserAgent(userAgent)) ? c.req.query('provider') : undefined;
-    const providerResult = agentSetupProviderSchema.safeParse(suppliedProvider ?? 'floway');
-    if (!providerResult.success) return Response.json({ error: { type: 'invalid_request_error', message: 'Invalid provider identifier' } }, { status: 400 });
-    const provider = providerResult.data;
-    const upstreamIds = effectiveUpstreamIdsFromContext(c);
-    const { repo } = gatewayRuntimeBindingsFromContext(c);
+    try {
+      configuredEndpoint = normalizeAgentSetupEndpoint(suppliedEndpoint);
+    } catch (error) {
+      if (error instanceof InvalidAgentSetupEndpointError) {
+        return { ok: false, response: invalidRequestError(error.message) };
+      }
+      throw error;
+    }
+  }
+  const providerResult = agentSetupProviderSchema.safeParse(c.req.query('provider') ?? 'floway');
+  if (!providerResult.success) {
+    return { ok: false, response: invalidRequestError('Invalid provider identifier') };
+  }
+  return { ok: true, configuredEndpoint, provider: providerResult.data };
+};
 
-    if (isCodexUserAgent(userAgent)) {
-      return await encodedJsonResponse(c.req.raw.headers, await loadCodexCatalog(
-        userFromContext(c),
-        userAgent,
-        upstreamIds,
-        repo,
-        clientSettingsFromContext(c).codexAutoApprovalModels.value,
-      ));
+interface BuiltinModelsCatalogFormatter {
+  readonly match: (c: AuthedContext) => boolean;
+  readonly format: (
+    entries: readonly ModelsCatalogEntry[],
+    c: AuthedContext,
+  ) => Response | Promise<Response>;
+}
+
+const geminiBuiltinFormatter: BuiltinModelsCatalogFormatter = {
+  match: c => isGeminiClient(c.req.raw.headers),
+  format: (entries, c) => encodedJsonResponse(c.req.raw.headers, toGeminiCatalog(entries.map(entry => entry.model))),
+};
+
+const codexBuiltinFormatter: BuiltinModelsCatalogFormatter = {
+  match: c => isCodexUserAgent(c.req.header('user-agent')),
+  format: async (entries, c) => await encodedJsonResponse(
+    c.req.raw.headers,
+    await toCodexCatalog(
+      entries,
+      c.req.header('user-agent'),
+      clientSettingsFromContext(c).codexAutoApprovalModels.value,
+    ),
+  ),
+};
+
+const piBuiltinFormatter: BuiltinModelsCatalogFormatter = {
+  match: c => isPiUserAgent(c.req.header('user-agent')),
+  format: async (entries, c) => {
+    const parsed = parseAgentSetupCatalogParams(c);
+    if (!parsed.ok) return parsed.response;
+    const endpoint = new URL(c.req.url);
+    endpoint.search = '';
+    endpoint.pathname = endpoint.pathname.replace(/\/(?:v1\/)?models$/, '/v1');
+    const baseUrl = parsed.configuredEndpoint !== undefined
+      ? `${parsed.configuredEndpoint}/v1`
+      : endpoint.toString().replace(/\/$/, '');
+    return await encodedJsonResponse(
+      c.req.raw.headers,
+      toPiCatalog(entries.map(entry => entry.model), baseUrl, parsed.provider),
+    );
+  },
+};
+
+const ompBuiltinFormatter: BuiltinModelsCatalogFormatter = {
+  match: c => isOmpUserAgent(c.req.header('user-agent')),
+  format: async (entries, c) => {
+    const parsed = parseAgentSetupCatalogParams(c);
+    if (!parsed.ok) return parsed.response;
+    const url = new URL(c.req.url);
+    const root = url.pathname.replace(/\/(?:v1\/)?models$/, '');
+    return await encodedJsonResponse(
+      c.req.raw.headers,
+      toOmpCatalog(entries.map(entry => entry.model), parsed.configuredEndpoint ?? `${url.origin}${root}`, parsed.provider),
+    );
+  },
+};
+
+const typeSafeBuiltinFormatter: BuiltinModelsCatalogFormatter = {
+  match: c => isTypeSafeUserAgent(c.req.header('user-agent')),
+  format: (entries, c) => encodedJsonResponse(c.req.raw.headers, toTypeSafeCatalog(entries.map(entry => entry.model))),
+};
+
+const claudeCodeBuiltinFormatter: BuiltinModelsCatalogFormatter = {
+  match: c => isClaudeCodeUserAgent(c.req.header('user-agent')),
+  format: (entries, c) => encodedJsonResponse(c.req.raw.headers, toClaudeCodeCatalog(entries.map(entry => entry.model))),
+};
+
+const formatDefaultModelsCatalog = (
+  entries: readonly ModelsCatalogEntry[],
+  c: AuthedContext,
+): Promise<Response> => encodedJsonResponse(c.req.raw.headers, toPublicModelsResponse(entries.map(entry => entry.model)));
+
+const BUILTIN_MODELS_CATALOG_FORMATTERS: readonly BuiltinModelsCatalogFormatter[] = [
+  geminiBuiltinFormatter,
+  codexBuiltinFormatter,
+  piBuiltinFormatter,
+  ompBuiltinFormatter,
+  typeSafeBuiltinFormatter,
+  claudeCodeBuiltinFormatter,
+];
+
+const createModelsCatalogRequestContextFactory = (
+  c: AuthedContext,
+  rawUser: User,
+): ModelsCatalogRequestContextFactory => {
+  const rawApiKey = apiKeyFromContext(c);
+  const rawHeaders = c.req.raw.headers;
+  const rawUrl = c.req.url;
+  const signal = c.req.raw.signal;
+  let snapshot: {
+    readonly user: ModelsCatalogUser;
+    readonly apiKey: ModelsCatalogApiKey;
+    readonly headers: [string, string][];
+    readonly urlHref: string;
+  } | undefined;
+
+  return pluginContext => {
+    if (snapshot === undefined) {
+      const user: ModelsCatalogUser = Object.freeze({
+        id: rawUser.id,
+        username: rawUser.username,
+        email: rawUser.email,
+        isAdmin: rawUser.isAdmin,
+      });
+      const apiKey: ModelsCatalogApiKey = Object.freeze({
+        id: rawApiKey.id,
+        name: rawApiKey.name,
+        upstreamIds: rawApiKey.upstreamIds === null ? null : Object.freeze([...rawApiKey.upstreamIds]),
+      });
+      const headers: [string, string][] = [];
+      rawHeaders.forEach((value, name) => {
+        if (!isSensitiveHeader(name) && !isFlowayAuthHeader(name)) {
+          headers.push([name, value]);
+        }
+      });
+      const sanitizedUrl = new URL(rawUrl);
+      sanitizedUrl.searchParams.delete('key');
+      snapshot = { user, apiKey, headers, urlHref: sanitizedUrl.href };
     }
 
-    const publicCatalog = await loadModels(userFromContext(c), upstreamIds, repo);
-    if (isPiUserAgent(userAgent)) {
-      const endpoint = new URL(c.req.url);
-      endpoint.search = '';
-      endpoint.pathname = endpoint.pathname.replace(/\/(?:v1\/)?models$/, '/v1');
-      const baseUrl = configuredEndpoint !== undefined ? `${configuredEndpoint}/v1` : endpoint.toString().replace(/\/$/, '');
-      return await encodedJsonResponse(c.req.raw.headers, toPiCatalog(publicCatalog.data, baseUrl, provider));
-    }
+    return Object.freeze({
+      pluginId: pluginContext.pluginId,
+      kv: pluginContext.kv,
+      files: pluginContext.files,
+      user: snapshot.user,
+      apiKey: snapshot.apiKey,
+      headers: new Headers(snapshot.headers),
+      url: new URL(snapshot.urlHref),
+      signal,
+    });
+  };
+};
 
-    if (isOmpUserAgent(userAgent)) {
-      const url = new URL(c.req.url);
-      const root = url.pathname.replace(/\/(?:v1\/)?models$/, '');
-      return await encodedJsonResponse(c.req.raw.headers, toOmpCatalog(publicCatalog, configuredEndpoint ?? `${url.origin}${root}`, provider));
-    }
+const resolveModelsCatalogFormatter = (
+  c: AuthedContext,
+  createRequestContext: ModelsCatalogRequestContextFactory,
+): ((entries: readonly ModelsCatalogEntry[]) => Promise<Response>) => {
+  const pluginFormatter = matchPluginModelsCatalogFormatter(createRequestContext);
+  if (pluginFormatter !== undefined) return pluginFormatter;
 
-    if (isTypeSafeUserAgent(userAgent)) return await encodedJsonResponse(c.req.raw.headers, toTypeSafeCatalog(publicCatalog));
+  const format = BUILTIN_MODELS_CATALOG_FORMATTERS.find(candidate => candidate.match(c))?.format
+    ?? formatDefaultModelsCatalog;
+  return async entries => await format(entries, c);
+};
 
-    // Model discovery uses claude-code/<version>; inference uses claude-cli/*.
-    // Match the discovery UA when selecting Claude Code's catalog format.
-    return await encodedJsonResponse(c.req.raw.headers, isClaudeCodeUserAgent(userAgent)
-      ? toClaudeCodeCatalog(publicCatalog)
-      : publicCatalog);
+const loadTransformedCatalog = async (
+  user: User,
+  upstreamIds: readonly string[] | null,
+  repo: ModelListingRepo,
+  createRequestContext: ModelsCatalogRequestContextFactory,
+): Promise<readonly ModelsCatalogEntry[]> =>
+  await applyModelsCatalogTransforms(
+    await loadModelsCatalog(user, upstreamIds, repo),
+    createRequestContext,
+  );
+
+const renderModelsCatalogError = (c: AuthedContext, error: unknown): Response => {
+  if (isGeminiClient(c.req.raw.headers)) return geminiModelLoadError(error);
+  const userAgent = c.req.header('user-agent');
+  if (isPiUserAgent(userAgent) || isOmpUserAgent(userAgent)) {
+    return Response.json({ error: toInternalDebugError(error) }, { status: 502 });
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return Response.json({ error: { message, type: 'api_error' } }, { status: 502 });
+};
+
+export const serveModels = async (c: AuthedContext): Promise<Response> => {
+  try {
+    const user = userFromContext(c);
+    const createRequestContext = createModelsCatalogRequestContextFactory(c, user);
+    const format = resolveModelsCatalogFormatter(c, createRequestContext);
+    const entries = await loadTransformedCatalog(
+      user,
+      effectiveUpstreamIdsFromContext(c),
+      gatewayRuntimeBindingsFromContext(c).repo,
+      createRequestContext,
+    );
+    return await format(entries);
   } catch (e) {
-    if (e instanceof InvalidAgentSetupEndpointError) {
-      return Response.json({ error: { message: e.message, type: 'invalid_request_error' } }, { status: 400 });
-    }
-    if (isPiUserAgent(c.req.header('user-agent')) || isOmpUserAgent(c.req.header('user-agent'))) return Response.json({ error: toInternalDebugError(e) }, { status: 502 });
-    const message = e instanceof Error ? e.message : String(e);
-    return Response.json({ error: { message, type: 'api_error' } }, { status: 502 });
+    return renderModelsCatalogError(c, e);
+  }
+};
+
+export const serveGeminiModelInfo = async (c: AuthedContext): Promise<Response> => {
+  const rawModelId = c.req.param('modelId');
+  if (!rawModelId) return geminiError(404, 'Model not found: ');
+
+  const modelId = rawModelId.replace(/^models\//, '');
+  try {
+    const user = userFromContext(c);
+    const createRequestContext = createModelsCatalogRequestContextFactory(c, user);
+    const entries = await loadTransformedCatalog(
+      user,
+      effectiveUpstreamIdsFromContext(c),
+      gatewayRuntimeBindingsFromContext(c).repo,
+      createRequestContext,
+    );
+    const entry = entries.find(
+      candidate => isGeminiListedModel(candidate.model) && candidate.model.id === modelId,
+    );
+    if (!entry) return geminiError(404, `Model not found: ${modelId}`);
+    return await encodedJsonResponse(c.req.raw.headers, toGeminiModel(entry.model));
+  } catch (error) {
+    return geminiModelLoadError(error);
   }
 };

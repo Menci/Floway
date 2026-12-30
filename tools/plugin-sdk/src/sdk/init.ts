@@ -267,11 +267,13 @@ export const initPluginProject = (
   const sdkDependencySpec = resolveSdkDependencySpec(absTargetDir, options.sdkTarball);
 
   const vars: Record<string, string> = {
-    descriptionTs: toTsStringLiteral(`${displayName} upstream provider`),
     displayNameTs: toTsStringLiteral(displayName),
-    enDescriptionTs: toTsStringLiteral(`${displayName} custom upstream plugin`),
+    kindDescriptionEnTs: toTsStringLiteral(`${displayName} custom upstream plugin`),
+    kindDescriptionZhTs: toTsStringLiteral(`${displayName} 自定义上游插件`),
     packageNameJson: JSON.stringify(packageName),
     pascalKind,
+    pluginDescriptionEnTs: toTsStringLiteral(`${displayName} upstream provider`),
+    pluginDescriptionZhTs: toTsStringLiteral(`${displayName} 上游提供方`),
     pluginIdTs: toTsStringLiteral(pluginId),
     pluginName,
     pluginNameTs: toTsStringLiteral(pluginName),
@@ -280,7 +282,6 @@ export const initPluginProject = (
     upstreamKindTs: toTsStringLiteral(upstreamKind),
     versionJson: JSON.stringify(version),
     versionTs: toTsStringLiteral(version),
-    zhDescriptionTs: toTsStringLiteral(`${displayName} 自定义上游插件`),
   };
 
   const outputs: Array<{ readonly relPath: string; readonly content: string }> = [];

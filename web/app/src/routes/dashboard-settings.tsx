@@ -59,8 +59,8 @@ const useStyles = makeStyles({
   },
 });
 
-export async function clientLoader(): Promise<LoaderData> {
-  requireDashboardSession();
+export async function clientLoader({ request }: Route.ClientLoaderArgs): Promise<LoaderData> {
+  requireDashboardSession(request);
   const [result, modelsResult, passkeysResult] = await Promise.all([
     getClientSettings(),
     callApi(() => api.api.models.$get({ query: { include_unlisted: 'true' } })),

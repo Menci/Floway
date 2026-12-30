@@ -1,5 +1,6 @@
 import {
   decodeInboundWebSocketJson,
+  EMPTY_ROUTE_PLUGIN_ANCHORS,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
@@ -9,7 +10,7 @@ import {
   type WebSocketSessionContext,
   type WebSocketTurnHandle,
 } from '../../../../common/index.ts';
-import { getCompiledDataPlane } from '../../../../compiled.ts';
+import { getCompiledWebSocketTurn } from '../../../../compiled.ts';
 import {
   openaiResponsesDispatchTail,
   openaiResponsesRoutingStages,
@@ -64,7 +65,7 @@ export const openaiResponsesWebSocketTurnPipeline = compose({
   response: GATEWAY_CORE_RESPONSE,
   stages: [
     serializeOpenAIResponsesStreamItemsStage,
-    ...openaiResponsesRoutingStages('gateway:openai-responses-websocket'),
+    ...openaiResponsesRoutingStages(EMPTY_ROUTE_PLUGIN_ANCHORS, 'gateway:openai-responses-websocket'),
     answerOpenAIResponsesWebSocketWarmupStage,
     openaiResponsesDispatchTail,
   ],
@@ -188,7 +189,9 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
     };
 
     await turnHandle.execute(
-      getCompiledDataPlane().openaiResponsesWebSocketTurn,
+      getCompiledWebSocketTurn({
+        dynamicUpstreamDispatch: turnServices.withUpstreamKind !== undefined,
+      }),
       {
         'inbound.http.headers': ctx.headers,
         modelId: requestedModelId,

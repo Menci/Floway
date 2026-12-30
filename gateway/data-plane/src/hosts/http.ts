@@ -13,10 +13,13 @@ import {
   type HostErrorRenderer,
   type InboundHttpBodyReadError,
   type InboundHttpBufferedResponse,
+  type InboundHttpGatewayErrorBody,
   type InboundHttpRawBody,
   type InboundHttpRequest,
   type InboundHttpResponse,
+  type InboundHttpResponseBody,
 } from '../pipelines/common/index.ts';
+import { isFlowayAuthHeader } from '@floway-dev/gateway-contracts';
 import { DumpAccumulator } from '@floway-dev/gateway-dump';
 import {
   apiKeyFromContext,
@@ -47,18 +50,8 @@ import {
 import type { BackgroundScheduler } from '@floway-dev/platform';
 import { UpstreamContractError } from '@floway-dev/upstream';
 
-const FLOWAY_AUTH_HEADERS = [
-  'authorization',
-  'x-api-key',
-  'x-goog-api-key',
-  'x-floway-admin-key',
-  'x-floway-session',
-] as const;
-
-const FLOWAY_AUTH_HEADER_SET: ReadonlySet<string> = new Set(FLOWAY_AUTH_HEADERS);
-
 export const stripFlowayAuthHeaders = (headers: HttpHeaders): HttpHeaders =>
-  filterHeaders(headers, name => !FLOWAY_AUTH_HEADER_SET.has(name.toLowerCase()));
+  filterHeaders(headers, name => !isFlowayAuthHeader(name));
 
 export const webHeaderPairs = (headers: Headers): Array<[string, string]> => {
   const pairs: Array<[string, string]> = [];
@@ -96,30 +89,39 @@ export const createDataPlaneAuthMiddleware = (
   await next();
 };
 
+const isInboundHttpGatewayErrorBody = (
+  body: InboundHttpResponseBody,
+): body is InboundHttpGatewayErrorBody =>
+  body !== null && !(body instanceof Uint8Array) && !isStream(body);
+
 const createInboundRawBodyStream = (
   host: HostScope,
   rawBody: ReadableStream<Uint8Array> | null,
+  bodySignal: AbortSignal,
 ): InboundHttpRawBody => {
   if (rawBody === null) return null;
   return createStream<Result<Uint8Array, InboundHttpBodyReadError>>(host, producer =>
     (async function* () {
       const reader = rawBody.getReader();
+      const isStopped = (): boolean => producer.signal.aborted || bodySignal.aborted;
       const onAbort = (): void => {
-        void reader.cancel(producer.signal.reason).catch(() => {});
+        const reason = producer.signal.aborted ? producer.signal.reason : bodySignal.reason;
+        void reader.cancel(reason).catch(() => {});
       };
-      if (producer.signal.aborted) {
+      if (isStopped()) {
         onAbort();
         reader.releaseLock();
         return;
       }
       producer.signal.addEventListener('abort', onAbort, { once: true });
+      bodySignal.addEventListener('abort', onAbort, { once: true });
       try {
-        while (!producer.signal.aborted) {
+        while (!isStopped()) {
           let step: ReadableStreamReadResult<Uint8Array>;
           try {
             step = await reader.read();
           } catch (error) {
-            if (producer.signal.aborted) return;
+            if (isStopped()) return;
             yield err({
               kind: 'read_error',
               error,
@@ -131,9 +133,14 @@ const createInboundRawBodyStream = (
         }
       } finally {
         producer.signal.removeEventListener('abort', onAbort);
+        bodySignal.removeEventListener('abort', onAbort);
         reader.releaseLock();
       }
-    })());
+    })(), {
+    onDisposeUnopened: () => {
+      void rawBody.cancel().catch(() => {});
+    },
+  });
 };
 
 type DumpWriteSnapshot = Parameters<DumpAccumulator['writeCaptured']>[0];
@@ -295,17 +302,23 @@ export const servePipelineHttp = async (
     ...(withUpstreamKind !== undefined ? { withUpstreamKind } : {}),
   });
 
+  const inboundBodyAbortController = new AbortController();
+  const stopInboundBody = (): void => {
+    inboundBodyAbortController.abort(new DOMException('Inbound body reading stopped', 'AbortError'));
+  };
+
   const call = host.run(options.entry, {
     'inbound.http.url': c.req.url,
     'inbound.http.method': c.req.method,
     'inbound.http.headers': stripFlowayAuthHeaders(headersFromWebHeaders(c.req.raw.headers)),
-    'inbound.http.raw': createInboundRawBodyStream(host, c.req.raw.body),
+    'inbound.http.raw': createInboundRawBodyStream(host, c.req.raw.body, inboundBodyAbortController.signal),
   }, services);
 
   let res: InboundHttpResponse;
   try {
     res = await call;
   } catch (error) {
+    stopInboundBody();
     cleanupInboundAbort();
     host.cancel(call);
     host.close();
@@ -352,6 +365,8 @@ export const servePipelineHttp = async (
     });
   }
 
+  stopInboundBody();
+
   if (clientAbortController.signal.aborted) {
     cleanupInboundAbort();
     // Cancelling the call aborts its child signal and discards any transferred
@@ -362,7 +377,15 @@ export const servePipelineHttp = async (
     return new Response(null, { status: 499 });
   }
 
-  const { head, body } = res['inbound.http.response'];
+  const { head: rawHead, body: rawBody } = res['inbound.http.response'];
+  const { head, body } = isInboundHttpGatewayErrorBody(rawBody)
+    ? options.renderHostError({
+      kind: 'gateway_error',
+      status: rawHead.status,
+      message: rawBody.message,
+      headers: rawHead.headers,
+    })['inbound.http.response']
+    : { head: rawHead, body: rawBody };
   const { status, headers } = head;
   const wireLines = headersToPlainEntries(headers);
   const responseHeaders = new Headers(wireLines);

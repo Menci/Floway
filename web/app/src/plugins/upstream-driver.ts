@@ -3,7 +3,10 @@ import type {
   StagedPluginLocaleEntry,
   WebPluginContributionDriver,
 } from './contribution-driver';
-import type { PluginDiagnosticItem } from '@floway-dev/gateway-plugins-shared';
+import type {
+  PluginDiagnosticItem,
+  PluginLocalizedText,
+} from '@floway-dev/gateway-plugins-shared';
 import {
   isNamespacedUpstreamKind,
   type UpstreamKind,
@@ -18,13 +21,14 @@ import { refreshTranslations } from '@floway-dev/web-i18n';
 export interface UpstreamContributionDriverDeps {
   readonly createDegradedRegistration: (
     kind: UpstreamKind,
-    displayName: string,
+    displayName: PluginLocalizedText,
     diagnostics: readonly PluginDiagnosticItem[],
   ) => AnyUpstreamWebRegistration;
   readonly wrapRegistration: (
     pluginId: string,
     sha256: string,
     registration: AnyUpstreamWebRegistration,
+    declaredDisplayName: PluginLocalizedText,
   ) => AnyUpstreamWebRegistration;
 }
 
@@ -168,12 +172,16 @@ export const createUpstreamContributionDriver = (
 
   const driver: WebPluginContributionDriver = {
     type: 'upstreams',
+    syncPolicy: 'eager',
 
     createSetupSession(pluginId, entry) {
       const declaredByKind = new Map(
         (entry.contributions.upstreams ?? []).map(upstream => [upstream.kind, upstream]),
       );
-      const staged: AnyUpstreamWebRegistration[] = [];
+      const staged: Array<{
+        readonly registration: AnyUpstreamWebRegistration;
+        readonly declaredDisplayName: PluginLocalizedText;
+      }> = [];
       return {
         contextMethods: {
           registerUpstream: (registration: AnyUpstreamWebRegistration) => {
@@ -188,7 +196,7 @@ export const createUpstreamContributionDriver = (
                 `Upstream "${registration.kind}" declared overridesBuiltin: true, but Floway has no built-in upstream with that kind.`,
               );
             }
-            staged.push(registration);
+            staged.push({ registration, declaredDisplayName: declared.displayName });
           },
         },
         commit(locales: readonly StagedPluginLocaleEntry[]) {
@@ -197,11 +205,12 @@ export const createUpstreamContributionDriver = (
             clearDegradedKinds(previous.degradedKinds);
           }
 
-          for (const registration of staged) {
+          for (const { registration } of staged) {
             upstreamWebRegistry.clearDegradedFallback(registration.kind);
           }
 
-          const wrapped = staged.map(registration => deps.wrapRegistration(pluginId, entry.sha256, registration));
+          const wrapped = staged.map(({ registration, declaredDisplayName }) =>
+            deps.wrapRegistration(pluginId, entry.sha256, registration, declaredDisplayName));
           upstreamWebRegistry.setPluginOverlay(pluginId, wrapped);
 
           // Revert prior locale overlays from an older version of this plugin before
@@ -210,7 +219,7 @@ export const createUpstreamContributionDriver = (
 
           const declaredKinds = (entry.contributions.upstreams ?? []).map(upstream => upstream.kind);
           const activeKinds = staged.length > 0
-            ? staged.map(registration => registration.kind)
+            ? staged.map(({ registration }) => registration.kind)
             : declaredKinds;
 
           const appliedLocales = new Map<string, AppliedLocaleOverlay>();

@@ -67,6 +67,15 @@ export interface CustomRawModel {
 
 export interface CustomModelsResponse {
   data: CustomRawModel[];
+  // Parallel to `data`: populated in memory only when `captureRawItems` is
+  // enabled (set by `custom` refresh when metadata providers are configured).
+  // Never persisted onto `UpstreamModel` or `UpstreamModelConfig`.
+  rawItems?: unknown[];
+}
+
+export interface FetchCustomModelsOptions {
+  readonly captureRawItems?: boolean;
+  readonly signal?: AbortSignal | undefined;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -204,39 +213,64 @@ const cursorParamForDataPage = (
   return 'after';
 };
 
-const parseCustomModelsPage = (value: unknown, authStyle: CustomAuthStyle): CustomModelsPage | null => {
+const parseCustomModelsPage = (
+  value: unknown,
+  authStyle: CustomAuthStyle,
+  captureRawItems: boolean,
+): CustomModelsPage | null => {
   if (!isRecord(value)) return null;
   if (Array.isArray(value.models)) {
     const data: CustomRawModel[] = [];
+    const rawItems: unknown[] | undefined = captureRawItems ? [] : undefined;
     for (const item of value.models) {
       const model = parseGeminiModel(item);
-      if (model) data.push(model);
+      if (model) {
+        data.push(model);
+        rawItems?.push(item);
+      }
     }
     // `models.list` returns 50 models per page unless asked otherwise and
     // marks a continuation with `nextPageToken`.
     // https://ai.google.dev/api/models#method:-models.list
     const nextPageToken = optionalStringField(value.nextPageToken);
-    return nextPageToken === undefined
-      ? { data }
-      : { data, nextCursor: { param: 'pageToken', value: nextPageToken } };
+    return {
+      data,
+      ...(rawItems !== undefined ? { rawItems } : {}),
+      ...(nextPageToken !== undefined ? { nextCursor: { param: 'pageToken' as const, value: nextPageToken } } : {}),
+    };
   }
   if (!Array.isArray(value.data)) return null;
   const data: CustomRawModel[] = [];
+  const rawItems: unknown[] | undefined = captureRawItems ? [] : undefined;
   for (const item of value.data) {
     const model = parseRawModel(item);
-    if (model) data.push(model);
+    if (model) {
+      data.push(model);
+      rawItems?.push(item);
+    }
   }
-  if (value.has_more !== true || value.data.length === 0) return { data };
+  if (value.has_more !== true || value.data.length === 0) {
+    return rawItems !== undefined ? { data, rawItems } : { data };
+  }
   const cursorValue = optionalStringField(value.last_id) ?? data.at(-1)?.id;
-  if (cursorValue === undefined) return { data };
+  if (cursorValue === undefined) {
+    return rawItems !== undefined ? { data, rawItems } : { data };
+  }
   return {
     data,
+    ...(rawItems !== undefined ? { rawItems } : {}),
     nextCursor: { param: cursorParamForDataPage(value, authStyle), value: cursorValue },
   };
 };
 
-export const fetchCustomModels = async (config: CustomUpstreamConfig, fetcher: Fetcher): Promise<CustomModelsResponse> => {
+export const fetchCustomModels = async (
+  config: CustomUpstreamConfig,
+  fetcher: Fetcher,
+  options: FetchCustomModelsOptions = {},
+): Promise<CustomModelsResponse> => {
+  const { captureRawItems = false, signal } = options;
   const data: CustomRawModel[] = [];
+  const rawItems: unknown[] | undefined = captureRawItems ? [] : undefined;
   const seenModelIds = new Set<string>();
   const seenCursors = new Set<string>();
   let cursor: CustomModelsPageCursor | undefined;
@@ -251,13 +285,20 @@ export const fetchCustomModels = async (config: CustomUpstreamConfig, fetcher: F
     }
     pagesFetched += 1;
     const page = await fetchUpstreamModels(
-      () => customFetchModels(config, { method: 'GET' }, fetcher, cursor),
-      value => parseCustomModelsPage(value, config.modelsFetch.authStyle),
+      () => customFetchModels(
+        config,
+        { method: 'GET', signal },
+        fetcher,
+        cursor,
+      ),
+      value => parseCustomModelsPage(value, config.modelsFetch.authStyle, captureRawItems),
     );
-    for (const model of page.data) {
+    for (let index = 0; index < page.data.length; index++) {
+      const model = page.data[index]!;
       if (seenModelIds.has(model.id)) continue;
       seenModelIds.add(model.id);
       data.push(model);
+      if (rawItems !== undefined) rawItems.push(page.rawItems![index]);
     }
     cursor = page.nextCursor;
     if (cursor !== undefined) {
@@ -272,5 +313,5 @@ export const fetchCustomModels = async (config: CustomUpstreamConfig, fetcher: F
     }
   } while (cursor !== undefined);
 
-  return { data };
+  return rawItems !== undefined ? { data, rawItems } : { data };
 };

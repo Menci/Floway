@@ -79,7 +79,7 @@ test('the permissions loader redirects an operator without Permission.View', asy
     token: 'operator-session',
     user: testSessionUser({ id: 2, username: 'alice', isAdmin: false, canViewPermissions: false, canViewUpstreams: false }),
   });
-  await expect(clientLoader()).rejects.toMatchObject({ status: 302 });
+  await expect(clientLoader({ request: new Request('http://localhost/dashboard/admin/permissions') } as never)).rejects.toMatchObject({ status: 302 });
 });
 
 test('a non-admin URL naming an invisible principal is normalized to all visible principals', async () => {

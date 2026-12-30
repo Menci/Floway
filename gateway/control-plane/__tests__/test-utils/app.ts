@@ -1,4 +1,7 @@
-import { createControlPlaneApp } from '../../src/index.ts';
+import {
+  ControlRoutesPluginDriver,
+  createControlPlaneApp,
+} from '../../src/index.ts';
 import {
   serializeUpstreamBlueprint,
   serializeUpstreamFull,
@@ -13,6 +16,7 @@ import {
 } from '@floway-dev/gateway-plugins';
 import {
   createHostImport,
+  type PluginLeaseRequirements,
   type PluginManifest,
   type PluginUsageRef,
 } from '@floway-dev/gateway-plugins-shared';
@@ -114,7 +118,7 @@ const createTestUpstreamPluginDriver = (
   async resolveMatchingPluginIds(
     records: readonly PluginManifestEntry[],
     repo: Pick<Repo, 'upstreams'>,
-    requirements?: Readonly<Record<string, readonly string[]>>,
+    requirements?: PluginLeaseRequirements,
   ): Promise<readonly string[]> {
     let targetKinds: ReadonlySet<string>;
     if (requirements !== undefined) {
@@ -140,8 +144,12 @@ const createTestUpstreamPluginDriver = (
 const TEST_UPSTREAM_REGISTRATIONS = createMockControlPlaneRegistrations();
 
 export const testUpstreamRegistry = createUpstreamControlPlaneRegistry(TEST_UPSTREAM_REGISTRATIONS);
+const testControlRoutesDriver = new ControlRoutesPluginDriver();
 export const testPluginManager = new PluginManager(
-  [createTestUpstreamPluginDriver(testUpstreamRegistry)],
+  [
+    createTestUpstreamPluginDriver(testUpstreamRegistry),
+    testControlRoutesDriver,
+  ],
   { hostImport: createHostImport({}) },
 );
 
@@ -161,8 +169,14 @@ export const upstreamRecordToFullJson = (
 export const blueprintUpstreamRecord = (kind: UpstreamKind) =>
   serializeUpstreamBlueprint(testUpstreamRegistry, kind);
 
+export const testControlPlaneApp = createControlPlaneApp(
+  testUpstreamRegistry,
+  testPluginManager,
+  testControlRoutesDriver,
+);
+
 const harness = createAppTestHarness({
-  app: createControlPlaneApp(testUpstreamRegistry, testPluginManager),
+  app: testControlPlaneApp,
   installDefaultMocks: false,
   onReset: () => {
     installTestUpstreamRegistrations();

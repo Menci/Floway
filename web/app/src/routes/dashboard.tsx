@@ -10,11 +10,13 @@ import {
 } from 'react-router';
 
 import type { AuthUser } from '../api/auth';
+import { signInPathForLocation, signInPathForRequest } from '../auth/return-to';
 import { FlowayLogo } from '../components/logo';
 import { pageFrameTransitionClass, usePageFrames } from '../components/page-frames';
 import { Sidebar } from '../components/sidebar/nav';
 import { usePaneSlide } from '../components/sidebar/pane-slide';
 import { useTranslation } from '../i18n/translation';
+import '../plugins/panel-driver';
 import '../upstreams';
 import { useAuthStore } from '../stores/auth-store';
 import type { Route } from './+types/dashboard';
@@ -88,15 +90,15 @@ export const resolveDashboardTransition = ({
   return 'entrance';
 };
 
-export async function clientLoader() {
-  requireDashboardSession();
+export async function clientLoader({ request }: Route.ClientLoaderArgs) {
+  requireDashboardSession(request);
   const user = await useAuthStore.getState().refresh();
   if (user) {
     return null;
   }
   const error = useAuthStore.getState().error;
   if (error) throw new Error(error.message, { cause: error });
-  throw redirect('/');
+  throw redirect(signInPathForRequest(request));
 }
 
 export const shouldRevalidate = revalidateOnPathnameChange;
@@ -105,7 +107,9 @@ export const shouldRevalidate = revalidateOnPathnameChange;
 // rather than a user-or-null: a hook cannot run behind a condition.
 export default function Dashboard({}: Route.ComponentProps) {
   const user = useAuthStore(state => state.session?.user ?? null);
-  if (!user) return <Navigate replace to="/" />;
+  const signedOut = useAuthStore(state => state.signedOut);
+  const location = useLocation();
+  if (!user) return <Navigate replace to={signedOut ? '/' : signInPathForLocation(location)} />;
   return <DashboardShell user={user} />;
 }
 

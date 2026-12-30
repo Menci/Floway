@@ -1,7 +1,7 @@
 import { createElement, Suspense } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { FormProvider, useForm } from 'react-hook-form';
-import { beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import { i18nReady } from '../../src/i18n';
 import { clientLoader } from '../../src/routes/dashboard-providers-upstreams-edit';
@@ -37,16 +37,26 @@ beforeEach(() => {
   mocks.loadAux.mockResolvedValue({ proxies: [], runtime: { kind: 'node', runtimeLocation: 'TEST' } });
 });
 
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 test('opening a saved upstream reads cached model rows without fetching models', async () => {
-  const loaded = await clientLoader({ params: { id: 'up_saved' } } as Parameters<typeof clientLoader>[0]);
+  const loaded = await clientLoader({ params: { id: 'up_saved' }, request: new Request('http://localhost/dashboard/providers/upstreams/up_saved') } as Parameters<typeof clientLoader>[0]);
   expect(loaded.record.modelsCache).toEqual({ fetchedAt: 100, lastError: null, modelCount: 2 });
   expect(loaded.discovered?.map(model => model.upstreamModelId)).toEqual(['cached-model']);
   expect(mocks.get).toHaveBeenCalledTimes(1);
   expect(mocks.listModels).not.toHaveBeenCalled();
 });
 
-test('clientLoader preloads the built-in upstream editor section so initial render does not suspend', async () => {
+test('clientLoader preloads the built-in upstream editor section and preloadEditor data so initial render does not suspend', async () => {
   await i18nReady;
+  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+    new Response(JSON.stringify({ providers: [] }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    }),
+  );
   mocks.get.mockResolvedValue({
     data: {
       id: 'up_custom',
@@ -57,7 +67,8 @@ test('clientLoader preloads the built-in upstream editor section so initial rend
     }, error: null,
   });
 
-  await clientLoader({ params: { id: 'up_custom' } } as Parameters<typeof clientLoader>[0]);
+  await clientLoader({ params: { id: 'up_custom' }, request: new Request('http://localhost/dashboard/providers/upstreams/up_custom') } as Parameters<typeof clientLoader>[0]);
+  expect(fetchSpy).toHaveBeenCalledTimes(1);
   const ApiPaths = upstreamWebRegistry.get('custom').ApiPathsSection!;
   const Harness = () => {
     const form = useForm<Record<string, unknown>>({ defaultValues: { config: { endpoints: {}, pathOverrides: {} } } });

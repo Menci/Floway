@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 
 import { customControlPlaneRegistration } from '../src/index.ts';
 import type { UpstreamRecord } from '@floway-dev/upstream';
@@ -6,6 +6,7 @@ import {
   createUpstreamControlPlaneRegistry,
   validateCreateUpstreamBody,
   type BlueprintUpstreamRecordBase,
+  type UpstreamControlPlaneRouteDeps,
 } from '@floway-dev/upstream-control-plane';
 
 const timestamp = '2026-04-29T00:00:00.000Z';
@@ -94,4 +95,43 @@ test('Custom registration validates, serializes, and defaults openaiResponsesWeb
   const stored = buildCustomRecord(normalized as Record<string, unknown>);
   const redacted = customControlPlaneRegistration.serializeRedacted(serializeBase(stored), stored, []);
   expect(redacted.config.openaiResponsesWebSocket).toBe(true);
+});
+
+test('Custom registration validates and redacts metadataProviders', () => {
+  const registry = createUpstreamControlPlaneRegistry([customControlPlaneRegistration]);
+  expect(validateCreateUpstreamBody(registry, createBody({ metadataProviders: ['acme.meta', 'acme.meta'] })).ok).toBe(false);
+  expect(validateCreateUpstreamBody(registry, createBody({ metadataProviders: ['acme.meta:slug'] })).ok).toBe(false);
+  expect(validateCreateUpstreamBody(registry, createBody({ metadataProviders: [''] })).ok).toBe(false);
+
+  const parsed = validateCreateUpstreamBody(registry, createBody({ metadataProviders: ['acme.meta', 'beta.meta'] }));
+  expect(parsed.ok).toBe(true);
+  if (!parsed.ok) return;
+  const normalized = customControlPlaneRegistration.normalizeConfig(buildCustomRecord(parsed.data.config as Record<string, unknown>));
+  const stored = buildCustomRecord(normalized as Record<string, unknown>);
+
+  expect(customControlPlaneRegistration.serializeRedacted(serializeBase(stored), stored, []).config.metadataProviders).toEqual([
+    'acme.meta',
+    'beta.meta',
+  ]);
+});
+
+test('GET /metadata-providers returns available customModelMetadata plugins from route deps', async () => {
+  const localizedName = { en: 'Acme Pricing', 'zh-Hans': 'Acme 定价' };
+  const listPluginsWithContribution = vi.fn(async () => [
+    { id: 'acme.standby', name: localizedName },
+  ]);
+  const deps: UpstreamControlPlaneRouteDeps = {
+    fullUpstreamActionError: () => Promise.resolve(null),
+    listPluginsWithContribution,
+    saveUpstream: () => Promise.reject(new Error('unused')),
+  };
+  const routes = customControlPlaneRegistration.createRoutes!(deps);
+  const res = await routes.request('/metadata-providers');
+  expect(res.status).toBe(200);
+  expect(listPluginsWithContribution).toHaveBeenCalledWith('customModelMetadata');
+  expect(await res.json()).toEqual({
+    providers: [
+      { id: 'acme.standby', name: localizedName },
+    ],
+  });
 });

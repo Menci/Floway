@@ -74,38 +74,45 @@ const createRerankTarget = (sourceProtocol: RerankSourceProtocol) =>
     ],
   });
 
-const createRerankRoute = (sourceProtocol: RerankSourceProtocol) => defineHttpRoute(
-  compose({
-    name: `gateway:rerank:${sourceProtocol}`,
-    spaces: [gatewaySpace, rerankRenderedSpace],
-    request: INBOUND_HTTP_REQUEST,
-    response: INBOUND_HTTP_RESPONSE,
-    stages: [
-      readHttpRequestStage,
-      createParseRerankHttpStage(sourceProtocol),
-      createEncodeProtocolResponseStage({
-        name: `gateway:rerank:${sourceProtocol}:encode-protocol-response`,
-        wrapNonJson: rerankWrapNonJsonError(sourceProtocol),
-      }),
-      createResolveCandidatesStage({
-        kind: 'rerank',
-        supports: candidate =>
-          candidate.model.endpoints.rerank !== undefined
-          && candidate.model.rerankTarget !== undefined,
-        missingModelError: modelId =>
-          rerankGatewayError(sourceProtocol, 404, `Model ${modelId} is not available on any configured upstream.`),
-        unsupportedModelError: modelId =>
-          rerankGatewayError(sourceProtocol, 400, `Model ${modelId} does not support rerank.`),
-      }),
-      createFilterRerankCandidatesStage(sourceProtocol),
-      runFailoverStage,
-      createTranslateRerankStage(sourceProtocol).to({
-        target: createRerankTarget(sourceProtocol),
-      }),
-    ],
-  }),
-  renderRerankHostError(sourceProtocol),
-);
+const createRerankRoute = (sourceProtocol: RerankSourceProtocol) => {
+  const target = createRerankTarget(sourceProtocol);
+  return defineHttpRoute(
+    anchors => compose({
+      name: `gateway:rerank:${sourceProtocol}`,
+      spaces: [gatewaySpace, rerankRenderedSpace],
+      request: INBOUND_HTTP_REQUEST,
+      response: INBOUND_HTTP_RESPONSE,
+      stages: [
+        ...anchors.beforeReadBody,
+        readHttpRequestStage,
+        createParseRerankHttpStage(sourceProtocol),
+        ...anchors.afterParse,
+        createEncodeProtocolResponseStage({
+          name: `gateway:rerank:${sourceProtocol}:encode-protocol-response`,
+          wrapNonJson: rerankWrapNonJsonError(sourceProtocol),
+        }),
+        createResolveCandidatesStage({
+          kind: 'rerank',
+          supports: candidate =>
+            candidate.model.endpoints.rerank !== undefined
+            && candidate.model.rerankTarget !== undefined,
+          missingModelError: modelId =>
+            rerankGatewayError(sourceProtocol, 404, `Model ${modelId} is not available on any configured upstream.`),
+          unsupportedModelError: modelId =>
+            rerankGatewayError(sourceProtocol, 400, `Model ${modelId} does not support rerank.`),
+        }),
+        createFilterRerankCandidatesStage(sourceProtocol),
+        ...anchors.afterRouting,
+        runFailoverStage,
+        ...anchors.perAttempt,
+        createTranslateRerankStage(sourceProtocol).to({
+          target,
+        }),
+      ],
+    }),
+    renderRerankHostError(sourceProtocol),
+  );
+};
 
 export const cohereV1RerankRoute = createRerankRoute('cohere-v1');
 export const cohereV2RerankRoute = createRerankRoute('cohere-v2');

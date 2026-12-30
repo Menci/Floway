@@ -12,7 +12,7 @@ import {
 } from '@floway-dev/protocols/common';
 
 const gatewayErrorStatus = (status: number): string =>
-  googleRpcStatusForHttpStatus(status) ?? 'INTERNAL';
+  googleRpcStatusForHttpStatus(status) ?? (status >= 500 ? 'INTERNAL' : 'INVALID_ARGUMENT');
 
 type NumericGoogleRpcErrorResponse = {
   readonly error: GoogleRpcErrorResponse['error'] & { readonly code: number };
@@ -74,6 +74,10 @@ export const renderGeminiHostError = (panicStatus: (error: unknown) => number): 
   case 'authorization_failed': {
     const payload = geminiRpcErrorPayload(error.failure.status, error.failure.message);
     return jsonErrorHttpResponse(payload.error.code, payload);
+  }
+  case 'gateway_error': {
+    const payload = geminiRpcErrorPayload(error.status, error.message);
+    return jsonErrorHttpResponse(payload.error.code, payload, error.headers);
   }
   }
 };

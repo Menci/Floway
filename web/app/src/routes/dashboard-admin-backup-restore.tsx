@@ -7,6 +7,7 @@ import { BackupFilePicker, BackupFileStats, BackupFileSummary } from '../compone
 import { OperationSurface, OperationSurfaceBanner, OperationSurfaceRow } from '../components/backup-restore/operation-surface';
 import { countRecords, PREVIEW_LABEL_KEYS, recordSummary } from '../components/backup-restore/summary';
 import { useTranslation, type TFunction } from '../i18n/translation';
+import type { Route } from './+types/dashboard-admin-backup-restore';
 import { requireDashboardAdmin } from './guards';
 import { useLocale } from '@floway-dev/web-i18n';
 import { formatCount } from '@floway-dev/web-lib';
@@ -37,8 +38,8 @@ const formatParseError = (failure: BackupParseFailure, t: TFunction): ImportErro
   }
 };
 
-export async function clientLoader() {
-  await requireDashboardAdmin();
+export async function clientLoader({ request }: Route.ClientLoaderArgs) {
+  await requireDashboardAdmin(request);
   return null;
 }
 

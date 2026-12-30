@@ -15,8 +15,8 @@ import { pickDistinctHue } from '@floway-dev/web-lib';
 
 export const handle = dashboardWorkspaceSubpageHandle('/dashboard/providers/upstreams');
 
-export async function clientLoader({ params }: Route.ClientLoaderArgs) {
-  await requireDashboardAdmin();
+export async function clientLoader({ params, request }: Route.ClientLoaderArgs) {
+  await requireDashboardAdmin(request);
   const candidate = params.kind;
   if (!(await ensureUpstreamKindCreatable(candidate))) {
     throw redirect('/dashboard/providers/upstreams');
@@ -27,7 +27,7 @@ export async function clientLoader({ params }: Route.ClientLoaderArgs) {
       api.api.upstreams.blueprint.$get({ query: { kind } })),
     loadEditorAux(),
     callApi(() => api.api.upstreams.$get()),
-    preloadUpstreamKindEditor(kind),
+    preloadUpstreamKindEditor(kind, request.signal),
   ]);
   if (recordResult.error) throw new Error(recordResult.error.message);
   if (upstreamsResult.error) throw new Error(upstreamsResult.error.message);
