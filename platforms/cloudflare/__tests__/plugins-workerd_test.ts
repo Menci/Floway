@@ -343,17 +343,18 @@ describe('Cloudflare Workers sval plugin runtime (real workerd)', () => {
         join(directory, 'subject.js'),
         'import { subjectWorker } from "./worker.js"; export default subjectWorker;\n',
       );
+      const runnerExports = [
+        'allBuiltinsLoadAndRollbackInWorkerd',
+        'customAndCopilotStreamingAndDynamicRouteInWorkerd',
+        'lazyPostAuthFourPluginsNoStarvationInWorkerd',
+        'coldIsolatePluginReportsNeverFabricateActiveInWorkerd',
+        'customModelMetadataLazyAndKvPersistenceInWorkerd',
+        'controlRoutesSanitizedAndKvPersistsAcrossLruEvictionInWorkerd',
+        'scheduledJobRunsViaLazyLeaseAndPersistsKvInWorkerd',
+      ] as const;
       await writeFile(
         join(directory, 'runner.js'),
-        `export {
-          allBuiltinsLoadAndRollbackInWorkerd,
-          customAndCopilotStreamingAndDynamicRouteInWorkerd,
-          lazyPostAuthFourPluginsNoStarvationInWorkerd,
-          coldIsolatePluginReportsNeverFabricateActiveInWorkerd,
-          customModelMetadataLazyAndKvPersistenceInWorkerd,
-          controlRoutesSanitizedAndKvPersistsAcrossLruEvictionInWorkerd,
-          scheduledJobRunsViaLazyLeaseAndPersistsKvInWorkerd,
-        } from "./worker.js";\n`,
+        `export {\n${runnerExports.map(name => `  ${name},`).join('\n')}\n} from "./worker.js";\n`,
       );
 
       const compat = `compatibilityDate = ${JSON.stringify(config.compatibility_date)},
@@ -400,7 +401,7 @@ const config :Workerd.Config = (
       );
       const output = stdout + stderr;
       expect(output, output).not.toContain('[ FAIL ]');
-      expect(output.match(/\[ PASS \]/g), output).toHaveLength(6);
+      expect(output.match(/\[ PASS \]/g), output).toHaveLength(runnerExports.length);
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
