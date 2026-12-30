@@ -101,6 +101,9 @@ describe('ClientSettingsCards', () => {
       i18n.t('settings.client.anthropicMessagesSafeguards.title'),
       i18n.t('settings.client.codexAutoApproval.title'),
       i18n.t('settings.client.openaiChatCompletionsReasoning.title'),
+      i18n.t('settings.client.openaiChatCompletionsReasoning.textField.title'),
+      i18n.t('settings.client.openaiChatCompletionsReasoning.roundTripSidecar.title'),
+      i18n.t('settings.client.openaiChatCompletionsReasoning.normalizeSameProtocol.title'),
     ]);
 
     expect(comboboxes[0]!.textContent).toContain('On (Global)');
@@ -113,6 +116,9 @@ describe('ClientSettingsCards', () => {
     expect(comboboxes[6]!.textContent).toContain('Off (Default)');
     expect(comboboxes[7]!.textContent).toContain('Auto (Default)');
     expect(comboboxes[8]!.textContent).toContain('OpenRouter / Cline (Default)');
+    expect(comboboxes[9]!.textContent).toContain('reasoning_text (Default)');
+    expect(comboboxes[10]!.textContent).toContain('reasoning_details (Default)');
+    expect(comboboxes[11]!.textContent).toContain('Off (Default)');
 
     fireEvent.click(comboboxes[4]!);
     fireEvent.click(await screen.findByRole('option', { name: 'Off' }));
