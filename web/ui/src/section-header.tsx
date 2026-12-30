@@ -47,9 +47,9 @@ export function SectionHeader({ actions, description, info, level, title, titleI
       </div>;
 
   if (actions === undefined) return block;
-  // Level-4 settings section headers carry compact single-control trailing
-  // actions, so keep them inline and wrap only when space actually runs out.
-  const rowClass = level === 4
+  // Title-only level-4 headers carry compact trailing actions, so skip
+  // `HEADER_ROW_CLASS`'s responsive stack breakpoint and wrap only when the row overflows.
+  const rowClass = level === 4 && description === undefined
     ? 'flex flex-wrap items-center justify-between min-w-0 gap-x-3 gap-y-2'
     : mergeClasses(HEADER_ROW_CLASS, 'gap-3');
   return <div className={rowClass}>

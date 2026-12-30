@@ -26,6 +26,7 @@ export const customWebMeta = {
   formatSummary: record => record.config.baseUrl,
   canFetchModelCatalog: config => Boolean(config.baseUrl) && config.modelsFetch.enabled,
   autoFetchEnabled: config => config.modelsFetch.enabled,
+  defaultEndpointsForConfig: config => config.endpoints,
   optionDefaultsForConfig: config => config.clientProfile === 'claude-code'
     ? { ...CUSTOM_DEFAULT_OPTIONS, ...CLAUDE_CODE_CLIENT_PROFILE_OPTIONS }
     : CUSTOM_DEFAULT_OPTIONS,

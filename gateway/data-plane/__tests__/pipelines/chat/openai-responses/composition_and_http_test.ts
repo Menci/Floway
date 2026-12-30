@@ -208,7 +208,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
     });
   });
 
-  it('applies Responses shaping stages (shims, role compatibility, store, cache key, empty tools, DeepSeek/Qwen) and fails loud on invalid exclusive cache subtraction', async () => {
+  it('applies Responses shaping stages (shims, role compatibility, store, cache key, empty tools, disable thinking) and fails loud on invalid exclusive cache subtraction', async () => {
     const env = createTestPipelineEnv();
     await seedUpstreamModel(env.repo, {
       model: {
@@ -300,7 +300,6 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
     expect(wire.store).toBe(false);
     expect(wire.prompt_cache_key).toBeUndefined();
     expect(wire.reasoning).toEqual({ effort: 'none', summary: 'auto' });
-    expect(wire).not.toHaveProperty('thinking');
     expect(wire.input[0]).toMatchObject({ type: 'message', role: 'system' });
     expect(wire.input[1]).toMatchObject({
       type: 'message',

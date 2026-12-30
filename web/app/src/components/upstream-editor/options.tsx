@@ -27,11 +27,7 @@ import {
 import { type ComponentType, type CSSProperties, Fragment, useId, useMemo, useState } from 'react';
 
 import { type TFunction, useTranslation } from '../../i18n/translation';
-import {
-  ChatCompletionsPresetLink,
-  VENDOR_PRESET_OPTION_IDS,
-  type VendorPresetValues,
-} from './options-presets';
+import { ChatCompletionsPresetLink } from './options-presets';
 import {
   computeOptionVisibility,
   isTargetProtocolOptionId,
@@ -659,22 +655,6 @@ export function UpstreamOptionsEditor({
     onChange(next as UpstreamOptionOverrides);
   };
 
-  const applyVendorPreset = (presetValues: Readonly<VendorPresetValues>) => {
-    const next: Record<string, unknown> = { ...value };
-    for (const id of VENDOR_PRESET_OPTION_IDS) {
-      next[id] = presetValues[id];
-    }
-    onChange(next as UpstreamOptionOverrides);
-  };
-
-  const clearVendorPresetOverrides = () => {
-    const next: Record<string, unknown> = { ...value };
-    for (const id of VENDOR_PRESET_OPTION_IDS) {
-      delete next[id];
-    }
-    onChange(next as UpstreamOptionOverrides);
-  };
-
   const sections = UPSTREAM_OPTION_GROUPS.map(groupId => {
     const groupLabel = t(`upstreams.editor.options.groups.${groupId}`);
     const groupOptions = OPTIONS_BY_GROUP[groupId].filter(optionId => {
@@ -695,10 +675,9 @@ export function UpstreamOptionsEditor({
       && !isFiltering
       ? (
           <ChatCompletionsPresetLink
-            onApply={applyVendorPreset}
-            onClear={clearVendorPresetOverrides}
+            onChange={onChange}
             overrides={value}
-            parentOptions={parentOptions as Record<(typeof VENDOR_PRESET_OPTION_IDS)[number], ResolvedUpstreamOptionValue<UpstreamOptionValues[(typeof VENDOR_PRESET_OPTION_IDS)[number]]> | null>}
+            parentOptions={parentOptions}
             readOnly={readOnly}
           />
         )
