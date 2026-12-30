@@ -37,6 +37,8 @@
 }
 
 .floway-reset-cycle-surface {
+  /* Match the confirm flyout's width while retaining the responsive panel inset.
+     https://github.com/Menci/Floway/blob/f4f91e30799cbe81e966e63a0817c1167d2e0a7f/web/ui/src/confirm-flyout.tsx#L40 */
   width: min(320px, calc(100vw - 2 * var(--floway-panel-inset)));
   display: grid;
   grid-template-columns: minmax(0, 1fr);

@@ -9,7 +9,7 @@ import { renderInApp } from '@floway-dev/web-winui/testing';
 
 const now = Date.UTC(2026, 9, 10, 14, 30);
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
-const renderEditor = (initial: DashboardRange = 'today') => {
+const renderEditor = (initial: DashboardRange = 'today', resetUpstreamId: string | null = null) => {
   vi.stubEnv('TZ', 'UTC');
   vi.spyOn(Date, 'now').mockReturnValue(now);
   vi.spyOn(document, 'hasFocus').mockReturnValue(true);
@@ -23,7 +23,7 @@ const renderEditor = (initial: DashboardRange = 'today') => {
       const [range, setRange] = useState(initial);
       commitLoaded = setRange;
       return <>
-        <MonitoringTimeRange addressOf={() => '/'} ariaLabel="Range" loadedAt={now} onChange={change} onEditingChange={editing} range={range} />
+        <MonitoringTimeRange addressOf={() => '/'} ariaLabel="Range" loadedAt={now} onChange={change} onEditingChange={editing} range={range} resetUpstreamId={resetUpstreamId} />
         <button type="button">Outside</button>
       </>;
     },
@@ -34,6 +34,19 @@ const renderEditor = (initial: DashboardRange = 'today') => {
 const open = () => { const custom = screen.getByRole('radio', { name: 'Custom' }); custom.focus(); fireEvent.click(custom); };
 const day = (value: number) => fireEvent.click(screen.getByRole('gridcell', { name: `October ${value}, 2026` }));
 const outside = () => screen.getByRole('button', { name: 'Outside' }).focus();
+
+test('an empty reset cycle picker focuses Cancel and returns focus to its trigger', async () => {
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ kind: null, records: [] }));
+  const { change } = renderEditor('today', 'studio');
+  const trigger = screen.getByRole('radio', { name: 'By Reset Cycle' });
+  trigger.focus();
+  fireEvent.click(trigger);
+  const cancel = await screen.findByRole('button', { name: 'Cancel' });
+  expect(document.activeElement).toBe(cancel);
+  fireEvent.click(cancel);
+  expect(document.activeElement).toBe(trigger);
+  expect(change).not.toHaveBeenCalled();
+});
 
 test('only Custom opens a day range and the second date closes and applies once', async () => {
   const { change } = renderEditor();
