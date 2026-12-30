@@ -119,7 +119,7 @@ describe('UpstreamOptionsEditor', () => {
     expect(container.querySelectorAll('[data-settings-card-icon] svg')).toHaveLength(ALL_NATIVE_OPTION_COUNT);
 
     const disableThinkingControl = screen.getByRole('combobox', {
-      name: 'OpenAI Chat Completions: Disable thinking parameter',
+      name: 'OpenAI Chat Completions: Disable reasoning parameter',
     });
     expect(disableThinkingControl.textContent).toContain('reasoning_effort: none (Default)');
 
@@ -142,7 +142,7 @@ describe('UpstreamOptionsEditor', () => {
     );
 
     const disableThinkingControl = screen.getByRole('combobox', {
-      name: 'OpenAI Chat Completions: Disable thinking parameter',
+      name: 'OpenAI Chat Completions: Disable reasoning parameter',
     });
     expect(disableThinkingControl.textContent).toContain('thinking: disabled (Upstream)');
 
@@ -196,7 +196,7 @@ describe('UpstreamOptionsEditor', () => {
 
     const unavailableLabel = i18n.t('upstreams.editor.options.defaultUnavailable');
     const disableThinkingControl = screen.getByRole('combobox', {
-      name: 'OpenAI Chat Completions: Disable thinking parameter',
+      name: 'OpenAI Chat Completions: Disable reasoning parameter',
     });
     expect(disableThinkingControl.textContent).toContain('thinking: disabled (Upstream)');
 

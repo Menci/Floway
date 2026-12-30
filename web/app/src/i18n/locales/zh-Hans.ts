@@ -227,11 +227,11 @@ const zhHansCN = {
           emptyTitle: '未找到匹配的选项',
           clearFilters: '清除筛选条件',
           presets: {
-            trigger: '套用预设',
+            trigger: '应用预设',
             clear: '清除这 5 项覆盖',
             applied: '已按“{{preset}}”填充 5 项兼容选项',
-            restoredDefault: '已恢复默认',
-            restoredInherited: '已恢复继承',
+            restoredDefault: '已恢复默认值',
+            restoredInherited: '已恢复继承值',
             items: {
               openai: '标准 OpenAI',
               deepseek: 'DeepSeek',
@@ -320,7 +320,7 @@ const zhHansCN = {
             },
             openaiChatCompletionsDisableThinkingStyle: {
               label: '关闭思考的参数写法',
-              description: '客户端请求关闭思考时向上游发送的控制参数形式',
+              description: '请求关闭思考时向上游发送的参数形式',
               details: '标准 OpenAI 使用 `reasoning_effort: "none"`；DeepSeek 使用 `thinking: { type: "disabled" }`；阿里云百炼（Qwen）使用 `enable_thinking: false`。',
               values: {
                 'effort-none': 'reasoning_effort: none',
@@ -335,7 +335,7 @@ const zhHansCN = {
             },
             openaiChatCompletionsJsonSchemaFallback: {
               label: '结构化输出兼容',
-              description: '上游不支持 `json_schema` 时的处理方式',
+              description: '原样转发 `json_schema` 结构化输出，或降级为 `json_object`',
               details: '选择 **降级为 json_object** 后，Floway 会将 Schema 要求注入系统提示词，并将 `response_format` 改写为 `json_object`。',
               values: {
                 native: '上游原生',
@@ -343,9 +343,9 @@ const zhHansCN = {
               },
             },
             openaiChatCompletionsStrictFieldWhitelist: {
-              label: '兼容字段过滤',
+              label: '严格字段过滤',
               description: '剔除特定上游会拒收的 OpenAI 扩展字段',
-              details: 'Mistral 等接口会对未知扩展字段返回 `422 extra_forbidden`，开启后仅保留其允许的字段。',
+              details: 'Mistral 等接口会对未知扩展字段返回 `422 extra_forbidden`。选择 **Mistral** 后仅保留 Mistral 允许的请求字段。',
               values: {
                 none: '关闭',
                 mistral: 'Mistral',
@@ -373,7 +373,7 @@ const zhHansCN = {
             },
             openaiResponsesDisableThinkingStyle: {
               label: '关闭思考的参数写法',
-              description: '客户端通过 OpenAI Responses 关闭思考时向上游发送的参数形式',
+              description: '请求关闭思考时向上游发送的参数形式',
               details: '标准 OpenAI Responses 使用 `reasoning.effort: "none"`；阿里云百炼（Qwen）使用 `enable_thinking: false`。',
               values: {
                 'effort-none': 'reasoning.effort: none',
