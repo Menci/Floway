@@ -2,6 +2,7 @@ import type {
   ModelsCatalogFormatter,
   ModelsCatalogTransform,
 } from '@floway-dev/gateway-data-plane/models-catalog';
+import type { PluginPipelineStep } from '@floway-dev/gateway-data-plane/pipeline-stages';
 import type {
   PluginBaseContext,
   PluginPanelLoader,
@@ -25,8 +26,14 @@ export interface ModelsCatalogPluginContext extends PluginServerContext {
   readonly registerModelsFormatter: (id: string, formatter: ModelsCatalogFormatter) => void;
 }
 
+export interface PipelineStagePluginContext extends PluginServerContext {
+  readonly registerPipelineStage: (id: string, step: PluginPipelineStep) => void;
+}
+
 export interface ServerPluginContext<TUpstreamRegistration = unknown>
-  extends UpstreamPluginContext<TUpstreamRegistration>, ModelsCatalogPluginContext {
+  extends UpstreamPluginContext<TUpstreamRegistration>,
+  ModelsCatalogPluginContext,
+  PipelineStagePluginContext {
   readonly registerCustomModelMetadata: (enricher: CustomModelMetadataEnricher) => void;
   readonly registerScheduledJob: (id: string, handler: PluginScheduledJobHandler) => void;
   readonly registerControlRoutes: (app: PluginControlRoutesAppLike) => void;

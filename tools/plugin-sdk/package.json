@@ -15,6 +15,10 @@
       "import": "./src/repo/index.ts",
       "types": "./src/repo/index.ts"
     },
+    "./testing": {
+      "import": "./__tests__/testing.ts",
+      "types": "./__tests__/testing.ts"
+    },
     "./tsconfig.json": "./tsconfig.json"
   },
   "scripts": {

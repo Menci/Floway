@@ -18,11 +18,13 @@ import { getDefaultHostCompatTable } from './host-compat-default.ts';
 import { resolveSdkPackageRoot } from './sdk-root.ts';
 import {
   collectRequiredHostContractTypes,
+  DATA_PLANE_PIPELINE_ROUTE_KEYS,
   formatPluginArchiveFilename,
   HOST_SERVER_MODULE_LEVELS,
   HOST_WEB_MODULE_LEVELS,
   isInternalHostModule,
   parsePluginManifest,
+  PIPELINE_STAGE_ANCHORS,
   PLUGIN_ARCHIVE_EXTENSION,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
   type HostCompatTable,
@@ -78,8 +80,10 @@ const PLUGIN_SDK_CONFIG_STUB_PLUGIN: Plugin = {
     if (id === PLUGIN_SDK_CONFIG_STUB_ID) {
       return [
         'export const defineFlowayPlugin = (config) => config;',
+        `export const DATA_PLANE_PIPELINE_ROUTE_KEYS = ${JSON.stringify(DATA_PLANE_PIPELINE_ROUTE_KEYS)};`,
         `export const HOST_SERVER_MODULE_LEVELS = ${JSON.stringify(HOST_SERVER_MODULE_LEVELS)};`,
         `export const HOST_WEB_MODULE_LEVELS = ${JSON.stringify(HOST_WEB_MODULE_LEVELS)};`,
+        `export const PIPELINE_STAGE_ANCHORS = ${JSON.stringify(PIPELINE_STAGE_ANCHORS)};`,
         '',
       ].join('\n');
     }

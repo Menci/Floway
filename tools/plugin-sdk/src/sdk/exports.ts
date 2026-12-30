@@ -29,6 +29,7 @@ export {
 } from './config.ts';
 export type {
   ModelsCatalogPluginContext,
+  PipelineStagePluginContext,
   PluginControlRoutesAppLike,
   PluginPanelComponent,
   PluginPanelRegistration,
@@ -77,15 +78,19 @@ export type {
   UpstreamModel,
 } from '@floway-dev/gateway-data-plane/models-catalog';
 export {
+  DATA_PLANE_PIPELINE_ROUTE_KEYS,
   HOST_SERVER_MODULE_LEVELS,
   HOST_WEB_MODULE_LEVELS,
+  PIPELINE_STAGE_ANCHORS,
   PLUGIN_KV_MAX_VALUE_BYTES,
   PLUGIN_STORAGE_DEFAULT_LIST_LIMIT,
   PLUGIN_STORAGE_MAX_KEY_LENGTH,
   PLUGIN_STORAGE_MAX_LIST_LIMIT,
   resolvePluginLocalizedText,
+  type DataPlanePipelineRouteKey,
   type HostCompatTable,
   type HostModuleLevel,
+  type PipelineStageAnchor,
   type PluginBaseContext,
   type PluginContributions,
   type PluginContributionsInput,
@@ -127,6 +132,7 @@ export {
   type PluginPanelLoadContext,
   type PluginPanelLoader,
   type PluginPanelProps,
+  type PluginPipelineStageContribution,
   type PluginRuntimeReport,
   type PluginScheduledJobContribution,
   type PluginScheduledJobHandler,
