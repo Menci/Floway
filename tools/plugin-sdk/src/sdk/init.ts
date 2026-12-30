@@ -4,7 +4,6 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import { resolveSdkPackageRoot } from './sdk-root.ts';
 import {
   formatNamespacedContributionId,
-  isOwnedNamespacedContributionId,
   parseOwnedContributionSlug,
   PLUGIN_CONTRIBUTION_SLUG_PATTERN,
   PLUGIN_ID_PATTERN,
@@ -263,9 +262,6 @@ export const initPluginProject = (
   const flowayUrl = resolveFlowayUrl(options.url);
   const packageName = toSlug(pluginId);
 
-  if (!isOwnedNamespacedContributionId(pluginId, upstreamKind)) {
-    throw new Error(`Invalid upstream kind "${upstreamKind}" for plugin "${pluginId}".`);
-  }
   pluginUpstreamContributionSchema.parse({ kind: upstreamKind, displayName });
   const pascalKind = toPascalIdentifier(kindSlug);
   const sdkDependencySpec = resolveSdkDependencySpec(absTargetDir, options.sdkTarball);

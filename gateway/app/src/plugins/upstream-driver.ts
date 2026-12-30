@@ -348,10 +348,9 @@ export class UpstreamPluginDriver implements PluginContributionDriver<Pick<Repo,
     for (const [pluginId, manifest] of manifests) {
       usageByPluginId.set(pluginId, []);
       // Built-in overrides fall back to the host registration when disabled or
-      // uninstalled, so only explicit overrides of an existing built-in skip
-      // uninstall/update usage locks.
+      // uninstalled, so built-in kinds skip uninstall/update usage locks.
       for (const entry of manifest.contributions.upstreams ?? []) {
-        if (entry.overridesBuiltin === true && upstreamRegistry.isBuiltin(entry.kind)) continue;
+        if (upstreamRegistry.isBuiltin(entry.kind)) continue;
         let owners = pluginIdsByKind.get(entry.kind);
         if (owners === undefined) {
           owners = [];

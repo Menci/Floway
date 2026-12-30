@@ -365,7 +365,6 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
       replaceState: true,
     });
 
-    // Both literal `:` and percent-encoded `%3A` paths must dispatch into namespaced plugin routes.
     const echoRes = await requestApp(`/api/upstreams/${TEST_UPSTREAM_KIND}/echo`, {
       method: 'POST',
       headers: {
@@ -377,7 +376,7 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     expect(echoRes.status).toBe(200);
     expect(await echoRes.json()).toEqual({ ok: true, version: 'v1', username: 'admin', msg: 'hello' });
 
-    const encodedEchoRes = await requestApp(`/api/upstreams/${encodeURIComponent(TEST_UPSTREAM_KIND)}/echo`, {
+    const encodedEchoRes = await requestApp('/api/upstreams/acme.plugin%3aacme/echo', {
       method: 'POST',
       headers: {
         'content-type': 'application/json',

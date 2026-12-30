@@ -8,8 +8,8 @@
 //   is NOT a stability or backwards-compatibility guarantee — Floway core
 //   evolves freely and never retains legacy shims for `'standard'` modules.
 // - `'internal'`: deeper host implementation modules that churn with internal
-//   refactors. Plugins may still import them, but must explicitly declare each
-//   specifier under `internalHostModules` in `floway.plugin.ts`.
+//   refactors. Plugins may still import them by declaring each specifier under
+//   `internalHostModules` in the plugin manifest.
 
 import type { PluginSide } from './report.ts';
 
@@ -101,23 +101,9 @@ export const HOST_SERVER_MODULE_LEVELS = {
 
 export type HostServerModuleSpecifier = keyof typeof HOST_SERVER_MODULE_LEVELS;
 
-export type HostServerInternalModuleSpecifier = {
-  [K in HostServerModuleSpecifier]: (typeof HOST_SERVER_MODULE_LEVELS)[K] extends 'internal' ? K : never;
-}[HostServerModuleSpecifier];
-
-const filterSpecifiersByLevel = <T extends string>(
-  table: Readonly<Record<string, HostModuleLevel>>,
-  specifiers: readonly string[],
-  level: HostModuleLevel,
-): readonly T[] =>
-  specifiers.filter((specifier): specifier is T => table[specifier] === level);
-
 export const HOST_SERVER_MODULE_SPECIFIERS = Object.keys(
   HOST_SERVER_MODULE_LEVELS,
 ) as readonly HostServerModuleSpecifier[];
-
-export const HOST_SERVER_INTERNAL_MODULE_SPECIFIERS: readonly HostServerInternalModuleSpecifier[] =
-  filterSpecifiersByLevel(HOST_SERVER_MODULE_LEVELS, HOST_SERVER_MODULE_SPECIFIERS, 'internal');
 
 export const HOST_WEB_MODULE_LEVELS = {
   '@floway-dev/pricing': 'standard',
@@ -138,16 +124,9 @@ export const HOST_WEB_MODULE_LEVELS = {
 
 export type HostWebModuleSpecifier = keyof typeof HOST_WEB_MODULE_LEVELS;
 
-export type HostWebInternalModuleSpecifier = {
-  [K in HostWebModuleSpecifier]: (typeof HOST_WEB_MODULE_LEVELS)[K] extends 'internal' ? K : never;
-}[HostWebModuleSpecifier];
-
 export const HOST_WEB_MODULE_SPECIFIERS = Object.keys(
   HOST_WEB_MODULE_LEVELS,
 ) as readonly HostWebModuleSpecifier[];
-
-export const HOST_WEB_INTERNAL_MODULE_SPECIFIERS: readonly HostWebInternalModuleSpecifier[] =
-  filterSpecifiersByLevel(HOST_WEB_MODULE_LEVELS, HOST_WEB_MODULE_SPECIFIERS, 'internal');
 
 export const getHostModuleLevel = (
   side: PluginSide,
@@ -159,22 +138,5 @@ export const getHostModuleLevel = (
   return Object.hasOwn(table, specifier) ? table[specifier]! : null;
 };
 
-export const getHostModuleLevelAnySide = (specifier: string): HostModuleLevel | null => {
-  const serverLevel = getHostModuleLevel('server', specifier);
-  const webLevel = getHostModuleLevel('web', specifier);
-  if (serverLevel === 'internal' || webLevel === 'internal') return 'internal';
-  return serverLevel ?? webLevel;
-};
-
 export const isInternalHostModule = (side: PluginSide, specifier: string): boolean =>
   getHostModuleLevel(side, specifier) === 'internal';
-
-export const getHostModuleSpecifiersByLevel = (
-  side: PluginSide,
-  level: HostModuleLevel,
-): readonly string[] => {
-  const specifiers: readonly string[] = side === 'server'
-    ? HOST_SERVER_MODULE_SPECIFIERS
-    : HOST_WEB_MODULE_SPECIFIERS;
-  return specifiers.filter(specifier => getHostModuleLevel(side, specifier) === level);
-};

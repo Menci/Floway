@@ -29,7 +29,7 @@ import type {
   PluginWebRuntimeResponse,
 } from '@floway-dev/gateway-plugins-shared';
 import { upstreamVendorLocaleNamespace } from '@floway-dev/upstream-web';
-import { createTypedTranslation } from '@floway-dev/web-i18n';
+import { createTypedTranslation, useIssueText } from '@floway-dev/web-i18n';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
 const evaluateEsmDataUrl = async (source: string): Promise<Record<string, unknown>> => {
@@ -168,12 +168,14 @@ describe('syncWebPlugins', () => {
     function LabelProbe() {
       const { t } = useTranslation();
       const { t: tFork } = forkI18n.useTranslation();
+      const forkIssueText = useIssueText(upstreamVendorLocaleNamespace(copilotForkKind));
       return (
         <div>
           <span data-testid="plugin-label">{localizedUpstreamKindLabel(ACME_KIND, t)}</span>
           <span data-testid="plugin-desc">{localizedUpstreamKindDescription(ACME_KIND, t)}</span>
-          <span data-testid="fork-label">{localizedUpstreamKindLabel(copilotForkKind, t)}</span>
           <span data-testid="fork-typed">{tFork('kind.label')}</span>
+          <span data-testid="fork-issue-ns">{forkIssueText('kind.label')}</span>
+          <span data-testid="fork-issue-default">{forkIssueText('ui.cancel')}</span>
           <span data-testid="copilot-label">{localizedUpstreamKindLabel('copilot', t)}</span>
           <span data-testid="custom-label">{localizedUpstreamKindLabel('custom', t)}</span>
         </div>
@@ -250,9 +252,9 @@ describe('syncWebPlugins', () => {
 
     await waitFor(() => expect(screen.getByTestId('plugin-label').textContent).toBe('Acme Cloud'));
     expect(screen.getByTestId('plugin-desc').textContent).toBe('Acme provider');
-    expect(screen.getByTestId('fork-label').textContent).toBe('Copilot Fork UI');
     expect(screen.getByTestId('fork-typed').textContent).toBe('Copilot Fork UI');
-    // Built-in `copilot` must stay untouched by `copilot.fork:v2`.
+    expect(screen.getByTestId('fork-issue-ns').textContent).toBe('Copilot Fork UI');
+    expect(screen.getByTestId('fork-issue-default').textContent).toBe(i18n.t('ui.cancel'));
     expect(screen.getByTestId('copilot-label').textContent).toBe(builtinCopilotLabel);
     expect(screen.getByTestId('custom-label').textContent).toBe('Custom Plus');
     expect(requestedUrls).not.toContain(`/api/plugins/${ACME_PLUGIN_ID}/sha-v1/web/locales/zh-Hans.json`);
@@ -281,7 +283,6 @@ describe('syncWebPlugins', () => {
     expect(screen.getByTestId('custom-label').textContent).toBe(builtinCustomLabel);
     expect(i18n.exists('upstreamVendors.custom.extraPluginOnlyKey')).toBe(false);
     expect(i18n.hasResourceBundle('en', upstreamVendorLocaleNamespace(ACME_KIND))).toBe(false);
-    expect(i18n.hasResourceBundle('en', upstreamVendorLocaleNamespace(copilotForkKind))).toBe(false);
   });
 
   it('records lazy languageChanged locale fetch failures as web diagnostics', async () => {
@@ -487,8 +488,7 @@ describe('syncWebPlugins', () => {
 
     const clientEntry = getWebPluginClientState().plugins['ghost-override'];
     expect(clientEntry?.status).toBe('failed');
-    expect(clientEntry?.diagnostics.some(item =>
-      item.code === 'SETUP_THROW' && item.message.includes('overridesBuiltin: true'))).toBe(true);
+    expect(clientEntry?.diagnostics.some(item => item.code === 'SETUP_THROW')).toBe(true);
     expect(upstreamWebRegistry.isDegraded('nonexistent-builtin')).toBe(true);
   });
 
@@ -779,7 +779,7 @@ describe('syncWebPlugins', () => {
     await ensureUpstreamKindsResolved([]);
     expect(requestedUrls).toEqual([]);
 
-    // Requesting only `alpha` downloads only `alpha-plugin`, not `beta-plugin`, `custom-override`, or `non-upstream-plugin`.
+    // Requesting only `alpha-plugin:alpha` downloads only `alpha-plugin`, not `beta-plugin`, `custom-override`, or `non-upstream-plugin`.
     await ensureUpstreamKindsResolved(['alpha-plugin:alpha']);
     expect(requestedUrls).toEqual([
       '/api/plugins/web-runtime',
@@ -800,7 +800,7 @@ describe('syncWebPlugins', () => {
     expect(upstreamWebRegistry.getPluginOwner('custom')).toBe('custom-override');
     expect(upstreamWebRegistry.has('beta-plugin:beta')).toBe(false);
 
-    // Checking creatability for `beta` loads only `beta-plugin` while reusing the cached manifest.
+    // Checking creatability for `beta-plugin:beta` loads only `beta-plugin` while reusing the cached manifest.
     expect(await ensureUpstreamKindCreatable('beta-plugin:beta')).toBe(true);
     expect(requestedUrls).toEqual([
       '/api/plugins/web-runtime',

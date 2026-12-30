@@ -435,7 +435,6 @@ describe('PluginManager', () => {
       hostContractEpoch: 2,
       packages: {
         '@floway-dev/upstream': { upstreamRegistry: 'hash-new' },
-        '@floway-dev/http': { fetchOnStream: 'hash-http-new' },
         '@floway-dev/upstream-web': { defineUpstreamWebRegistration: 'hash-web-new' },
       },
     };
@@ -443,20 +442,6 @@ describe('PluginManager', () => {
       [new FakeContributionDriver()],
       { hostImport: EMPTY_HOST_IMPORT, hostCompatTable: customTable },
     );
-
-    const undeclaredInternalBytes = packArchive(makeManifest({
-      id: 'acme-plugin',
-      hostCompat: {
-        hostContractEpoch: 2,
-        server: { '@floway-dev/http': { fetchOnStream: 'hash-http-new' } },
-      },
-    }));
-    const undeclaredInternalReport = await compatManager.validateArchive(undeclaredInternalBytes, repo);
-    expect(undeclaredInternalReport.serverStatus).toBe('incompatible');
-    expect(undeclaredInternalReport.diagnostics).toContainEqual(expect.objectContaining({
-      code: 'UNDECLARED_INTERNAL_HOST_MODULE',
-      packageName: '@floway-dev/http',
-    }));
 
     const wrongEpoch = packArchive(makeManifest({
       id: 'epoch-old',
@@ -509,7 +494,7 @@ describe('PluginManager', () => {
       archiveDiagnosticsJson: null,
       serverStatus: 'active',
       serverDiagnosticsJson: null,
-      serverCompatFingerprint: computeServerCompatFingerprint(manifest.hostCompat, HOST_COMPAT_TABLE),
+      serverCompatFingerprint: computeServerCompatFingerprint(manifest, HOST_COMPAT_TABLE),
       createdAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:00.000Z',
     });

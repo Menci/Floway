@@ -324,7 +324,6 @@ describe('UpstreamPluginDriver', () => {
     expect(upstreamRegistry.get('custom')).toBe(originalBuiltin);
     expect(upstreamRegistry.getPluginOwner('custom')).toBeNull();
 
-    // overridesBuiltin targeting a kind that is NOT a built-in must fail activation.
     const ghostReg = makePluginRegistration({ kind: 'nonexistent-builtin' });
     const ghostManifest = makeManifest(
       [{ kind: 'nonexistent-builtin', displayName: 'Ghost', overridesBuiltin: true }],

@@ -99,12 +99,9 @@ export {
 } from './layered-registry.ts';
 export {
   assertUpstreamKind,
-  BUILTIN_UPSTREAM_KIND_PATTERN,
   createSnapshotConfigReader,
-  isBuiltinUpstreamKindFormat,
   isNamespacedUpstreamKind,
   isValidUpstreamKind,
-  NAMESPACED_UPSTREAM_KIND_PATTERN,
   toUpstreamSnapshot,
   UPSTREAM_KIND_PATTERN,
   UpstreamGoneError,

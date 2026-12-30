@@ -55,14 +55,8 @@ export {
   type UploadPluginResult,
 } from './upload.ts';
 export {
-  formatNamespacedContributionId,
-  getHostModuleLevel,
-  getHostModuleSpecifiersByLevel,
-  HOST_SERVER_INTERNAL_MODULE_SPECIFIERS,
   HOST_SERVER_MODULE_LEVELS,
-  HOST_WEB_INTERNAL_MODULE_SPECIFIERS,
   HOST_WEB_MODULE_LEVELS,
-  isInternalHostModule,
   type HostCompatTable,
   type HostModuleLevel,
   type PluginBaseContext,

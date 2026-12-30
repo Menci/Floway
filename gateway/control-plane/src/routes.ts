@@ -81,16 +81,11 @@ interface CachedUpstreamActionApp {
   readonly subApp: Hono<{ Variables: AuthVars }>;
 }
 
-const upstreamKindActionSubPath = (pathname: string, kind: string): string | null => {
-  for (const prefix of [
-    `${UPSTREAMS_API_BASE_PATH}/${kind}/`,
-    `${UPSTREAMS_API_BASE_PATH}/${encodeURIComponent(kind)}/`,
-  ]) {
-    if (pathname.startsWith(prefix)) {
-      return pathname.slice(prefix.length - 1);
-    }
-  }
-  return null;
+const upstreamKindActionSubPath = (pathname: string): string | null => {
+  const prefix = `${UPSTREAMS_API_BASE_PATH}/`;
+  if (!pathname.startsWith(prefix)) return null;
+  const slashIndex = pathname.indexOf('/', prefix.length);
+  return slashIndex <= prefix.length ? null : pathname.slice(slashIndex);
 };
 
 // Dispatches `/api/upstreams/:kind/*` dynamically from a cache invalidated
@@ -144,7 +139,7 @@ const createDynamicUpstreamActionRoutes = <Registrations extends readonly AnyUps
   const upstreamActionRoutes = new Hono<{ Variables: AuthVars }>()
     .use('/:kind/*', async (c, next) => {
       const kind = c.req.param('kind');
-      const subPath = upstreamKindActionSubPath(c.req.path, kind);
+      const subPath = upstreamKindActionSubPath(c.req.path);
       if (subPath === null || !isValidUpstreamKind(kind)) {
         await next();
         return;

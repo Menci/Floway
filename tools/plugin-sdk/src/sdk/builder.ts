@@ -5,7 +5,11 @@ import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate';
 import { createGenerator, presetWind3 } from 'unocss';
 import { build as viteBuild, runnerImport, type Plugin } from 'vite';
 
-import { parseFlowayPluginConfig, type FlowayPluginConfig } from './config.ts';
+import {
+  describeInvalidInternalHostModule,
+  parseFlowayPluginConfig,
+  type FlowayPluginConfig,
+} from './config.ts';
 import {
   createPluginFactoryBundler,
   type PluginFactoryBundleCapture,
@@ -14,7 +18,8 @@ import { getDefaultHostCompatTable } from './host-compat-default.ts';
 import { resolveSdkPackageRoot } from './sdk-root.ts';
 import {
   formatPluginArchiveFilename,
-  getHostModuleLevel,
+  HOST_SERVER_MODULE_LEVELS,
+  HOST_WEB_MODULE_LEVELS,
   isInternalHostModule,
   parsePluginManifest,
   PLUGIN_ARCHIVE_EXTENSION,
@@ -68,7 +73,12 @@ const PLUGIN_SDK_CONFIG_STUB_PLUGIN: Plugin = {
   },
   load(id) {
     if (id === PLUGIN_SDK_CONFIG_STUB_ID) {
-      return 'export const defineFlowayPlugin = (config) => config;\n';
+      return [
+        'export const defineFlowayPlugin = (config) => config;',
+        `export const HOST_SERVER_MODULE_LEVELS = ${JSON.stringify(HOST_SERVER_MODULE_LEVELS)};`,
+        `export const HOST_WEB_MODULE_LEVELS = ${JSON.stringify(HOST_WEB_MODULE_LEVELS)};`,
+        '',
+      ].join('\n');
     }
     return null;
   },
@@ -319,13 +329,9 @@ const validateSideInternalHostModules = (
     if (declaredSet.has(specifier)) {
       throw new Error(`Duplicate internalHostModules.${side} declaration: "${specifier}".`);
     }
-    const level = getHostModuleLevel(side, specifier);
-    if (level !== 'internal') {
-      throw new Error(
-        level === 'standard'
-          ? `Host ${side} module "${specifier}" is a standard module and must not be declared in internalHostModules.${side}.`
-          : `"${specifier}" is not a whitelisted ${side} host module.`,
-      );
+    const invalidReason = describeInvalidInternalHostModule(side, specifier);
+    if (invalidReason !== null) {
+      throw new Error(invalidReason);
     }
     declaredSet.add(specifier);
   }

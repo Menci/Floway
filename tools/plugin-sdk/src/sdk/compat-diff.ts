@@ -1,5 +1,5 @@
 import {
-  getHostModuleLevelAnySide,
+  getHostModuleLevel,
   type HostCompatTable,
 } from '@floway-dev/gateway-plugins-shared';
 
@@ -129,7 +129,7 @@ export const diffHostCompatTables = (
 };
 
 const formatPackageLevelTag = (packageName: string): string => {
-  const level = getHostModuleLevelAnySide(packageName);
+  const level = getHostModuleLevel('server', packageName) ?? getHostModuleLevel('web', packageName);
   return level !== null ? `[${level}] ` : '';
 };
 

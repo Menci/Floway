@@ -25,14 +25,16 @@ describe('evaluateHostCompatSide', () => {
     const diagnostics = evaluateHostCompatSide(
       'server',
       {
-        hostContractEpoch: 1,
-        server: {
-          '@floway-dev/missing': { foo: '1' },
-          '@floway-dev/upstream': {
-            upstreamRegistry: 'hash-a-old',
-            removedSymbol: 'hash-x',
+        hostCompat: {
+          hostContractEpoch: 1,
+          server: {
+            '@floway-dev/missing': { foo: '1' },
+            '@floway-dev/upstream': {
+              upstreamRegistry: 'hash-a-old',
+              removedSymbol: 'hash-x',
+            },
+            constructor: { toString: 'prototype-trick' },
           },
-          constructor: { toString: 'prototype-trick' },
         },
       },
       HOST_TABLE,
@@ -69,7 +71,7 @@ describe('evaluateHostCompatSide', () => {
       },
     };
 
-    const undeclared = evaluateHostCompatSide('server', hostCompat, tableWithHttp);
+    const undeclared = evaluateHostCompatSide('server', { hostCompat }, tableWithHttp);
     expect(undeclared).toEqual([
       expect.objectContaining({
         side: 'server',
@@ -79,9 +81,11 @@ describe('evaluateHostCompatSide', () => {
       }),
     ]);
 
-    const declared = evaluateHostCompatSide('server', hostCompat, tableWithHttp, {
-      server: ['@floway-dev/http'],
-    });
+    const declared = evaluateHostCompatSide(
+      'server',
+      { hostCompat, internalHostModules: { server: ['@floway-dev/http'] } },
+      tableWithHttp,
+    );
     expect(declared).toEqual([]);
   });
 
@@ -89,9 +93,11 @@ describe('evaluateHostCompatSide', () => {
     const webDiagnostics = evaluateHostCompatSide(
       'web',
       {
-        hostContractEpoch: 2,
-        server: { '@floway-dev/missing': { x: '1' } },
-        web: { '@floway-dev/upstream-web': { defineUpstreamWebRegistration: 'hash-web-1' } },
+        hostCompat: {
+          hostContractEpoch: 2,
+          server: { '@floway-dev/missing': { x: '1' } },
+          web: { '@floway-dev/upstream-web': { defineUpstreamWebRegistration: 'hash-web-1' } },
+        },
       },
       HOST_TABLE,
     );
@@ -156,8 +162,8 @@ describe('computeServerCompatFingerprint', () => {
       },
     };
 
-    const fpA = computeServerCompatFingerprint(compatA, hostWithExtras);
-    const fpB = computeServerCompatFingerprint(compatB, hostMinimal);
+    const fpA = computeServerCompatFingerprint({ hostCompat: compatA }, hostWithExtras);
+    const fpB = computeServerCompatFingerprint({ hostCompat: compatB }, hostMinimal);
     expect(fpA).toMatch(/^[0-9a-f]{16}$/);
     expect(fpA).toBe(fpB);
   });
@@ -170,23 +176,23 @@ describe('computeServerCompatFingerprint', () => {
       },
     };
 
-    const base = computeServerCompatFingerprint(compat, HOST_TABLE);
-    const epochChanged = computeServerCompatFingerprint(compat, { ...HOST_TABLE, hostContractEpoch: 3 });
-    const hashChanged = computeServerCompatFingerprint(compat, {
+    const base = computeServerCompatFingerprint({ hostCompat: compat }, HOST_TABLE);
+    const epochChanged = computeServerCompatFingerprint({ hostCompat: compat }, { ...HOST_TABLE, hostContractEpoch: 3 });
+    const hashChanged = computeServerCompatFingerprint({ hostCompat: compat }, {
       ...HOST_TABLE,
       packages: {
         ...HOST_TABLE.packages,
         '@floway-dev/upstream': { upstreamRegistry: 'hash-a-v2', operationOk: 'hash-b' },
       },
     });
-    const symbolMissing = computeServerCompatFingerprint(compat, {
+    const symbolMissing = computeServerCompatFingerprint({ hostCompat: compat }, {
       ...HOST_TABLE,
       packages: {
         ...HOST_TABLE.packages,
         '@floway-dev/upstream': { upstreamRegistry: 'hash-a' },
       },
     });
-    const packageMissing = computeServerCompatFingerprint(compat, {
+    const packageMissing = computeServerCompatFingerprint({ hostCompat: compat }, {
       ...HOST_TABLE,
       packages: {},
     });
@@ -206,10 +212,11 @@ describe('computeServerCompatFingerprint', () => {
         '@floway-dev/http': { fetchOnStream: 'http-hash-1' },
       },
     };
-    const undeclaredInternalFp = computeServerCompatFingerprint(internalCompat, hostWithHttp);
-    const declaredInternalFp = computeServerCompatFingerprint(internalCompat, hostWithHttp, {
-      server: ['@floway-dev/http'],
-    });
+    const undeclaredInternalFp = computeServerCompatFingerprint({ hostCompat: internalCompat }, hostWithHttp);
+    const declaredInternalFp = computeServerCompatFingerprint(
+      { hostCompat: internalCompat, internalHostModules: { server: ['@floway-dev/http'] } },
+      hostWithHttp,
+    );
     expect(undeclaredInternalFp).not.toBe(declaredInternalFp);
   });
 });

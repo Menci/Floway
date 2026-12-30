@@ -2,9 +2,9 @@ import type { ModelPrefixConfig } from './model-prefix.ts';
 import type { UpstreamOptionOverrides } from './options.ts';
 import type { ProxyFallbackEntry } from './proxy-fallback-list.ts';
 
-// Open slug identifying an upstream kind (validated against
-// `UPSTREAM_KIND_PATTERN`). Registrations supply their own literal kinds;
-// the registries decide which kinds a deployment supports.
+// Open identifier for an upstream kind (bare built-in slug or `<pluginId>:<slug>`,
+// validated against `UPSTREAM_KIND_PATTERN`). Registrations supply their own
+// literal kinds; the registries decide which kinds a deployment supports.
 export type UpstreamKind = string;
 
 // Describes how an upstream produces its model catalog:
@@ -13,12 +13,8 @@ export type UpstreamKind = string;
 // - `'hybrid'`: operator manual models overlay remote discovery.
 export type UpstreamCatalogMode = 'remote' | 'local-manual' | 'hybrid';
 
-export const BUILTIN_UPSTREAM_KIND_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
-export const NAMESPACED_UPSTREAM_KIND_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}:[a-z0-9][a-z0-9-]*$/;
+const NAMESPACED_UPSTREAM_KIND_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}:[a-z0-9][a-z0-9-]*$/;
 export const UPSTREAM_KIND_PATTERN = /^(?:[a-z0-9][a-z0-9._-]{0,63}:)?[a-z0-9][a-z0-9-]*$/;
-
-export const isBuiltinUpstreamKindFormat = (kind: string): boolean =>
-  BUILTIN_UPSTREAM_KIND_PATTERN.test(kind);
 
 export const isNamespacedUpstreamKind = (kind: string): boolean =>
   NAMESPACED_UPSTREAM_KIND_PATTERN.test(kind);
@@ -26,7 +22,7 @@ export const isNamespacedUpstreamKind = (kind: string): boolean =>
 export const isValidUpstreamKind = (kind: string): boolean => UPSTREAM_KIND_PATTERN.test(kind);
 
 // `upstreams.kind` only enforces `length(kind) > 0` in SQLite, so valid
-// `UpstreamKind` slug syntax is enforced in application code at every wire/DB
+// `UpstreamKind` syntax is enforced in application code at every wire/DB
 // boundary; registered-kind checks belong to the owning registry.
 export const assertUpstreamKind = (kind: string): UpstreamKind => {
   if (isValidUpstreamKind(kind)) return kind;

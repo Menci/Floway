@@ -15,7 +15,6 @@ export const PLUGIN_MANIFEST_SCHEMA_VERSION = 2 as const;
 export const HOST_CONTRACT_EPOCH = 2 as const;
 export const PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 export const PLUGIN_CONTRIBUTION_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
-export const PLUGIN_NAMESPACED_CONTRIBUTION_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}:[a-z0-9][a-z0-9-]*$/;
 const PLUGIN_UPSTREAM_KIND_PATTERN = /^(?:[a-z0-9][a-z0-9._-]{0,63}:)?[a-z0-9][a-z0-9-]*$/;
 
 export const formatNamespacedContributionId = (pluginId: string, slug: string): string =>
@@ -28,7 +27,7 @@ export const parseOwnedContributionSlug = (pluginId: string, contributionId: str
   return PLUGIN_CONTRIBUTION_SLUG_PATTERN.test(slug) ? slug : null;
 };
 
-export const isOwnedNamespacedContributionId = (pluginId: string, contributionId: string): boolean =>
+const isOwnedNamespacedContributionId = (pluginId: string, contributionId: string): boolean =>
   parseOwnedContributionSlug(pluginId, contributionId) !== null;
 
 const hasUniqueKeys = <T>(items: readonly T[], keyOf: (item: T) => string): boolean => {
@@ -46,7 +45,7 @@ const uniqueNonEmptyStringsSchema = z.array(z.string().min(1)).refine(
   { message: 'List must not contain duplicate entries' },
 );
 
-export const pluginInternalHostModulesSchema = z.object({
+const pluginInternalHostModulesSchema = z.object({
   server: uniqueNonEmptyStringsSchema.exactOptional(),
   web: uniqueNonEmptyStringsSchema.exactOptional(),
 }).strict();

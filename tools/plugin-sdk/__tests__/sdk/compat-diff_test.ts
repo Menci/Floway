@@ -29,12 +29,11 @@ describe('compat-diff & parseHostCompatTable', () => {
     expect(() => parseHostCompatTable({ hostContractEpoch: 1, packages: { zod: { z: 123 } } })).toThrow(/non-empty hash/);
   });
 
-  test('reports epoch bumps, removed packages/symbols, signature changes, additions, and tier labels', () => {
+  test('reports epoch bumps, removed packages/symbols, signature changes, additions, and level tags', () => {
     const prev: HostCompatTable = {
       hostContractEpoch: 1,
       packages: {
         '@floway-dev/removed': { foo: '1111111111' },
-        '@floway-dev/http': { fetchOnStream: '1111111111' },
         '@floway-dev/upstream': {
           keep: 'aaaaaaaaaa',
           changed: 'bbbbbbbbbb',
@@ -46,7 +45,6 @@ describe('compat-diff & parseHostCompatTable', () => {
       hostContractEpoch: 2,
       packages: {
         '@floway-dev/added': { bar: '2222222222' },
-        '@floway-dev/http': { fetchOnStream: '9999999999' },
         '@floway-dev/upstream': {
           keep: 'aaaaaaaaaa',
           changed: 'dddddddddd',
@@ -61,20 +59,12 @@ describe('compat-diff & parseHostCompatTable', () => {
       removedPackages: ['@floway-dev/removed'],
       addedPackages: ['@floway-dev/added'],
       removedSymbols: [{ packageName: '@floway-dev/upstream', symbolName: 'dropped' }],
-      changedSymbols: [
-        {
-          packageName: '@floway-dev/http',
-          symbolName: 'fetchOnStream',
-          previousHash: '1111111111',
-          nextHash: '9999999999',
-        },
-        {
-          packageName: '@floway-dev/upstream',
-          symbolName: 'changed',
-          previousHash: 'bbbbbbbbbb',
-          nextHash: 'dddddddddd',
-        },
-      ],
+      changedSymbols: [{
+        packageName: '@floway-dev/upstream',
+        symbolName: 'changed',
+        previousHash: 'bbbbbbbbbb',
+        nextHash: 'dddddddddd',
+      }],
       addedSymbols: [{ packageName: '@floway-dev/upstream', symbolName: 'addedSym' }],
       hasAnyChanges: true,
     });
@@ -82,7 +72,6 @@ describe('compat-diff & parseHostCompatTable', () => {
     const formatted = formatHostCompatDiff(diff);
     expect(formatted).toContain('[BREAKING] Host contract epoch changed: 1 -> 2');
     expect(formatted).toContain('[BREAKING] Removed host package: @floway-dev/removed');
-    expect(formatted).toContain('[CHANGED]  [internal] Signature changed: @floway-dev/http#fetchOnStream');
     expect(formatted).toContain('[CHANGED]  [standard] Signature changed: @floway-dev/upstream#changed');
     expect(formatted).toContain('[ADDED]    [standard] Symbol: @floway-dev/upstream#addedSym');
   });

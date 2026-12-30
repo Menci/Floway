@@ -150,7 +150,7 @@ const buildPersistedEvaluation = (
   serverStatus,
   serverDiagnosticsJson: serializeDiagnosticsOrNull(serverDiagnostics),
   serverCompatFingerprint: manifest !== null
-    ? computeServerCompatFingerprint(manifest.hostCompat, hostCompatTable, manifest.internalHostModules)
+    ? computeServerCompatFingerprint(manifest, hostCompatTable)
     : null,
 });
 
@@ -1137,7 +1137,7 @@ export class PluginManager {
     }
 
     const { manifest } = archive;
-    const serverCompatDiags = evaluateHostCompatSide('server', manifest.hostCompat, this.hostCompatTable, manifest.internalHostModules);
+    const serverCompatDiags = evaluateHostCompatSide('server', manifest, this.hostCompatTable);
     if (serverCompatDiags.some(item => item.severity === 'error')) {
       return { ok: false, serverStatus: 'incompatible', diagnostics: serverCompatDiags };
     }

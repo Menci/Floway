@@ -240,32 +240,31 @@ export const useRequiredUpstreamWebRegistration = (
   return useSyncExternalStore(subscribeRegistry, getSnapshot, getSnapshot);
 };
 
+const localizedUpstreamKindField = (
+  kind: UpstreamKind,
+  field: 'label' | 'description',
+  t: TFunction,
+  defaultValue: string,
+): string => {
+  if (isNamespacedUpstreamKind(kind)) {
+    return i18n.t(`kind.${field}`, {
+      ns: upstreamVendorLocaleNamespace(kind),
+      defaultValue,
+    });
+  }
+  return t(`upstreamVendors.${kind}.kind.${field}`, defaultValue);
+};
+
 export const localizedUpstreamKindLabel = (
   kind: UpstreamKind,
   t: TFunction,
   registration?: AnyUpstreamWebRegistration,
-): string => {
-  if (isNamespacedUpstreamKind(kind)) {
-    return i18n.t('kind.label', {
-      ns: upstreamVendorLocaleNamespace(kind),
-      defaultValue: registration?.displayName ?? kind,
-    });
-  }
-  return t(`upstreamVendors.${kind}.kind.label`, registration?.displayName ?? kind);
-};
+): string => localizedUpstreamKindField(kind, 'label', t, registration?.displayName ?? kind);
 
 export const localizedUpstreamKindDescription = (
   kind: UpstreamKind,
   t: TFunction,
-): string => {
-  if (isNamespacedUpstreamKind(kind)) {
-    return i18n.t('kind.description', {
-      ns: upstreamVendorLocaleNamespace(kind),
-      defaultValue: '',
-    });
-  }
-  return t(`upstreamVendors.${kind}.kind.description`, '');
-};
+): string => localizedUpstreamKindField(kind, 'description', t, '');
 
 export const useUpstreamWebRegistrations = (): readonly AnyUpstreamWebRegistration[] =>
   useSyncExternalStore(subscribeRegistry, getRegistrationsSnapshot, getRegistrationsSnapshot);

@@ -75,7 +75,6 @@ export const createUpstreamContributionDriver = (
     bundle: Readonly<Record<string, unknown>>,
     overwrite: boolean,
   ): void => {
-    let touchedNamespaced = false;
     for (const kind of kinds) {
       if (isNamespacedUpstreamKind(kind)) {
         i18n.addResourceBundle(
@@ -85,7 +84,6 @@ export const createUpstreamContributionDriver = (
           true,
           overwrite,
         );
-        touchedNamespaced = true;
         continue;
       }
       snapshotBaselineOnce(language, kind);
@@ -96,9 +94,6 @@ export const createUpstreamContributionDriver = (
         true,
         overwrite,
       );
-    }
-    if (touchedNamespaced) {
-      refreshTranslations();
     }
   };
 
@@ -155,7 +150,7 @@ export const createUpstreamContributionDriver = (
         if (remainingOwner !== null) {
           applyLocaleToKinds(language, [kind], remainingOwner.bundle, remainingOwner.overwrite);
           changed = true;
-        } else if (!isNamespacedUpstreamKind(kind)) {
+        } else {
           const byKind = baselineLocales.get(language);
           byKind?.delete(kind);
           if (byKind?.size === 0) {
@@ -257,7 +252,7 @@ export const createUpstreamContributionDriver = (
       const declared = entry.contributions.upstreams ?? [];
       const degradedKinds: string[] = [];
       for (const upstream of declared) {
-        if (!(upstream.overridesBuiltin === true && upstreamWebRegistry.isBuiltin(upstream.kind))) {
+        if (!upstreamWebRegistry.isBuiltin(upstream.kind)) {
           upstreamWebRegistry.setDegradedFallback(
             deps.createDegradedRegistration(upstream.kind, upstream.displayName, diagnostics),
           );

@@ -17,7 +17,7 @@ const REPO_ROOT = resolve(fileURLToPath(new URL('../../../..', import.meta.url))
 
 // Built-in upstream builds obey the exact same internalHostModules declaration
 // contract as third-party plugins so `build --builtin` serves as a live canary
-// for host module tier drift.
+// for host module level drift.
 const BUILTIN_UPSTREAM_INTERNAL_HOST_MODULES: Readonly<Record<string, PluginInternalHostModules>> = {
   azure: {},
   chatgpt: {
