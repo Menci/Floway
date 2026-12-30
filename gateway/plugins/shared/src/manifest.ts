@@ -15,6 +15,7 @@ export const PLUGIN_MANIFEST_SCHEMA_VERSION = 2 as const;
 export const HOST_CONTRACT_EPOCH = 2 as const;
 export const PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 export const PLUGIN_CONTRIBUTION_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
+const PLUGIN_NAMESPACED_CONTRIBUTION_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}:[a-z0-9][a-z0-9-]*$/;
 const PLUGIN_UPSTREAM_KIND_PATTERN = /^(?:[a-z0-9][a-z0-9._-]{0,63}:)?[a-z0-9][a-z0-9-]*$/;
 
 export const formatNamespacedContributionId = (pluginId: string, slug: string): string =>
@@ -59,12 +60,43 @@ export const pluginUpstreamContributionSchema = z.object({
   overridesBuiltin: z.boolean().exactOptional(),
 }).strict();
 
+export const pluginScheduledJobContributionSchema = z.object({
+  id: z.string().regex(
+    PLUGIN_NAMESPACED_CONTRIBUTION_ID_PATTERN,
+    'Scheduled job id must be "<pluginId>:<slug>"',
+  ),
+  intervalMs: z.number().refine(
+    value => Number.isSafeInteger(value) && value >= 1,
+    'Scheduled job intervalMs must be a positive safe integer',
+  ),
+  description: z.string().trim().min(1).exactOptional(),
+}).strict();
+
 const pluginContributionsSchema = z.object({
   upstreams: z.array(pluginUpstreamContributionSchema).exactOptional(),
-}).strict().refine(
-  contributions => contributions.upstreams === undefined || hasUniqueKeys(contributions.upstreams, upstream => upstream.kind),
-  { message: 'contributions.upstreams contains duplicate upstream kinds' },
-);
+  scheduledJobs: z.array(pluginScheduledJobContributionSchema).exactOptional(),
+}).strict().superRefine((contributions, ctx) => {
+  if (
+    contributions.upstreams !== undefined
+    && !hasUniqueKeys(contributions.upstreams, upstream => upstream.kind)
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['upstreams'],
+      message: 'contributions.upstreams contains duplicate upstream kinds',
+    });
+  }
+  if (
+    contributions.scheduledJobs !== undefined
+    && !hasUniqueKeys(contributions.scheduledJobs, job => job.id)
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['scheduledJobs'],
+      message: 'contributions.scheduledJobs contains duplicate job ids',
+    });
+  }
+});
 
 export const validatePluginContributionsOwnership = (
   pluginId: string,
@@ -88,6 +120,16 @@ export const validatePluginContributionsOwnership = (
         code: 'custom',
         path: ['contributions', 'upstreams', index, 'kind'],
         message: `Upstream kind "${upstream.kind}" must be namespaced as "${pluginId}:<slug>" (or set overridesBuiltin: true to replace a built-in upstream).`,
+      });
+    }
+  }
+
+  for (const [index, job] of (contributions.scheduledJobs ?? []).entries()) {
+    if (!isOwnedNamespacedContributionId(pluginId, job.id)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['contributions', 'scheduledJobs', index, 'id'],
+        message: `Scheduled job id "${job.id}" must be namespaced as "${pluginId}:<slug>".`,
       });
     }
   }
@@ -134,8 +176,14 @@ export interface PluginUpstreamContribution {
   readonly displayName: string;
   readonly overridesBuiltin?: boolean;
 }
+export interface PluginScheduledJobContributionEntry {
+  readonly id: string;
+  readonly intervalMs: number;
+  readonly description?: string;
+}
 export interface PluginContributions {
   readonly upstreams?: readonly PluginUpstreamContribution[];
+  readonly scheduledJobs?: readonly PluginScheduledJobContributionEntry[];
 }
 export type PluginHostCompat = {
   readonly hostContractEpoch: number;
@@ -184,6 +232,10 @@ export const pluginManifestSchema = z.object({
   .refine(
     manifest => manifest.server !== undefined || manifest.web !== undefined,
     { message: 'Plugin manifest must declare at least one of server or web entry' },
+  )
+  .refine(
+    manifest => (manifest.contributions.scheduledJobs?.length ?? 0) === 0 || manifest.server !== undefined,
+    { message: 'Plugin manifest declaring contributions.scheduledJobs must also declare a server entry' },
   )
   .refine(
     manifest => manifest.server === undefined || !collectDeclaredWebAssetPaths(manifest).includes(manifest.server.entry),

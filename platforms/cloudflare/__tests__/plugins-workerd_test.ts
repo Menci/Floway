@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -106,6 +106,50 @@ describe('Cloudflare Workers sval plugin runtime (real workerd)', () => {
           });
           return ['crasher', Buffer.from(built.archiveBytes).toString('base64')] as const;
         })(),
+        (async () => {
+          const cronDir = join(directory, 'cron-plugin');
+          await mkdir(join(cronDir, 'src/server'), { recursive: true });
+          await writeFile(
+            join(cronDir, 'floway.plugin.ts'),
+            [
+              "import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';",
+              'export default defineFlowayPlugin({',
+              "  id: 'example.cron',",
+              "  name: 'Example Cron',",
+              "  version: '0.1.0',",
+              '  contributions: {',
+              '    scheduledJobs: [',
+              "      { id: 'example.cron:heartbeat', intervalMs: 60_000, description: 'Workerd heartbeat' },",
+              '    ],',
+              '  },',
+              "  server: { entry: './src/server/index.ts' },",
+              '});',
+              '',
+            ].join('\n'),
+            'utf8',
+          );
+          await writeFile(
+            join(cronDir, 'src/server/index.ts'),
+            [
+              "import type { ScheduledJobsPluginContext } from '@floway-dev/plugin-sdk';",
+              '',
+              'export const setup = (ctx: ScheduledJobsPluginContext): void => {',
+              "  ctx.registerScheduledJob('example.cron:heartbeat', async jobCtx => {",
+              "    const runs = await jobCtx.kv.increment('runs', 1);",
+              "    await jobCtx.kv.set('lastLocation', jobCtx.runtimeLocation ?? 'none');",
+              "    await jobCtx.files.put('last-run.txt', `${runs}:${jobCtx.runtimeLocation ?? 'none'}`);",
+              '  });',
+              '};',
+              '',
+            ].join('\n'),
+            'utf8',
+          );
+          const built = await buildPluginArchive({
+            configPath: join(cronDir, 'floway.plugin.ts'),
+            writeArchive: false,
+          });
+          return ['cron', Buffer.from(built.archiveBytes).toString('base64')] as const;
+        })(),
       ]);
       for (const [key, b64] of thirdPartyBuilt) {
         archivesBase64[key] = b64;
@@ -140,6 +184,7 @@ describe('Cloudflare Workers sval plugin runtime (real workerd)', () => {
           customAndCopilotStreamingAndDynamicRouteInWorkerd,
           lazyPostAuthFourPluginsNoStarvationInWorkerd,
           coldIsolatePluginReportsNeverFabricateActiveInWorkerd,
+          scheduledJobRunsViaLazyLeaseAndPersistsKvInWorkerd,
         } from "./worker.js";\n`,
       );
 
@@ -187,7 +232,7 @@ const config :Workerd.Config = (
       );
       const output = stdout + stderr;
       expect(output, output).not.toContain('[ FAIL ]');
-      expect(output.match(/\[ PASS \]/g), output).toHaveLength(4);
+      expect(output.match(/\[ PASS \]/g), output).toHaveLength(5);
     } finally {
       await rm(directory, { recursive: true, force: true });
     }

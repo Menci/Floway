@@ -217,6 +217,91 @@ describe('parsePluginManifest', () => {
       contributions: { upstream: [] },
     })).toThrow();
   });
+
+  test('validates contributions.scheduledJobs ownership, intervalMs, descriptions, uniqueness, strictness, and server entry requirement', () => {
+    const { web: _web, ...serverOnlyBase } = validManifest();
+    const parsed = parsePluginManifest({
+      ...serverOnlyBase,
+      contributions: {
+        scheduledJobs: [
+          {
+            id: 'acme.custom-upstream:refresh-cache',
+            intervalMs: 60_000,
+            description: '  Refresh cached tokens  ',
+          },
+          {
+            id: 'acme.custom-upstream:prune',
+            intervalMs: 1,
+          },
+        ],
+      },
+    });
+    expect(parsed.contributions.scheduledJobs).toEqual([
+      {
+        id: 'acme.custom-upstream:refresh-cache',
+        intervalMs: 60_000,
+        description: 'Refresh cached tokens',
+      },
+      {
+        id: 'acme.custom-upstream:prune',
+        intervalMs: 1,
+      },
+    ]);
+
+    // Reject bare or foreign-owned job ids.
+    expect(() => parsePluginManifest({
+      ...serverOnlyBase,
+      contributions: { scheduledJobs: [{ id: 'refresh-cache', intervalMs: 60_000 }] },
+    })).toThrow();
+    expect(() => parsePluginManifest({
+      ...serverOnlyBase,
+      contributions: { scheduledJobs: [{ id: 'other.plugin:refresh-cache', intervalMs: 60_000 }] },
+    })).toThrow();
+
+    // Reject duplicate job ids.
+    expect(() => parsePluginManifest({
+      ...serverOnlyBase,
+      contributions: {
+        scheduledJobs: [
+          { id: 'acme.custom-upstream:dup', intervalMs: 60_000 },
+          { id: 'acme.custom-upstream:dup', intervalMs: 120_000 },
+        ],
+      },
+    })).toThrow();
+
+    // Reject non-positive, fractional, or non-safe integer intervalMs.
+    for (const badInterval of [0, -100, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(() => parsePluginManifest({
+        ...serverOnlyBase,
+        contributions: {
+          scheduledJobs: [{ id: 'acme.custom-upstream:bad-interval', intervalMs: badInterval }],
+        },
+      })).toThrow();
+    }
+
+    // Reject blank description and unknown fields (.strict()).
+    expect(() => parsePluginManifest({
+      ...serverOnlyBase,
+      contributions: {
+        scheduledJobs: [{ id: 'acme.custom-upstream:blank-desc', intervalMs: 1_000, description: '   ' }],
+      },
+    })).toThrow();
+    expect(() => parsePluginManifest({
+      ...serverOnlyBase,
+      contributions: {
+        scheduledJobs: [{ id: 'acme.custom-upstream:extra', intervalMs: 1_000, extra: true }],
+      },
+    })).toThrow();
+
+    // Reject web-only plugin declaring non-empty scheduledJobs without a server entry.
+    const { server: _server, ...webOnlyBase } = validManifest();
+    expect(() => parsePluginManifest({
+      ...webOnlyBase,
+      contributions: {
+        scheduledJobs: [{ id: 'acme.custom-upstream:no-server', intervalMs: 1_000 }],
+      },
+    })).toThrow();
+  });
 });
 
 describe('readUnsupportedManifestSchemaVersion', () => {

@@ -980,4 +980,52 @@ describe('PluginManager', () => {
     expect(await repo.pluginStorage.fileList('alpha-storage', {}, 0)).toEqual([]);
     expect(await fileStore.get(alphaBlobKey)).toBeNull();
   });
+
+  test('prunes stale plugin_scheduled_jobs rows on update and deletes all rows on uninstall', async () => {
+    const v1Archive = packArchive(makeManifest({
+      id: 'acme-jobs',
+      version: '1.0.0',
+      contributions: {
+        upstreams: [{ kind: 'acme-jobs:acme', displayName: 'Acme' }],
+        scheduledJobs: [
+          { id: 'acme-jobs:keep', intervalMs: 60_000 },
+          { id: 'acme-jobs:drop', intervalMs: 60_000 },
+        ],
+      },
+    }));
+    const v2Archive = packArchive(makeManifest({
+      id: 'acme-jobs',
+      version: '2.0.0',
+      contributions: {
+        upstreams: [{ kind: 'acme-jobs:acme', displayName: 'Acme' }],
+        scheduledJobs: [
+          { id: 'acme-jobs:keep', intervalMs: 60_000 },
+        ],
+      },
+    }));
+
+    initPluginServerLoader(createInMemoryLoader({
+      'acme-jobs': ctx => ctx.registerItem('acme-jobs:acme'),
+    }, evictSpy));
+
+    await manager.installOrUpdate(v1Archive, repo, fileStore);
+    await repo.pluginScheduledJobs.tryClaim('acme-jobs', 'acme-jobs:keep', 1_000, 2_000, 60_000);
+    await repo.pluginScheduledJobs.markFinished('acme-jobs', 'acme-jobs:keep', 1_200, null);
+    await repo.pluginScheduledJobs.tryClaim('acme-jobs', 'acme-jobs:drop', 1_000, 2_000, 60_000);
+    await repo.pluginScheduledJobs.markFinished('acme-jobs', 'acme-jobs:drop', 1_300, null);
+
+    await manager.installOrUpdate(v2Archive, repo, fileStore);
+    expect(await repo.pluginScheduledJobs.listByPlugin('acme-jobs')).toEqual([
+      {
+        pluginId: 'acme-jobs',
+        jobId: 'acme-jobs:keep',
+        lastRunAt: 1_200,
+        lockedUntil: null,
+        lastError: null,
+      },
+    ]);
+
+    await manager.uninstall('acme-jobs', repo, fileStore);
+    expect(await repo.pluginScheduledJobs.listByPlugin('acme-jobs')).toEqual([]);
+  });
 });

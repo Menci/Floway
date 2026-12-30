@@ -28,6 +28,7 @@ export {
   type FlowayPluginWebConfig,
 } from './config.ts';
 export type {
+  ScheduledJobsPluginContext,
   UpstreamPluginContext,
   UpstreamWebPluginContext,
 } from './context.ts';
@@ -80,6 +81,9 @@ export {
   type PluginModule,
   type PluginOverallStatus,
   type PluginRuntimeReport,
+  type PluginScheduledJobContext,
+  type PluginScheduledJobContributionEntry,
+  type PluginScheduledJobHandler,
   type PluginSdkMeta,
   type PluginServerContext,
   type PluginServerStatus,

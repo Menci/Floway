@@ -49,6 +49,7 @@ import type {
   PerformanceOverviewQueryOptions,
   PerformanceSliceQuery,
   PluginFileDeleteResult,
+  PluginScheduledJobsRepo,
   PluginsRepo,
   PluginStorageRepo,
   ProxyBackoffRepo,
@@ -79,6 +80,7 @@ import type {
   StoredPluginFileEntry,
   StoredPluginKvEntry,
   StoredPluginRecord,
+  StoredPluginScheduledJob,
   StoredUpstreamMeta,
   StoredUpstreamRecord,
   UpstreamCatalogFilter,
@@ -2651,6 +2653,96 @@ class MemoryPluginStorageRepo implements PluginStorageRepo {
   }
 }
 
+class MemoryPluginScheduledJobsRepo implements PluginScheduledJobsRepo {
+  private readonly jobs = new Map<string, Map<string, StoredPluginScheduledJob>>();
+
+  tryClaim(
+    pluginId: string,
+    jobId: string,
+    nowMs: number,
+    lockUntilMs: number,
+    intervalMs: number,
+  ): Promise<boolean> {
+    let bucket = this.jobs.get(pluginId);
+    if (bucket === undefined) {
+      bucket = new Map();
+      this.jobs.set(pluginId, bucket);
+    }
+    const existing = bucket.get(jobId);
+    if (existing === undefined) {
+      bucket.set(jobId, {
+        pluginId,
+        jobId,
+        lastRunAt: null,
+        lockedUntil: lockUntilMs,
+        lastError: null,
+      });
+      return Promise.resolve(true);
+    }
+    const dueBeforeMs = nowMs - intervalMs;
+    const isDue = existing.lastRunAt === null || existing.lastRunAt <= dueBeforeMs;
+    const isUnlocked = existing.lockedUntil === null || existing.lockedUntil <= nowMs;
+    if (!isDue || !isUnlocked) {
+      return Promise.resolve(false);
+    }
+    bucket.set(jobId, { ...existing, lockedUntil: lockUntilMs });
+    return Promise.resolve(true);
+  }
+
+  markFinished(
+    pluginId: string,
+    jobId: string,
+    finishedAtMs: number,
+    lastError: string | null,
+  ): Promise<void> {
+    const bucket = this.jobs.get(pluginId);
+    const existing = bucket?.get(jobId);
+    if (existing === undefined) return Promise.resolve();
+    bucket!.set(jobId, {
+      ...existing,
+      lastRunAt: finishedAtMs,
+      lockedUntil: null,
+      lastError,
+    });
+    return Promise.resolve();
+  }
+
+  get(pluginId: string, jobId: string): Promise<StoredPluginScheduledJob | null> {
+    const existing = this.jobs.get(pluginId)?.get(jobId);
+    return Promise.resolve(existing ? { ...existing } : null);
+  }
+
+  listByPlugin(pluginId: string): Promise<StoredPluginScheduledJob[]> {
+    const bucket = this.jobs.get(pluginId);
+    if (bucket === undefined) return Promise.resolve([]);
+    return Promise.resolve(
+      [...bucket.values()]
+        .sort((a, b) => compareUtf8Bytes(a.jobId, b.jobId))
+        .map(entry => ({ ...entry })),
+    );
+  }
+
+  deleteStaleJobs(pluginId: string, activeJobIds: readonly string[]): Promise<void> {
+    if (activeJobIds.length === 0) {
+      this.jobs.delete(pluginId);
+      return Promise.resolve();
+    }
+    const bucket = this.jobs.get(pluginId);
+    if (bucket === undefined) return Promise.resolve();
+    const activeSet = new Set(activeJobIds);
+    for (const jobId of [...bucket.keys()]) {
+      if (!activeSet.has(jobId)) bucket.delete(jobId);
+    }
+    if (bucket.size === 0) this.jobs.delete(pluginId);
+    return Promise.resolve();
+  }
+
+  deleteAllForPlugin(pluginId: string): Promise<void> {
+    this.jobs.delete(pluginId);
+    return Promise.resolve();
+  }
+}
+
 class MemoryExpirationSweepsRepo implements ExpirationSweepsRepo {
   private readonly rows = new Map<string, MemoryExpirationSweepRow>();
 
@@ -3092,6 +3184,7 @@ export class InMemoryRepo implements Repo {
   scheduledMaintenance: ScheduledMaintenanceRepo;
   agentSetup: AgentSetupRepository;
   plugins: PluginsRepo;
+  pluginScheduledJobs: PluginScheduledJobsRepo;
   pluginStorage: PluginStorageRepo;
 
   readUserDirectory(): Promise<UserDirectory> {
@@ -3173,6 +3266,7 @@ export class InMemoryRepo implements Repo {
     this.spilledFiles = new MemorySpilledFilesRepo();
     this.agentSetup = new MemoryAgentSetupRepo();
     this.plugins = new MemoryPluginsRepo();
+    this.pluginScheduledJobs = new MemoryPluginScheduledJobsRepo();
     this.pluginStorage = new MemoryPluginStorageRepo();
   }
 }

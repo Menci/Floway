@@ -369,6 +369,10 @@ export class PluginManager {
       };
 
       await this.persistArchiveAndRecord(existing, nextRecord, bytes, repo, fileStore);
+      if (existing !== null && unpacked.ok) {
+        const nextJobIds = (unpacked.archive.manifest.contributions.scheduledJobs ?? []).map(job => job.id);
+        await repo.pluginScheduledJobs.deleteStaleJobs(nextRecord.id, nextJobIds);
+      }
 
       let report: PluginRuntimeReport;
       if (!unpacked.ok) {
@@ -518,6 +522,7 @@ export class PluginManager {
       this.reports.delete(pluginId);
       this.webAssetCache.evictPlugin(pluginId);
       await loader.evictServerModule(existing.id, existing.sha256);
+      await repo.pluginScheduledJobs.deleteAllForPlugin(pluginId);
       const storageKeys = await repo.pluginStorage.deleteAllForPlugin(pluginId);
       await fileStore.deleteKeys([existing.archiveKey, ...storageKeys]);
     });

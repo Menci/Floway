@@ -304,4 +304,36 @@ describe('buildPluginArchive & checkPluginArchive', () => {
       rmSync(root, { recursive: true, force: true });
     }
   }, 30_000);
+
+  test('validates contributions.scheduledJobs in floway.plugin.ts including server entry requirement', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'floway-builder-scheduled-jobs-'));
+    try {
+      mkdirSync(join(root, 'src/web'), { recursive: true });
+      writeFileSync(join(root, 'src/web/index.tsx'), 'export const setup = () => {};\n', 'utf8');
+      writeFileSync(
+        join(root, 'floway.plugin.ts'),
+        [
+          "import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';",
+          'export default defineFlowayPlugin({',
+          "  id: 'acme.web-only-cron',",
+          "  name: 'Web Only Cron',",
+          "  version: '0.1.0',",
+          '  contributions: {',
+          "    scheduledJobs: [{ id: 'acme.web-only-cron:tick', intervalMs: 60_000 }],",
+          '  },',
+          "  web: { entry: './src/web/index.tsx' },",
+          '});',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+
+      await expect(buildPluginArchive({
+        configPath: join(root, 'floway.plugin.ts'),
+        writeArchive: false,
+      })).rejects.toThrow(/must also declare a server entry/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

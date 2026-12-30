@@ -96,6 +96,10 @@ const flowayPluginConfigSchema = z.object({
   .refine(
     config => config.server !== undefined || config.web !== undefined,
     { message: 'Plugin config must declare at least one of server or web entry' },
+  )
+  .refine(
+    config => (config.contributions.scheduledJobs?.length ?? 0) === 0 || config.server !== undefined,
+    { message: 'Plugin config declaring contributions.scheduledJobs must also declare a server entry' },
   );
 
 export const defineFlowayPlugin = <const T extends FlowayPluginConfig>(config: T): T => config;

@@ -10,7 +10,10 @@ import { createNodePluginServerLoader } from './src/plugin-server-loader.ts';
 import { startScheduledMaintenance } from './src/scheduled-maintenance.ts';
 import { createNodeFetchHandler, nodeWebDistDir } from './src/static-web.ts';
 import { createApp } from '@floway-dev/gateway';
-import { initPluginServerLoader } from '@floway-dev/gateway-plugins';
+import {
+  createPluginScheduledJobExecutor,
+  initPluginServerLoader,
+} from '@floway-dev/gateway-plugins';
 import { initRepo, SqlRepo } from '@floway-dev/gateway-repo';
 import {
   initBackgroundSchedulerResolver,
@@ -75,7 +78,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 }
 initPluginServerLoader(createNodePluginServerLoader(pluginCacheDir));
 
-const { app, pluginManager } = createApp();
+const { app, pluginManager, scheduledJobsRegistry } = createApp();
 await pluginManager.loadAllEnabled(repo, platform.fileStore);
 
 const fetch = createNodeFetchHandler(app.fetch, { distDir: nodeWebDistDir() });
@@ -83,7 +86,14 @@ const fetch = createNodeFetchHandler(app.fetch, { distDir: nodeWebDistDir() });
 const scheduleBackground = (promise: Promise<unknown>): void => {
   promise.catch(err => console.error('[scheduled-maintenance background]', err));
 };
-startScheduledMaintenance(() => runScheduledMaintenance(scheduledRuntimeLocation, scheduleBackground));
+const runPluginScheduledJob = createPluginScheduledJobExecutor(
+  pluginManager,
+  scheduledJobsRegistry,
+  () => ({ repo, fileStore: platform.fileStore }),
+);
+startScheduledMaintenance(() => runScheduledMaintenance(scheduledRuntimeLocation, scheduleBackground, {
+  runPluginScheduledJob,
+}));
 
 const server = createNodeHttpServer({ fetch, hostname });
 server.listen(port, hostname, () => {

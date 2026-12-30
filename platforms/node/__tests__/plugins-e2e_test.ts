@@ -1,6 +1,6 @@
 import '@floway-dev/gateway-runtime/testing/setup';
 
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -9,6 +9,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { createNodePluginServerLoader } from '../src/plugin-server-loader.ts';
 import { createApp } from '@floway-dev/gateway';
 import {
+  createPluginScheduledJobExecutor,
   initPluginServerLoader,
   resetPluginServerLoaderForTesting,
 } from '@floway-dev/gateway-plugins';
@@ -17,6 +18,8 @@ import {
   createAppTestHarness,
   MOCKED_FETCH_EGRESS,
 } from '@floway-dev/gateway-runtime/testing';
+import { runScheduledMaintenance } from '@floway-dev/gateway-scheduled';
+import { getFileStore } from '@floway-dev/platform';
 import {
   buildPluginArchive,
   initPluginProject,
@@ -28,7 +31,7 @@ import {
 import { withMockedFetch } from '@floway-dev/test-utils';
 import { upstreamRegistry } from '@floway-dev/upstream';
 
-const { app, pluginManager } = createApp();
+const { app, pluginManager, scheduledJobsRegistry } = createApp();
 
 const harness = createAppTestHarness({
   app,
@@ -553,5 +556,126 @@ describe('Node plugin system end-to-end', () => {
       { count: '2', prev: 'count=1;prev=none' },
       { count: '1', prev: 'none' },
     ]);
+  });
+
+  test('executes a compiled plugin scheduled job through runScheduledMaintenance with KV/file persistence, interval gating, update pruning, and uninstall cleanup', { timeout: 30_000 }, async () => {
+    const cacheDir = await makeTempDir('floway-e2e-jobs-cache-');
+    const workspaceRoot = await makeTempDir('floway-e2e-jobs-src-');
+    const pluginDir = join(workspaceRoot, 'acme-cron');
+
+    initPluginServerLoader(createNodePluginServerLoader(cacheDir));
+    const { adminKey, repo } = await harness.setupAppTest({ upstream: null });
+    const fileStore = getFileStore();
+
+    await mkdir(join(pluginDir, 'src/server'), { recursive: true });
+    const configPath = join(pluginDir, 'floway.plugin.ts');
+    const writePluginConfig = async (version: string, includeSecondaryJob: boolean): Promise<void> => {
+      const jobs = [
+        "{ id: 'acme.cron-e2e:heartbeat', intervalMs: 60_000, description: 'Record heartbeat counter' }",
+        ...(includeSecondaryJob ? ["{ id: 'acme.cron-e2e:secondary', intervalMs: 60_000 }"] : []),
+      ];
+      await writeFile(
+        configPath,
+        [
+          "import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';",
+          'export default defineFlowayPlugin({',
+          "  id: 'acme.cron-e2e',",
+          "  name: 'Acme Cron E2E',",
+          `  version: ${JSON.stringify(version)},`,
+          '  contributions: {',
+          `    scheduledJobs: [${jobs.join(', ')}],`,
+          '  },',
+          "  server: { entry: './src/server/index.ts' },",
+          '});',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+    };
+
+    const writeServerEntry = async (includeSecondaryJob: boolean): Promise<void> => {
+      await writeFile(
+        join(pluginDir, 'src/server/index.ts'),
+        [
+          "import type { ScheduledJobsPluginContext } from '@floway-dev/plugin-sdk';",
+          '',
+          'export const setup = (ctx: ScheduledJobsPluginContext): void => {',
+          "  ctx.registerScheduledJob('acme.cron-e2e:heartbeat', async jobCtx => {",
+          "    const runs = await jobCtx.kv.increment('runs', 1);",
+          "    await jobCtx.files.put('heartbeat.txt', `${runs}:${jobCtx.runtimeLocation ?? 'none'}`);",
+          '  });',
+          ...(includeSecondaryJob
+            ? [
+                "  ctx.registerScheduledJob('acme.cron-e2e:secondary', async jobCtx => {",
+                "    await jobCtx.kv.set('secondary', true);",
+                '  });',
+              ]
+            : []),
+          '};',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+    };
+
+    await writePluginConfig('0.1.0', true);
+    await writeServerEntry(true);
+    const builtV1 = await buildPluginArchive({ configPath, writeArchive: false });
+
+    const validateRes = await uploadPluginOctetStream(adminKey, builtV1.archiveBytes, '/api/plugins/validate');
+    expect(validateRes.status).toBe(200);
+    expect((await validateRes.json() as PluginRuntimeReport).status).toBe('active');
+
+    const installRes = await uploadPluginOctetStream(adminKey, builtV1.archiveBytes);
+    expect(installRes.status).toBe(201);
+    const installReport = await installRes.json() as PluginRuntimeReport;
+    expect(installReport.status).toBe('active');
+    expect(installReport.serverStatus).toBe('active');
+
+    const baseTime = Date.UTC(2026, 11, 30, 15, 0, 0);
+    vi.useFakeTimers({ now: baseTime });
+
+    const runPluginScheduledJob = createPluginScheduledJobExecutor(
+      pluginManager,
+      scheduledJobsRegistry,
+      () => ({ repo, fileStore }),
+    );
+
+    await runScheduledMaintenance('NODE-1', () => {}, { runPluginScheduledJob });
+    expect((await repo.pluginStorage.kvGet('acme.cron-e2e', 'runs', baseTime))?.valueJson).toBe('1');
+    expect((await repo.pluginStorage.kvGet('acme.cron-e2e', 'secondary', baseTime))?.valueJson).toBe('true');
+    const fileV1 = await repo.pluginStorage.fileGet('acme.cron-e2e', 'heartbeat.txt', baseTime);
+    expect(new TextDecoder().decode((await fileStore.get(fileV1!.storageKey))!)).toBe('1:NODE-1');
+
+    // Non-due tick skips execution.
+    vi.advanceTimersByTime(30_000);
+    await runScheduledMaintenance('NODE-1', () => {}, { runPluginScheduledJob });
+    expect((await repo.pluginStorage.kvGet('acme.cron-e2e', 'runs', Date.now()))?.valueJson).toBe('1');
+
+    // Due tick after intervalMs runs again.
+    vi.advanceTimersByTime(30_000);
+    await runScheduledMaintenance('NODE-2', () => {}, { runPluginScheduledJob });
+    expect((await repo.pluginStorage.kvGet('acme.cron-e2e', 'runs', Date.now()))?.valueJson).toBe('2');
+    const fileV2 = await repo.pluginStorage.fileGet('acme.cron-e2e', 'heartbeat.txt', Date.now());
+    expect(new TextDecoder().decode((await fileStore.get(fileV2!.storageKey))!)).toBe('2:NODE-2');
+
+    // Update removing secondary job prunes its persisted plugin_scheduled_jobs row.
+    vi.useRealTimers();
+    await writePluginConfig('0.2.0', false);
+    await writeServerEntry(false);
+    const builtV2 = await buildPluginArchive({ configPath, writeArchive: false });
+    const upgradeRes = await uploadPluginOctetStream(adminKey, builtV2.archiveBytes);
+    expect(upgradeRes.status).toBe(200);
+    expect((await repo.pluginScheduledJobs.listByPlugin('acme.cron-e2e')).map(row => row.jobId)).toEqual([
+      'acme.cron-e2e:heartbeat',
+    ]);
+
+    // Uninstall removes all remaining scheduled job rows.
+    const deleteRes = await harness.requestApp('/api/plugins/acme.cron-e2e', {
+      method: 'DELETE',
+      headers: { 'x-floway-admin-key': adminKey },
+    });
+    expect(deleteRes.status).toBe(200);
+    expect(await repo.pluginScheduledJobs.listByPlugin('acme.cron-e2e')).toEqual([]);
   });
 });

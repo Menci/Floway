@@ -37,6 +37,7 @@ export {
   PLUGIN_MANIFEST_SCHEMA_VERSION,
   pluginManifestSchema,
   pluginMetadataFields,
+  pluginScheduledJobContributionSchema,
   pluginUpstreamContributionSchema,
   readUnsupportedManifestSchemaVersion,
   validatePluginContributionsOwnership,
@@ -44,6 +45,7 @@ export {
   type PluginHostCompat,
   type PluginInternalHostModules,
   type PluginManifest,
+  type PluginScheduledJobContributionEntry,
   type PluginServerEntry,
   type PluginUpstreamContribution,
   type PluginWebEntry,
@@ -70,6 +72,10 @@ export {
   parsePluginSdkMeta,
   type PluginSdkMeta,
 } from './sdk-meta.ts';
+export type {
+  PluginScheduledJobContext,
+  PluginScheduledJobHandler,
+} from './scheduled-jobs.ts';
 export type {
   PluginFileEntry,
   PluginFileMetadata,

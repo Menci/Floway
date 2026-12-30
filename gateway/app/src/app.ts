@@ -8,6 +8,8 @@ import {
 } from '@floway-dev/gateway-data-plane';
 import {
   PluginManager,
+  PluginScheduledJobsRegistry,
+  ScheduledJobsPluginDriver,
   type PluginManagerOptions,
 } from '@floway-dev/gateway-plugins';
 import { controlPlaneAuthMiddleware } from '@floway-dev/gateway-runtime';
@@ -27,8 +29,12 @@ export interface CreateAppOptions {
 // through the Hono RPC client.
 export const createApp = (options?: CreateAppOptions) => {
   const registry = createUpstreamControlPlaneRegistry(BUILTIN_UPSTREAM_REGISTRATIONS);
+  const scheduledJobsRegistry = new PluginScheduledJobsRegistry();
   const pluginManager = new PluginManager(
-    [new UpstreamPluginDriver(registry)],
+    [
+      new UpstreamPluginDriver(registry),
+      new ScheduledJobsPluginDriver(scheduledJobsRegistry),
+    ],
     {
       ...options?.pluginManagerOptions,
       hostImport: HOST_SERVER_IMPORT,
@@ -43,5 +49,5 @@ export const createApp = (options?: CreateAppOptions) => {
   // Require credentials before reporting 404 on unmatched paths so
   // unauthenticated probes cannot enumerate routes.
   app.all('*', controlPlaneAuthMiddleware, c => c.notFound());
-  return { app, pluginManager };
+  return { app, pluginManager, scheduledJobsRegistry };
 };
