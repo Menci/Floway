@@ -1,9 +1,13 @@
 import { describe, expect, test } from 'vitest';
 
 import {
+  collectDeclaredHostContractTypes,
+  collectRequiredHostContractTypes,
   computePluginOverallStatus,
   computeServerCompatFingerprint,
   evaluateHostCompatSide,
+  HOST_COMPAT_TABLE,
+  isInternalHostModule,
   type HostCompatTable,
 } from '../src/index.ts';
 
@@ -218,5 +222,102 @@ describe('computeServerCompatFingerprint', () => {
       hostWithHttp,
     );
     expect(undeclaredInternalFp).not.toBe(declaredInternalFp);
+  });
+});
+
+describe('host contract type registry & compatibility evaluation', () => {
+  test('collectRequiredHostContractTypes includes base contracts always and contribution contracts only when declared', () => {
+    const minimalServer = collectRequiredHostContractTypes('server', {});
+    expect(Object.keys(minimalServer)).toEqual(['@floway-dev/gateway-plugins-shared']);
+    expect([...minimalServer['@floway-dev/gateway-plugins-shared']!].sort()).toEqual([
+      'PluginBaseContext',
+      'PluginModule',
+    ]);
+
+    const emptyUpstreamsServer = collectRequiredHostContractTypes('server', { upstreams: [] });
+    expect(Object.keys(emptyUpstreamsServer)).toEqual(['@floway-dev/gateway-plugins-shared']);
+
+    const withUpstreamsServer = collectRequiredHostContractTypes('server', {
+      upstreams: [{ kind: 'acme.demo:demo', displayName: 'Demo' }],
+    });
+    expect(Object.keys(withUpstreamsServer).sort()).toEqual([
+      '@floway-dev/gateway-plugins-shared',
+      '@floway-dev/upstream',
+      '@floway-dev/upstream-control-plane',
+    ]);
+    expect(withUpstreamsServer['@floway-dev/upstream']?.has('UpstreamRegistration')).toBe(true);
+    expect(withUpstreamsServer['@floway-dev/upstream-control-plane']?.has('AnyUpstreamControlPlaneRegistration')).toBe(true);
+
+    const withUpstreamsWeb = collectRequiredHostContractTypes('web', {
+      upstreams: [{ kind: 'acme.demo:demo', displayName: 'Demo' }],
+    });
+    expect(Object.keys(withUpstreamsWeb).sort()).toEqual([
+      '@floway-dev/gateway-plugins-shared',
+      '@floway-dev/upstream-web',
+    ]);
+    expect(withUpstreamsWeb['@floway-dev/upstream-web']?.has('UpstreamWebRegistration')).toBe(true);
+
+    for (const side of ['server', 'web'] as const) {
+      for (const specifier of Object.keys(collectDeclaredHostContractTypes(side))) {
+        expect(isInternalHostModule(side, specifier)).toBe(false);
+      }
+    }
+  });
+
+  test('evaluateHostCompatSide and computeServerCompatFingerprint handle contract-type-only packages without internal-module errors', () => {
+    const sharedSymbols = HOST_COMPAT_TABLE.packages['@floway-dev/gateway-plugins-shared']!;
+    const manifest = {
+      hostCompat: {
+        hostContractEpoch: HOST_COMPAT_TABLE.hostContractEpoch,
+        server: {
+          '@floway-dev/gateway-plugins-shared': {
+            PluginBaseContext: sharedSymbols.PluginBaseContext!,
+          },
+        },
+      },
+    };
+
+    expect(evaluateHostCompatSide('server', manifest, HOST_COMPAT_TABLE)).toEqual([]);
+
+    const driftedTable: HostCompatTable = {
+      ...HOST_COMPAT_TABLE,
+      packages: {
+        ...HOST_COMPAT_TABLE.packages,
+        '@floway-dev/gateway-plugins-shared': {
+          ...sharedSymbols,
+          PluginBaseContext: '0000000000',
+        },
+      },
+    };
+    expect(evaluateHostCompatSide('server', manifest, driftedTable)).toEqual([
+      expect.objectContaining({
+        side: 'server',
+        severity: 'warning',
+        code: 'HOST_SYMBOL_SIGNATURE_CHANGED',
+        packageName: '@floway-dev/gateway-plugins-shared',
+        symbolName: 'PluginBaseContext',
+      }),
+    ]);
+    expect(computeServerCompatFingerprint(manifest, driftedTable)).not.toBe(
+      computeServerCompatFingerprint(manifest, HOST_COMPAT_TABLE),
+    );
+
+    const { PluginBaseContext: _removed, ...sharedWithoutBase } = sharedSymbols;
+    const removedTable: HostCompatTable = {
+      ...HOST_COMPAT_TABLE,
+      packages: {
+        ...HOST_COMPAT_TABLE.packages,
+        '@floway-dev/gateway-plugins-shared': sharedWithoutBase,
+      },
+    };
+    expect(evaluateHostCompatSide('server', manifest, removedTable)).toEqual([
+      expect.objectContaining({
+        side: 'server',
+        severity: 'error',
+        code: 'MISSING_HOST_SYMBOL',
+        packageName: '@floway-dev/gateway-plugins-shared',
+        symbolName: 'PluginBaseContext',
+      }),
+    ]);
   });
 });

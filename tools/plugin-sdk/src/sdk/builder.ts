@@ -17,6 +17,7 @@ import {
 import { getDefaultHostCompatTable } from './host-compat-default.ts';
 import { resolveSdkPackageRoot } from './sdk-root.ts';
 import {
+  collectRequiredHostContractTypes,
   formatPluginArchiveFilename,
   HOST_SERVER_MODULE_LEVELS,
   HOST_WEB_MODULE_LEVELS,
@@ -24,6 +25,7 @@ import {
   parsePluginManifest,
   PLUGIN_ARCHIVE_EXTENSION,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
+  type HostCompatTable,
   type PluginContributions,
   type PluginInternalHostModules,
   type PluginLocalizedText,
@@ -291,13 +293,32 @@ const buildPluginSide = async (params: {
   };
 };
 
-const buildSideHostCompat = async (
+const buildSideHostCompat = (
   side: PluginSide,
   importedSymbols: Readonly<Record<string, ReadonlySet<string>>>,
-): Promise<Readonly<Record<string, Readonly<Record<string, string>>>>> => {
-  const hostCompatTable = await getDefaultHostCompatTable();
+  contributions: PluginContributions,
+  hostCompatTable: HostCompatTable,
+): Readonly<Record<string, Readonly<Record<string, string>>>> => {
+  const requiredSymbols = new Map<string, Set<string>>();
+
+  const addSymbols = (source: Readonly<Record<string, ReadonlySet<string>>>): void => {
+    for (const [specifier, symbols] of Object.entries(source)) {
+      let set = requiredSymbols.get(specifier);
+      if (set === undefined) {
+        set = new Set<string>();
+        requiredSymbols.set(specifier, set);
+      }
+      for (const symbolName of symbols) {
+        set.add(symbolName);
+      }
+    }
+  };
+
+  addSymbols(importedSymbols);
+  addSymbols(collectRequiredHostContractTypes(side, contributions));
+
   const result: Record<string, Record<string, string>> = {};
-  for (const specifier of Object.keys(importedSymbols).sort(compareCodeUnits)) {
+  for (const specifier of [...requiredSymbols.keys()].sort(compareCodeUnits)) {
     if (!Object.hasOwn(hostCompatTable.packages, specifier)) {
       throw new Error(
         `Host compat table has no entry for ${side} package "${specifier}". `
@@ -306,10 +327,10 @@ const buildSideHostCompat = async (
     }
     const hostSymbols = hostCompatTable.packages[specifier]!;
     const symbolMap: Record<string, string> = {};
-    for (const symbolName of [...importedSymbols[specifier]!].sort(compareCodeUnits)) {
+    for (const symbolName of [...requiredSymbols.get(specifier)!].sort(compareCodeUnits)) {
       if (!Object.hasOwn(hostSymbols, symbolName)) {
         throw new Error(
-          `Host compat table for "${specifier}" has no entry for imported ${side} symbol "${symbolName}".`,
+          `Host compat table for "${specifier}" has no entry for required ${side} symbol "${symbolName}".`,
         );
       }
       symbolMap[symbolName] = hostSymbols[symbolName]!;
@@ -460,7 +481,12 @@ export const compilePluginSpec = async (spec: PluginBuildSpec): Promise<BuildPlu
       serverOut.capture.importedSymbols,
       spec.internalHostModules?.server,
     );
-    serverCompat = await buildSideHostCompat('server', serverOut.capture.importedSymbols);
+    serverCompat = buildSideHostCompat(
+      'server',
+      serverOut.capture.importedSymbols,
+      spec.contributions,
+      hostCompatTable,
+    );
   } else if ((spec.internalHostModules?.server?.length ?? 0) > 0) {
     throw new Error('internalHostModules.server cannot be declared when no server entry is configured.');
   }
@@ -480,7 +506,12 @@ export const compilePluginSpec = async (spec: PluginBuildSpec): Promise<BuildPlu
       webOut.capture.importedSymbols,
       spec.internalHostModules?.web,
     );
-    webCompat = await buildSideHostCompat('web', webOut.capture.importedSymbols);
+    webCompat = buildSideHostCompat(
+      'web',
+      webOut.capture.importedSymbols,
+      spec.contributions,
+      hostCompatTable,
+    );
 
     const styleCss = await generatePluginWebCss(
       spec.web.sourceDir,
