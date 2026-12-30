@@ -6,7 +6,6 @@ import {
   INBOUND_HTTP_RESPONSE,
   inboundHttpResponseValue,
   readHttpRequestStage,
-  serializeBufferedHttpResponseBody,
   type InboundHttpBodyReadError,
   type InboundHttpRequestBody,
   type InboundHttpResponseValue,
@@ -80,7 +79,7 @@ describe('readHttpRequestStage', () => {
     const jsonParsed = await decode('{"big":9007199254740993,"ok":true}', 'application/json');
     expect(jsonParsed.kind).toBe('json');
     if (jsonParsed.kind !== 'json') throw new Error('expected json body');
-    expect(textDecoder.decode(serializeBufferedHttpResponseBody(jsonParsed)!)).toBe('{"big":9007199254740993,"ok":true}');
+    expect(textDecoder.decode(encodeJsonBody(jsonParsed.value))).toBe('{"big":9007199254740993,"ok":true}');
 
     expect(await decode('{broken', 'application/json')).toEqual({ kind: 'invalid-json' });
     expect(await decode('   \n\t ', 'application/json')).toEqual({ kind: 'invalid-json' });

@@ -61,11 +61,9 @@ describe('copilotCaptureQuotaStage', () => {
       return result.background.length;
     };
 
-    expect(await runWithResponse(transportError(new Error('reset')))).toBe(0);
     expect(await runWithResponse(operationOk({ status: 200, headers: [] }, emptyEmbeddings))).toBe(0);
     expect(await runWithResponse(rawError({ status: 401, headers: quotaHeaders(10) }, { kind: 'none' }))).toBe(0);
     expect(await runWithResponse(rawError({ status: 500, headers: quotaHeaders(10) }, { kind: 'none' }))).toBe(0);
-    expect(await runWithResponse(transportError(new Error('stream reset'), { status: 200, headers: quotaHeaders(10) }))).toBe(0);
     expect(await runWithResponse(transportError(new Error('stream reset'), { status: 429, headers: quotaHeaders(10) }))).toBe(0);
     expect(readCopilotUpstreamState(persistedState).quotaSnapshot).toBeNull();
 

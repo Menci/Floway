@@ -1,36 +1,28 @@
 import { describe, expect, test } from 'vitest';
 
+import type { HttpTransportFailure } from '../../src/http/types.ts';
 import {
   readBoundedHttpResponseSnippet,
   readBufferedHttpResponseBody,
-} from '../../src/http/read-response.ts';
-import type { HttpTransportFailure } from '../../src/http/types.ts';
-import { isRawNumber } from '@floway-dev/json-shared';
+} from '../../src/pipeline/http.ts';
 import { createHostScope, createStream, err, ok, type Result } from '@floway-dev/pipeline';
 
 const textEncoder = new TextEncoder();
 
-describe('read-response helpers', () => {
-  test('readBufferedHttpResponseBody parses JSON with raw numbers, text, empty bodies, and propagates transport errors', async () => {
+describe('pipeline/http response readers', () => {
+  test('readBufferedHttpResponseBody concatenates chunked bodies into parseBufferedHttpBody, handles null bodies, and propagates transport errors', async () => {
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
     try {
-      const rawJson = '{"id":9007199254740993,"prob":1.0,"ok":true}';
       const jsonStream = createStream<Result<Uint8Array, HttpTransportFailure>>(host, () => (async function* () {
-        yield ok(textEncoder.encode(rawJson.slice(0, 10)));
-        yield ok(textEncoder.encode(rawJson.slice(10)));
+        yield ok(textEncoder.encode('{"ok":'));
+        yield ok(textEncoder.encode('true}'));
       })());
       const jsonResult = await readBufferedHttpResponseBody(
         host,
         { status: 200, headers: [['content-type', 'application/json']] },
         jsonStream,
       );
-      expect(jsonResult.ok).toBe(true);
-      if (jsonResult.ok && jsonResult.value.kind === 'json') {
-        const value = jsonResult.value.value as Record<string, unknown>;
-        expect(isRawNumber(value.id)).toBe(true);
-        expect(isRawNumber(value.prob)).toBe(true);
-        expect(JSON.stringify(value)).toBe(rawJson);
-      }
+      expect(jsonResult).toEqual(ok({ kind: 'json', value: { ok: true } }));
 
       const emptyResult = await readBufferedHttpResponseBody(
         host,

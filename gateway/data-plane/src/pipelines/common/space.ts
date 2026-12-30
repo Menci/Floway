@@ -14,8 +14,8 @@ import type {
   HttpMultipartPart,
 } from '@floway-dev/protocols/common';
 import type {
-  AbortedFailure,
   HttpResponseHead,
+  HttpTransportFailure,
   OperationError,
   OperationOk,
   OperationResponse,
@@ -62,8 +62,7 @@ export type InboundHttpRequestBody =
 // Inbound HTTP entry boundary: `inbound.http.raw` carries the lazy request
 // byte stream that `read-http-request` consumes into `inbound.http.body`
 // before protocol-specific `parse-http` runs; `inbound.http.response` carries
-// the wire HTTP response head and pure byte or byte-stream body directly to
-// the HTTP host opposite `outbound.http.response`.
+// the wire-byte response to the HTTP host opposite `outbound.http.response`.
 export interface InboundHttpRequest {
   'inbound.http.url': string;
   'inbound.http.method': string;
@@ -75,7 +74,7 @@ export type InboundProtocolResponse = Result<OperationOk<unknown>, OperationErro
 
 export type InboundHttpResponseBody =
   | Uint8Array
-  | Stream<Uint8Array, AbortedFailure>
+  | Stream<Uint8Array, HttpTransportFailure>
   | null;
 
 export interface InboundHttpResponseValue {

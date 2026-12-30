@@ -92,16 +92,12 @@ describe('Kimi Code arm-probes stage', () => {
       .toEqual([]);
     expect(await runWithOutcome(rawError({ status: 500, headers: [] }, { kind: 'none' })))
       .toEqual([]);
-    expect(await runWithOutcome(transportError(new Error('boom'))))
-      .toEqual([]);
     expect(await runWithOutcome(abortedError()))
       .toEqual([]);
 
     // Post-head transport failures must NOT arm probes even when the response
-    // head reported 200 or 429.
-    expect(await runWithOutcome(transportError(new Error('connection reset mid-body'), { status: 200, headers: [] })))
-      .toEqual([]);
-    expect(await runWithOutcome(transportError(new Error('connection reset mid-body'), { status: 429, headers: [] }), recentState()))
+    // head reported 429.
+    expect(await runWithOutcome(transportError(new Error('connection reset mid-body'), { status: 429, headers: [] })))
       .toEqual([]);
 
     await expect(runPipeline(

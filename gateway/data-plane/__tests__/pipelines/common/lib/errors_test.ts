@@ -6,7 +6,7 @@ import {
   protocolError,
   renderOperationErrorResponse,
 } from '../../../../src/pipelines/common/lib/errors.ts';
-import { jsonResponseHeaders } from '../../../../src/pipelines/common/lib/http-response.ts';
+import { encodeBufferedHttpResponseValue } from '../../../../src/pipelines/common/lib/http-response.ts';
 import { HttpTransportError } from '@floway-dev/http';
 import { encodeJsonBody, parseJSONWithRawNumbers } from '@floway-dev/json-shared';
 import { openaiErrorBody } from '@floway-dev/protocols/common';
@@ -39,7 +39,7 @@ describe('common/errors', () => {
     expect(jsonRendered.body.kind).toBe('json');
     if (jsonRendered.body.kind !== 'json') throw new Error('expected json body');
     expect(textDecoder.decode(encodeJsonBody(jsonRendered.body.value))).toBe('{"id":9007199254740993,"error":{"message":"slow down"}}');
-    const jsonHeaders = jsonResponseHeaders(jsonRendered.head);
+    const jsonHeaders = encodeBufferedHttpResponseValue(jsonRendered.head, jsonRendered.body).head.headers;
     expect(jsonHeaders).toContainEqual(['content-type', 'application/json; charset=utf-8']);
     expect(jsonHeaders).toContainEqual(['retry-after', '30']);
     expect(jsonHeaders.some(([name]) => name.toLowerCase() === 'set-cookie')).toBe(false);
@@ -57,7 +57,7 @@ describe('common/errors', () => {
       { wrapNonJson: text => ({ error: { message: text } }) },
     );
     expect(normalizedJson.head.status).toBe(400);
-    expect(jsonResponseHeaders(normalizedJson.head)).toContainEqual(['content-type', 'application/json']);
+    expect(encodeBufferedHttpResponseValue(normalizedJson.head, normalizedJson.body).head.headers).toContainEqual(['content-type', 'application/json']);
     expect(normalizedJson.body).toEqual({ kind: 'json', value: { error: { message: 'bad' } } });
   });
 
@@ -84,7 +84,7 @@ describe('common/errors', () => {
     );
     expect(protocolRendered.head.status).toBe(404);
     expect(protocolRendered.head.headers).toEqual([['x-trace', 'p1']]);
-    expect(jsonResponseHeaders(protocolRendered.head)).toEqual([
+    expect(encodeBufferedHttpResponseValue(protocolRendered.head, protocolRendered.body).head.headers).toEqual([
       ['x-trace', 'p1'],
       ['content-type', 'application/json'],
     ]);
@@ -109,7 +109,7 @@ describe('common/errors', () => {
 
     expect(htmlRendered.head.status).toBe(503);
     expect(htmlRendered.head.headers).toEqual([['x-trace', 'abc']]);
-    expect(jsonResponseHeaders(htmlRendered.head)).toEqual([
+    expect(encodeBufferedHttpResponseValue(htmlRendered.head, htmlRendered.body).head.headers).toEqual([
       ['x-trace', 'abc'],
       ['content-type', 'application/json'],
     ]);
@@ -133,7 +133,7 @@ describe('common/errors', () => {
 
     expect(emptyRendered.head.status).toBe(504);
     expect(emptyRendered.head.headers).toEqual([['x-gateway-hop', 'edge-1']]);
-    expect(jsonResponseHeaders(emptyRendered.head)).toEqual([
+    expect(encodeBufferedHttpResponseValue(emptyRendered.head, emptyRendered.body).head.headers).toEqual([
       ['x-gateway-hop', 'edge-1'],
       ['content-type', 'application/json'],
     ]);
@@ -154,7 +154,7 @@ describe('common/errors', () => {
     );
     expect(bytesRendered.head.status).toBe(502);
     expect(bytesRendered.head.headers).toEqual([['x-trace', 'bin']]);
-    expect(jsonResponseHeaders(bytesRendered.head)).toEqual([
+    expect(encodeBufferedHttpResponseValue(bytesRendered.head, bytesRendered.body).head.headers).toEqual([
       ['x-trace', 'bin'],
       ['content-type', 'application/json'],
     ]);

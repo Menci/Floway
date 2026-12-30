@@ -36,24 +36,24 @@ export const chatgptOpenAIResponsesEnsureSseContentTypeStage = defineStep({
   execute: async (req, scope) => {
     const res = await scope.next(req);
     if (req.action !== 'generate') return res;
-    const rawResult = res['outbound.http.response'];
-    if (!rawResult.ok) return res;
+    const httpResult = res['outbound.http.response'];
+    if (!httpResult.ok) return res;
 
-    const raw = rawResult.value;
-    if (raw.head.status < 200 || raw.head.status >= 300) return res;
+    const { head, body } = httpResult.value;
+    if (head.status < 200 || head.status >= 300) return res;
 
-    const existing = getHeader(raw.head.headers, 'content-type');
+    const existing = getHeader(head.headers, 'content-type');
     if (existing !== undefined && existing.trim() !== '') return res;
 
-    const head = {
-      status: raw.head.status,
-      headers: setHeader(raw.head.headers, 'content-type', 'text/event-stream'),
+    const updatedHead = {
+      status: head.status,
+      headers: setHeader(head.headers, 'content-type', 'text/event-stream'),
     };
     return {
       ...res,
-      'outbound.http.response': raw.body === null
-        ? ok({ head, body: null })
-        : carryResources(ok({ head, body: raw.body }), raw.body),
+      'outbound.http.response': body === null
+        ? ok({ head: updatedHead, body: null })
+        : carryResources(ok({ head: updatedHead, body }), body),
     };
   },
 });

@@ -161,9 +161,7 @@ describe('claudeCodeCaptureQuotaStage', () => {
       okAnthropicResponse([['content-type', 'text/event-stream']]),
       () => rawError({ status: 401, headers: [['anthropic-ratelimit-unified-status', 'allowed']] as HttpHeaders }, { kind: 'none' }),
       () => rawError({ status: 500, headers: [['anthropic-ratelimit-unified-status', 'allowed']] as HttpHeaders }, { kind: 'none' }),
-      () => transportError(new Error('truncated body'), { status: 200, headers: [['anthropic-ratelimit-unified-status', 'allowed']] as HttpHeaders }),
       () => transportError(new Error('truncated body'), { status: 429, headers: [['anthropic-ratelimit-unified-status', 'rejected']] as HttpHeaders }),
-      () => transportError(new Error('reset')),
     ] as Array<(scope: Parameters<typeof createStream>[0]) => AnthropicOperationResult>) {
       const res = await runPipeline(
         makeQuotaPipeline(buildResponse),

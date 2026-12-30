@@ -40,10 +40,8 @@ export {
   type EditMime,
 } from './lib/image-bytes.ts';
 export {
-  encodeBufferedHttpResponse,
   inboundHttpResponseValue,
   jsonErrorHttpResponse,
-  serializeBufferedHttpResponseBody,
   toOwnedBytes,
 } from './lib/http-response.ts';
 export {
@@ -97,12 +95,10 @@ export {
   type GatewayWebSocketServices,
   type InboundHttpBodyReadError,
   type InboundHttpBufferedResponse,
-  type InboundHttpBufferedResponseValue,
   type InboundHttpRawBody,
   type InboundHttpRequest,
   type InboundHttpRequestBody,
   type InboundHttpResponse,
-  type InboundHttpResponseBody,
   type InboundHttpResponseValue,
   type InboundProtocolResponse,
   type InboundWebSocketRequest,

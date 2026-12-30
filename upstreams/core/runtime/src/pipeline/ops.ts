@@ -211,7 +211,7 @@ export type ProtocolStreamOp = {
 export type ProtocolError<Op extends ProtocolOp> = ProtocolOpMap[Op]['error'];
 export type ProtocolOperationError<Op extends ProtocolOp> = OperationError<ProtocolError<Op>>;
 
-export interface DecodeProtocolScalarContext<Op extends ProtocolOp> {
+export interface DecodeProtocolContext<Op extends ProtocolOp> {
   readonly req: {
     readonly model: UpstreamModel;
     readonly payload: ProtocolOpMap[Op]['request']['payload'];
@@ -220,19 +220,15 @@ export interface DecodeProtocolScalarContext<Op extends ProtocolOp> {
 }
 
 export type DecodeProtocolStreamFn<Op extends ProtocolOp> = (
-  context: DecodeProtocolScalarContext<Op>,
+  context: DecodeProtocolContext<Op>,
 ) => (
   frames: AsyncIterable<Result<SseReadableFrame, HttpTransportFailure>>,
   signal: AbortSignal,
 ) => AsyncIterable<Result<ProtocolStreamEvent<Op>, OperationStreamError>>;
 
-export interface DecodeProtocolRawStreamContext<Op extends ProtocolOp> {
+export interface DecodeProtocolRawStreamContext<Op extends ProtocolOp>
+  extends DecodeProtocolContext<Op> {
   readonly scope: Scope;
-  readonly req: {
-    readonly model: UpstreamModel;
-    readonly payload: ProtocolOpMap[Op]['request']['payload'];
-  };
-  readonly head: HttpResponseHead;
   readonly body: Stream<Uint8Array, HttpTransportFailure> | null;
 }
 
@@ -242,42 +238,33 @@ export type DecodeProtocolRawStreamFn<Op extends ProtocolOp> = (
 
 export type DecodeProtocolScalarFn<Op extends ProtocolOp> = (
   body: BufferedHttpBody,
-  context: DecodeProtocolScalarContext<Op>,
+  context: DecodeProtocolContext<Op>,
 ) => Result<ProtocolScalarResponse<Op>, OperationError<never>>;
-
-interface RawStreamOnlyDecoders<Op extends ProtocolOp> {
-  readonly decodeStream?: DecodeProtocolStreamFn<Op>;
-  readonly decodeRawStream: DecodeProtocolRawStreamFn<Op>;
-}
-
-interface EventStreamOnlyDecoders<Op extends ProtocolOp> {
-  readonly decodeStream: DecodeProtocolStreamFn<Op>;
-  readonly decodeRawStream?: DecodeProtocolRawStreamFn<Op>;
-}
-
-interface ScalarOnlyDecoders<Op extends ProtocolOp> {
-  readonly decodeStream?: never;
-  readonly decodeRawStream?: never;
-  readonly decodeScalar: DecodeProtocolScalarFn<Op>;
-}
-
-interface DualStreamAndScalarDecoders<Op extends ProtocolOp> {
-  readonly decodeStream: DecodeProtocolStreamFn<Op>;
-  readonly decodeRawStream?: never;
-  readonly decodeScalar: DecodeProtocolScalarFn<Op>;
-}
-
-type StreamOnlyProtocolBodyDecoders<Op extends ProtocolOp> =
-  [ProtocolStreamEvent<Op>] extends [Uint8Array]
-    ? RawStreamOnlyDecoders<Op>
-    : EventStreamOnlyDecoders<Op>;
 
 type ProtocolOpBodyDecoders<Op extends ProtocolOp> =
   [ProtocolStreamEvent<Op>] extends [never]
-    ? ScalarOnlyDecoders<Op>
+    ? {
+        readonly decodeStream?: never;
+        readonly decodeRawStream?: never;
+        readonly decodeScalar: DecodeProtocolScalarFn<Op>;
+      }
     : [ProtocolScalarResponse<Op>] extends [never]
-        ? StreamOnlyProtocolBodyDecoders<Op> & { readonly decodeScalar?: never }
-        : DualStreamAndScalarDecoders<Op>;
+        ? [ProtocolStreamEvent<Op>] extends [Uint8Array]
+            ? {
+                readonly decodeStream?: DecodeProtocolStreamFn<Op>;
+                readonly decodeRawStream: DecodeProtocolRawStreamFn<Op>;
+                readonly decodeScalar?: never;
+              }
+            : {
+                readonly decodeStream: DecodeProtocolStreamFn<Op>;
+                readonly decodeRawStream?: DecodeProtocolRawStreamFn<Op>;
+                readonly decodeScalar?: never;
+              }
+        : {
+            readonly decodeStream: DecodeProtocolStreamFn<Op>;
+            readonly decodeRawStream?: never;
+            readonly decodeScalar: DecodeProtocolScalarFn<Op>;
+          };
 
 export type ProtocolOpSpec<Op extends ProtocolOp> = {
   readonly slug: string;

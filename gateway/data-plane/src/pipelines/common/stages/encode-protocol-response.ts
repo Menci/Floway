@@ -1,13 +1,11 @@
 import {
-  abortedOperationStreamReason,
   filterResponseHeaders,
-  isAbortedOperationStreamError,
-  operationStreamErrorToError,
   renderOperationErrorResponse,
   type RenderedHttpError,
 } from '../lib/errors.ts';
 import {
-  encodeBufferedHttpResponse,
+  encodeBufferedHttpResponseValue,
+  encodeRawByteStream,
   inboundHttpResponseValue,
   sseResponseHeaders,
 } from '../lib/http-response.ts';
@@ -22,11 +20,8 @@ import type {
 } from '../space.ts';
 import type { ResolvedClientSettings } from '@floway-dev/gateway-contracts';
 import {
-  createStream,
   defineStep,
-  err,
   isStream,
-  ok,
   optional,
   required,
   service,
@@ -43,7 +38,6 @@ import type {
   SseWritableFrame,
 } from '@floway-dev/protocols/common';
 import type {
-  AbortedFailure,
   OperationError,
   OperationOk,
   OperationStreamError,
@@ -68,7 +62,7 @@ const resolveErrorRenderer = (
 
 type SseStreamEncoderOption<TEvent, ReqNeeds extends TypedKeySpec> = {
   readonly kind: 'sse';
-  readonly sseStatus?: number;
+  readonly status?: number;
   readonly keepAliveFrame:
     | SseWritableFrame
     | ((clientSettings: ResolvedClientSettings) => SseWritableFrame);
@@ -109,59 +103,6 @@ type EncodeProtocolResponseStageOptions<
 };
 
 const EMPTY_NEEDED_INPUT: Record<string, unknown> = Object.freeze({});
-
-const abortedFailure = (signal: AbortSignal): AbortedFailure =>
-  signal.reason === undefined
-    ? { kind: 'aborted' }
-    : { kind: 'aborted', reason: signal.reason };
-
-// Adapts a raw binary upstream stream directly onto wire `Stream<Uint8Array>`
-// without keep-alive framing; mid-stream transport failures and panics record
-// dump failure and close the byte stream cleanly.
-const encodeRawByteStream = (
-  scope: StageScope<GatewayServices>,
-  stream: Stream<Uint8Array, OperationStreamError>,
-  panicLogMessage: string,
-): Stream<Uint8Array, AbortedFailure> =>
-  createStream(
-    scope,
-    producer =>
-      (async function* (): AsyncGenerator<Result<Uint8Array, AbortedFailure>> {
-        const reader = producer.open(stream);
-        const signal = producer.signal;
-
-        try {
-          for await (const item of reader) {
-            if (signal.aborted) {
-              yield err(abortedFailure(signal));
-              return;
-            }
-            if (!item.ok) {
-              if (isAbortedOperationStreamError(item.error)) {
-                const reason = abortedOperationStreamReason(item.error);
-                yield err(reason === undefined ? { kind: 'aborted' } : { kind: 'aborted', reason });
-                return;
-              }
-              producer.services.dump?.failed(operationStreamErrorToError(item.error));
-              return;
-            }
-            if (item.value.byteLength > 0) {
-              yield ok(item.value);
-            }
-          }
-        } catch (panic) {
-          if (!signal.aborted) {
-            producer.log.error(panicLogMessage, panic);
-            producer.services.dump?.failed(panic);
-            return;
-          }
-          throw panic;
-        } finally {
-          reader.discard();
-        }
-      })(),
-    { moveResources: [stream] },
-  );
 
 const createRequestSplitter = <
   ReqNeeds extends TypedKeySpec,
@@ -226,7 +167,7 @@ const buildProtocolResponseEncoder = <
   ): InboundHttpResponseValue => {
     if (!response.ok) {
       const rendered = renderError(response.error);
-      return encodeBufferedHttpResponse(rendered.head, rendered.body);
+      return encodeBufferedHttpResponseValue(rendered.head, rendered.body);
     }
 
     const { head, body } = response.value;
@@ -253,7 +194,7 @@ const buildProtocolResponseEncoder = <
       const keepAliveFrame = typeof streamOption.keepAliveFrame === 'function'
         ? streamOption.keepAliveFrame(scope.services.auth.clientSettings)
         : streamOption.keepAliveFrame;
-      const baseSseHeaders = sseResponseHeaders({ headers: rawHeaders });
+      const baseSseHeaders = sseResponseHeaders(rawHeaders);
       const headers = earlyStreamCommitted === true
         ? setHeader(baseSseHeaders, 'x-accel-buffering', 'no')
         : baseSseHeaders;
@@ -265,7 +206,7 @@ const buildProtocolResponseEncoder = <
         { flushOnStart: earlyStreamCommitted === true },
       );
       return inboundHttpResponseValue(
-        { status: streamOption.sseStatus ?? head.status, headers },
+        { status: streamOption.status ?? head.status, headers },
         byteStream,
       );
     }
@@ -273,7 +214,7 @@ const buildProtocolResponseEncoder = <
     const scalarBody: BufferedHttpBody = options.encodeScalar !== undefined
       ? options.encodeScalar(body as TScalar)
       : { kind: 'json', value: body };
-    return encodeBufferedHttpResponse({ status: head.status, headers: rawHeaders }, scalarBody);
+    return encodeBufferedHttpResponseValue({ status: head.status, headers: rawHeaders }, scalarBody);
   };
 
   return { needs, consumes, splitRequest, encodeResult };

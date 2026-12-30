@@ -20,7 +20,7 @@ export const encodeOpenAIAudioTranscriptionsResponseStage = createEncodeProtocol
   stream: {
     kind: 'sse',
     // Transcriptions SSE always opens with HTTP 200 regardless of upstream 2xx status.
-    sseStatus: 200,
+    status: 200,
     keepAliveFrame: SSE_COMMENT_KEEP_ALIVE_FRAME,
     createHandlers: () => ({
       panicLogMessage: 'Mid-stream panic while encoding OpenAI Audio Transcriptions SSE',

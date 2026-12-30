@@ -40,6 +40,7 @@ export {
 
 export { UpstreamContractError } from './http/types.ts';
 export type {
+  AbortedFailure,
   HttpCapture,
   HttpCaptureRecorder,
   HttpCaptureRequest,
@@ -98,6 +99,7 @@ export {
   abortedError,
   isUnauthorizedOperationResponse,
   operationOk,
+  operationResponseHead,
   protocolError,
   rawError,
   transportError,
@@ -108,7 +110,6 @@ export type {
 } from './pipeline/error.ts';
 
 export type {
-  AbortedFailure,
   OutboundHttpResponse,
 } from './pipeline/http.ts';
 
@@ -138,7 +139,6 @@ export type {
 
 export { PROTOCOL_OPS } from './pipeline/ops.ts';
 export type {
-  DecodeProtocolRawStreamContext,
   DecodeProtocolRawStreamFn,
   DecodeProtocolStreamFn,
   OpenAIResponsesAction,

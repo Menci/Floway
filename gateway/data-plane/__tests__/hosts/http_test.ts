@@ -30,7 +30,6 @@ import {
   encodeBase64,
   encodeJsonBody,
   isLazyText,
-  parseJSONWithRawNumbers,
   unspillAllLazyText,
   type LazyText,
 } from '@floway-dev/json-shared';
@@ -86,7 +85,7 @@ afterEach(() => {
 });
 
 describe('servePipelineHttp & DumpAccumulator', () => {
-  it('strips Floway auth headers at ingress, serves buffered JSON bodies preserving raw numbers, and omits record.response.upstream on native turns', async () => {
+  it('strips Floway auth headers at ingress, serves buffered byte bodies, and omits record.response.upstream on native turns', async () => {
     const env = createTestPipelineEnv();
     const bg: Promise<unknown>[] = [];
     initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
@@ -116,7 +115,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
                 status: 200,
                 headers: [['content-type', 'application/json'], ['x-upstream', 'yes']],
               },
-              encodeJsonBody(parseJSONWithRawNumbers('{"ok":true,"id":9007199254740993}')),
+              textEncoder.encode('{"ok":true}'),
             ),
           };
         },
@@ -140,7 +139,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     });
 
     expect(res.status).toBe(200);
-    expect(await res.text()).toBe('{"ok":true,"id":9007199254740993}');
+    expect(await res.text()).toBe('{"ok":true}');
     await Promise.allSettled(bg);
 
     for (const authHeader of ['authorization', 'x-api-key', 'x-goog-api-key', 'x-floway-admin-key', 'x-floway-session']) {
@@ -481,6 +480,46 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     expect(abortCaptured?.error).toBe('Stream aborted');
     expect(readDumpCapturedBodyLength(abortCaptured?.body)).toBe('part-1'.length);
     expect(readDumpCapturedBodyText(abortCaptured?.body)).toBe('part-1');
+
+    const transportEnv = createTestPipelineEnv();
+    const transportBg: Promise<unknown>[] = [];
+    initBackgroundSchedulerResolver(_c => p => { transportBg.push(p); });
+
+    const transportEntry = compile(compose({
+      name: 'test:stream-transport',
+      spaces: [gatewaySpace],
+      request: INBOUND_HTTP_REQUEST,
+      response: INBOUND_HTTP_RESPONSE,
+      stages: [readHttpRequestStage, defineTerminal({
+        name: 'test:stream-transport',
+        response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
+        execute: async (_req, scope): Promise<InboundHttpResponse> => {
+          const stream = createStream(scope, () => (async function* () {
+            yield ok(textEncoder.encode('part-1'));
+            yield err({ kind: 'transport' as const, error: new Error('upstream reset') });
+          })());
+          return {
+            'inbound.http.response': inboundHttpResponseValue(
+              { status: 200, headers: [['content-type', 'audio/mpeg']] },
+              stream,
+            ),
+          };
+        },
+      })],
+    }));
+
+    const transportApp = mountAuthedTestRoute(c => servePipelineHttp(c, {
+      entry: transportEntry,
+      renderHostError: renderOpenAIHostError,
+    }));
+
+    const transportRes = await transportApp.request('http://localhost/v1/test', { method: 'POST', body: '{}' });
+    await expect(transportRes.text()).rejects.toThrow('upstream reset');
+    await Promise.allSettled(transportBg);
+    const transportCaptured = transportEnv.dumpStubs.stored[0]?.record.capture?.response;
+    expect(transportCaptured?.complete).toBe(false);
+    expect(transportCaptured?.error).toBe('upstream reset');
+    expect(transportEnv.dumpStubs.stored[0]?.record.meta.error).toMatchObject({ kind: 'failed', reason: 'upstream reset' });
 
     const env = createTestPipelineEnv();
     const bg: Promise<unknown>[] = [];

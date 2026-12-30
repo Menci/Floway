@@ -11,12 +11,12 @@ import {
   type Result,
   type StageScope,
 } from '@floway-dev/pipeline';
-import type {
-  HttpResponseHead,
-  OperationError,
-  OperationOk,
-  UpstreamServices,
-  UpstreamSnapshot,
+import {
+  operationResponseHead,
+  type OperationError,
+  type OperationOk,
+  type UpstreamServices,
+  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 // Best-effort passive quota harvest from data-plane response headers via
@@ -45,10 +45,9 @@ const detachCopilotQuotaCapture = (
   });
 };
 
-// Mounted above `decode-protocol-response` (and below
-// `copilotAuthenticateRequestStage`) so passive quota harvesting observes
-// strictly decoded 2xx and 429 data-plane responses and skips token-exchange
-// short-circuits, 401/5xx errors, and transport/contract failures.
+// Mounted between `copilotAuthenticateRequestStage` and
+// `decode-protocol-response` so passive quota harvesting observes only decoded
+// 2xx and 429 data-plane responses and bypasses token-exchange short-circuits.
 export const copilotCaptureQuotaStage = defineStep({
   name: 'copilot:capture-quota',
   services: service<UpstreamServices>(),
@@ -65,15 +64,8 @@ export const copilotCaptureQuotaStage = defineStep({
   execute: async (req, scope) => {
     const res = await scope.next(req);
     const opRes = res.response;
-    let head: HttpResponseHead;
-    if (opRes.ok) {
-      head = opRes.value.head;
-    } else if (
-      (opRes.error.kind === 'protocol' || opRes.error.kind === 'raw')
-      && opRes.error.head.status === 429
-    ) {
-      head = opRes.error.head;
-    } else {
+    const head = operationResponseHead(opRes);
+    if (head === null || (!opRes.ok && head.status !== 429)) {
       return res;
     }
     detachCopilotQuotaCapture(req.upstream.id, head.headers, scope);

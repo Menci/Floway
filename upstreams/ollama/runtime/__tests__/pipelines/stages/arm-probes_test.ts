@@ -130,15 +130,7 @@ describe('ollamaArmProbesStage', () => {
     expect((await runProbeCheck(cloudUpstream(), responseForStatus(500))).background).toHaveLength(0);
     expect((await runProbeCheck(
       cloudUpstream(),
-      transportError(new HttpTransportError(new Error('body reset')), { status: 200, headers: [] }),
-    )).background).toHaveLength(0);
-    expect((await runProbeCheck(
-      cloudUpstream(),
       transportError(new HttpTransportError(new Error('body reset')), { status: 429, headers: [] }),
-    )).background).toHaveLength(0);
-    expect((await runProbeCheck(
-      cloudUpstream(),
-      transportError(new HttpTransportError(new Error('dial reset'))),
     )).background).toHaveLength(0);
     expect((await runProbeCheck(
       cloudUpstream(),

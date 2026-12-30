@@ -1,5 +1,6 @@
 import type { GatewayServices } from '../space.ts';
 import {
+  abortedFailure,
   abortedOperationStreamReason,
   isAbortedOperationStreamError,
   operationStreamErrorToError,
@@ -25,9 +26,6 @@ import type {
 
 const textEncoder = new TextEncoder();
 
-// Standard SSE comment keep-alive frame for protocols whose clients ignore SSE
-// comment lines (OpenAI Chat Completions, Completions, Images, Audio, and
-// default Responses).
 export const SSE_COMMENT_KEEP_ALIVE_FRAME: SseWritableFrame = sseCommentFrame('keepalive');
 
 export interface SseStreamHandlers<TEvent> {
@@ -43,14 +41,6 @@ export interface SseStreamHandlers<TEvent> {
   ) => readonly SseWritableFrame[];
 }
 
-const abortedFailure = (signal: AbortSignal): AbortedFailure =>
-  signal.reason === undefined
-    ? { kind: 'aborted' }
-    : { kind: 'aborted', reason: signal.reason };
-
-// Encodes a typed protocol event stream directly into wire UTF-8 SSE byte
-// chunks with protocol-specified idle keep-alive frames and optional start-of-
-// stream keep-alive flush for early-committed responses.
 export const encodeSseByteStream = <TEvent>(
   scope: StageScope<GatewayServices>,
   stream: Stream<TEvent, OperationStreamError>,
@@ -70,31 +60,23 @@ export const encodeSseByteStream = <TEvent>(
         const keepAlive = createStreamKeepAliveWaiter<TEvent, OperationStreamError>(signal);
         let pending: Promise<IteratorResult<Result<TEvent, OperationStreamError>>> | null = null;
 
-        const encodeFrames = (frames: readonly SseWritableFrame[]): Uint8Array[] => {
-          const chunks: Uint8Array[] = [];
-          for (const frame of frames) {
-            const bytes = textEncoder.encode(serializeSseFrame(frame));
-            if (bytes.byteLength > 0) chunks.push(bytes);
-          }
-          return chunks;
-        };
+        const encodeFrames = (frames: readonly SseWritableFrame[]): Uint8Array[] =>
+          frames.map(frame => textEncoder.encode(serializeSseFrame(frame)));
 
         try {
           if (options.flushOnStart === true) {
             if (signal.aborted) {
-              yield err(abortedFailure(signal));
+              yield err(abortedFailure(signal.reason));
               return;
             }
-            if (keepAliveBytes.byteLength > 0) {
-              yield ok(keepAliveBytes.slice());
-            }
+            yield ok(keepAliveBytes.slice());
           }
 
           while (true) {
             pending ??= reader.next();
             const raced = await keepAlive.wait(pending);
             if (raced.kind === 'keepalive') {
-              if (!signal.aborted && keepAliveBytes.byteLength > 0) {
+              if (!signal.aborted) {
                 yield ok(keepAliveBytes.slice());
               }
               continue;
@@ -102,7 +84,7 @@ export const encodeSseByteStream = <TEvent>(
             if (raced.kind === 'aborted') {
               void pending.catch(() => {});
               pending = null;
-              yield err(abortedFailure(signal));
+              yield err(abortedFailure(signal.reason));
               return;
             }
 
@@ -111,15 +93,14 @@ export const encodeSseByteStream = <TEvent>(
             if (step.done) break;
 
             if (signal.aborted) {
-              yield err(abortedFailure(signal));
+              yield err(abortedFailure(signal.reason));
               return;
             }
 
             const item = step.value;
             if (!item.ok) {
               if (isAbortedOperationStreamError(item.error)) {
-                const reason = abortedOperationStreamReason(item.error);
-                yield err(reason === undefined ? { kind: 'aborted' } : { kind: 'aborted', reason });
+                yield err(abortedFailure(abortedOperationStreamReason(item.error)));
                 return;
               }
               const streamError = operationStreamErrorToError(item.error);

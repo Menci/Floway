@@ -16,11 +16,12 @@ import {
   type Result,
   type StageScope,
 } from '@floway-dev/pipeline';
-import type {
-  OperationError,
-  OperationOk,
-  UpstreamServices,
-  UpstreamSnapshot,
+import {
+  operationResponseHead,
+  type OperationError,
+  type OperationOk,
+  type UpstreamServices,
+  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 import { readKimiCodeUpstreamState } from '@floway-dev/upstream-kimi-code-shared';
 
@@ -63,9 +64,8 @@ export const detachKimiCodeProbes = (
   });
 };
 
-// Arm active quota/account probes strictly on decoded 2xx completions and
-// 403/429 plan/quota refusals (forcing /usages on 403/429); unrelated 4xx/5xx,
-// transport/abort failures, and contract errors leave probes idle.
+// Arm probes strictly on decoded 2xx responses and 403/429 plan/quota refusals
+// (forcing `/usages` on 403/429).
 // https://www.kimi.com/code/docs/en/kimi-code/error-reference.html
 const armKimiCodeProbesForResponse = (
   upstream: UpstreamSnapshot,
@@ -73,20 +73,16 @@ const armKimiCodeProbesForResponse = (
   response: Result<OperationOk<unknown>, OperationError<unknown>>,
   scope: Pick<StageScope<UpstreamServices>, 'detach'>,
 ): void => {
+  const head = operationResponseHead(response);
+  if (head === null) return;
   if (response.ok) {
     detachKimiCodeProbes(upstream, config, scope, false);
-    return;
-  }
-  if (
-    (response.error.kind === 'protocol' || response.error.kind === 'raw')
-    && (response.error.head.status === 403 || response.error.head.status === 429)
-  ) {
+  } else if (head.status === 403 || head.status === 429) {
     detachKimiCodeProbes(upstream, config, scope, true);
   }
 };
 
-// Mounted on billable Kimi Code operations directly above
-// `decode-protocol-response` to schedule detached usage and account refreshes.
+// Mounted only on billable Kimi Code operations.
 export const kimiCodeArmProbesStage = defineStep({
   name: 'kimi-code:arm-probes',
   services: service<UpstreamServices>(),

@@ -355,7 +355,7 @@ export const servePipelineHttp = async (
   if (clientAbortController.signal.aborted) {
     cleanupInboundAbort();
     // Cancelling the call aborts its child signal and discards any transferred
-    // resources (including an unopened SSE stream) in abort-first order.
+    // resources (including an unopened byte stream) in abort-first order.
     host.cancel(call);
     host.close();
     submitPreHeadDisconnectPostWork();
@@ -367,7 +367,7 @@ export const servePipelineHttp = async (
   const wireLines = headersToPlainEntries(headers);
   const responseHeaders = new Headers(wireLines);
 
-  if (body === null || !isStream(body)) {
+  if (!isStream(body)) {
     cleanupInboundAbort();
     host.cancel(call);
     host.close();
@@ -469,6 +469,14 @@ export const servePipelineHttp = async (
           }
           const item = step.value;
           if (!item.ok) {
+            if (item.error.kind === 'transport') {
+              streamError = item.error.error.message;
+              dump?.failed(item.error.error);
+              streamController = null;
+              teardown();
+              controller.error(item.error.error);
+              return;
+            }
             streamError = 'Stream aborted';
             streamController = null;
             teardown();

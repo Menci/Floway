@@ -1764,6 +1764,8 @@ describe('createDecodeProtocolResponseStage', () => {
     expect(scalarCaptureEvents).toEqual(['response:200', 'cancel']);
 
     // 3. Unexpected 200 non-SSE on stream-only op -> returns transport OperationError wrapping UpstreamContractError with bounded body snippet + real 2xx head
+    let htmlPulls = 0;
+    let htmlCancelled = false;
     const streamHtmlRun = await runPipeline(
       defaultPipelines.openaiChatCompletions,
       {
@@ -1773,14 +1775,33 @@ describe('createDecodeProtocolResponseStage', () => {
       },
       stubUpstreamServices({
         http: {
-          fetcher: () => async () => new Response(`<html>${'E'.repeat(2048)}</html>`, {
-            status: 200,
-            headers: { 'content-type': 'text/html', 'x-stream-html': 'h-1' },
-          }),
+          fetcher: () => async () => new Response(
+            new ReadableStream<Uint8Array>({
+              pull(ctrl) {
+                htmlPulls += 1;
+                if (htmlPulls === 1) {
+                  ctrl.enqueue(textEncoder.encode(`<html>${'E'.repeat(1024)}`));
+                } else if (htmlPulls <= 100) {
+                  ctrl.enqueue(textEncoder.encode('E'.repeat(1024)));
+                } else {
+                  ctrl.close();
+                }
+              },
+              cancel() {
+                htmlCancelled = true;
+              },
+            }, { highWaterMark: 0 }),
+            {
+              status: 200,
+              headers: { 'content-type': 'text/html', 'x-stream-html': 'h-1' },
+            },
+          ),
         },
       }),
     );
 
+    expect(htmlPulls).toBeLessThan(10);
+    expect(htmlCancelled).toBe(true);
     expect(streamHtmlRun.response.response.ok).toBe(false);
     if (!streamHtmlRun.response.response.ok) {
       expect(streamHtmlRun.response.response.error.kind).toBe('transport');
@@ -2174,8 +2195,7 @@ describe('createDecodeProtocolResponseStage', () => {
     expect(getStreamSpy).toHaveBeenCalledTimes(0);
   });
 
-  test('streams non-SSE 2xx bodies directly via rawStream without buffering and stops reading oversized non-SSE 2xx error bodies early', async () => {
-    // 1. `rawStream` receives the raw `Stream<Uint8Array>` incrementally without buffering the whole body first.
+  test('streams non-SSE 2xx bodies lazily via rawStream without buffering', async () => {
     let pulledChunks = 0;
     const rawStreamPipeline = compose({
       name: 'test:raw-stream-decode',
@@ -2236,7 +2256,6 @@ describe('createDecodeProtocolResponseStage', () => {
       }),
       {
         onResponse: async (res, host) => {
-          // Stream returned before reading all chunks (lazy incremental streaming).
           expect(pulledChunks).toBe(0);
           expect(res.response.ok).toBe(true);
           if (!res.response.ok) return;
@@ -2252,48 +2271,5 @@ describe('createDecodeProtocolResponseStage', () => {
       },
     );
     expect(receivedTexts).toEqual(['chunk-1', 'chunk-2']);
-
-    // 2. Unexpected oversized non-SSE 2xx page on SSE-only op truncates snippet without buffering entire body.
-    let hugePulls = 0;
-    let hugeCancelled = false;
-    const hugeNonSseRun = await runPipeline(
-      defaultPipelines.openaiChatCompletions,
-      {
-        upstream: stubUpstreamSnapshot(),
-        model: stubUpstreamModel(),
-        payload: { messages: [{ role: 'user', content: 'hi' }] },
-      },
-      stubUpstreamServices({
-        http: {
-          fetcher: () => async () => new Response(
-            new ReadableStream<Uint8Array>({
-              pull(ctrl) {
-                hugePulls += 1;
-                if (hugePulls <= 100) {
-                  ctrl.enqueue(textEncoder.encode('x'.repeat(1024)));
-                } else {
-                  ctrl.close();
-                }
-              },
-              cancel() {
-                hugeCancelled = true;
-              },
-            }, { highWaterMark: 0 }),
-            { status: 200, headers: { 'content-type': 'text/html' } },
-          ),
-        },
-      }),
-    );
-
-    expect(hugePulls).toBeLessThan(10);
-    expect(hugeCancelled).toBe(true);
-    expect(hugeNonSseRun.response.response.ok).toBe(false);
-    if (!hugeNonSseRun.response.response.ok && hugeNonSseRun.response.response.error.kind === 'transport') {
-      const error = hugeNonSseRun.response.response.error.error;
-      expect(error).toBeInstanceOf(UpstreamContractError);
-      if (error instanceof UpstreamContractError) {
-        expect(error.bodySnippet).toBe(`${'x'.repeat(1024)}...[truncated]`);
-      }
-    }
   });
 });

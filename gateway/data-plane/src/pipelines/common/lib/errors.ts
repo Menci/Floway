@@ -10,6 +10,7 @@ import type { BufferedHttpBody } from '@floway-dev/protocols/common';
 import {
   protocolError,
   UpstreamContractError,
+  type AbortedFailure,
   type HttpResponseHead,
   type OperationError,
   type OperationStreamError,
@@ -83,9 +84,8 @@ export interface RenderedHttpError {
   readonly body: BufferedHttpBody;
 }
 
-// Renders a protocol or raw operation error into a structured HTTP error body.
 // Protocol and wrapped non-JSON errors strip upstream `content-type` so
-// `encodeBufferedHttpResponse` filters blocked headers and assigns
+// `encodeBufferedHttpResponseValue` filters blocked headers and assigns
 // `application/json` once; raw JSON errors pass their head through verbatim.
 export const renderOperationErrorResponse = (
   error: OperationError<unknown>,
@@ -123,6 +123,11 @@ export const renderOperationErrorResponse = (
     body: { kind: 'json', value: options.wrapNonJson(text, status) },
   };
 };
+
+export const abortedFailure = (reason?: unknown): AbortedFailure =>
+  reason === undefined
+    ? { kind: 'aborted' }
+    : { kind: 'aborted', reason };
 
 export const isAbortedOperationStreamError = (error: OperationStreamError): boolean =>
   error.kind === 'aborted'

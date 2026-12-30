@@ -9,19 +9,19 @@ import {
   type Result,
   type StageScope,
 } from '@floway-dev/pipeline';
-import type {
-  OperationError,
-  OperationOk,
-  UpstreamServices,
-  UpstreamSnapshot,
+import {
+  operationResponseHead,
+  type OperationError,
+  type OperationOk,
+  type UpstreamServices,
+  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 const shouldArmOllamaProbes = (
   response: Result<OperationOk<unknown>, OperationError<unknown>>,
 ): boolean => {
-  if (response.ok) return true;
-  return (response.error.kind === 'protocol' || response.error.kind === 'raw')
-    && response.error.head.status === 429;
+  const head = operationResponseHead(response);
+  return head !== null && (response.ok || head.status === 429);
 };
 
 // Billable cloud inference schedules a detached usage/balance refresh (1m debounce)
