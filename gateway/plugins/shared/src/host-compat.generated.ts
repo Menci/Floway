@@ -732,7 +732,7 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       SEVEN_DAY_WINDOW_MINUTES: '78e0158fa0',
       UpstreamConfigSectionProps: '2ced3fc575',
       UpstreamKindIcon: 'bbd555fe30',
-      UpstreamWebRegistration: '7f05115974',
+      UpstreamWebRegistration: 'bb4908727c',
       WALL_CLOCK_REFRESH_MS: '102b77fa85',
       blockedSignal: 'f6a7cf07c3',
       clearPkce: '3fc1b5e32a',
