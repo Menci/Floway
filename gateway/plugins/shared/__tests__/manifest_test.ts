@@ -2,11 +2,9 @@ import { describe, expect, test } from 'vitest';
 import { z } from 'zod';
 
 import {
-  formatNamespacedContributionId,
   HOST_CONTRACT_EPOCH,
   isValidPluginArchivePath,
   isValidPluginSdkAssetPath,
-  parseOwnedContributionSlug,
   parsePluginManifest,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
   pluginManifestSchema,
@@ -118,10 +116,6 @@ describe('parsePluginManifest', () => {
   });
 
   test('enforces namespaced contribution ownership, overridesBuiltin rules, and internalHostModules validation', () => {
-    expect(formatNamespacedContributionId('acme.custom-upstream', 'acme-ai')).toBe('acme.custom-upstream:acme-ai');
-    expect(parseOwnedContributionSlug('acme.custom-upstream', 'acme.custom-upstream:acme-ai')).toBe('acme-ai');
-    expect(parseOwnedContributionSlug('acme.custom-upstream', 'other.plugin:acme-ai')).toBeNull();
-
     expect(() => parsePluginManifest({
       ...validManifest(),
       contributions: { upstreams: [{ kind: 'acme-ai', displayName: 'Bare Kind' }] },
@@ -207,19 +201,25 @@ describe('parsePluginManifest', () => {
     })).toThrow();
   });
 
-  test('validates contributions.customModelMetadata syntax, ownership, uniqueness, trimmed displayName, and strict keys', () => {
+  test('validates contributions.customModelMetadata syntax, ownership, uniqueness, localized displayName, and strict keys', () => {
     const parsed = parsePluginManifest({
       ...validManifest(),
       contributions: {
         customModelMetadata: [
           { id: 'acme.custom-upstream:pricing', displayName: '  Acme Pricing  ' },
-          { id: 'acme.custom-upstream:limits', displayName: 'Acme Limits' },
+          {
+            id: 'acme.custom-upstream:limits',
+            displayName: { en: 'Acme Limits', 'zh-Hans': 'Acme 限额' },
+          },
         ],
       },
     });
     expect(parsed.contributions.customModelMetadata).toEqual([
       { id: 'acme.custom-upstream:pricing', displayName: 'Acme Pricing' },
-      { id: 'acme.custom-upstream:limits', displayName: 'Acme Limits' },
+      {
+        id: 'acme.custom-upstream:limits',
+        displayName: { en: 'Acme Limits', 'zh-Hans': 'Acme 限额' },
+      },
     ]);
 
     const bareIdResult = pluginManifestSchema.safeParse({
@@ -274,9 +274,54 @@ describe('parsePluginManifest', () => {
     expect(() => parsePluginManifest({
       ...validManifest(),
       contributions: {
+        customModelMetadata: [{ id: 'acme.custom-upstream:pricing', displayName: { 'zh-Hans': '无英文' } }],
+      },
+    })).toThrow();
+
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: {
         customModelMetadata: [{ id: 'acme.custom-upstream:pricing', displayName: 'Pricing', extra: true }],
       },
     })).toThrow();
+  });
+
+  test('accepts inline PluginLocalizedText maps on name, description, and upstream displayName and rejects invalid values', () => {
+    const localized = parsePluginManifest({
+      ...validManifest(),
+      name: { en: 'Acme Upstream', 'zh-Hans': 'Acme 上游插件' },
+      description: { en: 'Connects to Acme API', 'zh-Hans': '连接 Acme 接口' },
+      contributions: {
+        upstreams: [
+          {
+            kind: 'acme.custom-upstream:acme-ai',
+            displayName: { en: 'Acme AI', 'zh-Hans': 'Acme 智能' },
+          },
+        ],
+      },
+    });
+    expect(localized.name).toEqual({ en: 'Acme Upstream', 'zh-Hans': 'Acme 上游插件' });
+    expect(localized.description).toEqual({ en: 'Connects to Acme API', 'zh-Hans': '连接 Acme 接口' });
+    expect(localized.contributions.upstreams).toEqual([
+      {
+        kind: 'acme.custom-upstream:acme-ai',
+        displayName: { en: 'Acme AI', 'zh-Hans': 'Acme 智能' },
+      },
+    ]);
+
+    const invalid = pluginManifestSchema.safeParse({
+      ...validManifest(),
+      contributions: {
+        upstreams: [{ kind: 'acme.custom-upstream:acme-ai', displayName: { bad_tag: 'Bad' } }],
+      },
+    });
+    expect(invalid.success).toBe(false);
+    if (!invalid.success) {
+      expect(invalid.error.issues.map(issue => issue.path)).toEqual([
+        ['contributions', 'upstreams', 0, 'displayName', 'bad_tag'],
+        ['contributions', 'upstreams', 0, 'displayName', 'en'],
+      ]);
+    }
   });
 
   test('composes pluginMetadataFields cleanly and rejects unknown contribution keys', () => {

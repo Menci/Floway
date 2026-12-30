@@ -1,6 +1,10 @@
 import type { TFunction } from '../../i18n/translation';
 import type { WebPluginClientStatus } from '../../plugins/client-state';
-import type { PluginRuntimeReport, PluginUsageRef } from '@floway-dev/gateway-plugins-shared';
+import {
+  resolvePluginLocalizedText,
+  type PluginRuntimeReport,
+  type PluginUsageRef,
+} from '@floway-dev/gateway-plugins-shared';
 
 type PluginIssueKind =
   | 'incompatible'
@@ -67,11 +71,33 @@ export const describePluginIssue = (
   };
 };
 
-export const pluginProvidesText = (plugin: PluginRuntimeReport): string =>
+export const pluginDisplayName = (plugin: PluginRuntimeReport, language: string): string =>
+  plugin.manifest !== null
+    ? resolvePluginLocalizedText(plugin.manifest.name, language)
+    : plugin.name;
+
+export const pluginDescription = (plugin: PluginRuntimeReport, language: string): string =>
+  plugin.manifest?.description !== undefined
+    ? resolvePluginLocalizedText(plugin.manifest.description, language)
+    : '';
+
+export const pluginProvidesText = (plugin: PluginRuntimeReport, language: string): string =>
   [
-    ...(plugin.manifest?.contributions.upstreams ?? []).map(upstream => upstream.displayName),
-    ...(plugin.manifest?.contributions.customModelMetadata ?? []).map(provider => provider.displayName),
+    ...(plugin.manifest?.contributions.upstreams ?? []).map(upstream =>
+      resolvePluginLocalizedText(upstream.displayName, language)),
+    ...(plugin.manifest?.contributions.customModelMetadata ?? []).map(provider =>
+      resolvePluginLocalizedText(provider.displayName, language)),
   ].join(', ');
+
+export const sortPluginsByDisplayName = (
+  plugins: readonly PluginRuntimeReport[],
+  language: string,
+): PluginRuntimeReport[] =>
+  [...plugins].sort(
+    (a, b) =>
+      pluginDisplayName(a, language).localeCompare(pluginDisplayName(b, language), language)
+      || a.id.localeCompare(b.id),
+  );
 
 export interface PluginUsageDisplayItem {
   readonly key: string;

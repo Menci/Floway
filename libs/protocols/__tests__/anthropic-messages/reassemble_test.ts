@@ -508,3 +508,102 @@ test('reassembleAnthropicMessagesEvents attaches the raw error event as cause', 
   assertEquals(isAnthropicMessagesErrorEvent({ type: 'error', error: { type: 'api_error' } }), false);
   assertEquals(isAnthropicMessagesErrorEvent({ type: 'message_stop' }), false);
 });
+
+test('reassembleAnthropicMessagesEvents preserves message_delta delta and top-level extensions including safeguard_results', async () => {
+  const safeguardResults = [
+    {
+      type: 'dangerous_tool_use',
+      status: {
+        type: 'available',
+        tool_uses: {
+          toolu_1: { type: 'evaluated', outcome: 'not_flagged' },
+        },
+      },
+    },
+  ];
+  const container = { id: 'cntr_1', expires_at: '2027-01-01T00:00:00Z', skills: null };
+  const contextManagement = {
+    applied_edits: [
+      { type: 'clear_tool_uses_20250919', cleared_tool_uses: 2, cleared_input_tokens: 120 },
+    ],
+  };
+  const inputTransformations = [
+    { type: 'thinking_dropped', path: 'messages[0].content[0]', reason: 'mismatched_signature' },
+  ];
+
+  const result = await reassembleAnthropicMessagesEvents(makeEvents([
+    {
+      event: 'message_start',
+      data: {
+        type: 'message_start',
+        message: {
+          container: null, diagnostics: null, stop_details: null,
+          id: 'msg_safeguards',
+          type: 'message',
+          role: 'assistant',
+          content: [],
+          model: 'claude-sonnet-4-6',
+          stop_reason: null,
+          stop_sequence: null,
+          usage: {
+            cache_creation: null, cache_creation_input_tokens: null, cache_read_input_tokens: null,
+            inference_geo: null, output_tokens_details: null, server_tool_use: null, service_tier: null,
+            input_tokens: 12, output_tokens: 0,
+          },
+        },
+      },
+    },
+    {
+      event: 'content_block_start',
+      data: {
+        type: 'content_block_start',
+        index: 0,
+        content_block: { type: 'tool_use', id: 'toolu_1', name: 'Bash', input: {} },
+      },
+    },
+    {
+      event: 'content_block_delta',
+      data: {
+        type: 'content_block_delta',
+        index: 0,
+        delta: { type: 'input_json_delta', partial_json: '{"command":"ls"}' },
+      },
+    },
+    { event: 'content_block_stop', data: { type: 'content_block_stop', index: 0 } },
+    {
+      event: 'message_delta',
+      data: {
+        type: 'message_delta',
+        delta: {
+          container,
+          stop_details: null,
+          stop_reason: 'tool_use',
+          stop_sequence: null,
+          safeguard_results: safeguardResults,
+          vendor_delta_flag: true,
+        },
+        context_management: contextManagement,
+        input_transformations: inputTransformations,
+        vendor_event_flag: 'kept',
+        usage: {
+          input_tokens: null, cache_creation_input_tokens: null, cache_read_input_tokens: null,
+          output_tokens_details: null, server_tool_use: null, output_tokens: 18,
+        },
+      },
+    },
+    { event: 'message_stop', data: { type: 'message_stop' } },
+  ]));
+
+  const assembled = result as AnthropicMessagesResult & {
+    safeguard_results?: unknown;
+    vendor_delta_flag?: unknown;
+    vendor_event_flag?: unknown;
+  };
+  assertEquals(assembled.stop_reason, 'tool_use');
+  assertEquals(assembled.container, container);
+  assertEquals(assembled.safeguard_results, safeguardResults);
+  assertEquals(assembled.context_management, contextManagement);
+  assertEquals(assembled.input_transformations, inputTransformations);
+  assertEquals(assembled.vendor_delta_flag, true);
+  assertEquals(assembled.vendor_event_flag, 'kept');
+});

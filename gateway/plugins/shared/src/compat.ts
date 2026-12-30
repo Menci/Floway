@@ -1,5 +1,5 @@
 import { isInternalHostModule } from './host-import.ts';
-import type { PluginManifest } from './manifest.ts';
+import type { PluginContributions, PluginManifest } from './manifest.ts';
 import type { PluginDiagnosticItem, PluginSide } from './report.ts';
 
 export type PluginCompatInput = Pick<PluginManifest, 'hostCompat' | 'internalHostModules'>;
@@ -8,6 +8,101 @@ export interface HostCompatTable {
   readonly hostContractEpoch: number;
   readonly packages: Readonly<Record<string, Readonly<Record<string, string>>>>;
 }
+
+type HostContractTypeMap = Readonly<Record<string, readonly string[]>>;
+
+type SideHostContractTypes = Readonly<Record<PluginSide, HostContractTypeMap>>;
+
+type PluginContributionKey = keyof PluginContributions;
+
+// Pure TypeScript contract types defining host-invoked plugin callbacks and
+// context shapes. Type-only imports are erased at compile time, so plugins can
+// satisfy these contracts with zero runtime imports from the owning package.
+// `host-compat-gen` fingerprints every symbol listed here, and the plugin
+// builder stamps the applicable base and declared-contribution hashes into
+// `manifest.hostCompat`.
+const HOST_BASE_CONTRACT_TYPES: SideHostContractTypes = {
+  server: {
+    '@floway-dev/gateway-plugins-shared': [
+      'PluginBaseContext',
+      'PluginFileStore',
+      'PluginKvStore',
+      'PluginModule',
+      'PluginServerContext',
+    ],
+  },
+  web: {
+    '@floway-dev/gateway-plugins-shared': ['PluginBaseContext', 'PluginModule'],
+  },
+};
+
+const HOST_CONTRIBUTION_CONTRACT_TYPES: Readonly<
+  Record<PluginContributionKey, SideHostContractTypes>
+> = {
+  upstreams: {
+    server: {
+      '@floway-dev/upstream': [
+        'UpstreamGetModelsOptions',
+        'UpstreamRegistration',
+        'UpstreamScheduledOptions',
+      ],
+      '@floway-dev/upstream-control-plane': [
+        'AnyUpstreamControlPlaneRegistration',
+        'BlueprintUpstreamRecordBase',
+        'SerializedUpstreamRecordBase',
+        'UpstreamControlPlaneRouteDeps',
+      ],
+    },
+    web: {
+      '@floway-dev/upstream-web': [
+        'UpstreamConfigSectionProps',
+        'UpstreamWebRegistration',
+      ],
+    },
+  },
+};
+
+const mergeContractTypeMap = (
+  target: Record<string, Set<string>>,
+  source: HostContractTypeMap,
+): void => {
+  for (const [specifier, symbols] of Object.entries(source)) {
+    let set = Object.hasOwn(target, specifier) ? target[specifier] : undefined;
+    if (set === undefined) {
+      set = new Set<string>();
+      target[specifier] = set;
+    }
+    for (const symbol of symbols) {
+      set.add(symbol);
+    }
+  }
+};
+
+export const collectDeclaredHostContractTypes = (
+  side: PluginSide,
+): Readonly<Record<string, ReadonlySet<string>>> => {
+  const result: Record<string, Set<string>> = {};
+  mergeContractTypeMap(result, HOST_BASE_CONTRACT_TYPES[side]);
+  for (const contract of Object.values(HOST_CONTRIBUTION_CONTRACT_TYPES)) {
+    mergeContractTypeMap(result, contract[side]);
+  }
+  return result;
+};
+
+export const collectRequiredHostContractTypes = (
+  side: PluginSide,
+  contributions: PluginContributions,
+): Readonly<Record<string, ReadonlySet<string>>> => {
+  const result: Record<string, Set<string>> = {};
+  mergeContractTypeMap(result, HOST_BASE_CONTRACT_TYPES[side]);
+  for (const key of Object.keys(HOST_CONTRIBUTION_CONTRACT_TYPES) as PluginContributionKey[]) {
+    const declared = contributions[key];
+    if (declared !== undefined && declared.length > 0) {
+      mergeContractTypeMap(result, HOST_CONTRIBUTION_CONTRACT_TYPES[key][side]);
+    }
+  }
+  return result;
+};
 
 const FNV1A_32_PRIME = 0x01000193;
 

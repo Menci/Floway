@@ -3,6 +3,7 @@ import type { TFunction } from '../../i18n/translation';
 import { syncWebPlugins } from '../../plugins/loader';
 import { downloadPluginArchive } from './archive-io';
 import { reloadPlugins, usePluginsDataStore } from './data-store';
+import { pluginDisplayName } from './format';
 import type { PluginRuntimeReport } from '@floway-dev/gateway-plugins-shared';
 import type { useOutcomeToasts } from '@floway-dev/web-ui';
 
@@ -10,6 +11,7 @@ export interface PluginActionContext {
   readonly isBusy: (pluginId: string) => boolean;
   readonly setBusy: (pluginId: string, busy: boolean) => void;
   readonly onError: (message: string | null) => void;
+  readonly language: string;
   readonly t: TFunction;
   readonly toasts: ReturnType<typeof useOutcomeToasts>;
 }
@@ -30,7 +32,8 @@ export const togglePluginEnabled = async (
   const store = usePluginsDataStore.getState();
   store.patchPluginLocal(plugin.id, { enabled });
 
-  const handle = ctx.toasts.start(ctx.t('plugins.toast.toggle.pending', { name: plugin.name }));
+  const displayName = pluginDisplayName(plugin, ctx.language);
+  const handle = ctx.toasts.start(ctx.t('plugins.toast.toggle.pending', { name: displayName }));
   const result = await callApi(() => api.api.plugins[':id'].$patch({
     param: { id: plugin.id },
     json: { enabled },
@@ -52,7 +55,7 @@ export const togglePluginEnabled = async (
   ctx.setBusy(plugin.id, false);
   handle.succeed(ctx.t(
     enabled ? 'plugins.toast.toggle.enabled' : 'plugins.toast.toggle.disabled',
-    { name: plugin.name },
+    { name: displayName },
   ));
 };
 
@@ -63,7 +66,8 @@ export const uninstallPlugin = async (
   if (ctx.isBusy(plugin.id)) return { status: 'busy' };
   ctx.setBusy(plugin.id, true);
 
-  const handle = ctx.toasts.start(ctx.t('plugins.toast.uninstall.pending', { name: plugin.name }));
+  const displayName = pluginDisplayName(plugin, ctx.language);
+  const handle = ctx.toasts.start(ctx.t('plugins.toast.uninstall.pending', { name: displayName }));
   const result = await callApi(() => api.api.plugins[':id'].$delete({ param: { id: plugin.id } }));
   if (result.error) {
     handle.settle();
@@ -78,7 +82,7 @@ export const uninstallPlugin = async (
     usePluginsDataStore.getState().setError(refreshed.error);
   }
   ctx.setBusy(plugin.id, false);
-  handle.succeed(ctx.t('plugins.toast.uninstall.success', { name: plugin.name }));
+  handle.succeed(ctx.t('plugins.toast.uninstall.success', { name: displayName }));
   return { status: 'ok' };
 };
 

@@ -15,6 +15,7 @@ import {
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
 } from '../../common/index.ts';
+import { openaiResponsesInputTokensTarget } from '../../openai-responses/target.ts';
 import {
   projectGeminiGenerateContentAffinityIngress,
   unwrapGeminiGenerateContentAffinity,
@@ -58,7 +59,8 @@ export const geminiGenerateContentCountTokensPipeline = compose({
     encodeGeminiGenerateContentCountTokensResponseStage,
     createResolveCandidatesStage({
       kind: 'generation',
-      supports: candidate => geminiGenerateContentCountTokensTargetPicker.canServe(candidate.model.endpoints),
+      supports: candidate =>
+        geminiGenerateContentCountTokensTargetPicker.canServe(candidate.upstream.kind, candidate.model.endpoints),
       missingModelError: geminiGenerateContentMissingModelError,
       unsupportedModelError: geminiGenerateContentUnsupportedModelError('countTokens'),
     }),
@@ -73,6 +75,7 @@ export const geminiGenerateContentCountTokensPipeline = compose({
     }),
     routeGeminiGenerateContentCountTokensTargetStage.to({
       self: geminiGenerateContentCountTokensTarget,
+      openaiResponses: openaiResponsesInputTokensTarget,
       anthropicMessages: anthropicMessagesCountTokensTarget,
     }),
   ],

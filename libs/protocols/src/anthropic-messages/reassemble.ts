@@ -31,9 +31,10 @@ type AnthropicMessagesToolUseBlockAccumulator = Extract<AnthropicMessagesAssista
 type AnthropicMessagesBlockAccumulator = (AnthropicMessagesTextBlockAccumulator | AnthropicMessagesToolUseBlockAccumulator | Exclude<AnthropicMessagesAssistantContentBlock, { type: 'text' | 'tool_use' | 'server_tool_use' }>) & { extras?: Record<string, unknown> };
 
 // Field-fidelity contract — see {@link captureExtras}. Anything an upstream
-// emits on `message_start.message`, on a `content_block`, or on the assembled
-// result top-level beyond the typed schema below survives by default.
+// emits on `message_start.message`, `message_delta` (top-level or `delta`),
+// or a `content_block` beyond the typed schema below survives by default.
 const KNOWN_MESSAGE_KEYS = new Set(['id', 'type', 'role', 'content', 'model', 'stop_reason', 'stop_details', 'stop_sequence', 'usage']);
+const KNOWN_MESSAGE_DELTA_EVENT_KEYS = new Set([...KNOWN_MESSAGE_KEYS, 'delta']);
 const KNOWN_BLOCK_KEYS_BY_TYPE: Record<string, ReadonlySet<string>> = {
   text: new Set(['type', 'text', 'citations']),
   tool_use: new Set(['type', 'id', 'name', 'input']),
@@ -188,6 +189,8 @@ export const createAnthropicMessagesEventAccumulator = (): AnthropicMessagesEven
       if ('stop_sequence' in event.delta) {
         stopSequence = event.delta.stop_sequence;
       }
+      captureExtras(event.delta, KNOWN_MESSAGE_KEYS, resultExtras);
+      captureExtras(event, KNOWN_MESSAGE_DELTA_EVENT_KEYS, resultExtras);
       if (usage === undefined) throw new Error('Messages message_delta arrived before message_start');
       const deltaUsage = event.usage;
       applyAnthropicMessagesUsageDelta(usage, deltaUsage);

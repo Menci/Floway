@@ -28,11 +28,10 @@ export {
   type FlowayPluginWebConfig,
 } from './config.ts';
 export type {
-  CustomModelMetadataContext,
-  CustomModelMetadataPluginContext,
-  CustomModelMetadataProvider,
+  ServerPluginContext,
   UpstreamPluginContext,
   UpstreamWebPluginContext,
+  WebPluginContext,
 } from './context.ts';
 export {
   buildAdminAuthHeaders,
@@ -63,7 +62,11 @@ export {
 export {
   HOST_SERVER_MODULE_LEVELS,
   HOST_WEB_MODULE_LEVELS,
+  PLUGIN_KV_MAX_VALUE_BYTES,
+  PLUGIN_STORAGE_DEFAULT_LIST_LIMIT,
   PLUGIN_STORAGE_MAX_KEY_LENGTH,
+  PLUGIN_STORAGE_MAX_LIST_LIMIT,
+  resolvePluginLocalizedText,
   type HostCompatTable,
   type HostModuleLevel,
   type PluginBaseContext,
@@ -72,15 +75,23 @@ export {
   type PluginDiagnosticCode,
   type PluginDiagnosticItem,
   type PluginDiagnosticSeverity,
+  type PluginFileByteRange,
   type PluginFileEntry,
   type PluginFileMetadata,
   type PluginFilePutOptions,
+  type PluginFileReadOptions,
   type PluginFileStore,
+  type PluginFileStreamEntry,
   type PluginHostCompat,
   type PluginInternalHostModules,
+  type PluginKvCompareAndSetOptions,
   type PluginKvConditionalWriteResult,
   type PluginKvEntry,
+  type PluginKvIncrementOptions,
+  type PluginKvIncrementTtlMode,
   type PluginKvStore,
+  type PluginLocalizedText,
+  type PluginLocalizedTextMap,
   type PluginManifest,
   type PluginModule,
   type PluginOverallStatus,
@@ -90,9 +101,15 @@ export {
   type PluginServerStatus,
   type PluginSide,
   type PluginStorageListOptions,
+  type PluginStorageListPage,
   type PluginStorageTtlOptions,
   type PluginUpstreamContribution,
   type PluginUsageRef,
   type PluginWebStatus,
 } from '@floway-dev/gateway-plugins-shared';
-export type { CustomAuthStyle } from '@floway-dev/upstream-custom-shared';
+export type {
+  CustomAuthStyle,
+  CustomModelMetadataContext,
+  CustomModelMetadataEnricher,
+  CustomModelMetadataEntry,
+} from '@floway-dev/upstream-custom-shared';

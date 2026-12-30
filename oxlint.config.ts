@@ -425,6 +425,7 @@ const SERVER_RUNTIME_DIRS = [
 ];
 
 const BROWSER_SHARED_SRC_DIRS = [
+  './libs/plugin-contracts/src',
   './libs/poly-hash/src',
   './libs/pricing/src',
   './libs/protocols/src',
@@ -740,6 +741,7 @@ export default defineConfig({
     },
     {
       files: [
+        'libs/plugin-contracts/src/**/*.ts',
         'libs/poly-hash/src/**/*.ts',
         'libs/pricing/src/**/*.ts',
         'libs/protocols/src/**/*.ts',

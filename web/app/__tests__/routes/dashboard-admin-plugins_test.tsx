@@ -26,9 +26,10 @@ stubLocalStorage();
 
 const makeReport = (overrides: Partial<PluginRuntimeReport> = {}): PluginRuntimeReport => {
   const id = overrides.id ?? 'acme-plugin';
+  const name = overrides.name ?? 'Acme Provider';
   return {
     id,
-    name: 'Acme Provider',
+    name,
     version: '1.2.0',
     sha256: 'abc123',
     enabled: true,
@@ -37,7 +38,7 @@ const makeReport = (overrides: Partial<PluginRuntimeReport> = {}): PluginRuntime
     manifest: {
       schemaVersion: PLUGIN_MANIFEST_SCHEMA_VERSION,
       id,
-      name: 'Acme Provider',
+      name,
       version: '1.2.0',
       description: 'Connects to Acme endpoints',
       author: 'Acme Corp',

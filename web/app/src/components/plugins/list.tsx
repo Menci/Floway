@@ -5,14 +5,17 @@ import {
   MoreHorizontalRegular,
   PuzzlePiece24Regular,
 } from '@fluentui/react-icons';
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 
 import { useTranslation } from '../../i18n/translation';
 import { useWebPluginClientState, type WebPluginClientStatus } from '../../plugins/client-state';
 import {
   dedupePluginUsageRefs,
   describePluginIssue,
+  pluginDescription,
+  pluginDisplayName,
   pluginProvidesText,
+  sortPluginsByDisplayName,
 } from './format';
 import { usePluginSharedStyles } from './styles';
 import type { PluginRuntimeReport } from '@floway-dev/gateway-plugins-shared';
@@ -102,9 +105,13 @@ export function PluginsList({
   onUninstall: (plugin: PluginRuntimeReport) => Promise<string | null>;
   plugins: readonly PluginRuntimeReport[];
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const styles = useStyles();
   const clientState = useWebPluginClientState();
+  const sortedPlugins = useMemo(
+    () => sortPluginsByDisplayName(plugins, i18n.language),
+    [i18n.language, plugins],
+  );
 
   return (
     <>
@@ -115,12 +122,12 @@ export function PluginsList({
         onClick={installBusy ? undefined : onInstallClick}
       />
 
-      {plugins.length === 0 ? (
+      {sortedPlugins.length === 0 ? (
         <div className={styles.emptyInline}>
           <Text block className="text-fui-fg2">{t('plugins.empty')}</Text>
         </div>
       ) : (
-        plugins.map(plugin => (
+        sortedPlugins.map(plugin => (
           <PluginCardRow
             busy={busyIds.has(plugin.id)}
             clientStatus={clientState.plugins[plugin.id]?.status}
@@ -151,7 +158,7 @@ function PluginCardRow({
   onUninstall: (plugin: PluginRuntimeReport) => Promise<string | null>;
   plugin: PluginRuntimeReport;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const styles = useStyles();
   const sharedStyles = usePluginSharedStyles();
   const dangerClasses = useDangerActionClasses();
@@ -162,8 +169,9 @@ function PluginCardRow({
   const metaAddress = useRouteAddress(detailPath, undefined, slideForwardNavigation);
   const issue = describePluginIssue(plugin, clientStatus, t);
   const inUse = plugin.inUse.length > 0;
+  const displayName = pluginDisplayName(plugin, i18n.language);
   const author = plugin.manifest?.author?.trim() ?? '';
-  const description = plugin.manifest?.description?.trim() ?? '';
+  const description = pluginDescription(plugin, i18n.language);
 
   const iconClassName = !plugin.enabled
     ? sharedStyles.disabledIcon
@@ -205,7 +213,7 @@ function PluginCardRow({
         action={
           <div className={styles.trailing}>
             <Switch
-              aria-label={t('plugins.actions.toggleNamed', { name: plugin.name })}
+              aria-label={t('plugins.actions.toggleNamed', { name: displayName })}
               checked={plugin.enabled}
               disabled={busy}
               onChange={(_, data) => void onToggleEnabled(plugin, data.checked)}
@@ -214,7 +222,7 @@ function PluginCardRow({
               <MenuTrigger disableButtonEnhancement>
                 <Button
                   appearance="subtle"
-                  aria-label={t('plugins.actions.actionsNamed', { name: plugin.name })}
+                  aria-label={t('plugins.actions.actionsNamed', { name: displayName })}
                   disabled={busy}
                   icon={<MoreHorizontalRegular />}
                   ref={setMoreButton}
@@ -242,7 +250,7 @@ function PluginCardRow({
             <ConfirmFlyoutPopover
               actionLabel={t('plugins.actions.uninstall')}
               disabled={busy}
-              message={t('plugins.uninstallDialog.message', { name: plugin.name })}
+              message={t('plugins.uninstallDialog.message', { name: displayName })}
               onConfirm={() => onUninstall(plugin)}
               onOpenChange={setDeleteOpen}
               open={deleteOpen}
@@ -252,7 +260,7 @@ function PluginCardRow({
           </div>
         }
         actionIcon={null}
-        ariaLabel={plugin.name}
+        ariaLabel={displayName}
         description={
           <Tooltip
             content={{ children: <PluginMetaTooltip clientStatus={clientStatus} plugin={plugin} /> }}
@@ -273,7 +281,7 @@ function PluginCardRow({
             </a>
           </Tooltip>
         }
-        header={<Text block truncate wrap={false}>{plugin.name}</Text>}
+        header={<Text block truncate wrap={false}>{displayName}</Text>}
         icon={<PuzzlePiece24Regular />}
         iconClassName={iconClassName}
         navigationOptions={slideForwardNavigation}
@@ -290,13 +298,13 @@ function PluginMetaTooltip({
   clientStatus: WebPluginClientStatus | undefined;
   plugin: PluginRuntimeReport;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const styles = useStyles();
   const issue = describePluginIssue(plugin, clientStatus, t);
-  const provides = pluginProvidesText(plugin);
+  const provides = pluginProvidesText(plugin, i18n.language);
   const uniqueUsage = dedupePluginUsageRefs(plugin.inUse);
   const author = plugin.manifest?.author?.trim() ?? '';
-  const description = plugin.manifest?.description?.trim() ?? '';
+  const description = pluginDescription(plugin, i18n.language);
 
   return (
     <div className={styles.tooltipGrid}>

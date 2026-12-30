@@ -8,6 +8,7 @@ import {
 } from '../src/index.ts';
 
 const EMPTY_OPTION_DEFAULTS: UpstreamOptionDefaults = {
+  anthropicMessagesSafeguards: 'shim',
   anthropicMessagesStripBillingAttribution: false,
   anthropicMessagesWebSearch: 'native',
   emptyToolsToolChoiceNone: false,

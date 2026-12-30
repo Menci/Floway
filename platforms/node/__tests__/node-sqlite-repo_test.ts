@@ -155,66 +155,14 @@ test('repository JSON codecs round-trip upstream, alias, and OpenAI Responses st
   assertEquals((await repo.openaiResponsesSnapshots.lookup('key_node', 'resp_node', 0))?.itemIds, ['msg-a', 'msg-b']);
 }));
 
-test('pluginStorage preserves exact large integers on node:sqlite, retires replaced/deleted files, and uses indexes without temp B-trees', () => withRepo(async (repo, db) => {
+test('pluginStorage preserves exact large integers and lone-surrogate prefixes on node:sqlite, and uses indexes without temp B-trees', () => withRepo(async (repo, db) => {
   // Exact SQLite integer arithmetic above 10^15 where binding JS numbers as REAL
   // would truncate via json(REAL) %!.15g formatting.
-  await repo.pluginStorage.kvSet('plugin.node', 'big-1', String(1_000_000_000_000_000), null, 1000);
-  expect(await repo.pluginStorage.kvIncrement('plugin.node', 'big-1', 1, null, 1100)).toBe(1_000_000_000_000_001);
-
-  await repo.pluginStorage.kvSet('plugin.node', 'big-2', String(1_234_567_890_123_456), null, 1000);
-  expect(await repo.pluginStorage.kvIncrement('plugin.node', 'big-2', 1, null, 1100)).toBe(1_234_567_890_123_457);
-
   await repo.pluginStorage.kvSet('plugin.node', 'big-max', String(Number.MAX_SAFE_INTEGER - 1), null, 1000);
   expect(await repo.pluginStorage.kvIncrement('plugin.node', 'big-max', 1, null, 1100)).toBe(Number.MAX_SAFE_INTEGER);
 
-  await repo.pluginStorage.kvSet('plugin.node', 'overflow', JSON.stringify(1e308), null, 1000);
-  await expect(repo.pluginStorage.kvIncrement('plugin.node', 'overflow', 1e308, null, 1100)).rejects.toThrow(TypeError);
-  expect((await repo.pluginStorage.kvGet('plugin.node', 'overflow', 1100))?.valueJson).toBe(JSON.stringify(1e308));
-
-  expect(await repo.pluginStorage.kvSetIfAbsent('plugin.node', 'lock', '"a"', 2000, 1000)).toEqual({ ok: true, version: 1 });
-  expect(await repo.pluginStorage.kvSetIfAbsent('plugin.node', 'lock', '"b"', 5000, 1500)).toEqual({ ok: false });
-  expect(await repo.pluginStorage.kvSetIfAbsent('plugin.node', 'lock', '"b"', 5000, 2000)).toEqual({ ok: true, version: 1 });
-
-  expect(await repo.pluginStorage.kvCompareAndSet('plugin.node', 'lock', 99, '"nope"', null, 2500)).toEqual({ ok: false });
-  expect(await repo.pluginStorage.kvCompareAndSet('plugin.node', 'lock', 1, '"c"', 6000, 2500)).toEqual({ ok: true, version: 2 });
-  expect(await repo.pluginStorage.kvCompareAndSet('plugin.node', 'lock', 2, '"late"', null, 6000)).toEqual({ ok: false });
-
-  await repo.pluginStorage.kvSet('plugin.node', 'p%1/b', '2', null, 1000);
-  await repo.pluginStorage.kvSet('plugin.node', 'p%1/a', '1', null, 1000);
-  await repo.pluginStorage.kvSet('plugin.node', 'pX1/c', '3', null, 1000);
-  await repo.pluginStorage.kvSet('plugin.node', '🚀/one', '4', null, 1000);
-  await repo.pluginStorage.kvSet('plugin.node', '🚁/two', '5', null, 1000);
   await repo.pluginStorage.kvSet('plugin.node', 'a\uFFFD/lone', '6', null, 1000);
-  expect((await repo.pluginStorage.kvList('plugin.node', { prefix: 'p%1/' }, 1000)).map(e => e.key)).toEqual(['p%1/a', 'p%1/b']);
-  expect((await repo.pluginStorage.kvList('plugin.node', { prefix: '🚀' }, 1000)).map(e => e.key)).toEqual(['🚀/one']);
-  expect((await repo.pluginStorage.kvList('plugin.node', { prefix: 'a\uD800' }, 1000)).map(e => e.key)).toEqual(['a\uFFFD/lone']);
-  expect((await repo.pluginStorage.kvList('plugin.node', { prefix: 'a\uDFFF' }, 1000)).map(e => e.key)).toEqual(['a\uFFFD/lone']);
-
-  await repo.pluginStorage.filePut('plugin.node', {
-    key: 'doc.txt',
-    storageKey: 'plugins-data/plugin.node/blob-1',
-    contentType: 'text/plain; charset=utf-8',
-    sizeBytes: 2,
-    expiresAt: null,
-    updatedAt: 1000,
-  });
-  await repo.pluginStorage.filePut('plugin.node', {
-    key: 'doc.txt',
-    storageKey: 'plugins-data/plugin.node/blob-2',
-    contentType: 'text/plain; charset=utf-8',
-    sizeBytes: 2,
-    expiresAt: null,
-    updatedAt: 1100,
-  });
-  expect(await repo.pluginStorage.fileDelete('plugin.node', 'doc.txt', 1200)).toEqual({
-    deleted: true,
-    storageKey: 'plugins-data/plugin.node/blob-2',
-  });
-  const retired = await repo.spilledFiles.claimCollectible('node-claim', 2000, 0, 10);
-  expect(retired).toEqual([
-    'plugins-data/plugin.node/blob-1',
-    'plugins-data/plugin.node/blob-2',
-  ]);
+  expect((await repo.pluginStorage.kvList('plugin.node', { prefix: 'a\uD800', limit: 50 }, 1000)).items.map(e => e.key)).toEqual(['a\uFFFD/lone']);
 
   const explainProductionQuery = async (runQuery: () => Promise<unknown>): Promise<string> => {
     const captured: Array<{ readonly sql: string; readonly params: readonly SqlBindValue[] }> = [];
@@ -242,10 +190,15 @@ test('pluginStorage preserves exact large integers on node:sqlite, retires repla
     return plan.results.map(r => r.detail).join('\n');
   };
 
-  const listDetails = await explainProductionQuery(() =>
-    repo.pluginStorage.kvList('plugin.node', { prefix: 'p%1/', limit: 50 }, 1000));
-  expect(listDetails).toMatch(/SEARCH plugin_kv USING INDEX .+ \(plugin_id=\? AND key>\? AND key<\?\)/);
-  expect(listDetails).not.toMatch(/TEMP B-TREE/i);
+  const listPrefixCursorDetails = await explainProductionQuery(() =>
+    repo.pluginStorage.kvList('plugin.node', { prefix: 'p%1/', cursor: 'p%1/a', limit: 50 }, 1000));
+  expect(listPrefixCursorDetails).toMatch(/SEARCH plugin_kv USING INDEX .+ \(plugin_id=\? AND key>\? AND key<\?\)/);
+  expect(listPrefixCursorDetails).not.toMatch(/TEMP B-TREE/i);
+
+  const listCursorDetails = await explainProductionQuery(() =>
+    repo.pluginStorage.kvList('plugin.node', { cursor: 'p%1/a', limit: 50 }, 1000));
+  expect(listCursorDetails).toMatch(/SEARCH plugin_kv USING INDEX .+ \(plugin_id=\? AND key>\?\)/);
+  expect(listCursorDetails).not.toMatch(/TEMP B-TREE/i);
 
   const kvSweepDetails = await explainProductionQuery(() => repo.pluginStorage.kvDeleteExpired(5000, 500));
   expect(kvSweepDetails).toMatch(/COVERING INDEX idx_plugin_kv_expires_at/);

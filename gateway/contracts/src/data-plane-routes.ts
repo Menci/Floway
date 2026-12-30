@@ -3,6 +3,7 @@ export const PUBLIC_DATA_PLANE_ROUTES = {
   openaiChatCompletions: { method: 'POST', paths: ['/v1/chat/completions', '/chat/completions'] },
   openaiResponses: { method: 'POST', paths: ['/v1/responses', '/responses'] },
   openaiResponsesCompact: { method: 'POST', paths: ['/v1/responses/compact', '/responses/compact'] },
+  openaiResponsesInputTokens: { method: 'POST', paths: ['/v1/responses/input_tokens', '/responses/input_tokens'] },
   anthropicMessages: { method: 'POST', paths: ['/v1/messages', '/messages'] },
   anthropicMessagesCountTokens: { method: 'POST', paths: ['/v1/messages/count_tokens', '/messages/count_tokens'] },
   openaiResponsesWebSocket: { method: 'GET', paths: ['/v1/responses', '/responses'] },

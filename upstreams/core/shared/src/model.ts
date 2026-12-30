@@ -268,3 +268,7 @@ export const modelSupportsImageOutput = (
 export const modelSupportsTextChat = (
   model: Pick<ModelMetadata, 'kind' | 'endpoints' | 'generation'>,
 ): boolean => modelSupportsTextOutput(model) && hasChatEndpoint(model.endpoints);
+
+export const modelSupportsDecision = (
+  model: Pick<ModelMetadata, 'endpoints'>,
+): boolean => model.endpoints.decision !== undefined;

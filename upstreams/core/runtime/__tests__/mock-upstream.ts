@@ -237,6 +237,24 @@ export const createMockHttpPipelines = (namePrefix = 'mock'): UpstreamPipelineMa
     ],
   }),
 
+  openaiResponsesInputTokens: compose({
+    name: `${namePrefix}:${PROTOCOL_OPS.openaiResponsesInputTokens.slug}`,
+    spaces: [upstreamSpace, protocolOpSpaces.openaiResponsesInputTokens],
+    request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
+    response: OPERATION_RESPONSE,
+    stages: [
+      buildMockHttpRequest('openaiResponsesInputTokens', ({ model, payload }, config) => ({
+        url: joinBaseAndPath(config.baseUrl, '/responses/input_tokens'),
+        method: 'POST',
+        headers: mockHeaders(config),
+        body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
+      })),
+      createDecodeProtocolResponseStage('openaiResponsesInputTokens'),
+      readHttpResponseStage,
+      sendHttpStage,
+    ],
+  }),
+
   anthropicMessages: compose({
     name: `${namePrefix}:${PROTOCOL_OPS.anthropicMessages.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages],

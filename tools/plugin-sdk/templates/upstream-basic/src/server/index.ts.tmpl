@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { compose } from '@floway-dev/pipeline';
-import type { UpstreamPluginContext } from '@floway-dev/plugin-sdk';
+import type { ServerPluginContext } from '@floway-dev/plugin-sdk';
 import {
   createBuildHttpRequestStage,
   createDecodeProtocolResponseStage,
@@ -69,6 +69,7 @@ const DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   openaiResponsesStore: 'preserve',
   openaiResponsesPersistentEffort: { preset: 'off' },
   anthropicMessagesWebSearch: 'shim',
+  anthropicMessagesSafeguards: 'shim',
   anthropicMessagesStripBillingAttribution: true,
   geminiGenerateContentWebSearch: 'shim',
   geminiGenerateContentUrlContext: 'shim',
@@ -188,6 +189,6 @@ export const controlPlaneRegistration = defineUpstreamControlPlaneRegistration<{
   }),
 });
 
-export const setup = (ctx: UpstreamPluginContext<AnyUpstreamControlPlaneRegistration>): void => {
+export const setup = (ctx: ServerPluginContext<AnyUpstreamControlPlaneRegistration>): void => {
   ctx.registerUpstream(controlPlaneRegistration);
 };
