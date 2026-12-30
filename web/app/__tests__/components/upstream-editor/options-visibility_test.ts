@@ -18,7 +18,7 @@ describe('computeOptionVisibility', () => {
         geminiGenerateContent: {},
       },
     };
-    const visibility = computeOptionVisibility([profile]);
+    const visibility = computeOptionVisibility([profile], 'upstream');
     expect(visibility.showChatCompletionsPresets).toBe(true);
     expect(visibility.targetRoutes).toEqual({});
     expect([...visibility.visibleOptionIds].toSorted()).toEqual(
@@ -34,11 +34,12 @@ describe('computeOptionVisibility', () => {
         anthropicMessages: {},
       },
     };
-    expect(computeOptionVisibility([chatAndAnthropic]).visibleOptionIds.has('budgetToEffortThresholds')).toBe(true);
+    expect(computeOptionVisibility([chatAndAnthropic], 'upstream').visibleOptionIds.has('budgetToEffortThresholds')).toBe(true);
 
     expect(
       computeOptionVisibility(
         [chatAndAnthropic],
+        'upstream',
         undefined,
         { geminiGenerateContentTargetProtocol: 'anthropicMessages' },
       ).visibleOptionIds.has('budgetToEffortThresholds'),
@@ -47,6 +48,7 @@ describe('computeOptionVisibility', () => {
     expect(
       computeOptionVisibility(
         [chatAndAnthropic],
+        'model',
         { geminiGenerateContentTargetProtocol: 'anthropicMessages' },
         { geminiGenerateContentTargetProtocol: 'auto' },
       ).visibleOptionIds.has('budgetToEffortThresholds'),
@@ -61,8 +63,23 @@ describe('computeOptionVisibility', () => {
         openaiResponses: {},
       },
     };
+    const upstreamVis = computeOptionVisibility([twoNative], 'upstream');
+    expect(upstreamVis.targetRoutes).toEqual({
+      anthropicMessagesTargetProtocol: {
+        selectableTargets: ['openaiChatCompletions', 'openaiResponses'],
+        inheritedTarget: null,
+        inheritedSource: 'default',
+      },
+      geminiGenerateContentTargetProtocol: {
+        selectableTargets: ['openaiChatCompletions', 'openaiResponses'],
+        inheritedTarget: null,
+        inheritedSource: 'default',
+      },
+    });
+
     const modelVis = computeOptionVisibility(
       [twoNative],
+      'model',
       { anthropicMessagesTargetProtocol: 'openaiChatCompletions' },
     );
     expect(modelVis.targetRoutes).toEqual({
@@ -82,7 +99,7 @@ describe('computeOptionVisibility', () => {
     const hetero = computeOptionVisibility([
       { kind: 'generation', endpoints: { openaiChatCompletions: {}, openaiResponses: {} } },
       { kind: 'generation', endpoints: { openaiChatCompletions: {}, geminiGenerateContent: {} } },
-    ]);
+    ], 'upstream');
     expect(hetero.targetRoutes.anthropicMessagesTargetProtocol).toEqual({
       selectableTargets: ['openaiChatCompletions', 'openaiResponses', 'geminiGenerateContent'],
       inheritedTarget: null,
@@ -95,7 +112,7 @@ describe('computeOptionVisibility', () => {
       kind: 'generation',
       endpoints: { anthropicMessages: {} },
     };
-    const visibility = computeOptionVisibility([profile]);
+    const visibility = computeOptionVisibility([profile], 'upstream');
     expect(visibility.showChatCompletionsPresets).toBe(false);
     expect(visibility.visibleOptionIds.has('usageCachedTokensAccounting')).toBe(false);
     expect(visibility.visibleOptionIds.has('instructionRole')).toBe(true);
@@ -111,7 +128,7 @@ describe('computeOptionVisibility', () => {
       endpoints: { geminiGenerateContent: {} },
       generation: { modalities: { input: ['text'], output: ['image'] } },
     };
-    const visibility = computeOptionVisibility([profile]);
+    const visibility = computeOptionVisibility([profile], 'upstream');
     expect(visibility.showChatCompletionsPresets).toBe(false);
     expect([...visibility.visibleOptionIds].toSorted()).toEqual([
       'geminiGenerateContentUrlContext',
@@ -121,11 +138,11 @@ describe('computeOptionVisibility', () => {
   });
 
   it('shows only universal options for non-chat models and empty upstreams', () => {
-    const nonChat = computeOptionVisibility([{ kind: 'embedding', endpoints: { openaiEmbeddings: {} } }]);
+    const nonChat = computeOptionVisibility([{ kind: 'embedding', endpoints: { openaiEmbeddings: {} } }], 'upstream');
     expect(nonChat.showChatCompletionsPresets).toBe(false);
     expect([...nonChat.visibleOptionIds]).toEqual(['onClientDisconnect']);
 
-    const empty = computeOptionVisibility([]);
+    const empty = computeOptionVisibility([], 'upstream');
     expect(empty.showChatCompletionsPresets).toBe(false);
     expect([...empty.visibleOptionIds]).toEqual(['onClientDisconnect']);
   });
@@ -138,7 +155,7 @@ describe('computeOptionVisibility', () => {
         endpoints: { geminiGenerateContent: {} },
         generation: { modalities: { input: ['text'], output: ['image'] } },
       },
-    ]);
+    ], 'upstream');
     expect(visibility.showChatCompletionsPresets).toBe(true);
     expect(visibility.visibleOptionIds.has('openaiChatCompletionsMaxTokensParam')).toBe(true);
     expect(visibility.visibleOptionIds.has('geminiGenerateContentWebSearch')).toBe(true);
