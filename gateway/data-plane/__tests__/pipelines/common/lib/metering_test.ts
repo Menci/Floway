@@ -29,7 +29,7 @@ import {
   required,
   type Result,
 } from '@floway-dev/pipeline';
-import { openaiErrorBody } from '@floway-dev/protocols/common';
+import { openaiErrorBody, sseFrame } from '@floway-dev/protocols/common';
 import {
   abortedError,
   operationOk,
@@ -46,7 +46,7 @@ describe('target metering stage', () => {
     const { repo, bindings } = createTestPipelineEnv();
     const dump = new DumpAccumulator(
       makeTestApiKey({ dumpRetentionSeconds: 3600 }),
-      { method: 'POST', path: '/v1/chat/completions', headers: [] },
+      { method: 'POST', path: '/v1/audio/transcriptions', headers: [] },
       Date.now(),
       { repo, dumpStore: bindings.dumpStore, dumpBroker: bindings.dumpBroker },
     );
@@ -56,12 +56,12 @@ describe('target metering stage', () => {
     const settle = vi.spyOn(repo.userQuotas, 'list').mockRejectedValue(failure);
     const pipeline = compose({
       name: 'test:quota-settlement',
-      spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
+      spaces: [gatewaySpace, protocolOpSpaces.openaiAudioTranscriptions],
       request: { upstream: required, model: required, payload: required },
       response: { response: required },
       stages: [
-        createRecordMeteringStage('openaiChatCompletions', {
-          operation: 'chat',
+        createRecordMeteringStage('openaiAudioTranscriptions', {
+          operation: 'audio_transcription',
           usage: {
             extractFromResult: (_, { identity }) => [requestOnlyUsageEntry(identity)],
             extractFromError: (_, { identity }) => [requestOnlyUsageEntry(identity)],
@@ -73,16 +73,17 @@ describe('target metering stage', () => {
         }),
         defineTerminal({
           name: 'test:quota-upstream',
-          response: { response: required<OperationResponse<'openaiChatCompletions'>['response']>() },
+          response: { response: required<OperationResponse<'openaiAudioTranscriptions'>['response']>() },
           execute: async (_req, scope) => {
             if (mode === 'scalar-error') return { response: transportError(new Error('connection closed')) };
-            const item = { id: 'c1', created: 0, model: 'gpt-test', choices: [] };
             const head = { status: 200, headers: [] };
-            if (mode === 'scalar') return { response: operationOk(head, { ...item, object: 'chat.completion' as const }) };
-            return { response: operationOk(head, createStream(scope, () => (async function* () {
-              yield ok({ ...item, object: 'chat.completion.chunk' as const });
+            if (mode === 'scalar') return { response: operationOk(head, { kind: 'json' as const, value: { text: 'hello' } }) };
+            const stream = createStream(scope, () => (async function* () {
+              const event = { type: 'transcript.text.delta', delta: 'hello' };
+              yield ok({ event, frame: sseFrame(JSON.stringify(event)) });
               if (mode === 'panic') throw panic;
-            })())) };
+            })());
+            return { response: operationOk(head, stream) };
           },
         }),
       ],
@@ -91,7 +92,9 @@ describe('target metering stage', () => {
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); } });
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     const call = host.run(compile(pipeline), {
-      upstream: makeTestUpstreamSnapshot(), model: makeTestUpstreamModel(), payload: { messages: [] },
+      upstream: makeTestUpstreamSnapshot(),
+      model: makeTestUpstreamModel({ kind: 'transcription', endpoints: { openaiAudioTranscriptions: {} } }),
+      payload: { entries: [] },
     }, createTestPipelineEnv({ repo, dump }).services);
     try {
       if (mode === 'scalar' || mode === 'scalar-error') await expect(call).rejects.toBe(failure);

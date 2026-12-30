@@ -385,7 +385,7 @@ test('merge never falls back to the total quota if the upstream scope disappears
   const replace = repo.userQuotas.replaceIfCurrent.bind(repo.userQuotas);
   vi.spyOn(repo.userQuotas, 'replaceIfCurrent').mockImplementationOnce(async records => {
     expect(await repo.userQuotas.delete(scoped.id)).toBe(true);
-    return replace(records);
+    return await replace(records);
   });
   const result = await doImport(app, 'merge', latestImportData({ userQuotas: [{ ...scoped, limitUsd: '25' }] }));
   expect(result.status).toBe(409);
