@@ -8,7 +8,7 @@ import {
 } from './models.ts';
 import { customPipelines } from './pipelines/index.ts';
 import type { UpstreamRegistration } from '@floway-dev/upstream';
-import { isValidCustomMetadataProviderId } from '@floway-dev/upstream-custom-shared';
+import { isValidCustomModelMetadataProviderId } from '@floway-dev/upstream-custom-shared';
 import { CLAUDE_CODE_CLIENT_PROFILE_OPTIONS } from '@floway-dev/upstream-shared';
 
 const sameEndpoints = (left: object, right: object): boolean => {
@@ -45,7 +45,7 @@ export const customUpstreamRegistration: UpstreamRegistration = {
     if (cfg?.modelsFetch?.enabled === false || !Array.isArray(cfg?.metadataProviders)) {
       return undefined;
     }
-    const ids = cfg.metadataProviders.filter(isValidCustomMetadataProviderId);
+    const ids = cfg.metadataProviders.filter(isValidCustomModelMetadataProviderId);
     return ids.length > 0 ? { customModelMetadata: ids } : undefined;
   },
   sameRemoteConnection: (previous, next) => {
@@ -64,12 +64,17 @@ export const customUpstreamRegistration: UpstreamRegistration = {
     const { config } = assertCustomUpstreamRecord(record);
     if (!config.modelsFetch.enabled) return projectCustomModels(record, manualModels);
     const response = await fetchCustomModels(config, fetcher);
-    if (config.metadataProviders === undefined || config.metadataProviders.length === 0) {
+    if (config.metadataProviders === undefined) {
       return projectCustomModels(record, manualModels, response);
     }
-    return await projectCustomModelsWithMetadataProviders(record, manualModels, response, {
-      ...(signal !== undefined ? { signal } : {}),
-    });
+    return await projectCustomModelsWithMetadataProviders(
+      record,
+      config,
+      config.metadataProviders,
+      manualModels,
+      response,
+      signal,
+    );
   },
   projectManualModels: projectCustomManualModels,
 };

@@ -13,7 +13,6 @@ import {
   dedupePluginUsageRefs,
   describePluginIssue,
   pluginProvidesText,
-  pluginUsageResourceKey,
 } from './format';
 import { usePluginSharedStyles } from './styles';
 import type { PluginRuntimeReport } from '@floway-dev/gateway-plugins-shared';
@@ -333,8 +332,8 @@ function PluginMetaTooltip({
         <div className={styles.tooltipSection}>
           <Text size={200} weight="semibold">{t('plugins.detail.usedBy')}</Text>
           <div className={styles.tooltipList}>
-            {uniqueUsage.map(ref => (
-              <Text key={pluginUsageResourceKey(ref)} size={200}>{ref.resourceName}</Text>
+            {uniqueUsage.map(({ key, ref }) => (
+              <Text key={key} size={200}>{ref.resourceName}</Text>
             ))}
           </div>
         </div>

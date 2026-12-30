@@ -7,7 +7,7 @@ import type {
 import type {
   CustomModelMetadataContext as RuntimeCustomModelMetadataContext,
   CustomModelMetadataProvider as RuntimeCustomModelMetadataProvider,
-} from '@floway-dev/upstream-custom';
+} from '@floway-dev/upstream-custom-shared';
 
 export interface UpstreamPluginContext<TRegistration> extends PluginServerContext {
   readonly registerUpstream: (registration: TRegistration) => void;

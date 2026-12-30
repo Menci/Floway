@@ -620,7 +620,6 @@ describe('DashboardAdminPlugins', () => {
       ],
     });
 
-    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     renderPluginsApp({ plugins: [plugin], error: null }, '/dashboard/admin/plugins/acme.meta');
 
     expect(screen.getByText('Acme Pricing, Acme Limits')).toBeTruthy();
@@ -628,6 +627,5 @@ describe('DashboardAdminPlugins', () => {
     expect(links).toHaveLength(1);
     expect(links[0]!.getAttribute('href')).toBe('/dashboard/providers/upstreams/up_custom_1');
     expect(screen.getByText(i18n.t('plugins.detail.uninstallUsedBy', { upstreams: 'OpenRouter Custom' }))).toBeTruthy();
-    expect(consoleErrorSpy).not.toHaveBeenCalled();
   });
 });

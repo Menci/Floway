@@ -1922,7 +1922,7 @@ const zhHansCN = {
         version: '版本',
         author: '作者',
         description: '简介',
-        provides: '提供上游',
+        provides: '提供功能',
         usedBy: '引用上游',
         usedByNone: '无',
         issues: '问题',

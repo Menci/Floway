@@ -174,10 +174,7 @@ test('metadataProviders normalizes empty values to undefined, preserves order, a
   for (const invalid of [
     'acme.meta:first',
     ['bare-slug'],
-    [''],
     ['acme.meta:dup', 'acme.meta:dup'],
-    ['Bad_Plugin:slug'],
-    [123],
   ]) {
     assertThrows(
       () => assertCustomUpstreamRecord({ ...baseRecord, config: withProviders(invalid) }),

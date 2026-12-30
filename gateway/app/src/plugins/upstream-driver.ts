@@ -14,6 +14,7 @@ import type {
 } from '@floway-dev/gateway-plugins';
 import type {
   PluginDiagnosticItem,
+  PluginLeaseRequirements,
   PluginManifest,
   PluginUpstreamContribution,
   PluginUsageRef,
@@ -43,6 +44,7 @@ const VALID_CATALOG_MODES: ReadonlySet<UpstreamCatalogMode> = new Set([
 
 const SMOKE_ROUTE_DEPS: UpstreamControlPlaneRouteDeps = {
   fullUpstreamActionError: () => Promise.reject(new Error('Route smoke test must not invoke fullUpstreamActionError during setup')),
+  listAvailableServerContributions: () => Promise.reject(new Error('Route smoke test must not invoke listAvailableServerContributions during setup')),
   saveUpstream: () => Promise.reject(new Error('Route smoke test must not invoke saveUpstream during setup')),
 };
 
@@ -449,7 +451,7 @@ export class UpstreamPluginDriver implements PluginContributionDriver<Pick<Repo,
   async resolveMatchingPluginIds(
     records: readonly PluginManifestEntry[],
     repo: Pick<Repo, 'upstreams'>,
-    requirements?: Readonly<Record<string, readonly string[]>>,
+    requirements?: PluginLeaseRequirements,
   ): Promise<readonly string[]> {
     let targetKinds: ReadonlySet<string>;
     if (requirements !== undefined) {

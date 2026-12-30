@@ -1,5 +1,6 @@
 import { isModelsCacheDue, MODEL_CATALOG_REVISION, storedModelErrorMessage } from './models-cache-contract.ts';
 import { createPerRequestFetcher, createValidatedPerRequestFetcher, InvalidProxyConfigurationError } from '@floway-dev/gateway-dial';
+import type { WithPluginLease } from '@floway-dev/gateway-plugins-shared';
 import {
   getRepo,
   type Repo,
@@ -21,13 +22,6 @@ import {
 } from '@floway-dev/upstream';
 
 export { upstreamRequiresNetworkForModels };
-
-export type PluginLeaseRequirements = Readonly<Record<string, readonly string[]>>;
-
-export type WithPluginLease = <T>(
-  requirements: PluginLeaseRequirements,
-  fn: () => Promise<T>,
-) => Promise<T>;
 
 export const withModelsRefreshPluginLease = async <T>(
   record: Pick<UpstreamRecord, 'kind' | 'config'>,
@@ -340,9 +334,12 @@ export const refreshAllUpstreamModels = async (
   const rows = await repo.upstreams.listEnabledModelsCacheRows();
   for (const [kind, kindRows] of groupRowsByKind(rows)) {
     await withPluginLease({ upstreams: [kind] }, async () => {
+      const registration = upstreamRegistry.find(kind);
+      if (registration === undefined) return;
       const due = kindRows.filter(row => isRowDueForModelsRefresh(row, nowMs));
+      const extraRequirements = registration.modelRefreshPluginRequirements;
       await Promise.all(due.map(row => {
-        const extra = upstreamRegistry.find(row.kind)?.modelRefreshPluginRequirements?.(row);
+        const extra = extraRequirements?.(row);
         if (extra === undefined) return runOne(row.id, row.version);
         return withPluginLease(extra, () => runOne(row.id, row.version));
       }));

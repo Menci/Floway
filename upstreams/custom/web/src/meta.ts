@@ -69,9 +69,6 @@ export const customWebMeta = {
       if (entries.length) next.pathOverrides = Object.fromEntries(entries);
       else delete next.pathOverrides;
     }
-    if (Array.isArray(next.metadataProviders)) {
-      next.metadataProviders = [...new Set(next.metadataProviders.filter(id => typeof id === 'string' && id.trim().length > 0))];
-    }
     next.openaiResponsesRetentionSeconds = parsedRetention(
       next.openaiResponsesRetentionSeconds as Exclude<RetentionValue, null>,
     );

@@ -17,6 +17,7 @@
     "@floway-dev/gateway-contracts": "workspace:*",
     "@floway-dev/gateway-dial": "workspace:*",
     "@floway-dev/gateway-dump": "workspace:*",
+    "@floway-dev/gateway-plugins-shared": "workspace:*",
     "@floway-dev/gateway-repo": "workspace:*",
     "@floway-dev/platform": "workspace:*",
     "@floway-dev/upstream": "workspace:*"

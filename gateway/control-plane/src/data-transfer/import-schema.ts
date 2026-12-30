@@ -6,7 +6,6 @@ import { PASSWORD_HASH_SCHEME } from '../shared/passwords.ts';
 import { parseUpstreamIdsValue } from '../shared/upstream-ids.ts';
 import { accessRecordInputSchema } from '@floway-dev/gateway-access-control';
 import type { AccessRecordInput } from '@floway-dev/gateway-access-control';
-import type { WithPluginLease } from '@floway-dev/gateway-catalog';
 import {
   CLIENT_SETTINGS_OVERRIDE_SCOPES,
   isWebSearchBackendName,
@@ -22,6 +21,7 @@ import {
   type UserPreferences,
   type WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
+import type { WithPluginLease } from '@floway-dev/gateway-plugins-shared';
 import type { ApiKey, ClientSettingsRecord, ExternalIdentity, Group, Passkey, SingleSignOnSettings, SiteSettings, User } from '@floway-dev/gateway-repo';
 import { parseServerSecret, SEED_ADMIN_USER_ID } from '@floway-dev/gateway-repo';
 import type { WebSearchConfig } from '@floway-dev/gateway-web-search';

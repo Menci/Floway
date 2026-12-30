@@ -1,7 +1,6 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 
-import { getRepo } from '@floway-dev/gateway-repo';
 import type { AuthVars } from '@floway-dev/gateway-runtime';
 import type { UpstreamModelConfig } from '@floway-dev/upstream';
 import {
@@ -13,6 +12,7 @@ import {
   statelessUpstream,
   upstreamModelSchema,
   type DashboardUpstreamRecordBase,
+  type DeclaredServerContribution,
   type UpstreamControlPlaneRouteDeps,
 } from '@floway-dev/upstream-control-plane';
 import {
@@ -22,14 +22,9 @@ import {
   validateCustomManualModels,
   type CustomUpstreamConfig as StoredCustomUpstreamConfig,
 } from '@floway-dev/upstream-custom';
-import { isValidCustomMetadataProviderId } from '@floway-dev/upstream-custom-shared';
 import { CLIENT_PROFILES, type ClientProfile } from '@floway-dev/upstream-shared';
 
-export interface CustomModelMetadataProviderOption {
-  readonly id: string;
-  readonly displayName: string;
-  readonly pluginId: string;
-}
+export type CustomModelMetadataProviderOption = DeclaredServerContribution;
 
 type CustomConfigFields = Pick<
   StoredCustomUpstreamConfig,
@@ -88,54 +83,11 @@ const customConfigSchema = z.object({
 
 const customManualModelsSchema = z.array(upstreamModelSchema);
 
-const readDeclaredMetadataProviders = (
-  pluginId: string,
-  manifestJson: string,
-): CustomModelMetadataProviderOption[] => {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(manifestJson);
-  } catch {
-    return [];
-  }
-  if (!isRecord(raw) || raw.server === undefined || !isRecord(raw.contributions)) return [];
-  const entries = raw.contributions.customModelMetadata;
-  if (!Array.isArray(entries)) return [];
-
-  const prefix = `${pluginId}:`;
-  const options: CustomModelMetadataProviderOption[] = [];
-  for (const entry of entries) {
-    if (!isRecord(entry) || !isValidCustomMetadataProviderId(entry.id) || !entry.id.startsWith(prefix)) continue;
-    if (typeof entry.displayName !== 'string' || entry.displayName.trim().length === 0) continue;
-    options.push({
-      id: entry.id,
-      displayName: entry.displayName.trim(),
-      pluginId,
-    });
-  }
-  return options;
-};
-
-const createCustomControlPlaneRoutes = (_deps: UpstreamControlPlaneRouteDeps) =>
+const createCustomControlPlaneRoutes = (deps: UpstreamControlPlaneRouteDeps) =>
   new Hono<{ Variables: AuthVars }>()
-    // Reads declared metadata providers directly from stored enabled plugin
-    // manifests so Cloudflare Workers lazy mode never has to activate plugins
-    // just to populate the Custom upstream editor selector.
-    .get('/metadata-providers', async c => {
-      const records = await getRepo().plugins.list();
-      const providers: CustomModelMetadataProviderOption[] = [];
-      const seenIds = new Set<string>();
-      for (const record of records) {
-        if (!record.enabled || record.archiveIncompatible) continue;
-        if (record.serverStatus === 'incompatible' || record.serverStatus === 'failed') continue;
-        for (const option of readDeclaredMetadataProviders(record.id, record.manifestJson)) {
-          if (seenIds.has(option.id)) continue;
-          seenIds.add(option.id);
-          providers.push(option);
-        }
-      }
-      return c.json({ providers });
-    });
+    .get('/metadata-providers', async c => c.json({
+      providers: await deps.listAvailableServerContributions('customModelMetadata'),
+    }));
 
 export const customControlPlaneRegistration = defineUpstreamControlPlaneRegistration<CustomDashboardUpstreamRecord>()({
   kind: 'custom',
@@ -152,12 +104,6 @@ export const customControlPlaneRegistration = defineUpstreamControlPlaneRegistra
     };
     if (patch.pathOverrides === null) delete next.pathOverrides;
     if (patch.clientProfile === null) delete next.clientProfile;
-    if (
-      patch.metadataProviders === null
-      || (Array.isArray(patch.metadataProviders) && patch.metadataProviders.length === 0)
-    ) {
-      delete next.metadataProviders;
-    }
     return next;
   },
   validateManualModels: validateCustomManualModels,

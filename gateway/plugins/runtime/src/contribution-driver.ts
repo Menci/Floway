@@ -1,6 +1,8 @@
 import type {
   PluginDiagnosticItem,
+  PluginLeaseRequirements,
   PluginManifest,
+  PluginServerContext,
   PluginUsageRef,
 } from '@floway-dev/gateway-plugins-shared';
 import type { Repo } from '@floway-dev/gateway-repo';
@@ -22,7 +24,7 @@ export interface ContributionActivationSummary {
 }
 
 export interface ContributionSetupSession {
-  attachContext(ctx: Record<string, unknown>): void;
+  attachContext(ctx: PluginServerContext & Record<string, unknown>): void;
   preflight(): ContributionActivationSummary;
   activate(): ContributionActivationSummary;
 }
@@ -30,6 +32,15 @@ export interface ContributionSetupSession {
 export interface PluginManifestEntry {
   readonly id: string;
   readonly manifest: PluginManifest;
+}
+
+export interface PluginContributionDescriptor {
+  readonly id: string;
+  readonly displayName: string;
+}
+
+export interface DeclaredServerContribution extends PluginContributionDescriptor {
+  readonly pluginId: string;
 }
 
 export interface PluginContributionDriver<TRepo = Repo> {
@@ -51,6 +62,7 @@ export interface PluginContributionDriver<TRepo = Repo> {
   resolveMatchingPluginIds(
     records: readonly PluginManifestEntry[],
     repo: TRepo,
-    requirements?: Readonly<Record<string, readonly string[]>>,
+    requirements?: PluginLeaseRequirements,
   ): Promise<readonly string[]>;
+  listDeclaredContributions?(manifest: PluginManifest): readonly PluginContributionDescriptor[];
 }

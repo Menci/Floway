@@ -387,6 +387,9 @@ importers:
       '@floway-dev/gateway-dial':
         specifier: workspace:*
         version: link:../dial
+      '@floway-dev/gateway-plugins-shared':
+        specifier: workspace:*
+        version: link:../plugins/shared
       '@floway-dev/gateway-repo':
         specifier: workspace:*
         version: link:../repo
@@ -776,6 +779,9 @@ importers:
       '@floway-dev/gateway-dump':
         specifier: workspace:*
         version: link:../dump
+      '@floway-dev/gateway-plugins-shared':
+        specifier: workspace:*
+        version: link:../plugins/shared
       '@floway-dev/gateway-repo':
         specifier: workspace:*
         version: link:../repo
@@ -1113,9 +1119,9 @@ importers:
       '@floway-dev/gateway-plugins-shared':
         specifier: workspace:*
         version: link:../../gateway/plugins/shared
-      '@floway-dev/upstream-custom':
+      '@floway-dev/upstream-custom-shared':
         specifier: workspace:*
-        version: link:../../upstreams/custom/runtime
+        version: link:../../upstreams/custom/shared
       '@floway-dev/web-winui':
         specifier: workspace:*
         version: link:../../web/winui
@@ -1770,9 +1776,6 @@ importers:
 
   upstreams/custom/control-plane:
     dependencies:
-      '@floway-dev/gateway-repo':
-        specifier: workspace:*
-        version: link:../../../gateway/repo
       '@floway-dev/gateway-runtime':
         specifier: workspace:*
         version: link:../../../gateway/runtime
@@ -1785,9 +1788,6 @@ importers:
       '@floway-dev/upstream-custom':
         specifier: workspace:*
         version: link:../runtime
-      '@floway-dev/upstream-custom-shared':
-        specifier: workspace:*
-        version: link:../shared
       '@floway-dev/upstream-shared':
         specifier: workspace:*
         version: link:../../core/shared

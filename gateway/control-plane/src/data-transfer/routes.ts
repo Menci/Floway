@@ -11,11 +11,11 @@
 import type { Context } from 'hono';
 
 import { EXPORT_VERSION, type exportQuery, type importBody } from '../schemas.ts';
+import { createContextPluginLease, withContextKindLease } from '../shared/plugin-lease.ts';
 import { saveUpstream } from '../shared/save-upstreams.ts';
 import { serializeUpstreamForExport } from '../upstreams/serialize.ts';
 import { parseImportData, type ImportedUpstream, type SerializedProxy } from './import-schema.ts';
 import type { AccessRecordInput } from '@floway-dev/gateway-access-control';
-import type { PluginLeaseRequirements, WithPluginLease } from '@floway-dev/gateway-catalog';
 import type {
   UpstreamMetricRecord,
   PerformanceMetricsRecord,
@@ -28,7 +28,6 @@ import { groupNameKey, getRepo } from '@floway-dev/gateway-repo';
 import type { ApiKey, ClientSettingsRecord, ExternalIdentity, Group, Passkey, SingleSignOnSettings, SiteSettings, StoredUpstreamRecord, User, UserPreferencesRepo } from '@floway-dev/gateway-repo';
 import {
   backgroundSchedulerFromContext,
-  gatewayRuntimeBindingsFromContext,
   getRuntimeLocation,
   type CtxWithJson,
   type CtxWithQuery,
@@ -176,20 +175,10 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
   registry: UpstreamControlPlaneRegistry<Registrations>,
   pluginManager: PluginManager,
 ) => {
-  const withKindLease = <T>(
-    c: Context,
-    kind: string,
-    fn: () => Promise<T>,
-  ): Promise<T> =>
-    pluginManager.withPluginLease(
-      { upstreams: [kind] },
-      () => gatewayRuntimeBindingsFromContext(c),
-      fn,
-    );
+  const withKindLease = <T>(c: Context, kind: string, fn: () => Promise<T>): Promise<T> =>
+    withContextKindLease(pluginManager, c, kind, fn);
 
-  const withLeaseForContext = (c: Context): WithPluginLease =>
-    <T>(requirements: PluginLeaseRequirements, fn: () => Promise<T>): Promise<T> =>
-      pluginManager.withPluginLease(requirements, () => gatewayRuntimeBindingsFromContext(c), fn);
+  const withLeaseForContext = (c: Context) => createContextPluginLease(pluginManager, c);
 
   const exportData = async (c: CtxWithQuery<typeof exportQuery>) => {
     const repo = getRepo();
@@ -392,7 +381,7 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
       bucket.push(entry);
     }
     for (const [kind, entries] of upstreamsByKind) {
-      await withKindLease(c, kind, async () => {
+      await withPluginLease({ upstreams: [kind] }, async () => {
         for (const entry of entries) {
           await saveUpstream({
             previous: await repo.upstreams.getById(entry.record.id),

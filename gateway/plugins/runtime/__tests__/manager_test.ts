@@ -38,6 +38,13 @@ class FakeContributionDriver implements PluginContributionDriver {
   readonly activeByKind = new Map<string, string>();
   readonly commitChanges = vi.fn<() => void>();
 
+  listDeclaredContributions(manifest: PluginManifest) {
+    return (manifest.contributions.upstreams ?? []).map(entry => ({
+      id: entry.kind,
+      displayName: entry.displayName,
+    }));
+  }
+
   async inspectUsage(
     manifests: ReadonlyMap<string, PluginManifest>,
     repo: InMemoryRepo,
@@ -979,5 +986,81 @@ describe('PluginManager', () => {
     expect(await repo.pluginStorage.kvList('alpha-storage', {}, 0)).toEqual([]);
     expect(await repo.pluginStorage.fileList('alpha-storage', {}, 0)).toEqual([]);
     expect(await fileStore.get(alphaBlobKey)).toBeNull();
+  });
+
+  test('listAvailableServerContributions reads stored reports lazily and reconciles live host compatibility', async () => {
+    const customTable: HostCompatTable = {
+      hostContractEpoch: HOST_CONTRACT_EPOCH,
+      packages: {
+        '@floway-dev/upstream': { register: 'live-hash' },
+      },
+    };
+    const lazyManager = new PluginManager([driver], {
+      hostImport: createHostImport({ server: {} }),
+      hostCompatTable: customTable,
+      activationMode: 'lazy',
+    });
+
+    const insertStored = async (
+      id: string,
+      manifest: PluginManifest,
+      overrides: Partial<{
+        enabled: boolean;
+        serverStatus: 'active' | 'incompatible' | 'failed' | null;
+        serverCompatFingerprint: string | null;
+      }> = {},
+    ) => {
+      await repo.plugins.insert({
+        id,
+        name: manifest.name,
+        version: manifest.version,
+        sha256: 'a'.repeat(64),
+        archiveKey: `plugins/${id}/a.flwplg`,
+        manifestJson: JSON.stringify(manifest),
+        enabled: overrides.enabled ?? true,
+        archiveIncompatible: false,
+        archiveDiagnosticsJson: null,
+        serverStatus: overrides.serverStatus === undefined ? null : overrides.serverStatus,
+        serverDiagnosticsJson: null,
+        serverCompatFingerprint: overrides.serverCompatFingerprint ?? null,
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      });
+    };
+
+    await insertStored('standby-plugin', makeManifest({
+      id: 'standby-plugin',
+      contributions: { upstreams: [{ kind: 'standby-plugin:ok', displayName: 'Standby OK' }] },
+      hostCompat: {
+        hostContractEpoch: HOST_CONTRACT_EPOCH,
+        server: { '@floway-dev/upstream': { register: 'live-hash' } },
+      },
+    }));
+    await insertStored('disabled-plugin', makeManifest({
+      id: 'disabled-plugin',
+      contributions: { upstreams: [{ kind: 'disabled-plugin:off', displayName: 'Disabled' }] },
+    }), { enabled: false });
+    const failedManifest = makeManifest({
+      id: 'failed-plugin',
+      contributions: { upstreams: [{ kind: 'failed-plugin:err', displayName: 'Failed' }] },
+    });
+    await insertStored('failed-plugin', failedManifest, {
+      serverStatus: 'failed',
+      serverCompatFingerprint: computeServerCompatFingerprint(failedManifest, customTable),
+    });
+    await insertStored('drifted-plugin', makeManifest({
+      id: 'drifted-plugin',
+      contributions: { upstreams: [{ kind: 'drifted-plugin:stale', displayName: 'Drifted' }] },
+      hostCompat: {
+        hostContractEpoch: HOST_CONTRACT_EPOCH,
+        server: { '@floway-dev/upstream': { removedSymbol: 'old-hash' } },
+      },
+    }), { serverStatus: 'active' });
+
+    const available = await lazyManager.listAvailableServerContributions(repo, 'upstreams');
+    expect(available).toEqual([
+      { id: 'standby-plugin:ok', displayName: 'Standby OK', pluginId: 'standby-plugin' },
+    ]);
+    expect(lazyManager.getActiveServerPluginIdsForTesting()).toEqual([]);
   });
 });

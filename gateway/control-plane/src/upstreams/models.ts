@@ -1,4 +1,5 @@
 import { resolveUpstreamEditLevel } from '../access-control/upstream-edit.ts';
+import { createContextPluginLease } from '../shared/plugin-lease.ts';
 import { modelsCacheStatus, reshapeModelForDashboard } from './models-cache-projection.ts';
 import {
   isModelsRefreshConfigurationError,
@@ -8,7 +9,7 @@ import {
 } from '@floway-dev/gateway-catalog';
 import type { PluginManager } from '@floway-dev/gateway-plugins';
 import { getRepo } from '@floway-dev/gateway-repo';
-import { type AuthedContext, gatewayRuntimeBindingsFromContext, getRuntimeLocation, userFromContext } from '@floway-dev/gateway-runtime';
+import { type AuthedContext, getRuntimeLocation, userFromContext } from '@floway-dev/gateway-runtime';
 import { UpstreamModelsUnavailableError } from '@floway-dev/upstream';
 import {
   upstreamErrorMessage as errorMessage,
@@ -34,11 +35,7 @@ export const createFetchSavedModels = (
     if (record === null) return c.json({ error: 'Upstream not found' }, 404);
     return await withModelsRefreshPluginLease(
       record,
-      (requirements, fn) => pluginManager.withPluginLease(
-        requirements,
-        () => gatewayRuntimeBindingsFromContext(c),
-        fn,
-      ),
+      createContextPluginLease(pluginManager, c),
       async () => {
         if (registry.find(record.kind) === undefined) {
           return c.json({ error: `Plugin for upstream kind "${record.kind}" is unavailable` }, 409);

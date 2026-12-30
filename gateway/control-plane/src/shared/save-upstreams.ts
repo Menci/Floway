@@ -5,8 +5,8 @@ import {
   MODEL_CATALOG_REVISION,
   scheduleUpstreamModelsRefresh,
   upstreamRequiresNetworkForModels,
-  type WithPluginLease,
 } from '@floway-dev/gateway-catalog';
+import type { WithPluginLease } from '@floway-dev/gateway-plugins-shared';
 import type { StoredUpstreamRecord, UpstreamModelEntry, UpstreamModelsWritePayload } from '@floway-dev/gateway-repo';
 import { getRepo, serializeStoredConfig, serializeStoredState } from '@floway-dev/gateway-repo';
 import { resolveEffectiveOptions, upstreamRegistry, type UpstreamKind, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';

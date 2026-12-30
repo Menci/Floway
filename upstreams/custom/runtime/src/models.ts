@@ -1,4 +1,4 @@
-import { assertCustomUpstreamRecord } from './config.ts';
+import { assertCustomUpstreamRecord, type CustomUpstreamConfig } from './config.ts';
 import { CUSTOM_DEFAULT_OPTIONS } from './defaults.ts';
 import type { CustomModelsResponse, CustomRawModel } from './fetch-models.ts';
 import { inferEndpointsFromModelId } from './infer-endpoints.ts';
@@ -26,33 +26,6 @@ import {
   validateOutputModalitiesForEndpoints,
   type ModelEndpoints,
 } from '@floway-dev/upstream-shared';
-
-const customRawToUpstreamModel = (
-  model: CustomRawModel,
-): Omit<UpstreamModel, 'kind' | 'endpoints' | 'upstreamData' | 'options'> => {
-  const partial: Omit<UpstreamModel, 'kind' | 'endpoints' | 'upstreamData' | 'options'> = {
-    id: model.id,
-    upstreamModelId: model.id,
-    limits: model.limits ? { ...model.limits } : {},
-    opaqueBlobCompatibilityScope: model.opaqueBlobCompatibilityScope ?? { bindToUpstream: true },
-  };
-  if (model.owned_by !== undefined) partial.owned_by = model.owned_by;
-  // OpenAI carries unix `created`; Anthropic carries ISO `created_at`; our
-  // own /models carries both. Prefer the unix integer when both are present,
-  // otherwise derive it from the ISO string. We never store created_at on
-  // UpstreamModel — the public catalog rederives it from `created` so the
-  // internal shape stays single-source.
-  if (model.created !== undefined) {
-    partial.created = model.created;
-  } else if (model.created_at !== undefined) {
-    const ms = Date.parse(model.created_at);
-    if (!Number.isNaN(ms)) partial.created = Math.floor(ms / 1000);
-  }
-  const display = model.display_name ?? model.name;
-  if (display !== undefined) partial.display_name = display;
-  if (model.pricing) partial.pricing = model.pricing;
-  return partial;
-};
 
 const withoutImageEndpoints = (endpoints: ModelEndpoints): ModelEndpoints => {
   const next: ModelEndpoints = { ...endpoints };
@@ -102,93 +75,18 @@ const autoModelGeneration = (
   return undefined;
 };
 
-const finalizeCustomModels = (
-  response: CustomModelsResponse,
-  configuredEndpoints: ModelEndpoints,
-  options: UpstreamOptionValues,
-): UpstreamModel[] => {
-  const models: UpstreamModel[] = [];
-  for (const rawModel of response.data) {
-    if (!rawModel.id) continue;
-    // A catalog kind alone cannot choose between incompatible rerank or
-    // decision wires, so skip auto-fetched rows; operators declare them as
-    // manual rows with an explicit target.
-    if (rawModel.kind === 'rerank' || rawModel.kind === 'decision') continue;
-    const endpoints = autoModelEndpoints(rawModel, configuredEndpoints);
-    const kind = kindForEndpoints(endpoints);
-    const generation = autoModelGeneration(kind, rawModel, endpoints);
-    models.push({
-      ...customRawToUpstreamModel(rawModel),
-      kind,
-      endpoints,
-      upstreamData: rawModel.id,
-      options,
-      ...(generation ? { generation } : {}),
-    });
-  }
-  return models;
-};
-
-export const projectCustomManualModels = (
-  record: UpstreamRecord,
-  manualModels: readonly UpstreamModelConfig[],
-): UpstreamModel[] => {
-  const { config } = assertCustomUpstreamRecord(record);
-  const profile = config.clientProfile === 'claude-code' ? CLAUDE_CODE_CLIENT_PROFILE_OPTIONS : undefined;
-  return manualModels.map(model => {
-    const options = resolveEffectiveOptions(CUSTOM_DEFAULT_OPTIONS, [profile, record.optionOverrides, model.optionOverrides]);
-    const endpoints = model.endpoints;
-    const kind = kindForEndpoints(endpoints);
-    const internal: UpstreamModel = {
-      id: publicModelId(model),
-      upstreamModelId: model.upstreamModelId,
-      limits: { ...(model.limits ?? {}) },
-      kind,
-      endpoints,
-      upstreamData: model.upstreamModelId,
-      options,
-      opaqueBlobCompatibilityScope: model.opaqueBlobCompatibilityScope ?? { bindToUpstream: true },
-      ...(model.rerankTarget ? { rerankTarget: model.rerankTarget } : {}),
-      ...(model.decisionTarget ? { decisionTarget: model.decisionTarget } : {}),
-    };
-    if (model.display_name !== undefined) internal.display_name = model.display_name;
-    if (model.pricing) internal.pricing = model.pricing;
-    if (kind === 'generation' && model.generation) internal.generation = model.generation;
-    return internal;
-  });
-};
-
-export const projectCustomModels = (
-  record: UpstreamRecord,
-  manualModels: readonly UpstreamModelConfig[],
-  response?: CustomModelsResponse,
-): UpstreamModel[] => {
-  const { config } = assertCustomUpstreamRecord(record);
-  const configuredEndpoints = config.endpoints;
-  // Only the upstream layer applies to auto models (no per-model override
-  // layer). Manual models layer their own option overrides on top.
-  const profile = config.clientProfile === 'claude-code' ? CLAUDE_CODE_CLIENT_PROFILE_OPTIONS : undefined;
-  const upstreamOptions = resolveEffectiveOptions(CUSTOM_DEFAULT_OPTIONS, [profile, record.optionOverrides]);
-  const effectiveManualModels = projectCustomManualModels(record, manualModels);
-
-  if (!config.modelsFetch.enabled || response === undefined) {
-    return effectiveManualModels;
-  }
-
-  const overriddenIds = new Set(manualModels.map(m => m.upstreamModelId));
-  // Drop any auto-fetched model whose id is pinned by a manual override so
-  // the manual copy is the only one emitted for that id.
-  const filtered: CustomModelsResponse = { data: response.data.filter(raw => !overriddenIds.has(raw.id)) };
-  return [...effectiveManualModels, ...finalizeCustomModels(filtered, configuredEndpoints, upstreamOptions)];
-};
-
-interface EnrichingAutoModel {
+interface AutoModelEntry {
   model: UpstreamModelConfig;
   rawItem: unknown;
   readonly created?: number;
   readonly owned_by?: string;
 }
 
+// OpenAI carries unix `created`; Anthropic carries ISO `created_at`; our own
+// /models carries both. Prefer the unix integer when both are present,
+// otherwise derive it from the ISO string. We never store created_at on
+// UpstreamModel — the public catalog rederives it from `created` so the
+// internal shape stays single-source.
 const rawModelCreatedSeconds = (rawModel: CustomRawModel): number | undefined => {
   if (rawModel.created !== undefined) return rawModel.created;
   if (rawModel.created_at !== undefined) {
@@ -198,12 +96,15 @@ const rawModelCreatedSeconds = (rawModel: CustomRawModel): number | undefined =>
   return undefined;
 };
 
-const rawModelToEnrichingEntry = (
+const rawModelToAutoEntry = (
   rawModel: CustomRawModel,
   rawItem: unknown,
   configuredEndpoints: ModelEndpoints,
-): EnrichingAutoModel | null => {
+): AutoModelEntry | null => {
   if (!rawModel.id) return null;
+  // A catalog kind alone cannot choose between incompatible rerank or
+  // decision wires, so skip auto-fetched rows; operators declare them as
+  // manual rows with an explicit target.
   if (rawModel.kind === 'rerank' || rawModel.kind === 'decision') return null;
   const endpoints = autoModelEndpoints(rawModel, configuredEndpoints);
   const kind = kindForEndpoints(endpoints);
@@ -230,17 +131,120 @@ const rawModelToEnrichingEntry = (
   };
 };
 
-const validateProviderModelConfigs = (
+const projectModelConfig = (
+  model: UpstreamModelConfig,
+  options: UpstreamOptionValues,
+  extra?: {
+    readonly created?: number;
+    readonly owned_by?: string;
+    readonly includeOptionOverrides?: boolean;
+  },
+): UpstreamModel => {
+  const kind = kindForEndpoints(model.endpoints);
+  const includeOverrides = extra?.includeOptionOverrides === true
+    && model.optionOverrides !== undefined
+    && Object.keys(model.optionOverrides).length > 0;
+  return {
+    id: publicModelId(model),
+    upstreamModelId: model.upstreamModelId,
+    limits: { ...(model.limits ?? {}) },
+    kind,
+    endpoints: model.endpoints,
+    upstreamData: model.upstreamModelId,
+    options,
+    opaqueBlobCompatibilityScope: model.opaqueBlobCompatibilityScope ?? { bindToUpstream: true },
+    ...(model.display_name !== undefined ? { display_name: model.display_name } : {}),
+    ...(extra?.owned_by !== undefined ? { owned_by: extra.owned_by } : {}),
+    ...(extra?.created !== undefined ? { created: extra.created } : {}),
+    ...(model.pricing !== undefined ? { pricing: model.pricing } : {}),
+    ...(kind === 'generation' && model.generation !== undefined ? { generation: model.generation } : {}),
+    ...(model.rerankTarget !== undefined ? { rerankTarget: model.rerankTarget } : {}),
+    ...(model.decisionTarget !== undefined ? { decisionTarget: model.decisionTarget } : {}),
+    ...(includeOverrides ? { optionOverrides: model.optionOverrides } : {}),
+  };
+};
+
+const profileOptionsForConfig = (
+  config: CustomUpstreamConfig,
+): typeof CLAUDE_CODE_CLIENT_PROFILE_OPTIONS | undefined =>
+  config.clientProfile === 'claude-code' ? CLAUDE_CODE_CLIENT_PROFILE_OPTIONS : undefined;
+
+const projectManualModelsForConfig = (
+  record: UpstreamRecord,
+  config: CustomUpstreamConfig,
+  manualModels: readonly UpstreamModelConfig[],
+): UpstreamModel[] => {
+  const profile = profileOptionsForConfig(config);
+  return manualModels.map(model => projectModelConfig(
+    model,
+    resolveEffectiveOptions(CUSTOM_DEFAULT_OPTIONS, [profile, record.optionOverrides, model.optionOverrides]),
+  ));
+};
+
+const projectAutoEntry = (
+  entry: AutoModelEntry,
+  record: UpstreamRecord,
+  profile: typeof CLAUDE_CODE_CLIENT_PROFILE_OPTIONS | undefined,
+  upstreamOptions: UpstreamOptionValues,
+): UpstreamModel => {
+  const hasOptionOverrides = entry.model.optionOverrides !== undefined
+    && Object.keys(entry.model.optionOverrides).length > 0;
+  const options = hasOptionOverrides
+    ? resolveEffectiveOptions(CUSTOM_DEFAULT_OPTIONS, [profile, record.optionOverrides, entry.model.optionOverrides])
+    : upstreamOptions;
+  return projectModelConfig(entry.model, options, {
+    ...(entry.created !== undefined ? { created: entry.created } : {}),
+    ...(entry.owned_by !== undefined ? { owned_by: entry.owned_by } : {}),
+    includeOptionOverrides: true,
+  });
+};
+
+export const projectCustomManualModels = (
+  record: UpstreamRecord,
+  manualModels: readonly UpstreamModelConfig[],
+): UpstreamModel[] => {
+  const { config } = assertCustomUpstreamRecord(record);
+  return projectManualModelsForConfig(record, config, manualModels);
+};
+
+export const projectCustomModels = (
+  record: UpstreamRecord,
+  manualModels: readonly UpstreamModelConfig[],
+  response?: CustomModelsResponse,
+): UpstreamModel[] => {
+  const { config } = assertCustomUpstreamRecord(record);
+  const profile = profileOptionsForConfig(config);
+  // Only the upstream layer applies to auto models (no per-model override
+  // layer). Manual models layer their own option overrides on top.
+  const upstreamOptions = resolveEffectiveOptions(CUSTOM_DEFAULT_OPTIONS, [profile, record.optionOverrides]);
+  const effectiveManualModels = projectManualModelsForConfig(record, config, manualModels);
+
+  if (!config.modelsFetch.enabled || response === undefined) {
+    return effectiveManualModels;
+  }
+
+  const overriddenIds = new Set(manualModels.map(m => m.upstreamModelId));
+  // Drop any auto-fetched model whose id is pinned by a manual override so
+  // the manual copy is the only one emitted for that id.
+  const autoModels: UpstreamModel[] = [];
+  for (const rawModel of response.data) {
+    if (overriddenIds.has(rawModel.id)) continue;
+    const entry = rawModelToAutoEntry(rawModel, undefined, config.endpoints);
+    if (entry !== null) autoModels.push(projectAutoEntry(entry, record, profile, upstreamOptions));
+  }
+  return [...effectiveManualModels, ...autoModels];
+};
+
+const validateEnrichedModels = (
   value: unknown,
   providerId: string,
-  hook: 'parseRawModel' | 'enrichModels',
 ): UpstreamModelConfig[] => {
   if (!Array.isArray(value)) {
     throw new Error(
-      `Custom model metadata provider "${providerId}" ${hook}() must return an array of UpstreamModelConfig`,
+      `Custom model metadata provider "${providerId}" enrichModels() must return an array of UpstreamModelConfig`,
     );
   }
-  return modelsField(value, `custom metadata provider "${providerId}" ${hook}()`);
+  return modelsField(value, `custom metadata provider "${providerId}" enrichModels()`);
 };
 
 const resolveConfiguredMetadataProviders = (
@@ -256,61 +260,25 @@ const resolveConfiguredMetadataProviders = (
     return registered;
   });
 
-const projectEnrichedAutoModel = (
-  entry: EnrichingAutoModel,
-  record: UpstreamRecord,
-  profile: typeof CLAUDE_CODE_CLIENT_PROFILE_OPTIONS | undefined,
-  upstreamOptions: UpstreamOptionValues,
-): UpstreamModel => {
-  const { model } = entry;
-  const kind = kindForEndpoints(model.endpoints);
-  const hasOptionOverrides = model.optionOverrides !== undefined && Object.keys(model.optionOverrides).length > 0;
-  const options = hasOptionOverrides
-    ? resolveEffectiveOptions(CUSTOM_DEFAULT_OPTIONS, [profile, record.optionOverrides, model.optionOverrides])
-    : upstreamOptions;
-  return {
-    id: publicModelId(model),
-    upstreamModelId: model.upstreamModelId,
-    limits: { ...(model.limits ?? {}) },
-    kind,
-    endpoints: model.endpoints,
-    upstreamData: model.upstreamModelId,
-    options,
-    opaqueBlobCompatibilityScope: model.opaqueBlobCompatibilityScope ?? { bindToUpstream: true },
-    ...(model.display_name !== undefined ? { display_name: model.display_name } : {}),
-    ...(entry.owned_by !== undefined ? { owned_by: entry.owned_by } : {}),
-    ...(entry.created !== undefined ? { created: entry.created } : {}),
-    ...(model.pricing !== undefined ? { pricing: model.pricing } : {}),
-    ...(kind === 'generation' && model.generation !== undefined ? { generation: model.generation } : {}),
-    ...(model.rerankTarget !== undefined ? { rerankTarget: model.rerankTarget } : {}),
-    ...(model.decisionTarget !== undefined ? { decisionTarget: model.decisionTarget } : {}),
-    ...(hasOptionOverrides ? { optionOverrides: model.optionOverrides } : {}),
-  };
-};
-
 export const projectCustomModelsWithMetadataProviders = async (
   record: UpstreamRecord,
+  config: CustomUpstreamConfig,
+  providerIds: readonly string[],
   manualModels: readonly UpstreamModelConfig[],
-  response?: CustomModelsResponse,
-  options?: { readonly signal?: AbortSignal },
+  response: CustomModelsResponse,
+  signal?: AbortSignal,
 ): Promise<UpstreamModel[]> => {
-  const { config } = assertCustomUpstreamRecord(record);
-  const providerIds = config.metadataProviders;
-  if (!config.modelsFetch.enabled || response === undefined || providerIds === undefined || providerIds.length === 0) {
-    return projectCustomModels(record, manualModels, response);
-  }
-
   const resolvedProviders = resolveConfiguredMetadataProviders(providerIds);
-  const profile = config.clientProfile === 'claude-code' ? CLAUDE_CODE_CLIENT_PROFILE_OPTIONS : undefined;
+  const profile = profileOptionsForConfig(config);
   const upstreamOptions = resolveEffectiveOptions(CUSTOM_DEFAULT_OPTIONS, [profile, record.optionOverrides]);
-  const effectiveManualModels = projectCustomManualModels(record, manualModels);
+  const effectiveManualModels = projectManualModelsForConfig(record, config, manualModels);
   const overriddenIds = new Set(manualModels.map(m => m.upstreamModelId));
 
-  let entries: EnrichingAutoModel[] = [];
+  let entries: AutoModelEntry[] = [];
   for (let index = 0; index < response.data.length; index++) {
     const rawModel = response.data[index]!;
     if (overriddenIds.has(rawModel.id)) continue;
-    const entry = rawModelToEnrichingEntry(rawModel, response.rawItems?.[index], config.endpoints);
+    const entry = rawModelToAutoEntry(rawModel, response.rawItems![index], config.endpoints);
     if (entry !== null) entries.push(entry);
   }
 
@@ -321,14 +289,14 @@ export const projectCustomModelsWithMetadataProviders = async (
       authStyle: config.modelsFetch.authStyle,
       kv: storage.kv,
       files: storage.files,
-      ...(options?.signal !== undefined ? { signal: options.signal } : {}),
+      ...(signal !== undefined ? { signal } : {}),
     };
 
     if (provider.parseRawModel !== undefined) {
       for (const entry of entries) {
         const updated = await provider.parseRawModel(entry.rawItem, structuredClone(entry.model), ctx);
         if (updated !== undefined) {
-          const [validated] = validateProviderModelConfigs([updated], provider.id, 'parseRawModel');
+          const [validated] = modelsField([updated], `custom metadata provider "${provider.id}" parseRawModel()`);
           entry.model = validated!;
         }
       }
@@ -339,7 +307,7 @@ export const projectCustomModelsWithMetadataProviders = async (
         entries.map(entry => structuredClone(entry.model)),
         ctx,
       );
-      const validatedModels = validateProviderModelConfigs(enriched, provider.id, 'enrichModels');
+      const validatedModels = validateEnrichedModels(enriched, provider.id);
       const previousByUpstreamId = new Map(entries.map(entry => [entry.model.upstreamModelId, entry]));
       entries = validatedModels.map(model => {
         const previous = previousByUpstreamId.get(model.upstreamModelId);
@@ -355,6 +323,6 @@ export const projectCustomModelsWithMetadataProviders = async (
 
   const enrichedAutoModels = entries
     .filter(entry => !overriddenIds.has(entry.model.upstreamModelId))
-    .map(entry => projectEnrichedAutoModel(entry, record, profile, upstreamOptions));
+    .map(entry => projectAutoEntry(entry, record, profile, upstreamOptions));
   return [...effectiveManualModels, ...enrichedAutoModels];
 };

@@ -7,6 +7,7 @@ import {
   type PluginFileStore,
   type PluginKvStore,
   type PluginManifest,
+  type PluginServerContext,
 } from '@floway-dev/gateway-plugins-shared';
 import { InMemoryRepo, saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import {
@@ -42,7 +43,7 @@ const runDriverSession = (
   mode: 'preflight' | 'activate',
 ) => {
   const session = driver.createSetupSession(pluginId, manifest);
-  const ctx: Record<string, unknown> = { pluginId, kv: stubKv, files: stubFiles };
+  const ctx: PluginServerContext & Record<string, unknown> = { pluginId, kv: stubKv, files: stubFiles };
   session.attachContext(ctx);
   for (const provider of providers) {
     (ctx as unknown as TestMetaPluginContext).registerCustomModelMetadata(
@@ -77,7 +78,7 @@ describe('CustomModelMetadataPluginDriver', () => {
     expect(preflight.hasActiveContributions).toBe(true);
     expect(preflight.hasErrors).toBe(false);
     expect(preflight.overlayChanged).toBe(false);
-    expect(customModelMetadataRegistry.has('acme.meta:pricing')).toBe(false);
+    expect(customModelMetadataRegistry.find('acme.meta:pricing')).toBeUndefined();
 
     const activated = runDriverSession(driver, 'acme.meta', manifest, [provider], 'activate');
     expect(activated.hasActiveContributions).toBe(true);
@@ -90,10 +91,10 @@ describe('CustomModelMetadataPluginDriver', () => {
 
     expect(driver.deactivate('acme.meta')).toBe(true);
     expect(driver.deactivate('acme.meta')).toBe(false);
-    expect(customModelMetadataRegistry.has('acme.meta:pricing')).toBe(false);
+    expect(customModelMetadataRegistry.find('acme.meta:pricing')).toBeUndefined();
   });
 
-  test('rejects missing handlers, undeclared providers, missing registrations, duplicates, and cross-plugin conflicts', () => {
+  test('rejects missing handlers, undeclared providers, missing registrations, and duplicates', () => {
     const manifest = makeManifest([{ id: 'acme.meta:pricing', displayName: 'Acme Pricing' }]);
 
     const missingHandlers = runDriverSession(
@@ -105,7 +106,7 @@ describe('CustomModelMetadataPluginDriver', () => {
     );
     expect(missingHandlers.hasActiveContributions).toBe(false);
     expect(missingHandlers.hasErrors).toBe(true);
-    expect(missingHandlers.diagnostics.some(d => d.message.includes('parseRawModel or enrichModels'))).toBe(true);
+    expect(missingHandlers.diagnostics.some(d => d.code === 'SETUP_THROW' && d.detail === 'acme.meta:pricing')).toBe(true);
 
     const undeclared = runDriverSession(
       driver,
@@ -116,8 +117,8 @@ describe('CustomModelMetadataPluginDriver', () => {
     );
     expect(undeclared.hasActiveContributions).toBe(false);
     expect(undeclared.hasErrors).toBe(true);
-    expect(undeclared.diagnostics.some(d => d.message.includes('not declared'))).toBe(true);
-    expect(undeclared.diagnostics.some(d => d.message.includes('did not register it'))).toBe(true);
+    expect(undeclared.diagnostics.some(d => d.code === 'SETUP_THROW' && d.detail === 'acme.meta:other')).toBe(true);
+    expect(undeclared.diagnostics.some(d => d.code === 'SETUP_THROW' && d.detail === 'acme.meta:pricing')).toBe(true);
 
     const validProvider: CustomModelMetadataProvider = {
       id: 'acme.meta:pricing',
@@ -127,15 +128,7 @@ describe('CustomModelMetadataPluginDriver', () => {
     const duplicate = runDriverSession(driver, 'acme.meta', manifest, [validProvider, validProvider], 'preflight');
     expect(duplicate.hasActiveContributions).toBe(true);
     expect(duplicate.hasErrors).toBe(true);
-    expect(duplicate.diagnostics.some(d => d.message.includes('duplicate'))).toBe(true);
-
-    // Cross-plugin conflict isolation
-    expect(runDriverSession(driver, 'acme.meta', manifest, [validProvider], 'activate').hasActiveContributions).toBe(true);
-    const conflicting = runDriverSession(driver, 'other.plugin', manifest, [validProvider], 'activate');
-    expect(conflicting.hasActiveContributions).toBe(false);
-    expect(conflicting.hasErrors).toBe(true);
-    expect(conflicting.diagnostics.some(d => d.message.includes('acme.meta'))).toBe(true);
-    expect(customModelMetadataRegistry.getPluginOwner('acme.meta:pricing')).toBe('acme.meta');
+    expect(duplicate.diagnostics.some(d => d.code === 'SETUP_THROW' && d.detail === 'acme.meta:pricing')).toBe(true);
   });
 
   test('inspects usage across custom upstreams, blocks dropping referenced providers on update, and resolves lazy lease matches', async () => {

@@ -29,8 +29,6 @@ export {
   upstreamRequiresNetworkForModels,
   withModelsRefreshPluginLease,
   type DueModelsRefreshCandidate,
-  type PluginLeaseRequirements,
-  type WithPluginLease,
 } from './upstreams/models-refresh.ts';
 export {
   enumerateModelCandidates,

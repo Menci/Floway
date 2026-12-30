@@ -10,7 +10,10 @@ import {
 import {
   HOST_CONTRACT_EPOCH,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
+  type PluginFileStore,
+  type PluginKvStore,
   type PluginManifest,
+  type PluginServerContext,
 } from '@floway-dev/gateway-plugins-shared';
 import { InMemoryRepo, saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import type { AuthVars } from '@floway-dev/gateway-runtime';
@@ -150,7 +153,11 @@ const runDriverSession = (
   mode: 'preflight' | 'activate',
 ) => {
   const session = driver.createSetupSession(pluginId, manifest);
-  const ctx: Record<string, unknown> = { pluginId };
+  const ctx: PluginServerContext & Record<string, unknown> = {
+    pluginId,
+    kv: {} as PluginKvStore,
+    files: {} as PluginFileStore,
+  };
   session.attachContext(ctx);
   for (const reg of registrations) {
     (ctx as unknown as TestUpstreamPluginContext).registerUpstream(reg as AnyUpstreamControlPlaneRegistration);

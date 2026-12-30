@@ -216,19 +216,16 @@ describe('parsePluginManifest', () => {
       { id: 'acme.custom-upstream:limits', displayName: 'Acme Limits' },
     ]);
 
-    // Bare slug (not namespaced)
     expect(() => parsePluginManifest({
       ...validManifest(),
       contributions: { customModelMetadata: [{ id: 'pricing', displayName: 'Pricing' }] },
     })).toThrow();
 
-    // Foreign namespace ownership
     expect(() => parsePluginManifest({
       ...validManifest(),
       contributions: { customModelMetadata: [{ id: 'other.plugin:pricing', displayName: 'Pricing' }] },
     })).toThrow();
 
-    // Duplicate provider IDs
     expect(() => parsePluginManifest({
       ...validManifest(),
       contributions: {
@@ -239,13 +236,11 @@ describe('parsePluginManifest', () => {
       },
     })).toThrow();
 
-    // Whitespace-only displayName
     expect(() => parsePluginManifest({
       ...validManifest(),
       contributions: { customModelMetadata: [{ id: 'acme.custom-upstream:pricing', displayName: '   ' }] },
     })).toThrow();
 
-    // Unknown extra field rejected by .strict()
     expect(() => parsePluginManifest({
       ...validManifest(),
       contributions: {

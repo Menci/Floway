@@ -5,6 +5,7 @@ import {
 } from './archive.ts';
 import type {
   ContributionSetupSession,
+  DeclaredServerContribution,
   PluginContributionDriver,
   PluginManifestEntry,
 } from './contribution-driver.ts';
@@ -36,6 +37,7 @@ import {
   type HostCompatTable,
   type HostImportFn,
   type PluginDiagnosticItem,
+  type PluginLeaseRequirements,
   type PluginManifest,
   type PluginRuntimeReport,
   type PluginServerContext,
@@ -618,6 +620,45 @@ export class PluginManager {
     return { plugins };
   }
 
+  // Reads declared server contributions from stored reports without activating
+  // plugins so lazy-mode UI selectors stay warm-free while respecting live
+  // schema and host-compatibility reconciliation.
+  async listAvailableServerContributions(
+    repo: Pick<Repo, 'plugins'>,
+    contributionType: string,
+  ): Promise<readonly DeclaredServerContribution[]> {
+    const driver = this.drivers.find(candidate => candidate.type === contributionType);
+    if (driver?.listDeclaredContributions === undefined) return [];
+
+    const records = await repo.plugins.list();
+    this.reconcileReportsAgainstRecords(records);
+
+    const contributions: DeclaredServerContribution[] = [];
+    for (const record of records) {
+      if (!record.enabled) continue;
+      const cached = this.reports.get(record.id);
+      const report = cached !== undefined && cached.sha256 === record.sha256 && cached.enabled === record.enabled
+        ? cached
+        : buildStoredReport(record, this.hostCompatTable, []);
+      const { manifest } = report;
+      if (
+        manifest?.server === undefined
+        || report.serverStatus === 'incompatible'
+        || report.serverStatus === 'failed'
+      ) {
+        continue;
+      }
+      for (const entry of driver.listDeclaredContributions(manifest)) {
+        contributions.push({
+          id: entry.id,
+          displayName: entry.displayName,
+          pluginId: report.id,
+        });
+      }
+    }
+    return contributions;
+  }
+
   async readArchive(
     pluginId: string,
     repo: Pick<Repo, 'plugins'>,
@@ -698,7 +739,7 @@ export class PluginManager {
   }
 
   async withPluginLease<T>(
-    requirements: Readonly<Record<string, readonly string[]>> | undefined,
+    requirements: PluginLeaseRequirements | undefined,
     resolveBindings: () => { readonly repo: Repo; readonly fileStore: FileStore },
     fn: () => Promise<T>,
   ): Promise<T> {

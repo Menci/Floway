@@ -22,14 +22,17 @@ import { Text } from '@floway-dev/web-winui';
 
 const customApi = createUpstreamApiClient<CustomControlPlaneRoutes>('custom');
 
-type CustomValues = UpstreamEditorValues<CustomDashboardUpstreamRecord['config'], CustomDashboardUpstreamRecord['state']>;
+type CustomMetadataFormConfig = Omit<CustomDashboardUpstreamRecord['config'], 'metadataProviders'> & {
+  metadataProviders: string[];
+};
+
+type CustomValues = UpstreamEditorValues<CustomMetadataFormConfig, CustomDashboardUpstreamRecord['state']>;
 
 export function CustomMetadataProvidersField({ readOnly }: { readOnly: boolean }) {
   const { t } = useTranslation();
   const labelId = useId();
   const { control, getValues, setValue } = useFormContext<CustomValues>();
-  const watchedIds = useWatch({ control, name: 'config.metadataProviders' });
-  const selectedIds = watchedIds ?? [];
+  const selectedIds = useWatch({ control, name: 'config.metadataProviders' });
 
   const [available, setAvailable] = useState<readonly CustomModelMetadataProviderOption[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -45,7 +48,6 @@ export function CustomMetadataProvidersField({ readOnly }: { readOnly: boolean }
           return;
         }
         setAvailable(result.data.providers);
-        setLoadError(null);
         setLoaded(true);
       });
     return () => controller.abort();
@@ -64,8 +66,7 @@ export function CustomMetadataProvidersField({ readOnly }: { readOnly: boolean }
   }
 
   const toggleProvider = (providerId: string, checked: boolean) => {
-    if (readOnly) return;
-    const current = getValues('config.metadataProviders') ?? [];
+    const current = getValues('config.metadataProviders');
     const next = checked
       ? (current.includes(providerId) ? current : [...current, providerId])
       : current.filter(existing => existing !== providerId);
@@ -81,7 +82,7 @@ export function CustomMetadataProvidersField({ readOnly }: { readOnly: boolean }
       {(available.length > 0 || orphanedIds.length > 0) && (
         <div className={`grid grid-cols-[minmax(0,1fr)] min-w-0 ${CHECKBOX_LIST_CLASS}`}>
           {available.map(option => {
-            const text = (displayNameCounts.get(option.displayName) ?? 0) > 1
+            const text = displayNameCounts.get(option.displayName)! > 1
               ? t('upstreamVendors.custom.editor.metadataProvidersDisambiguated', {
                   displayName: option.displayName,
                   id: option.id,

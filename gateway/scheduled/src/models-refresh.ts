@@ -2,8 +2,8 @@ import {
   listDueModelsRefresh,
   refreshAllUpstreamModels,
   refreshModels,
-  type WithPluginLease,
 } from '@floway-dev/gateway-catalog';
+import type { WithPluginLease } from '@floway-dev/gateway-plugins-shared';
 import { getRepo } from '@floway-dev/gateway-repo';
 import type { BackgroundScheduler } from '@floway-dev/platform';
 

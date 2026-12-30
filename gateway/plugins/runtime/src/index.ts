@@ -2,6 +2,8 @@ export {
   type ContributionActivationSummary,
   type ContributionSetupSession,
   type ContributionUpdateValidationResult,
+  type DeclaredServerContribution,
+  type PluginContributionDescriptor,
   type PluginContributionDriver,
   type PluginManifestEntry,
 } from './contribution-driver.ts';

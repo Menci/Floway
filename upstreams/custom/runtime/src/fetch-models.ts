@@ -259,7 +259,7 @@ const parseCustomModelsPage = (
 };
 
 export const fetchCustomModels = async (config: CustomUpstreamConfig, fetcher: Fetcher): Promise<CustomModelsResponse> => {
-  const captureRawItems = (config.metadataProviders?.length ?? 0) > 0;
+  const captureRawItems = config.metadataProviders !== undefined;
   const data: CustomRawModel[] = [];
   const rawItems: unknown[] | undefined = captureRawItems ? [] : undefined;
   const seenModelIds = new Set<string>();
@@ -284,7 +284,7 @@ export const fetchCustomModels = async (config: CustomUpstreamConfig, fetcher: F
       if (seenModelIds.has(model.id)) continue;
       seenModelIds.add(model.id);
       data.push(model);
-      if (rawItems !== undefined) rawItems.push(page.rawItems?.[index]);
+      if (rawItems !== undefined) rawItems.push(page.rawItems![index]);
     }
     cursor = page.nextCursor;
     if (cursor !== undefined) {

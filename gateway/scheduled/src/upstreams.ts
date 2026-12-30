@@ -1,5 +1,5 @@
-import type { WithPluginLease } from '@floway-dev/gateway-catalog';
 import { createPerRequestFetcher } from '@floway-dev/gateway-dial';
+import type { WithPluginLease } from '@floway-dev/gateway-plugins-shared';
 import { getRepo, type StoredUpstreamRecord } from '@floway-dev/gateway-repo';
 import { createUpstreamRuntimeRepo, upstreamRegistry, type UpstreamKind } from '@floway-dev/upstream';
 

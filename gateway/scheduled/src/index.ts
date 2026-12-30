@@ -4,7 +4,7 @@ import { sweepExpiredPluginStorage } from './plugin-storage.ts';
 import { collectSpilledFiles } from './spilled-files.ts';
 import { sweepUpstreamResponsesState } from './upstream-responses-state.ts';
 import { runUpstreamScheduledTasks } from './upstreams.ts';
-import type { WithPluginLease } from '@floway-dev/gateway-catalog';
+import type { WithPluginLease } from '@floway-dev/gateway-plugins-shared';
 import type { ScheduledMaintenanceRepo } from '@floway-dev/gateway-repo';
 import { getRepo } from '@floway-dev/gateway-repo';
 import { getImageCacheStore, type BackgroundScheduler } from '@floway-dev/platform';

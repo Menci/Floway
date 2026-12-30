@@ -181,7 +181,7 @@ test('skips upstreams whose kind is not registered in upstreamRegistry', async (
   expect(seen).toEqual(['up_present']);
 });
 
-test('groups scheduled tasks by kind sequentially when withUpstreamKind is provided', async () => {
+test('groups scheduled tasks by kind sequentially when withPluginLease is provided', async () => {
   await repo.upstreams.insert({
     upstream: buildMockUpstreamRecord({ id: 'up_a1', kind: 'copilot', usageRefreshIntervalMinutes: 5 }),
   });

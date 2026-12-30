@@ -60,7 +60,7 @@ export const pluginUpstreamContributionSchema = z.object({
   overridesBuiltin: z.boolean().exactOptional(),
 }).strict();
 
-export const pluginCustomModelMetadataContributionSchema = z.object({
+const pluginCustomModelMetadataContributionSchema = z.object({
   id: z.string().regex(
     PLUGIN_NAMESPACED_CONTRIBUTION_ID_PATTERN,
     'Custom model metadata provider id must be "<pluginId>:<slug>"',

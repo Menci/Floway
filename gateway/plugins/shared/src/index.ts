@@ -24,6 +24,10 @@ export {
   type PluginModule,
   type PluginServerContext,
 } from './host-import.ts';
+export type {
+  PluginLeaseRequirements,
+  WithPluginLease,
+} from './lease.ts';
 export {
   collectDeclaredWebAssetPaths,
   formatNamespacedContributionId,
@@ -35,7 +39,6 @@ export {
   PLUGIN_CONTRIBUTION_SLUG_PATTERN,
   PLUGIN_ID_PATTERN,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
-  pluginCustomModelMetadataContributionSchema,
   pluginManifestSchema,
   pluginMetadataFields,
   pluginUpstreamContributionSchema,

@@ -25,7 +25,7 @@ import {
   CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS,
   customIngressHeaderNameIssue,
   isCustomIngressHeaderValue,
-  isValidCustomMetadataProviderId,
+  isValidCustomModelMetadataProviderId,
   type CustomAuthStyle,
 } from '@floway-dev/upstream-custom-shared';
 import { CLIENT_PROFILES, isClientProfile, type ClientProfile, type ModelEndpoints } from '@floway-dev/upstream-shared';
@@ -95,8 +95,7 @@ export interface CustomUpstreamConfig {
   clientProfile?: ClientProfile;
   ingressHeadersRules: CustomIngressHeaderRule[];
   modelsFetch: CustomModelsFetch;
-  // Ordered list of plugin-provided custom model metadata provider IDs
-  // (`<pluginId>:<slug>`). Omitted when empty.
+  // Plugin provider IDs (`<pluginId>:<slug>`), run in order; omitted when empty.
   metadataProviders?: string[];
   // Seconds this upstream promises to retain stored Responses API items for
   // durable `previous_response_id` chaining. Zero disables durable/HTTP
@@ -261,7 +260,7 @@ const metadataProvidersField = (value: unknown): string[] | undefined => {
   const providers: string[] = [];
   for (let index = 0; index < value.length; index++) {
     const raw = value[index];
-    if (!isValidCustomMetadataProviderId(raw)) {
+    if (!isValidCustomModelMetadataProviderId(raw)) {
       throw new Error(
         `Malformed custom upstream config: metadataProviders[${index}] must be a valid namespaced provider id (<pluginId>:<slug>)`,
       );

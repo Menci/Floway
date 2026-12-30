@@ -8,6 +8,7 @@ import {
 } from '../access-control/upstream-edit.ts';
 import type { reorderUpstreamsBody, updateUpstreamBody, upstreamOptionsQuery } from '../schemas.ts';
 import { isRecord } from '../shared/field-validators.ts';
+import { createContextPluginLease, withContextKindLease } from '../shared/plugin-lease.ts';
 import { appendUpstream, saveUpstream } from '../shared/save-upstreams.ts';
 import { loadCachedModelsForDashboard, modelsCacheStatus } from './models-cache-projection.ts';
 import {
@@ -15,7 +16,6 @@ import {
   serializeUpstreamFull,
   serializeUpstreamRedacted,
 } from './serialize.ts';
-import type { PluginLeaseRequirements, WithPluginLease } from '@floway-dev/gateway-catalog';
 import type { PluginManager } from '@floway-dev/gateway-plugins';
 import { getRepo } from '@floway-dev/gateway-repo';
 import type { StoredUpstreamMeta, StoredUpstreamRecord } from '@floway-dev/gateway-repo';
@@ -25,7 +25,6 @@ import {
   type CtxWithJson,
   type CtxWithQuery,
   effectiveUpstreamIdsFromContext,
-  gatewayRuntimeBindingsFromContext,
   getRuntimeLocation,
   shortId,
   userFromContext,
@@ -227,20 +226,10 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
   type UpstreamResponse = RedactedResponse | FullResponse;
   type BlueprintResponse = BlueprintResponseForUpstreams<Registrations>;
 
-  const withKindLease = <T>(
-    c: Context,
-    kind: string,
-    fn: () => Promise<T>,
-  ): Promise<T> =>
-    pluginManager.withPluginLease(
-      { upstreams: [kind] },
-      () => gatewayRuntimeBindingsFromContext(c),
-      fn,
-    );
+  const withKindLease = <T>(c: Context, kind: string, fn: () => Promise<T>): Promise<T> =>
+    withContextKindLease(pluginManager, c, kind, fn);
 
-  const withLeaseForContext = (c: Context): WithPluginLease =>
-    <T>(requirements: PluginLeaseRequirements, fn: () => Promise<T>): Promise<T> =>
-      pluginManager.withPluginLease(requirements, () => gatewayRuntimeBindingsFromContext(c), fn);
+  const withLeaseForContext = (c: Context) => createContextPluginLease(pluginManager, c);
 
   const serializeForResponse = async <Response>(
     record: StoredUpstreamRecord,

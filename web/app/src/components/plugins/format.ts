@@ -73,23 +73,26 @@ export const pluginProvidesText = (plugin: PluginRuntimeReport): string =>
     ...(plugin.manifest?.contributions.customModelMetadata ?? []).map(provider => provider.displayName),
   ].join(', ');
 
-export const isUpstreamPluginUsageRef = (ref: PluginUsageRef): boolean =>
+export interface PluginUsageDisplayItem {
+  readonly key: string;
+  readonly isUpstream: boolean;
+  readonly ref: PluginUsageRef;
+}
+
+const isUpstreamPluginUsageRef = (ref: PluginUsageRef): boolean =>
   ref.contributionType === 'upstream' || ref.contributionType === 'customModelMetadata';
 
-export const pluginUsageResourceKey = (ref: PluginUsageRef): string =>
-  isUpstreamPluginUsageRef(ref) ? `upstream:${ref.resourceId}` : `${ref.contributionType}:${ref.resourceId}`;
-
-// A single upstream can reference multiple contributions from the same plugin
-// (for example, two customModelMetadata providers); collapse repeated resource
-// entries for display and React keys while keeping raw `plugin.inUse` intact.
-export const dedupePluginUsageRefs = (refs: readonly PluginUsageRef[]): readonly PluginUsageRef[] => {
+// `plugin.inUse` records one entry per contribution, so a single upstream can
+// appear multiple times; dedupe by resource here for UI display and React keys.
+export const dedupePluginUsageRefs = (refs: readonly PluginUsageRef[]): readonly PluginUsageDisplayItem[] => {
   const seen = new Set<string>();
-  const unique: PluginUsageRef[] = [];
+  const unique: PluginUsageDisplayItem[] = [];
   for (const ref of refs) {
-    const key = pluginUsageResourceKey(ref);
+    const isUpstream = isUpstreamPluginUsageRef(ref);
+    const key = isUpstream ? `upstream:${ref.resourceId}` : `${ref.contributionType}:${ref.resourceId}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    unique.push(ref);
+    unique.push({ key, isUpstream, ref });
   }
   return unique;
 };

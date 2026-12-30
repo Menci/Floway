@@ -94,4 +94,4 @@ export {
   type PluginUsageRef,
   type PluginWebStatus,
 } from '@floway-dev/gateway-plugins-shared';
-export type { CustomAuthStyle } from '@floway-dev/upstream-custom';
+export type { CustomAuthStyle } from '@floway-dev/upstream-custom-shared';

@@ -41,8 +41,19 @@ export type FullUpstreamActionErrorFn = (
   upstreamId: string,
 ) => Promise<{ status: 403 | 404; error: string } | null>;
 
+export interface DeclaredServerContribution {
+  readonly id: string;
+  readonly displayName: string;
+  readonly pluginId: string;
+}
+
+export type ListAvailableServerContributionsFn = (
+  contributionType: string,
+) => Promise<readonly DeclaredServerContribution[]>;
+
 export interface UpstreamControlPlaneRouteDeps {
   readonly fullUpstreamActionError: FullUpstreamActionErrorFn;
+  readonly listAvailableServerContributions: ListAvailableServerContributionsFn;
   readonly saveUpstream: SaveUpstreamFn;
 }
 

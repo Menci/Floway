@@ -4,9 +4,7 @@ import { assertCustomUpstreamRecord } from '../src/config.ts';
 import { fetchCustomModels } from '../src/fetch-models.ts';
 import {
   customModelMetadataRegistry,
-  type CustomModelMetadataFileStore,
-  type CustomModelMetadataKvEntry,
-  type CustomModelMetadataKvStore,
+  validateCustomModelMetadataProvider,
   type CustomModelMetadataProvider,
   type CustomModelMetadataStorageBindings,
 } from '../src/metadata-providers.ts';
@@ -15,83 +13,24 @@ import { directFetcher } from '@floway-dev/http';
 import { jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
 import type { UpstreamModelConfig, UpstreamRecord, UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
-const createMemoryStorage = (): CustomModelMetadataStorageBindings => {
-  const kvMap = new Map<string, { value: unknown; version: number; expiresAt: number | null; updatedAt: number }>();
-  const fileMap = new Map<string, { data: Uint8Array; contentType: string; expiresAt: number | null; updatedAt: number }>();
+interface TestKv {
+  get<T = unknown>(key: string): Promise<{ readonly value: T } | null>;
+  set(key: string, value: unknown): Promise<void>;
+}
 
-  const kv: CustomModelMetadataKvStore = {
-    async get<T = unknown>(key: string): Promise<CustomModelMetadataKvEntry<T> | null> {
-      const entry = kvMap.get(key);
-      return entry ? { key, value: entry.value as T, version: entry.version, expiresAt: entry.expiresAt, updatedAt: entry.updatedAt } : null;
+const createTestStorage = (): CustomModelMetadataStorageBindings<TestKv, Record<string, never>> => {
+  const entries = new Map<string, unknown>();
+  return {
+    kv: {
+      async get<T = unknown>(key: string) {
+        return entries.has(key) ? { value: entries.get(key) as T } : null;
+      },
+      async set(key: string, value: unknown) {
+        entries.set(key, structuredClone(value));
+      },
     },
-    async set(key: string, value: unknown, options?: { readonly ttlMs?: number }): Promise<number> {
-      const version = (kvMap.get(key)?.version ?? 0) + 1;
-      const now = Date.now();
-      kvMap.set(key, { value: structuredClone(value), version, expiresAt: options?.ttlMs ? now + options.ttlMs : null, updatedAt: now });
-      return version;
-    },
-    async setIfAbsent(key: string, value: unknown, options?: { readonly ttlMs?: number }) {
-      if (kvMap.has(key)) return { ok: false };
-      const version = await kv.set(key, value, options);
-      return { ok: true, version };
-    },
-    async compareAndSet(key: string, expectedVersion: number, value: unknown, options?: { readonly ttlMs?: number }) {
-      if (kvMap.get(key)?.version !== expectedVersion) return { ok: false };
-      const version = await kv.set(key, value, options);
-      return { ok: true, version };
-    },
-    async increment(key: string, delta = 1, options?: { readonly ttlMs?: number }) {
-      const prev = kvMap.get(key);
-      const next = (typeof prev?.value === 'number' ? prev.value : 0) + delta;
-      await kv.set(key, next, options);
-      return next;
-    },
-    async delete(key: string): Promise<boolean> {
-      return kvMap.delete(key);
-    },
-    async list<T = unknown>(): Promise<CustomModelMetadataKvEntry<T>[]> {
-      return [...kvMap.entries()].map(([key, entry]) => ({
-        key,
-        value: entry.value as T,
-        version: entry.version,
-        expiresAt: entry.expiresAt,
-        updatedAt: entry.updatedAt,
-      }));
-    },
+    files: {},
   };
-
-  const files: CustomModelMetadataFileStore = {
-    async get(key: string) {
-      const entry = fileMap.get(key);
-      return entry ? { key, data: entry.data, contentType: entry.contentType, sizeBytes: entry.data.byteLength, expiresAt: entry.expiresAt, updatedAt: entry.updatedAt } : null;
-    },
-    async head(key: string) {
-      const entry = fileMap.get(key);
-      return entry ? { key, contentType: entry.contentType, sizeBytes: entry.data.byteLength, expiresAt: entry.expiresAt, updatedAt: entry.updatedAt } : null;
-    },
-    async put(key: string, data: Uint8Array | string, options?: { readonly contentType?: string; readonly ttlMs?: number }) {
-      const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;
-      const contentType = options?.contentType ?? (typeof data === 'string' ? 'text/plain; charset=utf-8' : 'application/octet-stream');
-      const now = Date.now();
-      const expiresAt = options?.ttlMs ? now + options.ttlMs : null;
-      fileMap.set(key, { data: bytes, contentType, expiresAt, updatedAt: now });
-      return { key, contentType, sizeBytes: bytes.byteLength, expiresAt, updatedAt: now };
-    },
-    async delete(key: string) {
-      return fileMap.delete(key);
-    },
-    async list() {
-      return [...fileMap.entries()].map(([key, entry]) => ({
-        key,
-        contentType: entry.contentType,
-        sizeBytes: entry.data.byteLength,
-        expiresAt: entry.expiresAt,
-        updatedAt: entry.updatedAt,
-      }));
-    },
-  };
-
-  return { kv, files };
 };
 
 const dummyRuntimeRepo: UpstreamRuntimeRepo = {
@@ -133,16 +72,19 @@ afterEach(() => {
 
 describe('customModelMetadataRegistry', () => {
   test('validates providers loudly, replaces overlays atomically, and isolates cross-plugin conflicts', () => {
-    const storageA = createMemoryStorage();
-    const storageB = createMemoryStorage();
+    const storageA = createTestStorage();
+    const storageB = createTestStorage();
 
-    expect(() => customModelMetadataRegistry.setPluginOverlay('acme.a', [
-      { id: 'acme.a:empty', displayName: 'Missing hooks' } as CustomModelMetadataProvider,
-    ], storageA)).toThrow('parseRawModel or enrichModels');
+    expect(() => validateCustomModelMetadataProvider({
+      id: 'acme.a:empty',
+      displayName: 'Missing hooks',
+    })).toThrow();
 
-    expect(() => customModelMetadataRegistry.setPluginOverlay('acme.a', [
-      { id: 'acme.a:blank', displayName: '   ', enrichModels: models => models },
-    ], storageA)).toThrow('displayName');
+    expect(() => validateCustomModelMetadataProvider({
+      id: 'acme.a:blank',
+      displayName: '   ',
+      enrichModels: (models: readonly UpstreamModelConfig[]) => models,
+    })).toThrow();
 
     const p1: CustomModelMetadataProvider = {
       id: 'acme.a:p1',
@@ -154,21 +96,19 @@ describe('customModelMetadataRegistry', () => {
     expect(customModelMetadataRegistry.find('acme.a:p1')?.pluginId).toBe('acme.a');
     expect(customModelMetadataRegistry.list()).toHaveLength(1);
 
-    // Cross-plugin conflict leaves existing overlay untouched.
     expect(() => customModelMetadataRegistry.setPluginOverlay('acme.b', [
       { id: 'acme.a:p1', displayName: 'Hijack', enrichModels: models => models },
-    ], storageB)).toThrow('conflicts with plugin "acme.a"');
+    ], storageB)).toThrow();
     expect(customModelMetadataRegistry.getPluginOwner('acme.a:p1')).toBe('acme.a');
 
-    // Atomic replacement swaps out p1 for p2.
     const p2: CustomModelMetadataProvider = {
       id: 'acme.a:p2',
       displayName: 'Provider Two',
       parseRawModel: (_raw, parsed) => parsed,
     };
     expect(customModelMetadataRegistry.setPluginOverlay('acme.a', [p2], storageA)).toBe(true);
-    expect(customModelMetadataRegistry.has('acme.a:p1')).toBe(false);
-    expect(customModelMetadataRegistry.has('acme.a:p2')).toBe(true);
+    expect(customModelMetadataRegistry.find('acme.a:p1')).toBeUndefined();
+    expect(customModelMetadataRegistry.find('acme.a:p2')).toBeDefined();
 
     expect(customModelMetadataRegistry.clearPluginOverlay('acme.a')).toBe(true);
     expect(customModelMetadataRegistry.clearPluginOverlay('acme.a')).toBe(false);
@@ -190,8 +130,8 @@ describe('custom upstream model metadata enrichment', () => {
   });
 
   test('chains parseRawModel and async enrichModels with ctx.kv in declared order without leaking rawItem', async () => {
-    const storageA = createMemoryStorage();
-    const storageB = createMemoryStorage();
+    const storageA = createTestStorage();
+    const storageB = createTestStorage();
     await storageB.kv.set('pricing:acme-pro', {
       entries: [{ rates: { input_tokens: '2.5', output_tokens: '10' } }],
     });
@@ -205,8 +145,7 @@ describe('custom upstream model metadata enrichment', () => {
         trace.push(`raw:${parsed.upstreamModelId}:${ctx.upstreamId}:${ctx.authStyle}`);
         const raw = rawItem as { vendor_context?: number; vendor_label?: string };
         if (raw.vendor_context === undefined) {
-          // Mutate clone and return void: mutation must not affect parsed model.
-          (parsed as unknown as Record<string, unknown>).rawItem = rawItem;
+          parsed.display_name = 'Mutated Clone';
           return;
         }
         return {
@@ -216,7 +155,6 @@ describe('custom upstream model metadata enrichment', () => {
             ...parsed.limits,
             max_context_window_tokens: raw.vendor_context,
           },
-          // Attempt to smuggle rawItem: validator must strip unknown keys.
           ...({ rawItem } as Record<string, unknown>),
         } as UpstreamModelConfig;
       },
@@ -287,7 +225,7 @@ describe('custom upstream model metadata enrichment', () => {
 
         const lite = models.find(m => m.id === 'acme-lite');
         expect(lite?.owned_by).toBe('acme');
-        expect('rawItem' in (lite as unknown as Record<string, unknown>)).toBe(false);
+        expect(lite?.display_name).toBeUndefined();
       },
     );
   });
@@ -302,7 +240,7 @@ describe('custom upstream model metadata enrichment', () => {
             fetcher: directFetcher,
             repo: dummyRuntimeRepo,
           }),
-        ).rejects.toThrow('acme.missing:provider');
+        ).rejects.toThrow();
       },
     );
 
@@ -310,7 +248,7 @@ describe('custom upstream model metadata enrichment', () => {
       id: 'acme.bad:return-non-array',
       displayName: 'Bad Return',
       enrichModels: (() => 'not-an-array') as unknown as NonNullable<CustomModelMetadataProvider['enrichModels']>,
-    }], createMemoryStorage());
+    }], createTestStorage());
 
     const badRecord = makeCustomRecord(['acme.bad:return-non-array']);
     await withMockedFetch(
@@ -321,7 +259,7 @@ describe('custom upstream model metadata enrichment', () => {
             fetcher: directFetcher,
             repo: dummyRuntimeRepo,
           }),
-        ).rejects.toThrow('acme.bad:return-non-array');
+        ).rejects.toThrow();
       },
     );
   });

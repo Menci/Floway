@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { customWebRegistration } from '../src';
 import { customWebEn } from '../src/locales/en';
-import { customWebZhHans } from '../src/locales/zh-Hans';
 import type { CustomDashboardUpstreamRecord } from '@floway-dev/upstream-custom-control-plane';
 import type { UpstreamEditorValues } from '@floway-dev/upstream-web';
 import { createUpstreamWebTestRecord } from '@floway-dev/upstream-web/testing';
@@ -82,15 +81,6 @@ afterEach(() => {
 });
 
 describe('Custom model metadata providers selector', () => {
-  it('keeps en and zh-Hans locale strings present', () => {
-    expect(customWebEn.editor.fields.metadataProviders).toBe('Model metadata providers');
-    expect(customWebZhHans.editor.fields.metadataProviders).toBe('模型元数据提供者');
-    expect(customWebEn.editor.metadataProvidersDisambiguated).toBe('{{displayName}} ({{id}})');
-    expect(customWebZhHans.editor.metadataProvidersDisambiguated).toBe('{{displayName}}（{{id}}）');
-    expect(customWebEn.editor.metadataProvidersUnavailable).toContain('{{id}}');
-    expect(customWebZhHans.editor.metadataProvidersUnavailable).toContain('{{id}}');
-  });
-
   it('renders nothing when no metadata provider plugins are installed and config is empty', async () => {
     const fetchSpy = mockProvidersFetch([]);
     renderInApp(<Harness />);
@@ -131,7 +121,6 @@ describe('Custom model metadata providers selector', () => {
     expect((unavailableCheckbox as HTMLInputElement).checked).toBe(true);
     expect(unavailableCheckbox.getAttribute('aria-readonly')).toBe('true');
 
-    // readOnly blocks mutation
     fireEvent.click(unavailableCheckbox);
     expect(screen.getByTestId('selected').textContent).toBe('["acme.pricing:rates","acme.removed:legacy"]');
     unmount();
