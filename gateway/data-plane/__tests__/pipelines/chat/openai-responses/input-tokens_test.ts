@@ -18,7 +18,7 @@ import { resolveClientSettings } from '@floway-dev/gateway-contracts';
 import type { AuthVars } from '@floway-dev/gateway-runtime';
 import { initBackgroundSchedulerResolver, initGatewayRuntimeBindingsResolver } from '@floway-dev/gateway-runtime';
 import { trackBackground } from '@floway-dev/gateway-runtime/testing';
-import type { TextValue } from '@floway-dev/json-shared';
+import { encodeBase64url, type TextValue } from '@floway-dev/json-shared';
 import { compose, defineTerminal, err, ok, required } from '@floway-dev/pipeline';
 import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
@@ -379,8 +379,22 @@ describe('OpenAI Responses /v1/responses/input_tokens', () => {
         body: {
           model: 'claude-only',
           instructions: 'Be concise.',
+          max_output_tokens: 256,
+          temperature: 0.5,
+          top_p: 0.9,
+          service_tier: 'default',
           tools: [{ type: 'web_search' }],
-          input: 'Count me via Anthropic',
+          input: [
+            {
+              type: 'compaction',
+              encrypted_content: encodeBase64url(new TextEncoder().encode(JSON.stringify([{
+                type: 'message',
+                role: 'user',
+                content: [{ type: 'input_text', text: 'Compacted summary handoff' }],
+              }]))),
+            },
+            { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Count me via Anthropic' }] },
+          ],
         },
       });
       expect(respToAnth.response.status, respToAnth.bodyText).toBe(200);
@@ -422,7 +436,10 @@ describe('OpenAI Responses /v1/responses/input_tokens', () => {
     });
 
     expect(seenAnthropicPayload?.tools).toMatchObject([{ name: 'web_search' }]);
-    expect('stream' in (seenAnthropicPayload ?? {})).toBe(false);
+    expect(JSON.stringify(seenAnthropicPayload?.messages)).toContain('Compacted summary handoff');
+    for (const forbidden of ['max_tokens', 'stream', 'temperature', 'top_p', 'service_tier'] as const) {
+      expect(forbidden in (seenAnthropicPayload ?? {})).toBe(false);
+    }
     expect(seenGeminiPayload?.systemInstruction).toEqual({ parts: [{ text: 'Gemini system' }] });
     expect(seenResponsesPayloads).toHaveLength(2);
     for (const payload of seenResponsesPayloads) {

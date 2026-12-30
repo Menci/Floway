@@ -24,6 +24,7 @@ import {
   unwrapOpenAIResponsesAffinity,
 } from '../lib/affinity.ts';
 import { rewriteCollaborationShimPayload } from '../lib/collaboration-shim.ts';
+import { expandShimCompactionItems } from '../lib/compact.ts';
 import {
   openaiResponsesMissingModelError,
   openaiResponsesRoutingUnavailableError,
@@ -84,6 +85,22 @@ const hydrateOpenAIResponsesInputTokensSessionStage = defineStep({
       ...req,
       payload: resolved.hydratedPayload,
     });
+  },
+});
+
+const expandOpenAIResponsesInputTokensShimCompactionStage = defineStep({
+  name: 'gateway:openai-responses-input-tokens:expand-shim-compaction',
+  request: {
+    needs: {
+      payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
+    },
+    provides: {
+      payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
+    },
+  },
+  execute: (req, scope) => {
+    const expanded = expandShimCompactionItems(req.payload);
+    return scope.next(expanded === req.payload ? req : { ...req, payload: expanded });
   },
 });
 
@@ -165,6 +182,7 @@ export const openaiResponsesInputTokensRoute = defineHttpRoute(
       createProjectAffinityIngressStage('openaiResponsesInputTokens', {
         project: projectOpenAIResponsesAffinityIngress,
       }),
+      expandOpenAIResponsesInputTokensShimCompactionStage,
       prepareOpenAIResponsesInputTokensHostedToolsStage,
       remapOpenAIResponsesPersistentEffortStage,
       shimOpenAIResponsesInputTokensCollaborationStage,

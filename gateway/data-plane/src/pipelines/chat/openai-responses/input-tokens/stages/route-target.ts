@@ -16,7 +16,10 @@ import {
   required,
   service,
 } from '@floway-dev/pipeline';
-import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
+import {
+  toAnthropicMessagesCountTokensPayloadShape,
+  type AnthropicMessagesPayload,
+} from '@floway-dev/protocols/anthropic-messages';
 import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 import type {
   CanonicalOpenAIResponsesPayload,
@@ -91,14 +94,11 @@ export const routeOpenAIResponsesInputTokensTargetStage = defineBranch({
         scope,
         translate: options => routeOpenAIResponsesViaAnthropicMessages({ ...req.payload, stream: true }, options),
         renderInputError: openaiResponsesInputError,
-        callTarget: async target => {
-          const { stream: _stream, ...anthropicBody } = target;
-          return await scope.to.anthropicMessages({
-            ...req,
-            payload: anthropicBody,
-            anthropicBeta: [],
-          });
-        },
+        callTarget: async target => await scope.to.anthropicMessages({
+          ...req,
+          payload: toAnthropicMessagesCountTokensPayloadShape(target),
+          anthropicBeta: [],
+        }),
         invalidResponseError: invalidCountResponseError,
         encodeCount: encodeResponsesInputTokens,
       });

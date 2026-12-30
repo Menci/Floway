@@ -234,7 +234,7 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       validateModelPricing: '77fca9d8a0',
     },
     '@floway-dev/protocols/anthropic-messages': {
-      '*': 'd75a349491',
+      '*': '80f825ebbf',
       ANTHROPIC_MESSAGES_FALLBACK_MAX_TOKENS: 'f07c150227',
       ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE: 'e040a49954',
       ANTHROPIC_MESSAGES_PAYLOAD_SPILL_SCHEMA: '1d3333c386',
@@ -254,6 +254,7 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       parseAnthropicBetaHeader: '1f30f4bc08',
       reassembleAnthropicMessagesEvents: '5ef13c0ee4',
       splitAnthropicMessagesCacheCreationTokens: '8bab710885',
+      toAnthropicMessagesCountTokensPayloadShape: '40242dbd28',
       toAnthropicMessagesUsageDelta: 'a7325bddb7',
       toAnthropicMessagesUsageDeltaEx: 'd2fe0345e2',
     },

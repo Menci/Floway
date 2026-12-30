@@ -15,7 +15,10 @@ import {
   required,
   service,
 } from '@floway-dev/pipeline';
-import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
+import {
+  toAnthropicMessagesCountTokensPayloadShape,
+  type AnthropicMessagesPayload,
+} from '@floway-dev/protocols/anthropic-messages';
 import type {
   GeminiGenerateContentCountTokensResult,
   GeminiGenerateContentPayload,
@@ -111,14 +114,11 @@ export const routeGeminiGenerateContentCountTokensTargetStage = defineBranch({
       scope,
       translate: options => routeGeminiGenerateContentViaAnthropicMessages(rewritten.value, options),
       renderInputError: geminiGenerateContentInputError,
-      callTarget: async target => {
-        const { stream: _stream, ...anthropicBody } = target;
-        return await scope.to.anthropicMessages({
-          ...req,
-          payload: anthropicBody,
-          anthropicBeta: [],
-        });
-      },
+      callTarget: async target => await scope.to.anthropicMessages({
+        ...req,
+        payload: toAnthropicMessagesCountTokensPayloadShape(target),
+        anthropicBeta: [],
+      }),
       fallbackErrorBody: geminiRpcErrorPayload,
       invalidResponseError: invalidCountResponseError,
       encodeCount: encodeGeminiCountTokens,
