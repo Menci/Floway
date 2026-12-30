@@ -6,11 +6,13 @@ import {
   stripFlowayAuthHeaders,
 } from '../../src/hosts/http.ts';
 import {
+  createReadHttpRequestStage,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
   inboundHttpResponseValue,
   jsonErrorHttpResponse,
+  readHttpRequestStage,
   serializeBufferedHttpResponseBody,
   type GatewayServices,
   type InboundHttpResponse,
@@ -35,6 +37,7 @@ import {
 import {
   compile,
   compose,
+  createHostScope,
   createStream,
   defineTerminal,
   err,
@@ -98,7 +101,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
       spaces: [gatewaySpace],
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
-      stages: [defineTerminal({
+      stages: [readHttpRequestStage, defineTerminal({
         name: 'test:echo',
         services: service<GatewayServices>(),
         request: {
@@ -170,7 +173,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
       spaces: [gatewaySpace],
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
-      stages: [defineTerminal({
+      stages: [readHttpRequestStage, defineTerminal({
         name: 'test:stream',
         response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
         execute: async (_req, scope): Promise<InboundHttpResponse> => {
@@ -222,7 +225,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
       spaces: [gatewaySpace],
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
-      stages: [defineTerminal({
+      stages: [readHttpRequestStage, defineTerminal({
         name: 'test:204',
         response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
         execute: async (): Promise<InboundHttpResponse> => ({
@@ -247,7 +250,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
       spaces: [gatewaySpace],
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
-      stages: [defineTerminal({
+      stages: [readHttpRequestStage, defineTerminal({
         name: 'test:panic',
         response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
         execute: async () => {
@@ -270,7 +273,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
       spaces: [gatewaySpace],
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
-      stages: [defineTerminal({
+      stages: [readHttpRequestStage, defineTerminal({
         name: 'test:transport-panic',
         response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
         execute: async () => {
@@ -307,7 +310,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
       spaces: [gatewaySpace],
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
-      stages: [defineTerminal({
+      stages: [readHttpRequestStage, defineTerminal({
         name: 'test:pre-header-abort',
         response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
         execute: async (_req, scope) => {
@@ -339,7 +342,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
       spaces: [gatewaySpace],
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
-      stages: [defineTerminal({
+      stages: [readHttpRequestStage, defineTerminal({
         name: 'test:stray-abort',
         response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
         execute: async () => {
@@ -375,7 +378,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
         spaces: [gatewaySpace],
         request: INBOUND_HTTP_REQUEST,
         response: INBOUND_HTTP_RESPONSE,
-        stages: [defineTerminal({
+        stages: [readHttpRequestStage, defineTerminal({
           name: 'test:ok',
           response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
           execute: async (): Promise<InboundHttpResponse> => ({
@@ -452,7 +455,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
       spaces: [gatewaySpace],
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
-      stages: [defineTerminal({
+      stages: [readHttpRequestStage, defineTerminal({
         name: 'test:stream-abort',
         response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
         execute: async (_req, scope): Promise<InboundHttpResponse> => {
@@ -494,7 +497,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
       spaces: [gatewaySpace],
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
-      stages: [defineTerminal({
+      stages: [readHttpRequestStage, defineTerminal({
         name: 'test:stream-throw',
         response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
         execute: async (_req, scope): Promise<InboundHttpResponse> => {
@@ -530,7 +533,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
       spaces: [gatewaySpace],
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
-      stages: [defineTerminal({
+      stages: [readHttpRequestStage, defineTerminal({
         name: 'test:inbound-body-kinds',
         request: { 'inbound.http.body': required<InboundHttpRequestBody>() },
         response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
@@ -616,7 +619,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
       spaces: [gatewaySpace],
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
-      stages: [defineTerminal({
+      stages: [readHttpRequestStage, defineTerminal({
         name: 'test:stream-ingress',
         services: service<GatewayServices>(),
         request: { 'inbound.http.body': required<InboundHttpRequestBody>() },
@@ -749,27 +752,29 @@ describe('inbound large-request offloading', () => {
       spaces: [gatewaySpace],
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
-      stages: [defineTerminal({
-        name: 'test:under-threshold',
-        request: { 'inbound.http.body': required<InboundHttpRequestBody>() },
-        response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
-        execute: async req => {
-          observedBody = req['inbound.http.body'];
-          return {
-            'inbound.http.response': inboundHttpResponseValue(
-              { status: 200, headers: [['content-type', 'application/json']] },
-              { kind: 'json', value: { ok: true } },
-            ),
-          };
-        },
-      })],
+      stages: [
+        createReadHttpRequestStage(OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA),
+        defineTerminal({
+          name: 'test:under-threshold',
+          request: { 'inbound.http.body': required<InboundHttpRequestBody>() },
+          response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
+          execute: async req => {
+            observedBody = req['inbound.http.body'];
+            return {
+              'inbound.http.response': inboundHttpResponseValue(
+                { status: 200, headers: [['content-type', 'application/json']] },
+                { kind: 'json', value: { ok: true } },
+              ),
+            };
+          },
+        }),
+      ],
     }));
 
     const app = mountAuthedTestRoute(
       c => servePipelineHttp(c, {
         entry,
         renderHostError: renderOpenAIHostError,
-        spillSchema: OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA,
       }),
       makeTestApiKey({ dumpRetentionSeconds: null }),
     );
@@ -815,40 +820,44 @@ describe('inbound large-request offloading', () => {
         spaces: [gatewaySpace],
         request: INBOUND_HTTP_REQUEST,
         response: INBOUND_HTTP_RESPONSE,
-        stages: [defineTerminal({
-          name: 'test:offload-check',
-          services: service<GatewayServices>(),
-          request: { 'inbound.http.body': required<InboundHttpRequestBody>() },
-          response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
-          execute: async (req, scope) => {
-            if (req['inbound.http.body'].kind !== 'json') throw new Error('expected json');
-            const value = req['inbound.http.body'].value as {
-              input: [
-                { content: [{ image_url: unknown }, { text: unknown }] },
-                { encrypted_content: unknown },
-              ];
-            };
-            const img = value.input[0].content[0].image_url;
-            const txt = value.input[0].content[1].text;
-            sawLazyImage = isLazyText(img);
-            sawLazyText = isLazyText(txt);
-            encryptedType = typeof value.input[1].encrypted_content;
-            restoredPayload = await unspillAllLazyText(value, scope.services.fileStore);
-            return {
-              'inbound.http.response': inboundHttpResponseValue(
-                { status: 200, headers: [['content-type', 'application/json']] },
-                { kind: 'json', value: { ok: true } },
-              ),
-            };
-          },
-        })],
+        stages: [
+          withSpillSchema
+            ? createReadHttpRequestStage(OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA)
+            : readHttpRequestStage,
+          defineTerminal({
+            name: 'test:offload-check',
+            services: service<GatewayServices>(),
+            request: { 'inbound.http.body': required<InboundHttpRequestBody>() },
+            response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
+            execute: async (req, scope) => {
+              if (req['inbound.http.body'].kind !== 'json') throw new Error('expected json');
+              const value = req['inbound.http.body'].value as {
+                input: [
+                  { content: [{ image_url: unknown }, { text: unknown }] },
+                  { encrypted_content: unknown },
+                ];
+              };
+              const img = value.input[0].content[0].image_url;
+              const txt = value.input[0].content[1].text;
+              sawLazyImage = isLazyText(img);
+              sawLazyText = isLazyText(txt);
+              encryptedType = typeof value.input[1].encrypted_content;
+              restoredPayload = await unspillAllLazyText(value, scope.services.subRequestServices().fileStore);
+              return {
+                'inbound.http.response': inboundHttpResponseValue(
+                  { status: 200, headers: [['content-type', 'application/json']] },
+                  { kind: 'json', value: { ok: true } },
+                ),
+              };
+            },
+          }),
+        ],
       }));
 
       const app = mountAuthedTestRoute(
         c => servePipelineHttp(c, {
           entry,
           renderHostError: renderOpenAIHostError,
-          ...(withSpillSchema ? { spillSchema: OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA } : {}),
         }),
         makeTestApiKey({ dumpRetentionSeconds: 3600 }),
       );
@@ -951,40 +960,42 @@ describe('inbound large-request offloading', () => {
       spaces: [gatewaySpace],
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
-      stages: [defineTerminal({
-        name: 'test:offload-sse',
-        services: service<GatewayServices>(),
-        request: { 'inbound.http.body': required<InboundHttpRequestBody>() },
-        response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
-        execute: async (req, scope): Promise<InboundHttpResponse> => {
-          const val = (req['inbound.http.body'] as { kind: 'json'; value: { input: [{ content: [{ image_url: LazyText }] }] } }).value;
-          capturedLazy = val.input[0].content[0].image_url;
-          capturedFileStore = scope.services.fileStore;
-          scope.detach(async () => {
-            await backgroundGate;
-            const restored = await unspillAllLazyText(capturedLazy, scope.services.fileStore);
-            backgroundReadMatched = restored === dataUrl;
-          });
-          const stream = createStream(scope, () => (async function* () {
-            yield ok(sseFrame('first'));
-            await secondChunkGate;
-            yield ok(sseFrame('second'));
-          })());
-          return {
-            'inbound.http.response': inboundHttpResponseValue(
-              { status: 200, headers: [['content-type', 'text/event-stream']] },
-              { kind: 'sse', stream },
-            ),
-          };
-        },
-      })],
+      stages: [
+        createReadHttpRequestStage(OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA),
+        defineTerminal({
+          name: 'test:offload-sse',
+          services: service<GatewayServices>(),
+          request: { 'inbound.http.body': required<InboundHttpRequestBody>() },
+          response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
+          execute: async (req, scope): Promise<InboundHttpResponse> => {
+            const val = (req['inbound.http.body'] as { kind: 'json'; value: { input: [{ content: [{ image_url: LazyText }] }] } }).value;
+            capturedLazy = val.input[0].content[0].image_url;
+            capturedFileStore = scope.services.fileStore;
+            scope.detach(async () => {
+              await backgroundGate;
+              const restored = await unspillAllLazyText(capturedLazy, scope.services.fileStore);
+              backgroundReadMatched = restored === dataUrl;
+            });
+            const stream = createStream(scope, () => (async function* () {
+              yield ok(sseFrame('first'));
+              await secondChunkGate;
+              yield ok(sseFrame('second'));
+            })());
+            return {
+              'inbound.http.response': inboundHttpResponseValue(
+                { status: 200, headers: [['content-type', 'text/event-stream']] },
+                { kind: 'sse', stream },
+              ),
+            };
+          },
+        }),
+      ],
     }));
 
     const app = mountAuthedTestRoute(
       c => servePipelineHttp(c, {
         entry,
         renderHostError: renderOpenAIHostError,
-        spillSchema: OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA,
       }),
       makeTestApiKey({ dumpRetentionSeconds: null }),
     );
@@ -1033,27 +1044,29 @@ describe('inbound large-request offloading', () => {
       spaces: [gatewaySpace],
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
-      stages: [defineTerminal({
-        name: 'test:offload-broken-json',
-        request: { 'inbound.http.body': required<InboundHttpRequestBody>() },
-        response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
-        execute: async req => {
-          observedBody = req['inbound.http.body'];
-          return {
-            'inbound.http.response': inboundHttpResponseValue(
-              { status: 400, headers: [['content-type', 'application/json']] },
-              { kind: 'json', value: { error: 'invalid json' } },
-            ),
-          };
-        },
-      })],
+      stages: [
+        createReadHttpRequestStage(OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA),
+        defineTerminal({
+          name: 'test:offload-broken-json',
+          request: { 'inbound.http.body': required<InboundHttpRequestBody>() },
+          response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
+          execute: async req => {
+            observedBody = req['inbound.http.body'];
+            return {
+              'inbound.http.response': inboundHttpResponseValue(
+                { status: 400, headers: [['content-type', 'application/json']] },
+                { kind: 'json', value: { error: 'invalid json' } },
+              ),
+            };
+          },
+        }),
+      ],
     }));
 
     const app = mountAuthedTestRoute(
       c => servePipelineHttp(c, {
         entry,
         renderHostError: renderOpenAIHostError,
-        spillSchema: OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA,
       }),
       makeTestApiKey({ dumpRetentionSeconds: null }),
     );
@@ -1123,7 +1136,7 @@ describe('inbound large-request offloading', () => {
         spaces: [gatewaySpace],
         request: INBOUND_HTTP_REQUEST,
         response: INBOUND_HTTP_RESPONSE,
-        stages: [defineTerminal({
+        stages: [readHttpRequestStage, defineTerminal({
           name: 'test:mp-under-threshold',
           request: { 'inbound.http.body': required<InboundHttpRequestBody>() },
           response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
@@ -1186,7 +1199,7 @@ describe('inbound large-request offloading', () => {
         spaces: [gatewaySpace],
         request: INBOUND_HTTP_REQUEST,
         response: INBOUND_HTTP_RESPONSE,
-        stages: [defineTerminal({
+        stages: [readHttpRequestStage, defineTerminal({
           name: 'test:mp-offload',
           services: service<GatewayServices>(),
           request: { 'inbound.http.body': required<InboundHttpRequestBody>() },
@@ -1290,7 +1303,7 @@ describe('inbound large-request offloading', () => {
         spaces: [gatewaySpace],
         request: INBOUND_HTTP_REQUEST,
         response: INBOUND_HTTP_RESPONSE,
-        stages: [defineTerminal({
+        stages: [readHttpRequestStage, defineTerminal({
           name: 'test:mp-truncated',
           request: { 'inbound.http.body': required<InboundHttpRequestBody>() },
           response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
@@ -1329,5 +1342,52 @@ describe('inbound large-request offloading', () => {
       expect(files.keys()).toEqual([]);
       expect(await env.repo.spilledFiles.claimCollectible('verify', Date.now() + 3_600_000, Date.now() + 3_600_000, 10)).toEqual([]);
     }
+  });
+
+  it('rejects missing onAfterDrain and discards the staged pack when read-http-request commits an offload pack', async () => {
+    const { json } = makeLargeMultimodalPayload();
+    const files = new TrackingFileStore();
+    const env = createTestPipelineEnv({ fileStore: files });
+    await env.repo.siteSettings.save({ siteName: null, publicOrigin: null, offloadLargeRequestFields: true });
+
+    const entry = compile(compose({
+      name: 'test:missing-after-drain',
+      spaces: [gatewaySpace],
+      request: INBOUND_HTTP_REQUEST,
+      response: INBOUND_HTTP_RESPONSE,
+      stages: [
+        createReadHttpRequestStage(OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA),
+        defineTerminal({
+          name: 'test:missing-after-drain',
+          request: { 'inbound.http.body': required<InboundHttpRequestBody>() },
+          response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
+          execute: async () => ({
+            'inbound.http.response': inboundHttpResponseValue(
+              { status: 200, headers: [] },
+              { kind: 'none' },
+            ),
+          }),
+        }),
+      ],
+    }));
+
+    const { onAfterDrain: _omitted, ...servicesWithoutAfterDrain } = env.services;
+    const bytes = textEncoder.encode(json);
+    const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
+    const raw = createStream(host, () => (async function* () { yield ok(bytes); })());
+    const call = host.run(entry, {
+      'inbound.http.url': 'http://localhost/v1/test',
+      'inbound.http.method': 'POST',
+      'inbound.http.headers': [
+        ['content-type', 'application/json'],
+        ['content-length', String(bytes.byteLength)],
+      ],
+      'inbound.http.raw': raw,
+    }, servicesWithoutAfterDrain);
+
+    await expect(call).rejects.toThrow('GatewayServices.onAfterDrain is required');
+    host.cancel(call);
+    host.close();
+    expect(files.keys()).toEqual([]);
   });
 });

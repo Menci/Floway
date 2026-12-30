@@ -15,8 +15,7 @@ import {
 } from '@floway-dev/gateway-repo';
 import type { AuthFailure, GatewayRuntimeBindings } from '@floway-dev/gateway-runtime';
 import { createLocalWebSearchService, type LocalWebSearchService } from '@floway-dev/gateway-web-search';
-import type { Fetcher, WebSocketMessage } from '@floway-dev/http';
-import type { JsonSpillSchema } from '@floway-dev/json-shared';
+import type { Fetcher } from '@floway-dev/http';
 import type {
   CompiledPipeline,
   Result,
@@ -91,6 +90,7 @@ export interface GatewayServices extends UpstreamServices {
   readonly dump: DumpAccumulator | null;
   readonly clientSignal: AbortSignal;
   readonly onClientDisconnectRetained?: () => (() => Promise<void>) | void;
+  readonly onAfterDrain?: (cleanup: () => Promise<void>) => void;
   readonly evictMismatchedOutboundWebSocket?: (target: OutboundWebSocketDispatchTarget) => Promise<void>;
   readonly externalResourceFetcher: ExternalResourceFetcher;
   readonly localWebSearch: LocalWebSearchService;
@@ -126,32 +126,25 @@ export type ExecuteWebSocketTurn = <
   },
 ) => Promise<void>;
 
-export type BeginWebSocketJsonTurnResult =
-  | {
-    readonly ok: true;
-    readonly value: unknown;
-    readonly services: GatewayServices;
-    readonly executeTurn: ExecuteWebSocketTurn;
-    readonly hasExpiredBlobs: (collectBlobKeys: () => ReadonlySet<string>) => boolean;
-    readonly finish: (options: {
-      readonly dumpStatus?: number;
-      readonly collectRetainedBlobKeys: () => ReadonlySet<string>;
-    }) => void;
-  }
-  | {
-    readonly ok: false;
-    readonly cause: unknown;
-  };
+export interface WebSocketTurnHandle {
+  readonly services: GatewayServices;
+  readonly execute: ExecuteWebSocketTurn;
+  readonly finish: (options?: {
+    readonly dumpStatus?: number;
+    readonly onAllTurnsDrained?: () => Promise<void>;
+  }) => void;
+}
 
 export interface GatewayWebSocketServices {
   readonly reauthenticate: () => Promise<ReauthenticateResult>;
-  readonly beginJsonTurn: (options: {
+  readonly fileStore: FileStore;
+  readonly onAfterDrain: (cleanup: () => Promise<void>) => void;
+  readonly openTurn: (options: {
     readonly auth: GatewayAuth;
-    readonly message: WebSocketMessage;
-    readonly spillSchema?: JsonSpillSchema;
     readonly startedAt: number;
+    readonly fileStore?: FileStore;
     readonly gracefulInterrupt: GracefulInterruptControl;
-  }) => Promise<BeginWebSocketJsonTurnResult>;
+  }) => WebSocketTurnHandle;
 }
 
 export const createGatewayServices = (options: {
@@ -168,6 +161,7 @@ export const createGatewayServices = (options: {
   };
   readonly clientSignal: AbortSignal;
   readonly onClientDisconnectRetained?: () => (() => Promise<void>) | void;
+  readonly onAfterDrain?: (cleanup: () => Promise<void>) => void;
   readonly gracefulInterrupt?: GracefulInterruptControl;
   readonly externalResourceFetcher?: ExternalResourceFetcher;
   readonly localWebSearch?: LocalWebSearchService;
@@ -204,6 +198,7 @@ export const createGatewayServices = (options: {
       ...(capture !== undefined ? { httpCapture: capture } : {}),
       sharedProxyCatalog: dialFactory.sharedProxyCatalog,
       clientSignal,
+      ...(options.onAfterDrain !== undefined ? { onAfterDrain: options.onAfterDrain } : {}),
       externalResourceFetcher,
       localWebSearch,
       ...(options.withUpstreamKind !== undefined ? { withUpstreamKind: options.withUpstreamKind } : {}),
@@ -229,6 +224,9 @@ export const createGatewayServices = (options: {
     clientSignal,
     ...(options.onClientDisconnectRetained !== undefined
       ? { onClientDisconnectRetained: options.onClientDisconnectRetained }
+      : {}),
+    ...(options.onAfterDrain !== undefined
+      ? { onAfterDrain: options.onAfterDrain }
       : {}),
     ...(options.gracefulInterrupt !== undefined ? { gracefulInterrupt: options.gracefulInterrupt } : {}),
     gatewayRepo: bindings.repo,

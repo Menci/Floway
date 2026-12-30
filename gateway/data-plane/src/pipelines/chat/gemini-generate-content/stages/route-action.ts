@@ -1,6 +1,7 @@
 import {
   jsonErrorHttpResponse,
   type GatewayServices,
+  type InboundHttpRawBody,
   type InboundHttpResponseValue,
 } from '../../../common/index.ts';
 import { geminiRpcErrorPayload } from '../../../common/lib/gemini-errors.ts';
@@ -17,6 +18,7 @@ export const routeGeminiGenerateContentActionStage = defineBranch({
   request: {
     'inbound.http.url': required<string>(),
     'inbound.http.method': required<string>(),
+    'inbound.http.raw': required<InboundHttpRawBody>(),
   },
   shortCircuit: {
     'inbound.http.response': required<InboundHttpResponseValue>(),
@@ -46,8 +48,12 @@ export const routeGeminiGenerateContentActionStage = defineBranch({
       'inbound.http.method': _method,
       ...rest
     } = req;
+    const discardRaw = (): void => {
+      if (rest['inbound.http.raw'] !== null) scope.discard(rest['inbound.http.raw']);
+    };
     const parsed = parseGeminiGenerateContentUrl(url);
     if (!parsed.ok) {
+      discardRaw();
       scope.services.dump?.error('gateway');
       const payload = geminiRpcErrorPayload(parsed.status, parsed.message);
       return jsonErrorHttpResponse(payload.error.code, payload);
@@ -63,6 +69,7 @@ export const routeGeminiGenerateContentActionStage = defineBranch({
         stream: action === 'streamGenerateContent',
       });
     }
+    discardRaw();
     scope.services.dump?.error('gateway');
     const payload = geminiRpcErrorPayload(404, `Unknown Gemini model action: ${action}`);
     return jsonErrorHttpResponse(payload.error.code, payload);

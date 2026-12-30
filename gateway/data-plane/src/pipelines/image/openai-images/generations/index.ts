@@ -9,6 +9,7 @@ import {
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
+  readHttpRequestStage,
   runFailoverStage,
 } from '../../../common/index.ts';
 import {
@@ -59,6 +60,7 @@ export const openaiImagesGenerationsRoute = defineHttpRoute(
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
+      readHttpRequestStage,
       parseOpenAIImagesGenerationsHttpStage,
       encodeHttpStage,
       createEncodeOpenAIImagesResponseStage('openaiImagesGenerations'),

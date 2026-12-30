@@ -1,12 +1,13 @@
 import {
+  decodeInboundWebSocketJson,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
   panicHttpStatus,
-  type BeginWebSocketJsonTurnResult,
-  type ExecuteWebSocketTurn,
+  type ConnectionInboundPackPool,
   type GatewayServices,
   type WebSocketSessionContext,
+  type WebSocketTurnHandle,
 } from '../../../../common/index.ts';
 import { getCompiledDataPlane } from '../../../../compiled.ts';
 import {
@@ -69,21 +70,18 @@ export const openaiResponsesWebSocketTurnPipeline = compose({
   ],
 });
 
-type BeginOk = Extract<BeginWebSocketJsonTurnResult, { readonly ok: true }>;
-type FinishWebSocketTurn = BeginOk['finish'];
-type HasExpiredWebSocketBlobs = BeginOk['hasExpiredBlobs'];
-
 export const runOpenAIResponsesWebSocketTurn = async (options: {
   readonly ctx: WebSocketSessionContext;
   readonly wsSession: OpenAIResponsesWebSocketSession;
+  readonly packPool: ConnectionInboundPackPool;
   readonly consumeMessage: () => WebSocketMessage;
   readonly turn: ActiveOpenAIResponsesTurnState;
 }): Promise<void> => {
-  const { ctx, wsSession, consumeMessage, turn } = options;
+  const { ctx, wsSession, packPool, consumeMessage, turn } = options;
   const connectionSignal = ctx.scope.signal;
   let eventId: string | undefined;
   let dump: DumpAccumulator | null = null;
-  let finishTurn: FinishWebSocketTurn | null = null;
+  let turnHandle: WebSocketTurnHandle | null = null;
   let dumpStatus: number | undefined;
   let apiKeyId: string | undefined;
   let previousResponseId: string | undefined;
@@ -125,29 +123,35 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
     const startedAt = Date.now();
     const createdAt = Math.floor(startedAt / 1000);
     const gracefulInterrupt = createGracefulInterruptController();
-    let turnServices: GatewayServices;
-    let executeTurn: ExecuteWebSocketTurn;
-    let hasExpiredBlobs: HasExpiredWebSocketBlobs;
+    turnHandle = ctx.scope.services.openTurn({
+      auth: authed.auth,
+      startedAt,
+      fileStore: packPool.fileStore,
+      gracefulInterrupt: gracefulInterrupt.control,
+    });
+    const turnServices: GatewayServices = turnHandle.services;
+    dump = turnServices.dump;
+
     let requestedModelId: string;
     let payload: CanonicalOpenAIResponsesPayload<TextValue>;
     {
-      const began = await ctx.scope.services.beginJsonTurn({
-        auth: authed.auth,
+      const decoded = await decodeInboundWebSocketJson({
         message: consumeMessage(),
         spillSchema: OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA,
-        startedAt,
-        gracefulInterrupt: gracefulInterrupt.control,
+        auth: authed.auth,
+        repo: turnServices.gatewayRepo,
+        fileStore: ctx.scope.services.fileStore,
+        dump,
+        signal: turnServices.clientSignal,
       });
-      if (!began.ok) {
-        emitWsError(ctx, 400, formatWebSocketJsonParseError(began.cause));
+      if (!decoded.ok) {
+        emitWsError(ctx, 400, formatWebSocketJsonParseError(decoded.cause));
         return;
       }
-      finishTurn = began.finish;
-      hasExpiredBlobs = began.hasExpiredBlobs;
-      turnServices = began.services;
-      executeTurn = began.executeTurn;
-      dump = turnServices.dump;
-      const frame = validateWebSocketCreateFrame(began.value);
+      if (decoded.offload !== null) {
+        packPool.register(decoded.offload);
+      }
+      const frame = validateWebSocketCreateFrame(decoded.value);
       eventId = frame.eventId;
       if (!frame.ok) {
         emitWsError(ctx, frame.status, frame.error, eventId);
@@ -168,7 +172,7 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
     }
 
     const { store, hydratedPayload } = resolvedSession.session;
-    if (hasExpiredBlobs(() => collectBlobFileKeys(hydratedPayload.input))) {
+    if (packPool.size > 0 && packPool.hasExpiredPack(collectBlobFileKeys(hydratedPayload.input))) {
       turnServices.dump?.error('gateway');
       failTurn(400, websocketConnectionLimitError());
       dumpStatus = 400;
@@ -183,7 +187,7 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
       stored: store.writesDurableState,
     };
 
-    await executeTurn(
+    await turnHandle.execute(
       getCompiledDataPlane().openaiResponsesWebSocketTurn,
       {
         'inbound.http.headers': ctx.headers,
@@ -218,9 +222,12 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
     dump?.failed(error);
     dumpStatus = status;
   } finally {
-    finishTurn?.({
+    const toDiscard = packPool.size === 0
+      ? []
+      : packPool.retireUnreferencedPackIds(wsSession.collectReferencedBlobFileKeys());
+    turnHandle?.finish({
       ...(dumpStatus !== undefined ? { dumpStatus } : {}),
-      collectRetainedBlobKeys: () => wsSession.collectReferencedBlobFileKeys(),
+      ...(toDiscard.length > 0 ? { onAllTurnsDrained: () => packPool.discardPacks(toDiscard) } : {}),
     });
   }
 };

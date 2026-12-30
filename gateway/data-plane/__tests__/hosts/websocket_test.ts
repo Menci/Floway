@@ -1,16 +1,14 @@
 import { Hono } from 'hono';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import {
-  servePipelineWebSocket,
-  webSocketMessageUtf8ChunksForTesting,
-  webSocketMessageUtf8ReachesThresholdForTesting,
-} from '../../src/hosts/websocket.ts';
+import { servePipelineWebSocket } from '../../src/hosts/websocket.ts';
 import {
   createWebSocketSessionStage,
   gatewayWebSocketSpace,
   INBOUND_WS_REQUEST,
   INBOUND_WS_RESPONSE,
+  webSocketMessageUtf8Chunks,
+  webSocketMessageUtf8ReachesThreshold,
   wsTextMessage,
 } from '../../src/pipelines/common/index.ts';
 import { createTestPipelineEnv, makeTestApiKey } from '../pipelines/common/test-fixtures.ts';
@@ -237,20 +235,20 @@ describe('servePipelineWebSocket (protocol-agnostic host)', () => {
   });
 
   it('checks WebSocket message UTF-8 byte thresholds across fast paths and multi-byte text', () => {
-    expect(webSocketMessageUtf8ReachesThresholdForTesting({ kind: 'text', text: 'a'.repeat(10) }, 10)).toBe(true);
-    expect(webSocketMessageUtf8ReachesThresholdForTesting({ kind: 'text', text: 'a'.repeat(3) }, 10)).toBe(false);
+    expect(webSocketMessageUtf8ReachesThreshold({ kind: 'text', text: 'a'.repeat(10) }, 10)).toBe(true);
+    expect(webSocketMessageUtf8ReachesThreshold({ kind: 'text', text: 'a'.repeat(3) }, 10)).toBe(false);
     // 4 CJK characters = 4 UTF-16 code units = 12 UTF-8 bytes.
-    expect(webSocketMessageUtf8ReachesThresholdForTesting({ kind: 'text', text: '中文测试' }, 12)).toBe(true);
+    expect(webSocketMessageUtf8ReachesThreshold({ kind: 'text', text: '中文测试' }, 12)).toBe(true);
     // 3 surrogate-pair emojis = 6 UTF-16 code units = 12 UTF-8 bytes.
-    expect(webSocketMessageUtf8ReachesThresholdForTesting({ kind: 'text', text: '😀😀😀' }, 12)).toBe(true);
-    expect(webSocketMessageUtf8ReachesThresholdForTesting({ kind: 'text', text: '😀😀😀' }, 13)).toBe(false);
-    expect(webSocketMessageUtf8ReachesThresholdForTesting({ kind: 'binary', bytes: new Uint8Array(10) }, 10)).toBe(true);
-    expect(webSocketMessageUtf8ReachesThresholdForTesting({ kind: 'binary', bytes: new Uint8Array(9) }, 10)).toBe(false);
+    expect(webSocketMessageUtf8ReachesThreshold({ kind: 'text', text: '😀😀😀' }, 12)).toBe(true);
+    expect(webSocketMessageUtf8ReachesThreshold({ kind: 'text', text: '😀😀😀' }, 13)).toBe(false);
+    expect(webSocketMessageUtf8ReachesThreshold({ kind: 'binary', bytes: new Uint8Array(10) }, 10)).toBe(true);
+    expect(webSocketMessageUtf8ReachesThreshold({ kind: 'binary', bytes: new Uint8Array(9) }, 10)).toBe(false);
   });
 
   it('yields non-aliasing UTF-8 text chunks without splitting surrogate pairs and slices binary messages', () => {
     const sample = 'ab😀cd中ef😀gh';
-    const chunks = [...webSocketMessageUtf8ChunksForTesting({ kind: 'text', text: sample }, 5)];
+    const chunks = [...webSocketMessageUtf8Chunks({ kind: 'text', text: sample }, 5)];
 
     const expected = new TextEncoder().encode(sample);
     const total = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);
@@ -264,7 +262,7 @@ describe('servePipelineWebSocket (protocol-agnostic host)', () => {
     }
     expect(new TextDecoder('utf-8', { fatal: true }).decode(merged)).toBe(sample);
 
-    const binaryChunks = [...webSocketMessageUtf8ChunksForTesting({ kind: 'binary', bytes: expected }, 4)];
+    const binaryChunks = [...webSocketMessageUtf8Chunks({ kind: 'binary', bytes: expected }, 4)];
     expect(binaryChunks.length).toBe(Math.ceil(expected.byteLength / 4));
     expect(binaryChunks[0]!.byteLength).toBe(4);
     expect(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(binaryChunks))).toBe(sample);

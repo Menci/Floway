@@ -1,4 +1,7 @@
-import { createWebSocketSessionStage } from '../../../../common/index.ts';
+import {
+  ConnectionInboundPackPool,
+  createWebSocketSessionStage,
+} from '../../../../common/index.ts';
 import {
   createOpenAIResponsesResponseId,
   OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
@@ -28,6 +31,8 @@ export const openaiResponsesWebSocketSessionStage = createWebSocketSessionStage(
   headers: [[OPENAI_RESPONSES_REASONING_INCLUDED_HEADER, OPENAI_RESPONSES_REASONING_INCLUDED_VALUE]],
   createSession: ctx => {
     const wsSession: OpenAIResponsesWebSocketSession = createOpenAIResponsesWebSocketSession();
+    const packPool = new ConnectionInboundPackPool(ctx.scope.services.fileStore);
+    ctx.scope.services.onAfterDrain(() => packPool.discardAll());
     const terminalResponseIds = new Set<string>();
     const pendingControlTasks = new Set<Promise<void>>();
     let activeTurn: ActiveOpenAIResponsesTurnState | undefined;
@@ -109,6 +114,7 @@ export const openaiResponsesWebSocketSessionStage = createWebSocketSessionStage(
               await runOpenAIResponsesWebSocketTurn({
                 ctx,
                 wsSession,
+                packPool,
                 consumeMessage: () => {
                   const next = pendingMessage!;
                   pendingMessage = null;
