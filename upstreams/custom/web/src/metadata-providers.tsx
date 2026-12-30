@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useMemo } from 'react';
 import { useFormContext, useWatch } from 'react-hook-form';
 
 import {
@@ -27,54 +27,57 @@ type CustomValues = UpstreamEditorValues<CustomMetadataFormConfig, CustomDashboa
 
 export function CustomMetadataProvidersField({ readOnly }: { readOnly: boolean }) {
   const { t, i18n } = useTranslation();
-  const { control, setValue } = useFormContext<CustomValues>();
+  const { control, formState, setValue } = useFormContext<CustomValues>();
   const fetchesCatalog = useWatch({ control, name: 'config.modelsFetch.enabled' });
   const selectedIds = useWatch({ control, name: 'config.metadataProviders' });
   const store = useCustomMetadataProvidersStore();
+  const baselineIds = formState.defaultValues?.config?.metadataProviders;
+  const language = i18n.language;
 
-  // Route `clientLoader`s preload this store before commit; this fallback only
-  // hydrates standalone component renders that bypass route preloading.
-  useEffect(() => {
-    if (store.status !== 'idle') return;
-    const controller = new AbortController();
-    void preloadCustomMetadataProviders(controller.signal);
-    return () => controller.abort();
-  }, [store.status]);
-
-  const { comboboxOptions, orphanedIds, unavailableIds } = useMemo(() => {
-    const selectedIdSet = new Set(selectedIds);
+  const { comboboxOptions, orphanedIds, unavailableIds, hasRetainedSelection } = useMemo(() => {
+    const retainedIdSet = new Set<string>(selectedIds);
+    if (baselineIds !== undefined) {
+      for (const id of baselineIds) {
+        if (typeof id === 'string') retainedIdSet.add(id);
+      }
+    }
     const availableIds = new Set(store.providers.map(provider => provider.id));
     const sorted = store.providers
       .map(provider => ({
         value: provider.id,
-        label: resolvePluginLocalizedText(provider.name, i18n.language),
+        label: resolvePluginLocalizedText(provider.name, language),
       }))
       .toSorted((left, right) =>
-        left.label.localeCompare(right.label, i18n.language)
+        left.label.localeCompare(right.label, language)
         || left.value.localeCompare(right.value));
     const visibleOptions = fetchesCatalog
       ? sorted
-      : sorted.filter(option => selectedIdSet.has(option.value));
+      : sorted.filter(option => retainedIdSet.has(option.value));
     const orphaned = store.status === 'loaded'
       ? selectedIds.filter(id => !availableIds.has(id))
+      : [];
+    const unavailable = store.status === 'loaded'
+      ? [...retainedIdSet].filter(id => !availableIds.has(id))
       : [];
     return {
       comboboxOptions: visibleOptions,
       orphanedIds: orphaned,
-      unavailableIds: new Set(orphaned),
+      unavailableIds: new Set(unavailable),
+      hasRetainedSelection: retainedIdSet.size > 0,
     };
-  }, [fetchesCatalog, i18n.language, selectedIds, store.providers, store.status]);
+  }, [baselineIds, fetchesCatalog, language, selectedIds, store.providers, store.status]);
 
+  const showCombobox = comboboxOptions.length > 0 || hasRetainedSelection;
   const visible = fetchesCatalog
-    ? store.providers.length > 0 || selectedIds.length > 0 || store.error !== null
-    : selectedIds.length > 0;
+    ? showCombobox || store.error !== null
+    : hasRetainedSelection;
   if (!visible) return null;
 
   const fieldLabel = t('upstreamVendors.custom.editor.fields.metadataProviders');
   return (
-    <Field label={fieldLabel}>
-      <div className="grid gap-3">
-        {(comboboxOptions.length > 0 || selectedIds.length > 0) && (
+    <div className="grid gap-3">
+      {showCombobox && (
+        <Field label={fieldLabel}>
           <MultiselectCombobox
             ariaLabel={fieldLabel}
             onChange={next => setValue('config.metadataProviders', next, { shouldDirty: true })}
@@ -96,18 +99,22 @@ export function CustomMetadataProvidersField({ readOnly }: { readOnly: boolean }
             )}
             value={selectedIds}
           />
-        )}
-        {orphanedIds.length > 0 && (
-          <MessageBar intent="warning" layout="multiline">
-            <MessageBarBody>
-              {t('upstreamVendors.custom.editor.metadataProvidersUnavailableWarning', {
-                plugins: orphanedIds.join(', '),
-              })}
-            </MessageBarBody>
-          </MessageBar>
-        )}
-        {store.error !== null && <OutcomeMessageBar>{store.error}</OutcomeMessageBar>}
-      </div>
-    </Field>
+        </Field>
+      )}
+      {orphanedIds.length > 0 && (
+        <MessageBar intent="warning" layout="multiline">
+          <MessageBarBody>
+            {t('upstreamVendors.custom.editor.metadataProvidersUnavailableWarning', {
+              plugins: orphanedIds.join(', '),
+            })}
+          </MessageBarBody>
+        </MessageBar>
+      )}
+      {store.error !== null && (
+        <OutcomeMessageBar title={showCombobox ? undefined : fieldLabel}>
+          {store.error}
+        </OutcomeMessageBar>
+      )}
+    </div>
   );
 }

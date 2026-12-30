@@ -632,6 +632,6 @@ describe('DashboardAdminPlugins', () => {
     await act(async () => {
       await setLanguage('zh-Hans');
     });
-    expect(screen.getByText('Custom 模型元数据')).toBeTruthy();
+    expect(screen.getByText('自定义上游模型元数据')).toBeTruthy();
   });
 });

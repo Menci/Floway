@@ -44,6 +44,7 @@ const subscribe = (listener: () => void): (() => void) => {
 const getSnapshot = (): CustomMetadataProvidersStoreState => state;
 
 export const preloadCustomMetadataProviders = async (signal?: AbortSignal): Promise<void> => {
+  if (signal?.aborted) return;
   const seq = ++latestRequestSeq;
   const result = await callApi(() =>
     customApi['metadata-providers'].$get(undefined, abortOptions(signal)));

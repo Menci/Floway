@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import { FormProvider, useForm, useWatch } from 'react-hook-form';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -115,11 +115,25 @@ describe('Custom model metadata providers selector', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('hydrates from idle fallback and hides the field when no plugins exist and config is empty', async () => {
+  it('does not fetch on mount when idle and hides the field when preloaded plugins and config are empty', async () => {
     const fetchSpy = mockProvidersFetch([]);
-    renderInApp(<Harness />);
-    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+    const { unmount } = renderInApp(<Harness />);
+    expect(fetchSpy).not.toHaveBeenCalled();
     expect(screen.queryByRole('combobox', { name: customWebEn.editor.fields.metadataProviders })).toBeNull();
+    unmount();
+
+    await preloadCustomMetadataProviders();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    renderInApp(<Harness />);
+    expect(screen.queryByRole('combobox', { name: customWebEn.editor.fields.metadataProviders })).toBeNull();
+  });
+
+  it('ignores already-aborted preload signals without issuing a fetch', async () => {
+    const fetchSpy = mockProvidersFetch([{ id: 'acme.pricing', name: 'Acme Pricing' }]);
+    const controller = new AbortController();
+    controller.abort();
+    await preloadCustomMetadataProviders(controller.signal);
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it('selects plugins in order, shows monospace plugin ID subtitle, and updates reactively across locales', async () => {
@@ -163,14 +177,12 @@ describe('Custom model metadata providers selector', () => {
     expect(screen.getByRole<HTMLInputElement>('combobox', { name: '模型元数据插件' }).placeholder).toBe('已选 1 个');
   });
 
-  it('flags unavailable saved plugin IDs with warning badge and message bar, honors readOnly, and lets editors remove them', async () => {
-    mockProvidersFetch([
-      { id: 'acme.pricing', name: 'Acme Pricing' },
-    ]);
+  it('flags unavailable saved plugin IDs with warning badge and message bar, honors readOnly, and keeps combobox mounted when removing the last orphaned plugin', async () => {
+    mockProvidersFetch([]);
     await preloadCustomMetadataProviders();
 
     const { unmount } = renderInApp(
-      <Harness metadataProviders={['acme.pricing', 'acme.removed']} readOnly />,
+      <Harness metadataProviders={['acme.removed']} readOnly />,
     );
     expect(screen.getByText('Unavailable metadata plugins: acme.removed')).toBeTruthy();
 
@@ -183,24 +195,30 @@ describe('Custom model metadata providers selector', () => {
     expect(within(roUnavailable).getByText(customWebEn.editor.metadataProvidersUnavailableBadge)).toBeTruthy();
     expect(roUnavailable.getAttribute('aria-checked')).toBe('true');
     fireEvent.click(roUnavailable);
-    expect(screen.getByTestId('selected').textContent).toBe('["acme.pricing","acme.removed"]');
+    expect(screen.getByTestId('selected').textContent).toBe('["acme.removed"]');
     unmount();
 
-    renderInApp(<Harness metadataProviders={['acme.pricing', 'acme.removed']} />);
+    renderInApp(<Harness metadataProviders={['acme.removed']} />);
     const editableCombo = screen.getByRole<HTMLInputElement>('combobox', {
       name: customWebEn.editor.fields.metadataProviders,
     });
     fireEvent.click(editableCombo);
     const editableUnavailable = await screen.findByRole('menuitemcheckbox', { name: /acme\.removed/ });
     fireEvent.click(editableUnavailable);
-    expect(screen.getByTestId('selected').textContent).toBe('["acme.pricing"]');
+    expect(screen.getByTestId('selected').textContent).toBe('[]');
     expect(screen.queryByText('Unavailable metadata plugins: acme.removed')).toBeNull();
+    // Unchecking the last orphaned plugin must not unmount the open combobox mid-click.
+    expect(screen.getByRole('combobox', { name: customWebEn.editor.fields.metadataProviders })).toBeTruthy();
+    expect(within(screen.getByRole('menuitemcheckbox', { name: /acme\.removed/ })).getByText(
+      customWebEn.editor.metadataProvidersUnavailableBadge,
+    )).toBeTruthy();
   });
 
-  it('hides the field when modelsFetch is disabled and none are saved, and restricts options to saved plugins otherwise', async () => {
+  it('hides the field when modelsFetch is disabled with no saved plugins, and keeps saved options stably labeled and mounted while deselecting', async () => {
     mockProvidersFetch([
       { id: 'acme.pricing', name: 'Acme Pricing' },
       { id: 'acme.limits', name: 'Context Limits' },
+      { id: 'beta.unused', name: 'Beta Unused' },
     ]);
     await preloadCustomMetadataProviders();
 
@@ -208,21 +226,29 @@ describe('Custom model metadata providers selector', () => {
     expect(screen.queryByRole('combobox', { name: customWebEn.editor.fields.metadataProviders })).toBeNull();
     unmount();
 
-    renderInApp(<Harness metadataProviders={['acme.pricing']} modelsFetchEnabled={false} />);
+    renderInApp(<Harness metadataProviders={['acme.pricing', 'acme.limits']} modelsFetchEnabled={false} />);
     const combobox = screen.getByRole<HTMLInputElement>('combobox', {
       name: customWebEn.editor.fields.metadataProviders,
     });
     fireEvent.click(combobox);
-    const savedOption = await screen.findByRole('menuitemcheckbox', { name: /Acme Pricing/ });
-    expect(screen.queryByRole('menuitemcheckbox', { name: /Context Limits/ })).toBeNull();
+    const pricingOption = await screen.findByRole('menuitemcheckbox', { name: /Acme Pricing/ });
+    const limitsOption = screen.getByRole('menuitemcheckbox', { name: /Context Limits/ });
+    expect(screen.queryByRole('menuitemcheckbox', { name: /Beta Unused/ })).toBeNull();
 
-    fireEvent.click(savedOption);
+    // Unchecking a saved plugin preserves its localized label in the open menu.
+    fireEvent.click(pricingOption);
+    expect(screen.getByTestId('selected').textContent).toBe('["acme.limits"]');
+    expect(screen.getByRole('menuitemcheckbox', { name: /Acme Pricing/ })).toBeTruthy();
+
+    // Unchecking the final saved plugin keeps the open combobox mounted until saved.
+    fireEvent.click(limitsOption);
     expect(screen.getByTestId('selected').textContent).toBe('[]');
     expect(screen.getByTestId('dirty').textContent).toBe('true');
-    expect(screen.queryByRole('combobox', { name: customWebEn.editor.fields.metadataProviders })).toBeNull();
+    expect(screen.getByRole('combobox', { name: customWebEn.editor.fields.metadataProviders })).toBeTruthy();
+    expect(screen.getByRole('menuitemcheckbox', { name: /Context Limits/ })).toBeTruthy();
   });
 
-  it('surfaces fetch errors loudly without falsely marking saved selections unavailable', async () => {
+  it('surfaces fetch errors loudly without orphaned field labels or false unavailable warnings', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(() =>
       Promise.resolve(new Response(JSON.stringify({ error: 'Database offline' }), {
         status: 500,
@@ -230,7 +256,15 @@ describe('Custom model metadata providers selector', () => {
       })));
     await preloadCustomMetadataProviders();
 
+    const { unmount } = renderInApp(<Harness />);
+    expect(screen.queryByRole('combobox', { name: customWebEn.editor.fields.metadataProviders })).toBeNull();
+    expect(screen.queryByText(customWebEn.editor.fields.metadataProviders, { selector: 'label' })).toBeNull();
+    expect(screen.getByText(customWebEn.editor.fields.metadataProviders)).toBeTruthy();
+    expect(screen.getByText('Database offline')).toBeTruthy();
+    unmount();
+
     renderInApp(<Harness metadataProviders={['acme.pricing']} />);
+    expect(screen.getByRole('combobox', { name: customWebEn.editor.fields.metadataProviders })).toBeTruthy();
     expect(screen.getByText('Database offline')).toBeTruthy();
     expect(screen.queryByText(/Unavailable metadata plugins/)).toBeNull();
   });

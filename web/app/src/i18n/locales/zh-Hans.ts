@@ -1944,7 +1944,7 @@ const zhHansCN = {
         uninstallUsedBy: '正被 {{upstreams}} 使用',
       },
       provides: {
-        customModelMetadata: 'Custom 模型元数据',
+        customModelMetadata: '自定义上游模型元数据',
       },
       diagnostics: {
         errorCount_other: '{{count, number}} 个错误',
