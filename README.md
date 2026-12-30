@@ -41,6 +41,15 @@ Add an upstream under **Providers → Upstreams**, then create a key under
 **Services → API keys**. Use the API key in your client code or configure your
 agents to use Floway as a provider through **Agent Setup**.
 
+An agent can also inspect Floway itself through a read-only MCP server at
+`/api/mcp`: the upstreams you can view, your recorded requests, and usage.
+Authenticate with one of your API keys:
+
+```bash
+claude mcp add --transport http floway https://floway.example.com/api/mcp \
+  --header "Authorization: Bearer <API key>"
+```
+
 ## Development
 
 ```bash

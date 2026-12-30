@@ -23,6 +23,7 @@ import { getClientSettings, putGlobalClientSettings, putOwnClientSettings } from
 import { createDataTransferRoutes } from './data-transfer/routes.ts';
 import { dumpRoutes } from './dump.ts';
 import { createGroup, deleteGroup, listGroups, setGroupMember, updateGroup } from './groups/routes.ts';
+import { createMcpRoutes } from './mcp/routes.ts';
 import { createAlias, deleteAlias, listAliases, updateAlias } from './model-aliases/routes.ts';
 import { controlPlaneModels } from './models/routes.ts';
 import { performanceOverview } from './performance/routes.ts';
@@ -284,6 +285,7 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
     // gate at catalog and dispatch time; this endpoint only feeds picker labels.
     .get('/api/upstream-options', zValidator('query', upstreamOptionsQuery), listUpstreamOptions)
     .route('/api/dump', dumpRoutes)
+    .route('/api/mcp', createMcpRoutes({ listUpstreams }))
     // Per-user Agent Setup lease control routes (POST / PUT / heartbeat). Not
     // admin-gated. The public GET/HEAD setup-script routes are mounted separately
     // in app.ts, ahead of this middleware chain.
