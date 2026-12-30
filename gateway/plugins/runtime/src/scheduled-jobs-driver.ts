@@ -9,6 +9,7 @@ import type { PluginManager } from './manager.ts';
 import { createPluginStorage } from './storage.ts';
 import type {
   PluginDiagnosticItem,
+  PluginLeaseRequirements,
   PluginManifest,
   PluginScheduledJobHandler,
   PluginUsageRef,
@@ -187,7 +188,7 @@ export class ScheduledJobsPluginDriver implements PluginContributionDriver<Pick<
   resolveMatchingPluginIds(
     records: readonly PluginManifestEntry[],
     _repo: Pick<Repo, 'pluginScheduledJobs'>,
-    requirements?: Readonly<Record<string, readonly string[]>>,
+    requirements?: PluginLeaseRequirements,
   ): Promise<readonly string[]> {
     const requested = requirements?.[this.type];
     if (requested === undefined) {

@@ -12,6 +12,7 @@ import { serveCloudflareSpaFallback } from './src/spa-fallback.ts';
 import { upgradeCloudflareWebSocket } from './src/websocket.ts';
 import { createApp } from '@floway-dev/gateway';
 import { initPluginServerLoader } from '@floway-dev/gateway-plugins';
+import type { WithPluginLease } from '@floway-dev/gateway-plugins-shared';
 import { initRepo, SqlRepo } from '@floway-dev/gateway-repo';
 import {
   initBackgroundSchedulerResolver,
@@ -71,13 +72,13 @@ export default {
     const { db, fileStore } = createCloudflareRequestRuntime(env);
     const repo = new SqlRepo(db, fileStore);
     initRepo(repo);
-    const withUpstreamKind = <T>(kind: string, fn: () => Promise<T>): Promise<T> =>
-      pluginManager.withPluginLease({ upstreams: [kind] }, () => ({ repo, fileStore }), fn);
+    const withPluginLease: WithPluginLease = (requirements, fn) =>
+      pluginManager.withPluginLease(requirements, () => ({ repo, fileStore }), fn);
     const executePluginScheduledJob = createPluginScheduledJobExecutor({ repo, fileStore });
     ctx.waitUntil((async () => {
       const runtimeLocation = await resolveScheduledRuntimeLocation();
       await runScheduledMaintenance(runtimeLocation, promise => ctx.waitUntil(promise), {
-        withUpstreamKind,
+        withPluginLease,
         executePluginScheduledJob,
       });
     })());
