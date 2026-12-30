@@ -30,7 +30,6 @@
   "dependencies": {
     "@floway-dev/gateway-plugins": "workspace:*",
     "@floway-dev/gateway-plugins-shared": "workspace:*",
-    "@floway-dev/upstream-custom-shared": "workspace:*",
     "@floway-dev/web-winui": "workspace:*",
     "fflate": "^0.8.4",
     "oxc-parser": "^0.163.0",
@@ -41,6 +40,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@floway-dev/upstream-custom-shared": "workspace:*",
     "@types/node": "^26"
   }
 }

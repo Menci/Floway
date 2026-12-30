@@ -1133,9 +1133,6 @@ importers:
       '@floway-dev/gateway-plugins-shared':
         specifier: workspace:*
         version: link:../../gateway/plugins/shared
-      '@floway-dev/upstream-custom-shared':
-        specifier: workspace:*
-        version: link:../../upstreams/custom/shared
       '@floway-dev/web-winui':
         specifier: workspace:*
         version: link:../../web/winui
@@ -1161,6 +1158,9 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
+      '@floway-dev/upstream-custom-shared':
+        specifier: workspace:*
+        version: link:../../upstreams/custom/shared
       '@types/node':
         specifier: ^26
         version: 26.6.12
