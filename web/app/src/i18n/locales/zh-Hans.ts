@@ -227,11 +227,11 @@ const zhHansCN = {
           emptyTitle: '未找到匹配的选项',
           clearFilters: '清除筛选条件',
           presets: {
-            trigger: '套用预设',
+            trigger: '应用预设',
             clear: '清除这 5 项覆盖',
             applied: '已按“{{preset}}”填充 5 项兼容选项',
-            restoredDefault: '已恢复默认',
-            restoredInherited: '已恢复继承',
+            restoredDefault: '已恢复默认值',
+            restoredInherited: '已恢复继承值',
             items: {
               openai: '标准 OpenAI',
               deepseek: 'DeepSeek',
