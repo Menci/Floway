@@ -160,6 +160,11 @@ export const UPSTREAM_OPTION_SPECS = {
     values: ['native', 'shim'] as const,
     group: 'anthropicMessages',
   },
+  anthropicMessagesSafeguards: {
+    kind: 'enum',
+    values: ['native', 'shim'] as const,
+    group: 'anthropicMessages',
+  },
   anthropicMessagesStripBillingAttribution: {
     kind: 'boolean',
     group: 'anthropicMessages',

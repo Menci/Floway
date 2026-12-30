@@ -1,5 +1,6 @@
 import { sweepExpirations } from './expiration-sweeps.ts';
 import { scheduleModelsCacheRefreshes } from './models-refresh.ts';
+import { sweepExpiredPluginStorage } from './plugin-storage.ts';
 import { collectSpilledFiles } from './spilled-files.ts';
 import { sweepUpstreamResponsesState } from './upstream-responses-state.ts';
 import { runUpstreamScheduledTasks } from './upstreams.ts';
@@ -86,6 +87,8 @@ export const runScheduledMaintenance = async (
       await runSweep('sessions.sweep', () => getRepo().sessions.deleteExpired(new Date(nowMs).toISOString()));
       await heartbeat.assertOwned();
       await runSweep('passkeyChallenges.sweep', () => getRepo().passkeyChallenges.deleteExpired(new Date(nowMs).toISOString()));
+      await heartbeat.assertOwned();
+      await runSweep('pluginStorage.sweepExpired', () => sweepExpiredPluginStorage(nowMs));
     } catch (error) {
       capture(error);
     }

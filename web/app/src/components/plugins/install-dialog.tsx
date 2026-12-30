@@ -1,5 +1,9 @@
 import { useTranslation } from '../../i18n/translation';
-import { describePluginIssue } from './format';
+import {
+  describePluginIssue,
+  pluginDescription,
+  pluginDisplayName,
+} from './format';
 import { PluginIssuesExpander } from './issues-expander';
 import type { PluginRuntimeReport } from '@floway-dev/gateway-plugins-shared';
 import { DialogShell, OutcomeMessageBar } from '@floway-dev/web-ui';
@@ -43,10 +47,15 @@ export function PluginInstallDialog({
   onDismissCommitError: () => void;
   staged: StagedPluginUpload | null;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const isUpdate = existingPlugin !== null;
-  const issue = staged?.phase === 'ready'
-    ? describePluginIssue(staged.report, undefined, t)
+  const ready = staged?.phase === 'ready'
+    ? {
+        staged,
+        issue: describePluginIssue(staged.report, undefined, t),
+        displayName: pluginDisplayName(staged.report, i18n.language),
+        description: pluginDescription(staged.report, i18n.language),
+      }
     : null;
 
   return (
@@ -61,7 +70,7 @@ export function PluginInstallDialog({
               {t('plugins.actions.chooseAnother')}
             </Button>
           )}
-          {staged?.phase === 'ready' && (
+          {ready !== null && (
             <Button
               appearance="primary"
               disabledFocusable={committing}
@@ -77,7 +86,7 @@ export function PluginInstallDialog({
         if (!data.open && !committing) onClose();
       }}
       onSubmit={() => {
-        if (staged?.phase === 'ready' && !committing) onCommit(staged);
+        if (ready !== null && !committing) onCommit(ready.staged);
       }}
       open={staged !== null}
       title={
@@ -99,35 +108,35 @@ export function PluginInstallDialog({
         <OutcomeMessageBar>{staged.error}</OutcomeMessageBar>
       )}
 
-      {staged?.phase === 'ready' && (
+      {ready !== null && (
         <>
           <div className="grid gap-1">
-            <Text size={400} weight="semibold">{staged.report.name}</Text>
+            <Text size={400} weight="semibold">{ready.displayName}</Text>
             <Text size={200} className="text-fui-fg2">
               {existingPlugin !== null
                 ? t('plugins.install.versionTransition', {
                     from: existingPlugin.version,
-                    to: staged.report.version,
+                    to: ready.staged.report.version,
                   })
-                : staged.report.version}
+                : ready.staged.report.version}
             </Text>
-            {staged.report.manifest?.description && (
+            {ready.description.length > 0 && (
               <Text size={200} className="text-fui-fg2">
-                {staged.report.manifest.description}
+                {ready.description}
               </Text>
             )}
           </div>
 
-          {issue !== null && (
-            <MessageBar intent={issue.tone === 'critical' ? 'error' : 'warning'}>
+          {ready.issue !== null && (
+            <MessageBar intent={ready.issue.tone === 'critical' ? 'error' : 'warning'}>
               <MessageBarBody>
-                <MessageBarTitle>{issue.title}</MessageBarTitle>
-                <InlineMarkdown>{issue.detail}</InlineMarkdown>
+                <MessageBarTitle>{ready.issue.title}</MessageBarTitle>
+                <InlineMarkdown>{ready.issue.detail}</InlineMarkdown>
               </MessageBarBody>
             </MessageBar>
           )}
 
-          <PluginIssuesExpander diagnostics={staged.report.diagnostics} />
+          <PluginIssuesExpander diagnostics={ready.staged.report.diagnostics} />
 
           {commitError && (
             <OutcomeMessageBar onDismiss={onDismissCommitError}>{commitError}</OutcomeMessageBar>

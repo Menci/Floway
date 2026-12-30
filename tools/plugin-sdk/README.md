@@ -10,14 +10,14 @@ Whitelisted host modules are explicitly classified into two levels (`HOST_SERVER
 
 Every plugin entry (`src/server/index.ts`, `src/web/index.tsx`) must export a named `setup` function (`export const setup = ...`), not `export default { setup }`. `@floway-dev/plugin-sdk` runtime helpers (`defineFlowayPlugin`, etc.) are config-time only in `floway.plugin.ts`; plugin entry files under `src/server/*` and `src/web/*` must import only types (`import type { ... } from '@floway-dev/plugin-sdk'`).
 
-`@floway-dev/plugin-sdk` fingerprints every exported TypeScript symbol of every whitelisted host module (`HOST_COMPAT_TABLE` in `gateway/plugins/shared/src/host-compat.generated.ts`, plus the full TS ABI table in packaged `host-compat.json`), stamps each compiled `.flwplg` manifest with the exact hashes of the runtime symbols it imports, and lets both the CLI checker and the running Floway host surface precise symbol-level diagnostics when a plugin must be updated and rebuilt.
+`@floway-dev/plugin-sdk` fingerprints every exported runtime symbol of whitelisted host modules and every declared plugin contract type (`HOST_COMPAT_TABLE` in `gateway/plugins/shared/src/host-compat.generated.ts`, plus the full TS ABI of whitelisted host modules in packaged `host-compat.json`), stamps each compiled `.flwplg` manifest with the exact hashes of both its imported runtime symbols and applicable base/contribution contract types, and lets both the CLI checker and the running Floway host surface precise symbol-level diagnostics when a plugin must be updated and rebuilt.
 
 ## Layout
 
 - **`src/sdk/`** — plugin SDK core (independent of monorepo layout):
   - `config.ts`: `defineFlowayPlugin` and `floway.plugin.ts` validation composed from `pluginMetadataFields`.
-  - `context.ts`: `UpstreamPluginContext`, `ModelsCatalogPluginContext`, and combined `ServerPluginContext` extending `PluginBaseContext`.
-  - `factory-bundle-plugin.ts`: internal Vite 8 / Rolldown plugin (`createPluginFactoryBundler`) that bundles a plugin side (`server` or `web`) into a self-contained ES2022 factory module (`export default (__flowayImport) => ({ setup });`), externalizes only whitelisted host specifiers, rejects platform builtins (`node:*`, `cloudflare:*`, `bun:*`, `deno:*`, `workerd:*`) and non-whitelisted host packages/subpaths, captures exported names for `setup` validation, and checks emitted JS with `auditFactoryModuleSource`.
+  - `context.ts`: `ServerPluginContext` (extending `UpstreamPluginContext` and `ModelsCatalogPluginContext`, both extending `PluginServerContext`) and `WebPluginContext` (extending `UpstreamWebPluginContext`, which extends `PluginBaseContext`).
+  - `factory-bundle-plugin.ts`: internal Vite 8 / Rolldown plugin (`createPluginFactoryBundler`) that bundles a plugin side (`server` or `web`) into a self-contained ES2022 factory module (`export default (__flowayImport) => ({ setup });`), externalizes only whitelisted host specifiers, rejects platform builtins (`node:*`, `cloudflare:*`, `bun:*`, `deno:*`, `workerd:*`) and non-whitelisted host packages/subpaths, captures exported names for `setup` validation, and audits emitted JS with `auditFactoryModuleSource`.
   - `builder.ts`: `buildPluginArchive` (`floway.plugin.ts` config builder), named `setup` export verification, UnoCSS scoped styling (omitting empty `web/style.css`), base64 SVG inlining, locale JSON compilation, manifest-ID-based stale `.flwplg` cleanup, and timezone-deterministic `fflate` ZIP packaging.
   - `checker.ts`: `checkPluginArchive` delegating archive unpacking and structural audit to `unpackAndAuditPluginArchive`, evaluating host ABI compatibility with disjoint `archiveError` and `diagnostics`, and `./dist/*.flwplg` auto-discovery.
   - `compat-diff.ts`: `parseHostCompatTable`, `diffHostCompatTables`, and `formatHostCompatDiff` for reporting ABI changes across SDK updates.
@@ -123,6 +123,10 @@ import {
   loadFlowayAdminConfig,
   loadFlowayUrl,
   parseHostCompatTable,
+  PLUGIN_KV_MAX_VALUE_BYTES,
+  PLUGIN_STORAGE_DEFAULT_LIST_LIMIT,
+  PLUGIN_STORAGE_MAX_KEY_LENGTH,
+  PLUGIN_STORAGE_MAX_LIST_LIMIT,
   runSdkCli,
   updatePluginSdk,
   uploadPluginArchive,
@@ -134,14 +138,33 @@ import {
   type ModelsCatalogUser,
   type PluginArchiveCheckResult,
   type PluginBaseContext,
+  type PluginFileByteRange,
+  type PluginFileEntry,
+  type PluginFileMetadata,
+  type PluginFilePutOptions,
+  type PluginFileReadOptions,
+  type PluginFileStore,
+  type PluginFileStreamEntry,
+  type PluginKvCompareAndSetOptions,
+  type PluginKvConditionalWriteResult,
+  type PluginKvEntry,
+  type PluginKvIncrementOptions,
+  type PluginKvIncrementTtlMode,
+  type PluginKvStore,
   type PluginModelsCatalogContributionEntry,
   type PluginModelsCatalogContributions,
   type PluginModule,
+  type PluginServerContext,
+  type PluginStorageListOptions,
+  type PluginStorageListPage,
+  type PluginStorageTtlOptions,
   type PublicModel,
   type PublicModelAliasedFrom,
   type PublicModelsResponse,
   type ServerPluginContext,
   type UpstreamPluginContext,
+  type UpstreamWebPluginContext,
+  type WebPluginContext,
 } from '@floway-dev/plugin-sdk';
 
 import {

@@ -13,10 +13,12 @@ import { unzipSync } from 'fflate';
 import {
   collectDeclaredWebAssetPaths,
   isValidPluginArchivePath,
+  parsePluginLocalizedText,
   PLUGIN_ID_PATTERN,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
   pluginManifestSchema,
   readUnsupportedManifestSchemaVersion,
+  resolvePluginLocalizedText,
   type PluginDiagnosticItem,
   type PluginManifest,
   type PluginServerEntry,
@@ -49,12 +51,14 @@ export interface PluginArchiveRawIdentity {
 export type UnpackedPluginArchive =
   | {
     readonly sha256: string;
+    readonly identity: PluginArchiveRawIdentity;
     readonly manifest: PluginManifest & { readonly server: PluginServerEntry };
     readonly entries: ReadonlyMap<string, Uint8Array>;
     readonly serverSource: string;
   }
   | {
     readonly sha256: string;
+    readonly identity: PluginArchiveRawIdentity;
     readonly manifest: Omit<PluginManifest, 'server'> & { readonly server?: never };
     readonly entries: ReadonlyMap<string, Uint8Array>;
     readonly serverSource?: never;
@@ -110,16 +114,16 @@ const extractRawIdentity = (raw: unknown): PluginArchiveRawIdentity | null => {
   if (
     typeof raw.id !== 'string'
     || !PLUGIN_ID_PATTERN.test(raw.id)
-    || typeof raw.name !== 'string'
-    || raw.name.length === 0
     || typeof raw.version !== 'string'
     || raw.version.length === 0
   ) {
     return null;
   }
+  const parsedName = parsePluginLocalizedText(raw.name);
+  if (!parsedName.ok) return null;
   return {
     id: raw.id,
-    name: raw.name,
+    name: resolvePluginLocalizedText(parsedName.value, 'en'),
     version: raw.version,
   };
 };
@@ -532,6 +536,11 @@ export const unpackAndAuditPluginArchive = async (
     return { ok: false, kind: 'rejected', error: message, sha256, manifest: null, diagnostics: [] };
   }
   const manifest: PluginManifest = parsedManifest.data;
+  const identity: PluginArchiveRawIdentity = {
+    id: manifest.id,
+    name: resolvePluginLocalizedText(manifest.name, 'en'),
+    version: manifest.version,
+  };
 
   const declaredPaths: string[] = [
     ...(manifest.server !== undefined ? [manifest.server.entry] : []),
@@ -606,11 +615,7 @@ export const unpackAndAuditPluginArchive = async (
       error: auditDiagnostics[0]!.message,
       sha256,
       manifest,
-      identity: {
-        id: manifest.id,
-        name: manifest.name,
-        version: manifest.version,
-      },
+      identity,
       manifestJson: JSON.stringify(manifest),
       diagnostics: auditDiagnostics,
     };
@@ -621,6 +626,7 @@ export const unpackAndAuditPluginArchive = async (
       ok: true,
       archive: {
         sha256,
+        identity,
         manifest: { ...manifest, server: manifest.server },
         entries,
         serverSource: serverSource!,
@@ -633,6 +639,7 @@ export const unpackAndAuditPluginArchive = async (
     ok: true,
     archive: {
       sha256,
+      identity,
       manifest: webOnlyManifest,
       entries,
     },

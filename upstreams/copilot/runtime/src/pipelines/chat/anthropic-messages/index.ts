@@ -15,6 +15,7 @@ import {
   stripCacheControlExtensions,
   stripEagerInputStreaming,
   stripKnownSpeed,
+  stripSafeguards,
 } from './lib/payload.ts';
 import { copilotAnthropicMessagesApplyIdentityStage } from './stages/apply-identity.ts';
 import { copilotAnthropicMessagesHandleSpeedStage } from './stages/handle-speed.ts';
@@ -56,8 +57,10 @@ export const copilotAnthropicMessagesPipeline = compose({
     copilotAnthropicMessagesNormalizeBetaStage,
     copilotAuthenticateRequestStage,
     createCopilotBuildHttpRequestStage('anthropicMessages', ({ model, payload }) => {
-      const wireBody = stripEagerInputStreaming(
-        stripCacheControlExtensions(applyTopLevelCacheControl(stripKnownSpeed(payload).body)),
+      const wireBody = stripSafeguards(
+        stripEagerInputStreaming(
+          stripCacheControlExtensions(applyTopLevelCacheControl(stripKnownSpeed(payload).body)),
+        ),
       );
       return {
         path: '/v1/messages',

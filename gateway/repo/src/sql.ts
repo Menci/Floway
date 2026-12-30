@@ -8,6 +8,7 @@ import { querySqlUsageOverview } from './monitoring/usage-overview-sql.ts';
 import { SqlOpenAIResponsesItemsRepo, SqlOpenAIResponsesSnapshotsRepo } from './openai-responses/state-sql.ts';
 import { SqlUpstreamResponsesStateRepo } from './openai-responses/upstream-state-sql.ts';
 import { restorePasskeyStatement, SqlPasskeyChallengesRepo, SqlPasskeysRepo } from './passkeys-sql.ts';
+import { SqlPluginStorageRepo } from './plugin-storage-sql.ts';
 import { SqlPluginsRepo } from './plugins-sql.ts';
 import { SqlScheduledMaintenanceRepo } from './scheduled-maintenance-sql.ts';
 import { parseServerSecret } from './server-secret.ts';
@@ -37,6 +38,7 @@ import type {
   PerformanceSliceQuery,
   PerformanceRepo,
   PluginsRepo,
+  PluginStorageRepo,
   ProxyBackoffRepo,
   ProxyDialBackoffPolicy,
   ProxyRecord,
@@ -2015,6 +2017,7 @@ export class SqlRepo implements Repo {
   scheduledMaintenance: ScheduledMaintenanceRepo;
   agentSetup: AgentSetupRepository;
   plugins: PluginsRepo;
+  pluginStorage: PluginStorageRepo;
 
   async readUserDirectory(): Promise<UserDirectory> {
     // One SQLite statement gives users, groups and membership the same read
@@ -2097,5 +2100,6 @@ export class SqlRepo implements Repo {
     this.scheduledMaintenance = new SqlScheduledMaintenanceRepo(db);
     this.agentSetup = new SqlAgentSetupRepo(db);
     this.plugins = new SqlPluginsRepo(db);
+    this.pluginStorage = new SqlPluginStorageRepo(db);
   }
 }

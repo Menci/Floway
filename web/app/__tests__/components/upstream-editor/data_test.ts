@@ -9,9 +9,12 @@ import {
   manualModelsSupported,
   previewRecord,
   updateBody,
+  upstreamDefaultNameFor,
   valuesFromRecord,
 } from '../../../src/components/upstream-editor/data';
+import { i18n } from '../../../src/i18n';
 import { upstreamRecord } from '../../api/upstream-fixture';
+import { upstreamVendorLocaleNamespace } from '@floway-dev/upstream-web';
 import {
   createMockUpstreamWebRegistration,
   withMockUpstreamWebRegistrations,
@@ -143,4 +146,34 @@ test('pluginUnavailable disables manual models, catalog fetch, prepareFormConfig
   const modelsBody = updateBody(unavailableRecord, values, 'models') as Record<string, unknown>;
   expect(modelsBody).not.toHaveProperty('manual_models');
   expect(modelsBody.disabled_public_model_ids).toEqual(values.disabledPublicModelIds);
+});
+
+test('upstreamDefaultNameFor resolves built-in defaultNameKey in default namespace and plugin-namespaced keys in vendor namespace with host fallback', () => {
+  expect(upstreamDefaultNameFor('custom')).toBe(i18n.t('upstreamVendors.custom.defaultName'));
+  expect(upstreamDefaultNameFor('azure')).toBe('Azure AI');
+
+  const pluginKind = 'acme.plugin:cloud';
+  const hostFallbackKind = 'acme.plugin:host-fallback';
+  const pluginNs = upstreamVendorLocaleNamespace(pluginKind);
+  i18n.addResourceBundle('en', pluginNs, { defaultName: 'Acme Cloud Default' }, true, true);
+
+  const registrations = [
+    createMockUpstreamWebRegistration(pluginKind, {
+      defaultName: 'Fallback Literal',
+      defaultNameKey: 'defaultName',
+    }),
+    createMockUpstreamWebRegistration(hostFallbackKind, {
+      defaultName: 'Fallback Literal',
+      defaultNameKey: 'upstreamVendors.custom.defaultName',
+    }),
+  ];
+
+  try {
+    withMockUpstreamWebRegistrations(registrations, () => {
+      expect(upstreamDefaultNameFor(pluginKind)).toBe('Acme Cloud Default');
+      expect(upstreamDefaultNameFor(hostFallbackKind)).toBe(i18n.t('upstreamVendors.custom.defaultName'));
+    });
+  } finally {
+    i18n.removeResourceBundle('en', pluginNs);
+  }
 });

@@ -2,7 +2,7 @@ import { Controller, useFormContext } from 'react-hook-form';
 
 import type { {{pascalKind}}DashboardRecord } from '../server/index.ts';
 import type { localeEn } from './locales/en.ts';
-import type { UpstreamPluginContext } from '@floway-dev/plugin-sdk';
+import type { WebPluginContext } from '@floway-dev/plugin-sdk';
 import {
   ApiKeySecretField,
   defineUpstreamWebRegistration,
@@ -85,6 +85,6 @@ export const webRegistration = defineUpstreamWebRegistration<{{pascalKind}}Dashb
   ConfigSection: {{pascalKind}}Config,
 });
 
-export const setup = (ctx: UpstreamPluginContext<AnyUpstreamWebRegistration>): void => {
+export const setup = (ctx: WebPluginContext<AnyUpstreamWebRegistration>): void => {
   ctx.registerUpstream(webRegistration);
 };

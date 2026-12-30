@@ -5,6 +5,15 @@
 import { z } from 'zod';
 
 import { pluginArchivePathSchema } from './archive-path.ts';
+import {
+  isNamespacedContributionId,
+  parseOwnedContributionSlug,
+  parsePluginLocalizedText,
+  PLUGIN_CONTRIBUTION_ID_PATTERN,
+  PLUGIN_CONTRIBUTION_SLUG_PATTERN,
+  PLUGIN_ID_PATTERN,
+  type PluginLocalizedText,
+} from '@floway-dev/plugin-contracts';
 
 export const PLUGIN_ARCHIVE_EXTENSION = '.flwplg' as const;
 export const formatPluginArchiveFilename = (pluginId: string, version: string): string => {
@@ -13,20 +22,6 @@ export const formatPluginArchiveFilename = (pluginId: string, version: string): 
 };
 export const PLUGIN_MANIFEST_SCHEMA_VERSION = 2 as const;
 export const HOST_CONTRACT_EPOCH = 2 as const;
-export const PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
-export const PLUGIN_CONTRIBUTION_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
-const PLUGIN_CONTRIBUTION_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}:[a-z0-9][a-z0-9-]*$/;
-const PLUGIN_UPSTREAM_KIND_PATTERN = /^(?:[a-z0-9][a-z0-9._-]{0,63}:)?[a-z0-9][a-z0-9-]*$/;
-
-export const formatNamespacedContributionId = (pluginId: string, slug: string): string =>
-  `${pluginId}:${slug}`;
-
-export const parseOwnedContributionSlug = (pluginId: string, contributionId: string): string | null => {
-  const prefix = `${pluginId}:`;
-  if (!contributionId.startsWith(prefix)) return null;
-  const slug = contributionId.slice(prefix.length);
-  return PLUGIN_CONTRIBUTION_SLUG_PATTERN.test(slug) ? slug : null;
-};
 
 const isOwnedNamespacedContributionId = (pluginId: string, contributionId: string): boolean =>
   parseOwnedContributionSlug(pluginId, contributionId) !== null;
@@ -51,19 +46,36 @@ const pluginInternalHostModulesSchema = z.object({
   web: uniqueNonEmptyStringsSchema.exactOptional(),
 }).strict();
 
+const pluginLocalizedTextSchema = z
+  .unknown()
+  .transform((raw, ctx): PluginLocalizedText => {
+    const parsed = parsePluginLocalizedText(raw);
+    if (!parsed.ok) {
+      for (const issue of parsed.issues) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [...issue.path],
+          message: issue.message,
+        });
+      }
+      return z.NEVER;
+    }
+    return parsed.value;
+  });
+
 export const pluginUpstreamContributionSchema = z.object({
   kind: z.string().regex(
-    PLUGIN_UPSTREAM_KIND_PATTERN,
+    PLUGIN_CONTRIBUTION_ID_PATTERN,
     'Upstream kind must be "<pluginId>:<slug>" or a bare built-in slug',
   ),
-  displayName: z.string().min(1),
+  displayName: pluginLocalizedTextSchema,
   overridesBuiltin: z.boolean().exactOptional(),
 }).strict();
 
 const pluginModelsCatalogContributionEntrySchema = z.object({
-  id: z.string().regex(
-    PLUGIN_CONTRIBUTION_ID_PATTERN,
-    'Models catalog contribution id must be "<pluginId>:<slug>"',
+  id: z.string().refine(
+    isNamespacedContributionId,
+    { message: 'Models catalog contribution id must be "<pluginId>:<slug>"' },
   ),
   order: z.number().int().exactOptional(),
 }).strict();
@@ -132,7 +144,7 @@ export const validatePluginContributions = (
   }
   for (const [section, label] of [['filters', 'filter'], ['formatters', 'formatter']] as const) {
     for (const [index, entry] of (contributions.modelsCatalog?.[section] ?? []).entries()) {
-      if (!PLUGIN_CONTRIBUTION_ID_PATTERN.test(entry.id)) continue;
+      if (!isNamespacedContributionId(entry.id)) continue;
       if (!isOwnedNamespacedContributionId(pluginId, entry.id)) {
         ctx.addIssue({
           code: 'custom',
@@ -166,10 +178,10 @@ const pluginWebEntrySchema = z.object({
 }).strict();
 
 export const pluginMetadataFields = {
-  id: z.string().regex(PLUGIN_ID_PATTERN, 'Plugin id must match /^[a-z0-9][a-z0-9._-]{0,63}$/'),
-  name: z.string().min(1),
+  id: z.string().regex(PLUGIN_ID_PATTERN, `Plugin id must match ${PLUGIN_ID_PATTERN}`),
+  name: pluginLocalizedTextSchema,
   version: z.string().min(1),
-  description: z.string().exactOptional(),
+  description: pluginLocalizedTextSchema.exactOptional(),
   author: z.string().exactOptional(),
   homepage: z.url({ protocol: /^https?$/ }).exactOptional(),
   contributions: pluginContributionsSchema,
@@ -182,7 +194,7 @@ export interface PluginInternalHostModules {
 }
 export interface PluginUpstreamContribution {
   readonly kind: string;
-  readonly displayName: string;
+  readonly displayName: PluginLocalizedText;
   readonly overridesBuiltin?: boolean;
 }
 export interface PluginModelsCatalogContributionEntry {
@@ -211,9 +223,9 @@ export type PluginWebEntry = {
 export type PluginManifest = {
   readonly schemaVersion: typeof PLUGIN_MANIFEST_SCHEMA_VERSION;
   readonly id: string;
-  readonly name: string;
+  readonly name: PluginLocalizedText;
   readonly version: string;
-  readonly description?: string;
+  readonly description?: PluginLocalizedText;
   readonly author?: string;
   readonly homepage?: string;
   readonly hostCompat: PluginHostCompat;

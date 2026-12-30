@@ -16,6 +16,7 @@ import {
   PlugConnectedSettings24Regular,
   PlugDisconnected24Regular,
   Receipt24Regular,
+  ShieldTask24Regular,
   Timer24Regular,
   WrenchScrewdriver24Regular,
 } from '@fluentui/react-icons';
@@ -535,6 +536,7 @@ const OPTION_ICONS: Record<UpstreamOptionId, ComponentType> = {
   openaiResponsesStore: Database24Regular,
   openaiResponsesPersistentEffort: Timer24Regular,
   anthropicMessagesWebSearch: GlobeSearch24Regular,
+  anthropicMessagesSafeguards: ShieldTask24Regular,
   anthropicMessagesStripBillingAttribution: Receipt24Regular,
   geminiGenerateContentWebSearch: GlobeSearch24Regular,
   geminiGenerateContentUrlContext: Link24Regular,

@@ -31,6 +31,7 @@ export const CHATGPT_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   openaiResponsesStore: 'force-false',
   openaiResponsesPersistentEffort: { preset: 'off' },
   anthropicMessagesWebSearch: 'native',
+  anthropicMessagesSafeguards: 'shim',
   anthropicMessagesStripBillingAttribution: true,
   geminiGenerateContentWebSearch: 'native',
   geminiGenerateContentUrlContext: 'native',
