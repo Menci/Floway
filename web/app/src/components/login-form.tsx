@@ -270,14 +270,20 @@ export function LoginForm() {
             )}
             {singleSignOn && (
               /* A document navigation: the gateway answers it with a redirect to
-                 the identity provider. */
+                 the identity provider. Redirecting must not disable the link:
+                 Fluent removes a disabled link's href, and does so before the
+                 browser follows the click that started the redirect. */
               <Button
                 as="a"
                 className={`w-full ${CONTROL_ROW_CLASS}`}
-                disabledFocusable={isBusy}
+                disabledFocusable={isSubmitting || isPasskeyPending}
                 href={singleSignOn.startUrl}
                 icon={isRedirecting ? <Spinner size="tiny" /> : <CloudLink20Regular />}
-                onClick={() => setIsRedirecting(true)}
+                onClick={event => {
+                  // A modified click opens elsewhere and leaves this page as it is.
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                  setIsRedirecting(true);
+                }}
               >
                 {t('auth.singleSignOn.action', { provider: singleSignOn.providerName })}
               </Button>

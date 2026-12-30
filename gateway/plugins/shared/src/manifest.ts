@@ -112,7 +112,6 @@ export const validatePluginContributionsOwnership = (
       });
     }
   }
-
   for (const [section, label] of [['filters', 'filter'], ['formatters', 'formatter']] as const) {
     for (const [index, entry] of (contributions.modelsCatalog?.[section] ?? []).entries()) {
       if (!isOwnedNamespacedContributionId(pluginId, entry.id)) {

@@ -21,6 +21,7 @@ test('createJinaWebSearchBackend sends bearer auth, X-Max-Tokens, X-Site, and gl
           title: 'React',
           url: 'https://react.dev',
           content: 'Official React documentation',
+          description: 'React docs',
           publishedTime: 'Fri, 19 Jun 2026 18:46:03 GMT',
         },
       ]);
@@ -46,7 +47,7 @@ test('createJinaWebSearchBackend sends bearer auth, X-Max-Tokens, X-Site, and gl
       assertEquals(request?.headers.get('x-site'), 'react.dev, reactjs.org');
       assertEquals(result.type, 'ok');
       if (result.type !== 'ok') throw new Error('expected ok');
-      assertEquals(result.results[0].source, 'https://react.dev');
+      assertEquals(result.results[0].url, 'https://react.dev');
       assertEquals(result.results[0].title, 'React');
       assertEquals(result.results[0].pageAge, 'Fri, 19 Jun 2026 18:46:03 GMT');
       assertEquals(result.results[0].content, [{ type: 'text', text: 'Official React documentation' }]);
@@ -54,12 +55,17 @@ test('createJinaWebSearchBackend sends bearer auth, X-Max-Tokens, X-Site, and gl
   );
 });
 
-test('createJinaWebSearchBackend falls back to SERP description when content is absent', async () => {
+test('Jina requests only indexed snippets when live access is disabled', async () => {
+  let mode: string | null | undefined;
   await withMockedFetch(
-    () => okEnvelope([{ title: 'React', url: 'https://react.dev', description: 'short snippet' }]),
+    request => {
+      mode = request.headers.get('x-respond-with');
+      return okEnvelope([{ title: 'React', url: 'https://react.dev', content: '', description: 'short snippet' }]);
+    },
     async () => {
       const provider = createJinaWebSearchBackend('jina-test');
-      const result = await provider.search({ query: 'React' });
+      const result = await provider.search({ query: 'React', indexOnly: true });
+      assertEquals(mode, 'no-content');
       if (result.type !== 'ok') throw new Error('expected ok');
       assertEquals(result.results[0].content, [{ type: 'text', text: 'short snippet' }]);
     },
@@ -131,31 +137,33 @@ test('createJinaWebSearchBackend maps language to hl and supports searchImages v
   );
 });
 
-test('Jina fetchPage fans out one POST per URL and parses the envelope', async () => {
+test('Jina keeps redirect identity and individual HTTP and transport failures in one batch', async () => {
   const captured: Request[] = [];
   await withMockedFetch(
     async incoming => {
-      const clone = incoming.clone();
       captured.push(incoming);
-      const body = JSON.parse(await clone.text());
-      return okEnvelope({ url: body.url as string, title: `Title ${body.url as string}`, content: `body of ${body.url as string}` });
+      const { url } = await incoming.json() as { url: string };
+      if (url === 'https://missing.test') return jsonResponse({ message: 'not found' }, 404);
+      if (url === 'https://timeout.test') throw new DOMException('timeout', 'AbortError');
+      return okEnvelope({ url: `${url}/final`, title: 'Guide', content: url });
     },
     async () => {
-      const provider = createJinaWebSearchBackend('jina-test');
-      const result = await provider.fetchPage({ urls: ['https://a.com', 'https://b.com'] });
-
-      assertEquals(captured.length, 2);
+      const urls = ['https://a.com', 'https://b.com', 'https://missing.test', 'https://timeout.test'];
+      const result = await createJinaWebSearchBackend('jina-test').fetchPage({ urls, maxBytes: 10_240 });
+      assertEquals(captured.length, urls.length);
       assertEquals(captured[0].url, 'https://r.jina.ai/');
       assertEquals(captured[0].method, 'POST');
       assertEquals(captured[0].headers.get('authorization'), 'Bearer jina-test');
       assertEquals(captured[0].headers.get('accept'), 'application/json');
       assertEquals(result, {
         type: 'ok',
-        pages: [
-          { url: 'https://a.com', title: 'Title https://a.com', content: 'body of https://a.com', truncated: false, fullContentBytes: 21 },
-          { url: 'https://b.com', title: 'Title https://b.com', content: 'body of https://b.com', truncated: false, fullContentBytes: 21 },
+        pages: urls.slice(0, 2).map(requestedUrl => ({
+          requestedUrl, url: `${requestedUrl}/final`, title: 'Guide', content: requestedUrl, truncated: false, fullContentBytes: requestedUrl.length,
+        })),
+        failures: [
+          { url: urls[2], error: { code: 'unavailable', message: 'not found' } },
+          { url: urls[3], error: { code: 'unavailable', message: 'timeout' } },
         ],
-        failures: [],
       });
     },
   );

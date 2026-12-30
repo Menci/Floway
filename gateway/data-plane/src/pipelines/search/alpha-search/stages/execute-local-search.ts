@@ -3,15 +3,19 @@ import type {
   GatewayServices,
 } from '../../../common/index.ts';
 import {
-  assertLocalWebSearchSupport,
-  executeOperationToText,
-  isSearchResponseLength,
-  maxResultsForContextSize,
-  parseWebSearchOperations,
-  startBatchFetch,
-  UnsupportedLocalWebSearchFeatureError,
-  type WebSearchFilters,
-} from '@floway-dev/gateway-web-search';
+  isOpenAISearchOperation,
+  parseOpenAISearchCommands,
+  type OpenAISearchCommand,
+  type OpenAISearchOperation,
+} from '../../../common/lib/openai-search/commands.ts';
+import {
+  formatSearchResultsText,
+  renderPageOutcomeEntry,
+  renderSearchOutcomeEntries,
+  requireSearchOutcome,
+} from '../../../common/lib/openai-search/render.ts';
+import { openAISearchRequestOptions } from '../../../common/lib/openai-search/settings.ts';
+import type { SearchResultIR } from '@floway-dev/gateway-web-search';
 import {
   defineTerminal,
   required,
@@ -19,30 +23,37 @@ import {
 } from '@floway-dev/pipeline';
 import type { OpenAIAlphaSearchPayload } from '@floway-dev/protocols/openai-alpha-search';
 import {
+  abortedError,
   operationOk,
   type ProtocolOperationResult,
 } from '@floway-dev/upstream';
 
-const filtersFromSettings = (settings: OpenAIAlphaSearchPayload['settings']): WebSearchFilters => {
-  const filters: WebSearchFilters = {
-    maxResults: maxResultsForContextSize(settings?.search_context_size),
-  };
-  if (settings?.filters?.allowed_domains) filters.allowedDomains = settings.filters.allowed_domains;
-  if (settings?.filters?.blocked_domains) filters.blockedDomains = settings.filters.blocked_domains;
-  const loc = settings?.user_location;
-  if (
-    loc
-    && (loc.city !== undefined || loc.region !== undefined || loc.country !== undefined || loc.timezone !== undefined)
-  ) {
-    filters.userLocation = {
-      ...(loc.city !== undefined ? { city: loc.city } : {}),
-      ...(loc.region !== undefined ? { region: loc.region } : {}),
-      ...(loc.country !== undefined ? { country: loc.country } : {}),
-      ...(loc.timezone !== undefined ? { timezone: loc.timezone } : {}),
-    };
-  }
-  return filters;
+// Alpha accepts heterogeneous batches. Diagnostics keep their position but
+// do not advance the cursor into the ordered list of executed operations.
+const renderAlphaSearchOutput = (
+  commands: readonly OpenAISearchCommand[],
+  result: SearchResultIR<OpenAISearchOperation>,
+): string => {
+  let index = 0;
+  return commands.map(command => {
+    switch (command.kind) {
+    case 'wrong-type': return command.message;
+    case 'invalid': {
+      const op = command.attempted;
+      if (op.kind === 'find') return command.message;
+      return formatSearchResultsText(
+        op.kind === 'search' ? op.query : op.url,
+        [{ url: '', title: command.title, snippet: command.message }],
+      );
+    }
+    case 'search': return formatSearchResultsText(command.query, renderSearchOutcomeEntries(requireSearchOutcome(result, index++, command.id)));
+    case 'open':
+    case 'find': return renderPageOutcomeEntry(command, requireSearchOutcome(result, index++, command.id)).snippet;
+    }
+  }).join('\n\n');
 };
+
+export const renderAlphaSearchOutputForTesting = renderAlphaSearchOutput;
 
 const jsonOkResponse = (body: Record<string, unknown>): GatewayCoreOutput<'alphaSearch'> => ({
   response: operationOk(
@@ -62,34 +73,27 @@ export const executeLocalAlphaSearchStage = defineTerminal({
   },
   execute: async (req, scope) => {
     const body = req.payload;
-    try {
-      assertLocalWebSearchSupport(body.commands ?? {});
-    } catch (error) {
-      if (error instanceof UnsupportedLocalWebSearchFeatureError) {
-        return jsonOkResponse({ encrypted_output: null, output: error.message });
-      }
-      throw error;
+    const parsed = parseOpenAISearchCommands(body.commands ?? {});
+    if (parsed.unsupported !== undefined) {
+      return jsonOkResponse({ encrypted_output: null, output: parsed.unsupported });
     }
-
-    const parsed = parseWebSearchOperations(body.commands ?? {});
-    if (parsed.kind !== 'ops' || parsed.ops.length === 0) {
+    if (parsed.commands.length === 0) {
       return jsonOkResponse({
         encrypted_output: null,
         output: 'No web search commands were provided. Populate at least one of `search_query`, `open`, or `find`.',
       });
     }
 
-    const responseLength = body.commands?.response_length;
-    const session = scope.services.localWebSearch.createSession({
-      ...(isSearchResponseLength(responseLength) ? { responseLength } : {}),
-      filters: filtersFromSettings(body.settings),
-      apiKeyId: scope.services.auth.apiKey.id,
-      includeSearchActionSources: false,
-      signal: scope.signal,
-    });
-
-    const batch = await startBatchFetch(parsed, session);
-    const blocks = await Promise.all(parsed.ops.map(op => executeOperationToText(op, session, batch)));
-    return jsonOkResponse({ encrypted_output: null, output: blocks.join('\n\n') });
+    const session = scope.services.localWebSearch.createSession({ apiKeyId: scope.services.auth.apiKey.id });
+    try {
+      const result = await session.execute({
+        operations: parsed.commands.filter(isOpenAISearchOperation),
+        ...openAISearchRequestOptions(body.settings, body.commands?.response_length),
+      }, scope.signal);
+      return jsonOkResponse({ encrypted_output: null, output: renderAlphaSearchOutput(parsed.commands, result) });
+    } catch (error) {
+      if (scope.signal.aborted) return { response: abortedError(scope.signal) };
+      throw error;
+    }
   },
 });

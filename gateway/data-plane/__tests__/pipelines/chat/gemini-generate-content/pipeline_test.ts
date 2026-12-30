@@ -13,6 +13,7 @@ import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
 import {
   createTestPipelineEnv,
   makeTestUpstreamModel,
+  rawHttpBodyFromInboundBody,
   withUpstreamHandlers,
 } from '../../common/test-fixtures.ts';
 import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-catalog';
@@ -112,7 +113,7 @@ const runHttpEntry = async (
     'inbound.http.url': request.url,
     'inbound.http.method': request.method ?? 'POST',
     'inbound.http.headers': request.headers ?? [['content-type', 'application/json']],
-    'inbound.http.body': request.body,
+    'inbound.http.raw': rawHttpBodyFromInboundBody(host, request.body),
   }, services);
 
   const res = await call;
@@ -791,5 +792,28 @@ describe('chat/gemini-generate-content pipeline', () => {
         ],
       });
     }
+  });
+
+  it('discards inbound.http.raw without pulling a byte when route-action short-circuits on an unknown action', async () => {
+    const env = createTestPipelineEnv();
+    let pulled = false;
+    const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
+    const raw = createStream(host, () => (async function* () {
+      pulled = true;
+      yield ok(new TextEncoder().encode('{"contents":[]}'));
+    })());
+
+    const call = host.run(getCompiledDataPlane().httpRoutes.geminiGenerateContent.entry, {
+      'inbound.http.url': 'http://localhost/v1beta/models/gemini-2.5-pro:unknownAction',
+      'inbound.http.method': 'POST',
+      'inbound.http.headers': [['content-type', 'application/json']],
+      'inbound.http.raw': raw,
+    }, env.services);
+    const res = await call;
+    host.cancel(call);
+    host.close();
+
+    expect(res['inbound.http.response'].head.status).toBe(404);
+    expect(pulled).toBe(false);
   });
 });

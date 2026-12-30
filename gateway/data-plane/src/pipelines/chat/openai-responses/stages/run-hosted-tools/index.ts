@@ -159,7 +159,7 @@ interface HostedToolDispatchArgs {
   readonly producerCtx: HostedToolProducerContext;
 }
 
-type HostedToolDispatcher = (args: HostedToolDispatchArgs) => HostedToolResultSlot[];
+export type HostedToolDispatcher = (args: HostedToolDispatchArgs) => HostedToolResultSlot[];
 
 interface HostedToolDispatchSpec {
   readonly hostedTypes: readonly string[];

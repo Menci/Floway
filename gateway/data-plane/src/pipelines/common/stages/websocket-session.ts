@@ -17,12 +17,7 @@ import {
   type Stream,
 } from '@floway-dev/pipeline';
 
-const UTF8_DECODER = new TextDecoder();
-
 export const wsTextMessage = (text: string): WebSocketMessage => ({ kind: 'text', text });
-
-export const webSocketMessageText = (message: WebSocketMessage): string =>
-  message.kind === 'text' ? message.text : UTF8_DECODER.decode(message.bytes);
 
 export interface WebSocketSessionContext {
   readonly scope: StageScope<GatewayWebSocketServices>;
