@@ -10,6 +10,7 @@ import {
   stripCacheControlExtensions,
   stripEagerInputStreaming,
   stripKnownSpeed,
+  stripSafeguards,
 } from '../../../../../src/pipelines/chat/anthropic-messages/lib/payload.ts';
 import {
   createLazyText,
@@ -309,6 +310,24 @@ test('stripEagerInputStreaming strips eager_input_streaming from tools copy-on-w
   const result = stripEagerInputStreaming(payload);
   assert(result.tools?.[0] === keepTool);
   assertEquals(result.tools?.[1], { name: 'streamed', input_schema: { type: 'object' } });
+});
+
+test('stripSafeguards strips top-level safeguards copy-on-write and preserves payloads without it', () => {
+  const withoutSafeguards: AnthropicMessagesPayload = {
+    max_tokens: 10,
+    messages: [{ role: 'user', content: 'hi' }],
+  };
+  assert(stripSafeguards(withoutSafeguards) === withoutSafeguards);
+
+  const withSafeguards = {
+    max_tokens: 10,
+    messages: [{ role: 'user' as const, content: 'hi' }],
+    safeguards: [{ type: 'dangerous_tool_use', classifier_context: { v: 1, permission_mode: 'auto' } }],
+  } as AnthropicMessagesPayload;
+  const stripped = stripSafeguards(withSafeguards);
+  assert(stripped !== withSafeguards);
+  assertEquals('safeguards' in stripped, false);
+  assertEquals('safeguards' in withSafeguards, true);
 });
 
 test('compressAnthropicInlineImages unspills LazyText base64 images via fileStore and applyTopLevelCacheControl wraps LazyText message content', async () => {

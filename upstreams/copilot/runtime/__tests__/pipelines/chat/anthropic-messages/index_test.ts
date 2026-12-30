@@ -3,7 +3,10 @@ import { test } from 'vitest';
 import { CLAUDE_AGENT_USER_AGENT, clearInProcessCopilotTokenCache } from '../../../../src/auth.ts';
 import { copilotAnthropicMessagesPipeline } from '../../../../src/pipelines/chat/anthropic-messages/index.ts';
 import { stubCopilotServices } from '../../../helpers.ts';
-import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
+import type {
+  AnthropicMessagesPayload,
+  AnthropicMessagesStreamEventEx,
+} from '@floway-dev/protocols/anthropic-messages';
 import {
   assertEquals,
   jsonResponse,
@@ -258,4 +261,58 @@ test('Fast Mode pre-check scopes strictly to anthropicMessages-capable variants'
       },
     },
   });
+});
+
+test('Copilot /v1/messages pipeline strips both safeguards body field and dangerous-tool-use beta header', async () => {
+  clearInProcessCopilotTokenCache();
+  const snapshot = copilotSnapshot();
+  const repo = copilotRepo(snapshot);
+  const model = stubUpstreamModel({
+    id: 'claude-sonnet-4-6',
+    upstreamModelId: 'claude-sonnet-4-6',
+    endpoints: { anthropicMessages: {} },
+    upstreamData: { rawModels: [{ id: 'claude-sonnet-4.6', supported_endpoints: ['/v1/messages'] }] },
+  });
+
+  let sentHeaders: Headers | undefined;
+  let sentBody: Record<string, unknown> | undefined;
+  await withMockedFetch(async request => {
+    const url = new URL(request.url);
+    if (url.pathname === '/copilot_internal/v2/token') {
+      return jsonResponse({ token: 'tok-chain', expires_at: 4_102_444_800, refresh_in: 3600, endpoints: { api: 'https://api.individual.githubcopilot.com' } });
+    }
+    if (url.pathname === '/v1/messages') {
+      sentHeaders = new Headers(request.headers);
+      sentBody = (await request.json()) as Record<string, unknown>;
+      return sseResponse('event: message_stop\ndata: {"type":"message_stop"}\n\n');
+    }
+    throw new Error(`Unhandled fetch ${request.url}`);
+  }, async () => {
+    await runPipeline(
+      copilotAnthropicMessagesPipeline,
+      {
+        upstream: snapshot,
+        model,
+        payload: {
+          max_tokens: 64,
+          messages: [{ role: 'user', content: 'run ls' }],
+          safeguards: [{ type: 'dangerous_tool_use', classifier_context: { v: 1, permission_mode: 'auto' } }],
+        } as AnthropicMessagesPayload,
+        anthropicBeta: ['dangerous-tool-use-2026-09-03', 'interleaved-thinking-2025-05-14'],
+      },
+      stubCopilotServices({ http: { fetcher: () => testFetcher }, repo }),
+      {
+        onResponse: async (res, host) => {
+          if (!res.response.ok) return;
+          for await (const _item of host.open(res.response.value.body)) {
+            // drain
+          }
+        },
+      },
+    );
+  });
+
+  if (sentHeaders === undefined || sentBody === undefined) throw new Error('expected /v1/messages request');
+  assertEquals(sentHeaders.get('anthropic-beta'), 'interleaved-thinking-2025-05-14');
+  assertEquals('safeguards' in sentBody, false);
 });

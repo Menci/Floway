@@ -17,6 +17,7 @@ import type { AuthVars } from '@floway-dev/gateway-runtime';
 import type { UpstreamOptionDefaults, UpstreamRegistration } from '@floway-dev/upstream';
 
 const EMPTY_OPTION_DEFAULTS: UpstreamOptionDefaults = {
+  anthropicMessagesSafeguards: 'shim',
   anthropicMessagesStripBillingAttribution: false,
   anthropicMessagesWebSearch: 'native',
   emptyToolsToolChoiceNone: false,

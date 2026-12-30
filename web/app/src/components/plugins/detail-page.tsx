@@ -19,8 +19,11 @@ import {
 import { usePluginsDataStore } from './data-store';
 import {
   describePluginIssue,
+  pluginDescription,
+  pluginDisplayName,
   pluginIssueTone,
   pluginProvidesText,
+  sortPluginsByDisplayName,
 } from './format';
 import { PluginIssuesExpander } from './issues-expander';
 import { PluginPanelSection } from './panel-section';
@@ -67,7 +70,7 @@ export function PluginDetailPage({
   plugin: PluginRuntimeReport;
   plugins: readonly PluginRuntimeReport[];
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const sharedStyles = usePluginSharedStyles();
   const navigate = useNavigate();
   const toasts = useOutcomeToasts();
@@ -86,14 +89,15 @@ export function PluginDetailPage({
   const clientEntry = clientState.plugins[plugin.id];
   const issue = describePluginIssue(plugin, clientEntry?.status, t);
   const diagnostics = mergePluginDiagnostics(plugin.diagnostics, clientEntry?.diagnostics ?? []);
-  const provides = pluginProvidesText(plugin);
+  const displayName = pluginDisplayName(plugin, i18n.language);
+  const provides = pluginProvidesText(plugin, i18n.language);
   const usedBy = pluginUsedBySummary(plugin, t);
   const inUse = plugin.inUse.length > 0;
   const author = plugin.manifest?.author?.trim() ?? '';
-  const description = plugin.manifest?.description?.trim() ?? '';
+  const description = pluginDescription(plugin, i18n.language);
 
   const switcherItems = useMemo(() =>
-    plugins.map(item => {
+    sortPluginsByDisplayName(plugins, i18n.language).map(item => {
       const tone = pluginIssueTone(item, clientState.plugins[item.id]?.status);
       const iconCls = !item.enabled
         ? sharedStyles.disabledIcon
@@ -104,17 +108,18 @@ export function PluginDetailPage({
             : undefined;
       return {
         id: item.id,
-        label: item.name,
+        label: pluginDisplayName(item, i18n.language),
         icon: iconCls
           ? <PuzzlePieceRegular className={iconCls} />
           : <PuzzlePieceRegular />,
       };
-    }), [clientState.plugins, plugins, sharedStyles.cautionTone, sharedStyles.criticalTone, sharedStyles.disabledIcon]);
+    }), [clientState.plugins, i18n.language, plugins, sharedStyles.cautionTone, sharedStyles.criticalTone, sharedStyles.disabledIcon]);
 
   const actionContext: PluginActionContext = {
     isBusy: () => busy,
     setBusy: (_id, nextBusy) => setBusy(nextBusy),
     onError: setError,
+    language: i18n.language,
     t,
     toasts,
   };
@@ -146,7 +151,7 @@ export function PluginDetailPage({
         segments={[
           { label: t('plugins.title'), to: '/dashboard/admin/plugins' },
           {
-            label: plugin.name,
+            label: displayName,
             renderCurrent: () => (
               <SearchableMenuFlyout
                 clearAriaLabel={t('plugins.switcher.clearFilter')}
@@ -162,8 +167,8 @@ export function PluginDetailPage({
                 scrollTop={pickerScrollTop}
                 searchAriaLabel={t('plugins.switcher.placeholder')}
                 selectedId={plugin.id}
-                triggerAriaLabel={t('plugins.switcher.triggerAriaLabel', { name: plugin.name })}
-                triggerLabel={plugin.name}
+                triggerAriaLabel={t('plugins.switcher.triggerAriaLabel', { name: displayName })}
+                triggerLabel={displayName}
               />
             ),
           },
@@ -291,7 +296,7 @@ export function PluginDetailPage({
           <ConfirmFlyoutPopover
             actionLabel={t('plugins.actions.uninstall')}
             disabled={busy}
-            message={t('plugins.uninstallDialog.message', { name: plugin.name })}
+            message={t('plugins.uninstallDialog.message', { name: displayName })}
             onConfirm={handleUninstall}
             onOpenChange={setDeleteOpen}
             open={deleteOpen}

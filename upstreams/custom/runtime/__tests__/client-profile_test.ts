@@ -100,7 +100,7 @@ describe('Custom Claude Code client profile', () => {
     expect(system.some(block => block.text.includes('x-anthropic-billing-header'))).toBe(false);
     expect(requests[0]!.headers.get('anthropic-beta')).not.toContain('claude-code-20250219');
     await runPipeline(customPipelines.anthropicMessagesCountTokens, {
-      upstream, model: model(), 'inbound.http.headers': [], anthropicBeta: [], payload: { max_tokens: undefined!, messages: [{ role: 'user', content: 'hello' }] },
+      upstream, model: model(), 'inbound.http.headers': [], anthropicBeta: [], payload: { messages: [{ role: 'user', content: 'hello' }] },
     }, services);
     expect(requests[1]!.body.system).toBeUndefined();
     expect(requests[1]!.body.max_tokens).toBeUndefined();

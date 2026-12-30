@@ -97,6 +97,7 @@ type ProtocolOpSpaceMap = {
 export const protocolOpSpaces: ProtocolOpSpaceMap = Object.freeze({
   openaiChatCompletions: defineSpace<ProtocolOpSpaceRequest<'openaiChatCompletions'>, ProtocolOpResponseSlot<'openaiChatCompletions'>>(),
   openaiResponses: defineSpace<ProtocolOpSpaceRequest<'openaiResponses'>, ProtocolOpResponseSlot<'openaiResponses'>>(),
+  openaiResponsesInputTokens: defineSpace<ProtocolOpSpaceRequest<'openaiResponsesInputTokens'>, ProtocolOpResponseSlot<'openaiResponsesInputTokens'>>(),
   anthropicMessages: defineSpace<ProtocolOpSpaceRequest<'anthropicMessages'>, ProtocolOpResponseSlot<'anthropicMessages'>>(),
   anthropicMessagesCountTokens: defineSpace<ProtocolOpSpaceRequest<'anthropicMessagesCountTokens'>, ProtocolOpResponseSlot<'anthropicMessagesCountTokens'>>(),
   geminiGenerateContent: defineSpace<ProtocolOpSpaceRequest<'geminiGenerateContent'>, ProtocolOpResponseSlot<'geminiGenerateContent'>>(),

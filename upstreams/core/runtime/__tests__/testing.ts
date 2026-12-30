@@ -44,6 +44,7 @@ export {
 export { upstreamMetricIdentityKey, type UpstreamMetricIdentity } from '@floway-dev/upstream-shared';
 
 export const STUB_UPSTREAM_OPTIONS: UpstreamOptionValues = {
+  anthropicMessagesSafeguards: 'native',
   anthropicMessagesStripBillingAttribution: false,
   anthropicMessagesWebSearch: 'native',
   emptyToolsToolChoiceNone: false,

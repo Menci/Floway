@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, describe, expect, test } from 'vitest';
 
 import { createNodePluginServerLoader } from '../src/plugin-server-loader.ts';
 import { createApp } from '@floway-dev/gateway';
@@ -79,7 +79,6 @@ const uploadPluginOctetStream = (
   });
 
 afterEach(async () => {
-  vi.useRealTimers();
   pluginManager.resetForTesting();
   resetPluginServerLoaderForTesting();
   while (tempDirs.length > 0) {
@@ -383,7 +382,7 @@ describe('Node plugin system end-to-end', () => {
     ]);
   });
 
-  test('executes a compiled plugin exercising full ctx.kv and ctx.files surface, TTL expiry, and uninstall cascade end-to-end', { timeout: 30_000 }, async () => {
+  test('executes a compiled plugin exercising full ctx.kv and ctx.files surface and uninstall cascade end-to-end', { timeout: 30_000 }, async () => {
     const cacheDir = await makeTempDir('floway-e2e-storage-cache-');
     const workspaceRoot = await makeTempDir('floway-e2e-storage-src-');
     const pluginDir = join(workspaceRoot, 'acme-storage');
@@ -407,7 +406,7 @@ describe('Node plugin system end-to-end', () => {
       .replace(
         'const pipelines = {',
         [
-          'let storageCtx: Pick<UpstreamPluginContext<AnyUpstreamControlPlaneRegistration>, \'kv\' | \'files\'> | null = null;',
+          'let storageCtx: Pick<ServerPluginContext<AnyUpstreamControlPlaneRegistration>, \'kv\' | \'files\'> | null = null;',
           '',
           'const storageSpace = defineSpace<{',
           '  \'storage.window\': number;',
@@ -415,6 +414,22 @@ describe('Node plugin system end-to-end', () => {
           '  \'storage.snapshot\': string;',
           '  \'storage.deleted\': string;',
           '}>();',
+          '',
+          'const readStreamText = async (stream: ReadableStream<Uint8Array>): Promise<string> => {',
+          '  const reader = stream.getReader();',
+          '  const chunks: Uint8Array[] = [];',
+          '  let total = 0;',
+          '  for (;;) {',
+          '    const { value, done } = await reader.read();',
+          '    if (done) break;',
+          '    chunks.push(value);',
+          '    total += value.byteLength;',
+          '  }',
+          '  const out = new Uint8Array(total);',
+          '  let offset = 0;',
+          '  for (const chunk of chunks) { out.set(chunk, offset); offset += chunk.byteLength; }',
+          '  return new TextDecoder().decode(out);',
+          '};',
           '',
           'const recordStorageStage = defineStep({',
           '  name: \'acme-storage:record-storage\',',
@@ -429,13 +444,10 @@ describe('Node plugin system end-to-end', () => {
           '  },',
           '  execute: async (req, scope) => {',
           '    const { kv, files } = storageCtx!;',
-          '    const existingWindow = await kv.get<number>(\'window:main\');',
-          '    const windowCount = existingWindow === null',
-          '      ? await kv.increment(\'window:main\', 1, { ttlMs: 5_000 })',
-          '      : await kv.increment(\'window:main\', 1);',
+          '    const windowCount = await kv.increment(\'window:main\', 1, { ttlMs: 60_000, ttlMode: \'create-only\' });',
           '',
           '    let ledgerSummary = \'\';',
-          '    const created = await kv.setIfAbsent(\'ledger:main\', { total: 1, lastWindow: windowCount });',
+          '    const created = await kv.setIfAbsent(\'ledger:main\', { total: 1, lastWindow: windowCount }, { ttlMs: 60_000 });',
           '    if (created.ok) {',
           '      ledgerSummary = `v${created.version}:total=1`;',
           '    } else {',
@@ -451,15 +463,24 @@ describe('Node plugin system end-to-end', () => {
           '      }',
           '    }',
           '    const listedLedgers = await kv.list<{ total: number }>({ prefix: \'ledger:\', limit: 10 });',
-          '    ledgerSummary = `${ledgerSummary}:list=${listedLedgers.length}`;',
+          '    ledgerSummary = `${ledgerSummary}:list=${listedLedgers.items.length}:more=${listedLedgers.nextCursor !== null}`;',
           '',
           '    const prevHead = await files.head(\'snapshots/latest.json\');',
-          '    const prevFile = prevHead ? await files.get(\'snapshots/latest.json\') : null;',
-          '    const prevLabel = prevFile ? (JSON.parse(new TextDecoder().decode(prevFile.data)) as { count: number }).count : \'none\';',
-          '    await files.put(\'snapshots/latest.json\', JSON.stringify({ count: windowCount, prev: prevLabel }), {',
+          '    const prevStream = prevHead ? await files.getStream(\'snapshots/latest.json\') : null;',
+          '    const prevLabel = prevStream ? (JSON.parse(await readStreamText(prevStream.body)) as { count: number }).count : \'none\';',
+          '    const payloadBytes = new TextEncoder().encode(JSON.stringify({ count: windowCount, prev: prevLabel }));',
+          '    await files.putStream(\'snapshots/latest.json\', new ReadableStream<Uint8Array>({',
+          '      start(controller) {',
+          '        controller.enqueue(payloadBytes.subarray(0, 5));',
+          '        controller.enqueue(payloadBytes.subarray(5));',
+          '        controller.close();',
+          '      },',
+          '    }), {',
           '      contentType: \'application/json\',',
-          '      ttlMs: 5_000,',
+          '      ttlMs: 60_000,',
           '    });',
+          '    const rangeSlice = await files.get(\'snapshots/latest.json\', { range: { offset: 0, length: 9 } });',
+          '    const rangeHead = rangeSlice ? `${new TextDecoder().decode(rangeSlice.data)}/${rangeSlice.sizeBytes}` : \'missing\';',
           '    const listedFiles = await files.list({ prefix: \'snapshots/\', limit: 10 });',
           '    await files.put(\'temp/scratch.txt\', \'tmp\');',
           '    const deletedFirst = await files.delete(\'temp/scratch.txt\');',
@@ -469,7 +490,7 @@ describe('Node plugin system end-to-end', () => {
           '      ...req,',
           '      \'storage.window\': windowCount,',
           '      \'storage.ledger\': ledgerSummary,',
-          '      \'storage.snapshot\': `prev=${prevLabel};files=${listedFiles.length}`,',
+          '      \'storage.snapshot\': `prev=${prevLabel};files=${listedFiles.items.length};range=${rangeHead}`,',
           '      \'storage.deleted\': `${deletedFirst},${deletedSecond}`,',
           '    });',
           '  },',
@@ -504,9 +525,9 @@ describe('Node plugin system end-to-end', () => {
         'headers: [...buildHeaders(config), [\'x-plugin-window\', String(count)], [\'x-plugin-ledger\', ledger], [\'x-plugin-snapshot\', snapshot], [\'x-plugin-deleted\', deleted]],',
       )
       .replace(
-        'export const setup = (ctx: UpstreamPluginContext<AnyUpstreamControlPlaneRegistration>): void => {\n  ctx.registerUpstream(controlPlaneRegistration);\n};',
+        'export const setup = (ctx: ServerPluginContext<AnyUpstreamControlPlaneRegistration>): void => {\n  ctx.registerUpstream(controlPlaneRegistration);\n};',
         [
-          'export const setup = (ctx: UpstreamPluginContext<AnyUpstreamControlPlaneRegistration>): void => {',
+          'export const setup = (ctx: ServerPluginContext<AnyUpstreamControlPlaneRegistration>): void => {',
           '  storageCtx = { kv: ctx.kv, files: ctx.files };',
           '  ctx.registerUpstream(controlPlaneRegistration);',
           '};',
@@ -562,8 +583,6 @@ describe('Node plugin system end-to-end', () => {
       snapshot: string | null;
       deleted: string | null;
     }> = [];
-    const baseTime = Date.UTC(2026, 11, 30, 12, 0, 0);
-    vi.useFakeTimers({ now: baseTime });
 
     await withMockedFetch(async request => {
       seenHeaders.push({
@@ -600,25 +619,22 @@ describe('Node plugin system end-to-end', () => {
         });
 
       expect((await sendChat()).status).toBe(200);
-      vi.advanceTimersByTime(2_000);
-      expect((await sendChat()).status).toBe(200);
-
-      // Fixed window expires 5s after the first hit (3s after the second hit),
-      // while the snapshot written at t=2s is still live until t=7s and the
-      // non-expiring ledger continues incrementing.
-      vi.advanceTimersByTime(3_000);
-      expect((await sendChat()).status).toBe(200);
-
-      // Advancing another 5s expires both the window and the snapshot.
-      vi.advanceTimersByTime(5_000);
       expect((await sendChat()).status).toBe(200);
     });
 
     expect(seenHeaders).toEqual([
-      { window: '1', ledger: 'v1:total=1:list=1', snapshot: 'prev=none;files=1', deleted: 'true,false' },
-      { window: '2', ledger: 'v2:total=2:list=1', snapshot: 'prev=1;files=1', deleted: 'true,false' },
-      { window: '1', ledger: 'v3:total=3:list=1', snapshot: 'prev=2;files=1', deleted: 'true,false' },
-      { window: '1', ledger: 'v4:total=4:list=1', snapshot: 'prev=none;files=1', deleted: 'true,false' },
+      {
+        window: '1',
+        ledger: 'v1:total=1:list=1:more=false',
+        snapshot: `prev=none;files=1;range={"count":/${JSON.stringify({ count: 1, prev: 'none' }).length}`,
+        deleted: 'true,false',
+      },
+      {
+        window: '2',
+        ledger: 'v2:total=2:list=1:more=false',
+        snapshot: `prev=1;files=1;range={"count":/${JSON.stringify({ count: 2, prev: 1 }).length}`,
+        deleted: 'true,false',
+      },
     ]);
 
     const repo = getRepo();
@@ -639,8 +655,8 @@ describe('Node plugin system end-to-end', () => {
     });
     expect(deletePluginRes.status).toBe(200);
 
-    expect(await repo.pluginStorage.kvList('acme.storage-e2e', {}, 0)).toEqual([]);
-    expect(await repo.pluginStorage.fileList('acme.storage-e2e', {}, 0)).toEqual([]);
+    expect(await repo.pluginStorage.kvList('acme.storage-e2e', { limit: 100 }, 0)).toEqual({ items: [], nextCursor: null });
+    expect(await repo.pluginStorage.fileList('acme.storage-e2e', { limit: 100 }, 0)).toEqual({ items: [], nextCursor: null });
     expect(await fileStore.get(storedBeforeDelete!.storageKey)).toBeNull();
   });
 

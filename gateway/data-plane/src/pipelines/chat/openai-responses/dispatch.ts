@@ -44,7 +44,7 @@ export const openaiResponsesRoutingStages = (namePrefix?: string) => [
     kind: 'generation',
     supports: candidate => modelSupportsTextOutput(candidate.model) && openaiResponsesTargetPicker.canServe(candidate.model.endpoints),
     missingModelError: openaiResponsesMissingModelError,
-    unsupportedModelError: openaiResponsesUnsupportedModelError,
+    unsupportedModelError: openaiResponsesUnsupportedModelError('/responses'),
   }),
   createUnwrapAffinityStage('openaiResponses', {
     ...(namePrefix !== undefined ? { name: `${namePrefix}:unwrap-affinity` } : {}),

@@ -5,9 +5,19 @@ export const isCodexAudioReference = (part: object): part is { audio_url: TextVa
   ('audio_url' in part && isTextValue(part.audio_url) && !('file_id' in part))
   || ('file_id' in part && typeof part.file_id === 'string' && !('audio_url' in part));
 
+export interface CanonicalizeOpenAIResponsesOptions {
+  // `POST /v1/responses/input_tokens` allows omitting `input` (or passing `null`),
+  // e.g. when counting `instructions`, `tools`, or `previous_response_id` alone.
+  // https://github.com/openai/openai-node/blob/096a624208e32de2225483617753695bb11c5768/src/resources/responses/input-tokens.ts#L54-L57
+  readonly allowOmittedInput?: boolean;
+}
+
 // Expand shorthand input into explicitly discriminated message items and split
 // out the validated client `model` so the canonical payload stays model-free.
-export const canonicalizeOpenAIResponsesPayload = (value: unknown): {
+export const canonicalizeOpenAIResponsesPayload = (
+  value: unknown,
+  options?: CanonicalizeOpenAIResponsesOptions,
+): {
   readonly model: string;
   readonly payload: CanonicalOpenAIResponsesPayload<TextValue>;
 } | {
@@ -57,7 +67,8 @@ export const canonicalizeOpenAIResponsesPayload = (value: unknown): {
     return { error: { message: "Missing required parameter: 'model'.", param: 'model', code: 'missing_required_parameter' } };
   }
   const input: unknown = payload.input;
-  if (!isTextValue(input) && !Array.isArray(input)) {
+  const omittedInputAllowed = options?.allowOmittedInput === true && (input === undefined || input === null);
+  if (!omittedInputAllowed && !isTextValue(input) && !Array.isArray(input)) {
     return { error: { message: 'OpenAI Responses input must be a string or an array.', param: 'input' } };
   }
   const isSeparateNamespaceSelector = (selector: unknown): boolean => {
@@ -83,7 +94,7 @@ export const canonicalizeOpenAIResponsesPayload = (value: unknown): {
   const items = canonical.input;
   if (isTextValue(input)) {
     items.push({ type: 'message', role: 'user', content: input });
-  } else {
+  } else if (Array.isArray(input)) {
     for (const [index, item] of input.entries()) {
       if (isImplicitEasyInputMessage(item)) {
         items.push({ ...item, type: 'message' });

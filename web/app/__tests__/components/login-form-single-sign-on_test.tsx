@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
-import { beforeEach, expect, it } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 
 import { LoginForm } from '../../src/components/login-form';
 import { i18n } from '../../src/i18n';
@@ -20,6 +20,50 @@ it('links to the provider only when one is configured', () => {
   renderForm();
   const action = screen.getByText(i18n.t('auth.singleSignOn.action', { provider: 'Authentik' })).closest('a');
   expect(action?.getAttribute('href')).toBe('https://floway.example/auth/oidc/start');
+});
+
+it('redirects to the provider on plain click, blocks repeat clicks while redirecting, and clears on pageshow', () => {
+  const startUrl = 'https://floway.example/auth/oidc/start';
+  useBootstrapStore.setState({ singleSignOn: { providerName: 'Authentik', startUrl } });
+  const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
+  try {
+    renderForm();
+    const action = screen.getByRole('link', { name: i18n.t('auth.singleSignOn.action', { provider: 'Authentik' }) });
+
+    fireEvent.click(action, { button: 0 });
+    expect(assign).toHaveBeenCalledTimes(1);
+    expect(assign).toHaveBeenCalledWith(startUrl);
+    expect(action.getAttribute('aria-disabled')).toBe('true');
+    expect(action.getAttribute('href')).toBeNull();
+
+    fireEvent.click(action, { button: 0 });
+    expect(assign).toHaveBeenCalledTimes(1);
+
+    fireEvent(window, new Event('pageshow'));
+    expect(action.getAttribute('aria-disabled')).toBeNull();
+    expect(action.getAttribute('href')).toBe(startUrl);
+  } finally {
+    assign.mockRestore();
+  }
+});
+
+it('leaves modified clicks on the provider link to the browser without entering redirecting state', () => {
+  const startUrl = 'https://floway.example/auth/oidc/start';
+  useBootstrapStore.setState({ singleSignOn: { providerName: 'Authentik', startUrl } });
+  const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
+  try {
+    renderForm();
+    const action = screen.getByRole('link', { name: i18n.t('auth.singleSignOn.action', { provider: 'Authentik' }) });
+
+    const event = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, metaKey: true });
+    fireEvent(action, event);
+    expect(event.defaultPrevented).toBe(false);
+    expect(assign).not.toHaveBeenCalled();
+    expect(action.getAttribute('href')).toBe(startUrl);
+    expect(action.getAttribute('aria-disabled')).toBeNull();
+  } finally {
+    assign.mockRestore();
+  }
 });
 
 it('explains a failure until it is dismissed', async () => {

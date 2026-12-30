@@ -41,7 +41,7 @@ export { restoreLoweredStream } from './lib/lowering-stream.ts';
 export { SidecarDomain } from './lib/sidecar-codec.ts';
 export { shouldSerializeStreamItems } from './lib/stream-compatibility.ts';
 export { executePairwiseTranslation } from './lib/translate.ts';
-export { reshapeTranslatedCountTokens } from './lib/translated-count-tokens.ts';
+export { executeTranslatedCountTokens } from './lib/translated-count-tokens.ts';
 export {
   createEnforceStreamCompletenessStage,
   type StreamCompletenessTracker,
@@ -54,5 +54,6 @@ export {
   CHAT_OPENAI_RESPONSES_TARGET_REQUEST,
   CHAT_TARGET_REQUEST,
   chatTargetPicker,
+  countTokensTargetPicker,
   type ChatTargetApi,
 } from './target.ts';

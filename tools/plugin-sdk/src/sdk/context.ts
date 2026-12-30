@@ -9,26 +9,24 @@ export interface PluginControlRoutesAppLike {
   readonly routes: readonly unknown[];
 }
 
-export type PluginControlRoutesFactory = () => PluginControlRoutesAppLike;
-
-export interface ControlRoutesPluginContext extends PluginServerContext {
-  readonly registerControlRoutes: (factory: PluginControlRoutesFactory) => void;
+export interface UpstreamPluginContext<TRegistration = unknown> extends PluginServerContext {
+  readonly registerUpstream: (registration: TRegistration) => void;
 }
 
-/** Server-side context passed to an upstream plugin's `setup(ctx)` entrypoint. */
-export interface UpstreamPluginContext<TRegistration> extends PluginServerContext {
-  readonly registerUpstream: (registration: TRegistration) => void;
+export interface ServerPluginContext<TUpstreamRegistration = unknown>
+  extends UpstreamPluginContext<TUpstreamRegistration> {
+  readonly registerControlRoutes: (app: PluginControlRoutesAppLike) => void;
 }
 
 export type PluginPanelComponent =
   | ((props: PluginPanelProps) => unknown)
   | (new (props: PluginPanelProps) => unknown);
 
-export interface PanelWebPluginContext extends PluginBaseContext {
-  readonly registerPanel: (component: PluginPanelComponent) => void;
+export interface UpstreamWebPluginContext<TRegistration = unknown> extends PluginBaseContext {
+  readonly registerUpstream: (registration: TRegistration) => void;
 }
 
-/** Browser-side context passed to an upstream plugin's web `setup(ctx)` entrypoint. */
-export interface UpstreamWebPluginContext<TRegistration> extends PluginBaseContext {
-  readonly registerUpstream: (registration: TRegistration) => void;
+export interface WebPluginContext<TUpstreamRegistration = unknown>
+  extends UpstreamWebPluginContext<TUpstreamRegistration> {
+  readonly registerPanel: (component: PluginPanelComponent) => void;
 }

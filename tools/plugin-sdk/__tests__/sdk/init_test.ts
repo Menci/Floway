@@ -102,6 +102,10 @@ describe('initPluginProject & CLI', () => {
       });
       expect(existsSync(built.archivePath)).toBe(true);
       expect(built.manifest.id).toBe('acme.oreilly-ai');
+      expect(built.manifest.description).toEqual({
+        en: expect.stringContaining("O'Reilly AI"),
+        'zh-Hans': expect.stringContaining("O'Reilly AI"),
+      });
       expect(built.manifest.contributions.upstreams).toEqual([
         { kind: 'acme.oreilly-ai:oreilly-ai', displayName: "O'Reilly AI" },
       ]);

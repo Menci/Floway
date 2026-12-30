@@ -1,12 +1,10 @@
 import { openaiResponsesInputError } from '../lib/errors.ts';
 import type { TextValue } from '@floway-dev/json-shared';
-import { defineStep, required } from '@floway-dev/pipeline';
+import { defineStep, required, type Err } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { lowerOpenAIResponsesAgentMessages } from '@floway-dev/translate/lowering';
-import type {
-  ProtocolOperationResult,
-  UpstreamModel,
-} from '@floway-dev/upstream';
+import type { ProtocolOperationError, UpstreamModel } from '@floway-dev/upstream';
+
 export const shimOpenAIResponsesAgentMessageStage = defineStep({
   name: 'gateway:openai-responses:shim-agent-message',
   request: {
@@ -19,7 +17,7 @@ export const shimOpenAIResponsesAgentMessageStage = defineStep({
     },
   },
   shortCircuit: {
-    response: required<ProtocolOperationResult<'openaiResponses'>>(),
+    response: required<Err<ProtocolOperationError<'openaiResponses'>>>(),
   },
   execute: async (req, scope) => {
     if (req.model.options.openaiResponsesAgentMessages !== 'shim') {

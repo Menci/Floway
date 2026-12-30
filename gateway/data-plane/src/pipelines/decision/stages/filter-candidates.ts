@@ -14,7 +14,6 @@ import {
 } from '@floway-dev/translate/decision';
 import {
   requireDecisionTarget,
-  type OperationOk,
   type ProtocolOperationError,
 } from '@floway-dev/upstream';
 
@@ -32,7 +31,7 @@ export const createFilterDecisionCandidatesStage = (sourceProtocol: DecisionProt
       },
     },
     shortCircuit: {
-      response: required<Result<OperationOk<Record<string, unknown>>, ProtocolOperationError<'decision'>>>(),
+      response: required<Result<never, ProtocolOperationError<'decision'>>>(),
     },
     execute: async (req, scope) => {
       const viable: GatewayModelCandidate[] = [];
