@@ -1,8 +1,8 @@
 // `dispatch-upstream` reads `upstreamRegistry` at `compile()` time so
 // `gateway/data-plane` stays statically decoupled from concrete upstream
 // packages. All production pipeline compilation funnels through `compileGraph`
-// here, cached by exact dependency on the specific `(op -> targets)` maps
-// baked into `scope.to` during compilation.
+// here, cached by exact dependency: active route plugin anchors plus the
+// specific `(op -> targets)` maps baked into `scope.to` during compilation.
 
 import { openaiAudioSpeechRoute } from './audio/openai-audio-speech/index.ts';
 import { openaiAudioTranscriptionsRoute } from './audio/openai-audio-transcriptions/index.ts';
@@ -25,6 +25,7 @@ import { openaiResponsesWebSocketTurnPipeline } from './chat/openai-responses/we
 import {
   captureBakedUpstreamOps,
   createUpstreamBranchDispatchStage,
+  EMPTY_ROUTE_PLUGIN_ANCHORS,
   GATEWAY_TARGET_REQUEST,
   gatewaySpace,
   setDynamicUpstreamBranchResolver,
@@ -51,6 +52,14 @@ import {
   openaiImagesGenerationsSubRequestPipeline,
 } from './image/openai-images/index.ts';
 import {
+  toRouteSplicedSteps,
+  type PipelineStageSnapshot,
+  type RegisteredPluginPipelineStage,
+  type RoutePluginAnchors,
+  type RouteSplicedStep,
+} from './plugins/contracts.ts';
+import { pipelineStageRegistry } from './plugins/registry.ts';
+import {
   cohereV1RerankRoute,
   cohereV2RerankRoute,
   jinaV1RerankRoute,
@@ -60,6 +69,10 @@ import {
   alphaSearchRoute,
   alphaSearchSubRequestPipeline,
 } from './search/alpha-search/index.ts';
+import {
+  DATA_PLANE_PIPELINE_ROUTE_KEYS,
+  type DataPlanePipelineRouteKey,
+} from '@floway-dev/gateway-plugins-shared';
 import {
   compile,
   compose,
@@ -89,7 +102,8 @@ export type DataPlaneCompileKind =
   | 'websocket'
   | 'websocket-turn'
   | 'upstream-branch'
-  | 'preflight-upstream';
+  | 'preflight-upstream'
+  | 'preflight-stage-standalone';
 
 export interface DataPlaneCompileStats {
   readonly total: number;
@@ -108,6 +122,7 @@ const createEmptyCompileCountsByKind = (): Record<DataPlaneCompileKind, number> 
   'websocket-turn': 0,
   'upstream-branch': 0,
   'preflight-upstream': 0,
+  'preflight-stage-standalone': 0,
 });
 
 let compileTotal = 0;
@@ -192,6 +207,33 @@ const sameBakedUpstreamOps = (bakedOps: BakedUpstreamOpTargets): boolean => {
   return true;
 };
 
+const sameStepArray = (
+  left: readonly RouteSplicedStep[],
+  right: readonly RouteSplicedStep[],
+): boolean => {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    if (left[i] !== right[i]) return false;
+  }
+  return true;
+};
+
+const sameRouteAnchors = (
+  left: RoutePluginAnchors,
+  right: RoutePluginAnchors,
+): boolean =>
+  sameStepArray(left.beforeReadBody, right.beforeReadBody)
+  && sameStepArray(left.afterParse, right.afterParse)
+  && sameStepArray(left.afterRouting, right.afterRouting)
+  && sameStepArray(left.perAttempt, right.perAttempt);
+
+const isEmptyRouteAnchors = (anchors: RoutePluginAnchors): boolean =>
+  anchors.beforeReadBody.length === 0
+  && anchors.afterParse.length === 0
+  && anchors.afterRouting.length === 0
+  && anchors.perAttempt.length === 0;
+
 type PreflightOpSpace = Space<
   { readonly payload: unknown; readonly action: unknown; readonly anthropicBeta: unknown },
   { readonly response: unknown }
@@ -260,50 +302,240 @@ const HTTP_ROUTES = {
   typesafeSystemOne: typesafeSystemOneRoute,
   openAiDecisions: openAiDecisionsRoute,
   geminiDecisions: geminiDecisionsRoute,
-} as const satisfies Readonly<Record<string, GatewayHttpRoute>>;
-
-export type HttpRouteKey = keyof typeof HTTP_ROUTES;
-
-export const HTTP_ROUTE_KEYS = Object.keys(HTTP_ROUTES) as readonly HttpRouteKey[];
+} as const satisfies Readonly<Record<DataPlanePipelineRouteKey, GatewayHttpRoute>>;
 
 export const getHttpRouteHostErrorRenderer = (
-  routeKey: HttpRouteKey,
+  routeKey: DataPlanePipelineRouteKey,
 ): HostErrorRenderer => HTTP_ROUTES[routeKey].renderHostError;
 
-interface CachedHttpRoute {
+const buildRouteAnchors = (
+  routeKey: DataPlanePipelineRouteKey,
+  snapshot: PipelineStageSnapshot,
+): RoutePluginAnchors => {
+  const beforeReadBody = snapshot.getStagesFor(routeKey, 'before-read-body');
+  const afterParse = snapshot.getStagesFor(routeKey, 'after-parse');
+  const afterRouting = snapshot.getStagesFor(routeKey, 'after-routing');
+  const perAttempt = snapshot.getStagesFor(routeKey, 'per-attempt');
+  if (
+    beforeReadBody.length === 0
+    && afterParse.length === 0
+    && afterRouting.length === 0
+    && perAttempt.length === 0
+  ) {
+    return EMPTY_ROUTE_PLUGIN_ANCHORS;
+  }
+  return {
+    beforeReadBody: toRouteSplicedSteps(beforeReadBody.map(entry => entry.step)),
+    afterParse: toRouteSplicedSteps(afterParse.map(entry => entry.step)),
+    afterRouting: toRouteSplicedSteps(afterRouting.map(entry => entry.step)),
+    perAttempt: toRouteSplicedSteps(perAttempt.map(entry => entry.step)),
+  };
+};
+
+const compileHttpRoute = (
+  routeKey: DataPlanePipelineRouteKey,
+  anchors: RoutePluginAnchors,
+  kind: 'http-route' | 'preflight-stage-standalone',
+): {
+  readonly compiled: CompiledGatewayHttpRoute;
+  readonly bakedOps: BakedUpstreamOpTargets;
+} => {
+  const route = HTTP_ROUTES[routeKey];
+  const { compiled: entry, bakedOps } = compileGraph(kind, routeKey, route.buildPipeline(anchors));
+  return {
+    compiled: {
+      entry,
+      renderHostError: route.renderHostError,
+    },
+    bakedOps,
+  };
+};
+
+interface CachedBaselineHttpRoute {
   readonly compiled: CompiledGatewayHttpRoute;
   readonly bakedOps: BakedUpstreamOpTargets;
   upstreamVersion: number;
 }
 
-const cachedHttpRoutes = new Map<HttpRouteKey, CachedHttpRoute>();
+interface CachedActiveHttpRoute {
+  readonly anchors: RoutePluginAnchors;
+  readonly compiled: CompiledGatewayHttpRoute;
+  readonly bakedOps: BakedUpstreamOpTargets;
+  stageVersion: number;
+  upstreamVersion: number;
+}
+
+// Retain stage-free baseline compilations across plugin activations so
+// disabling or evicting a stage plugin restores the route with zero recompiles.
+const baselineHttpRoutes = new Map<DataPlanePipelineRouteKey, CachedBaselineHttpRoute>();
+const activeHttpRoutes = new Map<DataPlanePipelineRouteKey, CachedActiveHttpRoute>();
 
 export const getCompiledHttpRoute = (
-  routeKey: HttpRouteKey,
+  routeKey: DataPlanePipelineRouteKey,
   options?: CompiledPipelineOptions,
 ): CompiledGatewayHttpRoute => {
   const dynamicUpstreamDispatch = options?.dynamicUpstreamDispatch === true;
+  const stageVersion = pipelineStageRegistry.getVersion();
   const upstreamVersion = upstreamRegistry.getVersion();
-  const cached = cachedHttpRoutes.get(routeKey);
+
+  const active = activeHttpRoutes.get(routeKey);
   if (
-    cached !== undefined
-    && (dynamicUpstreamDispatch || cached.upstreamVersion === upstreamVersion)
+    active?.stageVersion === stageVersion
+    && (dynamicUpstreamDispatch || active.upstreamVersion === upstreamVersion)
   ) {
-    return cached.compiled;
-  }
-  if (cached !== undefined && sameBakedUpstreamOps(cached.bakedOps)) {
-    cached.upstreamVersion = upstreamVersion;
-    return cached.compiled;
+    return active.compiled;
   }
 
-  const route = HTTP_ROUTES[routeKey];
-  const { compiled: entry, bakedOps } = compileGraph('http-route', routeKey, route.pipeline);
-  const compiled: CompiledGatewayHttpRoute = {
-    entry,
-    renderHostError: route.renderHostError,
+  const anchors = buildRouteAnchors(routeKey, pipelineStageRegistry.snapshot());
+  if (
+    active !== undefined
+    && sameRouteAnchors(active.anchors, anchors)
+    && (
+      dynamicUpstreamDispatch
+      || active.upstreamVersion === upstreamVersion
+      || sameBakedUpstreamOps(active.bakedOps)
+    )
+  ) {
+    active.stageVersion = stageVersion;
+    if (!dynamicUpstreamDispatch) {
+      active.upstreamVersion = upstreamVersion;
+    }
+    return active.compiled;
+  }
+
+  if (isEmptyRouteAnchors(anchors)) {
+    const baseline = baselineHttpRoutes.get(routeKey);
+    if (
+      baseline !== undefined
+      && (
+        dynamicUpstreamDispatch
+        || baseline.upstreamVersion === upstreamVersion
+        || sameBakedUpstreamOps(baseline.bakedOps)
+      )
+    ) {
+      if (!dynamicUpstreamDispatch) {
+        baseline.upstreamVersion = upstreamVersion;
+      }
+      activeHttpRoutes.set(routeKey, {
+        anchors: EMPTY_ROUTE_PLUGIN_ANCHORS,
+        compiled: baseline.compiled,
+        bakedOps: baseline.bakedOps,
+        stageVersion,
+        upstreamVersion: baseline.upstreamVersion,
+      });
+      return baseline.compiled;
+    }
+
+    const fresh = compileHttpRoute(routeKey, EMPTY_ROUTE_PLUGIN_ANCHORS, 'http-route');
+    baselineHttpRoutes.set(routeKey, {
+      compiled: fresh.compiled,
+      bakedOps: fresh.bakedOps,
+      upstreamVersion,
+    });
+    activeHttpRoutes.set(routeKey, {
+      anchors: EMPTY_ROUTE_PLUGIN_ANCHORS,
+      compiled: fresh.compiled,
+      bakedOps: fresh.bakedOps,
+      stageVersion,
+      upstreamVersion,
+    });
+    return fresh.compiled;
+  }
+
+  const fresh = compileHttpRoute(routeKey, anchors, 'http-route');
+  activeHttpRoutes.set(routeKey, {
+    anchors,
+    compiled: fresh.compiled,
+    bakedOps: fresh.bakedOps,
+    stageVersion,
+    upstreamVersion,
+  });
+  return fresh.compiled;
+};
+
+export interface PluginPipelineStageCompileFailure {
+  readonly routeKey: DataPlanePipelineRouteKey;
+  readonly error: unknown;
+}
+
+export interface PluginPipelineStageValidationResult {
+  readonly failures: readonly PluginPipelineStageCompileFailure[];
+  adopt(): void;
+}
+
+export const validatePluginPipelineStagesForDataPlane = (
+  pluginId: string,
+  candidateStages: readonly RegisteredPluginPipelineStage[],
+): PluginPipelineStageValidationResult => {
+  if (candidateStages.length === 0) {
+    return { failures: [], adopt: () => {} };
+  }
+
+  const affectedRouteSet = new Set<DataPlanePipelineRouteKey>();
+  for (const stage of candidateStages) {
+    if (stage.routes === undefined) {
+      for (const routeKey of DATA_PLANE_PIPELINE_ROUTE_KEYS) {
+        affectedRouteSet.add(routeKey);
+      }
+      break;
+    }
+    for (const routeKey of stage.routes) {
+      affectedRouteSet.add(routeKey);
+    }
+  }
+
+  // Validate every affected route against both the merged overlay (catching
+  // cross-plugin consume conflicts and producing the adoptable active graph)
+  // and the plugin's standalone overlay whenever other plugins also contribute
+  // to that route (preventing hidden dependence on another plugin's `provides`).
+  const upstreamVersion = upstreamRegistry.getVersion();
+  const standaloneSnapshot = pipelineStageRegistry.standaloneOverlay(candidateStages);
+  const mergedSnapshot = pipelineStageRegistry.withCandidateOverlay(pluginId, candidateStages);
+  const failures: PluginPipelineStageCompileFailure[] = [];
+  const stagedRoutes = new Map<
+    DataPlanePipelineRouteKey,
+    {
+      readonly anchors: RoutePluginAnchors;
+      readonly compiled: CompiledGatewayHttpRoute;
+      readonly bakedOps: BakedUpstreamOpTargets;
+    }
+  >();
+
+  for (const routeKey of DATA_PLANE_PIPELINE_ROUTE_KEYS) {
+    if (!affectedRouteSet.has(routeKey)) continue;
+    const standaloneAnchors = buildRouteAnchors(routeKey, standaloneSnapshot);
+    const mergedAnchors = buildRouteAnchors(routeKey, mergedSnapshot);
+    try {
+      const merged = compileHttpRoute(routeKey, mergedAnchors, 'http-route');
+      if (!sameRouteAnchors(standaloneAnchors, mergedAnchors)) {
+        compileHttpRoute(routeKey, standaloneAnchors, 'preflight-stage-standalone');
+      }
+      stagedRoutes.set(routeKey, {
+        anchors: mergedAnchors,
+        compiled: merged.compiled,
+        bakedOps: merged.bakedOps,
+      });
+    } catch (error) {
+      failures.push({ routeKey, error });
+    }
+  }
+
+  return {
+    failures,
+    adopt: (): void => {
+      if (failures.length > 0) return;
+      const stageVersion = pipelineStageRegistry.getVersion();
+      for (const [routeKey, staged] of stagedRoutes) {
+        activeHttpRoutes.set(routeKey, {
+          anchors: staged.anchors,
+          compiled: staged.compiled,
+          bakedOps: staged.bakedOps,
+          stageVersion,
+          upstreamVersion,
+        });
+      }
+    },
   };
-  cachedHttpRoutes.set(routeKey, { compiled, bakedOps, upstreamVersion });
-  return compiled;
 };
 
 interface CachedSlotEntry<Req, Res, S> {
@@ -611,7 +843,8 @@ const getCompiledUpstreamBranch = <Op extends ProtocolOp>(
 setDynamicUpstreamBranchResolver(getCompiledUpstreamBranch);
 
 export const resetCompiledDataPlaneForTesting = (): void => {
-  cachedHttpRoutes.clear();
+  baselineHttpRoutes.clear();
+  activeHttpRoutes.clear();
   for (const slot of Object.values(subRequestSlots)) {
     slot.reset();
   }

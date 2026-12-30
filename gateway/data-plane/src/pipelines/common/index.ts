@@ -64,6 +64,10 @@ export {
   type StreamUsageAccumulator,
 } from './lib/metering.ts';
 export {
+  EMPTY_ROUTE_PLUGIN_ANCHORS,
+  type RoutePluginAnchors,
+} from '../plugins/contracts.ts';
+export {
   SSE_COMMENT_KEEP_ALIVE_FRAME,
   type SseStreamHandlers,
 } from './lib/sse-stream.ts';

@@ -6,8 +6,11 @@ import {
   gatewaySpace,
   INBOUND_HTTP_RESPONSE,
   runFailoverStage,
+  type RoutePluginAnchors,
 } from '../../../common/index.ts';
-import { geminiRpcErrorPayload } from '../../../common/lib/gemini-errors.ts';
+import {
+  geminiRpcErrorPayload,
+} from '../../../common/lib/gemini-errors.ts';
 import { anthropicMessagesCountTokensTarget } from '../../anthropic-messages/target.ts';
 import {
   affinityCodecFor,
@@ -42,7 +45,9 @@ const encodeGeminiGenerateContentCountTokensResponseStage = createEncodeProtocol
   ),
 });
 
-export const geminiGenerateContentCountTokensPipeline = compose({
+export const buildGeminiGenerateContentCountTokensPipeline = (
+  anchors: Pick<RoutePluginAnchors, 'afterParse' | 'afterRouting' | 'perAttempt'>,
+) => compose({
   name: 'gateway:gemini-generate-content-count-tokens',
   spaces: [gatewaySpace, protocolOpSpaces.geminiGenerateContentCountTokens],
   request: {
@@ -55,6 +60,7 @@ export const geminiGenerateContentCountTokensPipeline = compose({
   stages: [
     createReadHttpRequestStage(GEMINI_COUNT_TOKENS_PAYLOAD_SPILL_SCHEMA),
     parseGeminiGenerateContentCountTokensHttpStage,
+    ...anchors.afterParse,
     encodeGeminiGenerateContentCountTokensResponseStage,
     createResolveCandidatesStage({
       kind: 'generation',
@@ -67,8 +73,10 @@ export const geminiGenerateContentCountTokensPipeline = compose({
       unwrap: (payload, scope) => unwrapGeminiGenerateContentAffinity(payload, affinityCodecFor(scope.services.auth)),
       routingUnavailableError: geminiGenerateContentRoutingUnavailableError,
     }),
+    ...anchors.afterRouting,
     applyTranslationDumpStage,
     runFailoverStage,
+    ...anchors.perAttempt,
     createProjectAffinityIngressStage('geminiGenerateContentCountTokens', {
       project: projectGeminiGenerateContentAffinityIngress,
     }),

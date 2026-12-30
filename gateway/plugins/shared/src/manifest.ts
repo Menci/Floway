@@ -23,6 +23,41 @@ export const formatPluginArchiveFilename = (pluginId: string, version: string): 
 export const PLUGIN_MANIFEST_SCHEMA_VERSION = 2 as const;
 export const HOST_CONTRACT_EPOCH = 2 as const;
 
+export const PIPELINE_STAGE_ANCHORS = [
+  'before-read-body',
+  'after-parse',
+  'after-routing',
+  'per-attempt',
+] as const;
+
+export type PipelineStageAnchor = (typeof PIPELINE_STAGE_ANCHORS)[number];
+
+export const DATA_PLANE_PIPELINE_ROUTE_KEYS = [
+  'alphaSearch',
+  'openaiChatCompletions',
+  'openaiResponses',
+  'openaiResponsesCompact',
+  'openaiResponsesInputTokens',
+  'anthropicMessages',
+  'anthropicMessagesCountTokens',
+  'geminiGenerateContent',
+  'openaiEmbeddings',
+  'openaiCompletions',
+  'openaiImagesGenerations',
+  'openaiImagesEdits',
+  'openaiAudioSpeech',
+  'openaiAudioTranscriptions',
+  'cohereV1Rerank',
+  'cohereV2Rerank',
+  'jinaV1Rerank',
+  'voyageV1Rerank',
+  'typesafeSystemOne',
+  'openAiDecisions',
+  'geminiDecisions',
+] as const;
+
+export type DataPlanePipelineRouteKey = (typeof DATA_PLANE_PIPELINE_ROUTE_KEYS)[number];
+
 const isOwnedNamespacedContributionId = (pluginId: string, contributionId: string): boolean =>
   parseOwnedContributionSlug(pluginId, contributionId) !== null;
 
@@ -110,6 +145,20 @@ const pluginModelsCatalogContributionsSchema = z.object({
   { message: 'contributions.modelsCatalog.formatters contains duplicate formatter ids' },
 );
 
+const uniquePipelineRoutesSchema = z.array(z.enum(DATA_PLANE_PIPELINE_ROUTE_KEYS)).min(1).refine(
+  routes => new Set(routes).size === routes.length,
+  { message: 'Pipeline stage routes must not contain duplicate entries' },
+);
+
+const pluginPipelineStageContributionSchema = z.object({
+  id: z.string().refine(
+    isNamespacedContributionId,
+    'Pipeline stage id must be "<pluginId>:<slug>"',
+  ),
+  anchor: z.enum(PIPELINE_STAGE_ANCHORS),
+  routes: uniquePipelineRoutesSchema.exactOptional(),
+  order: z.number().int().exactOptional(),
+}).strict();
 const pluginScheduledJobContributionSchema = z.object({
   id: z.string().refine(
     isNamespacedContributionId,
@@ -125,6 +174,9 @@ const pluginContributionsSchema = z.object({
   upstreams: z.array(pluginUpstreamContributionSchema).exactOptional(),
   customModelMetadata: pluginCustomModelMetadataContributionSchema.exactOptional(),
   modelsCatalog: pluginModelsCatalogContributionsSchema.exactOptional(),
+  pipelineStages: z.array(pluginPipelineStageContributionSchema)
+    .min(1, 'contributions.pipelineStages must contain at least one stage when provided')
+    .exactOptional(),
   scheduledJobs: z.array(pluginScheduledJobContributionSchema)
     .min(1, 'contributions.scheduledJobs must contain at least one job when provided')
     .exactOptional(),
@@ -139,6 +191,16 @@ const pluginContributionsSchema = z.object({
       code: 'custom',
       path: ['upstreams'],
       message: 'contributions.upstreams contains duplicate upstream kinds',
+    });
+  }
+  if (
+    contributions.pipelineStages !== undefined
+    && !hasUniqueKeys(contributions.pipelineStages, stage => stage.id)
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['pipelineStages'],
+      message: 'contributions.pipelineStages contains duplicate stage ids',
     });
   }
   if (
@@ -222,6 +284,25 @@ export const validatePluginContributions = (
     });
   }
 
+  const pipelineStages = contributions.pipelineStages ?? [];
+  if (pipelineStages.length > 0 && !entries.hasServer) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['contributions', 'pipelineStages'],
+      message: 'contributions.pipelineStages requires a server entry',
+    });
+  }
+  for (const [index, stage] of pipelineStages.entries()) {
+    if (!isNamespacedContributionId(stage.id)) continue;
+    if (!isOwnedNamespacedContributionId(pluginId, stage.id)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['contributions', 'pipelineStages', index, 'id'],
+        message: `Pipeline stage id "${stage.id}" must be namespaced as "${pluginId}:<slug>".`,
+      });
+    }
+  }
+
   const scheduledJobs = contributions.scheduledJobs ?? [];
   if (scheduledJobs.length > 0 && !entries.hasServer) {
     ctx.addIssue({
@@ -302,6 +383,12 @@ export interface PluginModelsCatalogContributions {
   readonly transforms?: readonly PluginModelsCatalogContributionEntry[];
   readonly formatters?: readonly PluginModelsCatalogContributionEntry[];
 }
+export interface PluginPipelineStageContribution {
+  readonly id: string;
+  readonly anchor: PipelineStageAnchor;
+  readonly routes?: readonly DataPlanePipelineRouteKey[];
+  readonly order?: number;
+}
 export interface PluginScheduledJobContribution {
   /** Namespaced job identifier (`<pluginId>:<slug>`), matched during server `setup(ctx)`. */
   readonly id: string;
@@ -312,6 +399,7 @@ export interface PluginContributions {
   readonly upstreams?: readonly PluginUpstreamContribution[];
   readonly customModelMetadata?: PluginCustomModelMetadataContribution;
   readonly modelsCatalog?: PluginModelsCatalogContributions;
+  readonly pipelineStages?: readonly PluginPipelineStageContribution[];
   readonly scheduledJobs?: readonly PluginScheduledJobContribution[];
   readonly controlRoutes?: PluginControlRoutesContribution;
   readonly panel?: PluginPanelContribution;
@@ -320,6 +408,7 @@ export interface PluginContributionsInput {
   readonly upstreams?: readonly PluginUpstreamContribution[];
   readonly customModelMetadata?: PluginCustomModelMetadataContribution;
   readonly modelsCatalog?: PluginModelsCatalogContributions;
+  readonly pipelineStages?: readonly PluginPipelineStageContribution[];
   readonly scheduledJobs?: readonly PluginScheduledJobContribution[];
   readonly controlRoutes?: PluginControlRoutesContributionInput;
   readonly panel?: PluginPanelContribution;

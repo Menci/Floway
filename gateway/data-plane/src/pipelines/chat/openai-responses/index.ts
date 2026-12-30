@@ -32,7 +32,7 @@ import { OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA } from '@floway-dev/protocols/ope
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
 export const openaiResponsesRoute = defineHttpRoute(
-  compose({
+  anchors => compose({
     name: 'gateway:openai-responses',
     spaces: [
       gatewaySpace,
@@ -41,8 +41,10 @@ export const openaiResponsesRoute = defineHttpRoute(
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
+      ...anchors.beforeReadBody,
       createReadHttpRequestStage(OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA),
       parseOpenAIResponsesHttpStage,
+      ...anchors.afterParse,
       encodeOpenAIResponsesResponseStage,
       createInboundEarlyStreamStage('openaiResponses', {
         toErrorEvent: operationErrorToOpenAIResponsesErrorEvent,
@@ -51,7 +53,7 @@ export const openaiResponsesRoute = defineHttpRoute(
       completeOpenAIResponsesResourceStage,
       manageOpenAIResponsesHttpSessionStage,
       serializeOpenAIResponsesStreamItemsStage,
-      ...openaiResponsesRoutingStages(),
+      ...openaiResponsesRoutingStages(anchors),
       openaiResponsesDispatchTail,
     ],
   }),
@@ -61,7 +63,7 @@ export const openaiResponsesRoute = defineHttpRoute(
 export { openaiResponsesInputTokensRoute } from './input-tokens/index.ts';
 
 export const openaiResponsesCompactRoute = defineHttpRoute(
-  compose({
+  anchors => compose({
     name: 'gateway:openai-responses-compact',
     spaces: [
       gatewaySpace,
@@ -70,12 +72,14 @@ export const openaiResponsesCompactRoute = defineHttpRoute(
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
+      ...anchors.beforeReadBody,
       createReadHttpRequestStage(OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA),
       parseOpenAIResponsesCompactHttpStage,
+      ...anchors.afterParse,
       encodeOpenAIResponsesCompactResponseStage,
       collectOpenAIResponsesCompactStreamStage,
       manageOpenAIResponsesHttpSessionStage,
-      ...openaiResponsesRoutingStages('gateway:openai-responses-compact'),
+      ...openaiResponsesRoutingStages(anchors, 'gateway:openai-responses-compact'),
       openaiResponsesDispatchTail,
     ],
   }),

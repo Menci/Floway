@@ -383,6 +383,116 @@ describe('parsePluginManifest', () => {
     })).toThrow();
   });
 
+  test('parses valid pipelineStages contributions and rejects invalid anchors, routes, orders, empty arrays, missing server entry, ownership, and duplicates', () => {
+    const parsed = parsePluginManifest({
+      ...validManifest(),
+      contributions: {
+        pipelineStages: [
+          {
+            id: 'acme.custom-upstream:body-limit',
+            anchor: 'before-read-body',
+            order: -10,
+          },
+          {
+            id: 'acme.custom-upstream:patch-model',
+            anchor: 'after-parse',
+            routes: ['openaiChatCompletions', 'anthropicMessages', 'openaiResponsesInputTokens', 'openaiAudioSpeech'],
+          },
+        ],
+      },
+    });
+    expect(parsed.contributions.pipelineStages).toHaveLength(2);
+    expect(parsed.contributions.pipelineStages?.[0]?.routes).toBeUndefined();
+    expect(parsed.contributions.pipelineStages?.[1]?.routes).toEqual([
+      'openaiChatCompletions',
+      'anthropicMessages',
+      'openaiResponsesInputTokens',
+      'openaiAudioSpeech',
+    ]);
+
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: {
+        pipelineStages: [],
+      },
+    })).toThrow();
+
+    const { server: _omittedServer, ...webOnlyBase } = validManifest();
+    expect(() => parsePluginManifest({
+      ...webOnlyBase,
+      contributions: {
+        pipelineStages: [{ id: 'acme.custom-upstream:body-limit', anchor: 'before-read-body' }],
+      },
+    })).toThrow();
+
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: {
+        pipelineStages: [{ id: 'body-limit', anchor: 'before-read-body' }],
+      },
+    })).toThrow();
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: {
+        pipelineStages: [{ id: 'other.plugin:body-limit', anchor: 'before-read-body' }],
+      },
+    })).toThrow();
+
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: {
+        pipelineStages: [
+          { id: 'acme.custom-upstream:dup', anchor: 'before-read-body' },
+          { id: 'acme.custom-upstream:dup', anchor: 'after-parse' },
+        ],
+      },
+    })).toThrow();
+
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: {
+        pipelineStages: [{ id: 'acme.custom-upstream:bad-anchor', anchor: 'before-parse' }],
+      },
+    })).toThrow();
+
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: {
+        pipelineStages: [{ id: 'acme.custom-upstream:empty-routes', anchor: 'after-parse', routes: [] }],
+      },
+    })).toThrow();
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: {
+        pipelineStages: [{
+          id: 'acme.custom-upstream:unknown-route',
+          anchor: 'after-parse',
+          routes: ['unknownRoute'],
+        }],
+      },
+    })).toThrow();
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: {
+        pipelineStages: [{
+          id: 'acme.custom-upstream:dup-route',
+          anchor: 'after-parse',
+          routes: ['openaiChatCompletions', 'openaiChatCompletions'],
+        }],
+      },
+    })).toThrow();
+
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: {
+        pipelineStages: [{
+          id: 'acme.custom-upstream:bad-order-float',
+          anchor: 'after-parse',
+          order: 1.5,
+        }],
+      },
+    })).toThrow();
+  });
   test('accepts inline PluginLocalizedText maps on name, description, and upstream displayName and rejects invalid values', () => {
     const localized = parsePluginManifest({
       ...validManifest(),

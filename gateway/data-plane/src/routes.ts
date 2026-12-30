@@ -10,9 +10,9 @@ import {
   getCompiledHttpRoute,
   getCompiledWebSocketPipeline,
   getHttpRouteHostErrorRenderer,
-  type HttpRouteKey,
 } from './pipelines/compiled.ts';
 import { PUBLIC_DATA_PLANE_ROUTES, type PublicDataPlaneRoute } from '@floway-dev/gateway-contracts';
+import type { DataPlanePipelineRouteKey } from '@floway-dev/gateway-plugins-shared';
 import {
   gatewayRuntimeBindingsFromContext,
   type AuthedContext,
@@ -59,20 +59,31 @@ export const mountDataPlane = (
     for (const path of route.paths) app.on(route.method, path, auth, handler);
   };
 
-  // Resolve routes per request so mounting stays lazy and exact-dependency
-  // per-route caches reflect registry updates automatically.
+  // Resolve routes per request (after `withPluginLease` activates any lazy
+  // plugins) so mounting stays lazy and exact-dependency per-route caches
+  // reflect registry updates automatically.
   const mountPipelineHttp = (
     route: PublicDataPlaneRoute,
-    routeKey: HttpRouteKey,
+    routeKey: DataPlanePipelineRouteKey,
   ) => {
     const resolveRenderHostError = () => getHttpRouteHostErrorRenderer(routeKey);
     mountRoute(route, resolveRenderHostError, c => {
-      const compiledRoute = getCompiledHttpRoute(routeKey, {
-        dynamicUpstreamDispatch: withUpstreamKind !== undefined,
-      });
-      return servePipelineHttp(
-        c,
-        withUpstreamKind === undefined ? compiledRoute : { ...compiledRoute, withUpstreamKind },
+      const serve = () => {
+        const compiledRoute = getCompiledHttpRoute(routeKey, {
+          dynamicUpstreamDispatch: withUpstreamKind !== undefined,
+        });
+        return servePipelineHttp(
+          c,
+          withUpstreamKind === undefined ? compiledRoute : { ...compiledRoute, withUpstreamKind },
+        );
+      };
+      if (withPluginLease === undefined) {
+        return serve();
+      }
+      return withPluginLease(
+        { pipelineStages: [routeKey] },
+        gatewayRuntimeBindingsFromContext(c),
+        serve,
       );
     });
   };

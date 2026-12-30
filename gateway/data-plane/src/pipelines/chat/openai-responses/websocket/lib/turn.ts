@@ -1,5 +1,6 @@
 import {
   decodeInboundWebSocketJson,
+  EMPTY_ROUTE_PLUGIN_ANCHORS,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
@@ -64,7 +65,7 @@ export const openaiResponsesWebSocketTurnPipeline = compose({
   response: GATEWAY_CORE_RESPONSE,
   stages: [
     serializeOpenAIResponsesStreamItemsStage,
-    ...openaiResponsesRoutingStages('gateway:openai-responses-websocket'),
+    ...openaiResponsesRoutingStages(EMPTY_ROUTE_PLUGIN_ANCHORS, 'gateway:openai-responses-websocket'),
     answerOpenAIResponsesWebSocketWarmupStage,
     openaiResponsesDispatchTail,
   ],

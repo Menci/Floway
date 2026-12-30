@@ -26,11 +26,11 @@ import {
   getCompiledWebSocketPipeline,
   getCompiledWebSocketTurn,
   getDataPlaneCompileStatsForTesting,
-  HTTP_ROUTE_KEYS,
   resetCompiledDataPlaneForTesting,
   resetDataPlaneCompileStatsForTesting,
   validateUpstreamPipelineForDataPlane,
 } from '../../../src/pipelines/compiled.ts';
+import { pipelineStageRegistry } from '../../../src/pipelines/plugins/registry.ts';
 import {
   createTestPipelineEnv,
   makeTestApiKey,
@@ -42,6 +42,7 @@ import {
 } from './test-fixtures.ts';
 import { MODEL_CATALOG_REVISION, type GatewayModelCandidate } from '@floway-dev/gateway-catalog';
 import { DumpAccumulator } from '@floway-dev/gateway-dump';
+import { DATA_PLANE_PIPELINE_ROUTE_KEYS } from '@floway-dev/gateway-plugins-shared';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import {
   compile,
@@ -945,8 +946,9 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     expect(errorCalls).toBe(0);
   });
 
-  it('compiles routes, sub-requests, and WebSocket pipelines by exact upstream op dependency', () => {
+  it('compiles routes, sub-requests, and WebSocket pipelines by exact dependency and restores retained baselines with zero recompiles', () => {
     createTestPipelineEnv();
+    pipelineStageRegistry.clearAllForTesting();
     resetCompiledDataPlaneForTesting();
 
     const makeRerankPipeline = (name: string) =>
@@ -985,6 +987,40 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       const ws = getCompiledWebSocketPipeline();
       const wsTurn = getCompiledWebSocketTurn();
 
+      // Adding a stage on `openaiEmbeddings` leaves unrelated HTTP routes,
+      // sub-requests, WebSocket, and WebSocket-turn at zero recompiles.
+      pipelineStageRegistry.setPluginOverlay('test.noop', [{
+        id: 'test.noop:after-parse',
+        anchor: 'after-parse',
+        routes: ['openaiEmbeddings'],
+        order: 0,
+        step: defineStep({
+          name: 'test.noop:after-parse',
+          execute: async (req, scope) => await scope.next(req),
+        }),
+      }]);
+      resetDataPlaneCompileStatsForTesting();
+
+      expect(getCompiledHttpRoute('openaiChatCompletions')).toBe(chat);
+      expect(getCompiledSubRequest('alphaSearch')).toBe(alphaSub);
+      expect(getCompiledWebSocketPipeline()).toBe(ws);
+      expect(getCompiledWebSocketTurn()).toBe(wsTurn);
+      expect(getDataPlaneCompileStatsForTesting().total).toBe(0);
+
+      const stagedEmbeddings = getCompiledHttpRoute('openaiEmbeddings');
+      expect(stagedEmbeddings).not.toBe(embeddings);
+      expect(getDataPlaneCompileStatsForTesting()).toMatchObject({
+        total: 1,
+        byKind: { 'http-route': 1 },
+      });
+      expect(getDataPlaneCompileStatsForTesting().byTarget.get('http-route:openaiEmbeddings')).toBe(1);
+
+      // Removing the stage restores the retained `openaiEmbeddings` baseline with 0 recompiles.
+      pipelineStageRegistry.clearPluginOverlay('test.noop');
+      resetDataPlaneCompileStatsForTesting();
+      expect(getCompiledHttpRoute('openaiEmbeddings')).toBe(embeddings);
+      expect(getDataPlaneCompileStatsForTesting().total).toBe(0);
+
       // Adding/removing an upstream implementing only `rerank` causes 0 recompiles
       // on `openaiChatCompletions`, sub-requests, and WebSocket pipelines.
       const rerankOnly = makeTestUpstreamRegistration('rerank-only', {
@@ -1019,21 +1055,23 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       expect(getCompiledSubRequest('alphaSearch')).not.toBe(alphaSub);
 
       resetDataPlaneCompileStatsForTesting();
-      for (const routeKey of HTTP_ROUTE_KEYS) {
+      for (const routeKey of DATA_PLANE_PIPELINE_ROUTE_KEYS) {
         expect(getCompiledHttpRoute(routeKey).entry).toBeDefined();
       }
       expect(getDataPlaneCompileStatsForTesting()).toMatchObject({
-        total: HTTP_ROUTE_KEYS.length,
-        byKind: { 'http-route': HTTP_ROUTE_KEYS.length },
+        total: DATA_PLANE_PIPELINE_ROUTE_KEYS.length,
+        byKind: { 'http-route': DATA_PLANE_PIPELINE_ROUTE_KEYS.length },
       });
     } finally {
       upstreamRegistry.clearPluginOverlay('rerank-only-plugin');
+      pipelineStageRegistry.clearAllForTesting();
       resetCompiledDataPlaneForTesting();
     }
   });
 
   it('dynamicUpstreamDispatch skips outer recompiles on upstream churn and compiles only affected upstream-branch ops', async () => {
     const env = createTestPipelineEnv();
+    pipelineStageRegistry.clearAllForTesting();
     resetCompiledDataPlaneForTesting();
 
     const makeChatPipeline = (name: string, label: string) =>
@@ -1179,6 +1217,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       upstreamRegistry.clearPluginOverlay('chat-lazy-plugin');
       upstreamRegistry.clearPluginOverlay('rerank-lazy-plugin');
       upstreamRegistry.replaceAllForTesting(previousRegistrations);
+      pipelineStageRegistry.clearAllForTesting();
       resetCompiledDataPlaneForTesting();
     }
   });

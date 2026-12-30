@@ -324,6 +324,15 @@ describe('host contract type registry & compatibility evaluation', () => {
     });
     expect(Object.keys(withModelsCatalogWeb)).toEqual(['@floway-dev/gateway-plugins-shared']);
 
+    const withPipelineStagesServer = collectRequiredHostContractTypes('server', {
+      pipelineStages: [{ id: 'acme.demo:guard', anchor: 'before-read-body' }],
+    });
+    expect(Object.keys(withPipelineStagesServer).sort()).toEqual([
+      '@floway-dev/gateway-data-plane/pipeline-stages',
+      '@floway-dev/gateway-plugins-shared',
+    ]);
+    expect(withPipelineStagesServer['@floway-dev/gateway-data-plane/pipeline-stages']?.has('PluginPipelineStep')).toBe(true);
+
     const withScheduledJobsServer = collectRequiredHostContractTypes('server', {
       scheduledJobs: [{ id: 'acme.demo:tick', intervalMs: 60_000 }],
     });

@@ -72,14 +72,16 @@ const forceOpenAICompletionsStreamUsageStage = defineStep({
 // OpenAI Completions is never a cross-protocol translation target, so its
 // pipeline dispatches directly to the upstream without target routing.
 export const openaiCompletionsRoute = defineHttpRoute(
-  compose({
+  anchors => compose({
     name: 'gateway:openai-completions',
     spaces: [gatewaySpace, protocolOpSpaces.openaiCompletions, openaiStreamUsageSpace],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
+      ...anchors.beforeReadBody,
       readHttpRequestStage,
       parseOpenAICompletionsHttpStage,
+      ...anchors.afterParse,
       encodeOpenAICompletionsResponseStage,
       createEarlyStreamStage('openaiCompletions', {
         toErrorEvent: operationErrorToOpenAIErrorEvent,
@@ -97,7 +99,9 @@ export const openaiCompletionsRoute = defineHttpRoute(
         unsupportedModelError: modelId =>
           localApiError(400, `Model ${modelId} does not support the /completions endpoint.`),
       }),
+      ...anchors.afterRouting,
       runFailoverStage,
+      ...anchors.perAttempt,
       createRetainOnClientDisconnectStage('openaiCompletions'),
       createRecordMeteringStage('openaiCompletions', {
         operation: 'text_completion',
