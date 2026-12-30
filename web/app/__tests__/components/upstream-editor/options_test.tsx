@@ -331,12 +331,11 @@ describe('UpstreamOptionsEditor', () => {
     expect(onChangeSpy).toHaveBeenLastCalledWith({ anthropicMessagesTargetProtocol: 'openaiResponses' });
   });
 
-  it('displays Auto (Default) and upstream-scoped copy at upstream scope when heterogeneous models disagree on default targets', () => {
+  it('always displays Auto (Default) and upstream-scoped copy at upstream scope even when models share a single default target', () => {
     renderInApp(
       <StatefulOptionsEditor
         modelProfiles={[
           { kind: 'generation', endpoints: { openaiChatCompletions: {}, openaiResponses: {} } },
-          { kind: 'generation', endpoints: { openaiChatCompletions: {}, geminiGenerateContent: {} } },
         ]}
         scope="upstream"
       />,
