@@ -1,12 +1,12 @@
 import {
   parse as parseJs,
+  type AnyNode,
   type ArrowFunctionExpression,
   type ExportDefaultDeclaration,
   type Expression,
   type FunctionDeclaration,
   type FunctionExpression,
   type Program,
-  type ReturnStatement,
 } from 'acorn';
 import { unzipSync } from 'fflate';
 
@@ -174,14 +174,16 @@ const SKIPPED_RETURN_SUBTREE_TYPES = new Set([
 
 const AST_METADATA_KEYS = new Set(['type', 'start', 'end', 'loc', 'range']);
 
-const pushAstChildren = (node: object, stack: unknown[]): void => {
+const isAcornNode = (value: unknown): value is AnyNode => isEstreeNode(value);
+
+const pushAstChildren = (node: object, stack: AnyNode[]): void => {
   for (const [key, child] of Object.entries(node)) {
     if (AST_METADATA_KEYS.has(key)) continue;
     if (Array.isArray(child)) {
       for (const item of child) {
-        if (isEstreeNode(item)) stack.push(item);
+        if (isAcornNode(item)) stack.push(item);
       }
-    } else if (isEstreeNode(child)) {
+    } else if (isAcornNode(child)) {
       stack.push(child);
     }
   }
@@ -226,27 +228,26 @@ const detectMissingSetupExport = (factoryDecl: FactoryFunctionNode): boolean => 
     return isStaticObjectWithoutSetup(body);
   }
 
-  const returnArgs: Array<Expression | null | undefined> = [];
-  const stack: unknown[] = [...body.body];
+  let sawReturn = false;
+  const stack: AnyNode[] = [...body.body];
   while (stack.length > 0) {
-    const current = stack.pop();
-    if (!isEstreeNode(current)) continue;
+    const current = stack.pop()!;
     if (SKIPPED_RETURN_SUBTREE_TYPES.has(current.type)) continue;
     if (current.type === 'ReturnStatement') {
-      returnArgs.push((current as unknown as ReturnStatement).argument);
+      if (!isStaticObjectWithoutSetup(current.argument)) return false;
+      sawReturn = true;
       continue;
     }
     pushAstChildren(current, stack);
   }
 
-  return returnArgs.length > 0 && returnArgs.every(isStaticObjectWithoutSetup);
+  return sawReturn;
 };
 
-const detectTopLevelAwait = (root: unknown): boolean => {
-  const stack: unknown[] = [root];
+const detectTopLevelAwait = (root: Program): boolean => {
+  const stack: AnyNode[] = [root];
   while (stack.length > 0) {
-    const current = stack.pop();
-    if (!isEstreeNode(current)) continue;
+    const current = stack.pop()!;
     if (SKIPPED_TLA_SUBTREE_TYPES.has(current.type)) continue;
     if (
       current.type === 'AwaitExpression'
@@ -259,8 +260,10 @@ const detectTopLevelAwait = (root: unknown): boolean => {
       // Computed keys and decorators evaluate at class definition time (module top level);
       // field initializers and method bodies run in nested scopes.
       if (current.computed === true) stack.push(current.key);
-      if (Array.isArray(current.decorators)) {
-        for (const decorator of current.decorators) stack.push(decorator);
+      if ('decorators' in current && Array.isArray(current.decorators)) {
+        for (const decorator of current.decorators) {
+          if (isAcornNode(decorator)) stack.push(decorator);
+        }
       }
       continue;
     }
@@ -413,14 +416,14 @@ export const auditFactoryModuleSource = (
 ): readonly PluginDiagnosticItem[] =>
   collectFactoryAuditDiagnostics(side, entryPath, scanPluginEntryModule(entryPath, source));
 
-export const auditEntryModuleSource = (
+const auditEntryModuleSource = (
   side: PluginSide,
   entryPath: string,
   source: string,
 ): readonly PluginDiagnosticItem[] => {
   const scan = scanPluginEntryModule(entryPath, source);
   const diagnostics = collectFactoryAuditDiagnostics(side, entryPath, scan);
-  if (scan.syntaxErrors.length === 0 && scan.hasDefaultFactory && scan.missingSetupExport) {
+  if (scan.missingSetupExport) {
     diagnostics.push({
       side,
       severity: 'error',

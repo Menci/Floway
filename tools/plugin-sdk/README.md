@@ -1,6 +1,6 @@
 # `@floway-dev/plugin-sdk`
 
-SDK, host ABI fingerprint generator, offline archive verifier, scaffolder, self-hosted SDK packager, and Vite 8 / Rolldown `.flwplg` bundler for Floway plugins (upstream integrations and models catalog filters/formatters).
+SDK, host ABI fingerprint generator, offline archive verifier, scaffolder, self-hosted SDK packager, and Vite 8 / Rolldown `.flwplg` bundler for Floway plugins (upstream integrations and models catalog transforms/formatters).
 
 ## Core Architectural Invariant
 
@@ -36,12 +36,12 @@ Every plugin entry (`src/server/index.ts`, `src/web/index.tsx`) must export a na
 
 ## Models Catalog Contributions (`contributions.modelsCatalog`)
 
-Server plugins may customize data-plane model discovery (distinct from an upstream provider's `catalogMode`) without shipping a `web` entry. Declare non-empty `contributions.modelsCatalog.filters` and/or `contributions.modelsCatalog.formatters` (each `{ id: '<pluginId>:<slug>', order?: number }`, integer `order` defaulting to `0`, ties broken lexicographically by `id`) and register handlers in `export const setup = (ctx: ModelsCatalogPluginContext) => { ... }` (or `ServerPluginContext` for combined upstream + catalog plugins):
+Server plugins may customize data-plane model discovery (distinct from an upstream provider's `catalogMode`) without shipping a `web` entry. Declare non-empty `contributions.modelsCatalog.transforms` and/or `contributions.modelsCatalog.formatters` (each `{ id: '<pluginId>:<slug>', order?: number }`, integer `order` defaulting to `0`, ties broken lexicographically by `id`) and register handlers in `export const setup = (ctx: ModelsCatalogPluginContext) => { ... }` (or `ServerPluginContext` for combined upstream + catalog plugins):
 
-- **Filter routes (6 routes; NOT `/api/models`)**: `GET /v1/models`, `GET /models`, `GET /v1beta/models`, `GET /azure-api.codex/models`, `GET /v1beta/models/:modelId`, and `GET /v1/models/:modelId`.
+- **Transform routes (6 routes; NOT `/api/models`)**: `GET /v1/models`, `GET /models`, `GET /v1beta/models`, `GET /azure-api.codex/models`, `GET /v1beta/models/:modelId`, and `GET /v1/models/:modelId`.
 - **Formatter routes (4 list routes only; NOT `:modelId`)**: `GET /v1/models`, `GET /models`, `GET /v1beta/models`, and `GET /azure-api.codex/models`.
-- **Contract**: `formatter.match(ctx)` must return a synchronous `boolean` (non-boolean returns throw). Filters receive `readonly Readonly<PublicModel>[]` (clone models and nested objects before editing); after all filters run, the host recomputes `first_id` and `last_id` on `PublicModelsResponse`. The winning formatter's returned `Response` is passed through verbatim. Filter/formatter errors surface as HTTP `502` (Gemini `UNAVAILABLE` on `:modelId` routes and for Gemini clients on list routes, `internal_error` debug envelope for Pi/OMP clients on list routes, and `api_error` for other list callers), and a filtered-out `:modelId` lookup returns `404` (`NOT_FOUND`).
-- **Context isolation**: `ctx.user` (`ModelsCatalogUser`) and `ctx.apiKey` (`ModelsCatalogApiKey`) are frozen public DTOs with no credentials; auth/sensitive headers and `?key=` query parameters are stripped; every plugin invocation (`formatter.match`, each `filter`, `formatter.format`) receives its own fresh `Headers` and `URL` clone.
+- **Contract**: `formatter.match(ctx)` must return a synchronous `boolean` (non-boolean returns throw). Transforms receive `readonly Readonly<PublicModel>[]` (clone models and nested objects before editing). A matched formatter receives the transformed `readonly Readonly<PublicModel>[]` directly (`format(models, ctx)`) and its returned `Response` is passed through verbatim; when no plugin formatter matches, built-in serializers recompute envelope metadata (`first_id` and `last_id` on OpenAI/Anthropic responses) from the transformed models. Transform/formatter errors surface as HTTP `502` (Gemini `UNAVAILABLE` on `:modelId` routes and for Gemini clients on list routes, `internal_error` debug envelope for Pi/OMP clients on list routes, and `api_error` for other list callers), and a removed `:modelId` lookup returns `404` (`NOT_FOUND`).
+- **Context & isolation**: `ModelsCatalogRequestContext` extends `PluginServerContext` (`pluginId`, `kv`, `files`) and adds `signal: AbortSignal` (the request's abort signal). `ctx.user` (`ModelsCatalogUser`) and `ctx.apiKey` (`ModelsCatalogApiKey`) are frozen public DTOs with no credentials; auth/sensitive headers and `?key=` query parameters are stripped; every plugin invocation (`formatter.match`, each `transform`, `formatter.format`) receives its owning plugin's bound `PluginServerContext` plus a fresh `Headers` and `URL` clone.
 
 ```ts
 // floway.plugin.ts (server-only; web omitted)
@@ -51,10 +51,10 @@ export default defineFlowayPlugin({
   id: 'acme.catalog-curator',
   name: 'Acme Catalog Curator',
   version: '0.1.0',
-  description: 'Filters and formats model listings for Acme clients',
+  description: 'Transforms and formats model listings for Acme clients',
   contributions: {
     modelsCatalog: {
-      filters: [{ id: 'acme.catalog-curator:hide-pro', order: 10 }],
+      transforms: [{ id: 'acme.catalog-curator:hide-pro', order: 10 }],
       formatters: [{ id: 'acme.catalog-curator:acme-feed', order: 10 }],
     },
   },
@@ -67,16 +67,20 @@ export default defineFlowayPlugin({
 import type { ModelsCatalogPluginContext, PublicModel } from '@floway-dev/plugin-sdk';
 
 export const setup = (ctx: ModelsCatalogPluginContext): void => {
-  ctx.registerModelsFilter('acme.catalog-curator:hide-pro', (models, req) =>
-    req.headers.get('x-acme-tier') === 'lite'
-      ? models.filter(m => !m.id.includes('pro')).map((m): PublicModel => ({ ...m, display_name: `[Lite] ${m.display_name}` }))
-      : models);
+  ctx.registerModelsTransform('acme.catalog-curator:hide-pro', async (models, req) => {
+    if (req.signal.aborted || req.headers.get('x-acme-tier') !== 'lite') return models;
+    await req.kv.increment('lite-requests');
+    return models
+      .filter(m => !m.id.includes('pro'))
+      .map((m): PublicModel => ({ ...m, display_name: `[Lite] ${m.display_name}` }));
+  });
 
   ctx.registerModelsFormatter('acme.catalog-curator:acme-feed', {
     match: req => req.headers.get('x-acme-format') === 'v1',
-    format: (catalog, req) => Response.json({
+    format: (models, req) => Response.json({
+      pluginId: req.pluginId,
       tenant: req.user.username,
-      models: catalog.data.map(m => ({ id: m.id, label: m.display_name })),
+      models: models.map(m => ({ id: m.id, label: m.display_name })),
     }),
   });
 };
@@ -131,10 +135,10 @@ import {
   updatePluginSdk,
   uploadPluginArchive,
   type ModelsCatalogApiKey,
-  type ModelsCatalogFilter,
   type ModelsCatalogFormatter,
   type ModelsCatalogPluginContext,
   type ModelsCatalogRequestContext,
+  type ModelsCatalogTransform,
   type ModelsCatalogUser,
   type PluginArchiveCheckResult,
   type PluginBaseContext,
@@ -160,7 +164,6 @@ import {
   type PluginStorageTtlOptions,
   type PublicModel,
   type PublicModelAliasedFrom,
-  type PublicModelsResponse,
   type ServerPluginContext,
   type UpstreamPluginContext,
   type UpstreamWebPluginContext,

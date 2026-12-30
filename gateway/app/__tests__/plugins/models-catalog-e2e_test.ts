@@ -6,7 +6,7 @@ import { createApp } from '../../src/app.ts';
 import { BUILTIN_UPSTREAM_REGISTRATIONS } from '../../src/upstreams/index.ts';
 import { buildCustomUpstreamRecord } from '../test-utils/app.ts';
 import { refreshModels } from '@floway-dev/gateway-catalog';
-import type { ModelsCatalogFilter, ModelsCatalogFormatter } from '@floway-dev/gateway-data-plane';
+import type { ModelsCatalogFormatter, ModelsCatalogTransform } from '@floway-dev/gateway-data-plane';
 import {
   resetCompiledDataPlaneForTesting,
   resetModelsCatalogRegistryForTesting,
@@ -19,8 +19,8 @@ import {
 import {
   HOST_CONTRACT_EPOCH,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
-  type PluginBaseContext,
   type PluginManifest,
+  type PluginServerContext,
 } from '@floway-dev/gateway-plugins-shared';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { createAppTestHarness } from '@floway-dev/gateway-runtime/testing';
@@ -91,10 +91,31 @@ const buildZipArchive = (entries: Readonly<Record<string, string>>): Uint8Array 
   return output;
 };
 
-interface ModelsCatalogSetupContext extends PluginBaseContext {
-  readonly registerModelsFilter: (id: string, filter: ModelsCatalogFilter) => void;
+interface ModelsCatalogSetupContext extends PluginServerContext {
+  readonly registerModelsTransform: (id: string, transform: ModelsCatalogTransform) => void;
   readonly registerModelsFormatter: (id: string, formatter: ModelsCatalogFormatter) => void;
 }
+
+const hideBetaTransform: ModelsCatalogTransform = async (models, ctx) => {
+  await ctx.kv.increment('transform-calls');
+  await ctx.files.put('last-plugin-id.txt', ctx.pluginId);
+  return models.filter(model => model.id !== 'beta-model');
+};
+
+const minimalFormatter: ModelsCatalogFormatter = {
+  match: ctx => ctx.headers.get('x-discovery-profile') === 'minimal',
+  format: async (models, ctx) => {
+    const calls = (await ctx.kv.get<number>('transform-calls'))?.value ?? 0;
+    const markerFile = await ctx.files.get('last-plugin-id.txt');
+    return Response.json({
+      profile: 'minimal',
+      pluginId: ctx.pluginId,
+      calls,
+      marker: markerFile ? new TextDecoder().decode(markerFile.data) : null,
+      ids: models.map(model => model.id),
+    });
+  },
+};
 
 const makePluginArchive = (manifest: PluginManifest): Uint8Array =>
   buildZipArchive({
@@ -127,7 +148,7 @@ afterEach(() => {
 });
 
 describe('modelsCatalog plugin end-to-end with Workers-style lazy leases', () => {
-  test('lazily activates only modelsCatalog plugins on model-discovery routes and restores unfiltered responses on deactivation', async () => {
+  test('lazily activates only modelsCatalog plugins on model-discovery routes, binds scoped ctx.kv/ctx.files, and restores untransformed responses on deactivation', async () => {
     const loadedPluginIds: string[] = [];
     const loader: PluginServerLoader = {
       loadServerModule: async ({ pluginId }) => {
@@ -136,15 +157,8 @@ describe('modelsCatalog plugin end-to-end with Workers-style lazy leases', () =>
           return {
             setup(rawCtx) {
               const ctx = rawCtx as ModelsCatalogSetupContext;
-              ctx.registerModelsFilter('acme.catalog-plugin:hide-beta', models =>
-                models.filter(model => model.id !== 'beta-model'));
-              ctx.registerModelsFormatter('acme.catalog-plugin:minimal', {
-                match: req => req.headers.get('x-discovery-profile') === 'minimal',
-                format: catalog => Response.json({
-                  profile: 'minimal',
-                  ids: catalog.data.map(model => model.id),
-                }),
-              });
+              ctx.registerModelsTransform('acme.catalog-plugin:hide-beta', hideBetaTransform);
+              ctx.registerModelsFormatter('acme.catalog-plugin:minimal', minimalFormatter);
             },
           };
         }
@@ -182,7 +196,7 @@ describe('modelsCatalog plugin end-to-end with Workers-style lazy leases', () =>
       hostCompat: { hostContractEpoch: HOST_CONTRACT_EPOCH },
       contributions: {
         modelsCatalog: {
-          filters: [{ id: 'acme.catalog-plugin:hide-beta' }],
+          transforms: [{ id: 'acme.catalog-plugin:hide-beta' }],
           formatters: [{ id: 'acme.catalog-plugin:minimal' }],
         },
       },
@@ -235,6 +249,9 @@ describe('modelsCatalog plugin end-to-end with Workers-style lazy leases', () =>
         expect(customRes.status).toBe(200);
         expect(await customRes.json()).toEqual({
           profile: 'minimal',
+          pluginId: 'acme.catalog-plugin',
+          calls: 2,
+          marker: 'acme.catalog-plugin',
           ids: ['stable-model'],
         });
 
@@ -247,6 +264,7 @@ describe('modelsCatalog plugin end-to-end with Workers-style lazy leases', () =>
         });
         expect(hiddenGemini.status).toBe(404);
         expect(loadedPluginIds).toEqual(['acme.catalog-plugin']);
+        expect((await repo.pluginStorage.kvGet('acme.catalog-plugin', 'transform-calls', Date.now()))?.valueJson).toBe('3');
 
         await pluginManager.setEnabled('acme.catalog-plugin', false, repo, fileStore);
         expect(pluginManager.getActiveServerPluginIdsForTesting()).toEqual([]);

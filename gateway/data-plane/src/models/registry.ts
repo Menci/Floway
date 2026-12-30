@@ -1,26 +1,39 @@
 import type {
-  ModelsCatalogFilter,
   ModelsCatalogFormatter,
   ModelsCatalogRequestContext,
+  ModelsCatalogTransform,
 } from './contracts.ts';
 import type { PublicModel } from '@floway-dev/gateway-contracts';
+import type { PluginServerContext } from '@floway-dev/plugin-contracts';
 
-interface ModelsCatalogFilterEntry {
+interface ModelsCatalogTransformRegistration {
   readonly id: string;
   readonly order: number;
-  readonly filter: ModelsCatalogFilter;
+  readonly transform: ModelsCatalogTransform;
 }
 
-interface ModelsCatalogFormatterEntry {
+interface ModelsCatalogFormatterRegistration {
   readonly id: string;
   readonly order: number;
   readonly formatter: ModelsCatalogFormatter;
 }
 
-interface ModelsCatalogPluginOverlay {
-  readonly filters: readonly ModelsCatalogFilterEntry[];
-  readonly formatters: readonly ModelsCatalogFormatterEntry[];
+interface ModelsCatalogTransformEntry extends ModelsCatalogTransformRegistration {
+  readonly pluginContext: PluginServerContext;
 }
+
+interface ModelsCatalogFormatterEntry extends ModelsCatalogFormatterRegistration {
+  readonly pluginContext: PluginServerContext;
+}
+
+interface ModelsCatalogPluginOverlay extends Pick<PluginServerContext, 'kv' | 'files'> {
+  readonly transforms: readonly ModelsCatalogTransformRegistration[];
+  readonly formatters: readonly ModelsCatalogFormatterRegistration[];
+}
+
+export type ModelsCatalogRequestContextFactory = (
+  pluginContext: PluginServerContext,
+) => ModelsCatalogRequestContext;
 
 const compareCodeUnits = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -31,11 +44,8 @@ const compareEntries = <T extends { readonly order: number; readonly id: string 
       ? 1
       : compareCodeUnits(left.id, right.id);
 
-const createContributionChannel = <TEntry extends { readonly id: string; readonly order: number }>(
-  kindLabel: 'filter' | 'formatter',
-) => {
+const createContributionChannel = <TEntry extends { readonly id: string; readonly order: number }>() => {
   const byPlugin = new Map<string, readonly TEntry[]>();
-  const ownerById = new Map<string, string>();
   let sorted: readonly TEntry[] = [];
 
   const rebuild = (): void => {
@@ -45,93 +55,73 @@ const createContributionChannel = <TEntry extends { readonly id: string; readonl
     sorted = entries;
   };
 
+  const clear = (pluginId: string): boolean => {
+    if (!byPlugin.delete(pluginId)) return false;
+    rebuild();
+    return true;
+  };
+
   return {
     list: (): readonly TEntry[] => sorted,
-    getOwner: (id: string): string | null => ownerById.get(id) ?? null,
-    validate(pluginId: string, entries: readonly TEntry[]): void {
-      const seen = new Set<string>();
-      for (const entry of entries) {
-        if (seen.has(entry.id)) {
-          throw new Error(`Plugin "${pluginId}" registers duplicate models catalog ${kindLabel} "${entry.id}"`);
-        }
-        const existingOwner = ownerById.get(entry.id);
-        if (existingOwner !== undefined && existingOwner !== pluginId) {
-          throw new Error(
-            `Models catalog ${kindLabel} "${entry.id}" from plugin "${pluginId}" conflicts with plugin "${existingOwner}"`,
-          );
-        }
-        seen.add(entry.id);
-      }
-    },
     replace(pluginId: string, entries: readonly TEntry[]): boolean {
-      const previous = byPlugin.get(pluginId);
-      if (previous !== undefined) {
-        for (const entry of previous) ownerById.delete(entry.id);
-      }
-      if (entries.length === 0) {
-        if (previous === undefined) return false;
-        byPlugin.delete(pluginId);
-        rebuild();
-        return true;
-      }
-      const copy = [...entries];
-      byPlugin.set(pluginId, copy);
-      for (const entry of copy) ownerById.set(entry.id, pluginId);
+      if (entries.length === 0) return clear(pluginId);
+      byPlugin.set(pluginId, entries);
       rebuild();
       return true;
     },
-    clear(pluginId: string): boolean {
-      const previous = byPlugin.get(pluginId);
-      if (previous === undefined) return false;
-      for (const entry of previous) ownerById.delete(entry.id);
-      byPlugin.delete(pluginId);
-      rebuild();
-      return true;
-    },
+    clear,
     reset(): void {
       byPlugin.clear();
-      ownerById.clear();
       sorted = [];
     },
   };
 };
 
-const filterChannel = createContributionChannel<ModelsCatalogFilterEntry>('filter');
-const formatterChannel = createContributionChannel<ModelsCatalogFormatterEntry>('formatter');
+const transformChannel = createContributionChannel<ModelsCatalogTransformEntry>();
+const formatterChannel = createContributionChannel<ModelsCatalogFormatterEntry>();
 
 export const modelsCatalogRegistry = {
-  listFilters: (): readonly ModelsCatalogFilterEntry[] => filterChannel.list(),
+  listTransforms: (): readonly ModelsCatalogTransformEntry[] => transformChannel.list(),
   listFormatters: (): readonly ModelsCatalogFormatterEntry[] => formatterChannel.list(),
   setPluginOverlay(pluginId: string, overlay: ModelsCatalogPluginOverlay): boolean {
-    filterChannel.validate(pluginId, overlay.filters);
-    formatterChannel.validate(pluginId, overlay.formatters);
-    const filtersChanged = filterChannel.replace(pluginId, overlay.filters);
-    const formattersChanged = formatterChannel.replace(pluginId, overlay.formatters);
-    return filtersChanged || formattersChanged;
+    const pluginContext: PluginServerContext = {
+      pluginId,
+      kv: overlay.kv,
+      files: overlay.files,
+    };
+    const transformsChanged = transformChannel.replace(
+      pluginId,
+      overlay.transforms.map(entry => ({ ...entry, pluginContext })),
+    );
+    const formattersChanged = formatterChannel.replace(
+      pluginId,
+      overlay.formatters.map(entry => ({ ...entry, pluginContext })),
+    );
+    return transformsChanged || formattersChanged;
   },
   clearPluginOverlay(pluginId: string): boolean {
-    const filtersChanged = filterChannel.clear(pluginId);
+    const transformsChanged = transformChannel.clear(pluginId);
     const formattersChanged = formatterChannel.clear(pluginId);
-    return filtersChanged || formattersChanged;
+    return transformsChanged || formattersChanged;
   },
-  getFilterPluginOwner: (id: string): string | null => filterChannel.getOwner(id),
-  getFormatterPluginOwner: (id: string): string | null => formatterChannel.getOwner(id),
 };
 
 export const resetModelsCatalogRegistryForTesting = (): void => {
-  filterChannel.reset();
+  transformChannel.reset();
   formatterChannel.reset();
 };
 
-export const applyModelsCatalogFilters = async (
-  models: readonly PublicModel[],
-  createRequestContext: () => ModelsCatalogRequestContext,
+export const applyModelsCatalogTransforms = async (
+  models: PublicModel[],
+  createRequestContext: ModelsCatalogRequestContextFactory,
 ): Promise<PublicModel[]> => {
+  const transforms = transformChannel.list();
+  if (transforms.length === 0) return models;
   let current: readonly PublicModel[] = models;
-  for (const entry of filterChannel.list()) {
-    const next = await entry.filter(current, createRequestContext());
+  for (const entry of transforms) {
+    const next = await entry.transform(current, createRequestContext(entry.pluginContext));
     if (!Array.isArray(next)) {
-      throw new Error(`Models catalog filter "${entry.id}" must return an array of models`);
+      throw new Error(`Models catalog transform "${entry.id}" must return an array of models`);
     }
     current = next;
   }

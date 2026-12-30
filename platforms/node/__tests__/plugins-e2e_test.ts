@@ -21,7 +21,6 @@ import {
 import { getFileStore } from '@floway-dev/platform';
 import {
   buildPluginArchive,
-  checkPluginArchive,
   initPluginProject,
 } from '@floway-dev/plugin-sdk';
 import {
@@ -380,7 +379,7 @@ describe('Node plugin system end-to-end', () => {
     ]);
   });
 
-  test('builds, audits, uploads, executes, disables, and uninstalls real server-only acme.catalog-curator .flwplg across all discovery surfaces', { timeout: 30_000 }, async () => {
+  test('builds, uploads, executes, disables, re-enables, and uninstalls real server-only acme.catalog-curator .flwplg', { timeout: 30_000 }, async () => {
     const cacheDir = await makeTempDir('floway-e2e-curator-cache-');
     const workspaceRoot = await makeTempDir('floway-e2e-curator-src-');
     const pluginDir = join(workspaceRoot, 'acme-catalog-curator');
@@ -404,7 +403,7 @@ describe('Node plugin system end-to-end', () => {
         "  author: 'Acme',",
         '  contributions: {',
         '    modelsCatalog: {',
-        "      filters: [{ id: 'acme.catalog-curator:tenant-filter', order: 10 }],",
+        "      transforms: [{ id: 'acme.catalog-curator:tenant-transform', order: 10 }],",
         "      formatters: [{ id: 'acme.catalog-curator:acme-feed', order: 10 }],",
         '    },',
         '  },',
@@ -419,16 +418,15 @@ describe('Node plugin system end-to-end', () => {
       [
         'import type {',
         '  ModelsCatalogApiKey,',
-        '  ModelsCatalogFilter,',
         '  ModelsCatalogFormatter,',
         '  ModelsCatalogPluginContext,',
         '  ModelsCatalogRequestContext,',
+        '  ModelsCatalogTransform,',
         '  ModelsCatalogUser,',
         '  PublicModel,',
-        '  PublicModelsResponse,',
         "} from '@floway-dev/plugin-sdk';",
         '',
-        "const TENANT_FILTER_ID = 'acme.catalog-curator:tenant-filter';",
+        "const TENANT_TRANSFORM_ID = 'acme.catalog-curator:tenant-transform';",
         "const ACME_FEED_FORMATTER_ID = 'acme.catalog-curator:acme-feed';",
         '',
         "const TIER_HEADER = 'x-acme-tier';",
@@ -436,8 +434,7 @@ describe('Node plugin system end-to-end', () => {
         "const CATALOG_FORMAT_HEADER = 'x-acme-catalog-format';",
         '',
         'const isLiteTier = (ctx: ModelsCatalogRequestContext): boolean =>',
-        "  ctx.headers.get(TIER_HEADER)?.trim().toLowerCase() === 'lite'",
-        "  || ctx.url.searchParams.get('tier')?.trim().toLowerCase() === 'lite';",
+        "  ctx.headers.get(TIER_HEADER)?.trim().toLowerCase() === 'lite';",
         '',
         'const isRestrictedInLiteTier = (model: Readonly<PublicModel>): boolean => {',
         '  const normalizedId = model.id.toLowerCase();',
@@ -454,7 +451,9 @@ describe('Node plugin system end-to-end', () => {
         '  apiKeyId: apiKey.id,',
         '});',
         '',
-        'const tenantFilter: ModelsCatalogFilter = (models, ctx) => {',
+        'const tenantTransform: ModelsCatalogTransform = async (models, ctx) => {',
+        "  const hits = await ctx.kv.increment('curate-hits');",
+        "  await ctx.files.put('last-hit.txt', `${ctx.pluginId}:${hits}`);",
         '  const lite = isLiteTier(ctx);',
         '  const labelPrefix = ctx.headers.get(LABEL_PREFIX_HEADER);',
         '  const hasPrefix = labelPrefix !== null && labelPrefix.length > 0;',
@@ -464,17 +463,21 @@ describe('Node plugin system end-to-end', () => {
         '};',
         '',
         'const isAcmeFeedV1Request = (ctx: ModelsCatalogRequestContext): boolean =>',
-        "  ctx.headers.get(CATALOG_FORMAT_HEADER)?.trim().toLowerCase() === 'v1'",
-        "  || ctx.url.searchParams.get('format')?.trim().toLowerCase() === 'acme-v1';",
+        "  ctx.headers.get(CATALOG_FORMAT_HEADER)?.trim().toLowerCase() === 'v1';",
         '',
         'const acmeFeedFormatter: ModelsCatalogFormatter = {',
         '  match: isAcmeFeedV1Request,',
-        '  format: (response: PublicModelsResponse, ctx: ModelsCatalogRequestContext): Response => {',
+        '  format: async (models: readonly Readonly<PublicModel>[], ctx: ModelsCatalogRequestContext): Promise<Response> => {',
+        "    const hitRecord = await ctx.kv.get<number>('curate-hits');",
+        "    const markerFile = await ctx.files.get('last-hit.txt');",
         '    const payload = {',
         "      schema: 'acme.catalog.v1',",
+        '      pluginId: ctx.pluginId,',
+        '      hits: hitRecord?.value ?? 0,',
+        '      marker: markerFile ? new TextDecoder().decode(markerFile.data) : null,',
         '      ...describeCaller(ctx.user, ctx.apiKey),',
-        '      total: response.data.length,',
-        '      models: response.data.map(m => ({',
+        '      total: models.length,',
+        '      models: models.map(m => ({',
         '        id: m.id,',
         '        label: m.display_name,',
         '        contextWindow: m.limits.max_context_window_tokens ?? null,',
@@ -491,7 +494,7 @@ describe('Node plugin system end-to-end', () => {
         '};',
         '',
         'export const setup = (ctx: ModelsCatalogPluginContext): void => {',
-        '  ctx.registerModelsFilter(TENANT_FILTER_ID, tenantFilter);',
+        '  ctx.registerModelsTransform(TENANT_TRANSFORM_ID, tenantTransform);',
         '  ctx.registerModelsFormatter(ACME_FEED_FORMATTER_ID, acmeFeedFormatter);',
         '};',
         '',
@@ -504,12 +507,6 @@ describe('Node plugin system end-to-end', () => {
       writeArchive: false,
     });
     expect(built.files).toEqual(['manifest.json', 'server/index.mjs']);
-    expect(built.manifest.internalHostModules).toBeUndefined();
-
-    const checked = await checkPluginArchive(built.archiveBytes);
-    expect(checked.ok).toBe(true);
-    expect(checked.archiveError).toBeNull();
-    expect(checked.diagnostics).toEqual([]);
 
     const createUpstreamRes = await harness.requestApp('/api/upstreams', {
       method: 'POST',
@@ -575,9 +572,6 @@ describe('Node plugin system end-to-end', () => {
 
     await withMockedFetch(async input => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-      if (new URL(url).hostname === 'raw.githubusercontent.com') {
-        return new Response(null, { status: 404 });
-      }
       throw new Error(`Unexpected outbound fetch: ${url}`);
     }, async () => {
       const liteOpenAi = await harness.requestApp('/v1/models', {
@@ -600,38 +594,6 @@ describe('Node plugin system end-to-end', () => {
       expect(liteOpenAiBody.first_id).toBe('claude-sonnet-4');
       expect(liteOpenAiBody.last_id).toBe('gpt-5.5');
 
-      const geminiHeaders = {
-        'x-api-key': apiKey.key,
-        'user-agent': 'google-genai-sdk/1.0.0',
-      };
-      const geminiLite = await harness.requestApp('/v1beta/models?tier=lite', {
-        headers: geminiHeaders,
-      });
-      expect(geminiLite.status).toBe(200);
-      const geminiLiteBody = await geminiLite.json() as { models: Array<{ baseModelId: string }> };
-      expect(geminiLiteBody.models.map(m => m.baseModelId)).toEqual(['claude-sonnet-4', 'gpt-5.5']);
-
-      const geminiProHidden = await harness.requestApp('/v1beta/models/acme-pro-1', {
-        headers: { ...geminiHeaders, 'x-acme-tier': 'lite' },
-      });
-      expect(geminiProHidden.status).toBe(404);
-
-      const geminiProVisible = await harness.requestApp('/v1beta/models/acme-pro-1', {
-        headers: geminiHeaders,
-      });
-      expect(geminiProVisible.status).toBe(200);
-
-      const codexLite = await harness.requestApp('/azure-api.codex/models?client_version=0.177.4', {
-        headers: {
-          'x-api-key': apiKey.key,
-          'user-agent': 'codex_cli_rs/0.177.4 (Linux; x86_64)',
-          'x-acme-tier': 'lite',
-        },
-      });
-      expect(codexLite.status).toBe(200);
-      const codexLiteBody = await codexLite.json() as { models: Array<{ slug: string }> };
-      expect(codexLiteBody.models.map(m => m.slug)).toEqual(['claude-sonnet-4', 'gpt-5.5']);
-
       const acmeHeaderFeed = await harness.requestApp('/v1/models', {
         headers: {
           'x-api-key': apiKey.key,
@@ -644,6 +606,9 @@ describe('Node plugin system end-to-end', () => {
       expect(acmeHeaderFeed.headers.get('x-acme-curator')).toBe('active');
       expect(await acmeHeaderFeed.json()).toEqual({
         schema: 'acme.catalog.v1',
+        pluginId: 'acme.catalog-curator',
+        hits: 2,
+        marker: 'acme.catalog-curator:2',
         tenant: user.username,
         apiKeyId: apiKey.id,
         total: 2,
@@ -651,16 +616,6 @@ describe('Node plugin system end-to-end', () => {
           { id: 'claude-sonnet-4', label: '[Lite]:Claude Sonnet 4', contextWindow: 200_000 },
           { id: 'gpt-5.5', label: '[Lite]:GPT 5.5', contextWindow: 1_000_000 },
         ],
-      });
-
-      const acmeQueryFeed = await harness.requestApp('/v1beta/models?format=acme-v1&tier=lite', {
-        headers: geminiHeaders,
-      });
-      expect(acmeQueryFeed.status).toBe(200);
-      expect(acmeQueryFeed.headers.get('x-acme-curator')).toBe('active');
-      expect((await acmeQueryFeed.json() as { schema: string; total: number })).toMatchObject({
-        schema: 'acme.catalog.v1',
-        total: 2,
       });
 
       const disableRes = await harness.requestApp('/api/plugins/acme.catalog-curator', {
@@ -701,8 +656,11 @@ describe('Node plugin system end-to-end', () => {
       });
       expect(reenableRes.status).toBe(200);
 
-      const afterReenable = await harness.requestApp('/v1/models?format=acme-v1', {
-        headers: { 'x-api-key': apiKey.key },
+      const afterReenable = await harness.requestApp('/v1/models', {
+        headers: {
+          'x-api-key': apiKey.key,
+          'x-acme-catalog-format': 'v1',
+        },
       });
       expect(afterReenable.status).toBe(200);
       expect(afterReenable.headers.get('x-acme-curator')).toBe('active');

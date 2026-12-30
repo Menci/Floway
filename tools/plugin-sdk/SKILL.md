@@ -1,6 +1,6 @@
 ---
 name: floway-plugin
-description: Build, validate, update SDK versions, and deploy Floway `.flwplg` plugins (upstreams and models catalog filters/formatters) with `@floway-dev/plugin-sdk`.
+description: Build, validate, update SDK versions, and deploy Floway `.flwplg` plugins (upstreams and models catalog transforms/formatters) with `@floway-dev/plugin-sdk`.
 ---
 
 # Floway Plugin Development
@@ -15,7 +15,7 @@ description: Build, validate, update SDK versions, and deploy Floway `.flwplg` p
    - Unrelated files present: ask which subdirectory to create.
 2. **Clarify requirements:** Ask what kind of plugin to build:
    - **Upstream plugin** (`contributions.upstreams`): API/protocols, auth/config fields, upstream model discovery (`catalogMode`), dashboard UI, and metadata.
-   - **Models catalog plugin** (`contributions.modelsCatalog`): data-plane model filtering and/or custom response formatting (server-only; omit `web` when no dashboard UI is needed).
+   - **Models catalog plugin** (`contributions.modelsCatalog`): data-plane model transformation (filtering, reordering, or modifying metadata) and/or custom response formatting (server-only; omit `web` when no dashboard UI is needed).
    - **Combined plugin**: declares both `contributions.upstreams` and `contributions.modelsCatalog` and types `setup(ctx: ServerPluginContext<...>)`.
    Do not ask for `FLOWAY_ADMIN_KEY` or deployment confirmation yet.
 3. **Scaffold, implement, and verify locally:** Run `floway-plugin init` (or author a minimal server-only `floway.plugin.ts` + `src/server/index.ts`), write `FLOWAY_URL=<FLOWAY_URL>` to `.env` (leave `FLOWAY_ADMIN_KEY=` blank), implement the plugin, and pass `pnpm run typecheck`, `pnpm run build`, and `pnpm run check` with 0 errors.
@@ -51,15 +51,15 @@ pnpm install --ignore-scripts
 - **Two-level host module exposure (`standard` vs `internal`)**: inspect `node_modules/@floway-dev/plugin-sdk/tsconfig.json`, `HOST_SERVER_MODULE_LEVELS`, `HOST_WEB_MODULE_LEVELS`, and `host-compat.json` for whitelisted host modules and `.d.ts` APIs; non-whitelisted `@floway-dev/*` imports fail at build time.
   - **Prefer `standard` host modules first**: they represent the lower-friction plugin surface (`@floway-dev/pipeline`, `@floway-dev/protocols/*`, `@floway-dev/translate*`, `@floway-dev/upstream*`, `@floway-dev/pricing`, `@floway-dev/json-shared`, `@floway-dev/web-*`, `hono`, `zod`, `react`, etc.). **`standard` is NOT a stability or backwards-compatibility guarantee** — Floway core freely breaks any module without retaining legacy shims.
   - **Opt into `internal` host modules only when needed**: deeper host modules (`@floway-dev/gateway-repo`, `@floway-dev/gateway-runtime`, `@floway-dev/http`, `@floway-dev/platform`) churn more often with internal host refactors. To use any `internal` module, list every imported specifier explicitly in `internalHostModules.server` / `internalHostModules.web` in `floway.plugin.ts` (unused or undeclared `internal` entries fail `build`; undeclared `internal` imports also fail `check` and runtime loading), and isolate calls to `internal` modules behind a small adapter file in your plugin so future host updates are easy to adapt.
-- **Namespaced contribution IDs**: third-party upstream kinds and models catalog contribution IDs MUST be namespaced as `<pluginId>:<slug>` (for example, `acme.my-plugin:my-upstream` or `acme.catalog-curator:tenant-filter`) so they never collide with future Floway built-ins or other plugins. Use a bare built-in slug ONLY for `contributions.upstreams` when intentionally replacing an existing built-in upstream, paired with `overridesBuiltin: true`.
-- **Models catalog contributions (`contributions.modelsCatalog`)**: distinct from an upstream provider's `catalogMode`. Server plugins may declare non-empty `contributions.modelsCatalog.filters` and/or `contributions.modelsCatalog.formatters` (requires `server`, `web` may be omitted; each entry is `{ id: '<pluginId>:<slug>', order?: number }` with integer `order`, default `0`, ties broken lexicographically by `id`) and register matching handlers in `setup(ctx: ModelsCatalogPluginContext)` (or `ServerPluginContext` when also registering upstreams) via `ctx.registerModelsFilter(id, filter)` and `ctx.registerModelsFormatter(id, formatter)`:
-  - **Filter routes (6 data-plane routes; NOT `/api/models`)**: `GET /v1/models`, `GET /models`, `GET /v1beta/models`, `GET /azure-api.codex/models`, `GET /v1beta/models/:modelId`, and `GET /v1/models/:modelId`. Dashboard control-plane `GET /api/models` is unaffected.
-  - **Formatter routes (4 list routes only; NOT `:modelId`)**: `GET /v1/models`, `GET /models`, `GET /v1beta/models`, and `GET /azure-api.codex/models`. Single-model routes (`:modelId`) run filters only.
-  - **Execution order & `first_id` / `last_id`**: formatters are tested in `(order, id)` order ahead of built-in formatters; `match(ctx)` MUST return a synchronous `boolean` (non-boolean returns, including `async match()`, throw). Filters run sequentially in `(order, id)` order over the caller's `PublicModel[]`, after which the host recomputes `first_id` and `last_id` on `PublicModelsResponse` before handing it to the winning formatter or built-in serializer.
+- **Namespaced contribution IDs**: third-party upstream kinds and models catalog contribution IDs MUST be namespaced as `<pluginId>:<slug>` (for example, `acme.my-plugin:my-upstream` or `acme.catalog-curator:tenant-transform`) so they never collide with future Floway built-ins or other plugins. Use a bare built-in slug ONLY for `contributions.upstreams` when intentionally replacing an existing built-in upstream, paired with `overridesBuiltin: true`.
+- **Models catalog contributions (`contributions.modelsCatalog`)**: distinct from an upstream provider's `catalogMode`. Server plugins may declare non-empty `contributions.modelsCatalog.transforms` and/or `contributions.modelsCatalog.formatters` (requires `server`, `web` may be omitted; each entry is `{ id: '<pluginId>:<slug>', order?: number }` with integer `order`, default `0`, ties broken lexicographically by `id`) and register matching handlers in `setup(ctx: ModelsCatalogPluginContext)` (or `ServerPluginContext` when also registering upstreams) via `ctx.registerModelsTransform(id, transform)` and `ctx.registerModelsFormatter(id, formatter)`:
+  - **Transform routes (6 data-plane routes; NOT `/api/models`)**: `GET /v1/models`, `GET /models`, `GET /v1beta/models`, `GET /azure-api.codex/models`, `GET /v1beta/models/:modelId`, and `GET /v1/models/:modelId`. Dashboard control-plane `GET /api/models` is unaffected.
+  - **Formatter routes (4 list routes only; NOT `:modelId`)**: `GET /v1/models`, `GET /models`, `GET /v1beta/models`, and `GET /azure-api.codex/models`. Single-model routes (`:modelId`) run transforms only.
+  - **Execution order & direct `PublicModel[]` handoff**: formatters are tested in `(order, id)` order ahead of built-in formatters; `match(ctx)` MUST return a synchronous `boolean` (non-boolean returns, including `async match()`, throw). Transforms run sequentially in `(order, id)` order over the caller's `readonly Readonly<PublicModel>[]` and may filter, reorder, or transform entries. A matched formatter receives the transformed `readonly Readonly<PublicModel>[]` directly (`format(models, ctx)`); when no plugin formatter matches, built-in formatters recompute envelope metadata (`first_id` / `last_id` on OpenAI/Anthropic list responses) from the transformed models.
   - **Verbatim `Response` passthrough**: the winning formatter's returned `Response` (status, headers, body) is returned verbatim to the caller; non-`Response` returns throw.
-  - **Error propagation**: filter and formatter failures propagate as HTTP `502` (Gemini `UNAVAILABLE` envelope on `:modelId` routes and for Gemini clients on list routes; `internal_error` debug envelope for Pi/OMP clients on list routes; `api_error` JSON envelope for all other list callers). A single-model lookup (`:modelId`) whose model was filtered out returns HTTP `404` (`NOT_FOUND`).
-  - **Credential scrubbing & per-call isolation**: `ctx.user` (`ModelsCatalogUser`) and `ctx.apiKey` (`ModelsCatalogApiKey`) are frozen public DTOs containing only non-secret identity and scope fields (`id`, `username`, `email`, `isAdmin`; `id`, `name`, `upstreamIds`). Auth/sensitive headers (`authorization`, `proxy-authorization`, `cookie`, `set-cookie`, `api-key`, `x-api-key`, `x-goog-api-key`, `x-floway-admin-key`, `x-floway-session`) and the `?key=` query parameter are stripped. Each invocation (`formatter.match`, each `filter`, `formatter.format`) receives a fresh `Headers` and `URL` clone so mutations cannot leak downstream.
-  - **`PublicModel` immutability**: filters receive `readonly Readonly<PublicModel>[]`. Clone each model (and any nested object such as `limits`, `endpoints`, `pricing`, or `aliasedFrom`) before editing.
+  - **Error propagation**: transform and formatter failures propagate as HTTP `502` (Gemini `UNAVAILABLE` envelope on `:modelId` routes and for Gemini clients on list routes; `internal_error` debug envelope for Pi/OMP clients on list routes; `api_error` JSON envelope for all other list callers). A single-model lookup (`:modelId`) whose model was removed by a transform returns HTTP `404` (`NOT_FOUND`).
+  - **Scoped storage, `AbortSignal`, credential scrubbing & per-call isolation**: `ModelsCatalogRequestContext` extends `PluginServerContext` (`pluginId`, `kv`, `files`) and adds `signal: AbortSignal` (forwarded from the incoming HTTP request), so standalone transform and formatter functions can access per-plugin `ctx.kv` / `ctx.files` and observe request cancellation without manual closure capture in `setup(ctx)`. `ctx.user` (`ModelsCatalogUser`) and `ctx.apiKey` (`ModelsCatalogApiKey`) are frozen public DTOs containing only non-secret identity and scope fields (`id`, `username`, `email`, `isAdmin`; `id`, `name`, `upstreamIds`). Auth/sensitive headers (`authorization`, `proxy-authorization`, `cookie`, `set-cookie`, `api-key`, `x-api-key`, `x-goog-api-key`, `x-floway-admin-key`, `x-floway-session`) and the `?key=` query parameter are stripped. Each invocation (`formatter.match`, each `transform`, `formatter.format`) receives its owning plugin's bound `PluginServerContext` plus a fresh `Headers` and `URL` clone so mutations cannot leak downstream.
+  - **`PublicModel` immutability**: transforms and formatters receive `readonly Readonly<PublicModel>[]`. Clone each model (and any nested object such as `limits`, `endpoints`, `pricing`, or `aliasedFrom`) before editing.
 - **Scoped server storage (`ctx.kv` & `ctx.files`)**: server plugins receive per-plugin isolated `ctx.kv` (`PluginKvStore`) and `ctx.files` (`PluginFileStore`) on `ctx` (`ServerPluginContext` / `PluginServerContext` / `UpstreamPluginContext` / `ModelsCatalogPluginContext`); browser plugins receive `WebPluginContext` / `PluginBaseContext` / `UpstreamWebPluginContext` without storage.
   - `ctx.kv` stores JSON-serializable values (`undefined`/functions/symbols throw `TypeError`; top-level `NaN`/`Infinity` throw `RangeError`; serialized JSON capped at 1 MiB UTF-8 = `1_048_576` bytes, throwing `RangeError` if exceeded on `set`, `setIfAbsent`, and `compareAndSet`) keyed by non-empty NUL-free strings (max 512 UTF-16 code units; `PLUGIN_STORAGE_MAX_KEY_LENGTH`, `PLUGIN_STORAGE_DEFAULT_LIST_LIMIT`, `PLUGIN_STORAGE_MAX_LIST_LIMIT`, and `PLUGIN_KV_MAX_VALUE_BYTES` are exported from `@floway-dev/plugin-sdk` for Node/SDK tooling and `import type` only, not runtime-imported in plugin bundles) with optimistic versioning (`version`) and optional TTL (positive safe-integer `ttlMs` with `now + ttlMs <= Number.MAX_SAFE_INTEGER`):
     - `get(key)` / `set(key, value, { ttlMs? })` (full overwrite: omitting `ttlMs` sets `expiresAt = null`) / atomic `setIfAbsent(key, value, { ttlMs? })` (treats expired-unswept keys as absent) / `delete(key)` (returns `true` only if a live entry existed).
@@ -84,10 +84,10 @@ export default defineFlowayPlugin({
   id: 'acme.catalog-curator',
   name: 'Acme Catalog Curator',
   version: '0.1.0',
-  description: 'Filters and formats model listings for Acme clients',
+  description: 'Transforms and formats model listings for Acme clients',
   contributions: {
     modelsCatalog: {
-      filters: [{ id: 'acme.catalog-curator:hide-pro', order: 10 }],
+      transforms: [{ id: 'acme.catalog-curator:hide-pro', order: 10 }],
       formatters: [{ id: 'acme.catalog-curator:acme-feed', order: 10 }],
     },
   },
@@ -99,32 +99,43 @@ export default defineFlowayPlugin({
 
 ```ts
 import type {
+  ModelsCatalogFormatter,
   ModelsCatalogPluginContext,
+  ModelsCatalogTransform,
   PublicModel,
 } from '@floway-dev/plugin-sdk';
 
-export const setup = (ctx: ModelsCatalogPluginContext): void => {
-  ctx.registerModelsFilter('acme.catalog-curator:hide-pro', (models, req) => {
-    if (req.headers.get('x-acme-tier') !== 'lite') return models;
-    return models
-      .filter(model => !model.id.includes('pro'))
-      .map((model): PublicModel => ({
-        ...model,
-        display_name: `[Lite] ${model.display_name}`,
-      }));
-  });
+const hideProTransform: ModelsCatalogTransform = async (models, ctx) => {
+  if (ctx.signal.aborted || ctx.headers.get('x-acme-tier') !== 'lite') return models;
+  await ctx.kv.increment('lite-requests');
+  return models
+    .filter(model => !model.id.includes('pro'))
+    .map((model): PublicModel => ({
+      ...model,
+      display_name: `[Lite] ${model.display_name}`,
+    }));
+};
 
-  ctx.registerModelsFormatter('acme.catalog-curator:acme-feed', {
-    match: req => req.headers.get('x-acme-format') === 'v1',
-    format: (catalog, req) => Response.json({
-      tenant: req.user.username,
-      models: catalog.data.map(model => ({
+const acmeFeedFormatter: ModelsCatalogFormatter = {
+  match: ctx => ctx.headers.get('x-acme-format') === 'v1',
+  format: async (models, ctx) => {
+    const note = await ctx.files.get('banner.txt');
+    return Response.json({
+      pluginId: ctx.pluginId,
+      tenant: ctx.user.username,
+      banner: note ? new TextDecoder().decode(note.data) : null,
+      models: models.map(model => ({
         id: model.id,
         label: model.display_name,
         contextWindow: model.limits.max_context_window_tokens ?? null,
       })),
-    }, { headers: { 'x-acme-curator': 'active' } }),
-  });
+    }, { headers: { 'x-acme-curator': 'active' } });
+  },
+};
+
+export const setup = (ctx: ModelsCatalogPluginContext): void => {
+  ctx.registerModelsTransform('acme.catalog-curator:hide-pro', hideProTransform);
+  ctx.registerModelsFormatter('acme.catalog-curator:acme-feed', acmeFeedFormatter);
 };
 ```
 

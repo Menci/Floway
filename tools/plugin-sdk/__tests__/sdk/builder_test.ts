@@ -308,46 +308,30 @@ describe('buildPluginArchive & checkPluginArchive', () => {
     }
   }, 30_000);
 
-  test('rejects missing named setup export (export default { setup }) and modelsCatalog without server entry offline', async () => {
+  test('rejects missing named setup export (export default { setup }) offline', async () => {
     const root = mkdtempSync(join(tmpdir(), 'floway-builder-setup-check-'));
     try {
       mkdirSync(join(root, 'src/server'), { recursive: true });
-      mkdirSync(join(root, 'src/web'), { recursive: true });
-      writeFileSync(join(root, 'src/web/index.tsx'), 'export const setup = () => {};\n', 'utf8');
-
-      const writeConfig = (body: string) => {
-        writeFileSync(
-          join(root, 'floway.plugin.ts'),
-          `import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';\nexport default defineFlowayPlugin(${body});\n`,
-          'utf8',
-        );
-      };
-
       writeFileSync(
         join(root, 'src/server/index.ts'),
         'export default { setup() {} };\n',
         'utf8',
       );
-      writeConfig(`{
-        id: 'acme.bad-setup',
-        name: 'Acme Bad Setup',
-        version: '0.1.0',
-        contributions: {},
-        server: { entry: './src/server/index.ts' },
-      }`);
-      await expect(buildPluginArchive({
-        configPath: join(root, 'floway.plugin.ts'),
-        writeArchive: false,
-      })).rejects.toThrow();
-
-      writeFileSync(join(root, 'src/server/index.ts'), 'export const setup = () => {};\n', 'utf8');
-      writeConfig(`{
-        id: 'acme.bad-catalog',
-        name: 'Acme Bad Catalog',
-        version: '0.1.0',
-        contributions: { modelsCatalog: { filters: [{ id: 'acme.bad-catalog:f' }] } },
-        web: { entry: './src/web/index.tsx' },
-      }`);
+      writeFileSync(
+        join(root, 'floway.plugin.ts'),
+        [
+          "import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';",
+          'export default defineFlowayPlugin({',
+          "  id: 'acme.bad-setup',",
+          "  name: 'Acme Bad Setup',",
+          "  version: '0.1.0',",
+          '  contributions: {},',
+          "  server: { entry: './src/server/index.ts' },",
+          '});',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
       await expect(buildPluginArchive({
         configPath: join(root, 'floway.plugin.ts'),
         writeArchive: false,

@@ -201,7 +201,7 @@ describe('parsePluginManifest', () => {
       ...validManifest(),
       contributions: {
         modelsCatalog: {
-          filters: [
+          transforms: [
             { id: 'acme.custom-upstream:hide-beta', order: -10 },
             { id: 'acme.custom-upstream:shared-slug' },
           ],
@@ -212,7 +212,7 @@ describe('parsePluginManifest', () => {
       },
     });
     expect(parsed.contributions.modelsCatalog).toEqual({
-      filters: [
+      transforms: [
         { id: 'acme.custom-upstream:hide-beta', order: -10 },
         { id: 'acme.custom-upstream:shared-slug' },
       ],
@@ -221,17 +221,17 @@ describe('parsePluginManifest', () => {
       ],
     });
 
-    const bareFilterResult = pluginManifestSchema.safeParse({
+    const bareTransformResult = pluginManifestSchema.safeParse({
       ...validManifest(),
-      contributions: { modelsCatalog: { filters: [{ id: 'bare-filter' }] } },
+      contributions: { modelsCatalog: { transforms: [{ id: 'bare-transform' }] } },
     });
-    expect(bareFilterResult.success).toBe(false);
-    if (!bareFilterResult.success) {
-      expect(bareFilterResult.error.issues).toHaveLength(1);
+    expect(bareTransformResult.success).toBe(false);
+    if (!bareTransformResult.success) {
+      expect(bareTransformResult.error.issues).toHaveLength(1);
     }
     expect(() => parsePluginManifest({
       ...validManifest(),
-      contributions: { modelsCatalog: { filters: [{ id: 'other.plugin:hide-beta' }] } },
+      contributions: { modelsCatalog: { transforms: [{ id: 'other.plugin:hide-beta' }] } },
     })).toThrow();
     expect(() => parsePluginManifest({
       ...validManifest(),
@@ -244,24 +244,24 @@ describe('parsePluginManifest', () => {
     })).toThrow();
     expect(() => parsePluginManifest({
       ...validManifest(),
-      contributions: { modelsCatalog: { filters: [], formatters: [{ id: 'acme.custom-upstream:fmt' }] } },
+      contributions: { modelsCatalog: { transforms: [], formatters: [{ id: 'acme.custom-upstream:fmt' }] } },
     })).toThrow();
     expect(() => parsePluginManifest({
       ...validManifest(),
-      contributions: { modelsCatalog: { filters: [{ id: 'acme.custom-upstream:f' }], formatters: [] } },
+      contributions: { modelsCatalog: { transforms: [{ id: 'acme.custom-upstream:t' }], formatters: [] } },
     })).toThrow();
 
     const { server: _omittedServer, ...webOnlyManifest } = validManifest();
     expect(() => parsePluginManifest({
       ...webOnlyManifest,
-      contributions: { modelsCatalog: { filters: [{ id: 'acme.custom-upstream:hide-beta' }] } },
+      contributions: { modelsCatalog: { transforms: [{ id: 'acme.custom-upstream:hide-beta' }] } },
     })).toThrow();
 
     expect(() => parsePluginManifest({
       ...validManifest(),
       contributions: {
         modelsCatalog: {
-          filters: [
+          transforms: [
             { id: 'acme.custom-upstream:dup' },
             { id: 'acme.custom-upstream:dup', order: 1 },
           ],
@@ -282,7 +282,7 @@ describe('parsePluginManifest', () => {
 
     expect(() => parsePluginManifest({
       ...validManifest(),
-      contributions: { modelsCatalog: { filters: [{ id: 'acme.custom-upstream:f', order: 1.5 }] } },
+      contributions: { modelsCatalog: { transforms: [{ id: 'acme.custom-upstream:t', order: 1.5 }] } },
     })).toThrow();
     expect(() => parsePluginManifest({
       ...validManifest(),

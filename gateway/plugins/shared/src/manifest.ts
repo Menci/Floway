@@ -81,18 +81,18 @@ const pluginModelsCatalogContributionEntrySchema = z.object({
 }).strict();
 
 const pluginModelsCatalogContributionsSchema = z.object({
-  filters: z.array(pluginModelsCatalogContributionEntrySchema)
-    .min(1, 'contributions.modelsCatalog.filters must contain at least one filter when provided')
+  transforms: z.array(pluginModelsCatalogContributionEntrySchema)
+    .min(1, 'contributions.modelsCatalog.transforms must contain at least one transform when provided')
     .exactOptional(),
   formatters: z.array(pluginModelsCatalogContributionEntrySchema)
     .min(1, 'contributions.modelsCatalog.formatters must contain at least one formatter when provided')
     .exactOptional(),
 }).strict().refine(
-  catalog => catalog.filters !== undefined || catalog.formatters !== undefined,
-  { message: 'contributions.modelsCatalog must declare at least one filter or formatter' },
+  catalog => catalog.transforms !== undefined || catalog.formatters !== undefined,
+  { message: 'contributions.modelsCatalog must declare at least one transform or formatter' },
 ).refine(
-  catalog => catalog.filters === undefined || hasUniqueKeys(catalog.filters, entry => entry.id),
-  { message: 'contributions.modelsCatalog.filters contains duplicate filter ids' },
+  catalog => catalog.transforms === undefined || hasUniqueKeys(catalog.transforms, entry => entry.id),
+  { message: 'contributions.modelsCatalog.transforms contains duplicate transform ids' },
 ).refine(
   catalog => catalog.formatters === undefined || hasUniqueKeys(catalog.formatters, entry => entry.id),
   { message: 'contributions.modelsCatalog.formatters contains duplicate formatter ids' },
@@ -142,7 +142,7 @@ export const validatePluginContributions = (
       });
     }
   }
-  for (const [section, label] of [['filters', 'filter'], ['formatters', 'formatter']] as const) {
+  for (const [section, label] of [['transforms', 'transform'], ['formatters', 'formatter']] as const) {
     for (const [index, entry] of (contributions.modelsCatalog?.[section] ?? []).entries()) {
       if (!isNamespacedContributionId(entry.id)) continue;
       if (!isOwnedNamespacedContributionId(pluginId, entry.id)) {
@@ -202,7 +202,7 @@ export interface PluginModelsCatalogContributionEntry {
   readonly order?: number;
 }
 export interface PluginModelsCatalogContributions {
-  readonly filters?: readonly PluginModelsCatalogContributionEntry[];
+  readonly transforms?: readonly PluginModelsCatalogContributionEntry[];
   readonly formatters?: readonly PluginModelsCatalogContributionEntry[];
 }
 export interface PluginContributions {

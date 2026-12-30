@@ -62,13 +62,12 @@ export {
 } from './upload.ts';
 export type {
   ModelsCatalogApiKey,
-  ModelsCatalogFilter,
   ModelsCatalogFormatter,
   ModelsCatalogRequestContext,
+  ModelsCatalogTransform,
   ModelsCatalogUser,
   PublicModel,
   PublicModelAliasedFrom,
-  PublicModelsResponse,
 } from '@floway-dev/gateway-data-plane/models-catalog';
 export {
   HOST_SERVER_MODULE_LEVELS,

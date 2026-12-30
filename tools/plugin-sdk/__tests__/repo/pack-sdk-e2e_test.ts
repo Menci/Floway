@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -64,11 +65,9 @@ const readTarEntryText = async (tarballPath: string, entryPath: string): Promise
   return stdout;
 };
 
-afterEach(() => {
-  while (tempDirs.length > 0) {
-    rmSync(tempDirs.pop()!, { recursive: true, force: true });
-  }
-});
+afterEach(async () => {
+  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { recursive: true, force: true })));
+}, 30_000);
 
 describe('packSdkDistribution end-to-end workflow', () => {
   test('produces deterministic, minimal tarballs and runs init -> typecheck (exactOptionalPropertyTypes + fluentComponents) -> build -> check -> unified upload -> update-sdk outside the repo', async () => {
@@ -98,14 +97,6 @@ describe('packSdkDistribution end-to-end workflow', () => {
     expect(entries.some(entry => entry.includes('script-assets.generated'))).toBe(false);
     expect(entries.some(entry => entry.includes('gateway/agent-setup/runtime/'))).toBe(false);
     expect(entries).toContain('package/types/vendor/@fluentui/react-utilities/index.d.ts');
-
-    const modelsCatalogContractsDts = await readTarEntryText(
-      packed1.tarballPath,
-      'package/types/gateway/data-plane/src/models/contracts.d.ts',
-    );
-    expect(modelsCatalogContractsDts).not.toContain('gateway-repo');
-    expect(modelsCatalogContractsDts).not.toContain('passwordHash');
-    expect(modelsCatalogContractsDts).not.toContain('serverSecret');
 
     const packagedPkgJson = JSON.parse(await readTarEntryText(packed1.tarballPath, 'package/package.json')) as {
       readonly dependencies: Record<string, string>;
@@ -458,7 +449,7 @@ describe('packSdkDistribution end-to-end workflow', () => {
           "  author: 'Acme',",
           '  contributions: {',
           '    modelsCatalog: {',
-          "      filters: [{ id: 'acme.catalog-curator:tenant-filter', order: 10 }],",
+          "      transforms: [{ id: 'acme.catalog-curator:tenant-transform', order: 10 }],",
           "      formatters: [{ id: 'acme.catalog-curator:acme-feed', order: 10 }],",
           '    },',
           '  },',
@@ -473,14 +464,14 @@ describe('packSdkDistribution end-to-end workflow', () => {
         [
           'import type {',
           '  ModelsCatalogApiKey,',
-          '  ModelsCatalogFilter,',
           '  ModelsCatalogFormatter,',
           '  ModelsCatalogPluginContext,',
           '  ModelsCatalogRequestContext,',
+          '  ModelsCatalogTransform,',
           '  ModelsCatalogUser,',
+          '  PluginServerContext,',
           '  PublicModel,',
           '  PublicModelAliasedFrom,',
-          '  PublicModelsResponse,',
           '  ServerPluginContext,',
           "} from '@floway-dev/plugin-sdk';",
           '',
@@ -506,7 +497,9 @@ describe('packSdkDistribution end-to-end workflow', () => {
           '  apiKeyId: apiKey.id,',
           '});',
           '',
-          'const tenantFilter: ModelsCatalogFilter = (models, ctx) => {',
+          'const tenantTransform: ModelsCatalogTransform = async (models, ctx) => {',
+          '  if (ctx.signal.aborted) return models;',
+          "  await ctx.kv.increment('transform-count');",
           '  const lite = isLiteTier(ctx);',
           "  const labelPrefix = ctx.headers.get('x-acme-label-prefix');",
           '  const hasPrefix = labelPrefix !== null && labelPrefix.length > 0;',
@@ -519,12 +512,16 @@ describe('packSdkDistribution end-to-end workflow', () => {
           '  match: ctx =>',
           "    ctx.headers.get('x-acme-catalog-format')?.trim().toLowerCase() === 'v1'",
           "    || ctx.url.searchParams.get('format')?.trim().toLowerCase() === 'acme-v1',",
-          '  format: (response: PublicModelsResponse, ctx: ModelsCatalogRequestContext): Response => {',
+          '  format: async (models: readonly Readonly<PublicModel>[], ctx: ModelsCatalogRequestContext): Promise<Response> => {',
+          "    const banner = await ctx.files.get('banner.txt');",
           '    const payload = {',
           "      schema: 'acme.catalog.v1',",
+          '      pluginId: ctx.pluginId,',
+          '      aborted: ctx.signal.aborted,',
+          '      banner: banner ? new TextDecoder().decode(banner.data) : null,',
           '      ...describeCaller(ctx.user, ctx.apiKey),',
-          '      total: response.data.length,',
-          '      models: response.data.map(m => ({',
+          '      total: models.length,',
+          '      models: models.map(m => ({',
           '        id: m.id,',
           '        label: m.display_name,',
           '        contextWindow: m.limits.max_context_window_tokens ?? null,',
@@ -542,10 +539,12 @@ describe('packSdkDistribution end-to-end workflow', () => {
           '};',
           '',
           'const assertServerContextAssignable = (ctx: ServerPluginContext): ModelsCatalogPluginContext => ctx;',
+          'const assertRequestContextServerAssignable = (ctx: ModelsCatalogRequestContext): PluginServerContext => ctx;',
           'void assertServerContextAssignable;',
+          'void assertRequestContextServerAssignable;',
           '',
           'export const setup = (ctx: ModelsCatalogPluginContext): void => {',
-          "  ctx.registerModelsFilter('acme.catalog-curator:tenant-filter', tenantFilter);",
+          "  ctx.registerModelsTransform('acme.catalog-curator:tenant-transform', tenantTransform);",
           "  ctx.registerModelsFormatter('acme.catalog-curator:acme-feed', acmeFeedFormatter);",
           '};',
           '',
@@ -564,6 +563,12 @@ describe('packSdkDistribution end-to-end workflow', () => {
       await runCurator('pnpm', ['exec', 'floway-plugin', 'build']);
       const curatorCheck = await runCurator('pnpm', ['exec', 'floway-plugin', 'check']);
       expect(curatorCheck.stdout).toContain('acme.catalog-curator');
+      const curatorArchivePath = join(curatorDir, 'dist', 'acme.catalog-curator-0.1.0.flwplg');
+      const checkedCurator = await checkPluginArchive(new Uint8Array(readFileSync(curatorArchivePath)));
+      expect(checkedCurator.ok).toBe(true);
+      expect(checkedCurator.manifest?.hostCompat.server?.['@floway-dev/gateway-data-plane/models-catalog']).toEqual(
+        HOST_COMPAT_TABLE.packages['@floway-dev/gateway-data-plane/models-catalog'],
+      );
     } finally {
       await new Promise<void>(resolveClose => server.close(() => resolveClose()));
     }

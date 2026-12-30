@@ -6,7 +6,7 @@ import {
 } from './listing/addressable.ts';
 import { mergeAliasesIntoModels } from './listing/alias.ts';
 import type { InternalModel } from './upstreams/catalog.ts';
-import type { PublicModel, PublicModelsResponse } from '@floway-dev/gateway-contracts';
+import type { PublicModel } from '@floway-dev/gateway-contracts';
 import type { ModelAliasesRepo, Repo, User } from '@floway-dev/gateway-repo';
 
 // Project an `InternalModel` onto the public-facing `/v1/models` wire DTO.
@@ -77,7 +77,7 @@ export const loadModels = async (
   subject: User,
   upstreamFilter: readonly string[] | null,
   repo: ModelListingRepo,
-): Promise<PublicModelsResponse> => {
+): Promise<PublicModel[]> => {
   const { callerAddressable, gatewayAddressable, realModels, aliases } = await loadModelListingCatalog(subject, upstreamFilter, repo);
   const merged = mergeAliasesIntoModels({
     realModels,
@@ -86,12 +86,5 @@ export const loadModels = async (
     aliases,
     narrowTargets: true,
   });
-  const data = merged.map(toPublicModel);
-  return {
-    object: 'list',
-    has_more: false,
-    first_id: data[0]?.id ?? null,
-    last_id: data[data.length - 1]?.id ?? null,
-    data,
-  };
+  return merged.map(toPublicModel);
 };

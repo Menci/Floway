@@ -16,6 +16,7 @@ import {
   type InboundHttpRequest,
   type InboundHttpResponse,
 } from '../pipelines/common/index.ts';
+import { isFlowayAuthHeader } from '@floway-dev/gateway-contracts';
 import { DumpAccumulator } from '@floway-dev/gateway-dump';
 import {
   apiKeyFromContext,
@@ -47,19 +48,6 @@ import { serializeSseFrame } from '@floway-dev/protocols/common';
 import { UpstreamContractError } from '@floway-dev/upstream';
 
 const textEncoder = new TextEncoder();
-
-const FLOWAY_AUTH_HEADERS = [
-  'authorization',
-  'x-api-key',
-  'x-goog-api-key',
-  'x-floway-admin-key',
-  'x-floway-session',
-] as const;
-
-const FLOWAY_AUTH_HEADER_SET: ReadonlySet<string> = new Set(FLOWAY_AUTH_HEADERS);
-
-export const isFlowayAuthHeader = (name: string): boolean =>
-  FLOWAY_AUTH_HEADER_SET.has(name.toLowerCase());
 
 export const stripFlowayAuthHeaders = (headers: HttpHeaders): HttpHeaders =>
   filterHeaders(headers, name => !isFlowayAuthHeader(name));

@@ -1,6 +1,7 @@
 import type {
   PluginDiagnosticItem,
   PluginManifest,
+  PluginServerContext,
   PluginUsageRef,
 } from '@floway-dev/gateway-plugins-shared';
 import type { Repo } from '@floway-dev/gateway-repo';
@@ -22,7 +23,7 @@ export interface ContributionActivationSummary {
 }
 
 export interface ContributionSetupSession {
-  attachContext(ctx: Record<string, unknown>): void;
+  attachContext(ctx: PluginServerContext & Record<string, unknown>): void;
   preflight(): ContributionActivationSummary;
   activate(): ContributionActivationSummary;
 }

@@ -1,5 +1,7 @@
-import type { ModelsCatalogRequestContext } from './contracts.ts';
-import { applyModelsCatalogFilters } from './registry.ts';
+import {
+  applyModelsCatalogTransforms,
+  type ModelsCatalogRequestContextFactory,
+} from './registry.ts';
 import {
   type InternalModel,
   loadModelListingCatalog,
@@ -10,7 +12,6 @@ import {
 import type { PublicModel } from '@floway-dev/gateway-contracts';
 import type { User } from '@floway-dev/gateway-repo';
 import type { ModelPricing } from '@floway-dev/pricing';
-import { googleRpcStatusForHttpStatus } from '@floway-dev/protocols/common';
 import { hasChatEndpoint, hasImageEndpoint } from '@floway-dev/upstream-shared';
 
 type GeminiGenerationMethod = 'generateContent' | 'streamGenerateContent' | 'countTokens';
@@ -52,15 +53,6 @@ const toGeminiModel = (model: PublicModel): GeminiModel => {
   };
 };
 
-export const geminiError = (status: number, message: string): Response =>
-  Response.json(
-    { error: { code: status, message, status: googleRpcStatusForHttpStatus(status) } },
-    { status: status as 400 | 404 | 500 | 502 },
-  );
-
-export const geminiModelLoadError = (error: unknown): Response =>
-  geminiError(502, error instanceof Error ? error.message : String(error));
-
 const isGeminiListedModel = (model: Pick<InternalModel, 'kind' | 'endpoints'>): boolean =>
   model.kind === 'generation'
   && (hasChatEndpoint(model.endpoints) || hasImageEndpoint(model.endpoints));
@@ -73,7 +65,7 @@ export const loadGeminiModels = async (
   user: User,
   upstreamFilter: readonly string[] | null,
   repo: ModelListingRepo,
-  createRequestContext: () => ModelsCatalogRequestContext,
+  createRequestContext: ModelsCatalogRequestContextFactory,
 ): Promise<GeminiModel[]> => {
   const { callerAddressable, gatewayAddressable, realModels, aliases } = await loadModelListingCatalog(
     user,
@@ -87,6 +79,6 @@ export const loadGeminiModels = async (
     aliases: aliases.filter(alias => alias.kind === 'generation'),
     narrowTargets: true,
   });
-  const filtered = await applyModelsCatalogFilters(merged.map(toPublicModel), createRequestContext);
-  return filtered.filter(isGeminiListedModel).map(toGeminiModel);
+  const transformed = await applyModelsCatalogTransforms(merged.map(toPublicModel), createRequestContext);
+  return transformed.filter(isGeminiListedModel).map(toGeminiModel);
 };

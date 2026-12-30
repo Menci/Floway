@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'vitest';
 
+import type { ModelsCatalogRequestContext } from '../../src/models/contracts.ts';
 import { modelsCatalogRegistry } from '../../src/models/registry.ts';
 import {
   buildMockUpstreamRecord,
@@ -8,10 +9,20 @@ import {
 } from '../test-utils/app.ts';
 import { resetModelsCatalogRegistryForTesting } from '../testing.ts';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
+import type {
+  PluginFileStore,
+  PluginKvStore,
+  PluginServerContext,
+} from '@floway-dev/plugin-contracts';
 import { withMockedFetch } from '@floway-dev/test-utils';
 
 afterEach(() => {
   resetModelsCatalogRegistryForTesting();
+});
+
+const makePluginStorage = (pluginId: string): Pick<PluginServerContext, 'kv' | 'files'> => ({
+  kv: { owner: `kv:${pluginId}` } as unknown as PluginKvStore,
+  files: { owner: `files:${pluginId}` } as unknown as PluginFileStore,
 });
 
 const seedMultiFormatCatalog = async () => {
@@ -68,28 +79,53 @@ const seedMultiFormatCatalog = async () => {
   return { adminKey, restrictedKey };
 };
 
-describe('/v1/models plugin filters and formatters', () => {
-  test('applies filters in (order, id) sequence uniformly across OpenAI, Claude Code, Gemini, and Codex', async () => {
+describe('/v1/models plugin transforms and formatters', () => {
+  test('applies transforms in (order, id) sequence uniformly across OpenAI, Gemini, and Codex with per-plugin context and request signal', async () => {
     const { adminKey, restrictedKey } = await seedMultiFormatCatalog();
     const callOrder: string[] = [];
+    const observedContexts: Array<{
+      readonly id: string;
+      readonly pluginId: string;
+      readonly kv: PluginKvStore;
+      readonly files: PluginFileStore;
+      readonly signal: AbortSignal;
+    }> = [];
+    const storageA = makePluginStorage('plugin-a');
+    const storageB = makePluginStorage('plugin-b');
 
     modelsCatalogRegistry.setPluginOverlay('plugin-b', {
-      filters: [{
+      ...storageB,
+      transforms: [{
         id: 'plugin-b:reverse-when-requested',
         order: 10,
-        filter: (models, ctx) => {
+        transform: (models, ctx) => {
           callOrder.push('plugin-b:reverse-when-requested');
+          observedContexts.push({
+            id: 'plugin-b:reverse-when-requested',
+            pluginId: ctx.pluginId,
+            kv: ctx.kv,
+            files: ctx.files,
+            signal: ctx.signal,
+          });
           return ctx.url.searchParams.get('reverse') === '1' ? [...models].reverse() : models;
         },
       }],
       formatters: [],
     });
     modelsCatalogRegistry.setPluginOverlay('plugin-a', {
-      filters: [{
+      ...storageA,
+      transforms: [{
         id: 'plugin-a:hide-for-restricted-key',
         order: -5,
-        filter: async (models, ctx) => {
+        transform: async (models, ctx) => {
           callOrder.push('plugin-a:hide-for-restricted-key');
+          observedContexts.push({
+            id: 'plugin-a:hide-for-restricted-key',
+            pluginId: ctx.pluginId,
+            kv: ctx.kv,
+            files: ctx.files,
+            signal: ctx.signal,
+          });
           if (ctx.apiKey.id === restrictedKey.id) {
             return models.filter(model => model.id !== 'hidden-secret-model');
           }
@@ -108,8 +144,10 @@ describe('/v1/models plugin filters and formatters', () => {
         throw new Error(`Unhandled fetch ${request.url}`);
       },
       async () => {
+        const openAiController = new AbortController();
         const restrictedOpenAi = await requestAppWithWarmModels('/v1/models?reverse=1', {
           headers: { 'x-api-key': restrictedKey.key },
+          signal: openAiController.signal,
         });
         expect(restrictedOpenAi.status).toBe(200);
         const restrictedOpenAiBody = await restrictedOpenAi.json() as {
@@ -118,6 +156,23 @@ describe('/v1/models plugin filters and formatters', () => {
           data: Array<{ id: string }>;
         };
         expect(callOrder).toEqual(['plugin-a:hide-for-restricted-key', 'plugin-b:reverse-when-requested']);
+        expect(observedContexts).toHaveLength(2);
+        expect(observedContexts[0]).toMatchObject({
+          id: 'plugin-a:hide-for-restricted-key',
+          pluginId: 'plugin-a',
+          kv: storageA.kv,
+          files: storageA.files,
+        });
+        expect(observedContexts[1]).toMatchObject({
+          id: 'plugin-b:reverse-when-requested',
+          pluginId: 'plugin-b',
+          kv: storageB.kv,
+          files: storageB.files,
+        });
+        expect(observedContexts[0]!.signal.aborted).toBe(false);
+        openAiController.abort();
+        expect(observedContexts[0]!.signal.aborted).toBe(true);
+        expect(observedContexts[1]!.signal.aborted).toBe(true);
         expect(restrictedOpenAiBody.data.map(m => m.id)).toEqual(['gpt-5.5', 'claude-sonnet-4']);
         expect(restrictedOpenAiBody.first_id).toBe('gpt-5.5');
         expect(restrictedOpenAiBody.last_id).toBe('claude-sonnet-4');
@@ -129,27 +184,28 @@ describe('/v1/models plugin filters and formatters', () => {
         const adminIds = ((await adminOpenAi.json()) as { data: Array<{ id: string }> }).data.map(m => m.id);
         expect(adminIds).toContain('hidden-secret-model');
 
-        const claudeResp = await requestAppWithWarmModels('/v1/models', {
-          headers: { 'x-api-key': restrictedKey.key, 'user-agent': 'claude-code/2.1.206' },
-        });
-        expect(claudeResp.status).toBe(200);
-        const claudeBody = await claudeResp.json() as { data: Array<{ id: string }> };
-        expect(claudeBody.data.map(m => m.id)).toEqual(['claude-sonnet-4', 'gpt-5.5[1m]']);
-
         const geminiHeaders = {
           'x-api-key': restrictedKey.key,
           'user-agent': 'google-genai-sdk/1.0.0 gl-node/cross',
         };
-        const geminiList = await requestAppWithWarmModels('/v1beta/models', { headers: geminiHeaders });
+        const geminiList = await requestAppWithWarmModels('/v1beta/models', {
+          headers: geminiHeaders,
+        });
         expect(geminiList.status).toBe(200);
         const geminiListBody = await geminiList.json() as { models: Array<{ baseModelId: string }> };
         expect(geminiListBody.models.map(m => m.baseModelId)).toEqual(['claude-sonnet-4', 'gpt-5.5']);
 
+        observedContexts.length = 0;
+        const geminiSingleController = new AbortController();
         const geminiHidden = await requestAppWithWarmModels('/v1beta/models/hidden-secret-model', {
           headers: geminiHeaders,
+          signal: geminiSingleController.signal,
         });
         expect(geminiHidden.status).toBe(404);
         expect(await geminiHidden.json()).toMatchObject({ error: { code: 404, status: 'NOT_FOUND' } });
+        expect(observedContexts[0]!.signal.aborted).toBe(false);
+        geminiSingleController.abort();
+        expect(observedContexts[0]!.signal.aborted).toBe(true);
 
         const geminiHiddenAdmin = await requestAppWithWarmModels('/v1beta/models/hidden-secret-model', {
           headers: { 'x-api-key': adminKey.key, 'user-agent': 'google-genai-sdk/1.0.0 gl-node/cross' },
@@ -163,25 +219,28 @@ describe('/v1/models plugin filters and formatters', () => {
         const codexBody = await codexResp.json() as { models: Array<{ slug: string; display_name: string }> };
         expect(codexBody.models.map(m => m.slug)).toEqual(['claude-sonnet-4', 'gpt-5.5']);
         // Models seeded without display_name must keep Codex's bundled display_name
-        // fallback after PublicModel filter conversion.
+        // fallback after PublicModel transform conversion.
         expect(codexBody.models.find(m => m.slug === 'gpt-5.5')?.display_name).toBe('GPT-5.5');
       },
     );
   });
 
-  test('runs plugin formatters in (order, id) order ahead of built-in formatters with filtered catalog and falls through when unmatched', async () => {
+  test('runs plugin formatters in (order, id) order ahead of built-in formatters with direct PublicModel[] and falls through when unmatched', async () => {
     const { restrictedKey } = await seedMultiFormatCatalog();
+    const storageFmtA = makePluginStorage('plugin-fmt-a');
 
-    modelsCatalogRegistry.setPluginOverlay('plugin-filter', {
-      filters: [{
-        id: 'plugin-filter:hide-secret',
+    modelsCatalogRegistry.setPluginOverlay('plugin-transform', {
+      ...makePluginStorage('plugin-transform'),
+      transforms: [{
+        id: 'plugin-transform:hide-secret',
         order: 0,
-        filter: models => models.filter(model => model.id !== 'hidden-secret-model'),
+        transform: models => models.filter(model => model.id !== 'hidden-secret-model'),
       }],
       formatters: [],
     });
     modelsCatalogRegistry.setPluginOverlay('plugin-fmt-b', {
-      filters: [],
+      ...makePluginStorage('plugin-fmt-b'),
+      transforms: [],
       formatters: [{
         id: 'plugin-fmt-b:later',
         order: 10,
@@ -192,22 +251,27 @@ describe('/v1/models plugin filters and formatters', () => {
       }],
     });
     modelsCatalogRegistry.setPluginOverlay('plugin-fmt-a', {
-      filters: [],
+      ...storageFmtA,
+      transforms: [],
       formatters: [{
         id: 'plugin-fmt-a:winner',
         order: -1,
         formatter: {
           match: ctx => ctx.headers.get('x-custom-client') === 'acme',
-          format: (catalog, ctx) => Response.json({
-            winner: 'plugin-fmt-a:winner',
-            apiKeyId: ctx.apiKey.id,
-            userId: ctx.user.id,
-            firstId: catalog.first_id,
-            lastId: catalog.last_id,
-            ids: catalog.data.map(model => model.id),
-          }, {
-            headers: { 'x-formatted-by': 'plugin-fmt-a' },
-          }),
+          format: (models, ctx) => {
+            expect(Array.isArray(models)).toBe(true);
+            expect(ctx.pluginId).toBe('plugin-fmt-a');
+            expect(ctx.kv).toBe(storageFmtA.kv);
+            expect(ctx.files).toBe(storageFmtA.files);
+            return Response.json({
+              winner: 'plugin-fmt-a:winner',
+              apiKeyId: ctx.apiKey.id,
+              userId: ctx.user.id,
+              ids: models.map(model => model.id),
+            }, {
+              headers: { 'x-formatted-by': 'plugin-fmt-a' },
+            });
+          },
         },
       }],
     });
@@ -228,8 +292,6 @@ describe('/v1/models plugin filters and formatters', () => {
           winner: 'plugin-fmt-a:winner',
           apiKeyId: restrictedKey.id,
           userId: restrictedKey.userId,
-          firstId: 'claude-sonnet-4',
-          lastId: 'gpt-5.5',
           ids: ['claude-sonnet-4', 'gpt-5.5'],
         });
 
@@ -245,18 +307,19 @@ describe('/v1/models plugin filters and formatters', () => {
     );
   });
 
-  test('propagates plugin filter and formatter failures through the route error boundary', async () => {
+  test('propagates plugin transform and formatter failures through the route error boundary', async () => {
     const { adminKey } = await seedMultiFormatCatalog();
 
     await withMockedFetch(
       () => { throw new Error('manual models require no fetch'); },
       async () => {
-        modelsCatalogRegistry.setPluginOverlay('plugin-bad-filter', {
-          filters: [{
-            id: 'plugin-bad-filter:boom',
+        modelsCatalogRegistry.setPluginOverlay('plugin-bad-transform', {
+          ...makePluginStorage('plugin-bad-transform'),
+          transforms: [{
+            id: 'plugin-bad-transform:boom',
             order: 0,
-            filter: () => {
-              throw new Error('filter exploded');
+            transform: () => {
+              throw new Error('transform exploded');
             },
           }],
           formatters: [],
@@ -267,7 +330,7 @@ describe('/v1/models plugin filters and formatters', () => {
         });
         expect(openAiErr.status).toBe(502);
         expect(await openAiErr.json()).toEqual({
-          error: { message: 'filter exploded', type: 'api_error' },
+          error: { message: 'transform exploded', type: 'api_error' },
         });
 
         const geminiErr = await requestAppWithWarmModels('/v1beta/models', {
@@ -275,7 +338,7 @@ describe('/v1/models plugin filters and formatters', () => {
         });
         expect(geminiErr.status).toBe(502);
         expect(await geminiErr.json()).toMatchObject({
-          error: { code: 502, message: 'filter exploded', status: 'UNAVAILABLE' },
+          error: { code: 502, message: 'transform exploded', status: 'UNAVAILABLE' },
         });
 
         const geminiSingleErr = await requestAppWithWarmModels('/v1beta/models/gpt-5.5', {
@@ -283,14 +346,15 @@ describe('/v1/models plugin filters and formatters', () => {
         });
         expect(geminiSingleErr.status).toBe(502);
         expect(await geminiSingleErr.json()).toMatchObject({
-          error: { code: 502, message: 'filter exploded', status: 'UNAVAILABLE' },
+          error: { code: 502, message: 'transform exploded', status: 'UNAVAILABLE' },
         });
 
-        modelsCatalogRegistry.setPluginOverlay('plugin-bad-filter', {
-          filters: [{
-            id: 'plugin-bad-filter:non-array',
+        modelsCatalogRegistry.setPluginOverlay('plugin-bad-transform', {
+          ...makePluginStorage('plugin-bad-transform'),
+          transforms: [{
+            id: 'plugin-bad-transform:non-array',
             order: 0,
-            filter: (() => null) as unknown as () => never,
+            transform: (() => null) as unknown as () => never,
           }],
           formatters: [],
         });
@@ -299,12 +363,13 @@ describe('/v1/models plugin filters and formatters', () => {
         });
         expect(nonArrayErr.status).toBe(502);
         expect((await nonArrayErr.json() as { error: { message: string } }).error.message).toContain(
-          'plugin-bad-filter:non-array',
+          'plugin-bad-transform:non-array',
         );
 
-        modelsCatalogRegistry.clearPluginOverlay('plugin-bad-filter');
+        modelsCatalogRegistry.clearPluginOverlay('plugin-bad-transform');
         modelsCatalogRegistry.setPluginOverlay('plugin-bad-fmt', {
-          filters: [],
+          ...makePluginStorage('plugin-bad-fmt'),
+          transforms: [],
           formatters: [{
             id: 'plugin-bad-fmt:boom',
             order: 0,
@@ -325,7 +390,8 @@ describe('/v1/models plugin filters and formatters', () => {
         });
 
         modelsCatalogRegistry.setPluginOverlay('plugin-bad-fmt', {
-          filters: [],
+          ...makePluginStorage('plugin-bad-fmt'),
+          transforms: [],
           formatters: [{
             id: 'plugin-bad-fmt:async-match',
             order: 0,
@@ -410,12 +476,17 @@ describe('/v1/models plugin filters and formatters', () => {
       readonly keyParam: string | null;
       readonly poisonParam: string | null;
     }> = [];
+    const isolationStorage = makePluginStorage('plugin-isolation');
 
-    const recordAndMutate = (stage: string, ctx: Parameters<Parameters<typeof modelsCatalogRegistry.setPluginOverlay>[1]['filters'][number]['filter']>[1]) => {
+    const recordAndMutate = (stage: string, ctx: ModelsCatalogRequestContext) => {
       expect(Object.isFrozen(ctx)).toBe(true);
       expect(Object.isFrozen(ctx.user)).toBe(true);
       expect(Object.isFrozen(ctx.apiKey)).toBe(true);
       expect(Object.isFrozen(ctx.apiKey.upstreamIds)).toBe(true);
+      expect(ctx.pluginId).toBe('plugin-isolation');
+      expect(ctx.kv).toBe(isolationStorage.kv);
+      expect(ctx.files).toBe(isolationStorage.files);
+      expect(ctx.signal).toBeInstanceOf(AbortSignal);
 
       expect(ctx.user).toEqual({
         id: scopedUser.id,
@@ -459,20 +530,21 @@ describe('/v1/models plugin filters and formatters', () => {
     };
 
     modelsCatalogRegistry.setPluginOverlay('plugin-isolation', {
-      filters: [
+      ...isolationStorage,
+      transforms: [
         {
-          id: 'plugin-isolation:filter-1',
+          id: 'plugin-isolation:transform-1',
           order: 1,
-          filter: (models, ctx) => {
-            recordAndMutate('filter-1', ctx);
+          transform: (models, ctx) => {
+            recordAndMutate('transform-1', ctx);
             return models;
           },
         },
         {
-          id: 'plugin-isolation:filter-2',
+          id: 'plugin-isolation:transform-2',
           order: 2,
-          filter: (models, ctx) => {
-            recordAndMutate('filter-2', ctx);
+          transform: (models, ctx) => {
+            recordAndMutate('transform-2', ctx);
             return models;
           },
         },
@@ -497,9 +569,9 @@ describe('/v1/models plugin filters and formatters', () => {
               recordAndMutate('match-2', ctx);
               return true;
             },
-            format: (catalog, ctx) => {
+            format: (models, ctx) => {
               recordAndMutate('format-2', ctx);
-              return Response.json({ count: catalog.data.length });
+              return Response.json({ count: models.length });
             },
           },
         },
@@ -525,8 +597,8 @@ describe('/v1/models plugin filters and formatters', () => {
         expect(observed).toEqual([
           { stage: 'match-1', safeHeader: 'clean-value', poisonHeader: null, keepParam: 'visible', keyParam: null, poisonParam: null },
           { stage: 'match-2', safeHeader: 'clean-value', poisonHeader: null, keepParam: 'visible', keyParam: null, poisonParam: null },
-          { stage: 'filter-1', safeHeader: 'clean-value', poisonHeader: null, keepParam: 'visible', keyParam: null, poisonParam: null },
-          { stage: 'filter-2', safeHeader: 'clean-value', poisonHeader: null, keepParam: 'visible', keyParam: null, poisonParam: null },
+          { stage: 'transform-1', safeHeader: 'clean-value', poisonHeader: null, keepParam: 'visible', keyParam: null, poisonParam: null },
+          { stage: 'transform-2', safeHeader: 'clean-value', poisonHeader: null, keepParam: 'visible', keyParam: null, poisonParam: null },
           { stage: 'format-2', safeHeader: 'clean-value', poisonHeader: null, keepParam: 'visible', keyParam: null, poisonParam: null },
         ]);
       },

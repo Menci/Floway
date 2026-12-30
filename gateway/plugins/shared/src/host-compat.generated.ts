@@ -7,6 +7,15 @@ import { HOST_CONTRACT_EPOCH } from './manifest.ts';
 export const HOST_COMPAT_TABLE: HostCompatTable = {
   hostContractEpoch: HOST_CONTRACT_EPOCH,
   packages: {
+    '@floway-dev/gateway-data-plane/models-catalog': {
+      ModelsCatalogApiKey: 'f930d5c454',
+      ModelsCatalogFormatter: 'a6f8023c48',
+      ModelsCatalogRequestContext: '72e5945632',
+      ModelsCatalogTransform: '931c801627',
+      ModelsCatalogUser: '1198562973',
+      PublicModel: '0aea50d1f3',
+      PublicModelAliasedFrom: '337452f086',
+    },
     '@floway-dev/gateway-plugins-shared': {
       PluginBaseContext: '4483b2ff05',
       PluginFileStore: 'ac17799b77',

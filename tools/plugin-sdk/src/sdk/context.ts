@@ -1,6 +1,6 @@
 import type {
-  ModelsCatalogFilter,
   ModelsCatalogFormatter,
+  ModelsCatalogTransform,
 } from '@floway-dev/gateway-data-plane/models-catalog';
 import type {
   PluginBaseContext,
@@ -12,7 +12,7 @@ export interface UpstreamPluginContext<TRegistration = unknown> extends PluginSe
 }
 
 export interface ModelsCatalogPluginContext extends PluginServerContext {
-  readonly registerModelsFilter: (id: string, filter: ModelsCatalogFilter) => void;
+  readonly registerModelsTransform: (id: string, transform: ModelsCatalogTransform) => void;
   readonly registerModelsFormatter: (id: string, formatter: ModelsCatalogFormatter) => void;
 }
 

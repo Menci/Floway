@@ -1,7 +1,7 @@
 import {
   modelsCatalogRegistry,
-  type ModelsCatalogFilter,
   type ModelsCatalogFormatter,
+  type ModelsCatalogTransform,
 } from '@floway-dev/gateway-data-plane';
 import type {
   ContributionActivationSummary,
@@ -14,6 +14,7 @@ import type {
   PluginDiagnosticItem,
   PluginManifest,
   PluginModelsCatalogContributionEntry,
+  PluginServerContext,
   PluginUsageRef,
 } from '@floway-dev/gateway-plugins-shared';
 
@@ -25,7 +26,7 @@ const setupError = (message: string, detail?: string): PluginDiagnosticItem => (
   ...(detail !== undefined ? { detail } : {}),
 });
 
-const isValidFilter = (value: unknown): value is ModelsCatalogFilter =>
+const isValidTransform = (value: unknown): value is ModelsCatalogTransform =>
   typeof value === 'function';
 
 const isValidFormatter = (value: unknown): value is ModelsCatalogFormatter =>
@@ -41,14 +42,13 @@ interface RawContributionCall {
 
 const stageEntries = <THandler, TEntry>(params: {
   readonly pluginId: string;
-  readonly kindLabel: 'filter' | 'formatter';
-  readonly manifestPath: 'filters' | 'formatters';
-  readonly registerMethod: 'registerModelsFilter' | 'registerModelsFormatter';
+  readonly kindLabel: 'transform' | 'formatter';
+  readonly manifestPath: 'transforms' | 'formatters';
+  readonly registerMethod: 'registerModelsTransform' | 'registerModelsFormatter';
   readonly declaredEntries: readonly PluginModelsCatalogContributionEntry[];
   readonly registrations: readonly RawContributionCall[];
   readonly isValidHandler: (value: unknown) => value is THandler;
   readonly invalidHandlerMessage: (id: string) => string;
-  readonly getActiveOwner: (id: string) => string | null;
   readonly buildEntry: (id: string, order: number, handler: THandler) => TEntry;
 }): {
   readonly healthy: readonly TEntry[];
@@ -90,15 +90,6 @@ const stageEntries = <THandler, TEntry>(params: {
       continue;
     }
 
-    const activeOwner = params.getActiveOwner(id);
-    if (activeOwner !== null && activeOwner !== params.pluginId) {
-      diagnostics.push(setupError(
-        `Models catalog ${params.kindLabel} "${id}" is already registered by active plugin "${activeOwner}".`,
-        activeOwner,
-      ));
-      continue;
-    }
-
     healthy.push(params.buildEntry(id, declared.order ?? 0, handler));
   }
 
@@ -116,23 +107,22 @@ const stageEntries = <THandler, TEntry>(params: {
 const stagePluginModelsCatalog = (
   pluginId: string,
   manifest: PluginManifest,
-  filterCalls: readonly RawContributionCall[],
+  transformCalls: readonly RawContributionCall[],
   formatterCalls: readonly RawContributionCall[],
 ) => {
-  const declaredFilters = manifest.contributions.modelsCatalog?.filters ?? [];
+  const declaredTransforms = manifest.contributions.modelsCatalog?.transforms ?? [];
   const declaredFormatters = manifest.contributions.modelsCatalog?.formatters ?? [];
 
-  const filters = stageEntries({
+  const transforms = stageEntries({
     pluginId,
-    kindLabel: 'filter',
-    manifestPath: 'filters',
-    registerMethod: 'registerModelsFilter',
-    declaredEntries: declaredFilters,
-    registrations: filterCalls,
-    isValidHandler: isValidFilter,
-    invalidHandlerMessage: id => `Models catalog filter "${id}" must be a function.`,
-    getActiveOwner: id => modelsCatalogRegistry.getFilterPluginOwner(id),
-    buildEntry: (id, order, filter) => ({ id, order, filter }),
+    kindLabel: 'transform',
+    manifestPath: 'transforms',
+    registerMethod: 'registerModelsTransform',
+    declaredEntries: declaredTransforms,
+    registrations: transformCalls,
+    isValidHandler: isValidTransform,
+    invalidHandlerMessage: id => `Models catalog transform "${id}" must be a function.`,
+    buildEntry: (id, order, transform) => ({ id, order, transform }),
   });
 
   const formatters = stageEntries({
@@ -144,22 +134,17 @@ const stagePluginModelsCatalog = (
     registrations: formatterCalls,
     isValidHandler: isValidFormatter,
     invalidHandlerMessage: id =>
-      `Models catalog formatter "${id}" must be an object with match(ctx) and format(catalog, ctx) functions.`,
-    getActiveOwner: id => modelsCatalogRegistry.getFormatterPluginOwner(id),
+      `Models catalog formatter "${id}" must be an object with match(ctx) and format(models, ctx) functions.`,
     buildEntry: (id, order, formatter) => ({ id, order, formatter }),
   });
 
   return {
-    declaredCount: declaredFilters.length + declaredFormatters.length,
-    healthyFilters: filters.healthy,
+    declaredCount: declaredTransforms.length + declaredFormatters.length,
+    healthyTransforms: transforms.healthy,
     healthyFormatters: formatters.healthy,
-    diagnostics: [...filters.diagnostics, ...formatters.diagnostics],
+    diagnostics: [...transforms.diagnostics, ...formatters.diagnostics],
   };
 };
-
-const hasModelsCatalogDeclarations = (manifest: PluginManifest): boolean =>
-  (manifest.contributions.modelsCatalog?.filters?.length ?? 0) > 0
-  || (manifest.contributions.modelsCatalog?.formatters?.length ?? 0) > 0;
 
 export class ModelsCatalogPluginDriver implements PluginContributionDriver<unknown> {
   readonly type = 'modelsCatalog' as const;
@@ -173,37 +158,44 @@ export class ModelsCatalogPluginDriver implements PluginContributionDriver<unkno
   }
 
   createSetupSession(pluginId: string, manifest: PluginManifest): ContributionSetupSession {
-    const filterCalls: RawContributionCall[] = [];
+    const transformCalls: RawContributionCall[] = [];
     const formatterCalls: RawContributionCall[] = [];
+    let storage: Pick<PluginServerContext, 'kv' | 'files'> | null = null;
 
     return {
       attachContext(ctx) {
-        ctx.registerModelsFilter = (id: unknown, filter: unknown) => {
-          filterCalls.push({ id, handler: filter });
+        storage = { kv: ctx.kv, files: ctx.files };
+        ctx.registerModelsTransform = (id: unknown, transform: unknown) => {
+          transformCalls.push({ id, handler: transform });
         };
         ctx.registerModelsFormatter = (id: unknown, formatter: unknown) => {
           formatterCalls.push({ id, handler: formatter });
         };
       },
       preflight(): ContributionActivationSummary {
-        const staged = stagePluginModelsCatalog(pluginId, manifest, filterCalls, formatterCalls);
+        const staged = stagePluginModelsCatalog(pluginId, manifest, transformCalls, formatterCalls);
         return {
           hasDeclaredContributions: staged.declaredCount > 0,
-          hasActiveContributions: staged.healthyFilters.length + staged.healthyFormatters.length > 0,
+          hasActiveContributions: staged.healthyTransforms.length + staged.healthyFormatters.length > 0,
           hasErrors: staged.diagnostics.some(item => item.severity === 'error'),
           overlayChanged: false,
           diagnostics: staged.diagnostics,
         };
       },
       activate(): ContributionActivationSummary {
-        const staged = stagePluginModelsCatalog(pluginId, manifest, filterCalls, formatterCalls);
+        if (storage === null) {
+          throw new Error(`ModelsCatalogPluginDriver session for "${pluginId}" activated without attachContext()`);
+        }
+        const staged = stagePluginModelsCatalog(pluginId, manifest, transformCalls, formatterCalls);
         const overlayChanged = modelsCatalogRegistry.setPluginOverlay(pluginId, {
-          filters: staged.healthyFilters,
+          kv: storage.kv,
+          files: storage.files,
+          transforms: staged.healthyTransforms,
           formatters: staged.healthyFormatters,
         });
         return {
           hasDeclaredContributions: staged.declaredCount > 0,
-          hasActiveContributions: staged.healthyFilters.length + staged.healthyFormatters.length > 0,
+          hasActiveContributions: staged.healthyTransforms.length + staged.healthyFormatters.length > 0,
           hasErrors: staged.diagnostics.some(item => item.severity === 'error'),
           overlayChanged,
           diagnostics: staged.diagnostics,
@@ -231,7 +223,7 @@ export class ModelsCatalogPluginDriver implements PluginContributionDriver<unkno
       }
     }
     return records
-      .filter(record => hasModelsCatalogDeclarations(record.manifest))
+      .filter(record => record.manifest.contributions.modelsCatalog !== undefined)
       .map(record => record.id);
   }
 }

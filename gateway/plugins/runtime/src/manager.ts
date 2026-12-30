@@ -191,8 +191,6 @@ export class PluginManager {
   private readonly maxActiveServerPlugins: number;
   private readonly webAssetCache: PluginWebAssetCache;
   private readonly reports = new Map<string, PluginRuntimeReport>();
-  // Parsed manifest cache keyed by pluginId and validated by sha256 so hot-path
-  // lazy leases skip repeated JSON + Zod validation.
   private readonly parsedManifests = new Map<string, { readonly sha256: string; readonly parsed: ParsedStoredManifest }>();
   // Insertion order reflects recency for LRU server plugin eviction.
   private readonly activeServerPlugins = new Map<string, string>();

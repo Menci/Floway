@@ -144,6 +144,7 @@ export {
 } from './retention.ts';
 export type { RuntimeInfo } from './runtime-info.ts';
 export {
+  isFlowayAuthHeader,
   isSensitiveHeader,
   REDACTED_HEADER_VALUE,
 } from './sensitive-headers.ts';

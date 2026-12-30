@@ -1,6 +1,6 @@
 export type {
-  ModelsCatalogFilter,
   ModelsCatalogFormatter,
+  ModelsCatalogTransform,
 } from './models/contracts.ts';
 export { modelsCatalogRegistry } from './models/registry.ts';
 export {

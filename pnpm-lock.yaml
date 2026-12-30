@@ -548,6 +548,9 @@ importers:
       '@floway-dev/platform':
         specifier: workspace:*
         version: link:../../libs/platform
+      '@floway-dev/plugin-contracts':
+        specifier: workspace:*
+        version: link:../../libs/plugin-contracts
       '@floway-dev/pricing':
         specifier: workspace:*
         version: link:../../libs/pricing

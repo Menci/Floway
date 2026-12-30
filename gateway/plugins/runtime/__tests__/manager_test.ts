@@ -952,8 +952,7 @@ describe('PluginManager', () => {
           },
         );
       }
-      // First lease parses the stored manifest once (plus once during archive unpack on cold activation);
-      // subsequent leases reuse the content-addressed manifest cache with zero additional Zod parses.
+      // First lease parses twice: once for the stored manifest and once during cold-activation archive unpack.
       expect(safeParseSpy).toHaveBeenCalledTimes(2);
 
       const v2Bytes = packArchive(makeManifest({ id: 'acme-plugin', version: '2.0.0' }), {

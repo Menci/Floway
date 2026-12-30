@@ -148,7 +148,6 @@ export interface TransformToPluginFactoryResult {
   readonly code: string;
   readonly importedSymbols: Record<string, Set<string>>;
   readonly exportedNames: ReadonlySet<string>;
-  readonly hasNamespaceReexport: boolean;
 }
 
 export const transformChunkToPluginFactory = (
@@ -363,14 +362,12 @@ export const transformChunkToPluginFactory = (
     code: finalCode,
     importedSymbols,
     exportedNames: new Set(exportEntries.map(entry => entry.exportedName)),
-    hasNamespaceReexport: exportSpreads.length > 0,
   };
 };
 
 export interface PluginFactoryBundleCapture {
   importedSymbols: Record<string, Set<string>>;
   exportedNames: ReadonlySet<string>;
-  hasNamespaceReexport: boolean;
   bundledModuleIds: readonly string[];
   emittedCss: string;
 }
@@ -389,7 +386,6 @@ export const createPluginFactoryBundler = (
   const capture: PluginFactoryBundleCapture = {
     importedSymbols: {},
     exportedNames: new Set<string>(),
-    hasNamespaceReexport: false,
     bundledModuleIds: [],
     emittedCss: '',
   };
@@ -478,7 +474,6 @@ export const createPluginFactoryBundler = (
 
       capture.importedSymbols = transformed.importedSymbols;
       capture.exportedNames = transformed.exportedNames;
-      capture.hasNamespaceReexport = transformed.hasNamespaceReexport;
       capture.bundledModuleIds = Object.keys(chunk.modules);
       capture.emittedCss = cssParts.join('\n');
     },
