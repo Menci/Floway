@@ -1,6 +1,7 @@
 import {
   createDispatchUpstreamStage,
   createRecordMeteringStage,
+  createRetainOnClientDisconnectStage,
   GATEWAY_CORE_RESPONSE,
   GATEWAY_TARGET_REQUEST,
   gatewaySpace,
@@ -25,6 +26,7 @@ export const openaiImagesGenerationsTarget = compose({
   request: IMAGE_TARGET_REQUEST,
   response: GATEWAY_CORE_RESPONSE,
   stages: [
+    createRetainOnClientDisconnectStage('openaiImagesGenerations'),
     createRecordMeteringStage('openaiImagesGenerations', {
       operation: 'image_generation',
       isInBandError: item => isOpenAIImagesErrorEvent(item.event),
@@ -42,6 +44,7 @@ export const openaiImagesEditsTarget = compose({
   request: IMAGE_TARGET_REQUEST,
   response: GATEWAY_CORE_RESPONSE,
   stages: [
+    createRetainOnClientDisconnectStage('openaiImagesEdits'),
     createRecordMeteringStage('openaiImagesEdits', {
       operation: 'image_edit',
       isInBandError: item => isOpenAIImagesErrorEvent(item.event),

@@ -2145,4 +2145,180 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
     host.close();
     expect(observed).toEqual(['req:prompt', 'res:reply']);
   });
+
+  it('enforces directional soundness for services: { needs, provides } across steps, branches, narrowed space keys, and runtime guards', async () => {
+    interface BaseSvc {
+      readonly mode: string;
+      readonly token?: string;
+    }
+    interface NarrowedSvc {
+      readonly mode: 'strict';
+      readonly extra: number;
+    }
+
+    const baseSpace = defineSpace<{ prompt: string }, { reply: string }, BaseSvc>();
+    const strictSpace = defineSpace<{ tag: string }, { ok: boolean }, NarrowedSvc>();
+    const serviceFreeSpace = defineSpace<{ prompt: string }, { reply: string }>();
+
+    const wideProvider = defineStep({
+      name: 'wide-service-provider',
+      services: {
+        needs: service<BaseSvc>(),
+        provides: service<{ readonly mode: string }>(),
+      },
+      execute: async (req, scope) => await scope.next(req, { services: { mode: 'loose' } }),
+    });
+
+    const foreignProvider = defineStep({
+      name: 'foreign-service-provider',
+      services: {
+        provides: service<{ readonly nonexistent: number }>(),
+      },
+      execute: async (req, scope) => await scope.next(req, { services: { nonexistent: 1 } }),
+    });
+
+    const strictProvider = defineStep({
+      name: 'strict-service-provider',
+      services: {
+        needs: service<BaseSvc>(),
+        provides: service<{ readonly mode: 'strict'; readonly token: string }>(),
+      },
+      execute: async (req, scope) => await scope.next(req, {
+        services: { mode: 'strict', token: `${scope.services.token ?? 'none'}:next` },
+      }),
+    });
+
+    const strictBranch = defineBranch({
+      name: 'strict-service-branch',
+      services: {
+        needs: service<BaseSvc>(),
+        provides: service<{ readonly mode: 'strict' }>(),
+      },
+      to: {
+        go: { response: { needs: { reply: required<string>(), ok: required<boolean>() } } },
+      },
+      execute: async (req, scope) => await scope.to.go(req, { services: { mode: 'strict' } }),
+    });
+
+    const strictLeaf = defineTerminal({
+      name: 'strict-service-leaf',
+      services: service<BaseSvc & NarrowedSvc>(),
+      request: { prompt: required<string>(), tag: required<string>() },
+      response: { reply: required<string>(), ok: required<boolean>() },
+      execute: async (req, scope) => ({
+        reply: `${req.prompt}:${req.tag}:${scope.services.mode}:${scope.services.token ?? ''}:${scope.services.extra}`,
+        ok: true,
+      }),
+    });
+
+    const _staticChecks = (): void => {
+      defineStep({
+        name: 'read-only-service-stage',
+        services: service<BaseSvc>(),
+        execute: async (req, scope) => {
+          // @ts-expect-error stages without services.provides cannot override services
+          return await scope.next(req, { services: { mode: 'nope' } });
+        },
+      });
+
+      defineStep({
+        name: 'service-free-stage',
+        execute: async (req, scope) => {
+          // @ts-expect-error service-free stages cannot pass services overrides
+          return await scope.next(req, { services: 123 });
+        },
+      });
+
+      defineStep({
+        name: 'invalid-unknown-provides',
+        // @ts-expect-error services.provides rejects unknown
+        services: { provides: service<unknown>() },
+        execute: async (req, scope) => await scope.next(req),
+      });
+
+      compose({
+        name: 'rejects-widened-service-write',
+        spaces: [baseSpace, strictSpace],
+        request: { prompt: required, tag: required },
+        response: { reply: required, ok: required },
+        // @ts-expect-error wideProvider writes { mode: string }, which violates narrowed NarrowedSvc.mode ('strict')
+        stages: [wideProvider, strictLeaf],
+      });
+
+      compose({
+        name: 'rejects-foreign-service-key',
+        spaces: [baseSpace, strictSpace],
+        request: { prompt: required, tag: required },
+        response: { reply: required, ok: required },
+        // @ts-expect-error foreignProvider writes key `nonexistent` absent from composed Services
+        stages: [foreignProvider, strictLeaf],
+      });
+
+      compose({
+        name: 'rejects-service-write-in-service-free-space',
+        spaces: [serviceFreeSpace],
+        request: { prompt: required },
+        response: { reply: required },
+        // @ts-expect-error service-free composed space forbids services.provides writes
+        stages: [
+          foreignProvider,
+          defineTerminal({
+            name: 'sf-leaf',
+            request: { prompt: required<string>() },
+            response: { reply: required<string>() },
+            execute: async req => ({ reply: req.prompt }),
+          }),
+        ],
+      });
+    };
+    void _staticChecks;
+
+    // Runtime validation rejects malformed services declarations and undeclared overrides.
+    expect(() => defineStep({
+      name: 'bad-service-key',
+      services: { bogus: service<BaseSvc>() } as never,
+      execute: async (req, scope) => await scope.next(req),
+    })).toThrow(/Unknown key "bogus"/);
+
+    const branchTarget = compose({
+      name: 'strict-branch-target',
+      spaces: [baseSpace, strictSpace],
+      request: { prompt: required, tag: required },
+      response: { reply: required, ok: required },
+      stages: [strictLeaf],
+    });
+    const compiled = compile(compose({
+      name: 'valid-service-provides',
+      spaces: [baseSpace, strictSpace],
+      request: { prompt: required, tag: required },
+      response: { reply: required, ok: required },
+      stages: [strictProvider, strictBranch.to({ go: branchTarget })],
+    }));
+
+    const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
+    const call = host.run(compiled, { prompt: 'hi', tag: 't1' }, { mode: 'strict', token: 'a', extra: 9 });
+    expect(await call).toEqual({ reply: 'hi:t1:strict:a:next:9', ok: true });
+    host.cancel(call);
+    host.close();
+
+    const undeclaredStage = defineStep({
+      name: 'undeclared-runtime-override',
+      services: service<BaseSvc>(),
+      execute: async (req, scope) => await (
+        scope.next as (r: typeof req, o?: unknown) => ReturnType<typeof scope.next>
+      )(req, { services: { mode: 'hijack' } }),
+    });
+    const badCompiled = compile(compose({
+      name: 'runtime-rejects-undeclared-override',
+      spaces: [baseSpace, strictSpace],
+      request: { prompt: required, tag: required },
+      response: { reply: required, ok: required },
+      stages: [undeclaredStage, strictLeaf],
+    }));
+    const host2 = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
+    const badCall = host2.run(badCompiled, { prompt: 'hi', tag: 't2' }, { mode: 'strict', extra: 1 });
+    await expect(badCall).rejects.toThrow(/cannot override services without declaring services\.provides/);
+    host2.cancel(badCall);
+    host2.close();
+  });
 });

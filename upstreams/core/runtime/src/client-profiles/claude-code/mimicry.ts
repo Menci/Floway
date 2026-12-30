@@ -7,7 +7,8 @@ import {
   buildBillingBlock,
   computeCcVersionFingerprint,
   extractFirstUserText,
-  firstUserFingerprintNeedsUnspill,
+  FINGERPRINT_PREFIX_CHARS,
+  firstUserFingerprintNeedsPrefix,
   IDENTITY_BLOCK,
   pickDefaultTemplateBlock,
   trimCallerCacheBreakpoints,
@@ -18,6 +19,7 @@ import {
   isTextValue,
   isTextValueNonEmpty,
   lazy,
+  readLazyTextPrefix,
   unspillLazyText,
   type LazyTextBlobStore,
   type TextValue,
@@ -246,8 +248,9 @@ export const injectDefaultTemplate = (payload: AnthropicMessagesPayload<TextValu
 // Complete re-mimicry pipeline for non-CC-shaped inbound traffic. Order is
 // load-bearing: backfill -> synthesize user_id -> hoist system -> billing
 // block -> identity block -> default template. Unspills only the first user
-// message text needed for SHA-256 session_id and cc_version fingerprint
-// derivation, leaving every `LazyText` slot in the outbound payload intact.
+// message text needed for SHA-256 session_id derivation, and reads only a
+// bounded prefix via `readLazyTextPrefix` when only the cc_version fingerprint
+// is needed, leaving every `LazyText` slot in the outbound payload intact.
 export const applyClaudeCodeMimicry = async (
   payload: AnthropicMessagesPayload<TextValue>,
   model: UpstreamModel,
@@ -261,10 +264,12 @@ export const applyClaudeCodeMimicry = async (
   // When `payload.system` is non-empty, `hoistUserSystemToMessages` prepends the
   // 22-byte inline `'[System Instructions]\n'` banner as the first user turn,
   // covering all fingerprint indices (`[4, 7, 20]`) without reading blobs.
-  const firstText = !hasNonEmptySystemPrompt(payload.system)
+  const firstText = !model.options.anthropicMessagesStripBillingAttribution
+    && !hasNonEmptySystemPrompt(payload.system)
     ? extractFirstUserText(payload)
     : '';
-  const hasLazyFingerprint = firstUserFingerprintNeedsUnspill(firstText);
+  const hasLazyFingerprint = firstUserFingerprintNeedsPrefix(firstText);
+  const fingerprintInSession = hasLazyFingerprint && hasLazySession && sessionParts.includes(firstText);
 
   let firstUserSessionText: string | undefined;
   let firstUserFingerprintText: string | undefined;
@@ -274,14 +279,19 @@ export const applyClaudeCodeMimicry = async (
       hasLazySession
         ? Promise.all(sessionParts.map(part => unspillLazyText(part, fileStore, blobCache)))
         : undefined,
-      hasLazyFingerprint
-        ? unspillLazyText(firstText, fileStore, blobCache)
+      hasLazyFingerprint && !fingerprintInSession
+        ? readLazyTextPrefix(firstText, FINGERPRINT_PREFIX_CHARS, fileStore)
         : undefined,
     ]);
     if (resolvedSessionParts !== undefined) {
       firstUserSessionText = resolvedSessionParts.filter(Boolean).join('\n');
+      if (fingerprintInSession) {
+        firstUserFingerprintText = resolvedSessionParts[sessionParts.indexOf(firstText)];
+      }
     }
-    firstUserFingerprintText = resolvedFingerprint;
+    if (resolvedFingerprint !== undefined) {
+      firstUserFingerprintText = resolvedFingerprint;
+    }
   }
 
   const step1 = backfillRequiredFields(payload, model);

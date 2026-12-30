@@ -4,8 +4,8 @@ import { copilotApi, copilotQuota, copilotQuotaName, type CopilotQuotaSnapshot, 
 import { useTranslation } from './translation';
 import { QuotaProgressRow, useQuotaDisplay } from '@floway-dev/upstream-web';
 import { useLocale } from '@floway-dev/web-i18n';
-import { callApi, dateTime, shortDate } from '@floway-dev/web-lib';
-import { OutcomeMessageBar, ResourceListActions, SECTION_STACK_CLASS, SectionHeader, useRefresh } from '@floway-dev/web-ui';
+import { callApi } from '@floway-dev/web-lib';
+import { AdaptiveTime, OutcomeMessageBar, ResourceListActions, SECTION_STACK_CLASS, SectionHeader, useRefresh } from '@floway-dev/web-ui';
 import { Text } from '@floway-dev/web-winui';
 
 export function CopilotQuotaCard({ readOnly = false, record }: {
@@ -41,9 +41,6 @@ export function CopilotQuotaCard({ readOnly = false, record }: {
     setRefreshed(data ?? null);
   }, [record]));
 
-  // `reset_at` is an instant, but always a day boundary.
-  const resets = quota?.reset_at == null ? null : shortDate(quota.reset_at, locale);
-
   return <section className={SECTION_STACK_CLASS}>
     <SectionHeader level={3} title={t('upstreamVendors.copilot.editor.quota.title')} actions={!readOnly &&
       <ResourceListActions
@@ -77,11 +74,18 @@ export function CopilotQuotaCard({ readOnly = false, record }: {
     {/* The reset date leads because a narrow row stacks these two, and alone on
         a line it is the one worth reading first. */}
     {quota && <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-      {resets !== null && <Text size={200} className="text-fui-fg3">
-        {t('upstreamVendors.copilot.editor.quota.resets', { date: resets })}
+      {quota.reset_at != null && <Text size={200} className="text-fui-fg3">
+        <AdaptiveTime
+          direction="any"
+          format={({ text }) => t('upstreamVendors.copilot.editor.quota.resets', { date: text })}
+          value={quota.reset_at}
+        />
       </Text>}
       <Text size={200} className="text-fui-fg3">
-        {t('upstreamVendors.copilot.editor.quota.observed', { time: dateTime(quota.observed_at, locale) })}
+        <AdaptiveTime
+          format={({ text }) => t('upstreamVendors.copilot.editor.quota.observed', { time: text })}
+          value={quota.observed_at}
+        />
       </Text>
     </div>}
 

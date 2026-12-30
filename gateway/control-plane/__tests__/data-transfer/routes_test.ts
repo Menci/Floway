@@ -59,7 +59,7 @@ const KEY_B: ApiKey = {
 };
 
 const SINGLE_SIGN_ON_OFF: SingleSignOnSettings = {
-  enabled: false, providerName: 'SSO', issuer: '', clientId: '', clientSecret: '', publicOrigin: '', scopes: 'openid profile email', defaultGroupIds: [], sessionTtlHours: 168,
+  enabled: false, providerName: 'SSO', issuer: '', clientId: '', clientSecret: '', scopes: 'openid profile email', defaultGroupIds: [], sessionTtlHours: 168,
 };
 
 const SEED_ADMIN: User = {
@@ -301,6 +301,7 @@ const doImport = async (app: Hono, mode: string, data: unknown, version: unknown
 const latestImportData = (overrides: Record<string, unknown> = {}) => ({
   users: [SEED_ADMIN],
   externalIdentities: [],
+  passkeys: [],
   userPreferences: [],
   groups: [],
   accessRecords: [],
@@ -311,7 +312,7 @@ const latestImportData = (overrides: Record<string, unknown> = {}) => ({
   upstreamMetrics: [],
   performanceIncluded: false,
   searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
-  siteSettings: { siteName: null, offloadLargeRequestFields: null },
+  siteSettings: { siteName: null, publicOrigin: null, offloadLargeRequestFields: null },
   singleSignOn: SINGLE_SIGN_ON_OFF,
   clientSettings: [],
   ...overrides,
@@ -377,7 +378,7 @@ describe.each([
 
 describe('external identity imports', () => {
   const setupBound = async (repo: Repo) => {
-    await repo.restoreUsers({ mode: 'merge', users: [SEED_ADMIN, BOUND_BOB], externalIdentities: [BOB_IDENTITY] });
+    await repo.restoreUsers({ mode: 'merge', users: [SEED_ADMIN, BOUND_BOB], externalIdentities: [BOB_IDENTITY], passkeys: [] });
     return setup(repo);
   };
 
@@ -437,8 +438,9 @@ test('single sign-on settings move with a backup, but not without their default 
   const engineering = await repo.groups.create('Engineering', 210);
   const singleSignOn = {
     enabled: true, providerName: 'Authentik', issuer: 'https://sso.example.com/', clientId: 'floway-client', clientSecret: 'client-secret',
-    publicOrigin: 'https://floway.example.com', scopes: 'openid', defaultGroupIds: [members.id, engineering.id], sessionTtlHours: 12,
+    scopes: 'openid', defaultGroupIds: [members.id, engineering.id], sessionTtlHours: 12,
   };
+  await repo.siteSettings.save({ siteName: null, publicOrigin: 'https://floway.example.com', offloadLargeRequestFields: null });
   await repo.singleSignOn.save(singleSignOn);
   const { data } = await doExport(app);
   expect(data.singleSignOn).toEqual(singleSignOn);
@@ -448,9 +450,10 @@ test('single sign-on settings move with a backup, but not without their default 
   expect(refused).toMatchObject({ status: 400, body: { error: expect.stringContaining('invalid singleSignOn') } });
   expect((await doImport(restored.app, 'replace', data)).status).toBe(200);
   expect(await restored.repo.singleSignOn.get()).toEqual(singleSignOn);
+  expect(await restored.repo.siteSettings.get()).toMatchObject({ publicOrigin: 'https://floway.example.com' });
 });
 
-const EMPTY_ACCESS_TRANSFER = { externalIdentities: [], groups: [], accessRecords: [] } as const;
+const EMPTY_ACCESS_TRANSFER = { externalIdentities: [], passkeys: [], groups: [], accessRecords: [] } as const;
 
 test('import rejects any version other than the current one before deleting data', async () => {
   const { app, repo } = setup();
@@ -512,12 +515,12 @@ test('import replace writes upstreams and clears replaced collections', async ()
       jina: { apiKey: '' },
       passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
     },
-    siteSettings: { siteName: null, offloadLargeRequestFields: null },
+    siteSettings: { siteName: null, publicOrigin: null, offloadLargeRequestFields: null },
     singleSignOn: SINGLE_SIGN_ON_OFF,
   });
 
   assertEquals(result.status, 200);
-  assertEquals(result.body.imported, { users: 1, externalIdentities: 0, userPreferences: 0, groups: 0, accessRecords: 0, apiKeys: 1, upstreams: 1, proxies: 0, usage: 1, searchUsage: 1, upstreamMetrics: 0, performance: 0 });
+  assertEquals(result.body.imported, { users: 1, externalIdentities: 0, passkeys: 0, userPreferences: 0, groups: 0, accessRecords: 0, apiKeys: 1, upstreams: 1, proxies: 0, usage: 1, searchUsage: 1, upstreamMetrics: 0, performance: 0 });
   const restoredKey = await repo.apiKeys.findByRawKey(KEY_B.key);
   if (restoredKey === null) throw new Error('restored key missing');
   assertEquals(restoredKey, KEY_B);
@@ -674,7 +677,7 @@ test('import rejects invalid records before clearing existing data', async () =>
     upstreamMetrics: [],
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
-    siteSettings: { siteName: null, offloadLargeRequestFields: null },
+    siteSettings: { siteName: null, publicOrigin: null, offloadLargeRequestFields: null },
     singleSignOn: SINGLE_SIGN_ON_OFF,
   });
   const badUsage = await doImport(app, 'replace', {
@@ -687,7 +690,7 @@ test('import rejects invalid records before clearing existing data', async () =>
     upstreamMetrics: [],
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
-    siteSettings: { siteName: null, offloadLargeRequestFields: null },
+    siteSettings: { siteName: null, publicOrigin: null, offloadLargeRequestFields: null },
     singleSignOn: SINGLE_SIGN_ON_OFF,
   });
   const badUpstream = await doImport(app, 'replace', {
@@ -700,7 +703,7 @@ test('import rejects invalid records before clearing existing data', async () =>
     upstreamMetrics: [],
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
-    siteSettings: { siteName: null, offloadLargeRequestFields: null },
+    siteSettings: { siteName: null, publicOrigin: null, offloadLargeRequestFields: null },
     singleSignOn: SINGLE_SIGN_ON_OFF,
   });
   const invalidKind = await doImport(app, 'replace', {
@@ -713,7 +716,7 @@ test('import rejects invalid records before clearing existing data', async () =>
     upstreamMetrics: [],
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
-    siteSettings: { siteName: null, offloadLargeRequestFields: null },
+    siteSettings: { siteName: null, publicOrigin: null, offloadLargeRequestFields: null },
     singleSignOn: SINGLE_SIGN_ON_OFF,
   });
   const badOptions = await doImport(app, 'replace', {
@@ -726,7 +729,7 @@ test('import rejects invalid records before clearing existing data', async () =>
     upstreamMetrics: [],
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
-    siteSettings: { siteName: null, offloadLargeRequestFields: null },
+    siteSettings: { siteName: null, publicOrigin: null, offloadLargeRequestFields: null },
     singleSignOn: SINGLE_SIGN_ON_OFF,
   });
   const legacyFlags = await doImport(app, 'replace', {
@@ -739,7 +742,7 @@ test('import rejects invalid records before clearing existing data', async () =>
     upstreamMetrics: [],
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
-    siteSettings: { siteName: null, offloadLargeRequestFields: null },
+    siteSettings: { siteName: null, publicOrigin: null, offloadLargeRequestFields: null },
     singleSignOn: SINGLE_SIGN_ON_OFF,
   });
   const badWebSearchUsage = await doImport(app, 'replace', {
@@ -752,7 +755,7 @@ test('import rejects invalid records before clearing existing data', async () =>
     upstreamMetrics: [],
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
-    siteSettings: { siteName: null, offloadLargeRequestFields: null },
+    siteSettings: { siteName: null, publicOrigin: null, offloadLargeRequestFields: null },
     singleSignOn: SINGLE_SIGN_ON_OFF,
   });
 
@@ -897,7 +900,7 @@ test('replace import refuses payload missing user 1', async () => {
     upstreamMetrics: [],
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
-    siteSettings: { siteName: null, offloadLargeRequestFields: null },
+    siteSettings: { siteName: null, publicOrigin: null, offloadLargeRequestFields: null },
     singleSignOn: SINGLE_SIGN_ON_OFF,
   }, EXPORT_VERSION);
   assertEquals(result.status, 400);
@@ -908,7 +911,20 @@ test('a full export re-imports verbatim — the export→import round trip is cl
   const { app, repo } = setup();
   const boundUser = { ...BOUND_BOB, id: 3, username: 'dave', email: 'dave@example.com' };
   const boundIdentity = { ...BOB_IDENTITY, userId: boundUser.id };
-  await repo.restoreUsers({ mode: 'merge', users: [SEED_ADMIN, USER_BOB, boundUser], externalIdentities: [boundIdentity] });
+  const bobPasskey = {
+    id: 'cred-bob-1',
+    userId: USER_BOB.id,
+    name: 'Bob Key',
+    publicKey: 'cHVibGljLWtleQ',
+    counter: 2,
+    deviceType: 'multiDevice' as const,
+    backedUp: true,
+    transports: ['internal'],
+    aaguid: '00000000-0000-0000-0000-000000000000',
+    createdAt: '2026-12-29T00:00:00.000Z',
+    lastUsedAt: null,
+  };
+  await repo.restoreUsers({ mode: 'merge', users: [SEED_ADMIN, USER_BOB, boundUser], externalIdentities: [boundIdentity], passkeys: [bobPasskey] });
   await repo.apiKeys.save(KEY_A);
   await repo.apiKeys.save({ ...KEY_B, userId: USER_BOB.id, enabled: false });
   await saveUpstreamForTest(repo.upstreams, COPILOT_UPSTREAM);
@@ -928,7 +944,7 @@ test('a full export re-imports verbatim — the export→import round trip is cl
     passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
   };
   await repo.webSearchConfig.save(config);
-  await repo.siteSettings.save({ siteName: 'Acme Gateway', offloadLargeRequestFields: true });
+  await repo.siteSettings.save({ siteName: 'Acme Gateway', publicOrigin: 'https://acme.example.com', offloadLargeRequestFields: true });
   await repo.clientSettings.save('global', 'global', {
     earlyStreamResponse: { mode: 'per-protocol', protocols: { openaiResponses: true } },
     streamItemSerialization: 'always',
@@ -948,13 +964,14 @@ test('a full export re-imports verbatim — the export→import round trip is cl
   // invariant, so this test fails the moment the two sides drift.
   const result = await doImport(app, 'replace', exported.data, EXPORT_VERSION);
   assertEquals(result.status, 200);
-  assertEquals(result.body.imported, { users: 3, externalIdentities: 1, userPreferences: 0, groups: 0, accessRecords: 0, apiKeys: 2, upstreams: 3, proxies: 0, usage: 2, searchUsage: 2, upstreamMetrics: 0, performance: 2 });
+  assertEquals(result.body.imported, { users: 3, externalIdentities: 1, passkeys: 1, userPreferences: 0, groups: 0, accessRecords: 0, apiKeys: 2, upstreams: 3, proxies: 0, usage: 2, searchUsage: 2, upstreamMetrics: 0, performance: 2 });
 
   // Spot-check fidelity across collection types (order-independent).
   assertEquals((await repo.upstreams.list()).find(u => u.id === 'up_copilot_a')?.state, COPILOT_UPSTREAM.state);
   assertEquals((await repo.users.listIncludingDeleted()).find(u => u.id === USER_BOB.id), USER_BOB);
   assertEquals((await repo.users.listIncludingDeleted()).find(u => u.id === boundUser.id), boundUser);
   assertEquals(await repo.externalIdentities.listAll(), [boundIdentity]);
+  assertEquals(await repo.passkeys.listAll(), [bobPasskey]);
   const restoredKeyB = await repo.apiKeys.findByRawKey(KEY_B.key);
   assertEquals(restoredKeyB?.userId, USER_BOB.id);
   assertEquals(restoredKeyB?.enabled, false);
@@ -963,7 +980,7 @@ test('a full export re-imports verbatim — the export→import round trip is cl
   assertEquals((await repo.usage.listAll()).find(u => u.keyId === restoredKeyA.id && u.hour === USAGE_1.hour), { ...USAGE_1, keyId: restoredKeyA.id });
   assertEquals((await repo.performance.listAll()).find(p => p.keyId === restoredKeyA.id && p.hour === PERFORMANCE_1.hour), { ...PERFORMANCE_1, keyId: restoredKeyA.id });
   assertEquals(await repo.webSearchConfig.get(), config);
-  assertEquals(await repo.siteSettings.get(), { siteName: 'Acme Gateway', offloadLargeRequestFields: true });
+  assertEquals(await repo.siteSettings.get(), { siteName: 'Acme Gateway', publicOrigin: 'https://acme.example.com', offloadLargeRequestFields: true });
   assertEquals(await repo.clientSettings.getEffectiveLayers(USER_BOB.id, KEY_A.id), {
     global: {
       earlyStreamResponse: { mode: 'per-protocol', protocols: { openaiResponses: true } },

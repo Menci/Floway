@@ -368,25 +368,23 @@ export function ApiKeyDetailPage({
       />
 
       <SettingsCard
-        action={<div className="w-[240px] max-w-full">
-          <Controller
-            control={control}
-            name="name"
-            render={({ field }) => (
-              <Field
-                validationMessage={errors.name?.message ? t(errors.name.message) : undefined}
-                validationState={errors.name ? 'error' : 'none'}
-              >
-                <Input
-                  {...field}
-                  aria-label={t('apiKeys.form.name')}
-                  disabled={saving}
-                  placeholder={t('apiKeys.form.namePlaceholder')}
-                />
-              </Field>
-            )}
-          />
-        </div>}
+        action={<Controller
+          control={control}
+          name="name"
+          render={({ field }) => (
+            <Field
+              validationMessage={errors.name?.message ? t(errors.name.message) : undefined}
+              validationState={errors.name ? 'error' : 'none'}
+            >
+              <Input
+                {...field}
+                aria-label={t('apiKeys.form.name')}
+                disabled={saving}
+                placeholder={t('apiKeys.form.namePlaceholder')}
+              />
+            </Field>
+          )}
+        />}
         description={t('apiKeys.form.nameHint')}
         header={t('apiKeys.form.name')}
         icon={<TextEditStyle24Regular />}
@@ -454,7 +452,7 @@ export function ApiKeyDetailPage({
           disabledFocusable={saving}
           type="submit"
         >
-          {isCreate ? t('apiKeys.actions.create') : t('apiKeys.actions.save')}
+          {isCreate ? t('apiKeys.actions.create') : t('ui.save')}
         </Button>
         <Button
           appearance="primary"

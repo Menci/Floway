@@ -9,7 +9,7 @@ import { countRecords, PREVIEW_LABEL_KEYS, recordSummary } from '../components/b
 import { useTranslation, type TFunction } from '../i18n/translation';
 import { requireDashboardAdmin } from './guards';
 import { useLocale } from '@floway-dev/web-i18n';
-import { formatCount, dateTime } from '@floway-dev/web-lib';
+import { formatCount } from '@floway-dev/web-lib';
 import { ConfirmDialog, PageHeader, SETTINGS_COLUMN_MAX_WIDTH_CLASS, SETTINGS_PAGE_CLASS, SETTINGS_SECTION_HEADER_CLASS, OutcomeMessageBar, useOutcomeToasts, SectionHeader, useDialogInvocation } from '@floway-dev/web-ui';
 import { Button, Checkbox, Field, Spinner, Text } from '@floway-dev/web-winui';
 
@@ -216,8 +216,8 @@ export default function DashboardAdminBackupRestore() {
     if (!importParsedData) return undefined;
     return Number.isNaN(Date.parse(importParsedData.exportedAt))
       ? undefined
-      : dateTime(importParsedData.exportedAt, locale);
-  }, [importParsedData, locale]);
+      : importParsedData.exportedAt;
+  }, [importParsedData]);
 
   return (
     <section className={`dashboard-page ${SETTINGS_COLUMN_MAX_WIDTH_CLASS}`}>

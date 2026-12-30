@@ -4,6 +4,7 @@ import {
   createEncodeProtocolResponseStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
+  createRetainOnClientDisconnectStage,
   defineHttpRoute,
   encodeHttpStage,
   gatewaySpace,
@@ -54,6 +55,7 @@ export const openaiEmbeddingsRoute = defineHttpRoute(
           localApiError(400, `Model ${modelId} does not support the /embeddings endpoint.`),
       }),
       runFailoverStage,
+      createRetainOnClientDisconnectStage('openaiEmbeddings'),
       createRecordMeteringStage('openaiEmbeddings', {
         operation: 'embeddings',
         usage: {

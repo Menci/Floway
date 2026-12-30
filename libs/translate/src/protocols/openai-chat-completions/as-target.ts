@@ -59,6 +59,7 @@ export const openaiChatCompletionsTargetProtocol: TargetProtocol<
   'openaiChatCompletions', OpenAIChatCompletionsPayloadEx<TextValue>, OpenAIChatCompletionsStreamEventEx, OpenAIChatCompletionsTargetContext
 > = {
   name: 'openaiChatCompletions',
+  unspillLazy: { nonCanonicalDataUrls: 'audio' },
   // This wire addresses a callable by one bare name, so every grouped
   // declaration and call is stated under the flat spelling it computes.
   write: (request, turns) => {

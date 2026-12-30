@@ -250,16 +250,10 @@ export type IRInputDocumentContentPart = (
   readonly cache_control?: IRInputCacheControl | null; // Messages
 };
 
-// ChatCompletions, GenerateContent
+// ChatCompletions, Responses, GenerateContent
 export interface IRInputAudioPart {
-  readonly type: 'audio'; // ChatCompletions, GenerateContent
-  readonly audio: IRInputAudio; // ChatCompletions, GenerateContent
-}
-
-// ChatCompletions, GenerateContent
-export interface IRInputAudio {
-  readonly media_type: string; // ChatCompletions, GenerateContent
-  readonly data: TextValue; // ChatCompletions, GenerateContent
+  readonly type: 'audio'; // ChatCompletions, Responses, GenerateContent
+  readonly audio: IRInputMedia; // ChatCompletions, Responses, GenerateContent
 }
 
 // All
@@ -274,9 +268,9 @@ export type IRInputMedia =
     readonly data: TextValue; // ChatCompletions, Responses
   }
   | {
-    readonly source_kind: 'base64'; // Messages, GenerateContent
-    readonly media_type?: string; // Messages, GenerateContent
-    readonly data: TextValue; // Messages, GenerateContent
+    readonly source_kind: 'base64'; // ChatCompletions, Messages, GenerateContent
+    readonly media_type?: string; // ChatCompletions, Messages, GenerateContent
+    readonly data: TextValue; // ChatCompletions, Messages, GenerateContent
   }
   | {
     readonly source_kind: 'file'; // ChatCompletions, Responses, Messages
@@ -319,4 +313,4 @@ export interface IRInputToolResultItem {
 }
 
 // All
-export type IRInputToolResultContentPart = IRInputTextPart | IRInputImagePart | IRInputFilePart | IRInputDocumentPart;
+export type IRInputToolResultContentPart = IRInputTextPart | IRInputImagePart | IRInputFilePart | IRInputDocumentPart | IRInputAudioPart;

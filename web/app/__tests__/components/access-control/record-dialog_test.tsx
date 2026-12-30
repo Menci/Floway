@@ -63,7 +63,7 @@ test('new records start at the root slash and reject an incomplete scope inline'
   expect(screen.queryByText(i18n.t('permissions.scope.kinds.upstream'))).toBeNull();
   expect(screen.queryByRole('textbox', { name: 'JSON', hidden: true })).toBeNull();
 
-  await act(async () => { screen.getByRole('button', { name: i18n.t('permissions.actions.save') }).click(); });
+  await act(async () => { screen.getByRole('button', { name: i18n.t('ui.save') }).click(); });
 
   expect(screen.getByText(i18n.t('permissions.validation.scopeRequired'))).toBeTruthy();
   expect(fetch).not.toHaveBeenCalled();
@@ -74,7 +74,7 @@ test('an administrator target keeps its permission fields and saves normally', a
   vi.stubGlobal('fetch', fetch);
   await renderDialog({ record: { ...record, principal: { kind: 'user', id: 1 } } });
 
-  const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Save rule' });
+  const save = screen.getByRole<HTMLButtonElement>('button', { name: i18n.t('ui.save') });
   expect(save.disabled).toBe(false);
   const edit = screen.getByRole('radiogroup', { name: i18n.t('permissions.permissions.Upstream.Edit') });
   expect(screen.getAllByRole<HTMLInputElement>('radio').every(input => !input.disabled)).toBe(true);
@@ -121,7 +121,7 @@ test('maps invalid scope JSON, invalid scope objects, and invalid model regexes 
 
   fireEvent.click(screen.getByRole('tab', { name: 'JSON' }));
   const jsonInput = await screen.findByRole('textbox', { name: 'JSON' });
-  const save = screen.getByRole('button', { name: i18n.t('permissions.actions.save') });
+  const save = screen.getByRole('button', { name: i18n.t('ui.save') });
 
   fireEvent.change(jsonInput, { target: { value: '{not json' } });
   await act(async () => { fireEvent.click(save); });
@@ -153,7 +153,7 @@ test.each(['Visual', 'JSON'])('locks the complete %s form through a save and res
     fireEvent.click(screen.getByRole('tab', { name: mode }));
     await screen.findByRole('textbox', { name: 'JSON' });
   }
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save rule' })); });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: i18n.t('ui.save') })); });
   const principal = screen.getByRole<HTMLInputElement>('combobox', { name: 'Applies to' });
   expect(principal.disabled).toBe(true);
   expect(screen.getAllByRole<HTMLInputElement>('radio').every(input => input.disabled)).toBe(true);

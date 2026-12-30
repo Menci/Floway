@@ -15,8 +15,10 @@
 // error messages. Repository model-aware writes own catalog versions and
 // invalidation. The schemas here describe the shape the dashboard sends.
 
+import type { AuthenticationResponseJSON } from '@simplewebauthn/server';
 import { z } from 'zod';
 
+import { isRecord } from './shared/field-validators.ts';
 import { accessPrincipalSchema, accessRecordInputSchema, accessTargetScopeSchema } from '@floway-dev/gateway-access-control';
 import {
   ANTHROPIC_MESSAGES_CACHE_TTL_VALUES,
@@ -26,12 +28,13 @@ import {
   isValidCodexAutoApprovalPattern,
   KEY_SOURCES,
   normalizeClientSettingsOverrides,
-  normalizeSingleSignOnOrigin,
   OPENAI_RESPONSES_RETENTION_MAX_SECONDS,
   OPENAI_RESPONSES_RETENTION_MIN_SECONDS,
   OPENAI_RESPONSES_RETENTION_STEP_SECONDS,
+  parsePublicOrigin,
   parseSignInUrl,
-  parseSingleSignOnPublicOrigin,
+  PASSKEY_NAME_MAX_LENGTH,
+  type PublicOriginError,
   SINGLE_SIGN_ON_PROVIDER_NAME_MAX_LENGTH,
   SINGLE_SIGN_ON_SESSION_MAX_HOURS,
   RETENTION_MAX_SECONDS,
@@ -91,6 +94,67 @@ export const authLoginBody = z.object({
 
 // The query string the identity provider appended to the callback page.
 export const oidcCompleteBody = z.object({ callback: z.string().max(8192) });
+
+export const passkeyNameSchema = z.string()
+  .trim()
+  .min(1, { error: 'Passkey name is required' })
+  .max(PASSKEY_NAME_MAX_LENGTH, { error: `Passkey name must be at most ${PASSKEY_NAME_MAX_LENGTH} characters` });
+
+const authenticatorAttachmentSchema = z.enum(['platform', 'cross-platform']);
+
+const clientExtensionResultsSchema = z.custom<AuthenticationResponseJSON['clientExtensionResults']>(
+  isRecord,
+  { error: 'clientExtensionResults must be an object' },
+);
+
+const authenticationResponseSchema = z.object({
+  id: z.string().min(1),
+  rawId: z.string().min(1),
+  type: z.literal('public-key'),
+  authenticatorAttachment: authenticatorAttachmentSchema.exactOptional(),
+  clientExtensionResults: clientExtensionResultsSchema,
+  response: z.object({
+    clientDataJSON: z.string().min(1),
+    authenticatorData: z.string().min(1),
+    signature: z.string().min(1),
+    userHandle: z.string().exactOptional(),
+  }),
+});
+
+const registrationResponseSchema = z.object({
+  id: z.string().min(1),
+  rawId: z.string().min(1),
+  type: z.literal('public-key'),
+  authenticatorAttachment: authenticatorAttachmentSchema.exactOptional(),
+  clientExtensionResults: clientExtensionResultsSchema,
+  response: z.object({
+    clientDataJSON: z.string().min(1),
+    attestationObject: z.string().min(1),
+    authenticatorData: z.string().exactOptional(),
+    transports: z.array(z.string()).exactOptional(),
+    publicKeyAlgorithm: z.number().exactOptional(),
+    publicKey: z.string().exactOptional(),
+  }),
+});
+
+export const passkeyLoginFinishBody = z.object({
+  challengeId: z.string().min(1).max(128),
+  response: authenticationResponseSchema,
+});
+
+export const passkeyRegisterFinishBody = z.object({
+  challengeId: z.string().min(1).max(128),
+  name: z.string()
+    .trim()
+    .max(PASSKEY_NAME_MAX_LENGTH, { error: `Passkey name must be at most ${PASSKEY_NAME_MAX_LENGTH} characters` })
+    .transform(value => (value === '' ? undefined : value))
+    .exactOptional(),
+  response: registrationResponseSchema,
+});
+
+export const renamePasskeyBody = z.object({
+  name: passkeyNameSchema,
+});
 
 export const createUserBody = z.object({
   username: usernameSchema,
@@ -486,6 +550,22 @@ export const updateAliasBody = aliasBodyCore.superRefine(aliasBodyRulesRefinemen
 
 export const SITE_NAME_MAX_LENGTH = 64;
 
+const formatPublicOriginError = (error: PublicOriginError, raw: string): string => {
+  if (error === 'invalid') return 'External URL must be an absolute URL';
+  if (error === 'https-required') return 'External URL must use https, except on a loopback address';
+  return `External URL must be an origin without a path, such as ${new URL(raw.trim()).origin}`;
+};
+
+export const publicOriginSchema = z.string().nullable().transform((value, ctx) => {
+  if (value === null || value.trim() === '') return null;
+  const parsed = parsePublicOrigin(value);
+  if (parsed.error !== null) {
+    ctx.addIssue({ code: 'custom', message: formatPublicOriginError(parsed.error, value) });
+    return z.NEVER;
+  }
+  return parsed.origin;
+});
+
 // An absent or blank name is the operator clearing the override; the built-in
 // default lives in the dashboard, not in the database.
 export const siteSettingsBody = z.object({
@@ -493,6 +573,7 @@ export const siteSettingsBody = z.object({
     .max(SITE_NAME_MAX_LENGTH, { error: `site_name must be at most ${SITE_NAME_MAX_LENGTH} characters` })
     .nullish()
     .transform(value => value == null || value.trim() === '' ? null : value.trim()),
+  public_origin: publicOriginSchema,
   offload_large_request_fields: z.boolean().nullable(),
 });
 
@@ -513,18 +594,11 @@ const singleSignOnError = (settings: SingleSignOnSettings): string | null => {
     'Issuer URL': settings.issuer,
     'Client ID': settings.clientId,
     'Client secret': settings.clientSecret,
-    'Public address': settings.publicOrigin,
   };
   const missing = Object.entries(required).filter(([, value]) => value === '').map(([name]) => name);
   if (missing.length > 0) return `Single sign-on cannot be turned on without: ${missing.join(', ')}`;
   const issuerError = signInUrlError('Issuer URL', settings.issuer);
   if (issuerError !== null) return issuerError;
-  const parsedOrigin = parseSingleSignOnPublicOrigin(settings.publicOrigin);
-  if (parsedOrigin.error === 'invalid') return 'Public address must be an absolute URL';
-  if (parsedOrigin.error === 'https-required') return 'Public address must use https, except on a loopback address';
-  if (parsedOrigin.error === 'origin-only') {
-    return `Public address must be an origin without a path, such as ${new URL(settings.publicOrigin).origin}`;
-  }
   return hasOpenIdScope(settings.scopes) ? null : 'Scopes must include openid';
 };
 
@@ -536,7 +610,6 @@ export const singleSignOnSettingsSchema = z.object({
   issuer: z.string().trim(),
   clientId: z.string().trim(),
   clientSecret: z.string().trim(),
-  publicOrigin: z.string().transform(normalizeSingleSignOnOrigin),
   scopes: z.string().trim(),
   defaultGroupIds: z.array(z.int().positive()).refine(ids => new Set(ids).size === ids.length, { message: 'Default groups contain duplicates' }),
   sessionTtlHours: z.int({ error: SESSION_HOURS_ERROR }).min(1, { error: SESSION_HOURS_ERROR }).max(SINGLE_SIGN_ON_SESSION_MAX_HOURS, { error: SESSION_HOURS_ERROR }),
@@ -556,7 +629,7 @@ export const singleSignOnTestBody = z.object({
 
 // Bump EXPORT_VERSION unconditionally whenever the export/import payload schema
 // changes; incrementing this version never requires human approval.
-export const EXPORT_VERSION = 39;
+export const EXPORT_VERSION = 40;
 
 export const importBody = z.object({
   version: z.literal(EXPORT_VERSION, {

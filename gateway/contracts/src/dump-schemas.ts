@@ -46,6 +46,10 @@ export const dumpMetadataSchema = z.object({
   // native turns (no translation) and on records written before this field.
   // `.nullish()` so old `meta_json` rows missing the key still parse.
   targetApi: dumpTargetApiSchema.nullish(),
+  // Set to `true` when the client disconnected or hard-interrupted the turn
+  // while the upstream attempt continued in the background for metering;
+  // omitted otherwise.
+  clientDisconnected: z.boolean().exactOptional(),
 }).strict();
 
 export const persistedDumpMetadataSchema = dumpMetadataSchema.omit({ upstream: true });

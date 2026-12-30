@@ -2,7 +2,7 @@
 // equivalent interpuncts) across Floway's production UI sources and locales.
 // Bullet U+2022 is deliberately excluded because secret/header masking uses it.
 
-import { propertyName, type AstNode, type RuleContext } from './types.ts';
+import { propertyName, unwrapTsExpr, type AstNode, type RuleContext } from './types.ts';
 
 // U+00B7 MIDDLE DOT, U+2027 HYPHENATION POINT, U+2219 BULLET OPERATOR,
 // U+22C5 DOT OPERATOR, U+30FB KATAKANA MIDDLE DOT, U+FF65 HALFWIDTH KATAKANA MIDDLE DOT.
@@ -37,19 +37,6 @@ const isStringCharFactory = (callee: AstNode | undefined): boolean => {
     return innerProp?.type === 'Identifier' && innerProp.name === 'String';
   }
   return false;
-};
-
-const unwrapTsExpr = (node: AstNode | undefined): AstNode | undefined => {
-  let current = node;
-  while (
-    current
-    && (current.type === 'TSAsExpression'
-      || current.type === 'TSSatisfiesExpression'
-      || current.type === 'TSNonNullExpression')
-  ) {
-    current = current.expression as AstNode | undefined;
-  }
-  return current;
 };
 
 export const noMiddleDotRule = {

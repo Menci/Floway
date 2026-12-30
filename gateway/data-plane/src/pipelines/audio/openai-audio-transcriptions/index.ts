@@ -3,6 +3,7 @@ import {
   createEarlyStreamStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
+  createRetainOnClientDisconnectStage,
   defineHttpRoute,
   encodeHttpStage,
   gatewaySpace,
@@ -50,6 +51,7 @@ export const openaiAudioTranscriptionsRoute = defineHttpRoute(
           localApiError(400, `Model ${modelId} does not support the ${SOURCE_API} endpoint.`),
       }),
       runFailoverStage,
+      createRetainOnClientDisconnectStage('openaiAudioTranscriptions'),
       createRecordMeteringStage('openaiAudioTranscriptions', {
         operation: 'audio_transcription',
         isInBandError: item => openaiErrorPayloadMessage(item.event) !== null,

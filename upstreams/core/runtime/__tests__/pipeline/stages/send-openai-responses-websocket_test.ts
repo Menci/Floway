@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { createAttemptRetentionController } from '../../../src/attempt-retention.ts';
 import { createGracefulInterruptController } from '../../../src/graceful-interrupt.ts';
 import type { HttpCaptureRequest } from '../../../src/http/types.ts';
 import {
@@ -769,5 +770,38 @@ describe('createSendOpenAIResponsesWebSocketStage', () => {
     expect(raceEvents.map(e => e.type)).toContain('response.completed');
     expect(raceDiscards).toBe(1);
     expect(raceFake.connection.isOpen).toBe(false);
+  });
+
+  it('preserves transport error classification on pre-first-event EOF during a retained disconnect before disarming', async () => {
+    const clientAbort = new AbortController();
+    const retention = createAttemptRetentionController({
+      scopeSignal: clientAbort.signal,
+      clientSignal: clientAbort.signal,
+      drainTimeoutMs: 10_000,
+    });
+    const fake = createFakeWsConnection([], {
+      onSend: () => {
+        clientAbort.abort(new Error('client disconnected after send'));
+        fake.endPeer({ code: 1006, reason: 'unexpected eof', wasClean: false });
+      },
+    });
+
+    const res = await runPipeline(
+      buildPipeline(),
+      baseReq,
+      stubUpstreamServices({
+        ws: createStubWsService(async () => makeHandle(fake)),
+        attemptRetention: retention.control,
+      }),
+      { signal: retention.signal },
+    );
+    retention.dispose();
+
+    const outcome = res.response.response;
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) {
+      expect(outcome.error.kind).toBe('transport');
+    }
+    expect(retention.signal.aborted).toBe(true);
   });
 });

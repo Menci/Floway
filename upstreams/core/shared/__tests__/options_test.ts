@@ -18,6 +18,7 @@ const SAMPLE_DEFAULTS: UpstreamOptionDefaults = {
   geminiGenerateContentWebSearch: 'shim',
   inlineSystem: 'keep',
   instructionRole: 'preserve',
+  onClientDisconnect: 'cancel',
   openaiChatCompletionsCustomTools: 'native',
   openaiResponsesAgentMessages: 'native',
   openaiResponsesCollaboration: 'shim',

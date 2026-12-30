@@ -174,6 +174,7 @@ describe('createOnDemandDialFactory & GatewayServices', () => {
       runtimeLocation: 'LOCAL',
       bindings: env.bindings,
       dump,
+      clientSignal: env.services.clientSignal,
       externalResourceFetcher: async () => new Response(null, { status: 404 }),
     });
 
@@ -260,6 +261,7 @@ describe('createOnDemandDialFactory & GatewayServices', () => {
       runtimeLocation: 'LOCAL',
       bindings: env.bindings,
       dump: null,
+      clientSignal: env.services.clientSignal,
     });
     expect(noDumpServices.subRequestServices().dump).toBeNull();
     expect(noDumpServices.subRequestServices().http.capture).toBeUndefined();

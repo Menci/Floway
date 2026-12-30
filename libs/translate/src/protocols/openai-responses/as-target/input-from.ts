@@ -75,14 +75,28 @@ const documentContent = (document: IRInputDocument): OpenAIResponsesInputContent
   ];
 };
 
-// Responses tool output admits text, images, and files, but not refusals, so it
-// is projected from the tool-result parts rather than the message-part union.
+const audioContent = (media: IRInputMedia): OpenAIResponsesInputContent<TextValue> => {
+  switch (media.source_kind) {
+  case 'url':
+    return { type: 'input_audio', audio_url: media.url };
+  case 'file':
+    return { type: 'input_audio', file_id: media.file_id };
+  case 'data':
+    return { type: 'input_audio', audio_url: isDataURL(media.data) ? media.data : toBase64DataURL('application/octet-stream', media.data) };
+  case 'base64':
+    return { type: 'input_audio', audio_url: toBase64DataURL(media.media_type ?? 'application/octet-stream', media.data) };
+  }
+};
+
+// Responses tool output admits text, images, files, and audio, but not refusals,
+// so it is projected from the tool-result parts rather than the message-part union.
 const toolResultOutput = (output: TextValue | readonly IRInputToolResultContentPart[]): TextValue | OpenAIResponsesToolOutputContent<TextValue>[] => isTextValue(output)
   ? output
   : [...output].flatMap(part => {
       if (part.type === 'text') return { type: 'input_text' as const, text: part.text };
       if (part.type === 'image') return inputContent(part.image, part.detail);
       if (part.type === 'file') return fileContent(part.file, part.filename);
+      if (part.type === 'audio') return audioContent(part.audio);
       return documentContent(part.document);
     });
 
@@ -92,7 +106,7 @@ const userContent = (item: Extract<IRInputClientItem, { type: 'message' }>): Ope
   case 'image': return inputContent(part.image, part.detail);
   case 'file': return fileContent(part.file, part.filename);
   case 'document': return documentContent(part.document);
-  case 'audio': throw new TranslateInputException(`Cannot translate an audio part of MIME type '${part.audio.media_type}' to OpenAI Responses.`);
+  case 'audio': return audioContent(part.audio);
   }
 });
 

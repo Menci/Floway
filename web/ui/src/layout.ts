@@ -56,6 +56,7 @@ export const SCROLLPORT_FILL_CLASS = 'h-full min-h-max';
 // nothing Fluent offers meets that row: a button or a toolbar standing in one
 // states the height here rather than at the call site.
 export const CONTROL_ROW_CLASS = '!min-h-[34px]';
+export const CONTROL_ROW_ICON_CLASS = '!min-h-[34px] !min-w-[34px] !max-w-[34px]';
 
 // A list of labelled checkbox rows. Each row already stands 34px tall from
 // ../../winui/controls/choice.css.ts, so the rows step at the 4px

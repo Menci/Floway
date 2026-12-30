@@ -7,6 +7,7 @@ import { querySqlPerformanceSlices } from './monitoring/performance-slices-sql.t
 import { querySqlUsageOverview } from './monitoring/usage-overview-sql.ts';
 import { SqlOpenAIResponsesItemsRepo, SqlOpenAIResponsesSnapshotsRepo } from './openai-responses/state-sql.ts';
 import { SqlUpstreamResponsesStateRepo } from './openai-responses/upstream-state-sql.ts';
+import { restorePasskeyStatement, SqlPasskeyChallengesRepo, SqlPasskeysRepo } from './passkeys-sql.ts';
 import { SqlPluginsRepo } from './plugins-sql.ts';
 import { SqlScheduledMaintenanceRepo } from './scheduled-maintenance-sql.ts';
 import { parseServerSecret } from './server-secret.ts';
@@ -30,6 +31,8 @@ import type {
   ClientSettingsRepo,
   ModelAliasesRepo,
   ModelAliasRecord,
+  PasskeyChallengesRepo,
+  PasskeysRepo,
   PerformanceOverviewQueryOptions,
   PerformanceSliceQuery,
   PerformanceRepo,
@@ -1287,11 +1290,12 @@ class SqlSiteSettingsRepo implements SiteSettingsRepo {
 
   async get(): Promise<SiteSettings> {
     const row = await this.db
-      .prepare('SELECT site_name, offload_large_request_fields FROM site_settings WHERE id = 1')
-      .first<{ site_name: string | null; offload_large_request_fields: number | null }>();
+      .prepare('SELECT site_name, public_origin, offload_large_request_fields FROM site_settings WHERE id = 1')
+      .first<{ site_name: string | null; public_origin: string | null; offload_large_request_fields: number | null }>();
     if (!row) throw new Error('site_settings singleton row missing');
     return {
       siteName: row.site_name,
+      publicOrigin: row.public_origin,
       offloadLargeRequestFields: row.offload_large_request_fields === null
         ? null
         : row.offload_large_request_fields === 1,
@@ -1301,10 +1305,11 @@ class SqlSiteSettingsRepo implements SiteSettingsRepo {
   async save(settings: SiteSettings): Promise<void> {
     await this.db
       .prepare(`UPDATE site_settings
-         SET site_name = ?, offload_large_request_fields = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         SET site_name = ?, public_origin = ?, offload_large_request_fields = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
          WHERE id = 1`)
       .bind(
         settings.siteName,
+        settings.publicOrigin,
         settings.offloadLargeRequestFields === null ? null : (settings.offloadLargeRequestFields ? 1 : 0),
       )
       .run();
@@ -1324,9 +1329,9 @@ class SqlSingleSignOnRepo implements SingleSignOnRepo {
 
   async get(): Promise<SingleSignOnSettings> {
     const row = await this.db
-      .prepare(`SELECT enabled, provider_name, issuer, client_id, client_secret, public_origin, scopes, default_group_ids_json, session_ttl_hours
+      .prepare(`SELECT enabled, provider_name, issuer, client_id, client_secret, scopes, default_group_ids_json, session_ttl_hours
          FROM single_sign_on_settings WHERE id = 1`)
-      .first<{ enabled: number; provider_name: string; issuer: string; client_id: string; client_secret: string; public_origin: string; scopes: string; default_group_ids_json: string; session_ttl_hours: number }>();
+      .first<{ enabled: number; provider_name: string; issuer: string; client_id: string; client_secret: string; scopes: string; default_group_ids_json: string; session_ttl_hours: number }>();
     if (!row) throw new Error('single_sign_on_settings singleton row missing');
     return {
       enabled: row.enabled === 1,
@@ -1334,7 +1339,6 @@ class SqlSingleSignOnRepo implements SingleSignOnRepo {
       issuer: row.issuer,
       clientId: row.client_id,
       clientSecret: row.client_secret,
-      publicOrigin: row.public_origin,
       scopes: row.scopes,
       defaultGroupIds: parseDefaultGroupIds(row.default_group_ids_json),
       sessionTtlHours: row.session_ttl_hours,
@@ -1344,11 +1348,11 @@ class SqlSingleSignOnRepo implements SingleSignOnRepo {
   async save(settings: SingleSignOnSettings): Promise<void> {
     await this.db
       .prepare(`UPDATE single_sign_on_settings
-         SET enabled = ?, provider_name = ?, issuer = ?, client_id = ?, client_secret = ?, public_origin = ?, scopes = ?,
+         SET enabled = ?, provider_name = ?, issuer = ?, client_id = ?, client_secret = ?, scopes = ?,
              default_group_ids_json = ?, session_ttl_hours = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
          WHERE id = 1`)
       .bind(
-        settings.enabled ? 1 : 0, settings.providerName, settings.issuer, settings.clientId, settings.clientSecret, settings.publicOrigin, settings.scopes,
+        settings.enabled ? 1 : 0, settings.providerName, settings.issuer, settings.clientId, settings.clientSecret, settings.scopes,
         JSON.stringify(settings.defaultGroupIds), settings.sessionTtlHours,
       )
       .run();
@@ -1984,6 +1988,8 @@ export class SqlRepo implements Repo {
   upstreamMetrics: SqlUpstreamMetricsRepo;
   users: UsersRepo;
   externalIdentities: ExternalIdentitiesRepo;
+  passkeys: PasskeysRepo;
+  passkeyChallenges: PasskeyChallengesRepo;
   userPreferences: UserPreferencesRepo;
   groups: GroupsRepo;
   accessRecords: AccessRecordsRepo;
@@ -2048,14 +2054,15 @@ export class SqlRepo implements Repo {
     return { users, groups, memberships };
   }
 
-  async restoreUsers({ mode, users, externalIdentities }: UsersRestoreInput): Promise<void> {
+  async restoreUsers({ mode, users, externalIdentities, passkeys }: UsersRestoreInput): Promise<void> {
     if (!this.db.batch) throw new Error('restoreUsers requires atomic SQL batch support');
     await this.db.batch([
       ...(mode === 'replace'
-        ? ['sessions', 'external_identities', 'users'].map(table => this.db.prepare(`DELETE FROM ${table}`))
+        ? ['passkey_challenges', 'passkeys', 'sessions', 'external_identities', 'users'].map(table => this.db.prepare(`DELETE FROM ${table}`))
         : []),
       ...users.map(user => saveUserStatement(this.db, user)),
       ...externalIdentities.map(identity => restoreExternalIdentityStatement(this.db, identity)),
+      ...passkeys.map(passkey => restorePasskeyStatement(this.db, passkey)),
     ]);
   }
 
@@ -2063,6 +2070,8 @@ export class SqlRepo implements Repo {
     this.upstreamMetrics = new SqlUpstreamMetricsRepo(db);
     this.users = new SqlUsersRepo(db);
     this.externalIdentities = new SqlExternalIdentitiesRepo(db);
+    this.passkeys = new SqlPasskeysRepo(db);
+    this.passkeyChallenges = new SqlPasskeyChallengesRepo(db);
     this.userPreferences = new SqlUserPreferencesRepo(db);
     this.groups = new SqlGroupsRepo(db);
     this.accessRecords = new SqlAccessRecordsRepo(db);

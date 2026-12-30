@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { errorLabel } from '../../../src/components/requests/format';
+import { errorLabel, requestSeverity } from '../../../src/components/requests/format';
 import { i18n } from '../../../src/i18n';
 import type { TFunction } from '../../../src/i18n/translation';
 
@@ -49,5 +49,15 @@ describe('errorLabel', () => {
       expect(upstream).not.toContain('???');
       expect(gateway).not.toContain('???');
     }
+  });
+});
+
+describe('requestSeverity', () => {
+  it('marks client-disconnected 2xx records as warning without overriding error states', () => {
+    expect(requestSeverity(200, null, false)).toBe('success');
+    expect(requestSeverity(200, null, true)).toBe('warning');
+    expect(requestSeverity(200, { kind: 'upstream' }, true)).toBe('error');
+    expect(requestSeverity(500, null, true)).toBe('error');
+    expect(requestSeverity(null, null, true)).toBe('error');
   });
 });

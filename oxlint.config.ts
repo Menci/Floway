@@ -904,6 +904,23 @@ export default defineConfig({
       ],
       rules: {
         'floway/no-middle-dot': 'error',
+        'floway/settings-row-contract': 'error',
+      },
+    },
+    {
+      // User-facing timestamps in app, editor, and upstream UI packages route
+      // through <AdaptiveTime>, adaptiveTime/adaptiveTimeParts, or shortDateRange.
+      files: [
+        'web/app/src/**/*.{ts,tsx}',
+        'web/ui-text-editor/src/**/*.{ts,tsx}',
+        'upstreams/*/web/src/**/*.{ts,tsx}',
+      ],
+      excludeFiles: ['**/__tests__/**'],
+      jsPlugins: [
+        { name: 'floway', specifier: './tools/repo/src/eslint-floway/index.ts' },
+      ],
+      rules: {
+        'floway/adaptive-time-contract': 'error',
       },
     },
     {

@@ -115,6 +115,22 @@ describe('request details dialog metadata and localized errors', () => {
     expect(screen.queryByText('upstream error')).toBeNull();
   });
 
+  it('surfaces clientDisconnected as a diagnostic banner in details', () => {
+    const disconnected: DumpRecord = {
+      ...record,
+      meta: {
+        ...record.meta,
+        status: 200,
+        error: null,
+        clientDisconnected: true,
+      },
+    };
+    renderInApp(<RequestDetailPanel detail={createInlineRecordDetail(disconnected, null, null)} recordId="detail" retainLastRecord={false} />);
+
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('requests.diagnostics', { count: '1' }) }));
+    expect(screen.getByText(i18n.t('requests.clientDisconnected'))).toBeTruthy();
+  });
+
   it('reuses the BodyEditor instance while resetting source and view when switching records', async () => {
     bodyEditorMounts.mockClear();
     const secondRecord: DumpRecord = {

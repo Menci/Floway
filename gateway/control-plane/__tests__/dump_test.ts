@@ -212,3 +212,32 @@ test('HEAD /api/dump/keys/:keyId/stream cancels the SSE body and aborts the brok
   assertEquals(response.body, null);
   assertEquals(subscriptionAborted, true);
 });
+
+test('GET /api/dump/keys/:keyId/stream?failures=true forwards live clientDisconnected 2xx records', async () => {
+  const { repo, apiKey } = await setupAppTest();
+  await repo.apiKeys.save({ ...apiKey, dumpRetentionSeconds: 3600 });
+  const stubs = installDumpStubs(initDumpStore, initDumpBroker);
+  let onSubscribed: () => void;
+  const subscribedSignal = new Promise<void>(resolve => { onSubscribed = resolve; });
+  initDumpBroker({
+    ...stubs.broker,
+    subscribe: (keyId, signal) => {
+      const iter = stubs.broker.subscribe(keyId, signal);
+      onSubscribed!();
+      return iter;
+    },
+  });
+
+  const responsePromise = requestApp(`/api/dump/keys/${apiKey.id}/stream?failures=true`, {
+    headers: { 'x-api-key': apiKey.key },
+  });
+  await subscribedSignal;
+  await stubs.broker.publish(apiKey.id, fakeMeta('01HZZ0000000000000000000A1', 1000));
+  await stubs.broker.publish(apiKey.id, { ...fakeMeta('01HZZ0000000000000000000A2', 2000), clientDisconnected: true });
+
+  const response = await responsePromise;
+  const frames = await readFrames(response, 2);
+  const appended = frames.find(f => f.includes('event: appended'));
+  assertExists(appended);
+  assertEquals((parseSseFrame(appended).data as { id: string }).id, '01HZZ0000000000000000000A2');
+});

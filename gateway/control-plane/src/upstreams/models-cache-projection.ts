@@ -22,14 +22,21 @@ export const reshapeModelForDashboard = (model: UpstreamModel): ListedUpstreamMo
   ...(model.optionOverrides ? { optionOverrides: model.optionOverrides } : {}),
 });
 
+const requiresRemoteFetch = (
+  registration: NonNullable<ReturnType<UpstreamControlPlaneRegistry['find']>>,
+  record: StoredUpstreamRecord,
+): boolean => registration.runtime.requiresNetworkForModels
+  ? registration.runtime.requiresNetworkForModels(record)
+  : registration.runtime.catalogMode !== 'local-manual';
+
 export const loadCachedModelsForDashboard = async (
   registry: UpstreamControlPlaneRegistry,
   record: StoredUpstreamRecord,
 ): Promise<UpstreamModelConfig[] | null> => {
   const registration = registry.find(record.kind);
   if (registration === undefined) return [];
+  if (!requiresRemoteFetch(registration, record)) return [];
   if (record.modelsCache.fetchedAt === null) return null;
-  if (registration.runtime.catalogMode === 'local-manual') return [];
   const rows = await getRepo().upstreamModels.listByUpstream(record.id, { source: 'auto' });
   return rows.map(({ model }) => reshapeModelForDashboard(model));
 };
@@ -39,16 +46,18 @@ export const modelsCacheStatus = (
   record: StoredUpstreamRecord,
   modelCount: number | null,
 ): ModelsCacheStatus => {
-  if (registry.find(record.kind) === undefined) {
+  const registration = registry.find(record.kind);
+  if (registration === undefined) {
     return {
       fetchedAt: null,
       lastError: null,
       modelCount: null,
     };
   }
+  const remote = requiresRemoteFetch(registration, record);
   return {
-    fetchedAt: record.modelsCache.fetchedAt,
-    lastError: record.modelsCache.lastError
+    fetchedAt: remote ? record.modelsCache.fetchedAt : null,
+    lastError: remote && record.modelsCache.lastError
       ? { message: record.modelsCache.lastError.message, at: record.modelsCache.lastError.at }
       : null,
     modelCount,

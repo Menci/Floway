@@ -54,6 +54,12 @@ const fileMedia = (part: Extract<OpenAIResponsesInputContent<TextValue>, { type:
   throw new TranslateInputException('An OpenAI Responses input_file requires file_id, file_url, or file_data.');
 };
 
+const audioMedia = (part: Extract<OpenAIResponsesInputContent<TextValue>, { type: 'input_audio' }>): IRInputMedia => {
+  if (isTextValue(part.audio_url) && part.file_id === undefined) return { source_kind: 'url', url: part.audio_url };
+  if (typeof part.file_id === 'string' && part.audio_url === undefined) return { source_kind: 'file', file_id: part.file_id };
+  throw new TranslateInputException('An OpenAI Responses input_audio requires audio_url or file_id.');
+};
+
 const userContentPart = (part: OpenAIResponsesInputContent<TextValue>): IRInputUserContentPart => {
   switch (part.type) {
   case 'input_text':
@@ -66,7 +72,7 @@ const userContentPart = (part: OpenAIResponsesInputContent<TextValue>): IRInputU
   case 'input_file':
     return { type: 'file', file: fileMedia(part), ...(typeof part.filename === 'string' ? { filename: part.filename } : {}) };
   case 'input_audio':
-    throw new TranslateInputException('Codex input_audio references require a native OpenAI Responses upstream.');
+    return { type: 'audio', audio: audioMedia(part) };
   }
 };
 
@@ -98,7 +104,7 @@ const assistantContent = (message: Extract<OpenAIResponsesInputMessage<TextValue
 const toolResultContent = (output: TextValue | readonly OpenAIResponsesInputContent<TextValue>[]): TextValue | readonly IRInputToolResultContentPart[] => isTextValue(output)
   ? output
   : output.map(part => {
-      if (part.type === 'input_audio') throw new TranslateInputException('Codex input_audio tool outputs require a native OpenAI Responses upstream.');
+      if (part.type === 'input_audio') return { type: 'audio' as const, audio: audioMedia(part) };
       if (part.type === 'input_image') return { type: 'image' as const, image: imageMedia(part), ...(part.detail == null ? {} : { detail: part.detail }) };
       if (part.type === 'input_file') return { type: 'file' as const, file: fileMedia(part), ...(typeof part.filename === 'string' ? { filename: part.filename } : {}) };
       return { type: 'text' as const, text: part.text };

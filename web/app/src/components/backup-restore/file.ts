@@ -5,7 +5,7 @@ import type { api } from '../../api/client';
 
 // Annotated with the gateway's own literal so a bump there fails this
 // assignment instead of silently rejecting every backup the deployment writes.
-export const BACKUP_FILE_VERSION: InferResponseType<typeof api.api.export.$get, 200>['version'] = 39;
+export const BACKUP_FILE_VERSION: InferResponseType<typeof api.api.export.$get, 200>['version'] = 40;
 
 const backupFileSchema = z.object({
   version: z.literal(BACKUP_FILE_VERSION),
@@ -13,6 +13,7 @@ const backupFileSchema = z.object({
   data: z.object({
     users: z.array(z.unknown()),
     externalIdentities: z.array(z.unknown()),
+    passkeys: z.array(z.unknown()),
     userPreferences: z.array(z.unknown()),
     groups: z.array(z.unknown()),
     accessRecords: z.array(z.unknown()),
@@ -27,6 +28,7 @@ const backupFileSchema = z.object({
     searchConfig: z.unknown(),
     siteSettings: z.object({
       siteName: z.string().nullable(),
+      publicOrigin: z.string().nullable(),
       offloadLargeRequestFields: z.boolean().nullable(),
     }).strict(),
     singleSignOn: z.unknown(),

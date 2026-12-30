@@ -9,6 +9,7 @@ export const getSiteSettings = (): Promise<ApiResult<SiteSettings>> =>
 
 export const putSiteSettings = (body: {
   site_name: string | null;
+  public_origin: string | null;
   offload_large_request_fields: boolean | null;
 }): Promise<ApiResult<SiteSettings>> =>
   callApi(() => api.api['site-settings'].$put({ json: body }));

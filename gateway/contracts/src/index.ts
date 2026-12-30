@@ -178,13 +178,23 @@ export {
   type MeteredModelIdentity,
 } from './metrics.ts';
 export {
-  hasOpenIdScope,
-  normalizeSingleSignOnOrigin,
+  describePasskeyOrigin,
+  PASSKEY_DEVICE_TYPES,
+  PASSKEY_NAME_MAX_LENGTH,
+  type PasskeyDeviceType,
+  type PasskeyOriginState,
+} from './passkeys.ts';
+export {
+  normalizePublicOrigin,
+  parsePublicOrigin,
   parseSignInUrl,
-  parseSingleSignOnPublicOrigin,
+  type PublicOriginError,
+  type SignInUrlError,
+} from './public-origin.ts';
+export {
+  hasOpenIdScope,
   SINGLE_SIGN_ON_PROVIDER_NAME_MAX_LENGTH,
   SINGLE_SIGN_ON_SESSION_MAX_HOURS,
-  type SignInUrlError,
 } from './single-sign-on.ts';
 export type { UpstreamMetricRecord } from './upstream-metric-types.ts';
 export {

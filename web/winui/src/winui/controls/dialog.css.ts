@@ -26,6 +26,10 @@ export const dialogCss = `
   overflow: hidden;
 }
 
+.floway-dialog-shell--compact {
+  --floway-dialog-max-width: min(430px, calc(100vw - 48px));
+}
+
 /* 720px is our own measure for the widest editing forms -- the alias, API key
    and user editors, each of which holds a list of nested records rather than a
    stack of single fields. It is chosen above both WinUI's 548px and the 600px

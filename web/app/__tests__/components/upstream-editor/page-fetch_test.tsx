@@ -116,7 +116,7 @@ test('saving an edit that clears the catalog accepts an empty background result'
   apiMocks.get.mockResolvedValueOnce({ data: { modelsCache: { ...populatedCache, modelCount: 0 }, cachedModels: [] } });
   renderPage(record, discovered);
   fireEvent.click(screen.getByRole('button', { name: 'Edit discovery' }));
-  fireEvent.click(screen.getByRole('button', { name: i18n.t('upstreams.editor.actions.save') }));
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('ui.save') }));
   await waitFor(() => expect(screen.getByTestId('catalog-available').textContent).toBe('false'));
   await waitFor(() => expect(screen.getByTestId('catalog-available').textContent).toBe('true'));
   expect(screen.getByTestId('discovered').textContent).toBe('');
@@ -157,7 +157,7 @@ test('auto-fetches on edit mount under React StrictMode when the upstream has ne
 test('saving dirty discovery inputs in edit mode automatically fetches the refreshed catalog', async () => {
   renderPage();
   fireEvent.click(screen.getByRole('button', { name: 'Edit discovery' }));
-  fireEvent.click(screen.getByRole('button', { name: i18n.t('upstreams.editor.actions.save') }));
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('ui.save') }));
   await waitFor(() => expect(apiMocks.patch).toHaveBeenCalledTimes(1));
   await waitFor(() => expect(apiMocks.listModels).toHaveBeenCalledTimes(1));
   await waitFor(() => expect(screen.getByTestId('discovered').textContent).toBe('new-model'));
@@ -223,7 +223,7 @@ test('saving a pending YAML edit discards an older explicit Fetch result', async
   await waitFor(() => expect(apiMocks.listModels).toHaveBeenCalledTimes(1));
 
   fireEvent.click(screen.getByRole('button', { name: 'Edit YAML' }));
-  fireEvent.click(screen.getByRole('button', { name: i18n.t('upstreams.editor.actions.save') }));
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('ui.save') }));
   await waitFor(() => expect(apiMocks.patch).toHaveBeenCalledTimes(1));
   await act(async () => {
     finishFetches[0]!({ data: { kind: 'custom', data: discovered, modelsCache: customRecord.modelsCache }, error: null });

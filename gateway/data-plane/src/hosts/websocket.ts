@@ -6,6 +6,7 @@ import {
   webSocketMessageText,
   type BeginWebSocketJsonTurnResult,
   type DataPlaneWithUpstreamKind,
+  type ExecuteWebSocketTurn,
   type GatewayWebSocketServices,
   type InboundWebSocketRequest,
   type InboundWebSocketResponse,
@@ -124,9 +125,10 @@ export {
   webSocketMessageUtf8ReachesThreshold as webSocketMessageUtf8ReachesThresholdForTesting,
 };
 
-// Protocol-agnostic WebSocket host: one upgrade maps to one `host.run(...)`
-// call returning handshake headers and the outbound message stream on
-// `inbound.ws.response`.
+// Protocol-agnostic WebSocket host: one upgrade maps to one connection-level
+// `host.run(...)` returning handshake headers and the outbound message stream
+// on `inbound.ws.response`; `executeTurn` gives each turn its own `HostScope`
+// to isolate per-turn cancellation and retained background drains.
 export const servePipelineWebSocket = async (
   c: AuthedContext,
   options: {
@@ -188,7 +190,8 @@ export const servePipelineWebSocket = async (
   // handler is active so Cloudflare Workers waitUntil survives after upgrade.
   let sessionClosedResolve!: () => void;
   const sessionClosed = new Promise<void>(resolve => { sessionClosedResolve = resolve; });
-  let postTurnTail: Promise<void> = Promise.resolve();
+  const pendingTurnFinishes = new Set<Promise<void>>();
+  const activeTurnDrains = new Set<Promise<void>>();
 
   const host = createHostScope({
     signal: connectionAbortController.signal,
@@ -199,7 +202,9 @@ export const servePipelineWebSocket = async (
   rootWaitUntil((async () => {
     await sessionClosed;
     await host.drainBackground();
-    await postTurnTail;
+    while (pendingTurnFinishes.size > 0) {
+      await Promise.allSettled([...pendingTurnFinishes]);
+    }
     await connectionPackPool.discardAll();
   })());
 
@@ -219,6 +224,8 @@ export const servePipelineWebSocket = async (
     if (closed) return;
     closed = true;
     inboundChannel.close();
+    // Abort the connection signal BEFORE closing the outbound WebSocket slot so
+    // any retained turn synchronously detaches its active outbound socket first.
     connectionAbortController.abort();
     void connectionOutboundWebSocket.closeAll();
     if (resolveSocketReady !== null) {
@@ -347,6 +354,22 @@ export const servePipelineWebSocket = async (
         throw error;
       }
 
+      const turnAbortController = new AbortController();
+      let clientDisconnectRetained = false;
+      const onConnectionAbort = (): void => {
+        turnAbortController.abort(connectionAbortController.signal.reason);
+      };
+      if (connectionAbortController.signal.aborted) {
+        onConnectionAbort();
+      } else {
+        connectionAbortController.signal.addEventListener('abort', onConnectionAbort, { once: true });
+      }
+
+      const turnHost = createHostScope({
+        signal: turnAbortController.signal,
+        waitUntil: () => {},
+      });
+
       const services = createGatewayServices({
         auth,
         startedAt,
@@ -355,9 +378,38 @@ export const servePipelineWebSocket = async (
         dump,
         sharedProxyCatalog: connectionProxyCatalog,
         outboundWebSocket: connectionOutboundWebSocket,
+        clientSignal: turnAbortController.signal,
+        onClientDisconnectRetained: () => {
+          clientDisconnectRetained = true;
+          return connectionOutboundWebSocket.detachActive() ?? undefined;
+        },
         gracefulInterrupt,
         ...(withUpstreamKind !== undefined ? { withUpstreamKind } : {}),
       });
+
+      const executeTurn: ExecuteWebSocketTurn = async (pipeline, request, handlers) => {
+        const call = turnHost.run(pipeline, request, services);
+        let reader: StreamReader<unknown, unknown> | null = null;
+        try {
+          const res = await call;
+          if (!res.response.ok) {
+            handlers.onError(res.response.error);
+            return;
+          }
+          const openedReader = turnHost.open(res.response.value.body);
+          reader = openedReader;
+          await handlers.onStream(openedReader, {
+            abort: () => {
+              turnAbortController.abort(new Error('WebSocket turn interrupted'));
+            },
+            get retained() { return clientDisconnectRetained; },
+          });
+        } finally {
+          turnHost.cancel(call);
+          reader?.discard();
+          turnHost.close();
+        }
+      };
 
       const finish = ({
         dumpStatus,
@@ -366,17 +418,23 @@ export const servePipelineWebSocket = async (
         readonly dumpStatus?: number;
         readonly collectRetainedBlobKeys: () => ReadonlySet<string>;
       }): void => {
+        connectionAbortController.signal.removeEventListener('abort', onConnectionAbort);
+        turnHost.close();
         const toDiscard = connectionPackPool.size === 0
           ? []
           : connectionPackPool.retireUnreferencedPackIds(collectRetainedBlobKeys());
-        if (dump === null && toDiscard.length === 0) return;
+        const drainPromise = turnHost.drainBackground().finally(() => {
+          activeTurnDrains.delete(drainPromise);
+        });
+        activeTurnDrains.add(drainPromise);
         const task = (async () => {
-          await host.drainBackground();
+          await drainPromise;
           if (dump !== null) {
+            const effectiveDumpStatus = dumpStatus ?? (clientDisconnectRetained ? 499 : undefined);
             try {
-              if (dumpStatus !== undefined) {
+              if (effectiveDumpStatus !== undefined) {
                 await dump.writeCaptured({
-                  status: dumpStatus,
+                  status: effectiveDumpStatus,
                   headers: [],
                   rawCaptured: false,
                   streamed: true,
@@ -389,22 +447,32 @@ export const servePipelineWebSocket = async (
               }
             } catch (error) {
               console.error(
-                dumpStatus !== undefined ? '[dump] archive write failed:' : '[dump] staged discard failed:',
+                effectiveDumpStatus !== undefined ? '[dump] archive write failed:' : '[dump] staged discard failed:',
                 error,
               );
             }
           }
           if (toDiscard.length > 0) {
+            while (activeTurnDrains.size > 0) {
+              await Promise.allSettled([...activeTurnDrains]);
+            }
             await connectionPackPool.discardPacks(toDiscard);
           }
         })();
-        postTurnTail = postTurnTail.then(() => task);
+        const entry = task
+          .catch(error => {
+            console.error('[ws-pipeline] turn finish failed:', error);
+          })
+          .finally(() => {
+            pendingTurnFinishes.delete(entry);
+          });
+        pendingTurnFinishes.add(entry);
       };
 
       const hasExpiredBlobs = (collectBlobKeys: () => ReadonlySet<string>): boolean =>
         connectionPackPool.size > 0 && connectionPackPool.hasExpiredPack(collectBlobKeys());
 
-      return { ok: true, value: parsedValue, services, hasExpiredBlobs, finish };
+      return { ok: true, value: parsedValue, services, executeTurn, hasExpiredBlobs, finish };
     },
   };
 

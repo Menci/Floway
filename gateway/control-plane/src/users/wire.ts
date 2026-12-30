@@ -42,9 +42,11 @@ export const userToDirectoryWire = (
   user: User,
   preferences: UserPreferences,
   externalIdentity: ExternalIdentity | null,
+  passkeyCount: number,
 ) => ({
   ...userToAccountWire(user, preferences),
   externalIdentity: externalIdentity === null ? null : { providerUsername: externalIdentity.providerUsername },
+  passkeyCount,
 });
 
 export const userToAccountWithGroupsWire = (

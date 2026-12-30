@@ -22,7 +22,7 @@ export const anthropicMessagesTargetProtocol: TargetProtocol<
   'anthropicMessages', AnthropicMessagesPayload<TextValue>, AnthropicMessagesStreamEventEx, AnthropicMessagesTargetContext
 > = {
   name: 'anthropicMessages',
-  unspillLazy: { nonCanonicalDataUrls: true },
+  unspillLazy: { nonCanonicalDataUrls: 'all' },
   write: (request: IRInputRequestHeader, turns: readonly (IRInputTurn | RestoredAssistantTurn<InputAssistantTurnFor<'anthropicMessages', TextValue>>)[], options: TranslateOptions) => {
     // This wire addresses a callable by one bare name, so every grouped
     // declaration and call is stated under the flat spelling it computes.

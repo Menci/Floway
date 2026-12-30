@@ -17,12 +17,20 @@ import type { AuthFailure, GatewayRuntimeBindings } from '@floway-dev/gateway-ru
 import { createLocalWebSearchService, type LocalWebSearchService } from '@floway-dev/gateway-web-search';
 import type { Fetcher, WebSocketMessage } from '@floway-dev/http';
 import type { JsonSpillSchema } from '@floway-dev/json-shared';
+import type {
+  CompiledPipeline,
+  Result,
+  Stream,
+  StreamReader,
+} from '@floway-dev/pipeline';
 import type { ExternalResourceFetcher, FileStore, ImageProcessor } from '@floway-dev/platform';
 import type { IncrementalByteHasher } from '@floway-dev/protocols/openai-responses';
 import {
   createUpstreamRuntimeRepo,
   type GracefulInterruptControl,
   type HttpCapture,
+  type OperationError,
+  type OperationOk,
   type UpstreamHttpService,
   type UpstreamResponsesSessionStore,
   type UpstreamServices,
@@ -81,6 +89,8 @@ export interface GatewayServices extends UpstreamServices {
   readonly fileStore: FileStore;
   readonly imageProcessor: ImageProcessor;
   readonly dump: DumpAccumulator | null;
+  readonly clientSignal: AbortSignal;
+  readonly onClientDisconnectRetained?: () => (() => Promise<void>) | void;
   readonly evictMismatchedOutboundWebSocket?: (target: OutboundWebSocketDispatchTarget) => Promise<void>;
   readonly externalResourceFetcher: ExternalResourceFetcher;
   readonly localWebSearch: LocalWebSearchService;
@@ -92,11 +102,36 @@ export type ReauthenticateResult =
   | { readonly ok: true; readonly auth: GatewayAuth }
   | { readonly ok: false; readonly failure: AuthFailure };
 
+export type ExecuteWebSocketTurn = <
+  Req,
+  TEvent,
+  TStreamErr,
+  TOpErr extends OperationError<unknown>,
+>(
+  pipeline: CompiledPipeline<
+    Req,
+    { readonly response: Result<OperationOk<Stream<TEvent, TStreamErr>>, TOpErr> },
+    GatewayServices
+  >,
+  request: NoInfer<Req>,
+  handlers: {
+    readonly onError: (error: TOpErr) => void;
+    readonly onStream: (
+      reader: StreamReader<TEvent, TStreamErr>,
+      turnControl: {
+        readonly abort: () => void;
+        readonly retained: boolean;
+      },
+    ) => Promise<void>;
+  },
+) => Promise<void>;
+
 export type BeginWebSocketJsonTurnResult =
   | {
     readonly ok: true;
     readonly value: unknown;
     readonly services: GatewayServices;
+    readonly executeTurn: ExecuteWebSocketTurn;
     readonly hasExpiredBlobs: (collectBlobKeys: () => ReadonlySet<string>) => boolean;
     readonly finish: (options: {
       readonly dumpStatus?: number;
@@ -131,12 +166,14 @@ export const createGatewayServices = (options: {
     readonly service: UpstreamWebSocketService;
     readonly evictMismatched: (target: OutboundWebSocketDispatchTarget) => Promise<void>;
   };
+  readonly clientSignal: AbortSignal;
+  readonly onClientDisconnectRetained?: () => (() => Promise<void>) | void;
   readonly gracefulInterrupt?: GracefulInterruptControl;
   readonly externalResourceFetcher?: ExternalResourceFetcher;
   readonly localWebSearch?: LocalWebSearchService;
   readonly withUpstreamKind?: <T>(kind: string, fn: () => Promise<T>) => Promise<T>;
 }): GatewayServices => {
-  const { auth, startedAt, runtimeLocation, bindings, dump } = options;
+  const { auth, startedAt, runtimeLocation, bindings, dump, clientSignal } = options;
   const runtimeRepo = createUpstreamRuntimeRepo(bindings.repo);
   const capture = options.httpCapture ?? dump?.httpCapture;
 
@@ -166,6 +203,7 @@ export const createGatewayServices = (options: {
       dump: null,
       ...(capture !== undefined ? { httpCapture: capture } : {}),
       sharedProxyCatalog: dialFactory.sharedProxyCatalog,
+      clientSignal,
       externalResourceFetcher,
       localWebSearch,
       ...(options.withUpstreamKind !== undefined ? { withUpstreamKind: options.withUpstreamKind } : {}),
@@ -187,6 +225,10 @@ export const createGatewayServices = (options: {
           ws: options.outboundWebSocket.service,
           evictMismatchedOutboundWebSocket: options.outboundWebSocket.evictMismatched,
         }
+      : {}),
+    clientSignal,
+    ...(options.onClientDisconnectRetained !== undefined
+      ? { onClientDisconnectRetained: options.onClientDisconnectRetained }
       : {}),
     ...(options.gracefulInterrupt !== undefined ? { gracefulInterrupt: options.gracefulInterrupt } : {}),
     gatewayRepo: bindings.repo,

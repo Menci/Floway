@@ -244,3 +244,52 @@ test('DumpAccumulator awaits streaming httpCapture request bodies before persist
     expect(textDecoder.decode(capturedBody.bytes)).toBe('{"part":1,"part":2}');
   }
 });
+
+test('DumpAccumulator records clientDisconnected while preserving explicit pipeline errors', async () => {
+  const stubs = installDumpStubs(initDumpStore, initDumpBroker);
+  const repo = makeUpstreamLookup([]);
+
+  const retainedOk = new DumpAccumulator(
+    buildApiKey(),
+    makeSnapshot(),
+    Date.now(),
+    { repo, dumpStore: stubs.store, dumpBroker: stubs.broker },
+  );
+  retainedOk.markClientDisconnected();
+
+  await retainedOk.writeCaptured({
+    status: 200,
+    headers: [],
+    rawCaptured: false,
+    streamed: false,
+    bytes: new Uint8Array(),
+    payloadBytes: 0,
+    streamError: null,
+  });
+
+  const retainedWithUpstreamError = new DumpAccumulator(
+    buildApiKey(),
+    makeSnapshot(),
+    Date.now(),
+    { repo, dumpStore: stubs.store, dumpBroker: stubs.broker },
+  );
+  retainedWithUpstreamError.markClientDisconnected();
+  retainedWithUpstreamError.error('upstream', 'up_1');
+
+  await retainedWithUpstreamError.writeCaptured({
+    status: 499,
+    headers: [],
+    rawCaptured: false,
+    streamed: false,
+    bytes: new Uint8Array(),
+    payloadBytes: 0,
+    streamError: null,
+  });
+
+  expect(stubs.stored).toHaveLength(2);
+  expect(stubs.stored[0]!.record.meta.clientDisconnected).toBe(true);
+  expect(stubs.stored[0]!.record.meta.error).toBeNull();
+
+  expect(stubs.stored[1]!.record.meta.clientDisconnected).toBe(true);
+  expect(stubs.stored[1]!.record.meta.error).toEqual({ kind: 'upstream' });
+});
