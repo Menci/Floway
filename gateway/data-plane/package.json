@@ -8,6 +8,10 @@
       "import": "./src/index.ts",
       "types": "./src/index.ts"
     },
+    "./models-catalog": {
+      "import": "./src/models/contracts.ts",
+      "types": "./src/models/contracts.ts"
+    },
     "./testing": {
       "import": "./__tests__/testing.ts",
       "types": "./__tests__/testing.ts"

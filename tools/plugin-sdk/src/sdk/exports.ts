@@ -27,7 +27,15 @@ export {
   type FlowayPluginServerConfig,
   type FlowayPluginWebConfig,
 } from './config.ts';
-export type { UpstreamPluginContext } from './context.ts';
+export type {
+  ModelsCatalogFilter,
+  ModelsCatalogFormatter,
+  ModelsCatalogPluginContext,
+  ModelsCatalogRequestContext,
+  PublicModel,
+  PublicModelsResponse,
+  UpstreamPluginContext,
+} from './context.ts';
 export {
   buildAdminAuthHeaders,
   loadFlowayAdminConfig,
@@ -67,6 +75,8 @@ export {
   type PluginHostCompat,
   type PluginInternalHostModules,
   type PluginManifest,
+  type PluginModelsCatalogContributionEntry,
+  type PluginModelsCatalogContributions,
   type PluginModule,
   type PluginOverallStatus,
   type PluginRuntimeReport,

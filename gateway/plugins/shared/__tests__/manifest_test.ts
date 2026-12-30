@@ -201,6 +201,80 @@ describe('parsePluginManifest', () => {
     })).toThrow();
   });
 
+  test('validates contributions.modelsCatalog ownership, uniqueness, order, and strict schema', () => {
+    const parsed = parsePluginManifest({
+      ...validManifest(),
+      contributions: {
+        modelsCatalog: {
+          filters: [
+            { id: 'acme.custom-upstream:hide-beta', order: -10 },
+            { id: 'acme.custom-upstream:shared-slug' },
+          ],
+          formatters: [
+            { id: 'acme.custom-upstream:shared-slug', order: 5 },
+          ],
+        },
+      },
+    });
+    expect(parsed.contributions.modelsCatalog).toEqual({
+      filters: [
+        { id: 'acme.custom-upstream:hide-beta', order: -10 },
+        { id: 'acme.custom-upstream:shared-slug' },
+      ],
+      formatters: [
+        { id: 'acme.custom-upstream:shared-slug', order: 5 },
+      ],
+    });
+
+    // Bare IDs and foreign plugin namespaces are rejected for both filters and formatters.
+    for (const invalidId of ['bare-filter', 'other.plugin:hide-beta', 'acme.custom-upstream:Bad_Slug']) {
+      expect(() => parsePluginManifest({
+        ...validManifest(),
+        contributions: { modelsCatalog: { filters: [{ id: invalidId }] } },
+      })).toThrow();
+      expect(() => parsePluginManifest({
+        ...validManifest(),
+        contributions: { modelsCatalog: { formatters: [{ id: invalidId }] } },
+      })).toThrow();
+    }
+
+    // Duplicate IDs within filters or within formatters are rejected.
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: {
+        modelsCatalog: {
+          filters: [
+            { id: 'acme.custom-upstream:dup' },
+            { id: 'acme.custom-upstream:dup', order: 1 },
+          ],
+        },
+      },
+    })).toThrow();
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: {
+        modelsCatalog: {
+          formatters: [
+            { id: 'acme.custom-upstream:dup' },
+            { id: 'acme.custom-upstream:dup' },
+          ],
+        },
+      },
+    })).toThrow();
+
+    // Non-integer orders and unknown properties are rejected.
+    for (const invalidOrder of [1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => parsePluginManifest({
+        ...validManifest(),
+        contributions: { modelsCatalog: { filters: [{ id: 'acme.custom-upstream:f', order: invalidOrder }] } },
+      })).toThrow();
+    }
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: { modelsCatalog: { unknownKey: [] } },
+    })).toThrow();
+  });
+
   test('composes pluginMetadataFields cleanly and rejects unknown contribution keys', () => {
     const customSchema = z.object({ ...pluginMetadataFields }).strict();
     const parsed = customSchema.parse({

@@ -28,6 +28,7 @@
     "upload-plugin": "tsx src/repo/cli.ts upload"
   },
   "dependencies": {
+    "@floway-dev/gateway-data-plane": "workspace:*",
     "@floway-dev/gateway-plugins": "workspace:*",
     "@floway-dev/gateway-plugins-shared": "workspace:*",
     "@floway-dev/web-winui": "workspace:*",

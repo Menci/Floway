@@ -15,6 +15,7 @@ export const PLUGIN_MANIFEST_SCHEMA_VERSION = 2 as const;
 export const HOST_CONTRACT_EPOCH = 2 as const;
 export const PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 export const PLUGIN_CONTRIBUTION_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
+const PLUGIN_CONTRIBUTION_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}:[a-z0-9][a-z0-9-]*$/;
 const PLUGIN_UPSTREAM_KIND_PATTERN = /^(?:[a-z0-9][a-z0-9._-]{0,63}:)?[a-z0-9][a-z0-9-]*$/;
 
 export const formatNamespacedContributionId = (pluginId: string, slug: string): string =>
@@ -59,8 +60,28 @@ export const pluginUpstreamContributionSchema = z.object({
   overridesBuiltin: z.boolean().exactOptional(),
 }).strict();
 
+const pluginModelsCatalogContributionEntrySchema = z.object({
+  id: z.string().regex(
+    PLUGIN_CONTRIBUTION_ID_PATTERN,
+    'Models catalog contribution id must be "<pluginId>:<slug>"',
+  ),
+  order: z.number().int().exactOptional(),
+}).strict();
+
+const pluginModelsCatalogContributionsSchema = z.object({
+  filters: z.array(pluginModelsCatalogContributionEntrySchema).exactOptional(),
+  formatters: z.array(pluginModelsCatalogContributionEntrySchema).exactOptional(),
+}).strict().refine(
+  catalog => catalog.filters === undefined || hasUniqueKeys(catalog.filters, entry => entry.id),
+  { message: 'contributions.modelsCatalog.filters contains duplicate filter ids' },
+).refine(
+  catalog => catalog.formatters === undefined || hasUniqueKeys(catalog.formatters, entry => entry.id),
+  { message: 'contributions.modelsCatalog.formatters contains duplicate formatter ids' },
+);
+
 const pluginContributionsSchema = z.object({
   upstreams: z.array(pluginUpstreamContributionSchema).exactOptional(),
+  modelsCatalog: pluginModelsCatalogContributionsSchema.exactOptional(),
 }).strict().refine(
   contributions => contributions.upstreams === undefined || hasUniqueKeys(contributions.upstreams, upstream => upstream.kind),
   { message: 'contributions.upstreams contains duplicate upstream kinds' },
@@ -88,6 +109,26 @@ export const validatePluginContributionsOwnership = (
         code: 'custom',
         path: ['contributions', 'upstreams', index, 'kind'],
         message: `Upstream kind "${upstream.kind}" must be namespaced as "${pluginId}:<slug>" (or set overridesBuiltin: true to replace a built-in upstream).`,
+      });
+    }
+  }
+
+  for (const [index, filter] of (contributions.modelsCatalog?.filters ?? []).entries()) {
+    if (!isOwnedNamespacedContributionId(pluginId, filter.id)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['contributions', 'modelsCatalog', 'filters', index, 'id'],
+        message: `Models catalog filter id "${filter.id}" must be namespaced as "${pluginId}:<slug>".`,
+      });
+    }
+  }
+
+  for (const [index, formatter] of (contributions.modelsCatalog?.formatters ?? []).entries()) {
+    if (!isOwnedNamespacedContributionId(pluginId, formatter.id)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['contributions', 'modelsCatalog', 'formatters', index, 'id'],
+        message: `Models catalog formatter id "${formatter.id}" must be namespaced as "${pluginId}:<slug>".`,
       });
     }
   }
@@ -134,8 +175,17 @@ export interface PluginUpstreamContribution {
   readonly displayName: string;
   readonly overridesBuiltin?: boolean;
 }
+export interface PluginModelsCatalogContributionEntry {
+  readonly id: string;
+  readonly order?: number;
+}
+export interface PluginModelsCatalogContributions {
+  readonly filters?: readonly PluginModelsCatalogContributionEntry[];
+  readonly formatters?: readonly PluginModelsCatalogContributionEntry[];
+}
 export interface PluginContributions {
   readonly upstreams?: readonly PluginUpstreamContribution[];
+  readonly modelsCatalog?: PluginModelsCatalogContributions;
 }
 export type PluginHostCompat = {
   readonly hostContractEpoch: number;

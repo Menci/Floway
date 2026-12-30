@@ -1,4 +1,14 @@
 export {
+  modelsCatalogRegistry,
+  type ModelsCatalogFilter,
+  type ModelsCatalogFilterEntry,
+  type ModelsCatalogFormatter,
+  type ModelsCatalogFormatterEntry,
+  type ModelsCatalogPluginOverlay,
+  type ModelsCatalogRegistry,
+  type ModelsCatalogRequestContext,
+} from './models/registry.ts';
+export {
   getCompiledUpstreamBranch,
   rebuildCompiledDataPlane,
   validateUpstreamPipelineForDataPlane,
@@ -6,6 +16,6 @@ export {
 } from './pipelines/compiled.ts';
 export {
   mountDataPlane,
-  type DataPlaneWithUpstreamKind,
+  type DataPlaneWithPluginLease,
   type MountDataPlaneOptions,
 } from './routes.ts';

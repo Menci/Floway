@@ -1,6 +1,18 @@
-import { type InternalModel, loadModelListingCatalog, type ModelListingRepo, mergeAliasesIntoModels } from '@floway-dev/gateway-catalog';
+import {
+  applyModelsCatalogFilters,
+  buildModelsCatalogRequestContext,
+  type ModelsCatalogRequestContext,
+} from './registry.ts';
+import {
+  type InternalModel,
+  loadModelListingCatalog,
+  type ModelListingRepo,
+  mergeAliasesIntoModels,
+  toPublicModel,
+} from '@floway-dev/gateway-catalog';
+import type { PublicModel } from '@floway-dev/gateway-contracts';
 import type { User } from '@floway-dev/gateway-repo';
-import { type AuthedContext, effectiveUpstreamIdsFromContext, encodedJsonResponse, userFromContext, gatewayRuntimeBindingsFromContext } from '@floway-dev/gateway-runtime';
+import { type AuthedContext, effectiveUpstreamIdsFromContext, encodedJsonResponse, gatewayRuntimeBindingsFromContext } from '@floway-dev/gateway-runtime';
 import type { ModelPricing } from '@floway-dev/pricing';
 import { googleRpcStatusForHttpStatus } from '@floway-dev/protocols/common';
 import { hasChatEndpoint, hasImageEndpoint } from '@floway-dev/upstream-shared';
@@ -23,7 +35,7 @@ interface GeminiModel {
   pricing?: ModelPricing;
 }
 
-const toGeminiModel = (model: InternalModel): GeminiModel => {
+const toGeminiModel = (model: Pick<PublicModel, 'id' | 'display_name' | 'limits' | 'endpoints' | 'pricing'>): GeminiModel => {
   const limits = model.limits;
   const inputTokenLimit = limits.max_prompt_tokens ?? limits.max_context_window_tokens;
   const outputTokenLimit = limits.max_output_tokens;
@@ -31,7 +43,7 @@ const toGeminiModel = (model: InternalModel): GeminiModel => {
   return {
     name: `models/${model.id}`,
     baseModelId: model.id,
-    displayName: model.display_name ?? model.id,
+    displayName: model.display_name,
     supportedGenerationMethods: hasChatEndpoint(model.endpoints)
       ? ['generateContent', 'streamGenerateContent', 'countTokens']
       : ['generateContent', 'streamGenerateContent'],
@@ -50,7 +62,7 @@ const geminiError = (status: number, message: string): Response =>
     { status: status as 400 | 404 | 500 | 502 },
   );
 
-const geminiModelLoadError = (error: unknown): Response =>
+export const geminiModelLoadError = (error: unknown): Response =>
   geminiError(502, error instanceof Error ? error.message : String(error));
 
 const isGeminiListedModel = (model: Pick<InternalModel, 'kind' | 'endpoints'>): boolean =>
@@ -65,6 +77,7 @@ const loadGeminiModels = async (
   subject: User,
   upstreamFilter: readonly string[] | null,
   repo: ModelListingRepo,
+  requestCtx: ModelsCatalogRequestContext,
 ): Promise<GeminiModel[]> => {
   const { callerAddressable, gatewayAddressable, realModels, aliases } = await loadModelListingCatalog(subject, upstreamFilter, repo);
   const merged = mergeAliasesIntoModels({
@@ -74,14 +87,25 @@ const loadGeminiModels = async (
     aliases: aliases.filter(alias => alias.kind === 'generation'),
     narrowTargets: true,
   });
-  return merged.map(toGeminiModel);
+  const filtered = await applyModelsCatalogFilters(merged.map(toPublicModel), requestCtx);
+  return filtered.filter(isGeminiListedModel).map(toGeminiModel);
 };
 
 // Reached from the shared model-list handler when the caller identifies as a
 // Gemini client; the route paths themselves carry no protocol meaning.
-export const serveGeminiModels = async (c: AuthedContext): Promise<Response> => {
+export const serveGeminiModels = async (
+  c: AuthedContext,
+  requestCtx: ModelsCatalogRequestContext = buildModelsCatalogRequestContext(c),
+): Promise<Response> => {
   try {
-    return await encodedJsonResponse(c.req.raw.headers, { models: await loadGeminiModels(userFromContext(c), effectiveUpstreamIdsFromContext(c), gatewayRuntimeBindingsFromContext(c).repo) });
+    return await encodedJsonResponse(c.req.raw.headers, {
+      models: await loadGeminiModels(
+        requestCtx.user,
+        effectiveUpstreamIdsFromContext(c),
+        gatewayRuntimeBindingsFromContext(c).repo,
+        requestCtx,
+      ),
+    });
   } catch (error) {
     return geminiModelLoadError(error);
   }
@@ -93,7 +117,13 @@ export const serveGeminiModelInfo = async (c: AuthedContext): Promise<Response> 
 
   const modelId = rawModelId.replace(/^models\//, '');
   try {
-    const model = (await loadGeminiModels(userFromContext(c), effectiveUpstreamIdsFromContext(c), gatewayRuntimeBindingsFromContext(c).repo)).find(candidate => candidate.baseModelId === modelId || candidate.name === `models/${modelId}`);
+    const requestCtx = buildModelsCatalogRequestContext(c);
+    const model = (await loadGeminiModels(
+      requestCtx.user,
+      effectiveUpstreamIdsFromContext(c),
+      gatewayRuntimeBindingsFromContext(c).repo,
+      requestCtx,
+    )).find(candidate => candidate.baseModelId === modelId || candidate.name === `models/${modelId}`);
     if (!model) return geminiError(404, `Model not found: ${modelId}`);
     return await encodedJsonResponse(c.req.raw.headers, model);
   } catch (error) {

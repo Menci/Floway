@@ -1101,6 +1101,9 @@ importers:
 
   tools/plugin-sdk:
     dependencies:
+      '@floway-dev/gateway-data-plane':
+        specifier: workspace:*
+        version: link:../../gateway/data-plane
       '@floway-dev/gateway-plugins':
         specifier: workspace:*
         version: link:../../gateway/plugins/runtime
