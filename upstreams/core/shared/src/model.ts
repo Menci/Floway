@@ -33,10 +33,12 @@ export interface DecisionTarget {
 export type Modality = 'text' | 'image';
 export type InputModality = Modality | 'audio';
 
-// Generation capability metadata for one model; flows verbatim onto
-// PublicModel.generation. Providers that can read it off the raw upstream
-// catalog fill it themselves; elsewhere it comes from the operator's model
-// config.
+/**
+ * Generation capability metadata for one model (`kind === 'generation'` only;
+ * rejected on non-generation models such as embeddings or transcriptions).
+ * Surfaced on `PublicModel.generation` (catalog projection materializes
+ * `image_detail_original` as a boolean and merges multi-upstream contributions).
+ */
 export interface GenerationModelInfo {
   modalities?: {
     input: readonly InputModality[];
@@ -170,6 +172,10 @@ export interface OutputModalityConstraints {
   readonly forbidden: readonly Modality[];
 }
 
+/**
+ * Returns the default output modalities implied by `endpoints`
+ * (`['text', 'image']`, `['image']`, or `['text']`).
+ */
 export const defaultOutputModalitiesForEndpoints = (
   endpoints: ModelEndpoints,
 ): readonly Modality[] => {
@@ -192,6 +198,11 @@ export const outputModalityConstraintsForEndpoints = (
   };
 };
 
+/**
+ * Checks whether explicit output modalities satisfy `endpoints` constraints
+ * (OpenAI image endpoints require `'image'` and image-only endpoints forbid
+ * `'text'`). Returns `null` when valid.
+ */
 export const validateOutputModalitiesForEndpoints = (
   endpoints: ModelEndpoints,
   output: readonly Modality[],
@@ -206,6 +217,12 @@ export const validateOutputModalitiesForEndpoints = (
   return null;
 };
 
+/**
+ * Adjusts `generation.modalities` so output modalities satisfy `endpoints`
+ * constraints, normalizes modality ordering, and elides `modalities` when it
+ * matches default `['text']` input and default endpoint output. Call only for
+ * `kind === 'generation'` models.
+ */
 export const reconcileGenerationForEndpoints = (
   generation: GenerationModelInfo | undefined,
   endpoints: ModelEndpoints,

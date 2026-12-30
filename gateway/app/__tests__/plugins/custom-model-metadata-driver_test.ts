@@ -158,12 +158,36 @@ describe('CustomModelMetadataPluginDriver', () => {
       state: null,
     });
     await saveUpstreamForTest(repo.upstreams, {
+      id: 'up_custom_disabled_fetch',
+      kind: 'custom',
+      name: 'Custom Fetch Off',
+      enabled: true,
+      usageRefreshIntervalMinutes: 0,
+      sortOrder: 1,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      optionOverrides: {},
+      disabledPublicModelIds: [],
+      proxyFallbackList: [],
+      modelPrefix: null,
+      hue: 140,
+      config: {
+        baseUrl: 'https://disabled-fetch.example.com',
+        apiKey: '',
+        endpoints: { openaiChatCompletions: {} },
+        ingressHeadersRules: [],
+        modelsFetch: { enabled: false, authStyle: 'bearer' },
+        metadataProviders: ['beta.meta:limits'],
+      },
+      state: null,
+    });
+    await saveUpstreamForTest(repo.upstreams, {
       id: 'up_other',
       kind: 'copilot',
       name: 'Copilot',
       enabled: true,
       usageRefreshIntervalMinutes: 0,
-      sortOrder: 1,
+      sortOrder: 2,
       createdAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:00.000Z',
       optionOverrides: {},
@@ -190,7 +214,12 @@ describe('CustomModelMetadataPluginDriver', () => {
       resourceId: 'up_custom_1',
       resourceName: 'Custom Alpha',
     }]);
-    expect(usage.get('beta.meta')).toEqual([]);
+    expect(usage.get('beta.meta')).toEqual([{
+      contributionType: 'customModelMetadata',
+      contributionId: 'beta.meta:limits',
+      resourceId: 'up_custom_disabled_fetch',
+      resourceName: 'Custom Fetch Off',
+    }]);
 
     const usageA = usage.get('acme.meta')!;
     const dropCheck = driver.validateUpdate(
@@ -219,6 +248,7 @@ describe('CustomModelMetadataPluginDriver', () => {
       .toEqual(['beta.meta']);
     expect(await driver.resolveMatchingPluginIds(entries, repo, { upstreams: ['custom'] }))
       .toEqual([]);
+    // Unlike inspectUsage, unconstrained leasing skips custom upstreams with modelsFetch.enabled === false.
     expect(await driver.resolveMatchingPluginIds(entries, repo))
       .toEqual(['acme.meta']);
   });

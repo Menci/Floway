@@ -41,7 +41,10 @@ const dummyRuntimeRepo: UpstreamRuntimeRepo = {
   },
 };
 
-const makeCustomRecord = (metadataProviders?: string[]): UpstreamRecord => ({
+const makeCustomRecord = (
+  metadataProviders?: string[],
+  endpoints: Record<string, Record<string, never>> = { openaiChatCompletions: {} },
+): UpstreamRecord => ({
   id: 'up_custom_meta',
   kind: 'custom',
   name: 'Custom Meta',
@@ -58,7 +61,7 @@ const makeCustomRecord = (metadataProviders?: string[]): UpstreamRecord => ({
   config: {
     baseUrl: 'https://custom.example.com',
     apiKey: 'sk-secret',
-    endpoints: { openaiChatCompletions: {} },
+    endpoints,
     ingressHeadersRules: [],
     modelsFetch: { enabled: true, authStyle: 'bearer' as const },
     ...(metadataProviders !== undefined ? { metadataProviders } : {}),
@@ -94,12 +97,11 @@ describe('customModelMetadataRegistry', () => {
     expect(customModelMetadataRegistry.setPluginOverlay('acme.a', [p1], storageA)).toBe(true);
     expect(customModelMetadataRegistry.setPluginOverlay('acme.a', [p1], storageA)).toBe(false);
     expect(customModelMetadataRegistry.find('acme.a:p1')?.pluginId).toBe('acme.a');
-    expect(customModelMetadataRegistry.list()).toHaveLength(1);
 
     expect(() => customModelMetadataRegistry.setPluginOverlay('acme.b', [
       { id: 'acme.a:p1', displayName: 'Hijack', enrichModels: models => models },
     ], storageB)).toThrow();
-    expect(customModelMetadataRegistry.getPluginOwner('acme.a:p1')).toBe('acme.a');
+    expect(customModelMetadataRegistry.find('acme.a:p1')?.pluginId).toBe('acme.a');
 
     const p2: CustomModelMetadataProvider = {
       id: 'acme.a:p2',
@@ -112,23 +114,11 @@ describe('customModelMetadataRegistry', () => {
 
     expect(customModelMetadataRegistry.clearPluginOverlay('acme.a')).toBe(true);
     expect(customModelMetadataRegistry.clearPluginOverlay('acme.a')).toBe(false);
-    expect(customModelMetadataRegistry.list()).toEqual([]);
+    expect(customModelMetadataRegistry.find('acme.a:p2')).toBeUndefined();
   });
 });
 
 describe('custom upstream model metadata enrichment', () => {
-  test('omits rawItems when metadataProviders is unset or empty', async () => {
-    const { config } = assertCustomUpstreamRecord(makeCustomRecord());
-    await withMockedFetch(
-      () => jsonResponse({ object: 'list', data: [{ id: 'gpt-4o', vendor_meta: { tier: 'pro' } }] }),
-      async () => {
-        const res = await fetchCustomModels(config, directFetcher);
-        expect(res.data).toHaveLength(1);
-        expect(res.rawItems).toBeUndefined();
-      },
-    );
-  });
-
   test('chains parseRawModel and async enrichModels with ctx.kv in declared order without leaking rawItem', async () => {
     const storageA = createTestStorage();
     const storageB = createTestStorage();
@@ -230,10 +220,14 @@ describe('custom upstream model metadata enrichment', () => {
     );
   });
 
-  test('fails loudly when a configured metadata provider is missing or returns malformed data', async () => {
+  test('fails loudly before outbound /models fetch when a configured metadata provider is missing or returns malformed data', async () => {
     const missingRecord = makeCustomRecord(['acme.missing:provider']);
+    let fetchCalls = 0;
     await withMockedFetch(
-      () => jsonResponse({ object: 'list', data: [{ id: 'gpt-4o' }] }),
+      () => {
+        fetchCalls += 1;
+        return jsonResponse({ object: 'list', data: [{ id: 'gpt-4o' }] });
+      },
       async () => {
         await expect(
           customUpstreamRegistration.getModels(missingRecord, {
@@ -243,6 +237,7 @@ describe('custom upstream model metadata enrichment', () => {
         ).rejects.toThrow();
       },
     );
+    expect(fetchCalls).toBe(0);
 
     customModelMetadataRegistry.setPluginOverlay('acme.bad', [{
       id: 'acme.bad:return-non-array',
@@ -260,6 +255,103 @@ describe('custom upstream model metadata enrichment', () => {
             repo: dummyRuntimeRepo,
           }),
         ).rejects.toThrow();
+      },
+    );
+  });
+
+  test('rejects parseRawModel changing upstreamModelId and rejects duplicate upstreamModelId or (publicModelId, kind) collisions', async () => {
+    customModelMetadataRegistry.setPluginOverlay('acme.mutate', [{
+      id: 'acme.mutate:rename-upstream',
+      displayName: 'Mutate Upstream ID',
+      parseRawModel: (_raw, parsed) => ({ ...parsed, upstreamModelId: 'mutated-id' }),
+    }], createTestStorage());
+
+    await withMockedFetch(
+      () => jsonResponse({ object: 'list', data: [{ id: 'orig-id' }] }),
+      async () => {
+        await expect(
+          customUpstreamRegistration.getModels(makeCustomRecord(['acme.mutate:rename-upstream']), {
+            fetcher: directFetcher,
+            repo: dummyRuntimeRepo,
+          }),
+        ).rejects.toThrow();
+      },
+    );
+
+    customModelMetadataRegistry.setPluginOverlay('acme.dup', [{
+      id: 'acme.dup:parse-alias-collision',
+      displayName: 'Alias Collision',
+      parseRawModel: (_raw, parsed) => ({ ...parsed, publicModelId: 'shared-alias' }),
+    }], createTestStorage());
+
+    await withMockedFetch(
+      () => jsonResponse({ object: 'list', data: [{ id: 'model-a' }, { id: 'model-b' }] }),
+      async () => {
+        await expect(
+          customUpstreamRegistration.getModels(makeCustomRecord(['acme.dup:parse-alias-collision']), {
+            fetcher: directFetcher,
+            repo: dummyRuntimeRepo,
+          }),
+        ).rejects.toThrow();
+      },
+    );
+
+    customModelMetadataRegistry.setPluginOverlay('acme.dup-enrich', [{
+      id: 'acme.dup-enrich:dup-upstream',
+      displayName: 'Dup Enrich',
+      enrichModels: models => [...models, { ...models[0]!, publicModelId: 'other-public' }],
+    }], createTestStorage());
+
+    await withMockedFetch(
+      () => jsonResponse({ object: 'list', data: [{ id: 'model-a' }] }),
+      async () => {
+        await expect(
+          customUpstreamRegistration.getModels(makeCustomRecord(['acme.dup-enrich:dup-upstream']), {
+            fetcher: directFetcher,
+            repo: dummyRuntimeRepo,
+          }),
+        ).rejects.toThrow();
+      },
+    );
+  });
+
+  test('skips unroutable auto entries when config.endpoints is empty so identity metadata providers succeed', async () => {
+    customModelMetadataRegistry.setPluginOverlay('acme.identity', [{
+      id: 'acme.identity:noop',
+      displayName: 'Identity',
+      parseRawModel: (_raw, parsed) => parsed,
+      enrichModels: models => models,
+    }], createTestStorage());
+
+    const emptyEndpointsRecord = makeCustomRecord(['acme.identity:noop'], {});
+    await withMockedFetch(
+      () => jsonResponse({
+        object: 'list',
+        data: [
+          { id: 'unroutable-chat-model' },
+          { id: 'text-embedding-3-small' },
+        ],
+      }),
+      async () => {
+        const models = await customUpstreamRegistration.getModels(emptyEndpointsRecord, {
+          fetcher: directFetcher,
+          repo: dummyRuntimeRepo,
+        });
+        expect(models.map(m => m.id)).toEqual(['text-embedding-3-small']);
+        expect(models[0]?.kind).toBe('embedding');
+      },
+    );
+  });
+
+  test('only captures rawItems in fetchCustomModels when captureRawItems is enabled', async () => {
+    const { config } = assertCustomUpstreamRecord(makeCustomRecord(['acme.meta:only-enrich']));
+    await withMockedFetch(
+      () => jsonResponse({ object: 'list', data: [{ id: 'gpt-4o', secret_blob: 'huge' }] }),
+      async () => {
+        const withoutRaw = await fetchCustomModels(config, directFetcher);
+        expect(withoutRaw.rawItems).toBeUndefined();
+        const withRaw = await fetchCustomModels(config, directFetcher, { captureRawItems: true });
+        expect(withRaw.rawItems).toEqual([{ id: 'gpt-4o', secret_blob: 'huge' }]);
       },
     );
   });

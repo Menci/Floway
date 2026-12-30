@@ -247,7 +247,9 @@ export class CustomModelMetadataPluginDriver implements PluginContributionDriver
       const referenced = new Set<string>();
       for (const upstream of upstreams) {
         if (upstream.kind !== 'custom') continue;
-        for (const id of assertCustomUpstreamRecord(upstream).config.metadataProviders ?? []) {
+        const cfg = assertCustomUpstreamRecord(upstream).config;
+        if (!cfg.modelsFetch.enabled) continue;
+        for (const id of cfg.metadataProviders ?? []) {
           referenced.add(id);
         }
       }

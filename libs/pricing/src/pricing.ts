@@ -37,7 +37,12 @@ export const parseBillingMetric = (value: unknown, label = 'billing metric'): Bi
   throw new TypeError(`${label} is invalid: ${JSON.stringify(value)}`);
 };
 
-// USD per one base metric unit for one pricing entry.
+/**
+ * USD per one base metric unit (for example, per single token) for one pricing
+ * entry. Every value must be a canonical non-negative plain base-10 decimal
+ * string (use {@link perMillionTokenRates} or {@link tokenBasePricing} when
+ * starting from published per-million-token rates).
+ */
 export type PriceVector = Partial<Record<BillingMetric, DecimalString>>;
 
 export type PricingThresholdOperator = 'gt' | 'gte';
@@ -75,11 +80,12 @@ interface PricingEntry {
   rates: PriceVector;
 }
 
-// Per-model pricing as symmetric flat entries. `{ rates }` is the unique Base entry; non-default
-// coordinates use the same shape. Threshold bands are implied by selectors
-// rather than maintained as a second catalog. An exact selector miss resolves
-// to the whole Base vector; rates are never merged or inherited field-by-field
-// across entries.
+/**
+ * Per-model pricing as symmetric flat entries. Exactly one entry omits
+ * `selector` (`{ rates }`) as the Base vector; additional entries specify
+ * non-default selector coordinates with the exact same metric keys as Base. An
+ * exact selector miss resolves to the whole Base vector without merging fields.
+ */
 export interface ModelPricing {
   entries: readonly PricingEntry[];
 }
@@ -361,19 +367,43 @@ const pricingEntry = (rates: PriceVector, selector?: PricingSelector): PricingEn
   const canonicalSelector = canonicalizePricingSelector(selector);
   return { ...(Object.keys(canonicalSelector).length > 0 ? { selector: canonicalSelector } : {}), rates };
 };
+
+/**
+ * Builds and validates a {@link ModelPricing} table from one or more pricing
+ * entries (requiring exactly one Base entry without a selector and matching
+ * metric sets across all entries).
+ */
 export const modelPricing = (...entries: PricingEntry[]): ModelPricing => {
   const pricing: ModelPricing = { entries };
   compileModelPricing(pricing);
   return pricing;
 };
 
+/**
+ * Converts USD-per-1,000,000-token decimal strings into per-token rates (does
+ * not enforce non-negativity; pass to {@link modelPricing} or
+ * {@link validateModelPricing} to validate).
+ */
 export const perMillionTokenRates = (publishedRates: PriceVector): PriceVector => Object.fromEntries(
   Object.entries(publishedRates).map(([metric, price]) => [metric, divideDecimalString(price, '1000000')]),
 ) as PriceVector;
 
+/**
+ * Creates a pricing entry for {@link modelPricing} from published
+ * USD-per-1,000,000-token rates (validates rates and selector syntax; Base-tier
+ * and cross-entry checks run in {@link modelPricing}). Scales rates to
+ * per-token internally; do not pre-scale `publishedRates` with
+ * {@link perMillionTokenRates}.
+ */
 export const tokenPricingEntry = (publishedRates: PriceVector, selector?: PricingSelector): PricingEntry =>
   pricingEntry(perMillionTokenRates(publishedRates), selector);
 
+/**
+ * Creates a Base-only {@link ModelPricing} from published USD-per-1,000,000-token
+ * rates (for example `{ input_tokens: '2.5', output_tokens: '10' }`). Scales
+ * rates to per-token internally; do not pre-scale `publishedRates` with
+ * {@link perMillionTokenRates}.
+ */
 export const tokenBasePricing = (publishedRates: PriceVector): ModelPricing =>
   modelPricing(pricingEntry(perMillionTokenRates(publishedRates)));
 

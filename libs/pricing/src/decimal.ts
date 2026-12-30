@@ -70,9 +70,24 @@ const validateDecimalString = (value: string, label: string, limits: DecimalLimi
 const parseDecimal = (value: string, label: string, limits: DecimalLimits) =>
   new Decimal(validateDecimalString(value, label, limits));
 
+/**
+ * Validates and canonicalizes a signed decimal string into a plain base-10
+ * {@link DecimalString} without exponent notation or trailing fractional zeros.
+ * Expects a `string` input (not a JS `number`; use
+ * {@link parseNonNegativeDecimalString} to validate `unknown` non-negative
+ * inputs at runtime), accepts scientific notation such as `"2.5e-6"`, and
+ * rejects surrounding whitespace or bare decimal forms (`".5"`, `"2."`).
+ */
 export const parseDecimalString = (value: string, label = 'decimal'): DecimalString =>
   parseDecimal(value, label, PUBLIC_LIMITS).toFixed();
 
+/**
+ * Validates and canonicalizes a non-negative decimal string into a plain
+ * base-10 {@link DecimalString} without exponent notation or trailing
+ * fractional zeros. Requires a `string` (rejecting JS `number` values),
+ * accepts scientific notation such as `"2.5e-6"`, and rejects negative values,
+ * surrounding whitespace, and bare decimal forms (`".5"`, `"2."`).
+ */
 export const parseNonNegativeDecimalString = (value: unknown, label = 'decimal'): DecimalString => {
   if (typeof value !== 'string') throw new TypeError(`${label} must be a decimal string: ${JSON.stringify(value)}`);
   const parsed = parseDecimal(value, label, PUBLIC_LIMITS);

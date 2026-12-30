@@ -9,6 +9,7 @@ import {
   parseOwnedContributionSlug,
   parsePluginManifest,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
+  pluginManifestSchema,
   pluginMetadataFields,
   readUnsupportedManifestSchemaVersion,
 } from '../src/index.ts';
@@ -150,10 +151,15 @@ describe('parsePluginManifest', () => {
     expect(() => parsePluginManifest({ ...validManifest(), id: '-leading-dash' })).toThrow();
     expect(() => parsePluginManifest({ ...validManifest(), homepage: 'javascript:alert(1)' })).toThrow();
 
-    expect(() => parsePluginManifest({
+    const badKindResult = pluginManifestSchema.safeParse({
       ...validManifest(),
       contributions: { upstreams: [{ kind: 'Bad_Kind', displayName: 'Bad' }] },
-    })).toThrow();
+    });
+    expect(badKindResult.success).toBe(false);
+    if (!badKindResult.success) {
+      expect(badKindResult.error.issues).toHaveLength(1);
+      expect(badKindResult.error.issues[0]?.path).toEqual(['contributions', 'upstreams', 0, 'kind']);
+    }
 
     expect(() => parsePluginManifest({
       ...validManifest(),
@@ -216,10 +222,34 @@ describe('parsePluginManifest', () => {
       { id: 'acme.custom-upstream:limits', displayName: 'Acme Limits' },
     ]);
 
-    expect(() => parsePluginManifest({
+    const bareIdResult = pluginManifestSchema.safeParse({
       ...validManifest(),
       contributions: { customModelMetadata: [{ id: 'pricing', displayName: 'Pricing' }] },
-    })).toThrow();
+    });
+    expect(bareIdResult.success).toBe(false);
+    if (!bareIdResult.success) {
+      expect(bareIdResult.error.issues).toHaveLength(1);
+      expect(bareIdResult.error.issues[0]?.path).toEqual(['contributions', 'customModelMetadata', 0, 'id']);
+    }
+
+    const emptyListResult = pluginManifestSchema.safeParse({
+      ...validManifest(),
+      contributions: { customModelMetadata: [] },
+    });
+    expect(emptyListResult.success).toBe(false);
+
+    const { server: _omitServer, ...webOnlyBase } = validManifest();
+    const webOnlyMetaResult = pluginManifestSchema.safeParse({
+      ...webOnlyBase,
+      contributions: {
+        customModelMetadata: [{ id: 'acme.custom-upstream:pricing', displayName: 'Pricing' }],
+      },
+    });
+    expect(webOnlyMetaResult.success).toBe(false);
+    if (!webOnlyMetaResult.success) {
+      expect(webOnlyMetaResult.error.issues).toHaveLength(1);
+      expect(webOnlyMetaResult.error.issues[0]?.path).toEqual(['contributions', 'customModelMetadata']);
+    }
 
     expect(() => parsePluginManifest({
       ...validManifest(),

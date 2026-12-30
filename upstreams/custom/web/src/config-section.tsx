@@ -122,48 +122,46 @@ export function CustomConfig({ readOnly }: UpstreamConfigSectionProps<CustomDash
         />
       )} />
       {fetchesCatalog && (
-        <>
-          <Field label={{
-            className: '!w-full !max-w-full',
-            children: <span className="flex w-full min-w-0 items-center justify-between gap-3">
-              <span className="floway-control-label truncate">{t('upstreamVendors.custom.editor.fields.catalogPath')}</span>
-              <Controller control={control} name="config.modelsFetch.authStyle" render={({ field }) => (
-                <Menu
-                  // The trigger sits at the right edge of the field's label row,
-                  // so the menu opens from that edge rather than the left one.
-                  positioning={{ position: 'below', align: 'end' }}
-                  checkedValues={{ authStyle: [field.value] }}
-                  onCheckedValueChange={(_, data) => {
-                    if (!readOnly && data.checkedItems[0] !== undefined) field.onChange(data.checkedItems[0]);
-                  }}
-                >
-                  <MenuTrigger disableButtonEnhancement>
-                    <button
-                      aria-label={t('upstreamVendors.custom.editor.fields.fetchModelsAuthStyle')}
-                      className="winui-focus-rect floway-control-label inline-flex flex-none items-center gap-1.5 border-0 bg-transparent p-0 text-fui-fg1"
-                      disabled={readOnly}
-                      type="button"
-                    >
-                      <span>{modelsFetchAuthStyleLabel(field.value)}</span>
-                      <ChevronDown12Regular aria-hidden className="block flex-none" />
-                    </button>
-                  </MenuTrigger>
-                  <MenuPopover>
-                    <MenuList>
-                      <MenuItemRadio name="authStyle" value="bearer">{t('upstreamVendors.custom.editor.auth.bearer')}</MenuItemRadio>
-                      <MenuItemRadio name="authStyle" value="x-api-key">x-api-key</MenuItemRadio>
-                      <MenuItemRadio name="authStyle" value="x-goog-api-key">x-goog-api-key</MenuItemRadio>
-                    </MenuList>
-                  </MenuPopover>
-                </Menu>
-              )} />
-            </span>,
-          }}>
-            <Controller control={control} name="config.modelsFetch.endpoint" render={({ field }) => <Input className="font-mono" name={field.name} onBlur={field.onBlur} onChange={(_, data) => field.onChange(data.value)} placeholder={defaultCustomModelsFetchEndpoint(modelsFetchAuthStyle)} readOnly={readOnly} ref={field.ref} value={field.value ?? ''} />} />
-          </Field>
-          <CustomMetadataProvidersField readOnly={readOnly} />
-        </>
+        <Field label={{
+          className: '!w-full !max-w-full',
+          children: <span className="flex w-full min-w-0 items-center justify-between gap-3">
+            <span className="floway-control-label truncate">{t('upstreamVendors.custom.editor.fields.catalogPath')}</span>
+            <Controller control={control} name="config.modelsFetch.authStyle" render={({ field }) => (
+              <Menu
+                // The trigger sits at the right edge of the field's label row,
+                // so the menu opens from that edge rather than the left one.
+                positioning={{ position: 'below', align: 'end' }}
+                checkedValues={{ authStyle: [field.value] }}
+                onCheckedValueChange={(_, data) => {
+                  if (!readOnly && data.checkedItems[0] !== undefined) field.onChange(data.checkedItems[0]);
+                }}
+              >
+                <MenuTrigger disableButtonEnhancement>
+                  <button
+                    aria-label={t('upstreamVendors.custom.editor.fields.fetchModelsAuthStyle')}
+                    className="winui-focus-rect floway-control-label inline-flex flex-none items-center gap-1.5 border-0 bg-transparent p-0 text-fui-fg1"
+                    disabled={readOnly}
+                    type="button"
+                  >
+                    <span>{modelsFetchAuthStyleLabel(field.value)}</span>
+                    <ChevronDown12Regular aria-hidden className="block flex-none" />
+                  </button>
+                </MenuTrigger>
+                <MenuPopover>
+                  <MenuList>
+                    <MenuItemRadio name="authStyle" value="bearer">{t('upstreamVendors.custom.editor.auth.bearer')}</MenuItemRadio>
+                    <MenuItemRadio name="authStyle" value="x-api-key">x-api-key</MenuItemRadio>
+                    <MenuItemRadio name="authStyle" value="x-goog-api-key">x-goog-api-key</MenuItemRadio>
+                  </MenuList>
+                </MenuPopover>
+              </Menu>
+            )} />
+          </span>,
+        }}>
+          <Controller control={control} name="config.modelsFetch.endpoint" render={({ field }) => <Input className="font-mono" name={field.name} onBlur={field.onBlur} onChange={(_, data) => field.onChange(data.value)} placeholder={defaultCustomModelsFetchEndpoint(modelsFetchAuthStyle)} readOnly={readOnly} ref={field.ref} value={field.value ?? ''} />} />
+        </Field>
       )}
+      <CustomMetadataProvidersField readOnly={readOnly} />
       <Controller
         control={control}
         name="config.openaiResponsesRetentionSeconds"

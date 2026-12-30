@@ -83,6 +83,22 @@ export const upstreamWorker = {
       });
     }
     if (url.pathname.endsWith('/models')) {
+      if (url.hostname === 'acme-meta.workerd.test') {
+        return Response.json({
+          object: 'list',
+          data: [
+            {
+              id: 'acme/nova-pro',
+              acme_context_length: 200_000,
+              acme_modalities: ['text', 'image'],
+              acme_output_modalities: ['text'],
+            },
+            {
+              id: 'text-embedding-3-small',
+            },
+          ],
+        });
+      }
       return Response.json({
         object: 'list',
         data: [
@@ -354,7 +370,7 @@ const createApiKey = async (env: RunnerEnv, name: string): Promise<string> => {
   return body.key;
 };
 
-const THIRD_PARTY_ARCHIVE_KEYS = new Set(['acme', 'beta', 'gamma', 'delta', 'crasher']);
+const THIRD_PARTY_ARCHIVE_KEYS = new Set(['acme', 'beta', 'gamma', 'delta', 'crasher', 'vendorEnricher']);
 
 const fetchSubject = async (
   env: RunnerEnv,
@@ -748,5 +764,93 @@ export const coldIsolatePluginReportsNeverFabricateActiveInWorkerd = {
     const upgradedById = new Map(afterUpgrade.data.plugins.map(p => [p.id, p]));
     assert.equal(upgradedById.get(healthyInstall.id)?.serverStatus, 'standby');
     assert.equal(upgradedById.get(crashInstall.id)?.serverStatus, 'failed');
+  },
+};
+
+export const customModelMetadataLazyAndKvPersistenceInWorkerd = {
+  async test(_ctrl: unknown, env: RunnerEnv): Promise<void> {
+    await fetchSubject(env, '/__test/reset-all');
+    const archives = loadArchiveMap(env);
+
+    const enricherReport = await uploadPlugin(env, archives.vendorEnricher!);
+    assert.equal(enricherReport.status, 'active');
+    assert.equal(enricherReport.serverStatus, 'standby');
+    assert.equal(enricherReport.webStatus, 'not-provided');
+
+    const providersRes = await fetchSubjectJson<{
+      providers: Array<{ id: string; displayName: string; pluginId: string }>;
+    }>(env, '/api/upstreams/custom/metadata-providers', { headers: adminHeaders() });
+    assert.equal(providersRes.status, 200);
+    assert.deepEqual(providersRes.data.providers, [{
+      id: 'acme.vendor-enricher:aggregator-catalog',
+      displayName: 'Acme Aggregator Metadata',
+      pluginId: 'acme.vendor-enricher',
+    }]);
+    let { data: state } = await fetchSubjectJson<{ activePlugins: string[] }>(env, '/__test/state');
+    assert.deepEqual(state.activePlugins, []);
+
+    const createRes = await fetchSubjectJson<{ id: string }>(env, '/api/upstreams', {
+      method: 'POST',
+      headers: adminHeaders({ 'content-type': 'application/json' }),
+      body: JSON.stringify({
+        kind: 'custom',
+        name: 'Workerd Metadata Custom',
+        hue: 210,
+        enabled: false,
+        proxy_fallback_list: [{ id: 'direct_fetch', enabled: true }],
+        config: {
+          baseUrl: 'https://acme-meta.workerd.test',
+          apiKey: 'sk-wd-meta',
+          endpoints: { openaiChatCompletions: {} },
+          ingressHeadersRules: [],
+          modelsFetch: { enabled: true, authStyle: 'bearer' },
+          metadataProviders: ['acme.vendor-enricher:aggregator-catalog'],
+        },
+      }),
+    });
+    assert.equal(createRes.status, 201, createRes.text);
+    const upstreamId = createRes.data.id;
+
+    const firstList = await fetchSubjectJson<{
+      data: Array<Record<string, unknown>>;
+      modelsCache: { modelCount: number };
+    }>(env, `/api/upstreams/${upstreamId}/list-models`, {
+      method: 'POST',
+      headers: adminHeaders(),
+    });
+    assert.equal(firstList.status, 200, firstList.text);
+    assert.equal(firstList.data.modelsCache.modelCount, 2);
+    const firstById = new Map(firstList.data.data.map(m => [m.upstreamModelId as string, m]));
+    assert.deepEqual(firstById.get('acme/nova-pro')?.display_name, 'Acme Nova Pro (miss)');
+    assert.deepEqual(firstById.get('acme/nova-pro')?.limits, { max_context_window_tokens: 200_000 });
+    assert.deepEqual(firstById.get('acme/nova-pro')?.generation, {
+      modalities: { input: ['text', 'image'], output: ['text'] },
+    });
+    assert.deepEqual(firstById.get('acme/nova-pro')?.pricing, {
+      entries: [{ rates: { input_tokens: '0.0000025', output_tokens: '0.00001' } }],
+    });
+    assert.equal(firstById.get('text-embedding-3-small')?.kind, 'embedding');
+
+    ({ data: state } = await fetchSubjectJson<{ activePlugins: string[] }>(env, '/__test/state'));
+    assert.deepEqual(state.activePlugins, ['acme.vendor-enricher']);
+
+    // Installing floway.builtin.custom exercises the host-shared contribution registry from a bundled upstream override across a cold isolate reload.
+    const customOverride = await uploadPlugin(env, archives.custom!);
+    assert.equal(customOverride.status, 'active');
+
+    await fetchSubject(env, '/__test/simulate-cold-start');
+    ({ data: state } = await fetchSubjectJson<{ activePlugins: string[] }>(env, '/__test/state'));
+    assert.deepEqual(state.activePlugins, []);
+
+    const secondList = await fetchSubjectJson<{
+      data: Array<Record<string, unknown>>;
+    }>(env, `/api/upstreams/${upstreamId}/list-models`, {
+      method: 'POST',
+      headers: adminHeaders(),
+    });
+    assert.equal(secondList.status, 200, secondList.text);
+    const secondById = new Map(secondList.data.data.map(m => [m.upstreamModelId as string, m]));
+    assert.deepEqual(secondById.get('acme/nova-pro')?.display_name, 'Acme Nova Pro (hit)');
+    assert.deepEqual(secondById.get('acme/nova-pro')?.limits, { max_context_window_tokens: 200_000 });
   },
 };

@@ -107,6 +107,7 @@ const rawModelToAutoEntry = (
   // manual rows with an explicit target.
   if (rawModel.kind === 'rerank' || rawModel.kind === 'decision') return null;
   const endpoints = autoModelEndpoints(rawModel, configuredEndpoints);
+  if (Object.keys(endpoints).length === 0) return null;
   const kind = kindForEndpoints(endpoints);
   const generation = autoModelGeneration(kind, rawModel, endpoints);
   const display = rawModel.display_name ?? rawModel.name;
@@ -235,6 +236,32 @@ export const projectCustomModels = (
   return [...effectiveManualModels, ...autoModels];
 };
 
+const assertUniqueModels = (
+  models: readonly UpstreamModelConfig[],
+  providerId: string,
+  hook: 'parseRawModel()' | 'enrichModels()',
+): void => {
+  const seenUpstreamIds = new Set<string>();
+  const seenCatalogKeys = new Set<string>();
+  for (const model of models) {
+    if (seenUpstreamIds.has(model.upstreamModelId)) {
+      throw new Error(
+        `Custom model metadata provider "${providerId}" ${hook} produced duplicate upstreamModelId "${model.upstreamModelId}".`,
+      );
+    }
+    seenUpstreamIds.add(model.upstreamModelId);
+    const catalogId = publicModelId(model);
+    const kind = kindForEndpoints(model.endpoints);
+    const catalogKey = `${kind}\0${catalogId}`;
+    if (seenCatalogKeys.has(catalogKey)) {
+      throw new Error(
+        `Custom model metadata provider "${providerId}" ${hook} produced duplicate catalog model "${catalogId}" for kind "${kind}".`,
+      );
+    }
+    seenCatalogKeys.add(catalogKey);
+  }
+};
+
 const validateEnrichedModels = (
   value: unknown,
   providerId: string,
@@ -244,10 +271,12 @@ const validateEnrichedModels = (
       `Custom model metadata provider "${providerId}" enrichModels() must return an array of UpstreamModelConfig`,
     );
   }
-  return modelsField(value, `custom metadata provider "${providerId}" enrichModels()`);
+  const validated = modelsField(value, `custom metadata provider "${providerId}" enrichModels()`);
+  assertUniqueModels(validated, providerId, 'enrichModels()');
+  return validated;
 };
 
-const resolveConfiguredMetadataProviders = (
+export const resolveConfiguredMetadataProviders = (
   providerIds: readonly string[],
 ): RegisteredCustomModelMetadataProvider[] =>
   providerIds.map(providerId => {
@@ -260,29 +289,47 @@ const resolveConfiguredMetadataProviders = (
     return registered;
   });
 
+const buildAutoEntries = (
+  response: CustomModelsResponse,
+  overriddenIds: ReadonlySet<string>,
+  configuredEndpoints: ModelEndpoints,
+  requireRawItems: boolean,
+): AutoModelEntry[] => {
+  const rawItems = requireRawItems ? response.rawItems : undefined;
+  if (requireRawItems && rawItems === undefined) {
+    throw new Error('Expected rawItems on CustomModelsResponse when a metadata provider implements parseRawModel.');
+  }
+  const entries: AutoModelEntry[] = [];
+  for (let index = 0; index < response.data.length; index++) {
+    const rawModel = response.data[index]!;
+    if (overriddenIds.has(rawModel.id)) continue;
+    const entry = rawModelToAutoEntry(rawModel, rawItems?.[index], configuredEndpoints);
+    if (entry !== null) entries.push(entry);
+  }
+  delete response.rawItems;
+  return entries;
+};
+
 export const projectCustomModelsWithMetadataProviders = async (
   record: UpstreamRecord,
   config: CustomUpstreamConfig,
-  providerIds: readonly string[],
+  resolvedProviders: readonly RegisteredCustomModelMetadataProvider[],
   manualModels: readonly UpstreamModelConfig[],
   response: CustomModelsResponse,
   signal?: AbortSignal,
 ): Promise<UpstreamModel[]> => {
-  const resolvedProviders = resolveConfiguredMetadataProviders(providerIds);
   const profile = profileOptionsForConfig(config);
   const upstreamOptions = resolveEffectiveOptions(CUSTOM_DEFAULT_OPTIONS, [profile, record.optionOverrides]);
   const effectiveManualModels = projectManualModelsForConfig(record, config, manualModels);
   const overriddenIds = new Set(manualModels.map(m => m.upstreamModelId));
+  const lastParseRawIndex = resolvedProviders.findLastIndex(
+    registered => registered.provider.parseRawModel !== undefined,
+  );
 
-  let entries: AutoModelEntry[] = [];
-  for (let index = 0; index < response.data.length; index++) {
-    const rawModel = response.data[index]!;
-    if (overriddenIds.has(rawModel.id)) continue;
-    const entry = rawModelToAutoEntry(rawModel, response.rawItems![index], config.endpoints);
-    if (entry !== null) entries.push(entry);
-  }
+  let entries = buildAutoEntries(response, overriddenIds, config.endpoints, lastParseRawIndex >= 0);
 
-  for (const { provider, storage } of resolvedProviders) {
+  for (let providerIndex = 0; providerIndex < resolvedProviders.length; providerIndex++) {
+    const { provider, storage } = resolvedProviders[providerIndex]!;
     const ctx: CustomModelMetadataContext = {
       upstreamId: record.id,
       baseUrl: config.baseUrl,
@@ -293,13 +340,22 @@ export const projectCustomModelsWithMetadataProviders = async (
     };
 
     if (provider.parseRawModel !== undefined) {
+      const releaseRawItems = providerIndex === lastParseRawIndex;
       for (const entry of entries) {
-        const updated = await provider.parseRawModel(entry.rawItem, structuredClone(entry.model), ctx);
+        const pending = provider.parseRawModel(entry.rawItem, structuredClone(entry.model), ctx);
+        if (releaseRawItems) entry.rawItem = undefined;
+        const updated = await pending;
         if (updated !== undefined) {
-          const [validated] = modelsField([updated], `custom metadata provider "${provider.id}" parseRawModel()`);
-          entry.model = validated!;
+          const validated = modelsField([updated], `custom metadata provider "${provider.id}" parseRawModel()`)[0]!;
+          if (validated.upstreamModelId !== entry.model.upstreamModelId) {
+            throw new Error(
+              `Custom model metadata provider "${provider.id}" parseRawModel() must not change upstreamModelId ("${entry.model.upstreamModelId}" -> "${validated.upstreamModelId}"); set publicModelId to alias a model.`,
+            );
+          }
+          entry.model = validated;
         }
       }
+      assertUniqueModels(entries.map(entry => entry.model), provider.id, 'parseRawModel()');
     }
 
     if (provider.enrichModels !== undefined) {

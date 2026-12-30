@@ -5,6 +5,7 @@ import {
   projectCustomManualModels,
   projectCustomModels,
   projectCustomModelsWithMetadataProviders,
+  resolveConfiguredMetadataProviders,
 } from './models.ts';
 import { customPipelines } from './pipelines/index.ts';
 import type { UpstreamRegistration } from '@floway-dev/upstream';
@@ -63,14 +64,17 @@ export const customUpstreamRegistration: UpstreamRegistration = {
   getModels: async (record, { fetcher, manualModels = [], signal }) => {
     const { config } = assertCustomUpstreamRecord(record);
     if (!config.modelsFetch.enabled) return projectCustomModels(record, manualModels);
-    const response = await fetchCustomModels(config, fetcher);
     if (config.metadataProviders === undefined) {
+      const response = await fetchCustomModels(config, fetcher);
       return projectCustomModels(record, manualModels, response);
     }
+    const resolvedProviders = resolveConfiguredMetadataProviders(config.metadataProviders);
+    const captureRawItems = resolvedProviders.some(p => p.provider.parseRawModel !== undefined);
+    const response = await fetchCustomModels(config, fetcher, { captureRawItems });
     return await projectCustomModelsWithMetadataProviders(
       record,
       config,
-      config.metadataProviders,
+      resolvedProviders,
       manualModels,
       response,
       signal,

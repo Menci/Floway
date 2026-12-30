@@ -28,11 +28,18 @@ type CustomMetadataFormConfig = Omit<CustomDashboardUpstreamRecord['config'], 'm
 
 type CustomValues = UpstreamEditorValues<CustomMetadataFormConfig, CustomDashboardUpstreamRecord['state']>;
 
-export function CustomMetadataProvidersField({ readOnly }: { readOnly: boolean }) {
+function CustomMetadataProvidersFieldContent({
+  readOnly,
+  selectedIds,
+  selectedOnly,
+}: {
+  readOnly: boolean;
+  selectedIds: readonly string[];
+  selectedOnly: boolean;
+}) {
   const { t } = useTranslation();
   const labelId = useId();
-  const { control, getValues, setValue } = useFormContext<CustomValues>();
-  const selectedIds = useWatch({ control, name: 'config.metadataProviders' });
+  const { getValues, setValue } = useFormContext<CustomValues>();
 
   const [available, setAvailable] = useState<readonly CustomModelMetadataProviderOption[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -54,9 +61,13 @@ export function CustomMetadataProvidersField({ readOnly }: { readOnly: boolean }
   }, []);
 
   const availableIds = new Set(available.map(option => option.id));
+  const selectedIdSet = new Set(selectedIds);
+  const visibleAvailable = selectedOnly
+    ? available.filter(option => selectedIdSet.has(option.id))
+    : available;
   const orphanedIds = selectedIds.filter(id => !availableIds.has(id));
 
-  if (loadError === null && (!loaded || (available.length === 0 && orphanedIds.length === 0))) {
+  if (loadError === null && (!loaded || (visibleAvailable.length === 0 && orphanedIds.length === 0))) {
     return null;
   }
 
@@ -79,9 +90,9 @@ export function CustomMetadataProvidersField({ readOnly }: { readOnly: boolean }
         {t('upstreamVendors.custom.editor.fields.metadataProviders')}
       </Text>
       {loadError !== null && <OutcomeMessageBar layout="multiline">{loadError}</OutcomeMessageBar>}
-      {(available.length > 0 || orphanedIds.length > 0) && (
+      {(visibleAvailable.length > 0 || orphanedIds.length > 0) && (
         <div className={`grid grid-cols-[minmax(0,1fr)] min-w-0 ${CHECKBOX_LIST_CLASS}`}>
-          {available.map(option => {
+          {visibleAvailable.map(option => {
             const text = displayNameCounts.get(option.displayName)! > 1
               ? t('upstreamVendors.custom.editor.metadataProvidersDisambiguated', {
                   displayName: option.displayName,
@@ -91,7 +102,7 @@ export function CustomMetadataProvidersField({ readOnly }: { readOnly: boolean }
             return (
               <Checkbox
                 key={option.id}
-                checked={selectedIds.includes(option.id)}
+                checked={selectedIdSet.has(option.id)}
                 className="max-w-full min-w-0"
                 label={{ className: 'min-w-0 [overflow-wrap:anywhere]', children: text }}
                 readOnly={readOnly}
@@ -115,5 +126,23 @@ export function CustomMetadataProvidersField({ readOnly }: { readOnly: boolean }
         </div>
       )}
     </div>
+  );
+}
+
+export function CustomMetadataProvidersField({ readOnly }: { readOnly: boolean }) {
+  const { control } = useFormContext<CustomValues>();
+  const fetchesCatalog = useWatch({ control, name: 'config.modelsFetch.enabled' });
+  const selectedIds = useWatch({ control, name: 'config.metadataProviders' });
+
+  if (!fetchesCatalog && selectedIds.length === 0) {
+    return null;
+  }
+
+  return (
+    <CustomMetadataProvidersFieldContent
+      readOnly={readOnly}
+      selectedIds={selectedIds}
+      selectedOnly={!fetchesCatalog}
+    />
   );
 }

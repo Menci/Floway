@@ -468,7 +468,7 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       serializeRerankRequest: '394007ad80',
     },
     '@floway-dev/upstream': {
-      '*': '658781a581',
+      '*': '19f90538f0',
       DIRECT_FALLBACK_IDS: '27e61ca622',
       MAX_OPAQUE_TRAILER_BYTES: '315d610ff4',
       OAuthTokenRateLimitError: '7859d98c33',
@@ -504,6 +504,7 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       fetchUpstreamModels: '9cbf608b67',
       formatBufferedBodySnippet: 'a8a6d172eb',
       generationField: 'c883d71577',
+      getUpstreamContributionRegistry: '6ad4f2e3af',
       isDirectFallbackId: 'd3cf721b85',
       isOAuthTokenRateLimitError: 'ef17842eb4',
       isRecord: 'd5ca5bdb50',

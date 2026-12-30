@@ -9,6 +9,7 @@ import '../../src/repo/register-host-compat.ts';
 
 import { buildPluginArchive } from '../../src/sdk/builder.ts';
 import { checkPluginArchive } from '../../src/sdk/checker.ts';
+import { parseFlowayPluginConfig } from '../../src/sdk/config.ts';
 import {
   HOST_COMPAT_TABLE,
   type HostCompatTable,
@@ -304,4 +305,28 @@ describe('buildPluginArchive & checkPluginArchive', () => {
       rmSync(root, { recursive: true, force: true });
     }
   }, 30_000);
+
+  test('parseFlowayPluginConfig rejects web-only customModelMetadata', () => {
+    let error: unknown;
+    try {
+      parseFlowayPluginConfig({
+        id: 'acme.meta',
+        name: 'Acme Meta',
+        version: '0.1.0',
+        contributions: {
+          customModelMetadata: [{ id: 'acme.meta:pricing', displayName: 'Pricing' }],
+        },
+        web: { entry: './src/web/index.tsx' },
+      });
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toMatchObject({
+      issues: [
+        expect.objectContaining({
+          path: ['contributions', 'customModelMetadata'],
+        }),
+      ],
+    });
+  });
 });

@@ -70,7 +70,9 @@ const pluginCustomModelMetadataContributionSchema = z.object({
 
 const pluginContributionsSchema = z.object({
   upstreams: z.array(pluginUpstreamContributionSchema).exactOptional(),
-  customModelMetadata: z.array(pluginCustomModelMetadataContributionSchema).exactOptional(),
+  customModelMetadata: z.array(pluginCustomModelMetadataContributionSchema)
+    .min(1, 'contributions.customModelMetadata must contain at least one entry when provided')
+    .exactOptional(),
 }).strict()
   .refine(
     contributions => contributions.upstreams === undefined || hasUniqueKeys(contributions.upstreams, upstream => upstream.kind),
@@ -82,12 +84,17 @@ const pluginContributionsSchema = z.object({
     { message: 'contributions.customModelMetadata contains duplicate provider ids' },
   );
 
-export const validatePluginContributionsOwnership = (
-  pluginId: string,
-  contributions: PluginContributions,
+export const validatePluginContributions = (
+  input: {
+    readonly id: string;
+    readonly contributions: PluginContributions;
+    readonly server?: unknown;
+  },
   ctx: z.RefinementCtx,
 ): void => {
+  const { id: pluginId, contributions } = input;
   for (const [index, upstream] of (contributions.upstreams ?? []).entries()) {
+    if (!PLUGIN_UPSTREAM_KIND_PATTERN.test(upstream.kind)) continue;
     if (upstream.overridesBuiltin === true) {
       if (!PLUGIN_CONTRIBUTION_SLUG_PATTERN.test(upstream.kind)) {
         ctx.addIssue({
@@ -109,6 +116,7 @@ export const validatePluginContributionsOwnership = (
   }
 
   for (const [index, provider] of (contributions.customModelMetadata ?? []).entries()) {
+    if (!PLUGIN_NAMESPACED_CONTRIBUTION_ID_PATTERN.test(provider.id)) continue;
     if (!isOwnedNamespacedContributionId(pluginId, provider.id)) {
       ctx.addIssue({
         code: 'custom',
@@ -116,6 +124,14 @@ export const validatePluginContributionsOwnership = (
         message: `Custom model metadata provider id "${provider.id}" must be namespaced as "${pluginId}:<slug>".`,
       });
     }
+  }
+
+  if ((contributions.customModelMetadata?.length ?? 0) > 0 && input.server === undefined) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['contributions', 'customModelMetadata'],
+      message: 'contributions.customModelMetadata requires a server entry.',
+    });
   }
 };
 
@@ -210,7 +226,7 @@ export const pluginManifestSchema = z.object({
   web: pluginWebEntrySchema.exactOptional(),
 }).strict()
   .superRefine((manifest, ctx) => {
-    validatePluginContributionsOwnership(manifest.id, manifest.contributions, ctx);
+    validatePluginContributions(manifest, ctx);
   })
   .refine(
     manifest => manifest.server !== undefined || manifest.web !== undefined,

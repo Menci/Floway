@@ -11,7 +11,10 @@ import { renderInApp } from '@floway-dev/web-winui/testing';
 
 type CustomFormValues = UpstreamEditorValues<CustomDashboardUpstreamRecord['config'], CustomDashboardUpstreamRecord['state']>;
 
-const makeRecord = (metadataProviders?: string[]): CustomDashboardUpstreamRecord =>
+const makeRecord = (
+  metadataProviders?: string[],
+  modelsFetchEnabled = true,
+): CustomDashboardUpstreamRecord =>
   createUpstreamWebTestRecord<CustomDashboardUpstreamRecord>('up_custom', {
     kind: 'custom',
     config: {
@@ -19,7 +22,7 @@ const makeRecord = (metadataProviders?: string[]): CustomDashboardUpstreamRecord
       apiKey: '',
       endpoints: { openaiChatCompletions: {} },
       ingressHeadersRules: [],
-      modelsFetch: { enabled: true, authStyle: 'bearer' },
+      modelsFetch: { enabled: modelsFetchEnabled, authStyle: 'bearer' },
       ...(metadataProviders !== undefined ? { metadataProviders } : {}),
       openaiResponsesRetentionSeconds: 0,
       openaiResponsesWebSocket: false,
@@ -30,12 +33,14 @@ const makeRecord = (metadataProviders?: string[]): CustomDashboardUpstreamRecord
 
 function Harness({
   metadataProviders,
+  modelsFetchEnabled = true,
   readOnly = false,
 }: {
   metadataProviders?: string[];
+  modelsFetchEnabled?: boolean;
   readOnly?: boolean;
 }) {
-  const upstream = makeRecord(metadataProviders);
+  const upstream = makeRecord(metadataProviders, modelsFetchEnabled);
   const form = useForm<CustomFormValues>({
     defaultValues: {
       name: upstream.name,
@@ -130,6 +135,28 @@ describe('Custom model metadata providers selector', () => {
     fireEvent.click(editableUnavailable);
     expect(screen.getByTestId('selected').textContent).toBe('["acme.pricing:rates"]');
     expect(screen.queryByRole('checkbox', { name: 'acme.removed:legacy (unavailable)' })).toBeNull();
+  });
+
+  it('shows only saved providers as uncheckable when modelsFetch is disabled, and hides the section when none are saved', async () => {
+    const fetchSpy = mockProvidersFetch([
+      { id: 'acme.pricing:rates', displayName: 'Acme Pricing', pluginId: 'acme.pricing' },
+      { id: 'acme.limits:ctx', displayName: 'Context Window Limits', pluginId: 'acme.limits' },
+    ]);
+
+    const { unmount } = renderInApp(<Harness modelsFetchEnabled={false} />);
+    expect(screen.queryByText(customWebEn.editor.fields.metadataProviders)).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    unmount();
+
+    renderInApp(<Harness metadataProviders={['acme.pricing:rates']} modelsFetchEnabled={false} />);
+    const checkbox = await screen.findByRole('checkbox', { name: 'Acme Pricing' });
+    expect((checkbox as HTMLInputElement).checked).toBe(true);
+    expect(screen.queryByRole('checkbox', { name: 'Context Window Limits' })).toBeNull();
+
+    fireEvent.click(checkbox);
+    expect(screen.getByTestId('selected').textContent).toBe('[]');
+    expect(screen.getByTestId('dirty').textContent).toBe('true');
+    expect(screen.queryByText(customWebEn.editor.fields.metadataProviders)).toBeNull();
   });
 
   it('surfaces fetch errors loudly instead of silently hiding the section', async () => {

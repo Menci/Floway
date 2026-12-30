@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -106,6 +106,117 @@ describe('Cloudflare Workers sval plugin runtime (real workerd)', () => {
           });
           return ['crasher', Buffer.from(built.archiveBytes).toString('base64')] as const;
         })(),
+        (async () => {
+          const enricherDir = join(directory, 'vendor-enricher-plugin');
+          await mkdir(join(enricherDir, 'src/server'), { recursive: true });
+          await writeFile(
+            join(enricherDir, 'floway.plugin.ts'),
+            [
+              "import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';",
+              'export default defineFlowayPlugin({',
+              "  id: 'acme.vendor-enricher',",
+              "  name: 'Acme Vendor Enricher',",
+              "  version: '0.1.0',",
+              "  description: 'Enriches Acme Aggregator model limits, modalities, and pricing',",
+              '  contributions: {',
+              '    customModelMetadata: [{',
+              "      id: 'acme.vendor-enricher:aggregator-catalog',",
+              "      displayName: 'Acme Aggregator Metadata',",
+              '    }],',
+              '  },',
+              "  server: { entry: './src/server/index.ts' },",
+              '});',
+              '',
+            ].join('\n'),
+          );
+          await writeFile(
+            join(enricherDir, 'src/server/index.ts'),
+            [
+              'import type {',
+              '  CustomModelMetadataContext,',
+              '  CustomModelMetadataPluginContext,',
+              '  CustomModelMetadataProvider,',
+              "} from '@floway-dev/plugin-sdk';",
+              "import { parseNonNegativeDecimalString, tokenBasePricing, type PriceVector } from '@floway-dev/pricing';",
+              'import {',
+              '  isRecord,',
+              '  reconcileGenerationForEndpoints,',
+              '  type InputModality,',
+              '  type Modality,',
+              '  type UpstreamModelConfig,',
+              "} from '@floway-dev/upstream-shared';",
+              '',
+              'interface CachedMeta {',
+              '  readonly label: string;',
+              '  readonly promptPer1m: string;',
+              '  readonly completionPer1m: string;',
+              '}',
+              '',
+              'const provider: CustomModelMetadataProvider = {',
+              "  id: 'acme.vendor-enricher:aggregator-catalog',",
+              "  displayName: 'Acme Aggregator Metadata',",
+              '  parseRawModel(rawItem, parsed) {',
+              '    if (!isRecord(rawItem)) return;',
+              "    const contextLength = typeof rawItem.acme_context_length === 'number' ? rawItem.acme_context_length : undefined;",
+              '    const inputModalities = Array.isArray(rawItem.acme_modalities)',
+              "      ? rawItem.acme_modalities.filter((m): m is InputModality => m === 'text' || m === 'image' || m === 'audio')",
+              '      : [];',
+              '    const outputModalities = Array.isArray(rawItem.acme_output_modalities)',
+              "      ? rawItem.acme_output_modalities.filter((m): m is Modality => m === 'text' || m === 'image')",
+              '      : [];',
+              "    const generation = parsed.kind === 'generation' && (inputModalities.length > 0 || outputModalities.length > 0)",
+              '      ? reconcileGenerationForEndpoints({',
+              '          ...parsed.generation,',
+              '          modalities: {',
+              "            input: inputModalities.length > 0 ? inputModalities : ['text'],",
+              "            output: outputModalities.length > 0 ? outputModalities : ['text'],",
+              '          },',
+              '        }, parsed.endpoints)',
+              '      : parsed.generation;',
+              '    if (contextLength === undefined && generation === parsed.generation) return;',
+              '    return {',
+              '      ...parsed,',
+              '      ...(contextLength !== undefined ? { limits: { ...(parsed.limits ?? {}), max_context_window_tokens: contextLength } } : {}),',
+              "      ...(parsed.kind === 'generation' && generation !== undefined ? { generation } : {}),",
+              '    };',
+              '  },',
+              '  async enrichModels(models: readonly UpstreamModelConfig[], ctx: CustomModelMetadataContext) {',
+              '    const key = `meta:${ctx.upstreamId}`;',
+              '    const existing = await ctx.kv.get<CachedMeta>(key);',
+              "    const state = existing !== null ? 'hit' : 'miss';",
+              '    const meta: CachedMeta = existing !== null',
+              '      ? existing.value',
+              "      : { label: 'Acme Nova Pro', promptPer1m: '2.50', completionPer1m: '10.00' };",
+              '    if (existing === null) {',
+              '      await ctx.kv.set(key, meta, { ttlMs: 600_000 });',
+              '    }',
+              '    const rates: PriceVector = {',
+              "      input_tokens: parseNonNegativeDecimalString(meta.promptPer1m, 'promptPer1m'),",
+              "      output_tokens: parseNonNegativeDecimalString(meta.completionPer1m, 'completionPer1m'),",
+              '    };',
+              '    return models.map(model => {',
+              "      if (model.upstreamModelId !== 'acme/nova-pro') return model;",
+              '      return {',
+              '        ...model,',
+              '        display_name: `${meta.label} (${state})`,',
+              '        pricing: tokenBasePricing(rates),',
+              '      };',
+              '    });',
+              '  },',
+              '};',
+              '',
+              'export const setup = (ctx: CustomModelMetadataPluginContext): void => {',
+              '  ctx.registerCustomModelMetadata(provider);',
+              '};',
+              '',
+            ].join('\n'),
+          );
+          const built = await buildPluginArchive({
+            configPath: join(enricherDir, 'floway.plugin.ts'),
+            writeArchive: false,
+          });
+          return ['vendorEnricher', Buffer.from(built.archiveBytes).toString('base64')] as const;
+        })(),
       ]);
       for (const [key, b64] of thirdPartyBuilt) {
         archivesBase64[key] = b64;
@@ -140,6 +251,7 @@ describe('Cloudflare Workers sval plugin runtime (real workerd)', () => {
           customAndCopilotStreamingAndDynamicRouteInWorkerd,
           lazyPostAuthFourPluginsNoStarvationInWorkerd,
           coldIsolatePluginReportsNeverFabricateActiveInWorkerd,
+          customModelMetadataLazyAndKvPersistenceInWorkerd,
         } from "./worker.js";\n`,
       );
 
@@ -187,7 +299,7 @@ const config :Workerd.Config = (
       );
       const output = stdout + stderr;
       expect(output, output).not.toContain('[ FAIL ]');
-      expect(output.match(/\[ PASS \]/g), output).toHaveLength(4);
+      expect(output.match(/\[ PASS \]/g), output).toHaveLength(5);
     } finally {
       await rm(directory, { recursive: true, force: true });
     }

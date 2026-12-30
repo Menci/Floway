@@ -67,10 +67,15 @@ export interface CustomRawModel {
 
 export interface CustomModelsResponse {
   data: CustomRawModel[];
-  // Parallel to `data`: populated in memory only when `metadataProviders` are
-  // configured so `parseRawModel` can read vendor-specific JSON fields. Never
-  // persisted onto `UpstreamModel` or `UpstreamModelConfig`.
+  // Parallel to `data`: populated in memory only when `captureRawItems` is
+  // enabled (set by `custom` refresh when a configured metadata provider
+  // implements `parseRawModel`). Never persisted onto `UpstreamModel` or
+  // `UpstreamModelConfig`.
   rawItems?: unknown[];
+}
+
+export interface FetchCustomModelsOptions {
+  readonly captureRawItems: boolean;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -258,8 +263,12 @@ const parseCustomModelsPage = (
   };
 };
 
-export const fetchCustomModels = async (config: CustomUpstreamConfig, fetcher: Fetcher): Promise<CustomModelsResponse> => {
-  const captureRawItems = config.metadataProviders !== undefined;
+export const fetchCustomModels = async (
+  config: CustomUpstreamConfig,
+  fetcher: Fetcher,
+  options: FetchCustomModelsOptions = { captureRawItems: false },
+): Promise<CustomModelsResponse> => {
+  const { captureRawItems } = options;
   const data: CustomRawModel[] = [];
   const rawItems: unknown[] | undefined = captureRawItems ? [] : undefined;
   const seenModelIds = new Set<string>();

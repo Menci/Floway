@@ -1,6 +1,6 @@
 import '@floway-dev/gateway-runtime/testing/setup';
 
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -19,6 +19,7 @@ import {
 } from '@floway-dev/gateway-runtime/testing';
 import {
   buildPluginArchive,
+  checkPluginArchive,
   initPluginProject,
 } from '@floway-dev/plugin-sdk';
 import {
@@ -553,5 +554,351 @@ describe('Node plugin system end-to-end', () => {
       { count: '2', prev: 'count=1;prev=none' },
       { count: '1', prev: 'none' },
     ]);
+  });
+
+  test('builds, checks, installs, and runs a server-only customModelMetadata plugin alongside floway.builtin.custom without split-brain', { timeout: 30_000 }, async () => {
+    const cacheDir = await makeTempDir('floway-e2e-meta-cache-');
+    const workspaceRoot = await makeTempDir('floway-e2e-meta-src-');
+    const pluginDir = join(workspaceRoot, 'acme-vendor-enricher');
+    await mkdir(join(pluginDir, 'src/server'), { recursive: true });
+
+    initPluginServerLoader(createNodePluginServerLoader(cacheDir));
+    const { adminKey } = await harness.setupAppTest({ upstream: null });
+
+    const writePluginConfig = async (version: string, slug: string) => {
+      await writeFile(
+        join(pluginDir, 'floway.plugin.ts'),
+        [
+          "import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';",
+          'export default defineFlowayPlugin({',
+          "  id: 'acme.vendor-enricher',",
+          "  name: 'Acme Vendor Enricher',",
+          `  version: ${JSON.stringify(version)},`,
+          "  description: 'Enriches Acme Aggregator model limits, modalities, and pricing',",
+          "  author: 'Acme Corp',",
+          '  contributions: {',
+          '    customModelMetadata: [{',
+          `      id: ${JSON.stringify(`acme.vendor-enricher:${slug}`)},`,
+          "      displayName: 'Acme Aggregator Metadata',",
+          '    }],',
+          '  },',
+          "  server: { entry: './src/server/index.ts' },",
+          '});',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+    };
+
+    const writePluginServer = async (slug: string) => {
+      await writeFile(
+        join(pluginDir, 'src/server/index.ts'),
+        [
+          'import type {',
+          '  CustomModelMetadataContext,',
+          '  CustomModelMetadataPluginContext,',
+          '  CustomModelMetadataProvider,',
+          "} from '@floway-dev/plugin-sdk';",
+          "import { parseNonNegativeDecimalString, tokenBasePricing, type PriceVector } from '@floway-dev/pricing';",
+          'import {',
+          '  isRecord,',
+          '  reconcileGenerationForEndpoints,',
+          '  type InputModality,',
+          '  type Modality,',
+          '  type UpstreamModelConfig,',
+          "} from '@floway-dev/upstream-shared';",
+          '',
+          `const PROVIDER_ID = ${JSON.stringify(`acme.vendor-enricher:${slug}`)};`,
+          '',
+          'interface SupplementalEntry {',
+          '  readonly display_name: string;',
+          '  readonly context_length: number;',
+          '  readonly max_output_tokens?: number;',
+          '  readonly input_modalities?: readonly InputModality[];',
+          '  readonly output_modalities?: readonly Modality[];',
+          '  readonly prompt_per_1m: string;',
+          '  readonly completion_per_1m?: string;',
+          '}',
+          '',
+          'interface CachedTable {',
+          '  readonly models: Readonly<Record<string, SupplementalEntry>>;',
+          '}',
+          '',
+          'const FALLBACK_CATALOG: Readonly<Record<string, SupplementalEntry>> = {',
+          "  'acme/nova-pro': {",
+          "    display_name: 'Acme Nova Pro',",
+          '    context_length: 200_000,',
+          '    max_output_tokens: 16_384,',
+          "    input_modalities: ['text', 'image'],",
+          "    output_modalities: ['text'],",
+          "    prompt_per_1m: '2.50',",
+          "    completion_per_1m: '10.00',",
+          '  },',
+          "  'text-embedding-3-small': {",
+          "    display_name: 'Text Embedding 3 Small',",
+          '    context_length: 8_192,',
+          "    prompt_per_1m: '0.02',",
+          '  },',
+          '};',
+          '',
+          'const parseRates = (raw: unknown): PriceVector | undefined => {',
+          '  if (!isRecord(raw)) return undefined;',
+          '  const rates: PriceVector = {};',
+          "  if (typeof raw.prompt_per_1m === 'string') {",
+          "    rates.input_tokens = parseNonNegativeDecimalString(raw.prompt_per_1m, 'prompt_per_1m');",
+          '  }',
+          "  if (typeof raw.completion_per_1m === 'string') {",
+          "    rates.output_tokens = parseNonNegativeDecimalString(raw.completion_per_1m, 'completion_per_1m');",
+          '  }',
+          "  if (typeof raw.cache_read_per_1m === 'string') {",
+          "    rates.input_cache_read_tokens = parseNonNegativeDecimalString(raw.cache_read_per_1m, 'cache_read_per_1m');",
+          '  }',
+          '  return Object.keys(rates).length > 0 ? rates : undefined;',
+          '};',
+          '',
+          'const provider: CustomModelMetadataProvider = {',
+          '  id: PROVIDER_ID,',
+          "  displayName: 'Acme Aggregator Metadata',",
+          '  parseRawModel(rawItem, parsed) {',
+          '    if (!isRecord(rawItem)) return;',
+          "    const displayName = typeof rawItem.acme_display_name === 'string' && rawItem.acme_display_name.trim().length > 0",
+          '      ? rawItem.acme_display_name.trim()',
+          '      : undefined;',
+          "    const contextLength = typeof rawItem.acme_context_length === 'number' && Number.isInteger(rawItem.acme_context_length)",
+          '      ? rawItem.acme_context_length',
+          '      : undefined;',
+          "    const maxOutput = typeof rawItem.acme_max_output_tokens === 'number' && Number.isInteger(rawItem.acme_max_output_tokens)",
+          '      ? rawItem.acme_max_output_tokens',
+          '      : undefined;',
+          '    const rates = parseRates(rawItem.acme_pricing);',
+          '    const inputModalities = Array.isArray(rawItem.acme_modalities)',
+          "      ? rawItem.acme_modalities.filter((m): m is InputModality => m === 'text' || m === 'image' || m === 'audio')",
+          '      : [];',
+          '    const outputModalities = Array.isArray(rawItem.acme_output_modalities)',
+          "      ? rawItem.acme_output_modalities.filter((m): m is Modality => m === 'text' || m === 'image')",
+          '      : [];',
+          '    const generation = parsed.kind === \'generation\' && (inputModalities.length > 0 || outputModalities.length > 0)',
+          '      ? reconcileGenerationForEndpoints({',
+          '          ...parsed.generation,',
+          '          modalities: {',
+          "            input: inputModalities.length > 0 ? inputModalities : ['text'],",
+          "            output: outputModalities.length > 0 ? outputModalities : ['text'],",
+          '          },',
+          '        }, parsed.endpoints)',
+          '      : parsed.generation;',
+          '    if (displayName === undefined && contextLength === undefined && maxOutput === undefined && rates === undefined && generation === parsed.generation) {',
+          '      return;',
+          '    }',
+          '    return {',
+          '      ...parsed,',
+          '      ...(displayName !== undefined ? { display_name: displayName } : {}),',
+          '      ...(contextLength !== undefined || maxOutput !== undefined',
+          '        ? {',
+          '            limits: {',
+          '              ...(parsed.limits ?? {}),',
+          '              ...(contextLength !== undefined ? { max_context_window_tokens: contextLength } : {}),',
+          '              ...(maxOutput !== undefined ? { max_output_tokens: maxOutput } : {}),',
+          '            },',
+          '          }',
+          '        : {}),',
+          '      ...(rates !== undefined ? { pricing: tokenBasePricing(rates) } : {}),',
+          "      ...(parsed.kind === 'generation' && generation !== undefined ? { generation } : {}),",
+          '    };',
+          '  },',
+          '  async enrichModels(models: readonly UpstreamModelConfig[], ctx: CustomModelMetadataContext) {',
+          '    const cacheKey = `catalog:${ctx.upstreamId}`;',
+          '    const cached = await ctx.kv.get<CachedTable>(cacheKey);',
+          "    const cacheState = cached !== null ? 'hit' : 'miss';",
+          '    const table: CachedTable = cached !== null ? cached.value : { models: FALLBACK_CATALOG };',
+          '    if (cached === null) {',
+          '      await ctx.kv.set(cacheKey, table, { ttlMs: 600_000 });',
+          '    }',
+          '    return models.map(model => {',
+          '      const entry = table.models[model.upstreamModelId];',
+          '      if (entry === undefined) return model;',
+          '      const rates: PriceVector = {',
+          "        input_tokens: parseNonNegativeDecimalString(entry.prompt_per_1m, 'prompt_per_1m'),",
+          '        ...(entry.completion_per_1m !== undefined',
+          "          ? { output_tokens: parseNonNegativeDecimalString(entry.completion_per_1m, 'completion_per_1m') }",
+          '          : {}),',
+          '      };',
+          "      const generation = model.kind === 'generation' && model.generation === undefined && entry.input_modalities !== undefined",
+          '        ? reconcileGenerationForEndpoints({',
+          '            modalities: {',
+          '              input: entry.input_modalities,',
+          "              output: entry.output_modalities ?? ['text'],",
+          '            },',
+          '          }, model.endpoints)',
+          '        : model.generation;',
+          '      return {',
+          '        ...model,',
+          '        display_name: model.display_name ?? `${entry.display_name} (${cacheState})`,',
+          '        limits: {',
+          '          ...(model.limits ?? {}),',
+          '          ...(model.limits?.max_context_window_tokens === undefined ? { max_context_window_tokens: entry.context_length } : {}),',
+          '          ...(model.limits?.max_output_tokens === undefined && entry.max_output_tokens !== undefined',
+          '            ? { max_output_tokens: entry.max_output_tokens }',
+          '            : {}),',
+          '        },',
+          '        pricing: model.pricing ?? tokenBasePricing(rates),',
+          "        ...(model.kind === 'generation' && generation !== undefined ? { generation } : {}),",
+          '      };',
+          '    });',
+          '  },',
+          '};',
+          '',
+          'export const setup = (ctx: CustomModelMetadataPluginContext): void => {',
+          '  ctx.registerCustomModelMetadata(provider);',
+          '};',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+    };
+
+    const configPath = join(pluginDir, 'floway.plugin.ts');
+    await writePluginConfig('0.1.0', 'aggregator-catalog');
+    await writePluginServer('aggregator-catalog');
+
+    const builtV1 = await buildPluginArchive({ configPath, writeArchive: false });
+    expect(builtV1.manifest.internalHostModules).toBeUndefined();
+    expect(builtV1.files).toEqual(['manifest.json', 'server/index.mjs']);
+
+    const checked = await checkPluginArchive(builtV1.archiveBytes);
+    expect(checked.ok).toBe(true);
+    expect(checked.diagnostics).toEqual([]);
+
+    const validateRes = await uploadPluginOctetStream(adminKey, builtV1.archiveBytes, '/api/plugins/validate');
+    expect(validateRes.status).toBe(200);
+    const validateReport = await validateRes.json() as PluginRuntimeReport;
+    expect(validateReport.status).toBe('active');
+    expect(validateReport.serverStatus).toBe('active');
+    expect(validateReport.webStatus).toBe('not-provided');
+
+    const installRes = await uploadPluginOctetStream(adminKey, builtV1.archiveBytes);
+    expect(installRes.status).toBe(201);
+    const installReport = await installRes.json() as PluginRuntimeReport;
+    expect(installReport.status).toBe('active');
+    expect(installReport.inUse).toEqual([]);
+
+    const createUpstreamRes = await harness.requestApp('/api/upstreams', {
+      method: 'POST',
+      headers: {
+        'x-floway-admin-key': adminKey,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        kind: 'custom',
+        name: 'Acme Aggregator Upstream',
+        hue: 220,
+        enabled: false,
+        proxy_fallback_list: MOCKED_FETCH_EGRESS,
+        config: {
+          baseUrl: 'https://acme-agg.example.com',
+          apiKey: 'sk-acme-agg',
+          endpoints: { openaiChatCompletions: {} },
+          ingressHeadersRules: [],
+          modelsFetch: { enabled: true, authStyle: 'bearer' },
+          metadataProviders: ['acme.vendor-enricher:aggregator-catalog'],
+        },
+      }),
+    });
+    expect(createUpstreamRes.status).toBe(201);
+    const createdUpstream = await createUpstreamRes.json() as { id: string };
+
+    const upstreamModelsPayload = {
+      object: 'list',
+      data: [
+        {
+          id: 'acme/vision-raw',
+          acme_display_name: 'Acme Vision Raw',
+          acme_context_length: 128_000,
+          acme_max_output_tokens: 8_192,
+          acme_modalities: ['text', 'image'],
+          acme_output_modalities: ['text'],
+          acme_pricing: { prompt_per_1m: '3.00', completion_per_1m: '12.00', cache_read_per_1m: '0.30' },
+        },
+        { id: 'acme/nova-pro' },
+        { id: 'text-embedding-3-small' },
+      ],
+    };
+
+    type ListModelsPayload = {
+      data: Array<Record<string, unknown>>;
+      modelsCache: { modelCount: number };
+    };
+
+    await withMockedFetch(
+      () => Response.json(upstreamModelsPayload),
+      async () => {
+        const listRes = await harness.requestApp(`/api/upstreams/${createdUpstream.id}/list-models`, {
+          method: 'POST',
+          headers: { 'x-floway-admin-key': adminKey },
+        });
+        expect(listRes.status).toBe(200);
+        const body = await listRes.json() as ListModelsPayload;
+        expect(body.data).toHaveLength(3);
+        expect(body.modelsCache.modelCount).toBe(3);
+
+        const byId = new Map(body.data.map(m => [m.upstreamModelId as string, m]));
+        expect(byId.get('acme/vision-raw')).toMatchObject({
+          display_name: 'Acme Vision Raw',
+          limits: { max_context_window_tokens: 128_000, max_output_tokens: 8_192 },
+          generation: { modalities: { input: ['text', 'image'], output: ['text'] } },
+          pricing: {
+            entries: [{
+              rates: {
+                input_tokens: '0.000003',
+                output_tokens: '0.000012',
+                input_cache_read_tokens: '0.0000003',
+              },
+            }],
+          },
+        });
+        expect(byId.get('acme/nova-pro')).toMatchObject({
+          display_name: 'Acme Nova Pro (miss)',
+          limits: { max_context_window_tokens: 200_000, max_output_tokens: 16_384 },
+          generation: { modalities: { input: ['text', 'image'], output: ['text'] } },
+          pricing: { entries: [{ rates: { input_tokens: '0.0000025', output_tokens: '0.00001' } }] },
+        });
+        expect(byId.get('text-embedding-3-small')).toMatchObject({
+          kind: 'embedding',
+          display_name: 'Text Embedding 3 Small (miss)',
+          limits: { max_context_window_tokens: 8_192 },
+          pricing: { entries: [{ rates: { input_tokens: '0.00000002' } }] },
+        });
+
+        const deleteBlocked = await harness.requestApp('/api/plugins/acme.vendor-enricher', {
+          method: 'DELETE',
+          headers: { 'x-floway-admin-key': adminKey },
+        });
+        expect(deleteBlocked.status).toBe(409);
+        const deleteBlockedBody = await deleteBlocked.json() as { inUse: Array<{ contributionId: string }> };
+        expect(deleteBlockedBody.inUse[0]?.contributionId).toBe('acme.vendor-enricher:aggregator-catalog');
+
+        await writePluginConfig('0.2.0', 'renamed-catalog');
+        await writePluginServer('renamed-catalog');
+        const builtBreakingV2 = await buildPluginArchive({ configPath, writeArchive: false });
+        const breakingUpdate = await uploadPluginOctetStream(adminKey, builtBreakingV2.archiveBytes);
+        expect(breakingUpdate.status).toBe(409);
+
+        const customBuilt = await buildBuiltinPluginArchive('custom', { writeArchive: false });
+        const customInstall = await uploadPluginOctetStream(adminKey, customBuilt.archiveBytes);
+        expect(customInstall.status).toBe(201);
+        expect(upstreamRegistry.getPluginOwner('custom')).toBe('floway.builtin.custom');
+
+        const afterCustomOverride = await harness.requestApp(`/api/upstreams/${createdUpstream.id}/list-models`, {
+          method: 'POST',
+          headers: { 'x-floway-admin-key': adminKey },
+        });
+        const afterCustomText = await afterCustomOverride.text();
+        expect(afterCustomOverride.status, afterCustomText).toBe(200);
+        const afterCustomBody = JSON.parse(afterCustomText) as ListModelsPayload;
+        const afterById = new Map(afterCustomBody.data.map(m => [m.upstreamModelId as string, m]));
+        expect(afterById.get('acme/vision-raw')?.display_name).toBe('Acme Vision Raw');
+        expect(afterById.get('acme/nova-pro')?.display_name).toBe('Acme Nova Pro (hit)');
+        expect(afterById.get('text-embedding-3-small')?.display_name).toBe('Text Embedding 3 Small (hit)');
+      },
+    );
   });
 });
