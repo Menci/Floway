@@ -27,10 +27,6 @@ import {
 } from '@floway-dev/protocols/openai-chat-completions';
 import { abortedError, operationOk, rawError, type ProtocolOperationResult, type UpstreamModel } from '@floway-dev/upstream';
 
-// Limit the internal turn to one short JSON query, independently of the
-// answer's output format, choice count and token budget.
-const QUERY_TOKEN_LIMIT = 512;
-
 // https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
 const chatSearchOptions = z.strictObject({
   search_context_size: z.enum(OPENAI_ALPHA_SEARCH_CONTEXT_SIZES).exactOptional(),
@@ -120,19 +116,21 @@ export const shimChatWebSearchStage = defineStep({
       },
     };
     // Only the answer uses the client's output constraints and tool selection.
+    // The target's default planning budget can include hidden reasoning tokens.
+    // https://developers.openai.com/api/docs/guides/reasoning/
     const {
       stop: _stop, response_format: _format, functions: _functions, function_call: _choice,
       prediction: _prediction, logit_bias: _bias, logprobs: _logprobs, top_logprobs: _top,
       modalities: _modalities, audio: _audio, max_tokens: _limit, max_completion_tokens: _completionLimit, ...planning
     } = answer;
+    const deepSeek = target === 'openaiChatCompletions' && req.model.options.vendorDialect === 'deepseek';
     const first = scope.next({
       ...req,
       payload: {
         ...planning, n: 1, tools: [tool], parallel_tool_calls: false,
-        max_completion_tokens: Math.min(QUERY_TOKEN_LIMIT, req.model.limits.max_output_tokens ?? QUERY_TOKEN_LIMIT),
         // Named tool choice requires non-thinking mode on this dialect.
         // https://api-docs.deepseek.com/api/create-chat-completion/
-        ...(target === 'openaiChatCompletions' && req.model.options.vendorDialect === 'deepseek' ? { reasoning_effort: 'none' as const } : {}),
+        ...(deepSeek ? { reasoning_effort: 'none' as const } : {}),
         tool_choice: { type: 'function', function: { name } },
       },
     });
@@ -182,6 +180,13 @@ export const shimChatWebSearchStage = defineStep({
     const outcome = result.outcomes[0]!;
     if (outcome.status === 'failed') return searchFailure(outcome.error.message ?? outcome.error.code);
     const output = formatSearchResultsText(query, renderSearchOutcomeEntries(outcome));
+    const assistant = toOpenAIChatCompletionsInputAssistantMessage(choice.message);
+    // DeepSeek requests carrying tools require reasoning_content in history.
+    // The non-thinking query turn has no reasoning to replay.
+    // https://api-docs.deepseek.com/guides/thinking_mode/
+    if (deepSeek && answer.tools?.length && assistant.reasoning_text == null && assistant.reasoning_items == null) {
+      assistant.reasoning_text = '';
+    }
     // Keep a declaration for the historical tool_use without allowing another
     // search. Client tools and selectors always take precedence.
     // https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls
@@ -193,7 +198,7 @@ export const shimChatWebSearchStage = defineStep({
         ...(needsHistoryTool ? { tools: [tool], tool_choice: 'none' as const } : {}),
         messages: [
           ...answer.messages,
-          toOpenAIChatCompletionsInputAssistantMessage(choice.message),
+          assistant,
           { role: 'tool', tool_call_id: call.id, content: output },
         ],
       },

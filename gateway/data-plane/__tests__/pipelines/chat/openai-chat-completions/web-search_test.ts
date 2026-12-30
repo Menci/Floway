@@ -55,6 +55,7 @@ test.each([false, true])('keeps the Chat search call private and returns the ans
     tools: [{ name, type: 'function', description: expect.stringContaining('Taipei'), parameters: { required: ['query'] } }],
     tool_choice: { type: 'function', name },
   });
+  expect(rounds[0]).not.toHaveProperty('max_output_tokens');
   expect(rounds).toHaveLength(2);
   expect(rounds[1]?.input).toContainEqual(expect.objectContaining({
     type: 'function_call_output', call_id: 'call_1', output: expect.stringContaining('Visit Taipei'),
@@ -118,9 +119,10 @@ test.each(['qwen', 'deepseek'] as const)('reassembles a private query on %s and 
   expect(sent).toHaveLength(2);
   expect(sent[0]).not.toHaveProperty('stop');
   expect(sent[0]).not.toHaveProperty('logprobs');
-  expect(sent[0]).not.toHaveProperty('max_completion_tokens', 5);
+  expect(sent[0]).not.toHaveProperty('max_completion_tokens');
   if (vendorDialect === 'deepseek') {
     expect(sent[0]).toHaveProperty('thinking.type', 'disabled');
+    expect(sent[1]).toHaveProperty('messages.1.reasoning_content', '');
     expect(sent[1]).not.toHaveProperty('thinking');
   }
   expect(sent[1]).toMatchObject(controls);
@@ -301,6 +303,7 @@ test.each([
   expect(JSON.stringify(rounds[1])).toContain('Travel tips');
   if (api === 'geminiGenerateContent') {
     expect(rounds[0]).toHaveProperty('generationConfig.candidateCount', 1);
+    expect(rounds[0]).not.toHaveProperty('generationConfig.maxOutputTokens');
     expect(rounds[0]).not.toHaveProperty('generationConfig.stopSequences');
     expect(rounds[1]).toMatchObject({ generationConfig: { candidateCount: 2, stopSequences: ['END'], seed: 41 } });
   } else if (api === 'anthropicMessages') {
