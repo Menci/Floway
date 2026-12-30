@@ -62,7 +62,7 @@ export const openaiChatCompletionsTargetProtocol: TargetProtocol<
   unspillLazy: { nonCanonicalDataUrls: 'audio' },
   // This wire addresses a callable by one bare name, so every grouped
   // declaration and call is stated under the flat spelling it computes.
-  write: (request, turns) => {
+  write: (request, turns, options) => {
     const legacyResults = new Map<IRInputToolResultItemWithCallId, string>();
     const assigned = assignCallIds(turns, callsOf, {
       onMatch: (result, match) => {
@@ -76,6 +76,7 @@ export const openaiChatCompletionsTargetProtocol: TargetProtocol<
         enveloped.request,
         enveloped.turns,
         legacyResults,
+        options.budgetToEffortThresholds,
       ),
       context: {
         originalToolNames: flattened.context.originalToolNames,

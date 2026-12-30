@@ -32,6 +32,7 @@ export const normalizeOpenAIResponsesUsageStage = defineStep({
     if (!res.response.ok) return res;
 
     const declaredExclusive = req.model.options.usageCachedTokensAccounting === 'exclusive';
+    const reasoningAccounting = req.model.options.usageReasoningTokensAccounting;
     const identity = `${req.upstream.id}/${req.model.id}`;
     const { head, body: stream } = res.response.value;
 
@@ -46,8 +47,7 @@ export const normalizeOpenAIResponsesUsageStage = defineStep({
             }
             const normalized = rewriteOpenAIResponsesInboundUsageEvent(
               item.value,
-              declaredExclusive,
-              identity,
+              { declaredExclusive, reasoningAccounting, identity },
             );
             yield normalized === item.value ? item : ok(normalized);
           }

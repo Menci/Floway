@@ -1,12 +1,17 @@
-import type { UpstreamOptionDefaults } from '@floway-dev/upstream-shared';
+import { DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS, type UpstreamOptionDefaults } from '@floway-dev/upstream-shared';
 
 export const CUSTOM_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   usageCachedTokensAccounting: 'auto',
+  usageReasoningTokensAccounting: 'auto',
   stripPromptCacheKey: false,
+  forceBreakPrefixCache: false,
   onClientDisconnect: 'cancel',
   instructionRole: 'preserve',
   inlineSystem: 'keep',
+  mergeConsecutiveSameRole: false,
   emptyToolsToolChoiceNone: false,
+  minMaxTokens: 0,
+  budgetToEffortThresholds: DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS,
   openaiChatCompletionsTargetProtocol: 'auto',
   openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
   openaiChatCompletionsDisableThinkingStyle: 'effort-none',

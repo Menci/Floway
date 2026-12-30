@@ -5,6 +5,8 @@ import {
 } from '../../../image/common/index.ts';
 import {
   chatTargetPicker,
+  clampMinMaxTokens,
+  formatCacheBustMarker,
   type ChatTargetApi,
 } from '../../common/index.ts';
 import { isTextValueNonEmpty, type TextValue } from '@floway-dev/json-shared';
@@ -99,6 +101,61 @@ const hasNonEmptyGeminiSystemInstruction = <TText extends TextValue>(
     part.text !== undefined
       ? isTextValueNonEmpty(part.text) || Object.keys(part).length > 1
       : Object.keys(part).length > 0);
+};
+
+export const applyGeminiGenerateContentForceBreakPrefixCache = <TText extends TextValue = string>(
+  payload: GeminiGenerateContentPayload<TText>,
+  options: UpstreamOptionValues,
+): GeminiGenerateContentPayload<TText> => {
+  if (!options.forceBreakPrefixCache) return payload;
+  const markerPart = { text: formatCacheBustMarker() as TText };
+  return {
+    ...payload,
+    systemInstruction: payload.systemInstruction != null
+      ? {
+          ...payload.systemInstruction,
+          parts: [markerPart, ...(payload.systemInstruction.parts ?? [])],
+        }
+      : { parts: [markerPart] },
+  };
+};
+
+export const applyGeminiGenerateContentMergeConsecutiveSameRole = <TText extends TextValue = string>(
+  payload: GeminiGenerateContentPayload<TText>,
+  options: UpstreamOptionValues,
+): GeminiGenerateContentPayload<TText> => {
+  if (!options.mergeConsecutiveSameRole || payload.contents.length < 2) return payload;
+  let mutated = false;
+  const merged: GeminiGenerateContentContent<TText>[] = [];
+  for (const content of payload.contents) {
+    const previous = merged.at(-1);
+    const effectiveRole = content.role ?? 'user';
+    if (previous !== undefined && (previous.role ?? 'user') === effectiveRole) {
+      mutated = true;
+      merged[merged.length - 1] = {
+        ...previous,
+        parts: [...(previous.parts ?? []), ...(content.parts ?? [])],
+      };
+    } else {
+      merged.push(content);
+    }
+  }
+  return mutated ? { ...payload, contents: merged } : payload;
+};
+
+export const applyGeminiGenerateContentMinMaxTokens = <TText extends TextValue = string>(
+  payload: GeminiGenerateContentPayload<TText>,
+  options: UpstreamOptionValues,
+): GeminiGenerateContentPayload<TText> => {
+  const clamped = clampMinMaxTokens(payload.generationConfig?.maxOutputTokens, options.minMaxTokens);
+  if (clamped === undefined) return payload;
+  return {
+    ...payload,
+    generationConfig: {
+      ...payload.generationConfig,
+      maxOutputTokens: clamped,
+    },
+  };
 };
 
 export const applyGeminiGenerateContentRoleCompatibility = <TText extends TextValue = string>(

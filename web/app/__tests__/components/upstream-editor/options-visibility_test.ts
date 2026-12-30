@@ -8,7 +8,7 @@ import {
 import { UPSTREAM_OPTION_IDS } from '@floway-dev/upstream-shared';
 
 describe('computeOptionVisibility', () => {
-  it('shows every non-route option and hides target-protocol selectors when all four chat endpoints are native', () => {
+  it('shows every non-route non-translation-only option and hides target-protocol selectors and budgetToEffortThresholds when all four chat endpoints are native', () => {
     const profile: ModelOptionProfile = {
       kind: 'generation',
       endpoints: {
@@ -22,8 +22,37 @@ describe('computeOptionVisibility', () => {
     expect(visibility.showChatCompletionsPresets).toBe(true);
     expect(visibility.targetRoutes).toEqual({});
     expect([...visibility.visibleOptionIds].toSorted()).toEqual(
-      UPSTREAM_OPTION_IDS.filter(id => !isTargetProtocolOptionId(id)).toSorted(),
+      UPSTREAM_OPTION_IDS.filter(id => !isTargetProtocolOptionId(id) && id !== 'budgetToEffortThresholds').toSorted(),
     );
+  });
+
+  it('shows budgetToEffortThresholds only when a non-native Anthropic or Gemini route translates to OpenAI', () => {
+    const chatAndAnthropic: ModelOptionProfile = {
+      kind: 'generation',
+      endpoints: {
+        openaiChatCompletions: {},
+        anthropicMessages: {},
+      },
+    };
+    expect(computeOptionVisibility([chatAndAnthropic], 'upstream').visibleOptionIds.has('budgetToEffortThresholds')).toBe(true);
+
+    expect(
+      computeOptionVisibility(
+        [chatAndAnthropic],
+        'upstream',
+        undefined,
+        { geminiGenerateContentTargetProtocol: 'anthropicMessages' },
+      ).visibleOptionIds.has('budgetToEffortThresholds'),
+    ).toBe(false);
+
+    expect(
+      computeOptionVisibility(
+        [chatAndAnthropic],
+        'model',
+        { geminiGenerateContentTargetProtocol: 'anthropicMessages' },
+        { geminiGenerateContentTargetProtocol: 'auto' },
+      ).visibleOptionIds.has('budgetToEffortThresholds'),
+    ).toBe(true);
   });
 
   it('shows target-protocol selectors only for non-native protocols with at least two enabled targets', () => {

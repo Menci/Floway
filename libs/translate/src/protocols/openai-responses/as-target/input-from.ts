@@ -5,7 +5,7 @@ import { requireKnownCustomToolFormat } from '../../../shared/custom-tool.ts';
 import { isDataURL, toBase64DataURL } from '../../../shared/data-url.ts';
 import { DOCUMENT_CLOSE_TAG, documentImage, documentOpening } from '../../../shared/document.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
-import { reasoningEffortForBudget } from '../../../shared/reasoning-budget.ts';
+import { reasoningEffortForBudget, type BudgetToEffortThresholds } from '../../../shared/reasoning-budget.ts';
 import {
   concatTextValues,
   isTextValue,
@@ -258,14 +258,17 @@ const toolChoiceFromIR = (choice: IRInputToolChoice): NonNullable<CanonicalOpenA
  * assistant turns a sidecar already resolved, so only this half is computed once
  * per payload.
  */
-export const openaiResponsesHeaderFromIR = (request: IRInputRequestHeader): Omit<CanonicalOpenAIResponsesPayload, 'input' | 'instructions'> => {
+export const openaiResponsesHeaderFromIR = (
+  request: IRInputRequestHeader,
+  budgetToEffortThresholds?: BudgetToEffortThresholds,
+): Omit<CanonicalOpenAIResponsesPayload, 'input' | 'instructions'> => {
   const { settings } = request;
   // This wire states a permitted subset natively, so the declarations stay
   // whole: narrowing them as well would also narrow what the model may see.
   const tools = request.tools;
   const choice = tools === undefined || tools.length === 0 ? undefined : request.tool_choice;
   return {
-    ...openaiResponsesSettingsFromIR(settings),
+    ...openaiResponsesSettingsFromIR(settings, budgetToEffortThresholds),
     // A trip guarantees a streaming request; a request that says otherwise
     // cannot be carried by this side at all.
     stream: requireStreaming(settings),
@@ -274,10 +277,14 @@ export const openaiResponsesHeaderFromIR = (request: IRInputRequestHeader): Omit
   };
 };
 
-export const openaiResponsesSettingsFromIR = (settings: IRInputSettings): Partial<CanonicalOpenAIResponsesPayload> => {
+export const openaiResponsesSettingsFromIR = (
+  settings: IRInputSettings,
+  budgetToEffortThresholds?: BudgetToEffortThresholds,
+): Partial<CanonicalOpenAIResponsesPayload> => {
   const ceiling = settings.max_output_tokens !== undefined ? settings.max_output_tokens : settings.max_visible_output_tokens;
   const format = settings.output_format;
-  const reasoningEffort = settings.reasoning_effort ?? (settings.reasoning_budget === undefined ? undefined : reasoningEffortForBudget(settings.reasoning_budget));
+  const reasoningEffort = settings.reasoning_effort
+    ?? (settings.reasoning_budget === undefined ? undefined : reasoningEffortForBudget(settings.reasoning_budget, budgetToEffortThresholds));
 
   return {
     ...(ceiling === undefined ? {} : { max_output_tokens: ceiling }),

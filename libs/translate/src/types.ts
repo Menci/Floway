@@ -1,4 +1,5 @@
 import type { SidecarCodec } from './round-trip/codec.ts';
+import type { BudgetToEffortThresholds } from './shared/reasoning-budget.ts';
 import type { LazyTextBlobStore } from '@floway-dev/json-shared';
 import type { ProtocolFrame } from '@floway-dev/protocols/common';
 
@@ -14,6 +15,9 @@ export interface TranslateOptions {
   // The target model ID, when the caller knows it. A Gemini GenerateContent
   // target falls back to it when the first stream frame omits `modelVersion`.
   readonly fallbackModel?: string | undefined;
+  // Upper-bound token thresholds mapping numeric reasoning budgets onto
+  // OpenAI effort tiers (`low` / `medium` / `high` / `xhigh`).
+  readonly budgetToEffortThresholds?: BudgetToEffortThresholds | undefined;
 }
 
 export type ApiErrorTranslator = (status: number, body: unknown) => {

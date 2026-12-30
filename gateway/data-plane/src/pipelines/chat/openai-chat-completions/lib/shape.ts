@@ -1,8 +1,16 @@
-import { chatTargetPicker } from '../../common/index.ts';
-import { isJsonObject, type TextValue } from '@floway-dev/json-shared';
+import {
+  chatTargetPicker,
+  clampMinMaxTokens,
+  formatCacheBustMarker,
+  joinTextValues,
+  prependCacheBustLine,
+} from '../../common/index.ts';
+import { isJsonObject, isTextValue, isTextValueNonEmpty, type TextValue } from '@floway-dev/json-shared';
 import type {
+  OpenAIChatCompletionsFunctionMessage,
   OpenAIChatCompletionsMessageEx,
   OpenAIChatCompletionsPayloadEx,
+  OpenAIChatCompletionsToolMessage,
 } from '@floway-dev/protocols/openai-chat-completions';
 import type { UpstreamOptionValues } from '@floway-dev/upstream';
 
@@ -39,6 +47,122 @@ export const shapeOpenAIChatCompletionsRequestPayload = <TText extends TextValue
   }
 
   return next;
+};
+
+export const applyOpenAIChatForceBreakPrefixCache = <TText extends TextValue = string>(
+  payload: OpenAIChatCompletionsPayloadEx<TText>,
+  options: UpstreamOptionValues,
+): OpenAIChatCompletionsPayloadEx<TText> => {
+  if (!options.forceBreakPrefixCache) return payload;
+  const first = payload.messages[0];
+  if (first !== undefined && (first.role === 'system' || first.role === 'developer')) {
+    if (isTextValue(first.content)) {
+      const updated = {
+        ...first,
+        content: prependCacheBustLine(first.content),
+      };
+      return { ...payload, messages: [updated, ...payload.messages.slice(1)] };
+    }
+    if (Array.isArray(first.content)) {
+      const updated = {
+        ...first,
+        content: [{ type: 'text' as const, text: formatCacheBustMarker() as TText }, ...first.content],
+      };
+      return { ...payload, messages: [updated, ...payload.messages.slice(1)] };
+    }
+  }
+  return {
+    ...payload,
+    messages: [{ role: 'system', content: formatCacheBustMarker() as TText }, ...payload.messages],
+  };
+};
+
+type MergeableOpenAIChatMessage<TText extends TextValue> = Exclude<
+  OpenAIChatCompletionsMessageEx<TText>,
+  OpenAIChatCompletionsToolMessage<TText> | OpenAIChatCompletionsFunctionMessage<TText>
+>;
+
+const MERGEABLE_OPENAI_CHAT_KEYS = new Set(['role', 'content', 'name']);
+
+const isMergeableOpenAIChatMessage = <TText extends TextValue>(
+  message: OpenAIChatCompletionsMessageEx<TText>,
+): message is MergeableOpenAIChatMessage<TText> => {
+  if (
+    message.role !== 'system'
+    && message.role !== 'developer'
+    && message.role !== 'user'
+    && message.role !== 'assistant'
+  ) {
+    return false;
+  }
+  for (const [key, value] of Object.entries(message)) {
+    if (MERGEABLE_OPENAI_CHAT_KEYS.has(key) || value == null) continue;
+    if ((key === 'tool_calls' || key === 'annotations') && Array.isArray(value) && value.length === 0) continue;
+    return false;
+  }
+  return true;
+};
+
+const toOpenAIChatTextParts = <TText extends TextValue>(
+  content: TText | readonly unknown[],
+): unknown[] => {
+  if (Array.isArray(content)) return [...content];
+  return isTextValue(content) && isTextValueNonEmpty(content)
+    ? [{ type: 'text', text: content }]
+    : [];
+};
+
+const mergeOpenAIChatMessageContent = <TText extends TextValue>(
+  left: TText | readonly unknown[] | null | undefined,
+  right: TText | readonly unknown[] | null | undefined,
+): TText | readonly unknown[] | null | undefined => {
+  if (left == null) return right;
+  if (right == null) return left;
+  if (isTextValue(left) && isTextValue(right)) return joinTextValues(left, right);
+  return [...toOpenAIChatTextParts(left), ...toOpenAIChatTextParts(right)];
+};
+
+export const applyOpenAIChatMergeConsecutiveSameRole = <TText extends TextValue = string>(
+  payload: OpenAIChatCompletionsPayloadEx<TText>,
+  options: UpstreamOptionValues,
+): OpenAIChatCompletionsPayloadEx<TText> => {
+  if (!options.mergeConsecutiveSameRole || payload.messages.length < 2) return payload;
+  let mutated = false;
+  const merged: OpenAIChatCompletionsMessageEx<TText>[] = [];
+  for (const message of payload.messages) {
+    const previous = merged.at(-1);
+    if (
+      previous !== undefined
+      && previous.role === message.role
+      && isMergeableOpenAIChatMessage(previous)
+      && isMergeableOpenAIChatMessage(message)
+      && previous.name === message.name
+    ) {
+      mutated = true;
+      const nextContent = mergeOpenAIChatMessageContent(previous.content, message.content);
+      merged[merged.length - 1] = {
+        ...previous,
+        content: nextContent,
+      } as OpenAIChatCompletionsMessageEx<TText>;
+    } else {
+      merged.push(message);
+    }
+  }
+  return mutated ? { ...payload, messages: merged } : payload;
+};
+
+export const applyOpenAIChatMinMaxTokens = <TText extends TextValue = string>(
+  payload: OpenAIChatCompletionsPayloadEx<TText>,
+  options: UpstreamOptionValues,
+): OpenAIChatCompletionsPayloadEx<TText> => {
+  const clampedCompletion = clampMinMaxTokens(payload.max_completion_tokens, options.minMaxTokens);
+  const clampedLegacy = clampMinMaxTokens(payload.max_tokens, options.minMaxTokens);
+  if (clampedCompletion === undefined && clampedLegacy === undefined) return payload;
+  return {
+    ...payload,
+    ...(clampedCompletion !== undefined ? { max_completion_tokens: clampedCompletion } : {}),
+    ...(clampedLegacy !== undefined ? { max_tokens: clampedLegacy } : {}),
+  };
 };
 
 export const applyOpenAIChatRoleCompatibility = <TText extends TextValue = string>(

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import {
+  DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS,
   describeOptionValueError,
   normalizeOptionOverrides,
   parseOptionOverridesWire,
@@ -15,12 +16,16 @@ const SAMPLE_DEFAULTS: UpstreamOptionDefaults = {
   anthropicMessagesStripBillingAttribution: true,
   anthropicMessagesTargetProtocol: 'auto',
   anthropicMessagesWebSearch: 'shim',
+  budgetToEffortThresholds: DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS,
   emptyToolsToolChoiceNone: false,
+  forceBreakPrefixCache: false,
   geminiGenerateContentUrlContext: 'shim',
   geminiGenerateContentTargetProtocol: 'auto',
   geminiGenerateContentWebSearch: 'shim',
   inlineSystem: 'keep',
   instructionRole: 'preserve',
+  mergeConsecutiveSameRole: false,
+  minMaxTokens: 0,
   onClientDisconnect: 'cancel',
   openaiChatCompletionsContinuousUsageStats: false,
   openaiChatCompletionsCustomTools: 'native',
@@ -43,6 +48,7 @@ const SAMPLE_DEFAULTS: UpstreamOptionDefaults = {
   openaiResponsesWebSearch: 'shim',
   stripPromptCacheKey: false,
   usageCachedTokensAccounting: 'auto',
+  usageReasoningTokensAccounting: 'auto',
 };
 
 describe('upstream options', () => {
@@ -98,6 +104,17 @@ describe('upstream options', () => {
     expect(describeOptionValueError({ kind: 'number', integer: true, min: 1, max: 10, group: 'general' }, 0)).toBe('must be >= 1');
     expect(describeOptionValueError({ kind: 'number', integer: true, min: 1, max: 10, group: 'general' }, 11)).toBe('must be <= 10');
     expect(describeOptionValueError({ kind: 'number', group: 'general' }, Number.NaN)).toBe('must be a finite number');
+
+    const budgetSpec = { kind: 'budgetThresholds', min: 1, max: 10_000_000, group: 'messagesAndTools' } as const;
+    expect(describeOptionValueError(budgetSpec, { lowMax: 4000, mediumMax: 4000, highMax: 16000 })).not.toBeNull();
+    expect(describeOptionValueError(budgetSpec, { lowMax: 1000, mediumMax: 16000, highMax: 8000 })).not.toBeNull();
+    expect(describeOptionValueError(budgetSpec, { lowMax: 0, mediumMax: 4000, highMax: 16000 })).not.toBeNull();
+    expect(describeOptionValueError(budgetSpec, { lowMax: 1000, mediumMax: 4000, highMax: 16000, extra: 1 })).not.toBeNull();
+    expect(parseOptionOverridesWire({
+      budgetToEffortThresholds: { highMax: 16000, lowMax: 1000, mediumMax: 4000 },
+    })).toEqual({
+      budgetToEffortThresholds: { lowMax: 1000, mediumMax: 4000, highMax: 16000 },
+    });
 
     expect(describeOptionValueError({ kind: 'string', minLength: 2, maxLength: 4, group: 'general' }, 'abc')).toBeNull();
     expect(describeOptionValueError({ kind: 'string', minLength: 2, maxLength: 4, group: 'general' }, 'a')).toBe('must be at least 2 characters');

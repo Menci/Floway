@@ -1,8 +1,11 @@
 import { applyRulesToOpenAIChatCompletions } from '../../common/index.ts';
 import {
   applyOpenAIChatDisableThinkingStyle,
+  applyOpenAIChatForceBreakPrefixCache,
   applyOpenAIChatJsonSchemaFallback,
   applyOpenAIChatMaxTokensParam,
+  applyOpenAIChatMergeConsecutiveSameRole,
+  applyOpenAIChatMinMaxTokens,
   applyOpenAIChatRoleCompatibility,
   applyOpenAIChatStrictFieldWhitelist,
   shapeOpenAIChatCompletionsRequestPayload,
@@ -37,10 +40,13 @@ export const shapeOpenAIChatCompletionsRequestStage = defineStep({
     const options = req.model.options;
     let payload = shapeOpenAIChatCompletionsRequestPayload(req.payload, options);
     payload = applyOpenAIChatJsonSchemaFallback(payload, options);
+    payload = applyOpenAIChatForceBreakPrefixCache(payload, options);
     payload = applyOpenAIChatRoleCompatibility(payload, options);
+    payload = applyOpenAIChatMergeConsecutiveSameRole(payload, options);
     if (req.candidate.rules !== undefined) {
       payload = applyRulesToOpenAIChatCompletions(payload, req.candidate.rules);
     }
+    payload = applyOpenAIChatMinMaxTokens(payload, options);
     payload = applyOpenAIChatDisableThinkingStyle(payload, options);
     payload = applyOpenAIChatMaxTokensParam(payload, options);
     payload = applyOpenAIChatStrictFieldWhitelist(payload, options);

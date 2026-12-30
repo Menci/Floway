@@ -21,6 +21,7 @@ export {
   type ModelPrefixConfig,
 } from './model-prefix.ts';
 export {
+  DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS,
   describeOptionValueError,
   normalizeOptionOverrides,
   parseOptionOverridesWire,
@@ -29,6 +30,7 @@ export {
   UPSTREAM_OPTION_GROUPS,
   UPSTREAM_OPTION_IDS,
   UPSTREAM_OPTION_SPECS,
+  type BudgetToEffortThresholds,
   type PresetOrStringOptionValue,
   type ResolvedUpstreamOptionValue,
   type UpstreamOptionDefaults,

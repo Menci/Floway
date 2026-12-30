@@ -76,6 +76,11 @@ export const STUB_UPSTREAM_OPTIONS: UpstreamOptionValues = {
   openaiResponsesWebSearch: 'native',
   stripPromptCacheKey: false,
   usageCachedTokensAccounting: 'auto',
+  usageReasoningTokensAccounting: 'auto',
+  forceBreakPrefixCache: false,
+  mergeConsecutiveSameRole: false,
+  minMaxTokens: 0,
+  budgetToEffortThresholds: { lowMax: 2048, mediumMax: 8192, highMax: 32768 },
 };
 
 export const stubUpstreamOptions = (overrides: UpstreamOptionOverrides = {}): UpstreamOptionValues => ({

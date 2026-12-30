@@ -41,6 +41,7 @@ export const normalizeOpenAIChatCompletionsUsageStage = defineStep({
   },
   execute: async (req, scope) => {
     const declaredExclusive = req.model.options.usageCachedTokensAccounting === 'exclusive';
+    const reasoningAccounting = req.model.options.usageReasoningTokensAccounting;
     const identity = `${req.upstream.id}/${req.model.id}`;
 
     const res = await scope.next(req);
@@ -75,7 +76,11 @@ export const normalizeOpenAIChatCompletionsUsageStage = defineStep({
             continue;
           }
 
-          const normalizedUsage = normalizeOpenAIChatUsageObject(rawUsage, { declaredExclusive, identity });
+          const normalizedUsage = normalizeOpenAIChatUsageObject(rawUsage, {
+            declaredExclusive,
+            reasoningAccounting,
+            identity,
+          });
 
           if (chunk.choices.length > 0) {
             const { usage: _stripped, ...withoutUsage } = chunk;

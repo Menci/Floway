@@ -47,9 +47,13 @@ const TEXT_ONLY_ENDPOINTS: ReadonlySet<ModelEndpointKey> = new Set([
 
 /**
  * Visibility roles evaluated by `computeOptionVisibility`:
- * - `common`: cross-endpoint option; always shown when `applicableEndpoints` is
- *   omitted (unless `requiresTextOutput` is set), or when at least one listed
- *   endpoint is natively active on a model (and `requiresTextOutput` holds).
+ * - `common`: cross-endpoint option; always shown when both `applicableEndpoints`
+ *   and `requiredTranslationPairs` are omitted (unless `requiresTextOutput` is
+ *   set), when `requiredTranslationPairs` is set and at least one listed
+ *   `[source, target]` pair is an active effective translation route on a model
+ *   (and `requiresTextOutput` holds), or when at least one listed
+ *   `applicableEndpoints` entry is natively active on a model (and
+ *   `requiresTextOutput` holds).
  * - `target`: endpoint-group option; shown only when its group's endpoint is
  *   natively active on a model.
  * - `route-target`: target protocol routing selector on an endpoint group;
@@ -58,11 +62,17 @@ const TEXT_ONLY_ENDPOINTS: ReadonlySet<ModelEndpointKey> = new Set([
  * - `source`: endpoint-group option; shown when its group's endpoint is natively
  *   active or can receive translated text-chat requests (`CHAT_ENDPOINTS`).
  */
-interface CommonOptionVisibilityMeta {
-  readonly role: 'common';
-  readonly applicableEndpoints?: readonly ModelEndpointKey[] | undefined;
-  readonly requiresTextOutput?: true | undefined;
-}
+type CommonOptionVisibilityMeta =
+  | {
+    readonly role: 'common';
+    readonly requiredTranslationPairs: readonly (readonly [source: ChatEndpointKey, target: ChatEndpointKey])[];
+    readonly requiresTextOutput?: true | undefined;
+  }
+  | {
+    readonly role: 'common';
+    readonly applicableEndpoints?: readonly ModelEndpointKey[] | undefined;
+    readonly requiresTextOutput?: true | undefined;
+  };
 
 interface ProtocolOptionVisibilityMeta {
   readonly role: 'target' | 'source' | 'route-target';
@@ -76,6 +86,13 @@ type UpstreamOptionVisibilityTable = {
     : CommonOptionVisibilityMeta;
 };
 
+const BUDGET_TO_EFFORT_PAIRS: readonly (readonly [source: ChatEndpointKey, target: ChatEndpointKey])[] = [
+  ['anthropicMessages', 'openaiChatCompletions'],
+  ['anthropicMessages', 'openaiResponses'],
+  ['geminiGenerateContent', 'openaiChatCompletions'],
+  ['geminiGenerateContent', 'openaiResponses'],
+];
+
 const UPSTREAM_OPTION_VISIBILITY: UpstreamOptionVisibilityTable = {
   // General
   usageCachedTokensAccounting: {
@@ -83,9 +100,19 @@ const UPSTREAM_OPTION_VISIBILITY: UpstreamOptionVisibilityTable = {
     applicableEndpoints: ['openaiCompletions', 'openaiChatCompletions', 'openaiResponses'],
     requiresTextOutput: true,
   },
+  usageReasoningTokensAccounting: {
+    role: 'common',
+    applicableEndpoints: ['openaiChatCompletions', 'openaiResponses'],
+    requiresTextOutput: true,
+  },
   stripPromptCacheKey: {
     role: 'common',
     applicableEndpoints: ['openaiChatCompletions', 'openaiResponses'],
+    requiresTextOutput: true,
+  },
+  forceBreakPrefixCache: {
+    role: 'common',
+    applicableEndpoints: CHAT_ENDPOINTS,
     requiresTextOutput: true,
   },
   onClientDisconnect: {
@@ -103,9 +130,24 @@ const UPSTREAM_OPTION_VISIBILITY: UpstreamOptionVisibilityTable = {
     applicableEndpoints: ['openaiChatCompletions', 'openaiResponses', 'anthropicMessages'],
     requiresTextOutput: true,
   },
+  mergeConsecutiveSameRole: {
+    role: 'common',
+    applicableEndpoints: CHAT_ENDPOINTS,
+    requiresTextOutput: true,
+  },
   emptyToolsToolChoiceNone: {
     role: 'common',
     applicableEndpoints: CHAT_ENDPOINTS,
+    requiresTextOutput: true,
+  },
+  minMaxTokens: {
+    role: 'common',
+    applicableEndpoints: CHAT_ENDPOINTS,
+    requiresTextOutput: true,
+  },
+  budgetToEffortThresholds: {
+    role: 'common',
+    requiredTranslationPairs: BUDGET_TO_EFFORT_PAIRS,
     requiresTextOutput: true,
   },
 
@@ -173,6 +215,7 @@ export const computeOptionVisibility = (
   profiles: readonly ModelOptionProfile[],
   scope: 'upstream' | 'model',
   parentOverrides?: UpstreamOptionOverrides,
+  localOverrides?: UpstreamOptionOverrides,
 ): UpstreamOptionVisibility => {
   const visibleOptionIds = new Set<UpstreamOptionId>();
   let showChatCompletionsPresets = false;
@@ -188,7 +231,12 @@ export const computeOptionVisibility = (
 
   for (const id of UPSTREAM_OPTION_IDS) {
     const meta = UPSTREAM_OPTION_VISIBILITY[id];
-    if (meta.role === 'common' && meta.applicableEndpoints === undefined && meta.requiresTextOutput !== true) {
+    if (
+      meta.role === 'common'
+      && !('requiredTranslationPairs' in meta)
+      && meta.applicableEndpoints === undefined
+      && meta.requiresTextOutput !== true
+    ) {
       visibleOptionIds.add(id);
     }
   }
@@ -196,6 +244,7 @@ export const computeOptionVisibility = (
   for (const profile of profiles) {
     const supportsText = modelSupportsTextOutput(profile);
     const hasActiveChat = supportsText && hasChatEndpoint(profile.endpoints);
+    const activeTranslationTargets = new Map<ChatEndpointKey, ChatEndpointKey>();
     if (hasActiveChat) {
       for (const optionId of TARGET_PROTOCOL_OPTION_IDS) {
         const spec = UPSTREAM_OPTION_SPECS[optionId];
@@ -204,9 +253,21 @@ export const computeOptionVisibility = (
         const availableTargets = fallbackTargets.filter(
           candidate => isEndpointNativelyActive(profile, candidate, supportsText),
         );
+        const defaultTarget = availableTargets[0];
+        if (defaultTarget === undefined) {
+          throw new Error(`Active chat profile has no fallback target for "${optionId}".`);
+        }
+
+        const effectiveOverride = localOverrides?.[optionId] ?? parentOverrides?.[optionId];
+        const effectiveTarget = effectiveOverride !== undefined
+          && effectiveOverride !== 'auto'
+          && availableTargets.includes(effectiveOverride)
+          ? effectiveOverride
+          : defaultTarget;
+        activeTranslationTargets.set(spec.group, effectiveTarget);
+
         if (availableTargets.length < 2) continue;
 
-        const defaultTarget = availableTargets[0]!;
         const rawUpstream = parentOverrides?.[optionId];
         const validUpstream = rawUpstream !== undefined && rawUpstream !== 'auto' && availableTargets.includes(rawUpstream)
           ? rawUpstream
@@ -236,6 +297,12 @@ export const computeOptionVisibility = (
 
       if (meta.role === 'common') {
         if (meta.requiresTextOutput === true && !supportsText) continue;
+        if ('requiredTranslationPairs' in meta) {
+          if (meta.requiredTranslationPairs.some(([source, target]) => activeTranslationTargets.get(source) === target)) {
+            visibleOptionIds.add(id);
+          }
+          continue;
+        }
         if (
           meta.applicableEndpoints === undefined
           || meta.applicableEndpoints.some(ep => isEndpointNativelyActive(profile, ep, supportsText))

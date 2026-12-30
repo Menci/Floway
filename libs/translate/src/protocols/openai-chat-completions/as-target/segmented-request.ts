@@ -2,6 +2,7 @@ import { type RestoredAssistantTurn } from '../../../composition/reading.ts';
 import type { IRInputToolResultItemWithCallId, IRInputTurnWithCallIds } from '../../../composition/request/call-ids.ts';
 import { segmentTurns } from '../../../composition/request/segments.ts';
 import type { IRInputRequestHeader } from '../../../ir/input/types.ts';
+import type { BudgetToEffortThresholds } from '../../../shared/reasoning-budget.ts';
 import { openaiChatCompletionsConversationFromIR, openaiChatCompletionsHeaderFromIR } from './input-from.ts';
 import type { TextValue } from '@floway-dev/json-shared';
 import type { OpenAIChatCompletionsMessageEx, OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
@@ -16,11 +17,12 @@ export const openaiChatCompletionsPayloadFromSegments = (
   // The legacy call each matched tool_result answers. Only this writer reads it:
   // a legacy call has no wire id, so its answer is stated in the `function` form.
   legacyCallNames: ReadonlyMap<IRInputToolResultItemWithCallId, string>,
+  budgetToEffortThresholds?: BudgetToEffortThresholds,
 ): OpenAIChatCompletionsPayloadEx<TextValue> => {
   const messages: OpenAIChatCompletionsMessageEx<TextValue>[] = [];
   for (const piece of segmentTurns(turns)) {
     if (piece.kind === 'restored') { messages.push(piece.turn); continue; }
     messages.push(...openaiChatCompletionsConversationFromIR(piece.turns, legacyCallNames));
   }
-  return { ...openaiChatCompletionsHeaderFromIR(request), messages };
+  return { ...openaiChatCompletionsHeaderFromIR(request, budgetToEffortThresholds), messages };
 };

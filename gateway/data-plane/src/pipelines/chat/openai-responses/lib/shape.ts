@@ -1,15 +1,82 @@
-import { chatTargetPicker } from '../../common/index.ts';
-import { isTextValueNonEmpty, type TextValue } from '@floway-dev/json-shared';
+import {
+  chatTargetPicker,
+  clampMinMaxTokens,
+  joinTextValues,
+  prependCacheBustLine,
+} from '../../common/index.ts';
+import { isTextValue, isTextValueNonEmpty, type TextValue } from '@floway-dev/json-shared';
 import {
   collectOpenAIResponsesTools,
   type CanonicalOpenAIResponsesInputItem,
   type CanonicalOpenAIResponsesPayload,
+  type OpenAIResponsesInputMessage,
 } from '@floway-dev/protocols/openai-responses';
 import type { UpstreamOptionValues } from '@floway-dev/upstream';
 
 // Covers both generate and compact: every non-Responses target is reachable
 // via the compact shim, which pivots compact to generate dispatch.
 export const openaiResponsesTargetPicker = chatTargetPicker('openaiResponsesTargetProtocol');
+
+export const applyOpenAIResponsesForceBreakPrefixCache = <TText extends TextValue = string>(
+  payload: CanonicalOpenAIResponsesPayload<TText>,
+  options: UpstreamOptionValues,
+): CanonicalOpenAIResponsesPayload<TText> => {
+  if (!options.forceBreakPrefixCache) return payload;
+  return { ...payload, instructions: prependCacheBustLine(payload.instructions) };
+};
+
+const toOpenAIResponsesContentArray = <TText extends TextValue>(
+  role: OpenAIResponsesInputMessage<TText>['role'],
+  content: TText | readonly unknown[],
+): unknown[] => {
+  if (Array.isArray(content)) return [...content];
+  if (!isTextValue(content) || !isTextValueNonEmpty(content)) return [];
+  return [{ type: role === 'assistant' ? 'output_text' : 'input_text', text: content }];
+};
+
+export const applyOpenAIResponsesMergeConsecutiveSameRole = <TText extends TextValue = string>(
+  payload: CanonicalOpenAIResponsesPayload<TText>,
+  options: UpstreamOptionValues,
+): CanonicalOpenAIResponsesPayload<TText> => {
+  if (!options.mergeConsecutiveSameRole || payload.input.length < 2) return payload;
+  let mutated = false;
+  const merged: CanonicalOpenAIResponsesInputItem<TText>[] = [];
+  for (const item of payload.input) {
+    const previous = merged.at(-1);
+    if (
+      previous?.type === 'message'
+      && item.type === 'message'
+      && previous.role === item.role
+      && (previous.phase ?? null) === (item.phase ?? null)
+      && previous.internal_chat_message_metadata_passthrough == null
+      && item.internal_chat_message_metadata_passthrough == null
+    ) {
+      mutated = true;
+      const nextContent = isTextValue(previous.content) && isTextValue(item.content)
+        ? joinTextValues(previous.content, item.content)
+        : [
+            ...toOpenAIResponsesContentArray(previous.role, previous.content),
+            ...toOpenAIResponsesContentArray(item.role, item.content),
+          ];
+      const { id: _id, status: _status, ...restPrevious } = previous;
+      merged[merged.length - 1] = {
+        ...restPrevious,
+        content: nextContent,
+      } as OpenAIResponsesInputMessage<TText>;
+    } else {
+      merged.push(item);
+    }
+  }
+  return mutated ? { ...payload, input: merged } : payload;
+};
+
+export const applyOpenAIResponsesMinMaxTokens = <TText extends TextValue = string>(
+  payload: CanonicalOpenAIResponsesPayload<TText>,
+  options: UpstreamOptionValues,
+): CanonicalOpenAIResponsesPayload<TText> => {
+  const clamped = clampMinMaxTokens(payload.max_output_tokens, options.minMaxTokens);
+  return clamped === undefined ? payload : { ...payload, max_output_tokens: clamped };
+};
 
 export const applyOpenAIResponsesRoleCompatibility = <TText extends TextValue = string>(
   payload: CanonicalOpenAIResponsesPayload<TText>,
