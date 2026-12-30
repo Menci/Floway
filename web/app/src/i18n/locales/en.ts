@@ -416,9 +416,9 @@ const en = {
             openaiChatCompletionsToolResultMedia: {
               label: 'Tool result images and media',
               description: 'How non-text attachments inside `tool` messages are sent upstream',
-              details: 'Standard OpenAI Chat Completions rejects `image_url`, `file`, and `input_audio` parts inside `tool` messages.\n**Hoist to user** moves non-text attachments into a trailing `user` message; choose **Keep inline** only for compatible upstreams that accept multimodal `tool` content directly.',
+              details: 'Applies to both native OpenAI Chat Completions requests and cross-protocol translations. Standard OpenAI Chat Completions rejects `image_url`, `file`, and `input_audio` parts inside `tool` messages.\n**Move to user message** moves non-text attachments into a following `user` message after the tool responses; choose **Keep inline** only when the upstream accepts multimodal `tool` content directly.',
               values: {
-                'hoist-to-user': 'Hoist to user',
+                'hoist-to-user': 'Move to user message',
                 inline: 'Keep inline',
               },
             },
@@ -587,8 +587,8 @@ const en = {
             },
             anthropicMessagesFallbackMaxTokens: {
               label: 'Cross-protocol fallback max_tokens',
-              description: 'Fallback `max_tokens` supplied when another protocol omits an output limit and translates to Anthropic Messages',
-              details: 'Anthropic Messages requires `max_tokens`, while OpenAI and Gemini requests often omit it.\n**Model limit** uses the model’s configured `max_output_tokens` metadata (falling back to `32768` when unset); pick a preset suggestion or enter any positive integer. Applies only when a non-Anthropic protocol routes to this endpoint.',
+              description: 'Fallback `max_tokens` used when translating a request without an output limit to Anthropic Messages',
+              details: 'Anthropic Messages requires `max_tokens`, while OpenAI and Gemini requests often omit it.\n**Model limit** uses the model’s configured output token limit (falling back to `32768` when unset); pick a suggested value or enter any positive integer. Applies only to requests translated from other protocols; native Anthropic Messages requests are unaffected.',
               values: {
                 auto: 'Model limit',
               },
@@ -631,10 +631,10 @@ const en = {
             geminiGenerateContentMissingThoughtSignature: {
               label: 'Missing thought signature',
               description: 'How Gemini `functionCall` turns without a valid `thoughtSignature` are sent upstream',
-              details: 'Applies to both native Gemini requests (for example, after failover strips an upstream-bound signature or when a client sends synthetic tool calls) and cross-protocol translations.\n**Skip sentinel** attaches Google’s official `skip_thought_signature_validator` sentinel to bypass strict signature validation; choose **Omit** for compatible upstreams that reject the sentinel.',
+              details: 'Applies to both native Gemini requests (for example, after failover strips an upstream-bound signature or when a client sends unsigned tool calls) and cross-protocol translations.\n**Inject skip sentinel** sets `thoughtSignature` to Google’s official `skip_thought_signature_validator` value to bypass strict validation; choose **Omit signature** for compatible upstreams that reject that value.',
               values: {
-                'skip-sentinel': 'Skip sentinel',
-                omit: 'Omit',
+                'skip-sentinel': 'Inject skip sentinel',
+                omit: 'Omit signature',
               },
             },
           },

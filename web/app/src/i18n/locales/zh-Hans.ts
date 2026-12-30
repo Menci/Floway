@@ -412,9 +412,9 @@ const zhHansCN = {
             openaiChatCompletionsToolResultMedia: {
               label: '工具结果中的图片与媒体',
               description: '控制 `tool` 消息携带图片等非文本内容时的发送方式',
-              details: '标准 OpenAI Chat Completions 不允许 `tool` 消息直接包含 `image_url`、`file` 或 `input_audio`。\n选择 **移至 user** 会将非文本附件移至紧随其后的 `user` 消息；仅当上游原生支持多模态 `tool` 消息时选择 **保留内联**。',
+              details: '同时作用于原生 OpenAI Chat Completions 请求与跨协议翻译请求。标准 OpenAI Chat Completions 不允许 `tool` 消息直接包含 `image_url`、`file` 或 `input_audio`。\n选择 **移至 user 消息** 会将非文本内容移至紧随工具结果之后的 `user` 消息；仅当上游支持多模态 `tool` 消息时选择 **保留内联**。',
               values: {
-                'hoist-to-user': '移至 user',
+                'hoist-to-user': '移至 user 消息',
                 inline: '保留内联',
               },
             },
@@ -583,8 +583,8 @@ const zhHansCN = {
             },
             anthropicMessagesFallbackMaxTokens: {
               label: '跨协议默认 max_tokens',
-              description: '其他协议请求未指定输出上限、翻译发往 Anthropic Messages 时补全的 `max_tokens`',
-              details: 'Anthropic Messages 强制要求 `max_tokens` 字段，而 OpenAI 与 Gemini 请求经常省略。\n选择 **按模型上限** 时优先读取模型元数据中的 `max_output_tokens`，未设置时回落至 `32768`；也可选择常用值或输入自定义正整数。仅在有非 Anthropic 协议路由至此端点时生效。',
+              description: '其他协议请求未指定输出上限时，翻译至 Anthropic Messages 所补全的 `max_tokens`',
+              details: 'Anthropic Messages 强制要求 `max_tokens` 字段，而 OpenAI 与 Gemini 请求经常省略。\n选择 **按模型上限** 时使用模型配置的“输出 Token”上限（未设置时回退为 `32768`）；也可选择常用值或输入任意正整数。仅在非 Anthropic Messages 请求翻译至此协议时生效。',
               values: {
                 auto: '按模型上限',
               },
@@ -627,9 +627,9 @@ const zhHansCN = {
             geminiGenerateContentMissingThoughtSignature: {
               label: '缺失思考签名',
               description: '发往 Gemini 的 `functionCall` 轮次缺少有效 `thoughtSignature` 时的处理方式',
-              details: '同时适用于原生 Gemini 请求（例如跨上游故障转移剥离原签名，或客户端发送未携带签名的工具调用）与跨协议翻译。\n选择 **跳过校验标记** 会注入 Google 官方的 `skip_thought_signature_validator` 跳过校验；若上游不识别该标记可选择 **省略签名**。',
+              details: '同时作用于原生 Gemini 请求（例如跨上游故障转移剥离了原签名，或客户端发送了未带签名的工具调用）与跨协议翻译请求。\n选择 **注入跳过校验标记** 会写入 Google 官方的 `skip_thought_signature_validator` 占位值以绕过签名校验；若兼容上游拒收该值，可选择 **省略签名**。',
               values: {
-                'skip-sentinel': '跳过校验标记',
+                'skip-sentinel': '注入跳过校验标记',
                 omit: '省略签名',
               },
             },
