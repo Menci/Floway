@@ -28,9 +28,11 @@ import {
   type PluginUsageDisplayItem,
 } from './format';
 import { PluginIssuesExpander } from './issues-expander';
+import { PluginPanelSection } from './panel-section';
 import { usePluginSharedStyles } from './styles';
 import {
   mergePluginDiagnostics,
+  resolvePluginLocalizedText,
   type PluginRuntimeReport,
 } from '@floway-dev/gateway-plugins-shared';
 import { pageNavigation, slideBackNavigation } from '@floway-dev/web-lib';
@@ -86,6 +88,7 @@ export function PluginDetailPage({
   const setPickerScrollTop = usePluginsDataStore(state => state.setPickerScrollTop);
 
   const [busy, setBusy] = useState(false);
+  const [enabling, setEnabling] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [deleteAnchor, setDeleteAnchor] = useState<HTMLElement | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -127,6 +130,7 @@ export function PluginDetailPage({
     language: i18n.language,
     t,
     toasts,
+    preloadPanel: true,
   };
 
   const handleSwitchPlugin = (item: { id: string }) => {
@@ -134,8 +138,15 @@ export function PluginDetailPage({
     void navigate(`/dashboard/admin/plugins/${encodeURIComponent(item.id)}`, pageNavigation);
   };
 
-  const handleToggleEnabled = (enabled: boolean) =>
-    togglePluginEnabled(plugin, enabled, actionContext);
+  const handleToggleEnabled = async (enabled: boolean) => {
+    if (busy) return;
+    if (enabled) setEnabling(true);
+    try {
+      await togglePluginEnabled(plugin, enabled, actionContext);
+    } finally {
+      if (enabled) setEnabling(false);
+    }
+  };
 
   const handleDownload = () => downloadPlugin(plugin, actionContext);
 
@@ -179,6 +190,15 @@ export function PluginDetailPage({
           },
         ]}
       />
+
+      {clientState.syncError !== null && (
+        <MessageBar intent="error">
+          <MessageBarBody>
+            <MessageBarTitle>{t('plugins.syncError.title')}</MessageBarTitle>
+            {t('plugins.syncError.detail', { message: clientState.syncError })}
+          </MessageBarBody>
+        </MessageBar>
+      )}
 
       {error && (
         <OutcomeMessageBar onDismiss={() => setError(null)}>{error}</OutcomeMessageBar>
@@ -270,6 +290,18 @@ export function PluginDetailPage({
         </SettingsExpander>
 
         <PluginIssuesExpander diagnostics={diagnostics} />
+
+        {plugin.enabled && !enabling && plugin.manifest?.contributions.panel !== undefined && (
+          <PluginPanelSection
+            panelTitle={
+              plugin.manifest.contributions.panel.title !== undefined
+                ? resolvePluginLocalizedText(plugin.manifest.contributions.panel.title, i18n.language)
+                : t('plugins.detail.sectionPanel')
+            }
+            pluginId={plugin.id}
+            pluginSha256={plugin.sha256}
+          />
+        )}
 
         <div className={SETTINGS_SECTION_HEADER_CLASS}>
           <SectionHeader level={4} title={t('plugins.detail.sectionActions')} />

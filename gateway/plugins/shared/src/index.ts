@@ -8,6 +8,12 @@ export {
   type HostCompatTable,
   type PluginCompatInput,
 } from './compat.ts';
+export type {
+  PluginControlRoutesAuth,
+  PluginControlRoutesAuthMethod,
+  PluginControlRoutesUser,
+  PluginControlRoutesVars,
+} from './control-routes.ts';
 export { HOST_COMPAT_TABLE } from './host-compat.generated.ts';
 export {
   createHostImport,
@@ -42,17 +48,28 @@ export {
   readUnsupportedManifestSchemaVersion,
   validatePluginContributions,
   type PluginContributions,
+  type PluginContributionsInput,
+  type PluginControlRoutesAuthPolicy,
+  type PluginControlRoutesContribution,
+  type PluginControlRoutesContributionInput,
   type PluginCustomModelMetadataContribution,
   type PluginHostCompat,
   type PluginInternalHostModules,
   type PluginManifest,
   type PluginModelsCatalogContributionEntry,
   type PluginModelsCatalogContributions,
+  type PluginPanelContribution,
   type PluginScheduledJobContribution,
   type PluginServerEntry,
   type PluginUpstreamContribution,
   type PluginWebEntry,
 } from './manifest.ts';
+export type {
+  PluginPanelFetch,
+  PluginPanelLoadContext,
+  PluginPanelLoader,
+  PluginPanelProps,
+} from './panel.ts';
 export {
   arePluginDiagnosticsEqual,
   computePluginOverallStatus,

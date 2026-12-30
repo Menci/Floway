@@ -1939,6 +1939,9 @@ const zhHansCN = {
         usedBy: '引用上游',
         usedByNone: '无',
         issues: '问题',
+        sectionPanel: '面板',
+        panelUnavailableTitle: '面板不可用',
+        panelUnavailableDescription: '由于兼容性或初始化错误，该插件未能加载其面板。',
         sectionActions: '操作',
         downloadDescription: '保存已安装的 `.flwplg` 插件包',
         uninstallUsedBy: '正被 {{upstreams}} 使用',
@@ -1983,6 +1986,7 @@ const zhHansCN = {
       errorBoundary: {
         title: '插件界面渲染失败',
         description: '该插件在渲染配置界面时出现异常。已保存的配置在下方以只读方式展示。',
+        descriptionNoPreview: '该插件在渲染此区域时出现异常。',
       },
       syncError: {
         title: '插件界面同步失败',

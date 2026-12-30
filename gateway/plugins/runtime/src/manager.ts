@@ -680,6 +680,15 @@ export class PluginManager {
     return plugins;
   }
 
+  async getEnabledManifest(
+    pluginId: string,
+    repo: Pick<Repo, 'plugins'>,
+  ): Promise<PluginManifest | null> {
+    const record = await repo.plugins.getById(pluginId);
+    if (record === null || !record.enabled || record.archiveIncompatible) return null;
+    return this.getParsedStoredManifest(record).manifest;
+  }
+
   async readArchive(
     pluginId: string,
     repo: Pick<Repo, 'plugins'>,

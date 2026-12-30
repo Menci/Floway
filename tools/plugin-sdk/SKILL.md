@@ -1,6 +1,6 @@
 ---
 name: floway-plugin
-description: Build, validate, update SDK versions, and deploy Floway `.flwplg` plugins (upstreams, custom model metadata enrichers, models catalog transforms/formatters, and scheduled jobs) with `@floway-dev/plugin-sdk`.
+description: Build, validate, update SDK versions, and deploy Floway `.flwplg` plugins (upstreams, custom model metadata enrichers, models catalog transforms/formatters, scheduled jobs, control-plane routes, and detail panels) with `@floway-dev/plugin-sdk`.
 ---
 
 # Floway Plugin Development
@@ -18,9 +18,10 @@ description: Build, validate, update SDK versions, and deploy Floway `.flwplg` p
    - **Custom model metadata plugin** (`contributions.customModelMetadata`): server-only enricher for `custom` upstream `/models` discovery (raw `/models` fields, limits/modalities/pricing, KV caching).
    - **Models catalog plugin** (`contributions.modelsCatalog`): data-plane model transformation (filtering, reordering, or modifying metadata) and/or custom response formatting (server-only; omit `web` when no dashboard UI is needed).
    - **Scheduled jobs plugin** (`contributions.scheduledJobs`): interval-based background jobs, job IDs, intervals, and KV/file persistence (server-only; `web` optional).
-   - **Combined plugin**: declares any combination of `contributions.upstreams`, `contributions.customModelMetadata`, `contributions.modelsCatalog`, and `contributions.scheduledJobs` and types `setup(ctx: ServerPluginContext<...>)`.
+   - **Control-plane routes & detail panel plugin** (`contributions.controlRoutes` / `contributions.panel`): custom authenticated HTTP endpoints under `/api/plugins/<pluginId>/ext/*`, `ctx.kv` / `ctx.files` storage, and optional detail-page UI panel.
+   - **Combined plugin**: declares any combination of contributions and types `setup(ctx: ServerPluginContext<...>)` / `setup(ctx: WebPluginContext<...>)`.
    Do not ask for `FLOWAY_ADMIN_KEY` or deployment confirmation yet.
-3. **Scaffold, implement, and verify locally:** Run `floway-plugin init` (or author a minimal server-only `floway.plugin.ts` + `src/server/index.ts` with `tsconfig.json` extending `@floway-dev/plugin-sdk/tsconfig.json`), write `FLOWAY_URL=<FLOWAY_URL>` to `.env` (leave `FLOWAY_ADMIN_KEY=` blank), implement the plugin, and pass `pnpm run typecheck`, `pnpm run build`, and `pnpm run check` with 0 errors.
+3. **Scaffold, implement, and verify locally:** Run `floway-plugin init` (currently scaffolds an upstream starter template — for non-upstream plugins, replace the generated `floway.plugin.ts` and `src/` files or author a minimal project), write `FLOWAY_URL=<FLOWAY_URL>` to `.env` (leave `FLOWAY_ADMIN_KEY=` blank), implement the plugin, and pass `pnpm run typecheck`, `pnpm run build`, and `pnpm run check` with 0 errors.
 4. **Offer deployment safely:** Only after `check` passes, ask whether to install/update the `.flwplg` onto `<FLOWAY_URL>`. Prefer asking the user to fill `FLOWAY_ADMIN_KEY` into `.env` themselves (then run `pnpm run upload:dry-run` and `pnpm run upload`) or upload `.flwplg` in the Floway Plugins page, rather than pasting keys in chat. Never log, echo, or commit `.env`.
 
 ## Bootstrap
@@ -107,8 +108,8 @@ export const setup = (ctx: ServerPluginContext): void => {
 - **`@floway-dev/plugin-sdk` is config-time / type-only in plugin code**: import runtime helpers (`defineFlowayPlugin`, `HOST_*_MODULE_LEVELS`) ONLY in `floway.plugin.ts`. Inside `src/server/*` and `src/web/*`, use `import type { ... } from '@floway-dev/plugin-sdk'` exclusively — value imports from `@floway-dev/plugin-sdk` are rejected at build time.
 - **Web Standard APIs only**: never import `node:*` or `cloudflare:*` builtins; private npm packages are bundled automatically.
 - **Two-level host module exposure (`standard` vs `internal`)**: inspect `node_modules/@floway-dev/plugin-sdk/tsconfig.json`, `HOST_SERVER_MODULE_LEVELS`, `HOST_WEB_MODULE_LEVELS`, and `host-compat.json` for whitelisted host modules and `.d.ts` APIs; non-whitelisted `@floway-dev/*` imports fail at build time.
-  - **Prefer `standard` host modules first**: they represent the lower-friction plugin surface (`@floway-dev/pipeline`, `@floway-dev/protocols/*`, `@floway-dev/translate*`, `@floway-dev/upstream*`, `@floway-dev/pricing`, `@floway-dev/json-shared`, `@floway-dev/web-*`, `hono`, `zod`, `react`, etc.). **`standard` is NOT a stability or backwards-compatibility guarantee** — Floway core freely breaks any module without retaining legacy shims.
-  - **Opt into `internal` host modules only when needed**: deeper host modules (`@floway-dev/gateway-repo`, `@floway-dev/gateway-runtime`, `@floway-dev/http`, `@floway-dev/platform`) churn more often with internal host refactors. To use any `internal` module, list every imported specifier explicitly in `internalHostModules.server` / `internalHostModules.web` in `floway.plugin.ts` (unused or undeclared `internal` entries fail `build`; undeclared `internal` imports also fail `check` and runtime loading), and isolate calls to `internal` modules behind a small adapter file in your plugin so future host updates are easy to adapt.
+  - **Prefer `standard` host modules first**: they represent the lower-friction plugin surface (`@floway-dev/pipeline`, `@floway-dev/protocols/*`, `@floway-dev/translate*`, `@floway-dev/upstream*`, `@floway-dev/pricing`, `@floway-dev/json-shared`, `@floway-dev/plugin-contracts`, `@floway-dev/web-*`, `hono`, `hono/client`, `zod`, `react`, etc.). **`standard` is NOT a stability or backwards-compatibility guarantee** — Floway core freely breaks any module without retaining legacy shims.
+  - **Opt into `internal` host modules only when needed**: deeper host modules (`@floway-dev/gateway-repo`, `@floway-dev/gateway-runtime`, `@floway-dev/http`, `@floway-dev/platform`) churn more often with internal host refactors. To use any `internal` module at runtime, list every imported specifier explicitly in `internalHostModules.server` / `internalHostModules.web` in `floway.plugin.ts` (unused or undeclared `internal` entries fail `build`; undeclared `internal` imports also fail `check` and runtime loading), and isolate calls to `internal` modules behind a small adapter file in your plugin so future host updates are easy to adapt.
 - **Namespaced contribution IDs**: third-party upstream kinds, models catalog contribution IDs, and scheduled job IDs MUST be namespaced as `<pluginId>:<slug>` (for example, `acme.my-plugin:my-upstream`, `acme.catalog-curator:tenant-transform`, or `acme.my-plugin:sync`) so they never collide with future Floway built-ins or other plugins. Use a bare built-in slug ONLY for `contributions.upstreams` when intentionally replacing an existing built-in upstream, paired with `overridesBuiltin: true`.
 - **Custom upstream model metadata enricher (`contributions.customModelMetadata`)**:
   - Singleton per plugin: declare `contributions.customModelMetadata: {}` (requires a `server` entry; operators select the plugin by its `id` / localized `name`) and register the enricher once in `setup(ctx: ServerPluginContext)` via `ctx.registerCustomModelMetadata(enricher)`.
@@ -117,7 +118,7 @@ export const setup = (ctx: ServerPluginContext): void => {
 - **Pricing & modality cheat-sheet**:
   - `@floway-dev/pricing`: `tokenBasePricing` and `tokenPricingEntry` take USD per 1,000,000 tokens and divide internally (never pre-wrap with `perMillionTokenRates`); `parseNonNegativeDecimalString` accepts decimal strings including scientific notation (`"2.5e-6"`) and rejects JS numbers, whitespace, or bare `".5"`/`"2."`.
   - `@floway-dev/upstream-shared`: set `generation` and call `reconcileGenerationForEndpoints(generation, endpoints)` ONLY when `model.kind === 'generation'` (never attach `generation` to embedding/transcription models).
-- **Models catalog contributions (`contributions.modelsCatalog`)**: distinct from an upstream provider's `catalogMode`. Server plugins may declare non-empty `contributions.modelsCatalog.transforms` and/or `contributions.modelsCatalog.formatters` (requires `server`, `web` may be omitted; each entry is `{ id: '<pluginId>:<slug>', order?: number }` with integer `order`, default `0`, ties broken lexicographically by `id`) and register matching handlers in `setup(ctx: ModelsCatalogPluginContext)` (or `ServerPluginContext` when also registering upstreams or scheduled jobs) via `ctx.registerModelsTransform(id, transform)` and `ctx.registerModelsFormatter(id, formatter)`:
+- **Models catalog contributions (`contributions.modelsCatalog`)**: distinct from an upstream provider's `catalogMode`. Server plugins may declare non-empty `contributions.modelsCatalog.transforms` and/or `contributions.modelsCatalog.formatters` (requires `server`, `web` may be omitted; each entry is `{ id: '<pluginId>:<slug>', order?: number }` with integer `order`, default `0`, ties broken lexicographically by `id`) and register matching handlers in `setup(ctx: ModelsCatalogPluginContext)` (or `ServerPluginContext` when also registering upstreams, scheduled jobs, or control routes) via `ctx.registerModelsTransform(id, transform)` and `ctx.registerModelsFormatter(id, formatter)`:
   - **Transform routes (6 data-plane routes; NOT `/api/models`)**: `GET /v1/models`, `GET /models`, `GET /v1beta/models`, `GET /azure-api.codex/models`, `GET /v1beta/models/:modelId`, and `GET /v1/models/:modelId`. Dashboard control-plane `GET /api/models` is unaffected.
   - **Formatter routes (4 list routes only; NOT `:modelId`)**: `GET /v1/models`, `GET /models`, `GET /v1beta/models`, and `GET /azure-api.codex/models`. Single-model routes (`:modelId`) run transforms only.
   - **Execution order & `ModelsCatalogEntry` handoff**: formatters are tested in `(order, id)` order ahead of built-in formatters (Gemini, Codex, Pi, OMP, TypeSafe, Claude Code, and the default OpenAI/Anthropic superset, which run as ordinary lower-priority built-in formatters); `match(ctx)` MUST return a synchronous `boolean` (non-boolean returns, including `async match()`, throw). The catalog is loaded once into `ModelsCatalogEntry` rows (`{ model: Readonly<PublicModel>, contributions: readonly ModelsCatalogContribution[] }`, where each contribution carries `{ upstream: CatalogUpstreamMeta, model: Readonly<UpstreamModel> }` — for real models, every contributing upstream row; for aliases, the flattened narrowed caller-reachable target contributions; empty `[]` for synthetic entries added by a transform). Transforms run sequentially in `(order, id)` order over `readonly ModelsCatalogEntry[]` and may filter, reorder, transform `entry.model`, or synthesize new entries with `contributions: []`. The single winning formatter receives the transformed `readonly ModelsCatalogEntry[]` directly (`format(entries, ctx)`) and may apply client-specific filtering or read `entry.contributions` just like built-in Gemini and Codex formatters.
@@ -184,8 +185,139 @@ export const setup = (ctx: ServerPluginContext): void => {
     ctx.registerScheduledJob('acme.snapshot-cron:rollup', runRollup);
   };
   ```
+- **Control-plane extension routes (`contributions.controlRoutes`)**: server plugins can expose custom authenticated HTTP APIs under `/api/plugins/<pluginId>/ext` and `/api/plugins/<pluginId>/ext/*` by declaring `contributions.controlRoutes` (`{ auth?: 'admin' | 'authenticated' }`, defaulting to `'admin'` — unauthenticated routes are not supported; requires a `server` entry) and calling `ctx.registerControlRoutes(createRoutes(ctx))` once during `setup(ctx)` (`ServerPluginContext`).
+  - Type caller identity at the **standard tier** (zero `internalHostModules` needed) with `new Hono<{ Variables: PluginControlRoutesVars }>()` from `@floway-dev/plugin-sdk`: `c.get('auth')` returns frozen `{ user: { id, username, email, isAdmin }, authMethod, apiKeyId }`.
+  - Floway isolates extension sub-apps: `c.env` is `undefined`, raw Floway/credential headers (`x-floway-session`, `x-floway-admin-key`, `authorization`, `proxy-authorization`, `x-api-key`, `x-goog-api-key`, `api-key`, `cookie`, `set-cookie`) and the `?key=` query param are stripped before dispatch, and raw `AuthVars` slots (`user`, `apiKey`, `sessionId`, `authMethod`, `clientSettings`) are not forwarded.
+  - Host auth runs BEFORE lazy plugin activation: `'admin'` requires direct admin auth (dashboard session or `x-floway-admin-key`, rejecting non-admins and API-key-authenticated admins with `403`); `'authenticated'` allows any authenticated control-plane user. Base path `/api/plugins/<pluginId>/ext` is stripped so `/` matches both `/ext` and `/ext/`, and `/items` matches `/ext/items`.
+  - Error JSON convention: return `c.json({ error: 'message' }, status)` so error payloads match `@floway-dev/web-lib`'s `errorMessageFromPayload`; unhandled `Error` throws produce a 500 `internal_error` JSON envelope.
+- **Detail-page UI panel (`contributions.panel`)**: web plugins can render a custom section on their plugin detail page (`/dashboard/admin/plugins/<pluginId>`) by declaring `contributions.panel` (`{ title?: PluginLocalizedText }`; requires a `web` entry) and calling `ctx.registerPanel({ component, load? })` once during `setup(ctx)` (`WebPluginContext`).
+  - **Pre-commit initial data loading (`load`)**: ALWAYS load initial panel data inside `load({ pluginId, apiBase, fetch, signal })` rather than a post-mount `useEffect` so the host preloads data before committing route navigation (and before revealing the panel on enable toggle) and renders the panel populated on frame 1 with zero empty-to-populated flashes. Forward `signal` to `fetch(..., { signal })` so cancelled navigations abort cleanly; thrown errors are isolated inside `PluginErrorBoundary` without blocking the host's admin controls.
+  - The host passes `PluginPanelProps<TData>`: `{ pluginId, apiBase, fetch, initialData }`, where `apiBase` is `/api/plugins/<encodedPluginId>/ext` and `initialData` is the resolved value returned by `load` (`undefined` when `load` is omitted).
+  - `fetch` (both in `load` and on `props.fetch`) is restricted to same-origin requests under `apiBase` (throwing on cross-origin or out-of-scope URLs), attaches `x-floway-session`, preserves `Request` headers, and does **not** log the operator out if a plugin endpoint returns `401`.
+  - **Layout contract**: the host renders `<SectionHeader level={4} title={...} />` and mounts the panel component directly inside `<div className={SETTINGS_PAGE_CLASS}>` wrapped only in `PluginErrorBoundary` (zero extra DOM wrappers). Return a fragment (`<>...</>`) of `SettingsCard`, `SettingsExpander`, or `Panel` blocks directly.
+  - **Typed RPC & i18n**: use `hc<AppType>(apiBase, { fetch })` from `hono/client` for end-to-end typed requests, and bind `createTypedTranslation<FlattenCatalog<typeof localeEn>>(pluginLocaleNamespace(pluginId))` from `@floway-dev/web-i18n` for compile-time key/interpolation validation (prevents `alwaysFormat: true` runtime throws when numeric placeholders are unformatted).
 - **Web UI & i18n**: use `@floway-dev/web-winui` (`fluentComponents`) and `@floway-dev/web-ui`. UnoCSS generates `web/style.css` automatically, `.svg` imports inline automatically, and `src/web/locales/{en,zh-Hans}.ts` must stay structurally aligned. For namespaced upstream kinds (`<pluginId>:<slug>`), bind translations to the dedicated namespace via `createTypedTranslation<FlattenCatalog<typeof localeEn>>(upstreamVendorLocaleNamespace(kind))` and read local keys such as `t('editor.baseUrl')`.
-- **Localized manifest text (`PluginLocalizedText`) & short description**: `name`, `description`, and `contributions.upstreams[].displayName` in `floway.plugin.ts` accept either a non-empty plain string or an inline BCP-47 locale map (`{ en: '...', 'zh-Hans': '...' }`, requiring a non-empty `en` fallback). Prefer `{ en, 'zh-Hans' }` maps for descriptive UI copy (especially `description` and translated plugin or upstream labels), while plain strings remain ideal for proper nouns and brand names. Keep `description` very short (half a line to one line) because Floway renders `version | author | description` inline on each plugin card.
+- **Localized manifest text (`PluginLocalizedText`) & short description**: `name`, `description`, `contributions.upstreams[].displayName`, and `contributions.panel.title` in `floway.plugin.ts` accept either a non-empty plain string or an inline BCP-47 locale map (`{ en: '...', 'zh-Hans': '...' }`, requiring a non-empty `en` fallback). Prefer `{ en, 'zh-Hans' }` maps for descriptive UI copy (especially `description`, translated plugin/upstream labels, and panel section titles), while plain strings remain ideal for proper nouns and brand names. Keep `description` very short (half a line to one line) because Floway renders `version | author | description` inline on each plugin card.
+
+## Minimal `controlRoutes` + `panel` Example
+
+```ts
+// floway.plugin.ts
+import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';
+
+export default defineFlowayPlugin({
+  id: 'acme.ops-console',
+  name: 'Ops Console',
+  version: '0.1.0',
+  description: {
+    en: 'Operational notes backed by scoped KV',
+    'zh-Hans': '基于隔离 KV 的运维备注面板',
+  },
+  contributions: {
+    controlRoutes: { auth: 'admin' },
+    panel: { title: { en: 'Ops Console', 'zh-Hans': '运维控制台' } },
+  },
+  server: { entry: './src/server/index.ts' },
+  web: {
+    entry: './src/web/index.tsx',
+    locales: { en: './src/web/locales/en.ts', 'zh-Hans': './src/web/locales/zh-Hans.ts' },
+  },
+});
+```
+
+```ts
+// src/server/index.ts
+import { Hono } from 'hono';
+import type { PluginControlRoutesVars, ServerPluginContext } from '@floway-dev/plugin-sdk';
+
+export const createRoutes = (ctx: ServerPluginContext) =>
+  new Hono<{ Variables: PluginControlRoutesVars }>()
+    .get('/status', async c => {
+      const { user, authMethod } = c.get('auth');
+      const count = (await ctx.kv.get<number>('hits'))?.value ?? 0;
+      return c.json({ operator: user.username, authMethod, count });
+    })
+    .post('/hit', async c => {
+      const count = await ctx.kv.increment('hits', 1);
+      if (count < 1) return c.json({ error: 'Invalid counter state' }, 400);
+      return c.json({ count });
+    });
+
+export type OpsConsoleApp = ReturnType<typeof createRoutes>;
+
+export const setup = (ctx: ServerPluginContext): void => {
+  ctx.registerControlRoutes(createRoutes(ctx));
+};
+```
+
+```ts
+// src/web/locales/en.ts (keep src/web/locales/zh-Hans.ts structurally identical)
+export default {
+  actions: { hit: 'Record Hit' },
+  status: { title: 'Request Counter', count: 'Hits: {{count, number}}' },
+} as const;
+```
+
+```tsx
+// src/web/index.tsx
+import { hc } from 'hono/client';
+import { useMemo, useState } from 'react';
+
+import type {
+  PluginPanelLoadContext,
+  PluginPanelProps,
+  WebPluginContext,
+} from '@floway-dev/plugin-sdk';
+import { createTypedTranslation, pluginLocaleNamespace, type FlattenCatalog } from '@floway-dev/web-i18n';
+import { SettingsCard } from '@floway-dev/web-ui';
+import { Button } from '@floway-dev/web-winui';
+import type { OpsConsoleApp } from '../server/index.ts';
+import type localeEn from './locales/en.ts';
+
+interface OpsConsoleStatus {
+  readonly count: number;
+}
+
+const { useTranslation } = createTypedTranslation<FlattenCatalog<typeof localeEn>>(
+  pluginLocaleNamespace('acme.ops-console'),
+);
+
+const loadOpsConsole = async ({ apiBase, fetch, signal }: PluginPanelLoadContext): Promise<OpsConsoleStatus> => {
+  const client = hc<OpsConsoleApp>(apiBase, { fetch });
+  const res = await client.status.$get(undefined, { init: { signal } });
+  if (!res.ok) throw new Error(`Failed to load ops console status (HTTP ${res.status})`);
+  return await res.json();
+};
+
+function OpsConsolePanel({ apiBase, fetch, initialData }: PluginPanelProps<OpsConsoleStatus>) {
+  const { t } = useTranslation();
+  const client = useMemo(() => hc<OpsConsoleApp>(apiBase, { fetch }), [apiBase, fetch]);
+  const [count, setCount] = useState(initialData.count);
+
+  return (
+    <>
+      <SettingsCard
+        action={
+          <Button onClick={() => void client.hit.$post().then(async res => {
+            if (res.ok) setCount((await res.json()).count);
+          })}>
+            {t('actions.hit')}
+          </Button>
+        }
+        description={t('status.count', { count })}
+        header={t('status.title')}
+      />
+    </>
+  );
+}
+
+export const setup = (ctx: WebPluginContext): void => {
+  ctx.registerPanel({
+    load: loadOpsConsole,
+    component: OpsConsolePanel,
+  });
+};
+```
 
 ## Minimal Server-Only `modelsCatalog` Example
 

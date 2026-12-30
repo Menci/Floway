@@ -16,6 +16,7 @@ import { pageFrameTransitionClass, usePageFrames } from '../components/page-fram
 import { Sidebar } from '../components/sidebar/nav';
 import { usePaneSlide } from '../components/sidebar/pane-slide';
 import { useTranslation } from '../i18n/translation';
+import '../plugins/panel-driver';
 import '../upstreams';
 import { useAuthStore } from '../stores/auth-store';
 import type { Route } from './+types/dashboard';

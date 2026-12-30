@@ -4,10 +4,17 @@ import type {
 } from '@floway-dev/gateway-data-plane/models-catalog';
 import type {
   PluginBaseContext,
+  PluginPanelLoader,
+  PluginPanelProps,
   PluginScheduledJobHandler,
   PluginServerContext,
 } from '@floway-dev/gateway-plugins-shared';
 import type { CustomModelMetadataEnricher } from '@floway-dev/upstream-custom-shared';
+
+export interface PluginControlRoutesAppLike {
+  readonly fetch: (request: Request) => Response | Promise<Response>;
+  readonly routes: readonly unknown[];
+}
 
 export interface UpstreamPluginContext<TRegistration = unknown> extends PluginServerContext {
   readonly registerUpstream: (registration: TRegistration) => void;
@@ -22,6 +29,16 @@ export interface ServerPluginContext<TUpstreamRegistration = unknown>
   extends UpstreamPluginContext<TUpstreamRegistration>, ModelsCatalogPluginContext {
   readonly registerCustomModelMetadata: (enricher: CustomModelMetadataEnricher) => void;
   readonly registerScheduledJob: (id: string, handler: PluginScheduledJobHandler) => void;
+  readonly registerControlRoutes: (app: PluginControlRoutesAppLike) => void;
+}
+
+export type PluginPanelComponent<TData = unknown> =
+  | ((props: PluginPanelProps<TData>) => unknown)
+  | (new (props: PluginPanelProps<TData>) => unknown);
+
+export interface PluginPanelRegistration<TData = unknown> {
+  readonly component: PluginPanelComponent<TData>;
+  readonly load?: PluginPanelLoader<TData>;
 }
 
 export interface UpstreamWebPluginContext<TRegistration = unknown> extends PluginBaseContext {
@@ -29,4 +46,6 @@ export interface UpstreamWebPluginContext<TRegistration = unknown> extends Plugi
 }
 
 export interface WebPluginContext<TUpstreamRegistration = unknown>
-  extends UpstreamWebPluginContext<TUpstreamRegistration> {}
+  extends UpstreamWebPluginContext<TUpstreamRegistration> {
+  readonly registerPanel: <TData = undefined>(registration: PluginPanelRegistration<TData>) => void;
+}

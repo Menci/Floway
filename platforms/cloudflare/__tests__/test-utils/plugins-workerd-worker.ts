@@ -388,7 +388,7 @@ const createApiKey = async (env: RunnerEnv, name: string): Promise<string> => {
   return body.key;
 };
 
-const THIRD_PARTY_ARCHIVE_KEYS = new Set(['acme', 'beta', 'gamma', 'delta', 'crasher', 'vendorEnricher', 'cron']);
+const THIRD_PARTY_ARCHIVE_KEYS = new Set(['acme', 'beta', 'gamma', 'delta', 'crasher', 'vendorEnricher', 'opsConsole', 'cron']);
 
 const fetchSubject = async (
   env: RunnerEnv,
@@ -869,6 +869,60 @@ export const customModelMetadataLazyAndKvPersistenceInWorkerd = {
     const secondById = new Map(secondList.data.data.map(m => [m.upstreamModelId as string, m]));
     assert.deepEqual(secondById.get('acme/nova-pro')?.display_name, 'Acme Nova Pro (hit)');
     assert.deepEqual(secondById.get('acme/nova-pro')?.limits, { max_context_window_tokens: 200_000 });
+  },
+};
+
+export const controlRoutesSanitizedAndKvPersistsAcrossLruEvictionInWorkerd = {
+  async test(_ctrl: unknown, env: RunnerEnv): Promise<void> {
+    await fetchSubject(env, '/__test/reset-all');
+    const archives = loadArchiveMap(env);
+
+    const opsReport = await uploadPlugin(env, archives.opsConsole!);
+    assert.equal(opsReport.status, 'active');
+    assert.equal(opsReport.serverStatus, 'standby');
+    await uploadPlugin(env, archives.acme!);
+    await uploadPlugin(env, archives.beta!);
+
+    let { data: state } = await fetchSubjectJson<{ activePlugins: string[] }>(env, '/__test/state');
+    assert.deepEqual(state.activePlugins, []);
+
+    const created = await fetchSubjectJson<{ version: number }>(env, '/api/plugins/acme.ops-console/ext/note', {
+      method: 'POST',
+      headers: adminHeaders({ 'content-type': 'application/json' }),
+      body: JSON.stringify({ text: 'persisted-across-lru' }),
+    });
+    assert.equal(created.status, 201, created.text);
+    assert.equal(created.data.version, 1);
+
+    assert.equal((await fetchSubject(env, '/api/upstreams/blueprint?kind=example.acme:acme', { headers: adminHeaders() })).status, 200);
+    assert.equal((await fetchSubject(env, '/api/upstreams/blueprint?kind=example.beta:beta', { headers: adminHeaders() })).status, 200);
+    ({ data: state } = await fetchSubjectJson<{ activePlugins: string[] }>(env, '/__test/state'));
+    assert.equal(state.activePlugins.includes('acme.ops-console'), false, `expected LRU eviction: ${JSON.stringify(state.activePlugins)}`);
+
+    const readAfterEviction = await fetchSubjectJson<{
+      envIsUndefined: boolean;
+      operator: string;
+      adminKeyStripped: boolean;
+      traceId: string | null;
+      text: string;
+      version: number;
+    }>(
+      env,
+      '/api/plugins/acme.ops-console/ext/note',
+      { headers: adminHeaders({ 'x-trace-id': 'workerd-trace' }) },
+    );
+    assert.equal(readAfterEviction.status, 200, readAfterEviction.text);
+    assert.deepEqual(readAfterEviction.data, {
+      envIsUndefined: true,
+      operator: 'admin',
+      adminKeyStripped: true,
+      traceId: 'workerd-trace',
+      text: 'persisted-across-lru',
+      version: 1,
+    });
+    ({ data: state } = await fetchSubjectJson<{ activePlugins: string[] }>(env, '/__test/state'));
+    assert.equal(state.activePlugins.includes('acme.ops-console'), true);
+    assert.ok(state.activePlugins.length <= 2);
   },
 };
 
