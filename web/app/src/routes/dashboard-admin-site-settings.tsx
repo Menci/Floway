@@ -8,7 +8,7 @@ import { api, callApi } from '../api/client';
 import { getClientSettings, putGlobalClientSettings } from '../api/client-settings';
 import { getSingleSignOn, type SingleSignOnSettings } from '../api/single-sign-on';
 import { getSiteSettings, putSiteSettings } from '../api/site-settings';
-import { codexPreviewFromModelsResult, type CodexModelsPreview } from '../components/client-settings/codex-auto-approval-card';
+import { modelCatalogPreviewFromResult, type ModelCatalogPreview } from '../components/client-settings/cards';
 import { ClientSettingsSection } from '../components/client-settings/section';
 import { ClientSettingsSectionHeader } from '../components/client-settings/section-header';
 import type { GroupOption } from '../components/groups/field';
@@ -57,17 +57,17 @@ interface LoaderData {
   clientSettingsError: string | null;
   singleSignOn: { settings: SingleSignOnSettings; groups: GroupOption[] } | null;
   singleSignOnError: string | null;
-  codexPreview?: CodexModelsPreview | undefined;
+  modelsPreview?: ModelCatalogPreview | undefined;
 }
 
-export async function clientLoader(): Promise<LoaderData> {
-  await requireDashboardAdmin();
+export async function clientLoader({ request }: Route.ClientLoaderArgs): Promise<LoaderData> {
+  await requireDashboardAdmin(request);
   const [siteResult, clientSettingsResult, singleSignOnResult, groupsResult, modelsResult] = await Promise.all([
     getSiteSettings(),
     getClientSettings(),
     getSingleSignOn(),
     callApi(() => api.api.groups.$get()),
-    callApi(() => api.api.models.$get({ query: {} })),
+    callApi(() => api.api.models.$get({ query: { include_unlisted: 'true' } })),
   ]);
   return {
     siteName: siteResult.error ? null : siteResult.data.site_name,
@@ -87,7 +87,7 @@ export async function clientLoader(): Promise<LoaderData> {
       })),
     },
     singleSignOnError: singleSignOnResult.error?.message ?? groupsResult.error?.message ?? null,
-    codexPreview: codexPreviewFromModelsResult(modelsResult),
+    modelsPreview: modelCatalogPreviewFromResult(modelsResult),
   };
 }
 
@@ -309,8 +309,8 @@ export default function DashboardAdminSiteSettings({ loaderData }: Route.Compone
           ? <OutcomeMessageBar>{loaderData.clientSettingsError}</OutcomeMessageBar>
           : loaderData.globalClientSettings !== null && (
             <ClientSettingsSection
-              codexPreview={loaderData.codexPreview}
               initialSettings={loaderData.globalClientSettings}
+              modelsPreview={loaderData.modelsPreview}
               onSave={async next => {
                 const res = await putGlobalClientSettings(next);
                 return res.error ? res : { data: res.data.global };

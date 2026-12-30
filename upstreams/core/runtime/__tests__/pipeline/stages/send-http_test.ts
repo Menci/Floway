@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import type { HttpCaptureRecorder, HttpTransportFailure } from '../../../src/http/types.ts';
-import type { OutboundHttpRawResponse } from '../../../src/pipeline/http.ts';
+import type { OutboundHttpResponse } from '../../../src/pipeline/http.ts';
 import { upstreamSpace } from '../../../src/pipeline/space.ts';
 import { sendHttpStage } from '../../../src/pipeline/stages/send-http.ts';
 import {
@@ -31,12 +31,12 @@ const SEND_HTTP_REQUEST_SPEC = {
 } as const;
 
 const SEND_HTTP_RESPONSE_SPEC = {
-  'outbound.http.raw': required,
+  'outbound.http.response': required,
   'outbound.dialStartedAt': optional,
 } as const;
 
 describe('sendHttpStage', () => {
-  test('dials outbound.http.* request into outbound.http.raw + dialStartedAt and hands off claimed body without double-cancelling', async () => {
+  test('dials outbound.http.* request into outbound.http.response + dialStartedAt and hands off claimed body without double-cancelling', async () => {
     expect(sendHttpStage.name).toBe('upstream:send-http');
 
     const captureEvents: string[] = [];
@@ -84,14 +84,14 @@ describe('sendHttpStage', () => {
       }),
       onResponse: async (res, host) => {
         expect(typeof res['outbound.dialStartedAt']).toBe('number');
-        expect(res['outbound.http.raw'].ok).toBe(true);
-        if (!res['outbound.http.raw'].ok) return;
+        expect(res['outbound.http.response'].ok).toBe(true);
+        if (!res['outbound.http.response'].ok) return;
 
-        expect(res['outbound.http.raw'].value.head.status).toBe(201);
-        expect(getHeader(res['outbound.http.raw'].value.head.headers, 'content-type')).toBe('application/json');
-        expect(getHeaders(res['outbound.http.raw'].value.head.headers, 'set-cookie')).toEqual(['a=1', 'b=2']);
+        expect(res['outbound.http.response'].value.head.status).toBe(201);
+        expect(getHeader(res['outbound.http.response'].value.head.headers, 'content-type')).toBe('application/json');
+        expect(getHeaders(res['outbound.http.response'].value.head.headers, 'set-cookie')).toEqual(['a=1', 'b=2']);
 
-        const rawBody = res['outbound.http.raw'].value.body;
+        const rawBody = res['outbound.http.response'].value.body;
         expect(rawBody).not.toBeNull();
         if (rawBody === null) return;
         expect(isStream(rawBody)).toBe(true);
@@ -152,8 +152,8 @@ describe('sendHttpStage', () => {
         },
       }),
       onResponse: (res, _host, cancel) => {
-        expect(res['outbound.http.raw'].ok).toBe(true);
-        if (!res['outbound.http.raw'].ok || res['outbound.http.raw'].value.body === null) return;
+        expect(res['outbound.http.response'].ok).toBe(true);
+        if (!res['outbound.http.response'].ok || res['outbound.http.response'].value.body === null) return;
         cancel();
       },
     });
@@ -172,7 +172,7 @@ describe('sendHttpStage', () => {
     const failAfterSendStage = defineStep({
       name: 'test:fail-after-send',
       response: {
-        needs: { 'outbound.http.raw': required<Result<OutboundHttpRawResponse, HttpTransportFailure>>() },
+        needs: { 'outbound.http.response': required<Result<OutboundHttpResponse, HttpTransportFailure>>() },
       },
       execute: async (req, scope) => {
         await scope.next(req);
@@ -255,9 +255,9 @@ describe('sendHttpStage', () => {
         },
       }),
     });
-    expect(nullRun.response['outbound.http.raw'].ok).toBe(true);
-    if (nullRun.response['outbound.http.raw'].ok) {
-      expect(nullRun.response['outbound.http.raw'].value.body).toBeNull();
+    expect(nullRun.response['outbound.http.response'].ok).toBe(true);
+    if (nullRun.response['outbound.http.response'].ok) {
+      expect(nullRun.response['outbound.http.response'].value.body).toBeNull();
     }
     expect(nullCaptureEvents).toEqual(['response:204', 'finish']);
 
@@ -310,8 +310,8 @@ describe('sendHttpStage', () => {
       }),
       signal: abortController.signal,
       onResponse: async (res, host) => {
-        if (!res['outbound.http.raw'].ok || res['outbound.http.raw'].value.body === null) return;
-        for await (const item of host.open(res['outbound.http.raw'].value.body)) {
+        if (!res['outbound.http.response'].ok || res['outbound.http.response'].value.body === null) return;
+        for await (const item of host.open(res['outbound.http.response'].value.body)) {
           abortItems.push(item);
         }
       },
@@ -357,8 +357,8 @@ describe('sendHttpStage', () => {
         },
       }),
       onResponse: async (res, host) => {
-        if (!res['outbound.http.raw'].ok || res['outbound.http.raw'].value.body === null) return;
-        for await (const item of host.open(res['outbound.http.raw'].value.body)) {
+        if (!res['outbound.http.response'].ok || res['outbound.http.response'].value.body === null) return;
+        for await (const item of host.open(res['outbound.http.response'].value.body)) {
           errItems.push(item);
         }
       },
@@ -408,8 +408,8 @@ describe('sendHttpStage', () => {
         },
       }),
       onResponse: async (res, host) => {
-        if (!res['outbound.http.raw'].ok || res['outbound.http.raw'].value.body === null) return;
-        for await (const item of host.open(res['outbound.http.raw'].value.body)) {
+        if (!res['outbound.http.response'].ok || res['outbound.http.response'].value.body === null) return;
+        for await (const item of host.open(res['outbound.http.response'].value.body)) {
           strayAbortItems.push(item);
         }
       },
@@ -441,12 +441,12 @@ describe('sendHttpStage', () => {
     });
 
     expect(typeof failoverRun.response['outbound.dialStartedAt']).toBe('number');
-    expect(failoverRun.response['outbound.http.raw']).toEqual({
+    expect(failoverRun.response['outbound.http.response']).toEqual({
       ok: false,
       error: { kind: 'transport', error: failoverError },
     });
-    if (!failoverRun.response['outbound.http.raw'].ok && failoverRun.response['outbound.http.raw'].error.kind === 'transport') {
-      expect(failoverRun.response['outbound.http.raw'].error.error).toBe(failoverError);
+    if (!failoverRun.response['outbound.http.response'].ok && failoverRun.response['outbound.http.response'].error.kind === 'transport') {
+      expect(failoverRun.response['outbound.http.response'].error.error).toBe(failoverError);
     }
 
     const configError = new NonFailoverConfigError('invalid proxy key');
@@ -501,7 +501,7 @@ describe('sendHttpStage', () => {
 
     expect(fetcherCalled).toBe(false);
     expect('outbound.dialStartedAt' in preRun.response).toBe(false);
-    expect(preRun.response['outbound.http.raw']).toEqual({
+    expect(preRun.response['outbound.http.response']).toEqual({
       ok: false,
       error: { kind: 'aborted', reason: preReason },
     });
@@ -541,7 +541,7 @@ describe('sendHttpStage', () => {
     });
 
     expect(typeof midRun.response['outbound.dialStartedAt']).toBe('number');
-    expect(midRun.response['outbound.http.raw']).toEqual({
+    expect(midRun.response['outbound.http.response']).toEqual({
       ok: false,
       error: { kind: 'aborted', reason: midReason },
     });

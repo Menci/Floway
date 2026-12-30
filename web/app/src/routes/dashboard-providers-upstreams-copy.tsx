@@ -43,8 +43,8 @@ const copyableRecord = (source: UpstreamRecord, name: string, hue: number): Upst
   return upstreamWebRegistry.get(source.kind).cloneForCopy(source, base) as UpstreamRecord;
 };
 
-export async function clientLoader({ params }: Route.ClientLoaderArgs) {
-  await requireDashboardAdmin();
+export async function clientLoader({ params, request }: Route.ClientLoaderArgs) {
+  await requireDashboardAdmin(request);
   const [sourceResult, aux, upstreamsResult] = await Promise.all([
     callApi(() => api.api.upstreams[':id'].$get({ param: { id: params.id } })),
     loadEditorAux(),

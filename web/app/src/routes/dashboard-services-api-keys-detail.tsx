@@ -44,8 +44,8 @@ const buildDetailEntry = (paramKeyId: string | undefined, keys: ApiKey[] | null)
   };
 };
 
-export async function clientLoader() {
-  requireDashboardSession();
+export async function clientLoader({ request }: Route.ClientLoaderArgs) {
+  requireDashboardSession(request);
   return null;
 }
 

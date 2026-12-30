@@ -4,15 +4,20 @@
 // (`getCompiledDataPlane()` for reads and `rebuildCompiledDataPlane()` when
 // plugins update `upstreamRegistry`).
 
+import { openaiAudioSpeechRoute } from './audio/openai-audio-speech/index.ts';
 import { openaiAudioTranscriptionsRoute } from './audio/openai-audio-transcriptions/index.ts';
 import {
   anthropicMessagesCountTokensRoute,
   anthropicMessagesRoute,
 } from './chat/anthropic-messages/index.ts';
 import { geminiGenerateContentRoute } from './chat/gemini-generate-content/index.ts';
-import { openaiChatCompletionsRoute } from './chat/openai-chat-completions/index.ts';
+import {
+  openaiChatCompletionsRoute,
+  openaiChatCompletionsSubRequestPipeline,
+} from './chat/openai-chat-completions/index.ts';
 import {
   openaiResponsesCompactRoute,
+  openaiResponsesInputTokensRoute,
   openaiResponsesRoute,
 } from './chat/openai-responses/index.ts';
 import { openaiResponsesWebSocketPipeline } from './chat/openai-responses/websocket/index.ts';
@@ -30,6 +35,7 @@ import {
 } from './common/index.ts';
 import { openaiCompletionsRoute } from './completions/openai-completions/index.ts';
 import {
+  decisionSubRequestPipeline,
   geminiDecisionsRoute,
   openAiDecisionsRoute,
   typesafeSystemOneRoute,
@@ -81,6 +87,7 @@ type PreflightRequestSpec =
 const PREFLIGHT_REQUEST_SPECS: Readonly<Record<ProtocolOp, PreflightRequestSpec>> = {
   openaiChatCompletions: GATEWAY_TARGET_REQUEST,
   openaiResponses: { ...GATEWAY_TARGET_REQUEST, action: required },
+  openaiResponsesInputTokens: GATEWAY_TARGET_REQUEST,
   anthropicMessages: { ...GATEWAY_TARGET_REQUEST, anthropicBeta: required },
   anthropicMessagesCountTokens: { ...GATEWAY_TARGET_REQUEST, anthropicBeta: required },
   geminiGenerateContent: GATEWAY_TARGET_REQUEST,
@@ -89,6 +96,7 @@ const PREFLIGHT_REQUEST_SPECS: Readonly<Record<ProtocolOp, PreflightRequestSpec>
   openaiEmbeddings: GATEWAY_TARGET_REQUEST,
   openaiImagesGenerations: GATEWAY_TARGET_REQUEST,
   openaiImagesEdits: GATEWAY_TARGET_REQUEST,
+  openaiAudioSpeech: GATEWAY_TARGET_REQUEST,
   openaiAudioTranscriptions: GATEWAY_TARGET_REQUEST,
   rerank: GATEWAY_TARGET_REQUEST,
   decision: GATEWAY_TARGET_REQUEST,
@@ -120,6 +128,8 @@ const compileHttpRoute = (route: GatewayHttpRoute): CompiledGatewayHttpRoute => 
 const compileAllDataPlanePipelines = () => ({
   subRequests: {
     alphaSearch: compile(alphaSearchSubRequestPipeline),
+    decision: compile(decisionSubRequestPipeline),
+    openaiChatCompletions: compile(openaiChatCompletionsSubRequestPipeline),
     openaiImagesEdits: compile(openaiImagesEditsSubRequestPipeline),
     openaiImagesGenerations: compile(openaiImagesGenerationsSubRequestPipeline),
   },
@@ -130,6 +140,7 @@ const compileAllDataPlanePipelines = () => ({
     openaiChatCompletions: compileHttpRoute(openaiChatCompletionsRoute),
     openaiResponses: compileHttpRoute(openaiResponsesRoute),
     openaiResponsesCompact: compileHttpRoute(openaiResponsesCompactRoute),
+    openaiResponsesInputTokens: compileHttpRoute(openaiResponsesInputTokensRoute),
     anthropicMessages: compileHttpRoute(anthropicMessagesRoute),
     anthropicMessagesCountTokens: compileHttpRoute(anthropicMessagesCountTokensRoute),
     geminiGenerateContent: compileHttpRoute(geminiGenerateContentRoute),
@@ -137,6 +148,7 @@ const compileAllDataPlanePipelines = () => ({
     openaiCompletions: compileHttpRoute(openaiCompletionsRoute),
     openaiImagesGenerations: compileHttpRoute(openaiImagesGenerationsRoute),
     openaiImagesEdits: compileHttpRoute(openaiImagesEditsRoute),
+    openaiAudioSpeech: compileHttpRoute(openaiAudioSpeechRoute),
     openaiAudioTranscriptions: compileHttpRoute(openaiAudioTranscriptionsRoute),
     cohereV1Rerank: compileHttpRoute(cohereV1RerankRoute),
     cohereV2Rerank: compileHttpRoute(cohereV2RerankRoute),
@@ -196,6 +208,16 @@ const UPSTREAM_BRANCH_SPECS_BY_OP: UpstreamBranchSpecMap = {
       stages: [createUpstreamBranchDispatchStage('openaiResponses')],
     }),
     requestKeys: OPENAI_RESPONSES_REQUEST_KEYS,
+  },
+  openaiResponsesInputTokens: {
+    pipeline: compose({
+      name: 'gateway:openai-responses-input-tokens:upstream-branch',
+      spaces: [upstreamSpace, protocolOpSpaces.openaiResponsesInputTokens],
+      request: STANDARD_UPSTREAM_BRANCH_REQUEST,
+      response: OPERATION_RESPONSE,
+      stages: [createUpstreamBranchDispatchStage('openaiResponsesInputTokens')],
+    }),
+    requestKeys: STANDARD_REQUEST_KEYS,
   },
   anthropicMessages: {
     pipeline: compose({
@@ -274,6 +296,16 @@ const UPSTREAM_BRANCH_SPECS_BY_OP: UpstreamBranchSpecMap = {
       request: STANDARD_UPSTREAM_BRANCH_REQUEST,
       response: OPERATION_RESPONSE,
       stages: [createUpstreamBranchDispatchStage('openaiImagesEdits')],
+    }),
+    requestKeys: STANDARD_REQUEST_KEYS,
+  },
+  openaiAudioSpeech: {
+    pipeline: compose({
+      name: 'gateway:openai-audio-speech:upstream-branch',
+      spaces: [upstreamSpace, protocolOpSpaces.openaiAudioSpeech],
+      request: STANDARD_UPSTREAM_BRANCH_REQUEST,
+      response: OPERATION_RESPONSE,
+      stages: [createUpstreamBranchDispatchStage('openaiAudioSpeech')],
     }),
     requestKeys: STANDARD_REQUEST_KEYS,
   },

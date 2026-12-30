@@ -3,7 +3,6 @@ import {
   createEncodeProtocolResponseStage,
   createReadHttpRequestStage,
   createResolveCandidatesStage,
-  encodeHttpStage,
   gatewaySpace,
   INBOUND_HTTP_RESPONSE,
   runFailoverStage,
@@ -15,6 +14,7 @@ import {
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
 } from '../../common/index.ts';
+import { openaiResponsesInputTokensTarget } from '../../openai-responses/target.ts';
 import {
   projectGeminiGenerateContentAffinityIngress,
   unwrapGeminiGenerateContentAffinity,
@@ -54,11 +54,11 @@ export const geminiGenerateContentCountTokensPipeline = compose({
   stages: [
     createReadHttpRequestStage(GEMINI_COUNT_TOKENS_PAYLOAD_SPILL_SCHEMA),
     parseGeminiGenerateContentCountTokensHttpStage,
-    encodeHttpStage,
     encodeGeminiGenerateContentCountTokensResponseStage,
     createResolveCandidatesStage({
       kind: 'generation',
-      supports: candidate => geminiGenerateContentCountTokensTargetPicker.canServe(candidate.model.endpoints),
+      supports: candidate =>
+        geminiGenerateContentCountTokensTargetPicker.canServe(candidate.upstream.kind, candidate.model.endpoints),
       missingModelError: geminiGenerateContentMissingModelError,
       unsupportedModelError: geminiGenerateContentUnsupportedModelError('countTokens'),
     }),
@@ -73,6 +73,7 @@ export const geminiGenerateContentCountTokensPipeline = compose({
     }),
     routeGeminiGenerateContentCountTokensTargetStage.to({
       self: geminiGenerateContentCountTokensTarget,
+      openaiResponses: openaiResponsesInputTokensTarget,
       anthropicMessages: anthropicMessagesCountTokensTarget,
     }),
   ],

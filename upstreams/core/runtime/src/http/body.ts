@@ -37,29 +37,34 @@ const toOwnedBytes = (bytes: Uint8Array): Uint8Array<ArrayBuffer> => {
   return copy;
 };
 
-export const formatBufferedBodySnippet = (
-  body: BufferedHttpBody,
-  maxChars = 1024,
+export const DEFAULT_BODY_SNIPPET_MAX_CHARS = 1024;
+export const EMPTY_BODY_SNIPPET = '<empty>';
+
+export const formatBodyTextSnippet = (
+  text: string,
+  maxChars = DEFAULT_BODY_SNIPPET_MAX_CHARS,
 ): string => {
-  let text: string;
-  switch (body.kind) {
-  case 'none':
-    return '<empty>';
-  case 'text':
-    text = body.text;
-    break;
-  case 'bytes':
-    text = forgivingUtf8Decoder.decode(body.bytes);
-    break;
-  case 'json':
-    text = JSON.stringify(body.value);
-    break;
-  }
-  if (text.length === 0) return '<empty>';
+  if (text.length === 0) return EMPTY_BODY_SNIPPET;
   if (text.length > maxChars) {
     return `${text.slice(0, maxChars)}...[truncated]`;
   }
   return text;
+};
+
+export const formatBufferedBodySnippet = (
+  body: BufferedHttpBody,
+  maxChars = DEFAULT_BODY_SNIPPET_MAX_CHARS,
+): string => {
+  switch (body.kind) {
+  case 'none':
+    return EMPTY_BODY_SNIPPET;
+  case 'text':
+    return formatBodyTextSnippet(body.text, maxChars);
+  case 'bytes':
+    return formatBodyTextSnippet(forgivingUtf8Decoder.decode(body.bytes), maxChars);
+  case 'json':
+    return formatBodyTextSnippet(JSON.stringify(body.value), maxChars);
+  }
 };
 
 // Lossless HTTP body decoding preserving raw JSON numbers (`JSON.rawJSON`)

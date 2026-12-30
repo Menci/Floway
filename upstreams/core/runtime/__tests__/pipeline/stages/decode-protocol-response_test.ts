@@ -26,7 +26,6 @@ import {
   createDecodeOpenAIResponsesStage,
   createDecodeProtocolResponseStage,
 } from '../../../src/pipeline/stages/decode-protocol-response.ts';
-import { readHttpResponseStage } from '../../../src/pipeline/stages/read-http-response.ts';
 import { sendHttpStage } from '../../../src/pipeline/stages/send-http.ts';
 import {
   runPipeline,
@@ -38,7 +37,9 @@ import { HTTP_TRANSPORT_FAILURE, HttpTransportError } from '@floway-dev/http';
 import { createLazyText, isRawNumber, type LazyTextBlobStore } from '@floway-dev/json-shared';
 import {
   compose,
+  createStream,
   defineStep,
+  err,
   getHeader,
   getHeaders,
   isStream,
@@ -95,7 +96,6 @@ const defaultPipelines = {
     stages: [
       createPrepareStage('openaiChatCompletions'),
       createDecodeProtocolResponseStage('openaiChatCompletions'),
-      readHttpResponseStage,
       sendHttpStage,
     ],
   }),
@@ -107,7 +107,6 @@ const defaultPipelines = {
     stages: [
       createPrepareStage('openaiResponses'),
       createDecodeOpenAIResponsesStage(),
-      readHttpResponseStage,
       sendHttpStage,
     ],
   }),
@@ -119,7 +118,6 @@ const defaultPipelines = {
     stages: [
       createPrepareStage('geminiGenerateContent'),
       createDecodeProtocolResponseStage('geminiGenerateContent'),
-      readHttpResponseStage,
       sendHttpStage,
     ],
   }),
@@ -131,7 +129,6 @@ const defaultPipelines = {
     stages: [
       createPrepareStage('geminiGenerateContentCountTokens'),
       createDecodeProtocolResponseStage('geminiGenerateContentCountTokens'),
-      readHttpResponseStage,
       sendHttpStage,
     ],
   }),
@@ -143,7 +140,6 @@ const defaultPipelines = {
     stages: [
       createPrepareStage('openaiCompletions'),
       createDecodeProtocolResponseStage('openaiCompletions'),
-      readHttpResponseStage,
       sendHttpStage,
     ],
   }),
@@ -155,7 +151,6 @@ const defaultPipelines = {
     stages: [
       createPrepareStage('openaiEmbeddings'),
       createDecodeProtocolResponseStage('openaiEmbeddings'),
-      readHttpResponseStage,
       sendHttpStage,
     ],
   }),
@@ -167,7 +162,6 @@ const defaultPipelines = {
     stages: [
       createPrepareStage('openaiImagesGenerations'),
       createDecodeProtocolResponseStage('openaiImagesGenerations'),
-      readHttpResponseStage,
       sendHttpStage,
     ],
   }),
@@ -179,7 +173,6 @@ const defaultPipelines = {
     stages: [
       createPrepareStage('openaiImagesEdits'),
       createDecodeProtocolResponseStage('openaiImagesEdits'),
-      readHttpResponseStage,
       sendHttpStage,
     ],
   }),
@@ -191,7 +184,6 @@ const defaultPipelines = {
     stages: [
       createPrepareStage('openaiAudioTranscriptions'),
       createDecodeProtocolResponseStage('openaiAudioTranscriptions'),
-      readHttpResponseStage,
       sendHttpStage,
     ],
   }),
@@ -203,7 +195,6 @@ const defaultPipelines = {
     stages: [
       createPrepareStage('rerank'),
       createDecodeProtocolResponseStage('rerank'),
-      readHttpResponseStage,
       sendHttpStage,
     ],
   }),
@@ -215,7 +206,6 @@ const defaultPipelines = {
     stages: [
       createPrepareStage('decision'),
       createDecodeProtocolResponseStage('decision'),
-      readHttpResponseStage,
       sendHttpStage,
     ],
   }),
@@ -227,14 +217,13 @@ const defaultPipelines = {
     stages: [
       createPrepareStage('alphaSearch'),
       createDecodeProtocolResponseStage('alphaSearch'),
-      readHttpResponseStage,
       sendHttpStage,
     ],
   }),
 };
 
 describe('createDecodeProtocolResponseStage', () => {
-  test('composes pipelines with and without inbound headers contravariantly into UpstreamPipelineMap and exposes head on response while consuming outbound.http.framed', async () => {
+  test('composes pipelines with and without inbound headers contravariantly into UpstreamPipelineMap and exposes head on response while consuming outbound.http.response', async () => {
     const pipelines = {
       openaiChatCompletions: compose({
         name: 'test:with-inbound-chat',
@@ -244,7 +233,6 @@ describe('createDecodeProtocolResponseStage', () => {
         stages: [
           createPrepareStage('openaiChatCompletions'),
           createDecodeProtocolResponseStage('openaiChatCompletions'),
-          readHttpResponseStage,
           sendHttpStage,
         ],
       }),
@@ -256,7 +244,6 @@ describe('createDecodeProtocolResponseStage', () => {
         stages: [
           createPrepareStage('openaiResponses'),
           createDecodeOpenAIResponsesStage(),
-          readHttpResponseStage,
           sendHttpStage,
         ],
       }),
@@ -268,7 +255,6 @@ describe('createDecodeProtocolResponseStage', () => {
         stages: [
           createPrepareStage('anthropicMessages'),
           createDecodeProtocolResponseStage('anthropicMessages'),
-          readHttpResponseStage,
           sendHttpStage,
         ],
       }),
@@ -280,7 +266,6 @@ describe('createDecodeProtocolResponseStage', () => {
         stages: [
           createPrepareStage('anthropicMessagesCountTokens'),
           createDecodeProtocolResponseStage('anthropicMessagesCountTokens'),
-          readHttpResponseStage,
           sendHttpStage,
         ],
       }),
@@ -316,7 +301,6 @@ describe('createDecodeProtocolResponseStage', () => {
         observeHeadStage,
         createPrepareStage('openaiChatCompletions'),
         createDecodeProtocolResponseStage('openaiChatCompletions'),
-        readHttpResponseStage,
         sendHttpStage,
       ],
     });
@@ -339,8 +323,7 @@ describe('createDecodeProtocolResponseStage', () => {
       }),
       {
         onResponse: async (res, host) => {
-          expect('outbound.http.framed' in res).toBe(false);
-          expect('outbound.http.raw' in res).toBe(false);
+          expect('outbound.http.response' in res).toBe(false);
           expect(res.response.ok).toBe(true);
           if (!res.response.ok) return;
           expect(res.response.value.head.status).toBe(200);
@@ -454,7 +437,6 @@ describe('createDecodeProtocolResponseStage', () => {
       stages: [
         createPrepareStage('anthropicMessages'),
         createDecodeProtocolResponseStage('anthropicMessages'),
-        readHttpResponseStage,
         sendHttpStage,
       ],
     });
@@ -558,7 +540,6 @@ describe('createDecodeProtocolResponseStage', () => {
             }
           },
         }),
-        readHttpResponseStage,
         sendHttpStage,
       ],
     });
@@ -660,7 +641,6 @@ describe('createDecodeProtocolResponseStage', () => {
             });
           },
         }),
-        readHttpResponseStage,
         sendHttpStage,
       ],
     });
@@ -1114,7 +1094,6 @@ describe('createDecodeProtocolResponseStage', () => {
       stages: [
         createPrepareStage('anthropicMessages'),
         createDecodeProtocolResponseStage('anthropicMessages'),
-        readHttpResponseStage,
         sendHttpStage,
       ],
     });
@@ -1785,6 +1764,8 @@ describe('createDecodeProtocolResponseStage', () => {
     expect(scalarCaptureEvents).toEqual(['response:200', 'cancel']);
 
     // 3. Unexpected 200 non-SSE on stream-only op -> returns transport OperationError wrapping UpstreamContractError with bounded body snippet + real 2xx head
+    let htmlPulls = 0;
+    let htmlCancelled = false;
     const streamHtmlRun = await runPipeline(
       defaultPipelines.openaiChatCompletions,
       {
@@ -1794,14 +1775,33 @@ describe('createDecodeProtocolResponseStage', () => {
       },
       stubUpstreamServices({
         http: {
-          fetcher: () => async () => new Response(`<html>${'E'.repeat(2048)}</html>`, {
-            status: 200,
-            headers: { 'content-type': 'text/html', 'x-stream-html': 'h-1' },
-          }),
+          fetcher: () => async () => new Response(
+            new ReadableStream<Uint8Array>({
+              pull(ctrl) {
+                htmlPulls += 1;
+                if (htmlPulls === 1) {
+                  ctrl.enqueue(textEncoder.encode(`<html>${'E'.repeat(1024)}`));
+                } else if (htmlPulls <= 100) {
+                  ctrl.enqueue(textEncoder.encode('E'.repeat(1024)));
+                } else {
+                  ctrl.close();
+                }
+              },
+              cancel() {
+                htmlCancelled = true;
+              },
+            }, { highWaterMark: 0 }),
+            {
+              status: 200,
+              headers: { 'content-type': 'text/html', 'x-stream-html': 'h-1' },
+            },
+          ),
         },
       }),
     );
 
+    expect(htmlPulls).toBeLessThan(10);
+    expect(htmlCancelled).toBe(true);
     expect(streamHtmlRun.response.response.ok).toBe(false);
     if (!streamHtmlRun.response.response.ok) {
       expect(streamHtmlRun.response.response.error.kind).toBe('transport');
@@ -2193,5 +2193,83 @@ describe('createDecodeProtocolResponseStage', () => {
 
     expect(getSpy).toHaveBeenCalledTimes(0);
     expect(getStreamSpy).toHaveBeenCalledTimes(0);
+  });
+
+  test('streams non-SSE 2xx bodies lazily via rawStream without buffering', async () => {
+    let pulledChunks = 0;
+    const rawStreamPipeline = compose({
+      name: 'test:raw-stream-decode',
+      spaces: [upstreamSpace, protocolOpSpaces.geminiGenerateContent],
+      request: UPSTREAM_REQUEST,
+      response: OPERATION_RESPONSE,
+      stages: [
+        createPrepareStage('geminiGenerateContent'),
+        createDecodeProtocolResponseStage('geminiGenerateContent', {
+          rawStream: ({ scope, body }) => {
+            if (body === null) return ok(createStream(scope, () => (async function* () {})()));
+            const stream = createStream(scope, producer => (async function* () {
+              const reader = producer.open(body);
+              try {
+                for await (const item of reader) {
+                  if (!item.ok) {
+                    yield err<OperationStreamError>({ kind: 'transport', error: item.error });
+                    return;
+                  }
+                  const text = new TextDecoder().decode(item.value);
+                  yield ok({
+                    candidates: [{ content: { role: 'model', parts: [{ text }] }, finishReason: 'STOP' }],
+                  });
+                }
+              } finally {
+                reader.discard();
+              }
+            })(), { moveResources: [body] });
+            return ok(stream);
+          },
+        }),
+        sendHttpStage,
+      ],
+    });
+
+    const receivedTexts: string[] = [];
+    await runPipeline(
+      rawStreamPipeline,
+      {
+        upstream: stubUpstreamSnapshot(),
+        model: stubUpstreamModel(),
+        payload: { contents: [{ role: 'user', parts: [{ text: 'hi' }] }] },
+      },
+      stubUpstreamServices({
+        http: {
+          fetcher: () => async () => new Response(
+            new ReadableStream<Uint8Array>({
+              pull(ctrl) {
+                pulledChunks += 1;
+                if (pulledChunks === 1) ctrl.enqueue(textEncoder.encode('chunk-1'));
+                else if (pulledChunks === 2) ctrl.enqueue(textEncoder.encode('chunk-2'));
+                else ctrl.close();
+              },
+            }, { highWaterMark: 0 }),
+            { status: 200, headers: { 'content-type': 'application/octet-stream' } },
+          ),
+        },
+      }),
+      {
+        onResponse: async (res, host) => {
+          expect(pulledChunks).toBe(0);
+          expect(res.response.ok).toBe(true);
+          if (!res.response.ok) return;
+          for await (const item of host.open(res.response.value.body)) {
+            if (item.ok && 'candidates' in item.value) {
+              const part = item.value.candidates?.[0]?.content?.parts?.[0];
+              if (part && 'text' in part && typeof part.text === 'string') {
+                receivedTexts.push(part.text);
+              }
+            }
+          }
+        },
+      },
+    );
+    expect(receivedTexts).toEqual(['chunk-1', 'chunk-2']);
   });
 });

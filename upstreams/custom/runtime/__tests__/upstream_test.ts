@@ -67,7 +67,7 @@ const runCustomPipeline = async <Op extends ProtocolOp>(
 };
 
 describe('customUpstreamRegistration', () => {
-  test('exposes all 14 custom pipelines on customUpstreamRegistration.pipelines', () => {
+  test('exposes all 15 custom pipelines on customUpstreamRegistration.pipelines', () => {
     expect(Object.keys(customUpstreamRegistration.pipelines).sort()).toEqual([
       'alphaSearch',
       'anthropicMessages',
@@ -75,6 +75,7 @@ describe('customUpstreamRegistration', () => {
       'decision',
       'geminiGenerateContent',
       'geminiGenerateContentCountTokens',
+      'openaiAudioSpeech',
       'openaiAudioTranscriptions',
       'openaiChatCompletions',
       'openaiCompletions',
@@ -82,6 +83,7 @@ describe('customUpstreamRegistration', () => {
       'openaiImagesEdits',
       'openaiImagesGenerations',
       'openaiResponses',
+      'openaiResponsesInputTokens',
       'rerank',
     ]);
   });
@@ -407,9 +409,13 @@ describe('customUpstreamRegistration', () => {
       if (path === '/v1/responses') {
         return sseResponse('event: response.completed\ndata: {"type":"response.completed","sequence_number":0,"response":{"id":"r1","object":"response","created_at":1,"status":"completed","model":"echo","output":[]}}\n\n');
       }
+      if (path === '/v1/responses/input_tokens') return jsonResponse({ object: 'response.input_tokens', input_tokens: 7 });
       if (path === '/v1/messages') return sseResponse('event: message_stop\ndata: {"type":"message_stop"}\n\n');
       if (path === '/v1/messages/count_tokens') return jsonResponse({ input_tokens: 1 });
       if (path === '/v1/embeddings') return jsonResponse({ object: 'list', data: [], model: 'echo' });
+      if (path === '/v1/audio/speech') {
+        return new Response(new Uint8Array([0x49, 0x44, 0x33]), { status: 200, headers: { 'content-type': 'audio/mpeg' } });
+      }
       throw new Error(`Unhandled fetch ${url}`);
     };
 
@@ -466,17 +472,43 @@ describe('customUpstreamRegistration', () => {
       fetcher,
     );
     expect(countRes.response.ok).toBe(true);
+    const responsesCountRes = await runCustomPipeline(
+      'openaiResponsesInputTokens',
+      { 'inbound.http.headers': [], upstream: snapshot, model: model!, payload: { input: [{ type: 'message', role: 'user', content: 'hi' }] } },
+      fetcher,
+    );
+    expect(responsesCountRes.response.ok).toBe(true);
+    if (responsesCountRes.response.ok) {
+      expect(responsesCountRes.response.value.body).toEqual({ object: 'response.input_tokens', input_tokens: 7 });
+    }
     await runCustomPipeline(
       'openaiEmbeddings',
       { 'inbound.http.headers': [], upstream: snapshot, model: model!, payload: { input: 'hi' } },
       fetcher,
     );
+    const speechChunks: Uint8Array[] = [];
+    await runCustomPipeline(
+      'openaiAudioSpeech',
+      { 'inbound.http.headers': [], upstream: snapshot, model: model!, payload: { input: 'hello', voice: 'alloy' } },
+      fetcher,
+      async (res, host) => {
+        expect(res.response.ok && isStream(res.response.value.body)).toBe(true);
+        if (!res.response.ok) return;
+        for await (const item of host.open(res.response.value.body)) {
+          expect(item.ok).toBe(true);
+          if (item.ok && item.value.kind === 'audio') speechChunks.push(item.value.chunk);
+        }
+      },
+    );
+    expect(speechChunks).toEqual([new Uint8Array([0x49, 0x44, 0x33])]);
 
     expect(bodies['/v1/chat/completions']!.stream).toBe(true);
     expect(bodies['/v1/responses']!.stream).toBe(true);
     expect(bodies['/v1/messages']!.stream).toBe(true);
+    expect('stream' in bodies['/v1/responses/input_tokens']!).toBe(false);
     expect('stream' in bodies['/v1/messages/count_tokens']!).toBe(false);
     expect('stream' in bodies['/v1/embeddings']!).toBe(false);
+    expect(bodies['/v1/audio/speech']).toEqual({ input: 'hello', voice: 'alloy', model: 'echo' });
     expect(betas['/v1/messages']).toBe('context-1m,advanced-tool-use');
     expect(betas['/v1/messages/count_tokens']).toBe('context-1m,advanced-tool-use');
     expect(betas['/v1/chat/completions']).toBeNull();

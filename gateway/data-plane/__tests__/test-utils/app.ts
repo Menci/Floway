@@ -3,6 +3,7 @@ import { cors } from 'hono/cors';
 import { HTTPException } from 'hono/http-exception';
 import { logger } from 'hono/logger';
 
+import { resetModelsCatalogRegistryForTesting } from '../../src/models/registry.ts';
 import { resetCompiledDataPlaneForTesting } from '../../src/pipelines/compiled.ts';
 import { mountDataPlane } from '../../src/routes.ts';
 import { refreshModels } from '@floway-dev/gateway-catalog';
@@ -31,6 +32,9 @@ const createDataPlaneTestApp = () => {
 
 const harness = createAppTestHarness({
   app: createDataPlaneTestApp(),
+  onReset: () => {
+    resetModelsCatalogRegistryForTesting();
+  },
   refreshUpstreamModels: refreshModels,
 });
 

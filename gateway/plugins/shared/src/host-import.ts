@@ -12,14 +12,11 @@
 //   `internalHostModules` in the plugin manifest.
 
 import type { PluginSide } from './report.ts';
+import type { PluginBaseContext } from '@floway-dev/plugin-contracts';
 
 export type HostModuleLevel = 'standard' | 'internal';
 
 export type HostImportFn = (specifier: string) => Readonly<Record<string, unknown>>;
-
-export interface PluginBaseContext {
-  readonly pluginId: string;
-}
 
 export interface PluginModule<TContext extends PluginBaseContext = PluginBaseContext> {
   readonly setup: (ctx: TContext) => void | Promise<void>;
@@ -72,6 +69,7 @@ export const HOST_SERVER_MODULE_LEVELS = {
   '@floway-dev/json-shared': 'standard',
   '@floway-dev/pipeline': 'standard',
   '@floway-dev/platform': 'internal',
+  '@floway-dev/plugin-contracts': 'standard',
   '@floway-dev/pricing': 'standard',
   '@floway-dev/protocols/anthropic-messages': 'standard',
   '@floway-dev/protocols/common': 'standard',
@@ -106,6 +104,7 @@ export const HOST_SERVER_MODULE_SPECIFIERS = Object.keys(
 ) as readonly HostServerModuleSpecifier[];
 
 export const HOST_WEB_MODULE_LEVELS = {
+  '@floway-dev/plugin-contracts': 'standard',
   '@floway-dev/pricing': 'standard',
   '@floway-dev/upstream-shared': 'standard',
   '@floway-dev/upstream-web': 'standard',

@@ -1,7 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
-  serializeBufferedHttpResponseBody,
   type GatewayServices,
   type InboundHttpRequestBody,
 } from '../../../../src/pipelines/common/index.ts';
@@ -10,6 +9,7 @@ import {
   createTestPipelineEnv,
   makeTestUpstreamModel,
   rawHttpBodyFromInboundBody,
+  readInboundHttpResponseText,
   withUpstreamHandlers,
 } from '../../common/test-fixtures.ts';
 import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-catalog';
@@ -17,6 +17,7 @@ import type { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import {
   createLocalWebSearchStub,
+  DEFAULT_WEB_SEARCH_CONFIG,
   type WebSearchBackendRequest,
   type WebSearchFetchPageRequest,
 } from '@floway-dev/gateway-web-search/testing';
@@ -35,7 +36,6 @@ import {
 import type {
   AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
-import { serializeSseFrame } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentPayload,
   GeminiGenerateContentResult,
@@ -45,6 +45,7 @@ import type {
   OpenAIChatCompletionsPayloadEx,
   OpenAIChatCompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-chat-completions';
+import { withMockedFetch } from '@floway-dev/test-utils';
 import {
   operationOk,
   type OperationStreamError,
@@ -52,7 +53,6 @@ import {
 } from '@floway-dev/upstream';
 import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
 
-const textDecoder = new TextDecoder();
 const jsonBody = (value: unknown): InboundHttpRequestBody => ({ kind: 'json', value });
 const PNG_1X1_BYTES = decodeCanonicalBase64(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
@@ -113,17 +113,8 @@ const runGeminiHttpEntry = async (
   }, services);
 
   const res = await call;
-  let bodyText: string;
   const { head, body } = res['inbound.http.response'];
-  if (body.kind === 'sse') {
-    const parts: string[] = [];
-    for await (const item of host.open(body.stream)) {
-      if (item.ok) parts.push(serializeSseFrame(item.value));
-    }
-    bodyText = parts.join('');
-  } else {
-    bodyText = textDecoder.decode(serializeBufferedHttpResponseBody(body) ?? new Uint8Array(0));
-  }
+  const bodyText = await readInboundHttpResponseText(host, body);
   host.cancel(call);
   host.close();
   await Promise.allSettled(bg);
@@ -717,26 +708,27 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
         },
       },
     }, async () => {
+      const nativeTools = [{ googleSearch: { searchTypes: { webSearch: {}, imageSearch: { future: true } } } }];
       const nativeRes = await runGeminiHttpEntry(services, {
         url: 'http://localhost/v1beta/models/gemini-native:generateContent',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
-          tools: [{ googleSearch: {} }],
+          tools: nativeTools,
         }),
       });
       expect(nativeRes.status).toBe(200);
-      expect(observedPayloads[0]?.tools).toEqual([{ googleSearch: {} }]);
+      expect(observedPayloads[0]?.tools).toEqual(nativeTools);
 
       const shimmedRes = await runGeminiHttpEntry(services, {
         url: 'http://localhost/v1beta/models/gemini-shimmed:generateContent',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
-          tools: [{ googleSearch: {} }],
+          tools: [{ googleSearch: { searchTypes: { imageSearch: null } } }],
           toolConfig: { includeServerSideToolInvocations: true },
         }),
       });
       expect(shimmedRes.status).toBe(200);
-      expect(observedPayloads[1]?.tools?.[0]?.functionDeclarations?.[0]?.name).toBe('google_search');
+      expect(observedPayloads[1]?.tools?.flatMap(t => t.functionDeclarations?.map(f => f.name) ?? [])).toEqual(['google_search']);
       const shimmedBody = JSON.parse(shimmedRes.bodyText) as GeminiGenerateContentResult;
       expect(shimmedBody.candidates?.[0]?.content?.parts?.map(p =>
         p.toolCall ? `call:${p.toolCall.toolType}` : p.toolResponse ? `resp:${p.toolResponse.toolType}` : p.text)).toEqual([
@@ -769,6 +761,33 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
     });
   });
 
+  it.each([
+    { key: 'webSearch', value: false },
+    { key: 'imageSearch', value: true },
+    { key: 'imageSearch', value: [] },
+  ])('rejects a non-object searchTypes.$key ($value) before model dispatch', async ({ key, value }) => {
+    const env = createTestPipelineEnv();
+    await seedUpstream(env.repo, makeUpstreamRecord(), [
+      makeTestUpstreamModel({ id: 'chat', endpoints: { openaiChatCompletions: {} } }),
+    ]);
+    const unexpected = vi.fn(async (): Promise<never> => { throw new Error('Unexpected request'); });
+    const res = await withUpstreamHandlers({
+      custom: { openaiChatCompletions: unexpected },
+    }, async () => await withMockedFetch(unexpected, async () => await runGeminiHttpEntry(env.services, {
+      url: 'http://localhost/v1beta/models/chat:generateContent',
+      body: jsonBody({
+        contents: [{ role: 'user', parts: [{ text: 'Search' }] }],
+        tools: [{ googleSearch: { searchTypes: { [key]: value } } }],
+      }),
+    })));
+    expect(unexpected).not.toHaveBeenCalled();
+    expect(res.status).toBe(400);
+    expect(JSON.parse(res.bodyText)).toMatchObject({
+      error: { status: 'INVALID_ARGUMENT', message: expect.stringContaining(`tools[0].googleSearch.searchTypes.${key}`) },
+    });
+    expect(await env.repo.webSearchUsage.listAll()).toEqual([]);
+  });
+
   it('rejects malformed googleSearch tool config with 400 and lets unshimmed sibling tools fail at translation', async () => {
     const env = createTestPipelineEnv();
     await seedUpstream(env.repo, makeUpstreamRecord(), [
@@ -798,13 +817,17 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
     });
   });
 
-  it('registers separate google_image_search tool, injects WebP thumbnails into context, and replays them from thoughtSignature without refetching', async () => {
+  // https://docs.tavily.com/documentation/api-reference/endpoint/search
+  // https://docs.tavily.com/documentation/api-reference/endpoint/extract
+  it('replays WebP thumbnails without refetching and dispatches image, web and URL calls through Tavily', async () => {
     const env = createTestPipelineEnv();
     await seedUpstream(env.repo, makeUpstreamRecord(), [
       makeTestUpstreamModel({ id: 'deepseek-v4.1-flash', endpoints: { openaiChatCompletions: {} } }),
     ]);
 
-    const imageSearchCalls: WebSearchBackendRequest[] = [];
+    await env.repo.webSearchConfig.save({ ...DEFAULT_WEB_SEARCH_CONFIG, backend: 'tavily', tavily: { apiKey: 'test' } });
+    const requests: Request[] = [];
+    const page = 'https://paris.example.com/eiffel';
     const fetchedImageUrls: string[] = [];
     const services: GatewayServices = {
       ...env.services,
@@ -819,33 +842,6 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
           headers: { 'content-type': 'image/png' },
         });
       },
-      localWebSearch: createLocalWebSearchStub(env.repo, {
-        search: async () => {
-          throw new Error('web search should not be called for imageSearch-only request');
-        },
-        searchImages: async req => {
-          imageSearchCalls.push(req);
-          if (req.query === 'postcards') {
-            return {
-              type: 'ok',
-              images: [{ imageUrl: 'https://cdn.example.com/redirect' }, { imageUrl: 'https://cdn.example.com/missing.jpg' }],
-            };
-          }
-          return {
-            type: 'ok',
-            images: [{
-              imageUrl: 'https://blocked.test/image.jpg',
-              sourceUrl: 'https://paris.example.com/eiffel',
-            }, {
-              imageUrl: 'https://cdn.example.com/eiffel.jpg',
-              sourceUrl: 'https://paris.example.com/eiffel',
-              title: 'Eiffel Tower',
-              domain: 'paris.example.com',
-              description: 'Eiffel Tower at dusk',
-            }],
-          };
-        },
-      }),
     };
 
     const observedPayloads: OpenAIChatCompletionsPayloadEx<TextValue>[] = [];
@@ -858,6 +854,11 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
           const idx = turn;
           const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
             if (idx === 1 || idx === 4) {
+              const calls = idx === 1 ? [{ name: 'google_image_search', args: { queries: ['Eiffel Tower night'] } }] : [
+                { name: 'google_image_search', args: { queries: ['postcards'] } },
+                { name: 'google_search', args: { queries: ['Paris guide'] } },
+                { name: 'google_browse', args: { urls: [page] } },
+              ];
               yield ok({
                 id: 'img_1',
                 object: 'chat.completion.chunk' as const,
@@ -867,12 +868,9 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
                   index: 0,
                   delta: {
                     role: 'assistant',
-                    tool_calls: [{
-                      index: 0,
-                      id: 'call_img_1',
-                      type: 'function',
-                      function: { name: 'google_image_search', arguments: JSON.stringify({ queries: [idx === 1 ? 'Eiffel Tower night' : 'postcards'] }) },
-                    }],
+                    tool_calls: calls.map(({ name, args }, index) => ({
+                      index, id: `call_${index}`, type: 'function' as const, function: { name, arguments: JSON.stringify(args) },
+                    })),
                   },
                   finish_reason: 'tool_calls',
                 }],
@@ -890,12 +888,25 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
           return { response: operationOk({ status: 200, headers: [] }, stream) };
         },
       },
+    }, async () => await withMockedFetch(async request => {
+      requests.push(request);
+      if (request.url === 'https://api.tavily.com/extract') return Response.json({ results: [{ url: page, raw_content: 'Full guide' }] });
+      const { query } = await request.clone().json() as { query: string };
+      if (query === 'postcards') {
+        return Response.json({ results: [], images: ['https://cdn.example.com/redirect', 'https://cdn.example.com/missing.jpg'] });
+      }
+      return Response.json({
+        results: [{
+          url: page, title: 'Eiffel Tower', content: 'Paris overview',
+          images: ['https://blocked.test/image.jpg', { url: 'https://cdn.example.com/eiffel.jpg', description: 'Eiffel Tower at dusk' }],
+        }],
+      });
     }, async () => {
       const res = await runGeminiHttpEntry(services, {
         url: 'http://localhost/v1beta/models/deepseek-v4.1-flash:generateContent',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'Find a photo of the Eiffel Tower' }] }],
-          tools: [{ googleSearch: { searchTypes: { imageSearch: {} }, excludeDomains: ['blocked.test'] } }],
+          tools: [{ googleSearch: { searchTypes: { imageSearch: {}, webSearch: null }, excludeDomains: ['blocked.test'] } }],
           toolConfig: { includeServerSideToolInvocations: true },
         }),
       });
@@ -903,8 +914,11 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       expect((observedPayloads[0]?.tools ?? []).map(t => (t.type === 'function' ? t.function.name : ''))).toEqual([
         'google_image_search',
       ]);
-      expect(imageSearchCalls).toHaveLength(1);
-      expect(imageSearchCalls[0]).toMatchObject({ query: 'Eiffel Tower night' });
+      const search = { max_results: 10, exclude_domains: ['blocked.test'] };
+      const imageSearch = { ...search, include_images: true, include_image_descriptions: true };
+      expect(requests).toHaveLength(1);
+      expect(requests[0]?.url).toBe('https://api.tavily.com/search');
+      expect(await requests[0]!.json()).toEqual({ ...imageSearch, query: 'Eiffel Tower night' });
       expect(fetchedImageUrls).toEqual(['https://cdn.example.com/eiffel.jpg']);
 
       const turn1FollowupMessages = observedPayloads[1]?.messages ?? [];
@@ -956,6 +970,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       });
       expect(turn2Res.status).toBe(200);
       expect(fetchedImageUrls).toHaveLength(1);
+      expect(requests).toHaveLength(1);
       const turn2ReplayMessages = observedPayloads[2]?.messages ?? [];
       expect(turn2ReplayMessages.some(
         m => m.role === 'user' && Array.isArray(m.content) && m.content.some(
@@ -967,21 +982,42 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
         url: 'http://localhost/v1beta/models/deepseek-v4.1-flash:generateContent',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'Search web and images together' }] }],
-          tools: [{ googleSearch: { searchTypes: { webSearch: {}, imageSearch: {} }, excludeDomains: ['blocked.test'] } }],
+          tools: [{ googleSearch: { searchTypes: { webSearch: {}, imageSearch: {} }, excludeDomains: ['blocked.test'] } }, { urlContext: {} }],
         }),
       });
       expect(bothRes.status).toBe(200);
       expect((observedPayloads[3]?.tools ?? []).map(t => (t.type === 'function' ? t.function.name : ''))).toEqual([
         'google_search',
         'google_image_search',
+        'google_browse',
       ]);
+      expect(requests).toHaveLength(4);
+      for (const request of requests) {
+        expect(request.method).toBe('POST');
+        expect(request.headers.get('authorization')).toBe('Bearer test');
+        expect(request.headers.get('content-type')).toBe('application/json');
+      }
+      const calls = await Promise.all(requests.slice(1).map(async request => ({ url: request.url, body: await request.json() })));
+      expect(calls).toEqual(expect.arrayContaining([
+        { url: 'https://api.tavily.com/search', body: { ...imageSearch, query: 'postcards' } },
+        { url: 'https://api.tavily.com/search', body: { ...search, query: 'Paris guide' } },
+        { url: 'https://api.tavily.com/extract', body: { urls: [page], extract_depth: 'basic', format: 'markdown' } },
+      ]));
       // A failed thumbnail may fall back to its URL. A blocked redirect must never appear there.
       expect(fetchedImageUrls.slice(1)).toEqual(['https://cdn.example.com/redirect', 'https://cdn.example.com/missing.jpg']);
-      const fallback = observedPayloads[4]?.messages.find(m => m.role === 'tool');
+      const [fallback, web, browse] = observedPayloads[4]!.messages.filter(m => m.role === 'tool');
+      expect(web?.content).toContain('Paris overview');
+      expect(browse?.content).toContain('Full guide');
       expect(typeof fallback?.content === 'string' ? JSON.parse(fallback.content) : null).toEqual({
         retrieved_images: [{ query: 'postcards', rank: 2, image_url: 'https://cdn.example.com/missing.jpg' }],
       });
-    });
+      const usage = await env.repo.webSearchUsage.listAll();
+      expect(usage).toHaveLength(2);
+      expect(usage).toEqual(expect.arrayContaining([
+        expect.objectContaining({ backend: 'tavily', action: 'search', requests: 3 }),
+        expect.objectContaining({ backend: 'tavily', action: 'fetch_page', requests: 1 }),
+      ]));
+    }));
   });
 
   it('matches official Vertex semantics for mode=NONE, parallel SSTI order, tolerant googleSearch config, and :countTokens', async () => {

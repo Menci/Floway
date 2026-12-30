@@ -16,11 +16,12 @@ import {
   type Result,
   type StageScope,
 } from '@floway-dev/pipeline';
-import type {
-  HttpTransportFailure,
-  OutboundHttpFramedResponse,
-  UpstreamServices,
-  UpstreamSnapshot,
+import {
+  operationResponseHead,
+  type OperationError,
+  type OperationOk,
+  type UpstreamServices,
+  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 import { readKimiCodeUpstreamState } from '@floway-dev/upstream-kimi-code-shared';
 
@@ -63,32 +64,25 @@ export const detachKimiCodeProbes = (
   });
 };
 
-// Arm active quota/account probes strictly on framed 2xx completions and
-// 403/429 plan/quota refusals (forcing /usages on 403/429); unrelated 4xx/5xx,
-// post-head body-read failures, and pre-head transport/abort failures leave
-// probes idle.
+// Arm probes strictly on decoded 2xx responses and 403/429 plan/quota refusals
+// (forcing `/usages` on 403/429).
 // https://www.kimi.com/code/docs/en/kimi-code/error-reference.html
-const armKimiCodeProbesForFramedResponse = (
+const armKimiCodeProbesForResponse = (
   upstream: UpstreamSnapshot,
   config: KimiCodeUpstreamConfig,
-  framed: Result<OutboundHttpFramedResponse, HttpTransportFailure>,
+  response: Result<OperationOk<unknown>, OperationError<unknown>>,
   scope: Pick<StageScope<UpstreamServices>, 'detach'>,
 ): void => {
-  if (!framed.ok) return;
-  if (framed.value.kind === 'ok') {
+  const head = operationResponseHead(response);
+  if (head === null) return;
+  if (response.ok) {
     detachKimiCodeProbes(upstream, config, scope, false);
-    return;
-  }
-  if (
-    framed.value.kind === 'error-body'
-    && (framed.value.head.status === 403 || framed.value.head.status === 429)
-  ) {
+  } else if (head.status === 403 || head.status === 429) {
     detachKimiCodeProbes(upstream, config, scope, true);
   }
 };
 
-// Mounted on billable Kimi Code operations directly above `read-http-response`
-// to schedule detached usage and account refreshes from framed HTTP outcomes.
+// Mounted only on billable Kimi Code operations.
 export const kimiCodeArmProbesStage = defineStep({
   name: 'kimi-code:arm-probes',
   services: service<UpstreamServices>(),
@@ -99,13 +93,13 @@ export const kimiCodeArmProbesStage = defineStep({
   },
   response: {
     needs: {
-      'outbound.http.framed': required<Result<OutboundHttpFramedResponse, HttpTransportFailure>>(),
+      response: required<Result<OperationOk<unknown>, OperationError<unknown>>>(),
     },
   },
   execute: async (req, scope) => {
     const config = parseKimiCodeConfigFromSnapshot(req.upstream);
     const res = await scope.next(req);
-    armKimiCodeProbesForFramedResponse(req.upstream, config, res['outbound.http.framed'], scope);
+    armKimiCodeProbesForResponse(req.upstream, config, res.response, scope);
     return res;
   },
 });

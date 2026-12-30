@@ -2,7 +2,6 @@ import {
   createInboundEarlyStreamStage,
   createReadHttpRequestStage,
   defineHttpRoute,
-  encodeHttpStage,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -42,7 +41,6 @@ export const openaiResponsesRoute = defineHttpRoute(
     stages: [
       createReadHttpRequestStage(OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA),
       parseOpenAIResponsesHttpStage,
-      encodeHttpStage,
       encodeOpenAIResponsesResponseStage,
       createInboundEarlyStreamStage('openaiResponses', {
         toErrorEvent: operationErrorToOpenAIResponsesErrorEvent,
@@ -58,6 +56,8 @@ export const openaiResponsesRoute = defineHttpRoute(
   renderOpenAIHostError,
 );
 
+export { openaiResponsesInputTokensRoute } from './input-tokens/index.ts';
+
 export const openaiResponsesCompactRoute = defineHttpRoute(
   compose({
     name: 'gateway:openai-responses-compact',
@@ -70,7 +70,6 @@ export const openaiResponsesCompactRoute = defineHttpRoute(
     stages: [
       createReadHttpRequestStage(OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA),
       parseOpenAIResponsesCompactHttpStage,
-      encodeHttpStage,
       encodeOpenAIResponsesCompactResponseStage,
       collectOpenAIResponsesCompactStreamStage,
       manageOpenAIResponsesHttpSessionStage,

@@ -427,7 +427,7 @@ const isAnthropicContextWindowError = (
 
 // Rewrite Copilot's context-window error bodies to Anthropic's canonical 400
 // `prompt is too long` envelope so Claude Code triggers auto-compaction, while
-// preserving upstream response headers verbatim (`encode-http` owns framing headers).
+// preserving upstream response headers verbatim (`encode-protocol-response` owns response framing headers).
 export const rewriteAnthropicContextWindowError = (
   error: ProtocolOperationError<'anthropicMessages'>,
 ): ProtocolOperationError<'anthropicMessages'> | null => {

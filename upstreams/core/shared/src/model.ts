@@ -33,10 +33,12 @@ export interface DecisionTarget {
 export type Modality = 'text' | 'image';
 export type InputModality = Modality | 'audio';
 
-// Generation capability metadata for one model; flows verbatim onto
-// PublicModel.generation. Providers that can read it off the raw upstream
-// catalog fill it themselves; elsewhere it comes from the operator's model
-// config.
+/**
+ * Generation capability metadata for one model (`kind === 'generation'` only;
+ * rejected on non-generation models such as embeddings or transcriptions).
+ * Surfaced on `PublicModel.generation` (catalog projection materializes
+ * `image_detail_original` as a boolean and merges multi-upstream contributions).
+ */
 export interface GenerationModelInfo {
   modalities?: {
     input: readonly InputModality[];
@@ -192,6 +194,10 @@ export const outputModalityConstraintsForEndpoints = (
   };
 };
 
+/**
+ * Enforces OpenAI image-endpoint modality constraints: image endpoints require
+ * `'image'`, and image-only endpoints forbid `'text'`.
+ */
 export const validateOutputModalitiesForEndpoints = (
   endpoints: ModelEndpoints,
   output: readonly Modality[],
@@ -206,6 +212,12 @@ export const validateOutputModalitiesForEndpoints = (
   return null;
 };
 
+/**
+ * Adjusts `generation.modalities` so output modalities satisfy `endpoints`
+ * constraints, normalizes modality ordering, and elides `modalities` when it
+ * matches default `['text']` input and default endpoint output. Call only for
+ * `kind === 'generation'` models.
+ */
 export const reconcileGenerationForEndpoints = (
   generation: GenerationModelInfo | undefined,
   endpoints: ModelEndpoints,
@@ -251,3 +263,7 @@ export const modelSupportsImageOutput = (
 export const modelSupportsTextChat = (
   model: Pick<ModelMetadata, 'kind' | 'endpoints' | 'generation'>,
 ): boolean => modelSupportsTextOutput(model) && hasChatEndpoint(model.endpoints);
+
+export const modelSupportsDecision = (
+  model: Pick<ModelMetadata, 'endpoints'>,
+): boolean => model.endpoints.decision !== undefined;

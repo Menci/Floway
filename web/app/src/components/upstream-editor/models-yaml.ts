@@ -2,10 +2,9 @@ import { parse, stringify } from 'yaml';
 
 import { i18n } from '../../i18n';
 import type { TFunction } from '../../i18n/translation';
-import { upstreamWebRegistry } from '../../upstreams';
+import { createUpstreamTranslator, upstreamWebRegistry } from '../../upstreams';
 import { modelKindsFor } from './endpoints';
 import { modelsField, type UpstreamKind, type UpstreamModelConfig } from '@floway-dev/upstream-shared';
-import type { UpstreamTranslator } from '@floway-dev/upstream-web';
 import { errorMessage } from '@floway-dev/web-lib';
 
 export const serializeModels = (models: UpstreamModelConfig[]): string => stringify(models, {
@@ -75,7 +74,7 @@ export const parseModels = (
   }
 
   if (registration.validateModelsYaml !== undefined) {
-    const message = registration.validateModelsYaml(models, t as unknown as UpstreamTranslator);
+    const message = registration.validateModelsYaml(models, createUpstreamTranslator(upstreamKind, t));
     if (message !== null) return { ok: false, message };
   }
 

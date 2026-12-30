@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -10,13 +11,17 @@ import { promisify } from 'node:util';
 
 import { afterEach, describe, expect, test } from 'vitest';
 
-import { checkPluginArchive } from '../../src/index.ts';
+import { checkPluginArchive, resolvePluginLocalizedText } from '../../src/index.ts';
 import { packSdkDistribution } from '../../src/repo/index.ts';
 import {
   HOST_COMPAT_TABLE,
   HOST_SERVER_MODULE_SPECIFIERS,
   HOST_WEB_MODULE_SPECIFIERS,
   isValidPluginSdkTarballFilename,
+  PLUGIN_KV_MAX_VALUE_BYTES,
+  PLUGIN_STORAGE_DEFAULT_LIST_LIMIT,
+  PLUGIN_STORAGE_MAX_KEY_LENGTH,
+  PLUGIN_STORAGE_MAX_LIST_LIMIT,
   type HostCompatTable,
 } from '@floway-dev/gateway-plugins-shared';
 
@@ -60,11 +65,9 @@ const readTarEntryText = async (tarballPath: string, entryPath: string): Promise
   return stdout;
 };
 
-afterEach(() => {
-  while (tempDirs.length > 0) {
-    rmSync(tempDirs.pop()!, { recursive: true, force: true });
-  }
-});
+afterEach(async () => {
+  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { recursive: true, force: true })));
+}, 30_000);
 
 describe('packSdkDistribution end-to-end workflow', () => {
   test('produces deterministic, minimal tarballs and runs init -> typecheck (exactOptionalPropertyTypes + fluentComponents) -> build -> check -> unified upload -> update-sdk outside the repo', async () => {
@@ -191,7 +194,7 @@ describe('packSdkDistribution end-to-end workflow', () => {
         }
         sendJson(res, statusCode, {
           id: manifest.id,
-          name: manifest.name,
+          name: resolvePluginLocalizedText(manifest.name, 'en'),
           version: manifest.version,
           sha256,
           enabled: true,
@@ -279,9 +282,115 @@ describe('packSdkDistribution end-to-end workflow', () => {
         'utf8',
       );
 
+      // Verify type-only stateful storage & unified context SDK surface compiles under strict TS and bundles into server/index.mjs.
+      writeFileSync(
+        join(pluginDir, 'src/server/storage-probe.ts'),
+        [
+          'import type {',
+          '  PluginFileByteRange,',
+          '  PluginFilePutOptions,',
+          '  PluginFileReadOptions,',
+          '  PluginFileStore,',
+          '  PluginFileStreamEntry,',
+          '  PluginKvCompareAndSetOptions,',
+          '  PluginKvConditionalWriteResult,',
+          '  PluginKvIncrementOptions,',
+          '  PluginKvStore,',
+          '  PluginServerContext,',
+          '  PluginStorageListOptions,',
+          '  PluginStorageListPage,',
+          '  ServerPluginContext,',
+          '  UpstreamPluginContext,',
+          '  WebPluginContext,',
+          "} from '@floway-dev/plugin-sdk';",
+          '',
+          'export type _WebContextCheck = WebPluginContext<unknown>;',
+          '',
+          'export const runStatefulStorageProbe = async (',
+          '  ctx: ServerPluginContext<unknown> | PluginServerContext | UpstreamPluginContext<unknown>,',
+          '): Promise<{ readonly count: number; readonly ledgerVersion: number; readonly snapshotCount: number }> => {',
+          '  const kv: PluginKvStore = ctx.kv;',
+          '  const files: PluginFileStore = ctx.files;',
+          '  const incOpts: PluginKvIncrementOptions = { ttlMs: 60_000, ttlMode: \'create-only\' };',
+          '  const casOpts: PluginKvCompareAndSetOptions = { ttlMs: null };',
+          '  const listOpts: PluginStorageListOptions = { prefix: \'snapshots/\', cursor: \'snapshots/0\', limit: 10 };',
+          '  const putOpts: PluginFilePutOptions = { contentType: \'application/json\', ttlMs: 60_000 };',
+          '  const range: PluginFileByteRange = { offset: 0, length: 4 };',
+          '  const readOpts: PluginFileReadOptions = { range };',
+          '  const count = await kv.increment(\'window:default\', 1, incOpts);',
+          '  let writeResult: PluginKvConditionalWriteResult = await kv.setIfAbsent(\'ledger:default\', { count });',
+          '  if (!writeResult.ok) {',
+          '    const existing = await kv.get<{ count: number }>(\'ledger:default\');',
+          '    if (existing !== null) {',
+          '      writeResult = await kv.compareAndSet(\'ledger:default\', existing.version, { count }, casOpts);',
+          '    }',
+          '  }',
+          '  await files.putStream(\'snapshots/latest.json\', new ReadableStream<Uint8Array>({',
+          '    start(controller) {',
+          '      controller.enqueue(new TextEncoder().encode(JSON.stringify({ count })));',
+          '      controller.close();',
+          '    },',
+          '  }), putOpts);',
+          '  await files.head(\'snapshots/latest.json\');',
+          '  await files.get(\'snapshots/latest.json\', readOpts);',
+          '  const streamed: PluginFileStreamEntry | null = await files.getStream(\'snapshots/latest.json\', readOpts);',
+          '  if (streamed !== null) await streamed.body.cancel();',
+          '  const snapshots: PluginStorageListPage<{ readonly key: string }> = await files.list(listOpts);',
+          '  return {',
+          '    count,',
+          '    ledgerVersion: writeResult.ok ? writeResult.version : 0,',
+          '    snapshotCount: snapshots.items.length,',
+          '  };',
+          '};',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+      const serverEntryPath = join(pluginDir, 'src/server/index.ts');
+      const serverEntrySrc = readFileSync(serverEntryPath, 'utf8');
+      writeFileSync(
+        serverEntryPath,
+        `import { runStatefulStorageProbe } from './storage-probe.ts';\n${serverEntrySrc.replace(
+          'export const setup = (ctx: ServerPluginContext<AnyUpstreamControlPlaneRegistration>): void => {\n  ctx.registerUpstream(controlPlaneRegistration);\n};',
+          [
+            'let probeRunner: (() => Promise<unknown>) | null = null;',
+            '',
+            'export const setup = (ctx: ServerPluginContext<AnyUpstreamControlPlaneRegistration>): void => {',
+            '  probeRunner = () => runStatefulStorageProbe(ctx);',
+            '  void probeRunner;',
+            '  ctx.registerUpstream(controlPlaneRegistration);',
+            '};',
+          ].join('\n'),
+        )}`,
+        'utf8',
+      );
+
+      const sdkConstCheck = await run('node', [
+        '-e',
+        "import('@floway-dev/plugin-sdk').then(m => console.log(JSON.stringify([m.PLUGIN_STORAGE_MAX_KEY_LENGTH, m.PLUGIN_STORAGE_DEFAULT_LIST_LIMIT, m.PLUGIN_STORAGE_MAX_LIST_LIMIT, m.PLUGIN_KV_MAX_VALUE_BYTES])))",
+      ]);
+      expect(JSON.parse(sdkConstCheck.stdout.trim())).toEqual([
+        PLUGIN_STORAGE_MAX_KEY_LENGTH,
+        PLUGIN_STORAGE_DEFAULT_LIST_LIMIT,
+        PLUGIN_STORAGE_MAX_LIST_LIMIT,
+        PLUGIN_KV_MAX_VALUE_BYTES,
+      ]);
+
       await run('pnpm', ['exec', 'tsc', '--noEmit']);
       await run('pnpm', ['exec', 'floway-plugin', 'build']);
       await run('pnpm', ['exec', 'floway-plugin', 'check']);
+      const builtArchivePath = join(pluginDir, 'dist', 'acme.e2e-0.1.0.flwplg');
+      const checkedArchive = await checkPluginArchive(new Uint8Array(readFileSync(builtArchivePath)));
+      expect(checkedArchive.ok).toBe(true);
+      expect(checkedArchive.manifest?.hostCompat.server?.['@floway-dev/gateway-plugins-shared']).toEqual(
+        expect.objectContaining({
+          PluginBaseContext: HOST_COMPAT_TABLE.packages['@floway-dev/gateway-plugins-shared']!.PluginBaseContext,
+          PluginFileStore: HOST_COMPAT_TABLE.packages['@floway-dev/gateway-plugins-shared']!.PluginFileStore,
+          PluginKvStore: HOST_COMPAT_TABLE.packages['@floway-dev/gateway-plugins-shared']!.PluginKvStore,
+          PluginModule: HOST_COMPAT_TABLE.packages['@floway-dev/gateway-plugins-shared']!.PluginModule,
+          PluginServerContext: HOST_COMPAT_TABLE.packages['@floway-dev/gateway-plugins-shared']!.PluginServerContext,
+        }),
+      );
       await run('pnpm', ['exec', 'floway-plugin', 'upload', '--dry-run']);
 
       // Unified idempotent upload: first call installs (201), second call updates (200) via the exact same command.
@@ -307,10 +416,248 @@ describe('packSdkDistribution end-to-end workflow', () => {
         `file:./.floway/${packed3.meta.filename}`,
       );
 
-      expect(serverRequests).toContain('POST /api/plugins/validate');
+      const cronDir = join(pluginDir, 'cron-plugin');
+      mkdirSync(join(cronDir, 'src/server'), { recursive: true });
+      writeFileSync(
+        join(cronDir, 'tsconfig.json'),
+        JSON.stringify({
+          extends: '@floway-dev/plugin-sdk/tsconfig.json',
+          include: ['floway.plugin.ts', 'src'],
+        }, null, 2),
+        'utf8',
+      );
+      writeFileSync(
+        join(cronDir, 'floway.plugin.ts'),
+        [
+          "import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';",
+          '',
+          'export default defineFlowayPlugin({',
+          "  id: 'acme.snapshot-cron',",
+          "  name: 'Acme Snapshot Cron',",
+          "  version: '0.1.0',",
+          "  description: 'Rolls up pending KV events into JSON digests.',",
+          '  contributions: {',
+          '    scheduledJobs: [',
+          "      { id: 'acme.snapshot-cron:rollup-digest', intervalMs: 600_000 },",
+          '    ],',
+          '  },',
+          "  server: { entry: './src/server/index.ts' },",
+          '});',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+      writeFileSync(
+        join(cronDir, 'src/server/index.ts'),
+        [
+          "import { z } from 'zod';",
+          "import type { ScheduledJobRunContext, ServerPluginContext } from '@floway-dev/plugin-sdk';",
+          '',
+          'const eventSchema = z.object({ weight: z.number().finite() });',
+          '',
+          'const runRollup = async (runCtx: ScheduledJobRunContext): Promise<void> => {',
+          '  if (runCtx.signal.aborted) return;',
+          "  const { items: entries } = await runCtx.kv.list({ prefix: 'pending:' });",
+          '  let totalWeight = 0;',
+          '  for (const entry of entries) {',
+          '    const parsed = eventSchema.safeParse(entry.value);',
+          '    if (parsed.success) totalWeight += parsed.data.weight;',
+          '    await runCtx.kv.delete(entry.key);',
+          '  }',
+          "  const runs = await runCtx.kv.increment('stats:runs', 1);",
+          "  await runCtx.files.put('digests/latest.json', JSON.stringify({",
+          '    pluginId: runCtx.pluginId,',
+          '    runs,',
+          '    totalWeight,',
+          '    location: runCtx.runtimeLocation,',
+          "  }), { contentType: 'application/json', ttlMs: 86_400_000 });",
+          '};',
+          '',
+          'export const setup = (ctx: ServerPluginContext): void => {',
+          "  ctx.registerScheduledJob('acme.snapshot-cron:rollup-digest', runRollup);",
+          '};',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+
+      await run('pnpm', ['exec', 'tsc', '-p', 'cron-plugin/tsconfig.json', '--noEmit']);
+      await run('pnpm', ['exec', 'floway-plugin', 'build', '--config', 'cron-plugin/floway.plugin.ts', '--out', 'cron-plugin/dist']);
+      const cronArchive = 'cron-plugin/dist/acme.snapshot-cron-0.1.0.flwplg';
+      await run('pnpm', ['exec', 'floway-plugin', 'check', cronArchive]);
+      const cronDryRun = await run('pnpm', ['exec', 'floway-plugin', 'upload', cronArchive, '--dry-run']);
+      expect(cronDryRun.stdout).toContain('acme.snapshot-cron');
+
+      expect(serverRequests.filter(req => req === 'POST /api/plugins/validate')).toHaveLength(2);
       expect(serverRequests.filter(req => req === 'POST /api/plugins')).toHaveLength(2);
+
+      const curatorDir = join(makeTempDir('floway-standalone-curator-'), 'acme-catalog-curator');
+      mkdirSync(join(curatorDir, '.floway'), { recursive: true });
+      mkdirSync(join(curatorDir, 'src/server'), { recursive: true });
+      copyFileSync(packed1.tarballPath, join(curatorDir, localTarballRel));
+      writeFileSync(
+        join(curatorDir, 'package.json'),
+        JSON.stringify({ name: 'acme-catalog-curator', private: true, type: 'module' }),
+        'utf8',
+      );
+      writeFileSync(
+        join(curatorDir, 'tsconfig.json'),
+        JSON.stringify({
+          extends: '@floway-dev/plugin-sdk/tsconfig.json',
+          include: ['floway.plugin.ts', 'src/**/*.ts'],
+        }, null, 2),
+        'utf8',
+      );
+      writeFileSync(
+        join(curatorDir, 'floway.plugin.ts'),
+        [
+          "import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';",
+          '',
+          'export default defineFlowayPlugin({',
+          "  id: 'acme.catalog-curator',",
+          "  name: 'Acme Catalog Curator',",
+          "  version: '0.1.0',",
+          "  description: 'Multi-tenant model catalog curation and Acme discovery feed',",
+          "  author: 'Acme',",
+          '  contributions: {',
+          '    modelsCatalog: {',
+          "      transforms: [{ id: 'acme.catalog-curator:tenant-transform', order: 10 }],",
+          "      formatters: [{ id: 'acme.catalog-curator:acme-feed', order: 10 }],",
+          '    },',
+          '  },',
+          "  server: { entry: './src/server/index.ts' },",
+          '});',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+      writeFileSync(
+        join(curatorDir, 'src/server/index.ts'),
+        [
+          'import type {',
+          '  CatalogUpstreamMeta,',
+          '  ModelsCatalogApiKey,',
+          '  ModelsCatalogContribution,',
+          '  ModelsCatalogEntry,',
+          '  ModelsCatalogFormatter,',
+          '  ModelsCatalogPluginContext,',
+          '  ModelsCatalogRequestContext,',
+          '  ModelsCatalogTransform,',
+          '  ModelsCatalogUser,',
+          '  PluginServerContext,',
+          '  PublicModel,',
+          '  PublicModelAliasedFrom,',
+          '  ServerPluginContext,',
+          '  UpstreamModel,',
+          "} from '@floway-dev/plugin-sdk';",
+          '',
+          'const isLiteTier = (ctx: ModelsCatalogRequestContext): boolean =>',
+          "  ctx.headers.get('x-acme-tier')?.trim().toLowerCase() === 'lite'",
+          "  || ctx.url.searchParams.get('tier')?.trim().toLowerCase() === 'lite';",
+          '',
+          'const isRestrictedInLiteTier = (model: Readonly<PublicModel>): boolean => {',
+          '  const normalizedId = model.id.toLowerCase();',
+          "  return normalizedId.includes('pro') || normalizedId.includes('ultra');",
+          '};',
+          '',
+          'const formatAliasCount = (aliasedFrom: PublicModelAliasedFrom | undefined): number =>',
+          '  aliasedFrom?.targets.length ?? 0;',
+          '',
+          'const describeContribution = (contribution: ModelsCatalogContribution): { upstream: string; upstreamModelId: string } => {',
+          '  const meta: CatalogUpstreamMeta = contribution.upstream;',
+          '  const rawModel: Readonly<UpstreamModel> = contribution.model;',
+          '  return { upstream: `${meta.kind}:${meta.name}`, upstreamModelId: rawModel.upstreamModelId };',
+          '};',
+          '',
+          'const applyLabelPrefix = (entry: ModelsCatalogEntry, prefix: string): ModelsCatalogEntry => ({',
+          '  ...entry,',
+          '  model: {',
+          '    ...entry.model,',
+          '    display_name: `${prefix}${entry.model.display_name}`,',
+          '  },',
+          '});',
+          '',
+          'const describeCaller = (user: ModelsCatalogUser, apiKey: ModelsCatalogApiKey) => ({',
+          '  tenant: user.username,',
+          '  apiKeyId: apiKey.id,',
+          '});',
+          '',
+          'const tenantTransform: ModelsCatalogTransform = async (entries, ctx) => {',
+          '  if (ctx.signal.aborted) return entries;',
+          "  await ctx.kv.increment('transform-count');",
+          '  const lite = isLiteTier(ctx);',
+          "  const labelPrefix = ctx.headers.get('x-acme-label-prefix');",
+          '  const hasPrefix = labelPrefix !== null && labelPrefix.length > 0;',
+          '  if (!lite && !hasPrefix) return entries;',
+          '  const filtered = lite ? entries.filter(entry => !isRestrictedInLiteTier(entry.model)) : entries;',
+          '  return hasPrefix ? filtered.map(entry => applyLabelPrefix(entry, labelPrefix)) : filtered;',
+          '};',
+          '',
+          'const acmeFeedFormatter: ModelsCatalogFormatter = {',
+          '  match: ctx =>',
+          "    ctx.headers.get('x-acme-catalog-format')?.trim().toLowerCase() === 'v1'",
+          "    || ctx.url.searchParams.get('format')?.trim().toLowerCase() === 'acme-v1',",
+          '  format: async (entries: readonly ModelsCatalogEntry[], ctx: ModelsCatalogRequestContext): Promise<Response> => {',
+          "    const banner = await ctx.files.get('banner.txt');",
+          "    const generationEntries = entries.filter(entry => entry.model.kind === 'generation');",
+          '    const payload = {',
+          "      schema: 'acme.catalog.v1',",
+          '      pluginId: ctx.pluginId,',
+          '      aborted: ctx.signal.aborted,',
+          '      banner: banner ? new TextDecoder().decode(banner.data) : null,',
+          '      ...describeCaller(ctx.user, ctx.apiKey),',
+          '      total: generationEntries.length,',
+          '      models: generationEntries.map(({ model, contributions }) => ({',
+          '        id: model.id,',
+          '        label: model.display_name,',
+          '        contextWindow: model.limits.max_context_window_tokens ?? null,',
+          '        aliasTargets: formatAliasCount(model.aliasedFrom),',
+          '        contributions: contributions.map(describeContribution),',
+          '      })),',
+          '    };',
+          '    return new Response(JSON.stringify(payload), {',
+          '      status: 200,',
+          '      headers: {',
+          "        'content-type': 'application/json; charset=utf-8',",
+          "        'x-acme-curator': 'active',",
+          '      },',
+          '    });',
+          '  },',
+          '};',
+          '',
+          'const assertServerContextAssignable = (ctx: ServerPluginContext): ModelsCatalogPluginContext => ctx;',
+          'const assertRequestContextServerAssignable = (ctx: ModelsCatalogRequestContext): PluginServerContext => ctx;',
+          'void assertServerContextAssignable;',
+          'void assertRequestContextServerAssignable;',
+          '',
+          'export const setup = (ctx: ModelsCatalogPluginContext): void => {',
+          "  ctx.registerModelsTransform('acme.catalog-curator:tenant-transform', tenantTransform);",
+          "  ctx.registerModelsFormatter('acme.catalog-curator:acme-feed', acmeFeedFormatter);",
+          '};',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+
+      const runCurator = async (cmd: string, args: readonly string[]): Promise<{ stdout: string; stderr: string }> =>
+        await execFileAsync(cmd, [...args], {
+          cwd: curatorDir,
+          encoding: 'utf8',
+        });
+
+      await runCurator('pnpm', ['add', '-D', `file:${localTarballRel}`, `typescript@${INSTALLED_TS_VERSION}`, '--prefer-offline', '--ignore-scripts']);
+      await runCurator('pnpm', ['exec', 'tsc', '--noEmit']);
+      await runCurator('pnpm', ['exec', 'floway-plugin', 'build']);
+      const curatorCheck = await runCurator('pnpm', ['exec', 'floway-plugin', 'check']);
+      expect(curatorCheck.stdout).toContain('acme.catalog-curator');
+      const curatorArchivePath = join(curatorDir, 'dist', 'acme.catalog-curator-0.1.0.flwplg');
+      const checkedCurator = await checkPluginArchive(new Uint8Array(readFileSync(curatorArchivePath)));
+      expect(checkedCurator.ok).toBe(true);
+      expect(checkedCurator.manifest?.hostCompat.server?.['@floway-dev/gateway-data-plane/models-catalog']).toEqual(
+        HOST_COMPAT_TABLE.packages['@floway-dev/gateway-data-plane/models-catalog'],
+      );
     } finally {
       await new Promise<void>(resolveClose => server.close(() => resolveClose()));
     }
-  }, 90_000);
+  }, 120_000);
 });

@@ -32,6 +32,7 @@ export const COPILOT_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   openaiResponsesStore: 'force-false',
   openaiResponsesPersistentEffort: { preset: 'off' },
   anthropicMessagesWebSearch: 'shim',
+  anthropicMessagesSafeguards: 'shim',
   anthropicMessagesStripBillingAttribution: true,
   geminiGenerateContentWebSearch: 'shim',
   geminiGenerateContentUrlContext: 'shim',

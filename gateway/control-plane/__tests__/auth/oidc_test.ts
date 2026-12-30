@@ -91,8 +91,9 @@ const setup = async (settings: Partial<SingleSignOnSettings> = {}, publicOrigin:
     return Response.json({ access_token: ACCESS_TOKEN, token_type: 'Bearer', id_token: await idToken() });
   });
 
-  const start = async () => {
-    const response = await requestApp('/auth/oidc/start', {});
+  const start = async (returnTo?: string) => {
+    const query = returnTo === undefined ? '' : `?return_to=${encodeURIComponent(returnTo)}`;
+    const response = await requestApp(`/auth/oidc/start${query}`, {});
     authorization = new URL(response.headers.get('location')!).searchParams;
     return { state: authorization.get('state')!, cookie: response.headers.getSetCookie()[0]!.split(';')[0]! };
   };
@@ -102,10 +103,10 @@ const setup = async (settings: Partial<SingleSignOnSettings> = {}, publicOrigin:
       headers: { 'content-type': 'application/json', origin: ORIGIN, ...headers },
       body: JSON.stringify({ callback: `?${new URLSearchParams(callback)}` }),
     });
-    return { status: response.status, cookies: response.headers.getSetCookie(), body: await response.json() as { token: string; code?: string; user: { id: number; username: string; email: string | null; hasExternalIdentity: boolean } } };
+    return { status: response.status, cookies: response.headers.getSetCookie(), body: await response.json() as { token: string; code?: string; returnTo: string | null; user: { id: number; username: string; email: string | null; hasExternalIdentity: boolean } } };
   };
-  const signIn = async (misbehavior: Misbehavior = {}) => {
-    const { state, cookie } = await start();
+  const signIn = async (misbehavior: Misbehavior = {}, returnTo?: string) => {
+    const { state, cookie } = await start(returnTo);
     provider = misbehavior;
     const result = await complete({ code: CODE, state }, { cookie });
     provider = {};
@@ -296,4 +297,44 @@ test('the sign-in page is offered the provider only while single sign-on is on',
   await repo.singleSignOn.save({ ...await repo.singleSignOn.get(), enabled: false });
   expect(await offer()).toBeNull();
   expect((await requestApp('/auth/oidc/start', {})).status).toBe(404);
+});
+
+test('seals a validated return_to across authorization, failures, and concurrent tabs while dropping untrusted values', async () => {
+  const { start, complete, signIn, misbehave } = await setup();
+  const target = '/dashboard/monitor/requests?key=k1#record-9';
+
+  // Run start-failure checks before the first discovery warms the 5-minute cache.
+  misbehave({ answer: () => { throw new TypeError('offline'); } });
+  expect((await requestApp(`/auth/oidc/start?return_to=${encodeURIComponent(target)}`, {})).headers.get('location')).toBe(
+    `${ORIGIN}/?sso_error=provider_unavailable&return_to=${encodeURIComponent(target)}`,
+  );
+  expect((await requestApp('/auth/oidc/start?return_to=https%3A%2F%2Fevil.example%2Fdashboard', {})).headers.get('location')).toBe(
+    `${ORIGIN}/?sso_error=provider_unavailable`,
+  );
+  misbehave({});
+
+  expect((await signIn({}, target)).body.returnTo).toBe(target);
+  expect((await signIn({}, 'https://evil.example/dashboard')).body.returnTo).toBeNull();
+  expect((await signIn({}, '/auth/logout')).body.returnTo).toBeNull();
+
+  // Callback failures return the sealed return_to once the cookie opens, and null when it cannot.
+  const cancelled = await start(target);
+  expect(await complete({ error: 'access_denied', state: cancelled.state }, { cookie: cancelled.cookie })).toMatchObject({
+    status: 400,
+    body: { code: 'cancelled', returnTo: target },
+  });
+  expect(await complete({ code: CODE, state: cancelled.state }, {})).toMatchObject({
+    status: 400,
+    body: { code: 'expired', returnTo: null },
+  });
+
+  // Separate tabs keep separate sealed return_to targets keyed by state.
+  const firstTab = await start('/dashboard/admin/users');
+  const secondTab = await start('/dashboard/settings');
+  expect(await complete({ error: 'access_denied', state: firstTab.state }, { cookie: firstTab.cookie })).toMatchObject({
+    body: { code: 'cancelled', returnTo: '/dashboard/admin/users' },
+  });
+  expect(await complete({ error: 'access_denied', state: secondTab.state }, { cookie: secondTab.cookie })).toMatchObject({
+    body: { code: 'cancelled', returnTo: '/dashboard/settings' },
+  });
 });

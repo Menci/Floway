@@ -9,9 +9,13 @@ import '../../src/repo/register-host-compat.ts';
 
 import { buildPluginArchive } from '../../src/sdk/builder.ts';
 import { checkPluginArchive } from '../../src/sdk/checker.ts';
+import { parseFlowayPluginConfig } from '../../src/sdk/config.ts';
 import {
+  collectRequiredHostContractTypes,
   HOST_COMPAT_TABLE,
   type HostCompatTable,
+  type PluginContributions,
+  type PluginSide,
 } from '@floway-dev/gateway-plugins-shared';
 
 describe('buildPluginArchive & checkPluginArchive', () => {
@@ -300,6 +304,143 @@ describe('buildPluginArchive & checkPluginArchive', () => {
       const checked = await checkPluginArchive(built.archiveBytes);
       expect(checked.ok).toBe(true);
       expect(checked.diagnostics).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test('rejects missing named setup export (export default { setup }) offline', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'floway-builder-setup-check-'));
+    try {
+      mkdirSync(join(root, 'src/server'), { recursive: true });
+      writeFileSync(
+        join(root, 'src/server/index.ts'),
+        'export default { setup() {} };\n',
+        'utf8',
+      );
+      writeFileSync(
+        join(root, 'floway.plugin.ts'),
+        [
+          "import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';",
+          'export default defineFlowayPlugin({',
+          "  id: 'acme.bad-setup',",
+          "  name: 'Acme Bad Setup',",
+          "  version: '0.1.0',",
+          '  contributions: {},',
+          "  server: { entry: './src/server/index.ts' },",
+          '});',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+      await expect(buildPluginArchive({
+        configPath: join(root, 'floway.plugin.ts'),
+        writeArchive: false,
+      })).rejects.toThrow();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test('rejects floway.plugin.ts declaring contributions.scheduledJobs without a server entry', () => {
+    expect(() => parseFlowayPluginConfig({
+      id: 'acme.web-only-cron',
+      name: 'Web Only Cron',
+      version: '0.1.0',
+      contributions: {
+        scheduledJobs: [{ id: 'acme.web-only-cron:tick', intervalMs: 60_000 }],
+      },
+      web: { entry: './src/web/index.tsx' },
+    })).toThrow();
+  });
+
+  test('records base and declared-contribution contract type hashes with zero runtime imports and surfaces web contract drift', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'floway-builder-type-contracts-'));
+    try {
+      mkdirSync(join(root, 'src/server'), { recursive: true });
+      mkdirSync(join(root, 'src/web'), { recursive: true });
+      writeFileSync(join(root, 'src/server/index.ts'), 'export const setup = () => {};\n', 'utf8');
+      writeFileSync(join(root, 'src/web/index.tsx'), 'export const setup = () => {};\n', 'utf8');
+
+      const expectedContracts = (
+        side: PluginSide,
+        contributions: PluginContributions,
+      ): Record<string, Record<string, string>> => {
+        const expected: Record<string, Record<string, string>> = {};
+        for (const [specifier, symbols] of Object.entries(collectRequiredHostContractTypes(side, contributions))) {
+          expected[specifier] = Object.fromEntries(
+            [...symbols].map(symbol => [symbol, HOST_COMPAT_TABLE.packages[specifier]![symbol]!]),
+          );
+        }
+        return expected;
+      };
+
+      const writeConfig = (contributions: PluginContributions) => {
+        writeFileSync(
+          join(root, 'floway.plugin.ts'),
+          [
+            "import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';",
+            'export default defineFlowayPlugin({',
+            "  id: 'acme.zero-import',",
+            "  name: 'Acme Zero Import',",
+            "  version: '0.1.0',",
+            `  contributions: ${JSON.stringify(contributions)},`,
+            "  server: { entry: './src/server/index.ts' },",
+            "  web: { entry: './src/web/index.tsx' },",
+            '});',
+            '',
+          ].join('\n'),
+          'utf8',
+        );
+      };
+
+      writeConfig({});
+      const baseOnly = await buildPluginArchive({
+        configPath: join(root, 'floway.plugin.ts'),
+        writeArchive: false,
+      });
+
+      expect(baseOnly.manifest.hostCompat.server).toEqual(expectedContracts('server', {}));
+      expect(baseOnly.manifest.hostCompat.web).toEqual(expectedContracts('web', {}));
+
+      const upstreamContributions: PluginContributions = {
+        upstreams: [{ kind: 'acme.zero-import:demo', displayName: 'Demo' }],
+      };
+      writeConfig(upstreamContributions);
+      const withUpstream = await buildPluginArchive({
+        configPath: join(root, 'floway.plugin.ts'),
+        writeArchive: false,
+      });
+
+      expect(withUpstream.manifest.hostCompat.server).toEqual(expectedContracts('server', upstreamContributions));
+      expect(withUpstream.manifest.hostCompat.web).toEqual(expectedContracts('web', upstreamContributions));
+      expect(withUpstream.manifest.hostCompat.server).not.toEqual(baseOnly.manifest.hostCompat.server);
+      expect(withUpstream.manifest.hostCompat.web).not.toEqual(baseOnly.manifest.hostCompat.web);
+
+      const upstreamWebTable = HOST_COMPAT_TABLE.packages['@floway-dev/upstream-web']!;
+      const driftedContractTable: HostCompatTable = {
+        ...HOST_COMPAT_TABLE,
+        packages: {
+          ...HOST_COMPAT_TABLE.packages,
+          '@floway-dev/upstream-web': {
+            ...upstreamWebTable,
+            UpstreamWebRegistration: '1111111111',
+          },
+        },
+      };
+      const driftCheck = await checkPluginArchive(withUpstream.archiveBytes, {
+        hostCompatTable: driftedContractTable,
+      });
+      expect(driftCheck.ok).toBe(true);
+      expect(driftCheck.diagnostics).toEqual([
+        expect.objectContaining({
+          side: 'web',
+          severity: 'warning',
+          code: 'HOST_SYMBOL_SIGNATURE_CHANGED',
+          packageName: '@floway-dev/upstream-web',
+          symbolName: 'UpstreamWebRegistration',
+        }),
+      ]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

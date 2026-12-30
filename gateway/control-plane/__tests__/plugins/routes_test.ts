@@ -175,7 +175,7 @@ const packPlugin = (manifest: PluginManifest, versionTag = 'v1'): Uint8Array =>
   buildZipArchive({
     'manifest.json': JSON.stringify(manifest),
     'server/index.mjs': `export default () => ({ setup() { /* ${versionTag} */ } });`,
-    'web/index.mjs': `export default () => ({ version: ${JSON.stringify(versionTag)} });`,
+    'web/index.mjs': `export default () => ({ setup() {}, version: ${JSON.stringify(versionTag)} });`,
     'web/my styles.css': `.acme { content: "${versionTag}"; }`,
     'web/locales/en.json': JSON.stringify({ title: `Acme ${versionTag}` }),
   });

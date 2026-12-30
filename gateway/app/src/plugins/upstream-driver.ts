@@ -14,6 +14,7 @@ import type {
 } from '@floway-dev/gateway-plugins';
 import type {
   PluginDiagnosticItem,
+  PluginLeaseRequirements,
   PluginManifest,
   PluginUpstreamContribution,
   PluginUsageRef,
@@ -449,7 +450,7 @@ export class UpstreamPluginDriver implements PluginContributionDriver<Pick<Repo,
   async resolveMatchingPluginIds(
     records: readonly PluginManifestEntry[],
     repo: Pick<Repo, 'upstreams'>,
-    requirements?: Readonly<Record<string, readonly string[]>>,
+    requirements?: PluginLeaseRequirements,
   ): Promise<readonly string[]> {
     let targetKinds: ReadonlySet<string>;
     if (requirements !== undefined) {

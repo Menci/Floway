@@ -3,7 +3,6 @@ import {
   applyTranslationDumpStage,
   createResolveCandidatesStage,
   defineHttpRoute,
-  encodeHttpStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
@@ -62,7 +61,6 @@ export const openaiImagesGenerationsRoute = defineHttpRoute(
     stages: [
       readHttpRequestStage,
       parseOpenAIImagesGenerationsHttpStage,
-      encodeHttpStage,
       createEncodeOpenAIImagesResponseStage('openaiImagesGenerations'),
       openaiImagesGenerationsCore,
     ],

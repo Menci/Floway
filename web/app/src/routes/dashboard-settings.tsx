@@ -9,7 +9,7 @@ import { changeOwnPassword, updateOwnEmail, updateOwnPreferences, type AuthUser 
 import { api, callApi } from '../api/client';
 import { getClientSettings, putOwnClientSettings, type ClientSettingsSnapshot } from '../api/client-settings';
 import { listOwnPasskeys, type PasskeyListResponse } from '../api/passkeys';
-import { codexPreviewFromModelsResult, type CodexModelsPreview } from '../components/client-settings/codex-auto-approval-card';
+import { modelCatalogPreviewFromResult, type ModelCatalogPreview } from '../components/client-settings/cards';
 import { ClientSettingsSection } from '../components/client-settings/section';
 import { ClientSettingsSectionHeader } from '../components/client-settings/section-header';
 import { PasskeysCard } from '../components/passkeys/card';
@@ -41,7 +41,7 @@ interface LoaderData {
   clientSettingsError: string | null;
   passkeys: PasskeyListResponse | null;
   passkeysError: string | null;
-  codexPreview?: CodexModelsPreview | undefined;
+  modelsPreview?: ModelCatalogPreview | undefined;
 }
 
 const useStyles = makeStyles({
@@ -59,11 +59,11 @@ const useStyles = makeStyles({
   },
 });
 
-export async function clientLoader(): Promise<LoaderData> {
-  requireDashboardSession();
+export async function clientLoader({ request }: Route.ClientLoaderArgs): Promise<LoaderData> {
+  requireDashboardSession(request);
   const [result, modelsResult, passkeysResult] = await Promise.all([
     getClientSettings(),
-    callApi(() => api.api.models.$get({ query: {} })),
+    callApi(() => api.api.models.$get({ query: { include_unlisted: 'true' } })),
     listOwnPasskeys(),
   ]);
   return {
@@ -71,7 +71,7 @@ export async function clientLoader(): Promise<LoaderData> {
     clientSettingsError: result.error ? result.error.message : null,
     passkeys: passkeysResult.error ? null : passkeysResult.data,
     passkeysError: passkeysResult.error ? passkeysResult.error.message : null,
-    codexPreview: codexPreviewFromModelsResult(modelsResult),
+    modelsPreview: modelCatalogPreviewFromResult(modelsResult),
   };
 }
 
@@ -179,8 +179,8 @@ export default function DashboardSettings({ loaderData }: Route.ComponentProps) 
           ? <OutcomeMessageBar>{loaderData.clientSettingsError}</OutcomeMessageBar>
           : loaderData.clientSettings !== null && (
             <ClientSettingsSection
-              codexPreview={loaderData.codexPreview}
               initialSettings={loaderData.clientSettings.user}
+              modelsPreview={loaderData.modelsPreview}
               onSave={async next => {
                 const res = await putOwnClientSettings(next);
                 return res.error ? res : { data: res.data.user };

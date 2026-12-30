@@ -19,12 +19,13 @@ export type ModelLimitKey = keyof ModelLimits;
 // stream to cap (Copilot ignores `max_output_tokens` and friends on
 // `/v1/decisions`, reports `output_tokens: 0` with `total_tokens == input_tokens`,
 // and accepts 921,858 input tokens before rejecting with 400), and embedding,
-// rerank, and transcription responses carry no generated stream either.
+// rerank, transcription, and speech endpoints have no output-token cap either.
 const LIMIT_KEYS_BY_KIND: Readonly<Record<ModelKind, readonly ModelLimitKey[]>> = {
   generation: ['max_context_window_tokens', 'max_prompt_tokens', 'max_output_tokens'],
   embedding: ['max_context_window_tokens'],
   rerank: ['max_context_window_tokens'],
   transcription: ['max_context_window_tokens'],
+  speech: ['max_context_window_tokens'],
   decision: ['max_context_window_tokens'],
 };
 

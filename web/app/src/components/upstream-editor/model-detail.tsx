@@ -3,7 +3,7 @@ import { useEffect, useId, useRef } from 'react';
 
 import type { UpstreamRecord } from '../../api/types';
 import { type TFunction, useTranslation } from '../../i18n/translation';
-import { useRequiredUpstreamWebRegistration } from '../../upstreams';
+import { translateUpstreamKey, useRequiredUpstreamWebRegistration } from '../../upstreams';
 import { limitKeysForKind, pruneLimitsForKind } from '../models/limits';
 import { ModelLimitsFields } from '../models/limits-editor';
 import { ModelModalitiesFields } from '../models/modalities-editor';
@@ -125,10 +125,10 @@ export function ModelDetail({
   const validationIssues = revealValidation ? modelValidationIssues(row.config, record.kind) : [];
   const validationMessage = (field: ModelValidationField) => {
     const issue = validationIssues.find(candidate => candidate.field === field);
-    return issue ? <InlineMarkdown>{t(issue.message)}</InlineMarkdown> : undefined;
+    return issue ? <InlineMarkdown>{translateUpstreamKey(record.kind, issue.message, { t })}</InlineMarkdown> : undefined;
   };
   const upstreamIdErrorKey = validationIssues.find(candidate => candidate.field === 'upstreamModelId')?.message;
-  const upstreamIdError = upstreamIdErrorKey ? <InlineMarkdown>{t(upstreamIdErrorKey)}</InlineMarkdown> : undefined;
+  const upstreamIdError = upstreamIdErrorKey ? <InlineMarkdown>{translateUpstreamKey(record.kind, upstreamIdErrorKey, { t })}</InlineMarkdown> : undefined;
   const summaryError = validationIssues.find(issue => issue.field === 'configuration' || issue.field === 'pricing' || issue.field === 'reasoning');
   const effort = row.config.generation?.reasoning?.effort;
   const budget = row.config.generation?.reasoning?.budget_tokens;
@@ -183,7 +183,7 @@ export function ModelDetail({
         value={row.config.optionOverrides ?? {}}
         onChange={optionOverrides => patch({ optionOverrides: Object.keys(optionOverrides).length === 0 ? undefined : optionOverrides })}
       /> : <Panel className="!grid !gap-5">
-        {summaryError && <MessageBar intent="error"><MessageBarBody><InlineMarkdown>{t(summaryError.message)}</InlineMarkdown></MessageBarBody></MessageBar>}
+        {summaryError && <MessageBar intent="error"><MessageBarBody><InlineMarkdown>{translateUpstreamKey(record.kind, summaryError.message, { t })}</InlineMarkdown></MessageBarBody></MessageBar>}
 
         <EditorSection level={3} title={t('models.editor.identity')}>
           {/* This sits beside a 380px sidebar, so the available width and the
@@ -200,8 +200,25 @@ export function ModelDetail({
             {(() => {
               const idField = registration.upstreamIdField;
               if (idField?.visible === false) return null;
-              return <Field className="min-w-0" label={t(idField?.labelKey ?? 'models.editor.upstreamId')} validationMessage={upstreamIdError} validationState={upstreamIdError ? 'error' : 'none'}>
-                <Input className="!w-full font-mono" placeholder={idField?.placeholderKey !== undefined ? t(idField.placeholderKey) : undefined} readOnly={fieldsReadOnly || row.hasAuto} ref={upstreamIdRef} value={row.config.upstreamModelId} onBlur={() => onUpstreamModelIdCommit(row.config.upstreamModelId)} onChange={(_, data) => patch({ upstreamModelId: data.value })} />
+              return <Field
+                className="min-w-0"
+                label={idField?.labelKey !== undefined
+                  ? translateUpstreamKey(record.kind, idField.labelKey, { t })
+                  : t('models.editor.upstreamId')}
+                validationMessage={upstreamIdError}
+                validationState={upstreamIdError ? 'error' : 'none'}
+              >
+                <Input
+                  className="!w-full font-mono"
+                  placeholder={idField?.placeholderKey !== undefined
+                    ? translateUpstreamKey(record.kind, idField.placeholderKey, { t })
+                    : undefined}
+                  readOnly={fieldsReadOnly || row.hasAuto}
+                  ref={upstreamIdRef}
+                  value={row.config.upstreamModelId}
+                  onBlur={() => onUpstreamModelIdCommit(row.config.upstreamModelId)}
+                  onChange={(_, data) => patch({ upstreamModelId: data.value })}
+                />
               </Field>;
             })()}
             <Field className="min-w-0" label={t('models.editor.publicId')}>

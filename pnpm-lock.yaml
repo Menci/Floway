@@ -317,6 +317,9 @@ importers:
       '@floway-dev/platform':
         specifier: workspace:*
         version: link:../../libs/platform
+      '@floway-dev/plugin-contracts':
+        specifier: workspace:*
+        version: link:../../libs/plugin-contracts
       '@floway-dev/pricing':
         specifier: workspace:*
         version: link:../../libs/pricing
@@ -384,6 +387,9 @@ importers:
       '@floway-dev/gateway-dial':
         specifier: workspace:*
         version: link:../dial
+      '@floway-dev/gateway-plugins-shared':
+        specifier: workspace:*
+        version: link:../plugins/shared
       '@floway-dev/gateway-repo':
         specifier: workspace:*
         version: link:../repo
@@ -548,6 +554,9 @@ importers:
       '@floway-dev/platform':
         specifier: workspace:*
         version: link:../../libs/platform
+      '@floway-dev/plugin-contracts':
+        specifier: workspace:*
+        version: link:../../libs/plugin-contracts
       '@floway-dev/pricing':
         specifier: workspace:*
         version: link:../../libs/pricing
@@ -672,6 +681,9 @@ importers:
 
   gateway/plugins/shared:
     dependencies:
+      '@floway-dev/plugin-contracts':
+        specifier: workspace:*
+        version: link:../../../libs/plugin-contracts
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -687,6 +699,9 @@ importers:
       '@floway-dev/gateway-contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@floway-dev/gateway-plugins-shared':
+        specifier: workspace:*
+        version: link:../plugins/shared
       '@floway-dev/json-shared':
         specifier: workspace:*
         version: link:../../libs/json/shared
@@ -770,6 +785,12 @@ importers:
       '@floway-dev/gateway-dump':
         specifier: workspace:*
         version: link:../dump
+      '@floway-dev/gateway-plugins':
+        specifier: workspace:*
+        version: link:../plugins/runtime
+      '@floway-dev/gateway-plugins-shared':
+        specifier: workspace:*
+        version: link:../plugins/shared
       '@floway-dev/gateway-repo':
         specifier: workspace:*
         version: link:../repo
@@ -795,6 +816,9 @@ importers:
       '@floway-dev/test-utils':
         specifier: workspace:*
         version: link:../../libs/test-utils
+      fflate:
+        specifier: ^0.8.4
+        version: 0.8.4
 
   gateway/web-search:
     dependencies:
@@ -868,6 +892,8 @@ importers:
       image-size:
         specifier: ^2.3.0
         version: 2.3.0
+
+  libs/plugin-contracts: {}
 
   libs/poly-hash:
     dependencies:
@@ -1129,6 +1155,9 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
+      '@floway-dev/gateway-data-plane':
+        specifier: workspace:*
+        version: link:../../gateway/data-plane
       '@types/node':
         specifier: ^26
         version: 26.6.12
@@ -1700,6 +1729,9 @@ importers:
 
   upstreams/core/shared:
     dependencies:
+      '@floway-dev/plugin-contracts':
+        specifier: workspace:*
+        version: link:../../../libs/plugin-contracts
       '@floway-dev/pricing':
         specifier: workspace:*
         version: link:../../../libs/pricing
@@ -2209,6 +2241,9 @@ importers:
       '@floway-dev/gateway-plugins-shared':
         specifier: workspace:*
         version: link:../../gateway/plugins/shared
+      '@floway-dev/plugin-contracts':
+        specifier: workspace:*
+        version: link:../../libs/plugin-contracts
       '@floway-dev/pricing':
         specifier: workspace:*
         version: link:../../libs/pricing
