@@ -9,6 +9,7 @@ import {
   parseOwnedContributionSlug,
   parsePluginManifest,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
+  pluginManifestSchema,
   pluginMetadataFields,
   readUnsupportedManifestSchemaVersion,
 } from '../src/index.ts';
@@ -226,10 +227,14 @@ describe('parsePluginManifest', () => {
       ],
     });
 
-    expect(() => parsePluginManifest({
+    const bareFilterResult = pluginManifestSchema.safeParse({
       ...validManifest(),
       contributions: { modelsCatalog: { filters: [{ id: 'bare-filter' }] } },
-    })).toThrow();
+    });
+    expect(bareFilterResult.success).toBe(false);
+    if (!bareFilterResult.success) {
+      expect(bareFilterResult.error.issues).toHaveLength(1);
+    }
     expect(() => parsePluginManifest({
       ...validManifest(),
       contributions: { modelsCatalog: { filters: [{ id: 'other.plugin:hide-beta' }] } },
@@ -237,6 +242,25 @@ describe('parsePluginManifest', () => {
     expect(() => parsePluginManifest({
       ...validManifest(),
       contributions: { modelsCatalog: { formatters: [{ id: 'other.plugin:hide-beta' }] } },
+    })).toThrow();
+
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: { modelsCatalog: {} },
+    })).toThrow();
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: { modelsCatalog: { filters: [], formatters: [{ id: 'acme.custom-upstream:fmt' }] } },
+    })).toThrow();
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: { modelsCatalog: { filters: [{ id: 'acme.custom-upstream:f' }], formatters: [] } },
+    })).toThrow();
+
+    const { server: _omittedServer, ...webOnlyManifest } = validManifest();
+    expect(() => parsePluginManifest({
+      ...webOnlyManifest,
+      contributions: { modelsCatalog: { filters: [{ id: 'acme.custom-upstream:hide-beta' }] } },
     })).toThrow();
 
     expect(() => parsePluginManifest({

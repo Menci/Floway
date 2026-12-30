@@ -1,12 +1,14 @@
 # `@floway-dev/plugin-sdk`
 
-SDK, host ABI fingerprint generator, offline archive verifier, scaffolder, self-hosted SDK packager, and Vite 8 / Rolldown `.flwplg` bundler for Floway upstream plugins.
+SDK, host ABI fingerprint generator, offline archive verifier, scaffolder, self-hosted SDK packager, and Vite 8 / Rolldown `.flwplg` bundler for Floway plugins (upstream integrations and models catalog filters/formatters).
 
 ## Core Architectural Invariant
 
 > **Plugins ALWAYS adapt to the host; the host may freely break plugin compatibility at any time without backwards-compatibility shims.**
 
-Whitelisted host modules are explicitly classified into two levels (`HOST_SERVER_MODULE_LEVELS` / `HOST_WEB_MODULE_LEVELS`): `standard` (recommended lower-friction surface — still without stability or backwards-compatibility guarantees) and `internal` (deeper host implementation modules that require explicit per-specifier opt-in via `internalHostModules` in `floway.plugin.ts`). Contributed third-party upstream kinds are namespaced as `<pluginId>:<slug>`; bare built-in slugs require explicit `overridesBuiltin: true`.
+Whitelisted host modules are explicitly classified into two levels (`HOST_SERVER_MODULE_LEVELS` / `HOST_WEB_MODULE_LEVELS`): `standard` (recommended lower-friction surface — still without stability or backwards-compatibility guarantees) and `internal` (deeper host implementation modules that require explicit per-specifier opt-in via `internalHostModules` in `floway.plugin.ts`). Contributed third-party upstream kinds and models catalog IDs are namespaced as `<pluginId>:<slug>`; bare built-in upstream slugs require explicit `overridesBuiltin: true`.
+
+Every plugin entry (`src/server/index.ts`, `src/web/index.tsx`) must export a named `setup` function (`export const setup = ...`), not `export default { setup }`. `@floway-dev/plugin-sdk` runtime helpers (`defineFlowayPlugin`, etc.) are config-time only in `floway.plugin.ts`; plugin entry files under `src/server/*` and `src/web/*` must import only types (`import type { ... } from '@floway-dev/plugin-sdk'`).
 
 `@floway-dev/plugin-sdk` fingerprints every exported TypeScript symbol of every whitelisted host module (`HOST_COMPAT_TABLE` in `gateway/plugins/shared/src/host-compat.generated.ts`, plus the full TS ABI table in packaged `host-compat.json`), stamps each compiled `.flwplg` manifest with the exact hashes of the runtime symbols it imports, and lets both the CLI checker and the running Floway host surface precise symbol-level diagnostics when a plugin must be updated and rebuilt.
 
@@ -14,9 +16,9 @@ Whitelisted host modules are explicitly classified into two levels (`HOST_SERVER
 
 - **`src/sdk/`** — plugin SDK core (independent of monorepo layout):
   - `config.ts`: `defineFlowayPlugin` and `floway.plugin.ts` validation composed from `pluginMetadataFields`.
-  - `context.ts`: `UpstreamPluginContext` and `ModelsCatalogPluginContext` extending `PluginBaseContext`.
-  - `factory-bundle-plugin.ts`: internal Vite 8 / Rolldown plugin (`createPluginFactoryBundler`) that bundles a plugin side (`server` or `web`) into a self-contained ES2022 factory module (`export default (__flowayImport) => ({ setup });`), externalizes only whitelisted host specifiers, rejects platform builtins (`node:*`, `cloudflare:*`, `bun:*`, `deno:*`, `workerd:*`) and non-whitelisted host packages/subpaths, and audits emitted JS with `auditEntryModuleSource`.
-  - `builder.ts`: `buildPluginArchive` (`floway.plugin.ts` config builder), UnoCSS scoped styling (omitting empty `web/style.css`), base64 SVG inlining, locale JSON compilation, manifest-ID-based stale `.flwplg` cleanup, and timezone-deterministic `fflate` ZIP packaging.
+  - `context.ts`: `UpstreamPluginContext`, `ModelsCatalogPluginContext`, and combined `ServerPluginContext` extending `PluginBaseContext`.
+  - `factory-bundle-plugin.ts`: internal Vite 8 / Rolldown plugin (`createPluginFactoryBundler`) that bundles a plugin side (`server` or `web`) into a self-contained ES2022 factory module (`export default (__flowayImport) => ({ setup });`), externalizes only whitelisted host specifiers, rejects platform builtins (`node:*`, `cloudflare:*`, `bun:*`, `deno:*`, `workerd:*`) and non-whitelisted host packages/subpaths, captures exported names for `setup` validation, and checks emitted JS with `auditFactoryModuleSource`.
+  - `builder.ts`: `buildPluginArchive` (`floway.plugin.ts` config builder), named `setup` export verification, UnoCSS scoped styling (omitting empty `web/style.css`), base64 SVG inlining, locale JSON compilation, manifest-ID-based stale `.flwplg` cleanup, and timezone-deterministic `fflate` ZIP packaging.
   - `checker.ts`: `checkPluginArchive` delegating archive unpacking and structural audit to `unpackAndAuditPluginArchive`, evaluating host ABI compatibility with disjoint `archiveError` and `diagnostics`, and `./dist/*.flwplg` auto-discovery.
   - `compat-diff.ts`: `parseHostCompatTable`, `diffHostCompatTables`, and `formatHostCompatDiff` for reporting ABI changes across SDK updates.
   - `env.ts`: `loadFlowayUrl`, `loadFlowayAdminConfig`, `buildAdminAuthHeaders`, and `readHttpErrorMessage`.
@@ -31,6 +33,54 @@ Whitelisted host modules are explicitly classified into two levels (`HOST_SERVER
   - `host-compat-gen.ts`: TypeScript 7 Compiler API (`typescript/unstable/sync`) fingerprint generator (`generateHostCompatTable`, `checkHostCompatFile`, `writeHostCompatFile`) probing both `gateway/app` and `web/app`.
   - `pack-sdk.ts` & `tar.ts`: packages the deterministic self-hosted `@floway-dev/plugin-sdk` tarball, `meta.json`, and `skill.md` into `web/app/dist/client/api/plugins/sdk/`, rewriting internal `.d.ts` references so `tsconfig.json` exposes only whitelisted host modules.
   - `cli.ts`: direct-execution monorepo CLI entry composing SDK commands with `--builtin` builds, `generate-host-compat`, and `pack-sdk`.
+
+## Models Catalog Contributions (`contributions.modelsCatalog`)
+
+Server plugins may customize data-plane model discovery (distinct from an upstream provider's `catalogMode`) without shipping a `web` entry. Declare non-empty `contributions.modelsCatalog.filters` and/or `contributions.modelsCatalog.formatters` (each `{ id: '<pluginId>:<slug>', order?: number }`, integer `order` defaulting to `0`, ties broken lexicographically by `id`) and register handlers in `export const setup = (ctx: ModelsCatalogPluginContext) => { ... }` (or `ServerPluginContext` for combined upstream + catalog plugins):
+
+- **Filter routes (6 routes; NOT `/api/models`)**: `GET /v1/models`, `GET /models`, `GET /v1beta/models`, `GET /azure-api.codex/models`, `GET /v1beta/models/:modelId`, and `GET /v1/models/:modelId`.
+- **Formatter routes (4 list routes only; NOT `:modelId`)**: `GET /v1/models`, `GET /models`, `GET /v1beta/models`, and `GET /azure-api.codex/models`.
+- **Contract**: `formatter.match(ctx)` must return a synchronous `boolean` (non-boolean returns throw). Filters receive `readonly Readonly<PublicModel>[]` (clone models and nested objects before editing); after all filters run, the host recomputes `first_id` and `last_id` on `PublicModelsResponse`. The winning formatter's returned `Response` is passed through verbatim. Filter/formatter errors surface as HTTP `502` (Gemini `UNAVAILABLE` on `:modelId` routes and for Gemini clients on list routes, `internal_error` debug envelope for Pi/OMP clients on list routes, and `api_error` for other list callers), and a filtered-out `:modelId` lookup returns `404` (`NOT_FOUND`).
+- **Context isolation**: `ctx.user` (`ModelsCatalogUser`) and `ctx.apiKey` (`ModelsCatalogApiKey`) are frozen public DTOs with no credentials; auth/sensitive headers and `?key=` query parameters are stripped; every plugin invocation (`formatter.match`, each `filter`, `formatter.format`) receives its own fresh `Headers` and `URL` clone.
+
+```ts
+// floway.plugin.ts (server-only; web omitted)
+import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';
+
+export default defineFlowayPlugin({
+  id: 'acme.catalog-curator',
+  name: 'Acme Catalog Curator',
+  version: '0.1.0',
+  description: 'Filters and formats model listings for Acme clients',
+  contributions: {
+    modelsCatalog: {
+      filters: [{ id: 'acme.catalog-curator:hide-pro', order: 10 }],
+      formatters: [{ id: 'acme.catalog-curator:acme-feed', order: 10 }],
+    },
+  },
+  server: { entry: './src/server/index.ts' },
+});
+```
+
+```ts
+// src/server/index.ts (type-only import from @floway-dev/plugin-sdk)
+import type { ModelsCatalogPluginContext, PublicModel } from '@floway-dev/plugin-sdk';
+
+export const setup = (ctx: ModelsCatalogPluginContext): void => {
+  ctx.registerModelsFilter('acme.catalog-curator:hide-pro', (models, req) =>
+    req.headers.get('x-acme-tier') === 'lite'
+      ? models.filter(m => !m.id.includes('pro')).map((m): PublicModel => ({ ...m, display_name: `[Lite] ${m.display_name}` }))
+      : models);
+
+  ctx.registerModelsFormatter('acme.catalog-curator:acme-feed', {
+    match: req => req.headers.get('x-acme-format') === 'v1',
+    format: (catalog, req) => Response.json({
+      tenant: req.user.username,
+      models: catalog.data.map(m => ({ id: m.id, label: m.display_name })),
+    }),
+  });
+};
+```
 
 ## CLI Usage
 
@@ -76,17 +126,21 @@ import {
   runSdkCli,
   updatePluginSdk,
   uploadPluginArchive,
+  type ModelsCatalogApiKey,
   type ModelsCatalogFilter,
   type ModelsCatalogFormatter,
   type ModelsCatalogPluginContext,
   type ModelsCatalogRequestContext,
+  type ModelsCatalogUser,
   type PluginArchiveCheckResult,
   type PluginBaseContext,
   type PluginModelsCatalogContributionEntry,
   type PluginModelsCatalogContributions,
   type PluginModule,
   type PublicModel,
+  type PublicModelAliasedFrom,
   type PublicModelsResponse,
+  type ServerPluginContext,
   type UpstreamPluginContext,
 } from '@floway-dev/plugin-sdk';
 

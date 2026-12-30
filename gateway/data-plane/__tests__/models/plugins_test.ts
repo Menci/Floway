@@ -323,6 +323,212 @@ describe('/v1/models plugin filters and formatters', () => {
         expect(await fmtErr.json()).toEqual({
           error: { message: 'formatter exploded', type: 'api_error' },
         });
+
+        modelsCatalogRegistry.setPluginOverlay('plugin-bad-fmt', {
+          filters: [],
+          formatters: [{
+            id: 'plugin-bad-fmt:async-match',
+            order: 0,
+            formatter: {
+              match: (async () => false) as unknown as () => boolean,
+              format: () => Response.json({ hijacked: true }),
+            },
+          }],
+        });
+        const asyncMatchErr = await requestAppWithWarmModels('/v1/models', {
+          headers: { 'x-api-key': adminKey.key },
+        });
+        expect(asyncMatchErr.status).toBe(502);
+        expect(await asyncMatchErr.json()).toEqual({
+          error: {
+            type: 'api_error',
+            message: expect.stringContaining('plugin-bad-fmt:async-match'),
+          },
+        });
+      },
+    );
+  });
+
+  test('scrubs credentials, freezes user/apiKey DTOs, and isolates Headers/URL clones across plugin invocations', async () => {
+    const { repo } = await setupAppTest({ upstream: null });
+    await repo.modelAliases.deleteAll();
+    await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
+      id: 'up_catalog',
+      name: 'Catalog Provider',
+      config: {
+        baseUrl: 'https://catalog.example.com',
+        apiKey: 'sk-catalog',
+        endpoints: {},
+        modelsFetch: { enabled: false },
+      },
+    }), {
+      manualModels: [
+        {
+          upstreamModelId: 'gpt-5.5',
+          display_name: 'GPT-5.5',
+          kind: 'generation',
+          endpoints: { openaiChatCompletions: {} },
+        },
+      ],
+    });
+
+    const scopedUser = {
+      id: 42,
+      username: 'alice',
+      email: 'alice@example.com',
+      passwordHash: 'scrypt$super-secret-hash',
+      isAdmin: false,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      deletedAt: null,
+    };
+    await repo.users.save(scopedUser);
+    await repo.accessRecords.save({
+      principal: { kind: 'user', id: scopedUser.id },
+      scope: { kind: 'upstream', upstreamId: 'up_catalog' },
+      sortOrder: 0,
+      values: { 'Model.Use': true },
+    });
+    const scopedKey = {
+      id: 'key_scoped',
+      userId: scopedUser.id,
+      name: 'Scoped Key',
+      key: 'sk-floway-scoped-secret',
+      serverSecret: '22'.repeat(32),
+      createdAt: '2026-01-01T00:00:00.000Z',
+      upstreamIds: ['up_catalog'],
+      deletedAt: null,
+      dumpRetentionSeconds: null,
+      enabled: true,
+    };
+    await repo.apiKeys.save(scopedKey);
+
+    const observed: Array<{
+      readonly stage: string;
+      readonly safeHeader: string | null;
+      readonly poisonHeader: string | null;
+      readonly keepParam: string | null;
+      readonly keyParam: string | null;
+      readonly poisonParam: string | null;
+    }> = [];
+
+    const recordAndMutate = (stage: string, ctx: Parameters<Parameters<typeof modelsCatalogRegistry.setPluginOverlay>[1]['filters'][number]['filter']>[1]) => {
+      expect(Object.isFrozen(ctx)).toBe(true);
+      expect(Object.isFrozen(ctx.user)).toBe(true);
+      expect(Object.isFrozen(ctx.apiKey)).toBe(true);
+      expect(Object.isFrozen(ctx.apiKey.upstreamIds)).toBe(true);
+
+      expect(ctx.user).toEqual({
+        id: scopedUser.id,
+        username: 'alice',
+        email: 'alice@example.com',
+        isAdmin: false,
+      });
+      expect('passwordHash' in ctx.user).toBe(false);
+      expect(ctx.apiKey).toEqual({
+        id: 'key_scoped',
+        name: 'Scoped Key',
+        upstreamIds: ['up_catalog'],
+      });
+      expect('key' in ctx.apiKey).toBe(false);
+      expect('serverSecret' in ctx.apiKey).toBe(false);
+
+      for (const forbiddenHeader of [
+        'authorization',
+        'proxy-authorization',
+        'cookie',
+        'api-key',
+        'x-api-key',
+        'x-goog-api-key',
+      ]) {
+        expect(ctx.headers.get(forbiddenHeader), `${stage}:${forbiddenHeader}`).toBeNull();
+      }
+
+      observed.push({
+        stage,
+        safeHeader: ctx.headers.get('x-safe-header'),
+        poisonHeader: ctx.headers.get('x-poison'),
+        keepParam: ctx.url.searchParams.get('keep'),
+        keyParam: ctx.url.searchParams.get('key'),
+        poisonParam: ctx.url.searchParams.get('poison'),
+      });
+
+      ctx.headers.set('x-poison', `from-${stage}`);
+      ctx.headers.delete('x-safe-header');
+      ctx.url.searchParams.set('poison', `from-${stage}`);
+      ctx.url.searchParams.delete('keep');
+    };
+
+    modelsCatalogRegistry.setPluginOverlay('plugin-isolation', {
+      filters: [
+        {
+          id: 'plugin-isolation:filter-1',
+          order: 1,
+          filter: (models, ctx) => {
+            recordAndMutate('filter-1', ctx);
+            return models;
+          },
+        },
+        {
+          id: 'plugin-isolation:filter-2',
+          order: 2,
+          filter: (models, ctx) => {
+            recordAndMutate('filter-2', ctx);
+            return models;
+          },
+        },
+      ],
+      formatters: [
+        {
+          id: 'plugin-isolation:fmt-1',
+          order: 1,
+          formatter: {
+            match: ctx => {
+              recordAndMutate('match-1', ctx);
+              return false;
+            },
+            format: () => Response.json({ wrong: true }),
+          },
+        },
+        {
+          id: 'plugin-isolation:fmt-2',
+          order: 2,
+          formatter: {
+            match: ctx => {
+              recordAndMutate('match-2', ctx);
+              return true;
+            },
+            format: (catalog, ctx) => {
+              recordAndMutate('format-2', ctx);
+              return Response.json({ count: catalog.data.length });
+            },
+          },
+        },
+      ],
+    });
+
+    await withMockedFetch(
+      () => { throw new Error('manual models require no fetch'); },
+      async () => {
+        const res = await requestAppWithWarmModels(`/v1/models?key=${scopedKey.key}&keep=visible`, {
+          headers: {
+            authorization: `Bearer ${scopedKey.key}`,
+            'proxy-authorization': 'Basic secret',
+            cookie: 'sid=top-secret',
+            'api-key': scopedKey.key,
+            'x-api-key': scopedKey.key,
+            'x-goog-api-key': scopedKey.key,
+            'x-safe-header': 'clean-value',
+          },
+        });
+        expect(res.status).toBe(200);
+        expect(await res.json()).toEqual({ count: 1 });
+        expect(observed).toEqual([
+          { stage: 'match-1', safeHeader: 'clean-value', poisonHeader: null, keepParam: 'visible', keyParam: null, poisonParam: null },
+          { stage: 'match-2', safeHeader: 'clean-value', poisonHeader: null, keepParam: 'visible', keyParam: null, poisonParam: null },
+          { stage: 'filter-1', safeHeader: 'clean-value', poisonHeader: null, keepParam: 'visible', keyParam: null, poisonParam: null },
+          { stage: 'filter-2', safeHeader: 'clean-value', poisonHeader: null, keepParam: 'visible', keyParam: null, poisonParam: null },
+          { stage: 'format-2', safeHeader: 'clean-value', poisonHeader: null, keepParam: 'visible', keyParam: null, poisonParam: null },
+        ]);
       },
     );
   });

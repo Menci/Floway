@@ -1,4 +1,13 @@
-import { parse as parseJs, type Program } from 'acorn';
+import {
+  parse as parseJs,
+  type ArrowFunctionExpression,
+  type ExportDefaultDeclaration,
+  type Expression,
+  type FunctionDeclaration,
+  type FunctionExpression,
+  type Program,
+  type ReturnStatement,
+} from 'acorn';
 import { unzipSync } from 'fflate';
 
 import {
@@ -28,6 +37,7 @@ export interface PluginEntryScanResult {
   readonly disallowedImports: readonly PluginDisallowedImport[];
   readonly hasTopLevelAwait: boolean;
   readonly hasDefaultFactory: boolean;
+  readonly missingSetupExport: boolean;
 }
 
 export interface PluginArchiveRawIdentity {
@@ -150,7 +160,83 @@ const SKIPPED_TLA_SUBTREE_TYPES = new Set([
   'StaticBlock',
 ]);
 
+const SKIPPED_RETURN_SUBTREE_TYPES = new Set([
+  'FunctionDeclaration',
+  'FunctionExpression',
+  'ArrowFunctionExpression',
+  'ClassDeclaration',
+  'ClassExpression',
+]);
+
 const AST_METADATA_KEYS = new Set(['type', 'start', 'end', 'loc', 'range']);
+
+const pushAstChildren = (node: object, stack: unknown[]): void => {
+  for (const [key, child] of Object.entries(node)) {
+    if (AST_METADATA_KEYS.has(key)) continue;
+    if (Array.isArray(child)) {
+      for (const item of child) {
+        if (isEstreeNode(item)) stack.push(item);
+      }
+    } else if (isEstreeNode(child)) {
+      stack.push(child);
+    }
+  }
+};
+
+type FactoryFunctionNode = ArrowFunctionExpression | FunctionExpression | FunctionDeclaration;
+
+const isFactoryFunctionNode = (
+  declaration: ExportDefaultDeclaration['declaration'],
+): declaration is FactoryFunctionNode =>
+  (
+    declaration.type === 'ArrowFunctionExpression'
+    || declaration.type === 'FunctionExpression'
+    || declaration.type === 'FunctionDeclaration'
+  )
+  && !declaration.async
+  && !declaration.generator;
+
+const isStaticObjectWithoutSetup = (expr: Expression | null | undefined): boolean => {
+  if (expr?.type !== 'ObjectExpression') return false;
+  for (const prop of expr.properties) {
+    if (prop.type !== 'Property') return false;
+    const { key } = prop;
+    if (prop.computed) {
+      if (key.type !== 'Literal') return false;
+      if (key.value === 'setup') return false;
+      continue;
+    }
+    if (
+      (key.type === 'Identifier' && key.name === 'setup')
+      || (key.type === 'Literal' && key.value === 'setup')
+    ) {
+      return false;
+    }
+  }
+  return true;
+};
+
+const detectMissingSetupExport = (factoryDecl: FactoryFunctionNode): boolean => {
+  const { body } = factoryDecl;
+  if (body.type !== 'BlockStatement') {
+    return isStaticObjectWithoutSetup(body);
+  }
+
+  const returnArgs: Array<Expression | null | undefined> = [];
+  const stack: unknown[] = [...body.body];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!isEstreeNode(current)) continue;
+    if (SKIPPED_RETURN_SUBTREE_TYPES.has(current.type)) continue;
+    if (current.type === 'ReturnStatement') {
+      returnArgs.push((current as unknown as ReturnStatement).argument);
+      continue;
+    }
+    pushAstChildren(current, stack);
+  }
+
+  return returnArgs.length > 0 && returnArgs.every(isStaticObjectWithoutSetup);
+};
 
 const detectTopLevelAwait = (root: unknown): boolean => {
   const stack: unknown[] = [root];
@@ -174,16 +260,7 @@ const detectTopLevelAwait = (root: unknown): boolean => {
       }
       continue;
     }
-    for (const [key, child] of Object.entries(current)) {
-      if (AST_METADATA_KEYS.has(key)) continue;
-      if (Array.isArray(child)) {
-        for (const item of child) {
-          if (isEstreeNode(item)) stack.push(item);
-        }
-      } else if (isEstreeNode(child)) {
-        stack.push(child);
-      }
-    }
+    pushAstChildren(current, stack);
   }
   return false;
 };
@@ -206,6 +283,7 @@ export const scanPluginEntryModule = (entryPath: string, source: string): Plugin
       disallowedImports: [],
       hasTopLevelAwait: false,
       hasDefaultFactory: false,
+      missingSetupExport: false,
     };
   }
 
@@ -263,25 +341,24 @@ export const scanPluginEntryModule = (entryPath: string, source: string): Plugin
 
   const hasTopLevelAwait = detectTopLevelAwait(program);
 
-  const hasDefaultFactory = program.body.some(statement =>
-    statement.type === 'ExportDefaultDeclaration'
-    && (
-      statement.declaration.type === 'ArrowFunctionExpression'
-      || statement.declaration.type === 'FunctionExpression'
-      || statement.declaration.type === 'FunctionDeclaration'
-    )
-    && !statement.declaration.async
-    && !statement.declaration.generator);
+  let defaultFactory: FactoryFunctionNode | undefined;
+  for (const statement of program.body) {
+    if (statement.type === 'ExportDefaultDeclaration' && isFactoryFunctionNode(statement.declaration)) {
+      defaultFactory = statement.declaration;
+      break;
+    }
+  }
+  const hasDefaultFactory = defaultFactory !== undefined;
+  const missingSetupExport = defaultFactory !== undefined && detectMissingSetupExport(defaultFactory);
 
-  return { syntaxErrors: [], disallowedImports, hasTopLevelAwait, hasDefaultFactory };
+  return { syntaxErrors: [], disallowedImports, hasTopLevelAwait, hasDefaultFactory, missingSetupExport };
 };
 
-export const auditEntryModuleSource = (
+const collectFactoryAuditDiagnostics = (
   side: PluginSide,
   entryPath: string,
-  source: string,
-): readonly PluginDiagnosticItem[] => {
-  const scan = scanPluginEntryModule(entryPath, source);
+  scan: PluginEntryScanResult,
+): PluginDiagnosticItem[] => {
   if (scan.syntaxErrors.length > 0) {
     const first = scan.syntaxErrors[0]!;
     return [{
@@ -322,6 +399,32 @@ export const auditEntryModuleSource = (
     });
   }
 
+  return diagnostics;
+};
+
+export const auditFactoryModuleSource = (
+  side: PluginSide,
+  entryPath: string,
+  source: string,
+): readonly PluginDiagnosticItem[] =>
+  collectFactoryAuditDiagnostics(side, entryPath, scanPluginEntryModule(entryPath, source));
+
+export const auditEntryModuleSource = (
+  side: PluginSide,
+  entryPath: string,
+  source: string,
+): readonly PluginDiagnosticItem[] => {
+  const scan = scanPluginEntryModule(entryPath, source);
+  const diagnostics = collectFactoryAuditDiagnostics(side, entryPath, scan);
+  if (scan.syntaxErrors.length === 0 && scan.hasDefaultFactory && scan.missingSetupExport) {
+    diagnostics.push({
+      side,
+      severity: 'error',
+      code: 'LOAD_THROW',
+      message: `Plugin ${side} entry "${entryPath}" factory must return an object with a named "setup" export (use "export const setup = ..." instead of "export default { setup }").`,
+      detail: entryPath,
+    });
+  }
   return diagnostics;
 };
 

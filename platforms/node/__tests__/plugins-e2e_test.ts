@@ -1,6 +1,6 @@
 import '@floway-dev/gateway-runtime/testing/setup';
 
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -19,6 +19,7 @@ import {
 } from '@floway-dev/gateway-runtime/testing';
 import {
   buildPluginArchive,
+  checkPluginArchive,
   initPluginProject,
 } from '@floway-dev/plugin-sdk';
 import {
@@ -375,5 +376,358 @@ describe('Node plugin system end-to-end', () => {
         resourceId: createdUpstream.id,
       }),
     ]);
+  });
+
+  test('builds, audits, uploads, executes, disables, and uninstalls real server-only acme.catalog-curator .flwplg across all discovery surfaces', { timeout: 30_000 }, async () => {
+    const cacheDir = await makeTempDir('floway-e2e-curator-cache-');
+    const workspaceRoot = await makeTempDir('floway-e2e-curator-src-');
+    const pluginDir = join(workspaceRoot, 'acme-catalog-curator');
+
+    initPluginServerLoader(createNodePluginServerLoader(cacheDir));
+    const { repo, adminKey, apiKey } = await harness.setupAppTest({ upstream: null });
+    const user = (await repo.users.getById(apiKey.userId))!;
+    await repo.modelAliases.deleteAll();
+
+    await mkdir(join(pluginDir, 'src/server'), { recursive: true });
+    await writeFile(
+      join(pluginDir, 'floway.plugin.ts'),
+      [
+        "import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';",
+        '',
+        'export default defineFlowayPlugin({',
+        "  id: 'acme.catalog-curator',",
+        "  name: 'Acme Catalog Curator',",
+        "  version: '0.1.0',",
+        "  description: 'Multi-tenant model catalog curation and Acme discovery feed',",
+        "  author: 'Acme',",
+        '  contributions: {',
+        '    modelsCatalog: {',
+        "      filters: [{ id: 'acme.catalog-curator:tenant-filter', order: 10 }],",
+        "      formatters: [{ id: 'acme.catalog-curator:acme-feed', order: 10 }],",
+        '    },',
+        '  },',
+        "  server: { entry: './src/server/index.ts' },",
+        '});',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    await writeFile(
+      join(pluginDir, 'src/server/index.ts'),
+      [
+        'import type {',
+        '  ModelsCatalogApiKey,',
+        '  ModelsCatalogFilter,',
+        '  ModelsCatalogFormatter,',
+        '  ModelsCatalogPluginContext,',
+        '  ModelsCatalogRequestContext,',
+        '  ModelsCatalogUser,',
+        '  PublicModel,',
+        '  PublicModelsResponse,',
+        "} from '@floway-dev/plugin-sdk';",
+        '',
+        "const TENANT_FILTER_ID = 'acme.catalog-curator:tenant-filter';",
+        "const ACME_FEED_FORMATTER_ID = 'acme.catalog-curator:acme-feed';",
+        '',
+        "const TIER_HEADER = 'x-acme-tier';",
+        "const LABEL_PREFIX_HEADER = 'x-acme-label-prefix';",
+        "const CATALOG_FORMAT_HEADER = 'x-acme-catalog-format';",
+        '',
+        'const isLiteTier = (ctx: ModelsCatalogRequestContext): boolean =>',
+        "  ctx.headers.get(TIER_HEADER)?.trim().toLowerCase() === 'lite'",
+        "  || ctx.url.searchParams.get('tier')?.trim().toLowerCase() === 'lite';",
+        '',
+        'const isRestrictedInLiteTier = (model: Readonly<PublicModel>): boolean => {',
+        '  const normalizedId = model.id.toLowerCase();',
+        "  return normalizedId.includes('pro') || normalizedId.includes('ultra');",
+        '};',
+        '',
+        'const applyLabelPrefix = (model: Readonly<PublicModel>, prefix: string): PublicModel => ({',
+        '  ...model,',
+        '  display_name: `${prefix}${model.display_name}`,',
+        '});',
+        '',
+        'const describeCaller = (user: ModelsCatalogUser, apiKey: ModelsCatalogApiKey) => ({',
+        '  tenant: user.username,',
+        '  apiKeyId: apiKey.id,',
+        '});',
+        '',
+        'const tenantFilter: ModelsCatalogFilter = (models, ctx) => {',
+        '  const lite = isLiteTier(ctx);',
+        '  const labelPrefix = ctx.headers.get(LABEL_PREFIX_HEADER);',
+        '  const hasPrefix = labelPrefix !== null && labelPrefix.length > 0;',
+        '  if (!lite && !hasPrefix) return models;',
+        '  const filtered = lite ? models.filter(model => !isRestrictedInLiteTier(model)) : models;',
+        '  return hasPrefix ? filtered.map(model => applyLabelPrefix(model, labelPrefix)) : filtered;',
+        '};',
+        '',
+        'const isAcmeFeedV1Request = (ctx: ModelsCatalogRequestContext): boolean =>',
+        "  ctx.headers.get(CATALOG_FORMAT_HEADER)?.trim().toLowerCase() === 'v1'",
+        "  || ctx.url.searchParams.get('format')?.trim().toLowerCase() === 'acme-v1';",
+        '',
+        'const acmeFeedFormatter: ModelsCatalogFormatter = {',
+        '  match: isAcmeFeedV1Request,',
+        '  format: (response: PublicModelsResponse, ctx: ModelsCatalogRequestContext): Response => {',
+        '    const payload = {',
+        "      schema: 'acme.catalog.v1',",
+        '      ...describeCaller(ctx.user, ctx.apiKey),',
+        '      total: response.data.length,',
+        '      models: response.data.map(m => ({',
+        '        id: m.id,',
+        '        label: m.display_name,',
+        '        contextWindow: m.limits.max_context_window_tokens ?? null,',
+        '      })),',
+        '    };',
+        '    return new Response(JSON.stringify(payload), {',
+        '      status: 200,',
+        '      headers: {',
+        "        'content-type': 'application/json; charset=utf-8',",
+        "        'x-acme-curator': 'active',",
+        '      },',
+        '    });',
+        '  },',
+        '};',
+        '',
+        'export const setup = (ctx: ModelsCatalogPluginContext): void => {',
+        '  ctx.registerModelsFilter(TENANT_FILTER_ID, tenantFilter);',
+        '  ctx.registerModelsFormatter(ACME_FEED_FORMATTER_ID, acmeFeedFormatter);',
+        '};',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+
+    const built = await buildPluginArchive({
+      configPath: join(pluginDir, 'floway.plugin.ts'),
+      writeArchive: false,
+    });
+    expect(built.files).toEqual(['manifest.json', 'server/index.mjs']);
+    expect(built.manifest.internalHostModules).toBeUndefined();
+
+    const checked = await checkPluginArchive(built.archiveBytes);
+    expect(checked.ok).toBe(true);
+    expect(checked.archiveError).toBeNull();
+    expect(checked.diagnostics).toEqual([]);
+
+    const createUpstreamRes = await harness.requestApp('/api/upstreams', {
+      method: 'POST',
+      headers: {
+        'x-floway-admin-key': adminKey,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        kind: 'custom',
+        name: 'Curator Catalog Upstream',
+        hue: 190,
+        enabled: true,
+        proxy_fallback_list: MOCKED_FETCH_EGRESS,
+        config: {
+          baseUrl: 'https://curator-catalog.example.com',
+          apiKey: 'sk-curator-catalog',
+          endpoints: { openaiChatCompletions: {} },
+          ingressHeadersRules: [],
+          modelsFetch: { enabled: false, authStyle: 'bearer' },
+        },
+        manual_models: [
+          {
+            upstreamModelId: 'gpt-5.5',
+            display_name: 'GPT 5.5',
+            kind: 'generation',
+            endpoints: { openaiResponses: {} },
+            limits: { max_context_window_tokens: 1_000_000, max_output_tokens: 32_768 },
+          },
+          {
+            upstreamModelId: 'acme-pro-1',
+            display_name: 'Acme Pro 1',
+            kind: 'generation',
+            endpoints: { openaiChatCompletions: {} },
+            limits: { max_context_window_tokens: 200_000, max_output_tokens: 16_384 },
+          },
+          {
+            upstreamModelId: 'acme-ultra-1',
+            display_name: 'Acme Ultra 1',
+            kind: 'generation',
+            endpoints: { openaiChatCompletions: {} },
+            limits: { max_context_window_tokens: 512_000, max_output_tokens: 16_384 },
+          },
+          {
+            upstreamModelId: 'claude-sonnet-4',
+            display_name: 'Claude Sonnet 4',
+            kind: 'generation',
+            endpoints: { anthropicMessages: {} },
+            limits: { max_context_window_tokens: 200_000, max_output_tokens: 16_384 },
+          },
+        ],
+      }),
+    });
+    expect(createUpstreamRes.status).toBe(201);
+
+    const uploadRes = await uploadPluginOctetStream(adminKey, built.archiveBytes);
+    expect(uploadRes.status).toBe(201);
+    const report = await uploadRes.json() as PluginRuntimeReport;
+    expect(report.id).toBe('acme.catalog-curator');
+    expect(report.status).toBe('active');
+    expect(report.serverStatus).toBe('active');
+    expect(report.webStatus).toBe('not-provided');
+    expect(report.diagnostics).toEqual([]);
+
+    await withMockedFetch(async input => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (new URL(url).hostname === 'raw.githubusercontent.com') {
+        return new Response(null, { status: 404 });
+      }
+      throw new Error(`Unexpected outbound fetch: ${url}`);
+    }, async () => {
+      const liteOpenAi = await harness.requestApp('/v1/models', {
+        headers: {
+          'x-api-key': apiKey.key,
+          'x-acme-tier': 'lite',
+          'x-acme-label-prefix': '[Acme]:',
+        },
+      });
+      expect(liteOpenAi.status).toBe(200);
+      const liteOpenAiBody = await liteOpenAi.json() as {
+        first_id: string | null;
+        last_id: string | null;
+        data: Array<{ id: string; display_name: string }>;
+      };
+      expect(liteOpenAiBody.data.map(m => [m.id, m.display_name])).toEqual([
+        ['claude-sonnet-4', '[Acme]:Claude Sonnet 4'],
+        ['gpt-5.5', '[Acme]:GPT 5.5'],
+      ]);
+      expect(liteOpenAiBody.first_id).toBe('claude-sonnet-4');
+      expect(liteOpenAiBody.last_id).toBe('gpt-5.5');
+
+      const geminiHeaders = {
+        'x-api-key': apiKey.key,
+        'user-agent': 'google-genai-sdk/1.0.0',
+      };
+      const geminiLite = await harness.requestApp('/v1beta/models?tier=lite', {
+        headers: geminiHeaders,
+      });
+      expect(geminiLite.status).toBe(200);
+      const geminiLiteBody = await geminiLite.json() as { models: Array<{ baseModelId: string }> };
+      expect(geminiLiteBody.models.map(m => m.baseModelId)).toEqual(['claude-sonnet-4', 'gpt-5.5']);
+
+      const geminiProHidden = await harness.requestApp('/v1beta/models/acme-pro-1', {
+        headers: { ...geminiHeaders, 'x-acme-tier': 'lite' },
+      });
+      expect(geminiProHidden.status).toBe(404);
+
+      const geminiProVisible = await harness.requestApp('/v1beta/models/acme-pro-1', {
+        headers: geminiHeaders,
+      });
+      expect(geminiProVisible.status).toBe(200);
+
+      const codexLite = await harness.requestApp('/azure-api.codex/models?client_version=0.177.4', {
+        headers: {
+          'x-api-key': apiKey.key,
+          'user-agent': 'codex_cli_rs/0.177.4 (Linux; x86_64)',
+          'x-acme-tier': 'lite',
+        },
+      });
+      expect(codexLite.status).toBe(200);
+      const codexLiteBody = await codexLite.json() as { models: Array<{ slug: string }> };
+      expect(codexLiteBody.models.map(m => m.slug)).toEqual(['claude-sonnet-4', 'gpt-5.5']);
+
+      const acmeHeaderFeed = await harness.requestApp('/v1/models', {
+        headers: {
+          'x-api-key': apiKey.key,
+          'x-acme-tier': 'lite',
+          'x-acme-label-prefix': '[Lite]:',
+          'x-acme-catalog-format': 'v1',
+        },
+      });
+      expect(acmeHeaderFeed.status).toBe(200);
+      expect(acmeHeaderFeed.headers.get('x-acme-curator')).toBe('active');
+      expect(await acmeHeaderFeed.json()).toEqual({
+        schema: 'acme.catalog.v1',
+        tenant: user.username,
+        apiKeyId: apiKey.id,
+        total: 2,
+        models: [
+          { id: 'claude-sonnet-4', label: '[Lite]:Claude Sonnet 4', contextWindow: 200_000 },
+          { id: 'gpt-5.5', label: '[Lite]:GPT 5.5', contextWindow: 1_000_000 },
+        ],
+      });
+
+      const acmeQueryFeed = await harness.requestApp('/v1beta/models?format=acme-v1&tier=lite', {
+        headers: geminiHeaders,
+      });
+      expect(acmeQueryFeed.status).toBe(200);
+      expect(acmeQueryFeed.headers.get('x-acme-curator')).toBe('active');
+      expect((await acmeQueryFeed.json() as { schema: string; total: number })).toMatchObject({
+        schema: 'acme.catalog.v1',
+        total: 2,
+      });
+
+      const disableRes = await harness.requestApp('/api/plugins/acme.catalog-curator', {
+        method: 'PATCH',
+        headers: {
+          'x-floway-admin-key': adminKey,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ enabled: false }),
+      });
+      expect(disableRes.status).toBe(200);
+
+      const afterDisable = await harness.requestApp('/v1/models', {
+        headers: {
+          'x-api-key': apiKey.key,
+          'x-acme-tier': 'lite',
+          'x-acme-catalog-format': 'v1',
+        },
+      });
+      expect(afterDisable.status).toBe(200);
+      expect(afterDisable.headers.get('x-acme-curator')).toBeNull();
+      const afterDisableBody = await afterDisable.json() as { object: string; data: Array<{ id: string }> };
+      expect(afterDisableBody.object).toBe('list');
+      expect(afterDisableBody.data.map(m => m.id).toSorted()).toEqual([
+        'acme-pro-1',
+        'acme-ultra-1',
+        'claude-sonnet-4',
+        'gpt-5.5',
+      ]);
+
+      const reenableRes = await harness.requestApp('/api/plugins/acme.catalog-curator', {
+        method: 'PATCH',
+        headers: {
+          'x-floway-admin-key': adminKey,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ enabled: true }),
+      });
+      expect(reenableRes.status).toBe(200);
+
+      const afterReenable = await harness.requestApp('/v1/models?format=acme-v1', {
+        headers: { 'x-api-key': apiKey.key },
+      });
+      expect(afterReenable.status).toBe(200);
+      expect(afterReenable.headers.get('x-acme-curator')).toBe('active');
+
+      const uninstallRes = await harness.requestApp('/api/plugins/acme.catalog-curator', {
+        method: 'DELETE',
+        headers: { 'x-floway-admin-key': adminKey },
+      });
+      expect(uninstallRes.status).toBe(200);
+
+      const afterUninstall = await harness.requestApp('/v1/models', {
+        headers: {
+          'x-api-key': apiKey.key,
+          'x-acme-tier': 'lite',
+          'x-acme-catalog-format': 'v1',
+        },
+      });
+      expect(afterUninstall.status).toBe(200);
+      expect(afterUninstall.headers.get('x-acme-curator')).toBeNull();
+      const afterUninstallBody = await afterUninstall.json() as { object: string; data: Array<{ id: string }> };
+      expect(afterUninstallBody.object).toBe('list');
+      expect(afterUninstallBody.data.map(m => m.id).toSorted()).toEqual([
+        'acme-pro-1',
+        'acme-ultra-1',
+        'claude-sonnet-4',
+        'gpt-5.5',
+      ]);
+    });
   });
 });

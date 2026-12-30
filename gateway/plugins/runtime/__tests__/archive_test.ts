@@ -270,6 +270,18 @@ describe('unpackAndAuditPluginArchive', () => {
         expectedSide: 'web',
         expectedCode: 'LOAD_THROW',
       },
+      {
+        label: 'default-exported object wrapper without named setup in server',
+        server: 'export default () => { const __default = { setup() {} }; return { default: __default }; };',
+        expectedSide: 'server',
+        expectedCode: 'LOAD_THROW',
+      },
+      {
+        label: 'concise empty object return without setup in web',
+        web: 'export default () => ({});',
+        expectedSide: 'web',
+        expectedCode: 'LOAD_THROW',
+      },
     ];
 
     for (const testCase of cases) {
@@ -301,5 +313,18 @@ describe('unpackAndAuditPluginArchive', () => {
     );
     expect(nestedAsyncScan.hasTopLevelAwait).toBe(false);
     expect(nestedAsyncScan.hasDefaultFactory).toBe(true);
+    expect(nestedAsyncScan.missingSetupExport).toBe(false);
+
+    const spreadScan = scanPluginEntryModule(
+      'server/index.mjs',
+      'export default (__import) => { const { default: _, ...rest } = __import("zod"); return { ...rest }; };',
+    );
+    expect(spreadScan.missingSetupExport).toBe(false);
+
+    const nestedFnReturnScan = scanPluginEntryModule(
+      'server/index.mjs',
+      'export default () => { const inner = () => { return { notSetup: 1 }; }; throw new Error(String(inner())); };',
+    );
+    expect(nestedFnReturnScan.missingSetupExport).toBe(false);
   });
 });

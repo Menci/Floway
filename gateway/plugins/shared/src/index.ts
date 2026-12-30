@@ -38,7 +38,7 @@ export {
   pluginMetadataFields,
   pluginUpstreamContributionSchema,
   readUnsupportedManifestSchemaVersion,
-  validatePluginContributionsOwnership,
+  validatePluginContributions,
   type PluginContributions,
   type PluginHostCompat,
   type PluginInternalHostModules,

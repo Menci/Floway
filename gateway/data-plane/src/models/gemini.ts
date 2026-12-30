@@ -8,6 +8,7 @@ import {
   toPublicModel,
 } from '@floway-dev/gateway-catalog';
 import type { PublicModel } from '@floway-dev/gateway-contracts';
+import type { User } from '@floway-dev/gateway-repo';
 import type { ModelPricing } from '@floway-dev/pricing';
 import { googleRpcStatusForHttpStatus } from '@floway-dev/protocols/common';
 import { hasChatEndpoint, hasImageEndpoint } from '@floway-dev/upstream-shared';
@@ -69,12 +70,13 @@ const isGeminiListedModel = (model: Pick<InternalModel, 'kind' | 'endpoints'>): 
 // `mergeAliasesIntoModels` helper so the Gemini listing stays in step with the
 // OpenAI listing and the dashboard's /api/models.
 export const loadGeminiModels = async (
+  user: User,
   upstreamFilter: readonly string[] | null,
   repo: ModelListingRepo,
-  requestCtx: ModelsCatalogRequestContext,
+  createRequestContext: () => ModelsCatalogRequestContext,
 ): Promise<GeminiModel[]> => {
   const { callerAddressable, gatewayAddressable, realModels, aliases } = await loadModelListingCatalog(
-    requestCtx.user,
+    user,
     upstreamFilter,
     repo,
   );
@@ -85,6 +87,6 @@ export const loadGeminiModels = async (
     aliases: aliases.filter(alias => alias.kind === 'generation'),
     narrowTargets: true,
   });
-  const filtered = await applyModelsCatalogFilters(merged.map(toPublicModel), requestCtx);
+  const filtered = await applyModelsCatalogFilters(merged.map(toPublicModel), createRequestContext);
   return filtered.filter(isGeminiListedModel).map(toGeminiModel);
 };

@@ -9,6 +9,7 @@ import {
   createPluginFactoryBundler,
   transformChunkToPluginFactory,
 } from '../../src/sdk/factory-bundle-plugin.ts';
+import { auditEntryModuleSource } from '@floway-dev/gateway-plugins/archive';
 import { createHostImport } from '@floway-dev/gateway-plugins-shared';
 
 const evalPluginFactory = async (
@@ -45,6 +46,8 @@ describe('transformChunkToPluginFactory', () => {
     expect([...result.importedSymbols['hono/client']!].sort()).toEqual(['*', 'hc']);
     expect([...result.importedSymbols['react-dom']!].sort()).toEqual(['default']);
     expect([...result.importedSymbols['@floway-dev/pricing']!].sort()).toEqual(['*']);
+    expect([...result.exportedNames].sort()).toEqual(['answer', 'default', 'makeClient']);
+    expect(result.hasNamespaceReexport).toBe(false);
 
     const evaluated = await evalPluginFactory(result.code, {
       zod: { z: 'Z_OBJ', string: 'STR_FN' },
@@ -107,6 +110,8 @@ describe('transformChunkToPluginFactory', () => {
     expect(evaluated.Hono).toBe('HONO_CLASS');
     expect(evaluated.honoNs).toEqual({ default: 'CLIENT_DEFAULT', hc: 'HC_FN' });
     expect(evaluated.own).toBe(true);
+    expect(transformed.hasNamespaceReexport).toBe(true);
+    expect([...transformed.exportedNames].sort()).toEqual(['honoNs', 'own']);
   });
 
   test('rejects non-whitelisted external imports and dynamic import()', () => {
@@ -202,14 +207,17 @@ describe('createPluginFactoryBundler in Vite 8 / Rolldown', () => {
   test('externalizes whitelisted host specifiers and produces an auditable plugin factory', async () => {
     const { code, capture } = await buildWithEntry(
       'server',
-      'import { z } from "zod"; export default { setup() { return z.string(); } };',
+      'import { z } from "zod"; export const setup = () => z.string();',
     );
     expect([...capture.importedSymbols.zod!]).toEqual(['z']);
+    expect([...capture.exportedNames]).toEqual(['setup']);
+    expect(capture.hasNamespaceReexport).toBe(false);
+    expect(auditEntryModuleSource('server', 'server/index.mjs', code)).toEqual([]);
 
     const evaluated = await evalPluginFactory(code, {
       zod: { z: { string: () => 'string-schema' } },
     });
-    expect((evaluated.default as { setup: () => string }).setup()).toBe('string-schema');
+    expect((evaluated.setup as () => string)()).toBe('string-schema');
   });
 
   test('sorts emitted CSS bundle assets deterministically by fileName', () => {

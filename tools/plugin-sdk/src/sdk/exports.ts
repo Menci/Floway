@@ -29,6 +29,7 @@ export {
 } from './config.ts';
 export type {
   ModelsCatalogPluginContext,
+  ServerPluginContext,
   UpstreamPluginContext,
 } from './context.ts';
 export {
@@ -58,10 +59,13 @@ export {
   type UploadPluginResult,
 } from './upload.ts';
 export type {
+  ModelsCatalogApiKey,
   ModelsCatalogFilter,
   ModelsCatalogFormatter,
   ModelsCatalogRequestContext,
+  ModelsCatalogUser,
   PublicModel,
+  PublicModelAliasedFrom,
   PublicModelsResponse,
 } from '@floway-dev/gateway-data-plane/models-catalog';
 export {

@@ -95,6 +95,14 @@ describe('packSdkDistribution end-to-end workflow', () => {
     expect(entries.some(entry => entry.includes('gateway/agent-setup/runtime/'))).toBe(false);
     expect(entries).toContain('package/types/vendor/@fluentui/react-utilities/index.d.ts');
 
+    const modelsCatalogContractsDts = await readTarEntryText(
+      packed1.tarballPath,
+      'package/types/gateway/data-plane/src/models/contracts.d.ts',
+    );
+    expect(modelsCatalogContractsDts).not.toContain('gateway-repo');
+    expect(modelsCatalogContractsDts).not.toContain('passwordHash');
+    expect(modelsCatalogContractsDts).not.toContain('serverSecret');
+
     const packagedPkgJson = JSON.parse(await readTarEntryText(packed1.tarballPath, 'package/package.json')) as {
       readonly dependencies: Record<string, string>;
     };
@@ -309,8 +317,145 @@ describe('packSdkDistribution end-to-end workflow', () => {
 
       expect(serverRequests).toContain('POST /api/plugins/validate');
       expect(serverRequests.filter(req => req === 'POST /api/plugins')).toHaveLength(2);
+
+      const curatorDir = join(makeTempDir('floway-standalone-curator-'), 'acme-catalog-curator');
+      mkdirSync(join(curatorDir, '.floway'), { recursive: true });
+      mkdirSync(join(curatorDir, 'src/server'), { recursive: true });
+      copyFileSync(packed1.tarballPath, join(curatorDir, localTarballRel));
+      writeFileSync(
+        join(curatorDir, 'package.json'),
+        JSON.stringify({ name: 'acme-catalog-curator', private: true, type: 'module' }),
+        'utf8',
+      );
+      writeFileSync(
+        join(curatorDir, 'tsconfig.json'),
+        JSON.stringify({
+          extends: '@floway-dev/plugin-sdk/tsconfig.json',
+          include: ['floway.plugin.ts', 'src/**/*.ts'],
+        }, null, 2),
+        'utf8',
+      );
+      writeFileSync(
+        join(curatorDir, 'floway.plugin.ts'),
+        [
+          "import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';",
+          '',
+          'export default defineFlowayPlugin({',
+          "  id: 'acme.catalog-curator',",
+          "  name: 'Acme Catalog Curator',",
+          "  version: '0.1.0',",
+          "  description: 'Multi-tenant model catalog curation and Acme discovery feed',",
+          "  author: 'Acme',",
+          '  contributions: {',
+          '    modelsCatalog: {',
+          "      filters: [{ id: 'acme.catalog-curator:tenant-filter', order: 10 }],",
+          "      formatters: [{ id: 'acme.catalog-curator:acme-feed', order: 10 }],",
+          '    },',
+          '  },',
+          "  server: { entry: './src/server/index.ts' },",
+          '});',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+      writeFileSync(
+        join(curatorDir, 'src/server/index.ts'),
+        [
+          'import type {',
+          '  ModelsCatalogApiKey,',
+          '  ModelsCatalogFilter,',
+          '  ModelsCatalogFormatter,',
+          '  ModelsCatalogPluginContext,',
+          '  ModelsCatalogRequestContext,',
+          '  ModelsCatalogUser,',
+          '  PublicModel,',
+          '  PublicModelAliasedFrom,',
+          '  PublicModelsResponse,',
+          '  ServerPluginContext,',
+          "} from '@floway-dev/plugin-sdk';",
+          '',
+          'const isLiteTier = (ctx: ModelsCatalogRequestContext): boolean =>',
+          "  ctx.headers.get('x-acme-tier')?.trim().toLowerCase() === 'lite'",
+          "  || ctx.url.searchParams.get('tier')?.trim().toLowerCase() === 'lite';",
+          '',
+          'const isRestrictedInLiteTier = (model: Readonly<PublicModel>): boolean => {',
+          '  const normalizedId = model.id.toLowerCase();',
+          "  return normalizedId.includes('pro') || normalizedId.includes('ultra');",
+          '};',
+          '',
+          'const formatAliasCount = (aliasedFrom: PublicModelAliasedFrom | undefined): number =>',
+          '  aliasedFrom?.targets.length ?? 0;',
+          '',
+          'const applyLabelPrefix = (model: Readonly<PublicModel>, prefix: string): PublicModel => ({',
+          '  ...model,',
+          '  display_name: `${prefix}${model.display_name}`,',
+          '});',
+          '',
+          'const describeCaller = (user: ModelsCatalogUser, apiKey: ModelsCatalogApiKey) => ({',
+          '  tenant: user.username,',
+          '  apiKeyId: apiKey.id,',
+          '});',
+          '',
+          'const tenantFilter: ModelsCatalogFilter = (models, ctx) => {',
+          '  const lite = isLiteTier(ctx);',
+          "  const labelPrefix = ctx.headers.get('x-acme-label-prefix');",
+          '  const hasPrefix = labelPrefix !== null && labelPrefix.length > 0;',
+          '  if (!lite && !hasPrefix) return models;',
+          '  const filtered = lite ? models.filter(model => !isRestrictedInLiteTier(model)) : models;',
+          '  return hasPrefix ? filtered.map(model => applyLabelPrefix(model, labelPrefix)) : filtered;',
+          '};',
+          '',
+          'const acmeFeedFormatter: ModelsCatalogFormatter = {',
+          '  match: ctx =>',
+          "    ctx.headers.get('x-acme-catalog-format')?.trim().toLowerCase() === 'v1'",
+          "    || ctx.url.searchParams.get('format')?.trim().toLowerCase() === 'acme-v1',",
+          '  format: (response: PublicModelsResponse, ctx: ModelsCatalogRequestContext): Response => {',
+          '    const payload = {',
+          "      schema: 'acme.catalog.v1',",
+          '      ...describeCaller(ctx.user, ctx.apiKey),',
+          '      total: response.data.length,',
+          '      models: response.data.map(m => ({',
+          '        id: m.id,',
+          '        label: m.display_name,',
+          '        contextWindow: m.limits.max_context_window_tokens ?? null,',
+          '        aliasTargets: formatAliasCount(m.aliasedFrom),',
+          '      })),',
+          '    };',
+          '    return new Response(JSON.stringify(payload), {',
+          '      status: 200,',
+          '      headers: {',
+          "        'content-type': 'application/json; charset=utf-8',",
+          "        'x-acme-curator': 'active',",
+          '      },',
+          '    });',
+          '  },',
+          '};',
+          '',
+          'const assertServerContextAssignable = (ctx: ServerPluginContext): ModelsCatalogPluginContext => ctx;',
+          'void assertServerContextAssignable;',
+          '',
+          'export const setup = (ctx: ModelsCatalogPluginContext): void => {',
+          "  ctx.registerModelsFilter('acme.catalog-curator:tenant-filter', tenantFilter);",
+          "  ctx.registerModelsFormatter('acme.catalog-curator:acme-feed', acmeFeedFormatter);",
+          '};',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+
+      const runCurator = async (cmd: string, args: readonly string[]): Promise<{ stdout: string; stderr: string }> =>
+        await execFileAsync(cmd, [...args], {
+          cwd: curatorDir,
+          encoding: 'utf8',
+        });
+
+      await runCurator('pnpm', ['add', '-D', `file:${localTarballRel}`, `typescript@${INSTALLED_TS_VERSION}`, '--prefer-offline', '--ignore-scripts']);
+      await runCurator('pnpm', ['exec', 'tsc', '--noEmit']);
+      await runCurator('pnpm', ['exec', 'floway-plugin', 'build']);
+      const curatorCheck = await runCurator('pnpm', ['exec', 'floway-plugin', 'check']);
+      expect(curatorCheck.stdout).toContain('acme.catalog-curator');
     } finally {
       await new Promise<void>(resolveClose => server.close(() => resolveClose()));
     }
-  }, 90_000);
+  }, 120_000);
 });

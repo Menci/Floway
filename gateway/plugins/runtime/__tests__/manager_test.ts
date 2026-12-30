@@ -19,6 +19,7 @@ import {
   HOST_COMPAT_TABLE,
   HOST_CONTRACT_EPOCH,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
+  pluginManifestSchema,
   type HostCompatTable,
   type PluginBaseContext,
   type PluginManifest,
@@ -925,6 +926,53 @@ describe('PluginManager', () => {
       insertSpy.mockRestore();
       deleteFailSpy.mockRestore();
       consoleSpy.mockRestore();
+    }
+  });
+
+  test('caches parsed stored manifests by (pluginId, sha256) across repeated lazy leases and invalidates on update', async () => {
+    const lazyDriver = new FakeContributionDriver();
+    const lazyManager = new PluginManager([lazyDriver], {
+      hostImport: EMPTY_HOST_IMPORT,
+      activationMode: 'lazy',
+    });
+
+    const v1Bytes = packArchive(makeManifest({ id: 'acme-plugin', version: '1.0.0' }));
+    await lazyManager.installOrUpdate(v1Bytes, repo, fileStore);
+
+    const safeParseSpy = vi.spyOn(pluginManifestSchema, 'safeParse');
+    try {
+      for (let i = 0; i < 3; i += 1) {
+        await lazyManager.withPluginLease(
+          { upstreams: ['acme-plugin:acme'] },
+          () => ({ repo, fileStore }),
+          async () => {
+            expect(lazyDriver.activeByKind.get('acme-plugin:acme')).toBe('acme-plugin');
+          },
+        );
+      }
+      // First lease parses the stored manifest once (plus once during archive unpack on cold activation);
+      // subsequent leases reuse the content-addressed manifest cache with zero additional Zod parses.
+      expect(safeParseSpy).toHaveBeenCalledTimes(2);
+
+      const v2Bytes = packArchive(makeManifest({ id: 'acme-plugin', version: '2.0.0' }), {
+        'server/index.mjs': 'export default () => ({ setup() { /* v2 */ } });',
+      });
+      await lazyManager.installOrUpdate(v2Bytes, repo, fileStore);
+      safeParseSpy.mockClear();
+
+      for (let i = 0; i < 3; i += 1) {
+        await lazyManager.withPluginLease(
+          { upstreams: ['acme-plugin:acme'] },
+          () => ({ repo, fileStore }),
+          async () => {
+            expect(lazyDriver.activeByKind.get('acme-plugin:acme')).toBe('acme-plugin');
+          },
+        );
+      }
+      expect(safeParseSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      safeParseSpy.mockRestore();
+      lazyManager.resetForTesting();
     }
   });
 });

@@ -12,3 +12,6 @@ export interface ModelsCatalogPluginContext extends PluginBaseContext {
   readonly registerModelsFilter: (id: string, filter: ModelsCatalogFilter) => void;
   readonly registerModelsFormatter: (id: string, formatter: ModelsCatalogFormatter) => void;
 }
+
+export interface ServerPluginContext<TRegistration = unknown>
+  extends UpstreamPluginContext<TRegistration>, ModelsCatalogPluginContext {}

@@ -125,11 +125,11 @@ export const resetModelsCatalogRegistryForTesting = (): void => {
 
 export const applyModelsCatalogFilters = async (
   models: readonly PublicModel[],
-  ctx: ModelsCatalogRequestContext,
+  createRequestContext: () => ModelsCatalogRequestContext,
 ): Promise<PublicModel[]> => {
   let current: readonly PublicModel[] = models;
   for (const entry of filterChannel.list()) {
-    const next = await entry.filter(current, ctx);
+    const next = await entry.filter(current, createRequestContext());
     if (!Array.isArray(next)) {
       throw new Error(`Models catalog filter "${entry.id}" must return an array of models`);
     }

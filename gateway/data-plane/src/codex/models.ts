@@ -28,6 +28,7 @@ import {
   type ModelListingRepo,
 } from '@floway-dev/gateway-catalog';
 import { selectCodexAutoApprovalModel, type PublicModel } from '@floway-dev/gateway-contracts';
+import type { User } from '@floway-dev/gateway-repo';
 import { modelSupportsTextChat } from '@floway-dev/upstream-shared';
 
 // Pure transformation: client catalog + addressable entries →
@@ -119,15 +120,16 @@ const toCodexInternalModel = (
 };
 
 export const loadCodexCatalog = async (
-  requestCtx: ModelsCatalogRequestContext,
-  userAgent: string | undefined,
+  user: User,
   upstreamIds: readonly string[] | null,
   repo: ModelListingRepo,
+  createRequestContext: () => ModelsCatalogRequestContext,
+  userAgent: string | undefined,
   autoApprovalModels: readonly string[] = [],
 ): Promise<CodexCatalog> => {
   const [resolution, listing] = await Promise.all([
     resolveCodexCatalog(userAgent),
-    loadModelListingCatalog(requestCtx.user, upstreamIds, repo),
+    loadModelListingCatalog(user, upstreamIds, repo),
   ]);
   const merged = mergeAliasesIntoModels({
     realModels: listing.realModels,
@@ -140,7 +142,7 @@ export const loadCodexCatalog = async (
   let originalById: Map<string, InternalModel> | undefined;
   if (modelsCatalogRegistry.listFilters().length > 0) {
     originalById = new Map(merged.map(model => [model.id, model]));
-    const filtered = await applyModelsCatalogFilters(merged.map(toPublicModel), requestCtx);
+    const filtered = await applyModelsCatalogFilters(merged.map(toPublicModel), createRequestContext);
     effectiveModels = filtered.map(model => toCodexInternalModel(model, originalById!.get(model.id)));
   }
   const byId = new Map(listing.callerAddressable.map(entry => [entry.id, entry]));

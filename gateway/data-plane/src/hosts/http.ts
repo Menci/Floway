@@ -58,8 +58,11 @@ const FLOWAY_AUTH_HEADERS = [
 
 const FLOWAY_AUTH_HEADER_SET: ReadonlySet<string> = new Set(FLOWAY_AUTH_HEADERS);
 
+export const isFlowayAuthHeader = (name: string): boolean =>
+  FLOWAY_AUTH_HEADER_SET.has(name.toLowerCase());
+
 export const stripFlowayAuthHeaders = (headers: HttpHeaders): HttpHeaders =>
-  filterHeaders(headers, name => !FLOWAY_AUTH_HEADER_SET.has(name.toLowerCase()));
+  filterHeaders(headers, name => !isFlowayAuthHeader(name));
 
 export const webHeaderPairs = (headers: Headers): Array<[string, string]> => {
   const pairs: Array<[string, string]> = [];

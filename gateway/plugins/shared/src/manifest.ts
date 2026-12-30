@@ -69,9 +69,16 @@ const pluginModelsCatalogContributionEntrySchema = z.object({
 }).strict();
 
 const pluginModelsCatalogContributionsSchema = z.object({
-  filters: z.array(pluginModelsCatalogContributionEntrySchema).exactOptional(),
-  formatters: z.array(pluginModelsCatalogContributionEntrySchema).exactOptional(),
+  filters: z.array(pluginModelsCatalogContributionEntrySchema)
+    .min(1, 'contributions.modelsCatalog.filters must contain at least one filter when provided')
+    .exactOptional(),
+  formatters: z.array(pluginModelsCatalogContributionEntrySchema)
+    .min(1, 'contributions.modelsCatalog.formatters must contain at least one formatter when provided')
+    .exactOptional(),
 }).strict().refine(
+  catalog => catalog.filters !== undefined || catalog.formatters !== undefined,
+  { message: 'contributions.modelsCatalog must declare at least one filter or formatter' },
+).refine(
   catalog => catalog.filters === undefined || hasUniqueKeys(catalog.filters, entry => entry.id),
   { message: 'contributions.modelsCatalog.filters contains duplicate filter ids' },
 ).refine(
@@ -87,11 +94,22 @@ const pluginContributionsSchema = z.object({
   { message: 'contributions.upstreams contains duplicate upstream kinds' },
 );
 
-export const validatePluginContributionsOwnership = (
-  pluginId: string,
-  contributions: PluginContributions,
+export const validatePluginContributions = (
+  input: {
+    readonly id: string;
+    readonly contributions: PluginContributions;
+    readonly server?: unknown;
+  },
   ctx: z.RefinementCtx,
 ): void => {
+  const { id: pluginId, contributions, server } = input;
+  if (contributions.modelsCatalog !== undefined && server === undefined) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['contributions', 'modelsCatalog'],
+      message: 'contributions.modelsCatalog requires a server entry',
+    });
+  }
   for (const [index, upstream] of (contributions.upstreams ?? []).entries()) {
     if (upstream.overridesBuiltin === true) {
       if (!PLUGIN_CONTRIBUTION_SLUG_PATTERN.test(upstream.kind)) {
@@ -114,6 +132,7 @@ export const validatePluginContributionsOwnership = (
   }
   for (const [section, label] of [['filters', 'filter'], ['formatters', 'formatter']] as const) {
     for (const [index, entry] of (contributions.modelsCatalog?.[section] ?? []).entries()) {
+      if (!PLUGIN_CONTRIBUTION_ID_PATTERN.test(entry.id)) continue;
       if (!isOwnedNamespacedContributionId(pluginId, entry.id)) {
         ctx.addIssue({
           code: 'custom',
@@ -220,7 +239,7 @@ export const pluginManifestSchema = z.object({
   web: pluginWebEntrySchema.exactOptional(),
 }).strict()
   .superRefine((manifest, ctx) => {
-    validatePluginContributionsOwnership(manifest.id, manifest.contributions, ctx);
+    validatePluginContributions(manifest, ctx);
   })
   .refine(
     manifest => manifest.server !== undefined || manifest.web !== undefined,
