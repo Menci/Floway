@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, test } from 'vitest';
 
-import type { ModelsCatalogRequestContext } from '../../src/models/contracts.ts';
+import type {
+  ModelsCatalogEntry,
+  ModelsCatalogRequestContext,
+} from '../../src/models/contracts.ts';
 import { modelsCatalogRegistry } from '../../src/models/registry.ts';
 import {
   buildMockUpstreamRecord,
@@ -31,6 +34,7 @@ const seedMultiFormatCatalog = async () => {
   await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
     id: 'up_catalog',
     name: 'Catalog Provider',
+    hue: 210,
     config: {
       baseUrl: 'https://catalog.example.com',
       apiKey: 'sk-catalog',
@@ -76,7 +80,7 @@ const seedMultiFormatCatalog = async () => {
   };
   await repo.apiKeys.save(restrictedKey);
 
-  return { adminKey, restrictedKey };
+  return { repo, adminKey, restrictedKey };
 };
 
 describe('/v1/models plugin transforms and formatters', () => {
@@ -98,7 +102,7 @@ describe('/v1/models plugin transforms and formatters', () => {
       transforms: [{
         id: 'plugin-b:reverse-when-requested',
         order: 10,
-        transform: (models, ctx) => {
+        transform: (entries, ctx) => {
           callOrder.push('plugin-b:reverse-when-requested');
           observedContexts.push({
             id: 'plugin-b:reverse-when-requested',
@@ -107,7 +111,7 @@ describe('/v1/models plugin transforms and formatters', () => {
             files: ctx.files,
             signal: ctx.signal,
           });
-          return ctx.url.searchParams.get('reverse') === '1' ? [...models].reverse() : models;
+          return ctx.url.searchParams.get('reverse') === '1' ? [...entries].reverse() : entries;
         },
       }],
       formatters: [],
@@ -117,7 +121,7 @@ describe('/v1/models plugin transforms and formatters', () => {
       transforms: [{
         id: 'plugin-a:hide-for-restricted-key',
         order: -5,
-        transform: async (models, ctx) => {
+        transform: async (entries, ctx) => {
           callOrder.push('plugin-a:hide-for-restricted-key');
           observedContexts.push({
             id: 'plugin-a:hide-for-restricted-key',
@@ -127,9 +131,9 @@ describe('/v1/models plugin transforms and formatters', () => {
             signal: ctx.signal,
           });
           if (ctx.apiKey.id === restrictedKey.id) {
-            return models.filter(model => model.id !== 'hidden-secret-model');
+            return entries.filter(entry => entry.model.id !== 'hidden-secret-model');
           }
-          return models;
+          return entries;
         },
       }],
       formatters: [],
@@ -218,23 +222,72 @@ describe('/v1/models plugin transforms and formatters', () => {
         expect(codexResp.status).toBe(200);
         const codexBody = await codexResp.json() as { models: Array<{ slug: string; display_name: string }> };
         expect(codexBody.models.map(m => m.slug)).toEqual(['claude-sonnet-4', 'gpt-5.5']);
-        // Models seeded without display_name must keep Codex's bundled display_name
-        // fallback after PublicModel transform conversion.
+        // Models seeded without display_name keep Codex's bundled display_name
+        // fallback when no transform customized it.
         expect(codexBody.models.find(m => m.slug === 'gpt-5.5')?.display_name).toBe('GPT-5.5');
       },
     );
   });
 
-  test('runs plugin formatters in (order, id) order ahead of built-in formatters with direct PublicModel[] and falls through when unmatched', async () => {
-    const { restrictedKey } = await seedMultiFormatCatalog();
+  test('runs plugin formatters in (order, id) order ahead of built-in formatters with ModelsCatalogEntry[] (including contributions and formatter filtering) and falls through when unmatched', async () => {
+    const { repo, restrictedKey } = await seedMultiFormatCatalog();
+    await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
+      id: 'up_embeddings',
+      name: 'Embeddings Provider',
+      hue: 120,
+      config: {
+        baseUrl: 'https://embed.example.com',
+        apiKey: 'sk-embed',
+        endpoints: {},
+        modelsFetch: { enabled: false },
+      },
+    }), {
+      manualModels: [
+        {
+          upstreamModelId: 'text-embedding-3',
+          display_name: 'Text Embedding 3',
+          kind: 'embedding',
+          endpoints: { openaiEmbeddings: {} },
+        },
+      ],
+    });
+    await repo.modelAliases.insert({
+      id: 'alias_fast',
+      name: 'fast-chat',
+      kind: 'generation',
+      selection: 'first-available',
+      displayName: 'Fast Chat',
+      visibleInModelsList: true,
+      targets: [{ target_model_id: 'gpt-5.5', rules: {} }],
+      announcedMetadata: null,
+      sortOrder: 0,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    });
+
     const storageFmtA = makePluginStorage('plugin-fmt-a');
 
     modelsCatalogRegistry.setPluginOverlay('plugin-transform', {
       ...makePluginStorage('plugin-transform'),
       transforms: [{
-        id: 'plugin-transform:hide-secret',
+        id: 'plugin-transform:curate-and-synthesize',
         order: 0,
-        transform: models => models.filter(model => model.id !== 'hidden-secret-model'),
+        transform: entries => [
+          ...entries.filter(entry => entry.model.id !== 'hidden-secret-model'),
+          {
+            model: {
+              id: 'synthetic-router',
+              object: 'model',
+              type: 'model',
+              display_name: 'Synthetic Router',
+              kind: 'generation',
+              limits: { max_context_window_tokens: 64_000 },
+              endpoints: { openaiChatCompletions: {} },
+              opaqueBlobCompatibilityScope: { bindToUpstream: true },
+            },
+            contributions: [],
+          },
+        ],
       }],
       formatters: [],
     });
@@ -258,16 +311,27 @@ describe('/v1/models plugin transforms and formatters', () => {
         order: -1,
         formatter: {
           match: ctx => ctx.headers.get('x-custom-client') === 'acme',
-          format: (models, ctx) => {
-            expect(Array.isArray(models)).toBe(true);
+          format: (entries, ctx) => {
             expect(ctx.pluginId).toBe('plugin-fmt-a');
             expect(ctx.kv).toBe(storageFmtA.kv);
             expect(ctx.files).toBe(storageFmtA.files);
+            // Formatter filters out non-generation rows (just like built-in Gemini)
+            // and inspects entry.contributions (just like built-in Codex).
+            const generationEntries = entries.filter(entry => entry.model.kind === 'generation');
             return Response.json({
               winner: 'plugin-fmt-a:winner',
               apiKeyId: ctx.apiKey.id,
               userId: ctx.user.id,
-              ids: models.map(model => model.id),
+              rows: generationEntries.map(entry => ({
+                id: entry.model.id,
+                contributions: entry.contributions.map(c => ({
+                  upstreamId: c.upstream.id,
+                  upstreamKind: c.upstream.kind,
+                  upstreamName: c.upstream.name,
+                  upstreamHue: c.upstream.hue,
+                  upstreamModelId: c.model.upstreamModelId,
+                })),
+              })),
             }, {
               headers: { 'x-formatted-by': 'plugin-fmt-a' },
             });
@@ -292,9 +356,45 @@ describe('/v1/models plugin transforms and formatters', () => {
           winner: 'plugin-fmt-a:winner',
           apiKeyId: restrictedKey.id,
           userId: restrictedKey.userId,
-          ids: ['claude-sonnet-4', 'gpt-5.5'],
+          rows: [
+            {
+              id: 'claude-sonnet-4',
+              contributions: [{
+                upstreamId: 'up_catalog',
+                upstreamKind: 'custom',
+                upstreamName: 'Catalog Provider',
+                upstreamHue: 210,
+                upstreamModelId: 'claude-sonnet-4',
+              }],
+            },
+            {
+              id: 'gpt-5.5',
+              contributions: [{
+                upstreamId: 'up_catalog',
+                upstreamKind: 'custom',
+                upstreamName: 'Catalog Provider',
+                upstreamHue: 210,
+                upstreamModelId: 'gpt-5.5',
+              }],
+            },
+            {
+              id: 'fast-chat',
+              contributions: [{
+                upstreamId: 'up_catalog',
+                upstreamKind: 'custom',
+                upstreamName: 'Catalog Provider',
+                upstreamHue: 210,
+                upstreamModelId: 'gpt-5.5',
+              }],
+            },
+            {
+              id: 'synthetic-router',
+              contributions: [],
+            },
+          ],
         });
 
+        // Unmatched plugin formatters fall through to the matching built-in formatter.
         const fallbackResp = await requestAppWithWarmModels('/v1/models', {
           headers: { 'x-api-key': restrictedKey.key },
         });
@@ -302,7 +402,56 @@ describe('/v1/models plugin transforms and formatters', () => {
         expect(fallbackResp.headers.get('x-formatted-by')).toBeNull();
         const fallbackBody = await fallbackResp.json() as { object: string; data: Array<{ id: string }> };
         expect(fallbackBody.object).toBe('list');
-        expect(fallbackBody.data.map(model => model.id)).toEqual(['claude-sonnet-4', 'gpt-5.5']);
+        expect(fallbackBody.data.map(model => model.id)).toEqual([
+          'claude-sonnet-4',
+          'gpt-5.5',
+          'text-embedding-3',
+          'fast-chat',
+          'synthetic-router',
+        ]);
+      },
+    );
+  });
+
+  test('freezes ModelsCatalogEntry and contributions for plugin formatters even with zero transforms', async () => {
+    const { adminKey } = await seedMultiFormatCatalog();
+    modelsCatalogRegistry.setPluginOverlay('plugin-fmt-only', {
+      ...makePluginStorage('plugin-fmt-only'),
+      transforms: [],
+      formatters: [{
+        id: 'plugin-fmt-only:check-frozen',
+        order: 0,
+        formatter: {
+          match: () => true,
+          format: entries => Response.json({
+            frozenEntries: Object.isFrozen(entries),
+            frozenEntry: Object.isFrozen(entries[0]),
+            frozenModel: Object.isFrozen(entries[0]?.model),
+            frozenContributions: Object.isFrozen(entries[0]?.contributions),
+            frozenContribution: Object.isFrozen(entries[0]?.contributions[0]),
+            frozenUpstream: Object.isFrozen(entries[0]?.contributions[0]?.upstream),
+            frozenUpstreamModel: Object.isFrozen(entries[0]?.contributions[0]?.model),
+          }),
+        },
+      }],
+    });
+
+    await withMockedFetch(
+      () => { throw new Error('manual models require no fetch'); },
+      async () => {
+        const res = await requestAppWithWarmModels('/v1/models', {
+          headers: { 'x-api-key': adminKey.key },
+        });
+        expect(res.status).toBe(200);
+        expect(await res.json()).toEqual({
+          frozenEntries: true,
+          frozenEntry: true,
+          frozenModel: true,
+          frozenContributions: true,
+          frozenContribution: true,
+          frozenUpstream: true,
+          frozenUpstreamModel: true,
+        });
       },
     );
   });
@@ -364,6 +513,23 @@ describe('/v1/models plugin transforms and formatters', () => {
         expect(nonArrayErr.status).toBe(502);
         expect((await nonArrayErr.json() as { error: { message: string } }).error.message).toContain(
           'plugin-bad-transform:non-array',
+        );
+
+        modelsCatalogRegistry.setPluginOverlay('plugin-bad-transform', {
+          ...makePluginStorage('plugin-bad-transform'),
+          transforms: [{
+            id: 'plugin-bad-transform:invalid-entry',
+            order: 0,
+            transform: (entries => entries.map(entry => entry.model) as unknown as readonly ModelsCatalogEntry[]),
+          }],
+          formatters: [],
+        });
+        const invalidEntryErr = await requestAppWithWarmModels('/v1/models', {
+          headers: { 'x-api-key': adminKey.key },
+        });
+        expect(invalidEntryErr.status).toBe(502);
+        expect((await invalidEntryErr.json() as { error: { message: string } }).error.message).toContain(
+          'plugin-bad-transform:invalid-entry',
         );
 
         modelsCatalogRegistry.clearPluginOverlay('plugin-bad-transform');
@@ -535,17 +701,17 @@ describe('/v1/models plugin transforms and formatters', () => {
         {
           id: 'plugin-isolation:transform-1',
           order: 1,
-          transform: (models, ctx) => {
+          transform: (entries, ctx) => {
             recordAndMutate('transform-1', ctx);
-            return models;
+            return entries;
           },
         },
         {
           id: 'plugin-isolation:transform-2',
           order: 2,
-          transform: (models, ctx) => {
+          transform: (entries, ctx) => {
             recordAndMutate('transform-2', ctx);
-            return models;
+            return entries;
           },
         },
       ],
@@ -569,9 +735,9 @@ describe('/v1/models plugin transforms and formatters', () => {
               recordAndMutate('match-2', ctx);
               return true;
             },
-            format: (models, ctx) => {
+            format: (entries, ctx) => {
               recordAndMutate('format-2', ctx);
-              return Response.json({ count: models.length });
+              return Response.json({ count: entries.length });
             },
           },
         },

@@ -55,11 +55,11 @@ pnpm install --ignore-scripts
 - **Models catalog contributions (`contributions.modelsCatalog`)**: distinct from an upstream provider's `catalogMode`. Server plugins may declare non-empty `contributions.modelsCatalog.transforms` and/or `contributions.modelsCatalog.formatters` (requires `server`, `web` may be omitted; each entry is `{ id: '<pluginId>:<slug>', order?: number }` with integer `order`, default `0`, ties broken lexicographically by `id`) and register matching handlers in `setup(ctx: ModelsCatalogPluginContext)` (or `ServerPluginContext` when also registering upstreams) via `ctx.registerModelsTransform(id, transform)` and `ctx.registerModelsFormatter(id, formatter)`:
   - **Transform routes (6 data-plane routes; NOT `/api/models`)**: `GET /v1/models`, `GET /models`, `GET /v1beta/models`, `GET /azure-api.codex/models`, `GET /v1beta/models/:modelId`, and `GET /v1/models/:modelId`. Dashboard control-plane `GET /api/models` is unaffected.
   - **Formatter routes (4 list routes only; NOT `:modelId`)**: `GET /v1/models`, `GET /models`, `GET /v1beta/models`, and `GET /azure-api.codex/models`. Single-model routes (`:modelId`) run transforms only.
-  - **Execution order & direct `PublicModel[]` handoff**: formatters are tested in `(order, id)` order ahead of built-in formatters; `match(ctx)` MUST return a synchronous `boolean` (non-boolean returns, including `async match()`, throw). Transforms run sequentially in `(order, id)` order over the caller's `readonly Readonly<PublicModel>[]` and may filter, reorder, or transform entries. A matched formatter receives the transformed `readonly Readonly<PublicModel>[]` directly (`format(models, ctx)`); when no plugin formatter matches, built-in formatters recompute envelope metadata (`first_id` / `last_id` on OpenAI/Anthropic list responses) from the transformed models.
+  - **Execution order & `ModelsCatalogEntry` handoff**: formatters are tested in `(order, id)` order ahead of built-in formatters (Gemini, Codex, Pi, OMP, TypeSafe, Claude Code, and the default OpenAI/Anthropic superset, which run as ordinary lower-priority built-in formatters); `match(ctx)` MUST return a synchronous `boolean` (non-boolean returns, including `async match()`, throw). The catalog is loaded once into `ModelsCatalogEntry` rows (`{ model: Readonly<PublicModel>, contributions: readonly ModelsCatalogContribution[] }`, where each contribution carries `{ upstream: CatalogUpstreamMeta, model: Readonly<UpstreamModel> }` — for real models, every contributing upstream row; for aliases, the flattened narrowed caller-reachable target contributions; empty `[]` for synthetic entries added by a transform). Transforms run sequentially in `(order, id)` order over `readonly ModelsCatalogEntry[]` and may filter, reorder, transform `entry.model`, or synthesize new entries with `contributions: []`. The single winning formatter receives the transformed `readonly ModelsCatalogEntry[]` directly (`format(entries, ctx)`) and may apply client-specific filtering or read `entry.contributions` just like built-in Gemini and Codex formatters.
   - **Verbatim `Response` passthrough**: the winning formatter's returned `Response` (status, headers, body) is returned verbatim to the caller; non-`Response` returns throw.
   - **Error propagation**: transform and formatter failures propagate as HTTP `502` (Gemini `UNAVAILABLE` envelope on `:modelId` routes and for Gemini clients on list routes; `internal_error` debug envelope for Pi/OMP clients on list routes; `api_error` JSON envelope for all other list callers). A single-model lookup (`:modelId`) whose model was removed by a transform returns HTTP `404` (`NOT_FOUND`).
   - **Scoped storage, `AbortSignal`, credential scrubbing & per-call isolation**: `ModelsCatalogRequestContext` extends `PluginServerContext` (`pluginId`, `kv`, `files`) and adds `signal: AbortSignal` (forwarded from the incoming HTTP request), so standalone transform and formatter functions can access per-plugin `ctx.kv` / `ctx.files` and observe request cancellation without manual closure capture in `setup(ctx)`. `ctx.user` (`ModelsCatalogUser`) and `ctx.apiKey` (`ModelsCatalogApiKey`) are frozen public DTOs containing only non-secret identity and scope fields (`id`, `username`, `email`, `isAdmin`; `id`, `name`, `upstreamIds`). Auth/sensitive headers (`authorization`, `proxy-authorization`, `cookie`, `set-cookie`, `api-key`, `x-api-key`, `x-goog-api-key`, `x-floway-admin-key`, `x-floway-session`) and the `?key=` query parameter are stripped. Each invocation (`formatter.match`, each `transform`, `formatter.format`) receives its owning plugin's bound `PluginServerContext` plus a fresh `Headers` and `URL` clone so mutations cannot leak downstream.
-  - **`PublicModel` immutability**: transforms and formatters receive `readonly Readonly<PublicModel>[]`. Clone each model (and any nested object such as `limits`, `endpoints`, `pricing`, or `aliasedFrom`) before editing.
+  - **`ModelsCatalogEntry` immutability**: transforms and formatters receive frozen `readonly ModelsCatalogEntry[]` (including frozen `entry.model` and `entry.contributions`). Clone `entry`, `entry.model`, and any nested object (such as `limits`, `endpoints`, `pricing`, or `aliasedFrom`) before editing.
 - **Scoped server storage (`ctx.kv` & `ctx.files`)**: server plugins receive per-plugin isolated `ctx.kv` (`PluginKvStore`) and `ctx.files` (`PluginFileStore`) on `ctx` (`ServerPluginContext` / `PluginServerContext` / `UpstreamPluginContext` / `ModelsCatalogPluginContext`); browser plugins receive `WebPluginContext` / `PluginBaseContext` / `UpstreamWebPluginContext` without storage.
   - `ctx.kv` stores JSON-serializable values (`undefined`/functions/symbols throw `TypeError`; top-level `NaN`/`Infinity` throw `RangeError`; serialized JSON capped at 1 MiB UTF-8 = `1_048_576` bytes, throwing `RangeError` if exceeded on `set`, `setIfAbsent`, and `compareAndSet`) keyed by non-empty NUL-free strings (max 512 UTF-16 code units; `PLUGIN_STORAGE_MAX_KEY_LENGTH`, `PLUGIN_STORAGE_DEFAULT_LIST_LIMIT`, `PLUGIN_STORAGE_MAX_LIST_LIMIT`, and `PLUGIN_KV_MAX_VALUE_BYTES` are exported from `@floway-dev/plugin-sdk` for Node/SDK tooling and `import type` only, not runtime-imported in plugin bundles) with optimistic versioning (`version`) and optional TTL (positive safe-integer `ttlMs` with `now + ttlMs <= Number.MAX_SAFE_INTEGER`):
     - `get(key)` / `set(key, value, { ttlMs? })` (full overwrite: omitting `ttlMs` sets `expiresAt = null`) / atomic `setIfAbsent(key, value, { ttlMs? })` (treats expired-unswept keys as absent) / `delete(key)` (returns `true` only if a live entry existed).
@@ -99,35 +99,40 @@ export default defineFlowayPlugin({
 
 ```ts
 import type {
+  ModelsCatalogEntry,
   ModelsCatalogFormatter,
   ModelsCatalogPluginContext,
   ModelsCatalogTransform,
-  PublicModel,
 } from '@floway-dev/plugin-sdk';
 
-const hideProTransform: ModelsCatalogTransform = async (models, ctx) => {
-  if (ctx.signal.aborted || ctx.headers.get('x-acme-tier') !== 'lite') return models;
+const hideProTransform: ModelsCatalogTransform = async (entries, ctx) => {
+  if (ctx.signal.aborted || ctx.headers.get('x-acme-tier') !== 'lite') return entries;
   await ctx.kv.increment('lite-requests');
-  return models
-    .filter(model => !model.id.includes('pro'))
-    .map((model): PublicModel => ({
-      ...model,
-      display_name: `[Lite] ${model.display_name}`,
+  return entries
+    .filter(entry => !entry.model.id.includes('pro'))
+    .map((entry): ModelsCatalogEntry => ({
+      ...entry,
+      model: {
+        ...entry.model,
+        display_name: `[Lite] ${entry.model.display_name}`,
+      },
     }));
 };
 
 const acmeFeedFormatter: ModelsCatalogFormatter = {
   match: ctx => ctx.headers.get('x-acme-format') === 'v1',
-  format: async (models, ctx) => {
+  format: async (entries, ctx) => {
     const note = await ctx.files.get('banner.txt');
+    const generationEntries = entries.filter(entry => entry.model.kind === 'generation');
     return Response.json({
       pluginId: ctx.pluginId,
       tenant: ctx.user.username,
       banner: note ? new TextDecoder().decode(note.data) : null,
-      models: models.map(model => ({
+      models: generationEntries.map(({ model, contributions }) => ({
         id: model.id,
         label: model.display_name,
         contextWindow: model.limits.max_context_window_tokens ?? null,
+        upstreams: contributions.map(c => c.upstream.name),
       })),
     }, { headers: { 'x-acme-curator': 'active' } });
   },

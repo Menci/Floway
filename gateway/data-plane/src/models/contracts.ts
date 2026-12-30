@@ -1,7 +1,21 @@
-import type { PublicModel, PublicModelAliasedFrom } from '@floway-dev/gateway-contracts';
+import type {
+  CatalogUpstreamMeta,
+  ModelsCatalogContribution,
+  ModelsCatalogEntry,
+  PublicModel,
+  PublicModelAliasedFrom,
+} from '@floway-dev/gateway-contracts';
 import type { PluginServerContext } from '@floway-dev/plugin-contracts';
+import type { UpstreamModel } from '@floway-dev/upstream-shared';
 
-export type { PublicModel, PublicModelAliasedFrom };
+export type {
+  CatalogUpstreamMeta,
+  ModelsCatalogContribution,
+  ModelsCatalogEntry,
+  PublicModel,
+  PublicModelAliasedFrom,
+  UpstreamModel,
+};
 
 export interface ModelsCatalogUser {
   readonly id: number;
@@ -25,14 +39,14 @@ export interface ModelsCatalogRequestContext extends PluginServerContext {
 }
 
 export type ModelsCatalogTransform = (
-  models: readonly Readonly<PublicModel>[],
+  entries: readonly ModelsCatalogEntry[],
   ctx: ModelsCatalogRequestContext,
-) => readonly PublicModel[] | Promise<readonly PublicModel[]>;
+) => readonly ModelsCatalogEntry[] | Promise<readonly ModelsCatalogEntry[]>;
 
 export interface ModelsCatalogFormatter {
   readonly match: (ctx: ModelsCatalogRequestContext) => boolean;
   readonly format: (
-    models: readonly Readonly<PublicModel>[],
+    entries: readonly ModelsCatalogEntry[],
     ctx: ModelsCatalogRequestContext,
   ) => Response | Promise<Response>;
 }

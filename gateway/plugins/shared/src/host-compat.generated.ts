@@ -8,13 +8,17 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
   hostContractEpoch: HOST_CONTRACT_EPOCH,
   packages: {
     '@floway-dev/gateway-data-plane/models-catalog': {
+      CatalogUpstreamMeta: 'a8218839c1',
       ModelsCatalogApiKey: 'f930d5c454',
-      ModelsCatalogFormatter: 'a6f8023c48',
+      ModelsCatalogContribution: '85da22de20',
+      ModelsCatalogEntry: '393d2aa8eb',
+      ModelsCatalogFormatter: 'e843310c09',
       ModelsCatalogRequestContext: '72e5945632',
-      ModelsCatalogTransform: '931c801627',
+      ModelsCatalogTransform: '4bd680f156',
       ModelsCatalogUser: '1198562973',
       PublicModel: '0aea50d1f3',
       PublicModelAliasedFrom: '337452f086',
+      UpstreamModel: '6457b7fc0f',
     },
     '@floway-dev/gateway-plugins-shared': {
       PluginBaseContext: '4483b2ff05',

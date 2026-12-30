@@ -61,13 +61,17 @@ export {
   type UploadPluginResult,
 } from './upload.ts';
 export type {
+  CatalogUpstreamMeta,
   ModelsCatalogApiKey,
+  ModelsCatalogContribution,
+  ModelsCatalogEntry,
   ModelsCatalogFormatter,
   ModelsCatalogRequestContext,
   ModelsCatalogTransform,
   ModelsCatalogUser,
   PublicModel,
   PublicModelAliasedFrom,
+  UpstreamModel,
 } from '@floway-dev/gateway-data-plane/models-catalog';
 export {
   HOST_SERVER_MODULE_LEVELS,

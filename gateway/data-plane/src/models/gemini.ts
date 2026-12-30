@@ -1,16 +1,4 @@
-import {
-  applyModelsCatalogTransforms,
-  type ModelsCatalogRequestContextFactory,
-} from './registry.ts';
-import {
-  type InternalModel,
-  loadModelListingCatalog,
-  type ModelListingRepo,
-  mergeAliasesIntoModels,
-  toPublicModel,
-} from '@floway-dev/gateway-catalog';
 import type { PublicModel } from '@floway-dev/gateway-contracts';
-import type { User } from '@floway-dev/gateway-repo';
 import type { ModelPricing } from '@floway-dev/pricing';
 import { hasChatEndpoint, hasImageEndpoint } from '@floway-dev/upstream-shared';
 
@@ -32,7 +20,11 @@ interface GeminiModel {
   pricing?: ModelPricing;
 }
 
-const toGeminiModel = (model: PublicModel): GeminiModel => {
+export const isGeminiListedModel = (model: Pick<PublicModel, 'kind' | 'endpoints'>): boolean =>
+  model.kind === 'generation'
+  && (hasChatEndpoint(model.endpoints) || hasImageEndpoint(model.endpoints));
+
+export const toGeminiModel = (model: Readonly<PublicModel>): GeminiModel => {
   const limits = model.limits;
   const inputTokenLimit = limits.max_prompt_tokens ?? limits.max_context_window_tokens;
   const outputTokenLimit = limits.max_output_tokens;
@@ -53,32 +45,6 @@ const toGeminiModel = (model: PublicModel): GeminiModel => {
   };
 };
 
-const isGeminiListedModel = (model: Pick<InternalModel, 'kind' | 'endpoints'>): boolean =>
-  model.kind === 'generation'
-  && (hasChatEndpoint(model.endpoints) || hasImageEndpoint(model.endpoints));
-
-// Generation models reachable through GenerateContent (both real models and
-// alias entries); collision and dedupe ride on the shared
-// `mergeAliasesIntoModels` helper so the Gemini listing stays in step with the
-// OpenAI listing and the dashboard's /api/models.
-export const loadGeminiModels = async (
-  user: User,
-  upstreamFilter: readonly string[] | null,
-  repo: ModelListingRepo,
-  createRequestContext: ModelsCatalogRequestContextFactory,
-): Promise<GeminiModel[]> => {
-  const { callerAddressable, gatewayAddressable, realModels, aliases } = await loadModelListingCatalog(
-    user,
-    upstreamFilter,
-    repo,
-  );
-  const merged = mergeAliasesIntoModels({
-    realModels: realModels.filter(isGeminiListedModel),
-    gatewayAddressableModelIds: gatewayAddressable.filter(entry => isGeminiListedModel(entry.model)),
-    callerAddressableModelIds: callerAddressable.filter(entry => isGeminiListedModel(entry.model)),
-    aliases: aliases.filter(alias => alias.kind === 'generation'),
-    narrowTargets: true,
-  });
-  const transformed = await applyModelsCatalogTransforms(merged.map(toPublicModel), createRequestContext);
-  return transformed.filter(isGeminiListedModel).map(toGeminiModel);
-};
+export const toGeminiCatalog = (models: readonly Readonly<PublicModel>[]): { models: GeminiModel[] } => ({
+  models: models.filter(isGeminiListedModel).map(toGeminiModel),
+});

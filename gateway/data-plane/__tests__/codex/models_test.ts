@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { assembleCodexCatalog } from '../../src/codex/models.ts';
-import type { AddressableIdEntry, InternalModel } from '@floway-dev/gateway-catalog';
+import type { ModelsCatalogEntry, PublicModel } from '../../src/models/contracts.ts';
 import type { UpstreamOptionValues } from '@floway-dev/upstream';
 import { STUB_UPSTREAM_OPTIONS, stubUpstreamModel } from '@floway-dev/upstream/testing';
 
@@ -14,23 +14,23 @@ const bundled = {
   ],
 };
 
-const chat = (id: string, displayName?: string, ctx = 100000): InternalModel => ({
+const chat = (id: string, displayName?: string, ctx = 100000): PublicModel => ({
   id,
-  ...(displayName === undefined ? {} : { display_name: displayName }),
+  object: 'model',
+  type: 'model',
+  display_name: displayName ?? id,
   kind: 'generation',
   limits: { max_context_window_tokens: ctx },
   endpoints: { openaiChatCompletions: {} },
+  opaqueBlobCompatibilityScope: { bindToUpstream: true },
 });
 
-const entry = (model: InternalModel, unlisted?: true): AddressableIdEntry => ({
-  id: model.id,
-  unlisted,
+const entry = (model: PublicModel): ModelsCatalogEntry => ({
   model,
-  upstreams: [],
   contributions: [],
 });
 
-const entries = (...models: InternalModel[]): AddressableIdEntry[] => models.map(m => entry(m));
+const entries = (...models: PublicModel[]): ModelsCatalogEntry[] => models.map(m => entry(m));
 
 describe('assembleCodexCatalog', () => {
   test('leaves auto_review_model_override null by default and matches custom rules against exact public slugs', () => {
@@ -43,11 +43,10 @@ describe('assembleCodexCatalog', () => {
       ],
     };
     const parents = entries(chat('parent'), chat('pinned'), chat('custom/codex-auto-review'));
-    const overrides = (approvalEntry: AddressableIdEntry, rules?: readonly string[]) =>
+    const overrides = (approvalEntry: ModelsCatalogEntry, rules?: readonly string[]) =>
       assembleCodexCatalog(catalog, [...parents, approvalEntry], {}, rules).models.map(model => model.auto_review_model_override);
     expect(overrides(entry(approvalModel))).toEqual([null, null, null, null]);
     expect(overrides(entry(approvalModel), [approvalModel.id])).toEqual([approvalModel.id, approvalModel.id, approvalModel.id, approvalModel.id]);
-    expect(overrides(entry(approvalModel, true), [approvalModel.id])).toEqual([null, null, null]);
   });
 
   test('leaf-first segment match: trailing leaf beats colliding earlier segments', () => {
@@ -58,27 +57,36 @@ describe('assembleCodexCatalog', () => {
     expect(out.models[0].priority).toBe(2);  // gpt-5.4's priority
   });
 
-  test('non-chat models and unlisted addressable entries are dropped', () => {
-    // A model reachable only via `modelPrefix.addressable` alternates (not
-    // listed on /v1/models) also stays off the codex picker — the operator
-    // opted out of the default listing surface on that side too.
+  test('non-chat models are dropped', () => {
     const out = assembleCodexCatalog(bundled, [
-      entry({ id: 'text-embedding-3', display_name: 'emb', kind: 'embedding', limits: {}, endpoints: {} }),
+      entry({
+        id: 'text-embedding-3',
+        object: 'model',
+        type: 'model',
+        display_name: 'emb',
+        kind: 'embedding',
+        limits: {},
+        endpoints: {},
+        opaqueBlobCompatibilityScope: { bindToUpstream: true },
+      }),
       entry({
         id: 'nano-banana-3',
+        object: 'model',
+        type: 'model',
+        display_name: 'nano-banana-3',
         kind: 'generation',
         limits: {},
         endpoints: { geminiGenerateContent: {} },
+        opaqueBlobCompatibilityScope: { bindToUpstream: true },
         generation: { modalities: { input: ['text', 'image'], output: ['image'] } },
       }),
-      entry(chat('gpt-5.5'), true),
       entry(chat('gpt-5.4')),
     ]);
     expect(out.models.map(m => m.slug)).toEqual(['gpt-5.4']);
   });
 
   test('bundled reuse: registry pricing.entries selects and preserves bundled service-tier metadata', () => {
-    const im: InternalModel = {
+    const im: PublicModel = {
       ...chat('openrouter/gpt-5.5:nitro'),
       pricing: { entries: [{ rates: { input_tokens: '1' } }, { selector: { serviceTier: 'priority' }, rates: { input_tokens: '1' } }] },
     };
@@ -87,7 +95,7 @@ describe('assembleCodexCatalog', () => {
   });
 
   test('unmatched model reuses service-tier metadata from another catalog model', () => {
-    const im: InternalModel = {
+    const im: PublicModel = {
       ...chat('custom-model'),
       pricing: { entries: [{ rates: { input_tokens: '1' } }, { selector: { serviceTier: 'priority' }, rates: { input_tokens: '2' } }] },
     };
@@ -105,16 +113,13 @@ describe('assembleCodexCatalog', () => {
 
   test('forwards openaiResponsesPersistentEffort from upstream contributions into catalog synthesis', () => {
     const generationInfo = { reasoning: { effort: { supported: ['low', 'high', 'max'], default: 'high' } } };
-    const model: InternalModel = {
+    const model: PublicModel = {
       ...chat('claude-opus-4-7'),
       endpoints: { anthropicMessages: {} },
       generation: generationInfo,
     };
-    const makeEntry = (persistentEffort: UpstreamOptionValues['openaiResponsesPersistentEffort']): AddressableIdEntry => ({
-      id: model.id,
-      unlisted: undefined,
+    const makeEntry = (persistentEffort: UpstreamOptionValues['openaiResponsesPersistentEffort']): ModelsCatalogEntry => ({
       model,
-      upstreams: [],
       contributions: [{
         upstream: { id: 'up_custom', kind: 'custom', name: 'Custom', hue: 210 },
         model: stubUpstreamModel({

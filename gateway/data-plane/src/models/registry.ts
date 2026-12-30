@@ -1,10 +1,13 @@
 import type {
+  ModelsCatalogContribution,
+  ModelsCatalogEntry,
   ModelsCatalogFormatter,
   ModelsCatalogRequestContext,
   ModelsCatalogTransform,
+  PublicModel,
 } from './contracts.ts';
-import type { PublicModel } from '@floway-dev/gateway-contracts';
 import type { PluginServerContext } from '@floway-dev/plugin-contracts';
+import { isRecord } from '@floway-dev/upstream-shared';
 
 interface ModelsCatalogTransformRegistration {
   readonly id: string;
@@ -81,8 +84,6 @@ const transformChannel = createContributionChannel<ModelsCatalogTransformEntry>(
 const formatterChannel = createContributionChannel<ModelsCatalogFormatterEntry>();
 
 export const modelsCatalogRegistry = {
-  listTransforms: (): readonly ModelsCatalogTransformEntry[] => transformChannel.list(),
-  listFormatters: (): readonly ModelsCatalogFormatterEntry[] => formatterChannel.list(),
   setPluginOverlay(pluginId: string, overlay: ModelsCatalogPluginOverlay): boolean {
     const pluginContext: PluginServerContext = {
       pluginId,
@@ -106,24 +107,119 @@ export const modelsCatalogRegistry = {
   },
 };
 
+export const listModelsCatalogTransformsForTesting = (): readonly ModelsCatalogTransformEntry[] =>
+  transformChannel.list();
+
+export const listModelsCatalogFormattersForTesting = (): readonly ModelsCatalogFormatterEntry[] =>
+  formatterChannel.list();
+
 export const resetModelsCatalogRegistryForTesting = (): void => {
   transformChannel.reset();
   formatterChannel.reset();
 };
 
-export const applyModelsCatalogTransforms = async (
-  models: PublicModel[],
-  createRequestContext: ModelsCatalogRequestContextFactory,
-): Promise<PublicModel[]> => {
-  const transforms = transformChannel.list();
-  if (transforms.length === 0) return models;
-  let current: readonly PublicModel[] = models;
-  for (const entry of transforms) {
-    const next = await entry.transform(current, createRequestContext(entry.pluginContext));
-    if (!Array.isArray(next)) {
-      throw new Error(`Models catalog transform "${entry.id}" must return an array of models`);
-    }
-    current = next;
+const isValidPublicModel = (value: unknown): value is PublicModel =>
+  isRecord(value)
+  && typeof value.id === 'string'
+  && value.id.length > 0
+  && value.object === 'model'
+  && value.type === 'model'
+  && typeof value.display_name === 'string'
+  && typeof value.kind === 'string'
+  && isRecord(value.limits)
+  && isRecord(value.endpoints)
+  && isRecord(value.opaqueBlobCompatibilityScope)
+  && typeof value.opaqueBlobCompatibilityScope.bindToUpstream === 'boolean';
+
+const isValidCatalogContribution = (value: unknown): value is ModelsCatalogContribution =>
+  isRecord(value)
+  && isRecord(value.upstream)
+  && typeof value.upstream.id === 'string'
+  && typeof value.upstream.kind === 'string'
+  && typeof value.upstream.name === 'string'
+  && typeof value.upstream.hue === 'number'
+  && isRecord(value.model)
+  && typeof value.model.id === 'string'
+  && typeof value.model.upstreamModelId === 'string'
+  && typeof value.model.kind === 'string'
+  && isRecord(value.model.limits)
+  && isRecord(value.model.endpoints)
+  && isRecord(value.model.options)
+  && isRecord(value.model.opaqueBlobCompatibilityScope)
+  && typeof value.model.opaqueBlobCompatibilityScope.bindToUpstream === 'boolean';
+
+const isValidCatalogEntry = (value: unknown): value is ModelsCatalogEntry => {
+  if (!isRecord(value) || !isValidPublicModel(value.model) || !Array.isArray(value.contributions)) {
+    return false;
   }
-  return [...current];
+  for (const contribution of value.contributions) {
+    if (!isValidCatalogContribution(contribution)) return false;
+  }
+  return true;
+};
+
+const freezeCatalogContribution = (contribution: ModelsCatalogContribution): void => {
+  if (!Object.isFrozen(contribution.upstream)) Object.freeze(contribution.upstream);
+  if (!Object.isFrozen(contribution.model)) Object.freeze(contribution.model);
+  if (!Object.isFrozen(contribution)) Object.freeze(contribution);
+};
+
+const freezeCatalogEntry = (entry: ModelsCatalogEntry): void => {
+  if (!Object.isFrozen(entry.model)) Object.freeze(entry.model);
+  for (const contribution of entry.contributions) freezeCatalogContribution(contribution);
+  if (!Object.isFrozen(entry.contributions)) Object.freeze(entry.contributions);
+  if (!Object.isFrozen(entry)) Object.freeze(entry);
+};
+
+const freezeCatalogEntries = (
+  entries: readonly ModelsCatalogEntry[],
+): readonly ModelsCatalogEntry[] => {
+  for (const entry of entries) freezeCatalogEntry(entry);
+  return Object.isFrozen(entries) ? entries : Object.freeze([...entries]);
+};
+
+export const matchPluginModelsCatalogFormatter = (
+  createRequestContext: ModelsCatalogRequestContextFactory,
+): ((entries: readonly ModelsCatalogEntry[]) => Promise<Response>) | undefined => {
+  for (const entry of formatterChannel.list()) {
+    const matched: unknown = entry.formatter.match(createRequestContext(entry.pluginContext));
+    if (typeof matched !== 'boolean') {
+      throw new Error(`Models catalog formatter "${entry.id}" match() must return a boolean`);
+    }
+    if (matched) {
+      return async entries => {
+        const response = await entry.formatter.format(
+          freezeCatalogEntries(entries),
+          createRequestContext(entry.pluginContext),
+        );
+        if (!(response instanceof Response)) {
+          throw new Error(`Models catalog formatter "${entry.id}" must return a Response`);
+        }
+        return response;
+      };
+    }
+  }
+  return undefined;
+};
+
+export const applyModelsCatalogTransforms = async (
+  entries: readonly ModelsCatalogEntry[],
+  createRequestContext: ModelsCatalogRequestContextFactory,
+): Promise<readonly ModelsCatalogEntry[]> => {
+  const transforms = transformChannel.list();
+  if (transforms.length === 0) return entries;
+  let current = freezeCatalogEntries(entries);
+  for (const entry of transforms) {
+    const next: unknown = await entry.transform(current, createRequestContext(entry.pluginContext));
+    if (!Array.isArray(next)) {
+      throw new Error(`Models catalog transform "${entry.id}" must return an array of ModelsCatalogEntry`);
+    }
+    for (let index = 0; index < next.length; index += 1) {
+      if (!isValidCatalogEntry(next[index])) {
+        throw new Error(`Models catalog transform "${entry.id}" returned an invalid ModelsCatalogEntry at index ${index}`);
+      }
+    }
+    current = freezeCatalogEntries(next as readonly ModelsCatalogEntry[]);
+  }
+  return current;
 };

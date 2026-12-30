@@ -133,6 +133,9 @@ export type {
   SerializedProxyRecord,
 } from './proxy-types.ts';
 export type {
+  CatalogUpstreamMeta,
+  ModelsCatalogContribution,
+  ModelsCatalogEntry,
   PublicModel,
   PublicModelAliasedFrom,
   PublicModelsResponse,

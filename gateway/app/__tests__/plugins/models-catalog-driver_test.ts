@@ -1,12 +1,15 @@
 import { beforeEach, describe, expect, test } from 'vitest';
 
 import { ModelsCatalogPluginDriver } from '../../src/plugins/models-catalog-driver.ts';
-import {
-  modelsCatalogRegistry,
-  type ModelsCatalogFormatter,
-  type ModelsCatalogTransform,
+import type {
+  ModelsCatalogFormatter,
+  ModelsCatalogTransform,
 } from '@floway-dev/gateway-data-plane';
-import { resetModelsCatalogRegistryForTesting } from '@floway-dev/gateway-data-plane/testing';
+import {
+  listModelsCatalogFormattersForTesting,
+  listModelsCatalogTransformsForTesting,
+  resetModelsCatalogRegistryForTesting,
+} from '@floway-dev/gateway-data-plane/testing';
 import {
   HOST_CONTRACT_EPOCH,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
@@ -30,7 +33,7 @@ const makeManifest = (
   server: { entry: 'server/index.mjs' },
 });
 
-const passthroughTransform: ModelsCatalogTransform = models => models;
+const passthroughTransform: ModelsCatalogTransform = entries => entries;
 
 const makeFormatter = (tag: string): ModelsCatalogFormatter => ({
   match: ctx => ctx.headers.get('x-tag') === tag,
@@ -95,26 +98,26 @@ describe('ModelsCatalogPluginDriver', () => {
       overlayChanged: false,
       diagnostics: [],
     });
-    expect(modelsCatalogRegistry.listTransforms()).toEqual([]);
-    expect(modelsCatalogRegistry.listFormatters()).toEqual([]);
+    expect(listModelsCatalogTransformsForTesting()).toEqual([]);
+    expect(listModelsCatalogFormattersForTesting()).toEqual([]);
 
     const activated = runSession(driver, 'acme-plugin', manifest, setup, 'activate', pluginContext);
     expect(activated.hasActiveContributions).toBe(true);
     expect(activated.hasErrors).toBe(false);
     expect(activated.overlayChanged).toBe(true);
-    expect(modelsCatalogRegistry.listTransforms()).toEqual([
+    expect(listModelsCatalogTransformsForTesting()).toEqual([
       { id: 'acme-plugin:transform-a', order: 10, transform: passthroughTransform, pluginContext },
     ]);
-    expect(modelsCatalogRegistry.listFormatters()).toEqual([
+    expect(listModelsCatalogFormattersForTesting()).toEqual([
       { id: 'acme-plugin:fmt-a', order: 0, formatter, pluginContext },
     ]);
-    expect(modelsCatalogRegistry.listTransforms()[0]?.pluginContext.kv).toBe(pluginContext.kv);
-    expect(modelsCatalogRegistry.listFormatters()[0]?.pluginContext.files).toBe(pluginContext.files);
+    expect(listModelsCatalogTransformsForTesting()[0]?.pluginContext.kv).toBe(pluginContext.kv);
+    expect(listModelsCatalogFormattersForTesting()[0]?.pluginContext.files).toBe(pluginContext.files);
 
     expect(driver.deactivate('acme-plugin')).toBe(true);
     expect(driver.deactivate('acme-plugin')).toBe(false);
-    expect(modelsCatalogRegistry.listTransforms()).toEqual([]);
-    expect(modelsCatalogRegistry.listFormatters()).toEqual([]);
+    expect(listModelsCatalogTransformsForTesting()).toEqual([]);
+    expect(listModelsCatalogFormattersForTesting()).toEqual([]);
   });
 
   test('throws when activate() is called without attachContext()', () => {
@@ -156,13 +159,13 @@ describe('ModelsCatalogPluginDriver', () => {
       ctx.registerModelsFormatter('plugin-a:fmt-zero', makeFormatter('a0'));
     }, 'activate');
 
-    expect(modelsCatalogRegistry.listTransforms().map(entry => [entry.id, entry.order])).toEqual([
+    expect(listModelsCatalogTransformsForTesting().map(entry => [entry.id, entry.order])).toEqual([
       ['plugin-a:first', -1],
       ['plugin-a:m-tie', 0],
       ['plugin-b:a-tie', 0],
       ['plugin-b:z-late', 10],
     ]);
-    expect(modelsCatalogRegistry.listFormatters().map(entry => [entry.id, entry.order])).toEqual([
+    expect(listModelsCatalogFormattersForTesting().map(entry => [entry.id, entry.order])).toEqual([
       ['plugin-b:fmt-early', -5],
       ['plugin-a:fmt-zero', 0],
       ['plugin-b:fmt-zero', 0],
@@ -175,12 +178,12 @@ describe('ModelsCatalogPluginDriver', () => {
       ctx.registerModelsTransform('plugin-b:a-tie', passthroughTransform);
     }, 'activate');
     expect(updated.overlayChanged).toBe(true);
-    expect(modelsCatalogRegistry.listTransforms().map(entry => entry.id)).toEqual([
+    expect(listModelsCatalogTransformsForTesting().map(entry => entry.id)).toEqual([
       'plugin-b:a-tie',
       'plugin-a:first',
       'plugin-a:m-tie',
     ]);
-    expect(modelsCatalogRegistry.listFormatters().map(entry => entry.id)).toEqual([
+    expect(listModelsCatalogFormattersForTesting().map(entry => entry.id)).toEqual([
       'plugin-a:fmt-zero',
     ]);
   });
@@ -217,8 +220,8 @@ describe('ModelsCatalogPluginDriver', () => {
       'acme-plugin:missing',
       'acme-plugin:bad-fmt',
     ]));
-    expect(modelsCatalogRegistry.listTransforms().map(entry => entry.id)).toEqual(['acme-plugin:good']);
-    expect(modelsCatalogRegistry.listFormatters()).toEqual([]);
+    expect(listModelsCatalogTransformsForTesting().map(entry => entry.id)).toEqual(['acme-plugin:good']);
+    expect(listModelsCatalogFormattersForTesting()).toEqual([]);
   });
 
   test('matches lazy lease requirements accurately', async () => {

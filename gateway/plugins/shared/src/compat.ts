@@ -63,13 +63,17 @@ const HOST_CONTRIBUTION_CONTRACT_TYPES: Readonly<
   modelsCatalog: {
     server: {
       '@floway-dev/gateway-data-plane/models-catalog': [
+        'CatalogUpstreamMeta',
         'ModelsCatalogApiKey',
+        'ModelsCatalogContribution',
+        'ModelsCatalogEntry',
         'ModelsCatalogFormatter',
         'ModelsCatalogRequestContext',
         'ModelsCatalogTransform',
         'ModelsCatalogUser',
         'PublicModel',
         'PublicModelAliasedFrom',
+        'UpstreamModel',
       ],
     },
     web: {},

@@ -96,15 +96,15 @@ interface ModelsCatalogSetupContext extends PluginServerContext {
   readonly registerModelsFormatter: (id: string, formatter: ModelsCatalogFormatter) => void;
 }
 
-const hideBetaTransform: ModelsCatalogTransform = async (models, ctx) => {
+const hideBetaTransform: ModelsCatalogTransform = async (entries, ctx) => {
   await ctx.kv.increment('transform-calls');
   await ctx.files.put('last-plugin-id.txt', ctx.pluginId);
-  return models.filter(model => model.id !== 'beta-model');
+  return entries.filter(entry => entry.model.id !== 'beta-model');
 };
 
 const minimalFormatter: ModelsCatalogFormatter = {
   match: ctx => ctx.headers.get('x-discovery-profile') === 'minimal',
-  format: async (models, ctx) => {
+  format: async (entries, ctx) => {
     const calls = (await ctx.kv.get<number>('transform-calls'))?.value ?? 0;
     const markerFile = await ctx.files.get('last-plugin-id.txt');
     return Response.json({
@@ -112,7 +112,7 @@ const minimalFormatter: ModelsCatalogFormatter = {
       pluginId: ctx.pluginId,
       calls,
       marker: markerFile ? new TextDecoder().decode(markerFile.data) : null,
-      ids: models.map(model => model.id),
+      ids: entries.map(entry => entry.model.id),
     });
   },
 };

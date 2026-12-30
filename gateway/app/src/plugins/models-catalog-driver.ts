@@ -134,7 +134,7 @@ const stagePluginModelsCatalog = (
     registrations: formatterCalls,
     isValidHandler: isValidFormatter,
     invalidHandlerMessage: id =>
-      `Models catalog formatter "${id}" must be an object with match(ctx) and format(models, ctx) functions.`,
+      `Models catalog formatter "${id}" must be an object with match(ctx) and format(entries, ctx) functions.`,
     buildEntry: (id, order, formatter) => ({ id, order, formatter }),
   });
 

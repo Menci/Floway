@@ -6,7 +6,7 @@ import {
 } from './listing/addressable.ts';
 import { mergeAliasesIntoModels } from './listing/alias.ts';
 import type { InternalModel } from './upstreams/catalog.ts';
-import type { PublicModel } from '@floway-dev/gateway-contracts';
+import type { ModelsCatalogEntry, PublicModel } from '@floway-dev/gateway-contracts';
 import type { ModelAliasesRepo, Repo, User } from '@floway-dev/gateway-repo';
 
 // Project an `InternalModel` onto the public-facing `/v1/models` wire DTO.
@@ -73,12 +73,16 @@ export const loadModelListingCatalog = async (
   };
 };
 
-export const loadModels = async (
+export const loadModelsCatalog = async (
   subject: User,
   upstreamFilter: readonly string[] | null,
   repo: ModelListingRepo,
-): Promise<PublicModel[]> => {
-  const { callerAddressable, gatewayAddressable, realModels, aliases } = await loadModelListingCatalog(subject, upstreamFilter, repo);
+): Promise<ModelsCatalogEntry[]> => {
+  const { callerAddressable, gatewayAddressable, realModels, aliases } = await loadModelListingCatalog(
+    subject,
+    upstreamFilter,
+    repo,
+  );
   const merged = mergeAliasesIntoModels({
     realModels,
     gatewayAddressableModelIds: gatewayAddressable,
@@ -86,5 +90,16 @@ export const loadModels = async (
     aliases,
     narrowTargets: true,
   });
-  return merged.map(toPublicModel);
+  const callerById = new Map(callerAddressable.map(entry => [entry.id, entry]));
+  return merged.map((model): ModelsCatalogEntry => {
+    const contributions = model.aliasedFrom !== undefined
+      // Narrowed alias targets may be unlisted addressable entries in
+      // `callerAddressable` with no listed row in `realModels`.
+      ? model.aliasedFrom.targets.flatMap(target => callerById.get(target.target_model_id)!.contributions)
+      : callerById.get(model.id)!.contributions;
+    return {
+      model: toPublicModel(model),
+      contributions,
+    };
+  });
 };
