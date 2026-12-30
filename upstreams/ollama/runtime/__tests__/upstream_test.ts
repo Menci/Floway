@@ -201,6 +201,73 @@ describe('ollamaUpstreamRegistration', () => {
     expect(observedHeaders?.get('content-type')).toMatch(/^multipart\/form-data; boundary=/);
   });
 
+  test('auto-discovers speech capability models and streams /v1/audio/speech bytes', async () => {
+    const record = buildRecord();
+    const models = await withMockedFetch(
+      request => {
+        const pathname = new URL(request.url).pathname;
+        if (pathname === '/api/tags') {
+          return jsonResponse({ models: [{ name: 'kokoro:latest' }] });
+        }
+        if (pathname === '/api/show') {
+          return jsonResponse({ capabilities: ['speech'] });
+        }
+        throw new Error(`unexpected request ${request.url}`);
+      },
+      async () => await ollamaUpstreamRegistration.getModels(record, {
+        fetcher: testFetcher,
+        repo: stubUpstreamRuntimeRepo(),
+      }),
+    );
+
+    expect(models).toHaveLength(1);
+    expect(models[0]?.kind).toBe('speech');
+    expect(models[0]?.endpoints).toEqual({ openaiAudioSpeech: {} });
+
+    let observedUrl = '';
+    let observedBody: unknown;
+    const chunks: Uint8Array[] = [];
+    await runPipeline(
+      ollamaPipelines.openaiAudioSpeech,
+      {
+        upstream: toUpstreamSnapshot({ ...record, version: 1 }),
+        model: models[0]!,
+        payload: { input: 'Hello Ollama', voice: 'af_heart', response_format: 'wav' },
+      },
+      stubUpstreamServices({
+        http: {
+          fetcher: () => async (url, init) => {
+            observedUrl = url;
+            observedBody = JSON.parse(await new Response(await readBodyInit(init.body)).text());
+            return new Response(new Uint8Array([0x52, 0x49, 0x46, 0x46]), {
+              status: 200,
+              headers: { 'content-type': 'audio/wav' },
+            });
+          },
+        },
+      }),
+      {
+        onResponse: async (res, host) => {
+          expect(res.response.ok).toBe(true);
+          if (!res.response.ok) return;
+          for await (const item of host.open(res.response.value.body)) {
+            expect(item.ok).toBe(true);
+            if (item.ok && item.value.kind === 'audio') chunks.push(item.value.chunk);
+          }
+        },
+      },
+    );
+
+    expect(observedUrl).toBe('https://ollama.com/v1/audio/speech');
+    expect(observedBody).toEqual({
+      model: 'kokoro:latest',
+      input: 'Hello Ollama',
+      voice: 'af_heart',
+      response_format: 'wav',
+    });
+    expect(chunks).toEqual([new Uint8Array([0x52, 0x49, 0x46, 0x46])]);
+  });
+
   test('openaiChatCompletions posts to /v1/chat/completions with closed headers, renames max_completion_tokens, and validates expectedChoices', async () => {
     const record = buildRecord();
     const [upstreamModel] = await withMockedFetch(
@@ -373,7 +440,7 @@ describe('ollamaUpstreamRegistration', () => {
     }
   });
 
-  test('malformed 2xx decision response returns transport UpstreamContractError with upstream 200 head while still arming probes', async () => {
+  test('malformed 2xx decision response returns transport UpstreamContractError with upstream 200 head without arming probes', async () => {
     const record = buildRecord({
       id: 'up_ollama_decision_malformed_200',
       config: { baseUrl: 'https://ollama.com', apiKey: 'ollama_test', cloudUsage: true },
@@ -430,9 +497,8 @@ describe('ollamaUpstreamRegistration', () => {
         expect(run.response.response.error.head?.status).toBe(200);
       }
     }
-    expect(run.background).toHaveLength(1);
-    expect(run.background[0]!.status).toBe('fulfilled');
-    expect(seenPaths.slice(1).sort()).toEqual(['/api/balance', '/api/me', '/api/usage']);
+    expect(run.background).toHaveLength(0);
+    expect(seenPaths).toEqual(['/v1/systemone']);
   });
 
   test('covers openaiResponses (generate + compact), anthropicMessages, openaiCompletions, and openaiEmbeddings pipelines', async () => {

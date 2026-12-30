@@ -7,10 +7,12 @@ import {
   isPasskeyAutofillSupported,
   signInWithPasskey,
 } from '../auth/passkey';
-import { SINGLE_SIGN_ON_ERROR_PARAM, singleSignOnFailureMessage } from '../auth/single-sign-on';
+import { buildSingleSignOnStartUrl, readReturnTo, resolvePostLoginTarget } from '../auth/return-to';
+import { singleSignOnFailureMessage } from '../auth/single-sign-on';
 import { useTranslation } from '../i18n/translation';
 import { useBootstrapStore } from '../stores/bootstrap-store';
 import { FlowayLogo } from './logo';
+import { SINGLE_SIGN_ON_ERROR_PARAM } from '@floway-dev/gateway-contracts';
 import { Input, CONTROL_ROW_CLASS, OutcomeMessageBar, Panel, documentAddress } from '@floway-dev/web-ui';
 import { Button, Field, Spinner } from '@floway-dev/web-winui';
 
@@ -65,6 +67,8 @@ export function LoginForm() {
   const passkey = useBootstrapStore(state => state.passkey);
   const publicOrigin = useBootstrapStore(state => state.publicOrigin);
   const [searchParams, setSearchParams] = useSearchParams();
+  const returnTo = readReturnTo(searchParams);
+  const postLoginTarget = resolvePostLoginTarget(returnTo);
   const singleSignOnError = searchParams.get(SINGLE_SIGN_ON_ERROR_PARAM);
   const clearSingleSignOnError = () => setSearchParams(current => {
     const params = new URLSearchParams(current);
@@ -109,7 +113,7 @@ export function LoginForm() {
       const result = await signInWithPasskey({ useBrowserAutofill: true });
       if (!active) return;
       if (result.status === 'ok') {
-        void navigate('/dashboard/playground', { replace: true });
+        void navigate(postLoginTarget, { replace: true });
       } else if (result.status === 'error') {
         setPasskeyError('messageKey' in result ? t(result.messageKey) : result.message);
       }
@@ -118,7 +122,7 @@ export function LoginForm() {
       active = false;
       abortPendingPasskeyCeremony();
     };
-  }, [navigate, passkey, publicOrigin, t]);
+  }, [navigate, passkey, postLoginTarget, publicOrigin, t]);
 
   const isBusy = isSubmitting || isRedirecting || isPasskeyPending;
 
@@ -165,7 +169,7 @@ export function LoginForm() {
       abortPendingPasskeyCeremony();
       const result = await signInWithPasskey({ useBrowserAutofill: false });
       if (result.status === 'ok') {
-        void navigate('/dashboard/playground', { replace: true });
+        void navigate(postLoginTarget, { replace: true });
       } else if (result.status === 'error') {
         setPasskeyError('messageKey' in result ? t(result.messageKey) : result.message);
       }
@@ -272,7 +276,7 @@ export function LoginForm() {
               /* A document navigation: the gateway answers it with a redirect to
                  the identity provider. */
               <Button
-                {...documentAddress(singleSignOn.startUrl, () => setIsRedirecting(true))}
+                {...documentAddress(buildSingleSignOnStartUrl(singleSignOn.startUrl, returnTo), () => setIsRedirecting(true))}
                 as="a"
                 className={`w-full ${CONTROL_ROW_CLASS}`}
                 disabledFocusable={isBusy}

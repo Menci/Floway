@@ -50,6 +50,15 @@ export const isUnauthorizedOperationResponse = <TProtocolError>(
   && res.error.head.status === 401
 );
 
+export const operationResponseHead = (
+  res: Result<OperationOk<unknown>, OperationError<unknown>>,
+): HttpResponseHead | null => {
+  if (res.ok) return res.value.head;
+  return res.error.kind === 'protocol' || res.error.kind === 'raw'
+    ? res.error.head
+    : null;
+};
+
 export const operationErrorFromTransportFailure = (
   failure: HttpTransportFailure,
   head?: HttpResponseHead,

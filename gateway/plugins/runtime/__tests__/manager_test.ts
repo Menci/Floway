@@ -8,6 +8,7 @@ import type {
   PluginManifestEntry,
 } from '../src/contribution-driver.ts';
 import { PluginManager, PluginOperationError } from '../src/manager.ts';
+import { ScheduledJobsPluginDriver } from '../src/scheduled-jobs-driver.ts';
 import {
   initPluginServerLoader,
   resetPluginServerLoaderForTesting,
@@ -1062,5 +1063,70 @@ describe('PluginManager', () => {
     expect(await repo.pluginStorage.kvList('alpha-storage', { limit: 100 }, 0)).toEqual({ items: [], nextCursor: null });
     expect(await repo.pluginStorage.fileList('alpha-storage', { limit: 100 }, 0)).toEqual({ items: [], nextCursor: null });
     expect(await fileStore.get(alphaBlobKey)).toBeNull();
+  });
+
+  test('delegates update pruning and uninstall cleanup to contribution drivers such as ScheduledJobsPluginDriver', async () => {
+    const jobsManager = new PluginManager(
+      [new FakeContributionDriver(), new ScheduledJobsPluginDriver()],
+      { hostImport: EMPTY_HOST_IMPORT },
+    );
+    const v1Archive = packArchive(makeManifest({
+      id: 'acme-jobs',
+      version: '1.0.0',
+      contributions: {
+        upstreams: [{ kind: 'acme-jobs:acme', displayName: 'Acme' }],
+        scheduledJobs: [
+          { id: 'acme-jobs:keep', intervalMs: 60_000 },
+          { id: 'acme-jobs:drop', intervalMs: 60_000 },
+        ],
+      },
+    }));
+    const v2Archive = packArchive(makeManifest({
+      id: 'acme-jobs',
+      version: '2.0.0',
+      contributions: {
+        upstreams: [{ kind: 'acme-jobs:acme', displayName: 'Acme' }],
+        scheduledJobs: [
+          { id: 'acme-jobs:keep', intervalMs: 60_000 },
+        ],
+      },
+    }));
+
+    initPluginServerLoader(createInMemoryLoader({
+      'acme-jobs': ctx => {
+        ctx.registerItem('acme-jobs:acme');
+        const registerJob = (ctx as FakePluginContext & { registerScheduledJob: (id: string, fn: () => void) => void }).registerScheduledJob;
+        registerJob('acme-jobs:keep', () => {});
+        registerJob('acme-jobs:drop', () => {});
+      },
+    }, evictSpy));
+
+    await jobsManager.installOrUpdate(v1Archive, repo, fileStore);
+    await repo.pluginScheduledJobs.tryClaim('acme-jobs', 'acme-jobs:keep', 'tok-keep', 1_000, 2_000, 60_000);
+    await repo.pluginScheduledJobs.markFinished('acme-jobs', 'acme-jobs:keep', 'tok-keep', 1_200, null);
+    await repo.pluginScheduledJobs.tryClaim('acme-jobs', 'acme-jobs:drop', 'tok-drop', 1_000, 2_000, 60_000);
+    await repo.pluginScheduledJobs.markFinished('acme-jobs', 'acme-jobs:drop', 'tok-drop', 1_300, null);
+
+    initPluginServerLoader(createInMemoryLoader({
+      'acme-jobs': ctx => {
+        ctx.registerItem('acme-jobs:acme');
+        const registerJob = (ctx as FakePluginContext & { registerScheduledJob: (id: string, fn: () => void) => void }).registerScheduledJob;
+        registerJob('acme-jobs:keep', () => {});
+      },
+    }, evictSpy));
+
+    await jobsManager.installOrUpdate(v2Archive, repo, fileStore);
+    expect((await repo.pluginScheduledJobs.listAll()).filter(row => row.pluginId === 'acme-jobs')).toEqual([
+      {
+        pluginId: 'acme-jobs',
+        jobId: 'acme-jobs:keep',
+        lastRunAt: 1_200,
+        lockedUntil: null,
+        lastError: null,
+      },
+    ]);
+
+    await jobsManager.uninstall('acme-jobs', repo, fileStore);
+    expect((await repo.pluginScheduledJobs.listAll()).filter(row => row.pluginId === 'acme-jobs')).toEqual([]);
   });
 });

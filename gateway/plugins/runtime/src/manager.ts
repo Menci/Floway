@@ -371,6 +371,11 @@ export class PluginManager {
       };
 
       await this.persistArchiveAndRecord(existing, nextRecord, bytes, repo, fileStore);
+      if (existing !== null && unpacked.ok) {
+        for (const driver of this.drivers) {
+          await driver.onPluginUpdated?.(nextRecord.id, unpacked.archive.manifest, repo);
+        }
+      }
 
       let report: PluginRuntimeReport;
       if (!unpacked.ok) {
@@ -527,6 +532,9 @@ export class PluginManager {
       this.parsedManifests.delete(pluginId);
       this.webAssetCache.evictPlugin(pluginId);
       await loader.evictServerModule(existing.id, existing.sha256);
+      for (const driver of this.drivers) {
+        await driver.onPluginUninstalled?.(pluginId, repo);
+      }
       const storageKeys = await repo.pluginStorage.deleteAllForPlugin(pluginId);
       await fileStore.deleteKeys([existing.archiveKey, ...storageKeys]);
     });

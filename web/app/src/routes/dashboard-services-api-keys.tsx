@@ -5,6 +5,7 @@ import type { ApiKey } from '../api/types';
 import { reloadApiKeys, useApiKeysDataStore } from '../components/api-keys/data-store';
 import { ApiKeysList } from '../components/api-keys/list';
 import { useTranslation } from '../i18n/translation';
+import type { Route } from './+types/dashboard-services-api-keys';
 import { requireDashboardSession } from './guards';
 import {
   EmptyStateLine,
@@ -16,8 +17,8 @@ import {
   useOutcomeToasts,
 } from '@floway-dev/web-ui';
 
-export async function clientLoader() {
-  requireDashboardSession();
+export async function clientLoader({ request }: Route.ClientLoaderArgs) {
+  requireDashboardSession(request);
   return null;
 }
 

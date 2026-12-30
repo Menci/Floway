@@ -5,7 +5,6 @@ import {
   createResolveCandidatesStage,
   createRetainOnClientDisconnectStage,
   defineHttpRoute,
-  encodeHttpStage,
   GATEWAY_CORE_RESPONSE,
   GATEWAY_TARGET_REQUEST,
   gatewaySpace,
@@ -84,7 +83,6 @@ const createRerankRoute = (sourceProtocol: RerankSourceProtocol) => defineHttpRo
     stages: [
       readHttpRequestStage,
       createParseRerankHttpStage(sourceProtocol),
-      encodeHttpStage,
       createEncodeProtocolResponseStage({
         name: `gateway:rerank:${sourceProtocol}:encode-protocol-response`,
         wrapNonJson: rerankWrapNonJsonError(sourceProtocol),

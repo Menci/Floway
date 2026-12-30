@@ -1,22 +1,24 @@
 import { sweepExpirations } from './expiration-sweeps.ts';
 import { scheduleModelsCacheRefreshes } from './models-refresh.ts';
+import { runPluginScheduledJobs } from './plugin-jobs.ts';
 import { sweepExpiredPluginStorage } from './plugin-storage.ts';
 import { collectSpilledFiles } from './spilled-files.ts';
+import { unrefTimer } from './unref-timer.ts';
 import { sweepUpstreamResponsesState } from './upstream-responses-state.ts';
 import { runUpstreamScheduledTasks } from './upstreams.ts';
 import type { WithUpstreamKind } from '@floway-dev/gateway-catalog';
+import type { PluginScheduledJobExecutor } from '@floway-dev/gateway-plugins';
 import type { ScheduledMaintenanceRepo } from '@floway-dev/gateway-repo';
 import { getRepo } from '@floway-dev/gateway-repo';
 import { getImageCacheStore, type BackgroundScheduler } from '@floway-dev/platform';
 
+export interface ScheduledMaintenanceOptions {
+  readonly withUpstreamKind?: WithUpstreamKind;
+  readonly executePluginScheduledJob: PluginScheduledJobExecutor;
+}
+
 const MAINTENANCE_CLAIM_TIMEOUT_MS = 5 * 60 * 1000;
 const MAINTENANCE_HEARTBEAT_INTERVAL_MS = 60 * 1000;
-
-const unrefTimer = (timer: ReturnType<typeof setInterval>): void => {
-  if (typeof timer !== 'object' || timer === null || !('unref' in timer)) return;
-  const unref = timer.unref;
-  if (typeof unref === 'function') unref.call(timer);
-};
 
 const startMaintenanceHeartbeat = (maintenance: ScheduledMaintenanceRepo, token: string): {
   assertOwned(): Promise<void>;
@@ -63,7 +65,7 @@ const runSweep = async (name: string, fn: () => Promise<unknown>): Promise<boole
 export const runScheduledMaintenance = async (
   runtimeLocation: string | null,
   backgroundScheduler: BackgroundScheduler,
-  withUpstreamKind?: WithUpstreamKind,
+  options: ScheduledMaintenanceOptions,
 ): Promise<void> => {
   const nowMs = Date.now();
   const storageMaintenance = async (): Promise<void> => {
@@ -106,8 +108,9 @@ export const runScheduledMaintenance = async (
     if (failures.length > 1) throw new AggregateError(failures, 'Scheduled maintenance failed');
   };
   await Promise.all([
-    runSweep('upstreams.tasks', () => runUpstreamScheduledTasks(runtimeLocation, withUpstreamKind)),
-    runSweep('models.refresh', () => scheduleModelsCacheRefreshes(runtimeLocation, backgroundScheduler, withUpstreamKind)),
+    runSweep('upstreams.tasks', () => runUpstreamScheduledTasks(runtimeLocation, options.withUpstreamKind)),
+    runSweep('models.refresh', () => scheduleModelsCacheRefreshes(runtimeLocation, backgroundScheduler, options.withUpstreamKind)),
+    runSweep('plugins.jobs', () => runPluginScheduledJobs(runtimeLocation, options.executePluginScheduledJob)),
     storageMaintenance(),
   ]);
 };

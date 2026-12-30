@@ -3,6 +3,7 @@ import type {
   InboundHttpBodyReadError,
   InboundHttpRawBody,
   InboundHttpRequestBody,
+  InboundHttpResponseBody,
 } from '../../../src/pipelines/common/space.ts';
 import {
   setDispatchUpstreamOverridesForTesting,
@@ -17,7 +18,7 @@ import { installDumpStubs, type DumpStubHandle } from '@floway-dev/gateway-dump/
 import type { ApiKey, Repo, User } from '@floway-dev/gateway-repo';
 import { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
 import { initGatewayRuntimeBindingsResolver, type GatewayRuntimeBindings } from '@floway-dev/gateway-runtime';
-import { createStream, ok, type Result, type Scope } from '@floway-dev/pipeline';
+import { createStream, isStream, ok, type HostScope, type Result, type Scope } from '@floway-dev/pipeline';
 import type { FileStore } from '@floway-dev/platform';
 import { createInMemoryImageProcessor, MemoryFileStore } from '@floway-dev/test-utils';
 import {
@@ -178,6 +179,22 @@ export const rawHttpBodyFromInboundBody = (
     (async function* () {
       yield ok(bytes);
     })());
+};
+
+export const readInboundHttpResponseText = async (
+  host: Pick<HostScope, 'open'>,
+  body: InboundHttpResponseBody,
+): Promise<string> => {
+  if (body === null) return '';
+  if (!isStream(body)) return new TextDecoder().decode(body);
+  const decoder = new TextDecoder();
+  const parts: string[] = [];
+  for await (const item of host.open(body)) {
+    if (item.ok) parts.push(decoder.decode(item.value, { stream: true }));
+  }
+  const tail = decoder.decode();
+  if (tail.length > 0) parts.push(tail);
+  return parts.join('');
 };
 
 export const makeTestUpstreamRegistration = (

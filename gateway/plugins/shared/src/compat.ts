@@ -78,6 +78,15 @@ const HOST_CONTRIBUTION_CONTRACT_TYPES: Readonly<
     },
     web: {},
   },
+  scheduledJobs: {
+    server: {
+      '@floway-dev/gateway-plugins-shared': [
+        'PluginScheduledJobHandler',
+        'ScheduledJobRunContext',
+      ],
+    },
+    web: {},
+  },
 };
 
 const isContributionDeclared = (
@@ -89,9 +98,10 @@ const isContributionDeclared = (
     return (contributions.upstreams?.length ?? 0) > 0;
   case 'modelsCatalog':
     return contributions.modelsCatalog !== undefined;
+  case 'scheduledJobs':
+    return (contributions.scheduledJobs?.length ?? 0) > 0;
   }
 };
-
 const mergeContractTypeMap = (
   target: Record<string, Set<string>>,
   source: HostContractTypeMap,

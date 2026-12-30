@@ -9,6 +9,7 @@ import '../../src/repo/register-host-compat.ts';
 
 import { buildPluginArchive } from '../../src/sdk/builder.ts';
 import { checkPluginArchive } from '../../src/sdk/checker.ts';
+import { parseFlowayPluginConfig } from '../../src/sdk/config.ts';
 import {
   collectRequiredHostContractTypes,
   HOST_COMPAT_TABLE,
@@ -340,6 +341,18 @@ describe('buildPluginArchive & checkPluginArchive', () => {
       rmSync(root, { recursive: true, force: true });
     }
   }, 30_000);
+
+  test('rejects floway.plugin.ts declaring contributions.scheduledJobs without a server entry', () => {
+    expect(() => parseFlowayPluginConfig({
+      id: 'acme.web-only-cron',
+      name: 'Web Only Cron',
+      version: '0.1.0',
+      contributions: {
+        scheduledJobs: [{ id: 'acme.web-only-cron:tick', intervalMs: 60_000 }],
+      },
+      web: { entry: './src/web/index.tsx' },
+    })).toThrow();
+  });
 
   test('records base and declared-contribution contract type hashes with zero runtime imports and surfaces web contract drift', async () => {
     const root = mkdtempSync(join(tmpdir(), 'floway-builder-type-contracts-'));

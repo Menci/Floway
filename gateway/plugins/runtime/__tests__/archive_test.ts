@@ -378,4 +378,55 @@ describe('unpackAndAuditPluginArchive', () => {
       version: '1.0.0',
     });
   });
+
+  test('resolves English archive identity names from localized manifests across valid and incompatible archives', async () => {
+    const localizedManifest = buildManifest({
+      name: { en: 'Acme Provider', 'zh-Hans': 'Acme 服务商' },
+    });
+
+    const okBytes = packZip({
+      'manifest.json': JSON.stringify(localizedManifest),
+      'server/index.mjs': VALID_SERVER_SOURCE,
+      'web/index.mjs': VALID_WEB_SOURCE,
+      'web/styles.css': '',
+      'web/locales/en.json': '{}',
+    });
+    const unpacked = await unpackAndAuditPluginArchive(okBytes);
+    expect(unpacked.ok).toBe(true);
+    if (!unpacked.ok) return;
+    expect(unpacked.archive.identity).toEqual({
+      id: 'acme-plugin',
+      name: 'Acme Provider',
+      version: '1.0.0',
+    });
+
+    const auditFailBytes = packZip({
+      'manifest.json': JSON.stringify(localizedManifest),
+      'server/index.mjs': 'export const notFactory = 1;',
+      'web/index.mjs': VALID_WEB_SOURCE,
+      'web/styles.css': '',
+      'web/locales/en.json': '{}',
+    });
+    const auditFail = await unpackAndAuditPluginArchive(auditFailBytes);
+    expect(auditFail.ok).toBe(false);
+    if (auditFail.ok || auditFail.kind !== 'incompatible') return;
+    expect(auditFail.identity).toEqual({
+      id: 'acme-plugin',
+      name: 'Acme Provider',
+      version: '1.0.0',
+    });
+
+    const unsupportedBytes = packZip({
+      'manifest.json': JSON.stringify({ ...localizedManifest, schemaVersion: 99 }),
+      'server/index.mjs': VALID_SERVER_SOURCE,
+    });
+    const unsupported = await unpackAndAuditPluginArchive(unsupportedBytes);
+    expect(unsupported.ok).toBe(false);
+    if (unsupported.ok || unsupported.kind !== 'incompatible') return;
+    expect(unsupported.identity).toEqual({
+      id: 'acme-plugin',
+      name: 'Acme Provider',
+      version: '1.0.0',
+    });
+  });
 });

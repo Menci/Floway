@@ -287,6 +287,16 @@ describe('host contract type registry & compatibility evaluation', () => {
     });
     expect(Object.keys(withModelsCatalogWeb)).toEqual(['@floway-dev/gateway-plugins-shared']);
 
+    const withScheduledJobsServer = collectRequiredHostContractTypes('server', {
+      scheduledJobs: [{ id: 'acme.demo:tick', intervalMs: 60_000 }],
+    });
+    expect(Object.keys(withScheduledJobsServer)).toEqual(['@floway-dev/gateway-plugins-shared']);
+    expect(withScheduledJobsServer['@floway-dev/gateway-plugins-shared']).toEqual(new Set([
+      ...minimalServer['@floway-dev/gateway-plugins-shared']!,
+      'PluginScheduledJobHandler',
+      'ScheduledJobRunContext',
+    ]));
+
     for (const side of ['server', 'web'] as const) {
       for (const specifier of Object.keys(collectDeclaredHostContractTypes(side))) {
         expect(isInternalHostModule(side, specifier)).toBe(false);

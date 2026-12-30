@@ -36,7 +36,7 @@ const sendHttpPipeline = compose({
     'outbound.http.body': required,
   },
   response: {
-    'outbound.http.raw': required,
+    'outbound.http.response': required,
     'outbound.dialStartedAt': optional,
   },
   stages: [sendHttpStage],
@@ -206,9 +206,9 @@ describe('createOnDemandDialFactory & GatewayServices', () => {
           services,
           {
             onResponse: async (res, host) => {
-              expect(res['outbound.http.raw'].ok).toBe(true);
-              if (!res['outbound.http.raw'].ok || res['outbound.http.raw'].value.body === null) return;
-              for await (const chunk of host.open(res['outbound.http.raw'].value.body)) {
+              expect(res['outbound.http.response'].ok).toBe(true);
+              if (!res['outbound.http.response'].ok || res['outbound.http.response'].value.body === null) return;
+              for await (const chunk of host.open(res['outbound.http.response'].value.body)) {
                 expect(chunk.ok).toBe(true);
               }
             },
@@ -241,9 +241,9 @@ describe('createOnDemandDialFactory & GatewayServices', () => {
           sub,
           {
             onResponse: async (res, host) => {
-              expect(res['outbound.http.raw'].ok).toBe(true);
-              if (!res['outbound.http.raw'].ok || res['outbound.http.raw'].value.body === null) return;
-              for await (const chunk of host.open(res['outbound.http.raw'].value.body)) {
+              expect(res['outbound.http.response'].ok).toBe(true);
+              if (!res['outbound.http.response'].ok || res['outbound.http.response'].value.body === null) return;
+              for await (const chunk of host.open(res['outbound.http.response'].value.body)) {
                 expect(chunk.ok).toBe(true);
               }
             },

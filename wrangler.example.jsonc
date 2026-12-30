@@ -94,6 +94,7 @@
       "/messages/*",
       "/embeddings",
       "/images/*",
+      "/audio/speech",
       "/models",
       "/azure-api.codex/*"
     ]

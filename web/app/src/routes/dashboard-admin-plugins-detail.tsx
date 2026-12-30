@@ -15,8 +15,8 @@ import {
   SETTINGS_COLUMN_MAX_WIDTH_CLASS,
 } from '@floway-dev/web-ui';
 
-export async function clientLoader() {
-  await requireDashboardAdmin();
+export async function clientLoader({ request }: Route.ClientLoaderArgs) {
+  await requireDashboardAdmin(request);
   return null;
 }
 

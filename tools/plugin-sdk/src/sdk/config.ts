@@ -91,7 +91,7 @@ const flowayPluginConfigSchema = z.object({
   web: flowayPluginWebConfigSchema.exactOptional(),
 }).strict()
   .superRefine((config, ctx) => {
-    validatePluginContributions(config, ctx);
+    validatePluginContributions(config.id, config.contributions, config.server !== undefined, ctx);
     validateInternalHostModuleDeclarations(config, ctx);
   })
   .refine(

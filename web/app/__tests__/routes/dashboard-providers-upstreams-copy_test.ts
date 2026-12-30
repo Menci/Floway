@@ -62,7 +62,7 @@ test('delegates copy cloning to the owning registration and resets identity, hue
   mocks.webRuntime.mockResolvedValue({ data: { plugins: [] }, error: null });
 
   const loaded = await withMockUpstreamWebRegistrations([registration], () =>
-    clientLoader({ params: { id: source.id } } as Parameters<typeof clientLoader>[0]));
+    clientLoader({ params: { id: source.id }, request: new Request(`http://localhost/dashboard/providers/upstreams/${source.id}/copy`) } as Parameters<typeof clientLoader>[0]));
   expect(loaded.record).toMatchObject({ id: '', kind: 'custom', config: source.config, state: null });
   expect(loaded.record.config).not.toBe(source.config);
   expect(loaded.record.hue).not.toBe(source.hue);
@@ -97,7 +97,7 @@ test('redirects to upstreams list when copying an upstream whose plugin is unava
   let thrown: unknown = null;
   try {
     await withMockUpstreamWebRegistrations([registration], () =>
-      clientLoader({ params: { id: source.id } } as Parameters<typeof clientLoader>[0]));
+      clientLoader({ params: { id: source.id }, request: new Request(`http://localhost/dashboard/providers/upstreams/${source.id}/copy`) } as Parameters<typeof clientLoader>[0]));
   } catch (error) {
     thrown = error;
   }
@@ -134,7 +134,7 @@ test('redirects to upstreams list when source kind is not creatable after syncin
 
   let thrown: unknown = null;
   try {
-    await clientLoader({ params: { id: source.id } } as Parameters<typeof clientLoader>[0]);
+    await clientLoader({ params: { id: source.id }, request: new Request(`http://localhost/dashboard/providers/upstreams/${source.id}/copy`) } as Parameters<typeof clientLoader>[0]);
   } catch (error) {
     thrown = error;
   }

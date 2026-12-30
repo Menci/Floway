@@ -17,6 +17,8 @@ interface AuthSession {
 interface AuthStore {
   session: AuthSession | null;
   error: GlobalError | null;
+  /** True after an explicit sign-out so the shell navigates cleanly to `/` without return_to. */
+  signedOut: boolean;
   clear: () => void;
   logout: () => Promise<void>;
   initialize: () => Promise<AuthUser | null>;
@@ -27,6 +29,8 @@ interface AuthStore {
   /** Writes preferences the server has already accepted into the cached user. */
   replacePreferences: (preferences: UserPreferences) => void;
 }
+
+let loggingOut = false;
 
 let sessionRequest: {
   id: object;
@@ -65,7 +69,7 @@ const loadSession = (
     }
     sessionRequest = null;
     if (result.data) {
-      set({ session: { token, user: result.data.user }, error: null });
+      set({ session: { token, user: result.data.user }, error: null, signedOut: false });
       return result.data.user;
     }
     if (result.error.status === 401) {
@@ -82,6 +86,7 @@ const loadSession = (
 export const useAuthStore = create<AuthStore>((set, get) => ({
   session: null,
   error: null,
+  signedOut: false,
 
   clear: () => {
     sessionRequest = null;
@@ -89,6 +94,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
     set({
       session: null,
       error: null,
+      signedOut: false,
     });
   },
 
@@ -96,8 +102,19 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
   // transport or status alike; the gateway expires any surviving session
   // independently.
   logout: async () => {
-    await callApiNoContent(() => api.auth.logout.$post());
-    get().clear();
+    loggingOut = true;
+    try {
+      await callApiNoContent(() => api.auth.logout.$post());
+    } finally {
+      loggingOut = false;
+      sessionRequest = null;
+      clearSessionToken();
+      set({
+        session: null,
+        error: null,
+        signedOut: true,
+      });
+    }
   },
 
   initialize: () => loadSession(set, get, false),
@@ -109,6 +126,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
     set({
       session: { token: login.token, user: login.user },
       error: null,
+      signedOut: false,
     });
   },
 
@@ -125,4 +143,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
   },
 }));
 
-onSessionInvalidated(() => useAuthStore.getState().clear());
+onSessionInvalidated(() => {
+  if (loggingOut) return;
+  useAuthStore.getState().clear();
+});

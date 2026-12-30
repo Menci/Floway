@@ -38,7 +38,7 @@ beforeEach(() => {
 });
 
 test('opening a saved upstream reads cached model rows without fetching models', async () => {
-  const loaded = await clientLoader({ params: { id: 'up_saved' } } as Parameters<typeof clientLoader>[0]);
+  const loaded = await clientLoader({ params: { id: 'up_saved' }, request: new Request('http://localhost/dashboard/providers/upstreams/up_saved') } as Parameters<typeof clientLoader>[0]);
   expect(loaded.record.modelsCache).toEqual({ fetchedAt: 100, lastError: null, modelCount: 2 });
   expect(loaded.discovered?.map(model => model.upstreamModelId)).toEqual(['cached-model']);
   expect(mocks.get).toHaveBeenCalledTimes(1);
@@ -57,7 +57,7 @@ test('clientLoader preloads the built-in upstream editor section so initial rend
     }, error: null,
   });
 
-  await clientLoader({ params: { id: 'up_custom' } } as Parameters<typeof clientLoader>[0]);
+  await clientLoader({ params: { id: 'up_custom' }, request: new Request('http://localhost/dashboard/providers/upstreams/up_custom') } as Parameters<typeof clientLoader>[0]);
   const ApiPaths = upstreamWebRegistry.get('custom').ApiPathsSection!;
   const Harness = () => {
     const form = useForm<Record<string, unknown>>({ defaultValues: { config: { endpoints: {}, pathOverrides: {} } } });

@@ -98,24 +98,53 @@ const pluginModelsCatalogContributionsSchema = z.object({
   { message: 'contributions.modelsCatalog.formatters contains duplicate formatter ids' },
 );
 
+const pluginScheduledJobContributionSchema = z.object({
+  id: z.string().refine(
+    isNamespacedContributionId,
+    'Scheduled job id must be "<pluginId>:<slug>"',
+  ),
+  intervalMs: z.number().refine(
+    value => Number.isSafeInteger(value) && value >= 1,
+    'Scheduled job intervalMs must be a positive safe integer',
+  ),
+}).strict();
+
 const pluginContributionsSchema = z.object({
   upstreams: z.array(pluginUpstreamContributionSchema).exactOptional(),
   modelsCatalog: pluginModelsCatalogContributionsSchema.exactOptional(),
-}).strict().refine(
-  contributions => contributions.upstreams === undefined || hasUniqueKeys(contributions.upstreams, upstream => upstream.kind),
-  { message: 'contributions.upstreams contains duplicate upstream kinds' },
-);
+  scheduledJobs: z.array(pluginScheduledJobContributionSchema)
+    .min(1, 'contributions.scheduledJobs must contain at least one job when provided')
+    .exactOptional(),
+}).strict().superRefine((contributions, ctx) => {
+  if (
+    contributions.upstreams !== undefined
+    && !hasUniqueKeys(contributions.upstreams, upstream => upstream.kind)
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['upstreams'],
+      message: 'contributions.upstreams contains duplicate upstream kinds',
+    });
+  }
+  if (
+    contributions.scheduledJobs !== undefined
+    && !hasUniqueKeys(contributions.scheduledJobs, job => job.id)
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['scheduledJobs'],
+      message: 'contributions.scheduledJobs contains duplicate job ids',
+    });
+  }
+});
 
 export const validatePluginContributions = (
-  input: {
-    readonly id: string;
-    readonly contributions: PluginContributions;
-    readonly server?: unknown;
-  },
+  pluginId: string,
+  contributions: PluginContributions,
+  hasServerEntry: boolean,
   ctx: z.RefinementCtx,
 ): void => {
-  const { id: pluginId, contributions, server } = input;
-  if (contributions.modelsCatalog !== undefined && server === undefined) {
+  if (contributions.modelsCatalog !== undefined && !hasServerEntry) {
     ctx.addIssue({
       code: 'custom',
       path: ['contributions', 'modelsCatalog'],
@@ -152,6 +181,25 @@ export const validatePluginContributions = (
           message: `Models catalog ${label} id "${entry.id}" must be namespaced as "${pluginId}:<slug>".`,
         });
       }
+    }
+  }
+
+  const scheduledJobs = contributions.scheduledJobs ?? [];
+  if (scheduledJobs.length > 0 && !hasServerEntry) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['contributions', 'scheduledJobs'],
+      message: 'contributions.scheduledJobs requires a server entry',
+    });
+  }
+  for (const [index, job] of scheduledJobs.entries()) {
+    if (!isNamespacedContributionId(job.id)) continue;
+    if (!isOwnedNamespacedContributionId(pluginId, job.id)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['contributions', 'scheduledJobs', index, 'id'],
+        message: `Scheduled job id "${job.id}" must be namespaced as "${pluginId}:<slug>".`,
+      });
     }
   }
 };
@@ -205,9 +253,16 @@ export interface PluginModelsCatalogContributions {
   readonly transforms?: readonly PluginModelsCatalogContributionEntry[];
   readonly formatters?: readonly PluginModelsCatalogContributionEntry[];
 }
+export interface PluginScheduledJobContribution {
+  /** Namespaced job identifier (`<pluginId>:<slug>`), matched during server `setup(ctx)`. */
+  readonly id: string;
+  /** Minimum delay in milliseconds after a finished run before the next claim (positive safe integer). */
+  readonly intervalMs: number;
+}
 export interface PluginContributions {
   readonly upstreams?: readonly PluginUpstreamContribution[];
   readonly modelsCatalog?: PluginModelsCatalogContributions;
+  readonly scheduledJobs?: readonly PluginScheduledJobContribution[];
 }
 export type PluginHostCompat = {
   readonly hostContractEpoch: number;
@@ -251,7 +306,7 @@ export const pluginManifestSchema = z.object({
   web: pluginWebEntrySchema.exactOptional(),
 }).strict()
   .superRefine((manifest, ctx) => {
-    validatePluginContributions(manifest, ctx);
+    validatePluginContributions(manifest.id, manifest.contributions, manifest.server !== undefined, ctx);
   })
   .refine(
     manifest => manifest.server !== undefined || manifest.web !== undefined,

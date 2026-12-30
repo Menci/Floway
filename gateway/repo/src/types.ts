@@ -936,6 +936,35 @@ export interface PluginStorageRepo {
   deleteAllForPlugin(pluginId: string): Promise<string[]>;
 }
 
+export interface StoredPluginScheduledJob {
+  readonly pluginId: string;
+  readonly jobId: string;
+  readonly lastRunAt: number | null;
+  readonly lockedUntil: number | null;
+  readonly lastError: string | null;
+}
+
+export interface PluginScheduledJobsRepo {
+  tryClaim(
+    pluginId: string,
+    jobId: string,
+    lockToken: string,
+    nowMs: number,
+    lockUntilMs: number,
+    intervalMs: number,
+  ): Promise<boolean>;
+  markFinished(
+    pluginId: string,
+    jobId: string,
+    lockToken: string,
+    finishedAtMs: number,
+    lastError: string | null,
+  ): Promise<void>;
+  listAll(): Promise<StoredPluginScheduledJob[]>;
+  deleteStaleJobs(pluginId: string, activeJobIds: readonly string[]): Promise<void>;
+  deleteAllForPlugin(pluginId: string): Promise<void>;
+}
+
 export interface Repo {
   // Active users, groups and their memberships must share one read snapshot.
   readUserDirectory(): Promise<UserDirectory>;
@@ -975,5 +1004,6 @@ export interface Repo {
   scheduledMaintenance: ScheduledMaintenanceRepo;
   agentSetup: AgentSetupRepository;
   plugins: PluginsRepo;
+  pluginScheduledJobs: PluginScheduledJobsRepo;
   pluginStorage: PluginStorageRepo;
 }
