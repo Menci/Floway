@@ -65,7 +65,7 @@ export const routeAnthropicMessagesTargetStage = defineBranch({
     },
   },
   execute: async (req, scope) => {
-    const targetApi = anthropicMessagesGenerateTargetPicker.pick(req.model.endpoints);
+    const targetApi = anthropicMessagesGenerateTargetPicker.pick(req.model);
     if (targetApi === 'anthropicMessages') {
       return await scope.to.self(req);
     }

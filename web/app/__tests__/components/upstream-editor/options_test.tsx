@@ -6,7 +6,10 @@ import {
   UpstreamOptionControl,
   UpstreamOptionsEditor,
 } from '../../../src/components/upstream-editor/options';
-import type { ModelOptionProfile } from '../../../src/components/upstream-editor/options-visibility';
+import {
+  isTargetProtocolOptionId,
+  type ModelOptionProfile,
+} from '../../../src/components/upstream-editor/options-visibility';
 import { i18n } from '../../../src/i18n';
 import {
   UPSTREAM_OPTION_GROUPS,
@@ -35,12 +38,14 @@ const BASE_DEFAULTS: UpstreamOptionDefaults = {
   instructionRole: 'preserve',
   inlineSystem: 'keep',
   emptyToolsToolChoiceNone: false,
+  openaiChatCompletionsTargetProtocol: 'auto',
   openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
   openaiChatCompletionsDisableThinkingStyle: 'effort-none',
   openaiChatCompletionsContinuousUsageStats: false,
   openaiChatCompletionsJsonSchemaFallback: 'native',
   openaiChatCompletionsStrictFieldWhitelist: 'none',
   openaiChatCompletionsCustomTools: 'shim',
+  openaiResponsesTargetProtocol: 'auto',
   openaiResponsesDisableThinkingStyle: 'effort-none',
   openaiResponsesCompaction: 'shim',
   openaiResponsesWebSearch: 'shim',
@@ -52,12 +57,16 @@ const BASE_DEFAULTS: UpstreamOptionDefaults = {
   openaiResponsesNullUnresolvedFunctionCallNamespace: false,
   openaiResponsesStore: 'force-false',
   openaiResponsesPersistentEffort: { preset: 'off' },
+  anthropicMessagesTargetProtocol: 'auto',
   anthropicMessagesWebSearch: 'shim',
   anthropicMessagesSafeguards: 'shim',
   anthropicMessagesStripBillingAttribution: true,
+  geminiGenerateContentTargetProtocol: 'auto',
   geminiGenerateContentWebSearch: 'shim',
   geminiGenerateContentUrlContext: 'shim',
 };
+
+const ALL_NATIVE_OPTION_COUNT = UPSTREAM_OPTION_IDS.filter(id => !isTargetProtocolOptionId(id)).length;
 
 function StatefulOptionsEditor({
   defaults = BASE_DEFAULTS,
@@ -67,6 +76,7 @@ function StatefulOptionsEditor({
   modelProfiles = ALL_CHAT_PROFILES,
   onChangeSpy,
   readOnly = false,
+  scope = inherited === undefined ? 'upstream' : 'model',
 }: {
   defaults?: UpstreamOptionDefaults | null;
   inherited?: UpstreamOptionOverrides;
@@ -75,6 +85,7 @@ function StatefulOptionsEditor({
   modelProfiles?: readonly ModelOptionProfile[];
   onChangeSpy?: (next: UpstreamOptionOverrides) => void;
   readOnly?: boolean;
+  scope?: 'upstream' | 'model';
 }) {
   const [value, setValue] = useState<UpstreamOptionOverrides>(initialValue);
   return (
@@ -89,6 +100,7 @@ function StatefulOptionsEditor({
           onChangeSpy?.(next);
         }}
         readOnly={readOnly}
+        scope={scope}
         value={value}
       />
     </OutcomeToastProvider>
@@ -106,8 +118,8 @@ describe('UpstreamOptionsEditor', () => {
       })).toBeTruthy();
     }
 
-    expect(screen.getAllByRole('combobox')).toHaveLength(UPSTREAM_OPTION_IDS.length);
-    expect(container.querySelectorAll('[data-settings-card-icon] svg')).toHaveLength(UPSTREAM_OPTION_IDS.length);
+    expect(screen.getAllByRole('combobox')).toHaveLength(ALL_NATIVE_OPTION_COUNT);
+    expect(container.querySelectorAll('[data-settings-card-icon] svg')).toHaveLength(ALL_NATIVE_OPTION_COUNT);
 
     const disableThinkingControl = screen.getByRole('combobox', {
       name: 'OpenAI Chat Completions: Disable reasoning parameter',
@@ -233,7 +245,7 @@ describe('UpstreamOptionsEditor', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(search.value).toBe('');
-    expect(screen.getAllByRole('combobox')).toHaveLength(UPSTREAM_OPTION_IDS.length);
+    expect(screen.getAllByRole('combobox')).toHaveLength(ALL_NATIVE_OPTION_COUNT);
   });
 
   it('applies and clears OpenAI Chat Completions vendor presets via the section header menu', () => {
@@ -271,6 +283,48 @@ describe('UpstreamOptionsEditor', () => {
     expect(screen.getAllByRole('combobox')).toHaveLength(1);
     expect(screen.getByRole('combobox', { name: 'General: On client disconnect' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Apply preset' })).toBeNull();
+  });
+
+  it('shows dynamic target-protocol selectors only for non-native protocols with >= 2 enabled targets', () => {
+    const onChangeSpy = vi.fn();
+    renderInApp(
+      <StatefulOptionsEditor
+        inherited={{ anthropicMessagesTargetProtocol: 'openaiChatCompletions' }}
+        modelProfiles={[{
+          kind: 'generation',
+          endpoints: { openaiChatCompletions: {}, openaiResponses: {} },
+        }]}
+        onChangeSpy={onChangeSpy}
+      />,
+    );
+
+    const anthropicTarget = screen.getByRole('combobox', { name: 'Anthropic Messages: Upstream protocol' });
+    expect(anthropicTarget.textContent).toContain('OpenAI Chat Completions (Upstream)');
+    expect(screen.getAllByText(i18n.t('upstreams.editor.options.entries.anthropicMessagesTargetProtocol.description.model')).length).toBeGreaterThan(0);
+
+    fireEvent.click(anthropicTarget);
+    expect(screen.getAllByRole('option').map(o => o.textContent)).toEqual([
+      'OpenAI Chat Completions (Upstream)',
+      'OpenAI Chat Completions',
+      'OpenAI Responses',
+    ]);
+    fireEvent.click(screen.getByRole('option', { name: 'OpenAI Responses' }));
+    expect(onChangeSpy).toHaveBeenLastCalledWith({ anthropicMessagesTargetProtocol: 'openaiResponses' });
+  });
+
+  it('always displays Auto (Default) and upstream-scoped copy at upstream scope even when models share a single default target', () => {
+    renderInApp(
+      <StatefulOptionsEditor
+        modelProfiles={[
+          { kind: 'generation', endpoints: { openaiChatCompletions: {}, openaiResponses: {} } },
+        ]}
+        scope="upstream"
+      />,
+    );
+
+    const anthropicTarget = screen.getByRole('combobox', { name: 'Anthropic Messages: Upstream protocol' });
+    expect(anthropicTarget.textContent).toContain('Auto (Default)');
+    expect(screen.getAllByText(i18n.t('upstreams.editor.options.entries.anthropicMessagesTargetProtocol.description.upstream')).length).toBeGreaterThan(0);
   });
 });
 

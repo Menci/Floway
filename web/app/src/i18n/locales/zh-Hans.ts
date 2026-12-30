@@ -298,6 +298,23 @@ const zhHansCN = {
               description: '当 `tools` 为空数组时自动将 `tool_choice` 设为不使用工具',
               details: '部分上游不接受空的 `tools: []` 与默认 `tool_choice` 同时出现。\n开启后，只要请求的 `tools` 为空，Floway 就会在转发前将 `tool_choice` 设为不使用工具（支持 Anthropic Messages、OpenAI Chat Completions、OpenAI Responses 和 Gemini）。',
             },
+            openaiChatCompletionsTargetProtocol: {
+              label: '上游协议',
+              description: {
+                upstream: '对上游不支持该协议的模型，选择请求翻译后发往的上游协议',
+                model: '当前模型不支持该协议，选择请求翻译后发往的上游协议',
+              },
+              details: {
+                upstream: '原生支持 OpenAI Chat Completions 的模型始终使用该协议直接转发。\n对不支持该协议的模型，选择将请求翻译为哪种已启用的上游协议发送；选为 **自动**（或所选协议在该模型上未启用）时按 Floway 默认优先级选择。',
+                model: '当前模型未启用原生 OpenAI Chat Completions，发往该协议的请求会先翻译再转发至上游。\n选择由当前模型已启用的哪种上游协议接收翻译后的请求；选为 **自动**（或所选协议不可用）时按 Floway 默认优先级选择。',
+              },
+              values: {
+                auto: '自动',
+                anthropicMessages: 'Anthropic Messages',
+                openaiResponses: 'OpenAI Responses',
+                geminiGenerateContent: 'Gemini GenerateContent',
+              },
+            },
             openaiChatCompletionsMaxTokensParam: {
               label: '输出上限字段名',
               description: '发往上游时使用的输出 Token 上限参数名',
@@ -343,10 +360,27 @@ const zhHansCN = {
             openaiChatCompletionsCustomTools: {
               label: '自定义工具',
               description: '由上游原生处理 `type: "custom"` 工具，或由 Floway 转换为普通函数工具',
-              details: '许多兼容 OpenAI Chat Completions 的上游会拒绝 `type: "custom"` 工具，或仅支持特定名称与语法格式。\n选择 **Floway 实现** 后，Floway 会在转发前将 `custom` 工具声明、`tool_choice` 与历史记录转为 `{ input: string }` 函数工具，并在返回给客户端时还原为 `custom` 工具调用。不支持原生 `custom` 工具的目标协议（如 Anthropic Messages、Gemini）会在协议转换时自动处理。',
+              details: '许多兼容 OpenAI Chat Completions 的上游会拒绝 `type: "custom"` 工具，或仅支持特定名称与语法格式。\n选择 **Floway 实现** 后，Floway 会在转发前将 `custom` 工具声明、`tool_choice` 与历史记录转为 `{ input: string }` 函数工具，并在返回给客户端时还原为 `custom` 工具调用。不支持原生 `custom` 工具的上游协议（如 Anthropic Messages、Gemini）会在协议转换时自动处理。',
               values: {
                 native: '上游原生',
                 shim: 'Floway 实现',
+              },
+            },
+            openaiResponsesTargetProtocol: {
+              label: '上游协议',
+              description: {
+                upstream: '对上游不支持该协议的模型，选择请求翻译后发往的上游协议',
+                model: '当前模型不支持该协议，选择请求翻译后发往的上游协议',
+              },
+              details: {
+                upstream: '原生支持 OpenAI Responses 的模型始终使用该协议直接转发。\n对不支持该协议的模型，选择将请求翻译为哪种已启用的上游协议发送；选为 **自动**（或所选协议在该模型上未启用）时按 Floway 默认优先级选择。',
+                model: '当前模型未启用原生 OpenAI Responses，发往该协议的请求会先翻译再转发至上游。\n选择由当前模型已启用的哪种上游协议接收翻译后的请求；选为 **自动**（或所选协议不可用）时按 Floway 默认优先级选择。',
+              },
+              values: {
+                auto: '自动',
+                anthropicMessages: 'Anthropic Messages',
+                openaiChatCompletions: 'OpenAI Chat Completions',
+                geminiGenerateContent: 'Gemini GenerateContent',
               },
             },
             openaiResponsesDisableThinkingStyle: {
@@ -361,7 +395,7 @@ const zhHansCN = {
             openaiResponsesCompaction: {
               label: '上下文压缩',
               description: '控制 `/responses/compact` 与 `compaction_trigger` 由上游原生处理还是 Floway 实现',
-              details: '**上游原生** 会把 `/responses/compact` 和 `compaction_trigger` 直接发给上游。\n**上游原生并解密** 会先做原生压缩，再把加密后的压缩项发回同一模型转成可跨上游使用的明文（每项多计一次调用）。\n**Floway 实现** 用普通对话请求生成上下文摘要，让不支持原生压缩的上游也能正常压缩。\n路由到非 OpenAI Responses 协议时，始终使用 **Floway 实现** 。',
+              details: '**上游原生** 会把 `/responses/compact` 和 `compaction_trigger` 直接发给上游。\n**上游原生并解密** 会先做原生压缩，再把加密后的压缩项发回同一模型转成可跨上游使用的明文（每项多计一次调用）。\n**Floway 实现** 用普通对话请求生成上下文摘要，让不支持原生压缩的上游也能正常压缩。\n路由到非 OpenAI Responses 上游协议时，始终使用 **Floway 实现**。',
               values: {
                 native: '上游原生',
                 'native-decrypt': '上游原生并解密',
@@ -371,7 +405,7 @@ const zhHansCN = {
             openaiResponsesWebSearch: {
               label: '网页搜索',
               description: '由上游原生执行 `web_search` 工具，或交由 Floway 搜索后端执行',
-              details: '**上游原生** 直接将 `web_search` 与 `web_search_preview` 工具转发给上游执行。\n**Floway 实现** 通过 Floway 配置的搜索后端执行搜索，并向客户端返回标准 `web_search_call` 事件。路由到非 OpenAI Responses 目标端点时，始终使用 **Floway 实现** 。',
+              details: '**上游原生** 直接将 `web_search` 与 `web_search_preview` 工具转发给上游执行。\n**Floway 实现** 通过 Floway 配置的搜索后端执行搜索，并向客户端返回标准 `web_search_call` 事件。路由到非 OpenAI Responses 上游协议时，始终使用 **Floway 实现**。',
               values: {
                 native: '上游原生',
                 shim: 'Floway 实现',
@@ -380,7 +414,7 @@ const zhHansCN = {
             openaiResponsesImageGeneration: {
               label: '图像生成',
               description: '由上游原生执行 `image_generation` 工具，或路由至 Floway 图像上游',
-              details: '**上游原生** 直接将 `image_generation` 工具转发给上游。\n**Floway 实现** 将图像生成与编辑请求路由给 Floway 中配置好的图像模型上游（如 `gpt-image-*`）。路由到非 OpenAI Responses 目标端点时，始终使用 **Floway 实现** 。',
+              details: '**上游原生** 直接将 `image_generation` 工具转发给上游。\n**Floway 实现** 将图像生成与编辑请求路由给 Floway 中配置好的图像模型上游（如 `gpt-image-*`）。路由到非 OpenAI Responses 上游协议时，始终使用 **Floway 实现**。',
               values: {
                 native: '上游原生',
                 shim: 'Floway 实现',
@@ -389,7 +423,7 @@ const zhHansCN = {
             openaiResponsesCollaboration: {
               label: 'Codex 协作命名空间',
               description: '由上游原生处理 Codex `collaboration` 命名空间，或由 Floway 改写为普通命名空间',
-              details: '**Floway 实现** 会将保留的 `collaboration` 命名空间改写为普通命名空间、移除消息加密字段，并在响应中还原原名称与明文标记；若对话历史已包含加密参数，会返回 HTTP 400 以便故障转移尝试启用 **上游原生** 的上游。\n仅当上游原生支持 OpenAI 加密 `collaboration` 协议时选择 **上游原生** 。路由到非 OpenAI Responses 目标端点时，始终使用 **Floway 实现** 。',
+              details: '**Floway 实现** 会将保留的 `collaboration` 命名空间改写为普通命名空间、移除消息加密字段，并在响应中还原原名称与明文标记；若对话历史已包含加密参数，会返回 HTTP 400 以便故障转移尝试启用 **上游原生** 的上游。\n仅当上游原生支持 OpenAI 加密 `collaboration` 协议时选择 **上游原生**。路由到非 OpenAI Responses 上游协议时，始终使用 **Floway 实现**。',
               values: {
                 native: '上游原生',
                 shim: 'Floway 实现',
@@ -398,7 +432,7 @@ const zhHansCN = {
             openaiResponsesCustomTools: {
               label: '自定义工具',
               description: '由上游原生处理 `type: "custom"` 工具，或由 Floway 转换为普通函数工具',
-              details: '部分兼容 OpenAI Responses 的上游会拒绝 `type: "custom"` 工具，或限制工具名与语法格式（例如拒绝 Codex 的 `exec` 工具）。\n选择 **Floway 实现** 后，Floway 会在转发前将 `custom` 工具声明、`tool_choice` 与历史记录转为 `{ input: string }` 函数工具，并在响应中还原 `custom_tool_call` 事件与工具定义。不支持原生 `custom` 工具的目标协议（如 Anthropic Messages、Gemini）会在协议转换时自动处理。',
+              details: '部分兼容 OpenAI Responses 的上游会拒绝 `type: "custom"` 工具，或限制工具名与语法格式（例如拒绝 Codex 的 `exec` 工具）。\n选择 **Floway 实现** 后，Floway 会在转发前将 `custom` 工具声明、`tool_choice` 与历史记录转为 `{ input: string }` 函数工具，并在响应中还原 `custom_tool_call` 事件与工具定义。不支持原生 `custom` 工具的上游协议（如 Anthropic Messages、Gemini）会在协议转换时自动处理。',
               values: {
                 native: '上游原生',
                 shim: 'Floway 实现',
@@ -407,7 +441,7 @@ const zhHansCN = {
             openaiResponsesAgentMessages: {
               label: 'Agent 消息',
               description: '原生转发 `agent_message` 输入项，或改写为带来源标识的用户消息',
-              details: 'Codex 会使用 `agent_message` 输入项传递子 Agent 任务和 Agent 间消息，部分 OpenAI Responses 上游会拒绝或忽略该项。\n选择 **Floway 实现** 后，Floway 会将其改写为标明来源的普通 `user` 消息（同样作用于上下文压缩）。路由到非 OpenAI Responses 目标端点时会自动转换。',
+              details: 'Codex 会使用 `agent_message` 输入项传递子 Agent 任务和 Agent 间消息，部分 OpenAI Responses 上游会拒绝或忽略该项。\n选择 **Floway 实现** 后，Floway 会将其改写为标明来源的普通 `user` 消息（同样作用于上下文压缩）。路由到非 OpenAI Responses 上游协议时会自动转换。',
               values: {
                 native: '上游原生',
                 shim: 'Floway 实现',
@@ -416,7 +450,7 @@ const zhHansCN = {
             openaiResponsesStandaloneToolOutput: {
               label: '独立工具输出',
               description: '原生转发不带 `call_id` 的 `function_call_output`，或改写为用户消息',
-              details: 'Codex 会用不带 `call_id` 的 `function_call_output` 注入额外上下文（如 `/goal` 目标），严格的 Responses 上游会直接拒收。\n选择 **Floway 实现** 后，Floway 会把它们改写成带标签的普通 `user` 消息（上下文压缩时同样生效）。路由到非 OpenAI Responses 协议时会自动转换。',
+              details: 'Codex 会用不带 `call_id` 的 `function_call_output` 注入额外上下文（如 `/goal` 目标），严格的 Responses 上游会直接拒收。\n选择 **Floway 实现** 后，Floway 会把它们改写成带标签的普通 `user` 消息（上下文压缩时同样生效）。路由到非 OpenAI Responses 上游协议时会自动转换。',
               values: {
                 native: '上游原生',
                 shim: 'Floway 实现',
@@ -446,10 +480,27 @@ const zhHansCN = {
                 highest: '最高思考强度',
               },
             },
+            anthropicMessagesTargetProtocol: {
+              label: '上游协议',
+              description: {
+                upstream: '对上游不支持该协议的模型，选择请求翻译后发往的上游协议',
+                model: '当前模型不支持该协议，选择请求翻译后发往的上游协议',
+              },
+              details: {
+                upstream: '原生支持 Anthropic Messages 的模型始终使用该协议直接转发。\n对不支持该协议的模型，选择将请求翻译为哪种已启用的上游协议发送；选为 **自动**（或所选协议在该模型上未启用）时按 Floway 默认优先级选择。',
+                model: '当前模型未启用原生 Anthropic Messages，发往该协议的请求会先翻译再转发至上游。\n选择由当前模型已启用的哪种上游协议接收翻译后的请求；选为 **自动**（或所选协议不可用）时按 Floway 默认优先级选择。',
+              },
+              values: {
+                auto: '自动',
+                openaiResponses: 'OpenAI Responses',
+                openaiChatCompletions: 'OpenAI Chat Completions',
+                geminiGenerateContent: 'Gemini GenerateContent',
+              },
+            },
             anthropicMessagesWebSearch: {
               label: '网页搜索',
               description: '由上游原生执行网页搜索工具，或交由 Floway 搜索后端执行',
-              details: '**上游原生** 直接将 Anthropic Messages 网页搜索工具转发给上游执行。\n**Floway 实现** 拦截网页搜索调用并交由 Floway 配置的搜索后端执行。路由到非 Anthropic Messages 目标端点时，始终使用 **Floway 实现** 。',
+              details: '**上游原生** 直接将 Anthropic Messages 网页搜索工具转发给上游执行。\n**Floway 实现** 拦截网页搜索调用并交由 Floway 配置的搜索后端执行。路由到非 Anthropic Messages 上游协议时，始终使用 **Floway 实现**。',
               values: {
                 native: '上游原生',
                 shim: 'Floway 实现',
@@ -458,7 +509,7 @@ const zhHansCN = {
             anthropicMessagesSafeguards: {
               label: '危险工具调用安全审查',
               description: '处理 Claude Code 自动模式等客户端发起的工具调用安全审查请求',
-              details: '仅在客户端请求携带 Anthropic Messages `safeguards`（`dangerous_tool_use`，如 Claude Code 自动模式）时生效；由 Floway 执行评估时，需先在 **客户端设置 → Anthropic 安全审查分类器模型** 中配置模型。\n**上游原生** 直接转发 `safeguards` 字段与 `dangerous-tool-use-*` beta 标记；若上游正常响应（HTTP 200）但未返回可用的 `safeguard_results`（例如返回 `unsupported`），且 **客户端设置** 中已配置分类器模型，Floway 会回退到这些分类器。仅在上游不会因 `safeguards` 字段拒收（HTTP 400）时选择 **上游原生** 。\n**Floway 实现** 在转发前剥离 `dangerous_tool_use` 字段与对应 beta 标记，并使用 **客户端设置** 中的分类器模型评估工具调用；若 **客户端设置** 中保持 **关闭（不接管）**，Floway 不执行分类评估（Anthropic Messages 请求原样转发，跨协议转换时直接忽略该字段）。路由到非 Anthropic Messages 目标端点时，始终使用 **Floway 实现** 。',
+              details: '仅在客户端请求携带 Anthropic Messages `safeguards`（`dangerous_tool_use`，如 Claude Code 自动模式）时生效；由 Floway 执行评估时，需先在 **客户端设置 → Anthropic 安全审查分类器模型** 中配置模型。\n**上游原生** 直接转发 `safeguards` 字段与 `dangerous-tool-use-*` beta 标记；若上游正常响应（HTTP 200）但未返回可用的 `safeguard_results`（例如返回 `unsupported`），且 **客户端设置** 中已配置分类器模型，Floway 会回退到这些分类器。仅在上游不会因 `safeguards` 字段拒收（HTTP 400）时选择 **上游原生**。\n**Floway 实现** 在转发前剥离 `dangerous_tool_use` 字段与对应 beta 标记，并使用 **客户端设置** 中的分类器模型评估工具调用；若 **客户端设置** 中保持 **关闭（不接管）**，Floway 不执行分类评估（Anthropic Messages 请求原样转发，跨协议转换时直接忽略该字段）。路由到非 Anthropic Messages 上游协议时，始终使用 **Floway 实现**。',
               values: {
                 native: '上游原生',
                 shim: 'Floway 实现',
@@ -469,10 +520,27 @@ const zhHansCN = {
               description: '从 Anthropic 请求中移除 Claude Code 计费头与 beta 标记',
               details: 'Claude Code 会在 `system` 中添加 `x-anthropic-billing-header` 行和 `cch=<hex>` 标记，并附带 `claude-code-20250219` beta 标记，用于让 Anthropic 按 Claude Code 订阅计费。\n除 **Claude Code 订阅** 以外的所有上游（包括使用 API 密钥的 Anthropic API）都应保持 **开启** ：在其他上游中这些标记会破坏前缀缓存；在 Anthropic API 密钥账号上还会导致请求报“credit balance is too low”（因为 Max / Team 附带的每月 API 额度不覆盖 Claude Code 计费）。\n**Claude Code 订阅** 上游必须保持 **关闭** ，否则请求不会计入订阅额度。',
             },
+            geminiGenerateContentTargetProtocol: {
+              label: '上游协议',
+              description: {
+                upstream: '对上游不支持该协议的模型，选择请求翻译后发往的上游协议',
+                model: '当前模型不支持该协议，选择请求翻译后发往的上游协议',
+              },
+              details: {
+                upstream: '原生支持 Gemini GenerateContent 的模型始终使用该协议直接转发。\n对不支持该协议的模型，选择将请求翻译为哪种已启用的上游协议发送；选为 **自动**（或所选协议在该模型上未启用）时按 Floway 默认优先级选择。',
+                model: '当前模型未启用原生 Gemini GenerateContent，发往该协议的请求会先翻译再转发至上游。\n选择由当前模型已启用的哪种上游协议接收翻译后的请求；选为 **自动**（或所选协议不可用）时按 Floway 默认优先级选择。',
+              },
+              values: {
+                auto: '自动',
+                openaiChatCompletions: 'OpenAI Chat Completions',
+                anthropicMessages: 'Anthropic Messages',
+                openaiResponses: 'OpenAI Responses',
+              },
+            },
             geminiGenerateContentWebSearch: {
               label: 'Google 搜索联网',
               description: '由上游原生执行 `googleSearch` / `googleSearchRetrieval` 工具，或交由 Floway 搜索后端执行',
-              details: '**上游原生** 直接将 Gemini 的 `googleSearch` 与 `googleSearchRetrieval` 工具转发给上游执行。\n**Floway 实现** 将其降级为函数工具，由 Floway 配置的搜索后端执行并在响应中附带标准 `groundingMetadata`。路由到非 Gemini GenerateContent 目标端点时，始终使用 **Floway 实现** 。',
+              details: '**上游原生** 直接将 Gemini 的 `googleSearch` 与 `googleSearchRetrieval` 工具转发给上游执行。\n**Floway 实现** 将其降级为函数工具，由 Floway 配置的搜索后端执行并在响应中附带标准 `groundingMetadata`。路由到非 Gemini GenerateContent 上游协议时，始终使用 **Floway 实现**。',
               values: {
                 native: '上游原生',
                 shim: 'Floway 实现',
@@ -481,7 +549,7 @@ const zhHansCN = {
             geminiGenerateContentUrlContext: {
               label: 'URL 网页上下文',
               description: '由上游原生执行 `urlContext` 工具，或交由 Floway 抓取页面实现',
-              details: '**上游原生** 直接将 Gemini 的 `urlContext` 工具转发给上游执行。\n**Floway 实现** 将其降级为函数工具，由 Floway 配置的页面抓取后端拉取网页并在响应中附带标准 `urlContextMetadata`。路由到非 Gemini GenerateContent 目标端点时，始终使用 **Floway 实现** 。',
+              details: '**上游原生** 直接将 Gemini 的 `urlContext` 工具转发给上游执行。\n**Floway 实现** 将其降级为函数工具，由 Floway 配置的页面抓取后端拉取网页并在响应中附带标准 `urlContextMetadata`。路由到非 Gemini GenerateContent 上游协议时，始终使用 **Floway 实现**。',
               values: {
                 native: '上游原生',
                 shim: 'Floway 实现',

@@ -1,13 +1,28 @@
 import { GATEWAY_TARGET_REQUEST } from '../../common/index.ts';
 import { required } from '@floway-dev/pipeline';
 import { upstreamRegistry, type ProtocolOp } from '@floway-dev/upstream';
-import type { ModelEndpoints } from '@floway-dev/upstream-shared';
+import {
+  UPSTREAM_OPTION_SPECS,
+  type ModelEndpoints,
+  type UpstreamOptionValues,
+} from '@floway-dev/upstream-shared';
 
 export type ChatTargetApi =
   | 'anthropicMessages'
   | 'geminiGenerateContent'
   | 'openaiResponses'
   | 'openaiChatCompletions';
+
+type ChatTargetProtocolOptionId =
+  | 'openaiChatCompletionsTargetProtocol'
+  | 'openaiResponsesTargetProtocol'
+  | 'anthropicMessagesTargetProtocol'
+  | 'geminiGenerateContentTargetProtocol';
+
+type CountTokensTargetProtocolOptionId = Exclude<
+  ChatTargetProtocolOptionId,
+  'openaiChatCompletionsTargetProtocol'
+>;
 
 export type CountTokensTargetApi =
   | 'openaiResponses'
@@ -19,6 +34,9 @@ const COUNT_TOKENS_OP_BY_TARGET_API: Readonly<Record<CountTokensTargetApi, Proto
   anthropicMessages: 'anthropicMessagesCountTokens',
   geminiGenerateContent: 'geminiGenerateContentCountTokens',
 };
+
+const isCountTokensTargetApi = (target: ChatTargetApi): target is CountTokensTargetApi =>
+  target in COUNT_TOKENS_OP_BY_TARGET_API;
 
 // Registered upstreams declare their supported ops in `upstreamRegistry`, so a
 // registered kind lacking the count-tokens op is skipped in favor of another
@@ -33,23 +51,48 @@ const upstreamMaySupportCountTokens = (
     || registration.pipelines[COUNT_TOKENS_OP_BY_TARGET_API[targetApi]] !== undefined;
 };
 
-// Build a picker from an ordered preference list of chat-target keys.
-// `canServe` filters candidates whose upstream wire cannot satisfy any
-// preferred target; `pick` chooses the dispatch wire for a viable candidate.
-export const chatTargetPicker = <const T extends ChatTargetApi>(preference: readonly T[]): {
+const findPreferredTarget = <T extends ChatTargetApi>(
+  native: T,
+  fallbacks: readonly T[],
+  isAvailable: (target: T) => boolean,
+  preferred: string,
+): T | null => {
+  if (isAvailable(native)) return native;
+  if (preferred !== 'auto') {
+    const candidate = fallbacks.find(key => key === preferred);
+    if (candidate !== undefined && isAvailable(candidate)) return candidate;
+  }
+  for (const key of fallbacks) {
+    if (isAvailable(key)) return key;
+  }
+  return null;
+};
+
+// Derives native and fallback order from `UPSTREAM_OPTION_SPECS[optionKey]`.
+// `pick` always routes natively when available; `model.options[optionKey]`
+// selects among translated targets.
+export const chatTargetPicker = <const K extends ChatTargetProtocolOptionId>(
+  optionKey: K,
+): {
   readonly canServe: (endpoints: ModelEndpoints) => boolean;
-  readonly pick: (endpoints: ModelEndpoints) => T;
+  readonly pick: (model: {
+    readonly endpoints: ModelEndpoints;
+    readonly options: Pick<UpstreamOptionValues, K>;
+  }) => ChatTargetApi;
 } => {
-  const find = (endpoints: ModelEndpoints): T | null => {
-    for (const key of preference) {
-      if (endpoints[key]) return key;
-    }
-    return null;
-  };
+  const spec = UPSTREAM_OPTION_SPECS[optionKey];
+  const native: ChatTargetApi = spec.group;
+  const [, ...fallbacks] = spec.values;
+  const allTargets: readonly ChatTargetApi[] = [native, ...fallbacks];
   return {
-    canServe: endpoints => find(endpoints) !== null,
-    pick: endpoints => {
-      const out = find(endpoints);
+    canServe: endpoints => allTargets.some(key => endpoints[key] !== undefined),
+    pick: model => {
+      const out = findPreferredTarget(
+        native,
+        fallbacks,
+        key => model.endpoints[key] !== undefined,
+        model.options[optionKey],
+      );
       if (out === null) {
         throw new Error('chatTargetPicker.pick called on a candidate the picker rejects — filter via canServe first');
       }
@@ -58,22 +101,33 @@ export const chatTargetPicker = <const T extends ChatTargetApi>(preference: read
   };
 };
 
-export const countTokensTargetPicker = <const T extends CountTokensTargetApi>(
-  preference: readonly T[],
+export const countTokensTargetPicker = <const K extends CountTokensTargetProtocolOptionId>(
+  optionKey: K,
 ): {
   readonly canServe: (upstreamKind: string, endpoints: ModelEndpoints) => boolean;
-  readonly pick: (upstreamKind: string, endpoints: ModelEndpoints) => T;
+  readonly pick: (
+    upstreamKind: string,
+    model: {
+      readonly endpoints: ModelEndpoints;
+      readonly options: Pick<UpstreamOptionValues, K>;
+    },
+  ) => CountTokensTargetApi;
 } => {
-  const find = (upstreamKind: string, endpoints: ModelEndpoints): T | null => {
-    for (const key of preference) {
-      if (endpoints[key] && upstreamMaySupportCountTokens(upstreamKind, key)) return key;
-    }
-    return null;
-  };
+  const spec = UPSTREAM_OPTION_SPECS[optionKey];
+  const native: CountTokensTargetApi = spec.group;
+  const [, ...chatFallbacks] = spec.values;
+  const fallbacks: readonly CountTokensTargetApi[] = chatFallbacks.filter(isCountTokensTargetApi);
+  const allTargets: readonly CountTokensTargetApi[] = [native, ...fallbacks];
   return {
-    canServe: (upstreamKind, endpoints) => find(upstreamKind, endpoints) !== null,
-    pick: (upstreamKind, endpoints) => {
-      const out = find(upstreamKind, endpoints);
+    canServe: (upstreamKind, endpoints) =>
+      allTargets.some(key => endpoints[key] !== undefined && upstreamMaySupportCountTokens(upstreamKind, key)),
+    pick: (upstreamKind, model) => {
+      const out = findPreferredTarget(
+        native,
+        fallbacks,
+        key => model.endpoints[key] !== undefined && upstreamMaySupportCountTokens(upstreamKind, key),
+        model.options[optionKey],
+      );
       if (out === null) {
         throw new Error('countTokensTargetPicker.pick called on a candidate the picker rejects — filter via canServe first');
       }

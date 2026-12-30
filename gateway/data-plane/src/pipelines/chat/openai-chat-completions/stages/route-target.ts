@@ -66,7 +66,7 @@ export const routeOpenAIChatCompletionsTargetStage = defineBranch({
     },
   },
   execute: async (req, scope) => {
-    const targetApi = openaiChatCompletionsTargetPicker.pick(req.model.endpoints);
+    const targetApi = openaiChatCompletionsTargetPicker.pick(req.model);
     if (targetApi === 'openaiChatCompletions') {
       return await scope.to.self(req);
     }

@@ -3,7 +3,6 @@ import {
   Combobox as FluentCombobox,
   Dialog as FluentDialog,
   DialogSurface as FluentDialogSurface,
-  Dropdown as FluentDropdown,
   Menu as FluentMenu,
   MenuItem as FluentMenuItem,
   MenuItemCheckbox as FluentMenuItemCheckbox,
@@ -17,6 +16,7 @@ import {
 } from '@fluentui/react-components';
 
 import { mapControlSize, rootAndPrimary, stampAppearanceAndTextSize } from './winui/appearance';
+import { createSingleLineDropdown } from './winui/dropdown';
 import { wrapOpenSurfaceFreeze } from './winui/floating-freeze';
 import { wrapOptionTextNormalization } from './winui/option-text';
 import {
@@ -39,8 +39,10 @@ export const Dialog = /*#__PURE__*/ wrapOpenSurfaceFreeze(
   /*#__PURE__*/ wrapDialogMotion(FluentDialog),
 );
 export const DialogSurface = /*#__PURE__*/ wrapDialogSurfaceMotion(FluentDialogSurface);
+const SingleLineDropdown = /*#__PURE__*/ createSingleLineDropdown();
+
 export const Dropdown = /*#__PURE__*/ wrapOpenSurfaceFreeze(
-  /*#__PURE__*/ stampAppearanceAndTextSize(FluentDropdown, 'outline', rootAndPrimary, 'medium', mapControlSize),
+  /*#__PURE__*/ stampAppearanceAndTextSize(SingleLineDropdown, 'outline', rootAndPrimary, 'medium', mapControlSize),
 );
 export const Menu = /*#__PURE__*/ wrapOpenSurfaceFreeze(
   /*#__PURE__*/ wrapMenuMotion(FluentMenu),

@@ -120,7 +120,7 @@ const prepareOpenAIResponsesInputTokensHostedToolsStage = defineStep({
     response: required<ProtocolOperationResult<'openaiResponsesInputTokens'>>(),
   },
   execute: async (req, scope) => {
-    const targetApi = openaiResponsesInputTokensTargetPicker.pick(req.upstream.kind, req.model.endpoints);
+    const targetApi = openaiResponsesInputTokensTargetPicker.pick(req.upstream.kind, req.model);
     const prepared = await prepareOpenAIResponsesHostedToolsRequest(req.payload, req.model, scope, targetApi);
     if (prepared.kind === 'inactive') return await scope.next(req);
     if (prepared.kind === 'error') return { response: prepared.error };
@@ -144,7 +144,7 @@ const shimOpenAIResponsesInputTokensCollaborationStage = defineStep({
     response: required<ProtocolOperationResult<'openaiResponsesInputTokens'>>(),
   },
   execute: async (req, scope) => {
-    const targetApi = openaiResponsesInputTokensTargetPicker.pick(req.upstream.kind, req.model.endpoints);
+    const targetApi = openaiResponsesInputTokensTargetPicker.pick(req.upstream.kind, req.model);
     const rewritten = rewriteCollaborationShimPayload(req.payload, req.model, targetApi);
     if (rewritten.kind === 'unchanged') return await scope.next(req);
     if (rewritten.kind === 'error') return { response: rewritten.error };

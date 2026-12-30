@@ -1,5 +1,6 @@
 import {
   ArrowMinimizeVertical24Regular,
+  ArrowRouting24Regular,
   Bot24Regular,
   BoxArrowUp24Regular,
   BoxDismiss24Regular,
@@ -23,12 +24,13 @@ import {
   Timer24Regular,
   WrenchScrewdriver24Regular,
 } from '@fluentui/react-icons';
-import { type ComponentType, type CSSProperties, Fragment, useId, useMemo, useState } from 'react';
+import { type ComponentType, type CSSProperties, Fragment, type ReactNode, useId, useMemo, useState } from 'react';
 
 import { type TFunction, useTranslation } from '../../i18n/translation';
 import { ChatCompletionsPresetLink } from './options-presets';
 import {
   computeOptionVisibility,
+  isTargetProtocolOptionId,
   type ModelOptionProfile,
 } from './options-visibility';
 import {
@@ -533,12 +535,14 @@ const OPTION_ICONS: Record<UpstreamOptionId, ComponentType> = {
   instructionRole: PersonSwap24Regular,
   inlineSystem: ChatSettings24Regular,
   emptyToolsToolChoiceNone: BoxDismiss24Regular,
+  openaiChatCompletionsTargetProtocol: ArrowRouting24Regular,
   openaiChatCompletionsMaxTokensParam: NumberSymbol24Regular,
   openaiChatCompletionsDisableThinkingStyle: BrainCircuit24Regular,
   openaiChatCompletionsContinuousUsageStats: Calculator24Regular,
   openaiChatCompletionsJsonSchemaFallback: Code24Regular,
   openaiChatCompletionsStrictFieldWhitelist: ShieldTask24Regular,
   openaiChatCompletionsCustomTools: WrenchScrewdriver24Regular,
+  openaiResponsesTargetProtocol: ArrowRouting24Regular,
   openaiResponsesDisableThinkingStyle: BrainCircuit24Regular,
   openaiResponsesCompaction: ArrowMinimizeVertical24Regular,
   openaiResponsesWebSearch: GlobeSearch24Regular,
@@ -550,9 +554,11 @@ const OPTION_ICONS: Record<UpstreamOptionId, ComponentType> = {
   openaiResponsesNullUnresolvedFunctionCallNamespace: BracesVariable24Regular,
   openaiResponsesStore: Database24Regular,
   openaiResponsesPersistentEffort: Timer24Regular,
+  anthropicMessagesTargetProtocol: ArrowRouting24Regular,
   anthropicMessagesWebSearch: GlobeSearch24Regular,
   anthropicMessagesSafeguards: ShieldTask24Regular,
   anthropicMessagesStripBillingAttribution: Receipt24Regular,
+  geminiGenerateContentTargetProtocol: ArrowRouting24Regular,
   geminiGenerateContentWebSearch: GlobeSearch24Regular,
   geminiGenerateContentUrlContext: Link24Regular,
 };
@@ -592,6 +598,7 @@ export function UpstreamOptionsEditor({
   modelProfiles,
   onChange,
   readOnly = false,
+  scope,
   value,
 }: {
   defaults: UpstreamOptionDefaults | null;
@@ -600,6 +607,7 @@ export function UpstreamOptionsEditor({
   modelProfiles: readonly ModelOptionProfile[];
   onChange: (value: UpstreamOptionOverrides) => void;
   readOnly?: boolean | undefined;
+  scope: 'upstream' | 'model';
   value: UpstreamOptionOverrides;
 }) {
   const { t } = useTranslation();
@@ -625,7 +633,10 @@ export function UpstreamOptionsEditor({
     return resolved;
   }, [defaults, inherited]);
 
-  const visibility = useMemo(() => computeOptionVisibility(modelProfiles), [modelProfiles]);
+  const visibility = useMemo(
+    () => computeOptionVisibility(modelProfiles, scope, inherited),
+    [inherited, modelProfiles, scope],
+  );
 
   const visibleOverrideCount = useMemo(() => {
     let count = 0;
@@ -645,6 +656,16 @@ export function UpstreamOptionsEditor({
     onChange(next as UpstreamOptionOverrides);
   };
 
+  const optionDescription = (optionId: UpstreamOptionId): string =>
+    isTargetProtocolOptionId(optionId)
+      ? t(`upstreams.editor.options.entries.${optionId}.description.${scope}`)
+      : t(`upstreams.editor.options.entries.${optionId}.description`);
+
+  const optionDetails = (optionId: UpstreamOptionId): string =>
+    isTargetProtocolOptionId(optionId)
+      ? t(`upstreams.editor.options.entries.${optionId}.details.${scope}`)
+      : t(`upstreams.editor.options.entries.${optionId}.details`);
+
   const sections = UPSTREAM_OPTION_GROUPS.map(groupId => {
     const groupLabel = t(`upstreams.editor.options.groups.${groupId}`);
     const groupOptions = OPTIONS_BY_GROUP[groupId].filter(optionId => {
@@ -652,7 +673,7 @@ export function UpstreamOptionsEditor({
       if (onlyOverridden && value[optionId] === undefined) return false;
       if (trimmedQuery === '') return true;
       const label = t(`upstreams.editor.options.entries.${optionId}.label`).toLowerCase();
-      const description = t(`upstreams.editor.options.entries.${optionId}.description`).toLowerCase();
+      const description = optionDescription(optionId).toLowerCase();
       return label.includes(trimmedQuery)
         || description.includes(trimmedQuery)
         || optionId.toLowerCase().includes(trimmedQuery);
@@ -682,8 +703,8 @@ export function UpstreamOptionsEditor({
           const OptionIcon = OPTION_ICONS[optionId];
           const spec = UPSTREAM_OPTION_SPECS[optionId];
           const label = t(`upstreams.editor.options.entries.${optionId}.label`);
-          const description = t(`upstreams.editor.options.entries.${optionId}.description`);
-          const details = t(`upstreams.editor.options.entries.${optionId}.details`);
+          const description = optionDescription(optionId);
+          const details = optionDetails(optionId);
           const ariaLabel = t('upstreams.editor.options.controlAriaLabel', {
             group: groupLabel,
             option: label,
@@ -700,21 +721,57 @@ export function UpstreamOptionsEditor({
               ]))
             : undefined;
 
+          let control: ReactNode;
+          if (isTargetProtocolOptionId(optionId)) {
+            const routeInfo = visibility.targetRoutes[optionId];
+            if (routeInfo === undefined) {
+              throw new Error(`Visible target-protocol option "${optionId}" is missing route metadata.`);
+            }
+            const routeLabels = enumLabels!;
+            const inheritValueLabel = routeInfo.inheritedTarget !== null
+              ? routeLabels[routeInfo.inheritedTarget]!
+              : routeLabels.auto!;
+            const inheritLabel = formatInheritedOptionLabel(inheritValueLabel, routeInfo.inheritedSource, t);
+            const currentOverride = value[optionId];
+            const options = routeInfo.selectableTargets.map(target => ({
+              value: target as string,
+              label: routeLabels[target]!,
+            }));
+            if (currentOverride !== undefined && !options.some(option => option.value === currentOverride)) {
+              options.unshift({
+                value: currentOverride,
+                label: routeLabels[currentOverride]!,
+              });
+            }
+            control = (
+              <OverridableEnumControl
+                ariaLabel={ariaLabel}
+                inheritLabel={inheritLabel}
+                onChange={next => setOption(optionId, next as UpstreamOptionValues[typeof optionId] | undefined)}
+                options={options}
+                readOnly={readOnly}
+                value={currentOverride}
+              />
+            );
+          } else {
+            control = (
+              <UpstreamOptionControl
+                ariaLabel={ariaLabel}
+                enumLabels={enumLabels}
+                onChange={next => setOption(optionId, next as UpstreamOptionValues[typeof optionId] | undefined)}
+                parent={parentOptions[optionId]}
+                readOnly={readOnly}
+                spec={spec}
+                suggestions={optionId === 'openaiResponsesPersistentEffort' ? modelEfforts : undefined}
+                value={value[optionId]}
+              />
+            );
+          }
+
           return (
             <SettingsCard
               key={optionId}
-              action={
-                <UpstreamOptionControl
-                  ariaLabel={ariaLabel}
-                  enumLabels={enumLabels}
-                  onChange={next => setOption(optionId, next as UpstreamOptionValues[typeof optionId] | undefined)}
-                  parent={parentOptions[optionId]}
-                  readOnly={readOnly}
-                  spec={spec}
-                  suggestions={optionId === 'openaiResponsesPersistentEffort' ? modelEfforts : undefined}
-                  value={value[optionId]}
-                />
-              }
+              action={control}
               description={<InlineMarkdown>{description}</InlineMarkdown>}
               header={<OptionHeader details={details} label={label} />}
               icon={<OptionIcon />}

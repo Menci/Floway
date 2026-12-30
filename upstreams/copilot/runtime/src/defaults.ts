@@ -12,6 +12,7 @@ export const COPILOT_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   // default. See `defaultOptionsForCopilotModel` for the empirical basis.
   inlineSystem: 'keep',
   emptyToolsToolChoiceNone: false,
+  openaiChatCompletionsTargetProtocol: 'auto',
   openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
   openaiChatCompletionsDisableThinkingStyle: 'effort-none',
   openaiChatCompletionsContinuousUsageStats: false,
@@ -20,6 +21,7 @@ export const COPILOT_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   // Copilot's `/chat/completions` backend does not accept OpenAI `type: "custom"`
   // tools, while its `/responses` backend supports them natively.
   openaiChatCompletionsCustomTools: 'shim',
+  openaiResponsesTargetProtocol: 'auto',
   openaiResponsesDisableThinkingStyle: 'effort-none',
   openaiResponsesCompaction: 'shim',
   openaiResponsesWebSearch: 'shim',
@@ -36,9 +38,11 @@ export const COPILOT_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   // supported","code":"unsupported_value","param":"store"}}`.
   openaiResponsesStore: 'force-false',
   openaiResponsesPersistentEffort: { preset: 'off' },
+  anthropicMessagesTargetProtocol: 'auto',
   anthropicMessagesWebSearch: 'shim',
   anthropicMessagesSafeguards: 'shim',
   anthropicMessagesStripBillingAttribution: true,
+  geminiGenerateContentTargetProtocol: 'auto',
   geminiGenerateContentWebSearch: 'shim',
   geminiGenerateContentUrlContext: 'shim',
 };

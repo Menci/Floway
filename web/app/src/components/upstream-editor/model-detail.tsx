@@ -183,6 +183,7 @@ export function ModelDetail({
         modelEfforts={row.config.generation?.reasoning?.effort?.supported}
         modelProfiles={modelProfiles}
         readOnly={fieldsReadOnly}
+        scope="model"
         value={row.config.optionOverrides ?? {}}
         onChange={optionOverrides => patch({ optionOverrides: Object.keys(optionOverrides).length === 0 ? undefined : optionOverrides })}
       /> : <Panel className="!grid !gap-5">

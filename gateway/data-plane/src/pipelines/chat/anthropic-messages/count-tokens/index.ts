@@ -74,7 +74,7 @@ const prepareAnthropicMessagesCountTokensWebSearchStage = defineStep({
     response: required<ProtocolOperationResult<'anthropicMessagesCountTokens'>>(),
   },
   execute: async (req, scope) => {
-    const targetApi = anthropicMessagesCountTokensTargetPicker.pick(req.upstream.kind, req.model.endpoints);
+    const targetApi = anthropicMessagesCountTokensTargetPicker.pick(req.upstream.kind, req.model);
     if (!shouldRunWebSearchShim(targetApi, req.model.options)) {
       return await scope.next(req);
     }

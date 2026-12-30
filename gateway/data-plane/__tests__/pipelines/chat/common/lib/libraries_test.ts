@@ -27,6 +27,7 @@ import { reshapeTranslatedCountTokens } from '../../../../../src/pipelines/chat/
 import { chatTargetPicker, countTokensTargetPicker } from '../../../../../src/pipelines/chat/common/target.ts';
 import {
   makeTestCandidate,
+  makeTestUpstreamModel,
   makeTestUpstreamRegistration,
   TEST_SERVER_SECRET,
   withUpstreamRegistrations,
@@ -364,9 +365,9 @@ describe('chat/common domain libraries', () => {
       delta: 'x',
     })).toBe(true);
 
-    const picker = chatTargetPicker(['anthropicMessages', 'openaiResponses']);
+    const picker = chatTargetPicker('anthropicMessagesTargetProtocol');
     expect(picker.canServe({ openaiResponses: {} })).toBe(true);
-    expect(picker.pick({ openaiResponses: {} })).toBe('openaiResponses');
+    expect(picker.pick(makeTestUpstreamModel({ endpoints: { openaiResponses: {} } }))).toBe('openaiResponses');
     expect(picker.canServe({ openaiEmbeddings: {} })).toBe(false);
 
     const okResponsesCount = reshapeTranslatedCountTokens(
@@ -401,14 +402,14 @@ describe('chat/common domain libraries', () => {
         }),
       })],
     });
-    const countPicker = countTokensTargetPicker(['openaiResponses', 'anthropicMessages']);
+    const countPicker = countTokensTargetPicker('openaiResponsesTargetProtocol');
     withUpstreamRegistrations([
       makeTestUpstreamRegistration('azure', { anthropicMessagesCountTokens: dummyCountPipeline }),
     ], () => {
       expect(countPicker.canServe('azure', { openaiResponses: {} })).toBe(false);
       expect(countPicker.canServe('azure', { openaiResponses: {}, anthropicMessages: {} })).toBe(true);
-      expect(countPicker.pick('azure', { openaiResponses: {}, anthropicMessages: {} })).toBe('anthropicMessages');
-      expect(countPicker.pick('plugin:third-party', { openaiResponses: {} })).toBe('openaiResponses');
+      expect(countPicker.pick('azure', makeTestUpstreamModel({ endpoints: { openaiResponses: {}, anthropicMessages: {} } }))).toBe('anthropicMessages');
+      expect(countPicker.pick('plugin:third-party', makeTestUpstreamModel({ endpoints: { openaiResponses: {} } }))).toBe('openaiResponses');
     });
 
     const okCount = reshapeTranslatedCountTokens(

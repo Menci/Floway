@@ -55,7 +55,7 @@ export const shimAnthropicMessagesWebSearchStage = defineStep({
     response: required<ProtocolOperationResult<'anthropicMessages'>>(),
   },
   execute: async (req, scope) => {
-    const targetApi = anthropicMessagesGenerateTargetPicker.pick(req.model.endpoints);
+    const targetApi = anthropicMessagesGenerateTargetPicker.pick(req.model);
     if (!shouldRunWebSearchShim(targetApi, req.model.options)) {
       return await scope.next(req);
     }

@@ -35,11 +35,7 @@ import type {
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
-export const anthropicMessagesCountTokensTargetPicker = countTokensTargetPicker([
-  'anthropicMessages',
-  'openaiResponses',
-  'geminiGenerateContent',
-]);
+export const anthropicMessagesCountTokensTargetPicker = countTokensTargetPicker('anthropicMessagesTargetProtocol');
 
 const invalidCountResponseError = (message: string) =>
   anthropicMessagesErrorBody('api_error', message);
@@ -75,7 +71,7 @@ export const routeAnthropicMessagesCountTokensTargetStage = defineBranch({
     },
   },
   execute: async (req, scope) => {
-    const targetApi = anthropicMessagesCountTokensTargetPicker.pick(req.upstream.kind, req.model.endpoints);
+    const targetApi = anthropicMessagesCountTokensTargetPicker.pick(req.upstream.kind, req.model);
 
     if (targetApi === 'anthropicMessages') {
       return await scope.to.self(req);

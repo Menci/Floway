@@ -81,6 +81,7 @@ export const assembleCodexCatalog = (
         generation: model.generation,
         supportsDisabledReasoning: readChatGPTSupportsDisabledReasoning(upstream.kind, model.upstreamData),
         persistentEffort: model.options.openaiResponsesPersistentEffort,
+        targetProtocol: model.options.openaiResponsesTargetProtocol,
       }));
     // A prefix or rename can hide the catalog slug. Only use an underlying
     // model ID when every candidate points to the same model.

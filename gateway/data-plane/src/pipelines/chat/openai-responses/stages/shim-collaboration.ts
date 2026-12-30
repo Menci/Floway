@@ -52,7 +52,7 @@ export const shimOpenAIResponsesCollaborationStage = defineStep({
     response: required<ProtocolOperationResult<'openaiResponses'>>(),
   },
   execute: async (req, scope) => {
-    const targetApi = openaiResponsesTargetPicker.pick(req.model.endpoints);
+    const targetApi = openaiResponsesTargetPicker.pick(req.model);
     const rewritten = rewriteCollaborationShimPayload(req.payload, req.model, targetApi);
     if (rewritten.kind === 'unchanged') return await scope.next(req);
     if (rewritten.kind === 'error') {

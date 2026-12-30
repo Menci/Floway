@@ -64,7 +64,7 @@ export const routeOpenAIResponsesTargetStage = defineBranch({
     },
   },
   execute: async (req, scope) => {
-    const targetApi = openaiResponsesTargetPicker.pick(req.model.endpoints);
+    const targetApi = openaiResponsesTargetPicker.pick(req.model);
     if (targetApi === 'openaiResponses') {
       return await scope.to.self(req);
     }

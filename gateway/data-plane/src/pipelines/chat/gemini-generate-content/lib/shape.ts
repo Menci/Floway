@@ -20,12 +20,7 @@ import {
   type ImageEndpointKey,
 } from '@floway-dev/upstream-shared';
 
-const geminiGenerateContentChatTargetPicker = chatTargetPicker([
-  'geminiGenerateContent',
-  'openaiChatCompletions',
-  'anthropicMessages',
-  'openaiResponses',
-]);
+const geminiGenerateContentChatTargetPicker = chatTargetPicker('geminiGenerateContentTargetProtocol');
 
 const geminiImageGenerationTargetPicker = imageTargetPicker(
   'geminiGenerateContent',
@@ -56,7 +51,7 @@ const findGeminiGenerateContentTarget = (
   }
   if (!modelSupportsTextOutput(model)) return null;
   return geminiGenerateContentChatTargetPicker.canServe(model.endpoints)
-    ? geminiGenerateContentChatTargetPicker.pick(model.endpoints)
+    ? geminiGenerateContentChatTargetPicker.pick(model)
     : null;
 };
 
