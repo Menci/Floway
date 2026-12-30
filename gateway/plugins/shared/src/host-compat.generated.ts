@@ -9,7 +9,10 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
   packages: {
     '@floway-dev/gateway-plugins-shared': {
       PluginBaseContext: 'fe5641e12b',
+      PluginFileStore: 'ba303a7513',
+      PluginKvStore: 'bb550d0d4b',
       PluginModule: '2befe5819c',
+      PluginServerContext: '81d6702f6e',
     },
     '@floway-dev/gateway-repo': {
       '*': 'd6c9437221',

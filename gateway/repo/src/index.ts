@@ -55,6 +55,8 @@ export type {
   ModelAliasRecord,
   Passkey,
   PerformanceSliceQuery,
+  PluginKvIncrementTtl,
+  PluginStorageListQuery,
   ProxyDialBackoffPolicy,
   ProxyRecord,
   Repo,

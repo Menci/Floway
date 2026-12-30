@@ -28,7 +28,9 @@ import type {
 } from '@floway-dev/gateway-contracts';
 import type {
   PluginKvConditionalWriteResult,
+  PluginKvIncrementTtlMode,
   PluginStorageListOptions,
+  PluginStorageListPage,
 } from '@floway-dev/gateway-plugins-shared';
 import type { FileStore } from '@floway-dev/platform';
 import type {
@@ -875,6 +877,15 @@ export interface PluginFileDeleteResult {
   readonly storageKey: string | null;
 }
 
+export interface PluginKvIncrementTtl {
+  readonly expiresAt: number;
+  readonly mode: PluginKvIncrementTtlMode;
+}
+
+export interface PluginStorageListQuery extends PluginStorageListOptions {
+  readonly limit: number;
+}
+
 export interface PluginStorageRepo {
   kvGet(pluginId: string, key: string, nowMs: number): Promise<StoredPluginKvEntry | null>;
   kvSet(
@@ -896,31 +907,31 @@ export interface PluginStorageRepo {
     key: string,
     expectedVersion: number,
     valueJson: string,
-    expiresAt: number | null,
+    expiresAt: number | null | undefined,
     nowMs: number,
   ): Promise<PluginKvConditionalWriteResult>;
   kvIncrement(
     pluginId: string,
     key: string,
     delta: number,
-    expiresAt: number | null,
+    ttl: PluginKvIncrementTtl | null,
     nowMs: number,
   ): Promise<number>;
   kvDelete(pluginId: string, key: string, nowMs: number): Promise<boolean>;
   kvList(
     pluginId: string,
-    options: PluginStorageListOptions,
+    options: PluginStorageListQuery,
     nowMs: number,
-  ): Promise<StoredPluginKvEntry[]>;
+  ): Promise<PluginStorageListPage<StoredPluginKvEntry>>;
   kvDeleteExpired(nowMs: number, limit: number): Promise<number>;
   fileGet(pluginId: string, key: string, nowMs: number): Promise<StoredPluginFileEntry | null>;
   filePut(pluginId: string, entry: StoredPluginFileEntry): Promise<void>;
   fileDelete(pluginId: string, key: string, nowMs: number): Promise<PluginFileDeleteResult>;
   fileList(
     pluginId: string,
-    options: PluginStorageListOptions,
+    options: PluginStorageListQuery,
     nowMs: number,
-  ): Promise<StoredPluginFileEntry[]>;
+  ): Promise<PluginStorageListPage<StoredPluginFileEntry>>;
   fileDeleteExpired(nowMs: number, limit: number): Promise<string[]>;
   deleteAllForPlugin(pluginId: string): Promise<string[]>;
 }

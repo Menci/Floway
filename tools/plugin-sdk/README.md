@@ -14,7 +14,7 @@ Whitelisted host modules are explicitly classified into two levels (`HOST_SERVER
 
 - **`src/sdk/`** — plugin SDK core (independent of monorepo layout):
   - `config.ts`: `defineFlowayPlugin` and `floway.plugin.ts` validation composed from `pluginMetadataFields`.
-  - `context.ts`: `UpstreamPluginContext` (extending `PluginServerContext`, which provides `kv` and `files`) and `UpstreamWebPluginContext` (extending `PluginBaseContext`), each adding `registerUpstream`.
+  - `context.ts`: `ServerPluginContext` and `WebPluginContext` (extending `UpstreamPluginContext` / `UpstreamWebPluginContext`, which extend `PluginServerContext` / `PluginBaseContext`).
   - `factory-bundle-plugin.ts`: internal Vite 8 / Rolldown plugin (`createPluginFactoryBundler`) that bundles a plugin side (`server` or `web`) into a self-contained ES2022 factory module (`export default (__flowayImport) => ({ setup });`), externalizes only whitelisted host specifiers, rejects platform builtins (`node:*`, `cloudflare:*`, `bun:*`, `deno:*`, `workerd:*`) and non-whitelisted host packages/subpaths, and audits emitted JS with `auditEntryModuleSource`.
   - `builder.ts`: `buildPluginArchive` (`floway.plugin.ts` config builder), UnoCSS scoped styling (omitting empty `web/style.css`), base64 SVG inlining, locale JSON compilation, manifest-ID-based stale `.flwplg` cleanup, and timezone-deterministic `fflate` ZIP packaging.
   - `checker.ts`: `checkPluginArchive` delegating archive unpacking and structural audit to `unpackAndAuditPluginArchive`, evaluating host ABI compatibility with disjoint `archiveError` and `diagnostics`, and `./dist/*.flwplg` auto-discovery.
@@ -73,25 +73,37 @@ import {
   loadFlowayAdminConfig,
   loadFlowayUrl,
   parseHostCompatTable,
+  PLUGIN_KV_MAX_VALUE_BYTES,
+  PLUGIN_STORAGE_DEFAULT_LIST_LIMIT,
   PLUGIN_STORAGE_MAX_KEY_LENGTH,
+  PLUGIN_STORAGE_MAX_LIST_LIMIT,
   runSdkCli,
   updatePluginSdk,
   uploadPluginArchive,
   type PluginArchiveCheckResult,
   type PluginBaseContext,
+  type PluginFileByteRange,
   type PluginFileEntry,
   type PluginFileMetadata,
   type PluginFilePutOptions,
+  type PluginFileReadOptions,
   type PluginFileStore,
+  type PluginFileStreamEntry,
+  type PluginKvCompareAndSetOptions,
   type PluginKvConditionalWriteResult,
   type PluginKvEntry,
+  type PluginKvIncrementOptions,
+  type PluginKvIncrementTtlMode,
   type PluginKvStore,
   type PluginModule,
   type PluginServerContext,
   type PluginStorageListOptions,
+  type PluginStorageListPage,
   type PluginStorageTtlOptions,
+  type ServerPluginContext,
   type UpstreamPluginContext,
   type UpstreamWebPluginContext,
+  type WebPluginContext,
 } from '@floway-dev/plugin-sdk';
 
 import {

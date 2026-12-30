@@ -17,7 +17,10 @@ import {
   HOST_SERVER_MODULE_SPECIFIERS,
   HOST_WEB_MODULE_SPECIFIERS,
   isValidPluginSdkTarballFilename,
+  PLUGIN_KV_MAX_VALUE_BYTES,
+  PLUGIN_STORAGE_DEFAULT_LIST_LIMIT,
   PLUGIN_STORAGE_MAX_KEY_LENGTH,
+  PLUGIN_STORAGE_MAX_LIST_LIMIT,
   type HostCompatTable,
 } from '@floway-dev/gateway-plugins-shared';
 
@@ -280,55 +283,66 @@ describe('packSdkDistribution end-to-end workflow', () => {
         'utf8',
       );
 
-      // Verify type-only stateful storage SDK surface compiles under strict TS and bundles into server/index.mjs.
+      // Verify type-only stateful storage & unified context SDK surface compiles under strict TS and bundles into server/index.mjs.
       writeFileSync(
         join(pluginDir, 'src/server/storage-probe.ts'),
         [
           'import type {',
+          '  PluginFileByteRange,',
           '  PluginFilePutOptions,',
+          '  PluginFileReadOptions,',
           '  PluginFileStore,',
+          '  PluginFileStreamEntry,',
+          '  PluginKvCompareAndSetOptions,',
           '  PluginKvConditionalWriteResult,',
+          '  PluginKvIncrementOptions,',
           '  PluginKvStore,',
           '  PluginServerContext,',
           '  PluginStorageListOptions,',
+          '  PluginStorageListPage,',
+          '  ServerPluginContext,',
           '  UpstreamPluginContext,',
+          '  WebPluginContext,',
           "} from '@floway-dev/plugin-sdk';",
           '',
+          'export type _WebContextCheck = WebPluginContext<unknown>;',
+          '',
           'export const runStatefulStorageProbe = async (',
-          '  ctx: PluginServerContext | UpstreamPluginContext<unknown>,',
+          '  ctx: ServerPluginContext<unknown> | PluginServerContext | UpstreamPluginContext<unknown>,',
           '): Promise<{ readonly count: number; readonly ledgerVersion: number; readonly snapshotCount: number }> => {',
           '  const kv: PluginKvStore = ctx.kv;',
           '  const files: PluginFileStore = ctx.files;',
-          '  const listOpts: PluginStorageListOptions = { prefix: \'snapshots/\', limit: 10 };',
+          '  const incOpts: PluginKvIncrementOptions = { ttlMs: 60_000, ttlMode: \'create-only\' };',
+          '  const casOpts: PluginKvCompareAndSetOptions = { ttlMs: null };',
+          '  const listOpts: PluginStorageListOptions = { prefix: \'snapshots/\', cursor: \'snapshots/0\', limit: 10 };',
           '  const putOpts: PluginFilePutOptions = { contentType: \'application/json\', ttlMs: 60_000 };',
-          '  const count = await kv.increment(\'window:default\', 1, { ttlMs: 60_000 });',
+          '  const range: PluginFileByteRange = { offset: 0, length: 4 };',
+          '  const readOpts: PluginFileReadOptions = { range };',
+          '  const count = await kv.increment(\'window:default\', 1, incOpts);',
           '  let writeResult: PluginKvConditionalWriteResult = await kv.setIfAbsent(\'ledger:default\', { count });',
           '  if (!writeResult.ok) {',
           '    const existing = await kv.get<{ count: number }>(\'ledger:default\');',
           '    if (existing !== null) {',
-          '      writeResult = await kv.compareAndSet(\'ledger:default\', existing.version, { count });',
+          '      writeResult = await kv.compareAndSet(\'ledger:default\', existing.version, { count }, casOpts);',
           '    }',
           '  }',
-          '  await files.put(\'snapshots/latest.json\', JSON.stringify({ count }), putOpts);',
+          '  await files.putStream(\'snapshots/latest.json\', new ReadableStream<Uint8Array>({',
+          '    start(controller) {',
+          '      controller.enqueue(new TextEncoder().encode(JSON.stringify({ count })));',
+          '      controller.close();',
+          '    },',
+          '  }), putOpts);',
           '  await files.head(\'snapshots/latest.json\');',
-          '  const snapshots = await files.list(listOpts);',
+          '  await files.get(\'snapshots/latest.json\', readOpts);',
+          '  const streamed: PluginFileStreamEntry | null = await files.getStream(\'snapshots/latest.json\', readOpts);',
+          '  if (streamed !== null) await streamed.body.cancel();',
+          '  const snapshots: PluginStorageListPage<{ readonly key: string }> = await files.list(listOpts);',
           '  return {',
           '    count,',
           '    ledgerVersion: writeResult.ok ? writeResult.version : 0,',
-          '    snapshotCount: snapshots.length,',
+          '    snapshotCount: snapshots.items.length,',
           '  };',
           '};',
-          '',
-        ].join('\n'),
-        'utf8',
-      );
-      // Verify PLUGIN_STORAGE_MAX_KEY_LENGTH declaration (tsc) and Node programmatic export (not bundled into plugin entries).
-      writeFileSync(
-        join(pluginDir, 'src/server/storage-const-probe.ts'),
-        [
-          "import { PLUGIN_STORAGE_MAX_KEY_LENGTH } from '@floway-dev/plugin-sdk';",
-          '',
-          `export const MAX_STORAGE_KEY_LEN: ${PLUGIN_STORAGE_MAX_KEY_LENGTH} = PLUGIN_STORAGE_MAX_KEY_LENGTH;`,
           '',
         ].join('\n'),
         'utf8',
@@ -338,11 +352,11 @@ describe('packSdkDistribution end-to-end workflow', () => {
       writeFileSync(
         serverEntryPath,
         `import { runStatefulStorageProbe } from './storage-probe.ts';\n${serverEntrySrc.replace(
-          'export const setup = (ctx: UpstreamPluginContext<AnyUpstreamControlPlaneRegistration>): void => {\n  ctx.registerUpstream(controlPlaneRegistration);\n};',
+          'export const setup = (ctx: ServerPluginContext<AnyUpstreamControlPlaneRegistration>): void => {\n  ctx.registerUpstream(controlPlaneRegistration);\n};',
           [
             'let probeRunner: (() => Promise<unknown>) | null = null;',
             '',
-            'export const setup = (ctx: UpstreamPluginContext<AnyUpstreamControlPlaneRegistration>): void => {',
+            'export const setup = (ctx: ServerPluginContext<AnyUpstreamControlPlaneRegistration>): void => {',
             '  probeRunner = () => runStatefulStorageProbe(ctx);',
             '  void probeRunner;',
             '  ctx.registerUpstream(controlPlaneRegistration);',
@@ -354,13 +368,30 @@ describe('packSdkDistribution end-to-end workflow', () => {
 
       const sdkConstCheck = await run('node', [
         '-e',
-        "import('@floway-dev/plugin-sdk').then(m => console.log(m.PLUGIN_STORAGE_MAX_KEY_LENGTH))",
+        "import('@floway-dev/plugin-sdk').then(m => console.log(JSON.stringify([m.PLUGIN_STORAGE_MAX_KEY_LENGTH, m.PLUGIN_STORAGE_DEFAULT_LIST_LIMIT, m.PLUGIN_STORAGE_MAX_LIST_LIMIT, m.PLUGIN_KV_MAX_VALUE_BYTES])))",
       ]);
-      expect(sdkConstCheck.stdout.trim()).toBe(String(PLUGIN_STORAGE_MAX_KEY_LENGTH));
+      expect(JSON.parse(sdkConstCheck.stdout.trim())).toEqual([
+        PLUGIN_STORAGE_MAX_KEY_LENGTH,
+        PLUGIN_STORAGE_DEFAULT_LIST_LIMIT,
+        PLUGIN_STORAGE_MAX_LIST_LIMIT,
+        PLUGIN_KV_MAX_VALUE_BYTES,
+      ]);
 
       await run('pnpm', ['exec', 'tsc', '--noEmit']);
       await run('pnpm', ['exec', 'floway-plugin', 'build']);
       await run('pnpm', ['exec', 'floway-plugin', 'check']);
+      const builtArchivePath = join(pluginDir, 'dist', 'acme.e2e-0.1.0.flwplg');
+      const checkedArchive = await checkPluginArchive(new Uint8Array(readFileSync(builtArchivePath)));
+      expect(checkedArchive.ok).toBe(true);
+      expect(checkedArchive.manifest?.hostCompat.server?.['@floway-dev/gateway-plugins-shared']).toEqual(
+        expect.objectContaining({
+          PluginBaseContext: HOST_COMPAT_TABLE.packages['@floway-dev/gateway-plugins-shared']!.PluginBaseContext,
+          PluginFileStore: HOST_COMPAT_TABLE.packages['@floway-dev/gateway-plugins-shared']!.PluginFileStore,
+          PluginKvStore: HOST_COMPAT_TABLE.packages['@floway-dev/gateway-plugins-shared']!.PluginKvStore,
+          PluginModule: HOST_COMPAT_TABLE.packages['@floway-dev/gateway-plugins-shared']!.PluginModule,
+          PluginServerContext: HOST_COMPAT_TABLE.packages['@floway-dev/gateway-plugins-shared']!.PluginServerContext,
+        }),
+      );
       await run('pnpm', ['exec', 'floway-plugin', 'upload', '--dry-run']);
 
       // Unified idempotent upload: first call installs (201), second call updates (200) via the exact same command.
