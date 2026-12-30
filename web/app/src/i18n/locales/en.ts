@@ -314,7 +314,7 @@ const en = {
             openaiChatCompletionsDisableThinkingStyle: {
               label: 'Disable thinking parameter',
               description: 'Parameter shape sent upstream when the client disables reasoning',
-              details: 'Standard OpenAI uses `reasoning_effort: "none"`; DeepSeek uses `thinking: { type: "disabled" }`; Alibaba Cloud Model Studio (Qwen) and common vLLM templates use `enable_thinking: false`.',
+              details: 'Standard OpenAI uses `reasoning_effort: "none"`; DeepSeek uses `thinking: { type: "disabled" }`; Alibaba Cloud Model Studio (Qwen) uses `enable_thinking: false`.',
               values: {
                 'effort-none': 'reasoning_effort: none',
                 'deepseek-thinking-disabled': 'thinking: disabled',
