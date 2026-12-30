@@ -2453,8 +2453,8 @@ const zhHansCN = {
         },
         openaiChatCompletionsPresets: {
           trigger: '客户端预设',
-          clear: '恢复继承',
-          applied: '已套用 {{preset}} 预设',
+          clear: '清除这 3 项覆盖',
+          applied: '已套用“{{preset}}”预设',
           restoredInherited: '已恢复继承值',
           restoredDefault: '已恢复默认值',
           items: {

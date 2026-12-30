@@ -2489,8 +2489,8 @@ const en = {
         },
         openaiChatCompletionsPresets: {
           trigger: 'Client presets',
-          clear: 'Clear overrides',
-          applied: 'Applied {{preset}} preset',
+          clear: 'Clear these 3 overrides',
+          applied: 'Applied “{{preset}}” preset',
           restoredInherited: 'Restored inherited settings',
           restoredDefault: 'Restored default settings',
           items: {
