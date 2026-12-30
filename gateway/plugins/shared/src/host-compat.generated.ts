@@ -8,11 +8,11 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
   hostContractEpoch: HOST_CONTRACT_EPOCH,
   packages: {
     '@floway-dev/gateway-plugins-shared': {
-      PluginBaseContext: 'fe5641e12b',
-      PluginFileStore: 'ba303a7513',
-      PluginKvStore: 'bb550d0d4b',
+      PluginBaseContext: '4483b2ff05',
+      PluginFileStore: 'ac17799b77',
+      PluginKvStore: 'a7918e1ad9',
       PluginModule: '2befe5819c',
-      PluginServerContext: '81d6702f6e',
+      PluginServerContext: '3961545f29',
     },
     '@floway-dev/gateway-repo': {
       '*': 'd6c9437221',
