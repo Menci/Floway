@@ -21,18 +21,12 @@ import {
   shapeOpenAIResponsesInputTokensRequestStage,
   shapeOpenAIResponsesRequestStage,
 } from './stages/shape-request.ts';
-import {
-  shimOpenAIResponsesAgentMessageStage,
-  shimOpenAIResponsesInputTokensAgentMessageStage,
-} from './stages/shim-agent-message.ts';
+import { shimOpenAIResponsesAgentMessageStage } from './stages/shim-agent-message.ts';
 import {
   shimOpenAIResponsesCustomToolStage,
   shimOpenAIResponsesInputTokensCustomToolStage,
 } from './stages/shim-custom-tool.ts';
-import {
-  shimOpenAIResponsesInputTokensStandaloneToolOutputStage,
-  shimOpenAIResponsesStandaloneToolOutputStage,
-} from './stages/shim-standalone-tool-output.ts';
+import { shimOpenAIResponsesStandaloneToolOutputStage } from './stages/shim-standalone-tool-output.ts';
 import { compose, required } from '@floway-dev/pipeline';
 import { OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE } from '@floway-dev/protocols/openai-responses';
 import { protocolOpSpaces, type OpenAIResponsesAction } from '@floway-dev/upstream';
@@ -77,8 +71,8 @@ export const openaiResponsesInputTokensTarget = compose({
   request: CHAT_TARGET_REQUEST,
   response: GATEWAY_CORE_RESPONSE,
   stages: [
-    shimOpenAIResponsesInputTokensAgentMessageStage,
-    shimOpenAIResponsesInputTokensStandaloneToolOutputStage,
+    shimOpenAIResponsesAgentMessageStage,
+    shimOpenAIResponsesStandaloneToolOutputStage,
     shimOpenAIResponsesInputTokensCustomToolStage,
     createRetainOnClientDisconnectStage('openaiResponsesInputTokens'),
     createRecordMeteringStage('openaiResponsesInputTokens', {

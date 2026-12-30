@@ -1,18 +1,12 @@
 import { openaiResponsesInputError } from '../lib/errors.ts';
 import type { TextValue } from '@floway-dev/json-shared';
-import { defineStep, required } from '@floway-dev/pipeline';
+import { defineStep, required, type Err } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { lowerOpenAIResponsesStandaloneToolOutputs } from '@floway-dev/translate/lowering';
-import {
-  PROTOCOL_OPS,
-  type ProtocolOperationResult,
-  type UpstreamModel,
-} from '@floway-dev/upstream';
+import type { ProtocolOperationError, UpstreamModel } from '@floway-dev/upstream';
 
-const createShimOpenAIResponsesStandaloneToolOutputStage = <
-  Op extends 'openaiResponses' | 'openaiResponsesInputTokens',
->(op: Op) => defineStep({
-  name: `gateway:${PROTOCOL_OPS[op].slug}:shim-standalone-tool-output`,
+export const shimOpenAIResponsesStandaloneToolOutputStage = defineStep({
+  name: 'gateway:openai-responses:shim-standalone-tool-output',
   request: {
     needs: {
       model: required<UpstreamModel>(),
@@ -23,7 +17,7 @@ const createShimOpenAIResponsesStandaloneToolOutputStage = <
     },
   },
   shortCircuit: {
-    response: required<ProtocolOperationResult<Op>>(),
+    response: required<Err<ProtocolOperationError<'openaiResponses'>>>(),
   },
   execute: async (req, scope) => {
     if (req.model.options.openaiResponsesStandaloneToolOutput !== 'shim') {
@@ -42,9 +36,3 @@ const createShimOpenAIResponsesStandaloneToolOutputStage = <
     });
   },
 });
-
-export const shimOpenAIResponsesStandaloneToolOutputStage =
-  createShimOpenAIResponsesStandaloneToolOutputStage('openaiResponses');
-
-export const shimOpenAIResponsesInputTokensStandaloneToolOutputStage =
-  createShimOpenAIResponsesStandaloneToolOutputStage('openaiResponsesInputTokens');
