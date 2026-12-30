@@ -39,7 +39,7 @@ const sendHttpPipeline = compose({
     'outbound.http.body': required,
   },
   response: {
-    'outbound.http.raw': required,
+    'outbound.http.response': required,
     'outbound.dialStartedAt': optional,
   },
   stages: [sendHttpStage],
@@ -174,9 +174,9 @@ test('integrates with sendHttpStage across success, streaming errors, dial failu
     partialServices,
     {
       onResponse: async (res, host) => {
-        expect(res['outbound.http.raw'].ok).toBe(true);
-        if (!res['outbound.http.raw'].ok || res['outbound.http.raw'].value.body === null) return;
-        for await (const chunk of host.open(res['outbound.http.raw'].value.body)) {
+        expect(res['outbound.http.response'].ok).toBe(true);
+        if (!res['outbound.http.response'].ok || res['outbound.http.response'].value.body === null) return;
+        for await (const chunk of host.open(res['outbound.http.response'].value.body)) {
           if (!chunk.ok) observedPartialError = chunk.error;
         }
       },
@@ -210,9 +210,9 @@ test('integrates with sendHttpStage across success, streaming errors, dial failu
     binaryServices,
     {
       onResponse: async (res, host) => {
-        expect(res['outbound.http.raw'].ok).toBe(true);
-        if (!res['outbound.http.raw'].ok || res['outbound.http.raw'].value.body === null) return;
-        for await (const chunk of host.open(res['outbound.http.raw'].value.body)) {
+        expect(res['outbound.http.response'].ok).toBe(true);
+        if (!res['outbound.http.response'].ok || res['outbound.http.response'].value.body === null) return;
+        for await (const chunk of host.open(res['outbound.http.response'].value.body)) {
           expect(chunk.ok).toBe(true);
           binaryChunksOk = true;
         }
@@ -257,8 +257,8 @@ test('streams ReplayableBody request capture and validates wire encoding in one 
     }),
     {
       onResponse: async (res, host) => {
-        if (!res['outbound.http.raw'].ok || res['outbound.http.raw'].value.body === null) return;
-        for await (const _chunk of host.open(res['outbound.http.raw'].value.body)) { /* drain */ }
+        if (!res['outbound.http.response'].ok || res['outbound.http.response'].value.body === null) return;
+        for await (const _chunk of host.open(res['outbound.http.response'].value.body)) { /* drain */ }
       },
     },
   );

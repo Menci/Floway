@@ -1,4 +1,4 @@
-import type { InboundHttpResponse } from '../space.ts';
+import type { InboundHttpBufferedResponse } from '../space.ts';
 import type { AuthFailure } from '@floway-dev/gateway-runtime';
 import { isFailoverTransportError } from '@floway-dev/http';
 import {
@@ -10,6 +10,7 @@ import type { BufferedHttpBody } from '@floway-dev/protocols/common';
 import {
   protocolError,
   UpstreamContractError,
+  type AbortedFailure,
   type HttpResponseHead,
   type OperationError,
   type OperationStreamError,
@@ -25,7 +26,7 @@ export type HostError =
   | { readonly kind: 'panic'; readonly error: unknown }
   | { readonly kind: 'authorization_failed'; readonly failure: AuthFailure };
 
-export type HostErrorRenderer = (error: HostError) => InboundHttpResponse;
+export type HostErrorRenderer = (error: HostError) => InboundHttpBufferedResponse;
 
 const forgivingUtf8Decoder = new TextDecoder();
 
@@ -83,10 +84,9 @@ export interface RenderedHttpError {
   readonly body: BufferedHttpBody;
 }
 
-// Renders a protocol or raw operation error into `'inbound.http.framed'`.
 // Protocol and wrapped non-JSON errors strip upstream `content-type` so
-// `encodeHttpStage` filters blocked headers and assigns `application/json`
-// once; raw JSON errors pass their head through verbatim.
+// `encodeBufferedHttpResponseValue` filters blocked headers and assigns
+// `application/json` once; raw JSON errors pass their head through verbatim.
 export const renderOperationErrorResponse = (
   error: OperationError<unknown>,
   options: { readonly wrapNonJson: (text: string, status: number) => unknown },
@@ -123,6 +123,11 @@ export const renderOperationErrorResponse = (
     body: { kind: 'json', value: options.wrapNonJson(text, status) },
   };
 };
+
+export const abortedFailure = (reason?: unknown): AbortedFailure =>
+  reason === undefined
+    ? { kind: 'aborted' }
+    : { kind: 'aborted', reason };
 
 export const isAbortedOperationStreamError = (error: OperationStreamError): boolean =>
   error.kind === 'aborted'

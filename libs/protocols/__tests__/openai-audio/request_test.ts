@@ -4,7 +4,7 @@ import type { UploadedFile } from '../../src/common/request-body.ts';
 import {
   serializeModelFieldOpenAIAudioTranscriptionRequest,
   serializeModelPathOpenAIAudioTranscriptionRequest,
-} from '../../src/openai-audio/request.ts';
+} from '../../src/openai-audio/index.ts';
 
 test('serializeModelFieldOpenAIAudioTranscriptionRequest preserves ordered fields and file bytes while appending model', () => {
   const file: UploadedFile = {

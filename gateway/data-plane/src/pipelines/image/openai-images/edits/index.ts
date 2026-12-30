@@ -4,7 +4,6 @@ import {
   createReadHttpRequestStage,
   createResolveCandidatesStage,
   defineHttpRoute,
-  encodeHttpStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
@@ -66,7 +65,6 @@ export const openaiImagesEditsRoute = defineHttpRoute(
     stages: [
       createReadHttpRequestStage(OPENAI_IMAGES_EDITS_PAYLOAD_SPILL_SCHEMA),
       parseOpenAIImagesEditsHttpStage,
-      encodeHttpStage,
       createEncodeOpenAIImagesResponseStage('openaiImagesEdits'),
       openaiImagesEditsCore,
     ],

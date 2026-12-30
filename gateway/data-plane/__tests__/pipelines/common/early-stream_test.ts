@@ -88,6 +88,13 @@ const setupAllProtocolUpstream = async () => {
             openaiAudioTranscriptions: {},
           },
         },
+        {
+          upstreamModelId: 'omni-speech',
+          kind: 'speech',
+          endpoints: {
+            openaiAudioSpeech: {},
+          },
+        },
       ],
     },
   );
@@ -122,6 +129,7 @@ interface ProtocolCase {
     | 'anthropicMessages'
     | 'geminiGenerateContent'
     | 'openaiCompletions'
+    | 'openaiAudioSpeech'
     | 'openaiAudioTranscriptions';
   readonly path: string;
   readonly makeInit: (apiKey: string) => RequestInit;
@@ -222,6 +230,22 @@ const PROTOCOL_CASES: readonly ProtocolCase[] = [
       { data: '[DONE]' },
     ]),
     expectedSuccessSnippet: 'hello completions',
+    expectedErrorSnippet: '"error"',
+  },
+  {
+    protocol: 'openaiAudioSpeech',
+    path: '/v1/audio/speech',
+    makeInit: apiKey => ({
+      method: 'POST',
+      headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'omni-speech', input: 'hi', voice: 'alloy', stream_format: 'sse' }),
+    }),
+    expectedKeepalive: ': keepalive\n\n',
+    makeUpstreamSuccess: () => sseResponse([
+      { event: 'speech.audio.delta', data: { type: 'speech.audio.delta', audio: 'AAAA' } },
+      { event: 'speech.audio.done', data: { type: 'speech.audio.done' } },
+    ]),
+    expectedSuccessSnippet: 'speech.audio.delta',
     expectedErrorSnippet: '"error"',
   },
   {

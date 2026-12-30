@@ -42,6 +42,7 @@ export const PRICING_FIELDS_BY_KIND: Record<ModelKind, readonly PricingField[]> 
   generation: tokenPricingFields('input_tokens', 'input_cache_read_tokens', 'input_cache_write_tokens', 'input_cache_write_1h_tokens', 'output_tokens'),
   embedding: tokenPricingFields('input_tokens'),
   transcription: [tokenPricingField('input_tokens'), tokenPricingField('input_audio_tokens'), PRICING_FIELD_BY_METRIC.input_audio_seconds, tokenPricingField('output_tokens')],
+  speech: tokenPricingFields('input_tokens', 'output_tokens'),
   rerank: [tokenPricingField('input_tokens'), PRICING_FIELD_BY_METRIC.rerank_searches],
   // Decision models bill input and prompt-caching tokens; output tokens are free.
   decision: tokenPricingFields('input_tokens', 'input_cache_read_tokens', 'input_cache_write_tokens'),
