@@ -59,11 +59,6 @@ export type PresetOrStringOptionValue<P extends string = string> =
 
 export const UPSTREAM_OPTION_SPECS = {
   // General
-  vendorDialect: {
-    kind: 'enum',
-    values: ['standard', 'deepseek', 'qwen', 'mistral'] as const,
-    group: 'general',
-  },
   usageCachedTokensAccounting: {
     kind: 'enum',
     values: ['auto', 'exclusive'] as const,
@@ -96,6 +91,30 @@ export const UPSTREAM_OPTION_SPECS = {
   },
 
   // OpenAI Chat Completions
+  openaiChatCompletionsMaxTokensParam: {
+    kind: 'enum',
+    values: ['max_completion_tokens', 'max_tokens'] as const,
+    group: 'openaiChatCompletions',
+  },
+  openaiChatCompletionsDisableThinkingStyle: {
+    kind: 'enum',
+    values: ['effort-none', 'deepseek-thinking-disabled', 'qwen-enable-thinking-false'] as const,
+    group: 'openaiChatCompletions',
+  },
+  openaiChatCompletionsContinuousUsageStats: {
+    kind: 'boolean',
+    group: 'openaiChatCompletions',
+  },
+  openaiChatCompletionsJsonSchemaFallback: {
+    kind: 'enum',
+    values: ['native', 'downgrade-json-object'] as const,
+    group: 'openaiChatCompletions',
+  },
+  openaiChatCompletionsStrictFieldWhitelist: {
+    kind: 'enum',
+    values: ['none', 'mistral'] as const,
+    group: 'openaiChatCompletions',
+  },
   openaiChatCompletionsCustomTools: {
     kind: 'enum',
     values: ['native', 'shim'] as const,
@@ -103,6 +122,11 @@ export const UPSTREAM_OPTION_SPECS = {
   },
 
   // OpenAI Responses
+  openaiResponsesDisableThinkingStyle: {
+    kind: 'enum',
+    values: ['effort-none', 'enable-thinking-false'] as const,
+    group: 'openaiResponses',
+  },
   openaiResponsesCompaction: {
     kind: 'enum',
     values: ['native', 'native-decrypt', 'shim'] as const,

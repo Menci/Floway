@@ -69,7 +69,7 @@ const exerciseSqlUpstreamRepo = async (repo: UpstreamRepo) => {
     createdAt: '2026-05-21T10:00:02.000Z',
     updatedAt: '2026-05-21T10:00:02.000Z',
     config: { baseUrl: 'https://custom.example/v1', apiKey: 'sk-custom', endpoints: { openaiChatCompletions: {} } },
-    optionOverrides: { vendorDialect: 'deepseek', instructionRole: 'system' },
+    optionOverrides: { openaiChatCompletionsDisableThinkingStyle: 'deepseek-thinking-disabled', instructionRole: 'system' },
     disabledPublicModelIds: [],
   });
   const copilot = upstream({
@@ -99,7 +99,7 @@ const exerciseSqlUpstreamRepo = async (repo: UpstreamRepo) => {
     (await repo.list()).map(row => row.id),
     ['up_azure_sql', 'up_copilot_sql', 'up_custom_sql'],
   );
-  assertEquals((await repo.getById('up_custom_sql'))?.optionOverrides, { instructionRole: 'system', vendorDialect: 'deepseek' });
+  assertEquals((await repo.getById('up_custom_sql'))?.optionOverrides, { instructionRole: 'system', openaiChatCompletionsDisableThinkingStyle: 'deepseek-thinking-disabled' });
   assertEquals(await repo.getById('missing'), null);
 
   await saveUpstreamForTest(repo, {

@@ -53,11 +53,17 @@ export const STUB_UPSTREAM_OPTIONS: UpstreamOptionValues = {
   inlineSystem: 'keep',
   instructionRole: 'preserve',
   onClientDisconnect: 'cancel',
+  openaiChatCompletionsContinuousUsageStats: false,
   openaiChatCompletionsCustomTools: 'native',
+  openaiChatCompletionsDisableThinkingStyle: 'effort-none',
+  openaiChatCompletionsJsonSchemaFallback: 'native',
+  openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
+  openaiChatCompletionsStrictFieldWhitelist: 'none',
   openaiResponsesAgentMessages: 'native',
   openaiResponsesCollaboration: 'native',
   openaiResponsesCompaction: 'native',
   openaiResponsesCustomTools: 'native',
+  openaiResponsesDisableThinkingStyle: 'effort-none',
   openaiResponsesImageGeneration: 'native',
   openaiResponsesNullUnresolvedFunctionCallNamespace: false,
   openaiResponsesStandaloneToolOutput: 'native',
@@ -66,7 +72,6 @@ export const STUB_UPSTREAM_OPTIONS: UpstreamOptionValues = {
   openaiResponsesWebSearch: 'native',
   stripPromptCacheKey: false,
   usageCachedTokensAccounting: 'auto',
-  vendorDialect: 'standard',
 };
 
 export const stubUpstreamOptions = (overrides: UpstreamOptionOverrides = {}): UpstreamOptionValues => ({

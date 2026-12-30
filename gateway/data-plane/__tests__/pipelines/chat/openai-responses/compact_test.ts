@@ -276,7 +276,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
     expect(json.output.some(item => item.type === 'compaction' && typeof item.encrypted_content === 'string')).toBe(true);
   });
 
-  it('rewrites collaboration and hosted-tool replay while preserving DeepSeek reasoning on native /v1/responses/compact', async () => {
+  it('rewrites collaboration and hosted-tool replay while preserving reasoning effort on native /v1/responses/compact', async () => {
     const env = createTestPipelineEnv();
     await seedUpstreamModel(env.repo, {
       model: {
@@ -285,7 +285,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
         options: stubUpstreamOptions({
           openaiResponsesCollaboration: 'shim',
           openaiResponsesWebSearch: 'shim',
-          vendorDialect: 'deepseek',
+          openaiResponsesDisableThinkingStyle: 'effort-none',
         }),
       },
     });

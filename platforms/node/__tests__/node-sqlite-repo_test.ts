@@ -120,7 +120,7 @@ test('repository JSON codecs round-trip upstream, alias, and OpenAI Responses st
         kind: 'generation',
         endpoints: { openaiChatCompletions: {} },
         opaqueBlobCompatibilityScope: { bindToUpstream: true },
-        options: stubUpstreamOptions({ vendorDialect: 'qwen' }),
+        options: stubUpstreamOptions({ openaiChatCompletionsDisableThinkingStyle: 'qwen-enable-thinking-false' }),
       },
     }],
   });
@@ -149,7 +149,7 @@ test('repository JSON codecs round-trip upstream, alias, and OpenAI Responses st
   assertEquals(upstream?.config, { opaque: { value: true } });
   assertEquals(upstream?.state, { cursor: ['a', 1] });
   assertEquals(cachedModels[0]?.model.id, 'node-model');
-  assertEquals(cachedModels[0]?.model.options.vendorDialect, 'qwen');
+  assertEquals(cachedModels[0]?.model.options.openaiChatCompletionsDisableThinkingStyle, 'qwen-enable-thinking-false');
   assertEquals((await repo.modelAliases.getById('alias_node'))?.announcedMetadata, { limits: { max_output_tokens: 4096 } });
   assertEquals((await repo.openaiResponsesSnapshots.lookup('key_node', 'resp_node', 0))?.itemIds, ['msg-a', 'msg-b']);
 }));

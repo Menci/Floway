@@ -229,17 +229,6 @@ const zhHansCN = {
             geminiGenerateContent: 'Gemini GenerateContent',
           },
           entries: {
-            vendorDialect: {
-              label: '厂商兼容模式',
-              description: '适配特定厂商的非标准 OpenAI 兼容字段',
-              details: '仅在接入以下非标准 OpenAI 兼容 API 时切换。\n**DeepSeek**（仅 Chat Completions）：将 `reasoning_effort: "none"` 转为 `thinking: { type: "disabled" }`，同步转换思考字段与 `reasoning_content`，并将 `json_schema` 转为 `json_object`。\n**阿里云百炼**（Qwen）：将 `reasoning_effort: "none"` 和 `reasoning.effort: "none"` 转为 `enable_thinking: false`。\n**Mistral**（仅 Chat Completions）：剔除不支持的字段以避免 `422 extra_forbidden`，未设 `max_tokens` 时用 `max_completion_tokens` 补全。',
-              values: {
-                standard: '标准 OpenAI',
-                deepseek: 'DeepSeek',
-                qwen: '阿里云百炼',
-                mistral: 'Mistral',
-              },
-            },
             usageCachedTokensAccounting: {
               label: '缓存 Token 计费方式',
               description: '指定上游返回的输入 Token 数是否包含缓存 Token',
@@ -289,6 +278,48 @@ const zhHansCN = {
               description: '当 `tools` 为空数组时自动将 `tool_choice` 设为不使用工具',
               details: '部分上游不接受空的 `tools: []` 与默认 `tool_choice` 同时出现。\n开启后，只要请求的 `tools` 为空，Floway 就会在转发前将 `tool_choice` 设为不使用工具（支持 Anthropic Messages、OpenAI Chat Completions、OpenAI Responses 和 Gemini）。',
             },
+            openaiChatCompletionsMaxTokensParam: {
+              label: '输出上限字段名',
+              description: '发往上游时使用的输出 Token 上限参数名',
+              details: '标准 OpenAI 新模型使用 `max_completion_tokens`；DeepSeek、阿里云百炼、Mistral 与旧版 vLLM 往往仅识别 `max_tokens`。',
+              values: {
+                max_completion_tokens: 'max_completion_tokens',
+                max_tokens: 'max_tokens',
+              },
+            },
+            openaiChatCompletionsDisableThinkingStyle: {
+              label: '关闭思考的参数写法',
+              description: '客户端请求关闭思考时向上游发送的控制参数形式',
+              details: '标准 OpenAI 使用 `reasoning_effort: "none"`；DeepSeek 使用 `thinking: { type: "disabled" }`；阿里云百炼（Qwen）与常见 vLLM 模板使用 `enable_thinking: false`。',
+              values: {
+                'effort-none': 'reasoning_effort: none',
+                'deepseek-thinking-disabled': 'thinking: disabled',
+                'qwen-enable-thinking-false': 'enable_thinking: false',
+              },
+            },
+            openaiChatCompletionsContinuousUsageStats: {
+              label: '流式持续上报用量',
+              description: '在 `stream_options` 中附加 `continuous_usage_stats: true`',
+              details: 'vLLM、SGLang 等自托管引擎支持在每个流式分片中附带累计用量，便于流中途断开时仍能准确计费。',
+            },
+            openaiChatCompletionsJsonSchemaFallback: {
+              label: '结构化输出兼容',
+              description: '上游不支持 `json_schema` 时的处理方式',
+              details: '选择 **降级为 json_object** 后，Floway 会将 Schema 要求注入系统提示词，并将 `response_format` 改写为 `json_object`。',
+              values: {
+                native: '上游原生',
+                'downgrade-json-object': '降级为 json_object',
+              },
+            },
+            openaiChatCompletionsStrictFieldWhitelist: {
+              label: '兼容字段过滤',
+              description: '剔除特定上游会拒收的 OpenAI 扩展字段',
+              details: 'Mistral 等接口会对未知扩展字段返回 `422 extra_forbidden`，开启后仅保留其允许的字段。',
+              values: {
+                none: '关闭',
+                mistral: 'Mistral',
+              },
+            },
             openaiChatCompletionsCustomTools: {
               label: '自定义工具',
               description: '由上游原生处理 `type: "custom"` 工具，或由 Floway 转换为普通函数工具',
@@ -296,6 +327,15 @@ const zhHansCN = {
               values: {
                 native: '上游原生',
                 shim: 'Floway 实现',
+              },
+            },
+            openaiResponsesDisableThinkingStyle: {
+              label: '关闭思考的参数写法',
+              description: '客户端通过 OpenAI Responses 关闭思考时向上游发送的参数形式',
+              details: '标准 OpenAI Responses 使用 `reasoning.effort: "none"`；阿里云百炼（Qwen）使用 `enable_thinking: false`。',
+              values: {
+                'effort-none': 'reasoning.effort: none',
+                'enable-thinking-false': 'enable_thinking: false',
               },
             },
             openaiResponsesCompaction: {

@@ -17,14 +17,19 @@ import {
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
 const BASE_DEFAULTS: UpstreamOptionDefaults = {
-  vendorDialect: 'standard',
   usageCachedTokensAccounting: 'auto',
   stripPromptCacheKey: false,
   onClientDisconnect: 'cancel',
   instructionRole: 'preserve',
   inlineSystem: 'keep',
   emptyToolsToolChoiceNone: false,
+  openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
+  openaiChatCompletionsDisableThinkingStyle: 'effort-none',
+  openaiChatCompletionsContinuousUsageStats: false,
+  openaiChatCompletionsJsonSchemaFallback: 'native',
+  openaiChatCompletionsStrictFieldWhitelist: 'none',
   openaiChatCompletionsCustomTools: 'shim',
+  openaiResponsesDisableThinkingStyle: 'effort-none',
   openaiResponsesCompaction: 'shim',
   openaiResponsesWebSearch: 'shim',
   openaiResponsesImageGeneration: 'shim',
@@ -87,8 +92,10 @@ describe('UpstreamOptionsEditor', () => {
     expect(screen.getAllByRole('combobox')).toHaveLength(UPSTREAM_OPTION_IDS.length);
     expect(container.querySelectorAll('[data-settings-card-icon] svg')).toHaveLength(UPSTREAM_OPTION_IDS.length);
 
-    const dialectControl = screen.getByRole('combobox', { name: 'General: Vendor API dialect' });
-    expect(dialectControl.textContent).toContain('Standard OpenAI (Default)');
+    const disableThinkingControl = screen.getByRole('combobox', {
+      name: 'OpenAI Chat Completions: Disable thinking parameter',
+    });
+    expect(disableThinkingControl.textContent).toContain('reasoning_effort: none (Default)');
 
     const billingControl = screen.getByRole('combobox', {
       name: 'Anthropic Messages: Remove Claude Code billing attribution',
@@ -100,13 +107,18 @@ describe('UpstreamOptionsEditor', () => {
     const onChangeSpy = vi.fn();
     renderInApp(
       <StatefulOptionsEditor
-        inherited={{ vendorDialect: 'deepseek', stripPromptCacheKey: true }}
+        inherited={{
+          openaiChatCompletionsDisableThinkingStyle: 'deepseek-thinking-disabled',
+          stripPromptCacheKey: true,
+        }}
         onChangeSpy={onChangeSpy}
       />,
     );
 
-    const dialectControl = screen.getByRole('combobox', { name: 'General: Vendor API dialect' });
-    expect(dialectControl.textContent).toContain('DeepSeek (Upstream)');
+    const disableThinkingControl = screen.getByRole('combobox', {
+      name: 'OpenAI Chat Completions: Disable thinking parameter',
+    });
+    expect(disableThinkingControl.textContent).toContain('thinking: disabled (Upstream)');
 
     const cacheKeyControl = screen.getByRole('combobox', { name: 'General: Remove prompt cache key' });
     expect(cacheKeyControl.textContent).toContain('On (Upstream)');
@@ -115,29 +127,33 @@ describe('UpstreamOptionsEditor', () => {
     expect(compactionControl.textContent).toContain('Floway handled (Default)');
 
     // Pinning the same value as inherited still stores an explicit override.
-    fireEvent.click(dialectControl);
-    fireEvent.click(screen.getByRole('option', { name: 'DeepSeek' }));
-    expect(onChangeSpy).toHaveBeenLastCalledWith({ vendorDialect: 'deepseek' });
-    expect(dialectControl.textContent).toBe('DeepSeek');
+    fireEvent.click(disableThinkingControl);
+    fireEvent.click(screen.getByRole('option', { name: 'thinking: disabled' }));
+    expect(onChangeSpy).toHaveBeenLastCalledWith({
+      openaiChatCompletionsDisableThinkingStyle: 'deepseek-thinking-disabled',
+    });
+    expect(disableThinkingControl.textContent).toBe('thinking: disabled');
 
     // Selecting the inherited option removes the override key.
-    fireEvent.click(dialectControl);
-    fireEvent.click(screen.getByRole('option', { name: 'DeepSeek (Upstream)' }));
+    fireEvent.click(disableThinkingControl);
+    fireEvent.click(screen.getByRole('option', { name: 'thinking: disabled (Upstream)' }));
     expect(onChangeSpy).toHaveBeenLastCalledWith({});
-    expect(dialectControl.textContent).toContain('DeepSeek (Upstream)');
+    expect(disableThinkingControl.textContent).toContain('thinking: disabled (Upstream)');
   });
 
   it('opens detailed technical explanations via the info button and respects readOnly', () => {
     const onChangeSpy = vi.fn();
     renderInApp(<StatefulOptionsEditor onChangeSpy={onChangeSpy} readOnly />);
 
-    const infoButton = screen.getByRole('button', { name: 'Details for Vendor API dialect' });
+    const infoButton = screen.getByRole('button', { name: 'Details for Strict field filter' });
     fireEvent.click(infoButton);
     expect(screen.getByText(/422 extra_forbidden/)).toBeTruthy();
 
-    const dialectControl = screen.getByRole('combobox', { name: 'General: Vendor API dialect' });
-    expect(dialectControl.getAttribute('aria-readonly')).toBe('true');
-    fireEvent.click(dialectControl);
+    const whitelistControl = screen.getByRole('combobox', {
+      name: 'OpenAI Chat Completions: Strict field filter',
+    });
+    expect(whitelistControl.getAttribute('aria-readonly')).toBe('true');
+    fireEvent.click(whitelistControl);
     expect(screen.queryByRole('option', { name: 'Mistral' })).toBeNull();
     expect(onChangeSpy).not.toHaveBeenCalled();
   });
@@ -147,14 +163,16 @@ describe('UpstreamOptionsEditor', () => {
     renderInApp(
       <StatefulOptionsEditor
         defaults={null}
-        inherited={{ vendorDialect: 'deepseek' }}
+        inherited={{ openaiChatCompletionsDisableThinkingStyle: 'deepseek-thinking-disabled' }}
         onChangeSpy={onChangeSpy}
       />,
     );
 
     const unavailableLabel = i18n.t('upstreams.editor.options.defaultUnavailable');
-    const dialectControl = screen.getByRole('combobox', { name: 'General: Vendor API dialect' });
-    expect(dialectControl.textContent).toContain('DeepSeek (Upstream)');
+    const disableThinkingControl = screen.getByRole('combobox', {
+      name: 'OpenAI Chat Completions: Disable thinking parameter',
+    });
+    expect(disableThinkingControl.textContent).toContain('thinking: disabled (Upstream)');
 
     const cacheKeyControl = screen.getByRole('combobox', { name: 'General: Remove prompt cache key' });
     expect(cacheKeyControl.textContent).toContain(unavailableLabel);

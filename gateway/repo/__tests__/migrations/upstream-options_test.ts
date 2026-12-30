@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { expect, test } from 'vitest';
 
-import { decodeUpstreamManualModel, decodeUpstreamModel, decodeUpstreamOptionOverrides } from '../../src/upstreams/codecs.ts';
+import { decodeUpstreamOptionOverrides } from '../../src/upstreams/codecs.ts';
 import { migrationSqlByFilename } from '../test-sqlite.ts';
 import { parseOptionOverridesWire } from '@floway-dev/upstream-shared';
 
@@ -183,28 +183,29 @@ test('migration 0109 converts upstreams, manual models, and cached upstream_mode
   const emptyRow = db.prepare("SELECT option_overrides FROM upstreams WHERE id = 'up_empty'").get() as { option_overrides: string };
   expect(parseOptionOverridesWire(decodeUpstreamOptionOverrides(emptyRow.option_overrides, 'up_empty'))).toEqual({});
 
-  // Manual models pass
+  // Manual models pass (assert raw 0109 JSON since later migrations retire options from the current catalog)
   const manualDecrypt = db.prepare("SELECT config_json FROM upstream_manual_models WHERE upstream_id = 'up_custom' AND upstream_model_id = 'm-decrypt'").get() as { config_json: string };
-  expect(parseOptionOverridesWire(decodeUpstreamManualModel(manualDecrypt.config_json, 'up_custom').optionOverrides)).toEqual({
+  const parsedManualDecrypt = JSON.parse(manualDecrypt.config_json) as Record<string, unknown>;
+  expect(parsedManualDecrypt.optionOverrides).toEqual({
     instructionRole: 'system',
     openaiChatCompletionsCustomTools: 'shim',
     openaiResponsesCompaction: 'native-decrypt',
     openaiResponsesCustomTools: 'shim',
     vendorDialect: 'qwen',
   });
-  expect(JSON.parse(manualDecrypt.config_json)).not.toHaveProperty('flagOverrides');
+  expect(parsedManualDecrypt).not.toHaveProperty('flagOverrides');
 
   const manualEmpty = db.prepare("SELECT config_json FROM upstream_manual_models WHERE upstream_id = 'up_custom' AND upstream_model_id = 'm-empty'").get() as { config_json: string };
   const parsedEmptyManual = JSON.parse(manualEmpty.config_json) as Record<string, unknown>;
   expect(parsedEmptyManual).not.toHaveProperty('flagOverrides');
   expect(parsedEmptyManual).not.toHaveProperty('optionOverrides');
 
-  // Cached upstream_models pass
+  // Cached upstream_models pass (assert raw 0109 JSON since later migrations retire options from the current catalog)
   const cachedClaude = db.prepare("SELECT model_json FROM upstream_models WHERE upstream_id = 'up_empty' AND model_id = 'claude-opus-4-6'").get() as { model_json: string };
-  const decodedClaude = decodeUpstreamModel(cachedClaude.model_json, 'up_empty');
-  expect(JSON.parse(cachedClaude.model_json)).not.toHaveProperty('enabledFlags');
-  expect(JSON.parse(cachedClaude.model_json)).not.toHaveProperty('flagOverrides');
-  expect(decodedClaude.options).toEqual({
+  const parsedClaude = JSON.parse(cachedClaude.model_json) as Record<string, unknown>;
+  expect(parsedClaude).not.toHaveProperty('enabledFlags');
+  expect(parsedClaude).not.toHaveProperty('flagOverrides');
+  expect(parsedClaude.options).toEqual({
     anthropicMessagesStripBillingAttribution: true,
     anthropicMessagesWebSearch: 'shim',
     disableReasoningOnForcedToolChoice: false,
@@ -226,11 +227,11 @@ test('migration 0109 converts upstreams, manual models, and cached upstream_mode
     usageCachedTokensAccounting: 'auto',
     vendorDialect: 'standard',
   });
-  expect(decodedClaude.optionOverrides).toEqual({ inlineSystem: 'rewrite-all' });
+  expect(parsedClaude.optionOverrides).toEqual({ inlineSystem: 'rewrite-all' });
 
   const cachedMistral = db.prepare("SELECT model_json FROM upstream_models WHERE upstream_id = 'up_custom' AND model_id = 'mistral-large'").get() as { model_json: string };
-  const decodedMistral = decodeUpstreamModel(cachedMistral.model_json, 'up_custom');
-  expect(decodedMistral.options).toMatchObject({
+  const parsedMistral = JSON.parse(cachedMistral.model_json) as Record<string, unknown>;
+  expect(parsedMistral.options).toMatchObject({
     vendorDialect: 'mistral',
     openaiChatCompletionsCustomTools: 'shim',
     openaiResponsesCompaction: 'native-decrypt',
@@ -239,7 +240,7 @@ test('migration 0109 converts upstreams, manual models, and cached upstream_mode
     openaiResponsesStandaloneToolOutput: 'shim',
     instructionRole: 'developer',
   });
-  expect(decodedMistral.optionOverrides).toBeUndefined();
+  expect(parsedMistral.optionOverrides).toBeUndefined();
 
   db.close();
 });

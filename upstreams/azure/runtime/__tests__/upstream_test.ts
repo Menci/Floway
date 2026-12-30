@@ -130,14 +130,14 @@ describe('azureUpstreamRegistration', () => {
   });
 
   test('projects configured models into upstream models with resolved options', async () => {
-    const record = azureRecord({ optionOverrides: { vendorDialect: 'qwen' } });
+    const record = azureRecord({ optionOverrides: { openaiChatCompletionsDisableThinkingStyle: 'qwen-enable-thinking-false' } });
     const models = await azureUpstreamRegistration.getModels(record, {
       fetcher: directFetcher,
       repo: stubUpstreamRuntimeRepo(),
       manualModels: defaultAzureModels,
     });
 
-    expect(models[0]?.options.vendorDialect).toBe('qwen');
+    expect(models[0]?.options.openaiChatCompletionsDisableThinkingStyle).toBe('qwen-enable-thinking-false');
     expect(
       models.map(model => ({
         id: model.id,

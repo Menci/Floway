@@ -233,17 +233,6 @@ const en = {
             geminiGenerateContent: 'Gemini GenerateContent',
           },
           entries: {
-            vendorDialect: {
-              label: 'Vendor API dialect',
-              description: 'Adapt vendor-specific OpenAI-compatible request and response fields',
-              details: 'Only needed for non-standard OpenAI-compatible APIs.\n**DeepSeek** (Chat Completions only): translates `reasoning_effort: "none"` to `thinking: { type: "disabled" }`, maps reasoning fields to and from `reasoning_content`, and converts `json_schema` to `json_object`.\n**Alibaba Cloud Model Studio** (Qwen): translates `reasoning_effort: "none"` and `reasoning.effort: "none"` to `enable_thinking: false`.\n**Mistral** (Chat Completions only): removes unsupported request fields to prevent `422 extra_forbidden` and fills `max_tokens` from `max_completion_tokens` when unset.',
-              values: {
-                standard: 'Standard OpenAI',
-                deepseek: 'DeepSeek',
-                qwen: 'Alibaba Cloud Model Studio',
-                mistral: 'Mistral',
-              },
-            },
             usageCachedTokensAccounting: {
               label: 'Cached token accounting',
               description: 'Whether upstream input token counts include or exclude cached tokens',
@@ -293,6 +282,48 @@ const en = {
               description: 'Set `tool_choice` to none whenever `tools` is an empty array',
               details: 'Some upstreams reject requests that send an empty `tools: []` array without disabling `tool_choice`.\nWhen enabled, Floway sets `tool_choice` to none whenever the tool list is empty (Anthropic Messages, OpenAI Chat Completions, OpenAI Responses, and Gemini).',
             },
+            openaiChatCompletionsMaxTokensParam: {
+              label: 'Output limit field name',
+              description: 'Parameter name used for the output token limit when forwarding upstream',
+              details: 'Standard OpenAI models use `max_completion_tokens`; DeepSeek, Alibaba Cloud Model Studio, Mistral, and older vLLM deployments often accept only `max_tokens`.',
+              values: {
+                max_completion_tokens: 'max_completion_tokens',
+                max_tokens: 'max_tokens',
+              },
+            },
+            openaiChatCompletionsDisableThinkingStyle: {
+              label: 'Disable thinking parameter',
+              description: 'Parameter shape sent upstream when the client disables reasoning',
+              details: 'Standard OpenAI uses `reasoning_effort: "none"`; DeepSeek uses `thinking: { type: "disabled" }`; Alibaba Cloud Model Studio (Qwen) and common vLLM templates use `enable_thinking: false`.',
+              values: {
+                'effort-none': 'reasoning_effort: none',
+                'deepseek-thinking-disabled': 'thinking: disabled',
+                'qwen-enable-thinking-false': 'enable_thinking: false',
+              },
+            },
+            openaiChatCompletionsContinuousUsageStats: {
+              label: 'Continuous stream usage',
+              description: 'Attach `continuous_usage_stats: true` inside `stream_options`',
+              details: 'Self-hosted engines such as vLLM and SGLang support reporting cumulative usage in every streaming chunk so interrupted streams still record accurate token counts.',
+            },
+            openaiChatCompletionsJsonSchemaFallback: {
+              label: 'Structured output compatibility',
+              description: 'How to handle `json_schema` when the upstream does not support it natively',
+              details: 'Choosing **Downgrade to json_object** injects the JSON Schema requirement into a system instruction and rewrites `response_format` to `json_object`.',
+              values: {
+                native: 'Native',
+                'downgrade-json-object': 'Downgrade to json_object',
+              },
+            },
+            openaiChatCompletionsStrictFieldWhitelist: {
+              label: 'Strict field filter',
+              description: 'Strip OpenAI extension fields rejected by strict upstream validators',
+              details: 'Upstreams such as Mistral reject unknown extension fields with `422 extra_forbidden`. Select **Mistral** to keep only Mistral-accepted fields.',
+              values: {
+                none: 'Off',
+                mistral: 'Mistral',
+              },
+            },
             openaiChatCompletionsCustomTools: {
               label: 'Custom tools',
               description: 'Pass `type: "custom"` tools through or emulate them with standard function tools',
@@ -300,6 +331,15 @@ const en = {
               values: {
                 native: 'Native',
                 shim: 'Floway handled',
+              },
+            },
+            openaiResponsesDisableThinkingStyle: {
+              label: 'Disable thinking parameter',
+              description: 'Parameter shape sent upstream when a Responses request disables reasoning',
+              details: 'Standard OpenAI Responses uses `reasoning.effort: "none"`; Alibaba Cloud Model Studio (Qwen) uses `enable_thinking: false`.',
+              values: {
+                'effort-none': 'reasoning.effort: none',
+                'enable-thinking-false': 'enable_thinking: false',
               },
             },
             openaiResponsesCompaction: {

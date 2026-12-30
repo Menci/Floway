@@ -130,15 +130,14 @@ export const stripOpenAIResponsesPromptCacheKey = <TText extends TextValue = str
 };
 
 // https://www.alibabacloud.com/help/en/model-studio/deep-thinking
-export const normalizeOpenAIResponsesVendorQwen = <TText extends TextValue = string>(
+export const applyOpenAIResponsesDisableThinkingStyle = <TText extends TextValue = string>(
   payload: CanonicalOpenAIResponsesPayload<TText>,
   options: UpstreamOptionValues,
 ): CanonicalOpenAIResponsesPayload<TText> => {
-  if (options.vendorDialect !== 'qwen') return payload;
+  if (options.openaiResponsesDisableThinkingStyle !== 'enable-thinking-false') return payload;
   if (payload.reasoning?.effort !== 'none') return payload;
   const { reasoning: _stripped, ...restPayload } = payload;
-  const next = { ...restPayload, enable_thinking: false };
-  return next;
+  return { ...restPayload, enable_thinking: false } as CanonicalOpenAIResponsesPayload<TText>;
 };
 
 export const forceOpenAIResponsesStoreFalse = <TText extends TextValue = string>(

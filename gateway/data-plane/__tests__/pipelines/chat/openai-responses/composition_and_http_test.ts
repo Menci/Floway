@@ -221,7 +221,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
           emptyToolsToolChoiceNone: true,
           openaiResponsesNullUnresolvedFunctionCallNamespace: true,
           instructionRole: 'system',
-          vendorDialect: 'deepseek',
+          openaiResponsesDisableThinkingStyle: 'effort-none',
         }),
       },
     });
@@ -561,5 +561,51 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
       { type: 'message', role: 'user', content: 'hello' },
       { type: 'message', role: 'user', content: 'dev rules' },
     ]);
+  });
+
+  it('rewrites reasoning effort none to enable_thinking: false when openaiResponsesDisableThinkingStyle is enable-thinking-false', async () => {
+    const env = createTestPipelineEnv();
+    await seedUpstreamModel(env.repo, {
+      model: {
+        id: 'qwen-responses',
+        options: stubUpstreamOptions({ openaiResponsesDisableThinkingStyle: 'enable-thinking-false' }),
+      },
+    });
+    const captured: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
+    const { first, second } = await withStubResponses({
+      onGenerate: async ({ payload }) => {
+        captured.push(payload);
+        return {
+          response: {
+            kind: 'events',
+            events: makeSimpleResponseEvents({ model: 'qwen-responses' }).map(e => ok(e)),
+          },
+        };
+      },
+    }, async () => ({
+      first: await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+        body: {
+          model: 'qwen-responses',
+          stream: false,
+          reasoning: { effort: 'none', summary: 'auto' },
+          input: 'hi',
+        },
+      }),
+      second: await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+        body: {
+          model: 'qwen-responses',
+          stream: false,
+          reasoning: { effort: 'high' },
+          input: 'hi',
+        },
+      }),
+    }));
+
+    expect(first.response.status, first.bodyText).toBe(200);
+    expect(second.response.status, second.bodyText).toBe(200);
+    expect(captured[0]?.reasoning).toBeUndefined();
+    expect((captured[0] as Record<string, unknown>)?.enable_thinking).toBe(false);
+    expect(captured[1]?.reasoning).toEqual({ effort: 'high' });
+    expect((captured[1] as Record<string, unknown>)?.enable_thinking).toBeUndefined();
   });
 });
