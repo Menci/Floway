@@ -9,7 +9,6 @@
       "types": "./src/index.ts"
     },
     "./models-catalog": {
-      "import": "./src/models/contracts.ts",
       "types": "./src/models/contracts.ts"
     },
     "./testing": {

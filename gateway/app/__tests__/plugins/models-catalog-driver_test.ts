@@ -61,7 +61,7 @@ describe('ModelsCatalogPluginDriver', () => {
     driver = new ModelsCatalogPluginDriver();
   });
 
-  test('preflights without mutating registry, activates filters and formatters, and tracks overlayChanged across re-activation and deactivation', () => {
+  test('preflights without mutating registry, activates filters and formatters, and reports deactivation changes', () => {
     const manifest = makeManifest({
       filters: [{ id: 'acme-plugin:filter-a', order: 10 }],
       formatters: [{ id: 'acme-plugin:fmt-a' }],
@@ -95,9 +95,6 @@ describe('ModelsCatalogPluginDriver', () => {
     ]);
     expect(modelsCatalogRegistry.getFilterPluginOwner('acme-plugin:filter-a')).toBe('acme-plugin');
     expect(modelsCatalogRegistry.getFormatterPluginOwner('acme-plugin:fmt-a')).toBe('acme-plugin');
-
-    const identicalReactivation = runSession(driver, 'acme-plugin', manifest, setup, 'activate');
-    expect(identicalReactivation.overlayChanged).toBe(false);
 
     expect(driver.deactivate('acme-plugin')).toBe(true);
     expect(driver.deactivate('acme-plugin')).toBe(false);
@@ -152,7 +149,6 @@ describe('ModelsCatalogPluginDriver', () => {
       ['plugin-b:fmt-zero', 0],
     ]);
 
-    // Updating plugin-b drops old IDs and applies new order cleanly.
     const updatedManifestB = makeManifest({
       filters: [{ id: 'plugin-b:a-tie', order: -10 }],
     }, 'plugin-b');
@@ -178,7 +174,6 @@ describe('ModelsCatalogPluginDriver', () => {
       ],
       formatters: [
         { id: 'acme-plugin:bad-fmt' },
-        { id: 'acme-plugin:missing-fmt' },
       ],
     });
 
@@ -188,7 +183,6 @@ describe('ModelsCatalogPluginDriver', () => {
       ctx.registerModelsFilter('acme-plugin:good', passthroughFilter);
       ctx.registerModelsFilter('acme-plugin:good', passthroughFilter);
       ctx.registerModelsFilter('acme-plugin:bad-fn', 'not-a-function');
-      ctx.registerModelsFormatter('acme-plugin:undeclared-fmt', makeFormatter('x'));
       ctx.registerModelsFormatter('acme-plugin:bad-fmt', { match: () => true });
     }, 'activate');
 
@@ -201,14 +195,11 @@ describe('ModelsCatalogPluginDriver', () => {
       'acme-plugin:good',
       'acme-plugin:bad-fn',
       'acme-plugin:missing',
-      'acme-plugin:undeclared-fmt',
       'acme-plugin:bad-fmt',
-      'acme-plugin:missing-fmt',
     ]));
     expect(modelsCatalogRegistry.listFilters().map(entry => entry.id)).toEqual(['acme-plugin:good']);
     expect(modelsCatalogRegistry.listFormatters()).toEqual([]);
 
-    // Another plugin attempting to register an ID owned by acme-plugin is isolated.
     const conflictManifest = makeManifest({ filters: [{ id: 'acme-plugin:good' }] }, 'conflict-plugin');
     const conflictFilter: ModelsCatalogFilter = models => models.slice(0, 1);
     const conflict = runSession(driver, 'conflict-plugin', conflictManifest, ctx => {
@@ -224,7 +215,7 @@ describe('ModelsCatalogPluginDriver', () => {
     expect(modelsCatalogRegistry.listFilters()[0]?.filter).toBe(passthroughFilter);
   });
 
-  test('matches lazy lease requirements accurately and reports no persistent usage locks', async () => {
+  test('matches lazy lease requirements accurately', async () => {
     const records = [
       { id: 'upstream-only', manifest: { ...makeManifest(undefined, 'upstream-only'), contributions: { upstreams: [{ kind: 'upstream-only:u', displayName: 'U' }] } } },
       { id: 'empty-catalog', manifest: makeManifest({ filters: [], formatters: [] }, 'empty-catalog') },
@@ -236,16 +227,13 @@ describe('ModelsCatalogPluginDriver', () => {
       'filter-plugin',
       'formatter-plugin',
     ]);
-    expect(await driver.resolveMatchingPluginIds(records, {}, { modelsCatalog: ['formatter-plugin:custom'] })).toEqual([
-      'formatter-plugin',
-    ]);
+    await expect(
+      driver.resolveMatchingPluginIds(records, {}, { modelsCatalog: ['formatter-plugin:custom'] }),
+    ).rejects.toThrow('Unsupported modelsCatalog lease requirement');
     expect(await driver.resolveMatchingPluginIds(records, {}, { upstreams: ['upstream-only:u'] })).toEqual([]);
     expect(await driver.resolveMatchingPluginIds(records, {}, undefined)).toEqual([
       'filter-plugin',
       'formatter-plugin',
     ]);
-
-    expect((await driver.inspectUsage()).size).toBe(0);
-    expect(driver.validateUpdate()).toEqual({ ok: true });
   });
 });

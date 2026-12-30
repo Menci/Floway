@@ -14,6 +14,8 @@
 // Floway's catalog/upstream model metadata, and resolved client capabilities
 // (see synthesize.ts).
 
+import type { ModelsCatalogRequestContext } from '../models/contracts.ts';
+import { applyModelsCatalogFilters, modelsCatalogRegistry } from '../models/registry.ts';
 import { readChatGPTSupportsDisabledReasoning } from '../pipelines/chat/openai-responses/lib/persistent-effort.ts';
 import { bundledModelBySlug, resolveCodexCatalog, type CatalogModel, type CodexCatalog, type CodexCatalogCapabilities, type CodexServiceTier } from './catalog.ts';
 import { synthesizeCatalogEntry } from './synthesize.ts';
@@ -26,7 +28,6 @@ import {
   type ModelListingRepo,
 } from '@floway-dev/gateway-catalog';
 import { selectCodexAutoApprovalModel, type PublicModel } from '@floway-dev/gateway-contracts';
-import type { User } from '@floway-dev/gateway-repo';
 import { modelSupportsTextChat } from '@floway-dev/upstream-shared';
 
 // Pure transformation: client catalog + addressable entries →
@@ -107,9 +108,7 @@ export const assembleCodexCatalog = (
 const toCodexInternalModel = (
   filteredModel: PublicModel,
   original: InternalModel | undefined,
-  originalPublic: PublicModel | undefined,
 ): InternalModel => {
-  if (original !== undefined && filteredModel === originalPublic) return original;
   // `toPublicModel` fills missing `display_name` with `model.id`, which would
   // shadow Codex's catalog `display_name` fallback unless the filter customized it.
   if (original !== undefined && original.display_name === undefined && filteredModel.display_name === original.id) {
@@ -120,16 +119,15 @@ const toCodexInternalModel = (
 };
 
 export const loadCodexCatalog = async (
-  subject: User,
+  requestCtx: ModelsCatalogRequestContext,
   userAgent: string | undefined,
   upstreamIds: readonly string[] | null,
   repo: ModelListingRepo,
   autoApprovalModels: readonly string[] = [],
-  filterModels?: (models: readonly PublicModel[]) => Promise<readonly PublicModel[]>,
 ): Promise<CodexCatalog> => {
   const [resolution, listing] = await Promise.all([
     resolveCodexCatalog(userAgent),
-    loadModelListingCatalog(subject, upstreamIds, repo),
+    loadModelListingCatalog(requestCtx.user, upstreamIds, repo),
   ]);
   const merged = mergeAliasesIntoModels({
     realModels: listing.realModels,
@@ -139,14 +137,11 @@ export const loadCodexCatalog = async (
     narrowTargets: true,
   });
   let effectiveModels: readonly InternalModel[] = merged;
-  if (filterModels !== undefined) {
-    const publicModels = merged.map(toPublicModel);
-    const originalById = new Map(merged.map((model, index) => [model.id, { model, publicModel: publicModels[index]! }] as const));
-    const filtered = await filterModels(publicModels);
-    effectiveModels = filtered.map(model => {
-      const original = originalById.get(model.id);
-      return toCodexInternalModel(model, original?.model, original?.publicModel);
-    });
+  let originalById: Map<string, InternalModel> | undefined;
+  if (modelsCatalogRegistry.listFilters().length > 0) {
+    originalById = new Map(merged.map(model => [model.id, model]));
+    const filtered = await applyModelsCatalogFilters(merged.map(toPublicModel), requestCtx);
+    effectiveModels = filtered.map(model => toCodexInternalModel(model, originalById!.get(model.id)));
   }
   const byId = new Map(listing.callerAddressable.map(entry => [entry.id, entry]));
   const addressable = effectiveModels.map((model): AddressableIdEntry => {
@@ -158,7 +153,8 @@ export const loadCodexCatalog = async (
     }
     const entry = byId.get(model.id);
     if (entry === undefined || entry.unlisted !== undefined) {
-      if (filterModels !== undefined) {
+      const original = originalById?.get(model.id);
+      if (originalById !== undefined && (original === undefined || original.aliasedFrom !== undefined)) {
         return { id: model.id, model, unlisted: undefined, upstreams: [], contributions: [] };
       }
       throw new Error(`Codex catalog model ${model.id} has no listed addressable entry`);

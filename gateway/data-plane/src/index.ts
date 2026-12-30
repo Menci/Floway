@@ -1,13 +1,8 @@
-export {
-  modelsCatalogRegistry,
-  type ModelsCatalogFilter,
-  type ModelsCatalogFilterEntry,
-  type ModelsCatalogFormatter,
-  type ModelsCatalogFormatterEntry,
-  type ModelsCatalogPluginOverlay,
-  type ModelsCatalogRegistry,
-  type ModelsCatalogRequestContext,
-} from './models/registry.ts';
+export type {
+  ModelsCatalogFilter,
+  ModelsCatalogFormatter,
+} from './models/contracts.ts';
+export { modelsCatalogRegistry } from './models/registry.ts';
 export {
   getCompiledUpstreamBranch,
   rebuildCompiledDataPlane,

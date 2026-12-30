@@ -113,23 +113,15 @@ export const validatePluginContributionsOwnership = (
     }
   }
 
-  for (const [index, filter] of (contributions.modelsCatalog?.filters ?? []).entries()) {
-    if (!isOwnedNamespacedContributionId(pluginId, filter.id)) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['contributions', 'modelsCatalog', 'filters', index, 'id'],
-        message: `Models catalog filter id "${filter.id}" must be namespaced as "${pluginId}:<slug>".`,
-      });
-    }
-  }
-
-  for (const [index, formatter] of (contributions.modelsCatalog?.formatters ?? []).entries()) {
-    if (!isOwnedNamespacedContributionId(pluginId, formatter.id)) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['contributions', 'modelsCatalog', 'formatters', index, 'id'],
-        message: `Models catalog formatter id "${formatter.id}" must be namespaced as "${pluginId}:<slug>".`,
-      });
+  for (const [section, label] of [['filters', 'filter'], ['formatters', 'formatter']] as const) {
+    for (const [index, entry] of (contributions.modelsCatalog?.[section] ?? []).entries()) {
+      if (!isOwnedNamespacedContributionId(pluginId, entry.id)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['contributions', 'modelsCatalog', section, index, 'id'],
+          message: `Models catalog ${label} id "${entry.id}" must be namespaced as "${pluginId}:<slug>".`,
+        });
+      }
     }
   }
 };

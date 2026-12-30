@@ -28,12 +28,7 @@ export {
   type FlowayPluginWebConfig,
 } from './config.ts';
 export type {
-  ModelsCatalogFilter,
-  ModelsCatalogFormatter,
   ModelsCatalogPluginContext,
-  ModelsCatalogRequestContext,
-  PublicModel,
-  PublicModelsResponse,
   UpstreamPluginContext,
 } from './context.ts';
 export {
@@ -62,6 +57,13 @@ export {
   type UploadPluginOptions,
   type UploadPluginResult,
 } from './upload.ts';
+export type {
+  ModelsCatalogFilter,
+  ModelsCatalogFormatter,
+  ModelsCatalogRequestContext,
+  PublicModel,
+  PublicModelsResponse,
+} from '@floway-dev/gateway-data-plane/models-catalog';
 export {
   HOST_SERVER_MODULE_LEVELS,
   HOST_WEB_MODULE_LEVELS,

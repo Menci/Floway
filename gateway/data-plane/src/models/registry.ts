@@ -2,45 +2,24 @@ import type {
   ModelsCatalogFilter,
   ModelsCatalogFormatter,
   ModelsCatalogRequestContext,
-  PublicModel,
-  PublicModelsResponse,
 } from './contracts.ts';
-import {
-  apiKeyFromContext,
-  userFromContext,
-  type AuthedContext,
-} from '@floway-dev/gateway-runtime';
+import type { PublicModel } from '@floway-dev/gateway-contracts';
 
-export type {
-  ModelsCatalogFilter,
-  ModelsCatalogFormatter,
-  ModelsCatalogRequestContext,
-};
-
-export interface ModelsCatalogFilterEntry {
+interface ModelsCatalogFilterEntry {
   readonly id: string;
   readonly order: number;
   readonly filter: ModelsCatalogFilter;
 }
 
-export interface ModelsCatalogFormatterEntry {
+interface ModelsCatalogFormatterEntry {
   readonly id: string;
   readonly order: number;
   readonly formatter: ModelsCatalogFormatter;
 }
 
-export interface ModelsCatalogPluginOverlay {
+interface ModelsCatalogPluginOverlay {
   readonly filters: readonly ModelsCatalogFilterEntry[];
   readonly formatters: readonly ModelsCatalogFormatterEntry[];
-}
-
-export interface ModelsCatalogRegistry {
-  listFilters(): readonly ModelsCatalogFilterEntry[];
-  listFormatters(): readonly ModelsCatalogFormatterEntry[];
-  setPluginOverlay(pluginId: string, overlay: ModelsCatalogPluginOverlay): boolean;
-  clearPluginOverlay(pluginId: string): boolean;
-  getFilterPluginOwner(id: string): string | null;
-  getFormatterPluginOwner(id: string): string | null;
 }
 
 const compareCodeUnits = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -52,164 +31,104 @@ const compareEntries = <T extends { readonly order: number; readonly id: string 
       ? 1
       : compareCodeUnits(left.id, right.id);
 
-const sameFilterEntries = (
-  left: readonly ModelsCatalogFilterEntry[],
-  right: readonly ModelsCatalogFilterEntry[],
-): boolean =>
-  left.length === right.length && left.every((entry, index) => {
-    const other = right[index]!;
-    return entry.id === other.id && entry.order === other.order && entry.filter === other.filter;
-  });
+const createContributionChannel = <TEntry extends { readonly id: string; readonly order: number }>(
+  kindLabel: 'filter' | 'formatter',
+) => {
+  const byPlugin = new Map<string, readonly TEntry[]>();
+  const ownerById = new Map<string, string>();
+  let sorted: readonly TEntry[] = [];
 
-const sameFormatterEntries = (
-  left: readonly ModelsCatalogFormatterEntry[],
-  right: readonly ModelsCatalogFormatterEntry[],
-): boolean =>
-  left.length === right.length && left.every((entry, index) => {
-    const other = right[index]!;
-    return entry.id === other.id && entry.order === other.order && entry.formatter === other.formatter;
-  });
-
-const createModelsCatalogRegistry = (): {
-  readonly registry: ModelsCatalogRegistry;
-  resetForTesting(): void;
-} => {
-  const overlays = new Map<string, ModelsCatalogPluginOverlay>();
-  const filterOwnerById = new Map<string, string>();
-  const formatterOwnerById = new Map<string, string>();
-  let sortedFilters: readonly ModelsCatalogFilterEntry[] = [];
-  let sortedFormatters: readonly ModelsCatalogFormatterEntry[] = [];
-
-  const rebuildSorted = (): void => {
-    const filters: ModelsCatalogFilterEntry[] = [];
-    const formatters: ModelsCatalogFormatterEntry[] = [];
-    for (const overlay of overlays.values()) {
-      filters.push(...overlay.filters);
-      formatters.push(...overlay.formatters);
-    }
-    filters.sort(compareEntries);
-    formatters.sort(compareEntries);
-    sortedFilters = filters;
-    sortedFormatters = formatters;
-  };
-
-  const clearPluginOverlay = (pluginId: string): boolean => {
-    const previous = overlays.get(pluginId);
-    if (previous === undefined) return false;
-    for (const entry of previous.filters) filterOwnerById.delete(entry.id);
-    for (const entry of previous.formatters) formatterOwnerById.delete(entry.id);
-    overlays.delete(pluginId);
-    rebuildSorted();
-    return true;
-  };
-
-  const registry: ModelsCatalogRegistry = {
-    listFilters: () => sortedFilters,
-    listFormatters: () => sortedFormatters,
-    setPluginOverlay(pluginId, overlay) {
-      const seenFilterIds = new Set<string>();
-      for (const entry of overlay.filters) {
-        if (seenFilterIds.has(entry.id)) {
-          throw new Error(`Plugin "${pluginId}" registers duplicate models catalog filter "${entry.id}"`);
-        }
-        const existingOwner = filterOwnerById.get(entry.id);
-        if (existingOwner !== undefined && existingOwner !== pluginId) {
-          throw new Error(
-            `Models catalog filter "${entry.id}" from plugin "${pluginId}" conflicts with plugin "${existingOwner}"`,
-          );
-        }
-        seenFilterIds.add(entry.id);
-      }
-
-      const seenFormatterIds = new Set<string>();
-      for (const entry of overlay.formatters) {
-        if (seenFormatterIds.has(entry.id)) {
-          throw new Error(`Plugin "${pluginId}" registers duplicate models catalog formatter "${entry.id}"`);
-        }
-        const existingOwner = formatterOwnerById.get(entry.id);
-        if (existingOwner !== undefined && existingOwner !== pluginId) {
-          throw new Error(
-            `Models catalog formatter "${entry.id}" from plugin "${pluginId}" conflicts with plugin "${existingOwner}"`,
-          );
-        }
-        seenFormatterIds.add(entry.id);
-      }
-
-      if (overlay.filters.length === 0 && overlay.formatters.length === 0) {
-        return clearPluginOverlay(pluginId);
-      }
-
-      const normalized: ModelsCatalogPluginOverlay = {
-        filters: [...overlay.filters],
-        formatters: [...overlay.formatters],
-      };
-      const previous = overlays.get(pluginId);
-      if (
-        previous !== undefined
-        && sameFilterEntries(previous.filters, normalized.filters)
-        && sameFormatterEntries(previous.formatters, normalized.formatters)
-      ) {
-        return false;
-      }
-
-      if (previous !== undefined) {
-        for (const entry of previous.filters) filterOwnerById.delete(entry.id);
-        for (const entry of previous.formatters) formatterOwnerById.delete(entry.id);
-      }
-      overlays.set(pluginId, normalized);
-      for (const entry of normalized.filters) filterOwnerById.set(entry.id, pluginId);
-      for (const entry of normalized.formatters) formatterOwnerById.set(entry.id, pluginId);
-      rebuildSorted();
-      return true;
-    },
-    clearPluginOverlay,
-    getFilterPluginOwner: id => filterOwnerById.get(id) ?? null,
-    getFormatterPluginOwner: id => formatterOwnerById.get(id) ?? null,
+  const rebuild = (): void => {
+    const entries: TEntry[] = [];
+    for (const pluginEntries of byPlugin.values()) entries.push(...pluginEntries);
+    entries.sort(compareEntries);
+    sorted = entries;
   };
 
   return {
-    registry,
-    resetForTesting() {
-      overlays.clear();
-      filterOwnerById.clear();
-      formatterOwnerById.clear();
-      sortedFilters = [];
-      sortedFormatters = [];
+    list: (): readonly TEntry[] => sorted,
+    getOwner: (id: string): string | null => ownerById.get(id) ?? null,
+    validate(pluginId: string, entries: readonly TEntry[]): void {
+      const seen = new Set<string>();
+      for (const entry of entries) {
+        if (seen.has(entry.id)) {
+          throw new Error(`Plugin "${pluginId}" registers duplicate models catalog ${kindLabel} "${entry.id}"`);
+        }
+        const existingOwner = ownerById.get(entry.id);
+        if (existingOwner !== undefined && existingOwner !== pluginId) {
+          throw new Error(
+            `Models catalog ${kindLabel} "${entry.id}" from plugin "${pluginId}" conflicts with plugin "${existingOwner}"`,
+          );
+        }
+        seen.add(entry.id);
+      }
+    },
+    replace(pluginId: string, entries: readonly TEntry[]): boolean {
+      const previous = byPlugin.get(pluginId);
+      if (previous !== undefined) {
+        for (const entry of previous) ownerById.delete(entry.id);
+      }
+      if (entries.length === 0) {
+        if (previous === undefined) return false;
+        byPlugin.delete(pluginId);
+        rebuild();
+        return true;
+      }
+      const copy = [...entries];
+      byPlugin.set(pluginId, copy);
+      for (const entry of copy) ownerById.set(entry.id, pluginId);
+      rebuild();
+      return true;
+    },
+    clear(pluginId: string): boolean {
+      const previous = byPlugin.get(pluginId);
+      if (previous === undefined) return false;
+      for (const entry of previous) ownerById.delete(entry.id);
+      byPlugin.delete(pluginId);
+      rebuild();
+      return true;
+    },
+    reset(): void {
+      byPlugin.clear();
+      ownerById.clear();
+      sorted = [];
     },
   };
 };
 
-const { registry, resetForTesting } = createModelsCatalogRegistry();
+const filterChannel = createContributionChannel<ModelsCatalogFilterEntry>('filter');
+const formatterChannel = createContributionChannel<ModelsCatalogFormatterEntry>('formatter');
 
-export const modelsCatalogRegistry: ModelsCatalogRegistry = registry;
-export const resetModelsCatalogRegistryForTesting = resetForTesting;
+export const modelsCatalogRegistry = {
+  listFilters: (): readonly ModelsCatalogFilterEntry[] => filterChannel.list(),
+  listFormatters: (): readonly ModelsCatalogFormatterEntry[] => formatterChannel.list(),
+  setPluginOverlay(pluginId: string, overlay: ModelsCatalogPluginOverlay): boolean {
+    filterChannel.validate(pluginId, overlay.filters);
+    formatterChannel.validate(pluginId, overlay.formatters);
+    const filtersChanged = filterChannel.replace(pluginId, overlay.filters);
+    const formattersChanged = formatterChannel.replace(pluginId, overlay.formatters);
+    return filtersChanged || formattersChanged;
+  },
+  clearPluginOverlay(pluginId: string): boolean {
+    const filtersChanged = filterChannel.clear(pluginId);
+    const formattersChanged = formatterChannel.clear(pluginId);
+    return filtersChanged || formattersChanged;
+  },
+  getFilterPluginOwner: (id: string): string | null => filterChannel.getOwner(id),
+  getFormatterPluginOwner: (id: string): string | null => formatterChannel.getOwner(id),
+};
 
-export const buildModelsCatalogRequestContext = (c: AuthedContext): ModelsCatalogRequestContext => ({
-  user: userFromContext(c),
-  apiKey: apiKeyFromContext(c),
-  headers: new Headers(c.req.raw.headers),
-  url: new URL(c.req.url),
-});
-
-export const toPublicModelsResponse = (models: readonly PublicModel[]): PublicModelsResponse => {
-  const data = [...models];
-  return {
-    object: 'list',
-    has_more: false,
-    first_id: data[0]?.id ?? null,
-    last_id: data[data.length - 1]?.id ?? null,
-    data,
-  };
+export const resetModelsCatalogRegistryForTesting = (): void => {
+  filterChannel.reset();
+  formatterChannel.reset();
 };
 
 export const applyModelsCatalogFilters = async (
   models: readonly PublicModel[],
   ctx: ModelsCatalogRequestContext,
 ): Promise<PublicModel[]> => {
-  const filters = modelsCatalogRegistry.listFilters();
-  if (filters.length === 0) return [...models];
   let current: readonly PublicModel[] = models;
-  for (const entry of filters) {
+  for (const entry of filterChannel.list()) {
     const next = await entry.filter(current, ctx);
     if (!Array.isArray(next)) {
       throw new Error(`Models catalog filter "${entry.id}" must return an array of models`);
@@ -217,13 +136,4 @@ export const applyModelsCatalogFilters = async (
     current = next;
   }
   return [...current];
-};
-
-export const findMatchingModelsCatalogFormatter = (
-  ctx: ModelsCatalogRequestContext,
-): ModelsCatalogFormatterEntry | undefined => {
-  for (const entry of modelsCatalogRegistry.listFormatters()) {
-    if (entry.formatter.match(ctx)) return entry;
-  }
-  return undefined;
 };

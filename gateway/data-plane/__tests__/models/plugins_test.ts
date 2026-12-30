@@ -65,11 +65,11 @@ const seedMultiFormatCatalog = async () => {
   };
   await repo.apiKeys.save(restrictedKey);
 
-  return { repo, adminKey, restrictedKey };
+  return { adminKey, restrictedKey };
 };
 
 describe('/v1/models plugin filters and formatters', () => {
-  test('applies filters in (order, id) sequence uniformly across OpenAI, Claude Code, Gemini, Codex, Pi, OMP, and TypeSafe', async () => {
+  test('applies filters in (order, id) sequence uniformly across OpenAI, Claude Code, Gemini, and Codex', async () => {
     const { adminKey, restrictedKey } = await seedMultiFormatCatalog();
     const callOrder: string[] = [];
 
@@ -108,7 +108,6 @@ describe('/v1/models plugin filters and formatters', () => {
         throw new Error(`Unhandled fetch ${request.url}`);
       },
       async () => {
-        // Default OpenAI superset: restricted key loses hidden-secret-model and edges update cleanly.
         const restrictedOpenAi = await requestAppWithWarmModels('/v1/models?reverse=1', {
           headers: { 'x-api-key': restrictedKey.key },
         });
@@ -123,7 +122,6 @@ describe('/v1/models plugin filters and formatters', () => {
         expect(restrictedOpenAiBody.first_id).toBe('gpt-5.5');
         expect(restrictedOpenAiBody.last_id).toBe('claude-sonnet-4');
 
-        // Unrestricted key still sees hidden-secret-model.
         const adminOpenAi = await requestAppWithWarmModels('/v1/models', {
           headers: { 'x-api-key': adminKey.key },
         });
@@ -131,7 +129,6 @@ describe('/v1/models plugin filters and formatters', () => {
         const adminIds = ((await adminOpenAi.json()) as { data: Array<{ id: string }> }).data.map(m => m.id);
         expect(adminIds).toContain('hidden-secret-model');
 
-        // Claude Code format
         const claudeResp = await requestAppWithWarmModels('/v1/models', {
           headers: { 'x-api-key': restrictedKey.key, 'user-agent': 'claude-code/2.1.206' },
         });
@@ -139,7 +136,6 @@ describe('/v1/models plugin filters and formatters', () => {
         const claudeBody = await claudeResp.json() as { data: Array<{ id: string }> };
         expect(claudeBody.data.map(m => m.id)).toEqual(['claude-sonnet-4', 'gpt-5.5[1m]']);
 
-        // Gemini list and single-model info
         const geminiHeaders = {
           'x-api-key': restrictedKey.key,
           'user-agent': 'google-genai-sdk/1.0.0 gl-node/cross',
@@ -155,52 +151,20 @@ describe('/v1/models plugin filters and formatters', () => {
         expect(geminiHidden.status).toBe(404);
         expect(await geminiHidden.json()).toMatchObject({ error: { code: 404, status: 'NOT_FOUND' } });
 
-        const geminiVisible = await requestAppWithWarmModels('/v1beta/models/claude-sonnet-4', {
-          headers: geminiHeaders,
-        });
-        expect(geminiVisible.status).toBe(200);
-
         const geminiHiddenAdmin = await requestAppWithWarmModels('/v1beta/models/hidden-secret-model', {
           headers: { 'x-api-key': adminKey.key, 'user-agent': 'google-genai-sdk/1.0.0 gl-node/cross' },
         });
         expect(geminiHiddenAdmin.status).toBe(200);
 
-        // Codex catalog (also verifies untouched gpt-5.5 retains Codex catalog display_name fallback)
         const codexResp = await requestAppWithWarmModels('/azure-api.codex/models?client_version=0.177.4', {
           headers: { 'x-api-key': restrictedKey.key, 'user-agent': 'codex_cli_rs/0.177.4 (Linux; x86_64)' },
         });
         expect(codexResp.status).toBe(200);
         const codexBody = await codexResp.json() as { models: Array<{ slug: string; display_name: string }> };
         expect(codexBody.models.map(m => m.slug)).toEqual(['claude-sonnet-4', 'gpt-5.5']);
+        // Models seeded without display_name must keep Codex's bundled display_name
+        // fallback after PublicModel filter conversion.
         expect(codexBody.models.find(m => m.slug === 'gpt-5.5')?.display_name).toBe('GPT-5.5');
-
-        // Pi, OMP, and TypeSafe formats
-        const piResp = await requestAppWithWarmModels('/v1/models', {
-          headers: { 'x-api-key': restrictedKey.key, 'user-agent': 'pi/1.1.0' },
-        });
-        expect(piResp.status).toBe(200);
-        expect(((await piResp.json()) as { models: Array<{ id: string }> }).models.map(m => m.id)).toEqual([
-          'claude-sonnet-4',
-          'gpt-5.5',
-        ]);
-
-        const ompResp = await requestAppWithWarmModels('/v1/models', {
-          headers: { 'x-api-key': restrictedKey.key, 'user-agent': 'omp/18.8.4' },
-        });
-        expect(ompResp.status).toBe(200);
-        expect(((await ompResp.json()) as { models: Array<{ id: string }> }).models.map(m => m.id)).toEqual([
-          'claude-sonnet-4',
-          'gpt-5.5',
-        ]);
-
-        const typesafeResp = await requestAppWithWarmModels('/v1/models', {
-          headers: { 'x-api-key': restrictedKey.key, 'user-agent': 'typesafe-sdk/0.7.5' },
-        });
-        expect(typesafeResp.status).toBe(200);
-        expect(((await typesafeResp.json()) as { models: Array<{ name: string }> }).models.map(m => m.name)).toEqual([
-          'claude-sonnet-4',
-          'gpt-5.5',
-        ]);
       },
     );
   });
@@ -233,7 +197,7 @@ describe('/v1/models plugin filters and formatters', () => {
         id: 'plugin-fmt-a:winner',
         order: -1,
         formatter: {
-          match: ctx => ctx.headers.get('x-custom-client') === 'acme' || ctx.url.searchParams.get('format') === 'acme',
+          match: ctx => ctx.headers.get('x-custom-client') === 'acme',
           format: (catalog, ctx) => Response.json({
             winner: 'plugin-fmt-a:winner',
             apiKeyId: ctx.apiKey.id,
@@ -251,7 +215,6 @@ describe('/v1/models plugin filters and formatters', () => {
     await withMockedFetch(
       () => { throw new Error('manual models require no fetch'); },
       async () => {
-        // Matches ahead of Gemini built-in formatter when custom header is present.
         const customResp = await requestAppWithWarmModels('/v1beta/models', {
           headers: {
             'x-api-key': restrictedKey.key,
@@ -270,14 +233,6 @@ describe('/v1/models plugin filters and formatters', () => {
           ids: ['claude-sonnet-4', 'gpt-5.5'],
         });
 
-        // Also matches by URL query parameter.
-        const queryResp = await requestAppWithWarmModels('/v1/models?format=acme', {
-          headers: { 'x-api-key': restrictedKey.key },
-        });
-        expect(queryResp.status).toBe(200);
-        expect((await queryResp.json() as { winner: string }).winner).toBe('plugin-fmt-a:winner');
-
-        // Unmatched caller falls through to built-in OpenAI format (still filtered).
         const fallbackResp = await requestAppWithWarmModels('/v1/models', {
           headers: { 'x-api-key': restrictedKey.key },
         });

@@ -2,8 +2,7 @@ import type { Hono } from 'hono';
 
 import { createDataPlaneAuthMiddleware, servePipelineHttp } from './hosts/http.ts';
 import { servePipelineWebSocket } from './hosts/websocket.ts';
-import { serveGeminiModelInfo } from './models/gemini.ts';
-import { isGeminiClient, serveModels } from './models/http.ts';
+import { isGeminiClient, serveGeminiModelInfo, serveModels } from './models/http.ts';
 import type { DataPlaneWithUpstreamKind, HostErrorRenderer } from './pipelines/common/index.ts';
 import { renderGeminiHostError } from './pipelines/common/lib/gemini-errors.ts';
 import { renderOpenAIHostError } from './pipelines/common/lib/openai-errors.ts';

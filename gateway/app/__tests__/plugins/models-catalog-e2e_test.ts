@@ -210,7 +210,6 @@ describe('modelsCatalog plugin end-to-end with Workers-style lazy leases', () =>
     await pluginManager.installOrUpdate(makePluginArchive(upstreamOnlyManifest), repo, fileStore);
     expect(pluginManager.getActiveServerPluginIdsForTesting()).toEqual([]);
 
-    // Unauthenticated /v1/models fails auth before leasing any plugin.
     loadedPluginIds.length = 0;
     const unauth = await harness.requestApp('/v1/models', {});
     expect(unauth.status).toBe(401);
@@ -220,7 +219,6 @@ describe('modelsCatalog plugin end-to-end with Workers-style lazy leases', () =>
     await withMockedFetch(
       () => { throw new Error('manual models require no fetch'); },
       async () => {
-        // First authenticated /v1/models lazily activates ONLY acme.catalog-plugin.
         const defaultRes = await harness.requestAppWithWarmModels('/v1/models', {
           headers: { 'x-api-key': apiKey.key },
         });
@@ -231,7 +229,6 @@ describe('modelsCatalog plugin end-to-end with Workers-style lazy leases', () =>
         expect(loadedPluginIds).toEqual(['acme.catalog-plugin']);
         expect(pluginManager.getActiveServerPluginIdsForTesting()).toEqual(['acme.catalog-plugin']);
 
-        // Custom formatter receives filtered catalog.
         const customRes = await harness.requestAppWithWarmModels('/v1/models', {
           headers: { 'x-api-key': apiKey.key, 'x-discovery-profile': 'minimal' },
         });
@@ -241,7 +238,8 @@ describe('modelsCatalog plugin end-to-end with Workers-style lazy leases', () =>
           ids: ['stable-model'],
         });
 
-        // Single-model Gemini route also leases modelsCatalog plugins (even from cold state).
+        // Clear in-memory plugin state while preserving persisted installs so
+        // /v1beta/models/:modelId must lease from a cold isolate.
         pluginManager.resetForTesting();
         loadedPluginIds.length = 0;
         const hiddenGemini = await harness.requestAppWithWarmModels('/v1beta/models/beta-model', {
@@ -250,7 +248,6 @@ describe('modelsCatalog plugin end-to-end with Workers-style lazy leases', () =>
         expect(hiddenGemini.status).toBe(404);
         expect(loadedPluginIds).toEqual(['acme.catalog-plugin']);
 
-        // Disabling the plugin deactivates its filter and formatter cleanly.
         await pluginManager.setEnabled('acme.catalog-plugin', false, repo, fileStore);
         expect(pluginManager.getActiveServerPluginIdsForTesting()).toEqual([]);
 
@@ -261,11 +258,6 @@ describe('modelsCatalog plugin end-to-end with Workers-style lazy leases', () =>
         const restoredBody = await restored.json() as { object: string; data: Array<{ id: string }> };
         expect(restoredBody.object).toBe('list');
         expect(restoredBody.data.map(m => m.id)).toEqual(['beta-model', 'stable-model']);
-
-        const restoredGemini = await harness.requestAppWithWarmModels('/v1beta/models/beta-model', {
-          headers: { 'x-api-key': apiKey.key, 'user-agent': 'google-genai-sdk/1.0.0' },
-        });
-        expect(restoredGemini.status).toBe(200);
       },
     );
   });

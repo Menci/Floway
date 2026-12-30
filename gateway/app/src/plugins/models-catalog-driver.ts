@@ -1,9 +1,7 @@
 import {
   modelsCatalogRegistry,
   type ModelsCatalogFilter,
-  type ModelsCatalogFilterEntry,
   type ModelsCatalogFormatter,
-  type ModelsCatalogFormatterEntry,
 } from '@floway-dev/gateway-data-plane';
 import type {
   ContributionActivationSummary,
@@ -124,7 +122,7 @@ const stagePluginModelsCatalog = (
   const declaredFilters = manifest.contributions.modelsCatalog?.filters ?? [];
   const declaredFormatters = manifest.contributions.modelsCatalog?.formatters ?? [];
 
-  const filters = stageEntries<ModelsCatalogFilter, ModelsCatalogFilterEntry>({
+  const filters = stageEntries({
     pluginId,
     kindLabel: 'filter',
     manifestPath: 'filters',
@@ -137,7 +135,7 @@ const stagePluginModelsCatalog = (
     buildEntry: (id, order, filter) => ({ id, order, filter }),
   });
 
-  const formatters = stageEntries<ModelsCatalogFormatter, ModelsCatalogFormatterEntry>({
+  const formatters = stageEntries({
     pluginId,
     kindLabel: 'formatter',
     manifestPath: 'formatters',
@@ -166,8 +164,8 @@ const hasModelsCatalogDeclarations = (manifest: PluginManifest): boolean =>
 export class ModelsCatalogPluginDriver implements PluginContributionDriver<unknown> {
   readonly type = 'modelsCatalog' as const;
 
-  inspectUsage(): Promise<ReadonlyMap<string, readonly PluginUsageRef[]>> {
-    return Promise.resolve(new Map());
+  async inspectUsage(): Promise<ReadonlyMap<string, readonly PluginUsageRef[]>> {
+    return new Map();
   }
 
   validateUpdate(): ContributionUpdateValidationResult {
@@ -220,40 +218,20 @@ export class ModelsCatalogPluginDriver implements PluginContributionDriver<unkno
 
   commitChanges(): void {}
 
-  resolveMatchingPluginIds(
+  async resolveMatchingPluginIds(
     records: readonly PluginManifestEntry[],
     _repo: unknown,
     requirements?: Readonly<Record<string, readonly string[]>>,
   ): Promise<readonly string[]> {
-    if (requirements === undefined) {
-      return Promise.resolve(
-        records
-          .filter(record => hasModelsCatalogDeclarations(record.manifest))
-          .map(record => record.id),
-      );
+    if (requirements !== undefined) {
+      const requested = requirements[this.type];
+      if (requested === undefined || requested.length === 0) return [];
+      if (!requested.includes('*')) {
+        throw new Error(`Unsupported modelsCatalog lease requirement: ${requested.join(', ')}`);
+      }
     }
-
-    const requested = requirements[this.type];
-    if (requested === undefined || requested.length === 0) {
-      return Promise.resolve([]);
-    }
-    if (requested.includes('*')) {
-      return Promise.resolve(
-        records
-          .filter(record => hasModelsCatalogDeclarations(record.manifest))
-          .map(record => record.id),
-      );
-    }
-
-    const targetIds = new Set(requested);
-    return Promise.resolve(
-      records
-        .filter(record => {
-          const catalog = record.manifest.contributions.modelsCatalog;
-          return (catalog?.filters ?? []).some(entry => targetIds.has(entry.id))
-            || (catalog?.formatters ?? []).some(entry => targetIds.has(entry.id));
-        })
-        .map(record => record.id),
-    );
+    return records
+      .filter(record => hasModelsCatalogDeclarations(record.manifest))
+      .map(record => record.id);
   }
 }
