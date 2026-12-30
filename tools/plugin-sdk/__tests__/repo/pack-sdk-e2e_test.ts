@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 
 import { afterEach, describe, expect, test } from 'vitest';
 
-import { checkPluginArchive } from '../../src/index.ts';
+import { checkPluginArchive, resolvePluginLocalizedText } from '../../src/index.ts';
 import { packSdkDistribution } from '../../src/repo/index.ts';
 import {
   HOST_COMPAT_TABLE,
@@ -191,7 +191,7 @@ describe('packSdkDistribution end-to-end workflow', () => {
         }
         sendJson(res, statusCode, {
           id: manifest.id,
-          name: manifest.name,
+          name: resolvePluginLocalizedText(manifest.name, 'en'),
           version: manifest.version,
           sha256,
           enabled: true,

@@ -7,9 +7,11 @@ import { z } from 'zod';
 import { pluginArchivePathSchema } from './archive-path.ts';
 import {
   parseOwnedContributionSlug,
+  parsePluginLocalizedText,
   PLUGIN_CONTRIBUTION_ID_PATTERN,
   PLUGIN_CONTRIBUTION_SLUG_PATTERN,
   PLUGIN_ID_PATTERN,
+  type PluginLocalizedText,
 } from '@floway-dev/plugin-contracts';
 
 export const PLUGIN_ARCHIVE_EXTENSION = '.flwplg' as const;
@@ -43,12 +45,29 @@ const pluginInternalHostModulesSchema = z.object({
   web: uniqueNonEmptyStringsSchema.exactOptional(),
 }).strict();
 
+const pluginLocalizedTextSchema = z
+  .unknown()
+  .transform((raw, ctx): PluginLocalizedText => {
+    const parsed = parsePluginLocalizedText(raw);
+    if (!parsed.ok) {
+      for (const issue of parsed.issues) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [...issue.path],
+          message: issue.message,
+        });
+      }
+      return z.NEVER;
+    }
+    return parsed.value;
+  });
+
 export const pluginUpstreamContributionSchema = z.object({
   kind: z.string().regex(
     PLUGIN_CONTRIBUTION_ID_PATTERN,
     'Upstream kind must be "<pluginId>:<slug>" or a bare built-in slug',
   ),
-  displayName: z.string().min(1),
+  displayName: pluginLocalizedTextSchema,
   overridesBuiltin: z.boolean().exactOptional(),
 }).strict();
 
@@ -109,9 +128,9 @@ const pluginWebEntrySchema = z.object({
 
 export const pluginMetadataFields = {
   id: z.string().regex(PLUGIN_ID_PATTERN, `Plugin id must match ${PLUGIN_ID_PATTERN}`),
-  name: z.string().min(1),
+  name: pluginLocalizedTextSchema,
   version: z.string().min(1),
-  description: z.string().exactOptional(),
+  description: pluginLocalizedTextSchema.exactOptional(),
   author: z.string().exactOptional(),
   homepage: z.url({ protocol: /^https?$/ }).exactOptional(),
   contributions: pluginContributionsSchema,
@@ -124,7 +143,7 @@ export interface PluginInternalHostModules {
 }
 export interface PluginUpstreamContribution {
   readonly kind: string;
-  readonly displayName: string;
+  readonly displayName: PluginLocalizedText;
   readonly overridesBuiltin?: boolean;
 }
 export interface PluginContributions {
@@ -144,9 +163,9 @@ export type PluginWebEntry = {
 export type PluginManifest = {
   readonly schemaVersion: typeof PLUGIN_MANIFEST_SCHEMA_VERSION;
   readonly id: string;
-  readonly name: string;
+  readonly name: PluginLocalizedText;
   readonly version: string;
-  readonly description?: string;
+  readonly description?: PluginLocalizedText;
   readonly author?: string;
   readonly homepage?: string;
   readonly hostCompat: PluginHostCompat;

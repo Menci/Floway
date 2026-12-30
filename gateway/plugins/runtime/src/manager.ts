@@ -298,9 +298,7 @@ export class PluginManager {
       const inUse = await this.resolveUsageForCandidate(existing, manifest, repo);
 
       return (await this.preflightArchive({
-        id: manifest.id,
-        name: manifest.name,
-        version: manifest.version,
+        ...archive.identity,
         sha256: archive.sha256,
         enabled: true,
         createdAt: now,
@@ -322,13 +320,7 @@ export class PluginManager {
         throw new PluginOperationError('invalid-archive', unpacked.error, { diagnostics: unpacked.diagnostics });
       }
 
-      const identity = unpacked.ok
-        ? {
-            id: unpacked.archive.manifest.id,
-            name: unpacked.archive.manifest.name,
-            version: unpacked.archive.manifest.version,
-          }
-        : unpacked.identity;
+      const identity = unpacked.ok ? unpacked.archive.identity : unpacked.identity;
       const sha256 = unpacked.ok ? unpacked.archive.sha256 : unpacked.sha256;
       const manifest = unpacked.ok ? unpacked.archive.manifest : unpacked.manifest;
       const manifestJson = unpacked.ok ? JSON.stringify(unpacked.archive.manifest) : unpacked.manifestJson;

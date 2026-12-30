@@ -57,6 +57,7 @@ export {
 export {
   HOST_SERVER_MODULE_LEVELS,
   HOST_WEB_MODULE_LEVELS,
+  resolvePluginLocalizedText,
   type HostCompatTable,
   type HostModuleLevel,
   type PluginBaseContext,
@@ -66,6 +67,8 @@ export {
   type PluginDiagnosticSeverity,
   type PluginHostCompat,
   type PluginInternalHostModules,
+  type PluginLocalizedText,
+  type PluginLocalizedTextMap,
   type PluginManifest,
   type PluginModule,
   type PluginOverallStatus,

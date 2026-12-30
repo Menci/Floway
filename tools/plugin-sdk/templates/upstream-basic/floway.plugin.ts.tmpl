@@ -5,7 +5,10 @@ export default defineFlowayPlugin({
   name: {{pluginNameTs}},
   version: {{versionTs}},
   // Keep very short (half a line to one line); rendered inline on the plugin card.
-  description: {{descriptionTs}},
+  description: {
+    en: {{pluginDescriptionEnTs}},
+    'zh-Hans': {{pluginDescriptionZhTs}},
+  },
   contributions: {
     upstreams: [
       { kind: {{upstreamKindTs}}, displayName: {{displayNameTs}} },

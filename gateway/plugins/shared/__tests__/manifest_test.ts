@@ -7,6 +7,7 @@ import {
   isValidPluginSdkAssetPath,
   parsePluginManifest,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
+  pluginManifestSchema,
   pluginMetadataFields,
   readUnsupportedManifestSchemaVersion,
 } from '../src/index.ts';
@@ -193,6 +194,44 @@ describe('parsePluginManifest', () => {
       ...validManifest(),
       server: { entry: 'web/locales/en.json' },
     })).toThrow();
+  });
+
+  test('accepts inline PluginLocalizedText maps on name, description, and upstream displayName and rejects invalid values', () => {
+    const localized = parsePluginManifest({
+      ...validManifest(),
+      name: { en: 'Acme Upstream', 'zh-Hans': 'Acme 上游插件' },
+      description: { en: 'Connects to Acme API', 'zh-Hans': '连接 Acme 接口' },
+      contributions: {
+        upstreams: [
+          {
+            kind: 'acme.custom-upstream:acme-ai',
+            displayName: { en: 'Acme AI', 'zh-Hans': 'Acme 智能' },
+          },
+        ],
+      },
+    });
+    expect(localized.name).toEqual({ en: 'Acme Upstream', 'zh-Hans': 'Acme 上游插件' });
+    expect(localized.description).toEqual({ en: 'Connects to Acme API', 'zh-Hans': '连接 Acme 接口' });
+    expect(localized.contributions.upstreams).toEqual([
+      {
+        kind: 'acme.custom-upstream:acme-ai',
+        displayName: { en: 'Acme AI', 'zh-Hans': 'Acme 智能' },
+      },
+    ]);
+
+    const invalid = pluginManifestSchema.safeParse({
+      ...validManifest(),
+      contributions: {
+        upstreams: [{ kind: 'acme.custom-upstream:acme-ai', displayName: { bad_tag: 'Bad' } }],
+      },
+    });
+    expect(invalid.success).toBe(false);
+    if (!invalid.success) {
+      expect(invalid.error.issues.map(issue => issue.path)).toEqual([
+        ['contributions', 'upstreams', 0, 'displayName', 'bad_tag'],
+        ['contributions', 'upstreams', 0, 'displayName', 'en'],
+      ]);
+    }
   });
 
   test('composes pluginMetadataFields cleanly and rejects unknown contribution keys', () => {
