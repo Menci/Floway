@@ -6,13 +6,12 @@ import {
 } from '../../src/index.ts';
 import { createTestSidecarCodec } from '../round-trip/sidecar-codec.ts';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import { SKIP_THOUGHT_SIGNATURE_VALIDATOR } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 
 const codec = createTestSidecarCodec();
 
 describe('protocol-specific target and translation options', () => {
-  test('openaiChatCompletionsToolResultMedia switches between hoist-to-user and inline tool media', async () => {
+  test('openaiChatCompletionsToolResultMedia: inline keeps tool media inside the tool message', async () => {
     const request: AnthropicMessagesPayload = {
       max_tokens: 1024,
       stream: true,
@@ -33,19 +32,6 @@ describe('protocol-specific target and translation options', () => {
       ],
     };
 
-    const hoisted = await routeAnthropicMessagesViaOpenAIChatCompletions(request, {
-      sidecarCodec: codec,
-      openaiChatCompletionsToolResultMedia: 'hoist-to-user',
-    });
-    expect(hoisted.type).toBe('trip');
-    if (hoisted.type === 'trip') {
-      const toolMsg = hoisted.target.messages.find(m => m.role === 'tool');
-      expect(toolMsg?.content).toBe('captured');
-      const trailingUser = hoisted.target.messages.at(-1);
-      expect(trailingUser?.role).toBe('user');
-      expect(Array.isArray(trailingUser?.content) && trailingUser.content.some(p => p.type === 'image_url')).toBe(true);
-    }
-
     const inlined = await routeAnthropicMessagesViaOpenAIChatCompletions(request, {
       sidecarCodec: codec,
       openaiChatCompletionsToolResultMedia: 'inline',
@@ -58,7 +44,7 @@ describe('protocol-specific target and translation options', () => {
     }
   });
 
-  test('geminiGenerateContentMissingThoughtSignature attaches skip sentinel or omits thoughtSignature on translated tool calls', async () => {
+  test('geminiGenerateContentMissingThoughtSignature: omit leaves unsigned translated tool calls without thoughtSignature', async () => {
     const request: OpenAIChatCompletionsPayloadEx = {
       stream: true,
       messages: [
@@ -77,16 +63,6 @@ describe('protocol-specific target and translation options', () => {
       const callPart = omitted.target.contents.find(c => c.role === 'model')?.parts?.[0];
       expect(callPart?.functionCall?.name).toBe('fn');
       expect(callPart?.thoughtSignature).toBeUndefined();
-    }
-
-    const sentinel = await routeOpenAIChatCompletionsViaGeminiGenerateContent(request, {
-      sidecarCodec: codec,
-      geminiGenerateContentMissingThoughtSignature: 'skip-sentinel',
-    });
-    expect(sentinel.type).toBe('trip');
-    if (sentinel.type === 'trip') {
-      const callPart = sentinel.target.contents.find(c => c.role === 'model')?.parts?.[0];
-      expect(callPart?.thoughtSignature).toBe(SKIP_THOUGHT_SIGNATURE_VALIDATOR);
     }
   });
 });

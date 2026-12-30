@@ -9,7 +9,7 @@ import {
   formatCacheBustMarker,
   type ChatTargetApi,
 } from '../../common/index.ts';
-import { isTextValueNonEmpty, type TextValue } from '@floway-dev/json-shared';
+import { isJsonObject, isTextValueNonEmpty, type TextValue } from '@floway-dev/json-shared';
 import {
   geminiGenerateContentWantsImageOutput,
   hasGeminiGenerateContentInlineInputImages,
@@ -148,16 +148,23 @@ export const applyGeminiGenerateContentMissingThoughtSignature = <TText extends 
   payload: GeminiGenerateContentPayload<TText>,
   options: UpstreamOptionValues,
 ): GeminiGenerateContentPayload<TText> => {
-  if (options.geminiGenerateContentMissingThoughtSignature !== 'skip-sentinel') return payload;
+  if (options.geminiGenerateContentMissingThoughtSignature !== 'skip-sentinel' || !Array.isArray(payload.contents)) {
+    return payload;
+  }
   let mutated = false;
   const contents = payload.contents.map(content => {
-    if (content.role !== 'model' || !content.parts?.length) return content;
-    const hasAnySignature = content.parts.some(
-      part => typeof part.thoughtSignature === 'string' && part.thoughtSignature !== '',
-    );
-    if (hasAnySignature) return content;
-    const firstCallIndex = content.parts.findIndex(part => part.functionCall !== undefined);
+    if (!isJsonObject(content) || content.role !== 'model' || !Array.isArray(content.parts) || content.parts.length === 0) {
+      return content;
+    }
+    const firstCallIndex = content.parts.findIndex(part => isJsonObject(part) && part.functionCall !== undefined);
     if (firstCallIndex === -1) return content;
+    const hasSignedFunctionCall = content.parts.some(
+      part => isJsonObject(part)
+        && part.functionCall !== undefined
+        && typeof part.thoughtSignature === 'string'
+        && part.thoughtSignature !== '',
+    );
+    if (hasSignedFunctionCall) return content;
     mutated = true;
     const parts = content.parts.map((part, index) =>
       index === firstCallIndex

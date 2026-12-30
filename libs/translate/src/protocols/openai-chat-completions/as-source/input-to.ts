@@ -105,9 +105,9 @@ const userContentPart = (part: OpenAIChatCompletionsUserContentPart<TextValue>):
   }
 };
 
-// Chat's `tool` content array carries text and (on compatible providers)
-// inline media parts. Convert each part via `userContentPart` so downstream
-// targets receive structured tool results.
+// Under `OpenAIChatCompletionsToolMessageEx`, client `tool` content arrays may
+// carry inline media alongside text; keep parts structured in the IR so each
+// target can preserve, inline, or hoist them.
 const toolResultContent = (
   content: TextValue | readonly OpenAIChatCompletionsUserContentPart<TextValue>[],
 ): TextValue | readonly IRInputToolResultContentPart[] => isTextValue(content)

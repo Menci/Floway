@@ -8,8 +8,8 @@ import type { MaybeRaw, TextValue } from '@floway-dev/json-shared';
 
 // Sentinel `thoughtSignature` documented by Google for migrated or synthetic
 // `functionCall` parts in multi-turn conversations without a valid upstream
-// signature (attached only to the first `functionCall` in a turn).
-// https://ai.google.dev/gemini-api/docs/thought-signatures
+// signature (attached only to the first `functionCall` in each `model` turn).
+// https://aistudio.google.com/docs/thought-signatures?generate-content=true
 export const SKIP_THOUGHT_SIGNATURE_VALIDATOR = 'skip_thought_signature_validator';
 
 export interface GeminiGenerateContentPayload<TText extends TextValue = string> {

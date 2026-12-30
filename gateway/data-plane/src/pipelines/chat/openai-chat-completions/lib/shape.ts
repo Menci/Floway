@@ -164,23 +164,34 @@ export const applyOpenAIChatMinMaxTokens = <TText extends TextValue = string>(
   };
 };
 
-// Same-protocol counterpart to translated tool-result media hoisting: when a
-// client sends non-text parts (`image_url`, `file`, `input_audio`) inside a
-// `tool` message and `openaiChatCompletionsToolResultMedia === 'hoist-to-user'`,
-// hoist them into a `user` message placed right after the contiguous `tool` run.
+const hasHoistableToolMedia = <TText extends TextValue>(
+  content: unknown,
+): content is readonly OpenAIChatCompletionsUserContentPart<TText>[] => {
+  if (!Array.isArray(content)) return false;
+  let hasMedia = false;
+  for (const part of content) {
+    if (!isJsonObject(part)) return false;
+    if (part.type === 'text') {
+      if (!isTextValue(part.text)) return false;
+    } else {
+      hasMedia = true;
+    }
+  }
+  return hasMedia;
+};
+
+// Native Chat Completions requests bypass translation. Standard Chat
+// Completions rejects non-text `tool` parts and requires `tool`/`function`
+// responses to stay contiguous after their assistant turn, so lifted
+// attachments wait until the run ends.
 export const applyOpenAIChatToolResultMedia = <TText extends TextValue = string>(
   payload: OpenAIChatCompletionsPayloadEx<TText>,
   options: UpstreamOptionValues,
 ): OpenAIChatCompletionsPayloadEx<TText> => {
   if (options.openaiChatCompletionsToolResultMedia !== 'hoist-to-user') return payload;
-  let hasMedia = false;
-  for (const message of payload.messages) {
-    if (message.role === 'tool' && Array.isArray(message.content) && message.content.some(part => part.type !== 'text')) {
-      hasMedia = true;
-      break;
-    }
+  if (!payload.messages.some(message => message.role === 'tool' && hasHoistableToolMedia(message.content))) {
+    return payload;
   }
-  if (!hasMedia) return payload;
 
   const out: OpenAIChatCompletionsMessageEx<TText>[] = [];
   let pendingLifted: OpenAIChatCompletionsUserContentPart<TText>[] = [];
@@ -192,35 +203,35 @@ export const applyOpenAIChatToolResultMedia = <TText extends TextValue = string>
   };
 
   for (const message of payload.messages) {
-    if (message.role === 'tool' && Array.isArray(message.content)) {
+    if (message.role === 'tool' && hasHoistableToolMedia<TText>(message.content)) {
       const textParts: TText[] = [];
       const mediaParts: OpenAIChatCompletionsUserContentPart<TText>[] = [];
       for (const part of message.content) {
         if (part.type === 'text') textParts.push(part.text);
         else mediaParts.push(part);
       }
-      if (mediaParts.length > 0) {
-        const text = textParts.length === 0 ? '' as TText : concatTextValues(...textParts) as TText;
-        const kinds = new Set(mediaParts.map(part => part.type));
-        const noun = kinds.size > 1
-          ? 'Attachments'
-          : kinds.has('image_url')
-            ? 'Image output'
-            : kinds.has('file')
-              ? 'File output'
-              : 'Audio output';
-        out.push({
-          ...message,
-          content: isTextValueNonEmpty(text)
-            ? text
-            : `${noun} is attached in the following user message.` as TText,
-        });
-        pendingLifted.push(
-          { type: 'text', text: `${noun} from tool call ${message.tool_call_id}:` as TText },
-          ...mediaParts,
-        );
-        continue;
-      }
+      const text = concatTextValues(...textParts) as TText;
+      const kinds = new Set(mediaParts.map(part => part.type));
+      const noun = kinds.size > 1
+        ? 'Attachments'
+        : kinds.has('image_url')
+          ? 'Image output'
+          : kinds.has('file')
+            ? 'File output'
+            : kinds.has('input_audio')
+              ? 'Audio output'
+              : 'Attachments';
+      out.push({
+        ...message,
+        content: isTextValueNonEmpty(text)
+          ? text
+          : `${noun} is attached in the following user message.` as TText,
+      });
+      pendingLifted.push(
+        { type: 'text', text: `${noun} from tool call ${message.tool_call_id}:` as TText },
+        ...mediaParts,
+      );
+      continue;
     }
     if (message.role !== 'tool' && message.role !== 'function') {
       flushLifted();

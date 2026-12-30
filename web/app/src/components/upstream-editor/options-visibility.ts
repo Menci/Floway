@@ -55,7 +55,7 @@ const TEXT_ONLY_ENDPOINTS: ReadonlySet<ModelEndpointKey> = new Set([
  *   `applicableEndpoints` entry is natively active on a model (and
  *   `requiresTextOutput` holds).
  * - `target`: endpoint-group option; shown only when its group's endpoint is
- *   natively active on a model.
+ *   natively active on a model (and `requiresTextOutput` holds when set).
  * - `route-target`: target protocol routing selector on an endpoint group;
  *   shown only on a text-chat model where the endpoint is non-native and
  *   at least two alternate chat targets are natively active.
@@ -63,7 +63,8 @@ const TEXT_ONLY_ENDPOINTS: ReadonlySet<ModelEndpointKey> = new Set([
  *   endpoint is natively active on a model and at least one non-native chat
  *   route resolves to it.
  * - `source`: endpoint-group option; shown when its group's endpoint is natively
- *   active or can receive translated text-chat requests (`CHAT_ENDPOINTS`).
+ *   active or can receive translated text-chat requests (`CHAT_ENDPOINTS`,
+ *   and `requiresTextOutput` holds when set).
  */
 type CommonOptionVisibilityMeta =
   | {
@@ -250,8 +251,8 @@ export const computeOptionVisibility = (
   for (const profile of profiles) {
     const supportsText = modelSupportsTextOutput(profile);
     const hasActiveChat = supportsText && hasChatEndpoint(profile.endpoints);
-    const activeTranslationTargets = new Map<ChatEndpointKey, ChatEndpointKey>();
-    const activeTranslatedTargets = new Set<ChatEndpointKey>();
+    const translationTargetBySource = new Map<ChatEndpointKey, ChatEndpointKey>();
+    const activeTranslationTargets = new Set<ChatEndpointKey>();
     if (hasActiveChat) {
       for (const optionId of TARGET_PROTOCOL_OPTION_IDS) {
         const spec = UPSTREAM_OPTION_SPECS[optionId];
@@ -271,8 +272,8 @@ export const computeOptionVisibility = (
           && availableTargets.includes(effectiveOverride)
           ? effectiveOverride
           : defaultTarget;
-        activeTranslationTargets.set(spec.group, effectiveTarget);
-        activeTranslatedTargets.add(effectiveTarget);
+        translationTargetBySource.set(spec.group, effectiveTarget);
+        activeTranslationTargets.add(effectiveTarget);
 
         if (availableTargets.length < 2) continue;
 
@@ -306,7 +307,7 @@ export const computeOptionVisibility = (
       if (meta.role === 'common') {
         if (meta.requiresTextOutput === true && !supportsText) continue;
         if ('requiredTranslationPairs' in meta) {
-          if (meta.requiredTranslationPairs.some(([source, target]) => activeTranslationTargets.get(source) === target)) {
+          if (meta.requiredTranslationPairs.some(([source, target]) => translationTargetBySource.get(source) === target)) {
             visibleOptionIds.add(id);
           }
           continue;
@@ -328,11 +329,7 @@ export const computeOptionVisibility = (
 
       if (meta.role === 'target' && isEndpointNativelyActive(profile, group, supportsText)) {
         visibleOptionIds.add(id);
-      } else if (
-        meta.role === 'translation-target'
-        && isEndpointNativelyActive(profile, group, supportsText)
-        && activeTranslatedTargets.has(group)
-      ) {
+      } else if (meta.role === 'translation-target' && activeTranslationTargets.has(group)) {
         visibleOptionIds.add(id);
       } else if (meta.role === 'source' && (hasActiveChat || isEndpointNativelyActive(profile, group, supportsText))) {
         visibleOptionIds.add(id);

@@ -112,7 +112,7 @@ export interface OpenAIChatCompletionsEncryptedReasoningDetail extends Record<st
   data: string;
 }
 
-// Provider extension types belong only at the assistant boundary.
+// Provider reasoning extensions carried on assistant messages and deltas.
 export interface OpenAIChatCompletionsAssistantExtensions<TText extends TextValue = string> {
   // Copilot: https://github.com/microsoft/vscode/blob/3d5764c14dea123b0fd50fb61788328c33c076b8/extensions/copilot/src/platform/thinking/common/thinking.ts#L6-L33
   reasoning_text?: TText | null;

@@ -441,9 +441,9 @@ const thinkingLevelFromEffort = (effort: string): string => {
 };
 
 // GenerateContent rejects setting `thinkingBudget` and `thinkingLevel` simultaneously.
-// Explicit numeric budgets take `thinkingBudget`, explicit effort uses `thinkingLevel`
-// (including `thinking: { type: 'adaptive' }` with explicit `output_config.effort`),
-// and bare dynamic thinking falls back to `-1`.
+// Explicit numeric budgets take `thinkingBudget`, explicit effort uses
+// `thinkingLevel` (including `thinking: { type: 'adaptive' }` with explicit
+// `output_config.effort`), and bare dynamic thinking falls back to `-1`.
 // https://ai.google.dev/api/generate-content#ThinkingConfig
 const thinkingConfigFromSettings = (settings: IRInputSettings): GeminiGenerateContentThinkingConfig | undefined => {
   const includeThoughts = settings.reasoning_summary === undefined ? undefined : settings.reasoning_summary !== 'omitted';
@@ -452,10 +452,11 @@ const thinkingConfigFromSettings = (settings: IRInputSettings): GeminiGenerateCo
       ? { thinkingBudget: 0 }
       : { thinkingBudget: settings.reasoning_budget, includeThoughts: includeThoughts ?? true };
   }
-  if (settings.reasoning_effort !== undefined) {
-    if (settings.reasoning_effort === 'none') return { thinkingBudget: 0 };
+  const effort = settings.reasoning_effort;
+  if (effort !== undefined) {
+    if (effort === 'none') return { thinkingBudget: 0 };
     return {
-      thinkingLevel: thinkingLevelFromEffort(settings.reasoning_effort),
+      thinkingLevel: thinkingLevelFromEffort(effort),
       includeThoughts: includeThoughts ?? true,
     };
   }
@@ -478,7 +479,9 @@ const outputFormatConfig = (format: IRInputOutputFormat | undefined): Partial<Ge
   return format?.type === 'json_object' ? { responseMimeType: 'application/json' } : {};
 };
 
-const generationConfigFromIR = (settings: IRInputSettings): GeminiGenerateContentGenerationConfig | undefined => {
+const generationConfigFromIR = (
+  settings: IRInputSettings,
+): GeminiGenerateContentGenerationConfig | undefined => {
   const ceiling = settings.max_output_tokens ?? settings.max_visible_output_tokens;
   const thinkingConfig = thinkingConfigFromSettings(settings);
 

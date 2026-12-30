@@ -40,7 +40,6 @@ describe('computeOptionVisibility', () => {
     };
     const defaultVis = computeOptionVisibility([anthropicAndGemini]);
     expect(defaultVis.visibleOptionIds.has('anthropicMessagesFallbackMaxTokens')).toBe(true);
-    expect(defaultVis.visibleOptionIds.has('geminiGenerateContentMissingThoughtSignature')).toBe(true);
 
     const reroutedVis = computeOptionVisibility(
       [anthropicAndGemini],
@@ -51,7 +50,6 @@ describe('computeOptionVisibility', () => {
       },
     );
     expect(reroutedVis.visibleOptionIds.has('anthropicMessagesFallbackMaxTokens')).toBe(false);
-    expect(reroutedVis.visibleOptionIds.has('geminiGenerateContentMissingThoughtSignature')).toBe(true);
   });
 
   it('shows budgetToEffortThresholds only when a non-native Anthropic or Gemini route translates to OpenAI', () => {

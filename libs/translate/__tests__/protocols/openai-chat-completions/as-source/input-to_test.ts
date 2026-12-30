@@ -14,3 +14,33 @@ test('empty reasoning extensions do not enter input IR', () => {
     kind: 'assistant', items: [{ type: 'message', content: [{ type: 'text', text: 'answer' }] }],
   }]);
 });
+
+test('tool messages carrying inline media parts enter input IR as structured tool_result content', () => {
+  const reading = readOpenAIChatCompletionsRequest({
+    stream: true,
+    messages: [
+      { role: 'user', content: 'snap' },
+      { role: 'assistant', content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'snap', arguments: '{}' } }] },
+      {
+        role: 'tool',
+        tool_call_id: 'call_1',
+        content: [
+          { type: 'text', text: 'captured' },
+          { type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgo=' } },
+        ],
+      },
+    ],
+  });
+  expect(reading.turns[2].toIRInputTurns()).toEqual([{
+    kind: 'client',
+    items: [{
+      type: 'tool_result',
+      tool_kind: 'function',
+      call_id: 'call_1',
+      output: [
+        { type: 'text', text: 'captured' },
+        { type: 'image', image: { source_kind: 'url', url: 'data:image/png;base64,iVBORw0KGgo=' } },
+      ],
+    }],
+  }]);
+});

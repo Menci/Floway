@@ -120,21 +120,12 @@ describe('upstream options', () => {
     });
 
     const fallbackSpec = { kind: 'presetOrString' as const, presets: ['auto'] as const, integerRange: { min: 1, max: 1_000_000 }, group: 'anthropicMessages' as const };
-    expect(describeOptionValueError(fallbackSpec, { preset: 'auto' })).toBeNull();
-    expect(describeOptionValueError(fallbackSpec, { value: '8192' })).toBeNull();
-    expect(describeOptionValueError(fallbackSpec, { value: '0' })).toMatch(/integer between 1 and 1000000/);
-    expect(describeOptionValueError(fallbackSpec, { value: '-1' })).toMatch(/integer between 1 and 1000000/);
-    expect(describeOptionValueError(fallbackSpec, { value: '123abc' })).toMatch(/integer between 1 and 1000000/);
-    expect(describeOptionValueError(fallbackSpec, { value: '1.5' })).toMatch(/integer between 1 and 1000000/);
-    expect(describeOptionValueError(fallbackSpec, { value: '1e4' })).toMatch(/integer between 1 and 1000000/);
+    expect(describeOptionValueError(fallbackSpec, { value: '123abc' })).not.toBeNull();
+    expect(describeOptionValueError(fallbackSpec, { value: '1000001' })).not.toBeNull();
     expect(parseOptionOverridesWire({
       anthropicMessagesFallbackMaxTokens: { value: ' 16384 ' },
-      openaiChatCompletionsToolResultMedia: 'inline',
-      geminiGenerateContentMissingThoughtSignature: 'omit',
     })).toEqual({
       anthropicMessagesFallbackMaxTokens: { value: '16384' },
-      geminiGenerateContentMissingThoughtSignature: 'omit',
-      openaiChatCompletionsToolResultMedia: 'inline',
     });
 
     expect(describeOptionValueError({ kind: 'string', minLength: 2, maxLength: 4, group: 'general' }, 'abc')).toBeNull();

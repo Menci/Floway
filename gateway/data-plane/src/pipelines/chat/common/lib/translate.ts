@@ -41,7 +41,7 @@ export const buildChatTranslateOptions = (
     budgetToEffortThresholds: model.options.budgetToEffortThresholds,
     openaiChatCompletionsToolResultMedia: model.options.openaiChatCompletionsToolResultMedia,
     geminiGenerateContentMissingThoughtSignature: model.options.geminiGenerateContentMissingThoughtSignature,
-    ...(fallbackMaxOutputTokens !== undefined ? { fallbackMaxOutputTokens } : {}),
+    fallbackMaxOutputTokens,
   };
 };
 

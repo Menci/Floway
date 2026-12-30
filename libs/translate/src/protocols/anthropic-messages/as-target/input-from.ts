@@ -211,9 +211,7 @@ const toolFromIR = (tool: IRInputTool): AnthropicMessagesClientTool => {
   const schema = tool.type === 'function'
     ? tool.parameters ?? { type: 'object', properties: {} }
     : buildCustomToolInputSchema(tool.format);
-  if (!isObjectSchema(schema)) {
-    throw new TranslateInputException('Anthropic Messages function tools require an object input schema.');
-  }
+  if (!isObjectSchema(schema)) throw new TranslateInputException('Anthropic Messages function tools require an object input schema.');
   return {
     // Messages states this kind for a declaration that is not one of its own
     // native tool types, which is every declaration this IR carries.
@@ -370,22 +368,18 @@ export const anthropicMessagesSettingsFromIR = (settings: IRInputSettings): Part
   const formatConfig = format?.type === 'json_schema' && format.schema !== undefined
     ? { format: { type: 'json_schema' as const, schema: format.schema } }
     : undefined;
-  // Messages separates thinking mode and budget from output_config.effort.
-  // Dynamic thinking takes precedence over a numeric budget.
+  // Messages separates thinking mode and budget from output_config.effort. Dynamic thinking takes precedence over a numeric budget.
   // https://platform.claude.com/docs/en/build-with-claude/effort
-  const budgetIsZero = settings.reasoning_budget !== undefined && readFiniteJsonNumber(settings.reasoning_budget) === 0;
   const thinking = settings.reasoning_budget_dynamic === true
     ? { type: 'adaptive' as const }
     : settings.reasoning_budget !== undefined
-      ? budgetIsZero
+      ? readFiniteJsonNumber(settings.reasoning_budget) === 0
         ? { type: 'disabled' as const }
         : { type: 'enabled' as const, budget_tokens: settings.reasoning_budget }
       : settings.reasoning_effort === 'none'
         ? { type: 'disabled' as const }
         : undefined;
-  const effort = settings.reasoning_effort !== undefined && settings.reasoning_effort !== 'none'
-    ? settings.reasoning_effort
-    : undefined;
+  const effort = settings.reasoning_effort === undefined || settings.reasoning_effort === 'none' ? undefined : settings.reasoning_effort;
   const outputConfig = effort === undefined && formatConfig === undefined
     ? undefined
     : { ...(effort === undefined ? {} : { effort }), ...(formatConfig ?? {}) };

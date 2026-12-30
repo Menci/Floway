@@ -370,10 +370,9 @@ export const describeOptionValueError = (spec: UpstreamOptionSpec, value: unknow
       if (typeof record.value !== 'string') return 'value must be a string';
       if (spec.integerRange !== undefined) {
         const trimmed = record.value.trim();
-        const pattern = spec.integerRange.min >= 1 ? /^[1-9]\d*$/ : /^\d+$/;
-        if (!pattern.test(trimmed)) return `value must be an integer between ${spec.integerRange.min} and ${spec.integerRange.max}`;
+        if (!/^(?:0|[1-9]\d*)$/.test(trimmed)) return `value must be an integer between ${spec.integerRange.min} and ${spec.integerRange.max}`;
         const parsed = Number(trimmed);
-        if (!Number.isSafeInteger(parsed) || parsed < spec.integerRange.min || parsed > spec.integerRange.max) {
+        if (parsed < spec.integerRange.min || parsed > spec.integerRange.max) {
           return `value must be an integer between ${spec.integerRange.min} and ${spec.integerRange.max}`;
         }
         return null;
