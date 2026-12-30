@@ -230,8 +230,37 @@ test('replaces RawJsonNumber zero created and merges RawJsonNumber-indexed reaso
   ]);
 });
 
-test('concatenates reasoning_content and reasoning while merging thinking_blocks without corrupting type or redacted_thinking', async () => {
+test('concatenates reasoning_content and reasoning while merging thinking_blocks without corrupting type, indices, signatures, or non-array values', async () => {
   const result = await reassembleOpenAIChatCompletionsEvents(makeEvents([
+    {
+      data: {
+        id: 'c_reason',
+        object: 'chat.completion.chunk',
+        created: 1,
+        model: 'm',
+        choices: [
+          {
+            index: 0,
+            delta: {
+              role: 'assistant',
+              reasoning_content: 'step 1 ',
+              reasoning: 'r1 ',
+              thinking_blocks: [{ type: 'thinking', index: 0, thinking: 'hel' }],
+            },
+            finish_reason: null,
+          },
+          {
+            index: 1,
+            delta: {
+              role: 'assistant',
+              thinking_blocks: 'raw-vendor-value',
+              content: 'passthrough',
+            },
+            finish_reason: 'stop',
+          },
+        ],
+      },
+    },
     {
       data: {
         id: 'c_reason',
@@ -241,10 +270,9 @@ test('concatenates reasoning_content and reasoning while merging thinking_blocks
         choices: [{
           index: 0,
           delta: {
-            role: 'assistant',
-            reasoning_content: 'step 1 ',
-            reasoning: 'r1 ',
-            thinking_blocks: [{ type: 'thinking', index: 0, thinking: 'hel' }],
+            reasoning_content: 'step 2',
+            reasoning: 'r2',
+            thinking_blocks: [{ type: 'thinking', index: 0, thinking: 'lo' }],
           },
           finish_reason: null,
         }],
@@ -259,11 +287,11 @@ test('concatenates reasoning_content and reasoning while merging thinking_blocks
         choices: [{
           index: 0,
           delta: {
-            reasoning_content: 'step 2',
-            reasoning: 'r2',
             thinking_blocks: [
-              { type: 'thinking', index: 0, thinking: 'lo', signature: 'sig_1' },
-              { type: 'redacted_thinking', data: 'opaque_blob' },
+              { type: 'thinking', signature: 'sig_1' },
+              { type: 'thinking', index: 1, thinking: 'second' },
+              { type: 'redacted_thinking', data: 'opaque_1' },
+              { type: 'redacted_thinking', data: 'opaque_2' },
             ],
             content: 'done',
           },
@@ -277,6 +305,9 @@ test('concatenates reasoning_content and reasoning while merging thinking_blocks
   assertEquals(message.reasoning, 'r1 r2');
   assertEquals(message.thinking_blocks, [
     { type: 'thinking', index: 0, thinking: 'hello', signature: 'sig_1' },
-    { type: 'redacted_thinking', data: 'opaque_blob' },
+    { type: 'thinking', index: 1, thinking: 'second' },
+    { type: 'redacted_thinking', data: 'opaque_1' },
+    { type: 'redacted_thinking', data: 'opaque_2' },
   ]);
+  assertEquals((result.choices[1].message as OpenAIChatCompletionsAssistantOutputMessageEx).thinking_blocks, 'raw-vendor-value');
 });

@@ -59,6 +59,7 @@ export {
   type PageHeaderHost,
 } from './page-header';
 export { Panel, PANEL_BAND_CLASS, PANEL_INSET_CLASS } from './panel';
+export { PresetMenuLink, type PresetMenuItem } from './preset-menu-link';
 export { ProgressRing } from './progress-ring';
 export {
   moveItem,

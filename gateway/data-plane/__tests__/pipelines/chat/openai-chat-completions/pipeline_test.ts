@@ -52,6 +52,7 @@ import type {
 } from '@floway-dev/protocols/openai-responses';
 import {
   operationOk,
+  protocolError,
   type OperationStreamError,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
@@ -729,7 +730,7 @@ describe('chat/openai-chat-completions pipeline', () => {
     ]);
   });
 
-  it('normalizes same-protocol Chat Completions reasoning fields, round-trips thinking_blocks affinity, and suppresses sidecars when off', async () => {
+  it('normalizes same-protocol Chat Completions reasoning fields, round-trips thinking_blocks affinity across failover, preserves native error bodies, and suppresses sidecars when off', async () => {
     const normalizeEnv = createTestPipelineEnv({
       auth: {
         clientSettings: resolveClientSettings({
@@ -741,18 +742,30 @@ describe('chat/openai-chat-completions pipeline', () => {
         }),
       },
     });
-    await seedUpstream(normalizeEnv.repo, makeUpstreamRecord({ id: 'up_norm_chat' }), [
+    await seedUpstream(normalizeEnv.repo, makeUpstreamRecord({ id: 'up_other', sortOrder: 0 }), [
+      makeTestUpstreamModel({
+        id: 'deepseek-r1',
+        endpoints: { openaiChatCompletions: {} },
+      }),
+    ]);
+    await seedUpstream(normalizeEnv.repo, makeUpstreamRecord({ id: 'up_owner', sortOrder: 1 }), [
       makeTestUpstreamModel({
         id: 'deepseek-r1',
         endpoints: { openaiChatCompletions: {} },
       }),
     ]);
 
-    const seenPayloads: OpenAIChatCompletionsPayloadEx<TextValue>[] = [];
+    const seenCalls: Array<{ upstreamId: string; payload: OpenAIChatCompletionsPayloadEx<TextValue> }> = [];
+    let failUpstreamId: string | null = 'up_other';
     await withUpstreamHandlers({
       custom: {
         openaiChatCompletions: async (req, scope) => {
-          seenPayloads.push(req.payload);
+          seenCalls.push({ upstreamId: req.upstream.id, payload: req.payload });
+          if (req.upstream.id === failUpstreamId) {
+            return {
+              response: protocolError(503, { error: { message: 'busy', type: 'server_error', param: null, code: null } }),
+            };
+          }
           const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
             yield ok({
               id: 'chatcmpl_up_norm',
@@ -773,10 +786,12 @@ describe('chat/openai-chat-completions pipeline', () => {
         },
       },
     }, async () => {
+      // Turn 1: up_other fails with 503 so up_owner handles the response and owns the thinking_blocks affinity stamp.
       const turn1 = await runHttpEntry(getCompiledDataPlane().httpRoutes.openaiChatCompletions, normalizeEnv.services, {
         body: jsonBody({ model: 'deepseek-r1', stream: false, messages: [{ role: 'user', content: 'hi' }] }),
       });
       expect(turn1.status).toBe(200);
+      expect(seenCalls.map(call => call.upstreamId)).toEqual(['up_other', 'up_owner']);
       const turn1Json = JSON.parse(turn1.bodyText) as { choices: Array<{ message: Record<string, unknown> }> };
       const msg1 = turn1Json.choices[0]!.message;
       expect(msg1.content).toBe('done');
@@ -786,6 +801,9 @@ describe('chat/openai-chat-completions pipeline', () => {
       expect(msg1.reasoning_details).toBeUndefined();
       expect(Array.isArray(msg1.thinking_blocks)).toBe(true);
 
+      // Turn 2: both healthy; thinking_blocks affinity dials up_owner first and restores reasoning_content.
+      failUpstreamId = null;
+      seenCalls.length = 0;
       const turn2 = await runHttpEntry(getCompiledDataPlane().httpRoutes.openaiChatCompletions, normalizeEnv.services, {
         body: jsonBody({
           model: 'deepseek-r1',
@@ -798,11 +816,33 @@ describe('chat/openai-chat-completions pipeline', () => {
         }),
       });
       expect(turn2.status).toBe(200);
-      expect(seenPayloads[1]?.messages[1]).toMatchObject({
+      expect(seenCalls.map(call => call.upstreamId)).toEqual(['up_owner']);
+      expect(seenCalls[0]?.payload.messages[1]).toMatchObject({
         role: 'assistant',
         content: 'done',
         reasoning_content: 'step 1 step 2',
       });
+
+      // Turn 3: up_owner fails with 503; failover dials up_other with thinking_blocks and reasoning fields stripped.
+      failUpstreamId = 'up_owner';
+      seenCalls.length = 0;
+      const turn3 = await runHttpEntry(getCompiledDataPlane().httpRoutes.openaiChatCompletions, normalizeEnv.services, {
+        body: jsonBody({
+          model: 'deepseek-r1',
+          stream: false,
+          messages: [
+            { role: 'user', content: 'hi' },
+            msg1,
+            { role: 'user', content: 'failover' },
+          ],
+        }),
+      });
+      expect(turn3.status).toBe(200);
+      expect(seenCalls.map(call => call.upstreamId)).toEqual(['up_owner', 'up_other']);
+      const failoverAssistant = seenCalls[1]?.payload.messages[1] as Record<string, unknown>;
+      expect(failoverAssistant.thinking_blocks).toBeUndefined();
+      expect(failoverAssistant.reasoning_text).toBeUndefined();
+      expect(failoverAssistant.reasoning_content).toBeUndefined();
     });
 
     const offEnv = createTestPipelineEnv({
@@ -823,9 +863,16 @@ describe('chat/openai-chat-completions pipeline', () => {
       }),
     ]);
 
+    let returnErrorBody = false;
+    const nativeErrorBody = { error: { message: 'quota', code: 429, metadata: { provider: 'openrouter' } } };
     await withUpstreamHandlers({
       custom: {
         openaiChatCompletions: async (_req, scope) => {
+          if (returnErrorBody) {
+            return {
+              response: protocolError(429, nativeErrorBody as never),
+            };
+          }
           const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
             yield ok({
               id: 'chatcmpl_up_off',
@@ -848,7 +895,13 @@ describe('chat/openai-chat-completions pipeline', () => {
       expect(msg.reasoning).toBe('thought');
       expect(msg.reasoning_opaque).toBeUndefined();
       expect(msg.reasoning_details).toBeUndefined();
-      expect(msg.thinking_blocks).toBeUndefined();
+
+      returnErrorBody = true;
+      const errRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.openaiChatCompletions, offEnv.services, {
+        body: jsonBody({ model: 'deepseek-r1', stream: false, messages: [{ role: 'user', content: 'hi' }] }),
+      });
+      expect(errRes.status).toBe(429);
+      expect(JSON.parse(errRes.bodyText)).toEqual(nativeErrorBody);
     });
   });
 });

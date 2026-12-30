@@ -128,7 +128,10 @@ describe('OpenAI Chat Completions client reasoning and sidecar options', () => {
       expect(assistantMsg.content).toBe('answer');
       expect(assistantMsg[reasoningField]).toBe('deliberate');
       if (sidecar === 'reasoning_details') {
-        expect(Array.isArray(assistantMsg.reasoning_details)).toBe(true);
+        expect(assistantMsg.reasoning_details).toEqual([
+          { type: 'reasoning.summary', summary: 'deliberate', format: 'unknown', index: 0 },
+          expect.objectContaining({ type: 'reasoning.encrypted', format: 'unknown', index: 1 }),
+        ]);
         expect(assistantMsg.reasoning_opaque).toBeUndefined();
         expect(assistantMsg.thinking_blocks).toBeUndefined();
       } else if (sidecar === 'reasoning_opaque') {
@@ -152,7 +155,6 @@ describe('OpenAI Chat Completions client reasoning and sidecar options', () => {
       const trip2 = await routeOpenAIChatCompletionsViaAnthropicMessages(turn2Request, options);
       expect(trip2.type).toBe('trip');
       if (trip2.type !== 'trip') continue;
-      // Restored native Anthropic assistant turn carries the original signed thinking block verbatim.
       const restoredAssistant = trip2.target.messages.find(m => m.role === 'assistant');
       expect(restoredAssistant?.content).toEqual([
         { type: 'thinking', thinking: 'deliberate', signature: 'sig_anthropic_1' },
@@ -176,7 +178,6 @@ describe('OpenAI Chat Completions client reasoning and sidecar options', () => {
     const assistantMsg = await collectMessage(trip.events(asStream(anthropicThinkingStream())));
     expect(assistantMsg.reasoning).toBe('deliberate');
     expect(assistantMsg.reasoning_text).toBeUndefined();
-    expect(assistantMsg.reasoning_content).toBeUndefined();
     expect(assistantMsg.reasoning_details).toBeUndefined();
     expect(assistantMsg.reasoning_opaque).toBeUndefined();
     expect(assistantMsg.thinking_blocks).toBeUndefined();

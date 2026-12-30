@@ -105,9 +105,9 @@ const isNonZeroCreated = (value: unknown): value is MaybeRaw<number> => {
   return numeric !== undefined && numeric !== 0;
 };
 
-const sameReasoningDetailKey = (key: 'id' | 'index' | 'format', left: unknown, right: unknown): boolean => {
+const sameJsonIndex = (left: unknown, right: unknown): boolean => {
   if (left === right) return true;
-  if (key === 'index' && isJsonNumber(left) && isJsonNumber(right)) {
+  if (isJsonNumber(left) && isJsonNumber(right)) {
     const leftInt = readSafeJsonInteger(left);
     const rightInt = readSafeJsonInteger(right);
     if (leftInt !== undefined && rightInt !== undefined) return leftInt === rightInt;
@@ -116,65 +116,68 @@ const sameReasoningDetailKey = (key: 'id' | 'index' | 'format', left: unknown, r
   return false;
 };
 
+interface ReasoningBlockAccumulationSpec {
+  readonly identityKeys: readonly ('id' | 'index' | 'format')[];
+  readonly mergeTextField: (block: Record<string, unknown>) => string | undefined;
+  readonly preserveSignatureType: string;
+}
+
 // OpenRouter streams text/summary fragments with repeated indices; encrypted
 // entries are complete opaque blocks and must remain separate.
 // https://github.com/OpenRouterTeam/ai-sdk-provider/blob/e96af18b188cd2df507a2ecdc8b0976856e1f3a0/src/chat/index.ts#L774-L819
-const accumulateReasoningDetails = (current: unknown, incoming: unknown): unknown => {
-  if (!Array.isArray(incoming)) return incoming;
-  const details: unknown[] = Array.isArray(current) ? current : [];
-  for (const detail of incoming) {
-    const previous = details.at(-1);
-    if (!isJsonObject(previous) || !isJsonObject(detail)
-      || previous.type !== detail.type
-      || detail.type !== 'reasoning.text' && detail.type !== 'reasoning.summary'
-      || (['id', 'index', 'format'] as const).some(key => previous[key] != null && detail[key] != null && !sameReasoningDetailKey(key, previous[key], detail[key]))) {
-      details.push(detail);
-      continue;
-    }
-    const field = detail.type === 'reasoning.text' ? 'text' : 'summary';
-    const previousText = previous[field];
-    const text = detail[field];
-    if (previousText != null && typeof previousText !== 'string' || text != null && typeof text !== 'string') {
-      details.push(detail);
-      continue;
-    }
-    const merged = { ...previous, ...detail };
-    if (typeof previousText === 'string') merged[field] = typeof text === 'string' ? previousText + text : previousText;
-    for (const key of ['id', 'index', 'format']) if (previous[key] != null && detail[key] == null) merged[key] = previous[key];
-    if (detail.type === 'reasoning.text' && typeof previous.signature === 'string' && previous.signature !== '') merged.signature = previous.signature;
-    details[details.length - 1] = merged;
-  }
-  return details;
+const REASONING_DETAIL_ACCUMULATION: ReasoningBlockAccumulationSpec = {
+  identityKeys: ['id', 'index', 'format'],
+  mergeTextField: block =>
+    block.type === 'reasoning.text' ? 'text' : block.type === 'reasoning.summary' ? 'summary' : undefined,
+  preserveSignatureType: 'reasoning.text',
 };
 
 // LiteLLM/Anthropic `thinking_blocks` stream text deltas in `thinking` blocks
 // while `redacted_thinking` entries are opaque blocks that must stay separate.
-// https://github.com/BerriAI/litellm/blob/cad87a900fbe8b99eba258e6ebb23f58225a8002/litellm/types/llms/openai.py#L646-L651
-const accumulateThinkingBlocks = (current: unknown, incoming: unknown): unknown => {
+// https://github.com/BerriAI/litellm/blob/cad87a900fbe8b99eba258e6ebb23f58225a8002/litellm/litellm_core_utils/streaming_chunk_builder_utils.py#L686-L742
+const THINKING_BLOCK_ACCUMULATION: ReasoningBlockAccumulationSpec = {
+  identityKeys: ['index'],
+  mergeTextField: block => (block.type === 'thinking' ? 'thinking' : undefined),
+  preserveSignatureType: 'thinking',
+};
+
+const accumulateReasoningBlocks = (
+  current: unknown,
+  incoming: unknown,
+  spec: ReasoningBlockAccumulationSpec,
+): unknown => {
   if (!Array.isArray(incoming)) return incoming;
   const blocks: unknown[] = Array.isArray(current) ? current : [];
   for (const block of incoming) {
     const previous = blocks.at(-1);
+    const field = isJsonObject(block) ? spec.mergeTextField(block) : undefined;
     if (
-      !isJsonObject(previous)
+      field === undefined
+      || !isJsonObject(previous)
       || !isJsonObject(block)
-      || previous.type !== 'thinking'
-      || block.type !== 'thinking'
-      || (previous.index != null && block.index != null && !sameReasoningDetailKey('index', previous.index, block.index))
+      || previous.type !== block.type
+      || spec.identityKeys.some(key =>
+        previous[key] != null
+        && block[key] != null
+        && (key === 'index' ? !sameJsonIndex(previous[key], block[key]) : previous[key] !== block[key]))
     ) {
       blocks.push(block);
       continue;
     }
-    const previousText = previous.thinking;
-    const text = block.thinking;
+    const previousText = previous[field];
+    const text = block[field];
     if ((previousText != null && typeof previousText !== 'string') || (text != null && typeof text !== 'string')) {
       blocks.push(block);
       continue;
     }
     const merged = { ...previous, ...block };
-    if (typeof previousText === 'string') merged.thinking = typeof text === 'string' ? previousText + text : previousText;
-    if (previous.index != null && block.index == null) merged.index = previous.index;
-    if (typeof previous.signature === 'string' && previous.signature !== '') merged.signature = previous.signature;
+    if (typeof previousText === 'string') merged[field] = typeof text === 'string' ? previousText + text : previousText;
+    for (const key of spec.identityKeys) {
+      if (previous[key] != null && block[key] == null) merged[key] = previous[key];
+    }
+    if (block.type === spec.preserveSignatureType && typeof previous.signature === 'string' && previous.signature !== '') {
+      merged.signature = previous.signature;
+    }
     blocks[blocks.length - 1] = merged;
   }
   return blocks;
@@ -300,8 +303,8 @@ export const createOpenAIChatCompletionsEventAccumulator = (): OpenAIChatComplet
       if (typeof delta.reasoning_opaque === 'string') choice.reasoningOpaque = delta.reasoning_opaque;
       if (typeof delta.refusal === 'string') choice.refusal = (choice.refusal ?? '') + delta.refusal;
       if (Array.isArray(delta.reasoning_items)) choice.reasoningItems.push(...delta.reasoning_items);
-      if (delta.reasoning_details != null) choice.reasoningDetails = accumulateReasoningDetails(choice.reasoningDetails, delta.reasoning_details);
-      if (delta.thinking_blocks != null) choice.thinkingBlocks = accumulateThinkingBlocks(choice.thinkingBlocks, delta.thinking_blocks);
+      if (delta.reasoning_details != null) choice.reasoningDetails = accumulateReasoningBlocks(choice.reasoningDetails, delta.reasoning_details, REASONING_DETAIL_ACCUMULATION);
+      if (delta.thinking_blocks != null) choice.thinkingBlocks = accumulateReasoningBlocks(choice.thinkingBlocks, delta.thinking_blocks, THINKING_BLOCK_ACCUMULATION);
       if (delta.function_call !== undefined) {
         const call = choice.functionCall ??= { name: '', arguments: '' };
         if (delta.function_call.name !== undefined) call.name = delta.function_call.name;

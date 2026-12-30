@@ -30,8 +30,8 @@ export interface TranslateOptions {
   // (defaults to `'reasoning_text'`).
   readonly openaiChatCompletionsReasoningTextField?: 'reasoning_text' | 'reasoning_content' | 'reasoning' | undefined;
   // Round-trip sidecar carrier emitted on translated OpenAI Chat Completions
-  // responses (defaults to `'reasoning_details'`; `'off'` suppresses sidecars
-  // and `reasoning_details` summary entries).
+  // responses (defaults to `'reasoning_details'`, the only mode that also emits
+  // `reasoning.summary` entries; `'off'` omits sidecars).
   readonly openaiChatCompletionsRoundTripSidecar?: 'reasoning_details' | 'reasoning_opaque' | 'thinking_blocks' | 'off' | undefined;
 }
 

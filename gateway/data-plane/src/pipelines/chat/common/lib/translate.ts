@@ -49,7 +49,7 @@ export const buildChatTranslateOptions = (
 };
 
 // Adapts `@floway-dev/translate`'s ProtocolFrame streaming trip across a
-// cross-space branch boundary. Per-attempt translation metadata (`targetApi`
+// target branch boundary. Per-attempt translation metadata (`targetApi`
 // and verbatim target-protocol error envelopes) returns through Space as
 // `upstreamTranslation` so `applyTranslationDumpStage` above
 // `runFailoverStage` stamps the dump collector solely for the winning
@@ -110,6 +110,10 @@ export const executePairwiseTranslation = async <
       upstreamTranslation: { targetApi },
       response: operationOk(head, translatedStream as ProtocolResponse<SourceOp>),
     };
+  }
+
+  if ((options.sourceApi as ChatTargetApi) === (options.targetApi as ChatTargetApi)) {
+    return targetRes as Omit<TargetRes, 'response'> & GatewayCoreOutput<SourceOp>;
   }
 
   return {

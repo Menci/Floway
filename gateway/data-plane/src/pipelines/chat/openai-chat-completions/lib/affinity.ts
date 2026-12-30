@@ -20,22 +20,42 @@ import type {
   OpenAIChatCompletionsEncryptedReasoningDetail,
   OpenAIChatCompletionsMessageEx,
   OpenAIChatCompletionsPayloadEx,
+  OpenAIChatCompletionsRedactedThinkingBlock,
 } from '@floway-dev/protocols/openai-chat-completions';
 import type { OpaqueBlobCompatibilityIdentity } from '@floway-dev/upstream-shared';
 
-export const isEncryptedReasoningDetail = (value: unknown): value is OpenAIChatCompletionsEncryptedReasoningDetail => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  return 'type' in value && value.type === 'reasoning.encrypted' && 'data' in value && typeof value.data === 'string';
-};
+export type OpenAIChatCompletionsArrayAffinityCarrierEntry =
+  | OpenAIChatCompletionsEncryptedReasoningDetail
+  | OpenAIChatCompletionsRedactedThinkingBlock;
 
-export interface OpenAIChatCompletionsRedactedThinkingBlock extends Record<string, unknown> {
-  type: 'redacted_thinking';
-  data: string;
+export interface OpenAIChatCompletionsArrayAffinityCarrier {
+  readonly field: 'reasoning_details' | 'thinking_blocks';
+  readonly entryType: OpenAIChatCompletionsArrayAffinityCarrierEntry['type'];
+  readonly domain: string;
+  readonly label: string;
 }
 
-export const isRedactedThinkingBlock = (value: unknown): value is OpenAIChatCompletionsRedactedThinkingBlock => {
+export const OPENAI_CHAT_COMPLETIONS_ARRAY_AFFINITY_CARRIERS: readonly OpenAIChatCompletionsArrayAffinityCarrier[] = [
+  {
+    field: 'reasoning_details',
+    entryType: 'reasoning.encrypted',
+    domain: 'openai-chat-completions.reasoning_details.reasoning.encrypted.data',
+    label: 'encrypted reasoning detail',
+  },
+  {
+    field: 'thinking_blocks',
+    entryType: 'redacted_thinking',
+    domain: 'openai-chat-completions.thinking_blocks.redacted_thinking.data',
+    label: 'redacted thinking block',
+  },
+];
+
+export const isArrayAffinityCarrierEntry = (
+  value: unknown,
+  entryType: OpenAIChatCompletionsArrayAffinityCarrier['entryType'],
+): value is OpenAIChatCompletionsArrayAffinityCarrierEntry => {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  return 'type' in value && value.type === 'redacted_thinking' && 'data' in value && typeof value.data === 'string';
+  return 'type' in value && value.type === entryType && 'data' in value && typeof value.data === 'string';
 };
 
 const REASONING_FIELDS = [
@@ -50,15 +70,11 @@ const REASONING_FIELDS = [
 const hasAssistantAffinityAnnotation = (message: OpenAIChatCompletionsMessageEx<TextValue>): boolean => {
   if (message.role !== 'assistant') return false;
   if (hasOpaqueBlobAffinity(message)) return true;
-  if (Array.isArray(message.reasoning_details) && message.reasoning_details.some(detail =>
-    isEncryptedReasoningDetail(detail) && hasOpaqueBlobAffinity(detail))) {
-    return true;
-  }
-  if (Array.isArray(message.thinking_blocks) && message.thinking_blocks.some(block =>
-    isRedactedThinkingBlock(block) && hasOpaqueBlobAffinity(block))) {
-    return true;
-  }
-  return false;
+  return OPENAI_CHAT_COMPLETIONS_ARRAY_AFFINITY_CARRIERS.some(({ field, entryType }) => {
+    const entries = message[field];
+    return Array.isArray(entries) && entries.some(entry =>
+      isArrayAffinityCarrierEntry(entry, entryType) && hasOpaqueBlobAffinity(entry));
+  });
 };
 
 export const unwrapOpenAIChatCompletionsAffinity = async <TText extends TextValue = string>(
@@ -68,8 +84,7 @@ export const unwrapOpenAIChatCompletionsAffinity = async <TText extends TextValu
   const locations: Array<{
     readonly index: number;
     readonly opaque: DecodedAffinityBlob | undefined;
-    readonly details: Map<number, DecodedAffinityBlob>;
-    readonly thinkingBlocks: Map<number, DecodedAffinityBlob>;
+    readonly arrays: Map<OpenAIChatCompletionsArrayAffinityCarrier, Map<number, DecodedAffinityBlob>>;
   }> = [];
   let hasOwned = false;
 
@@ -79,33 +94,20 @@ export const unwrapOpenAIChatCompletionsAffinity = async <TText extends TextValu
       ? await codec.unwrap(message.reasoning_opaque, 'openai-chat-completions.reasoning_opaque')
       : undefined;
     if (opaque?.kind === 'owned') hasOwned = true;
-    const details = new Map<number, DecodedAffinityBlob>();
-    if (Array.isArray(message.reasoning_details)) {
-      for (const [detailIndex, detail] of message.reasoning_details.entries()) {
-        if (!isEncryptedReasoningDetail(detail)) continue;
-        const decoded = await codec.unwrap(
-          detail.data,
-          'openai-chat-completions.reasoning_details.reasoning.encrypted.data',
-        );
+    const arrays = new Map<OpenAIChatCompletionsArrayAffinityCarrier, Map<number, DecodedAffinityBlob>>();
+    for (const carrier of OPENAI_CHAT_COMPLETIONS_ARRAY_AFFINITY_CARRIERS) {
+      const entries = message[carrier.field];
+      if (!Array.isArray(entries)) continue;
+      const decodedEntries = new Map<number, DecodedAffinityBlob>();
+      for (const [entryIndex, entry] of entries.entries()) {
+        if (!isArrayAffinityCarrierEntry(entry, carrier.entryType)) continue;
+        const decoded = await codec.unwrap(entry.data, carrier.domain);
         if (decoded.kind === 'owned') hasOwned = true;
-        details.set(detailIndex, decoded);
+        decodedEntries.set(entryIndex, decoded);
       }
+      if (decodedEntries.size > 0) arrays.set(carrier, decodedEntries);
     }
-    const thinkingBlocks = new Map<number, DecodedAffinityBlob>();
-    if (Array.isArray(message.thinking_blocks)) {
-      for (const [blockIndex, block] of message.thinking_blocks.entries()) {
-        if (!isRedactedThinkingBlock(block)) continue;
-        const decoded = await codec.unwrap(
-          block.data,
-          'openai-chat-completions.thinking_blocks.redacted_thinking.data',
-        );
-        if (decoded.kind === 'owned') hasOwned = true;
-        thinkingBlocks.set(blockIndex, decoded);
-      }
-    }
-    if (opaque !== undefined || details.size > 0 || thinkingBlocks.size > 0) {
-      locations.push({ index, opaque, details, thinkingBlocks });
-    }
+    if (opaque !== undefined || arrays.size > 0) locations.push({ index, opaque, arrays });
   }
 
   if (!hasOwned) {
@@ -120,45 +122,32 @@ export const unwrapOpenAIChatCompletionsAffinity = async <TText extends TextValu
     const location = locationsByMessage.get(index);
     if (location === undefined || message.role !== 'assistant') return message;
     const ownedOpaque = location.opaque?.kind === 'owned' ? location.opaque : undefined;
-    const hasOwnedDetails = [...location.details.values()].some(blob => blob.kind === 'owned');
-    const hasOwnedThinkingBlocks = [...location.thinkingBlocks.values()].some(blob => blob.kind === 'owned');
-    if (ownedOpaque === undefined && !hasOwnedDetails && !hasOwnedThinkingBlocks) return message;
+    const hasOwnedArrays = [...location.arrays.values()].some(entries =>
+      [...entries.values()].some(blob => blob.kind === 'owned'));
+    if (ownedOpaque === undefined && !hasOwnedArrays) return message;
 
     const next: OpenAIChatCompletionsAssistantMessageEx<TText> = ownedOpaque !== undefined
       ? withOpaqueBlobAffinity(message, { reasoning_opaque: toOpaqueBlobAffinity(ownedOpaque) })
       : { ...message };
-    if (hasOwnedDetails && Array.isArray(message.reasoning_details)) {
-      next.reasoning_details = message.reasoning_details.map((detail, detailIndex) => {
-        const decoded = location.details.get(detailIndex);
-        if (decoded?.kind !== 'owned' || !isEncryptedReasoningDetail(detail)) {
-          return detail;
+    for (const [carrier, decodedEntries] of location.arrays) {
+      const entries = message[carrier.field];
+      if (!Array.isArray(entries) || ![...decodedEntries.values()].some(blob => blob.kind === 'owned')) continue;
+      next[carrier.field] = entries.map((entry, entryIndex) => {
+        const decoded = decodedEntries.get(entryIndex);
+        if (decoded?.kind !== 'owned' || !isArrayAffinityCarrierEntry(entry, carrier.entryType)) {
+          return entry;
         }
-        return withOpaqueBlobAffinity(detail, { data: toOpaqueBlobAffinity(decoded) });
-      });
-    }
-    if (hasOwnedThinkingBlocks && Array.isArray(message.thinking_blocks)) {
-      next.thinking_blocks = message.thinking_blocks.map((block, blockIndex) => {
-        const decoded = location.thinkingBlocks.get(blockIndex);
-        if (decoded?.kind !== 'owned' || !isRedactedThinkingBlock(block)) {
-          return block;
-        }
-        return withOpaqueBlobAffinity(block, { data: toOpaqueBlobAffinity(decoded) });
+        return withOpaqueBlobAffinity(entry, { data: toOpaqueBlobAffinity(decoded) });
       });
     }
     return next;
   });
 
   const analysis = defineAffinityAnalysis([], candidate => {
-    const messages = locations.map(({ index, opaque, details, thinkingBlocks }) => {
-      const opaqueProjection = opaque === undefined ? undefined : projectOptionalAffinityBlob(opaque, candidate);
-      const detailProjections = new Map(
-        [...details].map(([detailIndex, blob]) => [detailIndex, projectOptionalAffinityBlob(blob, candidate)]),
-      );
-      const thinkingBlockProjections = new Map(
-        [...thinkingBlocks].map(([blockIndex, blob]) => [blockIndex, projectOptionalAffinityBlob(blob, candidate)]),
-      );
-      const projections = [...detailProjections.values(), ...thinkingBlockProjections.values()];
-      if (opaqueProjection !== undefined) projections.push(opaqueProjection);
+    const messages = locations.map(({ index, opaque, arrays }) => {
+      const projections = [...arrays.values()].flatMap(entries =>
+        [...entries.values()].map(blob => projectOptionalAffinityBlob(blob, candidate)));
+      if (opaque !== undefined) projections.push(projectOptionalAffinityBlob(opaque, candidate));
       const dropsReasoning = projections.some(isIncompatibleAffinityProjection);
       const message = payload.messages[index];
       const hasReasoning = message?.role === 'assistant' && REASONING_FIELDS.some(field => {
@@ -200,29 +189,22 @@ export const projectOpenAIChatCompletionsAffinityIngress = <TText extends TextVa
       ? undefined
       : projectOpaqueBlobForTarget(opaqueAffinity, target);
 
-    const detailActions = new Map<number, OpaqueBlobIngressAction>();
-    if (Array.isArray(message.reasoning_details)) {
-      for (const [detailIndex, detail] of message.reasoning_details.entries()) {
-        if (!isEncryptedReasoningDetail(detail)) continue;
-        const detailAffinity = readOpaqueBlobAffinitySlots(detail)?.data;
-        if (detailAffinity !== undefined) {
-          detailActions.set(detailIndex, projectOpaqueBlobForTarget(detailAffinity, target));
+    const arrayActions = new Map<OpenAIChatCompletionsArrayAffinityCarrier, Map<number, OpaqueBlobIngressAction>>();
+    for (const carrier of OPENAI_CHAT_COMPLETIONS_ARRAY_AFFINITY_CARRIERS) {
+      const entries = message[carrier.field];
+      if (!Array.isArray(entries)) continue;
+      const entryActions = new Map<number, OpaqueBlobIngressAction>();
+      for (const [entryIndex, entry] of entries.entries()) {
+        if (!isArrayAffinityCarrierEntry(entry, carrier.entryType)) continue;
+        const entryAffinity = readOpaqueBlobAffinitySlots(entry)?.data;
+        if (entryAffinity !== undefined) {
+          entryActions.set(entryIndex, projectOpaqueBlobForTarget(entryAffinity, target));
         }
       }
+      if (entryActions.size > 0) arrayActions.set(carrier, entryActions);
     }
 
-    const thinkingBlockActions = new Map<number, OpaqueBlobIngressAction>();
-    if (Array.isArray(message.thinking_blocks)) {
-      for (const [blockIndex, block] of message.thinking_blocks.entries()) {
-        if (!isRedactedThinkingBlock(block)) continue;
-        const blockAffinity = readOpaqueBlobAffinitySlots(block)?.data;
-        if (blockAffinity !== undefined) {
-          thinkingBlockActions.set(blockIndex, projectOpaqueBlobForTarget(blockAffinity, target));
-        }
-      }
-    }
-
-    const actions: OpaqueBlobIngressAction[] = [...detailActions.values(), ...thinkingBlockActions.values()];
+    const actions: OpaqueBlobIngressAction[] = [...arrayActions.values()].flatMap(entries => [...entries.values()]);
     if (opaqueAction !== undefined) actions.push(opaqueAction);
     const cleanAssistant = stripOpaqueBlobAffinity(message);
 
@@ -240,39 +222,23 @@ export const projectOpenAIChatCompletionsAffinityIngress = <TText extends TextVa
       delete next.reasoning_opaque;
     }
 
-    if (detailActions.size > 0 && Array.isArray(message.reasoning_details)) {
-      const reasoningDetails = message.reasoning_details.flatMap((detail, detailIndex) => {
-        const action = detailActions.get(detailIndex);
-        if (action === undefined) return [detail];
-        if (!isEncryptedReasoningDetail(detail)) {
-          throw new Error(`Recorded encrypted reasoning detail is missing at index ${detailIndex}`);
+    for (const [carrier, entryActions] of arrayActions) {
+      const entries = message[carrier.field];
+      if (!Array.isArray(entries)) continue;
+      const rewritten = entries.flatMap((entry, entryIndex) => {
+        const action = entryActions.get(entryIndex);
+        if (action === undefined) return [entry];
+        if (!isArrayAffinityCarrierEntry(entry, carrier.entryType)) {
+          throw new Error(`Recorded ${carrier.label} is missing at index ${entryIndex}`);
         }
-        const cleanDetail = stripOpaqueBlobAffinity(detail);
+        const cleanEntry = stripOpaqueBlobAffinity(entry);
         if (action.kind === 'remove') return [];
-        return [{ ...cleanDetail, data: action.value }];
+        return [{ ...cleanEntry, data: action.value }];
       });
-      if (reasoningDetails.length === 0) {
-        delete next.reasoning_details;
+      if (rewritten.length === 0) {
+        delete next[carrier.field];
       } else {
-        next.reasoning_details = reasoningDetails;
-      }
-    }
-
-    if (thinkingBlockActions.size > 0 && Array.isArray(message.thinking_blocks)) {
-      const thinkingBlocks = message.thinking_blocks.flatMap((block, blockIndex) => {
-        const action = thinkingBlockActions.get(blockIndex);
-        if (action === undefined) return [block];
-        if (!isRedactedThinkingBlock(block)) {
-          throw new Error(`Recorded redacted thinking block is missing at index ${blockIndex}`);
-        }
-        const cleanBlock = stripOpaqueBlobAffinity(block);
-        if (action.kind === 'remove') return [];
-        return [{ ...cleanBlock, data: action.value }];
-      });
-      if (thinkingBlocks.length === 0) {
-        delete next.thinking_blocks;
-      } else {
-        next.thinking_blocks = thinkingBlocks;
+        next[carrier.field] = rewritten;
       }
     }
 

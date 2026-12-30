@@ -158,12 +158,13 @@ export const collectOpenAIChatCompletionsReplayContents = (turn: OpenAIChatCompl
 export const verifyOpenAIChatCompletionsTurnDigest = createTurnDigestVerifier((turn: OpenAIChatCompletionsSourceAssistantTurn, version) =>
   version === 1 ? chatTurnDigestMaterialV1(turn) : chatTurnDigestMaterialV2(turn));
 
-// Our carriers match OpenRouter `reasoning_details` and LiteLLM/Anthropic `thinking_blocks`.
+// Indexed OpenRouter `reasoning_details` carrier.
 // https://openrouter.ai/docs/guides/best-practices/reasoning-tokens#reasoning-details-api-shape
-// https://github.com/BerriAI/litellm/blob/cad87a900fbe8b99eba258e6ebb23f58225a8002/litellm/types/llms/openai.py#L646-L651
 export const createOpenAIChatCompletionsSidecarDetails = (data: string): OpenAIChatCompletionsSidecarDetail[] =>
   [{ type: 'reasoning.encrypted', data, format: 'unknown', index: 1 }];
 
+// LiteLLM/Anthropic `thinking_blocks` carrier.
+// https://github.com/BerriAI/litellm/blob/cad87a900fbe8b99eba258e6ebb23f58225a8002/litellm/types/llms/openai.py#L653-L656
 export const createOpenAIChatCompletionsSidecarThinkingBlocks = (data: string): OpenAIChatCompletionsSidecarThinkingBlock[] =>
   [{ type: 'redacted_thinking', data }];
 

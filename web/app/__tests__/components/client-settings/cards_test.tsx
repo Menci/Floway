@@ -441,30 +441,116 @@ describe('ClientSettingsCards', () => {
     expect(statuses[1]).toBe('Matched: gpt-5.6-luna');
   });
 
-  it('applies and clears OpenAI Chat Completions client presets across all three settings', async () => {
+  it('supports overriding and reverting each OpenAI Chat Completions client setting individually', async () => {
     const { getDraft } = renderCards({
       parentLayers: {
-        global: { openaiChatCompletionsReasoningTextField: 'reasoning' },
+        global: {
+          openaiChatCompletionsReasoningTextField: 'reasoning_content',
+          openaiChatCompletionsRoundTripSidecar: 'thinking_blocks',
+          openaiChatCompletionsNormalizeSameProtocolReasoning: true,
+        },
       },
       scope: 'key',
     });
 
+    const fieldCombo = screen.getByRole('combobox', {
+      name: i18n.t('settings.client.openaiChatCompletionsReasoningTextField.title'),
+    });
+    expect(fieldCombo.textContent).toContain('reasoning_content (Global)');
+    fireEvent.click(fieldCombo);
+    fireEvent.click(await screen.findByRole('option', { name: 'reasoning' }));
+    expect(toClientSettingsOverrides(getDraft())).toEqual({
+      openaiChatCompletionsReasoningTextField: 'reasoning',
+    });
+    fireEvent.click(fieldCombo);
+    fireEvent.click(await screen.findByRole('option', { name: 'reasoning_content (Global)' }));
+    expect(toClientSettingsOverrides(getDraft())).toEqual({});
+
+    const sidecarCombo = screen.getByRole('combobox', {
+      name: i18n.t('settings.client.openaiChatCompletionsRoundTripSidecar.title'),
+    });
+    expect(sidecarCombo.textContent).toContain('thinking_blocks (Global)');
+    fireEvent.click(sidecarCombo);
+    fireEvent.click(await screen.findByRole('option', {
+      name: i18n.t('settings.client.openaiChatCompletionsRoundTripSidecar.options.off'),
+    }));
+    expect(toClientSettingsOverrides(getDraft())).toEqual({
+      openaiChatCompletionsRoundTripSidecar: 'off',
+    });
+    fireEvent.click(sidecarCombo);
+    fireEvent.click(await screen.findByRole('option', { name: 'thinking_blocks (Global)' }));
+    expect(toClientSettingsOverrides(getDraft())).toEqual({});
+
+    const normalizeCombo = screen.getByRole('combobox', {
+      name: i18n.t('settings.client.openaiChatCompletionsNormalizeSameProtocolReasoning.title'),
+    });
+    expect(normalizeCombo.textContent).toContain('On (Global)');
+    fireEvent.click(normalizeCombo);
+    fireEvent.click(await screen.findByRole('option', { name: 'Off' }));
+    expect(toClientSettingsOverrides(getDraft())).toEqual({
+      openaiChatCompletionsNormalizeSameProtocolReasoning: false,
+    });
+    fireEvent.click(normalizeCombo);
+    fireEvent.click(await screen.findByRole('option', { name: 'On (Global)' }));
+    expect(toClientSettingsOverrides(getDraft())).toEqual({});
+  });
+
+  it('applies and clears OpenAI Chat Completions client presets without touching unrelated overrides', async () => {
+    let changeCount = 0;
+    let latestDraft: ClientSettingsDraft = { randomizeUpstreams: true };
+
+    function Host() {
+      const [draft, setDraft] = useState<ClientSettingsDraft>(() => ({ randomizeUpstreams: true }));
+      return (
+        <ClientSettingsCards
+          disabled={false}
+          onChange={next => {
+            changeCount += 1;
+            latestDraft = next;
+            setDraft(next);
+          }}
+          parent={resolveClientSettings({
+            global: { openaiChatCompletionsReasoningTextField: 'reasoning' },
+          })}
+          savedEffectiveOpenAIResponsesRetentionSeconds={null}
+          scope="key"
+          value={draft}
+        />
+      );
+    }
+
+    renderInApp(
+      <OutcomeToastProvider>
+        <Host />
+      </OutcomeToastProvider>,
+    );
+
     const presetTrigger = screen.getByRole('button', {
       name: i18n.t('settings.client.openaiChatCompletionsPresets.trigger'),
     });
-    fireEvent.click(presetTrigger);
-    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'DeepSeek / Cherry Studio' }));
+    const deepseekLabel = i18n.t('settings.client.openaiChatCompletionsPresets.items.deepseek');
+    const clearLabel = i18n.t('settings.client.openaiChatCompletionsPresets.clear');
 
-    expect(toClientSettingsOverrides(getDraft())).toEqual({
+    fireEvent.click(presetTrigger);
+    expect(screen.queryByRole('menuitem', { name: clearLabel })).toBeNull();
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: deepseekLabel }));
+
+    expect(changeCount).toBe(1);
+    expect(toClientSettingsOverrides(latestDraft)).toEqual({
+      randomizeUpstreams: true,
       openaiChatCompletionsReasoningTextField: 'reasoning_content',
       openaiChatCompletionsRoundTripSidecar: 'reasoning_details',
       openaiChatCompletionsNormalizeSameProtocolReasoning: true,
     });
 
     fireEvent.click(presetTrigger);
-    fireEvent.click(await screen.findByRole('menuitem', {
-      name: i18n.t('settings.client.openaiChatCompletionsPresets.clear'),
-    }));
-    expect(toClientSettingsOverrides(getDraft())).toEqual({});
+    const activeItem = await screen.findByRole('menuitemradio', { name: deepseekLabel });
+    expect(activeItem.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(activeItem);
+    expect(changeCount).toBe(1);
+
+    fireEvent.click(presetTrigger);
+    fireEvent.click(await screen.findByRole('menuitem', { name: clearLabel }));
+    expect(toClientSettingsOverrides(latestDraft)).toEqual({ randomizeUpstreams: true });
   });
 });

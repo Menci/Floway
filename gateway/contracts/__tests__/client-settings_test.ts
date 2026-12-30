@@ -241,15 +241,15 @@ describe('client settings parsing and serialization', () => {
     expect(() => parseClientSettingsOverrides({ openaiChatCompletionsReasoningTextField: 'thinking' })).toThrow(TypeError);
     expect(() => parseClientSettingsOverrides({ openaiChatCompletionsRoundTripSidecar: 'none' })).toThrow(TypeError);
     expect(() => parseClientSettingsOverrides({ openaiChatCompletionsNormalizeSameProtocolReasoning: 'yes' })).toThrow(TypeError);
-    expect(parseClientSettingsOverrides({
-      openaiChatCompletionsReasoningTextField: 'reasoning_content',
-      openaiChatCompletionsRoundTripSidecar: 'thinking_blocks',
+    const chatReasoningOverrides = {
+      openaiChatCompletionsReasoningTextField: 'reasoning_content' as const,
+      openaiChatCompletionsRoundTripSidecar: 'thinking_blocks' as const,
       openaiChatCompletionsNormalizeSameProtocolReasoning: true,
-    })).toEqual({
-      openaiChatCompletionsReasoningTextField: 'reasoning_content',
-      openaiChatCompletionsRoundTripSidecar: 'thinking_blocks',
-      openaiChatCompletionsNormalizeSameProtocolReasoning: true,
-    });
+    };
+    expect(parseClientSettingsOverrides(chatReasoningOverrides)).toEqual(chatReasoningOverrides);
+    const serializedChatReasoning = serializeClientSettingsOverrides(chatReasoningOverrides);
+    expect(serializedChatReasoning).not.toBeNull();
+    expect(parseStoredClientSettingsOverrides(serializedChatReasoning!, 'key chat')).toEqual(chatReasoningOverrides);
     expect(() => parseClientSettingsOverrides({ codexAutoApprovalModels: 'codex-auto-review' })).toThrow(TypeError);
     for (const invalid of ['[', '', '   ', 'a)|(?:b']) {
       expect(isValidModelPattern(invalid)).toBe(false);

@@ -4,7 +4,11 @@ import {
   affinityIdentity,
   type AffinityEgressOptions,
 } from '../../common/index.ts';
-import { isEncryptedReasoningDetail, isRedactedThinkingBlock } from '../lib/affinity.ts';
+import {
+  isArrayAffinityCarrierEntry,
+  OPENAI_CHAT_COMPLETIONS_ARRAY_AFFINITY_CARRIERS,
+  type OpenAIChatCompletionsArrayAffinityCarrier,
+} from '../lib/affinity.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
 import type { OpenAIChatCompletionsRoundTripSidecar } from '@floway-dev/gateway-contracts';
 import { requireNonNegativeSafeJsonInteger } from '@floway-dev/json-shared';
@@ -60,32 +64,17 @@ const eventWithChoices = (
 const hasOptionalChunkFields = (event: OpenAIChatCompletionsStreamEvent): boolean =>
   Object.keys(event).some(key => !REQUIRED_CHUNK_KEYS.has(key));
 
-const wrapReasoningDetails = async (value: unknown, options: AffinityEgressOptions): Promise<unknown> => {
+const wrapArrayAffinityCarrier = async (
+  value: unknown,
+  carrier: OpenAIChatCompletionsArrayAffinityCarrier,
+  options: AffinityEgressOptions,
+): Promise<unknown> => {
   if (!Array.isArray(value)) return value;
-  return await Promise.all(value.map(async detail => {
-    if (!isEncryptedReasoningDetail(detail)) return detail;
+  return await Promise.all(value.map(async entry => {
+    if (!isArrayAffinityCarrierEntry(entry, carrier.entryType)) return entry;
     return {
-      ...detail,
-      data: await options.codec.wrap(
-        detail.data,
-        options.affinity,
-        'openai-chat-completions.reasoning_details.reasoning.encrypted.data',
-      ),
-    };
-  }));
-};
-
-const wrapThinkingBlocks = async (value: unknown, options: AffinityEgressOptions): Promise<unknown> => {
-  if (!Array.isArray(value)) return value;
-  return await Promise.all(value.map(async block => {
-    if (!isRedactedThinkingBlock(block)) return block;
-    return {
-      ...block,
-      data: await options.codec.wrap(
-        block.data,
-        options.affinity,
-        'openai-chat-completions.thinking_blocks.redacted_thinking.data',
-      ),
+      ...entry,
+      data: await options.codec.wrap(entry.data, options.affinity, carrier.domain),
     };
   }));
 };
@@ -97,10 +86,12 @@ const wrapOpenAIChatCompletionsAffinityEgress = <S>(
 ): Stream<OpenAIChatCompletionsStreamEventEx, OperationStreamError> =>
   createStream(scope, producer => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>> {
     const reader = producer.open(source);
-    const stampReasoningOpaque = options.sidecarMode !== 'thinking_blocks';
-    // One choice is one logical assistant element, so its carrier frame before
-    // finish_reason (or native completion when finish_reason is absent) is both
-    // the turn prefix and final opaque snapshot.
+    const synthesizeReasoningOpaque = options.sidecarMode !== 'thinking_blocks';
+    // When stamping `reasoning_opaque` (either wrapping an upstream-emitted
+    // opaque blob or synthesizing one when `synthesizeReasoningOpaque` holds),
+    // one choice is one logical assistant element, so its carrier frame before
+    // `finish_reason` (or native completion when `finish_reason` is absent) is
+    // both the turn prefix and final opaque snapshot.
     const choices = new Map<number, ChoiceState>();
     let lastEvent: OpenAIChatCompletionsStreamEvent | undefined;
     let failed = false;
@@ -136,26 +127,32 @@ const wrapOpenAIChatCompletionsAffinityEgress = <S>(
           choices.set(index, state);
 
           let delta: OpenAIChatCompletionsAssistantDeltaEx = sourceDelta as OpenAIChatCompletionsAssistantDeltaEx;
-          if (stampReasoningOpaque && Object.hasOwn(delta, 'reasoning_opaque')) {
+          if (Object.hasOwn(delta, 'reasoning_opaque')) {
             const { reasoning_opaque: opaque, ...rest } = delta;
-            if (typeof opaque === 'string') state.opaque = opaque;
-            delta = rest;
+            if (typeof opaque === 'string') {
+              state.opaque = opaque;
+              delta = rest;
+            } else if (synthesizeReasoningOpaque) {
+              delta = rest;
+            }
           }
-          if (Object.hasOwn(delta, 'reasoning_details')) {
-            delta = { ...delta, reasoning_details: await wrapReasoningDetails(delta.reasoning_details, options) };
-          }
-          if (Object.hasOwn(delta, 'thinking_blocks')) {
-            delta = { ...delta, thinking_blocks: await wrapThinkingBlocks(delta.thinking_blocks, options) };
+          for (const carrier of OPENAI_CHAT_COMPLETIONS_ARRAY_AFFINITY_CARRIERS) {
+            if (Object.hasOwn(delta, carrier.field)) {
+              delta = { ...delta, [carrier.field]: await wrapArrayAffinityCarrier(delta[carrier.field], carrier, options) };
+            }
           }
           const hasVisibleProjection = Object.keys(delta).length > 0 || Object.keys(choiceExtras).length > 0;
 
-          if (!isOpenAIChatCompletionsTerminalFinishReason(finishReason) || !stampReasoningOpaque) {
-            if (isOpenAIChatCompletionsTerminalFinishReason(finishReason)) {
-              state.finished = true;
-              visibleChoices.push({ index, ...choiceExtras, delta, finish_reason: finishReason } as StreamingChoice);
-            } else if (hasVisibleProjection) {
+          if (!isOpenAIChatCompletionsTerminalFinishReason(finishReason)) {
+            if (hasVisibleProjection) {
               visibleChoices.push({ index, ...choiceExtras, delta, finish_reason: null } as StreamingChoice);
             }
+            continue;
+          }
+
+          if (!synthesizeReasoningOpaque && state.opaque === undefined) {
+            state.finished = true;
+            visibleChoices.push({ index, ...choiceExtras, delta, finish_reason: finishReason } as StreamingChoice);
             continue;
           }
 
@@ -192,8 +189,10 @@ const wrapOpenAIChatCompletionsAffinityEgress = <S>(
       }
 
       if (producer.signal.aborted) return;
-      if (!failed && lastEvent !== undefined && stampReasoningOpaque) {
-        const unfinished = [...choices.entries()].filter(([, state]) => !state.finished);
+      if (!failed && lastEvent !== undefined) {
+        const unfinished = [...choices.entries()].filter(
+          ([, state]) => !state.finished && (synthesizeReasoningOpaque || state.opaque !== undefined),
+        );
         if (unfinished.length > 0) {
           const wrappedChoices = await Promise.all(unfinished.map(async ([index, state]) => {
             state.finished = true;
