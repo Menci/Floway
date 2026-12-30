@@ -10,9 +10,9 @@ export interface MeteredModelIdentity {
 
 // `chat`, `text_completion`, and `embeddings` are the OTel `gen_ai.operation.name`
 // well-known values we route; `image_generation`, `image_edit`, `rerank`,
-// `audio_transcription`, and `decision` are gateway-defined extensions for
-// concrete endpoints not covered by OTel. Extend only when a new route lands —
-// no wildcard string.
+// `audio_speech`, `audio_transcription`, and `decision` are gateway-defined
+// extensions for concrete endpoints not covered by OTel. Extend only when a
+// new route lands — no wildcard string.
 // OTel canonical set:
 // https://github.com/open-telemetry/semantic-conventions/blob/v1.37.0/docs/gen-ai/gen-ai-spans.md#gen_aioperationname
 const PERFORMANCE_OPERATIONS = [
@@ -22,6 +22,7 @@ const PERFORMANCE_OPERATIONS = [
   'image_generation',
   'image_edit',
   'rerank',
+  'audio_speech',
   'audio_transcription',
   'decision',
 ] as const;

@@ -22,7 +22,7 @@ import {
   upstreamSpace,
   type HttpTransportFailure,
   type OpenAIResponsesAction,
-  type OutboundHttpRawResponse,
+  type OutboundHttpResponse,
 } from '@floway-dev/upstream';
 import { stubUpstreamServices } from '@floway-dev/upstream/testing';
 
@@ -43,23 +43,23 @@ const runStage = async (args: {
     name: 'test:chatgpt-ensure-sse-content-type',
     spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
     request: { action: required },
-    response: { 'outbound.http.raw': required },
+    response: { 'outbound.http.response': required },
     stages: [
       chatgptOpenAIResponsesEnsureSseContentTypeStage,
       defineTerminal({
         name: 'test:emit-raw',
         response: {
-          'outbound.http.raw': required<Result<OutboundHttpRawResponse, HttpTransportFailure>>(),
+          'outbound.http.response': required<Result<OutboundHttpResponse, HttpTransportFailure>>(),
         },
         execute: async (_req, scope) => {
           if (args.transportFailure !== undefined) {
-            return { 'outbound.http.raw': err(args.transportFailure) };
+            return { 'outbound.http.response': err(args.transportFailure) };
           }
           const bodyStream = createStream<Result<Uint8Array, HttpTransportFailure>>(scope, () => (async function* () {
             yield ok(textEncoder.encode('data: ok\n\n'));
           })());
           return {
-            'outbound.http.raw': carryResources(
+            'outbound.http.response': carryResources(
               ok({
                 head: { status: args.status ?? 200, headers: args.headers ?? [] },
                 body: bodyStream,
@@ -74,7 +74,7 @@ const runStage = async (args: {
 
   const result = await runPipeline(pipeline, { action: args.action ?? 'generate' }, stubUpstreamServices(), {
     onResponse: async (res, host) => {
-      const raw = res['outbound.http.raw'];
+      const raw = res['outbound.http.response'];
       if (raw.ok) {
         observedStatus = raw.value.head.status;
         observedHeaders = raw.value.head.headers;
@@ -142,7 +142,7 @@ describe('chatgptOpenAIResponsesEnsureSseContentTypeStage', () => {
 
     const failure: HttpTransportFailure = { kind: 'transport', error: new Error('reset') };
     const failed = await runStage({ transportFailure: failure });
-    expect(failed.result.response['outbound.http.raw']).toEqual(err(failure));
+    expect(failed.result.response['outbound.http.response']).toEqual(err(failure));
 
     const compactAbsent = await runStage({
       action: 'compact',

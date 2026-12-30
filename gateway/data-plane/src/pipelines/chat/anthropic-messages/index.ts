@@ -5,7 +5,6 @@ import {
   createResolveCandidatesStage,
   createStampResponseIdStage,
   defineHttpRoute,
-  encodeHttpStage,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -61,7 +60,6 @@ export const anthropicMessagesRoute = defineHttpRoute(
     stages: [
       createReadHttpRequestStage(ANTHROPIC_MESSAGES_PAYLOAD_SPILL_SCHEMA),
       parseAnthropicMessagesHttpStage,
-      encodeHttpStage,
       encodeAnthropicMessagesResponseStage,
       createInboundEarlyStreamStage('anthropicMessages', {
         toErrorEvent: operationErrorToAnthropicMessagesErrorEvent,

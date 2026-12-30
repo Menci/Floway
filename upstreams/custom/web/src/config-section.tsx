@@ -26,6 +26,7 @@ import {
   RetentionDurationControl,
   Switch,
   SwitchSetting,
+  TruncationTooltip,
   TWO_COLUMN_FORM_CLASS,
   type RetentionValue,
 } from '@floway-dev/web-ui';
@@ -256,7 +257,16 @@ export function CustomApiPaths({ readOnly }: { readOnly: boolean }) {
               key={path}
               name={`config.pathOverrides.${path}`}
               render={({ field }) => (
-                <Field className="min-w-0" label={{ children: <span className="block truncate" title={label}>{label}</span> }}>
+                <Field
+                  className="min-w-0"
+                  label={{
+                    children: (
+                      <TruncationTooltip content={label} relationship="label">
+                        {ref => <span className="block truncate" ref={ref}>{label}</span>}
+                      </TruncationTooltip>
+                    ),
+                  }}
+                >
                   <Input
                     className="!w-full font-mono"
                     name={field.name}

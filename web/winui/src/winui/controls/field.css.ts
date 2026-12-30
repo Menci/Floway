@@ -29,9 +29,12 @@ export const fieldSuccessIconAtom = 'ffmvakt';
 export const fieldCss = `
 /* Keep header and control at their intrinsic sizes so mixed controls retain the
    same 8px header gap when a parent grid stretches the Field to a taller
-   sibling. */
+   sibling, and give the single grid track a zero minimum so labels with
+   min-width: 0 and max-width: 100% truncate cleanly within narrow grid
+   columns. */
 .fui-Field.fui-Field:not(.${fieldHorizontalRootAtom}) {
   align-content: start;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 /* WinUI gives a header no vertical padding and a flat 8px gap, where Fluent
@@ -49,6 +52,8 @@ export const fieldCss = `
 .fui-Field:not(.${fieldHorizontalRootAtom}) > .fui-Field__label.fui-Field__label {
   padding-block: 0;
   margin-block-end: 8px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* The header's disabled step, which Fluent does not state: its Field passes the

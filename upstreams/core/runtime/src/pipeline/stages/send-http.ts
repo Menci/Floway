@@ -3,7 +3,7 @@ import {
   abortedHttpTransportFailure,
   type HttpTransportFailure,
 } from '../../http/types.ts';
-import type { OutboundHttpRawResponse } from '../http.ts';
+import type { OutboundHttpResponse } from '../http.ts';
 import type { UpstreamServices } from '../space.ts';
 import { HttpTransportError } from '@floway-dev/http';
 import {
@@ -36,12 +36,12 @@ export const sendHttpStage = defineTerminal({
     upstream: required<UpstreamSnapshot>(),
   },
   response: {
-    'outbound.http.raw': required<Result<OutboundHttpRawResponse, HttpTransportFailure>>(),
+    'outbound.http.response': required<Result<OutboundHttpResponse, HttpTransportFailure>>(),
     'outbound.dialStartedAt': optional<number>(),
   },
   execute: async (req, scope) => {
     if (scope.signal.aborted) {
-      return { 'outbound.http.raw': err(abortedHttpTransportFailure(scope.signal)) };
+      return { 'outbound.http.response': err(abortedHttpTransportFailure(scope.signal)) };
     }
     const attemptRetention = scope.services.attemptRetention;
     attemptRetention?.arm();
@@ -62,7 +62,7 @@ export const sendHttpStage = defineTerminal({
     if (!sent.ok) {
       attemptRetention?.disarm();
       return {
-        'outbound.http.raw': err(sent.error),
+        'outbound.http.response': err(sent.error),
         ...(sent.dialStartedAt === undefined ? {} : { 'outbound.dialStartedAt': sent.dialStartedAt }),
       };
     }
@@ -74,7 +74,7 @@ export const sendHttpStage = defineTerminal({
         attemptRetention?.disarm();
       }
       return {
-        'outbound.http.raw': ok({ head: sent.head, body: null }),
+        'outbound.http.response': ok({ head: sent.head, body: null }),
         'outbound.dialStartedAt': sent.dialStartedAt,
       };
     }
@@ -181,7 +181,7 @@ export const sendHttpStage = defineTerminal({
     });
 
     return {
-      'outbound.http.raw': carryResources(ok({ head: sent.head, body }), body),
+      'outbound.http.response': carryResources(ok({ head: sent.head, body }), body),
       'outbound.dialStartedAt': sent.dialStartedAt,
     };
   },

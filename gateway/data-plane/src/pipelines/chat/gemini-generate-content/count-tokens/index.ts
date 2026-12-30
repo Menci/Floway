@@ -3,7 +3,6 @@ import {
   createEncodeProtocolResponseStage,
   createReadHttpRequestStage,
   createResolveCandidatesStage,
-  encodeHttpStage,
   gatewaySpace,
   INBOUND_HTTP_RESPONSE,
   runFailoverStage,
@@ -55,7 +54,6 @@ export const geminiGenerateContentCountTokensPipeline = compose({
   stages: [
     createReadHttpRequestStage(GEMINI_COUNT_TOKENS_PAYLOAD_SPILL_SCHEMA),
     parseGeminiGenerateContentCountTokensHttpStage,
-    encodeHttpStage,
     encodeGeminiGenerateContentCountTokensResponseStage,
     createResolveCandidatesStage({
       kind: 'generation',
