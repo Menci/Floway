@@ -17,7 +17,7 @@ const buildManifest = (overrides: Record<string, unknown> = {}) => ({
     hostContractEpoch: HOST_CONTRACT_EPOCH,
   },
   contributions: {
-    upstreams: [{ kind: 'acme', displayName: 'Acme' }],
+    upstreams: [{ kind: 'acme-plugin:acme', displayName: 'Acme' }],
   },
   server: { entry: 'server/index.mjs' },
   web: {
@@ -111,8 +111,11 @@ describe('unpackAndAuditPluginArchive', () => {
     }
   });
 
-  test('reports UNSUPPORTED_MANIFEST_SCHEMA as incompatible with manifestJson and identity when valid, or rejected otherwise', async () => {
-    const rawManifestText = JSON.stringify(buildManifest({ schemaVersion: 99 }));
+  test('reports UNSUPPORTED_MANIFEST_SCHEMA as incompatible with manifestJson and identity when valid (including v1 archives), or rejected otherwise', async () => {
+    const rawManifestText = JSON.stringify(buildManifest({
+      schemaVersion: 1,
+      contributions: { upstreams: [{ kind: 'acme', displayName: 'Acme' }] },
+    }));
     const validIdentityBytes = packZip({
       'manifest.json': rawManifestText,
       'server/index.mjs': VALID_SERVER_SOURCE,

@@ -4,8 +4,12 @@ import type {
   WebPluginContributionDriver,
 } from './contribution-driver';
 import type { PluginDiagnosticItem } from '@floway-dev/gateway-plugins-shared';
-import type { UpstreamKind } from '@floway-dev/upstream-shared';
 import {
+  isNamespacedUpstreamKind,
+  type UpstreamKind,
+} from '@floway-dev/upstream-shared';
+import {
+  upstreamVendorLocaleNamespace,
   upstreamWebRegistry,
   type AnyUpstreamWebRegistration,
 } from '@floway-dev/upstream-web';
@@ -71,7 +75,19 @@ export const createUpstreamContributionDriver = (
     bundle: Readonly<Record<string, unknown>>,
     overwrite: boolean,
   ): void => {
+    let touchedNamespaced = false;
     for (const kind of kinds) {
+      if (isNamespacedUpstreamKind(kind)) {
+        i18n.addResourceBundle(
+          language,
+          upstreamVendorLocaleNamespace(kind),
+          structuredClone(bundle),
+          true,
+          overwrite,
+        );
+        touchedNamespaced = true;
+        continue;
+      }
       snapshotBaselineOnce(language, kind);
       i18n.addResourceBundle(
         language,
@@ -81,9 +97,19 @@ export const createUpstreamContributionDriver = (
         overwrite,
       );
     }
+    if (touchedNamespaced) {
+      refreshTranslations();
+    }
   };
 
   const restoreLocaleKind = (language: string, kind: string): boolean => {
+    if (isNamespacedUpstreamKind(kind)) {
+      const ns = upstreamVendorLocaleNamespace(kind);
+      if (!i18n.hasResourceBundle(language, ns)) return false;
+      i18n.removeResourceBundle(language, ns);
+      return true;
+    }
+
     const byKind = baselineLocales.get(language);
     if (byKind === undefined || !byKind.has(kind)) return false;
     const baseline = byKind.get(kind)!;
@@ -129,7 +155,7 @@ export const createUpstreamContributionDriver = (
         if (remainingOwner !== null) {
           applyLocaleToKinds(language, [kind], remainingOwner.bundle, remainingOwner.overwrite);
           changed = true;
-        } else {
+        } else if (!isNamespacedUpstreamKind(kind)) {
           const byKind = baselineLocales.get(language);
           byKind?.delete(kind);
           if (byKind?.size === 0) {
@@ -149,10 +175,24 @@ export const createUpstreamContributionDriver = (
     type: 'upstreams',
 
     createSetupSession(pluginId, entry) {
+      const declaredByKind = new Map(
+        (entry.contributions.upstreams ?? []).map(upstream => [upstream.kind, upstream]),
+      );
       const staged: AnyUpstreamWebRegistration[] = [];
       return {
         contextMethods: {
           registerUpstream: (registration: AnyUpstreamWebRegistration) => {
+            const declared = declaredByKind.get(registration.kind);
+            if (declared === undefined) {
+              throw new Error(
+                `Plugin "${pluginId}" registered upstream kind "${registration.kind}" which is not declared in manifest.json contributions.upstreams.`,
+              );
+            }
+            if (declared.overridesBuiltin === true && !upstreamWebRegistry.isBuiltin(registration.kind)) {
+              throw new Error(
+                `Upstream "${registration.kind}" declared overridesBuiltin: true, but Floway has no built-in upstream with that kind.`,
+              );
+            }
             staged.push(registration);
           },
         },
@@ -217,7 +257,7 @@ export const createUpstreamContributionDriver = (
       const declared = entry.contributions.upstreams ?? [];
       const degradedKinds: string[] = [];
       for (const upstream of declared) {
-        if (!upstreamWebRegistry.isBuiltin(upstream.kind)) {
+        if (!(upstream.overridesBuiltin === true && upstreamWebRegistry.isBuiltin(upstream.kind))) {
           upstreamWebRegistry.setDegradedFallback(
             deps.createDegradedRegistration(upstream.kind, upstream.displayName, diagnostics),
           );

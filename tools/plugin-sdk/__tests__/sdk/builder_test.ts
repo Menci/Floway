@@ -240,4 +240,88 @@ describe('buildPluginArchive & checkPluginArchive', () => {
       }),
     ]);
   }, 30_000);
+
+  test('enforces bidirectional internalHostModules declarations at build time and check time', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'floway-builder-internal-tier-'));
+    try {
+      mkdirSync(join(root, 'src/server'), { recursive: true });
+      writeFileSync(
+        join(root, 'src/server/index.ts'),
+        "import { fetchOnStream } from '@floway-dev/http';\nexport const setup = () => fetchOnStream;\n",
+        'utf8',
+      );
+
+      const writeConfig = (internalHostModules?: string) => {
+        writeFileSync(
+          join(root, 'floway.plugin.ts'),
+          [
+            "import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';",
+            'export default defineFlowayPlugin({',
+            "  id: 'acme.internal-tier',",
+            "  name: 'Acme Internal Tier',",
+            "  version: '0.1.0',",
+            ...(internalHostModules !== undefined ? [`  internalHostModules: ${internalHostModules},`] : []),
+            '  contributions: {},',
+            "  server: { entry: './src/server/index.ts' },",
+            '});',
+            '',
+          ].join('\n'),
+          'utf8',
+        );
+      };
+
+      // Importing an internal host module without declaring it must fail the build.
+      writeConfig();
+      await expect(buildPluginArchive({
+        configPath: join(root, 'floway.plugin.ts'),
+        writeArchive: false,
+      })).rejects.toThrow(/@floway-dev\/http.*internalHostModules\.server/s);
+
+      // Declaring an unused internal host module must fail the build.
+      writeConfig("{ server: ['@floway-dev/http', '@floway-dev/platform'] }");
+      await expect(buildPluginArchive({
+        configPath: join(root, 'floway.plugin.ts'),
+        writeArchive: false,
+      })).rejects.toThrow(/unused.*@floway-dev\/platform/is);
+
+      // Declaring a standard host module inside internalHostModules must fail config validation.
+      writeConfig("{ server: ['@floway-dev/pipeline'] }");
+      await expect(buildPluginArchive({
+        configPath: join(root, 'floway.plugin.ts'),
+        writeArchive: false,
+      })).rejects.toThrow(/standard module and must not be listed in internalHostModules\.server/);
+
+      // Declaring the exact internal module succeeds and passes checkPluginArchive.
+      writeConfig("{ server: ['@floway-dev/http'] }");
+      const built = await buildPluginArchive({
+        configPath: join(root, 'floway.plugin.ts'),
+        writeArchive: false,
+      });
+      expect(built.manifest.internalHostModules).toEqual({
+        server: ['@floway-dev/http'],
+      });
+      const checked = await checkPluginArchive(built.archiveBytes);
+      expect(checked.ok).toBe(true);
+      expect(checked.diagnostics).toEqual([]);
+
+      // Stripping internalHostModules from a built archive fails checkPluginArchive with UNDECLARED_INTERNAL_HOST_MODULE.
+      const entries = unzipSync(built.archiveBytes);
+      const { internalHostModules: _stripped, ...manifestWithoutInternal } = built.manifest;
+      const tamperedCheck = await checkPluginArchive(zipSync({
+        ...entries,
+        'manifest.json': strToU8(JSON.stringify(manifestWithoutInternal)),
+      }));
+      expect(tamperedCheck.ok).toBe(false);
+      expect(tamperedCheck.diagnostics).toEqual([
+        expect.objectContaining({
+          side: 'server',
+          severity: 'error',
+          code: 'UNDECLARED_INTERNAL_HOST_MODULE',
+          packageName: '@floway-dev/http',
+        }),
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

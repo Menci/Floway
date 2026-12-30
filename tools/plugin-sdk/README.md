@@ -6,6 +6,8 @@ SDK, host ABI fingerprint generator, offline archive verifier, scaffolder, self-
 
 > **Plugins ALWAYS adapt to the host; the host may freely break plugin compatibility at any time without backwards-compatibility shims.**
 
+Whitelisted host modules are explicitly classified into two levels (`HOST_SERVER_MODULE_LEVELS` / `HOST_WEB_MODULE_LEVELS`): `standard` (recommended lower-friction surface — still without stability or backwards-compatibility guarantees) and `internal` (deeper host implementation modules that require explicit per-specifier opt-in via `internalHostModules` in `floway.plugin.ts`). Contributed third-party upstream kinds are namespaced as `<pluginId>:<slug>`; bare built-in slugs require explicit `overridesBuiltin: true`.
+
 `@floway-dev/plugin-sdk` fingerprints every exported TypeScript symbol of every whitelisted host module (`HOST_COMPAT_TABLE` in `gateway/plugins/shared/src/host-compat.generated.ts`, plus the full TS ABI table in packaged `host-compat.json`), stamps each compiled `.flwplg` manifest with the exact hashes of the runtime symbols it imports, and lets both the CLI checker and the running Floway host surface precise symbol-level diagnostics when a plugin must be updated and rebuilt.
 
 ## Layout

@@ -15,6 +15,7 @@ import type {
 import type {
   PluginDiagnosticItem,
   PluginManifest,
+  PluginUpstreamContribution,
   PluginUsageRef,
 } from '@floway-dev/gateway-plugins-shared';
 import type { Repo } from '@floway-dev/gateway-repo';
@@ -194,7 +195,7 @@ interface StagedSingleRegistration {
 const stageSingleRegistration = (
   pluginId: string,
   rawReg: unknown,
-  declaredKinds: ReadonlySet<string>,
+  declaredByKind: ReadonlyMap<string, PluginUpstreamContribution>,
   seenKinds: Set<string>,
 ): StagedSingleRegistration => {
   if (!isValidRegistrationShape(rawReg)) {
@@ -213,7 +214,8 @@ const stageSingleRegistration = (
   }
 
   const { kind } = rawReg;
-  if (!declaredKinds.has(kind)) {
+  const declared = declaredByKind.get(kind);
+  if (declared === undefined) {
     return {
       diagnostics: [{
         side: 'server',
@@ -237,6 +239,18 @@ const stageSingleRegistration = (
     };
   }
   seenKinds.add(kind);
+
+  if (declared.overridesBuiltin === true && !upstreamRegistry.isBuiltin(kind)) {
+    return {
+      diagnostics: [{
+        side: 'server',
+        severity: 'error',
+        code: 'CONTRIBUTION_ACTIVATION_FAILED',
+        message: `Upstream "${kind}" declared overridesBuiltin: true, but Floway has no built-in upstream with that kind.`,
+        detail: kind,
+      }],
+    };
+  }
 
   const activeOwner = upstreamRegistry.getPluginOwner(kind);
   if (activeOwner !== null && activeOwner !== pluginId) {
@@ -287,14 +301,14 @@ const stagePluginUpstreams = (
   registrations: readonly AnyUpstreamControlPlaneRegistration[],
 ) => {
   const declaredUpstreams = manifest.contributions.upstreams ?? [];
-  const declaredKinds = new Set(declaredUpstreams.map(entry => entry.kind));
+  const declaredByKind = new Map(declaredUpstreams.map(entry => [entry.kind, entry]));
 
   const diagnostics: PluginDiagnosticItem[] = [];
   const healthyRegistrations: AnyUpstreamControlPlaneRegistration[] = [];
   const seenKinds = new Set<string>();
 
   for (const rawReg of registrations) {
-    const staged = stageSingleRegistration(pluginId, rawReg, declaredKinds, seenKinds);
+    const staged = stageSingleRegistration(pluginId, rawReg, declaredByKind, seenKinds);
     diagnostics.push(...staged.diagnostics);
     if (staged.registration !== undefined) {
       healthyRegistrations.push(staged.registration);
@@ -333,10 +347,11 @@ export class UpstreamPluginDriver implements PluginContributionDriver<Pick<Repo,
 
     for (const [pluginId, manifest] of manifests) {
       usageByPluginId.set(pluginId, []);
-      // Built-in kinds fall back to the host registration when an overriding
-      // plugin is disabled or uninstalled, so they never block uninstall/update.
+      // Built-in overrides fall back to the host registration when disabled or
+      // uninstalled, so only explicit overrides of an existing built-in skip
+      // uninstall/update usage locks.
       for (const entry of manifest.contributions.upstreams ?? []) {
-        if (upstreamRegistry.isBuiltin(entry.kind)) continue;
+        if (entry.overridesBuiltin === true && upstreamRegistry.isBuiltin(entry.kind)) continue;
         let owners = pluginIdsByKind.get(entry.kind);
         if (owners === undefined) {
           owners = [];

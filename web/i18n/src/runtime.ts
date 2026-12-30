@@ -95,6 +95,9 @@ export const initI18n = (options: InitI18nOptions): Promise<typeof i18n> => {
     lng: defaultLanguage,
     fallbackLng: language,
     supportedLngs: [...supportedLanguages],
+    // Disable inline `ns:key` parsing so colons in namespaced plugin keys
+    // never split into accidental namespaces; namespaces are passed explicitly.
+    nsSeparator: false,
     interpolation: {
       escapeValue: false,
       alwaysFormat: true,
@@ -131,6 +134,7 @@ export const initTestI18n = (
     lng: defaultLanguage,
     fallbackLng: defaultLanguage,
     supportedLngs: [...supportedLanguages],
+    nsSeparator: false,
     interpolation: {
       escapeValue: false,
       alwaysFormat: true,

@@ -90,7 +90,7 @@ export const evaluateWebStatus = (
   if (manifest.web === undefined) {
     return { status: 'not-provided', diagnostics: [] };
   }
-  const diagnostics = evaluateHostCompatSide('web', manifest.hostCompat, hostCompatTable);
+  const diagnostics = evaluateHostCompatSide('web', manifest.hostCompat, hostCompatTable, manifest.internalHostModules);
   if (!enabled) {
     return { status: 'disabled', diagnostics };
   }
@@ -112,7 +112,7 @@ const reconcileStoredServerStatus = (
     return { status: 'not-provided', diagnostics: [] };
   }
 
-  const liveStaticDiags = evaluateHostCompatSide('server', manifest.hostCompat, hostCompatTable);
+  const liveStaticDiags = evaluateHostCompatSide('server', manifest.hostCompat, hostCompatTable, manifest.internalHostModules);
 
   if (!record.enabled) {
     return { status: 'disabled', diagnostics: liveStaticDiags };
@@ -122,7 +122,7 @@ const reconcileStoredServerStatus = (
     return { status: 'incompatible', diagnostics: liveStaticDiags };
   }
 
-  const currentFingerprint = computeServerCompatFingerprint(manifest.hostCompat, hostCompatTable);
+  const currentFingerprint = computeServerCompatFingerprint(manifest.hostCompat, hostCompatTable, manifest.internalHostModules);
   if (record.serverStatus !== null && record.serverCompatFingerprint === currentFingerprint) {
     const persistedServerDiags = parsePersistedDiagnostics(record.serverDiagnosticsJson)
       .filter(item => item.side === 'server');
@@ -229,10 +229,10 @@ export const buildStoredReport = (
   if (record.archiveIncompatible) {
     const persisted = parsePersistedDiagnostics(record.archiveDiagnosticsJson);
     const liveWebDiags = manifest.web !== undefined
-      ? evaluateHostCompatSide('web', manifest.hostCompat, hostCompatTable)
+      ? evaluateHostCompatSide('web', manifest.hostCompat, hostCompatTable, manifest.internalHostModules)
       : [];
     const liveServerDiags = manifest.server !== undefined
-      ? evaluateHostCompatSide('server', manifest.hostCompat, hostCompatTable)
+      ? evaluateHostCompatSide('server', manifest.hostCompat, hostCompatTable, manifest.internalHostModules)
       : [];
     const diagnostics = mergePluginDiagnostics([...liveWebDiags, ...liveServerDiags], persisted);
     return buildArchiveIncompatibleReport(record, manifest, diagnostics, inUse);

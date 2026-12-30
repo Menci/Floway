@@ -21,6 +21,7 @@ export {
 export {
   defineUpstreamWebRegistration,
   registerUpstreamWebRegistrations,
+  upstreamVendorLocaleNamespace,
   upstreamWebRegistry,
   type AnyUpstreamWebRegistration,
   type UpstreamDecisionTargetSpec,

@@ -579,9 +579,14 @@ export const lazyPostAuthFourPluginsNoStarvationInWorkerd = {
     await fetchSubject(env, '/__test/plugin-queries?fail=0');
 
     // 2. Install & configure 4 third-party plugins while `maxActiveServerPlugins: 2`.
-    const fourKinds = ['acme', 'beta', 'gamma', 'delta'] as const;
-    for (const kind of fourKinds) {
-      const report = await uploadPlugin(env, archives[kind]!);
+    const fourPlugins = [
+      { key: 'acme', kind: 'example.acme:acme' },
+      { key: 'beta', kind: 'example.beta:beta' },
+      { key: 'gamma', kind: 'example.gamma:gamma' },
+      { key: 'delta', kind: 'example.delta:delta' },
+    ] as const;
+    for (const plugin of fourPlugins) {
+      const report = await uploadPlugin(env, archives[plugin.key]!);
       assert.equal(report.status, 'active');
       assert.equal(report.serverStatus, 'standby');
     }
@@ -592,27 +597,27 @@ export const lazyPostAuthFourPluginsNoStarvationInWorkerd = {
 
     const apiKey = await createApiKey(env, 'workerd-four-plugins-key');
 
-    for (let i = 0; i < fourKinds.length; i += 1) {
-      const kind = fourKinds[i]!;
+    for (let i = 0; i < fourPlugins.length; i += 1) {
+      const plugin = fourPlugins[i]!;
       const created = await fetchSubject(env, '/api/upstreams', {
         method: 'POST',
         headers: adminHeaders({ 'content-type': 'application/json' }),
         body: JSON.stringify({
-          kind,
-          name: `Workerd ${kind}`,
+          kind: plugin.kind,
+          name: `Workerd ${plugin.key}`,
           hue: 45 + i * 60,
           enabled: true,
           proxy_fallback_list: [{ id: 'direct_fetch', enabled: true }],
-          config: { baseUrl: `https://${kind}.workerd.test/v1`, apiKey: `sk-${kind}` },
+          config: { baseUrl: `https://${plugin.key}.workerd.test/v1`, apiKey: `sk-${plugin.kind}` },
           manual_models: [
             {
-              upstreamModelId: `${kind}-chat`,
+              upstreamModelId: `${plugin.key}-chat`,
               endpoints: { openaiChatCompletions: {} },
             },
           ],
         }),
       });
-      assert.equal(created.status, 201, `${kind} create failed: ${created.text}`);
+      assert.equal(created.status, 201, `${plugin.kind} create failed: ${created.text}`);
       ({ data: state } = await fetchSubjectJson<{ activePlugins: string[] }>(env, '/__test/state'));
       assert.ok(state.activePlugins.length <= 2, `active plugins exceeded cap: ${JSON.stringify(state.activePlugins)}`);
     }
@@ -637,7 +642,7 @@ export const lazyPostAuthFourPluginsNoStarvationInWorkerd = {
     assert.ok(state.activePlugins.length <= 2);
 
     // 4. Data-plane streaming across ALL 4 plugins (plus cycling back to `acme`) with zero starvation.
-    const assertStreamWorks = async (kind: string): Promise<void> => {
+    const assertStreamWorks = async (key: string): Promise<void> => {
       const chat = await fetchSubject(env, '/v1/chat/completions', {
         method: 'POST',
         headers: {
@@ -645,20 +650,20 @@ export const lazyPostAuthFourPluginsNoStarvationInWorkerd = {
           'content-type': 'application/json',
         },
         body: JSON.stringify({
-          model: `${kind}-chat`,
+          model: `${key}-chat`,
           stream: true,
-          messages: [{ role: 'user', content: `hello ${kind}` }],
+          messages: [{ role: 'user', content: `hello ${key}` }],
         }),
       });
-      assert.equal(chat.status, 200, `${kind} chat failed: ${chat.status} ${chat.text}`);
-      assert.ok(chat.text.includes('from workerd sval'), `${kind} unexpected SSE: ${chat.text}`);
-      assert.ok(chat.text.includes('[DONE]'), `${kind} missing [DONE]`);
+      assert.equal(chat.status, 200, `${key} chat failed: ${chat.status} ${chat.text}`);
+      assert.ok(chat.text.includes('from workerd sval'), `${key} unexpected SSE: ${chat.text}`);
+      assert.ok(chat.text.includes('[DONE]'), `${key} missing [DONE]`);
       const { data: s } = await fetchSubjectJson<{ activePlugins: string[] }>(env, '/__test/state');
-      assert.ok(s.activePlugins.length <= 2, `${kind} exceeded cap: ${JSON.stringify(s.activePlugins)}`);
+      assert.ok(s.activePlugins.length <= 2, `${key} exceeded cap: ${JSON.stringify(s.activePlugins)}`);
     };
 
-    for (const kind of [...fourKinds, 'acme']) {
-      await assertStreamWorks(kind);
+    for (const plugin of [...fourPlugins, fourPlugins[0]!]) {
+      await assertStreamWorks(plugin.key);
     }
 
     // 5. `GET /api/export` + `POST /api/import` round-trip spanning all 4 plugins with zero self-eviction.
@@ -690,8 +695,8 @@ export const lazyPostAuthFourPluginsNoStarvationInWorkerd = {
     assert.equal(imported.imported.upstreams, 4);
 
     // Every imported plugin upstream's manual model must be materialized and streamable immediately.
-    for (const kind of fourKinds) {
-      await assertStreamWorks(kind);
+    for (const plugin of fourPlugins) {
+      await assertStreamWorks(plugin.key);
     }
   },
 };

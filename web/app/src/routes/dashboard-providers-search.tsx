@@ -10,7 +10,11 @@ import tavilyIconUrl from '../assets/tavily-color.svg';
 import { SEARCH_BACKEND_LABEL_KEYS } from '../components/search/backend';
 import { eligibleSearchUpstreams, servesChatFor } from '../components/search/eligibility';
 import { useTranslation } from '../i18n/translation';
-import { ensureUpstreamKindsResolved, useUpstreamWebRegistrations } from '../upstreams';
+import {
+  ensureUpstreamKindsResolved,
+  localizedUpstreamKindDescription,
+  useUpstreamWebRegistrations,
+} from '../upstreams';
 import type { Route } from './+types/dashboard-providers-search';
 import { requireDashboardAdmin } from './guards';
 import { useDangerTextClass, PageHeader, EmptyStateLine, Dropdown, LISTBOX_POSITIONING, PANEL_STACK_CLASS, SETTINGS_COLUMN_MAX_WIDTH_CLASS, SETTINGS_PAGE_CLASS, TWO_COLUMN_FORM_CLASS, OpenLinkLabel, OutcomeMessageBar, useOutcomeToasts, Panel, SecretInput, SectionHeader, SettingsExpander, SettingsSwitch, StatusBadge, TooltipIconButton } from '@floway-dev/web-ui';
@@ -318,7 +322,7 @@ function SearchSettings({ config, models, upstreams }: {
                   {eligibleUpstreams.map(upstream => (
                     <Option key={upstream.id} text={upstream.name} value={upstream.id}>
                       <DescribedOptionLabel
-                        description={t(`upstreamVendors.${upstream.kind}.kind.description`, '') || undefined}
+                        description={localizedUpstreamKindDescription(upstream.kind, t) || undefined}
                         label={upstream.name}
                       />
                     </Option>

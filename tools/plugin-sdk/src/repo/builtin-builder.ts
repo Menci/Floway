@@ -11,8 +11,40 @@ import {
   type BuildPluginResult,
   type PluginBuildSpec,
 } from '../sdk/builder.ts';
+import type { PluginInternalHostModules } from '@floway-dev/gateway-plugins-shared';
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('../../../..', import.meta.url)));
+
+// Built-in upstream builds obey the exact same internalHostModules declaration
+// contract as third-party plugins so `build --builtin` serves as a live canary
+// for host module tier drift.
+const BUILTIN_UPSTREAM_INTERNAL_HOST_MODULES: Readonly<Record<string, PluginInternalHostModules>> = {
+  azure: {},
+  chatgpt: {
+    server: ['@floway-dev/gateway-repo', '@floway-dev/gateway-runtime', '@floway-dev/http'],
+  },
+  'claude-code': {
+    server: ['@floway-dev/gateway-repo', '@floway-dev/gateway-runtime', '@floway-dev/http'],
+  },
+  copilot: {
+    server: [
+      '@floway-dev/gateway-repo',
+      '@floway-dev/gateway-runtime',
+      '@floway-dev/http',
+      '@floway-dev/platform',
+    ],
+  },
+  custom: {},
+  'kimi-code': {
+    server: ['@floway-dev/gateway-repo', '@floway-dev/gateway-runtime'],
+  },
+  ollama: {
+    server: ['@floway-dev/gateway-repo', '@floway-dev/gateway-runtime'],
+  },
+  vertex: {
+    server: ['@floway-dev/http'],
+  },
+};
 
 const compareCodeUnits = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -160,6 +192,8 @@ const resolveBuiltinSpec = (
     locales[lang] = resolve(localesDir, fileName);
   }
 
+  const internalHostModules = BUILTIN_UPSTREAM_INTERNAL_HOST_MODULES[vendor];
+
   return {
     id: `floway.builtin.${vendor}`,
     name: `Floway ${displayName} Upstream`,
@@ -167,8 +201,9 @@ const resolveBuiltinSpec = (
     author: 'Floway',
     description: `Built-in ${displayName} upstream`,
     contributions: {
-      upstreams: [{ kind: vendor, displayName }],
+      upstreams: [{ kind: vendor, displayName, overridesBuiltin: true }],
     },
+    ...(internalHostModules !== undefined ? { internalHostModules } : {}),
     outDir: resolve(options.outDir ?? resolve(REPO_ROOT, 'dist/plugins')),
     allowedBundledFlowayPackages: new Set([
       `@floway-dev/upstream-${vendor}`,

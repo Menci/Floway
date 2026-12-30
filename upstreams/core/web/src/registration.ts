@@ -97,6 +97,9 @@ export interface UpstreamWebRegistration<
 
 export type AnyUpstreamWebRegistration = UpstreamWebRegistration<any, any, any, any>;
 
+export const upstreamVendorLocaleNamespace = (kind: UpstreamKind): string =>
+  `upstreamVendor:${kind}`;
+
 export const defineUpstreamWebRegistration = <
   TRecord extends UpstreamWebRecordBase & { kind: UpstreamKind },
 >() => <

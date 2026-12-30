@@ -43,7 +43,7 @@ import {
 import { createMockControlPlaneRegistrations } from '@floway-dev/upstream-control-plane/testing';
 
 const makeManifest = (
-  upstreams: Array<{ kind: string; displayName: string }>,
+  upstreams: Array<{ kind: string; displayName: string; overridesBuiltin?: boolean }>,
   id = 'acme-plugin',
 ): PluginManifest => ({
   schemaVersion: PLUGIN_MANIFEST_SCHEMA_VERSION,
@@ -171,8 +171,8 @@ describe('UpstreamPluginDriver', () => {
   });
 
   test('preflights without mutating registries, activates a new plugin upstream kind, and reports overlayChanged accurately on deactivate', () => {
-    const reg = makePluginRegistration({ kind: 'acme', withRoute: true });
-    const manifest = makeManifest([{ kind: 'acme', displayName: 'Acme' }]);
+    const reg = makePluginRegistration({ kind: 'acme-plugin:acme', withRoute: true });
+    const manifest = makeManifest([{ kind: 'acme-plugin:acme', displayName: 'Acme' }]);
 
     const preflight = runDriverSession(driver, 'acme-plugin', manifest, [reg], 'preflight');
     expect(preflight.hasDeclaredContributions).toBe(true);
@@ -180,18 +180,18 @@ describe('UpstreamPluginDriver', () => {
     expect(preflight.hasErrors).toBe(false);
     expect(preflight.overlayChanged).toBe(false);
     expect(preflight.diagnostics).toEqual([]);
-    expect(upstreamRegistry.has('acme')).toBe(false);
-    expect(cpRegistry.has('acme')).toBe(false);
+    expect(upstreamRegistry.has('acme-plugin:acme')).toBe(false);
+    expect(cpRegistry.has('acme-plugin:acme')).toBe(false);
 
     const result = runDriverSession(driver, 'acme-plugin', manifest, [reg], 'activate');
     expect(result.hasActiveContributions).toBe(true);
     expect(result.hasErrors).toBe(false);
     expect(result.overlayChanged).toBe(true);
     expect(result.diagnostics).toEqual([]);
-    expect(upstreamRegistry.has('acme')).toBe(true);
-    expect(upstreamRegistry.getPluginOwner('acme')).toBe('acme-plugin');
-    expect(cpRegistry.has('acme')).toBe(true);
-    expect(cpRegistry.getPluginOwner('acme')).toBe('acme-plugin');
+    expect(upstreamRegistry.has('acme-plugin:acme')).toBe(true);
+    expect(upstreamRegistry.getPluginOwner('acme-plugin:acme')).toBe('acme-plugin');
+    expect(cpRegistry.has('acme-plugin:acme')).toBe(true);
+    expect(cpRegistry.getPluginOwner('acme-plugin:acme')).toBe('acme-plugin');
 
     const compiledBefore = getCompiledDataPlane();
     driver.commitChanges();
@@ -199,17 +199,17 @@ describe('UpstreamPluginDriver', () => {
 
     expect(driver.deactivate('acme-plugin')).toBe(true);
     expect(driver.deactivate('acme-plugin')).toBe(false);
-    expect(upstreamRegistry.has('acme')).toBe(false);
-    expect(cpRegistry.has('acme')).toBe(false);
+    expect(upstreamRegistry.has('acme-plugin:acme')).toBe(false);
+    expect(cpRegistry.has('acme-plugin:acme')).toBe(false);
   });
 
   test('validates catalogMode, createBodyFields schema constructibility, duplicate kinds, and data-plane edge compatibility', () => {
-    const badCatalogModeReg = makePluginRegistration({ kind: 'acme' });
+    const badCatalogModeReg = makePluginRegistration({ kind: 'acme-plugin:acme' });
     (badCatalogModeReg.runtime as { catalogMode: string }).catalogMode = 'bogus-mode';
     const badCatalogResult = runDriverSession(
       driver,
       'acme-plugin',
-      makeManifest([{ kind: 'acme', displayName: 'Acme' }]),
+      makeManifest([{ kind: 'acme-plugin:acme', displayName: 'Acme' }]),
       [badCatalogModeReg],
       'preflight',
     );
@@ -217,30 +217,30 @@ describe('UpstreamPluginDriver', () => {
     expect(badCatalogResult.hasErrors).toBe(true);
 
     const badFieldsReg = {
-      ...makePluginRegistration({ kind: 'acme' }),
+      ...makePluginRegistration({ kind: 'acme-plugin:acme' }),
       createBodyFields: { config: 'not-a-zod-schema' },
     };
     const badFieldsResult = runDriverSession(
       driver,
       'acme-plugin',
-      makeManifest([{ kind: 'acme', displayName: 'Acme' }]),
+      makeManifest([{ kind: 'acme-plugin:acme', displayName: 'Acme' }]),
       [badFieldsReg],
       'preflight',
     );
     expect(badFieldsResult.hasActiveContributions).toBe(false);
     expect(badFieldsResult.hasErrors).toBe(true);
 
-    const reg = makePluginRegistration({ kind: 'acme' });
+    const reg = makePluginRegistration({ kind: 'acme-plugin:acme' });
     const dupResult = runDriverSession(
       driver,
       'acme-plugin',
-      makeManifest([{ kind: 'acme', displayName: 'Acme' }]),
+      makeManifest([{ kind: 'acme-plugin:acme', displayName: 'Acme' }]),
       [reg, reg],
       'preflight',
     );
     expect(dupResult.hasActiveContributions).toBe(true);
     expect(dupResult.hasErrors).toBe(true);
-    expect(dupResult.diagnostics.some(d => d.code === 'SETUP_THROW' && d.detail === 'acme')).toBe(true);
+    expect(dupResult.diagnostics.some(d => d.code === 'SETUP_THROW' && d.detail === 'acme-plugin:acme')).toBe(true);
 
     const extraSlotSpace = defineSpace<{ readonly nonexistentGatewaySlot: string }, Record<never, never>>();
     const edgeMismatchPipeline = compose({
@@ -262,9 +262,9 @@ describe('UpstreamPluginDriver', () => {
     });
     expect(() => compile(edgeMismatchPipeline)).not.toThrow();
 
-    const validPipelines = createMockHttpPipelines('acme-edge');
+    const validPipelines = createMockHttpPipelines('acme-edge-plugin:acme-edge');
     const edgeReg = makePluginRegistration({
-      kind: 'acme-edge',
+      kind: 'acme-edge-plugin:acme-edge',
       pipelines: {
         openaiChatCompletions: validPipelines.openaiChatCompletions!,
         openaiEmbeddings: edgeMismatchPipeline as unknown as NonNullable<UpstreamPipelineMap['openaiEmbeddings']>,
@@ -273,7 +273,7 @@ describe('UpstreamPluginDriver', () => {
     const edgeResult = runDriverSession(
       driver,
       'acme-edge-plugin',
-      makeManifest([{ kind: 'acme-edge', displayName: 'Acme Edge' }]),
+      makeManifest([{ kind: 'acme-edge-plugin:acme-edge', displayName: 'Acme Edge' }], 'acme-edge-plugin'),
       [edgeReg],
       'preflight',
     );
@@ -282,7 +282,7 @@ describe('UpstreamPluginDriver', () => {
     expect(edgeResult.diagnostics.some(d => d.code === 'CONTRIBUTION_ACTIVATION_FAILED' && d.detail?.includes('nonexistentGatewaySlot'))).toBe(true);
   });
 
-  test('allows overriding a built-in upstream kind and falls back cleanly on deactivation', async () => {
+  test('allows explicit overridesBuiltin on an existing built-in, rejects non-existent built-in overrides, and falls back cleanly on deactivation', async () => {
     const repo = new InMemoryRepo();
     await saveUpstreamForTest(repo.upstreams, {
       id: 'up_custom_1',
@@ -304,14 +304,17 @@ describe('UpstreamPluginDriver', () => {
 
     const originalBuiltin = upstreamRegistry.get('custom');
     const overrideReg = makePluginRegistration({ kind: 'custom' });
-    const manifest = makeManifest([{ kind: 'custom', displayName: 'Custom Override' }], 'custom-override-plugin');
+    const manifest = makeManifest(
+      [{ kind: 'custom', displayName: 'Custom Override', overridesBuiltin: true }],
+      'custom-override-plugin',
+    );
 
     const result = runDriverSession(driver, 'custom-override-plugin', manifest, [overrideReg], 'activate');
     expect(result.hasActiveContributions).toBe(true);
     expect(upstreamRegistry.get('custom')).not.toBe(originalBuiltin);
     expect(upstreamRegistry.getPluginOwner('custom')).toBe('custom-override-plugin');
 
-    // Built-in kinds are exempt from inUse blocking because uninstall restores the built-in.
+    // Explicit overrides of existing built-in kinds are exempt from inUse blocking because uninstall restores the built-in.
     const listMetaSpy = vi.spyOn(repo.upstreams, 'listMeta');
     const usage = await driver.inspectUsage(new Map([[manifest.id, manifest]]), repo);
     expect(usage.get(manifest.id)).toEqual([]);
@@ -320,63 +323,87 @@ describe('UpstreamPluginDriver', () => {
     expect(driver.deactivate('custom-override-plugin')).toBe(true);
     expect(upstreamRegistry.get('custom')).toBe(originalBuiltin);
     expect(upstreamRegistry.getPluginOwner('custom')).toBeNull();
+
+    // overridesBuiltin targeting a kind that is NOT a built-in must fail activation.
+    const ghostReg = makePluginRegistration({ kind: 'nonexistent-builtin' });
+    const ghostManifest = makeManifest(
+      [{ kind: 'nonexistent-builtin', displayName: 'Ghost', overridesBuiltin: true }],
+      'ghost-override-plugin',
+    );
+    const ghostResult = runDriverSession(driver, 'ghost-override-plugin', ghostManifest, [ghostReg], 'activate');
+    expect(ghostResult.hasActiveContributions).toBe(false);
+    expect(ghostResult.hasErrors).toBe(true);
+    expect(ghostResult.diagnostics).toContainEqual(expect.objectContaining({
+      code: 'CONTRIBUTION_ACTIVATION_FAILED',
+      detail: 'nonexistent-builtin',
+    }));
+    expect(upstreamRegistry.has('nonexistent-builtin')).toBe(false);
   });
 
   test('isolates per-ProtocolOp compile failures, keeping healthy ops active and rejecting all-broken upstreams', () => {
-    const validPipelines = createMockHttpPipelines('acme-partial');
+    const validPipelines = createMockHttpPipelines('acme-partial-plugin:acme-partial');
     const partialReg = makePluginRegistration({
-      kind: 'acme-partial',
+      kind: 'acme-partial-plugin:acme-partial',
       pipelines: {
         openaiChatCompletions: validPipelines.openaiChatCompletions!,
         openaiEmbeddings: makeBrokenPipeline() as unknown as NonNullable<UpstreamPipelineMap['openaiEmbeddings']>,
       },
     });
-    const partialManifest = makeManifest([{ kind: 'acme-partial', displayName: 'Acme Partial' }]);
+    const partialManifest = makeManifest(
+      [{ kind: 'acme-partial-plugin:acme-partial', displayName: 'Acme Partial' }],
+      'acme-partial-plugin',
+    );
 
     const partialResult = runDriverSession(driver, 'acme-partial-plugin', partialManifest, [partialReg], 'activate');
     expect(partialResult.hasActiveContributions).toBe(true);
     expect(partialResult.hasErrors).toBe(true);
     expect(partialResult.diagnostics.some(d => d.code === 'CONTRIBUTION_ACTIVATION_FAILED')).toBe(true);
-    const installed = upstreamRegistry.get('acme-partial');
+    const installed = upstreamRegistry.get('acme-partial-plugin:acme-partial');
     expect(installed.pipelines.openaiChatCompletions).toBeDefined();
     expect(installed.pipelines.openaiEmbeddings).toBeUndefined();
 
     const totalBrokenReg = makePluginRegistration({
-      kind: 'acme-broken',
+      kind: 'acme-broken-plugin:acme-broken',
       pipelines: {
         openaiChatCompletions: makeBrokenPipeline() as unknown as NonNullable<UpstreamPipelineMap['openaiChatCompletions']>,
       },
     });
-    const brokenManifest = makeManifest([{ kind: 'acme-broken', displayName: 'Acme Broken' }]);
+    const brokenManifest = makeManifest(
+      [{ kind: 'acme-broken-plugin:acme-broken', displayName: 'Acme Broken' }],
+      'acme-broken-plugin',
+    );
 
     const brokenResult = runDriverSession(driver, 'acme-broken-plugin', brokenManifest, [totalBrokenReg], 'activate');
     expect(brokenResult.hasActiveContributions).toBe(false);
     expect(brokenResult.hasErrors).toBe(true);
     expect(brokenResult.diagnostics.some(d => d.code === 'CONTRIBUTION_ACTIVATION_FAILED')).toBe(true);
-    expect(upstreamRegistry.has('acme-broken')).toBe(false);
-    expect(cpRegistry.has('acme-broken')).toBe(false);
+    expect(upstreamRegistry.has('acme-broken-plugin:acme-broken')).toBe(false);
+    expect(cpRegistry.has('acme-broken-plugin:acme-broken')).toBe(false);
   });
 
   test('omits throwing createRoutes with CONTRIBUTION_ACTIVATION_FAILED while keeping pipelines active', () => {
-    const reg = makePluginRegistration({ kind: 'acme-routes', throwOnCreateRoutes: true });
-    const manifest = makeManifest([{ kind: 'acme-routes', displayName: 'Acme Routes' }]);
+    const reg = makePluginRegistration({ kind: 'acme-routes-plugin:acme-routes', throwOnCreateRoutes: true });
+    const manifest = makeManifest(
+      [{ kind: 'acme-routes-plugin:acme-routes', displayName: 'Acme Routes' }],
+      'acme-routes-plugin',
+    );
 
     const result = runDriverSession(driver, 'acme-routes-plugin', manifest, [reg], 'activate');
     expect(result.hasActiveContributions).toBe(true);
     expect(result.hasErrors).toBe(true);
     expect(result.diagnostics.some(d => d.code === 'CONTRIBUTION_ACTIVATION_FAILED')).toBe(true);
-    expect(upstreamRegistry.has('acme-routes')).toBe(true);
-    expect(cpRegistry.get('acme-routes').createRoutes).toBeUndefined();
+    expect(upstreamRegistry.has('acme-routes-plugin:acme-routes')).toBe(true);
+    expect(cpRegistry.get('acme-routes-plugin:acme-routes').createRoutes).toBeUndefined();
   });
 
   test('batches inspectUsage in a single DB query, validates updates, and detects conflicts', async () => {
-    const manifestA = makeManifest([{ kind: 'acme', displayName: 'Acme A' }], 'plugin-a');
-    const manifestB = makeManifest([{ kind: 'beta', displayName: 'Beta' }], 'plugin-b');
-    const regA = makePluginRegistration({ kind: 'acme' });
+    const manifestA = makeManifest([{ kind: 'plugin-a:acme', displayName: 'Acme A' }], 'plugin-a');
+    const manifestB = makeManifest([{ kind: 'plugin-b:beta', displayName: 'Beta' }], 'plugin-b');
+    const regA = makePluginRegistration({ kind: 'plugin-a:acme' });
     const first = runDriverSession(driver, 'plugin-a', manifestA, [regA], 'activate');
     expect(first.hasActiveContributions).toBe(true);
 
-    const regConflict = makePluginRegistration({ kind: 'acme' });
+    const regConflict = makePluginRegistration({ kind: 'plugin-a:acme' });
     const conflict = runDriverSession(driver, 'plugin-conflict', manifestA, [regConflict], 'activate');
     expect(conflict.hasActiveContributions).toBe(false);
     expect(conflict.diagnostics.some(d => d.code === 'SETUP_THROW' && d.message.includes('plugin-a'))).toBe(true);
@@ -384,7 +411,7 @@ describe('UpstreamPluginDriver', () => {
     const repo = new InMemoryRepo();
     await saveUpstreamForTest(repo.upstreams, {
       id: 'up_acme_1',
-      kind: 'acme',
+      kind: 'plugin-a:acme',
       name: 'Acme Prod',
       enabled: true,
       usageRefreshIntervalMinutes: 0,
@@ -408,7 +435,7 @@ describe('UpstreamPluginDriver', () => {
     expect(listMetaSpy).toHaveBeenCalledTimes(1);
     expect(batched.get('plugin-a')).toEqual([{
       contributionType: 'upstream',
-      contributionId: 'acme',
+      contributionId: 'plugin-a:acme',
       resourceId: 'up_acme_1',
       resourceName: 'Acme Prod',
     }]);
@@ -416,7 +443,7 @@ describe('UpstreamPluginDriver', () => {
 
     const usageA = batched.get('plugin-a')!;
     const dropCheck = driver.validateUpdate(
-      makeManifest([{ kind: 'other', displayName: 'Other' }], 'plugin-a'),
+      makeManifest([{ kind: 'plugin-a:other', displayName: 'Other' }], 'plugin-a'),
       usageA,
     );
     expect(dropCheck.ok).toBe(false);
@@ -425,7 +452,10 @@ describe('UpstreamPluginDriver', () => {
     }
 
     const keepCheck = driver.validateUpdate(
-      makeManifest([{ kind: 'acme', displayName: 'Acme' }, { kind: 'other', displayName: 'Other' }], 'plugin-a'),
+      makeManifest([
+        { kind: 'plugin-a:acme', displayName: 'Acme' },
+        { kind: 'plugin-a:other', displayName: 'Other' },
+      ], 'plugin-a'),
       usageA,
     );
     expect(keepCheck.ok).toBe(true);

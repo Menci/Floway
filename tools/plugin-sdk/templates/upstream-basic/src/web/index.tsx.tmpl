@@ -7,6 +7,7 @@ import {
   ApiKeySecretField,
   defineUpstreamWebRegistration,
   trimApiKeyConfig,
+  upstreamVendorLocaleNamespace,
   withApiKeyField,
   type AnyUpstreamWebRegistration,
   type UpstreamConfigSectionProps,
@@ -18,11 +19,11 @@ import { fluentComponents } from '@floway-dev/web-winui';
 
 const { Field } = fluentComponents;
 
-type Texts = FlattenCatalog<{
-  upstreamVendors: { {{upstreamKindTs}}: typeof localeEn };
-}>;
+type Texts = FlattenCatalog<typeof localeEn>;
 
-const { useTranslation } = createTypedTranslation<Texts>();
+const { useTranslation } = createTypedTranslation<Texts>(
+  upstreamVendorLocaleNamespace({{upstreamKindTs}}),
+);
 
 type FormValues = UpstreamEditorValues<
   {{pascalKind}}DashboardRecord['config'],
@@ -42,7 +43,7 @@ const {{pascalKind}}Config = ({ readOnly }: UpstreamConfigSectionProps<{{pascalK
 
   return (
     <div className="grid gap-4">
-      <Field label={t('upstreamVendors.{{upstreamKind}}.editor.baseUrl')}>
+      <Field label={t('editor.baseUrl')}>
         <Controller
           control={control}
           name="config.baseUrl"

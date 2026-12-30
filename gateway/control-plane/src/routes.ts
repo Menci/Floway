@@ -81,7 +81,17 @@ interface CachedUpstreamActionApp {
   readonly subApp: Hono<{ Variables: AuthVars }>;
 }
 
-const upstreamKindBasePath = (kind: string): string => `${UPSTREAMS_API_BASE_PATH}/${kind}`;
+const upstreamKindActionSubPath = (pathname: string, kind: string): string | null => {
+  for (const prefix of [
+    `${UPSTREAMS_API_BASE_PATH}/${kind}/`,
+    `${UPSTREAMS_API_BASE_PATH}/${encodeURIComponent(kind)}/`,
+  ]) {
+    if (pathname.startsWith(prefix)) {
+      return pathname.slice(prefix.length - 1);
+    }
+  }
+  return null;
+};
 
 // Dispatches `/api/upstreams/:kind/*` dynamically from a cache invalidated
 // synchronously on registry changes so plugin-provided and plugin-overridden
@@ -121,7 +131,10 @@ const createDynamicUpstreamActionRoutes = <Registrations extends readonly AnyUps
         subC.set('clientSettings', vars.clientSettings);
         await next();
       })
-      .route(upstreamKindBasePath(kind), inner);
+      // Mount under a `:kind` parameter rather than a literal kind string so
+      // namespaced plugin kinds containing `:` (e.g. `acme.foo:bar`) are never
+      // parsed as Hono route parameter syntax.
+      .route(`${UPSTREAMS_API_BASE_PATH}/:kind`, inner);
 
     const entry: CachedUpstreamActionApp = { inner, subApp };
     actionRouteCache.set(kind, entry);
@@ -131,8 +144,8 @@ const createDynamicUpstreamActionRoutes = <Registrations extends readonly AnyUps
   const upstreamActionRoutes = new Hono<{ Variables: AuthVars }>()
     .use('/:kind/*', async (c, next) => {
       const kind = c.req.param('kind');
-      const kindPrefix = upstreamKindBasePath(kind);
-      if (c.req.path === kindPrefix || !c.req.path.startsWith(`${kindPrefix}/`) || !isValidUpstreamKind(kind)) {
+      const subPath = upstreamKindActionSubPath(c.req.path, kind);
+      if (subPath === null || !isValidUpstreamKind(kind)) {
         await next();
         return;
       }
@@ -144,7 +157,6 @@ const createDynamicUpstreamActionRoutes = <Registrations extends readonly AnyUps
           const entry = getOrCreateUpstreamActionApp(kind);
           if (entry === null) return null;
 
-          const subPath = c.req.path.slice(kindPrefix.length);
           const matchMethod = c.req.method === 'HEAD' ? 'GET' : c.req.method;
           const [matches] = entry.inner.router.match(matchMethod, subPath);
           const hasMatchedRoute = matches.some(([[, route]]) => route.method !== 'ALL' || route.path !== '/*');

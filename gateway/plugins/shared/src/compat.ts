@@ -1,4 +1,5 @@
-import type { PluginHostCompat } from './manifest.ts';
+import { isInternalHostModule } from './host-import.ts';
+import type { PluginHostCompat, PluginInternalHostModules } from './manifest.ts';
 import type { PluginDiagnosticItem, PluginSide } from './report.ts';
 
 export interface HostCompatTable {
@@ -25,14 +26,20 @@ const fnv1a32Hex = (input: string, seed: number): string => {
 export const computeServerCompatFingerprint = (
   manifestCompat: PluginHostCompat,
   hostTable: HostCompatTable,
+  internalHostModules?: PluginInternalHostModules,
 ): string => {
   const parts = [`epoch:${hostTable.hostContractEpoch}`];
   const requiredPackages = manifestCompat.server;
+  const declaredInternal = new Set(internalHostModules?.server ?? []);
   if (requiredPackages !== undefined) {
     for (const packageName of Object.keys(requiredPackages).sort()) {
       const hostSymbols = Object.hasOwn(hostTable.packages, packageName)
         ? hostTable.packages[packageName]
         : undefined;
+      const internalState = isInternalHostModule('server', packageName)
+        ? (declaredInternal.has(packageName) ? 'internal:declared' : 'internal:undeclared')
+        : 'standard';
+      parts.push(`tier:${packageName.length}:${packageName}\x00${internalState}`);
       const symbolNames = Object.keys(requiredPackages[packageName]!).sort();
       if (symbolNames.length === 0) {
         const packageState = hostSymbols !== undefined ? '<present>' : '<missing-package>';
@@ -59,6 +66,7 @@ export const evaluateHostCompatSide = (
   side: PluginSide,
   manifestCompat: PluginHostCompat,
   hostTable: HostCompatTable,
+  internalHostModules?: PluginInternalHostModules,
 ): readonly PluginDiagnosticItem[] => {
   const diagnostics: PluginDiagnosticItem[] = [];
 
@@ -74,6 +82,8 @@ export const evaluateHostCompatSide = (
   const requiredPackages = manifestCompat[side];
   if (requiredPackages === undefined) return diagnostics;
 
+  const declaredInternal = new Set(internalHostModules?.[side] ?? []);
+
   for (const [packageName, requiredSymbols] of Object.entries(requiredPackages)) {
     if (!Object.hasOwn(hostTable.packages, packageName)) {
       diagnostics.push({
@@ -84,6 +94,16 @@ export const evaluateHostCompatSide = (
         message: `Host does not expose required ${side} package "${packageName}".`,
       });
       continue;
+    }
+
+    if (isInternalHostModule(side, packageName) && !declaredInternal.has(packageName)) {
+      diagnostics.push({
+        side,
+        severity: 'error',
+        code: 'UNDECLARED_INTERNAL_HOST_MODULE',
+        packageName,
+        message: `Plugin imports internal ${side} host module "${packageName}" without declaring it in internalHostModules.${side}.`,
+      });
     }
 
     const hostSymbols = hostTable.packages[packageName]!;

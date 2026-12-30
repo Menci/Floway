@@ -53,6 +53,38 @@ describe('evaluateHostCompatSide', () => {
     ]);
   });
 
+  test('reports UNDECLARED_INTERNAL_HOST_MODULE when an internal host module is imported without declaration', () => {
+    const tableWithHttp: HostCompatTable = {
+      hostContractEpoch: 2,
+      packages: {
+        ...HOST_TABLE.packages,
+        '@floway-dev/http': { fetchOnStream: 'hash-http-1' },
+      },
+    };
+    const hostCompat = {
+      hostContractEpoch: 2,
+      server: {
+        '@floway-dev/upstream': { upstreamRegistry: 'hash-a' },
+        '@floway-dev/http': { fetchOnStream: 'hash-http-1' },
+      },
+    };
+
+    const undeclared = evaluateHostCompatSide('server', hostCompat, tableWithHttp);
+    expect(undeclared).toEqual([
+      expect.objectContaining({
+        side: 'server',
+        severity: 'error',
+        code: 'UNDECLARED_INTERNAL_HOST_MODULE',
+        packageName: '@floway-dev/http',
+      }),
+    ]);
+
+    const declared = evaluateHostCompatSide('server', hostCompat, tableWithHttp, {
+      server: ['@floway-dev/http'],
+    });
+    expect(declared).toEqual([]);
+  });
+
   test('evaluates web side independently from server side', () => {
     const webDiagnostics = evaluateHostCompatSide(
       'web',
@@ -160,5 +192,24 @@ describe('computeServerCompatFingerprint', () => {
     });
 
     expect(new Set([base, epochChanged, hashChanged, symbolMissing, packageMissing]).size).toBe(5);
+
+    const internalCompat = {
+      hostContractEpoch: 2,
+      server: {
+        '@floway-dev/http': { fetchOnStream: 'http-hash-1' },
+      },
+    };
+    const hostWithHttp: HostCompatTable = {
+      ...HOST_TABLE,
+      packages: {
+        ...HOST_TABLE.packages,
+        '@floway-dev/http': { fetchOnStream: 'http-hash-1' },
+      },
+    };
+    const undeclaredInternalFp = computeServerCompatFingerprint(internalCompat, hostWithHttp);
+    const declaredInternalFp = computeServerCompatFingerprint(internalCompat, hostWithHttp, {
+      server: ['@floway-dev/http'],
+    });
+    expect(undeclaredInternalFp).not.toBe(declaredInternalFp);
   });
 });

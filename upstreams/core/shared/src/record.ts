@@ -13,7 +13,15 @@ export type UpstreamKind = string;
 // - `'hybrid'`: operator manual models overlay remote discovery.
 export type UpstreamCatalogMode = 'remote' | 'local-manual' | 'hybrid';
 
-export const UPSTREAM_KIND_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
+export const BUILTIN_UPSTREAM_KIND_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
+export const NAMESPACED_UPSTREAM_KIND_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}:[a-z0-9][a-z0-9-]*$/;
+export const UPSTREAM_KIND_PATTERN = /^(?:[a-z0-9][a-z0-9._-]{0,63}:)?[a-z0-9][a-z0-9-]*$/;
+
+export const isBuiltinUpstreamKindFormat = (kind: string): boolean =>
+  BUILTIN_UPSTREAM_KIND_PATTERN.test(kind);
+
+export const isNamespacedUpstreamKind = (kind: string): boolean =>
+  NAMESPACED_UPSTREAM_KIND_PATTERN.test(kind);
 
 export const isValidUpstreamKind = (kind: string): boolean => UPSTREAM_KIND_PATTERN.test(kind);
 

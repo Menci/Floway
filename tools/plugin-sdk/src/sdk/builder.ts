@@ -14,10 +14,13 @@ import { getDefaultHostCompatTable } from './host-compat-default.ts';
 import { resolveSdkPackageRoot } from './sdk-root.ts';
 import {
   formatPluginArchiveFilename,
+  getHostModuleLevel,
+  isInternalHostModule,
   parsePluginManifest,
   PLUGIN_ARCHIVE_EXTENSION,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
   type PluginContributions,
+  type PluginInternalHostModules,
   type PluginManifest,
   type PluginSide,
 } from '@floway-dev/gateway-plugins-shared';
@@ -305,6 +308,54 @@ const buildSideHostCompat = async (
   return result;
 };
 
+const validateSideInternalHostModules = (
+  side: PluginSide,
+  importedSymbols: Readonly<Record<string, ReadonlySet<string>>>,
+  declared: readonly string[] | undefined,
+): readonly string[] | undefined => {
+  const declaredList = declared ?? [];
+  const declaredSet = new Set<string>();
+  for (const specifier of declaredList) {
+    if (declaredSet.has(specifier)) {
+      throw new Error(`Duplicate internalHostModules.${side} declaration: "${specifier}".`);
+    }
+    const level = getHostModuleLevel(side, specifier);
+    if (level !== 'internal') {
+      throw new Error(
+        level === 'standard'
+          ? `Host ${side} module "${specifier}" is a standard module and must not be declared in internalHostModules.${side}.`
+          : `"${specifier}" is not a whitelisted ${side} host module.`,
+      );
+    }
+    declaredSet.add(specifier);
+  }
+
+  const importedSpecifiers = Object.keys(importedSymbols).sort(compareCodeUnits);
+  const undeclared: string[] = [];
+  for (const specifier of importedSpecifiers) {
+    if (isInternalHostModule(side, specifier) && !declaredSet.has(specifier)) {
+      undeclared.push(specifier);
+    }
+  }
+  if (undeclared.length > 0) {
+    throw new Error(
+      `Undeclared internal ${side} host module import(s): ${undeclared.join(', ')}. `
+      + `Prefer standard host modules when possible; if required, declare them explicitly in internalHostModules.${side}.`,
+    );
+  }
+
+  const unused = [...declaredSet].filter(specifier => !Object.hasOwn(importedSymbols, specifier)).sort(compareCodeUnits);
+  if (unused.length > 0) {
+    throw new Error(
+      `Unused internalHostModules.${side} declaration(s): ${unused.join(', ')}. `
+      + `The compiled ${side} bundle does not import them; remove unused entries from internalHostModules.${side}.`,
+    );
+  }
+
+  const sorted = [...declaredSet].sort(compareCodeUnits);
+  return sorted.length > 0 ? sorted : undefined;
+};
+
 const readArchiveManifestId = (archivePath: string): string | null => {
   try {
     const bytes = new Uint8Array(readFileSync(archivePath));
@@ -342,6 +393,7 @@ export interface PluginBuildSpec {
   readonly author?: string;
   readonly homepage?: string;
   readonly contributions: PluginContributions;
+  readonly internalHostModules?: PluginInternalHostModules;
   readonly outDir: string;
   readonly fallbackTsconfig?: string;
   readonly allowedBundledFlowayPackages: ReadonlySet<string>;
@@ -381,6 +433,8 @@ export const compilePluginSpec = async (spec: PluginBuildSpec): Promise<BuildPlu
 
   let serverCompat: Readonly<Record<string, Readonly<Record<string, string>>>> | undefined;
   let webCompat: Readonly<Record<string, Readonly<Record<string, string>>>> | undefined;
+  let validatedServerInternal: readonly string[] | undefined;
+  let validatedWebInternal: readonly string[] | undefined;
   let webStyles: string[] | undefined;
   let webLocalesManifest: Record<string, string> | undefined;
 
@@ -394,7 +448,14 @@ export const compilePluginSpec = async (spec: PluginBuildSpec): Promise<BuildPlu
       allowedBundledFlowayPackages: spec.allowedBundledFlowayPackages,
     });
     archiveEntries.set('server/index.mjs', strToU8(serverOut.code));
+    validatedServerInternal = validateSideInternalHostModules(
+      'server',
+      serverOut.capture.importedSymbols,
+      spec.internalHostModules?.server,
+    );
     serverCompat = await buildSideHostCompat('server', serverOut.capture.importedSymbols);
+  } else if ((spec.internalHostModules?.server?.length ?? 0) > 0) {
+    throw new Error('internalHostModules.server cannot be declared when no server entry is configured.');
   }
 
   if (spec.web) {
@@ -407,6 +468,11 @@ export const compilePluginSpec = async (spec: PluginBuildSpec): Promise<BuildPlu
       allowedBundledFlowayPackages: spec.allowedBundledFlowayPackages,
     });
     archiveEntries.set('web/index.mjs', strToU8(webOut.code));
+    validatedWebInternal = validateSideInternalHostModules(
+      'web',
+      webOut.capture.importedSymbols,
+      spec.internalHostModules?.web,
+    );
     webCompat = await buildSideHostCompat('web', webOut.capture.importedSymbols);
 
     const styleCss = await generatePluginWebCss(
@@ -429,7 +495,17 @@ export const compilePluginSpec = async (spec: PluginBuildSpec): Promise<BuildPlu
         webLocalesManifest[lang] = archivePath;
       }
     }
+  } else if ((spec.internalHostModules?.web?.length ?? 0) > 0) {
+    throw new Error('internalHostModules.web cannot be declared when no web entry is configured.');
   }
+
+  const internalHostModules: PluginInternalHostModules | undefined =
+    validatedServerInternal !== undefined || validatedWebInternal !== undefined
+      ? {
+          ...(validatedServerInternal !== undefined ? { server: validatedServerInternal } : {}),
+          ...(validatedWebInternal !== undefined ? { web: validatedWebInternal } : {}),
+        }
+      : undefined;
 
   const webManifestEntry = spec.web !== undefined
     ? {
@@ -453,6 +529,7 @@ export const compilePluginSpec = async (spec: PluginBuildSpec): Promise<BuildPlu
       ...(webCompat !== undefined ? { web: webCompat } : {}),
     },
     contributions: spec.contributions,
+    ...(internalHostModules !== undefined ? { internalHostModules } : {}),
     ...(spec.server !== undefined ? { server: { entry: 'server/index.mjs' } } : {}),
     ...(webManifestEntry !== undefined ? { web: webManifestEntry } : {}),
   });
@@ -534,6 +611,7 @@ const resolveConfigSpec = async (
     ...(config.author !== undefined ? { author: config.author } : {}),
     ...(config.homepage !== undefined ? { homepage: config.homepage } : {}),
     contributions: config.contributions,
+    ...(config.internalHostModules !== undefined ? { internalHostModules: config.internalHostModules } : {}),
     outDir: resolve(options.outDir ?? resolve(projectRoot, 'dist')),
     ...(fallbackTsconfig !== undefined ? { fallbackTsconfig } : {}),
     allowedBundledFlowayPackages: EMPTY_PACKAGE_SET,

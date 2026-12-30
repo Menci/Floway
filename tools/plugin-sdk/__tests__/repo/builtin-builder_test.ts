@@ -44,6 +44,12 @@ describe('buildBuiltinPluginArchive', () => {
       expect(built.manifest.id).toBe(`floway.builtin.${vendor}`);
       expect(built.manifest.contributions.upstreams).toHaveLength(1);
       expect(built.manifest.contributions.upstreams![0]!.kind).toBe(vendor);
+      expect(built.manifest.contributions.upstreams![0]!.overridesBuiltin).toBe(true);
+      if (vendor === 'azure' || vendor === 'custom') {
+        expect(built.manifest.internalHostModules).toBeUndefined();
+      } else {
+        expect(built.manifest.internalHostModules?.server?.length ?? 0).toBeGreaterThan(0);
+      }
       expect(built.files).toEqual([
         'manifest.json',
         'server/index.mjs',

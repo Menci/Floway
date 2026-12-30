@@ -11,10 +11,25 @@ export const formatPluginArchiveFilename = (pluginId: string, version: string): 
   const safeVersion = version.replace(/[^a-zA-Z0-9._-]+/g, '_');
   return `${pluginId}-${safeVersion}${PLUGIN_ARCHIVE_EXTENSION}`;
 };
-export const PLUGIN_MANIFEST_SCHEMA_VERSION = 1 as const;
-export const HOST_CONTRACT_EPOCH = 1 as const;
+export const PLUGIN_MANIFEST_SCHEMA_VERSION = 2 as const;
+export const HOST_CONTRACT_EPOCH = 2 as const;
 export const PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
-const PLUGIN_CONTRIBUTION_ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
+export const PLUGIN_CONTRIBUTION_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
+export const PLUGIN_NAMESPACED_CONTRIBUTION_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}:[a-z0-9][a-z0-9-]*$/;
+const PLUGIN_UPSTREAM_KIND_PATTERN = /^(?:[a-z0-9][a-z0-9._-]{0,63}:)?[a-z0-9][a-z0-9-]*$/;
+
+export const formatNamespacedContributionId = (pluginId: string, slug: string): string =>
+  `${pluginId}:${slug}`;
+
+export const parseOwnedContributionSlug = (pluginId: string, contributionId: string): string | null => {
+  const prefix = `${pluginId}:`;
+  if (!contributionId.startsWith(prefix)) return null;
+  const slug = contributionId.slice(prefix.length);
+  return PLUGIN_CONTRIBUTION_SLUG_PATTERN.test(slug) ? slug : null;
+};
+
+export const isOwnedNamespacedContributionId = (pluginId: string, contributionId: string): boolean =>
+  parseOwnedContributionSlug(pluginId, contributionId) !== null;
 
 const hasUniqueKeys = <T>(items: readonly T[], keyOf: (item: T) => string): boolean => {
   const seen = new Set<string>();
@@ -26,9 +41,23 @@ const hasUniqueKeys = <T>(items: readonly T[], keyOf: (item: T) => string): bool
   return true;
 };
 
+const uniqueNonEmptyStringsSchema = z.array(z.string().min(1)).refine(
+  items => new Set(items).size === items.length,
+  { message: 'List must not contain duplicate entries' },
+);
+
+export const pluginInternalHostModulesSchema = z.object({
+  server: uniqueNonEmptyStringsSchema.exactOptional(),
+  web: uniqueNonEmptyStringsSchema.exactOptional(),
+}).strict();
+
 export const pluginUpstreamContributionSchema = z.object({
-  kind: z.string().regex(PLUGIN_CONTRIBUTION_ID_PATTERN, 'Upstream kind must be a lowercase slug'),
+  kind: z.string().regex(
+    PLUGIN_UPSTREAM_KIND_PATTERN,
+    'Upstream kind must be "<pluginId>:<slug>" or a bare built-in slug',
+  ),
   displayName: z.string().min(1),
+  overridesBuiltin: z.boolean().exactOptional(),
 }).strict();
 
 const pluginContributionsSchema = z.object({
@@ -37,6 +66,33 @@ const pluginContributionsSchema = z.object({
   contributions => contributions.upstreams === undefined || hasUniqueKeys(contributions.upstreams, upstream => upstream.kind),
   { message: 'contributions.upstreams contains duplicate upstream kinds' },
 );
+
+export const validatePluginContributionsOwnership = (
+  pluginId: string,
+  contributions: PluginContributions,
+  ctx: z.RefinementCtx,
+): void => {
+  for (const [index, upstream] of (contributions.upstreams ?? []).entries()) {
+    if (upstream.overridesBuiltin === true) {
+      if (!PLUGIN_CONTRIBUTION_SLUG_PATTERN.test(upstream.kind)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['contributions', 'upstreams', index, 'kind'],
+          message: `Built-in override upstream kind "${upstream.kind}" must be a bare built-in slug without a plugin namespace.`,
+        });
+      }
+      continue;
+    }
+
+    if (!isOwnedNamespacedContributionId(pluginId, upstream.kind)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['contributions', 'upstreams', index, 'kind'],
+        message: `Upstream kind "${upstream.kind}" must be namespaced as "${pluginId}:<slug>" (or set overridesBuiltin: true to replace a built-in upstream).`,
+      });
+    }
+  }
+};
 
 const packageSymbolHashesSchema = z.record(
   z.string().min(1),
@@ -67,9 +123,18 @@ export const pluginMetadataFields = {
   author: z.string().exactOptional(),
   homepage: z.url({ protocol: /^https?$/ }).exactOptional(),
   contributions: pluginContributionsSchema,
+  internalHostModules: pluginInternalHostModulesSchema.exactOptional(),
 };
 
-export type PluginUpstreamContribution = Readonly<z.output<typeof pluginUpstreamContributionSchema>>;
+export interface PluginInternalHostModules {
+  readonly server?: readonly string[];
+  readonly web?: readonly string[];
+}
+export interface PluginUpstreamContribution {
+  readonly kind: string;
+  readonly displayName: string;
+  readonly overridesBuiltin?: boolean;
+}
 export interface PluginContributions {
   readonly upstreams?: readonly PluginUpstreamContribution[];
 }
@@ -94,6 +159,7 @@ export type PluginManifest = {
   readonly homepage?: string;
   readonly hostCompat: PluginHostCompat;
   readonly contributions: PluginContributions;
+  readonly internalHostModules?: PluginInternalHostModules;
   readonly server?: PluginServerEntry;
   readonly web?: PluginWebEntry;
 };
@@ -113,6 +179,9 @@ export const pluginManifestSchema = z.object({
   server: pluginServerEntrySchema.exactOptional(),
   web: pluginWebEntrySchema.exactOptional(),
 }).strict()
+  .superRefine((manifest, ctx) => {
+    validatePluginContributionsOwnership(manifest.id, manifest.contributions, ctx);
+  })
   .refine(
     manifest => manifest.server !== undefined || manifest.web !== undefined,
     { message: 'Plugin manifest must declare at least one of server or web entry' },
