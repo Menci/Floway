@@ -17,6 +17,7 @@ import {
   applyOpenAIChatForceBreakPrefixCache,
   applyOpenAIChatMergeConsecutiveSameRole,
   applyOpenAIChatMinMaxTokens,
+  applyOpenAIChatToolResultMedia,
 } from '../../../../../src/pipelines/chat/openai-chat-completions/lib/shape.ts';
 import { normalizeOpenAIChatUsageObject } from '../../../../../src/pipelines/chat/openai-chat-completions/lib/usage.ts';
 import {
@@ -356,5 +357,36 @@ describe('common chat shaping across all four chat protocols', () => {
     if (respTrip.type === 'trip') {
       expect(respTrip.target.reasoning?.effort).toBe('xhigh');
     }
+  });
+
+  test('applyOpenAIChatToolResultMedia hoists non-text tool parts to a trailing user message or keeps them inline', () => {
+    const payload: OpenAIChatCompletionsPayloadEx = {
+      messages: [
+        { role: 'user', content: 'see tool image' },
+        { role: 'assistant', content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'snap', arguments: '{}' } }] },
+        {
+          role: 'tool',
+          tool_call_id: 'call_1',
+          content: [
+            { type: 'text', text: 'ok' },
+            { type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgo=' } },
+          ],
+        },
+      ],
+    };
+
+    const hoisted = applyOpenAIChatToolResultMedia(payload, stubUpstreamOptions({ openaiChatCompletionsToolResultMedia: 'hoist-to-user' }));
+    expect(hoisted.messages).toHaveLength(4);
+    expect(hoisted.messages[2]).toEqual({ role: 'tool', tool_call_id: 'call_1', content: 'ok' });
+    expect(hoisted.messages[3]).toEqual({
+      role: 'user',
+      content: [
+        { type: 'text', text: 'Image output from tool call call_1:' },
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgo=' } },
+      ],
+    });
+
+    const inlined = applyOpenAIChatToolResultMedia(payload, stubUpstreamOptions({ openaiChatCompletionsToolResultMedia: 'inline' }));
+    expect(inlined).toBe(payload);
   });
 });

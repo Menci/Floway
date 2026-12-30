@@ -19,6 +19,7 @@ export const OLLAMA_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   openaiChatCompletionsContinuousUsageStats: false,
   openaiChatCompletionsJsonSchemaFallback: 'native',
   openaiChatCompletionsStrictFieldWhitelist: 'none',
+  openaiChatCompletionsToolResultMedia: 'hoist-to-user',
   // Ollama does not support OpenAI `type: "custom"` tools on either
   // Chat Completions or Responses.
   openaiChatCompletionsCustomTools: 'shim',
@@ -41,7 +42,12 @@ export const OLLAMA_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   anthropicMessagesWebSearch: 'shim',
   anthropicMessagesSafeguards: 'shim',
   anthropicMessagesStripBillingAttribution: true,
+  anthropicMessagesTopLevelUnionToolSchema: 'envelope',
+  anthropicMessagesFallbackMaxTokens: { preset: 'auto' },
+  anthropicMessagesThinkingModeTranslation: 'auto',
   geminiGenerateContentTargetProtocol: 'auto',
   geminiGenerateContentWebSearch: 'shim',
   geminiGenerateContentUrlContext: 'shim',
+  geminiGenerateContentThinkingControlStyle: 'auto',
+  geminiGenerateContentMissingThoughtSignature: 'skip-sentinel',
 };

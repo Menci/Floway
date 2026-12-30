@@ -25,6 +25,29 @@ import {
   type UpstreamModel,
 } from '@floway-dev/upstream';
 
+export const buildChatTranslateOptions = (
+  model: UpstreamModel,
+  scope: StageScope<GatewayServices>,
+): TranslateOptions => {
+  const fallbackMaxTokensOption = model.options.anthropicMessagesFallbackMaxTokens;
+  const fallbackMaxOutputTokens = 'value' in fallbackMaxTokensOption
+    ? Number(fallbackMaxTokensOption.value)
+    : model.limits.max_output_tokens;
+
+  return {
+    sidecarCodec: sidecarCodecFactoryFor(scope.services.auth).codecFor(SidecarDomain.TranslatedAssistantTurn),
+    fileStore: scope.services.fileStore,
+    fallbackModel: model.id,
+    budgetToEffortThresholds: model.options.budgetToEffortThresholds,
+    openaiChatCompletionsToolResultMedia: model.options.openaiChatCompletionsToolResultMedia,
+    anthropicMessagesTopLevelUnionToolSchema: model.options.anthropicMessagesTopLevelUnionToolSchema,
+    anthropicMessagesThinkingModeTranslation: model.options.anthropicMessagesThinkingModeTranslation,
+    geminiGenerateContentThinkingControlStyle: model.options.geminiGenerateContentThinkingControlStyle,
+    geminiGenerateContentMissingThoughtSignature: model.options.geminiGenerateContentMissingThoughtSignature,
+    ...(fallbackMaxOutputTokens !== undefined ? { fallbackMaxOutputTokens } : {}),
+  };
+};
+
 // Adapts `@floway-dev/translate`'s ProtocolFrame streaming trip across a
 // cross-space branch boundary. Per-attempt translation metadata (`targetApi`
 // and verbatim target-protocol error envelopes) returns through Space as
@@ -64,15 +87,7 @@ export const executePairwiseTranslation = async <
     & { readonly upstreamTranslation?: UpstreamTranslationMeta })
 > => {
   const { scope, model, targetApi } = options;
-  const translateOptions: TranslateOptions = {
-    sidecarCodec: sidecarCodecFactoryFor(scope.services.auth).codecFor(SidecarDomain.TranslatedAssistantTurn),
-    fileStore: scope.services.fileStore,
-    fallbackModel: model.id,
-    budgetToEffortThresholds: model.options.budgetToEffortThresholds,
-    ...(model.limits.max_output_tokens !== undefined
-      ? { fallbackMaxOutputTokens: model.limits.max_output_tokens }
-      : {}),
-  };
+  const translateOptions = buildChatTranslateOptions(model, scope);
 
   const trip = await options.translate(options.payload, translateOptions);
   if (trip.type === 'input-error') {

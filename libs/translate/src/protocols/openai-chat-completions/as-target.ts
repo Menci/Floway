@@ -76,7 +76,10 @@ export const openaiChatCompletionsTargetProtocol: TargetProtocol<
         enveloped.request,
         enveloped.turns,
         legacyResults,
-        options.budgetToEffortThresholds,
+        {
+          budgetToEffortThresholds: options.budgetToEffortThresholds,
+          toolResultMedia: options.openaiChatCompletionsToolResultMedia,
+        },
       ),
       context: {
         originalToolNames: flattened.context.originalToolNames,

@@ -82,6 +82,12 @@ export const STUB_UPSTREAM_OPTIONS: UpstreamOptionValues = {
   minMaxTokens: 0,
   assistantPrefill: 'allow',
   budgetToEffortThresholds: { lowMax: 2048, mediumMax: 8192, highMax: 32768 },
+  openaiChatCompletionsToolResultMedia: 'hoist-to-user',
+  anthropicMessagesTopLevelUnionToolSchema: 'envelope',
+  anthropicMessagesFallbackMaxTokens: { preset: 'auto' },
+  anthropicMessagesThinkingModeTranslation: 'auto',
+  geminiGenerateContentThinkingControlStyle: 'auto',
+  geminiGenerateContentMissingThoughtSignature: 'skip-sentinel',
 };
 
 export const stubUpstreamOptions = (overrides: UpstreamOptionOverrides = {}): UpstreamOptionValues => ({

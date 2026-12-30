@@ -5,7 +5,7 @@ import {
   joinTextValues,
   prependCacheBustLine,
 } from '../../common/index.ts';
-import { isJsonObject, isTextValue, isTextValueNonEmpty, type TextValue } from '@floway-dev/json-shared';
+import { isJsonObject, isTextValue, isTextValueNonEmpty, concatTextValues, type TextValue } from '@floway-dev/json-shared';
 import type {
   OpenAIChatCompletionsAssistantMessageEx,
   OpenAIChatCompletionsMessageEx,
@@ -206,6 +206,73 @@ export const applyOpenAIChatMinMaxTokens = <TText extends TextValue = string>(
     ...(clampedCompletion !== undefined ? { max_completion_tokens: clampedCompletion } : {}),
     ...(clampedLegacy !== undefined ? { max_tokens: clampedLegacy } : {}),
   };
+};
+
+// Same-protocol counterpart to translated tool-result media hoisting: when a
+// client sends non-text parts (`image_url`, `file`, `input_audio`) inside a
+// `tool` message and `openaiChatCompletionsToolResultMedia === 'hoist-to-user'`,
+// hoist them into a `user` message placed right after the contiguous `tool` run.
+export const applyOpenAIChatToolResultMedia = <TText extends TextValue = string>(
+  payload: OpenAIChatCompletionsPayloadEx<TText>,
+  options: UpstreamOptionValues,
+): OpenAIChatCompletionsPayloadEx<TText> => {
+  if (options.openaiChatCompletionsToolResultMedia !== 'hoist-to-user') return payload;
+  let hasMedia = false;
+  for (const message of payload.messages) {
+    if (message.role === 'tool' && Array.isArray(message.content) && message.content.some(part => part.type !== 'text')) {
+      hasMedia = true;
+      break;
+    }
+  }
+  if (!hasMedia) return payload;
+
+  const out: OpenAIChatCompletionsMessageEx<TText>[] = [];
+  let pendingLifted: OpenAIChatCompletionsUserContentPart<TText>[] = [];
+
+  const flushLifted = (): void => {
+    if (pendingLifted.length === 0) return;
+    out.push({ role: 'user', content: pendingLifted });
+    pendingLifted = [];
+  };
+
+  for (const message of payload.messages) {
+    if (message.role === 'tool' && Array.isArray(message.content)) {
+      const textParts: TText[] = [];
+      const mediaParts: OpenAIChatCompletionsUserContentPart<TText>[] = [];
+      for (const part of message.content) {
+        if (part.type === 'text') textParts.push(part.text);
+        else mediaParts.push(part);
+      }
+      if (mediaParts.length > 0) {
+        const text = textParts.length === 0 ? '' as TText : concatTextValues(...textParts) as TText;
+        const kinds = new Set(mediaParts.map(part => part.type));
+        const noun = kinds.size > 1
+          ? 'Attachments'
+          : kinds.has('image_url')
+            ? 'Image output'
+            : kinds.has('file')
+              ? 'File output'
+              : 'Audio output';
+        out.push({
+          ...message,
+          content: isTextValueNonEmpty(text)
+            ? text
+            : `${noun} is attached in the following user message.` as TText,
+        });
+        pendingLifted.push(
+          { type: 'text', text: `${noun} from tool call ${message.tool_call_id}:` as TText },
+          ...mediaParts,
+        );
+        continue;
+      }
+    }
+    if (message.role !== 'tool' && message.role !== 'function') {
+      flushLifted();
+    }
+    out.push(message);
+  }
+  flushLifted();
+  return { ...payload, messages: out };
 };
 
 export const applyOpenAIChatRoleCompatibility = <TText extends TextValue = string>(

@@ -12,16 +12,21 @@ import {
 } from '../src/options.ts';
 
 const SAMPLE_DEFAULTS: UpstreamOptionDefaults = {
+  anthropicMessagesFallbackMaxTokens: { preset: 'auto' },
   anthropicMessagesSafeguards: 'shim',
   anthropicMessagesStripBillingAttribution: true,
   anthropicMessagesTargetProtocol: 'auto',
+  anthropicMessagesThinkingModeTranslation: 'auto',
+  anthropicMessagesTopLevelUnionToolSchema: 'envelope',
   anthropicMessagesWebSearch: 'shim',
   assistantPrefill: 'allow',
   budgetToEffortThresholds: DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS,
   emptyToolsToolChoiceNone: false,
   forceBreakPrefixCache: false,
-  geminiGenerateContentUrlContext: 'shim',
+  geminiGenerateContentMissingThoughtSignature: 'skip-sentinel',
   geminiGenerateContentTargetProtocol: 'auto',
+  geminiGenerateContentThinkingControlStyle: 'auto',
+  geminiGenerateContentUrlContext: 'shim',
   geminiGenerateContentWebSearch: 'shim',
   inlineSystem: 'keep',
   instructionRole: 'preserve',
@@ -35,6 +40,7 @@ const SAMPLE_DEFAULTS: UpstreamOptionDefaults = {
   openaiChatCompletionsTargetProtocol: 'auto',
   openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
   openaiChatCompletionsStrictFieldWhitelist: 'none',
+  openaiChatCompletionsToolResultMedia: 'hoist-to-user',
   openaiResponsesAgentMessages: 'native',
   openaiResponsesCollaboration: 'shim',
   openaiResponsesCompaction: 'shim',
@@ -121,6 +127,30 @@ describe('upstream options', () => {
       budgetToEffortThresholds: { lowMax: 1000, mediumMax: 4000, highMax: 16000 },
       minMaxTokens: 4096,
       usageReasoningTokensAccounting: 'exclusive',
+    });
+
+    const fallbackSpec = { kind: 'presetOrString' as const, presets: ['auto'] as const, integerRange: { min: 1, max: 1_000_000 }, group: 'anthropicMessages' as const };
+    expect(describeOptionValueError(fallbackSpec, { preset: 'auto' })).toBeNull();
+    expect(describeOptionValueError(fallbackSpec, { value: '8192' })).toBeNull();
+    expect(describeOptionValueError(fallbackSpec, { value: '0' })).toMatch(/integer between 1 and 1000000/);
+    expect(describeOptionValueError(fallbackSpec, { value: '-1' })).toMatch(/integer between 1 and 1000000/);
+    expect(describeOptionValueError(fallbackSpec, { value: '123abc' })).toMatch(/integer between 1 and 1000000/);
+    expect(describeOptionValueError(fallbackSpec, { value: '1.5' })).toMatch(/integer between 1 and 1000000/);
+    expect(describeOptionValueError(fallbackSpec, { value: '1e4' })).toMatch(/integer between 1 and 1000000/);
+    expect(parseOptionOverridesWire({
+      anthropicMessagesFallbackMaxTokens: { value: ' 16384 ' },
+      openaiChatCompletionsToolResultMedia: 'inline',
+      anthropicMessagesTopLevelUnionToolSchema: 'native',
+      anthropicMessagesThinkingModeTranslation: 'budget-only',
+      geminiGenerateContentThinkingControlStyle: 'level',
+      geminiGenerateContentMissingThoughtSignature: 'omit',
+    })).toEqual({
+      anthropicMessagesFallbackMaxTokens: { value: '16384' },
+      anthropicMessagesThinkingModeTranslation: 'budget-only',
+      anthropicMessagesTopLevelUnionToolSchema: 'native',
+      geminiGenerateContentMissingThoughtSignature: 'omit',
+      geminiGenerateContentThinkingControlStyle: 'level',
+      openaiChatCompletionsToolResultMedia: 'inline',
     });
 
     expect(describeOptionValueError({ kind: 'string', minLength: 2, maxLength: 4, group: 'general' }, 'abc')).toBeNull();

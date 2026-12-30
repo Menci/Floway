@@ -52,6 +52,7 @@ const BASE_DEFAULTS: UpstreamOptionDefaults = {
   openaiChatCompletionsContinuousUsageStats: false,
   openaiChatCompletionsJsonSchemaFallback: 'native',
   openaiChatCompletionsStrictFieldWhitelist: 'none',
+  openaiChatCompletionsToolResultMedia: 'hoist-to-user',
   openaiChatCompletionsCustomTools: 'shim',
   openaiResponsesTargetProtocol: 'auto',
   openaiResponsesDisableThinkingStyle: 'effort-none',
@@ -69,13 +70,25 @@ const BASE_DEFAULTS: UpstreamOptionDefaults = {
   anthropicMessagesWebSearch: 'shim',
   anthropicMessagesSafeguards: 'shim',
   anthropicMessagesStripBillingAttribution: true,
+  anthropicMessagesTopLevelUnionToolSchema: 'envelope',
+  anthropicMessagesFallbackMaxTokens: { preset: 'auto' },
+  anthropicMessagesThinkingModeTranslation: 'auto',
   geminiGenerateContentTargetProtocol: 'auto',
   geminiGenerateContentWebSearch: 'shim',
   geminiGenerateContentUrlContext: 'shim',
+  geminiGenerateContentThinkingControlStyle: 'auto',
+  geminiGenerateContentMissingThoughtSignature: 'skip-sentinel',
 };
 
+const TRANSLATION_ONLY_OPTION_IDS = new Set([
+  'budgetToEffortThresholds',
+  'anthropicMessagesFallbackMaxTokens',
+  'anthropicMessagesThinkingModeTranslation',
+  'geminiGenerateContentThinkingControlStyle',
+  'geminiGenerateContentMissingThoughtSignature',
+]);
 const ALL_NATIVE_OPTION_IDS = UPSTREAM_OPTION_IDS.filter(
-  id => !isTargetProtocolOptionId(id) && id !== 'budgetToEffortThresholds',
+  id => !isTargetProtocolOptionId(id) && !TRANSLATION_ONLY_OPTION_IDS.has(id),
 );
 const ALL_NATIVE_COMBOBOX_COUNT = ALL_NATIVE_OPTION_IDS.filter(
   id => UPSTREAM_OPTION_SPECS[id].kind !== 'number',
@@ -609,5 +622,48 @@ describe('UpstreamOptionControl input kinds', () => {
     expect(lowInput.readOnly).toBe(true);
     expect(lowInput.value).toBe('1000');
     expect(lowInput.placeholder).toBe('1000');
+  });
+
+  it('renders anthropicMessagesFallbackMaxTokens combobox with preset suggestions and strict integer validation', () => {
+    const onChangeSpy = vi.fn();
+    const anthropicOnlyProfiles: readonly ModelOptionProfile[] = [{
+      kind: 'generation',
+      endpoints: { anthropicMessages: {} },
+    }];
+    renderInApp(
+      <StatefulOptionsEditor
+        modelProfiles={anthropicOnlyProfiles}
+        onChangeSpy={onChangeSpy}
+      />,
+    );
+
+    const combobox = screen.getByRole('combobox', {
+      name: 'Anthropic Messages: Cross-protocol fallback max_tokens',
+    }) as HTMLInputElement;
+    expect(combobox.placeholder).toBe('Model limit (Default)');
+
+    fireEvent.click(combobox);
+    expect(screen.getAllByRole('option').map(o => o.textContent)).toEqual([
+      'Model limit (Default)',
+      'Model limit',
+      '4096',
+      '8192',
+      '16384',
+      '32768',
+      '65536',
+    ]);
+
+    fireEvent.click(screen.getByRole('option', { name: '16384' }));
+    expect(onChangeSpy).toHaveBeenLastCalledWith({ anthropicMessagesFallbackMaxTokens: { value: '16384' } });
+    expect(combobox.value).toBe('16384');
+
+    // Invalid custom input shows Field alert and does not overwrite committed value.
+    fireEvent.change(combobox, { target: { value: '123abc' } });
+    expect(screen.getByRole('alert').textContent).toBe('Enter a valid value');
+    expect(onChangeSpy).toHaveBeenLastCalledWith({ anthropicMessagesFallbackMaxTokens: { value: '16384' } });
+
+    // Valid custom positive integer commits cleanly.
+    fireEvent.change(combobox, { target: { value: '24000' } });
+    expect(onChangeSpy).toHaveBeenLastCalledWith({ anthropicMessagesFallbackMaxTokens: { value: '24000' } });
   });
 });

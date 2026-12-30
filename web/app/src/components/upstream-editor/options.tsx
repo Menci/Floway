@@ -12,6 +12,7 @@ import {
   Code24Regular,
   Database24Regular,
   GlobeSearch24Regular,
+  ImageMultiple24Regular,
   ImageSparkle24Regular,
   KeyReset24Regular,
   Link24Regular,
@@ -27,7 +28,7 @@ import {
   Timer24Regular,
   WrenchScrewdriver24Regular,
 } from '@fluentui/react-icons';
-import { type ComponentType, type CSSProperties, Fragment, useId, useMemo, useState } from 'react';
+import { type ComponentType, type CSSProperties, Fragment, useMemo, useState } from 'react';
 
 import { type TFunction, useTranslation } from '../../i18n/translation';
 import { BudgetToEffortExpander } from './options-budget';
@@ -66,14 +67,12 @@ import {
   Input,
   LISTBOX_POSITIONING,
   SectionHeader,
-  SETTINGS_CONTROL_WIDTH_CLASS,
   SETTINGS_PAGE_CLASS,
   SETTINGS_SECTION_HEADER_CLASS,
   SettingsCard,
-  useDangerTextClass,
 } from '@floway-dev/web-ui';
 import { InlineMarkdown } from '@floway-dev/web-ui/markdown';
-import { Button, Field, InfoButton, makeStyles, mergeClasses, Option, Text, ToggleButton } from '@floway-dev/web-winui';
+import { Button, Field, InfoButton, makeStyles, Option, Text, ToggleButton } from '@floway-dev/web-winui';
 
 const DROPDOWN_POSITIONING = { ...LISTBOX_POSITIONING, align: 'end' } as const;
 const INHERIT_OPTION_VALUE = '__inherit__';
@@ -236,8 +235,6 @@ function OverridablePresetComboboxControl({
   value: PresetOrStringOptionValue | undefined;
 }) {
   const { t } = useTranslation();
-  const dangerText = useDangerTextClass();
-  const errorId = useId();
   const uniqueSuggestions = useMemo(() => {
     const seen = new Set<string>();
     const out: string[] = [];
@@ -287,14 +284,16 @@ function OverridablePresetComboboxControl({
   };
 
   return (
-    <div className="grid gap-1 justify-items-end">
+    <Field
+      validationMessage={invalid ? t('upstreams.editor.options.invalidInput') : undefined}
+      validationState={invalid ? 'error' : 'none'}
+    >
       <Combobox
-        aria-describedby={invalid ? errorId : undefined}
-        aria-invalid={invalid || undefined}
         aria-label={ariaLabel}
         autoComplete="off"
-        className={mergeClasses(SETTINGS_CONTROL_WIDTH_CLASS, showingCustomText && 'font-mono')}
+        className={showingCustomText ? 'font-mono' : undefined}
         freeform
+        {...(spec.integerRange !== undefined ? { inputMode: 'numeric' as const } : {})}
         listWidth="content"
         onBlur={() => {
           if (draft === '' || describeOptionValueError(spec, { value: draft }) !== null) return;
@@ -353,12 +352,7 @@ function OverridablePresetComboboxControl({
           </Option>
         ))}
       </Combobox>
-      {invalid && (
-        <Text className={dangerText} id={errorId} role="alert" size={200}>
-          {t('upstreams.editor.options.invalidInput')}
-        </Text>
-      )}
-    </div>
+    </Field>
   );
 }
 
@@ -552,6 +546,8 @@ export function UpstreamOptionControl({
   );
 }
 
+const FALLBACK_MAX_TOKENS_SUGGESTIONS: readonly string[] = ['4096', '8192', '16384', '32768', '65536'];
+
 const OPTION_ICONS: Record<UpstreamOptionId, ComponentType> = {
   usageCachedTokensAccounting: Calculator24Regular,
   usageReasoningTokensAccounting: Calculator24Regular,
@@ -571,6 +567,7 @@ const OPTION_ICONS: Record<UpstreamOptionId, ComponentType> = {
   openaiChatCompletionsContinuousUsageStats: Calculator24Regular,
   openaiChatCompletionsJsonSchemaFallback: Code24Regular,
   openaiChatCompletionsStrictFieldWhitelist: ShieldTask24Regular,
+  openaiChatCompletionsToolResultMedia: ImageMultiple24Regular,
   openaiChatCompletionsCustomTools: WrenchScrewdriver24Regular,
   openaiResponsesTargetProtocol: ArrowRouting24Regular,
   openaiResponsesDisableThinkingStyle: BrainCircuit24Regular,
@@ -588,9 +585,14 @@ const OPTION_ICONS: Record<UpstreamOptionId, ComponentType> = {
   anthropicMessagesWebSearch: GlobeSearch24Regular,
   anthropicMessagesSafeguards: ShieldTask24Regular,
   anthropicMessagesStripBillingAttribution: Receipt24Regular,
+  anthropicMessagesTopLevelUnionToolSchema: Code24Regular,
+  anthropicMessagesFallbackMaxTokens: NumberSymbol24Regular,
+  anthropicMessagesThinkingModeTranslation: BrainCircuit24Regular,
   geminiGenerateContentTargetProtocol: ArrowRouting24Regular,
   geminiGenerateContentWebSearch: GlobeSearch24Regular,
   geminiGenerateContentUrlContext: Link24Regular,
+  geminiGenerateContentThinkingControlStyle: BrainCircuit24Regular,
+  geminiGenerateContentMissingThoughtSignature: ShieldTask24Regular,
 };
 
 const OPTIONS_BY_GROUP: Record<UpstreamOptionGroupId, readonly UpstreamOptionId[]> = {
@@ -809,7 +811,13 @@ export function UpstreamOptionsEditor({
                   parent={parentOptions[optionId] as ResolvedUpstreamOptionValue<ScalarUpstreamOptionValue> | null}
                   readOnly={readOnly}
                   spec={spec}
-                  suggestions={optionId === 'openaiResponsesPersistentEffort' ? modelEfforts : undefined}
+                  suggestions={
+                    optionId === 'openaiResponsesPersistentEffort'
+                      ? modelEfforts
+                      : optionId === 'anthropicMessagesFallbackMaxTokens'
+                        ? FALLBACK_MAX_TOKENS_SUGGESTIONS
+                        : undefined
+                  }
                   value={value[optionId] as ScalarUpstreamOptionValue | undefined}
                   zeroLabel={optionId === 'minMaxTokens' ? t('upstreams.editor.options.entries.minMaxTokens.zeroLabel') : undefined}
                 />

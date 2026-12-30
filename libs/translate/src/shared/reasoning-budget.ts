@@ -37,3 +37,28 @@ export const reasoningEffortForBudget = (
   if (numeric <= thresholds.highMax) return 'high';
   return 'xhigh';
 };
+
+// Inverse approximation for targets that require a numeric token budget when
+// the source protocol only stated a discrete effort tier.
+export const budgetForReasoningEffort = (
+  effort: string,
+  thresholds: BudgetToEffortThresholds = DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS,
+): number => {
+  switch (effort.toLowerCase()) {
+  case 'none':
+    return 0;
+  case 'minimal':
+    return Math.min(1024, thresholds.lowMax);
+  case 'low':
+    return thresholds.lowMax;
+  case 'medium':
+    return thresholds.mediumMax;
+  case 'high':
+    return thresholds.highMax;
+  case 'xhigh':
+  case 'max':
+    return thresholds.highMax * 2;
+  default:
+    return thresholds.mediumMax;
+  }
+};

@@ -105,12 +105,14 @@ const userContentPart = (part: OpenAIChatCompletionsUserContentPart<TextValue>):
   }
 };
 
-// Chat's `tool` content array is transport fragments of one payload. The input IR
-// keeps the parts so a target that accepts structured content can use them; a
-// target that only carries strings decides how to flatten.
-const toolResultContent = (content: TextValue | readonly { text: TextValue }[]): TextValue | readonly IRInputToolResultContentPart[] => isTextValue(content)
+// Chat's `tool` content array carries text and (on compatible providers)
+// inline media parts. Convert each part via `userContentPart` so downstream
+// targets receive structured tool results.
+const toolResultContent = (
+  content: TextValue | readonly OpenAIChatCompletionsUserContentPart<TextValue>[],
+): TextValue | readonly IRInputToolResultContentPart[] => isTextValue(content)
   ? content
-  : content.map(part => ({ type: 'text' as const, text: part.text }));
+  : content.map(userContentPart);
 
 const assistantItems = (turn: Extract<OpenAIChatCompletionsConversationTurn, { role: 'assistant' }>, context: OpenAIChatCompletionsInputContext, messageIndex: number): IRInputAssistantItem[] => {
   const message = turn.items[0];

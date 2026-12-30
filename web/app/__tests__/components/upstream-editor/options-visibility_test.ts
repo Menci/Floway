@@ -8,7 +8,7 @@ import {
 import { UPSTREAM_OPTION_IDS } from '@floway-dev/upstream-shared';
 
 describe('computeOptionVisibility', () => {
-  it('shows every non-route non-translation-only option and hides target-protocol selectors and budgetToEffortThresholds when all four chat endpoints are native', () => {
+  it('shows every non-route non-translation-only option and hides target-protocol selectors and translation-target options when all four chat endpoints are native', () => {
     const profile: ModelOptionProfile = {
       kind: 'generation',
       endpoints: {
@@ -21,10 +21,47 @@ describe('computeOptionVisibility', () => {
     const visibility = computeOptionVisibility([profile], 'model');
     expect(visibility.showChatCompletionsPresets).toBe(true);
     expect(visibility.targetRoutes).toEqual({});
-    expect(visibility.visibleOptionIds.has('budgetToEffortThresholds')).toBe(false);
+    const translationOnlyIds = new Set([
+      'budgetToEffortThresholds',
+      'anthropicMessagesFallbackMaxTokens',
+      'anthropicMessagesThinkingModeTranslation',
+      'geminiGenerateContentThinkingControlStyle',
+      'geminiGenerateContentMissingThoughtSignature',
+    ]);
+    for (const id of translationOnlyIds) {
+      expect(visibility.visibleOptionIds.has(id as never)).toBe(false);
+    }
     expect([...visibility.visibleOptionIds].toSorted()).toEqual(
-      UPSTREAM_OPTION_IDS.filter(id => !isTargetProtocolOptionId(id) && id !== 'budgetToEffortThresholds').toSorted(),
+      UPSTREAM_OPTION_IDS.filter(id => !isTargetProtocolOptionId(id) && !translationOnlyIds.has(id)).toSorted(),
     );
+  });
+
+  it('shows translation-target options dynamically only when non-native routes resolve to that native target', () => {
+    const anthropicAndGemini: ModelOptionProfile = {
+      kind: 'generation',
+      endpoints: {
+        anthropicMessages: {},
+        geminiGenerateContent: {},
+      },
+    };
+    // By default, OpenAI Chat & Responses translate to anthropicMessages; nothing translates to geminiGenerateContent.
+    const defaultVis = computeOptionVisibility([anthropicAndGemini], 'model');
+    expect(defaultVis.visibleOptionIds.has('anthropicMessagesFallbackMaxTokens')).toBe(true);
+    expect(defaultVis.visibleOptionIds.has('anthropicMessagesThinkingModeTranslation')).toBe(true);
+    expect(defaultVis.visibleOptionIds.has('geminiGenerateContentThinkingControlStyle')).toBe(false);
+    expect(defaultVis.visibleOptionIds.has('geminiGenerateContentMissingThoughtSignature')).toBe(false);
+
+    // Routing OpenAI Chat Completions to geminiGenerateContent immediately reveals Gemini translation-target options.
+    const reroutedVis = computeOptionVisibility(
+      [anthropicAndGemini],
+      'model',
+      undefined,
+      { openaiChatCompletionsTargetProtocol: 'geminiGenerateContent' },
+    );
+    expect(reroutedVis.visibleOptionIds.has('geminiGenerateContentThinkingControlStyle')).toBe(true);
+    expect(reroutedVis.visibleOptionIds.has('geminiGenerateContentMissingThoughtSignature')).toBe(true);
+    // OpenAI Responses still translates to anthropicMessages -> Anthropic translation-target options stay visible.
+    expect(reroutedVis.visibleOptionIds.has('anthropicMessagesFallbackMaxTokens')).toBe(true);
   });
 
   it('shows budgetToEffortThresholds only when a non-native Anthropic or Gemini route translates to OpenAI', () => {
@@ -48,12 +85,21 @@ describe('computeOptionVisibility', () => {
       ).visibleOptionIds.has('budgetToEffortThresholds'),
     ).toBe(false);
 
-    // Anthropic-only model never translates to OpenAI -> hidden.
+    // Anthropic-only model never translates to OpenAI -> hidden on default `auto`.
     const anthropicOnly: ModelOptionProfile = {
       kind: 'generation',
       endpoints: { anthropicMessages: {} },
     };
     expect(computeOptionVisibility([anthropicOnly], 'model').visibleOptionIds.has('budgetToEffortThresholds')).toBe(false);
+    // Switching Anthropic thinking translation away from `auto` uses the effort/budget table -> revealed.
+    expect(
+      computeOptionVisibility(
+        [anthropicOnly],
+        'model',
+        undefined,
+        { anthropicMessagesThinkingModeTranslation: 'budget-only' },
+      ).visibleOptionIds.has('budgetToEffortThresholds'),
+    ).toBe(true);
   });
 
   it('shows target-protocol selectors only for non-native protocols with at least two enabled targets', () => {

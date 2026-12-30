@@ -5,8 +5,7 @@ import {
   type UpstreamTranslationMeta,
 } from '../../../common/index.ts';
 import type { CountTokensTargetApi } from '../target.ts';
-import { sidecarCodecFactoryFor } from './codecs.ts';
-import { SidecarDomain } from './sidecar-codec.ts';
+import { buildChatTranslateOptions } from './translate.ts';
 import { readSafeJsonInteger } from '@floway-dev/json-shared';
 import type { Err, Result, StageScope } from '@floway-dev/pipeline';
 import type { AnthropicMessagesCountTokensResultEx } from '@floway-dev/protocols/anthropic-messages';
@@ -124,15 +123,7 @@ export const executeTranslatedCountTokens = async <
   | (Omit<TTargetRes, 'response'> & TranslatedCountTokensResult<TSourceValue, TSourceError>)
 > => {
   const { scope, model, targetApi } = options;
-  const translateOptions: TranslateOptions = {
-    sidecarCodec: sidecarCodecFactoryFor(scope.services.auth).codecFor(SidecarDomain.TranslatedAssistantTurn),
-    fileStore: scope.services.fileStore,
-    fallbackModel: model.id,
-    budgetToEffortThresholds: model.options.budgetToEffortThresholds,
-    ...(model.limits.max_output_tokens !== undefined
-      ? { fallbackMaxOutputTokens: model.limits.max_output_tokens }
-      : {}),
-  };
+  const translateOptions = buildChatTranslateOptions(model, scope);
 
   const trip = await options.translate(translateOptions);
   if (trip.type === 'input-error') {

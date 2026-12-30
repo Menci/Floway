@@ -28,10 +28,15 @@ export const anthropicMessagesTargetProtocol: TargetProtocol<
     // declaration and call is stated under the flat spelling it computes.
     const assigned = assignCallIds(turns, callsOf);
     const flattened = allocateToolNames(request, assigned);
-    const enveloped = envelopeRootToolSchemas(flattened.request, flattened.turns);
+    const enveloped = options.anthropicMessagesTopLevelUnionToolSchema === 'native'
+      ? { request: flattened.request, turns: flattened.turns, names: new Set<string>() }
+      : envelopeRootToolSchemas(flattened.request, flattened.turns);
     return {
       payload: anthropicMessagesPayloadFromSegments(enveloped.request, enveloped.turns, {
         fallbackMaxOutputTokens: options.fallbackMaxOutputTokens,
+        budgetToEffortThresholds: options.budgetToEffortThresholds,
+        anthropicMessagesThinkingModeTranslation: options.anthropicMessagesThinkingModeTranslation,
+        anthropicMessagesTopLevelUnionToolSchema: options.anthropicMessagesTopLevelUnionToolSchema,
       }),
       // Both facts come from the same flattening that produced the request, so
       // the reader sees exactly the names the upstream was asked with.

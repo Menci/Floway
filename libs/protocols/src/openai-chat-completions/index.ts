@@ -49,6 +49,9 @@ export type OpenAIChatCompletionsUserMessage<TText extends TextValue = string> =
 export type OpenAIChatCompletionsToolMessage<TText extends TextValue = string> = Omit<OpenWire<Official.ChatCompletionToolMessageParam>, 'content'> & {
   content: TText | OpenAIChatCompletionsTextPart<TText>[];
 };
+export type OpenAIChatCompletionsToolMessageEx<TText extends TextValue = string> = Omit<OpenAIChatCompletionsToolMessage<TText>, 'content'> & {
+  content: TText | OpenAIChatCompletionsUserContentPart<TText>[];
+};
 export type OpenAIChatCompletionsFunctionMessage<TText extends TextValue = string> = Omit<OpenWire<Official.ChatCompletionFunctionMessageParam>, 'content'> & {
   content: TText | null;
 };
@@ -69,7 +72,7 @@ export type OpenAIChatCompletionsMessageEx<TText extends TextValue = string> =
   | OpenAIChatCompletionsDeveloperMessage<TText>
   | OpenAIChatCompletionsUserMessage<TText>
   | OpenAIChatCompletionsAssistantMessageEx<TText>
-  | OpenAIChatCompletionsToolMessage<TText>
+  | OpenAIChatCompletionsToolMessageEx<TText>
   | OpenAIChatCompletionsFunctionMessage<TText>;
 
 export type OpenAIChatCompletionsAssistantOutputMessage = OpenWire<Official.ChatCompletionMessage>;

@@ -15,7 +15,10 @@ import type { AnthropicMessagesMessage, AnthropicMessagesPayload, AnthropicMessa
 export const anthropicMessagesPayloadFromSegments = (
   request: IRInputRequestHeader,
   turns: readonly (IRInputTurnWithCallIds | RestoredAssistantTurn<AnthropicMessagesMessage<TextValue>>)[],
-  options: Pick<TranslateOptions, 'fallbackMaxOutputTokens'>,
+  options: Pick<
+    TranslateOptions,
+    'fallbackMaxOutputTokens' | 'budgetToEffortThresholds' | 'anthropicMessagesThinkingModeTranslation' | 'anthropicMessagesTopLevelUnionToolSchema'
+  >,
 ): AnthropicMessagesPayload<TextValue> => {
   const system: AnthropicMessagesTextBlockParam<TextValue>[] = [];
   const messages: AnthropicMessagesMessage<TextValue>[] = [];

@@ -109,10 +109,13 @@ const TEXT_ONLY_ENDPOINTS: ReadonlySet<ModelEndpointKey> = new Set([
  *   alternate targets are enabled.
  * - `target`: belongs to an endpoint group; shown only when that endpoint is
  *   natively active on a model.
+ * - `translation-target`: belongs to an endpoint group; shown only when that
+ *   endpoint is natively active AND at least one non-native chat route
+ *   resolves to it.
  * - `source`: belongs to an endpoint group; shown whenever that endpoint can
  *   receive incoming requests for the model (natively or via translation).
  */
-export type OptionVisibilityRole = 'common' | 'route-target' | 'target' | 'source';
+export type OptionVisibilityRole = 'common' | 'route-target' | 'target' | 'translation-target' | 'source';
 
 export interface OptionVisibilityMeta {
   readonly role: OptionVisibilityRole;
@@ -198,6 +201,7 @@ export const UPSTREAM_OPTION_VISIBILITY: Readonly<Record<UpstreamOptionId, Optio
   openaiChatCompletionsContinuousUsageStats: { role: 'target', requiresTextOutput: true },
   openaiChatCompletionsJsonSchemaFallback: { role: 'target', requiresTextOutput: true },
   openaiChatCompletionsStrictFieldWhitelist: { role: 'target', requiresTextOutput: true },
+  openaiChatCompletionsToolResultMedia: { role: 'target', requiresTextOutput: true },
   openaiChatCompletionsCustomTools: { role: 'target', requiresTextOutput: true },
 
   // OpenAI Responses
@@ -219,11 +223,16 @@ export const UPSTREAM_OPTION_VISIBILITY: Readonly<Record<UpstreamOptionId, Optio
   anthropicMessagesWebSearch: { role: 'target', requiresTextOutput: true },
   anthropicMessagesSafeguards: { role: 'target', requiresTextOutput: true },
   anthropicMessagesStripBillingAttribution: { role: 'source', requiresTextOutput: true },
+  anthropicMessagesTopLevelUnionToolSchema: { role: 'target', requiresTextOutput: true },
+  anthropicMessagesFallbackMaxTokens: { role: 'translation-target', requiresTextOutput: true },
+  anthropicMessagesThinkingModeTranslation: { role: 'translation-target', requiresTextOutput: true },
 
   // Gemini GenerateContent
   geminiGenerateContentTargetProtocol: { role: 'route-target', requiresTextOutput: true },
   geminiGenerateContentWebSearch: { role: 'target' },
   geminiGenerateContentUrlContext: { role: 'target' },
+  geminiGenerateContentThinkingControlStyle: { role: 'translation-target', requiresTextOutput: true },
+  geminiGenerateContentMissingThoughtSignature: { role: 'translation-target', requiresTextOutput: true },
 };
 
 export interface TargetProtocolRouteInfo {
@@ -269,6 +278,7 @@ export const computeOptionVisibility = (
     const hasActiveChat = supportsText && hasChatEndpoint(profile.endpoints);
     const activeIncomingEndpoints = new Set<ModelEndpointKey>();
     const activeTranslationPairs = new Set<string>();
+    const activeTranslatedTargets = new Set<ChatEndpointKey>();
 
     for (const key of ENDPOINT_PROTOCOL_ORDER) {
       if (isEndpointNativelyActive(profile, key, supportsText)) activeIncomingEndpoints.add(key);
@@ -294,6 +304,7 @@ export const computeOptionVisibility = (
           : undefined;
         const effectiveTarget = validLocal ?? validUpstream ?? defaultTarget;
         activeTranslationPairs.add(`${route.source}->${effectiveTarget}`);
+        activeTranslatedTargets.add(effectiveTarget);
 
         // Only expose a routing selector when at least two alternate targets exist.
         if (availableTargets.length < 2) continue;
@@ -332,7 +343,19 @@ export const computeOptionVisibility = (
       if (meta.role === 'common') {
         if (meta.requiresTextOutput === true && !supportsText) continue;
         if (meta.requiredTranslationPairs !== undefined) {
-          if (meta.requiredTranslationPairs.some(([source, target]) => activeTranslationPairs.has(`${source}->${target}`))) {
+          const matchesPair = meta.requiredTranslationPairs.some(([source, target]) =>
+            activeTranslationPairs.has(`${source}->${target}`));
+          const effectiveAnthropicMode = localOverrides?.anthropicMessagesThinkingModeTranslation
+            ?? (scope === 'model' ? parentOverrides?.anthropicMessagesThinkingModeTranslation : undefined)
+            ?? 'auto';
+          const effectiveGeminiStyle = localOverrides?.geminiGenerateContentThinkingControlStyle
+            ?? (scope === 'model' ? parentOverrides?.geminiGenerateContentThinkingControlStyle : undefined)
+            ?? 'auto';
+          const matchesTargetThinkingConversion = id === 'budgetToEffortThresholds' && (
+            (effectiveAnthropicMode !== 'auto' && activeTranslatedTargets.has('anthropicMessages'))
+            || (effectiveGeminiStyle !== 'auto' && activeTranslatedTargets.has('geminiGenerateContent'))
+          );
+          if (matchesPair || matchesTargetThinkingConversion) {
             visibleOptionIds.add(id);
           }
           continue;
@@ -351,6 +374,12 @@ export const computeOptionVisibility = (
       if (meta.requiresTextOutput === true && !supportsText) continue;
 
       if (meta.role === 'target' && isEndpointNativelyActive(profile, group, supportsText)) {
+        visibleOptionIds.add(id);
+      } else if (
+        meta.role === 'translation-target'
+        && isEndpointNativelyActive(profile, group, supportsText)
+        && activeTranslatedTargets.has(group)
+      ) {
         visibleOptionIds.add(id);
       } else if (meta.role === 'source' && activeIncomingEndpoints.has(group)) {
         visibleOptionIds.add(id);

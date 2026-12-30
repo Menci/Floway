@@ -410,6 +410,15 @@ const zhHansCN = {
                 mistral: 'Mistral',
               },
             },
+            openaiChatCompletionsToolResultMedia: {
+              label: '工具结果中的图片与媒体',
+              description: '控制 `tool` 消息携带图片等非文本内容时的发送方式',
+              details: '标准 OpenAI Chat Completions 不允许 `tool` 消息直接包含 `image_url`、`file` 或 `input_audio`。\n选择 **移至 user** 会将非文本附件移至紧随其后的 `user` 消息；仅当上游原生支持多模态 `tool` 消息时选择 **保留内联**。',
+              values: {
+                'hoist-to-user': '移至 user',
+                inline: '保留内联',
+              },
+            },
             openaiChatCompletionsCustomTools: {
               label: '自定义工具',
               description: '由上游原生处理 `type: "custom"` 工具，或由 Floway 转换为普通函数工具',
@@ -561,6 +570,34 @@ const zhHansCN = {
               description: '从 Anthropic 请求中移除 Claude Code 计费头与 beta 标记',
               details: 'Claude Code 会在 `system` 中添加 `x-anthropic-billing-header` 行和 `cch=<hex>` 标记，并附带 `claude-code-20250219` beta 标记，用于让 Anthropic 按 Claude Code 订阅计费。\n除 **Claude Code 订阅** 以外的所有上游（包括使用 API 密钥的 Anthropic API）都应保持 **开启** ：在其他上游中这些标记会破坏前缀缓存；在 Anthropic API 密钥账号上还会导致请求报“credit balance is too low”（因为 Max / Team 附带的每月 API 额度不覆盖 Claude Code 计费）。\n**Claude Code 订阅** 上游必须保持 **关闭** ，否则请求不会计入订阅额度。',
             },
+            anthropicMessagesTopLevelUnionToolSchema: {
+              label: '工具顶层联合 Schema',
+              description: '工具 `input_schema` 顶层包含 `oneOf`、`anyOf` 或 `allOf` 时的处理方式',
+              details: 'Anthropic Messages 要求工具 `input_schema` 顶层必须为普通 `object`。\n选择 **Floway 实现** 时会将顶层联合类型包装为对象结构，并在工具调用返回时自动解包。',
+              values: {
+                native: '上游原生',
+                envelope: 'Floway 实现',
+              },
+            },
+            anthropicMessagesFallbackMaxTokens: {
+              label: '跨协议默认 max_tokens',
+              description: '其他协议请求未指定输出上限、翻译发往 Anthropic Messages 时补全的 `max_tokens`',
+              details: 'Anthropic Messages 强制要求 `max_tokens` 字段，而 OpenAI 与 Gemini 请求经常省略。\n选择 **按模型上限** 时优先读取模型元数据中的 `max_output_tokens`，未设置时回落至 `32768`；也可选择常用值或输入自定义正整数。仅在有非 Anthropic 协议路由至此端点时生效。',
+              values: {
+                auto: '按模型上限',
+              },
+            },
+            anthropicMessagesThinkingModeTranslation: {
+              label: '跨协议思考参数格式',
+              description: '将其他协议的思考强度或预算翻译为 Anthropic Messages 时采用的格式',
+              details: '选择 **自动** 会按源请求形态自动映射；**自适应思考 + effort** 适用于 Claude 4.6；**仅 budget_tokens** 适用于不支持 `output_config.effort` 的部署；**仅 effort** 仅发送 `output_config.effort`，不附带顶层 `thinking` 参数（显式关闭思考时仍发送 `thinking: { type: "disabled" }`）。仅在有非 Anthropic 协议路由至此端点时生效。',
+              values: {
+                auto: '自动',
+                adaptive: '自适应思考 + effort',
+                'budget-only': '仅 budget_tokens',
+                'effort-only': '仅 effort',
+              },
+            },
             geminiGenerateContentTargetProtocol: {
               label: '目标协议',
               description: '模型未启用此协议时，选择对话请求翻译后发往的目标协议',
@@ -588,6 +625,25 @@ const zhHansCN = {
               values: {
                 native: '上游原生',
                 shim: 'Floway 实现',
+              },
+            },
+            geminiGenerateContentThinkingControlStyle: {
+              label: '跨协议思考控制方式',
+              description: '将其他协议的思考配置翻译为 Gemini 时使用 `thinkingBudget` 还是 `thinkingLevel`',
+              details: 'Gemini 2.5 系列偏向 `thinkingBudget`，Gemini 3 系列支持 `thinkingLevel`。\n选择 **自动** 会将预算映射为 `thinkingBudget`、强度映射为 `thinkingLevel`。仅在有非 Gemini 协议路由至此端点时生效。',
+              values: {
+                auto: '自动',
+                budget: 'thinkingBudget',
+                level: 'thinkingLevel',
+              },
+            },
+            geminiGenerateContentMissingThoughtSignature: {
+              label: '缺失思考签名',
+              description: '非 Gemini 工具调用翻译发往 Gemini 时缺少 `thoughtSignature` 的处理方式',
+              details: '选择 **跳过校验标记** 会注入 Google 官方的 `skip_thought_signature_validator` 跳过校验；若上游不识别该标记可选择 **省略签名**。',
+              values: {
+                'skip-sentinel': '跳过校验标记',
+                omit: '省略签名',
               },
             },
           },

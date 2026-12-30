@@ -414,6 +414,15 @@ const en = {
                 mistral: 'Mistral',
               },
             },
+            openaiChatCompletionsToolResultMedia: {
+              label: 'Tool result images and media',
+              description: 'How non-text attachments inside `tool` messages are sent upstream',
+              details: 'Standard OpenAI Chat Completions rejects `image_url`, `file`, and `input_audio` parts inside `tool` messages.\n**Hoist to user** moves non-text attachments into a trailing `user` message; choose **Keep inline** only for compatible upstreams that accept multimodal `tool` content directly.',
+              values: {
+                'hoist-to-user': 'Hoist to user',
+                inline: 'Keep inline',
+              },
+            },
             openaiChatCompletionsCustomTools: {
               label: 'Custom tools',
               description: 'Pass `type: "custom"` tools through or emulate them with standard function tools',
@@ -565,6 +574,34 @@ const en = {
               description: 'Strip Claude Code billing headers and beta flag from Anthropic requests',
               details: 'Claude Code adds `x-anthropic-billing-header` lines and `cch=<hex>` markers to `system`, plus the `claude-code-20250219` `anthropic-beta` flag, so Anthropic bills requests against a Claude Code subscription.\nKeep this **on** for every upstream other than a Claude Code subscription (including Anthropic API keys): elsewhere these markers break prompt caching, and on Anthropic API-key accounts they cause “credit balance is too low” errors because Max/Team monthly API credits do not cover Claude Code billing.\nKeep this **off** for Claude Code subscription upstreams so requests count against the subscription quota.',
             },
+            anthropicMessagesTopLevelUnionToolSchema: {
+              label: 'Top-level union tool schemas',
+              description: 'How to handle tool `input_schema` roots containing `oneOf`, `anyOf`, or `allOf`',
+              details: 'Anthropic Messages requires every tool `input_schema` root to be a plain `object`.\n**Floway handled** wraps top-level combinators in an object envelope and unwraps tool call arguments on the response stream.',
+              values: {
+                native: 'Native',
+                envelope: 'Floway handled',
+              },
+            },
+            anthropicMessagesFallbackMaxTokens: {
+              label: 'Cross-protocol fallback max_tokens',
+              description: 'Fallback `max_tokens` supplied when another protocol omits an output limit and translates to Anthropic Messages',
+              details: 'Anthropic Messages requires `max_tokens`, while OpenAI and Gemini requests often omit it.\n**Model limit** uses the model’s configured `max_output_tokens` metadata (falling back to `32768` when unset); pick a preset suggestion or enter any positive integer. Applies only when a non-Anthropic protocol routes to this endpoint.',
+              values: {
+                auto: 'Model limit',
+              },
+            },
+            anthropicMessagesThinkingModeTranslation: {
+              label: 'Cross-protocol thinking format',
+              description: 'Anthropic Messages format used when translating thinking effort or budgets from other protocols',
+              details: '**Auto** matches the incoming request’s shape. Choose **Adaptive + effort** for Claude 4.6 adaptive thinking, **Budget only** for deployments that reject `output_config.effort`, or **Effort only** to send only `output_config.effort` without a top-level `thinking` parameter (explicit disable still sends `thinking: { type: "disabled" }`). Applies only when a non-Anthropic protocol routes to this endpoint.',
+              values: {
+                auto: 'Auto',
+                adaptive: 'Adaptive + effort',
+                'budget-only': 'Budget only',
+                'effort-only': 'Effort only',
+              },
+            },
             geminiGenerateContentTargetProtocol: {
               label: 'Target protocol',
               description: 'Target protocol used when translating chat requests for models without this endpoint',
@@ -592,6 +629,25 @@ const en = {
               values: {
                 native: 'Native',
                 shim: 'Floway handled',
+              },
+            },
+            geminiGenerateContentThinkingControlStyle: {
+              label: 'Cross-protocol thinking control',
+              description: 'Whether translated reasoning uses `thinkingBudget` or `thinkingLevel` on Gemini',
+              details: 'Gemini 2.5 models prefer `thinkingBudget`, while Gemini 3 models support `thinkingLevel`.\n**Auto** preserves budgets as `thinkingBudget` and effort tiers as `thinkingLevel`. Applies only when a non-Gemini protocol routes to this endpoint.',
+              values: {
+                auto: 'Auto',
+                budget: 'thinkingBudget',
+                level: 'thinkingLevel',
+              },
+            },
+            geminiGenerateContentMissingThoughtSignature: {
+              label: 'Missing thought signature',
+              description: 'How migrated non-Gemini tool calls without a `thoughtSignature` are sent to Gemini',
+              details: '**Skip sentinel** attaches Google’s official `skip_thought_signature_validator` sentinel to bypass strict signature validation; choose **Omit** for compatible upstreams that reject the sentinel.',
+              values: {
+                'skip-sentinel': 'Skip sentinel',
+                omit: 'Omit',
               },
             },
           },

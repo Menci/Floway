@@ -6,6 +6,7 @@ import { isDataURL, parseDataURL, toBase64DataURL } from '../../../shared/data-u
 import { DOCUMENT_CLOSE_TAG, documentImage, documentOpening } from '../../../shared/document.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { reasoningEffortForBudget, type BudgetToEffortThresholds } from '../../../shared/reasoning-budget.ts';
+import type { TranslateOptions } from '../../../types.ts';
 import {
   concatTextValues,
   isTextValue,
@@ -112,8 +113,27 @@ const userContent = (item: Extract<IRInputClientItem, { type: 'message'; role: '
 const openaiChatCompletionsToolResultContent = (
   callId: string,
   output: TextValue | readonly IRInputToolResultContentPart[],
-): { readonly content: TextValue; readonly lifted: OpenAIChatCompletionsUserContentPart<TextValue>[] } => {
+  inlineMedia: boolean,
+): {
+  readonly content: TextValue | OpenAIChatCompletionsUserContentPart<TextValue>[];
+  readonly lifted: OpenAIChatCompletionsUserContentPart<TextValue>[];
+} => {
   if (isTextValue(output)) return { content: output, lifted: [] };
+  if (inlineMedia) {
+    if (output.every(part => part.type === 'text')) {
+      return { content: concatTextValues(...output.map(part => part.text)), lifted: [] };
+    }
+    const parts = output.flatMap((part): OpenAIChatCompletionsUserContentPart<TextValue>[] => {
+      switch (part.type) {
+      case 'text': return [{ type: 'text', text: part.text }];
+      case 'image': return [imageUrlPart(part.image, part.detail)];
+      case 'file': return [filePart(part.file, part.filename)];
+      case 'audio': return [audioPart(part.audio)];
+      case 'document': return documentParts(part.document);
+      }
+    });
+    return { content: parts, lifted: [] };
+  }
   const text = concatTextValues(...output.flatMap(part => part.type === 'text' ? [part.text] : []));
   const lifted = output.flatMap(part => part.type === 'image'
     ? [imageUrlPart(part.image, part.detail)]
@@ -179,22 +199,25 @@ const assistantMessage = (items: readonly IRInputAssistantItemWithCallIds[]): Op
 const clientMessages = (
   items: readonly IRInputClientItemWithCallIds[],
   legacyCallNames: ReadonlyMap<IRInputToolResultItemWithCallId, string>,
+  toolResultMedia: TranslateOptions['openaiChatCompletionsToolResultMedia'],
 ): OpenAIChatCompletionsMessageEx<TextValue>[] => {
   const toolMessages: OpenAIChatCompletionsMessageEx<TextValue>[] = [];
   const liftedAttachments: OpenAIChatCompletionsUserContentPart<TextValue>[] = [];
   const trailingMessages: OpenAIChatCompletionsMessageEx<TextValue>[] = [];
   for (const item of items) {
     if (item.type === 'tool_result') {
-      const projected = openaiChatCompletionsToolResultContent(item.call_id, item.output);
-      liftedAttachments.push(...projected.lifted);
-      // This wire pairs a legacy `function_call` with a `function` message by
-      // name, and a call that states an id with a `tool` message by that id.
-      // Answering a legacy call with a `tool` message would name an id no
-      // assistant turn ever stated.
+      // Legacy `function` messages only admit string content; modern `tool`
+      // messages honor `toolResultMedia: 'inline'` when enabled.
       const legacyCallName = legacyCallNames.get(item);
+      const projected = openaiChatCompletionsToolResultContent(
+        item.call_id,
+        item.output,
+        legacyCallName === undefined && toolResultMedia === 'inline',
+      );
+      liftedAttachments.push(...projected.lifted);
       toolMessages.push(legacyCallName === undefined
         ? { role: 'tool', tool_call_id: item.call_id, content: projected.content }
-        : { role: 'function', name: legacyCallName, content: projected.content });
+        : { role: 'function', name: legacyCallName, content: projected.content as TextValue });
       continue;
     }
     if (item.type === 'message' && item.role === 'user') {
@@ -220,9 +243,10 @@ const clientMessages = (
 export const openaiChatCompletionsConversationFromIR = (
   turns: readonly IRInputTurnWithCallIds[],
   legacyCallNames: ReadonlyMap<IRInputToolResultItemWithCallId, string>,
+  toolResultMedia?: TranslateOptions['openaiChatCompletionsToolResultMedia'],
 ): OpenAIChatCompletionsMessageEx<TextValue>[] => turns.flatMap(turn => turn.kind === 'assistant'
   ? assistantMessage(turn.items)
-  : clientMessages(turn.items, legacyCallNames));
+  : clientMessages(turn.items, legacyCallNames, toolResultMedia));
 
 // OpenAI's strict-mode validators reject an object schema without `properties`,
 // which is a target-side constraint rather than something the IR states.
