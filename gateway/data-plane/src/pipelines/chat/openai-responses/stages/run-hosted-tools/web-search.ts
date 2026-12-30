@@ -459,13 +459,14 @@ const projectResponsesSearch = (
     const results: OpenAIResponsesWebSearchTextResult[] = [];
     const imageResults: OpenAIResponsesWebSearchImageResult[] = [];
     const imageOutput: string[] = [];
-    let textCount = 0;
+    const textQueries: string[] = [];
     const sources: { type: 'url'; url: string }[] = [];
     let hasSourceOutcome = false;
     let reportedConfigurationFailure = false;
     for (const [index, command] of commands.entries()) {
       if (command.kind !== 'search' && command.kind !== 'image-search') throw new Error('Mixed hosted web search call');
       queries.push(command.query);
+      if (command.kind === 'search') textQueries.push(command.query);
       const outcome = requireSearchOutcome(result, index, command.id);
       if (outcome.status === 'failed' && outcome.scope === 'configuration') {
         if (reportedConfigurationFailure) continue;
@@ -484,7 +485,6 @@ const projectResponsesSearch = (
           if (includeSources) sources.push({ type: 'url', url: sourceUrl });
         }
       } else {
-        textCount++;
         const entries = renderSearchOutcomeEntries(outcome);
         results.push(...entries.map(toWebSearchTextResult));
         if (includeSources && outcome.status === 'ok') {
@@ -500,7 +500,7 @@ const projectResponsesSearch = (
     };
     if (imageOutput.length === 0) return { action, results };
     // The shared parser emits all text queries before image queries.
-    if (textCount > 0) imageOutput.unshift(formatSearchResultsText(queries.slice(0, textCount).join(' | '), results));
+    if (textQueries.length > 0) imageOutput.unshift(formatSearchResultsText(textQueries.join(' | '), results));
     return { action, results: [], outputText: imageOutput.join('\n\n'), publicResults: [...results, ...imageResults] };
   }
   }
@@ -705,6 +705,16 @@ const executeAlphaSearchViaSubRequest = async (args: {
 
 const ITERATION_CAP = 30;
 
+const queryField = (command: OpenAISearchCommand): 'search_query' | 'image_query' | undefined => {
+  if (command.kind === 'wrong-type') {
+    return command.subProperty === 'search_query' || command.subProperty === 'image_query' ? command.subProperty : undefined;
+  }
+  const op = command.kind === 'invalid' ? command.attempted : command;
+  if (op.kind === 'search') return 'search_query';
+  if (op.kind === 'image-search') return 'image_query';
+  return undefined;
+};
+
 // Alpha can execute commands unknown to the local parser. Empty arrays and
 // response_length alone must not send the conversation to the search model.
 // https://github.com/openai/codex/blob/2f19a57704fb7b1db032bc38cf995034254eaebb/codex-rs/codex-api/src/search.rs#L31-L213
@@ -773,16 +783,15 @@ const createSearchDispatcher = (
         };
       }
       const types = searchContentTypes(tool);
-      const disabled = parsedCommands.find(op =>
-        (op.kind === 'image-search' && !types.includes('image')) || (op.kind === 'search' && !types.includes('text')));
-      if (disabled !== undefined) {
-        const field = disabled.kind === 'image-search' ? 'image_query' : 'search_query';
+      const fields = parsedCommands.map(queryField);
+      const field = fields.find(key => (key === 'image_query' && !types.includes('image')) || (key === 'search_query' && !types.includes('text')));
+      if (field !== undefined) {
         return {
           kind: 'ok',
           data: schemaDiagnostic(field, 'Disabled search type', `Error: ${field} is not enabled by search_content_types.`),
         };
       }
-      if (parsedCommands.length > 1 && !parsedCommands.every(op => op.kind === 'search' || op.kind === 'image-search')) {
+      if (parsedCommands.length > 1 && fields.includes(undefined)) {
         return {
           kind: 'ok',
           data: schemaDiagnostic(
@@ -793,6 +802,11 @@ const createSearchDispatcher = (
           ),
         };
       }
+
+      // One Responses call produces one action. Reject malformed batches
+      // before metering any valid sibling that would be absent from it.
+      const diagnostic = parsedCommands.find(command => !isOpenAISearchOperation(command));
+      if (diagnostic) return { kind: 'ok', data: projectResponsesSearch([diagnostic], { outcomes: [] }, false) };
 
       localSession ??= services.localWebSearch.createSession({ apiKeyId: services.auth.apiKey.id });
       const result = await localSession.execute({

@@ -2,7 +2,7 @@ import type { SearchOperation } from '@floway-dev/gateway-web-search';
 import { isJsonObject, readSafeJsonInteger, type JsonObject } from '@floway-dev/json-shared';
 import { isOpenAIAlphaSearchResponseLength } from '@floway-dev/protocols/openai-alpha-search';
 
-export type OpenAISearchOperation = SearchOperation;
+export type OpenAISearchOperation = Extract<SearchOperation, { kind: 'search' | 'image-search' | 'open' | 'find' }>;
 
 export type OpenAISearchCommand =
   | OpenAISearchOperation
@@ -95,13 +95,15 @@ export const parseOpenAISearchCommands = (args: Record<string, unknown>): Parsed
       if (key === 'search_query' || key === 'image_query') {
         const query = stringField(record, 'q');
         const kind = key === 'image_query' ? 'image-search' : 'search';
-        if (record === undefined || query === '') {
+        if (record === undefined || (kind === 'image-search' ? query.trim() : query) === '') {
           commands.push({ kind: 'invalid', attempted: { kind, id, query }, title: 'Missing argument', message: missingArgError('q') });
           continue;
         }
         const { domains, recency } = record;
         const allowed = Array.isArray(domains) ? domains.filter((domain): domain is string => typeof domain === 'string') : undefined;
         const recencyDays = readSafeJsonInteger(recency);
+        // Text queries tolerate malformed optional fields and treat [] as
+        // unspecified. Image queries must never widen a requested scope.
         if (kind === 'image-search') {
           const invalidDomains = domains != null && (!Array.isArray(domains) || allowed?.length !== domains.length);
           const invalidRecency = recency != null && (recencyDays === undefined || recencyDays < 0);
