@@ -46,15 +46,29 @@ const missingArgError = (field: string): string =>
 const wrongTypeError = (subProperty: string, actualType: string): string =>
   `Error: the \`${subProperty}\` sub-property must be an array of objects; got ${actualType}.`;
 
-// Declaration order also fixes the output order for mixed Alpha commands.
 // https://github.com/openai/codex/blob/2f19a57704fb7b1db032bc38cf995034254eaebb/codex-rs/codex-api/src/search.rs#L31-L213
-const QUERY_FIELDS = new Set(['q', 'recency', 'domains']);
-const COMMAND_FIELDS = new Map([
-  ['search_query', QUERY_FIELDS],
-  ['image_query', QUERY_FIELDS],
-  ['open', new Set(['ref_id'])],
-  ['find', new Set(['ref_id', 'pattern'])],
-]);
+const queryProperties = {
+  q: { type: 'string', description: 'The search query.' },
+  recency: { type: 'integer', minimum: 0, description: 'Limit results to this many recent days.' },
+  domains: { type: 'array', items: { type: 'string' }, description: 'Limit results to these domains.' },
+};
+const refId = { type: 'string', description: 'A fully qualified HTTP or HTTPS URL.' };
+
+// Declaration order fixes mixed Alpha output order. The shim derives its
+// function parameters from the same fields that the local parser accepts.
+export const OPENAI_SEARCH_COMMANDS = {
+  search_query: { kind: 'search', properties: queryProperties, required: ['q'], description: 'Run one or more web searches.' },
+  image_query: { kind: 'image-search', properties: queryProperties, required: ['q'], description: 'Run one or more image searches.' },
+  open: { kind: 'open', properties: { ref_id: refId }, required: ['ref_id'], description: 'Read the text of a web page.' },
+  find: {
+    kind: 'find',
+    properties: { ref_id: refId, pattern: { type: 'string', description: 'A case-insensitive substring to find.' } },
+    required: ['ref_id', 'pattern'],
+    description: 'Find matches on a web page and return their surrounding text.',
+  },
+} as const;
+
+const commandEntries = Object.entries(OPENAI_SEARCH_COMMANDS);
 
 const unsupportedFeature = (path: string): string =>
   `The configured web search backend does not implement OpenAI search feature \`${path}\`.`;
@@ -70,12 +84,12 @@ export const parseOpenAISearchCommands = (args: Record<string, unknown>): Parsed
   const commands: OpenAISearchCommand[] = [];
   let unsupported: string | undefined;
   for (const [key, value] of Object.entries(args)) {
-    if (value === null || COMMAND_FIELDS.has(key)) continue;
+    if (value === null || Object.hasOwn(OPENAI_SEARCH_COMMANDS, key)) continue;
     if (key === 'response_length' && isOpenAIAlphaSearchResponseLength(value)) continue;
     unsupported = unsupportedFeature(`commands.${key}`);
     break;
   }
-  for (const [key, fields] of COMMAND_FIELDS) {
+  for (const [key, { kind, properties }] of commandEntries) {
     const entries = args[key];
     if (entries === undefined || entries === null) continue;
     if (!Array.isArray(entries)) {
@@ -86,51 +100,44 @@ export const parseOpenAISearchCommands = (args: Record<string, unknown>): Parsed
       const record = isJsonObject(entry) ? entry : undefined;
       if (record !== undefined) {
         for (const [field, value] of Object.entries(record)) {
-          if (value !== null && !fields.has(field)) {
+          if (value !== null && !Object.hasOwn(properties, field)) {
             unsupported ??= unsupportedFeature(`commands.${key}[${index}].${field}`);
           }
         }
       }
       const id = commands.length;
-      if (key === 'search_query' || key === 'image_query') {
+      if (kind === 'search' || kind === 'image-search') {
         const query = stringField(record, 'q');
-        const kind = key === 'image_query' ? 'image-search' : 'search';
-        if (record === undefined || (kind === 'image-search' ? query.trim() : query) === '') {
-          commands.push({ kind: 'invalid', attempted: { kind, id, query }, title: 'Missing argument', message: missingArgError('q') });
+        const attempted = { kind, id, query };
+        if (record === undefined || query.trim() === '') {
+          commands.push({ kind: 'invalid', attempted, title: 'Missing argument', message: missingArgError('q') });
           continue;
         }
         const { domains, recency } = record;
-        const allowed = Array.isArray(domains) ? domains.filter((domain): domain is string => typeof domain === 'string') : undefined;
         const recencyDays = readSafeJsonInteger(recency);
-        // Text queries tolerate malformed optional fields and treat [] as
-        // unspecified. Image queries must never widen a requested scope.
-        if (kind === 'image-search') {
-          const invalidDomains = domains != null && (!Array.isArray(domains) || allowed?.length !== domains.length);
-          const invalidRecency = recency != null && (recencyDays === undefined || recencyDays < 0);
-          if (invalidDomains || invalidRecency) {
-            commands.push({
-              kind: 'invalid', attempted: { kind, id, query }, title: 'Invalid argument',
-              message: invalidDomains ? 'Error: domains must be an array of strings.' : 'Error: recency must be a non-negative safe integer.',
-            });
-            continue;
-          }
+        if (domains != null && (!Array.isArray(domains) || !domains.every(domain => typeof domain === 'string'))) {
+          commands.push({ kind: 'invalid', attempted, title: 'Invalid argument', message: 'Error: domains must be an array of strings.' });
+          continue;
+        }
+        if (recency != null && (recencyDays === undefined || recencyDays < 0)) {
+          commands.push({ kind: 'invalid', attempted, title: 'Invalid argument', message: 'Error: recency must be a non-negative safe integer.' });
+          continue;
         }
         commands.push({
-          kind,
-          id,
-          query,
-          ...(allowed === undefined || (kind === 'search' && allowed.length === 0) ? {} : { domains: allowed }),
-          ...(recencyDays !== undefined && recencyDays >= 0 ? { recencyDays } : {}),
+          ...attempted,
+          // Text search treats an empty per-query array as no domain hint.
+          ...(domains == null || (kind === 'search' && domains.length === 0) ? {} : { domains }),
+          ...(recencyDays === undefined ? {} : { recencyDays }),
         });
         continue;
       }
-      const url = stringField(record, 'ref_id');
-      const op: OpenAISearchOperation = key === 'open' ? { kind: 'open', id, url } : { kind: 'find', id, url, pattern: stringField(record, 'pattern') };
+      const url = stringField(record, 'ref_id').trim();
+      const op: OpenAISearchOperation = kind === 'open' ? { kind, id, url } : { kind, id, url, pattern: stringField(record, 'pattern') };
       if (url === '') {
         commands.push({ kind: 'invalid', attempted: op, title: 'Missing argument', message: missingArgError('ref_id') });
       } else if (!isSearchUrl(url)) {
         commands.push({ kind: 'invalid', attempted: op, title: 'Invalid ref_id', message: refIdError(url) });
-      } else if (op.kind === 'find' && op.pattern === '') {
+      } else if (op.kind === 'find' && op.pattern.trim() === '') {
         commands.push({ kind: 'invalid', attempted: op, title: 'Missing argument', message: missingArgError('pattern') });
       } else {
         commands.push(op);

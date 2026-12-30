@@ -251,7 +251,55 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     expect(await env.repo.webSearchUsage.listAll()).toMatchObject([{ action: 'search', requests: 2 }]);
   });
 
-  it('replays a signed v1 text search without outputText or a live tool declaration', async () => {
+  it.each([
+    { types: undefined, field: 'search_query' },
+    { types: ['image'], field: 'image_query' },
+    { types: ['text', 'image'], field: 'search_query' },
+  ])('declares local commands and expands unsigned history without loading search settings for $types', async ({ types, field }) => {
+    const { env, model } = await searchEnv();
+    const readConfig = vi.spyOn(env.repo.webSearchConfig, 'get');
+    const calls = vi.fn(() => Response.json({ results: [] }));
+    const sent: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
+    const { response, bodyText } = await withStubResponses({
+      onGenerate: async ({ payload }) => {
+        sent.push(payload);
+        return { response: { kind: 'events', events: makeSimpleResponseEvents({ model }).map(event => ok(event)) } };
+      },
+    }, async () => await withMockedFetch(calls, async () =>
+      await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+        body: {
+          model, tools: [{ type: 'web_search', search_content_types: types }],
+          input: [{ type: 'web_search_call', action: { type: 'search', query: 'photo' } }, { role: 'user', content: 'Continue' }],
+        },
+      })));
+    expect(response.status, bodyText).toBe(200);
+    expect(sent).toHaveLength(1);
+    const { input, tools } = sent[0]!;
+    expect(input).toContainEqual(expect.objectContaining({
+      type: 'function_call', arguments: JSON.stringify({ [field]: [{ q: 'photo' }] }),
+    }));
+    expect(input).toContainEqual(expect.objectContaining({ type: 'function_call_output', output: expect.stringContaining('not preserved') }));
+    const ref = { type: 'string', description: expect.stringMatching(/HTTP or HTTPS URL/) };
+    const pageCommand = (properties: Record<string, unknown>) => expect.objectContaining({
+      type: 'array', maxItems: 1,
+      items: { type: 'object', properties, required: Object.keys(properties), additionalProperties: false },
+    });
+    expect(tools?.[0]).toHaveProperty('parameters.properties', {
+      ...(!types || types.includes('text') ? { search_query: expect.any(Object) } : {}),
+      ...(types?.includes('image') ? { image_query: expect.any(Object) } : {}),
+      open: pageCommand({ ref_id: ref }),
+      find: pageCommand({ ref_id: ref, pattern: expect.objectContaining({ type: 'string' }) }),
+      response_length: expect.objectContaining({ enum: ['short', 'medium', 'long'] }),
+    });
+    expect(readConfig).not.toHaveBeenCalled();
+    expect(calls).not.toHaveBeenCalled();
+    expect(await env.repo.webSearchUsage.listAll()).toEqual([]);
+  });
+
+  it.each([
+    { tools: undefined },
+    { tools: [{ type: 'web_search', search_content_types: ['image'] }] },
+  ])('replays the original signed v1 text search without outputText with tools=$tools', async ({ tools }) => {
     const { env, model } = await searchEnv();
     const action = { type: 'search', query: 'old' };
     const codec = sidecarCodecFactoryFor(env.services.auth).codecFor(SidecarDomain.OpenAIResponsesHostedToolCall);
@@ -273,8 +321,9 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
         return { response: { kind: 'events', events: makeSimpleResponseEvents({ model }).map(event => ok(event)) } };
       },
     }, async () => await withMockedFetch(fetch, async () =>
-      await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, { body: { model, input } })));
+      await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, { body: { model, input, tools } })));
     expect(response.status, bodyText).toBe(200);
+    expect(sent).toContainEqual(expect.objectContaining({ type: 'function_call', call_id: 'saved', arguments: '{"search_query":[{"q":"old"}]}' }));
     expect(sent).toContainEqual(expect.objectContaining({ type: 'function_call_output', call_id: 'saved', output: expect.stringContaining('Previous result') }));
     expect(readConfig).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
@@ -429,6 +478,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     { include: ['web_search_call.action.sources'], failed: false },
     { include: ['web_search_call.results'], failed: false },
     { include: ['web_search_call.action.sources'], failed: true },
+    { include: ['web_search_call.results', 'web_search_call.action.sources'], failed: true },
   ])('exposes only requested image fields for $include on provider failure=$failed', async ({ include, failed }) => {
     const { env, model } = await searchEnv();
     const { inputs, onGenerate } = searchTurns(JSON.stringify({ image_query: [{ q: 'photo' }] }));
@@ -458,7 +508,9 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     const call = output.find(item => item.type === 'web_search_call')!;
     expect(call.action).toMatchObject({ type: 'search', queries: ['photo'] });
     if (include.includes('web_search_call.results')) {
-      expect(call.results).toEqual([{ type: 'image_result', image_url: image, source_website_url: page }]);
+      expect(call.results).toEqual(failed
+        ? [{ type: 'text_result', url: '', title: 'Search error', snippet: expect.stringContaining('Image search denied') }]
+        : [{ type: 'image_result', image_url: image, source_website_url: page }]);
     } else expect(call).not.toHaveProperty('results');
     if (include.includes('web_search_call.action.sources') && !failed) {
       expect(call.action).toHaveProperty('sources', [{ type: 'url', url: page }]);
@@ -474,6 +526,13 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     { types: undefined, commands: { image_query: [{ q: 'photo' }] }, message: 'search_content_types' },
     { types: ['text'], commands: { image_query: [{}] }, message: 'search_content_types' },
     { types: ['text'], commands: { image_query: false }, message: 'search_content_types' },
+    { types: ['text'], commands: { search_query: [{ q: 'ok' }, { q: 'bad', recency: -1 }] }, message: 'recency' },
+    { types: ['text'], commands: { search_query: [{ q: '  ' }] }, message: 'missing required argument' },
+    { types: ['text'], commands: { search_query: [{ q: 'docs', domains: ['site.test', 1] }] }, message: 'domains' },
+    { types: ['image'], commands: { image_query: [{ q: 'photo', domains: ['site.test', 1] }] }, message: 'domains' },
+    { types: ['text'], commands: { find: [{ ref_id: 'https://site.test', pattern: '  ' }] }, message: 'missing required argument' },
+    { types: ['text'], commands: { open: [{ ref_id: 'https://site.test' }, { ref_id: 'https://other.test' }] }, message: 'ambiguous' },
+    { types: ['text'], commands: { find: [{ ref_id: 'ftp://site.test', pattern: 'body' }] }, message: 'fully-qualified URL' },
     { types: ['image'], commands: { image_query: [{ q: 'ok' }, { q: 'bad', recency: -1 }] }, message: 'recency' },
     { types: ['image'], commands: { image_query: [{ q: 'ok' }, { q: '  ' }] }, message: 'missing required argument' },
     { types: ['text', 'image'], commands: { search_query: [{ q: 'ok' }], image_query: false }, message: 'array of objects' },
@@ -519,6 +578,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
   it.each([
     { commands: { search_query: [{ q: 'alpha query' }] }, forward: true },
     { commands: { image_query: [{ q: 'photo' }], open: null }, forward: true },
+    { commands: { open: [{ ref_id: 'turn0search0', lineno: 4 }], click: [{ ref_id: 'turn0search0', id: 2 }] }, forward: true },
     { commands: { image_query: [], extension: { query: 'future' } }, forward: true },
     { commands: { image_query: [], open: null, response_length: 'short' }, forward: false },
   ])('runs Alpha only for non-empty search commands and returns feedback for $commands', async ({ commands, forward }) => {

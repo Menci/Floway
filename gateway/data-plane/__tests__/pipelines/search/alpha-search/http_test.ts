@@ -197,6 +197,10 @@ describe('/alpha/search data plane', () => {
           [{ image_query: [] }, 'image_query'],
           [{ image_query: false }, 'image_query'],
           [{ image_query: [{ q: '' }] }, '"q"'],
+          [{ search_query: [{ q: '  ' }] }, '"q"'],
+          [{ find: [{ ref_id: 'https://example.com/', pattern: '  ' }] }, '"pattern"'],
+          [{ search_query: [{ q: 'docs', domains: 'example.com' }] }, 'domains'],
+          [{ search_query: [{ q: 'docs', recency: 0.5 }] }, 'recency'],
           [{ open: [{ ref_id: 'https://example.com', lineno: 2 }] }, 'commands.open[0].lineno'],
         ] as const) {
           const response = await postSearch(apiKey.key, { commands });
@@ -215,25 +219,26 @@ describe('/alpha/search data plane', () => {
         settings: { filters: { allowed_domains: ['example.com', 'other.com'] } },
         commands: {
           find: [{ ref_id: url, pattern: 'body' }],
-          open: [{ ref_id: url }],
-          search_query: [{ q: 'first', domains: ['example.com', 'blocked.com'], recency: 7 }, { q: 'second' }],
+          open: [{ ref_id: ` ${url} ` }],
+          search_query: [{ q: 'first', domains: ['example.com', 'blocked.com'], recency: 7 }, { q: 'second', domains: [] }],
           response_length: 'short',
-          image_query: null,
+          image_query: [{ q: 'photo', domains: ['example.com'] }],
         },
       });
       expect(body.encrypted_output).toBeNull();
-      expect(body.output).toMatch(/first.*snippet A.*second.*snippet A.*body of .*\[body\]/s);
-      expect(calls).toHaveLength(3);
+      expect(body.output).toMatch(/first.*snippet A.*second.*snippet A.*photo.*body of .*\[body\]/s);
+      expect(calls).toHaveLength(4);
       expect(calls.map(call => call.body)).toEqual(expect.arrayContaining([
         expect.objectContaining({ urls: [url] }),
         expect.objectContaining({ query: 'first', max_results: 10, include_domains: ['example.com'], time_range: 'week' }),
-        expect.objectContaining({ query: 'second' }),
+        expect.objectContaining({ query: 'second', include_domains: ['example.com', 'other.com'] }),
+        expect.objectContaining({ query: 'photo', include_images: true, include_domains: ['example.com'] }),
       ]));
       expect(calls.map(call => call.url).toSorted()).toEqual([
-        'https://api.tavily.com/extract', 'https://api.tavily.com/search', 'https://api.tavily.com/search',
+        'https://api.tavily.com/extract', 'https://api.tavily.com/search', 'https://api.tavily.com/search', 'https://api.tavily.com/search',
       ]);
       expect(usage).toEqual(expect.arrayContaining([
-        expect.objectContaining({ backend: 'tavily', keyId, action: 'search', requests: 2 }),
+        expect.objectContaining({ backend: 'tavily', keyId, action: 'search', requests: 3 }),
         expect.objectContaining({ backend: 'tavily', keyId, action: 'fetch_page', requests: 1 }),
       ]));
     });
@@ -248,6 +253,16 @@ describe('/alpha/search data plane', () => {
       expect(usage).toMatchObject([{ action: 'search', requests: 1 }]);
       expect(body.output).toContain('snippet A');
       expect(body.output).toContain(url);
+    });
+
+    it('keeps an empty tool allowlist restrictive even with empty text query domains', async () => {
+      const { body, calls, usage } = await postLocal({
+        settings: { filters: { allowed_domains: [] } },
+        commands: { search_query: [{ q: 'docs', domains: [] }], image_query: [{ q: 'photo' }] },
+      });
+      expect(body.output).toMatch(/docs.*no results.*photo.*no results/s);
+      expect(calls).toEqual([]);
+      expect(usage).toEqual([]);
     });
 
     it('keeps filtered and malformed commands in place without dialing the backend', async () => {
