@@ -1,9 +1,11 @@
 export {
+  DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS,
   normalizeOptionOverrides,
   parseOptionOverridesWire,
   resolveEffectiveOptions,
 } from '@floway-dev/upstream-shared';
 export type {
+  BudgetToEffortThresholds,
   PresetOrStringOptionValue,
   UpstreamOptionDefaults,
   UpstreamOptionOverrides,

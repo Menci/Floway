@@ -12,8 +12,10 @@ import {
 } from '../../../src/components/upstream-editor/options-visibility';
 import { i18n } from '../../../src/i18n';
 import {
+  DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS,
   UPSTREAM_OPTION_GROUPS,
   UPSTREAM_OPTION_IDS,
+  UPSTREAM_OPTION_SPECS,
   type PresetOrStringOptionValue,
   type UpstreamOptionDefaults,
   type UpstreamOptionOverrides,
@@ -33,11 +35,17 @@ const ALL_CHAT_PROFILES: readonly ModelOptionProfile[] = [{
 
 const BASE_DEFAULTS: UpstreamOptionDefaults = {
   usageCachedTokensAccounting: 'auto',
+  usageReasoningTokensAccounting: 'auto',
   stripPromptCacheKey: false,
+  forceBreakPrefixCache: false,
   onClientDisconnect: 'cancel',
   instructionRole: 'preserve',
   inlineSystem: 'keep',
+  mergeConsecutiveSameRole: false,
   emptyToolsToolChoiceNone: false,
+  minMaxTokens: 0,
+  assistantPrefill: 'allow',
+  budgetToEffortThresholds: DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS,
   openaiChatCompletionsTargetProtocol: 'auto',
   openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
   openaiChatCompletionsDisableThinkingStyle: 'effort-none',
@@ -66,7 +74,12 @@ const BASE_DEFAULTS: UpstreamOptionDefaults = {
   geminiGenerateContentUrlContext: 'shim',
 };
 
-const ALL_NATIVE_OPTION_COUNT = UPSTREAM_OPTION_IDS.filter(id => !isTargetProtocolOptionId(id)).length;
+const ALL_NATIVE_OPTION_IDS = UPSTREAM_OPTION_IDS.filter(
+  id => !isTargetProtocolOptionId(id) && id !== 'budgetToEffortThresholds',
+);
+const ALL_NATIVE_COMBOBOX_COUNT = ALL_NATIVE_OPTION_IDS.filter(
+  id => UPSTREAM_OPTION_SPECS[id].kind !== 'number',
+).length;
 
 function StatefulOptionsEditor({
   defaults = BASE_DEFAULTS,
@@ -115,8 +128,8 @@ describe('UpstreamOptionsEditor', () => {
       })).toBeTruthy();
     }
 
-    expect(screen.getAllByRole('combobox')).toHaveLength(ALL_NATIVE_OPTION_COUNT);
-    expect(container.querySelectorAll('[data-settings-card-icon] svg')).toHaveLength(ALL_NATIVE_OPTION_COUNT);
+    expect(screen.getAllByRole('combobox')).toHaveLength(ALL_NATIVE_COMBOBOX_COUNT);
+    expect(container.querySelectorAll('[data-settings-card-icon] svg')).toHaveLength(ALL_NATIVE_OPTION_IDS.length);
 
     const disableThinkingControl = screen.getByRole('combobox', {
       name: 'OpenAI Chat Completions: Disable thinking parameter',
@@ -233,7 +246,7 @@ describe('UpstreamOptionsEditor', () => {
 
     fireEvent.change(search, { target: { value: '' } });
     expect(search.value).toBe('');
-    expect(screen.getAllByRole('combobox')).toHaveLength(ALL_NATIVE_OPTION_COUNT);
+    expect(screen.getAllByRole('combobox')).toHaveLength(ALL_NATIVE_COMBOBOX_COUNT);
 
     const onlyOverridden = screen.getByRole('button', { name: 'Only overridden (1)' });
     fireEvent.click(onlyOverridden);
@@ -245,7 +258,7 @@ describe('UpstreamOptionsEditor', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(search.value).toBe('');
-    expect(screen.getAllByRole('combobox')).toHaveLength(ALL_NATIVE_OPTION_COUNT);
+    expect(screen.getAllByRole('combobox')).toHaveLength(ALL_NATIVE_COMBOBOX_COUNT);
   });
 
   it('applies and clears OpenAI Chat Completions vendor presets via the 3A-2 header menu', () => {
@@ -499,5 +512,102 @@ describe('UpstreamOptionControl input kinds', () => {
     fireEvent.click(screen.getByRole('option', { name: 'Rewrite all → user' }));
     expect(onChangeSpy).toHaveBeenLastCalledWith({ instructionRole: 'user' });
     expect(roleControl.textContent).toBe('Rewrite all → user');
+  });
+
+  it('renders minMaxTokens with No minimum default placeholder and validates integer input', () => {
+    const onChangeSpy = vi.fn();
+    renderInApp(<StatefulOptionsEditor onChangeSpy={onChangeSpy} />);
+
+    const input = screen.getByRole('textbox', {
+      name: 'Messages & tools: Minimum output token limit',
+    }) as HTMLInputElement;
+    expect(input.placeholder).toBe('No minimum (Default)');
+
+    fireEvent.change(input, { target: { value: '4096' } });
+    expect(onChangeSpy).toHaveBeenLastCalledWith({ minMaxTokens: 4096 });
+
+    // Non-integer input renders validation alert and does not overwrite committed override.
+    fireEvent.change(input, { target: { value: '1.5' } });
+    expect(screen.getByRole('alert').textContent).toBe('Enter a valid value');
+    expect(onChangeSpy).toHaveBeenLastCalledWith({ minMaxTokens: 4096 });
+
+    // Clearing removes override.
+    fireEvent.change(input, { target: { value: '' } });
+    expect(onChangeSpy).toHaveBeenLastCalledWith({});
+  });
+
+  it('renders BudgetToEffortExpander when budget-to-effort translation is active and enforces strict threshold ordering', () => {
+    const onChangeSpy = vi.fn();
+    const chatOnlyProfiles: readonly ModelOptionProfile[] = [{
+      kind: 'generation',
+      endpoints: { openaiChatCompletions: {} },
+    }];
+    renderInApp(
+      <StatefulOptionsEditor
+        modelProfiles={chatOnlyProfiles}
+        onChangeSpy={onChangeSpy}
+      />,
+    );
+
+    const selector = screen.getByRole('combobox', {
+      name: 'Messages & tools: Thinking budget to effort mapping',
+    });
+    expect(selector.textContent).toBe('Standard (Default)');
+
+    fireEvent.click(selector);
+    fireEvent.click(screen.getByRole('option', { name: 'Custom' }));
+    expect(onChangeSpy).toHaveBeenLastCalledWith({
+      budgetToEffortThresholds: { lowMax: 2048, mediumMax: 8192, highMax: 32768 },
+    });
+
+    const lowInput = screen.getByRole('textbox', { name: 'Maximum budget for low effort' }) as HTMLInputElement;
+    const mediumInput = screen.getByRole('textbox', { name: 'Maximum budget for medium effort' }) as HTMLInputElement;
+    expect(lowInput.value).toBe('2048');
+    expect(mediumInput.value).toBe('8192');
+
+    // Valid edit commits immediately.
+    fireEvent.change(lowInput, { target: { value: '1024' } });
+    expect(onChangeSpy).toHaveBeenLastCalledWith({
+      budgetToEffortThresholds: { lowMax: 1024, mediumMax: 8192, highMax: 32768 },
+    });
+
+    // Violating lowMax < mediumMax displays one single boundary error on lowMax and does not commit invalid thresholds.
+    fireEvent.change(lowInput, { target: { value: '9000' } });
+    expect(screen.getAllByRole('alert').map(el => el.textContent)).toEqual(['Must be less than medium']);
+    expect(onChangeSpy).toHaveBeenLastCalledWith({
+      budgetToEffortThresholds: { lowMax: 1024, mediumMax: 8192, highMax: 32768 },
+    });
+
+    // Switching back to inherited clears the override.
+    fireEvent.click(selector);
+    fireEvent.click(screen.getByRole('option', { name: 'Standard (Default)' }));
+    expect(onChangeSpy).toHaveBeenLastCalledWith({});
+  });
+
+  it('keeps inherited upstream custom thresholds read-only at model scope until switched to Custom', () => {
+    const onChangeSpy = vi.fn();
+    const chatOnlyProfiles: readonly ModelOptionProfile[] = [{
+      kind: 'generation',
+      endpoints: { openaiChatCompletions: {} },
+    }];
+    renderInApp(
+      <StatefulOptionsEditor
+        inherited={{ budgetToEffortThresholds: { lowMax: 1000, mediumMax: 4000, highMax: 16000 } }}
+        modelProfiles={chatOnlyProfiles}
+        onChangeSpy={onChangeSpy}
+      />,
+    );
+
+    const selector = screen.getByRole('combobox', {
+      name: 'Messages & tools: Thinking budget to effort mapping',
+    });
+    expect(selector.textContent).toBe('Custom (Upstream)');
+
+    // Expand to inspect upstream custom thresholds; inputs are read-only while inheriting.
+    fireEvent.click(screen.getByRole('button', { name: /^Thinking budget to effort mapping/, expanded: false }));
+    const lowInput = screen.getByRole('textbox', { name: 'Maximum budget for low effort' }) as HTMLInputElement;
+    expect(lowInput.readOnly).toBe(true);
+    expect(lowInput.value).toBe('1000');
+    expect(lowInput.placeholder).toBe('1000');
   });
 });

@@ -5,6 +5,8 @@ import {
 } from '../../../image/common/index.ts';
 import {
   chatTargetPicker,
+  clampMinMaxTokens,
+  formatCacheBustMarker,
   type ChatTargetApi,
 } from '../../common/index.ts';
 import { isTextValueNonEmpty, type TextValue } from '@floway-dev/json-shared';
@@ -104,6 +106,90 @@ const hasNonEmptyGeminiSystemInstruction = <TText extends TextValue>(
     part.text !== undefined
       ? isTextValueNonEmpty(part.text) || Object.keys(part).length > 1
       : Object.keys(part).length > 0);
+};
+
+export const applyGeminiGenerateContentForceBreakPrefixCache = <TText extends TextValue = string>(
+  payload: GeminiGenerateContentPayload<TText>,
+  options: UpstreamOptionValues,
+): GeminiGenerateContentPayload<TText> => {
+  if (!options.forceBreakPrefixCache) return payload;
+  const markerPart = { text: formatCacheBustMarker() as TText };
+  return {
+    ...payload,
+    systemInstruction: payload.systemInstruction !== undefined
+      ? {
+          ...payload.systemInstruction,
+          parts: [markerPart, ...(payload.systemInstruction.parts ?? [])],
+        }
+      : { parts: [markerPart] },
+  };
+};
+
+const hasGeminiToolCall = <TText extends TextValue>(
+  content: GeminiGenerateContentContent<TText>,
+): boolean =>
+  (content.parts ?? []).some(part =>
+    part.functionCall !== undefined || part.executableCode !== undefined || part.toolCall !== undefined);
+
+export const applyGeminiGenerateContentAssistantPrefill = <TText extends TextValue = string>(
+  payload: GeminiGenerateContentPayload<TText>,
+  options: UpstreamOptionValues,
+): GeminiGenerateContentPayload<TText> => {
+  if (options.assistantPrefill === 'allow' || payload.contents.length === 0) return payload;
+  let splitIndex = payload.contents.length;
+  while (splitIndex > 0) {
+    const candidate = payload.contents[splitIndex - 1]!;
+    if (candidate.role !== 'model' || hasGeminiToolCall(candidate)) break;
+    splitIndex -= 1;
+  }
+  if (splitIndex === payload.contents.length) return payload;
+  if (options.assistantPrefill === 'strip') {
+    return { ...payload, contents: payload.contents.slice(0, splitIndex) };
+  }
+  const converted: GeminiGenerateContentContent<TText>[] = [];
+  for (const content of payload.contents.slice(splitIndex)) {
+    const kept = (content.parts ?? []).filter(part => part.thought !== true);
+    if (kept.length > 0) converted.push({ role: 'user', parts: kept });
+  }
+  return { ...payload, contents: [...payload.contents.slice(0, splitIndex), ...converted] };
+};
+
+export const applyGeminiGenerateContentMergeConsecutiveSameRole = <TText extends TextValue = string>(
+  payload: GeminiGenerateContentPayload<TText>,
+  options: UpstreamOptionValues,
+): GeminiGenerateContentPayload<TText> => {
+  if (!options.mergeConsecutiveSameRole || payload.contents.length < 2) return payload;
+  let mutated = false;
+  const merged: GeminiGenerateContentContent<TText>[] = [];
+  for (const content of payload.contents) {
+    const previous = merged.at(-1);
+    const effectiveRole = content.role ?? 'user';
+    if (previous !== undefined && (previous.role ?? 'user') === effectiveRole) {
+      mutated = true;
+      merged[merged.length - 1] = {
+        ...previous,
+        parts: [...(previous.parts ?? []), ...(content.parts ?? [])],
+      };
+    } else {
+      merged.push(content);
+    }
+  }
+  return mutated ? { ...payload, contents: merged } : payload;
+};
+
+export const applyGeminiGenerateContentMinMaxTokens = <TText extends TextValue = string>(
+  payload: GeminiGenerateContentPayload<TText>,
+  options: UpstreamOptionValues,
+): GeminiGenerateContentPayload<TText> => {
+  const clamped = clampMinMaxTokens(payload.generationConfig?.maxOutputTokens, options.minMaxTokens);
+  if (clamped === undefined) return payload;
+  return {
+    ...payload,
+    generationConfig: {
+      ...payload.generationConfig,
+      maxOutputTokens: clamped,
+    },
+  };
 };
 
 export const applyGeminiGenerateContentRoleCompatibility = <TText extends TextValue = string>(

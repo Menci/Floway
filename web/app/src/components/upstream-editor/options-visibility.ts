@@ -117,8 +117,16 @@ export type OptionVisibilityRole = 'common' | 'route-target' | 'target' | 'sourc
 export interface OptionVisibilityMeta {
   readonly role: OptionVisibilityRole;
   readonly applicableEndpoints?: readonly ModelEndpointKey[] | undefined;
+  readonly requiredTranslationPairs?: readonly (readonly [source: ChatEndpointKey, target: ChatEndpointKey])[] | undefined;
   readonly requiresTextOutput?: boolean | undefined;
 }
+
+const BUDGET_TO_EFFORT_PAIRS: readonly (readonly [source: ChatEndpointKey, target: ChatEndpointKey])[] = [
+  ['anthropicMessages', 'openaiChatCompletions'],
+  ['anthropicMessages', 'openaiResponses'],
+  ['geminiGenerateContent', 'openaiChatCompletions'],
+  ['geminiGenerateContent', 'openaiResponses'],
+];
 
 export const UPSTREAM_OPTION_VISIBILITY: Readonly<Record<UpstreamOptionId, OptionVisibilityMeta>> = {
   // General
@@ -127,9 +135,19 @@ export const UPSTREAM_OPTION_VISIBILITY: Readonly<Record<UpstreamOptionId, Optio
     applicableEndpoints: ['openaiCompletions', 'openaiChatCompletions', 'openaiResponses'],
     requiresTextOutput: true,
   },
+  usageReasoningTokensAccounting: {
+    role: 'common',
+    applicableEndpoints: ['openaiChatCompletions', 'openaiResponses'],
+    requiresTextOutput: true,
+  },
   stripPromptCacheKey: {
     role: 'common',
     applicableEndpoints: ['openaiChatCompletions', 'openaiResponses'],
+    requiresTextOutput: true,
+  },
+  forceBreakPrefixCache: {
+    role: 'common',
+    applicableEndpoints: CHAT_ENDPOINTS,
     requiresTextOutput: true,
   },
   onClientDisconnect: {
@@ -147,9 +165,29 @@ export const UPSTREAM_OPTION_VISIBILITY: Readonly<Record<UpstreamOptionId, Optio
     applicableEndpoints: ['openaiChatCompletions', 'openaiResponses', 'anthropicMessages'],
     requiresTextOutput: true,
   },
+  mergeConsecutiveSameRole: {
+    role: 'common',
+    applicableEndpoints: CHAT_ENDPOINTS,
+    requiresTextOutput: true,
+  },
   emptyToolsToolChoiceNone: {
     role: 'common',
     applicableEndpoints: CHAT_ENDPOINTS,
+    requiresTextOutput: true,
+  },
+  minMaxTokens: {
+    role: 'common',
+    applicableEndpoints: CHAT_ENDPOINTS,
+    requiresTextOutput: true,
+  },
+  assistantPrefill: {
+    role: 'common',
+    applicableEndpoints: CHAT_ENDPOINTS,
+    requiresTextOutput: true,
+  },
+  budgetToEffortThresholds: {
+    role: 'common',
+    requiredTranslationPairs: BUDGET_TO_EFFORT_PAIRS,
     requiresTextOutput: true,
   },
 
@@ -217,6 +255,7 @@ export const computeOptionVisibility = (
   profiles: readonly ModelOptionProfile[],
   scope: 'upstream' | 'model' = 'upstream',
   parentOverrides?: UpstreamOptionOverrides,
+  localOverrides?: UpstreamOptionOverrides,
 ): UpstreamOptionVisibility => {
   const visibleOptionIds = new Set<UpstreamOptionId>();
   let showChatCompletionsPresets = false;
@@ -229,6 +268,7 @@ export const computeOptionVisibility = (
     const supportsText = modelSupportsTextOutput(profile);
     const hasActiveChat = supportsText && hasChatEndpoint(profile.endpoints);
     const activeIncomingEndpoints = new Set<ModelEndpointKey>();
+    const activeTranslationPairs = new Set<string>();
 
     for (const key of ENDPOINT_PROTOCOL_ORDER) {
       if (isEndpointNativelyActive(profile, key, supportsText)) activeIncomingEndpoints.add(key);
@@ -241,14 +281,22 @@ export const computeOptionVisibility = (
         const availableTargets = route.defaultOrder.filter(
           candidate => candidate !== route.source && isEndpointNativelyActive(profile, candidate, supportsText),
         );
-        // Only expose a routing selector when at least two alternate targets exist.
-        if (availableTargets.length < 2) continue;
+        if (availableTargets.length === 0) continue;
 
         const defaultTarget = availableTargets[0]!;
         const rawUpstream = scope === 'model' ? parentOverrides?.[route.optionId] : undefined;
         const validUpstream = rawUpstream !== undefined && rawUpstream !== 'auto' && availableTargets.includes(rawUpstream)
           ? rawUpstream
           : undefined;
+        const rawLocal = localOverrides?.[route.optionId];
+        const validLocal = rawLocal !== undefined && rawLocal !== 'auto' && availableTargets.includes(rawLocal)
+          ? rawLocal
+          : undefined;
+        const effectiveTarget = validLocal ?? validUpstream ?? defaultTarget;
+        activeTranslationPairs.add(`${route.source}->${effectiveTarget}`);
+
+        // Only expose a routing selector when at least two alternate targets exist.
+        if (availableTargets.length < 2) continue;
 
         visibleOptionIds.add(route.optionId);
         let targetSet = selectableTargetSets.get(route.optionId);
@@ -283,6 +331,12 @@ export const computeOptionVisibility = (
 
       if (meta.role === 'common') {
         if (meta.requiresTextOutput === true && !supportsText) continue;
+        if (meta.requiredTranslationPairs !== undefined) {
+          if (meta.requiredTranslationPairs.some(([source, target]) => activeTranslationPairs.has(`${source}->${target}`))) {
+            visibleOptionIds.add(id);
+          }
+          continue;
+        }
         if (meta.applicableEndpoints === undefined) {
           visibleOptionIds.add(id);
           continue;
@@ -309,7 +363,11 @@ export const computeOptionVisibility = (
   if (profiles.length === 0) {
     for (const id of UPSTREAM_OPTION_IDS) {
       const meta = UPSTREAM_OPTION_VISIBILITY[id];
-      if (meta.role === 'common' && meta.applicableEndpoints === undefined) {
+      if (
+        meta.role === 'common'
+        && meta.applicableEndpoints === undefined
+        && meta.requiredTranslationPairs === undefined
+      ) {
         visibleOptionIds.add(id);
       }
     }

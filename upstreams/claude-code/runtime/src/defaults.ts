@@ -1,4 +1,4 @@
-import type { UpstreamOptionDefaults } from '@floway-dev/upstream';
+import { DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS, type UpstreamOptionDefaults } from '@floway-dev/upstream';
 
 // Exhaustive option defaults for Claude.ai (Claude Code) subscription
 // upstreams.
@@ -15,11 +15,17 @@ import type { UpstreamOptionDefaults } from '@floway-dev/upstream';
 //   Stripping it here would route billing away from the user's plan.
 export const CLAUDE_CODE_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   usageCachedTokensAccounting: 'auto',
+  usageReasoningTokensAccounting: 'auto',
   stripPromptCacheKey: false,
+  forceBreakPrefixCache: false,
   onClientDisconnect: 'cancel',
   instructionRole: 'preserve',
   inlineSystem: 'rewrite-disallowed',
+  mergeConsecutiveSameRole: false,
   emptyToolsToolChoiceNone: false,
+  minMaxTokens: 0,
+  assistantPrefill: 'allow',
+  budgetToEffortThresholds: DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS,
   openaiChatCompletionsTargetProtocol: 'auto',
   openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
   openaiChatCompletionsDisableThinkingStyle: 'effort-none',

@@ -965,3 +965,63 @@ test('migration 0130 backfills per-protocol target routing options on cached ups
     db.close();
   }
 });
+
+test('migration 0131 backfills common usage accounting and message shaping options on cached upstream_models', async () => {
+  const db = await createSqlJsDatabase();
+  try {
+    for (const [filename, sql] of migrationSqlByFilename) {
+      if (filename === '0131_add_common_shaping_options.sql') break;
+      db.run(sql);
+    }
+
+    db.run(`
+      INSERT INTO upstreams (
+        id, kind, name, enabled, usage_refresh_interval_minutes, sort_order,
+        created_at, updated_at, version,
+        config_json, state_json, option_overrides, disabled_public_model_ids, proxy_fallback_list_json,
+        model_prefix, model_prefix_addressable, model_prefix_listed,
+        models_cache_revision, models_cache_fetched_at,
+        models_cache_error_message, models_cache_error_at, models_cache_failure_count,
+        hue
+      ) VALUES (
+        'up_shaping', 'custom', 'Shaping', 1, 0, 0,
+        '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 1,
+        '{"baseUrl":"https://example.com","apiKey":"","endpoints":{"openaiChatCompletions":{}},"ingressHeadersRules":[],"modelsFetch":{"enabled":false,"authStyle":"bearer"}}',
+        NULL, '{}', '[]', '[]',
+        NULL, NULL, NULL, 48, 1780000000000, NULL, NULL, 0, 210
+      )
+    `);
+
+    const {
+      usageReasoningTokensAccounting: _a,
+      forceBreakPrefixCache: _b,
+      mergeConsecutiveSameRole: _c,
+      minMaxTokens: _d,
+      assistantPrefill: _e,
+      budgetToEffortThresholds: _f,
+      ...pre0131Options
+    } = STUB_UPSTREAM_OPTIONS;
+
+    db.run(
+      `INSERT INTO upstream_models (upstream_id, model_id, upstream_model_id, kind, source, disabled, model_json)
+       VALUES ('up_shaping', 'm-1', 'm-1', 'generation', 'manual', 0, ?)`,
+      [JSON.stringify({
+        id: 'm-1',
+        upstreamModelId: 'm-1',
+        kind: 'generation',
+        limits: {},
+        endpoints: { openaiChatCompletions: {} },
+        opaqueBlobCompatibilityScope: { bindToUpstream: true },
+        options: pre0131Options,
+      })],
+    );
+
+    db.run(migrationSqlByFilename.find(([filename]) => filename === '0131_add_common_shaping_options.sql')![1]);
+
+    const repo = new SqlRepo(wrapSqlJsDatabase(db));
+    const [cached] = await repo.upstreamModels.listByUpstream('up_shaping');
+    assertEquals(cached!.model.options, STUB_UPSTREAM_OPTIONS);
+  } finally {
+    db.close();
+  }
+});

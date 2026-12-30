@@ -8,7 +8,7 @@ import {
 import { UPSTREAM_OPTION_IDS } from '@floway-dev/upstream-shared';
 
 describe('computeOptionVisibility', () => {
-  it('shows every non-route option and hides target-protocol selectors when all four chat endpoints are native', () => {
+  it('shows every non-route non-translation-only option and hides target-protocol selectors and budgetToEffortThresholds when all four chat endpoints are native', () => {
     const profile: ModelOptionProfile = {
       kind: 'generation',
       endpoints: {
@@ -21,9 +21,39 @@ describe('computeOptionVisibility', () => {
     const visibility = computeOptionVisibility([profile], 'model');
     expect(visibility.showChatCompletionsPresets).toBe(true);
     expect(visibility.targetRoutes).toEqual({});
+    expect(visibility.visibleOptionIds.has('budgetToEffortThresholds')).toBe(false);
     expect([...visibility.visibleOptionIds].toSorted()).toEqual(
-      UPSTREAM_OPTION_IDS.filter(id => !isTargetProtocolOptionId(id)).toSorted(),
+      UPSTREAM_OPTION_IDS.filter(id => !isTargetProtocolOptionId(id) && id !== 'budgetToEffortThresholds').toSorted(),
     );
+  });
+
+  it('shows budgetToEffortThresholds only when a non-native Anthropic or Gemini route translates to OpenAI', () => {
+    const chatAndAnthropic: ModelOptionProfile = {
+      kind: 'generation',
+      endpoints: {
+        openaiChatCompletions: {},
+        anthropicMessages: {},
+      },
+    };
+    // Gemini defaults to openaiChatCompletions -> budget-to-effort mapping is active.
+    expect(computeOptionVisibility([chatAndAnthropic], 'model').visibleOptionIds.has('budgetToEffortThresholds')).toBe(true);
+
+    // Rerouting Gemini to anthropicMessages leaves no budget-based source translating to OpenAI -> hides cleanly.
+    expect(
+      computeOptionVisibility(
+        [chatAndAnthropic],
+        'model',
+        undefined,
+        { geminiGenerateContentTargetProtocol: 'anthropicMessages' },
+      ).visibleOptionIds.has('budgetToEffortThresholds'),
+    ).toBe(false);
+
+    // Anthropic-only model never translates to OpenAI -> hidden.
+    const anthropicOnly: ModelOptionProfile = {
+      kind: 'generation',
+      endpoints: { anthropicMessages: {} },
+    };
+    expect(computeOptionVisibility([anthropicOnly], 'model').visibleOptionIds.has('budgetToEffortThresholds')).toBe(false);
   });
 
   it('shows target-protocol selectors only for non-native protocols with at least two enabled targets', () => {

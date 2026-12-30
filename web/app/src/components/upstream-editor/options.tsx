@@ -1,6 +1,7 @@
 import {
   ArrowMinimizeVertical24Regular,
   ArrowRouting24Regular,
+  ArrowShuffle24Regular,
   Bot24Regular,
   BoxArrowUp24Regular,
   BoxDismiss24Regular,
@@ -14,6 +15,7 @@ import {
   ImageSparkle24Regular,
   KeyReset24Regular,
   Link24Regular,
+  Merge24Regular,
   NumberSymbol24Regular,
   PeopleTeam24Regular,
   PersonSwap24Regular,
@@ -21,12 +23,14 @@ import {
   Receipt24Regular,
   SearchRegular,
   ShieldTask24Regular,
+  TextQuote24Regular,
   Timer24Regular,
   WrenchScrewdriver24Regular,
 } from '@fluentui/react-icons';
 import { type ComponentType, type CSSProperties, Fragment, useId, useMemo, useState } from 'react';
 
 import { type TFunction, useTranslation } from '../../i18n/translation';
+import { BudgetToEffortExpander } from './options-budget';
 import {
   ChatCompletionsPresetLink,
   VENDOR_PRESET_OPTION_IDS,
@@ -43,6 +47,7 @@ import {
   UPSTREAM_OPTION_GROUPS,
   UPSTREAM_OPTION_IDS,
   UPSTREAM_OPTION_SPECS,
+  type BudgetToEffortThresholds,
   type PresetOrStringOptionValue,
   type ResolvedUpstreamOptionValue,
   type UpstreamOptionDefaults,
@@ -68,7 +73,7 @@ import {
   useDangerTextClass,
 } from '@floway-dev/web-ui';
 import { InlineMarkdown } from '@floway-dev/web-ui/markdown';
-import { Button, InfoButton, makeStyles, mergeClasses, Option, Text, ToggleButton } from '@floway-dev/web-winui';
+import { Button, Field, InfoButton, makeStyles, mergeClasses, Option, Text, ToggleButton } from '@floway-dev/web-winui';
 
 const DROPDOWN_POSITIONING = { ...LISTBOX_POSITIONING, align: 'end' } as const;
 const INHERIT_OPTION_VALUE = '__inherit__';
@@ -357,6 +362,20 @@ function OverridablePresetComboboxControl({
   );
 }
 
+const NON_NEGATIVE_INTEGER_PATTERN = /^\d+$/;
+
+const parseNumberDraft = (
+  raw: string,
+  spec: Extract<UpstreamOptionSpec, { readonly kind: 'number' }>,
+): number => {
+  const trimmed = raw.trim();
+  if (trimmed === '') return Number.NaN;
+  if (spec.integer === true && (spec.min ?? 0) >= 0 && !NON_NEGATIVE_INTEGER_PATTERN.test(trimmed)) {
+    return Number.NaN;
+  }
+  return Number(trimmed);
+};
+
 function OverridableInputControl({
   ariaLabel,
   inheritLabel,
@@ -373,8 +392,6 @@ function OverridableInputControl({
   value: number | string | undefined;
 }) {
   const { t } = useTranslation();
-  const dangerText = useDangerTextClass();
-  const errorId = useId();
   const [syncedValue, setSyncedValue] = useState(value);
   const [draft, setDraft] = useState(() => (value === undefined ? '' : String(value)));
   if (value !== syncedValue) {
@@ -385,7 +402,7 @@ function OverridableInputControl({
   const parsedDraft = draft === ''
     ? undefined
     : spec.kind === 'number'
-      ? Number(draft)
+      ? parseNumberDraft(draft, spec)
       : draft;
   const invalid = parsedDraft !== undefined && describeOptionValueError(spec, parsedDraft) !== null;
 
@@ -397,39 +414,37 @@ function OverridableInputControl({
       onChange(undefined);
       return;
     }
-    const candidate = spec.kind === 'number' ? Number(raw) : raw;
+    const candidate = spec.kind === 'number' ? parseNumberDraft(raw, spec) : raw;
     if (describeOptionValueError(spec, candidate) !== null) return;
     setSyncedValue(candidate);
     onChange(candidate);
   };
 
   return (
-    <div className="grid gap-1 justify-items-end">
+    <Field
+      validationMessage={invalid ? t('upstreams.editor.options.invalidInput') : undefined}
+      validationState={invalid ? 'error' : 'none'}
+    >
       <Input
-        aria-describedby={invalid ? errorId : undefined}
-        aria-invalid={invalid || undefined}
         aria-label={ariaLabel}
-        inputMode={spec.kind === 'number' ? 'decimal' : undefined}
+        inputMode={spec.kind === 'number' ? (spec.integer === true ? 'numeric' : 'decimal') : undefined}
         onChange={(_, data) => handleChange(data.value)}
         placeholder={inheritLabel}
         readOnly={readOnly}
         value={draft}
       />
-      {invalid && (
-        <Text className={dangerText} id={errorId} role="alert" size={200}>
-          {t('upstreams.editor.options.invalidInput')}
-        </Text>
-      )}
-    </div>
+    </Field>
   );
 }
 
-type UpstreamOptionValue = boolean | number | string | PresetOrStringOptionValue;
+type ScalarUpstreamOptionValue = boolean | number | string | PresetOrStringOptionValue;
+type UpstreamOptionValue = ScalarUpstreamOptionValue | BudgetToEffortThresholds;
 
 const formatParentOptionLabel = (
-  parent: ResolvedUpstreamOptionValue<UpstreamOptionValue> | null,
-  spec: UpstreamOptionSpec,
+  parent: ResolvedUpstreamOptionValue<ScalarUpstreamOptionValue> | null,
+  spec: Exclude<UpstreamOptionSpec, { readonly kind: 'budgetThresholds' }>,
   enumLabels: Readonly<Record<string, string>> | undefined,
+  zeroLabel: string | undefined,
   t: TFunction,
 ): string => {
   if (parent === null) return t('upstreams.editor.options.defaultUnavailable');
@@ -447,6 +462,9 @@ const formatParentOptionLabel = (
       : parentValue.value;
     return formatInheritedOptionLabel(parentLabel, source, t);
   }
+  if (spec.kind === 'number' && zeroLabel !== undefined && parent.value === 0) {
+    return formatInheritedOptionLabel(zeroLabel, source, t);
+  }
   return formatInheritedOptionLabel(String(parent.value), source, t);
 };
 
@@ -459,18 +477,20 @@ export function UpstreamOptionControl({
   spec,
   suggestions,
   value,
+  zeroLabel,
 }: {
   ariaLabel: string;
   enumLabels?: Readonly<Record<string, string>> | undefined;
-  onChange: (next: UpstreamOptionValue | undefined) => void;
-  parent: ResolvedUpstreamOptionValue<UpstreamOptionValue> | null;
+  onChange: (next: ScalarUpstreamOptionValue | undefined) => void;
+  parent: ResolvedUpstreamOptionValue<ScalarUpstreamOptionValue> | null;
   readOnly?: boolean | undefined;
-  spec: UpstreamOptionSpec;
+  spec: Exclude<UpstreamOptionSpec, { readonly kind: 'budgetThresholds' }>;
   suggestions?: readonly string[] | undefined;
-  value: UpstreamOptionValue | undefined;
+  value: ScalarUpstreamOptionValue | undefined;
+  zeroLabel?: string | undefined;
 }) {
   const { t } = useTranslation();
-  const inheritLabel = formatParentOptionLabel(parent, spec, enumLabels, t);
+  const inheritLabel = formatParentOptionLabel(parent, spec, enumLabels, zeroLabel, t);
 
   if (spec.kind === 'boolean') {
     return (
@@ -534,11 +554,17 @@ export function UpstreamOptionControl({
 
 const OPTION_ICONS: Record<UpstreamOptionId, ComponentType> = {
   usageCachedTokensAccounting: Calculator24Regular,
+  usageReasoningTokensAccounting: Calculator24Regular,
   stripPromptCacheKey: KeyReset24Regular,
+  forceBreakPrefixCache: ArrowShuffle24Regular,
   onClientDisconnect: PlugDisconnected24Regular,
   instructionRole: PersonSwap24Regular,
   inlineSystem: ChatSettings24Regular,
+  mergeConsecutiveSameRole: Merge24Regular,
   emptyToolsToolChoiceNone: BoxDismiss24Regular,
+  minMaxTokens: NumberSymbol24Regular,
+  assistantPrefill: TextQuote24Regular,
+  budgetToEffortThresholds: BrainCircuit24Regular,
   openaiChatCompletionsTargetProtocol: ArrowRouting24Regular,
   openaiChatCompletionsMaxTokensParam: NumberSymbol24Regular,
   openaiChatCompletionsDisableThinkingStyle: BrainCircuit24Regular,
@@ -637,8 +663,8 @@ export function UpstreamOptionsEditor({
 
   const scope: 'upstream' | 'model' = inherited === undefined ? 'upstream' : 'model';
   const visibility = useMemo(
-    () => computeOptionVisibility(modelProfiles, scope, inherited),
-    [inherited, modelProfiles, scope],
+    () => computeOptionVisibility(modelProfiles, scope, inherited, value),
+    [inherited, modelProfiles, scope, value],
   );
 
   const visibleOverrideCount = useMemo(() => {
@@ -719,6 +745,21 @@ export function UpstreamOptionsEditor({
             group: groupLabel,
             option: label,
           });
+          if (spec.kind === 'budgetThresholds') {
+            return (
+              <BudgetToEffortExpander
+                key={optionId}
+                ariaLabel={ariaLabel}
+                description={<InlineMarkdown>{description}</InlineMarkdown>}
+                header={<OptionHeader details={details} label={label} />}
+                onChange={next => setOption(optionId, next as UpstreamOptionValues[typeof optionId] | undefined)}
+                parent={parentOptions[optionId] as ResolvedUpstreamOptionValue<BudgetToEffortThresholds> | null}
+                readOnly={readOnly}
+                value={value[optionId] as BudgetToEffortThresholds | undefined}
+              />
+            );
+          }
+
           const presetValues = spec.kind === 'enum'
             ? spec.values
             : spec.kind === 'presetOrString'
@@ -765,11 +806,12 @@ export function UpstreamOptionsEditor({
                   ariaLabel={ariaLabel}
                   enumLabels={enumLabels}
                   onChange={next => setOption(optionId, next as UpstreamOptionValues[typeof optionId] | undefined)}
-                  parent={parentOptions[optionId]}
+                  parent={parentOptions[optionId] as ResolvedUpstreamOptionValue<ScalarUpstreamOptionValue> | null}
                   readOnly={readOnly}
                   spec={spec}
                   suggestions={optionId === 'openaiResponsesPersistentEffort' ? modelEfforts : undefined}
-                  value={value[optionId]}
+                  value={value[optionId] as ScalarUpstreamOptionValue | undefined}
+                  zeroLabel={optionId === 'minMaxTokens' ? t('upstreams.editor.options.entries.minMaxTokens.zeroLabel') : undefined}
                 />
               );
 

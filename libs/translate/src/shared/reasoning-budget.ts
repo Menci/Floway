@@ -1,14 +1,29 @@
 import { isJsonNumber, isRawNumber, type MaybeRaw } from '@floway-dev/json-shared';
 
+export interface BudgetToEffortThresholds {
+  readonly lowMax: number;
+  readonly mediumMax: number;
+  readonly highMax: number;
+}
+
+export const DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS: BudgetToEffortThresholds = Object.freeze({
+  lowMax: 2048,
+  mediumMax: 8192,
+  highMax: 32768,
+});
+
 /**
- * Approximate numeric budgets using community effort-tier defaults as upper bounds.
- * The 2048 and 8192 thresholds are our heuristic; zero maps to none.
+ * Approximate numeric budgets using effort-tier upper bounds (defaulting to
+ * 2048 / 8192 / 32768); zero maps to none, values above `highMax` map to xhigh.
  * Google budget ranges: https://ai.google.dev/gemini-api/docs/thinking
  * Community tier defaults:
  * https://github.com/krzysztofdudek/AutoReview/blob/9bf2ede3a960f5215645bedba41c591829053f5c/scripts/lib/providers/google.mjs#L4
  * https://github.com/BerriAI/litellm/blob/88e03e548716a45284597edf2b7f47a7e6a66d5f/litellm/constants.py#L184
  */
-export const reasoningEffortForBudget = (budget: MaybeRaw<number>): string => {
+export const reasoningEffortForBudget = (
+  budget: MaybeRaw<number>,
+  thresholds: BudgetToEffortThresholds = DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS,
+): string => {
   if (!isJsonNumber(budget)) {
     throw new RangeError('reasoning_budget must be a JSON number');
   }
@@ -17,7 +32,8 @@ export const reasoningEffortForBudget = (budget: MaybeRaw<number>): string => {
     throw new RangeError('reasoning_budget must be a JSON number');
   }
   if (numeric <= 0) return 'none';
-  if (numeric <= 2048) return 'low';
-  if (numeric <= 8192) return 'medium';
-  return 'high';
+  if (numeric <= thresholds.lowMax) return 'low';
+  if (numeric <= thresholds.mediumMax) return 'medium';
+  if (numeric <= thresholds.highMax) return 'high';
+  return 'xhigh';
 };

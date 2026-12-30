@@ -1,9 +1,18 @@
-import { chatTargetPicker } from '../../common/index.ts';
-import { isTextValueNonEmpty, type TextValue } from '@floway-dev/json-shared';
+import {
+  chatTargetPicker,
+  clampMinMaxTokens,
+  formatCacheBustMarker,
+  joinTextValues,
+  prependCacheBustLine,
+} from '../../common/index.ts';
+import { isTextValue, isTextValueNonEmpty, type TextValue } from '@floway-dev/json-shared';
 import {
   collectOpenAIResponsesTools,
   type CanonicalOpenAIResponsesInputItem,
   type CanonicalOpenAIResponsesPayload,
+  type OpenAIResponsesAssistantInputContent,
+  type OpenAIResponsesInputContent,
+  type OpenAIResponsesInputMessage,
 } from '@floway-dev/protocols/openai-responses';
 import type { UpstreamOptionValues } from '@floway-dev/upstream';
 
@@ -15,6 +24,106 @@ export const openaiResponsesTargetPicker = chatTargetPicker([
   'openaiChatCompletions',
   'geminiGenerateContent',
 ], 'openaiResponsesTargetProtocol');
+
+export const applyOpenAIResponsesForceBreakPrefixCache = <TText extends TextValue = string>(
+  payload: CanonicalOpenAIResponsesPayload<TText>,
+  options: UpstreamOptionValues,
+): CanonicalOpenAIResponsesPayload<TText> => {
+  if (!options.forceBreakPrefixCache) return payload;
+  const instructions = payload.instructions != null && isTextValueNonEmpty(payload.instructions)
+    ? prependCacheBustLine(payload.instructions)
+    : formatCacheBustMarker() as TText;
+  return { ...payload, instructions };
+};
+
+const openAIResponsesAssistantToUserMessage = <TText extends TextValue>(
+  item: Extract<OpenAIResponsesInputMessage<TText>, { role: 'assistant' }>,
+): OpenAIResponsesInputMessage<TText> => {
+  if (!Array.isArray(item.content)) {
+    return { type: 'message', role: 'user', content: item.content };
+  }
+  const content: OpenAIResponsesInputContent<TText>[] = item.content.map((block: OpenAIResponsesAssistantInputContent<TText>) => {
+    if (block.type === 'output_text' || block.type === 'input_text') {
+      return { type: 'input_text' as const, text: block.text };
+    }
+    if (block.type === 'refusal') {
+      return { type: 'input_text' as const, text: block.refusal };
+    }
+    return block as OpenAIResponsesInputContent<TText>;
+  });
+  return { type: 'message', role: 'user', content };
+};
+
+export const applyOpenAIResponsesAssistantPrefill = <TText extends TextValue = string>(
+  payload: CanonicalOpenAIResponsesPayload<TText>,
+  options: UpstreamOptionValues,
+): CanonicalOpenAIResponsesPayload<TText> => {
+  if (options.assistantPrefill === 'allow' || payload.input.length === 0) return payload;
+  let splitIndex = payload.input.length;
+  while (splitIndex > 0) {
+    const candidate = payload.input[splitIndex - 1]!;
+    if (candidate.type !== 'message' || candidate.role !== 'assistant') break;
+    splitIndex -= 1;
+  }
+  if (splitIndex === payload.input.length) return payload;
+  if (options.assistantPrefill === 'strip') {
+    return { ...payload, input: payload.input.slice(0, splitIndex) };
+  }
+  const converted = payload.input.slice(splitIndex).map(item =>
+    openAIResponsesAssistantToUserMessage(item as Extract<OpenAIResponsesInputMessage<TText>, { role: 'assistant' }>));
+  return { ...payload, input: [...payload.input.slice(0, splitIndex), ...converted] };
+};
+
+const toOpenAIResponsesContentArray = <TText extends TextValue>(
+  role: OpenAIResponsesInputMessage<TText>['role'],
+  content: TText | readonly unknown[],
+): unknown[] => {
+  if (Array.isArray(content)) return [...content];
+  if (!isTextValue(content) || !isTextValueNonEmpty(content)) return [];
+  return [{ type: role === 'assistant' ? 'output_text' : 'input_text', text: content }];
+};
+
+export const applyOpenAIResponsesMergeConsecutiveSameRole = <TText extends TextValue = string>(
+  payload: CanonicalOpenAIResponsesPayload<TText>,
+  options: UpstreamOptionValues,
+): CanonicalOpenAIResponsesPayload<TText> => {
+  if (!options.mergeConsecutiveSameRole || payload.input.length < 2) return payload;
+  let mutated = false;
+  const merged: CanonicalOpenAIResponsesInputItem<TText>[] = [];
+  for (const item of payload.input) {
+    const previous = merged.at(-1);
+    if (
+      previous?.type === 'message'
+      && item.type === 'message'
+      && previous.role === item.role
+      && (previous.phase ?? null) === (item.phase ?? null)
+    ) {
+      mutated = true;
+      const nextContent = isTextValue(previous.content) && isTextValue(item.content)
+        ? joinTextValues(previous.content, item.content)
+        : [
+            ...toOpenAIResponsesContentArray(previous.role, previous.content),
+            ...toOpenAIResponsesContentArray(item.role, item.content),
+          ];
+      const { id: _id, status: _status, ...restPrevious } = previous;
+      merged[merged.length - 1] = {
+        ...restPrevious,
+        content: nextContent,
+      } as OpenAIResponsesInputMessage<TText>;
+    } else {
+      merged.push(item);
+    }
+  }
+  return mutated ? { ...payload, input: merged } : payload;
+};
+
+export const applyOpenAIResponsesMinMaxTokens = <TText extends TextValue = string>(
+  payload: CanonicalOpenAIResponsesPayload<TText>,
+  options: UpstreamOptionValues,
+): CanonicalOpenAIResponsesPayload<TText> => {
+  const clamped = clampMinMaxTokens(payload.max_output_tokens, options.minMaxTokens);
+  return clamped === undefined ? payload : { ...payload, max_output_tokens: clamped };
+};
 
 export const applyOpenAIResponsesRoleCompatibility = <TText extends TextValue = string>(
   payload: CanonicalOpenAIResponsesPayload<TText>,

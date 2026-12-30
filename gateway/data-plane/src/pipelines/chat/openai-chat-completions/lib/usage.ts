@@ -1,7 +1,9 @@
 import {
   foldsExclusiveCacheTokens,
+  foldsExclusiveReasoningTokens,
   tokenUsageFromBillableUsage,
   type BillableUsage,
+  type ReasoningTokensAccounting,
 } from '../../../../shared/metering/usage.ts';
 import {
   requestOnlyUsageEntry,
@@ -44,7 +46,11 @@ export const isZeroTotalOpenAIChatUsage = (
 
 export const normalizeOpenAIChatUsageObject = (
   usage: OpenAIChatCompletionsUsage,
-  options: { readonly declaredExclusive: boolean; readonly identity: string },
+  options: {
+    readonly declaredExclusive: boolean;
+    readonly reasoningAccounting?: ReasoningTokensAccounting;
+    readonly identity: string;
+  },
 ): OpenAIChatCompletionsUsage => {
   const raw: RawOpenAIChatCompletionsUsage = usage;
   let next: RawOpenAIChatCompletionsUsage | null = null;
@@ -88,7 +94,9 @@ export const normalizeOpenAIChatUsageObject = (
   const current = next ?? raw;
   const inputTokens = readFiniteJsonNumber(current.prompt_tokens);
   const outputTokens = readFiniteJsonNumber(current.completion_tokens);
+  const totalTokens = readFiniteJsonNumber(current.total_tokens);
   if (inputTokens !== undefined && outputTokens !== undefined) {
+    let effectiveInputTokens = inputTokens;
     const details = current.prompt_tokens_details;
     const cacheRead = readFiniteJsonNumber(details?.cached_tokens) ?? 0;
     const cacheWrite = readFiniteJsonNumber(details?.cache_creation_input_tokens)
@@ -100,14 +108,39 @@ export const normalizeOpenAIChatUsageObject = (
         {
           inputTokens,
           outputTokens,
-          totalTokens: readFiniteJsonNumber(current.total_tokens),
+          totalTokens,
           cacheRead,
           cacheWrite,
         },
         options.identity,
       );
       if (fold) {
-        ensureMutable().prompt_tokens = inputTokens + cacheRead + cacheWrite;
+        effectiveInputTokens = inputTokens + cacheRead + cacheWrite;
+        ensureMutable().prompt_tokens = effectiveInputTokens;
+      }
+    }
+
+    // 4. Exclusive reasoning-token fold (canonicalizes `completion_tokens` to
+    //    OpenAI's inclusive convention before billing and downstream translation).
+    const reasoningTokens = readFiniteJsonNumber(current.completion_tokens_details?.reasoning_tokens) ?? 0;
+    if (reasoningTokens > 0) {
+      const foldReasoning = foldsExclusiveReasoningTokens(
+        options.reasoningAccounting ?? 'auto',
+        {
+          inputTokens: effectiveInputTokens,
+          outputTokens,
+          totalTokens,
+          reasoningTokens,
+        },
+        options.identity,
+      );
+      if (foldReasoning) {
+        const target = ensureMutable();
+        const foldedOutput = outputTokens + reasoningTokens;
+        target.completion_tokens = foldedOutput;
+        if (totalTokens !== undefined && totalTokens === effectiveInputTokens + outputTokens) {
+          target.total_tokens = effectiveInputTokens + foldedOutput;
+        }
       }
     }
   }

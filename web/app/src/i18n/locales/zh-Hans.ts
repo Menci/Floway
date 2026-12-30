@@ -258,10 +258,25 @@ const zhHansCN = {
                 exclusive: '独立于输入',
               },
             },
+            usageReasoningTokensAccounting: {
+              label: '思考 Token 计费方式',
+              description: '指定上游返回的 `reasoning_tokens` 是否已包含在输出 Token 中',
+              details: '标准 OpenAI 会把 `reasoning_tokens` 算在 `completion_tokens` / `output_tokens` 内，部分兼容上游会将其单独上报。\n选择 **自动** 时会依据 `total_tokens` 自动判断；当 `total_tokens` 缺失或不一致时，可显式选择 **包含在输出内** 或 **独立于输出** 。',
+              values: {
+                auto: '自动',
+                inclusive: '包含在输出内',
+                exclusive: '独立于输出',
+              },
+            },
             stripPromptCacheKey: {
               label: '移除 Prompt Cache Key',
               description: '转发 OpenAI 请求前删除顶层 `prompt_cache_key` 字段',
               details: '在转发 OpenAI Chat Completions 与 Responses 请求前删除顶层 `prompt_cache_key` 字段。\n当上游因不识别该字段而拒绝请求时（例如 Azure 上的 DeepSeek 部署）开启。',
+            },
+            forceBreakPrefixCache: {
+              label: '主动破坏前缀缓存',
+              description: '在请求前缀注入随机内容，避免不同会话命中上游共享缓存',
+              details: '适用于共享账号池或需要避免跨租户提示词缓存串扰的场景。\n开启后每次请求的输入前缀都会变化，不再享受上游前缀缓存折扣。',
             },
             onClientDisconnect: {
               label: '客户端断开时',
@@ -293,10 +308,54 @@ const zhHansCN = {
                 'rewrite-all': '全部改写为 user',
               },
             },
+            mergeConsecutiveSameRole: {
+              label: '合并连续同角色消息',
+              description: '发送前合并相邻的同角色消息，适配严格交替的对话模板',
+              details: 'Mistral 以及部分 vLLM / llama.cpp 模板要求 `user` 与 `assistant` 严格交替出现，开启后会自动合并相邻的同角色消息。',
+            },
             emptyToolsToolChoiceNone: {
               label: '工具列表为空时禁用工具选择',
               description: '当 `tools` 为空数组时自动将 `tool_choice` 设为不使用工具',
               details: '部分上游不接受空的 `tools: []` 与默认 `tool_choice` 同时出现。\n开启后，只要请求的 `tools` 为空，Floway 就会在转发前将 `tool_choice` 设为不使用工具（支持 Anthropic Messages、OpenAI Chat Completions、OpenAI Responses 和 Gemini）。',
+            },
+            minMaxTokens: {
+              label: '最低输出上限',
+              description: '请求显式指定的输出 Token 上限低于此值时自动提高至该值',
+              details: '部分思考模型在 `max_tokens` 过小（例如低于思考预算）时会直接返回 400 错误；未指定上限的请求保持原样。\n留空表示继承上级设置，输入 `0` 可关闭继承的下限。',
+              zeroLabel: '不限制',
+            },
+            assistantPrefill: {
+              label: '末尾 assistant 预填充',
+              description: '控制消息列表以 `assistant` 结尾时的处理方式',
+              details: '部分新版思考模型不支持末尾 `assistant` 预填充，可选择直接移除末尾消息或改写为 `user` 消息。',
+              values: {
+                allow: '原样保留',
+                strip: '移除末尾消息',
+                'convert-to-user': '改写为 user 消息',
+              },
+            },
+            budgetToEffortThresholds: {
+              label: '思考预算与强度映射',
+              description: 'Anthropic 或 Gemini 翻译至 OpenAI 协议时，将思考预算映射为思考强度',
+              details: 'Anthropic `thinking.budget_tokens` 与 Gemini `thinkingBudget` 为整数预算，OpenAI 协议使用思考强度（`low` / `medium` / `high` / `xhigh`）。\n标准阈值为 `2048`（`low`）、`8192`（`medium`）与 `32768`（`high`），超出 `32768` 映射为 `xhigh`。',
+              defaultThresholds: '标准',
+              customThresholds: '自定义',
+              lowOrderError: '须小于 medium 上限',
+              mediumOrderError: '须小于 high 上限',
+              fields: {
+                lowMax: {
+                  label: 'low 强度上限',
+                  description: '预算小于或等于此值时映射为 `low`',
+                },
+                mediumMax: {
+                  label: 'medium 强度上限',
+                  description: '介于 `low` 上限与此值之间时映射为 `medium`',
+                },
+                highMax: {
+                  label: 'high 强度上限',
+                  description: '介于 `medium` 上限与此值之间时映射为 `high`，超出此值映射为 `xhigh`',
+                },
+              },
             },
             openaiChatCompletionsTargetProtocol: {
               label: '目标协议',

@@ -1,7 +1,11 @@
 import { applyRulesToOpenAIResponses } from '../../common/index.ts';
 import { normalizeAssistantInputText } from '../lib/items.ts';
 import {
+  applyOpenAIResponsesAssistantPrefill,
   applyOpenAIResponsesDisableThinkingStyle,
+  applyOpenAIResponsesForceBreakPrefixCache,
+  applyOpenAIResponsesMergeConsecutiveSameRole,
+  applyOpenAIResponsesMinMaxTokens,
   applyOpenAIResponsesRoleCompatibility,
   forceOpenAIResponsesStoreFalse,
   normalizeOpenAIResponsesEmptyToolsToolChoice,
@@ -34,6 +38,7 @@ const shapeOpenAIResponsesPayload = (
     : { ...inputPayload, input: normalizedInput };
   payload = normalizeOpenAIResponsesEmptyToolsToolChoice(payload, options);
   payload = stripOpenAIResponsesPromptCacheKey(payload, options);
+  payload = applyOpenAIResponsesForceBreakPrefixCache(payload, options);
   if (candidate.rules !== undefined) {
     const rules = mode === 'input_tokens'
       ? (({ serviceTier: _serviceTier, ...rest }) => rest)(candidate.rules)
@@ -42,6 +47,9 @@ const shapeOpenAIResponsesPayload = (
   }
   payload = nullOpenAIResponsesUnresolvedFunctionCallNamespace(payload, options);
   payload = applyOpenAIResponsesRoleCompatibility(payload, options);
+  payload = applyOpenAIResponsesAssistantPrefill(payload, options);
+  payload = applyOpenAIResponsesMergeConsecutiveSameRole(payload, options);
+  payload = applyOpenAIResponsesMinMaxTokens(payload, options);
   payload = applyOpenAIResponsesDisableThinkingStyle(payload, options);
   if (mode === 'compact' || mode === 'input_tokens') {
     if ('store' in payload || 'stream' in payload) {

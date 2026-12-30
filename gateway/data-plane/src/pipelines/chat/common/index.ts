@@ -39,6 +39,12 @@ export {
 } from './lib/opaque-blob-affinity.ts';
 export { restoreLoweredStream } from './lib/lowering-stream.ts';
 export { SidecarDomain } from './lib/sidecar-codec.ts';
+export {
+  clampMinMaxTokens,
+  formatCacheBustMarker,
+  joinTextValues,
+  prependCacheBustLine,
+} from './lib/shaping.ts';
 export { shouldSerializeStreamItems } from './lib/stream-compatibility.ts';
 export { executePairwiseTranslation } from './lib/translate.ts';
 export { executeTranslatedCountTokens } from './lib/translated-count-tokens.ts';

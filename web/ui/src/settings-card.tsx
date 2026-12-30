@@ -342,7 +342,12 @@ const useStyles = makeStyles({
     // https://github.com/CommunityToolkit/Windows/blob/c076d3dd722e43204ffbeb16057090f8498c8166/components/SettingsControls/src/SettingsExpander/SettingsExpander.xaml#L17
     marginInlineEnd: '4px',
     [WRAPPED]: {
-      marginInlineEnd: 0,
+      // Reserve 8px beside `expanderHeader`'s 8px trailing padding so wrapped
+      // header controls align to the 16px trailing inset of `SettingsCard` and
+      // wrapped `SettingsExpanderItem`.
+      flexBasis: `calc(100% - ${ICON_COLUMN_VAR} - 8px)`,
+      marginInlineEnd: '8px',
+      maxWidth: `calc(100% - ${ICON_COLUMN_VAR} - 8px)`,
     },
   },
   expanderHeaderOpen: { borderEndStartRadius: 0, borderEndEndRadius: 0 },

@@ -341,8 +341,10 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
           },
         },
       },
-      true,
-      'up_test/gpt-shaped',
+      {
+        declaredExclusive: true,
+        identity: 'up_test/gpt-shaped',
+      },
     )).toThrow(RangeError);
   });
 

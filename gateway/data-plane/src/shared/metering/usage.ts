@@ -157,6 +157,64 @@ export const foldsExclusiveCacheTokens = (
   return false;
 };
 
+export type ReasoningTokensAccounting = 'auto' | 'inclusive' | 'exclusive';
+
+interface ReasoningTokenCounts {
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly totalTokens: number | undefined;
+  readonly reasoningTokens: number;
+}
+
+// Which convention `total_tokens` corroborates for `reasoning_tokens` (using
+// the already-normalized inclusive `inputTokens`), or null when `total_tokens`
+// is absent, `reasoningTokens` is zero, or neither sum matches.
+export const reasoningTokenConventionFromTotals = (
+  counts: ReasoningTokenCounts,
+): 'inclusive' | 'exclusive' | null => {
+  const { inputTokens, outputTokens, totalTokens, reasoningTokens } = counts;
+  if (totalTokens === undefined || reasoningTokens === 0) return null;
+  const inclusive = inputTokens + outputTokens === totalTokens;
+  const exclusive = inputTokens + outputTokens + reasoningTokens === totalTokens;
+  if (inclusive === exclusive) return null;
+  return inclusive ? 'inclusive' : 'exclusive';
+};
+
+// Decides whether to fold `reasoning_tokens` back into the output total so
+// billing and downstream wire projection always observe OpenAI's inclusive
+// `completion_tokens` / `output_tokens` convention.
+//
+// - `auto`: folds when `total_tokens` witnesses exclusive reporting; throws if
+//   `reasoningTokens > outputTokens` without an exclusive `total_tokens`
+//   witness (impossible under inclusive accounting).
+// - `inclusive`: never folds (overrides a noisy `total_tokens`), still throwing
+//   if `reasoningTokens > outputTokens`.
+// - `exclusive`: always folds (supports upstreams that exclude reasoning from
+//   both `completion_tokens` and `total_tokens`, or omit `total_tokens`).
+export const foldsExclusiveReasoningTokens = (
+  accounting: ReasoningTokensAccounting,
+  counts: ReasoningTokenCounts,
+  identity: string,
+): boolean => {
+  if (counts.reasoningTokens === 0) return false;
+  if (accounting === 'exclusive') return true;
+
+  const figures = `${identity}: input=${counts.inputTokens} output=${counts.outputTokens} reasoning=${counts.reasoningTokens} total=${counts.totalTokens ?? 'absent'}`;
+  if (accounting === 'inclusive') {
+    if (counts.reasoningTokens > counts.outputTokens) {
+      throw new RangeError(`usageReasoningTokensAccounting is set to inclusive, but reasoning_tokens exceeds the output total; if reasoning_tokens is reported outside output, set usageReasoningTokensAccounting to exclusive for ${figures}`);
+    }
+    return false;
+  }
+
+  const verdict = reasoningTokenConventionFromTotals(counts);
+  if (verdict === 'exclusive') return true;
+  if (counts.reasoningTokens > counts.outputTokens) {
+    throw new RangeError(`reasoning_tokens exceeds the output total and total_tokens does not say reasoning_tokens are reported outside it; if they are, set usageReasoningTokensAccounting to exclusive for ${figures}`);
+  }
+  return false;
+};
+
 export interface UsageMeasurement {
   readonly quantities: UsageQuantities;
   readonly serviceTier?: string | null;

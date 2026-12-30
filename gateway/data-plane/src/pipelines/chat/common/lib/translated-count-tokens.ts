@@ -128,6 +128,7 @@ export const executeTranslatedCountTokens = async <
     sidecarCodec: sidecarCodecFactoryFor(scope.services.auth).codecFor(SidecarDomain.TranslatedAssistantTurn),
     fileStore: scope.services.fileStore,
     fallbackModel: model.id,
+    budgetToEffortThresholds: model.options.budgetToEffortThresholds,
     ...(model.limits.max_output_tokens !== undefined
       ? { fallbackMaxOutputTokens: model.limits.max_output_tokens }
       : {}),

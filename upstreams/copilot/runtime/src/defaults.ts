@@ -1,17 +1,23 @@
-import type { UpstreamModel, UpstreamOptionDefaults, UpstreamOptionOverrides } from '@floway-dev/upstream';
+import { DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS, type UpstreamModel, type UpstreamOptionDefaults, type UpstreamOptionOverrides } from '@floway-dev/upstream';
 
 // Exhaustive option defaults for GitHub Copilot upstreams. Provider-wide
 // defaults; per-Claude-model deltas live in `defaultOptionsForCopilotModel`
 // below.
 export const COPILOT_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   usageCachedTokensAccounting: 'auto',
+  usageReasoningTokensAccounting: 'auto',
   stripPromptCacheKey: false,
+  forceBreakPrefixCache: false,
   onClientDisconnect: 'cancel',
   instructionRole: 'preserve',
   // Upstream default is `keep`; Claude models flip this via the per-model
   // default. See `defaultOptionsForCopilotModel` for the empirical basis.
   inlineSystem: 'keep',
+  mergeConsecutiveSameRole: false,
   emptyToolsToolChoiceNone: false,
+  minMaxTokens: 0,
+  assistantPrefill: 'allow',
+  budgetToEffortThresholds: DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS,
   openaiChatCompletionsTargetProtocol: 'auto',
   openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
   openaiChatCompletionsDisableThinkingStyle: 'effort-none',

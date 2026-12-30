@@ -262,10 +262,25 @@ const en = {
                 exclusive: 'Excluded from input',
               },
             },
+            usageReasoningTokensAccounting: {
+              label: 'Reasoning token accounting',
+              description: 'Whether upstream `reasoning_tokens` is already counted inside output tokens',
+              details: 'Standard OpenAI endpoints include `reasoning_tokens` inside `completion_tokens` / `output_tokens`, while some compatible upstreams report them separately.\n**Auto** detects exclusive reporting from `total_tokens`; choose **Included in output** or **Separate from output** when `total_tokens` is missing or inconsistent.',
+              values: {
+                auto: 'Auto',
+                inclusive: 'Included in output',
+                exclusive: 'Separate from output',
+              },
+            },
             stripPromptCacheKey: {
               label: 'Remove prompt cache key',
               description: 'Remove top-level `prompt_cache_key` before forwarding OpenAI requests',
               details: 'Removes `prompt_cache_key` from outgoing OpenAI Chat Completions and Responses requests.\nEnable this if the upstream rejects unknown prompt-caching fields (for example, DeepSeek deployments on Azure).',
+            },
+            forceBreakPrefixCache: {
+              label: 'Break prefix cache',
+              description: 'Prepend a random marker to each request so it misses shared upstream prefix caches',
+              details: 'Useful for shared account pools or workloads that must avoid cross-tenant prompt cache reuse.\nWhen enabled, every request carries a unique leading prefix and will not receive upstream prefix-cache discounts.',
             },
             onClientDisconnect: {
               label: 'On client disconnect',
@@ -297,10 +312,54 @@ const en = {
                 'rewrite-all': 'Rewrite all to user',
               },
             },
+            mergeConsecutiveSameRole: {
+              label: 'Merge consecutive same-role messages',
+              description: 'Merge adjacent messages with the same role before forwarding',
+              details: 'Mistral and some vLLM or llama.cpp chat templates require strictly alternating `user` and `assistant` turns. When enabled, Floway merges consecutive messages that share the same role.',
+            },
             emptyToolsToolChoiceNone: {
               label: 'Set tool choice to none when tools are empty',
               description: 'Set `tool_choice` to none whenever `tools` is an empty array',
               details: 'Some upstreams reject requests that send an empty `tools: []` array without disabling `tool_choice`.\nWhen enabled, Floway sets `tool_choice` to none whenever the tool list is empty (Anthropic Messages, OpenAI Chat Completions, OpenAI Responses, and Gemini).',
+            },
+            minMaxTokens: {
+              label: 'Minimum output token limit',
+              description: 'Raise explicit output token limits lower than this floor before forwarding',
+              details: 'Some reasoning models return HTTP 400 when `max_tokens` is smaller than the thinking budget. Requests without an explicit limit are left unchanged.\nLeave empty to inherit the parent setting, or enter `0` to disable an inherited floor.',
+              zeroLabel: 'No minimum',
+            },
+            assistantPrefill: {
+              label: 'Trailing assistant prefill',
+              description: 'How to handle conversations ending with an `assistant` message',
+              details: 'Some reasoning models reject trailing `assistant` prefills. Choose **Remove trailing message** to drop trailing non-tool-call assistant messages, or **Convert to user message** to rewrite them as `user` turns.',
+              values: {
+                allow: 'Keep as-is',
+                strip: 'Remove trailing message',
+                'convert-to-user': 'Convert to user message',
+              },
+            },
+            budgetToEffortThresholds: {
+              label: 'Thinking budget to effort mapping',
+              description: 'Map integer thinking budgets to OpenAI reasoning effort when translating from Anthropic or Gemini',
+              details: 'Anthropic `thinking.budget_tokens` and Gemini `thinkingBudget` use integer token budgets, while OpenAI protocols use discrete effort levels (`low` / `medium` / `high` / `xhigh`).\nStandard thresholds map up to `2048` to `low`, up to `8192` to `medium`, up to `32768` to `high`, and higher budgets to `xhigh`.',
+              defaultThresholds: 'Standard',
+              customThresholds: 'Custom',
+              lowOrderError: 'Must be less than medium',
+              mediumOrderError: 'Must be less than high',
+              fields: {
+                lowMax: {
+                  label: 'Maximum budget for low effort',
+                  description: 'Budgets up to this value map to `low`',
+                },
+                mediumMax: {
+                  label: 'Maximum budget for medium effort',
+                  description: 'Budgets above `low` and up to this value map to `medium`',
+                },
+                highMax: {
+                  label: 'Maximum budget for high effort',
+                  description: 'Budgets above `medium` and up to this value map to `high`; higher budgets map to `xhigh`',
+                },
+              },
             },
             openaiChatCompletionsTargetProtocol: {
               label: 'Target protocol',

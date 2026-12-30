@@ -1,5 +1,9 @@
 import { applyRulesToGeminiGenerateContent } from '../../common/index.ts';
 import {
+  applyGeminiGenerateContentAssistantPrefill,
+  applyGeminiGenerateContentForceBreakPrefixCache,
+  applyGeminiGenerateContentMergeConsecutiveSameRole,
+  applyGeminiGenerateContentMinMaxTokens,
   applyGeminiGenerateContentRoleCompatibility,
   normalizeGeminiGenerateContentEmptyToolsToolChoice,
 } from '../lib/shape.ts';
@@ -32,10 +36,14 @@ export const shapeGeminiGenerateContentRequestStage = defineStep({
   execute: async (req, scope) => {
     const options = req.model.options;
     let payload = normalizeGeminiGenerateContentEmptyToolsToolChoice(req.payload, options);
+    payload = applyGeminiGenerateContentForceBreakPrefixCache(payload, options);
     payload = applyGeminiGenerateContentRoleCompatibility(payload, options);
+    payload = applyGeminiGenerateContentAssistantPrefill(payload, options);
+    payload = applyGeminiGenerateContentMergeConsecutiveSameRole(payload, options);
     if (req.candidate.rules !== undefined) {
       payload = applyRulesToGeminiGenerateContent(payload, req.candidate.rules);
     }
+    payload = applyGeminiGenerateContentMinMaxTokens(payload, options);
     return await scope.next(payload === req.payload ? req : { ...req, payload });
   },
 });
