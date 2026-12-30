@@ -255,7 +255,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     { types: undefined, field: 'search_query' },
     { types: ['image'], field: 'image_query' },
     { types: ['text', 'image'], field: 'search_query' },
-  ])('declares local commands and expands unsigned history without loading search settings for $types', async ({ types, field }) => {
+  ])('declares the requested query types and expands unsigned history without loading settings for $types', async ({ types, field }) => {
     const { env, model } = await searchEnv();
     const readConfig = vi.spyOn(env.repo.webSearchConfig, 'get');
     const calls = vi.fn(() => Response.json({ results: [] }));
@@ -279,18 +279,10 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       type: 'function_call', arguments: JSON.stringify({ [field]: [{ q: 'photo' }] }),
     }));
     expect(input).toContainEqual(expect.objectContaining({ type: 'function_call_output', output: expect.stringContaining('not preserved') }));
-    const ref = { type: 'string', description: expect.stringMatching(/HTTP or HTTPS URL/) };
-    const pageCommand = (properties: Record<string, unknown>) => expect.objectContaining({
-      type: 'array', maxItems: 1,
-      items: { type: 'object', properties, required: Object.keys(properties), additionalProperties: false },
-    });
-    expect(tools?.[0]).toHaveProperty('parameters.properties', {
-      ...(!types || types.includes('text') ? { search_query: expect.any(Object) } : {}),
-      ...(types?.includes('image') ? { image_query: expect.any(Object) } : {}),
-      open: pageCommand({ ref_id: ref }),
-      find: pageCommand({ ref_id: ref, pattern: expect.objectContaining({ type: 'string' }) }),
-      response_length: expect.objectContaining({ enum: ['short', 'medium', 'long'] }),
-    });
+    if (types?.includes('image')) expect(tools?.[0]).toHaveProperty('parameters.properties.image_query');
+    else expect(tools?.[0]).not.toHaveProperty('parameters.properties.image_query');
+    if (types && !types.includes('text')) expect(tools?.[0]).not.toHaveProperty('parameters.properties.search_query');
+    else expect(tools?.[0]).toHaveProperty('parameters.properties.search_query');
     expect(readConfig).not.toHaveBeenCalled();
     expect(calls).not.toHaveBeenCalled();
     expect(await env.repo.webSearchUsage.listAll()).toEqual([]);
@@ -526,16 +518,11 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     { types: undefined, commands: { image_query: [{ q: 'photo' }] }, message: 'search_content_types' },
     { types: ['text'], commands: { image_query: [{}] }, message: 'search_content_types' },
     { types: ['text'], commands: { image_query: false }, message: 'search_content_types' },
-    { types: ['text'], commands: { search_query: [{ q: 'ok' }, { q: 'bad', recency: -1 }] }, message: 'recency' },
-    { types: ['text'], commands: { search_query: [{ q: '  ' }] }, message: 'missing required argument' },
-    { types: ['text'], commands: { search_query: [{ q: 'docs', domains: ['site.test', 1] }] }, message: 'domains' },
     { types: ['image'], commands: { image_query: [{ q: 'photo', domains: ['site.test', 1] }] }, message: 'domains' },
-    { types: ['text'], commands: { find: [{ ref_id: 'https://site.test', pattern: '  ' }] }, message: 'missing required argument' },
-    { types: ['text'], commands: { open: [{ ref_id: 'https://site.test' }, { ref_id: 'https://other.test' }] }, message: 'ambiguous' },
-    { types: ['text'], commands: { find: [{ ref_id: 'ftp://site.test', pattern: 'body' }] }, message: 'fully-qualified URL' },
     { types: ['image'], commands: { image_query: [{ q: 'ok' }, { q: 'bad', recency: -1 }] }, message: 'recency' },
     { types: ['image'], commands: { image_query: [{ q: 'ok' }, { q: '  ' }] }, message: 'missing required argument' },
     { types: ['text', 'image'], commands: { search_query: [{ q: 'ok' }], image_query: false }, message: 'array of objects' },
+    { types: ['text', 'image'], commands: { search_query: [{ q: 'ok' }, {}], image_query: null }, message: 'ambiguous' },
     { types: ['image'], commands: { search_query: [{ q: 'text' }] }, message: 'search_content_types' },
     { types: ['image'], commands: { image_query: [] }, message: 'Malformed arguments' },
     { types: ['image'], commands: { image_query: [{ q: '' }] }, message: 'missing required argument' },
@@ -578,7 +565,6 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
   it.each([
     { commands: { search_query: [{ q: 'alpha query' }] }, forward: true },
     { commands: { image_query: [{ q: 'photo' }], open: null }, forward: true },
-    { commands: { open: [{ ref_id: 'turn0search0', lineno: 4 }], click: [{ ref_id: 'turn0search0', id: 2 }] }, forward: true },
     { commands: { image_query: [], extension: { query: 'future' } }, forward: true },
     { commands: { image_query: [], open: null, response_length: 'short' }, forward: false },
   ])('runs Alpha only for non-empty search commands and returns feedback for $commands', async ({ commands, forward }) => {

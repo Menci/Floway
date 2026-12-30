@@ -3,7 +3,6 @@ import { isEqual } from 'es-toolkit';
 import { truncatePreservingCodePoints } from '../../../../common/index.ts';
 import {
   isOpenAISearchOperation,
-  OPENAI_SEARCH_COMMANDS,
   parseOpenAISearchCommands,
   type OpenAISearchCommand,
   type OpenAISearchOperation,
@@ -41,7 +40,6 @@ import { type OpenAIErrorBodyEx } from '@floway-dev/protocols/common';
 import {
   isOpenAIAlphaSearchContextSize,
   OPENAI_ALPHA_SEARCH_CONTEXT_SIZES,
-  OPENAI_ALPHA_SEARCH_RESPONSE_LENGTHS,
   type OpenAIAlphaSearchContextSize,
 } from '@floway-dev/protocols/openai-alpha-search';
 import {
@@ -79,8 +77,23 @@ const formatUserLocation = (loc: NonNullable<OpenAIResponsesWebSearchTool['user_
 // https://developers.openai.com/api/docs/guides/tools-web-search/#image-search-results
 const searchContentTypes = (tool: Pick<OpenAIResponsesWebSearchTool, 'search_content_types'>) => tool.search_content_types ?? ['text'];
 
-// Declare the shared command subset without resolving a live backend for
-// unused tools, history expansion or compaction.
+// Codex uses the same query schema for web and image searches.
+// https://github.com/openai/codex/blob/2f19a57704fb7b1db032bc38cf995034254eaebb/codex-rs/codex-api/src/search.rs#L31-L78
+const queryArray = (description: string, queryDescription: string) => ({
+  type: 'array',
+  description,
+  items: {
+    type: 'object',
+    properties: {
+      q: { type: 'string', description: queryDescription },
+      recency: { type: 'integer', minimum: 0, description: 'Limit results to this many recent days.' },
+      domains: { type: 'array', items: { type: 'string' }, description: 'Limit results to these domains.' },
+    },
+    required: ['q'],
+    additionalProperties: false,
+  },
+});
+
 // https://github.com/openai/codex/blob/2f19a57704fb7b1db032bc38cf995034254eaebb/codex-rs/codex-api/src/search.rs#L31-L213
 const buildShimFunctionTool = (
   canonical: OpenAIResponsesWebSearchTool,
@@ -90,20 +103,10 @@ const buildShimFunctionTool = (
   const types = searchContentTypes(canonical);
   const text = types.includes('text');
   const image = types.includes('image');
-  const queries = !text ? 'Use image_query to search for images.'
-    : image ? 'You can combine search_query and image_query in one call.'
-      : 'Use search_query to search the web.';
-  const baseDescription = `${queries} Send each open or find entry in a separate call using a fully qualified URL.`;
-  const properties: Record<string, unknown> = {};
-  for (const [field, command] of Object.entries(OPENAI_SEARCH_COMMANDS)) {
-    if ((command.kind === 'search' && !text) || (command.kind === 'image-search' && !image)) continue;
-    properties[field] = {
-      type: 'array',
-      description: command.description,
-      ...(command.kind === 'open' || command.kind === 'find' ? { maxItems: 1 } : {}),
-      items: { type: 'object', properties: command.properties, required: command.required, additionalProperties: false },
-    };
-  }
+  const modes = text && image ? 'text and image search' : image ? 'image search' : 'text search';
+  const baseDescription
+    = `Accesses OpenAI web search through ${modes}, page navigation, screenshots, finance, weather, sports, and time operations. `
+    + 'Multiple sub-property arrays may be populated in one call to dispatch several operations in parallel.';
   const hasUserLocation = userLocation != null
     && [userLocation.city, userLocation.region, userLocation.country, userLocation.timezone]
       .some(field => field != null && field.length > 0);
@@ -118,10 +121,123 @@ const buildShimFunctionTool = (
     parameters: {
       type: 'object',
       properties: {
-        ...properties,
+        ...(text ? { search_query: queryArray('Run one or more web searches. Each entry produces an independent search-results list.', 'The search query.') } : {}),
+        ...(image ? { image_query: queryArray('Run one or more image searches.', 'The image search query.') } : {}),
+        open: {
+          type: 'array',
+          description: 'Fetch the readable text content of fully qualified URLs.',
+          items: {
+            type: 'object',
+            properties: {
+              ref_id: { type: 'string', description: 'A result reference id or HTTP(S) URL.' },
+              lineno: { type: 'integer', minimum: 0, description: 'Line number at which to position the page.' },
+            },
+            required: ['ref_id'],
+            additionalProperties: false,
+          },
+        },
+        click: {
+          type: 'array',
+          description: 'Open numbered links from previously opened pages.',
+          items: {
+            type: 'object',
+            properties: {
+              ref_id: { type: 'string', description: 'Reference id of the page containing the link.' },
+              id: { type: 'integer', minimum: 0, description: 'Numbered link id.' },
+            },
+            required: ['ref_id', 'id'],
+            additionalProperties: false,
+          },
+        },
+        find: {
+          type: 'array',
+          description: 'Find exact case-insensitive matches of `pattern` inside the page at `ref_id`. Returns up to 10 matches with ~200 characters of surrounding context.',
+          items: {
+            type: 'object',
+            properties: {
+              ref_id: { type: 'string', description: 'An HTTP or HTTPS URL of the page to search inside.' },
+              pattern: { type: 'string', description: 'Case-insensitive substring to find.' },
+            },
+            required: ['ref_id', 'pattern'],
+            additionalProperties: false,
+          },
+        },
+        screenshot: {
+          type: 'array',
+          description: 'Take screenshots of PDF pages.',
+          items: {
+            type: 'object',
+            properties: {
+              ref_id: { type: 'string', description: 'Reference id or URL of the PDF.' },
+              pageno: { type: 'integer', minimum: 0, description: 'Zero-indexed PDF page number.' },
+            },
+            required: ['ref_id', 'pageno'],
+            additionalProperties: false,
+          },
+        },
+        finance: {
+          type: 'array',
+          description: 'Look up market prices for financial assets.',
+          items: {
+            type: 'object',
+            properties: {
+              ticker: { type: 'string', description: 'Ticker symbol.' },
+              type: { type: 'string', enum: ['equity', 'fund', 'crypto', 'index'], description: 'Asset type.' },
+              market: { type: 'string', description: 'ISO 3166-1 alpha-3 country code, OTC, or an empty string for cryptocurrency.' },
+            },
+            required: ['ticker', 'type'],
+            additionalProperties: false,
+          },
+        },
+        weather: {
+          type: 'array',
+          description: 'Look up weather forecasts.',
+          items: {
+            type: 'object',
+            properties: {
+              location: { type: 'string', description: 'Location in Country, Area, City format.' },
+              start: { type: 'string', description: 'Start date in YYYY-MM-DD format.' },
+              duration: { type: 'integer', minimum: 0, description: 'Number of forecast days.' },
+            },
+            required: ['location'],
+            additionalProperties: false,
+          },
+        },
+        sports: {
+          type: 'array',
+          description: 'Look up sports schedules and standings.',
+          items: {
+            type: 'object',
+            properties: {
+              tool: { type: 'string', enum: ['sports'] },
+              fn: { type: 'string', enum: ['schedule', 'standings'] },
+              league: { type: 'string', enum: ['nba', 'wnba', 'nfl', 'nhl', 'mlb', 'epl', 'ncaamb', 'ncaawb', 'ipl'] },
+              team: { type: 'string' },
+              opponent: { type: 'string' },
+              date_from: { type: 'string', description: 'Start date in YYYY-MM-DD format.' },
+              date_to: { type: 'string', description: 'End date in YYYY-MM-DD format.' },
+              num_games: { type: 'integer', minimum: 0 },
+              locale: { type: 'string' },
+            },
+            required: ['fn', 'league'],
+            additionalProperties: false,
+          },
+        },
+        time: {
+          type: 'array',
+          description: 'Get the time at one or more UTC offsets.',
+          items: {
+            type: 'object',
+            properties: {
+              utc_offset: { type: 'string', description: 'UTC offset formatted like +03:00.' },
+            },
+            required: ['utc_offset'],
+            additionalProperties: false,
+          },
+        },
         response_length: {
           type: 'string',
-          enum: OPENAI_ALPHA_SEARCH_RESPONSE_LENGTHS,
+          enum: ['short', 'medium', 'long'],
           description: 'Requested search response length.',
         },
       },
@@ -620,6 +736,7 @@ const createSearchDispatcher = (
 ): HostedToolDispatcher => {
   let localSession: SearchSession | undefined;
   let alphaSessionId: string | undefined;
+  const types = searchContentTypes(tool);
 
   return ({ intercepted, loopState, currentInput, producerCtx }) => {
     const { signal, services } = producerCtx.producer;
@@ -646,7 +763,9 @@ const createSearchDispatcher = (
           data: schemaDiagnostic(
             'malformed shim call arguments',
             'Malformed arguments',
-            'Error: arguments must be a JSON object with sub-property arrays (search_query[], image_query[], open[], find[]).',
+            types.includes('image')
+              ? 'Error: arguments must be a JSON object with sub-property arrays (search_query[], image_query[], open[], find[]).'
+              : 'Error: arguments must be a JSON object with sub-property arrays (search_query[], open[], find[]).',
           ),
         };
       }
@@ -671,7 +790,6 @@ const createSearchDispatcher = (
           },
         };
       }
-      const types = searchContentTypes(tool);
       const fields = parsedCommands.map(queryField);
       const field = fields.find(key => (key === 'image_query' && !types.includes('image')) || (key === 'search_query' && !types.includes('text')));
       if (field !== undefined) {
@@ -680,22 +798,25 @@ const createSearchDispatcher = (
           data: schemaDiagnostic(field, 'Disabled search type', `Error: ${field} is not enabled by search_content_types.`),
         };
       }
-      if (parsedCommands.length > 1 && fields.includes(undefined)) {
+      const hasImages = fields.includes('image_query');
+      if (hasImages && !fields.includes(undefined)) {
+        // A malformed image batch must not charge for valid sibling queries.
+        const diagnostic = parsedCommands.find(command => !isOpenAISearchOperation(command));
+        if (diagnostic) return { kind: 'ok', data: projectResponsesSearch([diagnostic], { outcomes: [] }, false) };
+      } else if (parsedCommands.length > 1 && !parsedCommands.every(op => op.kind === 'search')) {
+        const guidance = hasImages
+          ? 'Batch search_query and image_query together. Send each open or find entry in a separate call.'
+          : 'Multiple `search_query` entries are fine (they collapse into one search). '
+            + 'For `open`/`find`, or any mix of kinds, split into one call per `open[]` entry, `find[]` entry, or `search_query[]` batch.';
         return {
           kind: 'ok',
           data: schemaDiagnostic(
             'ambiguous shim call',
             'Ambiguous tool call',
-            `Error: ambiguous \`${intercepted.functionCall.name}\` tool call — each function_call maps to one web_search_call. `
-            + 'Batch search_query and image_query together. Send each open or find entry in a separate call.',
+            `Error: ambiguous \`${intercepted.functionCall.name}\` tool call — each function_call maps to one web_search_call. ${guidance}`,
           ),
         };
       }
-
-      // One Responses call produces one action. Reject malformed batches
-      // before metering any valid sibling that would be absent from it.
-      const diagnostic = parsedCommands.find(command => !isOpenAISearchOperation(command));
-      if (diagnostic) return { kind: 'ok', data: projectResponsesSearch([diagnostic], { outcomes: [] }, false) };
 
       localSession ??= services.localWebSearch.createSession({ apiKeyId: services.auth.apiKey.id });
       const result = await localSession.execute({
