@@ -576,7 +576,7 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       validateCreateUpstreamBody: 'f904768f27',
     },
     '@floway-dev/upstream-shared': {
-      '*': '6afcf5de26',
+      '*': '51b5de5e61',
       CLAUDE_CODE_CLIENT_PROFILE_OPTIONS: 'd96d5daf53',
       CLIENT_PROFILES: 'e9acd68b43',
       DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS: '2850c60060',
@@ -594,7 +594,7 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       UPSTREAM_KIND_PATTERN: 'cdc3ed60ca',
       UPSTREAM_OPTION_GROUPS: 'c1b97e647f',
       UPSTREAM_OPTION_IDS: '563f93966b',
-      UPSTREAM_OPTION_SPECS: '059b792022',
+      UPSTREAM_OPTION_SPECS: '2671574ea4',
       UpstreamGoneError: '46d7dca8b7',
       assertUpstreamKind: '3478e13109',
       createLayeredUpstreamRegistry: '858ff19255',

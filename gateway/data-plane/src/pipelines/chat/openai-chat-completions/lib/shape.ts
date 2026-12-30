@@ -7,9 +7,10 @@ import {
 } from '../../common/index.ts';
 import { isJsonObject, isTextValue, isTextValueNonEmpty, type TextValue } from '@floway-dev/json-shared';
 import type {
-  OpenAIChatCompletionsAssistantMessageEx,
+  OpenAIChatCompletionsFunctionMessage,
   OpenAIChatCompletionsMessageEx,
   OpenAIChatCompletionsPayloadEx,
+  OpenAIChatCompletionsToolMessage,
 } from '@floway-dev/protocols/openai-chat-completions';
 import type { UpstreamOptionValues } from '@floway-dev/upstream';
 
@@ -48,8 +49,6 @@ export const shapeOpenAIChatCompletionsRequestPayload = <TText extends TextValue
   return next;
 };
 
-// ── Target role compatibility & protocol-specific outbound shaping ────────────
-
 export const applyOpenAIChatForceBreakPrefixCache = <TText extends TextValue = string>(
   payload: OpenAIChatCompletionsPayloadEx<TText>,
   options: UpstreamOptionValues,
@@ -60,9 +59,7 @@ export const applyOpenAIChatForceBreakPrefixCache = <TText extends TextValue = s
     if (isTextValue(first.content)) {
       const updated = {
         ...first,
-        content: isTextValueNonEmpty(first.content)
-          ? prependCacheBustLine(first.content)
-          : formatCacheBustMarker() as TText,
+        content: prependCacheBustLine(first.content),
       };
       return { ...payload, messages: [updated, ...payload.messages.slice(1)] };
     }
@@ -80,25 +77,35 @@ export const applyOpenAIChatForceBreakPrefixCache = <TText extends TextValue = s
   };
 };
 
-const hasOpenAIChatAssistantToolCalls = <TText extends TextValue>(
-  message: OpenAIChatCompletionsAssistantMessageEx<TText>,
-): boolean =>
-  (Array.isArray(message.tool_calls) && message.tool_calls.length > 0) || message.function_call != null;
+type MergeableOpenAIChatMessage<TText extends TextValue> = Exclude<
+  OpenAIChatCompletionsMessageEx<TText>,
+  OpenAIChatCompletionsToolMessage<TText> | OpenAIChatCompletionsFunctionMessage<TText>
+>;
+
+const MERGEABLE_OPENAI_CHAT_KEYS = new Set(['role', 'content', 'name']);
 
 const isMergeableOpenAIChatMessage = <TText extends TextValue>(
   message: OpenAIChatCompletionsMessageEx<TText>,
-): boolean => {
-  if (message.role === 'system' || message.role === 'developer' || message.role === 'user') return true;
-  if (message.role === 'assistant') {
-    return !hasOpenAIChatAssistantToolCalls(message) && message.audio == null;
+): message is MergeableOpenAIChatMessage<TText> => {
+  if (
+    message.role !== 'system'
+    && message.role !== 'developer'
+    && message.role !== 'user'
+    && message.role !== 'assistant'
+  ) {
+    return false;
   }
-  return false;
+  for (const [key, value] of Object.entries(message)) {
+    if (MERGEABLE_OPENAI_CHAT_KEYS.has(key) || value == null) continue;
+    if ((key === 'tool_calls' || key === 'annotations') && Array.isArray(value) && value.length === 0) continue;
+    return false;
+  }
+  return true;
 };
 
 const toOpenAIChatTextParts = <TText extends TextValue>(
-  content: TText | readonly unknown[] | null | undefined,
+  content: TText | readonly unknown[],
 ): unknown[] => {
-  if (content == null) return [];
   if (Array.isArray(content)) return [...content];
   return isTextValue(content) && isTextValueNonEmpty(content)
     ? [{ type: 'text', text: content }]
@@ -129,7 +136,7 @@ export const applyOpenAIChatMergeConsecutiveSameRole = <TText extends TextValue 
       && previous.role === message.role
       && isMergeableOpenAIChatMessage(previous)
       && isMergeableOpenAIChatMessage(message)
-      && ('name' in previous ? previous.name : undefined) === ('name' in message ? message.name : undefined)
+      && previous.name === message.name
     ) {
       mutated = true;
       const nextContent = mergeOpenAIChatMessageContent(previous.content, message.content);
@@ -157,6 +164,7 @@ export const applyOpenAIChatMinMaxTokens = <TText extends TextValue = string>(
     ...(clampedLegacy !== undefined ? { max_tokens: clampedLegacy } : {}),
   };
 };
+
 export const applyOpenAIChatRoleCompatibility = <TText extends TextValue = string>(
   payload: OpenAIChatCompletionsPayloadEx<TText>,
   options: UpstreamOptionValues,

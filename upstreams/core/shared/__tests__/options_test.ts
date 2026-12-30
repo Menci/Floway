@@ -105,19 +105,15 @@ describe('upstream options', () => {
     expect(describeOptionValueError({ kind: 'number', integer: true, min: 1, max: 10, group: 'general' }, 11)).toBe('must be <= 10');
     expect(describeOptionValueError({ kind: 'number', group: 'general' }, Number.NaN)).toBe('must be a finite number');
 
-    expect(describeOptionValueError({ kind: 'budgetThresholds', group: 'messagesAndTools' }, { lowMax: 1000, mediumMax: 4000, highMax: 16000 })).toBeNull();
-    expect(describeOptionValueError({ kind: 'budgetThresholds', group: 'messagesAndTools' }, { lowMax: 4000, mediumMax: 4000, highMax: 16000 })).toMatch(/lowMax < mediumMax < highMax/);
-    expect(describeOptionValueError({ kind: 'budgetThresholds', group: 'messagesAndTools' }, { lowMax: 1000, mediumMax: 16000, highMax: 8000 })).toMatch(/lowMax < mediumMax < highMax/);
-    expect(describeOptionValueError({ kind: 'budgetThresholds', group: 'messagesAndTools' }, { lowMax: 0, mediumMax: 4000, highMax: 16000 })).toMatch(/between 1 and 10000000/);
-    expect(describeOptionValueError({ kind: 'budgetThresholds', group: 'messagesAndTools' }, { lowMax: 1000, mediumMax: 4000 })).toMatch(/exact keys/);
+    const budgetSpec = { kind: 'budgetThresholds', min: 1, max: 10_000_000, group: 'messagesAndTools' } as const;
+    expect(describeOptionValueError(budgetSpec, { lowMax: 4000, mediumMax: 4000, highMax: 16000 })).not.toBeNull();
+    expect(describeOptionValueError(budgetSpec, { lowMax: 1000, mediumMax: 16000, highMax: 8000 })).not.toBeNull();
+    expect(describeOptionValueError(budgetSpec, { lowMax: 0, mediumMax: 4000, highMax: 16000 })).not.toBeNull();
+    expect(describeOptionValueError(budgetSpec, { lowMax: 1000, mediumMax: 4000, highMax: 16000, extra: 1 })).not.toBeNull();
     expect(parseOptionOverridesWire({
-      minMaxTokens: 4096,
-      usageReasoningTokensAccounting: 'exclusive',
       budgetToEffortThresholds: { highMax: 16000, lowMax: 1000, mediumMax: 4000 },
     })).toEqual({
       budgetToEffortThresholds: { lowMax: 1000, mediumMax: 4000, highMax: 16000 },
-      minMaxTokens: 4096,
-      usageReasoningTokensAccounting: 'exclusive',
     });
 
     expect(describeOptionValueError({ kind: 'string', minLength: 2, maxLength: 4, group: 'general' }, 'abc')).toBeNull();

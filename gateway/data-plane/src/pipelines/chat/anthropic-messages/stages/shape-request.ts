@@ -15,8 +15,9 @@ import type { UpstreamModel } from '@floway-dev/upstream';
 // Target-side request shaping: stateless, infallible, and `services`-free
 // transforms driven strictly by `model.options` and `candidate.rules`.
 // Client-policy overrides (such as `overrideAnthropicMessagesCacheTtlStage`)
-// run before this stage so `candidate.rules` finalize outbound request fields;
-// upstream wire quirks stay in the owning upstream package.
+// run before this stage so `model.options` and `candidate.rules` finalize
+// outbound request fields; upstream wire quirks stay in the owning upstream
+// package.
 // Keep this boundary comment synchronized across all four chat
 // `stages/shape-request.ts` and `target.ts` files (preserving protocol-specific
 // differences) and review sibling chat targets together when changing it.

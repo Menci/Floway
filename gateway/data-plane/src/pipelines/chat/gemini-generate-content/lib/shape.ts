@@ -111,7 +111,7 @@ export const applyGeminiGenerateContentForceBreakPrefixCache = <TText extends Te
   const markerPart = { text: formatCacheBustMarker() as TText };
   return {
     ...payload,
-    systemInstruction: payload.systemInstruction !== undefined
+    systemInstruction: payload.systemInstruction != null
       ? {
           ...payload.systemInstruction,
           parts: [markerPart, ...(payload.systemInstruction.parts ?? [])],

@@ -10,6 +10,7 @@ import {
 import { getRepo, type Repo } from '@floway-dev/gateway-repo';
 import { isJsonObject, readFiniteJsonNumber } from '@floway-dev/json-shared';
 import { priceRequest, type PricingContext } from '@floway-dev/pricing';
+import type { UpstreamOptionValues } from '@floway-dev/upstream-shared';
 
 const TOKEN_USAGE_KEYS = ['input', 'input_cache_read', 'input_cache_write', 'input_cache_write_1h', 'input_image', 'output', 'output_image'] as const satisfies readonly Exclude<keyof TokenUsage, 'tier'>[];
 
@@ -87,23 +88,34 @@ const firstNumber = (candidates: readonly unknown[]): number => {
 // This is a statement about one response, not a classification of the
 // upstream. That is enough, because the two conventions agree on every
 // response where the verdict is unavailable.
+const tokenConventionFromTotals = (
+  inputTokens: number,
+  outputTokens: number,
+  extraTokens: number,
+  totalTokens: number | undefined,
+): 'inclusive' | 'exclusive' | null => {
+  if (totalTokens === undefined || extraTokens === 0) return null;
+  const inclusive = inputTokens + outputTokens === totalTokens;
+  const exclusive = inputTokens + outputTokens + extraTokens === totalTokens;
+  // Neither sum reaching the total means the upstream computes it on some
+  // third basis and witnesses nothing.
+  if (inclusive === exclusive) return null;
+  return inclusive ? 'inclusive' : 'exclusive';
+};
+
 export const cachedTokenConventionFromTotals = (counts: {
   readonly inputTokens: number;
   readonly outputTokens: number;
   readonly totalTokens: number | undefined;
   readonly cacheRead: number;
   readonly cacheWrite: number;
-}): 'inclusive' | 'exclusive' | null => {
-  const { inputTokens, outputTokens, totalTokens, cacheRead, cacheWrite } = counts;
-  const cached = cacheRead + cacheWrite;
-  if (totalTokens === undefined || cached === 0) return null;
-  const inclusive = inputTokens + outputTokens === totalTokens;
-  const exclusive = inputTokens + cached + outputTokens === totalTokens;
-  // Neither sum reaching the total means the upstream computes it on some
-  // third basis and witnesses nothing.
-  if (inclusive === exclusive) return null;
-  return inclusive ? 'inclusive' : 'exclusive';
-};
+}): 'inclusive' | 'exclusive' | null =>
+  tokenConventionFromTotals(
+    counts.inputTokens,
+    counts.outputTokens,
+    counts.cacheRead + counts.cacheWrite,
+    counts.totalTokens,
+  );
 
 interface CachedTokenCounts {
   readonly inputTokens: number;
@@ -157,7 +169,7 @@ export const foldsExclusiveCacheTokens = (
   return false;
 };
 
-export type ReasoningTokensAccounting = 'auto' | 'inclusive' | 'exclusive';
+export type ReasoningTokensAccounting = UpstreamOptionValues['usageReasoningTokensAccounting'];
 
 interface ReasoningTokenCounts {
   readonly inputTokens: number;
@@ -166,37 +178,18 @@ interface ReasoningTokenCounts {
   readonly reasoningTokens: number;
 }
 
-// Which convention `total_tokens` corroborates for `reasoning_tokens` (using
-// the already-normalized inclusive `inputTokens`), or null when `total_tokens`
-// is absent, `reasoningTokens` is zero, or neither sum matches.
-export const reasoningTokenConventionFromTotals = (
-  counts: ReasoningTokenCounts,
-): 'inclusive' | 'exclusive' | null => {
-  const { inputTokens, outputTokens, totalTokens, reasoningTokens } = counts;
-  if (totalTokens === undefined || reasoningTokens === 0) return null;
-  const inclusive = inputTokens + outputTokens === totalTokens;
-  const exclusive = inputTokens + outputTokens + reasoningTokens === totalTokens;
-  if (inclusive === exclusive) return null;
-  return inclusive ? 'inclusive' : 'exclusive';
-};
-
-// Decides whether to fold `reasoning_tokens` back into the output total so
-// billing and downstream wire projection always observe OpenAI's inclusive
-// `completion_tokens` / `output_tokens` convention.
-//
-// - `auto`: folds when `total_tokens` witnesses exclusive reporting; throws if
-//   `reasoningTokens > outputTokens` without an exclusive `total_tokens`
-//   witness (impossible under inclusive accounting).
-// - `inclusive`: never folds (overrides a noisy `total_tokens`), still throwing
-//   if `reasoningTokens > outputTokens`.
-// - `exclusive`: always folds (supports upstreams that exclude reasoning from
-//   both `completion_tokens` and `total_tokens`, or omit `total_tokens`).
+// Decides whether to fold `reasoning_tokens` into the output total so billing
+// and downstream wire projection observe OpenAI's inclusive output convention.
+// Requires `inputTokens` to already be inclusive (after cache-token folding).
+// Explicit `inclusive` and `exclusive` modes intentionally bypass `total_tokens`
+// corroboration: `inclusive` overrides noisy totals, and `exclusive` supports
+// upstreams that omit `total_tokens` or exclude reasoning from both
+// `completion_tokens` / `output_tokens` and `total_tokens`.
 export const foldsExclusiveReasoningTokens = (
   accounting: ReasoningTokensAccounting,
   counts: ReasoningTokenCounts,
   identity: string,
 ): boolean => {
-  if (counts.reasoningTokens === 0) return false;
   if (accounting === 'exclusive') return true;
 
   const figures = `${identity}: input=${counts.inputTokens} output=${counts.outputTokens} reasoning=${counts.reasoningTokens} total=${counts.totalTokens ?? 'absent'}`;
@@ -207,7 +200,12 @@ export const foldsExclusiveReasoningTokens = (
     return false;
   }
 
-  const verdict = reasoningTokenConventionFromTotals(counts);
+  const verdict = tokenConventionFromTotals(
+    counts.inputTokens,
+    counts.outputTokens,
+    counts.reasoningTokens,
+    counts.totalTokens,
+  );
   if (verdict === 'exclusive') return true;
   if (counts.reasoningTokens > counts.outputTokens) {
     throw new RangeError(`reasoning_tokens exceeds the output total and total_tokens does not say reasoning_tokens are reported outside it; if they are, set usageReasoningTokensAccounting to exclusive for ${figures}`);

@@ -48,7 +48,7 @@ export const normalizeOpenAIChatUsageObject = (
   usage: OpenAIChatCompletionsUsage,
   options: {
     readonly declaredExclusive: boolean;
-    readonly reasoningAccounting?: ReasoningTokensAccounting;
+    readonly reasoningAccounting: ReasoningTokensAccounting;
     readonly identity: string;
   },
 ): OpenAIChatCompletionsUsage => {
@@ -120,12 +120,11 @@ export const normalizeOpenAIChatUsageObject = (
       }
     }
 
-    // 4. Exclusive reasoning-token fold (canonicalizes `completion_tokens` to
-    //    OpenAI's inclusive convention before billing and downstream translation).
+    // 4. Exclusive reasoning-token fold (fail-loud RangeError via foldsExclusiveReasoningTokens).
     const reasoningTokens = readFiniteJsonNumber(current.completion_tokens_details?.reasoning_tokens) ?? 0;
     if (reasoningTokens > 0) {
       const foldReasoning = foldsExclusiveReasoningTokens(
-        options.reasoningAccounting ?? 'auto',
+        options.reasoningAccounting,
         {
           inputTokens: effectiveInputTokens,
           outputTokens,

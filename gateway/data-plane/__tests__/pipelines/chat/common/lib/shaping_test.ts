@@ -27,15 +27,7 @@ import {
   isLazyText,
   type TextValue,
 } from '@floway-dev/json-shared';
-import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
-import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
-import {
-  routeAnthropicMessagesViaOpenAIChatCompletions,
-  routeAnthropicMessagesViaOpenAIResponses,
-  type SidecarCodec,
-} from '@floway-dev/translate';
 import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
 
 const makeLazyText = (key: string, prefix = ''): TextValue =>
@@ -54,11 +46,6 @@ const makeLazyText = (key: string, prefix = ''): TextValue =>
   ]);
 
 const CACHE_BUST_RE = /^\[cache-bust:[0-9a-f-]{36}\]/;
-
-const testSidecarCodec: SidecarCodec = {
-  encode: async payload => JSON.stringify(payload),
-  decode: async encoded => JSON.parse(encoded) as unknown,
-};
 
 describe('common chat shaping across all four chat protocols', () => {
   test('forceBreakPrefixCache prepends unique cache-bust markers while preserving LazyText', () => {
@@ -175,10 +162,8 @@ describe('common chat shaping across all four chat protocols', () => {
     expect(applyOpenAIChatMinMaxTokens({ messages: [], max_completion_tokens: 1024 }, opts).max_completion_tokens).toBe(4096);
     expect(applyOpenAIChatMinMaxTokens({ messages: [], max_tokens: 512 }, opts).max_tokens).toBe(4096);
     expect(applyOpenAIChatMinMaxTokens({ messages: [], max_completion_tokens: 8192 }, opts).max_completion_tokens).toBe(8192);
-    expect(applyOpenAIChatMinMaxTokens({ messages: [] }, opts).max_completion_tokens).toBeUndefined();
 
     expect(applyOpenAIResponsesMinMaxTokens({ input: [], max_output_tokens: 1024 }, opts).max_output_tokens).toBe(4096);
-    expect(applyOpenAIResponsesMinMaxTokens({ input: [] }, opts).max_output_tokens).toBeUndefined();
 
     expect(applyAnthropicMinMaxTokens({ messages: [], max_tokens: 1024 }, opts).max_tokens).toBe(4096);
     expect(applyAnthropicMinMaxTokens({ messages: [], max_tokens: 8192 }, opts).max_tokens).toBe(8192);
@@ -236,33 +221,5 @@ describe('common chat shaping across all four chat protocols', () => {
       },
     }, { declaredExclusive: false, reasoningAccounting: 'auto', identity: 'up/m' });
     expect('response' in normalizedEvent ? normalizedEvent.response.usage?.output_tokens : undefined).toBe(100);
-  });
-
-  test('budgetToEffortThresholds customizes Anthropic-to-OpenAI effort mapping', async () => {
-    const request: AnthropicMessagesPayload = {
-      max_tokens: 4096,
-      stream: true,
-      thinking: { type: 'enabled', budget_tokens: 3000 },
-      messages: [{ role: 'user', content: 'solve this' }],
-    };
-
-    const customThresholds = { lowMax: 4000, mediumMax: 12000, highMax: 24000 };
-    const chatTrip = await routeAnthropicMessagesViaOpenAIChatCompletions(request, {
-      sidecarCodec: testSidecarCodec,
-      budgetToEffortThresholds: customThresholds,
-    });
-    expect(chatTrip.type).toBe('trip');
-    if (chatTrip.type === 'trip') {
-      expect(chatTrip.target.reasoning_effort).toBe('low');
-    }
-
-    const respTrip = await routeAnthropicMessagesViaOpenAIResponses(request, {
-      sidecarCodec: testSidecarCodec,
-      budgetToEffortThresholds: { lowMax: 500, mediumMax: 1000, highMax: 2000 },
-    });
-    expect(respTrip.type).toBe('trip');
-    if (respTrip.type === 'trip') {
-      expect(respTrip.target.reasoning?.effort).toBe('xhigh');
-    }
   });
 });

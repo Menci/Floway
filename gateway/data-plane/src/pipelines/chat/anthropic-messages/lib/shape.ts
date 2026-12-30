@@ -7,6 +7,7 @@ import {
 } from '../../common/index.ts';
 import { isTextValue, isTextValueNonEmpty, type TextValue } from '@floway-dev/json-shared';
 import type {
+  AnthropicMessagesAssistantMessage,
   AnthropicMessagesMessage,
   AnthropicMessagesPayload,
   AnthropicMessagesSystemMessage,
@@ -124,9 +125,6 @@ export const applyAnthropicForceBreakPrefixCache = <TText extends TextValue = st
   options: UpstreamOptionValues,
 ): AnthropicMessagesPayload<TText> => {
   if (!options.forceBreakPrefixCache) return payload;
-  if (payload.system === undefined) {
-    return { ...payload, system: formatCacheBustMarker() as TText };
-  }
   if (Array.isArray(payload.system)) {
     return {
       ...payload,
@@ -135,9 +133,7 @@ export const applyAnthropicForceBreakPrefixCache = <TText extends TextValue = st
   }
   return {
     ...payload,
-    system: isTextValueNonEmpty(payload.system)
-      ? prependCacheBustLine(payload.system)
-      : formatCacheBustMarker() as TText,
+    system: prependCacheBustLine(payload.system),
   };
 };
 
@@ -161,8 +157,9 @@ export const applyAnthropicMergeConsecutiveSameRole = <TText extends TextValue =
     const previous = merged.at(-1);
     const canMerge = previous !== undefined
       && previous.role === message.role
-      && !(previous.role === 'system' && isDirectiveOnlySystemMessage(previous))
-      && !(message.role === 'system' && isDirectiveOnlySystemMessage(message));
+      && previous.output_config == null
+      && message.output_config == null
+      && (previous.clear_at ?? null) === (message.clear_at ?? null);
     if (canMerge) {
       mutated = true;
       const nextContent = isTextValue(previous.content) && isTextValue(message.content)

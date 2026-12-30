@@ -21,7 +21,6 @@ describe('computeOptionVisibility', () => {
     const visibility = computeOptionVisibility([profile]);
     expect(visibility.showChatCompletionsPresets).toBe(true);
     expect(visibility.targetRoutes).toEqual({});
-    expect(visibility.visibleOptionIds.has('budgetToEffortThresholds')).toBe(false);
     expect([...visibility.visibleOptionIds].toSorted()).toEqual(
       UPSTREAM_OPTION_IDS.filter(id => !isTargetProtocolOptionId(id) && id !== 'budgetToEffortThresholds').toSorted(),
     );
@@ -35,10 +34,8 @@ describe('computeOptionVisibility', () => {
         anthropicMessages: {},
       },
     };
-    // Gemini defaults to openaiChatCompletions -> budget-to-effort mapping is active.
     expect(computeOptionVisibility([chatAndAnthropic]).visibleOptionIds.has('budgetToEffortThresholds')).toBe(true);
 
-    // Rerouting Gemini to anthropicMessages leaves no budget-based source translating to OpenAI -> hides cleanly.
     expect(
       computeOptionVisibility(
         [chatAndAnthropic],
@@ -47,12 +44,13 @@ describe('computeOptionVisibility', () => {
       ).visibleOptionIds.has('budgetToEffortThresholds'),
     ).toBe(false);
 
-    // Anthropic-only model never translates to OpenAI -> hidden.
-    const anthropicOnly: ModelOptionProfile = {
-      kind: 'generation',
-      endpoints: { anthropicMessages: {} },
-    };
-    expect(computeOptionVisibility([anthropicOnly]).visibleOptionIds.has('budgetToEffortThresholds')).toBe(false);
+    expect(
+      computeOptionVisibility(
+        [chatAndAnthropic],
+        { geminiGenerateContentTargetProtocol: 'anthropicMessages' },
+        { geminiGenerateContentTargetProtocol: 'auto' },
+      ).visibleOptionIds.has('budgetToEffortThresholds'),
+    ).toBe(true);
   });
 
   it('shows target-protocol selectors only for non-native protocols with at least two enabled targets', () => {

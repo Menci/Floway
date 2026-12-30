@@ -37,12 +37,12 @@ import {
   type ModelOptionProfile,
 } from './options-visibility';
 import {
+  DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS,
   describeOptionValueError,
   resolveUpstreamOptionsWithSource,
   UPSTREAM_OPTION_GROUPS,
   UPSTREAM_OPTION_IDS,
   UPSTREAM_OPTION_SPECS,
-  type BudgetToEffortThresholds,
   type PresetOrStringOptionValue,
   type ResolvedUpstreamOptionValue,
   type UpstreamOptionDefaults,
@@ -357,6 +357,7 @@ function OverridablePresetComboboxControl({
   );
 }
 
+const INTEGER_PATTERN = /^-?\d+$/;
 const NON_NEGATIVE_INTEGER_PATTERN = /^\d+$/;
 
 const parseNumberDraft = (
@@ -365,8 +366,11 @@ const parseNumberDraft = (
 ): number => {
   const trimmed = raw.trim();
   if (trimmed === '') return Number.NaN;
-  if (spec.integer === true && (spec.min ?? 0) >= 0 && !NON_NEGATIVE_INTEGER_PATTERN.test(trimmed)) {
-    return Number.NaN;
+  if (spec.integer === true) {
+    const pattern = spec.min !== undefined && spec.min >= 0
+      ? NON_NEGATIVE_INTEGER_PATTERN
+      : INTEGER_PATTERN;
+    if (!pattern.test(trimmed)) return Number.NaN;
   }
   return Number(trimmed);
 };
@@ -433,7 +437,9 @@ function OverridableInputControl({
 }
 
 type ScalarUpstreamOptionValue = boolean | number | string | PresetOrStringOptionValue;
-type UpstreamOptionValue = ScalarUpstreamOptionValue | BudgetToEffortThresholds;
+type ParentOptionsMap = {
+  readonly [K in UpstreamOptionId]: ResolvedUpstreamOptionValue<UpstreamOptionValues[K]> | null;
+};
 
 const formatParentOptionLabel = (
   parent: ResolvedUpstreamOptionValue<ScalarUpstreamOptionValue> | null,
@@ -640,19 +646,19 @@ export function UpstreamOptionsEditor({
   const trimmedQuery = searchQuery.trim().toLowerCase();
   const isFiltering = trimmedQuery !== '' || onlyOverridden;
 
-  const parentOptions = useMemo<Record<UpstreamOptionId, ResolvedUpstreamOptionValue<UpstreamOptionValue> | null>>(() => {
+  const parentOptions = useMemo<ParentOptionsMap>(() => {
     if (defaults !== null) {
       return resolveUpstreamOptionsWithSource(
         defaults,
         inherited === undefined ? [] : [{ scope: 'upstream', overrides: inherited }],
       );
     }
-    const resolved = {} as Record<UpstreamOptionId, ResolvedUpstreamOptionValue<UpstreamOptionValue> | null>;
+    const resolved = {} as Record<UpstreamOptionId, ResolvedUpstreamOptionValue<unknown> | null>;
     for (const id of UPSTREAM_OPTION_IDS) {
       const inheritedValue = inherited?.[id];
       resolved[id] = inheritedValue === undefined ? null : { value: inheritedValue, source: 'upstream' };
     }
-    return resolved;
+    return resolved as ParentOptionsMap;
   }, [defaults, inherited]);
 
   const visibility = useMemo(
@@ -713,7 +719,6 @@ export function UpstreamOptionsEditor({
         </div>
         {groupOptions.map(optionId => {
           const OptionIcon = OPTION_ICONS[optionId];
-          const spec = UPSTREAM_OPTION_SPECS[optionId];
           const label = t(`upstreams.editor.options.entries.${optionId}.label`);
           const description = t(`upstreams.editor.options.entries.${optionId}.description`);
           const details = t(`upstreams.editor.options.entries.${optionId}.details`);
@@ -721,25 +726,54 @@ export function UpstreamOptionsEditor({
             group: groupLabel,
             option: label,
           });
-          if (spec.kind === 'budgetThresholds') {
+          if (optionId === 'budgetToEffortThresholds') {
+            const parent = parentOptions.budgetToEffortThresholds;
+            const currentValue = value.budgetToEffortThresholds;
+            const defaultLabel = t('upstreams.editor.options.entries.budgetToEffortThresholds.defaultThresholds');
+            const customLabel = t('upstreams.editor.options.entries.budgetToEffortThresholds.customThresholds');
+            const inheritLabel = parent === null
+              ? t('upstreams.editor.options.defaultUnavailable')
+              : formatInheritedOptionLabel(
+                  parent.source === 'upstream' ? customLabel : defaultLabel,
+                  parent.source as InheritedOptionSource,
+                  t,
+                );
             return (
               <BudgetToEffortExpander
                 key={optionId}
-                ariaLabel={ariaLabel}
+                action={
+                  <OverridableEnumControl
+                    ariaLabel={ariaLabel}
+                    inheritLabel={inheritLabel}
+                    onChange={next => {
+                      if (next === undefined) {
+                        setOption('budgetToEffortThresholds', undefined);
+                      } else {
+                        const seed = currentValue ?? parent?.value ?? DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS;
+                        setOption('budgetToEffortThresholds', { ...seed });
+                      }
+                    }}
+                    options={[{ value: 'custom', label: customLabel }]}
+                    readOnly={readOnly}
+                    value={currentValue === undefined ? undefined : 'custom'}
+                  />
+                }
                 description={<InlineMarkdown>{description}</InlineMarkdown>}
                 header={<OptionHeader details={details} label={label} />}
-                onChange={next => setOption(optionId, next as UpstreamOptionValues[typeof optionId] | undefined)}
-                parent={parentOptions[optionId] as ResolvedUpstreamOptionValue<BudgetToEffortThresholds> | null}
+                icon={<OptionIcon />}
+                onChange={next => setOption('budgetToEffortThresholds', next)}
+                parent={parent}
                 readOnly={readOnly}
-                value={value[optionId] as BudgetToEffortThresholds | undefined}
+                value={currentValue}
               />
             );
           }
 
-          const presetValues = spec.kind === 'enum'
-            ? spec.values
-            : spec.kind === 'presetOrString'
-              ? spec.presets
+          const scalarSpec = UPSTREAM_OPTION_SPECS[optionId];
+          const presetValues = scalarSpec.kind === 'enum'
+            ? scalarSpec.values
+            : scalarSpec.kind === 'presetOrString'
+              ? scalarSpec.presets
               : undefined;
           const enumLabels = presetValues !== undefined
             ? Object.fromEntries(presetValues.map(choice => [
@@ -786,11 +820,11 @@ export function UpstreamOptionsEditor({
                 ariaLabel={ariaLabel}
                 enumLabels={enumLabels}
                 onChange={next => setOption(optionId, next as UpstreamOptionValues[typeof optionId] | undefined)}
-                parent={parentOptions[optionId] as ResolvedUpstreamOptionValue<ScalarUpstreamOptionValue> | null}
+                parent={parentOptions[optionId]}
                 readOnly={readOnly}
-                spec={spec}
+                spec={scalarSpec}
                 suggestions={optionId === 'openaiResponsesPersistentEffort' ? modelEfforts : undefined}
-                value={value[optionId] as ScalarUpstreamOptionValue | undefined}
+                value={value[optionId]}
                 zeroLabel={optionId === 'minMaxTokens' ? t('upstreams.editor.options.entries.minMaxTokens.zeroLabel') : undefined}
               />
             );

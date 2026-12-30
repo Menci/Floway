@@ -1,7 +1,6 @@
 import {
   chatTargetPicker,
   clampMinMaxTokens,
-  formatCacheBustMarker,
   joinTextValues,
   prependCacheBustLine,
 } from '../../common/index.ts';
@@ -23,10 +22,7 @@ export const applyOpenAIResponsesForceBreakPrefixCache = <TText extends TextValu
   options: UpstreamOptionValues,
 ): CanonicalOpenAIResponsesPayload<TText> => {
   if (!options.forceBreakPrefixCache) return payload;
-  const instructions = payload.instructions != null && isTextValueNonEmpty(payload.instructions)
-    ? prependCacheBustLine(payload.instructions)
-    : formatCacheBustMarker() as TText;
-  return { ...payload, instructions };
+  return { ...payload, instructions: prependCacheBustLine(payload.instructions) };
 };
 
 const toOpenAIResponsesContentArray = <TText extends TextValue>(
@@ -52,6 +48,8 @@ export const applyOpenAIResponsesMergeConsecutiveSameRole = <TText extends TextV
       && item.type === 'message'
       && previous.role === item.role
       && (previous.phase ?? null) === (item.phase ?? null)
+      && previous.internal_chat_message_metadata_passthrough == null
+      && item.internal_chat_message_metadata_passthrough == null
     ) {
       mutated = true;
       const nextContent = isTextValue(previous.content) && isTextValue(item.content)

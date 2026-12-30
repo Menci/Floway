@@ -5,11 +5,13 @@
 // while this package owns the option catalog, types, validators, and layer
 // resolution shared across upstreams, gateway persistence, and the browser.
 //
-// Defaults are NOT declared in this catalog. Each upstream package owns the
-// full opinion on every option for its own kind (and, when per-model
-// differentiation matters, per-model deltas). Vendor-specific knowledge lives
-// inside the owning upstream package (`UpstreamRegistration.defaultOptions`
-// and each upstream package's `defaults.ts`).
+// Per-option defaults are NOT attached to `UPSTREAM_OPTION_SPECS`. Each
+// upstream package owns the full opinion on every option for its own kind
+// (and, when per-model differentiation matters, per-model deltas), explicitly
+// assigning any shared standard values (such as
+// `DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS`) inside `defaultOptions`. Vendor-
+// specific knowledge lives inside the owning upstream package
+// (`UpstreamRegistration.defaultOptions` and each upstream's `defaults.ts`).
 
 export const UPSTREAM_OPTION_GROUPS = [
   'general',
@@ -54,6 +56,8 @@ export type UpstreamOptionSpec =
   }
   | {
     readonly kind: 'budgetThresholds';
+    readonly min: number;
+    readonly max: number;
     readonly group: UpstreamOptionGroupId;
   };
 
@@ -127,6 +131,8 @@ export const UPSTREAM_OPTION_SPECS = {
   },
   budgetToEffortThresholds: {
     kind: 'budgetThresholds',
+    min: 1,
+    max: 10_000_000,
     group: 'messagesAndTools',
   },
 
@@ -362,8 +368,8 @@ export const describeOptionValueError = (spec: UpstreamOptionSpec, value: unknow
     }
     const { lowMax, mediumMax, highMax } = record;
     for (const [field, num] of [['lowMax', lowMax], ['mediumMax', mediumMax], ['highMax', highMax]] as const) {
-      if (typeof num !== 'number' || !Number.isInteger(num) || num < 1 || num > 10_000_000) {
-        return `${field} must be an integer between 1 and 10000000`;
+      if (typeof num !== 'number' || !Number.isInteger(num) || num < spec.min || num > spec.max) {
+        return `${field} must be an integer between ${spec.min} and ${spec.max}`;
       }
     }
     if ((lowMax as number) >= (mediumMax as number) || (mediumMax as number) >= (highMax as number)) {
