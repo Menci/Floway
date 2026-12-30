@@ -582,7 +582,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
         };
       },
     }, async () => ({
-      first: await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+      first: await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
         body: {
           model: 'qwen-responses',
           stream: false,
@@ -590,7 +590,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
           input: 'hi',
         },
       }),
-      second: await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+      second: await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
         body: {
           model: 'qwen-responses',
           stream: false,
