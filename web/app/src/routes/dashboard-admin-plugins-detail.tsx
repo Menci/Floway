@@ -4,6 +4,7 @@ import { Navigate } from 'react-router';
 import { usePluginsDataStore } from '../components/plugins/data-store';
 import { PluginDetailPage } from '../components/plugins/detail-page';
 import { useTranslation } from '../i18n/translation';
+import { ensurePluginPanelResolved } from '../plugins/loader';
 import type { Route } from './+types/dashboard-admin-plugins-detail';
 import { requireDashboardAdmin } from './guards';
 import {
@@ -15,8 +16,23 @@ import {
   SETTINGS_COLUMN_MAX_WIDTH_CLASS,
 } from '@floway-dev/web-ui';
 
-export async function clientLoader() {
+export async function clientLoader({ params }: Route.ClientLoaderArgs) {
   await requireDashboardAdmin();
+  const pluginId = params.pluginId;
+  const plugins = usePluginsDataStore.getState().plugins;
+  if (plugins !== null) {
+    const plugin = plugins.find(item => item.id === pluginId);
+    if (plugin?.enabled && plugin.manifest?.contributions.panel !== undefined) {
+      await ensurePluginPanelResolved(plugin.id, { expectedSha256: plugin.sha256 });
+    }
+    return null;
+  }
+
+  // On direct navigation, parent and child loaders run in parallel before the
+  // plugins store is populated. Resolving from the web-runtime manifest still
+  // loads an enabled panel pre-commit while skipping disabled, non-panel, or
+  // unknown plugins without registering degraded fallbacks for them.
+  await ensurePluginPanelResolved(pluginId, { registerUnknownFallback: false });
   return null;
 }
 

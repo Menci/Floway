@@ -1,11 +1,7 @@
 import { Hono, type Context, type ExecutionContext } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 
-import {
-  internalErrorResponse,
-  type AuthedContext,
-  type AuthVars,
-} from '@floway-dev/gateway-runtime';
+import { internalErrorResponse } from '@floway-dev/gateway-runtime';
 
 export const controlPlaneOnError = (error: Error, c: Context) =>
   error instanceof HTTPException
@@ -17,52 +13,48 @@ interface WrapDynamicSubAppOptions {
   readonly getPath?: (request: Request) => string;
 }
 
-const forwardedAuthVars = new WeakMap<Request, AuthVars>();
+export type DynamicSubAppDispatcher<TVars extends object> = (
+  c: Context,
+  vars: TVars,
+  request?: Request,
+) => Promise<Response>;
 
-export const wrapDynamicSubApp = (
+const forwardedVars = new WeakMap<Request, Readonly<Record<string, unknown>>>();
+
+export const wrapDynamicSubApp = <TVars extends object>(
   inner: Hono<any, any, any>,
   options: WrapDynamicSubAppOptions,
-): Hono<{ Variables: AuthVars }> =>
-  new Hono<{ Variables: AuthVars }>(
+): DynamicSubAppDispatcher<TVars> => {
+  const subApp = new Hono<{ Variables: Record<string, unknown> }>(
     options.getPath !== undefined ? { getPath: options.getPath } : undefined,
   )
     .onError(controlPlaneOnError)
     .use('*', async (subC, next) => {
-      const vars = forwardedAuthVars.get(subC.req.raw);
+      const vars = forwardedVars.get(subC.req.raw);
       if (vars === undefined) {
-        throw new Error('Missing forwarded AuthVars for dynamic sub-app request');
+        throw new Error('Missing forwarded variables for dynamic sub-app request');
       }
-      subC.set('apiKey', vars.apiKey);
-      subC.set('user', vars.user);
-      subC.set('sessionId', vars.sessionId);
-      subC.set('authMethod', vars.authMethod);
-      subC.set('clientSettings', vars.clientSettings);
+      for (const [key, value] of Object.entries(vars)) {
+        subC.set(key, value);
+      }
       await next();
     })
-    .route(options.mountPath, inner as Hono<{ Variables: AuthVars }>);
+    .route(options.mountPath, inner as Hono<{ Variables: Record<string, unknown> }>);
 
-export const dispatchDynamicSubApp = async (
-  c: AuthedContext,
-  subApp: Hono<{ Variables: AuthVars }>,
-): Promise<Response> => {
-  let executionCtx: ExecutionContext | undefined;
-  try {
-    executionCtx = c.executionCtx;
-  } catch {
-    executionCtx = undefined;
-  }
+  return async (c, vars, request = c.req.raw) => {
+    let executionCtx: ExecutionContext | undefined;
+    try {
+      executionCtx = c.executionCtx;
+    } catch {
+      executionCtx = undefined;
+    }
 
-  forwardedAuthVars.set(c.req.raw, {
-    apiKey: c.get('apiKey'),
-    user: c.get('user'),
-    sessionId: c.get('sessionId'),
-    authMethod: c.get('authMethod'),
-    clientSettings: c.get('clientSettings'),
-  });
+    forwardedVars.set(request, vars as Readonly<Record<string, unknown>>);
 
-  try {
-    return await subApp.fetch(c.req.raw, c.env, executionCtx);
-  } finally {
-    forwardedAuthVars.delete(c.req.raw);
-  }
+    try {
+      return await subApp.fetch(request, undefined, executionCtx);
+    } finally {
+      forwardedVars.delete(request);
+    }
+  };
 };

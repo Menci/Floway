@@ -13,14 +13,13 @@ import {
 } from '../../src/plugins/loader';
 import {
   getPluginPanelEntryForTesting,
-  pluginLocaleNamespace,
   usePluginPanelEntry,
 } from '../../src/plugins/panel-driver';
 import type {
   PluginWebRuntimeEntry,
   PluginWebRuntimeResponse,
 } from '@floway-dev/gateway-plugins-shared';
-import { useNamespaceTranslation } from '@floway-dev/web-i18n';
+import { pluginLocaleNamespace, useNamespaceTranslation } from '@floway-dev/web-i18n';
 
 const evaluateEsmDataUrl = async (source: string): Promise<Record<string, unknown>> => {
   const encoded = Buffer.from(source, 'utf8').toString('base64');
@@ -190,6 +189,7 @@ describe('panelDriver', () => {
     }));
 
     await syncWebPlugins();
+    await ensureContributionsResolved('panel', ['acme.duplicate', 'acme.missing']);
 
     expect(getWebPluginClientState().plugins['acme.undeclared']?.status).toBe('failed');
     expect(getWebPluginClientState().plugins['acme.undeclared']?.diagnostics.some(d => d.code === 'SETUP_THROW')).toBe(true);

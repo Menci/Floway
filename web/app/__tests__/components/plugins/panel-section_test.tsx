@@ -2,14 +2,18 @@ import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react
 import { createMemoryRouter, Outlet, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { getSessionToken, onSessionInvalidated } from '../../../src/auth/session';
 import { usePluginsDataStore } from '../../../src/components/plugins/data-store';
+import { createPluginPanelFetchForTesting } from '../../../src/components/plugins/panel-section';
 import { i18n } from '../../../src/i18n';
 import { getWebPluginClientState } from '../../../src/plugins/client-state';
 import {
   resetWebPluginsForTesting,
   setWebPluginEvaluatorForTesting,
 } from '../../../src/plugins/loader';
-import DashboardAdminPluginsDetail from '../../../src/routes/dashboard-admin-plugins-detail';
+import DashboardAdminPluginsDetail, {
+  clientLoader as detailClientLoader,
+} from '../../../src/routes/dashboard-admin-plugins-detail';
 import { primeDefaultSession } from '../../test-session';
 import {
   HOST_CONTRACT_EPOCH,
@@ -372,5 +376,134 @@ describe('PluginDetailPage panel section', () => {
     await act(async () => {});
     expect(screen.queryByRole('heading', { level: 4, name: i18n.t('plugins.detail.sectionPanel') })).toBeNull();
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('re-resolves and renders v2 when an already-viewed panel plugin upgrades from sha-1 to sha-2', async () => {
+    let activeSha = 'sha-panel-1';
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost').pathname;
+      if (url === '/api/plugins/web-runtime') {
+        return Response.json({
+          plugins: [{
+            id: 'acme.panel',
+            name: 'Acme Panel Plugin',
+            version: activeSha === 'sha-panel-2' ? '2.0.0' : '1.0.0',
+            sha256: activeSha,
+            status: 'compatible',
+            serverStatus: 'active',
+            contributions: { panel: { title: 'Custom Panel Title' } },
+            entryUrl: `/api/plugins/acme.panel/${activeSha}/assets/web/index.mjs`,
+            styleUrls: [],
+            localeUrls: {},
+            diagnostics: [],
+          }],
+        } satisfies PluginWebRuntimeResponse);
+      }
+      if (url === '/api/plugins/acme.panel/sha-panel-1/assets/web/index.mjs') {
+        return new Response(`
+          export default (__flowayImport) => {
+            const react = __flowayImport('react');
+            return {
+              setup(ctx) {
+                ctx.registerPanel(() => react.createElement('div', { 'data-testid': 'panel-version' }, 'v1'));
+              },
+            };
+          };
+        `);
+      }
+      if (url === '/api/plugins/acme.panel/sha-panel-2/assets/web/index.mjs') {
+        return new Response(`
+          export default (__flowayImport) => {
+            const react = __flowayImport('react');
+            return {
+              setup(ctx) {
+                ctx.registerPanel(() => react.createElement('div', { 'data-testid': 'panel-version' }, 'v2'));
+              },
+            };
+          };
+        `);
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }));
+
+    const v1 = makeReport({ sha256: 'sha-panel-1', version: '1.0.0' });
+    usePluginsDataStore.getState().setSnapshot({
+      plugins: [v1],
+      sdkMeta: null,
+      error: null,
+      sdkError: null,
+    });
+
+    // Pre-commit clientLoader resolves v1 before mount.
+    await detailClientLoader({ params: { pluginId: v1.id } } as never);
+    renderDetailPage(v1);
+    expect(screen.getByTestId('panel-version').textContent).toBe('v1');
+
+    // Upgrade out-of-band to sha-panel-2 and update the store report.
+    activeSha = 'sha-panel-2';
+    act(() => {
+      usePluginsDataStore.getState().upsertPluginLocal(makeReport({ sha256: 'sha-panel-2', version: '2.0.0' }));
+    });
+
+    await waitFor(() => expect(screen.getByTestId('panel-version').textContent).toBe('v2'));
+  });
+});
+
+describe('createPluginPanelFetch', () => {
+  it('blocks cross-origin and out-of-scope URLs without sending session token, preserves Request headers, and does not invalidate session on 401', async () => {
+    const seen: Array<{ url: string; session: string | null; custom: string | null }> = [];
+    const fetchSpy = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      const url = input instanceof Request ? input.url : String(input);
+      seen.push({
+        url,
+        session: headers.get('x-floway-session'),
+        custom: headers.get('x-custom-header'),
+      });
+      if (url.endsWith('/unauthorized')) {
+        return Response.json({ error: 'plugin rejected' }, { status: 401 });
+      }
+      return Response.json({ ok: true });
+    });
+    vi.stubGlobal('fetch', fetchSpy);
+
+    const apiBase = '/api/plugins/acme.panel/ext';
+    const panelFetch = createPluginPanelFetchForTesting(apiBase);
+    const initialToken = getSessionToken();
+    expect(initialToken).toBeTruthy();
+
+    const invalidated = vi.fn();
+    const unsubscribe = onSessionInvalidated(invalidated);
+    const previousHref = window.location.href;
+    window.history.replaceState(null, '', '/dashboard/admin/plugins/acme.panel');
+
+    try {
+      await expect(panelFetch('https://evil.example/api/plugins/acme.panel/ext/steal')).rejects.toThrow();
+      await expect(panelFetch('/api/plugins/acme.panel/ext-other/ping')).rejects.toThrow();
+      await expect(panelFetch('/api/plugins/acme.panel/ext/../other/ext/ping')).rejects.toThrow();
+      await expect(panelFetch('api/plugins/acme.panel/ext/items')).rejects.toThrow();
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      const req = new Request(`${window.location.origin}${apiBase}/items`, {
+        method: 'POST',
+        headers: { 'x-custom-header': 'preserved-value' },
+        body: JSON.stringify({ hello: 1 }),
+      });
+      const okRes = await panelFetch(req);
+      expect(okRes.status).toBe(200);
+      expect(seen[0]).toEqual({
+        url: `${window.location.origin}${apiBase}/items`,
+        session: initialToken,
+        custom: 'preserved-value',
+      });
+
+      const unauthRes = await panelFetch(`${apiBase}/unauthorized`);
+      expect(unauthRes.status).toBe(401);
+      expect(invalidated).not.toHaveBeenCalled();
+      expect(getSessionToken()).toBe(initialToken);
+    } finally {
+      window.history.replaceState(null, '', previousHref);
+      unsubscribe();
+    }
   });
 });

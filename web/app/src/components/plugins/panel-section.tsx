@@ -1,15 +1,15 @@
-import { Suspense, useEffect } from 'react';
+import { Suspense, useEffect, useMemo } from 'react';
 
-import { authFetch } from '../../api/auth-fetch';
+import { flowaySessionHeader, getSessionToken } from '../../auth/session';
 import { useTranslation } from '../../i18n/translation';
-import { ensureContributionsResolved } from '../../plugins/loader';
+import { ensurePluginPanelResolved } from '../../plugins/loader';
 import {
-  pluginLocaleNamespace,
   usePluginPanelEntry,
   type PluginPanelComponent,
 } from '../../plugins/panel-driver';
 import { PluginErrorBoundary } from './error-boundary';
-import { useNamespaceTranslation } from '@floway-dev/web-i18n';
+import type { PluginPanelFetch } from '@floway-dev/gateway-plugins-shared';
+import { pluginLocaleNamespace, useNamespaceTranslation } from '@floway-dev/web-i18n';
 import {
   ContentLoadingScreen,
   SETTINGS_SECTION_HEADER_CLASS,
@@ -20,6 +20,36 @@ import { MessageBar, MessageBarBody, MessageBarTitle } from '@floway-dev/web-win
 const pluginControlRoutesBasePath = (pluginId: string): string =>
   `/api/plugins/${encodeURIComponent(pluginId)}/ext`;
 
+const createPluginPanelFetch = (apiBase: string): PluginPanelFetch =>
+  async (input, init) => {
+    const rawUrl = input instanceof Request
+      ? input.url
+      : input instanceof URL
+        ? input.href
+        : input;
+    const resolved = new URL(rawUrl, window.location.href);
+    if (
+      resolved.origin !== window.location.origin
+      || (resolved.pathname !== apiBase && !resolved.pathname.startsWith(`${apiBase}/`))
+    ) {
+      throw new Error(
+        `Plugin panel fetch is restricted to same-origin requests under "${apiBase}" (got "${resolved.href}").`,
+      );
+    }
+
+    const headers = new Headers(
+      init?.headers ?? (input instanceof Request ? input.headers : undefined),
+    );
+    const token = getSessionToken();
+    if (token) {
+      headers.set(flowaySessionHeader, token);
+    }
+
+    return await fetch(input, { ...init, headers });
+  };
+
+export { createPluginPanelFetch as createPluginPanelFetchForTesting };
+
 function PluginPanelHost({
   Component,
   pluginId,
@@ -29,11 +59,12 @@ function PluginPanelHost({
 }) {
   const { t } = useNamespaceTranslation(pluginLocaleNamespace(pluginId));
   const apiBase = pluginControlRoutesBasePath(pluginId);
+  const panelFetch = useMemo(() => createPluginPanelFetch(apiBase), [apiBase]);
 
   return (
     <Component
       apiBase={apiBase}
-      fetch={authFetch}
+      fetch={panelFetch}
       pluginId={pluginId}
       t={t}
     />
@@ -43,16 +74,18 @@ function PluginPanelHost({
 export function PluginPanelSection({
   panelTitle,
   pluginId,
+  pluginSha256,
 }: {
   readonly panelTitle: string;
   readonly pluginId: string;
+  readonly pluginSha256: string;
 }) {
   const { t } = useTranslation();
   const panelEntry = usePluginPanelEntry(pluginId);
 
   useEffect(() => {
-    void ensureContributionsResolved('panel', [pluginId]);
-  }, [pluginId]);
+    void ensurePluginPanelResolved(pluginId, { expectedSha256: pluginSha256 });
+  }, [pluginId, pluginSha256]);
 
   return (
     <>

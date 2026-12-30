@@ -354,7 +354,7 @@ const createApiKey = async (env: RunnerEnv, name: string): Promise<string> => {
   return body.key;
 };
 
-const THIRD_PARTY_ARCHIVE_KEYS = new Set(['acme', 'beta', 'gamma', 'delta', 'crasher']);
+const THIRD_PARTY_ARCHIVE_KEYS = new Set(['acme', 'beta', 'gamma', 'delta', 'crasher', 'opsConsole']);
 
 const fetchSubject = async (
   env: RunnerEnv,
@@ -748,5 +748,91 @@ export const coldIsolatePluginReportsNeverFabricateActiveInWorkerd = {
     const upgradedById = new Map(afterUpgrade.data.plugins.map(p => [p.id, p]));
     assert.equal(upgradedById.get(healthyInstall.id)?.serverStatus, 'standby');
     assert.equal(upgradedById.get(crashInstall.id)?.serverStatus, 'failed');
+  },
+};
+
+export const controlRoutesSanitizedAndKvPersistsAcrossLruEvictionInWorkerd = {
+  async test(_ctrl: unknown, env: RunnerEnv): Promise<void> {
+    await fetchSubject(env, '/__test/reset-all');
+    const archives = loadArchiveMap(env);
+
+    const opsReport = await uploadPlugin(env, archives.opsConsole!);
+    assert.equal(opsReport.status, 'active');
+    assert.equal(opsReport.serverStatus, 'standby');
+    await uploadPlugin(env, archives.acme!);
+    await uploadPlugin(env, archives.beta!);
+
+    let { data: state } = await fetchSubjectJson<{ activePlugins: string[] }>(env, '/__test/state');
+    assert.deepEqual(state.activePlugins, []);
+
+    const apiKey = await createApiKey(env, 'workerd-ops-api-key');
+    const rejected = await fetchSubject(env, '/api/plugins/acme.ops-console/ext/inspect', {
+      headers: { authorization: `Bearer ${apiKey}` },
+    });
+    assert.equal(rejected.status, 403);
+    ({ data: state } = await fetchSubjectJson<{ activePlugins: string[] }>(env, '/__test/state'));
+    assert.deepEqual(state.activePlugins, []);
+
+    const inspect = await fetchSubjectJson<{
+      envIsUndefined: boolean;
+      auth: { user: { id: number; username: string; email: string | null; isAdmin: boolean }; authMethod: string; apiKeyId: string | null };
+      authFrozen: boolean;
+      userFrozen: boolean;
+      rawVars: { user: unknown; apiKey: unknown; sessionId: unknown };
+      headers: Record<string, string>;
+      query: Record<string, string>;
+    }>(env, '/api/plugins/acme.ops-console/ext/inspect?key=secret-qp&keep=yes', {
+      headers: adminHeaders({
+        authorization: 'Bearer leaked-bearer',
+        cookie: 'sid=leaked-cookie',
+        'x-trace-id': 'workerd-trace',
+      }),
+    });
+    assert.equal(inspect.status, 200, inspect.text);
+    assert.equal(inspect.data.envIsUndefined, true);
+    assert.equal(inspect.data.authFrozen, true);
+    assert.equal(inspect.data.userFrozen, true);
+    assert.deepEqual(inspect.data.auth, {
+      user: { id: 1, username: 'admin', email: null, isAdmin: true },
+      authMethod: 'admin-key',
+      apiKeyId: null,
+    });
+    assert.deepEqual(inspect.data.rawVars, { user: null, apiKey: null, sessionId: null });
+    assert.equal(inspect.data.headers['x-trace-id'], 'workerd-trace');
+    assert.equal(inspect.data.headers['x-floway-admin-key'], undefined);
+    assert.equal(inspect.data.headers.authorization, undefined);
+    assert.equal(inspect.data.headers.cookie, undefined);
+    assert.deepEqual(inspect.data.query, { keep: 'yes' });
+
+    const created = await fetchSubjectJson<{ version: number }>(env, '/api/plugins/acme.ops-console/ext/note', {
+      method: 'POST',
+      headers: adminHeaders({ 'content-type': 'application/json' }),
+      body: JSON.stringify({ text: 'persisted-across-lru' }),
+    });
+    assert.equal(created.status, 201, created.text);
+    assert.equal(created.data.version, 1);
+
+    const conflict = await fetchSubject(env, '/api/plugins/acme.ops-console/ext/note', {
+      method: 'POST',
+      headers: adminHeaders({ 'content-type': 'application/json' }),
+      body: JSON.stringify({ text: 'stale-write', expectedVersion: 99 }),
+    });
+    assert.equal(conflict.status, 409);
+
+    assert.equal((await fetchSubject(env, '/api/upstreams/blueprint?kind=example.acme:acme', { headers: adminHeaders() })).status, 200);
+    assert.equal((await fetchSubject(env, '/api/upstreams/blueprint?kind=example.beta:beta', { headers: adminHeaders() })).status, 200);
+    ({ data: state } = await fetchSubjectJson<{ activePlugins: string[] }>(env, '/__test/state'));
+    assert.equal(state.activePlugins.includes('acme.ops-console'), false, `expected LRU eviction: ${JSON.stringify(state.activePlugins)}`);
+
+    const readAfterEviction = await fetchSubjectJson<{ text: string; version: number }>(
+      env,
+      '/api/plugins/acme.ops-console/ext/note',
+      { headers: adminHeaders() },
+    );
+    assert.equal(readAfterEviction.status, 200, readAfterEviction.text);
+    assert.deepEqual(readAfterEviction.data, { text: 'persisted-across-lru', version: 1 });
+    ({ data: state } = await fetchSubjectJson<{ activePlugins: string[] }>(env, '/__test/state'));
+    assert.equal(state.activePlugins.includes('acme.ops-console'), true);
+    assert.ok(state.activePlugins.length <= 2);
   },
 };

@@ -709,7 +709,7 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       trimCallerCacheBreakpoints: 'c2d3ac426e',
     },
     '@floway-dev/web-i18n': {
-      '*': '26ecd9441f',
+      '*': '77e5e1e464',
       browserLanguage: '92a2e77388',
       createTypedTranslation: '551f664f5c',
       defaultLanguage: '2b1166c2ad',
@@ -721,6 +721,7 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       loadLocaleResource: '6e3e023dec',
       normalizeLanguage: 'f3eae6e5d1',
       numberFormats: 'f2c2676960',
+      pluginLocaleNamespace: '2c1ad3e85c',
       refreshTranslations: '260daf2838',
       setLanguage: '3ed39ad5d2',
       shellLoadingLabel: '0a3f155759',

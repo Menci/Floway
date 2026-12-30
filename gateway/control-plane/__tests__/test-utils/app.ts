@@ -169,8 +169,14 @@ export const upstreamRecordToFullJson = (
 export const blueprintUpstreamRecord = (kind: UpstreamKind) =>
   serializeUpstreamBlueprint(testUpstreamRegistry, kind);
 
+export const testControlPlaneApp = createControlPlaneApp(
+  testUpstreamRegistry,
+  testPluginManager,
+  testControlRoutesRegistry,
+);
+
 const harness = createAppTestHarness({
-  app: createControlPlaneApp(testUpstreamRegistry, testPluginManager, testControlRoutesRegistry),
+  app: testControlPlaneApp,
   installDefaultMocks: false,
   onReset: () => {
     installTestUpstreamRegistrations();

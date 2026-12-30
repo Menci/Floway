@@ -3,10 +3,14 @@ import { getPath } from 'hono/utils/url';
 import { z } from 'zod';
 
 import {
-  dispatchDynamicSubApp,
   wrapDynamicSubApp,
+  type DynamicSubAppDispatcher,
 } from '../shared/dynamic-subapp.ts';
-import type { PluginControlRoutesRegistry } from './control-routes-driver.ts';
+import type {
+  PluginControlRoutesApp,
+  PluginControlRoutesRegistry,
+} from './control-routes-driver.ts';
+import { isSensitiveHeader } from '@floway-dev/gateway-contracts';
 import {
   PluginOperationError,
   type PluginManager,
@@ -16,6 +20,8 @@ import {
   isValidPluginSdkTarballFilename,
   parsePluginSdkMeta,
   PLUGIN_ID_PATTERN,
+  type PluginControlRoutesAuth,
+  type PluginControlRoutesVars,
 } from '@floway-dev/gateway-plugins-shared';
 import {
   authMethodFromContext,
@@ -56,6 +62,53 @@ const stripPluginExtPath = (request: Request): string => {
   const idSlash = pathname.indexOf('/', `${PLUGINS_API_BASE_PATH}/`.length);
   const subPath = pathname.slice(idSlash + '/ext'.length);
   return subPath.length === 0 ? '/' : subPath;
+};
+
+const FLOWAY_DIRECT_AUTH_HEADERS: ReadonlySet<string> = new Set([
+  'x-floway-session',
+  'x-floway-admin-key',
+]);
+
+const isStrippedPluginExtHeader = (name: string): boolean =>
+  isSensitiveHeader(name) || FLOWAY_DIRECT_AUTH_HEADERS.has(name.toLowerCase());
+
+type StreamingRequestInit = RequestInit & { duplex?: 'half' };
+
+const sanitizePluginExtRequest = (raw: Request): Request => {
+  const url = new URL(raw.url);
+  if (url.searchParams.has('key')) {
+    url.searchParams.delete('key');
+  }
+  const headers = new Headers();
+  raw.headers.forEach((value, name) => {
+    if (!isStrippedPluginExtHeader(name)) {
+      headers.append(name, value);
+    }
+  });
+  const init: StreamingRequestInit = {
+    method: raw.method,
+    headers,
+    signal: raw.signal,
+  };
+  if (raw.method !== 'GET' && raw.method !== 'HEAD' && raw.body !== null) {
+    init.body = raw.body;
+    init.duplex = 'half';
+  }
+  return new Request(url.toString(), init);
+};
+
+const buildPluginControlRoutesAuth = (c: AuthedContext): PluginControlRoutesAuth => {
+  const user = userFromContext(c);
+  return Object.freeze({
+    user: Object.freeze({
+      id: user.id,
+      username: user.username,
+      email: user.email,
+      isAdmin: user.isAdmin,
+    }),
+    authMethod: authMethodFromContext(c),
+    apiKeyId: c.get('apiKey')?.id ?? null,
+  });
 };
 
 const contentTypeForAssetPath = (assetPath: string): string => {
@@ -233,25 +286,20 @@ export const createPluginRoutes = (
   pluginManager: PluginManager,
   controlRoutesRegistry: PluginControlRoutesRegistry,
 ) => {
-  const extRouteCache = new Map<string, Hono<{ Variables: AuthVars }>>();
+  const wrappedSubApps = new WeakMap<PluginControlRoutesApp, DynamicSubAppDispatcher<PluginControlRoutesVars>>();
 
-  controlRoutesRegistry.subscribe(() => {
-    extRouteCache.clear();
-  });
-
-  const getOrCreatePluginExtApp = (pluginId: string): Hono<{ Variables: AuthVars }> | null => {
-    const factory = controlRoutesRegistry.get(pluginId);
-    if (factory === undefined) return null;
-
-    const cached = extRouteCache.get(pluginId);
+  const getOrWrapPluginExtDispatcher = (
+    app: PluginControlRoutesApp,
+  ): DynamicSubAppDispatcher<PluginControlRoutesVars> => {
+    const cached = wrappedSubApps.get(app);
     if (cached !== undefined) return cached;
 
-    const subApp = wrapDynamicSubApp(factory(), {
+    const dispatch = wrapDynamicSubApp<PluginControlRoutesVars>(app, {
       mountPath: '/',
       getPath: stripPluginExtPath,
     });
-    extRouteCache.set(pluginId, subApp);
-    return subApp;
+    wrappedSubApps.set(app, dispatch);
+    return dispatch;
   };
 
   const handlePluginExtRequest = async (c: AuthedContext<'/:id/ext' | '/:id/ext/*'>) => {
@@ -281,11 +329,22 @@ export const createPluginRoutes = (
       { controlRoutes: [pluginId] },
       () => bindings,
       async () => {
-        const subApp = getOrCreatePluginExtApp(pluginId);
-        if (subApp === null) {
+        const entry = controlRoutesRegistry.get(pluginId);
+        if (entry === undefined) {
           return c.json({ error: `Plugin "${pluginId}" control routes are unavailable.` }, 503);
         }
-        return await dispatchDynamicSubApp(c, subApp);
+        // Re-check auth against the activated entry inside the lease so an
+        // upgrade tightening `authenticated` -> `admin` cannot slip past the
+        // pre-lease check.
+        if (entry.auth === 'admin') {
+          const authError = adminDirectAuthError(c);
+          if (authError !== null) {
+            return c.json({ error: authError }, 403);
+          }
+        }
+        const dispatch = getOrWrapPluginExtDispatcher(entry.app);
+        const sanitizedReq = sanitizePluginExtRequest(c.req.raw);
+        return await dispatch(c, { auth: buildPluginControlRoutesAuth(c) }, sanitizedReq);
       },
     );
   };

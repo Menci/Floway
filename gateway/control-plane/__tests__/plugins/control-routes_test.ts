@@ -10,7 +10,7 @@ import {
   createPluginControlRoutesRegistry,
 } from '../../src/index.ts';
 import type { PluginControlRoutesFactory } from '../../src/plugins/control-routes-driver.ts';
-import { requestApp, setupAppTest, testUpstreamRegistry } from '../test-utils/app.ts';
+import { requestApp, setupAppTest, testControlPlaneApp, testUpstreamRegistry } from '../test-utils/app.ts';
 import {
   initPluginServerLoader,
   PluginManager,
@@ -21,9 +21,9 @@ import {
   createHostImport,
   HOST_CONTRACT_EPOCH,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
+  type PluginControlRoutesVars,
   type PluginServerContext,
 } from '@floway-dev/gateway-plugins-shared';
-import { userFromContext, type AuthVars } from '@floway-dev/gateway-runtime';
 import { createAppTestHarness } from '@floway-dev/gateway-runtime/testing';
 
 const utf8 = new TextEncoder();
@@ -120,9 +120,34 @@ const makeControlRoutesArchive = (
 };
 
 const createTestExtSubApp = (versionTag: string) =>
-  new Hono<{ Variables: AuthVars }>()
+  new Hono<{ Variables: PluginControlRoutesVars }>()
     .get('/', c => c.json({ hit: 'root', version: versionTag, path: c.req.path, q: c.req.query('q') ?? null }))
-    .get('/items', c => c.json({ hit: 'items', version: versionTag, username: userFromContext(c).username }))
+    .get('/items', c => c.json({ hit: 'items', version: versionTag, username: c.get('auth').user.username }))
+    .get('/inspect', c => {
+      const auth = c.get('auth');
+      const rawGet = c.get as (key: string) => unknown;
+      const headers: Record<string, string> = {};
+      c.req.raw.headers.forEach((value, name) => {
+        headers[name] = value;
+      });
+      return c.json({
+        envIsUndefined: c.env === undefined,
+        auth,
+        authFrozen: Object.isFrozen(auth),
+        userFrozen: Object.isFrozen(auth.user),
+        authKeys: Object.keys(auth).sort(),
+        userKeys: Object.keys(auth.user).sort(),
+        rawVars: {
+          user: rawGet('user') ?? null,
+          apiKey: rawGet('apiKey') ?? null,
+          sessionId: rawGet('sessionId') ?? null,
+          authMethod: rawGet('authMethod') ?? null,
+          clientSettings: rawGet('clientSettings') ?? null,
+        },
+        headers,
+        query: Object.fromEntries(new URL(c.req.url).searchParams.entries()),
+      });
+    })
     .get('/assets/:name', c => c.json({ hit: 'asset', name: c.req.param('name') }))
     .post('/echo', async c => c.json({ hit: 'echo', version: versionTag, body: await c.req.json() }))
     .get('/http-error', () => {
@@ -138,7 +163,7 @@ afterEach(() => {
 });
 
 describe('/api/plugins/:id/ext/* control-plane extension routes', () => {
-  test('enforces auth policies, strips base paths without param/asset collisions, propagates errors, and invalidates caches on upgrade/disable/uninstall', async () => {
+  test('enforces auth policies, sanitizes env/credentials/AuthVars, strips base paths, propagates errors, and invalidates caches on upgrade/disable/uninstall', async () => {
     const { repo, adminSession, adminKey } = await setupAppTest({ upstream: null });
 
     const nonAdminSession = (await repo.sessions.create(2, null)).id;
@@ -169,6 +194,7 @@ describe('/api/plugins/:id/ext/* control-plane extension routes', () => {
       dumpRetentionSeconds: null,
     });
 
+    const factoryCalls = new Map<string, number>();
     const loader: PluginServerLoader = {
       loadServerModule({ pluginId, source }) {
         const versionTag = source.includes('v2') ? 'v2' : 'v1';
@@ -176,7 +202,10 @@ describe('/api/plugins/:id/ext/* control-plane extension routes', () => {
           setup(ctx) {
             if (pluginId === 'acme.no-routes') return;
             if (pluginId === 'acme.broken') throw new Error('broken plugin setup');
-            (ctx as TestControlRoutesContext).registerControlRoutes(() => createTestExtSubApp(versionTag));
+            (ctx as TestControlRoutesContext).registerControlRoutes(() => {
+              factoryCalls.set(pluginId, (factoryCalls.get(pluginId) ?? 0) + 1);
+              return createTestExtSubApp(versionTag);
+            });
           },
         });
       },
@@ -198,6 +227,7 @@ describe('/api/plugins/:id/ext/* control-plane extension routes', () => {
     expect((await install(makeControlRoutesArchive('acme.user-ext', { auth: 'authenticated' }))).status).toBe(201);
     expect((await install(makeControlRoutesArchive('acme.no-routes', { omitControlRoutes: true }))).status).toBe(201);
     expect((await install(makeControlRoutesArchive('acme.broken'))).status).toBe(201);
+    expect(factoryCalls.get('acme.admin-ext')).toBe(1);
 
     expect((await requestApp('/api/plugins/acme.admin-ext/ext/items', {})).status).toBe(401);
 
@@ -223,24 +253,123 @@ describe('/api/plugins/:id/ext/* control-plane extension routes', () => {
     });
     expect(adminSessionRes.status).toBe(200);
     expect(await adminSessionRes.json()).toEqual({ hit: 'items', version: 'v1', username: 'admin' });
+    expect(factoryCalls.get('acme.admin-ext')).toBe(1);
 
-    const adminKeyRes = await requestApp('/api/plugins/acme.admin-ext/ext/items', {
+    // Inspect sanitization under `auth: 'admin'` with explicit Worker-style `env`,
+    // every credential header, and `?key=` query parameter.
+    const adminInspectRes = await testControlPlaneApp.fetch(
+      new Request('http://localhost/api/plugins/acme.admin-ext/ext/inspect?key=secret-qp&trace=ok', {
+        headers: {
+          'x-floway-session': adminSession,
+          'x-floway-admin-key': adminKey,
+          authorization: 'Bearer secret-bearer',
+          'proxy-authorization': 'Basic c2VjcmV0',
+          'x-api-key': adminApiKey,
+          'x-goog-api-key': 'goog-secret',
+          'api-key': 'azure-secret',
+          cookie: 'sid=super-secret',
+          'x-trace-id': 'trace-admin-1',
+        },
+      }),
+      { SECRET_BINDING: 'must-not-leak', ADMIN_KEY: adminKey },
+    );
+    expect(adminInspectRes.status).toBe(200);
+    expect(await adminInspectRes.json()).toEqual({
+      envIsUndefined: true,
+      auth: {
+        user: { id: 1, username: 'admin', email: null, isAdmin: true },
+        authMethod: 'session',
+        apiKeyId: null,
+      },
+      authFrozen: true,
+      userFrozen: true,
+      authKeys: ['apiKeyId', 'authMethod', 'user'],
+      userKeys: ['email', 'id', 'isAdmin', 'username'],
+      rawVars: {
+        user: null,
+        apiKey: null,
+        sessionId: null,
+        authMethod: null,
+        clientSettings: null,
+      },
+      headers: { 'x-trace-id': 'trace-admin-1' },
+      query: { trace: 'ok' },
+    });
+
+    // Inspect sanitization under `auth: 'admin'` with `x-floway-admin-key`.
+    const adminKeyInspectRes = await requestApp('/api/plugins/acme.admin-ext/ext/inspect', {
       headers: { 'x-floway-admin-key': adminKey },
     });
-    expect(adminKeyRes.status).toBe(200);
-    expect(await adminKeyRes.json()).toEqual({ hit: 'items', version: 'v1', username: 'admin' });
-
-    const nonAdminRes = await requestApp('/api/plugins/acme.user-ext/ext/items', {
-      headers: { 'x-floway-session': nonAdminSession },
+    expect(adminKeyInspectRes.status).toBe(200);
+    expect(await adminKeyInspectRes.json()).toMatchObject({
+      envIsUndefined: true,
+      auth: {
+        user: { id: 1, username: 'admin', email: null, isAdmin: true },
+        authMethod: 'admin-key',
+        apiKeyId: null,
+      },
+      headers: {},
     });
-    expect(nonAdminRes.status).toBe(200);
-    expect(await nonAdminRes.json()).toEqual({ hit: 'items', version: 'v1', username: 'tester' });
 
-    const userKeyRes = await requestApp('/api/plugins/acme.user-ext/ext/items', {
-      headers: { 'x-api-key': userApiKey },
+    // Inspect sanitization under `auth: 'authenticated'` with non-admin session & API key via `?key=`.
+    const nonAdminInspectRes = await requestApp('/api/plugins/acme.user-ext/ext/inspect?keep=1&key=drop-me', {
+      headers: {
+        'x-floway-session': nonAdminSession,
+        cookie: 'session=secret',
+        'x-trace-id': 'trace-user-1',
+      },
     });
-    expect(userKeyRes.status).toBe(200);
-    expect(await userKeyRes.json()).toEqual({ hit: 'items', version: 'v1', username: 'tester' });
+    expect(nonAdminInspectRes.status).toBe(200);
+    expect(await nonAdminInspectRes.json()).toEqual({
+      envIsUndefined: true,
+      auth: {
+        user: { id: 2, username: 'tester', email: null, isAdmin: false },
+        authMethod: 'session',
+        apiKeyId: null,
+      },
+      authFrozen: true,
+      userFrozen: true,
+      authKeys: ['apiKeyId', 'authMethod', 'user'],
+      userKeys: ['email', 'id', 'isAdmin', 'username'],
+      rawVars: {
+        user: null,
+        apiKey: null,
+        sessionId: null,
+        authMethod: null,
+        clientSettings: null,
+      },
+      headers: { 'x-trace-id': 'trace-user-1' },
+      query: { keep: '1' },
+    });
+
+    const userKeyQueryRes = await testControlPlaneApp.fetch(
+      new Request(`http://localhost/api/plugins/acme.user-ext/ext/inspect?key=${encodeURIComponent(userApiKey)}&view=summary`, {
+        headers: { 'x-trace-id': 'trace-key-1' },
+      }),
+      { SECRET_BINDING: 'must-not-leak' },
+    );
+    expect(userKeyQueryRes.status).toBe(200);
+    expect(await userKeyQueryRes.json()).toEqual({
+      envIsUndefined: true,
+      auth: {
+        user: { id: 2, username: 'tester', email: null, isAdmin: false },
+        authMethod: 'api-key',
+        apiKeyId: 'key_user_ext',
+      },
+      authFrozen: true,
+      userFrozen: true,
+      authKeys: ['apiKeyId', 'authMethod', 'user'],
+      userKeys: ['email', 'id', 'isAdmin', 'username'],
+      rawVars: {
+        user: null,
+        apiKey: null,
+        sessionId: null,
+        authMethod: null,
+        clientSettings: null,
+      },
+      headers: { 'x-trace-id': 'trace-key-1' },
+      query: { view: 'summary' },
+    });
 
     const rootRes = await requestApp('/api/plugins/acme.admin-ext/ext?q=bare', {
       headers: { 'x-floway-session': adminSession },
@@ -304,11 +433,13 @@ describe('/api/plugins/:id/ext/* control-plane extension routes', () => {
     expect(brokenRes.status).toBe(503);
 
     expect((await install(makeControlRoutesArchive('acme.admin-ext', { version: '2.0.0', tag: 'v2' }))).status).toBe(200);
+    expect(factoryCalls.get('acme.admin-ext')).toBe(2);
     const upgradedRes = await requestApp('/api/plugins/acme.admin-ext/ext/items', {
       headers: { 'x-floway-session': adminSession },
     });
     expect(upgradedRes.status).toBe(200);
     expect(await upgradedRes.json()).toEqual({ hit: 'items', version: 'v2', username: 'admin' });
+    expect(factoryCalls.get('acme.admin-ext')).toBe(2);
 
     expect((await requestApp('/api/plugins/acme.admin-ext', {
       method: 'PATCH',
@@ -331,11 +462,15 @@ describe('/api/plugins/:id/ext/* control-plane extension routes', () => {
     })).status).toBe(404);
   });
 
-  test('in lazy mode, enforces auth BEFORE activating plugin and leases only the requested plugin', async () => {
+  test('in lazy mode with maxActiveServerPlugins: 1, enforces auth pre-lease, invokes factory once per activation, evicts LRU, re-activates cleanly, and re-checks auth upgrade TOCTOU inside lease', async () => {
     const lazyControlRoutesRegistry = createPluginControlRoutesRegistry();
     const lazyManager = new PluginManager(
       [new ControlRoutesPluginDriver(lazyControlRoutesRegistry)],
-      { hostImport: createHostImport({}), activationMode: 'lazy' },
+      {
+        hostImport: createHostImport({}),
+        activationMode: 'lazy',
+        maxActiveServerPlugins: 1,
+      },
     );
     const lazyHarness = createAppTestHarness({
       app: createControlPlaneApp(testUpstreamRegistry, lazyManager, lazyControlRoutesRegistry),
@@ -346,13 +481,16 @@ describe('/api/plugins/:id/ext/* control-plane extension routes', () => {
     });
 
     const loadedIds: string[] = [];
+    const factoryCalls = new Map<string, number>();
     const loadSpy = vi.fn<PluginServerLoader['loadServerModule']>(({ pluginId }) => {
       loadedIds.push(pluginId);
       return Promise.resolve({
         setup(ctx) {
-          (ctx as TestControlRoutesContext).registerControlRoutes(
-            () => new Hono().get('/who', c => c.json({ pluginId })),
-          );
+          (ctx as TestControlRoutesContext).registerControlRoutes(() => {
+            factoryCalls.set(pluginId, (factoryCalls.get(pluginId) ?? 0) + 1);
+            return new Hono<{ Variables: PluginControlRoutesVars }>().get('/who', c =>
+              c.json({ pluginId, user: c.get('auth').user.username }));
+          });
         },
       });
     });
@@ -372,11 +510,12 @@ describe('/api/plugins/:id/ext/* control-plane extension routes', () => {
       });
 
     expect((await install(makeControlRoutesArchive('lazy.alpha'))).status).toBe(201);
-    expect((await install(makeControlRoutesArchive('lazy.beta'))).status).toBe(201);
+    expect((await install(makeControlRoutesArchive('lazy.beta', { auth: 'authenticated' }))).status).toBe(201);
     expect(lazyManager.getActiveServerPluginIdsForTesting()).toEqual([]);
 
     // Lazy install invokes loadServerModule during preflight without activating the plugin.
     loadedIds.length = 0;
+    factoryCalls.clear();
     loadSpy.mockClear();
 
     const nonAdminRes = await lazyHarness.requestApp('/api/plugins/lazy.alpha/ext/who', {
@@ -386,15 +525,73 @@ describe('/api/plugins/:id/ext/* control-plane extension routes', () => {
     expect(loadSpy).not.toHaveBeenCalled();
     expect(lazyManager.getActiveServerPluginIdsForTesting()).toEqual([]);
 
-    const alphaRes = await lazyHarness.requestApp('/api/plugins/lazy.alpha/ext/who', {
+    // Activate alpha -> single factory() call across activation and warm hit.
+    const alphaRes1 = await lazyHarness.requestApp('/api/plugins/lazy.alpha/ext/who', {
       headers: { 'x-floway-session': adminSession },
     });
-    expect(alphaRes.status).toBe(200);
-    expect(await alphaRes.json()).toEqual({ pluginId: 'lazy.alpha' });
+    expect(alphaRes1.status).toBe(200);
+    expect(await alphaRes1.json()).toEqual({ pluginId: 'lazy.alpha', user: 'admin' });
     expect(loadedIds).toEqual(['lazy.alpha']);
+    expect(factoryCalls.get('lazy.alpha')).toBe(1);
     expect(lazyManager.getActiveServerPluginIdsForTesting()).toEqual(['lazy.alpha']);
-    expect(lazyControlRoutesRegistry.get('lazy.alpha')).toBeDefined();
+
+    const alphaRes2 = await lazyHarness.requestApp('/api/plugins/lazy.alpha/ext/who', {
+      headers: { 'x-floway-session': adminSession },
+    });
+    expect(alphaRes2.status).toBe(200);
+    expect(factoryCalls.get('lazy.alpha')).toBe(1);
+
+    // Activate beta -> LRU evicts alpha because maxActiveServerPlugins === 1.
+    const betaRes = await lazyHarness.requestApp('/api/plugins/lazy.beta/ext/who', {
+      headers: { 'x-floway-session': nonAdminSession },
+    });
+    expect(betaRes.status).toBe(200);
+    expect(await betaRes.json()).toEqual({ pluginId: 'lazy.beta', user: 'tester' });
+    expect(factoryCalls.get('lazy.beta')).toBe(1);
+    expect(lazyManager.getActiveServerPluginIdsForTesting()).toEqual(['lazy.beta']);
+    expect(lazyControlRoutesRegistry.get('lazy.alpha')).toBeUndefined();
+    expect(lazyControlRoutesRegistry.get('lazy.beta')).toBeDefined();
+
+    // Re-activate alpha -> evicts beta and re-instantiates alpha once cleanly.
+    const alphaRes3 = await lazyHarness.requestApp('/api/plugins/lazy.alpha/ext/who', {
+      headers: { 'x-floway-session': adminSession },
+    });
+    expect(alphaRes3.status).toBe(200);
+    expect(await alphaRes3.json()).toEqual({ pluginId: 'lazy.alpha', user: 'admin' });
+    expect(factoryCalls.get('lazy.alpha')).toBe(2);
+    expect(lazyManager.getActiveServerPluginIdsForTesting()).toEqual(['lazy.alpha']);
     expect(lazyControlRoutesRegistry.get('lazy.beta')).toBeUndefined();
+
+    // Simulate an `authenticated -> admin` upgrade racing between pre-lease
+    // `getEnabledManifest()` and `withPluginLease()` activation.
+    let betaHandlerCalled = false;
+    let betaV2Activated = false;
+    const origGetEnabledManifest = lazyManager.getEnabledManifest.bind(lazyManager);
+    const manifestSpy = vi.spyOn(lazyManager, 'getEnabledManifest').mockImplementationOnce(async (id, r) => {
+      const m = await origGetEnabledManifest(id, r);
+      expect(id).toBe('lazy.beta');
+      const upgraded = await install(makeControlRoutesArchive('lazy.beta', { version: '2.0.0', auth: 'admin', tag: 'v2' }));
+      expect(upgraded.status).toBe(200);
+      loadSpy.mockImplementationOnce(({ pluginId }) => Promise.resolve({
+        setup(ctx) {
+          betaV2Activated = true;
+          (ctx as TestControlRoutesContext).registerControlRoutes(() =>
+            new Hono().get('/who', c => {
+              betaHandlerCalled = true;
+              return c.json({ pluginId });
+            }));
+        },
+      }));
+      return m;
+    });
+
+    const raceRes = await lazyHarness.requestApp('/api/plugins/lazy.beta/ext/who', {
+      headers: { 'x-floway-session': nonAdminSession },
+    });
+    manifestSpy.mockRestore();
+    expect(betaV2Activated).toBe(true);
+    expect(raceRes.status).toBe(403);
+    expect(betaHandlerCalled).toBe(false);
 
     lazyManager.resetForTesting();
   });

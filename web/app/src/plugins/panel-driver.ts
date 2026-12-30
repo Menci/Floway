@@ -10,11 +10,9 @@ import type {
   PluginDiagnosticItem,
   PluginPanelProps,
 } from '@floway-dev/gateway-plugins-shared';
-import { refreshTranslations } from '@floway-dev/web-i18n';
+import { pluginLocaleNamespace, refreshTranslations } from '@floway-dev/web-i18n';
 
 export type PluginPanelComponent = ComponentType<PluginPanelProps>;
-
-export const pluginLocaleNamespace = (pluginId: string): string => `plugin:${pluginId}`;
 
 type PluginPanelEntry =
   | {

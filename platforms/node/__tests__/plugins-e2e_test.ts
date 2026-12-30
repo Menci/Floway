@@ -558,12 +558,26 @@ describe('Node plugin system end-to-end', () => {
     ]);
   });
 
-  test('compiles and executes a standard-tier plugin declaring controlRoutes + panel backed by ctx.kv end-to-end', { timeout: 30_000 }, async () => {
+  test('compiles and executes a standard-tier plugin declaring controlRoutes + panel backed by ctx.kv with credential/env isolation and CAS conflicts', { timeout: 30_000 }, async () => {
     const cacheDir = await makeTempDir('floway-e2e-ext-cache-');
     const pluginDir = await makeTempDir('floway-e2e-ext-src-');
+    const userExtDir = await makeTempDir('floway-e2e-user-ext-src-');
 
     initPluginServerLoader(createNodePluginServerLoader(cacheDir));
-    const { adminKey, adminSession } = await harness.setupAppTest({ upstream: null });
+    const { repo, adminKey, adminSession } = await harness.setupAppTest({ upstream: null });
+    const nonAdminApiKey = 'raw_node_e2e_user_key';
+    await repo.apiKeys.save({
+      id: 'key_node_e2e_user',
+      userId: 2,
+      name: 'Node E2E User Key',
+      key: nonAdminApiKey,
+      serverSecret: '44'.repeat(32),
+      createdAt: '2026-12-01T00:00:00.000Z',
+      upstreamIds: null,
+      enabled: true,
+      deletedAt: null,
+      dumpRetentionSeconds: null,
+    });
 
     await mkdir(join(pluginDir, 'src/server'), { recursive: true });
     await mkdir(join(pluginDir, 'src/web/locales'), { recursive: true });
@@ -573,13 +587,13 @@ describe('Node plugin system end-to-end', () => {
       [
         "import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';",
         'export default defineFlowayPlugin({',
-        "  id: 'acme.counter-panel',",
-        "  name: 'Acme Counter',",
+        "  id: 'acme.ops-console',",
+        "  name: 'Acme Ops Console',",
         "  version: '1.0.0',",
-        "  description: 'Counter panel backed by KV storage',",
+        "  description: 'Ops console backed by scoped KV storage',",
         '  contributions: {',
         '    controlRoutes: {},',
-        "    panel: { title: 'Counter' },",
+        "    panel: { title: 'Ops Console' },",
         '  },',
         "  server: { entry: './src/server/index.ts' },",
         '  web: {',
@@ -599,19 +613,41 @@ describe('Node plugin system end-to-end', () => {
       join(pluginDir, 'src/server/index.ts'),
       [
         "import { Hono } from 'hono';",
-        "import type { ControlRoutesPluginContext } from '@floway-dev/plugin-sdk';",
+        "import type { ControlRoutesPluginContext, PluginControlRoutesVars } from '@floway-dev/plugin-sdk';",
         '',
         'export const setup = (ctx: ControlRoutesPluginContext): void => {',
         '  ctx.registerControlRoutes(() =>',
-        '    new Hono()',
-        "      .get('/', async c => {",
-        "        const entry = await ctx.kv.get<number>('counter');",
-        '        return c.json({ count: entry?.value ?? 0 });',
+        '    new Hono<{ Variables: PluginControlRoutesVars }>()',
+        "      .get('/inspect', c => {",
+        "        const auth = c.get('auth');",
+        '        const rawGet = c.get as (key: string) => unknown;',
+        '        const headers: Record<string, string> = {};',
+        '        c.req.raw.headers.forEach((value, name) => { headers[name] = value; });',
+        '        return c.json({',
+        '          envIsUndefined: c.env === undefined,',
+        '          auth,',
+        '          authFrozen: Object.isFrozen(auth),',
+        '          userFrozen: Object.isFrozen(auth.user),',
+        '          rawVars: {',
+        "            user: rawGet('user') ?? null,",
+        "            apiKey: rawGet('apiKey') ?? null,",
+        "            sessionId: rawGet('sessionId') ?? null,",
+        '          },',
+        '          headers,',
+        '          query: Object.fromEntries(new URL(c.req.url).searchParams.entries()),',
+        '        });',
         '      })',
-        "      .post('/increment', async c => {",
-        '        const body = await c.req.json<{ delta?: number }>().catch(() => ({}));',
-        '        const count = await ctx.kv.increment(\'counter\', body.delta ?? 1);',
-        '        return c.json({ count });',
+        "      .get('/note', async c => {",
+        "        const entry = await ctx.kv.get<{ text: string }>('note');",
+        '        return c.json(entry ? { text: entry.value.text, version: entry.version } : { text: null, version: 0 });',
+        '      })',
+        "      .post('/note', async c => {",
+        '        const body = await c.req.json<{ text: string; expectedVersion?: number }>();',
+        '        const res = body.expectedVersion === undefined || body.expectedVersion === 0',
+        "          ? await ctx.kv.setIfAbsent('note', { text: body.text })",
+        "          : await ctx.kv.compareAndSet('note', body.expectedVersion, { text: body.text });",
+        "        if (!res.ok) return c.json({ error: 'CAS conflict' }, 409);",
+        '        return c.json({ version: res.version }, 201);',
         '      }),',
         '  );',
         '};',
@@ -622,74 +658,206 @@ describe('Node plugin system end-to-end', () => {
 
     await writeFile(
       join(pluginDir, 'src/web/locales/en.ts'),
-      "export default { countLabel: 'Current count' } as const;\n",
+      "export default { countLabel: 'Operations Note' } as const;\n",
       'utf8',
     );
     await writeFile(
       join(pluginDir, 'src/web/locales/zh-Hans.ts'),
-      "export default { countLabel: '当前计数' } as const;\n",
+      "export default { countLabel: '运维备注' } as const;\n",
       'utf8',
     );
     await writeFile(
       join(pluginDir, 'src/web/index.tsx'),
       [
         "import type { PanelWebPluginContext, PluginPanelProps } from '@floway-dev/plugin-sdk';",
+        "import { createTypedTranslation, pluginLocaleNamespace, type FlattenCatalog } from '@floway-dev/web-i18n';",
+        "import type localeEn from './locales/en.ts';",
         '',
-        'function CounterPanel({ pluginId, apiBase, t }: PluginPanelProps) {',
-        '  return <div data-plugin-id={pluginId} data-api-base={apiBase}>{t(\'countLabel\')}</div>;',
+        "const { useTranslation } = createTypedTranslation<FlattenCatalog<typeof localeEn>>(pluginLocaleNamespace('acme.ops-console'));",
+        '',
+        'function OpsPanel({ pluginId, apiBase }: PluginPanelProps) {',
+        '  const { t } = useTranslation();',
+        "  return <div data-plugin-id={pluginId} data-api-base={apiBase}>{t('countLabel')}</div>;",
         '}',
         '',
         'export const setup = (ctx: PanelWebPluginContext): void => {',
-        '  ctx.registerPanel(CounterPanel);',
+        '  ctx.registerPanel(OpsPanel);',
         '};',
         '',
       ].join('\n'),
       'utf8',
     );
 
-    const built = await buildPluginArchive({
-      configPath: join(pluginDir, 'floway.plugin.ts'),
-      writeArchive: false,
-    });
+    // Also compile an `auth: 'authenticated'` plugin to verify sanitized API-key auth.
+    await mkdir(join(userExtDir, 'src/server'), { recursive: true });
+    await writeFile(
+      join(userExtDir, 'floway.plugin.ts'),
+      [
+        "import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';",
+        'export default defineFlowayPlugin({',
+        "  id: 'acme.user-whoami',",
+        "  name: 'Acme User Whoami',",
+        "  version: '1.0.0',",
+        "  contributions: { controlRoutes: { auth: 'authenticated' } },",
+        "  server: { entry: './src/server/index.ts' },",
+        '});',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    await writeFile(
+      join(userExtDir, 'src/server/index.ts'),
+      [
+        "import { Hono } from 'hono';",
+        "import type { ControlRoutesPluginContext, PluginControlRoutesVars } from '@floway-dev/plugin-sdk';",
+        'export const setup = (ctx: ControlRoutesPluginContext): void => {',
+        '  ctx.registerControlRoutes(() =>',
+        "    new Hono<{ Variables: PluginControlRoutesVars }>().get('/whoami', c =>",
+        '      c.json({',
+        '        envIsUndefined: c.env === undefined,',
+        "        auth: c.get('auth'),",
+        "        authFrozen: Object.isFrozen(c.get('auth')),",
+        "        hasKeyQuery: new URL(c.req.url).searchParams.has('key'),",
+        "        hasAuthHeader: c.req.header('authorization') !== undefined,",
+        "        hasCookieHeader: c.req.header('cookie') !== undefined,",
+        '      })));',
+        '};',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+
+    const [built, userBuilt] = await Promise.all([
+      buildPluginArchive({ configPath: join(pluginDir, 'floway.plugin.ts'), writeArchive: false }),
+      buildPluginArchive({ configPath: join(userExtDir, 'floway.plugin.ts'), writeArchive: false }),
+    ]);
     expect(built.manifest.contributions.controlRoutes).toEqual({ auth: 'admin' });
-    expect(built.manifest.contributions.panel).toEqual({ title: 'Counter' });
+    expect(built.manifest.contributions.panel).toEqual({ title: 'Ops Console' });
 
     const installRes = await uploadPluginOctetStream(adminKey, built.archiveBytes);
     expect(installRes.status).toBe(201);
     const report = await installRes.json() as PluginRuntimeReport;
     expect(report.status).toBe('active');
-    expect(report.serverStatus).toBe('active');
-    expect(report.webStatus).toBe('compatible');
     expect(report.diagnostics).toEqual([]);
+    expect((await uploadPluginOctetStream(adminKey, userBuilt.archiveBytes)).status).toBe(201);
 
-    const initialRes = await harness.requestApp('/api/plugins/acme.counter-panel/ext', {
-      headers: { 'x-floway-session': adminSession },
+    // 1. Credential / c.env / AuthVars isolation on compiled Node plugin (admin session).
+    const inspectRes = await app.fetch(
+      new Request('http://localhost/api/plugins/acme.ops-console/ext/inspect?key=secret-qp&q=1', {
+        headers: {
+          'x-floway-session': adminSession,
+          'x-floway-admin-key': adminKey,
+          authorization: 'Bearer secret-bearer',
+          cookie: 'sid=secret-cookie',
+          'x-trace-id': 'node-e2e',
+        },
+      }),
+      { SECRET_ENV: 'must-not-leak' },
+    );
+    expect(inspectRes.status).toBe(200);
+    expect(await inspectRes.json()).toEqual({
+      envIsUndefined: true,
+      auth: {
+        user: { id: 1, username: 'admin', email: null, isAdmin: true },
+        authMethod: 'session',
+        apiKeyId: null,
+      },
+      authFrozen: true,
+      userFrozen: true,
+      rawVars: { user: null, apiKey: null, sessionId: null },
+      headers: { 'x-trace-id': 'node-e2e' },
+      query: { q: '1' },
     });
-    expect(initialRes.status).toBe(200);
-    expect(await initialRes.json()).toEqual({ count: 0 });
 
-    const inc1 = await harness.requestApp('/api/plugins/acme.counter-panel/ext/increment', {
+    // 2. Sanitized `auth: 'authenticated'` via `?key=` API key auth.
+    const whoamiRes = await app.fetch(
+      new Request(`http://localhost/api/plugins/acme.user-whoami/ext/whoami?key=${encodeURIComponent(nonAdminApiKey)}`, {
+        headers: {
+          authorization: 'Bearer leaked-bearer',
+          cookie: 'sid=leaked-cookie',
+        },
+      }),
+      { SECRET_ENV: 'must-not-leak' },
+    );
+    expect(whoamiRes.status).toBe(200);
+    expect(await whoamiRes.json()).toEqual({
+      envIsUndefined: true,
+      auth: {
+        user: { id: 2, username: 'tester', email: null, isAdmin: false },
+        authMethod: 'api-key',
+        apiKeyId: 'key_node_e2e_user',
+      },
+      authFrozen: true,
+      hasKeyQuery: false,
+      hasAuthHeader: false,
+      hasCookieHeader: false,
+    });
+
+    // 3. setIfAbsent + compareAndSet CAS conflict (409) round-trip.
+    const createNote = await harness.requestApp('/api/plugins/acme.ops-console/ext/note', {
       method: 'POST',
       headers: { 'x-floway-session': adminSession, 'content-type': 'application/json' },
-      body: JSON.stringify({ delta: 3 }),
+      body: JSON.stringify({ text: 'v1' }),
     });
-    expect(inc1.status).toBe(200);
-    expect(await inc1.json()).toEqual({ count: 3 });
+    expect(createNote.status).toBe(201);
+    expect(await createNote.json()).toEqual({ version: 1 });
 
-    const readAfter = await harness.requestApp('/api/plugins/acme.counter-panel/ext/', {
+    const dupCreate = await harness.requestApp('/api/plugins/acme.ops-console/ext/note', {
+      method: 'POST',
+      headers: { 'x-floway-session': adminSession, 'content-type': 'application/json' },
+      body: JSON.stringify({ text: 'dup' }),
+    });
+    expect(dupCreate.status).toBe(409);
+
+    const casConflict = await harness.requestApp('/api/plugins/acme.ops-console/ext/note', {
+      method: 'POST',
+      headers: { 'x-floway-session': adminSession, 'content-type': 'application/json' },
+      body: JSON.stringify({ text: 'stale', expectedVersion: 99 }),
+    });
+    expect(casConflict.status).toBe(409);
+
+    const casOk = await harness.requestApp('/api/plugins/acme.ops-console/ext/note', {
+      method: 'POST',
+      headers: { 'x-floway-session': adminSession, 'content-type': 'application/json' },
+      body: JSON.stringify({ text: 'v2', expectedVersion: 1 }),
+    });
+    expect(casOk.status).toBe(201);
+    expect(await casOk.json()).toEqual({ version: 2 });
+
+    const readAfter = await harness.requestApp('/api/plugins/acme.ops-console/ext/note', {
       headers: { 'x-floway-session': adminSession },
     });
     expect(readAfter.status).toBe(200);
-    expect(await readAfter.json()).toEqual({ count: 3 });
+    expect(await readAfter.json()).toEqual({ text: 'v2', version: 2 });
 
+    // 4. Compiled web bundle + locale assets served from `/api/plugins/:id/:sha256/assets/...`.
     const webRuntimeRes = await harness.requestApp('/api/plugins/web-runtime', {
       headers: { 'x-floway-session': adminSession },
     });
     expect(webRuntimeRes.status).toBe(200);
     const webRuntime = await webRuntimeRes.json() as PluginWebRuntimeResponse;
-    const webEntry = webRuntime.plugins.find(p => p.id === 'acme.counter-panel');
-    expect(webEntry?.contributions.panel).toEqual({ title: 'Counter' });
+    const webEntry = webRuntime.plugins.find(p => p.id === 'acme.ops-console');
+    expect(webEntry?.contributions.panel).toEqual({ title: 'Ops Console' });
     expect(webEntry?.contributions.controlRoutes).toEqual({ auth: 'admin' });
     expect(webEntry?.entryUrl).toBeTruthy();
+
+    const bundleRes = await harness.requestApp(webEntry!.entryUrl!, {
+      headers: { 'x-floway-session': adminSession },
+    });
+    expect(bundleRes.status).toBe(200);
+    expect(bundleRes.headers.get('content-type')).toContain('text/javascript');
+    expect(await bundleRes.text()).toContain('pluginLocaleNamespace');
+
+    const enLocaleRes = await harness.requestApp(webEntry!.localeUrls.en!, {
+      headers: { 'x-floway-session': adminSession },
+    });
+    expect(enLocaleRes.status).toBe(200);
+    expect(await enLocaleRes.json()).toEqual({ countLabel: 'Operations Note' });
+
+    const zhLocaleRes = await harness.requestApp(webEntry!.localeUrls['zh-Hans']!, {
+      headers: { 'x-floway-session': adminSession },
+    });
+    expect(zhLocaleRes.status).toBe(200);
+    expect(await zhLocaleRes.json()).toEqual({ countLabel: '运维备注' });
   });
 });

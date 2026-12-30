@@ -1,6 +1,6 @@
 # `@floway-dev/plugin-sdk`
 
-SDK, host ABI fingerprint generator, offline archive verifier, scaffolder, self-hosted SDK packager, and Vite 8 / Rolldown `.flwplg` bundler for Floway upstream plugins.
+SDK, host ABI fingerprint generator, offline archive verifier, scaffolder, self-hosted SDK packager, and Vite 8 / Rolldown `.flwplg` bundler for Floway plugins.
 
 ## Core Architectural Invariant
 
@@ -82,8 +82,12 @@ import {
   type PluginBaseContext,
   type PluginControlRoutesAppLike,
   type PluginControlRoutesAuth,
+  type PluginControlRoutesAuthMethod,
+  type PluginControlRoutesAuthPolicy,
   type PluginControlRoutesContribution,
   type PluginControlRoutesFactory,
+  type PluginControlRoutesUser,
+  type PluginControlRoutesVars,
   type PluginFileEntry,
   type PluginFileMetadata,
   type PluginFileStore,

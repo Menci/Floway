@@ -32,8 +32,8 @@ import { accessRecordBody, upstreamMetricsQuery, upstreamOptionsQuery, authLogin
 import { getWebSearchConfigRoute, putWebSearchConfigRoute, testWebSearchConfigRoute } from './search-config/routes.ts';
 import { webSearchUsage } from './search-usage/routes.ts';
 import {
-  dispatchDynamicSubApp,
   wrapDynamicSubApp,
+  type DynamicSubAppDispatcher,
 } from './shared/dynamic-subapp.ts';
 import { saveUpstream } from './shared/save-upstreams.ts';
 import { getSingleSignOn, putSingleSignOn, testSingleSignOn } from './single-sign-on/routes.ts';
@@ -81,6 +81,14 @@ const upstreamKindActionSubPath = (pathname: string): string | null => {
   return slashIndex <= prefix.length ? null : pathname.slice(slashIndex);
 };
 
+const extractAuthVars = (c: AuthedContext): AuthVars => ({
+  apiKey: c.get('apiKey'),
+  user: c.get('user'),
+  sessionId: c.get('sessionId'),
+  authMethod: c.get('authMethod'),
+  clientSettings: c.get('clientSettings'),
+});
+
 // Dispatches `/api/upstreams/:kind/*` dynamically from a cache invalidated
 // synchronously on registry changes so plugin-provided and plugin-overridden
 // action routes take effect immediately and evicted plugins release their
@@ -92,7 +100,7 @@ const createDynamicUpstreamActionRoutes = <Registrations extends readonly AnyUps
 ) => {
   const actionRouteCache = new Map<string, {
     readonly inner: Hono<{ Variables: AuthVars }>;
-    readonly subApp: Hono<{ Variables: AuthVars }>;
+    readonly dispatch: DynamicSubAppDispatcher<AuthVars>;
   }>();
 
   registry.subscribe(() => {
@@ -112,7 +120,7 @@ const createDynamicUpstreamActionRoutes = <Registrations extends readonly AnyUps
     // parsed as Hono route parameter syntax.
     const entry = {
       inner,
-      subApp: wrapDynamicSubApp(inner, {
+      dispatch: wrapDynamicSubApp<AuthVars>(inner, {
         mountPath: `${UPSTREAMS_API_BASE_PATH}/:kind`,
       }),
     };
@@ -141,7 +149,7 @@ const createDynamicUpstreamActionRoutes = <Registrations extends readonly AnyUps
           const hasMatchedRoute = matches.some(([[, route]]) => route.method !== 'ALL' || route.path !== '/*');
           if (!hasMatchedRoute) return null;
 
-          return await dispatchDynamicSubApp(c, entry.subApp);
+          return await entry.dispatch(c, extractAuthVars(c));
         },
       );
 

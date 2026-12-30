@@ -59,10 +59,10 @@ export const pluginUpstreamContributionSchema = z.object({
   overridesBuiltin: z.boolean().exactOptional(),
 }).strict();
 
-const pluginControlRoutesAuthSchema = z.enum(['admin', 'authenticated']);
+const pluginControlRoutesAuthPolicySchema = z.enum(['admin', 'authenticated']);
 
 const pluginControlRoutesContributionSchema = z.object({
-  auth: pluginControlRoutesAuthSchema.default('admin'),
+  auth: pluginControlRoutesAuthPolicySchema.default('admin'),
 }).strict();
 
 const pluginPanelContributionSchema = z.object({
@@ -170,12 +170,12 @@ export interface PluginUpstreamContribution {
   readonly displayName: string;
   readonly overridesBuiltin?: boolean;
 }
-export type PluginControlRoutesAuth = 'admin' | 'authenticated';
+export type PluginControlRoutesAuthPolicy = 'admin' | 'authenticated';
 export interface PluginControlRoutesContribution {
-  readonly auth: PluginControlRoutesAuth;
+  readonly auth: PluginControlRoutesAuthPolicy;
 }
 export interface PluginControlRoutesContributionInput {
-  readonly auth?: PluginControlRoutesAuth;
+  readonly auth?: PluginControlRoutesAuthPolicy;
 }
 export interface PluginPanelContribution {
   readonly title?: string;

@@ -41,19 +41,18 @@ describe('ControlRoutesPluginDriver & PluginControlRoutesRegistry', () => {
     driver = new ControlRoutesPluginDriver(registry);
   });
 
-  test('preflights without mutating registry, activates standard-tier Hono factory, notifies subscribers synchronously, and deactivates cleanly', () => {
-    const notifications = vi.fn<() => void>();
-    const unsubscribe = registry.subscribe(notifications);
-
+  test('preflights without mutating registry, invokes factory once per session, stores validated app + auth policy, and deactivates cleanly', () => {
     const manifest = makeManifest('acme.routes', { controlRoutes: { auth: 'admin' } });
-    const factory: PluginControlRoutesFactory = () => new Hono().get('/status', c => c.json({ ok: true }));
+    const appInstance = new Hono().get('/status', c => c.json({ ok: true }));
+    const preflightFactory = vi.fn<PluginControlRoutesFactory>(() => appInstance);
+    const activateFactory = vi.fn<PluginControlRoutesFactory>(() => appInstance);
 
-    const session = driver.createSetupSession(manifest.id, manifest);
-    const ctx: Record<string, unknown> = { pluginId: manifest.id };
-    session.attachContext(ctx);
-    (ctx as unknown as TestControlRoutesContext).registerControlRoutes(factory);
+    const preflightSession = driver.createSetupSession(manifest.id, manifest);
+    const preflightCtx: Record<string, unknown> = { pluginId: manifest.id };
+    preflightSession.attachContext(preflightCtx);
+    (preflightCtx as unknown as TestControlRoutesContext).registerControlRoutes(preflightFactory);
 
-    const preflight = session.preflight();
+    const preflight = preflightSession.preflight();
     expect(preflight).toEqual({
       hasDeclaredContributions: true,
       hasActiveContributions: true,
@@ -61,10 +60,15 @@ describe('ControlRoutesPluginDriver & PluginControlRoutesRegistry', () => {
       overlayChanged: false,
       diagnostics: [],
     });
+    expect(preflightFactory).toHaveBeenCalledTimes(1);
     expect(registry.get(manifest.id)).toBeUndefined();
-    expect(notifications).not.toHaveBeenCalled();
 
-    const activated = session.activate();
+    const activateSession = driver.createSetupSession(manifest.id, manifest);
+    const activateCtx: Record<string, unknown> = { pluginId: manifest.id };
+    activateSession.attachContext(activateCtx);
+    (activateCtx as unknown as TestControlRoutesContext).registerControlRoutes(activateFactory);
+
+    const activated = activateSession.activate();
     expect(activated).toEqual({
       hasDeclaredContributions: true,
       hasActiveContributions: true,
@@ -72,16 +76,12 @@ describe('ControlRoutesPluginDriver & PluginControlRoutesRegistry', () => {
       overlayChanged: true,
       diagnostics: [],
     });
-    expect(registry.get(manifest.id)).toBe(factory);
-    expect(notifications).toHaveBeenCalledTimes(1);
+    expect(activateFactory).toHaveBeenCalledTimes(1);
+    expect(registry.get(manifest.id)).toEqual({ app: appInstance, auth: 'admin' });
 
     expect(driver.deactivate(manifest.id)).toBe(true);
-    expect(notifications).toHaveBeenCalledTimes(2);
     expect(driver.deactivate(manifest.id)).toBe(false);
-    expect(notifications).toHaveBeenCalledTimes(2);
     expect(registry.get(manifest.id)).toBeUndefined();
-
-    unsubscribe();
   });
 
   test('throws on undeclared, duplicate, or non-function registerControlRoutes calls', () => {
@@ -154,7 +154,7 @@ describe('ControlRoutesPluginDriver & PluginControlRoutesRegistry', () => {
 
   test('clears stale route registration when a plugin removes contributions.controlRoutes on upgrade', () => {
     const pluginId = 'acme.upgrade';
-    registry.set(pluginId, () => new Hono());
+    registry.set(pluginId, { app: new Hono(), auth: 'admin' });
 
     const noRoutesManifest = makeManifest(pluginId, {});
     const session = driver.createSetupSession(pluginId, noRoutesManifest);

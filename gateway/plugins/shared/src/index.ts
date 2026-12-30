@@ -5,6 +5,12 @@ export {
   type HostCompatTable,
   type PluginCompatInput,
 } from './compat.ts';
+export type {
+  PluginControlRoutesAuth,
+  PluginControlRoutesAuthMethod,
+  PluginControlRoutesUser,
+  PluginControlRoutesVars,
+} from './control-routes.ts';
 export { HOST_COMPAT_TABLE } from './host-compat.generated.ts';
 export {
   createHostImport,
@@ -43,7 +49,7 @@ export {
   validatePluginContributionsSideEntries,
   type PluginContributions,
   type PluginContributionsInput,
-  type PluginControlRoutesAuth,
+  type PluginControlRoutesAuthPolicy,
   type PluginControlRoutesContribution,
   type PluginControlRoutesContributionInput,
   type PluginHostCompat,

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -106,6 +106,74 @@ describe('Cloudflare Workers sval plugin runtime (real workerd)', () => {
           });
           return ['crasher', Buffer.from(built.archiveBytes).toString('base64')] as const;
         })(),
+        (async () => {
+          const opsDir = join(directory, 'ops-console-plugin');
+          await mkdir(join(opsDir, 'src/server'), { recursive: true });
+          await writeFile(
+            join(opsDir, 'floway.plugin.ts'),
+            [
+              "import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';",
+              'export default defineFlowayPlugin({',
+              "  id: 'acme.ops-console',",
+              "  name: 'Acme Ops Console',",
+              "  version: '1.0.0',",
+              "  contributions: { controlRoutes: { auth: 'admin' } },",
+              "  server: { entry: './src/server/index.ts' },",
+              '});',
+              '',
+            ].join('\n'),
+          );
+          await writeFile(
+            join(opsDir, 'src/server/index.ts'),
+            [
+              "import { Hono } from 'hono';",
+              "import type { ControlRoutesPluginContext, PluginControlRoutesVars } from '@floway-dev/plugin-sdk';",
+              '',
+              'export const setup = (ctx: ControlRoutesPluginContext): void => {',
+              '  ctx.registerControlRoutes(() =>',
+              '    new Hono<{ Variables: PluginControlRoutesVars }>()',
+              "      .get('/inspect', c => {",
+              "        const auth = c.get('auth');",
+              '        const rawGet = c.get as (key: string) => unknown;',
+              '        const headers: Record<string, string> = {};',
+              '        c.req.raw.headers.forEach((value, name) => { headers[name] = value; });',
+              '        return c.json({',
+              '          envIsUndefined: c.env === undefined,',
+              '          auth,',
+              '          authFrozen: Object.isFrozen(auth),',
+              '          userFrozen: Object.isFrozen(auth.user),',
+              '          rawVars: {',
+              "            user: rawGet('user') ?? null,",
+              "            apiKey: rawGet('apiKey') ?? null,",
+              "            sessionId: rawGet('sessionId') ?? null,",
+              '          },',
+              '          headers,',
+              '          query: Object.fromEntries(new URL(c.req.url).searchParams.entries()),',
+              '        });',
+              '      })',
+              "      .get('/note', async c => {",
+              "        const entry = await ctx.kv.get<{ text: string }>('note');",
+              '        return c.json(entry ? { text: entry.value.text, version: entry.version } : { text: null, version: 0 });',
+              '      })',
+              "      .post('/note', async c => {",
+              '        const body = await c.req.json<{ text: string; expectedVersion?: number }>();',
+              '        const res = body.expectedVersion === undefined || body.expectedVersion === 0',
+              "          ? await ctx.kv.setIfAbsent('note', { text: body.text })",
+              "          : await ctx.kv.compareAndSet('note', body.expectedVersion, { text: body.text });",
+              "        if (!res.ok) return c.json({ error: 'CAS conflict' }, 409);",
+              '        return c.json({ version: res.version }, 201);',
+              '      }),',
+              '  );',
+              '};',
+              '',
+            ].join('\n'),
+          );
+          const built = await buildPluginArchive({
+            configPath: join(opsDir, 'floway.plugin.ts'),
+            writeArchive: false,
+          });
+          return ['opsConsole', Buffer.from(built.archiveBytes).toString('base64')] as const;
+        })(),
       ]);
       for (const [key, b64] of thirdPartyBuilt) {
         archivesBase64[key] = b64;
@@ -140,6 +208,7 @@ describe('Cloudflare Workers sval plugin runtime (real workerd)', () => {
           customAndCopilotStreamingAndDynamicRouteInWorkerd,
           lazyPostAuthFourPluginsNoStarvationInWorkerd,
           coldIsolatePluginReportsNeverFabricateActiveInWorkerd,
+          controlRoutesSanitizedAndKvPersistsAcrossLruEvictionInWorkerd,
         } from "./worker.js";\n`,
       );
 
@@ -187,7 +256,7 @@ const config :Workerd.Config = (
       );
       const output = stdout + stderr;
       expect(output, output).not.toContain('[ FAIL ]');
-      expect(output.match(/\[ PASS \]/g), output).toHaveLength(4);
+      expect(output.match(/\[ PASS \]/g), output).toHaveLength(5);
     } finally {
       await rm(directory, { recursive: true, force: true });
     }

@@ -1,6 +1,6 @@
 ---
 name: floway-plugin
-description: Build, validate, update SDK versions, and deploy Floway `.flwplg` upstream plugins with `@floway-dev/plugin-sdk`.
+description: Build, validate, update SDK versions, and deploy Floway `.flwplg` plugins (upstreams, control-plane routes, and detail panels) with `@floway-dev/plugin-sdk`.
 ---
 
 # Floway Plugin Development
@@ -13,8 +13,8 @@ description: Build, validate, update SDK versions, and deploy Floway `.flwplg` u
    - Empty directory: fetch `<FLOWAY_URL>/api/plugins/sdk/meta.json` and `/api/plugins/sdk/tarballs/<filename>` into `.floway/`, verify SHA-256, and install `@floway-dev/plugin-sdk` + `typescript` immediately before asking questions.
    - Existing plugin workspace (`floway.plugin.ts` present): run `pnpm exec floway-plugin update-sdk --url <FLOWAY_URL>` first.
    - Unrelated files present: ask which subdirectory to create.
-2. **Clarify requirements:** Ask what upstream/plugin to build (API/protocols, auth/config fields, model catalog mode, metadata). Do not ask for `FLOWAY_ADMIN_KEY` or deployment confirmation yet.
-3. **Scaffold, implement, and verify locally:** Run `floway-plugin init`, write `FLOWAY_URL=<FLOWAY_URL>` to `.env` (leave `FLOWAY_ADMIN_KEY=` blank), implement the plugin, and pass `pnpm run typecheck`, `pnpm run build`, and `pnpm run check` with 0 errors.
+2. **Clarify requirements:** Ask what plugin contributions to build — upstreams (API/protocols, auth/config fields, model catalog mode), control-plane extension routes (auth policy, endpoints, `ctx.kv` / `ctx.files` storage), detail-page panel UI, and metadata. Do not ask for `FLOWAY_ADMIN_KEY` or deployment confirmation yet.
+3. **Scaffold, implement, and verify locally:** Run `floway-plugin init` (currently scaffolds an upstream starter template — for non-upstream `controlRoutes` / `panel` plugins, replace the generated `floway.plugin.ts` and `src/` files), write `FLOWAY_URL=<FLOWAY_URL>` to `.env` (leave `FLOWAY_ADMIN_KEY=` blank), implement the plugin, and pass `pnpm run typecheck`, `pnpm run build`, and `pnpm run check` with 0 errors.
 4. **Offer deployment safely:** Only after `check` passes, ask whether to install/update the `.flwplg` onto `<FLOWAY_URL>`. Prefer asking the user to fill `FLOWAY_ADMIN_KEY` into `.env` themselves (then run `pnpm run upload:dry-run` and `pnpm run upload`) or upload `.flwplg` in the Floway Plugins page, rather than pasting keys in chat. Never log, echo, or commit `.env`.
 
 ## Bootstrap
@@ -42,22 +42,132 @@ pnpm install --ignore-scripts
 ## Rules
 
 - **Web Standard APIs only**: never import `node:*` or `cloudflare:*` builtins; private npm packages are bundled automatically.
+- **Entry export convention**: both `server.entry` and `web.entry` use the named export `export const setup = (ctx) => { ... };`.
 - **Two-level host module exposure (`standard` vs `internal`)**: inspect `node_modules/@floway-dev/plugin-sdk/tsconfig.json`, `HOST_SERVER_MODULE_LEVELS`, `HOST_WEB_MODULE_LEVELS`, and `host-compat.json` for whitelisted host modules and `.d.ts` APIs; non-whitelisted `@floway-dev/*` imports fail at build time.
-  - **Prefer `standard` host modules first**: they represent the lower-friction plugin surface (`@floway-dev/pipeline`, `@floway-dev/protocols/*`, `@floway-dev/translate*`, `@floway-dev/upstream*`, `@floway-dev/pricing`, `@floway-dev/json-shared`, `@floway-dev/web-*`, `hono`, `zod`, `react`, etc.). **`standard` is NOT a stability or backwards-compatibility guarantee** — Floway core freely breaks any module without retaining legacy shims.
-  - **Opt into `internal` host modules only when needed**: deeper host modules (`@floway-dev/gateway-repo`, `@floway-dev/gateway-runtime`, `@floway-dev/http`, `@floway-dev/platform`) churn more often with internal host refactors. To use any `internal` module, list every imported specifier explicitly in `internalHostModules.server` / `internalHostModules.web` in `floway.plugin.ts` (unused or undeclared `internal` entries fail `build`; undeclared `internal` imports also fail `check` and runtime loading), and isolate calls to `internal` modules behind a small adapter file in your plugin so future host updates are easy to adapt.
+  - **Prefer `standard` host modules first**: they represent the lower-friction plugin surface (`@floway-dev/pipeline`, `@floway-dev/protocols/*`, `@floway-dev/translate*`, `@floway-dev/upstream*`, `@floway-dev/pricing`, `@floway-dev/json-shared`, `@floway-dev/web-*`, `hono`, `hono/client`, `zod`, `react`, etc.). **`standard` is NOT a stability or backwards-compatibility guarantee** — Floway core freely breaks any module without retaining legacy shims.
+  - **Opt into `internal` host modules only when needed**: deeper host modules (`@floway-dev/gateway-repo`, `@floway-dev/gateway-runtime`, `@floway-dev/http`, `@floway-dev/platform`) churn more often with internal host refactors. To use any `internal` module at runtime, list every imported specifier explicitly in `internalHostModules.server` / `internalHostModules.web` in `floway.plugin.ts` (unused or undeclared `internal` entries fail `build`; undeclared `internal` imports also fail `check` and runtime loading), and isolate calls to `internal` modules behind a small adapter file in your plugin so future host updates are easy to adapt.
 - **Namespaced contribution IDs**: third-party upstream kinds MUST be namespaced as `<pluginId>:<slug>` (for example, `acme.my-plugin:my-upstream`) so they never collide with future Floway built-ins or other plugins. Use a bare built-in slug ONLY when intentionally replacing an existing built-in upstream, paired with `overridesBuiltin: true`.
-- **Scoped server storage (`ctx.kv` & `ctx.files`)**: server plugins receive per-plugin isolated `ctx.kv` (`PluginKvStore`) and `ctx.files` (`PluginFileStore`) on `ctx` (`PluginServerContext` / `UpstreamPluginContext`); browser plugins receive `PluginBaseContext` / `UpstreamWebPluginContext` without storage.
-  - `ctx.kv` stores JSON-serializable values keyed by non-empty NUL-free strings (max 512 chars) with optimistic versioning (`version`) and optional `{ ttlMs }` (positive integer ms) via `get`, `set`, atomic `setIfAbsent` / `compareAndSet` / `increment` (omitting `ttlMs` on `increment` preserves an existing live key's TTL), `delete`, and `list({ prefix?, limit? })`.
+- **Scoped server storage (`ctx.kv` & `ctx.files`)**: server plugins receive per-plugin isolated `ctx.kv` (`PluginKvStore`) and `ctx.files` (`PluginFileStore`) on `ctx` (`PluginServerContext` / `UpstreamPluginContext` / `ControlRoutesPluginContext`); browser plugins receive `PluginBaseContext` / `UpstreamWebPluginContext` / `PanelWebPluginContext` without storage.
+  - `ctx.kv` stores JSON-serializable values keyed by non-empty NUL-free strings (max 512 chars) with optimistic versioning (`version`, starting at `1`) and optional `{ ttlMs }` (positive integer ms) via `get`, `set`, atomic `setIfAbsent` / `compareAndSet` / `increment` (omitting `ttlMs` on `increment` preserves an existing live key's TTL), `delete`, and `list({ prefix?, limit? })`.
   - `ctx.files` stores binary (`Uint8Array`) or UTF-8 string blobs (same key rules) with optional `{ contentType?, ttlMs? }` (`contentType` defaults to `text/plain; charset=utf-8` for strings and `application/octet-stream` for `Uint8Array`) via `put`, `get`, `head`, `delete`, and `list({ prefix?, limit? })`.
   - Capture `ctx.kv` / `ctx.files` in `setup(ctx)` and invoke them inside runtime handlers, routes, or scheduled tasks (dry-run preflight rejects eager storage I/O inside `setup(ctx)`). Expired entries are lazily hidden on read and periodically swept; uninstalling the plugin cascades removal of all its KV entries and stored files.
-- **Control-plane extension routes (`contributions.controlRoutes`)**: server plugins can expose custom authenticated HTTP APIs under `/api/plugins/<pluginId>/ext` and `/api/plugins/<pluginId>/ext/*` by declaring `contributions.controlRoutes` (`{ auth?: 'admin' | 'authenticated' }`, defaulting to `'admin'` — unauthenticated routes are not supported; requires a `server` entry) and calling `ctx.registerControlRoutes(() => new Hono()...)` once during `setup(ctx)` (`ControlRoutesPluginContext`).
-  - Standard-tier plugins only need `hono` (`ctx.registerControlRoutes(() => new Hono().get('/status', c => c.json(...)))`); plugins that inspect Floway auth variables (`c.get('user')`, etc.) may also type the sub-app with `AuthVars` (requires opting into `@floway-dev/gateway-runtime` under `internalHostModules.server`).
+- **Control-plane extension routes (`contributions.controlRoutes`)**: server plugins can expose custom authenticated HTTP APIs under `/api/plugins/<pluginId>/ext` and `/api/plugins/<pluginId>/ext/*` by declaring `contributions.controlRoutes` (`{ auth?: 'admin' | 'authenticated' }`, defaulting to `'admin'` — unauthenticated routes are not supported; requires a `server` entry) and calling `ctx.registerControlRoutes(() => createRoutes(ctx))` once during `setup(ctx)` (`ControlRoutesPluginContext`).
+  - Type caller identity at the **standard tier** (zero `internalHostModules` needed) with `new Hono<{ Variables: PluginControlRoutesVars }>()` from `@floway-dev/plugin-sdk`: `c.get('auth')` returns frozen `{ user: { id, username, email, isAdmin }, authMethod, apiKeyId }`.
+  - Floway isolates extension sub-apps: `c.env` is `undefined`, raw Floway/credential headers (`x-floway-session`, `x-floway-admin-key`, `authorization`, `proxy-authorization`, `x-api-key`, `x-goog-api-key`, `api-key`, `cookie`, `set-cookie`) and the `?key=` query param are stripped before dispatch, and raw `AuthVars` slots (`user`, `apiKey`, `sessionId`, `authMethod`, `clientSettings`) are not forwarded.
   - Host auth runs BEFORE lazy plugin activation: `'admin'` requires direct admin auth (dashboard session or `x-floway-admin-key`, rejecting non-admins and API-key-authenticated admins with `403`); `'authenticated'` allows any authenticated control-plane user. Base path `/api/plugins/<pluginId>/ext` is stripped so `/` matches both `/ext` and `/ext/`, and `/items` matches `/ext/items`.
+  - Error JSON convention: return `c.json({ error: 'message' }, status)` so error payloads match `@floway-dev/web-lib`'s `errorMessageFromPayload`; unhandled `Error` throws produce a 500 `internal_error` JSON envelope.
 - **Detail-page UI panel (`contributions.panel`)**: web plugins can render a custom section on their plugin detail page (`/dashboard/admin/plugins/<pluginId>`) by declaring `contributions.panel` (`{ title?: string }`; requires a `web` entry) and calling `ctx.registerPanel(Component)` once during `setup(ctx)` (`PanelWebPluginContext`).
-  - The host passes narrow `PluginPanelProps`: `{ pluginId, apiBase, fetch, t }`, where `apiBase` is `/api/plugins/<encodedPluginId>/ext`, `fetch` attaches the active dashboard session header (`x-floway-session`), and `t` resolves keys from the plugin's isolated locale namespace (`plugin:<pluginId>`).
-  - The panel renders directly inside Floway's Windows 11 Settings page stack (`SETTINGS_PAGE_CLASS`) wrapped in a host error boundary — emit `SettingsCard` / `SettingsExpander` rows or `Panel` blocks from `@floway-dev/web-ui` directly rather than duplicating outer page chrome.
-- **Web UI & i18n**: use `@floway-dev/web-winui` (`fluentComponents`) and `@floway-dev/web-ui`. UnoCSS generates `web/style.css` automatically, `.svg` imports inline automatically, and `src/web/locales/{en,zh-Hans}.ts` must stay structurally aligned. For namespaced upstream kinds (`<pluginId>:<slug>`), bind translations to the dedicated namespace via `createTypedTranslation<FlattenCatalog<typeof localeEn>>(upstreamVendorLocaleNamespace(kind))` and read local keys such as `t('editor.baseUrl')`. Panel components receive a plugin-scoped `t` prop bound to `plugin:<pluginId>` directly.
+  - The host passes narrow `PluginPanelProps`: `{ pluginId, apiBase, fetch, t }`, where `apiBase` is `/api/plugins/<encodedPluginId>/ext`.
+  - `props.fetch` is restricted to same-origin requests under `apiBase` (throwing on cross-origin or out-of-scope URLs), attaches `x-floway-session`, preserves `Request` headers, and does **not** log the operator out if a plugin endpoint returns `401`.
+  - **Layout contract**: the host renders `<SectionHeader level={4} title={...} />` and mounts the panel component directly inside `<div className={SETTINGS_PAGE_CLASS}>` wrapped only in `PluginErrorBoundary` + React's `Suspense` (zero extra DOM wrappers). Return a fragment (`<>...</>`) of `SettingsCard`, `SettingsExpander`, or `Panel` blocks directly.
+  - **Typed RPC & i18n**: use `hc<AppType>(apiBase, { fetch })` from `hono/client` for end-to-end typed requests, and bind `createTypedTranslation<FlattenCatalog<typeof localeEn>>(pluginLocaleNamespace(pluginId))` from `@floway-dev/web-i18n` for compile-time key/interpolation validation (prevents `alwaysFormat: true` runtime throws when numeric placeholders are unformatted).
+- **Web UI & i18n**: use `@floway-dev/web-winui` (`fluentComponents`) and `@floway-dev/web-ui`. UnoCSS generates `web/style.css` automatically, `.svg` imports inline automatically, and `src/web/locales/{en,zh-Hans}.ts` must stay structurally aligned. For namespaced upstream kinds (`<pluginId>:<slug>`), bind translations via `createTypedTranslation<FlattenCatalog<typeof localeEn>>(upstreamVendorLocaleNamespace(kind))`.
 - **Short description**: keep `description` in `floway.plugin.ts` very short (half a line to one line) because Floway renders `version | author | description` inline on each plugin card.
+
+## Minimal `controlRoutes` + `panel` Example
+
+```ts
+// floway.plugin.ts
+import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';
+
+export default defineFlowayPlugin({
+  id: 'acme.ops-console',
+  name: 'Ops Console',
+  version: '0.1.0',
+  description: 'Operational notes backed by scoped KV',
+  contributions: {
+    controlRoutes: { auth: 'admin' },
+    panel: { title: 'Ops Console' },
+  },
+  server: { entry: './src/server/index.ts' },
+  web: {
+    entry: './src/web/index.tsx',
+    locales: { en: './src/web/locales/en.ts', 'zh-Hans': './src/web/locales/zh-Hans.ts' },
+  },
+});
+```
+
+```ts
+// src/server/index.ts
+import { Hono } from 'hono';
+import type { ControlRoutesPluginContext, PluginControlRoutesVars } from '@floway-dev/plugin-sdk';
+
+export const createRoutes = (ctx: ControlRoutesPluginContext) =>
+  new Hono<{ Variables: PluginControlRoutesVars }>()
+    .get('/status', async c => {
+      const { user, authMethod } = c.get('auth');
+      const count = (await ctx.kv.get<number>('hits'))?.value ?? 0;
+      return c.json({ operator: user.username, authMethod, count });
+    })
+    .post('/hit', async c => {
+      const count = await ctx.kv.increment('hits', 1);
+      if (count < 1) return c.json({ error: 'Invalid counter state' }, 400);
+      return c.json({ count });
+    });
+
+export type OpsConsoleApp = ReturnType<typeof createRoutes>;
+
+export const setup = (ctx: ControlRoutesPluginContext): void => {
+  ctx.registerControlRoutes(() => createRoutes(ctx));
+};
+```
+
+```ts
+// src/web/locales/en.ts (keep src/web/locales/zh-Hans.ts structurally identical)
+export default {
+  actions: { hit: 'Record Hit' },
+  status: { title: 'Request Counter', count: 'Hits: {{count, number}}' },
+} as const;
+```
+
+```tsx
+// src/web/index.tsx
+import { hc } from 'hono/client';
+import { useEffect, useMemo, useState } from 'react';
+
+import type { PanelWebPluginContext, PluginPanelProps } from '@floway-dev/plugin-sdk';
+import { createTypedTranslation, pluginLocaleNamespace, type FlattenCatalog } from '@floway-dev/web-i18n';
+import { SettingsCard } from '@floway-dev/web-ui';
+import { Button } from '@floway-dev/web-winui';
+import type { OpsConsoleApp } from '../server/index.ts';
+import type localeEn from './locales/en.ts';
+
+const { useTranslation } = createTypedTranslation<FlattenCatalog<typeof localeEn>>(
+  pluginLocaleNamespace('acme.ops-console'),
+);
+
+function OpsConsolePanel({ apiBase, fetch }: PluginPanelProps) {
+  const { t } = useTranslation();
+  const client = useMemo(() => hc<OpsConsoleApp>(apiBase, { fetch }), [apiBase, fetch]);
+  const [count, setCount] = useState(0);
+
+  useEffect(() => {
+    void client.status.$get().then(async res => {
+      if (res.ok) setCount((await res.json()).count);
+    });
+  }, [client]);
+
+  return (
+    <>
+      <SettingsCard
+        action={
+          <Button onClick={() => void client.hit.$post().then(async res => {
+            if (res.ok) setCount((await res.json()).count);
+          })}>
+            {t('actions.hit')}
+          </Button>
+        }
+        description={t('status.count', { count })}
+        header={t('status.title')}
+      />
+    </>
+  );
+}
+
+export const setup = (ctx: PanelWebPluginContext): void => {
+  ctx.registerPanel(OpsConsolePanel);
+};
+```
 
 ## CLI
 
