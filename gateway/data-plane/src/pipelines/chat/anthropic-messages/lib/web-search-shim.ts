@@ -1,13 +1,6 @@
 import { protocolError } from '../../../common/index.ts';
 import { decodeBase64UrlJson, encodeBase64UrlJson } from '../../common/lib/base64url-json.ts';
-import {
-  normalizeDomainEntry,
-  type LocalWebSearchService,
-  type WebSearchBackend,
-  type WebSearchBackendName,
-  type WebSearchBackendRequest,
-  type WebSearchBackendResult,
-} from '@floway-dev/gateway-web-search';
+import { normalizeDomainEntry, type SearchFilters, type SearchHit, type SearchSession } from '@floway-dev/gateway-web-search';
 import {
   isJsonObject,
   isTextValue,
@@ -25,7 +18,6 @@ import {
   type Stream,
 } from '@floway-dev/pipeline';
 import {
-  ANTHROPIC_MESSAGES_WEB_SEARCH_ERROR_CODES,
   type AnthropicErrorBodyEx,
   type AnthropicMessagesAssistantContentBlock,
   type AnthropicMessagesAssistantInputContentBlock,
@@ -43,7 +35,6 @@ import {
   type AnthropicMessagesUserContentBlock,
   type AnthropicMessagesWebSearchErrorCode,
   type AnthropicMessagesWebSearchResultBlock,
-  type AnthropicMessagesWebSearchToolResultError,
 } from '@floway-dev/protocols/anthropic-messages';
 import type {
   OperationError,
@@ -85,13 +76,6 @@ interface OwnedReplayToolResult {
   searchResultOwnership: SearchResultOwnership[];
 }
 
-export interface ActiveAnthropicMessagesWebSearchBackend {
-  readonly backendName: WebSearchBackendName;
-  readonly impl: WebSearchBackend;
-  readonly apiKeyId: string;
-  readonly search: LocalWebSearchService['search'];
-}
-
 type AnthropicMessagesWebSearchShimState =
   | {
     readonly mode: 'inactive';
@@ -102,11 +86,8 @@ type AnthropicMessagesWebSearchShimState =
   }
   | {
     readonly mode: 'active';
-    readonly toolVersion: AnthropicMessagesNativeWebSearchTool['type'];
     readonly remainingUses: number | undefined;
-    readonly allowedDomains: string[] | undefined;
-    readonly blockedDomains: string[] | undefined;
-    readonly userLocation: WebSearchBackendRequest['userLocation'];
+    readonly filters: SearchFilters;
     readonly requestSearchResultOwnership: SearchResultOwnership[];
   };
 
@@ -135,9 +116,6 @@ const isWebSearchDomain = (entry: unknown): boolean => {
   const value = entry.trim();
   return !/[\s\\?#]/.test(value) && normalizeDomainEntry(value.split('/', 1)[0]!) !== null;
 };
-
-const normalizeNonEmptyDomainList = (domains?: string[]): string[] | undefined =>
-  domains?.length ? [...new Set(domains.map(domain => domain.trim()))] : undefined;
 
 const hasExactKeys = (value: Record<string, unknown>, keys: string[]): boolean => {
   const actualKeys = Object.keys(value);
@@ -192,16 +170,6 @@ const isNativeWebSearchToolDefinition = (
 ): tool is AnthropicMessagesNativeWebSearchTool =>
   tool.type === 'web_search_20250305' || tool.type === 'web_search_20260209';
 
-const anthropicMessagesWebSearchErrorCodeSet = new Set<string>(ANTHROPIC_MESSAGES_WEB_SEARCH_ERROR_CODES);
-
-const isAnthropicMessagesWebSearchErrorCode = (value: unknown): value is AnthropicMessagesWebSearchErrorCode =>
-  typeof value === 'string' && anthropicMessagesWebSearchErrorCodeSet.has(value);
-
-const isWebSearchToolResultError = (value: unknown): value is AnthropicMessagesWebSearchToolResultError =>
-  isJsonObject(value)
-  && value.type === 'web_search_tool_result_error'
-  && isAnthropicMessagesWebSearchErrorCode(value.error_code);
-
 const toUpstreamToolUseId = (toolUseId: string): string =>
   toolUseId.startsWith('srvtoolu_') ? `toolu_${toolUseId.slice('srvtoolu_'.length)}` : toolUseId;
 
@@ -219,14 +187,11 @@ const buildUpstreamSearchResultBlock = (
   citations: { enabled: true },
 });
 
-const buildNativeWebSearchErrorResultBlock = (
-  toolUseId: string,
+const webSearchErrorContent = (
   errorCode: AnthropicMessagesWebSearchErrorCode,
-): Extract<AnthropicMessagesAssistantContentBlock, { type: 'web_search_tool_result' }> => ({
-  type: 'web_search_tool_result',
-  tool_use_id: toNativeServerToolUseId(toolUseId),
-  content: { type: 'web_search_tool_result_error', error_code: errorCode },
-  caller: { type: 'direct' },
+): Extract<AnthropicMessagesAssistantContentBlock, { type: 'web_search_tool_result' }>['content'] => ({
+  type: 'web_search_tool_result_error',
+  error_code: errorCode,
 });
 
 const buildNativeWebSearchServerToolUseBlock = (
@@ -241,12 +206,12 @@ const buildNativeWebSearchServerToolUseBlock = (
 });
 
 const buildNativeWebSearchResultBlock = (
-  result: Extract<WebSearchBackendResult, { type: 'ok' }>['results'][number],
+  result: SearchHit,
 ): AnthropicMessagesWebSearchResultBlock => ({
   type: 'web_search_result',
-  url: result.source,
+  url: result.url,
   title: result.title,
-  encrypted_content: encodeWebSearchResultPayload({ content: result.content }),
+  encrypted_content: encodeWebSearchResultPayload({ content: [...result.content] }),
   page_age: result.pageAge ?? null,
 });
 
@@ -268,7 +233,6 @@ const decodeOwnedReplayToolResult = (
       searchResultOwnership: decodedResults.map(() => 'owned'),
     };
   }
-  if (isWebSearchToolResultError(block.content)) return null;
   return null;
 };
 
@@ -287,24 +251,12 @@ const collectOwnedReplayResultsByServerToolUseId = (
   return owned;
 };
 
-const messageHasOwnedReplayMarkers = (message: AnthropicMessagesMessage<TextValue>): boolean => {
-  if (message.role !== 'assistant' || !Array.isArray(message.content)) return false;
-  return collectOwnedReplayResultsByServerToolUseId(message.content).size > 0
-    || message.content.some(block => {
-      if (block.type !== 'text' || !block.citations) return false;
-      return block.citations.some(
-        citation => citation.type === 'web_search_result_location'
-          && decodeWebSearchCitationPayload(citation.encrypted_index) !== null,
-      );
-    });
-};
-
 const decodeOwnedReplayCitation = (
   citation: AnthropicMessagesTextCitationParam,
-): AnthropicMessagesTextCitationParam => {
-  if (citation.type !== 'web_search_result_location') return citation;
+): AnthropicMessagesTextCitationParam | null => {
+  if (citation.type !== 'web_search_result_location') return null;
   const decoded = decodeWebSearchCitationPayload(citation.encrypted_index);
-  if (decoded === null) return citation;
+  if (decoded === null) return null;
   return {
     cited_text: '',
     type: 'search_result_location',
@@ -337,7 +289,7 @@ interface PreparedAnthropicMessagesWebSearchReplay {
 const prepareAnthropicMessagesWebSearchReplay = (
   messages: readonly AnthropicMessagesMessage<TextValue>[],
 ): PreparedAnthropicMessagesWebSearchReplay => {
-  const hasOwnedReplay = messages.some(messageHasOwnedReplayMarkers);
+  let hasOwnedReplay = false;
   const rewrittenMessages: AnthropicMessagesMessage<TextValue>[] = [];
   const requestSearchResultOwnership: SearchResultOwnership[] = [];
   let pendingOwnedReplayToolResults: OwnedReplayToolResult[] = [];
@@ -394,6 +346,7 @@ const prepareAnthropicMessagesWebSearchReplay = (
     }
 
     const ownedReplayResultsByServerToolUseId = collectOwnedReplayResultsByServerToolUseId(message.content);
+    if (ownedReplayResultsByServerToolUseId.size > 0) hasOwnedReplay = true;
     pendingOwnedReplayToolResults.push(...ownedReplayResultsByServerToolUseId.values());
 
     const rewrittenContent = message.content.flatMap((block): AnthropicMessagesAssistantInputContentBlock<TextValue>[] => {
@@ -420,7 +373,12 @@ const prepareAnthropicMessagesWebSearchReplay = (
       return [{
         type: 'text',
         text: block.text,
-        citations: block.citations.map(decodeOwnedReplayCitation),
+        citations: block.citations.map(citation => {
+          const decoded = decodeOwnedReplayCitation(citation);
+          if (decoded === null) return citation;
+          hasOwnedReplay = true;
+          return decoded;
+        }),
       }];
     });
 
@@ -479,10 +437,17 @@ const validateNativeWebSearchToolDefinitions = (
   }
   for (const field of ['allowed_domains', 'blocked_domains'] as const) {
     const domains = nativeTool[field];
-    if (domains != null && (!Array.isArray(domains) || !domains.every(isWebSearchDomain))) {
+    if (domains == null) continue;
+    if (!Array.isArray(domains) || !domains.every(isWebSearchDomain)) {
       return {
         type: 'invalid-request',
         message: `tools.${entry.index}.${nativeTool.type}.${field}: Expected a list of domains with optional paths.`,
+      };
+    }
+    if (domains.length === 0) {
+      return {
+        type: 'invalid-request',
+        message: `tools.${entry.index}.${nativeTool.type}.${field}: Empty list of domains is ambiguous. Provide at least one domain or null.`,
       };
     }
   }
@@ -509,7 +474,7 @@ const buildAnthropicMessagesWebSearchShimState = (
     return { mode: 'excluded', requestSearchResultOwnership };
   }
 
-  const userLocation: WebSearchBackendRequest['userLocation'] = nativeTool.user_location
+  const userLocation = nativeTool.user_location
     ? {
         ...(nativeTool.user_location.city != null ? { city: nativeTool.user_location.city } : {}),
         ...(nativeTool.user_location.region != null ? { region: nativeTool.user_location.region } : {}),
@@ -520,11 +485,12 @@ const buildAnthropicMessagesWebSearchShimState = (
 
   return {
     mode: 'active',
-    toolVersion: nativeTool.type,
     remainingUses: maxUses === undefined ? undefined : maxUses - replay.priorSearchUseCount,
-    allowedDomains: normalizeNonEmptyDomainList(nativeTool.allowed_domains ?? undefined),
-    blockedDomains: normalizeNonEmptyDomainList(nativeTool.blocked_domains ?? undefined),
-    userLocation,
+    filters: {
+      ...(nativeTool.allowed_domains != null ? { allowedDomains: nativeTool.allowed_domains } : {}),
+      ...(nativeTool.blocked_domains != null ? { blockedDomains: nativeTool.blocked_domains } : {}),
+      ...(userLocation === undefined ? {} : { userLocation }),
+    },
     requestSearchResultOwnership,
   };
 };
@@ -585,21 +551,6 @@ const rewriteResponseCitationToNative = (
   };
 };
 
-const buildNativeWebSearchResultBlockFromBackendResult = (
-  result: WebSearchBackendResult,
-  toolUseId: string,
-): Extract<AnthropicMessagesAssistantContentBlock, { type: 'web_search_tool_result' }> => {
-  if (result.type === 'error') {
-    return buildNativeWebSearchErrorResultBlock(toolUseId, result.errorCode);
-  }
-  return {
-    type: 'web_search_tool_result',
-    tool_use_id: toNativeServerToolUseId(toolUseId),
-    content: result.results.map(buildNativeWebSearchResultBlock),
-    caller: { type: 'direct' },
-  };
-};
-
 type ActiveBlock =
   | { readonly kind: 'excluded' }
   | { readonly kind: 'passthrough'; readonly downstreamIndex: number }
@@ -655,7 +606,8 @@ const runWebSearchStopHandler = async function* (
   block: Extract<ActiveBlock, { kind: 'web-search-tool-use' }>,
   shimState: ShimStreamingState,
   state: Extract<AnthropicMessagesWebSearchShimState, { mode: 'active' }>,
-  backend: ActiveAnthropicMessagesWebSearchBackend,
+  session: SearchSession,
+  signal: AbortSignal,
 ): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, OperationStreamError>> {
   const parsedInput = (() => {
     if (block.inputJson === '') return null;
@@ -677,48 +629,47 @@ const runWebSearchStopHandler = async function* (
   });
   yield ok({ type: 'content_block_stop', index: block.serverToolUseIndex });
 
-  const resultBlock = await (async () => {
-    // Replay counts every emitted server_tool_use, including invalid input.
-    // Only calls that reach the backend contribute to search usage.
-    // https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool
-    if (state.remainingUses !== undefined && shimState.interceptedSearches > state.remainingUses) {
-      return buildNativeWebSearchErrorResultBlock(block.upstreamToolUseId, 'max_uses_exceeded');
-    }
-    if (!query || query.length === 0) {
-      return buildNativeWebSearchErrorResultBlock(block.upstreamToolUseId, 'invalid_tool_input');
-    }
-    if (query.length > MAX_QUERY_LENGTH) {
-      return buildNativeWebSearchErrorResultBlock(block.upstreamToolUseId, 'query_too_long');
-    }
-
-    shimState.executedSearchCount += 1;
-
+  // Replay counts every emitted server_tool_use, including invalid input.
+  // Only calls that reach the backend contribute to search usage.
+  // https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool
+  let resultContent: Extract<AnthropicMessagesAssistantContentBlock, { type: 'web_search_tool_result' }>['content'];
+  if (state.remainingUses !== undefined && shimState.interceptedSearches > state.remainingUses) {
+    resultContent = webSearchErrorContent('max_uses_exceeded');
+  } else if (!query || query.length === 0) {
+    resultContent = webSearchErrorContent('invalid_tool_input');
+  } else if (query.length > MAX_QUERY_LENGTH) {
+    resultContent = webSearchErrorContent('query_too_long');
+  } else {
+    let result;
     try {
-      const request: WebSearchBackendRequest = {
-        query,
-        ...(state.allowedDomains !== undefined ? { allowedDomains: state.allowedDomains } : {}),
-        ...(state.blockedDomains !== undefined ? { blockedDomains: state.blockedDomains } : {}),
-        ...(state.userLocation !== undefined ? { userLocation: state.userLocation } : {}),
-      };
-      const backendResult = await backend.search({
-        backend: backend.impl,
-        backendName: backend.backendName,
-        keyId: backend.apiKeyId,
-        request,
-      });
-      return buildNativeWebSearchResultBlockFromBackendResult(backendResult, block.upstreamToolUseId);
-    } catch {
-      return buildNativeWebSearchErrorResultBlock(block.upstreamToolUseId, 'unavailable');
+      result = await session.execute({
+        operations: [{ id: 0, kind: 'search', query }],
+        filters: state.filters,
+      }, signal);
+    } catch (error) {
+      if (signal.aborted) return;
+      throw error;
     }
-  })();
+    if (signal.aborted) return;
+    const outcome = result.outcomes[0]!;
+    if (outcome.status === 'skipped') {
+      resultContent = [];
+    } else {
+      shimState.executedSearchCount += 1;
+      resultContent = outcome.status === 'failed'
+        ? webSearchErrorContent(outcome.error.code)
+        : outcome.value.hits.map(buildNativeWebSearchResultBlock);
+    }
+  }
+  if (signal.aborted) return;
 
   yield ok({
     type: 'content_block_start',
     index: block.resultIndex,
     content_block: {
       type: 'web_search_tool_result',
-      tool_use_id: resultBlock.tool_use_id,
-      content: resultBlock.content,
+      tool_use_id: toNativeServerToolUseId(block.upstreamToolUseId),
+      content: resultContent,
     },
   });
   yield ok({ type: 'content_block_stop', index: block.resultIndex });
@@ -730,10 +681,10 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
   scope: StageScope<S>,
   source: Stream<AnthropicMessagesStreamEventEx, OperationStreamError>,
   state: Exclude<AnthropicMessagesWebSearchShimState, { mode: 'inactive' }>,
-  backend?: ActiveAnthropicMessagesWebSearchBackend,
+  session?: SearchSession,
 ): Stream<AnthropicMessagesStreamEventEx, OperationStreamError> => {
-  if (state.mode === 'active' && backend === undefined) {
-    throw new Error('Active messages web-search rewrite requires a search backend.');
+  if (state.mode === 'active' && session === undefined) {
+    throw new Error('Active messages web-search rewrite requires a search session.');
   }
 
   return createStream(scope, producer => (async function* (): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, OperationStreamError>> {
@@ -850,7 +801,8 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
           if (state.mode !== 'active') {
             throw new Error('web-search shim entered intercept path without active state.');
           }
-          yield* runWebSearchStopHandler(activeBlock, shimState, state, backend!);
+          yield* runWebSearchStopHandler(activeBlock, shimState, state, session!, producer.signal);
+          if (producer.signal.aborted) return;
           activeBlocks.delete(eventIndex);
           activeWebSearchIndex = undefined;
           const resume = deferredEvents;
@@ -915,6 +867,7 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
 
     try {
       for await (const item of reader) {
+        if (producer.signal.aborted) return;
         if (!item.ok) {
           deferredEvents = [];
           if (!terminated) yield item;

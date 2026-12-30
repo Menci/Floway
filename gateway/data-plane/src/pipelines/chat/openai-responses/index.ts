@@ -1,5 +1,6 @@
 import {
   createInboundEarlyStreamStage,
+  createReadHttpRequestStage,
   defineHttpRoute,
   encodeHttpStage,
   gatewaySpace,
@@ -39,6 +40,7 @@ export const openaiResponsesRoute = defineHttpRoute(
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
+      createReadHttpRequestStage(OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA),
       parseOpenAIResponsesHttpStage,
       encodeHttpStage,
       encodeOpenAIResponsesResponseStage,
@@ -54,7 +56,6 @@ export const openaiResponsesRoute = defineHttpRoute(
     ],
   }),
   renderOpenAIHostError,
-  OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA,
 );
 
 export const openaiResponsesCompactRoute = defineHttpRoute(
@@ -67,6 +68,7 @@ export const openaiResponsesCompactRoute = defineHttpRoute(
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
+      createReadHttpRequestStage(OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA),
       parseOpenAIResponsesCompactHttpStage,
       encodeHttpStage,
       encodeOpenAIResponsesCompactResponseStage,
@@ -77,5 +79,4 @@ export const openaiResponsesCompactRoute = defineHttpRoute(
     ],
   }),
   renderOpenAIHostError,
-  OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA,
 );

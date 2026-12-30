@@ -822,9 +822,6 @@ importers:
       '@floway-dev/platform':
         specifier: workspace:*
         version: link:../../libs/platform
-      '@floway-dev/protocols':
-        specifier: workspace:*
-        version: link:../../libs/protocols
     devDependencies:
       '@floway-dev/gateway-runtime':
         specifier: workspace:*

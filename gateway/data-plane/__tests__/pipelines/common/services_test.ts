@@ -175,6 +175,7 @@ describe('createOnDemandDialFactory & GatewayServices', () => {
       bindings: env.bindings,
       dump,
       clientSignal: env.services.clientSignal,
+      onAfterDrain: env.services.onAfterDrain,
       externalResourceFetcher: async () => new Response(null, { status: 404 }),
     });
 
@@ -262,6 +263,7 @@ describe('createOnDemandDialFactory & GatewayServices', () => {
       bindings: env.bindings,
       dump: null,
       clientSignal: env.services.clientSignal,
+      onAfterDrain: env.services.onAfterDrain,
     });
     expect(noDumpServices.subRequestServices().dump).toBeNull();
     expect(noDumpServices.subRequestServices().http.capture).toBeUndefined();
@@ -278,25 +280,23 @@ describe('createOnDemandDialFactory & GatewayServices', () => {
     });
 
     const service = createLocalWebSearchService({ repo });
-    const resolved = await service.resolveBackend();
-    expect(resolved.type).toBe('enabled');
-    if (resolved.type !== 'enabled') throw new Error('expected enabled backend');
-    expect(resolved.backend).toBe('tavily');
-
-    const result = await service.search({
-      backend: {
-        search: async () => ({
-          type: 'ok',
-          results: [{ source: 'https://example.com', title: 'Ex', content: [{ type: 'text', text: 'hello' }] }],
-        }),
-        searchImages: async () => ({ type: 'ok', images: [] }),
-        fetchPage: async () => ({ type: 'ok', pages: [], failures: [] }),
+    await withMockedFetch(
+      request => {
+        expect(request.url).toBe('https://api.tavily.com/search');
+        return Response.json({ results: [{ url: 'https://example.com', title: 'Ex', content: 'hello' }] });
       },
-      backendName: 'tavily',
-      keyId: 'key_ws',
-      request: { query: 'floway' },
-    });
-    expect(result.type).toBe('ok');
+      async () => {
+        const resolved = await service.resolveBackend();
+        expect(resolved).toMatchObject({ type: 'enabled', backend: 'tavily' });
+        const session = service.createSession({ apiKeyId: 'key_ws' });
+        const result = await session.execute({
+          operations: [{ id: 1, kind: 'search', query: 'Floway' }],
+        }, new AbortController().signal);
+        expect(result.outcomes).toMatchObject([{
+          operationId: 1, status: 'ok', value: { hits: [{ title: 'Ex', content: [{ text: 'hello' }] }] },
+        }]);
+      },
+    );
     const usageRows = await repo.webSearchUsage.listAll();
     expect(usageRows).toHaveLength(1);
     expect(usageRows[0]).toMatchObject({ backend: 'tavily', keyId: 'key_ws', action: 'search', requests: 1 });

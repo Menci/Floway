@@ -47,6 +47,29 @@ const toStoredFile = (row: PluginFileRow): StoredPluginFileEntry => ({
   updatedAt: row.updated_at,
 });
 
+// Computes the exclusive UTF-8 / Unicode-scalar upper bound for a well-formed
+// UTF-16 prefix range scan (`key >= prefix AND key < upper`). Returns `null`
+// when empty or every scalar in `prefix` is U+10FFFF.
+const nextPrefixBound = (prefix: string): string | null => {
+  let end = prefix.length;
+  while (end > 0) {
+    const low = prefix.charCodeAt(end - 1);
+    let start = end - 1;
+    let cp = low;
+    if (low >= 0xDC00 && low <= 0xDFFF) {
+      start -= 1;
+      const high = prefix.charCodeAt(start);
+      cp = ((high - 0xD800) << 10) + (low - 0xDC00) + 0x10000;
+    }
+    if (cp !== 0x10FFFF) {
+      const nextCp = cp === 0xD7FF ? 0xE000 : cp + 1;
+      return prefix.slice(0, start) + String.fromCodePoint(nextCp);
+    }
+    end = start;
+  }
+  return null;
+};
+
 const buildListQuery = (
   table: 'plugin_kv' | 'plugin_files',
   columns: string,
@@ -61,8 +84,15 @@ const buildListQuery = (
   const params: SqlBindValue[] = [pluginId, nowMs];
 
   if (options.prefix !== undefined && options.prefix.length > 0) {
-    conditions.push('substr(key, 1, length(?)) = ?');
-    params.push(options.prefix, options.prefix);
+    const prefix = options.prefix.toWellFormed();
+    const upperBound = nextPrefixBound(prefix);
+    if (upperBound === null) {
+      conditions.push('key >= ?');
+      params.push(prefix);
+    } else {
+      conditions.push('key >= ?', 'key < ?');
+      params.push(prefix, upperBound);
+    }
   }
 
   let sql = `SELECT ${columns} FROM ${table} WHERE ${conditions.join(' AND ')} ORDER BY key ASC`;
@@ -176,7 +206,10 @@ export class SqlPluginStorageRepo implements PluginStorageRepo {
     expiresAt: number | null,
     nowMs: number,
   ): Promise<number> {
-    const initialJson = JSON.stringify(delta);
+    // Bind `delta` as JSON text parsed via `json_extract(?, '$')` so drivers
+    // that bind JS numbers as REAL (`node:sqlite`) preserve SQLite INTEGER
+    // arithmetic above 10^15 without `json(REAL)` `%!.15g` truncation.
+    const deltaJson = JSON.stringify(delta);
 
     // Gating DO UPDATE with WHERE leaves live non-numeric or IEEE 754–overflowing
     // rows unmodified and returns no row; `9e999` is SQLite `+Infinity` and
@@ -189,7 +222,7 @@ export class SqlPluginStorageRepo implements PluginStorageRepo {
            value_json = CASE
              WHEN plugin_kv.expires_at IS NOT NULL AND plugin_kv.expires_at <= ?
                THEN excluded.value_json
-             ELSE json(json_extract(plugin_kv.value_json, '$') + ?)
+             ELSE json(json_extract(plugin_kv.value_json, '$') + json_extract(?, '$'))
            END,
            version = CASE
              WHEN plugin_kv.expires_at IS NOT NULL AND plugin_kv.expires_at <= ? THEN 1
@@ -204,7 +237,7 @@ export class SqlPluginStorageRepo implements PluginStorageRepo {
             OR (
               CASE
                 WHEN json_type(plugin_kv.value_json) IN ('integer', 'real')
-                  THEN abs(CAST((json_extract(plugin_kv.value_json, '$') + ?) AS REAL)) < 9e999
+                  THEN abs(CAST((json_extract(plugin_kv.value_json, '$') + json_extract(?, '$')) AS REAL)) < 9e999
                 ELSE 0
               END
             )
@@ -213,15 +246,15 @@ export class SqlPluginStorageRepo implements PluginStorageRepo {
       .bind(
         pluginId,
         key,
-        initialJson,
+        deltaJson,
         expiresAt,
         nowMs,
         nowMs,
-        delta,
+        deltaJson,
         nowMs,
         nowMs,
         nowMs,
-        delta,
+        deltaJson,
       )
       .first<{ value_json: string }>();
 

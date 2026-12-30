@@ -9,17 +9,17 @@ import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
 import {
   createTestPipelineEnv,
   makeTestUpstreamModel,
+  rawHttpBodyFromInboundBody,
   withUpstreamHandlers,
 } from '../../common/test-fixtures.ts';
 import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-catalog';
 import type { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
-import type {
-  LocalWebSearchService,
-  WebSearchBackendRequest,
-  WebSearchBackendResult,
-  WebSearchImageBackendResult,
-} from '@floway-dev/gateway-web-search';
+import {
+  createLocalWebSearchStub,
+  type WebSearchBackendRequest,
+  type WebSearchFetchPageRequest,
+} from '@floway-dev/gateway-web-search/testing';
 import {
   decodeCanonicalBase64,
   parseJSONWithRawNumbers,
@@ -92,35 +92,6 @@ const seedUpstream = async (
   });
 };
 
-type WebSearchFetchPageRequest = Parameters<LocalWebSearchService['fetchPage']>[0]['request'];
-type WebSearchFetchPageResult = Awaited<ReturnType<LocalWebSearchService['fetchPage']>>;
-
-const makeLocalWebSearchStub = (opts: {
-  readonly search: (req: WebSearchBackendRequest) => Promise<WebSearchBackendResult>;
-  readonly searchImages?: (req: WebSearchBackendRequest) => Promise<WebSearchImageBackendResult>;
-  readonly fetchPage?: (req: WebSearchFetchPageRequest) => Promise<WebSearchFetchPageResult>;
-}): LocalWebSearchService => {
-  const searchImagesFn = opts.searchImages ?? (async () => ({ type: 'ok' as const, images: [] }));
-  const fetchPageFn = opts.fetchPage ?? (async () => ({ type: 'ok' as const, pages: [], failures: [] }));
-  const impl = { search: opts.search, searchImages: searchImagesFn, fetchPage: fetchPageFn };
-  return {
-    loadConfig: async () => {
-      throw new Error('loadConfig not expected');
-    },
-    resolveBackend: async () => ({
-      type: 'enabled',
-      backend: 'tavily',
-      impl,
-    }),
-    search: async ({ request }) => await opts.search(request),
-    searchImages: async ({ request }) => await searchImagesFn(request),
-    fetchPage: async ({ request }) => await fetchPageFn(request),
-    createSession: () => {
-      throw new Error('createSession not expected');
-    },
-  };
-};
-
 const runGeminiHttpEntry = async (
   services: GatewayServices,
   request: {
@@ -138,7 +109,7 @@ const runGeminiHttpEntry = async (
     'inbound.http.url': request.url,
     'inbound.http.method': 'POST',
     'inbound.http.headers': [['content-type', 'application/json']],
-    'inbound.http.body': request.body,
+    'inbound.http.raw': rawHttpBodyFromInboundBody(host, request.body),
   }, services);
 
   const res = await call;
@@ -169,20 +140,20 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
     const searchCalls: WebSearchBackendRequest[] = [];
     const services: GatewayServices = {
       ...env.services,
-      localWebSearch: makeLocalWebSearchStub({
+      localWebSearch: createLocalWebSearchStub(env.repo, {
         search: async req => {
           searchCalls.push(req);
           return {
             type: 'ok',
             results: [
               {
-                source: 'https://example.com/a',
+                url: 'https://example.com/a',
                 title: 'Example A',
                 pageAge: '2026-04-01',
                 content: [{ type: 'text', text: 'Tokyo weather is 22C sunny.' }],
               },
               {
-                source: 'https://example.com/b',
+                url: 'https://example.com/b',
                 title: 'Example B',
                 content: [{ type: 'text', text: 'Light breeze expected.' }],
               },
@@ -328,17 +299,17 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
     const fetchedRequests: WebSearchFetchPageRequest[] = [];
     const services: GatewayServices = {
       ...env.services,
-      localWebSearch: makeLocalWebSearchStub({
+      localWebSearch: createLocalWebSearchStub(env.repo, {
         search: async () => ({
           type: 'ok',
-          results: [{ source: 'https://docs.example.com/guide', title: 'Guide', content: [{ type: 'text', text: 'Overview' }] }],
+          results: [{ url: 'https://docs.example.com/guide', title: 'Guide', content: [{ type: 'text', text: 'Overview' }] }],
         }),
         fetchPage: async req => {
           fetchedRequests.push(req);
           return {
             type: 'ok',
             pages: [{ url: 'https://docs.example.com/guide', title: 'Guide', content: 'Full page details.', truncated: false, fullContentBytes: 18 }],
-            failures: [{ url: 'https://bad.example.com/404', errorCode: 'unavailable', message: '404' }],
+            failures: [{ url: 'https://bad.example.com/404', error: { code: 'unavailable', message: '404' } }],
           };
         },
       }),
@@ -482,6 +453,104 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
     });
   });
 
+  it('reuses cached urlContext pages across turns in one hosted-tool loop without discarding cached hits on a later batch error', async () => {
+    const env = createTestPipelineEnv();
+    await seedUpstream(env.repo, makeUpstreamRecord(), [
+      makeTestUpstreamModel({ id: 'deepseek-v4.1-flash', endpoints: { openaiChatCompletions: {} } }),
+    ]);
+
+    const fetchedRequests: WebSearchFetchPageRequest[] = [];
+    const services: GatewayServices = {
+      ...env.services,
+      localWebSearch: createLocalWebSearchStub(env.repo, {
+        fetchPage: async req => {
+          fetchedRequests.push(req);
+          if (fetchedRequests.length === 1) {
+            return {
+              type: 'ok',
+              pages: [{ url: 'https://docs.example.com/guide', title: 'Guide', content: 'Cached body.', truncated: false, fullContentBytes: 12 }],
+              failures: [],
+            };
+          }
+          return { type: 'error', error: { code: 'too_many_requests', message: 'rate limited' } };
+        },
+      }),
+    };
+
+    let turn = 0;
+    await withUpstreamHandlers({
+      custom: {
+        openaiChatCompletions: async (_req, scope) => {
+          turn += 1;
+          const currentTurn = turn;
+          const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+            if (currentTurn <= 2) {
+              const urls = currentTurn === 1
+                ? ['https://docs.example.com/guide']
+                : ['https://docs.example.com/other', 'https://docs.example.com/guide'];
+              yield ok({
+                id: `c_${currentTurn}`,
+                object: 'chat.completion.chunk' as const,
+                created: currentTurn,
+                model: 'deepseek-v4.1-flash',
+                choices: [{
+                  index: 0,
+                  delta: {
+                    role: 'assistant',
+                    tool_calls: [{
+                      index: 0,
+                      id: `call_u_${currentTurn}`,
+                      type: 'function',
+                      function: { name: 'google_browse', arguments: JSON.stringify({ urls }) },
+                    }],
+                  },
+                  finish_reason: null,
+                }],
+              });
+              yield ok({
+                id: `c_${currentTurn}`,
+                object: 'chat.completion.chunk' as const,
+                created: currentTurn,
+                model: 'deepseek-v4.1-flash',
+                choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }],
+              });
+              return;
+            }
+            yield ok({
+              id: 'c_3',
+              object: 'chat.completion.chunk' as const,
+              created: 3,
+              model: 'deepseek-v4.1-flash',
+              choices: [{ index: 0, delta: { role: 'assistant', content: 'Done.' }, finish_reason: 'stop' }],
+            });
+          })());
+          return { response: operationOk({ status: 200, headers: [] }, stream) };
+        },
+      },
+    }, async () => {
+      const res = await runGeminiHttpEntry(services, {
+        url: 'http://localhost/v1beta/models/deepseek-v4.1-flash:generateContent',
+        body: jsonBody({
+          contents: [{ role: 'user', parts: [{ text: 'Read two pages' }] }],
+          tools: [{ urlContext: {} }],
+        }),
+      });
+      expect(res.status, res.bodyText).toBe(200);
+      expect(fetchedRequests.map(r => r.urls)).toEqual([
+        ['https://docs.example.com/guide'],
+        ['https://docs.example.com/other'],
+      ]);
+      const body = JSON.parse(res.bodyText) as GeminiGenerateContentResult;
+      expect(body.candidates?.[0]?.urlContextMetadata).toEqual({
+        urlMetadata: [
+          { retrievedUrl: 'https://docs.example.com/guide', urlRetrievalStatus: 'URL_RETRIEVAL_STATUS_SUCCESS' },
+          { retrievedUrl: 'https://docs.example.com/other', urlRetrievalStatus: 'URL_RETRIEVAL_STATUS_ERROR' },
+          { retrievedUrl: 'https://docs.example.com/guide', urlRetrievalStatus: 'URL_RETRIEVAL_STATUS_SUCCESS' },
+        ],
+      });
+    });
+  });
+
   it('allocates collision-free helper names, honors includeServerSideToolInvocations replay, and keeps client calls intact', async () => {
     const env = createTestPipelineEnv();
     await seedUpstream(env.repo, makeUpstreamRecord(), [
@@ -490,10 +559,10 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
 
     const services: GatewayServices = {
       ...env.services,
-      localWebSearch: makeLocalWebSearchStub({
+      localWebSearch: createLocalWebSearchStub(env.repo, {
         search: async () => ({
           type: 'ok',
-          results: [{ source: 'https://example.com/news', title: 'News', content: [{ type: 'text', text: 'Breaking news' }] }],
+          results: [{ url: 'https://example.com/news', title: 'News', content: [{ type: 'text', text: 'Breaking news' }] }],
         }),
       }),
     };
@@ -604,10 +673,10 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
 
     const services: GatewayServices = {
       ...env.services,
-      localWebSearch: makeLocalWebSearchStub({
+      localWebSearch: createLocalWebSearchStub(env.repo, {
         search: async () => ({
           type: 'ok',
-          results: [{ source: 'https://example.com/native-shim', title: 'Shimmed', content: [{ type: 'text', text: 'data' }] }],
+          results: [{ url: 'https://example.com/native-shim', title: 'Shimmed', content: [{ type: 'text', text: 'data' }] }],
         }),
       }),
     };
@@ -741,20 +810,33 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       ...env.services,
       externalResourceFetcher: async url => {
         fetchedImageUrls.push(url.href);
+        if (url.pathname === '/redirect') {
+          return new Response(null, { status: 302, headers: { location: 'https://cdn.blocked.test/image.jpg' } });
+        }
+        if (url.pathname === '/missing.jpg') return new Response(null, { status: 404 });
         return new Response(Uint8Array.from(PNG_1X1_BYTES), {
           status: 200,
           headers: { 'content-type': 'image/png' },
         });
       },
-      localWebSearch: makeLocalWebSearchStub({
+      localWebSearch: createLocalWebSearchStub(env.repo, {
         search: async () => {
           throw new Error('web search should not be called for imageSearch-only request');
         },
         searchImages: async req => {
           imageSearchCalls.push(req);
+          if (req.query === 'postcards') {
+            return {
+              type: 'ok',
+              images: [{ imageUrl: 'https://cdn.example.com/redirect' }, { imageUrl: 'https://cdn.example.com/missing.jpg' }],
+            };
+          }
           return {
             type: 'ok',
             images: [{
+              imageUrl: 'https://blocked.test/image.jpg',
+              sourceUrl: 'https://paris.example.com/eiffel',
+            }, {
               imageUrl: 'https://cdn.example.com/eiffel.jpg',
               sourceUrl: 'https://paris.example.com/eiffel',
               title: 'Eiffel Tower',
@@ -775,7 +857,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
           turn += 1;
           const idx = turn;
           const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
-            if (idx === 1) {
+            if (idx === 1 || idx === 4) {
               yield ok({
                 id: 'img_1',
                 object: 'chat.completion.chunk' as const,
@@ -789,7 +871,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
                       index: 0,
                       id: 'call_img_1',
                       type: 'function',
-                      function: { name: 'google_image_search', arguments: JSON.stringify({ queries: ['Eiffel Tower night'] }) },
+                      function: { name: 'google_image_search', arguments: JSON.stringify({ queries: [idx === 1 ? 'Eiffel Tower night' : 'postcards'] }) },
                     }],
                   },
                   finish_reason: 'tool_calls',
@@ -813,7 +895,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
         url: 'http://localhost/v1beta/models/deepseek-v4.1-flash:generateContent',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'Find a photo of the Eiffel Tower' }] }],
-          tools: [{ googleSearch: { searchTypes: { imageSearch: {} } } }],
+          tools: [{ googleSearch: { searchTypes: { imageSearch: {} }, excludeDomains: ['blocked.test'] } }],
           toolConfig: { includeServerSideToolInvocations: true },
         }),
       });
@@ -885,7 +967,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
         url: 'http://localhost/v1beta/models/deepseek-v4.1-flash:generateContent',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'Search web and images together' }] }],
-          tools: [{ googleSearch: { searchTypes: { webSearch: {}, imageSearch: {} } } }],
+          tools: [{ googleSearch: { searchTypes: { webSearch: {}, imageSearch: {} }, excludeDomains: ['blocked.test'] } }],
         }),
       });
       expect(bothRes.status).toBe(200);
@@ -893,6 +975,12 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
         'google_search',
         'google_image_search',
       ]);
+      // A failed thumbnail may fall back to its URL. A blocked redirect must never appear there.
+      expect(fetchedImageUrls.slice(1)).toEqual(['https://cdn.example.com/redirect', 'https://cdn.example.com/missing.jpg']);
+      const fallback = observedPayloads[4]?.messages.find(m => m.role === 'tool');
+      expect(typeof fallback?.content === 'string' ? JSON.parse(fallback.content) : null).toEqual({
+        retrieved_images: [{ query: 'postcards', rank: 2, image_url: 'https://cdn.example.com/missing.jpg' }],
+      });
     });
   });
 
@@ -906,12 +994,12 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
     const searchCalls: WebSearchBackendRequest[] = [];
     const services: GatewayServices = {
       ...env.services,
-      localWebSearch: makeLocalWebSearchStub({
+      localWebSearch: createLocalWebSearchStub(env.repo, {
         search: async req => {
           searchCalls.push(req);
           return {
             type: 'ok',
-            results: [{ source: `https://news.example.com/${searchCalls.length}`, title: `News ${searchCalls.length}`, content: [{ type: 'text', text: `item ${searchCalls.length}` }] }],
+            results: [{ url: `https://news.example.com/${searchCalls.length}`, title: `News ${searchCalls.length}`, content: [{ type: 'text', text: `item ${searchCalls.length}` }] }],
           };
         },
       }),
@@ -1151,7 +1239,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
 
     const services: GatewayServices = {
       ...env.services,
-      localWebSearch: makeLocalWebSearchStub({
+      localWebSearch: createLocalWebSearchStub(env.repo, {
         search: async req => {
           notifySearchStarted();
           await new Promise<void>(resolve => {
@@ -1219,7 +1307,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
     const brokenServices: GatewayServices = {
       ...env.services,
       localWebSearch: {
-        ...makeLocalWebSearchStub({ search: async () => ({ type: 'ok', results: [] }) }),
+        ...createLocalWebSearchStub(env.repo, { search: async () => ({ type: 'ok', results: [] }) }),
         resolveBackend: async () => {
           throw new Error('corrupt search config in database');
         },

@@ -1,49 +1,21 @@
 import { resolveConfiguredWebSearchBackend } from './backend.ts';
 import { loadWebSearchConfig } from './config.ts';
-import { fetchPageAndRecordUsage } from './fetch-page.ts';
-import type { SearchResponseLength, WebSearchExecutionSession, WebSearchFilters } from './operations.ts';
-import { runWebImageSearchAndRecordUsage, runWebSearchAndRecordUsage } from './search.ts';
-import type {
-  ConfiguredWebSearchBackend,
-  WebSearchBackend,
-  WebSearchBackendName,
-  WebSearchBackendRequest,
-  WebSearchBackendResult,
-  WebSearchConfig,
-  WebSearchFetchPageRequest,
-  WebSearchFetchPageResult,
-  WebSearchImageBackendResult,
-} from './types.ts';
+import { createSearchSession, type SearchSession } from './execution/session.ts';
+import type { ConfiguredWebSearchBackend, WebSearchBackendName, WebSearchConfig } from './types.ts';
 import type { Repo } from '@floway-dev/gateway-repo';
+
+// Protocols may check configuration before model dispatch, but should only
+// obtain search results through the session that owns metering and caching.
+type BackendAvailability =
+  | Exclude<ConfiguredWebSearchBackend, { type: 'enabled' }>
+  | { readonly type: 'enabled'; readonly backend: WebSearchBackendName };
 
 export interface LocalWebSearchService {
   loadConfig(): Promise<WebSearchConfig>;
-  resolveBackend(): Promise<ConfiguredWebSearchBackend>;
-  search(opts: {
-    readonly backend: WebSearchBackend;
-    readonly backendName: WebSearchBackendName;
-    readonly keyId: string;
-    readonly request: WebSearchBackendRequest;
-  }): Promise<WebSearchBackendResult>;
-  searchImages(opts: {
-    readonly backend: WebSearchBackend;
-    readonly backendName: WebSearchBackendName;
-    readonly keyId: string;
-    readonly request: WebSearchBackendRequest;
-  }): Promise<WebSearchImageBackendResult>;
-  fetchPage(opts: {
-    readonly backend: WebSearchBackend;
-    readonly backendName: WebSearchBackendName;
-    readonly keyId: string;
-    readonly request: WebSearchFetchPageRequest;
-  }): Promise<WebSearchFetchPageResult>;
+  resolveBackend(): Promise<BackendAvailability>;
   createSession(opts: {
     readonly apiKeyId: string;
-    readonly filters: WebSearchFilters;
-    readonly includeSearchActionSources: boolean;
-    readonly responseLength?: SearchResponseLength;
-    readonly signal?: AbortSignal;
-  }): WebSearchExecutionSession;
+  }): SearchSession;
 }
 
 export interface CreateLocalWebSearchServiceOptions {
@@ -68,7 +40,7 @@ export const createLocalWebSearchService = ({
     return configPromise;
   };
 
-  const resolveBackend = (): Promise<ConfiguredWebSearchBackend> => {
+  const getConfiguredBackend = (): Promise<ConfiguredWebSearchBackend> => {
     if (backendPromise !== null) return backendPromise;
     backendPromise = loadConfig().then(resolveConfiguredWebSearchBackend, error => {
       backendPromise = null;
@@ -77,23 +49,12 @@ export const createLocalWebSearchService = ({
     return backendPromise;
   };
 
-  const service: LocalWebSearchService = {
+  return {
     loadConfig,
-    resolveBackend,
-    search: opts => runWebSearchAndRecordUsage({ ...opts, repo }),
-    searchImages: opts => runWebImageSearchAndRecordUsage({ ...opts, repo }),
-    fetchPage: opts => fetchPageAndRecordUsage({ ...opts, repo }),
-    createSession: opts => ({
-      apiKeyId: opts.apiKeyId,
-      filters: opts.filters,
-      includeSearchActionSources: opts.includeSearchActionSources,
-      ...(opts.responseLength !== undefined ? { responseLength: opts.responseLength } : {}),
-      ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
-      pageCache: new Map(),
-      getBackend: resolveBackend,
-      repo,
-    }),
+    async resolveBackend() {
+      const configured = await getConfiguredBackend();
+      return configured.type === 'enabled' ? { type: 'enabled', backend: configured.backend } : configured;
+    },
+    createSession: opts => createSearchSession({ ...opts, getBackend: getConfiguredBackend, repo }),
   };
-
-  return service;
 };
