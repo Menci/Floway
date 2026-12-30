@@ -207,7 +207,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
 
     const space = defineSpace<
       GatewayRequest & ProtocolOpMap['openaiChatCompletions']['request'],
-      OperationResponse<'openaiChatCompletions'>,
+      OperationResponse<'openaiChatCompletions'> & { attemptCommitted: boolean },
       GatewayServices
     >();
 

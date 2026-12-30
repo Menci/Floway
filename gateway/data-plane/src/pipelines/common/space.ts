@@ -131,6 +131,8 @@ interface GatewayResponse extends InboundHttpResponse {
   'inbound.http.framed': InboundHttpFramedValue;
   'inbound.http.earlyStreamCommitted': boolean;
   'outbound.dialStartedAt': number;
+  // A completed step of a multi-call attempt cannot safely be replayed.
+  attemptCommitted: boolean;
   upstreamTranslation: UpstreamTranslationMeta;
 }
 

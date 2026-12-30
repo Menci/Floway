@@ -24,7 +24,6 @@ import {
   createUnwrapAffinityStage,
 } from '../common/index.ts';
 import { geminiGenerateContentTarget } from '../gemini-generate-content/target.ts';
-import { openaiResponsesDispatchTail } from '../openai-responses/dispatch.ts';
 import { openaiResponsesTarget } from '../openai-responses/target.ts';
 import {
   projectOpenAIChatCompletionsAffinityIngress,
@@ -40,6 +39,7 @@ import { collectOpenAIChatCompletionsStreamStage } from './stages/collect-stream
 import { encodeOpenAIChatCompletionsResponseStage } from './stages/encode-protocol-response.ts';
 import { parseOpenAIChatCompletionsHttpStage } from './stages/parse-http.ts';
 import { routeOpenAIChatCompletionsTargetStage } from './stages/route-target.ts';
+import { shimChatWebSearchStage } from './stages/shim-web-search.ts';
 import { stampOpenAIChatCompletionsAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import { openaiChatCompletionsTarget } from './target.ts';
 import { encodeHex } from '@floway-dev/json-shared';
@@ -63,7 +63,6 @@ const resolveOpenAIChatCompletionsCandidatesStage = createResolveCandidatesStage
 
 const routeOpenAIChatCompletionsTargets = routeOpenAIChatCompletionsTargetStage.to({
   self: openaiChatCompletionsTarget,
-  webSearch: openaiResponsesDispatchTail,
   anthropicMessages: anthropicMessagesTarget,
   openaiResponses: openaiResponsesTarget,
   geminiGenerateContent: geminiGenerateContentTarget,
@@ -116,6 +115,7 @@ export const openaiChatCompletionsRoute = defineHttpRoute(
         project: projectOpenAIChatCompletionsAffinityIngress,
       }),
       stampOpenAIChatCompletionsAffinityEgressStage,
+      shimChatWebSearchStage,
       routeOpenAIChatCompletionsTargets,
     ],
   }),

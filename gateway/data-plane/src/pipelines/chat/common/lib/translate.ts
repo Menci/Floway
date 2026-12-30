@@ -35,7 +35,7 @@ import {
 export const executePairwiseTranslation = async <
   SourceOp extends ChatTargetApi,
   TargetOp extends ChatTargetApi,
-  TargetRes extends GatewayCoreOutput<TargetOp> & { readonly upstreamTranslation?: UpstreamTranslationMeta },
+  TargetRes extends GatewayCoreOutput<TargetOp>,
 >(
   options: {
     readonly sourceApi: SourceOp;
@@ -91,19 +91,16 @@ export const executePairwiseTranslation = async <
 
     return {
       ...targetRes,
-      // A hosted-tool loop may itself translate to the final upstream.
-      upstreamTranslation: targetRes.upstreamTranslation ?? { targetApi },
+      upstreamTranslation: { targetApi },
       response: operationOk(head, translatedStream as ProtocolResponse<SourceOp>),
     };
   }
 
-  const translated = translateUpstreamError<ProtocolError<SourceOp>>(targetRes.response.error, {
-    targetApi,
-    translateError: trip.error,
-  });
   return {
     ...targetRes,
-    response: translated.response,
-    upstreamTranslation: targetRes.upstreamTranslation ?? translated.upstreamTranslation,
+    ...translateUpstreamError<ProtocolError<SourceOp>>(targetRes.response.error, {
+      targetApi,
+      translateError: trip.error,
+    }),
   };
 };

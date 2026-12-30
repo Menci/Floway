@@ -164,3 +164,31 @@ export const openaiChatCompletionsUsageOptions: MeteringUsageOptions<'openaiChat
     };
   },
 };
+
+// Both turns are already metered by the target. Combine only the usage
+// visible in the answer, including the SDK's flat token breakdowns.
+// https://github.com/openai/openai-node/blob/7423ac3e9351c46300cd094479cded5551a72eb4/src/resources/completions.ts
+const sumDetails = (left: object | undefined, right: object | undefined) => {
+  const details: Record<string, unknown> = { ...right };
+  for (const [key, value] of Object.entries(left ?? {})) {
+    const count = readFiniteJsonNumber(value);
+    if (count !== undefined) details[key] = count + (readFiniteJsonNumber(details[key]) ?? 0);
+  }
+  return details;
+};
+
+export const sumChatSearchUsage = (plan: OpenAIChatCompletionsUsage, answer: OpenAIChatCompletionsUsage): OpenAIChatCompletionsUsage => {
+  const sum = (key: 'prompt_tokens' | 'completion_tokens') =>
+    requireFiniteJsonNumber(plan[key], key) + requireFiniteJsonNumber(answer[key], key);
+  const total = (usage: OpenAIChatCompletionsUsage) => usage.total_tokens == null
+    ? requireFiniteJsonNumber(usage.prompt_tokens, 'prompt_tokens') + requireFiniteJsonNumber(usage.completion_tokens, 'completion_tokens')
+    : requireFiniteJsonNumber(usage.total_tokens, 'total_tokens');
+  return {
+    ...answer,
+    prompt_tokens: sum('prompt_tokens'),
+    completion_tokens: sum('completion_tokens'),
+    total_tokens: total(plan) + total(answer),
+    ...(plan.prompt_tokens_details ? { prompt_tokens_details: sumDetails(plan.prompt_tokens_details, answer.prompt_tokens_details) } : {}),
+    ...(plan.completion_tokens_details ? { completion_tokens_details: sumDetails(plan.completion_tokens_details, answer.completion_tokens_details) } : {}),
+  };
+};

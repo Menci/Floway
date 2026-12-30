@@ -6,6 +6,7 @@ import {
   defineStep,
   err,
   getHeader,
+  optional,
   required,
   service,
   type Result,
@@ -62,7 +63,9 @@ export const runFailoverStage = defineStep({
   response: {
     needs: {
       response: required<Result<OperationOk<unknown>, OperationError<unknown>>>(),
+      attemptCommitted: optional<boolean>(),
     },
+    consumes: ['attemptCommitted'],
   },
   shortCircuit: {
     response: required<Result<never, OperationError<never>>>(),
@@ -73,7 +76,7 @@ export const runFailoverStage = defineStep({
     type AttemptOutput = Awaited<ReturnType<typeof scope.next>>;
     let selected: {
       readonly call: Promise<AttemptOutput>;
-      readonly res: AttemptOutput;
+      readonly res: Omit<AttemptOutput, 'attemptCommitted'>;
       readonly upstreamErrorId: string | null;
     } | null = null;
     let earliestRetryTime: number | null = null;
@@ -97,7 +100,7 @@ export const runFailoverStage = defineStep({
           upstream: candidate.upstream,
           model: candidate.model,
         });
-        const res = await call;
+        const { attemptCommitted, ...res } = await call;
         const upstreamErrorId = dump?.consumeFailoverAttemptUpstreamError() ?? null;
 
         // Any ok response ends candidate selection immediately.
@@ -136,7 +139,7 @@ export const runFailoverStage = defineStep({
         }
 
         const time = error.kind === 'transport' ? null : retryTimeForHead(error.head);
-        if (selected !== null && earliestRetryTime !== null && (time === null || time >= earliestRetryTime)) {
+        if (!attemptCommitted && selected !== null && earliestRetryTime !== null && (time === null || time >= earliestRetryTime)) {
           scope.cancel(call);
           continue;
         }
@@ -149,6 +152,8 @@ export const runFailoverStage = defineStep({
           res,
           upstreamErrorId,
         };
+        // Keep this failure, even if an earlier candidate had a shorter Retry-After.
+        if (attemptCommitted) break;
         earliestRetryTime = time;
       }
 
