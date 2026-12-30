@@ -98,16 +98,24 @@ export const loadEditorAux = async (upstreamId?: string): Promise<EditorAuxData>
 export const isPluginConfigReadOnly = (record: UpstreamRecord): boolean =>
   record.pluginUnavailable === true || upstreamWebRegistry.isDegraded(record.kind);
 
-// Kinds whose catalog is exactly the operator's manual models, so there is no
-// upstream listing to fetch or a cache to report on.
-export const hasLocalManualCatalog = (record: UpstreamRecord): boolean =>
-  upstreamWebRegistry.get(record.kind).catalogMode === 'local-manual';
+// Whether this upstream kind and configuration fetches a remote model catalog.
+// Differs from `canFetchModelCatalog`, which also requires a persisted record
+// and filled connection fields (e.g. a non-empty base URL).
+export const fetchesRemoteCatalog = (
+  record: Pick<UpstreamRecord, 'kind' | 'pluginUnavailable'>,
+  config: unknown,
+): boolean => {
+  if (record.pluginUnavailable === true || upstreamWebRegistry.isDegraded(record.kind)) return false;
+  const registration = upstreamWebRegistry.find(record.kind);
+  if (registration === undefined || registration.catalogMode === 'local-manual') return false;
+  return registration.autoFetchEnabled === undefined ? true : registration.autoFetchEnabled(config);
+};
 
 // Whether a saved upstream has what it takes to fetch its model catalog.
 // Reads the edited config so typing a base URL or toggling fetch on a saved
 // upstream activates the Refresh action (which prompts to save first).
 export const canFetchModelCatalog = (record: UpstreamRecord, config: UpstreamEditorValues['config']): boolean => {
-  if (isPluginConfigReadOnly(record) || !isPersisted(record) || hasLocalManualCatalog(record)) return false;
+  if (!isPersisted(record) || !fetchesRemoteCatalog(record, config)) return false;
   const check = upstreamWebRegistry.get(record.kind).canFetchModelCatalog;
   return check === undefined ? true : check(config);
 };

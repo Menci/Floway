@@ -2,6 +2,7 @@ import { AddRegular, ArrowClockwiseRegular } from '@fluentui/react-icons';
 import type { CSSProperties, ReactElement, ReactNode } from 'react';
 
 import { EmptyStateLine } from './empty-state';
+import { CONTROL_ROW_CLASS, CONTROL_ROW_ICON_CLASS } from './layout';
 import { Panel, type PanelProps } from './panel';
 import { Button, Spinner, Tooltip, makeStyles, mergeClasses } from '@floway-dev/web-winui';
 
@@ -63,6 +64,7 @@ export function ResourceListPanel({ className, rowHeight = DEFAULT_ROW_HEIGHT, s
 
 type ResourceListActionsProps = {
   appearance?: 'subtle' | undefined;
+  controlRow?: boolean | undefined;
   createDisabled?: boolean | undefined;
   disabled?: boolean | undefined;
   onRefresh: () => void;
@@ -80,12 +82,12 @@ type ResourceListActionsProps = {
 // whose data failed to load can withhold create and still offer the refresh
 // that recovers from it.
 export function ResourceListActions(props: ResourceListActionsProps) {
-  const { appearance, createDisabled = false, createLabel, createTrailingIcon, disabled = false, onRefresh, refreshLabel, refreshing = false } = props;
+  const { appearance, controlRow = false, createDisabled = false, createLabel, createTrailingIcon, disabled = false, onRefresh, refreshLabel, refreshing = false } = props;
   const busy = disabled || createDisabled || refreshing;
   const createButton = createLabel !== undefined && (
     <Button
       appearance="primary"
-      className="flex-none whitespace-nowrap"
+      className={mergeClasses('flex-none whitespace-nowrap', controlRow && CONTROL_ROW_CLASS)}
       disabled={busy}
       icon={<AddRegular />}
       onClick={'onCreate' in props ? props.onCreate : undefined}
@@ -101,7 +103,7 @@ export function ResourceListActions(props: ResourceListActionsProps) {
         <Button
           {...(appearance === undefined ? {} : { appearance })}
           aria-label={refreshLabel}
-          className="flex-none"
+          className={mergeClasses('flex-none', controlRow && CONTROL_ROW_ICON_CLASS)}
           disabled={disabled}
           disabledFocusable={refreshing}
           icon={refreshing ? <Spinner size="tiny" /> : <ArrowClockwiseRegular />}

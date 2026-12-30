@@ -15,6 +15,7 @@ import { useLocation, useNavigate } from 'react-router';
 
 import { abortOptions, api, callApi } from '../api/client';
 import type { ListedUpstreamRecord } from '../api/types';
+import { fetchesRemoteCatalog } from '../components/upstream-editor/data';
 import { UpstreamMetricsRow, loadUpstreamMetricsPanel, type UpstreamMetricsData, type UpstreamMetricsQuery } from '../components/upstreams/metrics';
 import { MODEL_ERROR_TOOLTIP_LENGTH, modelErrorExcerpt } from '../components/upstreams/model-error';
 import { UpstreamSignals } from '../components/upstreams/signals';
@@ -743,26 +744,42 @@ function ModelStatus({
 }) {
   const { t } = useTranslation();
   const locale = useLocale();
+  // Subscribe to plugin overlay updates so `fetchesRemoteCatalog` re-evaluates
+  // when an upstream plugin registers or degrades at runtime.
+  useUpstreamWebRegistration(record.kind);
   const pluginUnavailable = record.pluginUnavailable === true;
-  const healthy = !pluginUnavailable && count !== null && count > 0 && !record.modelsCache.lastError;
-  const warningLabel = record.modelsCache.lastError
-    ? t('upstreams.cache.failed')
-    : record.modelsCache.fetchedAt === null
-      ? t('upstreams.cache.empty')
-      : t('upstreams.models.unavailable');
-  const statusDetail = pluginUnavailable
-    ? t('plugins.degraded.upstreamTooltip')
+  const fetchesRemote = fetchesRemoteCatalog(record, record.config);
+  const healthy = !pluginUnavailable && count !== null && count > 0 && (!fetchesRemote || !record.modelsCache.lastError);
+  const warningLabel = !fetchesRemote
+    ? t('upstreams.cache.manualEmpty')
     : record.modelsCache.lastError
-      ? t('upstreams.cache.failedDetail', {
-          message: modelErrorExcerpt(record.modelsCache.lastError.message, MODEL_ERROR_TOOLTIP_LENGTH),
-          time: dateTime(record.modelsCache.lastError.at, locale),
-        })
-      : record.modelsCache.fetchedAt !== null
-        ? t('upstreams.cache.readyDetail', { time: dateTime(record.modelsCache.fetchedAt, locale) })
-        : t('upstreams.cache.emptyDetail');
+      ? t('upstreams.cache.failed')
+      : record.modelsCache.fetchedAt === null
+        ? t('upstreams.cache.empty')
+        : t('upstreams.models.unavailable');
+  const statusDetail = (() => {
+    if (pluginUnavailable) return t('plugins.degraded.upstreamTooltip');
+    if (!fetchesRemote) {
+      return count !== null && count > 0
+        ? t('upstreams.cache.manualReadyDetail')
+        : t('upstreams.cache.manualEmptyDetail');
+    }
+    if (record.modelsCache.lastError) {
+      return t('upstreams.cache.failedDetail', {
+        message: modelErrorExcerpt(record.modelsCache.lastError.message, MODEL_ERROR_TOOLTIP_LENGTH),
+        time: dateTime(record.modelsCache.lastError.at, locale),
+      });
+    }
+    if (record.modelsCache.fetchedAt !== null) {
+      return t('upstreams.cache.readyDetail', { time: dateTime(record.modelsCache.fetchedAt, locale) });
+    }
+    return t('upstreams.cache.emptyDetail');
+  })();
   // A disabled upstream's cache freshness is a statement about the past, so the
   // tooltip says the upstream is off before it says when it last refreshed.
-  const detail = record.enabled ? statusDetail : t('upstreams.cache.disabledDetail', { detail: statusDetail });
+  const detail = record.enabled
+    ? statusDetail
+    : t(fetchesRemote ? 'upstreams.cache.disabledDetail' : 'upstreams.cache.manualDisabledDetail', { detail: statusDetail });
 
   const icon = !record.enabled
     ? <ProhibitedRegular className="block flex-none text-fui-fg2" fontSize={18} aria-label={t('upstreams.cache.disabled')} />

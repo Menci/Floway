@@ -183,7 +183,7 @@ it('lets only a contiguous full segment move and leaves its locked neighbours in
   expect(ranks[3]).toContain('4');
 });
 
-it('formats Vertex and ChatGPT summaries cleanly and labels zero-model fetched upstreams as unavailable', async () => {
+it('formats Vertex and ChatGPT summaries cleanly and distinguishes manual from remote catalog status', async () => {
   const vertex = toListed(upstreamRecord('v1', {
     name: 'Vertex',
     kind: 'vertex',
@@ -192,19 +192,37 @@ it('formats Vertex and ChatGPT summaries cleanly and labels zero-model fetched u
     config: { projectId: 'proj-1', location: 'us-central1', credentials: '' },
     manual_models: [],
     state: null,
-    modelsCache: { fetchedAt: Date.parse('2026-10-01T00:00:00Z'), lastError: null, modelCount: 1 },
+    modelsCache: { fetchedAt: null, lastError: null, modelCount: 1 },
+  }));
+  const emptyManualCustom = toListed(upstreamRecord('m1', {
+    name: 'Manual Custom',
+    kind: 'custom',
+    enabled: true,
+    sort_order: 1,
+    config: {
+      baseUrl: 'https://vllm.example.com',
+      apiKey: '',
+      endpoints: { openaiChatCompletions: {} },
+      ingressHeadersRules: [],
+      modelsFetch: { enabled: false, authStyle: 'bearer' },
+      openaiResponsesRetentionSeconds: 0,
+      openaiResponsesWebSocket: false,
+    },
+    manual_models: [],
+    state: null,
+    modelsCache: { fetchedAt: null, lastError: null, modelCount: 0 },
   }));
   const chatgpt = toListed(upstreamRecord('c1', {
     name: 'ChatGPT',
     kind: 'chatgpt',
     enabled: true,
-    sort_order: 1,
+    sort_order: 2,
     config: { accounts: [{ email: 'alice@example.com', chatgptAccountId: 'acct_1234', chatgptUserId: 'u1', planType: 'plus' }] },
     state: { accounts: [{ chatgptAccountId: 'acct_1234', state: 'active', state_updated_at: '2026-10-01T00:00:00Z' }] },
     modelsCache: { fetchedAt: Date.parse('2026-10-01T00:00:00Z'), lastError: null, modelCount: 0 },
   }));
   const pageData = {
-    upstreams: [vertex, chatgpt],
+    upstreams: [vertex, emptyManualCustom, chatgpt],
     loadError: null,
   };
   renderPage(user, pageData);
@@ -213,6 +231,10 @@ it('formats Vertex and ChatGPT summaries cleanly and labels zero-model fetched u
   expect(within(vertexRow).getByText('proj-1/us-central1')).toBeTruthy();
   expect(within(vertexRow).getByText(i18n.t('upstreams.models.count', { count: 1 }))).toBeTruthy();
   expect(within(vertexRow).getByLabelText(i18n.t('upstreams.cache.ready'))).toBeTruthy();
+
+  const manualCustomRow = screen.getByRole('row', { name: 'Usage and metrics for Manual Custom' });
+  expect(within(manualCustomRow).getByLabelText(i18n.t('upstreams.cache.manualEmpty'))).toBeTruthy();
+  expect(within(manualCustomRow).queryByLabelText(i18n.t('upstreams.cache.empty'))).toBeNull();
 
   const chatgptRow = screen.getByRole('row', { name: 'Usage and metrics for ChatGPT' });
   expect(within(chatgptRow).getByText('alice@example.com')).toBeTruthy();
