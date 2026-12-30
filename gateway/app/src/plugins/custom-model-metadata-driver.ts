@@ -17,34 +17,38 @@ import type { Repo } from '@floway-dev/gateway-repo';
 import {
   assertCustomUpstreamRecord,
   customModelMetadataRegistry,
-  validateCustomModelMetadataProvider,
-  type CustomModelMetadataProvider,
+  validateCustomModelMetadataRegistration,
+  type CustomModelMetadataRegistration,
   type CustomModelMetadataStorageBindings,
 } from '@floway-dev/upstream-custom';
-import { isRecord } from '@floway-dev/upstream-shared';
 
 const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
+interface CapturedRegistration {
+  readonly id: unknown;
+  readonly enricher: unknown;
+}
+
 interface StagedCustomModelMetadata {
-  readonly healthyProviders: CustomModelMetadataProvider[];
+  readonly healthyRegistrations: CustomModelMetadataRegistration[];
   readonly diagnostics: PluginDiagnosticItem[];
   readonly hasDeclaredContributions: boolean;
   readonly hasActiveContributions: boolean;
   readonly hasErrors: boolean;
 }
 
-const stageSingleProvider = (
+const stageSingleRegistration = (
   pluginId: string,
   declaredIds: ReadonlySet<string>,
   seenIds: Set<string>,
-  rawProvider: unknown,
-): { readonly provider?: CustomModelMetadataProvider; readonly diagnostic?: PluginDiagnosticItem } => {
-  let provider: CustomModelMetadataProvider;
+  captured: CapturedRegistration,
+): { readonly registration?: CustomModelMetadataRegistration; readonly diagnostic?: PluginDiagnosticItem } => {
+  let registration: CustomModelMetadataRegistration;
   try {
-    provider = validateCustomModelMetadataProvider(rawProvider);
+    registration = validateCustomModelMetadataRegistration(captured.id, captured.enricher);
   } catch (error) {
-    const candidateId = isRecord(rawProvider) && typeof rawProvider.id === 'string' && rawProvider.id.length > 0
-      ? rawProvider.id
+    const candidateId = typeof captured.id === 'string' && captured.id.length > 0
+      ? captured.id
       : undefined;
     return {
       diagnostic: {
@@ -57,7 +61,7 @@ const stageSingleProvider = (
     };
   }
 
-  const { id } = provider;
+  const { id } = registration;
   if (!declaredIds.has(id)) {
     return {
       diagnostic: {
@@ -83,24 +87,24 @@ const stageSingleProvider = (
   }
   seenIds.add(id);
 
-  return { provider };
+  return { registration };
 };
 
 const stagePluginMetadataProviders = (
   pluginId: string,
   manifest: PluginManifest,
-  captured: readonly unknown[],
+  captured: readonly CapturedRegistration[],
 ): StagedCustomModelMetadata => {
   const declaredProviders = manifest.contributions.customModelMetadata ?? [];
   const declaredIds = new Set(declaredProviders.map(entry => entry.id));
   const seenIds = new Set<string>();
-  const healthyProviders: CustomModelMetadataProvider[] = [];
+  const healthyRegistrations: CustomModelMetadataRegistration[] = [];
   const diagnostics: PluginDiagnosticItem[] = [];
 
-  for (const rawProvider of captured) {
-    const staged = stageSingleProvider(pluginId, declaredIds, seenIds, rawProvider);
+  for (const raw of captured) {
+    const staged = stageSingleRegistration(pluginId, declaredIds, seenIds, raw);
     if (staged.diagnostic !== undefined) diagnostics.push(staged.diagnostic);
-    if (staged.provider !== undefined) healthyProviders.push(staged.provider);
+    if (staged.registration !== undefined) healthyRegistrations.push(staged.registration);
   }
 
   for (const declared of declaredProviders) {
@@ -116,10 +120,10 @@ const stagePluginMetadataProviders = (
   }
 
   return {
-    healthyProviders,
+    healthyRegistrations,
     diagnostics,
     hasDeclaredContributions: declaredProviders.length > 0,
-    hasActiveContributions: healthyProviders.length > 0,
+    hasActiveContributions: healthyRegistrations.length > 0,
     hasErrors: diagnostics.some(item => item.severity === 'error'),
   };
 };
@@ -180,7 +184,7 @@ export class CustomModelMetadataPluginDriver implements PluginContributionDriver
   }
 
   createSetupSession(pluginId: string, manifest: PluginManifest): ContributionSetupSession {
-    const captured: unknown[] = [];
+    const captured: CapturedRegistration[] = [];
     let storage: CustomModelMetadataStorageBindings | null = null;
     return {
       attachContext: (ctx: PluginServerContext & Record<string, unknown>) => {
@@ -188,8 +192,8 @@ export class CustomModelMetadataPluginDriver implements PluginContributionDriver
           kv: ctx.kv,
           files: ctx.files,
         };
-        ctx.registerCustomModelMetadata = (provider: unknown) => {
-          captured.push(provider);
+        ctx.registerCustomModelMetadata = (id: unknown, enricher: unknown) => {
+          captured.push({ id, enricher });
         };
       },
       preflight: (): ContributionActivationSummary => {
@@ -209,7 +213,7 @@ export class CustomModelMetadataPluginDriver implements PluginContributionDriver
         const staged = stagePluginMetadataProviders(pluginId, manifest, captured);
         const overlayChanged = customModelMetadataRegistry.setPluginOverlay(
           pluginId,
-          staged.healthyProviders,
+          staged.healthyRegistrations,
           storage,
         );
         return {

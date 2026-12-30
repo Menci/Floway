@@ -2,10 +2,13 @@ import { useEffect, useId, useState } from 'react';
 import { useFormContext, useWatch } from 'react-hook-form';
 
 import { useTranslation } from './translation';
+import {
+  resolvePluginLocalizedText,
+  type DeclaredServerContribution,
+} from '@floway-dev/plugin-contracts';
 import type {
   CustomControlPlaneRoutes,
   CustomDashboardUpstreamRecord,
-  CustomModelMetadataProviderOption,
 } from '@floway-dev/upstream-custom-control-plane';
 import {
   createUpstreamApiClient,
@@ -37,11 +40,11 @@ function CustomMetadataProvidersFieldContent({
   selectedIds: readonly string[];
   selectedOnly: boolean;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const labelId = useId();
   const { getValues, setValue } = useFormContext<CustomValues>();
 
-  const [available, setAvailable] = useState<readonly CustomModelMetadataProviderOption[]>([]);
+  const [available, setAvailable] = useState<readonly DeclaredServerContribution[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -71,9 +74,12 @@ function CustomMetadataProvidersFieldContent({
     return null;
   }
 
+  const resolvedNames = new Map<string, string>();
   const displayNameCounts = new Map<string, number>();
   for (const option of available) {
-    displayNameCounts.set(option.displayName, (displayNameCounts.get(option.displayName) ?? 0) + 1);
+    const resolved = resolvePluginLocalizedText(option.displayName, i18n.language);
+    resolvedNames.set(option.id, resolved);
+    displayNameCounts.set(resolved, (displayNameCounts.get(resolved) ?? 0) + 1);
   }
 
   const toggleProvider = (providerId: string, checked: boolean) => {
@@ -93,12 +99,13 @@ function CustomMetadataProvidersFieldContent({
       {(visibleAvailable.length > 0 || orphanedIds.length > 0) && (
         <div className={`grid grid-cols-[minmax(0,1fr)] min-w-0 ${CHECKBOX_LIST_CLASS}`}>
           {visibleAvailable.map(option => {
-            const text = displayNameCounts.get(option.displayName)! > 1
+            const displayName = resolvedNames.get(option.id)!;
+            const text = displayNameCounts.get(displayName)! > 1
               ? t('upstreamVendors.custom.editor.metadataProvidersDisambiguated', {
-                  displayName: option.displayName,
+                  displayName,
                   id: option.id,
                 })
-              : option.displayName;
+              : displayName;
             return (
               <Checkbox
                 key={option.id}

@@ -1,67 +1,56 @@
+import type { PluginFileStore, PluginKvStore } from '@floway-dev/plugin-contracts';
 import {
   getUpstreamContributionRegistry,
   type RegisteredUpstreamContribution,
 } from '@floway-dev/upstream';
 import {
   isValidCustomModelMetadataProviderId,
-  type CustomModelMetadataContext,
-  type CustomModelMetadataProvider,
+  type CustomModelMetadataEnricher,
 } from '@floway-dev/upstream-custom-shared';
 
-export type { CustomModelMetadataContext, CustomModelMetadataProvider };
+export interface CustomModelMetadataStorageBindings {
+  readonly kv: PluginKvStore;
+  readonly files: PluginFileStore;
+}
 
-export interface CustomModelMetadataStorageBindings<TKv = unknown, TFiles = unknown> {
-  readonly kv: TKv;
-  readonly files: TFiles;
+export interface CustomModelMetadataRegistration {
+  readonly id: string;
+  readonly enricher: CustomModelMetadataEnricher;
 }
 
 export interface RegisteredCustomModelMetadataProvider {
+  readonly id: string;
   readonly pluginId: string;
-  readonly provider: CustomModelMetadataProvider;
+  readonly enricher: CustomModelMetadataEnricher;
   readonly storage: CustomModelMetadataStorageBindings;
 }
 
 interface CustomModelMetadataEntryValue {
-  readonly provider: CustomModelMetadataProvider;
+  readonly enricher: CustomModelMetadataEnricher;
   readonly storage: CustomModelMetadataStorageBindings;
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-export const validateCustomModelMetadataProvider = <TKv = unknown, TFiles = unknown>(
-  value: unknown,
-): CustomModelMetadataProvider<TKv, TFiles> => {
-  if (!isRecord(value)) {
-    throw new Error('Custom model metadata provider must be an object.');
-  }
-  if (!isValidCustomModelMetadataProviderId(value.id)) {
+export const validateCustomModelMetadataRegistration = (
+  id: unknown,
+  enricher: unknown,
+): CustomModelMetadataRegistration => {
+  if (!isValidCustomModelMetadataProviderId(id)) {
     throw new Error('Custom model metadata provider id must be "<pluginId>:<slug>".');
   }
-  if (typeof value.displayName !== 'string' || value.displayName.trim().length === 0) {
-    throw new Error(`Custom model metadata provider "${value.id}" displayName must be a non-empty string.`);
+  if (typeof enricher !== 'function') {
+    throw new Error(`Custom model metadata provider "${id}" enricher must be a function.`);
   }
-  const hasParseRaw = value.parseRawModel !== undefined;
-  const hasEnrich = value.enrichModels !== undefined;
-  if (hasParseRaw && typeof value.parseRawModel !== 'function') {
-    throw new Error(`Custom model metadata provider "${value.id}" parseRawModel must be a function when provided.`);
-  }
-  if (hasEnrich && typeof value.enrichModels !== 'function') {
-    throw new Error(`Custom model metadata provider "${value.id}" enrichModels must be a function when provided.`);
-  }
-  if (!hasParseRaw && !hasEnrich) {
-    throw new Error(
-      `Custom model metadata provider "${value.id}" must define at least one of parseRawModel or enrichModels.`,
-    );
-  }
-  return value as unknown as CustomModelMetadataProvider<TKv, TFiles>;
+  return {
+    id,
+    enricher: enricher as CustomModelMetadataEnricher,
+  };
 };
 
 const sameEntryValue = (
   previous: CustomModelMetadataEntryValue,
   next: CustomModelMetadataEntryValue,
 ): boolean =>
-  previous.provider === next.provider
+  previous.enricher === next.enricher
   && previous.storage.kv === next.storage.kv
   && previous.storage.files === next.storage.files;
 
@@ -72,8 +61,9 @@ const backingRegistry = getUpstreamContributionRegistry<CustomModelMetadataEntry
 const toRegisteredProvider = (
   entry: RegisteredUpstreamContribution<CustomModelMetadataEntryValue>,
 ): RegisteredCustomModelMetadataProvider => ({
+  id: entry.id,
   pluginId: entry.pluginId,
-  provider: entry.value.provider,
+  enricher: entry.value.enricher,
   storage: entry.value.storage,
 });
 
@@ -82,19 +72,16 @@ export const customModelMetadataRegistry = {
     const entry = backingRegistry.find(id);
     return entry === undefined ? undefined : toRegisteredProvider(entry);
   },
-  setPluginOverlay: <TKv, TFiles>(
+  setPluginOverlay: (
     pluginId: string,
-    providers: readonly CustomModelMetadataProvider<TKv, TFiles>[],
-    storage: CustomModelMetadataStorageBindings<TKv, TFiles>,
+    registrations: readonly CustomModelMetadataRegistration[],
+    storage: CustomModelMetadataStorageBindings,
   ): boolean =>
     backingRegistry.setPluginOverlay(
       pluginId,
-      providers.map(provider => ({
-        id: provider.id,
-        value: {
-          provider: provider as CustomModelMetadataProvider,
-          storage,
-        },
+      registrations.map(({ id, enricher }) => ({
+        id,
+        value: { enricher, storage },
       })),
       sameEntryValue,
     ),

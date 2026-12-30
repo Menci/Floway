@@ -188,13 +188,13 @@ export interface PluginUpstreamContribution {
   readonly displayName: PluginLocalizedText;
   readonly overridesBuiltin?: boolean;
 }
-export interface PluginCustomModelMetadataContributionEntry {
+export interface PluginCustomModelMetadataContribution {
   readonly id: string;
   readonly displayName: PluginLocalizedText;
 }
 export interface PluginContributions {
   readonly upstreams?: readonly PluginUpstreamContribution[];
-  readonly customModelMetadata?: readonly PluginCustomModelMetadataContributionEntry[];
+  readonly customModelMetadata?: readonly PluginCustomModelMetadataContribution[];
 }
 export type PluginHostCompat = {
   readonly hostContractEpoch: number;

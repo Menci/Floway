@@ -15,8 +15,6 @@ import {
 import {
   HOST_CONTRACT_EPOCH,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
-  type PluginFileStore,
-  type PluginKvStore,
   type PluginManifest,
   type PluginServerContext,
 } from '@floway-dev/gateway-plugins-shared';
@@ -25,10 +23,8 @@ import { createAppTestHarness } from '@floway-dev/gateway-runtime/testing';
 import { getFileStore } from '@floway-dev/platform';
 import { jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
 import { upstreamRegistry, type UpstreamModelConfig } from '@floway-dev/upstream';
-import {
-  customModelMetadataRegistry,
-  type CustomModelMetadataProvider,
-} from '@floway-dev/upstream-custom';
+import { customModelMetadataRegistry } from '@floway-dev/upstream-custom';
+import type { CustomModelMetadataEnricher } from '@floway-dev/upstream-custom-shared';
 
 const utf8 = new TextEncoder();
 
@@ -95,6 +91,7 @@ const buildZipArchive = (entries: Readonly<Record<string, string>>): Uint8Array 
 
 const PLUGIN_ID = 'acme.catalog-meta';
 const PROVIDER_ID = `${PLUGIN_ID}:pricing`;
+const PROVIDER_DISPLAY_NAME = { en: 'Acme Pricing', 'zh-Hans': 'Acme 定价' };
 
 const makeMetaManifest = (): PluginManifest => ({
   schemaVersion: PLUGIN_MANIFEST_SCHEMA_VERSION,
@@ -102,7 +99,7 @@ const makeMetaManifest = (): PluginManifest => ({
   name: 'Acme Catalog Meta',
   version: '1.0.0',
   hostCompat: { hostContractEpoch: HOST_CONTRACT_EPOCH },
-  contributions: { customModelMetadata: [{ id: PROVIDER_ID, displayName: 'Acme Pricing' }] },
+  contributions: { customModelMetadata: [{ id: PROVIDER_ID, displayName: PROVIDER_DISPLAY_NAME }] },
   server: { entry: 'server/index.mjs' },
 });
 
@@ -113,7 +110,7 @@ const packMetaPlugin = (manifest: PluginManifest): Uint8Array =>
   });
 
 interface MetaPluginContext extends PluginServerContext {
-  readonly registerCustomModelMetadata: (provider: CustomModelMetadataProvider<PluginKvStore, PluginFileStore>) => void;
+  readonly registerCustomModelMetadata: (id: string, enricher: CustomModelMetadataEnricher) => void;
 }
 
 const installMetaPluginLoader = (
@@ -138,14 +135,10 @@ afterEach(() => {
 });
 
 describe('custom model metadata provider integration', () => {
-  test('enforces auth and non-admin read access on /metadata-providers and fails list-models loudly when the provider plugin is disabled', async () => {
+  test('enforces auth and non-admin read access on /metadata-providers and returns 409 Conflict with modelsCache when the provider plugin is disabled', async () => {
     const { repo, adminSession } = await setupAppTest({ upstream: null });
     installMetaPluginLoader(ctx => {
-      ctx.registerCustomModelMetadata({
-        id: PROVIDER_ID,
-        displayName: 'Acme Pricing',
-        enrichModels: models => models,
-      });
+      ctx.registerCustomModelMetadata(PROVIDER_ID, entries => entries.map(entry => entry.model));
     });
 
     expect((await requestApp('/api/upstreams/custom/metadata-providers', {})).status).toBe(401);
@@ -166,7 +159,7 @@ describe('custom model metadata provider integration', () => {
     });
     expect(listRes.status).toBe(200);
     expect(await listRes.json()).toEqual({
-      providers: [{ id: PROVIDER_ID, displayName: 'Acme Pricing', pluginId: PLUGIN_ID }],
+      providers: [{ id: PROVIDER_ID, displayName: PROVIDER_DISPLAY_NAME, pluginId: PLUGIN_ID }],
     });
 
     const createRes = await requestApp('/api/upstreams', {
@@ -212,7 +205,13 @@ describe('custom model metadata provider integration', () => {
           method: 'POST',
           headers: { 'x-floway-session': adminSession },
         });
-        expect(failedRefresh.status).toBe(500);
+        expect(failedRefresh.status).toBe(409);
+        const body = (await failedRefresh.json()) as {
+          error: string;
+          modelsCache: { fetchedAt: number | null; lastError: { message: string; at: number } | null; modelCount: number | null };
+        };
+        expect(body.modelsCache.lastError).not.toBeNull();
+        expect(body.modelsCache.lastError?.message).toBe(body.error);
       },
     );
   });
@@ -235,23 +234,18 @@ describe('custom model metadata provider integration', () => {
     const { repo, adminSession } = await lazyHarness.setupAppTest({ upstream: null });
     const fileStore = getFileStore();
     installMetaPluginLoader(ctx => {
-      ctx.registerCustomModelMetadata({
-        id: PROVIDER_ID,
-        displayName: 'Acme Pricing',
-        parseRawModel(rawItem, parsed) {
+      ctx.registerCustomModelMetadata(PROVIDER_ID, async (entries, metaCtx) => {
+        expect(metaCtx.pluginId).toBe(PLUGIN_ID);
+        const count = await metaCtx.kv.increment('refresh-count');
+        return entries.map(({ model, rawItem }): UpstreamModelConfig => {
           const raw = rawItem as { vendor_ctx?: number };
-          return raw.vendor_ctx !== undefined
-            ? { ...parsed, limits: { max_context_window_tokens: raw.vendor_ctx } }
-            : undefined;
-        },
-        async enrichModels(models, metaCtx) {
-          const count = await metaCtx.kv.increment('refresh-count');
-          return models.map((model): UpstreamModelConfig => ({
+          return {
             ...model,
             display_name: `${model.upstreamModelId} #${count}`,
+            ...(raw.vendor_ctx !== undefined ? { limits: { max_context_window_tokens: raw.vendor_ctx } } : {}),
             pricing: { entries: [{ rates: { input_tokens: '1.5', output_tokens: '6' } }] },
-          }));
-        },
+          };
+        });
       });
     });
 
@@ -272,7 +266,7 @@ describe('custom model metadata provider integration', () => {
     });
     expect(optionsRes.status).toBe(200);
     expect(await optionsRes.json()).toEqual({
-      providers: [{ id: PROVIDER_ID, displayName: 'Acme Pricing', pluginId: PLUGIN_ID }],
+      providers: [{ id: PROVIDER_ID, displayName: PROVIDER_DISPLAY_NAME, pluginId: PLUGIN_ID }],
     });
     expect(lazyManager.getActiveServerPluginIdsForTesting()).toEqual([]);
 

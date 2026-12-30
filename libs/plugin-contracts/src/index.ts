@@ -2,6 +2,10 @@ export type {
   PluginBaseContext,
   PluginServerContext,
 } from './context.ts';
+export type {
+  DeclaredServerContribution,
+  PluginContributionDescriptor,
+} from './contributions.ts';
 export {
   parsePluginLocalizedText,
   resolvePluginLocalizedText,

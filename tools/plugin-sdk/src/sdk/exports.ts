@@ -71,7 +71,7 @@ export {
   type HostModuleLevel,
   type PluginBaseContext,
   type PluginContributions,
-  type PluginCustomModelMetadataContributionEntry,
+  type PluginCustomModelMetadataContribution,
   type PluginDiagnosticCode,
   type PluginDiagnosticItem,
   type PluginDiagnosticSeverity,

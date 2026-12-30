@@ -2,7 +2,8 @@ export { customIngressHeaderNameIssue, isCustomIngressHeaderValue } from './ingr
 export {
   isValidCustomModelMetadataProviderId,
   type CustomModelMetadataContext,
-  type CustomModelMetadataProvider,
+  type CustomModelMetadataEnricher,
+  type CustomModelMetadataEntry,
 } from './metadata-providers.ts';
 export { CUSTOM_AUTH_STYLES, defaultCustomModelsFetchEndpoint, type CustomAuthStyle } from './models-fetch.ts';
 export { CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS } from './retention.ts';

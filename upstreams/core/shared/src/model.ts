@@ -172,10 +172,6 @@ export interface OutputModalityConstraints {
   readonly forbidden: readonly Modality[];
 }
 
-/**
- * Returns the default output modalities implied by `endpoints`
- * (`['text', 'image']`, `['image']`, or `['text']`).
- */
 export const defaultOutputModalitiesForEndpoints = (
   endpoints: ModelEndpoints,
 ): readonly Modality[] => {
@@ -199,9 +195,8 @@ export const outputModalityConstraintsForEndpoints = (
 };
 
 /**
- * Checks whether explicit output modalities satisfy `endpoints` constraints
- * (OpenAI image endpoints require `'image'` and image-only endpoints forbid
- * `'text'`). Returns `null` when valid.
+ * Enforces OpenAI image-endpoint modality constraints: image endpoints require
+ * `'image'`, and image-only endpoints forbid `'text'`.
  */
 export const validateOutputModalitiesForEndpoints = (
   endpoints: ModelEndpoints,

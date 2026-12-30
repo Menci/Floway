@@ -10,7 +10,10 @@ import {
 import type { PluginManager } from '@floway-dev/gateway-plugins';
 import { getRepo } from '@floway-dev/gateway-repo';
 import { type AuthedContext, getRuntimeLocation, userFromContext } from '@floway-dev/gateway-runtime';
-import { UpstreamModelsUnavailableError } from '@floway-dev/upstream';
+import {
+  UpstreamModelsUnavailableError,
+  UpstreamPluginDependencyUnavailableError,
+} from '@floway-dev/upstream';
 import {
   upstreamErrorMessage as errorMessage,
   type UpstreamControlPlaneRegistry,
@@ -44,7 +47,7 @@ export const createFetchSavedModels = (
         const runtimeLocation = getRuntimeLocation(c.req.raw);
 
         try {
-          const result = await refreshModelsExplicit(target, runtimeLocation);
+          const result = await refreshModelsExplicit(target, runtimeLocation, { signal: c.req.raw.signal });
           if (result.kind !== 'discovered' || result.publication === 'lost-race') {
             return c.json({ error: 'Upstream changed during models refresh' }, 409);
           }
@@ -60,13 +63,24 @@ export const createFetchSavedModels = (
             .map(entry => reshapeModelForDashboard(entry.model));
           return c.json({ kind: record.kind, data, modelsCache: modelsCacheStatus(registry, refreshed, counts.get(id) ?? null) });
         } catch (e) {
-          if (!(e instanceof UpstreamModelsUnavailableError) && !isModelsRefreshConfigurationError(e) && !malformedConfigResponse(e)) throw e;
+          if (
+            !(e instanceof UpstreamModelsUnavailableError)
+            && !(e instanceof UpstreamPluginDependencyUnavailableError)
+            && !isModelsRefreshConfigurationError(e)
+            && !malformedConfigResponse(e)
+          ) throw e;
           const [afterFailure, counts] = await Promise.all([
             repo.upstreams.getById(id),
             repo.upstreamModels.countActiveByUpstream([id]),
           ]);
           if (afterFailure === null || afterFailure.version !== target.version) {
             return c.json({ error: 'Upstream changed during models refresh' }, 409);
+          }
+          if (e instanceof UpstreamPluginDependencyUnavailableError) {
+            return c.json({
+              error: errorMessage(e),
+              modelsCache: modelsCacheStatus(registry, afterFailure, counts.get(id) ?? null),
+            }, 409);
           }
           if (e instanceof UpstreamModelsUnavailableError) {
             return c.json({

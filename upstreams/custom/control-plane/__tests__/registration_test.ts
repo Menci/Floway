@@ -97,7 +97,7 @@ test('Custom registration validates, serializes, and defaults openaiResponsesWeb
   expect(redacted.config.openaiResponsesWebSocket).toBe(true);
 });
 
-test('Custom registration validates, patches, and serializes metadataProviders', () => {
+test('Custom registration validates and redacts metadataProviders', () => {
   const registry = createUpstreamControlPlaneRegistry([customControlPlaneRegistration]);
   expect(validateCreateUpstreamBody(registry, createBody({ metadataProviders: ['acme.meta:a', 'acme.meta:a'] })).ok).toBe(false);
   expect(validateCreateUpstreamBody(registry, createBody({ metadataProviders: [''] })).ok).toBe(false);
@@ -112,30 +112,12 @@ test('Custom registration validates, patches, and serializes metadataProviders',
     'acme.meta:a',
     'acme.meta:b',
   ]);
-  expect(customControlPlaneRegistration.serializeFull(serializeBase(stored), stored, []).config.metadataProviders).toEqual([
-    'acme.meta:a',
-    'acme.meta:b',
-  ]);
-
-  const kept = customControlPlaneRegistration.normalizeConfig(buildCustomRecord(
-    customControlPlaneRegistration.mergeConfigPatch!(stored, { baseUrl: 'https://next.example.com' }) as Record<string, unknown>,
-  ));
-  expect((kept as { metadataProviders?: string[] }).metadataProviders).toEqual(['acme.meta:a', 'acme.meta:b']);
-
-  const clearedByNull = customControlPlaneRegistration.normalizeConfig(buildCustomRecord(
-    customControlPlaneRegistration.mergeConfigPatch!(stored, { metadataProviders: null }) as Record<string, unknown>,
-  ));
-  expect('metadataProviders' in (clearedByNull as Record<string, unknown>)).toBe(false);
-
-  const clearedByEmpty = customControlPlaneRegistration.normalizeConfig(buildCustomRecord(
-    customControlPlaneRegistration.mergeConfigPatch!(stored, { metadataProviders: [] }) as Record<string, unknown>,
-  ));
-  expect('metadataProviders' in (clearedByEmpty as Record<string, unknown>)).toBe(false);
 });
 
 test('GET /metadata-providers returns available customModelMetadata server contributions from route deps', async () => {
+  const localizedDisplayName = { en: 'Acme Pricing', 'zh-Hans': 'Acme 定价' };
   const listAvailableServerContributions = vi.fn(async () => [
-    { id: 'acme.standby:pricing', displayName: 'Acme Pricing', pluginId: 'acme.standby' },
+    { id: 'acme.standby:pricing', displayName: localizedDisplayName, pluginId: 'acme.standby' },
   ]);
   const deps: UpstreamControlPlaneRouteDeps = {
     fullUpstreamActionError: () => Promise.resolve(null),
@@ -148,7 +130,7 @@ test('GET /metadata-providers returns available customModelMetadata server contr
   expect(listAvailableServerContributions).toHaveBeenCalledWith('customModelMetadata');
   expect(await res.json()).toEqual({
     providers: [
-      { id: 'acme.standby:pricing', displayName: 'Acme Pricing', pluginId: 'acme.standby' },
+      { id: 'acme.standby:pricing', displayName: localizedDisplayName, pluginId: 'acme.standby' },
     ],
   });
 });

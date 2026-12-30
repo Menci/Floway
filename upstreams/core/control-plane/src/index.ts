@@ -21,7 +21,6 @@ export {
   type DeclaredServerContribution,
   type FullResponseForUpstreams,
   type FullSerializedForUpstreams,
-  type ListAvailableServerContributionsFn,
   type ListedUpstreamModel,
   type MergeUpstreamControlPlaneRoutesSchema,
   type ModelsCacheStatus,

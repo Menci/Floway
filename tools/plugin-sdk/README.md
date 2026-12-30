@@ -86,7 +86,7 @@ import {
   type CustomModelMetadataEntry,
   type PluginArchiveCheckResult,
   type PluginBaseContext,
-  type PluginCustomModelMetadataContributionEntry,
+  type PluginCustomModelMetadataContribution,
   type PluginFileByteRange,
   type PluginFileEntry,
   type PluginFileMetadata,

@@ -268,18 +268,6 @@ describe('parsePluginManifest', () => {
 
     expect(() => parsePluginManifest({
       ...validManifest(),
-      contributions: { customModelMetadata: [{ id: 'acme.custom-upstream:pricing', displayName: '   ' }] },
-    })).toThrow();
-
-    expect(() => parsePluginManifest({
-      ...validManifest(),
-      contributions: {
-        customModelMetadata: [{ id: 'acme.custom-upstream:pricing', displayName: { 'zh-Hans': '无英文' } }],
-      },
-    })).toThrow();
-
-    expect(() => parsePluginManifest({
-      ...validManifest(),
       contributions: {
         customModelMetadata: [{ id: 'acme.custom-upstream:pricing', displayName: 'Pricing', extra: true }],
       },

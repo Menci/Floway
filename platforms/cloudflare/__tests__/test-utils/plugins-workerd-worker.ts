@@ -778,12 +778,12 @@ export const customModelMetadataLazyAndKvPersistenceInWorkerd = {
     assert.equal(enricherReport.webStatus, 'not-provided');
 
     const providersRes = await fetchSubjectJson<{
-      providers: Array<{ id: string; displayName: string; pluginId: string }>;
+      providers: Array<{ id: string; displayName: unknown; pluginId: string }>;
     }>(env, '/api/upstreams/custom/metadata-providers', { headers: adminHeaders() });
     assert.equal(providersRes.status, 200);
     assert.deepEqual(providersRes.data.providers, [{
       id: 'acme.vendor-enricher:aggregator-catalog',
-      displayName: 'Acme Aggregator Metadata',
+      displayName: { en: 'Acme Aggregator Metadata', 'zh-Hans': 'Acme 聚合元数据' },
       pluginId: 'acme.vendor-enricher',
     }]);
     let { data: state } = await fetchSubjectJson<{ activePlugins: string[] }>(env, '/__test/state');

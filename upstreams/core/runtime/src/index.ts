@@ -178,7 +178,10 @@ export type {
   UpstreamResponsesSessionStore,
 } from './responses-session.ts';
 
-export { getUpstreamContributionRegistry } from './contribution-registry.ts';
+export {
+  getUpstreamContributionRegistry,
+  UpstreamPluginDependencyUnavailableError,
+} from './contribution-registry.ts';
 export type {
   RegisteredUpstreamContribution,
   UpstreamContributionOverlayEntry,

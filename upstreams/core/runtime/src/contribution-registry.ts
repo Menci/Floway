@@ -1,3 +1,18 @@
+export class UpstreamPluginDependencyUnavailableError extends Error {
+  readonly contributionType: string;
+  readonly contributionId: string;
+
+  constructor(contributionType: string, contributionId: string, message?: string) {
+    super(
+      message
+        ?? `Plugin contribution "${contributionId}" (${contributionType}) is not loaded (its owning plugin may be disabled or unavailable).`,
+    );
+    this.name = 'UpstreamPluginDependencyUnavailableError';
+    this.contributionType = contributionType;
+    this.contributionId = contributionId;
+  }
+}
+
 export interface UpstreamContributionOverlayEntry<T> {
   readonly id: string;
   readonly value: T;

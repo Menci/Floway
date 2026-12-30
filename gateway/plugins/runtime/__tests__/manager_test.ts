@@ -19,6 +19,7 @@ import {
   HOST_COMPAT_TABLE,
   HOST_CONTRACT_EPOCH,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
+  resolvePluginLocalizedText,
   type HostCompatTable,
   type PluginManifest,
   type PluginServerContext,
@@ -1048,7 +1049,7 @@ describe('PluginManager', () => {
     ) => {
       await repo.plugins.insert({
         id,
-        name: manifest.name,
+        name: resolvePluginLocalizedText(manifest.name, 'en'),
         version: manifest.version,
         sha256: 'a'.repeat(64),
         archiveKey: `plugins/${id}/a.flwplg`,

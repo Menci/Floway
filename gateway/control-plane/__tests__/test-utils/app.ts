@@ -38,6 +38,12 @@ const createTestUpstreamPluginDriver = (
   controlPlaneRegistry: UpstreamControlPlaneRegistry,
 ): PluginContributionDriver<Pick<Repo, 'upstreams'>> => ({
   type: 'upstreams',
+  listDeclaredContributions(manifest: PluginManifest) {
+    return (manifest.contributions.upstreams ?? []).map(({ kind, displayName }) => ({
+      id: kind,
+      displayName,
+    }));
+  },
   async inspectUsage(manifests, repo) {
     const usage = new Map<string, PluginUsageRef[]>();
     const ownersByKind = new Map<string, string[]>();

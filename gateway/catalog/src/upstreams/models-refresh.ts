@@ -230,11 +230,16 @@ const tagModelEntries = (
 const localOnlyModelsFetcher: Fetcher = () =>
   Promise.reject(new Error('Unexpected network fetch while refreshing a local-only upstream catalog'));
 
+export interface RefreshModelsOptions {
+  readonly signal?: AbortSignal;
+}
+
 const runSavedRefresh = async (input: {
   readonly upstreamId: string;
   readonly version: number;
   readonly mode: 'automatic' | 'explicit';
   readonly runtimeLocation: string | null;
+  readonly signal?: AbortSignal;
 }): Promise<ModelsRefreshResult> => {
   const repo = getRepo();
   const record = await repo.upstreams.getById(input.upstreamId);
@@ -271,6 +276,7 @@ const runSavedRefresh = async (input: {
         fetcher: trackedFetcher,
         repo: runtimeRepo,
         manualModels,
+        ...(input.signal !== undefined ? { signal: input.signal } : {}),
       })]);
   } catch (error) {
     if (input.mode === 'explicit' && isModelsRefreshConfigurationError(error)) throw error;
@@ -302,14 +308,26 @@ const runSavedRefresh = async (input: {
 export const refreshModels = (
   target: { readonly upstreamId: string; readonly version: number },
   runtimeLocation: string | null,
+  options?: RefreshModelsOptions,
 ): Promise<ModelsRefreshResult> =>
-  runSavedRefresh({ ...target, mode: 'automatic', runtimeLocation });
+  runSavedRefresh({
+    ...target,
+    mode: 'automatic',
+    runtimeLocation,
+    ...(options?.signal !== undefined ? { signal: options.signal } : {}),
+  });
 
 export const refreshModelsExplicit = (
   target: { readonly upstreamId: string; readonly version: number },
   runtimeLocation: string | null,
+  options?: RefreshModelsOptions,
 ): Promise<ModelsRefreshResult> =>
-  runSavedRefresh({ ...target, mode: 'explicit', runtimeLocation });
+  runSavedRefresh({
+    ...target,
+    mode: 'explicit',
+    runtimeLocation,
+    ...(options?.signal !== undefined ? { signal: options.signal } : {}),
+  });
 
 export const refreshAllUpstreamModels = async (
   runtimeLocation: string | null,

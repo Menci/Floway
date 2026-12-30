@@ -65,12 +65,14 @@ export const customUpstreamRegistration: UpstreamRegistration = {
     const { config } = assertCustomUpstreamRecord(record);
     if (!config.modelsFetch.enabled) return projectCustomModels(record, manualModels);
     if (config.metadataProviders === undefined) {
-      const response = await fetchCustomModels(config, fetcher);
+      const response = await fetchCustomModels(config, fetcher, { signal });
       return projectCustomModels(record, manualModels, response);
     }
     const resolvedProviders = resolveConfiguredMetadataProviders(config.metadataProviders);
-    const captureRawItems = resolvedProviders.some(p => p.provider.parseRawModel !== undefined);
-    const response = await fetchCustomModels(config, fetcher, { captureRawItems });
+    const response = await fetchCustomModels(config, fetcher, {
+      captureRawItems: true,
+      signal,
+    });
     return await projectCustomModelsWithMetadataProviders(
       record,
       config,

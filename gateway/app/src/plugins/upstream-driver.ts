@@ -9,6 +9,7 @@ import type {
   ContributionActivationSummary,
   ContributionSetupSession,
   ContributionUpdateValidationResult,
+  PluginContributionDescriptor,
   PluginContributionDriver,
   PluginManifestEntry,
 } from '@floway-dev/gateway-plugins';
@@ -339,6 +340,13 @@ export class UpstreamPluginDriver implements PluginContributionDriver<Pick<Repo,
   readonly type = 'upstreams' as const;
 
   constructor(private readonly controlPlaneRegistry: UpstreamControlPlaneRegistry) {}
+
+  listDeclaredContributions(manifest: PluginManifest): readonly PluginContributionDescriptor[] {
+    return (manifest.contributions.upstreams ?? []).map(({ kind, displayName }) => ({
+      id: kind,
+      displayName,
+    }));
+  }
 
   async inspectUsage(
     manifests: ReadonlyMap<string, PluginManifest>,

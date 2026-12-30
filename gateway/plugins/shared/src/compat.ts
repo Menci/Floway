@@ -60,6 +60,16 @@ const HOST_CONTRIBUTION_CONTRACT_TYPES: Readonly<
       ],
     },
   },
+  customModelMetadata: {
+    server: {
+      '@floway-dev/upstream-custom-shared': [
+        'CustomModelMetadataContext',
+        'CustomModelMetadataEnricher',
+        'CustomModelMetadataEntry',
+      ],
+    },
+    web: {},
+  },
 };
 
 const mergeContractTypeMap = (

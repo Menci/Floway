@@ -12,7 +12,6 @@ import {
   statelessUpstream,
   upstreamModelSchema,
   type DashboardUpstreamRecordBase,
-  type DeclaredServerContribution,
   type UpstreamControlPlaneRouteDeps,
 } from '@floway-dev/upstream-control-plane';
 import {
@@ -23,8 +22,6 @@ import {
   type CustomUpstreamConfig as StoredCustomUpstreamConfig,
 } from '@floway-dev/upstream-custom';
 import { CLIENT_PROFILES, type ClientProfile } from '@floway-dev/upstream-shared';
-
-export type CustomModelMetadataProviderOption = DeclaredServerContribution;
 
 type CustomConfigFields = Pick<
   StoredCustomUpstreamConfig,

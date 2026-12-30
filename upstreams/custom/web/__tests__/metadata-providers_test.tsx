@@ -1,12 +1,14 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { FormProvider, useForm, useWatch } from 'react-hook-form';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { customWebRegistration } from '../src';
 import { customWebEn } from '../src/locales/en';
+import type { PluginLocalizedText } from '@floway-dev/plugin-contracts';
 import type { CustomDashboardUpstreamRecord } from '@floway-dev/upstream-custom-control-plane';
 import type { UpstreamEditorValues } from '@floway-dev/upstream-web';
 import { createUpstreamWebTestRecord } from '@floway-dev/upstream-web/testing';
+import { i18n, setLanguage } from '@floway-dev/web-i18n';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
 type CustomFormValues = UpstreamEditorValues<CustomDashboardUpstreamRecord['config'], CustomDashboardUpstreamRecord['state']>;
@@ -74,15 +76,18 @@ function Harness({
 }
 
 const mockProvidersFetch = (
-  providers: readonly { id: string; displayName: string; pluginId: string }[],
+  providers: readonly { id: string; displayName: PluginLocalizedText; pluginId: string }[],
 ) => vi.spyOn(globalThis, 'fetch').mockImplementation(() =>
   Promise.resolve(new Response(JSON.stringify({ providers }), {
     status: 200,
     headers: { 'content-type': 'application/json' },
   })));
 
-afterEach(() => {
+afterEach(async () => {
   vi.restoreAllMocks();
+  if (i18n.language !== 'en') {
+    await setLanguage('en');
+  }
 });
 
 describe('Custom model metadata providers selector', () => {
@@ -112,6 +117,39 @@ describe('Custom model metadata providers selector', () => {
 
     fireEvent.click(limitsCheckbox);
     expect(screen.getByTestId('selected').textContent).toBe('["acme.pricing:rates"]');
+  });
+
+  it('resolves PluginLocalizedText reactively across en and zh-Hans and recomputes disambiguation per locale', async () => {
+    mockProvidersFetch([
+      {
+        id: 'acme.rates:pricing',
+        displayName: { en: 'Acme Rates', 'zh-Hans': '模型计费' },
+        pluginId: 'acme.rates',
+      },
+      {
+        id: 'beta.billing:pricing',
+        displayName: { en: 'Beta Billing', 'zh-Hans': '模型计费' },
+        pluginId: 'beta.billing',
+      },
+      {
+        id: 'acme.limits:ctx',
+        displayName: { en: 'Context Limits', 'zh-Hans': '上下文限额' },
+        pluginId: 'acme.limits',
+      },
+    ]);
+
+    renderInApp(<Harness />);
+    expect(await screen.findByRole('checkbox', { name: 'Acme Rates' })).toBeTruthy();
+    expect(screen.getByRole('checkbox', { name: 'Beta Billing' })).toBeTruthy();
+    expect(screen.getByRole('checkbox', { name: 'Context Limits' })).toBeTruthy();
+
+    await act(async () => {
+      await setLanguage('zh-Hans');
+    });
+
+    expect(screen.getByRole('checkbox', { name: '模型计费（acme.rates:pricing）' })).toBeTruthy();
+    expect(screen.getByRole('checkbox', { name: '模型计费（beta.billing:pricing）' })).toBeTruthy();
+    expect(screen.getByRole('checkbox', { name: '上下文限额' })).toBeTruthy();
   });
 
   it('displays orphaned saved provider IDs so operators can uncheck them and honors readOnly', async () => {

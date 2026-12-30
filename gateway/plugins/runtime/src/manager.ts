@@ -617,15 +617,15 @@ export class PluginManager {
     return { plugins };
   }
 
-  // Reads declared server contributions from stored reports without activating
-  // plugins so lazy-mode UI selectors stay warm-free while respecting live
-  // schema and host-compatibility reconciliation.
+  // Resolves manifest-declared server contributions from cached or stored
+  // reports without activating standby plugins, while enforcing live
+  // manifest-schema, host-compatibility, and server-failure filtering.
   async listAvailableServerContributions(
     repo: Pick<Repo, 'plugins'>,
     contributionType: string,
   ): Promise<readonly DeclaredServerContribution[]> {
     const driver = this.drivers.find(candidate => candidate.type === contributionType);
-    if (driver?.listDeclaredContributions === undefined) return [];
+    if (driver === undefined) return [];
 
     const records = await repo.plugins.list();
     this.reconcileReportsAgainstRecords(records);
@@ -633,10 +633,7 @@ export class PluginManager {
     const contributions: DeclaredServerContribution[] = [];
     for (const record of records) {
       if (!record.enabled) continue;
-      const cached = this.reports.get(record.id);
-      const report = cached !== undefined && cached.sha256 === record.sha256 && cached.enabled === record.enabled
-        ? cached
-        : buildStoredReport(record, this.hostCompatTable, []);
+      const report = this.reports.get(record.id) ?? buildStoredReport(record, this.hostCompatTable, []);
       const { manifest } = report;
       if (
         manifest?.server === undefined

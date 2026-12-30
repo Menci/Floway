@@ -68,14 +68,14 @@ export interface CustomRawModel {
 export interface CustomModelsResponse {
   data: CustomRawModel[];
   // Parallel to `data`: populated in memory only when `captureRawItems` is
-  // enabled (set by `custom` refresh when a configured metadata provider
-  // implements `parseRawModel`). Never persisted onto `UpstreamModel` or
-  // `UpstreamModelConfig`.
+  // enabled (set by `custom` refresh when metadata providers are configured).
+  // Never persisted onto `UpstreamModel` or `UpstreamModelConfig`.
   rawItems?: unknown[];
 }
 
 export interface FetchCustomModelsOptions {
-  readonly captureRawItems: boolean;
+  readonly captureRawItems?: boolean;
+  readonly signal?: AbortSignal | undefined;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -266,9 +266,9 @@ const parseCustomModelsPage = (
 export const fetchCustomModels = async (
   config: CustomUpstreamConfig,
   fetcher: Fetcher,
-  options: FetchCustomModelsOptions = { captureRawItems: false },
+  options: FetchCustomModelsOptions = {},
 ): Promise<CustomModelsResponse> => {
-  const { captureRawItems } = options;
+  const { captureRawItems = false, signal } = options;
   const data: CustomRawModel[] = [];
   const rawItems: unknown[] | undefined = captureRawItems ? [] : undefined;
   const seenModelIds = new Set<string>();
@@ -285,7 +285,12 @@ export const fetchCustomModels = async (
     }
     pagesFetched += 1;
     const page = await fetchUpstreamModels(
-      () => customFetchModels(config, { method: 'GET' }, fetcher, cursor),
+      () => customFetchModels(
+        config,
+        { method: 'GET', signal },
+        fetcher,
+        cursor,
+      ),
       value => parseCustomModelsPage(value, config.modelsFetch.authStyle, captureRawItems),
     );
     for (let index = 0; index < page.data.length; index++) {

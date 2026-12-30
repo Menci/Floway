@@ -317,6 +317,9 @@ importers:
       '@floway-dev/platform':
         specifier: workspace:*
         version: link:../../libs/platform
+      '@floway-dev/plugin-contracts':
+        specifier: workspace:*
+        version: link:../../libs/plugin-contracts
       '@floway-dev/pricing':
         specifier: workspace:*
         version: link:../../libs/pricing
@@ -350,6 +353,9 @@ importers:
       '@floway-dev/upstream-custom-control-plane':
         specifier: workspace:*
         version: link:../../upstreams/custom/control-plane
+      '@floway-dev/upstream-custom-shared':
+        specifier: workspace:*
+        version: link:../../upstreams/custom/shared
       '@floway-dev/upstream-kimi-code-control-plane':
         specifier: workspace:*
         version: link:../../upstreams/kimi-code/control-plane
@@ -1662,6 +1668,9 @@ importers:
       '@floway-dev/platform':
         specifier: workspace:*
         version: link:../../../libs/platform
+      '@floway-dev/plugin-contracts':
+        specifier: workspace:*
+        version: link:../../../libs/plugin-contracts
       '@floway-dev/pricing':
         specifier: workspace:*
         version: link:../../../libs/pricing
@@ -1814,6 +1823,9 @@ importers:
       '@floway-dev/pipeline':
         specifier: workspace:*
         version: link:../../../libs/pipeline
+      '@floway-dev/plugin-contracts':
+        specifier: workspace:*
+        version: link:../../../libs/plugin-contracts
       '@floway-dev/pricing':
         specifier: workspace:*
         version: link:../../../libs/pricing
@@ -1839,12 +1851,18 @@ importers:
 
   upstreams/custom/shared:
     dependencies:
+      '@floway-dev/plugin-contracts':
+        specifier: workspace:*
+        version: link:../../../libs/plugin-contracts
       '@floway-dev/upstream-shared':
         specifier: workspace:*
         version: link:../../core/shared
 
   upstreams/custom/web:
     dependencies:
+      '@floway-dev/plugin-contracts':
+        specifier: workspace:*
+        version: link:../../../libs/plugin-contracts
       '@floway-dev/upstream-custom-shared':
         specifier: workspace:*
         version: link:../shared
@@ -2241,6 +2259,9 @@ importers:
       '@floway-dev/gateway-plugins-shared':
         specifier: workspace:*
         version: link:../../gateway/plugins/shared
+      '@floway-dev/plugin-contracts':
+        specifier: workspace:*
+        version: link:../../libs/plugin-contracts
       '@floway-dev/pricing':
         specifier: workspace:*
         version: link:../../libs/pricing

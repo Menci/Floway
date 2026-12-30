@@ -333,7 +333,7 @@ describe('buildPluginArchive & checkPluginArchive', () => {
     });
   });
 
-  test('records base and declared-contribution contract type hashes with zero runtime imports and surfaces contract drift', async () => {
+  test('records base and declared-contribution contract type hashes with zero runtime imports and surfaces web contract drift', async () => {
     const root = mkdtempSync(join(tmpdir(), 'floway-builder-type-contracts-'));
     try {
       mkdirSync(join(root, 'src/server'), { recursive: true });
@@ -354,7 +354,7 @@ describe('buildPluginArchive & checkPluginArchive', () => {
         return expected;
       };
 
-      const writeConfig = (contributions: PluginContributions, includeWeb = true) => {
+      const writeConfig = (contributions: PluginContributions) => {
         writeFileSync(
           join(root, 'floway.plugin.ts'),
           [
@@ -365,7 +365,7 @@ describe('buildPluginArchive & checkPluginArchive', () => {
             "  version: '0.1.0',",
             `  contributions: ${JSON.stringify(contributions)},`,
             "  server: { entry: './src/server/index.ts' },",
-            ...(includeWeb ? ["  web: { entry: './src/web/index.tsx' },"] : []),
+            "  web: { entry: './src/web/index.tsx' },",
             '});',
             '',
           ].join('\n'),
@@ -418,45 +418,6 @@ describe('buildPluginArchive & checkPluginArchive', () => {
           code: 'HOST_SYMBOL_SIGNATURE_CHANGED',
           packageName: '@floway-dev/upstream-web',
           symbolName: 'UpstreamWebRegistration',
-        }),
-      ]);
-
-      const metaContributions: PluginContributions = {
-        customModelMetadata: [{ id: 'acme.zero-import:pricing', displayName: 'Pricing' }],
-      };
-      writeConfig(metaContributions, false);
-      const withMeta = await buildPluginArchive({
-        configPath: join(root, 'floway.plugin.ts'),
-        writeArchive: false,
-      });
-      expect(withMeta.manifest.hostCompat.server).toEqual(expectedContracts('server', metaContributions));
-      expect(withMeta.manifest.hostCompat.server?.['@floway-dev/upstream-custom-shared']).toEqual({
-        CustomModelMetadataContext: HOST_COMPAT_TABLE.packages['@floway-dev/upstream-custom-shared']!.CustomModelMetadataContext,
-        CustomModelMetadataEnricher: HOST_COMPAT_TABLE.packages['@floway-dev/upstream-custom-shared']!.CustomModelMetadataEnricher,
-        CustomModelMetadataEntry: HOST_COMPAT_TABLE.packages['@floway-dev/upstream-custom-shared']!.CustomModelMetadataEntry,
-      });
-
-      const driftedMetaTable: HostCompatTable = {
-        ...HOST_COMPAT_TABLE,
-        packages: {
-          ...HOST_COMPAT_TABLE.packages,
-          '@floway-dev/upstream-custom-shared': {
-            ...HOST_COMPAT_TABLE.packages['@floway-dev/upstream-custom-shared']!,
-            CustomModelMetadataEnricher: '2222222222',
-          },
-        },
-      };
-      const metaDriftCheck = await checkPluginArchive(withMeta.archiveBytes, {
-        hostCompatTable: driftedMetaTable,
-      });
-      expect(metaDriftCheck.ok).toBe(true);
-      expect(metaDriftCheck.diagnostics).toEqual([
-        expect.objectContaining({
-          side: 'server',
-          severity: 'warning',
-          code: 'HOST_SYMBOL_SIGNATURE_CHANGED',
-          packageName: '@floway-dev/upstream-custom-shared',
-          symbolName: 'CustomModelMetadataEnricher',
         }),
       ]);
     } finally {

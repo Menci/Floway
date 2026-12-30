@@ -6,20 +6,19 @@ import {
   PLUGIN_MANIFEST_SCHEMA_VERSION,
   type PluginFileStore,
   type PluginKvStore,
+  type PluginLocalizedText,
   type PluginManifest,
   type PluginServerContext,
 } from '@floway-dev/gateway-plugins-shared';
 import { InMemoryRepo, saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
-import {
-  customModelMetadataRegistry,
-  type CustomModelMetadataProvider,
-} from '@floway-dev/upstream-custom';
+import { customModelMetadataRegistry } from '@floway-dev/upstream-custom';
+import type { CustomModelMetadataEnricher } from '@floway-dev/upstream-custom-shared';
 
 const stubKv = {} as PluginKvStore;
 const stubFiles = {} as PluginFileStore;
 
 const makeManifest = (
-  providers: Array<{ id: string; displayName: string }>,
+  providers: Array<{ id: string; displayName: PluginLocalizedText }>,
   pluginId = 'acme.meta',
 ): PluginManifest => ({
   schemaVersion: PLUGIN_MANIFEST_SCHEMA_VERSION,
@@ -32,23 +31,21 @@ const makeManifest = (
 });
 
 interface TestMetaPluginContext {
-  readonly registerCustomModelMetadata: (provider: CustomModelMetadataProvider) => void;
+  readonly registerCustomModelMetadata: (id: unknown, enricher: unknown) => void;
 }
 
 const runDriverSession = (
   driver: CustomModelMetadataPluginDriver,
   pluginId: string,
   manifest: PluginManifest,
-  providers: readonly unknown[],
+  registrations: readonly (readonly [unknown, unknown])[],
   mode: 'preflight' | 'activate',
 ) => {
   const session = driver.createSetupSession(pluginId, manifest);
   const ctx: PluginServerContext & Record<string, unknown> = { pluginId, kv: stubKv, files: stubFiles };
   session.attachContext(ctx);
-  for (const provider of providers) {
-    (ctx as unknown as TestMetaPluginContext).registerCustomModelMetadata(
-      provider as CustomModelMetadataProvider,
-    );
+  for (const [id, enricher] of registrations) {
+    (ctx as unknown as TestMetaPluginContext).registerCustomModelMetadata(id, enricher);
   }
   return mode === 'activate' ? session.activate() : session.preflight();
 };
@@ -65,27 +62,29 @@ describe('CustomModelMetadataPluginDriver', () => {
     customModelMetadataRegistry.resetForTesting();
   });
 
-  test('preflights without mutating registry, activates with scoped storage, and deactivates cleanly', () => {
-    const manifest = makeManifest([{ id: 'acme.meta:pricing', displayName: 'Acme Pricing' }]);
-    const provider: CustomModelMetadataProvider = {
-      id: 'acme.meta:pricing',
-      displayName: 'Acme Pricing',
-      enrichModels: models => models,
-    };
+  test('preflights without mutating registry, activates with scoped storage, preserves localized displayName, and deactivates cleanly', () => {
+    const localizedName = { en: 'Acme Pricing', 'zh-Hans': 'Acme 定价' };
+    const manifest = makeManifest([{ id: 'acme.meta:pricing', displayName: localizedName }]);
+    const enricher: CustomModelMetadataEnricher = entries => entries.map(entry => entry.model);
 
-    const preflight = runDriverSession(driver, 'acme.meta', manifest, [provider], 'preflight');
+    expect(driver.listDeclaredContributions(manifest)).toEqual([
+      { id: 'acme.meta:pricing', displayName: localizedName },
+    ]);
+
+    const preflight = runDriverSession(driver, 'acme.meta', manifest, [['acme.meta:pricing', enricher]], 'preflight');
     expect(preflight.hasDeclaredContributions).toBe(true);
     expect(preflight.hasActiveContributions).toBe(true);
     expect(preflight.hasErrors).toBe(false);
     expect(preflight.overlayChanged).toBe(false);
     expect(customModelMetadataRegistry.find('acme.meta:pricing')).toBeUndefined();
 
-    const activated = runDriverSession(driver, 'acme.meta', manifest, [provider], 'activate');
+    const activated = runDriverSession(driver, 'acme.meta', manifest, [['acme.meta:pricing', enricher]], 'activate');
     expect(activated.hasActiveContributions).toBe(true);
     expect(activated.hasErrors).toBe(false);
     expect(activated.overlayChanged).toBe(true);
     const registered = customModelMetadataRegistry.find('acme.meta:pricing');
     expect(registered?.pluginId).toBe('acme.meta');
+    expect(registered?.enricher).toBe(enricher);
     expect(registered?.storage.kv).toBe(stubKv);
     expect(registered?.storage.files).toBe(stubFiles);
 
@@ -94,25 +93,26 @@ describe('CustomModelMetadataPluginDriver', () => {
     expect(customModelMetadataRegistry.find('acme.meta:pricing')).toBeUndefined();
   });
 
-  test('rejects missing handlers, undeclared providers, missing registrations, and duplicates', () => {
+  test('rejects non-function enrichers, undeclared providers, missing registrations, and duplicates', () => {
     const manifest = makeManifest([{ id: 'acme.meta:pricing', displayName: 'Acme Pricing' }]);
 
-    const missingHandlers = runDriverSession(
+    const nonFunction = runDriverSession(
       driver,
       'acme.meta',
       manifest,
-      [{ id: 'acme.meta:pricing', displayName: 'No hooks' }],
+      [['acme.meta:pricing', 'not-a-function']],
       'preflight',
     );
-    expect(missingHandlers.hasActiveContributions).toBe(false);
-    expect(missingHandlers.hasErrors).toBe(true);
-    expect(missingHandlers.diagnostics.some(d => d.code === 'SETUP_THROW' && d.detail === 'acme.meta:pricing')).toBe(true);
+    expect(nonFunction.hasActiveContributions).toBe(false);
+    expect(nonFunction.hasErrors).toBe(true);
+    expect(nonFunction.diagnostics.some(d => d.code === 'SETUP_THROW' && d.detail === 'acme.meta:pricing')).toBe(true);
 
+    const identity: CustomModelMetadataEnricher = entries => entries.map(entry => entry.model);
     const undeclared = runDriverSession(
       driver,
       'acme.meta',
       manifest,
-      [{ id: 'acme.meta:other', displayName: 'Other', enrichModels: (m: unknown) => m }],
+      [['acme.meta:other', identity]],
       'preflight',
     );
     expect(undeclared.hasActiveContributions).toBe(false);
@@ -120,12 +120,13 @@ describe('CustomModelMetadataPluginDriver', () => {
     expect(undeclared.diagnostics.some(d => d.code === 'SETUP_THROW' && d.detail === 'acme.meta:other')).toBe(true);
     expect(undeclared.diagnostics.some(d => d.code === 'SETUP_THROW' && d.detail === 'acme.meta:pricing')).toBe(true);
 
-    const validProvider: CustomModelMetadataProvider = {
-      id: 'acme.meta:pricing',
-      displayName: 'Acme Pricing',
-      enrichModels: models => models,
-    };
-    const duplicate = runDriverSession(driver, 'acme.meta', manifest, [validProvider, validProvider], 'preflight');
+    const duplicate = runDriverSession(
+      driver,
+      'acme.meta',
+      manifest,
+      [['acme.meta:pricing', identity], ['acme.meta:pricing', identity]],
+      'preflight',
+    );
     expect(duplicate.hasActiveContributions).toBe(true);
     expect(duplicate.hasErrors).toBe(true);
     expect(duplicate.diagnostics.some(d => d.code === 'SETUP_THROW' && d.detail === 'acme.meta:pricing')).toBe(true);

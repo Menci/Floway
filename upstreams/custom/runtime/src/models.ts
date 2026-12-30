@@ -4,18 +4,24 @@ import type { CustomModelsResponse, CustomRawModel } from './fetch-models.ts';
 import { inferEndpointsFromModelId } from './infer-endpoints.ts';
 import {
   customModelMetadataRegistry,
-  type CustomModelMetadataContext,
   type RegisteredCustomModelMetadataProvider,
 } from './metadata-providers.ts';
 import {
   modelsField,
   publicModelId,
   resolveEffectiveOptions,
+  UpstreamPluginDependencyUnavailableError,
   type UpstreamModel,
   type UpstreamModelConfig,
+  type UpstreamOptionOverrides,
   type UpstreamOptionValues,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
+import type {
+  CustomModelMetadataContext,
+  CustomModelMetadataEnricher,
+  CustomModelMetadataEntry,
+} from '@floway-dev/upstream-custom-shared';
 import {
   CLAUDE_CODE_CLIENT_PROFILE_OPTIONS,
   hasImageEndpoint,
@@ -138,13 +144,10 @@ const projectModelConfig = (
   extra?: {
     readonly created?: number;
     readonly owned_by?: string;
-    readonly includeOptionOverrides?: boolean;
+    readonly optionOverrides?: UpstreamOptionOverrides;
   },
 ): UpstreamModel => {
   const kind = kindForEndpoints(model.endpoints);
-  const includeOverrides = extra?.includeOptionOverrides === true
-    && model.optionOverrides !== undefined
-    && Object.keys(model.optionOverrides).length > 0;
   return {
     id: publicModelId(model),
     upstreamModelId: model.upstreamModelId,
@@ -161,7 +164,7 @@ const projectModelConfig = (
     ...(kind === 'generation' && model.generation !== undefined ? { generation: model.generation } : {}),
     ...(model.rerankTarget !== undefined ? { rerankTarget: model.rerankTarget } : {}),
     ...(model.decisionTarget !== undefined ? { decisionTarget: model.decisionTarget } : {}),
-    ...(includeOverrides ? { optionOverrides: model.optionOverrides } : {}),
+    ...(extra?.optionOverrides !== undefined ? { optionOverrides: extra.optionOverrides } : {}),
   };
 };
 
@@ -188,15 +191,17 @@ const projectAutoEntry = (
   profile: typeof CLAUDE_CODE_CLIENT_PROFILE_OPTIONS | undefined,
   upstreamOptions: UpstreamOptionValues,
 ): UpstreamModel => {
-  const hasOptionOverrides = entry.model.optionOverrides !== undefined
-    && Object.keys(entry.model.optionOverrides).length > 0;
-  const options = hasOptionOverrides
-    ? resolveEffectiveOptions(CUSTOM_DEFAULT_OPTIONS, [profile, record.optionOverrides, entry.model.optionOverrides])
+  const optionOverrides = entry.model.optionOverrides !== undefined
+    && Object.keys(entry.model.optionOverrides).length > 0
+    ? entry.model.optionOverrides
+    : undefined;
+  const options = optionOverrides !== undefined
+    ? resolveEffectiveOptions(CUSTOM_DEFAULT_OPTIONS, [profile, record.optionOverrides, optionOverrides])
     : upstreamOptions;
   return projectModelConfig(entry.model, options, {
     ...(entry.created !== undefined ? { created: entry.created } : {}),
     ...(entry.owned_by !== undefined ? { owned_by: entry.owned_by } : {}),
-    includeOptionOverrides: true,
+    ...(optionOverrides !== undefined ? { optionOverrides } : {}),
   });
 };
 
@@ -215,8 +220,6 @@ export const projectCustomModels = (
 ): UpstreamModel[] => {
   const { config } = assertCustomUpstreamRecord(record);
   const profile = profileOptionsForConfig(config);
-  // Only the upstream layer applies to auto models (no per-model override
-  // layer). Manual models layer their own option overrides on top.
   const upstreamOptions = resolveEffectiveOptions(CUSTOM_DEFAULT_OPTIONS, [profile, record.optionOverrides]);
   const effectiveManualModels = projectManualModelsForConfig(record, config, manualModels);
 
@@ -239,14 +242,13 @@ export const projectCustomModels = (
 const assertUniqueModels = (
   models: readonly UpstreamModelConfig[],
   providerId: string,
-  hook: 'parseRawModel()' | 'enrichModels()',
 ): void => {
   const seenUpstreamIds = new Set<string>();
   const seenCatalogKeys = new Set<string>();
   for (const model of models) {
     if (seenUpstreamIds.has(model.upstreamModelId)) {
       throw new Error(
-        `Custom model metadata provider "${providerId}" ${hook} produced duplicate upstreamModelId "${model.upstreamModelId}".`,
+        `Custom model metadata provider "${providerId}" produced duplicate upstreamModelId "${model.upstreamModelId}".`,
       );
     }
     seenUpstreamIds.add(model.upstreamModelId);
@@ -255,7 +257,7 @@ const assertUniqueModels = (
     const catalogKey = `${kind}\0${catalogId}`;
     if (seenCatalogKeys.has(catalogKey)) {
       throw new Error(
-        `Custom model metadata provider "${providerId}" ${hook} produced duplicate catalog model "${catalogId}" for kind "${kind}".`,
+        `Custom model metadata provider "${providerId}" produced duplicate catalog model "${catalogId}" for kind "${kind}".`,
       );
     }
     seenCatalogKeys.add(catalogKey);
@@ -268,11 +270,11 @@ const validateEnrichedModels = (
 ): UpstreamModelConfig[] => {
   if (!Array.isArray(value)) {
     throw new Error(
-      `Custom model metadata provider "${providerId}" enrichModels() must return an array of UpstreamModelConfig`,
+      `Custom model metadata provider "${providerId}" must return an array of UpstreamModelConfig.`,
     );
   }
-  const validated = modelsField(value, `custom metadata provider "${providerId}" enrichModels()`);
-  assertUniqueModels(validated, providerId, 'enrichModels()');
+  const validated = modelsField(value, `custom metadata provider "${providerId}"`);
+  assertUniqueModels(validated, providerId);
   return validated;
 };
 
@@ -282,7 +284,9 @@ export const resolveConfiguredMetadataProviders = (
   providerIds.map(providerId => {
     const registered = customModelMetadataRegistry.find(providerId);
     if (registered === undefined) {
-      throw new Error(
+      throw new UpstreamPluginDependencyUnavailableError(
+        'customModelMetadata',
+        providerId,
         `Custom model metadata provider "${providerId}" is not loaded (its owning plugin may be disabled or unavailable).`,
       );
     }
@@ -293,21 +297,44 @@ const buildAutoEntries = (
   response: CustomModelsResponse,
   overriddenIds: ReadonlySet<string>,
   configuredEndpoints: ModelEndpoints,
-  requireRawItems: boolean,
 ): AutoModelEntry[] => {
-  const rawItems = requireRawItems ? response.rawItems : undefined;
-  if (requireRawItems && rawItems === undefined) {
-    throw new Error('Expected rawItems on CustomModelsResponse when a metadata provider implements parseRawModel.');
+  const { rawItems } = response;
+  if (rawItems === undefined) {
+    throw new Error('Expected rawItems on CustomModelsResponse when metadata providers are configured.');
   }
   const entries: AutoModelEntry[] = [];
   for (let index = 0; index < response.data.length; index++) {
     const rawModel = response.data[index]!;
     if (overriddenIds.has(rawModel.id)) continue;
-    const entry = rawModelToAutoEntry(rawModel, rawItems?.[index], configuredEndpoints);
+    const entry = rawModelToAutoEntry(rawModel, rawItems[index], configuredEndpoints);
     if (entry !== null) entries.push(entry);
   }
   delete response.rawItems;
   return entries;
+};
+
+// Synchronous helper so `batchEntries` is not retained on the async caller's
+// frame across `await`; on the last provider, host references to `entry.rawItem`
+// are cleared before invoking `enricher` so raw items become GC-eligible as
+// soon as the enricher releases them.
+const invokeEnricher = (
+  enricher: CustomModelMetadataEnricher,
+  entries: readonly AutoModelEntry[],
+  ctx: CustomModelMetadataContext,
+  isLastProvider: boolean,
+): readonly UpstreamModelConfig[] | Promise<readonly UpstreamModelConfig[]> => {
+  const batchEntries: CustomModelMetadataEntry[] = entries.map(entry => ({
+    model: structuredClone(entry.model),
+    ...(entry.rawItem !== undefined
+      ? { rawItem: isLastProvider ? entry.rawItem : structuredClone(entry.rawItem) }
+      : {}),
+  }));
+  if (isLastProvider) {
+    for (const entry of entries) {
+      entry.rawItem = undefined;
+    }
+  }
+  return enricher(batchEntries, ctx);
 };
 
 export const projectCustomModelsWithMetadataProviders = async (
@@ -322,59 +349,36 @@ export const projectCustomModelsWithMetadataProviders = async (
   const upstreamOptions = resolveEffectiveOptions(CUSTOM_DEFAULT_OPTIONS, [profile, record.optionOverrides]);
   const effectiveManualModels = projectManualModelsForConfig(record, config, manualModels);
   const overriddenIds = new Set(manualModels.map(m => m.upstreamModelId));
-  const lastParseRawIndex = resolvedProviders.findLastIndex(
-    registered => registered.provider.parseRawModel !== undefined,
-  );
+  const effectiveSignal = signal ?? new AbortController().signal;
 
-  let entries = buildAutoEntries(response, overriddenIds, config.endpoints, lastParseRawIndex >= 0);
+  let entries = buildAutoEntries(response, overriddenIds, config.endpoints);
 
   for (let providerIndex = 0; providerIndex < resolvedProviders.length; providerIndex++) {
-    const { provider, storage } = resolvedProviders[providerIndex]!;
+    effectiveSignal.throwIfAborted();
+    const { id, pluginId, enricher, storage } = resolvedProviders[providerIndex]!;
+    const isLastProvider = providerIndex === resolvedProviders.length - 1;
     const ctx: CustomModelMetadataContext = {
+      pluginId,
       upstreamId: record.id,
       baseUrl: config.baseUrl,
       authStyle: config.modelsFetch.authStyle,
       kv: storage.kv,
       files: storage.files,
-      ...(signal !== undefined ? { signal } : {}),
+      signal: effectiveSignal,
     };
 
-    if (provider.parseRawModel !== undefined) {
-      const releaseRawItems = providerIndex === lastParseRawIndex;
-      for (const entry of entries) {
-        const pending = provider.parseRawModel(entry.rawItem, structuredClone(entry.model), ctx);
-        if (releaseRawItems) entry.rawItem = undefined;
-        const updated = await pending;
-        if (updated !== undefined) {
-          const validated = modelsField([updated], `custom metadata provider "${provider.id}" parseRawModel()`)[0]!;
-          if (validated.upstreamModelId !== entry.model.upstreamModelId) {
-            throw new Error(
-              `Custom model metadata provider "${provider.id}" parseRawModel() must not change upstreamModelId ("${entry.model.upstreamModelId}" -> "${validated.upstreamModelId}"); set publicModelId to alias a model.`,
-            );
-          }
-          entry.model = validated;
-        }
-      }
-      assertUniqueModels(entries.map(entry => entry.model), provider.id, 'parseRawModel()');
-    }
-
-    if (provider.enrichModels !== undefined) {
-      const enriched = await provider.enrichModels(
-        entries.map(entry => structuredClone(entry.model)),
-        ctx,
-      );
-      const validatedModels = validateEnrichedModels(enriched, provider.id);
-      const previousByUpstreamId = new Map(entries.map(entry => [entry.model.upstreamModelId, entry]));
-      entries = validatedModels.map(model => {
-        const previous = previousByUpstreamId.get(model.upstreamModelId);
-        return {
-          model,
-          rawItem: previous?.rawItem,
-          ...(previous?.created !== undefined ? { created: previous.created } : {}),
-          ...(previous?.owned_by !== undefined ? { owned_by: previous.owned_by } : {}),
-        };
-      });
-    }
+    const enriched = await invokeEnricher(enricher, entries, ctx, isLastProvider);
+    const validatedModels = validateEnrichedModels(enriched, id);
+    const previousByUpstreamId = new Map(entries.map(entry => [entry.model.upstreamModelId, entry]));
+    entries = validatedModels.map(model => {
+      const previous = previousByUpstreamId.get(model.upstreamModelId);
+      return {
+        model,
+        rawItem: isLastProvider ? undefined : previous?.rawItem,
+        ...(previous?.created !== undefined ? { created: previous.created } : {}),
+        ...(previous?.owned_by !== undefined ? { owned_by: previous.owned_by } : {}),
+      };
+    });
   }
 
   const enrichedAutoModels = entries

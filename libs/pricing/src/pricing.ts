@@ -380,9 +380,10 @@ export const modelPricing = (...entries: PricingEntry[]): ModelPricing => {
 };
 
 /**
- * Converts USD-per-1,000,000-token decimal strings into per-token rates (does
- * not enforce non-negativity; pass to {@link modelPricing} or
- * {@link validateModelPricing} to validate).
+ * Scales USD-per-1,000,000-token decimal strings into per-token rates via
+ * decimal division only (no pricing validation; wrap in a `{ rates }` entry for
+ * {@link modelPricing} or an enclosing {@link ModelPricing} for
+ * {@link validateModelPricing}).
  */
 export const perMillionTokenRates = (publishedRates: PriceVector): PriceVector => Object.fromEntries(
   Object.entries(publishedRates).map(([metric, price]) => [metric, divideDecimalString(price, '1000000')]),

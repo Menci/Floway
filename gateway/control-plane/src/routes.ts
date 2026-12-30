@@ -31,6 +31,7 @@ import { createProxy, deleteProxy, listAllBackoffs, listProxies, listProxyBackof
 import { accessRecordBody, upstreamMetricsQuery, upstreamOptionsQuery, authLoginBody, changeOwnPasswordBody, clientSettingsOverridesBody, updateOwnEmailBody, updateOwnPreferencesBody, createAliasBody, createGroupBody, createKeyBody, createProxyBody, createUserBody, exportQuery, importBody, modelsQuery, oidcCompleteBody, passkeyLoginFinishBody, passkeyRegisterFinishBody, performanceQuery, proxyOptionsQuery, renamePasskeyBody, resetBackoffBody, reorderAccessRecordsBody, reorderUpstreamsBody, resolveAccessBody, rotateKeyBody, singleSignOnSettingsSchema, singleSignOnTestBody, siteSettingsBody, testProxyBody, tokenUsageOverviewQuery, tokenUsageQuery, updateAliasBody, updateGroupBody, updateKeyBody, updateProxyBody, updateUpstreamBody, updateUserBody, webSearchConfigSchema, webSearchUsageQuery } from './schemas.ts';
 import { getWebSearchConfigRoute, putWebSearchConfigRoute, testWebSearchConfigRoute } from './search-config/routes.ts';
 import { webSearchUsage } from './search-usage/routes.ts';
+import { withContextKindLease } from './shared/plugin-lease.ts';
 import { saveUpstream } from './shared/save-upstreams.ts';
 import { getSingleSignOn, putSingleSignOn, testSingleSignOn } from './single-sign-on/routes.ts';
 import { getSiteSettings, putSiteSettings } from './site-settings/routes.ts';
@@ -46,7 +47,6 @@ import {
   type AuthedContext,
   type AuthVars,
   controlPlaneAuthMiddleware,
-  gatewayRuntimeBindingsFromContext,
   internalErrorResponse,
   userFromContext,
   zValidator,
@@ -145,40 +145,36 @@ const createDynamicUpstreamActionRoutes = <Registrations extends readonly AnyUps
         return;
       }
 
-      const response = await pluginManager.withPluginLease(
-        { upstreams: [kind] },
-        () => gatewayRuntimeBindingsFromContext(c),
-        async () => {
-          const entry = getOrCreateUpstreamActionApp(kind);
-          if (entry === null) return null;
+      const response = await withContextKindLease(pluginManager, c, kind, async () => {
+        const entry = getOrCreateUpstreamActionApp(kind);
+        if (entry === null) return null;
 
-          const matchMethod = c.req.method === 'HEAD' ? 'GET' : c.req.method;
-          const [matches] = entry.inner.router.match(matchMethod, subPath);
-          const hasMatchedRoute = matches.some(([[, route]]) => route.method !== 'ALL' || route.path !== '/*');
-          if (!hasMatchedRoute) return null;
+        const matchMethod = c.req.method === 'HEAD' ? 'GET' : c.req.method;
+        const [matches] = entry.inner.router.match(matchMethod, subPath);
+        const hasMatchedRoute = matches.some(([[, route]]) => route.method !== 'ALL' || route.path !== '/*');
+        if (!hasMatchedRoute) return null;
 
-          let executionCtx: ExecutionContext | undefined;
-          try {
-            executionCtx = c.executionCtx;
-          } catch {
-            executionCtx = undefined;
-          }
+        let executionCtx: ExecutionContext | undefined;
+        try {
+          executionCtx = c.executionCtx;
+        } catch {
+          executionCtx = undefined;
+        }
 
-          forwardedAuthVars.set(c.req.raw, {
-            apiKey: c.get('apiKey'),
-            user: c.get('user'),
-            sessionId: c.get('sessionId'),
-            authMethod: c.get('authMethod'),
-            clientSettings: c.get('clientSettings'),
-          });
+        forwardedAuthVars.set(c.req.raw, {
+          apiKey: c.get('apiKey'),
+          user: c.get('user'),
+          sessionId: c.get('sessionId'),
+          authMethod: c.get('authMethod'),
+          clientSettings: c.get('clientSettings'),
+        });
 
-          try {
-            return await entry.subApp.fetch(c.req.raw, c.env, executionCtx);
-          } finally {
-            forwardedAuthVars.delete(c.req.raw);
-          }
-        },
-      );
+        try {
+          return await entry.subApp.fetch(c.req.raw, c.env, executionCtx);
+        } finally {
+          forwardedAuthVars.delete(c.req.raw);
+        }
+      });
 
       if (response !== null) return response;
       await next();
@@ -206,11 +202,7 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
       const candidateKind = typeof rawKind === 'string' && rawKind.length > 0 ? rawKind : null;
       const runValidation = () => validateCreateUpstreamBody(registry, rawBody);
       const result = candidateKind !== null
-        ? await pluginManager.withPluginLease(
-            { upstreams: [candidateKind] },
-            () => gatewayRuntimeBindingsFromContext(c),
-            async () => runValidation(),
-          )
+        ? await withContextKindLease(pluginManager, c, candidateKind, async () => runValidation())
         : runValidation();
       if (!result.ok) return c.json({ error: result.error }, 400);
       return result.data as unknown as z.output<CreateUpstreamBodySchema<Registrations>>;

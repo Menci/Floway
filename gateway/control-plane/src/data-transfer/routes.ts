@@ -8,8 +8,6 @@
 // credential-bearing proxy URIs. The endpoint is admin-only; handle the file
 // with the same care as a DB backup.
 
-import type { Context } from 'hono';
-
 import { EXPORT_VERSION, type exportQuery, type importBody } from '../schemas.ts';
 import { createContextPluginLease, withContextKindLease } from '../shared/plugin-lease.ts';
 import { saveUpstream } from '../shared/save-upstreams.ts';
@@ -175,11 +173,6 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
   registry: UpstreamControlPlaneRegistry<Registrations>,
   pluginManager: PluginManager,
 ) => {
-  const withKindLease = <T>(c: Context, kind: string, fn: () => Promise<T>): Promise<T> =>
-    withContextKindLease(pluginManager, c, kind, fn);
-
-  const withLeaseForContext = (c: Context) => createContextPluginLease(pluginManager, c);
-
   const exportData = async (c: CtxWithQuery<typeof exportQuery>) => {
     const repo = getRepo();
     const includePerformance = c.req.valid('query').include_performance === '1';
@@ -222,7 +215,7 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
 
     const serializedUpstreams = new Array<FullSerializedForUpstreams<Registrations>>(upstreams.length);
     for (const [kind, entries] of upstreamsByKind) {
-      await withKindLease(c, kind, async () => {
+      await withContextKindLease(pluginManager, c, kind, async () => {
         for (const { index, upstream } of entries) {
           serializedUpstreams[index] = serializeUpstreamForExport(
             registry,
@@ -263,7 +256,7 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
 
   const importData = async (c: CtxWithJson<typeof importBody>) => {
     const { mode, data: rawData } = c.req.valid('json');
-    const withPluginLease = withLeaseForContext(c);
+    const withPluginLease = createContextPluginLease(pluginManager, c);
     const parsed = await parseImportData(rawData, registry, withPluginLease);
     if (parsed.type === 'invalid') return c.json({ error: parsed.error }, 400);
     const { users, externalIdentities, passkeys, userPreferences, groups, accessRecords, apiKeys, upstreams, proxies, usage, searchUsage, upstreamMetrics, performance, performanceIncluded, searchConfig, siteSettings, singleSignOn, clientSettings } = parsed.data;
