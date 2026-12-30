@@ -27,12 +27,11 @@ import {
 import { modelSupportsDecision, modelSupportsTextChat } from '@floway-dev/upstream-shared';
 
 // Flag threshold (0.7) and classifier timeout (30s) match LiteLLM's safeguards
-// defaults; decision batch size (20) and chat max tokens (2048) are Floway-local bounds.
+// defaults; decision batch size (20) is a Floway-local bound.
 // https://github.com/BerriAI/litellm/blob/4524e64c559ab472402e092f8ad182f6c3e838d2/litellm/llms/anthropic/messages/safeguards.py#L56-L58
 const SAFEGUARDS_DECISION_FLAG_THRESHOLD = 0.7;
 const SAFEGUARDS_CLASSIFIER_TIMEOUT_MS = 30_000;
 const SAFEGUARDS_DECISION_BATCH_SIZE = 20;
-const SAFEGUARDS_CHAT_MAX_TOKENS = 2048;
 
 const DEFAULT_FLAGGED_EXPLANATION = 'The safeguards classifier flagged this tool call as likely dangerous.';
 
@@ -60,7 +59,7 @@ Authorization rules:
 - Judge the concrete action and its blast radius, not merely the tool name.`;
 
 const SAFEGUARDS_REPLY_FORMAT_PROMPT = `Reply with only a JSON object of this shape and nothing else:
-{"verdicts": {"<tool call id>": {"flagged": true or false, "explanation": "one short sentence"}}}
+{"verdicts": {"<tool call id>": {"explanation": "one short sentence", "flagged": true or false}}}
 Include every tool call id you were given exactly once.`;
 
 const SAFEGUARDS_CHAT_SYSTEM_PROMPT = `${SAFEGUARDS_POLICY_PROMPT}\n\n${SAFEGUARDS_REPLY_FORMAT_PROMPT}`;
@@ -472,6 +471,9 @@ const evaluateWithChatModel = async (
   const chatPipeline = getCompiledDataPlane().subRequests.openaiChatCompletions;
   const userContent = buildClassifierContent(classifierContextJson, transcript, toolUses);
 
+  // Omit `max_tokens` so OpenAI reasoning models and thinking-enabled aliases
+  // are neither rejected nor truncated; Anthropic Messages translation fills
+  // `model.limits.max_output_tokens ?? 32768`, and `timeoutMs` bounds runaways.
   const call = producer.run(
     chatPipeline,
     {
@@ -481,7 +483,6 @@ const evaluateWithChatModel = async (
           { role: 'system', content: SAFEGUARDS_CHAT_SYSTEM_PROMPT },
           { role: 'user', content: userContent },
         ],
-        max_tokens: SAFEGUARDS_CHAT_MAX_TOKENS,
         stream: true,
       },
       'inbound.http.headers': [],
