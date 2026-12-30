@@ -53,14 +53,9 @@ const measureOpenAIAudioSpeechUsage = (event: OpenAIAudioSpeechDoneEvent): Usage
 };
 
 // SSE responses carry token usage on `speech.audio.done`; raw audio streams and
-// streams without usage metadata settle as request-only entries whenever the
-// attempt finishes without client abort or internal panic.
+// streams without usage metadata settle as request-only entries once the stream
+// completes normally.
 export const openaiAudioSpeechUsageOptions: MeteringUsageOptions<'openaiAudioSpeech'> = {
-  extractFromError: (error, ctx) => (
-    error.kind === 'transport' && ctx.head !== null && ctx.head.status >= 200 && ctx.head.status < 300
-      ? [requestOnlyUsageEntry(ctx.identity)]
-      : []
-  ),
   createStreamAccumulator: ctx => {
     let measurement: UsageMeasurement | null = null;
     return {
@@ -69,14 +64,11 @@ export const openaiAudioSpeechUsageOptions: MeteringUsageOptions<'openaiAudioSpe
           measurement = measureOpenAIAudioSpeechUsage(item.event);
         }
       },
-      finish: ({ aborted, panicked }) => {
+      finish: ({ completedNormally }) => {
         if (measurement !== null) {
           return [{ identity: ctx.identity, ...measurement }];
         }
-        if (!aborted && !panicked) {
-          return [requestOnlyUsageEntry(ctx.identity)];
-        }
-        return [];
+        return completedNormally ? [requestOnlyUsageEntry(ctx.identity)] : [];
       },
     };
   },

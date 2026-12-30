@@ -251,6 +251,7 @@ describe('pipelines/audio/openai-audio-speech', () => {
     });
 
     await Promise.all(bg);
+    expect(await env.repo.usage.listAll()).toEqual([]);
     expect((await env.repo.performance.listAll())[0]).toMatchObject({
       operation: 'audio_speech',
       errorsNoOutput: 1,
