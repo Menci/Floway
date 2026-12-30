@@ -12,6 +12,7 @@ import type {
 } from '@floway-dev/gateway-plugins';
 import type {
   PluginDiagnosticItem,
+  PluginLeaseRequirements,
   PluginManifest,
   PluginModelsCatalogContributionEntry,
   PluginServerContext,
@@ -213,7 +214,7 @@ export class ModelsCatalogPluginDriver implements PluginContributionDriver<unkno
   async resolveMatchingPluginIds(
     records: readonly PluginManifestEntry[],
     _repo: unknown,
-    requirements?: Readonly<Record<string, readonly string[]>>,
+    requirements?: PluginLeaseRequirements,
   ): Promise<readonly string[]> {
     if (requirements !== undefined) {
       const requested = requirements[this.type];
