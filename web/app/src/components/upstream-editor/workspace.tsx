@@ -321,7 +321,7 @@ export function UpstreamWorkspace({
                 {tab === 'models' ? <div className="grid gap-4">
                   {errors.manualModels?.message && <Text className={dangerText} role="alert" size={200}>{t(errors.manualModels.message)}</Text>}
                   {modelsWorkspace}
-                </div> : <Controller name="optionOverrides" render={({ field }) => <UpstreamOptionsEditor defaults={optionDefaults} modelProfiles={upstreamModelProfiles} readOnly={editLevel !== 'full'} value={field.value} onChange={field.onChange} />} />}
+                </div> : <Controller name="optionOverrides" render={({ field }) => <UpstreamOptionsEditor defaults={optionDefaults} modelProfiles={upstreamModelProfiles} readOnly={editLevel !== 'full'} scope="upstream" value={field.value} onChange={field.onChange} />} />}
               </div>}
         </ScrollArea>}
   </section>;

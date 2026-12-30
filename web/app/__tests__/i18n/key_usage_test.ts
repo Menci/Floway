@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
+import { isTargetProtocolOptionId } from '../../src/components/upstream-editor/options-visibility';
 import en from '../../src/i18n/locales/en';
 import { upstreamWebRegistry } from '../../src/upstreams';
 import { CLIENT_SETTINGS_OVERRIDE_SCOPES } from '@floway-dev/gateway-contracts';
@@ -156,10 +157,14 @@ describe('translation key usage', () => {
     ['upstreams.editor.options.groups', UPSTREAM_OPTION_GROUPS],
     ['upstreams.editor.options.entries', UPSTREAM_OPTION_IDS.flatMap(id => {
       const spec = UPSTREAM_OPTION_SPECS[id];
+      const scopedFields = isTargetProtocolOptionId(id)
+        ? [`${id}.description.upstream`, `${id}.description.model`, `${id}.details.upstream`, `${id}.details.model`]
+        : id === 'minMaxTokens'
+          ? [`${id}.description`, `${id}.details.upstream`, `${id}.details.model`]
+          : [`${id}.description`, `${id}.details`];
       return [
         `${id}.label`,
-        `${id}.description`,
-        `${id}.details`,
+        ...scopedFields,
         ...(spec.kind === 'enum' ? spec.values.map(choice => `${id}.values.${choice}`) : spec.kind === 'presetOrString' ? spec.presets.map(choice => `${id}.values.${choice}`) : []),
       ];
     })],
