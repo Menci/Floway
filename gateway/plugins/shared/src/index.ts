@@ -1,5 +1,7 @@
 export { isValidPluginArchivePath } from './archive-path.ts';
 export {
+  collectDeclaredHostContractTypes,
+  collectRequiredHostContractTypes,
   computeServerCompatFingerprint,
   evaluateHostCompatSide,
   type HostCompatTable,
