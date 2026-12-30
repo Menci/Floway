@@ -12,59 +12,25 @@ import {
 
 export type ModelOptionProfile = Readonly<Pick<ModelMetadata, 'kind' | 'endpoints' | 'generation'>>;
 
-export type ChatEndpointKey =
-  | 'openaiChatCompletions'
-  | 'openaiResponses'
-  | 'anthropicMessages'
-  | 'geminiGenerateContent';
-
-const CHAT_ENDPOINTS: readonly ChatEndpointKey[] = [
+const CHAT_ENDPOINTS = [
   'openaiChatCompletions',
   'openaiResponses',
   'anthropicMessages',
   'geminiGenerateContent',
-];
+] as const satisfies readonly ModelEndpointKey[];
 
-export type TargetProtocolOptionId =
-  | 'openaiChatCompletionsTargetProtocol'
-  | 'openaiResponsesTargetProtocol'
-  | 'anthropicMessagesTargetProtocol'
-  | 'geminiGenerateContentTargetProtocol';
+type ChatEndpointKey = (typeof CHAT_ENDPOINTS)[number];
 
-interface TargetProtocolRouteSpec {
-  readonly optionId: TargetProtocolOptionId;
-  readonly source: ChatEndpointKey;
-  /** Native protocol first, followed by data-plane default translation preference order. */
-  readonly defaultOrder: readonly [ChatEndpointKey, ...ChatEndpointKey[]];
-}
+const TARGET_PROTOCOL_OPTION_IDS = [
+  'openaiChatCompletionsTargetProtocol',
+  'openaiResponsesTargetProtocol',
+  'anthropicMessagesTargetProtocol',
+  'geminiGenerateContentTargetProtocol',
+] as const satisfies readonly UpstreamOptionId[];
 
-// Mirrors the target pickers in `gateway/data-plane/src/pipelines/chat/*/lib/shape.ts`.
-export const TARGET_PROTOCOL_ROUTES: readonly TargetProtocolRouteSpec[] = [
-  {
-    optionId: 'openaiChatCompletionsTargetProtocol',
-    source: 'openaiChatCompletions',
-    defaultOrder: ['openaiChatCompletions', 'anthropicMessages', 'openaiResponses', 'geminiGenerateContent'],
-  },
-  {
-    optionId: 'openaiResponsesTargetProtocol',
-    source: 'openaiResponses',
-    defaultOrder: ['openaiResponses', 'anthropicMessages', 'openaiChatCompletions', 'geminiGenerateContent'],
-  },
-  {
-    optionId: 'anthropicMessagesTargetProtocol',
-    source: 'anthropicMessages',
-    defaultOrder: ['anthropicMessages', 'openaiResponses', 'openaiChatCompletions', 'geminiGenerateContent'],
-  },
-  {
-    optionId: 'geminiGenerateContentTargetProtocol',
-    source: 'geminiGenerateContent',
-    defaultOrder: ['geminiGenerateContent', 'openaiChatCompletions', 'anthropicMessages', 'openaiResponses'],
-  },
-];
+type TargetProtocolOptionId = (typeof TARGET_PROTOCOL_OPTION_IDS)[number];
 
-const TARGET_PROTOCOL_OPTION_ID_SET: ReadonlySet<string> = new Set(
-  TARGET_PROTOCOL_ROUTES.map(route => route.optionId),
-);
+const TARGET_PROTOCOL_OPTION_ID_SET: ReadonlySet<string> = new Set(TARGET_PROTOCOL_OPTION_IDS);
 
 export const isTargetProtocolOptionId = (id: UpstreamOptionId): id is TargetProtocolOptionId =>
   TARGET_PROTOCOL_OPTION_ID_SET.has(id);
@@ -87,8 +53,8 @@ const TEXT_ONLY_ENDPOINTS: ReadonlySet<ModelEndpointKey> = new Set([
  * - `target`: endpoint-group option; shown only when its group's endpoint is
  *   natively active on a model.
  * - `route-target`: target protocol routing selector on an endpoint group;
- *   shown only when the endpoint is non-native on a model AND at least two
- *   alternate targets are enabled.
+ *   shown only on a text-chat model where the endpoint is non-native and
+ *   at least two alternate chat targets are natively active.
  * - `source`: endpoint-group option; shown when its group's endpoint is natively
  *   active or can receive translated text-chat requests (`CHAT_ENDPOINTS`).
  */
@@ -205,15 +171,19 @@ const isProtocolGroup = (group: UpstreamOptionGroupId): group is ProtocolOptionG
 
 export const computeOptionVisibility = (
   profiles: readonly ModelOptionProfile[],
-  scope: 'upstream' | 'model' = 'upstream',
   parentOverrides?: UpstreamOptionOverrides,
 ): UpstreamOptionVisibility => {
   const visibleOptionIds = new Set<UpstreamOptionId>();
   let showChatCompletionsPresets = false;
 
-  const selectableTargetSets = new Map<TargetProtocolOptionId, Set<ChatEndpointKey>>();
-  const inheritedTargetSets = new Map<TargetProtocolOptionId, Set<ChatEndpointKey>>();
-  const inheritedSourceByRoute = new Map<TargetProtocolOptionId, 'default' | 'upstream'>();
+  const routeAccumulators = new Map<
+    TargetProtocolOptionId,
+    {
+      readonly selectable: Set<ChatEndpointKey>;
+      readonly inherited: Set<ChatEndpointKey>;
+      readonly sources: Set<'default' | 'upstream'>;
+    }
+  >();
 
   for (const id of UPSTREAM_OPTION_IDS) {
     const meta = UPSTREAM_OPTION_VISIBILITY[id];
@@ -226,38 +196,29 @@ export const computeOptionVisibility = (
     const supportsText = modelSupportsTextOutput(profile);
     const hasActiveChat = supportsText && hasChatEndpoint(profile.endpoints);
     if (hasActiveChat) {
-      for (const route of TARGET_PROTOCOL_ROUTES) {
-        if (isEndpointNativelyActive(profile, route.source, supportsText)) continue;
-        const availableTargets = route.defaultOrder.filter(
-          candidate => candidate !== route.source && isEndpointNativelyActive(profile, candidate, supportsText),
+      for (const optionId of TARGET_PROTOCOL_OPTION_IDS) {
+        const spec = UPSTREAM_OPTION_SPECS[optionId];
+        if (isEndpointNativelyActive(profile, spec.group, supportsText)) continue;
+        const [, ...fallbackTargets] = spec.values;
+        const availableTargets = fallbackTargets.filter(
+          candidate => isEndpointNativelyActive(profile, candidate, supportsText),
         );
-        // Only expose a routing selector when at least two alternate targets exist.
         if (availableTargets.length < 2) continue;
 
         const defaultTarget = availableTargets[0]!;
-        const rawUpstream = scope === 'model' ? parentOverrides?.[route.optionId] : undefined;
+        const rawUpstream = parentOverrides?.[optionId];
         const validUpstream = rawUpstream !== undefined && rawUpstream !== 'auto' && availableTargets.includes(rawUpstream)
           ? rawUpstream
           : undefined;
 
-        visibleOptionIds.add(route.optionId);
-        let targetSet = selectableTargetSets.get(route.optionId);
-        if (!targetSet) {
-          targetSet = new Set();
-          selectableTargetSets.set(route.optionId, targetSet);
+        let acc = routeAccumulators.get(optionId);
+        if (!acc) {
+          acc = { selectable: new Set(), inherited: new Set(), sources: new Set() };
+          routeAccumulators.set(optionId, acc);
         }
-        for (const candidate of availableTargets) targetSet.add(candidate);
-
-        const inheritedTarget = scope === 'model' ? (validUpstream ?? defaultTarget) : defaultTarget;
-        let inheritedSet = inheritedTargetSets.get(route.optionId);
-        if (!inheritedSet) {
-          inheritedSet = new Set();
-          inheritedTargetSets.set(route.optionId, inheritedSet);
-        }
-        inheritedSet.add(inheritedTarget);
-        if (scope === 'model' && validUpstream !== undefined) {
-          inheritedSourceByRoute.set(route.optionId, 'upstream');
-        }
+        for (const candidate of availableTargets) acc.selectable.add(candidate);
+        acc.inherited.add(validUpstream ?? defaultTarget);
+        acc.sources.add(validUpstream !== undefined ? 'upstream' : 'default');
       }
     }
 
@@ -296,19 +257,17 @@ export const computeOptionVisibility = (
   }
 
   const targetRoutes: Partial<Record<TargetProtocolOptionId, TargetProtocolRouteInfo>> = {};
-  for (const route of TARGET_PROTOCOL_ROUTES) {
-    const allowedSet = selectableTargetSets.get(route.optionId);
-    if (!allowedSet || allowedSet.size < 2) {
-      visibleOptionIds.delete(route.optionId);
-      continue;
-    }
-    const selectableTargets = CHAT_ENDPOINTS.filter(ep => allowedSet.has(ep));
-    const inheritedSet = inheritedTargetSets.get(route.optionId);
-    const inheritedTarget = inheritedSet?.size === 1 ? ([...inheritedSet][0] ?? null) : null;
-    targetRoutes[route.optionId] = {
-      selectableTargets,
+  for (const optionId of TARGET_PROTOCOL_OPTION_IDS) {
+    const acc = routeAccumulators.get(optionId);
+    if (!acc) continue;
+    visibleOptionIds.add(optionId);
+    const inheritedTarget = acc.inherited.size === 1 ? acc.inherited.values().next().value! : null;
+    targetRoutes[optionId] = {
+      selectableTargets: CHAT_ENDPOINTS.filter(ep => acc.selectable.has(ep)),
       inheritedTarget,
-      inheritedSource: inheritedSourceByRoute.get(route.optionId) ?? 'default',
+      inheritedSource: inheritedTarget !== null && acc.sources.size === 1 && acc.sources.has('upstream')
+        ? 'upstream'
+        : 'default',
     };
   }
 

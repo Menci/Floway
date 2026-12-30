@@ -295,9 +295,6 @@ describe('UpstreamOptionsEditor', () => {
       />,
     );
 
-    expect(screen.queryByRole('combobox', { name: 'OpenAI Chat Completions: Target protocol' })).toBeNull();
-    expect(screen.queryByRole('combobox', { name: 'OpenAI Responses: Target protocol' })).toBeNull();
-
     const anthropicTarget = screen.getByRole('combobox', { name: 'Anthropic Messages: Target protocol' });
     expect(anthropicTarget.textContent).toContain('OpenAI Chat Completions (Upstream)');
 
@@ -309,9 +306,6 @@ describe('UpstreamOptionsEditor', () => {
     ]);
     fireEvent.click(screen.getByRole('option', { name: 'OpenAI Responses' }));
     expect(onChangeSpy).toHaveBeenLastCalledWith({ anthropicMessagesTargetProtocol: 'openaiResponses' });
-
-    const geminiTarget = screen.getByRole('combobox', { name: 'Gemini GenerateContent: Target protocol' });
-    expect(geminiTarget.textContent).toContain('OpenAI Chat Completions (Default)');
   });
 
   it('displays Auto (Default) at upstream scope when heterogeneous models disagree on default targets', () => {

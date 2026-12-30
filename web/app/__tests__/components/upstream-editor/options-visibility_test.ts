@@ -18,7 +18,7 @@ describe('computeOptionVisibility', () => {
         geminiGenerateContent: {},
       },
     };
-    const visibility = computeOptionVisibility([profile], 'model');
+    const visibility = computeOptionVisibility([profile]);
     expect(visibility.showChatCompletionsPresets).toBe(true);
     expect(visibility.targetRoutes).toEqual({});
     expect([...visibility.visibleOptionIds].toSorted()).toEqual(
@@ -36,31 +36,26 @@ describe('computeOptionVisibility', () => {
     };
     const modelVis = computeOptionVisibility(
       [twoNative],
-      'model',
       { anthropicMessagesTargetProtocol: 'openaiChatCompletions' },
     );
-    expect(modelVis.targetRoutes.openaiChatCompletionsTargetProtocol).toBeUndefined();
-    expect(modelVis.targetRoutes.openaiResponsesTargetProtocol).toBeUndefined();
-    expect(modelVis.targetRoutes.anthropicMessagesTargetProtocol).toEqual({
-      selectableTargets: ['openaiChatCompletions', 'openaiResponses'],
-      inheritedTarget: 'openaiChatCompletions',
-      inheritedSource: 'upstream',
-    });
-    expect(modelVis.targetRoutes.geminiGenerateContentTargetProtocol).toEqual({
-      selectableTargets: ['openaiChatCompletions', 'openaiResponses'],
-      inheritedTarget: 'openaiChatCompletions',
-      inheritedSource: 'default',
+    expect(modelVis.targetRoutes).toEqual({
+      anthropicMessagesTargetProtocol: {
+        selectableTargets: ['openaiChatCompletions', 'openaiResponses'],
+        inheritedTarget: 'openaiChatCompletions',
+        inheritedSource: 'upstream',
+      },
+      geminiGenerateContentTargetProtocol: {
+        selectableTargets: ['openaiChatCompletions', 'openaiResponses'],
+        inheritedTarget: 'openaiChatCompletions',
+        inheritedSource: 'default',
+      },
     });
     expect(modelVis.visibleOptionIds.has('anthropicMessagesTargetProtocol')).toBe(true);
-    expect(modelVis.visibleOptionIds.has('geminiGenerateContentTargetProtocol')).toBe(true);
-    expect(modelVis.visibleOptionIds.has('openaiChatCompletionsTargetProtocol')).toBe(false);
-    expect(modelVis.visibleOptionIds.has('openaiResponsesTargetProtocol')).toBe(false);
 
-    // Heterogeneous models with differing defaults resolve inheritedTarget to null (Auto).
     const hetero = computeOptionVisibility([
       { kind: 'generation', endpoints: { openaiChatCompletions: {}, openaiResponses: {} } },
       { kind: 'generation', endpoints: { openaiChatCompletions: {}, geminiGenerateContent: {} } },
-    ], 'upstream');
+    ]);
     expect(hetero.targetRoutes.anthropicMessagesTargetProtocol).toEqual({
       selectableTargets: ['openaiChatCompletions', 'openaiResponses', 'geminiGenerateContent'],
       inheritedTarget: null,

@@ -6,12 +6,7 @@ import type {
 } from '@floway-dev/protocols/openai-chat-completions';
 import type { UpstreamOptionValues } from '@floway-dev/upstream';
 
-export const openaiChatCompletionsTargetPicker = chatTargetPicker([
-  'openaiChatCompletions',
-  'anthropicMessages',
-  'openaiResponses',
-  'geminiGenerateContent',
-], 'openaiChatCompletionsTargetProtocol');
+export const openaiChatCompletionsTargetPicker = chatTargetPicker('openaiChatCompletionsTargetProtocol');
 
 // ── Target request shaping (shared by native and translated requests) ─────────
 

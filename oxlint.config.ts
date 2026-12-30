@@ -1016,6 +1016,7 @@ export default defineConfig({
         'web/winui/src/gallery.ts',
         'web/winui/src/theme.ts',
         'web/winui/src/winui/appearance.ts',
+        'web/winui/src/winui/dropdown.tsx',
         'web/winui/src/winui/presence.ts',
         'web/winui/src/winui/switch-drag.tsx',
       ],

@@ -37,11 +37,7 @@ import type {
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
-export const geminiGenerateContentCountTokensTargetPicker = countTokensTargetPicker([
-  'geminiGenerateContent',
-  'anthropicMessages',
-  'openaiResponses',
-], 'geminiGenerateContentTargetProtocol');
+export const geminiGenerateContentCountTokensTargetPicker = countTokensTargetPicker('geminiGenerateContentTargetProtocol');
 
 const invalidCountResponseError = (message: string) => geminiRpcErrorPayload(502, message);
 
