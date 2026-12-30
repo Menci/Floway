@@ -352,9 +352,15 @@ const en = {
               },
             },
             openaiChatCompletionsTargetProtocol: {
-              label: 'Target protocol',
-              description: 'Target protocol used when translating requests for models without this endpoint',
-              details: 'Models with native OpenAI Chat Completions always route natively.\nWhen a model does not declare OpenAI Chat Completions, choose which enabled upstream protocol receives translated requests (falls back to Floway’s default preference if the selected protocol is unavailable on a model).',
+              label: 'Upstream protocol',
+              description: {
+                upstream: 'For models on this upstream that do not support this protocol, choose the upstream protocol for translated requests',
+                model: 'Upstream protocol that receives translated requests for this model',
+              },
+              details: {
+                upstream: 'Models that natively support OpenAI Chat Completions always use it directly.\nFor models without native OpenAI Chat Completions support, choose which enabled upstream protocol receives translated requests. **Auto** (or an unavailable selection on a model) uses Floway’s default priority order.',
+                model: 'This model does not natively support OpenAI Chat Completions, so incoming requests on this protocol are translated before forwarding upstream.\nChoose which of this model’s enabled upstream protocols receives translated requests. **Auto** (or an unavailable selection) uses Floway’s default priority order.',
+              },
               values: {
                 auto: 'Auto',
                 anthropicMessages: 'Anthropic Messages',
@@ -372,8 +378,8 @@ const en = {
               },
             },
             openaiChatCompletionsDisableThinkingStyle: {
-              label: 'Disable thinking parameter',
-              description: 'Parameter shape sent upstream when the client disables reasoning',
+              label: 'Disable reasoning parameter',
+              description: 'Parameter format sent upstream when a request disables reasoning',
               details: 'Standard OpenAI uses `reasoning_effort: "none"`; DeepSeek uses `thinking: { type: "disabled" }`; Alibaba Cloud Model Studio (Qwen) uses `enable_thinking: false`.',
               values: {
                 'effort-none': 'reasoning_effort: none',
@@ -388,7 +394,7 @@ const en = {
             },
             openaiChatCompletionsJsonSchemaFallback: {
               label: 'Structured output compatibility',
-              description: 'How to handle `json_schema` when the upstream does not support it natively',
+              description: 'Pass `json_schema` structured outputs through natively or downgrade them to `json_object`',
               details: 'Choosing **Downgrade to json_object** injects the JSON Schema requirement into a system instruction and rewrites `response_format` to `json_object`.',
               values: {
                 native: 'Native',
@@ -407,16 +413,22 @@ const en = {
             openaiChatCompletionsCustomTools: {
               label: 'Custom tools',
               description: 'Pass `type: "custom"` tools through or emulate them with standard function tools',
-              details: 'Many OpenAI Chat Completions upstreams reject `type: "custom"` tools or restrict their names and grammars.\n**Floway handled** converts `custom` tool declarations, `tool_choice`, and history into `{ input: string }` function tools before forwarding, and converts responses back to `custom` tool calls for the client. Target endpoints without native `custom` tool support (Anthropic Messages, Gemini) convert them automatically.',
+              details: 'Many OpenAI Chat Completions upstreams reject `type: "custom"` tools or restrict their names and grammars.\n**Floway handled** converts `custom` tool declarations, `tool_choice`, and history into `{ input: string }` function tools before forwarding, and converts responses back to `custom` tool calls for the client. Upstream protocols without native `custom` tool support (Anthropic Messages, Gemini) convert them automatically.',
               values: {
                 native: 'Native',
                 shim: 'Floway handled',
               },
             },
             openaiResponsesTargetProtocol: {
-              label: 'Target protocol',
-              description: 'Target protocol used when translating requests for models without this endpoint',
-              details: 'Models with native OpenAI Responses always route natively.\nWhen a model does not declare OpenAI Responses, choose which enabled upstream protocol receives translated requests (falls back to Floway’s default preference if the selected protocol is unavailable on a model).',
+              label: 'Upstream protocol',
+              description: {
+                upstream: 'For models on this upstream that do not support this protocol, choose the upstream protocol for translated requests',
+                model: 'Upstream protocol that receives translated requests for this model',
+              },
+              details: {
+                upstream: 'Models that natively support OpenAI Responses always use it directly.\nFor models without native OpenAI Responses support, choose which enabled upstream protocol receives translated requests. **Auto** (or an unavailable selection on a model) uses Floway’s default priority order.',
+                model: 'This model does not natively support OpenAI Responses, so incoming requests on this protocol are translated before forwarding upstream.\nChoose which of this model’s enabled upstream protocols receives translated requests. **Auto** (or an unavailable selection) uses Floway’s default priority order.',
+              },
               values: {
                 auto: 'Auto',
                 anthropicMessages: 'Anthropic Messages',
@@ -425,8 +437,8 @@ const en = {
               },
             },
             openaiResponsesDisableThinkingStyle: {
-              label: 'Disable thinking parameter',
-              description: 'Parameter shape sent upstream when a Responses request disables reasoning',
+              label: 'Disable reasoning parameter',
+              description: 'Parameter format sent upstream when a request disables reasoning',
               details: 'Standard OpenAI Responses uses `reasoning.effort: "none"`; Alibaba Cloud Model Studio (Qwen) uses `enable_thinking: false`.',
               values: {
                 'effort-none': 'reasoning.effort: none',
@@ -436,7 +448,7 @@ const en = {
             openaiResponsesCompaction: {
               label: 'Context compaction',
               description: 'Handle `/responses/compact` and `compaction_trigger` natively or via Floway',
-              details: '**Native** forwards `/responses/compact` and `compaction_trigger` directly to the upstream.\n**Native with decryption** runs native compaction, then asks the same model to turn each encrypted item back into portable plaintext (one extra billed call per item).\n**Floway handled** summarizes the conversation with a normal generation request so upstreams without native compaction still work.\nOther target protocols always use **Floway handled**.',
+              details: '**Native** forwards `/responses/compact` and `compaction_trigger` directly to the upstream.\n**Native with decryption** runs native compaction, then asks the same model to turn each encrypted item back into portable plaintext (one extra billed call per item).\n**Floway handled** summarizes the conversation with a normal generation request so upstreams without native compaction still work.\nOther upstream protocols always use **Floway handled**.',
               values: {
                 native: 'Native',
                 'native-decrypt': 'Native with decryption',
@@ -446,7 +458,7 @@ const en = {
             openaiResponsesWebSearch: {
               label: 'Web search',
               description: 'Let the upstream run `web_search` tools or run them via Floway’s search backend',
-              details: '**Native** forwards `web_search` and `web_search_preview` tools directly to the upstream.\n**Floway handled** executes web searches through Floway’s configured search backend and returns standard `web_search_call` items to the client. Non-Responses target endpoints always use **Floway handled**.',
+              details: '**Native** forwards `web_search` and `web_search_preview` tools directly to the upstream.\n**Floway handled** executes web searches through Floway’s configured search backend and returns standard `web_search_call` items to the client. Non-Responses upstream protocols always use **Floway handled**.',
               values: {
                 native: 'Native',
                 shim: 'Floway handled',
@@ -455,7 +467,7 @@ const en = {
             openaiResponsesImageGeneration: {
               label: 'Image generation',
               description: 'Let the upstream run `image_generation` tools or route them through Floway',
-              details: '**Native** forwards the `image_generation` tool directly to the upstream.\n**Floway handled** routes image generation and editing to an image-capable upstream configured in Floway (such as `gpt-image-*`). Non-Responses target endpoints always use **Floway handled**.',
+              details: '**Native** forwards the `image_generation` tool directly to the upstream.\n**Floway handled** routes image generation and editing to an image-capable upstream configured in Floway (such as `gpt-image-*`). Non-Responses upstream protocols always use **Floway handled**.',
               values: {
                 native: 'Native',
                 shim: 'Floway handled',
@@ -464,7 +476,7 @@ const en = {
             openaiResponsesCollaboration: {
               label: 'Codex collaboration namespace',
               description: 'Forward Codex `collaboration` tools natively or adapt them into a standard namespace',
-              details: '**Floway handled** rewrites the reserved `collaboration` namespace to an ordinary namespace, removes message encryption fields, and restores `collaboration` names and plaintext markers in responses. If conversation history already contains encrypted collaboration arguments, the request returns HTTP 400 so failover can try an upstream with **Native** enabled.\nChoose **Native** only when the upstream supports OpenAI’s encrypted `collaboration` protocol directly. Non-Responses target endpoints always use **Floway handled**.',
+              details: '**Floway handled** rewrites the reserved `collaboration` namespace to an ordinary namespace, removes message encryption fields, and restores `collaboration` names and plaintext markers in responses. If conversation history already contains encrypted collaboration arguments, the request returns HTTP 400 so failover can try an upstream with **Native** enabled.\nChoose **Native** only when the upstream supports OpenAI’s encrypted `collaboration` protocol directly. Non-Responses upstream protocols always use **Floway handled**.',
               values: {
                 native: 'Native',
                 shim: 'Floway handled',
@@ -473,7 +485,7 @@ const en = {
             openaiResponsesCustomTools: {
               label: 'Custom tools',
               description: 'Pass `type: "custom"` tools through or emulate them with standard function tools',
-              details: 'Some OpenAI Responses upstreams reject `type: "custom"` tools or restrict their names and grammars (such as Codex’s `exec` tool).\n**Floway handled** converts `custom` tool declarations, `tool_choice`, and history into `{ input: string }` function tools before forwarding, and restores `custom_tool_call` outputs and tool definitions in responses. Target endpoints without native `custom` tool support (Anthropic Messages, Gemini) convert them automatically.',
+              details: 'Some OpenAI Responses upstreams reject `type: "custom"` tools or restrict their names and grammars (such as Codex’s `exec` tool).\n**Floway handled** converts `custom` tool declarations, `tool_choice`, and history into `{ input: string }` function tools before forwarding, and restores `custom_tool_call` outputs and tool definitions in responses. Upstream protocols without native `custom` tool support (Anthropic Messages, Gemini) convert them automatically.',
               values: {
                 native: 'Native',
                 shim: 'Floway handled',
@@ -482,7 +494,7 @@ const en = {
             openaiResponsesAgentMessages: {
               label: 'Agent messages',
               description: 'Forward `agent_message` items natively or convert them into labeled user messages',
-              details: 'Codex sends sub-agent tasks and inter-agent messages as `agent_message` input items, which some OpenAI Responses upstreams reject or ignore.\n**Floway handled** converts `agent_message` items into `user` messages clearly labeled as coming from another agent (including during compaction). Non-Responses target endpoints convert them automatically.',
+              details: 'Codex sends sub-agent tasks and inter-agent messages as `agent_message` input items, which some OpenAI Responses upstreams reject or ignore.\n**Floway handled** converts `agent_message` items into `user` messages clearly labeled as coming from another agent (including during compaction). Non-Responses upstream protocols convert them automatically.',
               values: {
                 native: 'Native',
                 shim: 'Floway handled',
@@ -491,7 +503,7 @@ const en = {
             openaiResponsesStandaloneToolOutput: {
               label: 'Standalone tool outputs',
               description: 'Forward `function_call_output` items without `call_id` natively or convert them into user messages',
-              details: 'Codex sends extra context (such as `/goal` objectives) as `function_call_output` items without a `call_id`, which strict Responses upstreams reject.\n**Floway handled** rewrites them into labeled `user` messages (including during compaction). Other target protocols convert them automatically.',
+              details: 'Codex sends extra context (such as `/goal` objectives) as `function_call_output` items without a `call_id`, which strict Responses upstreams reject.\n**Floway handled** rewrites them into labeled `user` messages (including during compaction). Other upstream protocols convert them automatically.',
               values: {
                 native: 'Native',
                 shim: 'Floway handled',
@@ -522,9 +534,15 @@ const en = {
               },
             },
             anthropicMessagesTargetProtocol: {
-              label: 'Target protocol',
-              description: 'Target protocol used when translating requests for models without this endpoint',
-              details: 'Models with native Anthropic Messages always route natively.\nWhen a model does not declare Anthropic Messages, choose which enabled upstream protocol receives translated requests (falls back to Floway’s default preference if the selected protocol is unavailable on a model).',
+              label: 'Upstream protocol',
+              description: {
+                upstream: 'For models on this upstream that do not support this protocol, choose the upstream protocol for translated requests',
+                model: 'Upstream protocol that receives translated requests for this model',
+              },
+              details: {
+                upstream: 'Models that natively support Anthropic Messages always use it directly.\nFor models without native Anthropic Messages support, choose which enabled upstream protocol receives translated requests. **Auto** (or an unavailable selection on a model) uses Floway’s default priority order.',
+                model: 'This model does not natively support Anthropic Messages, so incoming requests on this protocol are translated before forwarding upstream.\nChoose which of this model’s enabled upstream protocols receives translated requests. **Auto** (or an unavailable selection) uses Floway’s default priority order.',
+              },
               values: {
                 auto: 'Auto',
                 openaiResponses: 'OpenAI Responses',
@@ -535,7 +553,7 @@ const en = {
             anthropicMessagesWebSearch: {
               label: 'Web search',
               description: 'Let the upstream run web search tools or run them via Floway’s search backend',
-              details: '**Native** forwards Anthropic Messages web search tools directly to the upstream.\n**Floway handled** executes web search tool calls through Floway’s configured search backend. Target endpoints other than Anthropic Messages always use **Floway handled**.',
+              details: '**Native** forwards Anthropic Messages web search tools directly to the upstream.\n**Floway handled** executes web search tool calls through Floway’s configured search backend. Upstream protocols other than Anthropic Messages always use **Floway handled**.',
               values: {
                 native: 'Native',
                 shim: 'Floway handled',
@@ -544,7 +562,7 @@ const en = {
             anthropicMessagesSafeguards: {
               label: 'Dangerous tool use safeguards',
               description: 'How client-requested tool-safety checks (such as Claude Code Auto Mode) are evaluated',
-              details: 'Applies when an Anthropic Messages client sends `safeguards` (`dangerous_tool_use`), such as Claude Code Auto Mode. Requires classifier models in **Client settings → Anthropic safeguards classifier models** whenever Floway runs classification.\n**Native** forwards `safeguards` and `dangerous-tool-use-*` beta flags to the upstream. If the upstream succeeds without returning available `safeguard_results` (for example, `unsupported`) and classifier models are configured in **Client settings**, Floway falls back to those classifiers. Choose **Native** only for upstreams that accept `safeguards` without returning HTTP 400.\n**Floway handled** strips `dangerous_tool_use` safeguards and beta flags before forwarding and evaluates tool calls with the classifier models from **Client settings**. When **Client settings** leaves classifier models **Off (pass through)**, Floway skips classification (leaving Anthropic Messages requests untouched, while non-Anthropic protocol translations drop `safeguards`). Target endpoints other than Anthropic Messages always use **Floway handled**.',
+              details: 'Applies when an Anthropic Messages client sends `safeguards` (`dangerous_tool_use`), such as Claude Code Auto Mode. Requires classifier models in **Client settings → Anthropic safeguards classifier models** whenever Floway runs classification.\n**Native** forwards `safeguards` and `dangerous-tool-use-*` beta flags to the upstream. If the upstream succeeds without returning available `safeguard_results` (for example, `unsupported`) and classifier models are configured in **Client settings**, Floway falls back to those classifiers. Choose **Native** only for upstreams that accept `safeguards` without returning HTTP 400.\n**Floway handled** strips `dangerous_tool_use` safeguards and beta flags before forwarding and evaluates tool calls with the classifier models from **Client settings**. When **Client settings** leaves classifier models **Off (pass through)**, Floway skips classification (leaving Anthropic Messages requests untouched, while non-Anthropic protocol translations drop `safeguards`). Upstream protocols other than Anthropic Messages always use **Floway handled**.',
               values: {
                 native: 'Native',
                 shim: 'Floway handled',
@@ -556,9 +574,15 @@ const en = {
               details: 'Claude Code adds `x-anthropic-billing-header` lines and `cch=<hex>` markers to `system`, plus the `claude-code-20250219` `anthropic-beta` flag, so Anthropic bills requests against a Claude Code subscription.\nKeep this **on** for every upstream other than a Claude Code subscription (including Anthropic API keys): elsewhere these markers break prompt caching, and on Anthropic API-key accounts they cause “credit balance is too low” errors because Max/Team monthly API credits do not cover Claude Code billing.\nKeep this **off** for Claude Code subscription upstreams so requests count against the subscription quota.',
             },
             geminiGenerateContentTargetProtocol: {
-              label: 'Target protocol',
-              description: 'Target protocol used when translating chat requests for models without this endpoint',
-              details: 'Models with native Gemini GenerateContent always route natively.\nWhen a model does not declare Gemini GenerateContent, choose which enabled upstream protocol receives translated chat requests (falls back to Floway’s default preference if the selected protocol is unavailable on a model).',
+              label: 'Upstream protocol',
+              description: {
+                upstream: 'For models on this upstream that do not support this protocol, choose the upstream protocol for translated requests',
+                model: 'Upstream protocol that receives translated requests for this model',
+              },
+              details: {
+                upstream: 'Models that natively support Gemini GenerateContent always use it directly.\nFor models without native Gemini GenerateContent support, choose which enabled upstream protocol receives translated requests. **Auto** (or an unavailable selection on a model) uses Floway’s default priority order.',
+                model: 'This model does not natively support Gemini GenerateContent, so incoming requests on this protocol are translated before forwarding upstream.\nChoose which of this model’s enabled upstream protocols receives translated requests. **Auto** (or an unavailable selection) uses Floway’s default priority order.',
+              },
               values: {
                 auto: 'Auto',
                 openaiChatCompletions: 'OpenAI Chat Completions',
@@ -569,7 +593,7 @@ const en = {
             geminiGenerateContentWebSearch: {
               label: 'Google Search grounding',
               description: 'Forward `googleSearch` / `googleSearchRetrieval` tools to the upstream or execute them in Floway',
-              details: '**Native** forwards Gemini `googleSearch` and `googleSearchRetrieval` tool declarations directly to the upstream.\n**Floway handled** lowers search grounding into a function tool executed by Floway’s configured search backend and returns standard `groundingMetadata` on the response. Target endpoints other than Gemini GenerateContent always use **Floway handled**.',
+              details: '**Native** forwards Gemini `googleSearch` and `googleSearchRetrieval` tool declarations directly to the upstream.\n**Floway handled** lowers search grounding into a function tool executed by Floway’s configured search backend and returns standard `groundingMetadata` on the response. Upstream protocols other than Gemini GenerateContent always use **Floway handled**.',
               values: {
                 native: 'Native',
                 shim: 'Floway handled',
@@ -578,7 +602,7 @@ const en = {
             geminiGenerateContentUrlContext: {
               label: 'URL context',
               description: 'Forward `urlContext` tools to the upstream or fetch pages in Floway',
-              details: '**Native** forwards Gemini `urlContext` tool declarations directly to the upstream.\n**Floway handled** lowers `urlContext` into a function tool backed by Floway’s configured page-fetch backend and attaches standard `urlContextMetadata` to the response. Target endpoints other than Gemini GenerateContent always use **Floway handled**.',
+              details: '**Native** forwards Gemini `urlContext` tool declarations directly to the upstream.\n**Floway handled** lowers `urlContext` into a function tool backed by Floway’s configured page-fetch backend and attaches standard `urlContextMetadata` to the response. Upstream protocols other than Gemini GenerateContent always use **Floway handled**.',
               values: {
                 native: 'Native',
                 shim: 'Floway handled',

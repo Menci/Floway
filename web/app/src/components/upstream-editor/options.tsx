@@ -628,6 +628,7 @@ export function UpstreamOptionsEditor({
   modelProfiles,
   onChange,
   readOnly = false,
+  scope,
   value,
 }: {
   defaults: UpstreamOptionDefaults | null;
@@ -636,6 +637,7 @@ export function UpstreamOptionsEditor({
   modelProfiles: readonly ModelOptionProfile[];
   onChange: (value: UpstreamOptionOverrides) => void;
   readOnly?: boolean | undefined;
+  scope: 'upstream' | 'model';
   value: UpstreamOptionOverrides;
 }) {
   const { t } = useTranslation();
@@ -684,6 +686,16 @@ export function UpstreamOptionsEditor({
     onChange(next as UpstreamOptionOverrides);
   };
 
+  const optionDescription = (optionId: UpstreamOptionId): string =>
+    isTargetProtocolOptionId(optionId)
+      ? t(`upstreams.editor.options.entries.${optionId}.description.${scope}`)
+      : t(`upstreams.editor.options.entries.${optionId}.description`);
+
+  const optionDetails = (optionId: UpstreamOptionId): string =>
+    isTargetProtocolOptionId(optionId)
+      ? t(`upstreams.editor.options.entries.${optionId}.details.${scope}`)
+      : t(`upstreams.editor.options.entries.${optionId}.details`);
+
   const sections = UPSTREAM_OPTION_GROUPS.map(groupId => {
     const groupLabel = t(`upstreams.editor.options.groups.${groupId}`);
     const groupOptions = OPTIONS_BY_GROUP[groupId].filter(optionId => {
@@ -691,7 +703,7 @@ export function UpstreamOptionsEditor({
       if (onlyOverridden && value[optionId] === undefined) return false;
       if (trimmedQuery === '') return true;
       const label = t(`upstreams.editor.options.entries.${optionId}.label`).toLowerCase();
-      const description = t(`upstreams.editor.options.entries.${optionId}.description`).toLowerCase();
+      const description = optionDescription(optionId).toLowerCase();
       return label.includes(trimmedQuery)
         || description.includes(trimmedQuery)
         || optionId.toLowerCase().includes(trimmedQuery);
@@ -720,8 +732,8 @@ export function UpstreamOptionsEditor({
         {groupOptions.map(optionId => {
           const OptionIcon = OPTION_ICONS[optionId];
           const label = t(`upstreams.editor.options.entries.${optionId}.label`);
-          const description = t(`upstreams.editor.options.entries.${optionId}.description`);
-          const details = t(`upstreams.editor.options.entries.${optionId}.details`);
+          const description = optionDescription(optionId);
+          const details = optionDetails(optionId);
           const ariaLabel = t('upstreams.editor.options.controlAriaLabel', {
             group: groupLabel,
             option: label,
