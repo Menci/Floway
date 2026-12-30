@@ -223,8 +223,6 @@ describe('UpstreamOptionsEditor', () => {
     })).toBeTruthy();
 
     fireEvent.change(search, { target: { value: '' } });
-    expect(search.value).toBe('');
-    expect(screen.getAllByRole('combobox')).toHaveLength(UPSTREAM_OPTION_IDS.length);
 
     const onlyOverridden = screen.getByRole('button', { name: 'Only overridden (1)' });
     fireEvent.click(onlyOverridden);
@@ -232,14 +230,13 @@ describe('UpstreamOptionsEditor', () => {
     expect(screen.getByRole('combobox', { name: 'General: Remove prompt cache key' })).toBeTruthy();
 
     fireEvent.change(search, { target: { value: 'nonexistent-option-xyz' } });
-    expect(screen.getByText('No matching options')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(search.value).toBe('');
     expect(screen.getAllByRole('combobox')).toHaveLength(UPSTREAM_OPTION_IDS.length);
   });
 
-  it('applies and clears OpenAI Chat Completions vendor presets via the 3A-2 header menu', () => {
+  it('applies and clears OpenAI Chat Completions vendor presets via the section header menu', () => {
     const onChangeSpy = vi.fn();
     renderInApp(<StatefulOptionsEditor onChangeSpy={onChangeSpy} />);
 

@@ -20,7 +20,7 @@ import {
   makeStyles,
 } from '@floway-dev/web-winui';
 
-export const VENDOR_PRESET_OPTION_IDS = [
+const VENDOR_PRESET_OPTION_IDS = [
   'openaiChatCompletionsMaxTokensParam',
   'openaiChatCompletionsDisableThinkingStyle',
   'openaiChatCompletionsContinuousUsageStats',
@@ -28,18 +28,18 @@ export const VENDOR_PRESET_OPTION_IDS = [
   'openaiChatCompletionsStrictFieldWhitelist',
 ] as const;
 
-export type VendorPresetOptionId = (typeof VENDOR_PRESET_OPTION_IDS)[number];
+type VendorPresetOptionId = (typeof VENDOR_PRESET_OPTION_IDS)[number];
 
-export type VendorPresetValues = Pick<UpstreamOptionValues, VendorPresetOptionId>;
+type VendorPresetValues = Pick<UpstreamOptionValues, VendorPresetOptionId>;
 
-export type VendorPresetId = 'openai' | 'deepseek' | 'qwen' | 'mistral' | 'vllm';
+type VendorPresetId = 'openai' | 'deepseek' | 'qwen' | 'mistral' | 'vllm';
 
-export interface ChatCompletionsVendorPreset {
+interface ChatCompletionsVendorPreset {
   readonly id: VendorPresetId;
   readonly values: Readonly<VendorPresetValues>;
 }
 
-export const CHAT_COMPLETIONS_VENDOR_PRESETS: readonly ChatCompletionsVendorPreset[] = [
+const CHAT_COMPLETIONS_VENDOR_PRESETS: readonly ChatCompletionsVendorPreset[] = [
   {
     id: 'openai',
     values: {
@@ -84,7 +84,7 @@ export const CHAT_COMPLETIONS_VENDOR_PRESETS: readonly ChatCompletionsVendorPres
     id: 'vllm',
     values: {
       openaiChatCompletionsMaxTokensParam: 'max_tokens',
-      openaiChatCompletionsDisableThinkingStyle: 'qwen-enable-thinking-false',
+      openaiChatCompletionsDisableThinkingStyle: 'effort-none',
       openaiChatCompletionsContinuousUsageStats: true,
       openaiChatCompletionsJsonSchemaFallback: 'native',
       openaiChatCompletionsStrictFieldWhitelist: 'none',
@@ -93,9 +93,8 @@ export const CHAT_COMPLETIONS_VENDOR_PRESETS: readonly ChatCompletionsVendorPres
 ];
 
 const useStyles = makeStyles({
-  // Reserve 5px on both inline edges so `.fui-Link`'s `-5px` inline margin
-  // (`web/winui/src/winui/controls/field.css.ts`) keeps its painted focus rect
-  // inside the surrounding `ScrollArea` scrollport without clipping.
+  // Offset `.fui-Link`'s `-5px` inline margin (`web/winui/src/winui/controls/field.css.ts`)
+  // so its painted focus rect stays inside the surrounding `ScrollArea` scrollport.
   linkSlot: {
     display: 'inline-flex',
     paddingInline: '5px',
@@ -109,53 +108,32 @@ const useStyles = makeStyles({
   },
 });
 
-export const matchChatCompletionsVendorPreset = (
-  effective: Readonly<Partial<VendorPresetValues>>,
-): ChatCompletionsVendorPreset | null => {
-  for (const preset of CHAT_COMPLETIONS_VENDOR_PRESETS) {
-    if (VENDOR_PRESET_OPTION_IDS.every(id => effective[id] === preset.values[id])) {
-      return preset;
-    }
-  }
-  return null;
-};
-
-type ParentPresetOption = ResolvedUpstreamOptionValue<UpstreamOptionValues[VendorPresetOptionId]> | null;
-
 export function ChatCompletionsPresetLink({
-  onApply,
-  onClear,
+  onChange,
   overrides,
   parentOptions,
   readOnly,
 }: {
-  onApply: (values: Readonly<VendorPresetValues>) => void;
-  onClear: () => void;
+  onChange: (next: UpstreamOptionOverrides) => void;
   overrides: UpstreamOptionOverrides;
-  parentOptions: Readonly<Record<VendorPresetOptionId, ParentPresetOption>>;
+  parentOptions: Readonly<Record<VendorPresetOptionId, ResolvedUpstreamOptionValue<unknown> | null>>;
   readOnly: boolean;
 }) {
   const { t } = useTranslation();
   const styles = useStyles();
   const toasts = useOutcomeToasts();
 
-  const effective: Partial<Record<VendorPresetOptionId, UpstreamOptionValues[VendorPresetOptionId]>> = {};
   let hasLocalOverride = false;
   let parentSource: Exclude<UpstreamOptionScope, 'model'> = 'default';
 
   for (const id of VENDOR_PRESET_OPTION_IDS) {
-    const parent = parentOptions[id];
-    if (parent?.source === 'upstream') parentSource = 'upstream';
-    const local = overrides[id];
-    if (local !== undefined) {
-      hasLocalOverride = true;
-      effective[id] = local;
-    } else if (parent !== null) {
-      effective[id] = parent.value;
-    }
+    if (parentOptions[id]?.source === 'upstream') parentSource = 'upstream';
+    if (overrides[id] !== undefined) hasLocalOverride = true;
   }
 
-  const matched = matchChatCompletionsVendorPreset(effective as Readonly<Partial<VendorPresetValues>>);
+  const matched = CHAT_COMPLETIONS_VENDOR_PRESETS.find(preset =>
+    VENDOR_PRESET_OPTION_IDS.every(id => (overrides[id] ?? parentOptions[id]?.value) === preset.values[id])) ?? null;
+
   const clearedToast = parentSource === 'upstream'
     ? t('upstreams.editor.options.presets.restoredInherited')
     : t('upstreams.editor.options.presets.restoredDefault');
@@ -188,7 +166,7 @@ export function ChatCompletionsPresetLink({
                   name="preset"
                   onClick={() => {
                     if (matched?.id === preset.id) return;
-                    onApply(preset.values);
+                    onChange({ ...overrides, ...preset.values });
                     toasts.succeed(t('upstreams.editor.options.presets.applied', { preset: label }));
                   }}
                   value={preset.id}
@@ -202,7 +180,9 @@ export function ChatCompletionsPresetLink({
                 <MenuDivider />
                 <MenuItem
                   onClick={() => {
-                    onClear();
+                    const next: UpstreamOptionOverrides = { ...overrides };
+                    for (const id of VENDOR_PRESET_OPTION_IDS) delete next[id];
+                    onChange(next);
                     toasts.succeed(clearedToast);
                   }}
                 >

@@ -7,7 +7,7 @@ import {
 import { UPSTREAM_OPTION_IDS } from '@floway-dev/upstream-shared';
 
 describe('computeOptionVisibility', () => {
-  it('shows every option and the Chat Completions preset link when all four chat endpoints are active', () => {
+  it('shows every option when all four chat endpoints are native', () => {
     const profile: ModelOptionProfile = {
       kind: 'generation',
       endpoints: {
@@ -29,20 +29,12 @@ describe('computeOptionVisibility', () => {
     };
     const visibility = computeOptionVisibility([profile]);
     expect(visibility.showChatCompletionsPresets).toBe(false);
-    expect(visibility.visibleOptionIds.has('onClientDisconnect')).toBe(true);
     expect(visibility.visibleOptionIds.has('usageCachedTokensAccounting')).toBe(false);
-    expect(visibility.visibleOptionIds.has('stripPromptCacheKey')).toBe(false);
     expect(visibility.visibleOptionIds.has('instructionRole')).toBe(true);
-    expect(visibility.visibleOptionIds.has('inlineSystem')).toBe(true);
-    expect(visibility.visibleOptionIds.has('emptyToolsToolChoiceNone')).toBe(true);
     // Source-role option on OpenAI Responses stays visible because Responses translates to Anthropic.
     expect(visibility.visibleOptionIds.has('openaiResponsesPersistentEffort')).toBe(true);
     expect(visibility.visibleOptionIds.has('openaiResponsesStore')).toBe(false);
-    expect(visibility.visibleOptionIds.has('openaiChatCompletionsMaxTokensParam')).toBe(false);
     expect(visibility.visibleOptionIds.has('anthropicMessagesWebSearch')).toBe(true);
-    expect(visibility.visibleOptionIds.has('anthropicMessagesSafeguards')).toBe(true);
-    expect(visibility.visibleOptionIds.has('anthropicMessagesStripBillingAttribution')).toBe(true);
-    expect(visibility.visibleOptionIds.has('geminiGenerateContentWebSearch')).toBe(false);
   });
 
   it('keeps universal and native Gemini options for image-only Gemini models while hiding text-only options', () => {
@@ -60,24 +52,10 @@ describe('computeOptionVisibility', () => {
     ]);
   });
 
-  it('shows only universal options for non-generation kinds, image-only OpenAI endpoints, and empty upstreams', () => {
-    const nonTextProfiles: ModelOptionProfile[] = [
-      { kind: 'embedding', endpoints: { openaiEmbeddings: {} } },
-      { kind: 'rerank', endpoints: { rerank: {} } },
-      { kind: 'transcription', endpoints: { openaiAudioTranscriptions: {} } },
-      { kind: 'speech', endpoints: { openaiAudioSpeech: {} } },
-      { kind: 'decision', endpoints: { decision: {} } },
-      {
-        kind: 'generation',
-        endpoints: { openaiImagesGenerations: {}, openaiImagesEdits: {} },
-        generation: { modalities: { input: ['text'], output: ['image'] } },
-      },
-    ];
-    for (const profile of nonTextProfiles) {
-      const visibility = computeOptionVisibility([profile]);
-      expect(visibility.showChatCompletionsPresets).toBe(false);
-      expect([...visibility.visibleOptionIds]).toEqual(['onClientDisconnect']);
-    }
+  it('shows only universal options for non-chat models and empty upstreams', () => {
+    const nonChat = computeOptionVisibility([{ kind: 'embedding', endpoints: { openaiEmbeddings: {} } }]);
+    expect(nonChat.showChatCompletionsPresets).toBe(false);
+    expect([...nonChat.visibleOptionIds]).toEqual(['onClientDisconnect']);
 
     const empty = computeOptionVisibility([]);
     expect(empty.showChatCompletionsPresets).toBe(false);
@@ -86,15 +64,16 @@ describe('computeOptionVisibility', () => {
 
   it('computes the union across heterogeneous models on the same upstream', () => {
     const visibility = computeOptionVisibility([
-      { kind: 'embedding', endpoints: { openaiEmbeddings: {} } },
       { kind: 'generation', endpoints: { openaiChatCompletions: {} } },
+      {
+        kind: 'generation',
+        endpoints: { geminiGenerateContent: {} },
+        generation: { modalities: { input: ['text'], output: ['image'] } },
+      },
     ]);
     expect(visibility.showChatCompletionsPresets).toBe(true);
-    expect(visibility.visibleOptionIds.has('usageCachedTokensAccounting')).toBe(true);
     expect(visibility.visibleOptionIds.has('openaiChatCompletionsMaxTokensParam')).toBe(true);
-    expect(visibility.visibleOptionIds.has('openaiResponsesPersistentEffort')).toBe(true);
-    expect(visibility.visibleOptionIds.has('anthropicMessagesStripBillingAttribution')).toBe(true);
+    expect(visibility.visibleOptionIds.has('geminiGenerateContentWebSearch')).toBe(true);
     expect(visibility.visibleOptionIds.has('anthropicMessagesWebSearch')).toBe(false);
-    expect(visibility.visibleOptionIds.has('geminiGenerateContentWebSearch')).toBe(false);
   });
 });

@@ -25,7 +25,6 @@ import { UpstreamOptionsEditor } from './options';
 import type { ModelOptionProfile } from './options-visibility';
 import {
   kindForEndpoints,
-  type ModelEndpoints,
   type UpstreamModelConfig,
 } from '@floway-dev/upstream-shared';
 import { useLocale } from '@floway-dev/web-i18n';
@@ -151,6 +150,14 @@ const ModelsYamlEditor = lazy(async () => {
   };
 });
 
+const isAutoFetchEnabled = (
+  record: UpstreamRecord,
+  registration: ReturnType<typeof useRequiredUpstreamWebRegistration>,
+  config: UpstreamEditorValues['config'],
+): boolean => isPluginConfigReadOnly(record) || registration.autoFetchEnabled === undefined
+  ? true
+  : registration.autoFetchEnabled(config);
+
 export function UpstreamWorkspace({
   configPane,
   discovered,
@@ -180,8 +187,7 @@ export function UpstreamWorkspace({
   const editedConfig = useWatch({ control, name: 'config' });
   const watchedManualModels = useWatch({ control, name: 'manualModels' });
   const optionDefaults = record.option_defaults === null ? null : (registration.optionDefaultsForConfig?.(editedConfig, record.option_defaults) ?? record.option_defaults);
-  const autoFetchCheck = registration.autoFetchEnabled;
-  const autoFetchEnabled = isPluginConfigReadOnly(record) || autoFetchCheck === undefined ? true : autoFetchCheck(editedConfig);
+  const autoFetchEnabled = isAutoFetchEnabled(record, registration, editedConfig);
   const upstreamModelProfiles = useMemo<readonly ModelOptionProfile[]>(() => {
     const visibleDiscovered = autoFetchEnabled ? discovered : [];
     const manualIds = new Set(watchedManualModels.map(m => m.upstreamModelId));
@@ -189,20 +195,14 @@ export function UpstreamWorkspace({
       ...watchedManualModels,
       ...visibleDiscovered.filter(m => !manualIds.has(m.upstreamModelId)),
     ];
-    if (effectiveModels.length > 0) {
-      return effectiveModels.map(model => ({
-        kind: model.kind,
-        endpoints: model.endpoints,
-        ...(model.generation !== undefined ? { generation: model.generation } : {}),
-      }));
-    }
-    const rawConfig = editedConfig as { endpoints?: ModelEndpoints } | undefined;
-    if (rawConfig?.endpoints === undefined) return [];
+    if (effectiveModels.length > 0) return effectiveModels;
+    if (isPluginConfigReadOnly(record) || registration.defaultEndpointsForConfig === undefined) return [];
+    const defaultEndpoints = registration.defaultEndpointsForConfig(editedConfig);
     return [{
-      kind: kindForEndpoints(rawConfig.endpoints),
-      endpoints: rawConfig.endpoints,
+      kind: kindForEndpoints(defaultEndpoints),
+      endpoints: defaultEndpoints,
     }];
-  }, [autoFetchEnabled, discovered, editedConfig, watchedManualModels]);
+  }, [autoFetchEnabled, discovered, editedConfig, record, registration, watchedManualModels]);
   const [params, setParams] = useSearchParams();
   const rewrite = useEntryRewrite();
   // The YAML text is a projection of the manual models — serialized on the way
@@ -372,8 +372,7 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
   const narrowItem = useNarrowListItemClass();
   const registration = useRequiredUpstreamWebRegistration(record.kind);
   const optionDefaults = record.option_defaults === null ? null : (registration.optionDefaultsForConfig?.(config, record.option_defaults) ?? record.option_defaults);
-  const autoFetchCheck = registration.autoFetchEnabled;
-  const autoFetchEnabled = isPluginConfigReadOnly(record) || autoFetchCheck === undefined ? true : autoFetchCheck(config);
+  const autoFetchEnabled = isAutoFetchEnabled(record, registration, config);
   const showRemoteStatus = fetchesRemoteCatalog(record, config);
   const savedFetchesRemote = fetchesRemoteCatalog(record, record.config);
   const persisted = isPersisted(record);

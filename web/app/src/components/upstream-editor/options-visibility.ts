@@ -3,34 +3,13 @@ import {
   modelSupportsTextOutput,
   UPSTREAM_OPTION_IDS,
   UPSTREAM_OPTION_SPECS,
-  type GenerationModelInfo,
   type ModelEndpointKey,
-  type ModelEndpoints,
-  type ModelKind,
+  type ModelMetadata,
   type UpstreamOptionGroupId,
   type UpstreamOptionId,
 } from '@floway-dev/upstream-shared';
 
-export interface ModelOptionProfile {
-  readonly kind: ModelKind;
-  readonly endpoints: ModelEndpoints;
-  readonly generation?: GenerationModelInfo;
-}
-
-export const ENDPOINT_PROTOCOL_ORDER: readonly ModelEndpointKey[] = [
-  'openaiChatCompletions',
-  'openaiResponses',
-  'anthropicMessages',
-  'geminiGenerateContent',
-  'openaiCompletions',
-  'openaiImagesGenerations',
-  'openaiImagesEdits',
-  'openaiEmbeddings',
-  'openaiAudioTranscriptions',
-  'openaiAudioSpeech',
-  'rerank',
-  'decision',
-];
+export type ModelOptionProfile = Readonly<Pick<ModelMetadata, 'kind' | 'endpoints' | 'generation'>>;
 
 const CHAT_ENDPOINTS: readonly ModelEndpointKey[] = [
   'openaiChatCompletions',
@@ -39,7 +18,7 @@ const CHAT_ENDPOINTS: readonly ModelEndpointKey[] = [
   'geminiGenerateContent',
 ];
 
-// Mirrors data-plane candidate filters: these four endpoints reject models
+// Mirrors data-plane candidate filters: these endpoints reject models
 // without text output, whereas `geminiGenerateContent` also serves image-only
 // generation models natively.
 const TEXT_ONLY_ENDPOINTS: ReadonlySet<ModelEndpointKey> = new Set([
@@ -50,23 +29,34 @@ const TEXT_ONLY_ENDPOINTS: ReadonlySet<ModelEndpointKey> = new Set([
 ]);
 
 /**
- * - `common`: belongs to `general` or `messagesAndTools`; shown when at least
- *   one endpoint in `applicableEndpoints` (or any endpoint when omitted) is
+ * Visibility roles evaluated by `computeOptionVisibility`:
+ * - `common`: cross-endpoint option; always shown when `applicableEndpoints` is
+ *   omitted (unless `requiresTextOutput` is set), or when at least one listed
+ *   endpoint is natively active on a model (and `requiresTextOutput` holds).
+ * - `target`: endpoint-group option; shown only when its group's endpoint is
  *   natively active on a model.
- * - `target`: belongs to an endpoint group; shown only when that endpoint is
- *   natively active on a model.
- * - `source`: belongs to an endpoint group; shown whenever that endpoint can
- *   receive incoming requests for the model (natively or via translation).
+ * - `source`: endpoint-group option; shown when its group's endpoint is natively
+ *   active or can receive translated text-chat requests (`CHAT_ENDPOINTS`).
  */
-export type OptionVisibilityRole = 'common' | 'target' | 'source';
-
-export interface OptionVisibilityMeta {
-  readonly role: OptionVisibilityRole;
+interface CommonOptionVisibilityMeta {
+  readonly role: 'common';
   readonly applicableEndpoints?: readonly ModelEndpointKey[] | undefined;
-  readonly requiresTextOutput?: boolean | undefined;
+  readonly requiresTextOutput?: true | undefined;
 }
 
-export const UPSTREAM_OPTION_VISIBILITY: Readonly<Record<UpstreamOptionId, OptionVisibilityMeta>> = {
+interface ProtocolOptionVisibilityMeta {
+  readonly role: 'target' | 'source';
+}
+
+type ProtocolOptionGroupId = Exclude<UpstreamOptionGroupId, 'general' | 'messagesAndTools'>;
+
+type UpstreamOptionVisibilityTable = {
+  readonly [K in UpstreamOptionId]: (typeof UPSTREAM_OPTION_SPECS)[K]['group'] extends ProtocolOptionGroupId
+    ? ProtocolOptionVisibilityMeta
+    : CommonOptionVisibilityMeta;
+};
+
+const UPSTREAM_OPTION_VISIBILITY: UpstreamOptionVisibilityTable = {
   // General
   usageCachedTokensAccounting: {
     role: 'common',
@@ -100,42 +90,42 @@ export const UPSTREAM_OPTION_VISIBILITY: Readonly<Record<UpstreamOptionId, Optio
   },
 
   // OpenAI Chat Completions
-  openaiChatCompletionsMaxTokensParam: { role: 'target', requiresTextOutput: true },
-  openaiChatCompletionsDisableThinkingStyle: { role: 'target', requiresTextOutput: true },
-  openaiChatCompletionsContinuousUsageStats: { role: 'target', requiresTextOutput: true },
-  openaiChatCompletionsJsonSchemaFallback: { role: 'target', requiresTextOutput: true },
-  openaiChatCompletionsStrictFieldWhitelist: { role: 'target', requiresTextOutput: true },
-  openaiChatCompletionsCustomTools: { role: 'target', requiresTextOutput: true },
+  openaiChatCompletionsMaxTokensParam: { role: 'target' },
+  openaiChatCompletionsDisableThinkingStyle: { role: 'target' },
+  openaiChatCompletionsContinuousUsageStats: { role: 'target' },
+  openaiChatCompletionsJsonSchemaFallback: { role: 'target' },
+  openaiChatCompletionsStrictFieldWhitelist: { role: 'target' },
+  openaiChatCompletionsCustomTools: { role: 'target' },
 
   // OpenAI Responses
-  openaiResponsesPersistentEffort: { role: 'source', requiresTextOutput: true },
-  openaiResponsesStore: { role: 'target', requiresTextOutput: true },
-  openaiResponsesDisableThinkingStyle: { role: 'target', requiresTextOutput: true },
-  openaiResponsesCompaction: { role: 'target', requiresTextOutput: true },
-  openaiResponsesWebSearch: { role: 'target', requiresTextOutput: true },
-  openaiResponsesImageGeneration: { role: 'target', requiresTextOutput: true },
-  openaiResponsesCollaboration: { role: 'target', requiresTextOutput: true },
-  openaiResponsesCustomTools: { role: 'target', requiresTextOutput: true },
-  openaiResponsesAgentMessages: { role: 'target', requiresTextOutput: true },
-  openaiResponsesStandaloneToolOutput: { role: 'target', requiresTextOutput: true },
-  openaiResponsesNullUnresolvedFunctionCallNamespace: { role: 'target', requiresTextOutput: true },
+  openaiResponsesPersistentEffort: { role: 'source' },
+  openaiResponsesStore: { role: 'target' },
+  openaiResponsesDisableThinkingStyle: { role: 'target' },
+  openaiResponsesCompaction: { role: 'target' },
+  openaiResponsesWebSearch: { role: 'target' },
+  openaiResponsesImageGeneration: { role: 'target' },
+  openaiResponsesCollaboration: { role: 'target' },
+  openaiResponsesCustomTools: { role: 'target' },
+  openaiResponsesAgentMessages: { role: 'target' },
+  openaiResponsesStandaloneToolOutput: { role: 'target' },
+  openaiResponsesNullUnresolvedFunctionCallNamespace: { role: 'target' },
 
   // Anthropic Messages
-  anthropicMessagesWebSearch: { role: 'target', requiresTextOutput: true },
-  anthropicMessagesSafeguards: { role: 'target', requiresTextOutput: true },
-  anthropicMessagesStripBillingAttribution: { role: 'source', requiresTextOutput: true },
+  anthropicMessagesWebSearch: { role: 'target' },
+  anthropicMessagesSafeguards: { role: 'target' },
+  anthropicMessagesStripBillingAttribution: { role: 'source' },
 
   // Gemini GenerateContent
   geminiGenerateContentWebSearch: { role: 'target' },
   geminiGenerateContentUrlContext: { role: 'target' },
 };
 
-export interface UpstreamOptionVisibility {
+interface UpstreamOptionVisibility {
   readonly visibleOptionIds: ReadonlySet<UpstreamOptionId>;
   readonly showChatCompletionsPresets: boolean;
 }
 
-export const isEndpointNativelyActive = (
+const isEndpointNativelyActive = (
   profile: ModelOptionProfile,
   endpoint: ModelEndpointKey,
   supportsText: boolean,
@@ -145,7 +135,7 @@ export const isEndpointNativelyActive = (
   return true;
 };
 
-const isProtocolGroup = (group: UpstreamOptionGroupId): group is Exclude<UpstreamOptionGroupId, 'general' | 'messagesAndTools'> =>
+const isProtocolGroup = (group: UpstreamOptionGroupId): group is ProtocolOptionGroupId =>
   group !== 'general' && group !== 'messagesAndTools';
 
 export const computeOptionVisibility = (
@@ -154,55 +144,44 @@ export const computeOptionVisibility = (
   const visibleOptionIds = new Set<UpstreamOptionId>();
   let showChatCompletionsPresets = false;
 
+  for (const id of UPSTREAM_OPTION_IDS) {
+    const meta = UPSTREAM_OPTION_VISIBILITY[id];
+    if (meta.role === 'common' && meta.applicableEndpoints === undefined && meta.requiresTextOutput !== true) {
+      visibleOptionIds.add(id);
+    }
+  }
+
   for (const profile of profiles) {
     const supportsText = modelSupportsTextOutput(profile);
     const hasActiveChat = supportsText && hasChatEndpoint(profile.endpoints);
-    const activeIncomingEndpoints = new Set<ModelEndpointKey>();
-
-    for (const key of ENDPOINT_PROTOCOL_ORDER) {
-      if (isEndpointNativelyActive(profile, key, supportsText)) activeIncomingEndpoints.add(key);
-    }
-    if (hasActiveChat) {
-      for (const chatKey of CHAT_ENDPOINTS) activeIncomingEndpoints.add(chatKey);
-    }
 
     if (isEndpointNativelyActive(profile, 'openaiChatCompletions', supportsText)) {
       showChatCompletionsPresets = true;
     }
 
     for (const id of UPSTREAM_OPTION_IDS) {
+      if (visibleOptionIds.has(id)) continue;
       const meta = UPSTREAM_OPTION_VISIBILITY[id];
       const group = UPSTREAM_OPTION_SPECS[id].group;
 
       if (meta.role === 'common') {
         if (meta.requiresTextOutput === true && !supportsText) continue;
-        if (meta.applicableEndpoints === undefined) {
-          visibleOptionIds.add(id);
-          continue;
-        }
-        if (meta.applicableEndpoints.some(ep => isEndpointNativelyActive(profile, ep, supportsText))) {
+        if (
+          meta.applicableEndpoints === undefined
+          || meta.applicableEndpoints.some(ep => isEndpointNativelyActive(profile, ep, supportsText))
+        ) {
           visibleOptionIds.add(id);
         }
         continue;
       }
 
-      if (!isProtocolGroup(group)) continue;
-      if (meta.requiresTextOutput === true && !supportsText) continue;
+      if (!isProtocolGroup(group)) {
+        throw new Error(`Option "${id}" with role "${meta.role}" must belong to a protocol group, got "${group}".`);
+      }
 
       if (meta.role === 'target' && isEndpointNativelyActive(profile, group, supportsText)) {
         visibleOptionIds.add(id);
-      } else if (meta.role === 'source' && activeIncomingEndpoints.has(group)) {
-        visibleOptionIds.add(id);
-      }
-    }
-  }
-
-  // Keep universal options (such as `onClientDisconnect`) visible even when
-  // an upstream has no models and no declared default endpoints yet.
-  if (profiles.length === 0) {
-    for (const id of UPSTREAM_OPTION_IDS) {
-      const meta = UPSTREAM_OPTION_VISIBILITY[id];
-      if (meta.role === 'common' && meta.applicableEndpoints === undefined) {
+      } else if (meta.role === 'source' && (hasActiveChat || isEndpointNativelyActive(profile, group, supportsText))) {
         visibleOptionIds.add(id);
       }
     }
