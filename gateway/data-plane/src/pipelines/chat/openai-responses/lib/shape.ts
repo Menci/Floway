@@ -1,7 +1,6 @@
 import {
   chatTargetPicker,
   clampMinMaxTokens,
-  formatCacheBustMarker,
   joinTextValues,
   prependCacheBustLine,
 } from '../../common/index.ts';
@@ -10,68 +9,20 @@ import {
   collectOpenAIResponsesTools,
   type CanonicalOpenAIResponsesInputItem,
   type CanonicalOpenAIResponsesPayload,
-  type OpenAIResponsesAssistantInputContent,
-  type OpenAIResponsesInputContent,
   type OpenAIResponsesInputMessage,
 } from '@floway-dev/protocols/openai-responses';
 import type { UpstreamOptionValues } from '@floway-dev/upstream';
 
 // Covers both generate and compact: every non-Responses target is reachable
 // via the compact shim, which pivots compact to generate dispatch.
-export const openaiResponsesTargetPicker = chatTargetPicker([
-  'openaiResponses',
-  'anthropicMessages',
-  'openaiChatCompletions',
-  'geminiGenerateContent',
-], 'openaiResponsesTargetProtocol');
+export const openaiResponsesTargetPicker = chatTargetPicker('openaiResponsesTargetProtocol');
 
 export const applyOpenAIResponsesForceBreakPrefixCache = <TText extends TextValue = string>(
   payload: CanonicalOpenAIResponsesPayload<TText>,
   options: UpstreamOptionValues,
 ): CanonicalOpenAIResponsesPayload<TText> => {
   if (!options.forceBreakPrefixCache) return payload;
-  const instructions = payload.instructions != null && isTextValueNonEmpty(payload.instructions)
-    ? prependCacheBustLine(payload.instructions)
-    : formatCacheBustMarker() as TText;
-  return { ...payload, instructions };
-};
-
-const openAIResponsesAssistantToUserMessage = <TText extends TextValue>(
-  item: Extract<OpenAIResponsesInputMessage<TText>, { role: 'assistant' }>,
-): OpenAIResponsesInputMessage<TText> => {
-  if (!Array.isArray(item.content)) {
-    return { type: 'message', role: 'user', content: item.content };
-  }
-  const content: OpenAIResponsesInputContent<TText>[] = item.content.map((block: OpenAIResponsesAssistantInputContent<TText>) => {
-    if (block.type === 'output_text' || block.type === 'input_text') {
-      return { type: 'input_text' as const, text: block.text };
-    }
-    if (block.type === 'refusal') {
-      return { type: 'input_text' as const, text: block.refusal };
-    }
-    return block as OpenAIResponsesInputContent<TText>;
-  });
-  return { type: 'message', role: 'user', content };
-};
-
-export const applyOpenAIResponsesAssistantPrefill = <TText extends TextValue = string>(
-  payload: CanonicalOpenAIResponsesPayload<TText>,
-  options: UpstreamOptionValues,
-): CanonicalOpenAIResponsesPayload<TText> => {
-  if (options.assistantPrefill === 'allow' || payload.input.length === 0) return payload;
-  let splitIndex = payload.input.length;
-  while (splitIndex > 0) {
-    const candidate = payload.input[splitIndex - 1]!;
-    if (candidate.type !== 'message' || candidate.role !== 'assistant') break;
-    splitIndex -= 1;
-  }
-  if (splitIndex === payload.input.length) return payload;
-  if (options.assistantPrefill === 'strip') {
-    return { ...payload, input: payload.input.slice(0, splitIndex) };
-  }
-  const converted = payload.input.slice(splitIndex).map(item =>
-    openAIResponsesAssistantToUserMessage(item as Extract<OpenAIResponsesInputMessage<TText>, { role: 'assistant' }>));
-  return { ...payload, input: [...payload.input.slice(0, splitIndex), ...converted] };
+  return { ...payload, instructions: prependCacheBustLine(payload.instructions) };
 };
 
 const toOpenAIResponsesContentArray = <TText extends TextValue>(
@@ -97,6 +48,8 @@ export const applyOpenAIResponsesMergeConsecutiveSameRole = <TText extends TextV
       && item.type === 'message'
       && previous.role === item.role
       && (previous.phase ?? null) === (item.phase ?? null)
+      && previous.internal_chat_message_metadata_passthrough == null
+      && item.internal_chat_message_metadata_passthrough == null
     ) {
       mutated = true;
       const nextContent = isTextValue(previous.content) && isTextValue(item.content)

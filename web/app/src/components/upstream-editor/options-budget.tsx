@@ -1,29 +1,22 @@
-import { BrainCircuit24Regular } from '@fluentui/react-icons';
 import { type ReactNode, useState } from 'react';
 
 import { useTranslation } from '../../i18n/translation';
 import {
   DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS,
-  describeOptionValueError,
   UPSTREAM_OPTION_SPECS,
   type BudgetToEffortThresholds,
   type ResolvedUpstreamOptionValue,
-  type UpstreamOptionScope,
 } from '@floway-dev/upstream-shared';
 import {
-  Dropdown,
   Input,
-  LISTBOX_POSITIONING,
   SettingsExpander,
   SettingsExpanderItem,
 } from '@floway-dev/web-ui';
 import { InlineMarkdown } from '@floway-dev/web-ui/markdown';
-import { Field, Option } from '@floway-dev/web-winui';
+import { Field } from '@floway-dev/web-winui';
 
-const DROPDOWN_POSITIONING = { ...LISTBOX_POSITIONING, align: 'end' } as const;
-const INHERIT_OPTION_VALUE = '__inherit__';
 const POSITIVE_INT_PATTERN = /^[1-9]\d*$/;
-const MAX_THRESHOLD = 10_000_000;
+const { min: MIN_THRESHOLD, max: MAX_THRESHOLD } = UPSTREAM_OPTION_SPECS.budgetToEffortThresholds;
 
 interface DraftStrings {
   readonly lowMax: string;
@@ -44,7 +37,7 @@ const parseThreshold = (raw: string): number | null => {
   const trimmed = raw.trim();
   if (!POSITIVE_INT_PATTERN.test(trimmed)) return null;
   const parsed = Number(trimmed);
-  return Number.isSafeInteger(parsed) && parsed >= 1 && parsed <= MAX_THRESHOLD ? parsed : null;
+  return parsed >= MIN_THRESHOLD && parsed <= MAX_THRESHOLD ? parsed : null;
 };
 
 type ThresholdFieldKey = keyof BudgetToEffortThresholds;
@@ -52,18 +45,20 @@ type ThresholdFieldKey = keyof BudgetToEffortThresholds;
 const THRESHOLD_FIELD_KEYS: readonly ThresholdFieldKey[] = ['lowMax', 'mediumMax', 'highMax'];
 
 export function BudgetToEffortExpander({
-  ariaLabel,
+  action,
   description,
   header,
+  icon,
   onChange,
   parent,
   readOnly,
   value,
 }: {
-  ariaLabel: string;
+  action: ReactNode;
   description: ReactNode;
   header: ReactNode;
-  onChange: (next: BudgetToEffortThresholds | undefined) => void;
+  icon: ReactNode;
+  onChange: (next: BudgetToEffortThresholds) => void;
   parent: ResolvedUpstreamOptionValue<BudgetToEffortThresholds> | null;
   readOnly: boolean;
   value: BudgetToEffortThresholds | undefined;
@@ -73,26 +68,16 @@ export function BudgetToEffortExpander({
   const isCustom = value !== undefined;
   const parentThresholds = parent?.value ?? DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS;
   const effective = value ?? parentThresholds;
+  const [syncedCustom, setSyncedCustom] = useState(isCustom);
   const [synced, setSynced] = useState(effective);
   const [drafts, setDrafts] = useState<DraftStrings>(() => draftsFromThresholds(effective));
-  if (!thresholdsEqual(effective, synced)) {
+  if (isCustom !== syncedCustom || !thresholdsEqual(effective, synced)) {
+    setSyncedCustom(isCustom);
     setSynced(effective);
     setDrafts(draftsFromThresholds(effective));
   }
 
-  const parentSource = parent?.source as Exclude<UpstreamOptionScope, 'model'> | undefined;
-  const defaultThresholdsLabel = t('upstreams.editor.options.entries.budgetToEffortThresholds.defaultThresholds');
-  const customThresholdsLabel = t('upstreams.editor.options.entries.budgetToEffortThresholds.customThresholds');
-  const inheritLabel = parent === null || parentSource === undefined
-    ? t('upstreams.editor.options.defaultUnavailable')
-    : t('upstreams.editor.options.inheritedValue', {
-        value: parentSource === 'upstream' ? customThresholdsLabel : defaultThresholdsLabel,
-        source: t(`upstreams.editor.options.sources.${parentSource}`),
-      });
-
-  const selected = isCustom ? 'custom' : INHERIT_OPTION_VALUE;
-  const display = isCustom ? customThresholdsLabel : inheritLabel;
-  const expandable = isCustom || parentSource === 'upstream';
+  const expandable = isCustom || parent?.source === 'upstream';
 
   const parsedLow = parseThreshold(drafts.lowMax);
   const parsedMedium = parseThreshold(drafts.mediumMax);
@@ -124,50 +109,25 @@ export function BudgetToEffortExpander({
     const nextMedium = parseThreshold(nextDrafts.mediumMax);
     const nextHigh = parseThreshold(nextDrafts.highMax);
     if (nextLow === null || nextMedium === null || nextHigh === null) return;
+    if (nextLow >= nextMedium || nextMedium >= nextHigh) return;
     const candidate: BudgetToEffortThresholds = {
       lowMax: nextLow,
       mediumMax: nextMedium,
       highMax: nextHigh,
     };
-    if (describeOptionValueError(UPSTREAM_OPTION_SPECS.budgetToEffortThresholds, candidate) !== null) return;
     setSynced(candidate);
     onChange(candidate);
   };
 
   return (
     <SettingsExpander
-      action={
-        <Dropdown
-          aria-label={ariaLabel}
-          listWidth="content"
-          onOptionSelect={(_, data) => {
-            if (data.optionValue === undefined) return;
-            if (data.optionValue === INHERIT_OPTION_VALUE) {
-              setSynced(parentThresholds);
-              setDrafts(draftsFromThresholds(parentThresholds));
-              onChange(undefined);
-            } else {
-              const customTarget = { ...effective };
-              setSynced(customTarget);
-              setDrafts(draftsFromThresholds(customTarget));
-              onChange(customTarget);
-            }
-          }}
-          positioning={DROPDOWN_POSITIONING}
-          readOnly={readOnly}
-          selectedOptions={[selected]}
-          value={display}
-        >
-          <Option text={inheritLabel} value={INHERIT_OPTION_VALUE}>{inheritLabel}</Option>
-          <Option text={customThresholdsLabel} value="custom">{customThresholdsLabel}</Option>
-        </Dropdown>
-      }
+      action={action}
       contentFlush
       defaultOpen={isCustom}
       description={description}
       expandable={expandable}
       header={header}
-      icon={<BrainCircuit24Regular />}
+      icon={icon}
       revealOn={isCustom}
     >
       {THRESHOLD_FIELD_KEYS.map(key => {

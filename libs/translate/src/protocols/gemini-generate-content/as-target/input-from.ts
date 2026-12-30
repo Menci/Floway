@@ -16,11 +16,6 @@ import { isDataURL, parseDataURL } from '../../../shared/data-url.ts';
 import { DOCUMENT_CLOSE_TAG, documentImage, documentOpening } from '../../../shared/document.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { isPlainJSONObject } from '../../../shared/json/object.ts';
-import {
-  budgetForReasoningEffort,
-  reasoningEffortForBudget,
-  type BudgetToEffortThresholds,
-} from '../../../shared/reasoning-budget.ts';
 import type { TranslateOptions } from '../../../types.ts';
 import { generateContentServiceTierFromIR } from '../service-tier.ts';
 import type { GeminiGenerateContentInputAssistantTurn } from './assistant-turn.ts';
@@ -33,17 +28,18 @@ import {
   readFiniteJsonNumber,
   type TextValue,
 } from '@floway-dev/json-shared';
-import type {
-  GeminiGenerateContentBlob,
-  GeminiGenerateContentContent,
-  GeminiGenerateContentFunctionDeclaration,
-  GeminiGenerateContentFunctionResponsePart,
-  GeminiGenerateContentGenerationConfig,
-  GeminiGenerateContentPart,
-  GeminiGenerateContentPayload,
-  GeminiGenerateContentThinkingConfig,
-  GeminiGenerateContentToolConfig,
-  GeminiGenerateContentToolGroup,
+import {
+  SKIP_THOUGHT_SIGNATURE_VALIDATOR,
+  type GeminiGenerateContentBlob,
+  type GeminiGenerateContentContent,
+  type GeminiGenerateContentFunctionDeclaration,
+  type GeminiGenerateContentFunctionResponsePart,
+  type GeminiGenerateContentGenerationConfig,
+  type GeminiGenerateContentPart,
+  type GeminiGenerateContentPayload,
+  type GeminiGenerateContentThinkingConfig,
+  type GeminiGenerateContentToolConfig,
+  type GeminiGenerateContentToolGroup,
 } from '@floway-dev/protocols/gemini-generate-content';
 
 export interface GeminiGenerateContentMatchedCall {
@@ -246,11 +242,6 @@ const userMessageParts = (item: Extract<IRInputClientItem, { type: 'message'; ro
   return parts.length === 0 ? [{ text: '' }] : parts;
 };
 
-// Sentinel thoughtSignature documented by Google for migrated or synthetic functionCall parts
-// in multi-turn conversations (attached only to the first functionCall in a turn).
-// https://ai.google.dev/gemini-api/docs/thought-signatures
-const SKIP_THOUGHT_SIGNATURE_VALIDATOR = 'skip_thought_signature_validator';
-
 type NormalizedContent = GeminiGenerateContentContent<TextValue> & { role: 'user' | 'model'; parts: GeminiGenerateContentPart<TextValue>[] };
 
 const assistantParts = (
@@ -450,68 +441,21 @@ const thinkingLevelFromEffort = (effort: string): string => {
 };
 
 // GenerateContent rejects setting `thinkingBudget` and `thinkingLevel` simultaneously.
-// In `auto` mode, explicit numeric budgets take `thinkingBudget`, explicit
-// effort uses `thinkingLevel` (including `thinking: { type: 'adaptive' }` with
-// explicit `output_config.effort`), and bare dynamic thinking falls back to `-1`.
-// `budget` and `level` override the output control style for Gemini 2.5 vs 3.
+// Explicit numeric budgets take `thinkingBudget`, explicit effort uses `thinkingLevel`
+// (including `thinking: { type: 'adaptive' }` with explicit `output_config.effort`),
+// and bare dynamic thinking falls back to `-1`.
 // https://ai.google.dev/api/generate-content#ThinkingConfig
-const thinkingConfigFromSettings = (
-  settings: IRInputSettings,
-  style: TranslateOptions['geminiGenerateContentThinkingControlStyle'] = 'auto',
-  budgetToEffortThresholds?: BudgetToEffortThresholds,
-): GeminiGenerateContentThinkingConfig | undefined => {
+const thinkingConfigFromSettings = (settings: IRInputSettings): GeminiGenerateContentThinkingConfig | undefined => {
   const includeThoughts = settings.reasoning_summary === undefined ? undefined : settings.reasoning_summary !== 'omitted';
-  const budgetIsZero = settings.reasoning_budget !== undefined && readFiniteJsonNumber(settings.reasoning_budget) === 0;
-  const effort = settings.reasoning_effort;
-
-  if (style === 'budget') {
-    if (budgetIsZero || effort === 'none') return { thinkingBudget: 0 };
-    if (settings.reasoning_budget !== undefined) {
-      return { thinkingBudget: settings.reasoning_budget, includeThoughts: includeThoughts ?? true };
-    }
-    if (effort !== undefined) {
-      return {
-        thinkingBudget: budgetForReasoningEffort(effort, budgetToEffortThresholds),
-        includeThoughts: includeThoughts ?? true,
-      };
-    }
-    if (settings.reasoning_budget_dynamic === true) {
-      return { thinkingBudget: -1, includeThoughts: includeThoughts ?? true };
-    }
-    return includeThoughts === undefined ? undefined : { includeThoughts };
-  }
-
-  if (style === 'level') {
-    if (budgetIsZero || effort === 'none') return { thinkingBudget: 0 };
-    if (effort !== undefined) {
-      return {
-        thinkingLevel: thinkingLevelFromEffort(effort),
-        includeThoughts: includeThoughts ?? true,
-      };
-    }
-    if (settings.reasoning_budget !== undefined) {
-      const mapped = reasoningEffortForBudget(settings.reasoning_budget, budgetToEffortThresholds);
-      if (mapped === 'none') return { thinkingBudget: 0 };
-      return {
-        thinkingLevel: thinkingLevelFromEffort(mapped),
-        includeThoughts: includeThoughts ?? true,
-      };
-    }
-    if (settings.reasoning_budget_dynamic === true) {
-      return { includeThoughts: includeThoughts ?? true };
-    }
-    return includeThoughts === undefined ? undefined : { includeThoughts };
-  }
-
   if (settings.reasoning_budget !== undefined) {
-    return budgetIsZero
+    return readFiniteJsonNumber(settings.reasoning_budget) === 0
       ? { thinkingBudget: 0 }
       : { thinkingBudget: settings.reasoning_budget, includeThoughts: includeThoughts ?? true };
   }
-  if (effort !== undefined) {
-    if (effort === 'none') return { thinkingBudget: 0 };
+  if (settings.reasoning_effort !== undefined) {
+    if (settings.reasoning_effort === 'none') return { thinkingBudget: 0 };
     return {
-      thinkingLevel: thinkingLevelFromEffort(effort),
+      thinkingLevel: thinkingLevelFromEffort(settings.reasoning_effort),
       includeThoughts: includeThoughts ?? true,
     };
   }
@@ -534,13 +478,9 @@ const outputFormatConfig = (format: IRInputOutputFormat | undefined): Partial<Ge
   return format?.type === 'json_object' ? { responseMimeType: 'application/json' } : {};
 };
 
-const generationConfigFromIR = (
-  settings: IRInputSettings,
-  thinkingControlStyle?: TranslateOptions['geminiGenerateContentThinkingControlStyle'],
-  budgetToEffortThresholds?: BudgetToEffortThresholds,
-): GeminiGenerateContentGenerationConfig | undefined => {
+const generationConfigFromIR = (settings: IRInputSettings): GeminiGenerateContentGenerationConfig | undefined => {
   const ceiling = settings.max_output_tokens ?? settings.max_visible_output_tokens;
-  const thinkingConfig = thinkingConfigFromSettings(settings, thinkingControlStyle, budgetToEffortThresholds);
+  const thinkingConfig = thinkingConfigFromSettings(settings);
 
   const config: GeminiGenerateContentGenerationConfig = {
     ...(ceiling == null ? {} : { maxOutputTokens: ceiling }),
@@ -568,17 +508,11 @@ const generationConfigFromIR = (
   return Object.keys(config).length === 0 ? undefined : config;
 };
 
-export interface GeminiGenerateContentPayloadOptions {
-  readonly budgetToEffortThresholds?: BudgetToEffortThresholds | undefined;
-  readonly thinkingControlStyle?: TranslateOptions['geminiGenerateContentThinkingControlStyle'];
-  readonly missingThoughtSignature?: TranslateOptions['geminiGenerateContentMissingThoughtSignature'];
-}
-
 export const geminiGenerateContentPayloadFromIR = (
   request: IRInputRequestHeader,
   turns: readonly (IRInputTurnWithCallIds | RestoredAssistantTurn<GeminiGenerateContentInputAssistantTurn<TextValue>>)[],
   matchedToolResults: GeminiGenerateContentToolResultLookup,
-  options: GeminiGenerateContentPayloadOptions = {},
+  missingThoughtSignature?: TranslateOptions['geminiGenerateContentMissingThoughtSignature'],
 ): GeminiGenerateContentPayload<TextValue> => {
   requireStreaming(request.settings);
   const declaredTools = request.tools ?? [];
@@ -587,14 +521,10 @@ export const geminiGenerateContentPayloadFromIR = (
     ? undefined
     : [{ functionDeclarations: declarations }];
   const toolConfig = toolConfigFromIR(request.tool_choice, declaredTools);
-  const generationConfig = generationConfigFromIR(
-    request.settings,
-    options.thinkingControlStyle,
-    options.budgetToEffortThresholds,
-  );
+  const generationConfig = generationConfigFromIR(request.settings);
   // Omit `auto` since GenerateContent has no matching service tier value.
   const serviceTier = request.settings.service_tier === 'auto' ? undefined : generateContentServiceTierFromIR(request.settings.service_tier);
-  const { systemParts, contents } = buildConversation(turns, matchedToolResults, options.missingThoughtSignature);
+  const { systemParts, contents } = buildConversation(turns, matchedToolResults, missingThoughtSignature);
 
   return {
     ...(systemParts.length === 0 ? {} : { systemInstruction: { parts: systemParts } }),

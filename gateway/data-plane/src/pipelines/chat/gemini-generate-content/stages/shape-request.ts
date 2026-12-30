@@ -1,9 +1,9 @@
 import { applyRulesToGeminiGenerateContent } from '../../common/index.ts';
 import {
-  applyGeminiGenerateContentAssistantPrefill,
   applyGeminiGenerateContentForceBreakPrefixCache,
   applyGeminiGenerateContentMergeConsecutiveSameRole,
   applyGeminiGenerateContentMinMaxTokens,
+  applyGeminiGenerateContentMissingThoughtSignature,
   applyGeminiGenerateContentRoleCompatibility,
   normalizeGeminiGenerateContentEmptyToolsToolChoice,
 } from '../lib/shape.ts';
@@ -16,8 +16,8 @@ import type { UpstreamModel } from '@floway-dev/upstream';
 // Target-side request shaping: stateless, infallible, and `services`-free
 // transforms driven strictly by `model.options` and `candidate.rules`.
 // Client-policy and semantic request transforms run before this stage so
-// `candidate.rules` finalize outbound request fields; upstream wire quirks stay
-// in the owning upstream package.
+// `model.options` and `candidate.rules` finalize outbound request fields;
+// upstream wire quirks stay in the owning upstream package.
 // Keep this boundary comment synchronized across all four chat
 // `stages/shape-request.ts` and `target.ts` files (preserving protocol-specific
 // differences) and review sibling chat targets together when changing it.
@@ -38,8 +38,8 @@ export const shapeGeminiGenerateContentRequestStage = defineStep({
     let payload = normalizeGeminiGenerateContentEmptyToolsToolChoice(req.payload, options);
     payload = applyGeminiGenerateContentForceBreakPrefixCache(payload, options);
     payload = applyGeminiGenerateContentRoleCompatibility(payload, options);
-    payload = applyGeminiGenerateContentAssistantPrefill(payload, options);
     payload = applyGeminiGenerateContentMergeConsecutiveSameRole(payload, options);
+    payload = applyGeminiGenerateContentMissingThoughtSignature(payload, options);
     if (req.candidate.rules !== undefined) {
       payload = applyRulesToGeminiGenerateContent(payload, req.candidate.rules);
     }

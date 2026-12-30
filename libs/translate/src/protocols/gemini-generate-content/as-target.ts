@@ -95,11 +95,7 @@ export const geminiGenerateContentTargetProtocol: TargetProtocol<
       enveloped.request,
       enveloped.turns,
       matchedToolResults,
-      {
-        budgetToEffortThresholds: options.budgetToEffortThresholds,
-        thinkingControlStyle: options.geminiGenerateContentThinkingControlStyle,
-        missingThoughtSignature: options.geminiGenerateContentMissingThoughtSignature,
-      },
+      options.geminiGenerateContentMissingThoughtSignature,
     );
     return {
       payload,

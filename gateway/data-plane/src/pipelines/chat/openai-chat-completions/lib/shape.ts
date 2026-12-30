@@ -7,21 +7,13 @@ import {
 } from '../../common/index.ts';
 import { isJsonObject, isTextValue, isTextValueNonEmpty, concatTextValues, type TextValue } from '@floway-dev/json-shared';
 import type {
-  OpenAIChatCompletionsAssistantMessageEx,
   OpenAIChatCompletionsMessageEx,
   OpenAIChatCompletionsPayloadEx,
-  OpenAIChatCompletionsStreamOptionsEx,
   OpenAIChatCompletionsUserContentPart,
-  OpenAIChatCompletionsUserMessage,
 } from '@floway-dev/protocols/openai-chat-completions';
 import type { UpstreamOptionValues } from '@floway-dev/upstream';
 
-export const openaiChatCompletionsTargetPicker = chatTargetPicker([
-  'openaiChatCompletions',
-  'anthropicMessages',
-  'openaiResponses',
-  'geminiGenerateContent',
-], 'openaiChatCompletionsTargetProtocol');
+export const openaiChatCompletionsTargetPicker = chatTargetPicker('openaiChatCompletionsTargetProtocol');
 
 // ── Target request shaping (shared by native and translated requests) ─────────
 
@@ -35,14 +27,13 @@ export const shapeOpenAIChatCompletionsRequestPayload = <TText extends TextValue
   // https://platform.openai.com/docs/api-reference/chat/create
   // vLLM/SGLang cumulative usage extension (`continuous_usage_stats`):
   // https://github.com/vllm-project/vllm/blob/d5f0a6e829faa69d1db289bf62b14dae136c02b2/vllm/entrypoints/generate/base/protocol.py#L241-L243
-  const streamOptions: OpenAIChatCompletionsStreamOptionsEx = {
-    ...(sourcePayload.stream_options ?? {}),
-    include_usage: true,
-    ...(options.openaiChatCompletionsContinuousUsageStats ? { continuous_usage_stats: true } : {}),
-  };
   let next: OpenAIChatCompletionsPayloadEx<TText> = {
     ...sourcePayload,
-    stream_options: streamOptions,
+    stream_options: {
+      ...sourcePayload.stream_options,
+      include_usage: true,
+      ...(options.openaiChatCompletionsContinuousUsageStats ? { continuous_usage_stats: true } : {}),
+    },
   };
 
   if (options.emptyToolsToolChoiceNone && Array.isArray(next.tools) && next.tools.length === 0) {
@@ -57,8 +48,6 @@ export const shapeOpenAIChatCompletionsRequestPayload = <TText extends TextValue
   return next;
 };
 
-// ── Target role compatibility & protocol-specific outbound shaping ────────────
-
 export const applyOpenAIChatForceBreakPrefixCache = <TText extends TextValue = string>(
   payload: OpenAIChatCompletionsPayloadEx<TText>,
   options: UpstreamOptionValues,
@@ -69,9 +58,7 @@ export const applyOpenAIChatForceBreakPrefixCache = <TText extends TextValue = s
     if (isTextValue(first.content)) {
       const updated = {
         ...first,
-        content: isTextValueNonEmpty(first.content)
-          ? prependCacheBustLine(first.content)
-          : formatCacheBustMarker() as TText,
+        content: prependCacheBustLine(first.content),
       };
       return { ...payload, messages: [updated, ...payload.messages.slice(1)] };
     }
@@ -89,66 +76,35 @@ export const applyOpenAIChatForceBreakPrefixCache = <TText extends TextValue = s
   };
 };
 
-const hasOpenAIChatAssistantToolCalls = <TText extends TextValue>(
-  message: OpenAIChatCompletionsAssistantMessageEx<TText>,
-): boolean =>
-  (Array.isArray(message.tool_calls) && message.tool_calls.length > 0) || message.function_call != null;
+type MergeableOpenAIChatMessage<TText extends TextValue> = Extract<
+  OpenAIChatCompletionsMessageEx<TText>,
+  { role: 'system' | 'developer' | 'user' | 'assistant' }
+>;
 
-const openAIChatAssistantToUserMessage = <TText extends TextValue>(
-  message: OpenAIChatCompletionsAssistantMessageEx<TText>,
-): OpenAIChatCompletionsUserMessage<TText> => {
-  let content: TText | OpenAIChatCompletionsUserContentPart<TText>[];
-  if (Array.isArray(message.content)) {
-    content = message.content.map((part): OpenAIChatCompletionsUserContentPart<TText> =>
-      part.type === 'refusal' ? { type: 'text', text: part.refusal } : part);
-  } else if (isTextValue(message.content)) {
-    content = message.content;
-  } else if (isTextValue(message.refusal)) {
-    content = message.refusal;
-  } else {
-    content = '' as TText;
-  }
-  return {
-    role: 'user',
-    content,
-    ...(message.name !== undefined ? { name: message.name } : {}),
-  };
-};
-
-export const applyOpenAIChatAssistantPrefill = <TText extends TextValue = string>(
-  payload: OpenAIChatCompletionsPayloadEx<TText>,
-  options: UpstreamOptionValues,
-): OpenAIChatCompletionsPayloadEx<TText> => {
-  if (options.assistantPrefill === 'allow' || payload.messages.length === 0) return payload;
-  let splitIndex = payload.messages.length;
-  while (splitIndex > 0) {
-    const candidate = payload.messages[splitIndex - 1]!;
-    if (candidate.role !== 'assistant' || hasOpenAIChatAssistantToolCalls(candidate)) break;
-    splitIndex -= 1;
-  }
-  if (splitIndex === payload.messages.length) return payload;
-  if (options.assistantPrefill === 'strip') {
-    return { ...payload, messages: payload.messages.slice(0, splitIndex) };
-  }
-  const converted = payload.messages.slice(splitIndex).map(message =>
-    openAIChatAssistantToUserMessage(message as OpenAIChatCompletionsAssistantMessageEx<TText>));
-  return { ...payload, messages: [...payload.messages.slice(0, splitIndex), ...converted] };
-};
+const MERGEABLE_OPENAI_CHAT_KEYS = new Set(['role', 'content', 'name']);
 
 const isMergeableOpenAIChatMessage = <TText extends TextValue>(
   message: OpenAIChatCompletionsMessageEx<TText>,
-): boolean => {
-  if (message.role === 'system' || message.role === 'developer' || message.role === 'user') return true;
-  if (message.role === 'assistant') {
-    return !hasOpenAIChatAssistantToolCalls(message) && message.audio == null;
+): message is MergeableOpenAIChatMessage<TText> => {
+  if (
+    message.role !== 'system'
+    && message.role !== 'developer'
+    && message.role !== 'user'
+    && message.role !== 'assistant'
+  ) {
+    return false;
   }
-  return false;
+  for (const [key, value] of Object.entries(message)) {
+    if (MERGEABLE_OPENAI_CHAT_KEYS.has(key) || value == null) continue;
+    if ((key === 'tool_calls' || key === 'annotations') && Array.isArray(value) && value.length === 0) continue;
+    return false;
+  }
+  return true;
 };
 
 const toOpenAIChatTextParts = <TText extends TextValue>(
-  content: TText | readonly unknown[] | null | undefined,
+  content: TText | readonly unknown[],
 ): unknown[] => {
-  if (content == null) return [];
   if (Array.isArray(content)) return [...content];
   return isTextValue(content) && isTextValueNonEmpty(content)
     ? [{ type: 'text', text: content }]
@@ -179,7 +135,7 @@ export const applyOpenAIChatMergeConsecutiveSameRole = <TText extends TextValue 
       && previous.role === message.role
       && isMergeableOpenAIChatMessage(previous)
       && isMergeableOpenAIChatMessage(message)
-      && ('name' in previous ? previous.name : undefined) === ('name' in message ? message.name : undefined)
+      && previous.name === message.name
     ) {
       mutated = true;
       const nextContent = mergeOpenAIChatMessageContent(previous.content, message.content);
@@ -313,9 +269,8 @@ export const applyOpenAIChatRoleCompatibility = <TText extends TextValue = strin
   return mutated ? { ...payload, messages } : payload;
 };
 
-// Downgrades `response_format: { type: "json_schema" }` to `{ type: "json_object" }`
-// for upstreams without native structured-output support (such as DeepSeek, which
-// also requires the prompt to mention JSON when `json_object` is requested).
+// `json_object` upstreams such as DeepSeek require the prompt to mention JSON,
+// so a system instruction is prepended even when no schema object is present.
 // https://api-docs.deepseek.com/guides/json_mode
 export const applyOpenAIChatJsonSchemaFallback = <TText extends TextValue = string>(
   payload: OpenAIChatCompletionsPayloadEx<TText>,
@@ -335,33 +290,23 @@ export const applyOpenAIChatJsonSchemaFallback = <TText extends TextValue = stri
   };
 };
 
-// Rewrites `reasoning_effort: "none"` to vendor-specific disable-thinking fields:
-// - DeepSeek: `thinking: { type: "disabled" }`
-//   https://api-docs.deepseek.com/zh-cn/guides/thinking_mode
-// - Alibaba Cloud Model Studio / Qwen / vLLM: `enable_thinking: false`
-//   https://www.alibabacloud.com/help/en/model-studio/deep-thinking
 export const applyOpenAIChatDisableThinkingStyle = <TText extends TextValue = string>(
   payload: OpenAIChatCompletionsPayloadEx<TText>,
   options: UpstreamOptionValues,
 ): OpenAIChatCompletionsPayloadEx<TText> => {
-  if (payload.reasoning_effort !== 'none') return payload;
-  switch (options.openaiChatCompletionsDisableThinkingStyle) {
-  case 'effort-none':
-    return payload;
-  case 'deepseek-thinking-disabled': {
-    const { reasoning_effort: _stripped, ...rest } = payload;
-    return { ...rest, thinking: { type: 'disabled' as const } } as OpenAIChatCompletionsPayloadEx<TText>;
-  }
-  case 'qwen-enable-thinking-false': {
-    const { reasoning_effort: _stripped, ...rest } = payload;
+  const style = options.openaiChatCompletionsDisableThinkingStyle;
+  if (style === 'effort-none' || payload.reasoning_effort !== 'none') return payload;
+  const { reasoning_effort: _stripped, ...rest } = payload;
+  switch (style) {
+  case 'deepseek-thinking-disabled':
+    // https://api-docs.deepseek.com/zh-cn/guides/thinking_mode
+    return { ...rest, thinking: { type: 'disabled' } } as OpenAIChatCompletionsPayloadEx<TText>;
+  case 'qwen-enable-thinking-false':
+    // https://www.alibabacloud.com/help/en/model-studio/deep-thinking
     return { ...rest, enable_thinking: false } as OpenAIChatCompletionsPayloadEx<TText>;
-  }
   }
 };
 
-// Maps `max_completion_tokens` onto legacy `max_tokens` for compatible engines
-// that reject or ignore OpenAI's newer parameter name.
-// https://platform.openai.com/docs/api-reference/chat/create
 export const applyOpenAIChatMaxTokensParam = <TText extends TextValue = string>(
   payload: OpenAIChatCompletionsPayloadEx<TText>,
   options: UpstreamOptionValues,
@@ -371,7 +316,7 @@ export const applyOpenAIChatMaxTokensParam = <TText extends TextValue = string>(
   const { max_completion_tokens, ...rest } = payload;
   return {
     ...rest,
-    ...(rest.max_tokens === undefined ? { max_tokens: max_completion_tokens } : {}),
+    ...(rest.max_tokens == null ? { max_tokens: max_completion_tokens } : {}),
   };
 };
 

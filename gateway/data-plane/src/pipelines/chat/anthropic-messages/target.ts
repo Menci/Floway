@@ -17,10 +17,6 @@ import {
 } from './lib/usage.ts';
 import { overrideAnthropicMessagesCacheTtlStage } from './stages/override-cache-ttl.ts';
 import { shapeAnthropicMessagesRequestStage } from './stages/shape-request.ts';
-import {
-  shimAnthropicMessagesCountTokensTopLevelUnionToolSchemaStage,
-  shimAnthropicMessagesTopLevelUnionToolSchemaStage,
-} from './stages/shim-top-level-union-tool-schema.ts';
 import { compose } from '@floway-dev/pipeline';
 import {
   ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE,
@@ -34,7 +30,6 @@ export const anthropicMessagesTarget = compose({
   request: CHAT_ANTHROPIC_TARGET_REQUEST,
   response: GATEWAY_CORE_RESPONSE,
   stages: [
-    shimAnthropicMessagesTopLevelUnionToolSchemaStage,
     createRetainOnClientDisconnectStage('anthropicMessages'),
     createRecordMeteringStage('anthropicMessages', {
       operation: 'chat',
@@ -68,7 +63,6 @@ export const anthropicMessagesCountTokensTarget = compose({
   request: CHAT_ANTHROPIC_TARGET_REQUEST,
   response: GATEWAY_CORE_RESPONSE,
   stages: [
-    shimAnthropicMessagesCountTokensTopLevelUnionToolSchemaStage,
     createRetainOnClientDisconnectStage('anthropicMessagesCountTokens'),
     createRecordMeteringStage('anthropicMessagesCountTokens', {
       operation: 'chat',

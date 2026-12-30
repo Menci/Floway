@@ -246,14 +246,20 @@ export const selectCss = `
    11px for the editable TextBox -- so Dropdown and Combobox each take their own
    number. Column 1 is 38px wide with a right-aligned 12px chevron carrying a
    14px trailing margin, leaving a 12px gap (38 - 14 - 12) between the value
-   presenter and the chevron. ContentPresenter is single-line (NoWrap), so long
-   values ellipsize cleanly inside constrained widths instead of wrapping.
+   presenter and the chevron. WinUI's trailing 38px on EditableText spans both
+   columns; Fluent gives the Combobox input its own column, so the glyph's
+   margin carries the trailing inset and its ::after hit-area extension is
+   re-anchored to -14px. ContentPresenter defaults to single-line NoWrap in
+   Column 0, so the value track takes minmax(0, 1fr) while preserving Fluent's
+   named grid lines and .floway-dropdown-value truncates overflowing labels with
+   an ellipsis.
    https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/ComboBox/ComboBox_themeresources.xaml#L341
    https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/ComboBox/ComboBox_themeresources.xaml#L342
-   https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/ComboBox/ComboBox_themeresources.xaml#L566-L583 */
+   https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/ComboBox/ComboBox_themeresources.xaml#L566-L583
+   https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/dxaml/xcp/core/inc/ContentPresenter.h#L152-L155 */
 .fui-Dropdown__button.fui-Dropdown__button {
   column-gap: 12px;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: [content] minmax(0, 1fr) [icon] auto [end];
   padding-block: 5px 7px;
   padding-inline: 12px 0;
 }
@@ -271,6 +277,10 @@ export const selectCss = `
 
 .fui-Combobox__input.fui-Combobox__input {
   padding-inline: 11px 0;
+}
+
+.fui-Dropdown__expandIcon.fui-Dropdown__expandIcon {
+  margin-inline-start: 0;
 }
 
 .fui-Dropdown__expandIcon.fui-Dropdown__expandIcon,

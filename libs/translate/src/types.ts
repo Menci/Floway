@@ -22,16 +22,6 @@ export interface TranslateOptions {
   // Completions `tool` messages are hoisted to a trailing `user` message or
   // kept inline as content parts inside the `tool` message.
   readonly openaiChatCompletionsToolResultMedia?: 'hoist-to-user' | 'inline' | undefined;
-  // Controls whether top-level union tool schemas (`oneOf` / `anyOf` / `allOf`)
-  // targeting Anthropic Messages are wrapped in an object envelope or passed
-  // through natively.
-  readonly anthropicMessagesTopLevelUnionToolSchema?: 'native' | 'envelope' | undefined;
-  // Controls how non-Anthropic reasoning settings project onto Anthropic
-  // Messages `thinking` and `output_config.effort`.
-  readonly anthropicMessagesThinkingModeTranslation?: 'auto' | 'adaptive' | 'budget-only' | 'effort-only' | undefined;
-  // Controls whether non-Gemini reasoning settings project onto Gemini
-  // `thinkingBudget`, `thinkingLevel`, or auto-selected per source shape.
-  readonly geminiGenerateContentThinkingControlStyle?: 'auto' | 'budget' | 'level' | undefined;
   // Controls whether migrated/synthetic Gemini `functionCall` parts without a
   // native `thoughtSignature` attach `skip_thought_signature_validator` or omit
   // the field.

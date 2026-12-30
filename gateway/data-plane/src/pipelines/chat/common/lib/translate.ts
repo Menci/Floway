@@ -40,9 +40,6 @@ export const buildChatTranslateOptions = (
     fallbackModel: model.id,
     budgetToEffortThresholds: model.options.budgetToEffortThresholds,
     openaiChatCompletionsToolResultMedia: model.options.openaiChatCompletionsToolResultMedia,
-    anthropicMessagesTopLevelUnionToolSchema: model.options.anthropicMessagesTopLevelUnionToolSchema,
-    anthropicMessagesThinkingModeTranslation: model.options.anthropicMessagesThinkingModeTranslation,
-    geminiGenerateContentThinkingControlStyle: model.options.geminiGenerateContentThinkingControlStyle,
     geminiGenerateContentMissingThoughtSignature: model.options.geminiGenerateContentMissingThoughtSignature,
     ...(fallbackMaxOutputTokens !== undefined ? { fallbackMaxOutputTokens } : {}),
   };

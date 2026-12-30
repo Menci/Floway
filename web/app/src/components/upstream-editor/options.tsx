@@ -24,31 +24,26 @@ import {
   Receipt24Regular,
   SearchRegular,
   ShieldTask24Regular,
-  TextQuote24Regular,
   Timer24Regular,
   WrenchScrewdriver24Regular,
 } from '@fluentui/react-icons';
-import { type ComponentType, type CSSProperties, Fragment, useMemo, useState } from 'react';
+import { type ComponentType, type CSSProperties, Fragment, type ReactNode, useMemo, useState } from 'react';
 
 import { type TFunction, useTranslation } from '../../i18n/translation';
 import { BudgetToEffortExpander } from './options-budget';
-import {
-  ChatCompletionsPresetLink,
-  VENDOR_PRESET_OPTION_IDS,
-  type VendorPresetValues,
-} from './options-presets';
+import { ChatCompletionsPresetLink } from './options-presets';
 import {
   computeOptionVisibility,
   isTargetProtocolOptionId,
   type ModelOptionProfile,
 } from './options-visibility';
 import {
+  DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS,
   describeOptionValueError,
   resolveUpstreamOptionsWithSource,
   UPSTREAM_OPTION_GROUPS,
   UPSTREAM_OPTION_IDS,
   UPSTREAM_OPTION_SPECS,
-  type BudgetToEffortThresholds,
   type PresetOrStringOptionValue,
   type ResolvedUpstreamOptionValue,
   type UpstreamOptionDefaults,
@@ -356,6 +351,7 @@ function OverridablePresetComboboxControl({
   );
 }
 
+const INTEGER_PATTERN = /^-?\d+$/;
 const NON_NEGATIVE_INTEGER_PATTERN = /^\d+$/;
 
 const parseNumberDraft = (
@@ -364,8 +360,11 @@ const parseNumberDraft = (
 ): number => {
   const trimmed = raw.trim();
   if (trimmed === '') return Number.NaN;
-  if (spec.integer === true && (spec.min ?? 0) >= 0 && !NON_NEGATIVE_INTEGER_PATTERN.test(trimmed)) {
-    return Number.NaN;
+  if (spec.integer === true) {
+    const pattern = spec.min !== undefined && spec.min >= 0
+      ? NON_NEGATIVE_INTEGER_PATTERN
+      : INTEGER_PATTERN;
+    if (!pattern.test(trimmed)) return Number.NaN;
   }
   return Number(trimmed);
 };
@@ -432,7 +431,9 @@ function OverridableInputControl({
 }
 
 type ScalarUpstreamOptionValue = boolean | number | string | PresetOrStringOptionValue;
-type UpstreamOptionValue = ScalarUpstreamOptionValue | BudgetToEffortThresholds;
+type ParentOptionsMap = {
+  readonly [K in UpstreamOptionId]: ResolvedUpstreamOptionValue<UpstreamOptionValues[K]> | null;
+};
 
 const formatParentOptionLabel = (
   parent: ResolvedUpstreamOptionValue<ScalarUpstreamOptionValue> | null,
@@ -559,7 +560,6 @@ const OPTION_ICONS: Record<UpstreamOptionId, ComponentType> = {
   mergeConsecutiveSameRole: Merge24Regular,
   emptyToolsToolChoiceNone: BoxDismiss24Regular,
   minMaxTokens: NumberSymbol24Regular,
-  assistantPrefill: TextQuote24Regular,
   budgetToEffortThresholds: BrainCircuit24Regular,
   openaiChatCompletionsTargetProtocol: ArrowRouting24Regular,
   openaiChatCompletionsMaxTokensParam: NumberSymbol24Regular,
@@ -585,13 +585,10 @@ const OPTION_ICONS: Record<UpstreamOptionId, ComponentType> = {
   anthropicMessagesWebSearch: GlobeSearch24Regular,
   anthropicMessagesSafeguards: ShieldTask24Regular,
   anthropicMessagesStripBillingAttribution: Receipt24Regular,
-  anthropicMessagesTopLevelUnionToolSchema: Code24Regular,
   anthropicMessagesFallbackMaxTokens: NumberSymbol24Regular,
-  anthropicMessagesThinkingModeTranslation: BrainCircuit24Regular,
   geminiGenerateContentTargetProtocol: ArrowRouting24Regular,
   geminiGenerateContentWebSearch: GlobeSearch24Regular,
   geminiGenerateContentUrlContext: Link24Regular,
-  geminiGenerateContentThinkingControlStyle: BrainCircuit24Regular,
   geminiGenerateContentMissingThoughtSignature: ShieldTask24Regular,
 };
 
@@ -648,25 +645,24 @@ export function UpstreamOptionsEditor({
   const trimmedQuery = searchQuery.trim().toLowerCase();
   const isFiltering = trimmedQuery !== '' || onlyOverridden;
 
-  const parentOptions = useMemo<Record<UpstreamOptionId, ResolvedUpstreamOptionValue<UpstreamOptionValue> | null>>(() => {
+  const parentOptions = useMemo<ParentOptionsMap>(() => {
     if (defaults !== null) {
       return resolveUpstreamOptionsWithSource(
         defaults,
         inherited === undefined ? [] : [{ scope: 'upstream', overrides: inherited }],
       );
     }
-    const resolved = {} as Record<UpstreamOptionId, ResolvedUpstreamOptionValue<UpstreamOptionValue> | null>;
+    const resolved = {} as Record<UpstreamOptionId, ResolvedUpstreamOptionValue<unknown> | null>;
     for (const id of UPSTREAM_OPTION_IDS) {
       const inheritedValue = inherited?.[id];
       resolved[id] = inheritedValue === undefined ? null : { value: inheritedValue, source: 'upstream' };
     }
-    return resolved;
+    return resolved as ParentOptionsMap;
   }, [defaults, inherited]);
 
-  const scope: 'upstream' | 'model' = inherited === undefined ? 'upstream' : 'model';
   const visibility = useMemo(
-    () => computeOptionVisibility(modelProfiles, scope, inherited, value),
-    [inherited, modelProfiles, scope, value],
+    () => computeOptionVisibility(modelProfiles, inherited, value),
+    [inherited, modelProfiles, value],
   );
 
   const visibleOverrideCount = useMemo(() => {
@@ -684,22 +680,6 @@ export function UpstreamOptionsEditor({
     const next: Record<string, unknown> = { ...value };
     if (nextValue === undefined) delete next[id];
     else next[id] = nextValue;
-    onChange(next as UpstreamOptionOverrides);
-  };
-
-  const applyVendorPreset = (presetValues: Readonly<VendorPresetValues>) => {
-    const next: Record<string, unknown> = { ...value };
-    for (const id of VENDOR_PRESET_OPTION_IDS) {
-      next[id] = presetValues[id];
-    }
-    onChange(next as UpstreamOptionOverrides);
-  };
-
-  const clearVendorPresetOverrides = () => {
-    const next: Record<string, unknown> = { ...value };
-    for (const id of VENDOR_PRESET_OPTION_IDS) {
-      delete next[id];
-    }
     onChange(next as UpstreamOptionOverrides);
   };
 
@@ -723,10 +703,9 @@ export function UpstreamOptionsEditor({
       && !isFiltering
       ? (
           <ChatCompletionsPresetLink
-            onApply={applyVendorPreset}
-            onClear={clearVendorPresetOverrides}
+            onChange={onChange}
             overrides={value}
-            parentOptions={parentOptions as Record<(typeof VENDOR_PRESET_OPTION_IDS)[number], ResolvedUpstreamOptionValue<UpstreamOptionValues[(typeof VENDOR_PRESET_OPTION_IDS)[number]]> | null>}
+            parentOptions={parentOptions}
             readOnly={readOnly}
           />
         )
@@ -739,7 +718,6 @@ export function UpstreamOptionsEditor({
         </div>
         {groupOptions.map(optionId => {
           const OptionIcon = OPTION_ICONS[optionId];
-          const spec = UPSTREAM_OPTION_SPECS[optionId];
           const label = t(`upstreams.editor.options.entries.${optionId}.label`);
           const description = t(`upstreams.editor.options.entries.${optionId}.description`);
           const details = t(`upstreams.editor.options.entries.${optionId}.details`);
@@ -747,25 +725,54 @@ export function UpstreamOptionsEditor({
             group: groupLabel,
             option: label,
           });
-          if (spec.kind === 'budgetThresholds') {
+          if (optionId === 'budgetToEffortThresholds') {
+            const parent = parentOptions.budgetToEffortThresholds;
+            const currentValue = value.budgetToEffortThresholds;
+            const defaultLabel = t('upstreams.editor.options.entries.budgetToEffortThresholds.defaultThresholds');
+            const customLabel = t('upstreams.editor.options.entries.budgetToEffortThresholds.customThresholds');
+            const inheritLabel = parent === null
+              ? t('upstreams.editor.options.defaultUnavailable')
+              : formatInheritedOptionLabel(
+                  parent.source === 'upstream' ? customLabel : defaultLabel,
+                  parent.source as InheritedOptionSource,
+                  t,
+                );
             return (
               <BudgetToEffortExpander
                 key={optionId}
-                ariaLabel={ariaLabel}
+                action={
+                  <OverridableEnumControl
+                    ariaLabel={ariaLabel}
+                    inheritLabel={inheritLabel}
+                    onChange={next => {
+                      if (next === undefined) {
+                        setOption('budgetToEffortThresholds', undefined);
+                      } else {
+                        const seed = currentValue ?? parent?.value ?? DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS;
+                        setOption('budgetToEffortThresholds', { ...seed });
+                      }
+                    }}
+                    options={[{ value: 'custom', label: customLabel }]}
+                    readOnly={readOnly}
+                    value={currentValue === undefined ? undefined : 'custom'}
+                  />
+                }
                 description={<InlineMarkdown>{description}</InlineMarkdown>}
                 header={<OptionHeader details={details} label={label} />}
-                onChange={next => setOption(optionId, next as UpstreamOptionValues[typeof optionId] | undefined)}
-                parent={parentOptions[optionId] as ResolvedUpstreamOptionValue<BudgetToEffortThresholds> | null}
+                icon={<OptionIcon />}
+                onChange={next => setOption('budgetToEffortThresholds', next)}
+                parent={parent}
                 readOnly={readOnly}
-                value={value[optionId] as BudgetToEffortThresholds | undefined}
+                value={currentValue}
               />
             );
           }
 
-          const presetValues = spec.kind === 'enum'
-            ? spec.values
-            : spec.kind === 'presetOrString'
-              ? spec.presets
+          const scalarSpec = UPSTREAM_OPTION_SPECS[optionId];
+          const presetValues = scalarSpec.kind === 'enum'
+            ? scalarSpec.values
+            : scalarSpec.kind === 'presetOrString'
+              ? scalarSpec.presets
               : undefined;
           const enumLabels = presetValues !== undefined
             ? Object.fromEntries(presetValues.map(choice => [
@@ -774,54 +781,59 @@ export function UpstreamOptionsEditor({
               ]))
             : undefined;
 
-          const routeInfo = isTargetProtocolOptionId(optionId) ? visibility.targetRoutes[optionId] : undefined;
-          const control = routeInfo !== undefined
-            ? (() => {
-                const inheritValueLabel = routeInfo.inheritedTarget !== null
-                  ? (enumLabels?.[routeInfo.inheritedTarget] ?? routeInfo.inheritedTarget)
-                  : (enumLabels?.auto ?? 'auto');
-                const inheritLabel = formatInheritedOptionLabel(inheritValueLabel, routeInfo.inheritedSource, t);
-                const rawOverride = value[optionId] as string | undefined;
-                const options: Array<{ value: string; label: string }> = routeInfo.selectableTargets.map(target => ({
-                  value: target,
-                  label: enumLabels?.[target] ?? target,
-                }));
-                if (rawOverride !== undefined && !routeInfo.selectableTargets.includes(rawOverride as never)) {
-                  options.unshift({
-                    value: rawOverride,
-                    label: enumLabels?.[rawOverride] ?? rawOverride,
-                  });
+          let control: ReactNode;
+          if (isTargetProtocolOptionId(optionId)) {
+            const routeInfo = visibility.targetRoutes[optionId];
+            if (routeInfo === undefined) {
+              throw new Error(`Visible target-protocol option "${optionId}" is missing route metadata.`);
+            }
+            const routeLabels = enumLabels!;
+            const inheritValueLabel = routeInfo.inheritedTarget !== null
+              ? routeLabels[routeInfo.inheritedTarget]!
+              : routeLabels.auto!;
+            const inheritLabel = formatInheritedOptionLabel(inheritValueLabel, routeInfo.inheritedSource, t);
+            const currentOverride = value[optionId];
+            const options = routeInfo.selectableTargets.map(target => ({
+              value: target as string,
+              label: routeLabels[target]!,
+            }));
+            if (currentOverride !== undefined && !options.some(option => option.value === currentOverride)) {
+              options.unshift({
+                value: currentOverride,
+                label: routeLabels[currentOverride]!,
+              });
+            }
+            control = (
+              <OverridableEnumControl
+                ariaLabel={ariaLabel}
+                inheritLabel={inheritLabel}
+                onChange={next => setOption(optionId, next as UpstreamOptionValues[typeof optionId] | undefined)}
+                options={options}
+                readOnly={readOnly}
+                value={currentOverride}
+              />
+            );
+          } else {
+            control = (
+              <UpstreamOptionControl
+                ariaLabel={ariaLabel}
+                enumLabels={enumLabels}
+                onChange={next => setOption(optionId, next as UpstreamOptionValues[typeof optionId] | undefined)}
+                parent={parentOptions[optionId]}
+                readOnly={readOnly}
+                spec={scalarSpec}
+                suggestions={
+                  optionId === 'openaiResponsesPersistentEffort'
+                    ? modelEfforts
+                    : optionId === 'anthropicMessagesFallbackMaxTokens'
+                      ? FALLBACK_MAX_TOKENS_SUGGESTIONS
+                      : undefined
                 }
-                return (
-                  <OverridableEnumControl
-                    ariaLabel={ariaLabel}
-                    inheritLabel={inheritLabel}
-                    onChange={next => setOption(optionId, next as UpstreamOptionValues[typeof optionId] | undefined)}
-                    options={options}
-                    readOnly={readOnly}
-                    value={rawOverride}
-                  />
-                );
-              })()
-            : (
-                <UpstreamOptionControl
-                  ariaLabel={ariaLabel}
-                  enumLabels={enumLabels}
-                  onChange={next => setOption(optionId, next as UpstreamOptionValues[typeof optionId] | undefined)}
-                  parent={parentOptions[optionId] as ResolvedUpstreamOptionValue<ScalarUpstreamOptionValue> | null}
-                  readOnly={readOnly}
-                  spec={spec}
-                  suggestions={
-                    optionId === 'openaiResponsesPersistentEffort'
-                      ? modelEfforts
-                      : optionId === 'anthropicMessagesFallbackMaxTokens'
-                        ? FALLBACK_MAX_TOKENS_SUGGESTIONS
-                        : undefined
-                  }
-                  value={value[optionId] as ScalarUpstreamOptionValue | undefined}
-                  zeroLabel={optionId === 'minMaxTokens' ? t('upstreams.editor.options.entries.minMaxTokens.zeroLabel') : undefined}
-                />
-              );
+                value={value[optionId]}
+                zeroLabel={optionId === 'minMaxTokens' ? t('upstreams.editor.options.entries.minMaxTokens.zeroLabel') : undefined}
+              />
+            );
+          }
 
           return (
             <SettingsCard

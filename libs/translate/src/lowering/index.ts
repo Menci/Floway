@@ -17,7 +17,3 @@ export {
 export {
   lowerOpenAIChatCompletionsCustomTools,
 } from './openai-chat-completions/custom-tool.ts';
-
-export {
-  lowerAnthropicMessagesTopLevelUnionToolSchemas,
-} from './anthropic-messages/top-level-union-tool-schema.ts';

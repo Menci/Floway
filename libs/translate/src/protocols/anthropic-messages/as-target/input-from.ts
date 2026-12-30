@@ -5,12 +5,6 @@ import { buildCustomToolInputSchema } from '../../../shared/custom-tool.ts';
 import { isDataURL, parseDataURL, urlScheme, type ParsedDataURL } from '../../../shared/data-url.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import {
-  budgetForReasoningEffort,
-  reasoningEffortForBudget,
-} from '../../../shared/reasoning-budget.ts';
-import { hasRootToolSchemaCombinator } from '../../../shared/tool-schema-envelope.ts';
-import { type TranslateOptions } from '../../../types.ts';
-import {
   concatTextValues,
   isTextValue,
   isTextValueNonEmpty,
@@ -213,11 +207,11 @@ const parseArguments = (argumentsJson: string): unknown => {
 const isObjectSchema = (schema: Readonly<Record<string, unknown>>): schema is AnthropicMessagesClientTool['input_schema'] =>
   schema.type === 'object';
 
-const toolFromIR = (tool: IRInputTool, allowTopLevelUnion: boolean): AnthropicMessagesClientTool => {
+const toolFromIR = (tool: IRInputTool): AnthropicMessagesClientTool => {
   const schema = tool.type === 'function'
     ? tool.parameters ?? { type: 'object', properties: {} }
     : buildCustomToolInputSchema(tool.format);
-  if (!isObjectSchema(schema) && !(allowTopLevelUnion && hasRootToolSchemaCombinator(schema))) {
+  if (!isObjectSchema(schema)) {
     throw new TranslateInputException('Anthropic Messages function tools require an object input schema.');
   }
   return {
@@ -226,7 +220,7 @@ const toolFromIR = (tool: IRInputTool, allowTopLevelUnion: boolean): AnthropicMe
     type: 'custom',
     name: tool.name,
     ...(tool.description === undefined ? {} : { description: tool.description }),
-    input_schema: schema as AnthropicMessagesClientTool['input_schema'],
+    input_schema: schema,
     ...(tool.type === 'function' && tool.strict !== undefined ? { strict: tool.strict } : {}),
   };
 };
@@ -349,13 +343,9 @@ export const anthropicMessagesConversationFromIR = (
  */
 export const anthropicMessagesHeaderFromIR = (
   request: IRInputRequestHeader,
-  options: Pick<
-    TranslateOptions,
-    'fallbackMaxOutputTokens' | 'budgetToEffortThresholds' | 'anthropicMessagesThinkingModeTranslation' | 'anthropicMessagesTopLevelUnionToolSchema'
-  >,
+  fallbackMaxOutputTokens?: number,
 ): Omit<AnthropicMessagesPayload, 'messages' | 'system'> => {
   const tools = request.tools;
-  const allowTopLevelUnion = options.anthropicMessagesTopLevelUnionToolSchema === 'native';
   const choice = toolChoiceForTools(request.tool_choice, tools);
   const selected = choice === undefined ? undefined : toolChoiceFromIR(choice, tools ?? []);
   const parallel = request.settings.parallel_tool_calls ?? undefined;
@@ -363,78 +353,27 @@ export const anthropicMessagesHeaderFromIR = (
     ? selected
     : { ...(selected ?? { type: 'auto' as const }), disable_parallel_tool_use: !parallel };
   return {
-    ...anthropicMessagesSettingsFromIR(request.settings, options),
+    ...anthropicMessagesSettingsFromIR(request.settings),
     max_tokens: request.settings.max_output_tokens ?? request.settings.max_visible_output_tokens
-      ?? options.fallbackMaxOutputTokens ?? ANTHROPIC_MESSAGES_FALLBACK_MAX_TOKENS,
+      ?? fallbackMaxOutputTokens ?? ANTHROPIC_MESSAGES_FALLBACK_MAX_TOKENS,
     // A trip guarantees a streaming request; a request that says otherwise
     // cannot be carried by this side at all.
     stream: requireStreaming(request.settings),
-    ...(tools === undefined || tools.length === 0 ? {} : { tools: tools.map(tool => toolFromIR(tool, allowTopLevelUnion)) }),
+    ...(tools === undefined || tools.length === 0 ? {} : { tools: tools.map(toolFromIR) }),
     ...(toolChoice === undefined ? {} : { tool_choice: toolChoice }),
   };
 };
 
-const anthropicReasoningFromSettings = (
-  settings: IRInputSettings,
-  options: Pick<TranslateOptions, 'budgetToEffortThresholds' | 'anthropicMessagesThinkingModeTranslation'>,
-): {
-  readonly thinking?: AnthropicMessagesPayload['thinking'];
-  readonly effort?: string;
-} => {
-  const mode = options.anthropicMessagesThinkingModeTranslation ?? 'auto';
-  const thresholds = options.budgetToEffortThresholds;
-  const budgetIsZero = settings.reasoning_budget !== undefined && readFiniteJsonNumber(settings.reasoning_budget) === 0;
-  const explicitDisable = budgetIsZero || settings.reasoning_effort === 'none';
-  const nonNoneEffort = settings.reasoning_effort !== undefined && settings.reasoning_effort !== 'none'
-    ? settings.reasoning_effort
+export const anthropicMessagesSettingsFromIR = (settings: IRInputSettings): Partial<AnthropicMessagesPayload> => {
+  const ceiling = settings.max_output_tokens ?? settings.max_visible_output_tokens;
+  const format = settings.output_format;
+  const formatConfig = format?.type === 'json_schema' && format.schema !== undefined
+    ? { format: { type: 'json_schema' as const, schema: format.schema } }
     : undefined;
-
-  if (mode === 'adaptive') {
-    if (explicitDisable) return { thinking: { type: 'disabled' } };
-    if (settings.reasoning_budget_dynamic === true || settings.reasoning_budget !== undefined || nonNoneEffort !== undefined) {
-      const derivedEffort = nonNoneEffort
-        ?? (settings.reasoning_budget === undefined ? undefined : reasoningEffortForBudget(settings.reasoning_budget, thresholds));
-      if (derivedEffort === 'none') return { thinking: { type: 'disabled' } };
-      return {
-        thinking: { type: 'adaptive' },
-        ...(derivedEffort === undefined ? {} : { effort: derivedEffort }),
-      };
-    }
-    return {};
-  }
-
-  if (mode === 'budget-only') {
-    if (explicitDisable) return { thinking: { type: 'disabled' } };
-    if (settings.reasoning_budget !== undefined) {
-      return { thinking: { type: 'enabled', budget_tokens: settings.reasoning_budget } };
-    }
-    if (nonNoneEffort !== undefined) {
-      return {
-        thinking: { type: 'enabled', budget_tokens: budgetForReasoningEffort(nonNoneEffort, thresholds) },
-      };
-    }
-    if (settings.reasoning_budget_dynamic === true) {
-      return {
-        thinking: { type: 'enabled', budget_tokens: budgetForReasoningEffort('medium', thresholds) },
-      };
-    }
-    return {};
-  }
-
-  if (mode === 'effort-only') {
-    if (explicitDisable) return { thinking: { type: 'disabled' } };
-    if (nonNoneEffort !== undefined) return { effort: nonNoneEffort };
-    if (settings.reasoning_budget !== undefined) {
-      const derivedEffort = reasoningEffortForBudget(settings.reasoning_budget, thresholds);
-      return derivedEffort === 'none' ? { thinking: { type: 'disabled' } } : { effort: derivedEffort };
-    }
-    if (settings.reasoning_budget_dynamic === true) return { effort: 'medium' };
-    return {};
-  }
-
-  // Default `auto`: Messages separates thinking mode and budget from
-  // output_config.effort. Dynamic thinking takes precedence over a numeric budget.
+  // Messages separates thinking mode and budget from output_config.effort.
+  // Dynamic thinking takes precedence over a numeric budget.
   // https://platform.claude.com/docs/en/build-with-claude/effort
+  const budgetIsZero = settings.reasoning_budget !== undefined && readFiniteJsonNumber(settings.reasoning_budget) === 0;
   const thinking = settings.reasoning_budget_dynamic === true
     ? { type: 'adaptive' as const }
     : settings.reasoning_budget !== undefined
@@ -444,23 +383,9 @@ const anthropicReasoningFromSettings = (
       : settings.reasoning_effort === 'none'
         ? { type: 'disabled' as const }
         : undefined;
-  return {
-    ...(thinking === undefined ? {} : { thinking }),
-    ...(nonNoneEffort === undefined ? {} : { effort: nonNoneEffort }),
-  };
-};
-
-export const anthropicMessagesSettingsFromIR = (
-  settings: IRInputSettings,
-  options: Pick<TranslateOptions, 'budgetToEffortThresholds' | 'anthropicMessagesThinkingModeTranslation'> = {},
-): Partial<AnthropicMessagesPayload> => {
-  const ceiling = settings.max_output_tokens ?? settings.max_visible_output_tokens;
-  const format = settings.output_format;
-  const formatConfig = format?.type === 'json_schema' && format.schema !== undefined
-    ? { format: { type: 'json_schema' as const, schema: format.schema } }
+  const effort = settings.reasoning_effort !== undefined && settings.reasoning_effort !== 'none'
+    ? settings.reasoning_effort
     : undefined;
-
-  const { thinking, effort } = anthropicReasoningFromSettings(settings, options);
   const outputConfig = effort === undefined && formatConfig === undefined
     ? undefined
     : { ...(effort === undefined ? {} : { effort }), ...(formatConfig ?? {}) };

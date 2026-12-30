@@ -203,6 +203,7 @@ const normalizeOpenAIResponsesUsageObject = (
   },
 ): OpenAIResponsesUsage => {
   let next: OpenAIResponsesUsage | null = null;
+  const ensureMutable = (): OpenAIResponsesUsage => (next ??= { ...usage });
 
   const rawDetails = usage.input_tokens_details as RawInputTokensDetails | undefined;
   if (rawDetails?.cache_creation_input_tokens !== undefined) {
@@ -214,7 +215,7 @@ const normalizeOpenAIResponsesUsageObject = (
         ? { cache_write_tokens: aliasCount }
         : {}),
     };
-    next = { ...usage, input_tokens_details: nextDetails };
+    ensureMutable().input_tokens_details = nextDetails;
   }
 
   const current = next ?? usage;
@@ -236,7 +237,7 @@ const normalizeOpenAIResponsesUsageObject = (
       }, options.identity);
       if (fold) {
         effectiveInputTokens = inputTokens + cacheRead + cacheWrite;
-        next = { ...(next ?? current), input_tokens: effectiveInputTokens };
+        ensureMutable().input_tokens = effectiveInputTokens;
       }
     }
 
@@ -249,14 +250,12 @@ const normalizeOpenAIResponsesUsageObject = (
         reasoningTokens,
       }, options.identity);
       if (foldReasoning) {
+        const target = ensureMutable();
         const foldedOutput = outputTokens + reasoningTokens;
-        next = {
-          ...(next ?? current),
-          output_tokens: foldedOutput,
-          ...(totalTokens !== undefined && totalTokens === effectiveInputTokens + outputTokens
-            ? { total_tokens: effectiveInputTokens + foldedOutput }
-            : {}),
-        };
+        target.output_tokens = foldedOutput;
+        if (totalTokens !== undefined && totalTokens === effectiveInputTokens + outputTokens) {
+          target.total_tokens = effectiveInputTokens + foldedOutput;
+        }
       }
     }
   }
@@ -268,17 +267,13 @@ export const rewriteOpenAIResponsesInboundUsageEvent = (
   event: OpenAIResponsesStreamEventEx,
   options: {
     readonly declaredExclusive: boolean;
-    readonly reasoningAccounting?: ReasoningTokensAccounting;
+    readonly reasoningAccounting: ReasoningTokensAccounting;
     readonly identity: string;
   },
 ): OpenAIResponsesStreamEventEx => {
   if (!('response' in event) || event.response.usage == null) return event;
   const usage = event.response.usage;
-  const nextUsage = normalizeOpenAIResponsesUsageObject(usage, {
-    declaredExclusive: options.declaredExclusive,
-    reasoningAccounting: options.reasoningAccounting ?? 'auto',
-    identity: options.identity,
-  });
+  const nextUsage = normalizeOpenAIResponsesUsageObject(usage, options);
   if (nextUsage === usage) return event;
   return { ...event, response: { ...event.response, usage: nextUsage } };
 };

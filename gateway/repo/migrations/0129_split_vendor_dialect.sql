@@ -115,8 +115,10 @@ WHERE json_valid(config_json)
   AND json_type(config_json, '$.optionOverrides.vendorDialect') IS NOT NULL;
 
 -- Pass 3a: cached model resolved options (upstream_models.model_json.options).
--- Populate all 6 replacement keys on every cached model so reads succeed even
--- before background catalog refresh runs.
+-- Populate all 6 new option keys (the 5 dialect-governed keys plus
+-- openaiChatCompletionsContinuousUsageStats = false) on every cached model so
+-- runtime consumers observe a complete UpstreamOptionValues map before
+-- background catalog refresh runs.
 UPDATE upstream_models
 SET model_json = json_remove(
   json_set(

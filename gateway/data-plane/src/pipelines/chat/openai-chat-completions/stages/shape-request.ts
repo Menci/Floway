@@ -1,6 +1,5 @@
 import { applyRulesToOpenAIChatCompletions } from '../../common/index.ts';
 import {
-  applyOpenAIChatAssistantPrefill,
   applyOpenAIChatDisableThinkingStyle,
   applyOpenAIChatForceBreakPrefixCache,
   applyOpenAIChatJsonSchemaFallback,
@@ -41,11 +40,10 @@ export const shapeOpenAIChatCompletionsRequestStage = defineStep({
   execute: async (req, scope) => {
     const options = req.model.options;
     let payload = shapeOpenAIChatCompletionsRequestPayload(req.payload, options);
-    payload = applyOpenAIChatForceBreakPrefixCache(payload, options);
     payload = applyOpenAIChatJsonSchemaFallback(payload, options);
+    payload = applyOpenAIChatForceBreakPrefixCache(payload, options);
     payload = applyOpenAIChatRoleCompatibility(payload, options);
     payload = applyOpenAIChatToolResultMedia(payload, options);
-    payload = applyOpenAIChatAssistantPrefill(payload, options);
     payload = applyOpenAIChatMergeConsecutiveSameRole(payload, options);
     if (req.candidate.rules !== undefined) {
       payload = applyRulesToOpenAIChatCompletions(payload, req.candidate.rules);

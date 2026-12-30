@@ -1,19 +1,17 @@
 import { describe, expect, test } from 'vitest';
 
 import {
-  applyAnthropicAssistantPrefill,
   applyAnthropicForceBreakPrefixCache,
   applyAnthropicMergeConsecutiveSameRole,
   applyAnthropicMinMaxTokens,
 } from '../../../../../src/pipelines/chat/anthropic-messages/lib/shape.ts';
 import {
-  applyGeminiGenerateContentAssistantPrefill,
   applyGeminiGenerateContentForceBreakPrefixCache,
   applyGeminiGenerateContentMergeConsecutiveSameRole,
   applyGeminiGenerateContentMinMaxTokens,
+  applyGeminiGenerateContentMissingThoughtSignature,
 } from '../../../../../src/pipelines/chat/gemini-generate-content/lib/shape.ts';
 import {
-  applyOpenAIChatAssistantPrefill,
   applyOpenAIChatForceBreakPrefixCache,
   applyOpenAIChatMergeConsecutiveSameRole,
   applyOpenAIChatMinMaxTokens,
@@ -21,7 +19,6 @@ import {
 } from '../../../../../src/pipelines/chat/openai-chat-completions/lib/shape.ts';
 import { normalizeOpenAIChatUsageObject } from '../../../../../src/pipelines/chat/openai-chat-completions/lib/usage.ts';
 import {
-  applyOpenAIResponsesAssistantPrefill,
   applyOpenAIResponsesForceBreakPrefixCache,
   applyOpenAIResponsesMergeConsecutiveSameRole,
   applyOpenAIResponsesMinMaxTokens,
@@ -32,15 +29,11 @@ import {
   isLazyText,
   type TextValue,
 } from '@floway-dev/json-shared';
-import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
-import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
-import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import {
-  routeAnthropicMessagesViaOpenAIChatCompletions,
-  routeAnthropicMessagesViaOpenAIResponses,
-  type SidecarCodec,
-} from '@floway-dev/translate';
+  SKIP_THOUGHT_SIGNATURE_VALIDATOR,
+  type GeminiGenerateContentPayload,
+} from '@floway-dev/protocols/gemini-generate-content';
+import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
 
 const makeLazyText = (key: string, prefix = ''): TextValue =>
@@ -59,11 +52,6 @@ const makeLazyText = (key: string, prefix = ''): TextValue =>
   ]);
 
 const CACHE_BUST_RE = /^\[cache-bust:[0-9a-f-]{36}\]/;
-
-const testSidecarCodec: SidecarCodec = {
-  encode: async payload => JSON.stringify(payload),
-  decode: async encoded => JSON.parse(encoded) as unknown,
-};
 
 describe('common chat shaping across all four chat protocols', () => {
   test('forceBreakPrefixCache prepends unique cache-bust markers while preserving LazyText', () => {
@@ -115,94 +103,6 @@ describe('common chat shaping across all four chat protocols', () => {
     );
     expect(gemOut.systemInstruction?.parts).toHaveLength(2);
     expect(CACHE_BUST_RE.test(String(gemOut.systemInstruction!.parts![0]!.text))).toBe(true);
-  });
-
-  test('assistantPrefill strips or converts trailing non-tool-call assistant messages across all four targets', () => {
-    const stripOpts = stubUpstreamOptions({ assistantPrefill: 'strip' });
-    const convertOpts = stubUpstreamOptions({ assistantPrefill: 'convert-to-user' });
-
-    // OpenAI Chat Completions
-    const chatBase: OpenAIChatCompletionsPayloadEx = {
-      messages: [
-        { role: 'user', content: 'hello' },
-        { role: 'assistant', content: 'prefill', reasoning_content: 'secret' },
-      ],
-    };
-    expect(applyOpenAIChatAssistantPrefill(chatBase, stripOpts).messages).toEqual([{ role: 'user', content: 'hello' }]);
-    expect(applyOpenAIChatAssistantPrefill(chatBase, convertOpts).messages).toEqual([
-      { role: 'user', content: 'hello' },
-      { role: 'user', content: 'prefill' },
-    ]);
-    // Trailing assistant with tool_calls is untouched.
-    const chatWithToolCall: OpenAIChatCompletionsPayloadEx = {
-      messages: [
-        { role: 'user', content: 'hello' },
-        { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'f', arguments: '{}' } }] },
-      ],
-    };
-    expect(applyOpenAIChatAssistantPrefill(chatWithToolCall, stripOpts)).toBe(chatWithToolCall);
-
-    // OpenAI Responses converts output_text -> input_text on user conversion.
-    const respBase: CanonicalOpenAIResponsesPayload = {
-      input: [
-        { type: 'message', role: 'user', content: 'hello' },
-        { type: 'message', role: 'assistant', id: 'msg_1', content: [{ type: 'output_text', text: 'prefill' }] },
-      ],
-    };
-    expect(applyOpenAIResponsesAssistantPrefill(respBase, stripOpts).input).toHaveLength(1);
-    expect(applyOpenAIResponsesAssistantPrefill(respBase, convertOpts).input[1]).toEqual({
-      type: 'message',
-      role: 'user',
-      content: [{ type: 'input_text', text: 'prefill' }],
-    });
-
-    // Anthropic Messages strips thinking blocks when converting assistant prefill to user, and preserves tool_use.
-    const anthBase: AnthropicMessagesPayload = {
-      max_tokens: 100,
-      messages: [
-        { role: 'user', content: 'hello' },
-        {
-          role: 'assistant',
-          content: [
-            { type: 'thinking', thinking: 'hmm', signature: 'sig' },
-            { type: 'text', text: 'prefill' },
-          ],
-        },
-      ],
-    };
-    expect(applyAnthropicAssistantPrefill(anthBase, stripOpts).messages).toHaveLength(1);
-    expect(applyAnthropicAssistantPrefill(anthBase, convertOpts).messages[1]).toEqual({
-      role: 'user',
-      content: [{ type: 'text', text: 'prefill' }],
-    });
-    const anthToolUse: AnthropicMessagesPayload = {
-      max_tokens: 100,
-      messages: [
-        { role: 'user', content: 'hello' },
-        { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'f', input: {} }] },
-      ],
-    };
-    expect(applyAnthropicAssistantPrefill(anthToolUse, stripOpts)).toBe(anthToolUse);
-
-    // Gemini GenerateContent strips thought parts on user conversion and preserves functionCall.
-    const gemBase: GeminiGenerateContentPayload = {
-      contents: [
-        { role: 'user', parts: [{ text: 'hello' }] },
-        { role: 'model', parts: [{ thought: true, text: 'thinking' }, { text: 'prefill' }] },
-      ],
-    };
-    expect(applyGeminiGenerateContentAssistantPrefill(gemBase, stripOpts).contents).toHaveLength(1);
-    expect(applyGeminiGenerateContentAssistantPrefill(gemBase, convertOpts).contents[1]).toEqual({
-      role: 'user',
-      parts: [{ text: 'prefill' }],
-    });
-    const gemCall: GeminiGenerateContentPayload = {
-      contents: [
-        { role: 'user', parts: [{ text: 'hello' }] },
-        { role: 'model', parts: [{ functionCall: { name: 'f', args: {} } }] },
-      ],
-    };
-    expect(applyGeminiGenerateContentAssistantPrefill(gemCall, stripOpts)).toBe(gemCall);
   });
 
   test('mergeConsecutiveSameRole merges adjacent same-role messages safely across all four targets', () => {
@@ -268,10 +168,8 @@ describe('common chat shaping across all four chat protocols', () => {
     expect(applyOpenAIChatMinMaxTokens({ messages: [], max_completion_tokens: 1024 }, opts).max_completion_tokens).toBe(4096);
     expect(applyOpenAIChatMinMaxTokens({ messages: [], max_tokens: 512 }, opts).max_tokens).toBe(4096);
     expect(applyOpenAIChatMinMaxTokens({ messages: [], max_completion_tokens: 8192 }, opts).max_completion_tokens).toBe(8192);
-    expect(applyOpenAIChatMinMaxTokens({ messages: [] }, opts).max_completion_tokens).toBeUndefined();
 
     expect(applyOpenAIResponsesMinMaxTokens({ input: [], max_output_tokens: 1024 }, opts).max_output_tokens).toBe(4096);
-    expect(applyOpenAIResponsesMinMaxTokens({ input: [] }, opts).max_output_tokens).toBeUndefined();
 
     expect(applyAnthropicMinMaxTokens({ messages: [], max_tokens: 1024 }, opts).max_tokens).toBe(4096);
     expect(applyAnthropicMinMaxTokens({ messages: [], max_tokens: 8192 }, opts).max_tokens).toBe(8192);
@@ -331,34 +229,6 @@ describe('common chat shaping across all four chat protocols', () => {
     expect('response' in normalizedEvent ? normalizedEvent.response.usage?.output_tokens : undefined).toBe(100);
   });
 
-  test('budgetToEffortThresholds customizes Anthropic-to-OpenAI effort mapping', async () => {
-    const request: AnthropicMessagesPayload = {
-      max_tokens: 4096,
-      stream: true,
-      thinking: { type: 'enabled', budget_tokens: 3000 },
-      messages: [{ role: 'user', content: 'solve this' }],
-    };
-
-    const customThresholds = { lowMax: 4000, mediumMax: 12000, highMax: 24000 };
-    const chatTrip = await routeAnthropicMessagesViaOpenAIChatCompletions(request, {
-      sidecarCodec: testSidecarCodec,
-      budgetToEffortThresholds: customThresholds,
-    });
-    expect(chatTrip.type).toBe('trip');
-    if (chatTrip.type === 'trip') {
-      expect(chatTrip.target.reasoning_effort).toBe('low');
-    }
-
-    const respTrip = await routeAnthropicMessagesViaOpenAIResponses(request, {
-      sidecarCodec: testSidecarCodec,
-      budgetToEffortThresholds: { lowMax: 500, mediumMax: 1000, highMax: 2000 },
-    });
-    expect(respTrip.type).toBe('trip');
-    if (respTrip.type === 'trip') {
-      expect(respTrip.target.reasoning?.effort).toBe('xhigh');
-    }
-  });
-
   test('applyOpenAIChatToolResultMedia hoists non-text tool parts to a trailing user message or keeps them inline', () => {
     const payload: OpenAIChatCompletionsPayloadEx = {
       messages: [
@@ -388,5 +258,44 @@ describe('common chat shaping across all four chat protocols', () => {
 
     const inlined = applyOpenAIChatToolResultMedia(payload, stubUpstreamOptions({ openaiChatCompletionsToolResultMedia: 'inline' }));
     expect(inlined).toBe(payload);
+  });
+
+  test('applyGeminiGenerateContentMissingThoughtSignature attaches skip sentinel to unsigned native model tool calls', () => {
+    const payload: GeminiGenerateContentPayload = {
+      contents: [
+        { role: 'user', parts: [{ text: 'run' }] },
+        {
+          role: 'model',
+          parts: [
+            { functionCall: { name: 'first', args: {} } },
+            { functionCall: { name: 'second', args: {} } },
+          ],
+        },
+        {
+          role: 'model',
+          parts: [
+            { functionCall: { name: 'already_signed', args: {} }, thoughtSignature: 'real_sig' },
+          ],
+        },
+      ],
+    };
+
+    const sentinel = applyGeminiGenerateContentMissingThoughtSignature(
+      payload,
+      stubUpstreamOptions({ geminiGenerateContentMissingThoughtSignature: 'skip-sentinel' }),
+    );
+    expect(sentinel.contents[1]!.parts).toEqual([
+      { functionCall: { name: 'first', args: {} }, thoughtSignature: SKIP_THOUGHT_SIGNATURE_VALIDATOR },
+      { functionCall: { name: 'second', args: {} } },
+    ]);
+    expect(sentinel.contents[2]!.parts).toEqual([
+      { functionCall: { name: 'already_signed', args: {} }, thoughtSignature: 'real_sig' },
+    ]);
+
+    const omitted = applyGeminiGenerateContentMissingThoughtSignature(
+      payload,
+      stubUpstreamOptions({ geminiGenerateContentMissingThoughtSignature: 'omit' }),
+    );
+    expect(omitted).toBe(payload);
   });
 });

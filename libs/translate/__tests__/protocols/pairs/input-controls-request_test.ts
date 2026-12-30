@@ -132,3 +132,27 @@ test('Anthropic adaptive thinking without explicit effort leaves OpenAI reasonin
   if (explicitResponses.type !== 'trip') throw new Error(explicitResponses.message);
   expect(explicitResponses.target.reasoning).toEqual({ effort: 'high' });
 });
+
+test('Anthropic thinking.budget_tokens forwards custom budgetToEffortThresholds to both OpenAI targets', async () => {
+  const source = {
+    model: 'claude-sonnet-4-6',
+    max_tokens: 4096,
+    stream: true,
+    thinking: { type: 'enabled' as const, budget_tokens: 3000 },
+    messages: [{ role: 'user' as const, content: 'solve this' }],
+  };
+
+  const chat = await routeAnthropicMessagesViaOpenAIChatCompletions(source, {
+    ...options,
+    budgetToEffortThresholds: { lowMax: 4000, mediumMax: 12000, highMax: 24000 },
+  });
+  if (chat.type !== 'trip') throw new Error(chat.message);
+  expect(chat.target.reasoning_effort).toBe('low');
+
+  const responses = await routeAnthropicMessagesViaOpenAIResponses(source, {
+    ...options,
+    budgetToEffortThresholds: { lowMax: 500, mediumMax: 1000, highMax: 2000 },
+  });
+  if (responses.type !== 'trip') throw new Error(responses.message);
+  expect(responses.target.reasoning).toEqual({ effort: 'xhigh' });
+});

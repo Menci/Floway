@@ -365,7 +365,7 @@ describe('chat/common domain libraries', () => {
       delta: 'x',
     })).toBe(true);
 
-    const picker = chatTargetPicker(['anthropicMessages', 'openaiResponses'], 'anthropicMessagesTargetProtocol');
+    const picker = chatTargetPicker('anthropicMessagesTargetProtocol');
     expect(picker.canServe({ openaiResponses: {} })).toBe(true);
     expect(picker.pick(makeTestUpstreamModel({ endpoints: { openaiResponses: {} } }))).toBe('openaiResponses');
     expect(picker.canServe({ openaiEmbeddings: {} })).toBe(false);
@@ -402,7 +402,7 @@ describe('chat/common domain libraries', () => {
         }),
       })],
     });
-    const countPicker = countTokensTargetPicker(['openaiResponses', 'anthropicMessages'], 'openaiResponsesTargetProtocol');
+    const countPicker = countTokensTargetPicker('openaiResponsesTargetProtocol');
     withUpstreamRegistrations([
       makeTestUpstreamRegistration('azure', { anthropicMessagesCountTokens: dummyCountPipeline }),
     ], () => {

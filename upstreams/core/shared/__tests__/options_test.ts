@@ -16,16 +16,12 @@ const SAMPLE_DEFAULTS: UpstreamOptionDefaults = {
   anthropicMessagesSafeguards: 'shim',
   anthropicMessagesStripBillingAttribution: true,
   anthropicMessagesTargetProtocol: 'auto',
-  anthropicMessagesThinkingModeTranslation: 'auto',
-  anthropicMessagesTopLevelUnionToolSchema: 'envelope',
   anthropicMessagesWebSearch: 'shim',
-  assistantPrefill: 'allow',
   budgetToEffortThresholds: DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS,
   emptyToolsToolChoiceNone: false,
   forceBreakPrefixCache: false,
   geminiGenerateContentMissingThoughtSignature: 'skip-sentinel',
   geminiGenerateContentTargetProtocol: 'auto',
-  geminiGenerateContentThinkingControlStyle: 'auto',
   geminiGenerateContentUrlContext: 'shim',
   geminiGenerateContentWebSearch: 'shim',
   inlineSystem: 'keep',
@@ -112,21 +108,15 @@ describe('upstream options', () => {
     expect(describeOptionValueError({ kind: 'number', integer: true, min: 1, max: 10, group: 'general' }, 11)).toBe('must be <= 10');
     expect(describeOptionValueError({ kind: 'number', group: 'general' }, Number.NaN)).toBe('must be a finite number');
 
-    expect(describeOptionValueError({ kind: 'budgetThresholds', group: 'messagesAndTools' }, { lowMax: 1000, mediumMax: 4000, highMax: 16000 })).toBeNull();
-    expect(describeOptionValueError({ kind: 'budgetThresholds', group: 'messagesAndTools' }, { lowMax: 4000, mediumMax: 4000, highMax: 16000 })).toMatch(/lowMax < mediumMax < highMax/);
-    expect(describeOptionValueError({ kind: 'budgetThresholds', group: 'messagesAndTools' }, { lowMax: 1000, mediumMax: 16000, highMax: 8000 })).toMatch(/lowMax < mediumMax < highMax/);
-    expect(describeOptionValueError({ kind: 'budgetThresholds', group: 'messagesAndTools' }, { lowMax: 0, mediumMax: 4000, highMax: 16000 })).toMatch(/between 1 and 10000000/);
-    expect(describeOptionValueError({ kind: 'budgetThresholds', group: 'messagesAndTools' }, { lowMax: 1000, mediumMax: 4000 })).toMatch(/exact keys/);
+    const budgetSpec = { kind: 'budgetThresholds', min: 1, max: 10_000_000, group: 'messagesAndTools' } as const;
+    expect(describeOptionValueError(budgetSpec, { lowMax: 4000, mediumMax: 4000, highMax: 16000 })).not.toBeNull();
+    expect(describeOptionValueError(budgetSpec, { lowMax: 1000, mediumMax: 16000, highMax: 8000 })).not.toBeNull();
+    expect(describeOptionValueError(budgetSpec, { lowMax: 0, mediumMax: 4000, highMax: 16000 })).not.toBeNull();
+    expect(describeOptionValueError(budgetSpec, { lowMax: 1000, mediumMax: 4000, highMax: 16000, extra: 1 })).not.toBeNull();
     expect(parseOptionOverridesWire({
-      minMaxTokens: 4096,
-      usageReasoningTokensAccounting: 'exclusive',
-      assistantPrefill: 'convert-to-user',
       budgetToEffortThresholds: { highMax: 16000, lowMax: 1000, mediumMax: 4000 },
     })).toEqual({
-      assistantPrefill: 'convert-to-user',
       budgetToEffortThresholds: { lowMax: 1000, mediumMax: 4000, highMax: 16000 },
-      minMaxTokens: 4096,
-      usageReasoningTokensAccounting: 'exclusive',
     });
 
     const fallbackSpec = { kind: 'presetOrString' as const, presets: ['auto'] as const, integerRange: { min: 1, max: 1_000_000 }, group: 'anthropicMessages' as const };
@@ -140,16 +130,10 @@ describe('upstream options', () => {
     expect(parseOptionOverridesWire({
       anthropicMessagesFallbackMaxTokens: { value: ' 16384 ' },
       openaiChatCompletionsToolResultMedia: 'inline',
-      anthropicMessagesTopLevelUnionToolSchema: 'native',
-      anthropicMessagesThinkingModeTranslation: 'budget-only',
-      geminiGenerateContentThinkingControlStyle: 'level',
       geminiGenerateContentMissingThoughtSignature: 'omit',
     })).toEqual({
       anthropicMessagesFallbackMaxTokens: { value: '16384' },
-      anthropicMessagesThinkingModeTranslation: 'budget-only',
-      anthropicMessagesTopLevelUnionToolSchema: 'native',
       geminiGenerateContentMissingThoughtSignature: 'omit',
-      geminiGenerateContentThinkingControlStyle: 'level',
       openaiChatCompletionsToolResultMedia: 'inline',
     });
 

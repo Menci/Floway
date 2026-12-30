@@ -997,8 +997,7 @@ test('migration 0131 backfills common usage accounting and message shaping optio
       forceBreakPrefixCache: _b,
       mergeConsecutiveSameRole: _c,
       minMaxTokens: _d,
-      assistantPrefill: _e,
-      budgetToEffortThresholds: _f,
+      budgetToEffortThresholds: _e,
       ...pre0131Options
     } = STUB_UPSTREAM_OPTIONS;
 
@@ -1054,11 +1053,8 @@ test('migration 0132 backfills protocol-specific target and translation options 
 
     const {
       openaiChatCompletionsToolResultMedia: _a,
-      anthropicMessagesTopLevelUnionToolSchema: _b,
-      anthropicMessagesFallbackMaxTokens: _c,
-      anthropicMessagesThinkingModeTranslation: _d,
-      geminiGenerateContentThinkingControlStyle: _e,
-      geminiGenerateContentMissingThoughtSignature: _f,
+      anthropicMessagesFallbackMaxTokens: _b,
+      geminiGenerateContentMissingThoughtSignature: _c,
       ...pre0132Options
     } = STUB_UPSTREAM_OPTIONS;
 

@@ -1,5 +1,5 @@
 import { DeleteRegular } from '@fluentui/react-icons';
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useId, useMemo, useRef } from 'react';
 
 import type { UpstreamRecord } from '../../api/types';
 import { type TFunction, useTranslation } from '../../i18n/translation';
@@ -12,7 +12,6 @@ import { DecisionTargetEditor } from './decision-target-editor';
 import { endpointOptionsFor, generationEndpointKeysFor, modelKindsFor, shapeForKind } from './endpoints';
 import { type ModelValidationField, modelValidationIssues } from './model-validation';
 import { UpstreamOptionsEditor } from './options';
-import type { ModelOptionProfile } from './options-visibility';
 import { PricingEditor } from './pricing-editor';
 import { RerankTargetEditor } from './rerank-target-editor';
 import {
@@ -162,6 +161,8 @@ export function ModelDetail({
     if (revealValidation && upstreamIdErrorKey) upstreamIdRef.current?.focus();
   }, [revealValidation, upstreamIdErrorKey]);
 
+  const modelProfiles = useMemo(() => [row.config], [row.config]);
+
   return (
     <div className="grid gap-3 min-w-0">
       <SectionHeader level={2} truncate title={row.config.display_name ?? publicModelId(row.config)} actions={
@@ -180,11 +181,7 @@ export function ModelDetail({
         defaults={optionDefaults ?? record.option_defaults}
         inherited={upstreamOptions}
         modelEfforts={row.config.generation?.reasoning?.effort?.supported}
-        modelProfiles={[{
-          kind: row.config.kind,
-          endpoints: row.config.endpoints,
-          ...(row.config.generation !== undefined ? { generation: row.config.generation } : {}),
-        }] satisfies readonly ModelOptionProfile[]}
+        modelProfiles={modelProfiles}
         readOnly={fieldsReadOnly}
         value={row.config.optionOverrides ?? {}}
         onChange={optionOverrides => patch({ optionOverrides: Object.keys(optionOverrides).length === 0 ? undefined : optionOverrides })}

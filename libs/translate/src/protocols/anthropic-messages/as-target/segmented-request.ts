@@ -2,7 +2,6 @@ import { type RestoredAssistantTurn } from '../../../composition/reading.ts';
 import type { IRInputTurnWithCallIds } from '../../../composition/request/call-ids.ts';
 import { segmentTurns } from '../../../composition/request/segments.ts';
 import type { IRInputRequestHeader } from '../../../ir/input/types.ts';
-import type { TranslateOptions } from '../../../types.ts';
 import { applyLastMessageCacheBreakpoint, applyLastSystemCacheBreakpoint, applyLastToolCacheBreakpoint } from './cache-breakpoints.ts';
 import { anthropicMessagesConversationFromIR, anthropicMessagesHeaderFromIR } from './input-from.ts';
 import type { TextValue } from '@floway-dev/json-shared';
@@ -15,10 +14,7 @@ import type { AnthropicMessagesMessage, AnthropicMessagesPayload, AnthropicMessa
 export const anthropicMessagesPayloadFromSegments = (
   request: IRInputRequestHeader,
   turns: readonly (IRInputTurnWithCallIds | RestoredAssistantTurn<AnthropicMessagesMessage<TextValue>>)[],
-  options: Pick<
-    TranslateOptions,
-    'fallbackMaxOutputTokens' | 'budgetToEffortThresholds' | 'anthropicMessagesThinkingModeTranslation' | 'anthropicMessagesTopLevelUnionToolSchema'
-  >,
+  fallbackMaxOutputTokens?: number,
 ): AnthropicMessagesPayload<TextValue> => {
   const system: AnthropicMessagesTextBlockParam<TextValue>[] = [];
   const messages: AnthropicMessagesMessage<TextValue>[] = [];
@@ -37,7 +33,7 @@ export const anthropicMessagesPayloadFromSegments = (
   }
 
   const target: AnthropicMessagesPayload<TextValue> = {
-    ...anthropicMessagesHeaderFromIR(request, options),
+    ...anthropicMessagesHeaderFromIR(request, fallbackMaxOutputTokens),
     messages,
     ...(system.length === 0 ? {} : { system }),
   };

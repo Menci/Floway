@@ -8,8 +8,11 @@ import {
 
 export const formatCacheBustMarker = (): string => `[cache-bust:${crypto.randomUUID()}]`;
 
-export const prependCacheBustLine = <TText extends TextValue>(text: TText): TText =>
-  concatTextValues(formatCacheBustMarker(), '\n', text) as TText;
+export const prependCacheBustLine = <TText extends TextValue>(text: TText | null | undefined): TText => (
+  text != null && isTextValueNonEmpty(text)
+    ? concatTextValues(formatCacheBustMarker(), '\n', text)
+    : formatCacheBustMarker()
+) as TText;
 
 export const joinTextValues = <TText extends TextValue>(left: TText, right: TText): TText => {
   if (!isTextValueNonEmpty(left)) return right;
@@ -17,9 +20,6 @@ export const joinTextValues = <TText extends TextValue>(left: TText, right: TTex
   return concatTextValues(left, '\n\n', right) as TText;
 };
 
-// Raises an explicitly provided finite output token ceiling to `minMaxTokens`
-// when below the floor, returning `undefined` when the field is absent or
-// already meets the floor.
 export const clampMinMaxTokens = (
   current: MaybeRaw<number> | null | undefined,
   minMaxTokens: number,

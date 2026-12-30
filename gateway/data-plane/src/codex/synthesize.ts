@@ -122,7 +122,7 @@ interface CodexModelSource {
   // borrow efforts from a snapshot if all of those choices were local.
   supportsDisabledReasoning?: boolean | undefined;
   persistentEffort?: UpstreamOptionValues['openaiResponsesPersistentEffort'] | undefined;
-  openaiResponsesTargetProtocol?: UpstreamOptionValues['openaiResponsesTargetProtocol'] | undefined;
+  targetProtocol?: UpstreamOptionValues['openaiResponsesTargetProtocol'] | undefined;
 }
 
 // OpenAI Responses routes that accept Codex `input_audio` either natively or
@@ -136,12 +136,12 @@ const CODEX_AUDIO_TARGET_APIS = new Set<ChatTargetApi>([
 
 const supportsCodexAudioRoute = (
   endpoints: UpstreamModel['endpoints'],
-  targetProtocol: UpstreamOptionValues['openaiResponsesTargetProtocol'] = 'auto',
+  targetProtocol: UpstreamOptionValues['openaiResponsesTargetProtocol'],
 ): boolean =>
   openaiResponsesTargetPicker.canServe(endpoints)
   && CODEX_AUDIO_TARGET_APIS.has(openaiResponsesTargetPicker.pick({
     endpoints,
-    options: { openaiResponsesTargetProtocol: targetProtocol } as UpstreamOptionValues,
+    options: { openaiResponsesTargetProtocol: targetProtocol },
   }));
 
 const isNativePersistentSource = (upstream: CodexModelSource): boolean =>
@@ -271,9 +271,9 @@ export const synthesizeCatalogEntry = (
   const routeSupportsAudio = chatUpstreamModels.length > 0
     ? chatUpstreamModels.every(upstreamModel => supportsCodexAudioRoute(
         upstreamModel.endpoints,
-        upstreamModel.openaiResponsesTargetProtocol,
+        upstreamModel.targetProtocol ?? 'auto',
       ))
-    : supportsCodexAudioRoute(model.endpoints);
+    : supportsCodexAudioRoute(model.endpoints, 'auto');
   const supportsAudio = capabilities.audioInput === true
     && routeSupportsAudio
     && model.generation?.modalities?.input.includes('audio') === true

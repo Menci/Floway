@@ -6,20 +6,18 @@ export interface BudgetToEffortThresholds {
   readonly highMax: number;
 }
 
-export const DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS: BudgetToEffortThresholds = Object.freeze({
+// Heuristic effort-tier upper bounds approximating numeric thinking budgets
+// (our own heuristic; non-positive budgets map to `none`, values above
+// `highMax` map to `xhigh`).
+// Google budget ranges: https://ai.google.dev/gemini-api/docs/thinking
+// Community reference points (LiteLLM 1024 / 2048 / 4096 / 8192 / 16384):
+// https://github.com/BerriAI/litellm/blob/88e03e548716a45284597edf2b7f47a7e6a66d5f/litellm/constants.py#L183-L189
+const DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS: BudgetToEffortThresholds = Object.freeze({
   lowMax: 2048,
   mediumMax: 8192,
   highMax: 32768,
 });
 
-/**
- * Approximate numeric budgets using effort-tier upper bounds (defaulting to
- * 2048 / 8192 / 32768); zero maps to none, values above `highMax` map to xhigh.
- * Google budget ranges: https://ai.google.dev/gemini-api/docs/thinking
- * Community tier defaults:
- * https://github.com/krzysztofdudek/AutoReview/blob/9bf2ede3a960f5215645bedba41c591829053f5c/scripts/lib/providers/google.mjs#L4
- * https://github.com/BerriAI/litellm/blob/88e03e548716a45284597edf2b7f47a7e6a66d5f/litellm/constants.py#L184
- */
 export const reasoningEffortForBudget = (
   budget: MaybeRaw<number>,
   thresholds: BudgetToEffortThresholds = DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS,
@@ -36,29 +34,4 @@ export const reasoningEffortForBudget = (
   if (numeric <= thresholds.mediumMax) return 'medium';
   if (numeric <= thresholds.highMax) return 'high';
   return 'xhigh';
-};
-
-// Inverse approximation for targets that require a numeric token budget when
-// the source protocol only stated a discrete effort tier.
-export const budgetForReasoningEffort = (
-  effort: string,
-  thresholds: BudgetToEffortThresholds = DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS,
-): number => {
-  switch (effort.toLowerCase()) {
-  case 'none':
-    return 0;
-  case 'minimal':
-    return Math.min(1024, thresholds.lowMax);
-  case 'low':
-    return thresholds.lowMax;
-  case 'medium':
-    return thresholds.mediumMax;
-  case 'high':
-    return thresholds.highMax;
-  case 'xhigh':
-  case 'max':
-    return thresholds.highMax * 2;
-  default:
-    return thresholds.mediumMax;
-  }
 };

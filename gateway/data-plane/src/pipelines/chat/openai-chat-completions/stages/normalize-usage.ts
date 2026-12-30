@@ -23,8 +23,8 @@ import {
 
 // Runs in target below metering so billing, translation, and client egress all
 // observe canonical OpenAI usage chunks.
-export const normalizeOpenAIChatCompletionsStreamStage = defineStep({
-  name: 'gateway:openai-chat-completions:normalize-stream',
+export const normalizeOpenAIChatCompletionsUsageStage = defineStep({
+  name: 'gateway:openai-chat-completions:normalize-usage',
   request: {
     needs: {
       upstream: required<UpstreamSnapshot>(),
