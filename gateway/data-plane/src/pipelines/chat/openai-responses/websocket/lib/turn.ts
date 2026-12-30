@@ -9,7 +9,7 @@ import {
   type WebSocketSessionContext,
   type WebSocketTurnHandle,
 } from '../../../../common/index.ts';
-import { getCompiledDataPlane } from '../../../../compiled.ts';
+import { getCompiledWebSocketTurn } from '../../../../compiled.ts';
 import {
   openaiResponsesDispatchTail,
   openaiResponsesRoutingStages,
@@ -188,7 +188,9 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
     };
 
     await turnHandle.execute(
-      getCompiledDataPlane().openaiResponsesWebSocketTurn,
+      getCompiledWebSocketTurn({
+        dynamicUpstreamDispatch: turnServices.withUpstreamKind !== undefined,
+      }),
       {
         'inbound.http.headers': ctx.headers,
         modelId: requestedModelId,

@@ -4,7 +4,7 @@ import {
   type GatewayServices,
   type InboundHttpRequestBody,
 } from '../../../../src/pipelines/common/index.ts';
-import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
+import { getCompiledHttpRoute } from '../../../../src/pipelines/compiled.ts';
 import {
   createTestPipelineEnv,
   makeTestUpstreamModel,
@@ -105,7 +105,7 @@ const runGeminiHttpEntry = async (
     signal: request.signal ?? new AbortController().signal,
     waitUntil: p => { bg.push(p); },
   });
-  const call = host.run(getCompiledDataPlane().httpRoutes.geminiGenerateContent.entry, {
+  const call = host.run(getCompiledHttpRoute('geminiGenerateContent').entry, {
     'inbound.http.url': request.url,
     'inbound.http.method': 'POST',
     'inbound.http.headers': [['content-type', 'application/json']],

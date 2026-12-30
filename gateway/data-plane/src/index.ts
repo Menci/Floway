@@ -4,10 +4,7 @@ export type {
 } from './models/contracts.ts';
 export { modelsCatalogRegistry } from './models/registry.ts';
 export {
-  getCompiledUpstreamBranch,
-  rebuildCompiledDataPlane,
   validateUpstreamPipelineForDataPlane,
-  type CompiledUpstreamBranch,
 } from './pipelines/compiled.ts';
 export {
   mountDataPlane,

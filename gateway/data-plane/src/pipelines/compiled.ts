@@ -1,8 +1,8 @@
 // `dispatch-upstream` reads `upstreamRegistry` at `compile()` time so
 // `gateway/data-plane` stays statically decoupled from concrete upstream
-// packages. All production pipeline compilation lives here
-// (`getCompiledDataPlane()` for reads and `rebuildCompiledDataPlane()` when
-// plugins update `upstreamRegistry`).
+// packages. All production pipeline compilation funnels through `compileGraph`
+// here, cached by exact dependency on the specific `(op -> targets)` maps
+// baked into `scope.to` during compilation.
 
 import { openaiAudioSpeechRoute } from './audio/openai-audio-speech/index.ts';
 import { openaiAudioTranscriptionsRoute } from './audio/openai-audio-transcriptions/index.ts';
@@ -23,14 +23,17 @@ import {
 import { openaiResponsesWebSocketPipeline } from './chat/openai-responses/websocket/index.ts';
 import { openaiResponsesWebSocketTurnPipeline } from './chat/openai-responses/websocket/lib/turn.ts';
 import {
+  captureBakedUpstreamOps,
   createUpstreamBranchDispatchStage,
   GATEWAY_TARGET_REQUEST,
   gatewaySpace,
   setDynamicUpstreamBranchResolver,
+  type BakedUpstreamOpTargets,
   type CompiledGatewayHttpRoute,
   type CompiledUpstreamBranch,
   type GatewayHttpRoute,
   type GatewayServices,
+  type HostErrorRenderer,
   type UpstreamBranchRequest,
 } from './common/index.ts';
 import { openaiCompletionsRoute } from './completions/openai-completions/index.ts';
@@ -57,7 +60,14 @@ import {
   alphaSearchRoute,
   alphaSearchSubRequestPipeline,
 } from './search/alpha-search/index.ts';
-import { compile, compose, required, type Pipeline, type Space } from '@floway-dev/pipeline';
+import {
+  compile,
+  compose,
+  required,
+  type CompiledPipeline,
+  type Pipeline,
+  type Space,
+} from '@floway-dev/pipeline';
 import {
   OPERATION_RESPONSE,
   PROTOCOL_OPS,
@@ -69,10 +79,118 @@ import {
   upstreamSpace,
   type OperationResponse,
   type ProtocolOp,
+  type UpstreamPipeline,
   type UpstreamServices,
 } from '@floway-dev/upstream';
 
-export type { CompiledUpstreamBranch };
+export type DataPlaneCompileKind =
+  | 'http-route'
+  | 'sub-request'
+  | 'websocket'
+  | 'websocket-turn'
+  | 'upstream-branch'
+  | 'preflight-upstream';
+
+export interface DataPlaneCompileStats {
+  readonly total: number;
+  readonly byKind: Readonly<Record<DataPlaneCompileKind, number>>;
+  readonly byTarget: ReadonlyMap<string, number>;
+}
+
+export interface CompiledPipelineOptions {
+  readonly dynamicUpstreamDispatch?: boolean;
+}
+
+const createEmptyCompileCountsByKind = (): Record<DataPlaneCompileKind, number> => ({
+  'http-route': 0,
+  'sub-request': 0,
+  websocket: 0,
+  'websocket-turn': 0,
+  'upstream-branch': 0,
+  'preflight-upstream': 0,
+});
+
+let compileTotal = 0;
+let compileByKind = createEmptyCompileCountsByKind();
+let compileByTarget = new Map<string, number>();
+
+const recordCompile = (kind: DataPlaneCompileKind, target: string): void => {
+  compileTotal += 1;
+  compileByKind[kind] += 1;
+  const key = `${kind}:${target}`;
+  compileByTarget.set(key, (compileByTarget.get(key) ?? 0) + 1);
+};
+
+export const getDataPlaneCompileStatsForTesting = (): DataPlaneCompileStats => ({
+  total: compileTotal,
+  byKind: { ...compileByKind },
+  byTarget: new Map(compileByTarget),
+});
+
+export const resetDataPlaneCompileStatsForTesting = (): void => {
+  compileTotal = 0;
+  compileByKind = createEmptyCompileCountsByKind();
+  compileByTarget = new Map();
+};
+
+const compileGraph = <Req, Res, S>(
+  kind: DataPlaneCompileKind,
+  target: string,
+  pipeline: Pipeline<Req, Res, S>,
+): {
+  readonly compiled: CompiledPipeline<Req, Res, S>;
+  readonly bakedOps: BakedUpstreamOpTargets;
+} => {
+  recordCompile(kind, target);
+  const { result, bakedOps } = captureBakedUpstreamOps(() => compile(pipeline));
+  return { compiled: result, bakedOps };
+};
+
+const EMPTY_TARGET_MAP: ReadonlyMap<string, UpstreamPipeline<any, UpstreamServices>> = new Map();
+
+let cachedTargetsVersion = -1;
+let cachedTargetsByOp = new Map<ProtocolOp, ReadonlyMap<string, UpstreamPipeline<any, UpstreamServices>>>();
+
+const currentUpstreamTargetsForOp = (
+  op: ProtocolOp,
+): ReadonlyMap<string, UpstreamPipeline<any, UpstreamServices>> => {
+  const version = upstreamRegistry.getVersion();
+  if (cachedTargetsVersion !== version) {
+    const byOp = new Map<ProtocolOp, Map<string, UpstreamPipeline<any, UpstreamServices>>>();
+    for (const registration of upstreamRegistry.list()) {
+      for (const [opKey, pipeline] of Object.entries(registration.pipelines)) {
+        if (pipeline === undefined) continue;
+        let map = byOp.get(opKey as ProtocolOp);
+        if (map === undefined) {
+          map = new Map();
+          byOp.set(opKey as ProtocolOp, map);
+        }
+        map.set(registration.kind, pipeline);
+      }
+    }
+    cachedTargetsByOp = byOp;
+    cachedTargetsVersion = version;
+  }
+  return cachedTargetsByOp.get(op) ?? EMPTY_TARGET_MAP;
+};
+
+const sameTargetMap = (
+  left: ReadonlyMap<string, UpstreamPipeline<any, UpstreamServices>>,
+  right: ReadonlyMap<string, UpstreamPipeline<any, UpstreamServices>>,
+): boolean => {
+  if (left.size !== right.size) return false;
+  for (const [kind, pipeline] of left) {
+    if (right.get(kind) !== pipeline) return false;
+  }
+  return true;
+};
+
+const sameBakedUpstreamOps = (bakedOps: BakedUpstreamOpTargets): boolean => {
+  for (const [op, bakedTargets] of bakedOps) {
+    if (!sameTargetMap(bakedTargets, currentUpstreamTargetsForOp(op))) return false;
+  }
+  return true;
+};
 
 type PreflightOpSpace = Space<
   { readonly payload: unknown; readonly action: unknown; readonly anthropicBeta: unknown },
@@ -110,8 +228,8 @@ export const validateUpstreamPipelineForDataPlane = (
   op: ProtocolOp,
   pipeline: Pipeline<any, any, any>,
 ): void => {
-  compile(pipeline);
-  compile(compose({
+  compileGraph('preflight-upstream', op, pipeline);
+  compileGraph('preflight-upstream', `${op}:wrapper`, compose({
     name: `gateway:${PROTOCOL_OPS[op].slug}:preflight`,
     spaces: [gatewaySpace, protocolOpSpaces[op] as PreflightOpSpace],
     request: PREFLIGHT_REQUEST_SPECS[op],
@@ -120,47 +238,154 @@ export const validateUpstreamPipelineForDataPlane = (
   }));
 };
 
-const compileHttpRoute = (route: GatewayHttpRoute): CompiledGatewayHttpRoute => ({
-  entry: compile(route.pipeline),
-  renderHostError: route.renderHostError,
-});
+const HTTP_ROUTES = {
+  alphaSearch: alphaSearchRoute,
+  openaiChatCompletions: openaiChatCompletionsRoute,
+  openaiResponses: openaiResponsesRoute,
+  openaiResponsesCompact: openaiResponsesCompactRoute,
+  openaiResponsesInputTokens: openaiResponsesInputTokensRoute,
+  anthropicMessages: anthropicMessagesRoute,
+  anthropicMessagesCountTokens: anthropicMessagesCountTokensRoute,
+  geminiGenerateContent: geminiGenerateContentRoute,
+  openaiEmbeddings: openaiEmbeddingsRoute,
+  openaiCompletions: openaiCompletionsRoute,
+  openaiImagesGenerations: openaiImagesGenerationsRoute,
+  openaiImagesEdits: openaiImagesEditsRoute,
+  openaiAudioSpeech: openaiAudioSpeechRoute,
+  openaiAudioTranscriptions: openaiAudioTranscriptionsRoute,
+  cohereV1Rerank: cohereV1RerankRoute,
+  cohereV2Rerank: cohereV2RerankRoute,
+  jinaV1Rerank: jinaV1RerankRoute,
+  voyageV1Rerank: voyageV1RerankRoute,
+  typesafeSystemOne: typesafeSystemOneRoute,
+  openAiDecisions: openAiDecisionsRoute,
+  geminiDecisions: geminiDecisionsRoute,
+} as const satisfies Readonly<Record<string, GatewayHttpRoute>>;
 
-const compileAllDataPlanePipelines = () => ({
-  subRequests: {
-    alphaSearch: compile(alphaSearchSubRequestPipeline),
-    decision: compile(decisionSubRequestPipeline),
-    openaiChatCompletions: compile(openaiChatCompletionsSubRequestPipeline),
-    openaiImagesEdits: compile(openaiImagesEditsSubRequestPipeline),
-    openaiImagesGenerations: compile(openaiImagesGenerationsSubRequestPipeline),
-  },
-  openaiResponsesWebSocketTurn: compile(openaiResponsesWebSocketTurnPipeline),
-  openaiResponsesWebSocket: compile(openaiResponsesWebSocketPipeline),
-  httpRoutes: {
-    alphaSearch: compileHttpRoute(alphaSearchRoute),
-    openaiChatCompletions: compileHttpRoute(openaiChatCompletionsRoute),
-    openaiResponses: compileHttpRoute(openaiResponsesRoute),
-    openaiResponsesCompact: compileHttpRoute(openaiResponsesCompactRoute),
-    openaiResponsesInputTokens: compileHttpRoute(openaiResponsesInputTokensRoute),
-    anthropicMessages: compileHttpRoute(anthropicMessagesRoute),
-    anthropicMessagesCountTokens: compileHttpRoute(anthropicMessagesCountTokensRoute),
-    geminiGenerateContent: compileHttpRoute(geminiGenerateContentRoute),
-    openaiEmbeddings: compileHttpRoute(openaiEmbeddingsRoute),
-    openaiCompletions: compileHttpRoute(openaiCompletionsRoute),
-    openaiImagesGenerations: compileHttpRoute(openaiImagesGenerationsRoute),
-    openaiImagesEdits: compileHttpRoute(openaiImagesEditsRoute),
-    openaiAudioSpeech: compileHttpRoute(openaiAudioSpeechRoute),
-    openaiAudioTranscriptions: compileHttpRoute(openaiAudioTranscriptionsRoute),
-    cohereV1Rerank: compileHttpRoute(cohereV1RerankRoute),
-    cohereV2Rerank: compileHttpRoute(cohereV2RerankRoute),
-    jinaV1Rerank: compileHttpRoute(jinaV1RerankRoute),
-    voyageV1Rerank: compileHttpRoute(voyageV1RerankRoute),
-    typesafeSystemOne: compileHttpRoute(typesafeSystemOneRoute),
-    openAiDecisions: compileHttpRoute(openAiDecisionsRoute),
-    geminiDecisions: compileHttpRoute(geminiDecisionsRoute),
-  },
-});
+export type HttpRouteKey = keyof typeof HTTP_ROUTES;
 
-export type CompiledDataPlane = ReturnType<typeof compileAllDataPlanePipelines>;
+export const HTTP_ROUTE_KEYS = Object.keys(HTTP_ROUTES) as readonly HttpRouteKey[];
+
+export const getHttpRouteHostErrorRenderer = (
+  routeKey: HttpRouteKey,
+): HostErrorRenderer => HTTP_ROUTES[routeKey].renderHostError;
+
+interface CachedHttpRoute {
+  readonly compiled: CompiledGatewayHttpRoute;
+  readonly bakedOps: BakedUpstreamOpTargets;
+  upstreamVersion: number;
+}
+
+const cachedHttpRoutes = new Map<HttpRouteKey, CachedHttpRoute>();
+
+export const getCompiledHttpRoute = (
+  routeKey: HttpRouteKey,
+  options?: CompiledPipelineOptions,
+): CompiledGatewayHttpRoute => {
+  const dynamicUpstreamDispatch = options?.dynamicUpstreamDispatch === true;
+  const upstreamVersion = upstreamRegistry.getVersion();
+  const cached = cachedHttpRoutes.get(routeKey);
+  if (
+    cached !== undefined
+    && (dynamicUpstreamDispatch || cached.upstreamVersion === upstreamVersion)
+  ) {
+    return cached.compiled;
+  }
+  if (cached !== undefined && sameBakedUpstreamOps(cached.bakedOps)) {
+    cached.upstreamVersion = upstreamVersion;
+    return cached.compiled;
+  }
+
+  const route = HTTP_ROUTES[routeKey];
+  const { compiled: entry, bakedOps } = compileGraph('http-route', routeKey, route.pipeline);
+  const compiled: CompiledGatewayHttpRoute = {
+    entry,
+    renderHostError: route.renderHostError,
+  };
+  cachedHttpRoutes.set(routeKey, { compiled, bakedOps, upstreamVersion });
+  return compiled;
+};
+
+interface CachedSlotEntry<Req, Res, S> {
+  readonly compiled: CompiledPipeline<Req, Res, S>;
+  readonly bakedOps: BakedUpstreamOpTargets;
+  upstreamVersion: number;
+}
+
+const createCompiledSlot = <Req, Res, S>(
+  kind: DataPlaneCompileKind,
+  target: string,
+  pipeline: Pipeline<Req, Res, S>,
+) => {
+  let entry: CachedSlotEntry<Req, Res, S> | null = null;
+  return {
+    get: (options?: CompiledPipelineOptions): CompiledPipeline<Req, Res, S> => {
+      const dynamicUpstreamDispatch = options?.dynamicUpstreamDispatch === true;
+      const upstreamVersion = upstreamRegistry.getVersion();
+      if (entry !== null && (dynamicUpstreamDispatch || entry.upstreamVersion === upstreamVersion)) {
+        return entry.compiled;
+      }
+      if (entry !== null && sameBakedUpstreamOps(entry.bakedOps)) {
+        entry.upstreamVersion = upstreamVersion;
+        return entry.compiled;
+      }
+      const { compiled, bakedOps } = compileGraph(kind, target, pipeline);
+      entry = { compiled, bakedOps, upstreamVersion };
+      return compiled;
+    },
+    reset: (): void => {
+      entry = null;
+    },
+  };
+};
+
+const SUB_REQUEST_PIPELINES = {
+  alphaSearch: alphaSearchSubRequestPipeline,
+  decision: decisionSubRequestPipeline,
+  openaiChatCompletions: openaiChatCompletionsSubRequestPipeline,
+  openaiImagesEdits: openaiImagesEditsSubRequestPipeline,
+  openaiImagesGenerations: openaiImagesGenerationsSubRequestPipeline,
+} as const;
+
+export type SubRequestPipelineKey = keyof typeof SUB_REQUEST_PIPELINES;
+
+const subRequestSlots = {
+  alphaSearch: createCompiledSlot('sub-request', 'alphaSearch', SUB_REQUEST_PIPELINES.alphaSearch),
+  decision: createCompiledSlot('sub-request', 'decision', SUB_REQUEST_PIPELINES.decision),
+  openaiChatCompletions: createCompiledSlot('sub-request', 'openaiChatCompletions', SUB_REQUEST_PIPELINES.openaiChatCompletions),
+  openaiImagesEdits: createCompiledSlot('sub-request', 'openaiImagesEdits', SUB_REQUEST_PIPELINES.openaiImagesEdits),
+  openaiImagesGenerations: createCompiledSlot('sub-request', 'openaiImagesGenerations', SUB_REQUEST_PIPELINES.openaiImagesGenerations),
+} as const;
+
+type SubRequestCompiledPipelineMap = {
+  readonly [K in SubRequestPipelineKey]: ReturnType<(typeof subRequestSlots)[K]['get']>;
+};
+
+export const getCompiledSubRequest = <K extends SubRequestPipelineKey>(
+  key: K,
+  options?: CompiledPipelineOptions,
+): SubRequestCompiledPipelineMap[K] =>
+  subRequestSlots[key].get(options) as SubRequestCompiledPipelineMap[K];
+
+const webSocketPipelineSlot = createCompiledSlot(
+  'websocket',
+  'openaiResponsesWebSocket',
+  openaiResponsesWebSocketPipeline,
+);
+
+const webSocketTurnSlot = createCompiledSlot(
+  'websocket-turn',
+  'openaiResponsesWebSocketTurn',
+  openaiResponsesWebSocketTurnPipeline,
+);
+
+// `openaiResponsesWebSocket` has no `dispatch-upstream` stages, so it never
+// depends on `upstreamRegistry` and compiles once until reset.
+export const getCompiledWebSocketPipeline = () =>
+  webSocketPipelineSlot.get({ dynamicUpstreamDispatch: true });
+
+export const getCompiledWebSocketTurn = (options?: CompiledPipelineOptions) =>
+  webSocketTurnSlot.get(options);
 
 const STANDARD_UPSTREAM_BRANCH_REQUEST = {
   ...UPSTREAM_REQUEST,
@@ -351,53 +576,51 @@ const UPSTREAM_BRANCH_SPECS_BY_OP: UpstreamBranchSpecMap = {
   },
 };
 
-let compiledBranchVersion = -1;
-const compiledBranchesByOp = new Map<ProtocolOp, CompiledUpstreamBranch<any>>();
+const upstreamBranchSlots = new Map<
+  ProtocolOp,
+  ReturnType<typeof createCompiledSlot<any, any, UpstreamServices>>
+>();
+for (const [op, spec] of Object.entries(UPSTREAM_BRANCH_SPECS_BY_OP) as Array<
+  [ProtocolOp, UpstreamBranchSpecMap[ProtocolOp]]
+>) {
+  upstreamBranchSlots.set(
+    op,
+    createCompiledSlot('upstream-branch', op, spec.pipeline as Pipeline<any, any, UpstreamServices>),
+  );
+}
 
-// Lazily compiles and caches a per-op upstream branch snapshot keyed by
-// `upstreamRegistry.getVersion()` so lazy-mode `dispatch-upstream` stages can
-// dispatch freshly activated plugin kinds after the outer route began running.
-export const getCompiledUpstreamBranch = <Op extends ProtocolOp>(
+const getCompiledUpstreamBranch = <Op extends ProtocolOp>(
   op: Op,
   kind: string,
 ): CompiledUpstreamBranch<Op> | undefined => {
   if (upstreamRegistry.find(kind)?.pipelines[op] === undefined) {
     return undefined;
   }
-  const version = upstreamRegistry.getVersion();
-  if (compiledBranchVersion !== version) {
-    compiledBranchesByOp.clear();
-    compiledBranchVersion = version;
-  }
-  let branch = compiledBranchesByOp.get(op) as CompiledUpstreamBranch<Op> | undefined;
-  if (branch === undefined) {
-    const spec = UPSTREAM_BRANCH_SPECS_BY_OP[op];
-    branch = {
-      pipeline: compile(spec.pipeline),
-      requestKeys: spec.requestKeys,
-    };
-    compiledBranchesByOp.set(op, branch);
-  }
-  return branch;
+  const spec = UPSTREAM_BRANCH_SPECS_BY_OP[op];
+  const slot = upstreamBranchSlots.get(op)!;
+  return {
+    pipeline: slot.get() as CompiledPipeline<
+      UpstreamBranchRequest<Op>,
+      OperationResponse<Op>,
+      UpstreamServices
+    >,
+    requestKeys: spec.requestKeys,
+  };
 };
 
 setDynamicUpstreamBranchResolver(getCompiledUpstreamBranch);
 
-let cached: CompiledDataPlane | null = null;
-
-export const getCompiledDataPlane = (): CompiledDataPlane => (cached ??= compileAllDataPlanePipelines());
-
-// Compiles a fresh snapshot against the current `upstreamRegistry` and swaps
-// the active singleton only if every pipeline compiles cleanly; if compilation
-// throws, the previous snapshot stays live.
-export const rebuildCompiledDataPlane = (): CompiledDataPlane => {
-  const next = compileAllDataPlanePipelines();
-  cached = next;
-  return next;
-};
-
 export const resetCompiledDataPlaneForTesting = (): void => {
-  cached = null;
-  compiledBranchesByOp.clear();
-  compiledBranchVersion = -1;
+  cachedHttpRoutes.clear();
+  for (const slot of Object.values(subRequestSlots)) {
+    slot.reset();
+  }
+  webSocketPipelineSlot.reset();
+  webSocketTurnSlot.reset();
+  for (const slot of upstreamBranchSlots.values()) {
+    slot.reset();
+  }
+  cachedTargetsVersion = -1;
+  cachedTargetsByOp = new Map();
+  resetDataPlaneCompileStatsForTesting();
 };

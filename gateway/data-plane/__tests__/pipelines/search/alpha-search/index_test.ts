@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 
-import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
+import { getCompiledHttpRoute, getCompiledSubRequest } from '../../../../src/pipelines/compiled.ts';
 import {
   createTestPipelineEnv,
   makeTestUpstreamModel,
@@ -50,9 +50,10 @@ test('Alpha exposes dial timing only to sub-requests and never bills model usage
         },
       },
     }, async () => {
-      const { subRequests, httpRoutes } = getCompiledDataPlane();
+      const alphaSubRequest = getCompiledSubRequest('alphaSearch');
+      const alphaHttpRoute = getCompiledHttpRoute('alphaSearch');
       for (const id of ['timed', 'no-timing']) {
-        const call = host.run(subRequests.alphaSearch, {
+        const call = host.run(alphaSubRequest, {
           'inbound.http.headers': headers, payload: { id, model: 'caller-model', commands },
         }, services.subRequestServices());
         try {
@@ -64,7 +65,7 @@ test('Alpha exposes dial timing only to sub-requests and never bills model usage
         }
       }
 
-      const call = host.run(httpRoutes.alphaSearch.entry, {
+      const call = host.run(alphaHttpRoute.entry, {
         'inbound.http.url': 'http://localhost/alpha/search',
         'inbound.http.method': 'POST',
         'inbound.http.headers': [...headers, ['content-type', 'application/json']],

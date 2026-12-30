@@ -114,9 +114,11 @@ export {
   type StreamCollector,
 } from './stages/collect-stream.ts';
 export {
+  captureBakedUpstreamOps,
   createDispatchUpstreamStage,
   createUpstreamBranchDispatchStage,
   setDynamicUpstreamBranchResolver,
+  type BakedUpstreamOpTargets,
   type CompiledUpstreamBranch,
   type DynamicUpstreamBranchResolver,
   type UpstreamBranchRequest,

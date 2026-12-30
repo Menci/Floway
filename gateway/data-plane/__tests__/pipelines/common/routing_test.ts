@@ -21,9 +21,14 @@ import { createDispatchUpstreamStage } from '../../../src/pipelines/common/stage
 import { createResolveCandidatesStage } from '../../../src/pipelines/common/stages/resolve-candidates.ts';
 import { runFailoverStage } from '../../../src/pipelines/common/stages/run-failover.ts';
 import {
-  getCompiledDataPlane,
-  rebuildCompiledDataPlane,
+  getCompiledHttpRoute,
+  getCompiledSubRequest,
+  getCompiledWebSocketPipeline,
+  getCompiledWebSocketTurn,
+  getDataPlaneCompileStatsForTesting,
+  HTTP_ROUTE_KEYS,
   resetCompiledDataPlaneForTesting,
+  resetDataPlaneCompileStatsForTesting,
   validateUpstreamPipelineForDataPlane,
 } from '../../../src/pipelines/compiled.ts';
 import {
@@ -940,52 +945,258 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     expect(errorCalls).toBe(0);
   });
 
-  it('getCompiledDataPlane compiles all pipelines once, returns the cached singleton, and resets cleanly via resetCompiledDataPlaneForTesting', () => {
+  it('compiles routes, sub-requests, and WebSocket pipelines by exact upstream op dependency', () => {
     createTestPipelineEnv();
-    const listSpy = vi.spyOn(upstreamRegistry, 'list');
-    try {
-      const first = getCompiledDataPlane();
-      const firstCompileListCalls = listSpy.mock.calls.length;
-      expect(firstCompileListCalls).toBeGreaterThan(0);
+    resetCompiledDataPlaneForTesting();
 
-      const second = getCompiledDataPlane();
-      expect(second).toBe(first);
-      expect(second.httpRoutes).toBe(first.httpRoutes);
-      expect(second.subRequests).toBe(first.subRequests);
-      expect(second.openaiResponsesWebSocket).toBe(first.openaiResponsesWebSocket);
-      expect(second.openaiResponsesWebSocketTurn).toBe(first.openaiResponsesWebSocketTurn);
-      expect(listSpy.mock.calls.length).toBe(firstCompileListCalls);
+    const makeRerankPipeline = (name: string) =>
+      compose({
+        name,
+        spaces: [upstreamSpace, protocolOpSpaces.rerank],
+        request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
+        response: OPERATION_RESPONSE,
+        stages: [defineTerminal({
+          name: `${name}:terminal`,
+          response: {
+            response: required<OperationResponse<'rerank'>['response']>(),
+            'outbound.dialStartedAt': optional<number>(),
+          },
+          execute: async () => ({
+            response: operationOk(
+              { status: 200, headers: [] },
+              { protocol: 'cohere-v1', results: [], raw: { results: [] } },
+            ),
+          }),
+        })],
+      });
+
+    try {
+      const embeddings = getCompiledHttpRoute('openaiEmbeddings');
+      expect(getCompiledHttpRoute('openaiEmbeddings')).toBe(embeddings);
+      expect(getDataPlaneCompileStatsForTesting()).toMatchObject({
+        total: 1,
+        byKind: { 'http-route': 1 },
+      });
+      expect(getDataPlaneCompileStatsForTesting().byTarget.get('http-route:openaiEmbeddings')).toBe(1);
+
+      const chat = getCompiledHttpRoute('openaiChatCompletions');
+      const cohereRerank = getCompiledHttpRoute('cohereV1Rerank');
+      const alphaSub = getCompiledSubRequest('alphaSearch');
+      const ws = getCompiledWebSocketPipeline();
+      const wsTurn = getCompiledWebSocketTurn();
+
+      // Adding/removing an upstream implementing only `rerank` causes 0 recompiles
+      // on `openaiChatCompletions`, sub-requests, and WebSocket pipelines.
+      const rerankOnly = makeTestUpstreamRegistration('rerank-only', {
+        rerank: makeRerankPipeline('mock:rerank-only'),
+      });
+      upstreamRegistry.setPluginOverlay('rerank-only-plugin', [rerankOnly]);
+      resetDataPlaneCompileStatsForTesting();
+
+      expect(getCompiledHttpRoute('openaiChatCompletions')).toBe(chat);
+      expect(getCompiledHttpRoute('openaiEmbeddings')).toBe(embeddings);
+      expect(getCompiledSubRequest('alphaSearch')).toBe(alphaSub);
+      expect(getCompiledWebSocketPipeline()).toBe(ws);
+      expect(getCompiledWebSocketTurn()).toBe(wsTurn);
+      expect(getDataPlaneCompileStatsForTesting().total).toBe(0);
+
+      const updatedRerank = getCompiledHttpRoute('cohereV1Rerank');
+      expect(updatedRerank).not.toBe(cohereRerank);
+      expect(getDataPlaneCompileStatsForTesting()).toMatchObject({
+        total: 1,
+        byKind: { 'http-route': 1 },
+      });
+      expect(getDataPlaneCompileStatsForTesting().byTarget.get('http-route:cohereV1Rerank')).toBe(1);
+
+      upstreamRegistry.clearPluginOverlay('rerank-only-plugin');
+      resetDataPlaneCompileStatsForTesting();
+      expect(getCompiledHttpRoute('openaiChatCompletions')).toBe(chat);
+      expect(getDataPlaneCompileStatsForTesting().total).toBe(0);
 
       resetCompiledDataPlaneForTesting();
-      const third = getCompiledDataPlane();
-      expect(third).not.toBe(first);
-      expect(third.httpRoutes).not.toBe(first.httpRoutes);
-      expect(listSpy.mock.calls.length).toBe(firstCompileListCalls * 2);
+      expect(getDataPlaneCompileStatsForTesting().total).toBe(0);
+      expect(getCompiledWebSocketPipeline()).not.toBe(ws);
+      expect(getCompiledSubRequest('alphaSearch')).not.toBe(alphaSub);
 
-      const fourth = getCompiledDataPlane();
-      expect(fourth).toBe(third);
-      expect(listSpy.mock.calls.length).toBe(firstCompileListCalls * 2);
+      resetDataPlaneCompileStatsForTesting();
+      for (const routeKey of HTTP_ROUTE_KEYS) {
+        expect(getCompiledHttpRoute(routeKey).entry).toBeDefined();
+      }
+      expect(getDataPlaneCompileStatsForTesting()).toMatchObject({
+        total: HTTP_ROUTE_KEYS.length,
+        byKind: { 'http-route': HTTP_ROUTE_KEYS.length },
+      });
     } finally {
-      listSpy.mockRestore();
+      upstreamRegistry.clearPluginOverlay('rerank-only-plugin');
+      resetCompiledDataPlaneForTesting();
     }
   });
 
-  it('rebuildCompiledDataPlane swaps the compiled snapshot atomically and preserves the previous snapshot on compile failure', () => {
-    createTestPipelineEnv();
-    const first = getCompiledDataPlane();
-    const rebuilt = rebuildCompiledDataPlane();
-    expect(rebuilt).not.toBe(first);
-    expect(getCompiledDataPlane()).toBe(rebuilt);
+  it('dynamicUpstreamDispatch skips outer recompiles on upstream churn and compiles only affected upstream-branch ops', async () => {
+    const env = createTestPipelineEnv();
+    resetCompiledDataPlaneForTesting();
 
-    const listSpy = vi.spyOn(upstreamRegistry, 'list').mockImplementation(() => {
+    const makeChatPipeline = (name: string, label: string) =>
+      compose({
+        name,
+        spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],
+        request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
+        response: OPERATION_RESPONSE,
+        stages: [defineTerminal({
+          name: `${name}:terminal`,
+          response: {
+            response: required<OperationResponse<'openaiChatCompletions'>['response']>(),
+            'outbound.dialStartedAt': optional<number>(),
+          },
+          execute: async (_req, scope) => {
+            const stream = createStream(scope, () => (async function* () {
+              yield ok({
+                id: label,
+                object: 'chat.completion.chunk' as const,
+                created: 1,
+                model: label,
+                choices: [{ index: 0, delta: { content: label }, finish_reason: 'stop' }],
+              });
+            })());
+            return { response: operationOk({ status: 200, headers: [] }, stream) };
+          },
+        })],
+      });
+
+    const makeRerankPipeline = (name: string) =>
+      compose({
+        name,
+        spaces: [upstreamSpace, protocolOpSpaces.rerank],
+        request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
+        response: OPERATION_RESPONSE,
+        stages: [defineTerminal({
+          name: `${name}:terminal`,
+          response: {
+            response: required<OperationResponse<'rerank'>['response']>(),
+            'outbound.dialStartedAt': optional<number>(),
+          },
+          execute: async () => ({
+            response: operationOk(
+              { status: 200, headers: [] },
+              { protocol: 'cohere-v1', results: [], raw: { results: [] } },
+            ),
+          }),
+        })],
+      });
+
+    const baseCustom = makeTestUpstreamRegistration('custom', {
+      openaiChatCompletions: makeChatPipeline('mock:base-chat', 'base'),
+    });
+    const rerankOnly = makeTestUpstreamRegistration('rerank-lazy', {
+      rerank: makeRerankPipeline('mock:rerank-lazy'),
+    });
+    const chatPlugin = makeTestUpstreamRegistration('chat-lazy', {
+      openaiChatCompletions: makeChatPipeline('mock:plugin-chat', 'plugin'),
+    });
+
+    const dispatchChat = compile(compose({
+      name: 'test:lazy-mode-chat-branch-check',
+      spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
+      request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
+      response: OPERATION_RESPONSE,
+      stages: [createDispatchUpstreamStage('openaiChatCompletions', {
+        unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiChatCompletions'),
+      })],
+    }));
+
+    const lazyServices: GatewayServices = {
+      ...env.services,
+      withUpstreamKind: async (_kind, fn) => await fn(),
+    };
+    const runLazyChat = async (kind: string) => {
+      const candidate = makeTestCandidate({ upstream: { id: `up_${kind}`, kind } });
+      const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
+      const call = host.run(dispatchChat, {
+        'inbound.http.headers': [],
+        upstream: candidate.upstream,
+        model: candidate.model,
+        payload: { messages: [{ role: 'user', content: 'hi' }] },
+      }, lazyServices);
+      const res = await call;
+      expect(res.response.ok).toBe(true);
+      if (res.response.ok && isStream(res.response.value.body)) {
+        const reader = host.open(res.response.value.body);
+        for await (const _item of reader) {
+          // drain
+        }
+        reader.discard();
+      }
+      host.cancel(call);
+      host.close();
+    };
+
+    const previousRegistrations = upstreamRegistry.list();
+    upstreamRegistry.replaceAllForTesting([baseCustom]);
+    resetCompiledDataPlaneForTesting();
+    try {
+      const chatRoute = getCompiledHttpRoute('openaiChatCompletions', { dynamicUpstreamDispatch: true });
+      const embeddingsRoute = getCompiledHttpRoute('openaiEmbeddings', { dynamicUpstreamDispatch: true });
+      const alphaSub = getCompiledSubRequest('alphaSearch', { dynamicUpstreamDispatch: true });
+      const wsTurn = getCompiledWebSocketTurn({ dynamicUpstreamDispatch: true });
+
+      resetDataPlaneCompileStatsForTesting();
+      await runLazyChat('custom');
+      expect(getDataPlaneCompileStatsForTesting()).toMatchObject({
+        total: 1,
+        byKind: { 'upstream-branch': 1 },
+      });
+      expect(getDataPlaneCompileStatsForTesting().byTarget.get('upstream-branch:openaiChatCompletions')).toBe(1);
+
+      // Adding a rerank-only upstream causes 0 recompiles on outer routes AND
+      // 0 recompiles on the `openaiChatCompletions` upstream branch.
+      upstreamRegistry.setPluginOverlay('rerank-lazy-plugin', [rerankOnly]);
+      resetDataPlaneCompileStatsForTesting();
+      expect(getCompiledHttpRoute('openaiChatCompletions', { dynamicUpstreamDispatch: true })).toBe(chatRoute);
+      expect(getCompiledHttpRoute('openaiEmbeddings', { dynamicUpstreamDispatch: true })).toBe(embeddingsRoute);
+      expect(getCompiledSubRequest('alphaSearch', { dynamicUpstreamDispatch: true })).toBe(alphaSub);
+      expect(getCompiledWebSocketTurn({ dynamicUpstreamDispatch: true })).toBe(wsTurn);
+      await runLazyChat('custom');
+      expect(getDataPlaneCompileStatsForTesting().total).toBe(0);
+
+      // Adding a chat upstream causes 0 recompiles on outer routes, sub-requests,
+      // and websocket-turn in dynamicUpstreamDispatch mode, compiling ONLY the
+      // affected `upstream-branch:openaiChatCompletions` slot on dispatch.
+      upstreamRegistry.setPluginOverlay('chat-lazy-plugin', [chatPlugin]);
+      resetDataPlaneCompileStatsForTesting();
+      expect(getCompiledHttpRoute('openaiChatCompletions', { dynamicUpstreamDispatch: true })).toBe(chatRoute);
+      expect(getCompiledHttpRoute('openaiEmbeddings', { dynamicUpstreamDispatch: true })).toBe(embeddingsRoute);
+      expect(getCompiledSubRequest('alphaSearch', { dynamicUpstreamDispatch: true })).toBe(alphaSub);
+      expect(getCompiledWebSocketTurn({ dynamicUpstreamDispatch: true })).toBe(wsTurn);
+      expect(getDataPlaneCompileStatsForTesting().total).toBe(0);
+
+      await runLazyChat('chat-lazy');
+      expect(getDataPlaneCompileStatsForTesting()).toMatchObject({
+        total: 1,
+        byKind: { 'upstream-branch': 1 },
+      });
+      expect(getDataPlaneCompileStatsForTesting().byTarget.get('upstream-branch:openaiChatCompletions')).toBe(1);
+    } finally {
+      upstreamRegistry.clearPluginOverlay('chat-lazy-plugin');
+      upstreamRegistry.clearPluginOverlay('rerank-lazy-plugin');
+      upstreamRegistry.replaceAllForTesting(previousRegistrations);
+      resetCompiledDataPlaneForTesting();
+    }
+  });
+
+  it('surfaces per-route compile failures without caching broken entries', () => {
+    createTestPipelineEnv();
+    resetCompiledDataPlaneForTesting();
+
+    const listSpy = vi.spyOn(upstreamRegistry, 'list').mockImplementationOnce(() => {
       throw new Error('simulated broken plugin pipeline');
     });
     try {
-      expect(() => rebuildCompiledDataPlane()).toThrow(/simulated broken plugin pipeline/);
-      expect(getCompiledDataPlane()).toBe(rebuilt);
+      expect(() => getCompiledHttpRoute('openaiEmbeddings')).toThrow(/simulated broken plugin pipeline/);
     } finally {
       listSpy.mockRestore();
     }
+
+    expect(getCompiledHttpRoute('openaiEmbeddings').entry).toBeDefined();
   });
 
   it('validateUpstreamPipelineForDataPlane validates candidate pipelines against the real dispatch-upstream edge contract without mutating upstreamRegistry', () => {
