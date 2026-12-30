@@ -465,6 +465,37 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     expect(await env.repo.webSearchUsage.listAll()).toMatchObject([{ requests: 2 }]);
   });
 
+  it('keeps image URL aliases out of sources without discarding distinct query strings', async () => {
+    const { env, model } = await searchEnv();
+    const query = 'x'.repeat(1000);
+    const { inputs, onGenerate } = searchTurns(JSON.stringify({ image_query: [{ q: ` ${query} ` }] }));
+    const direct = 'https://cdn.test/photo.jpg';
+    const alias = 'https://CDN.test:443/photo.jpg#preview';
+    const page = 'https://cdn.test/view?id=1#gallery';
+    const image = 'https://cdn.test/view?id=2';
+    const requests: Request[] = [];
+    const { response, bodyText } = await withStubResponses({ onGenerate }, async () => await withMockedFetch(request => {
+      requests.push(request);
+      return Response.json({ results: [{ url: alias, images: [direct] }, { url: page, images: [image] }] });
+    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+      body: {
+        model, input: 'Search', tools: [{ type: 'web_search', search_content_types: ['image'] }],
+        include: ['web_search_call.results', 'web_search_call.action.sources'],
+      },
+    })));
+    expect(response.status, bodyText).toBe(200);
+    expect(requests).toHaveLength(1);
+    expect(await requests[0]!.json()).toMatchObject({ query, include_images: true });
+    const { output } = JSON.parse(bodyText) as OpenAIResponsesResultEx;
+    const call = output.find(item => item.type === 'web_search_call')!;
+    expect(call.results).toEqual([{ type: 'image_result', image_url: image, source_website_url: page }]);
+    expect(call.action).toHaveProperty('sources', [{ type: 'url', url: page }]);
+    const feedback = inputs[1]!.input.find(item => item.type === 'function_call_output')!;
+    expect(feedback.output).toContain(`Image: ${direct}`);
+    expect(feedback.output).not.toContain(alias);
+    expect(feedback.output).toContain(`Image: ${image}\nSource: ${page}`);
+  });
+
   it.each([
     { include: [], failed: false },
     { include: ['web_search_call.action.sources'], failed: false },
@@ -521,6 +552,9 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     { types: ['image'], commands: { image_query: [{ q: 'photo', domains: ['site.test', 1] }] }, message: 'domains' },
     { types: ['image'], commands: { image_query: [{ q: 'ok' }, { q: 'bad', recency: -1 }] }, message: 'recency' },
     { types: ['image'], commands: { image_query: [{ q: 'ok' }, { q: '  ' }] }, message: 'missing required argument' },
+    { types: ['image'], commands: { image_query: [{ q: 'ok' }, { q: 'x'.repeat(1001) }] }, message: 'at most 1000' },
+    { types: ['text', 'image'], commands: { search_query: [{ q: 'x'.repeat(1001) }], image_query: [{ q: 'ok' }] }, message: 'at most 1000' },
+    { types: ['text', 'image'], commands: { search_query: [{ q: '  ' }], image_query: [{ q: 'ok' }] }, message: 'must not be empty' },
     { types: ['text', 'image'], commands: { search_query: [{ q: 'ok' }], image_query: false }, message: 'array of objects' },
     { types: ['text', 'image'], commands: { search_query: [{ q: 'ok' }, {}], image_query: null }, message: 'ambiguous' },
     { types: ['image'], commands: { search_query: [{ q: 'text' }] }, message: 'search_content_types' },
@@ -541,7 +575,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     expect(response.status, bodyText).toBe(200);
     if (types === undefined) expect(inputs[0]?.tools?.[0]).not.toHaveProperty('parameters.properties.image_query');
     expect(inputs[1]?.input).toContainEqual(expect.objectContaining({ type: 'function_call_output', output: expect.stringContaining(message) }));
-    expect(fetch).not.toHaveBeenCalled();
+    expect.soft(fetch).not.toHaveBeenCalled();
     expect(await env.repo.webSearchUsage.listAll()).toEqual([]);
   });
 
